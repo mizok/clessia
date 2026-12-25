@@ -55,11 +55,17 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
             resolve({
               data:
                 table === 'meal_records'
-                  ? settled.map((id) => ({ student_id: id }))
+                  ? settled.map((id) => ({ student_id: id, ordered: true, invoice_item_id: 'item' }))
                   : // #966 B4：寫入前驗學生屬於本 org —— 兩個學生都在
                     table === 'students'
                     ? [{ id: STUDENT_A }, { id: STUDENT_B }]
-                    : [],
+                    : table === 'enrollments'
+                      ? // 當天有課的班：這批算哪間分校看它（#3298）
+                        [STUDENT_A, STUDENT_B].map((student_id) => ({
+                          student_id,
+                          classes: { campus_id: 'c1', sessions: [{ start_time: '18:00' }] },
+                        }))
+                      : [],
               error: null,
             }),
         });

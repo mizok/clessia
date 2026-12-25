@@ -14,7 +14,7 @@ import {
 describe('isAmbiguousKey', () => {
   // 這三個字串是跟後端的契約（routes/reports.ts 的常數），寫在一個地方才改得動
   it('認得三個明標模糊的桶', () => {
-    expect(isAmbiguousKey('（跨分校）')).toBe(true);
+    expect(isAmbiguousKey('（跨課程）')).toBe(true);
     expect(isAmbiguousKey('（跨課程）')).toBe(true);
     expect(isAmbiguousKey('（未分類）')).toBe(true);
   });
@@ -36,7 +36,7 @@ describe('isAmbiguousKey', () => {
 
   // 半形括號的同名分校不該被誤判成系統桶
   it('半形括號的同名字串不算', () => {
-    expect(isAmbiguousKey('(跨分校)')).toBe(false);
+    expect(isAmbiguousKey('(跨課程)')).toBe(false);
   });
 });
 
@@ -56,7 +56,7 @@ describe('groupKeyLabel', () => {
 
   // 模糊桶在月份分組不會出現，但別的分組下要原樣顯示不要被加工
   it('模糊桶原樣顯示', () => {
-    expect(groupKeyLabel('（跨分校）', 'campus')).toBe('（跨分校）');
+    expect(groupKeyLabel('（跨課程）', 'course')).toBe('（跨課程）');
   });
 
   // 後端若回了非預期格式，原樣顯示比爆掉或顯示 NaN 好
@@ -99,19 +99,15 @@ describe('billedShare（A6 比例條：這組已開帳佔整體幾 %）', () => 
 });
 
 describe('ambiguousReason', () => {
-  it('三個模糊桶各有說明；一般名稱沒有', () => {
-    for (const key of ['（跨分校）', '（跨課程）', '（未分類）']) {
-      expect(ambiguousReason(key, 'course')).toEqual(expect.any(String));
+  it('兩個模糊桶各有說明；一般名稱沒有', () => {
+    for (const key of ['（跨課程）', '（未分類）']) {
+      expect(ambiguousReason(key)).toEqual(expect.any(String));
     }
-    expect(ambiguousReason('文山旗艦校', 'campus')).toBeNull();
+    expect(ambiguousReason('文山旗艦校')).toBeNull();
   });
 
-  // #3218：依分校看時，沒有課的帳單歸到學生報名的分校，剩在「未分類」的是學生也沒報名
-  it('未分類：依課程說「帳單上沒有任何課」，依分校說「學生也沒有報名任何班」', () => {
-    expect(ambiguousReason('（未分類）', 'course')).toContain('只有講義費、餐費');
-    expect(ambiguousReason('（未分類）', 'campus')).toBe(
-      '帳單上沒有任何課，學生也沒有報名任何班。',
-    );
+  it('未分類：帳單上沒有任何課', () => {
+    expect(ambiguousReason('（未分類）')).toContain('只有講義費、餐費');
   });
 });
 
@@ -285,10 +281,10 @@ describe('sortGroups（A6 的列順序）', () => {
 
   it('一般列依已開帳由大到小；模糊桶一律放最後，即使它金額最大', () => {
     const sorted = sortGroups(
-      [g('（跨分校）', 900), g('甲', 100), g('乙', 300), g('（未分類）', 50)],
+      [g('（跨課程）', 900), g('甲', 100), g('乙', 300), g('（未分類）', 50)],
       'campus',
     );
-    expect(keys(sorted)).toEqual(['乙', '甲', '（跨分校）', '（未分類）']);
+    expect(keys(sorted)).toEqual(['乙', '甲', '（跨課程）', '（未分類）']);
   });
 
   it('已開帳相同維持原順序（穩定）；差 1 就分先後', () => {

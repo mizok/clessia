@@ -9,6 +9,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL, studentCampusSql } from '../test-utils/student-campus-sql';
 
 /**
  * **帳務作業每位學生一筆交易**（#1943），對真的本機 Postgres 跑。
@@ -147,8 +148,8 @@ run('帳務作業看分校範圍（#2493）', () => {
     await enroll(klass['c2']!, fx.nX, null, 1000);
     // 3 月餐（run 要開的）
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, s, date '2026-03-02' + d, true, true, 65
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${studentCampusSql('$1', 's')}, s, date '2026-03-02' + d, true, true, 65
          from unnest($2::uuid[]) s cross join generate_series(0, 1) d`,
       [ctx.orgId, [fx.sA, fx.sX]],
     );
@@ -158,8 +159,8 @@ run('帳務作業看分校範圍（#2493）', () => {
       ['itemX', fx.sX],
     ] as const) {
       const invoice = await one(
-        `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-         values ($1, $2, '2026-04-01', '2026-04-15', $3)`,
+        `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-04-01', '2026-04-15', $3)`,
         [ctx.orgId, studentId, ctx.userId],
       );
       fx[key] = await one(
@@ -168,8 +169,8 @@ run('帳務作業看分校範圍（#2493）', () => {
         [invoice],
       );
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
-         select $1, $2, date '2026-04-01' + d, true, true, 65, $3 from generate_series(0, 1) d`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+         select $1, ${STUDENT_CAMPUS_SQL}, $2, date '2026-04-01' + d, true, true, 65, $3 from generate_series(0, 1) d`,
         [ctx.orgId, studentId, fx[key]],
       );
     }
@@ -343,8 +344,8 @@ run('帳務作業看分校範圍（#2493）', () => {
         .map((r) => `${r.type}:${r.n}`)
         .sort();
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, s, date '2026-05-04', true, true, 65 from unnest($2::uuid[]) s`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${studentCampusSql('$1', 's')}, s, date '2026-05-04', true, true, 65 from unnest($2::uuid[]) s`,
       [ctx.orgId, [fx.sA, fx.sX]],
     );
     const c2 = await call('all', 'POST', `?campusId=${fx.c2}`, { periodMonth: '2026-05' });

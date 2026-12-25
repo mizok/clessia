@@ -7,6 +7,7 @@ import {
   recordPayment,
   type RecordPaymentInput,
 } from '../lib/record-payment';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * #1778：記收款的交易對**真的** Postgres 跑 —— 鎖帳單後重數淨額、收據號 trigger、
@@ -77,10 +78,10 @@ run('記收款的交易對真 Postgres（#1778）', () => {
 
   /** 一張帳單，每個報名一列明細 `amount` 元 */
   async function invoice(orgId: string, studentId: string, enrollmentIds: string[], amount = 3000) {
-    const invoiceId = await one(`INSERT INTO invoices (org_id, student_id) VALUES ($1, $2)`, [
-      orgId,
-      studentId,
-    ]);
+    const invoiceId = await one(
+      `INSERT INTO invoices (org_id, campus_id, student_id) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [orgId, studentId],
+    );
     for (const e of enrollmentIds) {
       await q(
         `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount) VALUES ($1, 'tuition', $2, $3)`,

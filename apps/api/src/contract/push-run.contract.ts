@@ -6,6 +6,7 @@ import { runPush } from '../lib/push-run';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { toB64u } from '../lib/web-push';
 import { SEED_PARENT_USER } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * #1661：通知排程對真 Postgres 跑 —— 收件人推導、去重、未繳清、push_status（含 skipped），這些是 SQL 語意。
@@ -71,7 +72,7 @@ run('推播排程對真 Postgres（#1661）', () => {
   /** 到期日 = 今天 + days 的未繳帳單（一筆 1000 元明細） */
   const invoice = async (days: number) => {
     const id = await one(
-      `INSERT INTO invoices (org_id, student_id, due_date) VALUES ($1, $2, $3::date + $4::int)`,
+      `INSERT INTO invoices (org_id, campus_id, student_id, due_date) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2, $3::date + $4::int)`,
       [orgId, studentId, today, days],
     );
     await q(`INSERT INTO invoice_items (invoice_id, type, amount) VALUES ($1, 'tuition', 1000)`, [

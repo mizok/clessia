@@ -42,6 +42,7 @@ const invoice = (overrides: Partial<ParentInvoice> = {}): ParentInvoice => ({
   invoiceNo: 'INV-2611-417',
   issuedAt: '2026-11-01',
   dueDate: '2026-11-13',
+  campusName: '文山旗艦校',
   status: 'unpaid',
   total: 4800,
   netPaid: 0,

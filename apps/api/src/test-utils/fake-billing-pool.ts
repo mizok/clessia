@@ -12,6 +12,15 @@
 
 type Row = Record<string, unknown>;
 
+/** fixture 的餐沒寫分校時算這間；多校的測試要自己寫 `campus_id` */
+export const FAKE_CAMPUS = 'fake-campus';
+const campusOf = (row: Row) => (row['campus_id'] as string | undefined) ?? FAKE_CAMPUS;
+const unbilledMeal = (m: Row, through: string, scope: string[] | null) =>
+  (m['meal_date'] as string) <= through &&
+  Boolean(m['ordered'] && m['chargeable']) &&
+  m['invoice_item_id'] === null &&
+  (scope === null || scope.includes(campusOf(m)));
+
 interface SupabaseLike {
   from(table: string): Record<string, (...args: unknown[]) => unknown>;
 }
@@ -76,31 +85,18 @@ export function fakeBillingPool(opts: {
         })),
       };
     }
-    if (sql.includes('select distinct m.student_id') && !sql.includes('is not null')) {
-      const [, through] = params as [string, string];
-      const students = opts
-        .rows('meal_records')
-        .filter(
-          (m) =>
-            (m['meal_date'] as string) <= through &&
-            m['ordered'] &&
-            m['chargeable'] &&
-            m['invoice_item_id'] === null,
-        )
-        .map((m) => m['student_id']);
-      return { rows: [...new Set(students)].map((id) => ({ student_id: id })) };
-    }
-    if (sql.includes('select distinct e.student_id')) {
-      const [, studentIds, scope] = params as [string, string[], string[]];
-      const students = opts
-        .rows('enrollments')
-        .filter(
-          (e) =>
-            studentIds.includes(e['student_id'] as string) &&
-            scope.includes((e['classes'] as Row | null)?.['campus_id'] as string),
-        )
-        .map((e) => e['student_id']);
-      return { rows: [...new Set(students)].map((id) => ({ student_id: id })) };
+    if (sql.includes('select distinct m.student_id, m.campus_id')) {
+      const [, through, scope] = params as [string, string, string[] | null];
+      const groups = new Map(
+        opts
+          .rows('meal_records')
+          .filter((m) => unbilledMeal(m, through, scope))
+          .map((m) => [
+            `${m['student_id']}|${campusOf(m)}`,
+            { student_id: m['student_id'], campus_id: campusOf(m) },
+          ]),
+      );
+      return { rows: [...groups.values()] };
     }
     if (sql.includes('select m.invoice_item_id, sum(m.unit_price)')) {
       const [, itemIds] = params as [string, string[]];
@@ -133,7 +129,7 @@ export function fakeBillingPool(opts: {
     }
     if (sql.includes('for update')) return { rows: [] };
     if (sql.includes('insert into public.invoices')) {
-      const [orgId, studentId, issuedAt, dueDate, note, userId] = params;
+      const [orgId, studentId, issuedAt, dueDate, note, userId, campusId] = params;
       const id = `fake-invoice-${++seq}`;
       await run(
         opts.client.from('invoices')['insert']!({
@@ -144,6 +140,7 @@ export function fakeBillingPool(opts: {
           due_date: dueDate,
           note,
           created_by: userId,
+          campus_id: campusId,
         }),
       );
       return { rows: [{ id }] };
@@ -188,7 +185,7 @@ export function fakeBillingPool(opts: {
       return { rows: [{ id }] };
     }
     if (sql.includes('with stamped as')) {
-      const [itemId, orgId, studentId, through] = params as string[];
+      const [itemId, orgId, studentId, through, campusId] = params as string[];
       const q = opts.client.from('meal_records')['update']!({ invoice_item_id: itemId }) as Record<
         string,
         (...a: unknown[]) => unknown
@@ -197,6 +194,10 @@ export function fakeBillingPool(opts: {
       for (const [method, args] of [
         ['eq', ['org_id', orgId]],
         ['eq', ['student_id', studentId]],
+        // 沒寫分校的 fixture 當成 {@link FAKE_CAMPUS}，那時不能下這個條件
+        ...(opts.rows('meal_records').some((m) => m['campus_id'])
+          ? [['eq', ['campus_id', campusId]] as const]
+          : []),
         ['lte', ['meal_date', through]],
         ['eq', ['ordered', true]],
         ['eq', ['chargeable', true]],
@@ -229,33 +230,27 @@ export function fakeBillingPool(opts: {
     }
     // 預覽（POST /preview）：待開餐費的份數與合計、已蓋章的學生、有處理中續課異動的學生
     if (sql.includes('count(*)::int as records')) {
-      const [, studentIds, through] = params as [string, string[], string];
-      const rows = opts
-        .rows('meal_records')
-        .filter(
-          (m) =>
-            studentIds.includes(m['student_id'] as string) &&
-            (m['meal_date'] as string) <= through &&
-            m['ordered'] &&
-            m['chargeable'] &&
-            m['invoice_item_id'] === null,
-        );
+      const [, through, scope] = params as [string, string, string[] | null];
+      const rows = opts.rows('meal_records').filter((m) => unbilledMeal(m, through, scope));
       const total = rows.reduce((s, m) => s + Number(m['unit_price']), 0);
       return { rows: [{ records: rows.length, total: String(total) }] };
     }
     if (sql.includes('m.invoice_item_id is not null')) {
-      const [, start, end] = params as [string, string, string];
+      const [, start, end, scope] = params as [string, string, string, string[] | null];
       const students = opts
         .rows('meal_records')
         .filter(
           (m) =>
             (m['meal_date'] as string) >= start &&
             (m['meal_date'] as string) <= end &&
-            m['invoice_item_id'] !== null,
+            m['invoice_item_id'] !== null &&
+            (scope === null || scope.includes(campusOf(m))),
         )
         .map((m) => m['student_id']);
       return { rows: [...new Set(students)].map((id) => ({ student_id: id })) };
     }
+    // 待繳費報名的首期單（#2924 A10）：單元測試的 fixture 沒有這種人，語意由契約釘
+    if (sql.includes("e.status = 'pending_payment'")) return { rows: [] };
     if (sql.includes('select distinct r.student_id')) {
       const [orgId, studentIds] = params as [string, string[]];
       const students = opts

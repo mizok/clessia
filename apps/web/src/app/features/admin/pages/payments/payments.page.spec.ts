@@ -2492,27 +2492,6 @@ describe('PaymentsPage', () => {
       expect(text()).not.toContain('筆報名還沒開第一張帳單');
     });
 
-    it('F 跨校帳單（campusCount ≥ 2）：期別後「· 跨校 ›」、讀屏寫「跨校帳單」；單校不寫', async () => {
-      invoices.list.mockReturnValue(
-        of(
-          listResponse([
-            invoice({ id: 'x', campusCount: 2 }),
-            invoice({ id: 'y', studentId: 'stu-2', campusCount: 1 }),
-          ]),
-        ),
-      );
-      component['load']();
-      await render();
-      const periods = [...host().querySelectorAll('[data-testid="invoice-period"]')];
-      expect(periods.map((p) => p.textContent?.trim())).toEqual([
-        // 替身帳單沒有明細，期別只剩到期日（現況的寫法）
-        '· 8/15 到期 · 跨校 ›',
-        '· 8/15 到期 ›',
-      ]);
-      expect(periods[0]!.getAttribute('aria-label')).toContain('，跨校帳單，看 陳小明 的帳單');
-      expect(periods[1]!.getAttribute('aria-label')).not.toContain('跨校');
-    });
-
     it('I 跨午夜：「今天」變了就重讀 summary、逾期列表、待辦（不清畫面）', async () => {
       const clock = TestBed.inject(SystemClockService) as unknown as {
         baseServerEpochMs: { set(v: number): void };

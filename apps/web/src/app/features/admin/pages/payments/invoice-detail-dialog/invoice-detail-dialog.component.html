@@ -59,10 +59,6 @@
       @if (overdue()) {
         <app-status-dot tone="overdue">逾期 {{ overdueDays() }} 天</app-status-dot>
       }
-      @if ((invoice().campusCount ?? 0) >= 2) {
-        <!-- D12：跨校帳單在它沾到的每一校都列、金額各算一次 -->
-        <app-status-dot tone="inactive">跨校</app-status-dot>
-      }
     </div>
 
     <!-- 手機兩欄、桌機一排 -->

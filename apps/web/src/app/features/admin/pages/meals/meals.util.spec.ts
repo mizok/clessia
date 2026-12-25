@@ -25,6 +25,7 @@ function row(overrides: Partial<MealRosterRow> = {}): MealRosterRow {
     classNames: [],
     mealDate: '2026-08-30',
     mealDefault: false,
+    otherCampusName: null,
     note: null,
     recordId: null,
     ordered: null,
@@ -57,6 +58,7 @@ describe('rosterToDraft', () => {
       [
         row({
           mealDefault: true,
+          otherCampusName: null,
           recordId: 'r1',
           ordered: false,
           chargeable: false,
@@ -384,6 +386,7 @@ describe('mealRangeCsv', () => {
     classNames: [],
     mealDate: '2026-10-02',
     mealDefault: false,
+    otherCampusName: null,
     recordId: 'm1',
     ordered: true,
     chargeable: true,
@@ -442,6 +445,7 @@ describe('aggregateMonth', () => {
     classNames: [],
     mealDate: '2026-12-02',
     mealDefault: false,
+    otherCampusName: null,
     recordId: 'r',
     ordered: true,
     chargeable: true,

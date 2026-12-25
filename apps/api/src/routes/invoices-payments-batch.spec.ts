@@ -33,9 +33,7 @@ const inv = (id: string, campusId: string) => ({
   issued_at: '2026-07-01',
   due_date: '2026-07-15',
   students: { name: '小明', grade: null },
-  // 分校範圍的 embed（INVOICE_SCOPE_EMBED）：學生在這個分校有報名
-  scope_student: { enrollments: [{ classes: { campus_id: campusId } }] },
-  scope_items: [],
+  campus_id: campusId,
   invoice_items: [],
   payment_records: [],
 });

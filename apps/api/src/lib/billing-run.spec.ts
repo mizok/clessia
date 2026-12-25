@@ -4,7 +4,7 @@ import {
   classEndsWithin,
   detectEnrollmentsWithoutBillingMode,
   detectMealItemAnomalies,
-  groupByStudent,
+  planBills,
   planTuitionItems,
 } from './billing-run';
 
@@ -13,6 +13,7 @@ const period = { start: '2026-03-01', end: '2026-03-31' };
 const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]> = {}) => ({
   enrollmentId: 'e1',
   studentId: 's1',
+  campusId: 'c1',
   fullAmount: 4500,
   waivedNote: null,
   effectiveFrom: '2026-01-01',
@@ -136,8 +137,8 @@ describe('planTuitionItems', () => {
         period,
       ),
     ).toEqual([
-      { enrollmentId: 'e1', studentId: 's1', amount: 0, note: '老闆親戚，免學費' },
-      { enrollmentId: 'e2', studentId: 's1', amount: 0, note: '清寒' },
+      { enrollmentId: 'e1', studentId: 's1', campusId: 'c1', amount: 0, note: '老闆親戚，免學費' },
+      { enrollmentId: 'e2', studentId: 's1', campusId: 'c1', amount: 0, note: '清寒' },
     ]);
   });
 
@@ -155,21 +156,33 @@ describe('planTuitionItems', () => {
   });
 });
 
-describe('groupByStudent', () => {
-  // 一生一週期一張帳單：收費袋是一個小孩一袋，多子女合繳也是拆開記（規則 4、6）
-  it('同一個學生的多筆明細併成一張', () => {
-    const grouped = groupByStudent([
-      { studentId: 's1', amount: 100 },
-      { studentId: 's2', amount: 200 },
-      { studentId: 's1', amount: 300 },
-    ]);
-
-    expect(grouped.size).toBe(2);
-    expect(grouped.get('s1')).toHaveLength(2);
+describe('planBills（一張帳單只屬於一間分校，#3298）', () => {
+  const item = (studentId: string, campusId: string, enrollmentId: string) => ({
+    enrollmentId,
+    studentId,
+    campusId,
+    amount: 100,
+    note: null,
   });
 
-  it('沒有明細就沒有那個學生 —— 不會開出空帳單', () => {
-    expect(groupByStudent([]).size).toBe(0);
+  it('同校兩班併成一張；跨校每校各一張；餐費進訂餐的那一校', () => {
+    const bills = planBills(
+      [item('s1', 'c1', 'e1'), item('s1', 'c1', 'e2'), item('s1', 'c2', 'e3')],
+      [{ studentId: 's1', campusId: 'c2' }],
+    );
+    expect(
+      bills.map((b) => [b.studentId, b.campusId, b.tuition.map((t) => t.enrollmentId), b.withMeal]),
+    ).toEqual([
+      ['s1', 'c1', ['e1', 'e2'], false],
+      ['s1', 'c2', ['e3'], true],
+    ]);
+  });
+
+  it('只有餐費也開一張；什麼都沒有就不開', () => {
+    expect(planBills([], [{ studentId: 's1', campusId: 'c1' }])).toEqual([
+      { studentId: 's1', campusId: 'c1', tuition: [], withMeal: true },
+    ]);
+    expect(planBills([], [])).toEqual([]);
   });
 });
 

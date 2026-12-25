@@ -5,6 +5,7 @@ import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **收款日、開立日、繳費期限、訂餐日期的邊界**（擁有者 12-25 R31，#3368），走真的路由、對真的本機 DB 跑。
@@ -135,7 +136,7 @@ run('日期邊界（#3368）', () => {
   };
   const newInvoice = async (issuedAt = today, amount = 1000) => {
     const id = await one(
-      'insert into invoices (org_id, student_id, issued_at) values ($1, $2, $3)',
+      `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
       [ctx.orgId, student, issuedAt],
     );
     await q("insert into invoice_items (invoice_id, type, amount) values ($1, 'misc', $2)", [

@@ -5,6 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **開帳預覽的 SQL 條件**（開帳入口搬家 12-07，#2856 二讀），對真的本機 Postgres 跑。
@@ -147,14 +148,14 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       item: string | null = null,
     ) =>
       q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
-         values ($1, $2, $3, true, $4, 65, $5)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, $4, 65, $5)`,
         [ctx.orgId, studentId, day, chargeable, item],
       );
     const runInvoice = (studentId: string, voided: boolean) =>
       one(
-        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, note, voided_at, void_reason)
-         values ($1, $2, '2026-03-01', '2026-03-15', $3, '2026-03 帳務作業', $4, $5)`,
+        `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by, note, voided_at, void_reason)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-03-01', '2026-03-15', $3, '2026-03 帳務作業', $4, $5)`,
         [
           ctx.orgId,
           studentId,
@@ -173,8 +174,8 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     await renewal(fx.month, monthEnrollment, 'pending');
     // 甲另有一份 3 月的餐已經開進（手動開的）帳單：不進餐費合計，也不算這個月開帳開過
     const manual = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by, note)
-       values ($1, $2, '2026-03-10', '2026-03-24', $3, '補登便當')`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by, note)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-03-10', '2026-03-24', $3, '補登便當')`,
       [ctx.orgId, fx.month, ctx.userId],
     );
     const manualItem = await one(
@@ -205,8 +206,8 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     const manualStudent = await student('期繳手動戊');
     const manualEnrollment = await enroll(manualStudent, 'period');
     const manualPeriodInvoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by, note)
-       values ($1, $2, '2026-02-01', '2026-02-15', $3, '補開學費')`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by, note)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-02-01', '2026-02-15', $3, '補開學費')`,
       [ctx.orgId, manualStudent, ctx.userId],
     );
     await q(
@@ -344,8 +345,8 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
         [ctx.orgId, over.klass ?? fx.klass, studentId, over.status ?? 'pending_payment', template],
       );
       const invoice = await one(
-        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, note)
-         values ($1, $2, '2026-01-20', '2026-02-03', $3, '首期')`,
+        `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by, note)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-01-20', '2026-02-03', $3, '首期')`,
         [ctx.orgId, studentId, ctx.userId],
       );
       await q(

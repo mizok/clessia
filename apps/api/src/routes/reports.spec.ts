@@ -47,8 +47,8 @@ function invoiceRow(f: InvoiceFixture) {
     id: f.id,
     issued_at: f.issuedAt,
     due_date: f.dueDate,
-    // 帳單的學生報在 campusId 那個分校（#2493 R8：受限者的第二條判準）
-    scope_student: { enrollments: [{ classes: { campus_id: f.campusId } }] },
+    campus_id: f.campusId,
+    campuses: { name: f.campusName },
     invoice_items: [
       f.mealOnly
         ? { amount: f.amount, enrollments: null }
@@ -179,9 +179,7 @@ describe('GET /api/reports/revenue —— 逾期分類的基準日是台北，�
 describe('GET /api/reports/revenue —— 分校範圍要把別校的錢擋在報表外', () => {
   /**
    * 受限管理員（只管中正分校）的報表**不能包含大安分校的金額**。
-   * `matchesFilter` 的範圍判準跟篩選相反：篩選是「沾到就算」，範圍是「沾到就不能看」
-   * （reports.ts:105-110）—— 一張帳單只要有任何一筆明細在範圍外就整張看不到，
-   * 否則跨校帳單會變成看見別校金額的側管道。
+   * 看帳單自己的 `campus_id`（#3298），跟帳單頁同一支 `invoiceInScope`。
    */
   it('只管中正分校的人看不到大安分校的帳單金額', async () => {
     const body = await revenue(
@@ -213,8 +211,7 @@ describe('GET /api/reports/revenue —— 分校範圍要把別校的錢擋在�
     expect(body.groups.map((g) => g.key)).toEqual(['中正分校']);
   });
 
-  // #2493 R8：只有餐費（沒有班）的帳單推不出分校 —— 原本 contexts 為空就直接通過，
-  // 別校學生的餐費算進受限者的營收。現在看帳單學生的報名
+  // #2493 R8：只有餐費（沒有班）的帳單也看帳單自己的分校
   it('別校學生只有餐費的帳單，受限者的報表不算進去', async () => {
     const body = await revenue(
       [
@@ -443,31 +440,13 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
   const base = { issuedAt: '2026-09-01', dueDate: '2026-09-30', paid: 0 };
   const mine = { ...base, campusId: CAMPUS_MINE, campusName: '中正分校' };
   const theirs = { ...base, campusId: CAMPUS_THEIRS, campusName: '大安分校' };
-  const enrolledAt = (...campuses: [string, string][]) => ({
-    enrollments: campuses.map(([campus_id, name]) => ({
-      classes: { campus_id, campuses: { name } },
-    })),
-  });
-  const MINE: [string, string] = [CAMPUS_MINE, '中正分校'];
-  const THEIRS: [string, string] = [CAMPUS_THEIRS, '大安分校'];
+  // 五張：中正 3000＋500＋2、大安 70＋11
   const rows = [
     invoiceRow({ ...mine, id: 'tuition', amount: 3000 }),
-    {
-      ...invoiceRow({ ...mine, id: 'misc', amount: 500, mealOnly: true }),
-      scope_student: enrolledAt(MINE),
-    },
-    {
-      ...invoiceRow({ ...theirs, id: 'misc-theirs', amount: 70, mealOnly: true }),
-      scope_student: enrolledAt(THEIRS),
-    },
-    {
-      ...invoiceRow({ ...mine, id: 'misc-both', amount: 11, mealOnly: true }),
-      scope_student: enrolledAt(MINE, THEIRS),
-    },
-    {
-      ...invoiceRow({ ...mine, id: 'misc-none', amount: 2, mealOnly: true }),
-      scope_student: enrolledAt(),
-    },
+    invoiceRow({ ...mine, id: 'misc', amount: 500, mealOnly: true }),
+    invoiceRow({ ...theirs, id: 'misc-theirs', amount: 70, mealOnly: true }),
+    invoiceRow({ ...theirs, id: 'meal-theirs', amount: 11, mealOnly: true }),
+    invoiceRow({ ...mine, id: 'meal', amount: 2, mealOnly: true }),
   ];
 
   async function report(query: string) {
@@ -477,13 +456,12 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
     return (await res.json()) as { summary: Figures; groups: Array<Figures & { key: string }> };
   }
 
-  /** 帳單頁色面「9 月開出」：同一批列餵給 /api/invoices/summary（別名欄位照它的 select 補上） */
+  /** 帳單頁色面「9 月開出」：同一批列餵給 /api/invoices/summary */
   async function paymentsPageBilled(campusId: string) {
-    const invoices = rows.map((r) => ({ ...r, scope_items: r.invoice_items }));
     const page: Record<string, unknown> = {
-      then: (resolve: (v: unknown) => unknown) => resolve({ data: invoices, error: null }),
+      then: (resolve: (v: unknown) => unknown) => resolve({ data: rows, error: null }),
     };
-    for (const op of ['select', 'eq', 'order', 'range']) page[op] = () => page;
+    for (const op of ['select', 'eq', 'in', 'order', 'range']) page[op] = () => page;
     const app = new Hono();
     app.use('*', async (c, next) => {
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
@@ -497,20 +475,19 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
     return ((await res.json()) as { month: { billed: number } }).month.billed;
   }
 
-  it('雜項帳單算進學生報名的分校；兩頁同一個數字', async () => {
-    expect((await report(`&campusId=${CAMPUS_MINE}`)).summary.billed).toBe(3511);
-    expect(await paymentsPageBilled(CAMPUS_MINE)).toBe(3511);
+  it('雜項帳單算進帳單自己的分校；兩頁同一個數字，各校加總＝全部（#3298）', async () => {
+    expect((await report(`&campusId=${CAMPUS_MINE}`)).summary.billed).toBe(3502);
+    expect(await paymentsPageBilled(CAMPUS_MINE)).toBe(3502);
     expect((await report(`&campusId=${CAMPUS_THEIRS}`)).summary.billed).toBe(81);
     expect(await paymentsPageBilled(CAMPUS_THEIRS)).toBe(81);
+    expect((await report('')).summary.billed).toBe(3502 + 81);
   });
 
-  it('依分校分組：雜項進學生的分校、兩校都報名進（跨分校）、沒報名進（未分類）；小計加得回總計', async () => {
+  it('依分校分組：每張帳單都有分校，沒有（跨分校）也沒有（未分類）；小計加得回總計', async () => {
     const { summary, groups } = await report('&groupBy=campus');
     expect(Object.fromEntries(groups.map((g) => [g.key, g.billed]))).toEqual({
-      中正分校: 3500,
-      大安分校: 70,
-      '（跨分校）': 11,
-      '（未分類）': 2,
+      中正分校: 3502,
+      大安分校: 81,
     });
     expect(summary.billed).toBe(3583);
   });
@@ -523,12 +500,8 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
     });
   });
 
-  // 學生報在 A 校、明細是 B 校的班：判準要看明細的班，只看學生的報名會放行別校的金額
-  describe('學生在本校有報名、明細是別校的班', () => {
-    const crossed = {
-      ...invoiceRow({ ...theirs, id: 'crossed', amount: 77000, paid: 40000 }),
-      scope_student: enrolledAt(MINE),
-    };
+  describe('別校的帳單', () => {
+    const crossed = invoiceRow({ ...theirs, id: 'crossed', amount: 77000, paid: 40000 });
     const own = invoiceRow({ ...mine, id: 'own', amount: 3000, paid: 1000 });
     const paid = [
       { kind: 'payment', amount: 40000, paid_at: '2026-09-05', note: null, invoices: crossed },
@@ -558,7 +531,7 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
       expect(await summaryOf(null)).toMatchObject({ billed: 80000, received: 41000 });
     });
 
-    it('選本校：只在別校有明細的帳單不列；選別校才列', async () => {
+    it('選本校不列；選別校才列', async () => {
       expect(await summaryOf(null, `&campusId=${CAMPUS_MINE}`)).toMatchObject({
         billed: 3000,
         received: 1000,
@@ -570,7 +543,7 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
     });
   });
 
-  it('CSV：雜項帳單的分校寫學生報名的分校，課程是（未分類），跟畫面的分組一致', async () => {
+  it('CSV：雜項帳單的分校寫帳單自己的分校，課程是（未分類），跟畫面的分組一致', async () => {
     const misc = rows.find((r) => r.id === 'misc');
     const csv = await (
       await appWith([], null, [

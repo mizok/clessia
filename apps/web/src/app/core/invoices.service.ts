@@ -148,11 +148,6 @@ export interface Invoice {
    */
   lastContactAt?: string | null;
   /**
-   * #2735 D12：明細有班的分校數，兩間以上＝跨校帳單。列表、依學生分組、單張詳情帶；
-   * 沒帶分校條件時是 null（算不出來）。收款回應沒有這個欄位（undefined）
-   */
-  campusCount?: number | null;
-  /**
    * R5-7：家長「我已轉帳」回報、等櫃檯確認的那一筆（一張同時只有一筆）。列表、依學生分組、單張詳情帶；
    * 只在未繳清的帳單上有。收款回應沒有這個欄位（undefined）。回報不等於收款
    */
@@ -196,8 +191,8 @@ export interface InvoiceQueryParams {
   /** 只吃 uuid；姓名關鍵字用 `search` */
   studentId?: string;
   /**
-   * 只看這間分校的帳單（#1314 DB-campus）。後端跟受限範圍取交集、走帳單的分校判準：
-   * 跨校帳單選哪一校都不見、跨校學生的純餐費單兩校都見 —— 各校加總不等於全部分校
+   * 只看這間分校的帳單（#1314 DB-campus）。後端跟受限範圍取交集；一張帳單只屬於一間分校（#3298），
+   * 各校加總＝全部分校
    */
   campusId?: string;
   /** 學生姓名、任一位家長姓名、或帳單編號（部分比對；#1314 (a)、#1459） */
@@ -285,6 +280,8 @@ export interface CreateInvoiceItemInput {
 
 export interface CreateInvoiceInput {
   studentId: string;
+  /** 算哪間分校（#3298） */
+  campusId?: string;
   issuedAt?: string;
   /** 沒給的話後端用 org 的 `invoice_due_days` 算（預設 14 天） */
   dueDate?: string | null;

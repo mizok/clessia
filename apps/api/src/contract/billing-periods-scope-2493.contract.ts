@@ -6,6 +6,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **#2493：待開單（upcoming-unbilled）只算受限者自己分校的期繳生與已開單**（保留類：授權範圍），
@@ -136,7 +137,7 @@ run('#2493 待開單看分校範圍', () => {
     )[0]!.student_id;
     const invoice = await one(
       // 期 run 開出的單（備註「〔期名〕帳務作業」）才算開帳跑過（④：手動開的不算）
-      "insert into invoices (org_id, student_id, issued_at, due_date, created_by, note) values ($1, $2, current_date, current_date + 14, $3, '〔P2〕帳務作業')",
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by, note) values ($1, ${STUDENT_CAMPUS_SQL}, $2, current_date, current_date + 14, $3, '〔P2〕帳務作業')`,
       [ctx.orgId, c2Student, ctx.userId],
     );
     await q(

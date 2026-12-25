@@ -7,6 +7,7 @@ import { loadLeaveStreaks, notifyLeaveStreaks } from '../lib/leave-streak';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import leaveStreaksRoute from '../routes/leave-streaks';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * #1732 連續請假偵測對真 DB：替身不解析 select，`events!inner` 上的日期條件、`classes!inner`、
@@ -131,8 +132,8 @@ run('連續請假偵測對真 DB（#1732）', () => {
     );
     // a 的餐：週一訂了收費、週三訂了不收費
     await q(
-      `INSERT INTO meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       VALUES ($1, $2, $3, true, true, 80), ($1, $2, $4, true, false, 80)`,
+      `INSERT INTO meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, true, 80), ($1, $2, $4, true, false, 80)`,
       [orgId, st.a, MON, WED],
     );
   }, 60_000);

@@ -747,16 +747,12 @@
         class="block min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-sm text-zinc-600 underline decoration-zinc-300 underline-offset-4 hover:text-zinc-900 hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent-500 wide:min-h-0"
         data-testid="invoice-period"
         [attr.aria-label]="
-          chapterPeriod(invoice) +
-          ((invoice.campusCount ?? 0) >= 2 ? '，跨校帳單' : '') +
-          '，看 ' +
-          (invoice.studentName ?? '未知學生') +
-          ' 的帳單'
+          chapterPeriod(invoice) + '，看 ' + (invoice.studentName ?? '未知學生') + ' 的帳單'
         "
         (click)="openDetail(invoice)"
       >
-        <!-- 期別＋跨校（D12：跨校單在它沾到的每一校都列、金額各算一次）＋「›」看得出能點（D8） -->
-        {{ chapterPeriod(invoice) }}{{ (invoice.campusCount ?? 0) >= 2 ? ' · 跨校' : '' }} ›
+        <!-- 期別＋「›」看得出能點（D8） -->
+        {{ chapterPeriod(invoice) }} ›
       </button>
       <span
         class="inline-flex items-center gap-1 text-md tabular-nums"

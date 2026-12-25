@@ -59,6 +59,7 @@ const inv = (over: Partial<Inv> = {}): Inv => ({
   total: 4800,
   netPaid: 2000,
   voidedAt: null,
+  campusName: '文山旗艦校',
   items: [item()],
   payments: [pay()],
   createdAt: '2026-11-01T00:00:00.000Z',

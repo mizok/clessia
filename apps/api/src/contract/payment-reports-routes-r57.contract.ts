@@ -6,6 +6,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **R5-7 家長「我已轉帳」回報的路由**（保留類：收款路徑＋授權範圍），對真的本機 PostgREST＋Postgres 跑。
@@ -132,10 +133,10 @@ run('R5-7 家長回報已轉帳的路由', () => {
     fx.s2Enrollment = c2.enrollment;
     fx.s1 = c1.id;
     const invoice = async (s: { id: string; enrollment: string }, month: string) => {
-      const id = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-        ctx.orgId,
-        s.id,
-      ]);
+      const id = await one(
+        `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+        [ctx.orgId, s.id],
+      );
       await q(
         `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
          values ($1, 'tuition', $2, 1000, $3)`,
@@ -416,10 +417,10 @@ run('R5-7 家長回報已轉帳的路由', () => {
     // 「今天」是伺服器的台北今天：期間用相對日期，才不會過期（test:timetravel）
     const now = await period('本學期', 'current_date - 30', 'current_date + 60');
     const prev = await period('上學期', 'current_date - 200', 'current_date - 31');
-    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.s2,
-    ]);
+    const inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.s2],
+    );
     await q(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, billing_period_id)
        values ($1, 'tuition', $2, 5000, $3), ($1, 'tuition', $2, 5000, $4)`,

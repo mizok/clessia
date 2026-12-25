@@ -1,3 +1,4 @@
+import { studentCampusSql } from '../test-utils/student-campus-sql';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -128,8 +129,8 @@ run('帳務作業在大校規模下（#1934）', () => {
       [ctx.orgId, klass!.id, ENROLLMENTS],
     );
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, s.id, date '2026-03-01' + d, true, true, 65
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${studentCampusSql('$1', 's.id')}, s.id, date '2026-03-01' + d, true, true, 65
          from (select id from students where org_id = $1 order by id limit $2::int) s
          cross join generate_series(0, $3::int - 1) d`,
       [ctx.orgId, MEAL_STUDENTS, MEAL_DAYS],
@@ -161,8 +162,8 @@ run('帳務作業在大校規模下（#1934）', () => {
     );
     scoped.insider = insider!.id;
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, s, date '2026-04-01' + d, true, true, 65
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${studentCampusSql('$1', 's')}, s, date '2026-04-01' + d, true, true, 65
          from unnest(array[$2::uuid, $3::uuid]) s cross join generate_series(0, 4) d`,
       [ctx.orgId, outsider!.id, insider!.id],
     );

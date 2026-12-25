@@ -16,6 +16,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **#2493 上半：帳單 8 支舊端點的分校範圍契約認領**（保留類：授權範圍＋金額），對真的本機 PostgREST＋Postgres 跑。
@@ -111,10 +112,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
        values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, klass, fx.s2],
     );
-    fx.inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.s2,
-    ]);
+    fx.inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.s2],
+    );
     fx.item = await one(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
        values ($1, 'tuition', $2, 1000, '2026-01-01')`,
@@ -136,10 +137,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
        values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, class1, own.s1],
     );
-    own.inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      own.s1,
-    ]);
+    own.inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, own.s1],
+    );
     await q(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
        values ($1, 'tuition', $2, 1000, '2026-01-01')`,
@@ -288,10 +289,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
     expect((await call('all', del![0], del![1], del![2])).status).toBe(200);
     // 作廢打一張沒有明細的新單：有收款的單不能作廢（409）；作廢單的明細被 trigger
     // guard_voided_invoice_children 鎖住，afterAll 刪不掉（#2582 CI 23514）
-    const bare = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.s2,
-    ]);
+    const bare = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.s2],
+    );
     expect((await call('all', 'POST', `/${bare}/void`, { reason: '契約作廢' })).status).toBe(200);
   });
 
@@ -352,10 +353,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
     ).toBe(201);
     expect((await call('c1', 'DELETE', `/${own.inv}/items/${meal}`)).status).toBe(200);
     // 作廢打沒有明細的新單（理由同上一條）
-    const bare = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      own.s1,
-    ]);
+    const bare = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, own.s1],
+    );
     expect((await call('c1', 'POST', `/${bare}/void`, { reason: '契約作廢' })).status).toBe(200);
   });
 
@@ -385,8 +386,8 @@ run('#2493 帳單舊端點看分校範圍', () => {
       // 同一位 205 張（超過舊的 pageSize 200），每張 C2 學費 100、其中 5 張收了 40
       await q(
         `with inv as (
-           insert into invoices (org_id, student_id, due_date)
-           select $1, $2, date '2026-01-10' from generate_series(1, 205) returning id
+           insert into invoices (org_id, campus_id, student_id, due_date)
+           select $1, ${STUDENT_CAMPUS_SQL}, $2, date '2026-01-10' from generate_series(1, 205) returning id
          )
          insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
          select id, 'tuition', $3, 100, '2026-01-01' from inv`,
@@ -400,7 +401,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
       );
       // 再一張作廢的（學費 777，金額獨一）：待繳不算它（#898），byStatus.void 數到它（審核 B3）
       const voided = await one(
-        "insert into invoices (org_id, student_id, due_date) values ($1, $2, date '2026-01-10')",
+        `insert into invoices (org_id, campus_id, student_id, due_date) values ($1, ${STUDENT_CAMPUS_SQL}, $2, date '2026-01-10')`,
         [ctx.orgId, big],
       );
       await q(

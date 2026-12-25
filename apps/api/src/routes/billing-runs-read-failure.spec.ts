@@ -29,9 +29,6 @@ const healthy: Resolve = (table, ops) => {
     return { data: { id: PERIOD, start_date: '2026-03-01', end_date: '2026-03-31' } };
   }
   if (table === 'enrollments' && ops.includes('is')) return { data: [] };
-  if (table === 'enrollments' && ops.filter((o) => o === 'in').length === 2) {
-    return { data: [{ student_id: 's1' }] }; // 受限者的餐費學生
-  }
   if (table === 'enrollments') {
     return {
       data: [
@@ -42,6 +39,7 @@ const healthy: Resolve = (table, ops) => {
           effective_to: null,
           agreed_amount: 3000,
           fee_templates: null,
+          classes: { campus_id: CAMPUS },
         },
       ],
     };
@@ -110,6 +108,7 @@ function tableFake(fail: (table: string, ops: string[]) => boolean) {
 function poolFor(client: unknown, fail?: string) {
   const meal = {
     student_id: 's1',
+    campus_id: CAMPUS,
     meal_date: '2026-03-10',
     ordered: true,
     chargeable: true,
@@ -117,12 +116,7 @@ function poolFor(client: unknown, fail?: string) {
     unit_price: 70,
   };
   return fakeBillingPool({
-    rows: (t) =>
-      t === 'meal_records'
-        ? [meal]
-        : t === 'enrollments'
-          ? [{ student_id: 's1', classes: { campus_id: CAMPUS } }]
-          : [],
+    rows: (t) => (t === 'meal_records' ? [meal] : []),
     client: client as never,
     fail: fail ? (sql) => sql.includes(fail) : undefined,
   });
@@ -153,8 +147,8 @@ const post = (app: Hono, path: string, body?: unknown) =>
 const isRead = (ops: string[]) => !ops.includes('insert') && !ops.includes('update');
 
 describe('POST /api/billing-runs：開帳前的每一段讀取失敗 → 5xx、一筆都不寫（#1934）', () => {
-  const run = (fake: ReturnType<typeof tableFake>, fail?: string, scope: string[] | null = null) =>
-    post(appWith(fake.client, scope, poolFor(fake.client, fail)), '/', { periodMonth: '2026-03' });
+  const run = (fake: ReturnType<typeof tableFake>, fail?: string) =>
+    post(appWith(fake.client, null, poolFor(fake.client, fail)), '/', { periodMonth: '2026-03' });
 
   it('正常劇本會寫（對照組：證明下面的「沒寫」不是因為劇本本來就不寫）', async () => {
     const fake = tableFake(() => false);
@@ -181,13 +175,12 @@ describe('POST /api/billing-runs：開帳前的每一段讀取失敗 → 5xx、�
   });
 
   it.each([
-    ['學費冪等（已開帳的報名）', 'select distinct ii.enrollment_id', null],
-    ['待開餐費的學生', 'select distinct m.student_id', null],
-    ['受限者：餐費學生的分校', 'select distinct e.student_id', [CAMPUS]],
-  ] as const)('%s 讀取失敗（SQL）', async (_label, sql, scope) => {
+    ['學費冪等（已開帳的報名）', 'select distinct ii.enrollment_id'],
+    ['待開餐費的學生', 'select distinct m.student_id'],
+  ] as const)('%s 讀取失敗（SQL）', async (_label, sql) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const fake = tableFake(() => false);
-    const res = await run(fake, sql, scope ? [...scope] : null);
+    const res = await run(fake, sql);
     expect(res.status).toBe(500);
     expect(((await res.json()) as { code: string }).code).toBe('READ_FAILED');
     expect(fake.writes).toEqual([]);
