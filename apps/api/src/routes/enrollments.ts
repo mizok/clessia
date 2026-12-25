@@ -1136,7 +1136,7 @@ const WithdrawalPlanSchema = z
     open: z.array(SettlementInvoiceSchema),
     /** 已經繳清、繳的比上過的多：只提醒 */
     refundable: z.array(SettlementInvoiceSchema.extend({ refund: z.number() })),
-    /** 最後上課日之後訂的餐，那天在這間分校沒有別的課 */
+    /** 最後上課日之後訂的餐，那天沒有別的課 */
     meals: z.array(
       z.object({ date: z.string(), unitPrice: z.number(), invoiceId: z.string().nullable() }),
     ),
