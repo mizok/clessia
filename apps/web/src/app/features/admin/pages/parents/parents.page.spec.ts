@@ -422,6 +422,47 @@ describe('ParentsPage', () => {
       expect(ids()).toEqual(['a', 'b']);
     });
 
+    // #3398（擁有者 R45）：停用／封存前提醒沒人收通知；只提醒，視窗照開
+    describe('停用／封存前提醒沒人收通知（#3398）', () => {
+      const askWith = (action: 'confirmDeactivate' | 'confirmArchive', check: unknown) => {
+        const open = vi
+          .spyOn(injected(DialogService), 'open')
+          .mockReturnValue({ onClose: new Subject() } as never);
+        const deactivateCheck = vi.fn(() => check);
+        Object.assign(parentsServiceMock, { deactivateCheck });
+        (component as unknown as Record<string, (p: unknown) => void>)[action]!({
+          id: 'b',
+          name: '乙',
+        });
+        expect(deactivateCheck).toHaveBeenCalledWith('b');
+        expect(open).toHaveBeenCalledTimes(1);
+        return (open.mock.calls[0]![1] as { data: { message: string } }).data.message;
+      };
+
+      it.each([
+        ['confirmDeactivate', '停用後，小明、小華的停課、調課、繳費通知都沒有家長會收到。'],
+        ['confirmArchive', '封存後，小明、小華的停課、調課、繳費通知都沒有家長會收到。'],
+      ] as const)('%s：有孩子會沒人收，視窗列名字', (action, line) => {
+        const message = askWith(action, of({ childrenWithoutReachableParent: ['小明', '小華'] }));
+        expect(message).toContain('「乙」');
+        expect(message).toContain(line);
+      });
+
+      it('都有別的家長會收：不多寫', () => {
+        const message = askWith('confirmDeactivate', of({ childrenWithoutReachableParent: [] }));
+        expect(message).toBe('確定要停用「乙」嗎？停用後該家長將無法登入系統。');
+      });
+
+      it('查失敗：視窗照開，寫沒查到', () => {
+        const message = askWith(
+          'confirmArchive',
+          throwError(() => new Error('boom')),
+        );
+        expect(message).toContain('「乙」');
+        expect(message).toContain('沒查到孩子有沒有其他家長會收通知，請先自己確認。');
+      });
+    });
+
     // #1314 PA8（A6 parents：停用可以復原）：停用的 toast 帶「復原」＝打啟用；封存、啟用不給
     it.each([
       ['deactivate', true],

@@ -92,17 +92,19 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     expect(close).toHaveBeenCalledWith('copied');
   });
 
-  it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
-    '伺服器回 %s（整批沒寫）：照伺服器的話說，留在第 2 步',
-    (code) => {
-      const { cmp, copyFromClass } = setup();
-      copyFromClass.mockReturnValueOnce(
-        throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
-      );
-      cmp.plan.set({ ...PLAN });
-      cmp.submit();
-      expect(cmp.copyError()).toBe('伺服器說的下一步');
-      expect(cmp.step()).toBe(2);
-    },
-  );
+  it.each([
+    'CLASS_ENDED',
+    'NO_BILLING_PERIOD',
+    'ZERO_AMOUNT_NOTE_REQUIRED',
+    'INVALID_FEE_TEMPLATE',
+  ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在第 2 步', (code) => {
+    const { cmp, copyFromClass } = setup();
+    copyFromClass.mockReturnValueOnce(
+      throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
+    );
+    cmp.plan.set({ ...PLAN });
+    cmp.submit();
+    expect(cmp.copyError()).toBe('伺服器說的下一步');
+    expect(cmp.step()).toBe(2);
+  });
 });

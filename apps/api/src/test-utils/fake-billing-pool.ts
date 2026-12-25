@@ -76,14 +76,13 @@ export function fakeBillingPool(opts: {
         })),
       };
     }
-    if (sql.includes('select distinct m.student_id')) {
-      const [, start, end] = params as [string, string, string];
+    if (sql.includes('select distinct m.student_id') && !sql.includes('is not null')) {
+      const [, through] = params as [string, string];
       const students = opts
         .rows('meal_records')
         .filter(
           (m) =>
-            (m['meal_date'] as string) >= start &&
-            (m['meal_date'] as string) <= end &&
+            (m['meal_date'] as string) <= through &&
             m['ordered'] &&
             m['chargeable'] &&
             m['invoice_item_id'] === null,
@@ -175,7 +174,7 @@ export function fakeBillingPool(opts: {
       return { rows: [] };
     }
     if (sql.includes("values ($1::uuid, 'meal', 0")) {
-      const [invoiceId, periodMonth, note] = params;
+      const [invoiceId, periodMonth] = params;
       const id = `fake-meal-${++seq}`;
       await run(
         opts.client.from('invoice_items')['insert']!({
@@ -184,13 +183,12 @@ export function fakeBillingPool(opts: {
           type: 'meal',
           amount: 0,
           period_month: periodMonth,
-          note,
         }),
       );
       return { rows: [{ id }] };
     }
     if (sql.includes('with stamped as')) {
-      const [itemId, orgId, studentId, start, end] = params as string[];
+      const [itemId, orgId, studentId, through] = params as string[];
       const q = opts.client.from('meal_records')['update']!({ invoice_item_id: itemId }) as Record<
         string,
         (...a: unknown[]) => unknown
@@ -199,8 +197,7 @@ export function fakeBillingPool(opts: {
       for (const [method, args] of [
         ['eq', ['org_id', orgId]],
         ['eq', ['student_id', studentId]],
-        ['gte', ['meal_date', start]],
-        ['lte', ['meal_date', end]],
+        ['lte', ['meal_date', through]],
         ['eq', ['ordered', true]],
         ['eq', ['chargeable', true]],
         ['is', ['invoice_item_id', null]],
@@ -232,14 +229,13 @@ export function fakeBillingPool(opts: {
     }
     // 預覽（POST /preview）：待開餐費的份數與合計、已蓋章的學生、有處理中續課異動的學生
     if (sql.includes('count(*)::int as records')) {
-      const [, studentIds, start, end] = params as [string, string[], string, string];
+      const [, studentIds, through] = params as [string, string[], string];
       const rows = opts
         .rows('meal_records')
         .filter(
           (m) =>
             studentIds.includes(m['student_id'] as string) &&
-            (m['meal_date'] as string) >= start &&
-            (m['meal_date'] as string) <= end &&
+            (m['meal_date'] as string) <= through &&
             m['ordered'] &&
             m['chargeable'] &&
             m['invoice_item_id'] === null,
