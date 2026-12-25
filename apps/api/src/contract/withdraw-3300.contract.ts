@@ -878,6 +878,10 @@ run('退班結算（#3300）', () => {
       expect(await schedule(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
       expect(await cancel(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
       expect(await rowOf(e)).toMatchObject({ effectiveTo: null, scheduledWithdrawal: null });
+      // 只有財務管理就夠，不用學生管理
+      ctx.permissions = ['manage_finance'];
+      expect(await schedule(e)).toMatchObject({ status: 200 });
+      expect((await cancel(e)).status).toBe(200);
     });
 
     it('只管別校或沒被指派分校的：定不了、取消不了，404', async () => {

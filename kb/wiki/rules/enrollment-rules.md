@@ -169,7 +169,7 @@ tags: [rules, enrollment-rules]
      已經開進帳單的，餐費明細一起減。今天的餐一定列出來由行政決定（今天在這間分校上了課就不列）。
    - 家長回報「我已轉帳」還沒對帳的會帶出來提醒，不擋。
 
-10. **預定退班**（擁有者 2026-12-25，#3405；`lib/withdrawal-schedule.ts`）：最後上課日選未來時只定日期，要「財務管理」。
+10. **預定退班**（擁有者 2026-12-25，#3405；`lib/withdrawal-schedule.ts`）：最後上課日選未來時只定日期，權限同第 9 點（只看「財務管理」）。
     - `PUT /:id/scheduled-withdrawal` 定日期、改日期，`DELETE` 取消。最晚到班級結束日（或這筆報名原本的結束日）。
     - 記在 `enrollment_withdrawal_plans`，一次預定一列。同時把 `enrollments.effective_to` 寫成那天，所以名單、請假、
       機台、開帳照生效區間判就對，不用另外認得「預定」；原本的結束日留在 `prior_effective_to`，取消時還原。
