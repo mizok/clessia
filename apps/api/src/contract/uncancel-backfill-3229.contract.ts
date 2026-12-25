@@ -316,6 +316,37 @@ run('復課回補出勤（#3229）', () => {
     expect(await records()).toEqual(['10:00 有卡 present']);
   });
 
+  it('試聽的人同一套：下課後才刷的卡不補，還沒下課的照補（#3230）', async () => {
+    const over = await addSession(fx.dailyClass, '09:00', '10:00');
+    const next = await addSession(fx.dailyClass, '10:00', '11:00');
+    const guest = await one(
+      "insert into students (org_id, name, grade) values ($1, '試聽生', 'J1')",
+      [ctx.orgId],
+    );
+    try {
+      const request = await one(
+        `insert into trial_requests (org_id, student_id, course_id, requested_by, status, class_id)
+         select $1, $2, course_id, $3, 'scheduled', id from classes where id = $4`,
+        [ctx.orgId, guest, ctx.userId, fx.dailyClass],
+      );
+      await q(
+        'insert into trial_sessions (trial_request_id, session_id) select $1, unnest($2::uuid[])',
+        [request, [over, next]],
+      );
+      await q(
+        `insert into daily_checkins (org_id, student_id, checkin_date, campus_id, checked_in_at)
+         values ($1, $2, $3, $4, $5)`,
+        [ctx.orgId, guest, day, fx.daily, `${day}T10:00:00+08:00`],
+      );
+      await uncancel(routes[0]!, [over, next]);
+      expect(await records()).toEqual(['10:00 試聽生 present']);
+    } finally {
+      await clear();
+      await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+      await q('delete from students where id = $1', [guest]);
+    }
+  });
+
   it('行政代刷時沒勾的堂，停課再恢復也不補；代刷當時停課的沒得勾，照補（#3318）', async () => {
     const ticked = await addSession(fx.dailyClass, '09:00', '10:00');
     const unticked = await addSession(fx.dailyClass, '10:00', '11:00');
