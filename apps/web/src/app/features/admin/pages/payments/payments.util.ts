@@ -211,3 +211,18 @@ export function parentReportBlock(report: InvoiceParentReport): string {
     .filter(Boolean)
     .join(' · ');
 }
+
+/**
+ * 收款日早於開立日（補登以前收的錢）：可以存，但先確認一次（擁有者 12-25 R31，#3368）。不早就回 null。
+ * 幾張一起收時跟最晚開的那張比；兩個日期跨年才寫年份
+ */
+export function paidBeforeIssueMessage(
+  paidAt: string,
+  issuedAts: readonly string[],
+): string | null {
+  const issuedAt = [...issuedAts].filter(Boolean).sort().at(-1);
+  if (!issuedAt || paidAt >= issuedAt) return null;
+  const from = paidAt.slice(0, 4) === issuedAt.slice(0, 4) ? 1 : 0;
+  const day = (d: string) => d.split('-').map(Number).slice(from).join('/');
+  return `收款日 ${day(paidAt)} 早於開立日 ${day(issuedAt)}，確定？`;
+}

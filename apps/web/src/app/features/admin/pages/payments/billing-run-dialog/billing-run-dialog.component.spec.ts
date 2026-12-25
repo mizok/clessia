@@ -39,6 +39,7 @@ const preview = (over: Partial<BillingRunPreview> = {}): BillingRunPreview => ({
   mealTotal: 0,
   alreadyBilledStudents: 0,
   invoicesAlreadyOpened: 0,
+  endingClasses: [],
   skipped: [],
   ...over,
 });
@@ -415,6 +416,62 @@ describe('BillingRunDialogComponent', () => {
       await two(preview({ students: 5, invoicesAlreadyOpened: 5 }));
       expect(statuses()[1]).toBe('12 月 · 月繳學費＋餐費 補開 5 位');
     });
+  });
+
+  // R26（擁有者 12-25）：班在這期當中結束照原價開，預覽提醒只上幾堂，由行政決定要不要少收
+  it('班級這個月當中結束：預覽寫班名、結束日、只上幾堂、幾位，提醒照原價開', async () => {
+    await create({
+      '2026-11': preview({
+        students: 3,
+        tuitionEnrollments: 3,
+        tuitionTotal: 9000,
+        endingClasses: [
+          {
+            classId: 'k1',
+            className: '衝刺班',
+            endDate: '2026-11-10',
+            sessions: 2,
+            enrollments: 2,
+          },
+        ],
+      }),
+    });
+    const ending = text('[data-testid="run-ending"]');
+    expect(ending).toContain('衝刺班 11/10 結束，11 月只上 2 堂（2 位）');
+    expect(ending).toContain('照原價開；要少收的，開完到帳單加一筆「折扣」');
+    // 只提醒不擋：照樣開 3 張
+    expect(runButton()?.textContent?.trim()).toBe('開 3 張帳單');
+  });
+
+  it('期繳：寫「這期只上 N 堂」', async () => {
+    await create(
+      {
+        'p-1': preview({
+          students: 1,
+          tuitionEnrollments: 1,
+          endingClasses: [
+            {
+              classId: 'k1',
+              className: '國三衝刺班',
+              endDate: '2027-01-30',
+              sessions: 6,
+              enrollments: 1,
+            },
+          ],
+        }),
+      },
+      { mode: 'period', periodId: 'p-1' },
+      result,
+      [period('p-1', '寒假班', '2026-12-20', '2027-02-10')],
+    );
+    expect(text('[data-testid="run-ending"]')).toContain(
+      '國三衝刺班 1/30 結束，這期只上 6 堂（1 位）',
+    );
+  });
+
+  it('沒有當中結束的班：不出現那行提醒', async () => {
+    await create({ '2026-11': preview({ students: 3, tuitionEnrollments: 3 }) });
+    expect(el.querySelector('[data-testid="run-ending"]')).toBeNull();
   });
 
   it('預覽寫張數、學費、餐費、已開過、略過的人', async () => {
