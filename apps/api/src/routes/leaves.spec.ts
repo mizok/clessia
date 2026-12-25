@@ -265,6 +265,7 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
             return query;
           },
           in: () => query,
+          or: () => query,
           gte: () => query,
           lte: () => query,
           is: (column: string, value: unknown) => {
@@ -962,7 +963,11 @@ describe('PATCH /api/leaves/:id', () => {
 
     expect(res.status).toBe(200);
 
-    expect(queries.some((q) => q.table === 'events')).toBe(false);
+    // 課堂只讀一次、只讀被砍掉的那一段：要告訴那幾堂的老師不請假了（#3379）
+    const eventReads = queries.filter((q) => q.table === 'events');
+    expect(eventReads).toHaveLength(1);
+    expect(eventReads[0]?.gte).toEqual(['event_date', '2026-04-06']);
+    expect(eventReads[0]?.lte).toEqual(['event_date', '2026-04-10']);
     // 撤銷從這位學生的 on_leave 出發（#2231），事件條件在 embed 裡
     const reads = queries.filter((q) => q.table === 'attendance_records' && q.op === 'select');
     expect(reads).toHaveLength(1);

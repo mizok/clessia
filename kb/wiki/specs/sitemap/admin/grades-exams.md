@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-10
+updated: 2026-12-25
 ---
 
 # 考試管理
@@ -46,6 +46,8 @@ updated: 2026-12-10
 
 > 補習班的待登錄數帶頂欄分校、換分校重打（#2962）：原本不帶、只在進頁打一次，全機構管理員看到全機構的數、清單只列頂欄這間。
 > 契約釘「todo-count（campus_id）＝同一分校列表 `todo=true` 的 total」（[[rules/single-source-numbers]]）。學校考試跟著學校走、不分分校。
+
+> 還沒考的（考試日在今天以後）不算待登錄，清單與數字同一個條件；學校考試沒填日期的照算（#3370，[[specs/admin/student-affairs/grades]]）。
 
 ### 3. 篩選列
 

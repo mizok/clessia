@@ -1136,9 +1136,11 @@ describe('PaymentsPage', () => {
 
     it('匯出預設當月；逾期範圍送 overdue、不帶月份（#2444），檔名寫今天', async () => {
       const writeFile = vi.fn();
+      const sheet_add_aoa = vi.fn();
       vi.doMock('xlsx', () => ({
         utils: {
           json_to_sheet: vi.fn(() => ({})),
+          sheet_add_aoa,
           book_new: vi.fn(() => ({})),
           book_append_sheet: vi.fn(),
         },
@@ -1165,6 +1167,8 @@ describe('PaymentsPage', () => {
       );
       const today = component['systemClock'].todayTaipei();
       expect(writeFile).toHaveBeenCalledWith(expect.anything(), `帳單_只有逾期_${today}.xlsx`);
+      // 最後一列註明（R34，#3371）；放第一列的話標題列就跑掉了
+      expect(sheet_add_aoa).toHaveBeenCalledWith({}, [['時間為台灣時間']], { origin: -1 });
       vi.doUnmock('xlsx');
     });
 
@@ -1233,6 +1237,7 @@ describe('PaymentsPage', () => {
       vi.doMock('xlsx', () => ({
         utils: {
           json_to_sheet: vi.fn(() => ({})),
+          sheet_add_aoa: vi.fn(),
           book_new: vi.fn(() => ({})),
           book_append_sheet: vi.fn(),
         },

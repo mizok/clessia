@@ -555,7 +555,8 @@ describe('MealsComponent', () => {
         reader.onload = () => resolve(reader.result as string);
         reader.readAsText(created[0]!);
       });
-      expect(text.split('\r\n')).toHaveLength(151);
+      // 標題＋150 列＋最後一列註明（R34，#3371）
+      expect(text.split('\r\n')).toHaveLength(152);
       expect(pop.hidePopover).toHaveBeenCalled();
     });
 
@@ -1092,7 +1093,9 @@ describe('MealsComponent', () => {
     it('四個分頁是文字連結：每日名單／月總覽／區間查詢／查學生（#3118），目前這個 aria-current＝page', async () => {
       await load([person('a')]);
       const tabs = Array.from(
-        (fixture.nativeElement as HTMLElement).querySelectorAll('nav[aria-label="餐費"] button[data-testid^="mode-"]'),
+        (fixture.nativeElement as HTMLElement).querySelectorAll(
+          'nav[aria-label="餐費"] button[data-testid^="mode-"]',
+        ),
       ).map((b) => b.textContent!.trim());
       expect(tabs).toEqual(['每日名單', '月總覽', '區間查詢', '查學生']);
       expect(q('mode-day').getAttribute('aria-current')).toBe('page');
@@ -2448,7 +2451,11 @@ describe('MealsComponent', () => {
       fixture.detectChanges();
     };
     const items = () =>
-      component['mobileMenuItems']() as { label?: string; separator?: boolean; command?: () => void }[];
+      component['mobileMenuItems']() as {
+        label?: string;
+        separator?: boolean;
+        command?: () => void;
+      }[];
     const labels = () => items().map((i) => (i.separator ? '—' : i.label));
 
     it('桌機：四個分頁都攤著、全部訂／全部不訂在摘要列、⋯ 只在手機', async () => {

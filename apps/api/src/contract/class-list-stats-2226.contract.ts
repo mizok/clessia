@@ -144,7 +144,7 @@ run('#2226 班級列表的統計在 DB 端數（GET /classes）', () => {
     await sess(fx.clash, '2032-03-01', '19:00', '21:00', staff);
     await sess(fx.clash, '2032-03-01', '21:00', '22:00', staff); // 接在後面、不重疊
     await sess(fx.other, '2032-03-01', '18:30', '19:30', staff);
-    // 在籍：同 countEnrolledOn —— active、今天在生效區間內（結束當天還算）
+    // 在籍＝目前在班（#3311）：在籍或待繳費、結束日還沒過（結束當天還算；還沒開始的也算）
     const student = async () =>
       one("insert into students (org_id, name, grade) values ($1, '生', 'J1')", [ctx.orgId]);
     const enroll = async (status: string, from: string, to: string | null) =>
@@ -156,8 +156,11 @@ run('#2226 班級列表的統計在 DB 端數（GET /classes）', () => {
     await enroll('active', '2000-01-01', null);
     await enroll('active', '2000-01-01', '2999-12-31');
     await enroll('active', '2000-01-01', '2000-06-01'); // 已結束
-    await enroll('active', '2999-01-01', null); // 還沒開始
-    await enroll('withdrawal', '2000-01-01', null); // 不是 active
+    await enroll('active', '2999-01-01', null); // 還沒開始：算（開學前批次招生）
+    await enroll('pending_payment', '2000-01-01', null); // 待繳費：算
+    await enroll('pending_payment', '2000-01-01', '2000-06-01'); // 待繳費但已結束：不算
+    await enroll('withdrawal', '2000-01-01', null); // 退班：不算
+    await enroll('suspended', '2000-01-01', null); // 暫停：不算
     app = (await import('../index')).default as never;
   }, 180_000);
 
@@ -222,7 +225,7 @@ run('#2226 班級列表的統計在 DB 端數（GET /classes）', () => {
       upcomingTeacherConflictCount: 4,
     });
     expect(all.get(fx.other)?.upcomingTeacherConflictCount).toBe(2);
-    expect(all.get(fx.enrolled)?.enrolledCount).toBe(2);
+    expect(all.get(fx.enrolled)?.enrolledCount).toBe(4);
     expect(all.get(fx.enrolled)).toMatchObject({
       hasUpcomingSessions: false,
       hasPastSessions: false,

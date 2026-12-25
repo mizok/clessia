@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -225,8 +226,10 @@ run('#2244 家長請假與出勤連動同一筆交易（POST /me/leaves）', () 
           )
         )[0]!;
     };
-    const upcoming = await present('2099-03-02');
-    expect((await post('2099-03-02')).status).toBe(201);
+    // 請假最多請到 3 個月後（#3363），用算的，不寫死遠未來
+    const soon = addDaysToDateString(getCurrentTaipeiDateString(), 30);
+    const upcoming = await present(soon);
+    expect((await post(soon)).status).toBe(201);
     // 蓋掉的出席有記下來，管理員刪這張假時還原得回去（#3228）
     expect(await upcoming()).toEqual({ status: 'on_leave', replaced_status: 'present' });
 
