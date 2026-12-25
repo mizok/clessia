@@ -730,6 +730,43 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     expect(deducts[0]).toMatchObject({ purchased: 12, remaining: 8 });
   });
 
+  // #3382 二讀 Q2–Q4：同一孩子兩筆**同一種繳費方式**的報名合開一張單，每一行只拿自己那份。
+  // 不同方式合開的單（上一則）靠月份／期別／類型就分得開，抓不到拿掉 `mine(item)` 的突變
+  it.each([
+    {
+      mode: 'monthly' as const,
+      a: { period_month: '2026-10-01' },
+      b: { period_month: '2026-10-01' },
+    },
+    {
+      mode: 'period' as const,
+      a: { billing_period_id: 'now' },
+      b: { billing_period_id: 'now' },
+    },
+    {
+      mode: 'session_pack' as const,
+      a: { type: 'session_pack' },
+      b: { type: 'session_pack' },
+    },
+  ])('同方式兩筆報名合開一張（$mode）：各拿自己的明細那份，不是整張', async ({ mode, a, b }) => {
+    const result = await lines(
+      {
+        billing_periods: [period('now', '2026-09-01', '2027-01-31')],
+        enrollments: [
+          enrollment('e-a', '國二英文班', mode),
+          enrollment('e-b', '國二自然班', mode, { effective_from: '2026-09-02' }),
+        ],
+        // 3000＋7000，繳清 10000 → 各 3000、7000（拿掉照報名切的話兩行都是 10000）
+        invoices: [invoice([item('e-a', 3000, a), item('e-b', 7000, b)], 10000)],
+      },
+      fakePool({ 'e-a': 10, 'e-b': 10 }, {}),
+    );
+    expect(result.map((l) => [l['className'], l['paid']])).toEqual([
+      ['國二英文班', 3000],
+      ['國二自然班', 7000],
+    ]);
+  });
+
   it('堂數讀不到（沒有 pg 連線）→ 500，不寫成剩 0 堂', async () => {
     const res = await request(
       { enrollments: [enrollment('e-pack', '國二數學班', 'session_pack')] },
