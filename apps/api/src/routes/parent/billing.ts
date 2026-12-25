@@ -73,6 +73,8 @@ const ParentInvoiceSchema = z
     netPaid: z.number(),
     /** #898。作廢理由與經手人不外流（跟 note 一樣是行政內部），只給時間 */
     voidedAt: z.string().nullable(),
+    /** 這張帳單屬於哪間分校（#3298）：兩校的帳戶不同，家長要知道匯到哪個 */
+    campusName: z.string().nullable(),
     items: z.array(ParentInvoiceItemSchema),
     payments: z.array(ParentPaymentRecordSchema),
     /**
@@ -106,7 +108,8 @@ const ListResponseSchema = z
       /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢不算 */
       overpaid: z.number(),
       /**
-       * 補習班帳戶資訊（#1073）：這個孩子**在籍**分校的生效值（分校覆寫 → 機構預設），以內容去重。
+       * 補習班帳戶資訊（#1073）：**待繳帳單所屬分校**的生效值（分校覆寫 → 機構預設，#3298），以內容去重；
+       * 沒有待繳的帳單就看在籍分校。
        * 多筆時標分校名。全都沒設定 → `[]`。
        */
       paymentInfo: z.array(z.object({ campusName: z.string().nullable(), text: z.string() })),
@@ -174,6 +177,7 @@ function toParentInvoice(
     total: invoice.total,
     netPaid: invoice.netPaid,
     voidedAt: invoice.voidedAt,
+    campusName: invoice.campusName,
     items: invoice.items.map((item) => ({
       id: item.id,
       type: item.type,
@@ -220,63 +224,48 @@ function latestReports(rows: Array<Record<string, unknown>>): Map<string, Parent
 /** 在籍＝佔名額的那兩種狀態（跟 `enrollments/validation.ts` 的額滿判斷同一組） */
 const ENROLLED_STATUSES = new Set(['active', 'pending_payment']);
 
-/** 孩子在籍的班 → 分校 → 生效的帳戶資訊（#1073）與分校電話（#2672）。讀法全走 childDb，不碰原始 supabase */
-async function readPaymentInfo(childDb: ChildDb, childId: string) {
-  const enrollments = await childDb
-    .from('enrollments', 'student_id')
-    .pluck('class_id, status', 'class_id', childId);
-  const classIds = [
-    ...new Set(
-      enrollments.rows
-        .filter((r) => ENROLLED_STATUSES.has(r['status'] as string))
-        .map((r) => r['class_id'] as string),
-    ),
-  ];
-
-  const classes =
-    classIds.length === 0
-      ? { data: [], error: null }
-      : await childDb.orgRef('classes').select('id, campus_id').in('id', classIds);
-  const campusIds = [
-    ...new Set(
-      ((classes.data ?? []) as unknown as Array<{ campus_id: string | null }>)
-        .map((r) => r.campus_id)
-        .filter((id): id is string => !!id),
-    ),
-  ];
-
-  const [campuses, org] = await Promise.all([
-    campusIds.length === 0
-      ? Promise.resolve({ data: [], error: null })
-      : childDb
-          .orgRef('campuses')
-          .select('id, name, payment_info, phone, business_hours')
-          .in('id', campusIds),
+/** 在籍分校與各分校的帳戶資訊（#1073）、電話（#2672）。讀法全走 childDb，不碰原始 supabase */
+async function readCampuses(childDb: ChildDb, childId: string) {
+  const [enrollments, campuses, org] = await Promise.all([
+    childDb
+      .from('enrollments', 'student_id')
+      .pluck('id, status, classes(campus_id)', 'id', childId),
+    // 一個機構幾間而已，整批撈來對
+    childDb.orgRef('campuses').select('id, name, payment_info, phone, business_hours'),
     childDb.orgPaymentInfo(),
   ]);
+  const enrolledIds = new Set(
+    enrollments.rows
+      .filter((r) => ENROLLED_STATUSES.has(r['status'] as string))
+      .map((r) => (r['classes'] as { campus_id?: string } | null)?.campus_id),
+  );
+  const all = (campuses.data ?? []) as unknown as CampusRow[];
+  return {
+    error: enrollments.error ?? campuses.error ?? org.error,
+    all,
+    enrolled: all.filter((r) => enrolledIds.has(r.id)),
+    orgPaymentInfo: org.paymentInfo,
+  };
+}
 
-  const error = enrollments.error ?? classes.error ?? campuses.error ?? org.error;
-  const campusRows = (campuses.data ?? []) as unknown as Array<{
-    name: string;
-    payment_info: string | null;
-    phone: string | null;
-    business_hours: string | null;
-  }>;
+interface CampusRow {
+  readonly id: string;
+  readonly name: string;
+  readonly payment_info: string | null;
+  readonly phone: string | null;
+  readonly business_hours: string | null;
+}
+
+/** 在籍分校的電話，以電話去重 */
+function contactsOf(campuses: readonly CampusRow[]) {
   const contacts = new Map<string, { campusName: string; businessHours: string | null }>();
-  for (const r of campusRows) {
+  for (const r of campuses) {
     const phone = r.phone?.trim();
     if (phone && !contacts.has(phone)) {
       contacts.set(phone, { campusName: r.name, businessHours: r.business_hours?.trim() || null });
     }
   }
-  return {
-    error,
-    contacts: [...contacts].map(([phone, c]) => ({ phone, ...c })),
-    entries: paymentInfoEntries(
-      campusRows.map((r) => ({ name: r.name, paymentInfo: r.payment_info })),
-      org.paymentInfo,
-    ),
-  };
+  return [...contacts].map(([phone, c]) => ({ phone, ...c }));
 }
 
 function groupOf(status: InvoiceResponse['status']): 'pending' | 'paid' | 'voided' {
@@ -349,7 +338,7 @@ app.openapi(
     const today = getCurrentTaipeiDateString();
     const [
       allResult,
-      paymentInfo,
+      campuses,
       termResult,
       enrollmentNames,
       periodRows,
@@ -358,7 +347,7 @@ app.openapi(
       trialRows,
     ] = await Promise.all([
       childDb.from('invoices', 'student_id').select(INVOICE_SELECT).eq('student_id', childId),
-      readPaymentInfo(childDb, childId),
+      readCampuses(childDb, childId),
       childDb
         .orgRef('billing_periods')
         .select('id, name, start_date, end_date')
@@ -393,7 +382,7 @@ app.openapi(
 
     if (
       allResult.error ||
-      paymentInfo.error ||
+      campuses.error ||
       termResult.error ||
       enrollmentNames.error ||
       periodRows.error ||
@@ -440,6 +429,14 @@ app.openapi(
       // isOpenInvoice 而不是 `!== 'paid'` —— 作廢單的 total − netPaid 是全額（#898）
       .filter((invoice) => isOpenInvoice(invoice.status))
       .reduce((sum, invoice) => sum + (invoice.total - invoice.netPaid), 0);
+
+    // 怎麼繳：匯到待繳帳單那間分校的帳戶；都繳清了才看在籍分校
+    const openCampusIds = new Set(
+      allInvoices.filter((invoice) => isOpenInvoice(invoice.status)).map((i) => i.campusId),
+    );
+    const payTo = openCampusIds.size
+      ? campuses.all.filter((r) => openCampusIds.has(r.id))
+      : campuses.enrolled;
 
     // 只看繳清的：多退（淨額 < 0）與作廢各有自己的狀態
     const overpaid = allInvoices
@@ -551,8 +548,11 @@ app.openapi(
           pageSize,
           totalDue,
           overpaid,
-          paymentInfo: paymentInfo.entries,
-          contacts: paymentInfo.contacts,
+          paymentInfo: paymentInfoEntries(
+            payTo.map((r) => ({ name: r.name, paymentInfo: r.payment_info })),
+            campuses.orgPaymentInfo,
+          ),
+          contacts: contactsOf(campuses.enrolled),
           lines,
         },
       },

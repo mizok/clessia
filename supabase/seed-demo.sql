@@ -785,20 +785,29 @@ BEGIN
   -- ==========================================================================
   -- 13. 帳單（月繳每月一張；堂數包與期繳學期初一張；餐費併入當月）
   -- ==========================================================================
+  -- 一張帳單只屬於一間分校（#3298）：跨校學生每校各一張。便當算在 _demo_meal_campus 那校（月繳的班優先）。
+  DROP TABLE IF EXISTS _demo_meal_campus;
+  CREATE TEMP TABLE _demo_meal_campus AS
+  SELECT DISTINCT ON (en.student_id) en.student_id, cl.campus_id
+    FROM public.enrollments en JOIN public.classes cl ON cl.id = en.class_id
+   WHERE en.org_id = v_org
+   ORDER BY en.student_id, (en.status = 'active') DESC, (en.billing_mode = 'monthly') DESC, en.id;
+
   -- 分布：過去的月份繳清；本月八成已繳。例外都點名寫在下面（kb 頁帳單那一列）。
   FOR v_m IN SELECT generate_series(date_trunc('month', v_term_start)::timestamp, v_month::timestamp, interval '1 month')::date LOOP
     FOR s IN
-      SELECT st.id AS student_id, st.name,
+      SELECT st.id AS student_id, st.name, cl.campus_id,
              array_agg(en.id) AS enr, sum(en.agreed_amount) AS amt
         FROM public.enrollments en JOIN public.students st ON st.id = en.student_id
+        JOIN public.classes cl ON cl.id = en.class_id
        WHERE en.org_id = v_org AND en.billing_mode = 'monthly' AND en.status IN ('active', 'withdrawal', 'suspended')
          AND en.effective_from <= (v_m + interval '1 month - 1 day')::date
          AND (en.effective_to IS NULL OR en.effective_to >= v_m)
          AND NOT (v_m = v_month AND en.effective_from = v_month)       -- 本月新報的還沒開單
-       GROUP BY st.id, st.name
+       GROUP BY st.id, st.name, cl.campus_id
     LOOP
-      INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, note, created_by)
-      VALUES (v_org, s.student_id, greatest(v_m, v_term_start),
+      INSERT INTO public.invoices (org_id, campus_id, student_id, issued_at, due_date, note, created_by)
+      VALUES (v_org, s.campus_id, s.student_id, greatest(v_m, v_term_start),
               CASE WHEN s.name = '林子晴' AND v_m = (v_month - interval '2 months')::date THEN v_today - 70
                    WHEN v_m = v_month THEN greatest(v_m + 14, v_today + 5)
                    ELSE greatest(v_m, v_term_start) + 14 END,
@@ -813,7 +822,8 @@ BEGIN
       v_amt := s.amt;
 
       -- 上個月的餐費併進本月帳單
-      IF v_m = v_month THEN
+      IF v_m = v_month AND EXISTS (SELECT 1 FROM _demo_meal_campus mc
+                                    WHERE mc.student_id = s.student_id AND mc.campus_id = s.campus_id) THEN
         INSERT INTO public.invoice_items (invoice_id, type, amount, period_month, note)
         SELECT v_inv, 'meal', 75 * count(*), (v_month - interval '1 month')::date, NULL
           FROM generate_series((v_month - interval '1 month')::date, v_month - 1, interval '1 day') g(d)
@@ -827,7 +837,8 @@ BEGIN
 
       -- 收款：例外名單之外一律繳清
       v_paid := CASE
-        WHEN s.name = '林子晴' AND v_m = (v_month - interval '2 months')::date THEN 0  -- 逾期約 70 天
+        WHEN s.name = '林子晴' AND v_m = (v_month - interval '2 months')::date
+             AND s.campus_id = v_jingmei THEN 0                                         -- 逾期約 70 天；文山那張已繳
         WHEN s.name = '黃冠廷' AND v_m >= (v_month - interval '1 month')::date THEN 0  -- 欠兩期
         WHEN v_m = v_month AND s.name IN ('王柏翰', '許雅雯', '石佳穎') THEN 0           -- 欠一期（未到期）
         WHEN v_m = v_month AND s.name = '張宇軒' THEN 2000                              -- 部分繳
@@ -856,8 +867,8 @@ BEGIN
 
   -- 作廢：鍾昀達上個月開錯金額，作廢後重開（重開的那張在上面迴圈已繳清）
   SELECT id INTO v_id FROM public.students WHERE org_id = v_org AND name = '鍾昀達';
-  INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
-  VALUES (v_org, v_id, (v_month - interval '1 month')::date, (v_month - interval '1 month')::date + 14, v_desk)
+  INSERT INTO public.invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+  VALUES (v_org, (SELECT campus_id FROM _demo_meal_campus WHERE student_id = v_id), v_id, (v_month - interval '1 month')::date, (v_month - interval '1 month')::date + 14, v_desk)
   RETURNING id INTO v_inv;
   INSERT INTO public.invoice_items (invoice_id, type, amount, period_month)
   VALUES (v_inv, 'tuition', 5800, (v_month - interval '1 month')::date);
@@ -867,14 +878,16 @@ BEGIN
 
   -- 堂數包與期繳：學期初一張、已繳
   FOR s IN
-    SELECT en.id AS enr, en.student_id, en.billing_mode, en.agreed_amount, sp.id AS pack, sp.purchased_count
-      FROM public.enrollments en LEFT JOIN public.session_packs sp ON sp.enrollment_id = en.id
+    SELECT en.id AS enr, en.student_id, en.billing_mode, en.agreed_amount, sp.id AS pack, sp.purchased_count,
+           cl.campus_id
+      FROM public.enrollments en JOIN public.classes cl ON cl.id = en.class_id
+      LEFT JOIN public.session_packs sp ON sp.enrollment_id = en.id
      WHERE en.org_id = v_org AND en.billing_mode IN ('session_pack', 'period') AND en.status = 'active'
   LOOP
     v_amt := CASE WHEN s.billing_mode = 'period' THEN s.agreed_amount ELSE 500 * s.purchased_count END;
     -- 期繳那張是期 run 開的：備註「〔期名〕帳務作業」—— 待開單只認這種單（手動的不算，開帳入口搬家④）
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by, note)
-    VALUES (v_org, s.student_id, v_term_start, v_term_start + 14, v_desk,
+    INSERT INTO public.invoices (org_id, campus_id, student_id, issued_at, due_date, created_by, note)
+    VALUES (v_org, s.campus_id, s.student_id, v_term_start, v_term_start + 14, v_desk,
             CASE WHEN s.billing_mode = 'period'
                  THEN (SELECT '〔' || bp.name || '〕帳務作業' FROM public.billing_periods bp WHERE bp.id = v_period_now) END)
     RETURNING id INTO v_inv;
@@ -891,7 +904,8 @@ BEGIN
   -- 催繳：林子晴那張逾期的聯絡過三次，上次 5 天前
   SELECT ii.invoice_id INTO v_inv FROM public.invoice_items ii
     JOIN public.invoices i ON i.id = ii.invoice_id JOIN public.students st ON st.id = i.student_id
-   WHERE st.name = '林子晴' AND ii.period_month = (v_month - interval '2 months')::date;
+   WHERE st.name = '林子晴' AND ii.period_month = (v_month - interval '2 months')::date
+     AND i.campus_id = v_jingmei;
   INSERT INTO public.payment_reminders (invoice_id, method, note, created_by, created_at)
   SELECT v_inv, x.m::public.reminder_method, x.note, v_desk, now() - make_interval(days => x.ago)
     FROM (VALUES ('line', '傳 LINE 提醒，已讀未回', 40), ('phone', '電話沒接', 19),
@@ -904,33 +918,18 @@ BEGIN
                  ('馬士豪', 'phone', '確認段考後回來上課', 18)) AS x(name, ch, note, ago)
     JOIN _demo_student st ON st.name = x.name JOIN _demo_family f ON f.fam = st.fam;
 
-  -- 林子晴那張逾期單拆成單校（#2699）：帳單的分校篩選要明細全在所選分校內才列，跨兩校的單兩校都不列。
-  -- 原單（連同上面的催繳）留景美自然 B 班、未繳、逾期約 70 天；文山英文 A 班那項搬到同期新單、已繳清。
-  IF v_inv IS NOT NULL THEN
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
-    SELECT org_id, student_id, issued_at, due_date, created_by FROM public.invoices WHERE id = v_inv
-    RETURNING id INTO v_id2;
-    UPDATE public.invoice_items SET invoice_id = v_id2
-     WHERE invoice_id = v_inv
-       AND enrollment_id IN (SELECT en.id FROM public.enrollments en JOIN public.classes c ON c.id = en.class_id
-                              WHERE c.campus_id = v_wenshan);
-    INSERT INTO public.payment_records (org_id, invoice_id, kind, amount, method, paid_at, recorded_by)
-    SELECT v_org, v_id2, 'payment', sum(amount), 'cash', v_today - 80, v_desk
-      FROM public.invoice_items WHERE invoice_id = v_id2 HAVING sum(amount) > 0;
-  END IF;
-
   -- ==========================================================================
   -- 14. 餐費：上個月已併入本月帳單，本月的還沒結算
   -- ==========================================================================
-  INSERT INTO public.meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price,
+  INSERT INTO public.meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price,
                                    invoice_item_id, created_by)
-  SELECT v_org, st.id, g.d::date,
+  SELECT v_org, mc.campus_id, st.id, g.d::date,
          NOT (g.d::date = v_today AND st.name = '張語晨'), true, 75,
          CASE WHEN g.d < v_month THEN
            (SELECT ii.id FROM public.invoice_items ii JOIN public.invoices i ON i.id = ii.invoice_id
              WHERE i.student_id = st.id AND ii.type = 'meal' LIMIT 1) END,
          v_desk
-    FROM public.students st
+    FROM public.students st JOIN _demo_meal_campus mc ON mc.student_id = st.id
     CROSS JOIN generate_series((v_month - interval '1 month')::date, v_today, interval '1 day') g(d)
    WHERE st.org_id = v_org AND st.meal_default AND extract(isodow FROM g.d) <= 5;
 
@@ -1051,7 +1050,8 @@ BEGIN
   -- 試聽的堂＋試聽單（12-07 提案第二段）：已排定的掛那班接下來兩堂、已完成的掛最近過去的一堂，
   -- 各開一張 0 元試聽單（一筆 trial 明細，備註「試聽 N 堂 · 班名 · M/D」）。沒有堂就跳過（不 RAISE）
   FOR v_trial IN
-    SELECT tr.id, tr.student_id, tr.status::text AS status, cl.id AS class_id, cl.name AS class_name
+    SELECT tr.id, tr.student_id, tr.status::text AS status, cl.id AS class_id, cl.name AS class_name,
+           cl.campus_id
       FROM public.trial_requests tr JOIN public.classes cl ON cl.id = tr.class_id
      WHERE tr.org_id = v_org AND tr.class_id IS NOT NULL
   LOOP
@@ -1066,8 +1066,8 @@ BEGIN
                            ELSE v_today - se.session_date END, se.start_time
              LIMIT CASE WHEN v_trial.status = 'scheduled' THEN 2 ELSE 1 END) pick;
     CONTINUE WHEN v_trial_ids IS NULL;
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
-    VALUES (v_org, v_trial.student_id, least(v_today, v_trial_d[1]), least(v_today, v_trial_d[1]) + 14, v_desk)
+    INSERT INTO public.invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+    VALUES (v_org, v_trial.campus_id, v_trial.student_id, least(v_today, v_trial_d[1]), least(v_today, v_trial_d[1]) + 14, v_desk)
     RETURNING id INTO v_inv;
     INSERT INTO public.invoice_items (invoice_id, type, amount, note)
     VALUES (v_inv, 'trial', 0,

@@ -33,23 +33,7 @@ UPDATE public.invoices i SET campus_id = cl.campus_id
   FROM public.trial_requests tr JOIN public.classes cl ON cl.id = tr.class_id
  WHERE tr.invoice_id = i.id AND i.campus_id IS NULL;
 
--- 餐：已開進帳單的跟帳單；其他看那天最早一堂課的分校
-UPDATE public.meal_records m SET campus_id = i.campus_id
-  FROM public.invoice_items ii JOIN public.invoices i ON i.id = ii.invoice_id
- WHERE ii.id = m.invoice_item_id AND i.campus_id IS NOT NULL;
-
-UPDATE public.meal_records m SET campus_id = x.campus_id
-  FROM (
-    SELECT DISTINCT ON (e.student_id, s.session_date) e.student_id, s.session_date, cl.campus_id
-      FROM public.enrollments e
-      JOIN public.sessions s ON s.class_id = e.class_id
-      JOIN public.classes cl ON cl.id = e.class_id
-     WHERE e.status <> 'void'
-     ORDER BY e.student_id, s.session_date, s.start_time, cl.campus_id
-  ) x
- WHERE x.student_id = m.student_id AND x.session_date = m.meal_date AND m.campus_id IS NULL;
-
--- 剩下的（純餐費、雜項、空帳單；沒課那天的餐）：學生最近一筆報名的分校；沒有報名就用機構最早建的分校
+-- 剩下的（純餐費、雜項、空帳單）：學生最近一筆報名的分校；沒有報名就用機構最早建的分校
 CREATE TEMP TABLE _student_campus ON COMMIT DROP AS
 SELECT st.id AS student_id,
        coalesce(
@@ -64,6 +48,22 @@ SELECT st.id AS student_id,
 
 UPDATE public.invoices i SET campus_id = x.campus_id
   FROM _student_campus x WHERE x.student_id = i.student_id AND i.campus_id IS NULL;
+-- 餐：已開進帳單的跟帳單（所以排在帳單都填完之後）；其他看那天最早一堂課的分校；再沒有就用上面那間
+UPDATE public.meal_records m SET campus_id = i.campus_id
+  FROM public.invoice_items ii JOIN public.invoices i ON i.id = ii.invoice_id
+ WHERE ii.id = m.invoice_item_id;
+
+UPDATE public.meal_records m SET campus_id = x.campus_id
+  FROM (
+    SELECT DISTINCT ON (e.student_id, s.session_date) e.student_id, s.session_date, cl.campus_id
+      FROM public.enrollments e
+      JOIN public.sessions s ON s.class_id = e.class_id
+      JOIN public.classes cl ON cl.id = e.class_id
+     WHERE e.status <> 'void'
+     ORDER BY e.student_id, s.session_date, s.start_time, cl.campus_id
+  ) x
+ WHERE x.student_id = m.student_id AND x.session_date = m.meal_date AND m.campus_id IS NULL;
+
 UPDATE public.meal_records m SET campus_id = x.campus_id
   FROM _student_campus x WHERE x.student_id = m.student_id AND m.campus_id IS NULL;
 

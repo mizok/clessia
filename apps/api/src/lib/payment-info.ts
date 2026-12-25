@@ -21,9 +21,8 @@ export interface PaymentInfoEntry {
 }
 
 /**
- * 家長帳單頁要列的帳戶資訊（#1073）：這個孩子在籍分校的生效值，**以內容去重**。
- * 沒有在籍分校 → 機構預設；全都沒設定 → `[]`（前端退回「請洽行政人員」）。
- * 不做每張帳單各自判分校 —— 帳單沒有分校欄，餐費／調整列也沒有報名（計畫席裁 2）。
+ * 家長帳單頁要列的帳戶資訊（#1073）：這幾間分校的生效值，**以內容去重**。家長端給的是待繳帳單所屬分校（#3298）。
+ * 沒有分校 → 機構預設；全都沒設定 → `[]`（前端退回「請洽行政人員」）。
  */
 export function paymentInfoEntries(
   campuses: ReadonlyArray<{ name: string; paymentInfo: unknown }>,
