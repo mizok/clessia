@@ -87,6 +87,7 @@ export async function approveEnrollmentRequest(
       orgId,
       classId: req.class_id,
       studentIds: [req.student_id],
+      effectiveFrom: input.effectiveFrom,
     });
     if (seats.status === 'not-found') return { status: 'not-found' };
     // 範圍外跟不存在一樣（c1；分校看班，同 parent-requests 收件頁）
