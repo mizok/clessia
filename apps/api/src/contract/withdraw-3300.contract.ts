@@ -880,17 +880,13 @@ run('退班結算（#3300）', () => {
         data: { shortBilledTo: null },
       });
       expect(await schedule(e)).toMatchObject({ data: { shortBilledTo: null } });
-      const bill2 = await termBill(e, 1000);
+      await termBill(e, 1000);
       expect(await schedule(e, { lastDay: later })).toMatchObject({
         data: { shortBilledTo: LAST },
       });
       expect(await rowOf(e)).toMatchObject({ effectiveTo: later });
-      // 往前改再取消：更早那次預定少開的還是要提醒；作廢的不算
+      // 往前改再取消：更早那次預定少開的還是要提醒
       await schedule(e, { lastDay: sooner });
-      await q(
-        `update invoices set voided_at = now(), voided_by = $2, void_reason = '開錯' where id = $1`,
-        [bill2, ctx.userId],
-      );
       expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: LAST } });
       expect(await rowOf(e)).toEqual({
         status: 'active',
@@ -899,10 +895,15 @@ run('退班結算（#3300）', () => {
       });
     });
 
-    it('預定期間沒開過帳單：取消不用補收', async () => {
+    it('預定期間沒開過帳單、或開了又作廢：取消不用補收', async () => {
       const e = await term();
       await termBill(e, 4000);
       await schedule(e);
+      const wrong = await termBill(e, 1000);
+      await q(
+        `update invoices set voided_at = now(), voided_by = $2, void_reason = '開錯' where id = $1`,
+        [wrong, ctx.userId],
+      );
       expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: null } });
     });
 
