@@ -9,7 +9,7 @@ import {
   classEndsWithin,
   detectEnrollmentsWithoutBillingMode,
   detectMealItemAnomalies,
-  groupByStudent,
+  planBills,
   planTuitionItems,
   type EnrollmentBillingModeCheck,
   type MealItemAnomaly,
@@ -17,7 +17,7 @@ import {
 } from '../lib/billing-run';
 import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
-import { INVOICE_SCOPE_EMBED, invoiceInScope } from '../lib/invoice-campus-scope';
+import { invoiceInScope } from '../lib/invoice-campus-scope';
 import { monthRunNote, PERIOD_RUN_NOTE_LIKE, periodRunNote } from '../lib/billing-run-note';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { monthTooFarAhead, periodTooFarAhead } from '../lib/billing-run-window';
@@ -28,13 +28,12 @@ import type { Queryable } from '../lib/identity-sql';
 import {
   alreadyBilledViaSql,
   billedMealStudentsViaSql,
-  mealStudentsInScopeViaSql,
   paidMealItemsViaSql,
   pendingFirstBilledStudentsViaSql,
   pendingRenewalStudentsViaSql,
   stampedTotalsViaSql,
   unbilledMealTotalsViaSql,
-  unbilledMealStudentsViaSql,
+  unbilledMealsViaSql,
 } from '../lib/billing-run-sql';
 
 /**
@@ -53,9 +52,9 @@ import {
  * 餐費跟著**月份**走，跟學費的週期無關（meal-rules 規則 2：月底加總）。所以期繳的
  * 學生在非開帳月份也會收到一張只含餐費的小帳單 —— 收費袋本來就一個月發一次。
  *
- * **分校範圍（#1393）**：受限的管理員跑的是「自己分校那一份」—— 學費只挑班在範圍內的報名、
- * 餐費只開 `studentInScope` 的學生，於是開出的每張帳單必然 `invoiceInScope`。判準住在
- * `lib/invoice-campus-scope.ts`，這裡不另寫。跨校學生被兩校各自 run 會拿到兩張單（計畫席 10-10 過）。
+ * **按分校拆開（#3298，走查六 R24 B）**：一位學生 × 一間分校一張帳單，學費看班的分校、餐費看訂餐時記的分校。
+ * 受限的管理員跑的是「自己分校那一份」（#1393）：學費、餐費都只挑分校在範圍內的，於是開出的每張必然
+ * `invoiceInScope`。由總管理者一次開、或兩校各自開，結果一樣。
  * 異常掃描與 repair 也只看、只修範圍內的帳單。`scope === null` 時查詢跟改之前一字不差。
  */
 
@@ -165,6 +164,10 @@ async function namesOf(
   }));
 }
 
+const uniqueByStudent = <T extends { studentId: string }>(rows: readonly T[]): T[] => [
+  ...new Map(rows.map((row) => [row.studentId, row])).values(),
+];
+
 const ErrorSchema = z
   .object({ error: z.string(), code: z.string().optional() })
   .openapi('BillingRunError');
@@ -192,10 +195,7 @@ async function scanMealItems(
   scope: CampusScope,
   db: Queryable | undefined,
 ): Promise<{ anomalies: MealItemAnomaly[]; scanned: number }> {
-  const select: string =
-    'id, amount, invoices!inner(org_id, voided_at' +
-    (scope === null ? '' : INVOICE_SCOPE_EMBED) +
-    ')';
+  const select = 'id, amount, invoices!inner(org_id, campus_id, voided_at)';
   // 餐費明細每生每月一筆、只增不減，撈到底（分校範圍的判準 invoiceInScope 留在 TS）
   const mealItems = await mustReadAll('餐費明細', (from, to) =>
     supabase
@@ -211,7 +211,7 @@ async function scanMealItems(
   // 放進來的話 repair 會去改一張作廢單（DB trigger 擋下 → 每次都回報一筆修不掉的異常）
   const items = ((mealItems ?? []) as unknown as Record<string, unknown>[]).filter((item) => {
     const invoice = item['invoices'] as Record<string, unknown> | null;
-    return !invoice?.['voided_at'] && (scope === null || invoiceInScope(invoice ?? {}, scope));
+    return !invoice?.['voided_at'] && invoiceInScope(invoice ?? {}, scope);
   });
   if (items.length === 0) return { anomalies: [], scanned: 0 };
 
@@ -357,8 +357,8 @@ interface RunPlan {
   /** 這次開出的帳單備註（`lib/billing-run-note.ts`）；預覽數「開過幾張」也認它 */
   readonly runNote: string;
   readonly plannedTuition: ReturnType<typeof planTuitionItems>;
-  /** 有待開餐費的學生（已套分校範圍） */
-  readonly mealStudents: Set<string>;
+  /** 有待開餐費的學生 × 分校（已套分校範圍） */
+  readonly meals: ReadonlyArray<{ studentId: string; campusId: string }>;
   /** 餐費收到哪一天（含）：月底與開帳日（台北今天）取早的。還沒到的餐可能會改，留到下次（R13 A，#3248） */
   readonly mealThrough: string;
   /** 範圍內、這個週期至少有一筆學費已經開過的學生（預覽的「已開過」用） */
@@ -481,6 +481,7 @@ async function planRun(
     enrollmentId: row['id'] as string,
     sessionDates: sessionDates.get(row['class_id'] as string) ?? [],
     studentId: row['student_id'] as string,
+    campusId: (row['classes'] as { campus_id: string }).campus_id,
     // agreed_amount 優先 —— 議價是常態，價目表只是定價（規則 2）
     fullAmount: Number(
       row['agreed_amount'] ?? (row['fee_templates'] as { amount?: number } | null)?.amount ?? 0,
@@ -513,16 +514,14 @@ async function planRun(
   );
 
   // ── 餐費：只有月 run 處理，而且跟著月份走 ─────────────────
-  const mealStudents = new Set<string>();
+  let meals: RunPlan['meals'] = [];
   const mealThrough = range.end < today ? range.end : today;
   if (isMonthRun) {
-    // 一天一列：全校一個月輕鬆破千，所以在 SQL 取 distinct 學生
-    const students = await sqlRead(
+    // 一天一列：全校一個月輕鬆破千，所以在 SQL 取 distinct
+    meals = await sqlRead(
       '待開餐費',
-      unbilledMealStudentsViaSql(db, { orgId, through: mealThrough }),
+      unbilledMealsViaSql(db, { orgId, through: mealThrough, scope }),
     );
-    for (const studentId of students) mealStudents.add(studentId);
-    await keepInScope(db, orgId, scope, mealStudents);
   }
 
   const dueDays = Number(org?.invoice_due_days ?? 14);
@@ -581,32 +580,12 @@ async function planRun(
     billingPeriodId,
     runNote,
     plannedTuition,
-    mealStudents,
+    meals,
     mealThrough,
     tuitionBilledStudents,
     dueDays,
     endingClassOf,
   };
-}
-
-/**
- * 餐費沒有分校（`meal_records` 無 campus_id）—— 受限者只算 `studentInScope` 的學生：
- * 任一報名（不分 status）的班在範圍內，同學生列表 `students.ts` 與單張開單。**原地刪掉範圍外的**
- */
-async function keepInScope(
-  db: Queryable,
-  orgId: string,
-  scope: CampusScope,
-  students: Set<string>,
-): Promise<void> {
-  if (scope === null || students.size === 0) return;
-  const inScope = await sqlRead(
-    '餐費學生的分校',
-    mealStudentsInScopeViaSql(db, { orgId, studentIds: [...students], scope }),
-  );
-  for (const studentId of students) {
-    if (!inScope.has(studentId)) students.delete(studentId);
-  }
 }
 
 const RunBodySchema = z
@@ -722,15 +701,13 @@ app.openapi(
       periodMonth,
       billingPeriodId,
       plannedTuition,
-      mealStudents,
+      meals,
       mealThrough,
       dueDays,
     } = plan;
 
-    const tuitionByStudent = groupByStudent(plannedTuition);
-    const studentIds = new Set<string>([...tuitionByStudent.keys(), ...mealStudents]);
+    const bills = planBills(plannedTuition, meals);
 
-    // 沒有任何明細的學生根本不在這個集合裡 —— **不會開出空帳單**
     let invoicesCreated = 0;
     let tuitionItems = 0;
     let mealItems = 0;
@@ -743,26 +720,27 @@ app.openapi(
       dueDate = addDaysToDateString(issuedAt, dueDays);
     }
 
-    // ── 寫入：每位學生一筆交易（#1943）──────────────────────────
-    // 一位學生失敗只回滾他自己、記下來繼續下一位；已經 COMMIT 的是真的開好了，所以整體回 200，
+    // ── 寫入：每張帳單（學生 × 分校）一筆交易（#1943、#3298）────────────
+    // 一張失敗只回滾它自己、記下來繼續下一位；已經 COMMIT 的是真的開好了，所以整體回 200，
     // 沒開成的列在 failedStudents（畫面要明顯列出，重跑會補開，計畫席 10-23）。
     // 原始錯誤只進 log，不放進回應（可能帶 SQL 細節）
     const failed: Array<{ studentId: string; code: string }> = [];
     const paused: Array<{ studentId: string; code: string }> = [];
-    for (const studentId of studentIds) {
+    for (const { studentId, campusId, tuition, withMeal } of bills) {
       try {
         const result = await withTx(pool, (tx) =>
           billStudent(tx, {
             orgId,
             userId,
             studentId,
+            campusId,
             issuedAt,
             dueDate: dueDate as string,
             invoiceNote: plan.runNote,
             periodMonth,
             billingPeriodId,
-            tuition: tuitionByStudent.get(studentId) ?? [],
-            withMeal: mealStudents.has(studentId),
+            tuition,
+            withMeal,
             mealThrough,
           }),
         );
@@ -785,11 +763,14 @@ app.openapi(
         failed.push({ studentId, code: 'WRITE_FAILED' });
       }
     }
-    const failedStudents = await namesOf(db, orgId, failed);
-    const pausedStudents = (await namesOf(db, orgId, paused)).map(({ studentId, studentName }) => ({
-      studentId,
-      studentName,
-    }));
+    // 兩校各一張都沒開成的學生只列一次
+    const failedStudents = await namesOf(db, orgId, uniqueByStudent(failed));
+    const pausedStudents = (await namesOf(db, orgId, uniqueByStudent(paused))).map(
+      ({ studentId, studentName }) => ({
+        studentId,
+        studentName,
+      }),
+    );
 
     // 開帳已經寫完；這裡失敗不能當成「沒有異常」回 200。重跑 run 是冪等的（學費查衍生列、餐費靠蓋章）
     let anomalies: MealItemAnomaly[];
@@ -875,8 +856,10 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              /** 會開幾張帳單＝幾位學生（一生一張） */
+              /** 幾位學生 */
               students: z.number(),
+              /** 會開幾張帳單：一位學生 × 一間分校一張（#3298），跨校學生兩張 */
+              invoices: z.number(),
               tuitionEnrollments: z.number(),
               tuitionTotal: z.number(),
               /** 會開進帳單的餐記錄份數（期 run 恆 0） */
@@ -943,15 +926,15 @@ app.openapi(
         ? new Set<string>()
         : await sqlRead('續課異動', pendingRenewalStudentsViaSql(db, orgId, tuitionStudents));
       const tuition = plan.plannedTuition.filter((t) => !paused.has(t.studentId));
-      const toBill = new Set([...tuition.map((t) => t.studentId), ...plan.mealStudents]);
+      const bills = planBills(tuition, plan.meals);
+      const toBill = new Set(bills.map((bill) => bill.studentId));
 
       const meal = await sqlRead(
         '待開餐費合計',
-        unbilledMealTotalsViaSql(db, {
-          orgId,
-          studentIds: [...plan.mealStudents],
-          through: plan.mealThrough,
-        }),
+        // 期 run 不收餐費
+        plan.isMonthRun
+          ? unbilledMealTotalsViaSql(db, { orgId, through: plan.mealThrough, scope })
+          : Promise.resolve({ records: 0, total: 0 }),
       );
 
       const billed = new Set(plan.tuitionBilledStudents);
@@ -962,19 +945,21 @@ app.openapi(
           pendingFirstBilledStudentsViaSql(db, {
             orgId,
             billingPeriodId: plan.billingPeriodId as string,
-            scope: scope === null ? null : [...scope],
+            scope,
           }),
         );
         for (const studentId of pendingFirst) billed.add(studentId);
       }
       if (plan.isMonthRun) {
-        const mealBilled = new Set(
-          await sqlRead(
-            '已開餐費',
-            billedMealStudentsViaSql(db, { orgId, start: plan.range.start, end: plan.range.end }),
-          ),
+        const mealBilled = await sqlRead(
+          '已開餐費',
+          billedMealStudentsViaSql(db, {
+            orgId,
+            start: plan.range.start,
+            end: plan.range.end,
+            scope,
+          }),
         );
-        await keepInScope(db, orgId, scope, mealBilled);
         for (const studentId of mealBilled) billed.add(studentId);
       }
 
@@ -982,9 +967,8 @@ app.openapi(
       // 見 lib/billing-run-note.ts）。受限者只數自己看得到的（invoiceInScope）
       const opened = await mustReadAll('這一筆開過的帳單', (from, to) => {
         const select: string =
-          'id' +
-          (plan.isMonthRun ? '' : ', run_items:invoice_items!inner(billing_period_id)') +
-          (scope === null ? '' : INVOICE_SCOPE_EMBED);
+          'id, campus_id' +
+          (plan.isMonthRun ? '' : ', run_items:invoice_items!inner(billing_period_id)');
         const query = supabase
           .from('invoices')
           .select(select)
@@ -1029,6 +1013,7 @@ app.openapi(
       return c.json(
         {
           students: toBill.size,
+          invoices: bills.length,
           tuitionEnrollments: tuition.length,
           tuitionTotal: tuition.reduce((sum, t) => sum + t.amount, 0),
           mealRecords: meal.records,
