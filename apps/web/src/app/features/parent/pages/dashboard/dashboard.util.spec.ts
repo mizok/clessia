@@ -339,6 +339,32 @@ describe('dashboard.util', () => {
     });
   });
 
+  it('補登的卡（time null）算到班、寫「補登到班」不寫時刻（#3213）', () => {
+    const arrival = { time: null, dailyCampusIds: new Set<string>() };
+    expect(status([], arrival, '18:00')[0]).toBe('今天沒有課 · 補登到班。');
+  });
+
+  it('今天有課、只有人工標記（time null）：算到了，寫老師確認／補登，手足列也一樣（#3213）', () => {
+    const arrival = (recordedByRole: 'admin' | 'teacher'): TodayArrival => ({
+      time: null,
+      recordedByRole,
+      dailyCampusIds: new Set(['daily-1']),
+    });
+    expect(status([ses(TODAY)], arrival('teacher'), '18:00')[0]).toBe('老師確認到班了。');
+    expect(status([ses(TODAY)], arrival('admin'), '18:00')[0]).toBe('補登到班了。');
+    expect(siblingToday([ses(TODAY)], arrival('teacher'), TODAY, at('18:00'))).toBe('老師確認到班');
+    // 課被記缺席：以紀錄為準（#3227），人工標記只在副行；記了出席照寫是誰標的
+    const absentDay = [ses(TODAY, { attendance: absent })];
+    expect(status(absentDay, arrival('teacher'), '17:30')).toEqual([
+      '17:00 的課點名：沒到。',
+      '老師確認到班。有疑問打給文山旗艦校 02-2930-1234',
+    ]);
+    expect(siblingToday(absentDay, arrival('teacher'), TODAY, at('17:30'))).toBe('17:00 點名沒到');
+    const presentDay = [ses(TODAY, { attendance: present })];
+    expect(status(presentDay, arrival('teacher'), '17:30')[0]).toBe('老師確認到班了。');
+    expect(siblingToday(presentDay, arrival('teacher'), TODAY, at('17:30'))).toBe('老師確認到班');
+  });
+
   describe('③B 今天的課', () => {
     it('今天有課顯示今天；否則接下來 3 天；再沒有就接下來 3 堂', () => {
       expect(shownSessions([ses(TODAY), ses('2026-10-23')], TODAY)).toEqual({

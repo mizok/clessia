@@ -2,22 +2,14 @@
   規格 kb/wiki/specs/admin/dashboard.md（#2735 重做第二頁）：色面 → 灰工具列 → 待處理 → 主段 → 灰摺疊列。
   狀態編號（AD1、C1、D-D4…）都是規格的。
 -->
-<app-page-open
-  [subLarge]="!!campusName()"
-  [titleSwap]="false"
-  [appPullToRefresh]="live"
-  class="max-wide:[&_h1]:pr-12"
->
+<app-page-open [subLarge]="!!campusName()" [titleSwap]="false" [appPullToRefresh]="live">
   <ng-container openTitle>
     @if (orgName(); as name) {
-      {{ name }}
-      @if (campusName(); as campus) {
-        <!-- A6 `.open__branch`：桌機同行；手機不畫（#2651） -->
-        <span
-          class="mt-1 hidden text-base font-semibold tracking-normal text-band-ink-muted wide:mt-0 wide:ml-3 wide:inline-block wide:text-xl"
-          >{{ campus }}</span
-        >
-      }
+      <!-- A6 `.open__branch`：桌機同行；手機不畫（#2651）。
+           機構名後不能留空白：稿上兩者之間只有 ml-3，多一個空白字元分校小字就右移 10px（#3317），
+           所以這段不給 prettier 排版 -->
+      <!-- prettier-ignore -->
+      <ng-container>{{ name }}@if (campusName(); as campus) {<span class="mt-1 hidden text-base font-semibold tracking-normal text-band-ink-muted wide:mt-0 wide:ml-3 wide:inline-block wide:text-xl">{{ campus }}</span>}</ng-container>
     } @else {
       <span
         class="skeleton skeleton--on-band inline-block h-[1em] w-[min(100%,10ch)] rounded-sm align-middle"
@@ -826,12 +818,21 @@
                         class="inline-flex min-h-11 shrink-0 items-center text-base font-semibold no-underline hover:underline hover:underline-offset-4"
                         [class.text-error-700]="person.state === 'missing'"
                         [class.text-zinc-600]="
-                          person.state === 'not_yet' || person.state === 'on_leave'
+                          person.state === 'not_yet' ||
+                          person.state === 'on_leave' ||
+                          person.state === 'unconfirmed'
                         "
                         [class.text-zinc-900]="person.state === 'arrived'"
                         [routerLink]="studentLink(person.student.studentId)"
                         >{{ person.student.studentName }}</a
                       >
+                      @if (person.student.trial) {
+                        <span
+                          class="mr-auto text-sm font-semibold text-zinc-700"
+                          data-testid="roster-trial"
+                          >試聽</span
+                        >
+                      }
                       <span class="flex items-center gap-2 text-md whitespace-nowrap tabular-nums">
                         @switch (person.state) {
                           @case ('arrived') {
@@ -893,6 +894,9 @@
                           }
                           @case ('missing') {
                             <span class="font-semibold text-error-700">該到沒到</span>
+                          }
+                          @case ('unconfirmed') {
+                            <span class="text-zinc-600">未確認</span>
                           }
                           @case ('on_leave') {
                             <span class="text-zinc-600">請假</span>

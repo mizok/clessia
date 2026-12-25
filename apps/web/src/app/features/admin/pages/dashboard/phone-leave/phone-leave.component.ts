@@ -21,7 +21,7 @@ import { InputTextModule } from 'primeng/inputtext';
 import {
   ATTENDANCE_STATUS_LABELS,
   AttendanceService,
-  type AttendanceRecord,
+  type AttendanceListItem,
   type StudentDay,
 } from '@core/attendance.service';
 import { LeaveService } from '@core/leave.service';
@@ -134,9 +134,15 @@ export class PhoneLeaveComponent {
   protected readonly preview = signal<StudentDay | 'error' | null>(null);
   protected readonly submitting = signal(false);
   protected readonly error = signal<string | null>(null);
-  protected readonly result = signal<{ records: AttendanceRecord[]; expected: number } | null>(
+  protected readonly result = signal<{ records: AttendanceListItem[]; expected: number } | null>(
     null,
   );
+
+  /** 課落在兩間以上分校、或有別校的：每筆標校名（#3279） */
+  protected readonly showCampus = computed(() => {
+    const records = this.result()?.records ?? [];
+    return new Set(records.map((r) => r.campusName)).size > 1 || records.some((r) => !r.canEdit);
+  });
 
   /** 只有今天（#2035） */
   protected readonly date = this.today;
@@ -234,7 +240,7 @@ export class PhoneLeaveComponent {
       });
   }
 
-  protected openRoster(record: AttendanceRecord): void {
+  protected openRoster(record: AttendanceListItem): void {
     this.rosterRequested.emit({
       eventId: record.eventId,
       className: record.className,

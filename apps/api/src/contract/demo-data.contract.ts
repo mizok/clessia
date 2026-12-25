@@ -1,14 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Pool } from 'pg';
+import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * 展示資料 v2（#2673）的機器版驗收清單 —— `kb/wiki/architecture/demo-data.md` 那張逐頁狀態表
  * 裡「靠資料才看得到」的關鍵筆數。seed-demo.sql 不准 RAISE（#838），所以資料在不在由這支查。
  *
- * 「今天」不用測試當下的日期，而是從資料推回 seed 套用的那天（今天停課的那堂）——
- * 本機庫可能是昨天套的，用測試當天會假紅。
+ * 數的是**這次自己套的** seed，不是共用庫的現況（#3324）：開一個交易重套 seed-demo.sql，在同一條連線上數，
+ * 數完 ROLLBACK。別席在 demo 上收款、別支契約多發一則通知都數不到，共用庫也一列不變
+ * （不必補跑 db:demo）。REPEATABLE READ＝套完之後別人才提交的列也看不到。
+ * 交易會鎖住 demo 的列，所以 vitest.contract.config.mts 讓這支自己先跑完，別支才開始。
  */
 
 const DB = process.env['DATABASE_URL'];
@@ -16,13 +18,25 @@ if (!DB && process.env['CONTRACT_REQUIRED']) {
   throw new Error('[contract] CONTRACT_REQUIRED 但沒有 DATABASE_URL');
 }
 const run = DB ? describe : describe.skip;
-const pool = DB ? new Pool({ connectionString: DB }) : null;
-afterAll(() => pool?.end());
+const db = DB ? new Client({ connectionString: DB }) : null;
+const SEED = readFileSync(resolve(__dirname, '../../../../supabase/seed-demo.sql'), 'utf8');
+
+beforeAll(async () => {
+  if (!db) return;
+  await db.connect();
+  await db.query('begin isolation level repeatable read');
+  await db.query(SEED);
+});
+afterAll(async () => {
+  if (!db) return;
+  await db.query('rollback');
+  await db.end();
+});
 
 const ORG = '11111111-1111-1111-1111-111111111111';
 
 async function one<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T> {
-  const { rows } = await pool!.query(sql, params);
+  const { rows } = await db!.query(sql, params);
   return rows[0] as T;
 }
 async function n(sql: string, params: unknown[] = []): Promise<number> {
@@ -31,8 +45,7 @@ async function n(sql: string, params: unknown[] = []): Promise<number> {
 
 /** seed 檔裡 anchor 區塊那一行（單行運算式），把 v_now_local 換成參數 */
 function anchorExpr(): string {
-  const file = readFileSync(resolve(__dirname, '../../../../supabase/seed-demo.sql'), 'utf8');
-  const block = file.split('-- anchor:start')[1]?.split('-- anchor:end')[0] ?? '';
+  const block = SEED.split('-- anchor:start')[1]?.split('-- anchor:end')[0] ?? '';
   const line = block.split('\n').find((l) => l.trim().startsWith('v_anchor :='));
   if (!line) throw new Error('seed-demo.sql 找不到 anchor 區塊的 v_anchor := 那一行');
   return line
@@ -274,7 +287,7 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
    * 現在跟著該生今天第一堂往前推，但不晚於寫入當下（早上套的話是「剛剛到」，不寫未來時刻）。
    */
   it('今天的到班時間：不晚於第一堂開始、不晚於寫入當下，且在開始前或寫入前 30 分內', async () => {
-    const { rows } = await pool!.query<{ name: string; ok: boolean }>(
+    const { rows } = await db!.query<{ name: string; ok: boolean }>(
       `select st.name,
               (dc.checked_in_at <= x.first_start and dc.checked_in_at <= dc.created_at
                and (x.first_start - dc.checked_in_at <= interval '30 minutes'

@@ -102,6 +102,8 @@ const ListResponseSchema = z
       pageSize: z.number().int().min(1),
       /** 這個孩子全部未繳清帳單的 (total − netPaid) 加總，不分頁截斷 */
       totalDue: z.number(),
+      /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢不算 */
+      overpaid: z.number(),
       /**
        * 補習班帳戶資訊（#1073）：這個孩子**在籍**分校的生效值（分校覆寫 → 機構預設），以內容去重。
        * 多筆時標分校名。全都沒設定 → `[]`。
@@ -413,6 +415,11 @@ app.openapi(
       .filter((invoice) => isOpenInvoice(invoice.status))
       .reduce((sum, invoice) => sum + (invoice.total - invoice.netPaid), 0);
 
+    // 只看繳清的：多退（淨額 < 0）與作廢各有自己的狀態
+    const overpaid = allInvoices
+      .filter((invoice) => invoice.status === 'paid')
+      .reduce((sum, invoice) => sum + (invoice.netPaid - invoice.total), 0);
+
     const period = ((termResult.data ?? []) as unknown as Array<Record<string, string>>)[0];
     // 月繳明細掛的是 period_month 不是 billing_period_id（兩欄互斥），也算本期（#2735 C）：
     // 月份落在「開始日那個月 1 號 ～ 結束日」之間。以前只看 billing_period_id，月繳全漏，
@@ -452,6 +459,7 @@ app.openapi(
           page,
           pageSize,
           totalDue,
+          overpaid,
           paymentInfo: paymentInfo.entries,
           contacts: paymentInfo.contacts,
           term,

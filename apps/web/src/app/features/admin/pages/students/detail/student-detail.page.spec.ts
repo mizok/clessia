@@ -413,6 +413,17 @@ describe('StudentDetailPage', () => {
         expect(el.querySelector('[role="listitem"]')!.getAttribute('title')).toBe('9/5（六） 到班');
       });
 
+      it('今天還沒上的那格：title 寫「還沒到」，不寫「還沒到那天」（#3213）', async () => {
+        Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+          value: signal('2026-10-17'),
+        });
+        const el = await renderWithEnrollment();
+        const titles = [...el.querySelectorAll('[role="listitem"]')].map((c) =>
+          c.getAttribute('title'),
+        );
+        expect(titles.at(-1)).toBe('10/17（六） 還沒到');
+      });
+
       it('月份標頭常駐、旁邊摘要（0 的不寫）', async () => {
         const el = await renderWithEnrollment();
         const heads = [...el.querySelectorAll('[data-testid="att-month"]')].map(
@@ -930,6 +941,21 @@ describe('StudentDetailPage', () => {
         disabled: true,
       });
       expect(items.find((i) => i.label === '作廢到班卡')?.disabled).toBeFalsy();
+    });
+
+    it('只試聽、沒報名：到班卡欄與反灰的補發都寫報名後再發（#3230）', async () => {
+      checkinCardsMock.get.mockReturnValueOnce(
+        of({ active: null, hasAnyCard: false, cardBlockedReason: 'TRIAL_ONLY' }) as never,
+      );
+      const other = TestBed.createComponent(StudentDetailPage);
+      other.detectChanges();
+      await other.whenStable();
+      expect(page(other).cardText()).toBe('試聽生不發卡，報名後再發');
+      const items = page(other).menuItems() as Array<{ label?: string; disabled?: boolean }>;
+      expect(items.find((i) => i.label?.startsWith('補發到班卡'))).toMatchObject({
+        label: '補發到班卡（試聽生不發卡，報名後再發）',
+        disabled: true,
+      });
     });
 
     it('讀不到：講讀不到，不假裝沒卡', async () => {
