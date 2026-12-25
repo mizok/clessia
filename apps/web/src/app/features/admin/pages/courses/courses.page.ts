@@ -857,6 +857,11 @@ export class CoursesPage implements OnInit {
           },
         ]
       : []),
+    {
+      label: this.batchMode() ? '結束批次處理' : '批次處理',
+      icon: 'pi pi-check-square',
+      command: () => this.toggleBatchMode(),
+    },
     { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
   ]);
 
