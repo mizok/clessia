@@ -109,27 +109,30 @@ const setEnd = (db: PoolClient, { orgId, enrollmentId }: PlanKey, day: string | 
     [orgId, enrollmentId, day],
   );
 
-/** 結束進行中的預定；`until` 之前（null＝沒有新的結束日）有沒有少開的學費 */
+/**
+ * 結束進行中的預定。回傳預定期間開過、只算到哪天的學費：新的結束日 `until`（null＝沒有）比那天晚就是少開了。
+ * 看整段預定歷史，不只最後一次 —— 日期往前改再取消，更早那次少開的一樣要補。
+ */
 async function endOpenPlan(
   db: PoolClient,
   { orgId, enrollmentId }: PlanKey,
   until: string | null,
 ): Promise<string | null> {
+  await db.query(
+    `update public.enrollment_withdrawal_plans set ended_at = now()
+      where org_id = $1::uuid and enrollment_id = $2::uuid and ended_at is null`,
+    [orgId, enrollmentId],
+  );
   const { rows } = await db.query<{ billed_to: string | null }>(
-    `with ended as (
-       update public.enrollment_withdrawal_plans set ended_at = now()
-        where org_id = $1::uuid and enrollment_id = $2::uuid and ended_at is null
-        returning last_day, created_at)
-     select (select ended.last_day::text
-               from public.invoices i
-               join public.invoice_items ii on ii.invoice_id = i.id
-               left join public.billing_periods bp on bp.id = ii.billing_period_id
-              where i.org_id = $1::uuid and i.voided_at is null and ii.enrollment_id = $2::uuid
-                and ii.type = 'tuition' and i.created_at >= ended.created_at
-                and coalesce(bp.end_date, (ii.period_month + interval '1 month - 1 day')::date) > ended.last_day
-                and ($3::date is null or $3::date > ended.last_day)
-              limit 1) as billed_to
-       from ended`,
+    `select min(w.last_day)::text as billed_to
+       from public.enrollment_withdrawal_plans w
+       join public.invoice_items ii on ii.enrollment_id = w.enrollment_id and ii.type = 'tuition'
+       join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
+        and i.created_at >= w.created_at and i.created_at < w.ended_at
+       left join public.billing_periods bp on bp.id = ii.billing_period_id
+      where w.org_id = $1::uuid and w.enrollment_id = $2::uuid
+        and coalesce(bp.end_date, (ii.period_month + interval '1 month - 1 day')::date) > w.last_day
+        and ($3::date is null or $3::date > w.last_day)`,
     [orgId, enrollmentId, until],
   );
   return rows[0]?.billed_to ?? null;
