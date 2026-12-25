@@ -157,6 +157,22 @@ describe('dashboard.util', () => {
         ['16:41 到班了。', '19:00 已經下課。'],
       ],
       [
+        '#3227 沒有卡、紀錄寫出席',
+        [ses(TODAY, { attendance: present })],
+        arr(),
+        '17:30',
+        false,
+        ['今天有到。', '今天 19:00 下課。'],
+      ],
+      [
+        '#3227 有卡、課被記缺席 → 以紀錄為準，卡只說幾點到班',
+        [ses(TODAY, { attendance: absent })],
+        arr('16:41'),
+        '17:30',
+        false,
+        ['17:00 的課點名：沒到。', '16:41 到班。有疑問打給文山旗艦校 02-2930-1234'],
+      ],
+      [
         'A5 全請假',
         [ses(TODAY, { attendance: leave })],
         arr(),
@@ -323,6 +339,32 @@ describe('dashboard.util', () => {
     });
   });
 
+  it('補登的卡（time null）算到班、寫「補登到班」不寫時刻（#3213）', () => {
+    const arrival = { time: null, dailyCampusIds: new Set<string>() };
+    expect(status([], arrival, '18:00')[0]).toBe('今天沒有課 · 補登到班。');
+  });
+
+  it('今天有課、只有人工標記（time null）：算到了，寫老師確認／補登，手足列也一樣（#3213）', () => {
+    const arrival = (recordedByRole: 'admin' | 'teacher'): TodayArrival => ({
+      time: null,
+      recordedByRole,
+      dailyCampusIds: new Set(['daily-1']),
+    });
+    expect(status([ses(TODAY)], arrival('teacher'), '18:00')[0]).toBe('老師確認到班了。');
+    expect(status([ses(TODAY)], arrival('admin'), '18:00')[0]).toBe('補登到班了。');
+    expect(siblingToday([ses(TODAY)], arrival('teacher'), TODAY, at('18:00'))).toBe('老師確認到班');
+    // 課被記缺席：以紀錄為準（#3227），人工標記只在副行；記了出席照寫是誰標的
+    const absentDay = [ses(TODAY, { attendance: absent })];
+    expect(status(absentDay, arrival('teacher'), '17:30')).toEqual([
+      '17:00 的課點名：沒到。',
+      '老師確認到班。有疑問打給文山旗艦校 02-2930-1234',
+    ]);
+    expect(siblingToday(absentDay, arrival('teacher'), TODAY, at('17:30'))).toBe('17:00 點名沒到');
+    const presentDay = [ses(TODAY, { attendance: present })];
+    expect(status(presentDay, arrival('teacher'), '17:30')[0]).toBe('老師確認到班了。');
+    expect(siblingToday(presentDay, arrival('teacher'), TODAY, at('17:30'))).toBe('老師確認到班');
+  });
+
   describe('③B 今天的課', () => {
     it('今天有課顯示今天；否則接下來 3 天；再沒有就接下來 3 堂', () => {
       expect(shownSessions([ses(TODAY), ses('2026-10-23')], TODAY)).toEqual({
@@ -375,6 +417,20 @@ describe('dashboard.util', () => {
         start: '17:00',
         end: '19:00',
       });
+    });
+
+    it('B8 已開始而且出席就不給請假，按了一定被擋（#3271，規則同 #3239）', () => {
+      // 已開始＋出席：送出會回 ALL_ATTENDED，所以不出鈕（開始那一分鐘就算開始，跟伺服器同邊界）
+      expect(canAskLeave(ses(TODAY, { attendance: present }), TODAY, at('17:30'))).toBe(false);
+      expect(canAskLeave(ses(TODAY, { attendance: present }), TODAY, at('17:00'))).toBe(false);
+      // 還沒開始＋出席（下午刷了卡、晚上的課）：可以請
+      expect(canAskLeave(ses(TODAY, { attendance: present }), TODAY, at('16:59'))).toBe(true);
+      expect(canAskLeave(ses('2026-10-23', { attendance: present }), TODAY, at('17:30'))).toBe(
+        true,
+      );
+      // 已開始＋缺席或沒有紀錄：可以補請
+      expect(canAskLeave(ses(TODAY, { attendance: absent }), TODAY, at('17:30'))).toBe(true);
+      expect(canAskLeave(ses(TODAY, { attendance: null }), TODAY, at('17:30'))).toBe(true);
     });
   });
 
@@ -480,6 +536,14 @@ describe('dashboard.util', () => {
       ['課開始了、到班還沒回來 → 不先寫結論', [ses(TODAY)], undefined, '17:30', null],
       ['到班讀不到', [ses(TODAY)], null, '17:30', '到班沒讀到'],
       ['日到班：到了', [ses(TODAY)], arr('16:50'), '17:30', '16:50 到班'],
+      ['日到班：沒有卡、記了出席', [ses(TODAY, { attendance: present })], arr(), '17:30', '有到'],
+      [
+        '日到班：有卡、被記缺席',
+        [ses(TODAY, { attendance: absent })],
+        arr('16:50'),
+        '17:30',
+        '17:00 點名沒到',
+      ],
       ['日到班：還沒到班', [ses(TODAY)], arr(), '17:30', '還沒到班'],
       ['日到班：下課了沒紀錄', [ses(TODAY)], arr(), '19:30', '沒有到班紀錄'],
       ['逐堂：有到', [per({ attendance: present })], arr(), '17:30', '17:00 有到'],

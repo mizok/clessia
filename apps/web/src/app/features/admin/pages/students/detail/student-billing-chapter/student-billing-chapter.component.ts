@@ -30,7 +30,7 @@ import { StatusDotComponent } from '@shared/components/status/status-dot/status-
 import { AuthService } from '@core/auth.service';
 import { StudentLeaveStreaksComponent } from '../student-leave-streaks/student-leave-streaks.component';
 import { InvoiceDetailDialogComponent } from '../../../payments/invoice-detail-dialog/invoice-detail-dialog.component';
-import { daysOverdue, isOverdue, outstanding } from '../../../payments/payments.util';
+import { daysOverdue, isOverdue, outstanding, overpaid } from '../../../payments/payments.util';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { MealsService } from '@core/meals.service';
 import { currentSemester } from '../../../grades/overview/student-view/semester.util';
@@ -91,7 +91,9 @@ export class StudentBillingChapterComponent implements OnInit {
 
   protected readonly allInvoicesLink = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
   protected readonly INVOICE_STATUS_LABELS = INVOICE_STATUS_LABELS;
-  protected readonly outstanding = outstanding;
+  /** 溢繳的不寫負的待繳，另外標「溢繳 N」（#3219） */
+  protected readonly openAmount = (invoice: Invoice) => Math.max(0, outstanding(invoice));
+  protected readonly overpaid = overpaid;
 
   private readonly today = this.clock.todayTaipei;
 

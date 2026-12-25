@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { removeDailyCheckin, writeDailyCheckin } from './daily-checkin-write';
 
@@ -52,6 +52,7 @@ function fake(
           return q;
         },
         in: () => q,
+        or: () => q,
         lte: () => q,
         gte: () => q,
         maybeSingle: () => {
@@ -153,6 +154,80 @@ describe('writeDailyCheckin —— 掃碼升級人工標記（#2708）', () => {
   });
 });
 
+/** 擁有者 12-24（#3227）：刷卡只算還沒下課的課；行政補登用勾的；過去日期沒帶清單整天都算 */
+describe('writeDailyCheckin —— 哪幾堂算他有來', () => {
+  const event = (id: string, start_time: string, end_time: string | null) => ({
+    id: `e-${id}`,
+    campus_id: 'c1',
+    start_time,
+    end_time,
+    sessions: [{ id: `s-${id}`, class_id: 'k1', status: 'scheduled' }],
+  });
+  const written = async (
+    today: string,
+    over: { sessionIds?: string[]; leave?: boolean } = {},
+  ): Promise<string[]> => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00+08:00`) });
+    const { supabase, upserts } = fake(null, {
+      enrollments: [{ class_id: 'k1', effective_from: '2026-01-01', effective_to: null }],
+      events: [
+        event('over', '07:00:00', '08:59:59'),
+        event('edge', '08:00:00', '09:00:00'),
+        event('on', '08:30:00', '09:00:01'),
+        event('later', '19:00:00', '20:00:00'),
+        event('open', '19:00:00', null),
+      ],
+      leave_requests: over.leave
+        ? [
+            {
+              start_date: '2026-12-03',
+              end_date: '2026-12-03',
+              start_time: '07:00:00',
+              end_time: '08:00:00',
+            },
+          ]
+        : [],
+    });
+    const out = await writeDailyCheckin(supabase, {
+      ...input('manual'),
+      modeOf: () => 'daily_checkin',
+      sessionIds: over.sessionIds,
+    });
+    expect(out.error).toBeNull();
+    const rows = (upserts.find((u) => u.table === 'attendance_records')?.rows ?? []) as Array<{
+      event_id: string;
+      status: string;
+    }>;
+    return rows.map((r) => `${r.event_id} ${r.status}`);
+  };
+  afterEach(() => vi.useRealTimers());
+
+  // 替身的到班時刻＝2026-12-03T01:00Z＝台北 09:00
+  it('今天：只寫到班時刻還沒下課的課；剛好下課的不算、沒有結束時間的算', async () => {
+    expect(await written('2026-12-03')).toEqual([
+      'e-on present',
+      'e-later present',
+      'e-open present',
+    ]);
+  });
+
+  it('帶堂次清單：只寫勾的，下課了也寫；空清單一堂都不寫', async () => {
+    expect(await written('2026-12-03', { sessionIds: ['s-over', 's-later'] })).toEqual([
+      'e-over present',
+      'e-later present',
+    ]);
+    expect(await written('2026-12-03', { sessionIds: [] })).toEqual([]);
+  });
+
+  it('過去日期沒帶清單：整天都寫', async () => {
+    expect(await written('2026-12-05')).toHaveLength(5);
+  });
+
+  it('已經下課但被假單蓋到的照寫 on_leave', async () => {
+    expect((await written('2026-12-03', { leave: true }))[0]).toBe('e-over on_leave');
+  });
+});
+
 /**
  * 點名方式只有分校一層（12-05）：行政掃碼站沒指名分校時，同一次打卡可能跨兩種分校 ——
  * 逐堂看課堂所在分校，只有日到班分校的課補出席，隨堂點名分校的課留給老師點。
@@ -214,17 +289,30 @@ describe('removeDailyCheckin —— 同一天還有別張卡', () => {
       ),
     };
     const deletedEvents: string[] = [];
+    /** 清掉請假原值的範圍（#3228）：payload、eq 條件、課堂 */
+    const cleared: Array<{ payload: unknown; eqs: Record<string, unknown>; events: string[] }> = [];
     const supabase = {
       from(table: string) {
         const preds: Array<(r: Record<string, unknown>) => boolean> = [];
         let deleting = false;
+        let clearing: (typeof cleared)[number] | null = null;
         const q: Record<string, unknown> = {
           select: () => q,
           delete: () => ((deleting = true), q),
-          eq: (c: string, v: unknown) => (preds.push((r) => !(c in r) || r[c] === v), q),
+          update: (payload: unknown) => {
+            clearing = { payload, eqs: {}, events: [] };
+            cleared.push(clearing);
+            return q;
+          },
+          eq: (c: string, v: unknown) => {
+            preds.push((r) => !(c in r) || r[c] === v);
+            if (clearing) clearing.eqs[c] = v;
+            return q;
+          },
           neq: (c: string, v: unknown) => (preds.push((r) => r[c] !== v), q),
           in: (c: string, v: unknown[]) => {
             if (deleting && table === 'attendance_records') deletedEvents.push(...(v as string[]));
+            if (clearing) clearing.events.push(...(v as string[]));
             return q;
           },
           then: (ok: (v: unknown) => unknown) =>
@@ -236,7 +324,7 @@ describe('removeDailyCheckin —— 同一天還有別張卡', () => {
         return q;
       },
     } as unknown as SupabaseClient;
-    return { supabase, deletedEvents };
+    return { supabase, deletedEvents, cleared };
   }
   const remove = (supabase: SupabaseClient, card: { id: string; campus_id: string | null }) =>
     removeDailyCheckin(supabase, {
@@ -276,6 +364,25 @@ describe('removeDailyCheckin —— 同一天還有別張卡', () => {
     );
     await remove(supabase, mine);
     expect(deletedEvents).toEqual(['ev-a']);
+  });
+
+  it('刷卡的出席後來被請假蓋掉：取消卡片一併清掉原值，只清刷卡寫的、只清這張卡的課（#3228）', async () => {
+    const mine = { id: 'ck-a', campus_id: A };
+    const { supabase, cleared } = fakeRemove([mine]);
+    await remove(supabase, mine);
+    expect(cleared).toEqual([
+      {
+        payload: { replaced_status: null, replaced_by: null, replaced_by_role: null },
+        eqs: {
+          org_id: 'o1',
+          student_id: 's1',
+          status: 'on_leave',
+          replaced_status: 'present',
+          replaced_by_role: 'system',
+        },
+        events: ['ev-a'],
+      },
+    ]);
   });
 
   it('A 校卡＋B 校卡，取消 A 校卡 → 只刪 A 校的；只剩一張卡時照舊', async () => {

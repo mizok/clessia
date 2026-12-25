@@ -17,13 +17,18 @@
  * 退班唯一入口一定寫 `effective_to`；萬一資料不一致（退班卻沒有結束日），**fail-closed 不算** ——
  * 與其從退班那天起算到永遠，不如不算。生效區間仍由 `isEnrolledOn` 判。
  *
- * 規則只寫這裡一份，兩種寫法：REST（PostgREST `.in('status', ENROLLED_STATUSES).or(ENROLLED_STATUS_OR)`）
+ * 規則只寫這裡一份，三種寫法：`isEnrolledStatus`（JS）、REST（PostgREST `.in('status', ENROLLED_STATUSES).or(ENROLLED_STATUS_OR)`）
  * 與 SQL（`ENROLLED_STATUS_SQL`，報名表別名 `e`）。
  */
 export const ENROLLED_STATUSES = ['active', 'withdrawal'];
 export const ENROLLED_STATUS_OR = 'status.eq.active,effective_to.not.is.null';
 export const ENROLLED_STATUS_SQL =
   "e.status in ('active', 'withdrawal') and (e.status = 'active' or e.effective_to is not null)";
+
+/** 同一份規則的 JS 版：已經撈回來的列用（家長端請假，`childDb.pluck` 不帶狀態條件） */
+export function isEnrolledStatus(status: unknown, effectiveTo: string | null): boolean {
+  return status === 'active' || (status === 'withdrawal' && effectiveTo !== null);
+}
 
 export interface EnrollmentRange {
   classId: string;
@@ -67,8 +72,8 @@ export function countEnrolledOn(
  * 所以上個月的課不會因為這個月退班而少一人，退班日之後的課也不會有他。
  * 不算的：作廢（這筆報名不算數）、待繳費（還沒生效）、休學（休學期間不在名單）。
  * ⚠️ 已知限制：休學沒有結束日可收尾，所以休學生**休學前的過去課堂也不算** —— 等休學改成有區間再做。
- * 點名名單、點名寫入驗證、課堂列表人數、作業台走這個前提；到班掃碼、請假連動、帳單批次仍是
- * `status = 'active'`（保留類，不在 #953 範圍）。
+ * 點名名單、點名寫入驗證、課堂列表人數、作業台、今日應到、到班掃碼、請假連動都走這個前提（#3217）；
+ * 帳單批次仍是 `status = 'active'`（那是收費，不是「那天在不在班」）。
  */
 export function isEnrolledOn(
   range: Pick<EnrollmentRange, 'effectiveFrom' | 'effectiveTo'>,

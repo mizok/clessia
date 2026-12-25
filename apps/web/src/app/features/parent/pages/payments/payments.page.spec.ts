@@ -82,6 +82,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   page: 1,
   pageSize: 100,
   totalDue: 2800,
+  overpaid: 0,
   counts: { pending: 1, paid: 2, voided: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
@@ -754,6 +755,20 @@ describe('③E 已繳清', () => {
     expect(txt(rows('paid')[0])).toContain('9/2 繳清');
   });
 
+  it('E1 多繳（#3219）：色面說多繳多少，那一列也寫', () => {
+    setup({
+      response: res([inv({ status: 'paid', total: 3600, netPaid: 3900 })], {
+        totalDue: 0,
+        overpaid: 300,
+        total: 1,
+        nextDue: null,
+        counts: { pending: 0, paid: 1, voided: 0 },
+      }),
+    });
+    expect(bandSub()).toContain('多繳了 300 元');
+    expect(txt(rows('paid')[0])).toContain('已繳清 · 多繳 300 元');
+  });
+
   it('E2 多退：「多退 N 元」', () => {
     setup({
       response: res([inv({ status: 'overrefunded', netPaid: -2400, payments: [] })], {
@@ -1046,6 +1061,47 @@ describe('③H 整頁', () => {
     expect(rows('pending')).toHaveLength(1);
     expect(el().querySelector('[data-testid="band-skeleton"]')).toBeNull();
     vi.useRealTimers();
+  });
+
+  describe('分頁常駐（#3195）', () => {
+    const vis = (s: 'hidden' | 'visible') => {
+      Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    it('pause：藏起來 ≥ 5 分鐘再回來也不重讀；resume：走 H7 重讀帳單＋全家摘要，不閃骨架', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        setup();
+        const page = fixture.componentInstance;
+        const calls = refresh.mock.calls.length;
+        page.onTabPause();
+        vis('hidden');
+        vi.setSystemTime(Date.now() + 10 * 60_000);
+        vis('visible');
+        expect(list).toHaveBeenCalledTimes(1);
+
+        list.mockReturnValue(new Subject<ParentInvoiceListResponse>()); // 重讀還沒回的那段
+        page.onTabResume();
+        rerender();
+        expect(list).toHaveBeenCalledTimes(2);
+        expect(refresh.mock.calls.length).toBe(calls + 1);
+        expect(rows('pending')).toHaveLength(1);
+        expect(el().querySelector('[data-testid="band-skeleton"]')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('離開期間換了孩子：回來讀的是新孩子', () => {
+      setup({ kids: KIDS.three });
+      const page = fixture.componentInstance;
+      page.onTabPause();
+      activeId.set('k2');
+      page.onTabResume();
+      rerender();
+      expect(list).toHaveBeenLastCalledWith({ childId: 'k2', page: 1, pageSize: 100 });
+    });
   });
 
   it('#1978 換孩子 A→B→A，B 晚到的回應不蓋掉現在的 A', () => {

@@ -3,7 +3,7 @@ title: PWA＋Web Push 推播（設計稿，第一個用途：家長繳費提醒�
 summary: 設計稿（#1626，8 題 10-16 全部裁定，仍是 draft —— 實作第一步量 CPU）。手寫最小 service worker（只處理 push／notificationclick，不攔 fetch、不快取）＋ manifest，不用 @angular/service-worker，不碰 #1611 的 immutable 快取。加密與 VAPID 自寫在 WebCrypto 上（RFC 8291／8292，用 RFC 測試向量驗），Workers 與 Node 共用。提醒時間點是機構設定 organizations.invoice_reminder_offsets（預設到期前 3 天、當天、逾期 1、7 天，最多 6 個，manage_finance），去重鍵含時間點。第一版只開家長，但偏好與發送紀錄帶 role，之後開給老師／行政不改 schema。Cron 台北 09:00–11:00 每 10 分鐘送一小批 —— 免費方案每次 Cron 只有 10ms CPU、50 個 subrequest，K 先量再定。實作拆成 #1657–#1663。
 category: architecture
 status: draft
-updated: 2026-12-24
+updated: 2026-12-25
 tags: [architecture, pwa, push, parent, billing, cron, settings, c12]
 ---
 
@@ -97,6 +97,8 @@ Chrome 從 108（行動）／112（桌機）起，選單裡的「安裝應用程
   - `VAPID_PUBLIC_KEY`、`VAPID_SUBJECT`（`mailto:` 補習班聯絡信箱）→ `[env.production.vars]`（非機密，**必須整份重列**，見 `wrangler.toml` 註解）
   - 前端從 `GET /api/me/push-config` 拿公鑰，不 bake 進建置（一份建置可以給不同客戶用）
   - 自架（Node）：同名環境變數
+- **沒設齊（三個少任一個）只停推播，不停排程**（#3308）：`/api/internal/push/run` 照樣排入家長提醒、寫管理員每日摘要、
+  標 skipped、清舊通知，只略過認領與送出，回 200 帶 `pushSkipped: 'PUSH_NOT_CONFIGURED'`。還沒推的留在 `pending`，設好之後下一輪才送。
 - **換金鑰 = 所有既有訂閱失效**（訂閱時綁的是 `applicationServerKey`）。所以不要輪替；
   真要換，前端每次開啟時比對「訂閱用的公鑰」跟 `push-config` 回的是否一致，不一致就重訂。
 
@@ -315,7 +317,7 @@ service worker 的 `push` 處理可以用 CDP `ServiceWorker.deliverPushMessage`
 2. **推播一批**，`push_status` 狀態機、拆三段（#1661，**對外 fetch 期間沒有交易開著**，見 [[architecture/pg-pool-writes]] 規則 7）：
    - 開頭：`claimed` 超過 10 分鐘還沒回寫＝那個 run 被砍了（免費方案 CPU 超量會直接終止）→ 回到 `pending`，算一次嘗試（滿三次 `failed`）。
      被砍時其實已送出的會重送一次，由裝置端 `tag = topic` 合併 —— 比無聲漏掉好
-   - 不推播的整批標 `skipped`：沒有訂閱（`NO_SUBSCRIPTION`）或這一類偏好關掉（`PUSH_DISABLED`）。不算失敗、不重試、不佔 K
+   - 不推播的整批標 `skipped`：排入後帳號才被停用（`USER_DISABLED`，判準同登入，#3303）、沒有訂閱（`NO_SUBSCRIPTION`）或這一類偏好關掉（`PUSH_DISABLED`）。不算失敗、不重試、不佔 K
    - 短交易**認領**：`pending` 最舊的幾則 `FOR UPDATE SKIP LOCKED`，裝置數到 K 為止（一則不拆兩次 run），標成 `claimed`
    - 交易外**送出**：每台裝置一次 fetch，**每次 5 秒逾時**，全部並行；發送前再驗白名單（#1659）
    - 短交易**回寫**：任一台成功 → `sent`；404/410 刪訂閱；都沒成功 → 回到 `pending`、`push_attempts + 1`、記 `push_error`（滿三次 `failed`）

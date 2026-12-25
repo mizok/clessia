@@ -109,7 +109,7 @@ const ListResponseSchema = z
   })
   .openapi('ClassLogListResponse');
 
-const DateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式必須是 YYYY-MM-DD');
+const DateSchema = z.string().date();
 
 const UpsertSchema = z
   .object({
@@ -422,6 +422,7 @@ app.openapi(
         classId: response.classId,
         className: response.className ?? '',
         date: response.logDate,
+        homework: response.homework,
       });
       if (notifiedCount !== null) {
         const { error: countError } = await supabase

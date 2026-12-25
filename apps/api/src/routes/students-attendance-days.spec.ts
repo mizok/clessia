@@ -7,7 +7,7 @@ import studentsRoute from './students';
 /**
  * #1314 SD2：`GET /students/{id}/attendance-days`。時鐘釘在 2026-03-10 10:00（台北）。
  *
- * 兩個班：日到班分校（看打卡）與逐堂分校（看出勤紀錄）—— 模式依班的分校逐天判。
+ * 兩個班：日到班分校與逐堂分校，到了沒都看出勤紀錄（#3227，卡不算）。
  * 逐堂那班 03-08 退班，03-09 那堂不該出現。
  */
 
@@ -38,17 +38,25 @@ const session = (
   ...extra,
 });
 
-/** 字串＝不限分校的卡（campus_id 沒填）；物件可指定分校 */
-type ExtraCheckin = string | { checkin_date: string; campus_id: string | null };
+/** 多一筆出勤紀錄：[課堂 id, 狀態] */
+type ExtraRecord = [string, 'present' | 'absent' | 'on_leave'];
 
 function seed(
   teacherClassId: string | null = null,
-  extraCheckins: ExtraCheckin[] = [],
+  extraRecords: ExtraRecord[] = [],
   /** 3/6 那堂（逐堂分校）的紀錄；null＝沒有人點名 */
   s06: string | null = 'absent',
   extraSessions: Array<ReturnType<typeof session>> = [],
 ) {
   return createMultiOrgDb({
+    // 只有 `trial` 開頭的加開堂是試聽（#3341）
+    trial_sessions: extraSessions
+      .filter((s) => s.id.startsWith('trial'))
+      .map((s) => ({
+        session_id: s.id,
+        trial_requests: { student_id: SID, status: 'scheduled', org_id: ORG },
+        sessions: s,
+      })),
     staff: [{ id: 'staff-t', user_id: 'u-teacher', org_id: ORG }],
     schedules: teacherClassId
       ? [{ class_id: teacherClassId, teacher_id: 'staff-t', classes: { org_id: ORG } }]
@@ -110,18 +118,23 @@ function seed(
       { id: 'campus-s', org_id: ORG, name: 'A 校', attendance_mode: 'per_session' },
     ],
     daily_checkins: [
-      { org_id: ORG, student_id: SID, checkin_date: '2026-03-02' },
-      // 逐堂分校那天有打卡也不算到 —— 那個模式看出勤紀錄
-      { org_id: ORG, student_id: SID, checkin_date: '2026-03-06' },
-      ...extraCheckins.map((extra) => ({
+      // 每天都有卡：到了沒看紀錄，下面沒有一格能因為這些卡變成「到」
+      ...['2026-03-02', '2026-03-03', '2026-03-06', '2026-03-10'].map((checkin_date) => ({
         org_id: ORG,
         student_id: SID,
-        ...(typeof extra === 'string' ? { checkin_date: extra } : extra),
+        checkin_date,
       })),
     ],
     attendance_records: [
+      { org_id: ORG, student_id: SID, event_id: 'ev-s02', status: 'present' },
       { org_id: ORG, student_id: SID, event_id: 'ev-s05', status: 'present' },
       ...(s06 ? [{ org_id: ORG, student_id: SID, event_id: 'ev-s06', status: s06 }] : []),
+      ...extraRecords.map(([id, status]) => ({
+        org_id: ORG,
+        student_id: SID,
+        event_id: `ev-${id}`,
+        status,
+      })),
     ],
     leave_requests: [
       {
@@ -142,14 +155,14 @@ function request(
   path: string,
   campusScope: string[] | null = null,
   teacherClassId: string | null = null,
-  extraCheckins: ExtraCheckin[] = [],
+  extraRecords: ExtraRecord[] = [],
   s06: string | null = 'absent',
   extraSessions: Array<ReturnType<typeof session>> = [],
 ) {
   const app = new Hono();
   app.use('*', async (c, next) => {
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
-    set('supabase', seed(teacherClassId, extraCheckins, s06, extraSessions).client);
+    set('supabase', seed(teacherClassId, extraRecords, s06, extraSessions).client);
     set('orgId', ORG);
     set('userId', teacherClassId ? 'u-teacher' : 'u1');
     set('roles', teacherClassId ? ['teacher'] : ['admin']);
@@ -167,6 +180,22 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it('試聽的堂（#3341）：管理員都看得到；老師只看得到自己教的班的試聽', async () => {
+    const trials = [
+      session('trial-daily', 'c-daily', '2026-02-20', '18:00'),
+      session('trial-sess', 'c-sess', '2026-02-21', '18:00'),
+    ];
+    const dates = async (teacherClassId: string | null) => {
+      const path = `/${SID}/attendance-days?from=2026-02-01&to=2026-02-28`;
+      const res = await request(path, null, teacherClassId, [], 'absent', trials);
+      expect(res.status).toBe(200);
+      const { days } = (await res.json()) as { days: Array<{ date: string; trial: boolean }> };
+      return days.map((d) => `${d.date} ${d.trial}`);
+    };
+    expect(await dates(null)).toEqual(['2026-02-20 true', '2026-02-21 true']);
+    expect(await dates('c-daily')).toEqual(['2026-02-20 true']);
+  });
+
   it('一天一格，模式依班的分校判；退班後與作廢報名的課不算', async () => {
     const res = await request(`/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`);
     expect(res.status).toBe(200);
@@ -178,7 +207,7 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     };
 
     expect(Object.fromEntries(body.days.map((d) => [d.date, d.state]))).toEqual({
-      '2026-03-02': 'came', // 日到班：有打卡
+      '2026-03-02': 'came', // 日到班：紀錄 present
       '2026-03-03': 'on_leave',
       '2026-03-04': 'cancelled',
       '2026-03-05': 'came', // 逐堂：出勤 present
@@ -189,6 +218,37 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     expect(body.summary).toEqual({ due: 4, came: 2, absentDates: ['2026-03-06'] });
     expect(body.today).toEqual({ startTime: '15:00' });
     expect(body.nextSession).toEqual({ date: '2026-03-12', startTime: '18:00', className: '數學' });
+  });
+
+  // #3213：加開在今天稍晚的堂也是「下一堂」；標頭已寫的那一堂不重複
+  it('今天還有第二堂沒開始 → nextSession 是今天那堂，不跳到後天', async () => {
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+      null,
+      null,
+      [],
+      'absent',
+      [session('s10b', 'c-daily', '2026-03-10', '19:00')],
+    );
+    const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
+    expect(body.nextSession).toMatchObject({ date: '2026-03-10', startTime: '19:00' });
+  });
+
+  it('今天已經開始的加開堂不算下一堂 → nextSession 是之後還沒開始的那堂', async () => {
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+      null,
+      null,
+      [],
+      'absent',
+      // 現在 10:00：這兩堂都開始了；第一堂已經寫在標頭，要兩堂才看得出第二堂有沒有被當成下一堂
+      [
+        session('s08', 'c-daily', '2026-03-10', '08:00'),
+        session('s09', 'c-daily', '2026-03-10', '09:00'),
+      ],
+    );
+    const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
+    expect(body.nextSession).toMatchObject({ date: '2026-03-10', startTime: '15:00' });
   });
 
   it('每天帶 dailyCheckin：那天的課全在日到班分校 → true（老師端把沒刷卡寫成「無紀錄」，不寫紅字「沒到」，#2500）', async () => {
@@ -210,13 +270,12 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     const load = async (
       day = '2026-03-06',
       extraSessions: Array<ReturnType<typeof session>> = [],
-      checkins: ExtraCheckin[] = [],
     ) => {
       const res = await request(
         `/${SID}/attendance-days?from=${day}&to=${day}`,
         null,
         null,
-        checkins,
+        [],
         null,
         extraSessions,
       );
@@ -240,8 +299,7 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       });
     });
 
-    it('同一天日到班那校沒刷卡 → 那天算沒到，隨堂那堂仍是 untaken', async () => {
-      // 種子那張 3/6 的卡不限分校、蓋得到日到班那堂，所以挑沒有卡的 3/7
+    it('同一天日到班那校沒有紀錄 → 那天算沒到，隨堂那堂仍是 untaken', async () => {
       const res = await load('2026-03-07', [
         session('x07', 'c-sess', '2026-03-07', '10:00'),
         session('d07', 'c-daily', '2026-03-07', '15:00'),
@@ -262,44 +320,35 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     });
   });
 
-  it('今天的課已經開始還沒打卡 → absent（不是 future）', async () => {
+  it('今天的課已經開始還沒有紀錄 → absent（不是 future）', async () => {
     vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
     const res = await request(`/${SID}/attendance-days?from=2026-03-10&to=2026-03-10`);
     const body = (await res.json()) as { days: Array<{ state: string }> };
     expect(body.days.map((d) => d.state)).toEqual(['absent']);
   });
 
-  it('今天的課還沒開始、但課前已打卡 → came（有結果就列，#2317）', async () => {
-    const res = await request(`/${SID}/attendance-days?from=2026-03-10&to=2026-03-10`, null, null, [
-      '2026-03-10',
-    ]);
-    const body = (await res.json()) as { days: Array<{ state: string }> };
-    expect(body.days.map((d) => d.state)).toEqual(['came']);
+  const dayState = async (records: ExtraRecord[], date = '2026-03-10') => {
+    const path = `/${SID}/attendance-days?from=${date}&to=${date}`;
+    const body = (await (await request(path, null, null, records)).json()) as {
+      days: Array<{ state: string }>;
+    };
+    return body.days.map((d) => d.state);
+  };
+
+  it('今天的課還沒開始、但已經有結果 → 照紀錄列（#2317）', async () => {
+    expect(await dayState([['s10', 'present']])).toEqual(['came']);
+    expect(await dayState([['s10', 'absent']])).toEqual(['absent']);
   });
 
-  // 一人一校一天一筆（12-06）：要有一張蓋得到這堂分校的卡才算到
+  // R1（#3227）：這天有卡，人工改過的以人為準；請假的人記了出席就是到，記了缺席就是缺席
   it.each([
-    ['別校的卡 → absent', [{ checkin_date: '2026-03-10', campus_id: 'campus-x' }], 'absent'],
-    ['這一校的卡 → came', [{ checkin_date: '2026-03-10', campus_id: 'campus-d' }], 'came'],
-    ['不限分校的卡（NULL）→ came', [{ checkin_date: '2026-03-10', campus_id: null }], 'came'],
-    [
-      '別校一張＋這一校一張 → came',
-      [
-        { checkin_date: '2026-03-10', campus_id: 'campus-x' },
-        { checkin_date: '2026-03-10', campus_id: 'campus-d' },
-      ],
-      'came',
-    ],
-  ])('日到班的課：%s', async (_label, cards, expected) => {
+    ['日到班有卡、被改成缺席 → absent', ['s10', 'absent'], '2026-03-10', 'absent'],
+    ['紀錄寫請假、沒有假單 → on_leave', ['s10', 'on_leave'], '2026-03-10', 'on_leave'],
+    ['有假單、記了出席 → came', ['s03', 'present'], '2026-03-03', 'came'],
+    ['有假單、記了缺席 → absent', ['s03', 'absent'], '2026-03-03', 'absent'],
+  ] as const)('%s', async (_label, record, date, expected) => {
     vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
-    const res = await request(
-      `/${SID}/attendance-days?from=2026-03-10&to=2026-03-10`,
-      null,
-      null,
-      cards,
-    );
-    const body = (await res.json()) as { days: Array<{ state: string }> };
-    expect(body.days.map((d) => d.state)).toEqual([expected]);
+    expect(await dayState([[...record]], date)).toEqual([expected]);
   });
 
   it('區間不合法 → 400；超過 366 天 → 400', async () => {
@@ -428,11 +477,9 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       ]);
     });
 
-    it('日到班那校的「到」只認蓋得到這一校的卡：別校的卡不算', async () => {
+    it('日到班那校有卡、被改成缺席 → 那天是缺席，進沒到清單（#3227）', async () => {
       vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
-      const [, daily] = await campusesOf(PATH, null, null, [
-        { checkin_date: '2026-03-10', campus_id: 'campus-s' },
-      ]);
+      const [, daily] = await campusesOf(PATH, null, null, [['s10', 'absent']]);
       if (daily?.mode !== 'daily_checkin') throw new Error('第二校（B 校）應是日到班');
       expect(daily.days.find((d) => d.date === '2026-03-10')?.state).toBe('absent');
       expect(daily.summary.absentDates).toEqual(['2026-03-10']);

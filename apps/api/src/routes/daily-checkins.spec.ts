@@ -121,6 +121,7 @@ function createCheckinApp(
           if (column === 'class_id') classIdFilter = values;
           return query;
         },
+        or: () => query, // 在籍狀態（#3217）：這裡的報名都是在讀，語意由契約 953 驗
         limit: () => query,
         // 確認資訊撈涵蓋當天的假單
         lte: () => query,
@@ -656,7 +657,12 @@ describe('DELETE /api/daily-checkins/:id', () => {
     responsible?: string;
     retroDays?: number;
   }) {
-    const calls: Array<{ table: string; op: string; filters: Array<[string, unknown]> }> = [];
+    const calls: Array<{
+      table: string;
+      op: string;
+      filters: Array<[string, unknown]>;
+      payload?: Record<string, unknown>;
+    }> = [];
     const queriedTables: string[] = [];
     const audits: Array<{ details?: Record<string, unknown> }> = [];
 
@@ -697,8 +703,8 @@ describe('DELETE /api/daily-checkins/:id', () => {
             calls.push({ table, op: 'delete', filters });
             return query;
           },
-          update: () => {
-            calls.push({ table, op: 'update', filters });
+          update: (payload: Record<string, unknown>) => {
+            calls.push({ table, op: 'update', filters, payload });
             return query;
           },
           insert: (row: { details?: Record<string, unknown> }) => {
@@ -771,9 +777,11 @@ describe('DELETE /api/daily-checkins/:id', () => {
       true,
     );
     // 改成 absent 就是替沒發生過的判斷寫一個答案
-    expect(calls.some((call) => call.table === 'attendance_records' && call.op === 'update')).toBe(
-      false,
-    );
+    // （唯一的 update 是清掉請假記的原值，#3228 —— 不碰 status）
+    const updates = calls.filter((c) => c.table === 'attendance_records' && c.op === 'update');
+    expect(updates.map((c) => Object.keys(c.payload ?? {}))).toEqual([
+      ['replaced_status', 'replaced_by', 'replaced_by_role'],
+    ]);
     expect(calls.some((call) => call.table === 'daily_checkins' && call.op === 'delete')).toBe(
       true,
     );
@@ -1027,6 +1035,15 @@ describe('POST /api/daily-checkins —— 到班卡代碼（#1100 #42）', () =>
     const out = await post({ ...kiosk, cards }, { cardCode: CODE });
     expect(out.status).toBe(409);
     expect(out.body.code).toBe('CARD_REVOKED');
+    expect(out.written).toBeUndefined();
+  });
+
+  // #3304：形狀對、日子不存在的，以前會一路進 DB 回 500
+  it('不存在的日期（2/30）：400 指出欄位，沒寫', async () => {
+    const cards = [{ code: CODE, student_id: STUDENT, revoked_at: null }];
+    const out = await post({ ...kiosk, cards }, { cardCode: CODE, checkinDate: '2026-02-30' });
+    expect(out.status).toBe(400);
+    expect(JSON.stringify(out.body)).toContain('checkinDate');
     expect(out.written).toBeUndefined();
   });
 

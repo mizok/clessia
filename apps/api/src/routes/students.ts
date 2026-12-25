@@ -20,6 +20,7 @@ import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
 import { cardBlockedReason } from '../lib/checkin-cards';
+import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { loadStudentListViaSql, type StudentListParams } from '../lib/student-list-sql';
@@ -90,7 +91,7 @@ const StudentSchema = z
      */
     todayStatus: z
       .object({
-        state: z.enum(['arrived', 'on_leave', 'missing', 'not_yet']),
+        state: z.enum(['arrived', 'on_leave', 'missing', 'unconfirmed', 'not_yet']),
         dueAt: z.string().nullable(),
         arrivedAt: z.string().nullable(),
       })
@@ -145,6 +146,8 @@ const StudentListResponseSchema = z
           any: z.number(),
           arrived: z.number(),
           not_yet: z.number(),
+          /** 試聽生：課開始了、沒人確認他到了（#3230） */
+          unconfirmed: z.number(),
           missing: z.number(),
           on_leave: z.number(),
         })
@@ -170,11 +173,7 @@ const UpdateStudentSchema = z
     name: z.string().min(1).optional(),
     grade: GradeLevelSchema.optional(),
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),
@@ -191,11 +190,7 @@ const CreateStudentSchema = z
     name: z.string().min(1),
     grade: GradeLevelSchema,
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),
@@ -281,7 +276,14 @@ export function deriveEnrollmentState(
 export { buildStudentSearchClause } from '../lib/student-list-builder';
 
 function countToday(statuses: Map<string, TodayStatus>) {
-  const counts = { any: statuses.size, arrived: 0, not_yet: 0, missing: 0, on_leave: 0 };
+  const counts = {
+    any: statuses.size,
+    arrived: 0,
+    not_yet: 0,
+    missing: 0,
+    unconfirmed: 0,
+    on_leave: 0,
+  };
   for (const { state } of statuses.values()) counts[state] += 1;
   return counts;
 }
@@ -315,7 +317,9 @@ app.openapi(
         // 意圖提示而已：老師的範圍由角色決定（見 students/teacher-scope.ts）
         taughtByMe: QueryBooleanSchema.optional(),
         /** 今日到班篩選（#1314 SL1）。逐堂點名模式的分校 → 400 `TODAY_UNSUPPORTED_MODE` */
-        today: z.enum(['any', 'arrived', 'not_yet', 'missing', 'on_leave']).optional(),
+        today: z
+          .enum(['any', 'arrived', 'not_yet', 'missing', 'unconfirmed', 'on_leave'])
+          .optional(),
         /** `false` = 不算今日到班（儀表板只要總數的呼叫用）。預設第一頁才算 */
         withToday: z.enum(['true', 'false']).optional(),
         /** 學制跟年級不合（#1820 設計稿 §4）：學校的學制跟學生年級的學制不同；未分類的學校不算 */
@@ -655,6 +659,10 @@ app.openapi(
           ? {
               cardBlockedReason: cardBlockedReason(
                 inFlight.flatMap((e) => e.classes?.campuses?.attendance_mode ?? []),
+                !hasEnrollments &&
+                  ((row['trial_requests'] as Array<{ status: string }> | null) ?? []).some((t) =>
+                    (TRIAL_ROSTER_STATUSES as readonly string[]).includes(t.status),
+                  ),
               ),
             }
           : {}),

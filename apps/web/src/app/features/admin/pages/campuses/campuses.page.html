@@ -16,9 +16,14 @@
       (ngModelChange)="onSearchChange($event)"
     />
   </label>
-  <app-page-actions [primary]="primaryAction" (primaryClick)="openCreateDialog()">
-    <!-- 操作紀錄：全站同一顆時鐘圖示鈕，手機也在（#2006；原本桌機文字鈕、手機收進「⋯」） -->
-    <app-audit-log-button (opened)="openAuditLog()" />
+  <app-page-actions
+    [primary]="primaryAction"
+    [primaryOnMobile]="false"
+    (primaryClick)="openCreateDialog()"
+  >
+    <!-- 操作紀錄：桌機是全站同一顆時鐘鈕（#2006）；手機跟「新增分校」一起收進 ⋯（#3204） -->
+    <app-audit-log-button class="max-[640.02px]:[&_button]:hidden" (opened)="openAuditLog()" />
+    <app-mobile-more data-testid="campuses-page-menu-mobile" [model]="mobileMenuItems" />
   </app-page-actions>
 </div>
 

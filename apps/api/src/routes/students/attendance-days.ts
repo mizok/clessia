@@ -10,8 +10,8 @@ import {
   type LeaveWindow,
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
-import { checkinCoversSession } from '../../lib/session-arrivals';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../../lib/taipei-date';
+import { trialSessionsOfStudentOn } from '../../lib/trial-roster';
 import { DbUuidSchema } from '../../lib/validation';
 import {
   canReadOn,
@@ -33,6 +33,9 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * | `absent` | 日到班分校：課開始了還沒有卡；逐堂分校：點名寫 absent |
  * | `untaken` | 逐堂分校上完了沒有人點名、當天也沒有別堂算 `absent` —— 沒有紀錄 ≠ 缺席（rules §6，#3240） |
  *
+ * 試聽的堂（#3341）：那天有報名的課就照報名的算；只有試聽的那天標 `trial`，不進該到／沒到的數字。
+ * 試聽不能請假；日到班分校沒人確認他到了是 `unconfirmed`，不是 `absent`（#3230）。
+ *
  * 逐堂的課上課中還沒點名，跟還沒開始一樣是 `future`（「未點名」＝上完了沒點，同儀表板 #2736）。
  *
  * 今天課前就打了卡／請了假的，照實寫 `came`／`on_leave`：老師端學生卡「最近 N 堂」不含今天時，
@@ -45,10 +48,17 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * 查詢支數固定（授權 1～3、報名、課、機構與分校模式、打卡、出勤、請假），不隨天數成長。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 366;
 
-const DayStateSchema = z.enum(['came', 'absent', 'untaken', 'on_leave', 'cancelled', 'future']);
+const DayStateSchema = z.enum([
+  'came',
+  'absent',
+  'untaken',
+  'unconfirmed',
+  'on_leave',
+  'cancelled',
+  'future',
+]);
 
 const DaySchema = z.object({
   date: z.string(),
@@ -58,6 +68,8 @@ const DaySchema = z.object({
    * 老師端寫成灰字「無紀錄」（跟到班名單同一套），不寫紅字「沒到」。全停課的天是 false
    */
   dailyCheckin: z.boolean(),
+  /** 那天只有試聽的課（#3341） */
+  trial: z.boolean(),
   sessions: z.array(
     z.object({
       sessionId: z.string(),
@@ -100,6 +112,7 @@ const CampusSchema = z.discriminatedUnion('mode', [
         className: z.string(),
         startTime: z.string().nullable(),
         endTime: z.string().nullable(),
+        trial: z.boolean(),
         state: DayStateSchema,
       }),
     ),
@@ -136,6 +149,8 @@ interface DaySession {
   startTime: string | null;
   endTime: string | null;
   status: string;
+  /** 沒報名、來試聽的那一堂 */
+  trial: boolean;
 }
 
 const app = new OpenAPIHono<AppEnv>();
@@ -149,8 +164,8 @@ app.openapi(
     request: {
       params: z.object({ id: DbUuidSchema }),
       query: z.object({
-        from: z.string().regex(DATE),
-        to: z.string().regex(DATE),
+        from: z.string().date(),
+        to: z.string().date(),
       }),
     },
     responses: {
@@ -226,7 +241,12 @@ app.openapi(
           e.effective_from <= date &&
           (e.effective_to === null || e.effective_to >= date),
       );
-    const classIds = [...new Set(enrollments.map((e) => e.class_id))];
+    const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
+    if (trials.error) return fail(trials.error.message);
+    const trialIds = new Set(trials.data.map((t) => t.sessionId));
+    const classIds = [
+      ...new Set([...enrollments.map((e) => e.class_id), ...trials.data.map((t) => t.classId)]),
+    ];
 
     // ponytail: 一次撈完區間內的課，上限 1000 列（≈ 366 天 × 每週 2～3 堂 × 6～7 個班）；超過就明講，不默默截斷
     const { data: sessionRows, error: sessionError } =
@@ -253,35 +273,35 @@ app.openapi(
         const cls = row['classes'] as Row | null;
         const start = (event?.['start_time'] ?? row['start_time']) as string | null;
         const end = (event?.['end_time'] ?? row['end_time']) as string | null;
+        const classId = row['class_id'] as string;
+        const date = row['session_date'] as string;
         return {
           sessionId: row['id'] as string,
           eventId: (row['event_id'] as string | null) ?? null,
-          classId: row['class_id'] as string,
+          classId,
           className: (cls?.['name'] as string | undefined) ?? '',
           campusId: ((event?.['campus_id'] ?? cls?.['campus_id']) as string | null) ?? null,
-          date: row['session_date'] as string,
+          date,
           startTime: start?.slice(0, 5) ?? null,
           endTime: end?.slice(0, 5) ?? null,
           status: row['status'] as string,
+          trial: !covered(classId, date),
         };
       })
-      .filter((session) => covered(session.classId, session.date));
+      .filter(
+        (s) =>
+          !s.trial ||
+          (trialIds.has(s.sessionId) && (mine === null || canReadOn(mine, s.classId, s.date))),
+      );
 
     const campusIds = [...new Set(sessions.flatMap((s) => (s.campusId ? [s.campusId] : [])))];
     const eventIds = sessions.flatMap((s) => (s.eventId ? [s.eventId] : []));
 
-    const [modes, campusRows, checkins, records, leaves] = await Promise.all([
+    const [modes, campusRows, records, leaves] = await Promise.all([
       resolveAttendanceModes(supabase, orgId, campusIds),
       campusIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from('campuses').select('id, name').eq('org_id', orgId).in('id', campusIds),
-      supabase
-        .from('daily_checkins')
-        .select('checkin_date, campus_id')
-        .eq('org_id', orgId)
-        .eq('student_id', id)
-        .gte('checkin_date', from)
-        .lte('checkin_date', to),
       eventIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase
@@ -298,28 +318,15 @@ app.openapi(
         .lte('start_date', to)
         .gte('end_date', from),
     ]);
-    const queryError = [modes, campusRows, checkins, records, leaves].find((r) => r.error)?.error;
+    const queryError = [modes, campusRows, records, leaves].find((r) => r.error)?.error;
     if (queryError) return fail(queryError.message);
     const modeOf = modes.modeOf!;
-    // 一人一校一天一筆（12-06）：一天可能有好幾張卡，要有一張蓋得到這堂的分校才算到
-    const checkinRows = (checkins.data ?? []) as Array<{
-      checkin_date: string;
-      campus_id: string | null;
-    }>;
-    const checkinCovers = (date: string, campusId: string | null) =>
-      checkinRows.some(
-        (row) => row.checkin_date === date && checkinCoversSession(row.campus_id ?? null, campusId),
-      );
-    // 系統沒有遲到格（只有 present／absent／on_leave）；舊資料若有 late 也算到
-    const presentEvents = new Set(
-      ((records.data ?? []) as Array<{ event_id: string; status: string }>)
-        .filter((row) => row.status === 'present' || row.status === 'late')
-        .map((row) => row.event_id),
-    );
-    const absentEvents = new Set(
-      ((records.data ?? []) as Array<{ event_id: string; status: string }>)
-        .filter((row) => row.status === 'absent')
-        .map((row) => row.event_id),
+    // 每一堂到了沒讀出勤紀錄，不拿卡推（#3227，擁有者 R1）：人改過的以人為準
+    const recordOf = new Map(
+      ((records.data ?? []) as Array<{ event_id: string; status: string }>).map((row) => [
+        row.event_id,
+        row.status,
+      ]),
     );
     const leaveWindows: LeaveWindow[] = ((leaves.data ?? []) as Row[]).map(toLeaveWindow);
 
@@ -334,33 +341,46 @@ app.openapi(
         s.endTime !== null &&
         new Date(`${s.date}T${s.endTime}:00+08:00`).getTime() <= now);
 
-    const isPresent = (s: DaySession) =>
-      modeOf(s.campusId) === 'daily_checkin'
-        ? checkinCovers(s.date, s.campusId)
-        : s.eventId !== null && presentEvents.has(s.eventId);
+    const markOf = (s: DaySession) => (s.eventId ? recordOf.get(s.eventId) : undefined);
+    const isPresent = (s: DaySession) => markOf(s) === 'present';
     const isOnLeave = (s: DaySession) =>
-      leaveWindows.some((leave) =>
-        leaveCoversSession(leave, {
-          sessionId: s.sessionId,
-          date: s.date,
-          startTime: s.startTime,
-          endTime: s.endTime,
-        }),
-      );
+      markOf(s) === 'on_leave' ||
+      (markOf(s) === undefined &&
+        !s.trial &&
+        leaveWindows.some((leave) =>
+          leaveCoversSession(leave, {
+            sessionId: s.sessionId,
+            date: s.date,
+            startTime: s.startTime,
+            endTime: s.endTime,
+          }),
+        ));
+
+    /** 算數的堂：沒停課的；同一天有報名的課就不看試聽的 */
+    const countedOf = (list: DaySession[]) => {
+      const held = list.filter((s) => s.status !== 'cancelled');
+      const enrolled = held.filter((s) => !s.trial);
+      return enrolled.length > 0 ? enrolled : held;
+    };
 
     /** 一組課（一天的、或單獨一堂）的狀態：格子與隨堂清單同一套判定 */
     const stateOf = (date: string, list: DaySession[]): z.infer<typeof DayStateSchema> => {
-      const held = list.filter((s) => s.status !== 'cancelled');
+      const held = countedOf(list);
       if (held.length === 0) return 'cancelled';
       if (date > today) return 'future';
       if (held.some(isPresent)) return 'came';
       if (held.some(isOnLeave)) return 'on_leave';
-      const begun = held.filter((s) => date < today || started(s));
+      // 日到班沒有紀錄也沒請假＝沒到，不管那天有沒有卡（晚到的人，前面已下課的那幾堂就是沒上到）
       const missed = (s: DaySession) =>
-        modeOf(s.campusId) === 'daily_checkin' ||
-        (s.eventId !== null && absentEvents.has(s.eventId));
-      if (begun.some(missed)) return 'absent';
-      return begun.some(ended) ? 'untaken' : 'future';
+        markOf(s) === 'absent' ||
+        (markOf(s) === undefined &&
+          modeOf(s.campusId) === 'daily_checkin' &&
+          (date < today || started(s)));
+      if (held.some(missed)) {
+        const marked = held.some((s) => markOf(s) === 'absent');
+        return held.every((s) => s.trial) && !marked ? 'unconfirmed' : 'absent';
+      }
+      return held.some(ended) ? 'untaken' : 'future';
     };
 
     const buildDays = (list: DaySession[]) => {
@@ -369,12 +389,13 @@ app.openapi(
         byDate.set(session.date, [...(byDate.get(session.date) ?? []), session]);
       }
       return [...byDate].map(([date, ds]) => {
-        const held = ds.filter((s) => s.status !== 'cancelled');
+        const held = countedOf(ds);
         return {
           date,
           state: stateOf(date, ds),
           dailyCheckin:
             held.length > 0 && held.every((s) => modeOf(s.campusId) === 'daily_checkin'),
+          trial: (held.length > 0 ? held : ds).every((s) => s.trial),
           sessions: ds.map((s) => ({
             sessionId: s.sessionId,
             className: s.className,
@@ -385,7 +406,9 @@ app.openapi(
       });
     };
     const summarize = (ds: ReturnType<typeof buildDays>) => {
-      const due = ds.filter((d) => !['cancelled', 'future', 'untaken'].includes(d.state));
+      const due = ds.filter(
+        (d) => !d.trial && !['cancelled', 'future', 'untaken'].includes(d.state),
+      );
       return {
         due: due.length,
         came: due.filter((d) => d.state === 'came').length,
@@ -395,7 +418,13 @@ app.openapi(
 
     const days = buildDays(sessions);
     const heldToday = sessions.filter((s) => s.date === today && s.status !== 'cancelled');
-    const next = sessions.find((s) => s.date > today && s.status !== 'cancelled');
+    // 今天加開、還沒開始的堂也是「下一堂」；標頭「今天 …有課」已經寫的那一堂不重複（#3213）
+    const next = sessions.find(
+      (s) =>
+        s !== heldToday[0] &&
+        s.status !== 'cancelled' &&
+        (s.date > today || (s.date === today && !started(s))),
+    );
 
     const nameOf = new Map(
       ((campusRows.data ?? []) as Array<{ id: string; name: string }>).map((r) => [r.id, r.name]),
@@ -423,6 +452,7 @@ app.openapi(
             className: s.className,
             startTime: s.startTime,
             endTime: s.endTime,
+            trial: s.trial,
             state: stateOf(s.date, [s]),
           })),
         };

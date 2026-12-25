@@ -189,15 +189,25 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
     return { status: res.status, body: (await res.json()) as Body };
   };
 
-  const matrix = () => {
-    const scopes: Record<string, string[] | null> = {
+  const SCOPES = ['all', 'one', 'many', 'none'] as const;
+  const REQUESTED = [
+    'none',
+    'inScope',
+    'outOfScope',
+    'two',
+    'unassignedOnly',
+    'inScopeAndUnassigned',
+  ] as const;
+  /** 一種分校範圍 × 一種指定分校，配全部篩選（campuses 在 beforeAll 才有，所以在測試裡才組） */
+  const casesOf = (sk: (typeof SCOPES)[number], rk: (typeof REQUESTED)[number]) => {
+    const scopes: Record<(typeof SCOPES)[number], string[] | null> = {
       all: null,
       one: [campuses[0]!],
       many: campuses,
       none: [],
     };
     // 分校 chip（12-05）：多值 campusIds＋includeUnassigned
-    const requested: Record<string, string | null> = {
+    const requested: Record<(typeof REQUESTED)[number], string | null> = {
       none: null,
       inScope: `campusIds=${campuses[0]!}`,
       outOfScope: `campusIds=${campuses[campuses.length - 1]!}`,
@@ -220,68 +230,69 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
       'pageSize=0',
       'page=999',
     ];
-    const out: Array<{ key: string; url: string; scope: string[] | null }> = [];
-    for (const [sk, scope] of Object.entries(scopes))
-      for (const [rk, campus] of Object.entries(requested))
-        for (const f of filters) {
-          const qs = [campus ?? '', f].filter(Boolean).join('&');
-          out.push({ key: `${sk}|${rk}|${f}`, url: `/api/staff${qs ? `?${qs}` : ''}`, scope });
-        }
-    return out;
+    return filters.map((f) => {
+      const qs = [requested[rk] ?? '', f].filter(Boolean).join('&');
+      return { key: `${sk}|${rk}|${f}`, url: `/api/staff${qs ? `?${qs}` : ''}`, scope: scopes[sk] };
+    });
   };
 
-  it('每種分校範圍 × 指定分校 × 篩選：兩條路回應完全相同，SQL 沒有退回 builder，別 org 不混入', async () => {
-    const log = vi.spyOn(console, 'error');
-    const diffs: string[] = [];
-    /** builder 本來就壞的題（改前基準也是 500）：SQL 回 200，另外用獨立 SQL 驗它 */
-    const builderBroken: string[] = [];
-    const cases = matrix();
-    const baselineOut: Record<string, unknown> = {};
-    const baselineIn = process.env['STAFF_BASELINE_READ']
-      ? (JSON.parse(readFileSync(process.env['STAFF_BASELINE_READ'], 'utf8')) as Record<
-          string,
-          unknown
-        >)
-      : null;
-    for (const c of cases) {
-      ctx.campusScope = c.scope;
-      const viaBuilder = await hit(c.url, false);
+  const baselineOut: Record<string, unknown> = {};
+  const baselineIn = process.env['STAFF_BASELINE_READ']
+    ? (JSON.parse(readFileSync(process.env['STAFF_BASELINE_READ'], 'utf8')) as Record<
+        string,
+        unknown
+      >)
+    : null;
+
+  // 4 種範圍 × 6 種指定分校 × 13 種篩選＝312 組。原本擠在一則裡，機器忙時會超過 30 秒；逾時後迴圈還在背景
+  // 改共用的 `ctx`，下一則跟著紅（#3327）。所以每則 13 組，逾時就用 `signal` 停下來。
+  it.for(SCOPES.flatMap((sk) => REQUESTED.map((rk) => [sk, rk] as const)))(
+    '分校範圍 %s × 指定分校 %s × 每種篩選：兩條路回應完全相同，SQL 沒有退回 builder，別 org 不混入',
+    async ([sk, rk], { signal }) => {
+      const log = vi.spyOn(console, 'error');
+      const diffs: string[] = [];
+      const cases = casesOf(sk, rk);
+      for (const c of cases) {
+        signal.throwIfAborted();
+        ctx.campusScope = c.scope;
+        const viaBuilder = await hit(c.url, false);
+        if (process.env['STAFF_BASELINE_WRITE']) {
+          baselineOut[c.key] = normalize(viaBuilder);
+          continue;
+        }
+        signal.throwIfAborted();
+        const before = fallbackLogs(log);
+        const viaSql = await hit(c.url, true);
+        if (fallbackLogs(log) !== before) diffs.push(`${c.key}：SQL 退回了 builder`);
+        // builder 本來就壞的題（改前基準也是 500）：SQL 回 200，另外用獨立 SQL 驗它
+        if (viaBuilder.status >= 500 && viaSql.status === 200) continue;
+        if (JSON.stringify(viaSql) !== JSON.stringify(viaBuilder)) diffs.push(c.key);
+        if (JSON.stringify(viaSql).includes(otherStaff)) diffs.push(`${c.key}：混進別 org`);
+        if (baselineIn) {
+          // 改前同分沒有末鍵：結果超過一頁時拿到哪幾位本來就不固定 —— 那種情況只比摘要與 meta
+          const now = normalize(viaSql);
+          const was = baselineIn[c.key] as ReturnType<typeof normalize>;
+          const whole = viaSql.body.meta?.['total'] === viaSql.body.data?.length;
+          const same = whole
+            ? JSON.stringify(now) === JSON.stringify(was)
+            : JSON.stringify([now.status, now.summary, now.meta]) ===
+              JSON.stringify([was.status, was.summary, was.meta]);
+          if (!same) diffs.push(`${c.key}：跟改前基準不同`);
+        }
+      }
+      signal.throwIfAborted();
+      ctx.campusScope = null;
       if (process.env['STAFF_BASELINE_WRITE']) {
-        baselineOut[c.key] = normalize(viaBuilder);
-        continue;
+        writeFileSync(process.env['STAFF_BASELINE_WRITE'], JSON.stringify(baselineOut));
+        return;
       }
-      const before = fallbackLogs(log);
-      const viaSql = await hit(c.url, true);
-      if (fallbackLogs(log) !== before) diffs.push(`${c.key}：SQL 退回了 builder`);
-      if (viaBuilder.status >= 500 && viaSql.status === 200) {
-        builderBroken.push(c.key);
-        continue;
-      }
-      if (JSON.stringify(viaSql) !== JSON.stringify(viaBuilder)) diffs.push(c.key);
-      if (JSON.stringify(viaSql).includes(otherStaff)) diffs.push(`${c.key}：混進別 org`);
-      if (baselineIn) {
-        // 改前同分沒有末鍵：結果超過一頁時拿到哪幾位本來就不固定 —— 那種情況只比摘要與 meta
-        const now = normalize(viaSql);
-        const was = baselineIn[c.key] as ReturnType<typeof normalize>;
-        const whole = viaSql.body.meta?.['total'] === viaSql.body.data?.length;
-        const same = whole
-          ? JSON.stringify(now) === JSON.stringify(was)
-          : JSON.stringify([now.status, now.summary, now.meta]) ===
-            JSON.stringify([was.status, was.summary, was.meta]);
-        if (!same) diffs.push(`${c.key}：跟改前基準不同`);
-      }
-    }
-    ctx.campusScope = null;
-    if (process.env['STAFF_BASELINE_WRITE']) {
-      writeFileSync(process.env['STAFF_BASELINE_WRITE'], JSON.stringify(baselineOut));
-      return;
-    }
-    expect(cases).toHaveLength(312);
-    expect(diffs).toEqual([]);
-    // builder 撞 URL 上限（414 → 500）的那幾題上面已逐題確認 SQL 回 200（#1928、#2230 ③）。
-    // 以前這裡釘「乾淨 seed 一定撞到 many|none|role=teacher」—— 那靠 seed.sql 的 88 位老師；
-    // #2673 起 seed-demo 把 demo 機構收成 9 位人員，撞不到了，所以不再釘題目
-  });
+      expect(cases).toHaveLength(13);
+      expect(diffs).toEqual([]);
+      // builder 撞 URL 上限（414 → 500）的那幾題上面已逐題確認 SQL 回 200（#1928、#2230 ③）。
+      // 以前這裡釘「乾淨 seed 一定撞到 many|none|role=teacher」—— 那靠 seed.sql 的 88 位老師；
+      // #2673 起 seed-demo 把 demo 機構收成 9 位人員，撞不到了，所以不再釘題目
+    },
+  );
 
   // #2554：把 #2230 ③ 的裁定釘住 —— 池的 query 丟錯時回 500，不退回 builder（builder 在大 org 會 414，
   // 而且退回去就是「同一份資料兩條路」的維護成本）。不打 PostgREST 才算沒退回

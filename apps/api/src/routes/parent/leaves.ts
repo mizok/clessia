@@ -4,6 +4,7 @@ import { isCancelledSession } from '../../lib/cancelled-session';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { buildLeaveAttendanceUpserts, getLeaveValidationError } from '../../lib/leave-attendance';
 import { leaveCoversSession, type LeaveWindow } from '../../lib/leave-covers-session';
+import { isEnrolledOn, isEnrolledStatus } from '../../lib/session-roster';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 
@@ -16,6 +17,7 @@ import { waitUntilFrom } from '../../lib/wait-until';
  * 寫入用 scoped 的 `insert`／`upsert`，通知老師用 `childDb.notifyLeave` 這個窄能力。
  *
  * - **送出即生效**，沒有核准；**可以補請**（已經開始或上完的課也能請，Q1 12:48 更正）
+ * - 已出席的堂看開始了沒：還沒開始照樣改成請假，已經開始或上完的不動（擁有者 12-24 R41，#3239）
  * - 區間內這個孩子一堂課都沒有 → 400 `NO_SESSIONS`，不建單（Q4）
  * - 跟已有的假重疊 → 409（判準同管理端 `leavesConflict`）
  * - 不勾堂次（Q6），不寫 `leave_request_sessions`
@@ -24,7 +26,7 @@ import { waitUntilFrom } from '../../lib/wait-until';
 const notParent = { error: '不是家長身分', code: 'NOT_PARENT' } as const;
 const ErrorSchema = z.object({ error: z.string(), code: z.string().optional() });
 
-const DateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const DateSchema = z.string().date();
 const TimeSchema = z
   .string()
   .regex(/^\d{2}:\d{2}$/)
@@ -48,7 +50,7 @@ const ParentLeaveSchema = z.object({
   startTime: z.string().nullable(),
   endTime: z.string().nullable(),
   reason: z.string().nullable(),
-  /** 已經點成出席等狀態、這張假沒有改動的堂數（計畫席 10-19 (a)） */
+  /** 已經開始或上完、而且出席，這張假沒有改動的堂數（#3239） */
   skippedAttendedCount: z.number().int(),
 });
 
@@ -72,7 +74,8 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: ParentLeaveSchema }) } },
       },
       400: {
-        description: '日期無效／這段時間沒有課（NO_SESSIONS）／課都已經點成出席（ALL_ATTENDED）',
+        description:
+          '日期無效／這段時間沒有課（NO_SESSIONS）／課都已經開始而且出席（ALL_ATTENDED）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: {
@@ -110,13 +113,15 @@ app.openapi(
       boundSessions: [],
     };
 
-    // 1. 這段時間孩子有報名、沒停課、被這張假蓋到的堂（跟管理端 applyLeaveAttendance 同一組在籍判準：status = active）
+    // 1. 這段時間孩子有報名、沒停課、被這張假蓋到的堂（在籍判準跟管理端、點名名單同一份，#3217）
     const enrolled = await childDb
       .from('enrollments', 'student_id')
       .pluck('class_id, effective_from, effective_to, status', 'class_id', studentId);
     if (enrolled.error) return failed();
     const enrollments = enrolled.rows
-      .filter((row) => row['status'] === 'active')
+      .filter((row) =>
+        isEnrolledStatus(row['status'], (row['effective_to'] as string | null) ?? null),
+      )
       .map((row) => ({
         class_id: row['class_id'] as string,
         effective_from: row['effective_from'] as string,
@@ -126,8 +131,7 @@ app.openapi(
       enrollments.some(
         (e) =>
           e.class_id === classId &&
-          e.effective_from <= date &&
-          (e.effective_to === null || e.effective_to >= date),
+          isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date),
       );
 
     const sessionResult =
@@ -161,8 +165,16 @@ app.openapi(
     // 2. 重疊：在寫入的那一筆交易裡、取鎖之後查（#1970，見步驟 4）—— 這裡先查的話，
     //    兩個同時進來的請求都會查到「沒有」
 
-    // 3. 家長端只改「沒有出勤紀錄」或「缺席」的堂（計畫席 10-19 裁 (a)）：已經點成出席等其他狀態的一律不動。
-    //    補請的原意是把缺席翻成請假，不是讓家長覆寫老師的點名（會少扣堂、少算出席）。**管理端不套這條**（人工判斷，可以覆寫）
+    // 3. 以課堂開始時間（台北）為界（擁有者 12-24 R41，#3239）：
+    //    - 還沒開始：都改成請假，已經是出席的也改 —— 日到班下午刷了卡，晚上的課當下就是出席，但人還沒上到那堂
+    //    - 已經開始或上完：只改「沒有出勤紀錄」或「缺席」的；已出席的不動（家長不能覆寫上過的課，會少扣堂、少算出席）
+    //    **管理端不套這條**（人工判斷，可以覆寫）
+    const now = Date.now();
+    const hasStarted = (s: Row) => {
+      const event = s['events'] as Row | null;
+      const start = ((event?.['start_time'] ?? s['start_time']) as string | null) ?? '00:00';
+      return Date.parse(`${s['session_date'] as string}T${start.slice(0, 5)}:00+08:00`) <= now;
+    };
     const coveredEventIds = covered.flatMap((s) =>
       s['event_id'] ? [s['event_id'] as string] : [],
     );
@@ -175,16 +187,19 @@ app.openapi(
             .eq('student_id', studentId)
             .in('event_id', coveredEventIds);
     if (recordResult.error) return failed();
-    const keep = new Set(
+    const attended = new Set(
       ((recordResult.data ?? []) as unknown as Row[])
         .filter((r) => r['status'] !== 'absent' && r['status'] !== 'on_leave')
         .map((r) => r['event_id'] as string),
     );
-    const changed = covered.filter((s) => !(s['event_id'] && keep.has(s['event_id'] as string)));
+    const changed = covered.filter(
+      (s) => !(hasStarted(s) && s['event_id'] && attended.has(s['event_id'] as string)),
+    );
     const skippedAttendedCount = covered.length - changed.length;
-    // 每一堂都已經點成出席：這張假什麼都不會改，不建單（計畫席 10-19）
+    // 每一堂都已經上了而且出席：這張假什麼都不會改，不建單（計畫席 10-19）
     if (changed.length === 0) {
-      return c.json({ error: '這段時間的課都已經點成出席了', code: 'ALL_ATTENDED' }, 400);
+      const which = covered.length === 1 ? '這堂' : '這段時間的課都';
+      return c.json({ error: `${which}已出席，要改請聯絡補習班`, code: 'ALL_ATTENDED' }, 400);
     }
 
     // 4. 可以改的、有 event 的堂要寫成 on_leave —— 在交易外算好（只讀），寫入跟假單同一筆交易（#2244，
@@ -226,14 +241,7 @@ app.openapi(
     const leave = created.leave;
 
     // 6. 稽核（計畫席 10-17）：補請把缺席改成請假、沒有人核對，事後要查得到改了幾堂、幾堂是補請、略過幾堂已點名的。
-    //    「開始時間已過」用台北時間比（session 的日期與時間都是台北的牆上時間）
-    const startedAt = (s: Row) => {
-      const event = s['events'] as Row | null;
-      const start = ((event?.['start_time'] ?? s['start_time']) as string | null) ?? '00:00';
-      return Date.parse(`${s['session_date'] as string}T${start.slice(0, 5)}:00+08:00`);
-    };
-    const now = Date.now();
-    const retroactiveSessionCount = changed.filter((s) => startedAt(s) <= now).length;
+    const retroactiveSessionCount = changed.filter(hasStarted).length;
     const wu = waitUntilFrom(c);
     await childDb.recordLeave(
       leave['id'] as string,

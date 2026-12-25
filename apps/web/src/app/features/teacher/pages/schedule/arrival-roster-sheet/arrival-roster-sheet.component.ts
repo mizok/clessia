@@ -82,8 +82,8 @@ export class ArrivalRosterSheetComponent {
   protected readonly summary = computed(() => {
     const list = this.students();
     return {
-      // 一人只歸一類，請假優先於卡：跟課表卡的「已掃碼到班」同一個數（#3215）
-      arrived: list.filter((s) => s.checkedInAt && !this.onLeave(s)).length,
+      // 讀出勤紀錄，不拿卡推（#3227）：跟課表卡的「已掃碼到班」同一個數
+      arrived: list.filter((s) => s.status === 'present').length,
       total: list.length,
       onLeave: list.filter((s) => this.onLeave(s)).length,
     };
@@ -130,7 +130,13 @@ export class ArrivalRosterSheetComponent {
   }
 
   protected canMark(s: RosterStudent): boolean {
-    return this.input.isToday && !this.input.readOnly && !s.checkedInAt && !this.onLeave(s);
+    return (
+      this.input.isToday &&
+      !this.input.readOnly &&
+      !s.checkedInAt &&
+      s.status === null &&
+      !this.onLeave(s)
+    );
   }
 
   protected markArrived(s: RosterStudent): void {
@@ -151,7 +157,12 @@ export class ArrivalRosterSheetComponent {
           this.students.update((list) =>
             list.map((row) =>
               row.studentId === s.studentId
-                ? { ...row, checkedInAt: res.checkedInAt, checkInSource: res.checkInSource ?? null }
+                ? {
+                    ...row,
+                    status: 'present',
+                    checkedInAt: res.checkedInAt,
+                    checkInSource: res.checkInSource ?? null,
+                  }
                 : row,
             ),
           );
@@ -195,7 +206,7 @@ export class ArrivalRosterSheetComponent {
           this.students.update((list) =>
             list.map((row) =>
               row.studentId === s.studentId
-                ? { ...row, checkedInAt: null, checkInSource: null }
+                ? { ...row, status: null, checkedInAt: null, checkInSource: null }
                 : row,
             ),
           );
