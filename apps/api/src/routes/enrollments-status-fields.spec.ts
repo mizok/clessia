@@ -64,34 +64,40 @@ async function patch(db: ReturnType<typeof seed>, body: Record<string, unknown>)
 const row = (db: ReturnType<typeof seed>) => db.rows('enrollments')[0]!;
 
 describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314 EN5）', () => {
-  it.each(['active', 'suspended'])(
-    '待繳費不能手動改成 %s（收到錢才轉正式，#3295）→ 400，什麼都沒寫',
+  it('待繳費不能手動改成正式（收到錢才轉，#3295）→ 400，什麼都沒寫', async () => {
+    const db = seed({ status: 'pending_payment' });
+    const res = await patch(db, { status: 'active', notes: '家長說會繳' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'INVALID_TRANSITION' });
+    expect(row(db)).toMatchObject({ status: 'pending_payment', status_changed_at: null });
+  });
+
+  it.each(['suspended', 'withdrawal'])(
+    '不收 %s：各有自己的端點（#3300、#3403）',
     async (status) => {
-      const db = seed({ status: 'pending_payment' });
-      const res = await patch(db, { status, notes: '家長說會繳' });
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({ error: 'INVALID_TRANSITION' });
-      expect(row(db)).toMatchObject({ status: 'pending_payment', status_changed_at: null });
+      const db = seed();
+      expect((await patch(db, { status, notes: '家長出國' })).status).toBe(400);
+      expect(row(db)).toMatchObject({ status: 'active', status_changed_at: null });
     },
   );
 
-  it('暫停：寫日期與原因，不動 effective_to，備註不被覆寫', async () => {
+  it('標失效：寫日期與原因、結束日是今天，備註不被覆寫', async () => {
     const db = seed();
     expect(row(db)['status_changed_at']).toBeNull();
 
-    const res = await patch(db, { status: 'suspended', notes: '家長出國' });
+    const res = await patch(db, { status: 'void', notes: '報錯班' });
 
     expect(res.status).toBe(200);
     expect(row(db)).toMatchObject({
-      status: 'suspended',
+      status: 'void',
       status_changed_at: '2026-10-08',
-      status_reason: '家長出國',
+      status_reason: '報錯班',
       notes: '原備註',
-      effective_to: null,
+      effective_to: '2026-10-08',
     });
     expect(res.body.data).toMatchObject({
       statusChangedAt: '2026-10-08',
-      statusReason: '家長出國',
+      statusReason: '報錯班',
       notes: '原備註',
     });
   });

@@ -472,12 +472,12 @@ async function consumedByItem(
 }
 
 /**
- * 最後上課日之後訂了的餐，而且那天沒有別的課。今天的一定列出來由行政決定（除非今天上了課）。
+ * 最後上課日之後訂了的餐，而且那天沒有別的課（別班在讀、試聽）。今天的一定列出來由行政決定（除非今天上了課）。
  * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
  */
-async function readMeals(
+export async function readMeals(
   db: Queryable,
-  input: PlanInput,
+  input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'>,
   enrollment: EnrollmentRow,
   lastDay: string,
 ): Promise<SettlementMeal[]> {
@@ -495,6 +495,13 @@ async function readMeals(
              and e.student_id = m.student_id
              and case when e.id = $5::uuid then m.meal_date <= $3::date
                  else ${ENROLLED_ON_SESSION_SQL} end)
+        and not exists (
+          select 1 from public.sessions s
+            join public.trial_sessions ts on ts.session_id = s.id
+            join public.trial_requests tr on tr.id = ts.trial_request_id
+           where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
+             and tr.org_id = m.org_id and tr.student_id = m.student_id
+             and tr.status in ('scheduled', 'completed'))
       order by m.meal_date`,
     [input.orgId, enrollment.student_id, lastDay, input.today, input.enrollmentId],
   );

@@ -1,0 +1,88 @@
+<app-dialog-frame title="停權" (closed)="ref.close()">
+  <div class="flex flex-col gap-5">
+    <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">{{ subject }}</p>
+    @if (saveError(); as message) {
+      <app-inline-notice
+        severity="error"
+        summary="沒有存成"
+        [detail]="message"
+        [dismissible]="false"
+      />
+    }
+    @if (loadError(); as message) {
+      <p class="m-0 text-base text-zinc-900" role="alert">{{ message }}</p>
+    } @else if (plan(); as current) {
+      <p class="m-0 text-base text-zinc-900">停權後不能刷卡，名單上也不會有他，直到恢復。</p>
+      @for (note of notes(); track note) {
+        <app-inline-notice severity="info" [summary]="note" [dismissible]="false" />
+      }
+      @if (after().length > 0) {
+        <section class="flex flex-col gap-1">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">取消之後的餐</h3>
+          <p class="m-0 text-sm text-zinc-600">
+            這幾天沒有別的課了。不勾的照送照收；取消的，恢復後不會自動訂回。
+          </p>
+          <app-meal-cancel-list
+            [meals]="after()"
+            [today]="current.today"
+            (toggled)="toggle($event)"
+          />
+        </section>
+      }
+      @if (todays().length > 0) {
+        <section class="flex flex-col gap-1">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">今天的餐</h3>
+          <p class="m-0 text-sm text-zinc-600">照送照收，要取消才勾。</p>
+          <app-meal-cancel-list
+            [meals]="todays()"
+            [today]="current.today"
+            (toggled)="toggle($event)"
+          />
+        </section>
+      }
+      <section class="flex flex-col gap-1">
+        <label class="text-md font-semibold text-zinc-700" for="suspend-reason"
+          >停權原因（必填）</label
+        >
+        <textarea
+          id="suspend-reason"
+          pTextarea
+          rows="2"
+          maxlength="500"
+          class="w-full"
+          [ngModel]="reason()"
+          (ngModelChange)="reason.set($event)"
+        ></textarea>
+      </section>
+    } @else {
+      <p-skeleton height="6rem" />
+    }
+  </div>
+  <ng-container dialogFoot>
+    <button
+      type="button"
+      [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+      (click)="ref.close()"
+    >
+      取消
+    </button>
+    @if (loadError()) {
+      <button
+        type="button"
+        [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+        (click)="load()"
+      >
+        再試一次
+      </button>
+    } @else {
+      <button
+        type="button"
+        [class]="buttonClass + ' ' + primaryClass"
+        [disabled]="!canSubmit()"
+        (click)="submit()"
+      >
+        {{ saving() ? '處理中…' : '停權' }}
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

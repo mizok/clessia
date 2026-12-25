@@ -656,23 +656,26 @@ describe('ClassDetailPage', () => {
       }
     });
 
-    it('預定退班的人停權：確認框先講那天照樣退班；沒預定的不寫（#3405）', () => {
+    it('停權開視窗；停成了才重抓，寫取消了幾天的餐；關掉什麼都不做（#3403）', () => {
+      const onClose = new Subject<unknown>();
       const open = vi
         .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
-        .mockReturnValue({ onClose: of(undefined) } as never);
-      const message = (scheduledWithdrawal: unknown) => {
-        open.mockClear();
-        (component as unknown as { confirmSuspend(e: unknown): void }).confirmSuspend({
-          id: 'e1',
-          studentName: '甲',
-          scheduledWithdrawal,
-        });
-        return (open.mock.calls[0]![1] as { data: { message: string } }).data.message;
-      };
-      expect(message(null)).toBe('確定要停權「甲」嗎？請填寫停權原因。');
-      expect(message({ lastDay: '2027-01-31', reason: '搬家' })).toBe(
-        '確定要停權「甲」嗎？他已經預定上到 1/31，停權後還是那天退班。請填寫停權原因。',
+        .mockReturnValue({ onClose } as never);
+      const add = TestBed.inject(MessageService).add as ReturnType<typeof vi.fn>;
+      add.mockClear();
+      const page = component as unknown as { confirmSuspend(e: unknown): void };
+      const enrollment = { id: 'e1', studentName: '甲' };
+      page.confirmSuspend(enrollment);
+      expect((open.mock.calls[0]![1] as { data: unknown }).data).toEqual({ enrollment });
+      enrollmentsServiceMock.list.mockClear();
+      onClose.next(undefined);
+      expect(add).not.toHaveBeenCalled();
+      expect(enrollmentsServiceMock.list).not.toHaveBeenCalled();
+      onClose.next({ mealsCancelled: 2 });
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '已停權', detail: '甲。取消了 2 天的餐' }),
       );
+      expect(enrollmentsServiceMock.list).toHaveBeenCalled();
     });
 
     it('確認框寫每張帳單的金額；最後一班且有卡多一行', () => {
