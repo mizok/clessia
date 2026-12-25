@@ -15,15 +15,17 @@ import {
   datesInRange,
   missingContactBookByDate,
   missingContactBookStudents,
+  remindBlockReason,
   withClassDetails,
   type ContactBookCandidate,
+  type RemindBlockReason,
   type SessionOnDate,
 } from '../lib/contact-book-missing';
 import { logAudit } from '../utils/audit';
 import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { classWriteScope, studentWriteScope } from '../lib/campus-write-guard';
 import { waitUntilFrom } from '../lib/wait-until';
-import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 
 /**
  * 個人聯絡簿（國小模式）：學生 × 日期，每生每日唯一一則自由文字。
@@ -780,6 +782,13 @@ const RemindResponseSchema = z
 /** 通知內文最多點名幾位；再多寫「等 N 位」 */
 const REMIND_NAME_LIMIT = 5;
 
+/** #3309 G3-3：提醒前擋下的三種，各說各的 */
+const REMIND_BLOCKED: Record<RemindBlockReason, string> = {
+  NO_CONTACT_BOOK: '這班不用聯絡簿',
+  NO_SESSION: '這班這天沒有課',
+  NOT_FINISHED: '這天的課還沒上完，上完再提醒',
+};
+
 app.openapi(
   createRoute({
     method: 'post',
@@ -795,7 +804,9 @@ app.openapi(
       403: { description: '權限不足', content: { 'application/json': { schema: ErrorSchema } } },
       404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '這班這天沒有缺的（NOTHING_MISSING）或沒有上課老師（NO_TEACHER）',
+        description:
+          '這班不用聯絡簿（NO_CONTACT_BOOK）、這天沒有課（NO_SESSION）、課還沒上完（NOT_FINISHED）、' +
+          '都寫了（NOTHING_MISSING）或沒有上課老師（NO_TEACHER）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -816,10 +827,17 @@ app.openapi(
     }
 
     const [
+      { data: classRow, error: classError },
       { data: candidateRows, error: candidateError },
       { data: writtenRows, error: writtenError },
       { data: sessionRows, error: sessionError },
     ] = await Promise.all([
+      supabase
+        .from('classes')
+        .select('uses_contact_book')
+        .eq('org_id', orgId)
+        .eq('id', classId)
+        .maybeSingle(),
       supabase
         .from('enrollments')
         .select('student_id, class_id, students(name), classes!inner(name, uses_contact_book)')
@@ -834,14 +852,24 @@ app.openapi(
         .eq('entry_date', date),
       supabase
         .from('sessions')
-        .select('class_id, status, teacher_id')
+        .select('class_id, status, teacher_id, end_time')
         .eq('org_id', orgId)
         .eq('class_id', classId)
         .eq('session_date', date),
     ]);
-    if (candidateError || writtenError || sessionError) {
+    if (classError || candidateError || writtenError || sessionError) {
       return c.json({ error: '提醒失敗，請稍後再試', code: 'DB_ERROR' }, 500);
     }
+    const blocked = remindBlockReason({
+      usesContactBook: !!(classRow as { uses_contact_book?: boolean } | null)?.uses_contact_book,
+      sessions: ((sessionRows ?? []) as Array<{ status: string; end_time: string | null }>).map(
+        (s) => ({ status: s.status, endTime: s.end_time ?? null }),
+      ),
+      date,
+      today: getCurrentTaipeiDateString(),
+      nowTime: taipeiTimeOf(new Date()),
+    });
+    if (blocked) return c.json({ error: REMIND_BLOCKED[blocked], code: blocked }, 409);
 
     const candidates: ContactBookCandidate[] = (
       (candidateRows ?? []) as unknown as Record<string, unknown>[]
