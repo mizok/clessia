@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import { provideRouter } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -131,6 +132,7 @@ describe('LeavePage', () => {
       })
       .compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(LeavePage);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', { label: '學生請假紀錄' });
@@ -918,5 +920,19 @@ describe('LeavePage', () => {
       component['executeDelete'](activeRecord, 'truncate', '已結束', '');
       expect(ids()).toEqual(['leave-0', 'leave-1']);
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(LeavePage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobilePageMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

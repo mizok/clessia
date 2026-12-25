@@ -99,6 +99,17 @@ describe('AuditLogDialogComponent', () => {
     expect(bodyText()).not.toContain('尚無操作紀錄');
   });
 
+  it('403：說沒有權限，不說載入失敗也不放重試（#3394）', async () => {
+    auditLogsServiceMock.list.mockReturnValue(throwError(() => ({ status: 403 })));
+
+    await setup();
+
+    expect(bodyText()).toContain('沒有權限看操作紀錄');
+    expect(bodyText()).toContain('請找有權限的管理員');
+    expect(bodyText()).not.toContain('載入失敗');
+    expect(bodyText()).not.toContain('重試');
+  });
+
   it('重試鈕真的重打', async () => {
     auditLogsServiceMock.list.mockReturnValueOnce(throwError(() => new Error('boom')));
 

@@ -20,6 +20,13 @@
     <div class="audit-log-dialog__body pt-4">
       @if (loading()) {
         <app-skeleton label="操作紀錄載入中" [count]="5" />
+      } @else if (forbidden()) {
+        <!-- 沒權限重試也沒用，所以不是「載入失敗」（#3394） -->
+        <app-empty-state
+          icon="pi pi-lock"
+          title="沒有權限看操作紀錄"
+          description="請找有權限的管理員。"
+        />
       } @else if (loadFailed()) {
         <app-load-failed description="沒有讀到操作紀錄，可能是連線問題" (retry)="loadPage()" />
       } @else if (logs().length === 0) {
