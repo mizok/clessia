@@ -32,6 +32,7 @@ const DATE = '2026-06-01';
 interface Seeded {
   orgId: string;
   todayClass: string;
+  eventId: string;
   leaverId: string;
 }
 
@@ -73,10 +74,15 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
       [orgId, campus, course],
     );
     // 「今天有課」由 DB 裡當天的課堂決定（#2227：在籍名單用 embed 篩，不再吃呼叫端給的班 id）
+    const eventId = await one(
+      `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       values ($1, 'session', '今天有課', $2, '16:00', '17:00', $3) returning id`,
+      [orgId, DATE, campus],
+    );
     await q(
-      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
-       values ($1, $2, $3, '16:00', '17:00', 'scheduled', 'unassigned')`,
-      [orgId, todayClass, DATE],
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+       values ($1, $2, $3, '16:00', '17:00', 'scheduled', 'unassigned', $4)`,
+      [orgId, todayClass, DATE, eventId],
     );
     await q(
       `with s as (
@@ -93,6 +99,13 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
        select $1, id, $2, now() from students
         where org_id = $1 and name <= '生' || lpad($3::text, 4, '0')`,
       [orgId, DATE, checkins],
+    );
+    // 刷卡寫的那筆出席：到了沒看它，不看卡（#3227）
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status)
+       select $1, $2, id, 'present' from students
+        where org_id = $1 and name <= '生' || lpad($3::text, 4, '0')`,
+      [orgId, eventId, checkins],
     );
     const outsider = await one(
       "insert into students (org_id, name, grade) values ($1, '沒課的人', 'J1') returning id",
@@ -113,7 +126,7 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
         [orgId, studentId, DATE, adminId],
       );
     }
-    return { orgId, todayClass, leaverId };
+    return { orgId, todayClass, eventId, leaverId };
   }
 
   const load = (s: Seeded) =>
@@ -148,11 +161,13 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
   afterAll(async () => {
     for (const orgId of orgs) {
       for (const t of [
+        'attendance_records',
         'daily_checkins',
         'leave_requests',
         'enrollments',
         'students',
         'sessions',
+        'events',
         'classes',
         'courses',
         'subjects',
@@ -179,7 +194,7 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
   // 只算蓋得到這堂的卡、一人一列、取最早那張（NULL 09:00）。
   // id 刻意讓「最早那張」排最小：SQL 若改依 id 倒序就會挑到 10:00 那張（審核席 C3）；
   // SQL 若漏帶 campus_id，每張都當 NULL 卡，會挑到別校 08:00 那張（C2）
-  it('多張卡：只算蓋得到這堂的、一人一列、取最早', async () => {
+  it('多張卡：時刻只拿蓋得到這堂的、一人一列、取最早；沒有出席紀錄就不算到（#3227）', async () => {
     const [{ id: studentId }] = await q<{ id: string }>(
       "select id from students where org_id = $1 and name = '生0002'",
       [small.orgId],
@@ -202,8 +217,8 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
     await card('00000000-0000-4000-8000-0000000000ff', own!, `${DATE}T10:00:00+08:00`);
     await card(NULL_CARD, null, `${DATE}T09:00:00+08:00`);
     await card('00000000-0000-4000-8000-000000000001', other, `${DATE}T08:00:00+08:00`);
-    try {
-      const res = await loadDailyAttendance(
+    const read = () =>
+      loadDailyAttendance(
         pool!,
         small.orgId,
         DATE,
@@ -219,9 +234,18 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
         ],
         { campusIds: null, classIds: null },
       );
-      const mine = res.arrived.filter((a) => a.studentId === studentId);
-      expect(mine.map((a) => a.checkinId)).toEqual([NULL_CARD]);
+    const mine = async () => (await read()).arrived.filter((a) => a.studentId === studentId);
+    try {
+      expect(await mine()).toEqual([]); // 三張卡、沒有紀錄
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
+        [small.orgId, small.eventId, studentId],
+      );
+      expect((await mine()).map((a) => a.checkinId)).toEqual([NULL_CARD]);
+      await q("update attendance_records set status = 'absent' where student_id = $1", [studentId]);
+      expect(await mine()).toEqual([]); // 人改成缺席
     } finally {
+      await q('delete from attendance_records where student_id = $1', [studentId]);
       await q('delete from daily_checkins where student_id = $1', [studentId]);
       await q('delete from campuses where id = $1', [other]);
     }

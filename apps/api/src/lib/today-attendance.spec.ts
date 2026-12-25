@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { DAILY_ATTENDANCE_SQL, loadDailyAttendance, type TodaySession } from './today-attendance';
+import {
+  classifyToday,
+  DAILY_ATTENDANCE_SQL,
+  loadDailyAttendance,
+  type TodaySession,
+} from './today-attendance';
 
 /**
  * 日到班「今天該有誰、誰到了、誰請假」（#1314 SL1）。原料走一支 pg SQL（#1595 P2 ①）；判準在 JS。
  *
+ * - **到了沒看出勤紀錄**（`present`），卡只給時刻（#3227）
  * - **讀取失敗要失敗，不能當成空的**（#1928）：在籍空＝今天沒人該來、打卡空＝全部「該到沒到」、
  *   請假空＝請假的學生顯示成「該到沒到」。SQL 拋錯或結果形狀不對一律丟例外（呼叫端回 500）
  * - 範圍只吃參數：分校、班（老師）照呼叫端給的傳進去；SQL 的語意（org、停課、生效區間）由
@@ -50,7 +56,9 @@ const RAW = {
       students: { name: '小華', grade: 'J1' },
     },
   ],
+  trials: [] as unknown[],
   checkins: [{ id: 'ck-1', student_id: 'stu-1', checked_in_at: '2026-06-01T08:00:00+00:00' }],
+  present: ['stu-1'],
   leaves: [leave('stu-2')],
 };
 
@@ -73,6 +81,43 @@ describe('loadDailyAttendance', () => {
     expect(res.onLeave.map((l) => l.studentId)).toEqual(['stu-2']);
   });
 
+  it('請了假卻刷卡：仍算請假，帶幾點到班；沒刷卡是 null（#3256）', async () => {
+    const raw = { ...RAW, present: [], leaves: [leave('stu-1'), leave('stu-2')] };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(res.arrived).toEqual([]);
+    expect(res.onLeave.map((l) => [l.studentId, l.checkedInAt])).toEqual([
+      ['stu-1', '2026-06-01T08:00:00+00:00'],
+      ['stu-2', null],
+    ]);
+  });
+
+  // #3230：試聽生列進應到；課開始了沒人確認 → 未確認，不是該到沒到。試聽不能請假
+  it('試聽生標 trial、沒到是 unconfirmed；同時有報名的照在籍算；試聽生的假單不算', async () => {
+    const trial = (id: string) => ({
+      student_id: id,
+      class_id: 'class-1',
+      start_time: '16:00',
+      students: { name: id, grade: null },
+    });
+    const raw = {
+      ...RAW,
+      trials: [trial('stu-t'), trial('stu-1')],
+      present: [],
+      leaves: [leave('stu-t')],
+    };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(Object.fromEntries(res.expected.map((s) => [s.studentId, s.trial]))).toEqual({
+      'stu-1': false,
+      'stu-2': false,
+      'stu-t': true,
+    });
+    expect(res.onLeave).toEqual([]);
+    const at = (time: string) => classifyToday(res, DATE, new Date(`${DATE}T${time}:00+08:00`));
+    expect(at('15:00').get('stu-t')?.state).toBe('not_yet');
+    expect(at('18:00').get('stu-t')?.state).toBe('unconfirmed');
+    expect(at('18:00').get('stu-1')?.state).toBe('missing');
+  });
+
   it('有卡但不在應到名單上的人（報名已刪、今天沒課）不列進「到了」（#3211）', async () => {
     const raw = {
       ...RAW,
@@ -80,18 +125,38 @@ describe('loadDailyAttendance', () => {
         ...RAW.checkins,
         { id: 'ck-x', student_id: 'stu-x', checked_in_at: '2026-06-01T07:00:00+00:00' },
       ],
+      present: ['stu-1', 'stu-x'],
     };
     const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
     expect(res.arrived.map((a) => a.studentId)).toEqual(['stu-1']);
   });
 
-  // 一人一校一天一筆（12-06）：卡要蓋得到他今天某一堂（同 checkinCoversSession）；一人一列取最早
+  // R1：紀錄是事實、卡是到班時刻。人改成缺席（沒有出席紀錄）就不算到，即使有卡
+  it('有卡但沒有一堂記出席（被改成缺席）→ 不列進「到了」（#3227）', async () => {
+    const raw = { ...RAW, present: [] };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(res.arrived).toEqual([]);
+    const statuses = classifyToday(res, DATE, new Date(`${DATE}T18:00:00+08:00`));
+    expect(statuses.get('stu-1')).toMatchObject({ state: 'missing', arrivedAt: null });
+  });
+
+  it('沒有卡、紀錄寫出席（人工記的）→ 到了，時刻與卡號是 null（#3227）', async () => {
+    const raw = { ...RAW, checkins: [] };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(res.arrived).toEqual([{ studentId: 'stu-1', checkedInAt: null, checkinId: null }]);
+    expect(classifyToday(res, DATE).get('stu-1')).toMatchObject({
+      state: 'arrived',
+      arrivedAt: null,
+    });
+  });
+
+  // 一人一校一天一筆（12-06）：時刻取蓋得到他今天某一堂的卡（同 checkinCoversSession），一人一列取最早
   it.each([
-    ['別校的卡 → 沒到', [{ id: 'ck-a', campus_id: 'campus-9' }], null],
-    ['這一校的卡 → 到', [{ id: 'ck-b', campus_id: 'campus-1' }], 'ck-b'],
-    ['不限分校的卡（NULL）→ 到', [{ id: 'ck-n', campus_id: null }], 'ck-n'],
+    ['別校的卡 → 不拿它的時刻', [{ id: 'ck-a', campus_id: 'campus-9' }], null],
+    ['這一校的卡 → 拿它的時刻', [{ id: 'ck-b', campus_id: 'campus-1' }], 'ck-b'],
+    ['不限分校的卡（NULL）→ 拿它的時刻', [{ id: 'ck-n', campus_id: null }], 'ck-n'],
     [
-      '別校一張＋這一校一張 → 到，算這一校那張',
+      '別校一張＋這一校一張 → 拿這一校那張',
       [
         { id: 'ck-a', campus_id: 'campus-9' },
         { id: 'ck-b', campus_id: 'campus-1' },
@@ -108,7 +173,7 @@ describe('loadDailyAttendance', () => {
       })),
     };
     const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
-    expect(res.arrived.map((a) => a.checkinId)).toEqual(expected ? [expected] : []);
+    expect(res.arrived.map((a) => a.checkinId)).toEqual([expected]);
   });
 
   // 審核席 T2：兩張都蓋得到 → 一人一列，取 SQL 排在前面（最早）那張
@@ -195,6 +260,7 @@ describe('loadDailyAttendance', () => {
     ['沒有列', undefined],
     ['在籍不是陣列', { ...RAW, enrollments: null }],
     ['打卡不是陣列', { ...RAW, checkins: null }],
+    ['出席紀錄不是陣列', { ...RAW, present: null }],
     ['請假不是陣列', { ...RAW, leaves: null }],
   ])('結果形狀不對（%s）→ 丟例外', async (_label, result) => {
     const pool = { query: vi.fn().mockResolvedValue({ rows: result ? [{ result }] : [] }) };

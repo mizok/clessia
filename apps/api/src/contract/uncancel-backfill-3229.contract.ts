@@ -117,8 +117,13 @@ run('復課回補出勤（#3229）', () => {
       },
       env,
     );
-  const scan = async (studentId: string, campusId?: string) => {
+  /** 到班時刻固定成那天的 `at`：只算還沒下課的課（#3227），跟著跑測試的時刻走會時紅時綠 */
+  const scan = async (studentId: string, campusId?: string, at = '08:30') => {
     expect((await postScan(studentId, campusId)).status).toBe(201);
+    await q(
+      `update daily_checkins set checked_in_at = $3::timestamptz where org_id = $1 and student_id = $2`,
+      [ctx.orgId, studentId, `${day}T${at}:00+08:00`],
+    );
   };
   const routes = ['/api/sessions/batch-uncancel', '/api/classes/:class/sessions/batch-uncancel'];
   const uncancel = async (path: string, sessionIds: string[], klass = fx.dailyClass) => {
@@ -285,12 +290,30 @@ run('復課回補出勤（#3229）', () => {
     const [row] = await q<{ d: string }>("select to_char($1::date - 1, 'YYYY-MM-DD') as d", [day]);
     const past = await addSession(fx.dailyClass, '09:00', '10:00', row!.d);
     const today = await addSession(fx.dailyClass, '10:00', '11:00');
-    await q(
-      'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
-      [ctx.orgId, fx.carded, row!.d, fx.daily],
-    );
+    const card = (at: string) =>
+      q(
+        `insert into daily_checkins (org_id, student_id, checkin_date, campus_id, checked_in_at)
+         values ($1, $2, $3, $4, $5)`,
+        [ctx.orgId, fx.carded, row!.d, fx.daily, at],
+      );
+    await card(`${row!.d}T08:30:00+08:00`);
     await uncancel(routes[0]!, [past, today]);
     expect(await records()).toEqual(['09:00 有卡 present']);
+
+    // 今天晚上才補登昨天的到班：卡上是補登的時刻，昨天早上的課照樣補
+    await clear();
+    const again = await addSession(fx.dailyClass, '09:00', '10:00', row!.d);
+    await card(`${day}T20:00:00+08:00`);
+    await uncancel(routes[0]!, [again]);
+    expect(await records()).toEqual(['09:00 有卡 present']);
+  });
+
+  it('下課後才刷的卡不補那堂，還沒下課的照補（#3227）', async () => {
+    const over = await addSession(fx.dailyClass, '09:00', '10:00');
+    const next = await addSession(fx.dailyClass, '10:00', '11:00');
+    await scan(fx.carded, undefined, '10:00');
+    await uncancel(routes[0]!, [over, next]);
+    expect(await records()).toEqual(['10:00 有卡 present']);
   });
 
   it('隨堂點名分校的堂、別校的卡都不補', async () => {

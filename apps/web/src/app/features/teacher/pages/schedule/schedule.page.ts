@@ -26,6 +26,7 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
 import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
 import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
 import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
@@ -134,7 +135,7 @@ export type DayItem =
   providers: [DialogService],
   templateUrl: './schedule.page.html',
 })
-export class SchedulePage implements OnInit {
+export class SchedulePage implements OnInit, TabLifecycle {
   readonly page = input.required<RouteObj>();
   /** 課卡「成績未登錄」連過去的登分頁（#3122） */
   protected readonly gradesLink = RoutesCatalog.TEACHER_GRADES.absolutePath;
@@ -191,7 +192,11 @@ export class SchedulePage implements OnInit {
   private readonly nextWeekFirst = signal<Loaded<Session>>(undefined);
   private lastLoadedAt = 0;
   /** 自動刷新＋手動重整（下拉、標題列鈕、「資料舊了」重試）；也數還沒回的來源 */
-  protected readonly live = liveRefresh(LIVE_REFRESH_STAFF_MS, () => this.refreshQuiet());
+  protected readonly live = liveRefresh(
+    LIVE_REFRESH_STAFF_MS,
+    () => this.refreshQuiet(),
+    () => !this.tabActive,
+  );
 
   protected readonly ctx = computed<ScheduleCtx>(() => {
     const ready = this.orgSettings.status() === 'ready';
@@ -425,7 +430,7 @@ export class SchedulePage implements OnInit {
 
     // 回到分頁、離上次讀超過 5 分：重讀（E5）
     const onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (!this.tabActive || document.visibilityState !== 'visible') return;
       if (this.clock.nowEpochMs() - this.lastLoadedAt > RELOAD_AFTER_HIDDEN_MS) this.loadAll();
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -673,6 +678,19 @@ export class SchedulePage implements OnInit {
     this.loadSummary(true);
     this.loadLogs(true);
     this.loadMissingDay(true);
+  }
+
+  /** 底部列分頁常駐（#3195）：被收進快取時 false——自動刷新、回前景重讀都不接 */
+  private tabActive = true;
+
+  onTabPause(): void {
+    this.tabActive = false;
+  }
+
+  /** 回來：安靜重讀（自動刷新那一支），畫面不出骨架 */
+  onTabResume(): void {
+    this.tabActive = true;
+    this.refreshQuiet();
   }
 
   /** 自動刷新：寫過之後那幾支＋課務異動，全部安靜重讀（成績未登錄不在「看現況」裡，不重讀） */

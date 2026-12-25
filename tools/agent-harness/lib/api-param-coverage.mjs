@@ -161,7 +161,9 @@ export function collectApiParams(root, record) {
   // **API schema 側也要記範圍。** 只記 service 那側的話，「API 端點範圍縮小」
   // 就沒有人看著了 —— 少掃一半端點的 gate 一樣會顯示綠燈。
   record?.('api-query-params', { roots: ['apps/api/src/routes'], exts: ['.ts'] });
-  const probe = join(apiDir, '.api-param-probe.mjs');
+  // 檔名帶 pid：同一個 worktree 同時跑兩份 harness（Stop hook 與手動）會互刪固定檔名（#3337）
+  const probeName = `.api-param-probe-${process.pid}.mjs`;
+  const probe = join(apiDir, probeName);
   writeFileSync(
     probe,
     [
@@ -177,7 +179,7 @@ export function collectApiParams(root, record) {
     ].join('\n'),
   );
   try {
-    const raw = execFileSync('npx', ['tsx', '.api-param-probe.mjs'], {
+    const raw = execFileSync('npx', ['tsx', probeName], {
       cwd: apiDir,
       encoding: 'utf8',
       // stderr 走 inherit:原本是 'ignore',probe 失敗時 execFileSync 丟出的物件裡

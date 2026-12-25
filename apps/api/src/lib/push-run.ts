@@ -47,9 +47,11 @@ export interface PushRunOptions {
   /** 台北今天（`getCurrentTaipeiDateString()`），呼叫端決定 */
   readonly today: string;
   readonly batchSize: number;
-  readonly vapid: VapidKeys;
-  /** VAPID 的 `sub`（`mailto:` 補習班聯絡信箱） */
-  readonly subject: string;
+  /**
+   * VAPID 金鑰與 `sub`（`mailto:` 補習班聯絡信箱）。部署沒設齊＝`null`（#3308）：排入、管理員摘要、
+   * 標 skipped、清舊照跑，只略過認領與送出 —— 通知中心照樣有，推播等設好了下一輪再送。
+   */
+  readonly push: { readonly vapid: VapidKeys; readonly subject: string } | null;
   /** 測試替身用；正式就是全域 fetch */
   readonly send?: (url: string, init: RequestInit) => Promise<{ status: number }>;
   /**
@@ -70,6 +72,8 @@ export interface PushRunResult {
   readonly delivered: number;
   readonly removedSubscriptions: number;
   readonly purged: number;
+  /** 這一輪沒推播的原因；只有部署沒設 VAPID 時才有（#3308） */
+  readonly pushSkipped?: 'PUSH_NOT_CONFIGURED';
 }
 
 /** `null` = 全部 org（正式）；陣列 = 只跑這幾個（契約測試） */
@@ -271,7 +275,11 @@ async function claim(
 }
 
 /** 送出（**交易外**）：每一次 fetch 都有逾時，推播服務再慢也不會讓任何交易或鎖跟著等 */
-async function send(jobs: readonly Job[], opts: PushRunOptions) {
+async function send(
+  jobs: readonly Job[],
+  push: NonNullable<PushRunOptions['push']>,
+  opts: PushRunOptions,
+) {
   const doSend = opts.send ?? ((url, init) => fetch(url, init));
   const auths = new Map<string, Promise<string>>(); // 每個推播服務一次 run 簽一次
   return Promise.all(
@@ -282,7 +290,7 @@ async function send(jobs: readonly Job[], opts: PushRunOptions) {
       try {
         const origin = new URL(endpoint).origin;
         if (!auths.has(origin)) {
-          auths.set(origin, vapidAuthorization(endpoint, opts.vapid, opts.subject));
+          auths.set(origin, vapidAuthorization(endpoint, push.vapid, push.subject));
         }
         const { url, init } = await buildPushRequest(
           { endpoint, keys: { p256dh: row.p256dh as string, auth: row.auth as string } },
@@ -404,8 +412,9 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
     // 一天一次的摘要再加上推播（#1657：最大 11ms），會超過免費方案一次 Cron 的 10ms。
     // 看的是「真的寫進去」而不是「有算」—— 沒有財務管理員的 org 每輪都會算一次，用後者推播會永遠送不出去
     // ponytail: 那幾輪的重算不擋推播，只吃一點 CPU；升級做法見 staff-digests.ts（記「今天算過了」的日期欄）
+    // 沒設 VAPID（#3308）也不認領：認領了送不出去，只會把 pending 磨成 failed
     const { jobs, skipped } =
-      digests > 0 ? { jobs: [], skipped: 0 } : await claim(db, opts.batchSize, orgs);
+      digests > 0 || !opts.push ? { jobs: [], skipped: 0 } : await claim(db, opts.batchSize, orgs);
     const { rowCount } = await db.query(
       `DELETE FROM notifications WHERE created_at < now() - make_interval(days => $1)
        AND ($2::uuid[] IS NULL OR org_id = ANY($2))`,
@@ -423,9 +432,11 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
       delivered: 0,
       removedSubscriptions: 0,
       purged,
+      ...(opts.push ? {} : { pushSkipped: 'PUSH_NOT_CONFIGURED' as const }),
     };
   }
-  const outcomes = await send(jobs, opts);
+  // jobs 非空代表有認領，認領只在 opts.push 有值時做
+  const outcomes = await send(jobs, opts.push!, opts);
   const written = await withTx(pool, (db) => writeBack(db, outcomes));
   return { enqueued, digests, skipped, attempted: jobs.length, ...written, purged };
 }
