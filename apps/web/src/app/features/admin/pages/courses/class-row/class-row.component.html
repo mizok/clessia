@@ -66,11 +66,16 @@
   <div [class]="layout.info">
     @if (cls().maxStudents) {
       @if (cls().enrolledCount !== undefined) {
-        <!-- A6「17／24 人」：在籍／上限 -->
+        <!-- A6「17／24 人」：佔名額的（正式＋待繳費）／上限；有待繳費才補寫幾位（#3377） -->
         <span data-part="capacity" class="text-md text-zinc-600 tabular-nums"
           ><b class="font-semibold text-zinc-900">{{ cls().enrolledCount }}</b
           >／{{ cls().maxStudents }} 人</span
         >
+        @if (cls().pendingCount) {
+          <span data-part="capacity-pending" class="text-md text-warning-800 tabular-nums"
+            >待繳費 {{ cls().pendingCount }}</span
+          >
+        }
       } @else {
         <span data-part="capacity" class="text-md text-zinc-700 tabular-nums"
           >上限 {{ cls().maxStudents }} 人</span

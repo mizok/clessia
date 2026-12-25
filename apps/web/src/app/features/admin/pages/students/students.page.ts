@@ -146,6 +146,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
   private readonly viewTransition = injectViewTransition();
   /** 這一輪重抓是增刪改造成的 —— 回應套上時列表帶名字（篩選、換頁不帶） */
   private reloadRows = false;
+  /** 這一輪是切回分頁的安靜重抓：直接套，不包 VT（VT 期間點擊會被吞，#3408） */
+  private reloadPlain = false;
   private readonly studentsService = inject(StudentsService);
 
   /** 搜尋輸入 —— 節流 + 去重之後才進 `loadStudents()`（#659） */
@@ -646,6 +648,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
    */
   loadStudents({ quiet = false, rows = false }: { quiet?: boolean; rows?: boolean } = {}): void {
     this.reloadRows = rows;
+    this.reloadPlain = quiet && !rows;
     if (!quiet) this.loading.set(true);
     this.loadFailed.set(false);
     this.loadRequests.next();
@@ -716,16 +719,15 @@ export class StudentsPage implements OnInit, TabLifecycle {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((res: StudentListResponse) => {
-        this.viewTransition(
-          () => {
-            this.students.set(res.data);
-            this.total.set(res.meta.total);
-            this.summary.set(res.summary);
-            this.summaryCampus.set(this.campusCtx.id());
-            this.loading.set(false);
-          },
-          { rows: this.reloadRows },
-        );
+        const apply = () => {
+          this.students.set(res.data);
+          this.total.set(res.meta.total);
+          this.summary.set(res.summary);
+          this.summaryCampus.set(this.campusCtx.id());
+          this.loading.set(false);
+        };
+        if (this.reloadPlain) apply();
+        else this.viewTransition(apply, { rows: this.reloadRows });
         this.reloadRows = false;
       });
   }
