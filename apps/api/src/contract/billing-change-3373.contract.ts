@@ -402,6 +402,14 @@ run('改計費方式（#3373）', () => {
         status: 400,
         body: { code: 'note-required' },
       });
+      // 方案本身就是 0 元、沒有議價，也要寫
+      const free = await one(
+        `insert into fee_templates (org_id, name, billing_mode, amount) values ($1, '公益', 'monthly', 0)`,
+        [ctx.orgId],
+      );
+      expect((await preview(e, draft('monthly', { feeTemplateId: free }))).body.code).toBe(
+        'note-required',
+      );
       await change(e, draft('monthly', { agreedAmount: 0, adjustmentNote: '老師小孩' }));
       expect((await rowOf(e)).status).toBe('active');
       expect((await open()).map((i) => i.total)).toEqual([0]);
@@ -499,6 +507,10 @@ run('改計費方式（#3373）', () => {
       await change(e, draft('monthly'));
       await change(e, draft('session_pack'));
       expect(await balance(e)).toMatchObject({ purchased: 10, remaining: 9 });
+      // 改回來就是沒改過：原本要換的那天到了，堂數也還在
+      at('2026-05-02');
+      expect(await balance(e)).toMatchObject({ purchased: 10, remaining: 9 });
+      at('2026-04-15');
       await change(e, draft('monthly'));
       at('2026-05-10');
       await bill([{ amount: 3000, enrollment: e, month: '2026-05-01' }]);
@@ -536,6 +548,9 @@ run('改計費方式（#3373）', () => {
       await bill([{ amount: 3000, enrollment: e, month: '2026-04-01' }]);
       await change(e, draft('monthly', { feeTemplateId: fx.monthlyB }));
       expect((await rowOf(e)).from).toBeNull();
+      expect((await preview(e, draft('monthly', { feeTemplateId: fx.pack }))).body.code).toBe(
+        'invalid-fee-template',
+      );
       expect(await runs({ periodMonth: '2026-04' })).toBe(0);
       expect(await runs({ periodMonth: '2026-05' })).toBe(3600);
     });

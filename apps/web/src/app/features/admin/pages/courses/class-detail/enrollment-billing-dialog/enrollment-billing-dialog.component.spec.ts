@@ -212,6 +212,9 @@ describe('EnrollmentBillingDialogComponent', () => {
         .templateOptions()
         .map((o) => o.value);
       expect(options).toEqual(['ft-p']);
+      expect(
+        (component as unknown as { form(): { feeTemplateId: string | null } }).form().feeTemplateId,
+      ).toBeNull();
       expect(saveButton().disabled).toBe(true);
       await fill({ feeTemplateId: 'ft-p', agreedAmount: 0 });
       expect(enrollments.previewBilling).not.toHaveBeenCalled();
