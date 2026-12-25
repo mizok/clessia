@@ -25,8 +25,6 @@ import {
  * 規則 4：這是**管理端**的頁面，操作者是行政，不塞進老師的點名流程。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 /**
  * 這天被假蓋到的學生（ME1）。按日：`leaveCoversSession` 拿整天（`sessionId: null`）去比，同日到班
  * （`today-attendance.ts`）—— 綁定型的假當天有任一綁定堂就算、單日半天假也算
@@ -138,9 +136,9 @@ app.openapi(
     summary: '訂餐名單（單日）或餐記錄查詢（區間）',
     request: {
       query: z.object({
-        date: z.string().regex(DATE).optional(),
-        dateFrom: z.string().regex(DATE).optional(),
-        dateTo: z.string().regex(DATE).optional(),
+        date: z.string().date().optional(),
+        dateFrom: z.string().date().optional(),
+        dateTo: z.string().date().optional(),
         studentId: DbUuidSchema.optional(),
         // 頂欄分校（K4，#1314 盤點）：只能縮小範圍（交集；越權指名由 campusRequestGuard 403）
         campusId: DbUuidSchema.optional(),
@@ -412,7 +410,7 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              date: z.string().regex(DATE),
+              date: z.string().date(),
               rows: z
                 .array(
                   z.object({

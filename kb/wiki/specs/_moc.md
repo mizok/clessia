@@ -148,7 +148,7 @@ Links to: [[architecture/line-oauth-login]], [[specs/admin/student-affairs/paren
 
 ## [[specs/admin/student-affairs/attendance|出勤紀錄]]
 
-查看和修正學生出勤狀態。管理員擁有不限時間、不限課堂的修改權限。
+/admin/attendance 轉址到課堂管理，沒有自己的畫面；出勤在點名面板、學生頁到班格、儀表板查看與修正。這頁留狀態集合與修改權限。
 
 Tags: `specs`, `admin`, `student-affairs`, `attendance`
 

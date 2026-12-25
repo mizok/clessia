@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NgModel } from '@angular/forms';
 import { By } from '@angular/platform-browser';
@@ -60,6 +62,14 @@ describe('ParentFormDialogComponent', () => {
     fixture = TestBed.createComponent(ParentFormDialogComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('報名生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ParentFormDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
   });
 
   // 按鈕刻意不 disable——原本的 [disabled]="!isFormValid()" 會把「為什麼不行」

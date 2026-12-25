@@ -92,12 +92,14 @@ export interface StudentListResponse {
  * 日到班分校看打卡、逐堂分校看出勤紀錄（依班的分校判）；late 當到
  */
 /** `untaken`＝隨堂分校上完了沒有人點名，不等於缺席（#3240） */
+/** `unconfirmed`：日到班分校的試聽，課開始了還沒有人確認他到了（#3341） */
 export type AttendanceState =
   | 'came'
   | 'absent'
   | 'untaken'
   /** 日到班：那天整間分校沒有任何一張卡（#3281） */
   | 'no_data'
+  | 'unconfirmed'
   | 'on_leave'
   | 'cancelled'
   | 'future';
@@ -107,7 +109,16 @@ export interface AttendanceDay {
   state: AttendanceState;
   /** 那天的課全在日到班分校（#2500）：這種天的 absent 是「沒刷卡」，不是點過名的缺席 */
   dailyCheckin: boolean;
-  sessions: { sessionId: string; className: string; startTime: string | null; status: string }[];
+  /** 那天只有試聽的課：標「試聽」，不進該到／沒到的數字（#3341） */
+  trial?: boolean;
+  sessions: {
+    sessionId: string;
+    className: string;
+    startTime: string | null;
+    status: string;
+    /** 人工出勤紀錄（#3294）；沒有是 null */
+    attendance?: 'present' | 'absent' | 'on_leave' | null;
+  }[];
 }
 
 /** `due` = 非停課非未來的天數（「到班 came／due 天」） */
@@ -125,6 +136,7 @@ export interface AttendanceSessionRow {
   className: string;
   startTime: string | null;
   endTime: string | null;
+  trial?: boolean;
   state: AttendanceState;
 }
 

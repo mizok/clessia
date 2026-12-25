@@ -2,12 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { resolveDisplayName, updateDisplayName } from '../lib/display-name';
 import { getAuth } from '../lib/get-auth';
-import {
-  loadMeExtrasViaSql,
-  loadNickname,
-  loadOrgName,
-  type MeExtras,
-} from '../lib/identity-sql';
+import { loadMeExtrasViaSql, loadNickname, loadOrgName, type MeExtras } from '../lib/identity-sql';
 import childrenRoute from './parent/children';
 import attendanceRoute from './parent/attendance';
 import gradesRoute from './parent/grades';
@@ -27,7 +22,7 @@ import mePushRoute from './me-push';
 import meSettingsRoute from './me-settings';
 import { inOrg } from '../lib/org-scope';
 import { NicknameSchema } from '../lib/validation';
-import { linkStaffAsParent } from '../lib/staff-as-parent';
+import { closeOwnParentIdentity, linkStaffAsParent } from '../lib/staff-as-parent';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 
@@ -55,11 +50,7 @@ const PatchMeSchema = z
     displayName: z.string().min(1).optional(),
     email: z.string().email().optional(),
     phone: z.string().nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     /** 只寫得進有 staff 身分的人自己那一列；家長帶了也不會寫到任何地方 */
     nickname: NicknameSchema.optional(),
   })
@@ -293,6 +284,8 @@ app.openapi(
 );
 
 // POST /api/me/parent-identity —— 教職員自己開啟家長身分（計畫席 12-05，擁有者看過模型圖）
+const PARENT_DISABLED_TEXT = '家長身分已被停用，請找櫃台';
+
 const ParentIdentityResponseSchema = z
   .object({ parentId: z.string(), created: z.boolean() })
   .openapi('ParentIdentityResponse');
@@ -317,6 +310,10 @@ app.openapi(
         description: '沒有人員資料，或人員資料沒有手機',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      409: {
+        description: '家長身分被管理員停用（PARENT_DISABLED），本人開不回來',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
@@ -330,13 +327,17 @@ app.openapi(
       (
         await supabase
           .from('parents')
-          .select('id')
+          .select('id, status')
           .eq('org_id', orgId)
           .eq('user_id', userId)
           .maybeSingle()
-      ).data as { id: string } | null;
+      ).data as { id: string; status: string } | null;
 
     const existing = await existingParent();
+    // 停用是管理員的決定，本人開不回來；原本照回成功，但角色每個請求看 status，其實切不過去（#3278）
+    if (existing && existing.status !== 'active') {
+      return c.json({ error: PARENT_DISABLED_TEXT, code: 'PARENT_DISABLED' }, 409);
+    }
     if (existing) return c.json({ parentId: existing.id, created: false }, 200);
 
     // 人員資料：本機構的 staff 列（管理員、老師才有；家長、機台沒有）。手機存在帳號上（ba_user.phone，
@@ -395,6 +396,100 @@ app.openapi(
       waitUntilFrom(c),
     );
     return c.json({ parentId, created: true }, 201);
+  },
+);
+
+// GET /api/me/parent-identity —— 頭像選單「關閉家長身分」能不能按（#3278）
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/parent-identity',
+    tags: ['Me'],
+    summary: '自己的家長身分有沒有掛孩子（有就不能自己關）',
+    responses: {
+      200: {
+        description: '成功；不是家長時 hasChildren 是 false',
+        content: { 'application/json': { schema: z.object({ hasChildren: z.boolean() }) } },
+      },
+      500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { data, error } = await c
+      .get('supabase')
+      .from('parents')
+      .select('parent_student_relations(count)')
+      .eq('org_id', c.get('orgId'))
+      .eq('user_id', c.get('userId'))
+      .maybeSingle();
+    if (error) return c.json({ error: '讀取家長身分失敗', code: 'DB_ERROR' }, 500);
+    const children = (data as { parent_student_relations: Array<{ count: number }> } | null)
+      ?.parent_student_relations[0]?.count;
+    return c.json({ hasChildren: (children ?? 0) > 0 }, 200);
+  },
+);
+
+// DELETE /api/me/parent-identity —— 本人關閉家長身分（擁有者 12-24 走查六 R16，#3278）
+app.openapi(
+  createRoute({
+    method: 'delete',
+    path: '/parent-identity',
+    tags: ['Me'],
+    summary: '關閉自己的家長身分（只限本人、沒掛孩子；之後可以自己再開）',
+    responses: {
+      200: {
+        description: '已關閉',
+        content: { 'application/json': { schema: z.object({ success: z.boolean() }) } },
+      },
+      403: {
+        description: '還掛著孩子（HAS_CHILDREN）／只有家長這個身分（ONLY_IDENTITY）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: {
+        description: '不是家長（NOT_PARENT）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description: '家長身分被管理員停用（PARENT_DISABLED）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '關閉家長身分失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const out = await closeOwnParentIdentity(pool, { orgId, userId }).catch((err: unknown) => {
+      console.error('[me] 關閉家長身分失敗:', err);
+      return null;
+    });
+    if (!out) return c.json({ error: '關閉家長身分失敗', code: 'CLOSE_PARENT_FAILED' }, 500);
+    switch (out.status) {
+      case 'not-parent':
+        return c.json({ error: '你還沒有家長身分', code: 'NOT_PARENT' }, 404);
+      case 'disabled':
+        return c.json({ error: PARENT_DISABLED_TEXT, code: 'PARENT_DISABLED' }, 409);
+      case 'has-children':
+        return c.json({ error: '有掛孩子，請找櫃台處理', code: 'HAS_CHILDREN' }, 403);
+      case 'only-identity':
+        return c.json({ error: '這個帳號只有家長身分，請找櫃台處理', code: 'ONLY_IDENTITY' }, 403);
+    }
+    logAudit(
+      c.get('supabase'),
+      {
+        orgId,
+        userId,
+        resourceType: 'parent',
+        resourceId: out.parentId,
+        resourceName: out.name,
+        action: 'delete',
+        details: { selfParentIdentity: true },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json({ success: true }, 200);
   },
 );
 

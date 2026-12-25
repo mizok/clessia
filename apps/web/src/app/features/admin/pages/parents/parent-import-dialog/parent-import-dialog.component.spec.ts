@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -95,6 +97,14 @@ describe('ParentImportDialogComponent', () => {
     component = fixture.componentInstance;
   }
 
+  it('報名生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ParentImportDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
+
   // 易用性策略 A（計畫席 12-10）：入口叫「匯入學生與家長」；班與方案不進 Excel，說清楚一次一班一方案
   it('預設標題「匯入學生與家長」；第一步寫明一次匯入報同一班同一方案、不同班分次匯', () => {
     fixture.detectChanges();
@@ -148,6 +158,20 @@ describe('ParentImportDialogComponent', () => {
 
       expect(rows.length).toBe(1);
       expect(rows[0]['errors']).toContain('家長姓名不可空白');
+    });
+
+    // #3356：後端遇到不存在的日期會整批擋下，要在這一列就標出來
+    it.each([
+      ['2010-02-30', ['學生生日格式錯誤（需為 YYYY-MM-DD，如 2010-05-20）']],
+      ['2010-02-28', []],
+    ])('生日 %s：錯誤只標在那一列', async (birthday, errors) => {
+      const rows = await parse(
+        xlsxFile([
+          ...HEADER,
+          ['王大明', '0912345678', '', '', '王小明', '國一', '測試國中', birthday, '男'],
+        ]),
+      );
+      expect(rows[0]['errors']).toEqual(errors);
     });
 
     it('只有標題沒有資料列時回空陣列，不是丟例外', async () => {

@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { Component, signal } from '@angular/core';
 import { AuthProvidersService } from '@core/auth-providers.service';
 import { TestBed } from '@angular/core/testing';
@@ -56,6 +57,16 @@ async function setup(mobile: boolean, providers: ('line' | 'google')[] = ['line'
 
 describe('PublicShellComponent', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('頁尾年份是台灣的今年，不看裝置日期（R34，#3371）', async () => {
+    await setup(false);
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const f = TestBed.createComponent(PublicShellComponent);
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).textContent).toContain('© 2031 ');
+  });
 
   it('新版本藥丸（#2808 改版）：在殼層裡、固定右上角、不推版面；沒新版時是空的', async () => {
     const { fixture } = await setup(false);

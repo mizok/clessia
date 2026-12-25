@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { Component, computed, inject, signal } from '@angular/core';
+import { isValid, parseISO } from 'date-fns';
 import { finalize, firstValueFrom } from 'rxjs';
 import { ButtonModule } from 'primeng/button';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -15,7 +16,7 @@ import { AuthService } from '@core/auth.service';
 import { ClassesService, type Class } from '@core/classes.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { importFileTooLarge } from '@shared/utils/import-file-limit.util';
 /**
@@ -123,7 +124,7 @@ export class ParentImportDialogComponent {
   /** '' ＝ 先不報名（只有不受限的人有這個選項） */
   protected readonly classId = signal<string | null>(null);
   protected readonly plan = signal<BatchPlan | null>(null);
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
   private readonly classes = signal<readonly Class[]>([]);
   protected readonly classOptions = computed(() => [
     ...(this.classRequired ? [] : [{ label: '先不報名，只建家長和孩子', value: '' }]),
@@ -476,7 +477,11 @@ export class ParentImportDialogComponent {
     if (parentPhone && !/^09\d{8}$/.test(parentPhone))
       errors.push('家長電話格式錯誤（需為 09 開頭 10 碼）');
     if (parentEmail && !this.isValidEmail(parentEmail)) errors.push('家長 Email 格式錯誤');
-    if (studentBirthday && !/^\d{4}-\d{2}-\d{2}$/.test(studentBirthday))
+    // 2/30 這種不存在的日子也要在這一列標出來：送出去後端會整批擋下（#3356）
+    if (
+      studentBirthday &&
+      !(/^\d{4}-\d{2}-\d{2}$/.test(studentBirthday) && isValid(parseISO(studentBirthday)))
+    )
       errors.push('學生生日格式錯誤（需為 YYYY-MM-DD，如 2010-05-20）');
 
     return {

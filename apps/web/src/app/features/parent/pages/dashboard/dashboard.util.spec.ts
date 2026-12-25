@@ -418,6 +418,20 @@ describe('dashboard.util', () => {
         end: '19:00',
       });
     });
+
+    it('B8 已開始而且出席就不給請假，按了一定被擋（#3271，規則同 #3239）', () => {
+      // 已開始＋出席：送出會回 ALL_ATTENDED，所以不出鈕（開始那一分鐘就算開始，跟伺服器同邊界）
+      expect(canAskLeave(ses(TODAY, { attendance: present }), TODAY, at('17:30'))).toBe(false);
+      expect(canAskLeave(ses(TODAY, { attendance: present }), TODAY, at('17:00'))).toBe(false);
+      // 還沒開始＋出席（下午刷了卡、晚上的課）：可以請
+      expect(canAskLeave(ses(TODAY, { attendance: present }), TODAY, at('16:59'))).toBe(true);
+      expect(canAskLeave(ses('2026-10-23', { attendance: present }), TODAY, at('17:30'))).toBe(
+        true,
+      );
+      // 已開始＋缺席或沒有紀錄：可以補請
+      expect(canAskLeave(ses(TODAY, { attendance: absent }), TODAY, at('17:30'))).toBe(true);
+      expect(canAskLeave(ses(TODAY, { attendance: null }), TODAY, at('17:30'))).toBe(true);
+    });
   });
 
   describe('payStrip（③C 待繳條）', () => {

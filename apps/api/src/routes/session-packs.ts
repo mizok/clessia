@@ -41,8 +41,6 @@ const ErrorSchema = z
   .object({ error: z.string(), code: z.string().optional() })
   .openapi('SessionPackError');
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 function toSessionPack(row: Record<string, unknown>) {
   return {
     id: row['id'] as string,
@@ -304,9 +302,9 @@ app.openapi(
             schema: z.object({
               enrollmentId: DbUuidSchema,
               purchasedCount: z.number().int().positive(),
-              purchasedAt: z.string().regex(DATE).optional(),
+              purchasedAt: z.string().date().optional(),
               // 受訪公司不設效期，通用設計留空間（規則 1）
-              expiresAt: z.string().regex(DATE).nullable().optional(),
+              expiresAt: z.string().date().nullable().optional(),
               invoiceItemId: DbUuidSchema.optional(),
               note: z.string().optional(),
             }),

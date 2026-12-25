@@ -49,6 +49,14 @@ function seed(
   extraSessions: Array<ReturnType<typeof session>> = [],
 ) {
   return createMultiOrgDb({
+    // 只有 `trial` 開頭的加開堂是試聽（#3341）
+    trial_sessions: extraSessions
+      .filter((s) => s.id.startsWith('trial'))
+      .map((s) => ({
+        session_id: s.id,
+        trial_requests: { student_id: SID, status: 'scheduled', org_id: ORG },
+        sessions: s,
+      })),
     staff: [{ id: 'staff-t', user_id: 'u-teacher', org_id: ORG }],
     schedules: teacherClassId
       ? [{ class_id: teacherClassId, teacher_id: 'staff-t', classes: { org_id: ORG } }]
@@ -180,6 +188,22 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     vi.setSystemTime(NOW);
   });
   afterEach(() => vi.useRealTimers());
+
+  it('試聽的堂（#3341）：管理員都看得到；老師只看得到自己教的班的試聽', async () => {
+    const trials = [
+      session('trial-daily', 'c-daily', '2026-02-20', '18:00'),
+      session('trial-sess', 'c-sess', '2026-02-21', '18:00'),
+    ];
+    const dates = async (teacherClassId: string | null) => {
+      const path = `/${SID}/attendance-days?from=2026-02-01&to=2026-02-28`;
+      const res = await request(path, null, teacherClassId, [], 'absent', trials);
+      expect(res.status).toBe(200);
+      const { days } = (await res.json()) as { days: Array<{ date: string; trial: boolean }> };
+      return days.map((d) => `${d.date} ${d.trial}`);
+    };
+    expect(await dates(null)).toEqual(['2026-02-20 true', '2026-02-21 true']);
+    expect(await dates('c-daily')).toEqual(['2026-02-20 true']);
+  });
 
   it('一天一格，模式依班的分校判；退班後與作廢報名的課不算', async () => {
     const res = await request(`/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`);
@@ -322,6 +346,18 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     expect((await load()).days[0]!.state).toBe('future');
   });
 
+  it('只有試聽的那天沒人確認 → 整間分校沒人刷卡也寫 unconfirmed，不寫沒有刷卡資料（#3281、#3341）', async () => {
+    const trial = session('trial-daily', 'c-daily', '2026-02-20', '18:00');
+    const path = `/${SID}/attendance-days?from=2026-02-20&to=2026-02-20`;
+    const states = async (anyCards: boolean) => {
+      const res = await request(path, null, null, [], null, [trial], anyCards);
+      const body = (await res.json()) as { days: Array<{ state: string; trial: boolean }> };
+      return body.days.map((d) => `${d.state} ${d.trial}`);
+    };
+    expect(await states(false)).toEqual(['unconfirmed true']);
+    expect(await states(true)).toEqual(['unconfirmed true']);
+  });
+
   it('今天的課已經開始還沒有紀錄 → absent（不是 future）', async () => {
     vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
     const res = await request(`/${SID}/attendance-days?from=2026-03-10&to=2026-03-10`);
@@ -425,7 +461,11 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
           campusId: string;
           name: string;
           mode: 'daily_checkin';
-          days: Array<{ date: string; state: string }>;
+          days: Array<{
+            date: string;
+            state: string;
+            sessions: Array<{ attendance: string | null }>;
+          }>;
           summary: { due: number; came: number; absentDates: string[] };
         }
       | {
@@ -485,6 +525,18 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       if (daily?.mode !== 'daily_checkin') throw new Error('第二校（B 校）應是日到班');
       expect(daily.days.find((d) => d.date === '2026-03-10')?.state).toBe('absent');
       expect(daily.summary.absentDates).toEqual(['2026-03-10']);
+    });
+
+    // #3294：補登對話框要知道哪堂已有人工紀錄（補登不覆蓋它）
+    it('每堂帶人工出勤紀錄：點過名的照寫，只有假單、沒有紀錄的是 null', async () => {
+      vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
+      const [, daily] = await campusesOf(PATH, null, null, [['s10', 'absent']]);
+      if (daily?.mode !== 'daily_checkin') throw new Error('第二校（B 校）應是日到班');
+      const marks = (date: string) =>
+        daily.days.find((d) => d.date === date)?.sessions.map((s) => s.attendance);
+      expect(marks('2026-03-10')).toEqual(['absent']);
+      expect(marks('2026-03-02')).toEqual(['present']);
+      expect(marks('2026-03-03')).toEqual([null]);
     });
 
     it('頂層 days／summary 不變（色面與老師端學生卡讀它）', async () => {
