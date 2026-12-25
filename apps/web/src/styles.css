@@ -1117,6 +1117,16 @@
     width: 40%;
     opacity: 0.6;
   }
+  /* 手機翻頁的預覽層（#3200）：快取頁被放進層裡那一刻容器尺寸變了，頁內的 transition（例：段落切換的
+     ::after 指示條動 width）會被觸發、拖動中每幀都 layout。預覽層只是給人看的，裡面一律不動；
+     頁接回 main 時已經是最終狀態，不會補播 */
+  [data-part='tab-pager'] *,
+  [data-part='tab-pager'] *::before,
+  [data-part='tab-pager'] *::after {
+    transition: none !important;
+    animation-play-state: paused !important;
+  }
+
   /* =============================================================================
      彈出物的進場與出場（#1634，照 A6 #990 共用零件 ②：a6.css 644–672）
      =============================================================================

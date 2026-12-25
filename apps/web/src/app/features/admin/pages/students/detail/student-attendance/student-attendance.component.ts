@@ -89,8 +89,6 @@ function ymd(d: Date): string {
 export class StudentAttendanceComponent {
   readonly attendance = input<StudentAttendanceDays | null>(null);
   readonly failed = input(false);
-  /** 報名已讀完、確定沒有報名 → 寫「這學期還沒有他的課」 */
-  readonly settled = input(false);
   /** 到班格查的區間（最早報名日～今天＋21）＝隨堂清單的預設區間 */
   readonly range = input<Range | null>(null);
   readonly retry = output<void>();
@@ -107,6 +105,7 @@ export class StudentAttendanceComponent {
     came: 'bg-zinc-900 text-white',
     absent: 'bg-white text-error-700 shadow-[inset_0_0_0_1.5px_var(--error-600)]',
     untaken: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
+    unconfirmed: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
     on_leave: 'bg-white text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-400)]',
     cancelled: 'border-[1.5px] border-dashed border-zinc-300 text-zinc-600',
     future: 'bg-zinc-100 font-medium text-zinc-700',
@@ -300,6 +299,9 @@ export class StudentAttendanceComponent {
     return shortDate(date, this.today());
   }
   protected cellTitle(d: AttendanceDay): string {
-    return `${dateWithWeekday(d.date)} ${ATTENDANCE_STATE_LABELS[d.state]}`;
+    // 今天還沒上的那格不能寫「還沒到那天」—— 就是今天（#3213）
+    const label =
+      d.state === 'future' && d.date === this.today() ? '還沒到' : ATTENDANCE_STATE_LABELS[d.state];
+    return `${dateWithWeekday(d.date)}${d.trial ? ' 試聽' : ''} ${label}`;
   }
 }

@@ -394,6 +394,23 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await record(fx.pastEvent)).toMatchObject({ status: 'present' });
   });
 
+  it('#3256 那堂下課後才刷的卡：刪假後不算出席；還沒下課的算（#3227）', async () => {
+    const cardAt = (time: string) =>
+      q('update daily_checkins set checked_in_at = $2::timestamptz where org_id = $1', [
+        ctx.orgId,
+        `${PAST}T${time}:00+08:00`,
+      ]);
+    let id = await leaveThenCard();
+    await cardAt('19:00');
+    expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+    await removeLeave();
+    expect(await record(fx.pastEvent)).toBeNull();
+
+    id = await leaveThenCard();
+    await cardAt('18:59');
+    expect(await impactOf(id)).toEqual({ clearCount: 0, restoreCount: 0, presentCount: 1 });
+  });
+
   it('#3256 沒刷卡、或隨堂點名分校：刪假後沒有紀錄', async () => {
     let id = await leaveThenCard(false);
     expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
@@ -545,5 +562,47 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await record()).toMatchObject({ status: 'on_leave', replaced_status: 'absent' });
     await removeLeave();
     expect(await record()).toEqual(plain('absent', 'teacher'));
+  });
+
+  // 兩種堂要分兩批 upsert：混成一批時 PostgREST 會把沒帶的 replaced_* 補成 NULL
+  it('#3228 報名回補同時有假蓋假與蓋刷卡出席：假蓋假那堂的原值還在', async () => {
+    await reset();
+    await put('absent', 'teacher');
+    await leaveRowOnly(D);
+    await writeLeaveAttendance(pool!, {
+      orgId: ctx.orgId,
+      studentId: fx.student,
+      recordedBy: ctx.userId,
+      eventIds: [fx.event],
+    });
+    await leaveRowOnly(PAST);
+    await put('present', 'system', fx.pastEvent);
+
+    await syncLeaveAttendanceForEnrollment({
+      supabase: createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never) as never,
+      orgId: ctx.orgId,
+      studentId: fx.student,
+      classId: fx.klass,
+      effectiveFrom: '2026-11-01',
+      effectiveTo: null,
+      recordedBy: ctx.userId,
+    });
+
+    expect(await record()).toMatchObject({
+      status: 'on_leave',
+      replaced_status: 'absent',
+      replaced_by: ctx.userId,
+      replaced_by_role: 'teacher',
+    });
+    // 對照：同一次回補真的也寫了另一批
+    expect(await record(fx.pastEvent)).toMatchObject({
+      status: 'on_leave',
+      replaced_status: 'present',
+      replaced_by: null,
+      replaced_by_role: 'system',
+    });
   });
 });

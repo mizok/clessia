@@ -85,6 +85,7 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
   afterAll(async () => {
     // 子表先刪（students／classes 的 org FK 不是 CASCADE）
     for (const table of [
+      'trial_requests',
       'checkin_cards',
       'enrollments',
       'students',
@@ -177,6 +178,44 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     await q(`UPDATE campuses SET attendance_mode = 'per_session' WHERE id = $1`, [a.campusId]);
     expect(await printCards(pool, a.actor, [mixed], true)).toMatchObject(blocked);
     expect(await revokeCard(pool, a.actor, mixed, '收回')).toMatchObject({ ok: true });
+  });
+
+  it('只有試聽、沒有報名（#3230）：印卡與補發都擋；還沒排定的、報了名的、退過班的照常', async () => {
+    const a = await org();
+    const trial = async (name: string, status: string, cls: string | null = null) => {
+      const id = await a.student(name, cls);
+      await q(
+        `INSERT INTO trial_requests (org_id, student_id, course_id, class_id, status, requested_by)
+         SELECT $1, $2, course_id, id, $3::trial_request_status, $4 FROM classes WHERE id = $5`,
+        [a.orgId, id, status, a.actor.userId, a.classId],
+      );
+      return id;
+    };
+    const scheduled = await trial('已排定', 'scheduled');
+    const completed = await trial('試聽完', 'completed');
+    const pending = await trial('還沒排', 'pending');
+    const cancelled = await trial('取消了', 'cancelled');
+    const enrolled = await trial('報了名', 'completed', a.classId);
+    const left = await trial('退過班', 'scheduled');
+    await a.enroll(left, a.classId, 'withdrawal');
+
+    const blocked = { ok: false, reason: 'BLOCKED', code: 'TRIAL_ONLY' };
+    expect(await printCards(pool, a.actor, [scheduled], true)).toMatchObject(blocked);
+    expect(await reissueCard(pool, a.actor, scheduled, 'x')).toEqual(blocked);
+    const all = [scheduled, completed, pending, cancelled, enrolled, left];
+    const out = await printCards(pool, a.actor, all, true);
+    expect(out.ok && out.cards.map((c) => c.studentId)).toEqual([
+      pending,
+      cancelled,
+      enrolled,
+      left,
+    ]);
+    expect(out.ok && out.skipped.map((s) => s.reason)).toEqual(['TRIAL_ONLY', 'TRIAL_ONLY']);
+    expect(await cardsOf(scheduled)).toHaveLength(0);
+
+    // 報名後恢復可發
+    await a.enroll(scheduled, a.classId, 'pending_payment');
+    expect(await printCards(pool, a.actor, [scheduled], true)).toMatchObject({ ok: true });
   });
 
   it('整批都略過、停用的排在純隨堂前面：回不用到班卡那個原因（#3241）', async () => {

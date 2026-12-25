@@ -717,8 +717,9 @@ describe('InvoiceDetailDialog 從列上「聯絡家長」進來、記下已聯�
     expect(document.activeElement).not.toBe(contactSection(el));
   });
 
-  it('記下已聯絡：寫一筆聯絡紀錄（撥過號記成電話），成功寫出時間，關掉時讓列表重抓', () => {
-    const el = setup(() => of({ data: detail }));
+  it('記下已聯絡：寫一筆聯絡紀錄（撥過號記成電話），成功寫出時間、當下就通知列表；帳單沒變，關掉不重抓', () => {
+    const onContacted = vi.fn();
+    const el = setup(() => of({ data: detail }), { onContacted });
     contactLogs.create.mockReturnValue(
       of({ data: { createdAt: '2026-10-10T09:05:00.000Z', channel: 'phone' } }),
     );
@@ -731,8 +732,9 @@ describe('InvoiceDetailDialog 從列上「聯絡家長」進來、記下已聯�
     expect(el.querySelector('[data-testid="contact-recorded"]')?.textContent).toContain(
       '已記下 17:05 聯絡',
     );
+    expect(onContacted).toHaveBeenCalledWith('stu-1', '2026-10-10T09:05:00.000Z');
     [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === '關閉')!.click();
-    expect(ref.close).toHaveBeenCalledWith(expect.objectContaining({ id: 'inv-1' }));
+    expect(ref.close).toHaveBeenCalledWith(undefined);
   });
 
   it('傳簡訊或 email 後記下的是「其他」管道', () => {
@@ -747,13 +749,15 @@ describe('InvoiceDetailDialog 從列上「聯絡家長」進來、記下已聯�
     expect(contactLogs.create).toHaveBeenCalledWith({ studentId: 'stu-1', channel: 'other' });
   });
 
-  it('記不下來就說出來、按鈕留著可以再按', () => {
-    const el = setup(() => of({ data: detail }));
+  it('記不下來就說出來、按鈕留著可以再按、不通知列表', () => {
+    const onContacted = vi.fn();
+    const el = setup(() => of({ data: detail }), { onContacted });
     contactLogs.create.mockReturnValue(throwError(() => new Error('boom')));
     recordBtn(el)!.click();
     TestBed.inject(ApplicationRef).tick();
     expect(el.textContent).toContain('沒能記下這次聯絡，請再試一次。');
     expect(recordBtn(el)).toBeDefined();
+    expect(onContacted).not.toHaveBeenCalled();
   });
 
   it('還沒登記家長就不放「記下已聯絡」', () => {

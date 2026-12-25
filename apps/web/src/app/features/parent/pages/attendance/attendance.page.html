@@ -167,6 +167,9 @@
                     <span class="attendance__record-class font-semibold text-zinc-900"
                       >{{ record.className ?? '—' }}
                       <!-- 沒有課堂的紀錄（活動）不能跟正常的課長得一樣（#514） -->
+                      @if (record.trial) {
+                        <app-data-chip data-testid="trial-chip">試聽</app-data-chip>
+                      }
                       @if (record.sessionStatus === null) {
                         <app-data-chip>{{ sessionChipLabel(null) }}</app-data-chip>
                       }
@@ -197,10 +200,6 @@
                       <!-- 分校：A6 沒畫，跨分校的孩子要分得出是哪一校的課（R2，收進展開） -->
                       @if (record.campusName) {
                         <span class="attendance__record-campus">{{ record.campusName }}</span>
-                      }
-                      @if (record.derived === 'checkin') {
-                        <!-- 日到班：刷卡一次，當天的課都算到（計畫席 10-22 裁定 3） -->
-                        <span class="attendance__record-derived">依到班刷卡</span>
                       }
                       @if (record.sessionStatus === 'cancelled') {
                         <span>補習班停課</span>

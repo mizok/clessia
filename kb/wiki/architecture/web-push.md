@@ -3,7 +3,7 @@ title: PWA＋Web Push 推播（設計稿，第一個用途：家長繳費提醒�
 summary: 設計稿（#1626，8 題 10-16 全部裁定，仍是 draft —— 實作第一步量 CPU）。手寫最小 service worker（只處理 push／notificationclick，不攔 fetch、不快取）＋ manifest，不用 @angular/service-worker，不碰 #1611 的 immutable 快取。加密與 VAPID 自寫在 WebCrypto 上（RFC 8291／8292，用 RFC 測試向量驗），Workers 與 Node 共用。提醒時間點是機構設定 organizations.invoice_reminder_offsets（預設到期前 3 天、當天、逾期 1、7 天，最多 6 個，manage_finance），去重鍵含時間點。第一版只開家長，但偏好與發送紀錄帶 role，之後開給老師／行政不改 schema。Cron 台北 09:00–11:00 每 10 分鐘送一小批 —— 免費方案每次 Cron 只有 10ms CPU、50 個 subrequest，K 先量再定。實作拆成 #1657–#1663。
 category: architecture
 status: draft
-updated: 2026-12-08
+updated: 2026-12-25
 tags: [architecture, pwa, push, parent, billing, cron, settings, c12]
 ---
 
@@ -97,6 +97,8 @@ Chrome 從 108（行動）／112（桌機）起，選單裡的「安裝應用程
   - `VAPID_PUBLIC_KEY`、`VAPID_SUBJECT`（`mailto:` 補習班聯絡信箱）→ `[env.production.vars]`（非機密，**必須整份重列**，見 `wrangler.toml` 註解）
   - 前端從 `GET /api/me/push-config` 拿公鑰，不 bake 進建置（一份建置可以給不同客戶用）
   - 自架（Node）：同名環境變數
+- **沒設齊（三個少任一個）只停推播，不停排程**（#3308）：`/api/internal/push/run` 照樣排入家長提醒、寫管理員每日摘要、
+  標 skipped、清舊通知，只略過認領與送出，回 200 帶 `pushSkipped: 'PUSH_NOT_CONFIGURED'`。還沒推的留在 `pending`，設好之後下一輪才送。
 - **換金鑰 = 所有既有訂閱失效**（訂閱時綁的是 `applicationServerKey`）。所以不要輪替；
   真要換，前端每次開啟時比對「訂閱用的公鑰」跟 `push-config` 回的是否一致，不一致就重訂。
 

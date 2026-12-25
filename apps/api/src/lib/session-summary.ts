@@ -123,6 +123,19 @@ export async function summariseSessions(
   orgId: string,
   sessions: unknown[] | null,
 ): Promise<SessionSummary[]> {
+  const rows = await summariseSessionsWithArrived(db, orgId, sessions);
+  return rows.map(({ arrivedCount: _, ...summary }) => summary);
+}
+
+/**
+ * 同上，另帶「到了幾位」：在籍、這堂紀錄是出席的人（`annotateArrivals` 拿去當日到班的到班數，#3227）。
+ * 不用 `presentCount`：那個數的是整堂的紀錄，含試聽生與已經不在籍的人
+ */
+export async function summariseSessionsWithArrived(
+  db: Queryable,
+  orgId: string,
+  sessions: unknown[] | null,
+): Promise<Array<SessionSummary & { arrivedCount: number }>> {
   const sessionRows = (sessions ?? []) as any[];
 
   // ── 兩支批次查詢取代每堂各兩支 ─────────────────────────────
@@ -232,6 +245,33 @@ export async function summariseSessions(
     const scheduleRow = Array.isArray(session.schedules) ? session.schedules[0] : session.schedules;
     const teacherRow = Array.isArray(session.teacher) ? session.teacher[0] : session.teacher;
 
+    const excusedStudentIds = new Set<string>();
+    const arrivedStudentIds = new Set<string>();
+    if (classId) {
+      const window = {
+        sessionId: session.id as string,
+        date: sessionDate ?? '',
+        startTime: eventRow?.start_time ?? session.start_time ?? null,
+        endTime: eventRow?.end_time ?? session.end_time ?? null,
+      };
+      for (const range of enrollmentRanges) {
+        const { studentId } = range;
+        if (!studentId || range.classId !== classId || !isEnrolledOn(range, sessionDate, startsAt))
+          continue;
+        const mark = eventId ? markOf.get(`${eventId}|${studentId}`) : undefined;
+        if (mark === 'present') {
+          arrivedStudentIds.add(studentId);
+          continue;
+        }
+        if (
+          mark === 'on_leave' ||
+          (leavesOf.get(studentId) ?? []).some((l) => leaveCoversSession(l, window))
+        ) {
+          excusedStudentIds.add(studentId);
+        }
+      }
+    }
+
     return {
       sessionId: session.id as string,
       // 停課的課堂沒有出勤事件（ensure 刻意跳過）—— 這裡誠實回 null，
@@ -255,36 +295,15 @@ export async function summariseSessions(
       eventDate: sessionDate ?? '',
       startTime: (eventRow?.start_time ?? session.start_time)?.slice(0, 5) ?? null,
       endTime: (eventRow?.end_time ?? session.end_time)?.slice(0, 5) ?? null,
-      enrolledCount: classId ? countEnrolledOn(enrollmentRanges, classId, sessionDate, startsAt) : 0,
+      enrolledCount: classId
+        ? countEnrolledOn(enrollmentRanges, classId, sessionDate, startsAt)
+        : 0,
       trialCount: trialCounts.get(session.id as string) ?? 0,
       presentCount: counts.presentCount,
       onLeaveCount: counts.onLeaveCount,
       absentCount: counts.absentCount,
-      excusedCount: (() => {
-        if (!classId) return 0;
-        const window = {
-          sessionId: session.id as string,
-          date: sessionDate ?? '',
-          startTime: eventRow?.start_time ?? session.start_time ?? null,
-          endTime: eventRow?.end_time ?? session.end_time ?? null,
-        };
-        const enrolled = new Set(
-          enrollmentRanges
-            .filter((r) => r.classId === classId && isEnrolledOn(r, sessionDate, startsAt))
-            .map((r) => r.studentId)
-            .filter((id): id is string => Boolean(id)),
-        );
-        let n = 0;
-        for (const studentId of enrolled) {
-          const mark = eventId ? markOf.get(`${eventId}|${studentId}`) : undefined;
-          if (mark === 'present') continue;
-          const covered =
-            mark === 'on_leave' ||
-            (leavesOf.get(studentId) ?? []).some((l) => leaveCoversSession(l, window));
-          if (covered) n += 1;
-        }
-        return n;
-      })(),
+      excusedCount: excusedStudentIds.size,
+      arrivedCount: arrivedStudentIds.size,
       takenAt: eventRow?.attendance_taken_at ?? null,
     };
   });

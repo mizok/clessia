@@ -671,7 +671,8 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
         changeId: 'c3',
         campusScope: null,
       });
-      expect(result).toBe('ok');
+      // #3309 G1-2：回這次新寫進去的則數；u-wang 那則已經在（去重鍵撞到）不算
+      expect(result).toEqual({ sent: 2 });
       expect(parentSent(db)).toEqual([
         'u-lin|林大同 數學 A 班 10/20 等 2 堂 調課',
         'u-lin|林小同 英文 B 班 10/21 調課',
@@ -701,7 +702,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
         });
       expect(await scoped('c1')).toBe('out-of-scope');
       expect(parentSent(db)).toEqual([]);
-      expect(await scoped('c3')).toBe('ok');
+      expect(await scoped('c3')).toEqual({ sent: 1 });
       expect(parentSent(db)).toEqual(['u-lin|林小同 英文 B 班 10/21 調課']);
       expect(counts(db)).toEqual(['c1|null|boom', 'c3|1|null']);
     });

@@ -7,6 +7,14 @@ import childrenRoute from './children';
  * 這支只測「角色擋不擋得住」與「childDb 的錯誤有沒有變成 500」——
  * 查詢本身的範圍限縮邏輯屬於 `lib/child-db.spec.ts`。
  */
+
+/** `select()` 的替身：可以接 `.order()`，等到最後才拿結果 */
+const result = (value: {
+  data: unknown;
+  error: unknown;
+}): Promise<unknown> & { order(): unknown } =>
+  Object.assign(Promise.resolve(value), { order: () => result(value) });
+
 function appWith(roles: string[], childDb: unknown) {
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -22,7 +30,7 @@ function appWith(roles: string[], childDb: unknown) {
 describe('GET /api/me/children', () => {
   it('不是家長身分回 403', async () => {
     const app = appWith(['teacher'], {
-      from: () => ({ select: () => Promise.resolve({ data: [], error: null }) }),
+      from: () => ({ select: () => result({ data: [], error: null }) }),
     });
 
     const res = await app.request('/');
@@ -37,7 +45,7 @@ describe('GET /api/me/children', () => {
       from: (table: string, col: string) => {
         expect(table).toBe('students');
         expect(col).toBe('id');
-        return { select: () => Promise.resolve({ data: rows, error: null }) };
+        return { select: () => result({ data: rows, error: null }) };
       },
     });
 
@@ -54,7 +62,7 @@ describe('GET /api/me/children', () => {
     const app = appWith(['parent'], {
       from: () => ({
         select: () =>
-          Promise.resolve({
+          result({
             data: [{ id: 's1', name: '王小明', grade: 'g1', schools: null }],
             error: null,
           }),
@@ -71,7 +79,7 @@ describe('GET /api/me/children', () => {
     const app = appWith(['parent'], {
       from: () => ({
         select: () =>
-          Promise.resolve({
+          result({
             data: [{ id: 's1', name: '王小明', grade: 'g1', schools: [{ name: '一小' }] }],
             error: null,
           }),
@@ -87,7 +95,7 @@ describe('GET /api/me/children', () => {
   it('childDb 查詢失敗時回 500 而不是把 DB 錯誤吐給前端', async () => {
     const app = appWith(['parent'], {
       from: () => ({
-        select: () => Promise.resolve({ data: null, error: { message: 'boom' } }),
+        select: () => result({ data: null, error: { message: 'boom' } }),
       }),
     });
 
@@ -123,7 +131,7 @@ describe('GET /api/me/children —— select 的欄位要真的存在', () => {
       from: () => ({
         select: (columns: string) => {
           selects.push(columns);
-          return Promise.resolve({ data: [], error: null });
+          return result({ data: [], error: null });
         },
       }),
     };

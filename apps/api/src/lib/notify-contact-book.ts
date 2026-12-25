@@ -12,6 +12,7 @@ import { isEnrolledOn } from './session-roster';
  * - 收件人：那天在籍（`isEnrolledOn`、不算 void）的每位學生 ——
  *   他的 active 家長各一則（**一位孩子一則**，去重鍵＝班＋日期＋學生），有帳號且啟用的學生本人一則
  * - 文案「〔班名〕12/8 的聯絡簿已發布」；家長那則標題前面加孩子名（#2924 P2：兩個孩子時收合就看得出是誰的）、點進去切到那個孩子
+ * - 內文放**作業安排**（#3309 G3-1，原本是標題再寫一次）：教學紀錄是內部的、家長和學生看不到，不能放
  * - **v1 不推播**（同 schedule_change）：寫成 skipped
  * - **偏好關掉＝不寫**（計畫席 12-08 (a)，只有這一種這樣；其他種類的偏好照舊只管推播）
  * - 做發布的人自己不收；不丟例外：發布已成功，失敗只記 `[notify]` log
@@ -29,6 +30,8 @@ export async function notifyContactBookPublished(
     readonly classId: string;
     readonly className: string;
     readonly date: string;
+    /** 日誌的作業安排（家長和學生看得到的那一欄） */
+    readonly homework: string;
   },
 ): Promise<number> {
   const { orgId, classId, date } = input;
@@ -63,6 +66,7 @@ export async function notifyContactBookPublished(
     } | null;
   };
   const title = `${input.className} ${shortDate(date)} 的聯絡簿已發布`;
+  const body = contactBookBody(input.homework);
   const detail = `/parent/schedule?date=${date}&classId=${classId}`;
   const rows = new Map<string, Record<string, unknown>>();
   const push = (
@@ -97,7 +101,7 @@ export async function notifyContactBookPublished(
         'student',
         `${CONTACT_BOOK_PUBLISHED}:student:${classId}:${date}`,
         title,
-        title,
+        body,
         detail,
       );
     }
@@ -110,7 +114,7 @@ export async function notifyContactBookPublished(
         `${CONTACT_BOOK_PUBLISHED}:parent:${classId}:${date}:${st.id}`,
         // #2924 P2：一個家長兩個孩子時，收合的標題就要看得出是誰的
         `${st.name} ${title}`,
-        `${st.name}：${title}`,
+        body,
         `${detail}&child=${st.id}`,
       );
     }
@@ -135,6 +139,16 @@ export async function notifyContactBookPublished(
     .upsert(out, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true });
   if (writeError) throw new Error(writeError.message);
   return new Set(out.map((r) => r['user_id'])).size;
+}
+
+/** 通知內文最多幾個字；全文在點進去的課表裡 */
+const BODY_MAX = 200;
+
+/** 通知內文＝作業安排（#3309 G3-1）；沒寫作業就直說，太長截斷 */
+export function contactBookBody(homework: string): string {
+  const text = homework.trim();
+  if (!text) return '這堂沒有作業。';
+  return text.length > BODY_MAX ? `${text.slice(0, BODY_MAX - 1)}…` : text;
 }
 
 /** 路由用：發布成功之後等它寫完，回通知了幾位。不丟例外：發布已成功，失敗回 null、只記 log */

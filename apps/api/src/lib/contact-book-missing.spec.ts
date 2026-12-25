@@ -6,6 +6,7 @@ import {
   missingContactBookStudents,
   withClassDetails,
   type ContactBookCandidate,
+  remindBlockReason,
 } from './contact-book-missing';
 
 const candidate = (studentId: string, studentName: string, classId: string, className: string) => ({
@@ -268,5 +269,64 @@ describe('withClassDetails（#2080-2）', () => {
     ];
     const [row] = withClassDetails(missing, candidates, sessions, new Map([['t-lin', '林老師']]));
     expect(row!.classes[0]!.teacherNames).toEqual(['林老師']);
+  });
+});
+
+describe('remindBlockReason（#3309 G3-3）', () => {
+  const base = {
+    usesContactBook: true,
+    sessions: [{ status: 'scheduled', endTime: '18:00:00' }],
+    date: '2026-12-25',
+    today: '2026-12-25',
+    nowTime: '19:00:00',
+  };
+
+  it('上完了、用聯絡簿 → null（往下算缺誰）', () => {
+    expect(remindBlockReason(base)).toBeNull();
+    expect(remindBlockReason({ ...base, date: '2026-12-24', nowTime: '08:00:00' })).toBeNull();
+  });
+
+  it('不用聯絡簿最先擋', () => {
+    expect(remindBlockReason({ ...base, usesContactBook: false, sessions: [] })).toBe(
+      'NO_CONTACT_BOOK',
+    );
+  });
+
+  it('沒有堂、或全部停課 → NO_SESSION', () => {
+    expect(remindBlockReason({ ...base, sessions: [] })).toBe('NO_SESSION');
+    expect(
+      remindBlockReason({ ...base, sessions: [{ status: 'cancelled', endTime: '18:00:00' }] }),
+    ).toBe('NO_SESSION');
+  });
+
+  it('今天最晚一堂還沒下課、沒有下課時間、或未來的日子 → NOT_FINISHED', () => {
+    expect(remindBlockReason({ ...base, nowTime: '17:59:59' })).toBe('NOT_FINISHED');
+    expect(
+      remindBlockReason({
+        ...base,
+        sessions: [
+          { status: 'completed', endTime: '12:00:00' },
+          { status: 'scheduled', endTime: '20:00:00' },
+        ],
+      }),
+    ).toBe('NOT_FINISHED');
+    expect(remindBlockReason({ ...base, sessions: [{ status: 'scheduled', endTime: null }] })).toBe(
+      'NOT_FINISHED',
+    );
+    expect(remindBlockReason({ ...base, date: '2026-12-26', nowTime: '23:00:00' })).toBe(
+      'NOT_FINISHED',
+    );
+  });
+
+  it('停課那堂的下課時間不算：別堂上完就可以提醒', () => {
+    expect(
+      remindBlockReason({
+        ...base,
+        sessions: [
+          { status: 'scheduled', endTime: '18:00:00' },
+          { status: 'cancelled', endTime: '21:00:00' },
+        ],
+      }),
+    ).toBeNull();
   });
 });

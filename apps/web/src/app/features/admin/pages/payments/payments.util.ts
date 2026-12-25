@@ -63,6 +63,11 @@ export function outstanding(invoice: Invoice): number {
   return invoice.total - invoice.netPaid;
 }
 
+/** 溢繳多少（繳清、收的比應繳多）；其他回 0。跟「多退」相反：多退是退多了 */
+export function overpaid(invoice: Invoice): number {
+  return invoice.status === 'paid' ? Math.max(0, -outstanding(invoice)) : 0;
+}
+
 /** 多退了多少（淨額 < 0 的那一段）；不是多退的帳單回 0 */
 export function overRefunded(invoice: Invoice): number {
   return invoice.status === 'overrefunded' ? -invoice.netPaid : 0;

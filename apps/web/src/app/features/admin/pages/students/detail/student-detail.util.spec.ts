@@ -26,8 +26,8 @@ const att = (over: Partial<StudentAttendanceDays> = {}): StudentAttendanceDays =
 });
 
 describe('attendanceRange', () => {
-  it('沒有報名 → null', () => {
-    expect(attendanceRange([], '2026-10-10')).toBeNull();
+  it('沒有報名 → 查滿 365 天，試聽才看得到（#3341）', () => {
+    expect(attendanceRange([], '2026-10-10')).toEqual({ from: '2025-10-31', to: '2026-10-31' });
   });
   it('起＝最早報名日、迄＝今天＋21', () => {
     expect(attendanceRange(['2026-08-10', '2026-07-31'], '2026-10-10')).toEqual({

@@ -46,8 +46,13 @@ export interface AttendanceRecord {
   updatedAt: string;
 }
 
+export interface AttendanceListItem extends AttendanceRecord {
+  /** false＝別校的紀錄，只能看（跨校學生，#3279） */
+  canEdit: boolean;
+}
+
 export interface AttendanceListResponse {
-  data: AttendanceRecord[];
+  data: AttendanceListItem[];
   meta: { total: number; page: number; pageSize: number; totalPages: number };
 }
 
@@ -72,6 +77,9 @@ export interface StudentDaySession {
   startTime: string | null;
   endTime: string | null;
   className: string;
+  campusId: string | null;
+  /** 跨校學生才有值（#3279） */
+  campusName: string | null;
   cancelled: boolean;
   attendance: AttendanceStatus | null;
   existingLeave: { startDate: string; endDate: string } | null;
@@ -208,9 +216,11 @@ export class AttendanceService {
     return this.http.get<AttendanceListResponse>(this.baseUrl, { params: httpParams });
   }
 
-  studentDay(studentId: string, date: string): Observable<{ data: StudentDay }> {
+  /** `withTrial`：連試聽的堂一起列（櫃台代刷用）；請假預覽不帶 —— 試聽不能請假（#3230） */
+  studentDay(studentId: string, date: string, withTrial = false): Observable<{ data: StudentDay }> {
+    const params = new HttpParams().set('studentId', studentId).set('date', date);
     return this.http.get<{ data: StudentDay }>(`${this.baseUrl}/student-day`, {
-      params: new HttpParams().set('studentId', studentId).set('date', date),
+      params: withTrial ? params.set('withTrial', 'true') : params,
     });
   }
 

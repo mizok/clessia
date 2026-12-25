@@ -359,6 +359,32 @@ describe('SchedulePage', () => {
     });
   });
 
+  describe('分頁常駐（#3195）', () => {
+    it('pause：回前景（超過 5 分）不重讀；resume：安靜重讀一次——課表不回骨架', async () => {
+      await setup();
+      const page = fixture.componentInstance;
+      const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      try {
+        page.onTabPause();
+        spies.sessions.mockClear();
+        spies.changes.mockClear();
+        nowMs.set(NOW + 6 * 60_000);
+        document.dispatchEvent(new Event('visibilitychange'));
+        fixture.detectChanges();
+        expect(spies.sessions).not.toHaveBeenCalled();
+        expect(spies.changes).not.toHaveBeenCalled();
+
+        page.onTabResume();
+        fixture.detectChanges();
+        expect(spies.changes).toHaveBeenCalledTimes(1);
+        expect(el.querySelector('[role="status"][aria-label="課表載入中"]')).toBeNull();
+      } finally {
+        visible.mockRestore();
+        nowMs.set(NOW);
+      }
+    });
+  });
+
   describe('畫面', () => {
     it('A3＋接下來那堂黑框排第一、C1 動作；日標題「3/5（五） 今天 1 堂」', async () => {
       await setup({

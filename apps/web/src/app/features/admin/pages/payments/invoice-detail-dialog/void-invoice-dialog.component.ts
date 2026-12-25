@@ -2,6 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { InputNumberModule } from 'primeng/inputnumber';
+import { InputTextModule } from 'primeng/inputtext';
 import { TextareaModule } from 'primeng/textarea';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
@@ -14,6 +15,7 @@ import {
   type VoidPreview,
   type VoidResult,
 } from '@core/invoices.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
 /** 關窗時帶回詳情：API 結果＋選了哪一個 */
@@ -31,7 +33,14 @@ export interface VoidDialogResult extends VoidResult {
 @Component({
   selector: 'app-void-invoice-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, ButtonModule, InputNumberModule, TextareaModule, FormsModule],
+  imports: [
+    DialogFrameComponent,
+    ButtonModule,
+    InputNumberModule,
+    InputTextModule,
+    TextareaModule,
+    FormsModule,
+  ],
   template: `
     <app-dialog-frame title="作廢這張帳單？" (closed)="cancel()">
       <div class="flex flex-col gap-3">
@@ -116,6 +125,28 @@ export interface VoidDialogResult extends VoidResult {
               >
                 {{ totalNote() }}
               </p>
+              <label class="mt-1 text-sm font-medium text-zinc-900" for="reopen-due"
+                >繳費期限</label
+              >
+              <input
+                id="reopen-due"
+                type="date"
+                pInputText
+                class="w-full"
+                aria-describedby="reopen-due-note"
+                [min]="today()"
+                [ngModel]="dueDate()"
+                (ngModelChange)="dueDate.set($event ?? '')"
+              />
+              <p
+                id="reopen-due-note"
+                class="m-0 text-sm"
+                [class]="dueProblem() ? 'text-error-700' : 'text-zinc-700'"
+                data-testid="reopen-due-note"
+                aria-live="polite"
+              >
+                {{ dueProblem() ?? dueNote() }}
+              </p>
             </div>
           }
         } @else if (mealItemCount() > 0) {
@@ -180,6 +211,24 @@ export class VoidInvoiceDialogComponent {
     Object.fromEntries(this.items.map((item) => [item.id, item.amount])),
   );
 
+  /** 沿用原本的，逾期就還是逾期（擁有者 12-25）；要延由行政在這裡改 */
+  private readonly oldDueDate = this.invoice.dueDate ?? '';
+  protected readonly today = inject(SystemClockService).todayTaipei;
+  protected readonly dueDate = signal(this.oldDueDate);
+  protected readonly dueProblem = computed(() => {
+    const due = this.dueDate();
+    if (due === this.oldDueDate) return null;
+    if (!due) return '請填繳費期限';
+    return due < this.today() ? '繳費期限不能改成今天以前' : null;
+  });
+  protected readonly dueNote = computed(() => {
+    if (this.dueDate() !== this.oldDueDate) return '';
+    if (!this.oldDueDate) return '原本沒有期限，要設再填';
+    return this.oldDueDate < this.today()
+      ? '原本的期限已經過了，不改的話新帳單一開出來就是逾期'
+      : '照原本的期限';
+  });
+
   protected readonly pending = computed(() => this.preview()?.pending ?? []);
   protected readonly pendingTitle = computed(
     () =>
@@ -239,7 +288,11 @@ export class VoidInvoiceDialogComponent {
     if (!this.preview() || this.blocked() || this.reason().trim() === '') return false;
     if (this.pending().length === 0) return true;
     if (this.choice() === 'remove') return this.removeBlocked() === null;
-    return this.total() >= 0 && Object.values(this.amounts()).every((amount) => amount !== null);
+    return (
+      this.total() >= 0 &&
+      Object.values(this.amounts()).every((amount) => amount !== null) &&
+      this.dueProblem() === null
+    );
   });
   protected readonly confirmLabel = computed(() => {
     if (this.pending().length === 0) return '確認作廢';
@@ -291,6 +344,7 @@ export class VoidInvoiceDialogComponent {
       amounts: this.items
         .filter((item) => amounts[item.id] !== item.amount)
         .map((item) => ({ itemId: item.id, amount: amounts[item.id]! })),
+      ...(this.dueDate() !== this.oldDueDate ? { dueDate: this.dueDate() } : {}),
     };
   }
 }

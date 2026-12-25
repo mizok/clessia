@@ -5,6 +5,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type VoidPreview } from '@core/invoices.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { VoidInvoiceDialogComponent } from './void-invoice-dialog.component';
 
 const NOTHING: VoidPreview = {
@@ -28,8 +29,9 @@ function mount(
   failWith?: unknown,
   preview: VoidPreview | 'fail' = NOTHING,
   permissions = ['manage_finance', 'manage_students'],
+  dueDate: string | null = '2027-03-20',
 ) {
-  const inv = { id: 'inv-1', netPaid, items };
+  const inv = { id: 'inv-1', netPaid, items, dueDate };
   const voidInvoice = vi.fn(() =>
     failWith
       ? throwError(() => failWith)
@@ -43,6 +45,7 @@ function mount(
     imports: [VoidInvoiceDialogComponent],
     providers: [
       { provide: InvoicesService, useValue: { voidInvoice, voidPreview } },
+      { provide: SystemClockService, useValue: { todayTaipei: () => '2027-03-10' } },
       {
         provide: AuthService,
         useValue: { hasPermission: (p: string) => permissions.includes(p) },
@@ -76,6 +79,12 @@ function mount(
     ).setAmount(id, amount);
     fixture.detectChanges();
   };
+  const due = () => el.querySelector<HTMLInputElement>('#reopen-due')!;
+  const setDue = (v: string) => {
+    due().value = v;
+    due().dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  };
   const text = (id: string) => el.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
   return {
     fixture,
@@ -85,6 +94,8 @@ function mount(
     radio,
     pick,
     setAmount,
+    due,
+    setDue,
     text,
     voidInvoice,
     voidPreview,
@@ -188,7 +199,9 @@ describe('VoidInvoiceDialog', () => {
       expect(text('reopen-items')).toContain('國一數學 學費');
       expect(text('reopen-items')).toContain('折扣');
       expect(text('reopen-total')).toBe('新帳單合計 2,500 元');
-      expect(el.querySelectorAll('[data-testid="reopen-items"] input')).toHaveLength(2);
+      expect(el.querySelectorAll('[data-testid="reopen-items"] p-inputnumber input')).toHaveLength(
+        2,
+      );
       expect(btn('作廢並重開').disabled).toBe(true);
       type('開錯金額');
       expect(btn('作廢並重開').disabled).toBe(false);
@@ -223,6 +236,47 @@ describe('VoidInvoiceDialog', () => {
       expect(btn('作廢並重開').disabled).toBe(true);
       setAmount('i1', 500);
       expect(text('reopen-total')).toBe('新帳單 0 元，不用收款，報名會直接變正式。');
+      expect(btn('作廢並重開').disabled).toBe(false);
+    });
+
+    it('繳費期限預填原本的；原本過期了就講明，不改照樣能送、不帶期限', async () => {
+      const a = mount(0, ITEMS, undefined, PENDING);
+      await a.fixture.whenStable();
+      expect(a.due().value).toBe('2027-03-20');
+      expect(a.text('reopen-due-note')).toBe('照原本的期限');
+      TestBed.resetTestingModule();
+      const b = mount(0, ITEMS, undefined, PENDING, undefined, '2027-03-09');
+      await b.fixture.whenStable();
+      expect(b.due().value).toBe('2027-03-09');
+      expect(b.text('reopen-due-note')).toContain('新帳單一開出來就是逾期');
+      b.type('x');
+      b.btn('作廢並重開').click();
+      expect(b.voidInvoice).toHaveBeenCalledWith('inv-1', 'x', { kind: 'reopen', amounts: [] });
+    });
+
+    it('改期限：今天可以、昨天和清空不行；送出帶新的期限', () => {
+      const { btn, setDue, text, type, voidInvoice } = mount(0, ITEMS, undefined, PENDING);
+      type('x');
+      setDue('2027-03-09');
+      expect(text('reopen-due-note')).toBe('繳費期限不能改成今天以前');
+      expect(btn('作廢並重開').disabled).toBe(true);
+      setDue('');
+      expect(text('reopen-due-note')).toBe('請填繳費期限');
+      expect(btn('作廢並重開').disabled).toBe(true);
+      setDue('2027-03-10');
+      expect(text('reopen-due-note')).toBe('');
+      btn('作廢並重開').click();
+      expect(voidInvoice).toHaveBeenCalledWith('inv-1', 'x', {
+        kind: 'reopen',
+        amounts: [],
+        dueDate: '2027-03-10',
+      });
+    });
+
+    it('原本沒有期限：留白也能重開', () => {
+      const { btn, text, type } = mount(0, ITEMS, undefined, PENDING, undefined, null);
+      type('x');
+      expect(text('reopen-due-note')).toBe('原本沒有期限，要設再填');
       expect(btn('作廢並重開').disabled).toBe(false);
     });
 

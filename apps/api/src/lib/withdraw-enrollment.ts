@@ -153,27 +153,28 @@ export interface CardEnrollment {
 }
 
 /**
- * 這張卡該不該拒刷（刷卡會通知家長，已經不讀的人不該再發）：
+ * 這張卡該不該拒刷（刷卡會通知家長，已經不讀的人不該再發）。兩種情況，機台都是同一句（擁有者 R38）：
  *
- * - `WITHDRAWN`：在這個範圍內沒有還算數的報名，而且最後是**退班**走的（#3277）。
- * - `NOT_ENROLLED`：**整個機構**都沒有還算數的報名（例如報名被移除，#3280）。在別的分校還有班就照收。
+ * - 在這個範圍內沒有還算數的報名，而且有一筆是**退班或停權**（R15、R38，#3277）。
+ * - **整個機構**都沒有還算數的報名（被移除、讀到期滿、從來沒報名，R18 #3280）。在別的分校還有班就照收。
  *
- * 待繳費、暫停、還沒開課的都算「還有」。「不上了」的人生效日雖然是今天，今天就不收了。
- * 當天有試聽的照刷，由呼叫端另外查（`hasTrialOn`）。
+ * 待繳費、還沒開課的都算「還有」。「不上了」的人生效日雖然是今天，今天就不收了。
+ * 當天有試聽的照刷，由呼叫端另外查（`trialSessionsOfStudentOn`）。
  */
-export function cardRefusal(
+export function isCardBlockedOn(
   enrollments: readonly CardEnrollment[],
   date: string,
   campusIds: readonly string[] | null,
-): 'WITHDRAWN' | 'NOT_ENROLLED' | null {
+): boolean {
   const open = (e: CardEnrollment) => {
-    if (e.status === 'void') return false;
+    if (e.status === 'void' || e.status === 'suspended') return false;
     if (!ENROLLED_STATUSES.includes(e.status)) return true;
     if (e.effective_to === null) return e.status === 'active';
     return e.effective_to > date || (e.effective_to === date && e.last_day_until === null);
   };
   const here = campusIds ? enrollments.filter((e) => campusIds.includes(e.campusId)) : enrollments;
-  if (here.some(open)) return null;
-  if (here.some((e) => e.status === 'withdrawal')) return 'WITHDRAWN';
-  return enrollments.some(open) ? null : 'NOT_ENROLLED';
+  if (here.some(open)) return false;
+  return (
+    here.some((e) => ['withdrawal', 'suspended'].includes(e.status)) || !enrollments.some(open)
+  );
 }
