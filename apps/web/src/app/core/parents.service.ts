@@ -233,6 +233,13 @@ export class ParentsService {
     return this.http.patch<{ success: boolean }>(`${this.endpoint}/${id}/activate`, {});
   }
 
+  /** 停用／封存前先查：哪些還在上課的孩子會沒有家長收通知（#3398；只提醒） */
+  deactivateCheck(id: string): Observable<{ childrenWithoutReachableParent: string[] }> {
+    return this.http.get<{ childrenWithoutReachableParent: string[] }>(
+      `${this.endpoint}/${id}/deactivate-check`,
+    );
+  }
+
   deactivate(id: string): Observable<{ success: boolean }> {
     return this.http.patch<{ success: boolean }>(`${this.endpoint}/${id}/deactivate`, {});
   }
