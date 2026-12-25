@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 
 import { SWIPE_DIR_INFO, TAB_PAGER_INFO, type SwipeDirection } from '@core/route-transition';
 import { TabReuseStrategy } from '@core/tab-reuse.strategy';
+import { MOTION_BASE_MS, motionMs } from '@shared/utils/motion.util';
 
 /** 放手時水平位移至少這麼多才換頁（同課表週列） */
 export const TAB_SWIPE_THRESHOLD_PX = 40;
@@ -13,9 +14,6 @@ const MIN_FLING_PX = 12;
 const EDGE_MAX_PX = 48;
 /** iOS 從左緣往右滑是「上一頁」，那 24px 讓給系統 */
 export const EDGE_GUARD_PX = 24;
-/** 放手後滑完（commit）／彈回的時長區間：依放手速度算，夾在這之間（#3200） */
-export const SETTLE_MIN_MS = 150;
-export const SETTLE_MAX_MS = 300;
 /** `--arrive`（motion.md 的進場曲線）`cubic-bezier(0.23, 1, 0.32, 1)` 的起始斜率＝1/0.23 */
 const ARRIVE_X1 = 0.23;
 /**
@@ -97,11 +95,11 @@ export class TabSwipeDirective {
   private mainPins: Pin[] = [];
   private layerPins: Pin[] = [];
 
-  protected start(e: PointerEvent): void {
+  protected start(e: PointerEvent, el: EventTarget | null = e.target): void {
     this.from = null;
     if (this.busy || e.pointerType === 'mouse' || e.clientX < EDGE_GUARD_PX) return;
     if (globalThis.matchMedia?.(WIDE).matches) return;
-    const target = e.target instanceof Element ? e.target : null;
+    const target = el instanceof Element ? el : null;
     if (!target || target.closest(OWN_GESTURE) || this.inSideScroller(target)) return;
     const path = this.router.url.split(/[?#]/)[0];
     const index = this.items().findIndex((i) => i.route === path);
@@ -179,13 +177,44 @@ export class TabSwipeDirective {
   private async commit(target: TabItem, dir: SwipeDirection): Promise<void> {
     this.busy = true;
     this.ensureLayer(target, dir === 'next' ? 1 : -1);
+    // 收尾那一碰要落在新頁上（穿到外框的話，點擊沒有對象、再滑一次會被瀏覽器當成自己的手勢）
+    if (this.layer) {
+      Object.assign(this.layer.style, { pointerEvents: 'auto', touchAction: 'pan-y pinch-zoom' });
+    }
     const w = this.box!.width;
-    await this.slide(dir === 'next' ? -w : w, this.last.v);
+    const touch = await this.untilTouch(this.slide(dir === 'next' ? -w : w, this.last.v));
     const ok = await this.router
       .navigateByUrl(target.route, { info: { [SWIPE_DIR_INFO]: dir, [TAB_PAGER_INFO]: true } })
       .catch(() => false);
     // 導航沒成（被 guard 擋、被取消）：outlet 不會 attach，自己收
     if (!ok || this.busy) this.settle();
+    if (touch) this.resume(touch);
+  }
+
+  /**
+   * 滑完之前手指又碰了螢幕：不等動畫，馬上收尾換頁（#3201）。不然吸附多長、那段時間的操作就被吞多久
+   * （再滑一次沒反應；點底部列會先換過去、再被這次的導航蓋掉）。沒碰就等滑完，回傳 undefined
+   */
+  private untilTouch(slid: Promise<void>): Promise<PointerEvent | undefined> {
+    return new Promise((done) => {
+      const onTouch = (e: PointerEvent) => finish(e);
+      const finish = (e?: PointerEvent) => {
+        document.removeEventListener('pointerdown', onTouch, true);
+        done(e);
+      };
+      document.addEventListener('pointerdown', onTouch, true);
+      void slid.then(() => finish());
+    });
+  }
+
+  /** 收尾那一碰的手指還在螢幕上：接成下一次滑動（它按下時碰到的是舊頁，move 不會自己送到 main） */
+  private resume(e: PointerEvent): void {
+    try {
+      this.host.setPointerCapture(e.pointerId);
+    } catch {
+      return; // 已經放開了
+    }
+    this.start(e, document.elementFromPoint(e.clientX, e.clientY));
   }
 
   /** 拖動中：dx 是手指走的距離 */
@@ -306,7 +335,10 @@ export class TabSwipeDirective {
       ev.stopPropagation();
     };
     this.host.addEventListener('click', stop, { capture: true, once: true });
-    setTimeout(() => this.host.removeEventListener('click', stop, { capture: true }), 300);
+    const off = () => this.host.removeEventListener('click', stop, { capture: true });
+    setTimeout(off, 300);
+    // 手指又按下＝接下來的 click 是新的一下，不是滑完那一下
+    document.addEventListener('pointerdown', off, { capture: true, once: true });
   }
 }
 
@@ -346,14 +378,18 @@ function unpin(pins: readonly Pin[]): void {
 
 /**
  * 放手後的動畫（#3200）：曲線是 `--arrive` `cubic-bezier(0.23, 1, 0.32, 1)` 的變形，起始速度接手指的速度。
- * `--arrive` 起始速度是平均速度的 1/0.23 倍，所以時長＝距離／速度 × (1/0.23)，夾在 150–300ms；
+ * `--arrive` 起始速度是平均速度的 1/0.23 倍，所以時長＝距離／速度 × (1/0.23)，
+ * 夾在 `--motion-settle-min`／`-max`（300–540ms）之間。整段都乘全站倍率（#3201），不只上下限；
  * 夾到邊了，改調 x1 讓起始速度仍接得上（太快的甩 x1 變小、慢放 x1 變大但最多 0.5，不往回彈）。
  * `v`：朝目標方向的速度（px/ms，≥ 0）
  */
 export function settleMotion(distance: number, v: number): { ms: number; easing: string } {
-  if (distance <= 0) return { ms: SETTLE_MIN_MS, easing: 'var(--arrive)' };
-  const raw = v > 0 ? distance / v / ARRIVE_X1 : SETTLE_MAX_MS;
-  const ms = Math.round(Math.min(SETTLE_MAX_MS, Math.max(SETTLE_MIN_MS, raw)));
+  const min = motionMs('--motion-settle-min');
+  const max = motionMs('--motion-settle-max');
+  if (distance <= 0) return { ms: min, easing: 'var(--arrive)' };
+  const scale = max / MOTION_BASE_MS['--motion-settle-max'];
+  const raw = v > 0 ? (distance / v / ARRIVE_X1) * scale : max;
+  const ms = Math.round(Math.min(max, Math.max(min, raw)));
   // 起始斜率要是 v × ms / distance；cubic-bezier(x1, 1, …) 的起始斜率是 1/x1
   const slope = (v * ms) / distance;
   const x1 = slope > 0 ? Math.min(0.5, Math.max(0.05, 1 / slope)) : 0.5;

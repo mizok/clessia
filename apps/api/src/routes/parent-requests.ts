@@ -1,3 +1,4 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
@@ -23,6 +24,7 @@ import { getAuth } from '../lib/get-auth';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { classEndedError } from '../lib/session-roster';
 import { scheduleTrial, unscheduleTrial } from '../lib/trial-schedule';
 import { checkEnrollmentPreconditions } from './enrollments/validation';
 
@@ -593,9 +595,8 @@ app.openapi(
     if (!pool) return c.json({ error: '核准失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
     const issuedAt = getCurrentTaipeiDateString();
-    if (body.dueDate && body.dueDate < issuedAt) {
-      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-    }
+    const dueError = dueBeforeIssueError(body.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     const scope = getCampusScope(c);
     const { data: found, error: readError } = await supabase
@@ -665,12 +666,17 @@ app.openapi(
         return c.json({ error: '找不到這筆申請', code: 'NOT_FOUND' }, 404);
       case 'not-approvable':
         return c.json({ error: '這筆申請已經不是待審核', code: 'NOT_APPROVABLE' }, 409);
+      case 'class-ended':
+        return c.json(classEndedError(r.endDate), 400);
       case 'class-full':
         return c.json({ error: '這班已額滿', code: 'CLASS_FULL' }, 409);
       case 'already-enrolled':
         return c.json({ error: '孩子已經在這班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
-        return c.json({ error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' }, 409);
+        return c.json(
+          { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
+          409,
+        );
       case 'invalid-fee-template':
         return c.json(
           { error: '價目表不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
@@ -861,6 +867,8 @@ app.openapi(
         );
       case 'class-mismatch':
         return c.json({ error: '這個班不是這門課的班，請重新選班', code: 'CLASS_MISMATCH' }, 400);
+      case 'class-ended':
+        return c.json(classEndedError(r.endDate), 400);
       case 'session-mismatch':
         return c.json(
           {

@@ -1,12 +1,12 @@
 import { DestroyRef, Directive, ElementRef, afterNextRender, inject, input } from '@angular/core';
+import { motionMs } from '@shared/utils/motion.util';
 
-const DURATION_MS = 200;
 /**
  * 距離長的滑久一點（#1859 第 4 張）：`--arrive` 是前快後慢，200ms 滑 1300px（儀表板手機：骨架換成整串名單）
- * 第一幀就走掉 1/3（實測 445px），看起來還是跳。每 px 0.4ms、最長 500ms —— 500px 以內維持 200ms 不變。
+ * 第一幀就走掉 1/3（實測 445px），看起來還是跳。距離到 1250px 用滿 --motion-height-max（500ms，每 px 0.4ms），
+ * 下限 --motion-enter —— 500px 以內維持 200ms 不變；倍率變了三個一起變。
  */
-const MS_PER_PX = 0.4;
-const MAX_DURATION_MS = 500;
+const FULL_DISTANCE_PX = 1250;
 /** `--arrive` 沒定義時的退路（同 styles.css #1634 的值） */
 const ARRIVE_FALLBACK = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
@@ -77,13 +77,15 @@ export class HeightFollowDirective {
     const easing =
       getComputedStyle(document.documentElement).getPropertyValue('--arrive').trim() ||
       ARRIVE_FALLBACK;
+    const max = motionMs('--motion-height-max');
+    const byDistance = (Math.abs(to - from) / FULL_DISTANCE_PX) * max;
     const anim = this.host.animate(
       [
         { height: `${from}px`, overflow: 'clip' },
         { height: `${to}px`, overflow: 'clip' },
       ],
       {
-        duration: Math.min(MAX_DURATION_MS, Math.max(DURATION_MS, Math.abs(to - from) * MS_PER_PX)),
+        duration: Math.min(max, Math.max(motionMs('--motion-enter'), byDistance)),
         easing,
       },
     );

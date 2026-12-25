@@ -1,11 +1,10 @@
 import { DestroyRef, Directive, ElementRef, afterNextRender, inject, input } from '@angular/core';
+import { motionMs } from '@shared/utils/motion.util';
 
 /**
  * 四個可調的值住在 styles.css 的 `--text-swap-*`（#2023：使用者覺得「淡入淡出很不明顯」，之後要再調只改那裡）。
- * 這裡的數字是變數沒定義時的退路，跟 styles.css 同值。
+ * 時長走 motionMs()；這裡的模糊與邊緣是變數沒定義時的退路，跟 styles.css 同值。
  */
-const EXIT_FALLBACK_MS = 350;
-const ENTER_FALLBACK_MS = 650;
 const BLUR_FALLBACK = '8px';
 /** 遮罩邊緣柔的寬度（漸層裡透明→不透明那一段佔多少）；越寬「由左到右」越看得出方向 */
 const EDGE_FALLBACK = 40;
@@ -25,13 +24,6 @@ const masks = (edge: number) => {
     enter: `linear-gradient(90deg, #000 ${a}%, transparent ${b}%)`,
   };
 };
-
-/** `350ms`／`0.35s`／空字串 → 毫秒 */
-function ms(value: string, fallback: number): number {
-  const n = parseFloat(value);
-  if (Number.isNaN(n)) return fallback;
-  return value.trim().endsWith('ms') ? n : value.trim().endsWith('s') ? n * 1000 : n;
-}
 
 function maskFrame(image: string, position: string): Keyframe {
   return {
@@ -134,8 +126,8 @@ export class TextSwapDirective {
     const root = getComputedStyle(document.documentElement);
     const arrive = root.getPropertyValue('--arrive').trim() || ARRIVE_FALLBACK;
     const leave = root.getPropertyValue('--leave').trim() || LEAVE_FALLBACK;
-    const exitMs = ms(root.getPropertyValue('--text-swap-exit'), EXIT_FALLBACK_MS);
-    const enterMs = ms(root.getPropertyValue('--text-swap-enter'), ENTER_FALLBACK_MS);
+    const exitMs = motionMs('--text-swap-exit');
+    const enterMs = motionMs('--text-swap-enter');
     const blur = `blur(${root.getPropertyValue('--text-swap-blur').trim() || BLUR_FALLBACK})`;
     const edge = parseFloat(root.getPropertyValue('--text-swap-edge'));
     const { exit: exitMask, enter: enterMask } = masks(Number.isNaN(edge) ? EDGE_FALLBACK : edge);

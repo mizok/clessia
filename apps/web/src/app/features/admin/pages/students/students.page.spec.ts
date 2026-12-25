@@ -17,6 +17,7 @@ import { CheckinCardsService } from '@core/checkin-cards.service';
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { StudentsPage } from './students.page';
+import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { PrintCardsDialogComponent } from './print-cards-dialog/print-cards-dialog.component';
 
 /** 到班卡（#1100 #42）：basic_operations 或 manage_students 任一；既有測試不看這個，預設給 */
@@ -232,6 +233,61 @@ describe('StudentsPage', () => {
       fixture.detectChanges();
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
       expect(component.loading()).toBe(false);
+    });
+
+    // #3408：VT 期間點擊會被吞，切回來那次是系統自己重抓，不能包
+    it('分頁常駐：回來的安靜重抓直接換上資料、不跑 view transition；自己按篩選照跑', () => {
+      answer(open);
+      const vt = stubViewTransition();
+      try {
+        component.onTabPause();
+        component.onTabResume();
+        answer(open, ['李小華']);
+        expect(component.students().map((s) => s.name)).toEqual(['李小華']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        component['onGradeChange']('J3');
+        answer(open, ['王小明']);
+        expect(vt.start).toHaveBeenCalledTimes(1);
+      } finally {
+        vt.restore();
+      }
+    });
+
+    // #3416：安靜重抓名單有增減 —— 不跳位：留下的列滑過去、新列淡入（FLIP，不跑 VT）
+    it('分頁常駐：回來名單多一位，留下的列從舊位置滑過去、新列淡入，不跑 view transition', async () => {
+      answer(open, ['王小明', '李小華']);
+      const vt = stubViewTransition();
+      // 新名單（三位）換上後，新列擠進來，李小華往下 48px
+      const top = (id: string) =>
+        id === 's1' ? (component.students().length === 3 ? 96 : 48) : id === 's2' ? 48 : 0;
+      const rect = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: Element) {
+          return { top: top((this as HTMLElement).dataset?.['studentId'] ?? '') } as DOMRect;
+        });
+      const animate = vi.fn();
+      const originalAnimate = Element.prototype.animate;
+      Element.prototype.animate = animate as never;
+      try {
+        component.onTabPause();
+        component.onTabResume();
+        answer(open, ['王小明', '李小華', '陳小美']);
+        await fixture.whenStable();
+        expect(vt.start).not.toHaveBeenCalled();
+        const calls = animate.mock.calls.map(([frames], i) => ({
+          id: (animate.mock.contexts[i] as HTMLElement).dataset['studentId'],
+          frames,
+        }));
+        expect(calls).toEqual([
+          { id: 's1', frames: [{ transform: 'translateY(-48px)' }, { transform: 'none' }] },
+          { id: 's2', frames: [{ opacity: 0 }, { opacity: 1 }] },
+        ]);
+      } finally {
+        Element.prototype.animate = originalAnimate;
+        rect.mockRestore();
+        vt.restore();
+      }
     });
 
     it('離開期間頂欄真的換成西區：回來帶西區查一次（換分校那條）', () => {

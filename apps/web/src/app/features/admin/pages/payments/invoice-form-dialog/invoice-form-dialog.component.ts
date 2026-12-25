@@ -104,7 +104,9 @@ export class InvoiceFormDialogComponent {
   protected readonly student = signal<Student | string | null>(null);
   protected readonly studentSuggestions = signal<Student[]>([]);
 
-  protected readonly issuedAt = signal(parseISO(this.clock.todayTaipei()));
+  /** 開立日最晚今天、繳費期限最早開立日（#3368，API 也擋） */
+  protected readonly today = parseISO(this.clock.todayTaipei());
+  protected readonly issuedAt = signal(this.today);
   /** null = 交給後端用 org 設定算 */
   protected readonly dueDate = signal<Date | null>(null);
   /**
@@ -200,8 +202,17 @@ export class InvoiceFormDialogComponent {
       return;
     }
 
-    this.saving.set(true);
     const dueDate = this.dueDate();
+    // 先填期限、再把開立日往後改，日曆擋不到
+    if (dueDate && dueDate < this.issuedAt()) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: '繳費期限早於開立日',
+        detail: `期限最早是 ${format(this.issuedAt(), 'yyyy/M/d')}`,
+      });
+      return;
+    }
+    this.saving.set(true);
     this.service
       .create({
         studentId: student.id,

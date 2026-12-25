@@ -1,14 +1,16 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
-import { DbUuidSchema } from '../lib/validation';
+import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { inOrg } from '../lib/org-scope';
 import {
   checkEnrollmentAttendance,
   checkEnrollmentCheckins,
   checkEnrollmentPreconditions,
+  endedError,
   findClassInScope,
   findEnrollmentInScope,
 } from './enrollments/validation';
@@ -47,7 +49,11 @@ import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guar
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
-import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from '../lib/session-roster';
+import {
+  CURRENT_ENROLLMENT_STATUSES,
+  classEndedError,
+  currentEnrollmentOr,
+} from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -762,9 +768,8 @@ app.openapi(
     const firstInvoice = body.firstInvoice;
     const issuedAt = getCurrentTaipeiDateString();
 
-    if (firstInvoice.dueDate && firstInvoice.dueDate < issuedAt) {
-      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-    }
+    const dueError = dueBeforeIssueError(firstInvoice.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     const preconditions = await checkEnrollmentPreconditions({
       supabase,
@@ -780,6 +785,8 @@ app.openapi(
       switch (preconditions.error.code) {
         case 'CLASS_NOT_FOUND':
           return c.json({ error: preconditions.error.message, code: 'CLASS_NOT_FOUND' }, 404);
+        case 'CLASS_ENDED':
+          return c.json({ error: preconditions.error.message, code: 'CLASS_ENDED' }, 400);
         case 'SERVER_ERROR':
           return c.json({ error: preconditions.error.message, code: 'SERVER_ERROR' }, 500);
       }
@@ -832,6 +839,8 @@ app.openapi(
     switch (r.status) {
       case 'not-found':
         return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(r.endDate), 400);
       case 'over-quota':
         return c.json(
           {
@@ -1266,14 +1275,14 @@ app.openapi(
 const ProrationPreviewSchema = z
   .object({
     /**
-     * 月繳：`2026-03` 或 `2026-03-01` 都收。**跟 `billingPeriodId` 二擇一。**
+     * 月繳：`2026-03`。**跟 `billingPeriodId` 二擇一。**
      *
      * 第一版只吃 `billingPeriodId`，於是**月繳生根本叫不動這支** —— 而月繳是最常見、
      * 也最需要期中試算的族群（`billing_periods` 是期繳專用的表）。
      * 二擇一的形狀跟 `POST /api/billing-runs` 對齊：同一個概念在兩支端點上
      * 長不一樣的話，呼叫端遲早會把其中一支用錯。
      */
-    periodMonth: z.string().optional(),
+    periodMonth: YearMonthSchema.optional(),
     billingPeriodId: DbUuidSchema.optional(),
     effectiveFrom: z.string().date(),
     effectiveTo: z.string().date().nullable().optional(),
@@ -1469,6 +1478,8 @@ app.openapi(
       switch (preconditions.error.code) {
         case 'CLASS_NOT_FOUND':
           return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
+        case 'CLASS_ENDED':
+          return c.json({ error: preconditions.error.message, code: 'CLASS_ENDED' }, 400);
         case 'SERVER_ERROR':
           return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
       }
@@ -1511,6 +1522,8 @@ app.openapi(
     switch (outcome.status) {
       case 'not-found':
         return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(outcome.endDate), 400);
       case 'over-quota':
         // 帶數字才有辦法告訴使用者超了幾個 —— 只說「已達上限」等於要他自己去數
         return c.json(
@@ -1836,6 +1849,8 @@ app.openapi(
     switch (outcome.status) {
       case 'not-found':
         return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(outcome.endDate), 400);
       case 'over-quota':
         return c.json({ error: '人數已達上限', code: 'OVER_QUOTA' }, 400);
       case 'invalid-fee-template':
@@ -1887,6 +1902,10 @@ app.openapi(
         content: { 'application/json': { schema: BatchMatchResponseSchema } },
         description: 'OK',
       },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '班已結束（CLASS_ENDED）',
+      },
       404: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: 'Class not found',
@@ -1913,6 +1932,8 @@ app.openapi(
 
     if (classError) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
     if (!classData) return c.json({ error: 'CLASS_NOT_FOUND' }, 404);
+    const ended = endedError(classData);
+    if (ended) return c.json(ended, 400);
 
     const { data: enrolled, error: enrolledError } = await supabase
       .from('enrollments')
