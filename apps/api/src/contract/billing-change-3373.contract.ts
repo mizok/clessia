@@ -506,6 +506,31 @@ run('改計費方式（#3373）', () => {
       expect(await balance(e)).toMatchObject({ purchased: 0, deducted: 0 });
     });
 
+    it('期繳換到別的期制：接在已開的後面，重疊的 7、8 月不收第二次', async () => {
+      const calendar = await one(
+        "insert into billing_calendars (org_id, name) values ($1, '衝刺制')",
+        [ctx.orgId],
+      );
+      const sprint = await one(
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+         values ($1, $2, '衝刺', '2026-07-01', '2026-10-31')`,
+        [ctx.orgId, calendar],
+      );
+      const other = await one(
+        `insert into fee_templates (org_id, calendar_id, name, billing_mode, amount)
+         values ($1, $2, '衝刺', 'period', 12300)`,
+        [ctx.orgId, calendar],
+      );
+      const e = await enroll('period');
+      await bill([{ amount: 21200, enrollment: e, term: fx.term }]);
+      expect((await change(e, draft('period', { feeTemplateId: other }))).body.plan.from).toBe(
+        '2026-09-01',
+      );
+      at('2026-07-01');
+      // 12,300 × 61 天（9/1～10/31）÷ 123 天
+      expect(await runs({ billingPeriodId: sprint })).toBe(6100);
+    });
+
     it('只換方案：不動起算日，還沒開的照新金額', async () => {
       const e = await enroll('monthly');
       await bill([{ amount: 3000, enrollment: e, month: '2026-04-01' }]);
