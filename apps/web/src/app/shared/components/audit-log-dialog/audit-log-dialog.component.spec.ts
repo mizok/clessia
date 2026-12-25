@@ -163,6 +163,17 @@ describe('AuditLogDialogComponent', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('app-responsive-table')).toBeNull();
   });
 
+  it.each([
+    ['作廢帳單', { resourceType: 'invoice', action: 'invoice.void' }, '作廢帳單'],
+    ['學生', { resourceType: 'student', action: 'revoke_checkin_card' }, '作廢到班卡學生'],
+    ['對不到的動作與類型', { resourceType: 'new_thing', action: 'thing.do_it' }, '其他操作其他'],
+  ])('%s：寫中文，不露原始 key（#3305）', async (_name, over, expected) => {
+    auditLogsServiceMock.list.mockReturnValue(of({ data: [log(over)], meta: { total: 1 } }));
+    await setup();
+    expect(listText().replace(/\s/g, '')).toContain(expected);
+    for (const raw of [over.action, over.resourceType]) expect(bodyText()).not.toContain(raw);
+  });
+
   it('操作者查不到名字：沒有 userId 寫「系統」、有 userId 寫「不明」，不是一條槓', async () => {
     auditLogsServiceMock.list.mockReturnValue(
       of({

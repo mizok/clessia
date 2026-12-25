@@ -67,10 +67,7 @@ const CreateSchema = z
   .object({
     studentId: DbUuidSchema,
     classId: DbUuidSchema,
-    preferredStartDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    preferredStartDate: z.string().date().optional(),
     note: z.string().max(500).optional(),
     /**
      * 繳費週期（#1727 Q1 (b)）：只收月繳／期繳 —— 堂數制是行政議定的，家長不能選（計畫席 10-19 B (b)）。
