@@ -30,6 +30,7 @@ import { SystemClockService } from '@core/system-clock.service';
 
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
 import { PaymentsPage } from './payments.page';
+import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { ReferenceDataService } from '@core/reference-data.service';
 
 const invoice = (overrides?: Partial<Invoice>): Invoice => ({
@@ -2617,6 +2618,65 @@ describe('PaymentsPage', () => {
       expect(
         (fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status'),
       ).toBeNull();
+    });
+
+    // #3408：VT 期間點擊會被吞，切回來那次是系統自己重抓，不能包
+    it('分頁常駐：回來的安靜重讀直接換上資料、不跑 view transition（清單與展開中的章）；收款後照跑', async () => {
+      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x1' })])));
+      component['onChapterToggle']('dueSoon', true);
+      await render();
+      const vt = stubViewTransition();
+      try {
+        component.onTabPause();
+        invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x2' })])));
+        component.onTabResume();
+        await render();
+        expect(component['chapters']().dueSoon.rows.map((r) => r.id)).toEqual(['x2']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        component['refreshAll']();
+        await render();
+        expect(vt.start).toHaveBeenCalledTimes(2); // 清單、展開的章各一次
+      } finally {
+        vt.restore();
+      }
+    });
+
+    // #3416：跨午夜、回前景超過 5 分鐘也是系統自己重讀 —— 同 #3408 直接換上
+    it('跨午夜與回前景超過 5 分鐘的重讀：直接換上資料、不跑 view transition、不變淡', async () => {
+      const clock = TestBed.inject(SystemClockService) as unknown as {
+        baseServerEpochMs: { set(v: number): void };
+        basePerformanceMs: { set(v: number): void };
+      };
+      clock.basePerformanceMs.set(performance.now());
+      clock.baseServerEpochMs.set(Date.parse('2026-12-04T15:58:00Z')); // 台北 12/4 23:58
+      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x1' })])));
+      component['onChapterToggle']('dueSoon', true);
+      await render();
+      const vt = stubViewTransition();
+      const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      try {
+        invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x2' })])));
+        clock.basePerformanceMs.set(performance.now());
+        clock.baseServerEpochMs.set(Date.parse('2026-12-04T16:01:00Z')); // 台北 12/5 00:01
+        await render();
+        expect(component['today']()).toBe('2026-12-05');
+        expect(component['chapters']().dueSoon.rows.map((r) => r.id)).toEqual(['x2']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x3' })])));
+        invoices.list.mockClear();
+        component['lastReadAt'] = Date.now() - 6 * 60_000;
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(component['loading']()).toBe(false);
+        await render();
+        expect(invoices.list).toHaveBeenCalled();
+        expect(component['chapters']().dueSoon.rows.map((r) => r.id)).toEqual(['x3']);
+        expect(vt.start).not.toHaveBeenCalled();
+      } finally {
+        visible.mockRestore();
+        vt.restore();
+      }
     });
 
     it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {

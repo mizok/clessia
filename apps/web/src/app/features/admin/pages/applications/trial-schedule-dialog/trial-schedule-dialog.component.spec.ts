@@ -24,6 +24,7 @@ const req = (extra: Partial<ParentRequest> = {}): ParentRequest => ({
   rejectReason: null,
   classId: null,
   billingMode: null,
+  classEndDate: null,
   defaultFeeTemplateId: null,
   courseId: 'co-1',
   trial: null,

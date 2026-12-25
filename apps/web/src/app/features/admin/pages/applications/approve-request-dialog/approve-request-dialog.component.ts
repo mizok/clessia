@@ -58,6 +58,7 @@ import {
   DialogStepsComponent,
   dialogStepsActive,
 } from '@shared/components/dialog-steps/dialog-steps.component';
+import { afterClassEnd } from '@shared/utils/schedule-effective.util';
 
 const MODES: BillingMode[] = ['monthly', 'period', 'session_pack'];
 
@@ -209,9 +210,21 @@ const ERROR_MESSAGES: Record<string, string> = {
                   type="date"
                   pInputText
                   class="w-full"
+                  [attr.max]="request().classEndDate"
+                  [attr.aria-invalid]="fromError() ? 'true' : null"
+                  [attr.aria-describedby]="fromError() ? 'approve-from-error' : null"
                   [ngModel]="effectiveFrom()"
                   (ngModelChange)="effectiveFrom.set($event ?? '')"
                 />
+                @if (fromError(); as message) {
+                  <p
+                    id="approve-from-error"
+                    class="m-0 text-sm text-error-700"
+                    data-testid="approve-from-error"
+                  >
+                    {{ message }}
+                  </p>
+                }
               </div>
               @if (mode() === 'session_pack') {
                 <div class="flex min-w-0 flex-col gap-1">
@@ -463,6 +476,10 @@ export class ApproveRequestDialogComponent implements OnInit {
   protected readonly agreedAmount = signal<number | null>(null);
   protected readonly adjustmentNote = signal('');
   protected readonly effectiveFrom = signal('');
+  /** 生效起晚於班的結束日（#3392，API 也擋）；家長填的期望開始日也可能晚於它（送出後班才改結束日） */
+  protected readonly fromError = computed(() =>
+    afterClassEnd(this.effectiveFrom(), this.request().classEndDate),
+  );
   /** 堂數：選了堂數包方案就帶入方案的堂數（#2945），行政可改；換方案再帶一次 */
   protected readonly sessionCount = linkedSignal<number | null>(
     () => this.templates().find((t) => t.id === this.templateId())?.sessionCount ?? null,
@@ -570,6 +587,7 @@ export class ApproveRequestDialogComponent implements OnInit {
 
   protected readonly missingHint = computed(() => {
     if (this.missing().length) return `還沒填：${this.missing().join('、')}`;
+    if (this.fromError()) return '生效起不能晚於班級結束日';
     if (this.finalAmount() === 0) return '第一張帳單金額不能是 0';
     if (this.dueDate() && this.dueDate() < this.today()) return '繳費期限不能早於今天';
     return '';
@@ -579,7 +597,8 @@ export class ApproveRequestDialogComponent implements OnInit {
   protected readonly stepHint = computed(() => {
     if (this.step() === 2) return this.missingHint();
     const m = this.missing().filter((x) => x !== '修改原因');
-    return m.length ? `還沒填：${m.join('、')}` : '';
+    if (m.length) return `還沒填：${m.join('、')}`;
+    return this.fromError() ? '生效起不能晚於班級結束日' : '';
   });
 
   protected readonly canSubmit = computed(
@@ -713,6 +732,7 @@ export class ApproveRequestDialogComponent implements OnInit {
         status?: number;
         error?: {
           code?: string;
+          error?: string;
           details?: { conflicts?: ScheduleConflictWarning[]; suggested?: number };
         };
       }) => {
@@ -731,7 +751,10 @@ export class ApproveRequestDialogComponent implements OnInit {
           return;
         }
         this.errorMessage.set(
-          (code && ERROR_MESSAGES[code]) ??
+          // 結束日擋下的（#3367、#3392）照伺服器那句說
+          (code === 'CLASS_ENDED' || code === 'ENROLLMENT_AFTER_CLASS_END'
+            ? err.error?.error
+            : code && ERROR_MESSAGES[code]) ??
             (err.status === 0 ? '連線失敗，請檢查網路後再試' : '核准失敗，請稍後再試'),
         );
       },

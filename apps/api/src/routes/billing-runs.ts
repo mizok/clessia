@@ -1,3 +1,4 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -358,6 +359,8 @@ interface RunPlan {
   readonly plannedTuition: ReturnType<typeof planTuitionItems>;
   /** 有待開餐費的學生（已套分校範圍） */
   readonly mealStudents: Set<string>;
+  /** 餐費收到哪一天（含）：月底與開帳日（台北今天）取早的。還沒到的餐可能會改，留到下次（R13 A，#3248） */
+  readonly mealThrough: string;
   /** 範圍內、這個週期至少有一筆學費已經開過的學生（預覽的「已開過」用） */
   readonly tuitionBilledStudents: Set<string>;
   readonly dueDays: number;
@@ -511,11 +514,12 @@ async function planRun(
 
   // ── 餐費：只有月 run 處理，而且跟著月份走 ─────────────────
   const mealStudents = new Set<string>();
+  const mealThrough = range.end < today ? range.end : today;
   if (isMonthRun) {
     // 一天一列：全校一個月輕鬆破千，所以在 SQL 取 distinct 學生
     const students = await sqlRead(
       '待開餐費',
-      unbilledMealStudentsViaSql(db, { orgId, start: range.start, end: range.end }),
+      unbilledMealStudentsViaSql(db, { orgId, through: mealThrough }),
     );
     for (const studentId of students) mealStudents.add(studentId);
     await keepInScope(db, orgId, scope, mealStudents);
@@ -578,6 +582,7 @@ async function planRun(
     runNote,
     plannedTuition,
     mealStudents,
+    mealThrough,
     tuitionBilledStudents,
     dueDays,
     endingClassOf,
@@ -684,6 +689,10 @@ app.openapi(
     const userId = c.get('userId');
     const scope = campusFilterIds(getCampusScope(c), c.req.valid('query').campusId);
     const body = c.req.valid('json');
+    // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
+    const issuedAt = getCurrentTaipeiDateString();
+    const dueError = dueBeforeIssueError(body.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     // 開帳的寫入一律經 pool（每位學生一筆交易，#1943）。pool 不在就 500，**不退回沒有交易的舊寫法**
     // （kb/wiki/architecture/pg-pool-writes.md 規則 6）—— 那條就是這張要修的 bug
@@ -710,11 +719,11 @@ app.openapi(
     }
     const {
       isMonthRun,
-      range,
       periodMonth,
       billingPeriodId,
       plannedTuition,
       mealStudents,
+      mealThrough,
       dueDays,
     } = plan;
 
@@ -728,8 +737,6 @@ app.openapi(
     let mealRecordsSettled = 0;
     let totalAmount = 0;
 
-    // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
-    const issuedAt = getCurrentTaipeiDateString();
     let dueDate = body.dueDate ?? null;
     if (!dueDate) {
       // 純日曆字串運算，跟 addDaysToDateString 同一支邏輯，不要各自重寫一份
@@ -754,10 +761,9 @@ app.openapi(
             invoiceNote: plan.runNote,
             periodMonth,
             billingPeriodId,
-            range,
             tuition: tuitionByStudent.get(studentId) ?? [],
             withMeal: mealStudents.has(studentId),
-            mealNote: `${periodMonth?.slice(0, 7)} 餐費`,
+            mealThrough,
           }),
         );
         invoicesCreated += 1;
@@ -944,8 +950,7 @@ app.openapi(
         unbilledMealTotalsViaSql(db, {
           orgId,
           studentIds: [...plan.mealStudents],
-          start: plan.range.start,
-          end: plan.range.end,
+          through: plan.mealThrough,
         }),
       );
 

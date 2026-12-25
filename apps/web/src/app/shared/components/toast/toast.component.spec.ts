@@ -91,6 +91,25 @@ describe('ToastComponent（#1615）', () => {
     expect(toasts()).toHaveLength(0); // 出場動畫跑完才拿掉節點
   });
 
+  it('倍率放慢時，退場跑完才拿掉（#3201）：停留秒數不變', () => {
+    const root = document.documentElement.style;
+    root.setProperty('--motion-exit', 'calc(0.14s * 1.5)'); // 210ms
+    try {
+      add({ severity: 'success', summary: '成功' });
+      vi.advanceTimersByTime(4000);
+      fixture.detectChanges();
+      expect(toasts()[0].classList).toContain('toast--leaving');
+      vi.advanceTimersByTime(209);
+      fixture.detectChanges();
+      expect(toasts()).toHaveLength(1);
+      vi.advanceTimersByTime(30);
+      fixture.detectChanges();
+      expect(toasts()).toHaveLength(0);
+    } finally {
+      root.removeProperty('--motion-exit');
+    }
+  });
+
   it('滑過時暫停倒數，離開後接著算剩下的', () => {
     add({ severity: 'success', summary: '成功' });
     vi.advanceTimersByTime(3000);
