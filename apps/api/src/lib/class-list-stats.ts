@@ -26,6 +26,8 @@ export interface ClassListStats {
   readonly upcomingClassConflictCount: number;
   readonly upcomingTeacherConflictCount: number;
   readonly enrolledCount: number;
+  /** 其中待繳費的（#3377：列表寫「5／5　待繳費 4」） */
+  readonly pendingCount: number;
 }
 
 const SQL = `
@@ -66,7 +68,9 @@ cancelled as (
    group by class_id
 ),
 enrolled as (
-  select e.class_id, count(*)::int as n from enrollments e
+  select e.class_id, count(*)::int as n,
+         (count(*) filter (where e.status = 'pending_payment'))::int as pending
+    from enrollments e
    where e.org_id = $2 and e.class_id = any($1::uuid[]) and ${currentEnrollmentSql('e', '$3::date')}
    group by e.class_id
 )
@@ -77,7 +81,8 @@ select ids.class_id,
        coalesce(up_agg.unassigned, 0) as unassigned,
        coalesce(class_conflict.n, 0) as class_conflict,
        coalesce(teacher_conflict.n, 0) as teacher_conflict,
-       coalesce(enrolled.n, 0) as enrolled
+       coalesce(enrolled.n, 0) as enrolled,
+       coalesce(enrolled.pending, 0) as pending
   from unnest($1::uuid[]) as ids(class_id)
   left join up_agg using (class_id)
   left join past using (class_id)
@@ -105,6 +110,7 @@ export async function loadClassListStats(
       upcomingClassConflictCount: Number(r['class_conflict']),
       upcomingTeacherConflictCount: Number(r['teacher_conflict']),
       enrolledCount: Number(r['enrolled']),
+      pendingCount: Number(r['pending']),
     });
   }
   return result;

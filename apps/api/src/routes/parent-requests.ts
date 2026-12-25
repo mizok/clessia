@@ -1,3 +1,4 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
@@ -593,9 +594,8 @@ app.openapi(
     if (!pool) return c.json({ error: '核准失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
     const issuedAt = getCurrentTaipeiDateString();
-    if (body.dueDate && body.dueDate < issuedAt) {
-      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-    }
+    const dueError = dueBeforeIssueError(body.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     const scope = getCampusScope(c);
     const { data: found, error: readError } = await supabase
@@ -670,7 +670,10 @@ app.openapi(
       case 'already-enrolled':
         return c.json({ error: '孩子已經在這班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
-        return c.json({ error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' }, 409);
+        return c.json(
+          { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
+          409,
+        );
       case 'invalid-fee-template':
         return c.json(
           { error: '價目表不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },

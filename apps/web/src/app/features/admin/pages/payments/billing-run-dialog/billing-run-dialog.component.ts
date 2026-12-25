@@ -392,6 +392,13 @@ export class BillingRunDialogComponent {
     return '還沒開';
   }
 
+  /** R26：「衝刺班 3/10 結束，3 月只上 2 堂（2 位）」——只提醒，照原價開，要不要少收由行政決定 */
+  protected endingLine(cls: BillingRunPreview['endingClasses'][number], choice: Choice): string {
+    const [, m, d] = cls.endDate.split('-');
+    const span = choice.kind === 'month' ? choice.name : '這期';
+    return `${cls.className} ${Number(m)}/${Number(d)} 結束，${span}只上 ${cls.sessions} 堂（${cls.enrollments} 位）`;
+  }
+
   protected skippedNames(p: BillingRunPreview): string {
     return p.skipped.map((s) => s.studentName ?? '（讀不到姓名）').join('、');
   }

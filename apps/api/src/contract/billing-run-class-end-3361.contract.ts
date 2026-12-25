@@ -1,0 +1,219 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { createChildDb } from '../lib/child-db';
+import { PERMISSIONS } from '../lib/permissions';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * **R26（擁有者 12-25，#3361）：班級結束日之後的月份不開學費；這期當中結束的照原價、預覽提醒只上幾堂**，
+ * 對真的本機 PostgREST（`classes!inner(name, end_date, campus_id)` 的 embed）＋Postgres 跑。
+ *
+ * fixture（月繳 3,000、2026-01-01 起、都是 active）：
+ * - 甲在「寒假班」，班 2/10 結束 → 3 月整個月在結束日之後：預覽不列、開帳不開
+ * - 乙、丙在「衝刺班」，班 3/10 結束，3 月有 3/3、3/10 兩堂（3/5 停課不算；3/24 在結束日之後不算）。
+ *   停課那堂刻意排在結束日**之前**：排在之後會被「到結束日為止」先濾掉，拿掉停課條件也測不出來（#3388 G6）
+ *   → 照原價各 3,000，預覽 `endingClasses` 一列：結束日 3/10、2 堂、2 筆報名
+ * - 丁在「常態班」，沒有結束日 → 照舊
+ */
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+const ctx = { orgId: '', userId: '' };
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      set('permissions', [...PERMISSIONS]);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('campusScope', null);
+      set('auth', {
+        pool: {
+          query: pool!.query.bind(pool),
+          connect: pool!.connect.bind(pool),
+          end: async () => undefined,
+        },
+      });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+run('R26：班級結束日與整批開帳（#3361）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const fx = { winter: '', sprint: '', regular: '', 甲: '', 乙: '', 丙: '', 丁: '' };
+
+  beforeAll(async () => {
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    ctx.userId = admin!.user_id;
+    ctx.orgId = await one("insert into organizations (name) values ('#3361 契約：班級結束日')", []);
+    const campus = await one('insert into campuses (org_id, name) values ($1, $2)', [
+      ctx.orgId,
+      '本校',
+    ]);
+    const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [
+      ctx.orgId,
+      '數學',
+    ]);
+    const course = await one(
+      'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4)',
+      [ctx.orgId, campus, '數學', subject],
+    );
+    const klass = (name: string, endDate: string | null) =>
+      one(
+        `insert into classes (org_id, campus_id, course_id, name, start_date, end_date)
+         values ($1, $2, $3, $4, '2026-01-01', $5)`,
+        [ctx.orgId, campus, course, name, endDate],
+      );
+    fx.winter = await klass('寒假班', '2026-02-10');
+    fx.sprint = await klass('衝刺班', '2026-03-10');
+    fx.regular = await klass('常態班', null);
+    for (const [name, cls] of [
+      ['甲', fx.winter],
+      ['乙', fx.sprint],
+      ['丙', fx.sprint],
+      ['丁', fx.regular],
+    ] as const) {
+      fx[name] = await one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [
+        ctx.orgId,
+        name,
+      ]);
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', 3000, '2026-01-01')`,
+        [ctx.orgId, cls, fx[name]],
+      );
+    }
+    for (const [date, status] of [
+      ['2026-03-03', 'scheduled'],
+      ['2026-03-10', 'scheduled'],
+      ['2026-03-05', 'cancelled'],
+      ['2026-03-24', 'scheduled'],
+    ] as const) {
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '19:00', $4, 'unassigned')`,
+        [ctx.orgId, fx.sprint, date, status],
+      );
+    }
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    for (const sql of [
+      'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+      'delete from invoices where org_id = $1',
+      'delete from sessions where org_id = $1',
+      'delete from enrollments where org_id = $1',
+      'delete from students where org_id = $1',
+      'delete from classes where org_id = $1',
+      'delete from courses where org_id = $1',
+      'delete from subjects where org_id = $1',
+      'delete from campuses where org_id = $1',
+      'delete from audit_logs where org_id = $1',
+      'delete from organizations where id = $1',
+    ]) {
+      await q(sql, [ctx.orgId]);
+    }
+  }, 120_000);
+
+  const call = async (path: string, body: unknown) => {
+    const res = await app.request(
+      `/api/billing-runs${path}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  /** 3 月開出的學費：學生名 → 金額 */
+  const marchTuition = async () =>
+    Object.fromEntries(
+      (
+        await q<{ name: string; amount: string }>(
+          `select s.name, ii.amount from invoice_items ii
+             join invoices i on i.id = ii.invoice_id join students s on s.id = i.student_id
+            where i.org_id = $1 and ii.type = 'tuition' and ii.period_month = '2026-03-01'`,
+          [ctx.orgId],
+        )
+      ).map((r) => [r.name, Number(r.amount)]),
+    );
+
+  it('預覽（按堂）：寒假班不列；衝刺班照原價、endingClasses 帶結束日與堂數；不寫入', async () => {
+    const r = await call('/preview', { periodMonth: '2026-03' });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ students: 3, tuitionEnrollments: 3, tuitionTotal: 9000 });
+    expect(r.body['endingClasses']).toEqual([
+      {
+        classId: fx.sprint,
+        className: '衝刺班',
+        endDate: '2026-03-10',
+        sessions: 2,
+        enrollments: 2,
+      },
+    ]);
+    expect(await marchTuition()).toEqual({});
+  });
+
+  it('預覽（按天）：堂數另外查，結束日前那堂停課不算（#3388 G6）', async () => {
+    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    try {
+      const r = await call('/preview', { periodMonth: '2026-03' });
+      expect(r.body['endingClasses']).toEqual([
+        expect.objectContaining({ className: '衝刺班', sessions: 2, enrollments: 2 }),
+      ]);
+      expect(r.body['tuitionTotal']).toBe(9000);
+    } finally {
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    }
+  });
+
+  it('開帳：甲（寒假班）不開；乙、丙照原價 3,000（不折算）；丁照舊', async () => {
+    const r = await call('', { periodMonth: '2026-03' });
+    expect(r.status).toBe(200);
+    expect(await marchTuition()).toEqual({ 乙: 3000, 丙: 3000, 丁: 3000 });
+    // 開過之後再預覽：已開的不再列，endingClasses 也跟著空
+    const again = await call('/preview', { periodMonth: '2026-03' });
+    expect(again.body).toMatchObject({ tuitionEnrollments: 0, endingClasses: [] });
+  });
+
+  it('4 月：衝刺班也整個月在結束日之後 → 只開丁', async () => {
+    const r = await call('/preview', { periodMonth: '2026-04' });
+    expect(r.body).toMatchObject({ tuitionEnrollments: 1, tuitionTotal: 3000, endingClasses: [] });
+  });
+});

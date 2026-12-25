@@ -17,6 +17,7 @@ import { CheckinCardsService } from '@core/checkin-cards.service';
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { StudentsPage } from './students.page';
+import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { PrintCardsDialogComponent } from './print-cards-dialog/print-cards-dialog.component';
 
 /** 到班卡（#1100 #42）：basic_operations 或 manage_students 任一；既有測試不看這個，預設給 */
@@ -232,6 +233,25 @@ describe('StudentsPage', () => {
       fixture.detectChanges();
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
       expect(component.loading()).toBe(false);
+    });
+
+    // #3408：VT 期間點擊會被吞，切回來那次是系統自己重抓，不能包
+    it('分頁常駐：回來的安靜重抓直接換上資料、不跑 view transition；自己按篩選照跑', () => {
+      answer(open);
+      const vt = stubViewTransition();
+      try {
+        component.onTabPause();
+        component.onTabResume();
+        answer(open, ['李小華']);
+        expect(component.students().map((s) => s.name)).toEqual(['李小華']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        component['onGradeChange']('J3');
+        answer(open, ['王小明']);
+        expect(vt.start).toHaveBeenCalledTimes(1);
+      } finally {
+        vt.restore();
+      }
     });
 
     it('離開期間頂欄真的換成西區：回來帶西區查一次（換分校那條）', () => {
