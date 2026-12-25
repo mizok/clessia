@@ -63,9 +63,11 @@
         [secondary]="secondaryAction"
         [secondaryOnDesktop]="false"
         (primaryClick)="openTemplateDialog()"
+        [primaryOnMobile]="false"
         (secondaryClick)="openCalendarDialog()"
       >
-        <app-audit-log-button (opened)="openAuditLog()" />
+        <app-audit-log-button class="max-[640.02px]:[&_button]:hidden" (opened)="openAuditLog()" />
+        <app-mobile-more data-testid="fee-templates-page-menu-mobile" [model]="mobileMenuItems" />
       </app-page-actions>
     </div>
   </div>

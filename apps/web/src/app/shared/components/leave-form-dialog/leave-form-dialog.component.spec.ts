@@ -530,7 +530,7 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
   it.each([
     [400, 'NO_SESSIONS', '這段時間沒有課', '這段時間 林子晴 沒有課'],
     [409, 'LEAVE_OVERLAP', '這段時間已經請過假了', '這段時間已經請過假了'],
-    [400, 'ALL_ATTENDED', '這段時間的課都已經點成出席了', '這段時間的課都已經點成出席了'],
+    [400, 'ALL_ATTENDED', '這堂已出席，要改請聯絡補習班', '這堂已出席，要改請聯絡補習班'],
   ])('%s %s：錯誤留在表單、填的不清、不關', async (status, code, error, shown) => {
     const create = vi.fn(() => throwError(() => ({ status, error: { error, code } })));
     const { f, c, closed } = await setup(create);
@@ -603,6 +603,8 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     startTime: '14:00:00',
     endTime: '16:00:00',
     className: `班 ${id}`,
+    campusId: 'campus-1',
+    campusName: null,
     cancelled: false,
     attendance: null,
     existingLeave: null,
@@ -623,7 +625,7 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
             session('s1'),
             session('s2', { cancelled: true }),
             session('s3', { existingLeave: { startDate: '2027-03-15', endDate: '2027-03-15' } }),
-            session('s4'),
+            session('s4', { campusName: '景美校' }),
           ],
           nextSession: null,
         },
@@ -662,6 +664,13 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     const el = fixture.nativeElement as HTMLElement;
     const boxes = [...el.querySelectorAll<HTMLInputElement>('[data-testid="leave-pick"] input')];
     expect(boxes.map((b) => b.disabled)).toEqual([false, true, true, false]);
+    // 跨校學生：別校的堂標校名、照樣能勾（R17，#3279）
+    expect(boxes.map((b) => b.closest('label')!.textContent!.includes('景美校'))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
     expect(el.textContent).toContain('停課');
     expect(el.textContent).toContain('已請假');
     // 說明句（A 類）刪了，不寫在副標、也不搬進內容區（#2396）

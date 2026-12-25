@@ -1887,10 +1887,7 @@ const BatchImportRowSchema = z
     studentName: z.string().min(1).max(50),
     studentGrade: z.enum(['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'J1', 'J2', 'J3', 'S1', 'S2', 'S3']),
     studentSchool: z.string().min(1).max(100),
-    studentBirthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    studentBirthday: z.string().date().optional(),
     studentGender: z.enum(['male', 'female', 'prefer_not_to_say']).optional(),
   })
   .openapi('BatchImportRow');

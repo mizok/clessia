@@ -1,3 +1,4 @@
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
@@ -105,6 +106,7 @@ interface CourseChapter {
   selector: 'app-courses',
   standalone: true,
   imports: [
+    MobileMoreComponent,
     StatusPillComponent,
     AuditLogButtonComponent,
     TextSwapDirective,
@@ -843,6 +845,25 @@ export class CoursesPage implements OnInit {
   // ================================================================
   // Expand/Collapse
   // ================================================================
+
+  /** 手機（<640）搜尋列 ⋯：新增課程、操作紀錄（#3204） */
+  protected readonly mobileMenuItems = computed<MenuItem[]>(() => [
+    ...(this.canCreateCourse()
+      ? [
+          {
+            label: this.primaryAction.label,
+            icon: this.primaryAction.icon,
+            command: () => this.openCreateCourseDialog(),
+          },
+        ]
+      : []),
+    {
+      label: this.batchMode() ? '結束批次處理' : '批次處理',
+      icon: 'pi pi-check-square',
+      command: () => this.toggleBatchMode(),
+    },
+    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+  ]);
 
   openAuditLog(): void {
     this.dialogService.open(AuditLogDialogComponent, {

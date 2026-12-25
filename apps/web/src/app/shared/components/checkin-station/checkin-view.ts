@@ -39,7 +39,7 @@ export function taipeiClock(iso: string): string {
 
 type Session = DailyCheckinConfirmation['todaySessions'][number];
 
-function rowLabel(s: Session): string {
+function rowLabel(s: Session, r: DailyCheckinConfirmation): string {
   switch (s.attendance) {
     case 'present':
       return '已記出席';
@@ -48,7 +48,11 @@ function rowLabel(s: Session): string {
     case 'absent':
       return '已記缺席';
     default:
-      return s.onLeave ? '請假' : '等老師點名';
+      if (s.onLeave) return '請假';
+      // 日到班刷卡只算還沒下課的課（#3227）
+      return r.attendanceMode === 'daily_checkin' && hhmm(s.endTime) <= taipeiClock(r.checkedInAt)
+        ? '已下課，不記出席'
+        : '等老師點名';
   }
 }
 
@@ -71,7 +75,7 @@ function baseView(r: DailyCheckinConfirmation): CheckinView {
     sessionId: s.sessionId,
     time: `${hhmm(s.startTime)}–${hhmm(s.endTime)}`,
     className: s.className,
-    label: rowLabel(s),
+    label: rowLabel(s, r),
   }));
   const allOnLeave = sessions.length > 0 && sessions.every((s) => s.onLeave);
   const allPresent = sessions.length > 0 && sessions.every((s) => s.attendance === 'present');

@@ -48,6 +48,12 @@
         />
       </p-iconfield>
     </div>
+    <!-- 手機（<640）的「⋯」在搜尋那一行（同學生頁）：新增課程、批次處理、操作紀錄（#3204 手機減法） -->
+    <app-mobile-more
+      filterBarSearch
+      data-testid="courses-page-menu-mobile"
+      [model]="mobileMenuItems()"
+    />
     <!-- B3：結束日區間只在勾了含歷史班級後出現 -->
     @if (showHistorical()) {
       <!-- 手機起訖並排各半（同一行），桌機接在欄位後面 -->
@@ -94,25 +100,23 @@
         }
       </div>
     }
-    <!-- 批次處理時藏掉手機托盤的「新增課程」（#3051，不然被動作列壓一半） -->
     <app-page-actions
       filterBarAction
-      class="data-batch:[&_.page-actions\_\_dock]:hidden"
-      [attr.data-batch]="batchMode() ? '' : null"
+      [primaryOnMobile]="false"
       [primary]="canCreateCourse() ? primaryAction : null"
       (primaryClick)="openCreateCourseDialog()"
     >
       <!-- A6 右群組：操作紀錄（時鐘）｜批次處理（#3061）｜新增課程；「篩選」交給 app-filter-bar（#3082） -->
       <!-- 手機只留時鐘 icon（擁有者 12-16 #3061：讓「批次處理」留字；aria-label「操作紀錄」在元件裡）。只在這頁縮，不動共用元件 -->
       <app-audit-log-button
-        class="max-wide:[&_button]:tbar-control-square max-wide:[&_button]:px-0 max-wide:[&_span]:hidden"
+        class="max-[640.02px]:[&_button]:hidden max-wide:[&_button]:tbar-control-square max-wide:[&_button]:px-0 max-wide:[&_span]:hidden"
         (opened)="openAuditLog()"
       />
-      <!-- #3061：看得見的入口（不藏在「⋯」），手機也留字（擁有者 12-16） -->
+      <!-- #3061：看得見的入口；手機（<640）收進「⋯」（擁有者 12-25 R28，#3204） -->
       <button
         type="button"
         data-part="batch-toggle"
-        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden"
         [attr.aria-label]="batchMode() ? '結束批次處理' : '批次處理'"
         (click)="toggleBatchMode()"
       >

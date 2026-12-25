@@ -2,22 +2,14 @@
   規格 kb/wiki/specs/admin/dashboard.md（#2735 重做第二頁）：色面 → 灰工具列 → 待處理 → 主段 → 灰摺疊列。
   狀態編號（AD1、C1、D-D4…）都是規格的。
 -->
-<app-page-open
-  [subLarge]="!!campusName()"
-  [titleSwap]="false"
-  [appPullToRefresh]="live"
-  class="max-wide:[&_h1]:pr-12"
->
+<app-page-open [subLarge]="!!campusName()" [titleSwap]="false" [appPullToRefresh]="live">
   <ng-container openTitle>
     @if (orgName(); as name) {
-      {{ name }}
-      @if (campusName(); as campus) {
-        <!-- A6 `.open__branch`：桌機同行；手機不畫（#2651） -->
-        <span
-          class="mt-1 hidden text-base font-semibold tracking-normal text-band-ink-muted wide:mt-0 wide:ml-3 wide:inline-block wide:text-xl"
-          >{{ campus }}</span
-        >
-      }
+      <!-- A6 `.open__branch`：桌機同行；手機不畫（#2651）。
+           機構名後不能留空白：稿上兩者之間只有 ml-3，多一個空白字元分校小字就右移 10px（#3317），
+           所以這段不給 prettier 排版 -->
+      <!-- prettier-ignore -->
+      <ng-container>{{ name }}@if (campusName(); as campus) {<span class="mt-1 hidden text-base font-semibold tracking-normal text-band-ink-muted wide:mt-0 wide:ml-3 wide:inline-block wide:text-xl">{{ campus }}</span>}</ng-container>
     } @else {
       <span
         class="skeleton skeleton--on-band inline-block h-[1em] w-[min(100%,10ch)] rounded-sm align-middle"
@@ -478,6 +470,51 @@
                       >
                     }
                   </p>
+                  @if (picking(); as pick) {
+                    @if (pick.student.studentId === row.student.studentId && row.done === null) {
+                      <div
+                        class="mt-2"
+                        role="group"
+                        [attr.aria-label]="row.student.studentName + ' 今天上了哪幾堂'"
+                        data-testid="pick-sessions"
+                      >
+                        <p class="m-0 text-base text-zinc-900">
+                          今天上了哪幾堂？沒上的取消勾選，不會記出席。
+                        </p>
+                        @for (s of pick.sessions; track s.sessionId) {
+                          <label
+                            class="flex min-h-11 cursor-pointer items-center gap-2 text-base tabular-nums"
+                            data-testid="pick-session"
+                          >
+                            <input
+                              type="checkbox"
+                              class="size-[18px] shrink-0 accent-zinc-900"
+                              [checked]="pick.picked.has(s.sessionId)"
+                              (change)="togglePick(s.sessionId, $any($event.target).checked)"
+                            />
+                            <span>{{ s.startTime }}–{{ s.endTime }} {{ s.className }}</span>
+                          </label>
+                        }
+                        <button
+                          type="button"
+                          class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-900 bg-white px-3 text-md font-semibold text-zinc-900 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                          data-testid="pick-confirm"
+                          [disabled]="boardBusy() !== null || pick.picked.size === 0"
+                          (click)="checkIn(pick.student, [...pick.picked])"
+                        >
+                          登記到班
+                        </button>
+                        <button
+                          type="button"
+                          class="inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-700 underline underline-offset-3"
+                          data-testid="pick-cancel"
+                          (click)="picking.set(null)"
+                        >
+                          不要
+                        </button>
+                      </div>
+                    }
+                  }
                 </div>
                 <!-- 處理過：鈕整組收掉（連點第二下不落到下一位，#2314）；沒有電話不畫一顆按不動的鈕 -->
                 @if (row.done === null) {
@@ -781,16 +818,29 @@
                         class="inline-flex min-h-11 shrink-0 items-center text-base font-semibold no-underline hover:underline hover:underline-offset-4"
                         [class.text-error-700]="person.state === 'missing'"
                         [class.text-zinc-600]="
-                          person.state === 'not_yet' || person.state === 'on_leave'
+                          person.state === 'not_yet' ||
+                          person.state === 'on_leave' ||
+                          person.state === 'unconfirmed'
                         "
                         [class.text-zinc-900]="person.state === 'arrived'"
                         [routerLink]="studentLink(person.student.studentId)"
                         >{{ person.student.studentName }}</a
                       >
+                      @if (person.student.trial) {
+                        <span
+                          class="mr-auto text-sm font-semibold text-zinc-700"
+                          data-testid="roster-trial"
+                          >試聽</span
+                        >
+                      }
                       <span class="flex items-center gap-2 text-md whitespace-nowrap tabular-nums">
                         @switch (person.state) {
                           @case ('arrived') {
-                            @if (confirmingArrival() === person.arrival!.checkinId) {
+                            @let at = person.arrival?.checkedInAt;
+                            @let checkinId = person.arrival?.checkinId;
+                            @if (!at || !checkinId) {
+                              <span class="text-zinc-700" data-testid="arrived-at">到了</span>
+                            } @else if (confirmingArrival() === checkinId) {
                               <span
                                 class="flex flex-wrap items-center gap-1 whitespace-normal"
                                 role="group"
@@ -801,7 +851,7 @@
                               >
                                 <span class="text-zinc-900"
                                   >取消 {{ person.student.studentName }}
-                                  {{ clock(person.arrival!.checkedInAt) }}
+                                  {{ clock(at) }}
                                   的到班？出勤紀錄會一起刪掉。</span
                                 >
                                 <button
@@ -809,7 +859,7 @@
                                   class="inline-flex h-11 cursor-pointer items-center rounded-md border border-error-700 bg-white px-3 text-md font-semibold text-error-700 hover:bg-error-50 disabled:cursor-not-allowed disabled:opacity-50"
                                   data-testid="cancel-arrival-yes"
                                   [disabled]="boardBusy() !== null"
-                                  (click)="cancelArrival(person.arrival!.checkinId)"
+                                  (click)="cancelArrival(checkinId)"
                                 >
                                   取消到班
                                 </button>
@@ -824,7 +874,7 @@
                               </span>
                             } @else {
                               <span class="text-zinc-700" data-testid="arrived-at"
-                                >{{ clock(person.arrival!.checkedInAt) }} 到</span
+                                >{{ clock(at) }} 到</span
                               >
                               @if (canOperate()) {
                                 <button
@@ -835,7 +885,7 @@
                                     '取消 ' + person.student.studentName + ' 的到班'
                                   "
                                   [disabled]="boardBusy() !== null"
-                                  (click)="confirmingArrival.set(person.arrival!.checkinId)"
+                                  (click)="confirmingArrival.set(checkinId)"
                                 >
                                   取消到班
                                 </button>
@@ -844,6 +894,9 @@
                           }
                           @case ('missing') {
                             <span class="font-semibold text-error-700">該到沒到</span>
+                          }
+                          @case ('unconfirmed') {
+                            <span class="text-zinc-600">未確認</span>
                           }
                           @case ('on_leave') {
                             <span class="text-zinc-600">請假</span>

@@ -59,9 +59,14 @@
                         <span class="font-semibold text-zinc-900">{{ s.startTime }}</span>
                         <span class="text-xs text-zinc-500">–{{ s.endTime }}</span>
                       </span>
-                      <span class="font-medium" [class.text-zinc-500]="s.cancelled">{{
-                        s.className
-                      }}</span>
+                      <span class="font-medium" [class.text-zinc-500]="s.cancelled"
+                        >{{ s.className }}
+                        @if (s.campusName) {
+                          <small class="block text-sm font-normal text-zinc-500">{{
+                            s.campusName
+                          }}</small>
+                        }
+                      </span>
                       <!-- 狀態純文字不加底色（#3047 圓角規則） -->
                       @if (s.cancelled) {
                         <span class="text-sm text-zinc-500" data-testid="lesson-state">停課</span>
@@ -158,12 +163,20 @@
                   <span class="font-semibold text-zinc-900">{{ rec.startTime }}</span>
                   <span class="text-xs text-zinc-500">–{{ rec.endTime }}</span>
                 </span>
-                <span class="font-medium">{{ rec.className }}</span>
+                <span class="font-medium"
+                  >{{ rec.className }}
+                  @if (showCampus()) {
+                    <small class="block text-sm font-normal text-zinc-500">{{
+                      rec.campusName
+                    }}</small>
+                  }
+                </span>
                 <span class="flex items-center gap-2">
                   <span class="text-sm text-success-600">{{
                     ATTENDANCE_STATUS_LABELS[rec.status]
                   }}</span>
-                  @if (rosterAvailable()) {
+                  <!-- 別校的紀錄只能看（#3279） -->
+                  @if (rosterAvailable() && rec.canEdit) {
                     <button
                       type="button"
                       class="min-h-11 cursor-pointer border-0 bg-transparent px-2 text-sm text-accent-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"

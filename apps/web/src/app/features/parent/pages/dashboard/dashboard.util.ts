@@ -7,6 +7,7 @@ import type {
   ParentContactBookEntry,
   ParentSession,
 } from '@core/parent-sessions.service';
+import { arrivalText } from '../attendance/attendance.util';
 import type { ChildDue, TodayArrival } from '@core/family-due.service';
 import { isFailingScore, PASSING_RATIO } from '@shared/utils/score-threshold.util';
 import { sessionPhase, sortSessions } from '../schedule/schedule.util';
@@ -118,7 +119,10 @@ export function todayStatus(args: {
     );
     const movedFrom = moved?.changes.find((c) => c.originalDate === today);
     return {
-      title: arrival?.time ? `今天沒有課 · ${arrival.time} 到班。` : '今天沒有課。',
+      title:
+        arrival?.time === undefined
+          ? '今天沒有課。'
+          : `今天沒有課 · ${arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole })}。`,
       sub: moved
         ? `${hm(movedFrom?.originalStartTime ?? null)} 的${moved.className ?? ''}改到 ${dayLabel(moved.date)}${hm(moved.startTime)}。`
         : next
@@ -162,7 +166,20 @@ export function todayStatus(args: {
     (s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId),
   );
   if (daily) {
-    if (arrival.time) return done(`${arrival.time} 到班了。`, endSub); // A4
+    const arrived =
+      arrival.time !== undefined
+        ? arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole })
+        : null;
+    // 今天的課全被記缺席：以紀錄為準，卡只說怎麼到班的（#3227）
+    if (attending.every((s) => s.attendance?.status === 'absent'))
+      return done(
+        `${hm(attending.at(-1)!.startTime)} 的課點名：沒到。`,
+        arrived ? `${arrived}。` : '',
+        callOf('有疑問打給', attending.at(-1)!),
+      );
+    if (arrived) return done(`${arrived}了。`, endSub); // A4
+    if (attending.some((s) => s.attendance?.status === 'present'))
+      return done('今天有到。', endSub); // 沒有卡、紀錄寫出席（#3227）
     if (nowHm < start) return done(`還沒到，${start} 有課。`, `今天 ${end} 下課。`); // A1
     if (!ended)
       return done(
@@ -211,14 +228,16 @@ export function lessonCount(rows: readonly ParentSession[], today: string, nowMi
 
 /**
  * B8：沒停課、沒請假、還沒下課 → 列外「請假」。今天與「接下來的課」都給（R5-4，擁有者 12-04：
- * 家長最常在前一晚請明天的假）。日期不另外判斷：sessionPhase 對之後的日子回 future、停課回 off
+ * 家長最常在前一晚請明天的假）。日期不另外判斷：sessionPhase 對之後的日子回 future、停課回 off。
+ * 已開始而且出席的不給（#3271）：伺服器照 #3239 會回 ALL_ATTENDED，按了一定被擋。
+ * 還沒開始的出席（下午刷卡、晚上的課）照給；已開始但缺席或沒紀錄照給（可以補請）
  */
 export function canAskLeave(s: ParentSession, today: string, nowMin: number): boolean {
   const phase = sessionPhase(s, today, nowMin);
+  const status = s.attendance?.status;
   // 試聽不能請假（④，計畫席 12-08 裁定 2）：要改走補習班
-  return (
-    !s.trial && (phase === 'future' || phase === 'live') && s.attendance?.status !== 'on_leave'
-  );
+  if (s.trial || status === 'on_leave') return false;
+  return phase === 'future' || (phase === 'live' && status !== 'present');
 }
 
 /** 列外「請假」的網址參數：出缺席頁開表單並預填那一堂的日期與時段（#2735 T2） */
@@ -287,7 +306,11 @@ export function siblingToday(
   if (arrival === null) return nowHm < start ? `${start} 有課` : '到班沒讀到';
   const daily = sorted.some((s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId));
   if (daily) {
-    if (arrival.time) return `${arrival.time} 到班`;
+    if (sorted.every((s) => s.attendance?.status === 'absent'))
+      return `${hm(sorted.at(-1)!.startTime)} 點名沒到`;
+    if (arrival.time !== undefined)
+      return arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole });
+    if (sorted.some((s) => s.attendance?.status === 'present')) return '有到';
     if (nowHm < start) return `${start} 有課`;
     return nowHm < endOf(sorted) ? '還沒到班' : '沒有到班紀錄';
   }
