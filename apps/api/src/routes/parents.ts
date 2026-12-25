@@ -1463,7 +1463,7 @@ const BatchCheckRowSchema = z
     rowNumber: z.number().int().min(1).optional(),
     studentGrade: z.string().max(20).optional(),
     studentSchool: z.string().max(100).optional(),
-    studentBirthday: z.string().max(20).optional(),
+    studentBirthday: z.string().date().optional(),
     studentGender: z.string().max(20).optional(),
   })
   .openapi('BatchCheckRow');
