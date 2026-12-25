@@ -185,7 +185,7 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
         sessions: [{ ...row('2026-12-03', '國中理化', 'absent'), trial: true }],
       },
     ]);
-    expect(rows()).toEqual(['12/3 週四｜國中理化 試聽 19:00–20:30｜沒到']);
+    expect(rows()).toEqual(['12/3 週四｜國中理化 試聽19:00–20:30｜沒到']);
     expect(headline()).toBe('');
     expect(monthHeads()).toEqual(['12 月｜試聽 1']);
   });

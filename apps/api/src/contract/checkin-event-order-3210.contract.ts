@@ -650,11 +650,16 @@ run('打卡與開課表的先後（#3210）', () => {
       await book(tr.student, [
         await addSession(fx.perClass, '13:00', '14:00'),
         await addSession(tr.klass, '11:00', '12:00', 'cancelled'),
-        await one(
-          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
-           values ($1, $2, $3::date - 1, '09:00', '10:00', 'scheduled', 'unassigned')`,
-          [ctx.orgId, tr.klass, day],
-        ),
+        // 昨天、明天各一堂
+        ...(await Promise.all(
+          [-1, 1].map((offset) =>
+            one(
+              `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+               values ($1, $2, $3::date + $4::int, '09:00', '10:00', 'scheduled', 'unassigned')`,
+              [ctx.orgId, tr.klass, day, offset],
+            ),
+          ),
+        )),
       ]);
       expect((await post(fx.daily)).status).toBe(403);
 
@@ -687,6 +692,12 @@ run('打卡與開課表的先後（#3210）', () => {
       const grid = (student: string) =>
         get<Grid>(`/api/students/${student}/attendance-days?from=${day}&to=${day}`);
 
+      // 試聽不能請假：有整天假也不寫請假
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+         values ($1, $2, $3, $3, $4, 'admin')`,
+        [ctx.orgId, tr.student, day, ctx.userId],
+      );
       const before = await grid(tr.student);
       expect(before.days).toMatchObject([
         { state: 'unconfirmed', trial: true, sessions: [{ startTime: '09:00' }] },
