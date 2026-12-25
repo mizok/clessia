@@ -58,9 +58,27 @@ const ACTION_MAP: Record<string, ActionConfig> = {
   remove_item: { label: '移除項目' },
   payment: { label: '收款' },
   refund: { label: '退款' },
+  'invoice.void': { label: '作廢' },
+  create_session: { label: '加開課堂' },
+  batch_reschedule_sessions: { label: '批次調課' },
+  batch_substitute_teacher: { label: '批次代課' },
+  checkin: { label: '登記到班' },
+  cancel_checkin: { label: '取消到班' },
+  checkin_undo: { label: '取消到班' },
+  retroactive_edit: { label: '逾期補登' },
+  issue_checkin_card: { label: '發到班卡' },
+  reprint_checkin_card: { label: '重印到班卡' },
+  reissue_checkin_card: { label: '補發到班卡' },
+  revoke_checkin_card: { label: '作廢到班卡' },
+  mark_leave_streak_reviewed: { label: '連續請假標為已處理' },
+  unmark_leave_streak_reviewed: { label: '連續請假改回未處理' },
+  'classroom.create': { label: '新增教室' },
+  'classroom.update': { label: '編輯教室' },
+  'classroom.delete': { label: '刪除教室' },
 };
 
 const RESOURCE_TYPE_LABEL: Record<string, string> = {
+  student: '學生',
   class: '班級',
   session: '課堂',
   course: '課程',
@@ -119,11 +137,12 @@ export class AuditLogDialogComponent {
   }
 
   protected getActionConfig(action: string): ActionConfig {
-    return ACTION_MAP[action] ?? { label: action };
+    // 對不到的不露原始 key（#3305）
+    return ACTION_MAP[action] ?? { label: '其他操作' };
   }
 
   protected getResourceTypeLabel(type: string): string {
-    return RESOURCE_TYPE_LABEL[type] ?? type;
+    return RESOURCE_TYPE_LABEL[type] ?? '其他';
   }
 
   protected getDetailsSummary(log: AuditLog): string {

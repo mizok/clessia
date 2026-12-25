@@ -315,10 +315,13 @@ export class ApplicationsPage {
       const a = item.value;
       return [
         ...lead,
-        ...STATUS_OPTIONS.filter((o) => o.value !== a.status).map((o) => ({
-          label: `改成「${o.label}」`,
-          command: () => this.setStatus(a, o.value),
-        })),
+        // 「已轉入」只由一鍵轉入成功後標（要帶學生，#3314），不給手動改
+        ...STATUS_OPTIONS.filter((o) => o.value !== a.status && o.value !== 'converted').map(
+          (o) => ({
+            label: `改成「${o.label}」`,
+            command: () => this.setStatus(a, o.value),
+          }),
+        ),
         { separator: true },
         { label: '櫃檯備註', icon: 'pi pi-pencil', command: () => this.notingId.set(a.id) },
       ];
@@ -571,11 +574,12 @@ export class ApplicationsPage {
         (result?: {
           type?: string;
           trialRequestId?: string | null;
-          data?: { name: string };
+          data?: { name: string; students?: Array<{ id: string }> };
           loginUrl?: string | null;
+          newStudentId?: string | null;
         }) => {
           if (result?.type !== 'created') return;
-          this.markConverted(app);
+          this.markConverted(app, result.newStudentId ?? result.data?.students?.[0]?.id);
           const schedule = () => {
             if (result.trialRequestId) this.scheduleNewTrial(result.trialRequestId);
           };
@@ -601,9 +605,9 @@ export class ApplicationsPage {
   }
 
   /** 轉入成功：申請標 converted，備註補一行「已轉入」（原本的備註留著） */
-  private markConverted(app: PublicApplication): void {
+  private markConverted(app: PublicApplication, studentId: string | undefined): void {
     const staffNote = app.staffNote?.trim() ? `${app.staffNote.trim()}\n已轉入` : '已轉入';
-    this.service.update(app.id, { status: 'converted', staffNote }).subscribe({
+    this.service.update(app.id, { status: 'converted', staffNote, studentId }).subscribe({
       next: (res) => {
         this.messages.add({ severity: 'success', summary: `已轉入 ${app.parent.name}` });
         this.applications.update((list) => list.map((a) => (a.id === app.id ? res.data : a)));
@@ -613,7 +617,8 @@ export class ApplicationsPage {
         this.messages.add({
           severity: 'warn',
           summary: '家長建好了，但申請沒標成已轉入',
-          detail: '請在這筆申請上手動改狀態',
+          // #3314：已轉入要帶建好的學生；沒開新學生、也沒掛孩子就標不了
+          detail: '要有學生才能標已轉入，這筆申請先留著',
         }),
     });
   }

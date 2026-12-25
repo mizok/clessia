@@ -56,11 +56,127 @@ export async function notifyLeaveForTeachers(
           title: `${input.studentName}（${g.name}）請假 ${first}${count}`,
           body: `${input.studentName} 請假：${g.name} ${first}${count}`,
           url: '/teacher/schedule',
+          leaveSessionIds: g.sessionIds,
         }));
       }),
     );
   } catch (err) {
     console.error('[notify] 請假通知失敗（假單已寫入）:', err instanceof Error ? err.message : err);
+  }
+}
+
+interface LeaveNotePayload {
+  readonly title: string;
+  readonly body: string;
+  readonly leaveSessionIds?: readonly string[];
+  readonly releasedSessionIds?: readonly string[];
+}
+
+/**
+ * 刪假或縮短假單 → 告訴釋出的那幾堂的老師「不請假了，會來上課」，原本的請假通知標「已取消」
+ * （擁有者 12-25 R43，#3379）。
+ *
+ * - 一班一則，只列還沒上完的堂（`upcomingSessionIds`）；都上完了就不發
+ * - 原本那則涵蓋的堂**全部**釋出才標「已取消」（不刪）；只釋出一部分不動內容，釋出過哪幾堂記在 payload
+ * - 被釋出過的原通知換掉去重鍵：同一段之後又延長回來，`notifyLeaveForTeachers` 要能再發一則
+ * - 取消通知的鍵帶原通知的建立時間：取消 → 延長 → 再取消是新的一則，同一次重送仍去重
+ * - 不丟例外：假單已經改完，失敗只記 `[notify]` log
+ */
+export async function notifyLeaveReleased(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actorUserId: string;
+    readonly leaveId: string;
+    readonly studentName: string;
+    readonly releasedSessionIds: readonly string[];
+    readonly upcomingSessionIds: readonly string[];
+  },
+): Promise<void> {
+  try {
+    if (input.releasedSessionIds.length === 0) return;
+    const { data, error } = await supabase
+      .from('notifications')
+      .select('id, dedupe_key, payload, created_at')
+      .eq('org_id', input.orgId)
+      .eq('kind', 'leave_for_my_class')
+      .like('dedupe_key', `leave:${input.leaveId}:%`);
+    if (error) throw new Error(error.message);
+    const notes = (data ?? []) as Array<{
+      id: string;
+      dedupe_key: string;
+      payload: LeaveNotePayload;
+      created_at: string;
+    }>;
+
+    if (input.upcomingSessionIds.length > 0) {
+      const byClass = await groupByClass(
+        supabase,
+        input.orgId,
+        input.upcomingSessionIds.map((id) => ({ session_id: id })),
+      );
+      const recipients = await teachersForSessionGroups(supabase, input.orgId, byClass, {
+        excludeUserId: input.actorUserId,
+      });
+      await notify(
+        supabase,
+        [...byClass].flatMap(([classId, g]) => {
+          const day = shortDate([...g.dates].sort()[0]!);
+          const when = `${day}${g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : ''}`;
+          const first = firstSessionId(g);
+          const noticedAt = notes
+            .filter((n) => n.payload.leaveSessionIds?.includes(first))
+            .map((n) => n.created_at)
+            .sort()
+            .at(-1);
+          return (recipients.get(classId) ?? []).map((userId) => ({
+            orgId: input.orgId,
+            userId,
+            role: 'teacher' as const,
+            kind: 'leave_for_my_class' as const,
+            dedupeKey: `leave-cancel:${input.leaveId}:${classId}:${first}:${noticedAt ?? ''}`,
+            title: `${input.studentName}（${g.name}）${when}不請假了，會來上課`,
+            body: `${input.studentName} 不請假了，會來上課：${g.name} ${when}`,
+            url: '/teacher/schedule',
+          }));
+        }),
+      );
+    }
+
+    // ponytail: 一則一次 update（一張假的通知＝班數 × 老師數，個位數）；多到吃 subrequest 再改成一支 RPC
+    const released = new Set(input.releasedSessionIds);
+    const results = await Promise.all(
+      notes.flatMap((n) => {
+        const covers = n.payload.leaveSessionIds ?? [];
+        const before = n.payload.releasedSessionIds ?? [];
+        const now = covers.filter((id) => released.has(id) || before.includes(id));
+        if (now.length === before.length) return [];
+        const all = now.length === covers.length;
+        return supabase
+          .from('notifications')
+          .update({
+            dedupe_key: n.dedupe_key.includes(':released:')
+              ? n.dedupe_key
+              : `${n.dedupe_key}:released:${n.id}`,
+            payload: {
+              ...n.payload,
+              releasedSessionIds: now,
+              ...(all
+                ? { title: `已取消：${n.payload.title}`, body: `已取消：${n.payload.body}` }
+                : {}),
+            },
+          })
+          .eq('org_id', input.orgId)
+          .eq('id', n.id);
+      }),
+    );
+    const failed = results.find((r) => r.error);
+    if (failed?.error) throw new Error(failed.error.message);
+  } catch (err) {
+    console.error(
+      '[notify] 取消請假通知失敗（假單已改完）:',
+      err instanceof Error ? err.message : err,
+    );
   }
 }
 
