@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
@@ -22,22 +22,32 @@ import type { WithdrawalQuote } from './withdrawal-quote';
             {{ total }}
           </p>
         }
+        @if (quote.scheduled) {
+          <button
+            type="button"
+            class="mr-auto min-h-11"
+            [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+            (click)="ref.close()"
+          >
+            取消預定
+          </button>
+        }
         <button
           type="button"
           class="min-h-11"
           [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
           (click)="ref.close()"
         >
-          取消
+          {{ quote.scheduled ? '關閉' : '取消' }}
         </button>
         <button
           type="button"
           class="min-h-11"
           [class]="buttonClass + ' ' + primaryClass"
-          [disabled]="!canSubmit()"
+          [disabled]="!reason().trim() || !!form.missing()"
           (click)="ref.close()"
         >
-          退班
+          {{ !form.planned() ? '退班' : quote.scheduled ? '改日期' : '預定退班' }}
         </button>
       </ng-container>
     </app-dialog-frame>
@@ -47,7 +57,6 @@ export class WithdrawDialogComponent {
   protected readonly ref = inject(DynamicDialogRef);
   protected readonly quote = inject(DynamicDialogConfig).data.quote as WithdrawalQuote;
   protected readonly reason = signal('');
-  protected readonly canSubmit = computed(() => this.reason().trim() !== '');
   protected readonly buttonClass =
     'inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 wide:h-9';
   protected readonly primaryClass =

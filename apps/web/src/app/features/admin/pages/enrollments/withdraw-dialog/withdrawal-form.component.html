@@ -3,7 +3,16 @@
     {{ quote().studentName }}・{{ quote().className }}
   </p>
 
-  @if (quote().pendingReport; as report) {
+  @if (quote().scheduled) {
+    <app-inline-notice
+      severity="info"
+      summary="已經預定退班"
+      detail="可以改日期，或取消預定。之前取消的餐不會自動訂回，要重新訂。"
+      [dismissible]="false"
+    />
+  }
+
+  @if (!planned() && quote().pendingReport; as report) {
     <app-inline-notice
       severity="warning"
       summary="有一筆轉帳還沒對帳"
@@ -20,7 +29,7 @@
       class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-48"
       aria-describedby="withdraw-last-day-hint"
       [min]="quote().minDay"
-      [max]="quote().today"
+      [max]="quote().maxDay"
       [ngModel]="lastDay()"
       (ngModelChange)="lastDay.set($event)"
     />
@@ -43,7 +52,7 @@
     }
   </section>
 
-  @if (quote().invoices.length > 0) {
+  @if (!planned() && quote().invoices.length > 0) {
     <section class="flex flex-col gap-2">
       <h3 class="m-0 text-md font-semibold text-zinc-700">還沒繳清的帳單</h3>
       @for (row of rows(); track row.invoice.id) {
@@ -86,12 +95,59 @@
     </section>
   }
 
-  @if (quote().meals.length > 0) {
+  @if (!planned() && refundRows().length > 0) {
+    <section class="flex flex-col gap-2">
+      <h3 class="m-0 text-md font-semibold text-zinc-700">繳清了、課沒上完</h3>
+      @for (row of refundRows(); track row.invoice.id) {
+        <div class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <span class="text-base font-semibold text-zinc-900">{{ row.invoice.label }}</span>
+            <span class="text-sm text-zinc-600"
+              >{{ row.invoice.usage }}・已繳 {{ money(row.invoice.paid) }}</span
+            >
+          </div>
+          <p class="m-0 text-base text-zinc-900">可以退 {{ money(row.refund) }}</p>
+        </div>
+      }
+      <p class="m-0 text-sm text-zinc-600">這裡不會直接退錢。{{ refundNext() }}</p>
+    </section>
+  }
+
+  @if (!planned() && quote().packs; as packs) {
+    <section class="flex flex-col gap-2">
+      <h3 class="m-0 text-md font-semibold text-zinc-700">還有 {{ packs.remaining }} 堂沒用</h3>
+      <div class="grid gap-2 wide:grid-cols-2" role="radiogroup" aria-label="沒用的堂數怎麼處理">
+        @for (opt of packOptions(); track opt.value) {
+          <label [class]="pillClass">
+            <input
+              type="radio"
+              name="withdraw-packs"
+              class="m-0 accent-zinc-900"
+              [value]="opt.value"
+              [checked]="packChoice() === opt.value"
+              (change)="packChoice.set(opt.value)"
+            />
+            <span class="flex flex-1 items-baseline justify-between gap-x-2">
+              <span class="whitespace-nowrap">{{ opt.label }}</span>
+              <span class="text-sm font-normal text-zinc-600 tabular-nums">{{ opt.note }}</span>
+            </span>
+          </label>
+        }
+      </div>
+      @if (packChoice() === 'refund') {
+        <p class="m-0 text-sm text-zinc-600">
+          這 {{ packs.remaining }} 堂會一起扣掉。{{ refundNext() }}
+        </p>
+      }
+    </section>
+  }
+
+  @if (meals().length > 0) {
     <section class="flex flex-col gap-1">
       <h3 class="m-0 text-md font-semibold text-zinc-700">取消這些天的餐</h3>
       <p class="m-0 text-sm text-zinc-600">這幾天在這間分校沒有別的課了。不勾的照送照收。</p>
       <div class="flex flex-col">
-        @for (meal of quote().meals; track meal.date) {
+        @for (meal of meals(); track meal.date) {
           <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900">
             <input
               type="checkbox"
