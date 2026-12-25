@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, parent]
 created: 2026-09-12
-updated: 2026-12-02
+updated: 2026-12-25
 ---
 
 # 孩子切換器（ChildSwitcher）
@@ -43,6 +43,8 @@ updated: 2026-12-02
 
 `canSwitch()` 就是 `children().length > 1` ——
 **跟角色徽章「單一角色不給互動」是同一條規則**（`ChildScopeService` 的註解明寫）。
+
+**孩子的順序固定**：照建立順序（`GET /api/me/children` 依 `created_at`、`id` 排，#3306）。切換器與首頁「其他孩子」都照它，不另外排。
 
 ### ⚠️ `failed` 那一支是刻意存在的，不要當成多餘的分支刪掉
 

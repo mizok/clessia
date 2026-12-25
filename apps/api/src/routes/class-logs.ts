@@ -422,6 +422,7 @@ app.openapi(
         classId: response.classId,
         className: response.className ?? '',
         date: response.logDate,
+        homework: response.homework,
       });
       if (notifiedCount !== null) {
         const { error: countError } = await supabase

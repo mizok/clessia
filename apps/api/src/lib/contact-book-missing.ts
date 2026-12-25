@@ -162,3 +162,34 @@ export function missingContactBookByDate(
     ).length,
   }));
 }
+
+export type RemindBlockReason = 'NO_CONTACT_BOOK' | 'NO_SESSION' | 'NOT_FINISHED';
+
+/**
+ * 提醒補寫之前先問的三件事（#3309 G3-3）。以前這三種都落到「這班這天的聯絡簿都寫了」，
+ * 行政看不出是自己點錯班、點錯天，還是課還沒上完。回 `null`＝可以往下算缺誰。
+ *
+ * - 這班不用聯絡簿（`uses_contact_book = false`）
+ * - 這天沒有課（全部停課也算）
+ * - 這天最晚一堂還沒下課（台北牆上時鐘；沒有下課時間的當天堂當作還沒上完）
+ */
+export function remindBlockReason(input: {
+  readonly usesContactBook: boolean;
+  readonly sessions: ReadonlyArray<{ status: string; endTime: string | null }>;
+  readonly date: string;
+  readonly today: string;
+  /** 台北現在 `HH:MM:SS` */
+  readonly nowTime: string;
+}): RemindBlockReason | null {
+  if (!input.usesContactBook) return 'NO_CONTACT_BOOK';
+  const held = input.sessions.filter((s) => s.status !== 'cancelled');
+  if (held.length === 0) return 'NO_SESSION';
+  if (input.date > input.today) return 'NOT_FINISHED';
+  if (
+    input.date === input.today &&
+    held.some((s) => !s.endTime || s.endTime.slice(0, 8) > input.nowTime)
+  ) {
+    return 'NOT_FINISHED';
+  }
+  return null;
+}
