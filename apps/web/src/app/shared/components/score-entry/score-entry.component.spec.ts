@@ -10,6 +10,7 @@ import { ScoreEntryComponent } from './score-entry.component';
 import { environment } from '@env/environment';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { AuthService } from '@core/auth.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { signal } from '@angular/core';
 
 describe('ScoreEntryComponent', () => {
@@ -76,7 +77,11 @@ describe('ScoreEntryComponent', () => {
     scoresReq.forEach((r) => r.flush({ data: mockScores }));
   }
 
-  async function setup(type: string, id: string, opts: { teacher?: boolean; userId?: string } = {}) {
+  async function setup(
+    type: string,
+    id: string,
+    opts: { teacher?: boolean; userId?: string; today?: string } = {},
+  ) {
     TestBed.resetTestingModule();
 
     await TestBed.configureTestingModule({
@@ -89,6 +94,9 @@ describe('ScoreEntryComponent', () => {
         provideNoopAnimations(),
         { provide: ReferenceDataService, useValue: refDataStub },
         { provide: AuthService, useValue: { user: signal({ id: opts.userId ?? 'u-admin' }) } },
+        ...(opts.today
+          ? [{ provide: SystemClockService, useValue: { todayTaipei: signal(opts.today) } }]
+          : []),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -120,6 +128,48 @@ describe('ScoreEntryComponent', () => {
     expect(component).toBeTruthy();
     expect(component['type']()).toBe('academy');
     expect(component['examInfo']()?.name).toBe('數學小考');
+  });
+
+  describe('考試當天起才能登成績（#3370）', () => {
+    const entry = () => fixture.nativeElement.querySelector('[data-part="entry"]') as HTMLElement;
+    const note = () => fixture.nativeElement.querySelector('[data-part="not-held-note"]');
+    const load = async (opts: { today: string }) => {
+      await setup('academy', 'a1', opts);
+      flushAcademyRequests();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    it('考試日前：寫哪天才能登、登錄區不能操作、批次動作與標記完成不出現', async () => {
+      await load({ today: '2026-03-31' });
+      expect(note()?.textContent.trim()).toBe('考試 4/1 才開始，之後才能登');
+      expect(entry().hasAttribute('inert')).toBe(true);
+      expect(fixture.nativeElement.querySelector('app-page-actions')).toBeNull();
+    });
+
+    it('考試當天：照常登', async () => {
+      await load({ today: '2026-04-01' });
+      expect(note()).toBeNull();
+      expect(entry().hasAttribute('inert')).toBe(false);
+      expect(fixture.nativeElement.querySelector('app-page-actions')).not.toBeNull();
+    });
+
+    it('段考沒填日期：照常登', async () => {
+      await setup('school', 't1', { today: '2026-03-31' });
+      http.expectOne(`${environment.apiUrl}/api/school-exams/t1`).flush({
+        data: {
+          id: 't1',
+          label: '段考',
+          examDate: null,
+          status: 'active',
+          summary: { bySubject: [], totalRecordedCount: 0, byClass: [] },
+        },
+      });
+      fixture.detectChanges();
+      http.match(() => true).forEach((r) => r.flush({ data: [] }));
+      expect(note()).toBeNull();
+      expect(entry().hasAttribute('inert')).toBe(false);
+    });
   });
 
   it('computes summary stats for academy', async () => {
@@ -500,7 +550,11 @@ describe('ScoreEntryComponent', () => {
     ) {
       await setup('academy', 'a1', { teacher: true, userId: 'u-teacher' });
       http.expectOne(`${environment.apiUrl}/api/academy-exams/a1`).flush({
-        data: { ...mockAcademyDetail, createdBy, classes: opts.classes ?? mockAcademyDetail.classes },
+        data: {
+          ...mockAcademyDetail,
+          createdBy,
+          classes: opts.classes ?? mockAcademyDetail.classes,
+        },
       });
       const mine = opts.mine ?? [{ id: 'cls-1', name: '數學A班' }];
       http

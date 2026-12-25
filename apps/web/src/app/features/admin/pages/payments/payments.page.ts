@@ -65,7 +65,7 @@ import {
 } from '@core/invoices.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
-import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
+import { TAIPEI_TIME_NOTE, SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -1024,6 +1024,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       const sheet = XLSX.utils.json_to_sheet(
         rows.map((row) => invoiceExportRow(row, this.today())),
       );
+      XLSX.utils.sheet_add_aoa(sheet, [[TAIPEI_TIME_NOTE]], { origin: -1 });
       const book = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(book, sheet, '帳單');
       const name =

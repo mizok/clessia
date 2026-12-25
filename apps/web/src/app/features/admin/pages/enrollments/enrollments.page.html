@@ -232,7 +232,7 @@
               }
               {{
                 (row.event.kind === 'joined' ? row.enrollment.createdAt : row.enrollment.updatedAt)
-                  | date: 'M/d HH:mm'
+                  | date: 'M/d HH:mm' : '+0800'
               }}</span
             >
           </div>

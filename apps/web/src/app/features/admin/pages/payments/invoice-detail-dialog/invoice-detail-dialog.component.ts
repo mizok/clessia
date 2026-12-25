@@ -8,7 +8,7 @@ import {
   ElementRef,
 } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { DecimalPipe } from '@angular/common';
+import { DecimalPipe, formatDate } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TextareaModule } from 'primeng/textarea';
 
@@ -150,7 +150,7 @@ export class InvoiceDetailDialogComponent {
   protected readonly voidedSummary = computed(() => {
     const { voidedAt, voidReason } = this.invoice();
     // voidedBy 是帳號 id 不是姓名，前端沒有對照表 —— 顯示了也讀不懂，所以不列
-    const at = voidedAt ? voidedAt.slice(0, 16).replace('T', ' ') : '';
+    const at = voidedAt ? formatDate(voidedAt, 'yyyy-MM-dd HH:mm', 'en-US', '+0800') : '';
     return `${at} 作廢 · 理由：${voidReason ?? '—'}`;
   });
   /** 有幾筆餐費明細：決定要不要讀整月訂餐表（收費單附表） */

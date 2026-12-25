@@ -435,4 +435,19 @@ describe('AuthService — 開啟家長身分', () => {
     expect(service.roles()).toEqual(['admin', 'parent']);
     http.verify();
   });
+
+  it('關閉（#3278）：DELETE 成功後重讀，roles 少掉 parent', async () => {
+    const { service, http } = setup();
+    http.expectOne(ME_URL).flush({ ...ME, roles: ['admin', 'parent'] });
+    await service.ready;
+
+    const done = service.closeParentIdentity();
+    http.expectOne({ method: 'DELETE', url: `${ME_URL}/parent-identity` }).flush({ success: true });
+    await new Promise((r) => setTimeout(r));
+    http.expectOne(ME_URL).flush({ ...ME, roles: ['admin'] });
+    await done;
+
+    expect(service.roles()).toEqual(['admin']);
+    http.verify();
+  });
 });

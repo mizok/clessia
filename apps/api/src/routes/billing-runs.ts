@@ -57,8 +57,6 @@ import {
  * 異常掃描與 repair 也只看、只修範圍內的帳單。`scope === null` 時查詢跟改之前一字不差。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 /**
  * **讀取失敗一律中止，不能當成「沒有資料」繼續**（#1934）。
  *
@@ -551,7 +549,7 @@ const RunBodySchema = z
     periodMonth: z.string().optional(),
     /** 期 run */
     billingPeriodId: DbUuidSchema.optional(),
-    dueDate: z.string().regex(DATE).optional(),
+    dueDate: z.string().date().optional(),
   })
   .refine((v) => Boolean(v.periodMonth) !== Boolean(v.billingPeriodId), {
     message: 'periodMonth 與 billingPeriodId 二擇一',

@@ -164,6 +164,13 @@ async function setup(
 }
 
 describe('ApplicationsPage（#1245）', () => {
+  it('送出時間固定寫台灣時間（R34，#3371）', async () => {
+    const { el } = await setup([req({ createdAt: '2026-12-31T16:30:00Z' })]);
+    expect(
+      el.querySelector('[data-testid="parent-request-card"]')!.textContent!.replace(/\s+/g, ' '),
+    ).toContain('1/1 00:30 送出');
+  });
+
   describe('續課異動（#1122）', () => {
     const page = (f: { componentInstance: unknown }) => f.componentInstance as any;
     const renewal = req({

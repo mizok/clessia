@@ -60,6 +60,13 @@ describe('StudentFormDialogComponent', () => {
     expect((outlet.nativeElement as HTMLElement).querySelector('.toast')).not.toBeNull();
   });
 
+  // 用 UTC 讀的話，美洲時區打開再存生日會少一天；要 TZ=America/Los_Angeles 才抓得到
+  it('編輯：生日照填當地零點那一天（R34，#3371）', async () => {
+    await setup({ student: { id: 'student-1', name: '王小明', birthday: '2012-05-01' } });
+    const c = TestBed.createComponent(StudentFormDialogComponent).componentInstance as any;
+    expect(c.formData().birthday).toEqual(new Date('2012-05-01T00:00:00'));
+  });
+
   // #364 後續：學生頁「新增學生」沒有預填家長，這條路徑要能挑家長，
   // 才不會跟家長頁的同名選項能力不同。
   it('未預填 parentId 時顯示家長選擇器，並把選到的家長帶進建立請求', async () => {

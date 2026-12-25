@@ -30,7 +30,11 @@ import { AuthService } from '@core/auth.service';
 import { CampusesService, type Campus } from '@core/campuses.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
 import { NotificationsService, type AppNotification } from '@core/notifications.service';
-import { addDaysToDateString, taipeiDateString } from '@core/system-clock.service';
+import {
+  addDaysToDateString,
+  SystemClockService,
+  taipeiDateString,
+} from '@core/system-clock.service';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import {
   PageActionsComponent,
@@ -97,6 +101,7 @@ export class NotificationsComponent {
   private readonly notificationsService = inject(NotificationsService);
   private readonly badge = inject(InboxBadgeService);
   private readonly router = inject(Router);
+  private readonly clock = inject(SystemClockService);
   private readonly location = inject(Location);
 
   /**
@@ -133,7 +138,7 @@ export class NotificationsComponent {
    * 「這週」＝今天往前 6 天內（A6 `d > addDays(T, -7)`），不是日曆週。
    */
   protected readonly inboxChapters = computed(() => {
-    const today = taipeiDateString(Date.now());
+    const today = this.clock.todayTaipei();
     const yesterday = addDaysToDateString(today, -1);
     const weekStart = addDaysToDateString(today, -6);
     const names = ['今天', '昨天', '這週', '更早'] as const;
@@ -300,7 +305,7 @@ export class NotificationsComponent {
    * API 本來就是新到舊，這裡再排一次是為了不依賴它；跨年才在章名加年份。
    */
   protected readonly chapters = computed(() => {
-    const currentYear = taipeiDateString(Date.now()).slice(0, 4);
+    const currentYear = this.clock.todayTaipei().slice(0, 4);
     const groups = new Map<string, { key: string; name: string; items: Announcement[] }>();
     const sorted = [...this.announcements()].sort((a, b) =>
       b.publishedAt.localeCompare(a.publishedAt),

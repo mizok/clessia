@@ -103,7 +103,14 @@ export interface AttendanceDay {
   dailyCheckin: boolean;
   /** 那天只有試聽的課：標「試聽」，不進該到／沒到的數字（#3341） */
   trial?: boolean;
-  sessions: { sessionId: string; className: string; startTime: string | null; status: string }[];
+  sessions: {
+    sessionId: string;
+    className: string;
+    startTime: string | null;
+    status: string;
+    /** 人工出勤紀錄（#3294）；沒有是 null */
+    attendance?: 'present' | 'absent' | 'on_leave' | null;
+  }[];
 }
 
 /** `due` = 非停課非未來的天數（「到班 came／due 天」） */
