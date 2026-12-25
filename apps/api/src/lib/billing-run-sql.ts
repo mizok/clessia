@@ -75,19 +75,22 @@ export async function pendingFirstBilledStudentsViaSql(
   return new Set((rows as Array<{ student_id: string }>).map((r) => r.student_id));
 }
 
-/** 這個月份區間有「已訂、要收、還沒開帳」餐記錄的學生（distinct；原本一天一列撈回來會被截在 1000） */
+/**
+ * 到 `through`（含）為止有「已訂、要收、還沒開帳」餐記錄的學生（distinct；原本一天一列撈回來會被截在 1000）。
+ * **沒有下限**（R13 A，#3248）：開帳日之後的餐留到下次，下次開的是別的月也要撈得到，不然就漏收了
+ */
 export async function unbilledMealStudentsViaSql(
   db: Queryable,
-  p: { readonly orgId: string; readonly start: string; readonly end: string },
+  p: { readonly orgId: string; readonly through: string },
 ): Promise<string[]> {
   const { rows } = await db.query(
     `select distinct m.student_id
        from public.meal_records m
       where m.org_id = $1::uuid
-        and m.meal_date between $2::date and $3::date
+        and m.meal_date <= $2::date
         and m.ordered and m.chargeable
         and m.invoice_item_id is null`,
-    [p.orgId, p.start, p.end],
+    [p.orgId, p.through],
   );
   return (rows as Array<{ student_id: string }>).map((r) => r.student_id);
 }
@@ -180,8 +183,7 @@ export async function unbilledMealTotalsViaSql(
   p: {
     readonly orgId: string;
     readonly studentIds: readonly string[];
-    readonly start: string;
-    readonly end: string;
+    readonly through: string;
   },
 ): Promise<{ records: number; total: number }> {
   if (p.studentIds.length === 0) return { records: 0, total: 0 };
@@ -190,10 +192,10 @@ export async function unbilledMealTotalsViaSql(
        from public.meal_records m
       where m.org_id = $1::uuid
         and m.student_id = any($2::uuid[])
-        and m.meal_date between $3::date and $4::date
+        and m.meal_date <= $3::date
         and m.ordered and m.chargeable
         and m.invoice_item_id is null`,
-    [p.orgId, p.studentIds, p.start, p.end],
+    [p.orgId, p.studentIds, p.through],
   );
   const row = rows[0] as { records: number; total: string } | undefined;
   return { records: row?.records ?? 0, total: Number(row?.total ?? 0) };

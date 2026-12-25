@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AttendanceMode } from './attendance-mode';
 import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import type { CampusScope } from './campus-scope';
+import { isCancelledSession } from './cancelled-session';
 import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
 import { enrolledClassIdsOn } from './enrolled-events';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
@@ -55,6 +56,8 @@ export async function writeDailyCheckin(
     source: 'scan' | 'manual';
     /** 行政補登時勾的堂次（#3227）；沒帶就看到班時刻，過去日期則整天都算 */
     sessionIds?: readonly string[];
+    /** 老師在這一堂按「他到了」：行政代刷時沒勾這堂也照寫（#3318） */
+    hereForSessionId?: string;
   },
 ): Promise<
   | {
@@ -164,14 +167,53 @@ export async function writeDailyCheckin(
   const coveredByLeave = (session: SessionWindow) =>
     leaves.some((leave) => leaveCoversSession(leave, session));
 
-  // event 是懶生成的：今天還沒人開過課表時一筆都沒有，出席就永遠寫不進去、也不扣堂（#3210）。
-  // 先替他當天在籍與試聽的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
   const classIds = [
     ...new Set([
       ...enrolledClassIdsOn(enrollmentRows, checkinDate),
       ...trials.data.map((t) => t.classId),
     ]),
   ];
+
+  // 沒勾的堂記在卡上（#3318）；再代刷一次以最後一次為準。停課、被假單蓋到的當時沒得勾，不算「沒勾」。
+  // **要在補 event 之前存好**：補 event 會照卡回補出席，那時卡上還沒有清單就會把沒勾的寫成出席
+  const stored = (checkin['unticked_session_ids'] as string[] | null | undefined) ?? [];
+  let unticked = stored.filter((id) => id !== input.hereForSessionId);
+  if (input.sessionIds) {
+    const ticked = input.sessionIds;
+    let sessionsQuery = supabase
+      .from('sessions')
+      .select('id, status, start_time, end_time, classes!inner(campus_id)')
+      .eq('org_id', orgId)
+      .eq('session_date', checkinDate)
+      .in('class_id', classIds);
+    if (campusId) sessionsQuery = sessionsQuery.eq('classes.campus_id', campusId);
+    const { data: sessions, error: sessionsError } = await sessionsQuery;
+    if (sessionsError) return { error: sessionsError };
+    unticked = (sessions ?? [])
+      .filter(
+        (s) =>
+          !ticked.includes(s.id as string) &&
+          !isCancelledSession(s) &&
+          !coveredByLeave({
+            sessionId: s.id as string,
+            date: checkinDate,
+            startTime: s.start_time as string | null,
+            endTime: s.end_time as string | null,
+          }),
+      )
+      .map((s) => s.id as string);
+  }
+  if (input.sessionIds || unticked.length !== stored.length) {
+    const { error: saveError } = await supabase
+      .from('daily_checkins')
+      .update({ unticked_session_ids: unticked })
+      .eq('id', checkin['id'] as string)
+      .eq('org_id', orgId);
+    if (saveError) return { error: saveError };
+  }
+
+  // event 是懶生成的：今天還沒人開過課表時一筆都沒有，出席就永遠寫不進去、也不扣堂（#3210）。
+  // 先替他當天在籍與試聽的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
   if (classIds.length > 0) {
     const ensured = await ensureAttendanceSessionEvents({
       supabase,
@@ -239,6 +281,7 @@ export async function writeDailyCheckin(
             : checkinDate === getCurrentTaipeiDateString()
               ? { at: checkin['checked_in_at'] as string }
               : 'all',
+          untickedSessionIds: unticked,
           enrollments: enrollmentRows,
           trialSessionIds: trials.data.map((t) => t.sessionId),
           leaves,
