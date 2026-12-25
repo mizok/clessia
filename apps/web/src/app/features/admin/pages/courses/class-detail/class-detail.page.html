@@ -128,7 +128,7 @@
         </button>
       </nav>
       <!-- A6 `.tbar__act`：產生課堂（班級沒在開時 aria-disabled，按了說明原因；已結束就不放，#3413）＋ ⋮（編輯班級、停用、課堂管理） -->
-      <div class="flex flex-wrap items-center gap-2 wide:ml-auto">
+      <div class="flex flex-wrap items-center gap-2 wide:ml-auto" [class.ml-auto]="endedOn()">
         @if (!endedOn()) {
           <button
             type="button"
