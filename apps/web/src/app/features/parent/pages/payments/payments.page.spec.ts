@@ -318,6 +318,22 @@ afterEach(() => {
 });
 
 describe('③A 色面', () => {
+  // #3298：帳單各屬一間分校、帳戶不同 —— 分屬兩間才寫分校名
+  it('帳單分屬兩間分校：每列寫分校名；同一間不寫', () => {
+    const campuses = (data: Inv[]) => {
+      TestBed.resetTestingModule();
+      setup({ response: res(data) });
+      return [...el().querySelectorAll('[data-testid="row-campus"]')].map((e) =>
+        e.textContent!.trim(),
+      );
+    };
+    expect(campuses([inv(), inv({ id: 'b' })])).toEqual([]);
+    expect(campuses([inv(), inv({ id: 'b', campusName: '景美分校' })])).toEqual([
+      expect.stringContaining('文山旗艦校'),
+      expect.stringContaining('景美分校'),
+    ]);
+  });
+
   it('A2（P1）：h1 還要繳多少、副行「3 天後到期 · 11/13（五）」、數字列只有待繳；已繳照報名分行不加總（R40）', () => {
     setup();
     expect(h1()).toBe('張宇軒還要繳2,800元。');

@@ -80,8 +80,12 @@ describe('MealsComponent', () => {
   const meals = {
     roster: vi.fn((_date?: string) => of(roster([]))),
     range: vi.fn((_params?: unknown) => of(roster([]))),
-    batch: vi.fn((_date?: string, _rows?: MealBatchRow[]) =>
-      of({ updated: 0, lockedStudentIds: [] as string[] }),
+    batch: vi.fn((_date?: string, _rows?: MealBatchRow[], _campusId?: string) =>
+      of({
+        updated: 0,
+        lockedStudentIds: [] as string[],
+        otherCampusStudentIds: [] as string[],
+      }),
     ),
   };
   const billingRuns = { run: vi.fn() };
@@ -114,7 +118,9 @@ describe('MealsComponent', () => {
   beforeEach(async () => {
     HTMLElement.prototype.showPopover ??= function () {};
     meals.roster.mockReset().mockReturnValue(of(roster([])));
-    meals.batch.mockReset().mockReturnValue(of({ updated: 0, lockedStudentIds: [] }));
+    meals.batch
+      .mockReset()
+      .mockReturnValue(of({ updated: 0, lockedStudentIds: [], otherCampusStudentIds: [] }));
     meals.range.mockReset().mockReturnValue(of(roster([])));
     sessions.list.mockReset().mockReturnValue(of({ data: [] }));
     dialogOpen.mockReset().mockReturnValue({ onClose: of(undefined) });
@@ -143,6 +149,59 @@ describe('MealsComponent', () => {
     await fixture.whenStable();
     // 進頁預設是每日名單、開在今天（#3085）
     await fixture.whenStable();
+  });
+
+  // #3298：便當算哪間分校；一位學生一天一份，別校訂了這校只能看
+  describe('別的分校訂了的人', () => {
+    const text = (id: string) =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector(`[data-testid="${id}"]`)
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+    const show = async () => {
+      meals.roster.mockReturnValue(
+        of(
+          roster([
+            row({ studentId: 's1', studentName: '甲' }),
+            row({
+              studentId: 's2',
+              studentName: '乙',
+              recordId: 'r2',
+              ordered: true,
+              otherCampusName: '景美分校',
+            }),
+          ]),
+        ),
+      );
+      campusId.set('campus-2');
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    it('寫在哪一校訂了、沒有訂／不訂可按；不算進這校的份數', async () => {
+      await show();
+      expect(text('meal-elsewhere')).toBe('在景美分校訂了');
+      expect(text('meals-other-campus')).toBe('（1 位在別的分校訂了）');
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelectorAll('[data-testid="meal-seg"]')).toHaveLength(1);
+      expect(component['totals']().ordered).toBe(1);
+    });
+
+    it('全部不訂＋存檔：只送這校的人，帶頂欄分校；剛好被別校搶先的講出來', async () => {
+      await show();
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      meals.batch.mockReturnValue(
+        of({ updated: 0, lockedStudentIds: [], otherCampusStudentIds: ['s1'] }),
+      );
+      component['setAllOrdered'](false);
+      component['save']();
+      const [, rows, campus] = meals.batch.mock.calls[0]!;
+      expect(rows!.map((r) => [r.studentId, r.ordered])).toEqual([['s1', false]]);
+      expect(campus).toBe('campus-2');
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'warn', detail: '甲 已經在別的分校訂了' }),
+      );
+    });
   });
 
   describe('月總覽', () => {
@@ -1699,7 +1758,9 @@ describe('MealsComponent', () => {
       it('確認成功重載後，快照換成新資料 → 確認列收起來', async () => {
         await loadDay([handled('a')]);
         toggleOrdered(0);
-        meals.batch.mockReturnValue(of({ updated: 1, lockedStudentIds: [] }));
+        meals.batch.mockReturnValue(
+          of({ updated: 1, lockedStudentIds: [], otherCampusStudentIds: [] }),
+        );
         meals.roster.mockReturnValue(of(roster([handled('a', { ordered: false })])));
         component['save']();
         await settle();
