@@ -1,3 +1,4 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
@@ -762,9 +763,8 @@ app.openapi(
     const firstInvoice = body.firstInvoice;
     const issuedAt = getCurrentTaipeiDateString();
 
-    if (firstInvoice.dueDate && firstInvoice.dueDate < issuedAt) {
-      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-    }
+    const dueError = dueBeforeIssueError(firstInvoice.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     const preconditions = await checkEnrollmentPreconditions({
       supabase,
