@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
@@ -184,6 +185,7 @@ describe('SessionsPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(SessionsPage);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', {
@@ -1093,6 +1095,7 @@ describe('SessionsPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     const localFixture = TestBed.createComponent(SessionsPage);
     localFixture.componentRef.setInput('page', {
       label: 'Test',
@@ -2253,6 +2256,7 @@ describe('SessionsPage', () => {
       const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => undefined);
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
+      TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
       fixture = TestBed.createComponent(SessionsPage);
       fixture.componentRef.setInput('page', {
         label: 'Test',
@@ -2337,6 +2341,7 @@ describe('SessionsPage', () => {
           { provide: EnrollmentsService, useValue: enrollmentsServiceMock },
         ],
       }).compileComponents();
+      TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
       const f = TestBed.createComponent(SessionsPage);
       f.componentRef.setInput('page', {
         label: 'Test',
@@ -3626,5 +3631,19 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(h1().querySelectorAll('br').length).toBe(0);
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(SessionsPage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).moreMenuItems() as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });
