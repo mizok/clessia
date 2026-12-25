@@ -439,6 +439,8 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
       );
     const created = await send('/api/leaves', 'POST', {
       studentId: fx.student,
+      startDate: PAST,
+      endDate: D,
       sessionIds: [past, later],
     });
     expect(created.status).toBe(201);
