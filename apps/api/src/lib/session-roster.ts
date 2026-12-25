@@ -30,6 +30,31 @@ export function isEnrolledStatus(status: unknown, effectiveTo: string | null): b
   return status === 'active' || (status === 'withdrawal' && effectiveTo !== null);
 }
 
+/**
+ * **目前在班**（#3311，計畫席 12-25 裁）：在籍或待繳費（跟佔名額的 `SEATED` 同一組），而且**結束日還沒過**
+ *（結束當天還算；開始日還沒到也算 —— 開學前批次招生的班才不會是 0 人）。報名到期不改 status（不做 cron），
+ * 所以「目前在班」一律在讀的時候用今天判。班級列表人數、班級詳情名單、學生列表的班名都用這一份；
+ * 名額判斷另外看（#3360）。
+ *
+ * 三種寫法：`isCurrentEnrollment`（JS）、REST（`.in('status', CURRENT_ENROLLMENT_STATUSES).or(currentEnrollmentOr(today))`）
+ * 與 SQL（`currentEnrollmentSql(別名, 今天的參數)`）。
+ */
+export const CURRENT_ENROLLMENT_STATUSES = ['active', 'pending_payment'];
+export const currentEnrollmentOr = (today: string) =>
+  `effective_to.is.null,effective_to.gte.${today}`;
+export const currentEnrollmentSql = (alias: string, today: string) =>
+  `${alias}.status in ('active', 'pending_payment') and (${alias}.effective_to is null or ${alias}.effective_to >= ${today})`;
+
+export function isCurrentEnrollment(
+  enrollment: { status?: string | null; effectiveTo?: string | null },
+  today: string,
+): boolean {
+  return (
+    CURRENT_ENROLLMENT_STATUSES.includes(enrollment.status ?? '') &&
+    (enrollment.effectiveTo == null || enrollment.effectiveTo >= today)
+  );
+}
+
 export interface EnrollmentRange {
   classId: string;
   /**

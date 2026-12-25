@@ -278,6 +278,12 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     return { fixture, el, foot, item, voidInvoice, open, onClose, closeRef };
   }
 
+  it('作廢時間寫台灣時間，不是直接切 UTC 字串（少 8 小時）（R34，#3371）', () => {
+    mount({ status: 'void', voidedAt: '2026-12-31T16:30:00Z', voidReason: '開錯' });
+    const c = TestBed.createComponent(InvoiceDetailDialogComponent).componentInstance as any;
+    expect(c.voidedSummary()).toBe('2027-01-01 00:30 作廢 · 理由：開錯');
+  });
+
   it('底部列只有「關閉」＋「記錄收款」', () => {
     const { el, foot, open } = mount();
     expect(foot()).toEqual(['作廢帳單', '關閉', '記錄收款']);

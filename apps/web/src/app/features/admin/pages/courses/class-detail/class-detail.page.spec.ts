@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { NEVER, of, throwError } from 'rxjs';
@@ -103,6 +105,15 @@ describe('ClassDetailPage', () => {
     await fixture.whenStable();
   });
 
+  it('上課時段結束了沒看台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ClassDetailPage).componentInstance as any;
+    expect(c.isScheduleEnded({ effectiveTo: '2031-07-31' })).toBe(true);
+    expect(c.isScheduleEnded({ effectiveTo: '2031-08-01' })).toBe(false);
+  });
+
   describe('工具列（A6 class.html .tbar__act）：產生課堂＋⋮', () => {
     it('⋮ 有編輯班級、停用班級、課堂管理（同課程列表班級 ⋮ 的動作，換位置）', () => {
       const items = (component as any).classMenuItems() as Array<{ label: string }>;
@@ -152,10 +163,38 @@ describe('ClassDetailPage', () => {
   it('loads class and enrollments from route params even without component input binding', () => {
     expect(component).toBeTruthy();
     expect(classesServiceMock.get).toHaveBeenCalledWith(seedClassId);
+    // #3311：報名到期不改 status，名單要請後端照今天濾掉已經結束的
     expect(enrollmentsServiceMock.list).toHaveBeenCalledWith({
       classId: seedClassId,
       pageSize: 100,
+      current: true,
     });
+  });
+
+  // #3311：在籍人數跟班級列表同一個口徑（在籍＋待繳費）；名單照樣列暫停的人
+  it('在籍人數只算在籍與待繳費，暫停的照列在名單上但不算', async () => {
+    const row = (id: string, status: string) =>
+      ({
+        id,
+        studentId: `s-${id}`,
+        studentName: id,
+        classId: seedClassId,
+        status,
+      }) as unknown as Enrollment;
+    enrollmentsServiceMock.list.mockReturnValue(
+      of({
+        data: [row('a', 'active'), row('b', 'pending_payment'), row('c', 'suspended')],
+        meta: { total: 3, page: 1, pageSize: 100, totalPages: 1 },
+      }),
+    );
+    fixture = TestBed.createComponent(ClassDetailPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="enrolled-count"]')?.textContent?.trim()).toBe('2');
+    expect(el.querySelectorAll('[data-part=student]')).toHaveLength(3);
   });
 
   /**

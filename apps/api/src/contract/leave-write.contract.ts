@@ -11,6 +11,11 @@ import {
 } from '../lib/leave-covers-session';
 import { findConflictingLeaveViaSql } from '../lib/leave-write';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import {
+  addDaysToDateString,
+  addMonthsToDateString,
+  getCurrentTaipeiDateString,
+} from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -22,6 +27,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * 3. 同一個學生同時送兩張重疊的 POST → 一張 201、一張 409；同一天不同堂的兩張綁定假同時送 → 兩張都 201
  * 4. 鎖只鎖同一個學生：別的學生照常寫
  * 5. 家長端（#1970）走同一把鎖：家長連點、家長與行政同時送，都只會有一張
+ * 6. 結束日最多到今天起 3 個月、送出前的堂數預覽（#3363），兩端都驗
  * 測完整個 org 刪掉。
  */
 
@@ -518,4 +524,129 @@ run('請假不重複（#1957）', () => {
     expect(statuses).toEqual([201, 409]);
     expect(await leavesOf(sid)).toBe(1);
   }, 60_000);
+
+  // ── 6. 結束日最多到今天起 3 個月、送出前的堂數（擁有者 12-25 R27，#3363）─────────
+  describe('結束日上限與預覽（#3363）', () => {
+    const latest = addMonthsToDateString(getCurrentTaipeiDateString(), 3);
+    const over = addDaysToDateString(latest, 1);
+    const [y, m, d] = latest.split('-').map(Number);
+    const message = `請假最晚只能請到 ${y}/${m}/${d}（今天起 3 個月）`;
+    const far = { onLatest: '', onOver: '' };
+    const preview = (studentId: string, from: string, to: string, parentOf?: string) =>
+      parentOf
+        ? send(
+            'POST',
+            '/api/me/leaves/preview',
+            { studentId, startDate: from, endDate: to },
+            parentOf,
+          )
+        : app.request(
+            `/api/leaves/preview?studentId=${studentId}&startDate=${from}&endDate=${to}`,
+            {},
+            env,
+          );
+
+    beforeAll(async () => {
+      for (const [key, date] of [
+        ['onLatest', latest],
+        ['onOver', over],
+      ] as const) {
+        const [e] = await q<{ id: string }>(
+          `insert into events (org_id, event_type, title, event_date, start_time, end_time)
+           values ($1, 'session', '上限', $2, '09:00', '11:00') returning id`,
+          [ctx.orgId, date],
+        );
+        const [s] = await q<{ id: string }>(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+           values ($1, $2, $3, '09:00', '11:00', 'scheduled', 'unassigned', $4) returning id`,
+          [ctx.orgId, fx.klass, date, e!.id],
+        );
+        far[key] = s!.id;
+      }
+    });
+
+    it('行政：今天＋3 個月可以；多一天 400、寫出最晚哪天、不建單', async () => {
+      const sid = await newStudent('上限-行政');
+      const no = await send('POST', '/api/leaves', {
+        studentId: sid,
+        startDate: latest,
+        endDate: over,
+      });
+      expect(no.status).toBe(400);
+      expect(((await no.json()) as { message: string }).message).toBe(message);
+      expect(await leavesOf(sid)).toBe(0);
+      const ok = await send('POST', '/api/leaves', {
+        studentId: sid,
+        startDate: latest,
+        endDate: latest,
+      });
+      expect(ok.status).toBe(201);
+    });
+
+    it('家長：今天＋3 個月可以；多一天 400、寫出最晚哪天、不建單', async () => {
+      const sid = await newStudent('上限-家長');
+      const no = await send(
+        'POST',
+        '/api/me/leaves',
+        { studentId: sid, startDate: latest, endDate: over },
+        sid,
+      );
+      expect(no.status).toBe(400);
+      expect(((await no.json()) as { error: string }).error).toBe(message);
+      expect(await leavesOf(sid)).toBe(0);
+      const ok = await send(
+        'POST',
+        '/api/me/leaves',
+        { studentId: sid, startDate: latest, endDate: latest },
+        sid,
+      );
+      expect(ok.status).toBe(201);
+    });
+
+    it('行政勾堂次、編輯拉長、編輯換堂次：超過一樣擋，原本的假不變', async () => {
+      const sid = await newStudent('上限-勾堂');
+      const boundNo = await send('POST', '/api/leaves', {
+        studentId: sid,
+        startDate: over,
+        endDate: over,
+        sessionIds: [far.onOver],
+      });
+      expect(boundNo.status).toBe(400);
+      expect(((await boundNo.json()) as { message: string }).message).toBe(message);
+
+      const id = await addLeave(sid, latest, latest);
+      for (const body of [{ endDate: over }, { sessionIds: [far.onOver] }]) {
+        const res = await send('PATCH', `/api/leaves/${id}`, body);
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { message: string }).message).toBe(message);
+      }
+      const rows = await q<{ e: string }>(
+        'select end_date::text as e from leave_requests where student_id = $1',
+        [sid],
+      );
+      expect(rows).toEqual([{ e: latest }]);
+    });
+
+    it('預覽：兩端都回會請掉幾堂、不寫任何東西；超過上限一樣 400', async () => {
+      const sid = await newStudent('預覽');
+      for (const parentOf of [undefined, sid]) {
+        const res = await preview(sid, '2026-11-01', '2026-11-20', parentOf);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ data: { sessionCount: 3 } });
+        expect((await preview(sid, latest, over, parentOf)).status).toBe(400);
+      }
+      expect(await leavesOf(sid)).toBe(0);
+      const [r] = await q<{ n: string }>(
+        'select count(*) as n from attendance_records where student_id = $1',
+        [sid],
+      );
+      expect(Number(r!.n)).toBe(0);
+    });
+
+    it('預覽：家長問別人的孩子 403', async () => {
+      const mine = await newStudent('預覽-我的');
+      const other = await newStudent('預覽-別人的');
+      expect((await preview(other, '2026-11-01', '2026-11-20', mine)).status).toBe(403);
+    });
+  });
 });
