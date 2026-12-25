@@ -14,7 +14,7 @@ import {
   type WriteScope,
 } from '../lib/campus-write-guard';
 import { trialSessionsOfStudentOn } from '../lib/trial-roster';
-import { cardRefusal } from '../lib/withdraw-enrollment';
+import { isCardBlockedOn } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { resolveAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -143,12 +143,12 @@ app.openapi(
       },
       403: {
         description:
-          '沒有這個分校的權限、已超過補登期限，或在這個分校只剩退班、停權的報名（CARD_BLOCKED）',
+          '沒有這個分校的權限、已超過補登期限，或在這個分校沒有還在讀的班（CARD_BLOCKED）',
       },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
       409: {
         description:
-          '學生已停用（STUDENT_INACTIVE）／沒有在讀的班（NOT_ENROLLED）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
+          '學生已停用（STUDENT_INACTIVE）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
       },
       500: { description: '伺服器錯誤' },
     },
@@ -265,7 +265,7 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
-    // 已經不讀的人不收卡（擁有者 2026-12-24 R15、R38 #3277、R18 #3280），判準見 `cardRefusal`。
+    // 已經不讀的人不收卡（擁有者 2026-12-24 R15、R38 #3277、R18 #3280），判準見 `isCardBlockedOn`。
     // 當天有試聽照收。只擋掃碼：櫃台在名單上標到班是人認得他，不擋
     if (scanned) {
       const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
@@ -277,7 +277,7 @@ app.openapi(
       if (enrolledError) {
         return c.json({ error: '讀取報名失敗', message: enrolledError.message }, 500);
       }
-      const refusal = cardRefusal(
+      const blocked = isCardBlockedOn(
         ((enrolled ?? []) as Array<Record<string, any>>).map((row) => ({
           status: row['status'],
           effective_to: row['effective_to'],
@@ -287,7 +287,7 @@ app.openapi(
         body.checkinDate,
         campusIds,
       );
-      if (refusal) {
+      if (blocked) {
         const trials = await trialSessionsOfStudentOn(supabase, orgId, studentId, body.checkinDate);
         if (trials.error) {
           return c.json({ error: '讀取試聽失敗', message: trials.error.message }, 500);
@@ -296,9 +296,7 @@ app.openapi(
           (t) => !isCancelledSession(t) && (!campusIds || campusIds.includes(t.campusId ?? '')),
         );
         if (!hasTrial) {
-          return refusal === 'CARD_BLOCKED'
-            ? c.json({ error: '這張卡目前不能刷，請洽櫃檯', code: refusal }, 403)
-            : c.json({ error: '目前沒有在讀的班，請洽櫃台', code: refusal }, 409);
+          return c.json({ error: '這張卡目前不能刷，請洽櫃檯', code: 'CARD_BLOCKED' }, 403);
         }
       }
     }
