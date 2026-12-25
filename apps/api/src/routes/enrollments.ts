@@ -47,7 +47,7 @@ import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guar
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
-import { currentEnrollmentOr } from '../lib/session-roster';
+import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -1062,7 +1062,24 @@ app.openapi(
     },
     responses: {
       200: {
-        content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: EnrollmentSchema,
+              /**
+               * 恢復停權時班已經滿了（#3377，擁有者 12-25）：照樣恢復、不擋，回這個讓畫面提醒。
+               * `taken` 是恢復之前佔名額的人數（目前在班的正式＋待繳費，不含他）
+               */
+              warning: z
+                .object({
+                  code: z.literal('CLASS_FULL'),
+                  taken: z.number().int(),
+                  quota: z.number().int(),
+                })
+                .optional(),
+            }),
+          },
+        },
         description: 'OK',
       },
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
@@ -1090,12 +1107,28 @@ app.openapi(
 
     const { data: existing } = await supabase
       .from('enrollments')
-      .select('status')
+      .select('status, class_id, classes(max_students)')
       .eq('id', id)
       .eq('org_id', orgId)
       .single();
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
+
+    // 停權不佔名額；恢復時班滿只提醒、不擋（#3377）。人數口徑同列表（目前在班，#3311）
+    let warning: { code: 'CLASS_FULL'; taken: number; quota: number } | undefined;
+    const quota = (existing.classes as unknown as { max_students: number | null } | null)
+      ?.max_students;
+    if (existing.status === 'suspended' && status === 'active' && quota != null) {
+      const { count, error: countError } = await supabase
+        .from('enrollments')
+        .select('id', { count: 'exact', head: true })
+        .eq('org_id', orgId)
+        .eq('class_id', existing.class_id)
+        .in('status', CURRENT_ENROLLMENT_STATUSES)
+        .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
+      if (countError) return c.json({ error: countError.message }, 500);
+      if ((count ?? 0) >= quota) warning = { code: 'CLASS_FULL', taken: count ?? 0, quota };
+    }
 
     if (['withdrawal', 'void'].includes(existing.status)) {
       return c.json({ error: 'TERMINAL_STATE' }, 400);
@@ -1210,7 +1243,7 @@ app.openapi(
       });
     }
 
-    return c.json({ data: toEnrollmentResponse(data) }, 200);
+    return c.json({ data: toEnrollmentResponse(data), ...(warning ? { warning } : {}) }, 200);
   },
 );
 
