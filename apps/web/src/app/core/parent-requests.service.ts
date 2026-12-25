@@ -26,6 +26,8 @@ export interface ParentRequest {
   rejectReason: string | null;
   /** 報名：申請的班；試聽：家長申請時選的班（擁有者 12-08，安排時可改）；續課 null */
   classId: string | null;
+  /** 報名：那個班的結束日，生效起不能晚於它（#3392）；沒設、試聽、續課 null */
+  classEndDate: string | null;
   /** 家長在 app 選的計費模式（#1745）；沒選 null */
   billingMode: BillingMode | null;
   /** 班級預設價目表（只用於預選，#1727 B (b)） */

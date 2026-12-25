@@ -378,6 +378,25 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       expect((fixture.componentInstance as any).tab()).toBe('records');
     });
 
+    it('開始日期晚於班結束日：欄位旁說、不送；結束當天可以（#3392）', async () => {
+      await setup({ classes: [cls({ endDate: '2026-11-30' })] });
+      pick('c-open').click();
+      setDate('2026-12-01');
+      const error = () => el().querySelector('[data-testid="start-error"]')?.textContent?.trim();
+      expect(el().querySelector('#enroll-start')!.getAttribute('max')).toBe('2026-11-30');
+      expect(error()).toBe('這班 11/30 結束，開始日不能晚於 11/30');
+      expect(el().querySelector('#enroll-start')!.getAttribute('aria-describedby')).toBe(
+        'start-error',
+      );
+      expect(btn(/送出申請/)!.getAttribute('aria-disabled')).toBe('true');
+      btn(/送出申請/)!.click();
+      expect(api.createEnrollmentRequest).not.toHaveBeenCalled();
+      setDate('2026-11-30');
+      expect(error()).toBeUndefined();
+      btn(/送出申請/)!.click();
+      expect(api.createEnrollmentRequest).toHaveBeenCalledTimes(1);
+    });
+
     // 擁有者 12-08：額滿由 API 自動候補，畫面看回來的 status
     it('選了額滿的班：按鈕變「登記候補」，API 回 waitlist → toast 寫已登記候補', async () => {
       await setup({ classes: [cls({ classId: 'c-full', remainingSeats: 0 })] });

@@ -66,7 +66,7 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { campus: '', other: '', klass: '', kid: '', mate: '', enrollment: '' };
+  const fx = { campus: '', other: '', course: '', klass: '', kid: '', mate: '', enrollment: '' };
   const day = addDaysToDateString(getCurrentTaipeiDateString(), -2);
   let sessionId = '';
 
@@ -91,6 +91,7 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
       [ctx.orgId, fx.campus, subject],
     );
+    fx.course = course;
     fx.klass = await one(
       "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '堂數班')",
       [ctx.orgId, fx.campus, course],
@@ -116,6 +117,7 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
 
   const clear = async () => {
     for (const table of [
+      'trial_requests',
       'attendance_records',
       'daily_checkins',
       'leave_requests',
@@ -261,6 +263,33 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       [ctx.orgId, fx.kid, day, ctx.userId],
     );
     expect(await everywhere()).toMatchObject({ page: 'on_leave', remind: [] });
+  });
+
+  it('試聽當天就報名、那堂沒有紀錄 → 不當缺席扣（R35，#3231）；別人的試聽、取消的試聽照扣', async () => {
+    await card(fx.campus);
+    const trial = async (student: string) => {
+      const id = await one(
+        `insert into trial_requests (org_id, student_id, course_id, class_id, status, requested_by)
+         values ($1, $2, $3, $4, 'scheduled', $5)`,
+        [ctx.orgId, student, fx.course, fx.klass, ctx.userId],
+      );
+      await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+        id,
+        sessionId,
+      ]);
+      return id;
+    };
+    const deducted = async () => (await everywhere()).deducted;
+    await trial(fx.mate);
+    expect(await deducted()).toBe(1);
+    const own = await trial(fx.kid);
+    expect(await deducted()).toBe(0);
+    const setStatus = (status: string) =>
+      q('update trial_requests set status = $2 where id = $1', [own, status]);
+    await setStatus('completed');
+    expect(await deducted()).toBe(0);
+    await setStatus('cancelled');
+    expect(await deducted()).toBe(1);
   });
 
   it('請假、停課、還沒報名、還沒上的課、隨堂分校都不扣', async () => {

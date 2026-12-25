@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 
 import { withTx } from './pg-tx';
+import { recalcLeaveAttendance, type SessionSlot } from './session-move-attendance';
 
 /**
  * 課堂批次的寫入（#2232）：改課堂＋寫 `schedule_changes` 流水，**同一筆交易**、id 用 `= any($2::uuid[])` 傳，
@@ -40,6 +41,8 @@ export async function writeSessionBatch(
     readonly updates: readonly SessionUpdate[];
     /** `schedule_changes` 的列（欄名同表）；不給就不寫 */
     readonly changes?: readonly Record<string, unknown>[];
+    /** 有改日期／時間的堂帶改之前的時段，請假蓋到誰照新時段重算（#3238）；別的批次不給 */
+    readonly moved?: { readonly recordedBy: string; readonly before: readonly SessionSlot[] };
   },
 ): Promise<void> {
   await withTx(pool, async (db) => {
@@ -55,6 +58,7 @@ export async function writeSessionBatch(
         [orgId, [...u.ids], ...cols.map((col) => u.set[col] ?? null)],
       );
     }
+    if (p.moved) await recalcLeaveAttendance(db, { orgId, ...p.moved });
     const changes = p.changes ?? [];
     if (changes.length > 0) {
       const cols = [...new Set(changes.flatMap((row) => Object.keys(row)))];

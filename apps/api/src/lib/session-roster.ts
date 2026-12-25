@@ -1,3 +1,5 @@
+import { getCurrentTaipeiDateString } from './taipei-date';
+
 /**
  * 課堂列表的人數統計 —— **在記憶體裡算，不是每堂各發一次查詢**。
  *
@@ -53,6 +55,38 @@ export function isCurrentEnrollment(
     CURRENT_ENROLLMENT_STATUSES.includes(enrollment.status ?? '') &&
     (enrollment.effectiveTo == null || enrollment.effectiveTo >= today)
   );
+}
+
+/**
+ * **班已結束**（#3367，擁有者 12-25 R30）：結束日過了就不能再加學生、也不能排試聽，沒有例外；
+ * 結束當天還可以。要繼續開就把班重新打開（改結束日）。
+ *
+ * 真正的擋點在鎖住班級的交易裡（`lockClassSeats`、`scheduleTrial`、`writeParentRows`）；
+ * 路由前置檢查也用同一支，只是讓使用者先看到「已結束」而不是撞課。
+ */
+export const isClassEnded = (endDate: string | null | undefined, today: string): boolean =>
+  !!endDate && endDate < today;
+
+/** 班的結束日擋不擋這次報名：班已結束，或開始日晚於結束日（#3392：佔了名額卻一堂都上不到）。結束當天開始可以 */
+export const isPastClassEnd = (
+  endDate: string | null | undefined,
+  effectiveFrom: string,
+  today: string,
+): endDate is string => !!endDate && (isClassEnded(endDate, today) || effectiveFrom > endDate);
+
+/**
+ * `isPastClassEnd` 擋下時的 400 內容：班已結束說「這班 2/10 已結束」；
+ * 還沒結束＝是開始日太晚，說「這班 2/10 結束，開始日不能晚於 2/10」
+ */
+export function classEndedError(endDate: string, today = getCurrentTaipeiDateString()) {
+  const [, month, day] = endDate.split('-').map(Number);
+  const on = `${month}/${day}`;
+  return isClassEnded(endDate, today)
+    ? { error: `這班 ${on} 已結束`, code: 'CLASS_ENDED' as const }
+    : {
+        error: `這班 ${on} 結束，開始日不能晚於 ${on}`,
+        code: 'ENROLLMENT_AFTER_CLASS_END' as const,
+      };
 }
 
 export interface EnrollmentRange {

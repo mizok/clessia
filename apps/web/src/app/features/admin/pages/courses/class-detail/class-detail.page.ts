@@ -22,6 +22,7 @@ import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.
 import { ReferenceDataService } from '@core/reference-data.service';
 import { ClassesService, Class, type Schedule } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
+import { isEnded } from '../courses.util';
 import { effectiveRangeLabel } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
@@ -104,6 +105,16 @@ export class ClassDetailPage implements OnInit {
   protected readonly enrolledCount = computed(
     () => this.enrollments().filter((e) => ['active', 'pending_payment'].includes(e.status)).length,
   );
+  /**
+   * 已結束的班（#3367，擁有者 R30）：不能再加學生，回結束日的 `M/D`；還沒結束回 null。
+   * API 也擋（400 CLASS_ENDED），這裡只是不給按不了的鈕
+   */
+  protected readonly endedOn = computed(() => {
+    const cls = this.cls();
+    if (!cls?.endDate || !isEnded(cls, this.today())) return null;
+    const [, month, day] = cls.endDate.slice(0, 10).split('-').map(Number);
+    return `${month}/${day}`;
+  });
   protected readonly loading = signal(true);
   /** #998：取數失敗要有自己的畫面（同課程列表 #795）—— toast 幾秒就消失，之後只剩麵包屑 */
   protected readonly loadFailed = signal(false);
@@ -127,7 +138,7 @@ export class ClassDetailPage implements OnInit {
       items.push({
         label: '恢復在學',
         icon: 'pi pi-unlock',
-        command: () => this.changeStatus(e, 'active'),
+        command: () => this.resume(e),
       });
     }
     if (e.status === 'pending_payment') {
@@ -479,12 +490,34 @@ export class ClassDetailPage implements OnInit {
       showHeader: false,
       modal: true,
       appendTo: this.overlayContainer || 'body',
-      data: { classId: cls.id, className: cls.name },
+      data: { classId: cls.id, className: cls.name, endDate: cls.endDate },
     });
 
     ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
       if (result === 'imported') this.loadEnrollments({ rows: true });
     });
+  }
+
+  /**
+   * 恢復停權（#3377，擁有者 12-25）：停權不佔名額，恢復時班已滿就先問一聲，由行政決定、不擋死。
+   * 人數＝頁上的在籍人數（正式＋待繳費），跟列表與後端的提醒同一個口徑
+   */
+  private resume(enrollment: Enrollment): void {
+    const quota = this.cls()?.maxStudents;
+    const taken = this.enrolledCount();
+    if (!quota || taken < quota) {
+      this.changeStatus(enrollment, 'active');
+      return;
+    }
+    this.openConfirmDialog(
+      '班已滿',
+      {
+        message: `這班已滿 ${taken}／${quota}，仍要恢復「${enrollment.studentName}」？`,
+        acceptLabel: '仍要恢復',
+        rejectLabel: '取消',
+      },
+      () => this.changeStatus(enrollment, 'active'),
+    );
   }
 
   protected changeStatus(enrollment: Enrollment, status: EnrollmentStatus, notes?: string): void {
