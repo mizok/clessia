@@ -285,10 +285,9 @@ export class SessionsService {
 
   /** 重發這筆課務異動的家長通知，只補沒收到的人（#2759；一批會整批重發） */
   retryChangeNotice(changeId: string) {
-    return this.http.post<{ data: { notifiedCount: number | null; notifyError: string | null } }>(
-      `${this.endpoint}/changes/${changeId}/notify-retry`,
-      {},
-    );
+    return this.http.post<{
+      data: { notifiedCount: number | null; sentCount: number; notifyError: string | null };
+    }>(`${this.endpoint}/changes/${changeId}/notify-retry`, {});
   }
 
   list(params: SessionQueryParams): Observable<{

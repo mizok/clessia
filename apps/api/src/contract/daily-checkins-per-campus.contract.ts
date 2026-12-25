@@ -75,6 +75,12 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
   const fx = { student: '', c1: '', c2: '', ev1: '', ev2: '' };
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
 
+  // 刷卡只算還沒下課的課（#3227）：時鐘固定在課前，不看 CI 幾點跑
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T08:00:00+08:00`) });
+  });
+  afterAll(() => vi.useRealTimers());
+
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;

@@ -764,7 +764,8 @@ app.openapi(listRoute, async (c) => {
 //
 // **匯出就是把資料帶出系統，範圍錯了等於外洩**（保留類）。範圍＝`resolveScoreScope`
 // （老師範圍 ∩ 分校範圍，跟列表同一個判準）∩ 頂欄分校（`campusFilterIds`，撐不大範圍）∩
-// `studentIds`（面板的「照目前的篩選」）。範圍外的學生 id 撈不到，不報錯。
+// `studentIds`（面板的「照目前的篩選」）。指名的分校、或指名的學生**全部**都不在他能看的範圍 → 403
+// `OUT_OF_SCOPE`（#3302：回空檔的話看不出是沒權限）；只有部分在範圍外就取交集。
 // 老師的校內考另外只限掛在任課班上的考試（`$4`＝任課班 id，同列表的 `academyClassIds`）；段考不受它管。
 //
 // **成績本身走 pg pool 的一條 SQL**（計畫席 10-23）：學生最多 3000 位，走 PostgREST 的話 id 進 GET URL
@@ -859,12 +860,16 @@ app.openapi(exportRoute, async (c) => {
       'Content-Disposition': `attachment; filename="scores-${getCurrentTaipeiDateString()}.csv"`,
     });
 
+  const own = getCampusScope(c);
+  const who = { orgId, userId: c.get('userId'), roles: c.get('roles') ?? [] };
+  const outOfScope = () => c.json({ error: '不在你管理的分校', code: 'OUT_OF_SCOPE' }, 403);
+
   try {
+    if (own && body.campusId && !own.includes(body.campusId)) return outOfScope();
+
     const scope = await resolveScoreScope(supabase, {
-      orgId,
-      userId: c.get('userId'),
-      roles: c.get('roles') ?? [],
-      campusScope: campusFilterIds(getCampusScope(c), body.campusId),
+      ...who,
+      campusScope: campusFilterIds(own, body.campusId),
     });
     if (scope === 'forbidden') return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
 
@@ -873,8 +878,18 @@ app.openapi(exportRoute, async (c) => {
       const asked = new Set(body.studentIds);
       readable = readable === null ? [...asked] : readable.filter((id) => asked.has(id));
     }
-    // 範圍內沒有任何學生 → 只有標頭的檔案（「沒有」不是通行證，不能退成不限）
-    if (readable !== null && readable.length === 0) return csvResponse([]);
+    if (readable !== null && readable.length === 0) {
+      // 指名的學生一個都不剩：是沒權限，還是只是不在頂欄選的那個分校？拿掉頂欄分校再看一次
+      if (body.studentIds?.length) {
+        const all = body.campusId
+          ? await resolveScoreScope(supabase, { ...who, campusScope: own })
+          : scope;
+        const managed = all === 'forbidden' ? [] : all.studentIds;
+        if (managed && !body.studentIds.some((id) => managed.includes(id))) return outOfScope();
+      }
+      // 範圍內本來就沒有學生 → 只有標頭的檔案（「沒有」不是通行證，不能退成不限）
+      return csvResponse([]);
+    }
 
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '匯出失敗，請稍後再試', code: 'DB_POOL_UNAVAILABLE' }, 500);

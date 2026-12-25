@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 
 import type { AppEnv } from '../index';
 import { getCampusScope } from '../lib/campus-scope';
+import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { studentWriteScope } from '../lib/campus-write-guard';
 import {
   CARD_BLOCKED_REASONS,
@@ -38,6 +39,7 @@ const NOT_FOUND = { error: '學生不存在', code: 'NOT_FOUND' } as const;
 const SKIP_ERROR: Record<CardSkipReason, string> = {
   STUDENT_INACTIVE: '這位學生已停用，不能發卡',
   PER_SESSION_ONLY: '這位學生上課的分校都採隨堂點名，不用到班卡',
+  TRIAL_ONLY: '試聽生不發卡，報名後再發',
 };
 const blockedBody = (code: CardSkipReason) => ({ error: SKIP_ERROR[code], code });
 
@@ -89,7 +91,7 @@ app.openapi(
     if (scoped === 'out-of-scope') {
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
-    const [{ data, error }, enrolled] = await Promise.all([
+    const [{ data, error }, enrolled, trials] = await Promise.all([
       supabase
         .from('checkin_cards')
         .select('code, issued_at, revoked_at')
@@ -97,18 +99,26 @@ app.openapi(
         .eq('student_id', studentId),
       supabase
         .from('enrollments')
-        .select('classes!inner(campuses!inner(attendance_mode))')
+        .select('status, classes!inner(campuses!inner(attendance_mode))')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId),
+      supabase
+        .from('trial_requests')
+        .select('id')
         .eq('org_id', orgId)
         .eq('student_id', studentId)
-        .in('status', [...CARD_ENROLLED_STATUSES]),
+        .in('status', [...TRIAL_ROSTER_STATUSES]),
     ]);
-    const failed = error ?? enrolled.error;
+    const failed = error ?? enrolled.error ?? trials.error;
     if (failed) return c.json({ error: '讀取到班卡失敗', message: failed.message }, 500);
-    const modes = (
-      (enrolled.data ?? []) as unknown as Array<{
-        classes: { campuses: { attendance_mode: string } };
-      }>
-    ).map((e) => e.classes.campuses.attendance_mode);
+    const enrollments = (enrolled.data ?? []) as unknown as Array<{
+      status: string;
+      classes: { campuses: { attendance_mode: string } };
+    }>;
+    const modes = enrollments
+      .filter((e) => CARD_ENROLLED_STATUSES.includes(e.status))
+      .map((e) => e.classes.campuses.attendance_mode);
+    const trialOnly = enrollments.length === 0 && (trials.data ?? []).length > 0;
     const rows = (data ?? []) as Array<{
       code: string;
       issued_at: string;
@@ -119,7 +129,7 @@ app.openapi(
       {
         active: active ? { last4: active.code.slice(-4), issuedAt: active.issued_at } : null,
         hasAnyCard: rows.length > 0,
-        cardBlockedReason: cardBlockedReason(modes),
+        cardBlockedReason: cardBlockedReason(modes, trialOnly),
       },
       200,
     );
@@ -173,7 +183,7 @@ app.openapi(
       404: { description: '有學生不存在或不在分校範圍（整批不動）' },
       409: {
         description:
-          '要印的人全都不能發卡：停用（STUDENT_INACTIVE）或上課分校全是隨堂點名（PER_SESSION_ONLY）；' +
+          '要印的人全都不能發卡：停用（STUDENT_INACTIVE）、上課分校全是隨堂點名（PER_SESSION_ONLY）或只有試聽（TRIAL_ONLY）；' +
           '批次裡只有部分這樣就略過、列在 skipped',
       },
     },
@@ -246,7 +256,8 @@ app.openapi(
       200: { description: '新卡', content: { 'application/json': { schema: ReissueResponse } } },
       404: { description: '學生不存在或不在分校範圍' },
       409: {
-        description: '學生已停用（STUDENT_INACTIVE）或上課分校全是隨堂點名（PER_SESSION_ONLY）',
+        description:
+          '學生已停用（STUDENT_INACTIVE）、上課分校全是隨堂點名（PER_SESSION_ONLY）或只有試聽（TRIAL_ONLY）',
       },
     },
   }),

@@ -1020,6 +1020,15 @@ describe('POST /api/daily-checkins —— 到班卡代碼（#1100 #42）', () =>
     expect(out.written).toBeUndefined();
   });
 
+  // #3304：形狀對、日子不存在的，以前會一路進 DB 回 500
+  it('不存在的日期（2/30）：400 指出欄位，沒寫', async () => {
+    const cards = [{ code: CODE, student_id: STUDENT, revoked_at: null }];
+    const out = await post({ ...kiosk, cards }, { cardCode: CODE, checkinDate: '2026-02-30' });
+    expect(out.status).toBe(400);
+    expect(JSON.stringify(out.body)).toContain('checkinDate');
+    expect(out.written).toBeUndefined();
+  });
+
   it('studentId 與 cardCode 都給或都沒給：400', async () => {
     expect((await post(kiosk, {})).status).toBe(400);
     expect((await post(kiosk, { studentId: STUDENT, cardCode: CODE })).status).toBe(400);

@@ -40,10 +40,7 @@ const CreateApplicationSchema = z
   .object({
     ...ApplicantFields,
     classIds: z.array(DbUuidSchema).min(1).max(10),
-    preferredStartDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    preferredStartDate: z.string().date().optional(),
   })
   .openapi('PublicEnrollmentApplicationInput');
 

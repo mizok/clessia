@@ -294,6 +294,13 @@ describe('rosterLine（D-D3／D-D4／D-D7）', () => {
       sub: '課開始後還沒掃碼的學生會出現在這裡',
     });
   });
+  it('試聽生還沒人確認 → 不說都到了（#3230）', () => {
+    expect(rosterLine(['arrived', 'unconfirmed'])).toEqual({
+      title: '現在沒有該到沒到的人',
+      sub: '試聽的學生有沒有來，還沒有人確認',
+    });
+    expect(rosterLine(['missing', 'unconfirmed'])).toBeNull();
+  });
   it('D-D4 都到了', () => expect(rosterLine(['arrived'])).toEqual({ title: '今天該到的都到了' }));
   it('D-D4 都到了、其他請假', () =>
     expect(rosterLine(['arrived', 'on_leave'])).toEqual({ title: '今天該到的都到了，其他請假' }));

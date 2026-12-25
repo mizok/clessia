@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
 import { restBackedSessionBatchPool } from '../test-utils/rest-backed-session-batch-pool';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 
 import classesApp from './classes';
 
@@ -146,7 +147,7 @@ describe('POST /api/classes/{id}/cancel-future-sessions —— 寫稽核（#1336
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ cancelled: 2 });
-    // #2232：用條件更新（班、今天起、不含已完成），不先撈 id 再 `.in('id', …)` —— 長期班會 414
+    // #2232：用條件更新（班、還沒開始、不含已完成），不先撈 id 再 `.in('id', …)` —— 長期班會 414
     const update = queries.find(
       (q) => q.table === 'sessions' && q.ops.some((op) => op.name === 'update'),
     )!;
@@ -154,9 +155,15 @@ describe('POST /api/classes/{id}/cancel-future-sessions —— 寫稽核（#1336
       expect.arrayContaining([
         ['eq', 'org_id'],
         ['eq', 'class_id'],
-        ['gte', 'session_date'],
         ['neq', 'status'],
       ]),
+    );
+    // #3312：明天起，或今天、還沒開始（台北的今天與現在）
+    const today = getCurrentTaipeiDateString();
+    expect(update.ops.find((op) => op.name === 'or')?.args[0]).toMatch(
+      new RegExp(
+        `^session_date\\.gt\\.${today},and\\(session_date\\.eq\\.${today},start_time\\.gt\\.\\d\\d:\\d\\d:\\d\\d\\)$`,
+      ),
     );
     expect(update.ops.some((op) => op.name === 'in')).toBe(false);
     // logAudit 是 fire-and-forget（先查操作者名稱再寫），等它跑完

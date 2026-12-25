@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { signal } from '@angular/core';
-import { Subject, of, throwError } from 'rxjs';
+import { NEVER, Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
@@ -76,6 +76,7 @@ function record(overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
     leaveSubmittedBy: null,
     leaveReason: null,
     derived: null,
+    trial: false,
     teacherName: null,
     classroomName: null,
     ...overrides,
@@ -245,6 +246,43 @@ describe('AttendancePage', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('分頁常駐（#3195）', () => {
+    it('pause：60 秒自動重讀不打；resume：安靜重查一次——紀錄不清、不回骨架', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        const forA = { ...emptyResponse(), data: [record()] };
+        createComponent(forA);
+        activeChildId.set('child-a');
+        fixture.detectChanges();
+        const page = fixture.componentInstance;
+        page.onTabPause();
+        vi.advanceTimersByTime(120_000);
+        expect(listMock).toHaveBeenCalledTimes(1);
+
+        listMock.mockReturnValue(NEVER); // 重查還沒回的那段
+        page.onTabResume();
+        fixture.detectChanges();
+        expect(listMock).toHaveBeenCalledTimes(2);
+        const comp = page as unknown as { records: () => unknown };
+        expect(comp.records()).toBe(forA.data);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('離開期間換了孩子：回來查的是新孩子', () => {
+      createComponent();
+      activeChildId.set('child-a');
+      fixture.detectChanges();
+      const page = fixture.componentInstance;
+      page.onTabPause();
+      activeChildId.set('child-b');
+      page.onTabResume();
+      fixture.detectChanges();
+      expect(listMock.mock.calls.at(-1)![0]).toBe('child-b');
+    });
   });
 
   it('進頁呼叫 childScope.load()', () => {
@@ -442,7 +480,7 @@ describe('AttendancePage', () => {
       const open = el().querySelector('app-page-open')!.textContent!;
       expect(open).toContain('林子晴');
       expect(open).toContain('今天 16:41 到班。');
-      expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
+      expect(open).toContain('日到班：刷卡一次，當天沒請假的課都算到了。');
       // 擁有者 12-11：家長端只留白話那句，不出現「依設定」
       expect(open).not.toContain('依設定');
       expect(el().querySelector('[data-testid="setting-source"]')).toBeNull();
@@ -467,7 +505,7 @@ describe('AttendancePage', () => {
 
       const sub = el().querySelector('app-page-open')!.textContent!;
       expect(sub).toContain(
-        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由行政人員點名。',
+        '文山日到班：刷卡一次，當天在這校沒請假的課都算到了。景美隨堂點名：每堂由行政人員點名。',
       );
       expect(sub).not.toContain('依設定');
     });
@@ -678,6 +716,38 @@ describe('AttendancePage', () => {
 
       expect(fixture.nativeElement.textContent).not.toContain('停課');
       expect(fixture.nativeElement.textContent).not.toContain('非課堂');
+    });
+
+    it('試聽堂列出來、標「試聽」；今天只有試聽時色面照樣說到了沒（#3230）', () => {
+      createComponent({
+        data: [record({ trial: true }), record({ id: 'r2' })],
+        meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
+      });
+      activeChild.set({ id: 'child-1', name: '林子晴' });
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
+      todayMock.mockReturnValue(
+        of({
+          data: [
+            {
+              campusId: 'daily',
+              startTime: '17:00',
+              status: 'scheduled',
+              attendance: null,
+              trial: true,
+            },
+          ],
+        }),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      const names = [...fixture.nativeElement.querySelectorAll('.attendance__record-class')].map(
+        (n: Element) => n.textContent!.includes('試聽'),
+      );
+      expect(names).toEqual([true, false]);
+      expect(fixture.nativeElement.querySelector('app-page-open')!.textContent).toContain(
+        '今天 16:41 到班。',
+      );
     });
 
     it('沒有課堂的紀錄標成「非課堂」—— 不能跟正常的課長得一樣', () => {
@@ -951,7 +1021,7 @@ describe('AttendancePage', () => {
       fixture.detectChanges();
     };
 
-    it('沒紀錄的過去堂寫「未點名」，不是缺席；日到班推導寫「出席」並在展開說依到班刷卡', () => {
+    it('沒紀錄的過去堂寫「未點名」，不是缺席；假單推導寫「請假」', () => {
       createComponent({
         data: [
           record({ id: 'a', className: '英文班', status: null, eventDate: daysAgoIso(1) }),
@@ -959,7 +1029,7 @@ describe('AttendancePage', () => {
             id: 'b',
             className: '國文班',
             status: null,
-            derived: 'checkin',
+            derived: 'leave',
             eventDate: daysAgoIso(2),
           }),
         ],
@@ -967,14 +1037,10 @@ describe('AttendancePage', () => {
       });
       activeChildId.set('child-1');
       fixture.detectChanges();
-      const text = () => fixture.nativeElement.textContent as string;
       const statuses = [...fixture.nativeElement.querySelectorAll('.attendance__status')].map(
         (el: HTMLElement) => el.textContent?.trim(),
       );
-      expect(statuses).toEqual(['未點名', '出席']);
-
-      open('國文班');
-      expect(text()).toContain('依到班刷卡');
+      expect(statuses).toEqual(['未點名', '請假']);
     });
 
     it('展開寫「老師 · 教室」；缺哪個就不寫哪個', () => {

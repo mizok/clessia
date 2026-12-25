@@ -231,6 +231,9 @@ export class StudentsPage implements OnInit, TabLifecycle {
    * 單一分校：「景美分校 · 國三 11、國二 10。」（各年級人數，吃搜尋與其他篩選、不吃年級，同章頭）
    */
   protected readonly campusLine = computed(() => {
+    // 換分校後、新數字回來前先空著：新分校名不能配上一間的人數（#3220）
+    const of = this.summaryCampus();
+    if (of !== undefined && of !== this.campusCtx.id()) return null;
     const name = this.campusCtx.name();
     if (this.campusCtx.id() === null) {
       return campusScopeText(this.refData.campuses(), this.summary().campusCounts, {
@@ -244,6 +247,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
       .map((g) => `${GRADE_LEVEL_LABELS[g.grade]} ${g.count}`);
     return grades.length > 0 ? `${name} · ${grades.join('、')}。` : name;
   });
+  /** `summary` 是哪一間分校的（null＝全部；undefined＝還沒讀過） */
+  private readonly summaryCampus = signal<string | null | undefined>(undefined);
   protected readonly total = signal(0);
   /** 預設只列在籍（A6 名冊沒有「停用」；要看停用的人在篩選面板第三列，#1314 SL 裁定） */
   protected readonly statusFilter = signal<StudentStatusFilter>('active');
@@ -716,6 +721,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
             this.students.set(res.data);
             this.total.set(res.meta.total);
             this.summary.set(res.summary);
+            this.summaryCampus.set(this.campusCtx.id());
             this.loading.set(false);
           },
           { rows: this.reloadRows },

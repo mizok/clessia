@@ -88,7 +88,7 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   另帶 `alreadyCheckedIn`（**同校**重掃，`checkedInAt` 是第一次那筆；在別校刷過再來這一校是新的一筆，
   不算重掃 —— 一人一校一天一筆，12-06）、`attendanceMode`；每堂帶 `onLeave`
   （`leaveCoversSession`，跟點名名單同一個判準）與 `attendance`（**寫完之後讀回的實際紀錄**，沒有就是 null）。
-  畫面照實際紀錄講「已記出席／請假／等老師點名」，不猜這次寫了什麼。
+  畫面照實際紀錄講「已記出席／請假／等老師點名／已下課，不記出席」，不猜這次寫了什麼。
 
 ## 相機掃描（已實作，#1127 A）
 
@@ -164,12 +164,14 @@ tags: [architecture, attendance, authorization, kiosk, migration]
 ## 不用到班卡的學生（#3241，擁有者 2026-12-24 R42）
 
 在籍班級（`active`、`pending_payment`）的分校**全是隨堂點名** → 不發卡；**任一間是日到班**就照常；沒有在籍班級的也照常。
-看學生的全部在籍班級，不依操作者的分校範圍濾。判準只有一支：`lib/checkin-cards.ts` 的 `cardBlockedReason`，回原因碼
-（目前只有 `PER_SESSION_ONLY`）。原因碼的文案只在 web `core/checkin-cards.service.ts` 的 `CARD_BLOCKED_TEXT`。
+**一筆報名都沒有、有已排定或已完成試聽**的學生也不發（擁有者 12-24，#3230）：報名後恢復可發；已有報名又來試聽別科的照報名判。
 
-- `POST /print`：單人或整批都不用發 → 409 `PER_SESSION_ONLY`；批次裡只有部分 → 略過，列在 `skipped`（每人帶 `reason`）。補發同樣 409。**作廢不受限**
+看學生的全部在籍班級，不依操作者的分校範圍濾。判準只有一支：`lib/checkin-cards.ts` 的 `cardBlockedReason`，回原因碼
+（`PER_SESSION_ONLY`、`TRIAL_ONLY`）。原因碼的文案只在 web `core/checkin-cards.service.ts` 的 `CARD_BLOCKED_TEXT`。
+
+- `POST /print`：單人或整批都不用發 → 409，`code` 就是原因碼；批次裡只有部分 → 略過，列在 `skipped`（每人帶 `reason`）。補發同樣 409。**作廢不受限**
 - `GET /students/{studentId}` 與學生列表（只給管理員）帶 `cardBlockedReason`
-- 列選單「列印到班卡」、學生詳情「補發到班卡」反灰，項目旁寫「這間分校採隨堂點名，不用到班卡」；詳情「到班卡」欄同一句，
+- 列選單「列印到班卡」、學生詳情「補發到班卡」反灰，項目旁寫「這間分校採隨堂點名，不用到班卡」或「試聽生不發卡，報名後再發」；詳情「到班卡」欄同一句，
   手上還有有效卡時接在末四碼後面。「發到班卡」對話框寫略過幾位與原因，張數不含他們
 
 ## 停用學生（#2706）

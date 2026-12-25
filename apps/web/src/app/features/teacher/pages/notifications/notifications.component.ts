@@ -1,4 +1,6 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, viewChild } from '@angular/core';
+
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { AnnouncementInboxComponent } from '@shared/components/announcement-inbox/announcement-inbox.component';
@@ -16,6 +18,15 @@ import { AnnouncementInboxComponent } from '@shared/components/announcement-inbo
   template: `<app-announcement-inbox [heading]="page().label" />`,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class NotificationsComponent {
+export class NotificationsComponent implements TabLifecycle {
   readonly page = input.required<RouteObj>();
+  private readonly inbox = viewChild(AnnouncementInboxComponent);
+
+  /** 底部列分頁常駐（#3195）：收件匣沒有自動刷新，離開時沒有東西要停 */
+  onTabPause(): void {}
+
+  /** 回來：收件匣安靜重抓 */
+  onTabResume(): void {
+    this.inbox()?.reload();
+  }
 }

@@ -54,6 +54,8 @@ export class DailyCheckinsService {
     campusId?: string;
     /** 到班來源（#1100 #52）：掃碼站帶 `scan`；沒帶後端當 manual（機台帳號後端一律 scan） */
     source?: 'scan' | 'manual';
+    /** 補登時勾的堂次（#3227）：只有這幾堂記出席；沒帶＝今天還沒下課的課 */
+    sessionIds?: string[];
   }): Observable<DailyCheckinConfirmation> {
     return this.http.post<DailyCheckinConfirmation>(this.base, input);
   }
