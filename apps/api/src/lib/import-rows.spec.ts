@@ -58,6 +58,19 @@ describe('匯入檔列跟列的比對（#3301）', () => {
     ).toEqual({ dup: [[2, 0]], errors: [] });
   });
 
+  it('把電話和 Email 串起來的那列放最後，前面兩列也要併成同一位（不能只併到其中一列）', () => {
+    const parentEmail = 'wang@example.com';
+    expect(
+      check([row(), row({ parentPhone: undefined, parentEmail }), row({ parentEmail })]),
+    ).toEqual({
+      dup: [
+        [1, 0],
+        [2, 0],
+      ],
+      errors: [],
+    });
+  });
+
   it('同電話但家長姓名不同 → 後面那列是錯誤列；帶了序號就用序號說', () => {
     expect(check([row({ rowNumber: 4 }), row({ rowNumber: 9, parentName: '李大華' })])).toEqual({
       dup: [],
