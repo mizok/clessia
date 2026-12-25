@@ -12,7 +12,8 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  *
  * fixture（月繳 3,000、2026-01-01 起、都是 active）：
  * - 甲在「寒假班」，班 2/10 結束 → 3 月整個月在結束日之後：預覽不列、開帳不開
- * - 乙、丙在「衝刺班」，班 3/10 結束，3 月有 3/3、3/10 兩堂（3/17 停課、3/24 在結束日之後不算）
+ * - 乙、丙在「衝刺班」，班 3/10 結束，3 月有 3/3、3/10 兩堂（3/5 停課不算；3/24 在結束日之後不算）。
+ *   停課那堂刻意排在結束日**之前**：排在之後會被「到結束日為止」先濾掉，拿掉停課條件也測不出來（#3388 G6）
  *   → 照原價各 3,000，預覽 `endingClasses` 一列：結束日 3/10、2 堂、2 筆報名
  * - 丁在「常態班」，沒有結束日 → 照舊
  */
@@ -117,7 +118,7 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
     for (const [date, status] of [
       ['2026-03-03', 'scheduled'],
       ['2026-03-10', 'scheduled'],
-      ['2026-03-17', 'cancelled'],
+      ['2026-03-05', 'cancelled'],
       ['2026-03-24', 'scheduled'],
     ] as const) {
       await q(
@@ -189,7 +190,7 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
     expect(await marchTuition()).toEqual({});
   });
 
-  it('預覽（按天）：堂數另外查，結果一樣', async () => {
+  it('預覽（按天）：堂數另外查，結束日前那堂停課不算（#3388 G6）', async () => {
     await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     try {
       const r = await call('/preview', { periodMonth: '2026-03' });
