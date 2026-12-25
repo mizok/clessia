@@ -13,7 +13,7 @@ export const INVOICE_SELECT =
   'id, org_id, invoice_no, student_id, issued_at, due_date, note, created_by, created_at, updated_at,' +
   ' voided_at, voided_by, void_reason,' +
   ' students(name, grade),' +
-  ' invoice_items(id, type, enrollment_id, amount, billing_period_id, period_month, note, created_at, enrollments(status, classes(name)), billing_periods(name)),' +
+  ' invoice_items(id, type, enrollment_id, amount, billing_period_id, period_month, note, refund_payment_id, released_sessions, created_at, enrollments(status, classes(name)), billing_periods(name)),' +
   ' payment_records(id, kind, amount, method, paid_at, proof_path, receipt_no, note, recorded_by, created_at)';
 
 type ItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'adjustment' | 'trial';
@@ -45,6 +45,10 @@ export function toInvoiceResponse(row: Record<string, unknown>) {
     enrollmentStatus: (item['enrollments'] as { status?: EnrollmentStatus } | null)?.status ?? null,
     // 期繳明細的期名（12-11 帳單詳情重排）：說明欄寫期名，不寫期間 id；月繳、餐費等 null
     billingPeriodName: (item['billing_periods'] as { name?: string } | null)?.name ?? null,
+    /** 退費選「不收了」補的那列（#3297 R22）：是哪一筆退費寫的；顯示「已退費，不用再繳」不寫「折扣」 */
+    refundPaymentId: (item['refund_payment_id'] as string | null) ?? null,
+    /** 那列一起扣掉的堂數（堂數制）；其餘 null */
+    releasedSessions: (item['released_sessions'] as number | null) ?? null,
   }));
 
   const payments = rawPayments.map((payment) => ({

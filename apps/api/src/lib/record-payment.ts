@@ -2,6 +2,12 @@ import type { Pool, PoolClient } from 'pg';
 
 import { deriveInvoiceStatus, invoiceTotals, type PaymentRow } from './invoice-status';
 import { withTx } from './pg-tx';
+import {
+  applyWaiveInTx,
+  needsDisposition,
+  resolveWaiveEnrollment,
+  type RefundDisposition,
+} from './refund-disposition';
 
 /**
  * 記一筆收款或退費（#1778，設計稿 `kb/wiki/specs/admin/enrollment/payment-activation.md` §2.1）。
@@ -15,6 +21,9 @@ import { withTx } from './pg-tx';
  * 3. 帶入的家長回報、或推導後繳清時這張單上還在等確認的回報 → `confirmed`（#3216）
  *
  * 退費不倒轉（Q3）。帳單的分校範圍由呼叫端先查（`findScopedInvoice`），這裡只守 org。
+ *
+ * 退費退完還欠錢時要選這張帳單怎麼辦（#3297 R22，`lib/refund-disposition.ts`）：沒選回
+ * `disposition-required`、整筆不寫；「不收了」同一個交易補負明細（堂數制一起扣堂）。
  */
 
 export interface RecordPaymentInput {
@@ -31,6 +40,12 @@ export interface RecordPaymentInput {
   readonly paymentReportId?: string | null;
   /** 報名轉正式的 `status_changed_at`（台北今天），由呼叫端給 —— 這裡不碰時鐘 */
   readonly today: string;
+  /** 只用在退費、且退完還欠錢時（R22）：不收了／收錯了要重收 */
+  readonly disposition?: RefundDisposition | null;
+  /** 「不收了」退的是哪一班的錢；一張帳單多班時必填 */
+  readonly enrollmentId?: string | null;
+  /** 堂數制「不收了」扣幾堂；不給照金額換算 */
+  readonly releasedSessions?: number | null;
 }
 
 export interface ChangedRow {
@@ -51,11 +66,17 @@ export type RecordPaymentOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'voided' }
   | { readonly status: 'refund-exceeds-paid'; readonly net: number }
+  /** 退完還欠錢、沒選怎麼辦（R22）：整筆不寫 */
+  | { readonly status: 'disposition-required' }
+  | { readonly status: 'enrollment-required' }
+  | { readonly status: 'enrollment-not-on-invoice' }
   | {
       readonly status: 'done';
       readonly paymentId: string;
       readonly activated: readonly ActivatedRow[];
       readonly completed: readonly ChangedRow[];
+      /** 退費選了「不收了」：少收多少、扣了幾堂（其餘情況不帶） */
+      readonly waived?: { readonly amount: number; readonly releasedSessions: number };
     };
 
 const toChanged = (r: Record<string, unknown>): ChangedRow => ({
@@ -102,9 +123,24 @@ export async function recordPaymentInTx(
     kind: r.kind,
     amount: Number(r.amount),
   }));
+  let waive: { total: number; netAfter: number; enrollmentId: string | null } | null = null;
   if (input.kind === 'refund') {
     const { net } = invoiceTotals([], payments);
     if (input.amount > net) return { status: 'refund-exceeds-paid', net };
+    const totalRow = await db.query<{ total: string }>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM invoice_items WHERE invoice_id = $1`,
+      [invoiceId],
+    );
+    const total = Number(totalRow.rows[0]!.total);
+    const netAfter = net - input.amount;
+    if (needsDisposition(total, netAfter)) {
+      if (!input.disposition) return { status: 'disposition-required' };
+      if (input.disposition === 'waive') {
+        const resolved = await resolveWaiveEnrollment(db, invoiceId, input.enrollmentId ?? null);
+        if (typeof resolved === 'string') return { status: resolved };
+        waive = { total, netAfter, enrollmentId: resolved.enrollmentId };
+      }
+    }
   }
 
   const ins = await db.query<{ id: string }>(
@@ -124,7 +160,28 @@ export async function recordPaymentInTx(
     ],
   );
   const paymentId = ins.rows[0]!.id;
-  if (input.kind === 'refund') return { status: 'done', paymentId, activated: [], completed: [] };
+  if (input.kind === 'refund') {
+    if (!waive) return { status: 'done', paymentId, activated: [], completed: [] };
+    const w = await applyWaiveInTx(db, {
+      orgId,
+      invoiceId,
+      paymentId,
+      refundAmount: input.amount,
+      total: waive.total,
+      netAfterRefund: waive.netAfter,
+      enrollmentId: waive.enrollmentId,
+      releasedSessions: input.releasedSessions ?? null,
+    });
+    // 報名上面已經 resolve 過，這裡不會再是選班的錯
+    if (w.status !== 'done') throw new Error(`[record-payment] waive ${w.status}`);
+    return {
+      status: 'done',
+      paymentId,
+      activated: [],
+      completed: [],
+      waived: { amount: w.amount, releasedSessions: w.releasedSessions },
+    };
+  }
 
   const activated = await activatePendingOnInvoice(db, orgId, invoiceId, input.today);
 
