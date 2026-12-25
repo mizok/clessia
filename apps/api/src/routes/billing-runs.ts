@@ -14,7 +14,7 @@ import {
   type MealItemAnomaly,
   type TuitionCandidate,
 } from '../lib/billing-run';
-import { DbUuidSchema } from '../lib/validation';
+import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
 import { INVOICE_SCOPE_EMBED, invoiceInScope } from '../lib/invoice-campus-scope';
 import { monthRunNote, PERIOD_RUN_NOTE_LIKE, periodRunNote } from '../lib/billing-run-note';
@@ -606,8 +606,8 @@ async function keepInScope(
 
 const RunBodySchema = z
   .object({
-    /** 月 run：`2026-03` 或 `2026-03-01` 都收 */
-    periodMonth: z.string().optional(),
+    /** 月 run */
+    periodMonth: YearMonthSchema.optional(),
     /** 期 run */
     billingPeriodId: DbUuidSchema.optional(),
     dueDate: z.string().date().optional(),
