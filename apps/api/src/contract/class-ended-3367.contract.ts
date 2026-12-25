@@ -402,17 +402,13 @@ run('已結束的班不能再加學生（#3367）', () => {
 
     it.each(['enroll', 'trial'] as const)('建家長附帶的 %s', async (kind) => {
       const classId = await klass(yesterday);
-      const [user] = await q<{ user_id: string }>(
-        'select user_id from user_roles where role = $1 limit 1',
-        ['parent'],
-      );
       const abort = new Error('rollback');
       let got: unknown;
       // 看完結果就丟例外回滾：借用的帳號不留下任何東西
       await withTx(pool!, async (db) => {
         got = await writeParentRows(db, {
           orgId: ctx.orgId,
-          userId: user!.user_id,
+          userId: ctx.userId,
           actorId: ctx.userId,
           name: '借用帳號',
           notes: null,
