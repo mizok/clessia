@@ -76,7 +76,7 @@ const REQUESTER = `requester:ba_user!requested_by(phone, parents(name, org_id))`
 export const SELECT = {
   enrollment: `id, status, preferred_start_date, note, reject_reason, requested_by, created_at,
     student_id, class_id, billing_mode, students(name),
-    classes(name, campus_id, default_fee_template_id, campuses(name)), ${REQUESTER}`,
+    classes(name, campus_id, end_date, default_fee_template_id, campuses(name)), ${REQUESTER}`,
   trial: `id, status, preferred_times, note, requested_by, created_at,
     course_id, class_id, invoice_id, trial_class:classes(name),
     trial_sessions(sessions(id, session_date, start_time, end_time, status)),
@@ -126,6 +126,8 @@ const RequestSchema = z
     rejectReason: z.string().nullable(),
     /** 報名才有（核准對話框用，#1726）：開課班、家長選的繳費週期、班級預設價目表（只用於預選） */
     classId: z.string().nullable(),
+    /** 報名才有：班的結束日，生效起不能晚於它（#3392） */
+    classEndDate: z.string().nullable(),
     billingMode: z.enum(['monthly', 'period', 'session_pack']).nullable(),
     defaultFeeTemplateId: z.string().nullable(),
     /** 試聽才有：申請的課程（安排對話框用它列班）；報名、續課是 null */
@@ -231,6 +233,8 @@ function toResponse(kind: Kind, row: Row, orgId: string) {
     note: (row['note'] as string | null) ?? null,
     rejectReason: (row['reject_reason'] as string | null) ?? null,
     classId: (row['class_id'] as string | null | undefined) ?? null,
+    classEndDate:
+      kind === 'enrollment' ? ((target?.['end_date'] as string | null | undefined) ?? null) : null,
     billingMode:
       (row['billing_mode'] as 'monthly' | 'period' | 'session_pack' | null | undefined) ?? null,
     defaultFeeTemplateId:

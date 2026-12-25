@@ -36,6 +36,7 @@ const req = (extra: Partial<ParentRequest> = {}): ParentRequest => ({
   rejectReason: null,
   classId: 'cls-1',
   billingMode: 'monthly',
+  classEndDate: null,
   defaultFeeTemplateId: null,
   courseId: null,
   trial: null,
@@ -587,6 +588,28 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
         },
       },
     }));
+
+  it('家長的期望開始日晚於班結束日：一打開就在欄位旁說、不能核准；改成結束當天可以（#3392）', async () => {
+    const { c, el, parents, render, click, hint } = await setup(
+      req({ defaultFeeTemplateId: 'm1', classEndDate: '2026-11-10' }),
+    );
+    await render();
+    const error = () => el.querySelector('[data-testid="approve-from-error"]')?.textContent?.trim();
+    expect(el.querySelector('#approve-from')!.getAttribute('max')).toBe('2026-11-10');
+    expect(error()).toBe('這班 11/10 結束，開始日不能晚於 11/10');
+    expect(hint()).toBe('生效起不能晚於班級結束日');
+    expect(el.querySelector('[data-testid="hint-step"]')!.textContent!.trim()).toBe(
+      '生效起不能晚於班級結束日',
+    );
+    click('submit');
+    expect(parents.approve).not.toHaveBeenCalled();
+
+    c.effectiveFrom.set('2026-11-10');
+    await render();
+    expect(error()).toBeUndefined();
+    click('submit');
+    expect(parents.approve).toHaveBeenCalledTimes(1);
+  });
 
   it('班已結束（#3367）：照伺服器的話說哪天結束', async () => {
     const { parents, render, click, hint } = await setup(req({ defaultFeeTemplateId: 'm1' }));
