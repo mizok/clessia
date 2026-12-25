@@ -530,7 +530,10 @@ async function planRun(
   const endingRows = plannedTuition
     .map((t) => rowById.get(t.enrollmentId)!)
     .filter((row) =>
-      classEndsWithin((row['classes'] as { end_date: string | null }).end_date, range),
+      classEndsWithin(
+        (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
+        range,
+      ),
     );
   const endingClassOf = new Map<string, EndingClass>();
   if (endingRows.length > 0) {
