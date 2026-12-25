@@ -87,14 +87,14 @@ describe('PushSettingsComponent', () => {
     await settle(fixture);
     expect(el.querySelectorAll('[data-testid="ios-steps"] li').length).toBe(3);
     expect(text(el)).toContain('iOS 16.4 以上');
-    expect(buttons(el)).not.toContain('開啟繳費提醒');
+    expect(buttons(el)).not.toContain('開啟手機通知');
     expect(el.querySelector('[data-testid="push-kinds"]')).toBeNull();
   });
 
   it('不支援：明講收不到，請改用電話 —— 不藏起來', async () => {
     const { fixture, el } = setup('unsupported');
     await settle(fixture);
-    expect(text(el)).toContain('這個瀏覽器收不到通知');
+    expect(text(el)).toContain('這個瀏覽器收不到手機通知');
     expect(el.querySelector('[data-testid="push-kinds"]')).toBeNull();
   });
 
@@ -104,12 +104,12 @@ describe('PushSettingsComponent', () => {
     expect(text(el)).toContain('還沒有開啟手機通知');
   });
 
-  it('尚未決定：一顆「開啟繳費提醒」，按了才要權限', async () => {
+  it('尚未決定：一顆「開啟手機通知」，按了才要權限', async () => {
     const { fixture, el, push } = setup('default');
     await settle(fixture);
     expect(push.enable).not.toHaveBeenCalled();
     const btn = Array.from(el.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('開啟繳費提醒'),
+      b.textContent?.includes('開啟手機通知'),
     )!;
     btn.click();
     expect(push.enable).toHaveBeenCalledTimes(1);
@@ -179,54 +179,64 @@ describe('PushSettingsComponent', () => {
     expect(cmp.preferences().find((p) => p.kind === 'invoice_due')?.enabled).toBe(true);
   });
 
-  // #2862：聯絡簿發布關掉＝通知中心也不會有 —— 跟推播無關，推播用不了也要看得到、文案講清楚
-  describe('聯絡簿發布的開關（#2862）', () => {
-    const withBook = (role: 'parent' | 'student', enabled = true) =>
-      vi.fn(() =>
-        of({
-          role,
-          preferences: [
-            ...(role === 'parent'
-              ? [
-                  { kind: 'invoice_due', enabled: true },
-                  { kind: 'invoice_overdue', enabled: true },
-                ]
-              : []),
-            { kind: 'contact_book_published', enabled },
-          ],
-        }),
-      );
+  // R46（#3399）：只剩一段，關掉的都只是手機不跳
+  describe('手機要跳哪些事', () => {
+    const prefs = vi.fn(() =>
+      of({
+        role: 'parent',
+        preferences: [
+          { kind: 'contact_book_published', enabled: true },
+          { kind: 'arrival_notice', enabled: true },
+          { kind: 'invoice_due', enabled: true },
+          { kind: 'enrollment_approved', enabled: true },
+          { kind: 'enrollment_completed', enabled: false },
+        ],
+      }),
+    );
 
-    it('推播用不了（不支援）也顯示，寫明關掉就完全收不到；推播類開關照舊不顯示', async () => {
-      const { fixture, el } = setup('unsupported', { preferences: withBook('parent') });
+    it('API 給的每一種都有開關（含聯絡簿、報名），沒有「站內通知」段；停課調課寫明不能關', async () => {
+      const { fixture, el } = setup('enabled', { preferences: prefs });
       await settle(fixture);
-      expect(el.querySelector('[data-testid="inbox-kinds"]')).not.toBeNull();
-      expect(text(el)).toContain('聯絡簿發布');
-      expect(el.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
-        '關掉就完全收不到：通知中心也不會有',
+      const labels = Array.from(el.querySelectorAll('[data-testid="push-kinds"] label')).map((l) =>
+        l.textContent?.trim(),
       );
-      expect(el.querySelector('[data-testid="push-kinds"]')).toBeNull();
+      expect(labels).toEqual(['聯絡簿發布', '到班通知', '帳單即將到期', '報名核准', '報名完成']);
+      expect(text(el)).not.toContain('站內通知');
+      const note = el.querySelector('[data-testid="push-kinds-note"]')!.textContent;
+      expect(note).toContain('停課、調課一定會跳，不能關');
+      expect(note).toContain('晚上 10 點到早上 7 點不跳');
     });
 
-    it('推播開著：聯絡簿發布不混進「只是手機不跳」那組', async () => {
-      const { fixture, el } = setup('enabled', { preferences: withBook('parent') });
-      await settle(fixture);
-      const pushKinds = el.querySelector('[data-testid="push-kinds"]')!;
-      expect(pushKinds.textContent).toContain('帳單即將到期');
-      expect(pushKinds.textContent).not.toContain('聯絡簿發布');
-    });
+    it.each(['default', 'off', 'denied', 'push-blocked', 'unsupported'] as const)(
+      '推播沒開（%s）：開關不出現（不然看起來是開著的）',
+      async (state) => {
+        const { fixture, el } = setup(state, { preferences: prefs });
+        await settle(fixture);
+        expect(el.querySelector('[data-testid="push-kinds"]')).toBeNull();
+      },
+    );
 
-    it('學生本人：讀寫 student 那組偏好', async () => {
-      const save = vi.fn(() =>
-        of({ role: 'student', preferences: [{ kind: 'contact_book_published', enabled: false }] }),
-      );
+    it('學生本人：一樣可以開手機通知，說明不提帳單；讀寫 student 那組偏好', async () => {
+      const save = vi.fn(() => of({ role: 'student', preferences: [] }));
       const { fixture, el, push } = setup(
-        'unsupported',
-        { preferences: withBook('student'), savePreferences: save },
+        'default',
+        {
+          preferences: vi.fn(() =>
+            of({
+              role: 'student',
+              preferences: [{ kind: 'contact_book_published', enabled: true }],
+            }),
+          ),
+          savePreferences: save,
+        },
         'student',
       );
       await settle(fixture);
+      expect(push.refresh).toHaveBeenCalled();
       expect(push.preferences).toHaveBeenCalledWith('student');
+      expect(buttons(el)).toContain('開啟手機通知');
+      expect(text(el)).toContain('停課、調課');
+      expect(text(el)).not.toContain('帳單');
       (
         fixture.componentInstance as unknown as {
           togglePreference: (k: string, v: boolean) => void;
@@ -235,87 +245,6 @@ describe('PushSettingsComponent', () => {
       expect(save).toHaveBeenCalledWith('student', [
         { kind: 'contact_book_published', enabled: false },
       ]);
-      expect(el.querySelector('[data-testid="inbox-kinds"]')).not.toBeNull();
     });
-
-    // #2924 S11：學生沒有會推播的種類 —— 只有站內那段，不問裝置、不放推播段
-    it('學生本人：只有「站內通知」一段，沒有「手機推播」、不讀裝置狀態', async () => {
-      const { fixture, el, push } = setup(
-        'default',
-        { preferences: withBook('student') },
-        'student',
-      );
-      await settle(fixture);
-      expect(el.querySelector('[data-testid="inbox-section"] h3')?.textContent).toBe('站內通知');
-      expect(el.querySelector('[data-testid="push-section"]')).toBeNull();
-      expect(buttons(el)).not.toContain('開啟繳費提醒');
-      expect(push.refresh).not.toHaveBeenCalled();
-    });
-  });
-
-  // #3276：到班通知跟聯絡簿同一種意思——關掉＝完全收不到，所以放「站內通知」段、各自一句說明
-  it('家長：「到班通知」在站內通知段、說明寫關掉去哪裡看；不混進手機推播那組', async () => {
-    const { fixture, el } = setup('enabled', {
-      preferences: vi.fn(() =>
-        of({
-          role: 'parent',
-          preferences: [
-            { kind: 'invoice_due', enabled: true },
-            { kind: 'contact_book_published', enabled: true },
-            { kind: 'arrival_notice', enabled: true },
-          ],
-        }),
-      ),
-    });
-    await settle(fixture);
-    const rows = Array.from(el.querySelectorAll('[data-testid="inbox-kinds"]'));
-    expect(rows.map((r) => r.querySelector('label')?.textContent?.trim())).toEqual([
-      '聯絡簿發布',
-      '到班通知',
-    ]);
-    expect(rows[1]!.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
-      '孩子刷卡或老師標記到班時通知你。關掉就完全收不到：通知中心也不會有，要自己到到班紀錄看。',
-    );
-    expect(rows[0]!.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
-      '要自己到聯絡簿看',
-    );
-    expect(el.querySelector('[data-testid="push-kinds"]')!.textContent).not.toContain('到班通知');
-  });
-
-  // #2924 P3：一個彈窗兩種意思，分兩段寫；推播還沒開時不擺看起來「開著」的開關
-  describe('站內通知／手機推播分兩段', () => {
-    const both = vi.fn(() =>
-      of({
-        role: 'parent',
-        preferences: [
-          { kind: 'invoice_due', enabled: true },
-          { kind: 'invoice_overdue', enabled: true },
-          { kind: 'contact_book_published', enabled: true },
-        ],
-      }),
-    );
-
-    it('家長：先「站內通知」（聯絡簿發布）、再「手機推播」（帳單）', async () => {
-      const { fixture, el } = setup('enabled', { preferences: both });
-      await settle(fixture);
-      const heads = Array.from(el.querySelectorAll('h3')).map((h) => h.textContent?.trim());
-      expect(heads.slice(0, 2)).toEqual(['站內通知', '手機推播']);
-      expect(el.querySelector('[data-testid="inbox-section"]')!.textContent).toContain(
-        '聯絡簿發布',
-      );
-      expect(el.querySelector('[data-testid="push-section"]')!.textContent).toContain(
-        '帳單即將到期',
-      );
-    });
-
-    it.each(['default', 'off', 'denied', 'push-blocked'] as const)(
-      '推播沒開（%s）：帳單開關不出現（不然看起來是開著的）',
-      async (state) => {
-        const { fixture, el } = setup(state, { preferences: both });
-        await settle(fixture);
-        expect(el.querySelector('[data-testid="push-kinds"]')).toBeNull();
-        expect(el.querySelector('[data-testid="inbox-kinds"]')).not.toBeNull();
-      },
-    );
   });
 });

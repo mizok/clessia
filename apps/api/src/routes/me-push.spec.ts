@@ -251,12 +251,12 @@ describe('通知偏好', () => {
     expect(await res.json()).toEqual({
       role: 'parent',
       preferences: [
+        { kind: 'contact_book_published', enabled: true },
+        { kind: 'arrival_notice', enabled: true },
         { kind: 'invoice_due', enabled: false },
         { kind: 'invoice_overdue', enabled: true },
-        // #2862：聯絡簿發布也能關（關掉連站內都不寫）
-        { kind: 'contact_book_published', enabled: true },
-        // #3276：到班通知同樣關掉＝站內與推播都不收
-        { kind: 'arrival_notice', enabled: true },
+        { kind: 'enrollment_approved', enabled: true },
+        { kind: 'enrollment_completed', enabled: true },
       ],
     });
   });
@@ -277,6 +277,16 @@ describe('通知偏好', () => {
         enabled: false,
       }),
     ]);
+  });
+
+  it('停課、調課不能關（R46，#3399）：想關 → 400，什麼都沒寫', async () => {
+    const db = memoryDb();
+    const res = await app(db)('PUT', '/notification-preferences', {
+      role: 'parent',
+      preferences: [{ kind: 'schedule_change', enabled: false }],
+    });
+    expect(res.status).toBe(400);
+    expect(db.tables['notification_preferences']).toEqual([]);
   });
 
   it('沒有 parent 身分 → 403，什麼都沒寫', async () => {

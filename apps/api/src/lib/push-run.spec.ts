@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
-import { reminderPayload, runPush } from './push-run';
+import { reminderPayload, runPush, type PushRunOptions } from './push-run';
 import { toB64u } from './web-push';
 
 /**
@@ -90,7 +90,13 @@ function fakePool(pending: Row[], fail?: RegExp, digests = 0) {
   return { pool, sent, find };
 }
 
-async function run(pending: Row[], status: (url: string) => number, batchSize = 10, fail?: RegExp) {
+async function run(
+  pending: Row[],
+  status: (url: string) => number,
+  batchSize = 10,
+  fail?: RegExp,
+  opts: Partial<PushRunOptions> = {},
+) {
   const db = fakePool(pending, fail);
   const urls: string[] = [];
   const auths: string[] = [];
@@ -106,6 +112,7 @@ async function run(pending: Row[], status: (url: string) => number, batchSize = 
       auths.push((init.headers as Record<string, string>)['Authorization']!);
       return { status: status(url) };
     },
+    ...opts,
   });
   return { result, urls, auths, signals, ...db };
 }
@@ -193,7 +200,7 @@ describe('runPush —— push_status 狀態機（#1661，#1626 改版）', () =>
     const { find } = await run([sub('d1', 's1')], () => 201);
     const skip = find(/push_error = CASE/)[0]!;
     expect(skip.sql).toMatch(/WHEN NOT \(n\.role::text = ANY\(\$2\)\) THEN 'ROLE_PUSH_DISABLED'/);
-    expect(skip.params).toEqual([null, ['parent', 'student']]);
+    expect(skip.params?.slice(0, 2)).toEqual([null, ['parent', 'student']]);
     const claim = find(/FOR UPDATE SKIP LOCKED/)[0]!;
     expect(claim.sql).toMatch(/role::text = ANY\(\$3\)/);
     expect(claim.params?.[2]).toEqual(['parent', 'student']);
@@ -248,6 +255,16 @@ describe('runPush —— push_status 狀態機（#1661，#1626 改版）', () =>
     const { find } = await run([sub('d1', 's1')], () => 201);
     const select = find(/FOR UPDATE SKIP LOCKED/)[0]!;
     expect(select.sql).toMatch(/WHERE push_status = 'pending'/);
+  });
+
+  it('只送出（#3399）：照送、照標 skipped，不排入提醒與摘要、不清舊', async () => {
+    const { result, find, urls } = await run([sub('d1', 's1')], () => 201, 10, undefined, {
+      sendOnly: true,
+    });
+    expect(urls).toHaveLength(1);
+    expect(result).toMatchObject({ enqueued: 0, digests: 0, delivered: 1, purged: 0 });
+    expect(find(/push_error = CASE/)).toHaveLength(1);
+    expect(find(/FROM organizations|SAVEPOINT|DELETE FROM notifications/)).toEqual([]);
   });
 
   it('每一次 fetch 都帶逾時的 AbortSignal', async () => {

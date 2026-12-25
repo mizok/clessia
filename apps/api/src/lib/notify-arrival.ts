@@ -15,8 +15,7 @@ import { waitUntilFrom } from './wait-until';
  *   等 `ARRIVAL_DELAY_MS`（老師的復原時間，`arrival-roster-sheet` 的 `UNDO_SECONDS`）之後**用卡 id 重查**，
  *   卡還在才寫 —— 10 秒內復原的卡已經刪了，什麼都不發
  * - **收件人**：該生 active、有帳號、有 parent 角色的家長；學生本人不收（`specs/parent/notifications.md`）
- * - **偏好關掉＝不寫**（同 contact_book_published）：站內與推播都不收
- * - 寫完**直接推播**（`pushNotifications`），不等排程
+ * - 寫完**直接推播**（`pushNotifications`），不等排程；偏好關掉的只是手機不跳、站內照寫，夜間順延到 7 點（R46，#3399）
  * - **更正**：當天取消那張卡（管理端 DELETE、老師復原），而那位家長收過這張卡的到班通知 → 補一則
  * - **去重鍵帶「第幾次」**（計畫席 12-24）：`<日期>:<分校>:<學生>:<n>`，n＝這位家長這天這分校已收到幾則更正。
  *   同一張卡重刷不重發；取消後再刷是第 n+1 次，會再發一則到班。推播 topic 同一個學生共用，
@@ -136,10 +135,7 @@ export async function writeArrivalNotices(
      JOIN parent_student_relations r ON r.student_id = dc.student_id
      JOIN parents p ON p.id = r.parent_id AND p.org_id = dc.org_id AND p.status = 'active' AND p.user_id IS NOT NULL
      WHERE dc.id = $1 AND dc.org_id = $2 AND dc.checkin_date = $3::date
-       AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = p.user_id AND ur.role = 'parent')
-       AND NOT EXISTS (SELECT 1 FROM notification_preferences np
-                       WHERE np.user_id = p.user_id AND np.org_id = dc.org_id AND np.role = 'parent'
-                         AND np.kind = '${ARRIVAL_NOTICE}' AND NOT np.enabled)`,
+       AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = p.user_id AND ur.role = 'parent')`,
     [card.id, card.orgId, today, `${CANCEL_PREFIX}${k}:`],
   );
   return insert(
