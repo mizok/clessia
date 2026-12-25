@@ -26,6 +26,15 @@ import { planBatchUpdateTime } from '../domain/session-assignment/batch-update-t
 import { toWeekdayFromString } from '../domain/session-assignment/time-utils';
 import { inChunks } from '../lib/in-chunks';
 import { writeSessionBatch } from '../lib/session-batch-write';
+import {
+  backfillMovedSessions,
+  clearedAttendanceDetails,
+  isAttendanceTaken,
+  isSessionHeld,
+  loadSessionAttendance,
+  SESSION_HELD_MESSAGE,
+  toSlot,
+} from '../lib/session-move-attendance';
 import type { Context } from 'hono';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { hasSessionEndedByNow } from '../lib/session-end-time';
@@ -355,6 +364,7 @@ const BatchSessionConflictSchema = z
       'same_teacher',
       'teacher_not_eligible',
       'no_change',
+      'already_held',
     ]),
     detail: z.string(),
     conflictingSessionId: DbUuidSchema.optional(),
@@ -432,7 +442,8 @@ type BatchSessionConflictReason =
   | 'unassigned'
   | 'same_teacher'
   | 'teacher_not_eligible'
-  | 'no_change';
+  | 'no_change'
+  | 'already_held';
 
 interface BatchSessionConflictItem {
   readonly sessionId: string;
@@ -886,7 +897,7 @@ async function runSessionBatchWrite(
     if ((err as { code?: string }).code === '23505') {
       return c.json({ error: '同班級於此時段已有課堂', code: 'CLASS_CONFLICT' }, 409);
     }
-    return c.json({ error: '批次寫入失敗', code: failCode }, 500);
+    return c.json({ error: '寫入失敗，課堂沒有更動', code: failCode }, 500);
   }
 }
 
@@ -2677,8 +2688,22 @@ app.openapi(rescheduleSessionRoute, async (c) => {
     return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
   }
 
-  if (sessionState.status !== 'scheduled') {
-    return c.json({ error: '僅可調整狀態為「scheduled」的課堂', code: 'STATUS_NOT_EDITABLE' }, 409);
+  if (sessionState.status === 'cancelled') {
+    return c.json({ error: '停課的課堂不能調課', code: 'STATUS_NOT_EDITABLE' }, 409);
+  }
+
+  const before = {
+    id,
+    sessionDate: sessionState.sessionDate,
+    startTime: sessionState.startTime,
+    endTime: sessionState.endTime,
+  };
+  const attendance = await loadSessionAttendance(supabase, orgId, [id]);
+  if (attendance.error) {
+    return c.json({ error: attendance.error.message, code: 'DB_ERROR' }, 500);
+  }
+  if (isSessionHeld({ ...before, status: sessionState.status }, attendance.of(id))) {
+    return c.json({ error: SESSION_HELD_MESSAGE, code: 'SESSION_HELD' }, 409);
   }
 
   const newStartTime = normalizeTime(body.newStartTime);
@@ -2759,44 +2784,42 @@ app.openapi(rescheduleSessionRoute, async (c) => {
     return c.json({ error: '老師於此時段已有其他課堂', code: 'TEACHER_CONFLICT' }, 409);
   }
 
-  const { data: updatedSession, error: updateError } = await supabase
-    .from('sessions')
-    .update({
-      session_date: body.newSessionDate,
-      start_time: newStartTime,
-      end_time: newEndTime,
-    })
-    .eq('id', id)
-    .eq('org_id', orgId)
-    .select('id')
-    .maybeSingle();
-
-  if (updateError) {
-    return c.json({ error: updateError.message, code: 'DB_ERROR' }, 500);
-  }
-  if (!updatedSession) {
-    return c.json({ error: '更新失敗', code: 'UPDATE_FAILED' }, 400);
-  }
-
   const actorName = await loadDisplayName(supabase, orgId, userId);
 
-  const { error: insertError } = await supabase.from('schedule_changes').insert(
-    buildSingleSessionChangeInsert({
-      orgId,
-      sessionId: id,
-      changeType: 'reschedule',
-      sessionState,
-      createdByName: actorName,
-      reason: body.reason ?? null,
-      newSessionDate: body.newSessionDate,
-      newStartTime,
-      newEndTime,
-    }),
+  // 改課堂、請假重算、流水同一筆交易（#3238）；改到別天時出勤由觸發器清掉
+  const failed = await runSessionBatchWrite(
+    c,
+    orgId,
+    {
+      updates: [
+        {
+          ids: [id],
+          set: {
+            session_date: body.newSessionDate,
+            start_time: newStartTime,
+            end_time: newEndTime,
+          },
+        },
+      ],
+      moved: { recordedBy: userId, before: [before] },
+      changes: [
+        buildSingleSessionChangeInsert({
+          orgId,
+          sessionId: id,
+          changeType: 'reschedule',
+          sessionState,
+          createdByName: actorName,
+          reason: body.reason ?? null,
+          newSessionDate: body.newSessionDate,
+          newStartTime,
+          newEndTime,
+        }),
+      ],
+    },
+    'reschedule',
   );
-
-  if (insertError) {
-    return c.json({ error: insertError.message, code: 'DB_ERROR' }, 500);
-  }
+  if (failed) return failed as never; // 409／500，見 runSessionBatchWrite
+  await backfillMovedSessions(supabase, orgId, [{ id, newDate: body.newSessionDate }]);
 
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
   await queueScheduleChangeNotice(c, [{ session_id: id, change_type: 'reschedule' }]);
@@ -2819,6 +2842,11 @@ app.openapi(rescheduleSessionRoute, async (c) => {
         newDate: body.newSessionDate,
         newStartTime: body.newStartTime,
         newEndTime: body.newEndTime,
+        // 改到別天清掉的原點名紀錄（#3238）
+        clearedAttendance:
+          body.newSessionDate === sessionState.sessionDate
+            ? []
+            : clearedAttendanceDetails([id], attendance.of),
       },
     },
     waitUntilFrom(c),
@@ -3688,6 +3716,15 @@ app.openapi(batchUpdateTimeRoute, async (c) => {
     teacher_id: string | null;
   }>;
 
+  const attendance = await loadSessionAttendance(
+    supabase,
+    orgId,
+    targetSessions.map((target) => target.id),
+  );
+  if (attendance.error) {
+    return c.json({ error: attendance.error.message, code: 'DB_ERROR' }, 500);
+  }
+
   const batchPlan = planBatchUpdateTime({
     newStartTime,
     newEndTime,
@@ -3697,6 +3734,7 @@ app.openapi(batchUpdateTimeRoute, async (c) => {
       teacherId: target.teacher_id,
       sessionDate: target.session_date,
       status: target.status,
+      held: isSessionHeld({ ...toSlot(target), status: target.status }, attendance.of(target.id)),
     })),
     existingClassPeers: classPeers.map((peer) => ({
       id: peer.id,
@@ -3752,10 +3790,22 @@ app.openapi(batchUpdateTimeRoute, async (c) => {
       {
         updates: [{ ids: processableIds, set: { start_time: newStartTime, end_time: newEndTime } }],
         changes,
+        moved: {
+          recordedBy: userId,
+          before: targetSessions.filter((t) => processableIds.includes(t.id)).map(toSlot),
+        },
       },
       'batch-update-time',
     );
     if (failed) return failed as never; // 409／500，見 runSessionBatchWrite
+
+    await backfillMovedSessions(
+      supabase,
+      orgId,
+      targetSessions
+        .filter((t) => processableIds.includes(t.id))
+        .map((t) => ({ id: t.id, newDate: t.session_date })),
+    );
 
     // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
     await queueScheduleChangeNotice(c, changes);
@@ -3821,6 +3871,8 @@ const BatchRescheduleResultSchema = BatchSessionActionResultSchema.extend({
       newEndTime: TimeSchema,
     }),
   ),
+  /** 其中幾堂已點名、改到別天會清掉（#3238） */
+  attendanceClearedCount: z.number(),
 }).openapi('SessionBatchRescheduleResult');
 
 const batchRescheduleRoute = createRoute({
@@ -3942,7 +3994,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
   const noChange = targets.filter((t) => {
     const l = landing.get(t.id)!;
     return (
-      t.status === 'scheduled' &&
+      t.status !== 'cancelled' &&
       l.date === t.session_date &&
       l.start === normalizeTime(t.start_time) &&
       l.end === normalizeTime(t.end_time)
@@ -3991,6 +4043,15 @@ app.openapi(batchRescheduleRoute, async (c) => {
     (row) => !movingIds.has(row['id'] as string),
   );
 
+  const attendance = await loadSessionAttendance(
+    supabase,
+    orgId,
+    movable.map((t) => t.id),
+  );
+  if (attendance.error) {
+    return c.json({ error: attendance.error.message, code: 'DB_ERROR' }, 500);
+  }
+
   const plan = planBatchUpdateTime({
     targetSessions: movable.map((t) => {
       const l = landing.get(t.id)!;
@@ -4000,6 +4061,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
         teacherId: t.teacher_id,
         sessionDate: t.session_date,
         status: t.status,
+        held: isSessionHeld({ ...toSlot(t), status: t.status }, attendance.of(t.id)),
         newSessionDate: l.date,
         newStartTime: l.start,
         newEndTime: l.end,
@@ -4041,6 +4103,13 @@ app.openapi(batchRescheduleRoute, async (c) => {
       newEndTime: toHHmm(l.end) ?? l.end,
     };
   });
+  // 改到別天、會清掉出勤的（同一天換時間的不算）
+  const changingDayIds = processable
+    .filter((t) => landing.get(t.id)!.date !== t.session_date)
+    .map((t) => t.id);
+  const attendanceClearedCount = changingDayIds.filter((sessionId) =>
+    isAttendanceTaken(attendance.of(sessionId)),
+  ).length;
   const skipped = uniqueSessionIds.length - processableIds.length;
 
   if (!dryRun && processable.length > 0) {
@@ -4102,11 +4171,18 @@ app.openapi(batchRescheduleRoute, async (c) => {
           return { ids, set: { session_date, start_time, end_time } };
         }),
         changes: changeRows,
+        moved: { recordedBy: userId, before: processable.map(toSlot) },
       },
       'batch-reschedule',
       'RESCHEDULE_UPDATE_FAILED',
     );
     if (failed) return failed as never; // 409／500，見 runSessionBatchWrite
+
+    await backfillMovedSessions(
+      supabase,
+      orgId,
+      processable.map((t) => ({ id: t.id, newDate: landing.get(t.id)!.date })),
+    );
 
     // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
     await queueScheduleChangeNotice(c, changeRows);
@@ -4125,6 +4201,8 @@ app.openapi(batchRescheduleRoute, async (c) => {
           skipped,
           dayOffset: body.dayOffset ?? null,
           targetWeekday: body.targetWeekday ?? null,
+          // 改到別天清掉的原點名紀錄（#3238）
+          clearedAttendance: clearedAttendanceDetails(changingDayIds, attendance.of),
         },
       },
       waitUntilFrom(c),
@@ -4138,6 +4216,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
       processableIds,
       conflicts,
       planned,
+      attendanceClearedCount,
       dryRun,
     },
     200,

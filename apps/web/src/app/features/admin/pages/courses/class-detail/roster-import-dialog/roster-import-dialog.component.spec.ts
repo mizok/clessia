@@ -1,6 +1,9 @@
 import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { format } from 'date-fns';
+import { DatePicker } from 'primeng/datepicker';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
@@ -51,7 +54,7 @@ describe('RosterImportDialogComponent', () => {
   const schoolsListMock = vi.fn();
   const closeMock = vi.fn();
 
-  async function setup() {
+  async function setup(data: Record<string, unknown> = {}) {
     batchMatchMock.mockReset();
     batchCreateMock.mockReset();
     schoolsListMock.mockReset();
@@ -70,7 +73,7 @@ describe('RosterImportDialogComponent', () => {
         },
         { provide: SchoolsService, useValue: { list: schoolsListMock } },
         { provide: DynamicDialogRef, useValue: { close: closeMock } },
-        { provide: DynamicDialogConfig, useValue: { data: { classId: CLASS_ID } } },
+        { provide: DynamicDialogConfig, useValue: { data: { classId: CLASS_ID, ...data } } },
       ],
     }).compileComponents();
 
@@ -94,6 +97,28 @@ describe('RosterImportDialogComponent', () => {
     });
     const c = TestBed.createComponent(RosterImportDialogComponent).componentInstance as any;
     expect(c.effectiveFromText()).toBe('2031-08-01');
+  });
+
+  it('班有結束日：生效日最晚選到那天、寫出來；沒有結束日不寫（#3392）', async () => {
+    const line = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="roster-import-max"]')
+        ?.textContent?.trim();
+    const review = () => {
+      seedRows([row(1, '陳大同', '文山國中')]);
+      fixture.componentRef.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+    };
+    await setup({ endDate: '2027-02-10' });
+    review();
+    expect(line()).toContain('這班 2/10 結束，最晚選 2/10');
+    const picker = fixture.debugElement.query(By.directive(DatePicker)).componentInstance;
+    expect(format(picker.maxDate, 'yyyy-MM-dd')).toBe('2027-02-10');
+
+    TestBed.resetTestingModule();
+    await setup();
+    review();
+    expect(line()).toBeUndefined();
   });
 
   it('學校全部只有唯一解時直接跳過對照步驟', async () => {

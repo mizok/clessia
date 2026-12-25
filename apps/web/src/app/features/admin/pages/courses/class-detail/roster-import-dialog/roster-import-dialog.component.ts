@@ -38,6 +38,7 @@ import {
   type SchoolOption,
 } from './roster-import.util';
 import { SystemClockService } from '@core/system-clock.service';
+import { shortDate } from '@shared/utils/schedule-effective.util';
 
 type Step = 'upload' | 'schools' | 'review' | 'done';
 
@@ -82,6 +83,11 @@ export class RosterImportDialogComponent {
   protected readonly classId: string = this.config.data?.classId ?? '';
   /** 副標的班名（A6 class.html「Excel 匯入名冊」：`{班名} · …`） */
   protected readonly className: string = this.config.data?.className ?? '';
+
+  /** 班的結束日：生效日最晚選到這天（#3392，API 也擋） */
+  private readonly endDate: string | null = this.config.data?.endDate ?? null;
+  protected readonly maxDate = this.endDate ? parseISO(this.endDate) : null;
+  protected readonly endText = this.endDate ? shortDate(this.endDate) : null;
 
   protected readonly maxRows = MAX_ROSTER_ROWS;
   protected readonly step = signal<Step>('upload');
@@ -410,6 +416,7 @@ export class RosterImportDialogComponent {
     // 班已結束、方案不符（整批沒寫）：伺服器的訊息說得出原因
     if (
       code === 'CLASS_ENDED' ||
+      code === 'ENROLLMENT_AFTER_CLASS_END' ||
       code === 'NO_BILLING_PERIOD' ||
       code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
       code === 'INVALID_FEE_TEMPLATE'

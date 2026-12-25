@@ -215,12 +215,12 @@ export class EnrollmentsPage {
   private readonly studentName = signal<string | null>(null);
   private readonly studentName$ = new Subject<string | null>();
   protected readonly classId = signal<string | null>(null);
-  protected readonly classOptions = signal<{ label: string; value: string | null }[]>([
-    { label: '全部班級', value: null },
-  ]);
+  protected readonly classOptions = signal<
+    { label: string; value: string | null; endDate: string | null }[]
+  >([{ label: '全部班級', value: null, endDate: null }]);
   /** 直接報名的開課班（篩選清單去掉「全部班級」） */
   protected readonly enrollClassOptions = computed(() =>
-    this.classOptions().flatMap((o) => (o.value ? [{ label: o.label, value: o.value }] : [])),
+    this.classOptions().flatMap((o) => (o.value ? [{ ...o, value: o.value }] : [])),
   );
   private readonly campusId = this.campusCtx.id;
 
@@ -376,8 +376,12 @@ export class EnrollmentsPage {
       .subscribe({
         next: (res) =>
           this.classOptions.set([
-            { label: '全部班級', value: null },
-            ...res.data.map((c: Class) => ({ label: c.name, value: c.id as string | null })),
+            { label: '全部班級', value: null, endDate: null },
+            ...res.data.map((c: Class) => ({
+              label: c.name,
+              value: c.id as string | null,
+              endDate: c.endDate ?? null,
+            })),
           ]),
         // 班級清單掛了只是少一個篩選，不擋整頁
         error: () => undefined,
