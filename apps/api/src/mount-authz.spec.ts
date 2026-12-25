@@ -234,6 +234,28 @@ describe('mount() 的授權（#1730）', () => {
     expect(direct).toEqual([...UNMOUNTED].sort());
   });
 
+  it('報名的計費設定只看 manage_finance，其他寫入照舊看 manage_students（#3373）', async () => {
+    const status = (method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', sub: string, perm: string) =>
+      probe('/api/enrollments', method, ['admin'], [perm], sub);
+    for (const [method, sub] of [
+      ['PUT', '/e-1/billing'],
+      ['POST', '/e-1/billing/preview'],
+    ] as const) {
+      expect(await status(method, sub, 'manage_finance'), sub).not.toBe(403);
+      expect(await status(method, sub, 'manage_students'), sub).toBe(403);
+    }
+    for (const [method, sub] of [
+      ['POST', ''],
+      ['PATCH', '/e-1'],
+      ['PATCH', '/e-1/status'],
+      ['DELETE', '/e-1'],
+      ['POST', '/billing'],
+      ['POST', '/e-1/billing/other'],
+    ] as const) {
+      expect(await status(method, sub, 'manage_finance'), sub).toBe(403);
+    }
+  });
+
   describe.each(Object.entries(EXPECTED))('%s', (path, exp) => {
     const writePerms = [exp.write ?? [], exp.adminWrite ?? []].flat();
     const allPerms = exp.all === undefined ? [] : [exp.all].flat();

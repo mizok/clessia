@@ -403,16 +403,24 @@ const ME_ROLES = ['admin', 'teacher', 'parent', 'kiosk', 'student'];
  */
 type MountPermission =
   | { all: Permission | readonly Permission[] }
-  | { write: Permission | readonly Permission[] }
+  | {
+      write: Permission | readonly Permission[];
+      /** 這幾條路徑的寫入改看另一個權限（不是兩個都要） */
+      except?: { path: RegExp; write: Permission };
+    }
   | { adminWrite: Permission };
 
 /** 只對會改資料的方法套權限。GET / HEAD / OPTIONS 交給角色層。 */
-const requireAdminPermissionOnWrite = (permission: string | readonly string[]) =>
+const requireAdminPermissionOnWrite = (
+  permission: string | readonly string[],
+  except?: { path: RegExp; write: Permission },
+) =>
   createMiddleware<AppEnv>(async (c, next) => {
     if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.req.method === 'OPTIONS') {
       return next();
     }
-    return requireAdminPermission(permission)(c, next);
+    const needed = except?.path.test(c.req.path) ? except.write : permission;
+    return requireAdminPermission(needed)(c, next);
   });
 
 // app.route 有多載，Parameters<> 取不到正確的那一個；掛載的 route 全是 OpenAPIHono
@@ -433,7 +441,7 @@ function mount(
         ? requireAdminPermission(permission.all)
         : 'adminWrite' in permission
           ? writeRequiresAdmin(permission.adminWrite)
-          : requireAdminPermissionOnWrite(permission.write);
+          : requireAdminPermissionOnWrite(permission.write, permission.except);
     app.use(path, guard);
     app.use(`${path}/*`, guard);
   }
@@ -458,7 +466,14 @@ mount('/api/teacher/session-changes', teacherSessionChangesRoute, ['teacher']); 
 // 管理員＋manage_students 的事——`write` 會放行老師，所以用 `adminWrite`（#3206）
 mount('/api/students', studentsRoute, ['admin', 'teacher'], { adminWrite: 'manage_students' });
 mount('/api/parents', parentsRoute, ADMIN_ONLY, { write: 'manage_students' });
-mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, { write: 'manage_students' });
+// 計費設定只看財務管理（R36，#3373）：管錢的人不一定管學生資料
+mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, {
+  write: 'manage_students',
+  except: {
+    path: /^\/api\/enrollments\/[^/]+\/billing(\/preview)?$/,
+    write: 'manage_finance',
+  },
+});
 mount('/api/org', orgSettingsRoute, ['admin', 'teacher']);
 // 建置進度：讀給所有管理員（數全機構），略過要 manage_org_settings
 mount('/api/setup-progress', setupProgressRoute, ADMIN_ONLY, { write: 'manage_org_settings' });

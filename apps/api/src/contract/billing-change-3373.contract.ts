@@ -554,16 +554,18 @@ run('改計費方式（#3373）', () => {
     ];
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
     expect(await both()).toEqual([403, 403]);
-    ctx.permissions = [...PERMISSIONS];
+    // 只有財務管理就夠，不用學生管理
+    ctx.permissions = ['manage_finance'];
     for (const scope of [['00000000-0000-4000-8000-0000000000ff'], []]) {
       ctx.campusScope = scope;
       expect(await both()).toEqual([404, 404]);
     }
     ctx.campusScope = [fx.campus];
-    expect((await send(`/api/enrollments/${e}`, 'PATCH', { billingMode: 'period' })).status).toBe(
+    expect(await both()).toEqual([200, 200]);
+    ctx.permissions = ['manage_students'];
+    expect((await send(`/api/enrollments/${e}`, 'PATCH', { billingMode: 'monthly' })).status).toBe(
       400,
     );
-    expect((await rowOf(e)).mode).toBe('monthly');
-    expect(await both()).toEqual([200, 200]);
+    expect((await rowOf(e)).mode).toBe('period');
   });
 });

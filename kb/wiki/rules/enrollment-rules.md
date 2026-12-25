@@ -267,7 +267,7 @@ tags: [rules, enrollment-rules]
    （寫入碰到非管理員直接 403），不是 `write`（`write` 只看管理員的權限、會放行老師，靠路由自己縮範圍——學生路由沒有寫入範圍，
    於是老師改得動任何學生、拿得到任何學生的登入連結）。
 2. **改既有報名的計費**（方式、方案、談定金額、原因；擁有者 2026-12-25 R36，#3373）：走 `PUT /api/enrollments/:id/billing`，
-   整支要 `manage_finance`，沒有回 403。`PATCH /api/enrollments/:id` 不收這些欄位（400），只剩備註。
+   只看 `manage_finance`（不用 `manage_students`），沒有回 403。`PATCH /api/enrollments/:id` 不收這些欄位（400），只剩備註。
    改了會怎樣見 [[rules/billing-rules]] §1「中途改計費方式」。
 3. **前端**：沒有 `manage_finance` 時，班級名單、報名頁、學生頁三處都看不到「計費設定」。
 
