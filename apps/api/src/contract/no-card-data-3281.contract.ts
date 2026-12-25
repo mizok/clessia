@@ -131,7 +131,10 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
   beforeEach(async () => {
     await clear();
     await q("update campuses set attendance_mode = 'daily_checkin' where id = $1", [fx.campus]);
-    await q("update enrollments set effective_from = '2026-01-01' where id = $1", [fx.enrollment]);
+    await q(
+      "update enrollments set status = 'active', effective_from = '2026-01-01', effective_to = null where id = $1",
+      [fx.enrollment],
+    );
     sessionId = await addSession(day);
   });
 
@@ -296,6 +299,59 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect(await deducted()).toBe(0);
     await setStatus('cancelled');
     expect(await deducted()).toBe(1);
+  });
+
+  it('同班同學請假、他沒請假 → 他照扣一堂；同學的假單不會抵到他', async () => {
+    await card(fx.campus);
+    await q(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by_role, submitted_by)
+       values ($1, $2, $3, $3, 'admin', $4)`,
+      [ctx.orgId, fx.mate, day, ctx.userId],
+    );
+    expect(await everywhere()).toMatchObject({ deducted: 1, page: 'absent', parent: 'no_checkin' });
+  });
+
+  it('別的機構那天有不限分校的掃碼卡、自己機構沒有 → 還是沒有刷卡資料，不扣堂', async () => {
+    const org = await one("insert into organizations (name) values ('#3281 契約：別的機構')", []);
+    try {
+      const stranger = await one(
+        "insert into students (org_id, name, grade) values ($1, '別家的學生', 'J1')",
+        [org],
+      );
+      await q(
+        `insert into daily_checkins (org_id, student_id, campus_id, checkin_date, checked_in_at, source)
+         values ($1, $2, null, $3, now(), 'scan')`,
+        [org, stranger, day],
+      );
+      expect(await everywhere()).toEqual({
+        deducted: 0,
+        page: 'no_data',
+        parent: 'no_data',
+        remind: [`${day} 本校`],
+      });
+    } finally {
+      for (const table of ['daily_checkins', 'students']) {
+        await q(`delete from ${table} where org_id = $1`, [org]);
+      }
+      await q('delete from organizations where id = $1', [org]);
+    }
+  });
+
+  it('退班之後的堂不扣；最後一天那堂照扣', async () => {
+    await card(fx.campus);
+    // 退班後家長繳費頁不一定還列這個班，只看管理端堂數帳
+    const deductedWhenLastDayIs = async (lastDay: string) => {
+      await q("update enrollments set status = 'withdrawal', effective_to = $2 where id = $1", [
+        fx.enrollment,
+        lastDay,
+      ]);
+      const pack = await get<{ summary: { deducted: number } }>(
+        `/api/session-packs?enrollmentId=${fx.enrollment}`,
+      );
+      return pack.summary.deducted;
+    };
+    expect(await deductedWhenLastDayIs(day)).toBe(1);
+    expect(await deductedWhenLastDayIs(addDaysToDateString(day, -1))).toBe(0);
   });
 
   it('請假、停課、還沒報名、還沒上的課、隨堂分校都不扣', async () => {
