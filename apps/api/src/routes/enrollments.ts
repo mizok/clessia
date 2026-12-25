@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
-import { DbUuidSchema } from '../lib/validation';
+import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { inOrg } from '../lib/org-scope';
 import {
   checkEnrollmentAttendance,
@@ -1216,14 +1216,14 @@ app.openapi(
 const ProrationPreviewSchema = z
   .object({
     /**
-     * 月繳：`2026-03` 或 `2026-03-01` 都收。**跟 `billingPeriodId` 二擇一。**
+     * 月繳：`2026-03`。**跟 `billingPeriodId` 二擇一。**
      *
      * 第一版只吃 `billingPeriodId`，於是**月繳生根本叫不動這支** —— 而月繳是最常見、
      * 也最需要期中試算的族群（`billing_periods` 是期繳專用的表）。
      * 二擇一的形狀跟 `POST /api/billing-runs` 對齊：同一個概念在兩支端點上
      * 長不一樣的話，呼叫端遲早會把其中一支用錯。
      */
-    periodMonth: z.string().optional(),
+    periodMonth: YearMonthSchema.optional(),
     billingPeriodId: DbUuidSchema.optional(),
     effectiveFrom: z.string().date(),
     effectiveTo: z.string().date().nullable().optional(),
