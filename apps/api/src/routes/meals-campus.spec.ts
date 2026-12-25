@@ -111,4 +111,16 @@ describe('POST /api/meals/batch —— 便當算哪間分校（#3298）', () => 
     expect(res.body).toMatchObject({ updated: 1, otherCampusStudentIds: [] });
     expect(res.meals).toEqual([[C1, 95]]);
   });
+
+  it('在這校沒有報名：這天在這校有記錄的照樣能改；沒有記錄的 404、沒寫', async () => {
+    const elsewhere = [enrolled('e2', C2, '14:00')];
+    for (const who of [{ campusId: C1 }, { scope: [C1] }]) {
+      const res = await save({ enrollments: elsewhere, meals: [ordered(C1)], ...who });
+      expect(res.status).toBe(200);
+      expect(res.meals).toEqual([[C1, 95]]);
+      const none = await save({ enrollments: elsewhere, ...who });
+      expect(none.status).toBe(404);
+      expect(none.meals).toEqual([]);
+    }
+  });
 });

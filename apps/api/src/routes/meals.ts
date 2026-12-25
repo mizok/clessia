@@ -515,12 +515,38 @@ app.openapi(
       return c.json({ error: '學生不存在', code: 'STUDENT_NOT_FOUND' }, 404);
     }
 
-    // 分校範圍（#2138）：範圍外的學生跟不存在一樣，整批拒絕（同上：不部分成功）。
-    // 只查這一批學生（依分校 embed 篩），不撈整個分校的名單
+    const { data: org } = await supabase
+      .from('organizations')
+      .select('meal_default_price')
+      .eq('id', orgId)
+      .maybeSingle();
+    const defaultPrice = Number(
+      (org as { meal_default_price?: number } | null)?.meal_default_price ?? 0,
+    );
+
     const campusIds = scopeCampusIds(getCampusScope(c), campusId);
+    // 這天已經有的記錄：已結算的、別校訂的都不參與這次寫入；其他的保留原本的分校
+    const { rows: existingRows, error: existingError } = await fetchAllPages((from, to) =>
+      supabase
+        .from('meal_records')
+        .select('id, student_id, campus_id, ordered, invoice_item_id')
+        .eq('org_id', orgId)
+        .eq('meal_date', date)
+        .order('id')
+        .range(from, to),
+    );
+    if (existingError) return c.json({ error: '讀取當天訂餐失敗', code: 'DB_ERROR' }, 500);
+    const existing = new Map(
+      (existingRows as unknown as ExistingMeal[]).map((row) => [row.student_id, row]),
+    );
+    // 分校範圍（#2138）：範圍外的學生跟不存在一樣，整批拒絕（同上：不部分成功）。
+    // 只查這一批學生（依分校 embed 篩），不撈整個分校的名單。
+    // 這天在這校有記錄的也算（名單上看得到他）：後來轉校、沒有這校的報名，不能害整天的名單都存不進去
     if (campusIds) {
       const unique = [...new Set(rows.map((row) => row.studentId))];
-      const inScope = new Set<string>();
+      const inScope = new Set(
+        unique.filter((id) => campusIds.includes(existing.get(id)?.campus_id ?? '')),
+      );
       for (let i = 0; i < unique.length; i += ID_CHUNK) {
         const { data, error } = await supabase
           .from('students')
@@ -536,29 +562,6 @@ app.openapi(
       }
     }
 
-    const { data: org } = await supabase
-      .from('organizations')
-      .select('meal_default_price')
-      .eq('id', orgId)
-      .maybeSingle();
-    const defaultPrice = Number(
-      (org as { meal_default_price?: number } | null)?.meal_default_price ?? 0,
-    );
-
-    // 這天已經有的記錄：已結算的、別校訂的都不參與這次寫入；其他的保留原本的分校
-    const { rows: existingRows, error: existingError } = await fetchAllPages((from, to) =>
-      supabase
-        .from('meal_records')
-        .select('id, student_id, campus_id, ordered, invoice_item_id')
-        .eq('org_id', orgId)
-        .eq('meal_date', date)
-        .order('id')
-        .range(from, to),
-    );
-    if (existingError) return c.json({ error: '讀取當天訂餐失敗', code: 'DB_ERROR' }, 500);
-    const existing = new Map(
-      (existingRows as unknown as ExistingMeal[]).map((row) => [row.student_id, row]),
-    );
     const inCampuses = (id: string) => campusIds === null || campusIds.includes(id);
 
     const locked = new Set<string>();

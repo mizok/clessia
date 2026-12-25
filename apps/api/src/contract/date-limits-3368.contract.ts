@@ -80,6 +80,22 @@ run('日期邊界（#3368）', () => {
     student = await one("insert into students (org_id, name, grade) values ($1, '小明', 'J1')", [
       ctx.orgId,
     ]);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    const course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, campusId, subject],
+    );
+    const klass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '班')",
+      [ctx.orgId, campusId, course],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, effective_from)
+       values ($1, $2, $3, 'active', '2026-01-01')`,
+      [ctx.orgId, klass, student],
+    );
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -94,7 +110,11 @@ run('日期邊界（#3368）', () => {
         'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
         'delete from invoices where org_id = $1',
         'delete from meal_records where org_id = $1',
+        'delete from enrollments where org_id = $1',
         'delete from students where org_id = $1',
+        'delete from classes where org_id = $1',
+        'delete from courses where org_id = $1',
+        'delete from subjects where org_id = $1',
         'delete from campuses where org_id = $1',
         'delete from audit_logs where org_id = $1',
         'delete from organizations where id = $1',
