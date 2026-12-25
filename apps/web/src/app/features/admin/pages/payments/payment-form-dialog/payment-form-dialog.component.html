@@ -64,6 +64,7 @@
           inputId="pf-paid-at"
           dateFormat="yy-mm-dd"
           [showIcon]="true"
+          [maxDate]="today"
           [ngModel]="form().paidAt"
           (ngModelChange)="update('paidAt', $event)"
         />
