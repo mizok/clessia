@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
+import type { AttendanceStatus } from './session-pack';
+import { attendanceStatusesViaSql } from './session-pack-sql';
 import { resolveAttendanceMode } from './attendance-mode';
 import type { StudentScope } from './child-scope';
 import {
@@ -216,6 +218,57 @@ export function createChildDb(
      *   兩位家長同時按，第二位在列鎖之後重新判條件、改不到 → `already`
      * - pool 是 `createChildDb` 收的（同 `createLeave`）：家長端 route 不碰原始連線（A19）。沒有 pool → `failed`
      */
+    /**
+     * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂（堂數包 `purchased_count` 加總，跟管理端
+     * `routes/session-packs.ts` 同口徑）與這個班沒停課課堂上的出勤狀態（`attendanceStatusesViaSql`，同一支）。
+     * 扣不扣由呼叫端交給 `remainingSessions`，規則不在這裡。
+     *
+     * 為什麼是 childDb 的能力：`session_packs` 沒有學生欄，套不上 `from()` 的 scope；pool 是沒綁 scope 的原始連線，
+     * 所以先驗孩子在 scope 內，SQL 再用 `enrollments.student_id` 把報名綁回這個孩子。不在 scope、沒有 pool → `error`。
+     */
+    async sessionPackBalances(
+      studentId: string,
+      enrollments: ReadonlyArray<{ readonly id: string; readonly classId: string }>,
+    ): Promise<{
+      rows: Map<string, { purchased: number; statuses: AttendanceStatus[] }>;
+      error: unknown;
+    }> {
+      const rows = new Map<string, { purchased: number; statuses: AttendanceStatus[] }>();
+      if (enrollments.length === 0) return { rows, error: null };
+      if (!writableIds.includes(studentId) || !pool) {
+        return { rows, error: new Error('沒有這個孩子的權限或沒有 pg pool') };
+      }
+      try {
+        const { rows: packs } = await pool.query(
+          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased
+             from public.enrollments e
+             left join public.session_packs sp on sp.enrollment_id = e.id
+            where e.org_id = $1 and e.student_id = $2 and e.id = any($3::uuid[])
+            group by e.id`,
+          [orgId, studentId, enrollments.map((e) => e.id)],
+        );
+        const purchased = new Map(
+          (packs as Array<{ enrollment_id: string; purchased: number }>).map((r) => [
+            r.enrollment_id,
+            r.purchased,
+          ]),
+        );
+        for (const e of enrollments) {
+          // 不是這個孩子的報名：SQL 綁不回來，不給
+          if (!purchased.has(e.id)) continue;
+          const statuses = await attendanceStatusesViaSql(pool, {
+            orgId,
+            classId: e.classId,
+            studentId,
+          });
+          rows.set(e.id, { purchased: purchased.get(e.id)!, statuses });
+        }
+        return { rows, error: null };
+      } catch (error) {
+        return { rows: new Map(), error };
+      }
+    },
+
     async signContactBookEntry(
       entryId: string,
       userId: string,
