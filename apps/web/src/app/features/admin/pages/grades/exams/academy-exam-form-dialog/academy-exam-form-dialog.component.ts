@@ -29,7 +29,7 @@ import {
 } from '@core/academy-exams.service';
 import { ClassesService, type Class } from '@core/classes.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { taipeiDateString } from '@core/system-clock.service';
+import { SystemClockService } from '@core/system-clock.service';
 
 export interface AcademyExamFormDialogData {
   readonly mode: 'create' | 'edit';
@@ -119,7 +119,7 @@ export class AcademyExamFormDialogComponent implements OnInit {
     subjectId: null,
     campusId: null,
     // 稿：考試日期預設今天（exams.html examFields `x.date || T`）
-    examDate: taipeiDateString(Date.now()),
+    examDate: inject(SystemClockService).todayTaipei(),
     totalScore: 100,
     passScore: null,
     scopeNote: '',

@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
@@ -53,8 +55,21 @@ describe('SessionPackFormDialogComponent', () => {
   };
   const internals = () => component as unknown as Internals;
 
+  it('購買日預設台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(SessionPackFormDialogComponent).componentInstance as any;
+    c.save();
+    expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ purchasedAt: '2031-08-01' }));
+  });
+
   it('送出時把日期轉成 yyyy-MM-dd 字串', () => {
-    internals().form.set({ purchasedCount: 8, purchasedAt: new Date('2026-09-05'), note: '' });
+    internals().form.set({
+      purchasedCount: 8,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '',
+    });
 
     internals().save();
 
@@ -67,7 +82,11 @@ describe('SessionPackFormDialogComponent', () => {
   });
 
   it('堂數是 0 或負數會被擋下來，不送出 API', () => {
-    internals().form.set({ purchasedCount: 0, purchasedAt: new Date('2026-09-05'), note: '' });
+    internals().form.set({
+      purchasedCount: 0,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '',
+    });
 
     internals().save();
 
@@ -75,7 +94,11 @@ describe('SessionPackFormDialogComponent', () => {
   });
 
   it('成功後把新建的紀錄回傳給呼叫端', () => {
-    internals().form.set({ purchasedCount: 10, purchasedAt: new Date('2026-09-05'), note: '' });
+    internals().form.set({
+      purchasedCount: 10,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '',
+    });
 
     internals().save();
 
@@ -83,7 +106,11 @@ describe('SessionPackFormDialogComponent', () => {
   });
 
   it('備註留空送 undefined 不是空字串——後端 optional 欄位不需要空字串', () => {
-    internals().form.set({ purchasedCount: 10, purchasedAt: new Date('2026-09-05'), note: '   ' });
+    internals().form.set({
+      purchasedCount: 10,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '   ',
+    });
 
     internals().save();
 

@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -94,6 +96,14 @@ describe('ParentImportDialogComponent', () => {
     fixture = TestBed.createComponent(ParentImportDialogComponent);
     component = fixture.componentInstance;
   }
+
+  it('報名生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ParentImportDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
 
   // 易用性策略 A（計畫席 12-10）：入口叫「匯入學生與家長」；班與方案不進 Excel，說清楚一次一班一方案
   it('預設標題「匯入學生與家長」；第一步寫明一次匯入報同一班同一方案、不同班分次匯', () => {

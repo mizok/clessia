@@ -229,8 +229,6 @@ const ErrorSchema = z
   .object({ error: z.string(), code: z.string().optional() })
   .openapi('InvoiceError');
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 /**
  * 指定分校（#1314 DB-campus、#2691）。**授權與選校分開**：授權＝`invoiceInScope(row, getCampusScope(c))`
  * （受限者整張都不沾別校才給，不變）；選校＝`invoiceInSelectedCampus`，只在授權範圍內再縮小。
@@ -1045,7 +1043,7 @@ const WriteItemSchema = z
     enrollmentId: DbUuidSchema.optional(),
     amount: z.number().int(),
     billingPeriodId: DbUuidSchema.optional(),
-    periodMonth: z.string().regex(DATE).optional(),
+    periodMonth: z.string().date().optional(),
     note: z.string().optional(),
   })
   .refine((v) => v.type !== 'misc' || v.amount > 0, {
@@ -1456,7 +1454,7 @@ app.openapi(
               // 金額恆正，正負由 kind 決定
               amount: z.number().int().positive(),
               method: z.enum(PAYMENT_METHODS),
-              paidAt: z.string().regex(DATE).optional(),
+              paidAt: z.string().date().optional(),
               proofPath: z.string().optional(),
               note: z.string().optional(),
               /**
@@ -1594,7 +1592,7 @@ app.openapi(
               invoiceIds: z.array(DbUuidSchema).min(1).max(50),
               amount: z.number().int().positive(),
               method: z.enum(PAYMENT_METHODS),
-              paidAt: z.string().regex(DATE).optional(),
+              paidAt: z.string().date().optional(),
               note: z.string().optional(),
             }),
           },

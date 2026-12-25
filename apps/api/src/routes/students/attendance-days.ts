@@ -77,6 +77,11 @@ const DaySchema = z.object({
       className: z.string(),
       startTime: z.string().nullable(),
       status: z.string(),
+      /**
+       * 這堂的人工出勤紀錄（#3294）：老師點過名、或行政改過的；沒有紀錄是 null。
+       * 補登到班不覆蓋人工紀錄（#3227），補登對話框據此把這種堂標出來、預設不勾
+       */
+      attendance: z.enum(['present', 'absent', 'on_leave']).nullable(),
     }),
   ),
 });
@@ -410,6 +415,7 @@ app.openapi(
             className: s.className,
             startTime: s.startTime,
             status: s.status,
+            attendance: (markOf(s) ?? null) as 'present' | 'absent' | 'on_leave' | null,
           })),
         };
       });
