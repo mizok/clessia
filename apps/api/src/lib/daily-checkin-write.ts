@@ -144,7 +144,7 @@ export async function writeDailyCheckin(
   // 必須是那堂課點名時看得到的人，否則會出現「有出勤紀錄但名單上沒這個人」的鬼影。
   // 兩種模式都要讀：確認畫面的「今日課堂」用同一份（#1127）。
   // 假單同理：寫出勤（#1201）與確認畫面的 `onLeave` 共用這一份、同一支 `coveredByLeave`。
-  const [{ data: enrollments }, { data: leaveRows }, trials] = await Promise.all([
+  const [{ data: enrollments }, { data: leaveRows }, trials, pending] = await Promise.all([
     supabase
       .from('enrollments')
       .select('class_id, effective_from, effective_to, last_day_until')
@@ -160,9 +160,16 @@ export async function writeDailyCheckin(
       .lte('start_date', checkinDate)
       .gte('end_date', checkinDate),
     trialSessionsOfStudentOn(supabase, orgId, studentId, checkinDate),
+    supabase
+      .from('enrollments')
+      .select('class_id, effective_from, effective_to, last_day_until')
+      .eq('org_id', orgId)
+      .eq('student_id', studentId)
+      .eq('status', 'pending_payment'),
   ]);
   // 卡已經寫了：回錯讓人重掃，不能當成沒有試聽、悄悄少寫那堂
   if (trials.error) return { error: trials.error };
+  if (pending.error) return { error: pending.error };
   const enrollmentRows = (enrollments ?? []) as DailyCheckinEnrollment[];
   const leaves = ((leaveRows ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow);
   const coveredByLeave = (session: SessionWindow) =>
@@ -215,14 +222,21 @@ export async function writeDailyCheckin(
 
   // event 是懶生成的：今天還沒人開過課表時一筆都沒有，出席就永遠寫不進去、也不扣堂（#3210）。
   // 先替他當天在籍與試聽的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
-  if (classIds.length > 0) {
+  // 待繳費的班只補 event、不寫他的出席（#3376）：等到繳費才建的話，建 event 會照卡把繳費前上完的課也補成出席
+  const ensureClassIds = [
+    ...new Set([
+      ...classIds,
+      ...enrolledClassIdsOn((pending.data ?? []) as DailyCheckinEnrollment[], checkinDate),
+    ]),
+  ];
+  if (ensureClassIds.length > 0) {
     const ensured = await ensureAttendanceSessionEvents({
       supabase,
       orgId,
       campusScope: input.campusScope,
       campusId,
       courseIdList: [],
-      classIdList: classIds,
+      classIdList: ensureClassIds,
       statusList: ['scheduled', 'completed'],
       dateFromValue: checkinDate,
       dateToValue: checkinDate,

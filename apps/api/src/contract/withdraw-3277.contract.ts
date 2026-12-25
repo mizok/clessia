@@ -463,7 +463,19 @@ run('退班當天（#3277）', () => {
       status: 201,
       body: { seeCounter: true, student: { name: '小明' }, todaySessions: [] },
     });
-    expect(await records()).toEqual([]);
+    // 事件在刷卡時就建好；同班在讀的小華當下照卡補上，小明還沒繳費一筆都沒有
+    const of = async (student: string) =>
+      (
+        await q<{ t: string }>(
+          `select to_char(s.start_time, 'HH24:MI') || ' ' || r.status as t
+             from attendance_records r join sessions s on s.event_id = r.event_id
+            where r.org_id = $1 and r.student_id = $2 order by 1`,
+          [ctx.orgId, student],
+        )
+      ).map((r) => r.t);
+    expect(await of(fx.student)).toEqual([]);
+    expect(await of(other)).toHaveLength(4);
+    await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
 
     const invoice = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
       ctx.orgId,
@@ -480,13 +492,8 @@ run('退班當天（#3277）', () => {
     });
     expect(paid.status).toBe(201);
     expect((await enrollment(id))['status']).toBe('active');
-    expect(await records()).toEqual(['13:30 present', '17:00 present']);
-    expect(
-      await q('select id from attendance_records where org_id = $1 and student_id <> $2', [
-        ctx.orgId,
-        fx.student,
-      ]),
-    ).toEqual([]);
+    expect(await of(fx.student)).toEqual(['13:30 present', '17:00 present']);
+    expect(await of(other)).toEqual([]);
     // 繳完再刷就不用去櫃檯了
     expect((await scan()).body['seeCounter']).toBe(false);
   });
