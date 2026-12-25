@@ -24,6 +24,7 @@ describe('classifyToday', () => {
         campusId: null,
         campusName: null,
         firstSession: { startTime: '09:00', className: 'A' },
+        trial: false,
       },
       {
         studentId: 'late',
@@ -32,6 +33,7 @@ describe('classifyToday', () => {
         campusId: null,
         campusName: null,
         firstSession: { startTime: '15:00', className: 'B' },
+        trial: false,
       },
       {
         studentId: 'notime',
@@ -40,6 +42,7 @@ describe('classifyToday', () => {
         campusId: null,
         campusName: null,
         firstSession: null,
+        trial: false,
       },
     ],
     arrived: [],
@@ -64,6 +67,7 @@ describe('classifyToday', () => {
           endDate: DATE,
           submittedByRole: 'parent',
           reason: null,
+          checkedInAt: null,
         },
         {
           studentId: 'late',
@@ -72,6 +76,7 @@ describe('classifyToday', () => {
           endDate: DATE,
           submittedByRole: 'parent',
           reason: null,
+          checkedInAt: null,
         },
       ],
     });
@@ -185,6 +190,8 @@ function seed(mode: 'daily_checkin' | 'per_session' = 'daily_checkin') {
         checked_in_at: `${DATE}T00:50:00Z`,
       },
     ],
+    // 掃碼寫的那筆出席 —— 到了沒看它，不看卡（#3227）
+    attendance_records: [{ org_id: ORG, student_id: 's-arrived', status: 'present' }],
     leave_requests: [
       {
         org_id: ORG,
@@ -295,7 +302,14 @@ describe('GET /students —— 今日到班（#1314 SL1）', () => {
       's-leave': 'on_leave',
       's-none': null,
     });
-    expect(body.summary.today).toEqual({ any: 4, arrived: 1, not_yet: 1, missing: 1, on_leave: 1 });
+    expect(body.summary.today).toEqual({
+      any: 4,
+      arrived: 1,
+      not_yet: 1,
+      missing: 1,
+      unconfirmed: 0,
+      on_leave: 1,
+    });
   });
 
   it('today=missing 只回該到沒到的；年級章節計數跟著走', async () => {
@@ -329,7 +343,14 @@ describe('GET /students —— 今日到班（#1314 SL1）', () => {
 
   it('受限分校：只數範圍內分校的課', async () => {
     const { body } = await list('today=any', { campusScope: ['campus-2'] });
-    expect(body.summary.today).toEqual({ any: 1, arrived: 0, not_yet: 1, missing: 0, on_leave: 0 });
+    expect(body.summary.today).toEqual({
+      any: 1,
+      arrived: 0,
+      not_yet: 1,
+      missing: 0,
+      unconfirmed: 0,
+      on_leave: 0,
+    });
   });
 
   it('逐堂點名模式：帶 today → 400 明講不支援；不帶 → 不算', async () => {
@@ -345,7 +366,14 @@ describe('GET /students —— 今日到班（#1314 SL1）', () => {
   // reviewer 二讀 #1456 抓的：拿掉老師的 taughtStudentIds 剔除原本全綠
   it('老師：summary.today 只算任課班的學生（別班今天有課的不算）', async () => {
     const { body } = await list('', { teacher: true });
-    expect(body.summary.today).toEqual({ any: 3, arrived: 1, not_yet: 0, missing: 1, on_leave: 1 });
+    expect(body.summary.today).toEqual({
+      any: 3,
+      arrived: 1,
+      not_yet: 0,
+      missing: 1,
+      unconfirmed: 0,
+      on_leave: 1,
+    });
   });
 
   // #1100 #51（使用者 10-23 裁定）：老師只看自己教的班的到班。s-notyet 是他的學生（c-tue），
@@ -364,7 +392,14 @@ describe('GET /students —— 今日到班（#1314 SL1）', () => {
   it('沒帶 today：列表與年級計數不等今日到班查完就發出', async () => {
     const calls: string[] = [];
     const { body } = await list('', { calls });
-    expect(body.summary.today).toEqual({ any: 4, arrived: 1, not_yet: 1, missing: 1, on_leave: 1 });
+    expect(body.summary.today).toEqual({
+      any: 4,
+      arrived: 1,
+      not_yet: 1,
+      missing: 1,
+      unconfirmed: 0,
+      on_leave: 1,
+    });
     const studentsBeforeCheckins = calls
       .slice(0, calls.indexOf('daily_checkins'))
       .filter((t) => t === 'students').length;

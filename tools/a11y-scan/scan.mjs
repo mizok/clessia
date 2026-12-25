@@ -46,8 +46,19 @@ const PAGES = [
   ...['admin', 'teacher', 'parent'].flatMap((role) => {
     const path = role === 'teacher' ? '/teacher/schedule' : `/${role}/dashboard`; // 老師的首頁是課表
     return [
-      { role, path, name: `${role}-account-menu`, steps: [{ css: '[popovertarget="shell-account"]' }] },
-      { role, path, name: `${role}-bell`, steps: [{ css: '[data-part="bell"]' }], expectPath: `/${role}/notifications` },
+      {
+        role,
+        path,
+        name: `${role}-account-menu`,
+        steps: [{ css: '[popovertarget="shell-account"]' }],
+      },
+      {
+        role,
+        path,
+        name: `${role}-bell`,
+        steps: [{ css: '[data-part="bell"]' }],
+        expectPath: `/${role}/notifications`,
+      },
     ];
   }),
   // 開帳單（#3156 盤點表：手機砍）只掃桌機
@@ -69,22 +80,20 @@ const PAGES = [
       { btn: '手動開一張', onlyWide: true },
     ],
   },
-  ...[
-    ['payments', '記錄 .* 的收款'],
-    ['courses', '新增課程'],
-    ['fee-templates', '新增價目表'],
-    ['courses', '操作紀錄'],
-  ].map(([page, btn]) => ({
+  ...[['payments', '記錄 .* 的收款']].map(([page, btn]) => ({
     role: 'admin',
     path: `/admin/${page}`,
     name: `admin-${page}-dialog-${btn.slice(0, 6)}`,
     steps: [{ btn }],
   })),
-  // 新增人員／新增家長（#3155 盤點表：折）、直接報名（#3157）：手機沒有底部欄，收在搜尋那一行的 ⋯ 裡；桌機仍是頁面上的鈕。畫面名不變，baseline 照舊
+  // 新增人員／新增家長（#3155 盤點表：折）、直接報名（#3157）、新增課程／價目表與操作紀錄（#3204）：手機收在 ⋯ 裡；桌機仍是頁面上的鈕。畫面名不變，baseline 照舊
   ...[
     ['staff', '新增人員'],
     ['parents', '新增家長'],
     ['enrollments', '直接報名'],
+    ['courses', '新增課程'],
+    ['fee-templates', '新增價目表'],
+    ['courses', '操作紀錄'],
   ].map(([page, btn]) => ({
     role: 'admin',
     path: `/admin/${page}`,
@@ -97,7 +106,12 @@ const PAGES = [
   })),
   // 課程頁動作列（#3051）：勾了班才浮上來。點課程列那格（常駐）＝勾這門課全部的班；
   // 班級列預設收合不在畫面上，等 select-class 會一直 timeout
-  { role: 'admin', path: '/admin/courses', name: 'admin-courses-batch', steps: [{ btn: '^批次處理$' }, { css: '[data-part="select-course"]' }] },
+  {
+    role: 'admin',
+    path: '/admin/courses',
+    name: 'admin-courses-batch',
+    steps: [{ btn: '^批次處理$' }, { css: '[data-part="select-course"]' }],
+  },
   // 學生頁篩選（#3082 換共用 app-filter-bar）：手機點「篩選」開 sheet，桌機點「年級」下拉開面板
   {
     role: 'admin',
@@ -137,7 +151,12 @@ const PAGES = [
       { css: '[data-part="drawer-toggle"]', onlyNarrow: true },
     ],
   },
-  { role: 'admin', path: '/admin/dashboard', name: 'admin-campus-menu', steps: [{ css: '[popovertarget="shell-campus"]' }] },
+  {
+    role: 'admin',
+    path: '/admin/dashboard',
+    name: 'admin-campus-menu',
+    steps: [{ css: '[popovertarget="shell-campus"]' }],
+  },
 ];
 
 const links = JSON.parse(process.env.A11Y_LINKS ?? '{}');
@@ -193,8 +212,16 @@ for (const width of WIDTHS) {
     for (const st of p.steps ?? []) {
       if (st.onlyNarrow && width > 600) continue;
       if (st.onlyWide && width <= 600) continue;
-      const loc = st.css ? page.locator(st.css) : page.getByRole('button', { name: new RegExp(st.btn) });
-      const seen = await loc.first().waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
+      const loc = st.css
+        ? page.locator(st.css)
+        : page.getByRole('button', { name: new RegExp(st.btn) });
+      const seen = await loc
+        .first()
+        .waitFor({ state: 'visible', timeout: 15000 })
+        .then(
+          () => true,
+          () => false,
+        );
       if (!seen) {
         lost.push(`${p.name}@${width}：找不到要點的 ${st.css ?? st.btn}`);
         skipped = true;

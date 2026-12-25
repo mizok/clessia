@@ -68,6 +68,30 @@ describe('StudentsPage（老師端）', () => {
     expect(f.nativeElement.querySelectorAll('.skeleton-list .skeleton').length).toBeGreaterThan(0);
   });
 
+  describe('分頁常駐（#3195）', () => {
+    it('resume：安靜重抓一次——名單留著不回骨架，回應到了才換', async () => {
+      await setup([student()]);
+      const calls = listMock.mock.calls.length;
+      listMock.mockReturnValue(NEVER); // 重抓還沒回的那段
+      component.onTabPause();
+      component.onTabResume();
+      fixture.detectChanges();
+      expect(listMock.mock.calls.length).toBeGreaterThan(calls);
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('.skeleton-list')).toBeNull();
+      expect(el.textContent).toContain(student().name);
+    });
+
+    it('resume 重抓失敗：留著舊名單，不換成讀不到', async () => {
+      await setup([student()]);
+      listMock.mockReturnValue(throwError(() => new Error('x')));
+      component.onTabResume();
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.textContent).toContain(student().name);
+    });
+  });
+
   it('色面沒有說明副行（#3078）', async () => {
     await setup();
     expect((fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');

@@ -63,27 +63,66 @@ export async function trialStudentsOfSession(
   return { data: [...seen.values()], error: null };
 }
 
-/** 這個學生那天有沒有試聽（退班生來試聽別班，機台照收，#3277）。`campusIds` 是 null＝不限分校 */
-export async function hasTrialOn(
+export interface TrialSession {
+  readonly sessionId: string;
+  readonly classId: string;
+  readonly eventId: string | null;
+  readonly startTime: string | null;
+  readonly endTime: string | null;
+  readonly status: string;
+  readonly className: string;
+  readonly campusId: string | null;
+}
+
+interface TrialSessionRow {
+  session_id: string;
+  sessions: {
+    class_id: string;
+    event_id?: string | null;
+    start_time?: string | null;
+    end_time?: string | null;
+    status?: string;
+    classes?: { name?: string; campus_id?: string | null } | null;
+  };
+}
+
+/**
+ * 這位學生某一天試聽的堂（#3230）：刷卡、「他到了」替試聽堂寫出席、櫃台代刷列當天的課都讀這裡。
+ * 條件跟 `trialStudentsOfSession` 同一份；讀失敗回 error，不能當成「沒有試聽」。
+ * 給 `to` 就查整段區間（學生檔案的到班格，#3341）
+ */
+export async function trialSessionsOfStudentOn(
   supabase: Client,
   orgId: string,
   studentId: string,
   date: string,
-  campusIds: readonly string[] | null,
-): Promise<{ data: boolean; error: { message: string } | null }> {
-  let query = supabase
+  to = date,
+): Promise<{ data: TrialSession[]; error: { message: string } | null }> {
+  const { data, error } = await supabase
     .from('trial_sessions')
     .select(
-      'session_id, trial_requests!inner(student_id, status, org_id), sessions!inner(session_date, status, classes!inner(campus_id))',
+      `session_id, trial_requests!inner(student_id, status, org_id),
+       sessions!inner(class_id, session_date, event_id, start_time, end_time, status, classes(name, campus_id))`,
     )
     .eq('trial_requests.org_id', orgId)
     .eq('trial_requests.student_id', studentId)
     .in('trial_requests.status', TRIAL_ROSTER_STATUSES)
-    .eq('sessions.session_date', date)
-    .neq('sessions.status', 'cancelled');
-  if (campusIds) query = query.in('sessions.classes.campus_id', [...campusIds]);
-  const { data, error } = await query.limit(1);
-  return { data: (data ?? []).length > 0, error };
+    .gte('sessions.session_date', date)
+    .lte('sessions.session_date', to);
+  if (error) return { data: [], error };
+  return {
+    data: ((data ?? []) as TrialSessionRow[]).map(({ session_id, sessions: s }) => ({
+      sessionId: session_id,
+      classId: s.class_id,
+      eventId: s.event_id ?? null,
+      startTime: s.start_time ?? null,
+      endTime: s.end_time ?? null,
+      status: s.status ?? 'scheduled',
+      className: s.classes?.name ?? '',
+      campusId: s.classes?.campus_id ?? null,
+    })),
+    error: null,
+  };
 }
 
 interface ChildClient {
@@ -91,7 +130,8 @@ interface ChildClient {
 }
 
 /**
- * 孩子試聽那幾堂的出勤事件 id（④，計畫席 12-08 裁定 4）：試聽的點名不進家長出勤頁、不算本月缺席。
+ * 孩子試聽那幾堂的出勤事件 id：`GET /api/me/attendance`（出勤紀錄清單）不列試聽、不算本月缺席。
+ * 家長出缺席頁讀的是 `/days`，那支列出試聽堂並標 `trial`（#3230）。
  * 走 childDb（家長範圍），再疊 `.eq('student_id', childId)` 縮到這個孩子。
  */
 export async function trialEventIdsOfChild(

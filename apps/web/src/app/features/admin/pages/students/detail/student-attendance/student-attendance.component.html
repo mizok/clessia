@@ -71,14 +71,17 @@
                   [attr.aria-label]="m.label + '每個上課日的到班'"
                 >
                   @for (d of m.days; track d.date) {
-                    <!-- 一格兩行（擁有者 12-03，同老師端學生面板）：上日期、下狀態字；未來的格只寫日期 -->
+                    <!-- 一格兩行（擁有者 12-03，同老師端學生面板）：上日期、下狀態字；未來的格只寫日期；試聽的格中間多一行「試聽」（#3341） -->
                     <span
-                      class="flex h-11 flex-col items-center justify-center overflow-hidden rounded-sm text-xs leading-tight font-semibold whitespace-nowrap tabular-nums"
+                      class="flex min-h-11 flex-col items-center justify-center overflow-hidden rounded-sm text-xs leading-tight font-semibold whitespace-nowrap tabular-nums"
                       [class]="cellClass[d.state]"
                       role="listitem"
                       [attr.title]="cellTitle(d)"
                       [attr.aria-label]="cellTitle(d)"
                       ><small class="text-xs font-normal opacity-75">{{ monthDay(d.date) }}</small>
+                      @if (d.trial) {
+                        <span data-testid="day-trial">試聽</span>
+                      }
                       @if (d.state !== 'future') {
                         <span>{{ cellLabels[d.state] }}</span>
                       }
@@ -143,6 +146,11 @@
                       >
                       <span class="min-w-0" [class.text-zinc-900]="!future">
                         {{ s.className }}
+                        @if (s.trial) {
+                          <span class="ml-1 text-sm font-semibold" data-testid="row-trial"
+                            >試聽</span
+                          >
+                        }
                         <small class="block text-sm text-zinc-500">{{ sessionTimeText(s) }}</small>
                       </span>
                       <span
@@ -170,8 +178,6 @@
     } @else {
       <p class="m-0 py-6 text-base text-zinc-700">這段期間還沒有他的課。</p>
     }
-  } @else if (settled()) {
-    <p class="m-0 py-6 text-base text-zinc-700">這學期還沒有他的課。</p>
   }
 </section>
 

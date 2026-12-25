@@ -39,7 +39,7 @@ export function taipeiClock(iso: string): string {
 
 type Session = DailyCheckinConfirmation['todaySessions'][number];
 
-function rowLabel(s: Session): string {
+function rowLabel(s: Session, r: DailyCheckinConfirmation): string {
   switch (s.attendance) {
     case 'present':
       return '已記出席';
@@ -48,7 +48,11 @@ function rowLabel(s: Session): string {
     case 'absent':
       return '已記缺席';
     default:
-      return s.onLeave ? '請假' : '等老師點名';
+      if (s.onLeave) return '請假';
+      // 日到班刷卡只算還沒下課的課（#3227）
+      return r.attendanceMode === 'daily_checkin' && hhmm(s.endTime) <= taipeiClock(r.checkedInAt)
+        ? '已下課，不記出席'
+        : '等老師點名';
   }
 }
 
@@ -71,7 +75,7 @@ function baseView(r: DailyCheckinConfirmation): CheckinView {
     sessionId: s.sessionId,
     time: `${hhmm(s.startTime)}–${hhmm(s.endTime)}`,
     className: s.className,
-    label: rowLabel(s),
+    label: rowLabel(s, r),
   }));
   const allOnLeave = sessions.length > 0 && sessions.every((s) => s.onLeave);
   const allPresent = sessions.length > 0 && sessions.every((s) => s.attendance === 'present');
@@ -153,11 +157,11 @@ export function checkinFailure(err: unknown): CheckinFailure {
       retry: false,
     };
   }
-  // 退班生效後（#3277）：卡是對的、人已經不讀了
-  if (status === 409 && code === 'WITHDRAWN') {
+  // 退班、停權（擁有者 R15、R38，#3277）：不講原因，旁邊的人看得到這個畫面
+  if (status === 403 && code === 'CARD_BLOCKED') {
     return {
-      title: '已退班，請洽櫃台',
-      note: '這次沒有記到班，也不會通知家長。',
+      title: '這張卡目前不能刷',
+      note: '請洽櫃檯',
       retry: false,
     };
   }
@@ -174,6 +178,14 @@ export function checkinFailure(err: unknown): CheckinFailure {
       note: '不是本補習班的學生證，或卡已經停用。請找櫃台確認，櫃台可以先幫你登記到班。',
       retry: false,
       kind: 'unreadable',
+    };
+  }
+  // #3212：機台只收今天的卡 —— 日期對不上是這台裝置的時間錯了，不是學生的問題
+  if (status === 403 && code === 'KIOSK_DATE_MISMATCH') {
+    return {
+      title: '這台裝置的日期不對',
+      note: '請通知櫃台調整裝置時間。櫃台可以先幫你登記到班。',
+      retry: false,
     };
   }
   if (status === 403) {

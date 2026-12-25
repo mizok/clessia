@@ -99,7 +99,11 @@ export interface StudentDayEnrollmentRow {
   effective_from: string;
   effective_to: string | null;
   last_day_until: string | null;
-  classes: { name: string | null; campus_id: string | null } | null;
+  classes: {
+    name: string | null;
+    campus_id: string | null;
+    campuses: { name: string } | null;
+  } | null;
 }
 
 /** 手動記到班：`'id, event_date, start_time, campus_id, sessions(class_id)'` */

@@ -1,3 +1,4 @@
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import {
   ChangeDetectionStrategy,
@@ -56,7 +57,7 @@ interface PanelTarget {
   templateUrl: './students.page.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class StudentsPage {
+export class StudentsPage implements TabLifecycle {
   readonly page = input.required<RouteObj>();
 
   private readonly studentsService = inject(StudentsService);
@@ -120,14 +121,29 @@ export class StudentsPage {
   );
 
   constructor() {
-    this.studentsService.listAllTaughtByMe()
+    this.load();
+  }
+
+  /** 底部列分頁常駐（#3195）：這頁沒有自動刷新，離開時沒有東西要停 */
+  onTabPause(): void {}
+
+  /** 回來：安靜重抓——名單留在畫面上，回應到了才換；失敗留著舊的 */
+  onTabResume(): void {
+    this.load(true);
+  }
+
+  private load(quiet = false): void {
+    this.studentsService
+      .listAllTaughtByMe()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (students) => {
           this.students.set(students);
+          this.loadError.set(false);
           this.loading.set(false);
         },
         error: () => {
+          if (quiet) return;
           this.students.set([]);
           this.loadError.set(true);
           this.loading.set(false);

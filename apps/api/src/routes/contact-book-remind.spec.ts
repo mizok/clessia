@@ -21,7 +21,7 @@ function seed(over: Record<string, Record<string, unknown>[]> = {}) {
   const cls = { name: '小五英文', uses_contact_book: true };
   return createMultiOrgDb({
     classes: [
-      { id: CLASS, org_id: ORG, campus_id: CAMPUS, name: '小五英文' },
+      { id: CLASS, org_id: ORG, campus_id: CAMPUS, name: '小五英文', uses_contact_book: true },
       { id: CLASS_OTHER_CAMPUS, org_id: ORG, campus_id: id(12), name: '別校' },
       { id: CLASS_OTHER_ORG, org_id: 'org-b', campus_id: CAMPUS, name: '別 org' },
     ],
@@ -237,6 +237,59 @@ describe('POST /api/contact-book/remind', () => {
     const res = await call(db, { classId: CLASS, date: DATE });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe('NOTHING_MISSING');
+    expect(db.rows('notifications')).toEqual([]);
+  });
+
+  // #3309 G3-3：以前這三種都回「這班這天的聯絡簿都寫了」
+  it('這班不用聯絡簿 → 409 NO_CONTACT_BOOK「這班不用聯絡簿」，不發', async () => {
+    const db = seed({
+      classes: [
+        { id: CLASS, org_id: ORG, campus_id: CAMPUS, name: '小五英文', uses_contact_book: false },
+      ],
+    });
+    const res = await call(db, { classId: CLASS, date: DATE });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: '這班不用聯絡簿', code: 'NO_CONTACT_BOOK' });
+    expect(db.rows('notifications')).toEqual([]);
+  });
+
+  it('這天沒有課（只有停課的堂）→ 409 NO_SESSION「這班這天沒有課」', async () => {
+    const db = seed({
+      sessions: [
+        {
+          org_id: ORG,
+          class_id: CLASS,
+          session_date: DATE,
+          status: 'cancelled',
+          teacher_id: 'staff-lin',
+        },
+      ],
+    });
+    const res = await call(db, { classId: CLASS, date: DATE });
+    expect(await res.json()).toEqual({ error: '這班這天沒有課', code: 'NO_SESSION' });
+    expect(db.rows('notifications')).toEqual([]);
+  });
+
+  it('未來的日子 → 409 NOT_FINISHED「這天的課還沒上完，上完再提醒」', async () => {
+    const future = '2999-01-05';
+    const db = seed({
+      sessions: [
+        {
+          org_id: ORG,
+          class_id: CLASS,
+          session_date: future,
+          status: 'scheduled',
+          teacher_id: 'staff-lin',
+          end_time: '18:00:00',
+        },
+      ],
+    });
+    const res = await call(db, { classId: CLASS, date: future });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: '這天的課還沒上完，上完再提醒',
+      code: 'NOT_FINISHED',
+    });
     expect(db.rows('notifications')).toEqual([]);
   });
 

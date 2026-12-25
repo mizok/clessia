@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -231,6 +231,12 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
        select $1, $2, s, $3 from unnest($4::uuid[]) s`,
       [ctx.orgId, daily!.id, today, [fx.wdTodayIn, fx.dailyActive, fx.dailyNoEnd]],
     );
+    // 到班數看出勤紀錄（#3227）：刷卡寫的那幾筆
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status)
+       select $1, $2, s, 'present' from unnest($3::uuid[]) s`,
+      [ctx.orgId, fx.dailyEvent, [fx.wdTodayIn, fx.dailyActive, fx.dailyNoEnd]],
+    );
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -333,7 +339,41 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     });
   });
 
-  // 這裡的日到班班還有一位「退班卻沒結束日、今天也打了卡」的學生：算進去的話會是 { 4, 3 }
+  // #3215：先掃碼、又請了假的人原本到班與請假各算一次，課表卡的「到＋還沒到＋請假」大於應到
+  // #3227：到了沒看紀錄 —— 請假又記了出席的算到；有卡沒有出席紀錄的算請假
+  it('日到班：請假的人只算一次（記了出席算到、沒有算請假），到班＋請假＋還沒到＝應到', async () => {
+    const [leave] = await q<{ id: string }>(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+       values ($1, $2, $3, $3, $4, 'admin') returning id`,
+      [ctx.orgId, fx.dailyActive, today, ctx.userId],
+    );
+    const read = async () => {
+      const res = await app.request(`/api/attendance/sessions?date=${today}&pageSize=100`, {}, env);
+      const { data } = (await res.json()) as { data: Array<Record<string, unknown>> };
+      return data.find((row) => row['eventId'] === fx.dailyEvent);
+    };
+    const record = [ctx.orgId, fx.dailyEvent, fx.dailyActive];
+    try {
+      expect(await read()).toMatchObject({ enrolledCount: 3, checkedInCount: 2, excusedCount: 0 });
+      await q(
+        'delete from attendance_records where org_id = $1 and event_id = $2 and student_id = $3',
+        record,
+      );
+      const s = await read();
+      // 沒打卡的只有「今天退班沒打卡」一位：1＋1＋1＝3
+      expect(s).toMatchObject({ enrolledCount: 3, checkedInCount: 1, excusedCount: 1 });
+      expect(s).not.toHaveProperty('arrivedCount');
+    } finally {
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status)
+         values ($1, $2, $3, 'present') on conflict do nothing`,
+        record,
+      );
+      await q('delete from leave_requests where id = $1', [leave!.id]);
+    }
+  });
+
+  // 這裡的日到班班還有一位「退班卻沒結束日、今天也有出席紀錄」的學生：算進去的話會是 { 4, 3 }
   it('日到班：今天退班的學生今天仍算到班（結束當天在籍），也記得了到班', async () => {
     const res = await app.request(`/api/attendance/sessions?date=${today}&pageSize=100`, {}, env);
     expect(res.status).toBe(200);
@@ -359,7 +399,7 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
   });
 
   it('日到班：退班卻沒結束日、今天打了卡 → 不算到班、記到班 404 NOT_ENROLLED（fail-closed）', async () => {
-    // 到班數與在籍數不含他：由上一條的 { enrolled: 3, checkedIn: 2 } 守（他有打卡，算進去就是 4／3）
+    // 到班數與在籍數不含他：由上一條的 { enrolled: 3, checkedIn: 2 } 守（他有出席紀錄，算進去就是 4／3）
     const mark = await app.request(
       `/api/attendance/roster/${fx.dailyEvent}/check-in`,
       {
@@ -380,7 +420,12 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
       for (const table of ['attendance_records', 'daily_checkins', 'leave_requests'])
         await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
     };
-    beforeEach(clear);
+    // 刷卡只算還沒下課的課（#3227）：時鐘固定在這堂（08:00–09:00）開始前，幾點跑都一樣
+    beforeEach(async () => {
+      await clear();
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T07:50:00+08:00`) });
+    });
+    afterEach(() => vi.useRealTimers());
     afterAll(clear);
     const post = (path: string, body: unknown) =>
       app.request(

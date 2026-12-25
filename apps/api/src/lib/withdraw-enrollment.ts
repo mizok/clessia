@@ -146,12 +146,12 @@ export async function withdrawEnrollment(
 }
 
 /**
- * 這張卡該不該拒刷：在這個範圍內已經沒有任何還算數的報名，而且最後是**退班**走的。
- * 待繳費、暫停、還沒開課的都算「還有」。「不上了」的人生效日雖然是今天，今天就不收了。
+ * 這張卡該不該拒刷：在這個範圍內已經沒有任何還算數的報名，而且有一筆是**退班或停權**（擁有者 R15、R38）。
+ * 待繳費、還沒開課的都算「還有」。「不上了」的人生效日雖然是今天，今天就不收了。
  *
- * 當天有試聽的照刷，由呼叫端另外查（`hasTrialOn`）。
+ * 當天有試聽的照刷，由呼叫端另外查（`trialSessionsOfStudentOn`）。
  */
-export function isWithdrawnOn(
+export function isCardBlockedOn(
   enrollments: ReadonlyArray<{
     status: string;
     effective_to: string | null;
@@ -160,10 +160,10 @@ export function isWithdrawnOn(
   date: string,
 ): boolean {
   const open = enrollments.some((e) => {
-    if (e.status === 'void') return false;
+    if (e.status === 'void' || e.status === 'suspended') return false;
     if (!ENROLLED_STATUSES.includes(e.status)) return true;
     if (e.effective_to === null) return e.status === 'active';
     return e.effective_to > date || (e.effective_to === date && e.last_day_until === null);
   });
-  return !open && enrollments.some((e) => e.status === 'withdrawal');
+  return !open && enrollments.some((e) => ['withdrawal', 'suspended'].includes(e.status));
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { isEnrolledOn } from './session-roster';
-import { isWithdrawnOn, planWithdrawal, taipeiTimeNow } from './withdraw-enrollment';
+import { isCardBlockedOn, planWithdrawal, taipeiTimeNow } from './withdraw-enrollment';
 
 const at = (startTime: string) => ({ startTime, eventId: `e-${startTime.slice(0, 2)}` });
 const plan = (sessions: string[], finishToday = false) =>
@@ -65,12 +65,15 @@ describe('機台拒刷（#3277）', () => {
     ['當天不上了：今天就擋', [e('withdrawal', '2026-12-01', '17:00')], true],
     ['還有別班在讀', [e('withdrawal', '2026-11-30'), e('active')], false],
     ['別班待繳費', [e('withdrawal', '2026-11-30'), e('pending_payment')], false],
-    ['別班停班中', [e('withdrawal', '2026-11-30'), e('suspended')], false],
+    ['退班、別班停權', [e('withdrawal', '2026-11-30'), e('suspended')], true],
+    ['只有停權', [e('suspended')], true],
+    ['停權、別班在讀', [e('suspended'), e('active')], false],
+    ['停權、別班待繳費', [e('suspended'), e('pending_payment')], false],
     ['別班已經到期', [e('withdrawal', '2026-11-30'), e('active', '2026-11-01')], true],
     ['別班作廢不算', [e('withdrawal', '2026-11-30'), e('void')], true],
     ['從來沒退過班', [e('active', '2026-11-01')], false],
     ['沒有報名', [], false],
   ])('%s', (_, rows, expected) => {
-    expect(isWithdrawnOn(rows, '2026-12-01')).toBe(expected);
+    expect(isCardBlockedOn(rows, '2026-12-01')).toBe(expected);
   });
 });

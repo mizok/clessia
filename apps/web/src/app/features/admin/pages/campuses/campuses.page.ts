@@ -1,3 +1,4 @@
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { AuthService } from '@core/auth.service';
 import { RouterLink } from '@angular/router';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
@@ -48,6 +49,7 @@ const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', dail
   selector: 'app-campuses',
   standalone: true,
   imports: [
+    MobileMoreComponent,
     StatusPillComponent,
     RouterLink,
     AuditLogButtonComponent,
@@ -122,6 +124,12 @@ export class CampusesPage implements OnInit {
   // Computed
   readonly activeCampusCount = computed(() => this.summary().activeCount);
   readonly inactiveCampusCount = computed(() => this.summary().inactiveCount);
+
+  /** 手機（<640）工具列 ⋯：新增分校、操作紀錄（#3204） */
+  protected readonly mobileMenuItems: MenuItem[] = [
+    { label: '新增分校', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
+    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+  ];
 
   // Action menu
   protected readonly actionMenu = viewChild.required<PopupMenuComponent>('actionMenu');

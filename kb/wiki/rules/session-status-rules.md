@@ -3,7 +3,7 @@ title: 課堂狀態（sessions.status）規則
 summary: sessions.status 在點名制（隨堂）分校由點名提交寫成 completed（#2546），日到班分校不寫；這一頁記錄誰負責寫、哪些程式碼依賴它、「曾發生課堂」怎麼判，以及 #2546 之前零寫入時期的歷史。
 category: rule
 status: active
-updated: 2026-12-24
+updated: 2026-12-25
 tags: [rules, sessions, attendance, classes]
 ---
 
@@ -23,7 +23,8 @@ tags: [rules, sessions, attendance, classes]
   一律 409 `SESSION_CANCELLED`，管理端課表的「管理出勤狀況」也停用；要點名先恢復上課。停課前已有的出勤紀錄留著。
   停課期間學生刷卡只記到班（`daily_checkins`），不寫這堂的出席。
 - **復課回補**（#3229）：兩支批次復課都會替**當天已有卡、在籍、日到班分校**的學生補這堂的出勤
-  （`lib/uncancel-attendance.ts`，寫法同打卡：被假單蓋到的寫請假、已有紀錄的不覆蓋、別校的卡不算）。過去日期的堂也補；沒卡的不動。
+  （`lib/uncancel-attendance.ts`，寫法同打卡：被假單蓋到的寫請假、已有紀錄的不覆蓋、別校的卡不算、
+  刷卡時已經下課的不算；事後補登的卡沒有到班時刻，當天的堂都算）。過去日期的堂也補；沒卡的不動。
   回補失敗不擋復課：回應帶 `attendanceBackfillFailed`（幾位；不知道幾位是 null），課表頁提示「N 位出席回補失敗，請重刷或補點。」
 - **課前點名也算**：點名只擋明天以後的課堂，今天還沒開始的堂提交點名，當下就是 `completed`。這是設計：
   `completed` 的意思是「點過名」，不是「時間過了」。
@@ -123,8 +124,9 @@ API 側對應的預設值在 `routes/attendance.ts:1002` 與 `routes/sessions.ts
 - 查詢失敗照舊 fail-closed（刪除在交易裡丟出 → 500、什麼都沒刪；列表 → 500 不回 0）
 
 前提是 #2546：點名提交（`PATCH /api/attendance/batch`、停課／復課／代課的遷移）就把那堂寫成 `completed`，
-#2559 回填了正式站的舊資料。**不設 `completed` 的出勤寫入**只有請假同步的 `on_leave`（請假單本身還在）和
-前端沒在用的 `POST /api/attendance` 單筆新增。契約：`class-delete.contract.ts` 的 #2544 六條。
+#2559 回填了正式站的舊資料。**不設 `completed` 的出勤寫入**：請假同步的 `on_leave`（請假單本身還在）、撤假的還原（#3228，還原的是請假前的紀錄）、
+單筆修改 `PATCH /api/attendance/:id`（改既有的一筆），以及前端沒在用的 `POST /api/attendance` 單筆新增。
+日到班的刷卡、「他到了」也不設，但日到班本來就不看 `completed`。契約：`class-delete.contract.ts` 的 #2544 六條。
 
 下面是 #762 當時（還沒有 `completed` 寫入路徑）為什麼用 `OR` 的紀錄，留著當歷史。
 
