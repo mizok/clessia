@@ -49,7 +49,7 @@ const enrollment = (overrides?: Partial<Enrollment>): Enrollment =>
 
 const emptyPackResponse: SessionPackListResponse = {
   data: [],
-  summary: { purchased: 0, deducted: 0, remaining: 0, leaveDeductsSession: false },
+  summary: { purchased: 0, released: 0, deducted: 0, remaining: 0, leaveDeductsSession: false },
 };
 
 describe('EnrollmentBillingDialogComponent', () => {
@@ -318,7 +318,13 @@ describe('EnrollmentBillingDialogComponent', () => {
     it('剩餘 ≤ 0 時顯示追補買警示', async () => {
       await setup(enrollment({ billingMode: 'session_pack' }), {
         data: [],
-        summary: { purchased: 10, deducted: 12, remaining: -2, leaveDeductsSession: false },
+        summary: {
+          purchased: 10,
+          released: 0,
+          deducted: 12,
+          remaining: -2,
+          leaveDeductsSession: false,
+        },
       });
 
       const notice = fixture.nativeElement.querySelector('app-inline-notice');
@@ -328,7 +334,13 @@ describe('EnrollmentBillingDialogComponent', () => {
     it('剩餘 > 0 時只顯示文字，不顯示警示', async () => {
       await setup(enrollment({ billingMode: 'session_pack' }), {
         data: [],
-        summary: { purchased: 10, deducted: 3, remaining: 7, leaveDeductsSession: false },
+        summary: {
+          purchased: 10,
+          released: 0,
+          deducted: 3,
+          remaining: 7,
+          leaveDeductsSession: false,
+        },
       });
 
       expect(fixture.nativeElement.querySelector('app-inline-notice')).toBeNull();
@@ -336,11 +348,44 @@ describe('EnrollmentBillingDialogComponent', () => {
       expect(fixture.nativeElement.textContent).toContain('7');
     });
 
+    it('沒有收回堂數就不寫', async () => {
+      await setup(enrollment({ billingMode: 'session_pack' }), {
+        data: [],
+        summary: {
+          purchased: 10,
+          released: 0,
+          deducted: 3,
+          remaining: 7,
+          leaveDeductsSession: false,
+        },
+      });
+      expect(fixture.nativeElement.textContent.replace(/\s+/g, '')).toContain(
+        '剩餘7堂（買了10堂，已扣3堂）',
+      );
+    });
+
+    it('收回 5 堂：買了 10、已扣 3、剩 2', async () => {
+      await setup(enrollment({ billingMode: 'session_pack' }), {
+        data: [],
+        summary: {
+          purchased: 10,
+          released: 5,
+          deducted: 3,
+          remaining: 2,
+          leaveDeductsSession: false,
+        },
+      });
+      expect(fixture.nativeElement.textContent.replace(/\s+/g, '')).toContain(
+        '剩餘2堂（買了10堂，已扣3堂，沒收錢收回5堂）',
+      );
+    });
+
     it('點「記錄一次購買」帶正確的 enrollmentId 開 dialog，關閉後重新載入堂數帳', () => {
       const onClose = of({
         id: 'sp-2',
         enrollmentId: 'en-1',
         purchasedCount: 5,
+        releasedCount: 0,
         purchasedAt: '2026-09-05',
         expiresAt: null,
         invoiceItemId: null,
@@ -383,6 +428,7 @@ describe('EnrollmentBillingDialogComponent', () => {
         id: 'sp-1',
         enrollmentId: 'en-1',
         purchasedCount: 10,
+        releasedCount: 0,
         purchasedAt: '2026-09-01',
         expiresAt: null,
         invoiceItemId: null,

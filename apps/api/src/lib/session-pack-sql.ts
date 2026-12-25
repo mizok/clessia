@@ -23,6 +23,8 @@ export async function attendanceStatusesViaSql(
     readonly studentId: string;
     /** 改成堂數制的起算日（#3373）：之前照月繳或期繳上的課不扣堂。null＝從頭算 */
     readonly since: string | null;
+    /** 只算到這天；`before` 有給時，那天只算這時刻之前開始的課（退班，#3300） */
+    readonly until?: { readonly date: string; readonly before: string | null };
   },
 ): Promise<AttendanceStatus[]> {
   const { rows } = await db.query(
@@ -34,6 +36,8 @@ export async function attendanceStatusesViaSql(
            where s.org_id = $1::uuid
              and s.class_id = $2::uuid
              and s.status <> 'cancelled'
+             and ($5::date is null or s.session_date < $5::date
+                  or (s.session_date = $5::date and ($6::time is null or s.start_time < $6::time)))
              and s.event_id is not null
              and not exists (
                select 1
@@ -45,7 +49,7 @@ export async function attendanceStatusesViaSql(
                   and tr.status in ('scheduled', 'completed'))
              and ($4::date is null or s.session_date >= $4::date))
       group by ar.status`,
-    [p.orgId, p.classId, p.studentId, p.since],
+    [p.orgId, p.classId, p.studentId, p.since, p.until?.date ?? null, p.until?.before ?? null],
   );
   return (rows as Array<{ status: AttendanceStatus; n: number }>).flatMap((r) =>
     Array<AttendanceStatus>(r.n).fill(r.status),

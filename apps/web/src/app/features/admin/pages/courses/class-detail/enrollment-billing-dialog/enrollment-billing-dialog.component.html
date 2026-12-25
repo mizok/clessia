@@ -127,7 +127,11 @@
           } @else {
             <p class="m-0 text-xs text-zinc-500">
               剩餘 <strong>{{ summary.remaining }}</strong> 堂（買了
-              {{ summary.purchased }} 堂，已扣 {{ summary.deducted }} 堂）
+              {{ summary.purchased }} 堂，已扣 {{ summary.deducted }} 堂
+              @if (summary.released > 0) {
+                ，沒收錢收回 {{ summary.released }} 堂
+              }
+              ）
             </p>
           }
         }

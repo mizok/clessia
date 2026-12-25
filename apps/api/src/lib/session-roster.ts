@@ -27,6 +27,16 @@ export const ENROLLED_STATUS_OR = 'status.eq.active,effective_to.not.is.null';
 export const ENROLLED_STATUS_SQL =
   "e.status in ('active', 'withdrawal') and (e.status = 'active' or e.effective_to is not null)";
 
+/**
+ * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
+ * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。
+ */
+export const ENROLLED_ON_SESSION_SQL = `${ENROLLED_STATUS_SQL}
+  and e.effective_from <= s.session_date
+  and (e.effective_to is null or e.effective_to > s.session_date
+       or (e.effective_to = s.session_date
+           and (e.last_day_until is null or s.start_time is null or s.start_time < e.last_day_until)))`;
+
 /** 同一份規則的 JS 版：已經撈回來的列用（家長端請假，`childDb.pluck` 不帶狀態條件） */
 export function isEnrolledStatus(status: unknown, effectiveTo: string | null): boolean {
   return status === 'active' || (status === 'withdrawal' && effectiveTo !== null);

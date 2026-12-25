@@ -25,7 +25,6 @@ import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { CampusContextService } from '@core/campus-context.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
-import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { CampusScopeNoteComponent } from '@shared/components/campus-scope-note/campus-scope-note.component';
 import {
@@ -48,6 +47,7 @@ import {
 import {
   EVENT_LABELS,
   leftNote,
+  scheduledText,
   statusLabel,
   toEnrollmentEvent,
   type EnrollmentEvent,
@@ -95,7 +95,7 @@ import { PageOpenComponent } from '@shared/components/page-open/page-open.compon
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
-import { FINISH_TODAY, withdrawChoice, withdrawFailure } from './withdraw-choice.util';
+import { openWithdrawal } from './withdraw-dialog/open-withdrawal';
 @Component({
   selector: 'app-enrollments',
   imports: [
@@ -143,9 +143,10 @@ export class EnrollmentsPage {
 
   /**
    * 列尾 ⋯（#1314 EN1，A6 `#evm`）：只是入口 —— 開的是班級詳情頁同一支計費對話框、
-   * 同一支 `PATCH /:id/status`，不新增寫入路徑（使用者 11-05 裁定）。
+   * 同一個退班視窗，不新增寫入路徑（使用者 11-05 裁定）。
    * 稿的「編輯生效期間與計費模式」只做得到計費（沒有改生效期間的介面），所以文案用班級頁的「計費設定」（R5）。
    */
+  private readonly canManageMoney = inject(AuthService).hasPermission('manage_finance');
   private readonly rowMenu = viewChild.required<PopupMenuComponent>('rowMenu');
   private readonly menuRow = signal<Enrollment | null>(null);
   protected readonly rowMenuItems = computed<MenuItem[]>(() => {
@@ -158,18 +159,26 @@ export class EnrollmentsPage {
       },
     };
     // 退班／作廢是終態，API 會擋（TERMINAL_STATE），不給按
-    if (['withdrawal', 'void'].includes(e.status)) return [toClass];
+    if (['withdrawal', 'void'].includes(e.status)) {
+      // 預定的那天過了、自動退班的：帳還沒算（#3405）
+      return e.status === 'withdrawal' && e.scheduledWithdrawal && this.canManageMoney
+        ? [{ label: '算退班的帳', command: () => this.withdraw(e) }, toClass]
+        : [toClass];
+    }
     return [
-      // 沒有財務管理的看不到（R36，#3373）
-      ...(this.auth.hasPermission('manage_finance')
-        ? [{ label: '計費設定', command: () => this.openBillingDialog(e) }]
+      // 計費設定、退班都動到帳單：沒有財務管理的看不到（R36、R23）
+      ...(this.canManageMoney
+        ? [
+            { label: '計費設定', command: () => this.openBillingDialog(e) },
+            { label: '退班', command: () => this.withdraw(e) },
+          ]
         : []),
-      { label: '終止報名', command: () => this.confirmEnd(e) },
       toClass,
     ];
   });
 
   protected readonly EVENT_LABELS = EVENT_LABELS;
+  protected readonly scheduledText = scheduledText;
   /** 事件 pill 只用字＋細框，不用底色塊（A6：新報名黑框、退班紅、暫停／作廢灰）。完整 class 字串，Tailwind 才掃得到 */
   protected readonly PILL_CLASS: Record<EnrollmentEvent['kind'], string> = {
     joined: 'text-zinc-900 ring-[1.5px] ring-zinc-900',
@@ -580,63 +589,18 @@ export class EnrollmentsPage {
       });
   }
 
-  /** 同班級頁的「退班」：要填原因；今天還有沒開始的課就多問一題，生效日由 API 算（#3277） */
-  private confirmEnd(enrollment: Enrollment): void {
-    this.enrollmentsService
-      .withdrawalToday(enrollment.id)
+  private withdraw(enrollment: Enrollment): void {
+    openWithdrawal(
+      {
+        dialogs: this.dialogService,
+        container: this.overlayContainer.getContainer(),
+      },
+      enrollment,
+    )
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: ({ data }) => this.openEnd(enrollment, data.upcoming),
-        error: () =>
-          this.messageService.add({
-            severity: 'error',
-            summary: '沒有讀到今天的課',
-            detail: '可能是連線問題，請再按一次終止報名',
-          }),
-      });
-  }
-
-  private openEnd(enrollment: Enrollment, upcoming: readonly string[]): void {
-    this.dialogService
-      .open(ConfirmDialogComponent, {
-        header: '終止報名',
-        width: 'var(--dlg-w-md)',
-        showHeader: false,
-        modal: true,
-        appendTo: this.overlayContainer.getContainer() || 'body',
-        data: {
-          message: `${enrollment.studentName} · ${enrollment.className} · 終止後狀態變成「退班」`,
-          acceptLabel: '終止報名',
-          rejectLabel: '取消',
-          acceptSeverity: 'danger',
-          requireNotes: true,
-          notesPlaceholder: '例如：搬家、時間衝突',
-          choice: withdrawChoice(upcoming),
-        },
-      })
-      ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((result?: { notes?: string; choice?: string } | boolean) => {
-        if (!result) return;
-        const { notes, choice } = typeof result === 'object' ? result : {};
-        this.enrollmentsService
-          .updateStatus(enrollment.id, 'withdrawal', notes, choice === FINISH_TODAY)
-          .pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({
-            next: () => {
-              this.messageService.add({
-                severity: 'success',
-                summary: '已終止報名',
-                detail: `已終止 ${enrollment.studentName} 在 ${enrollment.className} 的報名`,
-              });
-              this.resetToFirstPage();
-            },
-            error: (err: unknown) =>
-              this.messageService.add({
-                severity: 'error',
-                summary: '終止失敗',
-                detail: withdrawFailure(err),
-              }),
-          });
+      .subscribe((message) => {
+        this.messageService.add(message);
+        this.resetToFirstPage();
       });
   }
 

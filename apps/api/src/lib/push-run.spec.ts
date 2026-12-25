@@ -350,6 +350,24 @@ describe('runPush —— 學年升級前提醒（#1820，二讀 P1）', () => {
   });
 });
 
+describe('runPush —— 預定退班（#3405）', () => {
+  it('每輪帶今天與 org 範圍跑一次；出錯只退自己的 SAVEPOINT', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { result, find, sent } = await run(
+      [sub('d1', 's1')],
+      () => 201,
+      10,
+      /enrollment_withdrawal_plans/,
+    );
+    expect(find(/enrollment_withdrawal_plans/)).toHaveLength(1);
+    const order = sent.map((q) => q.sql);
+    expect(order).toContain('ROLLBACK TO SAVEPOINT due_withdrawals');
+    expect(order).toContain('RELEASE SAVEPOINT staff_digests');
+    expect(result).toMatchObject({ attempted: 1, delivered: 1 });
+    log.mockRestore();
+  });
+});
+
 describe('runPush —— 申請提醒（#1821，二讀 P1）', () => {
   it('每輪都跑，第一句帶今天、org 範圍、回看 30 天，包在自己的 SAVEPOINT', async () => {
     const db = fakePool([]);

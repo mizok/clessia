@@ -115,7 +115,7 @@ tags: [specs, parent, payments]
 | B5  | 部分繳（疊在 B1–B4 上） | 前綴 `部分繳 · `；B4 時只剩灰點＋`部分繳`  | 同上＋小字 `已收 {netPaid}／應繳 {total}` |
 
 - 列的標籤天數：`dueDate` 對今天，**每一列自己的期限**（不是色面的「最早一張」），所以不加「最早一張」。
-- 列的主行：`invoiceTitle`（班名去重；沒班名退回項目種類「餐費」「堂數包」；折扣／補收〔DB 的調整，依正負寫，擁有者 12-08〕不進主行，整張只有它們才寫「折扣」／「補收」——「國二數學 A 班、折扣」讀起來像兩個班；雜項寫「雜項」）。副行 `{期別}`：`invoicePeriodLabel`——月繳「12 月學費」、**期繳「2026 年 9 月–2027 年 1 月期學費」**（`items[].billingPeriodName`，Q3）、多種「12 月學費、11 月餐費」、超過兩種「12 月學費 等 3 項」。管理端收費袋目前只寫「學費」，家長端多出期間名，對得上紙本的是班名＋金額＋單號。
+- 列的主行：`invoiceTitle`（班名去重；沒班名退回項目種類「餐費」「堂數包」；折扣／補收〔DB 的調整，依正負寫，擁有者 12-08；退班減的寫「退班」，明細列寫在班名後面，#3300〕不進主行，整張只有它們才寫「折扣」／「補收」——「國二數學 A 班、折扣」讀起來像兩個班；雜項寫「雜項」）。副行 `{期別}`：`invoicePeriodLabel`——月繳「12 月學費」、**期繳「2026 年 9 月–2027 年 1 月期學費」**（`items[].billingPeriodName`，Q3）、多種「12 月學費、11 月餐費」、超過兩種「12 月學費 等 3 項」。管理端收費袋目前只寫「學費」，家長端多出期間名，對得上紙本的是班名＋金額＋單號。
 - 沒有期限的不寫「繳費期限」。沒有單號（回填前的舊單）不寫 `#`。
 - 列序照 API（待繳依期限升冪，沒期限墊底）。
 - **已回報、等櫃檯確認**（R5-7）：按過「我已轉帳」、櫃檯還沒對的列，標籤後多一顆灰點＋`已回報，等確認`；櫃檯標沒收到的不畫（明細裡寫，G5）。
@@ -260,7 +260,7 @@ tags: [specs, parent, payments]
 | 逾期、天數、下一張期限           | 同上 · `meta.overdueSince`、`meta.nextDue`，經 `dueState(meta, today)`（`pay-due.util.ts`，首頁 `payStrip` 改用同一支）                                                                                                      | 現況 `dueSummary`（不認 nextDue < 今天）；從列裡自己挑 |
 | 色面副行、標籤字                 | `dueLine`、`overdueLabel`、`soonLabel`（`pay-due.util.ts`，首頁同一支）                                                                                                                                                      | 兩頁各寫一份                                           |
 | 每筆報名的已繳（R40）            | 同上 · `meta.lines[].paid`：非作廢單取「淨收 × 命中正項 ÷ 整張正項」、不超過淨收（#2962 第 14 列，切到 `enrollment_id`）：月繳本月、期繳本期、堂數只算堂數包。契約 `payment-reports-routes-r57`、`parent-billing-lines-3378` | —                                                      |
-| 堂數制的買幾堂、剩幾堂（R40）    | `meta.lines[].purchased`／`remaining`：堂數包 `purchased_count` 加總、`remainingSessions`（同管理端堂數帳，可以是負的），經 `childDb.sessionPackBalances`；讀不到 → 500，不寫成剩 0 堂                                       | —                                                      |
+| 堂數制的買幾堂、剩幾堂（R40）    | `meta.lines[].purchased`／`remaining`：堂數包 `purchased_count` 加總、`remainingSessions`（扣掉退班收回的 `released_count`；同管理端堂數帳，可以是負的），經 `childDb.sessionPackBalances`；讀不到 → 500，不寫成剩 0 堂      | —                                                      |
 | 一列的還要繳／已收／應繳         | 同上 · `data[].total`、`data[].netPaid`                                                                                                                                                                                      | —                                                      |
 | 列的標籤天數                     | `data[].dueDate` 對今天，門檻 `SOON_DAYS`                                                                                                                                                                                    | 現況 7 天                                              |
 | 班名、期別                       | `data[].items[].className`、`periodMonth`、`type`、`billingPeriodName`（Q3，新）                                                                                                                                             | —                                                      |
