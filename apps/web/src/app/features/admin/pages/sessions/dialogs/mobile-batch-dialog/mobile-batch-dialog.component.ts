@@ -33,6 +33,8 @@ export type MobileBatchDialogResult =
       readonly updated: number;
       readonly skipped: number;
       readonly mode: MobileBatchMode;
+      /** 恢復上課時出席沒補到幾位（#3229），見 BatchActionResult */
+      readonly attendanceBackfillFailed?: number | null;
     }
   /** 「上一步」：回批次面板 */
   | { readonly action: 'back' };
@@ -167,6 +169,9 @@ export class MobileBatchDialogComponent implements OnInit {
           updated,
           skipped,
           mode,
+          ...('attendanceBackfillFailed' in result
+            ? { attendanceBackfillFailed: result.attendanceBackfillFailed }
+            : {}),
         } satisfies MobileBatchDialogResult);
       },
       error: (err: unknown) => {
