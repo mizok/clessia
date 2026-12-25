@@ -157,19 +157,11 @@ export function checkinFailure(err: unknown): CheckinFailure {
       retry: false,
     };
   }
-  // 退班、停權（擁有者 R15、R38，#3277）：不講原因，旁邊的人看得到這個畫面
+  // 退班、停權、報名被移除（擁有者 R15、R18、R38）：不講原因，旁邊的人看得到這個畫面
   if (status === 403 && code === 'CARD_BLOCKED') {
     return {
       title: '這張卡目前不能刷',
       note: '請洽櫃檯',
-      retry: false,
-    };
-  }
-  // 沒有任何在讀的班（報名被移除、讀到期滿，#3280）
-  if (status === 409 && code === 'NOT_ENROLLED') {
-    return {
-      title: '目前沒有在讀的班，請洽櫃台',
-      note: '這次沒有記到班，也不會通知家長。',
       retry: false,
     };
   }
