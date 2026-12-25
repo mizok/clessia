@@ -62,7 +62,7 @@ export class PublicApplicationsService {
 
   update(
     id: string,
-    patch: { status?: PublicApplicationStatus; staffNote?: string | null },
+    patch: { status?: PublicApplicationStatus; staffNote?: string | null; studentId?: string },
   ): Observable<{ data: PublicApplication }> {
     return this.http.patch<{ data: PublicApplication }>(`${this.endpoint}/${id}`, patch);
   }

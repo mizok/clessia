@@ -44,7 +44,10 @@
       />
     </p-iconfield>
   </div>
+  <!-- 手機五格要排在一行、撐滿寬（#3387）：左右內距交給撐開的空間，上下加到好點的高度 -->
   <p-selectbutton
+    data-part="status-filter"
+    class="whitespace-nowrap max-[640.02px]:w-full max-[640.02px]:[--p-togglebutton-content-padding:0.375rem_0] max-[640.02px]:[&>*]:flex-auto"
     [options]="studentStatusOptions"
     [ngModel]="statusFilter()"
     (ngModelChange)="onStatusFilterChange($event)"
