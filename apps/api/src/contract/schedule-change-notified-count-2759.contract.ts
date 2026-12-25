@@ -251,7 +251,9 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
     );
     expect(res.status).toBe(200);
     // notifiedCount 是應收人數（畫面拿它蓋掉列上的數）；sentCount 是這次真的補了幾則（#3309 G1-2）
-    expect(await res.json()).toEqual({ data: { notifiedCount: 2, sentCount: 1, notifyError: null } });
+    expect(await res.json()).toEqual({
+      data: { notifiedCount: 2, sentCount: 1, notifyError: null },
+    });
     const notes = await parentNotes();
     expect(notes.map((n) => n.user_id).sort()).toEqual([...users].sort());
     // 再按一次也不重複：0 則新發
@@ -369,7 +371,9 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
       { method: 'POST' },
       env,
     );
-    expect(await res.json()).toEqual({ data: { notifiedCount: 3, sentCount: 0, notifyError: null } });
+    expect(await res.json()).toEqual({
+      data: { notifiedCount: 3, sentCount: 0, notifyError: null },
+    });
   });
 
   it('別 org 的異動 id：404', async () => {

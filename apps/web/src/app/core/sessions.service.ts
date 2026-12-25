@@ -285,10 +285,7 @@ export class SessionsService {
   retryChangeNotice(changeId: string) {
     return this.http.post<{
       data: { notifiedCount: number | null; sentCount: number; notifyError: string | null };
-    }>(
-      `${this.endpoint}/changes/${changeId}/notify-retry`,
-      {},
-    );
+    }>(`${this.endpoint}/changes/${changeId}/notify-retry`, {});
   }
 
   list(params: SessionQueryParams): Observable<{
