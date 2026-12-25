@@ -250,11 +250,19 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
       env,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ data: { notifiedCount: 2, notifyError: null } });
+    // notifiedCount 是應收人數（畫面拿它蓋掉列上的數）；sentCount 是這次真的補了幾則（#3309 G1-2）
+    expect(await res.json()).toEqual({
+      data: { notifiedCount: 2, sentCount: 1, notifyError: null },
+    });
     const notes = await parentNotes();
     expect(notes.map((n) => n.user_id).sort()).toEqual([...users].sort());
-    // 再按一次也不重複
-    await app.request(`/api/sessions/changes/${fx.changeId}/notify-retry`, { method: 'POST' }, env);
+    // 再按一次也不重複：0 則新發
+    const again = await app.request(
+      `/api/sessions/changes/${fx.changeId}/notify-retry`,
+      { method: 'POST' },
+      env,
+    );
+    expect(await again.json()).toMatchObject({ data: { notifiedCount: 2, sentCount: 0 } });
     expect(await parentNotes()).toHaveLength(2);
     expect(await listed()).toMatchObject({ notifiedCount: 2, readCount: 1, notifyError: null });
   });
@@ -363,7 +371,9 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
       { method: 'POST' },
       env,
     );
-    expect(await res.json()).toEqual({ data: { notifiedCount: 3, notifyError: null } });
+    expect(await res.json()).toEqual({
+      data: { notifiedCount: 3, sentCount: 0, notifyError: null },
+    });
   });
 
   it('別 org 的異動 id：404', async () => {
