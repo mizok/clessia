@@ -160,6 +160,8 @@ export async function runDueWithdrawals(
        from public.enrollment_withdrawal_plans w, public.classes c, public.students s
       where w.enrollment_id = e.id and w.ended_at is null and w.last_day < $1::date
         and e.status not in ('withdrawal', 'void')
+        -- 等鎖的時候剛改了日期或取消：重看報名這一列就知道，不照舊的預定退
+        and e.effective_to < $1::date
         and c.id = e.class_id and s.id = e.student_id
         and ($2::uuid[] is null or e.org_id = any($2))
       returning w.id as plan_id, e.org_id, c.campus_id, e.student_id, s.name as student_name,

@@ -996,6 +996,32 @@ run('退班結算（#3300）', () => {
       expect(await quote(e)).toMatchObject({ status: 400, error: 'closed' });
     });
 
+    it('排程正要退班時剛好把日期往後改：照新的日期，不退', async () => {
+      const e = await term();
+      await schedule(e);
+      const clerk = await pool!.connect();
+      try {
+        await clerk.query('begin');
+        await clerk.query('select 1 from enrollments where id = $1 for update', [e]);
+        const due = runDue(AFTER);
+        await new Promise((done) => setTimeout(done, 300));
+        await clerk.query(
+          'update enrollment_withdrawal_plans set ended_at = now() where enrollment_id = $1',
+          [e],
+        );
+        await clerk.query('update enrollments set effective_to = $2 where id = $1', [
+          e,
+          addDaysToDateString(day, 30),
+        ]);
+        await clerk.query('commit');
+        expect(await due).toBe(0);
+      } finally {
+        await clerk.query('rollback').catch(() => undefined);
+        clerk.release();
+      }
+      expect(await statusOf('enrollments', e)).toBe('active');
+    });
+
     it('有預定的提早退班：預定一起結掉', async () => {
       const e = await term();
       await schedule(e);
