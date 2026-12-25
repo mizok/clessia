@@ -97,6 +97,13 @@ export class ClassDetailPage implements OnInit {
   protected readonly cls = signal<Class | null>(null);
 
   protected readonly enrollments = signal<Enrollment[]>([]);
+  /**
+   * 在籍人數（#3311）：在籍＋待繳費，跟班級列表的人數同一個口徑。名單另外還列暫停的人（帶標籤），
+   * 所以不能直接用名單長度
+   */
+  protected readonly enrolledCount = computed(
+    () => this.enrollments().filter((e) => ['active', 'pending_payment'].includes(e.status)).length,
+  );
   protected readonly loading = signal(true);
   /** #998：取數失敗要有自己的畫面（同課程列表 #795）—— toast 幾秒就消失，之後只剩麵包屑 */
   protected readonly loadFailed = signal(false);
@@ -264,9 +271,7 @@ export class ClassDetailPage implements OnInit {
     if (!cls) return;
     if (cls.isActive) {
       // 副標「目前 N 位學生在籍」（A6）：班級資料沒帶人數，用頁上的名單算（同挑學生時的口徑）
-      const enrolledCount = this.enrollments().filter((e) =>
-        ['active', 'pending_payment'].includes(e.status),
-      ).length;
+      const enrolledCount = this.enrolledCount();
       const ref = this.dialogService.open(DeactivateClassDialogComponent, {
         width: 'var(--dlg-w-md)',
         modal: true,
@@ -365,7 +370,8 @@ export class ClassDetailPage implements OnInit {
 
     if (!quiet) this.enrollmentsLoading.set(true);
     this.enrollmentsService
-      .list({ classId, pageSize: 100 })
+      // 報名到期不改 status：已經結束的由後端照今天濾掉（#3311），名單才跟班級列表同一批人
+      .list({ classId, pageSize: 100, current: true })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (res) => {
@@ -406,9 +412,7 @@ export class ClassDetailPage implements OnInit {
       .filter((e) => !['withdrawal', 'void'].includes(e.status))
       .map((e) => e.studentId);
 
-    const currentActiveCount = this.enrollments().filter((e) =>
-      ['active', 'pending_payment'].includes(e.status),
-    ).length;
+    const currentActiveCount = this.enrolledCount();
 
     const ref = this.dialogService.open(StudentPickerDialogComponent, {
       header: '加入學生',
