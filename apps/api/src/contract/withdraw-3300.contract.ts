@@ -1142,7 +1142,8 @@ run('退班結算（#3300）', () => {
         request,
         trialSession,
       ]);
-      // 5 天後是他自己這班：停權就不會來，照列
+      // 今天跟 5 天後都有他自己這班的課：停權就不會來，照列
+      await mark(fx.math, day, 'on_leave');
       for (const n of [-1, 0, 1, 2, 3, 5]) await meal(d(n));
       expect(await ask(e)).toMatchObject({
         status: 200,
