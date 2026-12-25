@@ -40,6 +40,12 @@ export type ClassEndDialogData =
       /** 會取消的課：只算還沒開始的（#3312） */
       readonly sessions: { readonly count: number; readonly first: string; readonly last: string };
       readonly ending: readonly ClassEndStudent[];
+      /**
+       * 結束日之後訂了的餐（照 R23：這幾天在這間分校沒有別的課才取消；計畫席 12-25 裁）。
+       * 已繳的餐費不在這裡，跟學費一起列在 `paidAfter`
+       */
+      readonly meals: readonly (ClassEndStudent & { readonly count: number })[];
+      /** 已繳結束日之後的學費、餐費：不自動退，通知財務 */
       readonly paidAfter: readonly ClassEndPaidAfter[];
     })
   | (ClassRef & {
@@ -74,6 +80,8 @@ function day(date: string, withYear = false): string {
   return `${withYear ? `${d.getUTCFullYear()}/` : ''}${md}（${WEEK[d.getUTCDay()]}）`;
 }
 const money = (n: number) => n.toLocaleString('en-US');
+const sum = (list: readonly { readonly count: number }[]) =>
+  list.reduce((acc, m) => acc + m.count, 0);
 
 @Component({
   selector: 'app-class-end-dialog',
@@ -87,6 +95,7 @@ export class ClassEndDialogComponent {
 
   protected readonly day = day;
   protected readonly money = money;
+  protected readonly sum = sum;
 
   /** restore：取消的課要不要排回來（預設排回來：改回去通常就是要照原本上） */
   protected readonly reschedule = signal(true);
@@ -110,8 +119,8 @@ export class ClassEndDialogComponent {
     if (d.mode === 'end') {
       const from = d.fromDate ? `結束日從 ${day(d.fromDate, true)}改成 ${day(d.toDate)}` : '';
       return d.via === 'deactivate'
-        ? `停用後這班今天 ${day(d.toDate)}就結束。確認後一次處理下面三件事，並通知這班的家長。`
-        : `${from || `結束日改成 ${day(d.toDate)}`}。確認後一次處理下面三件事，並通知這班的家長。`;
+        ? `停用後這班今天 ${day(d.toDate)}就結束。確認後一次處理下面幾件事，並通知這班的家長。`
+        : `${from || `結束日改成 ${day(d.toDate)}`}。確認後一次處理下面幾件事，並通知這班的家長。`;
     }
     if (d.mode === 'restore') {
       return `原本 ${day(d.fromDate)}結束，還沒到。改回${until(d.toDate)}。`;

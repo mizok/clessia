@@ -38,12 +38,34 @@
             </p>
           </section>
 
+          <section class="flex flex-col gap-1" data-testid="end-meals">
+            <h3 class="m-0 text-md font-semibold text-zinc-700">
+              @if (data.meals.length > 0) {
+                取消 {{ sum(data.meals) }} 份 {{ day(data.toDate) }}之後的餐
+              } @else {
+                沒有 {{ day(data.toDate) }}之後的餐
+              }
+            </h3>
+            @if (data.meals.length > 0) {
+              <p class="m-0 text-sm text-zinc-600">
+                @for (m of data.meals; track m.enrollmentId; let last = $last) {
+                  <span class="whitespace-nowrap"
+                    >{{ m.name }} {{ m.count }} 份{{ last ? '' : '、' }}</span
+                  >
+                }
+              </p>
+              <p class="m-0 text-sm text-zinc-600">
+                這幾天在{{ data.campusName }}沒有別的課了，訂了的餐取消。
+              </p>
+            }
+          </section>
+
           <section class="flex flex-col gap-2" data-testid="end-paid-after">
             <h3 class="m-0 text-md font-semibold text-zinc-700">
               @if (data.paidAfter.length > 0) {
-                {{ data.paidAfter.length }} 位已繳 {{ day(data.toDate) }}之後的學費
+                {{ data.paidAfter.length }} 筆已繳 {{ day(data.toDate) }}之後的學費或餐費
               } @else {
-                沒有人繳了 {{ day(data.toDate) }}之後的學費
+                沒有人繳了 {{ day(data.toDate) }}之後的學費或餐費
               }
             </h3>
             @if (data.paidAfter.length > 0) {
