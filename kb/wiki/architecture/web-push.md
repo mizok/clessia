@@ -97,6 +97,8 @@ Chrome 從 108（行動）／112（桌機）起，選單裡的「安裝應用程
   - `VAPID_PUBLIC_KEY`、`VAPID_SUBJECT`（`mailto:` 補習班聯絡信箱）→ `[env.production.vars]`（非機密，**必須整份重列**，見 `wrangler.toml` 註解）
   - 前端從 `GET /api/me/push-config` 拿公鑰，不 bake 進建置（一份建置可以給不同客戶用）
   - 自架（Node）：同名環境變數
+- **沒設齊（三個少任一個）只停推播，不停排程**（#3308）：`/api/internal/push/run` 照樣排入家長提醒、寫管理員每日摘要、
+  標 skipped、清舊通知，只略過認領與送出，回 200 帶 `pushSkipped: 'PUSH_NOT_CONFIGURED'`。還沒推的留在 `pending`，設好之後下一輪才送。
 - **換金鑰 = 所有既有訂閱失效**（訂閱時綁的是 `applicationServerKey`）。所以不要輪替；
   真要換，前端每次開啟時比對「訂閱用的公鑰」跟 `push-config` 回的是否一致，不一致就重訂。
 

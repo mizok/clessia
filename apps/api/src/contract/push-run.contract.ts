@@ -45,8 +45,7 @@ run('推播排程對真 Postgres（#1661）', () => {
       orgIds: [orgId], // 共用 DB 裡還有 seed 的帳單：只跑自己建的 org
       today,
       batchSize: 10,
-      vapid,
-      subject: 'mailto:contract@example.invalid',
+      push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: async (url) => {
         sent.push(url);
         return { status: 201 };
@@ -261,8 +260,7 @@ run('推播排程對真 Postgres（#1661）', () => {
         orgIds: [orgId], // 共用 DB 裡還有 seed 的帳單：只跑自己建的 org
         today,
         batchSize: 10,
-        vapid,
-        subject: 'mailto:contract@example.invalid',
+        push: { vapid, subject: 'mailto:contract@example.invalid' },
         send: async (url) => {
           sent.push(url);
           mark();
@@ -285,8 +283,7 @@ run('推播排程對真 Postgres（#1661）', () => {
       orgIds: [orgId],
       today,
       batchSize: 0,
-      vapid,
-      subject: 'mailto:contract@example.invalid',
+      push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: async () => {
         throw new Error('batchSize 0 不該送出');
       },
@@ -297,8 +294,7 @@ run('推播排程對真 Postgres（#1661）', () => {
       orgIds: [orgId],
       today,
       batchSize: 10,
-      vapid,
-      subject: 'mailto:contract@example.invalid',
+      push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: async (url) => {
         sent.push(url);
         // 認領那個交易還開著嗎？開著的話它對這幾列的列鎖還在，NOWAIT 會立刻失敗。
@@ -326,8 +322,7 @@ run('推播排程對真 Postgres（#1661）', () => {
       orgIds: [orgId], // 共用 DB 裡還有 seed 的帳單：只跑自己建的 org
       today,
       batchSize: 10,
-      vapid,
-      subject: 'mailto:contract@example.invalid',
+      push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: () => new Promise(() => undefined),
     });
     // 等到它認領完（第 1 段的交易 commit）
