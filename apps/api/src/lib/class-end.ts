@@ -1,0 +1,257 @@
+import type { Queryable } from './identity-sql';
+
+/**
+ * 班級提前結束／停用（R29，#3365，擁有者 12-25；設計計畫席 12-25 同意）。
+ *
+ * 預覽與執行共用同一組條件（`BASE`），視窗看到的數字就是按下去會動的那些：
+ * - **課**：結束日之後、還沒開始的（#3312）；停用＝今天結束，今天還沒開始的也取消。已上完、已取消的不碰
+ * - **報名**：在籍、待繳費、停權，且生效到結束日之後的。結束日 ≤ 今天：在籍與停權改退班；
+ *   待繳費只把 effective_to 收到結束日，留給 R49 名單（#3404）取消報名、作廢帳單。
+ *   結束日在未來：只收 effective_to，到那天照 R29 自然結束
+ * - **餐**：結束日之後、這位學生在這間分校**那天沒有別的課**的（R23）。沒開進帳單的取消（ordered=false）；
+ *   已開進帳單、已繳的跟學費一起算進 `paidAfter`，不自動退
+ * - **已繳之後的錢**：月繳那個月的月底晚於結束日、期繳那一期的最後一天晚於結束日的學費明細，
+ *   照 #2962 分攤（淨收 × 這筆 ÷ 整張正項，不超過淨收）；作廢單、淨收 ≤ 0 的不算
+ *
+ * 每句帶 org_id（c1）。呼叫端先確認班級在範圍內（`classScopeGuard`）。
+ */
+export interface ClassEndInput {
+  readonly orgId: string;
+  readonly classId: string;
+  /** 新的結束日（YYYY-MM-DD，台北）；停用時＝今天 */
+  readonly endDate: string;
+  /** 台北的今天、現在（HH:MM:SS） */
+  readonly today: string;
+  readonly now: string;
+  /** 停用：今天還沒開始的課也取消 */
+  readonly deactivate: boolean;
+}
+
+export interface ClassEndPreview {
+  readonly className: string;
+  readonly courseId: string;
+  readonly campusId: string;
+  readonly campusName: string;
+  readonly fromDate: string | null;
+  readonly sessions: {
+    readonly count: number;
+    readonly first: string | null;
+    readonly last: string | null;
+  };
+  readonly ending: readonly { readonly enrollmentId: string; readonly name: string }[];
+  readonly meals: readonly {
+    readonly enrollmentId: string;
+    readonly name: string;
+    readonly count: number;
+  }[];
+  readonly paidAfter: readonly {
+    readonly enrollmentId: string;
+    readonly name: string;
+    readonly label: string;
+    readonly paid: number;
+  }[];
+}
+
+/** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用 */
+const params = (i: ClassEndInput) => [i.orgId, i.classId, i.endDate, i.today, i.now, i.deactivate];
+
+const BASE = `
+  cls as (
+    select c.id, c.name, c.course_id, c.campus_id, c.end_date, cp.name as campus_name
+      from public.classes c join public.campuses cp on cp.id = c.campus_id
+     where c.org_id = $1::uuid and c.id = $2::uuid
+  ),
+  target_sessions as (
+    select s.id, s.session_date
+      from public.sessions s
+     where s.org_id = $1::uuid and s.class_id = $2::uuid
+       and s.status not in ('completed', 'cancelled')
+       and (s.session_date > $3::date
+            or ($6::boolean and s.session_date = $4::date and s.start_time > $5::time))
+  ),
+  ending as (
+    select e.id, e.student_id, e.status, st.name
+      from public.enrollments e join public.students st on st.id = e.student_id
+     where e.org_id = $1::uuid and e.class_id = $2::uuid
+       and e.status in ('active', 'pending_payment', 'suspended')
+       and (e.effective_to is null or e.effective_to > $3::date)
+  ),
+  -- R23：那天在這間分校還有別的課（別班、有效報名、課沒取消）就不動那天的餐
+  after_meals as (
+    select m.id, m.student_id, m.invoice_item_id, m.unit_price, m.chargeable, m.meal_date
+      from public.meal_records m
+     where m.org_id = $1::uuid and m.ordered and m.meal_date > $3::date
+       and m.student_id in (select student_id from ending)
+       and not exists (
+         select 1
+           from public.enrollments e2
+           join public.classes c2 on c2.id = e2.class_id
+           join public.sessions s2 on s2.class_id = c2.id
+          where e2.org_id = $1::uuid and e2.student_id = m.student_id
+            and c2.id <> $2::uuid and c2.campus_id = (select campus_id from cls)
+            and e2.status not in ('void', 'withdrawal')
+            and e2.effective_from <= m.meal_date
+            and (e2.effective_to is null or e2.effective_to >= m.meal_date)
+            and s2.session_date = m.meal_date and s2.status <> 'cancelled')
+  ),
+  inv as (
+    select i.id,
+           coalesce((select sum(case p.kind when 'refund' then -p.amount else p.amount end)
+                       from public.payment_records p where p.invoice_id = i.id), 0) as net,
+           (select sum(ii.amount) from public.invoice_items ii
+             where ii.invoice_id = i.id and ii.amount > 0) as charges
+      from public.invoices i
+     where i.org_id = $1::uuid and i.voided_at is null
+  ),
+  paid_items as (
+    select e.id as enrollment_id, e.name,
+           case when ii.period_month is not null
+                then extract(month from ii.period_month)::int || ' 月學費'
+                else bp.name || '學費' end as label,
+           least(round(inv.net * ii.amount / inv.charges), inv.net)::int as paid,
+           coalesce(ii.period_month, bp.start_date) as sort_date
+      from public.invoice_items ii
+      join ending e on e.id = ii.enrollment_id
+      join inv on inv.id = ii.invoice_id and inv.net > 0
+      left join public.billing_periods bp on bp.id = ii.billing_period_id
+     where ii.type = 'tuition' and ii.amount > 0
+       and ((ii.period_month is not null
+             and (ii.period_month + interval '1 month - 1 day')::date > $3::date)
+            or bp.end_date > $3::date)
+    union all
+    -- 已開進帳單的之後的餐：照單價加總，再以那筆餐費明細的已繳份為上限
+    select e.id, e.name, extract(month from min(m.meal_date))::int || ' 月餐費',
+           least(sum(case when m.chargeable then m.unit_price else 0 end),
+                 round(inv.net * ii.amount / inv.charges), inv.net)::int,
+           min(m.meal_date)
+      from after_meals m
+      join ending e on e.student_id = m.student_id
+      join public.invoice_items ii on ii.id = m.invoice_item_id
+      join inv on inv.id = ii.invoice_id and inv.net > 0
+     group by e.id, e.name, ii.id, ii.amount, inv.net, inv.charges
+  )`;
+
+export async function previewClassEnd(
+  db: Queryable,
+  input: ClassEndInput,
+): Promise<ClassEndPreview | null> {
+  const { rows } = await db.query(
+    `with ${BASE}
+     select (select row_to_json(cls) from cls) as cls,
+            (select json_build_object('count', count(*), 'first', min(session_date), 'last', max(session_date))
+               from target_sessions) as sessions,
+            coalesce((select json_agg(json_build_object('enrollmentId', id, 'name', name) order by name)
+                        from ending), '[]') as ending,
+            coalesce((select json_agg(x order by x->>'name') from (
+                        select json_build_object('enrollmentId', min(e.id::text), 'name', e.name,
+                                                 'count', count(distinct m.id)) as x
+                          from after_meals m join ending e on e.student_id = m.student_id
+                         where m.invoice_item_id is null
+                         group by e.student_id, e.name) t), '[]') as meals,
+            coalesce((select json_agg(json_build_object('enrollmentId', enrollment_id, 'name', name,
+                                                        'label', label, 'paid', paid)
+                                      order by name, sort_date)
+                        from paid_items where paid > 0), '[]') as paid_after`,
+    params(input),
+  );
+  const row = rows[0] as
+    | {
+        cls: {
+          name: string;
+          course_id: string;
+          campus_id: string;
+          campus_name: string;
+          end_date: string | null;
+        } | null;
+        sessions: ClassEndPreview['sessions'];
+        ending: ClassEndPreview['ending'];
+        meals: ClassEndPreview['meals'];
+        paid_after: ClassEndPreview['paidAfter'];
+      }
+    | undefined;
+  if (!row?.cls) return null;
+  return {
+    className: row.cls.name,
+    courseId: row.cls.course_id,
+    campusId: row.cls.campus_id,
+    campusName: row.cls.campus_name,
+    fromDate: row.cls.end_date,
+    sessions: row.sessions,
+    ending: row.ending,
+    meals: row.meals,
+    paidAfter: row.paid_after,
+  };
+}
+
+/**
+ * 一次做完（呼叫端包 `withTx`）：先算預覽（通知財務要用已繳那份，動了報名就算不到了），再依序寫。
+ * 回傳預覽＋取消的課堂 id（呼叫端發停課通知、通知財務、寫稽核）。
+ */
+export async function applyClassEnd(
+  db: Queryable,
+  input: ClassEndInput & {
+    readonly userId: string;
+    readonly reason: string;
+    readonly batchId: string;
+    readonly actorName: string | null;
+  },
+): Promise<{ readonly preview: ClassEndPreview; readonly sessionIds: string[] } | null> {
+  // 鎖班級：同一班兩個人同時按，第二個等第一個做完再算
+  const { rows: locked } = await db.query(
+    `select id from public.classes where org_id = $1::uuid and id = $2::uuid for update`,
+    [input.orgId, input.classId],
+  );
+  if (locked.length === 0) return null;
+  const preview = await previewClassEnd(db, input);
+  if (!preview) return null;
+
+  // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生
+  await db.query(
+    `with ${BASE}
+     update public.meal_records m set ordered = false
+      where m.org_id = $1::uuid and m.id in (select id from after_meals where invoice_item_id is null)`,
+    params(input),
+  );
+
+  const { rows: cancelled } = await db.query(
+    `with ${BASE}, cancelled as (
+       update public.sessions s set status = 'cancelled'
+        where s.org_id = $1::uuid and s.id in (select id from target_sessions)
+       returning s.id
+     )
+     insert into public.schedule_changes
+       (org_id, session_id, operation_source, batch_id, change_type, reason, created_by_name)
+     select $1::uuid, cancelled.id, 'batch', $7::uuid, 'cancellation'::public.schedule_change_type,
+            $8::text, $9::text
+       from cancelled
+     returning session_id`,
+    [...params(input), input.batchId, input.reason, input.actorName],
+  );
+
+  await db.query(
+    `with ${BASE}
+     update public.enrollments e
+        set effective_to = $3::date,
+            status = case when $3::date <= $4::date and e.status in ('active', 'suspended')
+                          then 'withdrawal'::public.enrollment_status else e.status end,
+            status_changed_at = case when $3::date <= $4::date and e.status in ('active', 'suspended')
+                                     then $4::date else e.status_changed_at end,
+            status_reason = case when $3::date <= $4::date and e.status in ('active', 'suspended')
+                                 then $7::text else e.status_reason end
+      where e.org_id = $1::uuid and e.id in (select id from ending)`,
+    [...params(input), input.reason],
+  );
+
+  await db.query(
+    `update public.classes
+        set end_date = $3::date, updated_by = $4::text,
+            is_active = case when $5::boolean then false else is_active end
+      where org_id = $1::uuid and id = $2::uuid`,
+    [input.orgId, input.classId, input.endDate, input.userId, input.deactivate],
+  );
+
+  return {
+    preview,
+    sessionIds: (cancelled as Array<{ session_id: string }>).map((r) => r.session_id),
+  };
+}

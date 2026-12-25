@@ -40,6 +40,9 @@ import type {
 import { waitUntilFrom } from '../lib/wait-until';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
+import { applyClassEnd, previewClassEnd, type ClassEndPreview } from '../lib/class-end';
+import { withTx } from '../lib/pg-tx';
+import { adminsForCampuses, notify } from '../lib/notify';
 import { batchSetClassesActive } from '../lib/class-batch-active';
 import { hasPermission } from '../lib/permissions';
 import { loadLatestExams, type LatestExam } from '../lib/class-latest-exam';
@@ -3605,6 +3608,228 @@ app.openapi(
       },
       200,
     );
+  },
+);
+
+// ── 班級提前結束／停用（R29，#3365）：預覽與執行共用 lib/class-end.ts 的條件 ──
+const ClassEndPreviewSchema = z
+  .object({
+    className: z.string(),
+    campusName: z.string(),
+    fromDate: z.string().nullable(),
+    /** 這次算的結束日（停用＝台北今天） */
+    endDate: z.string(),
+    sessions: z.object({
+      count: z.number(),
+      first: z.string().nullable(),
+      last: z.string().nullable(),
+    }),
+    ending: z.array(z.object({ enrollmentId: z.string(), name: z.string() })),
+    meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
+    paidAfter: z.array(
+      z.object({ enrollmentId: z.string(), name: z.string(), label: z.string(), paid: z.number() }),
+    ),
+  })
+  .openapi('ClassEndPreview');
+
+const ClassEndQuerySchema = z.object({
+  /** 停用＝今天結束，今天還沒開始的課也取消；不帶就是改結束日 */
+  deactivate: z.enum(['true', 'false']).optional(),
+  endDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
+
+/** 結束日不能早於今天（ponytail: 要補「結束日早於今天、不早於最後一次出席」時再放寬）；停用一律今天 */
+function classEndInput(
+  orgId: string,
+  classId: string,
+  q: { deactivate?: 'true' | 'false'; endDate?: string },
+) {
+  const today = getCurrentTaipeiDateString();
+  const deactivate = q.deactivate === 'true';
+  const endDate = deactivate ? today : q.endDate;
+  if (!endDate || endDate < today) return null;
+  return { orgId, classId, endDate, today, now: taipeiTimeOf(new Date()), deactivate };
+}
+
+const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+
+const classEndPublic = (p: ClassEndPreview, endDate: string) => ({
+  endDate,
+  className: p.className,
+  campusName: p.campusName,
+  fromDate: p.fromDate,
+  sessions: { ...p.sessions },
+  ending: [...p.ending],
+  meals: [...p.meals],
+  paidAfter: [...p.paidAfter],
+});
+
+// GET /api/classes/:id/end-preview
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/end-preview',
+    tags: ['Classes'],
+    summary:
+      '提前結束／停用班級前的預覽：會取消的課、一起結束的報名、取消的餐、已繳之後的錢（R29）',
+    request: { params: z.object({ id: DbUuidSchema }), query: ClassEndQuerySchema },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: z.object({ data: ClassEndPreviewSchema }) } },
+      },
+      400: {
+        description: '結束日早於今天',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const input = classEndInput(c.get('orgId'), c.req.valid('param').id, c.req.valid('query'));
+    if (!input) {
+      return c.json({ error: '結束日不能早於今天', code: 'END_DATE_IN_PAST' }, 400);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
+    const preview = await previewClassEnd(pool, input);
+    if (!preview) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    return c.json({ data: classEndPublic(preview, input.endDate) }, 200);
+  },
+);
+
+// POST /api/classes/:id/end
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/end',
+    tags: ['Classes'],
+    summary:
+      '提前結束／停用班級：一個交易取消之後的課、結束報名、取消之後的餐，通知家長與財務（R29）',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: ClassEndQuerySchema.extend({
+              deactivate: z.boolean().optional(),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: '成功；回傳做之前的預覽（就是實際處理的數字）',
+        content: { 'application/json': { schema: z.object({ data: ClassEndPreviewSchema }) } },
+      },
+      400: {
+        description: '結束日早於今天',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const input = classEndInput(orgId, id, {
+      ...(body.endDate ? { endDate: body.endDate } : {}),
+      deactivate: body.deactivate ? 'true' : 'false',
+    });
+    if (!input) {
+      return c.json({ error: '結束日不能早於今天', code: 'END_DATE_IN_PAST' }, 400);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
+
+    const reason = input.deactivate ? '班級停用' : `班級提前在 ${md(input.endDate)} 結束`;
+    const batchId = crypto.randomUUID();
+    const actorName = await loadDisplayName(supabase, orgId, userId);
+    const done = await withTx(pool, (db) =>
+      applyClassEnd(db, { ...input, userId, reason, batchId, actorName }),
+    ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
+    if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
+    if (!done) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    const { preview, sessionIds } = done;
+
+    // 交易外發（pg-pool-writes rule 7）；失敗只記 log，不回滾
+    // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了
+    if (sessionIds.length > 0) {
+      await queueScheduleChangeNotice(
+        c,
+        sessionIds.map((sessionId) => ({
+          session_id: sessionId,
+          change_type: 'cancellation' as const,
+          batch_id: batchId,
+        })),
+        { enrolledOn: input.endDate },
+      );
+    }
+    // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班）；這則就是 R49 那則（#3404）
+    const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
+    if (payers.length > 0) {
+      const job = adminsForCampuses(supabase, orgId, [preview.campusId], {
+        permission: 'manage_finance',
+      })
+        .then((recipients) =>
+          notify(
+            supabase,
+            recipients.map((recipient) => ({
+              orgId,
+              userId: recipient,
+              role: 'admin' as const,
+              kind: 'class_ended' as const,
+              dedupeKey: `class_ended:${id}:${input.endDate}`,
+              title: `${preview.className} ${md(input.endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
+              body: `${payers.join('、')}已繳結束日之後的學費或餐費，不會自動退，請決定退費或轉班。`,
+              url: `/admin/courses/${preview.courseId}/classes/${id}`,
+            })),
+          ),
+        )
+        .catch((err: unknown) =>
+          console.error(
+            '[notify] 班級結束通知財務失敗（班級已結束）:',
+            err instanceof Error ? err.message : err,
+          ),
+        );
+      const wu = waitUntilFrom(c);
+      if (wu) wu(job);
+      else await job;
+    }
+
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'class',
+        resourceId: id,
+        resourceName: preview.className,
+        action: 'end_class',
+        details: {
+          endDate: input.endDate,
+          fromDate: preview.fromDate,
+          deactivate: input.deactivate,
+          cancelledSessions: sessionIds.length,
+          endedEnrollments: preview.ending.length,
+          cancelledMeals: preview.meals.reduce((n, m) => n + m.count, 0),
+          paidAfter: preview.paidAfter.length,
+          batchId,
+        },
+      },
+      waitUntilFrom(c),
+    );
+
+    return c.json({ data: classEndPublic(preview, input.endDate) }, 200);
   },
 );
 

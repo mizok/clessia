@@ -303,6 +303,34 @@ export interface GenerateSessionsResult {
   totalPlanned: number;
 }
 
+/** 改結束日到 `endDate`（不早於今天），或停用（今天結束） */
+export type ClassEndTarget = { readonly endDate: string } | { readonly deactivate: true };
+
+export interface ClassEndPreview {
+  readonly className: string;
+  readonly campusName: string;
+  readonly fromDate: string | null;
+  /** 這次算的結束日（停用＝台北今天） */
+  readonly endDate: string;
+  readonly sessions: {
+    readonly count: number;
+    readonly first: string | null;
+    readonly last: string | null;
+  };
+  readonly ending: readonly { readonly enrollmentId: string; readonly name: string }[];
+  readonly meals: readonly {
+    readonly enrollmentId: string;
+    readonly name: string;
+    readonly count: number;
+  }[];
+  readonly paidAfter: readonly {
+    readonly enrollmentId: string;
+    readonly name: string;
+    readonly label: string;
+    readonly paid: number;
+  }[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class ClassesService {
   private readonly http = inject(HttpClient);
@@ -474,11 +502,18 @@ export class ClassesService {
     );
   }
 
-  cancelFutureSessions(id: string): Observable<{ cancelled: number }> {
-    return this.http.post<{ cancelled: number }>(
-      `${this.endpoint}/${id}/cancel-future-sessions`,
-      {},
-    );
+  /** 提前結束／停用前的預覽（R29，#3365）：停用＝今天結束 */
+  endPreview(id: string, target: ClassEndTarget): Observable<{ data: ClassEndPreview }> {
+    const params: Record<string, string> =
+      'deactivate' in target ? { deactivate: 'true' } : { endDate: target.endDate };
+    return this.http.get<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end-preview`, {
+      params,
+    });
+  }
+
+  /** 一次做完：取消之後的課、結束報名、取消之後的餐，通知家長與財務 */
+  end(id: string, target: ClassEndTarget): Observable<{ data: ClassEndPreview }> {
+    return this.http.post<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end`, target);
   }
 
   private toListParams(params?: ClassQueryParams): Record<string, string | number | boolean> {

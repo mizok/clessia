@@ -121,6 +121,11 @@ export async function notifyScheduleChange(
     readonly orgId: string;
     readonly actorUserId: string;
     readonly rows: readonly ScheduleChangeNoticeRow[];
+    /**
+     * 在籍改看這一天，不看各堂的日期（#3365）：班級提前結束時報名同一個交易收到結束日，
+     * 之後的課當天已經沒人在籍 —— 不改看結束日，被取消那幾堂的家長一個都收不到
+     */
+    readonly enrolledOn?: string;
   },
 ): Promise<void> {
   const { rows } = input;
@@ -160,6 +165,7 @@ export async function notifyScheduleChange(
       eventKey,
       label,
       byClass,
+      input.enrolledOn,
     );
     await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
   } catch (err) {
@@ -437,6 +443,8 @@ async function notifyParents(
   eventKey: string,
   label: string,
   byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
+  // ponytail: 重發（retryParentNotice）不帶這個，提前結束那批重發會照各堂日期算、收不到人；要重發時再存進 schedule_changes
+  enrolledOn?: string,
 ): Promise<{ counts: Map<string, number>; sent: number }> {
   /**
    * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
@@ -444,8 +452,9 @@ async function notifyParents(
    * migration 上那欄的 COMMENT 寫「家長數」改不了（c3），以這裡為準；第一次發與重發都走這支
    */
   const counts = new Map<string, number>();
-  const dates = [...byClass.values()].flatMap((g) => g.dates).sort();
-  if (dates.length === 0) return { counts, sent: 0 };
+  const sessionDates = [...byClass.values()].flatMap((g) => g.dates).sort();
+  if (sessionDates.length === 0) return { counts, sent: 0 };
+  const dates = enrolledOn ? [enrolledOn] : sessionDates;
   // 翻到底：一批（整門課停課）超過 PostgREST max_rows 1000 筆在籍時，一次撈會靜默截掉後面的家長（計畫席 10-23）
   const { rows: data, error } = await fetchAllPages((from, to) =>
     supabase
@@ -486,7 +495,7 @@ async function notifyParents(
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
       const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
-      if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
+      if (!(enrolledOn ? [enrolledOn] : g.dates).some((d) => isEnrolledOn(range, d))) continue;
       const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
         studentUsers.add(st.user_id);
@@ -558,11 +567,13 @@ async function notifyParents(
 export function queueScheduleChangeNotice(
   c: Context<AppEnv>,
   rows: readonly ScheduleChangeNoticeRow[],
+  options: { readonly enrolledOn?: string } = {},
 ): Promise<void> {
   const job = notifyScheduleChange(c.get('supabase'), {
     orgId: c.get('orgId'),
     actorUserId: c.get('userId'),
     rows,
+    ...options,
   });
   const wu = waitUntilFrom(c);
   if (!wu) return job;

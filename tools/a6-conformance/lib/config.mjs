@@ -1577,8 +1577,8 @@ export const PAGES = {
       gen: { click: '[data-gen]', root: 'dialog[open]' },
       add: { click: '[data-add]', root: 'dialog[open]' },
       import: { click: '[data-import]', root: 'dialog[open]' },
-      // 停用開課班（#2361）：兩邊都在「⋯」選單裡
-      off: { click: ['[popovertarget="kacts"]', '[data-off]'], root: 'dialog[open]' },
+      // 停用開課班不量（#3365）：擁有者 12-25 R29 改成開「提前結束」視窗（先預覽、一次處理課／報名／餐），
+      // 跟稿的「停用「班名」」二選一不是同一個畫面。見 a6-adoption-rules 2026-12-26 那列
     },
     appOpen: {
       gen: {
@@ -1593,22 +1593,12 @@ export const PAGES = {
         click: 'button:has-text("Excel 匯入")',
         root: '.p-dialog:has(app-roster-import-dialog)',
       },
-      off: {
-        click: ['button[aria-label="更多動作"]', '[role=menuitem]:has-text("停用班級")'],
-        root: '.p-dialog:has(app-deactivate-class-dialog)',
-      },
     },
     deviations: [
       // #2396 ②：副標搬進內容區（B／C）或刪掉（A）
       ...noSubDeviations('gen', '產生課堂', '\\{分校\\} ›[^\\]]*'),
       ...noSubDeviations('add', '加入學生', '[^\\]]*加入後狀態[^\\]]*'),
       ...noSubDeviations('import', 'Excel匯入名冊', '[^\\]]*每列一位學生[^\\]]*'),
-      ...noSubDeviations('off', '停用「[^」\\]]*」', '目前#位學生在籍', {
-        // 稿的 form 帶內距、副標又搬進內容區：form 同時左右與上下位移（同教室）
-        extra: [
-          { status: '位置', a6: '>landmark:dialog\\[停用「[^」\\]]*」\\]>landmark:form\\[\\]$' },
-        ],
-      }),
       // 加入學生、Excel 匯入的關閉鈕：手機 44×44（稿 34／35 寬）
       ...['add', 'import'].flatMap((pop) =>
         [
@@ -1622,16 +1612,6 @@ export const PAGES = {
           source: `${rule('R3')}`,
         })),
       ),
-      // 停用開課班（#2361）：標題帶班名，稿是示範班「國三數學A班」、seed 是另一個班 —— 文案是資料
-      ...[
-        { status: '文案', a6: '(^pop\\[off\\]>|>)landmark:dialog\\[停用「國三數學A班」\\]$' },
-        { status: '文案', a6: '>heading:h2\\[停用「國三數學A班」\\]$' },
-      ].map((d) => ({
-        ...d,
-        pop: 'off',
-        reason: '資料：標題帶量測那個班的班名（稿是示範班）',
-        source: 'class.html:251（A2.form title「停用「班名」」）；#2361',
-      })),
       // 產生課堂（#2361）：必填星號同全站慣例 aria-hidden，工具量不到（同 courses「新增班級」那條）
       {
         status: '缺',
