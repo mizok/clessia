@@ -1088,7 +1088,7 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
       expect(pgState.sent).toEqual([
         'BEGIN',
         'INSERT INTO students',
-        'SELECT max_students, campus_id',
+        'SELECT max_students, campus_id,',
         'ROLLBACK',
       ]);
     });

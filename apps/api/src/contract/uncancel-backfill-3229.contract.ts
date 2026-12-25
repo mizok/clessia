@@ -321,6 +321,39 @@ run('復課回補出勤（#3229）', () => {
     expect(await records()).toEqual(['10:00 有卡 present']);
   });
 
+  it('行政代刷時沒勾的堂，停課再恢復也不補；代刷當時停課的沒得勾，照補（#3318）', async () => {
+    const ticked = await addSession(fx.dailyClass, '09:00', '10:00');
+    const unticked = await addSession(fx.dailyClass, '10:00', '11:00');
+    const cancelled = await addSession(fx.dailyClass, '11:00', '12:00');
+    const both = [ticked, unticked];
+    await q("update sessions set status = 'scheduled' where id = any($1::uuid[])", [both]);
+    const res = await app.request(
+      '/api/daily-checkins',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          studentId: fx.carded,
+          checkinDate: day,
+          campusId: fx.daily,
+          sessionIds: [ticked],
+        }),
+      },
+      env,
+    );
+    expect(res.status).toBe(201);
+    expect(await records()).toEqual(['09:00 有卡 present']);
+    // 到班時刻固定在三堂之前，沒補就只會是因為沒勾
+    await q('update daily_checkins set checked_in_at = $2::timestamptz where org_id = $1', [
+      ctx.orgId,
+      `${day}T08:30:00+08:00`,
+    ]);
+    await q("update sessions set status = 'cancelled' where id = any($1::uuid[])", [both]);
+
+    await uncancel(routes[0]!, [...both, cancelled]);
+    expect(await records()).toEqual(['09:00 有卡 present', '11:00 有卡 present']);
+  });
+
   it('隨堂點名分校的堂、別校的卡都不補', async () => {
     const per = await addSession(fx.perClass, '13:00', '14:00');
     const daily = await addSession(fx.dailyClass, '09:00', '10:00');
