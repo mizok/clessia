@@ -5,7 +5,7 @@ import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
-import { ENROLLED_STATUS_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
 
 /**
@@ -86,7 +86,6 @@ interface EnrollmentRow {
   readonly status: string;
   readonly student_id: string;
   readonly class_id: string;
-  readonly campus_id: string;
   readonly effective_from: string;
   /** 預定退班以外的結束日（預定期間 `effective_to` 是預定那天，#3405） */
   readonly effective_to: string | null;
@@ -220,7 +219,7 @@ export async function readEnrollment(
   enrollmentId: string,
 ): Promise<EnrollmentRow | undefined> {
   const { rows } = await db.query(
-    `select e.status::text as status, e.student_id, e.class_id, c.campus_id,
+    `select e.status::text as status, e.student_id, e.class_id,
             e.effective_from::text as effective_from,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
             c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
@@ -461,8 +460,8 @@ async function consumedByItem(
 }
 
 /**
- * 最後上課日之後訂了的餐，而且那天在這間分校沒有別的課。今天的一定列出來由行政決定
- * （除非今天在這間分校上了課）。
+ * 最後上課日之後訂了的餐，而且那天沒有別的課。今天的一定列出來由行政決定（除非今天上了課）。
+ * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
  */
 async function readMeals(
   db: Queryable,
@@ -479,22 +478,13 @@ async function readMeals(
         and (m.meal_date > $3::date or m.meal_date = $4::date)
         and not exists (
           select 1 from public.sessions s
-            join public.classes c on c.id = s.class_id
             join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
            where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
-             and c.campus_id = $5::uuid and e.student_id = m.student_id
-             and case when e.id = $6::uuid then m.meal_date <= $3::date
-                 else (${ENROLLED_STATUS_SQL}) and e.effective_from <= m.meal_date
-                  and (e.effective_to is null or e.effective_to >= m.meal_date) end)
+             and e.student_id = m.student_id
+             and case when e.id = $5::uuid then m.meal_date <= $3::date
+                 else ${ENROLLED_ON_SESSION_SQL} end)
       order by m.meal_date`,
-    [
-      input.orgId,
-      enrollment.student_id,
-      lastDay,
-      input.today,
-      enrollment.campus_id,
-      input.enrollmentId,
-    ],
+    [input.orgId, enrollment.student_id, lastDay, input.today, input.enrollmentId],
   );
   return (rows as Array<{ date: string; unit_price: number; invoice_id: string | null }>).map(
     (r) => ({
