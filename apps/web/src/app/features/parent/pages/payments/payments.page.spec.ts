@@ -276,7 +276,8 @@ const part = (name: string) => el().querySelector(`[data-part="${name}"]`);
 const rows = (name: string) => [...(part(name)?.querySelectorAll('button.payments__row') ?? [])];
 const stats = () => [...el().querySelectorAll('.payments__stats dd')].map((d) => tight(d));
 const statLabels = () => [...el().querySelectorAll('.payments__stats dt')].map((d) => txt(d));
-const paidLines = () => [...el().querySelectorAll('[data-testid="paid-line"]')].map((d) => txt(d));
+const paidLines = () =>
+  [...el().querySelectorAll('[data-testid="paid-line"]')].map((d) => d.textContent!.trim());
 const sections = () =>
   [...el().querySelectorAll('[data-part]')].map((s) => s.getAttribute('data-part'));
 const rerender = () => fixture.detectChanges();
@@ -421,13 +422,13 @@ describe('③A 色面', () => {
     expect(bandSub()).toContain('補習班開單後會出現在這裡。');
   });
 
-  it('A10 第一次讀取中：兩行骨架、數字列兩格骨架、主內容骨架', () => {
+  it('A10 第一次讀取中：兩行骨架、數字列一格骨架（只剩待繳，R40）、主內容骨架', () => {
     const pending = new Subject<ParentInvoiceListResponse>();
     setup({ response: () => pending, active: null });
     status.set('unloaded');
     rerender();
     expect(el().querySelector('[data-testid="band-skeleton"]')).not.toBeNull();
-    expect(stats()).toEqual(['', '']);
+    expect(stats()).toEqual(['']);
   });
 
   it('A11／H8 換孩子：列表立刻清空、h1 是新孩子名＋骨架，不留上一個孩子的數字；開著的明細關掉', () => {
@@ -444,7 +445,7 @@ describe('③A 色面', () => {
     expect(rows('pending')).toHaveLength(0);
     expect(h1()).toBe('張允澤');
     expect(el().textContent).not.toContain('2,800');
-    expect(stats()).toEqual(['', '']);
+    expect(stats()).toEqual(['']);
   });
 
   it('#3175 關明細先退場：退場中內容還在，退完（close 事件）才清', async () => {

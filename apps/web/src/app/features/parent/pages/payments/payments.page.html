@@ -67,19 +67,21 @@
     </dl>
     <!-- R40（#3378）：每筆報名一行，班名＋方式（期繳寫哪一期），不加總；讀到才滑出 -->
     <div appHeightFollow>
-      @if (meta()?.lines.length) {
-        <ul
-          class="m-0 mt-4 flex max-w-[760px] list-none flex-col gap-1.5 p-0 text-md wide:mt-5 wide:text-lg"
-          data-testid="paid-lines"
-        >
-          @for (line of meta()!.lines; track line.enrollmentId) {
-            @let text = paidLine(line);
-            <li class="m-0" data-testid="paid-line">
-              <span class="font-semibold">{{ text.label }}</span
-              >：<span class="text-band-ink-muted tabular-nums">{{ text.detail }}</span>
-            </li>
-          }
-        </ul>
+      @if (meta(); as m) {
+        @if (m.lines.length) {
+          <ul
+            class="m-0 mt-4 flex max-w-[760px] list-none flex-col gap-1.5 p-0 text-md wide:mt-5 wide:text-lg"
+            data-testid="paid-lines"
+          >
+            @for (line of m.lines; track line.enrollmentId) {
+              @let text = paidLine(line);
+              <li class="m-0" data-testid="paid-line">
+                <span class="font-semibold">{{ text.label }}</span
+                >：<span class="text-band-ink-muted tabular-nums">{{ text.detail }}</span>
+              </li>
+            }
+          </ul>
+        }
       }
     </div>
   }
