@@ -23,7 +23,7 @@ import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guar
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
-import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 import type {
   BatchAssignMode,
   BatchAssignPlanOutput,
@@ -3587,6 +3587,8 @@ app.openapi(
     // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭。算錯一天會把台北昨天
     // 已經上過的課堂一併抓進來取消（軟刪除，保留 schedule_change，但語意錯）。
     const today = getCurrentTaipeiDateString();
+    // 今天的課只停還沒開始的（#3312，#3245 定案）：已經開始、上完還沒點名的那堂照留
+    const now = taipeiTimeOf(new Date());
 
     // 條件 update，一條 SQL（#2232）：原本先撈出 id 再 `.update().in('id', 全部)`，長期班未來的課
     // 超過 ~200 堂就 414（URL 放不下）。改成用同一組條件直接更新、回傳改到的 id 給流水與通知用
@@ -3595,7 +3597,7 @@ app.openapi(
       .update({ status: 'cancelled' })
       .eq('org_id', orgId)
       .eq('class_id', id)
-      .gte('session_date', today)
+      .or(`session_date.gt.${today},and(session_date.eq.${today},start_time.gt.${now})`)
       .neq('status', 'completed')
       .select('id');
 
