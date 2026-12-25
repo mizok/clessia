@@ -59,6 +59,12 @@
   `M .claude/settings.json`，原本每輪（含純回報）都跑全套 affected，跟持鎖席搶資源、隨機假紅。
   自測在 `tools/agent-harness/stop-verify.test.mjs`。
   紅燈 **exit 2** 擋住收工，stderr 尾巴成為 Claude 的下一條指令。
+- **要拿全套鎖**（#3264）：先 `mkdir ~/.cache/clessia-fulltest.lock`，**拿不到就印「全套鎖被 X 持有，
+  跳過 stop 驗證」放行、不等**（harness 也不跑：它高負載下也要 ~20 秒）；拿到才跑 harness，沒有 project
+  受影響（純文件）就到此為止，有的話 typecheck／test `--parallel=1`、`NX_DAEMON=false`（不叫起 daemon），結束（含逾時被殺）放鎖。
+  > 為什麼：七席同時在線時，每席每回合各跑一次 affected 測試，不拿鎖、多 worker、叫起 daemon，是 12-24
+  > swap 20GB 的隱形來源之一。代價是別人持鎖期間收工不驗 —— 送審前的全套才是正式關卡。
+  > 另一半是**及時 commit**：工作樹乾淨就整段不跑（開席腳本曾留下未追蹤的 `tmp-npmci.log`，讓每回合都跑）。
 - **測試採基線比對**：測試輸出交給 `tools/agent-harness/test-gate.mjs`，只有**這一輪新弄壞的**
   spec 才擋收工；`tools/agent-harness/test-baseline.json` 裡的既有紅燈只印警告。
   基線項目恢復通過時會提示移除，但不擋人。
