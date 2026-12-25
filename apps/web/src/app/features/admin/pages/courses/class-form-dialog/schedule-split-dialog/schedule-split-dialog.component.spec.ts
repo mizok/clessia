@@ -1,10 +1,11 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { vi } from 'vitest';
 
 import { ClassesService } from '@core/classes.service';
-import { taipeiDateString } from '@core/system-clock.service';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { ScheduleSplitDialogComponent } from './schedule-split-dialog.component';
 
 // #1100 #22：一定先預覽（dryRun）才送得出去；改了欄位預覽就作廢
@@ -80,6 +81,15 @@ describe('ScheduleSplitDialogComponent', () => {
   };
   beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
   afterEach(() => vi.useRealTimers());
+
+  it('最早從台灣的今天起改，不看裝置日期（R34，#3371）', () => {
+    create();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ScheduleSplitDialogComponent).componentInstance as any;
+    expect(c.minDate).toBe('2031-08-01');
+  });
 
   // #2290：用共用殼 —— h2 標題、副標是改哪一筆，按 ✕ 等同取消（不回傳結果）
   it('共用殼：標題「從某天起改時段」、副標是哪一筆，按關閉＝取消', () => {

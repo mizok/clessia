@@ -1,6 +1,6 @@
 <!--
   家長繳費（規格 kb/wiki/specs/parent/payments.md）：色面 → 待繳 → 怎麼繳 → 其他孩子 → 已繳清 → 作廢 → 餐費連結。
-  金額逐欄：待繳 `meta.totalDue`｜本期已繳 `meta.term.paid`｜列的「還要繳」`total − netPaid`，前端不加總。
+  金額逐欄：待繳 `meta.totalDue`｜每筆報名已繳 `meta.lines`（R40，不加總）｜列的「還要繳」`total − netPaid`，前端不加總。
 -->
 <app-page-open>
   <app-child-switcher openBack class="mb-3 block" />
@@ -64,31 +64,26 @@
           }
         </dd>
       </div>
-      @if (!meta() || meta()!.term) {
-        <div class="m-0 flex flex-col">
-          <!-- T：行政填的期間名（#2735 C）；口徑＝本期帳單已收淨額（規格 ③A） -->
-          <dt
-            class="mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md"
-            data-testid="term-label"
-          >
-            {{ meta()?.term ? meta()!.term!.name + '已繳' : '本期已繳' }}
-          </dt>
-          <dd
-            class="order-first m-0 text-3xl leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
-          >
-            @if (meta()?.term; as t) {
-              {{ t.paid | number
-              }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
-            } @else {
-              <span
-                class="skeleton skeleton--on-band inline-block h-[1em] w-[4ch] rounded-sm align-top"
-                aria-hidden="true"
-              ></span>
-            }
-          </dd>
-        </div>
-      }
     </dl>
+    <!-- R40（#3378）：每筆報名一行，班名＋方式（期繳寫哪一期），不加總；讀到才滑出 -->
+    <div appHeightFollow>
+      @if (meta(); as m) {
+        @if (m.lines.length) {
+          <ul
+            class="m-0 mt-4 flex max-w-[760px] list-none flex-col gap-1.5 p-0 text-md wide:mt-5 wide:text-lg"
+            data-testid="paid-lines"
+          >
+            @for (line of m.lines; track line.enrollmentId) {
+              @let text = paidLine(line);
+              <li class="m-0" data-testid="paid-line">
+                <span class="font-semibold">{{ text.label }}</span
+                >：<span class="text-band-ink-muted tabular-nums">{{ text.detail }}</span>
+              </li>
+            }
+          </ul>
+        }
+      }
+    </div>
   }
 </app-page-open>
 

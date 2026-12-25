@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
@@ -156,6 +158,14 @@ describe('StudentPickerDialogComponent', () => {
     fixture = TestBed.createComponent(StudentPickerDialogComponent);
     fixture.detectChanges();
     await fixture.whenStable();
+  });
+
+  it('入班生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(StudentPickerDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
   });
 
   it('shows conflict warnings when batchCreate returns SCHEDULE_CONFLICT', () => {

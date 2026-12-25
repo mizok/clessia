@@ -21,7 +21,7 @@ import {
 } from '@core/students.service';
 import { ScoresService, type StudentSummary, type SubjectAverage } from '@core/scores.service';
 import { LeaveService, type LeaveRequest } from '@core/leave.service';
-import { SystemClockService } from '@core/system-clock.service';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import type { MenuItem } from 'primeng/api';
 import {
   EnrollmentsService,
@@ -168,7 +168,7 @@ export class StudentDetailPage implements OnInit {
     if (c === 'failed') return '讀不到到班卡資料';
     const blocked = c.cardBlockedReason ? CARD_BLOCKED_TEXT[c.cardBlockedReason] : null;
     if (c.active) {
-      const issued = `末四碼 ${c.active.last4} · ${c.active.issuedAt.slice(0, 10).replaceAll('-', '/')} 發卡`;
+      const issued = `末四碼 ${c.active.last4} · ${taipeiDateString(Date.parse(c.active.issuedAt)).replaceAll('-', '/')} 發卡`;
       // 改成隨堂之前發的卡還有效：照寫出來，才知道有卡可以作廢
       return blocked ? `${issued}（${blocked}）` : issued;
     }

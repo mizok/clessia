@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addDaysToDateString, getCurrentTaipeiDateString } from './taipei-date';
+import {
+  addDaysToDateString,
+  addMonthsToDateString,
+  getCurrentTaipeiDateString,
+} from './taipei-date';
 
 /**
  * P0-1（2026-09-06）：`leaves.ts` 用 `new Date().toISOString().slice(0, 10)`
@@ -73,5 +77,16 @@ describe('addDaysToDateString', () => {
 
   it('days 是 0 時原樣回傳', () => {
     expect(addDaysToDateString('2026-09-05', 0)).toBe('2026-09-05');
+  });
+});
+
+describe('addMonthsToDateString', () => {
+  it.each([
+    ['2026-12-25', 3, '2027-03-25'],
+    ['2026-11-30', 3, '2027-02-28'], // 那個月沒有 30 號 → 月底
+    ['2027-11-30', 3, '2028-02-29'],
+    ['2026-01-31', 1, '2026-02-28'],
+  ])('%s ＋ %i 個月 → %s', (date, months, expected) => {
+    expect(addMonthsToDateString(date, months)).toBe(expected);
   });
 });
