@@ -125,7 +125,7 @@ export type Bindings = {
    * `/api/me/push-config` 回 404。產生方式見 `scripts/generate-vapid-keys.ts`（#1657）
    */
   VAPID_PUBLIC_KEY?: string;
-  /** VAPID 私鑰（#1661，**機密**，`wrangler secret put`）。沒設 = 排程回 500 PUSH_NOT_CONFIGURED */
+  /** VAPID 私鑰（#1661，**機密**，`wrangler secret put`）。沒設＝排程照跑、只不推播（回 `pushSkipped`）*/
   VAPID_PRIVATE_KEY?: string;
   /** VAPID 的 `sub`：`mailto:` 補習班聯絡信箱（#1661，非機密，vars） */
   VAPID_SUBJECT?: string;
