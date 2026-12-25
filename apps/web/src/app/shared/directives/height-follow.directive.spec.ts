@@ -159,6 +159,28 @@ describe('HeightFollowDirective', () => {
     expect(durations).toEqual([200, 320, 500]);
   });
 
+  it('倍率放慢（#3201）：下限、每 px、封頂一起放大', async () => {
+    const root = document.documentElement.style;
+    root.setProperty('--motion-enter', 'calc(0.2s * 1.5)');
+    root.setProperty('--motion-height-max', 'calc(0.5s * 1.5)');
+    try {
+      const { animate, resize } = await setup();
+      resize(100, 100);
+      resize(300, 300);
+      await Promise.resolve();
+      resize(1100, 1100);
+      await Promise.resolve();
+      resize(2600, 2600);
+      const durations = animate.mock.calls.map((c) =>
+        Math.round((c as unknown as [Keyframe[], KeyframeAnimationOptions])[1].duration as number),
+      );
+      expect(durations).toEqual([300, 480, 750]);
+    } finally {
+      root.removeProperty('--motion-enter');
+      root.removeProperty('--motion-height-max');
+    }
+  });
+
   it('appHeightFollowGrow：頁面剛畫出來那次只記下；之後從 0 長出來、收回 0 都滑', async () => {
     const { animate, resize } = await setup(false, GrowHostComponent);
     resize(0, 0); // 剛畫出來：提示還沒有

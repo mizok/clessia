@@ -20,20 +20,37 @@ const ses = (id: string) =>
 
 /** 批次處理的第三步（12-04）：動作在面板選過了，這裡只填參數、預覽、再列一次要處理的課 */
 describe('MobileBatchDialogComponent', () => {
-  function setup(ids = ['s1', 's2', 's3'], sessions = ids.map(ses)) {
+  function setup(ids = ['s1', 's2', 's3'], sessions = ids.map(ses), mode = 'cancel', extra = {}) {
     const close = vi.fn();
     const previewBatch = vi.fn(() =>
-      of({ updated: 0, skipped: 1, processableIds: ids.slice(1), conflicts: [], dryRun: true }),
+      of({
+        updated: 0,
+        skipped: 1,
+        processableIds: ids.slice(1),
+        conflicts: [],
+        dryRun: true,
+        ...extra,
+      }),
+    );
+    const applyBatch = vi.fn(() =>
+      of({
+        updated: 3,
+        skipped: 0,
+        processableIds: ids,
+        conflicts: [],
+        dryRun: false,
+        attendanceBackfillFailed: 2,
+      }),
     );
     TestBed.configureTestingModule({
       imports: [MobileBatchDialogComponent],
       providers: [
         {
           provide: DynamicDialogConfig,
-          useValue: { data: { sessionIds: ids, sessions, teachers: [], mode: 'cancel' } },
+          useValue: { data: { sessionIds: ids, sessions, teachers: [], mode } },
         },
         { provide: DynamicDialogRef, useValue: { close } },
-        { provide: SessionsActionsService, useValue: { previewBatch } },
+        { provide: SessionsActionsService, useValue: { previewBatch, applyBatch } },
         { provide: MessageService, useValue: { add: vi.fn() } },
       ],
     });
@@ -83,6 +100,14 @@ describe('MobileBatchDialogComponent', () => {
     expect(el.textContent).toContain('1 堂略過');
   });
 
+  it('恢復上課：出席沒補到幾位帶回給課表頁（#3229）', () => {
+    const { fixture, close } = setup(['s1'], [ses('s1')], 'uncancel');
+    (fixture.componentInstance as unknown as { apply(): void }).apply();
+    expect(close).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'applied', mode: 'uncancel', attendanceBackfillFailed: 2 }),
+    );
+  });
+
   it('上一步：帶 back 關窗（回批次面板）', () => {
     const { el, close } = setup();
     [...el.querySelectorAll<HTMLButtonElement>('.form-dialog__footer button')][0]!.click();
@@ -93,5 +118,16 @@ describe('MobileBatchDialogComponent', () => {
     const { el, close } = setup();
     el.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
     expect(close).toHaveBeenCalledWith();
+  });
+
+  // #3238
+  it.each([
+    [2, true],
+    [0, false],
+  ])('預覽回 %i 堂已點名：會清掉的提醒出現＝%s', (attendanceClearedCount, shown) => {
+    const { el, fixture } = setup(undefined, undefined, undefined, { attendanceClearedCount });
+    el.querySelector<HTMLButtonElement>('[data-testid="batch-preview"]')!.click();
+    fixture.detectChanges();
+    expect(el.textContent!.includes('其中 2 堂已點名，改到別天會清掉點名紀錄。')).toBe(shown);
   });
 });

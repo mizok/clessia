@@ -634,7 +634,9 @@ describe('GET /api/reports —— 超過 1000 筆與讀取失敗（#3226）', ()
     const { summary } = (await (await get('/revenue')).json()) as { summary: Figures };
     expect(summary).toMatchObject({ billed: 23000, received: 16100 });
     const lines = (await (await get('/revenue.csv')).text()).trim().split('\r\n');
-    expect(lines).toHaveLength(N + 1);
+    // 標題＋N 筆＋最後一列註明（R34，#3371）
+    expect(lines).toHaveLength(N + 2);
+    expect(lines.at(-1)).toBe('時間為台灣時間');
   });
 
   it.each([

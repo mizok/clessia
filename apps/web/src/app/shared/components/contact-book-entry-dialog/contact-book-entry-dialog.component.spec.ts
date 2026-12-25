@@ -48,6 +48,11 @@ describe('ContactBookEntryDialogComponent', () => {
     return fixture.nativeElement.textContent as string;
   };
 
+  it('簽收時間固定寫台灣時間（R34，#3371）', async () => {
+    const text = await setup({ ...signedEntry, signedAt: '2026-12-31T16:30:00Z' });
+    expect(text).toContain('家長已於 2027-01-01 00:30 簽收');
+  });
+
   /**
    * `signedAt` 是這個 repo 裡**唯一**被原樣渲染的 timestamptz —— 其餘每一個被
    * 直接內插的日期欄位都是 `date` 欄（渲染成 `2026-09-05`，那是刻意的完整日期形式）。

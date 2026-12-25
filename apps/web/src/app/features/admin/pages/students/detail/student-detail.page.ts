@@ -21,7 +21,7 @@ import {
 } from '@core/students.service';
 import { ScoresService, type StudentSummary, type SubjectAverage } from '@core/scores.service';
 import { LeaveService, type LeaveRequest } from '@core/leave.service';
-import { SystemClockService } from '@core/system-clock.service';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import type { MenuItem } from 'primeng/api';
 import {
   EnrollmentsService,
@@ -67,12 +67,18 @@ import {
   dateWithWeekday,
   examUnitText,
   hhmm,
+  monthDay,
   scoreSummaryText,
   shortDate,
   situationLine,
   subjectScoreText,
 } from './student-detail.util';
 import { DirectEnrollDialogComponent } from '../../enrollments/direct-enroll-dialog.component';
+import {
+  CheckinBackfillDialogComponent,
+  type CheckinBackfillData,
+  type CheckinBackfillResult,
+} from './checkin-backfill-dialog/checkin-backfill-dialog.component';
 import { ClassPickerDialogComponent } from '@shared/components/class-picker-dialog/class-picker-dialog.component';
 import {
   InlineNoticeComponent,
@@ -143,6 +149,7 @@ export class StudentDetailPage implements OnInit {
   /** 帳單 API 要 manage_finance：沒有就整章不畫（跟選單一致），不畫一章「載入失敗」（#2867） */
   protected readonly canFinance = this.auth.hasPermission('manage_finance');
   /** 到班卡現況（計畫席 10-28：櫃台補發前要看得到）。API 只給後 4 碼，完整碼只在印卡時出現 */
+  protected readonly canBackfill = this.auth.hasPermission('basic_operations');
   protected readonly canSeeCard =
     this.canManageCards || this.auth.hasPermission('basic_operations');
   protected readonly card = signal<StudentCheckinCard | 'failed' | null>(null);
@@ -161,7 +168,7 @@ export class StudentDetailPage implements OnInit {
     if (c === 'failed') return '讀不到到班卡資料';
     const blocked = c.cardBlockedReason ? CARD_BLOCKED_TEXT[c.cardBlockedReason] : null;
     if (c.active) {
-      const issued = `末四碼 ${c.active.last4} · ${c.active.issuedAt.slice(0, 10).replaceAll('-', '/')} 發卡`;
+      const issued = `末四碼 ${c.active.last4} · ${taipeiDateString(Date.parse(c.active.issuedAt)).replaceAll('-', '/')} 發卡`;
       // 改成隨堂之前發的卡還有效：照寫出來，才知道有卡可以作廢
       return blocked ? `${issued}（${blocked}）` : issued;
     }
@@ -229,6 +236,16 @@ export class StudentDetailPage implements OnInit {
 
   protected readonly menuItems = computed<MenuItem[]>(() => [
     { label: '編輯資料', icon: 'pi pi-pencil', command: () => this.openEditDialog() },
+    // 補登到班（#3283）：打卡 API 寫入要 basic_operations；到班資料還沒讀到就沒得列課，先不畫
+    ...(this.canBackfill && this.attendance()
+      ? [
+          {
+            label: '補登到班',
+            icon: 'pi pi-calendar-plus',
+            command: () => this.openBackfillDialog(),
+          },
+        ]
+      : []),
     // 報名 API 要 manage_students（#2924 A3）：沒有就不畫，不讓人填完才 403
     ...(this.student()?.isActive && this.canManageCards
       ? [{ label: '報名新班', icon: 'pi pi-plus', command: () => this.openClassPicker() }]
@@ -324,7 +341,9 @@ export class StudentDetailPage implements OnInit {
   /** 讀學生失敗且不是 404（網路、伺服器）：空狀態改說「無法載入」 */
   protected readonly loadFailed = signal(false);
   /** 直接報名對話框的班級選單：只放剛選的那個班 */
-  protected readonly enrollClassOptions = signal<{ label: string; value: string }[]>([]);
+  protected readonly enrollClassOptions = signal<
+    { label: string; value: string; endDate: string | null }[]
+  >([]);
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly ENROLLMENT_STATUS_LABELS = ENROLLMENT_STATUS_LABELS;
 
@@ -593,7 +612,7 @@ export class StudentDetailPage implements OnInit {
   private addToClass(cls: Class): void {
     const s = this.student();
     if (!s) return;
-    this.enrollClassOptions.set([{ label: cls.name, value: cls.id }]);
+    this.enrollClassOptions.set([{ label: cls.name, value: cls.id, endDate: cls.endDate ?? null }]);
     this.directEnroll().open({ student: s, classId: cls.id });
   }
 
@@ -629,16 +648,12 @@ export class StudentDetailPage implements OnInit {
     if (this.lastAttendanceArgs) this.loadAttendance(...this.lastAttendanceArgs);
   }
 
-  /** 到班格：區間見 `attendanceRange`。沒有報名就不打，章顯示「還沒有他的課」 */
+  /** 到班格：區間見 `attendanceRange`。沒有報名也打（可能有試聽，#3341），畫面的區間就看資料 */
   private loadAttendance(studentId: string, effectiveFroms: readonly string[]): void {
     this.lastAttendanceArgs = [studentId, effectiveFroms];
     const range = attendanceRange(effectiveFroms, this.today());
-    this.attendanceWindow.set(range);
+    this.attendanceWindow.set(effectiveFroms.length > 0 ? range : null);
     this.attendanceFailed.set(false);
-    if (!range) {
-      this.attendance.set(null);
-      return;
-    }
     this.studentsService
       .attendanceDays(studentId, range.from, range.to)
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -700,6 +715,32 @@ export class StudentDetailPage implements OnInit {
           detail: `${s.name} 的請假已送出`,
         });
         this.loadLeaves(s.id);
+        this.loadEnrollments(s.id, { rows: true });
+      });
+  }
+
+  /** 補登到班（#3283）：列課用頁上已讀好的到班資料；補完寫提示、重讀到班格 */
+  protected openBackfillDialog(): void {
+    const s = this.student();
+    const attendance = this.attendance();
+    if (!s || !attendance) return;
+    const ref = this.dialogService.open(CheckinBackfillDialogComponent, {
+      header: '補登到班',
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false, // 標題由對話框裡的共用殼畫（#2290）
+      appendTo: this.overlayContainer || 'body',
+      data: { student: { id: s.id, name: s.name }, attendance } satisfies CheckinBackfillData,
+    });
+    ref?.onClose
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: CheckinBackfillResult | null) => {
+        if (!result) return;
+        this.notice.set({
+          severity: 'success',
+          summary: '已補登到班',
+          detail: `${s.name} ${monthDay(result.date)} 的到班已補登`,
+        });
         this.loadEnrollments(s.id, { rows: true });
       });
   }

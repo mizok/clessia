@@ -5,6 +5,20 @@ import type { AttendanceStatus } from './session-pack';
 import { ENROLLED_STATUS_SQL } from './session-roster';
 
 /**
+ * `s` 這堂不是這個學生（`$3`，機構 `$1`）的試聽（R35，#3231）：以試聽身分上的堂（`trial_sessions`，
+ * 申請已排定或已完成，同 `lib/trial-roster.ts`）不扣堂，之後報名同一班也不回頭扣。
+ * 不能用報名開始日分 —— 可以試聽當天就報名。有紀錄、沒紀錄的兩支都要帶
+ */
+const NOT_OWN_TRIAL_SQL = `not exists (
+  select 1
+    from public.trial_sessions ts
+    join public.trial_requests tr on tr.id = ts.trial_request_id
+   where ts.session_id = s.id
+     and tr.org_id = $1::uuid
+     and tr.student_id = $3::uuid
+     and tr.status in ('scheduled', 'completed'))`;
+
+/**
  * 堂數帳「這個學生在這個班、沒停課的課堂上有哪些出勤」，改走 pg（#1928）。
  *
  * 原本兩步：先撈這個班**歷來所有**沒停課課堂的 event_id，再 `.in('event_id', 那一串)` 撈出勤。
@@ -13,6 +27,8 @@ import { ENROLLED_STATUS_SQL } from './session-roster';
  * 依狀態數好回傳。**扣不扣的規則不在這裡**：呼叫端照舊交給 `countDeductedSessions`。
  *
  * 用 `event_id in (子查詢)` 而不是 join：跟原本的 `.in()` 同一個語意（同一個 event 被兩堂課指到也只算一次）。
+ * 試聽的堂不算（`NOT_OWN_TRIAL_SQL`）。
+ *
  * 失敗一律丟例外，呼叫端回 500。
  */
 export async function attendanceStatusesViaSql(
@@ -28,7 +44,8 @@ export async function attendanceStatusesViaSql(
            where s.org_id = $1::uuid
              and s.class_id = $2::uuid
              and s.status <> 'cancelled'
-             and s.event_id is not null)
+             and s.event_id is not null
+             and ${NOT_OWN_TRIAL_SQL})
       group by ar.status`,
     [p.orgId, p.classId, p.studentId],
   );
@@ -60,6 +77,7 @@ export async function unrecordedAbsences(
         and s.status <> 'cancelled'
         and ${SESSION_ENDED_SQL}
         and ${CARD_ON_DAY_SQL}
+        and ${NOT_OWN_TRIAL_SQL}
         and exists (
           select 1 from public.enrollments e
            where e.class_id = s.class_id

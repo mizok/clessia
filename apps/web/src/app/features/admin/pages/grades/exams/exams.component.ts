@@ -19,7 +19,7 @@ import { Router, RouterModule } from '@angular/router';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { map, type Observable, skip, type Subscription } from 'rxjs';
 import { CampusContextService } from '@core/campus-context.service';
-import { format, subMonths } from 'date-fns';
+import { format, parseISO, subMonths } from 'date-fns';
 
 // PrimeNG
 import { ButtonModule } from 'primeng/button';
@@ -82,6 +82,7 @@ import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { SystemClockService } from '@core/system-clock.service';
 
 type ExamKind = 'academy' | 'school';
 type ExamTypeFilter = ExamKind;
@@ -215,6 +216,7 @@ export class ExamsComponent implements OnInit {
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly router = inject(Router);
+  private readonly clock = inject(SystemClockService);
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly examTypeOptions = EXAM_TYPE_OPTIONS;
@@ -781,7 +783,7 @@ export class ExamsComponent implements OnInit {
   private resolveDateFrom(range: TimeRange): string | undefined {
     if (range === 'all') return undefined;
     const months = range === '1m' ? 1 : range === '3m' ? 3 : 6;
-    return format(subMonths(new Date(), months), 'yyyy-MM-dd');
+    return format(subMonths(parseISO(this.clock.todayTaipei()), months), 'yyyy-MM-dd');
   }
 
   /**

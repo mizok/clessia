@@ -175,7 +175,7 @@ select json_build_object(
       ), '[]'::jsonb),
       'enrollments', coalesce((
         select jsonb_agg(jsonb_build_object(
-          'id', e.id, 'status', e.status,
+          'id', e.id, 'status', e.status, 'effective_to', e.effective_to,
           'classes', (
             select jsonb_build_object(
               'id', cl.id, 'name', cl.name, 'campus_id', cl.campus_id,

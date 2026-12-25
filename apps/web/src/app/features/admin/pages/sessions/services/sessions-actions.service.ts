@@ -21,6 +21,12 @@ export interface SessionsBatchRequest {
   readonly targetWeekday: number;
 }
 
+/** 恢復上課後，刷過卡的學生出席沒補到（#3229）：請人重刷或補點；都補好回 null */
+export function backfillFailedText(failed: number | null | undefined): string | null {
+  if (failed === undefined) return null;
+  return `${failed === null ? '有學生' : `${failed} 位`}出席回補失敗，請重刷或補點。`;
+}
+
 @Injectable({
   providedIn: 'root',
 })

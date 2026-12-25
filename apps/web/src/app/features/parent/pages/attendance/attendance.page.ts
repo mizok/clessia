@@ -140,6 +140,8 @@ export class AttendancePage implements OnInit, TabLifecycle {
     this.leaveStart = body.startDate;
     return this.attendanceService.createLeave(body);
   };
+  protected readonly previewLeave = (body: CreateLeaveInput) =>
+    this.attendanceService.previewLeave(body);
 
   /**
    * 本月缺席次數（錨點）。`null` = 還沒有值，**不是 0**。

@@ -62,6 +62,7 @@ const enrollment = (n: number, extra: Record<string, unknown> = {}) => ({
   billing_mode: 'monthly',
   classes: {
     name: '國二數學 A',
+    end_date: '2027-02-10',
     campus_id: CAMPUS_A,
     default_fee_template_id: 'tpl-1',
     campuses: { name: '信義分校' },
@@ -233,6 +234,7 @@ describe('GET /api/parent-requests', () => {
       note: '想上週六班',
       rejectReason: null,
       classId: 'cls-1',
+      classEndDate: '2027-02-10',
       billingMode: 'monthly',
       defaultFeeTemplateId: 'tpl-1',
       courseId: null,

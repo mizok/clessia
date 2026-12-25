@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
@@ -169,6 +170,21 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   };
+
+  it('送出日寫台灣日期；純日期不受影響（R34，#3371）', async () => {
+    await setup();
+    const c = fixture.componentInstance as any;
+    expect([c.md('2026-12-31T16:30:00Z'), c.md('2026-12-31')]).toEqual(['1/1', '12/31']);
+  });
+
+  it('希望開始日最早選台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(EnrollmentComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
 
   describe('新增申請', () => {
     it('#2441 孩子名單與目錄回來之前：孩子欄、課程欄是骨架，不先說「目前沒有開放報名的開課班」', async () => {
@@ -360,6 +376,25 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       );
       expect(api.enrollmentRequests).toHaveBeenCalled();
       expect((fixture.componentInstance as any).tab()).toBe('records');
+    });
+
+    it('開始日期晚於班結束日：欄位旁說、不送；結束當天可以（#3392）', async () => {
+      await setup({ classes: [cls({ endDate: '2026-11-30' })] });
+      pick('c-open').click();
+      setDate('2026-12-01');
+      const error = () => el().querySelector('[data-testid="start-error"]')?.textContent?.trim();
+      expect(el().querySelector('#enroll-start')!.getAttribute('max')).toBe('2026-11-30');
+      expect(error()).toBe('這班 11/30 結束，開始日不能晚於 11/30');
+      expect(el().querySelector('#enroll-start')!.getAttribute('aria-describedby')).toBe(
+        'start-error',
+      );
+      expect(btn(/送出申請/)!.getAttribute('aria-disabled')).toBe('true');
+      btn(/送出申請/)!.click();
+      expect(api.createEnrollmentRequest).not.toHaveBeenCalled();
+      setDate('2026-11-30');
+      expect(error()).toBeUndefined();
+      btn(/送出申請/)!.click();
+      expect(api.createEnrollmentRequest).toHaveBeenCalledTimes(1);
     });
 
     // 擁有者 12-08：額滿由 API 自動候補，畫面看回來的 status

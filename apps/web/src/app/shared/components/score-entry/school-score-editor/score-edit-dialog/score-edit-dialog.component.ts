@@ -236,11 +236,13 @@ export class ScoreEditDialogComponent implements OnInit {
           });
           this.ref.close({ saved: true } satisfies ScoreEditDialogResult);
         },
-        error: () => {
+        error: (err) => {
           this.messageService.add({
             severity: 'error',
             summary: '儲存失敗',
-            detail: '無法儲存成績，請稍後再試',
+            // 考試日還沒到（頁面開著時日期被改掉）：照 API 說的寫
+            detail:
+              err?.error?.code === 'EXAM_NOT_HELD' ? err.error.error : '無法儲存成績，請稍後再試',
           });
           this.saving.set(false);
         },

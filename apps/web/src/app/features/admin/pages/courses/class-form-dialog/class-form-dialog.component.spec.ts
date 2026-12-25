@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, of, throwError } from 'rxjs';
 import { MessageService } from 'primeng/api';
@@ -10,7 +11,7 @@ import {
   classSaveErrorText,
   slotPeriodLabel,
 } from './class-form-dialog.component';
-import { taipeiDateString } from '@core/system-clock.service';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { ClassesService } from '@core/classes.service';
 import { AuthService } from '@core/auth.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
@@ -133,6 +134,14 @@ describe('ClassFormDialogComponent', () => {
     // A6：新增班級一開就有一筆時段 —— 建班的測試先替它選好老師（老師選填，這只是讓情境接近實際）
     if (!(component as any).isEditing())
       (component as any).updateScheduleEntry(0, 'teacherId', 't-1');
+  });
+
+  it('新時段的生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ClassFormDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
   });
 
   describe('A6 .fdlg 動作列（還沒填不鎖死）', () => {

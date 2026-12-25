@@ -68,6 +68,20 @@ describe('PushSettingsComponent', () => {
   const buttons = (el: HTMLElement) =>
     Array.from(el.querySelectorAll('button')).map((b) => b.textContent?.trim());
 
+  it('裝置開啟日固定寫台灣日期（R34，#3371）', async () => {
+    const device = {
+      id: 'd1',
+      userAgent: '',
+      createdAt: '2026-12-31T16:30:00Z',
+      lastSuccessAt: null,
+    };
+    const { fixture, el } = setup('enabled', {
+      devices: vi.fn(() => of({ data: [device] })),
+    });
+    await settle(fixture);
+    expect(text(el)).toContain('2027/1/1 開啟');
+  });
+
   it('可安裝（iOS 不是從主畫面開）：加入主畫面三步驟，沒有開啟鈕、沒有開關', async () => {
     const { fixture, el } = setup('installable');
     await settle(fixture);

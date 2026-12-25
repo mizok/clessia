@@ -857,6 +857,11 @@ export class CoursesPage implements OnInit {
           },
         ]
       : []),
+    {
+      label: this.batchMode() ? '結束批次處理' : '批次處理',
+      icon: 'pi pi-check-square',
+      command: () => this.toggleBatchMode(),
+    },
     { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
   ]);
 
@@ -1471,6 +1476,15 @@ export class CoursesPage implements OnInit {
   }
 
   protected openGenerateDialog(cls: Class): void {
+    // 編輯時把結束日改到過去，存檔提醒上的〔產生課堂〕還在（#3413）
+    if (isEnded(cls, this.today())) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: '無法產生課堂',
+        detail: '班級已結束，不能再產生課堂',
+      });
+      return;
+    }
     if (!cls.isActive) {
       this.messageService.add({
         severity: 'warn',

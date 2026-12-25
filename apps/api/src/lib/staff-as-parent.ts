@@ -215,3 +215,45 @@ export async function linkStaffAsParent(pool: Pool, input: ParentRowsInput): Pro
     throw err;
   }
 }
+
+export type CloseParentOutcome =
+  | { status: 'done'; parentId: string; name: string }
+  | { status: 'not-parent' | 'disabled' | 'has-children' | 'only-identity' };
+
+/**
+ * 本人關閉自己的家長身分（走查六 R16，#3278）。**關閉＝刪掉家長列與 parent 角色**，再開就是重建一筆；
+ * 所以「自己關的」（沒有列）跟「管理員停用的」（列還在、inactive）分得開，後者自己開不回來。
+ *
+ * 不能關的：被停用的（那是管理員的決定）、還掛著孩子的（找櫃台）、沒有在職人員身分的（關了就沒有身分可登入）。
+ * 先鎖家長列：同時有人替他掛孩子時，掛孩子的外鍵檢查會等這個交易。
+ */
+export async function closeOwnParentIdentity(
+  pool: Pool,
+  input: { orgId: string; userId: string },
+): Promise<CloseParentOutcome> {
+  return withTx<CloseParentOutcome>(pool, async (db) => {
+    const { rows } = await db.query(
+      `SELECT id, name, status FROM parents WHERE org_id = $1 AND user_id = $2 FOR UPDATE`,
+      [input.orgId, input.userId],
+    );
+    const parent = rows[0] as { id: string; name: string; status: string } | undefined;
+    if (!parent) return { status: 'not-parent' };
+    if (parent.status !== 'active') return { status: 'disabled' };
+    const { rows: checks } = await db.query(
+      `SELECT EXISTS (SELECT 1 FROM parent_student_relations WHERE parent_id = $1) AS has_children,
+              EXISTS (SELECT 1 FROM staff WHERE org_id = $2 AND user_id = $3 AND status = 'active') AS is_staff`,
+      [parent.id, input.orgId, input.userId],
+    );
+    const { has_children, is_staff } = checks[0] as { has_children: boolean; is_staff: boolean };
+    if (has_children) return { status: 'has-children' };
+    if (!is_staff) return { status: 'only-identity' };
+    await db.query(`DELETE FROM parents WHERE id = $1`, [parent.id]);
+    // 角色不分機構：在別的機構還是家長的話，角色留著
+    await db.query(
+      `DELETE FROM user_roles WHERE user_id = $1 AND role = 'parent'
+         AND NOT EXISTS (SELECT 1 FROM parents WHERE user_id = $1)`,
+      [input.userId],
+    );
+    return { status: 'done', parentId: parent.id, name: parent.name };
+  });
+}

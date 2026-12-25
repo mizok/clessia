@@ -1,3 +1,5 @@
+import { getCurrentTaipeiDateString } from './taipei-date';
+
 /**
  * 課堂列表的人數統計 —— **在記憶體裡算，不是每堂各發一次查詢**。
  *
@@ -28,6 +30,63 @@ export const ENROLLED_STATUS_SQL =
 /** 同一份規則的 JS 版：已經撈回來的列用（家長端請假，`childDb.pluck` 不帶狀態條件） */
 export function isEnrolledStatus(status: unknown, effectiveTo: string | null): boolean {
   return status === 'active' || (status === 'withdrawal' && effectiveTo !== null);
+}
+
+/**
+ * **目前在班**（#3311，計畫席 12-25 裁）：在籍或待繳費（跟佔名額的 `SEATED` 同一組），而且**結束日還沒過**
+ *（結束當天還算；開始日還沒到也算 —— 開學前批次招生的班才不會是 0 人）。報名到期不改 status（不做 cron），
+ * 所以「目前在班」一律在讀的時候用今天判。班級列表人數、班級詳情名單、學生列表的班名都用這一份；
+ * 名額判斷另外看（#3360）。
+ *
+ * 三種寫法：`isCurrentEnrollment`（JS）、REST（`.in('status', CURRENT_ENROLLMENT_STATUSES).or(currentEnrollmentOr(today))`）
+ * 與 SQL（`currentEnrollmentSql(別名, 今天的參數)`）。
+ */
+export const CURRENT_ENROLLMENT_STATUSES = ['active', 'pending_payment'];
+export const currentEnrollmentOr = (today: string) =>
+  `effective_to.is.null,effective_to.gte.${today}`;
+export const currentEnrollmentSql = (alias: string, today: string) =>
+  `${alias}.status in ('active', 'pending_payment') and (${alias}.effective_to is null or ${alias}.effective_to >= ${today})`;
+
+export function isCurrentEnrollment(
+  enrollment: { status?: string | null; effectiveTo?: string | null },
+  today: string,
+): boolean {
+  return (
+    CURRENT_ENROLLMENT_STATUSES.includes(enrollment.status ?? '') &&
+    (enrollment.effectiveTo == null || enrollment.effectiveTo >= today)
+  );
+}
+
+/**
+ * **班已結束**（#3367，擁有者 12-25 R30）：結束日過了就不能再加學生、也不能排試聽，沒有例外；
+ * 結束當天還可以。要繼續開就把班重新打開（改結束日）。
+ *
+ * 真正的擋點在鎖住班級的交易裡（`lockClassSeats`、`scheduleTrial`、`writeParentRows`）；
+ * 路由前置檢查也用同一支，只是讓使用者先看到「已結束」而不是撞課。
+ */
+export const isClassEnded = (endDate: string | null | undefined, today: string): boolean =>
+  !!endDate && endDate < today;
+
+/** 班的結束日擋不擋這次報名：班已結束，或開始日晚於結束日（#3392：佔了名額卻一堂都上不到）。結束當天開始可以 */
+export const isPastClassEnd = (
+  endDate: string | null | undefined,
+  effectiveFrom: string,
+  today: string,
+): endDate is string => !!endDate && (isClassEnded(endDate, today) || effectiveFrom > endDate);
+
+/**
+ * `isPastClassEnd` 擋下時的 400 內容：班已結束說「這班 2/10 已結束」；
+ * 還沒結束＝是開始日太晚，說「這班 2/10 結束，開始日不能晚於 2/10」
+ */
+export function classEndedError(endDate: string, today = getCurrentTaipeiDateString()) {
+  const [, month, day] = endDate.split('-').map(Number);
+  const on = `${month}/${day}`;
+  return isClassEnded(endDate, today)
+    ? { error: `這班 ${on} 已結束`, code: 'CLASS_ENDED' as const }
+    : {
+        error: `這班 ${on} 結束，開始日不能晚於 ${on}`,
+        code: 'ENROLLMENT_AFTER_CLASS_END' as const,
+      };
 }
 
 export interface EnrollmentRange {

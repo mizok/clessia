@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { aggregateRevenue, type RevenueInvoice, type RevenuePayment } from '../lib/revenue-report';
-import { toCsv, type CsvValue } from '../lib/csv';
+import { TAIPEI_TIME_NOTE, toCsv, type CsvValue } from '../lib/csv';
 import { type CampusScope, getCampusScope } from '../lib/campus-scope';
 import { invoiceInScope, invoiceInSelectedCampus } from '../lib/invoice-campus-scope';
 import { fetchAllPages } from '../lib/fetch-all-pages';
@@ -35,7 +35,6 @@ import { getCurrentTaipeiDateString } from '../lib/taipei-date';
  * 換來小計永遠加得回總計，而且模糊的地方是**明著標出來的**而不是藏起來的。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CROSS_CAMPUS = '（跨分校）';
 const CROSS_COURSE = '（跨課程）';
 const UNCLASSIFIED = '（未分類）';
@@ -157,8 +156,8 @@ app.openapi(
     summary: '營收摘要（實收／退款／應收未收）',
     request: {
       query: z.object({
-        dateFrom: z.string().regex(DATE),
-        dateTo: z.string().regex(DATE),
+        dateFrom: z.string().date(),
+        dateTo: z.string().date(),
         campusId: DbUuidSchema.optional(),
         courseId: DbUuidSchema.optional(),
         groupBy: z.enum(['campus', 'course', 'month']).optional(),
@@ -299,8 +298,8 @@ app.openapi(
     summary: '營收明細 CSV 匯出',
     request: {
       query: z.object({
-        dateFrom: z.string().regex(DATE),
-        dateTo: z.string().regex(DATE),
+        dateFrom: z.string().date(),
+        dateTo: z.string().date(),
         campusId: DbUuidSchema.optional(),
         courseId: DbUuidSchema.optional(),
       }),
@@ -361,7 +360,7 @@ app.openapi(
       );
     }
 
-    const csv = toCsv([...REVENUE_CSV_COLUMNS], rows);
+    const csv = toCsv([...REVENUE_CSV_COLUMNS], [...rows, [TAIPEI_TIME_NOTE]]);
 
     return c.body(csv, 200, {
       'Content-Type': 'text/csv; charset=utf-8',
