@@ -25,7 +25,8 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+/** `parentOf`：有值就用家長身分進來，只看得到這個孩子 */
+const ctx = { orgId: '', userId: '', parentOf: null as string | null };
 
 /** 退班看「今天哪幾堂還沒開始」：把現在釘在下午三點，結果不跟著跑測試的時刻變 */
 vi.mock('../lib/withdraw-enrollment', async (importOriginal) => ({
@@ -47,11 +48,13 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('supabase', supabase);
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
-      set('roles', ['admin']);
-      set('permissions', [...PERMISSIONS]);
-      set('activeRole', 'admin');
-      set('studentScope', null);
-      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      const role = ctx.parentOf ? 'parent' : 'admin';
+      const scope = ctx.parentOf ? [ctx.parentOf] : null;
+      set('roles', [role]);
+      set('permissions', ctx.parentOf ? [] : [...PERMISSIONS]);
+      set('activeRole', role);
+      set('studentScope', scope);
+      set('childDb', createChildDb(supabase as never, scope, ctx.orgId));
       set('campusScope', null);
       set('auth', {
         pool: {
@@ -192,7 +195,10 @@ run('退班當天（#3277）', () => {
     await clear();
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T12:00:00+08:00`) });
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    ctx.parentOf = null;
+    vi.useRealTimers();
+  });
 
   afterAll(async () => {
     if (!ctx.orgId) return;
@@ -276,6 +282,20 @@ run('退班當天（#3277）', () => {
       sessionIds: [evening],
     });
     expect(lateSession.status).toBe(400);
+    // 家長端同一套：不上的那堂不在可以請的課裡
+    ctx.parentOf = fx.student;
+    const byParent = await send('/api/me/leaves/preview', 'POST', {
+      studentId: fx.student,
+      startDate: day,
+      endDate: day,
+      startTime: '17:00',
+      endTime: '18:00',
+    });
+    ctx.parentOf = null;
+    expect({ status: byParent.status, body: await byParent.json() }).toMatchObject({
+      status: 400,
+      body: { code: 'NO_SESSIONS' },
+    });
     const wholeDay = await send('/api/leaves', 'POST', {
       studentId: fx.student,
       startDate: day,
