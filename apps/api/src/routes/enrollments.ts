@@ -180,16 +180,18 @@ const CreateEnrollmentSchema = z
   })
   .openapi('CreateEnrollment');
 
+// 不收開始日（#3313）：收款後往前改，缺席跟著變多、帳單不變。畫面本來就沒有這個欄位；
+// 要改走 R18 移除原報名再重報。`.strict()`：還帶 effectiveFrom 來的回 400，不默默吞掉
 const UpdateEnrollmentSchema = z
   .object({
     billingMode: BillingModeSchema.nullable().optional(),
     feeTemplateId: DbUuidSchema.nullable().optional(),
     agreedAmount: z.number().int().min(0).nullable().optional(),
     adjustmentNote: z.string().nullable().optional(),
-    effectiveFrom: z.string().date().optional(),
     effectiveTo: z.string().date().nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })
+  .strict()
   .openapi('UpdateEnrollment');
 
 const UpdateEnrollmentStatusSchema = z
@@ -937,6 +939,10 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
         description: 'OK',
       },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '帶了不收的欄位（開始日不能改，#3313）',
+      },
       403: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: '議價／免費／改談定金額需要 manage_finance',
@@ -974,7 +980,6 @@ app.openapi(
     if (body.feeTemplateId !== undefined) updates['fee_template_id'] = body.feeTemplateId;
     if (body.agreedAmount !== undefined) updates['agreed_amount'] = body.agreedAmount;
     if (body.adjustmentNote !== undefined) updates['adjustment_note'] = body.adjustmentNote;
-    if (body.effectiveFrom !== undefined) updates['effective_from'] = body.effectiveFrom;
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
 
