@@ -166,7 +166,7 @@
 - [[specs/admin/finance/reports]] — 依日期/分校/課程看實收、應收未收、退款；數字一律來自後端聚合端點，不在前端加總分頁明細。
 - [[specs/admin/notifications]] — 查看系統通知與課務異動通知。
 - [[specs/admin/roles-and-auth]] — 三個角色（admin / teacher / parent）存在 user_roles，細部權限存在 user_roles.permissions。密碼登入已於 2026-08 移除，改為 LINE OAuth + 一次性登入連結。
-- [[specs/admin/student-affairs/attendance]] — 查看和修正學生出勤狀態。管理員擁有不限時間、不限課堂的修改權限。
+- [[specs/admin/student-affairs/attendance]] — /admin/attendance 轉址到課堂管理，沒有自己的畫面；出勤在點名面板、學生頁到班格、儀表板查看與修正。這頁留狀態集合與修改權限。
 - [[specs/admin/student-affairs/grades]] — 查詢所有學生成績。
 - [[specs/admin/student-affairs/leave]] — 建立和查詢請假紀錄。請假由管理員或家長建立，支援事後補請。
 - [[specs/admin/student-affairs/parents]] — 管理家長帳號，關聯學生，處理帳號相關操作。

@@ -1,3 +1,6 @@
+import type { MenuItem } from 'primeng/api';
+import { MobileMoreComponent } from '../mobile-more/mobile-more.component';
+import { PopupMenuComponent } from '../popup-menu/popup-menu.component';
 import { concatMap, from } from 'rxjs';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { NgTemplateOutlet } from '@angular/common';
@@ -70,6 +73,8 @@ export const COMMON_SUBJECTS = [
     LoadFailedComponent,
     DialogFrameComponent,
     NgTemplateOutlet,
+    MobileMoreComponent,
+    PopupMenuComponent,
   ],
   providers: [DialogService],
   templateUrl: './subject-manager.component.html',
@@ -101,6 +106,42 @@ export class SubjectManagerComponent implements OnInit, OnDestroy {
   protected readonly saving = signal(false);
   protected readonly notice = signal<SubjectManagerNotice | null>(null);
   protected readonly isDialog = signal(!!this.ref);
+
+  /** 手機（<640）的新增列預設收起，從 ⋯ 打開；沒有任何科目時照出（#3204） */
+  protected readonly adding = signal(false);
+  protected readonly mobileMenuItems: MenuItem[] = [
+    {
+      label: '新增科目',
+      icon: 'pi pi-plus',
+      command: () => {
+        this.adding.set(true);
+        afterNextRender(() => this.newNameInput()?.nativeElement.focus(), {
+          injector: this.injector,
+        });
+      },
+    },
+  ];
+
+  private readonly rowMenu = viewChild<PopupMenuComponent>('rowMenu');
+  private readonly menuFor = signal<Subject | null>(null);
+  protected readonly rowMenuItems = computed<MenuItem[]>(() => {
+    const subject = this.menuFor();
+    if (!subject) return [];
+    return [
+      { label: '改名', icon: 'pi pi-pencil', command: () => this.startEdit(subject) },
+      {
+        label: '刪除',
+        icon: 'pi pi-trash',
+        danger: true,
+        command: () => this.confirmDelete(subject),
+      },
+    ];
+  });
+
+  protected openRowMenu(event: Event, subject: Subject): void {
+    this.menuFor.set(subject);
+    this.rowMenu()?.toggle(event);
+  }
 
   ngOnInit(): void {
     this.loadSubjects();

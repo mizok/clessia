@@ -221,6 +221,94 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
     expect(all.anyCard).toBe(false);
   });
 
+  // #3241：判準看學生全部在籍班級，不依操作者的分校範圍濾 —— C1 改隨堂時，只管 C1 的主任看到的跨校生仍要卡（C2 是日到班）
+  it('不用到班卡：C1 改隨堂 → 只在 C1 的標原因，跨校、沒報名的不標；名冊與到班卡 API 一致', async () => {
+    const c1 = (ctx as unknown as { c1: string }).c1;
+    const setMode = (mode: string) =>
+      q('update campuses set attendance_mode = $2 where id = $1', [c1, mode]);
+    await setMode('per_session');
+    try {
+      const reasons = async (scope: Scope) => {
+        const res = await call(scope, 'GET', '?pageSize=100');
+        const body = (await res.json()) as {
+          data: Array<{ id: string; cardBlockedReason: string | null }>;
+        };
+        return Object.fromEntries(body.data.map((s) => [s.id, s.cardBlockedReason]));
+      };
+      const all = {
+        [fx.sA]: 'PER_SESSION_ONLY',
+        [fx.sX]: null,
+        [fx.sBoth]: null,
+        [fx.sNone]: null,
+      };
+      expect(await reasons('all')).toEqual(all);
+      expect(await reasons('c1')).toEqual({ [fx.sA]: 'PER_SESSION_ONLY', [fx.sBoth]: null });
+      for (const [id, reason] of Object.entries(all)) {
+        const res = await app.request(`/api/checkin-cards/students/${id}`, {}, env);
+        expect(((await res.json()) as { cardBlockedReason: unknown }).cardBlockedReason).toBe(
+          reason,
+        );
+      }
+    } finally {
+      await setMode('daily_checkin');
+    }
+  });
+
+  it('只有試聽、沒報名的標 TRIAL_ONLY；有報名（退班也算）、試聽還沒排定或已取消的不標；名冊與到班卡 API 一致（#3230）', async () => {
+    const extra: string[] = [];
+    const student = async (name: string) => {
+      const id = await one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [
+        ctx.orgId,
+        name,
+      ]);
+      extra.push(id);
+      return id;
+    };
+    try {
+      const left = await student('退班又試聽');
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         select $1, id, $2, 'withdrawal', 'monthly', 1000, '2026-01-01' from classes where org_id = $1 limit 1`,
+        [ctx.orgId, left],
+      );
+      const pending = await student('試聽待確認');
+      const cancelled = await student('試聽已取消');
+      for (const [id, status] of [
+        [fx.sNone, 'scheduled'],
+        [fx.sA, 'scheduled'],
+        [left, 'scheduled'],
+        [pending, 'pending'],
+        [cancelled, 'cancelled'],
+      ]) {
+        await q(
+          `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+           select $1, $2, id, $4::trial_request_status, $3 from courses where org_id = $1 limit 1`,
+          [ctx.orgId, id, ctx.userId, status],
+        );
+      }
+      const body = (await (await call('all', 'GET', '?pageSize=100')).json()) as {
+        data: Array<{ id: string; cardBlockedReason: string | null }>;
+      };
+      for (const [id, reason] of [
+        [fx.sNone, 'TRIAL_ONLY'],
+        [fx.sA, null],
+        [left, null],
+        [pending, null],
+        [cancelled, null],
+      ] as const) {
+        const row = body.data.find((s) => s.id === id);
+        expect(row, id).toBeDefined();
+        expect(row!.cardBlockedReason).toBe(reason);
+        const card = await app.request(`/api/checkin-cards/students/${id}`, {}, env);
+        expect(await card.json()).toMatchObject({ cardBlockedReason: reason });
+      }
+    } finally {
+      await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+      await q('delete from enrollments where student_id = any($1::uuid[])', [extra]);
+      await q('delete from students where id = any($1::uuid[])', [extra]);
+    }
+  });
+
   it('DELETE /:id：受限 C1 對 C2、沒報名的 → 404 且沒被刪；C1 學生有報名 → 409；不受限刪得掉沒報名的', async () => {
     for (const id of [fx.sX, fx.sNone]) {
       expect((await call('c1', 'DELETE', `/${id}`)).status).toBe(404);

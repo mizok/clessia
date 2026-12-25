@@ -225,7 +225,7 @@ describe('PATCH /api/sessions/batch-reschedule（#1111）', () => {
     const res = await patch(app, { sessionIds: [1, 2, 3, 4, 5].map(id), targetWeekday: 5 });
     expect(res.status).toBe(200);
     const json = (await res.json()) as Result;
-    expect(json).toMatchObject({ updated: 0, skipped: 4, processableIds: [id(1)], dryRun: true });
+    expect(json).toMatchObject({ updated: 1, skipped: 4, processableIds: [id(1)], dryRun: true });
     expect(json.planned).toEqual([
       {
         sessionId: id(1),

@@ -153,7 +153,7 @@ export async function notifyScheduleChange(
       );
     }
 
-    const counts = await notifyParents(
+    const { counts } = await notifyParents(
       supabase,
       input.orgId,
       input.actorUserId,
@@ -355,7 +355,7 @@ export async function retryParentNotice(
     /** 呼叫者的分校範圍（null＝不限）：一批跨分校時，受限管理員只重發自己分校那幾班 */
     readonly campusScope: readonly string[] | null;
   },
-): Promise<'ok' | 'not-found' | 'out-of-scope'> {
+): Promise<{ readonly sent: number } | 'not-found' | 'out-of-scope'> {
   const { data: change, error } = await supabase
     .from('schedule_changes')
     .select('id, session_id, change_type, batch_id')
@@ -400,7 +400,7 @@ export async function retryParentNotice(
   const inScope = new Set([...byClass.values()].flatMap((g) => g.sessionIds));
   const changeIds = rows.filter((r) => inScope.has(r.session_id)).map((r) => r.id);
   try {
-    const counts = await notifyParents(
+    const { counts, sent } = await notifyParents(
       supabase,
       input.orgId,
       input.actorUserId,
@@ -409,12 +409,12 @@ export async function retryParentNotice(
       byClass,
     );
     await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
+    return { sent };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await recordParentNoticeError(supabase, input.orgId, changeIds, message);
     throw err;
   }
-  return 'ok';
 }
 
 /**
@@ -437,7 +437,7 @@ async function notifyParents(
   eventKey: string,
   label: string,
   byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
-): Promise<Map<string, number>> {
+): Promise<{ counts: Map<string, number>; sent: number }> {
   /**
    * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
    * #2924 A1（計畫席 12-09 裁 b）：學生本人也收一則，只數家長會讓「已通知 7 位家長」少算學生。
@@ -445,7 +445,7 @@ async function notifyParents(
    */
   const counts = new Map<string, number>();
   const dates = [...byClass.values()].flatMap((g) => g.dates).sort();
-  if (dates.length === 0) return counts;
+  if (dates.length === 0) return { counts, sent: 0 };
   // 翻到底：一批（整門課停課）超過 PostgREST max_rows 1000 筆在籍時，一次撈會靜默截掉後面的家長（計畫席 10-23）
   const { rows: data, error } = await fetchAllPages((from, to) =>
     supabase
@@ -541,12 +541,14 @@ async function notifyParents(
       });
     }
   }
-  if (rows.length === 0) return counts;
-  const { error: writeError } = await supabase
+  if (rows.length === 0) return { counts, sent: 0 };
+  // 回寫進去的列＝這次新發的（去重鍵撞到的 ignoreDuplicates 不回）—— 重發時告訴行政補了幾則（#3309 G1-2）
+  const { data: inserted, error: writeError } = await supabase
     .from('notifications')
-    .upsert(rows, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true });
+    .upsert(rows, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true })
+    .select('id');
   if (writeError) throw new Error(writeError.message);
-  return counts;
+  return { counts, sent: (inserted ?? []).length };
 }
 
 /**

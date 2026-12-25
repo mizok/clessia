@@ -6,12 +6,7 @@ import { environment } from '@env/environment';
 /** `void` 來自作廢（#898），不是推導。家長端看得到作廢單但不計應繳 */
 export type ParentInvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'void' | 'overrefunded';
 export type ParentInvoiceItemType =
-  | 'tuition'
-  | 'meal'
-  | 'session_pack'
-  | 'misc'
-  | 'adjustment'
-  | 'trial';
+  'tuition' | 'meal' | 'session_pack' | 'misc' | 'adjustment' | 'trial';
 export type ParentPaymentKind = 'payment' | 'refund';
 export type ParentPaymentMethod = 'cash' | 'transfer';
 
@@ -75,6 +70,8 @@ export interface ParentInvoiceListResponse {
     pageSize: number;
     /** 這個孩子全部未繳清帳單的 (total − netPaid) 加總，不分頁截斷 */
     totalDue: number;
+    /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢不算 */
+    overpaid: number;
     /** 全量張數（#2446），不受分頁截斷 */
     counts: { pending: number; paid: number; voided: number };
     /** 待繳裡最早、已過的期限；沒有 → null */

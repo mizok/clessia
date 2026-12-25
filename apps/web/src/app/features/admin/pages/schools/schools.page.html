@@ -17,7 +17,13 @@
       (ngModelChange)="onSearch($event)"
     />
   </label>
-  <app-page-actions [primary]="primaryAction" (primaryClick)="openCreate()" />
+  <app-page-actions
+    [primary]="primaryAction"
+    [primaryOnMobile]="false"
+    (primaryClick)="openCreate()"
+  >
+    <app-mobile-more data-testid="schools-page-menu-mobile" [model]="mobileMenuItems" />
+  </app-page-actions>
 </div>
 
 @if (!loading() && !loadFailed() && schools().length > 0) {
@@ -28,6 +34,8 @@
     >
   </p>
 }
+
+<app-popup-menu #rowMenu [model]="rowMenuItems()" />
 
 <div class="mt-2">
   <!-- 第一次才是骨架；之後重抓保留舊內容並變淡（#1641 5b） -->
@@ -114,9 +122,19 @@
                   >
                     <i class="pi pi-calendar" aria-hidden="true"></i>
                   </a>
+                  <!-- 手機（<640）編輯、刪除收進每列一顆 ⋯（#3204，同學生列） -->
                   <button
                     type="button"
-                    class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-800 hover:bg-zinc-100"
+                    class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-800 hover:bg-zinc-100 min-[640.02px]:hidden"
+                    [attr.aria-label]="(school.shortName || school.name) + ' 的更多動作'"
+                    data-part="school-row-menu"
+                    (click)="openRowMenu($event, school)"
+                  >
+                    <i class="pi pi-ellipsis-v" aria-hidden="true"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-800 hover:bg-zinc-100 max-[640.02px]:hidden"
                     [attr.aria-label]="'編輯 ' + (school.shortName || school.name)"
                     (click)="openEdit(school)"
                   >
@@ -125,7 +143,7 @@
                   <!-- 有學生的不灰掉：按了跳說明＋改成停用（A6），只把圖示降成淡色 -->
                   <button
                     type="button"
-                    class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent hover:bg-zinc-100"
+                    class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent hover:bg-zinc-100 max-[640.02px]:hidden"
                     [class]="school.studentCount ? 'text-zinc-400' : 'text-zinc-800'"
                     [attr.aria-label]="
                       school.studentCount

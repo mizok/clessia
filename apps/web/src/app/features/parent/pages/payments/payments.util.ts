@@ -21,7 +21,10 @@ import {
 
 export { monthDay };
 
-export const INVOICE_ITEM_TYPE_LABELS: Record<Exclude<ParentInvoiceItemType, 'adjustment'>, string> = {
+export const INVOICE_ITEM_TYPE_LABELS: Record<
+  Exclude<ParentInvoiceItemType, 'adjustment'>,
+  string
+> = {
   tuition: '學費',
   meal: '餐費',
   session_pack: '堂數包',
@@ -81,9 +84,7 @@ export function voidedOn(invoice: ParentInvoice): string | null {
  */
 export function invoiceTitle(invoice: ParentInvoice): string {
   const main = invoice.items.filter((i) => i.type !== 'adjustment');
-  const names = (main.length ? main : invoice.items).map(
-    (i) => i.className ?? itemTypeLabel(i),
-  );
+  const names = (main.length ? main : invoice.items).map((i) => i.className ?? itemTypeLabel(i));
   return [...new Set(names)].join('、');
 }
 
@@ -99,9 +100,7 @@ export function itemPeriod(item: ParentInvoice['items'][number]): string | null 
  */
 export function invoicePeriodLabel(invoice: Pick<ParentInvoice, 'items'>): string {
   const labels = [
-    ...new Set(
-      invoice.items.map((item) => (itemPeriod(item) ?? '') + itemTypeLabel(item)),
-    ),
+    ...new Set(invoice.items.map((item) => (itemPeriod(item) ?? '') + itemTypeLabel(item))),
   ];
   return labels.length <= 2 ? labels.join('、') : `${labels[0]} 等 ${labels.length} 項`;
 }
@@ -130,7 +129,9 @@ export function dueTag(
 export function statusText(invoice: ParentInvoice, today: string): string {
   switch (invoice.status) {
     case 'paid':
-      return '已繳清';
+      return invoice.netPaid > invoice.total
+        ? `已繳清 · 多繳 ${money(invoice.netPaid - invoice.total)} 元`
+        : '已繳清';
     case 'overrefunded':
       return `多退 ${money(-invoice.netPaid)} 元`;
     case 'void':
@@ -211,7 +212,12 @@ export function bandText(name: string, meta: Meta | null, family: FamilyView, to
       sub: dueLine(meta, meta.counts.pending, today),
       stats: true,
     };
-  if (meta.total > 0) return { title: [`${name} 的帳單`, '都繳清了。'], sub: '', stats: true };
+  if (meta.total > 0)
+    return {
+      title: [`${name} 的帳單`, '都繳清了。'],
+      sub: meta.overpaid > 0 ? `多繳了 ${money(meta.overpaid)} 元，請問櫃檯怎麼處理。` : '',
+      stats: true,
+    };
   const sub = !family.settled
     ? null
     : family.anyDue

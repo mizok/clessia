@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import dailyCheckinsApp from './daily-checkins';
@@ -46,6 +46,8 @@ function createCheckinApp(
     cards?: Array<{ code: string; student_id: string; revoked_at: string | null }>;
     /** #2706：學生已停用（`students.is_active = false`） */
     studentInactive?: boolean;
+    /** #3237：補登期限（`organizations`），沒給就是沒有期限 */
+    org?: { attendance_responsible: string; attendance_retroactive_days: number };
   } = {},
 ) {
   const upsertCalls: Array<{ table: string; rows: unknown; options: unknown }> = [];
@@ -112,6 +114,7 @@ function createCheckinApp(
           if (column === 'class_id') classIdFilter = values;
           return query;
         },
+        or: () => query, // 在籍狀態（#3217）：這裡的報名都是在讀，語意由契約 953 驗
         limit: () => query,
         // 確認資訊撈涵蓋當天的假單
         lte: () => query,
@@ -129,7 +132,9 @@ function createCheckinApp(
                     data:
                       table === 'students'
                         ? { id: 'stu-1', name: '王小明', is_active: !fixture.studentInactive }
-                        : null,
+                        : table === 'organizations'
+                          ? (fixture.org ?? null)
+                          : null,
                     error: null,
                   },
           ),
@@ -250,7 +255,9 @@ describe('daily-checkins —— 掃碼機台（kiosk，#1127）', () => {
 
   it('不是今天：403（機台不補登），沒寫', async () => {
     const { app, upsertCalls } = kiosk();
-    expect((await post(app, { checkinDate: '2020-01-01' })).status).toBe(403);
+    const res = await post(app, { checkinDate: '2020-01-01' });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'KIOSK_DATE_MISMATCH' });
     expect(upsertCalls).toHaveLength(0);
   });
 
@@ -587,18 +594,70 @@ describe('POST /api/daily-checkins —— 只寫有報名的課堂', () => {
   });
 });
 
+/** #3237：未來日期不收；補登過去照寫，超過補登期限的在稽核標窗外 */
+describe('POST /api/daily-checkins —— 日期', () => {
+  const today = getCurrentTaipeiDateString();
+  const shift = (days: number) =>
+    new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const teacherLed = { attendance_responsible: 'teacher', attendance_retroactive_days: 7 };
+  const post = async (
+    checkinDate: string,
+    fixture: Parameters<typeof createCheckinApp>[0] = {},
+  ) => {
+    const { app, upsertCalls, insertCalls } = createCheckinApp(fixture);
+    const res = await app.request('/api/daily-checkins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ studentId: '00000000-0000-4000-8000-0000000000b1', checkinDate }),
+    });
+    const audit = insertCalls.find((c) => c.table === 'audit_logs')?.row as
+      { details: Record<string, unknown> } | undefined;
+    return { status: res.status, body: (await res.json()) as any, upsertCalls, audit };
+  };
+
+  it('明天 → 400 FUTURE_DATE，什麼都沒寫', async () => {
+    const r = await post(shift(1));
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe('FUTURE_DATE');
+    expect(r.upsertCalls).toHaveLength(0);
+    expect(r.audit).toBeUndefined();
+  });
+
+  it.each([
+    ['今天', 0, teacherLed, false],
+    ['期限內最後一天', -7, teacherLed, false],
+    ['超過期限一天', -8, teacherLed, true],
+    ['期限設 0（不限）', -90, { ...teacherLed, attendance_retroactive_days: 0 }, false],
+    ['行政負責點名（沒有期限）', -90, { ...teacherLed, attendance_responsible: 'admin' }, false],
+  ])('%s：照寫，稽核標不標窗外照補登期限', async (_name, days, org, outOfWindow) => {
+    const r = await post(shift(days), { org });
+    expect(r.status).toBe(201);
+    expect(r.upsertCalls.some((c) => c.table === 'daily_checkins')).toBe(true);
+    expect(r.audit?.details['outOfWindowByAdmin']).toBe(outOfWindow);
+  });
+});
+
 /**
  * 取消打卡。**兩件事只在路由層看得到**：走的是既有的補登窗（不是另一套），
  * 以及衍生紀錄是**刪掉而不是改成 absent**。
  */
 describe('DELETE /api/daily-checkins/:id', () => {
   function createCancelApp(options: {
+    otherCards?: Array<{ id: string; campus_id: string | null }>;
+    /** 讀當天其他卡失敗 */
+    otherCardsFail?: boolean;
     eventDate: string;
     responsible?: string;
     retroDays?: number;
   }) {
-    const calls: Array<{ table: string; op: string; filters: Array<[string, unknown]> }> = [];
+    const calls: Array<{
+      table: string;
+      op: string;
+      filters: Array<[string, unknown]>;
+      payload?: Record<string, unknown>;
+    }> = [];
     const queriedTables: string[] = [];
+    const audits: Array<{ details?: Record<string, unknown> }> = [];
 
     const supabase = {
       from(table: string) {
@@ -637,18 +696,30 @@ describe('DELETE /api/daily-checkins/:id', () => {
             calls.push({ table, op: 'delete', filters });
             return query;
           },
-          update: () => {
-            calls.push({ table, op: 'update', filters });
+          update: (payload: Record<string, unknown>) => {
+            calls.push({ table, op: 'update', filters, payload });
             return query;
           },
-          insert: () => Promise.resolve({ error: null }),
-          then: (onfulfilled?: ((value: { data: unknown[] }) => unknown) | null) => {
+          insert: (row: { details?: Record<string, unknown> }) => {
+            if (table === 'audit_logs') audits.push(row);
+            return Promise.resolve({ error: null });
+          },
+          then: (
+            onfulfilled?: ((value: { data: unknown[] | null; error?: unknown }) => unknown) | null,
+          ) => {
+            if (table === 'daily_checkins' && options.otherCardsFail) {
+              return Promise.resolve({ data: null, error: { message: 'boom' } }).then(
+                onfulfilled ?? undefined,
+              );
+            }
             const data =
               table === 'events'
                 ? [{ id: 'ev-1' }]
                 : table === 'attendance_records'
                   ? [{ id: 'rec-1' }]
-                  : [];
+                  : table === 'daily_checkins'
+                    ? (options.otherCards ?? [])
+                    : [];
             return Promise.resolve({ data }).then(onfulfilled ?? undefined);
           },
         };
@@ -668,13 +739,13 @@ describe('DELETE /api/daily-checkins/:id', () => {
     });
     app.route('/api/daily-checkins', dailyCheckinsApp);
 
-    return { app, calls, queriedTables };
+    return { app, calls, queriedTables, audits };
   }
 
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
 
   async function cancel(options: Parameters<typeof createCancelApp>[0]) {
-    const { app, calls, queriedTables } = createCancelApp(options);
+    const { app, calls, queriedTables, audits } = createCancelApp(options);
     const response = await app.request(
       '/api/daily-checkins/00000000-0000-4000-8000-000000000001',
       { method: 'DELETE' },
@@ -686,6 +757,7 @@ describe('DELETE /api/daily-checkins/:id', () => {
       body: await response.json().catch(() => null),
       calls,
       queriedTables,
+      audits,
     };
   }
 
@@ -698,9 +770,11 @@ describe('DELETE /api/daily-checkins/:id', () => {
       true,
     );
     // 改成 absent 就是替沒發生過的判斷寫一個答案
-    expect(calls.some((call) => call.table === 'attendance_records' && call.op === 'update')).toBe(
-      false,
-    );
+    // （唯一的 update 是清掉請假記的原值，#3228 —— 不碰 status）
+    const updates = calls.filter((c) => c.table === 'attendance_records' && c.op === 'update');
+    expect(updates.map((c) => Object.keys(c.payload ?? {}))).toEqual([
+      ['replaced_status', 'replaced_by', 'replaced_by_role'],
+    ]);
     expect(calls.some((call) => call.table === 'daily_checkins' && call.op === 'delete')).toBe(
       true,
     );
@@ -712,6 +786,31 @@ describe('DELETE /api/daily-checkins/:id', () => {
     const del = calls.find((call) => call.table === 'attendance_records' && call.op === 'delete');
     expect(del?.filters).toContainEqual(['recorded_by_role', 'system']);
     expect(del?.filters).toContainEqual(['status', 'present']);
+  });
+
+  // #3212：只刪一張的話另一張還蓋著，人照樣是「到」
+  it('同一天還有別張卡 → 全部刪掉', async () => {
+    const { status, calls, audits } = await cancel({
+      eventDate: today,
+      otherCards: [{ id: 'checkin-2', campus_id: 'campus-b' }],
+    });
+
+    expect(status).toBe(200);
+    const deletedIds = calls
+      .filter((call) => call.table === 'daily_checkins' && call.op === 'delete')
+      .map((call) => call.filters.find(([column]) => column === 'id')?.[1]);
+    // 目標卡用的是路由上的 id
+    expect(deletedIds).toEqual(['checkin-2', '00000000-0000-4000-8000-000000000001']);
+    // 稽核在背景寫
+    await vi.waitFor(() => expect(audits).toHaveLength(1));
+    expect(audits[0]!.details).toMatchObject({ cardsRemoved: 2 });
+  });
+
+  it('讀當天其他卡失敗 → 500，一張都不刪（只刪一張會留下「還是到」的半套）', async () => {
+    const { status, calls } = await cancel({ eventDate: today, otherCardsFail: true });
+
+    expect(status).toBe(500);
+    expect(calls).toEqual([]);
   });
 
   it('走既有的補登窗 —— 而不是另寫一份判斷', async () => {
@@ -918,6 +1017,15 @@ describe('POST /api/daily-checkins —— 到班卡代碼（#1100 #42）', () =>
     const out = await post({ ...kiosk, cards }, { cardCode: CODE });
     expect(out.status).toBe(409);
     expect(out.body.code).toBe('CARD_REVOKED');
+    expect(out.written).toBeUndefined();
+  });
+
+  // #3304：形狀對、日子不存在的，以前會一路進 DB 回 500
+  it('不存在的日期（2/30）：400 指出欄位，沒寫', async () => {
+    const cards = [{ code: CODE, student_id: STUDENT, revoked_at: null }];
+    const out = await post({ ...kiosk, cards }, { cardCode: CODE, checkinDate: '2026-02-30' });
+    expect(out.status).toBe(400);
+    expect(JSON.stringify(out.body)).toContain('checkinDate');
     expect(out.written).toBeUndefined();
   });
 

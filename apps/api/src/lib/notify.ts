@@ -42,6 +42,8 @@ export interface StaffNotification {
   readonly body: string;
   /** 點了要去的頁；沒有就 null */
   readonly url: string | null;
+  /** 請假通知涵蓋哪幾堂（#3379）：之後刪假、縮短時才知道這一則是不是全部取消了 */
+  readonly leaveSessionIds?: readonly string[];
 }
 
 /** 寫入通知；重複的鍵略過。**不丟例外**：失敗只記 log，回寫進去的筆數（失敗 = 0） */
@@ -59,7 +61,12 @@ export async function notify(
         role: r.role,
         kind: r.kind,
         dedupe_key: r.dedupeKey,
-        payload: { title: r.title, body: r.body, url: r.url },
+        payload: {
+          title: r.title,
+          body: r.body,
+          url: r.url,
+          ...(r.leaveSessionIds ? { leaveSessionIds: r.leaveSessionIds } : {}),
+        },
         push_status: 'skipped',
         push_error: 'ROLE_PUSH_DISABLED',
       })),

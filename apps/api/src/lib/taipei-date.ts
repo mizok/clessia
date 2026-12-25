@@ -24,6 +24,17 @@ export function getCurrentTaipeiDateString(): string {
   return `${year}-${month}-${day}`;
 }
 
+/** 某個時刻在台北的鐘面（`HH:MM:SS`），拿來跟 `events.end_time` 這類不帶時區的時刻比 */
+export function taipeiTimeOf(instant: string | Date): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Taipei',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date(instant));
+}
+
 /**
  * `date`（`YYYY-MM-DD`）往後推 `days` 天，維持同樣的格式。
  *

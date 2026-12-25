@@ -381,8 +381,21 @@ describe('GET /api/me/billing', () => {
       status: 'overrefunded',
       netPaid: -500,
     });
-    // 只有 UNPAID_INVOICE 的 1,000 − 400 = 600
-    expect(body.meta).toMatchObject({ totalDue: 600 });
+    // 只有 UNPAID_INVOICE 的 1,000 − 400 = 600；多退不是多繳
+    expect(body.meta).toMatchObject({ totalDue: 600, overpaid: 0 });
+  });
+
+  it('多繳（#3219）：繳清那張收 800／應繳 500 → meta.overpaid 300；不去抵待繳的 600', async () => {
+    const OVERPAID = {
+      ...PAID_INVOICE,
+      payment_records: [{ ...PAID_INVOICE.payment_records[0], amount: '800' }],
+    };
+    const rows = [UNPAID_INVOICE, OVERPAID];
+    const res = await appWith(['parent'], [CHILD_ID], fakeChildDb(rows, rows)).request(
+      `/?childId=${CHILD_ID}`,
+    );
+    const body = (await res.json()) as { meta: Record<string, unknown> };
+    expect(body.meta).toMatchObject({ totalDue: 600, overpaid: 300 });
   });
 });
 

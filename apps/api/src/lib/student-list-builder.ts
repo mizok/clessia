@@ -262,7 +262,7 @@ export async function loadStudentListViaBuilder(
   let query = supabase
     .from('students')
     .select(
-      `*, schools(id, name, short_name), parent_student_relations(is_primary, relation, parents(id, name, user_id)), enrollments(id, status, classes(id, name, campus_id, campuses(name))), ${ACTIVE_CARD_EMBED}${scopeEmbed}`,
+      `*, schools(id, name, short_name), parent_student_relations(is_primary, relation, parents(id, name, user_id)), enrollments(id, status, classes(id, name, campus_id, campuses(name, attendance_mode))), trial_requests(status), ${ACTIVE_CARD_EMBED}${scopeEmbed}`,
       { count: 'exact' },
     )
     .eq('org_id', orgId)

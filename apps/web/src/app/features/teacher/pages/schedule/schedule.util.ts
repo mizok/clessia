@@ -518,7 +518,7 @@ export interface CardInput {
 
 /**
  * 日到班的出勤句（`.card__att`）。未來的課不印（C4／D24：每張都重複、沒有動作）。
- * 到的人數讀 `checkedInCount`（打卡紀錄），不讀 `presentCount`。
+ * 到的人數讀 `checkedInCount`（在籍、紀錄寫出席，#3227），不讀 `presentCount`（含試聽生）。
  */
 export function arrivalLine(s: Session, today: string): string | null {
   if (s.eventDate > today) return null;

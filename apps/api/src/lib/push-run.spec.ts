@@ -98,8 +98,7 @@ async function run(pending: Row[], status: (url: string) => number, batchSize = 
   const result = await runPush(db.pool, {
     today: '2026-10-16',
     batchSize,
-    vapid: await vapid(),
-    subject: 'mailto:ops@example.com',
+    push: { vapid: await vapid(), subject: 'mailto:ops@example.com' },
     send: async (url, init) => {
       db.sent.push({ sql: `SEND ${url}` });
       signals.push(init.signal);
@@ -226,8 +225,7 @@ describe('runPush —— push_status 狀態機（#1661，#1626 改版）', () =>
     const result = await runPush(db.pool, {
       today: '2026-10-16',
       batchSize: 10,
-      vapid: await vapid(),
-      subject: 'mailto:x@example.com',
+      push: { vapid: await vapid(), subject: 'mailto:x@example.com' },
       send: async () => {
         throw new Error('network');
       },
@@ -322,8 +320,7 @@ describe('runPush —— 學年升級前提醒（#1820，二讀 P1）', () => {
       today: '2026-10-16',
       orgIds: ['o1'],
       batchSize: 10,
-      vapid: await vapid(),
-      subject: 'mailto:ops@example.com',
+      push: { vapid: await vapid(), subject: 'mailto:ops@example.com' },
       send: async () => ({ status: 201 }),
     });
     const order = db.sent.map((q) => q.sql);
@@ -361,8 +358,7 @@ describe('runPush —— 申請提醒（#1821，二讀 P1）', () => {
       today: '2026-10-16',
       orgIds: ['o1'],
       batchSize: 10,
-      vapid: await vapid(),
-      subject: 'mailto:ops@example.com',
+      push: { vapid: await vapid(), subject: 'mailto:ops@example.com' },
       send: async () => ({ status: 201 }),
     });
     const order = db.sent.map((q) => q.sql);
@@ -420,14 +416,42 @@ describe('runPush —— 管理員每日摘要（#1693）', () => {
     const result = await runPush(db.pool, {
       today: '2026-10-16',
       batchSize: 10,
-      vapid: await vapid(),
-      subject: 'mailto:ops@example.com',
+      push: { vapid: await vapid(), subject: 'mailto:ops@example.com' },
       send: async (url) => (sends.push(url), { status: 201 }),
     });
     expect(result).toMatchObject({ digests: 1, attempted: 0, delivered: 0 });
     expect(db.find(/FOR UPDATE SKIP LOCKED/)).toHaveLength(0);
     expect(sends).toEqual([]);
     expect(db.sent.filter((q) => q.sql === 'BEGIN')).toHaveLength(1); // 沒有回寫的交易
+  });
+
+  it('部署沒設 VAPID（push: null）：摘要照寫、排入與 skipped 照跑，只不認領不送，回 pushSkipped（#3308）', async () => {
+    const db = fakePool([sub('d1', 's1')], undefined, 1);
+    const sends: string[] = [];
+    const result = await runPush(db.pool, {
+      today: '2026-10-16',
+      batchSize: 10,
+      push: null,
+      send: async (url) => (sends.push(url), { status: 201 }),
+    });
+    expect(result).toMatchObject({ digests: 1, attempted: 0, pushSkipped: 'PUSH_NOT_CONFIGURED' });
+    expect(db.find(/FROM organizations org/)).toHaveLength(1); // 家長繳費提醒照排入
+    expect(db.find(/SET push_status = 'skipped'/)).toHaveLength(1);
+    expect(db.find(/FOR UPDATE SKIP LOCKED/)).toHaveLength(0);
+    expect(sends).toEqual([]);
+    expect(db.sent.at(-1)!.sql).toBe('COMMIT');
+  });
+
+  it('沒設 VAPID、這輪也沒有摘要：一樣不認領（認領了送不出，只會把 pending 磨成 failed）', async () => {
+    const db = fakePool([sub('d1', 's1')]);
+    const result = await runPush(db.pool, { today: '2026-10-16', batchSize: 10, push: null });
+    expect(result).toMatchObject({ digests: 0, attempted: 0, pushSkipped: 'PUSH_NOT_CONFIGURED' });
+    expect(db.find(/FOR UPDATE SKIP LOCKED/)).toHaveLength(0);
+  });
+
+  it('有設 VAPID：結果不帶 pushSkipped', async () => {
+    const { result } = await run([], () => 201);
+    expect(result).not.toHaveProperty('pushSkipped');
   });
 
   it('沒有排入摘要（今天排過了，或算了但 0 筆）：照常認領與送出', async () => {
@@ -441,8 +465,7 @@ describe('runPush —— 管理員每日摘要（#1693）', () => {
     await runPush(db.pool, {
       today: '2026-10-16',
       batchSize: 10,
-      vapid: await vapid(),
-      subject: 'mailto:ops@example.com',
+      push: { vapid: await vapid(), subject: 'mailto:ops@example.com' },
       orgIds: ['org-x'],
     });
     expect(db.find(/FROM organizations o\n/)[0]!.params).toEqual(['2026-10-16', ['org-x']]);

@@ -1,4 +1,5 @@
 import { isCancelledSession, toSessionRows } from './cancelled-session';
+import { isEnrolledOn } from './session-roster';
 
 /**
  * 這個學生當天**實際有報名**的課堂事件。
@@ -7,7 +8,7 @@ import { isCancelledSession, toSessionRows } from './cancelled-session';
  * 的班。症狀是出勤紀錄裡冒出他從來沒上過的課，而那些紀錄會流進扣課與月結。
  *
  * **判準跟 roster 一致：掃碼寫得出來的紀錄，必須是那堂課點名時看得到的人。**
- * 所以在籍條件照抄 roster —— `status = 'active'` 且 `effective_from/to` 蓋到那一天。
+ * 在籍條件就是 roster 那一份（`lib/session-roster.ts`，#3217）：呼叫端先濾 `ENROLLED_STATUSES`，區間交給 `isEnrolledOn`。
  * 兩邊用不同條件的話，會出現「有出勤紀錄但名單上沒有這個人」的鬼影。
  *
  * **停課的課堂不算**（使用者 2026-09-06 裁定 1(a)，issue #485）：停課只改
@@ -16,7 +17,7 @@ import { isCancelledSession, toSessionRows } from './cancelled-session';
  * **一堂停掉的課會扣掉學生一堂已付費的堂數**（`routes/session-packs.ts` 另有一道）。
  *
  * ⚠️ 停課那條規則已經收斂到 `lib/cancelled-session.ts`（#568 是第三個寫入點，
- * 觸發了這裡原本寫的「出現第三份的時候再收斂」）。**在籍條件**仍然各寫一份。
+ * 觸發了這裡原本寫的「出現第三份的時候再收斂」）。
  */
 export interface EnrolledEventSession {
   class_id?: string | null;
@@ -39,17 +40,18 @@ export interface EnrollmentRangeRow {
   effective_to: string | null;
 }
 
-/** 生效區間蓋到 `date` 的班（呼叫端要先濾 `status = 'active'`）。打卡寫出勤與確認畫面共用（#1127） */
+/** 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）。打卡寫出勤與確認畫面共用（#1127） */
 export function enrolledClassIdsOn(
   enrollments: ReadonlyArray<EnrollmentRangeRow>,
   date: string,
 ): Set<string> {
   return new Set(
     enrollments
-      .filter(
-        (enrollment) =>
-          enrollment.effective_from <= date &&
-          (!enrollment.effective_to || enrollment.effective_to >= date),
+      .filter((enrollment) =>
+        isEnrolledOn(
+          { effectiveFrom: enrollment.effective_from, effectiveTo: enrollment.effective_to },
+          date,
+        ),
       )
       .map((enrollment) => enrollment.class_id),
   );
