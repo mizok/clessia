@@ -303,6 +303,15 @@ export interface GenerateSessionsResult {
   totalPlanned: number;
 }
 
+/** 班級快結束的提示（#3362） */
+export interface ClassEndingNotice {
+  readonly endDate: string;
+  /** 在班學生數（#3311 判準） */
+  readonly currentCount: number;
+  /** 已通知家長的日期（台北）；沒發過是 null */
+  readonly parentsNotifiedOn: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ClassesService {
   private readonly http = inject(HttpClient);
@@ -325,6 +334,21 @@ export class ClassesService {
 
   update(id: string, input: UpdateClassInput): Observable<{ data: Class }> {
     return this.http.put<{ data: Class }>(`${this.endpoint}/${id}`, input);
+  }
+
+  /** #3362：結束日前 14 天內的提示；不在窗內 data 是 null */
+  getEndingNotice(id: string): Observable<{ data: ClassEndingNotice | null }> {
+    return this.http.get<{ data: ClassEndingNotice | null }>(
+      `${this.endpoint}/${id}/ending-notice`,
+    );
+  }
+
+  /** #3362：通知在班學生的家長這班快結束了；同一個結束日第二次回 409 ALREADY_SENT（帶 notifiedOn） */
+  notifyEndingParents(id: string): Observable<{ data: { endDate: string; parents: number } }> {
+    return this.http.post<{ data: { endDate: string; parents: number } }>(
+      `${this.endpoint}/${id}/notify-ending-parents`,
+      {},
+    );
   }
 
   toggleActive(id: string): Observable<{ data: Class }> {

@@ -3786,7 +3786,9 @@ app.openapi(
         description: '已發出',
         content: {
           'application/json': {
-            schema: z.object({ data: z.object({ endDate: z.string(), parents: z.number().int() }) }),
+            schema: z.object({
+              data: z.object({ endDate: z.string(), parents: z.number().int() }),
+            }),
           },
         },
       },
