@@ -742,6 +742,13 @@ run('打卡與開課表的先後（#3210）', () => {
          select $1, event_id, $2, 'present' from sessions where id = $3`,
         [ctx.orgId, fx.carded, session],
       );
+      // 那天只有人工標的卡 → 不知道誰沒來；有一張掃碼的卡才算沒到（#3281）
+      expect((await grid(fx.carded)).days).toMatchObject([{ state: 'no_data', trial: false }]);
+      await q(
+        `update daily_checkins set source = 'scan'
+         where org_id = $1 and student_id = $2 and checkin_date = $3`,
+        [ctx.orgId, tr.student, day],
+      );
       const enrolled = await grid(fx.carded);
       expect(enrolled).toMatchObject({
         days: [{ state: 'absent', trial: false }],
