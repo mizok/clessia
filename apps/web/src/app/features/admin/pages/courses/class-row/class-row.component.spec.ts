@@ -160,6 +160,23 @@ describe('ClassRowComponent', () => {
           ?.textContent.replace(/\s+/g, ''),
       ).toBe('0／24人');
     });
+
+    // #3377：人數是佔名額的（正式＋待繳費）；有待繳費才補寫幾位
+    it('有待繳費：「5／5 人」旁寫「待繳費 4」；待繳費 0 不寫那段', async () => {
+      const pending = () =>
+        fixture.nativeElement
+          .querySelector('[data-part=capacity-pending]')
+          ?.textContent.replace(/\s+/g, '');
+      await setup(makeClass({ maxStudents: 5, enrolledCount: 5, pendingCount: 4 }));
+      expect(pending()).toBe('待繳費4');
+
+      fixture.componentRef.setInput(
+        'cls',
+        makeClass({ maxStudents: 5, enrolledCount: 5, pendingCount: 0 }),
+      );
+      fixture.detectChanges();
+      expect(pending()).toBeUndefined();
+    });
   });
 
   it('列本身有 min-h-11（A27 的靜態 class），且和版面 class 合併不互蓋', async () => {
