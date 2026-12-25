@@ -400,8 +400,9 @@ run('R5-7 家長回報已轉帳的路由', () => {
     expect(await adminList('admin', 'reported=true')).toEqual([]);
   });
 
-  // #2962 第 14 列：家長端「本期已繳」只算屬於本期的明細；跨期合開那張不整張算進來。**放最後**：會多一張單
-  it('跨期合開＋折扣繳清：meta.term.paid 按正項明細比例只算本期那份（4500，不是整張 9000）', async () => {
+  // #2962 第 14 列：家長端期繳那一行（R40 起是 meta.lines，#3378）只算屬於本期的明細；跨期合開那張不整張算進來。
+  // **放最後**：會多一張單，也把這筆報名改成期繳
+  it('跨期合開＋折扣繳清：期繳那一行的已繳按正項明細比例只算本期那份（4500，不是整張 9000）', async () => {
     const calendar = await one(
       "insert into billing_calendars (org_id, name) values ($1, '學期制')",
       [ctx.orgId],
@@ -432,11 +433,17 @@ run('R5-7 家長回報已轉帳的路由', () => {
       `insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 9000, 'cash')`,
       [ctx.orgId, inv],
     );
+    await q("update enrollments set billing_mode = 'period' where id = $1", [fx.s2Enrollment]);
     const res = await call('parent', 'GET', `/api/me/billing?childId=${fx.s2}&pageSize=100`);
     expect(res.status).toBe(200);
     const { meta } = (await res.json()) as {
-      meta: { term: { name: string; paid: number } | null };
+      meta: {
+        lines: Array<{ enrollmentId: string; period: { name: string } | null; paid: number }>;
+      };
     };
-    expect(meta.term).toMatchObject({ name: '本學期', paid: 4500 });
+    expect(meta.lines.find((l) => l.enrollmentId === fx.s2Enrollment)).toMatchObject({
+      period: { name: '本學期' },
+      paid: 4500,
+    });
   });
 });

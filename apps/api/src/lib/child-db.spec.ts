@@ -789,3 +789,28 @@ describe('createChildDb —— notifyRenewalRequest', () => {
     expect(notifyRenewalRequest).not.toHaveBeenCalled();
   });
 });
+
+describe('createChildDb —— sessionPackBalances 的兩種擋法分開（#3378，#3382 退件）', () => {
+  const db = () => createMultiOrgDb({ enrollments: [] }).client as never;
+  const pool = { query: vi.fn(async () => ({ rows: [] })) };
+  const one = [{ id: 'e1', classId: 'c1' }];
+
+  it('孩子不在範圍：回範圍的錯，不查 pg', async () => {
+    const result = await createChildDb(db(), ['kid-1'], 'org-1', pool as never).sessionPackBalances(
+      'kid-2',
+      one,
+    );
+    expect(String(result.error)).toContain('範圍');
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+
+  it('沒有 pool：回 pool 的錯（建 childDb 時沒傳）', async () => {
+    const result = await createChildDb(db(), ['kid-1'], 'org-1').sessionPackBalances('kid-1', one);
+    expect(String(result.error)).toContain('pg pool');
+  });
+
+  it('沒有堂數報名：不查、不算錯', async () => {
+    const result = await createChildDb(db(), ['kid-1'], 'org-1').sessionPackBalances('kid-1', []);
+    expect(result).toEqual({ rows: new Map(), error: null });
+  });
+});

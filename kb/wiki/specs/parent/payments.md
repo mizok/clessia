@@ -3,7 +3,7 @@ title: 繳費
 summary: 家長從繳費提醒或選單進來的那一頁：一屏回答「這個孩子還要繳多少、哪天前、是哪幾張、怎麼繳、繳了有沒有記到」，其他孩子的待繳也在同一頁。逐一列出每個狀態的畫面與文字、每個數字的唯一來源、桌機與手機的區塊順序。
 category: spec
 status: developing
-updated: 2026-12-24
+updated: 2026-12-25
 tags: [specs, parent, payments]
 ---
 
@@ -51,7 +51,7 @@ tags: [specs, parent, payments]
 
 ## ③ 狀態清單
 
-寫法：「h1」＝色面大字兩行（`/` 是換行）；「副行」＝色面小字；「數字列」＝色面下方兩格。
+寫法：「h1」＝色面大字兩行（`/` 是換行）；「副行」＝色面小字；「數字列」＝色面下方的數字格（R40 起只剩待繳一格，已繳在下面分行）。
 `{孩子}` 目前孩子名、`{N}` 金額（千分位，`2,800`）、`{日}` `M/D（週）`、`{md}` `M/D`、`{分校}` 分校名、`{電話}` 是 `tel:` 連結。
 
 **判準（全部在 `features/parent/shared/pay-due.util.ts`，首頁與這頁共用同一支）**：
@@ -77,15 +77,19 @@ tags: [specs, parent, payments]
 | A9  | 從沒有帳單、其他孩子有待繳                   | `{孩子} / 沒有要繳的帳單。`  | `其他孩子還要繳，在下面。`                                                             | 不畫                                                         |
 | A9b | 從沒有帳單、其他孩子沒待繳但有人讀不到       | `{孩子} / 沒有要繳的帳單。`  | `其他孩子的帳單有的沒讀到，在下面。`                                                   | 不畫                                                         |
 | A9c | 從沒有帳單、全家摘要還在讀                   | `{孩子} / 沒有要繳的帳單。`  | 骨架（讀完才定 A8／A9／A9b，副行不先寫結論）                                           | 不畫                                                         |
-| A10 | 第一次讀取中                                 | 兩行骨架（現況 #1859）       | 骨架                                                                                   | 兩格骨架                                                     |
-| A11 | 換孩子、新孩子的帳單還在讀                   | 新孩子名＋一行骨架           | 骨架                                                                                   | 兩格骨架 —— **不留上一個孩子的數字**                         |
+| A10 | 第一次讀取中                                 | 兩行骨架（現況 #1859）       | 骨架                                                                                   | 一格骨架（只剩待繳，R40）                                    |
+| A11 | 換孩子、新孩子的帳單還在讀                   | 新孩子名＋一行骨架           | 骨架                                                                                   | 一格骨架 —— **不留上一個孩子的數字**                         |
 | A12 | 讀不到帳單                                   | `{孩子} / 帳單沒讀到。`      | 不寫（下面是失敗行＋重試）                                                             | 不畫 —— **不寫「沒有要繳」「都繳清了」「0 元」**             |
 | A13 | 孩子清單讀不到／沒有綁孩子                   | `繳費`                       | 不寫                                                                                   | 不畫（下面是 `app-child-scope-gate`，不變）                  |
 
 - `{d}`：A2 是 `nextDue − 今天`；A4、A5 是 `今天 − 最早逾期的期限`。
 - A2 的副行跟列標籤（B2）同一個詞「`{d} 天後到期`」，後面才接日期（設計審查 S6）。
-- **T（本期已繳）**：`meta.term` 有值才畫，標籤 `{term.name}已繳`（例「2026 年 9 月–2027 年 1 月期已繳」，#2739）、數字 `term.paid`。沒有涵蓋今天的收費期間 → 這格不畫。
-  **口徑＝本期帳單已收淨額（netPaid）**：非作廢、任一明細屬於本期（期繳明細掛本期，或月繳明細的月份落在「本期開始那個月 1 號 ～ 結束日」）的帳單，`netPaid`（收款 − 退款）加總 —— 含部分繳那張已收的部分；多退記負數；溢收照記；混合帳單（本月學費＋期外的餐費）整張算。不是「應繳」加總，也不是收款日落在期內。
+- **T（已繳，分行，R40，#3378，擁有者 12-25）**：數字列只剩「待繳」一格；下面照 `meta.lines` 一筆報名一行，**不加總**、每行寫清楚班名與繳費方式（`paidLine`）：
+  - 月繳 `國二英文班（月繳）：1 月已繳 4,000 元`（本月）
+  - 期繳 `國二自然班（期繳・2027 上學期 2/1–6/30）：已繳 15,000 元`（涵蓋今天那一期）；現在不在任何一期 → `國二自然班（期繳）：現在不在收費期間`
+  - 堂數 `國二數學班（堂數）：還剩 9 堂，買了 12 堂，已繳 6,000 元`；剩餘是負的寫 `已超上 N 堂`
+  - 報名＝在學、退班中（退班日還沒到）、待繳費；暫停、作廢、已退完的不列。先報的在前。`lines` 空（沒有報名）→ 整塊不畫，不寫「已繳 0 元」。讀到才滑出（`appHeightFollow`）。
+  - 為什麼：以前只有一格「{期名}已繳」，只買堂數的孩子寫「已繳 0 元」，家長以為錢沒入帳（#3208 H21）。
 - A7 的待繳章不畫（設計審查 S1 後半：h1、數字列已講兩次，章裡再寫一次是第三次）；已繳清、作廢照畫。
 - A8／A9／A9b／A9c 的判斷要「全家摘要讀完了沒」：`family.dues().length + family.failedIds().size === 孩子數`（不新增 signal；ponytail：refresh 期間舊值還在，換孩子不 refresh，夠用）。
 - 色面的切換孩子、名字出現兩次（切換鈕＋h1）照 A6，不改。**h1 與數字列第一格同一個金額照 A6 維持**（設計審查 S1 前半不採：R1 全採，稿就是兩處；要改得先改稿）。
@@ -248,27 +252,28 @@ tags: [specs, parent, payments]
 
 這頁**不新增 API 端點**；`GET /api/me/billing` 的 items 多一個 `billingPeriodName`（Q3）。
 
-| 事實                             | 來源（API · 欄位）                                                                                                                                                                                                                              | 不再用的第二來源                                       |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| 待繳金額、「有待繳」（目前孩子） | `GET /api/me/billing?childId&page&pageSize=100` · `meta.totalDue`。h1 與數字列第一格畫的是**同一個值**（A6 兩處）                                                                                                                               | 前端加總列；`FamilyDueService` 裡目前孩子那份          |
-| 待繳／已繳清／作廢張數           | 同上 · `meta.counts`                                                                                                                                                                                                                            | 已載入的列數                                           |
-| 有沒有過帳單（A7 對 A8）         | 同上 · `meta.total > 0`                                                                                                                                                                                                                         | —                                                      |
-| 逾期、天數、下一張期限           | 同上 · `meta.overdueSince`、`meta.nextDue`，經 `dueState(meta, today)`（`pay-due.util.ts`，首頁 `payStrip` 改用同一支）                                                                                                                         | 現況 `dueSummary`（不認 nextDue < 今天）；從列裡自己挑 |
-| 色面副行、標籤字                 | `dueLine`、`overdueLabel`、`soonLabel`（`pay-due.util.ts`，首頁同一支）                                                                                                                                                                         | 兩頁各寫一份                                           |
-| 本期已繳、期間名                 | 同上 · `meta.term.paid`（每張非作廢單取「淨收 × 本期正項明細 ÷ 整張正項明細合計」、不超過淨收：跨期合開只算本期那份，部分繳照比例，折扣（負項）按比例攤到各期；#2962 第 14 列，契約 `payment-reports-routes-r57` 釘跨期合開）、`meta.term.name` | —                                                      |
-| 一列的還要繳／已收／應繳         | 同上 · `data[].total`、`data[].netPaid`                                                                                                                                                                                                         | —                                                      |
-| 列的標籤天數                     | `data[].dueDate` 對今天，門檻 `SOON_DAYS`                                                                                                                                                                                                       | 現況 7 天                                              |
-| 班名、期別                       | `data[].items[].className`、`periodMonth`、`type`、`billingPeriodName`（Q3，新）                                                                                                                                                                | —                                                      |
-| 繳清日                           | `data[].payments[]` 中 `kind='payment'` 最晚的 `paidAt`（`date`）                                                                                                                                                                               | 現況含退款日                                           |
-| 作廢日                           | `data[].voidedAt`（timestamptz）→ `taipeiDateString`                                                                                                                                                                                            | —                                                      |
-| 開立日                           | `data[].issuedAt`（`date`）                                                                                                                                                                                                                     | —                                                      |
-| 付款紀錄                         | `data[].payments[]`：`kind`、`amount`、`method`、`paidAt`、`receiptNo`                                                                                                                                                                          | —                                                      |
-| 帳戶資訊                         | 目前孩子 `meta.paymentInfo[]`；其他孩子 `ChildDue.paymentInfo`                                                                                                                                                                                  | —                                                      |
-| 電話、營業時間                   | 目前孩子 `meta.contacts[]`；其他孩子 `ChildDue.contacts`（Q6，新；pageSize=1 那支回應本來就有）。跟帳戶同一組孩子                                                                                                                               | 現況一律用目前孩子的電話                               |
-| 其他孩子的待繳、逾期、下一張     | `ChildDue.totalDue`、`overdueSince`、`nextDue`（Q2，新）經 `dueState`；讀不到 → `failedIds()`                                                                                                                                                   | `siblingBill` 只看 `overdueSince`                      |
-| 全家摘要讀完了沒                 | `dues().length + failedIds().size === 孩子數`                                                                                                                                                                                                   | —                                                      |
-| 複製金額                         | 目前孩子 `meta.totalDue`                                                                                                                                                                                                                        | 現況有手足時用全家合計（Q1 刪）                        |
-| 「今天」                         | `SystemClockService.todayTaipei()`                                                                                                                                                                                                              | `sibling-dues` 進頁取一次的 today                      |
+| 事實                             | 來源（API · 欄位）                                                                                                                                                                                                           | 不再用的第二來源                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| 待繳金額、「有待繳」（目前孩子） | `GET /api/me/billing?childId&page&pageSize=100` · `meta.totalDue`。h1 與數字列第一格畫的是**同一個值**（A6 兩處）                                                                                                            | 前端加總列；`FamilyDueService` 裡目前孩子那份          |
+| 待繳／已繳清／作廢張數           | 同上 · `meta.counts`                                                                                                                                                                                                         | 已載入的列數                                           |
+| 有沒有過帳單（A7 對 A8）         | 同上 · `meta.total > 0`                                                                                                                                                                                                      | —                                                      |
+| 逾期、天數、下一張期限           | 同上 · `meta.overdueSince`、`meta.nextDue`，經 `dueState(meta, today)`（`pay-due.util.ts`，首頁 `payStrip` 改用同一支）                                                                                                      | 現況 `dueSummary`（不認 nextDue < 今天）；從列裡自己挑 |
+| 色面副行、標籤字                 | `dueLine`、`overdueLabel`、`soonLabel`（`pay-due.util.ts`，首頁同一支）                                                                                                                                                      | 兩頁各寫一份                                           |
+| 每筆報名的已繳（R40）            | 同上 · `meta.lines[].paid`：非作廢單取「淨收 × 命中正項 ÷ 整張正項」、不超過淨收（#2962 第 14 列，切到 `enrollment_id`）：月繳本月、期繳本期、堂數只算堂數包。契約 `payment-reports-routes-r57`、`parent-billing-lines-3378` | —                                                      |
+| 堂數制的買幾堂、剩幾堂（R40）    | `meta.lines[].purchased`／`remaining`：堂數包 `purchased_count` 加總、`remainingSessions`（同管理端堂數帳，可以是負的），經 `childDb.sessionPackBalances`；讀不到 → 500，不寫成剩 0 堂                                       | —                                                      |
+| 一列的還要繳／已收／應繳         | 同上 · `data[].total`、`data[].netPaid`                                                                                                                                                                                      | —                                                      |
+| 列的標籤天數                     | `data[].dueDate` 對今天，門檻 `SOON_DAYS`                                                                                                                                                                                    | 現況 7 天                                              |
+| 班名、期別                       | `data[].items[].className`、`periodMonth`、`type`、`billingPeriodName`（Q3，新）                                                                                                                                             | —                                                      |
+| 繳清日                           | `data[].payments[]` 中 `kind='payment'` 最晚的 `paidAt`（`date`）                                                                                                                                                            | 現況含退款日                                           |
+| 作廢日                           | `data[].voidedAt`（timestamptz）→ `taipeiDateString`                                                                                                                                                                         | —                                                      |
+| 開立日                           | `data[].issuedAt`（`date`）                                                                                                                                                                                                  | —                                                      |
+| 付款紀錄                         | `data[].payments[]`：`kind`、`amount`、`method`、`paidAt`、`receiptNo`                                                                                                                                                       | —                                                      |
+| 帳戶資訊                         | 目前孩子 `meta.paymentInfo[]`；其他孩子 `ChildDue.paymentInfo`                                                                                                                                                               | —                                                      |
+| 電話、營業時間                   | 目前孩子 `meta.contacts[]`；其他孩子 `ChildDue.contacts`（Q6，新；pageSize=1 那支回應本來就有）。跟帳戶同一組孩子                                                                                                            | 現況一律用目前孩子的電話                               |
+| 其他孩子的待繳、逾期、下一張     | `ChildDue.totalDue`、`overdueSince`、`nextDue`（Q2，新）經 `dueState`；讀不到 → `failedIds()`                                                                                                                                | `siblingBill` 只看 `overdueSince`                      |
+| 全家摘要讀完了沒                 | `dues().length + failedIds().size === 孩子數`                                                                                                                                                                                | —                                                      |
+| 複製金額                         | 目前孩子 `meta.totalDue`                                                                                                                                                                                                     | 現況有手足時用全家合計（Q1 刪）                        |
+| 「今天」                         | `SystemClockService.todayTaipei()`                                                                                                                                                                                           | `sibling-dues` 進頁取一次的 today                      |
 
 ## ⑤ 版面（文字版）
 
