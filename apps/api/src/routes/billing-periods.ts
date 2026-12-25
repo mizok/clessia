@@ -59,8 +59,6 @@ const ErrorSchema = z
   .object({ error: z.string(), code: z.string().optional() })
   .openapi('BillingPeriodError');
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 /** 單一區間自己合不合理。跨期的關係（同期制不得重疊）由 `findOverlappingPeriod` 管 */
 export function isValidPeriodRange(startDate: string, endDate: string): boolean {
   return endDate >= startDate;
@@ -149,8 +147,8 @@ const CreateBillingPeriodSchema = z
   .object({
     calendarId: DbUuidSchema,
     name: z.string().min(1).max(100).openapi({ example: '2026 上學期 + 暑假' }),
-    startDate: z.string().regex(DATE).openapi({ example: '2026-02-01' }),
-    endDate: z.string().regex(DATE).openapi({ example: '2026-08-31' }),
+    startDate: z.string().date().openapi({ example: '2026-02-01' }),
+    endDate: z.string().date().openapi({ example: '2026-08-31' }),
   })
   .refine((v) => isValidPeriodRange(v.startDate, v.endDate), {
     message: '結束日不得早於開始日',
@@ -161,8 +159,8 @@ const CreateBillingPeriodSchema = z
 const UpdateBillingPeriodSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
-    startDate: z.string().regex(DATE).optional(),
-    endDate: z.string().regex(DATE).optional(),
+    startDate: z.string().date().optional(),
+    endDate: z.string().date().optional(),
   })
   .openapi('UpdateBillingPeriod');
 
