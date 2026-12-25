@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
+import { isClassEnded } from './session-roster';
 
 /**
  * 安排試聽＝掛班、指定幾堂、開試聽單（擁有者 12-07「報名一律開單」提案第二段）。
@@ -44,6 +45,8 @@ export type ScheduleTrialOutcome =
   | { readonly status: 'not-schedulable' }
   /** 班不存在、或不屬於申請的那門課 */
   | { readonly status: 'class-mismatch' }
+  /** 班的結束日過了（#3367） */
+  | { readonly status: 'class-ended'; readonly endDate: string }
   /** 有堂不屬於那個班、已取消、或已經過了 */
   | { readonly status: 'session-mismatch' }
   /** 改安排時，舊的試聽單收過錢 */
@@ -158,12 +161,19 @@ export async function scheduleTrial(
       return { status: 'not-schedulable' };
     }
 
-    const { rows: classes } = await db.query<{ name: string; course_id: string }>(
-      'SELECT name, course_id FROM classes WHERE id = $1 AND org_id = $2 FOR SHARE',
+    const { rows: classes } = await db.query<{
+      name: string;
+      course_id: string;
+      end_date: string | null;
+    }>(
+      'SELECT name, course_id, end_date::text FROM classes WHERE id = $1 AND org_id = $2 FOR SHARE',
       [input.classId, orgId],
     );
     const cls = classes[0];
     if (!cls || cls.course_id !== req.course_id) return { status: 'class-mismatch' };
+    if (cls.end_date && isClassEnded(cls.end_date, input.today)) {
+      return { status: 'class-ended', endDate: cls.end_date };
+    }
 
     const ids = [...new Set(input.sessionIds)];
     const { rows: sessions } = await db.query<{

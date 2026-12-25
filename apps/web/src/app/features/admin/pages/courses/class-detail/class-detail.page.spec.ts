@@ -114,6 +114,32 @@ describe('ClassDetailPage', () => {
     expect(c.isScheduleEnded({ effectiveTo: '2031-08-01' })).toBe(false);
   });
 
+  it('班結束日過了（#3367）：收起三顆加學生的鈕、寫哪天結束；結束當天照常可以加', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2027-02-11'),
+    });
+    const f = TestBed.createComponent(ClassDetailPage);
+    f.detectChanges();
+    const text = () => (f.nativeElement as HTMLElement).textContent!.replace(/\s+/g, ' ');
+    const buttons = () =>
+      [...(f.nativeElement as HTMLElement).querySelectorAll('button')]
+        .map((b) => b.textContent!.trim())
+        .filter((t) => ['加入學生', '複製名單', 'Excel 匯入'].includes(t));
+    const endOn = (endDate: string) => {
+      (f.componentInstance as any).cls.update((c: object) => ({ ...c, endDate }));
+      f.detectChanges();
+    };
+
+    endOn('2027-02-10');
+    expect(text()).toContain('這班 2/10 已結束，不能再加學生');
+    expect(text()).not.toContain('用上面的');
+    expect(buttons()).toEqual([]);
+
+    endOn('2027-02-11');
+    expect(text()).not.toContain('已結束');
+    expect(buttons()).toEqual(['加入學生', '複製名單', 'Excel 匯入']);
+  });
+
   describe('工具列（A6 class.html .tbar__act）：產生課堂＋⋮', () => {
     it('⋮ 有編輯班級、停用班級、課堂管理（同課程列表班級 ⋮ 的動作，換位置）', () => {
       const items = (component as any).classMenuItems() as Array<{ label: string }>;

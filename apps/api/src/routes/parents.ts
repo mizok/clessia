@@ -49,6 +49,7 @@ import {
   type BatchFirstInvoiceOutcome,
 } from '../lib/enrollment-first-invoice';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { classEndedError, isClassEnded, isCurrentEnrollment } from '../lib/session-roster';
 import { BatchPlanFields, batchPlanError, requireBatchSessionCount } from './enrollments';
 import {
   decideExistingAccount,
@@ -558,6 +559,8 @@ function enrollFailureResponse(
   switch (outcome.status) {
     case 'class-not-found':
       return c.json({ error: '找不到這個班', code: 'CLASS_NOT_FOUND' }, 404);
+    case 'class-ended':
+      return c.json(classEndedError(outcome.endDate), 400);
     case 'course-not-found':
       return c.json({ error: '找不到這個課程', code: 'COURSE_NOT_FOUND' }, 404);
     case 'over-quota':
@@ -713,6 +716,20 @@ app.openapi(
       const campusId = (course as { campus_id: string } | null)?.campus_id;
       if (!course || (scope !== null && !scope.includes(campusId ?? ''))) {
         return c.json({ error: '找不到這個課程', code: 'COURSE_NOT_FOUND' }, 404);
+      }
+      // 班已結束也要在建帳號前擋（#3367）；寫入的交易裡會再判一次
+      if (body.trial.classId) {
+        const { data: cls } = await supabase
+          .from('classes')
+          .select('end_date')
+          .eq('id', body.trial.classId)
+          .eq('course_id', body.trial.courseId)
+          .eq('org_id', orgId)
+          .maybeSingle();
+        const endDate = (cls as { end_date: string | null } | null)?.end_date;
+        if (endDate && isClassEnded(endDate, extra.today)) {
+          return c.json(classEndedError(endDate), 400);
+        }
       }
     }
 
@@ -1299,6 +1316,83 @@ app.openapi(
     );
 
     return c.json({ success: true }, 200);
+  },
+);
+
+// GET /api/parents/:id/deactivate-check
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/deactivate-check',
+    tags: ['Parents'],
+    summary: '停用／封存前先查：哪些還在上課的孩子會沒有家長收通知（只提醒，不擋；#3398）',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '會沒有人收通知的孩子名字；沒有就是空陣列',
+        content: {
+          'application/json': {
+            schema: z.object({ childrenWithoutReachableParent: z.array(z.string()) }),
+          },
+        },
+      },
+      403: {
+        description: '不在分校範圍',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '家長不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const { id } = c.req.valid('param');
+    if (!(await isParentWithinScope(supabase, getCampusScope(c), id))) {
+      return c.json({ error: '沒有權限存取這位家長' }, 403);
+    }
+
+    const { data, error } = await supabase
+      .from('parents')
+      .select(
+        `status, parent_student_relations(students(name, enrollments(status, effective_to),
+           parent_student_relations(parents(id, org_id, status))))`,
+      )
+      .eq('id', id)
+      .eq('org_id', orgId)
+      .maybeSingle();
+    if (error) return c.json({ error: '檢查失敗', code: 'DB_ERROR' }, 500);
+    if (!data) return c.json({ error: '家長不存在', code: 'NOT_FOUND' }, 404);
+
+    const parent = data as unknown as {
+      status: string;
+      parent_student_relations: {
+        students: {
+          name: string;
+          enrollments: { status: string; effective_to: string | null }[];
+          parent_student_relations: {
+            parents: { id: string; org_id: string; status: string } | null;
+          }[];
+        } | null;
+      }[];
+    };
+    const today = getCurrentTaipeiDateString();
+    const names = parent.parent_student_relations.flatMap(({ students: child }) => {
+      if (!child) return [];
+      const inClass = child.enrollments.some((e) =>
+        isCurrentEnrollment({ status: e.status, effectiveTo: e.effective_to }, today),
+      );
+      // 收得到＝本機構、啟用中（同停課／調課通知的收件人，`lib/notify-schedule.ts`）
+      const reachable = child.parent_student_relations.some(
+        ({ parents: p }) => p && p.id !== id && p.org_id === orgId && p.status === 'active',
+      );
+      return inClass && !reachable ? [child.name] : [];
+    });
+    // 已經停用的帳號本來就收不到，再封存不會少一個人收
+    return c.json(
+      { childrenWithoutReachableParent: parent.status === 'active' ? names.sort() : [] },
+      200,
+    );
   },
 );
 
@@ -1915,6 +2009,8 @@ function batchEnrollFailureResponse(c: Context<AppEnv>, outcome: BatchEnrollFail
   switch (outcome.status) {
     case 'not-found':
       return c.json({ error: '找不到這個班', code: 'CLASS_NOT_FOUND' }, 404);
+    case 'class-ended':
+      return c.json(classEndedError(outcome.endDate), 400);
     case 'over-quota':
       return c.json(
         {
