@@ -47,6 +47,7 @@ export interface ApproveInput {
 export type ApproveOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'not-approvable'; readonly current: string }
+  | { readonly status: 'class-ended'; readonly endDate: string }
   | { readonly status: 'class-full' }
   | { readonly status: 'already-enrolled' }
   | { readonly status: 'invalid-fee-template' }
@@ -93,6 +94,7 @@ export async function approveEnrollmentRequest(
       return { status: 'not-found' };
     }
     if (!APPROVABLE.includes(req.status)) return { status: 'not-approvable', current: req.status };
+    if (seats.status === 'class-ended') return { status: 'class-ended', endDate: seats.endDate };
     if (seats.status === 'over-quota') return { status: 'class-full' };
 
     const r = await enrollWithFirstInvoice(db, {

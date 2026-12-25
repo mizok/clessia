@@ -713,6 +713,7 @@ export class ApproveRequestDialogComponent implements OnInit {
         status?: number;
         error?: {
           code?: string;
+          error?: string;
           details?: { conflicts?: ScheduleConflictWarning[]; suggested?: number };
         };
       }) => {
@@ -731,7 +732,8 @@ export class ApproveRequestDialogComponent implements OnInit {
           return;
         }
         this.errorMessage.set(
-          (code && ERROR_MESSAGES[code]) ??
+          // 哪天結束只有伺服器知道（#3367），照它那句說
+          (code === 'CLASS_ENDED' ? err.error?.error : code && ERROR_MESSAGES[code]) ??
             (err.status === 0 ? '連線失敗，請檢查網路後再試' : '核准失敗，請稍後再試'),
         );
       },
