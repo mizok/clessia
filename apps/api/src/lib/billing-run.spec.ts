@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  classEndsWithin,
   detectEnrollmentsWithoutBillingMode,
   detectMealItemAnomalies,
   groupByStudent,
@@ -17,10 +18,54 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
   effectiveFrom: '2026-01-01',
   effectiveTo: null,
   sessionDates: [] as readonly string[],
+  classEndDate: null as string | null,
   ...over,
 });
 
 describe('planTuitionItems', () => {
+  // R26（擁有者 12-25）：班結束了報名還是 active，只看報名會一直開下去
+  describe('班級結束日（R26）', () => {
+    it('整期都在結束日之後 → 不開；結束日是前一期最後一天也一樣', () => {
+      expect(
+        planTuitionItems([candidate({ classEndDate: '2026-02-10' })], new Set(), period),
+      ).toEqual([]);
+      expect(
+        planTuitionItems([candidate({ classEndDate: '2026-02-28' })], new Set(), period),
+      ).toEqual([]);
+    });
+
+    it('免收生同規則：整期在後不開 0 元明細', () => {
+      expect(
+        planTuitionItems(
+          [candidate({ fullAmount: 0, waivedNote: '免', classEndDate: '2026-02-28' })],
+          new Set(),
+          period,
+        ),
+      ).toEqual([]);
+    });
+
+    it('這期當中結束、或結束日就是這期第一天 → 照原價開，不折算', () => {
+      const sessionDates = ['2026-03-03', '2026-03-10', '2026-03-17', '2026-03-24'];
+      for (const classEndDate of ['2026-03-10', '2026-03-01']) {
+        expect(
+          planTuitionItems(
+            [candidate({ fullAmount: 3000, classEndDate, sessionDates })],
+            new Set(),
+            period,
+            'sessions',
+          ),
+        ).toMatchObject([{ amount: 3000, note: null }]);
+      }
+    });
+
+    it('沒設結束日、或結束日在這期之後 → 照舊', () => {
+      expect(planTuitionItems([candidate()], new Set(), period)).toHaveLength(1);
+      expect(
+        planTuitionItems([candidate({ classEndDate: '2026-06-30' })], new Set(), period),
+      ).toHaveLength(1);
+    });
+  });
+
   // #2961：機構按堂折算時，月結的插班也照該班課表算
   it('按堂：插班生依剩餘堂數；note 寫堂數算式', () => {
     const sessionDates = ['2026-03-03', '2026-03-10', '2026-03-17', '2026-03-24'];
@@ -197,5 +242,15 @@ describe('detectEnrollmentsWithoutBillingMode', () => {
 
   it('空輸入回空，不是 undefined', () => {
     expect(detectEnrollmentsWithoutBillingMode([])).toEqual([]);
+  });
+});
+
+describe('classEndsWithin（R26 預覽提醒）', () => {
+  it('結束日落在這期第一天到倒數第二天才算', () => {
+    expect(classEndsWithin('2026-03-01', period)).toBe(true);
+    expect(classEndsWithin('2026-03-30', period)).toBe(true);
+    expect(classEndsWithin('2026-03-31', period)).toBe(false); // 上滿整期
+    expect(classEndsWithin('2026-02-28', period)).toBe(false); // 整期在後，根本不開
+    expect(classEndsWithin(null, period)).toBe(false);
   });
 });
