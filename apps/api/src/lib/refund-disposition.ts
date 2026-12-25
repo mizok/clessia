@@ -184,18 +184,19 @@ export function changeRefundDisposition(
     if (inv.rows.length === 0) return { status: 'not-found' };
     if (inv.rows[0]!.voided_at) return { status: 'voided' };
 
-    const refund = await db.query<{ amount: string; created_at: string }>(
-      `SELECT amount, created_at FROM payment_records
+    const refund = await db.query<{ amount: string }>(
+      `SELECT amount FROM payment_records
         WHERE id = $1 AND invoice_id = $2 AND org_id = $3 AND kind = 'refund'`,
       [input.paymentId, input.invoiceId, input.orgId],
     );
     if (refund.rows.length === 0) return { status: 'not-found' };
-    const refundAt = refund.rows[0]!.created_at;
 
+    // 時間在 SQL 裡比：created_at 經 JS Date 會掉到毫秒，同一毫秒內先收後退會被誤判成「退費後又收」
     const later = await db.query(
       `SELECT 1 FROM payment_records
-        WHERE invoice_id = $1 AND kind = 'payment' AND created_at > $2 LIMIT 1`,
-      [input.invoiceId, refundAt],
+        WHERE invoice_id = $1 AND kind = 'payment'
+          AND created_at > (SELECT created_at FROM payment_records WHERE id = $2) LIMIT 1`,
+      [input.invoiceId, input.paymentId],
     );
     if (later.rows.length > 0) return { status: 'recollected' };
 

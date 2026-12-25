@@ -325,4 +325,30 @@ run('退費之後帳單怎麼辦（#3297 R22）', () => {
     ).toEqual({ status: 'recollected' });
     expect(await waivedRows(invoiceId)).toEqual([]);
   });
+
+  // CI 曾紅：退費時間經 JS Date 掉到毫秒，同一毫秒內「先收後退」被當成退費後又收
+  it('同一毫秒內先收款、後退費 → 不算退費後又收，照常能改', async () => {
+    const { orgId, invoiceId } = await setup();
+    await pay(orgId, invoiceId, 3000);
+    const r = await pay(orgId, invoiceId, 1000, 'refund', { disposition: 'recollect' });
+    const paymentId = (r as { paymentId: string }).paymentId;
+    await q(
+      `UPDATE payment_records SET created_at = CASE kind
+         WHEN 'payment' THEN '2026-03-01 10:00:00.1233+00'::timestamptz
+         ELSE '2026-03-01 10:00:00.1237+00'::timestamptz END
+        WHERE invoice_id = $1`,
+      [invoiceId],
+    );
+
+    expect(
+      await changeRefundDisposition(pool, {
+        orgId,
+        invoiceId,
+        paymentId,
+        to: 'waive',
+        enrollmentId: null,
+        releasedSessions: null,
+      }),
+    ).toMatchObject({ status: 'done', from: 'recollect', to: 'waive' });
+  });
 });
