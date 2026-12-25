@@ -573,8 +573,27 @@ describe('POST /api/leaves —— 重疊檢查', () => {
       undefined,
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
-    return { status: response.status, filters, inserted };
+    return { status: response.status, filters, inserted, body: await response.text() };
   }
+
+  it.each([
+    ['startDate', { startDate: '2026-02-30', endDate: '2026-03-02' }],
+    ['endDate', { startDate: '2026-02-28', endDate: '2026-02-30' }],
+  ])('不存在的日期（2/30）→ 400 指出 %s，沒寫（#3304）', async (field, dates) => {
+    const { status, inserted, body } = await create([], dates);
+    expect(status).toBe(400);
+    expect(body).toContain(field);
+    expect(inserted).toEqual([]);
+  });
+
+  it('2/28 照常寫入（#3304）', async () => {
+    const { status, inserted } = await create([], {
+      startDate: '2026-02-28',
+      endDate: '2026-02-28',
+    });
+    expect(status).toBe(201);
+    expect(inserted).toHaveLength(1);
+  });
 
   it('重疊檢查讀取失敗 → 500，不當成「沒有重疊」照寫（#1957）', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -1039,6 +1058,15 @@ describe('PATCH /api/leaves/:id', () => {
     expect(queries.some((q) => q.op === 'update')).toBe(false);
   });
 
+  it('改成不存在的日期（2/30）→ 400，沒有任何寫入（#3304）', async () => {
+    const { patch, queries } = createPatchApp();
+    const res = await patch({ endDate: '2026-02-30' });
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('endDate');
+    expect(queries).toEqual([]);
+  });
+
   it('空 body → 400，不是靜靜地什麼都沒做', async () => {
     // 「什麼都沒改」跟「改成功了」回一樣的 200，就是又一個「壞掉的樣子跟正常的一樣」
     const { patch, queries } = createPatchApp();
@@ -1137,6 +1165,17 @@ describe('GET /api/leaves —— endFrom／order（#1314 LV1）', () => {
 
     expect(orders[0]).toEqual(['start_date', false]);
   });
+
+  it.each(['dateFrom', 'dateTo', 'coverDate', 'endFrom'])(
+    '%s 填不存在的日期（2/30）→ 400 指出欄位；2/28 照常（#3304）',
+    async (field) => {
+      const { app } = createListApp();
+      const bad = await app.request(`/api/leaves?${field}=2026-02-30`);
+      expect(bad.status).toBe(400);
+      expect(await bad.text()).toContain(field);
+      expect((await app.request(`/api/leaves?${field}=2026-02-28`)).status).toBe(200);
+    },
+  );
 
   it('不認得的 order → 400，不是靜默退回預設', async () => {
     const { app } = createListApp();
