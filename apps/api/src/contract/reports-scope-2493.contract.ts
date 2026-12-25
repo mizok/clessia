@@ -186,7 +186,7 @@ run('#2493 營收報表看帳單學生的分校範圍', () => {
 
   it('/revenue.csv：受限 C1 只有 sA 那筆收款；不受限兩筆', async () => {
     const lines = async (scope: Scope) =>
-      (await (await get(scope, '/revenue.csv')).text()).trim().split('\n').length - 1;
+      (await (await get(scope, '/revenue.csv')).text()).trim().split('\n').length - 2; // 扣標題與最後一列註明
     expect(await lines('c1')).toBe(1);
     expect(await lines('all')).toBe(2);
   });

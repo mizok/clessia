@@ -16,7 +16,7 @@ import { AuthService } from '@core/auth.service';
 import { ClassesService, type Class } from '@core/classes.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { importFileTooLarge } from '@shared/utils/import-file-limit.util';
 /**
@@ -124,7 +124,7 @@ export class ParentImportDialogComponent {
   /** '' ＝ 先不報名（只有不受限的人有這個選項） */
   protected readonly classId = signal<string | null>(null);
   protected readonly plan = signal<BatchPlan | null>(null);
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
   private readonly classes = signal<readonly Class[]>([]);
   protected readonly classOptions = computed(() => [
     ...(this.classRequired ? [] : [{ label: '先不報名，只建家長和孩子', value: '' }]),

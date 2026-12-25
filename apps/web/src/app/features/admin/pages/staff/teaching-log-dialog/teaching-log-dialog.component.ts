@@ -8,7 +8,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { endOfMonth, format, startOfMonth, subMonths } from 'date-fns';
+import { endOfMonth, format, parseISO, startOfMonth, subMonths } from 'date-fns';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { TagModule } from 'primeng/tag';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -31,6 +31,7 @@ import { RtColDefDirective } from '@shared/components/responsive-table/rt-col-de
 import { RtRowDirective } from '@shared/components/responsive-table/rt-row.directive';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { SystemClockService } from '@core/system-clock.service';
 @Component({
   selector: 'app-teaching-log-dialog',
   imports: [
@@ -53,13 +54,14 @@ export class TeachingLogDialogComponent {
   private readonly destroyRef = inject(DestroyRef);
   private readonly config = inject(DynamicDialogConfig<TeachingLogDialogData>);
   private readonly ref = inject(DynamicDialogRef);
+  private readonly today = inject(SystemClockService).todayTaipei();
 
   protected readonly staffName = this.config.data?.staffName ?? '';
   private readonly staffId = this.config.data?.staffId ?? '';
 
   protected readonly loading = signal(true);
   protected readonly loadError = signal(false);
-  protected readonly month = signal(format(new Date(), 'yyyy-MM'));
+  protected readonly month = signal(this.today.slice(0, 7));
   protected readonly substitutedAway = signal<SubstitutedAwayEntry[]>([]);
 
   private readonly sessions = signal<Session[]>([]);
@@ -73,7 +75,7 @@ export class TeachingLogDialogComponent {
   );
 
   protected readonly monthOptions = Array.from({ length: MONTHS_BACK }, (_, i) => {
-    const date = subMonths(new Date(), i);
+    const date = subMonths(parseISO(this.today), i);
     return { label: format(date, 'yyyy 年 M 月'), value: format(date, 'yyyy-MM') };
   });
 
