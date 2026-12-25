@@ -421,6 +421,54 @@ run('推播排程對真 Postgres（#1661）', () => {
     expect(await deliveries()).toEqual([]);
   });
 
+  /** 直接排一則還沒送的（排入那一刻帳號還能用） */
+  const pending = (userId: string, role: 'parent' | 'student') =>
+    q(
+      `INSERT INTO notifications (org_id, user_id, role, kind, dedupe_key, payload)
+       VALUES ($1, $2, $3, 'schedule_change', $4, '{"title":"t","body":"b","url":null}')`,
+      [orgId, userId, role, `disabled:${role}:${userId}`],
+    );
+
+  it.each(['inactive', 'archived'])(
+    '排隊之後家長才變成 %s → 他那則不送、標 USER_DISABLED；別人的照送（#3303）',
+    async (status) => {
+      await pending(mom, 'parent');
+      await pending(stranger, 'parent');
+      await q(`UPDATE parents SET status = $3::parent_status WHERE org_id = $1 AND user_id = $2`, [
+        orgId,
+        mom,
+        status,
+      ]);
+      expect(await push()).toMatchObject({ skipped: 1, attempted: 1, delivered: 1 });
+      expect(sent).toHaveLength(1);
+      expect(
+        Object.fromEntries(
+          (await deliveries()).map((d) => [d.user_id, [d.push_status, d.push_error]]),
+        ),
+      ).toEqual({ [mom]: ['skipped', 'USER_DISABLED'], [stranger]: ['sent', null] });
+      expect(await push()).toMatchObject({ skipped: 0, attempted: 0 }); // 不重試
+    },
+  );
+
+  it.each([
+    ['在籍、帳號可用', true, true, 'sent', null],
+    ['離班', false, true, 'skipped', 'USER_DISABLED'],
+    ['帳號停用', true, false, 'skipped', 'USER_DISABLED'],
+  ])('學生本人的通知：%s → %s／%s／%s（#3303）', async (_n, active, account, status, error) => {
+    await q(`UPDATE students SET user_id = $2, is_active = $3, account_active = $4 WHERE id = $1`, [
+      studentId,
+      mom,
+      active,
+      account,
+    ]);
+    await pending(mom, 'student');
+    await push();
+    expect(await deliveries()).toEqual([
+      expect.objectContaining({ push_status: status, push_error: error }),
+    ]);
+    expect(sent).toHaveLength(status === 'sent' ? 1 : 0);
+  });
+
   it('沒開推播（沒有訂閱）→ 通知照樣有、算未讀，只是不推；不是失敗、不重試', async () => {
     await q('DELETE FROM push_subscriptions WHERE org_id = $1 AND user_id = $2', [orgId, mom]);
     await invoice(3);
