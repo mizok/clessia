@@ -65,9 +65,9 @@ const base = {
   dateTo: '2026-10-22',
   enrollments: [enrollment()],
   sessions: [] as DaysSession[],
+  trialSessionIds: new Set<string>(),
   records: [] as DaysRecord[],
   leaves: [],
-  checkins: [],
   dailyCampusIds: new Set<string>(),
 };
 
@@ -103,6 +103,41 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     expect(rows[0]).toMatchObject({ id: 's1', status: null, derived: null, teacherName: '王老師' });
   });
 
+  // #3230：沒報名也列；在籍又試聽同一堂照在籍算
+  it('試聽的堂：沒報名也列、標 trial；日到班沒紀錄是 unconfirmed（有假單也不推請假），在籍的照舊', () => {
+    const input = {
+      ...base,
+      sessions: [session('s1', '2026-10-20')],
+      trialSessionIds: new Set(['s1']),
+      dailyCampusIds: new Set([session('s1', '2026-10-20').campusId!]),
+    };
+    const leaves = [
+      {
+        window: {
+          startDate: '2026-10-20',
+          endDate: '2026-10-20',
+          startTime: null,
+          endTime: null,
+          boundSessions: [],
+        },
+        submittedByRole: 'parent',
+        reason: '感冒',
+      },
+    ];
+    const trialOnly = buildAttendanceDays({ ...input, enrollments: [], leaves });
+    expect(trialOnly).toMatchObject([
+      { id: 's1', trial: true, status: null, derived: 'unconfirmed' },
+    ]);
+    expect(monthlyAbsent(trialOnly, '2026-10-01', '2026-10-22', '23:00')).toBe(0);
+    const perSession = buildAttendanceDays({
+      ...input,
+      enrollments: [],
+      dailyCampusIds: new Set<string>(),
+    });
+    expect(perSession).toMatchObject([{ trial: true, derived: null }]);
+    expect(buildAttendanceDays(input)).toMatchObject([{ trial: false, derived: 'no_checkin' }]);
+  });
+
   it('有紀錄的堂帶紀錄的狀態與備註', () => {
     const rows = buildAttendanceDays({
       ...base,
@@ -116,7 +151,6 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     const rows = buildAttendanceDays({
       ...base,
       sessions: [session('s1', '2026-10-20', { status: 'cancelled', eventId: null })],
-      checkins: [{ date: '2026-10-20', campusId: null }],
       dailyCampusIds: new Set([CAMPUS_A]),
     });
     expect(rows[0]).toMatchObject({ sessionStatus: 'cancelled', status: null, derived: null });
@@ -172,37 +206,19 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     expect(bySchool[0]).toMatchObject({ leaveSubmittedBy: 'school', leaveReason: null });
   });
 
-  it('裁定 3：日到班分校、當天有涵蓋這堂的刷卡、沒紀錄 → derived=checkin', () => {
-    const rows = buildAttendanceDays({
-      ...base,
-      sessions: [session('s1', '2026-10-20')],
-      checkins: [{ date: '2026-10-20', campusId: CAMPUS_A }],
-      dailyCampusIds: new Set([CAMPUS_A]),
-    });
-    expect(rows[0]).toMatchObject({ status: null, derived: 'checkin' });
+  // R8、R1（#3227）：日到班沒有紀錄＝沒到，不看卡；隨堂分校沒點名照舊不推導（§6）
+  it('沒紀錄也沒請假：日到班分校 → no_checkin；隨堂分校 → 不推導', () => {
+    const derivedAt = (campusId: string) =>
+      buildAttendanceDays({
+        ...base,
+        sessions: [session('s1', '2026-10-20')],
+        dailyCampusIds: new Set([campusId]),
+      })[0]!.derived;
+    expect(derivedAt(CAMPUS_A)).toBe('no_checkin');
+    expect(derivedAt(CAMPUS_B)).toBeNull();
   });
 
-  // #2863 甲：日到班分校沒有蓋到這堂的卡＝沒到（no_checkin，同管理端 checkinCovers）；隨堂分校沒點名照舊不推導（§6）
-  it('裁定 3 的邊界：卡在別校、別天的卡 → no_checkin；分校是隨堂 → 不推導', () => {
-    const one = (over: Partial<typeof base>) =>
-      buildAttendanceDays({ ...base, sessions: [session('s1', '2026-10-20')], ...over })[0]!
-        .derived;
-    expect(
-      one({
-        checkins: [{ date: '2026-10-20', campusId: CAMPUS_B }],
-        dailyCampusIds: new Set([CAMPUS_A]),
-      } as never),
-    ).toBe('no_checkin');
-    expect(one({ checkins: [{ date: '2026-10-20', campusId: CAMPUS_A }] } as never)).toBeNull();
-    expect(
-      one({
-        checkins: [{ date: '2026-10-19', campusId: CAMPUS_A }],
-        dailyCampusIds: new Set([CAMPUS_A]),
-      } as never),
-    ).toBe('no_checkin');
-  });
-
-  it('#2863 本月缺席照堂算：點名缺席＋日到班上完沒卡；隨堂沒點名、還沒下課、停課、上個月都不算', () => {
+  it('#2863 本月缺席照堂算：點名缺席＋日到班上完沒紀錄；隨堂沒點名、還沒下課、停課、上個月都不算', () => {
     const row = (over: Partial<AttendanceDayRow>) =>
       ({
         eventDate: '2026-12-07',
@@ -224,28 +240,11 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     expect(monthlyAbsent(rows, '2026-12-01', '2026-12-08', '20:00')).toBe(3);
   });
 
-  // 一人一校一天一筆（12-06）：同一天兩張卡，任一張蓋到這堂就推導
-  it('同一天別校一張、這一校（或不限分校）一張 → derived=checkin', () => {
-    for (const own of [CAMPUS_A, null]) {
-      const rows = buildAttendanceDays({
-        ...base,
-        sessions: [session('s1', '2026-10-20')],
-        checkins: [
-          { date: '2026-10-20', campusId: CAMPUS_B },
-          { date: '2026-10-20', campusId: own },
-        ],
-        dailyCampusIds: new Set([CAMPUS_A]),
-      });
-      expect(rows[0]!.derived).toBe('checkin');
-    }
-  });
-
   it('有紀錄就不推導（推導只補「沒有紀錄」）', () => {
     const rows = buildAttendanceDays({
       ...base,
       sessions: [session('s1', '2026-10-20')],
       records: [record('r1', 'ev-s1', '2026-10-20', { status: 'absent' })],
-      checkins: [{ date: '2026-10-20', campusId: CAMPUS_A }],
       dailyCampusIds: new Set([CAMPUS_A]),
     });
     expect(rows[0]).toMatchObject({ status: 'absent', derived: null });

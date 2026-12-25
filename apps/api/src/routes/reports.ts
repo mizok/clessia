@@ -4,6 +4,7 @@ import { aggregateRevenue, type RevenueInvoice, type RevenuePayment } from '../l
 import { toCsv, type CsvValue } from '../lib/csv';
 import { type CampusScope, getCampusScope } from '../lib/campus-scope';
 import { invoiceInScope, invoiceInSelectedCampus } from '../lib/invoice-campus-scope';
+import { fetchAllPages } from '../lib/fetch-all-pages';
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 
@@ -50,6 +51,10 @@ const FiguresSchema = z.object({
   /** 免收（0 元）帳單張數，不進營收 */
   waivedCount: z.number(),
 });
+
+const ErrorSchema = z.object({ error: z.string(), code: z.string() });
+/** 讀到一半失敗就不回半套數字（#3226）—— 少算的報表看起來完全正常 */
+const READ_FAILED = '讀取營收資料失敗，請稍後再試';
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -173,6 +178,7 @@ app.openapi(
           },
         },
       },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
   async (c) => {
@@ -186,26 +192,40 @@ app.openapi(
     // 第二個獨立實作（尚未收斂，記在 backlog 技術債）——這裡先只修時區。
     const today = getCurrentTaipeiDateString();
 
-    const [{ data: paymentRows }, { data: invoiceRows }] = await Promise.all([
+    // 撈到底：一次撈會被 max_rows（1000）靜默截斷（#3226）
+    const [paymentPages, invoicePages] = await Promise.all([
       // 實收／退款：**收款日**落在區間內，帳單開在什麼時候不影響
-      supabase
-        .from('payment_records')
-        .select(`kind, amount, paid_at, invoices!inner(${INVOICE_SELECT})`)
-        .eq('org_id', orgId)
-        .gte('paid_at', params.dateFrom)
-        .lte('paid_at', params.dateTo),
+      fetchAllPages((from, to) =>
+        supabase
+          .from('payment_records')
+          .select(`kind, amount, paid_at, invoices!inner(${INVOICE_SELECT})`)
+          .eq('org_id', orgId)
+          .gte('paid_at', params.dateFrom)
+          .lte('paid_at', params.dateTo)
+          .order('id')
+          .range(from, to),
+      ),
       // 應收未收：**開帳日**落在區間內的帳單，已收算它至今收到的全部
       // （三月開的帳單四月才繳，現在就不算欠了）
-      supabase
-        .from('invoices')
-        .select(INVOICE_SELECT)
-        .eq('org_id', orgId)
-        .gte('issued_at', params.dateFrom)
-        .lte('issued_at', params.dateTo),
+      fetchAllPages((from, to) =>
+        supabase
+          .from('invoices')
+          .select(INVOICE_SELECT)
+          .eq('org_id', orgId)
+          .gte('issued_at', params.dateFrom)
+          .lte('issued_at', params.dateTo)
+          .order('id')
+          .range(from, to),
+      ),
     ]);
+    const readError = paymentPages.error ?? invoicePages.error;
+    if (readError) {
+      console.error('[reports] 營收讀取失敗：', readError);
+      return c.json({ error: READ_FAILED, code: 'DB_ERROR' }, 500);
+    }
 
     const payments: RevenuePayment[] = [];
-    for (const row of (paymentRows ?? []) as unknown as Record<string, unknown>[]) {
+    for (const row of paymentPages.rows) {
       // `invoices!inner`：一定有
       const invoice = row['invoices'] as Record<string, unknown>;
       if (!matchesFilter(invoice, params.campusId, params.courseId, campusScope)) continue;
@@ -219,7 +239,7 @@ app.openapi(
     }
 
     const invoices: RevenueInvoice[] = [];
-    for (const row of (invoiceRows ?? []) as unknown as Record<string, unknown>[]) {
+    for (const row of invoicePages.rows) {
       // 作廢單的應收已經不存在（#898）。**只跳過應收這一腿** —— 上面收款那一腿照算：
       // 作廢要求淨額歸零，所以它的收款與退款是真的現金流，兩欄互相抵銷。
       // 在記憶體篩而不是下在查詢上，跟分校過濾同一個理由：替身不模擬過濾，這樣測得到。
@@ -289,10 +309,9 @@ app.openapi(
       200: { description: 'CSV', content: { 'text/csv': { schema: z.string() } } },
       413: {
         description: '筆數超過上限',
-        content: {
-          'application/json': { schema: z.object({ error: z.string(), code: z.string() }) },
-        },
+        content: { 'application/json': { schema: ErrorSchema } },
       },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
   async (c) => {
@@ -301,16 +320,25 @@ app.openapi(
     const params = c.req.valid('query');
     const campusScope = getCampusScope(c);
 
-    const { data: paymentRows } = await supabase
-      .from('payment_records')
-      .select(`kind, amount, paid_at, note, invoices!inner(${INVOICE_SELECT})`)
-      .eq('org_id', orgId)
-      .gte('paid_at', params.dateFrom)
-      .lte('paid_at', params.dateTo)
-      .order('paid_at', { ascending: true });
+    // 撈到底（#3226）。以前被 max_rows 截在 1000，下面那條 20000 的上限永遠碰不到
+    const { rows: paymentRows, error } = await fetchAllPages((from, to) =>
+      supabase
+        .from('payment_records')
+        .select(`kind, amount, paid_at, note, invoices!inner(${INVOICE_SELECT})`)
+        .eq('org_id', orgId)
+        .gte('paid_at', params.dateFrom)
+        .lte('paid_at', params.dateTo)
+        .order('paid_at', { ascending: true })
+        .order('id')
+        .range(from, to),
+    );
+    if (error) {
+      console.error('[reports] 營收明細讀取失敗：', error);
+      return c.json({ error: READ_FAILED, code: 'DB_ERROR' }, 500);
+    }
 
     const rows: CsvValue[][] = [];
-    for (const row of (paymentRows ?? []) as unknown as Record<string, unknown>[]) {
+    for (const row of paymentRows) {
       // `invoices!inner`：一定有
       const invoice = row['invoices'] as Record<string, unknown>;
       if (!matchesFilter(invoice, params.campusId, params.courseId, campusScope)) continue;

@@ -201,6 +201,12 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
       `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
       [ctx.orgId, fx.events['KA1'], fx.students['KA1']![0]],
     );
+    // #3227「到了」看紀錄：KB 第 1 位也記出席；KA1 第 2 位只在停課的 KA2 有出席 —— 那堂不算，不能變成到了
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status)
+       values ($1, $2, $3, 'present'), ($1, $4, $5, 'present')`,
+      [ctx.orgId, fx.events['KB'], fx.students['KB']![0], fx.events['KA2'], fx.students['KA1']![1]],
+    );
     // #2758 點名缺席：KA1、KB 的第 2 位標 absent；停課的 KA2 第 1 位也標 absent（停課那堂不算）
     for (const [name, k] of [
       ['KA1', 1],

@@ -629,16 +629,12 @@ export class StudentDetailPage implements OnInit {
     if (this.lastAttendanceArgs) this.loadAttendance(...this.lastAttendanceArgs);
   }
 
-  /** 到班格：區間見 `attendanceRange`。沒有報名就不打，章顯示「還沒有他的課」 */
+  /** 到班格：區間見 `attendanceRange`。沒有報名也打（可能有試聽，#3341），畫面的區間就看資料 */
   private loadAttendance(studentId: string, effectiveFroms: readonly string[]): void {
     this.lastAttendanceArgs = [studentId, effectiveFroms];
     const range = attendanceRange(effectiveFroms, this.today());
-    this.attendanceWindow.set(range);
+    this.attendanceWindow.set(effectiveFroms.length > 0 ? range : null);
     this.attendanceFailed.set(false);
-    if (!range) {
-      this.attendance.set(null);
-      return;
-    }
     this.studentsService
       .attendanceDays(studentId, range.from, range.to)
       .pipe(takeUntilDestroyed(this.destroyRef))

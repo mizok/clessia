@@ -194,11 +194,15 @@ export function dailySentence(
 
 /** 日到班、沒有該到沒到時的那一塊（D-D3／D-D4；#3073 圖＋標題＋副行）；名冊空、全請假時主段不畫（D-D7），回 null */
 export function rosterLine(
-  states: readonly ('missing' | 'arrived' | 'not_yet' | 'on_leave')[],
+  states: readonly ('missing' | 'unconfirmed' | 'arrived' | 'not_yet' | 'on_leave')[],
 ): { title: string; sub?: string } | null {
   if (states.some((s) => s === 'missing')) return null;
   if (states.some((s) => s === 'not_yet')) {
     return { title: '現在沒有該到沒到的人', sub: '課開始後還沒掃碼的學生會出現在這裡' };
+  }
+  // 試聽生還沒人確認：不能說「都到了」（#3230）
+  if (states.some((s) => s === 'unconfirmed')) {
+    return { title: '現在沒有該到沒到的人', sub: '試聽的學生有沒有來，還沒有人確認' };
   }
   if (!states.some((s) => s === 'arrived')) return null;
   return {

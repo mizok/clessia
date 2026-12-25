@@ -36,13 +36,21 @@
             <small class="text-sm text-muted tabular-nums">
               @if (s.checkedInAt) {
                 {{ s.checkedInAt | date: 'HH:mm' : '+0800' }}{{ arrivalLabel(s) }}
-                @if (onLeave(s) && s.status !== 'present') {
+                @if (onLeave(s)) {
                   · 請假
+                } @else if (s.status === 'absent') {
+                  · 缺席
                 }
               } @else if (onLeave(s)) {
                 請假
+              } @else if (s.status === 'present') {
+                出席
+              } @else if (s.status === 'absent') {
+                缺席
               } @else if (input.isToday) {
                 還沒到
+              } @else if (s.trial) {
+                未確認
               } @else {
                 沒有到班紀錄
               }

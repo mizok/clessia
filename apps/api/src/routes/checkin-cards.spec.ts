@@ -223,14 +223,20 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   /** `modes`＝在籍班級各自分校的點名方式 */
   const cardsTable = (
     rows: unknown[],
-    modes: string[] = ['daily_checkin'],
+    modes: Array<string | { mode: string; status: string }> = ['daily_checkin'],
     failTable?: string,
+    trials: unknown[] = [],
   ) => ({
     from: (table: string) => {
       const data =
         table === 'checkin_cards'
           ? rows
-          : modes.map((attendance_mode) => ({ classes: { campuses: { attendance_mode } } }));
+          : table === 'trial_requests'
+            ? trials
+            : modes.map((m) => ({
+                status: typeof m === 'string' ? 'active' : m.status,
+                classes: { campuses: { attendance_mode: typeof m === 'string' ? m : m.mode } },
+              }));
       const q = {
         select: () => q,
         eq: () => q,
@@ -270,8 +276,29 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   });
 
   // 吞掉的話，純隨堂的學生會被說成要發卡
-  it.each(['checkin_cards', 'enrollments'])('讀 %s 失敗 → 500，不回猜的現況', async (table) => {
-    expect((await get(cardsTable([], ['per_session'], table))).status).toBe(500);
+  it.each(['checkin_cards', 'enrollments', 'trial_requests'])(
+    '讀 %s 失敗 → 500，不回猜的現況',
+    async (table) => {
+      expect((await get(cardsTable([], ['per_session'], table))).status).toBe(500);
+    },
+  );
+
+  it('只有試聽、沒有報名 → TRIAL_ONLY；有報名又來試聽 → 照報名判（#3230）', async () => {
+    const reason = async (modes: string[]) =>
+      (
+        (await (await get(cardsTable([], modes, undefined, [{ id: 't1' }]))).json()) as {
+          cardBlockedReason: string | null;
+        }
+      ).cardBlockedReason;
+    expect(await reason([])).toBe('TRIAL_ONLY');
+    expect(await reason(['daily_checkin'])).toBeNull();
+  });
+
+  it('退掉的日到班不算在籍：剩隨堂那班 → PER_SESSION_ONLY', async () => {
+    const res = await get(
+      cardsTable([], ['per_session', { mode: 'daily_checkin', status: 'withdrawal' }]),
+    );
+    expect(await res.json()).toMatchObject({ cardBlockedReason: 'PER_SESSION_ONLY' });
   });
 
   it('沒發過卡：active null、hasAnyCard false；學生不在範圍 403、不存在 404', async () => {
@@ -296,7 +323,7 @@ describe('不用到班卡的判準（#3241）', () => {
     [['daily_checkin'], null],
     [[], null],
   ])('在籍分校 %j → %s', (modes, reason) => {
-    expect(cardBlockedReason(modes)).toBe(reason);
+    expect(cardBlockedReason(modes, false)).toBe(reason);
   });
 });
 

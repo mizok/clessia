@@ -72,7 +72,8 @@ const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
  *
  * - 一張假、一個管理員只收一則（`dedupe_key = leave:<leaveId>:<userId>`），不管蓋到幾堂幾班
  * - 分校由堂次的班推導（c1），不吃呼叫端；`sessionIds` 只是「真的改成請假的那幾堂」
- * - `retroactive`：蓋到的課有一堂已經開始 → 標題標「補請」（沒有人核對，方便行政事後看）
+ * - 標題「新的請假：王小明（10/20）」（日期是第一堂）；`retroactive`：蓋到的課有一堂已經開始 →
+ *   「新的請假（補請）：…」（沒有人核對，方便行政事後看）
  * - 不丟例外：假單已經寫入，失敗只記 `[notify]` log
  */
 export async function notifyLeaveForAdmins(
@@ -123,7 +124,8 @@ export async function notifyLeaveForAdmins(
         role: 'admin' as const,
         kind: 'leave_received' as const,
         dedupeKey: `leave:${input.leaveId}:${userId}`,
-        title: input.retroactive ? '家長請假（補請）' : '家長請假',
+        // #3309 G2-6：類別標籤已經是「家長請假」，標題要一眼看得出誰、哪天
+        title: `新的請假${input.retroactive ? '（補請）' : ''}：${input.studentName}（${shortDate(first.session_date)}）`,
         body,
         url: '/admin/leave',
       })),

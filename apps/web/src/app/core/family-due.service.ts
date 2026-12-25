@@ -2,7 +2,7 @@ import { Injectable, Injector, inject, signal } from '@angular/core';
 import { catchError, forkJoin, map, of, tap, type Observable } from 'rxjs';
 import { ChildScopeService } from './child-scope.service';
 import type { Child } from './children.service';
-import { ParentAttendanceService } from './parent-attendance.service';
+import { type ManualRole, ParentAttendanceService } from './parent-attendance.service';
 import { ParentBillingService } from './parent-billing.service';
 import { ParentSessionsService, type ParentSession } from './parent-sessions.service';
 import { SystemClockService } from './system-clock.service';
@@ -34,7 +34,9 @@ export interface ChildDue {
 
 /** 一個孩子今天的到班紀錄（`/api/me/attendance/checkins`）：打卡時間＋哪些分校是日到班 */
 export interface TodayArrival {
-  readonly time: string | undefined;
+  /** `undefined`＝今天沒有卡；`null`＝人工標記（沒有到班時刻） */
+  readonly time: string | null | undefined;
+  readonly recordedByRole?: ManualRole;
   readonly dailyCampusIds: ReadonlySet<string>;
 }
 
@@ -133,6 +135,7 @@ export class FamilyDueService {
         .pipe(
           map((r): TodayArrival | null => ({
             time: r.data.find((c) => c.date === today)?.time,
+            recordedByRole: r.data.find((c) => c.date === today)?.recordedByRole,
             dailyCampusIds: new Set(r.dailyCheckinCampusIds),
           })),
           catchError(() => of(null)),

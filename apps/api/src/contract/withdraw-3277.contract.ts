@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
@@ -185,7 +185,12 @@ run('退班當天（#3277）', () => {
       await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
     }
   };
-  beforeEach(clear);
+  // 刷卡只算還沒下課的課（#3227）、「不上了」看現在幾點：時鐘固定在中午，幾點跑都一樣
+  beforeEach(async () => {
+    await clear();
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T12:00:00+08:00`) });
+  });
+  afterEach(() => vi.useRealTimers());
 
   afterAll(async () => {
     if (!ctx.orgId) return;
@@ -221,7 +226,7 @@ run('退班當天（#3277）', () => {
     });
     expect(await records()).toEqual([]);
     expect(await q('select id from daily_checkins where org_id = $1', [ctx.orgId])).toHaveLength(1);
-    expect(await scan()).toMatchObject({ status: 409, body: { code: 'WITHDRAWN' } });
+    expect(await scan()).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
   });
 
   it('不上了、今天已經上過一堂：生效日今天，只留上過的那堂；剩下那堂名單沒有他、再刷被擋', async () => {
@@ -280,7 +285,7 @@ run('退班當天（#3277）', () => {
       await app.request(`/api/leaves?studentId=${fx.student}`, {}, env)
     ).json()) as { data: Array<{ coveredSessions: Array<{ startTime: string }> }> };
     expect(leaves[0]!.coveredSessions.map((s) => s.startTime)).toEqual(['10:00']);
-    expect(await scan()).toMatchObject({ status: 409, body: { code: 'WITHDRAWN' } });
+    expect(await scan()).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
   });
 
   it('會上完再走：生效日今天，之後刷卡照常算出席', async () => {
@@ -300,7 +305,6 @@ run('退班當天（#3277）', () => {
   it.each([
     ['在讀', 'active', '2026-01-01'],
     ['待繳費', 'pending_payment', '2026-01-01'],
-    ['停班中', 'suspended', '2026-01-01'],
     ['還沒開課', 'active', '2099-01-01'],
   ])('這個分校還有別班（%s）：照收，退掉的那班不算', async (_, status, from) => {
     const id = await enroll(fx.math);
@@ -314,6 +318,36 @@ run('退班當天（#3277）', () => {
       status === 'active' && from < day ? ['19:00:00'] : [],
     );
     expect(await records()).toEqual(status === 'active' && from < day ? ['19:00 present'] : []);
+  });
+
+  it('停權：拒刷，不寫到班卡、不發通知；恢復後照刷（R38）', async () => {
+    const id = await enroll(fx.math, '2026-01-01', 'suspended');
+    await addSession(fx.math, '17:00', '18:00');
+    const notified = () =>
+      q<{ n: number }>('select count(*)::int as n from notifications where org_id = $1', [
+        ctx.orgId,
+      ]);
+    const before = await notified();
+    expect(await scan()).toMatchObject({
+      status: 403,
+      body: { code: 'CARD_BLOCKED', error: '這張卡目前不能刷，請洽櫃檯' },
+    });
+    expect(await q('select id from daily_checkins where org_id = $1', [ctx.orgId])).toEqual([]);
+    expect(await records()).toEqual([]);
+    expect(await notified()).toEqual(before);
+
+    await q("update enrollments set status = 'active' where id = $1", [id]);
+    expect((await scan()).status).toBe(201);
+    expect(await records()).toEqual(['17:00 present']);
+  });
+
+  it('停權、同一分校還有別班在讀：照刷，只有停權那班不算出席（R38）', async () => {
+    await enroll(fx.math, '2026-01-01', 'suspended');
+    await enroll(fx.art);
+    await addSession(fx.math, '17:00', '18:00');
+    await addSession(fx.art, '19:00', '20:00');
+    expect((await scan()).status).toBe(201);
+    expect(await records()).toEqual(['19:00 present']);
   });
 
   it('今天上過一堂後不上了、別班還在讀：再刷照收，確認畫面只列還會上的課', async () => {
@@ -341,7 +375,7 @@ run('退班當天（#3277）', () => {
     expect(await records()).toEqual(['19:00 present']);
 
     expect((await withdraw(other)).status).toBe(200);
-    expect((await scan()).status).toBe(409);
+    expect((await scan()).status).toBe(403);
     const manual = await send('/api/daily-checkins', 'POST', {
       studentId: fx.student,
       checkinDate: day,

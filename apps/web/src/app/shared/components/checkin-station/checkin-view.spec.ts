@@ -44,6 +44,13 @@ describe('checkinView（#1127）', () => {
     expect(v.rows[0]?.label).toBe('等老師點名');
   });
 
+  it('刷卡時已經下課的那堂：「已下課，不記出席」，不說等老師點名（#3227）', () => {
+    const over = s('a', '16:00:00', { endTime: '17:40:00', attendance: null });
+    const v = checkinView(base({ todaySessions: [over, s('b', '18:00:00')] }));
+    expect(v.rows.map((r) => r.label)).toEqual(['已下課，不記出席', '已記出席']);
+    expect(v.summary).toBe('到班時間記下來了。');
+  });
+
   it('per-session：出席由老師點名', () => {
     const v = checkinView(
       base({
@@ -112,6 +119,16 @@ describe('checkinFailure', () => {
     expect(checkinFailure(err(status))).toMatchObject({ title: '這張卡讀不到學生', retry: false });
   });
 
+  it('403 退班、停權（CARD_BLOCKED）：請洽櫃檯、不給重試；其他 403 還是講分校（#3277）', () => {
+    const blocked = new HttpErrorResponse({ status: 403, error: { code: 'CARD_BLOCKED' } });
+    expect(checkinFailure(blocked)).toEqual({
+      title: '這張卡目前不能刷',
+      note: '請洽櫃檯',
+      retry: false,
+    });
+    expect(checkinFailure(err(403)).title).toBe('這張卡不能在這裡打卡');
+  });
+
   it('409 到班卡（#1100 #42）：作廢的卡、舊版卡各講各的，都不給重試', () => {
     const conflict = (code: string) => new HttpErrorResponse({ status: 409, error: { code } });
     expect(checkinFailure(conflict('CARD_REVOKED'))).toMatchObject({
@@ -122,10 +139,6 @@ describe('checkinFailure', () => {
       title: '這位學生已停用',
       retry: false,
     });
-    expect(checkinFailure(conflict('WITHDRAWN'))).toMatchObject({
-      title: '已退班，請洽櫃台',
-      retry: false,
-    });
     expect(checkinFailure(conflict('NOT_ENROLLED'))).toMatchObject({
       title: '目前沒有在讀的班，請洽櫃台',
       retry: false,
@@ -134,6 +147,15 @@ describe('checkinFailure', () => {
       title: '這是舊版的卡',
       retry: false,
     });
+  });
+
+  it('403 日期不符：講裝置日期，不講別分校（#3212）', () => {
+    const view = checkinFailure(
+      new HttpErrorResponse({ status: 403, error: { code: 'KIOSK_DATE_MISMATCH' } }),
+    );
+    expect(view.title).toBe('這台裝置的日期不對');
+    expect(view.note).not.toContain('分校');
+    expect(view.retry).toBe(false);
   });
 
   it('403：不能在這裡打卡；401：機台已登出', () => {

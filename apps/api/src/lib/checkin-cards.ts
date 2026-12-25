@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
+import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
 /**
  * 可作廢的到班卡（#1100 #42；schema `20261023034347_checkin_cards.sql`）。
@@ -44,18 +45,24 @@ export interface CardActor {
 }
 
 /** 在籍的報名狀態（同名冊的「在籍的班」）：退班、暫停、作廢的不看 */
-export const CARD_ENROLLED_STATUSES = ['active', 'pending_payment'] as const;
+export const CARD_ENROLLED_STATUSES: readonly string[] = ['active', 'pending_payment'];
 
 /** 這位學生不用到班卡的原因碼（web 的文案對照在 `core/checkin-cards.service.ts`） */
-export const CARD_BLOCKED_REASONS = ['PER_SESSION_ONLY'] as const;
+export const CARD_BLOCKED_REASONS = ['PER_SESSION_ONLY', 'TRIAL_ONLY'] as const;
 export type CardBlockedReason = (typeof CARD_BLOCKED_REASONS)[number];
 
 /**
  * 不發卡的判準只在這裡（#3241，擁有者 12-24 R42）：在籍班級的分校**全是**隨堂點名 → 不發；
  * 任一間日到班、或沒有在籍班級 → 照常。`modes`＝每筆在籍報名的 `campuses.attendance_mode`，
  * 不依呼叫者的分校範圍濾：跨校學生在另一間要刷卡，這間的主任也看得到他要卡。
+ *
+ * `trialOnly`＝一筆報名都沒有、有已排定或已完成的試聽（`TRIAL_ROSTER_STATUSES`）→ 報名後再發（#3230，擁有者 12-24）。
  */
-export function cardBlockedReason(modes: readonly string[]): CardBlockedReason | null {
+export function cardBlockedReason(
+  modes: readonly string[],
+  trialOnly: boolean,
+): CardBlockedReason | null {
+  if (trialOnly) return 'TRIAL_ONLY';
   return modes.length > 0 && modes.every((m) => m === 'per_session') ? 'PER_SESSION_ONLY' : null;
 }
 
@@ -67,6 +74,7 @@ interface LockedStudent {
   name: string;
   is_active: boolean;
   modes: string[];
+  trial_only: boolean;
   active_code: string | null;
 }
 
@@ -89,7 +97,11 @@ async function lockStudents(
                     JOIN classes cl ON cl.id = e.class_id
                     JOIN campuses ca ON ca.id = cl.campus_id
                    WHERE e.org_id = $1 AND e.student_id = s.id
-                     AND e.status::text = ANY($4::text[])) AS modes
+                     AND e.status::text = ANY($4::text[])) AS modes,
+            NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.org_id = $1 AND e.student_id = s.id)
+              AND EXISTS (SELECT 1 FROM trial_requests t
+                           WHERE t.org_id = $1 AND t.student_id = s.id
+                             AND t.status::text = ANY($5::text[])) AS trial_only
        FROM students s
       WHERE s.org_id = $1 AND s.id = ANY($2::uuid[])
         AND ($3::uuid[] IS NULL OR EXISTS (
@@ -102,13 +114,14 @@ async function lockStudents(
       [...new Set(studentIds)],
       scope === null ? null : [...scope],
       [...CARD_ENROLLED_STATUSES],
+      [...TRIAL_ROSTER_STATUSES],
     ],
   );
   return rows;
 }
 
 const skipReasonOf = (s: LockedStudent): CardSkipReason | null =>
-  s.is_active ? cardBlockedReason(s.modes) : 'STUDENT_INACTIVE';
+  s.is_active ? cardBlockedReason(s.modes, s.trial_only) : 'STUDENT_INACTIVE';
 
 async function insertCard(db: PoolClient, { orgId, userId }: CardActor, studentId: string) {
   const code = generateCardCode();

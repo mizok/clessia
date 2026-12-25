@@ -43,10 +43,15 @@ app.post('/run', async (c) => {
   if (!(await secretMatches(c.req.header('authorization') ?? '', `Bearer ${env.CRON_SECRET}`))) {
     return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401);
   }
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) {
-    console.error('[push] CRON_SECRET 設了但 VAPID 沒設齊');
-    return c.json({ error: '推播尚未設定完成', code: 'PUSH_NOT_CONFIGURED' }, 500);
-  }
+  // VAPID 沒設齊只停推播，不停排程（#3308）：逾期摘要、待開單、申請放太久都是寫進通知中心，不靠推播
+  const push =
+    env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT
+      ? {
+          vapid: { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY },
+          subject: env.VAPID_SUBJECT,
+        }
+      : null;
+  if (!push) console.error('[push] CRON_SECRET 設了但 VAPID 沒設齊：這一輪只產生通知，不推播');
 
   // 自己開一個小池，不經 Better Auth（省掉建它的 CPU —— 免費方案一次 Cron 只有 10ms）
   const pool = new Pool({ connectionString: resolveDatabaseUrl(env), max: 1 });
@@ -55,8 +60,7 @@ app.post('/run', async (c) => {
       today: getCurrentTaipeiDateString(),
       // ponytail: 校準旋鈕。免費方案用預設 10（#1657 實測）；自架或升級後可以調大
       batchSize: Number(env.PUSH_BATCH_SIZE) || DEFAULT_PUSH_BATCH_SIZE,
-      vapid: { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY },
-      subject: env.VAPID_SUBJECT,
+      push,
     });
     console.log('[push] run', JSON.stringify(result));
     return c.json(result, 200);

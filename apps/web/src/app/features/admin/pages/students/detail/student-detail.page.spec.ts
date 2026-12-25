@@ -389,15 +389,22 @@ describe('StudentDetailPage', () => {
       expect(el.querySelectorAll('[role="listitem"]').length).toBe(3);
     });
 
-    it('沒有報名 → 不打到班 API', async () => {
+    it('沒有報名 → 照樣查到班格（只有試聽的學生也看得到，#3341）', async () => {
       studentsServiceMock['attendanceDays'].mockClear();
+      studentsServiceMock['attendanceDays'].mockReturnValueOnce(
+        of({ ...attendance, days: [], campuses: [] }),
+      );
       enrollmentsServiceMock.list.mockReturnValue(
         of({ data: [], meta: { total: 0, page: 1, pageSize: 50, totalPages: 1 } }),
       );
       fixture = TestBed.createComponent(StudentDetailPage);
       fixture.detectChanges();
       await fixture.whenStable();
-      expect(studentsServiceMock['attendanceDays']).not.toHaveBeenCalled();
+      fixture.detectChanges();
+      expect(studentsServiceMock['attendanceDays']).toHaveBeenCalledTimes(1);
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        '這段期間還沒有他的課。',
+      );
     });
 
     describe('到班格每格講得出日期、按月分組（擁有者 12-03）', () => {
@@ -410,6 +417,17 @@ describe('StudentDetailPage', () => {
         const el = await renderWithEnrollment();
         expect(cells(el)).toEqual(['9/5 到', '9/12 沒到', '10/17']);
         expect(el.querySelector('[role="listitem"]')!.getAttribute('title')).toBe('9/5（六） 到班');
+      });
+
+      it('今天還沒上的那格：title 寫「還沒到」，不寫「還沒到那天」（#3213）', async () => {
+        Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+          value: signal('2026-10-17'),
+        });
+        const el = await renderWithEnrollment();
+        const titles = [...el.querySelectorAll('[role="listitem"]')].map((c) =>
+          c.getAttribute('title'),
+        );
+        expect(titles.at(-1)).toBe('10/17（六） 還沒到');
       });
 
       it('月份標頭常駐、旁邊摘要（0 的不寫）', async () => {
@@ -890,6 +908,21 @@ describe('StudentDetailPage', () => {
         disabled: true,
       });
       expect(items.find((i) => i.label === '作廢到班卡')?.disabled).toBeFalsy();
+    });
+
+    it('只試聽、沒報名：到班卡欄與反灰的補發都寫報名後再發（#3230）', async () => {
+      checkinCardsMock.get.mockReturnValueOnce(
+        of({ active: null, hasAnyCard: false, cardBlockedReason: 'TRIAL_ONLY' }) as never,
+      );
+      const other = TestBed.createComponent(StudentDetailPage);
+      other.detectChanges();
+      await other.whenStable();
+      expect(page(other).cardText()).toBe('試聽生不發卡，報名後再發');
+      const items = page(other).menuItems() as Array<{ label?: string; disabled?: boolean }>;
+      expect(items.find((i) => i.label?.startsWith('補發到班卡'))).toMatchObject({
+        label: '補發到班卡（試聽生不發卡，報名後再發）',
+        disabled: true,
+      });
     });
 
     it('讀不到：講讀不到，不假裝沒卡', async () => {

@@ -60,8 +60,10 @@ describe('POST /api/internal/push/run 的門（#1661）', () => {
     expect(runPush).toHaveBeenCalledWith(expect.anything(), {
       today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       batchSize: 10,
-      vapid: { publicKey: 'BPUB', privateKey: 'priv' },
-      subject: 'mailto:ops@example.com',
+      push: {
+        vapid: { publicKey: 'BPUB', privateKey: 'priv' },
+        subject: 'mailto:ops@example.com',
+      },
     });
   });
 
@@ -72,13 +74,15 @@ describe('POST /api/internal/push/run 的門（#1661）', () => {
   });
 
   it.each(['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'])(
-    '只缺 %s → 500 PUSH_NOT_CONFIGURED，不跑',
+    '只缺 %s → 照跑排程（push: null）、200，回應帶 pushSkipped（#3308：摘要不能跟著停）',
     async (missing) => {
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      runPush.mockResolvedValue({ enqueued: 0, digests: 2, pushSkipped: 'PUSH_NOT_CONFIGURED' });
       const res = await call({ ...ENV, [missing]: '' }, 'Bearer s3cret');
-      expect(res.status).toBe(500);
-      expect(await res.json()).toMatchObject({ code: 'PUSH_NOT_CONFIGURED' });
-      expect(runPush).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ digests: 2, pushSkipped: 'PUSH_NOT_CONFIGURED' });
+      expect(runPush).toHaveBeenCalledTimes(1);
+      expect(runPush.mock.calls[0]![1]).toMatchObject({ push: null });
     },
   );
 
