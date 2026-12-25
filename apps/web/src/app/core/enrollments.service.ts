@@ -145,6 +145,8 @@ export interface EnrollmentQueryParams extends EnrollmentFilterParams {
    * `false` 用 left join 加 `is.null`）—— 這裡只要傳 boolean，別自己組 filter。
    */
   hasInvoice?: boolean;
+  /** 只留結束日還沒過的（#3311，結束當天還算）：班級名單用；報名到期不改 status */
+  current?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -273,6 +275,7 @@ export class EnrollmentsService {
     // **`!== undefined` 不是 truthy 檢查** —— 待開帳清單要的正是 `false`，
     // 寫成 `if (params.hasInvoice)` 會把它靜靜地漏掉，然後撈回全部報名
     if (params.hasInvoice !== undefined) query.set('hasInvoice', String(params.hasInvoice));
+    if (params.current) query.set('current', 'true');
     if (params.page) query.set('page', String(params.page));
     if (params.pageSize) query.set('pageSize', String(params.pageSize));
     return this.http.get<EnrollmentListResponse>(`${this.base}?${query}`);
