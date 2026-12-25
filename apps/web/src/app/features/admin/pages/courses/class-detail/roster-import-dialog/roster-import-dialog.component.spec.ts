@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
@@ -84,6 +86,15 @@ describe('RosterImportDialogComponent', () => {
     component['prepareSchoolStep']();
     component['plan'].set({ ...PLAN });
   }
+
+  it('生效日預設台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(RosterImportDialogComponent).componentInstance as any;
+    expect(c.effectiveFromText()).toBe('2031-08-01');
+  });
 
   it('學校全部只有唯一解時直接跳過對照步驟', async () => {
     await setup();
@@ -229,6 +240,20 @@ describe('RosterImportDialogComponent', () => {
     expect(component['invoicedTotal']()).toBe(3000);
   });
 
+  it('比對時班已結束（#3367）：照伺服器的話說哪天結束；其他錯誤仍是比對失敗', async () => {
+    await setup();
+    seedRows([row(1, '陳大同', '文山國中')]);
+    batchMatchMock.mockReturnValue(
+      throwError(() => ({ error: { code: 'CLASS_ENDED', error: '這班 2/10 已結束' } })),
+    );
+    component['runMatch']();
+    expect(component['submitError']()).toBe('這班 2/10 已結束');
+
+    batchMatchMock.mockReturnValue(throwError(() => ({ error: { code: 'SERVER_ERROR' } })));
+    component['runMatch']();
+    expect(component['submitError']()).toBe('比對失敗，請稍後再試');
+  });
+
   // 一律開單（擁有者 12-07 ②）：沒選方案不送
   it('沒選方案時不打 API', async () => {
     await setup();
@@ -241,22 +266,24 @@ describe('RosterImportDialogComponent', () => {
     expect(batchCreateMock).not.toHaveBeenCalled();
   });
 
-  it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
-    '伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認名單',
-    async (code) => {
-      await setup();
-      batchMatchMock.mockReturnValue(
-        of({ results: [{ index: 0, status: 'matched', studentId: 'stu-1' }] }),
-      );
-      batchCreateMock.mockReturnValue(
-        throwError(() => ({ error: { code, error: '伺服器說的下一步' } })),
-      );
-      seedRows([row(1, '陳大同', '文山國中')]);
-      component['submit']();
-      expect(component['submitError']()).toBe('伺服器說的下一步');
-      expect(component['step']()).toBe('review');
-    },
-  );
+  it.each([
+    'CLASS_ENDED',
+    'NO_BILLING_PERIOD',
+    'ZERO_AMOUNT_NOTE_REQUIRED',
+    'INVALID_FEE_TEMPLATE',
+  ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認名單', async (code) => {
+    await setup();
+    batchMatchMock.mockReturnValue(
+      of({ results: [{ index: 0, status: 'matched', studentId: 'stu-1' }] }),
+    );
+    batchCreateMock.mockReturnValue(
+      throwError(() => ({ error: { code, error: '伺服器說的下一步' } })),
+    );
+    seedRows([row(1, '陳大同', '文山國中')]);
+    component['submit']();
+    expect(component['submitError']()).toBe('伺服器說的下一步');
+    expect(component['step']()).toBe('review');
+  });
 
   it('衝堂時不寫入，攤開衝突讓人決定', async () => {
     await setup();

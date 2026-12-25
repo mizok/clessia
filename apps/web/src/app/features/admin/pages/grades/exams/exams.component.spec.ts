@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { vi } from 'vitest';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -175,6 +176,13 @@ describe('ExamsComponent', () => {
   afterEach(() => {
     flushAllCount();
     http.verify();
+  });
+
+  it('「近 1 個月」從台灣的今天往回算，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    expect((component as any).resolveDateFrom('1m')).toBe('2031-07-01');
   });
 
   it('日常頁：頂欄沒有「全部分校」（#1607）', () => {

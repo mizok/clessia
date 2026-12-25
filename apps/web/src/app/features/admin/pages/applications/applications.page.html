@@ -249,9 +249,9 @@
 
                   <p class="m-0 self-center text-sm text-zinc-600 tabular-nums wide:text-right">
                     <b class="font-semibold text-zinc-900 wide:block">{{
-                      r.createdAt | date: 'M/d'
+                      r.createdAt | date: 'M/d' : '+0800'
                     }}</b>
-                    {{ r.createdAt | date: 'HH:mm' }} 送出
+                    {{ r.createdAt | date: 'HH:mm' : '+0800' }} 送出
                   </p>
 
                   <div class="flex items-center gap-2 justify-self-end">
@@ -421,9 +421,9 @@
 
                   <p class="m-0 self-center text-sm text-zinc-600 tabular-nums wide:text-right">
                     <b class="font-semibold text-zinc-900 wide:block">{{
-                      a.createdAt | date: 'M/d'
+                      a.createdAt | date: 'M/d' : '+0800'
                     }}</b>
-                    {{ a.createdAt | date: 'HH:mm' }} 送出
+                    {{ a.createdAt | date: 'HH:mm' : '+0800' }} 送出
                   </p>
 
                   <div class="flex items-center gap-2 justify-self-end">

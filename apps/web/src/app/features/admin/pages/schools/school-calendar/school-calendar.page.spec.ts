@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
@@ -108,6 +110,20 @@ describe('SchoolCalendarPage（#1160 PR3）', () => {
       cmp: fixture.componentInstance as any,
     };
   }
+
+  it('預設期照台灣的今天挑，不看裝置日期（R34，#3371）', () => {
+    const next = { id: 'next', name: '120 秋', startDate: '2031-08-01', endDate: '2032-01-31' };
+    const last = { id: 'last', name: '119 春', startDate: '2031-02-01', endDate: '2031-07-31' };
+    setup([], [next, last]);
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const f = TestBed.createComponent(SchoolCalendarPage);
+    f.componentRef.setInput('id', 's1');
+    f.detectChanges();
+    TestBed.flushEffects();
+    expect((f.componentInstance as any).periodId()).toBe('next');
+  });
 
   it('只列跟選定的期重疊的事件（跨期的寒假兩期都列）、摘要寫開學與休業式', () => {
     vi.useFakeTimers({ now: new Date('2026-11-12T04:00:00Z'), toFake: ['Date'] });

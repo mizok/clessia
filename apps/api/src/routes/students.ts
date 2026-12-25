@@ -23,6 +23,7 @@ import { cardBlockedReason } from '../lib/checkin-cards';
 import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { isCurrentEnrollment } from '../lib/session-roster';
 import { loadStudentListViaSql, type StudentListParams } from '../lib/student-list-sql';
 import { GRADE_CHAPTERS, loadStudentListViaBuilder } from '../lib/student-list-builder';
 import {
@@ -173,11 +174,7 @@ const UpdateStudentSchema = z
     name: z.string().min(1).optional(),
     grade: GradeLevelSchema.optional(),
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),
@@ -194,11 +191,7 @@ const CreateStudentSchema = z
     name: z.string().min(1),
     grade: GradeLevelSchema,
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),
@@ -610,6 +603,7 @@ app.openapi(
         .filter((r) => r.parents?.name)
         .sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0));
 
+    const today = getCurrentTaipeiDateString();
     const students = rows.map((row) => {
       const relations = relationsOf(row);
       const parentNames = relations.map((r) => r.parents!.name);
@@ -619,6 +613,7 @@ app.openapi(
         (row['enrollments'] as Array<{
           id: string;
           status?: string;
+          effective_to?: string | null;
           classes: {
             id: string;
             name: string;
@@ -642,9 +637,11 @@ app.openapi(
       const campusNames = Array.from(
         new Set(visibleRows.map((e) => e.classes?.campuses?.name).filter((n): n is string => !!n)),
       );
-      // 只算在籍的班 —— 退班的班名不該出現在老師的分組裡
+      // 只算目前在班的 —— 退班、報名已經結束（#3311）的班名不該出現在班級晶片與老師的分組裡
       const inFlight = visibleRows.filter(
-        (e) => !e.status || ['active', 'pending_payment'].includes(e.status),
+        (e) =>
+          !e.status ||
+          isCurrentEnrollment({ status: e.status, effectiveTo: e.effective_to ?? null }, today),
       );
       const classes = [
         ...new Map(

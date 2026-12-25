@@ -1,0 +1,87 @@
+<app-dialog-frame title="補登到班" (closed)="cancel()">
+  <!-- 送出用的空 form（同請假對話框）：底部鈕 type=submit form=checkin-backfill-form，Enter 一樣送出 -->
+  <form
+    id="checkin-backfill-form"
+    class="hidden"
+    (submit)="$event.preventDefault(); submit()"
+  ></form>
+  <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">{{ student.name }}</p>
+  <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
+    選他到班的那天；那天沒上的課取消勾選，不會記出席。
+  </p>
+
+  <div class="flex flex-col gap-1.5">
+    <label class="text-sm font-medium text-zinc-700" for="checkin-backfill-date">到班日期</label>
+    <input
+      id="checkin-backfill-date"
+      type="date"
+      form="checkin-backfill-form"
+      class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+      data-testid="backfill-date"
+      [max]="today()"
+      [value]="date()"
+      (change)="setDate($any($event.target).value)"
+    />
+  </div>
+
+  @for (g of groups(); track g.campusId) {
+    <fieldset class="m-0 flex min-w-0 flex-col border-0 p-0" data-testid="backfill-campus">
+      <legend class="mb-1 p-0 text-sm font-medium text-zinc-700">
+        {{ g.name }}
+        @if (g.came) {
+          <span class="text-zinc-600" data-testid="backfill-came">· 這天已有到班紀錄</span>
+        }
+      </legend>
+      @for (s of g.sessions; track s.sessionId) {
+        <label
+          class="flex min-h-11 cursor-pointer items-center gap-2 has-[:disabled]:cursor-default text-base text-zinc-900 tabular-nums"
+          data-testid="backfill-session"
+        >
+          <input
+            type="checkbox"
+            class="size-[18px] shrink-0 accent-zinc-900"
+            [checked]="picked().has(s.sessionId)"
+            [disabled]="!!s.note"
+            (change)="toggle(s.sessionId, $any($event.target).checked)"
+          />
+          <span>{{ s.label }}</span>
+          @if (s.note) {
+            <span class="text-md text-zinc-600" data-testid="backfill-session-note">{{
+              s.note
+            }}</span>
+          }
+        </label>
+      }
+    </fieldset>
+  }
+
+  <!-- 底部：還差什麼／送出失敗寫在左邊一行，送出鈕不鎖死（A6 form()，#723） -->
+  <ng-container dialogFoot>
+    <p
+      class="m-0 mr-auto text-md max-wide:basis-full"
+      [class.text-error-700]="!!errorMessage()"
+      [class.text-zinc-600]="!errorMessage()"
+      aria-live="polite"
+      data-testid="backfill-hint"
+    >
+      {{ errorMessage() ?? missingHint() }}
+    </p>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+      [disabled]="saving()"
+      (click)="cancel()"
+    >
+      取消
+    </button>
+    <button
+      type="submit"
+      form="checkin-backfill-form"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 wide:h-9"
+      [attr.aria-disabled]="!!missingHint() || saving()"
+      data-testid="backfill-submit"
+    >
+      {{ saving() ? '補登中…' : '補登到班' }}
+    </button>
+  </ng-container>
+</app-dialog-frame>

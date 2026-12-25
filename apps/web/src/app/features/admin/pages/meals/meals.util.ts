@@ -1,3 +1,4 @@
+import { TAIPEI_TIME_NOTE } from '@core/system-clock.service';
 import type { MealBatchRow, MealRosterRow } from '@core/meals.service';
 
 /**
@@ -236,7 +237,9 @@ export function mealRangeCsv(rows: readonly MealRosterRow[]): string {
         .map(csvCell)
         .join(','),
     );
-  return '\uFEFF' + ['日期,學生,訂餐,收費,單價,開帳單,備註', ...body].join('\r\n');
+  return (
+    '\uFEFF' + ['日期,學生,訂餐,收費,單價,開帳單,備註', ...body, TAIPEI_TIME_NOTE].join('\r\n')
+  );
 }
 
 /** 月總覽的一天（一天一列） */

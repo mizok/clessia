@@ -2463,6 +2463,22 @@ describe('B3 —— 報名的計費 API', () => {
       });
     });
 
+    it.each(['2026-02-01', '2026-13', '2026-2', '二月'])(
+      'periodMonth 只收 YYYY-MM：%s → 400 指出欄位（#3366）',
+      async (periodMonth) => {
+        const { app } = createApp();
+
+        const { status, body } = await preview(app, {
+          periodMonth,
+          effectiveFrom: '2026-02-15',
+          agreedAmount: 2800,
+        });
+
+        expect(status).toBe(400);
+        expect(JSON.stringify(body)).toContain('periodMonth');
+      },
+    );
+
     it('兩個期間來源都給 → 400，不要猜他想用哪一個', async () => {
       const { app } = createApp();
 
@@ -2544,12 +2560,11 @@ describe('B3 —— 報名的計費 API', () => {
       expect(enrollmentUpdates(updatedPayloads)).toHaveLength(0);
     });
 
-    it('沒有財務權限：金額原值送回（計費設定表單整包送）＋改備註／生效日照常', async () => {
+    it('沒有財務權限：金額原值送回（計費設定表單整包送）＋改備註照常', async () => {
       const { app, updatedPayloads } = createApp({ permissions: NO_FINANCE });
       const res = await patch(app, {
         agreedAmount: 3000,
         notes: '週三改週四',
-        effectiveFrom: '2026-10-01',
       });
       expect(res.status).toBe(200);
       expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({
@@ -2577,6 +2592,51 @@ describe('B3 —— 報名的計費 API', () => {
       const res = await patch(app, { agreedAmount: 0, adjustmentNote: '清寒' });
       expect(res.status).toBe(200);
       expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({ agreed_amount: 0 });
+    });
+  });
+
+  /**
+   * #3313（走查六 H22）：收款後用 PATCH 把開始日往前改，家長端缺席立刻變 18 次、帳單不變。
+   * 畫面本來就沒有開始日欄位；PATCH 不再收它（`.strict()`，跟 org-settings 同樣回 400 不默默吞掉）。
+   * 開始日要改走 R18：移除原報名再重報。
+   */
+  describe('PATCH /:id 不收開始日（#3313）', () => {
+    const ENROLLMENT_ID = '33333333-3333-4333-8333-333333333333';
+    const patch = (app: Hono, body: Record<string, unknown>) =>
+      app.request(`/api/enrollments/${ENROLLMENT_ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const enrollmentUpdates = <T extends { table: string }>(rows: T[]) =>
+      rows.filter((r) => r.table === 'enrollments');
+
+    it.each([
+      ['只帶開始日', { effectiveFrom: '2026-12-01' }],
+      ['夾在計費欄位裡', { billingMode: 'monthly', effectiveFrom: '2026-12-01' }],
+    ])('%s → 400，不寫', async (_label, body) => {
+      const { app, updatedPayloads } = createApp({
+        permissions: ['manage_students', 'manage_finance'],
+      });
+      const res = await patch(app, body);
+      expect(res.status).toBe(400);
+      expect(enrollmentUpdates(updatedPayloads)).toHaveLength(0);
+    });
+
+    it('計費設定對話框送的那組欄位照常 200', async () => {
+      const { app, updatedPayloads } = createApp({
+        permissions: ['manage_students', 'manage_finance'],
+      });
+      const res = await patch(app, {
+        billingMode: 'monthly',
+        feeTemplateId: null,
+        agreedAmount: 2800,
+        adjustmentNote: '兄弟同班',
+      });
+      expect(res.status).toBe(200);
+      const payload = enrollmentUpdates(updatedPayloads)[0]?.payload;
+      expect(payload).toMatchObject({ billing_mode: 'monthly', agreed_amount: 2800 });
+      expect(payload).not.toHaveProperty('effective_from');
     });
   });
 

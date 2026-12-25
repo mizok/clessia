@@ -1,4 +1,5 @@
 import { Directive, ElementRef, effect, inject, input, untracked } from '@angular/core';
+import { motionMs } from '@shared/utils/motion.util';
 
 /**
  * 換週／換日的「方向淡入」（#1641 項 3，設計稿 kb/wiki/architecture/motion.md「連點型控制項」）。
@@ -28,7 +29,6 @@ export function stepMotion(dir: StepDir): StepMotion {
 /** 超過這個時間的 motion 視為過期（元素重建時不重播） */
 const STALE_MS = 500;
 const DISTANCE_PX = 12;
-const DURATION_MS = 200;
 /** `--arrive` 沒定義時的退路（同 styles.css #1634 的值） */
 const ARRIVE_FALLBACK = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
@@ -60,7 +60,7 @@ export class StepMotionDirective {
         { opacity: 0, transform: `translateX(${from}px)` },
         { opacity: 1, transform: 'none' },
       ],
-      { duration: DURATION_MS, easing },
+      { duration: motionMs('--motion-enter'), easing },
     );
   }
 }

@@ -1,3 +1,4 @@
+import { addMonthsToDateString, getCurrentTaipeiDateString } from './taipei-date';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isCancelledSession, toSessionRows, type CancellableSession } from './cancelled-session';
@@ -44,6 +45,17 @@ export interface BuildLeaveAttendanceUpsertsInput {
   readonly enrollments: ReadonlyArray<LeaveAttendanceEnrollmentRow>;
 }
 
+/** 請假結束日最多到今天起幾個月（擁有者 12-25 R27，#3363）；更久的停課由行政辦停權 */
+const LEAVE_MAX_MONTHS = 3;
+
+/** 結束日超過上限 → 寫出最晚哪天；沒超過回 null。家長、行政、勾堂次的假同一支 */
+export function leaveTooFarError(endDate: string): string | null {
+  const latest = addMonthsToDateString(getCurrentTaipeiDateString(), LEAVE_MAX_MONTHS);
+  if (endDate <= latest) return null;
+  const [y, m, d] = latest.split('-').map(Number);
+  return `請假最晚只能請到 ${y}/${m}/${d}（今天起 ${LEAVE_MAX_MONTHS} 個月）`;
+}
+
 export function getLeaveValidationError(input: LeaveValidationInput): string | null {
   if (input.endDate < input.startDate) {
     return '結束日期不可早於開始日期';
@@ -58,7 +70,7 @@ export function getLeaveValidationError(input: LeaveValidationInput): string | n
     return '同一天請假的結束時間不可早於開始時間';
   }
 
-  return null;
+  return leaveTooFarError(input.endDate);
 }
 
 export function buildLeaveAttendanceUpserts(input: BuildLeaveAttendanceUpsertsInput) {

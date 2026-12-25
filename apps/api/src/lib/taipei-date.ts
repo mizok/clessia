@@ -61,3 +61,11 @@ export function addDaysToDateString(date: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+/** `date` 往後推 `months` 個月；那個月沒有這一天就取月底（11/30＋3 個月＝2/28） */
+export function addMonthsToDateString(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const last = new Date(Date.UTC(year, month - 1 + months + 1, 0));
+  last.setUTCDate(Math.min(day, last.getUTCDate()));
+  return last.toISOString().slice(0, 10);
+}

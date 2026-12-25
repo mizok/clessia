@@ -48,7 +48,6 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * 查詢支數固定（授權 1～3、報名、課、機構與分校模式、打卡、出勤、請假），不隨天數成長。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 366;
 
 const DayStateSchema = z.enum([
@@ -77,6 +76,11 @@ const DaySchema = z.object({
       className: z.string(),
       startTime: z.string().nullable(),
       status: z.string(),
+      /**
+       * 這堂的人工出勤紀錄（#3294）：老師點過名、或行政改過的；沒有紀錄是 null。
+       * 補登到班不覆蓋人工紀錄（#3227），補登對話框據此把這種堂標出來、預設不勾
+       */
+      attendance: z.enum(['present', 'absent', 'on_leave']).nullable(),
     }),
   ),
 });
@@ -165,8 +169,8 @@ app.openapi(
     request: {
       params: z.object({ id: DbUuidSchema }),
       query: z.object({
-        from: z.string().regex(DATE),
-        to: z.string().regex(DATE),
+        from: z.string().date(),
+        to: z.string().date(),
       }),
     },
     responses: {
@@ -402,6 +406,7 @@ app.openapi(
             className: s.className,
             startTime: s.startTime,
             status: s.status,
+            attendance: (markOf(s) ?? null) as 'present' | 'absent' | 'on_leave' | null,
           })),
         };
       });

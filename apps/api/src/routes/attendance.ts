@@ -407,8 +407,8 @@ app.openapi(
       query: z.object({
         campusId: DbUuidSchema.optional(),
         studentId: DbUuidSchema.optional(),
-        dateFrom: z.string().optional(),
-        dateTo: z.string().optional(),
+        dateFrom: z.string().date().optional(),
+        dateTo: z.string().date().optional(),
         status: AttendanceStatusSchema.optional(),
         page: z.coerce.number().min(1).default(1).optional(),
         pageSize: z.coerce.number().min(1).max(100).default(20).optional(),
@@ -1101,9 +1101,9 @@ app.openapi(
     summary: '取得課堂出勤摘要列表（by 日期）',
     request: {
       query: z.object({
-        date: z.string().optional(),
-        dateFrom: z.string().optional(),
-        dateTo: z.string().optional(),
+        date: z.string().date().optional(),
+        dateFrom: z.string().date().optional(),
+        dateTo: z.string().date().optional(),
         campusId: DbUuidSchema.optional(),
         courseIds: z.string().optional(),
         classIds: z.string().optional(),
@@ -1319,7 +1319,7 @@ app.openapi(
     request: {
       query: z.object({
         studentId: DbUuidSchema,
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        date: z.string().date(),
         /** 連試聽的堂一起列（櫃台代刷用，#3230）；請假預覽不帶 —— 試聽不能請假 */
         withTrial: z.enum(['true']).optional(),
       }),
@@ -1835,6 +1835,7 @@ app.openapi(
       modeOf: () => modeResult.mode,
       // 老師在名單上按「他到了」：一律人工標記（#1100 #52），不收前端參數
       source: 'manual',
+      hereForSessionId: toSessionRows<{ id?: string }>(ev.sessions as never)[0]?.id,
     });
     if (written.error) {
       return c.json({ error: '記錄到班失敗', message: written.error.message }, 500);

@@ -234,6 +234,8 @@ app.openapi(
             schema: z.object({
               status: z.enum(STATUSES).optional(),
               staffNote: z.string().trim().max(1000).nullable().optional(),
+              /** 標「已轉入」必帶：轉入建好的學生（#3314）。沒帶或不存在＝400 */
+              studentId: DbUuidSchema.optional(),
             }),
           },
         },
@@ -243,6 +245,10 @@ app.openapi(
       200: {
         description: '成功',
         content: { 'application/json': { schema: z.object({ data: ApplicationSchema }) } },
+      },
+      400: {
+        description: '標「已轉入」沒帶學生，或學生不存在',
+        content: { 'application/json': { schema: ErrorSchema } },
       },
       404: {
         description: '不存在或不在範圍內',
@@ -266,6 +272,21 @@ app.openapi(
       .eq('id', id)
       .maybeSingle();
     if (!before || !visible(before as Row, getCampusScope(c))) return notFound();
+
+    // #3314：「已轉入」只能是真的轉了——學生建好了才標，手動改不行
+    if (body.status === 'converted') {
+      const { data: student } = body.studentId
+        ? await supabase
+            .from('students')
+            .select('id')
+            .eq('org_id', orgId)
+            .eq('id', body.studentId)
+            .maybeSingle()
+        : { data: null };
+      if (!student) {
+        return c.json({ error: '標已轉入要先建好學生', code: 'CONVERTED_NEEDS_STUDENT' }, 400);
+      }
+    }
 
     const patch: Record<string, unknown> = {};
     if (body.status !== undefined) patch['status'] = body.status;

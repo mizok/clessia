@@ -260,6 +260,7 @@
       <app-leave-form-dialog
         [student]="{ id: child.id, name: child.name }"
         [create]="createLeave"
+        [preview]="previewLeave"
         [preset]="leavePreset"
         (closed)="onLeaveClosed($event)"
       />
