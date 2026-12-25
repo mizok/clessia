@@ -156,6 +156,40 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
     });
   });
 
+  it('試聽：到班格與隨堂清單都標「試聽」，不進「沒到」的數字，月份摘要另寫一項（#3341）', () => {
+    const day = (date: string, state: 'unconfirmed' | 'absent' | 'came') => ({
+      date,
+      state,
+      dailyCheckin: true,
+      trial: true,
+      sessions: [],
+    });
+    render([
+      {
+        ...dailyA,
+        days: [day('2026-12-01', 'came'), day('2026-12-02', 'unconfirmed')],
+        summary: { due: 0, came: 0, absentDates: [] },
+      },
+    ]);
+    const cells = [...el().querySelectorAll('[role="listitem"]')];
+    expect(cells.map((c) => [...c.children].map(text).join(' '))).toEqual([
+      '12/1 試聽 到',
+      '12/2 試聽 未確認',
+    ]);
+    expect(cells[1]!.getAttribute('title')).toContain('試聽 未確認');
+    expect(monthHeads()).toEqual(['12 月｜試聽 2']);
+
+    render([
+      {
+        ...perSessionB,
+        sessions: [{ ...row('2026-12-03', '國中理化', 'absent'), trial: true }],
+      },
+    ]);
+    expect(rows()).toEqual(['12/3 週四｜國中理化 試聽 19:00–20:30｜沒到']);
+    expect(headline()).toBe('');
+    expect(monthHeads()).toEqual(['12 月｜試聽 1']);
+  });
+
   describe('隨堂清單', () => {
     it('一堂一列：日期＋星期、班名＋時段、結果；新的在上，未來的結果欄空白', () => {
       render([perSessionB]);
