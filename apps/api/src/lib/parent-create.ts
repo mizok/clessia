@@ -108,6 +108,7 @@ async function enrollStudent(
     orgId: input.orgId,
     classId: enroll.classId,
     studentIds: [studentId],
+    effectiveFrom: input.today!,
   });
   if (seats.status === 'not-found') return { status: 'class-not-found' };
   if (input.scope !== null && !input.scope.includes(seats.campusId)) {
