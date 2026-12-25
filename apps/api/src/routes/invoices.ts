@@ -1789,6 +1789,8 @@ app.openapi(
                       .array(z.object({ itemId: DbUuidSchema, amount: z.number().int() }))
                       .max(100)
                       .optional(),
+                    /** 沒給＝沿用原本的繳費期限（逾期就還是逾期）；改的話不能早於今天 */
+                    dueDate: z.string().date().optional(),
                   }),
                   z.object({ kind: z.literal('remove') }),
                 ])
@@ -1858,6 +1860,7 @@ app.openapi(
                 amounts: Object.fromEntries(
                   (pending.amounts ?? []).map((a) => [a.itemId, a.amount]),
                 ),
+                dueDate: pending.dueDate,
               }
             : (pending ?? null),
       });
@@ -1871,6 +1874,8 @@ app.openapi(
         return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
       case 'bad-amounts':
         return c.json({ error: '重開的金額不對，合計不能小於 0', code: 'BAD_AMOUNTS' }, 400);
+      case 'bad-due-date':
+        return c.json({ error: '繳費期限不能改成今天以前', code: 'BAD_DUE_DATE' }, 400);
       case 'blocked':
         return c.json({ error: voidBlockMessage(r.reason, r.net), code: r.reason }, 409);
       case 'choice-required':

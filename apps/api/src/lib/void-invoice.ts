@@ -15,7 +15,6 @@ import {
   type RemovalBlock,
   type RemoveResult,
 } from './remove-enrollment';
-import { addDaysToDateString } from './taipei-date';
 
 /** 這張作廢後就沒有帳單可以收錢的待繳費報名 */
 export interface PendingEnrollment {
@@ -90,8 +89,12 @@ export async function previewVoid(
 }
 
 export type VoidChoice =
-  /** 照原內容重開一張；`amounts` 是改過金額的明細 */
-  | { readonly kind: 'reopen'; readonly amounts: Readonly<Record<string, number>> }
+  /** 照原內容重開一張；`amounts` 是改過金額的明細，`dueDate` 沒給就沿用原本的 */
+  | {
+      readonly kind: 'reopen';
+      readonly amounts: Readonly<Record<string, number>>;
+      readonly dueDate?: string;
+    }
   /** 他不報了：走移除報名（R18，#3280） */
   | { readonly kind: 'remove' };
 
@@ -103,6 +106,7 @@ export type VoidOutcome =
   /** 說了怎麼辦，但已經沒有這種報名（剛被移除或收了錢） */
   | { readonly status: 'choice-stale' }
   | { readonly status: 'bad-amounts' }
+  | { readonly status: 'bad-due-date' }
   | { readonly status: 'removal-blocked'; readonly reason: RemovalBlock | 'changed' }
   | {
       readonly status: 'done';
@@ -208,9 +212,8 @@ export async function voidInvoice(
         };
       }
 
-      const reopened =
-        choice?.kind === 'reopen' ? await reopenInvoice(db, input, choice.amounts) : null;
-      if (reopened === 'bad-amounts') return { status: 'bad-amounts' };
+      const reopened = choice?.kind === 'reopen' ? await reopenInvoice(db, input, choice) : null;
+      if (typeof reopened === 'string') return { status: reopened };
       await db.query(
         `update public.invoices set voided_at = now(), voided_by = $3, void_reason = $4
           where id = $1 and org_id = $2`,
@@ -241,7 +244,7 @@ async function reopenInvoice(
     readonly reason: string;
     readonly today: string;
   },
-  amounts: Readonly<Record<string, number>>,
+  { amounts, dueDate: newDueDate }: Extract<VoidChoice, { kind: 'reopen' }>,
 ) {
   const { orgId, userId, invoiceId, reason, today } = input;
   const { rows: items } = await db.query<{ id: string; amount: number }>(
@@ -254,17 +257,14 @@ async function reopenInvoice(
   const total = items.reduce((sum, item) => sum + amountOf(item), 0);
   if (Object.keys(amounts).some((id) => !known.has(id)) || total < 0) return 'bad-amounts' as const;
 
-  const { rows: heads } = await db.query<{ due_date: string | null; days: number | null }>(
-    `select i.due_date::text as due_date, o.invoice_due_days as days
-       from public.invoices i join public.organizations o on o.id = i.org_id where i.id = $1`,
+  const { rows: heads } = await db.query<{ due_date: string | null }>(
+    'select due_date::text as due_date from public.invoices where id = $1',
     [invoiceId],
   );
-  const head = heads[0]!;
-  // 原期限還沒到就沿用；過了的話一開出來就逾期，照機構的天數重算
-  const dueDate =
-    head.due_date && head.due_date >= today
-      ? head.due_date
-      : addDaysToDateString(today, Number(head.days ?? 14));
+  // 沿用原期限，原本逾期就還是逾期（擁有者 12-25）；要延由行政改，改的那天不能是過去
+  const oldDueDate = heads[0]!.due_date;
+  const dueDate = newDueDate ?? oldDueDate;
+  if (dueDate !== oldDueDate && dueDate! < today) return 'bad-due-date' as const;
   const { rows: created } = await db.query<{ id: string }>(
     `insert into public.invoices (org_id, student_id, issued_at, due_date, note, created_by)
      select org_id, student_id, $2::date, $3::date, note, $4 from public.invoices where id = $1

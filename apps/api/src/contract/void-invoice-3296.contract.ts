@@ -328,8 +328,8 @@ run('作廢帳單（#898、#3296）', () => {
       data: { id: old, status: 'void' },
       reopened: { status: 'unpaid', total: 6800, note: '分兩次繳', issuedAt: day },
     });
-    // 原期限過了：重開的不能一開出來就逾期
-    expect(res.reopened.dueDate > day).toBe(true);
+    // 原本逾期就還是逾期
+    expect(res.reopened.dueDate).toBe(past);
     const fresh = await itemsOf(res.reopened.id);
     expect(fresh.map((i) => [i.type, i.amount, i.enrollment_id, i.note])).toEqual([
       ['session_pack', 3500, math, '開錯金額'],
@@ -367,6 +367,39 @@ run('作廢帳單（#898、#3296）', () => {
     const res = await voidIt(old, { kind: 'reopen', amounts: [{ itemId: item!.id, amount: 0 }] });
     expect(res.reopened).toMatchObject({ total: 0, dueDate: due });
     expect(await statusOf('enrollments', e)).toBe('active');
+  });
+
+  it('重開時改期限：用新的那天，今天可以；原本沒有期限的照樣沒有', async () => {
+    for (const dueDate of [day, addDaysToDateString(day, 10)]) {
+      const e = await enroll(fx.math);
+      const old = await bill([['tuition', 3000, e]]);
+      await q('update invoices set due_date = $2 where id = $1', [old, past]);
+      const res = await voidIt(old, { kind: 'reopen', dueDate });
+      expect(res).toMatchObject({ status: 200, reopened: { dueDate } });
+      await q("update enrollments set status = 'void' where id = $1", [e]);
+    }
+    const e = await enroll(fx.math);
+    const old = await bill([['tuition', 3000, e]]);
+    await q('update invoices set due_date = null where id = $1', [old]);
+    const res = await voidIt(old, { kind: 'reopen' });
+    expect(res).toMatchObject({ status: 200, reopened: { dueDate: null } });
+  });
+
+  it('期限改成今天以前、或不是日期：400，整筆不動；照送原本的過期日可以', async () => {
+    const e = await enroll(fx.math);
+    const old = await bill([['tuition', 3000, e]]);
+    await q('update invoices set due_date = $2 where id = $1', [old, past]);
+    expect(
+      await voidIt(old, { kind: 'reopen', dueDate: addDaysToDateString(day, -1) }),
+    ).toMatchObject({ status: 400, code: 'BAD_DUE_DATE' });
+    expect(await voidIt(old, { kind: 'reopen', dueDate: '2026-02-30' })).toMatchObject({
+      status: 400,
+    });
+    expect(await invoiceOf(old)).toEqual({ voided: false, total: 3000 });
+    expect(await voidIt(old, { kind: 'reopen', dueDate: past })).toMatchObject({
+      status: 200,
+      reopened: { dueDate: past },
+    });
   });
 
   it('重開的金額不對（合計負數、不是這張的明細）：整筆不動', async () => {

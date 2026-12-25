@@ -53,11 +53,13 @@ export interface VoidPreview {
   readonly lastClassWithCard: boolean;
 }
 
-/** 待繳費的報名怎麼辦：重開一張（`amounts` 只帶改過的），或他不報了 */
+/** 待繳費的報名怎麼辦：重開一張（只帶改過的），或他不報了 */
 export type VoidPendingChoice =
   | {
       readonly kind: 'reopen';
       readonly amounts: ReadonlyArray<{ readonly itemId: string; readonly amount: number }>;
+      /** 改過才帶；沒帶＝沿用原本的繳費期限 */
+      readonly dueDate?: string;
     }
   | { readonly kind: 'remove' };
 
