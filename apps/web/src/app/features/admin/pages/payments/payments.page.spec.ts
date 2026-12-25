@@ -30,6 +30,7 @@ import { SystemClockService } from '@core/system-clock.service';
 
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
 import { PaymentsPage } from './payments.page';
+import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { ReferenceDataService } from '@core/reference-data.service';
 
 const invoice = (overrides?: Partial<Invoice>): Invoice => ({
@@ -2617,6 +2618,28 @@ describe('PaymentsPage', () => {
       expect(
         (fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status'),
       ).toBeNull();
+    });
+
+    // #3408：VT 期間點擊會被吞，切回來那次是系統自己重抓，不能包
+    it('分頁常駐：回來的安靜重讀直接換上資料、不跑 view transition（清單與展開中的章）；收款後照跑', async () => {
+      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x1' })])));
+      component['onChapterToggle']('dueSoon', true);
+      await render();
+      const vt = stubViewTransition();
+      try {
+        component.onTabPause();
+        invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x2' })])));
+        component.onTabResume();
+        await render();
+        expect(component['chapters']().dueSoon.rows.map((r) => r.id)).toEqual(['x2']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        component['refreshAll']();
+        await render();
+        expect(vt.start).toHaveBeenCalled();
+      } finally {
+        vt.restore();
+      }
     });
 
     it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {
