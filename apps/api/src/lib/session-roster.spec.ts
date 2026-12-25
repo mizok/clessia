@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { classEndedError, countEnrolledOn, isClassEnded, tallyAttendance } from './session-roster';
+import {
+  classEndedError,
+  countEnrolledOn,
+  isClassEnded,
+  isPastClassEnd,
+  tallyAttendance,
+} from './session-roster';
 
 const enrollment = (classId: string, from: string, to: string | null) => ({
   classId,
@@ -122,9 +128,21 @@ describe('isClassEnded／classEndedError（#3367）', () => {
   });
 
   it('訊息寫出哪天結束', () => {
-    expect(classEndedError('2027-02-10')).toEqual({
+    expect(classEndedError('2027-02-10', '2027-02-11')).toEqual({
       error: '這班 2/10 已結束',
       code: 'CLASS_ENDED',
+    });
+  });
+
+  it('還沒結束的班：開始日最晚到結束當天，超過講的是開始日（#3392）', () => {
+    expect(isPastClassEnd('2027-02-10', '2027-02-10', '2027-02-01')).toBe(false);
+    expect(isPastClassEnd('2027-02-10', '2027-02-11', '2027-02-01')).toBe(true);
+    expect(isPastClassEnd(null, '2027-02-11', '2027-02-01')).toBe(false);
+    // 開始日往前補也救不了已結束的班
+    expect(isPastClassEnd('2027-02-10', '2027-02-01', '2027-02-11')).toBe(true);
+    expect(classEndedError('2027-02-10', '2027-02-10')).toEqual({
+      error: '這班 2/10 結束，開始日不能晚於 2/10',
+      code: 'ENROLLMENT_AFTER_CLASS_END',
     });
   });
 });

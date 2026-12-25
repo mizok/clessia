@@ -3,7 +3,7 @@ title: 學生報名
 summary: 管理員直接將學生加入開課班（跳過申請流程），適用現場報名、老生加報、特殊例外。
 category: spec
 status: active
-updated: 2026-12-11
+updated: 2026-12-25
 tags: [specs, admin, enrollment]
 ---
 
@@ -32,7 +32,7 @@ tags: [specs, admin, enrollment]
    **只拿合得上的那筆**（#2924 A14）：學生與班都選了才判；那筆報名的班跟這次的班**年級有交集**（任一班沒標年級不算），
    期繳方案的期制裡要有**涵蓋生效起的期**；不合就往前找，都不合方案留空。預選後換班會重判（合不上就清掉）；
    行政自己挑的方案換班不動
-4. 設定生效起迄日期
+4. 設定生效起迄日期（生效起不能晚於班的結束日，#3392，[[rules/enrollment-rules]] §11）
 5. 談定金額（選填，只有 `manage_finance` 看得到）：留白＝照方案；跟方案不同（含免費填 0）要寫原因
 6. **一律開單**（擁有者 12-07，[[rules/enrollment-rules]] §6）—— 原本的「繳費單：建立／不建立」拿掉了：
    - Enrollment 建成 `pending_payment`，**同一個交易**開第一期帳單（明細綁 `enrollment_id`），
