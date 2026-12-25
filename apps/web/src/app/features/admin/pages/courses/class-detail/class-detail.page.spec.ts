@@ -575,6 +575,30 @@ describe('ClassDetailPage', () => {
     });
   });
 
+  it('計費設定：沒有財務管理的看不到，退班與移除照常（#3373）', () => {
+    const labels = () => {
+      const c = component as unknown as {
+        selectedEnrollment: { set(e: unknown): void };
+        actionMenuItems(): { label?: string }[];
+      };
+      c.selectedEnrollment.set({ id: 'e1', status: 'active' });
+      return c
+        .actionMenuItems()
+        .map((i) => i.label)
+        .filter((l) => l && ['計費設定', '退班', '移除'].includes(l));
+    };
+    expect(labels()).toEqual(['計費設定', '退班', '移除']);
+    hasPermission.mockImplementation((p) => p !== 'manage_finance');
+    try {
+      (
+        component as unknown as { selectedEnrollment: { set(e: unknown): void } }
+      ).selectedEnrollment.set(null);
+      expect(labels()).toEqual(['退班', '移除']);
+    } finally {
+      hasPermission.mockImplementation(() => true);
+    }
+  });
+
   describe('移除前先問（#3280）', () => {
     const remove = (data: unknown) => {
       const open = vi

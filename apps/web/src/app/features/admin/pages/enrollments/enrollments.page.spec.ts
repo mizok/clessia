@@ -60,12 +60,12 @@ function enrollment(overrides: Partial<Enrollment> = {}): Enrollment {
 }
 
 /** 報名入口依 manage_students 畫不畫（#2924 A3） */
-let permissions = ['manage_students'];
+let permissions = ['manage_students', 'manage_finance'];
 const authStub = { hasPermission: (p: string) => permissions.includes(p) };
 
 describe('EnrollmentsPage', () => {
   afterEach(() => {
-    permissions = ['manage_students'];
+    permissions = ['manage_students', 'manage_finance'];
   });
 
   let fixture: ComponentFixture<EnrollmentsPage>;
@@ -1019,6 +1019,18 @@ describe('EnrollmentsPage', () => {
       await setup([enrollment({ status: 'withdrawal', effectiveTo: ago(3) })]);
       openMenu();
       expect(items().map((i) => i.label)).toEqual(['到班級詳情']);
+    });
+
+    it('沒有財務管理：⋯ 裡沒有計費設定（#3373）', async () => {
+      const before = permissions;
+      permissions = ['manage_students'];
+      try {
+        await setup([enrollment({ status: 'active' })]);
+        component['menuRow'].set(enrollment({ status: 'active' }));
+        expect(component['rowMenuItems']().map((i) => i.label)).toEqual(['終止報名', '到班級詳情']);
+      } finally {
+        permissions = before;
+      }
     });
 
     it('計費設定開的是班級頁那支 EnrollmentBillingDialog，存了就重抓', async () => {

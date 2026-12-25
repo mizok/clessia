@@ -772,10 +772,18 @@ describe('StudentDetailPage', () => {
       expect(rows[1].textContent).toContain('景美分校');
     });
 
-    it('沒有計費模式：範圍內的列有「設定計費」，範圍外的列沒有（寫入 API 會擋）', async () => {
-      const rows = await render({ billingMode: null });
-      expect(rows[0].textContent).toContain('設定計費');
-      expect(rows[1].textContent).not.toContain('設定計費');
+    it('沒有計費模式：範圍內的列有「設定計費」，範圍外的列沒有；沒有財務管理的都沒有（#3373）', async () => {
+      expect(
+        (await render({ billingMode: null })).map((r) => r.textContent!.includes('設定計費')),
+      ).toEqual([false, false]);
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        const rows = await render({ billingMode: null });
+        expect(rows[0].textContent).toContain('設定計費');
+        expect(rows[1].textContent).not.toContain('設定計費');
+      } finally {
+        permissions = ['manage_students'];
+      }
     });
 
     it('分校清單讀失敗：判不出範圍就全當範圍內，列照常可點（讓 API 決定）', async () => {

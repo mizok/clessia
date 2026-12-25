@@ -22,7 +22,7 @@ function appWith(failTable: string | null, pool?: { query: (...a: unknown[]) => 
   const supabase = {
     from(table: string) {
       const query: Record<string, unknown> = {};
-      for (const m of ['select', 'eq', 'order', 'not', 'neq', 'in']) query[m] = () => query;
+      for (const m of ['select', 'eq', 'order', 'not', 'neq', 'in', 'or']) query[m] = () => query;
       const result = (data: unknown) =>
         table === failTable ? { data: null, error: BOOM } : { data, error: null };
       query['maybeSingle'] = () =>

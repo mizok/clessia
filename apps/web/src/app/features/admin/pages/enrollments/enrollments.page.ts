@@ -123,7 +123,8 @@ export class EnrollmentsPage {
 
   private readonly enrollmentsService = inject(EnrollmentsService);
   /** 報名 API 要 manage_students（#2924 A3）：沒有就不畫「直接報名」 */
-  protected readonly canEnroll = inject(AuthService).hasPermission('manage_students');
+  private readonly auth = inject(AuthService);
+  protected readonly canEnroll = this.auth.hasPermission('manage_students');
   /** 手機（<640）搜尋那一行的 ⋯（#3157 手機減法：直接報名折）；桌機是工具列那顆，見模板 */
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly mobilePageMenuItems: MenuItem[] = [
@@ -159,7 +160,10 @@ export class EnrollmentsPage {
     // 退班／作廢是終態，API 會擋（TERMINAL_STATE），不給按
     if (['withdrawal', 'void'].includes(e.status)) return [toClass];
     return [
-      { label: '計費設定', command: () => this.openBillingDialog(e) },
+      // 沒有財務管理的看不到（R36，#3373）
+      ...(this.auth.hasPermission('manage_finance')
+        ? [{ label: '計費設定', command: () => this.openBillingDialog(e) }]
+        : []),
       { label: '終止報名', command: () => this.confirmEnd(e) },
       toClass,
     ];
