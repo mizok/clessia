@@ -1017,18 +1017,6 @@ describe('EnrollmentsPage', () => {
       expect(items().map((i) => i.label)).toEqual(['到班級詳情']);
     });
 
-    it('沒有財務管理：⋯ 裡沒有計費設定（#3373）', async () => {
-      const before = permissions;
-      permissions = ['manage_students'];
-      try {
-        await setup([enrollment({ status: 'active' })]);
-        component['menuRow'].set(enrollment({ status: 'active' }));
-        expect(component['rowMenuItems']().map((i) => i.label)).toEqual(['終止報名', '到班級詳情']);
-      } finally {
-        permissions = before;
-      }
-    });
-
     it('計費設定開的是班級頁那支 EnrollmentBillingDialog，存了就重抓', async () => {
       await setup();
       const open = dialogOpen().mockReturnValue({ onClose: of(enrollment()) } as never);
@@ -1063,11 +1051,11 @@ describe('EnrollmentsPage', () => {
       );
     });
 
-    it('沒有財務管理權限：看不到「退班」（R23）', async () => {
+    it('沒有財務管理權限：看不到「計費設定」「退班」（R36、R23）', async () => {
       permissions = ['manage_students'];
       await setup();
       openMenu();
-      expect(items().map((i) => i.label)).toEqual(['計費設定', '到班級詳情']);
+      expect(items().map((i) => i.label)).toEqual(['到班級詳情']);
     });
   });
 
