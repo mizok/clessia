@@ -16,7 +16,7 @@ import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
-import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
+import { notifyNewApplication, notifyPaymentReported, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
 import { logAudit } from '../utils/audit';
 
@@ -413,6 +413,39 @@ export function createChildDb(
         studentName: row.students?.name ?? '',
         campusId: cls.campus_id,
         className: cls.name,
+      });
+      return true;
+    },
+
+    /**
+     * 家長回報已轉帳之後通知該分校的財務管理員（R25，#3352）。窄能力，同 `notifyRenewalRequest`：
+     * 回報要是 scope 內孩子的、同 org 的，對不上就不發、回 false；帳單、學生、金額、末五碼從 DB 讀，不吃呼叫端。
+     */
+    async notifyPaymentReported(reportId: string): Promise<boolean> {
+      if (writableIds.length === 0) return false;
+      const { data, error } = await supabase
+        .from('payment_reports')
+        .select('id, invoice_id, student_id, amount, last5, students(name)')
+        .eq('org_id', orgId)
+        .eq('id', reportId)
+        .in('student_id', writableIds)
+        .maybeSingle();
+      const row = data as unknown as {
+        invoice_id: string;
+        student_id: string;
+        amount: number | string | null;
+        last5: string | null;
+        students: { name?: string } | null;
+      } | null;
+      if (error || !row) return false;
+      await notifyPaymentReported(supabase, {
+        orgId,
+        invoiceId: row.invoice_id,
+        reportId,
+        studentId: row.student_id,
+        studentName: row.students?.name ?? '',
+        amount: row.amount === null ? null : Number(row.amount),
+        last5: row.last5,
       });
       return true;
     },

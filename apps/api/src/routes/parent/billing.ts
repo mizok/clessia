@@ -6,7 +6,6 @@ import { isOpenInvoice } from '../../lib/invoice-status';
 import { remainingSessions } from '../../lib/session-pack';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
-import { notifyPaymentReported } from '../../lib/notify-events';
 import { waitUntilFrom } from '../../lib/wait-until';
 import { paymentInfoEntries } from '../../lib/payment-info';
 import type { ChildDb } from '../../lib/child-db';
@@ -707,15 +706,7 @@ app.openapi(
     if (error || !data) return c.json({ error: '回報失敗', code: 'SERVER_ERROR' }, 500);
     const row = data as Record<string, unknown>;
     // R25 ①（#3352）：回報寫進去之後才通知；通知失敗只記 log，不讓回報失敗
-    const job = notifyPaymentReported(c.get('supabase'), {
-      orgId: c.get('orgId'),
-      invoiceId,
-      reportId: row['id'] as string,
-      studentId: invoice.studentId,
-      studentName: invoice.studentName ?? '',
-      amount: row['amount'] === null ? null : Number(row['amount']),
-      last5: (row['last5'] as string | null) ?? null,
-    });
+    const job = childDb.notifyPaymentReported(row['id'] as string);
     const wu = waitUntilFrom(c);
     if (wu) wu(job);
     else await job;
