@@ -15,6 +15,7 @@ import {
 
 const KIND_LABELS: Record<NotificationKind, string> = {
   contact_book_published: '聯絡簿發布',
+  arrival_notice: '到班通知',
   invoice_due: '帳單即將到期',
   invoice_overdue: '帳單逾期',
   enrollment_approved: '報名核准',

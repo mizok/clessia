@@ -12,9 +12,10 @@ import {
 const at = (local: string) => new Date(`${local}:00+08:00`);
 
 describe('推播矩陣（R46，#3399）', () => {
-  it('可以關的：家長五種、學生只有聯絡簿；停課調課不在裡面', () => {
+  it('可以關的：家長六種、學生只有聯絡簿；停課調課不在裡面', () => {
     expect(mutableKindsFor('parent')).toEqual([
       'contact_book_published',
+      'arrival_notice',
       'invoice_due',
       'invoice_overdue',
       'enrollment_approved',

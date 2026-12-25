@@ -1,5 +1,6 @@
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
 import { completeTakenSessions } from '../lib/session-completion';
+import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { createMiddleware } from 'hono/factory';
@@ -322,6 +323,8 @@ const BatchSessionActionResponseSchema = z.object({
   processableIds: z.array(DbUuidSchema),
   conflicts: z.array(BatchSessionConflictSchema),
   dryRun: z.boolean(),
+  /** 只有復課會帶：出勤回補失敗幾位（#3229）。沒帶＝沒有失敗；null＝有失敗但不知道幾位 */
+  attendanceBackfillFailed: z.number().int().nullable().optional(),
 });
 
 const GenerateSessionsResponseSchema = z.object({
@@ -3540,6 +3543,7 @@ app.openapi(
     const updated = processableIds.length;
     const skipped = conflicts.length + missingCount;
 
+    let attendanceBackfillFailed: number | null | undefined;
     if (!dryRun && updated > 0) {
       const { error: reopenError } = await supabase
         .from('sessions')
@@ -3554,6 +3558,13 @@ app.openapi(
 
       // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
       await completeTakenSessions(supabase, orgId, processableIds);
+
+      // #3229：停課期間刷過卡的在籍者補出勤
+      attendanceBackfillFailed = await fillUncancelledAttendance(
+        supabase,
+        orgId,
+        targetSessions.filter((session) => processableIds.includes(session.id)),
+      );
 
       // #1693：這支不寫流水，通知照樣發（Q3）
       const batchId = crypto.randomUUID();
@@ -3592,6 +3603,7 @@ app.openapi(
         processableIds,
         conflicts,
         dryRun,
+        attendanceBackfillFailed,
       },
       200,
     );

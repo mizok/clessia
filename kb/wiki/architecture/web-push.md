@@ -211,6 +211,9 @@ ALTER TABLE public.organizations
   `sent_at`／`attempts`／`last_error` 改名成 `push_updated_at`／`push_attempts`／`push_error`。上面的 SQL 是第一版的原樣，現況以 migration 為準。
   **沒開推播的家長也有通知**（通知中心算未讀）；**偏好只管推播**（Q-a），關掉的那一類照樣有通知、只是 `skipped`。
   哪些推、哪些可以關只有一份：`apps/api/src/lib/push-policy.ts`（R46，#3399），對照表見 [[specs/parent/notifications]]。
+- **事件當下直送（#3276 到班通知）**：不等排程，寫好那幾則就走 `pushNotifications(pool, ids)` ——
+  跟排程同一套標 skipped（沒訂閱、偏好關掉）→ `claim`（多一個 ids 過濾，夜間不認領）→ `send` → `writeBack`；送失敗或夜間的留 `pending`，由每分鐘那條 Cron 送。
+  背景（`waitUntil`）跑，請求的池回應後已關，所以自己開一個 `max: 1` 的小池（同 `internal-push`）。
 - **偏好和發送紀錄都帶 `role`，訂閱不帶**：通知權限是一台裝置一個網站給的，跟現在用哪個身分無關；
   同一台裝置上「以家長身分收繳費提醒」「以老師身分收課務異動」靠 `role` 分開。第一版只會寫 `parent`。
 - **保留期**：每次 run 順手刪 `created_at` 超過 90 天的列（Q4）。刪掉後同一個去重鍵理論上可以再排入，

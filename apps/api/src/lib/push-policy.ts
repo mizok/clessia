@@ -10,6 +10,8 @@ export const PUSH_MATRIX = {
   /** 停課、調課、改時間、恢復、加開、補課 */
   schedule_change: { mutable: false, roles: ['parent', 'student'] },
   contact_book_published: { mutable: true, roles: ['parent', 'student'] },
+  /** 孩子到班與取消更正（#3276）；寫完直送，不等排程 */
+  arrival_notice: { mutable: true, roles: ['parent'] },
   invoice_due: { mutable: true, roles: ['parent'] },
   invoice_overdue: { mutable: true, roles: ['parent'] },
   enrollment_approved: { mutable: true, roles: ['parent'] },

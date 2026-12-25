@@ -252,6 +252,7 @@ describe('通知偏好', () => {
       role: 'parent',
       preferences: [
         { kind: 'contact_book_published', enabled: true },
+        { kind: 'arrival_notice', enabled: true },
         { kind: 'invoice_due', enabled: false },
         { kind: 'invoice_overdue', enabled: true },
         { kind: 'enrollment_approved', enabled: true },

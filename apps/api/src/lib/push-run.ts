@@ -212,7 +212,12 @@ const USER_DISABLED = `(
  * 或這一類的偏好關掉（偏好只管推播，Q-a）。
  * 先做這步，認領就只會拿到真的要推的 —— 不佔 K 的名額。
  */
-async function skipUnreachable(db: PoolClient, orgs: Orgs): Promise<number> {
+async function skipUnreachable(
+  db: PoolClient,
+  orgs: Orgs,
+  /** 只看這幾則（直送）；`null`＝全部 */
+  ids: readonly string[] | null = null,
+): Promise<number> {
   const { rowCount } = await db.query(
     `UPDATE notifications n SET push_status = 'skipped', push_updated_at = now(),
        push_error = CASE
@@ -223,13 +228,14 @@ async function skipUnreachable(db: PoolClient, orgs: Orgs): Promise<number> {
          ) THEN 'NO_SUBSCRIPTION'
          ELSE 'PUSH_DISABLED' END
      WHERE n.push_status = 'pending' AND ($1::uuid[] IS NULL OR n.org_id = ANY($1))
+       AND ($4::uuid[] IS NULL OR n.id = ANY($4))
        AND (NOT (n.role::text = ANY($2))
             OR ${USER_DISABLED}
             OR NOT EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id = n.user_id AND s.org_id = n.org_id)
             OR EXISTS (SELECT 1 FROM notification_preferences np
                        WHERE np.user_id = n.user_id AND np.org_id = n.org_id AND np.role = n.role
                          AND np.kind = n.kind AND NOT np.enabled AND np.kind::text = ANY($3)))`,
-    [orgs, PUSH_ENABLED_ROLES, MUTABLE_KINDS],
+    [orgs, PUSH_ENABLED_ROLES, MUTABLE_KINDS, ids],
   );
   return rowCount ?? 0;
 }
@@ -257,6 +263,8 @@ async function claim(
   batchSize: number,
   orgs: Orgs,
   quiet: boolean,
+  /** 只認領這幾則（事件當下直送，`pushNotifications`）；`null`＝排程照佇列順序 */
+  ids: readonly string[] | null = null,
 ): Promise<{ jobs: Job[]; skipped: number }> {
   const { rows } = await db.query<PendingRow>(
     `SELECT d.id, d.payload, s.id AS sub_id, s.endpoint, s.p256dh, s.auth
@@ -265,12 +273,13 @@ async function claim(
            WHERE push_status = 'pending' AND ($2::uuid[] IS NULL OR org_id = ANY($2))
              AND role::text = ANY($3)
              AND (NOT $4::boolean OR payload->>'nightPush' = 'true')
+             AND ($6::uuid[] IS NULL OR id = ANY($6))
              AND (push_attempts = 0 OR push_updated_at < now() - make_interval(mins => $5))
            ORDER BY urgent DESC, created_at, id LIMIT $1
            FOR UPDATE SKIP LOCKED) d
      LEFT JOIN push_subscriptions s ON s.user_id = d.user_id AND s.org_id = d.org_id
      ORDER BY d.urgent DESC, d.created_at, d.id`,
-    [batchSize, orgs, PUSH_ENABLED_ROLES, quiet, RETRY_AFTER_MINUTES],
+    [batchSize, orgs, PUSH_ENABLED_ROLES, quiet, RETRY_AFTER_MINUTES, ids],
   );
 
   // 依佇列順序把整則（含它所有裝置）放進這一批，直到裝置數用完；一則不拆到兩次 run
@@ -305,13 +314,12 @@ async function claim(
   return { jobs, skipped: noSubscription.length };
 }
 
+/** 送出要的：VAPID 金鑰與 `sub`（`runPush` 從 `opts.push` 拿，直送由呼叫端給）＋測試替身 */
+type SendOptions = NonNullable<PushRunOptions['push']> & Pick<PushRunOptions, 'send' | 'now'>;
+
 /** 送出（**交易外**）：每一次 fetch 都有逾時，推播服務再慢也不會讓任何交易或鎖跟著等 */
-async function send(
-  jobs: readonly Job[],
-  push: NonNullable<PushRunOptions['push']>,
-  opts: PushRunOptions,
-) {
-  const doSend = opts.send ?? ((url, init) => fetch(url, init));
+async function send(jobs: readonly Job[], push: SendOptions) {
+  const doSend = push.send ?? ((url, init) => fetch(url, init));
   const auths = new Map<string, Promise<string>>(); // 每個推播服務一次 run 簽一次
   return Promise.all(
     jobs.map(async ({ deliveryId, row }) => {
@@ -471,7 +479,30 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
     };
   }
   // jobs 非空代表有認領，認領只在 opts.push 有值時做
-  const outcomes = await send(jobs, opts.push!, opts);
+  const outcomes = await send(jobs, { ...opts.push!, send: opts.send });
   const written = await withTx(pool, (db) => writeBack(db, outcomes));
   return { enqueued, digests, skipped, attempted: jobs.length, ...written, purged };
+}
+
+/**
+ * 事件當下直送（#3276 到班通知）：剛寫好的這幾則（`pending`）不等排程，同一套認領 → 送出 → 回寫。
+ * 沒訂閱的在認領時就標 skipped；送失敗回到 `pending`，由排程照常重試（滿三次 `failed`）。
+ * 偏好與夜間跟排程同一套（R46，#3399）：關掉的標 skipped、通知中心照樣有；晚上 10 點到早上 7 點的留 `pending`，
+ * 7 點由每分鐘那條 Cron 送。
+ */
+export async function pushNotifications(
+  pool: Pool,
+  ids: readonly string[],
+  opts: SendOptions,
+): Promise<{ attempted: number; delivered: number }> {
+  if (ids.length === 0) return { attempted: 0, delivered: 0 };
+  // ponytail: 一個家庭的裝置數遠小於一批；超出的留給排程
+  const { jobs } = await withTx(pool, async (db) => {
+    await skipUnreachable(db, null, ids);
+    return claim(db, DEFAULT_PUSH_BATCH_SIZE, null, isQuietHour(opts.now ?? new Date()), ids);
+  });
+  if (jobs.length === 0) return { attempted: 0, delivered: 0 };
+  const outcomes = await send(jobs, opts);
+  const { delivered } = await withTx(pool, (db) => writeBack(db, outcomes));
+  return { attempted: jobs.length, delivered };
 }
