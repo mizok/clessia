@@ -267,6 +267,14 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
     expect(await records(s.event)).toEqual(['ann present', 'ben on_leave']);
   });
 
+  it('改到過去某天：那天的到班卡不拿來補出席（他那天未必上了這堂）', async () => {
+    const s = await addSession(day(1));
+    await addCard(fx.ann, day(-1));
+    expect((await move(s.id, day(-1))).status).toBe(200);
+    expect((await state(s.id)).date).toBe(day(-1));
+    expect(await records(s.event)).toEqual([]);
+  });
+
   // 在籍判準跟點名名單同一份（#3217）：已退班、那天還沒到退班日的人照樣算
   it('改到別天：退班生在退班日以前的課照請假重算，退班日之後的不算', async () => {
     const enrollment = (status: string, until: string | null) =>
@@ -356,12 +364,13 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
     expect(await records(s.event)).toEqual([]);
   });
 
-  it('批次改到別天：已上完點過名的略過，預覽寫出幾堂會清掉點名，送出後清掉', async () => {
+  it('批次改到別天：已上完點過名的略過，預覽寫出幾堂會清掉點名，送出後清掉、新日期照請假重算', async () => {
     const held = await addSession(day(-1));
     await mark(held.event, fx.ann, 'present');
     const marked = await addSession(day(1));
     await mark(marked.event, fx.ann, 'absent');
     const plain = await addSession(day(2));
+    await addLeave(fx.ben, day(9));
     const body = { sessionIds: [held.id, marked.id, plain.id], dayOffset: 7 };
 
     const preview = await send('PATCH', '/api/sessions/batch-reschedule', body);
@@ -378,6 +387,45 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
     expect(await records(held.event)).toEqual(['ann present']);
     expect((await state(marked.id)).date).toBe(day(8));
     expect(await records(marked.event)).toEqual([]);
+    expect(await records(plain.event)).toEqual(['ben on_leave']);
+  });
+
+  it('批次改到同一個星期幾：本來就在那天、只換時間的那堂不算進「會清掉點名」，出勤留著', async () => {
+    const sameDay = await addSession(day(7), { taken: true });
+    await mark(sameDay.event, fx.ann, 'present');
+    // day(15) 是 sameDay 的星期幾的隔天，會改到它自己那一週的同一個星期幾
+    const otherDay = await addSession(day(15), { taken: true });
+    await mark(otherDay.event, fx.ann, 'present');
+    const body = {
+      sessionIds: [sameDay.id, otherDay.id],
+      targetWeekday: new Date(`${day(7)}T00:00:00Z`).getUTCDay() || 7,
+      startTime: '20:00',
+      endTime: '21:00',
+    };
+
+    const preview = await send('PATCH', '/api/sessions/batch-reschedule', body);
+    expect(await preview.json()).toMatchObject({ updated: 2, attendanceClearedCount: 1 });
+
+    const res = await send('PATCH', '/api/sessions/batch-reschedule', { ...body, dryRun: false });
+    expect(res.status).toBe(200);
+    expect(await state(sameDay.id)).toMatchObject({ date: day(7), start: '20:00', taken: true });
+    expect(await records(sameDay.event)).toEqual(['ann present']);
+    expect(await records(otherDay.event)).toEqual([]);
+  });
+
+  // 停課的堂不算佔時段，檢查會放行，寫入時才撞唯一鍵（同班、同日、同開始時間）
+  it('班級頁批次改時間撞到停課那堂的唯一鍵：409 CLASS_CONFLICT，課堂沒有更動', async () => {
+    await addSession(day(1), { status: 'cancelled', start: '20:00', end: '21:00' });
+    const s = await addSession(day(1));
+    const res = await send('PATCH', `/api/classes/${fx.klass}/sessions/batch-update-time`, {
+      sessionIds: [s.id],
+      startTime: '20:00',
+      endTime: '21:00',
+      dryRun: false,
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'CLASS_CONFLICT' });
+    expect((await state(s.id)).start).toBe('18:00');
   });
 
   it.each([
