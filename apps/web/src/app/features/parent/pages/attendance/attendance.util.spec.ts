@@ -27,6 +27,7 @@ const record = (overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
   leaveSubmittedBy: null,
   leaveReason: null,
   derived: null,
+  trial: false,
   teacherName: null,
   classroomName: null,
   ...overrides,
@@ -315,6 +316,15 @@ describe('sessionChipLabel', () => {
       expect(label({ status: null }, at(9, 30))).toBe('上課中');
       expect(label({ status: null }, at(12))).toBe('未點名');
       expect(rowStatus(record({ status: null }), at(12)).tone).toBe('muted');
+    });
+
+    it('試聽沒人確認：上完才寫「未確認」，淡字、不是沒到（#3230）', () => {
+      const row = blank({ trial: true, derived: 'unconfirmed' });
+      expect(rowStatus(row, new Date('2026-09-01T09:30:00')).label).toBe('上課中');
+      expect(rowStatus(row, new Date('2026-09-01T10:30:00'))).toEqual({
+        label: '未確認',
+        tone: 'muted',
+      });
     });
 
     // #2863 甲：日到班沒蓋到的卡 → 上完才「沒到」；隨堂沒點名寫「未點名」（§6）

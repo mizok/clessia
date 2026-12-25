@@ -76,6 +76,7 @@ function record(overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
     leaveSubmittedBy: null,
     leaveReason: null,
     derived: null,
+    trial: false,
     teacherName: null,
     classroomName: null,
     ...overrides,
@@ -715,6 +716,38 @@ describe('AttendancePage', () => {
 
       expect(fixture.nativeElement.textContent).not.toContain('停課');
       expect(fixture.nativeElement.textContent).not.toContain('非課堂');
+    });
+
+    it('試聽堂列出來、標「試聽」；今天只有試聽時色面照樣說到了沒（#3230）', () => {
+      createComponent({
+        data: [record({ trial: true }), record({ id: 'r2' })],
+        meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
+      });
+      activeChild.set({ id: 'child-1', name: '林子晴' });
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
+      todayMock.mockReturnValue(
+        of({
+          data: [
+            {
+              campusId: 'daily',
+              startTime: '17:00',
+              status: 'scheduled',
+              attendance: null,
+              trial: true,
+            },
+          ],
+        }),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      const names = [...fixture.nativeElement.querySelectorAll('.attendance__record-class')].map(
+        (n: Element) => n.textContent!.includes('試聽'),
+      );
+      expect(names).toEqual([true, false]);
+      expect(fixture.nativeElement.querySelector('app-page-open')!.textContent).toContain(
+        '今天 16:41 到班。',
+      );
     });
 
     it('沒有課堂的紀錄標成「非課堂」—— 不能跟正常的課長得一樣', () => {

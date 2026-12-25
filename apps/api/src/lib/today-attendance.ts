@@ -30,8 +30,10 @@ export interface ExpectedStudent {
   grade: string | null;
   campusId: string | null;
   campusName: string | null;
-  /** 他今天第一堂課 */
+  /** 他今天第一堂課（有報名的只看報名的課） */
   firstSession: { startTime: string | null; className: string } | null;
+  /** 今天只有試聽的課（#3230）：沒人確認他到了寫「未確認」，不算沒來 */
+  trial: boolean;
 }
 
 export interface DailyArrival {
@@ -117,6 +119,22 @@ select json_build_object(
       and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
       and ($4::uuid[] is null or e.class_id = any($4::uuid[]))
   ), '[]'::json),
+  'trials', coalesce((
+    select json_agg(json_build_object(
+      'student_id', tr.student_id, 'class_id', s.class_id,
+      'start_time', to_char(s.start_time, 'HH24:MI'),
+      'students', json_build_object('name', st.name, 'grade', st.grade)
+    ) order by s.start_time, ts.trial_request_id)
+    from public.trial_sessions ts
+    join public.trial_requests tr on tr.id = ts.trial_request_id and tr.org_id = $1
+      and tr.status in ('scheduled', 'completed')
+    join public.sessions s on s.id = ts.session_id and s.org_id = $1
+      and s.session_date = $2::date and s.status <> 'cancelled'
+    join public.students st on st.id = tr.student_id and st.org_id = $1 and st.is_active
+    join public.classes c on c.id = s.class_id and c.org_id = $1
+    where ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
+      and ($4::uuid[] is null or s.class_id = any($4::uuid[]))
+  ), '[]'::json),
   'checkins', coalesce((
     select json_agg(json_build_object(
       'id', dc.id, 'student_id', dc.student_id, 'checked_in_at', dc.checked_in_at,
@@ -155,7 +173,7 @@ select json_build_object(
 ) as result`;
 
 /**
- * 今天有課的班的在籍學生、打卡、請假。`sessions` 由呼叫端撈（已套 `scope`），用來帶出第一堂課與分校。
+ * 今天有課的班的在籍學生與試聽生、打卡、請假。`sessions` 由呼叫端撈（已套 `scope`），用來帶出第一堂課與分校。
  */
 export async function loadDailyAttendance(
   db: Queryable,
@@ -186,13 +204,18 @@ export async function loadDailyAttendance(
   if (
     !raw ||
     !Array.isArray(raw['enrollments']) ||
+    !Array.isArray(raw['trials']) ||
     !Array.isArray(raw['checkins']) ||
     !Array.isArray(raw['present']) ||
     !Array.isArray(raw['leaves'])
   ) {
     throw new Error('讀取今天的在籍、打卡、請假失敗：結果形狀不對');
   }
-  const enrollmentRows = raw['enrollments'] as Row[];
+  // 試聽生排在報名後面：同一個人兩種都有就照在籍算（#3230，同點名名單）
+  const rosterRows = [
+    ...(raw['enrollments'] as Row[]).map((row) => ({ row, trial: false })),
+    ...(raw['trials'] as Row[]).map((row) => ({ row, trial: true })),
+  ];
   const checkinRows = raw['checkins'] as Row[];
   const presentIds = new Set(raw['present'] as string[]);
   const leaveRows = raw['leaves'] as Row[];
@@ -203,7 +226,7 @@ export async function loadDailyAttendance(
   /** 他今天每一堂課的分校 —— 判哪張卡算到（一人一校一天一筆，12-06） */
   const sessionCampuses = new Map<string, Array<string | null>>();
 
-  for (const row of enrollmentRows) {
+  for (const { row, trial } of rosterRows) {
     const studentId = row['student_id'] as string;
     const student = row['students'] as { name?: string; grade?: string | null } | null;
     const session = sessionByClass.get(row['class_id'] as string);
@@ -213,7 +236,11 @@ export async function loadDailyAttendance(
     const existing = byStudent.get(studentId);
 
     const candidate = session
-      ? { startTime: session.startTime, className: session.className }
+      ? {
+          // 試聽是指定的那一堂，同一班當天的別堂不是他的（#3230）
+          startTime: trial ? ((row['start_time'] as string | null) ?? null) : session.startTime,
+          className: session.className,
+        }
       : null;
 
     if (!existing) {
@@ -225,9 +252,12 @@ export async function loadDailyAttendance(
         campusId: session?.campusId ?? null,
         campusName: session?.campusName ?? null,
         firstSession: candidate,
+        trial,
       });
       continue;
     }
+    // 有報名又來試聽別科：第一堂只看報名的課，試聽沒到不能讓他變成「該到沒到」
+    if (trial && !existing.trial) continue;
 
     if (
       candidate &&
@@ -268,7 +298,10 @@ export async function loadDailyAttendance(
   if (expected.length > 0) {
     // 撈的是這個 org 當天有效的假（一天通常幾十張），下面只留應到名單裡的人 ——
     // 名單已套過分校範圍，名單外的假不會出現在結果裡（不把應到的 id 帶進查詢，#1928）
-    const nameById = new Map(expected.map((student) => [student.studentId, student.studentName]));
+    // 試聽生不能請假：有假單也不算（同點名名單）
+    const nameById = new Map(
+      expected.filter((s) => !s.trial).map((student) => [student.studentId, student.studentName]),
+    );
 
     onLeave = leaveRows
       .filter((row) => nameById.has(row['student_id'] as string))
@@ -296,7 +329,7 @@ export async function loadDailyAttendance(
   return { expected, arrived, onLeave };
 }
 
-export type TodayState = 'arrived' | 'on_leave' | 'missing' | 'not_yet';
+export type TodayState = 'arrived' | 'on_leave' | 'missing' | 'unconfirmed' | 'not_yet';
 
 export interface TodayStatus {
   state: TodayState;
@@ -307,7 +340,7 @@ export interface TodayStatus {
 }
 
 /**
- * 每個應到學生今天的狀態。優先序：到了（紀錄出席）→ 請假 → 最早那堂開始了（該到沒到）→ 還沒開始。
+ * 每個應到學生今天的狀態。優先序：到了（紀錄出席）→ 請假 → 最早那堂開始了（該到沒到；試聽生是未確認，#3230）→ 還沒開始。
  * 「開始了」用台北時間比（`${date}T${HH:mm}:00+08:00`，同 `lib/session-end-time.ts`）；
  * 沒有開始時間的課當成還沒開始。
  */
@@ -330,7 +363,9 @@ export function classifyToday(
         : onLeave.has(student.studentId)
           ? 'on_leave'
           : started
-            ? 'missing'
+            ? student.trial
+              ? 'unconfirmed'
+              : 'missing'
             : 'not_yet';
       return [student.studentId, { state, dueAt, arrivedAt: arrival }];
     }),

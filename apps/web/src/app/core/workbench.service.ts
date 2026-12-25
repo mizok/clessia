@@ -19,7 +19,7 @@ import type { AttendanceMode } from './org-settings.service';
  * 設計見 `kb/wiki/architecture/today-workbench.md`。
  */
 
-/** 日到班模式：今天有課的班的在籍學生 —— 也就是「今天應該有誰」 */
+/** 日到班模式：今天有課的班的在籍學生與今天來試聽的學生 —— 也就是「今天應該有誰」 */
 export interface WorkbenchExpectedStudent {
   studentId: string;
   studentName: string;
@@ -28,6 +28,8 @@ export interface WorkbenchExpectedStudent {
   campusName: string | null;
   /** 他今天第一堂課。行政要靠它確認是不是找錯人 */
   firstSession: { startTime: string | null; className: string } | null;
+  /** 今天只有試聽的課（#3230）：名單標「試聽」，沒人確認他到了寫「未確認」 */
+  trial: boolean;
   /** 主要家長（#1314 D1）。沒有家長 → null；家長沒帳號 → phone null */
   primaryParent: { name: string; relation: string | null; phone: string | null } | null;
   /** 這一天最近一筆聯絡（#1314 D2）—— 「已聯絡 17:42」。沒聯絡過 → null */

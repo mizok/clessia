@@ -377,8 +377,7 @@ export class AttendancePage implements OnInit, TabLifecycle {
           this.attendanceResponsible.set(checkins?.attendanceResponsible ?? 'admin');
           this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
           this.todaySessions.set(
-            // 試聽的堂不進出缺席頁（④，計畫席 12-08 裁定 4）
-            todays ? todays.data.filter((x) => x.status !== 'cancelled' && !x.trial) : null,
+            todays ? todays.data.filter((x) => x.status !== 'cancelled') : null,
           );
           this.loading.set(false);
         },

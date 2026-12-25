@@ -216,9 +216,11 @@ export class AttendanceService {
     return this.http.get<AttendanceListResponse>(this.baseUrl, { params: httpParams });
   }
 
-  studentDay(studentId: string, date: string): Observable<{ data: StudentDay }> {
+  /** `withTrial`：連試聽的堂一起列（櫃台代刷用）；請假預覽不帶 —— 試聽不能請假（#3230） */
+  studentDay(studentId: string, date: string, withTrial = false): Observable<{ data: StudentDay }> {
+    const params = new HttpParams().set('studentId', studentId).set('date', date);
     return this.http.get<{ data: StudentDay }>(`${this.baseUrl}/student-day`, {
-      params: new HttpParams().set('studentId', studentId).set('date', date),
+      params: withTrial ? params.set('withTrial', 'true') : params,
     });
   }
 

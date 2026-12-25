@@ -77,6 +77,7 @@ function student(over: Partial<WorkbenchExpectedStudent> = {}): WorkbenchExpecte
     campusId: 'campus-a',
     campusName: '文山',
     firstSession: { startTime: '14:00', className: '國三數學 A' },
+    trial: false,
     primaryParent: { name: '林媽媽', relation: '母親', phone: '0912345678' },
     lastContact: null,
     ...over,
@@ -794,7 +795,8 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           lesson('請假', '09:00', '10:00', { existingLeave: { startDate: '', endDate: '' } }),
           lesson('已點', '09:00', '10:00', { attendance: 'absent' }),
         ]);
-        expect(studentDayMock).toHaveBeenCalledWith('a', TODAY);
+        // 連試聽的堂一起列（#3230）
+        expect(studentDayMock).toHaveBeenCalledWith('a', TODAY, true);
         expect(checkInMock).not.toHaveBeenCalled();
         const boxes = qa('pick-session');
         expect(boxes.map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
@@ -1495,6 +1497,14 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         '該到 1 位，到了 1 位',
       );
       expect(text('chapter-count')).toBe('到 1／1');
+    });
+
+    it('E1：試聽生課開始了沒人確認 → 標「試聽」、寫「未確認」，不進「該到沒到」（#3230）', async () => {
+      await setup({ expected: [missing('a', '甲', { trial: true })] });
+      const row = q('roster-person')!.textContent!.replace(/\s+/g, ' ').trim();
+      expect(row).toBe('甲試聽未確認');
+      expect(q('call-row')).toBeNull();
+      expect(text('roster-line')).toContain('試聽的學生有沒有來，還沒有人確認');
     });
 
     it('E1：取消到班要 basic_operations；有權限時先在列上問一句', async () => {

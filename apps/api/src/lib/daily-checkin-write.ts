@@ -8,6 +8,7 @@ import { enrolledClassIdsOn } from './enrolled-events';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
 import { checkinCoversSession } from './session-arrivals';
 import { getCurrentTaipeiDateString } from './taipei-date';
+import { trialSessionsOfStudentOn, type TrialSession } from './trial-roster';
 import {
   LEAVE_WINDOW_COLUMNS,
   leaveCoversSession,
@@ -63,6 +64,8 @@ export async function writeDailyCheckin(
       /** 這次掃碼把先前的人工標記升級成掃碼紀錄（#2708）；這種情況 `alreadyCheckedIn` 是 false */
       upgradedFromManual: boolean;
       enrollmentRows: DailyCheckinEnrollment[];
+      /** 他當天試聽的堂（#3230） */
+      trialSessions: TrialSession[];
       coveredByLeave: (session: SessionWindow) => boolean;
       eventIds: string[];
     }
@@ -137,7 +140,7 @@ export async function writeDailyCheckin(
   // 必須是那堂課點名時看得到的人，否則會出現「有出勤紀錄但名單上沒這個人」的鬼影。
   // 兩種模式都要讀：確認畫面的「今日課堂」用同一份（#1127）。
   // 假單同理：寫出勤（#1201）與確認畫面的 `onLeave` 共用這一份、同一支 `coveredByLeave`。
-  const [{ data: enrollments }, { data: leaveRows }] = await Promise.all([
+  const [{ data: enrollments }, { data: leaveRows }, trials] = await Promise.all([
     supabase
       .from('enrollments')
       .select('class_id, effective_from, effective_to')
@@ -152,15 +155,23 @@ export async function writeDailyCheckin(
       .eq('student_id', studentId)
       .lte('start_date', checkinDate)
       .gte('end_date', checkinDate),
+    trialSessionsOfStudentOn(supabase, orgId, studentId, checkinDate),
   ]);
+  // 卡已經寫了：回錯讓人重掃，不能當成沒有試聽、悄悄少寫那堂
+  if (trials.error) return { error: trials.error };
   const enrollmentRows = (enrollments ?? []) as DailyCheckinEnrollment[];
   const leaves = ((leaveRows ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow);
   const coveredByLeave = (session: SessionWindow) =>
     leaves.some((leave) => leaveCoversSession(leave, session));
 
   // event 是懶生成的：今天還沒人開過課表時一筆都沒有，出席就永遠寫不進去、也不扣堂（#3210）。
-  // 先替他當天在籍的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
-  const classIds = [...enrolledClassIdsOn(enrollmentRows, checkinDate)];
+  // 先替他當天在籍與試聽的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
+  const classIds = [
+    ...new Set([
+      ...enrolledClassIdsOn(enrollmentRows, checkinDate),
+      ...trials.data.map((t) => t.classId),
+    ]),
+  ];
   if (classIds.length > 0) {
     const ensured = await ensureAttendanceSessionEvents({
       supabase,
@@ -179,7 +190,7 @@ export async function writeDailyCheckin(
   let eventIds: string[] = [];
   // 兩種模式都讀當天課堂：點名方式是逐堂看分校的（沒指名分校時同一次打卡可能跨兩種分校）
   {
-    // 2. 替該學生當天**實際有報名**的課堂建立 attendance_records（present）
+    // 2. 替該學生當天**實際有報名**（或試聽，#3230）的課堂建立 attendance_records（present）
     //
     // **原本是「當天這個分校的所有課堂」** —— 包含他根本沒報名的班，於是出勤紀錄裡
     // 會冒出他從來沒上過的課，而那些紀錄會流進扣課與月結（使用者 2026-09-03 裁定）。
@@ -229,6 +240,7 @@ export async function writeDailyCheckin(
               ? { at: checkin['checked_in_at'] as string }
               : 'all',
           enrollments: enrollmentRows,
+          trialSessionIds: trials.data.map((t) => t.sessionId),
           leaves,
         },
       ],
@@ -244,6 +256,7 @@ export async function writeDailyCheckin(
     alreadyCheckedIn,
     upgradedFromManual,
     enrollmentRows,
+    trialSessions: trials.data,
     coveredByLeave,
     eventIds,
   };

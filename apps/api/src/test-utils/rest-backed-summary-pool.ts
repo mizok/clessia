@@ -267,7 +267,15 @@ export function restBackedSummaryPool(client: SupabaseLike) {
       const present = records.filter((r) => r['status'] === 'present').map((r) => r['student_id']);
       return {
         rows: [
-          { result: { enrollments: await settle(en['order']!('id')), checkins, present, leaves } },
+          {
+            result: {
+              enrollments: await settle(en['order']!('id')),
+              trials: [], // 試聽生由契約 trial-attendance-3230 對真 DB 驗
+              checkins,
+              present,
+              leaves,
+            },
+          },
         ],
       };
     }

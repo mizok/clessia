@@ -12,13 +12,14 @@ import {
   toLeaveWindow,
 } from '../../lib/leave-covers-session';
 import { DbUuidSchema } from '../../lib/validation';
-import { notInList, trialEventIdsOfChild } from '../../lib/trial-roster';
+import { TRIAL_ROSTER_STATUSES, notInList, trialEventIdsOfChild } from '../../lib/trial-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { buildAttendanceDays, monthlyAbsent } from '../../lib/parent-attendance-days';
 
 type Notable = { not: (...args: any[]) => any };
 /**
- * 試聽那幾堂的點名不算（④，計畫席 12-08 裁定 4）：不進出勤頁、不算本月缺席與請假。
+ * 試聽那幾堂的點名不算（④，計畫席 12-08 裁定 4）：不進這份紀錄清單、不算本月缺席與請假
+ * （出缺席頁讀 `/days`，那支列出試聽堂並標 `trial`，#3230）。
  * ponytail: 同一個孩子在籍又試聽同一堂（不會發生的組合）會被一起排除
  */
 function skipEvents<Q extends Notable>(q: Q, eventIds: readonly string[]): Q {
@@ -358,7 +359,7 @@ app.openapi(
     const fail = () => c.json({ error: '讀取到班紀錄失敗', code: 'FETCH_CHECKINS_FAILED' }, 500);
 
     // 疊 `.eq('student_id', childId)`：childDb 的範圍是這個家長的全部孩子（同列表那支）
-    const [checkins, enrollments] = await Promise.all([
+    const [checkins, enrollments, trials] = await Promise.all([
       childDb
         .from('daily_checkins', 'student_id')
         .select('checkin_date, checked_in_at, campus_id, source, checked_in_by')
@@ -367,16 +368,27 @@ app.openapi(
         .lte('checkin_date', dateTo)
         .order('checkin_date', { ascending: false }),
       childDb.from('enrollments', 'student_id').pluck('class_id', 'class_id', childId),
+      // 試聽的班也算：只來試聽的孩子，那間分校要不要刷卡一樣要知道（#3230）
+      childDb
+        .from('trial_requests', 'student_id')
+        .select('class_id')
+        .eq('student_id', childId)
+        .in('status', TRIAL_ROSTER_STATUSES),
     ]);
-    if (checkins.error || enrollments.error) return fail();
+    if (checkins.error || enrollments.error || trials.error) return fail();
+    const classIds = [
+      ...new Set([
+        ...enrollments.ids,
+        ...((trials.data ?? []) as unknown as Array<{ class_id: string | null }>).flatMap((r) =>
+          r.class_id ? [r.class_id] : [],
+        ),
+      ]),
+    ];
 
     const classes =
-      enrollments.ids.length === 0
+      classIds.length === 0
         ? { data: [], error: null }
-        : await childDb
-            .orgRef('classes')
-            .select('id, campus_id')
-            .in('id', [...enrollments.ids]);
+        : await childDb.orgRef('classes').select('id, campus_id').in('id', classIds);
     if (classes.error) return fail();
     const campusIds = [
       ...new Set(
@@ -488,9 +500,12 @@ const AttendanceDayRowSchema = z
     status: z.enum(['present', 'absent', 'on_leave']).nullable(),
     /**
      * 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天有蓋到這堂的卡（計畫席 10-22 裁定 2、3）、
-     * `no_checkin` 日到班當天沒有蓋到這堂的卡（#2863 甲；上完了才寫「沒到」，前端判時間）
+     * `no_checkin` 日到班當天沒有蓋到這堂的卡（#2863 甲；上完了才寫「沒到」，前端判時間）、
+     * `unconfirmed` 日到班的試聽堂沒有紀錄（#3230；上完了寫「未確認」）
      */
-    derived: z.enum(['leave', 'no_checkin']).nullable(),
+    derived: z.enum(['leave', 'no_checkin', 'unconfirmed']).nullable(),
+    /** 孩子的試聽堂：標「試聽」、不計本月缺席（#3230） */
+    trial: z.boolean(),
     note: z.string().nullable(),
     leaveSubmittedBy: z.enum(['parent', 'school']).nullable(),
     leaveReason: z.string().nullable(),
@@ -575,10 +590,6 @@ app.openapi(
         childId,
       );
     if (enrollments.error) return fail();
-    const trialEvents = await trialEventIdsOfChild(childDb, childId);
-    if (trialEvents.error) return fail();
-    const skipTrial = <Q extends Notable>(q: Q): Q => skipEvents(q, trialEvents.data);
-
     // 本月缺席照堂算（#2863 甲）：資料要涵蓋本月一號到今天，所以查詢窗是「畫面窗 ∪ 本月至今」。
     // ponytail: 看很久以前的月份時窗會拉到那個月～今天（一個孩子一年約幾百堂）；嫌重再把本月另外查
     const today = getCurrentTaipeiDateString();
@@ -586,7 +597,7 @@ app.openapi(
     const qFrom = dateFrom < month ? dateFrom : month;
     const qTo = dateTo > today ? dateTo : today;
     // 以下都疊 `.eq('student_id', childId)`：childDb 的範圍是這個家長的全部孩子（兄弟姊妹不混）
-    const [sessions, records, leaves, onLeave] = await Promise.all([
+    const [sessions, trials, records, leaves, onLeave] = await Promise.all([
       enrollments.ids.length === 0
         ? Promise.resolve({ data: [] as Row[], error: null })
         : childDb
@@ -594,35 +605,48 @@ app.openapi(
             .select(DAYS_SESSION_SELECT)
             .gte('session_date', qFrom)
             .lte('session_date', qTo),
+      // 試聽的堂（#3230）：多半還沒報名，從申請找。條件同家長課表（routes/parent/sessions.ts）
+      childDb
+        .from('trial_requests', 'student_id')
+        .select(`trial_sessions(sessions(${DAYS_SESSION_SELECT}))`)
+        .eq('student_id', childId)
+        .in('status', TRIAL_ROSTER_STATUSES),
       // 依課堂日期篩（不是 created_at）—— 回來的每一筆都落在窗內
-      skipTrial(
-        childDb
-          .from('attendance_records', 'student_id')
-          .select(ATTENDANCE_SELECT)
-          .eq('student_id', childId)
-          .gte('events.event_date', qFrom)
-          .lte('events.event_date', qTo),
-      ),
+      childDb
+        .from('attendance_records', 'student_id')
+        .select(ATTENDANCE_SELECT)
+        .eq('student_id', childId)
+        .gte('events.event_date', qFrom)
+        .lte('events.event_date', qTo),
       childDb
         .from('leave_requests', 'student_id')
         .select(`reason, submitted_by_role, ${LEAVE_WINDOW_COLUMNS}`)
         .eq('student_id', childId)
         .lte('start_date', qTo)
         .gte('end_date', qFrom),
-      skipTrial(
-        childDb
-          .from('attendance_records', 'student_id')
-          .select('id, events!inner(event_date)', { count: 'exact', head: true })
-          .eq('student_id', childId)
-          .eq('status', 'on_leave')
-          .gte('events.event_date', monthStart()),
-      ),
+      childDb
+        .from('attendance_records', 'student_id')
+        .select('id, events!inner(event_date)', { count: 'exact', head: true })
+        .eq('student_id', childId)
+        .eq('status', 'on_leave')
+        .gte('events.event_date', monthStart()),
     ]);
-    if (sessions.error || records.error || leaves.error || onLeave.error) {
+    if (sessions.error || trials.error || records.error || leaves.error || onLeave.error) {
       return fail();
     }
 
-    const sessionRows = (sessions.data ?? []) as unknown as Row[];
+    const trialRows = ((trials.data ?? []) as unknown as Row[])
+      .flatMap((t) => ((t['trial_sessions'] ?? []) as Row[]).map((ts) => one(ts['sessions'])))
+      .filter((s): s is Row => s !== null);
+    // 同一堂可能從報名的班與試聽各撈到一次
+    const sessionRows = [
+      ...new Map(
+        [...((sessions.data ?? []) as unknown as Row[]), ...trialRows].map((s) => [
+          s['id'] as string,
+          s,
+        ]),
+      ).values(),
+    ];
     const campusIds = [
       ...new Set(
         sessionRows
@@ -666,6 +690,7 @@ app.openapi(
             (one(one(s['schedules'])?.['classrooms'])?.['name'] as string | undefined) ?? null,
         };
       }),
+      trialSessionIds: new Set(trialRows.map((s) => s['id'] as string)),
       records: ((records.data ?? []) as unknown as Row[]).map((raw) => {
         const r = flattenAttendanceRow(raw);
         const session = (((raw['events'] as Row | null)?.['sessions'] ?? []) as Row[])[0];
