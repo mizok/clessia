@@ -103,8 +103,8 @@ const LeaveListResponseSchema = z
 const CreateLeaveSchema = z
   .object({
     studentId: DbUuidSchema,
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    startDate: z.string().date(),
+    endDate: z.string().date(),
     startTime: z
       .string()
       .regex(/^\d{2}:\d{2}$/)
@@ -130,14 +130,8 @@ const CreateLeaveSchema = z
 // 要換人請刪掉重開，那條路徑已經是精準的。
 const UpdateLeaveSchema = z
   .object({
-    startDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
-    endDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    startDate: z.string().date().optional(),
+    endDate: z.string().date().optional(),
     startTime: z
       .string()
       .regex(/^\d{2}:\d{2}$/)
