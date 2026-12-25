@@ -3189,7 +3189,7 @@ app.openapi(batchAssignTeacherRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_assign_teacher',
         details: {
           requested: uniqueSessionIds.length,
@@ -3485,7 +3485,7 @@ app.openapi(batchSubstituteRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_substitute_teacher',
         details: {
           requested: uniqueSessionIds.length,
@@ -3753,7 +3753,7 @@ app.openapi(batchUpdateTimeRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_update_session_time',
         details: {
           requested: uniqueSessionIds.length,
@@ -4102,7 +4102,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_reschedule_sessions',
         details: {
           requested: uniqueSessionIds.length,
@@ -4297,7 +4297,7 @@ app.openapi(batchCancelRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_cancel_session',
         details: {
           requested: uniqueSessionIds.length,
@@ -4697,7 +4697,7 @@ app.openapi(batchUncancelRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_uncancel_session',
         details: {
           requested: uniqueSessionIds.length,
