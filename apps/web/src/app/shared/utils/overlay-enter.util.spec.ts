@@ -157,7 +157,9 @@ describe('leaveOverlay（#3173：WebKit 沒有 overlay，先滑出、滑完才 h
     vi.useFakeTimers();
     const { el, hidePopover } = openPopover();
     const effect = { getComputedTiming: () => ({ endTime: 350 }) };
-    Object.assign(el, { getAnimations: () => [{ finished: new Promise(() => undefined), effect }] });
+    Object.assign(el, {
+      getAnimations: () => [{ finished: new Promise(() => undefined), effect }],
+    });
     leaveOverlay(el);
     await vi.advanceTimersByTimeAsync(699);
     expect(hidePopover).not.toHaveBeenCalled();
