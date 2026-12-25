@@ -201,10 +201,10 @@ describe('POST /api/scores/export（#1100 #40）', () => {
     ],
     ['不受限，學生不在頂欄選的分校', {}, { studentIds: [S1], campusId: CAMPUS_B }],
     ['自己的分校還沒有學生', { campusScope: [CAMPUS_B] }, {}],
-  ])('%s → 200 只有標頭', async (_name, opts, body) => {
+  ])('%s → 200 只有標頭與最後一列註明', async (_name, opts, body) => {
     const res = await setup(opts)(body);
     expect(res.status).toBe(200);
-    expect(await lines(res)).toEqual([HEADER]);
+    expect(await lines(res)).toEqual([HEADER, '時間為台灣時間']);
     expect(pg.calls).toEqual([]);
   });
 

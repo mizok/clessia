@@ -182,6 +182,12 @@ describe('TrialComponent（家長端試聽申請）', () => {
     return el().querySelector('dialog')!;
   };
 
+  it('送出日寫台灣日期；純日期不受影響（R34，#3371）', async () => {
+    await setup();
+    const c = fixture.componentInstance as any;
+    expect([c.md('2026-12-31T16:30:00Z'), c.md('2026-12-31')]).toEqual(['1/1', '12/31']);
+  });
+
   it('下一堂試聽從台灣的今天算起，不看裝置日期（R34，#3371）', async () => {
     await setup();
     Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {

@@ -129,7 +129,7 @@ describe('SchoolExamFormDialogComponent', () => {
       semester: 2,
       examType: 'other',
       schoolId: 'sch-1',
-      examDate: new Date('2026-04-10'),
+      examDate: new Date('2026-04-10T00:00:00'),
       name: '   ',
     });
     component['save']();
@@ -163,7 +163,7 @@ describe('SchoolExamFormDialogComponent', () => {
       examType: 'mock_exam',
       schoolId: 'sch-1',
       name: '三月模擬考',
-      examDate: new Date('2026-04-10'),
+      examDate: new Date('2026-04-10T00:00:00'),
     });
     component['save']();
 
@@ -187,7 +187,7 @@ describe('SchoolExamFormDialogComponent', () => {
       schoolId: 'sch-1',
       subjectId: 'sub-1',
       name: '校內檢定',
-      examDate: new Date('2026-04-10'),
+      examDate: new Date('2026-04-10T00:00:00'),
     });
 
     component['save']();
@@ -248,13 +248,15 @@ describe('SchoolExamFormDialogComponent', () => {
     );
 
     await createComponent({ data: { mode: 'edit', examId: 't1' } });
+    // 當地零點：用 UTC 讀的話，美洲時區打開再存會少一天（R34，#3371；TZ=America/Los_Angeles 才抓得到）
+    expect(component['form'].value.examDate).toEqual(new Date('2026-04-10T00:00:00'));
     expect(component['lockYear']()).toBe(true);
     expect(component['lockSemester']()).toBe(true);
     expect(component['lockExamType']()).toBe(true);
     expect(component['lockSchool']()).toBe(true);
 
     component['form'].patchValue({
-      examDate: new Date('2026-05-01'),
+      examDate: new Date('2026-05-01T00:00:00'),
       name: '五月補充考',
     });
     component['save']();

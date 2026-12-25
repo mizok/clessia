@@ -171,6 +171,12 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
     fixture.detectChanges();
   };
 
+  it('送出日寫台灣日期；純日期不受影響（R34，#3371）', async () => {
+    await setup();
+    const c = fixture.componentInstance as any;
+    expect([c.md('2026-12-31T16:30:00Z'), c.md('2026-12-31')]).toEqual(['1/1', '12/31']);
+  });
+
   it('希望開始日最早選台灣的今天，不看裝置日期（R34，#3371）', async () => {
     await setup();
     Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {

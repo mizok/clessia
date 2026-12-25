@@ -25,7 +25,7 @@ import {
   type TrialRequestStatus,
 } from '@core/parent-applications.service';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
-import { SystemClockService } from '@core/system-clock.service';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import {
   REQUEST_TAG_CLASS,
@@ -370,8 +370,11 @@ export class TrialComponent {
     }
   }
 
+  /** 日期或時間戳都收；時間戳先換成台灣日期（R34，#3371） */
   protected md(iso: string | null): string {
-    return iso ? format(parseISO(iso), 'M/d') : '';
+    if (!iso) return '';
+    const day = iso.length > 10 ? taipeiDateString(Date.parse(iso)) : iso;
+    return format(parseISO(day), 'M/d');
   }
 
   /** `10/21（三）` */

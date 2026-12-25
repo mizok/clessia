@@ -72,6 +72,7 @@ tags: [rules, ux, dialog, table, empty-state, errors, a11y]
   不寫 `new Date()`、`taipeiDateString(Date.now())`。
 - 時間戳顯示時帶 `'+0800'`（`| date: 'M/d HH:mm' : '+0800'`），不要直接切 ISO 字串 —— 那是 UTC，會少 8 小時。
   純日期欄（`YYYY-MM-DD`）**不要**帶時區：它沒有時刻，帶了在東九區會退一天，所以也不設全域預設。
+- 純日期字串轉 `Date` 用 `parseISO`，不用 `new Date('YYYY-MM-DD')`（後者當 UTC 讀，美洲時區打開再存會少一天）。
 - 裝置時區不是 `Asia/Taipei` 時，登入後的外框頂端寫一行「時間都是台灣時間」；公開頁與打卡機台不寫。
 - 操作紀錄對話框固定寫「時間為台灣時間」；匯出檔（Excel、CSV）寫在**最後一列**，標題列維持第一列。
 - 測試：把 `todayTaipei` 換成跟裝置不同的日子、時間戳用台北剛跨日的瞬間（`2026-12-31T16:30:00Z`），UTC 下也抓得到。

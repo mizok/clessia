@@ -65,7 +65,11 @@ describe('SessionPackFormDialogComponent', () => {
   });
 
   it('送出時把日期轉成 yyyy-MM-dd 字串', () => {
-    internals().form.set({ purchasedCount: 8, purchasedAt: new Date('2026-09-05'), note: '' });
+    internals().form.set({
+      purchasedCount: 8,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '',
+    });
 
     internals().save();
 
@@ -78,7 +82,11 @@ describe('SessionPackFormDialogComponent', () => {
   });
 
   it('堂數是 0 或負數會被擋下來，不送出 API', () => {
-    internals().form.set({ purchasedCount: 0, purchasedAt: new Date('2026-09-05'), note: '' });
+    internals().form.set({
+      purchasedCount: 0,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '',
+    });
 
     internals().save();
 
@@ -86,7 +94,11 @@ describe('SessionPackFormDialogComponent', () => {
   });
 
   it('成功後把新建的紀錄回傳給呼叫端', () => {
-    internals().form.set({ purchasedCount: 10, purchasedAt: new Date('2026-09-05'), note: '' });
+    internals().form.set({
+      purchasedCount: 10,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '',
+    });
 
     internals().save();
 
@@ -94,7 +106,11 @@ describe('SessionPackFormDialogComponent', () => {
   });
 
   it('備註留空送 undefined 不是空字串——後端 optional 欄位不需要空字串', () => {
-    internals().form.set({ purchasedCount: 10, purchasedAt: new Date('2026-09-05'), note: '   ' });
+    internals().form.set({
+      purchasedCount: 10,
+      purchasedAt: new Date('2026-09-05T00:00:00'),
+      note: '   ',
+    });
 
     internals().save();
 

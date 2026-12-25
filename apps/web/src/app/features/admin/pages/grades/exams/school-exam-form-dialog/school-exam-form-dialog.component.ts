@@ -29,6 +29,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { SchoolsService, type School } from '@core/schools.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SystemClockService } from '@core/system-clock.service';
+import { parseISO } from 'date-fns';
 
 export interface SchoolExamFormDialogData {
   readonly mode: 'create' | 'edit';
@@ -210,7 +211,7 @@ export class SchoolExamFormDialogComponent implements OnInit {
               subjectId: data.subjectId ?? null,
               name: data.name ?? '',
               schoolId: data.schoolId,
-              examDate: data.examDate ? new Date(data.examDate) : null,
+              examDate: data.examDate ? parseISO(data.examDate) : null,
             });
             this.loading.set(false);
           },
