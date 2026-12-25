@@ -117,10 +117,11 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
     }
     return id;
   };
+  /** 中午 12:00 刷的卡。時刻寫死：用 now() 的話，晚上七點後跑就算「下課才到」、不寫出席 */
   const addCard = (student: string, date: string) =>
     q(
-      `insert into daily_checkins (org_id, student_id, checkin_date, campus_id, checked_in_by)
-       values ($1, $2, $3, $4, $5)`,
+      `insert into daily_checkins (org_id, student_id, checkin_date, campus_id, checked_in_by, checked_in_at)
+       values ($1, $2, $3, $4, $5, ($3::date + time '12:00') at time zone 'Asia/Taipei')`,
       [ctx.orgId, student, date, fx.campus, ctx.userId],
     );
   /** `學生 狀態`，請假前有原值的加上「（原 X）」 */
@@ -267,9 +268,10 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
     expect(await records(s.event)).toEqual(['ann present', 'ben on_leave']);
   });
 
-  it('改到過去某天：那天的到班卡不拿來補出席（他那天未必上了這堂）', async () => {
+  it('改到過去某天：那天的卡、今天的卡都不拿來補出席（他那天未必上了這堂）', async () => {
     const s = await addSession(day(1));
     await addCard(fx.ann, day(-1));
+    await addCard(fx.ann, day(0));
     expect((await move(s.id, day(-1))).status).toBe(200);
     expect((await state(s.id)).date).toBe(day(-1));
     expect(await records(s.event)).toEqual([]);
