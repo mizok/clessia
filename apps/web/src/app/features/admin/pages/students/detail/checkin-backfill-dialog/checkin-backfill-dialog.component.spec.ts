@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { DailyCheckinsService } from '@core/daily-checkins.service';
@@ -182,6 +182,23 @@ describe('補登到班（#3283）', () => {
     expect(hint()).toBe('至少勾一堂');
     await submit();
     expect(checkIn).not.toHaveBeenCalled();
+    // 沒送任何東西就關窗＝學生頁寫「已補登到班」，假的成功（二讀 W7）
+    expect(close).not.toHaveBeenCalled();
+    expect(hint()).toBe('至少勾一堂');
+  });
+
+  it('送出中再送一次：只送一次（二讀 W8）', async () => {
+    const pending = new Subject<unknown>();
+    checkIn = vi.fn(() => pending);
+    await render();
+    await setDate('2026-12-21'); // 只有一校一堂
+    await submit();
+    await submit();
+    expect(checkIn).toHaveBeenCalledTimes(1);
+    pending.next({});
+    pending.complete();
+    await fixture.whenStable();
+    expect(close).toHaveBeenCalledWith({ date: '2026-12-21' });
   });
 
   it('那天沒有他的課：說沒有課、不送', async () => {
