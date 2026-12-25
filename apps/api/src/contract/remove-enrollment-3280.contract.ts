@@ -259,7 +259,7 @@ run('移除報名（#3280）', () => {
     expect(
       await q('select 1 from checkin_cards where org_id = $1 and revoked_at is null', [ctx.orgId]),
     ).toHaveLength(1);
-    expect(await scan()).toEqual({ status: 409, code: 'NOT_ENROLLED' });
+    expect(await scan()).toEqual({ status: 403, code: 'CARD_BLOCKED' });
 
     // 同一班也能重新報
     await enroll(fx.math);
