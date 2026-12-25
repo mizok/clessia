@@ -228,14 +228,16 @@ export function lessonCount(rows: readonly ParentSession[], today: string, nowMi
 
 /**
  * B8：沒停課、沒請假、還沒下課 → 列外「請假」。今天與「接下來的課」都給（R5-4，擁有者 12-04：
- * 家長最常在前一晚請明天的假）。日期不另外判斷：sessionPhase 對之後的日子回 future、停課回 off
+ * 家長最常在前一晚請明天的假）。日期不另外判斷：sessionPhase 對之後的日子回 future、停課回 off。
+ * 已開始而且出席的不給（#3271）：伺服器照 #3239 會回 ALL_ATTENDED，按了一定被擋。
+ * 還沒開始的出席（下午刷卡、晚上的課）照給；已開始但缺席或沒紀錄照給（可以補請）
  */
 export function canAskLeave(s: ParentSession, today: string, nowMin: number): boolean {
   const phase = sessionPhase(s, today, nowMin);
+  const status = s.attendance?.status;
   // 試聽不能請假（④，計畫席 12-08 裁定 2）：要改走補習班
-  return (
-    !s.trial && (phase === 'future' || phase === 'live') && s.attendance?.status !== 'on_leave'
-  );
+  if (s.trial || status === 'on_leave') return false;
+  return phase === 'future' || (phase === 'live' && status !== 'present');
 }
 
 /** 列外「請假」的網址參數：出缺席頁開表單並預填那一堂的日期與時段（#2735 T2） */
