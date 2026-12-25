@@ -1,6 +1,7 @@
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
+import { motionMs } from '@shared/utils/motion.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import {
   Component,
@@ -771,7 +772,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
               : dy !== 0
                 ? [{ transform: `translateY(${dy}px)` }, { transform: 'none' }]
                 : null;
-          if (frames) el.animate(frames, { duration: 200, easing });
+          if (frames) el.animate(frames, { duration: motionMs('--motion-enter'), easing });
         }
       },
       { injector: this.injector },
