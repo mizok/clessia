@@ -485,7 +485,7 @@ describe('ClassDetailPage', () => {
     it('沒有財務管理權限：看得到、按不了，寫明原因', () => {
       hasPermission.mockImplementation((p) => p !== 'manage_finance');
       try {
-        expect(item()).toMatchObject({ label: '收款（需要「財務管理」權限）', disabled: true });
+        expect(item()).toMatchObject({ label: '收款（需要財務管理權限）', disabled: true });
       } finally {
         hasPermission.mockImplementation(() => true);
       }

@@ -140,7 +140,7 @@ export class ClassDetailPage implements OnInit {
       // 收到第一筆（含定金）才變正式（R19，#3295）；沒有財務管理權限的看得到、按不了，寫明原因
       const canCollectMoney = this.auth.hasPermission('manage_finance');
       items.push({
-        label: canCollectMoney ? '收款' : '收款（需要「財務管理」權限）',
+        label: canCollectMoney ? '收款' : '收款（需要財務管理權限）',
         icon: 'pi pi-dollar',
         disabled: !canCollectMoney,
         command: () => this.collect(e),
