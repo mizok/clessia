@@ -587,6 +587,10 @@ describe('GET /api/academy-exams/todo-by-class —— 每班待登錄一次帶�
             filters.push((row) => values.includes(row[col]));
             return query;
           },
+          lte: (col: string, value: unknown) => {
+            filters.push((row) => String(row[col]) <= String(value));
+            return query;
+          },
           // 候選 active 考試走 fetchAllPages（#2228）：排序／切頁對這個量級是 no-op
           order: () => query,
           range: () => query,

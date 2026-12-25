@@ -87,9 +87,26 @@ export interface ParentInvoiceListResponse {
     paymentInfo: Array<{ campusName: string | null; text: string }>;
     /** 在籍分校的電話（#2672），以電話去重；沒帳戶資訊時「怎麼繳」退回請洽櫃檯＋撥號 */
     contacts: Array<{ campusName: string; phone: string; businessHours: string | null }>;
-    /** 本期已繳（#1314 PP1）：明細屬於本期（期繳掛本期，或月繳月份落在期內，#2735）的帳單淨收；沒有涵蓋今天的收費期間 → null */
-    term?: { name: string; startDate: string; endDate: string; paid: number } | null;
+    /**
+     * 上方摘要（R40，#3378）：現在的報名照繳費方式一行一筆，不加總。`paid` 是這筆報名本月（月繳）、
+     * 涵蓋今天那一期（期繳）或堂數包（堂數）的已收，跨班合開的單照比例分攤
+     */
+    lines: ParentPaidLine[];
   };
+}
+
+export interface ParentPaidLine {
+  enrollmentId: string;
+  className: string;
+  mode: 'monthly' | 'period' | 'session_pack';
+  /** 月繳：本月 YYYY-MM；其他 null */
+  month: string | null;
+  /** 期繳：涵蓋今天的收費期間；沒有那一期或不是期繳 → null */
+  period: { name: string; startDate: string; endDate: string } | null;
+  paid: number;
+  /** 堂數制：買了幾堂、還剩幾堂（負的＝超上）；其他 null */
+  purchased: number | null;
+  remaining: number | null;
 }
 
 export interface ParentInvoiceListParams {

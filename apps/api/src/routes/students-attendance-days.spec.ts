@@ -423,7 +423,11 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
           campusId: string;
           name: string;
           mode: 'daily_checkin';
-          days: Array<{ date: string; state: string }>;
+          days: Array<{
+            date: string;
+            state: string;
+            sessions: Array<{ attendance: string | null }>;
+          }>;
           summary: { due: number; came: number; absentDates: string[] };
         }
       | {
@@ -483,6 +487,18 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       if (daily?.mode !== 'daily_checkin') throw new Error('第二校（B 校）應是日到班');
       expect(daily.days.find((d) => d.date === '2026-03-10')?.state).toBe('absent');
       expect(daily.summary.absentDates).toEqual(['2026-03-10']);
+    });
+
+    // #3294：補登對話框要知道哪堂已有人工紀錄（補登不覆蓋它）
+    it('每堂帶人工出勤紀錄：點過名的照寫，只有假單、沒有紀錄的是 null', async () => {
+      vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
+      const [, daily] = await campusesOf(PATH, null, null, [['s10', 'absent']]);
+      if (daily?.mode !== 'daily_checkin') throw new Error('第二校（B 校）應是日到班');
+      const marks = (date: string) =>
+        daily.days.find((d) => d.date === date)?.sessions.map((s) => s.attendance);
+      expect(marks('2026-03-10')).toEqual(['absent']);
+      expect(marks('2026-03-02')).toEqual(['present']);
+      expect(marks('2026-03-03')).toEqual([null]);
     });
 
     it('頂層 days／summary 不變（色面與老師端學生卡讀它）', async () => {

@@ -1,4 +1,8 @@
-import type { ParentInvoice, ParentInvoiceListResponse } from '@core/parent-billing.service';
+import type {
+  ParentInvoice,
+  ParentInvoiceListResponse,
+  ParentPaidLine,
+} from '@core/parent-billing.service';
 import {
   accountNumber,
   bandText,
@@ -11,6 +15,7 @@ import {
   invoiceTitle,
   itemTypeLabel,
   moreLabel,
+  paidLine,
   paidOn,
   reportFormError,
   reportNotice,
@@ -60,7 +65,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   nextDue: '2026-11-13',
   paymentInfo: [],
   contacts: [],
-  term: null,
+  lines: [],
   ...over,
 });
 
@@ -381,6 +386,63 @@ describe('我已轉帳（R5-7）：reportNotice／canReport／reportFormError／
     );
     expect(rowLabel(invoice({ report: { ...pending, status: 'dismissed' } }), TODAY)).toBe(
       '國二數學 A 班 11 月學費，還要繳 4,800 元，3 天後到期',
+    );
+  });
+});
+
+describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
+  const line = (over: Partial<ParentPaidLine>): ParentPaidLine => ({
+    enrollmentId: 'e',
+    className: '國二英文班',
+    mode: 'monthly',
+    month: null,
+    period: null,
+    paid: 0,
+    purchased: null,
+    remaining: null,
+    ...over,
+  });
+  const text = (l: ParentPaidLine) => {
+    const { label, detail } = paidLine(l);
+    return `${label}：${detail}`;
+  };
+
+  it('擁有者的三行範例：班名＋方式，期繳寫期名與起訖', () => {
+    expect(text(line({ month: '2027-01', paid: 4000 }))).toBe(
+      '國二英文班（月繳）：1 月已繳 4,000 元',
+    );
+    expect(
+      text(
+        line({
+          className: '國二自然班',
+          mode: 'period',
+          period: { name: '2027 上學期', startDate: '2027-02-01', endDate: '2027-06-30' },
+          paid: 15000,
+        }),
+      ),
+    ).toBe('國二自然班（期繳・2027 上學期 2/1–6/30）：已繳 15,000 元');
+    expect(
+      text(
+        line({
+          className: '國二數學班',
+          mode: 'session_pack',
+          purchased: 12,
+          remaining: 9,
+          paid: 6000,
+        }),
+      ),
+    ).toBe('國二數學班（堂數）：還剩 9 堂，買了 12 堂，已繳 6,000 元');
+  });
+
+  it('期繳但現在不在任何一期：不寫「已繳 0 元」', () => {
+    expect(text(line({ mode: 'period', period: null }))).toBe(
+      '國二英文班（期繳）：現在不在收費期間',
+    );
+  });
+
+  it('堂數超上（剩餘是負的）寫「已超上 N 堂」，不寫負數', () => {
+    expect(text(line({ mode: 'session_pack', purchased: 12, remaining: -2, paid: 6000 }))).toBe(
+      '國二英文班（堂數）：已超上 2 堂，買了 12 堂，已繳 6,000 元',
     );
   });
 });

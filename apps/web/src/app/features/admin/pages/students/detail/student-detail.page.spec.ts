@@ -943,6 +943,15 @@ describe('StudentDetailPage', () => {
     const statusEl = (f = fixture) =>
       (f.nativeElement as HTMLElement).querySelector('[data-testid="checkin-card-status"]');
 
+    it('發卡日寫台灣日期：早上 8 點前發的卡，直接切 UTC 會少一天（R34，#3371）', () => {
+      (fixture.componentInstance as any).card.set({
+        active: { last4: 'CDEF', issuedAt: '2026-12-31T16:30:00Z' },
+        hasAnyCard: true,
+        cardBlockedReason: null,
+      });
+      expect((fixture.componentInstance as any).cardText()).toBe('末四碼 CDEF · 2027/01/01 發卡');
+    });
+
     it('基本資料顯示現況：有效卡只有末四碼與發卡日', () => {
       expect(checkinCardsMock.get).toHaveBeenCalledWith(seedStudentId);
       expect(statusEl()?.textContent?.trim()).toBe('末四碼 CDEF · 2026/10/02 發卡');

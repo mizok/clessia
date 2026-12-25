@@ -106,7 +106,7 @@ describe('補登到班（#3283）', () => {
     fixture.detectChanges();
   };
 
-  async function render() {
+  async function render(att = attendance()) {
     close = vi.fn();
     await TestBed.configureTestingModule({
       imports: [CheckinBackfillDialogComponent],
@@ -117,7 +117,7 @@ describe('補登到班（#3283）', () => {
         {
           provide: DynamicDialogConfig,
           useValue: {
-            data: { student: { id: 'stu-1', name: '林柏宇' }, attendance: attendance() },
+            data: { student: { id: 'stu-1', name: '林柏宇' }, attendance: att },
           },
         },
       ],
@@ -160,6 +160,49 @@ describe('補登到班（#3283）', () => {
       },
     ]);
     expect(close).toHaveBeenCalledWith({ date: '2026-12-22' });
+  });
+
+  // #3294：補登不覆蓋人工紀錄（#3227）——那種堂勾著送出、到班格照樣是缺席，行政會以為沒生效
+  describe('已有人工出勤紀錄的堂', () => {
+    /** 12-22：英文老師記了缺席、景美那堂已出席；數學沒有紀錄 */
+    const marked = (marks: Record<string, string>) => {
+      const att = attendance();
+      for (const c of att.campuses)
+        if (c.mode === 'daily_checkin')
+          for (const d of c.days)
+            for (const x of d.sessions) (x as any).attendance = marks[x.sessionId] ?? null;
+      return att;
+    };
+    const notes = () =>
+      [...el().querySelectorAll('[data-testid="backfill-session"]')].map(
+        (l) =>
+          l.querySelector('[data-testid="backfill-session-note"]')?.textContent?.trim() ?? null,
+      );
+
+    it('標出來、預設不勾、不給勾；送出不含它', async () => {
+      await render(marked({ 'a-3': 'absent', 'b-1': 'present' }));
+      expect(sessions()).toEqual([
+        { text: '18:00 國二數學 A 班', checked: true },
+        { text: '19:30 國二英文 B 班老師記了缺席，要改請到點名', checked: false },
+        { text: '16:00 國二自然 A 班已出席', checked: false },
+      ]);
+      expect(notes()).toEqual([null, '老師記了缺席，要改請到點名', '已出席']);
+      const boxes = [
+        ...el().querySelectorAll<HTMLInputElement>('[data-testid="backfill-session"] input'),
+      ];
+      expect(boxes.map((b) => b.disabled)).toEqual([false, true, true]);
+      await submit();
+      expect(checkIn.mock.calls.map((c) => c[0].sessionIds)).toEqual([['a-2']]);
+    });
+
+    it('那天的課全都有紀錄：寫明要改請到點名、不送', async () => {
+      await render(marked({ 'a-1': 'on_leave' }));
+      await setDate('2026-12-21');
+      expect(sessions()).toEqual([{ text: '18:00 國二數學 A 班已請假', checked: false }]);
+      expect(hint()).toBe('那天的課都已經有出勤紀錄，要改請到點名');
+      await submit();
+      expect(checkIn).not.toHaveBeenCalled();
+    });
   });
 
   it('未來日期：日期欄最多選到今天；硬填了也擋住、寫明原因、不送', async () => {

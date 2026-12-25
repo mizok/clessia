@@ -48,6 +48,7 @@ import {
 } from '../lib/withdraw-settlement';
 import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
+import { currentEnrollmentOr } from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -521,6 +522,14 @@ app.openapi(
           .enum(['true', 'false'])
           .optional()
           .transform((value) => (value === undefined ? undefined : value === 'true')),
+        /**
+         * 只留**結束日還沒過**的（#3311，結束當天還算）：班級詳情的名單用。報名到期不改 status，
+         * 不帶這條就會把已經結束的人當成還在班上。狀態照 `status` 或呼叫端自己挑（名單要列暫停的人）
+         */
+        current: z
+          .enum(['true', 'false'])
+          .optional()
+          .transform((value) => value === 'true'),
         page: z.coerce.number().int().min(1).default(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).default(20).optional(),
       }),
@@ -549,6 +558,7 @@ app.openapi(
       event,
       sort,
       hasInvoice,
+      current,
       page = 1,
       pageSize = 20,
     } = c.req.valid('query');
@@ -598,6 +608,8 @@ app.openapi(
       ? eventFilter(event, from, to, today)
       : buildPeriodFilter(from, to, today);
     if (periodFilter) query = query.or(periodFilter);
+    // 兩個 `or` 在 PostgREST 是 AND，不會吃掉期間條件
+    if (current) query = query.or(currentEnrollmentOr(today));
 
     const { data, count, error } = await query;
     if (error) return c.json({ error: error.message }, 500);

@@ -68,7 +68,17 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('allPermissions', ctx.role === 'admin' ? [...PERMISSIONS] : []);
       set('activeRole', ctx.role);
       set('studentScope', ctx.studentScope);
-      set('childDb', createChildDb(supabase as never, ctx.studentScope, ctx.orgId));
+      // 跟真的 middleware 一樣把 pool 給 childDb（auth.ts：createChildDb(…, auth.pool)）：
+      // 家長帳單的堂數餘額走 pg（#3378）；沒傳 → 有堂數報名的孩子 500（#3382 退件）
+      set(
+        'childDb',
+        createChildDb(
+          supabase as never,
+          ctx.studentScope,
+          ctx.orgId,
+          sqlPool ? ({ query: sqlPool.query.bind(sqlPool) } as never) : undefined,
+        ),
+      );
       set('campusScope', ctx.campusScope);
       // /api/me 讀的顯示欄位（#1595 P2a）—— 真的 middleware 跟身分查詢一起帶，替身不查 staff/parents
       // `/api/me` 先走 SQL（Hyperdrive A）：有 DATABASE_URL 就給真的 pool，讓每支端點也走過 SQL 那條。
@@ -113,6 +123,9 @@ const REQUIRED: Record<string, string> = {
   '/api/students/{id}/attendance-days from': '{monthStart}',
   '/api/students/{id}/attendance-days to': '{today}',
   '/api/leave-streaks studentIds': '{student}',
+  '/api/leaves/preview studentId': '{student}',
+  '/api/leaves/preview startDate': '{today}',
+  '/api/leaves/preview endDate': '{today}',
   '/api/classes/{id}/sessions/preview from': '{monthStart}',
   '/api/classes/{id}/sessions/preview to': '{today}',
   '/api/classes/{id}/school-calendar from': '{monthStart}',
