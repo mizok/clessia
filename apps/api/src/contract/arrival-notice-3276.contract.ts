@@ -69,7 +69,8 @@ run('到班通知對真 Postgres（#3276）', () => {
     return { orgId, id, studentId, campusId, checkinDate: date };
   };
   const removeCard = (c: ArrivalCard) => q('DELETE FROM daily_checkins WHERE id = $1', [c.id]);
-  const arrive = async (c: ArrivalCard) => {
+  /** 固定中午：夜間不送（#3399），照真的時鐘跑的話晚上會紅 */
+  const arrive = async (c: ArrivalCard, time = '12:00') => {
     const ids = await withTx(pool, (db) => writeArrivalNotices(db, c, today));
     await pushNotifications(pool, ids, {
       vapid,
@@ -78,6 +79,7 @@ run('到班通知對真 Postgres（#3276）', () => {
         sent.push(url);
         return { status: 201 };
       },
+      now: new Date(`${today}T${time}:00+08:00`),
     });
     return ids;
   };
@@ -261,14 +263,21 @@ run('到班通知對真 Postgres（#3276）', () => {
     expect(await rows()).toEqual([]);
   });
 
-  it('家長關掉到班通知：站內也不寫', async () => {
+  it('家長關掉到班通知：手機不跳，站內照樣有（R46，#3399）', async () => {
     await q(
       `INSERT INTO notification_preferences (org_id, user_id, role, kind, enabled)
        VALUES ($1, $2, 'parent', 'arrival_notice', false)`,
       [orgId, mom],
     );
-    expect(await arrive(await card(daily))).toEqual([]);
-    expect(await rows()).toEqual([]);
+    expect(await arrive(await card(daily))).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect((await rows()).map((r) => r.push_status)).toEqual(['skipped']);
+  });
+
+  it('晚上 10 點以後到班：先不跳，留著等早上 7 點那輪送', async () => {
+    expect(await arrive(await card(daily), '22:00')).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect((await rows()).map((r) => r.push_status)).toEqual(['pending']);
   });
 
   it('發過之後取消：補一則更正（topic 同一個）；取消後再刷是第二次，再發一則到班', async () => {

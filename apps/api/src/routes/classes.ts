@@ -3030,9 +3030,7 @@ app.openapi(
     const skipped = conflicts.length + missingCount;
 
     if (!dryRun && updated > 0) {
-      const targetSessionDateMap = new Map(
-        targetSessions.map((session) => [session.id, session.session_date]),
-      );
+      const before = new Map(targetSessions.map((session) => [session.id, session]));
 
       const actorName = await loadDisplayName(supabase, orgId, userId);
 
@@ -3054,7 +3052,11 @@ app.openapi(
             operation_source: 'batch',
             batch_id: batchId,
             change_type: 'reschedule',
-            new_session_date: targetSessionDateMap.get(sessionId) ?? null,
+            // 原時段：家長課表寫「從幾點改來」、夜間要不要照推都靠它（#3399）
+            original_session_date: before.get(sessionId)?.session_date ?? null,
+            original_start_time: before.get(sessionId)?.start_time ?? null,
+            original_end_time: before.get(sessionId)?.end_time ?? null,
+            new_session_date: before.get(sessionId)?.session_date ?? null,
             new_start_time: newStartTime,
             new_end_time: newEndTime,
             reason: '批次改時間',

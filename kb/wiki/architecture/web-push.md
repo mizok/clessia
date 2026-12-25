@@ -210,11 +210,9 @@ ALTER TABLE public.organizations
   `push_deliveries` 改名成 `notifications`，加 `read_at`（通知中心 #1683 的已讀）與 `push_status`（pending／claimed／sent／skipped／failed）；
   `sent_at`／`attempts`／`last_error` 改名成 `push_updated_at`／`push_attempts`／`push_error`。上面的 SQL 是第一版的原樣，現況以 migration 為準。
   **沒開推播的家長也有通知**（通知中心算未讀）；**偏好只管推播**（Q-a），關掉的那一類照樣有通知、只是 `skipped`。
-  **例外：`contact_book_published`（#2862，計畫席 12-08）關掉＝連通知都不寫**（v1 不推播，開關若只管推播就沒有作用）；
-  家長與學生（role student）都能開關，設定頁把它跟推播類開關分開放、推播用不了也顯示。
-  **`arrival_notice`（#3276，計畫席 12-24）同一種**：關掉＝站內與推播都不收，只有家長有。
-- **事件當下直送（#3276 到班通知）**：不等早上的排程，寫好那幾則就走 `pushNotifications(pool, ids)` ——
-  跟排程同一套 `claim`（多一個 ids 過濾）→ `send` → `writeBack`；沒訂閱的認領時標 skipped，送失敗回 `pending` 由排程重試。
+  哪些推、哪些可以關只有一份：`apps/api/src/lib/push-policy.ts`（R46，#3399），對照表見 [[specs/parent/notifications]]。
+- **事件當下直送（#3276 到班通知）**：不等排程，寫好那幾則就走 `pushNotifications(pool, ids)` ——
+  跟排程同一套標 skipped（沒訂閱、偏好關掉）→ `claim`（多一個 ids 過濾，夜間不認領）→ `send` → `writeBack`；送失敗或夜間的留 `pending`，由每分鐘那條 Cron 送。
   背景（`waitUntil`）跑，請求的池回應後已關，所以自己開一個 `max: 1` 的小池（同 `internal-push`）。
 - **偏好和發送紀錄都帶 `role`，訂閱不帶**：通知權限是一台裝置一個網站給的，跟現在用哪個身分無關；
   同一台裝置上「以家長身分收繳費提醒」「以老師身分收課務異動」靠 `role` 分開。第一版只會寫 `parent`。
@@ -289,14 +287,14 @@ service worker 的 `push` 處理可以用 CDP `ServiceWorker.deliverPushMessage`
 
 ### 觸發
 
-- **Workers**：`wrangler.toml` 的 `[env.production.triggers] crons = ["*/10 1-2 * * *"]`
+- **Workers**：`wrangler.toml` 的 `[env.production.triggers] crons` 兩條（#3399）：`*/10 1-2 * * *` 全做，`* * * * *` 只送出（`?only=send`）
   —— **Cron 是 UTC**（[Workers：Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)），
-  所以是台北 09:00–10:50，每 10 分鐘一次、一天 12 次。台北沒有夏令時間，不會漂。
+  所以是台北 09:00–10:50，每 10 分鐘一次、一天 12 次；停課、調課靠第二條在一分鐘內開始送，一輪 K 台、一個班幾分鐘送完。台北沒有夏令時間，不會漂。
   `triggers` 會不會從頂層繼承到 env → **未證實**，直接寫在 `env.production` 底下就不用賭。
 - `index.ts` 從 `export default app` 改成 `export default { fetch: app.fetch, scheduled }`，
   `scheduled()` 裡**用 `app.fetch(new Request('…/api/internal/push/run', { headers: { authorization: 'Bearer ' + env.CRON_SECRET } }), env, ctx)` 呼叫同一支端點** ——
   這是行程內呼叫，不是網路請求，**跟自架的系統 cron 走完全相同的程式碼路徑**。
-- **自架（Node）**：系統 cron 每 10 分鐘 `curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<網域>/api/internal/push/run`。寫進 [[architecture/deploying]]。
+- **自架（Node）**：系統 cron 每 10 分鐘 `curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<網域>/api/internal/push/run`。另一條每分鐘打 `?only=send`。寫進 [[architecture/deploying]]。
 - 本機測試：`wrangler dev` 時打 `/cdn-cgi/local/scheduled`（同上文件）。
 
 ### 端點保護
@@ -317,6 +315,8 @@ service worker 的 `push` 處理可以用 CDP `ServiceWorker.deliverPushMessage`
 2. **推播一批**，`push_status` 狀態機、拆三段（#1661，**對外 fetch 期間沒有交易開著**，見 [[architecture/pg-pool-writes]] 規則 7）：
    - 開頭：`claimed` 超過 10 分鐘還沒回寫＝那個 run 被砍了（免費方案 CPU 超量會直接終止）→ 回到 `pending`，算一次嘗試（滿三次 `failed`）。
      被砍時其實已送出的會重送一次，由裝置端 `tag = topic` 合併 —— 比無聲漏掉好
+   - 晚上 10 點到早上 7 點只認領 `payload.nightPush` 的（#3399），其餘留在 `pending`；課務異動排最前面；
+     送失敗的隔 9 分鐘才再試
    - 不推播的整批標 `skipped`：排入後帳號才被停用（`USER_DISABLED`，判準同登入，#3303）、沒有訂閱（`NO_SUBSCRIPTION`）或這一類偏好關掉（`PUSH_DISABLED`）。不算失敗、不重試、不佔 K
    - 短交易**認領**：`pending` 最舊的幾則 `FOR UPDATE SKIP LOCKED`，裝置數到 K 為止（一則不拆兩次 run），標成 `claimed`
    - 交易外**送出**：每台裝置一次 fetch，**每次 5 秒逾時**，全部並行；發送前再驗白名單（#1659）
@@ -351,7 +351,7 @@ service worker 的 `push` 處理可以用 CDP `ServiceWorker.deliverPushMessage`
   一天 12 次 run ＝ 120 台裝置。DB 與 JSON 的那一半要等 #1661 上線後用 `wrangler tail` 看真實 run 的 `cpuTime`。
   送不動時照 Q8：先降 K、拉長窗口；仍不夠才升 Workers Paid，**升級前一定回報使用者**。
   一天 12 次 × K=20 = 240 台裝置／天；送不完的留到隔天的窗口前段（`TTL` 一天，過期的推播服務自己丟）。
-- **帳號裡現在用了幾個 Cron Trigger：未證實**（本 repo 沒有，但同一個 Cloudflare 帳號底下的其他 Worker 看不到）。這個設計只用 1 個。
+- **帳號裡現在用了幾個 Cron Trigger：未證實**（本 repo 沒有，但同一個 Cloudflare 帳號底下的其他 Worker 看不到）。這個設計用 2 個。
 - 自架（Node）沒有這些限制，同一份程式可以把 K 調大。
 
 ---
@@ -396,7 +396,7 @@ service worker 的 `push` 處理可以用 CDP `ServiceWorker.deliverPushMessage`
 | 項目                           | 費用            | 依據                                                                                                                                                                                               |
 | ------------------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Workers Cron Trigger           | 免費方案內      | Free 每帳號 5 個（[Limits](https://developers.cloudflare.com/workers/platform/limits/)）                                                                                                           |
-| Workers 請求數                 | 免費方案內      | Free 每日 10 萬次；這個設計一天多 12 次                                                                                                                                                            |
+| Workers 請求數                 | 免費方案內      | Free 每日 10 萬次；這個設計一天約 1,450 次                                                                                                                                                         |
 | Hyperdrive 查詢                | 免費方案內      | Free 每日 10 萬次（`wrangler.toml` 註解、[Hyperdrive pricing](https://developers.cloudflare.com/hyperdrive/platform/pricing/)）                                                                    |
 | Apple 推播                     | 免費            | 不需要 Apple Developer Program（[WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)）                                                                                 |
 | Google（Chrome）／Mozilla 推播 | **未見收費**    | VAPID 不需要 Firebase 專案或 API key（[Chrome：Web Push interop wins](https://developer.chrome.com/blog/web-push-interop-wins)）；**沒有找到官方明文寫「免費」→ 未證實**，但沒有帳號就沒有計費對象 |
@@ -411,7 +411,7 @@ service worker 的 `push` 處理可以用 CDP `ServiceWorker.deliverPushMessage`
 
 - **總開關是「這台裝置」**（訂閱／取消訂閱），因為權限本來就是一台一台給的
 - **類型開關是「這個人的這個身分」**（`notification_preferences`，帶 `role`），在任何一台裝置上改，所有裝置都生效
-- 第一版兩個類型：「帳單即將到期」、「帳單逾期」；關掉的類型在排入時就被濾掉，不會進佇列
+- 有哪些類型、哪些不能關見 [[specs/parent/notifications]]（R46，#3399）；關掉的類型照寫通知，送出前標 `skipped`
 - 「已開啟通知的裝置」列表（顯示 `user_agent` 的簡化名稱與開啟日期）可以個別移除 —— 手機掉了、換手機時用得到
 - **「這台裝置被關掉了」不自動重訂**（#1663 實作時補，計畫席 10-16 同意）：§4 的「已授權但沒訂閱 → 自動重訂」只適用於換金鑰、
   訂閱被瀏覽器清掉的情況。**使用者自己按「關閉這台裝置的通知」、以及登出**，留下的也是「已授權但沒訂閱」——
