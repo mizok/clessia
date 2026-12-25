@@ -1771,9 +1771,11 @@ describe('MealsComponent', () => {
         await loadDay([person('u')]);
         meals.batch.mockClear();
         (q('save-bar').querySelector('button') as HTMLButtonElement).click();
-        expect(meals.batch).toHaveBeenCalledWith('2026-10-14', [
-          { studentId: 'u', ordered: true, chargeable: true, unitPrice: 60, note: null },
-        ]);
+        expect(meals.batch).toHaveBeenCalledWith(
+          '2026-10-14',
+          [{ studentId: 'u', ordered: true, chargeable: true, unitPrice: 60, note: null }],
+          'campus-1',
+        );
       });
 
       it('區間模式沒有確認列', async () => {
