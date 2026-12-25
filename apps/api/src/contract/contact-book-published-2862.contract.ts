@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../auth';
+import { createChildDb } from '../lib/child-db';
 import { notifyContactBookPublished } from '../lib/notify-contact-book';
+import { PERMISSIONS } from '../lib/permissions';
+import { createServiceClientFromEnv } from '../lib/supabase';
 
 /**
  * **#2862：聯絡簿（一班一天）發布 → 家長與學生本人**，對真的 PostgREST（巢狀 embed、`.or(effective_to…)`、
@@ -29,6 +32,34 @@ if ((!DB || !URL || !KEY) && process.env['CONTRACT_REQUIRED']) {
   );
 }
 const run = DB && URL && KEY ? describe : describe.skip;
+
+/** 走真的發布路由那一則用（#3353 N9）：替身只換掉登入，其餘照 index 掛的跑 */
+const ctx = { orgId: '', userId: '' };
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const sb = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', sb);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      set('permissions', [...PERMISSIONS]);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(sb as never, null, ctx.orgId));
+      set('campusScope', null);
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
 
 run('聯絡簿發布通知（#2862）對真 DB', () => {
   const pool = new Pool({ connectionString: DB });
@@ -130,6 +161,7 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
       for (const sql of [
         'delete from notifications where org_id = $1',
         'delete from notification_preferences where org_id = $1',
+        'delete from class_logs where org_id = $1',
         'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
         'delete from parents where org_id = $1',
         'delete from enrollments where org_id = $1',
@@ -282,5 +314,31 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
         fx.orgId,
       ]);
     }
+  });
+  it('發布路由：發一則有作業安排的日誌 → 家長與學生收到的通知內文就是那段作業（#3353 N9）', async () => {
+    // 換一天，不跟上面幾則的去重鍵撞；發布的人是不收通知的家長 D
+    const day = '2026-12-09';
+    ctx.orgId = fx.orgId;
+    ctx.userId = fx.users.D;
+    const homework = '習作 p.20–21\n背公式三條';
+    const [log] = await q<{ id: string }>(
+      `insert into class_logs (org_id, class_id, log_date, teaching_record, homework)
+       values ($1, $2, $3, '內部：這段家長看不到', $4) returning id`,
+      [fx.orgId, fx.classId, day, homework],
+    );
+    const app = (await import('../index')).default as unknown as {
+      request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response>;
+    };
+    const res = await app.request(
+      `/api/class-logs/${log!.id}/publish`,
+      { method: 'POST' },
+      { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' },
+    );
+    expect(res.status).toBe(200);
+    const got = (await notes()).filter((n) => n.dedupe_key.includes(`:${day}`));
+    // A 一位孩子一則（甲、乙）＋甲本人；B 停用、C 關掉、D 是發布的人
+    expect(got.map((n) => n.role).sort()).toEqual(['parent', 'parent', 'student']);
+    expect(got.map((n) => n.payload.body)).toEqual([homework, homework, homework]);
+    expect(got.some((n) => String(n.payload.body).includes('內部'))).toBe(false);
   });
 });
