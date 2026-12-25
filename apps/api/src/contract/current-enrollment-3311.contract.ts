@@ -135,10 +135,14 @@ run('#3311 目前在班：班級列表、班級名單、學生列表同一批人
   }, 120_000);
 
   it('結束日過了：三處都是 4 人（結束當天、還沒開始、待繳費照算），學生列表不列他的班', async () => {
-    const classes = await get<{ data: Array<{ id: string; enrolledCount?: number }> }>(
-      '/api/classes?pageSize=0',
-    );
-    expect(classes.data.find((c) => c.id === fx.klass)?.enrolledCount).toBe(4);
+    const classes = await get<{
+      data: Array<{ id: string; enrolledCount?: number; pendingCount?: number }>;
+    }>('/api/classes?pageSize=0');
+    // #3377：列表人數＝佔名額的（正式＋待繳費），另外帶其中幾位待繳費
+    expect(classes.data.find((c) => c.id === fx.klass)).toMatchObject({
+      enrolledCount: 4,
+      pendingCount: 1,
+    });
 
     const roster = await get<{ data: Array<{ studentId: string; status: string }> }>(
       `/api/enrollments?classId=${fx.klass}&current=true&pageSize=100`,
@@ -155,6 +159,49 @@ run('#3311 目前在班：班級列表、班級名單、學生列表同一批人
     expect(classIdsOf(fx.ended)).toEqual([]);
     for (const id of [fx.endsToday, fx.open, fx.upcoming, fx.pending])
       expect(classIdsOf(id)).toEqual([fx.klass]);
+  });
+
+  // #3377（擁有者 12-25）：停權不佔名額；恢復時班滿只提醒、不擋
+  it('恢復停權：班滿照樣恢復、回 200 帶 CLASS_FULL；沒滿不帶', async () => {
+    const suspend = async () => {
+      const student = await one(
+        "insert into students (org_id, name, grade) values ($1, '停權', 'J1')",
+        [ctx.orgId],
+      );
+      return one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         values ($1, $2, $3, 'suspended', 'monthly', 1000, '2026-01-01')`,
+        [ctx.orgId, fx.klass, student],
+      );
+    };
+    const resume = (id: string) =>
+      app.request(
+        `/api/enrollments/${id}/status`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'active' }),
+        },
+        env,
+      );
+
+    await q('update classes set max_students = 4 where id = $1', [fx.klass]);
+    const full = await suspend();
+    const res = await resume(full);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      data: { status: 'active' },
+      warning: { code: 'CLASS_FULL', taken: 4, quota: 4 },
+    });
+
+    await q('update classes set max_students = 10 where id = $1', [fx.klass]);
+    const roomy = await resume(await suspend());
+    expect(roomy.status).toBe(200);
+    expect(await roomy.json()).not.toHaveProperty('warning');
+    await q(
+      "update enrollments set status = 'withdrawal', effective_to = $2 where class_id = $1 and student_id in (select id from students where org_id = $3 and name = '停權')",
+      [fx.klass, yesterday, ctx.orgId],
+    );
   });
 
   it('不帶 current：名單照舊全給（報名頁、學生檔案要看歷史）', async () => {
