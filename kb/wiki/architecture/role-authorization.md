@@ -3,7 +3,7 @@ title: 角色授權的設計
 summary: 掛載的 route 曾經只驗身分不看角色。改成掛載時強制宣告可用角色、沒宣告就拒絕，並用 harness gate 守住。分兩層：route 層准入、資料層範圍。
 category: architecture
 status: active
-updated: 2026-12-18
+updated: 2026-12-24
 tags: [architecture, role-authorization]
 ---
 
@@ -140,6 +140,18 @@ teacher 角色後，那個人的 session 還在，就還是 teacher。權限要�
 - **開了要立刻切得到**：身分每個請求查表、不快取，前端重讀 `/api/me` 就拿到新角色；
   家長頁把**自己**設為家長時前端也重讀。角色從來不在 Better Auth 的 session／cookieCache 裡
   （每個請求由 middleware 查表），所以不用動 session。
+- **被管理員停用的本人開不回來**：家長列還在、狀態不是 `active` → 409 `PARENT_DISABLED`「家長身分已被停用，請找櫃台」。
+
+### 自己關閉家長身分（擁有者 12-24，#3278）
+
+`DELETE /api/me/parent-identity`：對象永遠是登入者。**關閉＝刪掉家長列與 `parent` 角色**（同一個交易，
+`closeOwnParentIdentity`），再開就是重建一筆。用刪的不用停用，是為了分得出「自己關的」（沒有列，可自己再開）跟
+「管理員停用的」（列還在，要找櫃台）。聯絡紀錄留著，只是不再指向這個家長。
+
+- 還掛著孩子 → 403 `HAS_CHILDREN`；沒有在職人員身分（關了就沒有身分可登入）→ 403 `ONLY_IDENTITY`；
+  被停用 → 409；不是家長 → 404。
+- 在別的機構還是家長的，只刪這個機構的家長列，角色留著（`user_roles` 不分機構）。
+- `GET` 同一路徑回 `hasChildren`，給選單決定能不能按；真正擋的是 `DELETE`。
 
 ## 守它的東西
 

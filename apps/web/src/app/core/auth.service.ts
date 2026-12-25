@@ -278,6 +278,26 @@ export class AuthService {
     await this.loadProfile();
   }
 
+  /** 自己的家長身分有沒有掛孩子（有就不能自己關）；讀不到回 null（#3278） */
+  async parentHasChildren(): Promise<boolean | null> {
+    return firstValueFrom(
+      this.http.get<{ hasChildren: boolean }>(`${environment.apiUrl}/api/me/parent-identity`, {
+        withCredentials: true,
+      }),
+    ).then(
+      (r) => r.hasChildren,
+      () => null,
+    );
+  }
+
+  /** 關閉自己的家長身分（#3278）；成功後重讀 `/api/me`。失敗照樣丟出 HttpErrorResponse */
+  async closeParentIdentity(): Promise<void> {
+    await firstValueFrom(
+      this.http.delete(`${environment.apiUrl}/api/me/parent-identity`, { withCredentials: true }),
+    );
+    await this.loadProfile();
+  }
+
   /**
    * 把使用者交給 LINE／Google。成功的話瀏覽器會被導走，這個 Promise 不會 resolve 到有意義的東西。
    *
@@ -455,6 +475,25 @@ export class AuthService {
     // 所以一定排在 signOut 之前；它自己最多等 3 秒，失敗也不擋登出。
     await this.forgetPushDevice();
     await authClient.signOut({ fetchOptions: { credentials: 'include' } });
+    this.clearLocalSession();
+    this._accountDisabled.set(false);
+    this.router.navigate(['/login']);
+  }
+
+  /**
+   * 開著頁面時帳號被停用（#3351）：`/api/me` 以外的請求回 403 `ACCOUNT_DISABLED`，由
+   * `authInterceptor` 叫這裡。只清本機狀態、不打 `authClient.signOut`（伺服器已經不認這個帳號），
+   * 導到登入頁帶 `reason=account-disabled`，登入頁照 #2924 S4 說明。好幾支同時 403 只導一次。
+   */
+  handleAccountDisabled(): void {
+    if (this._accountDisabled()) return;
+    this._accountDisabled.set(true);
+    this.clearLocalSession();
+    void this.router.navigate(['/login'], { queryParams: { reason: 'account-disabled' } });
+  }
+
+  /** 登出與被停用共用：清掉這台裝置記得的身分（不碰伺服器） */
+  private clearLocalSession(): void {
     this._user.set(null);
     this._profile.set(null);
     this._roles.set([]);
@@ -463,8 +502,6 @@ export class AuthService {
     this.userSettings.reset();
     this.campusDefaultApplied = false;
     this._activeRole.set(null);
-    this._accountDisabled.set(false);
     localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
-    this.router.navigate(['/login']);
   }
 }

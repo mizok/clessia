@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin, teacher, parent, rwd]
 created: 2026-09-12
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # 外框（ShellLayout）
@@ -52,20 +52,21 @@ updated: 2026-12-24
   **抽屜列全部**（擁有者 12-21，推翻 12-12 定案 D「扣掉底部列已有的」；#3153）：管理員、家長的底部列那幾頁也在抽屜，照原本的群分（管理員六群），沒有群的（儀表板）排最前面；鈴鐺那頁不列。**沒有收起群**：#3153 一度做了「其他功能」收起群（盤點表的整頁候選），擁有者 12-21 看過實作後裁定拿掉，導覽不收、頁內動作照表逐項處置（[[specs/sitemap/_shared/mobile-subtraction]]）。
   三端（管理員、家長、老師）都是單欄。老師照 #3115 整份列出；學生帳號照舊扣掉底部列（12-21 只裁管理員、家長）；底部一行**只有登出**（B1：名字與身分在標頭已有，不重複）。抽屜沒有任何分組時（老師）寫「所有的頁都在下方那一列。」。點遮罩、Esc、再按 ☰、✕ 都關，焦點回 ☰，☰ 的 `aria-expanded` 跟著變。
 - **左右滑切頁**（#3189，擁有者 12-23「像 iPod 那樣」）：`TabSwipeDirective`（`shared/directives/tab-swipe.directive.ts`）掛在殼的 `<main>`、吃 `nav.bottomItems()`。站在底部列那幾頁**本身**（網址路徑等於其中一格，query／hash 不算）時，內容區左滑到下一格、右滑到上一格，**兩端不循環**；深層頁（學生詳情等）不接。老師、家長同一份殼，自動有。
-  - **門檻**：放手時 |dx| ≥ 40 且 |dx| > |dy|（同課表週列）；拖的時候內容區跟手（手指 2px 走 1px，上限 48），沒換頁就 150ms 滑回。跟手用 `position: relative; left` 不用 transform——transform 會讓 main 變成頁裡 fixed 元素（批次列、停靠列）的定位框，拖的時候它們會跳位。
+  - **門檻**：放手時 |dx| ≥ 40 且 |dx| > |dy|（同課表週列）；拖的時候內容區跟手（手指 2px 走 1px，上限 48），沒換頁就 150ms 滑回。（#3192 起改成 1:1 跟手、#3200 起位移改 transform，見下一段。）
   - **不接**：滑鼠；寬 ≥ 861（沒有底部列）；起手在課表週列 `[data-part=dtabs]`（它自己換週）、input／textarea／select／contenteditable；起手點到 main 之間有**真的能橫捲**的容器（`scrollWidth > clientWidth` 且 overflow-x 是 auto／scroll——只看 scrollWidth 的話被 `truncate` 截斷的名字也會擋掉）；起手在左緣 24px 內（iOS 返回手勢）。滑完放手那一下的 click 吞掉，不會順便點進起手的那一列。
   - **換頁動畫**：方向帶在**這一次導航**的 `extras.info`（`SWIPE_DIR_INFO`），`core/route-transition.ts` 讀到就寫 `data-route-dir="next"／"prev"`，沒有就照段數。不用全域旗標：被取消、被搶的導航不殘留方向。styles.css 裡 next 併在 forward（新內容從右進、舊往左出）、prev 併在 back。減少動態：照換頁、不跟手、不播動畫。
   - `<main>` 宣告 `touch-action: pan-y pinch-zoom`：不宣告的話瀏覽器把水平拖曳當自己的手勢、送 pointercancel；橫捲表格是自己的捲動容器，觸控行為只算到它為止，不受影響。無障礙純加法：底部列照樣點，directive 不加 aria。
   - **守門**：`tab-swipe.directive.spec.ts`（門檻、方向、兩端、每一種不接、跟手上限與歸位、減少動態、吞 click）、`route-transition.spec.ts`（info 帶方向、缺席照段數、被搶不殘留）。iOS 真機由擁有者驗。
 - **分頁常駐與跟手預覽**（#3192，擁有者 12-23「滑動的過程看不到即將抵達的那頁面？」）：
   - **常駐**：`core/tab-reuse.strategy.ts`（`RouteReuseStrategy`）只留**目前角色底部列那幾頁**、只在手機寬度（< 861）。離開時 detach 收進快取、回來 attach 同一個 instance；深層頁、其他頁、桌機照舊銷毀。key＝角色＋路徑（不含 query）。**進來的網址帶 query**（儀表板的 `?due=overdue`、課表 `?day=`／focus 深連結）就銷毀快取重建——這幾頁都在建構時讀 `snapshot.queryParams`。登出、換角色（使用者＋角色變了）時全部銷毀。
-  - **怎麼讓一頁加入（opt-in）**：頁面類別實作 `TabLifecycle`。`onTabResume()` 必備——用那頁既有的**安靜重抓**（liveRefresh 的 run、`quiet` 參數；**不要**呼叫 `live.refresh()`，那會轉圈出「已是最新」）；`onTabPause()` 停掉看不到時不該跑的：liveRefresh 的 `paused` 閉包讀 `tabActive`、`document` 監聽（回前景重讀、按 `/` 找搜尋框）也擋；有 `CampusContextService.use()` 的頁留著回傳值，pause／resume 放與拿回分校計數（不放的話頂欄分校下拉常駐、學生頁選不到「全部分校」）；**分校訂閱讀回傳值的 `id`、不讀全域 `campusCtx.id`**——頂欄「全部分校」時全域 id 會隨在用的是日常頁還是報表頁在 `null` 與第一間之間跳，讀全域的話離開期間會在背後重查、清畫面，回來又被當成換了分校（#3196 二讀）。回傳的 `id` 在 pause 期間停在離開前的值；`resume()` 回傳分校是否真的換了：沒換，`onTabResume` 自己安靜重抓；換了，交給分校訂閱走換分校那條。**沒實作 `onTabResume` 的頁不保留**（每次重建），跟手預覽顯示骨架卡。目前加入的是管理端四頁（儀表板、學生、課表、帳單）；老師、家長底部頁見後續單。
+  - **怎麼讓一頁加入（opt-in）**：頁面類別實作 `TabLifecycle`。`onTabResume()` 必備——用那頁既有的**安靜重抓**（liveRefresh 的 run、`quiet` 參數；**不要**呼叫 `live.refresh()`，那會轉圈出「已是最新」），**回來的資料直接換上、不包 view transition**——那是系統自己重抓，過場期間點擊會被吞（#3408）；`onTabPause()` 停掉看不到時不該跑的：liveRefresh 的 `paused` 閉包讀 `tabActive`、`document` 監聽（回前景重讀、按 `/` 找搜尋框）也擋；有 `CampusContextService.use()` 的頁留著回傳值，pause／resume 放與拿回分校計數（不放的話頂欄分校下拉常駐、學生頁選不到「全部分校」）；**分校訂閱讀回傳值的 `id`、不讀全域 `campusCtx.id`**——頂欄「全部分校」時全域 id 會隨在用的是日常頁還是報表頁在 `null` 與第一間之間跳，讀全域的話離開期間會在背後重查、清畫面，回來又被當成換了分校（#3196 二讀）。回傳的 `id` 在 pause 期間停在離開前的值；`resume()` 回傳分校是否真的換了：沒換，`onTabResume` 自己安靜重抓；換了，交給分校訂閱走換分校那條。**沒實作 `onTabResume` 的頁不保留**（每次重建），跟手預覽顯示骨架卡。目前加入的是管理端四頁（儀表板、學生、課表、帳單）、老師四頁（課表、學生、成績登錄、通知）、家長四頁（首頁、到班、成績、繳費，#3195）。**暫不加入**：報名（沒有安靜路徑，重讀整塊換骨架）、學生帳號的課表與作業（作業頁的「今天」是建構時固定的，常駐跨日會舊）。**跟著孩子走的頁**（家長四頁）：換孩子的 effect 記下「上次載入的孩子（｜日期／期間）」、同一組不重來——detach 期間 view effect 不跑，接回那一拍才補跑，孩子被別頁換走又換回時不該整頁重讀閃骨架；`onTabResume` 只在孩子沒換時安靜重讀，換了交給 effect。老師通知頁是薄殼，靠 `viewChild` 轉呼叫共用收件匣的 `reload()`（安靜重抓、成功才清掉該來源的「暫時讀不到」）。
   - **鉤子由殼呼叫**：`<router-outlet (detach)>` 記下 main 的 `scrollTop`、呼叫 `onTabPause`；`(attach)` 收掉預覽層、還原 `scrollTop`、呼叫 `onTabResume`；`(activate)`（沒快取、新建）也收掉預覽層。一次導航恰一次——不放在 strategy 的 `retrieve`，那支一次導航會被叫不只一次。
   - **跟手預覽**：沿用左右滑的 directive，拖動改成 **1:1 跟手**（不再上限 48）：目前頁跟手指走、鄰居從滑動方向的邊緣一起進來。鄰居有快取就把**那個 instance 的 host element** 放進預覽層（同一個 DOM，不複製）；沒去過放骨架卡（色面＋頁名＋三條骨架列）。兩端橡皮筋（手指 3px 走 1px、最多 48）。拖到一半改方向，預覽層換成另一邊的鄰居。
-  - **預覽層** `[data-part=tab-pager]`：main 的兄弟、`position: fixed` 疊在 main 的框上、**自己 `overflow: hidden` 並捲到那頁記下的位置**；位移一律用 `left`。**不對 host 下 transform**——頁內 fixed 的東西（停靠列）會改成相對 host 定位而跑位。預覽層抄 main 的 class（`has-[app-page-open]` 的留白與底色、`@container` 查詢照那頁自己算），拿掉帶 `view-transition-name` 的 `shell-content`（兩個同名 VT 會失敗）。
-  - **放手**：≥ 40px 或甩（≥ 0.5px/ms 且 ≥ 12px）→ main 與預覽層一起滑到底（200ms）再導航，`extras.info` 帶 `TAB_PAGER_INFO`，這次換頁 VT skip（pager 已經動完）。**導航前不把 host 從預覽層拿出來**——那會閃一幀舊頁；router attach 時 `ViewContainerRef.insert` 自己把節點搬回 outlet，殼在 `(attach)` 收掉預覽層。導航沒成（guard 擋、取消）自己收。滑完導航中再起手不接。不到門檻：彈回 200ms。
+  - **預覽層** `[data-part=tab-pager]`：main 的兄弟、`position: fixed` 疊在 main 的框上、**自己 `overflow: hidden` 並捲到那頁記下的位置**。預覽層抄 main 的 class（`has-[app-page-open]` 的留白與底色、`@container` 查詢照那頁自己算），拿掉帶 `view-transition-name` 的 `shell-content`（兩個同名 VT 會失敗）。
+  - **位移與順暢度**（#3200，擁有者 12-24 iPhone「希望動態更 smooth」）：main 與預覽層的位移用 `transform: translate3d`，手勢期間掛 `will-change: transform`、收場拿掉；pointermove 合併到 rAF（一幀只寫一次、用最後的座標）。拖動中零 layout（只在起手那一刻量一次）。transform 會讓 main／預覽層變成頁內 `position: fixed` 後代的定位框——停靠列會改相對 main 定位、還跟著 main 的捲動走——所以**停靠列標 `data-fixed-dock`**（page-actions 的手機停靠列、課表批次列），起手時量一次、暫時釘成 absolute 在當下的畫面位置、跟著頁面一起滑，取消（彈回）與完成（settle）兩條路徑都還原原本的 style 屬性；預覽層裡快取頁的停靠列同樣釘在層裡（#3192 時它黏在畫面上不跟著滑）。**新增 fixed 停靠列的頁要加 `data-fixed-dock`**，否則翻頁時它會跳位。預覽層裡一律不跑 transition／animation（`styles.css` 的 `[data-part='tab-pager'] *`）：快取頁放進層裡那一刻容器尺寸變了，頁內 transition（段落切換指示條動 width）會被觸發、每幀 layout。
+  - **放手**：≥ 40px 或甩（≥ 0.5px/ms 且 ≥ 12px）→ main 與預覽層一起滑到底（時長依速度，見下）再導航，`extras.info` 帶 `TAB_PAGER_INFO`，這次換頁 VT skip（pager 已經動完）。**導航前不把 host 從預覽層拿出來**——那會閃一幀舊頁；router attach 時 `ViewContainerRef.insert` 自己把節點搬回 outlet，殼在 `(attach)` 收掉預覽層。導航沒成（guard 擋、取消）自己收。滑完導航中再起手不接。不到門檻：彈回。滑完／彈回的時長依放手速度算（`settleMotion`）：曲線是 `--arrive` 的變形，起始速度接手指的速度——`--arrive` 起始速度是平均的 1/0.23 倍，所以時長＝距離／速度÷0.23，夾在 150–300ms；夾到邊改調 x1（最多 0.5）讓起始速度仍接得上。
   - **減少動態**：不跟手、沒有預覽，放手直接切（VT 本來就 skip）。其餘不接的情況與 touch-action 照上一段。
-  - **守門**：`tab-reuse.strategy.spec.ts`（保留誰、opt-in、桌機不留、query 深連結銷毀並讀到新 query、換角色／登出清空、`retrieveStoredRouteHandles`）、`tab-swipe.directive.spec.ts`（1:1、左右邊、快取 host／骨架卡、抄 class、換方向、橡皮筋、彈回、commit 先滑後導航且 host 留在預覽層、導航失敗收場、減少動態）、`shell-layout.component.spec.ts`（attach／detach／activate 接線）、`route-transition.spec.ts`（pager 記號 skip VT）、`live-refresh.spec.ts`（tabActive=false 不打、resume 後下一拍照打）、`campus-context.service.spec.ts`（pause／resume）、四頁各一條（pause 不重讀、resume 安靜重讀不出骨架／不變淡）。iOS 真機由擁有者驗。
+  - **守門**：`tab-reuse.strategy.spec.ts`（保留誰、opt-in、桌機不留、query 深連結銷毀並讀到新 query、換角色／登出清空、`retrieveStoredRouteHandles`）、`tab-swipe.directive.spec.ts`（1:1、左右邊、快取 host／骨架卡、抄 class、換方向、橡皮筋、彈回、commit 先滑後導航且 host 留在預覽層、導航失敗收場、減少動態；#3200 的 rAF 合併、will-change 收掉、依速度的時長、停靠列釘住後畫面位置不變且兩條路徑還原）、`shell-layout.component.spec.ts`（attach／detach／activate 接線）、`route-transition.spec.ts`（pager 記號 skip VT）、`live-refresh.spec.ts`（tabActive=false 不打、resume 後下一拍照打）、`campus-context.service.spec.ts`（pause／resume）、四頁各一條（pause 不重讀、resume 安靜重讀不出骨架／不變淡）。iOS 真機由擁有者驗。
 - **沒做**：向左滑關抽屜、繳費格徽章（沒有計數來源；計畫席 12-12 先不做）。
 - **守門**：`navigation.service.spec.ts`（各角色的格、權限補位、抽屜內容、底部列＋抽屜＋鈴鐺涵蓋全部選單項）、`shell-layout.component.spec.ts`（☰ 最左、目前頁、徽章、抽屜內容與開關接線、底部列只看 `data-keyboard-open` 收起）、`window-size.directive.spec.ts`（`data-keyboard-open` 鍵盤升起才標、收起清掉）、`tools/a11y-scan`（390 掃抽屜開著的畫面；keyboard 走 ☰ Enter 開／Esc 關／焦點回 ☰）。
 
@@ -82,7 +83,7 @@ updated: 2026-12-24
 
 - **人**：頭像、名字；第二行「現在是 〔身分〕 · 〔分校〕」（多重身分才寫「現在是」）。家長寫「家長 · N 個孩子」，學生不寫在哪。不放 email（多半是系統佔位）
 - **身分膠囊**（`role="group"` aria-label「切換身分」）：每個身分一顆，固定順序管理員、任課老師、家長；目前的黑底 `aria-pressed="true"`，點別的就切（toast「已切換到 〈身分〉」）；有管理員／老師、還不是家長的人多一顆虛線「＋ 家長」走開啟家長身分。只有一個身分且不能開家長時整排不出
-- **項目**：個人設定（右側小字：家長／學生「通知」，其他「帳號」；觸控裝置前面多「慣用手」，#3033）→ `/<身分>/me`；登入方式（右側「LINE 已綁定」／「還沒綁 LINE」，打開選單才讀）→ `/<身分>/me#login`；登出
+- **項目**：個人設定（右側小字：家長／學生「通知」，其他「帳號」；觸控裝置前面多「慣用手」，#3033）→ `/<身分>/me`；登入方式（右側「LINE 已綁定」／「還沒綁 LINE」，打開選單才讀）→ `/<身分>/me#login`；關閉家長身分（管理員／老師兼家長才有；有掛孩子的看得到、按不動，右側寫「有掛孩子，請找櫃台處理」，每次打開重讀，#3278）；登出
 - **底部一行**：左邊機構名（`/api/me` 的 `orgName`），右邊小字「登出所有裝置」（確認框照舊）
 
 原本的「帳號設定」對話框已併進個人設定頁（[[specs/sitemap/admin/me]]）。

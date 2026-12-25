@@ -82,9 +82,10 @@ export class ArrivalRosterSheetComponent {
   protected readonly summary = computed(() => {
     const list = this.students();
     return {
-      arrived: list.filter((s) => s.checkedInAt).length,
+      // 讀出勤紀錄，不拿卡推（#3227）：跟課表卡的「已掃碼到班」同一個數
+      arrived: list.filter((s) => s.status === 'present').length,
       total: list.length,
-      onLeave: list.filter((s) => !s.checkedInAt && this.onLeave(s)).length,
+      onLeave: list.filter((s) => this.onLeave(s)).length,
     };
   });
 
@@ -113,7 +114,7 @@ export class ArrivalRosterSheetComponent {
 
   /** 有假（紀錄上寫了請假，或有假單蓋到這堂）—— 跟點名面板同兩個來源 */
   protected onLeave(s: RosterStudent): boolean {
-    return s.status === 'on_leave' || s.hasLeaveRequest;
+    return s.status === 'on_leave' || (s.hasLeaveRequest && s.status !== 'present');
   }
 
   /**
@@ -129,7 +130,13 @@ export class ArrivalRosterSheetComponent {
   }
 
   protected canMark(s: RosterStudent): boolean {
-    return this.input.isToday && !this.input.readOnly && !s.checkedInAt && !this.onLeave(s);
+    return (
+      this.input.isToday &&
+      !this.input.readOnly &&
+      !s.checkedInAt &&
+      s.status === null &&
+      !this.onLeave(s)
+    );
   }
 
   protected markArrived(s: RosterStudent): void {
@@ -150,7 +157,12 @@ export class ArrivalRosterSheetComponent {
           this.students.update((list) =>
             list.map((row) =>
               row.studentId === s.studentId
-                ? { ...row, checkedInAt: res.checkedInAt, checkInSource: res.checkInSource ?? null }
+                ? {
+                    ...row,
+                    status: 'present',
+                    checkedInAt: res.checkedInAt,
+                    checkInSource: res.checkInSource ?? null,
+                  }
                 : row,
             ),
           );
@@ -194,7 +206,7 @@ export class ArrivalRosterSheetComponent {
           this.students.update((list) =>
             list.map((row) =>
               row.studentId === s.studentId
-                ? { ...row, checkedInAt: null, checkInSource: null }
+                ? { ...row, status: null, checkedInAt: null, checkInSource: null }
                 : row,
             ),
           );

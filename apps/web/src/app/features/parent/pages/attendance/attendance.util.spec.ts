@@ -27,49 +27,73 @@ const record = (overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
   leaveSubmittedBy: null,
   leaveReason: null,
   derived: null,
+  trial: false,
   teacherName: null,
   classroomName: null,
   ...overrides,
 });
 
+/** 還沒有出勤紀錄的堂（`record()` 預設是出席） */
+const blank = (over: Partial<ParentAttendanceDayRow> = {}) => record({ status: null, ...over });
+
 const card = (
-  time: string,
+  time: string | null,
   date = '2026-09-01',
   campusId: string | null = 'daily',
   campusName: string | null = '台北校',
-): ParentCheckinCard => ({ date, time, campusId, campusName });
+  recordedByRole: ParentCheckinCard['recordedByRole'] = time === null ? 'admin' : null,
+): ParentCheckinCard => ({ date, time, campusId, campusName, recordedByRole });
 
 describe('attendance.util', () => {
   const DAILY = new Set(['daily']);
 
+  it('補登的卡（time null）寫「補登到班」、不寫時刻（#3213）', () => {
+    expect(arrivalLine([record()], [card(null)], DAILY, false)?.text).toBe('補登到班');
+    expect(arrivalLine([record()], [card(null)], DAILY, false, true)?.text).toBe('台北校補登到班');
+    const teacher = card(null, '2026-09-01', 'daily', '台北校', 'teacher');
+    expect(arrivalLine([record()], [teacher], DAILY, false)?.text).toBe('老師確認到班');
+    expect(earliestCheckins([card(null), card('16:42')]).get('2026-09-01')?.time).toBe('16:42');
+    expect(earliestCheckins([card(null), teacher]).get('2026-09-01')).toBe(teacher);
+  });
+
   describe('arrivalLine（設計稿 §1 四種字）', () => {
     it('有刷卡 → HH:mm 到班', () => {
-      expect(arrivalLine([record()], [card('16:42')], DAILY, false)).toEqual({
+      expect(arrivalLine([blank()], [card('16:42')], DAILY, false)).toEqual({
         text: '16:42 到班',
         missing: false,
       });
     });
 
     it('沒刷卡：全是請假或停課 → 這天不用到；今天 → 還沒到班；過去 → 沒有到班紀錄', () => {
-      const off = [record({ status: 'on_leave' }), record({ sessionStatus: 'cancelled' })];
+      const off = [blank({ status: 'on_leave' }), blank({ sessionStatus: 'cancelled' })];
       expect(arrivalLine(off, [], DAILY, false)?.text).toBe('這天不用到');
-      expect(arrivalLine([record()], [], DAILY, true)).toEqual({
+      expect(arrivalLine([blank()], [], DAILY, true)).toEqual({
         text: '還沒到班',
         missing: true,
       });
-      expect(arrivalLine([record()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
+      expect(arrivalLine([blank()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
+    });
+
+    it('沒刷卡、紀錄寫出席 → 有到（#3227）', () => {
+      expect(arrivalLine([record({ status: 'present' })], [], DAILY, false)).toEqual({
+        text: '有到',
+        missing: false,
+      });
+      // 停課那堂的紀錄不算
+      const off = record({ status: 'present', sessionStatus: 'cancelled' });
+      expect(arrivalLine([off], [], DAILY, false)?.text).toBe('這天不用到');
     });
 
     it('兩堂只請了一堂、沒刷卡 → 不是「這天不用到」（另一堂要到）', () => {
-      const half = [record({ status: 'on_leave' }), record({ id: 'r2' })];
+      const half = [blank({ status: 'on_leave' }), blank({ id: 'r2' })];
       expect(arrivalLine(half, [], DAILY, false)?.text).toBe('沒有到班紀錄');
     });
 
     it('當天的課全在隨堂點名分校 → 不畫（就算有刷卡）；有一堂在日到班分校就畫', () => {
-      const session = record({ campusId: 'per-session' });
+      const session = blank({ campusId: 'per-session' });
       expect(arrivalLine([session], [card('16:42')], DAILY, false)).toBeNull();
-      expect(arrivalLine([session, record()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
-      expect(arrivalLine([record({ campusId: null })], [card('16:42')], DAILY, false)).toBeNull();
+      expect(arrivalLine([session, blank()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
+      expect(arrivalLine([blank({ campusId: null })], [card('16:42')], DAILY, false)).toBeNull();
     });
   });
 
@@ -77,14 +101,14 @@ describe('attendance.util', () => {
   describe('arrivalLine —— 跨校（#2863）', () => {
     it('別校的卡不算這校到班；跨校時寫哪一校；沒指名分校的卡蓋得到', () => {
       expect(
-        arrivalLine([record()], [card('16:42', undefined, 'other', '景美')], DAILY, false)?.text,
+        arrivalLine([blank()], [card('16:42', undefined, 'other', '景美')], DAILY, false)?.text,
       ).toBe('沒有到班紀錄');
       expect(
-        arrivalLine([record()], [card('16:42', undefined, 'daily', '文山')], DAILY, false, true)
+        arrivalLine([blank()], [card('16:42', undefined, 'daily', '文山')], DAILY, false, true)
           ?.text,
       ).toBe('16:42 文山到班');
       expect(
-        arrivalLine([record()], [card('16:42', undefined, null, null)], DAILY, false, true)?.text,
+        arrivalLine([blank()], [card('16:42', undefined, null, null)], DAILY, false, true)?.text,
       ).toBe('16:42 到班');
     });
   });
@@ -96,8 +120,8 @@ describe('attendance.util', () => {
       card('15:45', '2026-12-07', 'daily', '文山'),
       card('09:00', '2026-12-06'),
     ]);
-    expect(map.get('2026-12-07')).toBe('15:45');
-    expect(map.get('2026-12-06')).toBe('09:00');
+    expect(map.get('2026-12-07')?.time).toBe('15:45');
+    expect(map.get('2026-12-06')?.time).toBe('09:00');
   });
 
   describe('modeLine（#2863 說明句依分校分寫）', () => {
@@ -107,10 +131,10 @@ describe('attendance.util', () => {
     ];
     it('一校照舊一句；跨校每校寫它的點名方式；全隨堂不寫', () => {
       expect(modeLine([{ id: 'a', name: '文山', mode: 'daily_checkin' }], 'teacher')).toBe(
-        '日到班：刷卡一次，當天所有的課都算到了。',
+        '日到班：刷卡一次，當天沒請假的課都算到了。',
       );
       expect(modeLine(both, 'teacher')).toBe(
-        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由老師點名。',
+        '文山日到班：刷卡一次，當天在這校沒請假的課都算到了。景美隨堂點名：每堂由老師點名。',
       );
       expect(modeLine([{ id: 'b', name: '景美', mode: 'per_session' }], 'teacher')).toBe('');
     });
@@ -118,7 +142,7 @@ describe('attendance.util', () => {
     // #2924 第五輪 T6：機構「誰負責點名」是行政時，老師端寫「由行政人員點名」，家長端不能說老師會點
     it('機構由行政負責點名：隨堂分校寫「每堂由行政人員點名」', () => {
       expect(modeLine(both, 'admin')).toBe(
-        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由行政人員點名。',
+        '文山日到班：刷卡一次，當天在這校沒請假的課都算到了。景美隨堂點名：每堂由行政人員點名。',
       );
     });
   });
@@ -167,7 +191,7 @@ describe('attendance.util', () => {
     });
 
     it('色面句：今天沒課但有刷卡 → 今天沒有課 · HH:MM 到班。', () => {
-      expect(heroLine([], '14:05', DAILY, '15:00')).toBe('今天沒有課 · 14:05 到班。');
+      expect(heroLine([], { time: '14:05' }, DAILY, '15:00')).toBe('今天沒有課 · 14:05 到班。');
     });
   });
 
@@ -180,7 +204,7 @@ describe('attendance.util', () => {
     });
 
     it('有刷卡 → 今天 HH:mm 到班。；全請假 → 今天請假。', () => {
-      expect(heroLine([session()], '16:41', DAILY, '17:30')).toBe('今天 16:41 到班。');
+      expect(heroLine([session()], { time: '16:41' }, DAILY, '17:30')).toBe('今天 16:41 到班。');
       expect(
         heroLine(
           [session({ attendance: { status: 'on_leave', checkedInAt: null } })],
@@ -191,6 +215,27 @@ describe('attendance.util', () => {
       ).toBe('今天請假。');
     });
 
+    it('以紀錄為準（#3227）：全記缺席 → 點名沒到，有刷卡也一樣；沒刷卡、記了出席 → 今天有到。', () => {
+      const marked = (status: 'present' | 'absent' | 'on_leave') =>
+        session({ attendance: { status, checkedInAt: null } });
+      const absent = '今天的課點名：沒到。';
+      expect(heroLine([marked('absent')], { time: '16:41' }, DAILY, '17:30')).toBe(absent);
+      // 人工標記的卡（#3213）也一樣：課記成缺席就不寫「老師確認到班」
+      const byTeacher = { time: null, recordedByRole: 'teacher' } as const;
+      expect(heroLine([marked('absent')], byTeacher, DAILY, '17:30')).toBe(absent);
+      expect(heroLine([marked('present')], byTeacher, DAILY, '17:30')).toBe('今天 老師確認到班。');
+      expect(heroLine([marked('absent')], undefined, DAILY, '17:30')).toBe(absent);
+      // 請假的堂不算進「全缺席」：一堂請假、一堂缺席照樣是沒到（#3339）
+      expect(heroLine([marked('on_leave'), marked('absent')], undefined, DAILY, '17:30')).toBe(
+        absent,
+      );
+      expect(heroLine([marked('on_leave')], undefined, DAILY, '17:30')).toBe('今天請假。');
+      expect(heroLine([marked('absent'), session()], { time: '16:41' }, DAILY, '17:30')).toBe(
+        '今天 16:41 到班。',
+      );
+      expect(heroLine([marked('present')], undefined, DAILY, '17:30')).toBe('今天有到。');
+    });
+
     it('還沒刷卡：第一堂還沒開始 → 寫幾點上課；已經開始 → 今天還沒到班。', () => {
       const two = [session({ startTime: '18:00' }), session({ startTime: '17:00' })];
       expect(heroLine(two, undefined, DAILY, '10:00')).toBe('今天還沒到，17:00 上課。');
@@ -198,7 +243,9 @@ describe('attendance.util', () => {
     });
 
     it('今天的課都在隨堂點名分校 → null（標題退回「到班紀錄」）', () => {
-      expect(heroLine([session({ campusId: 'per-session' })], '16:41', DAILY, '17:30')).toBeNull();
+      expect(
+        heroLine([session({ campusId: 'per-session' })], { time: '16:41' }, DAILY, '17:30'),
+      ).toBeNull();
     });
   });
 
@@ -228,7 +275,7 @@ describe('sessionChipLabel', () => {
     expect(sessionChipLabel(null)).not.toBe(sessionChipLabel('scheduled'));
   });
 
-  /** #1810 設計稿 §4：停課 ＞ 紀錄 ＞ 推導 ＞ 還沒上／上課中 ＞ 沒有紀錄 */
+  /** #1810 設計稿 §4：停課 ＞ 紀錄 ＞ 推導 ＞ 還沒上／上課中 ＞ 未點名 */
   describe('rowStatus', () => {
     // 2026-09-01 的 09:00–10:00；now 是台北牆上時鐘（本地欄位）
     const at = (hh: number, mm = 0) => new Date(2026, 8, 1, hh, mm);
@@ -253,27 +300,34 @@ describe('sessionChipLabel', () => {
       });
     });
 
-    // 審核席 #1819 二讀 Z9：出席（含日到班推導的）是深字粗，不是淡色（A6 `.rec__s`）
+    // 審核席 #1819 二讀 Z9：出席是深字粗，不是淡色（A6 `.rec__s`）
     it('出席是 strong；請假、沒紀錄是 muted', () => {
       expect(rowStatus(record({ status: 'present' }), at(12)).tone).toBe('strong');
-      expect(rowStatus(record({ status: null, derived: 'checkin' }), at(12)).tone).toBe('strong');
       expect(rowStatus(record({ status: 'on_leave' }), at(12)).tone).toBe('muted');
       expect(rowStatus(record({ status: null, derived: 'leave' }), at(12)).tone).toBe('muted');
     });
 
-    it('沒紀錄的推導：假單蓋到 → 請假；日到班刷卡 → 出席', () => {
+    it('沒紀錄的推導：假單蓋到 → 請假', () => {
       expect(label({ status: null, derived: 'leave' })).toBe('請假');
-      expect(label({ status: null, derived: 'checkin' })).toBe('出席');
     });
 
-    it('沒紀錄、沒推導：還沒上 → 上課中 → 沒有紀錄（永遠不寫缺席）', () => {
+    it('沒紀錄、沒推導：還沒上 → 上課中 → 未點名（永遠不寫缺席）', () => {
       expect(label({ status: null }, at(8, 30))).toBe('還沒上');
       expect(label({ status: null }, at(9, 30))).toBe('上課中');
-      expect(label({ status: null }, at(12))).toBe('沒有紀錄');
+      expect(label({ status: null }, at(12))).toBe('未點名');
       expect(rowStatus(record({ status: null }), at(12)).tone).toBe('muted');
     });
 
-    // #2863 甲：日到班沒蓋到的卡 → 上完才「沒到」；隨堂沒點名照舊「沒有紀錄」（§6）
+    it('試聽沒人確認：上完才寫「未確認」，淡字、不是沒到（#3230）', () => {
+      const row = blank({ trial: true, derived: 'unconfirmed' });
+      expect(rowStatus(row, new Date('2026-09-01T09:30:00')).label).toBe('上課中');
+      expect(rowStatus(row, new Date('2026-09-01T10:30:00'))).toEqual({
+        label: '未確認',
+        tone: 'muted',
+      });
+    });
+
+    // #2863 甲：日到班沒蓋到的卡 → 上完才「沒到」；隨堂沒點名寫「未點名」（§6）
     it('derived no_checkin：還沒上 → 上課中 → 沒到（紅字）', () => {
       expect(label({ status: null, derived: 'no_checkin' }, at(8, 30))).toBe('還沒上');
       expect(label({ status: null, derived: 'no_checkin' }, at(9, 30))).toBe('上課中');

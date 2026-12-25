@@ -67,11 +67,13 @@ describe('LeaveFormDialogComponent', () => {
         studentName: '出勤測試學生01',
       }),
     ),
+    preview: vi.fn(() => of({ data: { sessionCount: 5 } })),
   };
 
   beforeEach(async () => {
     dialogRefMock.close.mockReset();
     leaveServiceMock.create.mockClear();
+    leaveServiceMock.preview.mockClear();
     referenceDataServiceMock.loadCampuses.mockClear();
 
     await TestBed.configureTestingModule({
@@ -95,8 +97,8 @@ describe('LeaveFormDialogComponent', () => {
     const dialog = component as any;
 
     dialog.selectedStudent = '出勤測試學生01';
-    dialog.startDate = new Date('2026-04-02');
-    dialog.endDate = new Date('2026-04-02');
+    dialog.startDate = new Date('2026-04-02T00:00:00');
+    dialog.endDate = new Date('2026-04-02T00:00:00');
 
     dialog.submit();
 
@@ -113,8 +115,8 @@ describe('LeaveFormDialogComponent', () => {
       grade: 'J1',
       school: '測試國中',
     };
-    dialog.startDate = new Date('2026-04-02');
-    dialog.endDate = new Date('2026-04-03');
+    dialog.startDate = new Date('2026-04-02T00:00:00');
+    dialog.endDate = new Date('2026-04-03T00:00:00');
     dialog.startTime = new Date('2026-04-02T09:30:00');
     dialog.endTime = new Date('2026-04-03T18:00:00');
     dialog.reason = '家庭事假';
@@ -135,6 +137,31 @@ describe('LeaveFormDialogComponent', () => {
    * #2396 L3（dialog-frame.md「操作量分級」）：管理端新增、要選學生時，手機分兩步 ①學生 ②請假內容；桌機單頁。
    * 送出鈕在殼的底部列：type=submit form="leave-form"，點鈕與 Enter 都只走 form 的 submit。
    */
+  it('行政新增（#3363）：剛好 14 天直接送；15 天先問管理端 API 會請掉幾堂，確認了才送', () => {
+    const c = component as any;
+    c.selectedStudent = { id: 's1', name: '王小明' };
+    c.startDate = new Date(2027, 2, 15);
+    c.endDate = new Date(2027, 2, 28);
+    c.submit();
+    expect(leaveServiceMock.preview).not.toHaveBeenCalled();
+    expect(leaveServiceMock.create).toHaveBeenCalledTimes(1);
+
+    leaveServiceMock.create.mockClear();
+    c.endDate = new Date(2027, 2, 29);
+    c.submit();
+    fixture.detectChanges();
+    expect(leaveServiceMock.preview).toHaveBeenCalledWith(
+      expect.objectContaining({ studentId: 's1', startDate: '2027-03-15', endDate: '2027-03-29' }),
+    );
+    expect(leaveServiceMock.create).not.toHaveBeenCalled();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="leave-confirm"]')?.textContent).toContain(
+      '王小明 3/15–3/29 請假 15 天，會請掉 5 堂課。',
+    );
+    el.querySelector<HTMLButtonElement>('[data-testid="leave-confirm-send"]')!.click();
+    expect(leaveServiceMock.create).toHaveBeenCalledTimes(1);
+  });
+
   describe('手機分步（#2396）', () => {
     const mobile = (on: boolean) =>
       vi.stubGlobal(
@@ -148,8 +175,8 @@ describe('LeaveFormDialogComponent', () => {
     const form = () => el().querySelector<HTMLFormElement>('#leave-form')!;
     const fill = () => {
       const dialog = component as any;
-      dialog.startDate = new Date('2026-04-02');
-      dialog.endDate = new Date('2026-04-03');
+      dialog.startDate = new Date('2026-04-02T00:00:00');
+      dialog.endDate = new Date('2026-04-03T00:00:00');
       dialog.reason = '家庭事假';
     };
     // 走元件選學生的路（onStudent）。實際是自動完成的事件觸發、整個畫面會被標成要刷新；
@@ -239,8 +266,8 @@ describe('LeaveFormDialogComponent', () => {
     expect(go.getAttribute('aria-disabled')).toBe('true');
     const dialog = component as any;
     dialog.selectedStudent = { id: 's1', name: '甲' };
-    dialog.startDate = new Date('2026-04-02');
-    dialog.endDate = new Date('2026-04-02');
+    dialog.startDate = new Date('2026-04-02T00:00:00');
+    dialog.endDate = new Date('2026-04-02T00:00:00');
     fixture.detectChanges();
     expect(why()).toBe('');
     expect(go.getAttribute('aria-disabled')).toBe('false');
@@ -290,6 +317,7 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
   const leaveServiceMock = {
     create: vi.fn(),
     update: vi.fn(() => of({ id: 'leave-1', studentName: '劉靖雯' })),
+    preview: vi.fn(() => of({ data: { sessionCount: 8 } })),
   };
   const leave = {
     id: 'leave-1',
@@ -309,6 +337,7 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
     close.mockReset();
     leaveServiceMock.create.mockReset();
     leaveServiceMock.update.mockClear();
+    leaveServiceMock.preview.mockClear();
     await TestBed.configureTestingModule({
       imports: [LeaveFormDialogComponent],
       providers: [
@@ -353,6 +382,22 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
       reason: '改成事假',
     });
     expect(close).toHaveBeenCalledWith(expect.objectContaining({ id: 'leave-1' }));
+  });
+
+  it('編輯（#3363）：改成超過 14 天先問；長假只改原因、日期沒動就不問', () => {
+    dialog.endDate = new Date(2026, 3, 20);
+    dialog.submit();
+    expect(leaveServiceMock.preview).toHaveBeenCalledTimes(1);
+    expect(leaveServiceMock.update).not.toHaveBeenCalled();
+    dialog.confirmSend();
+    expect(leaveServiceMock.update).toHaveBeenCalledTimes(1);
+
+    dialog.editing.endDate = '2026-04-20';
+    dialog.reason = '出國';
+    dialog.submit();
+    dialog.editing.endDate = '2026-04-03';
+    expect(leaveServiceMock.preview).toHaveBeenCalledTimes(1);
+    expect(leaveServiceMock.update).toHaveBeenCalledTimes(2);
   });
 
   it('409 重疊時把後端訊息顯示在表單裡，不關閉', () => {
@@ -457,13 +502,13 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
     el.querySelector<HTMLButtonElement>('.dialog-header-inline__close')!.click();
     expect(closed).toHaveBeenCalledWith(null);
   });
-  it('不出學生欄、不載入分校；預設今天 17:00–21:00（A6 forms.leave）', async () => {
+  it('不出學生欄、不載入分校；預設台灣的今天 17:00–21:00（A6 forms.leave；R34，#3371）', async () => {
     const { f, c } = await setup(vi.fn());
     const el = f.nativeElement as HTMLElement;
     expect(el.querySelector('app-student-autocomplete')).toBeNull();
     expect(el.textContent).not.toContain('學生');
     expect(referenceDataServiceMock.loadCampuses).not.toHaveBeenCalled();
-    const today = new Date();
+    const today = new Date('2027-03-15T00:00:00'); // PICK_PROVIDERS 的台灣今天，不是裝置日期
     expect(c.startDate.toDateString()).toBe(today.toDateString());
     expect(c.endDate.toDateString()).toBe(today.toDateString());
     expect([c.startTime.getHours(), c.startTime.getMinutes()]).toEqual([17, 0]);
@@ -500,13 +545,13 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
     expect(start.value).toBe('17:00');
     const end = el.querySelector('#leave-endDate') as HTMLInputElement;
     expect(end.type).toBe('date');
-    end.value = '2099-10-20';
+    end.value = '2027-03-20';
     end.dispatchEvent(new Event('input'));
     start.value = '';
     start.dispatchEvent(new Event('input'));
     c.submit();
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ endDate: '2099-10-20', startTime: null, endTime: '21:00' }),
+      expect.objectContaining({ endDate: '2027-03-20', startTime: null, endTime: '21:00' }),
     );
   });
 
@@ -530,7 +575,7 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
   it.each([
     [400, 'NO_SESSIONS', '這段時間沒有課', '這段時間 林子晴 沒有課'],
     [409, 'LEAVE_OVERLAP', '這段時間已經請過假了', '這段時間已經請過假了'],
-    [400, 'ALL_ATTENDED', '這段時間的課都已經點成出席了', '這段時間的課都已經點成出席了'],
+    [400, 'ALL_ATTENDED', '這堂已出席，要改請聯絡補習班', '這堂已出席，要改請聯絡補習班'],
   ])('%s %s：錯誤留在表單、填的不清、不關', async (status, code, error, shown) => {
     const create = vi.fn(() => throwError(() => ({ status, error: { error, code } })));
     const { f, c, closed } = await setup(create);
@@ -582,6 +627,104 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
     expect(closed).not.toHaveBeenCalled();
   });
 
+  // ── #3363（R27）：結束日最多到今天起 3 個月；超過 14 天先確認、寫會請掉幾堂 ──
+  const setEnd = (f: ComponentFixture<LeaveFormDialogComponent>, value: string) => {
+    const end = (f.nativeElement as HTMLElement).querySelector<HTMLInputElement>('#leave-endDate')!;
+    end.value = value;
+    end.dispatchEvent(new Event('input'));
+    f.detectChanges();
+  };
+  const click = (f: ComponentFixture<LeaveFormDialogComponent>, id: string) => {
+    (f.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!
+      .click();
+    f.detectChanges();
+  };
+  const confirmText = (f: ComponentFixture<LeaveFormDialogComponent>) =>
+    (f.nativeElement as HTMLElement)
+      .querySelector('[data-testid="leave-confirm"]')
+      ?.textContent?.trim();
+
+  it('結束日剛好今天＋3 個月可送；多一天寫出最晚哪天、不送', async () => {
+    const create = vi.fn(() => of({}));
+    const preview = vi.fn(() => of({ data: { sessionCount: 1 } }));
+    const { f } = await setup(create);
+    f.componentRef.setInput('preview', preview);
+    setEnd(f, '2027-06-16');
+    expect(f.nativeElement.querySelector('[data-testid="leave-hint"]').textContent).toContain(
+      '請假最晚只能請到 2027/6/15（今天起 3 個月）',
+    );
+    (f.componentInstance as unknown as { submit: () => void }).submit();
+    expect(preview).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+
+    setEnd(f, '2027-06-15');
+    click(f, 'leave-submit');
+    expect(preview).toHaveBeenCalledTimes(1);
+  });
+
+  it('剛好 14 天：直接送，不問', async () => {
+    const create = vi.fn(() => of({}));
+    const preview = vi.fn(() => of({ data: { sessionCount: 6 } }));
+    const { f } = await setup(create);
+    f.componentRef.setInput('preview', preview);
+    setEnd(f, '2027-03-28');
+    click(f, 'leave-submit');
+    expect(preview).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('15 天：先寫會請掉幾堂；回去改時填的還在，確認了才送一次', async () => {
+    const create = vi.fn(() => of({ data: { id: 'leave-9' } }));
+    const preview = vi.fn(() => of({ data: { sessionCount: 7 } }));
+    const { f, c, closed } = await setup(create);
+    f.componentRef.setInput('preview', preview);
+    c.reason = '出國';
+    setEnd(f, '2027-03-29');
+    click(f, 'leave-submit');
+    expect(create).not.toHaveBeenCalled();
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        studentId: 'kid-1',
+        startDate: '2027-03-15',
+        endDate: '2027-03-29',
+        startTime: '17:00',
+        endTime: '21:00',
+      }),
+    );
+    expect(confirmText(f)).toBe('林子晴 3/15–3/29 請假 15 天，會請掉 7 堂課。');
+
+    click(f, 'leave-confirm-back');
+    expect(confirmText(f)).toBeUndefined();
+    expect(f.nativeElement.querySelector('#leave-endDate').value).toBe('2027-03-29');
+
+    click(f, 'leave-submit');
+    // 確認時按 ✕ 是回表單，不是整個關掉
+    f.nativeElement.querySelector('.dialog-header-inline__close').click();
+    f.detectChanges();
+    expect(closed).not.toHaveBeenCalled();
+
+    click(f, 'leave-submit');
+    click(f, 'leave-confirm-send');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ reason: '出國' }));
+    expect(closed).toHaveBeenCalledWith({ data: { id: 'leave-9' } });
+  });
+
+  it('問不到堂數：錯誤留在表單、不出確認、不送', async () => {
+    const create = vi.fn(() => of({}));
+    const { f, c } = await setup(create);
+    f.componentRef.setInput(
+      'preview',
+      vi.fn(() => throwError(() => ({ error: { error: '這段時間沒有課', code: 'NO_SESSIONS' } }))),
+    );
+    setEnd(f, '2027-04-20');
+    click(f, 'leave-submit');
+    expect(c.errorMessage()).toBe('這段時間 林子晴 沒有課');
+    expect(confirmText(f)).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('取消：closed 帶 null', async () => {
     const { f, closed } = await setup(vi.fn());
     const cancel = [...(f.nativeElement as HTMLElement).querySelectorAll('button')].find((b) =>
@@ -603,6 +746,8 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     startTime: '14:00:00',
     endTime: '16:00:00',
     className: `班 ${id}`,
+    campusId: 'campus-1',
+    campusName: null,
     cancelled: false,
     attendance: null,
     existingLeave: null,
@@ -623,7 +768,7 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
             session('s1'),
             session('s2', { cancelled: true }),
             session('s3', { existingLeave: { startDate: '2027-03-15', endDate: '2027-03-15' } }),
-            session('s4'),
+            session('s4', { campusName: '景美校' }),
           ],
           nextSession: null,
         },
@@ -662,6 +807,13 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     const el = fixture.nativeElement as HTMLElement;
     const boxes = [...el.querySelectorAll<HTMLInputElement>('[data-testid="leave-pick"] input')];
     expect(boxes.map((b) => b.disabled)).toEqual([false, true, true, false]);
+    // 跨校學生：別校的堂標校名、照樣能勾（R17，#3279）
+    expect(boxes.map((b) => b.closest('label')!.textContent!.includes('景美校'))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
     expect(el.textContent).toContain('停課');
     expect(el.textContent).toContain('已請假');
     // 說明句（A 類）刪了，不寫在副標、也不搬進內容區（#2396）
@@ -701,8 +853,8 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
       .click();
     expect(dialog.mode()).toBe('range');
     dialog.onStudent(STUDENT);
-    dialog.setField('startDate', new Date('2027-03-20'));
-    expect(dialog.endDate).toEqual(new Date('2027-03-20'));
+    dialog.setField('startDate', new Date('2027-03-20T00:00:00'));
+    expect(dialog.endDate).toEqual(new Date('2027-03-20T00:00:00'));
     dialog.submit();
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ startDate: '2027-03-20', endDate: '2027-03-20' }),

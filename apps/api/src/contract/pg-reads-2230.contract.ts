@@ -142,8 +142,8 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
        select $1, s, $2, $3 from unnest($4::uuid[]) s`,
       [ctx.orgId, DAY, fx.campus, arrivals.studentIds],
     );
-    // 干擾：第 1 班一位退班的、當天也打了卡（不算）；第 2 班一位在籍、只在前一天打卡（不算）
-    const extra = async (classId: string, status: string, checkinDate: string) => {
+    // 干擾：第 1 班一位退班的、當天有卡也有出席紀錄（不算）；第 2 班一位在籍、有卡沒有紀錄（不算，#3227）
+    const extra = async (classId: string, status: string) => {
       const sid = await one(
         "insert into students (org_id, name, grade) values ($1, '干擾', 'J1')",
         [ctx.orgId],
@@ -155,11 +155,30 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
       );
       await q(
         'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
-        [ctx.orgId, sid, checkinDate, fx.campus],
+        [ctx.orgId, sid, DAY, fx.campus],
       );
+      return sid;
     };
-    await extra(arrivals.classIds[0]!, 'withdrawal', DAY);
-    await extra(arrivals.classIds[1]!, 'active', '2031-03-02');
+    const left = await extra(arrivals.classIds[0]!, 'withdrawal');
+    await extra(arrivals.classIds[1]!, 'active');
+    // 刷卡寫的出席：到班數數的是它。event 的 id 直接借課堂的，省一趟對應
+    await q(
+      `insert into events (id, org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       select id, org_id, 'session', '到', session_date, start_time, end_time, $2
+         from sessions where org_id = $1 and session_date = $3`,
+      [ctx.orgId, fx.campus, DAY],
+    );
+    await q('update sessions set event_id = id where org_id = $1 and session_date = $2', [
+      ctx.orgId,
+      DAY,
+    ]);
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status)
+       select $1, s.event_id, e.student_id, 'present'
+         from sessions s join enrollments e on e.class_id = s.class_id
+        where s.org_id = $1 and s.session_date = $2 and e.student_id = any($3::uuid[])`,
+      [ctx.orgId, DAY, [...arrivals.studentIds, left]],
+    );
 
     // 2. DAY2：MISSING 人該到沒到，全掛同一位主要家長；其中一位當天有一筆聯絡
     const missing = await makeClasses('缺', 3, MISSING / 3, DAY2);
@@ -193,6 +212,7 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
       'delete from contact_logs where org_id = $1',
       'delete from daily_checkins where org_id = $1',
       'delete from attendance_records where org_id = $1',
+      'update sessions set event_id = null where org_id = $1',
       'delete from events where org_id = $1',
       'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
       'delete from parents where org_id = $1',

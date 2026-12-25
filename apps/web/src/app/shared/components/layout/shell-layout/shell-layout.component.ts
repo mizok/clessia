@@ -1,5 +1,8 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { DRAWER_NAV_INFO } from '@core/route-transition';
 import {
   Component,
+  DestroyRef,
   ElementRef,
   HostListener,
   computed,
@@ -78,6 +81,9 @@ export class ShellLayoutComponent {
   protected readonly nav = inject(NavigationService);
   protected readonly campus = inject(CampusContextService);
   protected readonly badge = inject(InboxBadgeService);
+  /** 裝置時區不是台灣（R34）；換時區重開頁面就會更新 */
+  protected readonly outsideTaiwan =
+    new Intl.DateTimeFormat().resolvedOptions().timeZone !== 'Asia/Taipei';
   private readonly dialogService = inject(DialogService);
   private readonly messages = inject(MessageService);
   private readonly overlayContainerService = inject(OverlayContainerService);
@@ -97,6 +103,11 @@ export class ShellLayoutComponent {
   );
   /** 每次導航記一筆「最近去過」（只記「更多」裡的頁，NavigationService 判斷）；untracked：寫入不回頭觸發自己 */
   constructor() {
+    // capture：要搶在 RouterLink 自己的 click 之前，掛在祖先上攔
+    const host: HTMLElement = inject(ElementRef).nativeElement;
+    const onClick = (e: MouseEvent) => this.onDrawerLinkClick(e);
+    host.addEventListener('click', onClick, true);
+    inject(DestroyRef).onDestroy(() => host.removeEventListener('click', onClick, true));
     effect(() => {
       const url = this.url();
       untracked(() => {
@@ -267,6 +278,9 @@ export class ShellLayoutComponent {
 
   /** 帳戶選單第一次打開才讀綁定狀態（讀不到就不寫，不擋選單） */
   private loadAccountExtras() {
+    if (this.canCloseParent()) {
+      void this.auth.parentHasChildren().then((has) => this.parentHasChildren.set(has));
+    }
     if (this.linked() !== null) return;
     this.auth
       .linkedProviders()
@@ -324,6 +338,38 @@ export class ShellLayoutComponent {
   }
 
   /**
+   * 抽屜選項目（#3220）：先滑出、滑完才導航。同時做的話，換頁載 chunk 佔住主執行緒，抽屜會卡一下才動。
+   * 換頁 VT 照跳過（`DRAWER_NAV_INFO`）。帶修飾鍵的點擊（開新分頁）照瀏覽器原本的行為
+   */
+  private onDrawerLinkClick(e: MouseEvent): void {
+    const link = (e.target as Element).closest<HTMLAnchorElement>(
+      '#shell-drawer a:is([data-part="drawer-item"], [data-part="drawer-recent"])',
+    );
+    if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const drawer = link.closest<HTMLElement>('#shell-drawer')!;
+    const url = link.getAttribute('href')!;
+    this.closeDrawer();
+    let gone = false;
+    const go = () => {
+      if (gone) return;
+      gone = true;
+      clearTimeout(timer);
+      drawer.removeEventListener('transitionend', onEnd);
+      void this.router.navigateByUrl(url, { info: { [DRAWER_NAV_INFO]: true } });
+    };
+    const onEnd = (end: TransitionEvent) => {
+      if (end.target === drawer && end.propertyName === 'transform') go();
+    };
+    // 上限 300ms：transitionend 沒來（分頁在背景、過渡被打斷）也要換頁
+    const timer = setTimeout(go, 300);
+    drawer.addEventListener('transitionend', onEnd);
+    // 沒有退場過渡（減少動態效果）時 closeDrawer 當下就關了，不等
+    if (!drawer.classList.contains('overlay-motion--leaving')) go();
+  }
+
+  /**
    * ☰：開是原生的（`popovertargetaction="show"`：☰ 是 invoker，Tab 順序接在它後面、關了焦點回它）；
    * 開著時原生 show 什麼都不做，這裡關；正在滑出時再按＝倒回來（不重新進場）
    */
@@ -372,6 +418,43 @@ export class ShellLayoutComponent {
       if (ok)
         this.messages.add({ severity: 'success', summary: `已切換到 ${this.roleLabels[role]}` });
     });
+  }
+
+  /** 教職員兼家長才有「關閉家長身分」（#3278）；只有家長身分的人關了就沒有身分可登入 */
+  protected readonly canCloseParent = computed(() => {
+    const roles = this.auth.roles();
+    return roles.includes('parent') && roles.some((r) => r === 'admin' || r === 'teacher');
+  });
+  /** 掛著孩子就不能自己關；每次打開選單重讀（櫃台可能剛掛上或拿掉），null＝還沒讀到 */
+  protected readonly parentHasChildren = signal<boolean | null>(null);
+  protected readonly closingParent = signal(false);
+
+  protected async closeParentIdentity(): Promise<void> {
+    if (this.closingParent() || this.parentHasChildren()) return;
+    this.closingParent.set(true);
+    const wasParent = this.auth.activeRole() === 'parent';
+    try {
+      await this.auth.closeParentIdentity();
+      this.hide('shell-account');
+      this.messages.add({
+        severity: 'success',
+        summary: '家長身分已關閉',
+        detail: '之後可以從同一個選單再開',
+      });
+      // 正在家長端：那個身分已經沒有了，換到剩下的第一個
+      const next = this.roleChips().find((chip) => !chip.add)?.role;
+      if (wasParent && next) void this.auth.navigateToRoleShell(next);
+    } catch (err) {
+      const server =
+        err instanceof HttpErrorResponse ? (err.error?.error as string | undefined) : undefined;
+      this.messages.add({
+        severity: 'error',
+        summary: '家長身分沒有關閉',
+        detail: server ?? '可能是連線問題，請再試一次',
+      });
+    } finally {
+      this.closingParent.set(false);
+    }
   }
 
   protected openParentIdentity() {

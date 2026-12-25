@@ -1,12 +1,14 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
-import { DbUuidSchema } from '../lib/validation';
+import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { inOrg } from '../lib/org-scope';
 import {
   checkEnrollmentAttendance,
+  checkEnrollmentCheckins,
   checkEnrollmentPreconditions,
   findClassInScope,
   findEnrollmentInScope,
@@ -46,6 +48,7 @@ import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guar
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
+import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -179,16 +182,18 @@ const CreateEnrollmentSchema = z
   })
   .openapi('CreateEnrollment');
 
+// 不收開始日（#3313）：收款後往前改，缺席跟著變多、帳單不變。畫面本來就沒有這個欄位；
+// 要改走 R18 移除原報名再重報。`.strict()`：還帶 effectiveFrom 來的回 400，不默默吞掉
 const UpdateEnrollmentSchema = z
   .object({
     billingMode: BillingModeSchema.nullable().optional(),
     feeTemplateId: DbUuidSchema.nullable().optional(),
     agreedAmount: z.number().int().min(0).nullable().optional(),
     adjustmentNote: z.string().nullable().optional(),
-    effectiveFrom: z.string().date().optional(),
     effectiveTo: z.string().date().nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })
+  .strict()
   .openapi('UpdateEnrollment');
 
 const UpdateEnrollmentStatusSchema = z
@@ -516,6 +521,14 @@ app.openapi(
           .enum(['true', 'false'])
           .optional()
           .transform((value) => (value === undefined ? undefined : value === 'true')),
+        /**
+         * 只留**結束日還沒過**的（#3311，結束當天還算）：班級詳情的名單用。報名到期不改 status，
+         * 不帶這條就會把已經結束的人當成還在班上。狀態照 `status` 或呼叫端自己挑（名單要列暫停的人）
+         */
+        current: z
+          .enum(['true', 'false'])
+          .optional()
+          .transform((value) => value === 'true'),
         page: z.coerce.number().int().min(1).default(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).default(20).optional(),
       }),
@@ -544,6 +557,7 @@ app.openapi(
       event,
       sort,
       hasInvoice,
+      current,
       page = 1,
       pageSize = 20,
     } = c.req.valid('query');
@@ -593,6 +607,8 @@ app.openapi(
       ? eventFilter(event, from, to, today)
       : buildPeriodFilter(from, to, today);
     if (periodFilter) query = query.or(periodFilter);
+    // 兩個 `or` 在 PostgREST 是 AND，不會吃掉期間條件
+    if (current) query = query.or(currentEnrollmentOr(today));
 
     const { data, count, error } = await query;
     if (error) return c.json({ error: error.message }, 500);
@@ -747,9 +763,8 @@ app.openapi(
     const firstInvoice = body.firstInvoice;
     const issuedAt = getCurrentTaipeiDateString();
 
-    if (firstInvoice.dueDate && firstInvoice.dueDate < issuedAt) {
-      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-    }
+    const dueError = dueBeforeIssueError(firstInvoice.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     const preconditions = await checkEnrollmentPreconditions({
       supabase,
@@ -936,6 +951,14 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
         description: 'OK',
       },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '帶了不收的欄位（開始日不能改，#3313）',
+      },
+      403: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '議價／免費／改談定金額需要 manage_finance',
+      },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
     },
   }),
@@ -969,9 +992,28 @@ app.openapi(
     if (body.feeTemplateId !== undefined) updates['fee_template_id'] = body.feeTemplateId;
     if (body.agreedAmount !== undefined) updates['agreed_amount'] = body.agreedAmount;
     if (body.adjustmentNote !== undefined) updates['adjustment_note'] = body.adjustmentNote;
-    if (body.effectiveFrom !== undefined) updates['effective_from'] = body.effectiveFrom;
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
+
+    // #3206：議價／免費是錢的決定（enrollment-rules §6），改既有報名也一樣要 manage_finance——原本只有新報名擋。
+    // 跟改動前那一列比，值真的變了才算（計費設定表單會整包送回原值）。照方案價換方案不必財務權限，
+    // 但有談定金額時換方案＝把議價套到別的方案上，同樣要
+    if (!hasPermission(c.get('permissions') ?? [], 'manage_finance') && before) {
+      const changed = (col: string) =>
+        col in updates && String(updates[col] ?? '') !== String(before[col] ?? '');
+      const agreedAfter =
+        'agreed_amount' in updates ? updates['agreed_amount'] : before['agreed_amount'];
+      const moneyChanged =
+        changed('agreed_amount') ||
+        changed('adjustment_note') ||
+        ((changed('fee_template_id') || changed('billing_mode')) && agreedAfter != null);
+      if (moneyChanged) {
+        return c.json(
+          { error: '議價、免費或改談定金額需要財務權限', code: 'FINANCE_REQUIRED' },
+          403,
+        );
+      }
+    }
 
     const { data, error } = await supabase
       .from('enrollments')
@@ -1025,7 +1067,24 @@ app.openapi(
     },
     responses: {
       200: {
-        content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: EnrollmentSchema,
+              /**
+               * 恢復停權時班已經滿了（#3377，擁有者 12-25）：照樣恢復、不擋，回這個讓畫面提醒。
+               * `taken` 是恢復之前佔名額的人數（目前在班的正式＋待繳費，不含他）
+               */
+              warning: z
+                .object({
+                  code: z.literal('CLASS_FULL'),
+                  taken: z.number().int(),
+                  quota: z.number().int(),
+                })
+                .optional(),
+            }),
+          },
+        },
         description: 'OK',
       },
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
@@ -1053,12 +1112,28 @@ app.openapi(
 
     const { data: existing } = await supabase
       .from('enrollments')
-      .select('status')
+      .select('status, class_id, classes(max_students)')
       .eq('id', id)
       .eq('org_id', orgId)
       .single();
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
+
+    // 停權不佔名額；恢復時班滿只提醒、不擋（#3377）。人數口徑同列表（目前在班，#3311）
+    let warning: { code: 'CLASS_FULL'; taken: number; quota: number } | undefined;
+    const quota = (existing.classes as unknown as { max_students: number | null } | null)
+      ?.max_students;
+    if (existing.status === 'suspended' && status === 'active' && quota != null) {
+      const { count, error: countError } = await supabase
+        .from('enrollments')
+        .select('id', { count: 'exact', head: true })
+        .eq('org_id', orgId)
+        .eq('class_id', existing.class_id)
+        .in('status', CURRENT_ENROLLMENT_STATUSES)
+        .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
+      if (countError) return c.json({ error: countError.message }, 500);
+      if ((count ?? 0) >= quota) warning = { code: 'CLASS_FULL', taken: count ?? 0, quota };
+    }
 
     if (['withdrawal', 'void'].includes(existing.status)) {
       return c.json({ error: 'TERMINAL_STATE' }, 400);
@@ -1173,7 +1248,7 @@ app.openapi(
       });
     }
 
-    return c.json({ data: toEnrollmentResponse(data) }, 200);
+    return c.json({ data: toEnrollmentResponse(data), ...(warning ? { warning } : {}) }, 200);
   },
 );
 
@@ -1191,14 +1266,14 @@ app.openapi(
 const ProrationPreviewSchema = z
   .object({
     /**
-     * 月繳：`2026-03` 或 `2026-03-01` 都收。**跟 `billingPeriodId` 二擇一。**
+     * 月繳：`2026-03`。**跟 `billingPeriodId` 二擇一。**
      *
      * 第一版只吃 `billingPeriodId`，於是**月繳生根本叫不動這支** —— 而月繳是最常見、
      * 也最需要期中試算的族群（`billing_periods` 是期繳專用的表）。
      * 二擇一的形狀跟 `POST /api/billing-runs` 對齊：同一個概念在兩支端點上
      * 長不一樣的話，呼叫端遲早會把其中一支用錯。
      */
-    periodMonth: z.string().optional(),
+    periodMonth: YearMonthSchema.optional(),
     billingPeriodId: DbUuidSchema.optional(),
     effectiveFrom: z.string().date(),
     effectiveTo: z.string().date().nullable().optional(),
@@ -1247,7 +1322,10 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
         description: '找不到計費期間或價目表',
       },
-      500: { content: { 'application/json': { schema: ErrorSchema } }, description: '讀取課表失敗' },
+      500: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '讀取課表失敗',
+      },
     },
   }),
   async (c) => {
@@ -1519,7 +1597,7 @@ app.openapi(
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: 'Has attendance records, or has a purchased session pack',
+        description: 'Has attendance records or check-ins, or has a purchased session pack',
       },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -1541,7 +1619,9 @@ app.openapi(
       .from('enrollments')
       // #846：稽核要答得出「刪掉的是誰的哪一筆」——**刪完就查不到了**，
       // 所以這裡順帶把關聯名稱一起讀出來（原本只有三個 id）
-      .select('id, student_id, class_id, status, effective_from, students(name), classes(name)')
+      .select(
+        'id, student_id, class_id, status, effective_from, effective_to, students(name), classes(name, campus_id)',
+      )
       .eq('id', id)
       .eq('org_id', orgId)
       .single();
@@ -1562,6 +1642,27 @@ app.openapi(
 
     if (attendance.status === 'has-attendance') {
       return c.json({ error: 'has_attendance' }, 409);
+    }
+
+    const checkins = await checkEnrollmentCheckins({
+      supabase,
+      orgId,
+      studentId: existing.student_id,
+      campusId: (existing.classes as unknown as { campus_id: string }).campus_id,
+      effectiveFrom: existing.effective_from,
+      effectiveTo: existing.effective_to,
+    });
+    if (checkins.status === 'check-failed') {
+      return c.json({ error: 'CHECKIN_CHECK_FAILED' }, 500);
+    }
+    if (checkins.status === 'has-checkin') {
+      return c.json(
+        {
+          error: 'has_checkin',
+          message: '這位學生報名期間已經有到班紀錄，不能刪除報名，請改用退班',
+        },
+        409,
+      );
     }
 
     const sessionPacks = await checkEnrollmentSessionPacks({

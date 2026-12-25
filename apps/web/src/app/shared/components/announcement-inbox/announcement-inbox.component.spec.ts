@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -583,6 +584,19 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
     const text = () => (fixture.nativeElement as HTMLElement).textContent!;
     const h1 = () => (fixture.nativeElement as HTMLElement).querySelector('app-page-open h1')!;
 
+    it('分章看台灣的今天，不看裝置日期（R34，#3371）', async () => {
+      await setup([announcement({ publishedAt: '2031-07-31T15:59:00Z' })]); // 台北 7/31 23:59
+      Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+        value: signal('2031-08-01'),
+      });
+      const c = TestBed.createComponent(AnnouncementInboxComponent);
+      c.detectChanges();
+      await c.whenStable();
+      expect((c.componentInstance as any).chapters().map((x: { name: string }) => x.name)).toEqual([
+        '昨天',
+      ]);
+    });
+
     it('依今天／昨天／這週／更早分章（台北日期），空的章不畫，章頭寫則數與未讀', async () => {
       await setup(
         [
@@ -716,5 +730,41 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
     await setup([], [notification({ kind })]);
     expect(items()[0]!.label).toBe(label);
     expect(fixture.nativeElement.textContent).toContain(`${label} ·`);
+  });
+
+  describe('reload：常駐頁回來時的安靜重抓（#3195）', () => {
+    it('清單留在畫面上不回骨架，兩支各重打一次', async () => {
+      await setup([announcement()], [notification()]);
+      inboxMock.mockClear().mockReturnValue(NEVER);
+      notifInboxMock.mockClear().mockReturnValue(NEVER);
+      component.reload();
+      fixture.detectChanges();
+      expect(inboxMock).toHaveBeenCalledTimes(1);
+      expect(notifInboxMock).toHaveBeenCalledTimes(1);
+      expect(fixture.nativeElement.querySelector('.skeleton-list')).toBeNull();
+      expect(items()).toHaveLength(2);
+    });
+
+    // 只讓一邊失敗：兩邊都失敗走的是整頁讀不到，「X 暫時讀不到」那行只在單邊失敗時出現
+    it('重抓失敗：留著舊清單，不寫讀不到', async () => {
+      await setup([announcement()], [notification()]);
+      notifInboxMock.mockReturnValue(throwError(() => new Error('boom')));
+      component.reload();
+      fixture.detectChanges();
+      expect(items()).toHaveLength(2);
+      expect(fixture.nativeElement.textContent).not.toContain('暫時讀不到');
+    });
+
+    it('先前讀不到的那邊，重抓成功就把「讀不到」拿掉', async () => {
+      mocks([announcement()]);
+      notifInboxMock.mockReturnValue(throwError(() => new Error('boom')));
+      await create();
+      expect(fixture.nativeElement.textContent).toContain('通知暫時讀不到');
+      notifInboxMock.mockReturnValue(inboxOf([notification()]));
+      component.reload();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('通知暫時讀不到');
+      expect(items()).toHaveLength(2);
+    });
   });
 });

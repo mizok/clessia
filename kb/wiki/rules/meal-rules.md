@@ -45,6 +45,8 @@ tags: [rules, meals, billing]
   要改走帳單作廢（item 刪除 → FK SET NULL 自動解除標記）或下期 adjustment。
   進 [[rules/billing-rules]] 的收款流程。
 
+- **訂餐日期最多到下個月底**（擁有者 2026-12-25 R31，#3368）：超過 API 回 400、寫出最晚哪天；過去的日期可以補。
+
 ## 3. 「收不收費」是人工開關，不是規則
 
 > 「小孩超過下午 N 點才請假，結果便當已經送到了，這種狀況可能會按照當前實際情況決定要不要收。」 — raw/sources/interview-insider-2026-08-29.md

@@ -1,3 +1,4 @@
+import { dueBeforeIssueError, futureDateError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { AppEnv } from '../index';
@@ -189,7 +190,7 @@ async function withParentReports<T extends { id: string; status: InvoiceStatus }
   if (error) return null;
   return rows.map((row) => ({
     ...row,
-    // 繳清、作廢之後殘留的 pending 不畫（一次收多張不帶入回報，見 POST /payments/batch）
+    // 收款繳清會結掉回報（#3216）；作廢、或改明細改到繳清的帳單上還可能留著 pending，不畫
     parentReport: isOpenInvoice(row.status) ? (map.get(row.id) ?? null) : null,
   }));
 }
@@ -224,8 +225,6 @@ const InvoiceDetailSchema = InvoiceSchema.extend({
 const ErrorSchema = z
   .object({ error: z.string(), code: z.string().optional() })
   .openapi('InvoiceError');
-
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * 指定分校（#1314 DB-campus、#2691）。**授權與選校分開**：授權＝`invoiceInScope(row, getCampusScope(c))`
@@ -1041,7 +1040,7 @@ const WriteItemSchema = z
     enrollmentId: DbUuidSchema.optional(),
     amount: z.number().int(),
     billingPeriodId: DbUuidSchema.optional(),
-    periodMonth: z.string().regex(DATE).optional(),
+    periodMonth: z.string().date().optional(),
     note: z.string().optional(),
   })
   .refine((v) => v.type !== 'misc' || v.amount > 0, {
@@ -1053,8 +1052,8 @@ const WriteItemSchema = z
 const CreateInvoiceSchema = z
   .object({
     studentId: DbUuidSchema,
-    issuedAt: z.string().regex(DATE).optional(),
-    dueDate: z.string().regex(DATE).nullable().optional(),
+    issuedAt: z.string().date().optional(),
+    dueDate: z.string().date().nullable().optional(),
     note: z.string().optional(),
     items: z.array(WriteItemSchema).optional(),
   })
@@ -1086,6 +1085,13 @@ app.openapi(
     const userId = c.get('userId');
     const body = c.req.valid('json');
 
+    // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
+    const today = getCurrentTaipeiDateString();
+    const issuedAt = body.issuedAt ?? today;
+    const dateError =
+      futureDateError('issuedAt', issuedAt, today) ?? dueBeforeIssueError(body.dueDate, issuedAt);
+    if (dateError) return c.json(dateError, 400);
+
     // body 指名的學生與明細參照都要屬於本 org，而且要在寫入**之前**驗 ——
     // 先開帳再發現明細不對的話，回滾那一步失敗就會留下空殼（c1，#966 B4）
     const items = body.items ?? [];
@@ -1110,9 +1116,6 @@ app.openapi(
     if (foreignEnrollments.length > 0 || foreignPeriods.length > 0 || outOfScope) {
       return c.json({ error: '明細指名的報名或計費期不存在', code: 'REFERENCE_NOT_FOUND' }, 404);
     }
-
-    // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
-    const issuedAt = body.issuedAt ?? getCurrentTaipeiDateString();
 
     let dueDate = body.dueDate ?? null;
     if (dueDate === undefined || body.dueDate === undefined) {
@@ -1452,11 +1455,12 @@ app.openapi(
               // 金額恆正，正負由 kind 決定
               amount: z.number().int().positive(),
               method: z.enum(PAYMENT_METHODS),
-              paidAt: z.string().regex(DATE).optional(),
+              paidAt: z.string().date().optional(),
               proofPath: z.string().optional(),
               note: z.string().optional(),
               /**
                * 收款時帶入的家長回報（R5-7）：同一個交易把它標 confirmed、連到這筆收款。
+               * 沒帶但這一筆收完就繳清，那張單上等確認的回報也一起結（#3216）。
                * 回報已被別人處理（不是 pending）不擋收款；只用在收款，退費帶了也不理
                */
               paymentReportId: DbUuidSchema.optional(),
@@ -1500,6 +1504,9 @@ app.openapi(
     const userId = c.get('userId');
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
+    const today = getCurrentTaipeiDateString();
+    const dateError = futureDateError('paidAt', body.paidAt ?? today, today);
+    if (dateError) return c.json(dateError, 400);
 
     // 分校範圍在這裡擋（範圍外 = 404）；作廢先擋一次省一趟交易，交易裡鎖住帳單再判一次（併發作廢）
     const invoice = await findScopedInvoice(c, id, 'id, voided_at');
@@ -1512,7 +1519,6 @@ app.openapi(
     if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
     const kind = body.kind ?? 'payment';
-    const today = getCurrentTaipeiDateString();
     let r: RecordPaymentOutcome;
     try {
       r = await recordPayment(pool, {
@@ -1589,7 +1595,7 @@ app.openapi(
               invoiceIds: z.array(DbUuidSchema).min(1).max(50),
               amount: z.number().int().positive(),
               method: z.enum(PAYMENT_METHODS),
-              paidAt: z.string().regex(DATE).optional(),
+              paidAt: z.string().date().optional(),
               note: z.string().optional(),
             }),
           },
@@ -1626,6 +1632,9 @@ app.openapi(
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     const body = c.req.valid('json');
+    const today = getCurrentTaipeiDateString();
+    const dateError = futureDateError('paidAt', body.paidAt ?? today, today);
+    if (dateError) return c.json(dateError, 400);
     const ids = [...new Set(body.invoiceIds)];
 
     const scoped = await Promise.all(ids.map((id) => findScopedInvoice(c, id, 'id')));
@@ -1635,7 +1644,6 @@ app.openapi(
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
-    const today = getCurrentTaipeiDateString();
     let r: Awaited<ReturnType<typeof recordPaymentsBatch>>;
     try {
       r = await recordPaymentsBatch(pool, {

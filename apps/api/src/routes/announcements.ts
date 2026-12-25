@@ -300,12 +300,24 @@ app.openapi(
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
       204: { description: '已標記' },
+      404: { description: '找不到公告', content: { 'application/json': { schema: ErrorSchema } } },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
   async (c) => {
     const supabase = c.get('supabase');
     const { id } = c.req.valid('param');
+
+    // 別機構的公告跟不存在一樣（#3225）：原本直接 upsert，不存在撞 FK 回 500、存在回 204，
+    // 拿得來探測別機構的公告 id 存不存在
+    const { data: own, error: ownError } = await supabase
+      .from('announcements')
+      .select('id')
+      .eq('id', id)
+      .eq('org_id', c.get('orgId'))
+      .maybeSingle();
+    if (ownError) return c.json({ error: ownError.message }, 500);
+    if (!own) return c.json({ error: '找不到公告', code: 'NOT_FOUND' }, 404);
 
     // 重複標記是正常操作（重新整理、多分頁），複合主鍵讓它天然冪等
     const { error } = await supabase

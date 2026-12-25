@@ -17,7 +17,8 @@ import {
   type TeachingTenure,
 } from '../lib/teacher-scope';
 import { splitScoreMutations } from '../lib/score-mutations';
-import { writeExamScores } from '../lib/exam-scores-write';
+import { examNotHeldError, writeExamScores } from '../lib/exam-scores-write';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { getAuth } from '../lib/get-auth';
 import { loadDisplayName } from '../lib/display-name';
 import { canManageAcademyExam, resolveExamClassIds } from '../lib/exam-scope';
@@ -496,7 +497,7 @@ async function ensureClassesInOrg(
 }
 
 /**
- * 範圍內全部 active 考試（todo-count、todo-by-class 的候選）。撈齊，不被 max_rows（1000）截斷（#2228）
+ * 範圍內全部 active、考試日已經到了的考試（todo-count、todo-by-class 的候選；還沒考的登不了，不算待登錄 #3370）。撈齊，不被 max_rows（1000）截斷（#2228）
  */
 async function loadActiveExams(
   supabase: AppEnv['Variables']['supabase'],
@@ -509,7 +510,8 @@ async function loadActiveExams(
       .from('academy_exams')
       .select('id, exam_date')
       .eq('org_id', orgId)
-      .eq('status', 'active');
+      .eq('status', 'active')
+      .lte('exam_date', getCurrentTaipeiDateString());
     query = applyCampusFilter(query, 'campus_id', campusScope, campusId);
     return query.order('id').range(from, to);
   });
@@ -627,7 +629,8 @@ app.openapi(listRoute, async (c) => {
   ): Q => {
     let next = q;
     if (search?.trim()) next = next.ilike('name', `%${search.trim()}%`);
-    if (todo) next = next.eq('status', 'active');
+    // 待登錄：還沒考的不算（#3370），跟 loadActiveExams 同一個條件
+    if (todo) next = next.eq('status', 'active').lte('exam_date', getCurrentTaipeiDateString());
     else if (status) next = next.eq('status', status);
     next = applyCampusFilter(next, 'campus_id', getCampusScope(c), campusId);
     if (subjectId) next = next.eq('subject_id', subjectId);
@@ -1469,6 +1472,25 @@ app.openapi(updateRouteDef, async (c) => {
     return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
   }
 
+  // 已經有成績的考試不能改到今天以後（#3370）：不然就成了「還沒考就有成績」
+  if (
+    body.examDate &&
+    body.examDate !== existing.exam_date &&
+    body.examDate > getCurrentTaipeiDateString()
+  ) {
+    const { count, error: countError } = await supabase
+      .from('academy_scores')
+      .select('id', { count: 'exact', head: true })
+      .eq('exam_id', id);
+    if (countError) return c.json({ error: countError.message, code: 'DB_ERROR' }, 500);
+    if ((count ?? 0) > 0) {
+      return c.json(
+        { error: '已經有成績，考試日期不能改到今天以後', code: 'EXAM_DATE_HAS_SCORES' },
+        400,
+      );
+    }
+  }
+
   const updates: Record<string, unknown> = {};
   if (body.name !== undefined) updates['name'] = body.name.trim();
   if (body.examType !== undefined) updates['exam_type'] = body.examType;
@@ -1845,8 +1867,11 @@ app.openapi(upsertScoresRoute, async (c) => {
   const studentIds = Array.from(new Set(body.scores.map((item) => item.studentId)));
 
   // 老師只能登錄自己任課班的學生。這場考試可能跨班，其中有他不任課的班 ——
-  // 「看得到這場考試」不等於「可以碰這場考試的每一個學生」
+  // 「看得到這場考試」不等於「可以碰這場考試的每一個學生」。
+  // 而且要是**這場的參加班**：任課班 A 的學生不能登進只考 B 班的考試（#3225）
   if (!scope.isAdmin) {
+    const examClasses = await examClassIds(supabase, id);
+    const writable = scope.taught.filter((classId) => examClasses.includes(classId));
     // 學生 id 分段送（#2232）；讀不到就回錯，不吞成「全部不在範圍」
     const { data: allowedRows, error: allowedError } = await inChunks<{ student_id: string }>(
       studentIds,
@@ -1855,7 +1880,7 @@ app.openapi(upsertScoresRoute, async (c) => {
           .from('enrollments')
           .select('student_id')
           .eq('org_id', orgId)
-          .in('class_id', scope.taught)
+          .in('class_id', writable)
           .in('student_id', part),
     );
     if (allowedError) {
@@ -1942,6 +1967,7 @@ app.openapi(upsertScoresRoute, async (c) => {
   if (result.status === 'not-found') {
     return c.json({ error: '找不到考試事件', code: 'NOT_FOUND' }, 404);
   }
+  if (result.status === 'not-held') return c.json(examNotHeldError(result.examDate), 400);
 
   return c.json({ success: true, affected: toUpsert.length, removed: toDelete.length }, 200);
 });

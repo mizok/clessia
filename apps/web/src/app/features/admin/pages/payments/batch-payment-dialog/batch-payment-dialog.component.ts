@@ -1,4 +1,18 @@
-import { Component, computed, inject, signal, viewChildren } from '@angular/core';
+import { filter } from 'rxjs';
+import {
+  ConfirmDialogComponent,
+  type ConfirmDialogData,
+} from '@shared/components/confirm-dialog/confirm-dialog.component';
+import {
+  Component,
+  computed,
+  inject,
+  signal,
+  viewChildren,
+  ElementRef,
+  Injector,
+  afterNextRender,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { format, parseISO } from 'date-fns';
 import { ButtonModule } from 'primeng/button';
@@ -7,7 +21,7 @@ import { InputNumberModule } from 'primeng/inputnumber';
 import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
@@ -16,7 +30,12 @@ import {
   type Invoice,
   type PaymentMethod,
 } from '@core/invoices.service';
-import { invoicePeriodLabel, outstanding, paymentWriteFailedToast } from '../payments.util';
+import {
+  invoicePeriodLabel,
+  outstanding,
+  paymentWriteFailedToast,
+  paidBeforeIssueMessage,
+} from '../payments.util';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 
@@ -36,6 +55,8 @@ const n = (v: number) => v.toLocaleString('zh-TW');
  */
 @Component({
   selector: 'app-batch-payment-dialog',
+  // 確認框從這個對話框裡開；元件層提供，跟帳單頁的 DialogService 分開
+  providers: [DialogService],
   imports: [
     FormsModule,
     ButtonModule,
@@ -54,6 +75,11 @@ export class BatchPaymentDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
   private readonly clock = inject(SystemClockService);
+  private readonly dialogService = inject(DialogService);
+  /** 收款日最晚今天（API 也擋） */
+  protected readonly today = parseISO(this.clock.todayTaipei());
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   protected readonly rows = ([...this.config.data.invoices] as Invoice[])
     .sort(byDue)
@@ -126,13 +152,23 @@ export class BatchPaymentDialogComponent {
       return;
     }
     const picked = this.rows.filter((r) => this.checked().has(r.invoice.id));
+    const paidAt = format(form.paidAt, 'yyyy-MM-dd');
+    this.confirmPaidAt(
+      paidAt,
+      picked.map((r) => r.invoice.issuedAt),
+      () => this.send(picked, amount, paidAt),
+    );
+  }
+
+  private send(picked: typeof this.rows, amount: number, paidAt: string): void {
+    const form = this.form();
     this.saving.set(true);
     this.service
       .recordPaymentsBatch({
         invoiceIds: picked.map((r) => r.invoice.id),
         amount,
         method: form.method,
-        paidAt: format(form.paidAt, 'yyyy-MM-dd'),
+        paidAt,
         note: form.note.trim() || undefined,
       })
       .subscribe({
@@ -147,6 +183,7 @@ export class BatchPaymentDialogComponent {
           const invoices = res.allocations
             .map((a) => byId.get(a.invoiceId))
             .filter((inv): inv is Invoice => inv !== undefined);
+          this.focusClose();
           this.result.set({ amount, lines, invoices });
           this.saving.set(false);
         },
@@ -155,6 +192,35 @@ export class BatchPaymentDialogComponent {
           this.saving.set(false);
         },
       });
+  }
+
+  /** 收款日早於開立日先問一次（#3368）；不早就直接送 */
+  private confirmPaidAt(paidAt: string, issuedAts: readonly string[], send: () => void): void {
+    const message = paidBeforeIssueMessage(paidAt, issuedAts);
+    if (!message) {
+      send();
+      return;
+    }
+    const data: ConfirmDialogData = { message, acceptLabel: '記錄收款', rejectLabel: '回去改' };
+    this.dialogService
+      .open(ConfirmDialogComponent, {
+        header: '收款日早於開立日',
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        data,
+      })
+      ?.onClose.pipe(filter((ok) => ok === true))
+      .subscribe(send);
+  }
+
+  /** 成功畫面換掉了送出鈕，焦點會掉到 body、Esc 收不到（#3220）：放到關閉鈕上 */
+  private focusClose(): void {
+    afterNextRender(
+      () =>
+        this.host.nativeElement.querySelector<HTMLElement>('.dialog-header-inline__close')?.focus(),
+      { injector: this.injector },
+    );
   }
 
   protected cancel(): void {

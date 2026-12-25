@@ -63,7 +63,7 @@ import {
 
 const DateSchema = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .date()
   .openapi({ description: '日期（YYYY-MM-DD）', example: '2026-02-24' });
 
 const TimeSchema = z
@@ -362,6 +362,7 @@ const BatchSessionConflictSchema = z
 
 const BatchSessionActionResultSchema = z
   .object({
+    /** 影響幾堂。`dryRun` 時是「會影響幾堂」、不寫入，五支批次同一套（#3214） */
     updated: z.number(),
     skipped: z.number(),
     processableIds: z.array(DbUuidSchema),
@@ -1739,12 +1740,15 @@ const retryChangeNoticeRoute = createRoute({
   request: { params: z.object({ id: DbUuidSchema }) },
   responses: {
     200: {
-      description: '重發完成；回這筆異動最新的通知數',
+      description:
+        '重發完成；回這筆異動最新的通知人數（notifiedCount）與這次新發的則數（sentCount，已收到的不算）',
       content: {
         'application/json': {
           schema: z.object({
             data: z.object({
               notifiedCount: z.number().int().nullable(),
+              /** #3309 G1-2：這次重發真的新寫進去幾則。notifiedCount 是「應收人數」，畫面拿它蓋掉列上的數 */
+              sentCount: z.number().int(),
               notifyError: z.string().nullable(),
             }),
           }),
@@ -1784,6 +1788,7 @@ app.openapi(retryChangeNoticeRoute, async (c) => {
   if (result === 'out-of-scope') {
     return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
   }
+  const { sent } = result;
   const { data, error } = await supabase
     .from('schedule_changes')
     .select('notified_count, notify_error')
@@ -1795,6 +1800,7 @@ app.openapi(retryChangeNoticeRoute, async (c) => {
     {
       data: {
         notifiedCount: (data.notified_count as number | null) ?? null,
+        sentCount: sent,
         notifyError: (data.notify_error as string | null) ?? null,
       },
     },
@@ -3188,7 +3194,7 @@ app.openapi(batchAssignTeacherRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_assign_teacher',
         details: {
           requested: uniqueSessionIds.length,
@@ -3484,7 +3490,7 @@ app.openapi(batchSubstituteRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_substitute_teacher',
         details: {
           requested: uniqueSessionIds.length,
@@ -3499,7 +3505,7 @@ app.openapi(batchSubstituteRoute, async (c) => {
 
   return c.json(
     {
-      updated: dryRun ? 0 : processableIds.length,
+      updated: processableIds.length,
       skipped,
       processableIds,
       conflicts,
@@ -3752,7 +3758,7 @@ app.openapi(batchUpdateTimeRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_update_session_time',
         details: {
           requested: uniqueSessionIds.length,
@@ -4101,7 +4107,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_reschedule_sessions',
         details: {
           requested: uniqueSessionIds.length,
@@ -4117,7 +4123,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
 
   return c.json(
     {
-      updated: dryRun ? 0 : processable.length,
+      updated: processable.length,
       skipped,
       processableIds,
       conflicts,
@@ -4296,7 +4302,7 @@ app.openapi(batchCancelRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_cancel_session',
         details: {
           requested: uniqueSessionIds.length,
@@ -4696,7 +4702,7 @@ app.openapi(batchUncancelRoute, async (c) => {
         orgId,
         userId,
         resourceType: 'session',
-        resourceName: 'sessions',
+        resourceName: null,
         action: 'batch_uncancel_session',
         details: {
           requested: uniqueSessionIds.length,

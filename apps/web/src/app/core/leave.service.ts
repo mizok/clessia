@@ -78,6 +78,11 @@ export interface CreateLeaveInput {
   sessionIds?: string[];
 }
 
+/** 送出前的堂數（#3363）：這段請假會請掉幾堂 */
+export interface LeavePreview {
+  data: { sessionCount: number };
+}
+
 @Injectable({ providedIn: 'root' })
 export class LeaveService {
   private readonly http = inject(HttpClient);
@@ -99,6 +104,16 @@ export class LeaveService {
     return this.http.get<LeaveListResponse>(this.baseUrl, { params: httpParams });
   }
 
+  preview(input: CreateLeaveInput): Observable<LeavePreview> {
+    let params = new HttpParams()
+      .set('studentId', input.studentId)
+      .set('startDate', input.startDate)
+      .set('endDate', input.endDate);
+    if (input.startTime) params = params.set('startTime', input.startTime);
+    if (input.endTime) params = params.set('endTime', input.endTime);
+    return this.http.get<LeavePreview>(`${this.baseUrl}/preview`, { params });
+  }
+
   create(input: CreateLeaveInput): Observable<LeaveRequest> {
     return this.http.post<LeaveRequest>(this.baseUrl, input);
   }
@@ -114,8 +129,8 @@ export class LeaveService {
   impact(
     id: string,
     mode: 'truncate' | 'full',
-  ): Observable<{ data: { revertCount: number; keptCount: number } }> {
-    return this.http.get<{ data: { revertCount: number; keptCount: number } }>(
+  ): Observable<{ data: { clearCount: number; restoreCount: number } }> {
+    return this.http.get<{ data: { clearCount: number; restoreCount: number } }>(
       `${this.baseUrl}/${id}/impact`,
       { params: new HttpParams().set('mode', mode) },
     );

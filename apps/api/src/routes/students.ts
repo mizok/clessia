@@ -19,8 +19,11 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
+import { cardBlockedReason } from '../lib/checkin-cards';
+import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { isCurrentEnrollment } from '../lib/session-roster';
 import { loadStudentListViaSql, type StudentListParams } from '../lib/student-list-sql';
 import { GRADE_CHAPTERS, loadStudentListViaBuilder } from '../lib/student-list-builder';
 import {
@@ -89,7 +92,7 @@ const StudentSchema = z
      */
     todayStatus: z
       .object({
-        state: z.enum(['arrived', 'on_leave', 'missing', 'not_yet']),
+        state: z.enum(['arrived', 'on_leave', 'missing', 'unconfirmed', 'not_yet']),
         dueAt: z.string().nullable(),
         arrivedAt: z.string().nullable(),
       })
@@ -144,6 +147,8 @@ const StudentListResponseSchema = z
           any: z.number(),
           arrived: z.number(),
           not_yet: z.number(),
+          /** 試聽生：課開始了、沒人確認他到了（#3230） */
+          unconfirmed: z.number(),
           missing: z.number(),
           on_leave: z.number(),
         })
@@ -169,11 +174,7 @@ const UpdateStudentSchema = z
     name: z.string().min(1).optional(),
     grade: GradeLevelSchema.optional(),
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),
@@ -190,11 +191,7 @@ const CreateStudentSchema = z
     name: z.string().min(1),
     grade: GradeLevelSchema,
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),
@@ -280,7 +277,14 @@ export function deriveEnrollmentState(
 export { buildStudentSearchClause } from '../lib/student-list-builder';
 
 function countToday(statuses: Map<string, TodayStatus>) {
-  const counts = { any: statuses.size, arrived: 0, not_yet: 0, missing: 0, on_leave: 0 };
+  const counts = {
+    any: statuses.size,
+    arrived: 0,
+    not_yet: 0,
+    missing: 0,
+    unconfirmed: 0,
+    on_leave: 0,
+  };
   for (const { state } of statuses.values()) counts[state] += 1;
   return counts;
 }
@@ -314,7 +318,9 @@ app.openapi(
         // 意圖提示而已：老師的範圍由角色決定（見 students/teacher-scope.ts）
         taughtByMe: QueryBooleanSchema.optional(),
         /** 今日到班篩選（#1314 SL1）。逐堂點名模式的分校 → 400 `TODAY_UNSUPPORTED_MODE` */
-        today: z.enum(['any', 'arrived', 'not_yet', 'missing', 'on_leave']).optional(),
+        today: z
+          .enum(['any', 'arrived', 'not_yet', 'missing', 'unconfirmed', 'on_leave'])
+          .optional(),
         /** `false` = 不算今日到班（儀表板只要總數的呼叫用）。預設第一頁才算 */
         withToday: z.enum(['true', 'false']).optional(),
         /** 學制跟年級不合（#1820 設計稿 §4）：學校的學制跟學生年級的學制不同；未分類的學校不算 */
@@ -597,6 +603,7 @@ app.openapi(
         .filter((r) => r.parents?.name)
         .sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0));
 
+    const today = getCurrentTaipeiDateString();
     const students = rows.map((row) => {
       const relations = relationsOf(row);
       const parentNames = relations.map((r) => r.parents!.name);
@@ -606,11 +613,12 @@ app.openapi(
         (row['enrollments'] as Array<{
           id: string;
           status?: string;
+          effective_to?: string | null;
           classes: {
             id: string;
             name: string;
             campus_id: string | null;
-            campuses: { name: string } | null;
+            campuses: { name: string; attendance_mode: string } | null;
           } | null;
         }>) ?? [];
       // 刪除守門用，**不濾 status**：退班的報名也是引用，濾掉會放行一次破壞歷史的刪除
@@ -629,9 +637,11 @@ app.openapi(
       const campusNames = Array.from(
         new Set(visibleRows.map((e) => e.classes?.campuses?.name).filter((n): n is string => !!n)),
       );
-      // 只算在籍的班 —— 退班的班名不該出現在老師的分組裡
+      // 只算目前在班的 —— 退班、報名已經結束（#3311）的班名不該出現在班級晶片與老師的分組裡
       const inFlight = visibleRows.filter(
-        (e) => !e.status || ['active', 'pending_payment'].includes(e.status),
+        (e) =>
+          !e.status ||
+          isCurrentEnrollment({ status: e.status, effectiveTo: e.effective_to ?? null }, today),
       );
       const classes = [
         ...new Map(
@@ -649,6 +659,18 @@ app.openapi(
         primaryParentPhone,
         /** 有有效到班卡（#2053）。沒有＝要發卡（舊卡、從沒發過、作廢沒補發） */
         hasActiveCard: ((row['active_card'] as unknown[] | null) ?? []).length > 0,
+        /** 不用到班卡的原因（#3241）；要卡則 null。老師的 visibleRows 只有自己的班，判不準，不給 */
+        ...(myClassIds === null
+          ? {
+              cardBlockedReason: cardBlockedReason(
+                inFlight.flatMap((e) => e.classes?.campuses?.attendance_mode ?? []),
+                !hasEnrollments &&
+                  ((row['trial_requests'] as Array<{ status: string }> | null) ?? []).some((t) =>
+                    (TRIAL_ROSTER_STATUSES as readonly string[]).includes(t.status),
+                  ),
+              ),
+            }
+          : {}),
         hasAccount: !!row['user_id'],
         // 跟 campusNames 一樣不依分校濾（enrollment-rules 第 8 節），但老師只算自己教的班：
         // 別人班的待繳費不是他的事，也不該讓他知道（計畫席 10-30）

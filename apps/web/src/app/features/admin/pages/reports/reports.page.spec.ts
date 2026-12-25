@@ -528,7 +528,7 @@ describe('ReportsPage', () => {
 
     it('工具列：期間、課程帶標籤；分組方式在工具列（不在分組統計標題旁）', async () => {
       await load({ billed: 1000, outstanding: 500 });
-      const bar = fixture.nativeElement.querySelector('[role="search"]') as HTMLElement;
+      const bar = fixture.nativeElement.querySelector('.clessia-filter-bar') as HTMLElement;
       const labels = Array.from(bar.querySelectorAll('label')).map((l) => l.textContent!.trim());
       expect(labels.some((t) => t.startsWith('期間'))).toBe(true);
       expect(labels.some((t) => t.startsWith('課程'))).toBe(true);
@@ -782,6 +782,24 @@ describe('ReportsPage', () => {
       expect(component['isAmbiguous'](unclassified)).toBe(true);
     });
 
+    // 理由跟著目前的分組走（#3218）：依分校看時，沒有課的帳單已歸到學生報名的分校，剩下的才是（未分類）
+    it('「（未分類）」的理由：依分校寫「學生也沒有報名任何班」，依課程不寫', async () => {
+      reports.revenue.mockReturnValue(
+        of(response({ groups: [{ key: '（未分類）', ...figures() }] })),
+      );
+      const reasonBy = async (by: 'campus' | 'course') => {
+        component['groupBy'].set(by);
+        component['load']();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        return fixture.nativeElement
+          .querySelector('[data-testid="group-reason"]')
+          .textContent.trim() as string;
+      };
+      expect(await reasonBy('campus')).toBe('帳單上沒有任何課，學生也沒有報名任何班。');
+      expect(await reasonBy('course')).not.toContain('學生也沒有報名任何班');
+    });
+
     // #1029：說明不能只放 tooltip（手機 hover 不到）；A6：直接寫在那一列名稱底下，一般列不佔位
     it('模糊桶那一列底下有可見說明；一般列沒有；不再有 tooltip 與獨立說明段', async () => {
       const reasons = () =>
@@ -837,6 +855,54 @@ describe('ReportsPage', () => {
       await fixture.whenStable();
 
       expect(component['labelOf'](component['groups']()[0])).toBe('2026 年 8 月');
+    });
+  });
+
+  // #3204 手機減法：三個篩選走「篩選」面板、匯出收進 ⋯；桌機灰帶照舊
+  describe('手機減法（#3204）', () => {
+    it('手機：篩選面板有期間、課程、分組方式；灰帶只在桌機', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('app-filter-bar')!.classList).toContain('min-[640.02px]:hidden');
+      expect(root.querySelector('.clessia-filter-bar')!.parentElement!.classList).toContain(
+        'max-[640.02px]:hidden',
+      );
+      expect(component['filterFields']().map((f) => f.label)).toEqual(['期間', '課程', '分組方式']);
+    });
+
+    it('面板改值照樣重查：分組方式帶進查詢', () => {
+      reports.revenue.mockClear();
+      component['onFilterChange']({ key: 'groupBy', value: 'course' });
+      expect(reports.revenue).toHaveBeenCalledWith(expect.objectContaining({ groupBy: 'course' }));
+      component['onFilterChange']({ key: 'course', value: 'c-1' });
+      expect(reports.revenue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ courseId: 'c-1' }),
+      );
+    });
+
+    it('面板改期間：真的換期間，用新期間的起訖重查', () => {
+      const before = reports.revenue.mock.calls.at(-1)![0]!;
+      reports.revenue.mockClear();
+      component['onFilterChange']({ key: 'period', value: 'last3' });
+      const { from, to } = component['periodOptions'].find((o) => o.value === 'last3')!;
+      expect(from).not.toBe(before.dateFrom);
+      expect(reports.revenue).toHaveBeenCalledTimes(1);
+      expect(reports.revenue).toHaveBeenCalledWith(
+        expect.objectContaining({ dateFrom: from, dateTo: to }),
+      );
+      expect(component['filterFields']().find((f) => f.key === 'period')!.value).toBe('last3');
+    });
+
+    it('手機：匯出在 ⋯ 裡，按了開匯出面板', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-testid="reports-page-menu-mobile"]')).not.toBeNull();
+      const show = vi.fn();
+      root.querySelector<HTMLElement>('#reports-export')!.showPopover = show;
+      const items = component['mobileMenuItems'];
+      expect(items.map((i) => i.label)).toEqual(['匯出']);
+      items[0]!.command!({});
+      expect(show).toHaveBeenCalled();
     });
   });
 });

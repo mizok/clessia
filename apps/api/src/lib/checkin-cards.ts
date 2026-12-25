@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
+import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
 /**
  * 可作廢的到班卡（#1100 #42；schema `20261023034347_checkin_cards.sql`）。
@@ -43,10 +44,37 @@ export interface CardActor {
   scope: CampusScope;
 }
 
+/** 在籍的報名狀態（同名冊的「在籍的班」）：退班、暫停、作廢的不看 */
+export const CARD_ENROLLED_STATUSES: readonly string[] = ['active', 'pending_payment'];
+
+/** 這位學生不用到班卡的原因碼（web 的文案對照在 `core/checkin-cards.service.ts`） */
+export const CARD_BLOCKED_REASONS = ['PER_SESSION_ONLY', 'TRIAL_ONLY'] as const;
+export type CardBlockedReason = (typeof CARD_BLOCKED_REASONS)[number];
+
+/**
+ * 不發卡的判準只在這裡（#3241，擁有者 12-24 R42）：在籍班級的分校**全是**隨堂點名 → 不發；
+ * 任一間日到班、或沒有在籍班級 → 照常。`modes`＝每筆在籍報名的 `campuses.attendance_mode`，
+ * 不依呼叫者的分校範圍濾：跨校學生在另一間要刷卡，這間的主任也看得到他要卡。
+ *
+ * `trialOnly`＝一筆報名都沒有、有已排定或已完成的試聽（`TRIAL_ROSTER_STATUSES`）→ 報名後再發（#3230，擁有者 12-24）。
+ */
+export function cardBlockedReason(
+  modes: readonly string[],
+  trialOnly: boolean,
+): CardBlockedReason | null {
+  if (trialOnly) return 'TRIAL_ONLY';
+  return modes.length > 0 && modes.every((m) => m === 'per_session') ? 'PER_SESSION_ONLY' : null;
+}
+
+/** 印卡時略過一個人的原因：停用（#2706）或不用到班卡 */
+export type CardSkipReason = 'STUDENT_INACTIVE' | CardBlockedReason;
+
 interface LockedStudent {
   id: string;
   name: string;
   is_active: boolean;
+  modes: string[];
+  trial_only: boolean;
   active_code: string | null;
 }
 
@@ -63,7 +91,17 @@ async function lockStudents(
   const { rows } = await db.query<LockedStudent>(
     `SELECT s.id, s.name, s.is_active,
             (SELECT k.code FROM checkin_cards k
-              WHERE k.org_id = $1 AND k.student_id = s.id AND k.revoked_at IS NULL) AS active_code
+              WHERE k.org_id = $1 AND k.student_id = s.id AND k.revoked_at IS NULL) AS active_code,
+            ARRAY(SELECT ca.attendance_mode::text
+                    FROM enrollments e
+                    JOIN classes cl ON cl.id = e.class_id
+                    JOIN campuses ca ON ca.id = cl.campus_id
+                   WHERE e.org_id = $1 AND e.student_id = s.id
+                     AND e.status::text = ANY($4::text[])) AS modes,
+            NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.org_id = $1 AND e.student_id = s.id)
+              AND EXISTS (SELECT 1 FROM trial_requests t
+                           WHERE t.org_id = $1 AND t.student_id = s.id
+                             AND t.status::text = ANY($5::text[])) AS trial_only
        FROM students s
       WHERE s.org_id = $1 AND s.id = ANY($2::uuid[])
         AND ($3::uuid[] IS NULL OR EXISTS (
@@ -71,10 +109,19 @@ async function lockStudents(
                WHERE e.org_id = $1 AND e.student_id = s.id AND cl.campus_id = ANY($3::uuid[])))
       ORDER BY s.id
         FOR UPDATE OF s`,
-    [orgId, [...new Set(studentIds)], scope === null ? null : [...scope]],
+    [
+      orgId,
+      [...new Set(studentIds)],
+      scope === null ? null : [...scope],
+      [...CARD_ENROLLED_STATUSES],
+      [...TRIAL_ROSTER_STATUSES],
+    ],
   );
   return rows;
 }
+
+const skipReasonOf = (s: LockedStudent): CardSkipReason | null =>
+  s.is_active ? cardBlockedReason(s.modes, s.trial_only) : 'STUDENT_INACTIVE';
 
 async function insertCard(db: PoolClient, { orgId, userId }: CardActor, studentId: string) {
   const code = generateCardCode();
@@ -109,11 +156,15 @@ export interface PrintedCard {
 }
 
 export type PrintResult =
-  /** `skipped`：這批裡已停用的學生（#2706）—— 不印、不開卡，回報給行政知道少了誰 */
-  | { ok: true; cards: PrintedCard[]; skipped: Array<{ studentId: string; studentName: string }> }
+  /** `skipped`：這批裡停用（#2706）或不用到班卡（#3241）的學生 —— 不印、不開卡，回報給行政知道少了誰 */
+  | {
+      ok: true;
+      cards: PrintedCard[];
+      skipped: Array<{ studentId: string; studentName: string; reason: CardSkipReason }>;
+    }
   | { ok: false; reason: 'NOT_FOUND' }
-  /** 要印的人全是停用學生（單人印卡就是這一種）（#2706） */
-  | { ok: false; reason: 'INACTIVE'; studentIds: string[] }
+  /** 要印的人全都略過（單人印卡就是這一種）。原因混在一起時回第一個不是停用的 */
+  | { ok: false; reason: 'BLOCKED'; code: CardSkipReason; studentIds: string[] }
   /** 有人還沒有有效卡、而呼叫者只能重印（計畫席 10-28：新開＝發身分憑證，要 manage_students） */
   | { ok: false; reason: 'NEEDS_ISSUE'; studentIds: string[] };
 
@@ -131,15 +182,21 @@ export function printCards(
     const locked = await lockStudents(db, actor, studentIds);
     if (locked.length !== new Set(studentIds).size) return { ok: false, reason: 'NOT_FOUND' };
 
-    // 停用學生（#2706）：不發卡、不重印。批次略過他們照印其他人，整批都是停用的才失敗
-    const skipped = locked
-      .filter((s) => !s.is_active)
-      .map((s) => ({ studentId: s.id, studentName: s.name }));
+    // 停用（#2706）、不用到班卡（#3241）的學生：不發卡、不重印。批次略過他們照印其他人，整批都略過才失敗
+    const skipped = locked.flatMap((s) => {
+      const reason = skipReasonOf(s);
+      return reason ? [{ studentId: s.id, studentName: s.name, reason }] : [];
+    });
     if (skipped.length === locked.length) {
-      return { ok: false, reason: 'INACTIVE', studentIds: skipped.map((s) => s.studentId) };
+      return {
+        ok: false,
+        reason: 'BLOCKED',
+        code: skipped.find((s) => s.reason !== 'STUDENT_INACTIVE')?.reason ?? 'STUDENT_INACTIVE',
+        studentIds: skipped.map((s) => s.studentId),
+      };
     }
     const skippedIds = new Set(skipped.map((s) => s.studentId));
-    const missing = locked.filter((s) => s.is_active && !s.active_code).map((s) => s.id);
+    const missing = locked.filter((s) => !skippedIds.has(s.id) && !s.active_code).map((s) => s.id);
     if (missing.length > 0 && !canIssue) {
       return { ok: false, reason: 'NEEDS_ISSUE', studentIds: missing };
     }
@@ -158,7 +215,8 @@ export function printCards(
 
 export type ReissueResult =
   | { ok: true; studentName: string; code: string; revokedCode: string | null }
-  | { ok: false; reason: 'NOT_FOUND' | 'INACTIVE' };
+  | { ok: false; reason: 'NOT_FOUND' }
+  | { ok: false; reason: 'BLOCKED'; code: CardSkipReason };
 
 /** 補發：作廢這位學生的有效卡＋開新卡，同一個交易。舊卡從 COMMIT 起失效 */
 export function reissueCard(
@@ -170,7 +228,8 @@ export function reissueCard(
   return txWithCodeRetry(pool, async (db): Promise<ReissueResult> => {
     const [s] = await lockStudents(db, actor, [studentId]);
     if (!s) return { ok: false, reason: 'NOT_FOUND' };
-    if (!s.is_active) return { ok: false, reason: 'INACTIVE' };
+    const blocked = skipReasonOf(s);
+    if (blocked) return { ok: false, reason: 'BLOCKED', code: blocked };
     const revokedCode = await revokeActive(db, actor, studentId, reason);
     const code = await insertCard(db, actor, studentId);
     return { ok: true, studentName: s.name, code, revokedCode };

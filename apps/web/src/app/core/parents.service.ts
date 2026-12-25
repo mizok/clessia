@@ -144,6 +144,8 @@ export interface BatchImportRow {
   studentSchool: string;
   studentBirthday?: string;
   studentGender?: string;
+  /** 畫面上的序號，伺服器的錯誤訊息用它說「第 N 列」 */
+  rowNumber?: number;
 }
 
 export interface BatchImportResultItem {
@@ -173,17 +175,24 @@ export interface BatchCheckRow {
   parentPhone?: string;
   parentEmail?: string;
   studentName?: string; // optional; absent means skip student duplicate check
+  /** 以下給檔內比對用（#3301） */
+  rowNumber?: number;
+  studentGrade?: string;
+  studentSchool?: string;
+  studentBirthday?: string;
+  studentGender?: string;
 }
 
 export interface BatchCheckWarning {
   rowIndex: number; // 0-based, maps to parsedRows array index
-  type: 'same_name_exists' | 'student_already_exists' | 'merging_with_existing';
+  type:
+    'same_name_exists' | 'student_already_exists' | 'merging_with_existing' | 'duplicate_in_file';
   message: string;
 }
 
 export interface BatchCheckError {
   rowIndex: number; // 0-based array index
-  type: 'student_already_exists' | 'contact_belongs_to_another_parent';
+  type: 'student_already_exists' | 'contact_belongs_to_another_parent' | 'student_data_conflict';
   message: string;
 }
 

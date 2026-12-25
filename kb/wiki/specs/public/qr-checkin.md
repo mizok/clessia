@@ -48,6 +48,8 @@ tags: [specs, public, qr-checkin]
 - 需處理相機權限請求
 - 需處理離線情境（顯示錯誤訊息）
 - **一人一校一天一筆**（12-06）：同一分校一天最多一筆，同校重掃回第一次的時間（`alreadyCheckedIn`）；
-  在 A 校刷完再到 B 校刷是 B 校的新一筆，機台照常說歡迎。不限分校的打卡（行政掃碼站沒指名分校，`campus_id` NULL）
-  一天也只一筆（DB：`UNIQUE NULLS NOT DISTINCT (student_id, checkin_date, campus_id)`）
+  在 A 校刷完再到 B 校刷是 B 校的新一筆，機台照常說歡迎。行政掃碼站（`/admin/checkin`）帶頂欄目前分校
+  （這頁只能選單一分校，#3212）；`campus_id` NULL 一天也只一筆（DB：`UNIQUE NULLS NOT DISTINCT (student_id, checkin_date, campus_id)`）
+- **取消到班**＝拿掉該生當天全部的卡（受限管理員只拿掉自己分校的與沒記分校的），打卡推算出的出席一起收回
+- 機台送的日期不是台北今天：畫面寫「這台裝置的日期不對」，跟「別分校的學生」分開
 - 打卡後系統自動推算當天各課堂的出席狀態

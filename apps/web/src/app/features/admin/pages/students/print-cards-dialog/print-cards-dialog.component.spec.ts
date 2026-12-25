@@ -99,6 +99,50 @@ describe('PrintCardsDialogComponent', () => {
     expect(d.close).toHaveBeenCalledWith(list.slice(0, 2));
   });
 
+  // #3241：上課分校全是隨堂點名的學生不發卡
+  const perSession = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `p${i}`,
+      hasActiveCard: false,
+      cardBlockedReason: 'PER_SESSION_ONLY',
+    })) as unknown as Student[];
+
+  it('純隨堂學生：略過、寫明幾位與原因，張數與回傳都不含他們', async () => {
+    const d = mount();
+    const list = students(1, 2);
+    await d.resolve([...perSession(3), ...list]);
+    expect(d.text()).toBe(
+      '符合篩選的 6 位：2 位發新卡、1 位重印原本那張。\n略過 3 位：這間分校採隨堂點名，不用到班卡。',
+    );
+    expect(d.accept().textContent!.trim()).toBe('發卡並列印（3 張）');
+    d.accept().click();
+    expect(d.close).toHaveBeenCalledWith(list);
+  });
+
+  it('試聽生與純隨堂各寫一行略過幾位（#3230）', async () => {
+    const d = mount();
+    const trial = { id: 't0', hasActiveCard: false, cardBlockedReason: 'TRIAL_ONLY' };
+    await d.resolve([trial as unknown as Student, ...perSession(2), ...students(1, 0)]);
+    expect(d.text()).toContain('略過 1 位：試聽生不發卡，報名後再發。');
+    expect(d.text()).toContain('略過 2 位：這間分校採隨堂點名，不用到班卡。');
+    expect(d.accept().textContent!.trim()).toBe('列印（1 張）');
+  });
+
+  it('其他人都有卡：主鈕是「列印」，不說全部都重印', async () => {
+    const d = mount();
+    await d.resolve([...perSession(1), ...students(2, 0)]);
+    expect(d.text()).toContain('符合篩選的 3 位：2 位重印原本那張。');
+    expect(d.accept().textContent!.trim()).toBe('列印（2 張）');
+  });
+
+  it('全是純隨堂：說都不用發卡，主鈕按了不印', async () => {
+    const d = mount();
+    await d.resolve(perSession(2));
+    expect(d.text()).toContain('符合篩選的 2 位都不用發卡。');
+    d.accept().click();
+    expect(d.close).not.toHaveBeenCalled();
+  });
+
   it('抓失敗：說沒讀到並可再試一次', async () => {
     const d = mount();
     await d.reject();

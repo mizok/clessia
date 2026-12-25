@@ -44,6 +44,13 @@ describe('checkinView（#1127）', () => {
     expect(v.rows[0]?.label).toBe('等老師點名');
   });
 
+  it('刷卡時已經下課的那堂：「已下課，不記出席」，不說等老師點名（#3227）', () => {
+    const over = s('a', '16:00:00', { endTime: '17:40:00', attendance: null });
+    const v = checkinView(base({ todaySessions: [over, s('b', '18:00:00')] }));
+    expect(v.rows.map((r) => r.label)).toEqual(['已下課，不記出席', '已記出席']);
+    expect(v.summary).toBe('到班時間記下來了。');
+  });
+
   it('per-session：出席由老師點名', () => {
     const v = checkinView(
       base({
@@ -126,6 +133,15 @@ describe('checkinFailure', () => {
       title: '這是舊版的卡',
       retry: false,
     });
+  });
+
+  it('403 日期不符：講裝置日期，不講別分校（#3212）', () => {
+    const view = checkinFailure(
+      new HttpErrorResponse({ status: 403, error: { code: 'KIOSK_DATE_MISMATCH' } }),
+    );
+    expect(view.title).toBe('這台裝置的日期不對');
+    expect(view.note).not.toContain('分校');
+    expect(view.retry).toBe(false);
   });
 
   it('403：不能在這裡打卡；401：機台已登出', () => {

@@ -82,12 +82,34 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   page: 1,
   pageSize: 100,
   totalDue: 2800,
+  overpaid: 0,
   counts: { pending: 1, paid: 2, voided: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
   paymentInfo: [{ campusName: '文山旗艦校', text: ACCOUNT }],
   contacts: [WENSHAN],
-  term: { name: '2026 年 9–1 月期', startDate: '2026-09-01', endDate: '2027-01-31', paid: 11600 },
+  lines: [
+    {
+      enrollmentId: 'e-eng',
+      className: '國二英文班',
+      mode: 'monthly',
+      month: '2026-11',
+      period: null,
+      paid: 2000,
+      purchased: null,
+      remaining: null,
+    },
+    {
+      enrollmentId: 'e-math',
+      className: '國二數學班',
+      mode: 'session_pack',
+      month: null,
+      period: null,
+      paid: 6000,
+      purchased: 12,
+      remaining: 9,
+    },
+  ],
   ...over,
 });
 const res = (data: Inv[], over: Partial<Meta> = {}): ParentInvoiceListResponse => ({
@@ -100,7 +122,7 @@ const EMPTY = res([], {
   totalDue: 0,
   counts: { pending: 0, paid: 0, voided: 0 },
   nextDue: null,
-  term: null,
+  lines: [],
 });
 
 const KIDS = {
@@ -254,6 +276,8 @@ const part = (name: string) => el().querySelector(`[data-part="${name}"]`);
 const rows = (name: string) => [...(part(name)?.querySelectorAll('button.payments__row') ?? [])];
 const stats = () => [...el().querySelectorAll('.payments__stats dd')].map((d) => tight(d));
 const statLabels = () => [...el().querySelectorAll('.payments__stats dt')].map((d) => txt(d));
+const paidLines = () =>
+  [...el().querySelectorAll('[data-testid="paid-line"]')].map((d) => d.textContent!.trim());
 const sections = () =>
   [...el().querySelectorAll('[data-part]')].map((s) => s.getAttribute('data-part'));
 const rerender = () => fixture.detectChanges();
@@ -293,12 +317,17 @@ afterEach(() => {
 });
 
 describe('③A 色面', () => {
-  it('A2（P1）：h1 還要繳多少、副行「3 天後到期 · 11/13（五）」、數字列待繳＋期間名已繳', () => {
+  it('A2（P1）：h1 還要繳多少、副行「3 天後到期 · 11/13（五）」、數字列只有待繳；已繳照報名分行不加總（R40）', () => {
     setup();
     expect(h1()).toBe('張宇軒還要繳2,800元。');
     expect(bandSub()).toContain('3 天後到期 · 11/13（五）');
-    expect(stats()).toEqual(['2,800元', '11,600元']);
-    expect(statLabels()).toEqual(['待繳 · 1 張', '2026 年 9–1 月期已繳']);
+    expect(stats()).toEqual(['2,800元']);
+    expect(statLabels()).toEqual(['待繳 · 1 張']);
+    expect(paidLines()).toEqual([
+      '國二英文班（月繳）：11 月已繳 2,000 元',
+      '國二數學班（堂數）：還剩 9 堂，買了 12 堂，已繳 6,000 元',
+    ]);
+    expect(el().textContent).not.toMatch(/本期已繳|8,000/);
     expect(el().textContent).not.toMatch(/最早一張|下一張|最近一張|全家|逾期 0 天/);
   });
 
@@ -393,13 +422,13 @@ describe('③A 色面', () => {
     expect(bandSub()).toContain('補習班開單後會出現在這裡。');
   });
 
-  it('A10 第一次讀取中：兩行骨架、數字列兩格骨架、主內容骨架', () => {
+  it('A10 第一次讀取中：兩行骨架、數字列一格骨架（只剩待繳，R40）、主內容骨架', () => {
     const pending = new Subject<ParentInvoiceListResponse>();
     setup({ response: () => pending, active: null });
     status.set('unloaded');
     rerender();
     expect(el().querySelector('[data-testid="band-skeleton"]')).not.toBeNull();
-    expect(stats()).toEqual(['', '']);
+    expect(stats()).toEqual(['']);
   });
 
   it('A11／H8 換孩子：列表立刻清空、h1 是新孩子名＋骨架，不留上一個孩子的數字；開著的明細關掉', () => {
@@ -416,7 +445,7 @@ describe('③A 色面', () => {
     expect(rows('pending')).toHaveLength(0);
     expect(h1()).toBe('張允澤');
     expect(el().textContent).not.toContain('2,800');
-    expect(stats()).toEqual(['', '']);
+    expect(stats()).toEqual(['']);
   });
 
   it('#3175 關明細先退場：退場中內容還在，退完（close 事件）才清', async () => {
@@ -466,10 +495,11 @@ describe('③A 色面', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
-  it('T 沒有涵蓋今天的收費期間：那格不畫，也不出現「本期已繳」', () => {
-    setup({ response: res(P1_DATA, { term: null }) });
+  it('R40 現在沒有報名（lines 空）：不畫分行，也不寫「已繳 0 元」', () => {
+    setup({ response: res(P1_DATA, { lines: [] }) });
     expect(stats()).toEqual(['2,800元']);
-    expect(el().textContent).not.toMatch(/本期已繳|本學期已繳/);
+    expect(el().querySelector('[data-testid="paid-lines"]')).toBeNull();
+    expect(el().textContent).not.toMatch(/已繳 0 元/);
   });
 });
 
@@ -752,6 +782,20 @@ describe('③E 已繳清', () => {
       }),
     });
     expect(txt(rows('paid')[0])).toContain('9/2 繳清');
+  });
+
+  it('E1 多繳（#3219）：色面說多繳多少，那一列也寫', () => {
+    setup({
+      response: res([inv({ status: 'paid', total: 3600, netPaid: 3900 })], {
+        totalDue: 0,
+        overpaid: 300,
+        total: 1,
+        nextDue: null,
+        counts: { pending: 0, paid: 1, voided: 0 },
+      }),
+    });
+    expect(bandSub()).toContain('多繳了 300 元');
+    expect(txt(rows('paid')[0])).toContain('已繳清 · 多繳 300 元');
   });
 
   it('E2 多退：「多退 N 元」', () => {
@@ -1046,6 +1090,47 @@ describe('③H 整頁', () => {
     expect(rows('pending')).toHaveLength(1);
     expect(el().querySelector('[data-testid="band-skeleton"]')).toBeNull();
     vi.useRealTimers();
+  });
+
+  describe('分頁常駐（#3195）', () => {
+    const vis = (s: 'hidden' | 'visible') => {
+      Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    it('pause：藏起來 ≥ 5 分鐘再回來也不重讀；resume：走 H7 重讀帳單＋全家摘要，不閃骨架', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        setup();
+        const page = fixture.componentInstance;
+        const calls = refresh.mock.calls.length;
+        page.onTabPause();
+        vis('hidden');
+        vi.setSystemTime(Date.now() + 10 * 60_000);
+        vis('visible');
+        expect(list).toHaveBeenCalledTimes(1);
+
+        list.mockReturnValue(new Subject<ParentInvoiceListResponse>()); // 重讀還沒回的那段
+        page.onTabResume();
+        rerender();
+        expect(list).toHaveBeenCalledTimes(2);
+        expect(refresh.mock.calls.length).toBe(calls + 1);
+        expect(rows('pending')).toHaveLength(1);
+        expect(el().querySelector('[data-testid="band-skeleton"]')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('離開期間換了孩子：回來讀的是新孩子', () => {
+      setup({ kids: KIDS.three });
+      const page = fixture.componentInstance;
+      page.onTabPause();
+      activeId.set('k2');
+      page.onTabResume();
+      rerender();
+      expect(list).toHaveBeenLastCalledWith({ childId: 'k2', page: 1, pageSize: 100 });
+    });
   });
 
   it('#1978 換孩子 A→B→A，B 晚到的回應不蓋掉現在的 A', () => {

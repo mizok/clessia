@@ -3,7 +3,7 @@ title: 聯絡簿管理端頁的設計
 summary: 管理端的聯絡簿是監看不是撰寫：日期區間列表＋未簽收篩選（API 無分頁且 count 是 exact，所以前端篩是誠實的），編輯已存在的一則走同一支 upsert，但不做「挑學生開新的一則」——那是老師端 P3 的工作流。「今天哪些該寫還沒寫」這輪不做，現有 API 做出來會漏班且是 N+1。
 category: architecture
 status: active
-updated: 2026-10-23
+updated: 2026-12-25
 tags: [architecture, admin, contact-book]
 ---
 
@@ -147,3 +147,6 @@ contact-book.page          日期區間 + 學生 autocomplete + 未簽收 toggle
   代課就是代課老師、停課的堂不算）；去重鍵 `contact_book_reminder:{classId}:{date}`，同班同天一則，
   按過顯示「今天已提醒」。只進老師的通知中心 —— A6 寫「已用 LINE 提醒」，不接 LINE。
   不走 `notify()`：那支吞錯回 0，這裡通知就是這次請求要做的事，寫失敗要回 500。
+  擋下的 409 各說各的（#3309 G3-3）：這班不用聯絡簿 `NO_CONTACT_BOOK`「這班不用聯絡簿」、這天沒有課（含全部停課）
+  `NO_SESSION`「這班這天沒有課」、課還沒上完（未來的日子，或今天最晚一堂還沒下課）`NOT_FINISHED`「這天的課還沒上完，上完再提醒」，
+  其餘照舊 `NOTHING_MISSING`／`NO_TEACHER`。通知連到 `/teacher/schedule`（個人聯絡簿在課表寫；`/teacher/class-logs` 不列國小班）。

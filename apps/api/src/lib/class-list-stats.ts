@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 
 import { pastSessionSql } from './class-past-sessions';
+import { currentEnrollmentSql } from './session-roster';
 
 /**
  * 班級列表每列的課堂與在籍統計（#2226，#1928 A#5）—— **一支 SQL、在 DB 端數好**。
@@ -15,7 +16,7 @@ import { pastSessionSql } from './class-past-sessions';
  * - 班內衝突＝同班同日、時間重疊（`a.start < b.end and b.start < a.end`，同 `isTimeOverlap`）的**堂對**數
  * - 老師衝突＝同老師同日、時間重疊的堂對，**兩邊的班各 +1**；只看這批班裡的課堂（跟原本一樣）
  * - 過去課堂＝`class-past-sessions.ts` 的 `pastSessionSql`（#2544：點名制看 completed、日到班看日期且沒停課）
- * - 在籍＝active 且 today 在生效區間內（同 `countEnrolledOn`，結束當天還算）
+ * - 在籍＝「目前在班」（`currentEnrollmentSql`，#3311：在籍或待繳費、結束日還沒過；開始日還沒到也算）
  */
 export interface ClassListStats {
   readonly hasUpcomingSessions: boolean;
@@ -25,6 +26,8 @@ export interface ClassListStats {
   readonly upcomingClassConflictCount: number;
   readonly upcomingTeacherConflictCount: number;
   readonly enrolledCount: number;
+  /** 其中待繳費的（#3377：列表寫「5／5　待繳費 4」） */
+  readonly pendingCount: number;
 }
 
 const SQL = `
@@ -65,10 +68,11 @@ cancelled as (
    group by class_id
 ),
 enrolled as (
-  select class_id, count(*)::int as n from enrollments
-   where org_id = $2 and class_id = any($1::uuid[]) and status = 'active'
-     and effective_from <= $3 and (effective_to is null or effective_to >= $3)
-   group by class_id
+  select e.class_id, count(*)::int as n,
+         (count(*) filter (where e.status = 'pending_payment'))::int as pending
+    from enrollments e
+   where e.org_id = $2 and e.class_id = any($1::uuid[]) and ${currentEnrollmentSql('e', '$3::date')}
+   group by e.class_id
 )
 select ids.class_id,
        coalesce(up_agg.n, 0) > 0 as has_upcoming,
@@ -77,7 +81,8 @@ select ids.class_id,
        coalesce(up_agg.unassigned, 0) as unassigned,
        coalesce(class_conflict.n, 0) as class_conflict,
        coalesce(teacher_conflict.n, 0) as teacher_conflict,
-       coalesce(enrolled.n, 0) as enrolled
+       coalesce(enrolled.n, 0) as enrolled,
+       coalesce(enrolled.pending, 0) as pending
   from unnest($1::uuid[]) as ids(class_id)
   left join up_agg using (class_id)
   left join past using (class_id)
@@ -105,6 +110,7 @@ export async function loadClassListStats(
       upcomingClassConflictCount: Number(r['class_conflict']),
       upcomingTeacherConflictCount: Number(r['teacher_conflict']),
       enrolledCount: Number(r['enrolled']),
+      pendingCount: Number(r['pending']),
     });
   }
   return result;

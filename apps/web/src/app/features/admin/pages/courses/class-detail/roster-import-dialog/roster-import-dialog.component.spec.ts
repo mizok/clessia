@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
@@ -84,6 +86,15 @@ describe('RosterImportDialogComponent', () => {
     component['prepareSchoolStep']();
     component['plan'].set({ ...PLAN });
   }
+
+  it('生效日預設台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(RosterImportDialogComponent).componentInstance as any;
+    expect(c.effectiveFromText()).toBe('2031-08-01');
+  });
 
   it('學校全部只有唯一解時直接跳過對照步驟', async () => {
     await setup();

@@ -17,6 +17,7 @@ import { CheckinCardsService } from '@core/checkin-cards.service';
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { StudentsPage } from './students.page';
+import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { PrintCardsDialogComponent } from './print-cards-dialog/print-cards-dialog.component';
 
 /** 到班卡（#1100 #42）：basic_operations 或 manage_students 任一；既有測試不看這個，預設給 */
@@ -159,6 +160,16 @@ describe('StudentsPage', () => {
     };
     const open = { total: 30, unassigned: 2, byCampus: { 'campus-1': 18, 'campus-2': 12 } };
 
+    it('切分校、新數字還沒回來：色面下那行先空，不拿上一間的人數配新分校名（#3220）', () => {
+      pickCampus('campus-1');
+      answer(null, ['王小明']);
+      expect(line()).toContain('東區分校 · 國三 1');
+      pickCampus('campus-2');
+      expect(line()).toBeUndefined();
+      answer(null, ['李小華', '陳小美']);
+      expect(line()).toContain('西區分校 · 國三 2');
+    });
+
     viBeforeEach(() => {
       refDataMock.campuses.set([
         { id: 'campus-1', name: '東區分校' },
@@ -222,6 +233,25 @@ describe('StudentsPage', () => {
       fixture.detectChanges();
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
       expect(component.loading()).toBe(false);
+    });
+
+    // #3408：VT 期間點擊會被吞，切回來那次是系統自己重抓，不能包
+    it('分頁常駐：回來的安靜重抓直接換上資料、不跑 view transition；自己按篩選照跑', () => {
+      answer(open);
+      const vt = stubViewTransition();
+      try {
+        component.onTabPause();
+        component.onTabResume();
+        answer(open, ['李小華']);
+        expect(component.students().map((s) => s.name)).toEqual(['李小華']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        component['onGradeChange']('J3');
+        answer(open, ['王小明']);
+        expect(vt.start).toHaveBeenCalledTimes(1);
+      } finally {
+        vt.restore();
+      }
     });
 
     it('離開期間頂欄真的換成西區：回來帶西區查一次（換分校那條）', () => {
@@ -749,6 +779,29 @@ describe('StudentsPage', () => {
       expect(menuLabels(createWith(['view_reports']))).not.toContain('列印到班卡');
     });
 
+    it('純隨堂學生：列印反灰、原因寫在旁邊；要卡的人照常（#3241）', () => {
+      const cardItem = (over: object) => {
+        (component as any).selectedStudent.set({ ...(student as object), ...over });
+        const items = (component as any).actionMenuItems() as Array<{
+          label?: string;
+          disabled?: boolean;
+        }>;
+        return items.find((i) => i.label?.startsWith('列印到班卡'));
+      };
+      expect(cardItem({ cardBlockedReason: 'PER_SESSION_ONLY' })).toMatchObject({
+        label: '列印到班卡（這間分校採隨堂點名，不用到班卡）',
+        disabled: true,
+      });
+      expect(cardItem({ cardBlockedReason: 'TRIAL_ONLY' })).toMatchObject({
+        label: '列印到班卡（試聽生不發卡，報名後再發）',
+        disabled: true,
+      });
+      expect(cardItem({ cardBlockedReason: null })).toMatchObject({
+        label: '列印到班卡',
+        disabled: false,
+      });
+    });
+
     it('代碼由後端發：送學生 id 去 print，卡面印回來的代碼', async () => {
       const doc = document.implementation.createHTMLDocument('');
       const win = { document: doc, setTimeout: vi.fn(), close: vi.fn() };
@@ -782,6 +835,28 @@ describe('StudentsPage', () => {
           expect.objectContaining({
             summary: '有學生還沒有到班卡',
             detail: expect.stringContaining('1 位'),
+          }),
+        ),
+      );
+      expect(win.close).toHaveBeenCalled();
+    });
+
+    it('印卡回 409 不用到班卡：關掉空視窗，說這位學生不用發卡與原因，不是「印卡失敗」（#3241）', async () => {
+      const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
+      vi.spyOn(window, 'open').mockReturnValue(win as never);
+      const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+      checkinCardsMock.print.mockReturnValue(
+        throwError(
+          () => new HttpErrorResponse({ status: 409, error: { code: 'PER_SESSION_ONLY' } }),
+        ),
+      );
+
+      (component as any).printCards([student]);
+      await vi.waitFor(() =>
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            summary: '這位學生不用發卡',
+            detail: '這間分校採隨堂點名，不用到班卡',
           }),
         ),
       );
@@ -870,6 +945,21 @@ describe('StudentsPage', () => {
         other.students.set([has, lack]);
         other.total.set(2);
         expect(other.cardAction().label).toBe('列印到班卡（全部 2 位）');
+      });
+
+      it('沒卡的只有純隨堂學生：不算要發卡，寫「列印到班卡」；多一位真的缺卡的才寫「發卡並列印」（#3241）', () => {
+        const perSession = {
+          id: 's3',
+          name: '純隨堂',
+          isActive: true,
+          hasActiveCard: false,
+          cardBlockedReason: 'PER_SESSION_ONLY',
+        } as never;
+        (component as any).total.set(2);
+        (component as any).students.set([has, perSession]);
+        expect((component as any).cardAction().label).toBe('列印到班卡（全部 2 位）');
+        (component as any).students.set([lack, perSession]);
+        expect((component as any).cardAction().label).toBe('發卡並列印（全部 2 位）');
       });
 
       it('抓齊名單：同一組篩選、每頁 100 一頁一頁抓到 total（#2621 C-10）', async () => {

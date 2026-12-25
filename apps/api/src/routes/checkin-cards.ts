@@ -3,8 +3,18 @@ import type { Context } from 'hono';
 
 import type { AppEnv } from '../index';
 import { getCampusScope } from '../lib/campus-scope';
+import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { studentWriteScope } from '../lib/campus-write-guard';
-import { printCards, reissueCard, revokeCard, type CardActor } from '../lib/checkin-cards';
+import {
+  CARD_BLOCKED_REASONS,
+  CARD_ENROLLED_STATUSES,
+  cardBlockedReason,
+  printCards,
+  reissueCard,
+  revokeCard,
+  type CardActor,
+  type CardSkipReason,
+} from '../lib/checkin-cards';
 import { hasPermission } from '../lib/permissions';
 import { DbUuidSchema } from '../lib/validation';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -25,8 +35,13 @@ const StudentParam = z.object({ studentId: DbUuidSchema });
 
 const POOL_UNAVAILABLE = { error: '資料庫連線不可用', code: 'POOL_UNAVAILABLE' } as const;
 const NOT_FOUND = { error: '學生不存在', code: 'NOT_FOUND' } as const;
-/** 停用學生不發卡、不補發（#2706）；作廢不受限，停用學生的卡要收得回來 */
-const STUDENT_INACTIVE = { error: '這位學生已停用，不能發卡', code: 'STUDENT_INACTIVE' } as const;
+/** 不發卡、不補發的原因（停用 #2706、純隨堂 #3241）；作廢不受限，這些學生的卡要收得回來 */
+const SKIP_ERROR: Record<CardSkipReason, string> = {
+  STUDENT_INACTIVE: '這位學生已停用，不能發卡',
+  PER_SESSION_ONLY: '這位學生上課的分校都採隨堂點名，不用到班卡',
+  TRIAL_ONLY: '試聽生不發卡，報名後再發',
+};
+const blockedBody = (code: CardSkipReason) => ({ error: SKIP_ERROR[code], code });
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -52,12 +67,13 @@ app.openapi(
       200: {
         description:
           '有效卡（沒有則 null）只回後 4 碼 —— 代碼就是打卡憑證，完整碼只在印卡時出現（計畫席 10-28）；' +
-          '`hasAnyCard`＝印過新卡（舊版 UUID 卡已失效）',
+          '`hasAnyCard`＝印過新卡（舊版 UUID 卡已失效）；`cardBlockedReason`＝不用到班卡的原因（要卡則 null）',
         content: {
           'application/json': {
             schema: z.object({
               active: z.object({ last4: z.string(), issuedAt: z.string() }).nullable(),
               hasAnyCard: z.boolean(),
+              cardBlockedReason: z.enum(CARD_BLOCKED_REASONS).nullable(),
             }),
           },
         },
@@ -75,12 +91,34 @@ app.openapi(
     if (scoped === 'out-of-scope') {
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
-    const { data, error } = await supabase
-      .from('checkin_cards')
-      .select('code, issued_at, revoked_at')
-      .eq('org_id', orgId)
-      .eq('student_id', studentId);
-    if (error) return c.json({ error: '讀取到班卡失敗', message: error.message }, 500);
+    const [{ data, error }, enrolled, trials] = await Promise.all([
+      supabase
+        .from('checkin_cards')
+        .select('code, issued_at, revoked_at')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId),
+      supabase
+        .from('enrollments')
+        .select('status, classes!inner(campuses!inner(attendance_mode))')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId),
+      supabase
+        .from('trial_requests')
+        .select('id')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId)
+        .in('status', [...TRIAL_ROSTER_STATUSES]),
+    ]);
+    const failed = error ?? enrolled.error ?? trials.error;
+    if (failed) return c.json({ error: '讀取到班卡失敗', message: failed.message }, 500);
+    const enrollments = (enrolled.data ?? []) as unknown as Array<{
+      status: string;
+      classes: { campuses: { attendance_mode: string } };
+    }>;
+    const modes = enrollments
+      .filter((e) => CARD_ENROLLED_STATUSES.includes(e.status))
+      .map((e) => e.classes.campuses.attendance_mode);
+    const trialOnly = enrollments.length === 0 && (trials.data ?? []).length > 0;
     const rows = (data ?? []) as Array<{
       code: string;
       issued_at: string;
@@ -91,6 +129,7 @@ app.openapi(
       {
         active: active ? { last4: active.code.slice(-4), issuedAt: active.issued_at } : null,
         hasAnyCard: rows.length > 0,
+        cardBlockedReason: cardBlockedReason(modes, trialOnly),
       },
       200,
     );
@@ -128,8 +167,14 @@ app.openapi(
                   issued: z.boolean(),
                 }),
               ),
-              // 這批裡已停用、沒有印的人（#2706）
-              skipped: z.array(z.object({ studentId: DbUuidSchema, studentName: z.string() })),
+              // 這批裡沒有印的人與原因：停用（#2706）、不用到班卡（#3241）
+              skipped: z.array(
+                z.object({
+                  studentId: DbUuidSchema,
+                  studentName: z.string(),
+                  reason: z.enum(['STUDENT_INACTIVE', ...CARD_BLOCKED_REASONS]),
+                }),
+              ),
             }),
           },
         },
@@ -137,7 +182,9 @@ app.openapi(
       403: { description: '有學生還沒有卡，新開要 manage_students（NEEDS_MANAGE_STUDENTS）' },
       404: { description: '有學生不存在或不在分校範圍（整批不動）' },
       409: {
-        description: '要印的人全是停用學生（STUDENT_INACTIVE）；批次裡有停用的會略過、列在 skipped',
+        description:
+          '要印的人全都不能發卡：停用（STUDENT_INACTIVE）、上課分校全是隨堂點名（PER_SESSION_ONLY）或只有試聽（TRIAL_ONLY）；' +
+          '批次裡只有部分這樣就略過、列在 skipped',
       },
     },
   }),
@@ -155,8 +202,8 @@ app.openapi(
       return c.json({ error: '印卡失敗', message: (err as Error).message ?? '' }, 500);
     }
     if (!out.ok && out.reason === 'NOT_FOUND') return c.json(NOT_FOUND, 404);
-    if (!out.ok && out.reason === 'INACTIVE') {
-      return c.json({ ...STUDENT_INACTIVE, studentIds: out.studentIds }, 409);
+    if (!out.ok && out.reason === 'BLOCKED') {
+      return c.json({ ...blockedBody(out.code), studentIds: out.studentIds }, 409);
     }
     if (!out.ok) {
       return c.json(
@@ -208,7 +255,10 @@ app.openapi(
     responses: {
       200: { description: '新卡', content: { 'application/json': { schema: ReissueResponse } } },
       404: { description: '學生不存在或不在分校範圍' },
-      409: { description: '學生已停用（STUDENT_INACTIVE）' },
+      409: {
+        description:
+          '學生已停用（STUDENT_INACTIVE）、上課分校全是隨堂點名（PER_SESSION_ONLY）或只有試聽（TRIAL_ONLY）',
+      },
     },
   }),
   async (c) => {
@@ -225,7 +275,7 @@ app.openapi(
       return c.json({ error: '補發失敗', message: (err as Error).message ?? '' }, 500);
     }
     if (!out.ok)
-      return out.reason === 'INACTIVE' ? c.json(STUDENT_INACTIVE, 409) : c.json(NOT_FOUND, 404);
+      return out.reason === 'BLOCKED' ? c.json(blockedBody(out.code), 409) : c.json(NOT_FOUND, 404);
 
     logAudit(
       c.get('supabase'),

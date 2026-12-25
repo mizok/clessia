@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
@@ -66,6 +68,19 @@ describe('TeachingLogDialogComponent', () => {
     component = fixture.componentInstance;
     fixture.detectChanges();
   }
+
+  it('月份預設台灣的這個月，選單從這個月往回排（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(TeachingLogDialogComponent).componentInstance as any;
+    expect(listMock).toHaveBeenLastCalledWith(expect.objectContaining({ from: '2031-08-01' }));
+    expect(c.monthOptions.slice(0, 2).map((o: { value: string }) => o.value)).toEqual([
+      '2031-08',
+      '2031-07',
+    ]);
+  });
 
   // #508：載入中原本整塊被一行文字取代（沒有骨架尺寸，資料到了會跳版）。
   // 最終內容是「兩個統計方塊 + 一張表」的混合形狀，兩個統計值各用局部

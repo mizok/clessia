@@ -56,7 +56,7 @@ const HeldPermissionSchema = z
 
 const StaffStatusSchema = z.enum(['active', 'inactive', 'archived']).openapi('StaffStatus');
 
-const DateStringSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD');
+const DateStringSchema = z.string().date();
 
 const StaffSchema = z
   .object({

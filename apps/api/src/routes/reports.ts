@@ -1,9 +1,10 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { aggregateRevenue, type RevenueInvoice, type RevenuePayment } from '../lib/revenue-report';
-import { toCsv, type CsvValue } from '../lib/csv';
+import { TAIPEI_TIME_NOTE, toCsv, type CsvValue } from '../lib/csv';
 import { type CampusScope, getCampusScope } from '../lib/campus-scope';
-import { studentInScope } from '../lib/invoice-campus-scope';
+import { invoiceInScope, invoiceInSelectedCampus } from '../lib/invoice-campus-scope';
+import { fetchAllPages } from '../lib/fetch-all-pages';
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 
@@ -26,13 +27,14 @@ import { getCurrentTaipeiDateString } from '../lib/taipei-date';
  *
  * - **篩選**（`campusId` / `courseId`）＝「這張帳單有沒有沾到」，任一明細命中就算
  * - **分組**＝一張帳單只進一個組。跨兩個分校的進 `（跨分校）`，沒有班的進 `（未分類）`
+ * - **沒有班的帳單（雜項、餐費）的分校看學生報名的班**，篩選與分組都是（#3218）。判準跟帳單頁同一支
+ *   （`lib/invoice-campus-scope.ts`）—— 這裡曾經另寫一份、漏了這一條，兩頁同一個月差了雜項的錢
  *
  * 刻意**不做比例拆分** —— 那會產生沒有人能跟收據對得起來的數字。也刻意**不重複計入
  * 多個組** —— 那會讓小計加起來大於總計。用一個看得見的「跨分校」組，代價是多一列，
  * 換來小計永遠加得回總計，而且模糊的地方是**明著標出來的**而不是藏起來的。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CROSS_CAMPUS = '（跨分校）';
 const CROSS_COURSE = '（跨課程）';
 const UNCLASSIFIED = '（未分類）';
@@ -48,6 +50,10 @@ const FiguresSchema = z.object({
   /** 免收（0 元）帳單張數，不進營收 */
   waivedCount: z.number(),
 });
+
+const ErrorSchema = z.object({ error: z.string(), code: z.string() });
+/** 讀到一半失敗就不回半套數字（#3226）—— 少算的報表看起來完全正常 */
+const READ_FAILED = '讀取營收資料失敗，請稍後再試';
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -98,34 +104,44 @@ function groupKeyOf(
   return groupBy === 'campus' ? CROSS_CAMPUS : CROSS_COURSE;
 }
 
+/** 沒有班的帳單歸到學生報名的分校（同 `invoiceInSelectedCampus`）；課程推不出來，留空 */
+function studentContexts(invoiceRow: Record<string, unknown>): ClassContext[] {
+  const student = invoiceRow['scope_student'] as Record<string, unknown> | null | undefined;
+  const enrollments = (student?.['enrollments'] as Record<string, unknown>[] | null) ?? [];
+  return enrollments.map((enrollment) => {
+    const cls = enrollment['classes'] as Record<string, unknown> | null;
+    return {
+      campusId: (cls?.['campus_id'] as string | null) ?? null,
+      campusName: (cls?.['campuses'] as { name?: string } | null)?.name ?? null,
+      courseId: null,
+      courseName: null,
+    };
+  });
+}
+
+/** 這張帳單歸屬哪些分校／課程：有班看明細的班，沒有班看學生 */
+function invoiceContexts(invoiceRow: Record<string, unknown>): ClassContext[] {
+  const contexts = classContexts(invoiceRow);
+  return contexts.length > 0 ? contexts : studentContexts(invoiceRow);
+}
+
+/** 授權範圍與選校走帳單頁那同一支判準（#2493 R8、#3218）；課程是「沾到就算」 */
 function matchesFilter(
-  contexts: ClassContext[],
+  invoice: Record<string, unknown>,
   campusId: string | undefined,
   courseId: string | undefined,
-  campusScope: CampusScope = null,
-  invoice: Record<string, unknown> | null = null,
+  campusScope: CampusScope,
 ): boolean {
-  // 篩選是「沾到就算」—— 一張跨班的帳單只要有一筆明細在這個分校就進來
-  if (campusId && !contexts.some((ctx) => ctx.campusId === campusId)) return false;
-  if (courseId && !contexts.some((ctx) => ctx.courseId === courseId)) return false;
-  // **範圍不是篩選，判準相反：篩選是「沾到就算」，範圍是「沾到就不能看」。**
-  // 一張帳單只要有任何一筆明細在範圍外，受限的管理員就看不到它 ——
-  // 否則跨校帳單會變成看見別校金額的側管道。
-  if (campusScope && contexts.some((ctx) => !ctx.campusId || !campusScope.includes(ctx.campusId))) {
-    return false;
-  }
-  // #2493 R8：只有餐費／調整（沒有班）的帳單 contexts 是空的，上面那條擋不到 —— 別校學生的餐費
-  // 收款就算進受限者的營收。補 invoices.ts 判準的第 1 條：**帳單的學生要在範圍內**
-  //（lib/invoice-campus-scope.ts，學生任一報名的班在範圍內）
-  if (campusScope) {
-    const student = invoice?.['scope_student'] as Record<string, unknown> | null | undefined;
-    if (!studentInScope(student?.['enrollments'], campusScope)) return false;
-  }
-  return true;
+  const row = { ...invoice, scope_items: invoice['invoice_items'] };
+  return (
+    invoiceInScope(row, campusScope) &&
+    invoiceInSelectedCampus(row, campusId) &&
+    (!courseId || classContexts(invoice).some((ctx) => ctx.courseId === courseId))
+  );
 }
 
 const INVOICE_SELECT =
-  'id, issued_at, due_date, voided_at, scope_student:students(enrollments(classes(campus_id))),' +
+  'id, issued_at, due_date, voided_at, scope_student:students(enrollments(classes(campus_id, campuses(name)))),' +
   ' invoice_items(amount, enrollments(classes(campus_id, course_id, campuses(name), courses(name)))),' +
   ' payment_records(kind, amount)';
 
@@ -140,8 +156,8 @@ app.openapi(
     summary: '營收摘要（實收／退款／應收未收）',
     request: {
       query: z.object({
-        dateFrom: z.string().regex(DATE),
-        dateTo: z.string().regex(DATE),
+        dateFrom: z.string().date(),
+        dateTo: z.string().date(),
         campusId: DbUuidSchema.optional(),
         courseId: DbUuidSchema.optional(),
         groupBy: z.enum(['campus', 'course', 'month']).optional(),
@@ -161,6 +177,7 @@ app.openapi(
           },
         },
       },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
   async (c) => {
@@ -174,30 +191,44 @@ app.openapi(
     // 第二個獨立實作（尚未收斂，記在 backlog 技術債）——這裡先只修時區。
     const today = getCurrentTaipeiDateString();
 
-    const [{ data: paymentRows }, { data: invoiceRows }] = await Promise.all([
+    // 撈到底：一次撈會被 max_rows（1000）靜默截斷（#3226）
+    const [paymentPages, invoicePages] = await Promise.all([
       // 實收／退款：**收款日**落在區間內，帳單開在什麼時候不影響
-      supabase
-        .from('payment_records')
-        .select(`kind, amount, paid_at, invoices!inner(${INVOICE_SELECT})`)
-        .eq('org_id', orgId)
-        .gte('paid_at', params.dateFrom)
-        .lte('paid_at', params.dateTo),
+      fetchAllPages((from, to) =>
+        supabase
+          .from('payment_records')
+          .select(`kind, amount, paid_at, invoices!inner(${INVOICE_SELECT})`)
+          .eq('org_id', orgId)
+          .gte('paid_at', params.dateFrom)
+          .lte('paid_at', params.dateTo)
+          .order('id')
+          .range(from, to),
+      ),
       // 應收未收：**開帳日**落在區間內的帳單，已收算它至今收到的全部
       // （三月開的帳單四月才繳，現在就不算欠了）
-      supabase
-        .from('invoices')
-        .select(INVOICE_SELECT)
-        .eq('org_id', orgId)
-        .gte('issued_at', params.dateFrom)
-        .lte('issued_at', params.dateTo),
+      fetchAllPages((from, to) =>
+        supabase
+          .from('invoices')
+          .select(INVOICE_SELECT)
+          .eq('org_id', orgId)
+          .gte('issued_at', params.dateFrom)
+          .lte('issued_at', params.dateTo)
+          .order('id')
+          .range(from, to),
+      ),
     ]);
+    const readError = paymentPages.error ?? invoicePages.error;
+    if (readError) {
+      console.error('[reports] 營收讀取失敗：', readError);
+      return c.json({ error: READ_FAILED, code: 'DB_ERROR' }, 500);
+    }
 
     const payments: RevenuePayment[] = [];
-    for (const row of (paymentRows ?? []) as unknown as Record<string, unknown>[]) {
-      const invoice = row['invoices'] as Record<string, unknown> | null;
-      const contexts = invoice ? classContexts(invoice) : [];
-      if (!matchesFilter(contexts, params.campusId, params.courseId, campusScope, invoice))
-        continue;
+    for (const row of paymentPages.rows) {
+      // `invoices!inner`：一定有
+      const invoice = row['invoices'] as Record<string, unknown>;
+      if (!matchesFilter(invoice, params.campusId, params.courseId, campusScope)) continue;
+      const contexts = invoiceContexts(invoice);
 
       payments.push({
         kind: (row['kind'] as 'payment' | 'refund') ?? 'payment',
@@ -207,13 +238,13 @@ app.openapi(
     }
 
     const invoices: RevenueInvoice[] = [];
-    for (const row of (invoiceRows ?? []) as unknown as Record<string, unknown>[]) {
+    for (const row of invoicePages.rows) {
       // 作廢單的應收已經不存在（#898）。**只跳過應收這一腿** —— 上面收款那一腿照算：
       // 作廢要求淨額歸零，所以它的收款與退款是真的現金流，兩欄互相抵銷。
       // 在記憶體篩而不是下在查詢上，跟分校過濾同一個理由：替身不模擬過濾，這樣測得到。
       if (row['voided_at']) continue;
-      const contexts = classContexts(row);
-      if (!matchesFilter(contexts, params.campusId, params.courseId, campusScope, row)) continue;
+      if (!matchesFilter(row, params.campusId, params.courseId, campusScope)) continue;
+      const contexts = invoiceContexts(row);
 
       const items = (row['invoice_items'] as Record<string, unknown>[] | null) ?? [];
       const records = (row['payment_records'] as Record<string, unknown>[] | null) ?? [];
@@ -267,8 +298,8 @@ app.openapi(
     summary: '營收明細 CSV 匯出',
     request: {
       query: z.object({
-        dateFrom: z.string().regex(DATE),
-        dateTo: z.string().regex(DATE),
+        dateFrom: z.string().date(),
+        dateTo: z.string().date(),
         campusId: DbUuidSchema.optional(),
         courseId: DbUuidSchema.optional(),
       }),
@@ -277,10 +308,9 @@ app.openapi(
       200: { description: 'CSV', content: { 'text/csv': { schema: z.string() } } },
       413: {
         description: '筆數超過上限',
-        content: {
-          'application/json': { schema: z.object({ error: z.string(), code: z.string() }) },
-        },
+        content: { 'application/json': { schema: ErrorSchema } },
       },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
   async (c) => {
@@ -289,20 +319,29 @@ app.openapi(
     const params = c.req.valid('query');
     const campusScope = getCampusScope(c);
 
-    const { data: paymentRows } = await supabase
-      .from('payment_records')
-      .select(`kind, amount, paid_at, note, invoices!inner(${INVOICE_SELECT})`)
-      .eq('org_id', orgId)
-      .gte('paid_at', params.dateFrom)
-      .lte('paid_at', params.dateTo)
-      .order('paid_at', { ascending: true });
+    // 撈到底（#3226）。以前被 max_rows 截在 1000，下面那條 20000 的上限永遠碰不到
+    const { rows: paymentRows, error } = await fetchAllPages((from, to) =>
+      supabase
+        .from('payment_records')
+        .select(`kind, amount, paid_at, note, invoices!inner(${INVOICE_SELECT})`)
+        .eq('org_id', orgId)
+        .gte('paid_at', params.dateFrom)
+        .lte('paid_at', params.dateTo)
+        .order('paid_at', { ascending: true })
+        .order('id')
+        .range(from, to),
+    );
+    if (error) {
+      console.error('[reports] 營收明細讀取失敗：', error);
+      return c.json({ error: READ_FAILED, code: 'DB_ERROR' }, 500);
+    }
 
     const rows: CsvValue[][] = [];
-    for (const row of (paymentRows ?? []) as unknown as Record<string, unknown>[]) {
-      const invoice = row['invoices'] as Record<string, unknown> | null;
-      const contexts = invoice ? classContexts(invoice) : [];
-      if (!matchesFilter(contexts, params.campusId, params.courseId, campusScope, invoice))
-        continue;
+    for (const row of paymentRows) {
+      // `invoices!inner`：一定有
+      const invoice = row['invoices'] as Record<string, unknown>;
+      if (!matchesFilter(invoice, params.campusId, params.courseId, campusScope)) continue;
+      const contexts = invoiceContexts(invoice);
 
       rows.push([
         row['paid_at'] as string,
@@ -321,7 +360,7 @@ app.openapi(
       );
     }
 
-    const csv = toCsv([...REVENUE_CSV_COLUMNS], rows);
+    const csv = toCsv([...REVENUE_CSV_COLUMNS], [...rows, [TAIPEI_TIME_NOTE]]);
 
     return c.body(csv, 200, {
       'Content-Type': 'text/csv; charset=utf-8',

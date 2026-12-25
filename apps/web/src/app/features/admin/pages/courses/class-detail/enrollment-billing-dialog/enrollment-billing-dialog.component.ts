@@ -13,6 +13,7 @@ import { TextareaModule } from 'primeng/textarea';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
+import { AuthService } from '@core/auth.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import {
   FeeTemplatesService,
@@ -71,6 +72,8 @@ export class EnrollmentBillingDialogComponent {
   private readonly config = inject(DynamicDialogConfig);
 
   protected readonly enrollment: Enrollment = this.config.data.enrollment;
+  /** 議價／免費是錢的決定（enrollment-rules §6，#3206）：沒有 manage_finance 不顯示也不送金額欄位，API 同樣擋 */
+  protected readonly canSetPrice = inject(AuthService).hasPermission('manage_finance');
   protected readonly saving = signal(false);
   protected readonly templates = signal<FeeTemplate[]>([]);
 
@@ -201,7 +204,7 @@ export class EnrollmentBillingDialogComponent {
     const form = this.form();
     const note = (form.adjustmentNote ?? '').trim();
 
-    if (this.isAdjusted() && !note) {
+    if (this.canSetPrice && this.isAdjusted() && !note) {
       this.messageService.add({
         severity: 'warn',
         summary: '請填寫調整原因',
@@ -216,8 +219,9 @@ export class EnrollmentBillingDialogComponent {
         billingMode: form.billingMode,
         feeTemplateId: form.feeTemplateId,
         // 留空是「照定價」，不是「免費」—— 送 0 會變成後者
-        agreedAmount: form.agreedAmount ?? null,
-        adjustmentNote: note || null,
+        ...(this.canSetPrice
+          ? { agreedAmount: form.agreedAmount ?? null, adjustmentNote: note || null }
+          : {}),
       })
       .subscribe({
         next: (res) => {

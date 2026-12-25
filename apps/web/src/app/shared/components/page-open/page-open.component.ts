@@ -62,9 +62,10 @@ export class PageOpenComponent {
       (this.compact() ? 'pt-8 pb-6' : 'wide:pt-12 wide:pb-10'),
   );
 
+  /** 跟標題的間距掛在動作自己身上（`*:ml-3`），不掛插槽：頁面在手機把動作 `hidden` 時，間距跟著消失（#3322） */
   protected readonly actionClass = computed(
     () =>
-      'col-start-2 row-start-2 ml-3 self-center empty:hidden group-has-[>p:empty]/open:row-start-1 group-has-[>p:empty]/open:-my-2 ' +
+      'col-start-2 row-start-2 self-center *:ml-3 empty:hidden group-has-[>p:empty]/open:row-start-1 group-has-[>p:empty]/open:-my-2 ' +
       (this.subLarge() ? 'mt-4' : 'mt-3'),
   );
 

@@ -340,26 +340,69 @@ run('R5-7 家長回報已轉帳的路由', () => {
     expect(paid!.sum).toBe('600');
   });
 
-  it('一次收多張繳清（不帶入回報）：殘留的 pending 在列表與單張都不畫', async () => {
-    expect((await report(fx.inv2, { last5: '22222' })).status).toBe(201);
-    const res = await call('admin', 'POST', '/api/invoices/payments/batch', {
-      invoiceIds: [fx.inv2],
-      amount: 1000,
-      method: 'transfer',
+  // #3216：回報當時連到哪一筆收款
+  const reportOf = async (invoiceId: string) =>
+    (
+      await q<{ status: string; paid_by: string | null; resolved_by: string | null }>(
+        `select r.status::text, p.invoice_id paid_by, r.resolved_by
+           from payment_reports r left join payment_records p on p.id = r.payment_record_id
+          where r.invoice_id = $1 order by r.created_at desc limit 1`,
+        [invoiceId],
+      )
+    )[0];
+  const parentReportOf = async (invoiceId: string) =>
+    (await adminList('admin', `studentId=${fx.s2}`)).find((r) => r.id === invoiceId)?.parentReport;
+  const pay = (invoiceId: string, amount: number, kind = 'payment') =>
+    call('admin', 'POST', `/api/invoices/${invoiceId}/payments`, { kind, amount, method: 'cash' });
+
+  it('單張不帶入（#3216）：部分繳不結；繳清那一筆結掉、連到那筆收款；全額退費後不復活、家長可以再報', async () => {
+    // 前一條收了 600／1000，回報已確認；再報一次
+    expect((await report(fx.inv, { last5: '33333' })).status).toBe(201);
+    expect((await pay(fx.inv, 100)).status).toBe(201);
+    expect(await statusOf(fx.inv)).toBe('pending');
+    expect(await parentReportOf(fx.inv)).toMatchObject({ last5: '33333' });
+
+    expect((await pay(fx.inv, 300)).status).toBe(201);
+    expect(await reportOf(fx.inv)).toEqual({
+      status: 'confirmed',
+      paid_by: fx.inv,
+      resolved_by: ctx.userId,
     });
-    expect(res.status).toBe(201);
-    // 回報沒被帶入，DB 裡還是 pending —— 擋它上畫面的是「只在未繳清帳單上畫」那一道
-    expect(await statusOf(fx.inv2)).toBe('pending');
-    const row = (await adminList('admin', `studentId=${fx.s2}`)).find((r) => r.id === fx.inv2);
-    expect(row?.parentReport).toBeNull();
-    const single = (await (await call('admin', 'GET', `/api/invoices/${fx.inv2}`)).json()) as {
-      data: { parentReport: unknown };
-    };
-    expect(single.data.parentReport).toBeNull();
+
+    expect((await pay(fx.inv, 1000, 'refund')).status).toBe(201);
+    expect(await statusOf(fx.inv)).toBe('confirmed');
+    expect(await parentReportOf(fx.inv)).toBeNull();
+    expect((await adminList('admin', 'reported=true')).map((r) => r.id)).not.toContain(fx.inv);
+    expect((await parentRows()).find((r) => r.id === fx.inv)?.report).toBeNull();
+    expect((await report(fx.inv, { last5: '44444' })).status).toBe(201);
   });
 
-  // #2962 第 14 列：家長端「本期已繳」只算屬於本期的明細；跨期合開那張不整張算進來。**放最後**：會多一張單
-  it('跨期合開＋折扣繳清：meta.term.paid 按正項明細比例只算本期那份（4500，不是整張 9000）', async () => {
+  it('一次收多張（#3216）：繳清的那張結掉回報、只收到一部分的那張留著；退費後不復活', async () => {
+    // inv（退光了，欠 1000，有 44444 等確認）與 inv2（欠 1000）；inv 先到期、先沖
+    await q(`update invoices set due_date = '2026-01-31' where id = $1`, [fx.inv]);
+    await q(`update invoices set due_date = '2026-02-28' where id = $1`, [fx.inv2]);
+    expect((await report(fx.inv2, { last5: '22222' })).status).toBe(201);
+    const batch = (amount: number) =>
+      call('admin', 'POST', '/api/invoices/payments/batch', {
+        invoiceIds: [fx.inv, fx.inv2],
+        amount,
+        method: 'transfer',
+      });
+    expect((await batch(1400)).status).toBe(201);
+    expect(await reportOf(fx.inv)).toMatchObject({ status: 'confirmed', paid_by: fx.inv });
+    expect(await statusOf(fx.inv2)).toBe('pending');
+
+    expect((await batch(600)).status).toBe(201);
+    expect(await reportOf(fx.inv2)).toMatchObject({ status: 'confirmed', paid_by: fx.inv2 });
+
+    expect((await pay(fx.inv2, 1000, 'refund')).status).toBe(201);
+    expect(await parentReportOf(fx.inv2)).toBeNull();
+    expect(await adminList('admin', 'reported=true')).toEqual([]);
+  });
+
+  // #2962 第 14 列：家長端期繳那一行（R40 起是 meta.lines，#3378）只算屬於本期的明細；跨期合開那張不整張算進來。
+  // **放最後**：會多一張單，也把這筆報名改成期繳
+  it('跨期合開＋折扣繳清：期繳那一行的已繳按正項明細比例只算本期那份（4500，不是整張 9000）', async () => {
     const calendar = await one(
       "insert into billing_calendars (org_id, name) values ($1, '學期制')",
       [ctx.orgId],
@@ -382,18 +425,25 @@ run('R5-7 家長回報已轉帳的路由', () => {
        values ($1, 'tuition', $2, 5000, $3), ($1, 'tuition', $2, 5000, $4)`,
       [inv, fx.s2Enrollment, now, prev],
     );
-    await q(`insert into invoice_items (invoice_id, type, amount) values ($1, 'adjustment', -1000)`, [
-      inv,
-    ]);
+    await q(
+      `insert into invoice_items (invoice_id, type, amount) values ($1, 'adjustment', -1000)`,
+      [inv],
+    );
     await q(
       `insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 9000, 'cash')`,
       [ctx.orgId, inv],
     );
+    await q("update enrollments set billing_mode = 'period' where id = $1", [fx.s2Enrollment]);
     const res = await call('parent', 'GET', `/api/me/billing?childId=${fx.s2}&pageSize=100`);
     expect(res.status).toBe(200);
     const { meta } = (await res.json()) as {
-      meta: { term: { name: string; paid: number } | null };
+      meta: {
+        lines: Array<{ enrollmentId: string; period: { name: string } | null; paid: number }>;
+      };
     };
-    expect(meta.term).toMatchObject({ name: '本學期', paid: 4500 });
+    expect(meta.lines.find((l) => l.enrollmentId === fx.s2Enrollment)).toMatchObject({
+      period: { name: '本學期' },
+      paid: 4500,
+    });
   });
 });

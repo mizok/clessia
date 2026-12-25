@@ -4,6 +4,7 @@ import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
 import { DialogService } from 'primeng/dynamicdialog';
+import { CheckinBackfillDialogComponent } from './checkin-backfill-dialog/checkin-backfill-dialog.component';
 
 import { StudentDetailPage } from './student-detail.page';
 import { StudentsService, type StudentAttendanceDays } from '@core/students.service';
@@ -389,15 +390,22 @@ describe('StudentDetailPage', () => {
       expect(el.querySelectorAll('[role="listitem"]').length).toBe(3);
     });
 
-    it('沒有報名 → 不打到班 API', async () => {
+    it('沒有報名 → 照樣查到班格（只有試聽的學生也看得到，#3341）', async () => {
       studentsServiceMock['attendanceDays'].mockClear();
+      studentsServiceMock['attendanceDays'].mockReturnValueOnce(
+        of({ ...attendance, days: [], campuses: [] }),
+      );
       enrollmentsServiceMock.list.mockReturnValue(
         of({ data: [], meta: { total: 0, page: 1, pageSize: 50, totalPages: 1 } }),
       );
       fixture = TestBed.createComponent(StudentDetailPage);
       fixture.detectChanges();
       await fixture.whenStable();
-      expect(studentsServiceMock['attendanceDays']).not.toHaveBeenCalled();
+      fixture.detectChanges();
+      expect(studentsServiceMock['attendanceDays']).toHaveBeenCalledTimes(1);
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        '這段期間還沒有他的課。',
+      );
     });
 
     describe('到班格每格講得出日期、按月分組（擁有者 12-03）', () => {
@@ -410,6 +418,17 @@ describe('StudentDetailPage', () => {
         const el = await renderWithEnrollment();
         expect(cells(el)).toEqual(['9/5 到', '9/12 沒到', '10/17']);
         expect(el.querySelector('[role="listitem"]')!.getAttribute('title')).toBe('9/5（六） 到班');
+      });
+
+      it('今天還沒上的那格：title 寫「還沒到」，不寫「還沒到那天」（#3213）', async () => {
+        Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+          value: signal('2026-10-17'),
+        });
+        const el = await renderWithEnrollment();
+        const titles = [...el.querySelectorAll('[role="listitem"]')].map((c) =>
+          c.getAttribute('title'),
+        );
+        expect(titles.at(-1)).toBe('10/17（六） 還沒到');
       });
 
       it('月份標頭常駐、旁邊摘要（0 的不寫）', async () => {
@@ -615,6 +634,45 @@ describe('StudentDetailPage', () => {
       expect(leaveServiceMock.list).toHaveBeenCalled();
       expect(studentsServiceMock['attendanceDays']).toHaveBeenCalled();
       expect(fixture.componentInstance['notice']()?.summary).toBe('已登記請假');
+    });
+
+    // #3283：打卡 API 寫入要 basic_operations；列課用頁上讀好的到班資料
+    describe('補登到班', () => {
+      afterEach(() => {
+        permissions = ['manage_students'];
+      });
+      const labels = () =>
+        (fixture.componentInstance['menuItems']() as Array<{ label?: string }>).map((i) => i.label);
+
+      it('有 basic_operations 才在 ⋯ 裡；沒有就不畫', async () => {
+        await renderWithEnrollment();
+        expect(labels()).not.toContain('補登到班');
+        permissions = ['basic_operations'];
+        await renderWithEnrollment();
+        expect(labels()).toContain('補登到班');
+      });
+
+      it('開對話框帶這位學生與到班資料；補完寫提示、重讀到班格', async () => {
+        permissions = ['basic_operations'];
+        dialogOpen.mockReturnValue({ onClose: of({ date: '2026-12-22' }) });
+        await renderWithEnrollment();
+        studentsServiceMock['attendanceDays'].mockClear();
+        fixture.componentInstance['openBackfillDialog']();
+        expect(dialogOpen).toHaveBeenCalledWith(
+          CheckinBackfillDialogComponent,
+          expect.objectContaining({
+            data: {
+              student: { id: seedStudentId, name: '出勤測試學生01' },
+              attendance: fixture.componentInstance['attendance'](),
+            },
+          }),
+        );
+        expect(studentsServiceMock['attendanceDays']).toHaveBeenCalled();
+        expect(fixture.componentInstance['notice']()).toMatchObject({
+          summary: '已補登到班',
+          detail: '出勤測試學生01 12/22 的到班已補登',
+        });
+      });
     });
 
     it('沒有待收款 → 主要行動是「登記請假」、沒有次要', async () => {
@@ -853,6 +911,15 @@ describe('StudentDetailPage', () => {
     const statusEl = (f = fixture) =>
       (f.nativeElement as HTMLElement).querySelector('[data-testid="checkin-card-status"]');
 
+    it('發卡日寫台灣日期：早上 8 點前發的卡，直接切 UTC 會少一天（R34，#3371）', () => {
+      (fixture.componentInstance as any).card.set({
+        active: { last4: 'CDEF', issuedAt: '2026-12-31T16:30:00Z' },
+        hasAnyCard: true,
+        cardBlockedReason: null,
+      });
+      expect((fixture.componentInstance as any).cardText()).toBe('末四碼 CDEF · 2027/01/01 發卡');
+    });
+
     it('基本資料顯示現況：有效卡只有末四碼與發卡日', () => {
       expect(checkinCardsMock.get).toHaveBeenCalledWith(seedStudentId);
       expect(statusEl()?.textContent?.trim()).toBe('末四碼 CDEF · 2026/10/02 發卡');
@@ -867,6 +934,44 @@ describe('StudentDetailPage', () => {
       other.detectChanges();
       await other.whenStable();
       expect(page(other).cardText()).toBe(text);
+    });
+
+    // #3241：上課分校全是隨堂點名的學生不發卡；之前發的卡還有效就照寫，才知道有卡可以作廢
+    it.each([
+      [null, '這間分校採隨堂點名，不用到班卡'],
+      [
+        { last4: 'CDEF', issuedAt: '2026-10-02T03:00:00Z' },
+        '末四碼 CDEF · 2026/10/02 發卡（這間分校採隨堂點名，不用到班卡）',
+      ],
+    ])('純隨堂學生：到班卡欄寫原因、補發反灰、作廢照常（有效卡 %o）', async (active, text) => {
+      checkinCardsMock.get.mockReturnValueOnce(
+        of({ active, hasAnyCard: !!active, cardBlockedReason: 'PER_SESSION_ONLY' }) as never,
+      );
+      const other = TestBed.createComponent(StudentDetailPage);
+      other.detectChanges();
+      await other.whenStable();
+      expect(page(other).cardText()).toBe(text);
+      const items = page(other).menuItems() as Array<{ label?: string; disabled?: boolean }>;
+      expect(items.find((i) => i.label?.startsWith('補發到班卡'))).toMatchObject({
+        label: '補發到班卡（這間分校採隨堂點名，不用到班卡）',
+        disabled: true,
+      });
+      expect(items.find((i) => i.label === '作廢到班卡')?.disabled).toBeFalsy();
+    });
+
+    it('只試聽、沒報名：到班卡欄與反灰的補發都寫報名後再發（#3230）', async () => {
+      checkinCardsMock.get.mockReturnValueOnce(
+        of({ active: null, hasAnyCard: false, cardBlockedReason: 'TRIAL_ONLY' }) as never,
+      );
+      const other = TestBed.createComponent(StudentDetailPage);
+      other.detectChanges();
+      await other.whenStable();
+      expect(page(other).cardText()).toBe('試聽生不發卡，報名後再發');
+      const items = page(other).menuItems() as Array<{ label?: string; disabled?: boolean }>;
+      expect(items.find((i) => i.label?.startsWith('補發到班卡'))).toMatchObject({
+        label: '補發到班卡（試聽生不發卡，報名後再發）',
+        disabled: true,
+      });
     });
 
     it('讀不到：講讀不到，不假裝沒卡', async () => {

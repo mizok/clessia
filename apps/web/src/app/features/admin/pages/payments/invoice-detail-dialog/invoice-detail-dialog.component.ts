@@ -8,7 +8,7 @@ import {
   ElementRef,
 } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { DecimalPipe } from '@angular/common';
+import { DecimalPipe, formatDate } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TextareaModule } from 'primeng/textarea';
 
@@ -143,7 +143,7 @@ export class InvoiceDetailDialogComponent {
   protected readonly voidedSummary = computed(() => {
     const { voidedAt, voidReason } = this.invoice();
     // voidedBy 是帳號 id 不是姓名，前端沒有對照表 —— 顯示了也讀不懂，所以不列
-    const at = voidedAt ? voidedAt.slice(0, 16).replace('T', ' ') : '';
+    const at = voidedAt ? formatDate(voidedAt, 'yyyy-MM-dd HH:mm', 'en-US', '+0800') : '';
     return `${at} 作廢 · 理由：${voidReason ?? '—'}`;
   });
   /** 有幾筆餐費明細：決定要不要讀整月訂餐表（收費單附表） */
@@ -257,8 +257,8 @@ export class InvoiceDetailDialogComponent {
               hourCycle: 'h23',
             }).format(new Date(data.createdAt)),
           );
-          // 關掉時讓列表重抓，列上的「還沒聯絡」才會變「今天聯絡過」
-          this.dirty.set(true);
+          // 列表就地換成「今天聯絡過」（#3219）；帳單本身沒變，關窗不必整頁重抓
+          this.config.data.onContacted?.(this.invoice().studentId, data.createdAt);
           this.recording.set(false);
         },
         error: () => {

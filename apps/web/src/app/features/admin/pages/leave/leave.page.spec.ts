@@ -36,7 +36,9 @@ describe('LeavePage', () => {
     ),
     delete: vi.fn(() => of(void 0)),
     // #1100 #33：取消前的影響預覽
-    impact: vi.fn((_id?: string, _mode?: string) => of({ data: { revertCount: 2, keptCount: 1 } })),
+    impact: vi.fn((_id?: string, _mode?: string) =>
+      of({ data: { clearCount: 2, restoreCount: 1 } }),
+    ),
   };
   const studentsServiceMock = { list: vi.fn() };
   // #1100 #31：課程／開課班篩選的選項
@@ -709,7 +711,7 @@ describe('LeavePage', () => {
       expect(q('leave-page-menu-mobile')!.classList).toContain('min-[640.02px]:hidden');
     });
 
-    it('手機：貼底欄只剩「登記請假」；工具列 ⋯ 裡是「批次請假」，按了開批次對話框', () => {
+    it('手機：貼底欄只剩「登記請假」；工具列 ⋯ 裡是「批次請假」「操作紀錄」，按了開批次對話框', () => {
       fixture.detectChanges();
       const root = fixture.nativeElement as HTMLElement;
       const dock = root.querySelector('.page-actions__dock')!;
@@ -717,7 +719,11 @@ describe('LeavePage', () => {
       expect(dock.textContent).not.toContain('批次請假');
       expect(q('leave-page-menu-mobile')!.getAttribute('aria-label')).toBe('更多動作');
       const items = component['mobilePageMenuItems'] as { label: string; command: () => void }[];
-      expect(items.map((i) => i.label)).toEqual(['批次請假']);
+      expect(items.map((i) => i.label)).toEqual(['批次請假', '操作紀錄']);
+      // #3204：操作紀錄手機收進 ⋯，工具列那顆只在桌機
+      expect(root.querySelector('app-audit-log-button')!.classList).toContain(
+        'max-[640.02px]:[&_button]:hidden',
+      );
       dialogServiceMock.open.mockReturnValueOnce({ onClose: NEVER });
       items[0]!.command();
       expect(dialogServiceMock.open).toHaveBeenCalledWith(
@@ -808,18 +814,17 @@ describe('LeavePage', () => {
         expect(message()).toContain('不影響任何出缺席');
       });
 
-      it('已結束：還沒點名的回到還沒點名、已點名的不動；不再說「恢復出勤狀態」', () => {
+      it('已結束：請假前有出缺席的恢復原樣、其他的回到還沒點名', () => {
         component['confirmDelete'](rec({ startDate: '2026-04-01', endDate: '2026-04-02' }));
-        expect(message()).toContain('還沒點名的日子');
-        expect(message()).toContain('已經點過名的日子不會動');
-        expect(message()).not.toContain('恢復對應課堂的出勤狀態');
+        expect(message()).toContain('請假前已經有出缺席的課會恢復原樣');
+        expect(message()).toContain('其他的課回到「還沒點名」');
       });
 
       it('進行中：兩個選項各自寫清楚，截斷寫出保留到哪一天', () => {
         component['confirmDelete'](rec({ startDate: '2026-04-08', endDate: '2026-04-12' }));
         expect(message()).toContain('取消剩餘假期：保留到 2026-04-09');
         expect(message()).toContain('完全刪除');
-        expect(message()).toContain('已經點過名的日子不會動');
+        expect(message()).toContain('請假前已經有出缺席的課會恢復原樣');
       });
 
       // #1100 #33：開窗前先問後端會動到幾堂
@@ -829,14 +834,16 @@ describe('LeavePage', () => {
           rec({ id: 'lv-past', startDate: '2026-04-01', endDate: '2026-04-02' }),
         );
         expect(leaveServiceMock.impact).toHaveBeenCalledWith('lv-past', 'full');
-        expect(message()).toContain('實際會動到：2 堂會回到「還沒點名」、1 堂已點名，維持請假。');
+        expect(message()).toContain(
+          '實際會動到：1 堂會恢復成請假前的出缺席、2 堂會回到「還沒點名」。',
+        );
       });
 
       it('進行中：第一窗問 truncate；選完全刪除後第二窗問 full', () => {
         leaveServiceMock.impact.mockClear();
         leaveServiceMock.impact
-          .mockReturnValueOnce(of({ data: { revertCount: 1, keptCount: 0 } }))
-          .mockReturnValueOnce(of({ data: { revertCount: 3, keptCount: 2 } }));
+          .mockReturnValueOnce(of({ data: { clearCount: 1, restoreCount: 0 } }))
+          .mockReturnValueOnce(of({ data: { clearCount: 3, restoreCount: 2 } }));
         component['confirmDelete'](
           rec({ id: 'lv-now', startDate: '2026-04-08', endDate: '2026-04-12' }),
         );
@@ -845,23 +852,27 @@ describe('LeavePage', () => {
 
         confirms[0]!.close(false);
         expect(leaveServiceMock.impact).toHaveBeenNthCalledWith(2, 'lv-now', 'full');
-        expect(message(1)).toContain('實際會動到：3 堂會回到「還沒點名」、2 堂已點名，維持請假。');
+        expect(message(1)).toContain(
+          '實際會動到：2 堂會恢復成請假前的出缺席、3 堂會回到「還沒點名」。',
+        );
       });
 
       it('預覽讀不到：照原本的文案開窗，不擋取消', () => {
         leaveServiceMock.impact.mockReturnValueOnce(throwError(() => new Error('x')) as never);
         component['confirmDelete'](rec({ startDate: '2026-04-01', endDate: '2026-04-02' }));
-        expect(message()).toContain('已經點過名的日子不會動');
+        expect(message()).toContain('請假前已經有出缺席的課會恢復原樣');
         expect(message()).not.toContain('實際會動到');
       });
     });
 
     it('impactLine：兩個都 0 也要說「沒有任何紀錄會動」；只有一種就只寫那一種', () => {
-      expect(impactLine({ revertCount: 0, keptCount: 0 })).toBe('目前沒有任何出缺席紀錄會被改動。');
-      expect(impactLine({ revertCount: 0, keptCount: 4 })).toBe(
-        '實際會動到：4 堂已點名，維持請假。',
+      expect(impactLine({ clearCount: 0, restoreCount: 0 })).toBe(
+        '目前沒有任何出缺席紀錄會被改動。',
       );
-      expect(impactLine({ revertCount: 2, keptCount: 0 })).toBe(
+      expect(impactLine({ clearCount: 0, restoreCount: 4 })).toBe(
+        '實際會動到：4 堂會恢復成請假前的出缺席。',
+      );
+      expect(impactLine({ clearCount: 2, restoreCount: 0 })).toBe(
         '實際會動到：2 堂會回到「還沒點名」。',
       );
     });

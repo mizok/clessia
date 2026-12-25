@@ -19,6 +19,7 @@
           inputId="if-issued"
           dateFormat="yy-mm-dd"
           [showIcon]="true"
+          [maxDate]="today"
           [ngModel]="issuedAt()"
           (ngModelChange)="issuedAt.set($event)"
         />
@@ -32,6 +33,7 @@
           [showIcon]="true"
           [showClear]="true"
           placeholder="不填則用機構預設天數"
+          [minDate]="issuedAt()"
           [ngModel]="dueDate()"
           (ngModelChange)="dueDate.set($event)"
         />

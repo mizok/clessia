@@ -275,6 +275,61 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     expect(listParams[19]).toBe(false); // 老師不算分校 chip 人數
   });
 
+  // #3241：不用到班卡的原因
+  describe('cardBlockedReason', () => {
+    const enrollment = (id: string, status: string, attendance_mode: string) => ({
+      id: `e-${id}`,
+      status,
+      classes: { id, name: id, campus_id: CA, campuses: { name: '本校', attendance_mode } },
+    });
+    const withEnrollments = (enrollments: unknown[]) => ({
+      ...SQL_RESULT,
+      rows: [{ ...SQL_RESULT.rows[0]!, enrollments }],
+    });
+    const first = (body: Record<string, unknown>) =>
+      (body['data'] as Array<Record<string, unknown>>)[0]!;
+
+    it('只看在讀的班：日到班那班退了、隨堂在讀 → 不用卡；兩班都在讀 → 要卡', async () => {
+      const reason = async (dailyStatus: string) => {
+        const result = withEnrollments([
+          enrollment('k-daily', dailyStatus, 'daily_checkin'),
+          enrollment('k-per', 'active', 'per_session'),
+        ]);
+        const pool = { query: vi.fn().mockResolvedValue({ rows: [{ result }] }) };
+        return first((await list('/?withToday=false', { pool })).body)['cardBlockedReason'];
+      };
+      expect(await reason('withdrawal')).toBe('PER_SESSION_ONLY');
+      expect(await reason('active')).toBeNull();
+    });
+
+    it('老師：不給這一欄（只看得到自己的班，判不準）', async () => {
+      const result = withEnrollments([enrollment('k-now', 'active', 'per_session')]);
+      const pool = {
+        query: vi.fn().mockImplementation(async (sql: string) =>
+          sql === TEACHER_ROSTER_SQL
+            ? {
+                rows: [
+                  {
+                    result: {
+                      staffId: 'staff-t',
+                      schedules: [
+                        { class_id: 'k-now', effective_from: '2026-01-01', effective_to: null },
+                      ],
+                      enrollments: [{ student_id: 's-sql', class_id: 'k-now' }],
+                    },
+                  },
+                ],
+              }
+            : { rows: [{ result: { ...result, campusCounts: null } }] },
+        ),
+      };
+      const { status, body } = await list('/?withToday=false', { pool, teacher: true });
+      expect(status).toBe(200);
+      expect(first(body)['id']).toBe('s-sql');
+      expect(first(body)).not.toHaveProperty('cardBlockedReason');
+    });
+  });
+
   it('老師範圍 SQL 失敗 → 500，不退回 REST', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const pool = { query: vi.fn().mockRejectedValue(new Error('x')) };
