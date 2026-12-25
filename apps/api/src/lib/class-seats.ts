@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
-import { isPastClassEnd } from './session-roster';
+import { currentEnrollmentSql, isPastClassEnd } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
@@ -13,12 +13,9 @@ import { getCurrentTaipeiDateString } from './taipei-date';
  * 核准家長的報名申請（#1726）也要搶同一批位子，所以四條路**共用這一支**：
  * `FOR UPDATE` 鎖住班級那一列，別的交易要數名額得等這把鎖到 COMMIT／ROLLBACK。
  *
- * 佔名額 = `active`／`pending_payment`，跟 `routes/enrollments/validation.ts`、`child-db`、
- * `catalog-class` 同一個定義。規則見 `kb/wiki/architecture/pg-pool-writes.md`。
+ * 佔名額 = 目前在班（`session-roster` 的 `currentEnrollmentSql`：在籍／待繳費且結束日還沒過，#3360），
+ * 跟 `child-db`、`catalog-class` 同一個定義。規則見 `kb/wiki/architecture/pg-pool-writes.md`。
  */
-
-/** 佔名額的報名狀態 */
-const SEATED = ['active', 'pending_payment'];
 
 export type SeatCheck =
   | { readonly status: 'not-found' }
@@ -67,8 +64,8 @@ export async function lockClassSeats(
     `SELECT count(*) AS taken,
             count(*) FILTER (WHERE student_id = ANY($3::uuid[])) AS already
        FROM enrollments
-      WHERE class_id = $1 AND org_id = $2 AND status::text = ANY($4::text[])`,
-    [input.classId, input.orgId, ids, SEATED],
+      WHERE class_id = $1 AND org_id = $2 AND ${currentEnrollmentSql('enrollments', '$4::date')}`,
+    [input.classId, input.orgId, ids, getCurrentTaipeiDateString()],
   );
   const currentActive = Number(counted[0]?.taken ?? 0);
   const adding = ids.length - Number(counted[0]?.already ?? 0);

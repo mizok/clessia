@@ -4,6 +4,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { classGradeLevels } from './class-grade-levels';
 import { fetchAllPages } from './fetch-all-pages';
 import { isScheduleCurrentOrUpcoming, scheduleRangeOf } from './schedule-effective';
+import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
+import { getCurrentTaipeiDateString } from './taipei-date';
 import { DbUuidSchema } from './validation';
 
 /**
@@ -143,12 +145,9 @@ export function toCatalogClass(row: Row, takenSeats: number, today: string) {
   };
 }
 
-/** 佔名額（同 `lib/class-seats.ts`） */
-const SEATED = ['active', 'pending_payment'];
-
 /**
- * 各班佔名額人數（active＋pending_payment）。**公開目錄顯示的名額與公開申請判定的額滿用同一支**，
- * 不然會出現「目錄說還有位子、送出卻變候補」。`enrollment_requests`／`public_applications` 不佔名額。
+ * 各班佔名額人數（目前在班：在籍／待繳費且結束日還沒過，#3360，同 `lib/class-seats.ts`）。
+ * **公開目錄顯示的名額與公開申請判定的額滿用同一支**，不然會出現「目錄說還有位子、送出卻變候補」。`enrollment_requests`／`public_applications` 不佔名額。
  */
 export async function takenSeats(
   supabase: SupabaseClient,
@@ -162,7 +161,8 @@ export async function takenSeats(
     .select('class_id')
     .eq('org_id', orgId)
     .in('class_id', [...classIds])
-    .in('status', SEATED);
+    .in('status', CURRENT_ENROLLMENT_STATUSES)
+    .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
   for (const row of (data ?? []) as Array<{ class_id: string }>) {
     taken.set(row.class_id, (taken.get(row.class_id) ?? 0) + 1);
   }
@@ -186,7 +186,8 @@ export async function orgTakenSeats(
       .from('enrollments')
       .select('class_id')
       .eq('org_id', orgId)
-      .in('status', SEATED)
+      .in('status', CURRENT_ENROLLMENT_STATUSES)
+      .or(currentEnrollmentOr(getCurrentTaipeiDateString()))
       .order('id')
       .range(from, to),
   );

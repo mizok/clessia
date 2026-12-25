@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -8,6 +9,9 @@ import {
   lockClassSeats,
   type NewEnrollment,
 } from '../lib/class-seats';
+import { orgTakenSeats, takenSeats } from '../lib/catalog-class';
+import { createChildDb } from '../lib/child-db';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 
 /**
  * #1726 Q9：名額的鎖對**真的** Postgres 跑 —— 兩個交易搶最後一位、partial unique 的 ON CONFLICT、
@@ -15,6 +19,8 @@ import {
  */
 
 const DB = process.env['DATABASE_URL'];
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
 if (!DB && process.env['CONTRACT_REQUIRED']) {
   throw new Error('[contract] CONTRACT_REQUIRED 但沒有 DATABASE_URL');
 }
@@ -169,5 +175,33 @@ run('班級名額的鎖對真 Postgres（#1726 Q9）', () => {
     });
     expect(r).toEqual({ status: 'not-found' });
     expect(await seated(a.classId)).toBe(0);
+  });
+
+  it('結束日已過、還沒退班的不佔名額：上限 1、A 結束日昨天仍在籍 → B 報得進，三個目錄都還有位子（#3360）', async () => {
+    const { orgId, classId, students } = await setup(1, 2);
+    const today = getCurrentTaipeiDateString();
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    await q(
+      `INSERT INTO enrollments (org_id, class_id, student_id, status, effective_from, effective_to)
+       VALUES ($1, $2, $3, 'active', '2026-01-01', $4)`,
+      [orgId, classId, students[0], yesterday],
+    );
+
+    if (URL && KEY) {
+      const sb = createClient(URL, KEY, { auth: { persistSession: false } });
+      expect((await takenSeats(sb, orgId, [classId])).taken.get(classId) ?? 0).toBe(0);
+      expect((await orgTakenSeats(sb, orgId)).taken.get(classId) ?? 0).toBe(0);
+      expect((await createChildDb(sb, null, orgId).activeEnrollmentCount(classId)).count).toBe(0);
+    }
+
+    const r = await enrollWithSeatLock(pool, {
+      orgId,
+      classId,
+      scope: null,
+      rows: [row(students[1]!)],
+    });
+    expect(r).toMatchObject({ status: 'done' });
   });
 });
