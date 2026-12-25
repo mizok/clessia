@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { aggregateRevenue, type RevenueInvoice, type RevenuePayment } from '../lib/revenue-report';
-import { toCsv, type CsvValue } from '../lib/csv';
+import { TAIPEI_TIME_NOTE, toCsv, type CsvValue } from '../lib/csv';
 import { type CampusScope, getCampusScope } from '../lib/campus-scope';
 import { invoiceInScope, invoiceInSelectedCampus } from '../lib/invoice-campus-scope';
 import { fetchAllPages } from '../lib/fetch-all-pages';
@@ -361,7 +361,7 @@ app.openapi(
       );
     }
 
-    const csv = toCsv([...REVENUE_CSV_COLUMNS], rows);
+    const csv = toCsv([...REVENUE_CSV_COLUMNS], [...rows, [TAIPEI_TIME_NOTE]]);
 
     return c.body(csv, 200, {
       'Content-Type': 'text/csv; charset=utf-8',

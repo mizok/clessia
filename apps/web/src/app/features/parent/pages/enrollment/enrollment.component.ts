@@ -30,7 +30,7 @@ import {
   ConfirmDialogComponent,
   type ConfirmDialogData,
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import {
   REQUEST_TAG_CLASS,
@@ -98,7 +98,7 @@ export class EnrollmentComponent {
   );
   protected readonly kids = this.childScope.children;
   protected readonly kidsPending = computed(() => this.childScope.status() === 'unloaded');
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
 
   // ── 新增申請 ──
   /** 預設選「目前在看的孩子」（共用切換器記住的那一個），少一步 */

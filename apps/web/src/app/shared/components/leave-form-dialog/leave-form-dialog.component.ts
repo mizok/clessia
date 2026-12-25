@@ -501,7 +501,7 @@ export class LeaveFormDialogComponent implements OnInit {
     }
     if (this.student()) {
       const preset = this.preset();
-      this.startDate = this.endDate = preset ? parseISO(preset.date) : new Date();
+      this.startDate = this.endDate = parseISO(preset?.date ?? this.todayTaipei());
       this.startTime = toTimeDate(preset?.startTime ?? '17:00');
       this.endTime = toTimeDate(preset?.endTime ?? '21:00');
     }

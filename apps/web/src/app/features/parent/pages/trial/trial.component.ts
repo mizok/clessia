@@ -25,7 +25,7 @@ import {
   type TrialRequestStatus,
 } from '@core/parent-applications.service';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import {
   REQUEST_TAG_CLASS,
@@ -97,6 +97,7 @@ export class TrialComponent {
 
   private readonly api = inject(ParentApplicationsService);
   private readonly childScope = inject(ChildScopeService);
+  private readonly clock = inject(SystemClockService);
   private readonly messages = inject(MessageService);
 
   protected readonly tab = signal<Tab>(
@@ -127,7 +128,7 @@ export class TrialComponent {
 
   /** 排好、下一堂還沒過的試聽，下一堂最早的在前（試聽的堂，12-07 提案第二段） */
   private readonly upcoming = computed(() => {
-    const today = todayLocal();
+    const today = this.clock.todayTaipei();
     return this.requests()
       .filter((r) => r.status === 'scheduled')
       .map((r) => ({ r, next: live(r).find((x) => x.date >= today) }))

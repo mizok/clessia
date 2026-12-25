@@ -28,6 +28,7 @@ import {
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SchoolsService, type School } from '@core/schools.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { SystemClockService } from '@core/system-clock.service';
 
 export interface SchoolExamFormDialogData {
   readonly mode: 'create' | 'edit';
@@ -72,6 +73,7 @@ function trimmedRequiredValidator(control: AbstractControl<string>): ValidationE
 })
 export class SchoolExamFormDialogComponent implements OnInit {
   private readonly formBuilder = inject(FormBuilder);
+  private readonly clock = inject(SystemClockService);
   private readonly schoolExamsService = inject(SchoolExamsService);
   private readonly schoolsService = inject(SchoolsService);
   private readonly refData = inject(ReferenceDataService);
@@ -388,8 +390,7 @@ export class SchoolExamFormDialogComponent implements OnInit {
   }
 
   private guessAcademicYear(): number {
-    const now = new Date();
-    const year = now.getFullYear() - 1911;
-    return now.getMonth() + 1 >= 8 ? year : year - 1;
+    const [y, m] = this.clock.todayTaipei().split('-').map(Number);
+    return m >= 8 ? y - 1911 : y - 1912;
   }
 }
