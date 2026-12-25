@@ -4,6 +4,8 @@ import type { CampusScope } from './campus-scope';
 import { lockClassSeats } from './class-seats';
 import { enrollWithFirstInvoice, type FirstInvoiceOutcome } from './enrollment-first-invoice';
 import { withTx } from './pg-tx';
+import { isClassEnded } from './session-roster';
+import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
  * 建家長的寫入段（#2899）：家長列、parent 角色、（選填）新學生、關聯、（選填）新學生的報名＋第一張或試聽申請，
@@ -58,6 +60,7 @@ export interface ParentRowsInput {
 
 export type EnrollFailure =
   | { readonly status: 'class-not-found' }
+  | { readonly status: 'class-ended'; readonly endDate: string }
   | {
       readonly status: 'over-quota';
       readonly quota: number;
@@ -110,6 +113,7 @@ async function enrollStudent(
   if (input.scope !== null && !input.scope.includes(seats.campusId)) {
     return { status: 'class-not-found' };
   }
+  if (seats.status === 'class-ended') return { status: 'class-ended', endDate: seats.endDate };
   if (seats.status === 'over-quota') {
     const { quota, currentActive, adding } = seats;
     return { status: 'over-quota', quota, currentActive, adding };
@@ -203,6 +207,16 @@ export async function writeParentRows(
   let trialRequestId: string | null = null;
   if (newStudentId && input.trial) {
     const t = input.trial;
+    // 已結束的班不排試聽（#3367）。鎖住，免得驗完到寫入之間結束日被改
+    const { rows: cls } = await db.query<{ end_date: string | null }>(
+      `SELECT end_date::text FROM classes
+        WHERE id = $1 AND course_id = $2 AND org_id = $3 FOR SHARE`,
+      [t.classId ?? null, t.courseId, input.orgId],
+    );
+    const endDate = cls[0]?.end_date;
+    if (endDate && isClassEnded(endDate, getCurrentTaipeiDateString())) {
+      return { status: 'class-ended', endDate };
+    }
     const { rows: tr } = await db.query<{ id: string }>(
       `INSERT INTO trial_requests (org_id, student_id, course_id, class_id, preferred_times, note, requested_by)
        SELECT $1, $2, c.id, (SELECT id FROM classes WHERE id = $4 AND course_id = c.id), $5, $6, $7

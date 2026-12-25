@@ -55,6 +55,22 @@ export function isCurrentEnrollment(
   );
 }
 
+/**
+ * **班已結束**（#3367，擁有者 12-25 R30）：結束日過了就不能再加學生、也不能排試聽，沒有例外；
+ * 結束當天還可以。要繼續開就把班重新打開（改結束日）。
+ *
+ * 真正的擋點在鎖住班級的交易裡（`lockClassSeats`、`scheduleTrial`、`writeParentRows`）；
+ * 路由前置檢查也用同一支，只是讓使用者先看到「已結束」而不是撞課。
+ */
+export const isClassEnded = (endDate: string | null | undefined, today: string): boolean =>
+  !!endDate && endDate < today;
+
+/** 400 的內容：「這班 2/10 已結束」 */
+export function classEndedError(endDate: string) {
+  const [, month, day] = endDate.split('-').map(Number);
+  return { error: `這班 ${month}/${day} 已結束`, code: 'CLASS_ENDED' };
+}
+
 export interface EnrollmentRange {
   classId: string;
   /**

@@ -12,7 +12,7 @@ const ROW_BASE = 'grid items-center gap-y-1 border-t border-zinc-100 py-3 wide:g
  * grid 的欄距每一欄都有，0 寬的欄仍然留一條空（#3061 平常不留空欄），內距才能真的縮到 0 又能過渡。
  */
 const LAYOUT = {
-  row: `${ROW_BASE} relative grid-cols-[minmax(0,1fr)_44px] wide:grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_minmax(0,1fr)_44px] transition-[padding] duration-150 motion-reduce:transition-none`,
+  row: `${ROW_BASE} relative grid-cols-[minmax(0,1fr)_44px] wide:grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_minmax(0,1fr)_44px] transition-[padding] duration-(--motion-short) motion-reduce:transition-none`,
   name: 'col-start-1 row-start-1 flex min-w-0 items-center gap-0.5',
   schedules: 'col-start-1 text-md text-zinc-700 tabular-nums wide:col-start-2 wide:row-start-1',
   info: 'col-start-1 flex flex-wrap items-center gap-x-3 gap-y-1 wide:col-start-3 wide:row-start-1',

@@ -101,7 +101,7 @@ tags: [architecture, design-system, tokens, animation]
 
 全站只有一處：`styles.css` 的「彈出物的進場與出場」段。**元件不要自己寫進出場動畫。**
 
-- 兩條曲線 `--arrive`／`--leave`（`:root`）；進 200ms、出 140ms，出場一律比進場短。
+- 兩條曲線 `--arrive`／`--leave`（`:root`）；進 200ms、出 140ms（基準值，再乘 `--motion-scale`，見 [[architecture/motion]]），出場一律比進場短。
 - **原生 `<dialog>`／`[popover]`** 自動套用（`:where()`，權重 0）。預設方向：浮層往下 6px、dialog `scale(0.97)`。
   換方向就掛 `overlay-motion` 加上修飾：`--from-right`（側面板 24px）、`--from-bottom`（底部面板，進 240ms）、
   `--from-bottom-narrow`（只有 ≤860 是底部面板的，例如帳戶選單、全站搜尋）。

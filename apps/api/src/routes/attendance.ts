@@ -1835,6 +1835,7 @@ app.openapi(
       modeOf: () => modeResult.mode,
       // 老師在名單上按「他到了」：一律人工標記（#1100 #52），不收前端參數
       source: 'manual',
+      hereForSessionId: toSessionRows<{ id?: string }>(ev.sessions as never)[0]?.id,
     });
     if (written.error) {
       return c.json({ error: '記錄到班失敗', message: written.error.message }, 500);

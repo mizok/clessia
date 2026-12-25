@@ -1,6 +1,8 @@
 import { applyCampusFilter, type CampusScope } from '../../lib/campus-scope';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { classEndedError, isClassEnded } from '../../lib/session-roster';
+import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
 
 export interface EnrollmentPreconditionInput {
@@ -18,7 +20,9 @@ export interface EnrollmentPreconditionInput {
 }
 
 export type EnrollmentPreconditionError =
-  { code: 'CLASS_NOT_FOUND'; message: string } | { code: 'SERVER_ERROR'; message: string };
+  | { code: 'CLASS_NOT_FOUND'; message: string }
+  | { code: 'CLASS_ENDED'; message: string }
+  | { code: 'SERVER_ERROR'; message: string };
 
 export interface StudentScheduleConflict {
   readonly studentId: string;
@@ -66,12 +70,15 @@ interface ExistingEnrollmentRow {
 
 type ClassLookup = {
   in(column: string, values: string[]): ClassLookup;
-  maybeSingle(): PromiseLike<{ data: { id: string } | null; error: { message: string } | null }>;
+  maybeSingle(): PromiseLike<{
+    data: { id: string; end_date?: string | null } | null;
+    error: { message: string } | null;
+  }>;
 };
 
 /**
  * 查一個班，**範圍外查不到 → 跟不存在一樣**（#2443）。直接報名的前置檢查與 copy-from-class 的
- * 來源／目標班共用。轉成結構型別再套 `applyCampusFilter`：直接套 supabase builder 會 TS2589。
+ * 來源／目標班共用；帶 `end_date` 給 `endedError` 判。轉成結構型別再套 `applyCampusFilter`：直接套 supabase builder 會 TS2589。
  */
 export function findClassInScope(
   supabase: SupabaseClient,
@@ -82,12 +89,19 @@ export function findClassInScope(
   return applyCampusFilter(
     supabase
       .from('classes')
-      .select('id')
+      .select('id, end_date')
       .eq('id', classId)
       .eq('org_id', orgId) as unknown as ClassLookup,
     'campus_id',
     scope,
   ).maybeSingle();
+}
+
+/** 班已結束（#3367）→ 400 的內容；還沒結束回 null。早一步講清楚用的，擋點在鎖班的交易裡 */
+export function endedError(cls: { readonly end_date?: string | null }) {
+  return cls.end_date && isClassEnded(cls.end_date, getCurrentTaipeiDateString())
+    ? classEndedError(cls.end_date)
+    : null;
 }
 
 /**
@@ -136,6 +150,10 @@ export async function checkEnrollmentPreconditions(
       conflicts: [],
     };
   }
+
+  // 已結束先講，免得先跳撞課、選了「仍要報名」才被擋
+  const ended = endedError(cls);
+  if (ended) return { error: { code: 'CLASS_ENDED', message: ended.error }, conflicts: [] };
 
   // 名額不在這裡判斷：要跟寫入同一個交易、鎖住班級才算數，見 `lib/class-seats.ts`（#1726 Q9）
 
