@@ -6,10 +6,6 @@ export interface WithdrawalQuote {
   readonly lastDay: string;
   readonly minDay: string;
   readonly today: string;
-  /** 最晚選到班級結束日；沒有結束日是 null。晚於今天＝只先定日期，錢隔天再算 */
-  readonly maxDay: string | null;
-  /** 已經預定的最後上課日；沒預定是 null */
-  readonly scheduled: string | null;
   /** 今天這班還沒開始的課（`HH:MM`） */
   readonly upcoming: readonly string[];
   /** 今天已經上過這班的課：選今天時，要另外問剩下那幾堂 */
@@ -17,10 +13,8 @@ export interface WithdrawalQuote {
   /** 家長按過「我已轉帳」、還沒對帳的那句；沒有是 null */
   readonly pendingReport: string | null;
   readonly invoices: readonly WithdrawalInvoice[];
-  /** 已經繳清、課沒上完的：只算出可以退多少 */
+  /** 已經繳清、課沒上完或堂數沒用完的：只算出可以退多少 */
   readonly refunds: readonly WithdrawalInvoice[];
-  /** 堂數制付過錢、還沒用的堂數；沒有是 null */
-  readonly packs: WithdrawalPacks | null;
   readonly meals: readonly WithdrawalMeal[];
 }
 
@@ -36,13 +30,6 @@ export interface WithdrawalInvoice {
   /** 只收已上的是多少 */
   readonly used: number;
 }
-
-export interface WithdrawalPacks {
-  readonly remaining: number;
-  readonly refund: number;
-}
-
-export type PackChoice = 'refund' | 'keep';
 
 export interface WithdrawalMeal {
   readonly date: string;

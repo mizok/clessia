@@ -7,13 +7,8 @@ import {
   invoiceOptions,
   settle,
   type InvoiceChoice,
-  type PackChoice,
   type WithdrawalQuote,
 } from './withdrawal-quote';
-
-const monthDay = (date: string) => date.slice(5).split('-').map(Number).join('/');
-const addDays = (date: string, days: number) =>
-  new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 
 /**
  * 離開一個班要處理的事（R23，#3300）：最後上課日、還沒繳清的帳單、之後的餐、原因、總額。
@@ -35,17 +30,6 @@ export class WithdrawalFormComponent {
     Object.fromEntries(
       this.quote().invoices.map((invoice) => [invoice.id, invoiceOptions(invoice)[0]!.value]),
     ),
-  );
-  /** 退錢還是留著沒有預設：選錯一邊少退、一邊把堂數弄沒 */
-  readonly packChoice = linkedSignal<WithdrawalQuote, PackChoice | null>({
-    source: this.quote,
-    computation: () => null,
-  });
-  /** 選了未來的日期：只定日子、取消之後的餐，錢等那天過了再算 */
-  readonly planned = computed(() => this.lastDay() > this.quote().today);
-  /** 還差什麼才能送出（原因另外看）；都好了是 null */
-  readonly missing = computed(() =>
-    !this.planned() && this.quote().packs && !this.packChoice() ? '先選堂數要退費還是保留' : null,
   );
   /** 沒勾＝照送照收。當天的餐通常已經訂了，預設不勾，由行政決定 */
   readonly keptMeals = linkedSignal<ReadonlySet<string>>(
@@ -70,24 +54,8 @@ export class WithdrawalFormComponent {
       this.quote().attendedToday &&
       this.quote().upcoming.length > 0,
   );
-  protected readonly packOptions = computed(() => {
-    const refund = this.quote().packs?.refund ?? 0;
-    return [
-      { value: 'refund' as const, label: '退費', note: this.money(refund) },
-      { value: 'keep' as const, label: '保留', note: '回來還能用' },
-    ];
-  });
-  protected readonly meals = computed(() => {
-    const { today, meals } = this.quote();
-    const day = this.lastDay();
-    return meals.filter((meal) => (meal.isToday ? day <= today : meal.date > day));
-  });
   protected readonly dayHint = computed(() => {
     const { today, upcoming } = this.quote();
-    if (this.planned()) {
-      const next = monthDay(addDays(this.lastDay(), 1));
-      return `上到 ${monthDay(this.lastDay())}，這之前照常上課、佔名額。帳單先不動，${next} 自動退班，再通知有財務管理權限的人來算錢。`;
-    }
     const times = upcoming.join('、');
     if (this.askToday()) return `今天 ${times} 還有課：`;
     if (times && this.lastDay() < today) {
@@ -116,22 +84,17 @@ export class WithdrawalFormComponent {
     this.mode() === 'withdraw' ? '退班後到帳單記退費。' : '可以抵新班的學費。',
   );
   private readonly mealCharge = computed(() =>
-    this.meals()
-      .filter((meal) => this.keptMeals().has(meal.date))
+    this.quote()
+      .meals.filter((meal) => this.keptMeals().has(meal.date))
       .reduce((sum, meal) => sum + meal.price, 0),
   );
   /** 還要收或可以退的總額，外框放在底部列；沒有帳單也沒有餐就不寫 */
   readonly totalText = computed(() => {
-    const { invoices, refunds, packs } = this.quote();
-    if (this.planned()) return null;
-    if (![invoices, refunds, this.meals()].some((list) => list.length > 0) && !packs) return null;
-    if (this.missing()) return this.missing();
+    const { invoices, refunds, meals } = this.quote();
+    if (![invoices, refunds, meals].some((list) => list.length > 0)) return null;
     const settled = settle(invoices, this.choices(), this.mealCharge());
     const { due } = settled;
-    const refund =
-      settled.refund +
-      this.refundRows().reduce((sum, row) => sum + row.refund, 0) +
-      (this.packChoice() === 'refund' ? packs!.refund : 0);
+    const refund = settled.refund + this.refundRows().reduce((sum, row) => sum + row.refund, 0);
     const parts = [
       due > 0 ? `還要收 ${this.money(due)}` : '',
       refund > 0 ? `可以退 ${this.money(refund)}` : '',

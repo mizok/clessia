@@ -22,32 +22,22 @@ import type { WithdrawalQuote } from './withdrawal-quote';
             {{ total }}
           </p>
         }
-        @if (quote.scheduled) {
-          <button
-            type="button"
-            class="mr-auto min-h-11"
-            [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
-            (click)="ref.close()"
-          >
-            取消預定
-          </button>
-        }
         <button
           type="button"
           class="min-h-11"
           [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
           (click)="ref.close()"
         >
-          {{ quote.scheduled ? '關閉' : '取消' }}
+          取消
         </button>
         <button
           type="button"
           class="min-h-11"
           [class]="buttonClass + ' ' + primaryClass"
-          [disabled]="!reason().trim() || !!form.missing()"
+          [disabled]="!reason().trim()"
           (click)="ref.close()"
         >
-          {{ !form.planned() ? '退班' : quote.scheduled ? '改日期' : '預定退班' }}
+          退班
         </button>
       </ng-container>
     </app-dialog-frame>
