@@ -145,19 +145,21 @@ describe('ParentDetailDialogComponent', () => {
     const cmp = fixture.componentInstance as unknown as {
       enroll: (
         student: ParentDetail['students'][number],
-        cls: { id: string; name: string },
+        cls: { id: string; name: string; endDate?: string },
       ) => void;
       directEnroll: () => { open: (prefill: unknown) => void };
       enrollClassOptions: () => unknown;
     };
     const open = vi.spyOn(cmp.directEnroll(), 'open').mockImplementation(() => undefined);
-    cmp.enroll(parentDetail.students[0], { id: 'class-1', name: '數學 B' });
+    cmp.enroll(parentDetail.students[0], { id: 'class-1', name: '數學 B', endDate: '2027-02-10' });
     expect(open).toHaveBeenCalledWith({
       student: parentDetail.students[0],
       classId: 'class-1',
       employeeChild: false,
     });
-    expect(cmp.enrollClassOptions()).toEqual([{ label: '數學 B', value: 'class-1' }]);
+    expect(cmp.enrollClassOptions()).toEqual([
+      { label: '數學 B', value: 'class-1', endDate: '2027-02-10' },
+    ]);
     expect(enrollmentsServiceMock.create).not.toHaveBeenCalled();
   });
 

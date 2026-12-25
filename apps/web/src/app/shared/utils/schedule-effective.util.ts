@@ -57,6 +57,12 @@ export function mergeSlots<
   return [...merged.values()];
 }
 
+/** 報名的開始日晚於班的結束日（#3392，API 也擋 400）：回要說的那句；可以、或班沒有結束日回 null */
+export const afterClassEnd = (from: string, endDate: string | null | undefined): string | null =>
+  endDate && from > endDate
+    ? `這班 ${shortDate(endDate)} 結束，開始日不能晚於 ${shortDate(endDate)}`
+    : null;
+
 /** 班的起訖「9/1–1/31」；只有一端寫「9/1 起」「1/31 止」；都沒有回空字串 */
 export function dateRange(start: string | null, end: string | null): string {
   if (start && end) return `${shortDate(start)}–${shortDate(end)}`;
