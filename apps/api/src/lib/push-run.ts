@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import { deriveInvoiceStatus, isOpenInvoice, type PaymentRow } from './invoice-status';
 import { withTx } from './pg-tx';
+import { isQuietHour, MUTABLE_KINDS } from './push-policy';
 import { isAllowedPushEndpoint } from './push-endpoint';
 import { enqueueApplicationReminders } from './application-reminders';
 import { enqueueGradePromotionReminders, enqueueStaffDigests } from './staff-digests';
@@ -12,7 +13,11 @@ import { buildPushRequest, vapidAuthorization, type VapidKeys } from './web-push
  *
  * **通知是一筆紀錄，推播只是送達管道**（使用者 10-16 17:04）：符合條件的家長每人一筆 `notifications`，
  * 在通知中心（#1683）算未讀 —— **不管有沒有開推播、有沒有關掉偏好**。推播在之後的認領才決定：
- * 沒有訂閱、或這一類的偏好關掉（偏好只管推播，Q-a）→ `skipped`，不算失敗、不重試。
+ * 沒有訂閱、或這一類的偏好關掉（偏好只管推播，Q-a；停課調課不能關，見 `push-policy.ts`）→ `skipped`，
+ * 不算失敗、不重試。
+ *
+ * **兩種跑法**（#3399）：早上那幾輪全做；`sendOnly` 每分鐘一次、只標 skipped 與送出，停課才會馬上跳。
+ * 晚上 10 點到早上 7 點只認領 `payload.nightPush` 的，其餘留在 `pending`，7 點那輪自然送出。
  *
  * `push_status`：`pending → claimed → sent`；送失敗回到 `pending`（`push_attempts + 1`，滿三次 `failed`）；
  * `claimed` 超過 10 分鐘沒回寫＝那個 run 被砍了，重新開放（同樣 +1，滿三次 `failed`）。
@@ -37,6 +42,11 @@ export const SEND_TIMEOUT_MS = 5000;
 /** 認領過了這麼久還沒回寫，就當那個 run 死了，重新開放。遠大於一次 run 的長度（送出最多約 5 秒） */
 export const RECLAIM_AFTER_MINUTES = 10;
 /**
+ * 送失敗的隔多久再試。排程每分鐘跑一次（#3399），不隔開的話推播服務斷三分鐘就把三次用完。
+ * 比 10 分鐘少一點：只開早上那條（每 10 分鐘）的自架站，下一輪就要試得到
+ */
+export const RETRY_AFTER_MINUTES = 9;
+/**
  * 會推播的角色（白名單，計畫席 10-16 20:18 裁定）。老師、管理員第一版不推播、只進通知中心（#1693）：
  * 不在名單裡的，在 `skipUnreachable` 一律標 `skipped`／`ROLE_PUSH_DISABLED`，認領也不會拿到。
  * 寫入端（`lib/notify.ts`）照舊寫 skipped，是第二道防線。**之後要開放其他角色推播，只改這一份。**
@@ -52,6 +62,10 @@ export interface PushRunOptions {
    * 標 skipped、清舊照跑，只略過認領與送出 —— 通知中心照樣有，推播等設好了下一輪再送。
    */
   readonly push: { readonly vapid: VapidKeys; readonly subject: string } | null;
+  /** 只送出：不排入提醒與摘要、不清舊（每分鐘那條 Cron 用） */
+  readonly sendOnly?: boolean;
+  /** 現在（判斷夜間）；不帶就是真的現在 */
+  readonly now?: Date;
   /** 測試替身用；正式就是全域 fetch */
   readonly send?: (url: string, init: RequestInit) => Promise<{ status: number }>;
   /**
@@ -214,8 +228,8 @@ async function skipUnreachable(db: PoolClient, orgs: Orgs): Promise<number> {
             OR NOT EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id = n.user_id AND s.org_id = n.org_id)
             OR EXISTS (SELECT 1 FROM notification_preferences np
                        WHERE np.user_id = n.user_id AND np.org_id = n.org_id AND np.role = n.role
-                         AND np.kind = n.kind AND NOT np.enabled))`,
-    [orgs, PUSH_ENABLED_ROLES],
+                         AND np.kind = n.kind AND NOT np.enabled AND np.kind::text = ANY($3)))`,
+    [orgs, PUSH_ENABLED_ROLES, MUTABLE_KINDS],
   );
   return rowCount ?? 0;
 }
@@ -235,24 +249,28 @@ interface Job {
 }
 
 /**
- * 認領（短交易內）：取 `pending` 最舊的幾則，`FOR UPDATE SKIP LOCKED` 讓同時跑的另一個 run 拿不到同一列，
+ * 認領（短交易內）：課務異動先（孩子可能正要出門），再取 `pending` 最舊的幾則；夜間只拿 `nightPush` 的。`FOR UPDATE SKIP LOCKED` 讓同時跑的另一個 run 拿不到同一列，
  * 再標成 `claimed` —— 交易一結束鎖就放了，狀態讓下一個 run 也不碰它。
  */
 async function claim(
   db: PoolClient,
   batchSize: number,
   orgs: Orgs,
+  quiet: boolean,
 ): Promise<{ jobs: Job[]; skipped: number }> {
   const { rows } = await db.query<PendingRow>(
     `SELECT d.id, d.payload, s.id AS sub_id, s.endpoint, s.p256dh, s.auth
-     FROM (SELECT id, user_id, org_id, payload, created_at FROM notifications
+     FROM (SELECT id, user_id, org_id, payload, created_at, kind = 'schedule_change' AS urgent
+           FROM notifications
            WHERE push_status = 'pending' AND ($2::uuid[] IS NULL OR org_id = ANY($2))
              AND role::text = ANY($3)
-           ORDER BY created_at, id LIMIT $1
+             AND (NOT $4::boolean OR payload->>'nightPush' = 'true')
+             AND (push_attempts = 0 OR push_updated_at < now() - make_interval(mins => $5))
+           ORDER BY urgent DESC, created_at, id LIMIT $1
            FOR UPDATE SKIP LOCKED) d
      LEFT JOIN push_subscriptions s ON s.user_id = d.user_id AND s.org_id = d.org_id
-     ORDER BY d.created_at, d.id`,
-    [batchSize, orgs, PUSH_ENABLED_ROLES],
+     ORDER BY d.urgent DESC, d.created_at, d.id`,
+    [batchSize, orgs, PUSH_ENABLED_ROLES, quiet, RETRY_AFTER_MINUTES],
   );
 
   // 依佇列順序把整則（含它所有裝置）放進這一批，直到裝置數用完；一則不拆到兩次 run
@@ -418,8 +436,8 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
   const orgs: Orgs = opts.orgIds ? [...opts.orgIds] : null;
   const first = await withTx(pool, async (db) => {
     await reopenAbandoned(db, orgs);
-    const enqueued = await enqueue(db, opts.today, orgs);
-    const digests = await staffDigests(db, opts.today, orgs);
+    const enqueued = opts.sendOnly ? 0 : await enqueue(db, opts.today, orgs);
+    const digests = opts.sendOnly ? 0 : await staffDigests(db, opts.today, orgs);
     const skippedUpfront = await skipUnreachable(db, orgs);
     // 這個 run 排入了摘要 → 先不認領推播，留給 10 分鐘後的下一輪（計畫席 10-16 裁）：
     // 一天一次的摘要再加上推播（#1657：最大 11ms），會超過免費方案一次 Cron 的 10ms。
@@ -427,7 +445,11 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
     // ponytail: 那幾輪的重算不擋推播，只吃一點 CPU；升級做法見 staff-digests.ts（記「今天算過了」的日期欄）
     // 沒設 VAPID（#3308）也不認領：認領了送不出去，只會把 pending 磨成 failed
     const { jobs, skipped } =
-      digests > 0 || !opts.push ? { jobs: [], skipped: 0 } : await claim(db, opts.batchSize, orgs);
+      digests > 0 || !opts.push
+        ? { jobs: [], skipped: 0 }
+        : await claim(db, opts.batchSize, orgs, isQuietHour(opts.now ?? new Date()));
+    if (opts.sendOnly)
+      return { enqueued, digests, jobs, skipped: skippedUpfront + skipped, purged: 0 };
     const { rowCount } = await db.query(
       `DELETE FROM notifications WHERE created_at < now() - make_interval(days => $1)
        AND ($2::uuid[] IS NULL OR org_id = ANY($2))`,

@@ -1,11 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  OnInit,
-  computed,
-  inject,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
@@ -13,7 +6,6 @@ import { ToggleSwitch } from 'primeng/toggleswitch';
 
 import { AuthService } from '@core/auth.service';
 import {
-  INBOX_GATED_KINDS,
   PushService,
   type NotificationKind,
   type NotificationPreference,
@@ -22,9 +14,11 @@ import {
 } from '@core/push.service';
 
 const KIND_LABELS: Record<NotificationKind, string> = {
+  contact_book_published: '聯絡簿發布',
   invoice_due: '帳單即將到期',
   invoice_overdue: '帳單逾期',
-  contact_book_published: '聯絡簿發布',
+  enrollment_approved: '報名核准',
+  enrollment_completed: '報名完成',
 };
 
 /** 這幾種狀態下推播根本用不了，類型開關與裝置列表都不顯示 */
@@ -39,7 +33,8 @@ const UNAVAILABLE: readonly PushState[] = [
  * 家長「通知」頁上方的通知設定（#1663，設計稿 kb/wiki/architecture/web-push.md §4、§8）。
  *
  * - **總開關是「這台裝置」**（權限本來就是一台一台給的）；狀態照設計稿 §4 的狀態表
- * - **類型開關是「這個人」**（`notification_preferences`，role=parent），任何一台改了全部生效
+ * - **類型開關是「這個人的這個身分」**（`notification_preferences`），任何一台改了全部生效；
+ *   關掉的只是手機跳不跳，通知中心照樣會有（R46，#3399）
  * - 「已開啟通知的裝置」可以個別移除 —— 手機掉了、換手機時用得到
  *
  * A6 沒有這一塊的稿（`p-notifications.html` 只有收件匣），版面沿用收件匣與系統設定的寫法。
@@ -59,19 +54,11 @@ export class PushSettingsComponent implements OnInit {
   protected readonly preferences = signal<NotificationPreference[]>([]);
   /** 學生本人（帳號 v1）用 student 那組偏好 */
   private readonly role = inject(AuthService).activeRole() === 'student' ? 'student' : 'parent';
-  /**
-   * 手機推播那段：學生沒有任何會推播的種類（課務異動、聯絡簿 v1 都不推播），整段不放（#2924 S11）。
-   * 家長才有帳單提醒要開。
-   */
-  protected readonly showPush = this.role === 'parent';
-  /** 只管手機跳不跳的種類：推播能用才顯示 */
-  protected readonly pushPreferences = computed(() =>
-    this.preferences().filter((p) => !INBOX_GATED_KINDS.includes(p.kind)),
-  );
-  /** 關掉就完全收不到的種類（#2862）：不管推播開沒開都顯示 */
-  protected readonly inboxPreferences = computed(() =>
-    this.preferences().filter((p) => INBOX_GATED_KINDS.includes(p.kind)),
-  );
+  /** 沒開過時的說明；學生沒有帳單，不提 */
+  protected readonly pitch =
+    this.role === 'student'
+      ? '停課、調課、發布聯絡簿時，手機會跳出通知。'
+      : '停課、調課、發布聯絡簿、帳單快到期時，手機會跳出通知。';
   protected readonly devices = signal<PushDevice[]>([]);
   /** 被拒絕時的說明要看平台：iOS 在系統設定、其餘在瀏覽器的網站設定 */
   protected readonly ios = /iP(hone|ad|od)/.test(navigator.userAgent);
@@ -145,11 +132,9 @@ export class PushSettingsComponent implements OnInit {
   }
 
   private async load(): Promise<void> {
-    // 偏好先讀：聯絡簿發布的開關不靠推播（#2862）
     this.push.preferences(this.role).subscribe({
       next: (res) => this.preferences.set(res.preferences),
     });
-    if (!this.showPush) return;
     await this.run(() => this.push.refresh());
     if (!this.available(this.push.state())) return;
     this.loadDevices();

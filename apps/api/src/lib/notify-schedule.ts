@@ -13,6 +13,8 @@ import { fetchAllPages } from './fetch-all-pages';
 import { isEnrolledOn } from './session-roster';
 import { waitUntilFrom } from './wait-until';
 import { ID_CHUNK } from './org-scope';
+import { type PushSlot, startsBeforeNextMorning } from './push-policy';
+import { hasSessionEndedByNow } from './session-end-time';
 
 /**
  * 課務異動 → 任課老師的站內通知（#1693 `schedule_change`）。
@@ -59,8 +61,16 @@ export interface ScheduleChangeClassGroup {
   readonly campusId: string | null;
   readonly dates: string[];
   readonly sessionIds: string[];
+  /** 每一堂現在的時段，順序同 `sessionIds` */
+  readonly slots: SessionSlot[];
   readonly extraStaffIds: string[];
 }
+
+interface SessionSlot extends PushSlot {
+  readonly endTime: string | null;
+}
+
+const hhmm = (time: string | null | undefined) => time?.slice(0, 5) ?? null;
 
 /** 這幾列課堂依班分組（只算本 org 的課堂），帶班名、日期、代課／換老師的兩端 */
 export async function groupByClass(
@@ -76,7 +86,7 @@ export async function groupByClass(
     Array.from({ length: Math.ceil(ids.length / ID_CHUNK) }, (_, i) =>
       supabase
         .from('sessions')
-        .select('id, class_id, session_date, classes(name, campus_id)')
+        .select('id, class_id, session_date, start_time, end_time, classes(name, campus_id)')
         .eq('org_id', orgId)
         .in('id', ids.slice(i * ID_CHUNK, (i + 1) * ID_CHUNK)),
     ),
@@ -91,6 +101,8 @@ export async function groupByClass(
     id: string;
     class_id: string;
     session_date: string;
+    start_time: string | null;
+    end_time: string | null;
     classes:
       | { name: string; campus_id: string | null }
       | Array<{ name: string; campus_id: string | null }>
@@ -102,10 +114,16 @@ export async function groupByClass(
       campusId: cls?.campus_id ?? null,
       dates: [],
       sessionIds: [],
+      slots: [],
       extraStaffIds: [],
     };
     g.dates.push(s.session_date);
     g.sessionIds.push(s.id);
+    g.slots.push({
+      date: s.session_date,
+      startTime: hhmm(s.start_time),
+      endTime: hhmm(s.end_time),
+    });
     const r = rowBySession.get(s.id);
     for (const t of [r?.original_teacher_id, r?.substitute_teacher_id]) {
       if (t) g.extraStaffIds.push(t);
@@ -158,8 +176,9 @@ export async function notifyScheduleChange(
       input.orgId,
       input.actorUserId,
       eventKey,
-      label,
+      rows[0]!.change_type,
       byClass,
+      changeIds,
     );
     await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
   } catch (err) {
@@ -405,8 +424,9 @@ export async function retryParentNotice(
       input.orgId,
       input.actorUserId,
       batchId ?? (change.id as string),
-      LABEL[change.change_type as ChangeType],
+      change.change_type as ChangeType,
       byClass,
+      changeIds,
     );
     await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
     return { sent };
@@ -417,6 +437,61 @@ export async function retryParentNotice(
   }
 }
 
+/** 停權日（含）起的課不通知（總表核對 12-25，課表也不列）；停權日之前的照發。沒記日期的當一直停權 */
+function isSuspendedOn(
+  e: { readonly status: string; readonly status_changed_at: string | null },
+  date: string,
+): boolean {
+  return (
+    e.status === 'suspended' && (!e.status_changed_at || date >= e.status_changed_at.slice(0, 10))
+  );
+}
+
+/** 換老師、代課只留在系統裡看；其餘的孩子會白跑或漏掉，一定跳（R46） */
+const NOT_PUSHED: ReadonlySet<ScheduleNoticeKind> = new Set(['substitute', 'assign_teacher']);
+
+/** 這一則跳不跳手機、晚上照不照跳。`slots` 是那幾堂現在與原本的時段 */
+function pushFor(changeType: ScheduleNoticeKind, slots: readonly SessionSlot[], now: Date) {
+  const skipped = (error: string) => ({ status: 'skipped', error, night: false });
+  if (NOT_PUSHED.has(changeType)) return skipped('KIND_PUSH_DISABLED');
+  // 已經上完的課事後才改紀錄：不跳。調課看原本與新的，有一邊還沒上完就跳
+  const ahead = slots.filter((s) => !hasSessionEndedByNow(s, now));
+  if (ahead.length === 0) return skipped('SESSION_ENDED');
+  return {
+    status: 'pending',
+    error: null,
+    night: ahead.some((s) => startsBeforeNextMorning(s, now)),
+  };
+}
+
+/** 調課、改時間之前的時段（課堂 id → 原時段）；其他異動沒有 */
+async function originalSlots(
+  supabase: SupabaseClient,
+  orgId: string,
+  changeType: ScheduleNoticeKind,
+  changeIds: readonly string[],
+): Promise<Map<string, SessionSlot>> {
+  const out = new Map<string, SessionSlot>();
+  if (changeType !== 'reschedule' && changeType !== 'time_change') return out;
+  for (let i = 0; i < changeIds.length; i += ID_CHUNK) {
+    const { data, error } = await supabase
+      .from('schedule_changes')
+      .select('session_id, original_session_date, original_start_time, original_end_time')
+      .eq('org_id', orgId)
+      .in('id', changeIds.slice(i, i + ID_CHUNK));
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as Array<Record<string, string | null>>) {
+      if (!r['original_session_date']) continue;
+      out.set(r['session_id']!, {
+        date: r['original_session_date'],
+        startTime: hhmm(r['original_start_time']),
+        endTime: hhmm(r['original_end_time']),
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * 課務異動 → 該班家長（#1100 #49，使用者 10-23 選「存檔時自動發」，計畫席批准的設計見 #1100）。
  *
@@ -425,7 +500,7 @@ export async function retryParentNotice(
  * - 去重鍵跟老師、管理員分開（`schedule_change:parent:…`），同一人兼兩種身分不會被吃掉
  * - **學生帳號（v1，擁有者 12-07）**：有帳號、在籍且帳號啟用的學生本人也收一則（role `student`、
  *   去重鍵 `schedule_change:student:…`），內文不寫名字（他就是本人）。帳單類不發給學生
- * - **v1 不推播**（計畫席 10-23）：寫成 `skipped`，排程不會撿；通知中心照樣看得到
+ * - **會推播、不能關**（R46，#3399）：見 `pushFor`。停權日起的那幾堂不發給停權的學生與他的家長
  * - `payload.sessionIds`：展開「原本／改為」時用（即時從 `schedule_changes` 算，那支另做）
  * - 用**班級 id** 查在籍（URL 只有幾個班），不帶學生 id —— 整門課停課的學生可能上百位（`.in()` 414 坑）。
  *   這裡在 `waitUntil` 背景跑，請求的 pg pool 已經關了，不能改走 pool；用 `fetchAllPages` 翻到底
@@ -435,8 +510,9 @@ async function notifyParents(
   orgId: string,
   actorUserId: string,
   eventKey: string,
-  label: string,
+  changeType: ScheduleNoticeKind,
   byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
+  changeIds: readonly string[],
 ): Promise<{ counts: Map<string, number>; sent: number }> {
   /**
    * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
@@ -451,7 +527,7 @@ async function notifyParents(
     supabase
       .from('enrollments')
       .select(
-        'id, class_id, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+        'id, class_id, status, status_changed_at, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
       )
       .eq('org_id', orgId)
       .in('class_id', [...byClass.keys()])
@@ -466,6 +542,8 @@ async function notifyParents(
   type Parent = { user_id: string | null; org_id: string; status: string };
   type Row = {
     class_id: string;
+    status: string;
+    status_changed_at: string | null;
     effective_from: string;
     effective_to: string | null;
     students: {
@@ -477,8 +555,16 @@ async function notifyParents(
       parent_student_relations: { parents: Parent | null }[];
     } | null;
   };
+  const label = LABEL[changeType];
+  const original = await originalSlots(supabase, orgId, changeType, changeIds);
+  const now = new Date();
   const rows: Record<string, unknown>[] = [];
   for (const [classId, g] of byClass) {
+    const push = pushFor(
+      changeType,
+      [...g.slots, ...g.sessionIds.flatMap((id) => original.get(id) ?? [])],
+      now,
+    );
     // 家長 user_id → 這一班裡他的孩子 id → 名字（同一位孩子多筆報名只算一次）
     const children = new Map<string, Map<string, string>>();
     /** 學生本人的帳號（同一位學生多筆報名只算一次） */
@@ -486,7 +572,7 @@ async function notifyParents(
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
       const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
-      if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
+      if (!g.dates.some((d) => isEnrolledOn(range, d) && !isSuspendedOn(e, d))) continue;
       const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
         studentUsers.add(st.user_id);
@@ -518,9 +604,10 @@ async function notifyParents(
           url:
             kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
           sessionIds: g.sessionIds,
+          ...(push.night ? { nightPush: true } : {}),
         },
-        push_status: 'skipped',
-        push_error: 'KIND_PUSH_DISABLED',
+        push_status: push.status,
+        push_error: push.error,
       });
     }
     for (const userId of studentUsers) {
@@ -535,9 +622,10 @@ async function notifyParents(
           body: `${g.name} ${first}${count} ${label}`,
           url: '/parent/schedule',
           sessionIds: g.sessionIds,
+          ...(push.night ? { nightPush: true } : {}),
         },
-        push_status: 'skipped',
-        push_error: 'KIND_PUSH_DISABLED',
+        push_status: push.status,
+        push_error: push.error,
       });
     }
   }
