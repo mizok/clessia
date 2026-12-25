@@ -7,6 +7,8 @@
 // scope-contract: GET /api/enrollments/:id/withdrawal
 // scope-contract: POST /api/enrollments/:id/withdrawal
 // scope-contract: POST /api/enrollments/batch-match
+// scope-contract: GET /api/enrollments/:id/suspension
+// scope-contract: POST /api/enrollments/:id/suspension
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 

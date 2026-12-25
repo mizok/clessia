@@ -61,6 +61,7 @@
   <ng-container dialogFoot>
     <button
       type="button"
+      class="min-h-11"
       [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
       (click)="ref.close()"
     >
@@ -69,6 +70,7 @@
     @if (loadError()) {
       <button
         type="button"
+        class="min-h-11"
         [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
         (click)="load()"
       >
@@ -77,6 +79,7 @@
     } @else {
       <button
         type="button"
+        class="min-h-11"
         [class]="buttonClass + ' ' + primaryClass"
         [disabled]="!canSubmit()"
         (click)="submit()"

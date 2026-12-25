@@ -1,6 +1,5 @@
 // scope-contract: PUT /api/enrollments/:id/scheduled-withdrawal
 // scope-contract: DELETE /api/enrollments/:id/scheduled-withdrawal
-// scope-contract: POST /api/enrollments/:id/suspension
 import { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 

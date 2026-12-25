@@ -23,7 +23,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { ClassesService, Class, type Schedule } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { isEnded } from '../courses.util';
-import { effectiveRangeLabel, shortDate } from '@shared/utils/schedule-effective.util';
+import { effectiveRangeLabel } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
   EnrollmentsService,

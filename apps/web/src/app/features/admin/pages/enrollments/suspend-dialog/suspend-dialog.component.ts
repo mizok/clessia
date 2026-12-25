@@ -72,7 +72,7 @@ export class SuspendDialogComponent {
     () => this.plan() !== null && !this.saving() && this.reason().trim() !== '',
   );
   protected readonly buttonClass =
-    'inline-flex h-11 min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 wide:h-9';
+    'inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 wide:h-9';
   protected readonly primaryClass =
     'border-accent-vivid bg-accent-vivid hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55';
 
