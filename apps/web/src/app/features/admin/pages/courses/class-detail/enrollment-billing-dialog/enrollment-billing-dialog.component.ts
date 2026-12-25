@@ -318,11 +318,18 @@ export class EnrollmentBillingDialogComponent {
     value: ReturnType<typeof this.form>[K],
   ): void {
     this.planError.set(null);
+    // 批次報名會把方案定價存成議定金額：沒議過價的換方案要跟著換，不能把舊定價帶過去
+    const atListPrice = !this.isAdjusted();
     this.form.update((f) => ({
       ...f,
       [field]: value,
-      // 方案跟著計費方式走，換了方式就要重選
-      ...(field === 'billingMode' && value !== f.billingMode ? { feeTemplateId: null } : {}),
+      // 方案跟著計費方式走，換了方式就要重選；談好的金額是舊方式的，也不沿用
+      ...(field === 'billingMode' && value !== f.billingMode
+        ? { feeTemplateId: null, agreedAmount: null, adjustmentNote: '' }
+        : {}),
+      ...(field === 'feeTemplateId' && value !== f.feeTemplateId && atListPrice
+        ? { agreedAmount: null }
+        : {}),
     }));
   }
 

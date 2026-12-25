@@ -225,6 +225,30 @@ describe('EnrollmentBillingDialogComponent', () => {
       );
     });
 
+    it('換方式、換方案時，舊定價不會被當成議價；同一種方式裡談好的價錢留著', async () => {
+      const cheap = feeTemplate({ id: 'ft-2', name: '月繳 B', amount: 4000 });
+      const form = () =>
+        (
+          component as unknown as {
+            form(): { agreedAmount: number | null; adjustmentNote: string };
+          }
+        ).form();
+      // 批次報名存的議定金額＝方案定價
+      const atList = enrollment({ ...monthly, agreedAmount: feeTemplate().amount });
+      await setup(atList, emptyPackResponse, [...templates, cheap]);
+      await fill({ feeTemplateId: 'ft-2' });
+      expect(form().agreedAmount).toBeNull();
+
+      const deal = enrollment({ ...monthly, agreedAmount: 3000, adjustmentNote: '老生' });
+      TestBed.resetTestingModule();
+      await setup(deal, emptyPackResponse, [...templates, cheap]);
+      await fill({ feeTemplateId: 'ft-2' });
+      expect(form()).toMatchObject({ agreedAmount: 3000, adjustmentNote: '老生' });
+      await fill({ billingMode: 'period', feeTemplateId: 'ft-p' });
+      expect(form()).toMatchObject({ agreedAmount: null, adjustmentNote: '' });
+      expect(saveButton().disabled).toBe(false);
+    });
+
     it('待繳費改堂數制：問買幾堂，預設照方案', async () => {
       await setup(
         enrollment({ ...monthly, status: 'pending_payment' }),
