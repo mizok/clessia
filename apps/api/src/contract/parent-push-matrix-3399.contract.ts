@@ -346,7 +346,13 @@ run('家長推播矩陣（#3399）', () => {
           dryRun: false,
         }),
       },
-      { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' },
+      {
+        ENVIRONMENT: 'contract',
+        // 批次改時間走連線池（#3238），要給它連線來源
+        DATABASE_URL: DB,
+        WEB_URL: 'http://localhost:4200',
+        ALLOWED_ORIGINS: '',
+      },
     );
     expect(res.status, await res.clone().text()).toBe(200);
     // 原時段要寫進流水：漏寫會被當成 00:00，半夜什麼課都照推，光看有沒有送看不出來
