@@ -3,7 +3,6 @@
 // scope-contract: PATCH /api/enrollments/:id
 // scope-contract: PATCH /api/enrollments/:id/status
 // scope-contract: DELETE /api/enrollments/:id
-// scope-contract: GET /api/enrollments/:id/withdrawal-today
 // scope-contract: GET /api/enrollments/:id/removal
 // scope-contract: GET /api/enrollments/:id/withdrawal
 // scope-contract: POST /api/enrollments/:id/withdrawal
@@ -229,7 +228,7 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     expect((await row(fx.eA))!.status).toBe('suspended');
   });
 
-  it.each(['withdrawal-today', 'removal', 'withdrawal'])(
+  it.each(['removal', 'withdrawal'])(
     'GET /:id/%s：受限 C1、空範圍問 C2 的報名 → 404；自己的與不受限 200',
     async (tail) => {
       const path = `/${fx.eX2}/${tail}`;

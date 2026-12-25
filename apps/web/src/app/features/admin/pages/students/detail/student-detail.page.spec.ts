@@ -2,10 +2,11 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
-import { BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
+import { Subject, BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
 import { DialogService } from 'primeng/dynamicdialog';
 import { CheckinBackfillDialogComponent } from './checkin-backfill-dialog/checkin-backfill-dialog.component';
 
+import { WithdrawDialogComponent } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 import { StudentDetailPage } from './student-detail.page';
 import { StudentsService, type StudentAttendanceDays } from '@core/students.service';
 import { ScoresService } from '@core/scores.service';
@@ -776,6 +777,37 @@ describe('StudentDetailPage', () => {
       const rows = await render({ billingMode: null });
       expect(rows[0].textContent).toContain('設定計費');
       expect(rows[1].textContent).not.toContain('設定計費');
+    });
+
+    it('退班（#3300）：要財務管理、班在範圍內；按了只開視窗不進班級，退成了提示並重抓', async () => {
+      const button = (row: HTMLElement) =>
+        [...row.querySelectorAll('button')].find((b) => b.textContent?.trim() === '退班');
+      expect((await render()).map(button)).toEqual([undefined, undefined]);
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        const rows = await render();
+        expect(button(rows[1])).toBeUndefined();
+        const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+        const closed = new Subject<unknown>();
+        dialogOpen.mockReturnValue({ onClose: closed });
+        button(rows[0])!.click();
+        expect(dialogOpen).toHaveBeenCalledWith(
+          WithdrawDialogComponent,
+          expect.objectContaining({
+            data: { enrollment: expect.objectContaining({ className: '國三數學 A 班' }) },
+          }),
+        );
+        expect(navigate).not.toHaveBeenCalled();
+        enrollmentsServiceMock.list.mockClear();
+        closed.next({ due: 0, refund: 500 });
+        fixture.detectChanges();
+        expect(enrollmentsServiceMock.list).toHaveBeenCalledTimes(1);
+        expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+          '可以退 500 元，請到帳單記退費',
+        );
+      } finally {
+        permissions = ['manage_students'];
+      }
     });
 
     it('分校清單讀失敗：判不出範圍就全當範圍內，列照常可點（讓 API 決定）', async () => {

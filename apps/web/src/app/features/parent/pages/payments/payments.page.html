@@ -530,6 +530,9 @@
                   >
                 } @else {
                   {{ item.className ?? itemTypeLabel(item) }}
+                  @if (item.isWithdrawal && item.className) {
+                    <small class="ml-1 text-sm text-zinc-600">{{ itemTypeLabel(item) }}</small>
+                  }
                 }
                 @if (itemPeriod(item); as p) {
                   <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>

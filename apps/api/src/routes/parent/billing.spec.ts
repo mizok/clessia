@@ -191,7 +191,16 @@ describe('GET /api/me/billing', () => {
     const withEnrollment = {
       ...UNPAID_INVOICE,
       invoice_no: 'INV-2609-001',
-      invoice_items: [{ ...UNPAID_INVOICE.invoice_items[0], enrollment_id: 'enr1' }],
+      invoice_items: [
+        { ...UNPAID_INVOICE.invoice_items[0], enrollment_id: 'enr1' },
+        {
+          ...UNPAID_INVOICE.invoice_items[0],
+          type: 'adjustment',
+          amount: -200,
+          note: '退班：不收了',
+        },
+        { ...UNPAID_INVOICE.invoice_items[0], type: 'adjustment', amount: -100, note: '老師介紹' },
+      ],
     };
     const childDb = fakeChildDb([withEnrollment], [withEnrollment]);
     childDb.from = () =>
@@ -223,10 +232,20 @@ describe('GET /api/me/billing', () => {
     );
     const items = inv['items'] as Array<Record<string, unknown>>;
     expect(Object.keys(items[0]).sort()).toEqual(
-      ['amount', 'billingPeriodName', 'className', 'id', 'periodMonth', 'type'].sort(),
+      [
+        'amount',
+        'billingPeriodName',
+        'className',
+        'id',
+        'isWithdrawal',
+        'periodMonth',
+        'type',
+      ].sort(),
     );
     expect(inv['invoiceNo']).toBe('INV-2609-001');
     expect(items[0]['className']).toBe('國三數學');
+    // 退班減的那筆認得出來，備註本身不給（#3300）
+    expect(items.map((i) => i['isWithdrawal'])).toEqual([false, true, false]);
   });
 
   // ④：試聽單的明細沒有報名、note 不外流 → 班名從試聽申請反查（申請連著的那張單才有）

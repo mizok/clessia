@@ -4,6 +4,7 @@ import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { INVOICE_SELECT, toInvoiceResponse, type InvoiceResponse } from '../../lib/invoice-query';
 import { isOpenInvoice } from '../../lib/invoice-status';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
+import { WITHDRAW_NOTE } from '../../lib/withdraw-settlement';
 import { DbUuidSchema } from '../../lib/validation';
 import { paymentInfoEntries } from '../../lib/payment-info';
 import type { ChildDb } from '../../lib/child-db';
@@ -36,6 +37,8 @@ const ParentInvoiceItemSchema = z
      * 只回名稱，不回 `billingPeriodId`（allowlist）
      */
     billingPeriodName: z.string().nullable(),
+    /** 退班時減的那筆（#3300）：畫面寫「退班」不寫「折扣」。備註本身不給家長看 */
+    isWithdrawal: z.boolean(),
   })
   .openapi('ParentInvoiceItem');
 
@@ -175,6 +178,7 @@ function toParentInvoice(
           ? trialClassNames.get(invoice.id)
           : item.enrollmentId && classNames.get(item.enrollmentId)) || null,
       billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
+      isWithdrawal: item.type === 'adjustment' && !!item.note?.startsWith(WITHDRAW_NOTE),
     })),
     payments: invoice.payments.map((payment) => ({
       id: payment.id,

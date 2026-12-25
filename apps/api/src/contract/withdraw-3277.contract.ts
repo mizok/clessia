@@ -105,11 +105,19 @@ run('退班當天（#3277）', () => {
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
-  const withdraw = async (id: string, finishToday?: boolean) => {
-    const res = await send(`/api/enrollments/${id}/status`, 'PATCH', {
-      status: 'withdrawal',
-      notes: '搬家',
+  /** 退班視窗先問的那一包 */
+  const planOf = async (id: string) => {
+    const res = await app.request(`/api/enrollments/${id}/withdrawal`, {}, env);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { data: { lastDay: string; upcoming: string[] } }).data;
+  };
+  /** 照視窗的預設退；`finishToday`＝會上完再走 */
+  const withdraw = async (id: string, finishToday = false, lastDay?: string) => {
+    const res = await send(`/api/enrollments/${id}/withdrawal`, 'POST', {
+      lastDay: lastDay ?? (finishToday ? day : (await planOf(id)).lastDay),
       finishToday,
+      reason: '搬家',
+      invoices: [],
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
@@ -217,8 +225,7 @@ run('退班當天（#3277）', () => {
     await addSession(fx.math, '17:00', '18:00');
     expect((await scan()).status).toBe(201);
     expect(await records()).toEqual(['17:00 present']);
-    const today = await app.request(`/api/enrollments/${id}/withdrawal-today`, {}, env);
-    expect(await today.json()).toEqual({ data: { upcoming: ['17:00'] } });
+    expect((await planOf(id)).upcoming).toEqual(['17:00']);
 
     expect((await withdraw(id)).status).toBe(200);
     expect(await enrollment(id)).toEqual({
@@ -401,9 +408,11 @@ run('退班當天（#3277）', () => {
     const id = await enroll(fx.math, day);
     await addSession(fx.math, '17:00', '18:00');
     await scan();
-    expect(await withdraw(id)).toMatchObject({
+    // 視窗預設今天，不會一開就是錯的
+    expect((await planOf(id)).lastDay).toBe(day);
+    expect(await withdraw(id, false, yesterday)).toMatchObject({
       status: 400,
-      body: { error: 'WITHDRAW_BEFORE_START' },
+      body: { error: 'before-start' },
     });
     expect(await enrollment(id)).toMatchObject({ status: 'active', effective_to: null });
     expect(await records()).toEqual(['17:00 present']);
@@ -412,8 +421,7 @@ run('退班當天（#3277）', () => {
   it('停課的堂不算還沒開始的課', async () => {
     const id = await enroll(fx.math);
     await addSession(fx.math, '17:00', '18:00', 'cancelled');
-    const today = await app.request(`/api/enrollments/${id}/withdrawal-today`, {}, env);
-    expect(await today.json()).toEqual({ data: { upcoming: [] } });
+    expect((await planOf(id)).upcoming).toEqual([]);
     expect((await withdraw(id)).status).toBe(200);
     expect(await enrollment(id)).toMatchObject({ effective_to: day, last_day_until: null });
   });

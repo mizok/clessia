@@ -3,6 +3,7 @@ import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { NEVER, of, throwError } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
+import { WithdrawDialogComponent } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 
 import { ClassDetailPage } from './class-detail.page';
 import { ClassesService } from '@core/classes.service';
@@ -49,7 +50,6 @@ describe('ClassDetailPage', () => {
       }),
     ),
     updateStatus: vi.fn(),
-    withdrawalToday: vi.fn(),
     removal: vi.fn(() => of({ data: { blocked: null, invoices: [], lastClassWithCard: false } })),
     delete: vi.fn(),
   };
@@ -354,61 +354,32 @@ describe('ClassDetailPage', () => {
     expect(page.actionMenuItems().find((i) => i.label === '移除')?.danger).toBe(true);
   });
 
-  describe('退班（#3277）', () => {
-    const withdraw = (upcoming: string[], result: unknown) => {
-      const open = vi
-        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
-        .mockReturnValue({ onClose: of(result) } as never);
-      enrollmentsServiceMock.withdrawalToday.mockReturnValueOnce(of({ data: { upcoming } }));
-      enrollmentsServiceMock.updateStatus.mockReset().mockReturnValue(of({ data: {} }));
-      (component as unknown as { confirmWithdrawal(e: unknown): void }).confirmWithdrawal({
-        id: 'e1',
-        studentName: '甲',
-      });
-      return (open.mock.calls[0]![1]!.data as { choice?: { label: string } }).choice;
+  it('退班開共用的退班視窗；退成了提示還要收、可以退多少並重抓，關掉不動（#3300）', () => {
+    const e = { id: 'e1', studentName: '甲', className: '數學', status: 'active' };
+    const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+    const page = component as unknown as {
+      selectedEnrollment: { set: (v: unknown) => void };
+      actionMenuItems: () => { label?: string; command?: () => void }[];
     };
-
-    it('今天還有沒開始的課：多一題，預設不上了；選會上完再走才帶 true', () => {
-      const choice = withdraw(['17:00', '19:00'], { notes: '搬家', choice: 'finish' });
-      expect(choice).toMatchObject({
-        label: '今天 17:00、19:00 的課還沒開始',
-        options: [{ label: '不上了' }, { label: '會上完再走' }],
-      });
-      expect(enrollmentsServiceMock.updateStatus).toHaveBeenCalledWith(
-        'e1',
-        'withdrawal',
-        '搬家',
-        true,
-      );
-      withdraw(['17:00'], { notes: '搬家', choice: 'leave' });
-      expect(enrollmentsServiceMock.updateStatus).toHaveBeenCalledWith(
-        'e1',
-        'withdrawal',
-        '搬家',
-        false,
-      );
-    });
-
-    it('沒有這種課就不多問', () => {
-      expect(withdraw([], { notes: '搬家' })).toBeUndefined();
-    });
-
-    it('還沒上過課就退：指向移除', () => {
-      vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue({
-        onClose: of({ notes: 'x' }),
-      } as never);
-      enrollmentsServiceMock.withdrawalToday.mockReturnValueOnce(of({ data: { upcoming: [] } }));
-      enrollmentsServiceMock.updateStatus.mockReturnValue(
-        throwError(() => ({ error: { error: 'WITHDRAW_BEFORE_START' } })),
-      );
-      (component as unknown as { confirmWithdrawal(e: unknown): void }).confirmWithdrawal({
-        id: 'e1',
-        studentName: '甲',
-      });
-      expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: expect.stringContaining('請改用「移除」') }),
-      );
-    });
+    page.selectedEnrollment.set(e);
+    const withdraw = (result: unknown) => {
+      open.mockReturnValueOnce({ onClose: of(result) } as never);
+      enrollmentsServiceMock.list.mockClear();
+      page.actionMenuItems().find((i) => i.label === '退班')!.command!();
+      return enrollmentsServiceMock.list.mock.calls.length;
+    };
+    expect(withdraw(undefined)).toBe(0);
+    expect(open).toHaveBeenCalledWith(
+      WithdrawDialogComponent,
+      expect.objectContaining({ data: { enrollment: e } }),
+    );
+    expect(withdraw({ due: 2000, refund: 500 })).toBe(1);
+    expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: '已退班',
+        detail: '甲・數學。還要收 2,000 元。可以退 500 元，請到帳單記退費',
+      }),
+    );
   });
 
   describe('待繳費的「收款」（#3295）', () => {
@@ -562,13 +533,16 @@ describe('ClassDetailPage', () => {
 
     it('擋：只講原因，按了知道了也不移除', () => {
       const opened = remove({
-        blocked: { code: 'paid', message: '這筆報名收過錢，請改用退班或退費' },
+        blocked: { code: 'paid', message: '這筆報名收過錢，請有財務管理權限的人辦理退班或退費' },
         invoices: [],
         lastClassWithCard: false,
       });
       expect(opened).toMatchObject({
         header: '不能移除',
-        data: { message: '這筆報名收過錢，請改用退班或退費', rejectVisible: false },
+        data: {
+          message: '這筆報名收過錢，請有財務管理權限的人辦理退班或退費',
+          rejectVisible: false,
+        },
       });
       expect(enrollmentsServiceMock.delete).not.toHaveBeenCalled();
     });
@@ -618,13 +592,16 @@ describe('ClassDetailPage', () => {
       page().enrollments.set([{ id: 'e1' }]);
       enrollmentsServiceMock.delete.mockReturnValueOnce(
         throwError(() => ({
-          error: { error: 'attended', message: '這位學生已經來上過課，請改用退班' },
+          error: {
+            error: 'attended',
+            message: '這位學生已經來上過課，請有財務管理權限的人辦理退班',
+          },
         })),
       );
       page().confirmRemove({ id: 'e1', studentName: '甲' });
       expect(ids()).toEqual(['e1']);
       expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: '這位學生已經來上過課，請改用退班' }),
+        expect.objectContaining({ detail: '這位學生已經來上過課，請有財務管理權限的人辦理退班' }),
       );
     });
 

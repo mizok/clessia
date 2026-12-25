@@ -185,7 +185,8 @@ export function invoicePeriodLabel(
         if (item.periodMonth) return `${Number(item.periodMonth.slice(5, 7))} 月${type}`;
         // 試聽明細的 note 本身就是「試聽 2 堂 · 班名 · 12/10」（④），再包一層會「試聽（試聽…）」
         if (item.type === 'trial') return item.note ?? type;
-        return item.note ? `${type}（${item.note}）` : type;
+        // 退班的備註是算式，標題只要「退班」（#3300）
+        return item.note && type !== '退班' ? `${type}（${item.note}）` : type;
       }),
     ),
   ];

@@ -176,7 +176,6 @@ const PARAMS: Record<string, string> = {
   '/api/scores/student/{studentId}/summary studentId': '{student}',
   '/api/scores/class/{classId}/exam/{examId} classId': '{examClass}',
   '/api/scores/class/{classId}/exam/{examId} examId': '{academyExam}',
-  '/api/enrollments/{id}/withdrawal-today id': '{enrollment}',
   '/api/enrollments/{id}/removal id': '{enrollment}',
   '/api/enrollments/{id}/withdrawal id': '{enrollment}',
   '/api/invoices/{id} id': '{invoice}',

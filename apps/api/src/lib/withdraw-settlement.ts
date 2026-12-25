@@ -44,7 +44,8 @@ export interface SettlementInvoice {
 export interface SettlementMeal {
   readonly date: string;
   readonly unitPrice: number;
-  readonly invoiced: boolean;
+  /** 已經開進哪一張帳單；還沒開是 null */
+  readonly invoiceId: string | null;
 }
 
 export interface SettlementPlan {
@@ -139,7 +140,10 @@ export async function planSettlement(
   );
   const lastPresent = (present.rows[0] as { d: string | null }).d;
   const minDay = lastPresent ?? enrollment.effective_from;
-  const lastDay = input.lastDay ?? byDefault.effectiveTo;
+  // 今天才開始的人，「不上了」會早於報名日：預設就今天（還沒上過、也不會來的走移除）
+  const lastDay =
+    input.lastDay ??
+    (byDefault.effectiveTo < enrollment.effective_from ? today : byDefault.effectiveTo);
   if (lastDay < enrollment.effective_from) return { ok: false, reason: 'before-start' };
   if (lastDay > today) return { ok: false, reason: 'future' };
   if (lastDay < minDay) return { ok: false, reason: 'too-early' };
@@ -426,8 +430,9 @@ async function readMeals(
 ): Promise<SettlementMeal[]> {
   const { rows } = await db.query(
     `select m.meal_date::text as date, m.unit_price::int as unit_price,
-            m.invoice_item_id is not null as invoiced
+            ii.invoice_id
        from public.meal_records m
+       left join public.invoice_items ii on ii.id = m.invoice_item_id
       where m.org_id = $1::uuid and m.student_id = $2::uuid and m.ordered and m.chargeable
         and (m.meal_date > $3::date or m.meal_date = $4::date)
         and not exists (
@@ -449,11 +454,13 @@ async function readMeals(
       input.enrollmentId,
     ],
   );
-  return (rows as Array<{ date: string; unit_price: number; invoiced: boolean }>).map((r) => ({
-    date: r.date,
-    unitPrice: r.unit_price,
-    invoiced: r.invoiced,
-  }));
+  return (rows as Array<{ date: string; unit_price: number; invoice_id: string | null }>).map(
+    (r) => ({
+      date: r.date,
+      unitPrice: r.unit_price,
+      invoiceId: r.invoice_id,
+    }),
+  );
 }
 
 /** 選了之後這班要收多少 */
@@ -610,12 +617,25 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
     invoices: settled,
     mealsCancelled,
     attendanceCleared: cleared.rowCount ?? 0,
-    due: rest.reduce((n, r) => n + Math.max(0, r), 0),
+    due:
+      rest.reduce((n, r) => n + Math.max(0, r), 0) +
+      // 留著、還沒開進帳單的餐之後會收（視窗的合計同一個算法）
+      plan.meals
+        .filter((m) => m.invoiceId === null && !input.cancelMeals.includes(m.date))
+        .reduce((n, m) => n + m.unitPrice, 0),
     refund:
       rest.reduce((n, r) => n + Math.max(0, -r), 0) +
-      plan.refundable.reduce((n, i) => n + i.refund, 0),
+      plan.refundable.reduce((n, i) => n + i.refund, 0) +
+      // 繳清的那張裡也有取消的餐：一起可以退
+      plan.meals
+        .filter((m) => input.cancelMeals.includes(m.date))
+        .filter((m) => plan.refundable.some((i) => i.id === m.invoiceId))
+        .reduce((n, m) => n + m.unitPrice, 0),
   };
 }
+
+/** 退班減的那筆，備註開頭都是這個；家長端與帳單頁靠它把「折扣」寫成「退班」（web `invoiceItemLabel`） */
+export const WITHDRAW_NOTE = '退班：';
 
 async function lowerInvoice(
   db: PoolClient,
@@ -635,7 +655,7 @@ async function lowerInvoice(
   await db.query(
     `insert into public.invoice_items (invoice_id, type, enrollment_id, amount, note)
      values ($1, 'adjustment', $2, $3, $4)`,
-    [invoice.id, input.enrollmentId, to - invoice.amount, `退班：${why}`],
+    [invoice.id, input.enrollmentId, to - invoice.amount, `${WITHDRAW_NOTE}${why}`],
   );
 }
 

@@ -54,11 +54,7 @@ import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deact
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
-import {
-  FINISH_TODAY,
-  withdrawChoice,
-  withdrawFailure,
-} from '../../enrollments/withdraw-choice.util';
+import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
 
 @Component({
   selector: 'app-class-detail',
@@ -164,7 +160,7 @@ export class ClassDetailPage implements OnInit {
         items.push({
           label: '退班',
           icon: 'pi pi-sign-out',
-          command: () => this.confirmWithdrawal(e),
+          command: () => this.withdraw(e),
         });
       }
       items.push({
@@ -502,14 +498,9 @@ export class ClassDetailPage implements OnInit {
     });
   }
 
-  protected changeStatus(
-    enrollment: Enrollment,
-    status: EnrollmentStatus,
-    notes?: string,
-    finishToday?: boolean,
-  ): void {
+  protected changeStatus(enrollment: Enrollment, status: EnrollmentStatus, notes?: string): void {
     this.enrollmentsService
-      .updateStatus(enrollment.id, status, notes, finishToday)
+      .updateStatus(enrollment.id, status, notes)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
@@ -520,11 +511,11 @@ export class ClassDetailPage implements OnInit {
           });
           this.loadEnrollments({ rows: true });
         },
-        error: (err: unknown) => {
+        error: () => {
           this.messageService.add({
             severity: 'error',
             summary: '更新失敗',
-            detail: withdrawFailure(err),
+            detail: '請稍後再試',
           });
         },
       });
@@ -607,36 +598,19 @@ export class ClassDetailPage implements OnInit {
     });
   }
 
-  /** 先問伺服器今天還有沒有沒開始的課，有才多一題（#3277） */
-  private confirmWithdrawal(enrollment: Enrollment): void {
-    this.enrollmentsService
-      .withdrawalToday(enrollment.id)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: ({ data }) => this.openWithdrawal(enrollment, data.upcoming),
-        error: () =>
-          this.messageService.add({
-            severity: 'error',
-            summary: '沒有讀到今天的課',
-            detail: '可能是連線問題，請再按一次退班',
-          }),
-      });
-  }
-
-  private openWithdrawal(enrollment: Enrollment, upcoming: readonly string[]): void {
-    this.openConfirmDialog(
-      '退班',
+  private withdraw(enrollment: Enrollment): void {
+    openWithdrawal(
       {
-        message: `確定要讓「${enrollment.studentName}」退班嗎？`,
-        acceptLabel: '退班',
-        rejectLabel: '取消',
-        acceptSeverity: 'danger',
-        requireNotes: true,
-        choice: withdrawChoice(upcoming),
+        dialogs: this.dialogService,
+        container: this.overlayContainer,
       },
-      (notes, choice) =>
-        this.changeStatus(enrollment, 'withdrawal', notes, choice === FINISH_TODAY),
-    );
+      enrollment,
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((message) => {
+        this.messageService.add(message);
+        this.loadEnrollments({ rows: true });
+      });
   }
 
   /** 先問伺服器能不能移除、會動到哪些帳單，再開確認框（#3280） */

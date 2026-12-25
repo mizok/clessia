@@ -1,18 +1,30 @@
-import { Component, computed, input, linkedSignal, model } from '@angular/core';
+import { Component, computed, input, model, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TextareaModule } from 'primeng/textarea';
 
+import type {
+  WithdrawalPlan,
+  WithdrawalPlanInvoice,
+  WithdrawInput,
+} from '@core/enrollments.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import {
   invoiceOptions,
+  invoiceTitle,
   settle,
+  usageText,
   type InvoiceChoice,
-  type WithdrawalQuote,
-} from './withdrawal-quote';
+  type InvoiceOption,
+} from './withdrawal-options';
+
+/** `12/28（一）` */
+const dayLabel = (date: string) =>
+  `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}（${'日一二三四五六'[new Date(date).getUTCDay()]}）`;
 
 /**
- * 離開一個班要處理的事（R23，#3300）：最後上課日、還沒繳清的帳單、之後的餐、原因、總額。
+ * 離開一個班要處理的事（R23，#3300）：最後上課日、還沒繳清的帳單、可以退的、之後的餐、原因、總額。
  * 退班與轉班（#3299）共用這一塊，`mode` 只換字；沒有的項目不顯示。
+ * 日期一改由外層重問伺服器換 `plan`；選過的收法與餐留著。
  */
 @Component({
   selector: 'app-withdrawal-form',
@@ -20,26 +32,18 @@ import {
   templateUrl: './withdrawal-form.component.html',
 })
 export class WithdrawalFormComponent {
-  readonly quote = input.required<WithdrawalQuote>();
+  readonly plan = input.required<WithdrawalPlan>();
+  readonly subject = input.required<string>();
   readonly mode = input<'withdraw' | 'transfer'>('withdraw');
+  /** 這個日期不行的原因（伺服器給的） */
+  readonly dayError = input<string | null>(null);
+  readonly lastDay = model.required<string>();
+  readonly finishToday = model(false);
   readonly reason = model('');
 
-  readonly lastDay = linkedSignal(() => this.quote().lastDay);
-  readonly finishToday = linkedSignal({ source: this.quote, computation: () => false });
-  readonly choices = linkedSignal<Readonly<Record<string, InvoiceChoice>>>(() =>
-    Object.fromEntries(
-      this.quote().invoices.map((invoice) => [invoice.id, invoiceOptions(invoice)[0]!.value]),
-    ),
-  );
-  /** 沒勾＝照送照收。當天的餐通常已經訂了，預設不勾，由行政決定 */
-  readonly keptMeals = linkedSignal<ReadonlySet<string>>(
-    () =>
-      new Set(
-        this.quote()
-          .meals.filter((meal) => meal.isToday)
-          .map((meal) => meal.date),
-      ),
-  );
+  private readonly choices = signal<Readonly<Record<string, InvoiceChoice>>>({});
+  /** 改過的餐；沒改的照預設：今天的通常已經訂了，留著，之後的取消 */
+  private readonly mealPicks = signal<Readonly<Record<string, boolean>>>({});
 
   protected readonly pillClass =
     'flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-solid border-zinc-300 bg-white px-3 py-1 font-semibold text-zinc-900 has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset wide:min-h-10';
@@ -48,14 +52,12 @@ export class WithdrawalFormComponent {
     { value: true, label: '會上完再走' },
   ];
 
-  protected readonly askToday = computed(
-    () =>
-      this.lastDay() === this.quote().today &&
-      this.quote().attendedToday &&
-      this.quote().upcoming.length > 0,
-  );
+  protected readonly askToday = computed(() => {
+    const { today, startedToday, upcoming } = this.plan();
+    return this.lastDay() === today && startedToday && upcoming.length > 0;
+  });
   protected readonly dayHint = computed(() => {
-    const { today, upcoming } = this.quote();
+    const { today, upcoming } = this.plan();
     const times = upcoming.join('、');
     if (this.askToday()) return `今天 ${times} 還有課：`;
     if (times && this.lastDay() < today) {
@@ -64,57 +66,101 @@ export class WithdrawalFormComponent {
     if (times) return `今天 ${times} 的課會上完，明天起才算退班。`;
     return '錢算到這天，之後的缺席會清掉。';
   });
+  protected readonly reportText = computed(() => {
+    const reports = this.plan().pendingReports;
+    if (reports.length === 0) return null;
+    const each = reports.map(({ amount, last5 }) =>
+      [amount === null ? '沒寫金額' : this.money(amount), last5 && `末五碼 ${last5}`]
+        .filter(Boolean)
+        .join('，'),
+    );
+    return `家長回報已轉帳：${each.join('；')}。先到帳單對帳再辦${this.mode() === 'withdraw' ? '退班' : '轉班'}，金額才會對。`;
+  });
+
   protected readonly rows = computed(() =>
-    this.quote().invoices.map((invoice) => {
-      const options = invoiceOptions(invoice);
-      const picked = options.find((o) => o.value === this.choices()[invoice.id]) ?? options[0]!;
+    this.plan().open.map((invoice) => {
+      const picked = this.pickedOf(invoice);
       return {
         invoice,
-        options,
+        title: invoiceTitle(invoice),
+        usage: usageText(invoice),
+        options: invoiceOptions(invoice),
         picked,
-        paidText: invoice.paid > 0 ? `已繳 ${this.money(invoice.paid)}` : '還沒繳',
-        refund: invoice.paid - picked.amount,
+        paidText: invoice.netPaid > 0 ? `已繳 ${this.money(invoice.netPaid)}` : '還沒繳',
+        refund: invoice.netPaid - invoice.othersAmount - picked.amount,
       };
     }),
   );
   protected readonly refundRows = computed(() =>
-    this.quote().refunds.map((invoice) => ({ invoice, refund: invoice.paid - invoice.used })),
+    this.plan().refundable.map((invoice) => ({
+      invoice,
+      title: invoiceTitle(invoice),
+      usage: usageText(invoice),
+    })),
+  );
+  protected readonly mealRows = computed(() =>
+    this.plan().meals.map((meal) => ({
+      ...meal,
+      label: dayLabel(meal.date) + (meal.date === this.plan().today ? '（今天，已經訂了）' : ''),
+      cancelled: this.isCancelled(meal.date),
+    })),
+  );
+  /** 取消的餐有已經開進帳單的 */
+  protected readonly billedMeals = computed(() =>
+    this.mealRows().some((meal) => meal.cancelled && meal.invoiceId !== null),
   );
   protected readonly refundNext = computed(() =>
     this.mode() === 'withdraw' ? '退班後到帳單記退費。' : '可以抵新班的學費。',
   );
-  private readonly mealCharge = computed(() =>
-    this.quote()
-      .meals.filter((meal) => this.keptMeals().has(meal.date))
-      .reduce((sum, meal) => sum + meal.price, 0),
-  );
   /** 還要收或可以退的總額，外框放在底部列；沒有帳單也沒有餐就不寫 */
   readonly totalText = computed(() => {
-    const { invoices, refunds, meals } = this.quote();
-    if (![invoices, refunds, meals].some((list) => list.length > 0)) return null;
-    const settled = settle(invoices, this.choices(), this.mealCharge());
-    const { due } = settled;
-    const refund = settled.refund + this.refundRows().reduce((sum, row) => sum + row.refund, 0);
+    const { open, refundable, meals } = this.plan();
+    if (![open, refundable, meals].some((list) => list.length > 0)) return null;
+    const { due, refund } = settle(
+      this.plan(),
+      (invoice) => this.pickedOf(invoice),
+      (date) => this.isCancelled(date),
+    );
     const parts = [
       due > 0 ? `還要收 ${this.money(due)}` : '',
       refund > 0 ? `可以退 ${this.money(refund)}` : '',
     ].filter(Boolean);
     return parts.length > 0 ? parts.join('，') : '沒有要再收或要退的錢';
   });
+  /** 送給伺服器的那一包；`charge` 是畫面上看到的金額，不一樣伺服器會擋 */
+  readonly payload = computed<WithdrawInput>(() => ({
+    lastDay: this.lastDay(),
+    finishToday: this.askToday() && this.finishToday(),
+    reason: this.reason().trim(),
+    invoices: this.rows().map(({ invoice, picked }) => ({
+      id: invoice.id,
+      choice: picked.value,
+      charge: picked.amount,
+    })),
+    cancelMeals: this.mealRows()
+      .filter((meal) => meal.cancelled)
+      .map((meal) => meal.date),
+  }));
 
   protected choose(id: string, value: InvoiceChoice): void {
     this.choices.update((prev) => ({ ...prev, [id]: value }));
   }
 
   protected toggleMeal(date: string): void {
-    this.keptMeals.update((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(date)) next.add(date);
-      return next;
-    });
+    const cancelled = !this.isCancelled(date);
+    this.mealPicks.update((prev) => ({ ...prev, [date]: cancelled }));
   }
 
   protected money(amount: number): string {
     return `${amount.toLocaleString('en-US')} 元`;
+  }
+
+  private pickedOf(invoice: WithdrawalPlanInvoice): InvoiceOption {
+    const options = invoiceOptions(invoice);
+    return options.find((o) => o.value === this.choices()[invoice.id]) ?? options[0]!;
+  }
+
+  private isCancelled(date: string): boolean {
+    return this.mealPicks()[date] ?? date !== this.plan().today;
   }
 }

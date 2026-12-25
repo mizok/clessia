@@ -73,6 +73,7 @@ import {
   situationLine,
   subjectScoreText,
 } from './student-detail.util';
+import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
 import { DirectEnrollDialogComponent } from '../../enrollments/direct-enroll-dialog.component';
 import {
   CheckinBackfillDialogComponent,
@@ -592,6 +593,23 @@ export class StudentDetailPage implements OnInit {
         if (!updated) return;
         const id = this.route.snapshot.paramMap.get('id');
         if (id) this.loadEnrollments(id, { rows: true });
+      });
+  }
+
+  /** 退班（R23，#3300）：這裡只列進行中的報名，班在自己管的分校、有財務管理權限才有 */
+  protected withdraw(event: Event, enrollment: Enrollment): void {
+    event.stopPropagation();
+    openWithdrawal(
+      {
+        dialogs: this.dialogService,
+        container: this.overlayContainer,
+      },
+      enrollment,
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((message) => {
+        this.notice.set(message);
+        this.loadEnrollments(enrollment.studentId, { rows: true });
       });
   }
 

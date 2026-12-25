@@ -302,7 +302,8 @@ export interface WithdrawalPlan {
   pendingReports: { invoiceId: string; amount: number | null; last5: string | null }[];
   open: WithdrawalPlanInvoice[];
   refundable: (WithdrawalPlanInvoice & { refund: number })[];
-  meals: { date: string; unitPrice: number; invoiced: boolean }[];
+  /** `invoiceId`：已經開進哪一張；還沒開是 null */
+  meals: { date: string; unitPrice: number; invoiceId: string | null }[];
 }
 
 export interface WithdrawInput {
@@ -367,18 +368,11 @@ export class EnrollmentsService {
     status: EnrollmentStatus,
     notes?: string,
     /** 只給退班：今天還沒開始的課會上完再走（#3277） */
-    finishToday?: boolean,
   ): Observable<{ data: Enrollment }> {
     return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}/status`, {
       status,
       notes,
-      finishToday,
     });
-  }
-
-  /** 今天這班還沒開始的課（`HH:MM`）：退班視窗決定要不要問「不上了／會上完再走」（#3277） */
-  withdrawalToday(id: string): Observable<{ data: { upcoming: string[] } }> {
-    return this.http.get<{ data: { upcoming: string[] } }>(`${this.base}/${id}/withdrawal-today`);
   }
 
   /** 退班視窗要的帳單、餐、能選的日期；改日期就帶 `lastDay` 再問一次（#3300） */

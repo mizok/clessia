@@ -260,7 +260,7 @@ run('退班結算（#3300）', () => {
     return e;
   };
 
-  it('權限：沒有財務管理的看不到試算、退不了班，舊的改狀態入口也一樣；停權、恢復也要（R47）', async () => {
+  it('權限：沒有財務管理的看不到試算、退不了班，停權、恢復也要（R47）；改狀態的入口不收退班', async () => {
     const e = await term();
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
     expect(await quote(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
@@ -269,22 +269,18 @@ run('退班結算（#3300）', () => {
       const res = await send(`/api/enrollments/${e}/status`, 'PATCH', { status, notes: '出國' });
       return { status: res.status, error: ((await res.json()) as { error?: string }).error };
     };
-    const patch = await send(`/api/enrollments/${e}/status`, 'PATCH', {
-      status: 'withdrawal',
-      notes: '不上了',
-    });
-    expect(patch.status).toBe(403);
-    expect(await statusOf('enrollments', e)).toBe('active');
     expect(await setStatus('suspended')).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
     expect(await statusOf('enrollments', e)).toBe('active');
 
-    // 停權中的也恢復不了（R47）；有權限就兩個都可以
-    ctx.permissions = PERMISSIONS;
+    // 停權中的也恢復不了（R47）；有權限就兩個都可以，但退班一律走退班端點
+    ctx.permissions = [...PERMISSIONS];
+    expect((await setStatus('withdrawal')).status).toBe(400);
+    expect(await statusOf('enrollments', e)).toBe('active');
     expect((await setStatus('suspended')).status).toBe(200);
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
     expect(await setStatus('active')).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
     expect(await statusOf('enrollments', e)).toBe('suspended');
-    ctx.permissions = PERMISSIONS;
+    ctx.permissions = [...PERMISSIONS];
     expect((await setStatus('active')).status).toBe(200);
   });
 
@@ -564,8 +560,8 @@ run('退班結算（#3300）', () => {
     // 上過課那天、5 天後（美術有課）都不列
     const { data } = await quote(e, `?lastDay=${ago(5)}`);
     expect(data.meals).toEqual([
-      { date: ago(3), unitPrice: 80, invoiced: true },
-      { date: d(6), unitPrice: 80, invoiced: false },
+      { date: ago(3), unitPrice: 80, invoiceId: mealBill },
+      { date: d(6), unitPrice: 80, invoiceId: null },
     ]);
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3), d(5)] })).toMatchObject({
       status: 409,
@@ -573,6 +569,7 @@ run('退班結算（#3300）', () => {
     });
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
       status: 200,
+      data: { due: 80, refund: 0 }, // 6 天後那餐留著
     });
     expect((await invoiceOf(mealBill)).total).toBe(80);
     expect(
