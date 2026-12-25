@@ -795,7 +795,11 @@ app.openapi(
         case 'CLASS_NOT_FOUND':
           return c.json({ error: preconditions.error.message, code: 'CLASS_NOT_FOUND' }, 404);
         case 'CLASS_ENDED':
-          return c.json({ error: preconditions.error.message, code: 'CLASS_ENDED' }, 400);
+        case 'ENROLLMENT_AFTER_CLASS_END':
+          return c.json(
+            { error: preconditions.error.message, code: preconditions.error.code },
+            400,
+          );
         case 'SERVER_ERROR':
           return c.json({ error: preconditions.error.message, code: 'SERVER_ERROR' }, 500);
       }
@@ -1560,7 +1564,11 @@ app.openapi(
         case 'CLASS_NOT_FOUND':
           return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
         case 'CLASS_ENDED':
-          return c.json({ error: preconditions.error.message, code: 'CLASS_ENDED' }, 400);
+        case 'ENROLLMENT_AFTER_CLASS_END':
+          return c.json(
+            { error: preconditions.error.message, code: preconditions.error.code },
+            400,
+          );
         case 'SERVER_ERROR':
           return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
       }

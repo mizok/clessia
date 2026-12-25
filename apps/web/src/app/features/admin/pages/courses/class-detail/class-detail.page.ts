@@ -495,7 +495,7 @@ export class ClassDetailPage implements OnInit {
       showHeader: false,
       modal: true,
       appendTo: this.overlayContainer || 'body',
-      data: { classId: cls.id, className: cls.name },
+      data: { classId: cls.id, className: cls.name, endDate: cls.endDate },
     });
 
     ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {

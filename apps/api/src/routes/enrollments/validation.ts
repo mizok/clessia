@@ -1,7 +1,7 @@
 import { applyCampusFilter, type CampusScope } from '../../lib/campus-scope';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { classEndedError, isClassEnded } from '../../lib/session-roster';
+import { classEndedError, isPastClassEnd } from '../../lib/session-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
 
@@ -21,7 +21,7 @@ export interface EnrollmentPreconditionInput {
 
 export type EnrollmentPreconditionError =
   | { code: 'CLASS_NOT_FOUND'; message: string }
-  | { code: 'CLASS_ENDED'; message: string }
+  | { code: 'CLASS_ENDED' | 'ENROLLMENT_AFTER_CLASS_END'; message: string }
   | { code: 'SERVER_ERROR'; message: string };
 
 export interface StudentScheduleConflict {
@@ -97,10 +97,14 @@ export function findClassInScope(
   ).maybeSingle();
 }
 
-/** 班已結束（#3367）→ 400 的內容；還沒結束回 null。早一步講清楚用的，擋點在鎖班的交易裡 */
-export function endedError(cls: { readonly end_date?: string | null }) {
-  return cls.end_date && isClassEnded(cls.end_date, getCurrentTaipeiDateString())
-    ? classEndedError(cls.end_date)
+/** 班已結束（#3367）、開始日晚於結束日（#3392）→ 400 的內容；都不是回 null。早一步講清楚用的，擋點在鎖班的交易裡 */
+export function endedError(
+  cls: { readonly end_date?: string | null },
+  effectiveFrom = getCurrentTaipeiDateString(),
+) {
+  const today = getCurrentTaipeiDateString();
+  return isPastClassEnd(cls.end_date, effectiveFrom, today)
+    ? classEndedError(cls.end_date, today)
     : null;
 }
 
@@ -152,8 +156,8 @@ export async function checkEnrollmentPreconditions(
   }
 
   // 已結束先講，免得先跳撞課、選了「仍要報名」才被擋
-  const ended = endedError(cls);
-  if (ended) return { error: { code: 'CLASS_ENDED', message: ended.error }, conflicts: [] };
+  const ended = endedError(cls, input.effectiveFrom);
+  if (ended) return { error: { code: ended.code, message: ended.error }, conflicts: [] };
 
   // 名額不在這裡判斷：要跟寫入同一個交易、鎖住班級才算數，見 `lib/class-seats.ts`（#1726 Q9）
 

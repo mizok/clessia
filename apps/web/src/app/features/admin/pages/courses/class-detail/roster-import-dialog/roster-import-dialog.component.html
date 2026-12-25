@@ -99,10 +99,16 @@
             [ngModel]="effectiveFrom()"
             (ngModelChange)="effectiveFrom.set($event)"
             dateFormat="yy-mm-dd"
+            [maxDate]="maxDate"
             appendTo="body"
           />
           <span class="flex-[1_1_100%] text-xs leading-normal text-zinc-500">
             要讓學生出現在過去的課堂名單（例如補灌已經開跑的班），把日期往前調
+            @if (endText) {
+              <span data-testid="roster-import-max"
+                >；這班 {{ endText }} 結束，最晚選 {{ endText }}</span
+              >
+            }
           </span>
         </div>
 
