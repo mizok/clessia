@@ -1,14 +1,16 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
-import { DbUuidSchema } from '../lib/validation';
+import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { inOrg } from '../lib/org-scope';
 import {
   checkEnrollmentAttendance,
   checkEnrollmentCheckins,
   checkEnrollmentPreconditions,
+  endedError,
   findClassInScope,
   findEnrollmentInScope,
 } from './enrollments/validation';
@@ -47,6 +49,11 @@ import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guar
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
+import {
+  CURRENT_ENROLLMENT_STATUSES,
+  classEndedError,
+  currentEnrollmentOr,
+} from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -180,16 +187,18 @@ const CreateEnrollmentSchema = z
   })
   .openapi('CreateEnrollment');
 
+// 不收開始日（#3313）：收款後往前改，缺席跟著變多、帳單不變。畫面本來就沒有這個欄位；
+// 要改走 R18 移除原報名再重報。`.strict()`：還帶 effectiveFrom 來的回 400，不默默吞掉
 const UpdateEnrollmentSchema = z
   .object({
     billingMode: BillingModeSchema.nullable().optional(),
     feeTemplateId: DbUuidSchema.nullable().optional(),
     agreedAmount: z.number().int().min(0).nullable().optional(),
     adjustmentNote: z.string().nullable().optional(),
-    effectiveFrom: z.string().date().optional(),
     effectiveTo: z.string().date().nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })
+  .strict()
   .openapi('UpdateEnrollment');
 
 const UpdateEnrollmentStatusSchema = z
@@ -517,6 +526,14 @@ app.openapi(
           .enum(['true', 'false'])
           .optional()
           .transform((value) => (value === undefined ? undefined : value === 'true')),
+        /**
+         * 只留**結束日還沒過**的（#3311，結束當天還算）：班級詳情的名單用。報名到期不改 status，
+         * 不帶這條就會把已經結束的人當成還在班上。狀態照 `status` 或呼叫端自己挑（名單要列暫停的人）
+         */
+        current: z
+          .enum(['true', 'false'])
+          .optional()
+          .transform((value) => value === 'true'),
         page: z.coerce.number().int().min(1).default(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).default(20).optional(),
       }),
@@ -545,6 +562,7 @@ app.openapi(
       event,
       sort,
       hasInvoice,
+      current,
       page = 1,
       pageSize = 20,
     } = c.req.valid('query');
@@ -594,6 +612,8 @@ app.openapi(
       ? eventFilter(event, from, to, today)
       : buildPeriodFilter(from, to, today);
     if (periodFilter) query = query.or(periodFilter);
+    // 兩個 `or` 在 PostgREST 是 AND，不會吃掉期間條件
+    if (current) query = query.or(currentEnrollmentOr(today));
 
     const { data, count, error } = await query;
     if (error) return c.json({ error: error.message }, 500);
@@ -748,9 +768,8 @@ app.openapi(
     const firstInvoice = body.firstInvoice;
     const issuedAt = getCurrentTaipeiDateString();
 
-    if (firstInvoice.dueDate && firstInvoice.dueDate < issuedAt) {
-      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-    }
+    const dueError = dueBeforeIssueError(firstInvoice.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     const preconditions = await checkEnrollmentPreconditions({
       supabase,
@@ -766,6 +785,12 @@ app.openapi(
       switch (preconditions.error.code) {
         case 'CLASS_NOT_FOUND':
           return c.json({ error: preconditions.error.message, code: 'CLASS_NOT_FOUND' }, 404);
+        case 'CLASS_ENDED':
+        case 'ENROLLMENT_AFTER_CLASS_END':
+          return c.json(
+            { error: preconditions.error.message, code: preconditions.error.code },
+            400,
+          );
         case 'SERVER_ERROR':
           return c.json({ error: preconditions.error.message, code: 'SERVER_ERROR' }, 500);
       }
@@ -818,6 +843,8 @@ app.openapi(
     switch (r.status) {
       case 'not-found':
         return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(r.endDate), 400);
       case 'over-quota':
         return c.json(
           {
@@ -937,6 +964,10 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
         description: 'OK',
       },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '帶了不收的欄位（開始日不能改，#3313）',
+      },
       403: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: '議價／免費／改談定金額需要 manage_finance',
@@ -974,7 +1005,6 @@ app.openapi(
     if (body.feeTemplateId !== undefined) updates['fee_template_id'] = body.feeTemplateId;
     if (body.agreedAmount !== undefined) updates['agreed_amount'] = body.agreedAmount;
     if (body.adjustmentNote !== undefined) updates['adjustment_note'] = body.adjustmentNote;
-    if (body.effectiveFrom !== undefined) updates['effective_from'] = body.effectiveFrom;
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
 
@@ -1050,7 +1080,24 @@ app.openapi(
     },
     responses: {
       200: {
-        content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: EnrollmentSchema,
+              /**
+               * 恢復停權時班已經滿了（#3377，擁有者 12-25）：照樣恢復、不擋，回這個讓畫面提醒。
+               * `taken` 是恢復之前佔名額的人數（目前在班的正式＋待繳費，不含他）
+               */
+              warning: z
+                .object({
+                  code: z.literal('CLASS_FULL'),
+                  taken: z.number().int(),
+                  quota: z.number().int(),
+                })
+                .optional(),
+            }),
+          },
+        },
         description: 'OK',
       },
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
@@ -1078,12 +1125,28 @@ app.openapi(
 
     const { data: existing } = await supabase
       .from('enrollments')
-      .select('status')
+      .select('status, class_id, classes(max_students)')
       .eq('id', id)
       .eq('org_id', orgId)
       .single();
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
+
+    // 停權不佔名額；恢復時班滿只提醒、不擋（#3377）。人數口徑同列表（目前在班，#3311）
+    let warning: { code: 'CLASS_FULL'; taken: number; quota: number } | undefined;
+    const quota = (existing.classes as unknown as { max_students: number | null } | null)
+      ?.max_students;
+    if (existing.status === 'suspended' && status === 'active' && quota != null) {
+      const { count, error: countError } = await supabase
+        .from('enrollments')
+        .select('id', { count: 'exact', head: true })
+        .eq('org_id', orgId)
+        .eq('class_id', existing.class_id)
+        .in('status', CURRENT_ENROLLMENT_STATUSES)
+        .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
+      if (countError) return c.json({ error: countError.message }, 500);
+      if ((count ?? 0) >= quota) warning = { code: 'CLASS_FULL', taken: count ?? 0, quota };
+    }
 
     if (['withdrawal', 'void'].includes(existing.status)) {
       return c.json({ error: 'TERMINAL_STATE' }, 400);
@@ -1198,7 +1261,7 @@ app.openapi(
       });
     }
 
-    return c.json({ data: toEnrollmentResponse(data) }, 200);
+    return c.json({ data: toEnrollmentResponse(data), ...(warning ? { warning } : {}) }, 200);
   },
 );
 
@@ -1216,14 +1279,14 @@ app.openapi(
 const ProrationPreviewSchema = z
   .object({
     /**
-     * 月繳：`2026-03` 或 `2026-03-01` 都收。**跟 `billingPeriodId` 二擇一。**
+     * 月繳：`2026-03`。**跟 `billingPeriodId` 二擇一。**
      *
      * 第一版只吃 `billingPeriodId`，於是**月繳生根本叫不動這支** —— 而月繳是最常見、
      * 也最需要期中試算的族群（`billing_periods` 是期繳專用的表）。
      * 二擇一的形狀跟 `POST /api/billing-runs` 對齊：同一個概念在兩支端點上
      * 長不一樣的話，呼叫端遲早會把其中一支用錯。
      */
-    periodMonth: z.string().optional(),
+    periodMonth: YearMonthSchema.optional(),
     billingPeriodId: DbUuidSchema.optional(),
     effectiveFrom: z.string().date(),
     effectiveTo: z.string().date().nullable().optional(),
@@ -1419,6 +1482,12 @@ app.openapi(
       switch (preconditions.error.code) {
         case 'CLASS_NOT_FOUND':
           return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
+        case 'CLASS_ENDED':
+        case 'ENROLLMENT_AFTER_CLASS_END':
+          return c.json(
+            { error: preconditions.error.message, code: preconditions.error.code },
+            400,
+          );
         case 'SERVER_ERROR':
           return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
       }
@@ -1461,6 +1530,8 @@ app.openapi(
     switch (outcome.status) {
       case 'not-found':
         return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(outcome.endDate), 400);
       case 'over-quota':
         // 帶數字才有辦法告訴使用者超了幾個 —— 只說「已達上限」等於要他自己去數
         return c.json(
@@ -1786,6 +1857,8 @@ app.openapi(
     switch (outcome.status) {
       case 'not-found':
         return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(outcome.endDate), 400);
       case 'over-quota':
         return c.json({ error: '人數已達上限', code: 'OVER_QUOTA' }, 400);
       case 'invalid-fee-template':
@@ -1837,6 +1910,10 @@ app.openapi(
         content: { 'application/json': { schema: BatchMatchResponseSchema } },
         description: 'OK',
       },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '班已結束（CLASS_ENDED）',
+      },
       404: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: 'Class not found',
@@ -1863,6 +1940,8 @@ app.openapi(
 
     if (classError) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
     if (!classData) return c.json({ error: 'CLASS_NOT_FOUND' }, 404);
+    const ended = endedError(classData);
+    if (ended) return c.json(ended, 400);
 
     const { data: enrolled, error: enrolledError } = await supabase
       .from('enrollments')

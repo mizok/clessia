@@ -69,29 +69,30 @@ function invoiceRow(f: InvoiceFixture) {
 }
 
 /**
- * 這支 handler 打兩支查詢（`payment_records` 與 `invoices`），各自
- * `select().eq().gte().lte()` 之後被 await。替身照表回資料，**不模擬任何過濾** ——
+ * 這支 handler 打兩支查詢（`payment_records` 與 `invoices`）。替身照表回資料，**不模擬任何過濾** ——
  * 分校那條是在應用層篩的，替身照實回全部才驗得到它有沒有真的擋掉。
+ * 只模擬 `max_rows`：一次最多回 1000 列、`range` 切頁（#3226）；`failFrom` 起的那一頁讀取失敗。
  */
-function fakeSupabase(invoices: ReturnType<typeof invoiceRow>[], payments: unknown[] = []) {
-  const make = (rows: unknown[]) => {
-    const builder: Record<string, unknown> = {};
-    const chain = () => builder as never;
-    Object.assign(builder, {
-      select: () => chain(),
-      eq: () => chain(),
-      gte: () => chain(),
-      lte: () => chain(),
-      order: () => chain(),
-      then: (resolve: (value: { data: unknown[]; error: null }) => unknown) =>
-        resolve({ data: rows, error: null }),
-    });
-    return builder;
+function fakeTable(rows: unknown[], failFrom = Infinity) {
+  let from = 0;
+  let to = Infinity;
+  const builder: Record<string, unknown> = {
+    range: (a: number, b: number) => ((from = a), (to = b), builder),
+    then: (resolve: (value: unknown) => unknown) =>
+      resolve(
+        from >= failFrom
+          ? { data: null, error: { message: 'boom' } }
+          : { data: rows.slice(from, Math.min(to + 1, from + 1000)), error: null },
+      ),
   };
+  for (const op of ['select', 'eq', 'gte', 'lte', 'order']) builder[op] = () => builder;
+  return builder;
+}
 
+function fakeSupabase(invoices: ReturnType<typeof invoiceRow>[], payments: unknown[] = []) {
   return {
     from: (table: string) =>
-      make(table === 'invoices' ? invoices : table === 'payment_records' ? payments : []),
+      fakeTable(table === 'invoices' ? invoices : table === 'payment_records' ? payments : []),
   };
 }
 
@@ -391,16 +392,12 @@ describe('GET /api/reports/revenue.csv —— 備註的公式注入被跳脫（#
         campusName: '中正分校',
       }),
     };
-    const make = (rows: unknown[]) => {
-      const b: Record<string, unknown> = {};
-      for (const op of ['select', 'eq', 'gte', 'lte', 'order']) b[op] = () => b;
-      b['then'] = (resolve: (v: unknown) => unknown) => resolve({ data: rows, error: null });
-      return b;
-    };
     const app = new Hono();
     app.use('*', async (c, next) => {
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
-      set('supabase', { from: (t: string) => make(t === 'payment_records' ? [payment] : []) });
+      set('supabase', {
+        from: (t: string) => fakeTable(t === 'payment_records' ? [payment] : []),
+      });
       set('orgId', ORG);
       set('userId', 'user-1');
       set('roles', ['admin']);
@@ -600,5 +597,60 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
       `/revenue?dateFrom=2026-09-01&dateTo=2026-09-30&courseId=${MATH}`,
     );
     expect(((await res.json()) as { summary: Figures }).summary.billed).toBe(3000);
+  });
+});
+
+/** #3226：區間內超過 1000 筆不能靜默少算；讀到一半失敗不能回半套數字 */
+describe('GET /api/reports —— 超過 1000 筆與讀取失敗（#3226）', () => {
+  const N = 2300;
+  const one = invoiceRow({
+    id: 'inv',
+    issuedAt: '2026-09-01',
+    dueDate: null,
+    amount: 10,
+    paid: 0,
+    campusId: CAMPUS_MINE,
+    campusName: '中正分校',
+  });
+  const payment = { kind: 'payment', amount: 7, paid_at: '2026-09-05', note: null, invoices: one };
+
+  const get = (path: string, fail: { invoices?: number; payment_records?: number } = {}) => {
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', {
+        from: (t: 'invoices' | 'payment_records') =>
+          fakeTable(Array(N).fill(t === 'invoices' ? one : payment), fail[t]),
+      });
+      set('orgId', ORG);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', reportsRoute as unknown as Hono);
+    return app.request(`${path}?dateFrom=2026-09-01&dateTo=2026-09-30`);
+  };
+
+  it('2300 張帳單、2300 筆收款：彙總與 CSV 一筆不漏', async () => {
+    const { summary } = (await (await get('/revenue')).json()) as { summary: Figures };
+    expect(summary).toMatchObject({ billed: 23000, received: 16100 });
+    const lines = (await (await get('/revenue.csv')).text()).trim().split('\r\n');
+    // 標題＋N 筆＋最後一列註明（R34，#3371）
+    expect(lines).toHaveLength(N + 2);
+    expect(lines.at(-1)).toBe('時間為台灣時間');
+  });
+
+  it.each([
+    ['帳單第 3 頁', '/revenue', { invoices: 2000 }],
+    ['收款第 1 頁', '/revenue', { payment_records: 0 }],
+    ['CSV 收款第 2 頁', '/revenue.csv', { payment_records: 1000 }],
+  ])('%s 讀取失敗 → 500，不回數字', async (_label, path, fail) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await get(path, fail);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      error: '讀取營收資料失敗，請稍後再試',
+      code: 'DB_ERROR',
+    });
+    vi.restoreAllMocks();
   });
 });

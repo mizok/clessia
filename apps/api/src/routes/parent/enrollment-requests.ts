@@ -8,6 +8,7 @@ import { pickPaymentInfo } from '../../lib/payment-info';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
+import { endedError } from '../enrollments/validation';
 
 /**
  * 家長端報名申請（#1119；specs/parent/enrollment.md、rules/enrollment-rules.md 1）。
@@ -67,10 +68,7 @@ const CreateSchema = z
   .object({
     studentId: DbUuidSchema,
     classId: DbUuidSchema,
-    preferredStartDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    preferredStartDate: z.string().date().optional(),
     note: z.string().max(500).optional(),
     /**
      * 繳費週期（#1727 Q1 (b)）：只收月繳／期繳 —— 堂數制是行政議定的，家長不能選（計畫席 10-19 B (b)）。
@@ -249,6 +247,10 @@ app.openapi(
           '已送出（pending）；送出當下額滿 → 自動登記候補（status=waitlist，擁有者 12-08）',
         content: { 'application/json': { schema: EnrollmentRequestSchema } },
       },
+      400: {
+        description: 'ENROLLMENT_AFTER_CLASS_END：期望開始日晚於班的結束日',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       403: {
         description: '不是家長、或不是自己的孩子',
         content: { 'application/json': { schema: ErrorSchema } },
@@ -284,6 +286,13 @@ app.openapi(
     if (!isEnrollableClass(klass, getCurrentTaipeiDateString(), false)) {
       return c.json({ error: '這個班目前不開放報名', code: 'CLASS_NOT_OPEN' }, 409);
     }
+
+    // 開始日晚於班的結束日＝一堂都上不到（#3392；核准那邊也擋，這裡先講，免得送出後才被退）
+    const ended = endedError(
+      { end_date: klass['end_date'] as string | null },
+      body.preferredStartDate,
+    );
+    if (ended) return c.json(ended, 400);
 
     const [enrolled, open, seats] = await Promise.all([
       childDb

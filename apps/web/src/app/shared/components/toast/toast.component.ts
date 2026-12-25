@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MessageService, type ToastMessageOptions } from 'primeng/api';
+import { motionMs } from '@shared/utils/motion.util';
 
 type Kind = 'success' | 'error' | 'warn' | 'info';
 
@@ -30,7 +31,8 @@ const ICON_PATH: Record<Kind, string> = {
   info: 'M8 7.2v3.8M8 5h.01',
 };
 
-const LEAVE_MS = 160;
+/** 退場動畫跑完才移除，多留一格的餘裕 */
+const LEAVE_SLACK_MS = 20;
 const MAX = 3;
 
 interface Item {
@@ -84,7 +86,7 @@ interface Clock {
     >
       @for (t of items(); track t.id) {
         <div
-          class="toast pointer-events-auto flex min-h-11 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-200 pl-4 text-base font-medium text-zinc-900 shadow-[0_14px_32px_-12px_rgb(26_22_20/38%),0_2px_6px_-2px_rgb(26_22_20/12%)] transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] starting:translate-y-3 starting:opacity-0 data-leaving:translate-y-1.5 data-leaving:opacity-0 data-leaving:duration-[140ms] data-leaving:ease-[cubic-bezier(0.4,0,1,1)] motion-reduce:starting:translate-y-0 motion-reduce:data-leaving:translate-y-0"
+          class="toast pointer-events-auto flex min-h-11 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-200 pl-4 text-base font-medium text-zinc-900 shadow-[0_14px_32px_-12px_rgb(26_22_20/38%),0_2px_6px_-2px_rgb(26_22_20/12%)] transition-[opacity,translate] duration-(--motion-enter) ease-[cubic-bezier(0.23,1,0.32,1)] starting:translate-y-3 starting:opacity-0 data-leaving:translate-y-1.5 data-leaving:opacity-0 data-leaving:duration-(--motion-exit) data-leaving:ease-[cubic-bezier(0.4,0,1,1)] motion-reduce:starting:translate-y-0 motion-reduce:data-leaving:translate-y-0"
           [class.pr-4]="!hasAction(t)"
           [class.pr-2]="hasAction(t)"
           [class.py-2]="!!t.detail"
@@ -237,7 +239,7 @@ export class ToastComponent {
     clearTimeout(this.clocks.get(id)?.timer);
     this.clocks.delete(id);
     this.items.update((list) => list.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
-    setTimeout(() => this.remove(id), LEAVE_MS);
+    setTimeout(() => this.remove(id), motionMs('--motion-exit') + LEAVE_SLACK_MS);
   }
 
   private remove(id: number): void {

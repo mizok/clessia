@@ -115,6 +115,7 @@ describe('FeeTemplatesComponent', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(FeeTemplatesComponent);
     fixture.componentRef.setInput('page', { label: '費用方案管理' });
     component = fixture.componentInstance;
@@ -856,5 +857,39 @@ describe('FeeTemplatesComponent', () => {
         '2026 上學期 + 暑假',
       );
     });
+  });
+
+  // #3204 手機減法：手機沒有貼底欄，動作收進 ⋯；桌機照舊
+  describe('手機減法（#3204）', () => {
+    it('手機沒有底部主動作，⋯ 裡是新增價目表、新增期制、操作紀錄；桌機照舊', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('.page-actions__dock')).toBeNull();
+      const more = root.querySelector('[data-testid="fee-templates-page-menu-mobile"]')!;
+      expect(more.classList).toContain('min-[640.02px]:hidden');
+      expect(more.querySelector('button')!.getAttribute('aria-label')).toBe('更多動作');
+      const items = component['mobileMenuItems'] as { label: string }[];
+      expect(items.map((i) => i.label)).toEqual(['新增價目表', '新增期制', '操作紀錄']);
+      expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '新增價目表',
+      );
+      expect(root.querySelector('app-audit-log-button')!.classList).toContain(
+        'max-[640.02px]:[&_button]:hidden',
+      );
+    });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(FeeTemplatesComponent);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobileMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

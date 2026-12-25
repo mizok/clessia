@@ -5,10 +5,11 @@ import type { AppEnv } from '../index';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { teacherCanReadEvent } from '../lib/attendance-read-scope';
-import { sessionSummarySelect, summariseSessions } from '../lib/session-summary';
+import { sessionSummarySelect, summariseSessionsWithArrived } from '../lib/session-summary';
 import { annotateArrivals, checkinCoversSession } from '../lib/session-arrivals';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
+import { queueArrivalCancel, queueArrivalNotice } from '../lib/notify-arrival';
 import { completeTakenSessions } from '../lib/session-completion';
 import { resolveRecordedByRole } from '../lib/recorded-by-role';
 import {
@@ -16,11 +17,12 @@ import {
   leaveCoversSession,
   toLeaveWindow,
 } from '../lib/leave-covers-session';
-import { buildStudentDay, leavesTouchingSessions } from '../lib/student-day';
+import { splitReplacedRecords } from '../lib/leave-attendance';
+import { buildStudentDay } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
-import { toSessionRows } from '../lib/cancelled-session';
+import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import { isEnrolledOn, ENROLLED_STATUSES, ENROLLED_STATUS_OR } from '../lib/session-roster';
-import { trialStudentsOfSession } from '../lib/trial-roster';
+import { trialSessionsOfStudentOn, trialStudentsOfSession } from '../lib/trial-roster';
 import { formatAuditSessionResourceName, logAudit } from '../utils/audit';
 import {
   teacherAttendanceWriteAccess,
@@ -35,6 +37,7 @@ function teacherWriteDenied(access: Exclude<TeacherAttendanceWriteAccess, 'ok'>)
 }
 import { applyCampusFilter, getCampusScope } from '../lib/campus-scope';
 import { resourceCampusAllowed } from '../lib/campus-write-guard';
+import { outOfCampusScope } from './students/read-scope';
 import {
   ATTENDANCE_SELECT,
   flattenAttendanceRow,
@@ -59,6 +62,9 @@ import type {
   RosterEnrollmentRow,
   StudentDayEnrollmentRow,
 } from './attendance/rows';
+
+/** R3 A（#3229）：停課堂一律不收出勤寫入，恢復上課後才點（rules/session-status-rules.md） */
+const SESSION_CANCELLED = { error: '這堂課已停課，恢復上課後才能點名', code: 'SESSION_CANCELLED' };
 
 const AttendanceStatusSchema = z
   .enum(['present', 'absent', 'on_leave'])
@@ -93,7 +99,12 @@ const AttendanceRecordSchema = z
 
 const AttendanceListResponseSchema = z
   .object({
-    data: z.array(AttendanceRecordSchema),
+    data: z.array(
+      AttendanceRecordSchema.extend({
+        /** 這筆所在的分校是不是呼叫者能改的。查單一學生會給別校的紀錄，那些是 false（#3279） */
+        canEdit: z.boolean(),
+      }),
+    ),
     meta: z.object({
       total: z.number(),
       page: z.number(),
@@ -397,8 +408,8 @@ app.openapi(
       query: z.object({
         campusId: DbUuidSchema.optional(),
         studentId: DbUuidSchema.optional(),
-        dateFrom: z.string().optional(),
-        dateTo: z.string().optional(),
+        dateFrom: z.string().date().optional(),
+        dateTo: z.string().date().optional(),
         status: AttendanceStatusSchema.optional(),
         page: z.coerce.number().min(1).default(1).optional(),
         pageSize: z.coerce.number().min(1).max(100).default(20).optional(),
@@ -434,7 +445,12 @@ app.openapi(
     if (status) query = query.eq('status', status);
     if (dateFrom) query = query.gte('events.event_date', dateFrom);
     if (dateTo) query = query.lte('events.event_date', dateTo);
-    query = applyCampusFilter(query, 'events.campus_id', getCampusScope(c), campusId);
+    // 查單一學生：打得開這個人就看得到他全部分校的紀錄（R17，#3279），範圍判斷跟學生頁同一支；
+    // 沒帶學生＝整間分校的名單，維持只給自己分校
+    const scope = getCampusScope(c);
+    const wholeStudent =
+      studentId !== undefined && !(await outOfCampusScope(supabase, orgId, studentId, scope));
+    query = applyCampusFilter(query, 'events.campus_id', wholeStudent ? null : scope, campusId);
 
     const from = (page - 1) * pageSize;
     query = query.range(from, from + pageSize - 1).order('created_at', { ascending: false });
@@ -450,7 +466,10 @@ app.openapi(
     const total = count ?? 0;
     return c.json(
       {
-        data: rows.map(toAttendanceResponse),
+        data: rows.map((row) => ({
+          ...toAttendanceResponse(row),
+          canEdit: resourceCampusAllowed(scope, row.campus_id),
+        })),
         meta: { total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
       },
       200,
@@ -511,6 +530,7 @@ app.openapi(
         description: '建立的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
   }),
@@ -524,15 +544,15 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('event_date, campus_id, sessions(id, class_id)')
+      .select('event_date, campus_id, sessions(id, class_id, status)')
       .eq('id', body.eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<{
       event_date: string;
       campus_id: string | null;
       sessions:
-        | { id: string; class_id: string | null }
-        | Array<{ id: string; class_id: string | null }>
+        | { id: string; class_id: string | null; status: string }
+        | Array<{ id: string; class_id: string | null; status: string }>
         | null;
     }>;
 
@@ -554,6 +574,9 @@ app.openapi(
       eventId: body.eventId,
     });
     if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
+    if (toSessionRows(ev.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
+    }
 
     // **範圍之二：這位學生在不在這堂的名單上**（#3225）。少了這段，老師在自己的課上換一個 studentId
     // 就能替別班、甚至別機構的學生建出勤紀錄——而出勤是扣堂上游。管理員同一條
@@ -671,6 +694,7 @@ app.openapi(
       },
       400: { description: '參數錯誤' },
       403: { description: '無權限' },
+      409: { description: '這堂課已停課' },
     },
   }),
   async (c) => {
@@ -708,6 +732,9 @@ app.openapi(
       eventId: eventId,
     });
     if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
+    if (toSessionRows(ev.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
+    }
 
     const classId = ev.sessions?.[0]?.class_id;
     const eventDate = ev.event_date;
@@ -833,6 +860,18 @@ app.openapi(
       }));
     }
 
+    // 補寫會蓋掉刷卡寫的出席時，記住原值（#3228）；其餘照舊一次寫完
+    const inferred = await splitReplacedRecords(supabase, orgId, inferredLeaveRecords, 'system');
+    if (inferred.error) {
+      return c.json({ error: '儲存出勤失敗', message: inferred.error.message }, 500);
+    }
+    if (inferred.replacing.length > 0) {
+      const { error } = await supabase
+        .from('attendance_records')
+        .upsert(inferred.replacing, { onConflict: 'event_id,student_id' });
+      if (error) return c.json({ error: '儲存出勤失敗', message: error.message }, 500);
+    }
+
     const records = [
       ...updates.map((u) => ({
         org_id: orgId,
@@ -842,7 +881,7 @@ app.openapi(
         recorded_by: userId,
         recorded_by_role: resolveRecordedByRole(c.get('roles') ?? []),
       })),
-      ...inferredLeaveRecords,
+      ...inferred.plain,
     ];
 
     const { error: upsertError } = await supabase
@@ -896,7 +935,7 @@ app.openapi(
 
     // `records.length` 不是 `updates.length` —— 補寫的請假紀錄也是真的寫進去的筆數，
     // 少算等於告訴老師「存了 2 筆」但資料庫其實動了 3 筆。
-    return c.json({ updated: records.length, takenAt }, 200);
+    return c.json({ updated: records.length + inferred.replacing.length, takenAt }, 200);
   },
 );
 
@@ -916,6 +955,7 @@ app.openapi(
         description: '更新後的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
   }),
@@ -930,7 +970,7 @@ app.openapi(
 
     const { data: existing } = (await supabase
       .from('attendance_records')
-      .select('event_id, events(event_date, campus_id)')
+      .select('event_id, events(event_date, campus_id, sessions(status))')
       .eq('id', id)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<RecordEventRef>;
@@ -956,6 +996,9 @@ app.openapi(
       eventId: existing.event_id,
     });
     if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
+    if (toSessionRows(existing.events?.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
+    }
 
     const existingEventDate = existing.events?.event_date;
     if (existingEventDate && existingEventDate > getCurrentTaipeiDateString()) {
@@ -1059,9 +1102,9 @@ app.openapi(
     summary: '取得課堂出勤摘要列表（by 日期）',
     request: {
       query: z.object({
-        date: z.string().optional(),
-        dateFrom: z.string().optional(),
-        dateTo: z.string().optional(),
+        date: z.string().date().optional(),
+        dateFrom: z.string().date().optional(),
+        dateTo: z.string().date().optional(),
         campusId: DbUuidSchema.optional(),
         courseIds: z.string().optional(),
         classIds: z.string().optional(),
@@ -1225,9 +1268,8 @@ app.openapi(
     if (!pool) return c.json({ error: '查詢課堂失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const annotated = await annotateArrivals(
       supabase,
-      pool,
       orgId,
-      await summariseSessions(pool, orgId, sessions),
+      await summariseSessionsWithArrived(pool, orgId, sessions),
     );
     if (annotated.error)
       return c.json({ error: '讀取出勤模式失敗', message: annotated.error.message }, 500);
@@ -1278,7 +1320,9 @@ app.openapi(
     request: {
       query: z.object({
         studentId: DbUuidSchema,
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        date: z.string().date(),
+        /** 連試聽的堂一起列（櫃台代刷用，#3230）；請假預覽不帶 —— 試聽不能請假 */
+        withTrial: z.enum(['true']).optional(),
       }),
     },
     responses: {
@@ -1296,6 +1340,9 @@ app.openapi(
                     startTime: z.string().nullable(),
                     endTime: z.string().nullable(),
                     className: z.string(),
+                    campusId: z.string().nullable(),
+                    /** 跨校學生才有（#3279） */
+                    campusName: z.string().nullable(),
                     cancelled: z.boolean(),
                     attendance: z.string().nullable(),
                     existingLeave: z
@@ -1328,47 +1375,47 @@ app.openapi(
   async (c) => {
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
-    const { studentId, date } = c.req.valid('query');
+    const { studentId, date, withTrial } = c.req.valid('query');
 
-    // 分校範圍照 middleware 的結果收斂（c1）：受限管理員只看得到自己分校的班
-    let enrollmentQuery = supabase
-      .from('enrollments')
-      .select('class_id, effective_from, effective_to, classes!inner(name, campus_id)')
-      .eq('org_id', orgId)
-      .eq('student_id', studentId)
-      .eq('status', 'active');
-    enrollmentQuery = applyCampusFilter(enrollmentQuery, 'classes.campus_id', getCampusScope(c));
-
-    const { data: enrollmentRows, error: enrollmentError } = await enrollmentQuery;
+    // 看單一學生（R17，#3279）：打得開這個人就給他全部分校的課；整個人都不在範圍內照舊是空的
+    const scope = getCampusScope(c);
+    const [{ data: enrollmentRows, error: enrollmentError }, hidden] = await Promise.all([
+      supabase
+        .from('enrollments')
+        .select(
+          'class_id, effective_from, effective_to, classes!inner(name, campus_id, campuses(name))',
+        )
+        .eq('org_id', orgId)
+        .eq('student_id', studentId)
+        .in('status', ENROLLED_STATUSES)
+        .or(ENROLLED_STATUS_OR),
+      outOfCampusScope(supabase, orgId, studentId, scope),
+    ]);
     if (enrollmentError) return c.json({ error: enrollmentError.message }, 500);
-    // 範圍內的學生 —— 只有「已套分校範圍的在籍查詢」撈得到他，這份名單才不是空的。
-    // 請假單沒有分校欄位，它的範圍就是這一份（跟 GET /api/leaves 列表同一個定義）
-    const scopedStudentIds = (enrollmentRows ?? []).length > 0 ? [studentId] : [];
 
-    const enrollments = ((enrollmentRows ?? []) as unknown as StudentDayEnrollmentRow[]).map(
-      (row) => ({
-        classId: row['class_id'] as string,
-        className: (row['classes']?.name as string | undefined) ?? '',
-        effectiveFrom: row['effective_from'] as string,
-        effectiveTo: (row['effective_to'] as string | null) ?? null,
-      }),
-    );
-    if (enrollments.length === 0) {
+    const rows = hidden ? [] : ((enrollmentRows ?? []) as unknown as StudentDayEnrollmentRow[]);
+    // 在兩間以上分校上課、或有呼叫者管不到的分校：每堂標校名
+    const crossCampus =
+      new Set(rows.map((row) => row['classes']?.campus_id)).size > 1 ||
+      rows.some((row) => !resourceCampusAllowed(scope, row['classes']?.campus_id));
+    const enrollments = rows.map((row) => ({
+      classId: row['class_id'] as string,
+      className: (row['classes']?.name as string | undefined) ?? '',
+      campusId: (row['classes']?.campus_id as string | undefined) ?? null,
+      campusName: crossCampus ? (row['classes']?.campuses?.name ?? null) : null,
+      effectiveFrom: row['effective_from'] as string,
+      effectiveTo: (row['effective_to'] as string | null) ?? null,
+    }));
+    const trials = withTrial
+      ? await trialSessionsOfStudentOn(supabase, orgId, studentId, date)
+      : { data: [], error: null };
+    if (trials.error) return c.json({ error: trials.error.message }, 500);
+    const trialSessions = trials.data.filter((s) => resourceCampusAllowed(scope, s.campusId));
+    if (enrollments.length === 0 && trialSessions.length === 0) {
       return c.json({ data: { date, sessions: [], nextSession: null } }, 200);
     }
 
     const classIds = [...new Set(enrollments.map((e) => e.classId))];
-
-    // #970：每一支都**自己**帶範圍，不靠組裝端「以 sessions 為骨幹、其他只當查表」——
-    // 否則哪天有人把 records／leaves 直接放進回應，就是跨分校可見，而那次 diff 不會碰到範圍
-    let recordsQuery = supabase
-      .from('attendance_records')
-      .select('event_id, status, events!inner(event_date, campus_id)')
-      .eq('org_id', orgId)
-      .eq('student_id', studentId)
-      .eq('events.event_date', date);
-    // 跟 GET /api/attendance 同一個寫法：出勤的分校就是課堂事件的分校
-    recordsQuery = applyCampusFilter(recordsQuery, 'events.campus_id', getCampusScope(c));
 
     const [sessionsResult, recordsResult, leavesResult, upcomingResult] = await Promise.all([
       supabase
@@ -1377,12 +1424,17 @@ app.openapi(
         .eq('org_id', orgId)
         .in('class_id', classIds)
         .eq('session_date', date),
-      recordsQuery,
+      supabase
+        .from('attendance_records')
+        .select('event_id, status, events!inner(event_date)')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId)
+        .eq('events.event_date', date),
       supabase
         .from('leave_requests')
         .select(LEAVE_WINDOW_COLUMNS)
         .eq('org_id', orgId)
-        .in('student_id', scopedStudentIds)
+        .eq('student_id', studentId)
         .lte('start_date', date)
         .gte('end_date', date),
       supabase
@@ -1413,16 +1465,12 @@ app.openapi(
       date,
       enrollments,
       sessions,
+      trialSessions,
       records: ((recordsResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
         eventId: row['event_id'] as string,
         status: row['status'] as string,
       })),
-      // 只留蓋到範圍內課堂的那幾張 —— 同一個學生在他校的假不進來（#970）
-      leaves: leavesTouchingSessions(
-        ((leavesResult.data ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow),
-        sessions,
-        date,
-      ),
+      leaves: ((leavesResult.data ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow),
       upcoming: ((upcomingResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
         classId: row['class_id'] as string,
         date: row['session_date'] as string,
@@ -1494,8 +1542,7 @@ app.openapi(
     // 在籍判定走 `isEnrolledOn`（#950）—— 跟課堂列表的在籍人數同一份規則，不在 SQL 裡
     // 另寫一份。撈這個班 active＋withdrawal 的報名（量級是一個班），在記憶體裡依課堂日期過濾（#953：
     // 退班不再靠 status 排除，上個月的課在這個月退班後名單不變）。
-    // ⚠️ 點名寫入的驗證（PUT 那支）是同一個前提；到班掃碼（lib/enrolled-events.ts）仍是
-    // `status = 'active'` —— 保留類，不在 #953 範圍。
+    // ⚠️ 點名寫入的驗證（PUT 那支）、到班掃碼、請假連動都是同一個前提（#3217）。
     const { data: classEnrollments } = await supabase
       .from('enrollments')
       .select(
@@ -1712,7 +1759,7 @@ app.openapi(
       },
       403: { description: '不是你的課、行政負責點名、或不是當天' },
       404: { description: '找不到課堂，或這個學生不在這堂課的名單上' },
-      409: { description: '這堂課的分校是隨堂點名' },
+      409: { description: '這堂課已停課，或分校是隨堂點名' },
     },
   }),
   async (c) => {
@@ -1734,7 +1781,7 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, campus_id, sessions(id, class_id)')
+      .select('id, event_date, campus_id, sessions(id, class_id, status)')
       .eq('id', eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<EventForCheckin>;
@@ -1743,6 +1790,10 @@ app.openapi(
     const eventCampusId = (ev as { campus_id?: string | null }).campus_id ?? null;
     if (!resourceCampusAllowed(getCampusScope(c), eventCampusId)) {
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+    }
+
+    if (toSessionRows(ev.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
     }
 
     // 依據是「他人就在我面前」，那只有當天成立（同銷假），管理員也一樣 —— 事後補登走行政打卡（#3237）
@@ -1785,9 +1836,19 @@ app.openapi(
       modeOf: () => modeResult.mode,
       // 老師在名單上按「他到了」：一律人工標記（#1100 #52），不收前端參數
       source: 'manual',
+      hereForSessionId: toSessionRows<{ id?: string }>(ev.sessions as never)[0]?.id,
     });
     if (written.error) {
       return c.json({ error: '記錄到班失敗', message: written.error.message }, 500);
+    }
+    // 到班通知（#3276）：等過老師的 10 秒復原、卡還在才發
+    if (!written.alreadyCheckedIn && !written.upgradedFromManual) {
+      queueArrivalNotice(c, {
+        id: written.checkin['id'] as string,
+        studentId,
+        campusId: eventCampusId ?? null,
+        checkinDate: eventDate,
+      });
     }
 
     logAudit(
@@ -1921,6 +1982,7 @@ app.openapi(
       checkinDate: eventDate,
       campusId: checkin.campus_id,
     });
+    queueArrivalCancel(c, { studentId, checkinDate: eventDate, campusId: checkin.campus_id });
 
     logAudit(
       supabase,

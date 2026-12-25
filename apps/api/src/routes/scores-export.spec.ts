@@ -126,6 +126,7 @@ describe('POST /api/scores/export（#1100 #40）', () => {
       HEADER,
       `"'=HYPERLINK(""evil"")",數學 A 班,第一次段考,國三數學,2026-10-01,88,正常`,
       '王小明,,第一次段考,,2026-10-01,,缺考',
+      '時間為台灣時間',
     ]);
     // 不受限的管理員按「全部學生」→ $2 是 NULL（不限），不是把全 org 的 id 塞進來
     expect(pg.calls[0]!.params).toEqual(['org-1', null, 20001, null]);
@@ -173,15 +174,37 @@ describe('POST /api/scores/export（#1100 #40）', () => {
     expect(sentIds()).toEqual([S1]);
   });
 
-  it('受限管理員帶別分校的 campusId → 只有標頭，連成績都不查', async () => {
-    const out = await lines(await setup({ campusScope: [CAMPUS_A] })({ campusId: CAMPUS_B }));
-    expect(out).toEqual([HEADER]);
+  // #3302：回空檔看不出是沒權限
+  it.each([
+    ['別分校的 campusId', { campusId: CAMPUS_B }],
+    ['全是範圍外的學生', { studentIds: [S2] }],
+    ['全是範圍外的學生＋自己的分校', { studentIds: [S2], campusId: CAMPUS_A }],
+  ])('受限管理員帶%s → 403 OUT_OF_SCOPE，連成績都不查', async (_name, body) => {
+    const res = await setup({ campusScope: [CAMPUS_A] })(body);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: '不在你管理的分校', code: 'OUT_OF_SCOPE' });
     expect(pg.calls).toEqual([]);
   });
 
-  it('受限管理員＋照目前的篩選：帶範圍外的學生 → 只有標頭（取交集，不是用帶來的名單）', async () => {
-    const out = await lines(await setup({ campusScope: [CAMPUS_A] })({ studentIds: [S2] }));
-    expect(out).toEqual([HEADER]);
+  it('受限管理員帶的學生只有部分在範圍內 → 照樣匯出，取交集', async () => {
+    const res = await setup({ campusScope: [CAMPUS_A] })({ studentIds: [S1, S2] });
+    expect(res.status).toBe(200);
+    expect(sentIds()).toEqual([S1]);
+  });
+
+  // 有權限、只是那裡沒有人：不能說成沒權限
+  it.each([
+    [
+      '管兩個分校，學生不在頂欄選的那個',
+      { campusScope: [CAMPUS_A, CAMPUS_B] },
+      { studentIds: [S1], campusId: CAMPUS_B },
+    ],
+    ['不受限，學生不在頂欄選的分校', {}, { studentIds: [S1], campusId: CAMPUS_B }],
+    ['自己的分校還沒有學生', { campusScope: [CAMPUS_B] }, {}],
+  ])('%s → 200 只有標頭與最後一列註明', async (_name, opts, body) => {
+    const res = await setup(opts)(body);
+    expect(res.status).toBe(200);
+    expect(await lines(res)).toEqual([HEADER, '時間為台灣時間']);
     expect(pg.calls).toEqual([]);
   });
 

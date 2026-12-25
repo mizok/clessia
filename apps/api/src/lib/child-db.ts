@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
+import type { AttendanceStatus } from './session-pack';
+import { attendanceStatusesViaSql } from './session-pack-sql';
 import { resolveAttendanceMode } from './attendance-mode';
 import type { StudentScope } from './child-scope';
 import {
@@ -12,6 +14,8 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
+import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
+import { getCurrentTaipeiDateString } from './taipei-date';
 import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
 import { logAudit } from '../utils/audit';
@@ -216,6 +220,60 @@ export function createChildDb(
      *   兩位家長同時按，第二位在列鎖之後重新判條件、改不到 → `already`
      * - pool 是 `createChildDb` 收的（同 `createLeave`）：家長端 route 不碰原始連線（A19）。沒有 pool → `failed`
      */
+    /**
+     * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂（堂數包 `purchased_count` 加總，跟管理端
+     * `routes/session-packs.ts` 同口徑）與這個班沒停課課堂上的出勤狀態（`attendanceStatusesViaSql`，同一支）。
+     * 扣不扣由呼叫端交給 `remainingSessions`，規則不在這裡。
+     *
+     * 為什麼是 childDb 的能力：`session_packs` 沒有學生欄，套不上 `from()` 的 scope；pool 是沒綁 scope 的原始連線，
+     * 所以先驗孩子在 scope 內，SQL 再用 `enrollments.student_id` 把報名綁回這個孩子。不在 scope、沒有 pool 各回各的 `error`。
+     * pool 是 `createChildDb` 的第四個參數（正式由 auth middleware 帶 `auth.pool`）；契約替身自己建 childDb 時要跟著傳，否則這支一定錯。
+     */
+    async sessionPackBalances(
+      studentId: string,
+      enrollments: ReadonlyArray<{ readonly id: string; readonly classId: string }>,
+    ): Promise<{
+      rows: Map<string, { purchased: number; statuses: AttendanceStatus[] }>;
+      error: unknown;
+    }> {
+      const rows = new Map<string, { purchased: number; statuses: AttendanceStatus[] }>();
+      if (enrollments.length === 0) return { rows, error: null };
+      // 兩種擋法分開寫（#3382 退件：合在一起看不出是哪一個）
+      if (!writableIds.includes(studentId)) {
+        return { rows, error: new Error('孩子不在這個家長的範圍內') };
+      }
+      if (!pool) return { rows, error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
+      try {
+        const { rows: packs } = await pool.query(
+          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased
+             from public.enrollments e
+             left join public.session_packs sp on sp.enrollment_id = e.id
+            where e.org_id = $1 and e.student_id = $2 and e.id = any($3::uuid[])
+            group by e.id`,
+          [orgId, studentId, enrollments.map((e) => e.id)],
+        );
+        const purchased = new Map(
+          (packs as Array<{ enrollment_id: string; purchased: number }>).map((r) => [
+            r.enrollment_id,
+            r.purchased,
+          ]),
+        );
+        for (const e of enrollments) {
+          // 不是這個孩子的報名：SQL 綁不回來，不給
+          if (!purchased.has(e.id)) continue;
+          const statuses = await attendanceStatusesViaSql(pool, {
+            orgId,
+            classId: e.classId,
+            studentId,
+          });
+          rows.set(e.id, { purchased: purchased.get(e.id)!, statuses });
+        }
+        return { rows, error: null };
+      } catch (error) {
+        return { rows: new Map(), error };
+      }
+    },
+
     async signContactBookEntry(
       entryId: string,
       userId: string,
@@ -508,6 +566,25 @@ export function createChildDb(
     },
 
     /**
+     * 這些打卡人裡，只以老師身分記的那些（#3213：家長端分「老師確認到班」與行政「補登到班」）。
+     * admin 優先，同 `resolveRecordedByRole`。`user_roles` 沒有 org 欄，呼叫端只傳本 org 打卡列上的人。
+     * **只回 id**，不把別人的角色開給家長
+     */
+    async teacherOnlyUserIds(
+      userIds: readonly string[],
+    ): Promise<{ ids: ReadonlySet<string>; error: unknown }> {
+      if (userIds.length === 0) return { ids: new Set(), error: null };
+      const { data, error } = await supabase
+        .from('user_roles')
+        .select('user_id, role')
+        .in('user_id', userIds);
+      const rows = (data ?? []) as Array<{ user_id: string; role: string }>;
+      const admins = new Set(rows.filter((r) => r.role === 'admin').map((r) => r.user_id));
+      const teachers = rows.filter((r) => r.role === 'teacher' && !admins.has(r.user_id));
+      return { ids: new Set(teachers.map((r) => r.user_id)), error };
+    },
+
+    /**
      * 這些分校裡，生效出勤模式是日到班的那些（#1075，家長到班頁決定要不要畫到班行）。
      * 判斷走 `resolveAttendanceMode`（只看分校）—— 家長端 route 碰不到原始
      * `supabase`，所以在這裡呼叫。**只回 id**，不把分校或機構的其他設定開給家長。
@@ -524,7 +601,7 @@ export function createChildDb(
     },
 
     /**
-     * 某班佔名額的人數（在籍＋待繳費，跟 `enrollments/validation.ts` 的額滿判斷同一組狀態）。
+     * 某班佔名額的人數（目前在班，跟 `lib/class-seats.ts` 的額滿判斷同一支謂詞，#3360）。
      * **只回數字**（head 查詢），不回任何別的學生的列。
      */
     async activeEnrollmentCount(classId: string): Promise<{ count: number; error: unknown }> {
@@ -533,7 +610,8 @@ export function createChildDb(
         .select('id', { count: 'exact', head: true })
         .eq('org_id', orgId)
         .eq('class_id', classId)
-        .in('status', ['active', 'pending_payment']);
+        .in('status', CURRENT_ENROLLMENT_STATUSES)
+        .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
       return { count: count ?? 0, error };
     },
 

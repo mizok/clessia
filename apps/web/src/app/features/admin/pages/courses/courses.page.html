@@ -48,6 +48,12 @@
         />
       </p-iconfield>
     </div>
+    <!-- 手機（<640）的「⋯」在搜尋那一行（同學生頁）：新增課程、批次處理、操作紀錄（#3204 手機減法） -->
+    <app-mobile-more
+      filterBarSearch
+      data-testid="courses-page-menu-mobile"
+      [model]="mobileMenuItems()"
+    />
     <!-- B3：結束日區間只在勾了含歷史班級後出現 -->
     @if (showHistorical()) {
       <!-- 手機起訖並排各半（同一行），桌機接在欄位後面 -->
@@ -94,25 +100,23 @@
         }
       </div>
     }
-    <!-- 批次處理時藏掉手機托盤的「新增課程」（#3051，不然被動作列壓一半） -->
     <app-page-actions
       filterBarAction
-      class="data-batch:[&_.page-actions\_\_dock]:hidden"
-      [attr.data-batch]="batchMode() ? '' : null"
+      [primaryOnMobile]="false"
       [primary]="canCreateCourse() ? primaryAction : null"
       (primaryClick)="openCreateCourseDialog()"
     >
       <!-- A6 右群組：操作紀錄（時鐘）｜批次處理（#3061）｜新增課程；「篩選」交給 app-filter-bar（#3082） -->
       <!-- 手機只留時鐘 icon（擁有者 12-16 #3061：讓「批次處理」留字；aria-label「操作紀錄」在元件裡）。只在這頁縮，不動共用元件 -->
       <app-audit-log-button
-        class="max-wide:[&_button]:tbar-control-square max-wide:[&_button]:px-0 max-wide:[&_span]:hidden"
+        class="max-[640.02px]:[&_button]:hidden max-wide:[&_button]:tbar-control-square max-wide:[&_button]:px-0 max-wide:[&_span]:hidden"
         (opened)="openAuditLog()"
       />
-      <!-- #3061：看得見的入口（不藏在「⋯」），手機也留字（擁有者 12-16） -->
+      <!-- #3061：看得見的入口；手機（<640）收進「⋯」（擁有者 12-25 R28，#3204） -->
       <button
         type="button"
         data-part="batch-toggle"
-        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden"
         [attr.aria-label]="batchMode() ? '結束批次處理' : '批次處理'"
         (click)="toggleBatchMode()"
       >
@@ -310,7 +314,7 @@
                       <!-- 課程列勾選框＝這門課的班全選（#3051）。只在批次處理出現（#3061）：寬 0 → 28 過渡 150ms，
                            平常 -mr-2 抵掉 gap-2，不留空欄；批次時沒有班可勾就不出框，但留位置讓課名對齊 -->
                       <span
-                        class="grid shrink-0 place-items-center transition-[width,margin] duration-150 motion-reduce:transition-none"
+                        class="grid shrink-0 place-items-center transition-[width,margin] duration-(--motion-short) motion-reduce:transition-none"
                         [class.w-7]="batchMode()"
                         [class.w-0]="!batchMode()"
                         [class.-mr-2]="!batchMode()"
@@ -373,7 +377,7 @@
                     </div>
                     <!-- 手機第二行對齊課名：批次 28＋8＋chevron 12＋8＝56，平常 20 -->
                     <span
-                      class="col-start-1 row-start-2 text-md text-zinc-600 transition-[padding] duration-150 motion-reduce:transition-none wide:col-start-2 wide:row-start-1 wide:pl-0"
+                      class="col-start-1 row-start-2 text-md text-zinc-600 transition-[padding] duration-(--motion-short) motion-reduce:transition-none wide:col-start-2 wide:row-start-1 wide:pl-0"
                       [class.pl-14]="batchMode()"
                       [class.pl-5]="!batchMode()"
                     >
@@ -432,7 +436,7 @@
 
                   <!-- 班級（A6 .crs__body）：收合用 grid-template-rows 1fr↔0fr 做高度動畫 -->
                   <div
-                    class="grid transition-[grid-template-rows] duration-250 ease-(--arrive)"
+                    class="grid transition-[grid-template-rows] duration-(--motion-expand-row) ease-(--arrive)"
                     [style.grid-template-rows]="collapsed ? '0fr' : '1fr'"
                     [attr.inert]="collapsed ? '' : null"
                   >

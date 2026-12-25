@@ -251,6 +251,123 @@ run('#2493 出勤舊端點看分校範圍', () => {
     expect(await text('all', day)).toContain(fx.session);
   });
 
+  // 儀表板代刷的勾堂清單靠每堂的分校過濾（#3227）：不回分校，已下課的課就不會跳出來勾
+  it('student-day 每堂都帶那堂的分校', async () => {
+    const campusOf = async (student: string) => {
+      const res = await call('all', 'GET', `/student-day?studentId=${student}&date=${TODAY}`);
+      const { data } = (await res.json()) as {
+        data: { sessions: Array<{ sessionId: string; campusId: string | null }> };
+      };
+      return data.sessions.map((s) => [s.sessionId, s.campusId]);
+    };
+    expect(await campusOf(own.s1)).toEqual([[own.session, fx.c1]]);
+    expect(await campusOf(fx.s2)).toEqual([[fx.session, fx.c2]]);
+  });
+
+  // R17（#3279）：看單一學生給全部分校、別校唯讀；看整間分校仍只給自己的
+  it('跨校學生：受限 C1 帶學生查 → 兩校都有、別校 canEdit=false；不帶學生 → 只有自己分校；別校照樣改不了', async () => {
+    const both = await one(
+      "insert into students (org_id, name, grade) values ($1, '跨校生', 'J2')",
+      [ctx.orgId],
+    );
+    const recordOf: Record<string, string> = {};
+    for (const [campus, session, event] of [
+      ['C1', own.session, own.event],
+      ['C2', fx.session, fx.event],
+    ] as const) {
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         select $1, class_id, $2, 'active', 'monthly', 1000, '2026-01-01' from sessions where id = $3`,
+        [ctx.orgId, both, session],
+      );
+      recordOf[campus] = await one(
+        "insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'absent')",
+        [ctx.orgId, event, both],
+      );
+    }
+    try {
+      const list = async (scope: 'all' | 'c1', qs: string) =>
+        (
+          (await (await call(scope, 'GET', qs)).json()) as {
+            data: Array<{ id: string; campusName: string; canEdit: boolean }>;
+          }
+        ).data
+          .filter((r) => Object.values(recordOf).includes(r.id))
+          .map((r) => `${r.campusName} ${r.canEdit}`)
+          .sort();
+      expect(await list('c1', `?studentId=${both}`)).toEqual(['C1 true', 'C2 false']);
+      expect(await list('all', `?studentId=${both}`)).toEqual(['C1 true', 'C2 true']);
+      expect(await list('c1', `?dateFrom=${TODAY}&dateTo=${TODAY}`)).toEqual(['C1 true']);
+      const res = await call('c1', 'PATCH', `/${recordOf['C2']}`, { status: 'present' });
+      expect(res.status).toBe(403);
+      // 登記請假前的預覽：同一個判準，每堂標校名
+      const day = async (scope: 'all' | 'c1', student: string) =>
+        (
+          (await (
+            await call(scope, 'GET', `/student-day?studentId=${student}&date=${TODAY}`)
+          ).json()) as {
+            data: { sessions: Array<{ sessionId: string; campusName: string | null }> };
+          }
+        ).data.sessions
+          .map((s) => `${s.sessionId} ${s.campusName}`)
+          .sort();
+      const twoCampuses = [`${own.session} C1`, `${fx.session} C2`].sort();
+      expect(await day('c1', both)).toEqual(twoCampuses);
+      expect(await day('all', both)).toEqual(twoCampuses);
+      expect(await day('c1', own.s1)).toEqual([`${own.session} null`]);
+      // 只在別校報名的學生：帶他的 id 查也是空的
+      expect(await text('c1', `?studentId=${fx.s2}`)).not.toContain(fx.record);
+    } finally {
+      await q('delete from attendance_records where student_id = $1', [both]);
+      await q('delete from enrollments where student_id = $1', [both]);
+      await q('delete from students where id = $1', [both]);
+    }
+  });
+
+  // #3333：課都在同一間別校，但呼叫者管不到那間 —— 看的是課在哪間分校，不是學生報過哪幾間
+  it('C1 的報名已作廢、只在 C2 上課的學生：受限 C1 預覽標 C2、列表 canEdit=false；不受限不標', async () => {
+    const moved = await one(
+      "insert into students (org_id, name, grade) values ($1, '轉校生', 'J2')",
+      [ctx.orgId],
+    );
+    try {
+      for (const [session, status] of [
+        [own.session, 'void'],
+        [fx.session, 'active'],
+      ]) {
+        await q(
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+           select $1, class_id, $2, $4, 'monthly', 1000, '2026-01-01' from sessions where id = $3`,
+          [ctx.orgId, moved, session, status],
+        );
+      }
+      await q(
+        "insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'absent')",
+        [ctx.orgId, fx.event, moved],
+      );
+      const get = async <T>(scope: 'all' | 'c1', path: string) =>
+        ((await (await call(scope, 'GET', path)).json()) as { data: T }).data;
+      const day = async (scope: 'all' | 'c1') =>
+        (
+          await get<{ sessions: Array<{ sessionId: string; campusName: string | null }> }>(
+            scope,
+            `/student-day?studentId=${moved}&date=${TODAY}`,
+          )
+        ).sessions.map((s) => [s.sessionId, s.campusName]);
+      expect(await day('c1')).toEqual([[fx.session, 'C2']]);
+      expect(await day('all')).toEqual([[fx.session, null]]);
+      const list = await get<Array<{ campusName: string; canEdit: boolean }>>(
+        'c1',
+        `?studentId=${moved}`,
+      );
+      expect(list.map((r) => [r.campusName, r.canEdit])).toEqual([['C2', false]]);
+    } finally {
+      await q('delete from attendance_records where student_id = $1', [moved]);
+      await q('delete from enrollments where student_id = $1', [moved]);
+      await q('delete from students where id = $1', [moved]);
+    }
+  });
+
   it('名單與五支寫入：受限 C1 → 名單 404、寫入 403，紀錄沒變；不受限過得了範圍那一關', async () => {
     const roster = await call('c1', 'GET', `/roster/${fx.event}`);
     expect(roster.status).toBe(404);

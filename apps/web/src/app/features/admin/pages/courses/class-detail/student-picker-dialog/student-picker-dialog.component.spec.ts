@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
@@ -158,6 +160,14 @@ describe('StudentPickerDialogComponent', () => {
     await fixture.whenStable();
   });
 
+  it('入班生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(StudentPickerDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
+
   it('shows conflict warnings when batchCreate returns SCHEDULE_CONFLICT', () => {
     pickWithPlan('student-1');
     enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
@@ -315,17 +325,19 @@ describe('StudentPickerDialogComponent', () => {
       );
     });
 
-    it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
-      '伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認頁',
-      (code) => {
-        enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
-          throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
-        );
-        const c = pickWithPlan('student-1');
-        c['confirm']();
-        expect(c['confirmError']()).toBe('伺服器說的下一步');
-        expect(c['step']()).toBe('reviewing');
-      },
-    );
+    it.each([
+      'CLASS_ENDED',
+      'NO_BILLING_PERIOD',
+      'ZERO_AMOUNT_NOTE_REQUIRED',
+      'INVALID_FEE_TEMPLATE',
+    ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認頁', (code) => {
+      enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
+        throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
+      );
+      const c = pickWithPlan('student-1');
+      c['confirm']();
+      expect(c['confirmError']()).toBe('伺服器說的下一步');
+      expect(c['step']()).toBe('reviewing');
+    });
   });
 });

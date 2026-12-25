@@ -21,10 +21,10 @@ import {
 } from '@core/parent-applications.service';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
-import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
+import { afterClassEnd, effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { feeUnit } from '../dashboard/dashboard.util';
@@ -69,7 +69,7 @@ export class AddCourseComponent {
   private readonly childScope = inject(ChildScopeService);
 
   protected readonly kid = this.childScope.activeChild;
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
   /** `null`＝這個孩子的目錄還沒到或讀不到（未知，不是 0 個班）—— 換孩子先清成 null（#2962 第 17 列） */
   protected readonly classes = signal<ParentCatalogClass[] | null>(null);
   private readonly requests = signal<ParentEnrollmentRequest[]>([]);
@@ -130,6 +130,9 @@ export class AddCourseComponent {
         (!this.weekday() || c.slots.some((s) => s.weekday === this.weekday())),
     );
   });
+
+  /** 開始日晚於班的結束日（#3392，API 也擋）：在欄位旁說，先不送 */
+  protected readonly startError = computed(() => afterClassEnd(this.start(), this.open()?.endDate));
 
   protected readonly missing = computed(() =>
     this.step() === 'apply' && !this.isFull(this.open()) && !this.start() ? ['開始日期'] : [],
@@ -248,7 +251,7 @@ export class AddCourseComponent {
   protected submit(): void {
     const c = this.open();
     const kid = this.kid();
-    if (!c || !kid || this.sending() || this.missing().length) return;
+    if (!c || !kid || this.sending() || this.missing().length || this.startError()) return;
     const waitlist = this.isFull(c);
     this.sending.set(true);
     this.sendError.set(null);

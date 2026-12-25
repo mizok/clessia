@@ -6,6 +6,7 @@ import { TabsModule } from 'primeng/tabs';
 import { AuditLogsService, type AuditLog } from '@core/audit-logs.service';
 import { DataChipComponent } from '@shared/components/status/data-chip/data-chip.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
@@ -58,9 +59,27 @@ const ACTION_MAP: Record<string, ActionConfig> = {
   remove_item: { label: '移除項目' },
   payment: { label: '收款' },
   refund: { label: '退款' },
+  'invoice.void': { label: '作廢' },
+  create_session: { label: '加開課堂' },
+  batch_reschedule_sessions: { label: '批次調課' },
+  batch_substitute_teacher: { label: '批次代課' },
+  checkin: { label: '登記到班' },
+  cancel_checkin: { label: '取消到班' },
+  checkin_undo: { label: '取消到班' },
+  retroactive_edit: { label: '逾期補登' },
+  issue_checkin_card: { label: '發到班卡' },
+  reprint_checkin_card: { label: '重印到班卡' },
+  reissue_checkin_card: { label: '補發到班卡' },
+  revoke_checkin_card: { label: '作廢到班卡' },
+  mark_leave_streak_reviewed: { label: '連續請假標為已處理' },
+  unmark_leave_streak_reviewed: { label: '連續請假改回未處理' },
+  'classroom.create': { label: '新增教室' },
+  'classroom.update': { label: '編輯教室' },
+  'classroom.delete': { label: '刪除教室' },
 };
 
 const RESOURCE_TYPE_LABEL: Record<string, string> = {
+  student: '學生',
   class: '班級',
   session: '課堂',
   course: '課程',
@@ -84,6 +103,7 @@ const RESOURCE_TYPE_LABEL: Record<string, string> = {
     PagerComponent,
     TabsModule,
     LoadFailedComponent,
+    EmptyStateComponent,
   ],
   templateUrl: './audit-log-dialog.component.html',
 })
@@ -106,6 +126,8 @@ export class AuditLogDialogComponent {
   protected readonly loading = signal(false);
   /** 取數失敗。**不能沿用 `logs().length === 0`** —— 「尚無操作紀錄」在失敗時是謊話（#812） */
   protected readonly loadFailed = signal(false);
+  /** 403：沒有權限，不是連線問題（#3394） */
+  protected readonly forbidden = signal(false);
   protected readonly page = signal(1);
   protected readonly pageSize = 10;
   protected readonly total = signal(0);
@@ -119,11 +141,12 @@ export class AuditLogDialogComponent {
   }
 
   protected getActionConfig(action: string): ActionConfig {
-    return ACTION_MAP[action] ?? { label: action };
+    // 對不到的不露原始 key（#3305）
+    return ACTION_MAP[action] ?? { label: '其他操作' };
   }
 
   protected getResourceTypeLabel(type: string): string {
-    return RESOURCE_TYPE_LABEL[type] ?? type;
+    return RESOURCE_TYPE_LABEL[type] ?? '其他';
   }
 
   protected getDetailsSummary(log: AuditLog): string {
@@ -179,6 +202,7 @@ export class AuditLogDialogComponent {
   protected loadPage(): void {
     this.loading.set(true);
     this.loadFailed.set(false);
+    this.forbidden.set(false);
     this.auditLogsService
       .list({
         resourceTypes: [...this.resourceTypes()],
@@ -192,8 +216,8 @@ export class AuditLogDialogComponent {
           this.loading.set(false);
         },
         // 原本只關掉 loading —— **零訊號**，44 筆紀錄的對話框變成「尚無操作紀錄」（#812）
-        error: () => {
-          this.loadFailed.set(true);
+        error: (err: { status?: number } | null) => {
+          (err?.status === 403 ? this.forbidden : this.loadFailed).set(true);
           this.loading.set(false);
         },
       });

@@ -38,6 +38,13 @@
         -->
         <app-load-failed description="沒有讀到科目清單，可能是連線問題" (retry)="loadSubjects()" />
       } @else {
+        @if (!isDialog()) {
+          <!-- 手機（<640，設定頁）：新增收進這顆 ⋯、改名與刪除收進每列的 ⋯（#3204）；對話框照舊 -->
+          <div class="flex justify-end min-[640.02px]:hidden">
+            <app-mobile-more data-testid="subjects-page-menu-mobile" [model]="mobileMenuItems" />
+          </div>
+          <app-popup-menu #rowMenu [model]="rowMenuItems()" />
+        }
         <!-- Subject list -->
         @for (subject of subjects(); track subject.id) {
           <div
@@ -93,7 +100,18 @@
                 }}</span>
               </div>
               <!-- A6 `.icobtn` 是 40px；觸控下限 44px（A27，harness 守）優先 -->
-              <div class="flex gap-1">
+              @if (!isDialog()) {
+                <button
+                  type="button"
+                  class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-800 hover:bg-zinc-100 min-[640.02px]:hidden"
+                  [attr.aria-label]="subject.name + ' 的更多動作'"
+                  data-part="subject-row-menu"
+                  (click)="openRowMenu($event, subject)"
+                >
+                  <i class="pi pi-ellipsis-v" aria-hidden="true"></i>
+                </button>
+              }
+              <div class="flex gap-1" [class]="isDialog() ? '' : 'max-[640.02px]:hidden'">
                 <button
                   type="button"
                   class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-800 hover:bg-zinc-100 wide:size-10"
@@ -169,7 +187,10 @@
 
         <!-- Add new：A6 `.addrow`（輸入框 `.acset__in` 40 高、zinc-300 框；鈕是 `.btn` 白底框 13px／600、0 16px）。
              手機高度 44（A27／R3）。鈕不灰掉：空著按會提示並聚焦輸入框（A6 data-add-subj） -->
-        <div class="subject-manager__add mt-5 flex max-w-[520px] items-center gap-2">
+        <div
+          class="subject-manager__add mt-5 flex max-w-[520px] items-center gap-2 data-folded:max-[640.02px]:hidden"
+          [attr.data-folded]="!isDialog() && !adding() && subjects().length > 0 ? '' : null"
+        >
           <input
             #newNameInput
             pInputText

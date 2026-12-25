@@ -3,7 +3,7 @@ title: 全站動態規則（設計稿：換頁方向、頁內切換、列表補�
 summary: 設計稿（#1635，未批准）。2026-10-16 在本機實跑盤點：頁內的狀態變化（換週、換日、日／週、篩選切換、tab）全部是瞬間替換；換頁只有內容區淡入淡出，而且沒有處理「減少動態」。提案：換頁依網址深度給方向（往深從右進、返回從左、同層從右 12px 淡入（#1849 使用者 10-22 改））；低頻的模式切換用同文件 view transition；連點型控制項（換週箭頭）不能用 VT —— 實測 VT 動畫期間的第二下點擊會被吞掉（規格：期間點擊一律打到 document element），改成內容層的 animate.enter；新增／刪除列照 A6 的 row-new，補位只在刪除時用 VT。曲線沿用 #1634 的 --arrive／--leave，不另訂。
 category: architecture
 status: draft
-updated: 2026-12-23
+updated: 2026-12-25
 tags: [architecture, motion, view-transition, a6, accessibility, performance]
 ---
 
@@ -77,6 +77,41 @@ Playwright（獨立瀏覽器 context，不碰共用的 Chrome session），admin
 - **彈出物例外**（#2290，使用者 11-05）：對話框、抽屜、側面板、浮層、toast 在減少動態時**保留淡入淡出**、只拿掉位移與縮放 —— 見 [[architecture/dialog-frame]]。換頁與頁內切換仍照上一條全部關掉。
 - **不支援 VT 的瀏覽器直接瞬間切換**，不做替代動畫。
 
+### 時長與全站倍率（#3201，擁有者 12-24「可以稍稍再慢一點，比較溫和」）
+
+**要調整節奏只動 `styles.css` 的 `--motion-scale`**，不要個別改時長。空間移動與內容替換的時長都是 `calc(基準 * var(--motion-scale))`；
+本頁其他地方寫的毫秒都是 1.0 倍的基準值。
+
+**擁有者 12-25 定案：全站維持現速（倍率 1），只單獨放慢兩個動作** —— 手機 ☰ 側邊選單的開合、左右滑翻頁放手後的吸附。
+
+| 類別     | token                              | 基準（ms） | 用在哪                                                                 |
+| -------- | ---------------------------------- | ---------- | ---------------------------------------------------------------------- |
+| 空間移動 | `--motion-enter`／`-exit`          | 200／140   | 對話框、浮層、側面板、`details`、toast、頁內切換、補位、換週、選中底線 |
+| 空間移動 | `--motion-sheet-enter`／`-exit`    | 240／160   | 貼底抽屜                                                               |
+| 空間移動 | `--motion-route-enter`／`-exit`    | 280／200   | 換頁：往深一層／返回                                                   |
+| 空間移動 | `--motion-lateral-enter`／`-exit`  | 460／400   | 換頁：同層                                                             |
+| 空間移動 | `--motion-list-enter`              | 240        | 新增的列（刪除用 `--motion-exit`）                                     |
+| 空間移動 | `--motion-height-max`              | 500        | `appHeightFollow` 的上限：1250px 用滿，下限 `--motion-enter`           |
+| 空間移動 | `--motion-short`                   | 150        | 電話請假翻頁、批次勾選縮排、週列彈回                                   |
+| 空間移動 | `--motion-expand`                  | 300        | 共用收合                                                               |
+| 空間移動 | `--motion-expand-row`              | 250        | 課程列展開                                                             |
+| 空間移動 | `--motion-pane`                    | 320        | 公開頁手機的兩面切換、報名表步驟                                       |
+| 空間移動 | `--motion-drawer-enter`／`-exit`   | 500／350   | 手機 ☰ 側邊選單與它的遮罩（擁有者 12-25）                              |
+| 空間移動 | `--motion-settle-min`／`-max`      | 300／540   | 手機翻頁放手後滑完／彈回：依放手速度算，夾在這之間（擁有者 12-25）     |
+| 內容替換 | `--motion-value`                   | 170        | 數字換值                                                               |
+| 內容替換 | `--text-swap-exit`／`-enter`       | 350／650   | 文字替換                                                               |
+| 內容替換 | `--motion-enter`／`-exit`          | 200／140   | 重新讀取時內容變淡（reload-veil）、課表變灰                            |
+| 狀態回饋 | `--transition-fast`、Tailwind 預設 | ≤ 150      | hover、按下、焦點、小箭頭旋轉、開關方塊。**不乘倍率**                  |
+
+- **也不乘的**：骨架掃光、轉圈、流場、課堂閃框、toast 停留秒數、開機畫面（`index.html`，那時 `styles.css` 還沒到）。
+- **TS 用 `motionMs('--motion-…')`**（`shared/utils/motion.util.ts`），不要寫死數字。計時器也一樣：彈出物退場最多等它自己過渡時長的兩倍、
+  toast 退場後 20ms 才移除，都跟著倍率走 —— 寫死的話放慢之後動畫會被截斷。
+- **翻頁吸附不能吞操作**：滑完之前手指一碰就立刻收尾（`tab-swipe.directive.ts`）。390 實測沒有這條時，540／420／300ms 都會吞點擊，吞多久約等於吸附多久，縮短時長解決不了。
+- **同層換頁的 VT 建議不超過約 550ms**：VT 播放中的點擊會被吞掉（§3）。基準 460ms，所以倍率大約過 1.2 就超過
+  （1.25 倍 575ms、1.5 倍 690ms）；倍率要定得更高時，先把 `--motion-lateral-*` 的基準調低。
+- **減少動態**：倍率固定 1。還留著的只有彈出物的淡入淡出（下面 #2290 那條），不跟著放慢；側邊選單也退回 200／140ms。
+- **守門**：`npm run harness` 掃 `apps/web/src`，超過 150ms 的字面時長、把 token 覆寫成固定值都會紅（`tools/agent-harness/lib/motion-literal.mjs`，例外寫在那裡並附理由）。
+
 ### 縮放：viewport `maximum-scale=1`（#1867）
 
 iOS Safari 聚焦字級小於 16px 的輸入框會自動放大整頁（#1817 之後基底是 14px，全站輸入框都會中）。使用者 10-22 裁定**禁止放大**：
@@ -147,6 +182,9 @@ iOS Safari 聚焦字級小於 16px 的輸入框會自動放大整頁（#1817 之
   每 px 0.4ms、500ms 封頂，500px 以內維持 200ms。
 - **建立的那一幀先停在舊高度、下一幀才開始走**：建立動畫的那一幀常常很重（剛畫出一整串列，dev 實測 60ms），
   直接 play 的話畫面上第一次看到的已經是 1/3 的位置。
+- **系統自己重抓、名單有增減**（#3416，學生頁切回分頁）：不包 VT，改 FLIP —— 換上前記下每列位置，下一幀留下的列從舊位置
+  `translateY` 滑過去、新出現的列淡入（200ms `--arrive`），名單外層再包 `appHeightFollow` 讓下面的內容跟著滑；減少動態時直接換。
+  寫法見 `students.page.ts` 的 `slideRows`。帳單頁的跨午夜、回前景超過 5 分鐘重讀也同 #3408 直接換資料、不跑過場。
 - 驗收用逐幀跳動（`tools/a6-conformance/jump.mjs`，相鄰兩幀最大跳動 px），不用 layout-shift —— 理由在工具 README。
   機器負載高時 screencast 會掉幀、單次數字很吵：**同一頁量 5 次取中位數**，main 跟分支交替跑。
 
@@ -173,7 +211,7 @@ A6 已經定好做法（`a6.css:702`，`.dd__v.is-new`）：新值從下方 4px 
 | 新字進場 | 650ms | `--arrive` | 8px → 0 | 左邊先出現，往右推 |
 
 出場比進場短，同 #1634 的原則。最長 1 秒換完。
-**四個值住在 `styles.css` 的 `--text-swap-exit`／`--text-swap-enter`／`--text-swap-blur`／`--text-swap-edge`**，directive 讀變數（讀不到用同值的退路），要再調只改那裡。
+**四個值住在 `styles.css` 的 `--text-swap-exit`／`--text-swap-enter`／`--text-swap-blur`／`--text-swap-edge`**，directive 讀變數（讀不到用同值的退路）；前兩個也乘 `--motion-scale`。
 歷史：#1895 原本是 120／200ms、4px、邊緣 20%；使用者 10-23 嫌「淡入淡出很不明顯」，#2023 先調成 260／480ms、8px、40%，又追加「再長一點」，定為 350／650ms。
 **「減少動態」開著時整段不播**（照規格）—— 使用者的 iPhone 看不到效果時，先檢查 設定 → 輔助使用 → 動態效果。
 
@@ -264,7 +302,7 @@ A6 已經定好做法（`a6.css:702`，`.dd__v.is-new`）：新值從下方 4px 
 - 換頁：`withViewTransitions({ onViewTransitionCreated })`。callback 拿得到 `transition`、`from`、`to`（`ActivatedRouteSnapshot`）（[ViewTransitionsFeatureOptions](https://angular.dev/api/router/ViewTransitionsFeatureOptions)、[ViewTransitionInfo](https://angular.dev/api/router/ViewTransitionInfo)）。在裡面比較兩邊的網址段數，`transition.types.add('forward' | 'back' | 'lateral')`。
   **⚠️ 未證實**：`ViewTransition.types` 能不能在 transition 建立之後才加。規格上是 `ViewTransitionTypeSet`（可以改），實作時要在 Safari 18.2 上實測；不行的話改成在 `<html>` 上暫時掛一個 class，`finished` 之後拿掉。
   **段數以外的方向**（#3189 手機左右滑切底部列分頁）：由發起導航的那方帶在 `router.navigateByUrl(url, { info })`，callback 用 `inject(Router).currentNavigation()?.extras.info` 讀（callback 在注入情境裡跑）。方向跟著那一次導航走，不另設全域旗標——被取消、被搶的導航不會殘留。實作見 `core/route-transition.ts` 的 `SWIPE_DIR_INFO`。
-  **pager 與 VT 的分工**（#3192 手機分頁跟手預覽）：手勢期間與放手後的滑動由 directive 自己做（預覽層＋`left` 位移，見 [[specs/sitemap/_shared/shell-layout]]「分頁常駐與跟手預覽」），滑到底才導航；那次導航的 `extras.info` 帶 `TAB_PAGER_INFO`，callback 直接 `skipTransition()`——再疊一段 VT 會抖。沒有跟手（減少動態）的那種走原本的方向 VT。
+  **pager 與 VT 的分工**（#3192 手機分頁跟手預覽）：手勢期間與放手後的滑動由 directive 自己做（預覽層＋`translate3d` 位移、放手時長依速度，見 [[specs/sitemap/_shared/shell-layout]]「分頁常駐與跟手預覽」），滑到底才導航；那次導航的 `extras.info` 帶 `TAB_PAGER_INFO`，callback 直接 `skipTransition()`——再疊一段 VT 會抖。沒有跟手（減少動態）的那種走原本的方向 VT。
 - 頁內：一支 `shared/` 的小函式 `runViewTransition(update, types)`，負責四件事：不支援就直接 `update()`、「減少動態」就直接 `update()`、`document.hidden` 就直接 `update()`、其餘情況呼叫 `startViewTransition`。
 - **VT 要包在「資料套進 signal」那一刻，不是點擊那一刻。** 換週會打 API，點擊當下 DOM 只變了標頭；資料回來時才是真正的換畫面。包錯地方的話，VT 只做了標頭，內容還是瞬間跳。
 - Angular 21 是 zoneless，update callback 裡要等 Angular 把 DOM 更新完。實測用 `await new Promise(r => setTimeout(r, 0))` 等兩次可行。**正式做法要改用 `ApplicationRef` 等這一輪渲染完成**，不靠 setTimeout 的時間差（實作時查清楚對應的 API）。

@@ -286,6 +286,7 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
             return query;
           },
           in: () => query,
+          or: () => query,
           gte: () => query,
           lte: () => query,
           is: (column: string, value: unknown) => {
@@ -476,7 +477,7 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
     expect(auditRows.some((row) => row['action'] === 'delete')).toBe(true);
   });
 
-  it('只碰還沒點名的課堂 —— 已點過名的日子維持不動', async () => {
+  it('點過名的課堂一樣要撤 —— 查詢不帶「還沒點名」的條件（#3228）', async () => {
     const { app, filters } = createDeleteApp();
 
     await app.request(
@@ -486,8 +487,9 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
 
-    // 那天有人真的看過名單、做過判斷；假被刪掉不代表可以回頭改寫別人做完的事
-    expect(filters).toContainEqual(['attendance_records.is.events.attendance_taken_at', null]);
+    // 那堂的 on_leave 是依假單補寫的；假沒了還留著，就是沒有假單的請假
+    expect(filters.length).toBeGreaterThan(0);
+    expect(JSON.stringify(filters)).not.toContain('attendance_taken_at');
   });
 });
 
@@ -623,8 +625,27 @@ describe('POST /api/leaves —— 重疊檢查', () => {
       undefined,
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
-    return { status: response.status, filters, inserted };
+    return { status: response.status, filters, inserted, body: await response.text() };
   }
+
+  it.each([
+    ['startDate', { startDate: '2026-02-30', endDate: '2026-03-02' }],
+    ['endDate', { startDate: '2026-02-28', endDate: '2026-02-30' }],
+  ])('不存在的日期（2/30）→ 400 指出 %s，沒寫（#3304）', async (field, dates) => {
+    const { status, inserted, body } = await create([], dates);
+    expect(status).toBe(400);
+    expect(body).toContain(field);
+    expect(inserted).toEqual([]);
+  });
+
+  it('2/28 照常寫入（#3304）', async () => {
+    const { status, inserted } = await create([], {
+      startDate: '2026-02-28',
+      endDate: '2026-02-28',
+    });
+    expect(status).toBe(201);
+    expect(inserted).toHaveLength(1);
+  });
 
   it('重疊檢查讀取失敗 → 500，不當成「沒有重疊」照寫（#1957）', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -1022,13 +1043,17 @@ describe('PATCH /api/leaves/:id', () => {
     });
   });
 
-  it('縮短 → 只撤銷被砍掉那一段，而且只碰還沒點名的課堂', async () => {
+  it('縮短 → 只撤銷被砍掉那一段，點過名的也撤', async () => {
     const { patch, queries } = createPatchApp();
     const res = await patch({ endDate: '2026-04-05' });
 
     expect(res.status).toBe(200);
 
-    expect(queries.some((q) => q.table === 'events')).toBe(false);
+    // 課堂只讀一次、只讀被砍掉的那一段：要告訴那幾堂的老師不請假了（#3379）
+    const eventReads = queries.filter((q) => q.table === 'events');
+    expect(eventReads).toHaveLength(1);
+    expect(eventReads[0]?.gte).toEqual(['event_date', '2026-04-06']);
+    expect(eventReads[0]?.lte).toEqual(['event_date', '2026-04-10']);
     // 撤銷從這位學生的 on_leave 出發（#2231），事件條件在 embed 裡
     const reads = queries.filter((q) => q.table === 'attendance_records' && q.op === 'select');
     expect(reads).toHaveLength(1);
@@ -1038,8 +1063,7 @@ describe('PATCH /api/leaves/:id', () => {
     // 對整段撤銷會把還留著的日子一起清掉
     expect(reads[0]?.gte).toEqual(['events.event_date', '2026-04-06']);
     expect(reads[0]?.lte).toEqual(['events.event_date', '2026-04-10']);
-    // 那天有人真的看過名單、做過判斷；改短一張假不代表可以回頭改寫別人做完的事
-    expect(reads[0]?.isNull).toContain('events.attendance_taken_at');
+    expect(reads[0]?.isNull).not.toContain('events.attendance_taken_at');
 
     expect(queries.some((q) => q.table === 'attendance_records' && q.op === 'delete')).toBe(true);
     // 縮短不會產生新的 on_leave
@@ -1123,6 +1147,15 @@ describe('PATCH /api/leaves/:id', () => {
 
     expect(res.status).toBe(400);
     expect(queries.some((q) => q.op === 'update')).toBe(false);
+  });
+
+  it('改成不存在的日期（2/30）→ 400，沒有任何寫入（#3304）', async () => {
+    const { patch, queries } = createPatchApp();
+    const res = await patch({ endDate: '2026-02-30' });
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('endDate');
+    expect(queries).toEqual([]);
   });
 
   it('空 body → 400，不是靜靜地什麼都沒做', async () => {
@@ -1223,6 +1256,17 @@ describe('GET /api/leaves —— endFrom／order（#1314 LV1）', () => {
 
     expect(orders[0]).toEqual(['start_date', false]);
   });
+
+  it.each(['dateFrom', 'dateTo', 'coverDate', 'endFrom'])(
+    '%s 填不存在的日期（2/30）→ 400 指出欄位；2/28 照常（#3304）',
+    async (field) => {
+      const { app } = createListApp();
+      const bad = await app.request(`/api/leaves?${field}=2026-02-30`);
+      expect(bad.status).toBe(400);
+      expect(await bad.text()).toContain(field);
+      expect((await app.request(`/api/leaves?${field}=2026-02-28`)).status).toBe(200);
+    },
+  );
 
   it('不認得的 order → 400，不是靜默退回預設', async () => {
     const { app } = createListApp();

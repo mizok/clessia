@@ -2,6 +2,7 @@
 // scope-contract: PATCH /api/leaves/:id
 // scope-contract: DELETE /api/leaves/:id
 // scope-contract: GET /api/leaves/:id/impact
+// scope-contract: GET /api/leaves/preview
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -202,6 +203,23 @@ run('#2493 請假寫入看分校範圍', () => {
     expect((await call('none', 'GET', `/${fx.lA}/impact`)).status).toBe(403);
     expect((await call('c1', 'GET', `/${fx.lA}/impact`)).status).toBe(200);
     expect((await call('all', 'GET', `/${fx.lX}/impact`)).status).toBe(200);
+  });
+
+  it('GET /preview：受限 C1 預覽 C2 學生 → 403；空範圍 403；不在機構 404；C1、跨校學生 200；不受限看得到 C2', async () => {
+    const preview = async (scope: Scope, studentId: string) =>
+      (
+        await call(
+          scope,
+          'GET',
+          `/preview?studentId=${studentId}&startDate=2026-07-01&endDate=2026-07-02`,
+        )
+      ).status;
+    expect(await preview('c1', fx.sX)).toBe(403);
+    expect(await preview('none', fx.sA)).toBe(403);
+    expect(await preview('c1', crypto.randomUUID())).toBe(404);
+    expect(await preview('c1', fx.sA)).toBe(200);
+    expect(await preview('c1', fx.sBoth)).toBe(200);
+    expect(await preview('all', fx.sX)).toBe(200);
   });
 
   it('DELETE /:id：受限 C1 刪 C2 學生的假 → 403 且還在；空範圍 403；C1 學生的假刪得掉；不受限刪得掉 C2', async () => {

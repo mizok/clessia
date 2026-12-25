@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, RouterOutlet, provideRouter } from '@angular/router';
 import { By } from '@angular/platform-browser';
@@ -43,6 +43,8 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null) {
     signOutEverywhere: vi.fn(async () => true),
     signOut: vi.fn(async () => undefined), // 真的是 async（#2542 起元件會接它的 rejection）
     linkedProviders: vi.fn(async (): Promise<string[] | null> => []),
+    parentHasChildren: vi.fn(async (): Promise<boolean | null> => false),
+    closeParentIdentity: vi.fn(async () => undefined),
     orgName: signal<string | null>('晨曦文理補習班'),
   };
 }
@@ -145,6 +147,22 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
   afterEach(() => {
     (globalThis as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver =
       originalResizeObserver;
+  });
+
+  it.each([
+    ['Asia/Taipei', false],
+    ['Asia/Tokyo', true],
+    ['America/Los_Angeles', true],
+  ])('裝置時區 %s：「時間都是台灣時間」出現＝%s（R34，#3371）', async (timeZone, shown) => {
+    const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+    const spy = vi
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...real.call(this), timeZone };
+      });
+    const { el } = await setup(['admin'], 'admin');
+    spy.mockRestore();
+    expect(el.textContent!.includes('時間都是台灣時間')).toBe(shown);
   });
 
   describe('頭像圓章取字（A6）', () => {
@@ -481,6 +499,80 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(el.querySelector('#shell-account')!.textContent).not.toContain('帳號設定');
     });
 
+    describe('關閉家長身分（#3278）', () => {
+      const closeBtn = (el: HTMLElement) =>
+        el.querySelector<HTMLButtonElement>('[data-testid="shell-close-parent-identity"]');
+
+      it('教職員兼家長才有；純家長、還不是家長的人沒有', async () => {
+        for (const [roles, shown] of [
+          [['admin', 'parent'], true],
+          [['teacher', 'parent'], true],
+          [['parent'], false],
+          [['admin', 'teacher'], false],
+        ] as [UserRole[], boolean][]) {
+          expect(closeBtn((await setup(roles, roles[0]!)).el) !== null).toBe(shown);
+          TestBed.resetTestingModule();
+        }
+      });
+
+      it('有掛孩子：看得到、按不動，寫「有掛孩子，請找櫃台處理」；每次打開都重讀', async () => {
+        const t = await setup(['admin', 'parent'], 'admin');
+        t.auth.parentHasChildren.mockResolvedValue(true);
+        await openMenu(t);
+        expect(closeBtn(t.el)!.disabled).toBe(true);
+        expect(label(closeBtn(t.el)!)).toBe('關閉家長身分 有掛孩子，請找櫃台處理');
+
+        t.auth.parentHasChildren.mockResolvedValue(false);
+        await openMenu(t);
+        expect(closeBtn(t.el)!.disabled).toBe(false);
+        expect(label(closeBtn(t.el)!)).toBe('關閉家長身分');
+      });
+
+      it('沒掛孩子：按下去關閉並提示可以再開；人在管理端就留在原地', async () => {
+        const t = await setup(['admin', 'parent'], 'admin');
+        const add = vi.spyOn(t.messages, 'add');
+        await openMenu(t);
+        closeBtn(t.el)!.click();
+        await t.fixture.whenStable();
+        expect(t.auth.closeParentIdentity).toHaveBeenCalledTimes(1);
+        expect(add).toHaveBeenCalledWith({
+          severity: 'success',
+          summary: '家長身分已關閉',
+          detail: '之後可以從同一個選單再開',
+        });
+        expect(t.auth.navigateToRoleShell).not.toHaveBeenCalled();
+      });
+
+      it('人在家長端關閉：換到剩下的身分', async () => {
+        const t = await setup(['teacher', 'parent'], 'parent');
+        t.auth.closeParentIdentity.mockImplementation(async () => {
+          t.auth.roles.set(['teacher']);
+          return undefined;
+        });
+        await openMenu(t);
+        closeBtn(t.el)!.click();
+        await t.fixture.whenStable();
+        expect(t.auth.navigateToRoleShell).toHaveBeenCalledWith('teacher');
+      });
+
+      it('伺服器擋下（剛好被掛上孩子）：說出伺服器給的理由，不換身分', async () => {
+        const t = await setup(['teacher', 'parent'], 'parent');
+        const add = vi.spyOn(t.messages, 'add');
+        t.auth.closeParentIdentity.mockRejectedValue(
+          new HttpErrorResponse({ status: 403, error: { error: '有掛孩子，請找櫃台處理' } }),
+        );
+        await openMenu(t);
+        closeBtn(t.el)!.click();
+        await t.fixture.whenStable();
+        expect(add).toHaveBeenCalledWith({
+          severity: 'error',
+          summary: '家長身分沒有關閉',
+          detail: '有掛孩子，請找櫃台處理',
+        });
+        expect(t.auth.navigateToRoleShell).not.toHaveBeenCalled();
+      });
+    });
+
     // #3033：慣用手只在觸控裝置有，桌機不寫
     it('家長的「個人設定」右側寫「通知」；觸控裝置多「慣用手」', async () => {
       expect(label(items((await setup(['parent'], 'parent')).el)[0])).toBe('個人設定 通知');
@@ -570,10 +662,14 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
   describe('底部列分頁常駐的接線', () => {
     async function wired() {
       const ctx = await setup(['admin'], 'admin');
-      const outlet = ctx.fixture.debugElement.query(By.directive(RouterOutlet)).injector.get(RouterOutlet);
+      const outlet = ctx.fixture.debugElement
+        .query(By.directive(RouterOutlet))
+        .injector.get(RouterOutlet);
       const main = ctx.el.querySelector<HTMLElement>('main')!;
       const settle = vi.spyOn(
-        ctx.fixture.debugElement.query(By.directive(TabSwipeDirective)).injector.get(TabSwipeDirective),
+        ctx.fixture.debugElement
+          .query(By.directive(TabSwipeDirective))
+          .injector.get(TabSwipeDirective),
         'settle',
       );
       return { ...ctx, outlet, main, settle, tabs: TestBed.inject(TabReuseStrategy) };
@@ -1359,13 +1455,22 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       expect(grid.classList).toContain('flex-col');
       // 列高 48（B1），沒有框
       for (const a of drawer.querySelectorAll('[data-part="drawer-item"]')) {
-        expect(a.classList).toContain('min-h-12');
+        expect(a.classList).toContain('min-h-12!');
         // #3048：名字放不下就換行，不截斷
         const name = a.querySelector('span')!;
         expect(name.classList).not.toContain('truncate');
         expect(name.classList).toContain('leading-tight');
         expect(a.className).not.toMatch(/\bborder\b/);
       }
+    });
+
+    // #3220：全域觸控下限 2.75rem（未分層）蓋得過 min-h-12，要 ! 才是規格的 48
+    it('抽屜列高 48，不被全域 44 蓋掉', async () => {
+      stubGroups = [{ label: '學務管理', items: [item('家長管理', '/admin/parents')] }];
+      const { el } = await setup(['admin'], 'admin');
+      expect(el.querySelector('#shell-drawer [data-part="drawer-item"]')!.classList).toContain(
+        'min-h-12!',
+      );
     });
 
     it('目前頁那一項 aria-current=page（淡橘底橘字），其他沒有', async () => {
@@ -1434,7 +1539,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(toggle(el).getAttribute('popovertarget')).toBe('shell-drawer');
     expect(toggle(el).getAttribute('popovertargetaction')).toBe('show');
     expect(el.querySelectorAll('[popovertarget="shell-drawer"]').length).toBe(1);
-    expect(drawer.querySelector('[aria-label="關閉選單"]')!.hasAttribute('popovertarget')).toBe(false);
+    expect(drawer.querySelector('[aria-label="關閉選單"]')!.hasAttribute('popovertarget')).toBe(
+      false,
+    );
   });
 
   describe('抽屜的遮罩與自動關（#3038）', () => {
@@ -1505,6 +1612,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       const { scrim, drawer } = await open();
       expect(scrim.classList).toContain('transition-opacity');
       expect(scrim.classList).toContain('motion-reduce:transition-none');
+      // 跟抽屜同一組時長（styles.css `.overlay-motion--from-left`，#3201）
+      expect(scrim.classList).toContain('duration-(--motion-drawer-exit)');
+      expect(scrim.classList).toContain('data-open:duration-(--motion-drawer-enter)');
       expect(drawer.classList).toContain('overlay-motion--from-left');
     });
 
@@ -1614,6 +1724,70 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(hide).not.toHaveBeenCalled();
     await fixture.whenStable();
     await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
-    expect(router.url).toBe('/admin/checkin');
+    await vi.waitFor(() => expect(router.url).toBe('/admin/checkin'));
+  });
+
+  // #3220：先滑出、滑完才導航（同時做的話換頁載 chunk 會讓抽屜卡一下才動）
+  describe('抽屜選項目：退場走完才導航', () => {
+    async function clickItem(init: MouseEventInit = {}) {
+      stubGroups = [{ label: '學務管理', items: [item('到班打卡', '/admin/checkin')] }];
+      const { el } = await setup(['admin'], 'admin');
+      const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+      const { Router } = await import('@angular/router');
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      (drawer as unknown as { hidePopover: () => void }).hidePopover = vi.fn();
+      Object.assign(drawer, {
+        getAnimations: () => [{ finished: new Promise(() => undefined) }],
+      });
+      const opened = new Event('toggle') as Event & { newState: string };
+      Object.defineProperty(opened, 'newState', { value: 'open' });
+      drawer.dispatchEvent(opened);
+      vi.useFakeTimers();
+      // 記下頁面有沒有攔這一下，再自己攔掉（jsdom 不會真的開連結）
+      let prevented: boolean | undefined;
+      const watch = (e: Event) => {
+        prevented = e.defaultPrevented;
+        e.preventDefault();
+      };
+      window.addEventListener('click', watch);
+      drawer
+        .querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
+      window.removeEventListener('click', watch);
+      return { drawer, nav, prevented };
+    }
+    const ended = (propertyName: string) =>
+      Object.assign(new Event('transitionend', { bubbles: true }), { propertyName });
+
+    afterEach(() => vi.useRealTimers());
+
+    it('transform 的 transitionend 之後才導航，只導一次、帶 DRAWER_NAV_INFO', async () => {
+      const { drawer, nav } = await clickItem();
+      expect(nav).not.toHaveBeenCalled();
+      drawer.dispatchEvent(ended('opacity'));
+      expect(nav).not.toHaveBeenCalled();
+      drawer.dispatchEvent(ended('transform'));
+      vi.advanceTimersByTime(1000);
+      expect(nav).toHaveBeenCalledTimes(1);
+      expect(nav).toHaveBeenCalledWith('/admin/checkin', { info: { drawerNav: true } });
+    });
+
+    it('transitionend 沒來：300ms 上限到了也導航', async () => {
+      const { nav } = await clickItem();
+      vi.advanceTimersByTime(299);
+      expect(nav).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(nav).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])(
+      '帶修飾鍵點（%o）：不攔，照瀏覽器開新分頁，原分頁不導航',
+      async (init) => {
+        const { nav, prevented } = await clickItem(init);
+        vi.advanceTimersByTime(1000);
+        expect(prevented).toBe(false);
+        expect(nav).not.toHaveBeenCalled();
+      },
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
@@ -12,8 +12,8 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  *
  * - 同一學生同一天 C1、C2 各刷一次 → 兩筆都寫成功，兩校的課堂都補 present
  * - 同校再刷 → alreadyCheckedIn，不新增
- * - 取消 C1 那筆 → 只刪 C1 課堂的 present，C2 的不動
- * - 取消一張卡時，同一天還留著的別張卡蓋得到的課堂 present 不刪（NULL 卡蓋全部）
+ * - 取消到班 → 當天的卡全部拿掉，推算出的 present 一起收回（#3212）
+ * - 受限管理員只拿掉自己分校的與沒記分校的；留下的別校卡蓋得到的課堂 present 不刪
  * - 約束本身：同校第二筆、不限分校（NULL）第二筆都衝突
  */
 
@@ -30,7 +30,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+const ctx = { orgId: '', userId: '', campusScope: null as string[] | null };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -51,7 +51,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -74,6 +74,12 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
   const fx = { student: '', c1: '', c2: '', ev1: '', ev2: '' };
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+
+  // 刷卡只算還沒下課的課（#3227）：時鐘固定在課前，不看 CI 幾點跑
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T08:00:00+08:00`) });
+  });
+  afterAll(() => vi.useRealTimers());
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -171,6 +177,12 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
       )
     ).length === 1;
 
+  beforeEach(async () => {
+    ctx.campusScope = null;
+    await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
+    await q('delete from daily_checkins where org_id = $1', [ctx.orgId]);
+  });
+
   it('C1 刷完到 C2 再刷 → 兩筆都成功、兩校課堂都 present；同校重刷 alreadyCheckedIn、不新增', async () => {
     const first = await post(fx.c1);
     expect(first.status).toBe(201);
@@ -189,38 +201,99 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     expect(await cards()).toHaveLength(2);
   });
 
-  it('取消 C1 那筆 → 只刪 C1 課堂的 present，C2 的卡與 present 不動', async () => {
-    const c1Card = (await cards()).find((c) => c.campus_id === fx.c1)!;
-    const res = await app.request(`/api/daily-checkins/${c1Card.id}`, { method: 'DELETE' }, env);
-    expect(res.status).toBe(200);
-    expect(await present(fx.ev1)).toBe(false);
-    expect(await present(fx.ev2)).toBe(true);
-    expect((await cards()).map((c) => c.campus_id)).toEqual([fx.c2]);
-  });
-
-  const cancel = async (campusId: string | null) => {
-    const card = (await cards()).find((c) => c.campus_id === campusId)!;
+  /** 刷好指定的卡，再以 `scope` 的身分取消其中一張 */
+  const cancelAmong = async (
+    campusIds: Array<string | undefined>,
+    target: string | null,
+    scope: string[] | null = null,
+  ) => {
+    for (const campusId of campusIds) expect((await post(campusId)).status).toBe(201);
+    expect([await present(fx.ev1), await present(fx.ev2)]).toEqual([true, true]);
+    ctx.campusScope = scope;
+    const card = (await cards()).find((c) => c.campus_id === target)!;
     const res = await app.request(`/api/daily-checkins/${card.id}`, { method: 'DELETE' }, env);
     expect(res.status).toBe(200);
+    return {
+      removed: ((await res.json()) as { attendanceRecordsRemoved: number })
+        .attendanceRecordsRemoved,
+      cards: (await cards()).map((c) => c.campus_id),
+      present: [await present(fx.ev1), await present(fx.ev2)],
+    };
   };
 
-  it('還留著的卡蓋得到的課堂不刪：取消 NULL 卡 → C2 卡的 present 留；取消 C1 卡 → NULL 卡蓋著，C1 present 留', async () => {
-    // 現況：只剩 C2 卡（上一支取消了 C1）。補一張不限分校的卡 → C1 課堂補 present
-    expect((await post(undefined)).status).toBe(201);
-    expect(await present(fx.ev1)).toBe(true);
-    await cancel(null);
-    expect(await present(fx.ev1)).toBe(false);
-    expect(await present(fx.ev2)).toBe(true);
+  it('取消到班：點哪一張都一樣，當天的卡全部拿掉、兩校的 present 都收回（#3212）', async () => {
+    const gone = { removed: 2, cards: [], present: [false, false] };
+    expect(await cancelAmong([fx.c1, fx.c2, undefined], fx.c1)).toEqual(gone);
+    ctx.campusScope = null;
+    expect(await cancelAmong([fx.c1, fx.c2, undefined], null)).toEqual(gone);
+  });
 
-    expect((await post(fx.c1)).status).toBe(201);
-    expect((await post(undefined)).status).toBe(201);
-    await cancel(fx.c1);
-    expect(await present(fx.ev1)).toBe(true);
-    expect(await present(fx.ev2)).toBe(true);
+  it('只管 C1 的管理員取消 → 拿掉 C1 與沒記分校的卡，C2 的卡與 present 不動', async () => {
+    const left = { removed: 1, cards: [fx.c2], present: [false, true] };
+    expect(await cancelAmong([fx.c1, fx.c2, undefined], fx.c1, [fx.c1])).toEqual(left);
+  });
+
+  it('只管 C1 的管理員取消沒記分校的卡 → C2 的卡還蓋著 C2 的課，present 留著', async () => {
+    const left = { removed: 1, cards: [fx.c2], present: [false, true] };
+    expect(await cancelAmong([fx.c2, undefined], null, [fx.c1])).toEqual(left);
+  });
+
+  it('只拿掉當天的：昨天的卡與它寫的 present 都留著', async () => {
+    const [{ yesterday }] = await q<{ yesterday: string }>(
+      'select ($1::date - 1)::text as yesterday',
+      [day],
+    );
+    const event = await one(
+      `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       values ($1, 'session', '昨天', $2, '18:00', '19:00', $3)`,
+      [ctx.orgId, yesterday, fx.c1],
+    );
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       values ($1, $2, $3, 'present', 'system')`,
+      [ctx.orgId, event, fx.student],
+    );
+    const card = await one(
+      'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
+      [ctx.orgId, fx.student, yesterday, fx.c1],
+    );
+
+    expect((await cancelAmong([fx.c1, fx.c2], fx.c1)).cards).toEqual([]);
+    expect(await q('select id from daily_checkins where org_id = $1', [ctx.orgId])).toEqual([
+      { id: card },
+    ]);
+    expect(await present(event)).toBe(true);
+  });
+
+  it('只管 C1 的管理員、學生只在 C2 報名 → 只拿掉 C1 那張，沒記分校的卡留著', async () => {
+    const student = await one(
+      "insert into students (org_id, name, grade) values ($1, '只在 C2', 'J2')",
+      [ctx.orgId],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       select $1, id, $2, 'active', 'monthly', 1000, '2026-01-01' from classes where campus_id = $3`,
+      [ctx.orgId, student, fx.c2],
+    );
+    const insert = (campusId: string | null) =>
+      one(
+        'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
+        [ctx.orgId, student, day, campusId],
+      );
+    const c1Card = await insert(fx.c1);
+    const nullCard = await insert(null);
+
+    ctx.campusScope = [fx.c1];
+    const res = await app.request(`/api/daily-checkins/${c1Card}`, { method: 'DELETE' }, env);
+    expect(res.status).toBe(200);
+    expect(await q('select id from daily_checkins where student_id = $1', [student])).toEqual([
+      { id: nullCard },
+    ]);
   });
 
   // 審核席 W2：不限分校的卡重刷要讀回那張（`is('campus_id', null)`），回 alreadyCheckedIn、不新增
   it('不限分校的卡同日重刷 → alreadyCheckedIn，卡數不變', async () => {
+    expect((await post(undefined)).status).toBe(201);
     const before = (await cards()).length;
     const again = await post(undefined);
     expect(again.status).toBe(201);
@@ -234,11 +307,81 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
         'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
         [ctx.orgId, fx.student, date, campusId],
       );
+    await insert(day, fx.c2);
     await expect(insert(day, fx.c2)).rejects.toMatchObject({ code: '23505' });
     const other = '2026-01-05';
     await insert(other, null);
     await expect(insert(other, null)).rejects.toMatchObject({ code: '23505' });
     // 同一天 NULL 卡與指名分校的卡是不同筆
     await expect(insert(other, fx.c1)).resolves.toBeDefined();
+  });
+
+  // R9 B（#3246）：embed 篩選（events!inner）與 .or() 要真的 PostgREST 才驗得到
+  it('切換點名方式：本月點過名、刷過卡（含不限分校的卡）就 409；別校的、上個月的、請假、只改電話不擋', async () => {
+    const campus = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, 'c3', 'per_session')",
+      [ctx.orgId],
+    );
+    const put = async (body: unknown) => {
+      const res = await app.request(
+        `/api/campuses/${campus}`,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      );
+      return { status: res.status, body: (await res.json()) as { code?: string } };
+    };
+    const locked = async () => {
+      const res = await app.request(`/api/campuses/${campus}`, {}, env);
+      return ((await res.json()) as { data: { attendanceModeLocked: boolean } }).data
+        .attendanceModeLocked;
+    };
+    const record = async (campusId: string, date: string, status: string) => {
+      const event = await one(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+         values ($1, 'session', '契約', $2, '08:00', '09:00', $3)`,
+        [ctx.orgId, date, campusId],
+      );
+      return one(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, $4)`,
+        [ctx.orgId, event, fx.student, status],
+      );
+    };
+    const card = (campusId: string | null, date: string) =>
+      one(
+        'insert into daily_checkins (org_id, campus_id, student_id, checkin_date) values ($1, $2, $3, $4)',
+        [ctx.orgId, campusId, fx.student, date],
+      );
+    const lastMonth = new Date(new Date(`${day.slice(0, 7)}-01T00:00:00Z`).getTime() - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
+    await q('delete from daily_checkins where org_id = $1', [ctx.orgId]);
+    await record(fx.c1, day, 'present');
+    await card(fx.c1, day);
+    await record(campus, lastMonth, 'present');
+    await card(campus, lastMonth);
+    await record(campus, day, 'on_leave');
+    expect(await locked()).toBe(false);
+    expect((await put({ attendanceMode: 'daily_checkin' })).status).toBe(200);
+
+    for (const add of [
+      { table: 'attendance_records', id: () => record(campus, day, 'absent') },
+      { table: 'daily_checkins', id: () => card(campus, day) },
+      { table: 'daily_checkins', id: () => card(null, day) },
+    ]) {
+      const id = await add.id();
+      expect(await locked()).toBe(true);
+      expect(await put({ attendanceMode: 'per_session' })).toMatchObject({
+        status: 409,
+        body: { code: 'ATTENDANCE_MODE_LOCKED' },
+      });
+      expect((await put({ phone: '02-1', attendanceMode: 'daily_checkin' })).status).toBe(200);
+      await q(`delete from ${add.table} where id = $1`, [id]);
+    }
+    expect((await put({ attendanceMode: 'per_session' })).status).toBe(200);
   });
 });

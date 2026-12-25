@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { Component, computed, inject, signal } from '@angular/core';
+import { isValid, parseISO } from 'date-fns';
 import { finalize, firstValueFrom } from 'rxjs';
 import { ButtonModule } from 'primeng/button';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -15,7 +16,7 @@ import { AuthService } from '@core/auth.service';
 import { ClassesService, type Class } from '@core/classes.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { importFileTooLarge } from '@shared/utils/import-file-limit.util';
 /**
@@ -123,7 +124,7 @@ export class ParentImportDialogComponent {
   /** '' ＝ 先不報名（只有不受限的人有這個選項） */
   protected readonly classId = signal<string | null>(null);
   protected readonly plan = signal<BatchPlan | null>(null);
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
   private readonly classes = signal<readonly Class[]>([]);
   protected readonly classOptions = computed(() => [
     ...(this.classRequired ? [] : [{ label: '先不報名，只建家長和孩子', value: '' }]),
@@ -155,7 +156,8 @@ export class ParentImportDialogComponent {
         name: row?.parentName ?? '',
         children: [],
       };
-      if (row) entry.children.push(row.studentName);
+      // 重複列回同一位學生，名字只列一次
+      if (row && !entry.children.includes(row.studentName)) entry.children.push(row.studentName);
       seen.set(r.parentId, entry);
     }
     return [...seen.values()];
@@ -245,8 +247,16 @@ export class ParentImportDialogComponent {
     }
     try {
       const sheetRows = await this.parseExcelFile(file);
-      // 前兩列是標題與說明
-      const dataRowCount = sheetRows.length - 2;
+      const sheetData = this.dataRowsAfterHeader(sheetRows);
+      if (!sheetData) {
+        this.fileError.set(
+          '找不到標題列：「家長姓名」要在第 1 欄、「學生姓名」要在第 5 欄。請照範本的欄位順序補上標題列再匯入。',
+        );
+        this.rows.set([]);
+        this.step.set(1);
+        return;
+      }
+      const dataRowCount = sheetData.length;
       if (dataRowCount > MAX_PARENT_IMPORT_ROWS) {
         this.fileError.set(
           `一次最多匯入 ${MAX_PARENT_IMPORT_ROWS} 列，這份檔案有 ${dataRowCount} 列，請分批匯入`,
@@ -255,7 +265,7 @@ export class ParentImportDialogComponent {
         this.step.set(1);
         return;
       }
-      const parsedRows = this.parseRows(sheetRows);
+      const parsedRows = this.parseRows(sheetData);
 
       // DB 衝突預檢（靜默降級：API 失敗不阻擋流程）
       const checkableRows = parsedRows
@@ -266,6 +276,11 @@ export class ParentImportDialogComponent {
         parentPhone: row.parentPhone || undefined,
         parentEmail: row.parentEmail || undefined,
         studentName: row.studentName || undefined,
+        rowNumber: row.index,
+        studentGrade: this.toGradeCode(row.studentGrade) ?? undefined,
+        studentSchool: row.studentSchool || undefined,
+        studentBirthday: row.studentBirthday || undefined,
+        studentGender: this.toGenderCode(row.studentGender) ?? undefined,
       }));
 
       const checked: BatchCheckResponse | null =
@@ -283,7 +298,7 @@ export class ParentImportDialogComponent {
         const mappedRowIndex = checkableRows[w.rowIndex]?.originalIndex;
         if (mappedRowIndex === undefined || !parsedRows[mappedRowIndex]) continue;
 
-        if (w.type === 'student_already_exists') {
+        if (w.type === 'student_already_exists' || w.type === 'duplicate_in_file') {
           parsedRows[mappedRowIndex].skipped = true;
           parsedRows[mappedRowIndex].skipReason = w.message;
           parsedRows[mappedRowIndex].warnings.push(w.message);
@@ -323,6 +338,7 @@ export class ParentImportDialogComponent {
         studentSchool: row.studentSchool,
         studentBirthday: row.studentBirthday || undefined,
         studentGender: genderCode ?? undefined,
+        rowNumber: row.index,
       };
     });
     this.submittedIndexes.set(importableRows.map((row) => row.index));
@@ -443,10 +459,25 @@ export class ParentImportDialogComponent {
     });
   }
 
-  private parseRows(sheetRows: unknown[][]): ParsedRow[] {
-    if (sheetRows.length <= 2) return [];
+  /**
+   * 標題列用內容認（#3301）：原本固定跳過前兩列，少了標題列的檔案第一位學生就無聲消失。
+   * 欄位照位置讀，所以兩個姓名欄要在對的位置才算標題列。範本的說明列（「必填」）有就跳過。
+   * 認不出標題列回 null；空檔案不算。
+   */
+  private dataRowsAfterHeader(sheetRows: unknown[][]): unknown[][] | null {
+    const first = sheetRows.findIndex((row) => this.hasAnyData(row));
+    if (first === -1) return [];
+    const header = sheetRows[first]!;
+    const isHeader =
+      this.readText(header[0]).startsWith('家長姓名') &&
+      this.readText(header[4]).startsWith('學生姓名');
+    if (!isHeader) return null;
+    const rest = sheetRows.slice(first + 1);
+    return this.readText(rest[0]?.[0]) === '必填' ? rest.slice(1) : rest;
+  }
 
-    const dataRows = sheetRows.slice(2).filter((row) => this.hasAnyData(row));
+  private parseRows(sheetRows: unknown[][]): ParsedRow[] {
+    const dataRows = sheetRows.filter((row) => this.hasAnyData(row));
     const parsedRows = dataRows.map((row, index) => this.parseSingleRow(row, index + 1));
 
     this.applySameNameWarnings(parsedRows);
@@ -476,7 +507,11 @@ export class ParentImportDialogComponent {
     if (parentPhone && !/^09\d{8}$/.test(parentPhone))
       errors.push('家長電話格式錯誤（需為 09 開頭 10 碼）');
     if (parentEmail && !this.isValidEmail(parentEmail)) errors.push('家長 Email 格式錯誤');
-    if (studentBirthday && !/^\d{4}-\d{2}-\d{2}$/.test(studentBirthday))
+    // 2/30 這種不存在的日子也要在這一列標出來：送出去後端會整批擋下（#3356）
+    if (
+      studentBirthday &&
+      !(/^\d{4}-\d{2}-\d{2}$/.test(studentBirthday) && isValid(parseISO(studentBirthday)))
+    )
       errors.push('學生生日格式錯誤（需為 YYYY-MM-DD，如 2010-05-20）');
 
     return {

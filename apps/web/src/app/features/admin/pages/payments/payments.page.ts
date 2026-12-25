@@ -1,4 +1,8 @@
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import { AuthService } from '@core/auth.service';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { ValueArriveDirective } from '@shared/directives/value-arrive.directive';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
@@ -65,7 +69,7 @@ import {
 } from '@core/invoices.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
-import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
+import { TAIPEI_TIME_NOTE, SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -106,6 +110,7 @@ import {
   isOverdue,
   lastPaidOn,
   outstanding,
+  overpaid,
   overRefunded,
   parentReportLine,
 } from './payments.util';
@@ -215,6 +220,8 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
   },
 })
 export class PaymentsPage implements OnInit, TabLifecycle {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   readonly page = input.required<RouteObj>();
   /** 營收報表的「看逾期帳單」帶過來的（#1314 RP3）：`?due=overdue|outstanding|dueSoon` */
   readonly due = input<string | undefined>();
@@ -234,6 +241,9 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   /** 重抓的資料平滑換上；帳本變動造成的重抓帶 rows（#1641 5b） */
   private readonly viewTransition = injectViewTransition();
   private reloadRows = false;
+  /** 這一輪是切回分頁的安靜重抓：直接套，不包 VT（VT 期間點擊會被吞，#3408） */
+  private reloadPlain = false;
+  private readonly chapterPlain = new Set<ChapterKey>();
   /** 這一輪重抓要帶 rows 的章（`loadChapter` 設、回應套上時取走） */
   private readonly chapterReloadRows = new Set<ChapterKey>();
   private readonly destroyRef = inject(DestroyRef);
@@ -263,9 +273,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
 
-  protected readonly invoices = signal<Invoice[]>([]);
-  /** 畫面上的列（#2651 N-9）：分組時一位學生一組；不分組時一張一組。`invoices` 是攤平的那份 */
+  /** 畫面上的列（#2651 N-9）：分組時一位學生一組；不分組時一張一組 */
   protected readonly groups = signal<InvoiceStudentGroup[]>([]);
+  /** 同一批列攤平成一張一張，由 `groups` 算出來，不另存 */
+  protected readonly invoices = computed(() => this.groups().flatMap((g) => g.invoices));
   /**
    * 章列的期別（#2621 C-15）：沒有月份時補到期日 —— 但右邊 `dueText` 已經寫「M/D 到期」（未到期章）時不補，
    * 同一列不印兩次到期日（#2625 二讀）
@@ -690,10 +701,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
         this.loadPendingRuns();
         if (initial) this.openDeepLinkRun();
       });
-    // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 重讀，不清畫面
+    // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 安靜重讀，不清畫面、不跑過場（#3416）
     toObservable(this.today)
       .pipe(skip(1), distinctUntilChanged(), takeUntilDestroyed())
-      .subscribe(() => this.rereadAll());
+      .subscribe(() => this.rereadAll({ quiet: true }));
   }
 
   /**
@@ -717,6 +728,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private clearForCampus(): void {
     this.summary.set(null);
     this.runCandidates.set(null);
+    this.runsRequested = false;
     this.monthRunDue.set(null);
     this.periodRunsDue.set([]);
     this.monthEstimate.set(null);
@@ -724,7 +736,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.reportedCount.set(null);
     this.overdueTally.set(null);
     this.groups.set([]);
-    this.invoices.set([]);
     this.totalRecords.set(0);
     this.pageIndex.set(1);
     for (const key of CHAPTER_KEYS) this.chapterRequests[key].next(false);
@@ -761,7 +772,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private static readonly STALE_MS = 5 * 60_000;
   protected onVisibilityChange(): void {
     if (!this.tabActive || document.visibilityState !== 'visible') return;
-    if (Date.now() - this.lastReadAt > PaymentsPage.STALE_MS) this.rereadAll();
+    // 系統自己重讀：直接換資料、不跑過場（過場期間點擊會被吞，#3416）
+    if (Date.now() - this.lastReadAt > PaymentsPage.STALE_MS) this.rereadAll({ quiet: true });
   }
 
   private readonly searchBox = viewChild<ElementRef<HTMLInputElement>>('searchBox');
@@ -866,6 +878,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   ): void {
     if (rows) this.chapterReloadRows.add(key);
     else this.chapterReloadRows.delete(key);
+    if (quiet) this.chapterPlain.add(key);
+    else this.chapterPlain.delete(key);
     this.patchChapter(key, quiet ? { failed: false } : { loading: true, failed: false });
     this.chapterRequests[key].next(true);
   }
@@ -897,7 +911,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     if (invoice.status === 'overrefunded') return '多退';
     if (invoice.status === 'paid') {
       const on = lastPaidOn(invoice);
-      return on ? `${on} 繳清` : '已繳清';
+      const over = overpaid(invoice);
+      return (
+        (on ? `${on} 繳清` : '已繳清') +
+        (over > 0 ? ` · 溢繳 ${over.toLocaleString('en-US')} 元` : '')
+      );
     }
     const late = daysOverdue(invoice, this.today());
     if (late > 0) return `逾期 ${late} 天`;
@@ -1018,6 +1036,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       const sheet = XLSX.utils.json_to_sheet(
         rows.map((row) => invoiceExportRow(row, this.today())),
       );
+      XLSX.utils.sheet_add_aoa(sheet, [[TAIPEI_TIME_NOTE]], { origin: -1 });
       const book = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(book, sheet, '帳單');
       const name =
@@ -1047,7 +1066,9 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly pageMenuItems: MenuItem[] = [
     { label: '手動開一張', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
     { label: '匯出', icon: 'pi pi-download', command: () => this.openExport() },
-    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
   ];
   private readonly exportPopover = viewChild<ElementRef<HTMLElement>>('exportPopover');
   /** 從選單開匯出面板（工具列那顆走 popovertarget）；手機是底部面板，`placeExport` 不定位 */
@@ -1075,6 +1096,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   /** `rows`：帳本變動後的重抓，那一列淡入、淡出或就地更新（#1641 5b）；篩選、換頁不帶 */
   protected load({ rows = false, quiet = false }: { rows?: boolean; quiet?: boolean } = {}): void {
     this.reloadRows = rows;
+    this.reloadPlain = quiet;
     if (!quiet) this.loading.set(true);
     this.failed.set(false);
     this.loadRequests.next();
@@ -1172,7 +1194,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
             });
           const reloadRows = this.chapterReloadRows.delete(key);
           // 沒有舊內容（第一次、或上次失敗）：骨架換列表，高度由 appHeightFollow 滑開，不需要 VT 換場（#1853）
-          if (this.chapters()[key].rows.length === 0) apply();
+          // 切回分頁的安靜重抓也直接套（#3408）
+          if (this.chapterPlain.has(key) || this.chapters()[key].rows.length === 0) apply();
           // 舊內容（變淡中）平滑換成新資料（#1641 5b）
           else this.viewTransition(apply, { rows: reloadRows });
         });
@@ -1221,7 +1244,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
               .pipe(
                 catchError(() => {
                   this.groups.set([]);
-                  this.invoices.set([]);
                   this.overdueTally.set(null);
                   this.totalRecords.set(0);
                   this.failed.set(true);
@@ -1235,17 +1257,15 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       )
       .subscribe((res) => {
         // 舊內容（變淡中）平滑換成新資料（#1641 5b）
-        this.viewTransition(
-          () => {
-            this.groups.set(res.groups);
-            this.invoices.set(res.groups.flatMap((g) => g.invoices));
-            this.totalRecords.set(res.total);
-            this.overdueTally.set(this.chapterMode() ? res.tally : null);
-            this.loading.set(false);
-            this.restoreFocus();
-          },
-          { rows: this.reloadRows },
-        );
+        const apply = () => {
+          this.groups.set(res.groups);
+          this.totalRecords.set(res.total);
+          this.overdueTally.set(this.chapterMode() ? res.tally : null);
+          this.loading.set(false);
+          this.restoreFocus();
+        };
+        if (this.reloadPlain) apply();
+        else this.viewTransition(apply, { rows: this.reloadRows });
         this.reloadRows = false;
       });
   }
@@ -1372,7 +1392,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: focusContacts ? { invoice, focusContacts } : { invoice },
+      data: {
+        invoice,
+        ...(focusContacts ? { focusContacts } : {}),
+        onContacted: (studentId: string, at: string) => this.markContacted(studentId, at),
+      },
       // 對話框開好時 PrimeNG 會把焦點搬到第一個可聚焦元素（「⋯」）—— 那會蓋掉對話框自己對聯絡區的 focus
       ...(focusContacts ? { focusOnShow: false } : {}),
     });
@@ -1381,6 +1405,21 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       // 只有真的動過才重新取數 —— 純瀏覽關掉不該讓整張表閃一次
       if (updated) this.refreshAll();
     });
+  }
+
+  /**
+   * 詳情裡「記下已聯絡」成功的那一刻，列上就換成「今天聯絡過」（#3219）—— 不等關窗後整頁重讀。
+   * 聯絡記在學生身上，所以這位學生的每一列都換
+   */
+  private markContacted(studentId: string, lastContactAt: string): void {
+    const patch = <T extends { studentId: string }>(rows: readonly T[]): T[] =>
+      rows.map((row) => (row.studentId === studentId ? { ...row, lastContactAt } : row));
+    this.groups.update((groups) =>
+      patch(groups).map((group) => ({ ...group, invoices: patch(group.invoices) })),
+    );
+    for (const key of CHAPTER_KEYS) {
+      this.patchChapter(key, { rows: patch(this.chapters()[key].rows) });
+    }
   }
 
   /**
@@ -1430,8 +1469,14 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private readonly billingRuns = inject(BillingRunsService);
   private readonly billingPeriods = inject(BillingPeriodsService);
   private pendingRunsSub?: Subscription;
-  private loadPendingRuns(): void {
+  /** 這個分校的開帳試算讀過（或正在讀）沒有 */
+  private runsRequested = false;
+  private loadPendingRuns(forDialog = false): void {
     this.pendingRunsSub?.unsubscribe();
+    // 手機（≤640）沒有開帳鈕（#3156），試算等到真的開對話框才讀（#3220）
+    if (!forDialog && !this.runsRequested && globalThis.matchMedia?.('(max-width: 640px)').matches)
+      return;
+    this.runsRequested = true;
     const today = this.today();
     // 同對話框的候選（runChoices）；期讀不到就只數月。整份連預覽傳進對話框，打開就畫得出（#3017）
     this.pendingRunsSub = this.billingPeriods
@@ -1460,6 +1505,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
    * 讀到同一拍整份換上；對話框不自己再問一次（#3017）
    */
   protected openBillingRun(data: BillingRunDialogData = {}): void {
+    if (!this.runsRequested) this.loadPendingRuns(true);
     const ref = this.dialogService.open(BillingRunDialogComponent, {
       data: {
         ...data,

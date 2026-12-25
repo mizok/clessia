@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
@@ -53,6 +55,15 @@ function setup() {
 }
 
 describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
+  it('生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(CopyRosterDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
+
   it('第 2 步有整批方案欄；沒選方案時複製鈕停用、submit 不打 API', () => {
     const { cmp, el, copyFromClass } = setup();
     expect(el.querySelector('app-batch-plan-fields')).not.toBeNull();
@@ -81,17 +92,19 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     expect(close).toHaveBeenCalledWith('copied');
   });
 
-  it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
-    '伺服器回 %s（整批沒寫）：照伺服器的話說，留在第 2 步',
-    (code) => {
-      const { cmp, copyFromClass } = setup();
-      copyFromClass.mockReturnValueOnce(
-        throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
-      );
-      cmp.plan.set({ ...PLAN });
-      cmp.submit();
-      expect(cmp.copyError()).toBe('伺服器說的下一步');
-      expect(cmp.step()).toBe(2);
-    },
-  );
+  it.each([
+    'CLASS_ENDED',
+    'NO_BILLING_PERIOD',
+    'ZERO_AMOUNT_NOTE_REQUIRED',
+    'INVALID_FEE_TEMPLATE',
+  ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在第 2 步', (code) => {
+    const { cmp, copyFromClass } = setup();
+    copyFromClass.mockReturnValueOnce(
+      throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
+    );
+    cmp.plan.set({ ...PLAN });
+    cmp.submit();
+    expect(cmp.copyError()).toBe('伺服器說的下一步');
+    expect(cmp.step()).toBe(2);
+  });
 });

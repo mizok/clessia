@@ -23,7 +23,7 @@ import type { Queryable } from './identity-sql';
  * 兩份條件由 `contract/student-list-sql.contract.ts` 逐欄比對。
  *
  * `rows` 的形狀跟 builder 的 select 相同（`*`、`schools`、`parent_student_relations→parents`、
- * `enrollments→classes→campuses`、`active_card`），另外在 `parents` 裡多帶 `phone`（`withPhone` 時）。
+ * `enrollments→classes→campuses`、`trial_requests`、`active_card`），另外在 `parents` 裡多帶 `phone`（`withPhone` 時）。
  */
 
 export interface StudentListParams {
@@ -175,16 +175,20 @@ select json_build_object(
       ), '[]'::jsonb),
       'enrollments', coalesce((
         select jsonb_agg(jsonb_build_object(
-          'id', e.id, 'status', e.status,
+          'id', e.id, 'status', e.status, 'effective_to', e.effective_to,
           'classes', (
             select jsonb_build_object(
               'id', cl.id, 'name', cl.name, 'campus_id', cl.campus_id,
-              'campuses', (select jsonb_build_object('name', cp.name) from public.campuses cp where cp.id = cl.campus_id)
+              'campuses', (select jsonb_build_object('name', cp.name, 'attendance_mode', cp.attendance_mode) from public.campuses cp where cp.id = cl.campus_id)
             )
             from public.classes cl where cl.id = e.class_id
           )
         ))
         from public.enrollments e where e.student_id = p.id
+      ), '[]'::jsonb),
+      'trial_requests', coalesce((
+        select jsonb_agg(jsonb_build_object('status', t.status))
+        from public.trial_requests t where t.student_id = p.id
       ), '[]'::jsonb),
       'active_card', coalesce((
         select jsonb_agg(jsonb_build_object('id', k.id))

@@ -1,6 +1,9 @@
 import { AuthService } from '@core/auth.service';
 import { SetupProgressService } from '@core/setup-progress.service';
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { Component, DestroyRef, OnInit, inject, signal, computed, viewChild } from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
@@ -171,6 +174,8 @@ const isKiosk = (staff: Staff) => staff.roles.includes('kiosk');
   templateUrl: './staff.page.html',
 })
 export class StaffPage implements OnInit {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   /** 這一頁的主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '新增人員', icon: 'pi pi-plus' };
@@ -370,6 +375,8 @@ export class StaffPage implements OnInit {
 
   /** 開場副行：N 位管理員 · N 位老師（N 位身兼兩者） · N 位還沒登入過（ST6；0 位不寫，同 A6） */
   protected readonly openSub = computed(() => {
+    // 讀不到就不寫數字：預設的 0 位會被讀成「沒有人」（#3220）
+    if (this.loading() || this.loadFailed()) return '';
     const s = this.summary();
     const both = s.multiRoleCount > 0 ? `（${s.multiRoleCount} 位身兼兩者）` : '';
     const invited = s.neverLoggedInCount > 0 ? ` · ${s.neverLoggedInCount} 位還沒登入過` : '';
@@ -777,7 +784,9 @@ export class StaffPage implements OnInit {
       command: () => this.openCreateDialog(),
     },
     ...this.pageMenuItems,
-    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
   ];
 
   openAuditLog(): void {

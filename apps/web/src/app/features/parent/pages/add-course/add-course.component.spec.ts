@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { computed, signal } from '@angular/core';
 import { ActivatedRoute, provideRouter } from '@angular/router';
@@ -163,6 +164,15 @@ describe('AddCourseComponent（家長端加選課程）', () => {
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   };
+
+  it('希望開始日最早選台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(AddCourseComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
 
   describe('卡片', () => {
     it('不顯示課程封面（擁有者 12-08）', async () => {
@@ -486,6 +496,26 @@ describe('AddCourseComponent（家長端加選課程）', () => {
         }),
       );
       expect(dialog().textContent).toContain('這班已額滿，已為您登記候補，補習班會主動聯絡。');
+    });
+
+    it('開始日期晚於班結束日：欄位旁說、不送；結束當天可以（#3392）', async () => {
+      await setup({ classes: [cls({ endDate: '2026-11-30' })] });
+      await openCard('c-math');
+      tap(btn(/加選此課程/, dialog()));
+      setDate('2026-12-01');
+      const error = () =>
+        dialog().querySelector('[data-testid="start-error"]')?.textContent?.trim();
+      expect(dialog().querySelector('#add-start')!.getAttribute('max')).toBe('2026-11-30');
+      expect(error()).toBe('這班 11/30 結束，開始日不能晚於 11/30');
+      expect(dialog().querySelector('#add-start')!.getAttribute('aria-describedby')).toBe(
+        'start-error',
+      );
+      tap(btn(/送出加選申請/, dialog()));
+      expect(api.createEnrollmentRequest).not.toHaveBeenCalled();
+      setDate('2026-11-30');
+      expect(error()).toBeUndefined();
+      tap(btn(/送出加選申請/, dialog()));
+      expect(api.createEnrollmentRequest).toHaveBeenCalledTimes(1);
     });
 
     it('換一班加選：上一班填的開始日期、備註不帶過來', async () => {

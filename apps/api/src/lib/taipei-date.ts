@@ -10,18 +10,34 @@
  * 跨年或夏令時的邊界上算錯，而且只有那一份會錯。
  */
 export function getCurrentTaipeiDateString(): string {
+  return taipeiDateOf(new Date());
+}
+
+/** 某個時刻在台北是哪一天（`YYYY-MM-DD`） */
+export function taipeiDateOf(instant: string | Date): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Taipei',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(new Date(instant));
 
   const year = parts.find((part) => part.type === 'year')?.value ?? '0000';
   const month = parts.find((part) => part.type === 'month')?.value ?? '01';
   const day = parts.find((part) => part.type === 'day')?.value ?? '01';
 
   return `${year}-${month}-${day}`;
+}
+
+/** 某個時刻在台北的鐘面（`HH:MM:SS`），拿來跟 `events.end_time` 這類不帶時區的時刻比 */
+export function taipeiTimeOf(instant: string | Date): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Taipei',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date(instant));
 }
 
 /**
@@ -44,4 +60,12 @@ export function addDaysToDateString(date: string, days: number): string {
   const d = new Date(Date.UTC(year, month - 1, day));
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/** `date` 往後推 `months` 個月；那個月沒有這一天就取月底（11/30＋3 個月＝2/28） */
+export function addMonthsToDateString(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const last = new Date(Date.UTC(year, month - 1 + months + 1, 0));
+  last.setUTCDate(Math.min(day, last.getUTCDate()));
+  return last.toISOString().slice(0, 10);
 }

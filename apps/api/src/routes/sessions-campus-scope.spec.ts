@@ -50,7 +50,8 @@ function createApp(classCampus: string, campusScope: string[] | null, status = '
                 table === 'sessions'
                   ? recorded.ops.includes('maybeSingle')
                     ? sessionRow
-                    : recorded.ops.includes('in')
+                    : // `.not('event_id', 'is', null)`：這堂沒有出勤事件（復課回補由契約守，#3229）
+                      recorded.ops.includes('in') && !recorded.ops.includes('not')
                       ? [sessionRow]
                       : []
                   : null;

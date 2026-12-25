@@ -4,7 +4,7 @@ import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { ButtonModule } from 'primeng/button';
 import { DatePickerModule } from 'primeng/datepicker';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -37,6 +37,8 @@ import {
   type SchoolMatch,
   type SchoolOption,
 } from './roster-import.util';
+import { SystemClockService } from '@core/system-clock.service';
+import { shortDate } from '@shared/utils/schedule-effective.util';
 
 type Step = 'upload' | 'schools' | 'review' | 'done';
 
@@ -82,6 +84,11 @@ export class RosterImportDialogComponent {
   /** 副標的班名（A6 class.html「Excel 匯入名冊」：`{班名} · …`） */
   protected readonly className: string = this.config.data?.className ?? '';
 
+  /** 班的結束日：生效日最晚選到這天（#3392，API 也擋） */
+  private readonly endDate: string | null = this.config.data?.endDate ?? null;
+  protected readonly maxDate = this.endDate ? parseISO(this.endDate) : null;
+  protected readonly endText = this.endDate ? shortDate(this.endDate) : null;
+
   protected readonly maxRows = MAX_ROSTER_ROWS;
   protected readonly step = signal<Step>('upload');
   /** 這次有沒有走「對應學校」那步（學校都唯一對上就跳過） */
@@ -108,7 +115,9 @@ export class RosterImportDialogComponent {
   /** 同名同校時使用者選定的學生 id，key 是列的 index */
   protected readonly ambiguousChoice = signal<Record<number, string>>({});
 
-  protected readonly effectiveFrom = signal<Date>(new Date());
+  protected readonly effectiveFrom = signal<Date>(
+    parseISO(inject(SystemClockService).todayTaipei()),
+  );
   protected readonly effectiveFromText = computed(() => format(this.effectiveFrom(), 'yyyy-MM-dd'));
   /** 一律開單（擁有者 12-07 ②）：整批一個方案；填齊才有值 */
   protected readonly plan = signal<BatchPlan | null>(null);
@@ -304,9 +313,11 @@ export class RosterImportDialogComponent {
           this.step.set('review');
           this.busy.set(false);
         },
-        error: () => {
+        error: (err: { error?: { code?: string; error?: string } }) => {
           this.busy.set(false);
-          this.submitError.set('比對失敗，請稍後再試');
+          this.submitError.set(
+            (err?.error?.code === 'CLASS_ENDED' && err.error.error) || '比對失敗，請稍後再試',
+          );
         },
       });
   }
@@ -402,8 +413,10 @@ export class RosterImportDialogComponent {
       return;
     }
 
-    // 方案不符（整批沒寫）：伺服器的訊息說得出下一步
+    // 班已結束、方案不符（整批沒寫）：伺服器的訊息說得出原因
     if (
+      code === 'CLASS_ENDED' ||
+      code === 'ENROLLMENT_AFTER_CLASS_END' ||
       code === 'NO_BILLING_PERIOD' ||
       code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
       code === 'INVALID_FEE_TEMPLATE'

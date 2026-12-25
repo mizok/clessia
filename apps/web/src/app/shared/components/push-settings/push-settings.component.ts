@@ -25,6 +25,15 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   invoice_due: '帳單即將到期',
   invoice_overdue: '帳單逾期',
   contact_book_published: '聯絡簿發布',
+  arrival_notice: '到班通知',
+};
+
+/** 站內通知段每一列的說明：關掉就完全收不到，要講清楚去哪裡自己看 */
+const INBOX_NOTES: Partial<Record<NotificationKind, string>> = {
+  contact_book_published:
+    '老師發布聯絡簿時通知你。關掉就完全收不到：通知中心也不會有，要自己到聯絡簿看。',
+  arrival_notice:
+    '孩子刷卡或老師標記到班時通知你。關掉就完全收不到：通知中心也不會有，要自己到到班紀錄看。',
 };
 
 /** 這幾種狀態下推播根本用不了，類型開關與裝置列表都不顯示 */
@@ -54,6 +63,7 @@ export class PushSettingsComponent implements OnInit {
   protected readonly push = inject(PushService);
 
   protected readonly kindLabels = KIND_LABELS;
+  protected readonly inboxNotes = INBOX_NOTES;
   protected readonly busy = signal(false);
   protected readonly failed = signal(false);
   protected readonly preferences = signal<NotificationPreference[]>([]);

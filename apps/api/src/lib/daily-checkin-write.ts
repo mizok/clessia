@@ -3,9 +3,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AttendanceMode } from './attendance-mode';
 import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import type { CampusScope } from './campus-scope';
+import { isCancelledSession } from './cancelled-session';
 import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
 import { enrolledClassIdsOn } from './enrolled-events';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
 import { checkinCoversSession } from './session-arrivals';
+import { getCurrentTaipeiDateString } from './taipei-date';
+import { trialSessionsOfStudentOn, type TrialSession } from './trial-roster';
 import {
   LEAVE_WINDOW_COLUMNS,
   leaveCoversSession,
@@ -50,6 +54,10 @@ export async function writeDailyCheckin(
      * 重掃不覆寫（ignoreDuplicates），所以留下的是第一次那筆的來源
      */
     source: 'scan' | 'manual';
+    /** 行政補登時勾的堂次（#3227）；沒帶就看到班時刻，過去日期則整天都算 */
+    sessionIds?: readonly string[];
+    /** 老師在這一堂按「他到了」：行政代刷時沒勾這堂也照寫（#3318） */
+    hereForSessionId?: string;
   },
 ): Promise<
   | {
@@ -59,6 +67,8 @@ export async function writeDailyCheckin(
       /** 這次掃碼把先前的人工標記升級成掃碼紀錄（#2708）；這種情況 `alreadyCheckedIn` 是 false */
       upgradedFromManual: boolean;
       enrollmentRows: DailyCheckinEnrollment[];
+      /** 他當天試聽的堂（#3230） */
+      trialSessions: TrialSession[];
       coveredByLeave: (session: SessionWindow) => boolean;
       eventIds: string[];
     }
@@ -129,17 +139,18 @@ export async function writeDailyCheckin(
   //    （rules/attendance-rules.md 1.2，#1099）。原本整支沒讀模式，兩種模式都替課堂寫 present。
   //    **取消打卡（DELETE）那段不跟著看模式**：它只刪掃碼寫的（`system` + `present`），
   //    課堂模式本來就不會有；當天中途切換模式時，早先日到班寫的那些仍要刪得掉。
-  // 在籍條件照抄 roster（`status = 'active'` + 生效區間）—— 掃碼寫得出來的紀錄，
+  // 在籍條件照抄 roster（`ENROLLED_STATUSES` + 生效區間，#3217）—— 掃碼寫得出來的紀錄，
   // 必須是那堂課點名時看得到的人，否則會出現「有出勤紀錄但名單上沒這個人」的鬼影。
   // 兩種模式都要讀：確認畫面的「今日課堂」用同一份（#1127）。
   // 假單同理：寫出勤（#1201）與確認畫面的 `onLeave` 共用這一份、同一支 `coveredByLeave`。
-  const [{ data: enrollments }, { data: leaveRows }] = await Promise.all([
+  const [{ data: enrollments }, { data: leaveRows }, trials] = await Promise.all([
     supabase
       .from('enrollments')
       .select('class_id, effective_from, effective_to')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
-      .eq('status', 'active'),
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR),
     supabase
       .from('leave_requests')
       .select(LEAVE_WINDOW_COLUMNS)
@@ -147,15 +158,62 @@ export async function writeDailyCheckin(
       .eq('student_id', studentId)
       .lte('start_date', checkinDate)
       .gte('end_date', checkinDate),
+    trialSessionsOfStudentOn(supabase, orgId, studentId, checkinDate),
   ]);
+  // 卡已經寫了：回錯讓人重掃，不能當成沒有試聽、悄悄少寫那堂
+  if (trials.error) return { error: trials.error };
   const enrollmentRows = (enrollments ?? []) as DailyCheckinEnrollment[];
   const leaves = ((leaveRows ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow);
   const coveredByLeave = (session: SessionWindow) =>
     leaves.some((leave) => leaveCoversSession(leave, session));
 
+  const classIds = [
+    ...new Set([
+      ...enrolledClassIdsOn(enrollmentRows, checkinDate),
+      ...trials.data.map((t) => t.classId),
+    ]),
+  ];
+
+  // 沒勾的堂記在卡上（#3318）；再代刷一次以最後一次為準。停課、被假單蓋到的當時沒得勾，不算「沒勾」。
+  // **要在補 event 之前存好**：補 event 會照卡回補出席，那時卡上還沒有清單就會把沒勾的寫成出席
+  const stored = (checkin['unticked_session_ids'] as string[] | null | undefined) ?? [];
+  let unticked = stored.filter((id) => id !== input.hereForSessionId);
+  if (input.sessionIds) {
+    const ticked = input.sessionIds;
+    let sessionsQuery = supabase
+      .from('sessions')
+      .select('id, status, start_time, end_time, classes!inner(campus_id)')
+      .eq('org_id', orgId)
+      .eq('session_date', checkinDate)
+      .in('class_id', classIds);
+    if (campusId) sessionsQuery = sessionsQuery.eq('classes.campus_id', campusId);
+    const { data: sessions, error: sessionsError } = await sessionsQuery;
+    if (sessionsError) return { error: sessionsError };
+    unticked = (sessions ?? [])
+      .filter(
+        (s) =>
+          !ticked.includes(s.id as string) &&
+          !isCancelledSession(s) &&
+          !coveredByLeave({
+            sessionId: s.id as string,
+            date: checkinDate,
+            startTime: s.start_time as string | null,
+            endTime: s.end_time as string | null,
+          }),
+      )
+      .map((s) => s.id as string);
+  }
+  if (input.sessionIds || unticked.length !== stored.length) {
+    const { error: saveError } = await supabase
+      .from('daily_checkins')
+      .update({ unticked_session_ids: unticked })
+      .eq('id', checkin['id'] as string)
+      .eq('org_id', orgId);
+    if (saveError) return { error: saveError };
+  }
+
   // event 是懶生成的：今天還沒人開過課表時一筆都沒有，出席就永遠寫不進去、也不扣堂（#3210）。
-  // 先替他當天在籍的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
-  const classIds = [...enrolledClassIdsOn(enrollmentRows, checkinDate)];
+  // 先替他當天在籍與試聽的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
   if (classIds.length > 0) {
     const ensured = await ensureAttendanceSessionEvents({
       supabase,
@@ -174,7 +232,7 @@ export async function writeDailyCheckin(
   let eventIds: string[] = [];
   // 兩種模式都讀當天課堂：點名方式是逐堂看分校的（沒指名分校時同一次打卡可能跨兩種分校）
   {
-    // 2. 替該學生當天**實際有報名**的課堂建立 attendance_records（present）
+    // 2. 替該學生當天**實際有報名**（或試聽，#3230）的課堂建立 attendance_records（present）
     //
     // **原本是「當天這個分校的所有課堂」** —— 包含他根本沒報名的班，於是出勤紀錄裡
     // 會冒出他從來沒上過的課，而那些紀錄會流進扣課與月結（使用者 2026-09-03 裁定）。
@@ -218,7 +276,14 @@ export async function writeDailyCheckin(
           studentId,
           campusId: campusId ?? null,
           recordedBy: userId,
+          cameTo: input.sessionIds
+            ? { sessionIds: input.sessionIds }
+            : checkinDate === getCurrentTaipeiDateString()
+              ? { at: checkin['checked_in_at'] as string }
+              : 'all',
+          untickedSessionIds: unticked,
           enrollments: enrollmentRows,
+          trialSessionIds: trials.data.map((t) => t.sessionId),
           leaves,
         },
       ],
@@ -234,6 +299,7 @@ export async function writeDailyCheckin(
     alreadyCheckedIn,
     upgradedFromManual,
     enrollmentRows,
+    trialSessions: trials.data,
     coveredByLeave,
     eventIds,
   };
@@ -300,6 +366,16 @@ export async function removeDailyCheckin(
       .in('event_id', eventIds)
       .select('id');
     attendanceRecordsRemoved = ((removed ?? []) as unknown[]).length;
+    // 刷卡寫的出席後來被請假蓋掉的：卡取消了，原值也要清，不然撤假會還原出一筆沒有卡的出席（#3228）
+    await supabase
+      .from('attendance_records')
+      .update({ replaced_status: null, replaced_by: null, replaced_by_role: null })
+      .eq('org_id', input.orgId)
+      .eq('student_id', input.studentId)
+      .eq('status', 'on_leave')
+      .eq('replaced_status', 'present')
+      .eq('replaced_by_role', 'system')
+      .in('event_id', eventIds);
   }
 
   await supabase.from('daily_checkins').delete().eq('id', input.id).eq('org_id', input.orgId);

@@ -68,6 +68,20 @@ describe('PushSettingsComponent', () => {
   const buttons = (el: HTMLElement) =>
     Array.from(el.querySelectorAll('button')).map((b) => b.textContent?.trim());
 
+  it('裝置開啟日固定寫台灣日期（R34，#3371）', async () => {
+    const device = {
+      id: 'd1',
+      userAgent: '',
+      createdAt: '2026-12-31T16:30:00Z',
+      lastSuccessAt: null,
+    };
+    const { fixture, el } = setup('enabled', {
+      devices: vi.fn(() => of({ data: [device] })),
+    });
+    await settle(fixture);
+    expect(text(el)).toContain('2027/1/1 開啟');
+  });
+
   it('可安裝（iOS 不是從主畫面開）：加入主畫面三步驟，沒有開啟鈕、沒有開關', async () => {
     const { fixture, el } = setup('installable');
     await settle(fixture);
@@ -237,6 +251,35 @@ describe('PushSettingsComponent', () => {
       expect(buttons(el)).not.toContain('開啟繳費提醒');
       expect(push.refresh).not.toHaveBeenCalled();
     });
+  });
+
+  // #3276：到班通知跟聯絡簿同一種意思——關掉＝完全收不到，所以放「站內通知」段、各自一句說明
+  it('家長：「到班通知」在站內通知段、說明寫關掉去哪裡看；不混進手機推播那組', async () => {
+    const { fixture, el } = setup('enabled', {
+      preferences: vi.fn(() =>
+        of({
+          role: 'parent',
+          preferences: [
+            { kind: 'invoice_due', enabled: true },
+            { kind: 'contact_book_published', enabled: true },
+            { kind: 'arrival_notice', enabled: true },
+          ],
+        }),
+      ),
+    });
+    await settle(fixture);
+    const rows = Array.from(el.querySelectorAll('[data-testid="inbox-kinds"]'));
+    expect(rows.map((r) => r.querySelector('label')?.textContent?.trim())).toEqual([
+      '聯絡簿發布',
+      '到班通知',
+    ]);
+    expect(rows[1]!.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
+      '孩子刷卡或老師標記到班時通知你。關掉就完全收不到：通知中心也不會有，要自己到到班紀錄看。',
+    );
+    expect(rows[0]!.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
+      '要自己到聯絡簿看',
+    );
+    expect(el.querySelector('[data-testid="push-kinds"]')!.textContent).not.toContain('到班通知');
   });
 
   // #2924 P3：一個彈窗兩種意思，分兩段寫；推播還沒開時不擺看起來「開著」的開關

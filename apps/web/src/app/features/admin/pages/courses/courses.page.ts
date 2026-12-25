@@ -1,4 +1,8 @@
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
@@ -105,6 +109,7 @@ interface CourseChapter {
   selector: 'app-courses',
   standalone: true,
   imports: [
+    MobileMoreComponent,
     StatusPillComponent,
     AuditLogButtonComponent,
     TextSwapDirective,
@@ -134,6 +139,8 @@ interface CourseChapter {
   templateUrl: './courses.page.html',
 })
 export class CoursesPage implements OnInit {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   /** 這一頁的主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '新增課程', icon: 'pi pi-plus' };
@@ -844,6 +851,27 @@ export class CoursesPage implements OnInit {
   // Expand/Collapse
   // ================================================================
 
+  /** 手機（<640）搜尋列 ⋯：新增課程、操作紀錄（#3204） */
+  protected readonly mobileMenuItems = computed<MenuItem[]>(() => [
+    ...(this.canCreateCourse()
+      ? [
+          {
+            label: this.primaryAction.label,
+            icon: this.primaryAction.icon,
+            command: () => this.openCreateCourseDialog(),
+          },
+        ]
+      : []),
+    {
+      label: this.batchMode() ? '結束批次處理' : '批次處理',
+      icon: 'pi pi-check-square',
+      command: () => this.toggleBatchMode(),
+    },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
+  ]);
+
   openAuditLog(): void {
     this.dialogService.open(AuditLogDialogComponent, {
       // A6 操作紀錄是 .acset.fdlg（寬 520）
@@ -1455,6 +1483,15 @@ export class CoursesPage implements OnInit {
   }
 
   protected openGenerateDialog(cls: Class): void {
+    // 編輯時把結束日改到過去，存檔提醒上的〔產生課堂〕還在（#3413）
+    if (isEnded(cls, this.today())) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: '無法產生課堂',
+        detail: '班級已結束，不能再產生課堂',
+      });
+      return;
+    }
     if (!cls.isActive) {
       this.messageService.add({
         severity: 'warn',

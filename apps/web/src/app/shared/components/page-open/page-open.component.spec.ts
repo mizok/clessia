@@ -178,6 +178,14 @@ describe('PageOpenComponent openAction 插槽', () => {
     expect(slot().className).toContain('self-center');
   });
 
+  // 儀表板手機把倒數鈕 hidden：插槽仍非空、仍是格子，間距若掛在插槽上標題就窄 12px
+  it('間距掛在動作身上、不掛插槽：動作藏起來就不佔寬（#3322）', () => {
+    const { slot } = setup();
+    const cls = slot().className.split(/\s+/);
+    expect(cls).toContain('*:ml-3');
+    expect(cls.filter((c) => /^(m[lxse]?|p[lrxse]?|w|min-w)-/.test(c))).toEqual([]);
+  });
+
   it('沒有副行：動作上到標題那列右端（group-has p:empty 時第 1 列、無上邊距）', () => {
     const { f, p, slot } = setup();
     f.componentInstance.sub.set('');

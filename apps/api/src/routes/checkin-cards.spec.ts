@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { generateCardCode, normalizeCardCode } from '../lib/checkin-cards';
+import { cardBlockedReason, generateCardCode, normalizeCardCode } from '../lib/checkin-cards';
 
 /**
  * #1100 #42 到班卡的路由層：權限怎麼分（重印 vs 新開）、錯誤怎麼對成 HTTP、稽核有沒有寫。
@@ -97,7 +97,12 @@ describe('POST /print —— 重印 basic_operations、新開要 manage_students
 
   // #2706：停用學生不發卡不印卡；批次略過、要印的人全是停用才 409
   it('停用學生：lib 說全是停用 → 409 STUDENT_INACTIVE 並列出是誰', async () => {
-    lib.printCards.mockResolvedValue({ ok: false, reason: 'INACTIVE', studentIds: [STUDENT] });
+    lib.printCards.mockResolvedValue({
+      ok: false,
+      reason: 'BLOCKED',
+      code: 'STUDENT_INACTIVE',
+      studentIds: [STUDENT],
+    });
     const res = await post(createApp(['*']), '/print', { studentIds: [STUDENT] });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: 'STUDENT_INACTIVE', studentIds: [STUDENT] });
@@ -108,7 +113,7 @@ describe('POST /print —— 重印 basic_operations、新開要 manage_students
     lib.printCards.mockResolvedValue({
       ok: true,
       cards: [{ studentId: OTHER, studentName: '乙', code: 'CK1-Y', issued: false }],
-      skipped: [{ studentId: STUDENT, studentName: '甲' }],
+      skipped: [{ studentId: STUDENT, studentName: '甲', reason: 'STUDENT_INACTIVE' }],
     });
     const res = await post(createApp(['*']), '/print', {
       studentIds: [STUDENT, OTHER],
@@ -116,18 +121,40 @@ describe('POST /print —— 重印 basic_operations、新開要 manage_students
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       data: [{ studentId: OTHER }],
-      skipped: [{ studentId: STUDENT, studentName: '甲' }],
+      skipped: [{ studentId: STUDENT, studentName: '甲', reason: 'STUDENT_INACTIVE' }],
     });
     expect(audits.map((a) => a.action)).toEqual(['reprint_checkin_card']);
   });
 
   it('補發停用學生：409 STUDENT_INACTIVE，沒有稽核', async () => {
-    lib.reissueCard.mockResolvedValue({ ok: false, reason: 'INACTIVE' });
+    lib.reissueCard.mockResolvedValue({
+      ok: false,
+      reason: 'BLOCKED',
+      code: 'STUDENT_INACTIVE',
+    });
     const res = await post(createApp(['manage_students']), `/${STUDENT}/reissue`, {
       reason: '遺失',
     });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: 'STUDENT_INACTIVE' });
+    expect(audits).toHaveLength(0);
+  });
+
+  // #3241：上課分校全是隨堂點名的學生不發卡
+  it('純隨堂學生：印卡、補發都 409 PER_SESSION_ONLY，沒有稽核', async () => {
+    lib.printCards.mockResolvedValue({
+      ok: false,
+      reason: 'BLOCKED',
+      code: 'PER_SESSION_ONLY',
+      studentIds: [STUDENT],
+    });
+    lib.reissueCard.mockResolvedValue({ ok: false, reason: 'BLOCKED', code: 'PER_SESSION_ONLY' });
+    const print = await post(createApp(['*']), '/print', { studentIds: [STUDENT] });
+    expect(print.status).toBe(409);
+    expect(await print.json()).toMatchObject({ code: 'PER_SESSION_ONLY', studentIds: [STUDENT] });
+    const reissue = await post(createApp(['*']), `/${STUDENT}/reissue`, { reason: '遺失' });
+    expect(reissue.status).toBe(409);
+    expect(await reissue.json()).toMatchObject({ code: 'PER_SESSION_ONLY' });
     expect(audits).toHaveLength(0);
   });
 
@@ -193,14 +220,37 @@ describe('補發／作廢：manage_students', () => {
 });
 
 describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28：只給後 4 碼）', () => {
-  const cardsTable = (rows: unknown[]) => {
-    const q = {
-      select: () => q,
-      eq: () => q,
-      then: (f: (v: unknown) => unknown) => f({ data: rows, error: null }),
-    };
-    return { from: () => q };
-  };
+  /** `modes`＝在籍班級各自分校的點名方式 */
+  const cardsTable = (
+    rows: unknown[],
+    modes: Array<string | { mode: string; status: string }> = ['daily_checkin'],
+    failTable?: string,
+    trials: unknown[] = [],
+  ) => ({
+    from: (table: string) => {
+      const data =
+        table === 'checkin_cards'
+          ? rows
+          : table === 'trial_requests'
+            ? trials
+            : modes.map((m) => ({
+                status: typeof m === 'string' ? 'active' : m.status,
+                classes: { campuses: { attendance_mode: typeof m === 'string' ? m : m.mode } },
+              }));
+      const q = {
+        select: () => q,
+        eq: () => q,
+        in: () => q,
+        then: (f: (v: unknown) => unknown) =>
+          f(
+            table === failTable
+              ? { data: null, error: { message: 'boom' } }
+              : { data, error: null },
+          ),
+      };
+      return q;
+    },
+  });
   const get = (supabase: unknown) =>
     createApp(['basic_operations'], {}, supabase).request(`/api/checkin-cards/students/${STUDENT}`);
 
@@ -220,17 +270,60 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
     expect(JSON.parse(text)).toEqual({
       active: { last4: 'CDEF', issuedAt: '2026-10-02T00:00:00Z' },
       hasAnyCard: true,
+      cardBlockedReason: null,
     });
     expect(text).not.toContain('0123456789ABCDEF');
   });
 
+  // 吞掉的話，純隨堂的學生會被說成要發卡
+  it.each(['checkin_cards', 'enrollments', 'trial_requests'])(
+    '讀 %s 失敗 → 500，不回猜的現況',
+    async (table) => {
+      expect((await get(cardsTable([], ['per_session'], table))).status).toBe(500);
+    },
+  );
+
+  it('只有試聽、沒有報名 → TRIAL_ONLY；有報名又來試聽 → 照報名判（#3230）', async () => {
+    const reason = async (modes: string[]) =>
+      (
+        (await (await get(cardsTable([], modes, undefined, [{ id: 't1' }]))).json()) as {
+          cardBlockedReason: string | null;
+        }
+      ).cardBlockedReason;
+    expect(await reason([])).toBe('TRIAL_ONLY');
+    expect(await reason(['daily_checkin'])).toBeNull();
+  });
+
+  it('退掉的日到班不算在籍：剩隨堂那班 → PER_SESSION_ONLY', async () => {
+    const res = await get(
+      cardsTable([], ['per_session', { mode: 'daily_checkin', status: 'withdrawal' }]),
+    );
+    expect(await res.json()).toMatchObject({ cardBlockedReason: 'PER_SESSION_ONLY' });
+  });
+
   it('沒發過卡：active null、hasAnyCard false；學生不在範圍 403、不存在 404', async () => {
-    expect(await (await get(cardsTable([]))).json()).toEqual({ active: null, hasAnyCard: false });
+    expect(await (await get(cardsTable([]))).json()).toEqual({
+      active: null,
+      hasAnyCard: false,
+      cardBlockedReason: null,
+    });
     scope.result = 'out-of-scope';
     expect((await get(cardsTable([]))).status).toBe(403);
     scope.result = 'not-found';
     expect((await get(cardsTable([]))).status).toBe(404);
     scope.result = 'ok';
+  });
+});
+
+describe('不用到班卡的判準（#3241）', () => {
+  it.each([
+    [['per_session'], 'PER_SESSION_ONLY'],
+    [['per_session', 'per_session'], 'PER_SESSION_ONLY'],
+    [['per_session', 'daily_checkin'], null],
+    [['daily_checkin'], null],
+    [[], null],
+  ])('在籍分校 %j → %s', (modes, reason) => {
+    expect(cardBlockedReason(modes, false)).toBe(reason);
   });
 });
 

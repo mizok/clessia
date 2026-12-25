@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -259,6 +260,32 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
     );
     expect(Number(notice!.n)).toBe(1);
   });
+
+  // #3312：今天的課只停還沒開始的。00:00 開始的一定已經開始、23:58 的一定還沒（台北 23:58 之後不跑）
+  it.runIf(taipeiTimeOf(new Date()) < '23:58:00')(
+    '停用課程：今天已經開始的那堂不停，今天還沒開始的照停',
+    async () => {
+      const courseId = await course(ctx.c1, '今天停用的課');
+      const classId = await cls(ctx.c1, courseId, '今天的班');
+      const today = getCurrentTaipeiDateString();
+      const [started, later] = await q<{ id: string }>(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '00:00', '00:01', 'scheduled', 'unassigned'),
+                ($1, $2, $3, '23:58', '23:59', 'scheduled', 'unassigned')
+         returning id`,
+        [ctx.orgId, classId, today],
+      );
+      const res = await send('admin', 'PUT', `/api/courses/${courseId}`, deactivate);
+      expect(res.status).toBe(200);
+      expect(
+        ((await res.json()) as { cancelledFutureSessions: number }).cancelledFutureSessions,
+      ).toBe(1);
+      const status = async (id: string) =>
+        (await q<{ status: string }>('select status from sessions where id = $1', [id]))[0]!.status;
+      expect(await status(started!.id)).toBe('scheduled');
+      expect(await status(later!.id)).toBe('cancelled');
+    },
+  );
 
   it('停用課程：流水寫失敗 → 500，課堂一堂都沒取消（同一筆交易，不靠手動 rollback）', async () => {
     const res = await send('admin', 'PUT', `/api/courses/${fx.brokenCourse}`, deactivate);

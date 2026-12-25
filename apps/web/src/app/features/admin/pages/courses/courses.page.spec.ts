@@ -117,6 +117,7 @@ describe('CoursesPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(CoursesPage);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', {
@@ -1067,9 +1068,9 @@ describe('CoursesPage', () => {
         el().querySelector('app-page-actions [data-part="batch-toggle"]') as HTMLButtonElement;
       const enter = () => click(toggle());
 
-      it('平常：工具列有「批次處理」、沒有「⋯」；沒有任何勾選框、沒有動作列', () => {
+      it('平常：工具列有「批次處理」（手機藏起來）；沒有任何勾選框、沒有動作列', () => {
         setup();
-        expect(el().querySelector('button[aria-label="更多動作"]')).toBeNull();
+        expect(toggle().classList).toContain('max-[640.02px]:hidden');
         expect(toggle().getAttribute('aria-label')).toBe('批次處理');
         expect(norm(toggle())).toBe('批次處理');
         expect(el().querySelectorAll('input[type="checkbox"]').length).toBe(0);
@@ -1098,6 +1099,22 @@ describe('CoursesPage', () => {
         expect(norm(bar())).toContain('啟用');
         expect(norm(bar())).toContain('停用');
         expect(norm(bar())).toContain('刪除');
+      });
+
+      // 擁有者 12-25 R28：手機的入口在工具列「⋯」
+      it('手機從「⋯」進出批次處理：跟工具列那顆同一個狀態，離開時勾選清掉', () => {
+        setup();
+        const pick = (label: string) => {
+          component['mobileMenuItems']().find((i) => i.label === label)!.command!({});
+          fixture.detectChanges();
+        };
+        pick('批次處理');
+        expect(norm(bar())).toContain('已選 0 個班');
+        expect(toggle().getAttribute('aria-label')).toBe('結束批次處理');
+        click(classBox('a'));
+        pick('結束批次處理');
+        expect(component['selectedClassIds']().size).toBe(0);
+        expect(bar()).toBeNull();
       });
 
       it('一個都沒勾：啟用／停用／刪除都不能按', () => {
@@ -1129,16 +1146,6 @@ describe('CoursesPage', () => {
         expect(component['selectedClassIds']().size).toBe(0);
         expect(bar()).toBeNull();
         expect(classBox('a')).toBeNull();
-      });
-
-      it('批次處理時手機托盤（新增課程）藏起來，離開就回來', () => {
-        setup();
-        const actions = () => el().querySelector('app-page-actions') as HTMLElement;
-        expect(actions().hasAttribute('data-batch')).toBe(false);
-        enter();
-        expect(actions().hasAttribute('data-batch')).toBe(true);
-        click(toggle());
-        expect(actions().hasAttribute('data-batch')).toBe(false);
       });
 
       // #3056 二讀 K4–K6：沒有可啟用（停用）的班時那顆不可按
@@ -1888,6 +1895,16 @@ describe('CoursesPage', () => {
         expect(gen).toHaveBeenCalledWith(expect.objectContaining({ name: '重讀後' }));
       });
 
+      it('存檔時把結束日改到過去：〔產生課堂〕不開、說已結束（#3413）', () => {
+        const open = openSpy();
+        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+        page()['openGenerateDialog'](klass('k', 'c1', { endDate: '2020-01-01' }));
+        expect(open).not.toHaveBeenCalled();
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({ detail: '班級已結束，不能再產生課堂' }),
+        );
+      });
+
       it('K16 課程停用（班級列表的 courseIsActive）：不開產生課堂、說原因', () => {
         const open = openSpy();
         const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
@@ -2271,5 +2288,57 @@ describe('CoursesPage', () => {
       expect(text()).toContain('沒有讀到已結束的班，可能是連線問題');
       expect(page()['showHistorical']()).toBe(true);
     });
+  });
+
+  // #3204 手機減法：手機沒有貼底欄，動作收進 ⋯；桌機照舊
+  describe('手機減法（#3204）', () => {
+    it('手機沒有底部主動作，⋯ 裡是新增課程、批次處理、操作紀錄；桌機照舊', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('.page-actions__dock')).toBeNull();
+      const more = root.querySelector('[data-testid="courses-page-menu-mobile"]')!;
+      expect(more.classList).toContain('min-[640.02px]:hidden');
+      expect(more.querySelector('button')!.getAttribute('aria-label')).toBe('更多動作');
+      const items = component['mobileMenuItems']() as { label: string }[];
+      expect(items.map((i) => i.label)).toEqual(['新增課程', '批次處理', '操作紀錄']);
+      expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '新增課程',
+      );
+      expect(root.querySelector('app-audit-log-button')!.classList).toContain(
+        'max-[640.02px]:[&_button]:hidden',
+      );
+    });
+
+    // 日常頁沒有「全部分校」（頂欄退回某一間），鎖不到分校只剩這三種
+    it('分校清單沒讀完、讀不到、一間都沒有：⋯ 裡不出現新增課程，其他兩項照留', () => {
+      const labels = () => component['mobileMenuItems']().map((i) => i.label);
+      expect(labels()).toEqual(['新增課程', '批次處理', '操作紀錄']);
+
+      refDataMock.campusesLoaded.set(false);
+      expect(labels()).toEqual(['批次處理', '操作紀錄']);
+      refDataMock.campusesLoaded.set(true);
+
+      refDataMock.campusesFailed.set(true);
+      expect(labels()).toEqual(['批次處理', '操作紀錄']);
+      refDataMock.campusesFailed.set(false);
+      expect(labels()).toEqual(['新增課程', '批次處理', '操作紀錄']);
+
+      refDataMock.campuses.set([]);
+      expect(labels()).toEqual(['批次處理', '操作紀錄']);
+    });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(CoursesPage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobileMenuItems() as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

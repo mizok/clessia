@@ -3,6 +3,7 @@ import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { INVOICE_SELECT, toInvoiceResponse, type InvoiceResponse } from '../../lib/invoice-query';
 import { isOpenInvoice } from '../../lib/invoice-status';
+import { remainingSessions } from '../../lib/session-pack';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { paymentInfoEntries } from '../../lib/payment-info';
@@ -102,6 +103,8 @@ const ListResponseSchema = z
       pageSize: z.number().int().min(1),
       /** 這個孩子全部未繳清帳單的 (total − netPaid) 加總，不分頁截斷 */
       totalDue: z.number(),
+      /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢不算 */
+      overpaid: z.number(),
       /**
        * 補習班帳戶資訊（#1073）：這個孩子**在籍**分校的生效值（分校覆寫 → 機構預設），以內容去重。
        * 多筆時標分校名。全都沒設定 → `[]`。
@@ -120,20 +123,28 @@ const ListResponseSchema = z
         }),
       ),
       /**
-       * 本學期已繳（#1314 PP1）。本學期＝涵蓋台北今天的收費期間（重疊取開始日最晚）；沒有 → null。
-       * `paid`＝非作廢帳單裡**屬於這一期的明細**（期繳掛本期，或月繳的月份落在期內，#2735）已收的部分 ——
-       * 不是收款日落在期內：開學前先繳的要算、期內補繳上一期欠款的不算。
-       * 每張取「淨收（收款－退款）× 本期正項明細 ÷ 整張正項明細合計」，不超過淨收：跨期合開的單只算本期那份，
-       * 部分繳照比例分攤，折扣（負項）按比例攤到各期（#2962 第 14 列，計畫席 12-10 裁）。
+       * 上方摘要（R40，#3378，擁有者 12-25）：這個孩子現在的報名**照繳費方式一行一筆，不加總**。
+       * 報名＝在學／退班中且生效期間涵蓋台北今天，加上待繳費的。`paid` 一律是「每張帳單淨收（收款－退款）×
+       * 命中的正項明細 ÷ 整張正項明細合計」，不超過淨收、作廢不算（#2962 第 14 列的分攤法，多切到報名這一層）：
+       * 月繳＝這筆報名本月的明細；期繳＝涵蓋今天那一期的明細；堂數＝這筆報名的堂數包明細（不分期）。
        */
-      term: z
-        .object({
-          name: z.string(),
-          startDate: z.string(),
-          endDate: z.string(),
+      lines: z.array(
+        z.object({
+          enrollmentId: DbUuidSchema,
+          className: z.string(),
+          mode: z.enum(['monthly', 'period', 'session_pack']),
+          /** 月繳：本月 YYYY-MM；其他 null */
+          month: z.string().nullable(),
+          /** 期繳：涵蓋今天的收費期間；沒有那一期或不是期繳 → null */
+          period: z
+            .object({ name: z.string(), startDate: z.string(), endDate: z.string() })
+            .nullable(),
           paid: z.number(),
-        })
-        .nullable(),
+          /** 堂數制：買了幾堂、還剩幾堂（可以是負的＝超上，不 clamp）；其他 null */
+          purchased: z.number().nullable(),
+          remaining: z.number().nullable(),
+        }),
+      ),
     }),
   })
   .openapi('ParentInvoiceListResponse');
@@ -336,33 +347,49 @@ app.openapi(
     // 分頁截斷不能拿來算；而排序是「待繳依期限」，DB 單一 order 排不出這種分組順序。
     // ponytail: 一個孩子幾十到幾百張；真的上千張再改成 DB 端分組排序。
     const today = getCurrentTaipeiDateString();
-    const [allResult, paymentInfo, termResult, enrollmentNames, periodRows, reportRows, trialRows] =
-      await Promise.all([
-        childDb.from('invoices', 'student_id').select(INVOICE_SELECT).eq('student_id', childId),
-        readPaymentInfo(childDb, childId),
-        childDb
-          .orgRef('billing_periods')
-          .select('id, name, start_date, end_date')
-          .lte('start_date', today)
-          .gte('end_date', today)
-          .order('start_date', { ascending: false })
-          .limit(1),
-        // 明細 → 報名 → 班名（PP2）。含退班的報名：舊帳單的班名不該因為退班就消失
-        childDb.from('enrollments', 'student_id').pluck('id, classes(name)', 'id', childId),
-        // 期繳明細的期間名（Q3）：機構的收費期間一年幾筆，整批撈來對 id；不動 INVOICE_SELECT（管理端共用）
-        childDb.orgRef('billing_periods').select('id, name'),
-        // 「我已轉帳」回報（R5-7）：這個孩子的全部回報，新到舊，每張取第一筆
-        childDb
-          .from('payment_reports', 'student_id')
-          .select('invoice_id, status, last5, amount, created_at')
-          .eq('student_id', childId)
-          .order('created_at', { ascending: false }),
-        // 試聽單 → 試聽的班名（④）。改安排作廢的舊單不再連著申請，那張就只寫「試聽」
-        childDb
-          .from('trial_requests', 'student_id')
-          .select('invoice_id, classes(name)')
-          .eq('student_id', childId),
-      ]);
+    const [
+      allResult,
+      paymentInfo,
+      termResult,
+      enrollmentNames,
+      periodRows,
+      lineRows,
+      reportRows,
+      trialRows,
+    ] = await Promise.all([
+      childDb.from('invoices', 'student_id').select(INVOICE_SELECT).eq('student_id', childId),
+      readPaymentInfo(childDb, childId),
+      childDb
+        .orgRef('billing_periods')
+        .select('id, name, start_date, end_date')
+        .lte('start_date', today)
+        .gte('end_date', today)
+        .order('start_date', { ascending: false })
+        .limit(1),
+      // 明細 → 報名 → 班名（PP2）。含退班的報名：舊帳單的班名不該因為退班就消失
+      childDb.from('enrollments', 'student_id').pluck('id, classes(name)', 'id', childId),
+      // 期繳明細的期間名（Q3）：機構的收費期間一年幾筆，整批撈來對 id；不動 INVOICE_SELECT（管理端共用）
+      childDb.orgRef('billing_periods').select('id, name'),
+      // 上方摘要的報名（R40）：在學／退班中／待繳費，生效期間在記憶體篩
+      childDb
+        .from('enrollments', 'student_id')
+        .select(
+          'id, class_id, status, billing_mode, effective_from, effective_to, classes(name, leave_deducts_session)',
+        )
+        .eq('student_id', childId)
+        .in('status', ['active', 'withdrawal', 'pending_payment']),
+      // 「我已轉帳」回報（R5-7）：這個孩子的全部回報，新到舊，每張取第一筆
+      childDb
+        .from('payment_reports', 'student_id')
+        .select('invoice_id, status, last5, amount, created_at')
+        .eq('student_id', childId)
+        .order('created_at', { ascending: false }),
+      // 試聽單 → 試聽的班名（④）。改安排作廢的舊單不再連著申請，那張就只寫「試聽」
+      childDb
+        .from('trial_requests', 'student_id')
+        .select('invoice_id, classes(name)')
+        .eq('student_id', childId),
+    ]);
 
     if (
       allResult.error ||
@@ -370,6 +397,7 @@ app.openapi(
       termResult.error ||
       enrollmentNames.error ||
       periodRows.error ||
+      lineRows.error ||
       reportRows.error ||
       trialRows.error
     ) {
@@ -413,33 +441,103 @@ app.openapi(
       .filter((invoice) => isOpenInvoice(invoice.status))
       .reduce((sum, invoice) => sum + (invoice.total - invoice.netPaid), 0);
 
+    // 只看繳清的：多退（淨額 < 0）與作廢各有自己的狀態
+    const overpaid = allInvoices
+      .filter((invoice) => invoice.status === 'paid')
+      .reduce((sum, invoice) => sum + (invoice.netPaid - invoice.total), 0);
+
     const period = ((termResult.data ?? []) as unknown as Array<Record<string, string>>)[0];
-    // 月繳明細掛的是 period_month 不是 billing_period_id（兩欄互斥），也算本期（#2735 C）：
-    // 月份落在「開始日那個月 1 號 ～ 結束日」之間。以前只看 billing_period_id，月繳全漏，
-    // 家長看到「已繳 18,000」對不上清單的 34,400。
-    // ponytail: 跨期那個月（例 1 月跨兩期）兩期都算；一次只顯示涵蓋今天那一期，不處理
-    const inTerm = (item: { billingPeriodId: string | null; periodMonth: string | null }) =>
-      item.billingPeriodId === period!['id'] ||
-      (item.periodMonth !== null &&
-        item.periodMonth >= `${period!['start_date']!.slice(0, 7)}-01` &&
-        item.periodMonth <= period!['end_date']!);
-    const term = period
-      ? {
-          name: period['name']!,
-          startDate: period['start_date']!,
-          endDate: period['end_date']!,
-          paid: allInvoices
-            .filter((invoice) => invoice.status !== 'void')
-            .reduce((sum, invoice) => {
-              const charges = invoice.items.filter((item) => item.amount > 0);
-              const chargeTotal = charges.reduce((acc, item) => acc + item.amount, 0);
-              const termAmount = charges.filter(inTerm).reduce((acc, item) => acc + item.amount, 0);
-              if (termAmount === 0 || invoice.netPaid <= 0) return sum;
-              const share = Math.round((invoice.netPaid * termAmount) / chargeTotal);
-              return sum + Math.min(share, invoice.netPaid);
-            }, 0),
-        }
-      : null;
+    // 每張淨收照命中的正項明細比例分攤（#2962 第 14 列）：跨期／跨班合開的單只算命中那份，部分繳照比例，
+    // 折扣（負項）按比例攤掉，不超過淨收；作廢不算
+    const paidShare = (hit: (item: InvoiceResponse['items'][number]) => boolean) =>
+      allInvoices
+        .filter((invoice) => invoice.status !== 'void')
+        .reduce((sum, invoice) => {
+          const charges = invoice.items.filter((item) => item.amount > 0);
+          const chargeTotal = charges.reduce((acc, item) => acc + item.amount, 0);
+          const part = charges.filter(hit).reduce((acc, item) => acc + item.amount, 0);
+          if (part === 0 || invoice.netPaid <= 0) return sum;
+          return (
+            sum + Math.min(Math.round((invoice.netPaid * part) / chargeTotal), invoice.netPaid)
+          );
+        }, 0);
+
+    type LineRow = {
+      id: string;
+      class_id: string;
+      status: string;
+      billing_mode: 'monthly' | 'period' | 'session_pack' | null;
+      effective_from: string;
+      effective_to: string | null;
+      classes: { name: string; leave_deducts_session: boolean } | null;
+    };
+    const current = ((lineRows.data ?? []) as unknown as LineRow[])
+      .filter(
+        (e) =>
+          e.billing_mode !== null &&
+          (e.status === 'pending_payment' ||
+            (e.effective_from <= today && (e.effective_to === null || e.effective_to >= today))),
+      )
+      // 先報的在前（同 #3306 孩子清單照建立順序）；同一天報的照班名
+      .sort(
+        (a, b) =>
+          a.effective_from.localeCompare(b.effective_from) ||
+          (a.classes?.name ?? '').localeCompare(b.classes?.name ?? ''),
+      );
+    const packEnrollments = current.filter((e) => e.billing_mode === 'session_pack');
+    const balances = packEnrollments.length
+      ? await childDb.sessionPackBalances(
+          childId,
+          packEnrollments.map((e) => ({ id: e.id, classId: e.class_id })),
+        )
+      : { rows: new Map<string, never>(), error: null };
+    if (balances.error) {
+      console.error('[me/billing] 堂數餘額讀取失敗', balances.error);
+      return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
+    }
+    const month = today.slice(0, 7);
+    const lines = current.map((e) => {
+      const base = {
+        enrollmentId: e.id,
+        className: e.classes?.name ?? '',
+        mode: e.billing_mode!,
+        month: null as string | null,
+        period: null as { name: string; startDate: string; endDate: string } | null,
+        purchased: null as number | null,
+        remaining: null as number | null,
+      };
+      const mine = (item: InvoiceResponse['items'][number]) => item.enrollmentId === e.id;
+      if (e.billing_mode === 'monthly') {
+        return {
+          ...base,
+          month,
+          paid: paidShare((item) => mine(item) && item.periodMonth?.slice(0, 7) === month),
+        };
+      }
+      if (e.billing_mode === 'period') {
+        if (!period) return { ...base, paid: 0 };
+        return {
+          ...base,
+          period: {
+            name: period['name']!,
+            startDate: period['start_date']!,
+            endDate: period['end_date']!,
+          },
+          paid: paidShare((item) => mine(item) && item.billingPeriodId === period['id']),
+        };
+      }
+      const b = balances.rows.get(e.id) ?? { purchased: 0, statuses: [] };
+      return {
+        ...base,
+        purchased: b.purchased,
+        remaining: remainingSessions(
+          [{ purchasedCount: b.purchased }],
+          b.statuses,
+          Boolean(e.classes?.leave_deducts_session),
+        ),
+        paid: paidShare((item) => mine(item) && item.type === 'session_pack'),
+      };
+    });
 
     return c.json(
       {
@@ -452,9 +550,10 @@ app.openapi(
           page,
           pageSize,
           totalDue,
+          overpaid,
           paymentInfo: paymentInfo.entries,
           contacts: paymentInfo.contacts,
-          term,
+          lines,
         },
       },
       200,

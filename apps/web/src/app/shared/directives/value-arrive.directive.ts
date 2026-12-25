@@ -1,7 +1,8 @@
 import { Directive, ElementRef, effect, inject, input, untracked } from '@angular/core';
+import { motionMs } from '@shared/utils/motion.util';
 
 /**
- * 數字變化：新值從下方 4px 淡入 170ms（#1641 項 6，設計稿 kb/wiki/architecture/motion.md「數字變化」）。
+ * 數字變化：新值從下方 4px 淡入（--motion-value）（#1641 項 6，設計稿 kb/wiki/architecture/motion.md「數字變化」）。
  * 照 A6 `.dd__v.is-new`（a6.css:702）；**不做逐位滾動** —— A6 沒有，而且動畫期間數字看不清楚（Q5）。
  *
  * ```html
@@ -15,7 +16,6 @@ import { Directive, ElementRef, effect, inject, input, untracked } from '@angula
  * 同 `StepMotionDirective`：WAAPI 跑在同一個元素上、不碰 DOM 結構，連續變化時新的直接蓋掉舊的。
  */
 const DISTANCE_PX = 4;
-const DURATION_MS = 170;
 /** `--arrive` 沒定義時的退路（同 styles.css #1634 的值） */
 const ARRIVE_FALLBACK = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
@@ -52,7 +52,7 @@ export class ValueArriveDirective {
         { opacity: 0, transform: `translateY(${DISTANCE_PX}px)` },
         { opacity: 1, transform: 'none' },
       ],
-      { duration: DURATION_MS, easing },
+      { duration: motionMs('--motion-value'), easing },
     );
   }
 }

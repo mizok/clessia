@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AttendanceRosterPanelComponent } from './attendance-roster-panel.component';
@@ -174,6 +174,23 @@ describe('AttendanceRosterPanelComponent', () => {
 
     const leaveRow = fixture.nativeElement.querySelector('.roster-panel__row--on-leave');
     expect(leaveRow?.textContent).toContain('李小華');
+  });
+
+  it('開著名單時被停課（409）：寫 API 的原因，不叫人再試；其他失敗照舊（#3229）', () => {
+    const fail = (body: unknown) => {
+      attendanceServiceMock.batchUpdate.mockReturnValueOnce(throwError(() => ({ error: body })));
+      (component as any).save();
+      fixture.detectChanges();
+      return fixture.nativeElement.textContent as string;
+    };
+    const cancelled = fail({
+      code: 'SESSION_CANCELLED',
+      error: '這堂課已停課，恢復上課後才能點名',
+    });
+    expect(cancelled).toContain('這堂課已停課，恢復上課後才能點名');
+    expect(cancelled).not.toContain('請稍後再試');
+    expect(fail({ error: 'x' })).toContain('儲存失敗，請稍後再試');
+    expect(dialogRefMock.close).not.toHaveBeenCalled();
   });
 
   it('儲存時不會把請假學生送進 batch update', () => {

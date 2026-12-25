@@ -30,6 +30,7 @@ import { SystemClockService } from '@core/system-clock.service';
 
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
 import { PaymentsPage } from './payments.page';
+import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { ReferenceDataService } from '@core/reference-data.service';
 
 const invoice = (overrides?: Partial<Invoice>): Invoice => ({
@@ -197,6 +198,7 @@ describe('PaymentsPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(PaymentsPage);
     fixture.componentRef.setInput('page', { label: '繳費紀錄' });
     for (const [key, value] of Object.entries(inputs)) fixture.componentRef.setInput(key, value);
@@ -988,6 +990,12 @@ describe('PaymentsPage', () => {
       );
       expect(component['chapters']().paid.rows.map((i) => i.id)).toEqual(['over', 'paid']);
       expect(component['dueText'](invoice({ status: 'overrefunded', netPaid: -300 }))).toBe('多退');
+      // #3219：溢繳在列表就看得到，不必點進詳情
+      const paid = { status: 'paid' as const, total: 3600, payments: [] };
+      expect(component['dueText'](invoice({ ...paid, netPaid: 3900 }))).toBe(
+        '已繳清 · 溢繳 300 元',
+      );
+      expect(component['dueText'](invoice({ ...paid, netPaid: 3600 }))).toBe('已繳清');
       expect(component['chapterAmount'](invoice({ status: 'overrefunded', netPaid: -300 }))).toBe(
         300,
       );
@@ -1130,9 +1138,11 @@ describe('PaymentsPage', () => {
 
     it('匯出預設當月；逾期範圍送 overdue、不帶月份（#2444），檔名寫今天', async () => {
       const writeFile = vi.fn();
+      const sheet_add_aoa = vi.fn();
       vi.doMock('xlsx', () => ({
         utils: {
           json_to_sheet: vi.fn(() => ({})),
+          sheet_add_aoa,
           book_new: vi.fn(() => ({})),
           book_append_sheet: vi.fn(),
         },
@@ -1159,6 +1169,8 @@ describe('PaymentsPage', () => {
       );
       const today = component['systemClock'].todayTaipei();
       expect(writeFile).toHaveBeenCalledWith(expect.anything(), `帳單_只有逾期_${today}.xlsx`);
+      // 最後一列註明（R34，#3371）；放第一列的話標題列就跑掉了
+      expect(sheet_add_aoa).toHaveBeenCalledWith({}, [['時間為台灣時間']], { origin: -1 });
       vi.doUnmock('xlsx');
     });
 
@@ -1227,6 +1239,7 @@ describe('PaymentsPage', () => {
       vi.doMock('xlsx', () => ({
         utils: {
           json_to_sheet: vi.fn(() => ({})),
+          sheet_add_aoa: vi.fn(),
           book_new: vi.fn(() => ({})),
           book_append_sheet: vi.fn(),
         },
@@ -1600,6 +1613,7 @@ describe('PaymentsPage', () => {
       expect(dialogData.at(-1)).toEqual({
         invoice: expect.objectContaining({ id: 'a-1' }),
         focusContacts: true,
+        onContacted: expect.any(Function),
       });
     });
 
@@ -2237,6 +2251,95 @@ describe('PaymentsPage', () => {
       dialogService.open = originalOpen;
     });
 
+    it('詳情記下已聯絡：不必關窗、不重抓，這位學生的每一列就地變「今天聯絡過」（#3219）', async () => {
+      invoices.list.mockReturnValue(
+        of(
+          listResponse([
+            invoice({ id: 'a1', studentId: 's-a', lastContactAt: null }),
+            invoice({ id: 'a2', studentId: 's-a', lastContactAt: null }),
+            invoice({ id: 'b', studentId: 's-b', lastContactAt: null }),
+          ]),
+        ),
+      );
+      await render();
+      const lines = () =>
+        [...host().querySelectorAll('section[aria-label="逾期"] [data-testid="last-contact"]')].map(
+          (el) => el.textContent?.trim(),
+        );
+      // 學生 a 的分組列＋兩張、學生 b 一張
+      expect(lines()).toEqual(['還沒聯絡', '還沒聯絡', '還沒聯絡', '還沒聯絡']);
+      const dialogService = (component as unknown as { dialogService: { open: unknown } })
+        .dialogService as { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+      const originalOpen = dialogService.open.bind(dialogService);
+      let data: { onContacted?: (studentId: string, at: string) => void } = {};
+      dialogService.open = (_c, cfg) => {
+        data = cfg.data as typeof data;
+        return { onClose: NEVER };
+      };
+      host().querySelector<HTMLButtonElement>('[data-testid="group-contact"]')!.click();
+      dialogService.open = originalOpen;
+      invoices.list.mockClear();
+
+      data.onContacted!('s-a', new Date().toISOString());
+      fixture.detectChanges();
+      expect(lines()).toEqual(['今天聯絡過', '今天聯絡過', '今天聯絡過', '還沒聯絡']);
+      expect(invoices.list).not.toHaveBeenCalled();
+    });
+
+    // #3219：同一位學生的列都要就地換，不只逾期章的分組。三張都逾期，列上才有「上次聯絡」
+    const threeRows = () =>
+      listResponse([
+        invoice({ id: 'a1', studentId: 's-a', lastContactAt: null }),
+        invoice({ id: 'b', studentId: 's-b', lastContactAt: daysAgo(3) }),
+        invoice({ id: 'a2', studentId: 's-a', lastContactAt: null }),
+      ]);
+    const linesIn = (selector: string) =>
+      [...host().querySelectorAll(`${selector} [data-testid="last-contact"]`)].map((el) =>
+        el.textContent?.trim(),
+      );
+    /** 在這一區按第一列的「聯絡」開詳情，用對話框的 onContacted 記一筆（視窗還開著） */
+    const contactFirstRowIn = (selector: string) => {
+      const dialogService = (
+        component as unknown as { dialogService: { open: (c: unknown, cfg: unknown) => unknown } }
+      ).dialogService;
+      const open = vi
+        .spyOn(dialogService, 'open')
+        .mockReturnValue({ onClose: NEVER } as unknown as never);
+      host().querySelector<HTMLButtonElement>(`${selector} button[aria-label$="的家長"]`)!.click();
+      const { data } = open.mock.lastCall![1] as {
+        data: { onContacted: (studentId: string, at: string) => void };
+      };
+      open.mockRestore();
+      invoices.list.mockClear();
+      data.onContacted('s-a', new Date().toISOString());
+      fixture.detectChanges();
+    };
+
+    it('列表檢視記下已聯絡：同一位學生的列都變「今天聯絡過」，別的學生不動（#3219）', async () => {
+      component['setFilter']('reported'); // 不分組的清單：一張一列
+      invoices.list.mockReturnValue(of(threeRows()));
+      await render();
+      const list = '[data-testid="filtered-list"]';
+      expect(linesIn(list)).toEqual(['還沒聯絡', '3 天前聯絡', '還沒聯絡']);
+      contactFirstRowIn(list);
+      expect(linesIn(list)).toEqual(['今天聯絡過', '3 天前聯絡', '今天聯絡過']);
+      expect(invoices.list).not.toHaveBeenCalled();
+    });
+
+    it('章節檢視（展開的章）記下已聯絡：同一位學生的列都變「今天聯絡過」，別的學生不動（#3219）', async () => {
+      await render();
+      invoices.list.mockReturnValue(of(threeRows()));
+      component['onChapterToggle']('dueSoon', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const chapter = '.colls > details.coll[open]';
+      expect(linesIn(chapter)).toEqual(['還沒聯絡', '3 天前聯絡', '還沒聯絡']);
+      contactFirstRowIn(chapter);
+      expect(linesIn(chapter)).toEqual(['今天聯絡過', '3 天前聯絡', '今天聯絡過']);
+      expect(invoices.list).not.toHaveBeenCalled();
+    });
+
     it('沒逾期的列不放聯絡家長、不寫上次聯絡', async () => {
       component['setFilter']('outstanding');
       invoices.list.mockReturnValue(
@@ -2516,6 +2619,65 @@ describe('PaymentsPage', () => {
       expect(
         (fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status'),
       ).toBeNull();
+    });
+
+    // #3408：VT 期間點擊會被吞，切回來那次是系統自己重抓，不能包
+    it('分頁常駐：回來的安靜重讀直接換上資料、不跑 view transition（清單與展開中的章）；收款後照跑', async () => {
+      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x1' })])));
+      component['onChapterToggle']('dueSoon', true);
+      await render();
+      const vt = stubViewTransition();
+      try {
+        component.onTabPause();
+        invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x2' })])));
+        component.onTabResume();
+        await render();
+        expect(component['chapters']().dueSoon.rows.map((r) => r.id)).toEqual(['x2']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        component['refreshAll']();
+        await render();
+        expect(vt.start).toHaveBeenCalledTimes(2); // 清單、展開的章各一次
+      } finally {
+        vt.restore();
+      }
+    });
+
+    // #3416：跨午夜、回前景超過 5 分鐘也是系統自己重讀 —— 同 #3408 直接換上
+    it('跨午夜與回前景超過 5 分鐘的重讀：直接換上資料、不跑 view transition、不變淡', async () => {
+      const clock = TestBed.inject(SystemClockService) as unknown as {
+        baseServerEpochMs: { set(v: number): void };
+        basePerformanceMs: { set(v: number): void };
+      };
+      clock.basePerformanceMs.set(performance.now());
+      clock.baseServerEpochMs.set(Date.parse('2026-12-04T15:58:00Z')); // 台北 12/4 23:58
+      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x1' })])));
+      component['onChapterToggle']('dueSoon', true);
+      await render();
+      const vt = stubViewTransition();
+      const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      try {
+        invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x2' })])));
+        clock.basePerformanceMs.set(performance.now());
+        clock.baseServerEpochMs.set(Date.parse('2026-12-04T16:01:00Z')); // 台北 12/5 00:01
+        await render();
+        expect(component['today']()).toBe('2026-12-05');
+        expect(component['chapters']().dueSoon.rows.map((r) => r.id)).toEqual(['x2']);
+        expect(vt.start).not.toHaveBeenCalled();
+
+        invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x3' })])));
+        invoices.list.mockClear();
+        component['lastReadAt'] = Date.now() - 6 * 60_000;
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(component['loading']()).toBe(false);
+        await render();
+        expect(invoices.list).toHaveBeenCalled();
+        expect(component['chapters']().dueSoon.rows.map((r) => r.id)).toEqual(['x3']);
+        expect(vt.start).not.toHaveBeenCalled();
+      } finally {
+        visible.mockRestore();
+        vt.restore();
+      }
     });
 
     it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {
@@ -3118,5 +3280,73 @@ describe('PaymentsPage', () => {
       expect(runDialogs()).toHaveLength(1);
       open.mockRestore();
     });
+  });
+
+  // #3220：手機沒有開帳鈕，開帳試算不該在常駐重讀裡打
+  describe('手機不預讀開帳試算（#3220）', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('≤640：進頁不打試算；開對話框（含 ?billingRun= 深連結同一個入口）才打', async () => {
+      TestBed.resetTestingModule();
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 640px)',
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      await mount();
+      // 本月預估自己也打一支 preview，所以看的是「試算讀了沒」，不是 preview 打過沒
+      expect(component['runCandidates']()).toBeNull();
+      component['openBillingRun']();
+      expect(component['runCandidates']()).not.toBeNull();
+    });
+
+    it('≤640 換分校：上一間讀過的不算數，新分校不預讀；再開對話框才讀，帶的是新分校', async () => {
+      TestBed.resetTestingModule();
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 640px)',
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const open = vi
+        .spyOn(DialogService.prototype, 'open')
+        .mockReturnValue({ onClose: of(false) } as never);
+      campusesOverride = of({
+        data: [
+          { id: 'c9', name: '景美' },
+          { id: 'c8', name: '文山' },
+        ],
+        meta: { total: 2 },
+      });
+      await mount();
+      campusesOverride = undefined;
+      component['openBillingRun']();
+      expect(component['runCandidates']()).not.toBeNull();
+
+      TestBed.inject(CampusContextService).select('c8');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(component['runCandidates']()).toBeNull();
+
+      billingRuns.preview.mockClear();
+      component['openBillingRun']();
+      expect(component['runCandidates']()).not.toBeNull();
+      expect(billingRuns.preview).toHaveBeenCalled();
+      expect(billingRuns.preview.mock.calls.every((c) => c[1] === 'c8')).toBe(true);
+      open.mockRestore();
+    });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(PaymentsPage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).pageMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

@@ -1,3 +1,5 @@
+import type { MenuItem } from 'primeng/api';
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { DatePipe, Location } from '@angular/common';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
@@ -28,7 +30,11 @@ import { AuthService } from '@core/auth.service';
 import { CampusesService, type Campus } from '@core/campuses.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
 import { NotificationsService, type AppNotification } from '@core/notifications.service';
-import { addDaysToDateString, taipeiDateString } from '@core/system-clock.service';
+import {
+  addDaysToDateString,
+  SystemClockService,
+  taipeiDateString,
+} from '@core/system-clock.service';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import {
   PageActionsComponent,
@@ -68,6 +74,7 @@ const OTHER_KIND = { label: '系統通知', icon: 'pi-bell', go: '前往' };
 @Component({
   selector: 'app-notifications',
   imports: [
+    MobileMoreComponent,
     EmptyStateComponent,
     BackdropCloseDirective,
     DialogFrameComponent,
@@ -94,6 +101,7 @@ export class NotificationsComponent {
   private readonly notificationsService = inject(NotificationsService);
   private readonly badge = inject(InboxBadgeService);
   private readonly router = inject(Router);
+  private readonly clock = inject(SystemClockService);
   private readonly location = inject(Location);
 
   /**
@@ -130,7 +138,7 @@ export class NotificationsComponent {
    * 「這週」＝今天往前 6 天內（A6 `d > addDays(T, -7)`），不是日曆週。
    */
   protected readonly inboxChapters = computed(() => {
-    const today = taipeiDateString(Date.now());
+    const today = this.clock.todayTaipei();
     const yesterday = addDaysToDateString(today, -1);
     const weekStart = addDaysToDateString(today, -6);
     const names = ['今天', '昨天', '這週', '更早'] as const;
@@ -247,6 +255,10 @@ export class NotificationsComponent {
 
   /** 頁面的主要行動（#1689）：發布表單在彈窗裡，不在頁面上 */
   protected readonly sendAction: PageAction = { label: '發送通知', icon: 'pi pi-send' };
+  /** 手機（<640）⋯（#3204） */
+  protected readonly mobileMenuItems: MenuItem[] = [
+    { label: '發送通知', icon: 'pi pi-send', command: () => this.openComposer() },
+  ];
 
   protected readonly AUDIENCE_LABELS = AUDIENCE_LABELS;
 
@@ -293,7 +305,7 @@ export class NotificationsComponent {
    * API 本來就是新到舊，這裡再排一次是為了不依賴它；跨年才在章名加年份。
    */
   protected readonly chapters = computed(() => {
-    const currentYear = taipeiDateString(Date.now()).slice(0, 4);
+    const currentYear = this.clock.todayTaipei().slice(0, 4);
     const groups = new Map<string, { key: string; name: string; items: Announcement[] }>();
     const sorted = [...this.announcements()].sort((a, b) =>
       b.publishedAt.localeCompare(a.publishedAt),

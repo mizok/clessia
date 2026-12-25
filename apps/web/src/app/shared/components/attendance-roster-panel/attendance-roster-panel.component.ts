@@ -280,9 +280,14 @@ export class AttendanceRosterPanelComponent implements OnInit {
           onLeaveCount,
         });
       },
-      error: () => {
+      error: (err) => {
         this.saving.set(false);
-        this.notice.set({ severity: 'error', detail: '儲存失敗，請稍後再試' });
+        // 開著名單時被停課：再試也不會過，照 API 的原因寫（#3229）
+        const cancelled = err?.error?.code === 'SESSION_CANCELLED';
+        this.notice.set({
+          severity: 'error',
+          detail: cancelled ? err.error.error : '儲存失敗，請稍後再試',
+        });
       },
     });
   }

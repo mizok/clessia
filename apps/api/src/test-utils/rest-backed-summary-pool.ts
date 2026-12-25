@@ -11,6 +11,7 @@
  */
 
 import { LEAVE_WINDOW_COLUMNS } from '../lib/leave-covers-session';
+import { ENROLLED_STATUSES } from '../lib/session-roster';
 import { SESSION_SUMMARY_SELECT } from '../lib/session-summary';
 import { loadStudentListViaBuilder } from '../lib/student-list-builder';
 import { STUDENT_LIST_SQL, studentListParamsFromArgs } from '../lib/student-list-sql';
@@ -225,7 +226,7 @@ export function restBackedSummaryPool(client: SupabaseLike) {
         ],
       };
     }
-    // 日到班的原料（`lib/today-attendance.ts` 的 DAILY_ATTENDANCE_SQL，#1595 P2 ①）：在籍、打卡、請假
+    // 日到班的原料（`lib/today-attendance.ts` 的 DAILY_ATTENDANCE_SQL，#1595 P2 ①）：在籍、打卡、出席、請假
     if (sql.includes('from public.daily_checkins dc')) {
       const [orgId, date, campusIds, classIds] = params as [
         string,
@@ -235,7 +236,7 @@ export function restBackedSummaryPool(client: SupabaseLike) {
       ];
       let en = from('enrollments')['select']!(
         'id, student_id, class_id, students(name, grade), classes!inner(sessions!inner(session_date, status))',
-      )['eq']!('org_id', orgId)['eq']!('status', 'active')['eq']!(
+      )['eq']!('org_id', orgId)['in']!('status', ENROLLED_STATUSES)['eq']!(
         'classes.sessions.session_date',
         date,
       )['neq']!('classes.sessions.status', 'cancelled')['lte']!('effective_from', date)['or']!(
@@ -259,8 +260,23 @@ export function restBackedSummaryPool(client: SupabaseLike) {
           `student_id, submitted_by_role, reason, ${LEAVE_WINDOW_COLUMNS}`,
         )['eq']!('org_id', orgId)['lte']!('start_date', date)['gte']!('end_date', date),
       );
+      // 今天記出席的人（#3227）。替身只認狀態與機構；日期、停課、分校由契約對真 DB 驗
+      const records = await settle(
+        from('attendance_records')['select']!('student_id, status')['eq']!('org_id', orgId),
+      );
+      const present = records.filter((r) => r['status'] === 'present').map((r) => r['student_id']);
       return {
-        rows: [{ result: { enrollments: await settle(en['order']!('id')), checkins, leaves } }],
+        rows: [
+          {
+            result: {
+              enrollments: await settle(en['order']!('id')),
+              trials: [], // 試聽生由契約 trial-attendance-3230 對真 DB 驗
+              checkins,
+              present,
+              leaves,
+            },
+          },
+        ],
       };
     }
     // 作業台的點名缺席名單（`routes/workbench.ts` absentByEvent，#2758）：翻成 REST＋學生 embed

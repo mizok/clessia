@@ -47,9 +47,11 @@ export interface PushRunOptions {
   /** 台北今天（`getCurrentTaipeiDateString()`），呼叫端決定 */
   readonly today: string;
   readonly batchSize: number;
-  readonly vapid: VapidKeys;
-  /** VAPID 的 `sub`（`mailto:` 補習班聯絡信箱） */
-  readonly subject: string;
+  /**
+   * VAPID 金鑰與 `sub`（`mailto:` 補習班聯絡信箱）。部署沒設齊＝`null`（#3308）：排入、管理員摘要、
+   * 標 skipped、清舊照跑，只略過認領與送出 —— 通知中心照樣有，推播等設好了下一輪再送。
+   */
+  readonly push: { readonly vapid: VapidKeys; readonly subject: string } | null;
   /** 測試替身用；正式就是全域 fetch */
   readonly send?: (url: string, init: RequestInit) => Promise<{ status: number }>;
   /**
@@ -70,6 +72,8 @@ export interface PushRunResult {
   readonly delivered: number;
   readonly removedSubscriptions: number;
   readonly purged: number;
+  /** 這一輪沒推播的原因；只有部署沒設 VAPID 時才有（#3308） */
+  readonly pushSkipped?: 'PUSH_NOT_CONFIGURED';
 }
 
 /** `null` = 全部 org（正式）；陣列 = 只跑這幾個（契約測試） */
@@ -179,7 +183,18 @@ async function reopenAbandoned(db: PoolClient, orgs: Orgs): Promise<number> {
 }
 
 /**
- * 不推播的直接標 `skipped`（一句、整批）：角色不在 `PUSH_ENABLED_ROLES`、沒有訂閱，
+ * 收件人的帳號現在不能用（#3303）：排入之後才被停用的，送出前要再看一次。
+ * 判準同登入（`identity-sql.ts`）：家長要 `status = 'active'`，學生要在籍且帳號沒停用。
+ */
+const USER_DISABLED = `(
+  (n.role = 'parent' AND NOT EXISTS (
+     SELECT 1 FROM parents p WHERE p.user_id = n.user_id AND p.org_id = n.org_id AND p.status = 'active'))
+  OR (n.role = 'student' AND NOT EXISTS (
+     SELECT 1 FROM students st
+      WHERE st.user_id = n.user_id AND st.org_id = n.org_id AND st.is_active AND st.account_active)))`;
+
+/**
+ * 不推播的直接標 `skipped`（一句、整批）：角色不在 `PUSH_ENABLED_ROLES`、帳號已停用、沒有訂閱，
  * 或這一類的偏好關掉（偏好只管推播，Q-a）。
  * 先做這步，認領就只會拿到真的要推的 —— 不佔 K 的名額。
  */
@@ -188,12 +203,14 @@ async function skipUnreachable(db: PoolClient, orgs: Orgs): Promise<number> {
     `UPDATE notifications n SET push_status = 'skipped', push_updated_at = now(),
        push_error = CASE
          WHEN NOT (n.role::text = ANY($2)) THEN 'ROLE_PUSH_DISABLED'
+         WHEN ${USER_DISABLED} THEN 'USER_DISABLED'
          WHEN NOT EXISTS (
            SELECT 1 FROM push_subscriptions s WHERE s.user_id = n.user_id AND s.org_id = n.org_id
          ) THEN 'NO_SUBSCRIPTION'
          ELSE 'PUSH_DISABLED' END
      WHERE n.push_status = 'pending' AND ($1::uuid[] IS NULL OR n.org_id = ANY($1))
        AND (NOT (n.role::text = ANY($2))
+            OR ${USER_DISABLED}
             OR NOT EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id = n.user_id AND s.org_id = n.org_id)
             OR EXISTS (SELECT 1 FROM notification_preferences np
                        WHERE np.user_id = n.user_id AND np.org_id = n.org_id AND np.role = n.role
@@ -225,17 +242,19 @@ async function claim(
   db: PoolClient,
   batchSize: number,
   orgs: Orgs,
+  /** 只認領這幾則（事件當下直送，`pushNotifications`）；`null`＝排程照佇列順序 */
+  ids: readonly string[] | null = null,
 ): Promise<{ jobs: Job[]; skipped: number }> {
   const { rows } = await db.query<PendingRow>(
     `SELECT d.id, d.payload, s.id AS sub_id, s.endpoint, s.p256dh, s.auth
      FROM (SELECT id, user_id, org_id, payload, created_at FROM notifications
            WHERE push_status = 'pending' AND ($2::uuid[] IS NULL OR org_id = ANY($2))
-             AND role::text = ANY($3)
+             AND role::text = ANY($3) AND ($4::uuid[] IS NULL OR id = ANY($4))
            ORDER BY created_at, id LIMIT $1
            FOR UPDATE SKIP LOCKED) d
      LEFT JOIN push_subscriptions s ON s.user_id = d.user_id AND s.org_id = d.org_id
      ORDER BY d.created_at, d.id`,
-    [batchSize, orgs, PUSH_ENABLED_ROLES],
+    [batchSize, orgs, PUSH_ENABLED_ROLES, ids],
   );
 
   // 依佇列順序把整則（含它所有裝置）放進這一批，直到裝置數用完；一則不拆到兩次 run
@@ -270,9 +289,12 @@ async function claim(
   return { jobs, skipped: noSubscription.length };
 }
 
+/** 送出要的：VAPID 金鑰與 `sub`（`runPush` 從 `opts.push` 拿，直送由呼叫端給）＋測試替身 */
+type SendOptions = NonNullable<PushRunOptions['push']> & Pick<PushRunOptions, 'send'>;
+
 /** 送出（**交易外**）：每一次 fetch 都有逾時，推播服務再慢也不會讓任何交易或鎖跟著等 */
-async function send(jobs: readonly Job[], opts: PushRunOptions) {
-  const doSend = opts.send ?? ((url, init) => fetch(url, init));
+async function send(jobs: readonly Job[], push: SendOptions) {
+  const doSend = push.send ?? ((url, init) => fetch(url, init));
   const auths = new Map<string, Promise<string>>(); // 每個推播服務一次 run 簽一次
   return Promise.all(
     jobs.map(async ({ deliveryId, row }) => {
@@ -282,7 +304,7 @@ async function send(jobs: readonly Job[], opts: PushRunOptions) {
       try {
         const origin = new URL(endpoint).origin;
         if (!auths.has(origin)) {
-          auths.set(origin, vapidAuthorization(endpoint, opts.vapid, opts.subject));
+          auths.set(origin, vapidAuthorization(endpoint, push.vapid, push.subject));
         }
         const { url, init } = await buildPushRequest(
           { endpoint, keys: { p256dh: row.p256dh as string, auth: row.auth as string } },
@@ -404,8 +426,9 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
     // 一天一次的摘要再加上推播（#1657：最大 11ms），會超過免費方案一次 Cron 的 10ms。
     // 看的是「真的寫進去」而不是「有算」—— 沒有財務管理員的 org 每輪都會算一次，用後者推播會永遠送不出去
     // ponytail: 那幾輪的重算不擋推播，只吃一點 CPU；升級做法見 staff-digests.ts（記「今天算過了」的日期欄）
+    // 沒設 VAPID（#3308）也不認領：認領了送不出去，只會把 pending 磨成 failed
     const { jobs, skipped } =
-      digests > 0 ? { jobs: [], skipped: 0 } : await claim(db, opts.batchSize, orgs);
+      digests > 0 || !opts.push ? { jobs: [], skipped: 0 } : await claim(db, opts.batchSize, orgs);
     const { rowCount } = await db.query(
       `DELETE FROM notifications WHERE created_at < now() - make_interval(days => $1)
        AND ($2::uuid[] IS NULL OR org_id = ANY($2))`,
@@ -423,9 +446,30 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
       delivered: 0,
       removedSubscriptions: 0,
       purged,
+      ...(opts.push ? {} : { pushSkipped: 'PUSH_NOT_CONFIGURED' as const }),
     };
   }
-  const outcomes = await send(jobs, opts);
+  // jobs 非空代表有認領，認領只在 opts.push 有值時做
+  const outcomes = await send(jobs, { ...opts.push!, send: opts.send });
   const written = await withTx(pool, (db) => writeBack(db, outcomes));
   return { enqueued, digests, skipped, attempted: jobs.length, ...written, purged };
+}
+
+/**
+ * 事件當下直送（#3276 到班通知）：剛寫好的這幾則（`pending`）不等排程，同一套認領 → 送出 → 回寫。
+ * 沒訂閱的在認領時就標 skipped；送失敗回到 `pending`，由排程照常重試（滿三次 `failed`）。
+ * 偏好不在這裡看：會直送的種類，關掉偏好的人在寫入時就沒寫。
+ */
+export async function pushNotifications(
+  pool: Pool,
+  ids: readonly string[],
+  opts: SendOptions,
+): Promise<{ attempted: number; delivered: number }> {
+  if (ids.length === 0) return { attempted: 0, delivered: 0 };
+  // ponytail: 一個家庭的裝置數遠小於一批；超出的留給排程
+  const { jobs } = await withTx(pool, (db) => claim(db, DEFAULT_PUSH_BATCH_SIZE, null, ids));
+  if (jobs.length === 0) return { attempted: 0, delivered: 0 };
+  const outcomes = await send(jobs, opts);
+  const { delivered } = await withTx(pool, (db) => writeBack(db, outcomes));
+  return { attempted: jobs.length, delivered };
 }

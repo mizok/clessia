@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Location } from '@angular/common';
@@ -736,6 +738,20 @@ describe('NotificationsComponent（管理端發布）', () => {
       expect(q('mark-all')).not.toBeNull();
     });
 
+    it('分章看台灣的今天，不看裝置日期（R34，#3371）', async () => {
+      received = [notification({ createdAt: '2031-07-31T15:59:00Z' })]; // 台北 7/31 23:59
+      await setup();
+      Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+        value: signal('2031-08-01'),
+      });
+      const c = TestBed.createComponent(NotificationsComponent);
+      c.detectChanges();
+      await c.whenStable();
+      expect(
+        (c.componentInstance as any).inboxChapters().map((x: { name: string }) => x.name),
+      ).toEqual(['昨天']);
+    });
+
     it('依今天／昨天／這週／更早分章，台北日界線切；章頭寫則數與未讀', async () => {
       received = [
         notification({ id: 'today', createdAt: '2026-10-15T16:00:00Z' }), // 台北 10/16 00:00
@@ -994,6 +1010,25 @@ describe('NotificationsComponent（管理端發布）', () => {
       await setup();
       expect(labels()).toEqual(['全部分校', '本校', '分校二']);
       expect(component['campusId']()).toBeNull();
+    });
+  });
+
+  // #3204 手機減法：發布公告手機收進 ⋯
+  describe('手機減法（#3204）', () => {
+    it('手機沒有底部主動作，⋯ 裡是「發送通知」，按了開彈窗；桌機照舊', async () => {
+      await setup([announcement()]);
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('.page-actions__dock')).toBeNull();
+      expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '發送通知',
+      );
+      const more = root.querySelector('[data-testid="notifications-page-menu-mobile"]')!;
+      expect(more.classList).toContain('min-[640.02px]:hidden');
+      const items = component['mobileMenuItems'];
+      expect(items.map((i) => i.label)).toEqual(['發送通知']);
+      items[0]!.command!({});
+      fixture.detectChanges();
+      expect(root.querySelector<HTMLDialogElement>('[data-testid="composer"]')!.open).toBe(true);
     });
   });
 });

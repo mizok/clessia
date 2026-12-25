@@ -59,10 +59,14 @@ export interface EventForBatchWrite {
   }>;
 }
 
-/** 單筆更新前讀的那一筆：`'event_id, events(event_date, campus_id)'` */
+/** 單筆更新前讀的那一筆：`'event_id, events(event_date, campus_id, sessions(status))'` */
 export interface RecordEventRef {
   event_id: string;
-  events: { event_date: string; campus_id: string | null } | null;
+  events: {
+    event_date: string;
+    campus_id: string | null;
+    sessions: Array<{ status: string }>;
+  } | null;
 }
 
 /** 點名名單：`'id, event_date, start_time, end_time, attendance_taken_at, campus_id, sessions(id, class_id)'` */
@@ -93,7 +97,11 @@ export interface StudentDayEnrollmentRow {
   class_id: string;
   effective_from: string;
   effective_to: string | null;
-  classes: { name: string | null; campus_id: string | null } | null;
+  classes: {
+    name: string | null;
+    campus_id: string | null;
+    campuses: { name: string } | null;
+  } | null;
 }
 
 /** 手動記到班：`'id, event_date, campus_id, sessions(class_id)'` */
@@ -101,7 +109,7 @@ export interface EventForCheckin {
   id: string;
   event_date: string;
   campus_id: string | null;
-  sessions: Array<{ id?: string; class_id: string }>;
+  sessions: Array<{ id?: string; class_id: string; status?: string }>;
 }
 
 /** `extractAttendanceAuditContext` 讀的那幾個欄位：可以是帶 `events` embed 的紀錄，也可以是 event 本身 */

@@ -273,7 +273,11 @@ export interface BatchActionResult {
   readonly skipped: number;
   readonly processableIds: readonly string[];
   readonly conflicts: readonly BatchSessionConflict[];
+  /** 只有批次改到別天會回：其中幾堂已點名、改了會清掉（#3238） */
+  readonly attendanceClearedCount?: number;
   readonly dryRun: boolean;
+  /** 恢復上課才有：刷過卡的學生出勤沒補到幾位（#3229）。沒帶＝都補好；null＝有失敗但不知道幾位 */
+  readonly attendanceBackfillFailed?: number | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -283,10 +287,9 @@ export class SessionsService {
 
   /** 重發這筆課務異動的家長通知，只補沒收到的人（#2759；一批會整批重發） */
   retryChangeNotice(changeId: string) {
-    return this.http.post<{ data: { notifiedCount: number | null; notifyError: string | null } }>(
-      `${this.endpoint}/changes/${changeId}/notify-retry`,
-      {},
-    );
+    return this.http.post<{
+      data: { notifiedCount: number | null; sentCount: number; notifyError: string | null };
+    }>(`${this.endpoint}/changes/${changeId}/notify-retry`, {});
   }
 
   list(params: SessionQueryParams): Observable<{

@@ -123,6 +123,7 @@ describe('StaffPage', () => {
       })
       .compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(StaffPage);
     component = fixture.componentInstance;
     await fixture.whenStable();
@@ -1133,13 +1134,13 @@ describe('StaffPage', () => {
       expect(root().querySelector('app-filter-toggle')).toBeNull();
     });
 
-    it('列上：角色 chip、科目、狀態、電話都是純文字（沒有 tel 連結）', () => {
+    it('列上：角色 chip、科目、狀態、科目是純文字、電話可撥（#3220）', () => {
       respond([person('t', {})]);
       const row = root().querySelector('[data-staff="t"]')!;
       expect(row.textContent).toContain('數學');
       expect(row.querySelector('app-status-pill')!.textContent!.trim()).toBe('啟用');
       expect(row.textContent).toContain('0912-345-678');
-      expect(row.querySelector('a[href^="tel:"]')).toBeNull();
+      expect(row.querySelector('a[href^="tel:"]')!.getAttribute('href')).toBe('tel:0912-345-678');
     });
 
     // #3049 二讀 P8：封存不是啟用／停用，維持「已封存」文字，不用 pill；停用的才是灰 pill
@@ -1200,5 +1201,61 @@ describe('StaffPage', () => {
       page().archiveStaff(person('b'));
       expect(ids()).toEqual(['a', 'b']);
     });
+  });
+
+  describe('#3220', () => {
+    it('讀取失敗：色面不寫「0 位管理員 · 0 位老師」', () => {
+      staffServiceMock.list.mockReturnValue(throwError(() => new Error('x')));
+      component['loadStaff']();
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('位管理員');
+    });
+
+    it('人員電話是 tel: 連結', () => {
+      staffServiceMock.list.mockReturnValue(
+        of(
+          buildStaffResponse({
+            data: [
+              {
+                id: 't',
+                userId: 'u-t',
+                orgId: 'org-1',
+                displayName: '王老師',
+                phone: '0912-345-678',
+                email: 't@example.com',
+                birthday: null,
+                notes: null,
+                subjectIds: [],
+                subjectNames: [],
+                status: 'active',
+                createdAt: '2026-03-11T00:00:00.000Z',
+                updatedAt: '2026-03-11T00:00:00.000Z',
+                campusIds: [],
+                roles: ['teacher'],
+                permissions: [],
+                isOwner: false,
+              },
+            ],
+          }),
+        ),
+      );
+      component['loadStaff']();
+      fixture.detectChanges();
+      const link = (fixture.nativeElement as HTMLElement).querySelector('a[href^="tel:"]')!;
+      expect(link.getAttribute('href')).toBe('tel:0912-345-678');
+    });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(StaffPage);
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobilePageMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

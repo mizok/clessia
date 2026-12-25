@@ -246,6 +246,7 @@ describe('GET /api/workbench/today', () => {
         { student_id: 'stu-1', class_id: 'class-1', students: { name: '王小明', grade: 'J1' } },
       ],
       checkins: [{ id: 'checkin-1', student_id: 'stu-1', checked_in_at: '2026-04-06T01:00:00Z' }],
+      attendance: [{ event_id: 'event-1', student_id: 'stu-1', status: 'present' }],
       leaves: [
         {
           student_id: 'stu-1',
@@ -280,6 +281,7 @@ describe('GET /api/workbench/today', () => {
         campusId: 'campus-1',
         campusName: '中正',
         firstSession: { startTime: '09:00', className: '數學 A' },
+        trial: false,
         // #1314 D1：該到沒到的列直接撥
         primaryParent: { name: '王媽媽', relation: '母親', phone: '0912345678' },
         lastContact: null,

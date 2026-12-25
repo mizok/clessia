@@ -57,6 +57,14 @@ export interface BillingRunPreview {
   alreadyBilledStudents: number;
   /** 這一筆（月／期）開帳已開出的有效帳單張數（手動開的不算） */
   invoicesAlreadyOpened: number;
+  /** 班級在這期當中結束、照原價開的班（R26）：`sessions`＝這期到結束日的堂數，`enrollments`＝會開的報名數 */
+  endingClasses: Array<{
+    classId: string;
+    className: string;
+    endDate: string;
+    sessions: number;
+    enrollments: number;
+  }>;
   skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;
 }
 

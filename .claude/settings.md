@@ -30,7 +30,15 @@
 - **做什麼**：對剛寫入的檔案跑 `npx prettier --write`。**永遠 exit 0** —— 格式化失敗不該擋編輯。
 - 這層只有 prettier。eslint（#2542）在 CI 的 lint step 跑，不進 hook：規則只抓真 bug、
   沒有要自動修的東西，格式最終權威仍是 prettier。
-- 另一支既有的 PostToolUse hook（`code-review-graph update --skip-flows`）保持不動。
+- 另一支 PostToolUse hook（`code-review-graph update --skip-flows`，timeout 5s）只綁 `Edit|Write`：
+  它每次觸發都重建 FTS 索引（實測約 1.3 秒），12-25 之前還綁著 `Bash`，單一席一夜觸發五千多次、
+  八席就是幾小時 CPU，是機器忙的隱性來源之一；Bash 不改檔，圖譜不需要跟著它更新。
+
+### SessionStart — code-review-graph 狀態
+
+- `code-review-graph status`（timeout 3s），只印圖譜建於哪個 commit，純資訊、不擋。
+- 12-25 前寫的是 `status --json`；code-review-graph 2.2.x 拿掉了那個參數，每次開席與每次 compact 都
+  回 exit 2，就是畫面上一直出現的「hook failed」。失敗無害，但吵，所以拿掉參數。
 
 ### UserPromptSubmit — doc router
 
@@ -51,6 +59,12 @@
   `M .claude/settings.json`，原本每輪（含純回報）都跑全套 affected，跟持鎖席搶資源、隨機假紅。
   自測在 `tools/agent-harness/stop-verify.test.mjs`。
   紅燈 **exit 2** 擋住收工，stderr 尾巴成為 Claude 的下一條指令。
+- **要拿全套鎖**（#3264）：先 `mkdir ~/.cache/clessia-fulltest.lock`，**拿不到就印「全套鎖被 X 持有，
+  跳過 stop 驗證」放行、不等**（harness 也不跑：它高負載下也要 ~20 秒）；拿到才跑 harness，沒有 project
+  受影響（純文件）就到此為止，有的話 typecheck／test `--parallel=1`、`NX_DAEMON=false`（不叫起 daemon），結束（含逾時被殺）放鎖。
+  > 為什麼：七席同時在線時，每席每回合各跑一次 affected 測試，不拿鎖、多 worker、叫起 daemon，是 12-24
+  > swap 20GB 的隱形來源之一。代價是別人持鎖期間收工不驗 —— 送審前的全套才是正式關卡。
+  > 另一半是**及時 commit**：工作樹乾淨就整段不跑（開席腳本曾留下未追蹤的 `tmp-npmci.log`，讓每回合都跑）。
 - **測試採基線比對**：測試輸出交給 `tools/agent-harness/test-gate.mjs`，只有**這一輪新弄壞的**
   spec 才擋收工；`tools/agent-harness/test-baseline.json` 裡的既有紅燈只印警告。
   基線項目恢復通過時會提示移除，但不擋人。

@@ -148,8 +148,8 @@
                     (click)="toggleExpanded(record)"
                   >
                     <!--
-                      #1810：沒點名的堂也在 —— 還沒上／上課中／沒有紀錄（永遠不寫成缺席）。
-                      狀態欄手機也是 56px（稿是 44px）：44px 放不下四個字的「沒有紀錄」，會斷成「沒有紀／錄」；
+                      #1810：沒點名的堂也在 —— 還沒上／上課中／未點名（永遠不寫成缺席）。
+                      狀態欄手機也是 56px（稿是 44px）：44px 放不下「未點名」「上課中」這種三個字的，會斷成兩行；
                       稿的示範資料沒有這種列，所以稿上看不出來（偏離，記在 a6-adoption-rules）
                     -->
                     @let st = status(record);
@@ -167,6 +167,9 @@
                     <span class="attendance__record-class font-semibold text-zinc-900"
                       >{{ record.className ?? '—' }}
                       <!-- 沒有課堂的紀錄（活動）不能跟正常的課長得一樣（#514） -->
+                      @if (record.trial) {
+                        <app-data-chip data-testid="trial-chip">試聽</app-data-chip>
+                      }
                       @if (record.sessionStatus === null) {
                         <app-data-chip>{{ sessionChipLabel(null) }}</app-data-chip>
                       }
@@ -197,10 +200,6 @@
                       <!-- 分校：A6 沒畫，跨分校的孩子要分得出是哪一校的課（R2，收進展開） -->
                       @if (record.campusName) {
                         <span class="attendance__record-campus">{{ record.campusName }}</span>
-                      }
-                      @if (record.derived === 'checkin') {
-                        <!-- 日到班：刷卡一次，當天的課都算到（計畫席 10-22 裁定 3） -->
-                        <span class="attendance__record-derived">依到班刷卡</span>
                       }
                       @if (record.sessionStatus === 'cancelled') {
                         <span>補習班停課</span>
@@ -261,6 +260,7 @@
       <app-leave-form-dialog
         [student]="{ id: child.id, name: child.name }"
         [create]="createLeave"
+        [preview]="previewLeave"
         [preset]="leavePreset"
         (closed)="onLeaveClosed($event)"
       />

@@ -1,3 +1,5 @@
+import { mealDateTooFarError } from '../lib/date-limits';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { summariseMealRecords, type MealAmountRow } from '../lib/meal-summary';
@@ -24,8 +26,6 @@ import {
  *
  * 規則 4：這是**管理端**的頁面，操作者是行政，不塞進老師的點名流程。
  */
-
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * 這天被假蓋到的學生（ME1）。按日：`leaveCoversSession` 拿整天（`sessionId: null`）去比，同日到班
@@ -138,9 +138,9 @@ app.openapi(
     summary: '訂餐名單（單日）或餐記錄查詢（區間）',
     request: {
       query: z.object({
-        date: z.string().regex(DATE).optional(),
-        dateFrom: z.string().regex(DATE).optional(),
-        dateTo: z.string().regex(DATE).optional(),
+        date: z.string().date().optional(),
+        dateFrom: z.string().date().optional(),
+        dateTo: z.string().date().optional(),
         studentId: DbUuidSchema.optional(),
         // 頂欄分校（K4，#1314 盤點）：只能縮小範圍（交集；越權指名由 campusRequestGuard 403）
         campusId: DbUuidSchema.optional(),
@@ -412,7 +412,7 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              date: z.string().regex(DATE),
+              date: z.string().date(),
               rows: z
                 .array(
                   z.object({
@@ -453,6 +453,8 @@ app.openapi(
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const { date, rows } = c.req.valid('json');
+    const dateError = mealDateTooFarError(date, getCurrentTaipeiDateString());
+    if (dateError) return c.json(dateError, 400);
 
     // 學生要屬於本 org —— upsert 的衝突鍵（student_id, meal_date）不含 org_id，
     // 別 org 的學生 id 會把對方那天的列整列覆寫，連已結算的也擋不住（c1，#966 B4）。

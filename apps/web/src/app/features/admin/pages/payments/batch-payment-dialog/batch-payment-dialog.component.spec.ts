@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -36,11 +36,16 @@ const inv = (id: string, dueDate: string, total: number, netPaid = 0, month?: st
   }) as unknown as Invoice;
 
 // 故意不照到期日給：畫面要自己排
-const LATE = inv('c', '2026-09-01', 3000, 0, '2026-09-01');
+// 開立日也最晚：收款日早於開立日要跟最晚開的那張比（#3368）
+const LATE: Invoice = {
+  ...inv('c', '2026-09-01', 3000, 0, '2026-09-01'),
+  issuedAt: '2026-08-20',
+};
 const FIRST = inv('a', '2026-07-01', 3000, 1000, '2026-07-01');
 const SECOND = inv('b', '2026-08-01', 3000, 0, '2026-08-01');
 
-async function mount(batch = vi.fn()) {
+async function mount(batch = vi.fn(), answer: unknown = true) {
+  const open = vi.fn().mockReturnValue({ onClose: of(answer) });
   const add = vi.fn();
   const close = vi.fn();
   await TestBed.configureTestingModule({
@@ -52,7 +57,11 @@ async function mount(batch = vi.fn()) {
       { provide: DynamicDialogRef, useValue: { close } },
       { provide: DynamicDialogConfig, useValue: { data: { invoices: [LATE, FIRST, SECOND] } } },
     ],
-  }).compileComponents();
+  })
+    .overrideComponent(BatchPaymentDialogComponent, {
+      set: { providers: [{ provide: DialogService, useValue: { open } }] },
+    })
+    .compileComponents();
   const fixture = TestBed.createComponent(BatchPaymentDialogComponent);
   fixture.detectChanges();
   const el = fixture.nativeElement as HTMLElement;
@@ -65,10 +74,18 @@ async function mount(batch = vi.fn()) {
     update(k: string, v: unknown): void;
     save(): void;
   };
-  return { el, render, boxes, button, c, add, close, batch };
+  return { el, render, boxes, button, c, add, close, batch, open };
 }
 
 describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
+  it('#3368：收款日早於勾選裡最晚的開立日 → 先出確認框，回去改就不送', async () => {
+    const { c, open, batch } = await mount(vi.fn(), false);
+    c.update('paidAt', new Date(2026, 7, 1));
+    c.save();
+    expect(open.mock.calls[0]![1].data.message).toBe('收款日 8/1 早於開立日 8/20，確定？');
+    expect(batch).not.toHaveBeenCalled();
+  });
+
   it('列出每張（依到期日排、寫期別與尚欠）、預設全勾、金額預設尚欠合計、寫明怎麼沖', async () => {
     const { el, boxes, c } = await mount();
     const rows = [...el.querySelectorAll('[data-testid="batch-invoice"]')].map((r) =>
@@ -124,6 +141,9 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     render();
     c.save();
     render();
+    // #3220：焦點放到關閉鈕，Esc 才收得到
+    TestBed.tick();
+    expect(document.activeElement).toBe(el.querySelector('.dialog-header-inline__close'));
     expect(batch).toHaveBeenCalledWith(
       // 收款日期預設＝台北今天，不是瀏覽器本地日（#2735 前置）
       expect.objectContaining({

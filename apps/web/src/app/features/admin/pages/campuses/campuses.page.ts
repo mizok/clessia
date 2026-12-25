@@ -1,6 +1,10 @@
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { AuthService } from '@core/auth.service';
 import { RouterLink } from '@angular/router';
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { Component, DestroyRef, OnInit, inject, signal, computed, viewChild } from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
@@ -48,6 +52,7 @@ const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', dail
   selector: 'app-campuses',
   standalone: true,
   imports: [
+    MobileMoreComponent,
     StatusPillComponent,
     RouterLink,
     AuditLogButtonComponent,
@@ -68,6 +73,8 @@ const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', dail
   templateUrl: './campuses.page.html',
 })
 export class CampusesPage implements OnInit {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   /** 主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '新增分校', icon: 'pi pi-plus' };
@@ -122,6 +129,14 @@ export class CampusesPage implements OnInit {
   // Computed
   readonly activeCampusCount = computed(() => this.summary().activeCount);
   readonly inactiveCampusCount = computed(() => this.summary().inactiveCount);
+
+  /** 手機（<640）工具列 ⋯：新增分校、操作紀錄（#3204） */
+  protected readonly mobileMenuItems: MenuItem[] = [
+    { label: '新增分校', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
+  ];
 
   // Action menu
   protected readonly actionMenu = viewChild.required<PopupMenuComponent>('actionMenu');

@@ -170,7 +170,7 @@
   <span class="text-md text-zinc-700">
     {{ e.reason ?? '沒寫原因' }}
     <span class="mt-0.5 block text-sm tabular-nums text-zinc-600">
-      {{ e.createdByName ?? '—' }} · {{ e.createdAt | date: 'M/d HH:mm' }}
+      {{ e.createdByName ?? '—' }} · {{ e.createdAt | date: 'M/d HH:mm' : '+0800' }}
     </span>
   </span>
 </ng-template>
