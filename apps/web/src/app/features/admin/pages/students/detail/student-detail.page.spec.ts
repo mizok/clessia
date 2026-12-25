@@ -390,15 +390,22 @@ describe('StudentDetailPage', () => {
       expect(el.querySelectorAll('[role="listitem"]').length).toBe(3);
     });
 
-    it('沒有報名 → 不打到班 API', async () => {
+    it('沒有報名 → 照樣查到班格（只有試聽的學生也看得到，#3341）', async () => {
       studentsServiceMock['attendanceDays'].mockClear();
+      studentsServiceMock['attendanceDays'].mockReturnValueOnce(
+        of({ ...attendance, days: [], campuses: [] }),
+      );
       enrollmentsServiceMock.list.mockReturnValue(
         of({ data: [], meta: { total: 0, page: 1, pageSize: 50, totalPages: 1 } }),
       );
       fixture = TestBed.createComponent(StudentDetailPage);
       fixture.detectChanges();
       await fixture.whenStable();
-      expect(studentsServiceMock['attendanceDays']).not.toHaveBeenCalled();
+      fixture.detectChanges();
+      expect(studentsServiceMock['attendanceDays']).toHaveBeenCalledTimes(1);
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        '這段期間還沒有他的課。',
+      );
     });
 
     describe('到班格每格講得出日期、按月分組（擁有者 12-03）', () => {

@@ -49,6 +49,14 @@ function seed(
   extraSessions: Array<ReturnType<typeof session>> = [],
 ) {
   return createMultiOrgDb({
+    // 只有 `trial` 開頭的加開堂是試聽（#3341）
+    trial_sessions: extraSessions
+      .filter((s) => s.id.startsWith('trial'))
+      .map((s) => ({
+        session_id: s.id,
+        trial_requests: { student_id: SID, status: 'scheduled', org_id: ORG },
+        sessions: s,
+      })),
     staff: [{ id: 'staff-t', user_id: 'u-teacher', org_id: ORG }],
     schedules: teacherClassId
       ? [{ class_id: teacherClassId, teacher_id: 'staff-t', classes: { org_id: ORG } }]
@@ -171,6 +179,22 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     vi.setSystemTime(NOW);
   });
   afterEach(() => vi.useRealTimers());
+
+  it('試聽的堂（#3341）：管理員都看得到；老師只看得到自己教的班的試聽', async () => {
+    const trials = [
+      session('trial-daily', 'c-daily', '2026-02-20', '18:00'),
+      session('trial-sess', 'c-sess', '2026-02-21', '18:00'),
+    ];
+    const dates = async (teacherClassId: string | null) => {
+      const path = `/${SID}/attendance-days?from=2026-02-01&to=2026-02-28`;
+      const res = await request(path, null, teacherClassId, [], 'absent', trials);
+      expect(res.status).toBe(200);
+      const { days } = (await res.json()) as { days: Array<{ date: string; trial: boolean }> };
+      return days.map((d) => `${d.date} ${d.trial}`);
+    };
+    expect(await dates(null)).toEqual(['2026-02-20 true', '2026-02-21 true']);
+    expect(await dates('c-daily')).toEqual(['2026-02-20 true']);
+  });
 
   it('一天一格，模式依班的分校判；退班後與作廢報名的課不算', async () => {
     const res = await request(`/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`);

@@ -11,6 +11,7 @@ import {
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../../lib/taipei-date';
+import { trialSessionsOfStudentOn } from '../../lib/trial-roster';
 import { DbUuidSchema } from '../../lib/validation';
 import {
   canReadOn,
@@ -32,6 +33,9 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * | `absent` | 日到班分校：課開始了還沒有卡；逐堂分校：點名寫 absent |
  * | `untaken` | 逐堂分校上完了沒有人點名、當天也沒有別堂算 `absent` —— 沒有紀錄 ≠ 缺席（rules §6，#3240） |
  *
+ * 試聽的堂（#3341）：那天有報名的課就照報名的算；只有試聽的那天標 `trial`，不進該到／沒到的數字。
+ * 試聽不能請假；日到班分校沒人確認他到了是 `unconfirmed`，不是 `absent`（#3230）。
+ *
  * 逐堂的課上課中還沒點名，跟還沒開始一樣是 `future`（「未點名」＝上完了沒點，同儀表板 #2736）。
  *
  * 今天課前就打了卡／請了假的，照實寫 `came`／`on_leave`：老師端學生卡「最近 N 堂」不含今天時，
@@ -47,7 +51,15 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 366;
 
-const DayStateSchema = z.enum(['came', 'absent', 'untaken', 'on_leave', 'cancelled', 'future']);
+const DayStateSchema = z.enum([
+  'came',
+  'absent',
+  'untaken',
+  'unconfirmed',
+  'on_leave',
+  'cancelled',
+  'future',
+]);
 
 const DaySchema = z.object({
   date: z.string(),
@@ -57,6 +69,8 @@ const DaySchema = z.object({
    * 老師端寫成灰字「無紀錄」（跟到班名單同一套），不寫紅字「沒到」。全停課的天是 false
    */
   dailyCheckin: z.boolean(),
+  /** 那天只有試聽的課（#3341） */
+  trial: z.boolean(),
   sessions: z.array(
     z.object({
       sessionId: z.string(),
@@ -99,6 +113,7 @@ const CampusSchema = z.discriminatedUnion('mode', [
         className: z.string(),
         startTime: z.string().nullable(),
         endTime: z.string().nullable(),
+        trial: z.boolean(),
         state: DayStateSchema,
       }),
     ),
@@ -135,6 +150,8 @@ interface DaySession {
   startTime: string | null;
   endTime: string | null;
   status: string;
+  /** 沒報名、來試聽的那一堂 */
+  trial: boolean;
 }
 
 const app = new OpenAPIHono<AppEnv>();
@@ -225,7 +242,12 @@ app.openapi(
           e.effective_from <= date &&
           (e.effective_to === null || e.effective_to >= date),
       );
-    const classIds = [...new Set(enrollments.map((e) => e.class_id))];
+    const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
+    if (trials.error) return fail(trials.error.message);
+    const trialIds = new Set(trials.data.map((t) => t.sessionId));
+    const classIds = [
+      ...new Set([...enrollments.map((e) => e.class_id), ...trials.data.map((t) => t.classId)]),
+    ];
 
     // ponytail: 一次撈完區間內的課，上限 1000 列（≈ 366 天 × 每週 2～3 堂 × 6～7 個班）；超過就明講，不默默截斷
     const { data: sessionRows, error: sessionError } =
@@ -252,19 +274,26 @@ app.openapi(
         const cls = row['classes'] as Row | null;
         const start = (event?.['start_time'] ?? row['start_time']) as string | null;
         const end = (event?.['end_time'] ?? row['end_time']) as string | null;
+        const classId = row['class_id'] as string;
+        const date = row['session_date'] as string;
         return {
           sessionId: row['id'] as string,
           eventId: (row['event_id'] as string | null) ?? null,
-          classId: row['class_id'] as string,
+          classId,
           className: (cls?.['name'] as string | undefined) ?? '',
           campusId: ((event?.['campus_id'] ?? cls?.['campus_id']) as string | null) ?? null,
-          date: row['session_date'] as string,
+          date,
           startTime: start?.slice(0, 5) ?? null,
           endTime: end?.slice(0, 5) ?? null,
           status: row['status'] as string,
+          trial: !covered(classId, date),
         };
       })
-      .filter((session) => covered(session.classId, session.date));
+      .filter(
+        (s) =>
+          !s.trial ||
+          (trialIds.has(s.sessionId) && (mine === null || canReadOn(mine, s.classId, s.date))),
+      );
 
     const campusIds = [...new Set(sessions.flatMap((s) => (s.campusId ? [s.campusId] : [])))];
     const eventIds = sessions.flatMap((s) => (s.eventId ? [s.eventId] : []));
@@ -318,6 +347,7 @@ app.openapi(
     const isOnLeave = (s: DaySession) =>
       markOf(s) === 'on_leave' ||
       (markOf(s) === undefined &&
+        !s.trial &&
         leaveWindows.some((leave) =>
           leaveCoversSession(leave, {
             sessionId: s.sessionId,
@@ -327,9 +357,16 @@ app.openapi(
           }),
         ));
 
+    /** 算數的堂：沒停課的；同一天有報名的課就不看試聽的 */
+    const countedOf = (list: DaySession[]) => {
+      const held = list.filter((s) => s.status !== 'cancelled');
+      const enrolled = held.filter((s) => !s.trial);
+      return enrolled.length > 0 ? enrolled : held;
+    };
+
     /** 一組課（一天的、或單獨一堂）的狀態：格子與隨堂清單同一套判定 */
     const stateOf = (date: string, list: DaySession[]): z.infer<typeof DayStateSchema> => {
-      const held = list.filter((s) => s.status !== 'cancelled');
+      const held = countedOf(list);
       if (held.length === 0) return 'cancelled';
       if (date > today) return 'future';
       if (held.some(isPresent)) return 'came';
@@ -340,7 +377,10 @@ app.openapi(
         (markOf(s) === undefined &&
           modeOf(s.campusId) === 'daily_checkin' &&
           (date < today || started(s)));
-      if (held.some(missed)) return 'absent';
+      if (held.some(missed)) {
+        const marked = held.some((s) => markOf(s) === 'absent');
+        return held.every((s) => s.trial) && !marked ? 'unconfirmed' : 'absent';
+      }
       return held.some(ended) ? 'untaken' : 'future';
     };
 
@@ -350,12 +390,13 @@ app.openapi(
         byDate.set(session.date, [...(byDate.get(session.date) ?? []), session]);
       }
       return [...byDate].map(([date, ds]) => {
-        const held = ds.filter((s) => s.status !== 'cancelled');
+        const held = countedOf(ds);
         return {
           date,
           state: stateOf(date, ds),
           dailyCheckin:
             held.length > 0 && held.every((s) => modeOf(s.campusId) === 'daily_checkin'),
+          trial: (held.length > 0 ? held : ds).every((s) => s.trial),
           sessions: ds.map((s) => ({
             sessionId: s.sessionId,
             className: s.className,
@@ -366,7 +407,9 @@ app.openapi(
       });
     };
     const summarize = (ds: ReturnType<typeof buildDays>) => {
-      const due = ds.filter((d) => !['cancelled', 'future', 'untaken'].includes(d.state));
+      const due = ds.filter(
+        (d) => !d.trial && !['cancelled', 'future', 'untaken'].includes(d.state),
+      );
       return {
         due: due.length,
         came: due.filter((d) => d.state === 'came').length,
@@ -410,6 +453,7 @@ app.openapi(
             className: s.className,
             startTime: s.startTime,
             endTime: s.endTime,
+            trial: s.trial,
             state: stateOf(s.date, [s]),
           })),
         };
