@@ -89,11 +89,16 @@ run('班級名額的鎖對真 Postgres（#1726 Q9）', () => {
     const a = await pool.connect();
     try {
       await a.query('BEGIN');
-      expect(await lockClassSeats(a, { orgId, classId, studentIds: [students[0]!] })).toMatchObject(
-        {
-          status: 'ok',
-        },
-      );
+      expect(
+        await lockClassSeats(a, {
+          orgId,
+          classId,
+          studentIds: [students[0]!],
+          effectiveFrom: '2026-01-01',
+        }),
+      ).toMatchObject({
+        status: 'ok',
+      });
       // A 還沒 COMMIT：B 必須卡在鎖上，不能先數完
       let bDone = false;
       const b = enrollWithSeatLock(pool, {

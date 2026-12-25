@@ -1,3 +1,5 @@
+import { getCurrentTaipeiDateString } from './taipei-date';
+
 /**
  * 課堂列表的人數統計 —— **在記憶體裡算，不是每堂各發一次查詢**。
  *
@@ -65,10 +67,26 @@ export function isCurrentEnrollment(
 export const isClassEnded = (endDate: string | null | undefined, today: string): boolean =>
   !!endDate && endDate < today;
 
-/** 400 的內容：「這班 2/10 已結束」 */
-export function classEndedError(endDate: string) {
+/** 班的結束日擋不擋這次報名：班已結束，或開始日晚於結束日（#3392：佔了名額卻一堂都上不到）。結束當天開始可以 */
+export const isPastClassEnd = (
+  endDate: string | null | undefined,
+  effectiveFrom: string,
+  today: string,
+): endDate is string => !!endDate && (isClassEnded(endDate, today) || effectiveFrom > endDate);
+
+/**
+ * `isPastClassEnd` 擋下時的 400 內容：班已結束說「這班 2/10 已結束」；
+ * 還沒結束＝是開始日太晚，說「這班 2/10 結束，開始日不能晚於 2/10」
+ */
+export function classEndedError(endDate: string, today = getCurrentTaipeiDateString()) {
   const [, month, day] = endDate.split('-').map(Number);
-  return { error: `這班 ${month}/${day} 已結束`, code: 'CLASS_ENDED' };
+  const on = `${month}/${day}`;
+  return isClassEnded(endDate, today)
+    ? { error: `這班 ${on} 已結束`, code: 'CLASS_ENDED' as const }
+    : {
+        error: `這班 ${on} 結束，開始日不能晚於 ${on}`,
+        code: 'ENROLLMENT_AFTER_CLASS_END' as const,
+      };
 }
 
 export interface EnrollmentRange {

@@ -358,9 +358,130 @@ run('已結束的班不能再加學生（#3367）', () => {
         orgId: ctx.orgId,
         classId,
         studentIds: [await student(), await student()],
+        effectiveFrom: today,
       }),
     );
     expect(r).toEqual({ status: 'class-ended', campusId: fx.campus, endDate: yesterday });
+  });
+
+  describe('還沒結束的班：開始日不能晚於結束日（#3392）', () => {
+    const ends = addDaysToDateString(today, 10);
+    const [, em, ed] = ends.split('-').map(Number);
+    const LATE = {
+      error: `這班 ${em}/${ed} 結束，開始日不能晚於 ${em}/${ed}`,
+      code: 'ENROLLMENT_AFTER_CLASS_END',
+    };
+
+    /** 收開始日的三個入口（其他入口的開始日一律是今天） */
+    const dated: Array<
+      [string, (classId: string, effectiveFrom: string) => Promise<() => ReturnType<typeof post>>]
+    > = [
+      [
+        '直接報名',
+        async (classId, effectiveFrom) => {
+          const studentId = await student();
+          return () =>
+            post('/enrollments', {
+              classId,
+              studentId,
+              ...plan(),
+              effectiveFrom,
+              firstInvoice: {},
+            });
+        },
+      ],
+      [
+        '批次報名（Excel 匯入名冊）',
+        async (classId, effectiveFrom) => {
+          const studentIds = [await student(), await student()];
+          return () =>
+            post('/enrollments/batch', { classId, studentIds, ...plan(), effectiveFrom });
+        },
+      ],
+      [
+        '核准家長的報名申請',
+        async (classId, effectiveFrom) => {
+          const id = await one(
+            'insert into enrollment_requests (org_id, student_id, class_id, requested_by) values ($1, $2, $3, $4)',
+            [ctx.orgId, await student(), classId, ctx.userId],
+          );
+          return () =>
+            post(`/parent-requests/enrollment/${id}/approve`, { ...plan(), effectiveFrom });
+        },
+      ],
+    ];
+
+    it.each(dated)('%s：晚一天 400 帶日期、一筆都沒寫；結束當天開始可以', async (_, prepare) => {
+      const classId = await klass(ends);
+      const blocked = await prepare(classId, addDaysToDateString(ends, 1));
+      const before = await written();
+      expect(await blocked()).toMatchObject({ status: 400, body: LATE });
+      expect(await written()).toEqual(before);
+
+      const ok = await (await prepare(classId, ends))();
+      expect([200, 201], JSON.stringify(ok.body)).toContain(ok.status);
+    });
+
+    it('已結束的先說已結束；額滿的先說開始日；範圍外的班照樣 404', async () => {
+      const studentId = await student();
+      const send = (classId: string, effectiveFrom: string) =>
+        post('/enrollments', { classId, studentId, ...plan(), effectiveFrom, firstInvoice: {} });
+      expect(await send(await klass(yesterday), today)).toMatchObject({ status: 400, body: ENDED });
+
+      const full = await klass(ends);
+      await q('update classes set max_students = 1 where id = $1', [full]);
+      const seats = await withTx(pool!, async (db) =>
+        lockClassSeats(db, {
+          orgId: ctx.orgId,
+          classId: full,
+          studentIds: [await student(), await student()],
+          effectiveFrom: addDaysToDateString(ends, 1),
+        }),
+      );
+      expect(seats).toEqual({ status: 'class-ended', campusId: fx.campus, endDate: ends });
+
+      ctx.campusScope = [fx.campus];
+      try {
+        const out = await send(await klass(ends, fx.otherCampus), addDaysToDateString(ends, 1));
+        expect(out).toMatchObject({ status: 404, body: { code: 'CLASS_NOT_FOUND' } });
+      } finally {
+        ctx.campusScope = null;
+      }
+    });
+
+    it('寫入那一層自己也擋（不靠路由的前置檢查）', async () => {
+      const classId = await klass(ends);
+      const studentId = await student();
+      const input = {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        classId,
+        ...plan(),
+        scope: null,
+        effectiveFrom: addDaysToDateString(ends, 1),
+        issuedAt: today,
+        sessionCount: null,
+      };
+      const before = await written();
+      expect(
+        await directEnrollWithFirstInvoice(pool!, {
+          ...input,
+          studentId,
+          agreedAmount: null,
+          adjustmentNote: null,
+          effectiveTo: null,
+          amount: null,
+          amountNote: null,
+          dueDate: null,
+          notes: null,
+          canSetPrice: true,
+        }),
+      ).toEqual({ status: 'class-ended', endDate: ends });
+      expect(
+        await batchEnrollWithFirstInvoices(pool!, { ...input, studentIds: [studentId] }),
+      ).toEqual({ status: 'class-ended', endDate: ends });
+      expect(await written()).toEqual(before);
+    });
   });
 
   describe('寫入那一層自己也擋（不靠路由的前置檢查）', () => {

@@ -247,6 +247,7 @@ export async function directEnrollWithFirstInvoice(
       orgId: input.orgId,
       classId: input.classId,
       studentIds: [input.studentId],
+      effectiveFrom: input.effectiveFrom,
     });
     if (seats.status === 'not-found') return { status: 'not-found' };
     if (input.scope !== null && !input.scope.includes(seats.campusId)) {
@@ -340,6 +341,7 @@ export async function batchEnrollInTx(
     orgId: input.orgId,
     classId: input.classId,
     studentIds: ids,
+    effectiveFrom: input.effectiveFrom,
   });
   if (seats.status === 'not-found') return { status: 'not-found' };
   if (input.scope !== null && !input.scope.includes(seats.campusId)) {
