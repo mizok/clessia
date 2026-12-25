@@ -35,6 +35,7 @@ fail() {
 
 # nx daemon 不叫起（#3264）：回合結束就沒人用它，留著只吃記憶體；全程不起比事後 --stop 乾淨
 export NX_DAEMON=false
+export VITEST_MAX_WORKERS=2   # 12-25：vitest 預設開滿執行緒，十席並行會吃光記憶體
 
 # 全套鎖（同 kb 的 fulltest 鎖慣例）：拿不到就整段跳過、不等——收工驗證不值得讓一席卡著，也不該跟持鎖席搶
 # 記憶體。放在 harness 之前：harness 檢查本身高負載下也要 ~20 秒
