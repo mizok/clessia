@@ -2,10 +2,11 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
-import { BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
+import { Subject, BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
 import { DialogService } from 'primeng/dynamicdialog';
 import { CheckinBackfillDialogComponent } from './checkin-backfill-dialog/checkin-backfill-dialog.component';
 
+import { WithdrawDialogComponent } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 import { StudentDetailPage } from './student-detail.page';
 import { StudentsService, type StudentAttendanceDays } from '@core/students.service';
 import { ScoresService } from '@core/scores.service';
@@ -783,6 +784,81 @@ describe('StudentDetailPage', () => {
         const rows = await render({ billingMode: null });
         expect(rows[0].textContent).toContain('設定計費');
         expect(rows[1].textContent).not.toContain('設定計費');
+      } finally {
+        permissions = ['manage_students'];
+      }
+    });
+
+    it('退班（#3300）：要財務管理、班在範圍內；按了只開視窗不進班級，退成了提示並重抓', async () => {
+      const button = (row: HTMLElement) =>
+        [...row.querySelectorAll('button')].find((b) => b.textContent?.trim() === '退班');
+      expect((await render()).map(button)).toEqual([undefined, undefined]);
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        const rows = await render();
+        expect(button(rows[1])).toBeUndefined();
+        const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+        const closed = new Subject<unknown>();
+        dialogOpen.mockReturnValue({ onClose: closed });
+        button(rows[0])!.click();
+        expect(dialogOpen).toHaveBeenCalledWith(
+          WithdrawDialogComponent,
+          expect.objectContaining({
+            data: { enrollment: expect.objectContaining({ className: '國三數學 A 班' }) },
+          }),
+        );
+        expect(navigate).not.toHaveBeenCalled();
+        enrollmentsServiceMock.list.mockClear();
+        closed.next({ kind: 'withdrawn', due: 0, refund: 500 });
+        fixture.detectChanges();
+        expect(enrollmentsServiceMock.list).toHaveBeenCalledTimes(1);
+        expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+          '可以退 500 元，請到帳單記退費',
+        );
+      } finally {
+        permissions = ['manage_students'];
+      }
+    });
+
+    it('預定退班（#3405）：上課中的寫上到哪天；自動退班、帳還沒算的也列出來，算完的不列', async () => {
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        await render();
+        const base = { classId: 'c-a', campusId: 'cp-a', campusName: '文山分校' };
+        const plan = { lastDay: '2026-08-14', reason: '搬家' };
+        enrollmentsServiceMock.list.mockReturnValue(
+          of({
+            data: [
+              row({ ...base, id: 'e-1', className: '數學', scheduledWithdrawal: plan }),
+              row({
+                ...base,
+                id: 'e-2',
+                className: '英文',
+                status: 'withdrawal',
+                scheduledWithdrawal: plan,
+              }),
+              row({ ...base, id: 'e-3', className: '自然', status: 'withdrawal' }),
+            ],
+            meta: { total: 3, page: 1, pageSize: 50, totalPages: 1 },
+          }),
+        );
+        fixture = TestBed.createComponent(StudentDetailPage);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        const listed = [
+          ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+            '[data-testid="enrollment-item"]',
+          ),
+        ];
+        expect(listed).toHaveLength(2);
+        expect(listed[0].textContent).toContain('上到 8/14');
+        expect(listed[1].textContent).toContain('帳還沒算');
+        expect(
+          listed.map((li) =>
+            [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')),
+          ),
+        ).toEqual([['退班：數學'], ['算退班的帳：英文']]);
       } finally {
         permissions = ['manage_students'];
       }

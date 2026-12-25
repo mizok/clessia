@@ -1,4 +1,8 @@
-import { INVOICE_STATUS_LABELS, invoiceItemLabel } from './invoices.service';
+import {
+  INVOICE_STATUS_LABELS,
+  invoiceItemDescription,
+  invoiceItemLabel,
+} from './invoices.service';
 
 /** #2621 C-39：管理端與家長端同一組帳單狀態字（rules/ui-wording「帳單狀態」） */
 describe('INVOICE_STATUS_LABELS', () => {
@@ -18,6 +22,17 @@ describe('invoiceItemLabel', () => {
   it('調整負數＝折扣、正數＝補收；其餘照類型', () => {
     expect(invoiceItemLabel({ type: 'adjustment', amount: -300 })).toBe('折扣');
     expect(invoiceItemLabel({ type: 'adjustment', amount: 300 })).toBe('補收');
+    // 退班減的那筆不是折扣（#3300）
+    const note = '退班：只收已上的，4 堂中上 2 堂';
+    expect(invoiceItemLabel({ type: 'adjustment', amount: -300, note })).toBe('退班');
+    expect(
+      invoiceItemDescription({
+        className: '數學',
+        note,
+        periodMonth: null,
+        billingPeriodName: null,
+      }),
+    ).toBe('數學 · 只收已上的，4 堂中上 2 堂');
     expect(invoiceItemLabel({ type: 'misc', amount: 800 })).toBe('雜項');
     expect(invoiceItemLabel({ type: 'tuition', amount: 3000 })).toBe('學費');
   });

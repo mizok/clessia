@@ -62,6 +62,8 @@ export interface Enrollment {
   statusChangedAt?: string | null;
   /** 暫停／退班／作廢的原因；不再寫進 notes */
   statusReason?: string | null;
+  /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
+  scheduledWithdrawal?: { lastDay: string; reason: string } | null;
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -294,6 +296,51 @@ export interface BatchMatchResponse {
   results: BatchMatchResultItem[];
 }
 
+/** 退班時一張帳單的錢（#3300） */
+export interface WithdrawalPlanInvoice {
+  id: string;
+  invoiceNo: string | null;
+  type: 'tuition' | 'session_pack';
+  periodName: string | null;
+  periodMonth: string | null;
+  /** 上了幾堂／幾天；`total` 0＝看不出涵蓋哪一段，全部都要收 */
+  usage: { used: number; total: number; unit: 'session' | 'day' };
+  /** 這班在這張帳單上的錢 */
+  amount: number;
+  usedAmount: number;
+  /** 同一張帳單上別班、餐費的錢 */
+  othersAmount: number;
+  netPaid: number;
+}
+
+export interface WithdrawalPlan {
+  lastDay: string;
+  minDay: string;
+  /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
+  maxDay: string | null;
+  today: string;
+  /** 已經預定的；`due`：那天過了，等著算帳 */
+  scheduled: { lastDay: string; reason: string; due: boolean } | null;
+  finishToday: boolean;
+  lastDayUntil: string | null;
+  upcoming: string[];
+  startedToday: boolean;
+  pendingReports: { invoiceId: string; amount: number | null; last5: string | null }[];
+  open: WithdrawalPlanInvoice[];
+  refundable: (WithdrawalPlanInvoice & { refund: number })[];
+  /** `invoiceId`：已經開進哪一張；還沒開是 null */
+  meals: { date: string; unitPrice: number; invoiceId: string | null }[];
+}
+
+export interface WithdrawInput {
+  lastDay: string;
+  finishToday: boolean;
+  reason: string;
+  /** `charge` 是畫面上看到的金額，跟伺服器算的不同就 409 */
+  invoices: { id: string; choice: 'used' | 'full' | 'none'; charge: number }[];
+  cancelMeals: string[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class EnrollmentsService {
   private readonly http = inject(HttpClient);
@@ -361,18 +408,50 @@ export class EnrollmentsService {
     status: EnrollmentStatus,
     notes?: string,
     /** 只給退班：今天還沒開始的課會上完再走（#3277） */
-    finishToday?: boolean,
   ): Observable<{ data: Enrollment }> {
     return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}/status`, {
       status,
       notes,
-      finishToday,
     });
   }
 
-  /** 今天這班還沒開始的課（`HH:MM`）：退班視窗決定要不要問「不上了／會上完再走」（#3277） */
-  withdrawalToday(id: string): Observable<{ data: { upcoming: string[] } }> {
-    return this.http.get<{ data: { upcoming: string[] } }>(`${this.base}/${id}/withdrawal-today`);
+  /** 退班視窗要的帳單、餐、能選的日期；改日期就帶 `lastDay` 再問一次（#3300） */
+  withdrawalPlan(
+    id: string,
+    pick: { lastDay?: string; finishToday?: boolean } = {},
+  ): Observable<{ data: WithdrawalPlan }> {
+    const params: Record<string, string> = {};
+    if (pick.lastDay) params['lastDay'] = pick.lastDay;
+    if (pick.finishToday !== undefined) params['finishToday'] = String(pick.finishToday);
+    return this.http.get<{ data: WithdrawalPlan }>(`${this.base}/${id}/withdrawal`, { params });
+  }
+
+  /** 退班：最後上課日、未繳帳單、之後的餐一次處理；要財務管理權限（#3300） */
+  withdraw(
+    id: string,
+    input: WithdrawInput,
+  ): Observable<{ data: { lastDay: string; due: number; refund: number } }> {
+    return this.http.post<{ data: { lastDay: string; due: number; refund: number } }>(
+      `${this.base}/${id}/withdrawal`,
+      input,
+    );
+  }
+
+  /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilledTo`：預定期間開過只算到這天的學費，要補收 */
+  scheduleWithdrawal(
+    id: string,
+    input: Pick<WithdrawInput, 'lastDay' | 'reason' | 'cancelMeals'>,
+  ): Observable<{ data: { shortBilledTo: string | null } }> {
+    return this.http.put<{ data: { shortBilledTo: string | null } }>(
+      `${this.base}/${id}/scheduled-withdrawal`,
+      input,
+    );
+  }
+
+  cancelScheduledWithdrawal(id: string): Observable<{ data: { shortBilledTo: string | null } }> {
+    return this.http.delete<{ data: { shortBilledTo: string | null } }>(
+      `${this.base}/${id}/scheduled-withdrawal`,
+    );
   }
 
   /** 移除前先問：能不能移除、哪些帳單會怎樣（#3280） */

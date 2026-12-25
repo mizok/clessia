@@ -314,11 +314,23 @@ async function planLater(
     [input.orgId, input.enrollmentId],
   );
   const billedTo = rows[0]?.billed_to ?? null;
-  const afterBilled = billedTo ? addDaysToDateString(billedTo, 1) : null;
+  // 上次改方式的起算日以前，已經用別的方式算過，沒開過帳單也不能從頭再算。
+  // 例外：改錯了、還沒到起算日就改回堂數制，照原本的算
+  const undo =
+    input.billingMode === 'session_pack' && (enrollment.billing_from ?? '') > input.today;
+  const afterBilled =
+    [billedTo ? addDaysToDateString(billedTo, 1) : null, undo ? null : enrollment.billing_from]
+      .filter((d) => d !== null)
+      .sort()
+      .at(-1) ?? null;
   if (enrollment.billing_mode !== 'session_pack') return { from: afterBilled, sessionsLeft: null };
 
-  const { rows: packs } = await db.query<{ purchasedCount: number }>(
-    `select purchased_count as "purchasedCount" from public.session_packs
+  const { rows: packs } = await db.query<{
+    purchasedCount: number;
+    releasedCount: number;
+  }>(
+    `select purchased_count as "purchasedCount", released_count as "releasedCount"
+       from public.session_packs
       where org_id = $1::uuid and enrollment_id = $2::uuid and closed_on is null`,
     [input.orgId, input.enrollmentId],
   );
