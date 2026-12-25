@@ -103,10 +103,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
     paid: number,
     voided = false,
   ) => {
-    const inv = await one(
-      `insert into invoices (org_id, student_id, voided_at) values ($1, $2, $3)`,
-      [ctx.orgId, student, voided ? new Date().toISOString() : null],
-    );
+    const inv = await one(`insert into invoices (org_id, student_id) values ($1, $2)`, [
+      ctx.orgId,
+      student,
+    ]);
     const ids: string[] = [];
     for (const [e, type, amount, month] of items) {
       ids.push(
@@ -122,6 +122,9 @@ run('班級提前結束／停用（R29，#3365）', () => {
         `insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, $3, 'cash')`,
         [ctx.orgId, inv, paid],
       );
+    }
+    if (voided) {
+      await q(`update invoices set voided_at = now(), void_reason = '開錯了' where id = $1`, [inv]);
     }
     return ids;
   };
@@ -197,36 +200,48 @@ run('班級提前結束／停用（R29，#3365）', () => {
 
   afterAll(async () => {
     if (!ctx.orgId) return;
-    await q(
-      'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
-      [ctx.orgId],
-    );
-    await q(
-      'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
-      [ctx.orgId],
-    );
-    await q(
-      'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
-      [ctx.orgId],
-    );
-    for (const table of [
-      'notifications',
-      'meal_records',
-      'payment_records',
-      'invoices',
-      'schedule_changes',
-      'sessions',
-      'enrollments',
-      'parents',
-      'staff',
-      'students',
-      'classes',
-      'courses',
-      'subjects',
-      'campuses',
-      'audit_logs',
-    ]) {
-      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    // 已作廢帳單的明細刪不掉（guard_voided_invoice_children）：子表在 replica 模式逐張刪（同 class-delete 契約）
+    const db = await pool!.connect(); // BEGIN／SET LOCAL／COMMIT 要在同一條連線上
+    try {
+      await db.query('BEGIN');
+      await db.query('SET LOCAL session_replication_role = replica');
+      await db.query(
+        'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+        [ctx.orgId],
+      );
+      await db.query(
+        'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
+        [ctx.orgId],
+      );
+      await db.query(
+        'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+        [ctx.orgId],
+      );
+      for (const table of [
+        'notifications',
+        'meal_records',
+        'payment_records',
+        'invoices',
+        'schedule_changes',
+        'sessions',
+        'enrollments',
+        'parents',
+        'staff',
+        'students',
+        'classes',
+        'courses',
+        'subjects',
+        'campuses',
+        'audit_logs',
+      ]) {
+        await db.query(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+      }
+      await db.query('COMMIT');
+    } catch (err) {
+      await db.query('ROLLBACK');
+      throw err;
+    } finally {
+      db.release();
     }
     await q('delete from organizations where id = $1', [ctx.orgId]);
   }, 120_000);
@@ -249,7 +264,8 @@ run('班級提前結束／停用（R29，#3365）', () => {
       ],
       2500,
     );
-    await invoice(kid['甲']!, [[enr['甲']!, 'tuition', 3000, firstOfMonth(plus(70))]], 3000, true); // 作廢不算
+    // 作廢單（作廢時淨收一定是 0，DB 擋）：不列
+    await invoice(kid['甲']!, [[enr['甲']!, 'tuition', 3000, firstOfMonth(plus(70))]], 0, true);
     // 丙：之後的一餐已開進帳單、繳清 → 算已繳之後的餐費，不取消
     const [mealItem] = await invoice(kid['丙']!, [[null, 'meal', 80, null]], 80);
     const billedMeal = await meal(kid['丙']!, plus(20), mealItem!);
