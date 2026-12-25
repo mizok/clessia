@@ -488,10 +488,6 @@ export function toLeaveResponse(row: Record<string, unknown>) {
  * （跟 `diffLeaveDateRanges` 同一個理由：整段重做會讓已點名那堂的紀錄在一次編輯裡換作者）。
  * 原本是整天型 → 舊的整張 revert、新的綁定 apply（語意整個換掉，沒有可以保留的交集）。
  */
-/**
- * #1693：通知那幾堂的老師。一律在假單、綁定、出勤都寫成功之後呼叫；背景跑，失敗只記 log。
- * 建立時傳全部蓋到的堂，編輯時**只傳新增的那幾堂**（計畫席 10-16 裁）。
- */
 /** 這次不請了的堂（刪假、縮短、拿掉勾選） */
 interface ReleasedSessions {
   readonly sessionIds: readonly string[];
@@ -499,6 +495,10 @@ interface ReleasedSessions {
 }
 const NOTHING_RELEASED: ReleasedSessions = { sessionIds: [], upcomingSessionIds: [] };
 
+/**
+ * #1693：通知那幾堂的老師。一律在假單、綁定、出勤都寫成功之後呼叫；背景跑，失敗只記 log。
+ * 建立時傳全部蓋到的堂，編輯時**只傳新增的那幾堂**（計畫席 10-16 裁）；不請了的堂走 `released`（#3379）。
+ */
 async function queueLeaveNotice(
   c: Context<AppEnv>,
   leaveId: string,
