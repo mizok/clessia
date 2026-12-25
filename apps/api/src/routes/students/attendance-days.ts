@@ -244,12 +244,9 @@ app.openapi(
       );
     const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
     if (trials.error) return fail(trials.error.message);
-    const trialRows = trials.data.filter(
-      (t) => mine === null || mine.current.includes(t.classId) || mine.past.has(t.classId),
-    );
-    const trialIds = new Set(trialRows.map((t) => t.sessionId));
+    const trialIds = new Set(trials.data.map((t) => t.sessionId));
     const classIds = [
-      ...new Set([...enrollments.map((e) => e.class_id), ...trialRows.map((t) => t.classId)]),
+      ...new Set([...enrollments.map((e) => e.class_id), ...trials.data.map((t) => t.classId)]),
     ];
 
     // ponytail: 一次撈完區間內的課，上限 1000 列（≈ 366 天 × 每週 2～3 堂 × 6～7 個班）；超過就明講，不默默截斷
