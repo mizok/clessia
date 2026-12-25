@@ -1166,6 +1166,17 @@ describe('GET /api/leaves —— endFrom／order（#1314 LV1）', () => {
     expect(orders[0]).toEqual(['start_date', false]);
   });
 
+  it.each(['dateFrom', 'dateTo', 'coverDate', 'endFrom'])(
+    '%s 填不存在的日期（2/30）→ 400 指出欄位；2/28 照常（#3304）',
+    async (field) => {
+      const { app } = createListApp();
+      const bad = await app.request(`/api/leaves?${field}=2026-02-30`);
+      expect(bad.status).toBe(400);
+      expect(await bad.text()).toContain(field);
+      expect((await app.request(`/api/leaves?${field}=2026-02-28`)).status).toBe(200);
+    },
+  );
+
   it('不認得的 order → 400，不是靜默退回預設', async () => {
     const { app } = createListApp();
     const res = await app.request('/api/leaves?order=bogus');
