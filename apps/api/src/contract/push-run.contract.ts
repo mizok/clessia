@@ -421,7 +421,7 @@ run('推播排程對真 Postgres（#1661）', () => {
     q(
       `INSERT INTO notifications (org_id, user_id, role, kind, dedupe_key, payload)
        VALUES ($1, $2, $3, 'schedule_change', $4, '{"title":"t","body":"b","url":null}')`,
-      [orgId, userId, role, `disabled:${role}:${userId}`],
+      [orgId, userId, role, `disabled:${orgId}:${role}`],
     );
 
   it.each(['inactive', 'archived'])(
@@ -458,6 +458,7 @@ run('推播排程對真 Postgres（#1661）', () => {
     ]);
     await pending(mom, 'student');
     await push();
+    await q('UPDATE students SET user_id = NULL WHERE id = $1', [studentId]); // 帳號全表唯一，還給下一則
     expect(await deliveries()).toEqual([
       expect.objectContaining({ push_status: status, push_error: error }),
     ]);
