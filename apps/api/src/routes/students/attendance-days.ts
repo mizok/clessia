@@ -48,7 +48,6 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * 查詢支數固定（授權 1～3、報名、課、機構與分校模式、打卡、出勤、請假），不隨天數成長。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 366;
 
 const DayStateSchema = z.enum([
@@ -165,8 +164,8 @@ app.openapi(
     request: {
       params: z.object({ id: DbUuidSchema }),
       query: z.object({
-        from: z.string().regex(DATE),
-        to: z.string().regex(DATE),
+        from: z.string().date(),
+        to: z.string().date(),
       }),
     },
     responses: {
