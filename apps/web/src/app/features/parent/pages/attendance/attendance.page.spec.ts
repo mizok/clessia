@@ -165,7 +165,13 @@ describe('AttendancePage', () => {
           useValue: { days: listMock, createLeave: createLeaveMock, checkins: checkinsMock },
         },
         { provide: ParentSessionsService, useValue: { list: todayMock } },
-        { provide: SystemClockService, useValue: { nowEpochMs: () => FAKE_NOW_MS } },
+        {
+          provide: SystemClockService,
+          useValue: {
+            nowEpochMs: () => FAKE_NOW_MS,
+            todayTaipei: () => taipeiDateString(FAKE_NOW_MS),
+          },
+        },
         { provide: MessageService, useValue: { add: toastMock } },
         // 共用請假表單注入的管理端 service（嵌入時不會打）要有 HttpClient 才建得起來
         provideHttpClient(),
@@ -827,7 +833,13 @@ describe('AttendancePage', () => {
           },
         },
         { provide: ParentSessionsService, useValue: { list: () => of({ data: [] }) } },
-        { provide: SystemClockService, useValue: { nowEpochMs: () => FAKE_NOW_MS } },
+        {
+          provide: SystemClockService,
+          useValue: {
+            nowEpochMs: () => FAKE_NOW_MS,
+            todayTaipei: () => taipeiDateString(FAKE_NOW_MS),
+          },
+        },
         { provide: MessageService, useValue: { add: vi.fn() } },
       ],
     });
