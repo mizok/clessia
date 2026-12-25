@@ -1067,10 +1067,9 @@ describe('CoursesPage', () => {
         el().querySelector('app-page-actions [data-part="batch-toggle"]') as HTMLButtonElement;
       const enter = () => click(toggle());
 
-      it('平常：工具列有「批次處理」、不藏進「⋯」；沒有任何勾選框、沒有動作列', () => {
+      it('平常：工具列有「批次處理」（手機藏起來）；沒有任何勾選框、沒有動作列', () => {
         setup();
-        // 手機的 ⋯（#3204）只裝新增課程與操作紀錄
-        expect(component['mobileMenuItems']().map((i) => i.label)).not.toContain('批次處理');
+        expect(toggle().classList).toContain('max-[640.02px]:hidden');
         expect(toggle().getAttribute('aria-label')).toBe('批次處理');
         expect(norm(toggle())).toBe('批次處理');
         expect(el().querySelectorAll('input[type="checkbox"]').length).toBe(0);
@@ -1099,6 +1098,22 @@ describe('CoursesPage', () => {
         expect(norm(bar())).toContain('啟用');
         expect(norm(bar())).toContain('停用');
         expect(norm(bar())).toContain('刪除');
+      });
+
+      // 擁有者 12-25 R28：手機的入口在工具列「⋯」
+      it('手機從「⋯」進出批次處理：跟工具列那顆同一個狀態，離開時勾選清掉', () => {
+        setup();
+        const pick = (label: string) => {
+          component['mobileMenuItems']().find((i) => i.label === label)!.command!({});
+          fixture.detectChanges();
+        };
+        pick('批次處理');
+        expect(norm(bar())).toContain('已選 0 個班');
+        expect(toggle().getAttribute('aria-label')).toBe('結束批次處理');
+        click(classBox('a'));
+        pick('結束批次處理');
+        expect(component['selectedClassIds']().size).toBe(0);
+        expect(bar()).toBeNull();
       });
 
       it('一個都沒勾：啟用／停用／刪除都不能按', () => {
@@ -2266,7 +2281,7 @@ describe('CoursesPage', () => {
 
   // #3204 手機減法：手機沒有貼底欄，動作收進 ⋯；桌機照舊
   describe('手機減法（#3204）', () => {
-    it('手機沒有底部主動作，⋯ 裡是新增課程、操作紀錄；桌機照舊', () => {
+    it('手機沒有底部主動作，⋯ 裡是新增課程、批次處理、操作紀錄；桌機照舊', () => {
       fixture.detectChanges();
       const root = fixture.nativeElement as HTMLElement;
       expect(root.querySelector('.page-actions__dock')).toBeNull();
@@ -2274,7 +2289,7 @@ describe('CoursesPage', () => {
       expect(more.classList).toContain('min-[640.02px]:hidden');
       expect(more.querySelector('button')!.getAttribute('aria-label')).toBe('更多動作');
       const items = component['mobileMenuItems']() as { label: string }[];
-      expect(items.map((i) => i.label)).toEqual(['新增課程', '操作紀錄']);
+      expect(items.map((i) => i.label)).toEqual(['新增課程', '批次處理', '操作紀錄']);
       expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
         '新增課程',
       );
@@ -2284,21 +2299,21 @@ describe('CoursesPage', () => {
     });
 
     // 日常頁沒有「全部分校」（頂欄退回某一間），鎖不到分校只剩這三種
-    it('分校清單沒讀完、讀不到、一間都沒有：⋯ 裡不出現新增課程，只留操作紀錄', () => {
+    it('分校清單沒讀完、讀不到、一間都沒有：⋯ 裡不出現新增課程，其他兩項照留', () => {
       const labels = () => component['mobileMenuItems']().map((i) => i.label);
-      expect(labels()).toEqual(['新增課程', '操作紀錄']);
+      expect(labels()).toEqual(['新增課程', '批次處理', '操作紀錄']);
 
       refDataMock.campusesLoaded.set(false);
-      expect(labels()).toEqual(['操作紀錄']);
+      expect(labels()).toEqual(['批次處理', '操作紀錄']);
       refDataMock.campusesLoaded.set(true);
 
       refDataMock.campusesFailed.set(true);
-      expect(labels()).toEqual(['操作紀錄']);
+      expect(labels()).toEqual(['批次處理', '操作紀錄']);
       refDataMock.campusesFailed.set(false);
-      expect(labels()).toEqual(['新增課程', '操作紀錄']);
+      expect(labels()).toEqual(['新增課程', '批次處理', '操作紀錄']);
 
       refDataMock.campuses.set([]);
-      expect(labels()).toEqual(['操作紀錄']);
+      expect(labels()).toEqual(['批次處理', '操作紀錄']);
     });
   });
 });

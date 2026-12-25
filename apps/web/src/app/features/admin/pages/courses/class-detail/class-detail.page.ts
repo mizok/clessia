@@ -21,7 +21,7 @@ import { CoursesService } from '@core/courses.service';
 import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.component';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { ClassesService, Class, type Schedule } from '@core/classes.service';
-import { taipeiDateString } from '@core/system-clock.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { effectiveRangeLabel } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
@@ -627,21 +627,22 @@ export class ClassDetailPage implements OnInit {
     return GRADE_LEVEL_LABELS[grade as keyof typeof GRADE_LEVEL_LABELS] ?? grade;
   }
 
-  private readonly today = taipeiDateString(Date.now());
+  private readonly today = inject(SystemClockService).todayTaipei;
   /** 色面「N 個上課時段」算今天有效的（#1100 #22：舊段與新段前後接續，不能兩個都算） */
   protected readonly activeScheduleCount = computed(
     () =>
       (this.cls()?.schedules ?? []).filter(
         (s) =>
-          s.effectiveFrom <= this.today && (s.effectiveTo === null || s.effectiveTo >= this.today),
+          s.effectiveFrom <= this.today() &&
+          (s.effectiveTo === null || s.effectiveTo >= this.today()),
       ).length,
   );
   /** 時段列標區間；已結束的段整列淡掉 */
   protected scheduleRange(s: Schedule): string {
-    return effectiveRangeLabel(s.effectiveFrom, s.effectiveTo, this.today);
+    return effectiveRangeLabel(s.effectiveFrom, s.effectiveTo, this.today());
   }
   protected isScheduleEnded(s: Schedule): boolean {
-    return s.effectiveTo !== null && s.effectiveTo < this.today;
+    return s.effectiveTo !== null && s.effectiveTo < this.today();
   }
 
   protected getWeekdayLabel(weekday: number): string {

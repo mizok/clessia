@@ -38,6 +38,11 @@ describe('ChangeLogListComponent', () => {
     return fixture.nativeElement as HTMLElement;
   }
 
+  it('異動時間固定寫台灣時間（R34，#3371）', () => {
+    const el = render([entry({ createdAt: '2026-12-31T16:30:00Z' })]);
+    expect(el.textContent).toContain('1/1 00:30');
+  });
+
   it('章名：今天、明天、M/D；沒有日期寫「未排日期」', () => {
     render([]);
     const label = (d: string) =>
@@ -84,7 +89,10 @@ describe('ChangeLogListComponent', () => {
         }),
         entry({ id: 'pending', sessionDate: '2026-08-16' }),
       ]);
-      expect(notices(el)).toEqual(['已通知 3 人（家長與學生，已讀 1）', '已通知 5 人（家長與學生，已讀 2）']);
+      expect(notices(el)).toEqual([
+        '已通知 3 人（家長與學生，已讀 1）',
+        '已通知 5 人（家長與學生，已讀 2）',
+      ]);
       expect(el.textContent).not.toContain('已通知 0');
     });
 

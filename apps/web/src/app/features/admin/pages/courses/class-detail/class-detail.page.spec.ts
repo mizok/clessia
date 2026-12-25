@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { NEVER, Subject, of, throwError } from 'rxjs';
@@ -100,6 +102,15 @@ describe('ClassDetailPage', () => {
     component = fixture.componentInstance;
     fixture.detectChanges();
     await fixture.whenStable();
+  });
+
+  it('上課時段結束了沒看台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ClassDetailPage).componentInstance as any;
+    expect(c.isScheduleEnded({ effectiveTo: '2031-07-31' })).toBe(true);
+    expect(c.isScheduleEnded({ effectiveTo: '2031-08-01' })).toBe(false);
   });
 
   describe('工具列（A6 class.html .tbar__act）：產生課堂＋⋮', () => {

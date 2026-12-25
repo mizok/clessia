@@ -313,7 +313,7 @@ service worker 的 `push` 處理可以用 CDP `ServiceWorker.deliverPushMessage`
 2. **推播一批**，`push_status` 狀態機、拆三段（#1661，**對外 fetch 期間沒有交易開著**，見 [[architecture/pg-pool-writes]] 規則 7）：
    - 開頭：`claimed` 超過 10 分鐘還沒回寫＝那個 run 被砍了（免費方案 CPU 超量會直接終止）→ 回到 `pending`，算一次嘗試（滿三次 `failed`）。
      被砍時其實已送出的會重送一次，由裝置端 `tag = topic` 合併 —— 比無聲漏掉好
-   - 不推播的整批標 `skipped`：沒有訂閱（`NO_SUBSCRIPTION`）或這一類偏好關掉（`PUSH_DISABLED`）。不算失敗、不重試、不佔 K
+   - 不推播的整批標 `skipped`：排入後帳號才被停用（`USER_DISABLED`，判準同登入，#3303）、沒有訂閱（`NO_SUBSCRIPTION`）或這一類偏好關掉（`PUSH_DISABLED`）。不算失敗、不重試、不佔 K
    - 短交易**認領**：`pending` 最舊的幾則 `FOR UPDATE SKIP LOCKED`，裝置數到 K 為止（一則不拆兩次 run），標成 `claimed`
    - 交易外**送出**：每台裝置一次 fetch，**每次 5 秒逾時**，全部並行；發送前再驗白名單（#1659）
    - 短交易**回寫**：任一台成功 → `sent`；404/410 刪訂閱；都沒成功 → 回到 `pending`、`push_attempts + 1`、記 `push_error`（滿三次 `failed`）

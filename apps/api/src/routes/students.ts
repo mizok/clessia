@@ -174,11 +174,7 @@ const UpdateStudentSchema = z
     name: z.string().min(1).optional(),
     grade: GradeLevelSchema.optional(),
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),
@@ -195,11 +191,7 @@ const CreateStudentSchema = z
     name: z.string().min(1),
     grade: GradeLevelSchema,
     schoolId: DbUuidSchema.nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需為 YYYY-MM-DD')
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     gender: StudentGenderSchema.nullable().optional(),
     phone: z.string().nullable().optional(),
     email: z.string().email().nullable().optional(),

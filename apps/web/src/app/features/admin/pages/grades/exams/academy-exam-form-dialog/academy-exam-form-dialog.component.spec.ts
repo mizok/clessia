@@ -1,4 +1,5 @@
-import { taipeiDateString } from '@core/system-clock.service';
+import { signal } from '@angular/core';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -89,6 +90,15 @@ describe('AcademyExamFormDialogComponent', () => {
     messageServiceMock.add.mockClear();
     dialogRefMock.close.mockClear();
     TestBed.resetTestingModule();
+  });
+
+  it('考試日期預設台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    await createComponent();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(AcademyExamFormDialogComponent).componentInstance as any;
+    expect(c.formData().examDate).toBe('2031-08-01');
   });
 
   it('creates in create mode', async () => {

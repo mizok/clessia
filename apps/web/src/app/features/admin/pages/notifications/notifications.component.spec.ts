@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Location } from '@angular/common';
@@ -734,6 +736,20 @@ describe('NotificationsComponent（管理端發布）', () => {
       fixture.detectChanges();
       expect(spy).toHaveBeenLastCalledWith(expect.not.stringContaining('#'));
       expect(q('mark-all')).not.toBeNull();
+    });
+
+    it('分章看台灣的今天，不看裝置日期（R34，#3371）', async () => {
+      received = [notification({ createdAt: '2031-07-31T15:59:00Z' })]; // 台北 7/31 23:59
+      await setup();
+      Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+        value: signal('2031-08-01'),
+      });
+      const c = TestBed.createComponent(NotificationsComponent);
+      c.detectChanges();
+      await c.whenStable();
+      expect(
+        (c.componentInstance as any).inboxChapters().map((x: { name: string }) => x.name),
+      ).toEqual(['昨天']);
     });
 
     it('依今天／昨天／這週／更早分章，台北日界線切；章頭寫則數與未讀', async () => {

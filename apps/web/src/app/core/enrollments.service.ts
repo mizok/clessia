@@ -99,7 +99,6 @@ export interface UpdateEnrollmentInput {
   feeTemplateId?: string | null;
   agreedAmount?: number | null;
   adjustmentNote?: string | null;
-  effectiveFrom?: string;
   effectiveTo?: string | null;
   notes?: string | null;
 }

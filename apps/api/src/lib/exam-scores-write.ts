@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 
 import { withTx } from './pg-tx';
+import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
  * 寫一場考試的成績，連同「改了什麼」的操作紀錄，在同一個交易裡（#1931）。
@@ -60,6 +61,8 @@ export interface ScoreChange {
 
 export type WriteExamScoresOutcome =
   | { readonly status: 'not-found' }
+  /** 考試日還沒到（台北）：一筆都不寫（#3370） */
+  | { readonly status: 'not-held'; readonly examDate: string }
   | {
       readonly status: 'done';
       readonly examClosed: boolean;
@@ -82,6 +85,12 @@ const TABLES = {
   },
 } as const;
 
+/** 考試日還沒到時回給使用者的話；登分頁寫同一句 */
+export function examNotHeldError(examDate: string): { error: string; code: 'EXAM_NOT_HELD' } {
+  const [, month, day] = examDate.split('-').map(Number);
+  return { error: `考試 ${month}/${day} 才開始，之後才能登`, code: 'EXAM_NOT_HELD' };
+}
+
 const keyOf = (k: ScoreKey) => `${k.studentId}|${k.subjectId ?? ''}`;
 
 /** numeric 從 pg 回來是字串；比較與紀錄都用數字 */
@@ -102,11 +111,16 @@ export async function writeExamScores(
   const school = input.kind === 'school';
 
   return withTx(pool, async (db) => {
-    const exam = await db.query<{ status: string }>(
-      `SELECT status::text AS status FROM ${t.exam} WHERE id = $1 AND org_id = $2 FOR UPDATE`,
+    const exam = await db.query<{ status: string; exam_date: string | null }>(
+      `SELECT status::text AS status, exam_date::text AS exam_date FROM ${t.exam} WHERE id = $1 AND org_id = $2 FOR UPDATE`,
       [input.examId, input.orgId],
     );
     if (exam.rowCount === 0) return { status: 'not-found' } as const;
+    // 考試當天起才能登（擁有者 12-25 R32）；段考沒填日期的不限制
+    const examDate = exam.rows[0]!.exam_date;
+    if (examDate && examDate > getCurrentTaipeiDateString()) {
+      return { status: 'not-held', examDate } as const;
+    }
     const examClosed = exam.rows[0]!.status === 'closed';
 
     const keys = [...input.toUpsert, ...input.toDelete];

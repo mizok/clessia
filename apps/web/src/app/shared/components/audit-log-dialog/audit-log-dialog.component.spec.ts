@@ -62,6 +62,15 @@ describe('AuditLogDialogComponent', () => {
     auditLogsServiceMock.list.mockReturnValue(of({ data: logs, meta: { total: 1 } }));
   });
 
+  it('時間固定寫台灣時間，並註明「時間為台灣時間」（R34，#3371）', async () => {
+    const data = [{ ...logs[0], createdAt: '2026-12-31T16:30:00Z' }];
+    auditLogsServiceMock.list.mockReturnValue(of({ data, meta: { total: 1 } }));
+    await setup();
+    // 桌機表格與手機清單各一份
+    expect(bodyText().match(/2027-01-01 00:30/g)).toHaveLength(2);
+    expect(bodyText()).toContain('時間為台灣時間');
+  });
+
   it('取數成功時渲染紀錄', async () => {
     await setup();
 
@@ -152,6 +161,17 @@ describe('AuditLogDialogComponent', () => {
     expect(t).toContain('王小明');
     expect(t).toMatch(/2026-09-02 \d\d:18/);
     expect((fixture.nativeElement as HTMLElement).querySelector('app-responsive-table')).toBeNull();
+  });
+
+  it.each([
+    ['作廢帳單', { resourceType: 'invoice', action: 'invoice.void' }, '作廢帳單'],
+    ['學生', { resourceType: 'student', action: 'revoke_checkin_card' }, '作廢到班卡學生'],
+    ['對不到的動作與類型', { resourceType: 'new_thing', action: 'thing.do_it' }, '其他操作其他'],
+  ])('%s：寫中文，不露原始 key（#3305）', async (_name, over, expected) => {
+    auditLogsServiceMock.list.mockReturnValue(of({ data: [log(over)], meta: { total: 1 } }));
+    await setup();
+    expect(listText().replace(/\s/g, '')).toContain(expected);
+    for (const raw of [over.action, over.resourceType]) expect(bodyText()).not.toContain(raw);
   });
 
   it('操作者查不到名字：沒有 userId 寫「系統」、有 userId 寫「不明」，不是一條槓', async () => {
