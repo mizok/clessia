@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin, teacher, parent, rwd]
 created: 2026-09-12
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # 外框（ShellLayout）
@@ -59,7 +59,7 @@ updated: 2026-12-24
   - **守門**：`tab-swipe.directive.spec.ts`（門檻、方向、兩端、每一種不接、跟手上限與歸位、減少動態、吞 click）、`route-transition.spec.ts`（info 帶方向、缺席照段數、被搶不殘留）。iOS 真機由擁有者驗。
 - **分頁常駐與跟手預覽**（#3192，擁有者 12-23「滑動的過程看不到即將抵達的那頁面？」）：
   - **常駐**：`core/tab-reuse.strategy.ts`（`RouteReuseStrategy`）只留**目前角色底部列那幾頁**、只在手機寬度（< 861）。離開時 detach 收進快取、回來 attach 同一個 instance；深層頁、其他頁、桌機照舊銷毀。key＝角色＋路徑（不含 query）。**進來的網址帶 query**（儀表板的 `?due=overdue`、課表 `?day=`／focus 深連結）就銷毀快取重建——這幾頁都在建構時讀 `snapshot.queryParams`。登出、換角色（使用者＋角色變了）時全部銷毀。
-  - **怎麼讓一頁加入（opt-in）**：頁面類別實作 `TabLifecycle`。`onTabResume()` 必備——用那頁既有的**安靜重抓**（liveRefresh 的 run、`quiet` 參數；**不要**呼叫 `live.refresh()`，那會轉圈出「已是最新」）；`onTabPause()` 停掉看不到時不該跑的：liveRefresh 的 `paused` 閉包讀 `tabActive`、`document` 監聽（回前景重讀、按 `/` 找搜尋框）也擋；有 `CampusContextService.use()` 的頁留著回傳值，pause／resume 放與拿回分校計數（不放的話頂欄分校下拉常駐、學生頁選不到「全部分校」）；**分校訂閱讀回傳值的 `id`、不讀全域 `campusCtx.id`**——頂欄「全部分校」時全域 id 會隨在用的是日常頁還是報表頁在 `null` 與第一間之間跳，讀全域的話離開期間會在背後重查、清畫面，回來又被當成換了分校（#3196 二讀）。回傳的 `id` 在 pause 期間停在離開前的值；`resume()` 回傳分校是否真的換了：沒換，`onTabResume` 自己安靜重抓；換了，交給分校訂閱走換分校那條。**沒實作 `onTabResume` 的頁不保留**（每次重建），跟手預覽顯示骨架卡。目前加入的是管理端四頁（儀表板、學生、課表、帳單）、老師四頁（課表、學生、成績登錄、通知）、家長四頁（首頁、到班、成績、繳費，#3195）。**暫不加入**：報名（沒有安靜路徑，重讀整塊換骨架）、學生帳號的課表與作業（作業頁的「今天」是建構時固定的，常駐跨日會舊）。**跟著孩子走的頁**（家長四頁）：換孩子的 effect 記下「上次載入的孩子（｜日期／期間）」、同一組不重來——detach 期間 view effect 不跑，接回那一拍才補跑，孩子被別頁換走又換回時不該整頁重讀閃骨架；`onTabResume` 只在孩子沒換時安靜重讀，換了交給 effect。老師通知頁是薄殼，靠 `viewChild` 轉呼叫共用收件匣的 `reload()`（安靜重抓、成功才清掉該來源的「暫時讀不到」）。
+  - **怎麼讓一頁加入（opt-in）**：頁面類別實作 `TabLifecycle`。`onTabResume()` 必備——用那頁既有的**安靜重抓**（liveRefresh 的 run、`quiet` 參數；**不要**呼叫 `live.refresh()`，那會轉圈出「已是最新」），**回來的資料直接換上、不包 view transition**——那是系統自己重抓，過場期間點擊會被吞（#3408）；`onTabPause()` 停掉看不到時不該跑的：liveRefresh 的 `paused` 閉包讀 `tabActive`、`document` 監聽（回前景重讀、按 `/` 找搜尋框）也擋；有 `CampusContextService.use()` 的頁留著回傳值，pause／resume 放與拿回分校計數（不放的話頂欄分校下拉常駐、學生頁選不到「全部分校」）；**分校訂閱讀回傳值的 `id`、不讀全域 `campusCtx.id`**——頂欄「全部分校」時全域 id 會隨在用的是日常頁還是報表頁在 `null` 與第一間之間跳，讀全域的話離開期間會在背後重查、清畫面，回來又被當成換了分校（#3196 二讀）。回傳的 `id` 在 pause 期間停在離開前的值；`resume()` 回傳分校是否真的換了：沒換，`onTabResume` 自己安靜重抓；換了，交給分校訂閱走換分校那條。**沒實作 `onTabResume` 的頁不保留**（每次重建），跟手預覽顯示骨架卡。目前加入的是管理端四頁（儀表板、學生、課表、帳單）、老師四頁（課表、學生、成績登錄、通知）、家長四頁（首頁、到班、成績、繳費，#3195）。**暫不加入**：報名（沒有安靜路徑，重讀整塊換骨架）、學生帳號的課表與作業（作業頁的「今天」是建構時固定的，常駐跨日會舊）。**跟著孩子走的頁**（家長四頁）：換孩子的 effect 記下「上次載入的孩子（｜日期／期間）」、同一組不重來——detach 期間 view effect 不跑，接回那一拍才補跑，孩子被別頁換走又換回時不該整頁重讀閃骨架；`onTabResume` 只在孩子沒換時安靜重讀，換了交給 effect。老師通知頁是薄殼，靠 `viewChild` 轉呼叫共用收件匣的 `reload()`（安靜重抓、成功才清掉該來源的「暫時讀不到」）。
   - **鉤子由殼呼叫**：`<router-outlet (detach)>` 記下 main 的 `scrollTop`、呼叫 `onTabPause`；`(attach)` 收掉預覽層、還原 `scrollTop`、呼叫 `onTabResume`；`(activate)`（沒快取、新建）也收掉預覽層。一次導航恰一次——不放在 strategy 的 `retrieve`，那支一次導航會被叫不只一次。
   - **跟手預覽**：沿用左右滑的 directive，拖動改成 **1:1 跟手**（不再上限 48）：目前頁跟手指走、鄰居從滑動方向的邊緣一起進來。鄰居有快取就把**那個 instance 的 host element** 放進預覽層（同一個 DOM，不複製）；沒去過放骨架卡（色面＋頁名＋三條骨架列）。兩端橡皮筋（手指 3px 走 1px、最多 48）。拖到一半改方向，預覽層換成另一邊的鄰居。
   - **預覽層** `[data-part=tab-pager]`：main 的兄弟、`position: fixed` 疊在 main 的框上、**自己 `overflow: hidden` 並捲到那頁記下的位置**。預覽層抄 main 的 class（`has-[app-page-open]` 的留白與底色、`@container` 查詢照那頁自己算），拿掉帶 `view-transition-name` 的 `shell-content`（兩個同名 VT 會失敗）。
