@@ -37,7 +37,7 @@ const QUIET_MS = 30 * 24 * 60 * 60 * 1000;
         <div class="flex min-w-0 flex-1 flex-col gap-2">
           @if (push.state() === 'installable') {
             <p class="m-0 text-md text-zinc-900">
-              把 Clessia 加入主畫面，帳單快到期時手機會提醒你。
+              把 Clessia 加入主畫面，停課、調課時手機會馬上通知你。
             </p>
             <a
               class="inline-flex min-h-11 items-center self-start font-semibold text-accent-700 underline underline-offset-4"
@@ -45,8 +45,8 @@ const QUIET_MS = 30 * 24 * 60 * 60 * 1000;
               >看怎麼加入</a
             >
           } @else {
-            <p class="m-0 text-md text-zinc-900">開啟繳費提醒，帳單快到期時手機會通知你。</p>
-            <p-button class="self-start" label="開啟繳費提醒" size="small" (onClick)="enable()" />
+            <p class="m-0 text-md text-zinc-900">開啟手機通知，停課、調課馬上知道。</p>
+            <p-button class="self-start" label="開啟手機通知" size="small" (onClick)="enable()" />
           }
         </div>
         <p-button
@@ -72,9 +72,9 @@ export class PushPromptComponent implements OnInit {
       !this.dismissed() && (this.push.state() === 'default' || this.push.state() === 'installable'),
   );
 
-  /** 地標名跟內容一致：可安裝版講的是加入主畫面，不是繳費提醒（#2621 觀察項） */
+  /** 地標名跟內容一致：可安裝版講的是加入主畫面，不是手機通知（#2621 觀察項） */
   protected readonly label = computed(() =>
-    this.push.state() === 'installable' ? '加入主畫面提示' : '繳費提醒',
+    this.push.state() === 'installable' ? '加入主畫面提示' : '手機通知',
   );
 
   ngOnInit(): void {

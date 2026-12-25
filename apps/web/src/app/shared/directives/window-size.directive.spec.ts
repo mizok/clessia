@@ -214,6 +214,75 @@ describe('WindowSizeDirective', () => {
   });
 
   /**
+   * #3433：主畫面 app 旋轉後整個畫面往上跑（頂欄被切、底部列下面多一塊）——根元素被捲走了。
+   * jsdom 不會真的捲：給 scrollY 一個值，看有沒有捲回 0
+   */
+  describe('根元素被捲走就歸零（#3433）', () => {
+    let y: number;
+    let scrollTo: ReturnType<typeof vi.spyOn>;
+    let scrollY: ReturnType<typeof vi.spyOn>;
+    const setVv = (height: number | null, offsetTop = 0) =>
+      Object.defineProperty(window, 'visualViewport', {
+        value:
+          height === null ? undefined : Object.assign(new EventTarget(), { height, offsetTop }),
+        configurable: true,
+      });
+    beforeEach(() => {
+      y = 0;
+      setVv(null);
+      scrollY = vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
+      scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(((_x: number, top: number) => {
+        y = top;
+      }) as typeof window.scrollTo);
+    });
+    afterEach(() => {
+      scrollTo.mockRestore();
+      scrollY.mockRestore();
+      setVv(null);
+    });
+
+    it('旋轉（resize）後根停在 62 → 捲回 0', () => {
+      render();
+      y = 62;
+      window.dispatchEvent(new Event('resize'));
+      expect(y).toBe(0);
+    });
+
+    it('resize 之後系統才捲（只有 scroll 事件）→ 也捲回 0', () => {
+      render();
+      y = 62;
+      window.dispatchEvent(new Event('scroll'));
+      expect(y).toBe(0);
+    });
+
+    it('鍵盤開著不動（iOS 靠捲根讓出輸入欄），捲到底、inset 算出來是 0 也一樣；收起後歸零', () => {
+      setVv(window.innerHeight - 300, 300);
+      render();
+      y = 200;
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new Event('scroll'));
+      expect(y).toBe(200);
+
+      Object.assign(window.visualViewport!, { height: window.innerHeight, offsetTop: 0 });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+      expect(y).toBe(0);
+    });
+
+    it('鍵盤還在升起（輸入欄剛拿到焦點、visual viewport 還沒縮）時的 scroll 不動', () => {
+      render();
+      const input = document.body.appendChild(document.createElement('input'));
+      try {
+        input.focus();
+        y = 200;
+        window.dispatchEvent(new Event('scroll'));
+        expect(y).toBe(200);
+      } finally {
+        input.remove();
+      }
+    });
+  });
+
+  /**
    * #3132：iPhone 主畫面 PWA 旋轉。resize 發出那一刻 innerHeight 還是轉之前的值，之後也不一定再發 ——
    * 殼層高度停在舊方向，貼底的 fixed 行動列卻照新方向，底部列錯位。量的是 fixed inset:0 的量尺
    * （＝fixed 元件的包含區塊），ResizeObserver 在版面算完後通知。
