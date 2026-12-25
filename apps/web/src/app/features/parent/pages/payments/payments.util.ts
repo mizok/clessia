@@ -1,5 +1,6 @@
 import type {
   ParentInvoice,
+  ParentPaidLine,
   ParentInvoiceItemType,
   ParentInvoiceListResponse,
   ParentPaymentMethod,
@@ -311,4 +312,35 @@ export function accountNumber(text: string): string | null {
   const digits = (text.match(/\d[\d\s-]*\d/g) ?? []).map((run) => run.replace(/\D/g, ''));
   const longest = digits.reduce((a, b) => (b.length > a.length ? b : a), '');
   return longest.length >= 8 ? longest : null;
+}
+
+/**
+ * ③A 色面摘要一行（R40，#3378，擁有者 12-25）：班名＋方式寫清楚，期繳寫是哪一期，不加總。
+ * - 月繳 `國二英文班（月繳）`：`12 月已繳 4,000 元`
+ * - 期繳 `國二自然班（期繳・2027 上學期 2/1–6/30）`：`已繳 15,000 元`；現在不在任何一期 → `現在不在收費期間`
+ * - 堂數 `國二數學班（堂數）`：`還剩 9 堂，買了 12 堂，已繳 6,000 元`；剩餘是負的寫 `已超上 N 堂`
+ */
+export function paidLine(line: ParentPaidLine): { label: string; detail: string } {
+  const paid = `已繳 ${money(line.paid)} 元`;
+  if (line.mode === 'monthly') {
+    return {
+      label: `${line.className}（月繳）`,
+      detail: `${Number(line.month!.slice(5, 7))} 月${paid}`,
+    };
+  }
+  if (line.mode === 'period') {
+    const p = line.period;
+    return p
+      ? {
+          label: `${line.className}（期繳・${p.name} ${monthDay(p.startDate)}–${monthDay(p.endDate)}）`,
+          detail: paid,
+        }
+      : { label: `${line.className}（期繳）`, detail: '現在不在收費期間' };
+  }
+  const remaining = line.remaining ?? 0;
+  const left = remaining < 0 ? `已超上 ${-remaining} 堂` : `還剩 ${remaining} 堂`;
+  return {
+    label: `${line.className}（堂數）`,
+    detail: `${left}，買了 ${line.purchased ?? 0} 堂，${paid}`,
+  };
 }

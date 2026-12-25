@@ -28,6 +28,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { GRADE_LEVEL_LABELS, StudentsService, type GradeLevel } from '@core/students.service';
 import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
+import { SystemClockService } from '@core/system-clock.service';
 import {
   PageActionsComponent,
   type PageAction,
@@ -101,6 +102,7 @@ export class ScoreEntryComponent implements OnInit {
   private readonly classesService = inject(ClassesService);
   private readonly studentsService = inject(StudentsService);
   private readonly auth = inject(AuthService);
+  private readonly clock = inject(SystemClockService);
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly type = signal<ScoreEntryType>('academy');
@@ -305,6 +307,15 @@ export class ScoreEntryComponent implements OnInit {
   protected readonly isClosed = computed(() => {
     const info = this.examInfo();
     return info?.status === 'closed';
+  });
+
+  /** 考試日還沒到（台北）：登錄區反灰，寫這句（#3370）；API 也擋。段考沒填日期的不限制 */
+  protected readonly notHeldText = computed(() => {
+    const date = (this.type() === 'academy' ? this.academyExam() : this.schoolExam())?.examDate;
+    const day = date?.slice(0, 10);
+    if (!day || day <= this.clock.todayTaipei()) return null;
+    const [, month, dayOfMonth] = day.split('-').map(Number);
+    return `考試 ${month}/${dayOfMonth} 才開始，之後才能登`;
   });
 
   protected readonly canSave = computed(() => {

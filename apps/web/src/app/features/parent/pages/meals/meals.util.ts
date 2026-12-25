@@ -1,3 +1,4 @@
+import { TAIPEI_TIME_NOTE } from '@core/system-clock.service';
 import type { ParentMealRecord } from '@core/parent-meals.service';
 
 /** 工具列的期間（A6 p-meals：近 3 個月（預設）、近 6 個月、指定月份範圍） */
@@ -95,5 +96,5 @@ export function mealsCsv(records: readonly ParentMealRecord[]): string {
   const rows = [...records]
     .sort((a, b) => (a.date < b.date ? -1 : 1))
     .map((r) => [r.date, String(r.amount), r.chargeable ? '收費' : '不收費'].join(','));
-  return '﻿' + ['日期,金額,收費', ...rows].join('\r\n');
+  return '﻿' + ['日期,金額,收費', ...rows, TAIPEI_TIME_NOTE].join('\r\n');
 }

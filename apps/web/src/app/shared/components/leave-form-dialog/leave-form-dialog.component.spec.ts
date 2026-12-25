@@ -97,8 +97,8 @@ describe('LeaveFormDialogComponent', () => {
     const dialog = component as any;
 
     dialog.selectedStudent = '出勤測試學生01';
-    dialog.startDate = new Date('2026-04-02');
-    dialog.endDate = new Date('2026-04-02');
+    dialog.startDate = new Date('2026-04-02T00:00:00');
+    dialog.endDate = new Date('2026-04-02T00:00:00');
 
     dialog.submit();
 
@@ -115,8 +115,8 @@ describe('LeaveFormDialogComponent', () => {
       grade: 'J1',
       school: '測試國中',
     };
-    dialog.startDate = new Date('2026-04-02');
-    dialog.endDate = new Date('2026-04-03');
+    dialog.startDate = new Date('2026-04-02T00:00:00');
+    dialog.endDate = new Date('2026-04-03T00:00:00');
     dialog.startTime = new Date('2026-04-02T09:30:00');
     dialog.endTime = new Date('2026-04-03T18:00:00');
     dialog.reason = '家庭事假';
@@ -175,8 +175,8 @@ describe('LeaveFormDialogComponent', () => {
     const form = () => el().querySelector<HTMLFormElement>('#leave-form')!;
     const fill = () => {
       const dialog = component as any;
-      dialog.startDate = new Date('2026-04-02');
-      dialog.endDate = new Date('2026-04-03');
+      dialog.startDate = new Date('2026-04-02T00:00:00');
+      dialog.endDate = new Date('2026-04-03T00:00:00');
       dialog.reason = '家庭事假';
     };
     // 走元件選學生的路（onStudent）。實際是自動完成的事件觸發、整個畫面會被標成要刷新；
@@ -266,8 +266,8 @@ describe('LeaveFormDialogComponent', () => {
     expect(go.getAttribute('aria-disabled')).toBe('true');
     const dialog = component as any;
     dialog.selectedStudent = { id: 's1', name: '甲' };
-    dialog.startDate = new Date('2026-04-02');
-    dialog.endDate = new Date('2026-04-02');
+    dialog.startDate = new Date('2026-04-02T00:00:00');
+    dialog.endDate = new Date('2026-04-02T00:00:00');
     fixture.detectChanges();
     expect(why()).toBe('');
     expect(go.getAttribute('aria-disabled')).toBe('false');
@@ -502,13 +502,13 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
     el.querySelector<HTMLButtonElement>('.dialog-header-inline__close')!.click();
     expect(closed).toHaveBeenCalledWith(null);
   });
-  it('不出學生欄、不載入分校；預設今天 17:00–21:00（A6 forms.leave）', async () => {
+  it('不出學生欄、不載入分校；預設台灣的今天 17:00–21:00（A6 forms.leave；R34，#3371）', async () => {
     const { f, c } = await setup(vi.fn());
     const el = f.nativeElement as HTMLElement;
     expect(el.querySelector('app-student-autocomplete')).toBeNull();
     expect(el.textContent).not.toContain('學生');
     expect(referenceDataServiceMock.loadCampuses).not.toHaveBeenCalled();
-    const today = new Date(2027, 2, 15); // 時鐘替身的今天
+    const today = new Date('2027-03-15T00:00:00'); // PICK_PROVIDERS 的台灣今天，不是裝置日期
     expect(c.startDate.toDateString()).toBe(today.toDateString());
     expect(c.endDate.toDateString()).toBe(today.toDateString());
     expect([c.startTime.getHours(), c.startTime.getMinutes()]).toEqual([17, 0]);
@@ -853,8 +853,8 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
       .click();
     expect(dialog.mode()).toBe('range');
     dialog.onStudent(STUDENT);
-    dialog.setField('startDate', new Date('2027-03-20'));
-    expect(dialog.endDate).toEqual(new Date('2027-03-20'));
+    dialog.setField('startDate', new Date('2027-03-20T00:00:00'));
+    expect(dialog.endDate).toEqual(new Date('2027-03-20T00:00:00'));
     dialog.submit();
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ startDate: '2027-03-20', endDate: '2027-03-20' }),

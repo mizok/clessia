@@ -80,6 +80,9 @@ export class ShellLayoutComponent {
   protected readonly nav = inject(NavigationService);
   protected readonly campus = inject(CampusContextService);
   protected readonly badge = inject(InboxBadgeService);
+  /** 裝置時區不是台灣（R34）；換時區重開頁面就會更新 */
+  protected readonly outsideTaiwan =
+    new Intl.DateTimeFormat().resolvedOptions().timeZone !== 'Asia/Taipei';
   private readonly dialogService = inject(DialogService);
   private readonly messages = inject(MessageService);
   private readonly overlayContainerService = inject(OverlayContainerService);

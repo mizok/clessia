@@ -484,6 +484,11 @@ describe('EnrollmentsPage', () => {
       ]);
     });
 
+    it('經手時間固定寫台灣時間（R34，#3371）', async () => {
+      await setup([enrollment({ effectiveFrom: '2026-12-31', createdAt: '2026-12-31T16:30:00Z' })]);
+      expect(qa('handler-text')[0].textContent).toContain('1/1 00:30');
+    });
+
     it('日期不補零（A6：9/29）：月、日各自一位／兩位數的四種組合都對', async () => {
       const pick = (id: string, from: string) =>
         enrollment({ id, effectiveFrom: from, createdAt: `${from}T12:00:00Z` });
@@ -1068,7 +1073,10 @@ describe('EnrollmentsPage', () => {
     expect(menu.getAttribute('aria-label')).toBe('更多動作');
     expect(menu.closest('.filter-bar__search')).not.toBeNull();
     expect(menu.classList).toContain('min-[640.02px]:hidden');
-    const items = (component as any).mobilePageMenuItems as { label: string; command: () => void }[];
+    const items = (component as any).mobilePageMenuItems as {
+      label: string;
+      command: () => void;
+    }[];
     expect(items.map((i) => i.label)).toEqual(['直接報名']);
     items[0].command();
     fixture.detectChanges();
