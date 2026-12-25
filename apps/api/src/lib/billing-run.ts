@@ -28,6 +28,16 @@ export interface TuitionCandidate {
   effectiveTo: string | null;
   /** 該班這段期間沒停課的課堂日期（按堂折算用；按天時給空陣列） */
   sessionDates: readonly string[];
+  /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
+  classEndDate: string | null;
+}
+
+/**
+ * 班級在這期當中結束（R26）：照原價開，預覽提醒行政「只上幾堂」，由行政決定要不要少收。
+ * 結束日＝這期最後一天不算（那是上滿整期）。
+ */
+export function classEndsWithin(classEndDate: string | null, period: DateRange): boolean {
+  return classEndDate !== null && classEndDate >= period.start && classEndDate < period.end;
 }
 
 export interface PlannedTuitionItem {
@@ -53,6 +63,9 @@ export function planTuitionItems(
 
   for (const candidate of candidates) {
     if (alreadyBilledEnrollmentIds.has(candidate.enrollmentId)) continue;
+    // R26（擁有者 12-25）：整個月（期繳是整期）都在班級結束日之後 → 不開，免收生也一樣。
+    // 報名本身可能還是 active（班結束了沒人去退），只看報名的話會一直開下去
+    if (candidate.classEndDate !== null && candidate.classEndDate < period.start) continue;
     if (candidate.waivedNote !== null) {
       // 這期完全沒讀（同 prorate 的 from > to）就不開
       const from = candidate.effectiveFrom > period.start ? candidate.effectiveFrom : period.start;

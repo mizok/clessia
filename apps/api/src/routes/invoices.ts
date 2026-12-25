@@ -1,3 +1,4 @@
+import { dueBeforeIssueError, futureDateError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { AppEnv } from '../index';
@@ -1088,6 +1089,13 @@ app.openapi(
     const userId = c.get('userId');
     const body = c.req.valid('json');
 
+    // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
+    const today = getCurrentTaipeiDateString();
+    const issuedAt = body.issuedAt ?? today;
+    const dateError =
+      futureDateError('issuedAt', issuedAt, today) ?? dueBeforeIssueError(body.dueDate, issuedAt);
+    if (dateError) return c.json(dateError, 400);
+
     // body 指名的學生與明細參照都要屬於本 org，而且要在寫入**之前**驗 ——
     // 先開帳再發現明細不對的話，回滾那一步失敗就會留下空殼（c1，#966 B4）
     const items = body.items ?? [];
@@ -1112,9 +1120,6 @@ app.openapi(
     if (foreignEnrollments.length > 0 || foreignPeriods.length > 0 || outOfScope) {
       return c.json({ error: '明細指名的報名或計費期不存在', code: 'REFERENCE_NOT_FOUND' }, 404);
     }
-
-    // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
-    const issuedAt = body.issuedAt ?? getCurrentTaipeiDateString();
 
     let dueDate = body.dueDate ?? null;
     if (dueDate === undefined || body.dueDate === undefined) {
@@ -1503,6 +1508,9 @@ app.openapi(
     const userId = c.get('userId');
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
+    const today = getCurrentTaipeiDateString();
+    const dateError = futureDateError('paidAt', body.paidAt ?? today, today);
+    if (dateError) return c.json(dateError, 400);
 
     // 分校範圍在這裡擋（範圍外 = 404）；作廢先擋一次省一趟交易，交易裡鎖住帳單再判一次（併發作廢）
     const invoice = await findScopedInvoice(c, id, 'id, voided_at');
@@ -1515,7 +1523,6 @@ app.openapi(
     if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
     const kind = body.kind ?? 'payment';
-    const today = getCurrentTaipeiDateString();
     let r: RecordPaymentOutcome;
     try {
       r = await recordPayment(pool, {
@@ -1629,6 +1636,9 @@ app.openapi(
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     const body = c.req.valid('json');
+    const today = getCurrentTaipeiDateString();
+    const dateError = futureDateError('paidAt', body.paidAt ?? today, today);
+    if (dateError) return c.json(dateError, 400);
     const ids = [...new Set(body.invoiceIds)];
 
     const scoped = await Promise.all(ids.map((id) => findScopedInvoice(c, id, 'id')));
@@ -1638,7 +1648,6 @@ app.openapi(
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
-    const today = getCurrentTaipeiDateString();
     let r: Awaited<ReturnType<typeof recordPaymentsBatch>>;
     try {
       r = await recordPaymentsBatch(pool, {

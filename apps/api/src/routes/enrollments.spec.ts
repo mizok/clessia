@@ -2192,6 +2192,22 @@ describe('B3 —— 報名的計費 API', () => {
       });
     });
 
+    it.each(['2026-02-01', '2026-13', '2026-2', '二月'])(
+      'periodMonth 只收 YYYY-MM：%s → 400 指出欄位（#3366）',
+      async (periodMonth) => {
+        const { app } = createApp();
+
+        const { status, body } = await preview(app, {
+          periodMonth,
+          effectiveFrom: '2026-02-15',
+          agreedAmount: 2800,
+        });
+
+        expect(status).toBe(400);
+        expect(JSON.stringify(body)).toContain('periodMonth');
+      },
+    );
+
     it('兩個期間來源都給 → 400，不要猜他想用哪一個', async () => {
       const { app } = createApp();
 

@@ -235,6 +235,9 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   /** 重抓的資料平滑換上；帳本變動造成的重抓帶 rows（#1641 5b） */
   private readonly viewTransition = injectViewTransition();
   private reloadRows = false;
+  /** 這一輪是切回分頁的安靜重抓：直接套，不包 VT（VT 期間點擊會被吞，#3408） */
+  private reloadPlain = false;
+  private readonly chapterPlain = new Set<ChapterKey>();
   /** 這一輪重抓要帶 rows 的章（`loadChapter` 設、回應套上時取走） */
   private readonly chapterReloadRows = new Set<ChapterKey>();
   private readonly destroyRef = inject(DestroyRef);
@@ -868,6 +871,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   ): void {
     if (rows) this.chapterReloadRows.add(key);
     else this.chapterReloadRows.delete(key);
+    if (quiet) this.chapterPlain.add(key);
+    else this.chapterPlain.delete(key);
     this.patchChapter(key, quiet ? { failed: false } : { loading: true, failed: false });
     this.chapterRequests[key].next(true);
   }
@@ -1082,6 +1087,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   /** `rows`：帳本變動後的重抓，那一列淡入、淡出或就地更新（#1641 5b）；篩選、換頁不帶 */
   protected load({ rows = false, quiet = false }: { rows?: boolean; quiet?: boolean } = {}): void {
     this.reloadRows = rows;
+    this.reloadPlain = quiet;
     if (!quiet) this.loading.set(true);
     this.failed.set(false);
     this.loadRequests.next();
@@ -1179,7 +1185,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
             });
           const reloadRows = this.chapterReloadRows.delete(key);
           // 沒有舊內容（第一次、或上次失敗）：骨架換列表，高度由 appHeightFollow 滑開，不需要 VT 換場（#1853）
-          if (this.chapters()[key].rows.length === 0) apply();
+          // 切回分頁的安靜重抓也直接套（#3408）
+          if (this.chapterPlain.has(key) || this.chapters()[key].rows.length === 0) apply();
           // 舊內容（變淡中）平滑換成新資料（#1641 5b）
           else this.viewTransition(apply, { rows: reloadRows });
         });
@@ -1241,16 +1248,15 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       )
       .subscribe((res) => {
         // 舊內容（變淡中）平滑換成新資料（#1641 5b）
-        this.viewTransition(
-          () => {
-            this.groups.set(res.groups);
-            this.totalRecords.set(res.total);
-            this.overdueTally.set(this.chapterMode() ? res.tally : null);
-            this.loading.set(false);
-            this.restoreFocus();
-          },
-          { rows: this.reloadRows },
-        );
+        const apply = () => {
+          this.groups.set(res.groups);
+          this.totalRecords.set(res.total);
+          this.overdueTally.set(this.chapterMode() ? res.tally : null);
+          this.loading.set(false);
+          this.restoreFocus();
+        };
+        if (this.reloadPlain) apply();
+        else this.viewTransition(apply, { rows: this.reloadRows });
         this.reloadRows = false;
       });
   }

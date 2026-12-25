@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
-import { NEVER, of, throwError } from 'rxjs';
+import { NEVER, Subject, of, throwError } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
@@ -176,6 +176,50 @@ describe('ClassDetailPage', () => {
       pageSize: 100,
       current: true,
     });
+  });
+
+  // #3377：停權不佔名額；恢復時班已滿先問一聲（仍要恢復就照送），沒滿直接恢復
+  it('恢復停權：班滿先確認、按「仍要恢復」才送；沒滿直接送', async () => {
+    const row = (id: string, status: string) =>
+      ({
+        id,
+        studentId: `s-${id}`,
+        studentName: id,
+        classId: seedClassId,
+        status,
+      }) as unknown as Enrollment;
+    enrollmentsServiceMock.list.mockReturnValue(
+      of({
+        data: [row('a', 'active'), row('b', 'pending_payment'), row('c', 'suspended')],
+        meta: { total: 3, page: 1, pageSize: 100, totalPages: 1 },
+      }),
+    );
+    const updateStatus = vi.fn(() => of({ data: row('c', 'active') }));
+    (enrollmentsServiceMock as any).updateStatus = updateStatus;
+    fixture = TestBed.createComponent(ClassDetailPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    // 元件自己 providers 了 DialogService，從元件的 injector 拿
+    const onClose = new Subject<unknown>();
+    const open = vi
+      .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+      .mockReturnValue({ onClose } as never);
+    const page = fixture.componentInstance as any;
+    const suspended = page.enrollments().find((e: Enrollment) => e.status === 'suspended');
+
+    page.cls.set({ ...page.cls(), maxStudents: 2 }); // 正式＋待繳費＝2，已滿
+    page.resume(suspended);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect((open.mock.calls[0]![1] as any).data.message).toBe('這班已滿 2／2，仍要恢復「c」？');
+    expect(updateStatus).not.toHaveBeenCalled();
+    onClose.next(true);
+    expect(updateStatus).toHaveBeenCalledTimes(1);
+
+    open.mockClear();
+    page.cls.set({ ...page.cls(), maxStudents: 5 });
+    page.resume(suspended);
+    expect(open).not.toHaveBeenCalled();
+    expect(updateStatus).toHaveBeenCalledTimes(2);
   });
 
   // #3311：在籍人數跟班級列表同一個口徑（在籍＋待繳費）；名單照樣列暫停的人
