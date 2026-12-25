@@ -2636,7 +2636,7 @@ describe('PaymentsPage', () => {
 
         component['refreshAll']();
         await render();
-        expect(vt.start).toHaveBeenCalled();
+        expect(vt.start).toHaveBeenCalledTimes(2); // 清單、展開的章各一次
       } finally {
         vt.restore();
       }
