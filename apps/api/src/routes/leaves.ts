@@ -47,6 +47,7 @@ import {
   buildLeaveAttendanceUpserts,
   coversEvent,
   getLeaveValidationError,
+  leaveTooFarError,
   type LeaveAttendanceEnrollmentRow,
   type LeaveAttendanceEventRow,
 } from '../lib/leave-attendance';
@@ -571,6 +572,8 @@ async function updateBoundSessions(
     );
   }
   const nextWindow = boundWindow(resolved.sessions);
+  const tooFar = leaveTooFarError(nextWindow.endDate);
+  if (tooFar) return c.json({ error: '請假資料無效', message: tooFar }, 400);
 
   const prevBound = prevWindow.boundSessions.length > 0;
   const prevIds = new Set(prevWindow.boundSessions.map((b) => b.sessionId));
@@ -902,6 +905,81 @@ app.openapi(
   },
 );
 
+// GET /api/leaves/preview —— 送出前的「會請掉幾堂」（超過 14 天的假先確認，#3363）
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/preview',
+    tags: ['Leaves'],
+    summary: '這段請假會請掉幾堂（只讀，跟新增請假同一份計算）',
+    request: {
+      query: z.object({
+        studentId: DbUuidSchema,
+        startDate: z.string().date(),
+        endDate: z.string().date(),
+        startTime: z
+          .string()
+          .regex(/^\d{2}:\d{2}$/)
+          .optional(),
+        endTime: z
+          .string()
+          .regex(/^\d{2}:\d{2}$/)
+          .optional(),
+      }),
+    },
+    responses: {
+      200: {
+        description: '堂數',
+        content: {
+          'application/json': {
+            schema: z.object({ data: z.object({ sessionCount: z.number().int() }) }),
+          },
+        },
+      },
+      400: { description: '參數錯誤' },
+      403: { description: '沒有這個分校的權限' },
+      404: { description: '學生不存在' },
+      500: { description: '讀取失敗' },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const { studentId, startDate, endDate, startTime, endTime } = c.req.valid('query');
+
+    const validationError = getLeaveValidationError({ startDate, endDate, startTime, endTime });
+    if (validationError) {
+      return c.json({ error: '請假資料無效', message: validationError }, 400);
+    }
+    const scoped = await studentWriteScope(supabase, orgId, getCampusScope(c), studentId);
+    if (scoped === 'not-found') return c.json({ error: '學生不存在', code: 'NOT_FOUND' }, 404);
+    if (scoped === 'out-of-scope')
+      return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+
+    try {
+      const { sessionIds } = await planLeaveAttendance({
+        supabase,
+        orgId,
+        studentId,
+        recordedBy: c.get('userId'),
+        from: startDate,
+        to: endDate,
+        window: {
+          startDate,
+          endDate,
+          startTime: startTime ?? null,
+          endTime: endTime ?? null,
+          boundSessions: [],
+        },
+      });
+      return c.json({ data: { sessionCount: sessionIds.length } }, 200);
+    } catch (err) {
+      console.error('[leaves] preview', err);
+      return c.json({ error: '讀取堂數失敗' }, 500);
+    }
+  },
+);
+
 // POST /api/leaves
 app.openapi(
   createRoute({
@@ -967,6 +1045,8 @@ app.openapi(
         );
       }
       window = boundWindow(resolved.sessions);
+      const tooFar = leaveTooFarError(window.endDate);
+      if (tooFar) return c.json({ error: '請假資料無效', message: tooFar }, 400);
     }
 
     const pool = c.get('auth')?.pool;

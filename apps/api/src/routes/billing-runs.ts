@@ -5,6 +5,7 @@ import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { monthRange, type ProrationBasis } from '../lib/proration';
 import {
+  classEndsWithin,
   detectEnrollmentsWithoutBillingMode,
   detectMealItemAnomalies,
   groupByStudent,
@@ -13,7 +14,7 @@ import {
   type MealItemAnomaly,
   type TuitionCandidate,
 } from '../lib/billing-run';
-import { DbUuidSchema } from '../lib/validation';
+import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
 import { INVOICE_SCOPE_EMBED, invoiceInScope } from '../lib/invoice-campus-scope';
 import { monthRunNote, PERIOD_RUN_NOTE_LIKE, periodRunNote } from '../lib/billing-run-note';
@@ -56,8 +57,6 @@ import {
  * `lib/invoice-campus-scope.ts`，這裡不另寫。跨校學生被兩校各自 run 會拿到兩張單（計畫席 10-10 過）。
  * 異常掃描與 repair 也只看、只修範圍內的帳單。`scope === null` 時查詢跟改之前一字不差。
  */
-
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * **讀取失敗一律中止，不能當成「沒有資料」繼續**（#1934）。
@@ -362,6 +361,17 @@ interface RunPlan {
   /** 範圍內、這個週期至少有一筆學費已經開過的學生（預覽的「已開過」用） */
   readonly tuitionBilledStudents: Set<string>;
   readonly dueDays: number;
+  /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
+  readonly endingClassOf: ReadonlyMap<string, EndingClass>;
+}
+
+/** 這期當中結束的班（R26）：預覽寫「這班 2/10 結束，2 月只上 2 堂」 */
+interface EndingClass {
+  readonly classId: string;
+  readonly className: string;
+  readonly endDate: string;
+  /** 這期開始到結束日（含）沒停課的堂數 */
+  readonly sessions: number;
 }
 
 /**
@@ -413,9 +423,9 @@ async function planRun(
   // ── 學費候選 ────────────────────────────────────────────
   // 受限者只挑班在範圍內的報名（空範圍 → `in.()` 零筆，fail-closed）。
   // 撈到底：大校的 active 報名會超過 1000 筆（#1934），少撈的那些這個月就沒開到
-  const enrollmentSelect: string =
-    'id, student_id, class_id, effective_from, effective_to, agreed_amount, adjustment_note, fee_templates(amount, calendar_id)' +
-    (scope === null ? '' : ', classes!inner(campus_id)');
+  // 班一律帶：名字與結束日是 R26 要的；受限者另用 campus_id 篩
+  const enrollmentSelect =
+    'id, student_id, class_id, effective_from, effective_to, agreed_amount, adjustment_note, fee_templates(amount, calendar_id), classes!inner(name, end_date, campus_id)';
   const enrollmentRows = await mustReadAll('學費候選報名', (from, to) => {
     let enrollmentQuery = supabase
       .from('enrollments')
@@ -474,6 +484,7 @@ async function planRun(
     ),
     effectiveFrom: row['effective_from'] as string,
     effectiveTo: (row['effective_to'] as string | null) ?? null,
+    classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
     // 談定 0 元（不是 null）＝免收生，照開 0 元明細；原因寫在明細上
     waivedNote:
       row['agreed_amount'] != null && Number(row['agreed_amount']) === 0
@@ -512,6 +523,53 @@ async function planRun(
 
   const dueDays = Number(org?.invoice_due_days ?? 14);
 
+  // ── R26：這期當中結束的班（照原價開，預覽提醒只上幾堂）────────────
+  const rowById = new Map(enrollmentRows.map((row) => [row['id'] as string, row]));
+  const endingRows = plannedTuition
+    .map((t) => rowById.get(t.enrollmentId)!)
+    .filter((row) =>
+      classEndsWithin(
+        (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
+        range,
+      ),
+    );
+  const endingClassOf = new Map<string, EndingClass>();
+  if (endingRows.length > 0) {
+    const classIds = [...new Set(endingRows.map((row) => row['class_id'] as string))];
+    // 按堂時上面已經撈過這段期間的課；按天沒撈，只查這幾班（通常一兩班，id 放網址沒問題）
+    const datesOf =
+      basis === 'sessions'
+        ? sessionDates
+        : (
+            await mustReadAll('班級結束前的課堂', (from, to) =>
+              supabase
+                .from('sessions')
+                .select('id, class_id, session_date')
+                .eq('org_id', orgId)
+                .in('class_id', classIds)
+                .gte('session_date', range.start)
+                .lte('session_date', range.end)
+                .neq('status', 'cancelled')
+                .order('id')
+                .range(from, to),
+            )
+          ).reduce((m, s) => {
+            const id = s['class_id'] as string;
+            m.set(id, [...(m.get(id) ?? []), s['session_date'] as string]);
+            return m;
+          }, new Map<string, string[]>());
+    for (const row of endingRows) {
+      const cls = row['classes'] as { name: string; end_date: string };
+      const classId = row['class_id'] as string;
+      endingClassOf.set(row['id'] as string, {
+        classId,
+        className: cls.name,
+        endDate: cls.end_date,
+        sessions: (datesOf.get(classId) ?? []).filter((d) => d <= cls.end_date).length,
+      });
+    }
+  }
+
   return {
     isMonthRun,
     range,
@@ -522,6 +580,7 @@ async function planRun(
     mealStudents,
     tuitionBilledStudents,
     dueDays,
+    endingClassOf,
   };
 }
 
@@ -547,11 +606,11 @@ async function keepInScope(
 
 const RunBodySchema = z
   .object({
-    /** 月 run：`2026-03` 或 `2026-03-01` 都收 */
-    periodMonth: z.string().optional(),
+    /** 月 run */
+    periodMonth: YearMonthSchema.optional(),
     /** 期 run */
     billingPeriodId: DbUuidSchema.optional(),
-    dueDate: z.string().regex(DATE).optional(),
+    dueDate: z.string().date().optional(),
   })
   .refine((v) => Boolean(v.periodMonth) !== Boolean(v.billingPeriodId), {
     message: 'periodMonth 與 billingPeriodId 二擇一',
@@ -821,6 +880,19 @@ app.openapi(
               alreadyBilledStudents: z.number(),
               /** 這一筆（月／期）開帳已經開出的有效帳單張數；手動開的單不算 */
               invoicesAlreadyOpened: z.number(),
+              /**
+               * 班級在這期當中結束、照原價開的（R26）：一班一列，行政看了決定要不要少收。
+               * `sessions`＝這期開始到結束日沒停課的堂數；`enrollments`＝這次會開學費的報名數
+               */
+              endingClasses: z.array(
+                z.object({
+                  classId: DbUuidSchema,
+                  className: z.string(),
+                  endDate: z.string(),
+                  sessions: z.number(),
+                  enrollments: z.number(),
+                }),
+              ),
               /** 這次會略過的學生（期 run：續課異動處理中） */
               skipped: z.array(
                 z.object({
@@ -938,6 +1010,17 @@ app.openapi(
         reason: 'RENEWAL_PENDING' as const,
       }));
 
+      const ending = new Map<string, EndingClass & { enrollments: number }>();
+      for (const t of tuition) {
+        const cls = plan.endingClassOf.get(t.enrollmentId);
+        if (!cls) continue;
+        const prev = ending.get(cls.classId);
+        ending.set(cls.classId, { ...cls, enrollments: (prev?.enrollments ?? 0) + 1 });
+      }
+      const endingClasses = [...ending.values()].sort(
+        (a, b) => a.endDate.localeCompare(b.endDate) || a.className.localeCompare(b.className),
+      );
+
       return c.json(
         {
           students: toBill.size,
@@ -947,6 +1030,7 @@ app.openapi(
           mealTotal: meal.total,
           alreadyBilledStudents: billed.size,
           invoicesAlreadyOpened,
+          endingClasses,
           skipped,
         },
         200,

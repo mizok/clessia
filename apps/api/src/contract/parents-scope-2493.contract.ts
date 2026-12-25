@@ -286,25 +286,40 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
   });
 
   describe('POST /api/parents/batch-import', () => {
+    const kid = (parentName: string) => ({
+      parentName,
+      parentPhone: PHONE,
+      studentName: '新的孩子',
+      studentGrade: 'P5',
+      studentSchool: '某國小',
+    });
     const importRow = async (parentName: string) => {
-      const body = (await post('c1', '/api/parents/batch-import', [
-        {
-          parentName,
-          parentPhone: PHONE,
-          studentName: '新的孩子',
-          studentGrade: 'P5',
-          studentSchool: '某國小',
-        },
-      ])) as { results: { status: string; error?: string }[] };
+      const body = (await post('c1', '/api/parents/batch-import', [kid(parentName)])) as {
+        results: { status: string; error?: string }[];
+      };
       return body.results[0]!;
     };
 
-    it('受限 C1、電話是別校家長的、名字不同：這一筆失敗，訊息不帶姓名（原本名字不符先擋、帶出姓名）', async () => {
-      const r = await importRow('另一個名字');
-      expect(r.status).toBe('failed');
-      expect(r.error).not.toContain(OTHER);
-      expect(r.error).toContain('不在你分校範圍內');
-    });
+    // #3301：電話是別人家長的 → 整批 400 帶列號（原本這一筆 failed）；範圍外照樣不帶姓名
+    it.each(['c1', 'all'] as const)(
+      '%s：電話是別的家長的、名字不同 → 400 帶列號，什麼都沒建；只有看得到那位家長的人才寫姓名',
+      async (scope) => {
+        const good = { ...kid('好家長'), parentPhone: `09${String(Date.now() + 7).slice(-8)}` };
+        const res = await send(scope, '/api/parents/batch-import', {
+          rows: [good, { ...kid('另一個名字'), rowNumber: 5 }],
+          ...(scope === 'c1' ? { enroll: enrollC1() } : {}),
+        });
+        expect(res.status).toBe(400);
+        const body = (await res.json()) as { code: string; error: string };
+        expect(body.code).toBe('IMPORT_ROWS_INVALID');
+        expect(body.error).toMatch(/^第 5 列：此電話／Email 已屬於/);
+        expect(body.error.includes(OTHER)).toBe(scope === 'all');
+        const [n] = await q<{ n: number }>('select count(*)::int n from ba_user where phone = $1', [
+          good.parentPhone,
+        ]);
+        expect(n!.n).toBe(0);
+      },
+    );
 
     it('受限 C1、同名同電話（要合併到別校家長）：這一筆失敗，訊息不帶姓名', async () => {
       const r = await importRow(OTHER);
@@ -441,6 +456,144 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
       } finally {
         await q('update classes set max_students = 20 where id = $1', [fx.class1]);
       }
+    });
+
+    /** #3301：檔內同一位學生寫了兩列，原本建兩個同名學生、各開一張帳單 */
+    describe('檔內重複列（#3301）', () => {
+      const kidsAndInvoices = async (parentId: string) => {
+        const [r] = await q<{ kids: number; invoices: number; enrollments: number }>(
+          `select count(distinct s.id)::int kids, count(distinct i.id)::int invoices,
+                  count(distinct e.id)::int enrollments
+             from parent_student_relations r join students s on s.id = r.student_id
+             left join invoices i on i.student_id = s.id
+             left join enrollments e on e.student_id = s.id
+            where r.parent_id = $1`,
+          [parentId],
+        );
+        return r;
+      };
+      type Result = {
+        studentsCreated: number;
+        enrolledCount: number;
+        results: { status: string; parentId: string; studentId: string; error?: string }[];
+      };
+
+      it('選了班、同一位寫兩列：一位學生、一筆報名、一張帳單，兩列都回那一位', async () => {
+        const p = phone();
+        // 名額只剩一個：重複列不能佔名額
+        const [{ n }] = (await q<{ n: number }>(
+          "select count(*)::int n from enrollments where class_id = $1 and status in ('active', 'pending_payment')",
+          [fx.class1],
+        )) as [{ n: number }];
+        await q('update classes set max_students = $2 where id = $1', [fx.class1, n + 1]);
+        try {
+          const res = await send('c1', '/api/parents/batch-import', {
+            rows: [newRow(p, '庚'), newRow(p, ' 庚 ')],
+            enroll: enrollC1(),
+          });
+          expect(res.status).toBe(200);
+          const body = (await res.json()) as Result;
+          expect([body.studentsCreated, body.enrolledCount]).toEqual([1, 1]);
+          expect(body.results.map((r) => r.status)).toEqual(['success', 'success']);
+          expect(body.results[1]!.studentId).toBe(body.results[0]!.studentId);
+          expect(await kidsAndInvoices(body.results[0]!.parentId)).toEqual({
+            kids: 1,
+            invoices: 1,
+            enrollments: 1,
+          });
+          // 同一份檔再匯一次：系統裡已經有這位，不新建、不再開單
+          await q('update classes set max_students = 20 where id = $1', [fx.class1]);
+          const again = (await (
+            await send('c1', '/api/parents/batch-import', {
+              rows: [newRow(p, '庚')],
+              enroll: enrollC1(),
+            })
+          ).json()) as Result;
+          expect([again.studentsCreated, again.enrolledCount]).toEqual([0, 0]);
+          expect(again.results[0]!.studentId).toBe(body.results[0]!.studentId);
+          expect((await kidsAndInvoices(body.results[0]!.parentId))!.invoices).toBe(1);
+        } finally {
+          await q('update classes set max_students = 20 where id = $1', [fx.class1]);
+        }
+      });
+
+      it('一列寫電話、一列寫 Email，對到系統裡同一位家長：一樣只建一位、開一張；資料不同的那列失敗', async () => {
+        const p = phone();
+        const email = `c3301-${p}@example.com`;
+        const first = (await (
+          await send('all', '/api/parents/batch-import', {
+            rows: [{ ...newRow(p, '辛'), parentEmail: email }],
+          })
+        ).json()) as Result;
+        const parentId = first.results[0]!.parentId;
+        const byEmail = (over = {}) => ({
+          ...newRow(p, '壬'),
+          parentPhone: undefined,
+          parentEmail: email,
+          ...over,
+        });
+        const body = (await (
+          await send('all', '/api/parents/batch-import', {
+            rows: [
+              newRow(p, '壬'),
+              byEmail(),
+              byEmail({ studentName: '癸' }),
+              {
+                ...newRow(p, '癸'),
+                studentGrade: 'P6',
+              },
+            ],
+            enroll: enrollC1(),
+          })
+        ).json()) as Result;
+        expect(body.results.map((r) => r.status)).toEqual([
+          'success',
+          'success',
+          'success',
+          'failed',
+        ]);
+        expect(body.results[3]!.error).toBe('跟第 3 列是同一位學生，但資料不同');
+        expect(body.results[1]!.studentId).toBe(body.results[0]!.studentId);
+        // 辛、壬、癸各一位；辛沒報名，壬、癸各一張
+        expect(await kidsAndInvoices(parentId)).toEqual({ kids: 3, invoices: 2, enrollments: 2 });
+      });
+
+      it('同一位學生但年級不同：400 帶列號，家長、學生都沒建', async () => {
+        const p = phone();
+        const res = await send('c1', '/api/parents/batch-import', {
+          rows: [newRow(p, '子'), { ...newRow(p, '子'), studentGrade: 'P6' }],
+          enroll: enrollC1(),
+        });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+          error:
+            '第 1 列：跟第 2 列是同一位學生，但資料不同；第 2 列：跟第 1 列是同一位學生，但資料不同',
+          code: 'IMPORT_ROWS_INVALID',
+        });
+        expect(await parentsWithPhone(p)).toBe(0);
+      });
+
+      it('預檢標出重複列、資料不同的列、同電話不同家長的列（用畫面上的序號）', async () => {
+        const [p, p2] = [phone(), phone()];
+        const body = (await post('all', '/api/parents/batch-check', [
+          { ...newRow(p, '丑'), rowNumber: 2 },
+          { ...newRow(p, '丑'), rowNumber: 3 },
+          { ...newRow(p2, '寅'), rowNumber: 6 },
+          { ...newRow(p2, '寅'), studentSchool: '別的國小', rowNumber: 7 },
+          { ...newRow(p, '卯'), parentName: '別人', rowNumber: 8 },
+        ])) as {
+          warnings: { rowIndex: number; type: string; message: string }[];
+          errors: { rowIndex: number; message: string }[];
+        };
+        expect(body.warnings.filter((w) => w.type === 'duplicate_in_file')).toEqual([
+          { rowIndex: 1, type: 'duplicate_in_file', message: '跟第 2 列重複，只會匯入一次' },
+        ]);
+        expect(body.errors.map((e) => [e.rowIndex, e.message])).toEqual([
+          [2, '跟第 7 列是同一位學生，但資料不同'],
+          [3, '跟第 6 列是同一位學生，但資料不同'],
+          [4, '電話／Email 跟第 2 列一樣，但家長姓名不同'],
+        ]);
+      });
     });
 
     it('不受限可以不選班：只建人，孩子沒有報名（照舊）', async () => {

@@ -60,6 +60,7 @@ import {
   rowLabel,
   statusText,
   voidedOn,
+  paidLine,
   type Band,
 } from './payments.util';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
@@ -245,6 +246,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly title = invoiceTitle;
   protected readonly periodLabel = invoicePeriodLabel;
   protected readonly itemPeriod = itemPeriod;
+  protected readonly paidLine = paidLine;
   protected readonly paidOn = paidOn;
   protected readonly voidedOn = voidedOn;
   protected dueTag(invoice: ParentInvoice) {

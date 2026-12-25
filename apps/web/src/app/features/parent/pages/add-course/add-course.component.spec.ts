@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { computed, signal } from '@angular/core';
 import { ActivatedRoute, provideRouter } from '@angular/router';
@@ -163,6 +164,15 @@ describe('AddCourseComponent（家長端加選課程）', () => {
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   };
+
+  it('希望開始日最早選台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(AddCourseComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
 
   describe('卡片', () => {
     it('不顯示課程封面（擁有者 12-08）', async () => {

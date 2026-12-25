@@ -278,6 +278,26 @@ export class AuthService {
     await this.loadProfile();
   }
 
+  /** 自己的家長身分有沒有掛孩子（有就不能自己關）；讀不到回 null（#3278） */
+  async parentHasChildren(): Promise<boolean | null> {
+    return firstValueFrom(
+      this.http.get<{ hasChildren: boolean }>(`${environment.apiUrl}/api/me/parent-identity`, {
+        withCredentials: true,
+      }),
+    ).then(
+      (r) => r.hasChildren,
+      () => null,
+    );
+  }
+
+  /** 關閉自己的家長身分（#3278）；成功後重讀 `/api/me`。失敗照樣丟出 HttpErrorResponse */
+  async closeParentIdentity(): Promise<void> {
+    await firstValueFrom(
+      this.http.delete(`${environment.apiUrl}/api/me/parent-identity`, { withCredentials: true }),
+    );
+    await this.loadProfile();
+  }
+
   /**
    * 把使用者交給 LINE／Google。成功的話瀏覽器會被導走，這個 Promise 不會 resolve 到有意義的東西。
    *

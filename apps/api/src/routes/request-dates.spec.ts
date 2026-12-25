@@ -15,20 +15,6 @@ const NOT_A_DATE: Record<string, string> = {
   'GET /api/classes/{id}/sessions/preview excludeDates': '逗號分隔的多個日期，只拿來比對、不進 DB',
 };
 
-/** 收費類（保留類）另外一張改；改好就從這裡拿掉 */
-const BILLING_LATER = new Set([
-  'POST /api/billing-periods startDate',
-  'POST /api/billing-periods endDate',
-  'PUT /api/billing-periods/{id} startDate',
-  'PUT /api/billing-periods/{id} endDate',
-  'POST /api/billing-runs dueDate',
-  'POST /api/billing-runs/preview dueDate',
-  'POST /api/invoices/{id}/payments paidAt',
-  'POST /api/invoices/payments/batch paidAt',
-  'POST /api/session-packs purchasedAt',
-  'POST /api/session-packs expiresAt',
-]);
-
 const DATE_NAME = /(^from|^to|[dD]ates?|[bB]irthday|[dD]ay|From|To|At)$/;
 
 type Def = {
@@ -89,15 +75,14 @@ describe('請求的日期欄位擋掉不存在的日子（#3356）', () => {
 
   it('例外清單裡的欄位都還在（改名或刪掉就要跟著拿掉）', () => {
     const names = new Set(fields.map((f) => f.name));
-    expect([...Object.keys(NOT_A_DATE), ...BILLING_LATER].filter((n) => !names.has(n))).toEqual([]);
+    expect(Object.keys(NOT_A_DATE).filter((n) => !names.has(n))).toEqual([]);
   });
 
-  it.each(
-    fields
-      .filter((f) => !(f.name in NOT_A_DATE) && !BILLING_LATER.has(f.name))
-      .map((f) => [f.name, f] as const),
-  )('%s', (_name, { schema, path }) => {
-    expect(rejects(schema, path, '2026-02-28')).toBe(false);
-    expect(rejects(schema, path, '2026-02-30')).toBe(true);
-  });
+  it.each(fields.filter((f) => !(f.name in NOT_A_DATE)).map((f) => [f.name, f] as const))(
+    '%s',
+    (_name, { schema, path }) => {
+      expect(rejects(schema, path, '2026-02-28')).toBe(false);
+      expect(rejects(schema, path, '2026-02-30')).toBe(true);
+    },
+  );
 });

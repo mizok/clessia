@@ -36,7 +36,7 @@ import {
   type ScheduleSplitDialogData,
 } from './schedule-split-dialog/schedule-split-dialog.component';
 import type { Schedule, SplitScheduleResult } from '@core/classes.service';
-import { taipeiDateString } from '@core/system-clock.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { GRADE_LEVELS, GRADE_LEVEL_LABELS } from '@core/students.service';
 import { rangesOverlap, shortDate } from '@shared/utils/schedule-effective.util';
 
@@ -237,7 +237,7 @@ export class ClassFormDialogComponent {
   // 原生 date 欄位（A6 `.acset__in`）：值是 `yyyy-MM-dd`，空字串＝不限
   protected readonly startDate = signal<string>(this.cls()?.startDate ?? '');
   protected readonly endDate = signal<string>(this.cls()?.endDate ?? '');
-  private readonly today = taipeiDateString(Date.now());
+  private readonly today = inject(SystemClockService).todayTaipei();
   /** 原開始日期在過去：允許保留但不能選更早；否則限今天（字串比較，`yyyy-MM-dd` 可直接比） */
   protected readonly startDateMin = computed(() => {
     const original = this.cls()?.startDate;
