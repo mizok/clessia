@@ -49,7 +49,8 @@ function fakePool(pending: Row[], fail?: RegExp, digests = 0) {
       if (digests > 0) {
         if (/FROM organizations o\n/.test(sql))
           return { rows: [{ org_id: 'o1', overdue: true, unbilled: false }], rowCount: 1 };
-        if (/HAVING bool_or/.test(sql))
+        if (/WITH members AS/.test(sql))
+          // 收件人（staff-digests 的 RECIPIENTS_SQL）
           return {
             rows: [
               { org_id: 'o1', user_id: 'u1', roles: ['admin'], permissions: ['*'], campus_ids: [] },
