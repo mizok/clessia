@@ -1050,13 +1050,13 @@ const BillingChangePlanSchema = z
         invoiceNo: z.string().nullable(),
         oldTotal: z.number().int(),
         newTotal: z.number().int(),
-        dueDate: z.string().nullable(),
+        dueDate: z.string().date().nullable(),
         note: z.string().nullable(),
         reported: z.boolean(),
       })
       .nullable(),
     /** 付過錢的：新方式從哪天起算 */
-    from: z.string().nullable(),
+    from: z.string().date().nullable(),
     sessionsLeft: z.number().int().nullable(),
   })
   .openapi('BillingChangePlan');
