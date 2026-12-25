@@ -224,7 +224,8 @@ export function createChildDb(
      * 扣不扣由呼叫端交給 `remainingSessions`，規則不在這裡。
      *
      * 為什麼是 childDb 的能力：`session_packs` 沒有學生欄，套不上 `from()` 的 scope；pool 是沒綁 scope 的原始連線，
-     * 所以先驗孩子在 scope 內，SQL 再用 `enrollments.student_id` 把報名綁回這個孩子。不在 scope、沒有 pool → `error`。
+     * 所以先驗孩子在 scope 內，SQL 再用 `enrollments.student_id` 把報名綁回這個孩子。不在 scope、沒有 pool 各回各的 `error`。
+     * pool 是 `createChildDb` 的第四個參數（正式由 auth middleware 帶 `auth.pool`）；契約替身自己建 childDb 時要跟著傳，否則這支一定錯。
      */
     async sessionPackBalances(
       studentId: string,
@@ -235,9 +236,11 @@ export function createChildDb(
     }> {
       const rows = new Map<string, { purchased: number; statuses: AttendanceStatus[] }>();
       if (enrollments.length === 0) return { rows, error: null };
-      if (!writableIds.includes(studentId) || !pool) {
-        return { rows, error: new Error('沒有這個孩子的權限或沒有 pg pool') };
+      // 兩種擋法分開寫（#3382 退件：合在一起看不出是哪一個）
+      if (!writableIds.includes(studentId)) {
+        return { rows, error: new Error('孩子不在這個家長的範圍內') };
       }
+      if (!pool) return { rows, error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
       try {
         const { rows: packs } = await pool.query(
           `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased
