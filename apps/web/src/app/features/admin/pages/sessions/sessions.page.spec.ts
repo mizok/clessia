@@ -690,6 +690,27 @@ describe('SessionsPage', () => {
       );
       expect(c().picking()).toBe(false);
       expect(c().selectedIds().size).toBe(0);
+
+      // #3229：恢復上課時出席沒補到的人數也要講
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      open.mockReturnValueOnce({
+        onClose: of({
+          action: 'applied',
+          mode: 'uncancel',
+          updated: 3,
+          skipped: 0,
+          attendanceBackfillFailed: 4,
+        }),
+      });
+      c().chooseBatchAction('uncancel');
+      expect(add).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          severity: 'warn',
+          detail: '已恢復上課 3 堂。4 位出席回補失敗，請重刷或補點。',
+        }),
+      );
     });
 
     it('收起面板留在批次模式；面板不再有條件或清單（不另外查課）', async () => {
@@ -1665,6 +1686,22 @@ describe('SessionsPage', () => {
       expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已恢復上課' }));
     });
 
+    // #3229：課恢復了，但刷過卡的學生出席沒補到 —— 不能只說成功
+    it.each([
+      [2, '國二英文 B 班 12/1 19:00：2 位出席回補失敗，請重刷或補點。'],
+      [null, '國二英文 B 班 12/1 19:00：有學生出席回補失敗，請重刷或補點。'],
+    ])('恢復成功但回補失敗 %s 位 → warn 提示寫下一步', (attendanceBackfillFailed, detail) => {
+      open(true);
+      vi.spyOn(actions(), 'uncancelSingle').mockReturnValue(
+        of({ attendanceBackfillFailed }) as never,
+      );
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'warn', summary: '已恢復上課', detail }),
+      );
+    });
+
     // #2646 二讀：失敗要帶原因（ui-wording「操作失敗」）
     it.each([
       [{ status: 0, error: null }, '連不上伺服器，恢復上課沒有完成。檢查網路後再試一次。'],
@@ -1898,6 +1935,19 @@ describe('SessionsPage', () => {
       .find((i) => i.label === '管理出勤狀況');
 
     expect(item?.disabled).toBe(false);
+
+    // 停課前就有出勤事件的堂：eventId 還在，一樣不能點名（API 409，#3229）
+    (
+      component as unknown as { contextSession: { set: (value: Session) => void } }
+    ).contextSession.set({ ...unknown_, eventId: 'ev-1', status: 'cancelled' });
+    const cancelled = (
+      component as unknown as {
+        contextMenuItems: () => Array<{ label?: string; disabled?: boolean }>;
+      }
+    )
+      .contextMenuItems()
+      .find((i) => i.label === '管理出勤狀況');
+    expect(cancelled?.disabled).toBe(true);
   });
 
   it('syncs session list attendance summary after attendance dialog saves', () => {

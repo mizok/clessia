@@ -22,7 +22,7 @@
       <!-- A6 class.html `.open__title .tag`：1.5px 內框線（band-rule）、13px／600 -->
       <span
         class="ml-3 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 align-middle text-md leading-[1.4] font-semibold tracking-normal whitespace-nowrap text-band-ink shadow-[inset_0_0_0_1.5px_var(--band-rule)]"
-        >{{ c.isActive ? '開班中' : '已停班' }}</span
+        >{{ endedOn() ? '已結束（' + endedOn() + '）' : c.isActive ? '開班中' : '已停班' }}</span
       >
     } @else if (loading()) {
       <span
@@ -127,17 +127,19 @@
           課表
         </button>
       </nav>
-      <!-- A6 `.tbar__act`：產生課堂（班級沒在開時 aria-disabled，按了說明原因）＋ ⋮（編輯班級、停用、課堂管理） -->
-      <div class="flex flex-wrap items-center gap-2 wide:ml-auto">
-        <button
-          type="button"
-          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:text-zinc-500 wide:h-9"
-          [attr.aria-disabled]="c.isActive ? null : 'true'"
-          data-testid="generate-sessions"
-          (click)="openGenerate()"
-        >
-          產生課堂
-        </button>
+      <!-- A6 `.tbar__act`：產生課堂（班級沒在開時 aria-disabled，按了說明原因；已結束就不放，#3413）＋ ⋮（編輯班級、停用、課堂管理） -->
+      <div class="flex flex-wrap items-center gap-2 wide:ml-auto" [class.ml-auto]="endedOn()">
+        @if (!endedOn()) {
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:text-zinc-500 wide:h-9"
+            [attr.aria-disabled]="c.isActive ? null : 'true'"
+            data-testid="generate-sessions"
+            (click)="openGenerate()"
+          >
+            產生課堂
+          </button>
+        }
         <button
           type="button"
           class="inline-flex h-11 w-12 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9 wide:w-10"
@@ -164,7 +166,14 @@
             {{ enrollments().length }} 位學生
           </h2>
           <span class="text-md text-zinc-600 tabular-nums">上限 {{ c.maxStudents }} 人</span>
-          @if (c.isActive) {
+          @if (endedOn(); as date) {
+            <p
+              class="m-0 w-full text-md text-zinc-600 wide:ml-auto wide:w-auto"
+              data-testid="class-ended"
+            >
+              這班 {{ date }} 已結束，不能再加學生
+            </p>
+          } @else if (c.isActive) {
             <div class="flex w-full flex-wrap gap-2 wide:ml-auto wide:w-auto">
               <button
                 type="button"
@@ -198,7 +207,9 @@
               illustration="no-students"
               title="還沒有學生。"
               [description]="
-                c.isActive ? '用上面的「加入學生」「複製名單」或「Excel 匯入」加進來。' : undefined
+                c.isActive && !endedOn()
+                  ? '用上面的「加入學生」「複製名單」或「Excel 匯入」加進來。'
+                  : undefined
               "
             />
           } @else {

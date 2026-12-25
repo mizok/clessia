@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
-import type { CreateLeaveInput } from '@core/leave.service';
+import type { CreateLeaveInput, LeavePreview } from '@core/leave.service';
 
 /** 三態，跟系統的既有出勤狀態一致——**沒有「遲到」**，全系統從來沒有這個狀態 */
 export type ParentAttendanceStatus = 'present' | 'absent' | 'on_leave';
@@ -172,5 +172,10 @@ export class ParentAttendanceService {
    */
   createLeave(body: CreateLeaveInput): Observable<ParentLeaveCreated> {
     return this.http.post<ParentLeaveCreated>(`${environment.apiUrl}/api/me/leaves`, body);
+  }
+
+  /** 超過 14 天的假送出前先問會請掉幾堂（#3363）；錯誤碼同 `createLeave` */
+  previewLeave(body: CreateLeaveInput): Observable<LeavePreview> {
+    return this.http.post<LeavePreview>(`${environment.apiUrl}/api/me/leaves/preview`, body);
   }
 }

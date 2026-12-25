@@ -64,7 +64,7 @@ import {
              原本會蓋過它 —— 開了「減少動態」照樣淡 140ms（#1641 5b 錄影抓到） -->
         <!-- inert：滑鼠和鍵盤都碰不到舊內容（不只 pointer-events —— 審核席 #1648） -->
         <div
-          class="reload-veil__body motion-safe:[transition:opacity_200ms_var(--arrive)] [.reload-veil--stale>&]:opacity-40 motion-safe:[.reload-veil--stale>&]:[transition:opacity_140ms_var(--leave)]"
+          class="reload-veil__body motion-safe:[transition:opacity_var(--motion-enter)_var(--arrive)] [.reload-veil--stale>&]:opacity-40 motion-safe:[.reload-veil--stale>&]:[transition:opacity_var(--motion-exit)_var(--leave)]"
           [inert]="phase() === 'stale'"
         >
           <ng-content />

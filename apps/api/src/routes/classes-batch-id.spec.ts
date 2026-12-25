@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
+import { restBackedSessionBatchPool } from '../test-utils/rest-backed-session-batch-pool';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 
 import classesApp from './classes';
@@ -51,6 +52,8 @@ function createApp(status = 'scheduled') {
     if (q.table === 'sessions' && has('update') && has('select')) {
       return { data: [S1, S2].map((id) => ({ id })) };
     }
+    // `.not('event_id', 'is', null)`：這幾堂都沒有出勤事件（復課回補由契約守，#3229）
+    if (q.table === 'sessions' && has('not')) return { data: [] };
     if (q.table === 'sessions' && !has('update') && !byDate) {
       return {
         data: [S1, S2].map((id) => ({
@@ -96,6 +99,8 @@ function createApp(status = 'scheduled') {
   app.use('/api/*', async (c, next) => {
     const ctx = c as unknown as { set: (k: string, v: unknown) => void };
     ctx.set('supabase', supabase);
+    // 批次改時間走池（#3238）：替身把 SQL 翻回同一個 supabase 替身的 REST 呼叫
+    ctx.set('auth', { pool: restBackedSessionBatchPool(supabase) });
     ctx.set('orgId', 'org-1');
     ctx.set('userId', 'user-1');
     ctx.set('roles', ['admin']);

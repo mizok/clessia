@@ -364,7 +364,8 @@ run('帳務作業看分校範圍（#2493）', () => {
     const r = await call('all', 'POST', '', { periodMonth: '2026-03' });
     expect(r.status).toBe(200);
     expect(r.body['invoicesCreated']).toBe(1);
-    expect(await march(fx.sX)).toEqual(['meal:1', 'tuition:1']);
+    // 乙 3 月的餐在上一條開 5 月時就一起補收了（R13 A，#3248），這裡只補學費
+    expect(await march(fx.sX)).toEqual(['tuition:1']);
     expect(await march(fx.sA)).toEqual(['meal:1', 'tuition:1']);
     expect(await stamped(fx.sX)).toBe(2);
   });

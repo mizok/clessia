@@ -325,17 +325,19 @@ describe('StudentPickerDialogComponent', () => {
       );
     });
 
-    it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
-      '伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認頁',
-      (code) => {
-        enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
-          throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
-        );
-        const c = pickWithPlan('student-1');
-        c['confirm']();
-        expect(c['confirmError']()).toBe('伺服器說的下一步');
-        expect(c['step']()).toBe('reviewing');
-      },
-    );
+    it.each([
+      'CLASS_ENDED',
+      'NO_BILLING_PERIOD',
+      'ZERO_AMOUNT_NOTE_REQUIRED',
+      'INVALID_FEE_TEMPLATE',
+    ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認頁', (code) => {
+      enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
+        throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
+      );
+      const c = pickWithPlan('student-1');
+      c['confirm']();
+      expect(c['confirmError']()).toBe('伺服器說的下一步');
+      expect(c['step']()).toBe('reviewing');
+    });
   });
 });
