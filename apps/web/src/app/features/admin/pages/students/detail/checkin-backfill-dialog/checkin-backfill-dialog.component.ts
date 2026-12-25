@@ -31,8 +31,20 @@ interface CampusGroup {
   readonly name: string;
   /** 那天這校已經有到班（再送只會補記勾的堂，已有紀錄的不覆蓋） */
   readonly came: boolean;
-  readonly sessions: ReadonlyArray<{ readonly sessionId: string; readonly label: string }>;
+  readonly sessions: ReadonlyArray<{
+    readonly sessionId: string;
+    readonly label: string;
+    /** 已有人工紀錄（#3294）：補登不會改它，標出來、不給勾 */
+    readonly note: string | null;
+  }>;
 }
+
+/** 已有人工出勤紀錄的堂旁邊那句（#3294）：補登不覆蓋人工紀錄（#3227），要改得到點名 */
+const RECORDED_NOTE: Record<'present' | 'absent' | 'on_leave', string> = {
+  absent: '老師記了缺席，要改請到點名',
+  present: '已出席',
+  on_leave: '已請假',
+};
 
 /**
  * 行政補登到班（#3283，走查六 R1／R6）：選一天（不能選未來）、列那天他在日到班分校的課、預設全勾，
@@ -72,15 +84,19 @@ export class CheckinBackfillDialogComponent {
         .map((s) => ({
           sessionId: s.sessionId,
           label: [s.startTime, s.className].filter(Boolean).join(' '),
+          note: s.attendance ? RECORDED_NOTE[s.attendance] : null,
         }));
       return sessions.length > 0
         ? [{ campusId: c.campusId, name: c.name, came: day?.state === 'came', sessions }]
         : [];
     }),
   );
-  /** 換日期就回到全勾 */
+  /** 換日期就回到全勾（已有人工紀錄的除外，#3294） */
   protected readonly picked = linkedSignal<ReadonlySet<string>>(
-    () => new Set(this.groups().flatMap((g) => g.sessions.map((s) => s.sessionId))),
+    () =>
+      new Set(
+        this.groups().flatMap((g) => g.sessions.filter((s) => !s.note).map((s) => s.sessionId)),
+      ),
   );
 
   protected readonly saving = signal(false);
@@ -89,6 +105,8 @@ export class CheckinBackfillDialogComponent {
     if (!this.date()) return '選他到班的那天';
     if (this.date() > this.today()) return '不能補登未來的日期';
     if (this.groups().length === 0) return '那天沒有他在日到班分校的課';
+    if (this.groups().every((g) => g.sessions.every((s) => s.note)))
+      return '那天的課都已經有出勤紀錄，要改請到點名';
     if (this.picked().size === 0) return '至少勾一堂';
     return null;
   });
