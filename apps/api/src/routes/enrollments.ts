@@ -7,6 +7,7 @@ import type { AppEnv } from '../index';
 import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import {
   checkEnrollmentPreconditions,
+  endedError,
   findClassInScope,
   findEnrollmentInScope,
 } from './enrollments/validation';
@@ -49,7 +50,11 @@ import {
 } from '../lib/withdraw-settlement';
 import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
-import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from '../lib/session-roster';
+import {
+  CURRENT_ENROLLMENT_STATUSES,
+  classEndedError,
+  currentEnrollmentOr,
+} from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -782,6 +787,8 @@ app.openapi(
       switch (preconditions.error.code) {
         case 'CLASS_NOT_FOUND':
           return c.json({ error: preconditions.error.message, code: 'CLASS_NOT_FOUND' }, 404);
+        case 'CLASS_ENDED':
+          return c.json({ error: preconditions.error.message, code: 'CLASS_ENDED' }, 400);
         case 'SERVER_ERROR':
           return c.json({ error: preconditions.error.message, code: 'SERVER_ERROR' }, 500);
       }
@@ -834,6 +841,8 @@ app.openapi(
     switch (r.status) {
       case 'not-found':
         return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(r.endDate), 400);
       case 'over-quota':
         return c.json(
           {
@@ -1709,6 +1718,8 @@ app.openapi(
       switch (preconditions.error.code) {
         case 'CLASS_NOT_FOUND':
           return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
+        case 'CLASS_ENDED':
+          return c.json({ error: preconditions.error.message, code: 'CLASS_ENDED' }, 400);
         case 'SERVER_ERROR':
           return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
       }
@@ -1751,6 +1762,8 @@ app.openapi(
     switch (outcome.status) {
       case 'not-found':
         return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(outcome.endDate), 400);
       case 'over-quota':
         // 帶數字才有辦法告訴使用者超了幾個 —— 只說「已達上限」等於要他自己去數
         return c.json(
@@ -2112,6 +2125,8 @@ app.openapi(
     switch (outcome.status) {
       case 'not-found':
         return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
+      case 'class-ended':
+        return c.json(classEndedError(outcome.endDate), 400);
       case 'over-quota':
         return c.json({ error: '人數已達上限', code: 'OVER_QUOTA' }, 400);
       case 'invalid-fee-template':
@@ -2163,6 +2178,10 @@ app.openapi(
         content: { 'application/json': { schema: BatchMatchResponseSchema } },
         description: 'OK',
       },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '班已結束（CLASS_ENDED）',
+      },
       404: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: 'Class not found',
@@ -2189,6 +2208,8 @@ app.openapi(
 
     if (classError) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
     if (!classData) return c.json({ error: 'CLASS_NOT_FOUND' }, 404);
+    const ended = endedError(classData);
+    if (ended) return c.json(ended, 400);
 
     const { data: enrolled, error: enrolledError } = await supabase
       .from('enrollments')

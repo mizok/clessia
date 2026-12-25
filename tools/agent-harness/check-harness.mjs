@@ -34,6 +34,7 @@ import { blankComments } from './lib/comments.mjs';
 import { inlineCarriers, inlineStyles, inlineTemplate } from './lib/inline-carriers.mjs';
 import { ariaIconButtonViolations } from './lib/aria-icon-button.mjs';
 import { hoverUnderlineIconViolations } from './lib/hover-underline-icon.mjs';
+import { motionLiteralViolations } from './lib/motion-literal.mjs';
 import { recordScope, collectedScopes, diffScopes } from './lib/scan-scope.mjs';
 import { definedClasses, unstyledInteractive } from './lib/orphan-class.mjs';
 import { guardedParamNames, unguardedCampusParams } from './lib/campus-param-guard.mjs';
@@ -2392,6 +2393,28 @@ function checkHoverUnderlineIcon() {
 }
 
 checkHoverUnderlineIcon();
+
+// ── 動態時長走 token（#3201）：超過 150ms 的字面時長就紅 ────────────────────────────────
+function checkMotionLiteral() {
+  const webSrc = join(ROOT, 'apps/web/src');
+  if (!existsSync(webSrc)) return;
+  const files = ['.css', '.scss', '.html', '.ts']
+    .flatMap((ext) => walk(webSrc, ext))
+    // index.html 的開機畫面先於 styles.css，讀不到 token
+    .filter((f) => !f.endsWith('.spec.ts') && f !== join(webSrc, 'index.html'))
+    .map((f) => ({
+      path: f.slice(ROOT.length + 1).replace('apps/web/src/', ''),
+      text: readFileSync(f, 'utf8'),
+    }));
+  for (const v of motionLiteralViolations(files)) {
+    fail(
+      `${v.path} 寫死了動態時長 —— 用 styles.css 的 --motion-*（TS 用 motionMs()），不然 --motion-scale 調不到它` +
+        `（#3201，kb/wiki/architecture/motion.md）：${v.snippet}`,
+    );
+  }
+}
+
+checkMotionLiteral();
 
 // ── A23. 對 org 表的 update / delete 要帶 `org_id`（c1，#966 B 批）───────────────────────
 //
