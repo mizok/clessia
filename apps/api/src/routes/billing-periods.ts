@@ -186,7 +186,7 @@ function countOverlappingEnrollments(
     .eq('status', 'active')
     .eq('billing_mode', 'period')
     .eq('fee_templates.calendar_id', period.calendar_id)
-    .lte('effective_from', period.end_date)
+    .lte('billable_from', period.end_date)
     .or(`effective_to.is.null,effective_to.gte.${period.start_date}`);
   return applyCampusFilter(query, 'classes.campus_id', scope);
 }

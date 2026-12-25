@@ -1,3 +1,4 @@
+import { getCurrentTaipeiDateString } from './taipei-date';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
@@ -243,18 +244,19 @@ export function createChildDb(
       if (!pool) return { rows, error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
       try {
         const { rows: packs } = await pool.query(
-          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased
+          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
+                  case when e.billing_mode = 'session_pack' then e.billing_from::text end as since
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
+              and (sp.closed_on is null or sp.closed_on > $4::date)
             where e.org_id = $1 and e.student_id = $2 and e.id = any($3::uuid[])
             group by e.id`,
-          [orgId, studentId, enrollments.map((e) => e.id)],
+          [orgId, studentId, enrollments.map((e) => e.id), getCurrentTaipeiDateString()],
         );
         const purchased = new Map(
-          (packs as Array<{ enrollment_id: string; purchased: number }>).map((r) => [
-            r.enrollment_id,
-            r.purchased,
-          ]),
+          (packs as Array<{ enrollment_id: string; purchased: number; since: string | null }>).map(
+            (r) => [r.enrollment_id, r],
+          ),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
@@ -263,8 +265,9 @@ export function createChildDb(
             orgId,
             classId: e.classId,
             studentId,
+            since: purchased.get(e.id)!.since,
           });
-          rows.set(e.id, { purchased: purchased.get(e.id)!, statuses });
+          rows.set(e.id, { purchased: purchased.get(e.id)!.purchased, statuses });
         }
         return { rows, error: null };
       } catch (error) {

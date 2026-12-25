@@ -146,7 +146,12 @@ run('復課回補出勤（#3229）', () => {
   };
   /** 扣堂算式讀的出席數（停課的堂不算） */
   const attended = (studentId: string) =>
-    attendanceStatusesViaSql(pool!, { orgId: ctx.orgId, classId: fx.dailyClass, studentId });
+    attendanceStatusesViaSql(pool!, {
+      orgId: ctx.orgId,
+      classId: fx.dailyClass,
+      studentId,
+      since: null,
+    });
   /** `課堂開始時間 學生 狀態`，照字典序 */
   const records = async () =>
     (
