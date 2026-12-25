@@ -55,7 +55,11 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
             resolve({
               data:
                 table === 'meal_records'
-                  ? settled.map((id) => ({ student_id: id, ordered: true, invoice_item_id: 'item' }))
+                  ? settled.map((id) => ({
+                      student_id: id,
+                      ordered: true,
+                      invoice_item_id: 'item',
+                    }))
                   : // #966 B4：寫入前驗學生屬於本 org —— 兩個學生都在
                     table === 'students'
                     ? [{ id: STUDENT_A }, { id: STUDENT_B }]

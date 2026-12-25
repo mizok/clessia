@@ -267,6 +267,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     expect(status).toBe(200);
     expect(body).toEqual({
       students: 1, // 月繳甲（學費＋餐費）；續課處理中不擋月 run
+      invoices: 1,
       tuitionEnrollments: 1,
       tuitionTotal: 1000,
       mealRecords: 2, // 不收費的那份、已開進帳單的那份都不算

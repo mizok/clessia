@@ -304,7 +304,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
     )[0]!.n;
 
   it('明細指名別校報名：受限 C1 對一校生的單加 C2 的學費 → 404 REFERENCE_NOT_FOUND、明細數不變；開單同理', async () => {
-    // 單本身在範圍內（一校生），擋下它的是 hasEnrollmentOutOfScope（#1381）
+    // 單本身在範圍內（一校生），擋下它的是明細那班的分校（#1381）
     const tuition = {
       type: 'tuition',
       enrollmentId: fx.e2,

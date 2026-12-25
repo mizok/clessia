@@ -458,10 +458,15 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
 
   /** 帳單頁色面「9 月開出」：同一批列餵給 /api/invoices/summary */
   async function paymentsPageBilled(campusId: string) {
+    let list = rows;
     const page: Record<string, unknown> = {
-      then: (resolve: (v: unknown) => unknown) => resolve({ data: rows, error: null }),
+      then: (resolve: (v: unknown) => unknown) => resolve({ data: list, error: null }),
+      in: (_column: string, campuses: string[]) => {
+        list = list.filter((r) => campuses.includes(r.campus_id));
+        return page;
+      },
     };
-    for (const op of ['select', 'eq', 'in', 'order', 'range']) page[op] = () => page;
+    for (const op of ['select', 'eq', 'order', 'range']) page[op] = () => page;
     const app = new Hono();
     app.use('*', async (c, next) => {
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
