@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { Subject, of, throwError } from 'rxjs';
+import { NEVER, Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { ChildScopeService } from '@core/child-scope.service';
@@ -230,6 +230,50 @@ describe('GradesComponent', () => {
     expect(empty.querySelector('[data-testid="band-skeleton"]')).toBeNull();
     expect(empty.querySelector('.grades__stats')).toBeNull();
     expect(empty.querySelector('.grades__filters')).toBeNull();
+  });
+
+  describe('分頁常駐（#3195）', () => {
+    const withOne: ParentScoreListResponse = {
+      data: [record()],
+      meta: { total: 1, page: 1, pageSize: 100, recentCount: 1, periods: [] },
+    };
+
+    it('resume：安靜重讀一次——成績留著、色面不回骨架', () => {
+      createComponent(withOne);
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      listMock.mockReturnValue(NEVER); // 重讀還沒回的那段
+      listMock.mockClear();
+      fixture.componentInstance.onTabPause();
+      fixture.componentInstance.onTabResume();
+      fixture.detectChanges();
+      expect(listMock).toHaveBeenCalledTimes(1);
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="band-skeleton"]')).toBeNull();
+      expect(el.querySelector('.grades__stats dd')?.textContent?.replace(/\s/g, '')).toBe('1筆');
+    });
+
+    it('resume 重讀失敗：留著舊成績，不換成讀不到', () => {
+      createComponent(withOne);
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      const before = (fixture.nativeElement as HTMLElement).textContent;
+      listMock.mockReturnValue(throwError(() => new Error('boom')));
+      fixture.componentInstance.onTabResume();
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).textContent).toBe(before);
+    });
+
+    it('離開期間換了孩子：回來讀的是新孩子', () => {
+      createComponent(withOne);
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      fixture.componentInstance.onTabPause();
+      activeChildId.set('child-2');
+      fixture.componentInstance.onTabResume();
+      fixture.detectChanges();
+      expect(listMock.mock.calls.at(-1)![0]).toMatchObject({ childId: 'child-2' });
+    });
   });
 
   it('依課程分組顯示；段考（沒有班）歸「學校段考」放最後', () => {

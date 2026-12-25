@@ -394,6 +394,23 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await record(fx.pastEvent)).toMatchObject({ status: 'present' });
   });
 
+  it('#3256 那堂下課後才刷的卡：刪假後不算出席；還沒下課的算（#3227）', async () => {
+    const cardAt = (time: string) =>
+      q('update daily_checkins set checked_in_at = $2::timestamptz where org_id = $1', [
+        ctx.orgId,
+        `${PAST}T${time}:00+08:00`,
+      ]);
+    let id = await leaveThenCard();
+    await cardAt('19:00');
+    expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+    await removeLeave();
+    expect(await record(fx.pastEvent)).toBeNull();
+
+    id = await leaveThenCard();
+    await cardAt('18:59');
+    expect(await impactOf(id)).toEqual({ clearCount: 0, restoreCount: 0, presentCount: 1 });
+  });
+
   it('#3256 沒刷卡、或隨堂點名分校：刪假後沒有紀錄', async () => {
     let id = await leaveThenCard(false);
     expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });

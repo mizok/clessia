@@ -370,6 +370,8 @@ export class StaffPage implements OnInit {
 
   /** 開場副行：N 位管理員 · N 位老師（N 位身兼兩者） · N 位還沒登入過（ST6；0 位不寫，同 A6） */
   protected readonly openSub = computed(() => {
+    // 讀不到就不寫數字：預設的 0 位會被讀成「沒有人」（#3220）
+    if (this.loading() || this.loadFailed()) return '';
     const s = this.summary();
     const both = s.multiRoleCount > 0 ? `（${s.multiRoleCount} 位身兼兩者）` : '';
     const invited = s.neverLoggedInCount > 0 ? ` · ${s.neverLoggedInCount} 位還沒登入過` : '';
