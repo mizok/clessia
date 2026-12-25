@@ -119,7 +119,10 @@ export class PullToRefreshDirective {
     ind.dataset['pull'] = spinning ? 'refreshing' : String(Math.round(pull));
     ind.style.opacity = String(Math.min(1, pull / PULL_THRESHOLD_PX));
     ind.style.transform = `translateY(${pull - 40}px)`;
-    ind.style.transition = pull === 0 || spinning ? 'transform 200ms, opacity 200ms' : 'none';
+    ind.style.transition =
+      pull === 0 || spinning
+        ? 'transform var(--motion-enter), opacity var(--motion-enter)'
+        : 'none';
     this.icon!.classList.toggle('pi-spin', spinning);
     this.icon!.style.transform = spinning ? '' : `rotate(${pull * 4}deg)`;
   }

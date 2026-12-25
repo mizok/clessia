@@ -5,12 +5,11 @@ import { Router } from '@angular/router';
 
 import { SWIPE_DIR_INFO, TAB_PAGER_INFO } from '@core/route-transition';
 import { TabReuseStrategy } from '@core/tab-reuse.strategy';
-import {
-  SETTLE_MAX_MS,
-  SETTLE_MIN_MS,
-  TabSwipeDirective,
-  settleMotion,
-} from './tab-swipe.directive';
+import { MOTION_BASE_MS } from '@shared/utils/motion.util';
+import { TabSwipeDirective, settleMotion } from './tab-swipe.directive';
+
+const SETTLE_MIN_MS = MOTION_BASE_MS['--motion-settle-min'];
+const SETTLE_MAX_MS = MOTION_BASE_MS['--motion-settle-max'];
 
 const TABS = [
   { route: '/admin/dashboard', label: '儀表板' },
@@ -377,6 +376,79 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(router.navigateByUrl).toHaveBeenCalledTimes(1);
     });
 
+    describe('滑完之前手指又碰了（#3201：吸附放慢後，那段時間的操作不能被吞）', () => {
+      /** 換到新頁：殼的 (attach) 會呼叫 settle */
+      const arrives = () =>
+        router.navigateByUrl.mockImplementation((url) => {
+          router.url = url;
+          host.swipe().settle();
+          return Promise.resolve(true);
+        });
+
+      it('馬上收尾換頁，不等動畫；之後不會再導航一次蓋掉使用者點的', async () => {
+        arrives();
+        swipe(-60);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(router.navigateByUrl).not.toHaveBeenCalled();
+        ptr('pointerdown', el, 200, 760); // main 外面（底部列）
+        await vi.advanceTimersByTimeAsync(0);
+        expect(wentTo()).toEqual([['/admin/students', 'next']]);
+        await finish();
+        expect(router.navigateByUrl).toHaveBeenCalledTimes(1);
+      });
+
+      it('那一碰接成下一次滑動：連滑兩次＝換兩頁', async () => {
+        arrives();
+        const capture = vi.fn();
+        Object.assign(main(), { setPointerCapture: capture });
+        Object.assign(document, { elementFromPoint: () => q('row') });
+        swipe(-60);
+        await vi.advanceTimersByTimeAsync(50);
+        ptr('pointerdown', layer()!, 200, 300, 'touch', 1000, 2);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(capture).toHaveBeenCalledWith(2);
+        ptr('pointermove', main(), 140, 300, 'touch', 1000, 2);
+        expect(tx(main())).toBe(-60);
+        ptr('pointerup', main(), 140, 300, 'touch', 0, 2);
+        await finish();
+        expect(wentTo().map((c) => c[0])).toEqual(['/admin/students', '/admin/sessions']);
+      });
+
+      it('手指已經放開（點一下）：只收尾，不當成滑動', async () => {
+        arrives();
+        Object.assign(main(), {
+          setPointerCapture: () => {
+            throw new DOMException('', 'NotFoundError');
+          },
+        });
+        swipe(-60);
+        await vi.advanceTimersByTimeAsync(50);
+        ptr('pointerdown', layer()!, 200, 300);
+        await vi.advanceTimersByTimeAsync(0);
+        ptr('pointermove', main(), 100, 300);
+        expect(tx(main())).toBeNull();
+      });
+
+      it('那一下的 click 不會被當成滑完的 click 吞掉', async () => {
+        arrives();
+        const clicked = vi.fn();
+        q('row').addEventListener('click', clicked);
+        swipe(-60);
+        await vi.advanceTimersByTimeAsync(50);
+        ptr('pointerdown', layer()!, 200, 300);
+        q('row').click();
+        expect(clicked).toHaveBeenCalledTimes(1);
+      });
+
+      it('滑動期間預覽層接得到手指（穿到外框的話點擊沒有對象）；拖動中不接', () => {
+        ptr('pointerdown', q('row'), 300, 300);
+        ptr('pointermove', q('row'), 200, 300);
+        expect(layer()!.style.pointerEvents).toBe('none');
+        ptr('pointerup', q('row'), 200, 300, 'touch', 0);
+        expect(layer()!.style.pointerEvents).toBe('auto');
+      });
+    });
+
     it('滑完導航中第二指的 pointercancel：main 不被拉回（只認起手那根）', async () => {
       router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
       swipe(-60);
@@ -468,18 +540,35 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(main().style.transform).toBe('');
     });
 
-    it('放手時長依速度：快甩短（150）、慢放長（300），中間照「距離／速度」', () => {
+    it('放手時長依速度：快甩短（300）、慢放長（540），中間照「距離／速度」', () => {
       expect(settleMotion(300, 10).ms).toBe(SETTLE_MIN_MS);
       expect(settleMotion(300, 0).ms).toBe(SETTLE_MAX_MS);
       expect(settleMotion(300, 0.01).ms).toBe(SETTLE_MAX_MS);
-      // 300px、5px/ms：300/5/0.23 ≈ 261ms
-      expect(settleMotion(300, 5).ms).toBe(261);
+      // 300px、3px/ms：300/3/0.23 ≈ 435ms
+      expect(settleMotion(300, 3).ms).toBe(435);
     });
 
     it('曲線是 --arrive 的變形，起始速度接手指：沒夾到邊時就是 --arrive 的 x1（0.23）', () => {
-      expect(settleMotion(300, 5).easing).toBe('cubic-bezier(0.230, 1, 0.32, 1)');
+      expect(settleMotion(300, 3).easing).toBe('cubic-bezier(0.230, 1, 0.32, 1)');
       // 慢放：x1 變大（起步慢一點）但最多 0.5
       expect(settleMotion(300, 0).easing).toBe('cubic-bezier(0.500, 1, 0.32, 1)');
+    });
+
+    it('全站倍率放慢時整段跟著放慢，起始速度仍等於手指的速度（#3201）', () => {
+      const root = document.documentElement.style;
+      root.setProperty('--motion-settle-min', 'calc(0.3s * 1.5)');
+      root.setProperty('--motion-settle-max', 'calc(0.54s * 1.5)');
+      try {
+        expect(settleMotion(300, 10).ms).toBe(450);
+        expect(settleMotion(300, 0).ms).toBe(810);
+        const { ms, easing } = settleMotion(300, 3); // 1.0 倍是 435
+        expect(ms).toBe(652);
+        const x1 = Number(/cubic-bezier\(([\d.]+)/.exec(easing)![1]);
+        expect(300 / ms / x1).toBeCloseTo(3, 1); // 起始斜率 1/x1 × 平均速度
+      } finally {
+        root.removeProperty('--motion-settle-min');
+        root.removeProperty('--motion-settle-max');
+      }
     });
 
     it('實際放手：快甩的 transition 比慢放短', () => {

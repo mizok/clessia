@@ -3,7 +3,7 @@ title: 全站動態規則（設計稿：換頁方向、頁內切換、列表補�
 summary: 設計稿（#1635，未批准）。2026-10-16 在本機實跑盤點：頁內的狀態變化（換週、換日、日／週、篩選切換、tab）全部是瞬間替換；換頁只有內容區淡入淡出，而且沒有處理「減少動態」。提案：換頁依網址深度給方向（往深從右進、返回從左、同層從右 12px 淡入（#1849 使用者 10-22 改））；低頻的模式切換用同文件 view transition；連點型控制項（換週箭頭）不能用 VT —— 實測 VT 動畫期間的第二下點擊會被吞掉（規格：期間點擊一律打到 document element），改成內容層的 animate.enter；新增／刪除列照 A6 的 row-new，補位只在刪除時用 VT。曲線沿用 #1634 的 --arrive／--leave，不另訂。
 category: architecture
 status: draft
-updated: 2026-12-23
+updated: 2026-12-25
 tags: [architecture, motion, view-transition, a6, accessibility, performance]
 ---
 
@@ -76,6 +76,41 @@ Playwright（獨立瀏覽器 context，不碰共用的 Chrome session），admin
 - **減少動態**：一律關掉位移與過程，資訊直接出現。Chrome 官方提醒「減少動態」不等於完全不要動，建議改用更輕微的動畫（[Chrome：Same-document view transitions](https://developer.chrome.com/docs/web-platform/view-transitions/same-document)），**但 A6 的做法是全部關掉**（`a6.css:195` 把 transition 壓到 0.01ms）。A6 全採（[[architecture/a6-adoption-rules]] R1），所以照 A6。
 - **彈出物例外**（#2290，使用者 11-05）：對話框、抽屜、側面板、浮層、toast 在減少動態時**保留淡入淡出**、只拿掉位移與縮放 —— 見 [[architecture/dialog-frame]]。換頁與頁內切換仍照上一條全部關掉。
 - **不支援 VT 的瀏覽器直接瞬間切換**，不做替代動畫。
+
+### 時長與全站倍率（#3201，擁有者 12-24「可以稍稍再慢一點，比較溫和」）
+
+**要調整節奏只動 `styles.css` 的 `--motion-scale`**，不要個別改時長。空間移動與內容替換的時長都是 `calc(基準 * var(--motion-scale))`；
+本頁其他地方寫的毫秒都是 1.0 倍的基準值。
+
+**擁有者 12-25 定案：全站維持現速（倍率 1），只單獨放慢兩個動作** —— 手機 ☰ 側邊選單的開合、左右滑翻頁放手後的吸附。
+
+| 類別     | token                              | 基準（ms） | 用在哪                                                                 |
+| -------- | ---------------------------------- | ---------- | ---------------------------------------------------------------------- |
+| 空間移動 | `--motion-enter`／`-exit`          | 200／140   | 對話框、浮層、側面板、`details`、toast、頁內切換、補位、換週、選中底線 |
+| 空間移動 | `--motion-sheet-enter`／`-exit`    | 240／160   | 貼底抽屜                                                               |
+| 空間移動 | `--motion-route-enter`／`-exit`    | 280／200   | 換頁：往深一層／返回                                                   |
+| 空間移動 | `--motion-lateral-enter`／`-exit`  | 460／400   | 換頁：同層                                                             |
+| 空間移動 | `--motion-list-enter`              | 240        | 新增的列（刪除用 `--motion-exit`）                                     |
+| 空間移動 | `--motion-height-max`              | 500        | `appHeightFollow` 的上限：1250px 用滿，下限 `--motion-enter`           |
+| 空間移動 | `--motion-short`                   | 150        | 電話請假翻頁、批次勾選縮排、週列彈回                                   |
+| 空間移動 | `--motion-expand`                  | 300        | 共用收合                                                               |
+| 空間移動 | `--motion-expand-row`              | 250        | 課程列展開                                                             |
+| 空間移動 | `--motion-pane`                    | 320        | 公開頁手機的兩面切換、報名表步驟                                       |
+| 空間移動 | `--motion-drawer-enter`／`-exit`   | 500／350   | 手機 ☰ 側邊選單與它的遮罩（擁有者 12-25）                              |
+| 空間移動 | `--motion-settle-min`／`-max`      | 300／540   | 手機翻頁放手後滑完／彈回：依放手速度算，夾在這之間（擁有者 12-25）     |
+| 內容替換 | `--motion-value`                   | 170        | 數字換值                                                               |
+| 內容替換 | `--text-swap-exit`／`-enter`       | 350／650   | 文字替換                                                               |
+| 內容替換 | `--motion-enter`／`-exit`          | 200／140   | 重新讀取時內容變淡（reload-veil）、課表變灰                            |
+| 狀態回饋 | `--transition-fast`、Tailwind 預設 | ≤ 150      | hover、按下、焦點、小箭頭旋轉、開關方塊。**不乘倍率**                  |
+
+- **也不乘的**：骨架掃光、轉圈、流場、課堂閃框、toast 停留秒數、開機畫面（`index.html`，那時 `styles.css` 還沒到）。
+- **TS 用 `motionMs('--motion-…')`**（`shared/utils/motion.util.ts`），不要寫死數字。計時器也一樣：彈出物退場最多等它自己過渡時長的兩倍、
+  toast 退場後 20ms 才移除，都跟著倍率走 —— 寫死的話放慢之後動畫會被截斷。
+- **翻頁吸附不能吞操作**：滑完之前手指一碰就立刻收尾（`tab-swipe.directive.ts`）。390 實測沒有這條時，540／420／300ms 都會吞點擊，吞多久約等於吸附多久，縮短時長解決不了。
+- **同層換頁的 VT 建議不超過約 550ms**：VT 播放中的點擊會被吞掉（§3）。基準 460ms，所以倍率大約過 1.2 就超過
+  （1.25 倍 575ms、1.5 倍 690ms）；倍率要定得更高時，先把 `--motion-lateral-*` 的基準調低。
+- **減少動態**：倍率固定 1。還留著的只有彈出物的淡入淡出（下面 #2290 那條），不跟著放慢；側邊選單也退回 200／140ms。
+- **守門**：`npm run harness` 掃 `apps/web/src`，超過 150ms 的字面時長、把 token 覆寫成固定值都會紅（`tools/agent-harness/lib/motion-literal.mjs`，例外寫在那裡並附理由）。
 
 ### 縮放：viewport `maximum-scale=1`（#1867）
 
@@ -173,7 +208,7 @@ A6 已經定好做法（`a6.css:702`，`.dd__v.is-new`）：新值從下方 4px 
 | 新字進場 | 650ms | `--arrive` | 8px → 0 | 左邊先出現，往右推 |
 
 出場比進場短，同 #1634 的原則。最長 1 秒換完。
-**四個值住在 `styles.css` 的 `--text-swap-exit`／`--text-swap-enter`／`--text-swap-blur`／`--text-swap-edge`**，directive 讀變數（讀不到用同值的退路），要再調只改那裡。
+**四個值住在 `styles.css` 的 `--text-swap-exit`／`--text-swap-enter`／`--text-swap-blur`／`--text-swap-edge`**，directive 讀變數（讀不到用同值的退路）；前兩個也乘 `--motion-scale`。
 歷史：#1895 原本是 120／200ms、4px、邊緣 20%；使用者 10-23 嫌「淡入淡出很不明顯」，#2023 先調成 260／480ms、8px、40%，又追加「再長一點」，定為 350／650ms。
 **「減少動態」開著時整段不播**（照規格）—— 使用者的 iPhone 看不到效果時，先檢查 設定 → 輔助使用 → 動態效果。
 
