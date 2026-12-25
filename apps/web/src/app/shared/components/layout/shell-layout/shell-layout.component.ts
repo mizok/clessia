@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { DRAWER_NAV_INFO } from '@core/route-transition';
 import {
   Component,
@@ -277,6 +278,9 @@ export class ShellLayoutComponent {
 
   /** 帳戶選單第一次打開才讀綁定狀態（讀不到就不寫，不擋選單） */
   private loadAccountExtras() {
+    if (this.canCloseParent()) {
+      void this.auth.parentHasChildren().then((has) => this.parentHasChildren.set(has));
+    }
     if (this.linked() !== null) return;
     this.auth
       .linkedProviders()
@@ -414,6 +418,43 @@ export class ShellLayoutComponent {
       if (ok)
         this.messages.add({ severity: 'success', summary: `已切換到 ${this.roleLabels[role]}` });
     });
+  }
+
+  /** 教職員兼家長才有「關閉家長身分」（#3278）；只有家長身分的人關了就沒有身分可登入 */
+  protected readonly canCloseParent = computed(() => {
+    const roles = this.auth.roles();
+    return roles.includes('parent') && roles.some((r) => r === 'admin' || r === 'teacher');
+  });
+  /** 掛著孩子就不能自己關；每次打開選單重讀（櫃台可能剛掛上或拿掉），null＝還沒讀到 */
+  protected readonly parentHasChildren = signal<boolean | null>(null);
+  protected readonly closingParent = signal(false);
+
+  protected async closeParentIdentity(): Promise<void> {
+    if (this.closingParent() || this.parentHasChildren()) return;
+    this.closingParent.set(true);
+    const wasParent = this.auth.activeRole() === 'parent';
+    try {
+      await this.auth.closeParentIdentity();
+      this.hide('shell-account');
+      this.messages.add({
+        severity: 'success',
+        summary: '家長身分已關閉',
+        detail: '之後可以從同一個選單再開',
+      });
+      // 正在家長端：那個身分已經沒有了，換到剩下的第一個
+      const next = this.roleChips().find((chip) => !chip.add)?.role;
+      if (wasParent && next) void this.auth.navigateToRoleShell(next);
+    } catch (err) {
+      const server =
+        err instanceof HttpErrorResponse ? (err.error?.error as string | undefined) : undefined;
+      this.messages.add({
+        severity: 'error',
+        summary: '家長身分沒有關閉',
+        detail: server ?? '可能是連線問題，請再試一次',
+      });
+    } finally {
+      this.closingParent.set(false);
+    }
   }
 
   protected openParentIdentity() {

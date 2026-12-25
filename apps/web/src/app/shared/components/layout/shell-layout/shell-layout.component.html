@@ -521,6 +521,21 @@
         }}</small>
       }
     </button>
+    <!-- 有掛孩子的看得到、按不動，理由寫在右邊（擁有者 12-24，#3278） -->
+    @if (canCloseParent()) {
+      <button
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-normal font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-lg max-wide:hover:bg-zinc-300 disabled:cursor-not-allowed disabled:bg-transparent disabled:text-zinc-500"
+        type="button"
+        data-testid="shell-close-parent-identity"
+        [disabled]="parentHasChildren() === true || closingParent()"
+        (click)="closeParentIdentity()"
+      >
+        <i class="pi pi-user-minus text-zinc-600" aria-hidden="true"></i>關閉家長身分
+        @if (parentHasChildren()) {
+          <small class="ml-auto text-sm font-normal text-zinc-600">有掛孩子，請找櫃台處理</small>
+        }
+      </button>
+    }
     <button
       class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-normal font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-lg max-wide:hover:bg-zinc-300"
       type="button"
