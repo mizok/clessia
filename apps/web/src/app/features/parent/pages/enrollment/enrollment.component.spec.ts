@@ -385,6 +385,9 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       const error = () => el().querySelector('[data-testid="start-error"]')?.textContent?.trim();
       expect(el().querySelector('#enroll-start')!.getAttribute('max')).toBe('2026-11-30');
       expect(error()).toBe('這班 11/30 結束，開始日不能晚於 11/30');
+      expect(el().querySelector('#enroll-start')!.getAttribute('aria-describedby')).toBe(
+        'start-error',
+      );
       expect(btn(/送出申請/)!.getAttribute('aria-disabled')).toBe('true');
       btn(/送出申請/)!.click();
       expect(api.createEnrollmentRequest).not.toHaveBeenCalled();

@@ -239,11 +239,15 @@
                   class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base [font:inherit] focus:border-zinc-900 focus:outline-none max-wide:h-11"
                   [min]="today"
                   [attr.max]="open()?.endDate"
+                  [attr.aria-invalid]="startError() ? 'true' : null"
+                  [attr.aria-describedby]="startError() ? 'start-error' : null"
                   [value]="start()"
                   (input)="start.set($any($event.target).value)"
                 />
                 @if (startError(); as message) {
-                  <p class="m-0 text-sm text-error-700" data-testid="start-error">{{ message }}</p>
+                  <p class="m-0 text-sm text-error-700" id="start-error" data-testid="start-error">
+                    {{ message }}
+                  </p>
                 }
               </div>
             }

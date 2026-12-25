@@ -507,6 +507,9 @@ describe('AddCourseComponent（家長端加選課程）', () => {
         dialog().querySelector('[data-testid="start-error"]')?.textContent?.trim();
       expect(dialog().querySelector('#add-start')!.getAttribute('max')).toBe('2026-11-30');
       expect(error()).toBe('這班 11/30 結束，開始日不能晚於 11/30');
+      expect(dialog().querySelector('#add-start')!.getAttribute('aria-describedby')).toBe(
+        'start-error',
+      );
       tap(btn(/送出加選申請/, dialog()));
       expect(api.createEnrollmentRequest).not.toHaveBeenCalled();
       setDate('2026-11-30');
