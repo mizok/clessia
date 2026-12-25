@@ -1,3 +1,5 @@
+// scope-contract: PUT /api/enrollments/:id/scheduled-withdrawal
+// scope-contract: DELETE /api/enrollments/:id/scheduled-withdrawal
 import { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,7 +29,12 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', permissions: [...PERMISSIONS] as string[] };
+const ctx = {
+  orgId: '',
+  userId: '',
+  permissions: [...PERMISSIONS] as string[],
+  campusScope: null as string[] | null,
+};
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -48,7 +55,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -865,6 +872,23 @@ run('退班結算（#3300）', () => {
       expect(await schedule(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
       expect(await cancel(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
       expect(await rowOf(e)).toMatchObject({ effectiveTo: null, scheduledWithdrawal: null });
+    });
+
+    it('只管別校或沒被指派分校的：定不了、取消不了，404', async () => {
+      const e = await term();
+      expect(await schedule(e)).toMatchObject({ status: 200 });
+      try {
+        for (const scope of [['00000000-0000-4000-8000-0000000000ff'], []]) {
+          ctx.campusScope = scope;
+          expect((await schedule(e, { lastDay: addDaysToDateString(day, 3) })).status).toBe(404);
+          expect((await cancel(e)).status).toBe(404);
+        }
+        ctx.campusScope = [fx.campus];
+        expect(await rowOf(e)).toMatchObject({ effectiveTo: LAST });
+        expect((await cancel(e)).status).toBe(200);
+      } finally {
+        ctx.campusScope = null;
+      }
     });
 
     it('改日期、取消預定：結束日還原；預定期間開的學費只算到那天，會提醒補收', async () => {
