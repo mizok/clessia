@@ -44,7 +44,7 @@ import {
   type ConfirmDialogData,
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { EMPTY_CONDITIONS } from '@shared/components/session-conditions/session-conditions.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { hasSessionEnded, todayLocal } from '@shared/utils/session-time.util';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 
 import { SessionCancelDialogComponent } from './dialogs/session-cancel-dialog/session-cancel-dialog.component';
@@ -365,7 +365,12 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       },
     ];
     const edits: MenuItem[] = [];
-    if (s.status === 'scheduled') {
+    // 隨堂點名一點就變 completed；還沒下課的照樣能調（#3238）
+    const ended = hasSessionEnded(
+      { date: s.sessionDate, startTime: s.startTime, endTime: s.endTime },
+      new Date(),
+    );
+    if (s.status === 'scheduled' || (s.status === 'completed' && !ended)) {
       edits.push({ label: '調課', icon: 'pi pi-arrows-h', command: () => this.openReschedule(s) });
     }
     if (s.status === 'scheduled' && s.assignmentStatus === 'assigned') {
@@ -558,8 +563,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
           cancel: '已停課的課堂無法重複操作',
           uncancel: '僅停課中的課堂可恢復上課',
           assign: '已指派老師的課堂已略過',
-          time: '已停課的課堂無法調整時間',
-          move: '已停課、撞堂或日期沒變的課堂已略過',
+          time: '已停課、撞堂或已上完點過名的課堂已略過',
+          move: '已停課、撞堂、日期沒變或已上完點過名的課堂已略過',
           sub: '已停課、未指派或撞堂的課堂已略過',
         };
         const skipReason = skipReasonMap[result.mode] ?? '條件不符';
