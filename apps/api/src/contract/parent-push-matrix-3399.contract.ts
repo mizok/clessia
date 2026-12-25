@@ -369,6 +369,44 @@ run('家長推播矩陣（#3399）', () => {
     expect(await push()).toEqual(EVERYONE);
   });
 
+  it('甲停權：停權日起的聯絡簿連系統裡都不寫給他和他的家長，之前的照發；乙的家長都收', async () => {
+    await q(
+      "update enrollments set status = 'suspended', status_changed_at = $2 where student_id = $1",
+      [fx.kids.甲, today],
+    );
+    expect(await contactBook()).toBe(1);
+    expect(await state()).toEqual(['dad pending']);
+    expect(await contactBook(day(-1))).toBe(3);
+  });
+
+  it('同一位家長兩個孩子，只有一個停權：只收另一個孩子的聯絡簿', async () => {
+    const link = [fx.users.dad, fx.kids.甲, fx.orgId];
+    await q(
+      `insert into parent_student_relations (parent_id, student_id)
+       select id, $2 from parents where user_id = $1 and org_id = $3`,
+      link,
+    );
+    try {
+      await q(
+        "update enrollments set status = 'suspended', status_changed_at = $2 where student_id = $1",
+        [fx.kids.甲, today],
+      );
+      await contactBook();
+      const got = await q<{ title: string }>(
+        "select payload->>'title' as title from notifications where org_id = $1 and user_id = $2",
+        [fx.orgId, fx.users.dad],
+      );
+      expect(got).toHaveLength(1);
+      expect(got[0]!.title).toMatch(/^乙 /);
+    } finally {
+      await q(
+        `delete from parent_student_relations where student_id = $2
+          and parent_id in (select id from parents where user_id = $1 and org_id = $3)`,
+        link,
+      );
+    }
+  });
+
   it('一輪裝不下時課務異動先送，不排在比較早的聯絡簿後面', async () => {
     await contactBook();
     await notice(await session(day(3)));

@@ -437,8 +437,8 @@ export async function retryParentNotice(
   }
 }
 
-/** 停權日（含）起的課不通知（總表核對 12-25，課表也不列）；停權日之前的照發。沒記日期的當一直停權 */
-function isSuspendedOn(
+/** 停權日（含）起的課不通知（總表核對 12-25，課表也不列；聯絡簿同一條，#3399）；停權日之前的照發。沒記日期的當一直停權 */
+export function isSuspendedOn(
   e: { readonly status: string; readonly status_changed_at: string | null },
   date: string,
 ): boolean {

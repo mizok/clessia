@@ -3,13 +3,13 @@ import type { Context } from 'hono';
 
 import type { AppEnv } from '../index';
 import { fetchAllPages } from './fetch-all-pages';
-import { shortDate } from './notify-schedule';
+import { isSuspendedOn, shortDate } from './notify-schedule';
 import { isEnrolledOn } from './session-roster';
 
 /**
  * 聯絡簿（教務日誌，一班一天）**第一次發布** → 家長與學生本人的站內通知（#2862，計畫席 12-08）。
  *
- * - 收件人：那天在籍（`isEnrolledOn`、不算 void）的每位學生 ——
+ * - 收件人：那天在籍（`isEnrolledOn`、不算 void、停權日起不算）的每位學生 ——
  *   他的 active 家長各一則（**一位孩子一則**，去重鍵＝班＋日期＋學生），有帳號且啟用的學生本人一則
  * - 文案「〔班名〕12/8 的聯絡簿已發布」；家長那則標題前面加孩子名（#2924 P2：兩個孩子時收合就看得出是誰的）、點進去切到那個孩子
  * - 內文放**作業安排**（#3309 G3-1，原本是標題再寫一次）：教學紀錄是內部的、家長和學生看不到，不能放
@@ -39,7 +39,7 @@ export async function notifyContactBookPublished(
     supabase
       .from('enrollments')
       .select(
-        'id, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+        'id, status, status_changed_at, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
       )
       .eq('org_id', orgId)
       .eq('class_id', classId)
@@ -52,6 +52,8 @@ export async function notifyContactBookPublished(
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
 
   type Row = {
+    status: string;
+    status_changed_at: string | null;
     effective_from: string;
     effective_to: string | null;
     students: {
@@ -89,6 +91,7 @@ export async function notifyContactBookPublished(
     const st = e.students;
     if (
       !st ||
+      isSuspendedOn(e, date) ||
       !isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date)
     ) {
       continue;
