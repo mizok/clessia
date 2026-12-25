@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
-import { isClassEnded } from './session-roster';
+import { isPastClassEnd } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
@@ -22,7 +22,7 @@ const SEATED = ['active', 'pending_payment'];
 
 export type SeatCheck =
   | { readonly status: 'not-found' }
-  /** 結束日過了（#3367）。帶 campusId：呼叫端先判分校範圍，範圍外仍是找不到 */
+  /** 結束日過了（#3367），或開始日晚於結束日（#3392）；哪一種由 `classEndedError` 講。帶 campusId：呼叫端先判分校範圍，範圍外仍是找不到 */
   | { readonly status: 'class-ended'; readonly campusId: string; readonly endDate: string }
   | {
       readonly status: 'over-quota';
@@ -45,6 +45,7 @@ export async function lockClassSeats(
     readonly orgId: string;
     readonly classId: string;
     readonly studentIds: readonly string[];
+    readonly effectiveFrom: string;
   },
 ): Promise<SeatCheck> {
   const ids = [...new Set(input.studentIds)];
@@ -58,7 +59,7 @@ export async function lockClassSeats(
   );
   const cls = found[0];
   if (!cls) return { status: 'not-found' };
-  if (cls.end_date && isClassEnded(cls.end_date, getCurrentTaipeiDateString())) {
+  if (isPastClassEnd(cls.end_date, input.effectiveFrom, getCurrentTaipeiDateString())) {
     return { status: 'class-ended', campusId: cls.campus_id, endDate: cls.end_date };
   }
 
@@ -164,6 +165,11 @@ export async function enrollWithSeatLock(
       orgId: input.orgId,
       classId: input.classId,
       studentIds: input.rows.map((r) => r.studentId),
+      // 一筆晚於班級結束日就整批不寫（同名額：整批一起判）
+      effectiveFrom: input.rows
+        .map((r) => r.effectiveFrom)
+        .sort()
+        .at(-1)!,
     });
     if (seats.status === 'not-found') return seats;
     if (input.scope !== null && !input.scope.includes(seats.campusId)) {

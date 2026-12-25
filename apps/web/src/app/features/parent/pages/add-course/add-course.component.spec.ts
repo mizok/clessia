@@ -498,6 +498,23 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       expect(dialog().textContent).toContain('這班已額滿，已為您登記候補，補習班會主動聯絡。');
     });
 
+    it('開始日期晚於班結束日：欄位旁說、不送；結束當天可以（#3392）', async () => {
+      await setup({ classes: [cls({ endDate: '2026-11-30' })] });
+      await openCard('c-math');
+      tap(btn(/加選此課程/, dialog()));
+      setDate('2026-12-01');
+      const error = () =>
+        dialog().querySelector('[data-testid="start-error"]')?.textContent?.trim();
+      expect(dialog().querySelector('#add-start')!.getAttribute('max')).toBe('2026-11-30');
+      expect(error()).toBe('這班 11/30 結束，開始日不能晚於 11/30');
+      tap(btn(/送出加選申請/, dialog()));
+      expect(api.createEnrollmentRequest).not.toHaveBeenCalled();
+      setDate('2026-11-30');
+      expect(error()).toBeUndefined();
+      tap(btn(/送出加選申請/, dialog()));
+      expect(api.createEnrollmentRequest).toHaveBeenCalledTimes(1);
+    });
+
     it('換一班加選：上一班填的開始日期、備註不帶過來', async () => {
       await setup({ classes: [cls({ classId: 'c-a' }), cls({ classId: 'c-b' })] });
       await openCard('c-a');

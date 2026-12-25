@@ -80,7 +80,9 @@ export class ParentDetailDialogComponent implements OnInit {
   protected readonly enrollingStudentId = signal<string | null>(null);
   protected readonly notice = signal<InlineNoticeState | null>(null);
   /** 直接報名對話框的班級選單：只放剛選的那個班 */
-  protected readonly enrollClassOptions = signal<{ label: string; value: string }[]>([]);
+  protected readonly enrollClassOptions = signal<
+    { label: string; value: string; endDate: string | null }[]
+  >([]);
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly gradeLevelLabels = GRADE_LEVEL_LABELS;
 
@@ -218,7 +220,7 @@ export class ParentDetailDialogComponent implements OnInit {
    * 計費、撞課、額滿都在對話框裡處理，這裡只等它關。
    */
   private enroll(student: ParentDetailStudent, cls: Class): void {
-    this.enrollClassOptions.set([{ label: cls.name, value: cls.id }]);
+    this.enrollClassOptions.set([{ label: cls.name, value: cls.id, endDate: cls.endDate ?? null }]);
     this.directEnroll().open({
       student,
       classId: cls.id,

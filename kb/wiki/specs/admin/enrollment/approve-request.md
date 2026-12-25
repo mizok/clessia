@@ -3,7 +3,7 @@ title: 核准家長的報名申請（開繳費單、建報名、轉待付款；�
 summary: 設計稿（#1726，保留類、金額路徑；使用者 10-21 已裁 Q1–Q8、計畫席代裁 Q9）。管理員在 /admin/applications 核准家長 App 送的報名申請：一個對話框選計費模式與價目表、看首期試算（可改，改了要寫原因）、繳費期限；送出後在**一個 pg 交易**（withTx，repo 不引入 RPC）裡鎖班、重數名額（Q9 (a)：直接報名也改走同一支鎖班函式，拆單 1b）、建 pending_payment 的報名、開一張帳單一列學費明細（填好月份／期別，月結不會重開）、申請轉 awaiting_payment 並寫 enrollment_id。候補可核准但名額照數、額滿 409 不給硬塞。帳單不加欄位，靠 enrollment_requests.enrollment_id → invoice_items → invoices 連回；家長端申請詳情走 childDb 讀這張帳單與班級分校的帳戶。核准當下發站內＋推播給家長（新 notification_kind，migration 獨立 PR）。核准要 manage_students＋manage_finance；這版支援堂數制。A6 沒畫管理端核准；家長端待付款詳情照 A6 p-enrollment 全採。
 category: spec
 status: accepted
-updated: 2026-12-07
+updated: 2026-12-25
 tags: [specs, admin, enrollment, enrollment-requests, billing, invoices, parent, design]
 sources: [https://github.com/mizok/clessia/issues/1726]
 ---
@@ -45,7 +45,7 @@ sources: [https://github.com/mizok/clessia/issues/1726]
 | 計費模式 | 家長選的 `billing_mode`；沒選 → 學生上次方案的模式 → 班級預設範本的模式；都沒有 → 不預選                  | 必填。三種都可選（堂數制見 Q4）                                                                                               |
 | 價目表   | 學生上次用的方案 → 班級預設範本（都要模式相符）；否則該模式唯一一張啟用中的範本；否則不預選（2026-12-07） | 必填，只列該模式、啟用中的範本；期繳依期制排、標籤寫「期制名｜方案名」。**實際價以 `enrollments.fee_template_id` 為準**（Q2） |
 | 議定金額 | 空                                                                                                        | 選填，填了寫進 `agreed_amount`，要附調整原因（規則 5.3）                                                                      |
-| 生效起   | 家長的「希望開始」；沒有 → 今天                                                                           | 必填                                                                                                                          |
+| 生效起   | 家長的「希望開始」；沒有 → 今天                                                                           | 必填；不能晚於班的結束日（#3392）                                                                                            |
 | 首期金額 | 試算值：`agreed_amount ?? 範本金額` 依生效起 `prorateByDays`（同月結算法），旁邊寫算式                    | 可改；**改了要寫原因**（寫進明細 note）。0 元擋                                                                               |
 | 繳費期限 | 今天 + `invoice_due_days`                                                                                 | 可改                                                                                                                          |
 
