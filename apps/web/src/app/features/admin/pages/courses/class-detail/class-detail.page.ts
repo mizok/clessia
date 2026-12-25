@@ -22,6 +22,7 @@ import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.
 import { ReferenceDataService } from '@core/reference-data.service';
 import { ClassesService, Class, type Schedule } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
+import { isEnded } from '../courses.util';
 import { effectiveRangeLabel } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
@@ -104,6 +105,16 @@ export class ClassDetailPage implements OnInit {
   protected readonly enrolledCount = computed(
     () => this.enrollments().filter((e) => ['active', 'pending_payment'].includes(e.status)).length,
   );
+  /**
+   * 已結束的班（#3367，擁有者 R30）：不能再加學生，回結束日的 `M/D`；還沒結束回 null。
+   * API 也擋（400 CLASS_ENDED），這裡只是不給按不了的鈕
+   */
+  protected readonly endedOn = computed(() => {
+    const cls = this.cls();
+    if (!cls?.endDate || !isEnded(cls, this.today())) return null;
+    const [, month, day] = cls.endDate.slice(0, 10).split('-').map(Number);
+    return `${month}/${day}`;
+  });
   protected readonly loading = signal(true);
   /** #998：取數失敗要有自己的畫面（同課程列表 #795）—— toast 幾秒就消失，之後只剩麵包屑 */
   protected readonly loadFailed = signal(false);
