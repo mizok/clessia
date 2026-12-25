@@ -10,12 +10,17 @@
  * 跨年或夏令時的邊界上算錯，而且只有那一份會錯。
  */
 export function getCurrentTaipeiDateString(): string {
+  return taipeiDateOf(new Date());
+}
+
+/** 某個時刻在台北是哪一天（`YYYY-MM-DD`） */
+export function taipeiDateOf(instant: string | Date): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Taipei',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(new Date(instant));
 
   const year = parts.find((part) => part.type === 'year')?.value ?? '0000';
   const month = parts.find((part) => part.type === 'month')?.value ?? '01';

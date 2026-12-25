@@ -16,7 +16,7 @@ import {
 } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
-import { getCurrentTaipeiDateString, taipeiTimeOf } from './taipei-date';
+import { getCurrentTaipeiDateString, taipeiDateOf, taipeiTimeOf } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
 export interface CheckinEvent extends EnrolledEventInput {
@@ -170,6 +170,9 @@ export async function fillAttendanceFromCards(
       ),
     ),
   ];
+  // 過去日期的補登，卡上記的是按補登那一刻，不是到班時刻，不能拿來比下課時間（同打卡那支的 `'all'`）
+  const cameToOf = (at: string): CheckinCard['cameTo'] =>
+    taipeiDateOf(at) === date ? { at } : 'all';
   // 從這些班的報名出發、打卡用 `!inner` 篩：不必把一整天的打卡撈回來
   const { data, error } = await inChunks<Record<string, any>>(classIds, (part) =>
     supabase
@@ -215,7 +218,7 @@ export async function fillAttendanceFromCards(
         studentId: row['student_id'] as string,
         campusId: card['campus_id'] ?? null,
         recordedBy: card['checked_in_by'] ?? null,
-        cameTo: { at: card['checked_in_at'] as string },
+        cameTo: cameToOf(card['checked_in_at'] as string),
         enrollments: [row as EnrollmentRangeRow],
         trialSessionIds: [],
         leaves,
@@ -230,7 +233,7 @@ export async function fillAttendanceFromCards(
         studentId: request.student_id as string,
         campusId: card['campus_id'] ?? null,
         recordedBy: card['checked_in_by'] ?? null,
-        cameTo: { at: card['checked_in_at'] as string },
+        cameTo: cameToOf(card['checked_in_at'] as string),
         enrollments: [],
         trialSessionIds: [row['session_id'] as string],
         leaves: [],
