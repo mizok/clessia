@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { loadDailyAttendance } from '../lib/today-attendance';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -38,6 +39,8 @@ const ctx = {
   userId: '',
   role: 'admin',
   children: null as string[] | null,
+  /** 呼叫者管得到的分校；null＝全部 */
+  campuses: null as string[] | null,
   fault: null as Fault | null,
 };
 
@@ -85,7 +88,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', ctx.role);
       set('studentScope', ctx.children);
       set('childDb', createChildDb(supabase as never, ctx.children, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campuses);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -480,7 +483,7 @@ run('打卡與開課表的先後（#3210）', () => {
     });
     const reset = async () => {
       await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
-      Object.assign(ctx, { role: 'admin', children: null });
+      Object.assign(ctx, { role: 'admin', children: null, campuses: null });
     };
     beforeEach(reset);
     afterAll(reset);
@@ -618,6 +621,27 @@ run('打卡與開課表的先後（#3210）', () => {
       expect(await records()).toEqual(['09:00 試聽生 present']);
     });
 
+    // 分校範圍（c1）：學生沒有報名時 `hidden` 只清空報名，試聽堂要自己過濾
+    it('櫃台代刷的試聽堂只給自己管得到的分校：只在別校試聽 → 空的；兩校都有 → 只列自己那校', async () => {
+      const times = async (campuses: string[] | null) => {
+        ctx.campuses = campuses;
+        const path = `/api/attendance/student-day?studentId=${tr.student}&date=${day}&withTrial=true`;
+        const { data } = await get<{ data: { sessions: Array<{ startTime: string }> } }>(path);
+        return data.sessions.map((s) => s.startTime);
+      };
+      await book(tr.student, [await addSession(fx.perClass, '13:00', '14:00')]);
+      expect(await times([fx.daily])).toEqual([]);
+      expect(await times([fx.per])).toEqual(['13:00']);
+
+      await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+      await book(tr.student, [
+        await addSession(tr.klass, '09:00', '10:00'),
+        await addSession(fx.perClass, '14:00', '15:00'),
+      ]);
+      expect(await times([fx.daily])).toEqual(['09:00']);
+      expect(await times(null)).toEqual(['09:00', '14:00']);
+    });
+
     it('今日應到含試聽生並標記；有報名的照在籍算，第一堂只看報名的課', async () => {
       const session = await addSession(tr.klass, '09:00', '10:00');
       await addSession(fx.dailyClass, '10:00', '11:00');
@@ -658,6 +682,75 @@ run('打卡與開課表的先後（#3210）', () => {
       const { arrived } = await bench();
       expect(arrived).toMatchObject([{ studentId: tr.student }]);
       expect(arrived[0]!.checkedInAt).not.toBeNull();
+    });
+
+    describe('今日應到的試聽生：誰不該出現', () => {
+      const newStudent = (name: string, active = true) =>
+        one("insert into students (org_id, name, grade, is_active) values ($1, $2, 'J1', $3)", [
+          ctx.orgId,
+          name,
+          active,
+        ]);
+      const names = async () =>
+        (
+          await get<{ expected: Array<{ studentName: string }> }>(
+            `/api/workbench/today?date=${day}`,
+          )
+        ).expected
+          .map((s) => s.studentName)
+          .sort();
+
+      it('分校範圍（c1）：受限管理員只看到自己分校的試聽生，全範圍兩校都有；老師只看自己的班', async () => {
+        const campus = await one(
+          "insert into campuses (org_id, name, attendance_mode) values ($1, '另一間日到班', 'daily_checkin')",
+          [ctx.orgId],
+        );
+        const klass = await one(
+          "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '別校試聽班')",
+          [ctx.orgId, campus, tr.course],
+        );
+        const mine = await addSession(tr.klass, '09:00', '10:00');
+        await book(tr.student, [mine]);
+        await book(await newStudent('別校試聽生'), [await addSession(klass, '10:00', '11:00')]);
+
+        ctx.campuses = [fx.daily];
+        expect(await names()).toEqual(['試聽生']);
+        ctx.campuses = [campus];
+        expect(await names()).toEqual(['別校試聽生']);
+        ctx.campuses = null;
+        expect(await names()).toEqual(['別校試聽生', '試聽生'].sort());
+
+        const session = {
+          id: mine,
+          classId: tr.klass,
+          className: '試聽班',
+          campusId: fx.daily,
+          campusName: null,
+          startTime: '09:00',
+          status: 'scheduled',
+        };
+        const taught = await loadDailyAttendance(pool!, ctx.orgId, day, [session], {
+          campusIds: null,
+          classIds: [tr.klass],
+        });
+        expect(taught.expected.map((s) => s.studentName)).toEqual(['試聽生']);
+      });
+
+      it('試聽還沒排定或取消了 → 不出現；已完成的照列', async () => {
+        const session = await addSession(tr.klass, '09:00', '10:00');
+        await book(tr.student, [session]);
+        for (const status of ['pending', 'cancelled', 'completed']) {
+          await book(await newStudent(status), [session], status);
+        }
+        expect(await names()).toEqual(['completed', '試聽生']);
+      });
+
+      it('停用的學生 → 不出現', async () => {
+        const session = await addSession(tr.klass, '09:00', '10:00');
+        await book(tr.student, [session]);
+        await book(await newStudent('停用試聽生', false), [session]);
+        expect(await names()).toEqual(['試聽生']);
+      });
     });
 
     it('家長端：列出試聽堂並標記；沒人確認是 unconfirmed；點名寫缺席也不計本月缺席；分校算得到', async () => {
