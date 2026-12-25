@@ -93,7 +93,8 @@ Playwright（獨立瀏覽器 context，不碰共用的 Chrome session），admin
 | 空間移動 | `--motion-list-enter`              | 240        | 新增的列（刪除用 `--motion-exit`）                                     |
 | 空間移動 | `--motion-height-max`              | 500        | `appHeightFollow` 的上限：1250px 用滿，下限 `--motion-enter`           |
 | 空間移動 | `--motion-short`                   | 150        | 電話請假翻頁、批次勾選縮排、週列彈回                                   |
-| 空間移動 | `--motion-expand`                  | 300        | 共用收合、課程列展開（課程列原本 250）                                 |
+| 空間移動 | `--motion-expand`                  | 300        | 共用收合                                                               |
+| 空間移動 | `--motion-expand-row`              | 250        | 課程列展開                                                             |
 | 空間移動 | `--motion-pane`                    | 320        | 公開頁手機的兩面切換、報名表步驟                                       |
 | 空間移動 | `--motion-drawer-enter`／`-exit`   | 500／350   | 手機 ☰ 側邊選單與它的遮罩（擁有者 12-25）                              |
 | 空間移動 | `--motion-settle-min`／`-max`      | 300／540   | 手機翻頁放手後滑完／彈回：依放手速度算，夾在這之間（擁有者 12-25）     |

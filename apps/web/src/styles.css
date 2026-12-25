@@ -1163,6 +1163,7 @@
     /* 小段位移（縮排、彈回）；展開收合；公開頁兩個面的平移 */
     --motion-short: calc(0.15s * var(--motion-scale));
     --motion-expand: calc(0.3s * var(--motion-scale));
+    --motion-expand-row: calc(0.25s * var(--motion-scale));
     --motion-pane: calc(0.32s * var(--motion-scale));
     /* 手機 ☰ 側邊選單與它的遮罩：整片滑入，比浮層慢（#3201，擁有者 12-25） */
     --motion-drawer-enter: calc(0.5s * var(--motion-scale));
