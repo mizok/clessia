@@ -171,5 +171,5 @@ tags: [rules, billing, payments, invoices]
 
 ## See Also
 
-- [[rules/meal-rules]] — 餐費（月結，另一條金流）
+- [[rules/meal-rules]] — 餐費（月結，另一條金流；只收到開帳日為止，之後的留到下次開帳，#3248）
 - [[rules/enrollment-rules]] — 報名（計費模式掛在報名上）
