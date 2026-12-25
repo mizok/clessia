@@ -324,6 +324,50 @@ run('#2493 出勤舊端點看分校範圍', () => {
     }
   });
 
+  // #3333：課都在同一間別校，但呼叫者管不到那間 —— 看的是課在哪間分校，不是學生報過哪幾間
+  it('C1 的報名已作廢、只在 C2 上課的學生：受限 C1 預覽標 C2、列表 canEdit=false；不受限不標', async () => {
+    const moved = await one(
+      "insert into students (org_id, name, grade) values ($1, '轉校生', 'J2')",
+      [ctx.orgId],
+    );
+    try {
+      for (const [session, status] of [
+        [own.session, 'void'],
+        [fx.session, 'active'],
+      ]) {
+        await q(
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+           select $1, class_id, $2, $4, 'monthly', 1000, '2026-01-01' from sessions where id = $3`,
+          [ctx.orgId, moved, session, status],
+        );
+      }
+      await q(
+        "insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'absent')",
+        [ctx.orgId, fx.event, moved],
+      );
+      const get = async <T>(scope: 'all' | 'c1', path: string) =>
+        ((await (await call(scope, 'GET', path)).json()) as { data: T }).data;
+      const day = async (scope: 'all' | 'c1') =>
+        (
+          await get<{ sessions: Array<{ sessionId: string; campusName: string | null }> }>(
+            scope,
+            `/student-day?studentId=${moved}&date=${TODAY}`,
+          )
+        ).sessions.map((s) => [s.sessionId, s.campusName]);
+      expect(await day('c1')).toEqual([[fx.session, 'C2']]);
+      expect(await day('all')).toEqual([[fx.session, null]]);
+      const list = await get<Array<{ campusName: string; canEdit: boolean }>>(
+        'c1',
+        `?studentId=${moved}`,
+      );
+      expect(list.map((r) => [r.campusName, r.canEdit])).toEqual([['C2', false]]);
+    } finally {
+      await q('delete from attendance_records where student_id = $1', [moved]);
+      await q('delete from enrollments where student_id = $1', [moved]);
+      await q('delete from students where id = $1', [moved]);
+    }
+  });
+
   it('名單與五支寫入：受限 C1 → 名單 404、寫入 403，紀錄沒變；不受限過得了範圍那一關', async () => {
     const roster = await call('c1', 'GET', `/roster/${fx.event}`);
     expect(roster.status).toBe(404);

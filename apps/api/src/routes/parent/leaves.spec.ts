@@ -534,6 +534,13 @@ describe('POST /api/me/leaves', () => {
     expect(records.map((r) => r['event_id'])).toEqual(['ev-s-math-1001']);
   });
 
+  it('不存在的日期（2/30）：400 指出欄位，不建單（#3304）', async () => {
+    const out = await submit({ startDate: '2026-02-28', endDate: '2026-02-30' });
+    expect(out.status).toBe(400);
+    expect(JSON.stringify(out.body)).toContain('endDate');
+    expect(out.leaves).toHaveLength(0);
+  });
+
   it('區間內一堂課都沒有（含只有停課、退班的課）：400 NO_SESSIONS，不建單（Q4）', async () => {
     for (const [startDate, endDate] of [
       ['2026-10-25', '2026-10-25'],
