@@ -36,7 +36,11 @@ const inv = (id: string, dueDate: string, total: number, netPaid = 0, month?: st
   }) as unknown as Invoice;
 
 // 故意不照到期日給：畫面要自己排
-const LATE = inv('c', '2026-09-01', 3000, 0, '2026-09-01');
+// 開立日也最晚：收款日早於開立日要跟最晚開的那張比（#3368）
+const LATE: Invoice = {
+  ...inv('c', '2026-09-01', 3000, 0, '2026-09-01'),
+  issuedAt: '2026-08-20',
+};
 const FIRST = inv('a', '2026-07-01', 3000, 1000, '2026-07-01');
 const SECOND = inv('b', '2026-08-01', 3000, 0, '2026-08-01');
 
@@ -76,9 +80,9 @@ async function mount(batch = vi.fn(), answer: unknown = true) {
 describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
   it('#3368：收款日早於勾選裡最晚的開立日 → 先出確認框，回去改就不送', async () => {
     const { c, open, batch } = await mount(vi.fn(), false);
-    c.update('paidAt', new Date(2026, 4, 30));
+    c.update('paidAt', new Date(2026, 7, 1));
     c.save();
-    expect(open.mock.calls[0]![1].data.message).toBe('收款日 5/30 早於開立日 6/1，確定？');
+    expect(open.mock.calls[0]![1].data.message).toBe('收款日 8/1 早於開立日 8/20，確定？');
     expect(batch).not.toHaveBeenCalled();
   });
 
