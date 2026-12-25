@@ -289,8 +289,8 @@ run('R25 繳費三種通知（#3352）', () => {
     const id = await report(inv, { amount: 1000 });
     const res = await call('admin', 'POST', `/api/invoices/${inv}/reports/${id}/dismiss`);
     expect(res.status).toBe(204);
-    const [created] = await q<{ day: string }>(
-      `select to_char(created_at at time zone 'Asia/Taipei', 'FMMM/FMDD') day from payment_reports where id = $1`,
+    const [created] = await q<{ md: string }>(
+      `select to_char(created_at at time zone 'Asia/Taipei', 'FMMM/FMDD') as md from payment_reports where id = $1`,
       [id],
     );
     const got = await notes(`payment_dismissed:${id}`);
@@ -299,7 +299,7 @@ run('R25 繳費三種通知（#3352）', () => {
     ]);
     expect(got[0]!.payload).toEqual({
       title: '櫃檯沒有對到轉帳',
-      body: `櫃檯沒有對到 林小華 ${created!.day} 回報的 1,000 元轉帳，確認後可以再回報一次`,
+      body: `櫃檯沒有對到 林小華 ${created!.md} 回報的 1,000 元轉帳，確認後可以再回報一次`,
       url: `/parent/payments?child=${fx.kid}`,
     });
   });
