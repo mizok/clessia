@@ -1,6 +1,8 @@
-import { HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { Injector, inject } from '@angular/core';
+import { tap } from 'rxjs';
 import { environment } from '@env/environment';
-import { ACTIVE_ROLE_STORAGE_KEY } from './auth.service';
+import { ACTIVE_ROLE_STORAGE_KEY, AuthService } from './auth.service';
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   // 只為 API 請求加上 withCredentials（讓 Better Auth cookie 自動附帶）
@@ -22,6 +24,23 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     activeRole = null;
   }
   const headers = activeRole ? req.headers.set('X-Active-Role', activeRole) : req.headers;
+  // 同上，出錯當下才取 AuthService（那時早就建好了）
+  const injector = inject(Injector);
 
-  return next(req.clone({ withCredentials: true, headers }));
+  return next(req.clone({ withCredentials: true, headers })).pipe(
+    tap({
+      error: (err: unknown) => {
+        // 開著頁面時帳號被停用（#3351）：不攔的話各頁只會寫自己的「載入失敗」。
+        // `/api/me` 由 AuthService 自己判斷、guard 帶 reason 導頁，這裡跳過免得導兩次
+        if (
+          err instanceof HttpErrorResponse &&
+          err.status === 403 &&
+          (err.error as { code?: string } | null)?.code === 'ACCOUNT_DISABLED' &&
+          req.url.split('?')[0] !== `${environment.apiUrl}/api/me`
+        ) {
+          injector.get(AuthService).handleAccountDisabled();
+        }
+      },
+    }),
+  );
 };
