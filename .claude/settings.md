@@ -30,7 +30,15 @@
 - **做什麼**：對剛寫入的檔案跑 `npx prettier --write`。**永遠 exit 0** —— 格式化失敗不該擋編輯。
 - 這層只有 prettier。eslint（#2542）在 CI 的 lint step 跑，不進 hook：規則只抓真 bug、
   沒有要自動修的東西，格式最終權威仍是 prettier。
-- 另一支既有的 PostToolUse hook（`code-review-graph update --skip-flows`）保持不動。
+- 另一支 PostToolUse hook（`code-review-graph update --skip-flows`，timeout 5s）只綁 `Edit|Write`：
+  它每次觸發都重建 FTS 索引（實測約 1.3 秒），12-25 之前還綁著 `Bash`，單一席一夜觸發五千多次、
+  八席就是幾小時 CPU，是機器忙的隱性來源之一；Bash 不改檔，圖譜不需要跟著它更新。
+
+### SessionStart — code-review-graph 狀態
+
+- `code-review-graph status`（timeout 3s），只印圖譜建於哪個 commit，純資訊、不擋。
+- 12-25 前寫的是 `status --json`；code-review-graph 2.2.x 拿掉了那個參數，每次開席與每次 compact 都
+  回 exit 2，就是畫面上一直出現的「hook failed」。失敗無害，但吵，所以拿掉參數。
 
 ### UserPromptSubmit — doc router
 
