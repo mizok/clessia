@@ -504,8 +504,9 @@ export class ClassesService {
 
   /** 提前結束／停用前的預覽（R29，#3365）：停用＝今天結束 */
   endPreview(id: string, target: ClassEndTarget): Observable<{ data: ClassEndPreview }> {
-    const params: Record<string, string> =
-      'deactivate' in target ? { deactivate: 'true' } : { endDate: target.endDate };
+    const params: Record<string, string> = {};
+    if ('deactivate' in target) params['deactivate'] = 'true';
+    else params['endDate'] = target.endDate;
     return this.http.get<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end-preview`, {
       params,
     });

@@ -1,3 +1,5 @@
+// scope-contract: GET /api/classes/:id/end-preview
+// scope-contract: POST /api/classes/:id/end
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -24,7 +26,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+const ctx = { orgId: '', userId: '', campusScope: null as string[] | null };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -45,7 +47,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -73,7 +75,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { campus: '', course: '', a: '', b: '', d: '', parentUser: '' };
+  const fx = { campus: '', other: '', course: '', a: '', b: '', d: '', parentUser: '' };
   const kid: Record<string, string> = {};
   const enr: Record<string, string> = {};
   const endDate = plus(10);
@@ -154,6 +156,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
       ctx.orgId,
     ]);
     fx.campus = await one("insert into campuses (org_id, name) values ($1, '本校')", [ctx.orgId]);
+    fx.other = await one("insert into campuses (org_id, name) values ($1, '分校')", [ctx.orgId]);
     fx.course = await one(
       "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
       [ctx.orgId, fx.campus, subject],
@@ -381,6 +384,33 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [fx.d],
     );
     expect(cls).toEqual({ end_date: plus(0), is_active: false });
+  });
+
+  it('分校範圍：只管別校、空範圍 → 預覽 404、送出 403，什麼都沒動', async () => {
+    try {
+      for (const scope of [[fx.other], []]) {
+        ctx.campusScope = scope;
+        const preview = await app.request(
+          `/api/classes/${fx.b}/end-preview?endDate=${plus(30)}`,
+          {},
+          env,
+        );
+        expect(preview.status).toBe(404);
+        expect((await post(fx.b, { endDate: plus(30) })).status).toBe(403);
+        expect((await post(fx.b, { deactivate: true })).status).toBe(403);
+      }
+      // 管這間的看得到
+      ctx.campusScope = [fx.campus];
+      const ok = await app.request(`/api/classes/${fx.b}/end-preview?endDate=${plus(30)}`, {}, env);
+      expect(ok.status).toBe(200);
+    } finally {
+      ctx.campusScope = null;
+    }
+    const [cls] = await q<{ end_date: string; is_active: boolean }>(
+      "select to_char(end_date, 'YYYY-MM-DD') as end_date, is_active from classes where id = $1",
+      [fx.b],
+    );
+    expect(cls).toEqual({ end_date: plus(90), is_active: true });
   });
 
   it('結束日早於今天 → 400、什麼都沒動', async () => {

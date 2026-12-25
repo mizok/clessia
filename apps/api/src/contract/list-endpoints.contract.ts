@@ -171,6 +171,7 @@ const PARAMS: Record<string, string> = {
   '/api/classes/{id} id': '{class}',
   '/api/classes/{id}/sessions/preview id': '{class}',
   '/api/classes/{id}/school-calendar id': '{class}',
+  '/api/classes/{id}/end-preview id': '{class}',
   '/api/sessions/{id}/changes id': '{session}',
   '/api/sessions/{id}/makeup-candidates id': '{session}',
   '/api/students/{id} id': '{student}',
@@ -206,6 +207,8 @@ const ALWAYS: Record<string, string> = {
   '/api/meals': 'date={today}',
   // 老師端課務異動（#1488）：用「有異動的課堂的老師」打、區間框住那一天，才會真的走到 schedule_changes 的查詢
   '/api/teacher/session-changes': 'from={changeDate}&to={changeDate}',
+  // 提前結束預覽（#3365）：結束日不能早於今天，帶今天；停用那條在 BRANCHES
+  '/api/classes/{id}/end-preview': 'endDate={today}',
 };
 
 /** 不是 admin 身分的收件匣類端點，用這個角色打 */
@@ -218,6 +221,7 @@ const ROLE: Record<string, string> = {
 
 /** 會走到另一條查詢分支的參數（每支多打一次）。值裡的 `{campus}` 換成 seed 的分校 */
 const BRANCHES: Record<string, string[]> = {
+  '/api/classes/{id}/end-preview': ['!deactivate=true'],
   '/api/sessions/changes': ['q=英文'],
   '/api/courses': ['search=數學'],
   '/api/students': ['search=國中', 'grade=J1&isActive=true', 'today=any', 'today=missing'],
