@@ -38,6 +38,8 @@ const ctx = {
   userId: '',
   role: 'admin',
   children: null as string[] | null,
+  /** 呼叫者管得到的分校；null＝全部 */
+  campuses: null as string[] | null,
   fault: null as Fault | null,
 };
 
@@ -85,7 +87,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', ctx.role);
       set('studentScope', ctx.children);
       set('childDb', createChildDb(supabase as never, ctx.children, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campuses);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -480,7 +482,7 @@ run('打卡與開課表的先後（#3210）', () => {
     });
     const reset = async () => {
       await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
-      Object.assign(ctx, { role: 'admin', children: null });
+      Object.assign(ctx, { role: 'admin', children: null, campuses: null });
     };
     beforeEach(reset);
     afterAll(reset);
@@ -616,6 +618,27 @@ run('打卡與開課表的先後（#3210）', () => {
       );
       expect(res.status).toBe(201);
       expect(await records()).toEqual(['09:00 試聽生 present']);
+    });
+
+    // 分校範圍（c1）：學生沒有報名時 `hidden` 只清空報名，試聽堂要自己過濾
+    it('櫃台代刷的試聽堂只給自己管得到的分校：只在別校試聽 → 空的；兩校都有 → 只列自己那校', async () => {
+      const times = async (campuses: string[] | null) => {
+        ctx.campuses = campuses;
+        const path = `/api/attendance/student-day?studentId=${tr.student}&date=${day}&withTrial=true`;
+        const { data } = await get<{ data: { sessions: Array<{ startTime: string }> } }>(path);
+        return data.sessions.map((s) => s.startTime);
+      };
+      await book(tr.student, [await addSession(fx.perClass, '13:00', '14:00')]);
+      expect(await times([fx.daily])).toEqual([]);
+      expect(await times([fx.per])).toEqual(['13:00']);
+
+      await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+      await book(tr.student, [
+        await addSession(tr.klass, '09:00', '10:00'),
+        await addSession(fx.perClass, '14:00', '15:00'),
+      ]);
+      expect(await times([fx.daily])).toEqual(['09:00']);
+      expect(await times(null)).toEqual(['09:00', '14:00']);
     });
 
     it('今日應到含試聽生並標記；有報名的照在籍算，第一堂只看報名的課', async () => {
