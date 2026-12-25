@@ -170,6 +170,7 @@ describe('POST /api/billing-runs/preview', () => {
       mealTotal: 195,
       alreadyBilledStudents: 1, // s-billed
       invoicesAlreadyOpened: 1, // 手動的、作廢的不算
+      endingClasses: [], // 替身的班沒有結束日（R26）
       skipped: [],
     });
   });
