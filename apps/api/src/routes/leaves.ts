@@ -103,8 +103,8 @@ const LeaveListResponseSchema = z
 const CreateLeaveSchema = z
   .object({
     studentId: DbUuidSchema,
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    startDate: z.string().date(),
+    endDate: z.string().date(),
     startTime: z
       .string()
       .regex(/^\d{2}:\d{2}$/)
@@ -130,14 +130,8 @@ const CreateLeaveSchema = z
 // 要換人請刪掉重開，那條路徑已經是精準的。
 const UpdateLeaveSchema = z
   .object({
-    startDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
-    endDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    startDate: z.string().date().optional(),
+    endDate: z.string().date().optional(),
     startTime: z
       .string()
       .regex(/^\d{2}:\d{2}$/)
@@ -728,14 +722,14 @@ app.openapi(
          */
         classId: DbUuidSchema.optional(),
         courseId: DbUuidSchema.optional(),
-        dateFrom: z.string().optional(),
-        dateTo: z.string().optional(),
-        coverDate: z.string().optional(),
+        dateFrom: z.string().date().optional(),
+        dateTo: z.string().date().optional(),
+        coverDate: z.string().date().optional(),
         /**
          * 還沒結束的假（`end_date >= endFrom`）。管理端「待處理」分頁＝傳台北今天。
          * 跟 `dateFrom`／`dateTo` 不同 —— 那兩個比的是起日／迄日各自一端，不是「跟某天有交集」。
          */
-        endFrom: z.string().optional(),
+        endFrom: z.string().date().optional(),
         /** 排序：預設最近建立的在前；`start_asc`／`start_desc` 依開始日（管理端分章用） */
         order: z
           .enum(['created_desc', 'start_asc', 'start_desc'])

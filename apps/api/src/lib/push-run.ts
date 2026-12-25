@@ -183,7 +183,18 @@ async function reopenAbandoned(db: PoolClient, orgs: Orgs): Promise<number> {
 }
 
 /**
- * 不推播的直接標 `skipped`（一句、整批）：角色不在 `PUSH_ENABLED_ROLES`、沒有訂閱，
+ * 收件人的帳號現在不能用（#3303）：排入之後才被停用的，送出前要再看一次。
+ * 判準同登入（`identity-sql.ts`）：家長要 `status = 'active'`，學生要在籍且帳號沒停用。
+ */
+const USER_DISABLED = `(
+  (n.role = 'parent' AND NOT EXISTS (
+     SELECT 1 FROM parents p WHERE p.user_id = n.user_id AND p.org_id = n.org_id AND p.status = 'active'))
+  OR (n.role = 'student' AND NOT EXISTS (
+     SELECT 1 FROM students st
+      WHERE st.user_id = n.user_id AND st.org_id = n.org_id AND st.is_active AND st.account_active)))`;
+
+/**
+ * 不推播的直接標 `skipped`（一句、整批）：角色不在 `PUSH_ENABLED_ROLES`、帳號已停用、沒有訂閱，
  * 或這一類的偏好關掉（偏好只管推播，Q-a）。
  * 先做這步，認領就只會拿到真的要推的 —— 不佔 K 的名額。
  */
@@ -192,12 +203,14 @@ async function skipUnreachable(db: PoolClient, orgs: Orgs): Promise<number> {
     `UPDATE notifications n SET push_status = 'skipped', push_updated_at = now(),
        push_error = CASE
          WHEN NOT (n.role::text = ANY($2)) THEN 'ROLE_PUSH_DISABLED'
+         WHEN ${USER_DISABLED} THEN 'USER_DISABLED'
          WHEN NOT EXISTS (
            SELECT 1 FROM push_subscriptions s WHERE s.user_id = n.user_id AND s.org_id = n.org_id
          ) THEN 'NO_SUBSCRIPTION'
          ELSE 'PUSH_DISABLED' END
      WHERE n.push_status = 'pending' AND ($1::uuid[] IS NULL OR n.org_id = ANY($1))
        AND (NOT (n.role::text = ANY($2))
+            OR ${USER_DISABLED}
             OR NOT EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id = n.user_id AND s.org_id = n.org_id)
             OR EXISTS (SELECT 1 FROM notification_preferences np
                        WHERE np.user_id = n.user_id AND np.org_id = n.org_id AND np.role = n.role
