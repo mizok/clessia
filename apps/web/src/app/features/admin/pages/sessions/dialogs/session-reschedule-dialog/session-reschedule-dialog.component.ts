@@ -11,11 +11,15 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { TextareaModule } from 'primeng/textarea';
 import { DatePickerModule } from 'primeng/datepicker';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { Session, SessionsService } from '@core/sessions.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { format, parse } from 'date-fns';
 
+import {
+  ConfirmDialogComponent,
+  type ConfirmDialogData,
+} from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 @Component({
@@ -28,11 +32,14 @@ import { operationErrorMessage } from '@shared/utils/api-error.util';
     InlineNoticeComponent,
   ],
   templateUrl: './session-reschedule-dialog.component.html',
+  // 確認框從這個對話框裡開（#3238），元件層提供（同 uninvoiced-dialog）
+  providers: [DialogService],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SessionRescheduleDialogComponent implements OnInit {
   private readonly config = inject(DynamicDialogConfig);
   private readonly ref = inject(DynamicDialogRef);
+  private readonly dialogService = inject(DialogService);
   private readonly sessionsService = inject(SessionsService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly fb = inject(FormBuilder);
@@ -149,16 +156,43 @@ export class SessionRescheduleDialogComponent implements OnInit {
       this.submitError.set('開始時間需早於結束時間');
       return;
     }
+
+    const send = () =>
+      this.send(s.id, formattedDate, formattedStartTime, formattedEndTime, formValue.reason);
+    // 改到別天會清掉點名（#3238）：先說清楚幾個人再送；同一天換時間出勤留著，不用問
+    const marked = (s.attendancePresentCount ?? 0) + (s.attendanceAbsentCount ?? 0);
+    if (formattedDate === s.sessionDate || (!s.attendanceTakenAt && marked === 0)) {
+      send();
+      return;
+    }
+    this.dialogService
+      .open(ConfirmDialogComponent, {
+        header: '清掉點名並調課',
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        data: {
+          message: `這堂已點名${marked > 0 ? ` ${marked} 人` : ''}，改到別天會清掉點名紀錄，新日期要重新點名。`,
+          acceptLabel: '清掉並調課',
+          rejectLabel: '不調課',
+        } satisfies ConfirmDialogData,
+      })
+      ?.onClose.subscribe((ok) => {
+        if (ok) send();
+      });
+  }
+
+  private send(
+    sessionId: string,
+    date: string,
+    startTime: string,
+    endTime: string,
+    reason?: string | null,
+  ): void {
     this.isSubmitting.set(true);
 
     this.sessionsService
-      .reschedule(
-        s.id,
-        formattedDate,
-        formattedStartTime,
-        formattedEndTime,
-        formValue.reason || undefined,
-      )
+      .reschedule(sessionId, date, startTime, endTime, reason || undefined)
       .subscribe({
         next: () => {
           this.ref.close('refresh');

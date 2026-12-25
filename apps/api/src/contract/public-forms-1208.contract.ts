@@ -330,6 +330,35 @@ run('12-08 公開表單判準收斂（真 DB）', () => {
     expect(parent.json.status).toBe('waitlist');
   });
 
+  it('家長端報名的期望開始日晚於班結束日：400 帶日期、沒寫進去；結束那天可以（#3392）', async () => {
+    const [, m, d] = ends.split('-').map(Number);
+    const count = async () =>
+      (
+        await q<{ n: string }>(
+          'select count(*)::text n from enrollment_requests where org_id = $1 and class_id = $2',
+          [ctx.orgId, fx['NO_TRIAL']],
+        )
+      )[0]!.n;
+    const late = await parentPost('enrollment-requests', {
+      classId: fx['NO_TRIAL'],
+      preferredStartDate: plusDays(31),
+    });
+    expect(late).toMatchObject({
+      status: 400,
+      json: {
+        error: `這班 ${m}/${d} 結束，開始日不能晚於 ${m}/${d}`,
+        code: 'ENROLLMENT_AFTER_CLASS_END',
+      },
+    });
+    expect(await count()).toBe('0');
+    const ok = await parentPost('enrollment-requests', {
+      classId: fx['NO_TRIAL'],
+      preferredStartDate: ends,
+    });
+    expect(ok.status).toBe(201);
+    expect(await count()).toBe('1');
+  });
+
   it('(b) 家長端報名：沒時段、課程停用 409；沒開放線上報名照收', async () => {
     for (const key of ['NO_SLOT', 'OFF']) {
       const r = await parentPost('enrollment-requests', { classId: fx[key] });

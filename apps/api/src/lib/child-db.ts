@@ -14,6 +14,8 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
+import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
+import { getCurrentTaipeiDateString } from './taipei-date';
 import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
 import { logAudit } from '../utils/audit';
@@ -599,7 +601,7 @@ export function createChildDb(
     },
 
     /**
-     * 某班佔名額的人數（在籍＋待繳費，跟 `enrollments/validation.ts` 的額滿判斷同一組狀態）。
+     * 某班佔名額的人數（目前在班，跟 `lib/class-seats.ts` 的額滿判斷同一支謂詞，#3360）。
      * **只回數字**（head 查詢），不回任何別的學生的列。
      */
     async activeEnrollmentCount(classId: string): Promise<{ count: number; error: unknown }> {
@@ -608,7 +610,8 @@ export function createChildDb(
         .select('id', { count: 'exact', head: true })
         .eq('org_id', orgId)
         .eq('class_id', classId)
-        .in('status', ['active', 'pending_payment']);
+        .in('status', CURRENT_ENROLLMENT_STATUSES)
+        .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
       return { count: count ?? 0, error };
     },
 
