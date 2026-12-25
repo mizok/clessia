@@ -263,6 +263,12 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect(await everywhere()).toMatchObject({ page: 'on_leave', remind: [] });
   });
 
+  it('沒刷卡那天只有停課的堂 → 不提醒補登（#3345）', async () => {
+    expect((await everywhere()).remind).toEqual([`${day} 本校`]);
+    await q("update sessions set status = 'cancelled' where id = $1", [sessionId]);
+    expect((await everywhere()).remind).toEqual([]);
+  });
+
   it('請假、停課、還沒報名、還沒上的課、隨堂分校都不扣', async () => {
     await card(fx.campus);
     // 還沒上的那堂也放一張卡：要由「還沒上完」擋下，不是因為那天沒有卡
