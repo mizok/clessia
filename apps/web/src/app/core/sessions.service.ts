@@ -273,6 +273,8 @@ export interface BatchActionResult {
   readonly skipped: number;
   readonly processableIds: readonly string[];
   readonly conflicts: readonly BatchSessionConflict[];
+  /** 只有批次改到別天會回：其中幾堂已點名、改了會清掉（#3238） */
+  readonly attendanceClearedCount?: number;
   readonly dryRun: boolean;
 }
 

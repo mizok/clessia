@@ -349,6 +349,14 @@ run('家長推播矩陣（#3399）', () => {
       { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' },
     );
     expect(res.status, await res.clone().text()).toBe(200);
+    // 原時段要寫進流水：漏寫會被當成 00:00，半夜什麼課都照推，光看有沒有送看不出來
+    expect(
+      await q(
+        `select original_session_date::text as d, original_start_time::text as s, original_end_time::text as e
+           from schedule_changes where session_id = $1`,
+        [id],
+      ),
+    ).toEqual([{ d: day(1), s: '08:00:00', e: '09:30:00' }]);
     expect(await push()).toEqual(EVERYONE);
   });
 
