@@ -9,7 +9,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **日到班沒刷卡＝缺席照扣堂；整間分校沒有人刷卡那天不算**（擁有者 2026-12-24 裁 R8 補充，#3281），對真 DB 跑。
- * 同一份資料要讓四個地方說同一件事：堂數帳、管理端學生頁、家長端、儀表板的補登提醒。
+ * 同一份資料要讓四個地方說同一件事：堂數帳（管理端與家長繳費頁，#3383）、管理端學生頁、家長端、儀表板的補登提醒。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -186,9 +186,15 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
   };
   /** 四個地方各自怎麼說 `day` 這天 */
   const everywhere = async () => {
-    const pack = await get<{ summary: { deducted: number } }>(
+    const pack = await get<{ summary: { deducted: number; remaining: number } }>(
       `/api/session-packs?enrollmentId=${fx.enrollment}`,
     );
+    // 家長繳費頁寫的剩幾堂，每一種情況都要跟管理端一樣（#3383）
+    const bill = await get<{ meta: { lines: Array<{ remaining: number }> } }>(
+      `/api/me/billing?childId=${fx.kid}`,
+      [fx.kid],
+    );
+    expect(bill.meta.lines.map((l) => l.remaining)).toEqual([pack.summary.remaining]);
     const page = await get<{ days: Array<{ state: string }> }>(
       `/api/students/${fx.kid}/attendance-days?from=${day}&to=${day}`,
     );
