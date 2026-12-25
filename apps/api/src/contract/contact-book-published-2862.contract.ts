@@ -155,6 +155,7 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
       classId: fx.classId,
       className: '國二數學',
       date: DATE,
+      homework: '習作 p.12–13',
     });
   const notes = () =>
     q<{ user_id: string; role: string; dedupe_key: string; push_status: string; payload: any }>(
@@ -190,7 +191,8 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
     expect(forKid.payload).toEqual({
       // #2924 P2：家長那則標題就帶孩子名
       title: '乙 國二數學 12/8 的聯絡簿已發布',
-      body: '乙：國二數學 12/8 的聯絡簿已發布',
+      // #3309 G3-1：內文放作業安排，不再是標題重寫一次
+      body: '習作 p.12–13',
       url: `/parent/schedule?date=${DATE}&classId=${fx.classId}&child=${fx.kids.乙}`,
     });
   });
@@ -210,6 +212,7 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
       classId: fx.classId,
       className: '國二數學',
       date: DATE,
+      homework: '習作 p.12–13',
     });
     expect((await notes()).map((n) => n.user_id)).toEqual([fx.users.self]);
   });
@@ -251,6 +254,7 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
       classId: fx.classId,
       className: '國二數學',
       date: DATE,
+      homework: '習作 p.12–13',
     });
     expect(await studentNotes()).toEqual([]);
     expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(2);
