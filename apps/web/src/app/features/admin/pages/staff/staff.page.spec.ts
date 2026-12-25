@@ -1249,7 +1249,6 @@ describe('StaffPage', () => {
   it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
     TestBed.inject(AuthService)['_permissions'].set([]);
     const f = TestBed.createComponent(StaffPage);
-    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
     f.detectChanges();
     expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
       null,

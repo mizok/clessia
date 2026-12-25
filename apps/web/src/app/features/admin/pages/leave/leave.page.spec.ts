@@ -28,6 +28,7 @@ import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/aud
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
 
 describe('LeavePage', () => {
+  let permissions: string[];
   const leaveServiceMock = {
     list: vi.fn((_params?: unknown) =>
       of({
@@ -104,9 +105,15 @@ describe('LeavePage', () => {
       },
     );
 
+    permissions = ['view_reports'];
     await TestBed.configureTestingModule({
       imports: [LeavePage],
       providers: [
+        // 真的 AuthService 一建構就讀登入狀態，假時鐘下 whenStable 等不到
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         provideRouter([]),
         { provide: StudentsService, useValue: studentsServiceMock },
         { provide: CoursesService, useValue: coursesServiceMock },
@@ -132,7 +139,6 @@ describe('LeavePage', () => {
       })
       .compileComponents();
 
-    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(LeavePage);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', { label: '學生請假紀錄' });
@@ -923,7 +929,7 @@ describe('LeavePage', () => {
   });
 
   it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
-    TestBed.inject(AuthService)['_permissions'].set([]);
+    permissions = [];
     const f = TestBed.createComponent(LeavePage);
     f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
     f.detectChanges();
