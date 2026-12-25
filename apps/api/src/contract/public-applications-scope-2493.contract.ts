@@ -121,6 +121,7 @@ run('#2493 公開申請看分校範圍', () => {
     for (const sql of [
       'delete from public_application_targets where application_id in (select id from public_applications where org_id = $1)',
       'delete from public_applications where org_id = $1',
+      'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',
       'delete from subjects where org_id = $1',
@@ -181,5 +182,27 @@ run('#2493 公開申請看分校範圍', () => {
     expect(await row(fx['pA']!)).toEqual({ status: 'contacted', staff_note: '契約' });
     expect((await patch('all', fx['pX']!)).status).toBe(200);
     expect(await row(fx['pX']!)).toEqual({ status: 'contacted', staff_note: '契約' });
+  });
+
+  // #3314：「已轉入」要帶建好的學生並驗存在（本機構），否則 400、狀態不動
+  it('PATCH 標已轉入：沒帶學生、學生不存在、別機構的學生 → 400 不動；本機構學生 → 200', async () => {
+    const convert = (studentId?: string) =>
+      call('all', 'PATCH', `/${fx['pN']}`, { status: 'converted', staffNote: '已轉入', studentId });
+    const [other] = await q<{ id: string }>('select id from students where org_id <> $1 limit 1', [
+      ctx.orgId,
+    ]);
+    for (const studentId of [undefined, '00000000-0000-4000-8000-000000000000', other!.id]) {
+      const res = await convert(studentId);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'CONVERTED_NEEDS_STUDENT' });
+    }
+    expect(await row(fx['pN']!)).toEqual({ status: 'new', staff_note: null });
+
+    const student = await one(
+      "insert into students (org_id, name, grade) values ($1, '轉入生', 'J2')",
+      [ctx.orgId],
+    );
+    expect((await convert(student)).status).toBe(200);
+    expect(await row(fx['pN']!)).toEqual({ status: 'converted', staff_note: '已轉入' });
   });
 });

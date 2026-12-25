@@ -67,12 +67,18 @@ import {
   dateWithWeekday,
   examUnitText,
   hhmm,
+  monthDay,
   scoreSummaryText,
   shortDate,
   situationLine,
   subjectScoreText,
 } from './student-detail.util';
 import { DirectEnrollDialogComponent } from '../../enrollments/direct-enroll-dialog.component';
+import {
+  CheckinBackfillDialogComponent,
+  type CheckinBackfillData,
+  type CheckinBackfillResult,
+} from './checkin-backfill-dialog/checkin-backfill-dialog.component';
 import { ClassPickerDialogComponent } from '@shared/components/class-picker-dialog/class-picker-dialog.component';
 import {
   InlineNoticeComponent,
@@ -143,6 +149,7 @@ export class StudentDetailPage implements OnInit {
   /** 帳單 API 要 manage_finance：沒有就整章不畫（跟選單一致），不畫一章「載入失敗」（#2867） */
   protected readonly canFinance = this.auth.hasPermission('manage_finance');
   /** 到班卡現況（計畫席 10-28：櫃台補發前要看得到）。API 只給後 4 碼，完整碼只在印卡時出現 */
+  protected readonly canBackfill = this.auth.hasPermission('basic_operations');
   protected readonly canSeeCard =
     this.canManageCards || this.auth.hasPermission('basic_operations');
   protected readonly card = signal<StudentCheckinCard | 'failed' | null>(null);
@@ -229,6 +236,16 @@ export class StudentDetailPage implements OnInit {
 
   protected readonly menuItems = computed<MenuItem[]>(() => [
     { label: '編輯資料', icon: 'pi pi-pencil', command: () => this.openEditDialog() },
+    // 補登到班（#3283）：打卡 API 寫入要 basic_operations；到班資料還沒讀到就沒得列課，先不畫
+    ...(this.canBackfill && this.attendance()
+      ? [
+          {
+            label: '補登到班',
+            icon: 'pi pi-calendar-plus',
+            command: () => this.openBackfillDialog(),
+          },
+        ]
+      : []),
     // 報名 API 要 manage_students（#2924 A3）：沒有就不畫，不讓人填完才 403
     ...(this.student()?.isActive && this.canManageCards
       ? [{ label: '報名新班', icon: 'pi pi-plus', command: () => this.openClassPicker() }]
@@ -696,6 +713,32 @@ export class StudentDetailPage implements OnInit {
           detail: `${s.name} 的請假已送出`,
         });
         this.loadLeaves(s.id);
+        this.loadEnrollments(s.id, { rows: true });
+      });
+  }
+
+  /** 補登到班（#3283）：列課用頁上已讀好的到班資料；補完寫提示、重讀到班格 */
+  protected openBackfillDialog(): void {
+    const s = this.student();
+    const attendance = this.attendance();
+    if (!s || !attendance) return;
+    const ref = this.dialogService.open(CheckinBackfillDialogComponent, {
+      header: '補登到班',
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false, // 標題由對話框裡的共用殼畫（#2290）
+      appendTo: this.overlayContainer || 'body',
+      data: { student: { id: s.id, name: s.name }, attendance } satisfies CheckinBackfillData,
+    });
+    ref?.onClose
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: CheckinBackfillResult | null) => {
+        if (!result) return;
+        this.notice.set({
+          severity: 'success',
+          summary: '已補登到班',
+          detail: `${s.name} ${monthDay(result.date)} 的到班已補登`,
+        });
         this.loadEnrollments(s.id, { rows: true });
       });
   }

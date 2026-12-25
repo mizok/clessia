@@ -150,6 +150,20 @@ describe('ParentImportDialogComponent', () => {
       expect(rows[0]['errors']).toContain('家長姓名不可空白');
     });
 
+    // #3356：後端遇到不存在的日期會整批擋下，要在這一列就標出來
+    it.each([
+      ['2010-02-30', ['學生生日格式錯誤（需為 YYYY-MM-DD，如 2010-05-20）']],
+      ['2010-02-28', []],
+    ])('生日 %s：錯誤只標在那一列', async (birthday, errors) => {
+      const rows = await parse(
+        xlsxFile([
+          ...HEADER,
+          ['王大明', '0912345678', '', '', '王小明', '國一', '測試國中', birthday, '男'],
+        ]),
+      );
+      expect(rows[0]['errors']).toEqual(errors);
+    });
+
     it('只有標題沒有資料列時回空陣列，不是丟例外', async () => {
       expect(await parse(xlsxFile(HEADER))).toEqual([]);
     });

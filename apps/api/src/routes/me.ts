@@ -2,12 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { resolveDisplayName, updateDisplayName } from '../lib/display-name';
 import { getAuth } from '../lib/get-auth';
-import {
-  loadMeExtrasViaSql,
-  loadNickname,
-  loadOrgName,
-  type MeExtras,
-} from '../lib/identity-sql';
+import { loadMeExtrasViaSql, loadNickname, loadOrgName, type MeExtras } from '../lib/identity-sql';
 import childrenRoute from './parent/children';
 import attendanceRoute from './parent/attendance';
 import gradesRoute from './parent/grades';
@@ -55,11 +50,7 @@ const PatchMeSchema = z
     displayName: z.string().min(1).optional(),
     email: z.string().email().optional(),
     phone: z.string().nullable().optional(),
-    birthday: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .nullable()
-      .optional(),
+    birthday: z.string().date().nullable().optional(),
     /** 只寫得進有 staff 身分的人自己那一列；家長帶了也不會寫到任何地方 */
     nickname: NicknameSchema.optional(),
   })
