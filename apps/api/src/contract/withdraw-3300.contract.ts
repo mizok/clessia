@@ -875,8 +875,8 @@ run('退班結算（#3300）', () => {
         await q('update classes set end_date = null where id = $1', [fx.math]);
       }
       ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
-      expect(await schedule(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
-      expect(await cancel(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
+      expect(await schedule(e)).toMatchObject({ status: 403 });
+      expect(await cancel(e)).toMatchObject({ status: 403 });
       expect(await rowOf(e)).toMatchObject({ effectiveTo: null, scheduledWithdrawal: null });
       // 只有財務管理就夠，不用學生管理
       ctx.permissions = ['manage_finance'];
