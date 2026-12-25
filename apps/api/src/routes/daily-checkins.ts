@@ -40,6 +40,8 @@ const CheckinConfirmationSchema = DailyCheckinSchema.extend({
   alreadyCheckedIn: z.boolean(),
   /** 老師先標了到班、這次掃碼把它改成掃碼紀錄（#2708）；此時 `alreadyCheckedIn` 是 false，`checkedInAt` 仍是老師標的那一刻 */
   upgradedFromManual: z.boolean(),
+  /** 掃碼的人在這個範圍有待繳費、已經開始的報名（R38，#3376）：畫面請他上課前到櫃檯。行政選人時一律 false */
+  seeCounter: z.boolean(),
   /** 這次打卡套用的出勤模式（分校層級）。課堂模式只記到班，出席由老師點名 */
   attendanceMode: z.enum(['daily_checkin', 'per_session']),
   todaySessions: z.array(
@@ -267,16 +269,25 @@ app.openapi(
 
     // 已經不讀的人不收卡（擁有者 2026-12-24 R15、R38 #3277、R18 #3280），判準見 `isCardBlockedOn`。
     // 當天有試聽照收。只擋掃碼：櫃台在名單上標到班是人認得他，不擋
+    let seeCounter = false;
     if (scanned) {
       const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
       const { data: enrolled, error: enrolledError } = await supabase
         .from('enrollments')
-        .select('status, effective_to, last_day_until, classes!inner(campus_id)')
+        .select('status, effective_from, effective_to, last_day_until, classes!inner(campus_id)')
         .eq('org_id', orgId)
         .eq('student_id', studentId);
       if (enrolledError) {
         return c.json({ error: '讀取報名失敗', message: enrolledError.message }, 500);
       }
+      // 還沒開始的報名不提醒：下一期先報名的人，這一期每次刷卡都會被叫去櫃檯
+      seeCounter = ((enrolled ?? []) as Array<Record<string, any>>).some(
+        (row) =>
+          row['status'] === 'pending_payment' &&
+          row['effective_from'] <= body.checkinDate &&
+          (row['effective_to'] === null || row['effective_to'] >= body.checkinDate) &&
+          (!campusIds || campusIds.includes(row['classes'].campus_id)),
+      );
       const blocked = isCardBlockedOn(
         ((enrolled ?? []) as Array<Record<string, any>>).map((row) => ({
           status: row['status'],
@@ -452,6 +463,7 @@ app.openapi(
         student: { name: ((student as { name?: string } | null)?.name as string) ?? '' },
         alreadyCheckedIn,
         upgradedFromManual,
+        seeCounter,
         attendanceMode,
         todaySessions,
         id: (checkin as any).id,
