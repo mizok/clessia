@@ -467,31 +467,31 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(main().style.transform).toBe('');
     });
 
-    it('放手時長依速度：快甩短（150）、慢放長（300），中間照「距離／速度」', () => {
+    it('放手時長依速度：快甩短（280）、慢放長（540），中間照「距離／速度」', () => {
       expect(settleMotion(300, 10).ms).toBe(SETTLE_MIN_MS);
       expect(settleMotion(300, 0).ms).toBe(SETTLE_MAX_MS);
       expect(settleMotion(300, 0.01).ms).toBe(SETTLE_MAX_MS);
-      // 300px、5px/ms：300/5/0.23 ≈ 261ms
-      expect(settleMotion(300, 5).ms).toBe(261);
+      // 300px、3px/ms：300/3/0.23 ≈ 435ms
+      expect(settleMotion(300, 3).ms).toBe(435);
     });
 
     it('曲線是 --arrive 的變形，起始速度接手指：沒夾到邊時就是 --arrive 的 x1（0.23）', () => {
-      expect(settleMotion(300, 5).easing).toBe('cubic-bezier(0.230, 1, 0.32, 1)');
+      expect(settleMotion(300, 3).easing).toBe('cubic-bezier(0.230, 1, 0.32, 1)');
       // 慢放：x1 變大（起步慢一點）但最多 0.5
       expect(settleMotion(300, 0).easing).toBe('cubic-bezier(0.500, 1, 0.32, 1)');
     });
 
     it('全站倍率放慢時整段跟著放慢，起始速度仍等於手指的速度（#3201）', () => {
       const root = document.documentElement.style;
-      root.setProperty('--motion-settle-min', 'calc(0.15s * 1.5)');
-      root.setProperty('--motion-settle-max', 'calc(0.3s * 1.5)');
+      root.setProperty('--motion-settle-min', 'calc(0.28s * 1.5)');
+      root.setProperty('--motion-settle-max', 'calc(0.54s * 1.5)');
       try {
-        expect(settleMotion(300, 10).ms).toBe(225);
-        expect(settleMotion(300, 0).ms).toBe(450);
-        const { ms, easing } = settleMotion(300, 5); // 1.0 倍是 261
-        expect(ms).toBe(391);
+        expect(settleMotion(300, 10).ms).toBe(420);
+        expect(settleMotion(300, 0).ms).toBe(810);
+        const { ms, easing } = settleMotion(300, 3); // 1.0 倍是 435
+        expect(ms).toBe(652);
         const x1 = Number(/cubic-bezier\(([\d.]+)/.exec(easing)![1]);
-        expect(300 / ms / x1).toBeCloseTo(5, 1); // 起始斜率 1/x1 × 平均速度
+        expect(300 / ms / x1).toBeCloseTo(3, 1); // 起始斜率 1/x1 × 平均速度
       } finally {
         root.removeProperty('--motion-settle-min');
         root.removeProperty('--motion-settle-max');

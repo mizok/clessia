@@ -1164,9 +1164,12 @@
     --motion-short: calc(0.15s * var(--motion-scale));
     --motion-expand: calc(0.3s * var(--motion-scale));
     --motion-pane: calc(0.32s * var(--motion-scale));
-    /* 手機翻頁放手後滑完／彈回的上下限：時長依放手速度算，夾在這之間（tab-swipe，#3200） */
-    --motion-settle-min: calc(0.15s * var(--motion-scale));
-    --motion-settle-max: calc(0.3s * var(--motion-scale));
+    /* 手機 ☰ 側邊選單與它的遮罩：整片滑入，比浮層慢（#3201，擁有者 12-25） */
+    --motion-drawer-enter: calc(0.4s * var(--motion-scale));
+    --motion-drawer-exit: calc(0.28s * var(--motion-scale));
+    /* 手機翻頁放手後滑完／彈回的上下限：時長依放手速度算，夾在這之間（tab-swipe，#3200、#3201） */
+    --motion-settle-min: calc(0.28s * var(--motion-scale));
+    --motion-settle-max: calc(0.54s * var(--motion-scale));
     /* 文字替換（appTextSwap，#1895／#2023）：使用者 10-23 嫌「淡入淡出很不明顯」，調慢、加重。出場仍比進場短 */
     --text-swap-exit: calc(0.35s * var(--motion-scale));
     --text-swap-enter: calc(0.65s * var(--motion-scale));
@@ -1178,6 +1181,8 @@
   @media (prefers-reduced-motion: reduce) {
     :root {
       --motion-scale: 1;
+      --motion-drawer-enter: var(--motion-enter);
+      --motion-drawer-exit: var(--motion-exit);
     }
   }
 
@@ -1231,6 +1236,10 @@
   /* 手機 ☰ 側邊抽屜（擁有者 12-12）：從左整片滑入 */
   .overlay-motion--from-left {
     --pop-from: translateX(-100%);
+    transition-duration: var(--motion-drawer-exit);
+  }
+  .overlay-motion--from-left:where(:popover-open, [open]) {
+    transition-duration: var(--motion-drawer-enter);
   }
   .overlay-motion--from-bottom {
     --pop-from: translateY(100%);
@@ -1261,6 +1270,11 @@
     transform: var(--pop-from);
     transition-duration: var(--motion-exit);
     transition-timing-function: var(--leave);
+  }
+  /* 側邊選單退場較長：滑走途中點到的是下面的頁面，不是正在離開的選單項目 */
+  .overlay-motion--from-left.overlay-motion--leaving {
+    transition-duration: var(--motion-drawer-exit);
+    pointer-events: none;
   }
   /* 遮罩跟著本體一起淡出（#3184 二讀）：不然 WebKit 上本體滑走、遮罩全暗，真的關那一刻才一次消失 */
   .overlay-motion--leaving:where(:popover-open, [open])::backdrop {

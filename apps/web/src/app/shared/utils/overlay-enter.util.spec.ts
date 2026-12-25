@@ -153,6 +153,18 @@ describe('leaveOverlay（#3173：WebKit 沒有 overlay，先滑出、滑完才 h
     }
   });
 
+  it('過渡比較長的（側邊選單）：上限是它自己時長的兩倍，不會用 --motion-exit 截斷（#3201）', async () => {
+    vi.useFakeTimers();
+    const { el, hidePopover } = openPopover();
+    const effect = { getComputedTiming: () => ({ endTime: 350 }) };
+    Object.assign(el, { getAnimations: () => [{ finished: new Promise(() => undefined), effect }] });
+    leaveOverlay(el);
+    await vi.advanceTimersByTimeAsync(699);
+    expect(hidePopover).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+  });
+
   it('退場中再叫一次（連點遮罩）：不重來、只關一次', async () => {
     const { el, hidePopover, finish } = openPopover();
     leaveOverlay(el);

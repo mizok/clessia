@@ -1520,6 +1520,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       const { scrim, drawer } = await open();
       expect(scrim.classList).toContain('transition-opacity');
       expect(scrim.classList).toContain('motion-reduce:transition-none');
+      // 跟抽屜同一組時長（styles.css `.overlay-motion--from-left`，#3201）
+      expect(scrim.classList).toContain('duration-(--motion-drawer-exit)');
+      expect(scrim.classList).toContain('data-open:duration-(--motion-drawer-enter)');
       expect(drawer.classList).toContain('overlay-motion--from-left');
     });
 

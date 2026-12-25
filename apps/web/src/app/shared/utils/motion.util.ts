@@ -8,8 +8,8 @@ export const MOTION_BASE_MS = {
   '--motion-value': 170,
   '--motion-height-max': 500,
   '--motion-pane': 320,
-  '--motion-settle-min': 150,
-  '--motion-settle-max': 300,
+  '--motion-settle-min': 280,
+  '--motion-settle-max': 540,
   '--text-swap-exit': 350,
   '--text-swap-enter': 650,
 } as const;
