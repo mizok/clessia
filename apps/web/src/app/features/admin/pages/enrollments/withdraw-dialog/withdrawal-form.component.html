@@ -3,6 +3,15 @@
     {{ subject() }}
   </p>
 
+  @if (scheduledNotice(); as notice) {
+    <app-inline-notice
+      severity="info"
+      [summary]="notice.summary"
+      [detail]="notice.detail"
+      [dismissible]="false"
+    />
+  }
+
   @if (reportText(); as report) {
     <app-inline-notice
       severity="warning"
@@ -20,7 +29,7 @@
       class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-48"
       aria-describedby="withdraw-last-day-hint"
       [min]="plan().minDay"
-      [max]="plan().today"
+      [attr.max]="mode() === 'transfer' ? plan().today : plan().maxDay"
       [ngModel]="lastDay()"
       (ngModelChange)="lastDay.set($event)"
       [attr.aria-invalid]="dayError() ? true : null"
@@ -142,6 +151,12 @@
         </p>
       }
     </section>
+  }
+
+  @if (laterMeals() > 0) {
+    <p class="m-0 text-sm text-zinc-600">
+      另外有 {{ laterMeals() }} 天的餐已經開進帳單，先不動，算帳時再取消。
+    </p>
   }
 
   <section class="flex flex-col gap-1">

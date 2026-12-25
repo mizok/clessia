@@ -232,6 +232,12 @@
                       >{{ statusLabels[enrollment.status] }}</span
                     >
                   }
+                  @if (scheduledText(enrollment); as scheduled) {
+                    <span
+                      class="shrink-0 rounded-full bg-zinc-100 px-2 text-sm leading-6 font-semibold text-zinc-700"
+                      >{{ scheduled }}</span
+                    >
+                  }
                 </span>
                 <span class="col-start-2 text-md text-zinc-600 wide:col-start-3 wide:row-start-1">
                   {{ enrollment.studentSchool ?? '學校未填寫' }}

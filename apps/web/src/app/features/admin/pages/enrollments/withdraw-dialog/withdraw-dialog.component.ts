@@ -2,7 +2,7 @@ import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SkeletonModule } from 'primeng/skeleton';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { catchError, EMPTY, Subject, switchMap } from 'rxjs';
+import { catchError, EMPTY, Subject, switchMap, type Observable } from 'rxjs';
 
 import {
   EnrollmentsService,
@@ -14,10 +14,11 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
 import { WithdrawalFormComponent } from './withdrawal-form.component';
 
 export type WithdrawTarget = Pick<Enrollment, 'id' | 'studentName' | 'className'>;
-export interface WithdrawResult {
-  readonly due: number;
-  readonly refund: number;
-}
+export type WithdrawResult =
+  | { readonly kind: 'withdrawn'; readonly due: number; readonly refund: number }
+  /** `shortBilledTo`：預定期間開過只算到這天的學費，差的要補收 */
+  | { readonly kind: 'scheduled'; readonly lastDay: string; readonly shortBilledTo: string | null }
+  | { readonly kind: 'cancelled'; readonly shortBilledTo: string | null };
 
 /** 退班端點擋下來時都附一句給行政看的話 */
 const messageOf = (err: unknown): string | null =>
@@ -38,7 +39,8 @@ export class WithdrawDialogComponent {
   protected readonly subject = `${this.target.studentName}・${this.target.className}`;
   protected readonly plan = signal<WithdrawalPlan | null>(null);
   protected readonly lastDay = signal('');
-  protected readonly finishToday = signal(false);
+  /** 沒選過就照伺服器的預設 */
+  protected readonly finishToday = signal<boolean | undefined>(undefined);
   protected readonly reason = signal('');
   /** 試算中：金額還是上一個日期的，先不能送 */
   protected readonly asking = signal(true);
@@ -52,8 +54,23 @@ export class WithdrawDialogComponent {
       !this.asking() &&
       !this.saving() &&
       this.askError() === null &&
-      this.reason().trim() !== '',
+      this.reason().trim() !== '' &&
+      !this.unchanged(),
   );
+  protected readonly planned = computed(() => this.lastDay() > (this.plan()?.today ?? ''));
+  /** 已經預定、那天還沒到：可以取消 */
+  protected readonly pending = computed(() => {
+    const scheduled = this.plan()?.scheduled;
+    return !!scheduled && !scheduled.due;
+  });
+  /** 打開原本的預定、日期還沒改 */
+  private readonly unchanged = computed(
+    () => this.planned() && this.plan()?.scheduled?.lastDay === this.lastDay(),
+  );
+  protected readonly submitLabel = computed(() => {
+    if (this.planned()) return this.pending() ? '改日期' : '預定退班';
+    return this.plan()?.scheduled?.due ? '算完了' : '退班';
+  });
   protected readonly buttonClass =
     'inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 wide:h-9';
   protected readonly primaryClass =
@@ -83,6 +100,7 @@ export class WithdrawDialogComponent {
       .subscribe(({ data }) => {
         this.plan.set(data);
         this.lastDay.set(data.lastDay);
+        if (data.scheduled && !this.reason()) this.reason.set(data.scheduled.reason);
         this.asking.set(false);
       });
     this.ask();
@@ -111,11 +129,38 @@ export class WithdrawDialogComponent {
     if (!form || !this.canSubmit()) return;
     this.saving.set(true);
     this.saveError.set(null);
-    this.service.withdraw(this.target.id, form.payload()).subscribe({
-      next: ({ data }) => this.ref.close({ due: data.due, refund: data.refund }),
+    const payload = form.payload();
+    const { lastDay, reason, cancelMeals } = payload;
+    if (this.planned()) {
+      this.send(
+        this.service.scheduleWithdrawal(this.target.id, { lastDay, reason, cancelMeals }),
+        ({ data }) => ({ kind: 'scheduled', lastDay, shortBilledTo: data.shortBilledTo }),
+      );
+    } else {
+      this.send(this.service.withdraw(this.target.id, payload), ({ data }) => ({
+        kind: 'withdrawn',
+        due: data.due,
+        refund: data.refund,
+      }));
+    }
+  }
+
+  protected cancelPlan(): void {
+    if (this.saving()) return;
+    this.saving.set(true);
+    this.saveError.set(null);
+    this.send(this.service.cancelScheduledWithdrawal(this.target.id), ({ data }) => ({
+      kind: 'cancelled',
+      shortBilledTo: data.shortBilledTo,
+    }));
+  }
+
+  private send<T>(request: Observable<T>, resultOf: (response: T) => WithdrawResult): void {
+    request.subscribe({
+      next: (response) => this.ref.close(resultOf(response)),
       error: (err: unknown) => {
         this.saving.set(false);
-        this.saveError.set(messageOf(err) ?? '沒有退成，請稍後再試');
+        this.saveError.set(messageOf(err) ?? '可能是連線問題，請再試一次');
         // 視窗開著時帳單、出席或訂餐變了：換成新的金額給他看
         if ((err as { status?: number }).status === 409) this.ask();
       },
