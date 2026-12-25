@@ -40,6 +40,15 @@ export interface ChangedRow {
   readonly className: string;
 }
 
+/** 這筆收款結掉的家長回報（R25，#3352）：交易外發「已收到」給家長 */
+export interface ConfirmedReport {
+  readonly id: string;
+  readonly studentId: string;
+  readonly studentName: string;
+  /** 收完之後這張還差多少（繳清＝0） */
+  readonly outstanding: number;
+}
+
 /** 轉正式的報名多帶班與起訖：交易外要拿它回補整天假的出勤（`lib/enrollment-leave-sync.ts`） */
 export interface ActivatedRow extends ChangedRow {
   readonly classId: string;
@@ -56,6 +65,7 @@ export type RecordPaymentOutcome =
       readonly paymentId: string;
       readonly activated: readonly ActivatedRow[];
       readonly completed: readonly ChangedRow[];
+      readonly confirmedReport: ConfirmedReport | null;
     };
 
 const toChanged = (r: Record<string, unknown>): ChangedRow => ({
@@ -124,7 +134,9 @@ export async function recordPaymentInTx(
     ],
   );
   const paymentId = ins.rows[0]!.id;
-  if (input.kind === 'refund') return { status: 'done', paymentId, activated: [], completed: [] };
+  if (input.kind === 'refund') {
+    return { status: 'done', paymentId, activated: [], completed: [], confirmedReport: null };
+  }
 
   const activated = await db.query(
     `WITH done AS (
@@ -141,21 +153,24 @@ export async function recordPaymentInTx(
     `SELECT amount FROM invoice_items WHERE invoice_id = $1`,
     [invoiceId],
   );
-  const status = deriveInvoiceStatus(
-    items.rows.map((r) => ({ amount: Number(r.amount) })),
-    [...payments, { kind: 'payment', amount: input.amount }],
-    false,
-  );
+  const itemRows = items.rows.map((r) => ({ amount: Number(r.amount) }));
+  const after: PaymentRow[] = [...payments, { kind: 'payment', amount: input.amount }];
+  const status = deriveInvoiceStatus(itemRows, after, false);
+  const { total, net } = invoiceTotals(itemRows, after);
 
   // 家長「我已轉帳」回報：帶入的那一筆，或這一筆收完就繳清（#3216，不管有沒有帶入）→ 標 confirmed。
   // 繳清不結的話，回報只是藏起來，之後退費帳單又變未繳清，舊回報會再冒出來。
   // 只動這張帳單、這個 org、還在等確認的那一筆；0 列（沒有回報、別人先處理了）不擋收款
-  await db.query(
-    `UPDATE payment_reports
-        SET status = 'confirmed', payment_record_id = $1, resolved_by = $2, resolved_at = now()
-      WHERE invoice_id = $3 AND org_id = $4 AND status = 'pending' AND (id = $5::uuid OR $6::boolean)`,
+  const confirmed = await db.query<{ id: string; student_id: string; student_name: string }>(
+    `WITH c AS (
+         UPDATE payment_reports
+            SET status = 'confirmed', payment_record_id = $1, resolved_by = $2, resolved_at = now()
+          WHERE invoice_id = $3 AND org_id = $4 AND status = 'pending' AND (id = $5::uuid OR $6::boolean)
+          RETURNING id, student_id)
+       SELECT c.id, c.student_id, s.name AS student_name FROM c JOIN students s ON s.id = c.student_id`,
     [paymentId, input.userId, invoiceId, orgId, input.paymentReportId ?? null, status === 'paid'],
   );
+  const report = confirmed.rows[0];
 
   const completed =
     status === 'paid'
@@ -181,6 +196,14 @@ export async function recordPaymentInTx(
       effectiveTo: (r['effective_to'] as string | null) ?? null,
     })),
     completed: completed.rows.map(toChanged),
+    confirmedReport: report
+      ? {
+          id: report.id,
+          studentId: report.student_id,
+          studentName: report.student_name,
+          outstanding: Math.max(0, total - net),
+        }
+      : null,
   };
 }
 

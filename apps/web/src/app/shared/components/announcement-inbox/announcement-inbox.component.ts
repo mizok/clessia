@@ -69,6 +69,10 @@ const KIND_LABELS: Record<string, string> = {
   renewal_request_received: '續課異動',
   // #3276：日到班分校當天到班（與取消的更正），只發給家長
   arrival_notice: '到班',
+  // R25（#3352）：家長回報轉帳（管理員）、櫃檯確認收到／沒收到（家長）
+  payment_reported: '繳費',
+  payment_confirmed: '繳費',
+  payment_dismissed: '繳費',
 };
 
 const SOURCE_NAMES: Record<Source, string> = { announcement: '公告', notification: '通知' };
