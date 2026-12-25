@@ -626,16 +626,41 @@ export class ParentsPage implements OnInit {
   // ── Status Operations ──────────────────────────────────────────────────────
 
   protected confirmDeactivate(parent: Parent): void {
-    this.openConfirmDialog(
-      '停用家長帳號',
-      {
-        message: `確定要停用「${parent.name}」嗎？停用後該家長將無法登入系統。`,
-        acceptLabel: '停用',
-        rejectLabel: '取消',
-        acceptSeverity: 'warn',
-      },
-      () => this.changeStatus(parent, 'deactivate', '已停用'),
+    this.withReachWarning(parent, '停用', (warning) =>
+      this.openConfirmDialog(
+        '停用家長帳號',
+        {
+          message: `確定要停用「${parent.name}」嗎？停用後該家長將無法登入系統。${warning}`,
+          acceptLabel: '停用',
+          rejectLabel: '取消',
+          acceptSeverity: 'warn',
+        },
+        () => this.changeStatus(parent, 'deactivate', '已停用'),
+      ),
     );
+  }
+
+  /**
+   * 停用／封存前先查有沒有孩子會沒人收通知，有就在確認視窗多一段（#3398，擁有者 R45）。
+   * 只提醒不擋；查失敗也照開，但要說沒查到，不能當成沒事
+   */
+  private withReachWarning(
+    parent: Parent,
+    action: '停用' | '封存',
+    open: (warning: string) => void,
+  ): void {
+    this.parentsService
+      .deactivateCheck(parent.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ childrenWithoutReachableParent: names }) =>
+          open(
+            names.length
+              ? `\n\n${action}後，${names.join('、')}的停課、調課、繳費通知都沒有家長會收到。`
+              : '',
+          ),
+        error: () => open('\n\n沒查到孩子有沒有其他家長會收通知，請先自己確認。'),
+      });
   }
 
   protected confirmActivate(parent: Parent): void {
@@ -652,15 +677,17 @@ export class ParentsPage implements OnInit {
   }
 
   protected confirmArchive(parent: Parent): void {
-    this.openConfirmDialog(
-      '封存家長帳號',
-      {
-        message: `封存後無法透過系統自動復原。確定要封存「${parent.name}」的帳號嗎？`,
-        acceptLabel: '封存',
-        rejectLabel: '取消',
-        acceptSeverity: 'danger',
-      },
-      () => this.changeStatus(parent, 'archive', '已封存'),
+    this.withReachWarning(parent, '封存', (warning) =>
+      this.openConfirmDialog(
+        '封存家長帳號',
+        {
+          message: `封存後無法透過系統自動復原。確定要封存「${parent.name}」的帳號嗎？${warning}`,
+          acceptLabel: '封存',
+          rejectLabel: '取消',
+          acceptSeverity: 'danger',
+        },
+        () => this.changeStatus(parent, 'archive', '已封存'),
+      ),
     );
   }
 
