@@ -67,11 +67,13 @@ describe('LeaveFormDialogComponent', () => {
         studentName: '出勤測試學生01',
       }),
     ),
+    preview: vi.fn(() => of({ data: { sessionCount: 5 } })),
   };
 
   beforeEach(async () => {
     dialogRefMock.close.mockReset();
     leaveServiceMock.create.mockClear();
+    leaveServiceMock.preview.mockClear();
     referenceDataServiceMock.loadCampuses.mockClear();
 
     await TestBed.configureTestingModule({
@@ -135,6 +137,31 @@ describe('LeaveFormDialogComponent', () => {
    * #2396 L3（dialog-frame.md「操作量分級」）：管理端新增、要選學生時，手機分兩步 ①學生 ②請假內容；桌機單頁。
    * 送出鈕在殼的底部列：type=submit form="leave-form"，點鈕與 Enter 都只走 form 的 submit。
    */
+  it('行政新增（#3363）：剛好 14 天直接送；15 天先問管理端 API 會請掉幾堂，確認了才送', () => {
+    const c = component as any;
+    c.selectedStudent = { id: 's1', name: '王小明' };
+    c.startDate = new Date(2027, 2, 15);
+    c.endDate = new Date(2027, 2, 28);
+    c.submit();
+    expect(leaveServiceMock.preview).not.toHaveBeenCalled();
+    expect(leaveServiceMock.create).toHaveBeenCalledTimes(1);
+
+    leaveServiceMock.create.mockClear();
+    c.endDate = new Date(2027, 2, 29);
+    c.submit();
+    fixture.detectChanges();
+    expect(leaveServiceMock.preview).toHaveBeenCalledWith(
+      expect.objectContaining({ studentId: 's1', startDate: '2027-03-15', endDate: '2027-03-29' }),
+    );
+    expect(leaveServiceMock.create).not.toHaveBeenCalled();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="leave-confirm"]')?.textContent).toContain(
+      '王小明 3/15–3/29 請假 15 天，會請掉 5 堂課。',
+    );
+    el.querySelector<HTMLButtonElement>('[data-testid="leave-confirm-send"]')!.click();
+    expect(leaveServiceMock.create).toHaveBeenCalledTimes(1);
+  });
+
   describe('手機分步（#2396）', () => {
     const mobile = (on: boolean) =>
       vi.stubGlobal(
@@ -290,6 +317,7 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
   const leaveServiceMock = {
     create: vi.fn(),
     update: vi.fn(() => of({ id: 'leave-1', studentName: '劉靖雯' })),
+    preview: vi.fn(() => of({ data: { sessionCount: 8 } })),
   };
   const leave = {
     id: 'leave-1',
@@ -309,6 +337,7 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
     close.mockReset();
     leaveServiceMock.create.mockReset();
     leaveServiceMock.update.mockClear();
+    leaveServiceMock.preview.mockClear();
     await TestBed.configureTestingModule({
       imports: [LeaveFormDialogComponent],
       providers: [
@@ -353,6 +382,22 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
       reason: '改成事假',
     });
     expect(close).toHaveBeenCalledWith(expect.objectContaining({ id: 'leave-1' }));
+  });
+
+  it('編輯（#3363）：改成超過 14 天先問；長假只改原因、日期沒動就不問', () => {
+    dialog.endDate = new Date(2026, 3, 20);
+    dialog.submit();
+    expect(leaveServiceMock.preview).toHaveBeenCalledTimes(1);
+    expect(leaveServiceMock.update).not.toHaveBeenCalled();
+    dialog.confirmSend();
+    expect(leaveServiceMock.update).toHaveBeenCalledTimes(1);
+
+    dialog.editing.endDate = '2026-04-20';
+    dialog.reason = '出國';
+    dialog.submit();
+    dialog.editing.endDate = '2026-04-03';
+    expect(leaveServiceMock.preview).toHaveBeenCalledTimes(1);
+    expect(leaveServiceMock.update).toHaveBeenCalledTimes(2);
   });
 
   it('409 重疊時把後端訊息顯示在表單裡，不關閉', () => {
