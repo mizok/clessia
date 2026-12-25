@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
 import { enrolledClassIdsOn } from '../lib/enrolled-events';
@@ -6,12 +7,17 @@ import { isCancelledSession } from '../lib/cancelled-session';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
 import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { logAudit } from '../utils/audit';
-import { getCampusScope, isCampusAllowed } from '../lib/campus-scope';
-import { resourceCampusAllowed, studentWriteScope } from '../lib/campus-write-guard';
+import { getCampusScope, isCampusAllowed, type CampusScope } from '../lib/campus-scope';
+import {
+  resourceCampusAllowed,
+  studentWriteScope,
+  type WriteScope,
+} from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
 import { resolveAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { normalizeCardCode } from '../lib/checkin-cards';
+import { trialSessionsOfStudentOn } from '../lib/trial-roster';
 
 const DailyCheckinSchema = z
   .object({
@@ -81,6 +87,25 @@ const app = new OpenAPIHono<AppEnv>();
 /** 純機台帳號（#1127）：kiosk 角色、沒有同時是管理員 */
 const isKioskOnly = (roles: readonly string[] | undefined) =>
   (roles ?? []).includes('kiosk') && !(roles ?? []).includes('admin');
+
+/**
+ * 打卡的分校範圍：看報名之外，**那天在自己分校有試聽**也算（#3341）—— 還沒報名的試聽生推不出分校。
+ * 只有打卡用；請假、成績、聯絡簿照舊只看報名（`studentWriteScope`）。讀試聽失敗＝不放行
+ */
+async function checkinScope(
+  supabase: SupabaseClient,
+  orgId: string,
+  scope: CampusScope,
+  studentId: string,
+  date: string,
+): Promise<WriteScope> {
+  const scoped = await studentWriteScope(supabase, orgId, scope, studentId);
+  if (scoped !== 'out-of-scope') return scoped;
+  const trials = await trialSessionsOfStudentOn(supabase, orgId, studentId, date);
+  return trials.data.some((t) => !isCancelledSession(t) && resourceCampusAllowed(scope, t.campusId))
+    ? 'ok'
+    : 'out-of-scope';
+}
 
 /**
  * #1127：掃碼機台是放在門口、誰都摸得到的平板 —— **只能打卡**。這支 route 的讀（當日名單）
@@ -208,7 +233,13 @@ app.openapi(
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
     // 打卡分校填自己的、學生卻是別校的 —— 上面那道擋不到（#966）
-    const scoped = await studentWriteScope(supabase, orgId, getCampusScope(c), body.studentId);
+    const scoped = await checkinScope(
+      supabase,
+      orgId,
+      getCampusScope(c),
+      body.studentId,
+      body.checkinDate,
+    );
     if (scoped === 'not-found') {
       return c.json({ error: '學生不存在', code: 'NOT_FOUND' }, 404);
     }
@@ -447,7 +478,7 @@ app.openapi(
       ? resourceCampusAllowed(scope, checkinCampusId)
         ? 'ok'
         : 'out-of-scope'
-      : await studentWriteScope(supabase, orgId, scope, studentId);
+      : await checkinScope(supabase, orgId, scope, studentId, checkinDate);
     if (scoped === 'not-found') {
       return c.json({ error: '學生不存在', code: 'NOT_FOUND' }, 404);
     }
@@ -477,7 +508,7 @@ app.openapi(
     const others = (otherRows ?? []) as Array<{ id: string; campus_id: string | null }>;
     const nullAllowed =
       others.some((card) => !card.campus_id) &&
-      (await studentWriteScope(supabase, orgId, scope, studentId)) === 'ok';
+      (await checkinScope(supabase, orgId, scope, studentId, checkinDate)) === 'ok';
     const cards = [
       ...others.filter((card) =>
         card.campus_id ? resourceCampusAllowed(scope, card.campus_id) : nullAllowed,

@@ -88,13 +88,15 @@ interface TrialSessionRow {
 
 /**
  * 這位學生某一天試聽的堂（#3230）：刷卡、「他到了」替試聽堂寫出席、櫃台代刷列當天的課都讀這裡。
- * 條件跟 `trialStudentsOfSession` 同一份；讀失敗回 error，不能當成「沒有試聽」
+ * 條件跟 `trialStudentsOfSession` 同一份；讀失敗回 error，不能當成「沒有試聽」。
+ * 給 `to` 就查整段區間（學生檔案的到班格，#3341）
  */
 export async function trialSessionsOfStudentOn(
   supabase: Client,
   orgId: string,
   studentId: string,
   date: string,
+  to = date,
 ): Promise<{ data: TrialSession[]; error: { message: string } | null }> {
   const { data, error } = await supabase
     .from('trial_sessions')
@@ -105,7 +107,8 @@ export async function trialSessionsOfStudentOn(
     .eq('trial_requests.org_id', orgId)
     .eq('trial_requests.student_id', studentId)
     .in('trial_requests.status', TRIAL_ROSTER_STATUSES)
-    .eq('sessions.session_date', date);
+    .gte('sessions.session_date', date)
+    .lte('sessions.session_date', to);
   if (error) return { data: [], error };
   return {
     data: ((data ?? []) as TrialSessionRow[]).map(({ session_id, sessions: s }) => ({
