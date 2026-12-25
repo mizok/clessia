@@ -282,16 +282,22 @@ run('退班結算（#3300）', () => {
     expect(await setStatus('suspended')).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
     expect(await statusOf('enrollments', e)).toBe('active');
 
-    // 停權中的也恢復不了（R47）；有權限就兩個都可以，但退班一律走退班端點
-    ctx.permissions = [...PERMISSIONS];
+    // 停權中的也恢復不了（R47）；只有財務管理就兩個都可以，不用學生管理。退班一律走退班端點
+    ctx.permissions = ['manage_finance'];
     expect((await setStatus('withdrawal')).status).toBe(400);
     expect(await statusOf('enrollments', e)).toBe('active');
     expect((await setStatus('suspended')).status).toBe(200);
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
     expect(await setStatus('active')).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
     expect(await statusOf('enrollments', e)).toBe('suspended');
-    ctx.permissions = [...PERMISSIONS];
+    ctx.permissions = ['manage_finance'];
     expect((await setStatus('active')).status).toBe(200);
+    // 標失效不是錢的事，照舊看學生管理
+    expect(await setStatus('void')).toMatchObject({ status: 403, error: 'FORBIDDEN' });
+    expect(await statusOf('enrollments', e)).toBe('active');
+    expect((await quote(e)).status).toBe(200);
+    expect((await withdraw(e, { lastDay: day })).status).toBe(200);
+    expect(await statusOf('enrollments', e)).toBe('withdrawal');
   });
 
   it('試算：選哪一天就算到哪一天；最早到最後一次出席', async () => {

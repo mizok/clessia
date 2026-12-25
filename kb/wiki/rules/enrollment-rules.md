@@ -159,7 +159,7 @@ tags: [rules, enrollment-rules]
    帶了回 400（schema `.strict()`）。收款後把開始日往前改，缺席跟著變多、帳單卻不變；畫面本來就沒有這個欄位。
    開始日填錯要改，走 R18 移除原報名再重報。
 
-9. **退班、停權、恢復要「財務管理」權限**（擁有者 2026-12-25 R23、R47，#3300）：都動到該收多少，沒有 `manage_finance` 一律 403
+9. **退班、停權、恢復要「財務管理」權限**（擁有者 2026-12-25 R23、R47，#3300）：都動到該收多少，只看 `manage_finance`（不用 `manage_students`），沒有一律 403
    （`GET`／`POST /:id/withdrawal`，以及 `PATCH /:id/status` 改成停權或恢復），名單上也看不到。移除照舊只要「學生管理」。
    退班只有這一條路：班級名單、報名管理、學生頁開同一個視窗（`withdraw-dialog`），`PATCH /:id/status` 不收 `withdrawal`。
    `POST /:id/withdrawal` 一次處理，同一筆交易，任何一步不行就整筆不寫：

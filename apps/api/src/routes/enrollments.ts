@@ -1544,7 +1544,7 @@ app.openapi(
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
       403: {
         content: { 'application/json': { schema: WithdrawalErrorSchema } },
-        description: '停權、恢復要財務管理權限',
+        description: '停權、恢復要財務管理權限；標失效要學生管理權限',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       500: {
@@ -1564,8 +1564,13 @@ app.openapi(
       return c.json({ error: 'NOTES_REQUIRED' }, 400);
     }
 
-    // 停權與恢復都動到該收多少，要財務管理（R47）；標失效不用
-    if (status !== 'void' && !canWithdraw(c)) {
+    // 停權與恢復都動到該收多少，只看財務管理（R47）；標失效照報名的寫入看學生管理。
+    // 掛載層對這條路徑兩個權限有一個就放行，所以這裡兩邊都要擋
+    if (status === 'void') {
+      if (!hasPermission(c.get('permissions') ?? [], 'manage_students')) {
+        return c.json({ error: 'FORBIDDEN', message: '標失效需要「學生管理」權限' }, 403);
+      }
+    } else if (!canWithdraw(c)) {
       return c.json(SUSPEND_FORBIDDEN, 403);
     }
 
