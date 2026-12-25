@@ -467,7 +467,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(main().style.transform).toBe('');
     });
 
-    it('放手時長依速度：快甩短（280）、慢放長（540），中間照「距離／速度」', () => {
+    it('放手時長依速度：快甩短（300）、慢放長（540），中間照「距離／速度」', () => {
       expect(settleMotion(300, 10).ms).toBe(SETTLE_MIN_MS);
       expect(settleMotion(300, 0).ms).toBe(SETTLE_MAX_MS);
       expect(settleMotion(300, 0.01).ms).toBe(SETTLE_MAX_MS);
@@ -483,10 +483,10 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
 
     it('全站倍率放慢時整段跟著放慢，起始速度仍等於手指的速度（#3201）', () => {
       const root = document.documentElement.style;
-      root.setProperty('--motion-settle-min', 'calc(0.28s * 1.5)');
+      root.setProperty('--motion-settle-min', 'calc(0.3s * 1.5)');
       root.setProperty('--motion-settle-max', 'calc(0.54s * 1.5)');
       try {
-        expect(settleMotion(300, 10).ms).toBe(420);
+        expect(settleMotion(300, 10).ms).toBe(450);
         expect(settleMotion(300, 0).ms).toBe(810);
         const { ms, easing } = settleMotion(300, 3); // 1.0 倍是 435
         expect(ms).toBe(652);
