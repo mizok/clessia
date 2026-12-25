@@ -76,7 +76,7 @@ const ListResponseSchema = z
 const UpsertSchema = z
   .object({
     studentId: DbUuidSchema,
-    entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式必須是 YYYY-MM-DD'),
+    entryDate: z.string().date(),
     content: z.string().min(1).max(5000),
   })
   .openapi('UpsertContactBookEntry');
@@ -175,14 +175,8 @@ app.openapi(
         studentId: DbUuidSchema.optional(),
         // 頂欄分校（K4，#1314 盤點）：只能縮小範圍，撐不大（`campusFilterIds` 取交集；越權指名由 campusRequestGuard 403）
         campusId: DbUuidSchema.optional(),
-        from: z
-          .string()
-          .regex(/^\d{4}-\d{2}-\d{2}$/)
-          .optional(),
-        to: z
-          .string()
-          .regex(/^\d{4}-\d{2}-\d{2}$/)
-          .optional(),
+        from: z.string().date().optional(),
+        to: z.string().date().optional(),
       }),
     },
     responses: {
@@ -455,7 +449,7 @@ app.openapi(
     summary: '某一天該寫但還沒寫聯絡簿的學生',
     request: {
       query: z.object({
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        date: z.string().date(),
         // 頂欄分校（K4，#1314 盤點）：只能縮小範圍，撐不大（`campusFilterIds` 取交集；越權指名由 campusRequestGuard 403）
         campusId: DbUuidSchema.optional(),
       }),
@@ -623,8 +617,8 @@ app.openapi(
     summary: '一段期間內每天該寫但還沒寫聯絡簿的人數',
     request: {
       query: z.object({
-        dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        dateFrom: z.string().date(),
+        dateTo: z.string().date(),
         // 頂欄分校（K4，#1314 盤點）：只能縮小範圍，撐不大（`campusFilterIds` 取交集；越權指名由 campusRequestGuard 403）
         campusId: DbUuidSchema.optional(),
       }),
@@ -769,7 +763,7 @@ app.openapi(
 const RemindSchema = z
   .object({
     classId: DbUuidSchema,
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式必須是 YYYY-MM-DD'),
+    date: z.string().date(),
   })
   .openapi('ContactBookRemindRequest');
 

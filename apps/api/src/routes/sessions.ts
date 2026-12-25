@@ -63,7 +63,7 @@ import {
 
 const DateSchema = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .date()
   .openapi({ description: '日期（YYYY-MM-DD）', example: '2026-02-24' });
 
 const TimeSchema = z

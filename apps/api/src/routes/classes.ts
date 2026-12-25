@@ -47,7 +47,7 @@ import {
 // Schemas
 // ============================================================
 
-const DateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式必須是 YYYY-MM-DD');
+const DateOnlySchema = z.string().date();
 
 const ScheduleSchema = z
   .object({
@@ -165,16 +165,8 @@ const CreateClassSchema = z
     isActive: z.boolean().optional(),
     // 不給就用 DB 的 default false（現況全是紙本）
     usesContactBook: z.boolean().optional(),
-    startDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .nullable()
-      .optional(),
-    endDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .nullable()
-      .optional(),
+    startDate: z.string().date().nullable().optional(),
+    endDate: z.string().date().nullable().optional(),
   })
   .openapi('CreateClass');
 
@@ -192,16 +184,8 @@ const UpdateClassSchema = z
     isTrialOpen: z.boolean().optional(),
     isActive: z.boolean().optional(),
     usesContactBook: z.boolean().optional(),
-    startDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .nullable()
-      .optional(),
-    endDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .nullable()
-      .optional(),
+    startDate: z.string().date().nullable().optional(),
+    endDate: z.string().date().nullable().optional(),
   })
   .openapi('UpdateClass');
 
@@ -213,7 +197,7 @@ const CreateScheduleSchema = z
     teacherId: DbUuidSchema.nullable().optional(),
     /** 從哪天起生效（#1100 #22）；新增時沒帶＝班級開課日，班級沒填開課日就是今天（台北） */
     effectiveFrom: DateOnlySchema.optional(),
-    effectiveTo: z.string().nullable().optional(),
+    effectiveTo: z.string().date().nullable().optional(),
     /** 要跟班級同一個分校（#1796）；null = 不指定 */
     classroomId: DbUuidSchema.nullable().optional(),
   })
@@ -274,8 +258,8 @@ const BatchAssignTimeRangeSchema = z.object({
 });
 
 const BatchAssignBodySchema = z.object({
-  from: z.string(),
-  to: z.string(),
+  from: z.string().date(),
+  to: z.string().date(),
   weekday: z.array(z.number().int().min(1).max(7)).optional(),
   timeRanges: z.array(BatchAssignTimeRangeSchema).optional(),
   toTeacherId: DbUuidSchema,
@@ -353,8 +337,8 @@ const CheckConflictsRequestSchema = z
         endTime: z.string(),
         teacherId: DbUuidSchema.nullable(),
         /** 生效起始日（#1100 #22）；沒帶＝不限起點 */
-        effectiveFrom: z.string().nullable().optional(),
-        effectiveTo: z.string().nullable().optional(),
+        effectiveFrom: z.string().date().nullable().optional(),
+        effectiveTo: z.string().date().nullable().optional(),
       }),
     ),
     excludeClassId: DbUuidSchema.optional(),
@@ -382,14 +366,8 @@ const QueryParamsSchema = z.object({
   courseId: DbUuidSchema.optional(),
   isActive: z.string().optional(),
   includeHistorical: z.string().optional(), // 'true' | undefined
-  historicalFrom: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
-  historicalTo: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
+  historicalFrom: z.string().date().optional(),
+  historicalTo: z.string().date().optional(),
 });
 
 // ============================================================
@@ -2039,8 +2017,8 @@ app.openapi(
     request: {
       params: z.object({ id: DbUuidSchema }),
       query: z.object({
-        from: z.string(),
-        to: z.string(),
+        from: z.string().date(),
+        to: z.string().date(),
         excludeDates: z.string().optional(),
         includeUnassigned: z.string().optional(),
       }),
@@ -2287,9 +2265,9 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              from: z.string(),
-              to: z.string(),
-              excludeDates: z.array(z.string()).optional(),
+              from: z.string().date(),
+              to: z.string().date(),
+              excludeDates: z.array(z.string().date()).optional(),
               includeUnassigned: z.boolean().optional(),
             }),
           },
