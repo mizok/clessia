@@ -68,7 +68,10 @@ app.openapi(
     // 見 issue #528。
     const { data, error } = await childDb
       .from('students', 'id')
-      .select('id, name, grade, schools(name)');
+      .select('id, name, grade, schools(name)')
+      // 切換器與首頁「其他孩子」都照這個順序，要每次一樣（#3306）；同一批匯入的 created_at 會相同，再比 id
+      .order('created_at')
+      .order('id');
 
     if (error) {
       console.error('[me/children] 查詢孩子清單失敗:', error);
