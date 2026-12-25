@@ -11,7 +11,8 @@ import {
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import type { Queryable } from '../lib/identity-sql';
-import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
+import { LEAVE_WINDOW_COLUMNS, toLeaveWindow } from '../lib/leave-covers-session';
+import { attendanceStatusesViaSql, unrecordedAbsences } from '../lib/session-pack-sql';
 import { getCampusScope, type CampusScope } from '../lib/campus-scope';
 
 /**
@@ -155,12 +156,23 @@ async function summariseEnrollment(
   let statuses: AttendanceStatus[] = [];
   if (db) {
     // 正式環境：一條 SQL 數好（不把班級歷來所有 event 塞進網址、也不受 1000 列截斷，#1928）
+    const who = {
+      orgId,
+      classId: enrollment['class_id'] as string,
+      studentId: enrollment['student_id'] as string,
+    };
+    const { data: leaveRows, error: leaveError } = await supabase
+      .from('leave_requests')
+      .select(LEAVE_WINDOW_COLUMNS)
+      .eq('org_id', orgId)
+      .eq('student_id', who.studentId);
+    if (leaveError) return readFailed('請假', leaveError);
     try {
-      statuses = await attendanceStatusesViaSql(db, {
-        orgId,
-        classId: enrollment['class_id'] as string,
-        studentId: enrollment['student_id'] as string,
-      });
+      statuses = [
+        ...(await attendanceStatusesViaSql(db, who)),
+        // 日到班沒來的堂沒有紀錄，照缺席扣（#3281）
+        ...(await unrecordedAbsences(db, who, (leaveRows ?? []).map(toLeaveWindow))),
+      ];
     } catch (err) {
       return readFailed('出勤', { message: err instanceof Error ? err.message : String(err) });
     }

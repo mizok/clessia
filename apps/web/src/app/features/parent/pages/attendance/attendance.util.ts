@@ -77,6 +77,8 @@ export function rowStatus(row: ParentAttendanceDayRow, now: Date): RowStatus {
   // 試聽沒人按「他到了」：不知道有沒有來，不說沒到（擁有者 12-24，#3230）
   if (row.derived === 'unconfirmed') return { label: '未確認', tone: 'muted' };
   if (row.derived === 'no_checkin') return { label: '沒到', tone: 'alert' };
+  // 整間分校那天沒有人刷卡（機台壞了）：不知道他有沒有來，不寫沒到（#3281）
+  if (row.derived === 'no_data') return { label: '沒有刷卡資料', tone: 'muted' };
   return { label: '未點名', tone: 'muted' };
 }
 

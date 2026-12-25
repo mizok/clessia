@@ -131,6 +131,7 @@ interface Options {
   arrived?: WorkbenchToday['arrived'];
   onLeave?: WorkbenchToday['onLeave'];
   absent?: WorkbenchToday['absent'];
+  noCardDays?: WorkbenchToday['noCardDays'];
   leaves?: LeaveRequest[] | 'fail';
   leavesTotal?: number;
   changes?: ChangeLogEntry[] | 'fail' | 'pending';
@@ -216,6 +217,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
               absent: o.absent ?? [],
               arrived: o.arrived ?? [],
               onLeave: o.onLeave ?? [],
+              noCardDays: o.noCardDays ?? [],
             }),
     );
     sessionsMock.mockImplementation((p: { endedOnly?: boolean; classIds?: string[] }) => {
@@ -530,6 +532,22 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(row).toContain('未點名的課');
       expect(row).toContain('今天和前 7 天');
       expect(row).toContain('去點名');
+    });
+
+    // R8 補充（#3281）
+    it('整間分校沒有人刷卡的日子：一校一天一列，「去補登」到那天的課；沒有財務權限也看得到', async () => {
+      await setup({
+        noCardDays: [
+          { date: '2026-12-02', campusId: 'campus-a', campusName: '景美分校' },
+          { date: '2026-12-01', campusId: 'campus-a', campusName: '景美分校' },
+        ],
+      });
+      const rows = qa('todo-row');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('12/2（三） 沒有刷卡資料');
+      expect(rows[0].textContent).toContain('景美分校');
+      expect(rows[0].textContent).toContain('去補登');
+      expect(rows[0].getAttribute('href')).toContain('dateFrom=2026-12-02&dateTo=2026-12-02');
     });
 
     it('C1：日到班分校不打；沒有財務權限 → 整個待處理區塊不畫（連小標）', async () => {
