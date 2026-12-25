@@ -25,12 +25,12 @@ export interface StudentBillInput {
   readonly invoiceNote: string;
   readonly periodMonth: string | null;
   readonly billingPeriodId: string | null;
-  readonly range: { readonly start: string; readonly end: string };
   /** 交易外規劃好的學費（`planTuitionItems`）；交易裡會再確認一次沒開過 */
   readonly tuition: readonly PlannedTuitionItem[];
   /** 交易外判斷這位學生有待開餐費；實際蓋到幾筆以交易裡的 UPDATE 為準 */
   readonly withMeal: boolean;
-  readonly mealNote: string;
+  /** 餐費收到哪一天（含）：月底與開帳日取早的；更早沒開過的一起收（R13 A，#3248） */
+  readonly mealThrough: string;
 }
 
 export interface StudentBillResult {
@@ -113,14 +113,14 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
     );
   }
 
-  // 4. 餐費：開 item → 蓋章 → 金額＝蓋章總額，**一句做完**。同一筆交易裡不會再有「0 元＋已蓋章」的中間態
+  // 4. 餐費：開 item → 蓋章 → 金額＝蓋章總額、備註＝實際蓋到的日期範圍，**一句做完**。同一筆交易裡不會再有「0 元＋已蓋章」的中間態
   let mealRecords = 0;
   let mealTotal = 0;
   if (p.withMeal) {
     const { rows: itemRows } = await db.query(
-      `insert into public.invoice_items (invoice_id, type, amount, period_month, note)
-       values ($1::uuid, 'meal', 0, $2::date, $3) returning id`,
-      [invoiceId, p.periodMonth, p.mealNote],
+      `insert into public.invoice_items (invoice_id, type, amount, period_month)
+       values ($1::uuid, 'meal', 0, $2::date) returning id`,
+      [invoiceId, p.periodMonth],
     );
     const mealItemId = (itemRows[0] as { id: string }).id;
     const { rows: stampedRows } = await db.query(
@@ -128,16 +128,18 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
          update public.meal_records
             set invoice_item_id = $1::uuid
           where org_id = $2::uuid and student_id = $3::uuid
-            and meal_date between $4::date and $5::date
+            and meal_date <= $4::date
             and ordered and chargeable and invoice_item_id is null
-         returning unit_price
+         returning unit_price, meal_date
        )
        update public.invoice_items
-          set amount = (select coalesce(sum(unit_price), 0) from stamped)
+          set amount = (select coalesce(sum(unit_price), 0) from stamped),
+              note = (select concat_ws('～', min(meal_date)::text, nullif(max(meal_date), min(meal_date))::text)
+                             || ' 餐費' from stamped)
         where id = $1::uuid
        returning (select count(*) from stamped)::int as n,
                  (select coalesce(sum(unit_price), 0) from stamped)::text as total`,
-      [mealItemId, p.orgId, p.studentId, p.range.start, p.range.end],
+      [mealItemId, p.orgId, p.studentId, p.mealThrough],
     );
     const stampedRow = stampedRows[0] as { n: number; total: string };
     mealRecords = stampedRow.n;

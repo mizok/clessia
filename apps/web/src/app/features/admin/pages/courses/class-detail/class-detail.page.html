@@ -164,7 +164,14 @@
             {{ enrollments().length }} 位學生
           </h2>
           <span class="text-md text-zinc-600 tabular-nums">上限 {{ c.maxStudents }} 人</span>
-          @if (c.isActive) {
+          @if (endedOn(); as date) {
+            <p
+              class="m-0 w-full text-md text-zinc-600 wide:ml-auto wide:w-auto"
+              data-testid="class-ended"
+            >
+              這班 {{ date }} 已結束，不能再加學生
+            </p>
+          } @else if (c.isActive) {
             <div class="flex w-full flex-wrap gap-2 wide:ml-auto wide:w-auto">
               <button
                 type="button"
@@ -198,7 +205,9 @@
               illustration="no-students"
               title="還沒有學生。"
               [description]="
-                c.isActive ? '用上面的「加入學生」「複製名單」或「Excel 匯入」加進來。' : undefined
+                c.isActive && !endedOn()
+                  ? '用上面的「加入學生」「複製名單」或「Excel 匯入」加進來。'
+                  : undefined
               "
             />
           } @else {

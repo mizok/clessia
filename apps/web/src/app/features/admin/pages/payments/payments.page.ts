@@ -695,10 +695,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
         this.loadPendingRuns();
         if (initial) this.openDeepLinkRun();
       });
-    // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 重讀，不清畫面
+    // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 安靜重讀，不清畫面、不跑過場（#3416）
     toObservable(this.today)
       .pipe(skip(1), distinctUntilChanged(), takeUntilDestroyed())
-      .subscribe(() => this.rereadAll());
+      .subscribe(() => this.rereadAll({ quiet: true }));
   }
 
   /**
@@ -766,7 +766,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private static readonly STALE_MS = 5 * 60_000;
   protected onVisibilityChange(): void {
     if (!this.tabActive || document.visibilityState !== 'visible') return;
-    if (Date.now() - this.lastReadAt > PaymentsPage.STALE_MS) this.rereadAll();
+    // 系統自己重讀：直接換資料、不跑過場（過場期間點擊會被吞，#3416）
+    if (Date.now() - this.lastReadAt > PaymentsPage.STALE_MS) this.rereadAll({ quiet: true });
   }
 
   private readonly searchBox = viewChild<ElementRef<HTMLInputElement>>('searchBox');
