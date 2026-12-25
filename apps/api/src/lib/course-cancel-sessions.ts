@@ -18,6 +18,8 @@ export async function cancelCourseFutureSessions(
     readonly courseId: string;
     /** 台北的今天（YYYY-MM-DD） */
     readonly today: string;
+    /** 台北的現在（HH:MM:SS）：今天的課只停還沒開始的（#3312） */
+    readonly now: string;
     readonly batchId: string;
     readonly actorName: string | null;
   },
@@ -29,7 +31,7 @@ export async function cancelCourseFutureSessions(
         where s.org_id = $1::uuid
           and s.class_id in (
             select c.id from public.classes c where c.org_id = $1::uuid and c.course_id = $2::uuid)
-          and s.session_date >= $3::date
+          and (s.session_date > $3::date or (s.session_date = $3::date and s.start_time > $6::time))
           and s.status <> 'completed'
        returning s.id
      )
@@ -39,7 +41,7 @@ export async function cancelCourseFutureSessions(
             '課程停用', $5::text
        from cancelled
      returning session_id`,
-    [input.orgId, input.courseId, input.today, input.batchId, input.actorName],
+    [input.orgId, input.courseId, input.today, input.batchId, input.actorName, input.now],
   );
   return (rows as Array<{ session_id: string }>).map((row) => row.session_id);
 }
