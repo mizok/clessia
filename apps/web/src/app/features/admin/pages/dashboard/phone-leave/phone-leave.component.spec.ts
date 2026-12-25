@@ -239,6 +239,21 @@ describe('PhoneLeaveComponent', () => {
     expect(rows.map((li) => li.textContent!.includes('點名名單'))).toEqual([true, false]);
   });
 
+  // #3333：以前在自己分校報過名、現在只在別校上課 —— 課都在同一間，但那間不是他管的
+  it('課都在同一間別校：結果照樣標校名', () => {
+    setup(day(), [
+      record({ campusName: '景美校', canEdit: false }),
+      record({ id: 'r2', eventId: 'e2', campusName: '景美校', canEdit: false }),
+    ]);
+    c.submit();
+    fixture.detectChanges();
+    const rows = [...q('phone-leave-done')!.querySelectorAll('li')];
+    expect(rows.map((li) => li.querySelector('small')?.textContent?.trim())).toEqual([
+      '景美校',
+      '景美校',
+    ]);
+  });
+
   it('只在一間分校上課：不標校名', () => {
     setup();
     c.submit();

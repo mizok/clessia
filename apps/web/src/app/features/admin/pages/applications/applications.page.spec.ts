@@ -329,16 +329,38 @@ describe('ApplicationsPage（#1245）', () => {
     expect(dialog.open.mock.calls[0][1].data.prefill.relation).toBe(to);
   });
 
-  it('轉入成功：申請改「已轉入」，備註保留原文再補一行「已轉入」', async () => {
+  it('轉入成功：申請改「已轉入」帶建好的學生，備註保留原文再補一行「已轉入」', async () => {
     const { fixture, service, dialog } = await setup();
-    dialog.open.mockReturnValueOnce({ onClose: of({ type: 'created', trialRequestId: null }) });
+    dialog.open.mockReturnValueOnce({
+      onClose: of({ type: 'created', trialRequestId: null, newStudentId: 'stu-new' }),
+    });
 
     (fixture.componentInstance as any).createParent(app({ staffNote: '10/4 打過電話' }));
 
     expect(service.update).toHaveBeenCalledWith('a1', {
       status: 'converted',
       staffNote: '10/4 打過電話\n已轉入',
+      studentId: 'stu-new',
     });
+  });
+
+  // #3314：沒開新學生、改掛既有的孩子 → 帶掛上的那位
+  it('轉入成功但沒開新學生：帶家長掛上的第一個孩子', async () => {
+    const { fixture, service, dialog } = await setup();
+    dialog.open.mockReturnValueOnce({
+      onClose: of({
+        type: 'created',
+        newStudentId: null,
+        data: { name: '王家長', students: [{ id: 'stu-old' }] },
+      }),
+    });
+
+    (fixture.componentInstance as any).createParent(app());
+
+    expect(service.update).toHaveBeenCalledWith(
+      'a1',
+      expect.objectContaining({ status: 'converted', studentId: 'stu-old' }),
+    );
   });
 
   it('試聽類轉入成功：找到剛建的試聽申請，直接開「安排試聽」', async () => {
@@ -514,6 +536,18 @@ describe('ApplicationsPage：家長 App 的申請（#1707）', () => {
     p.menuFor.set(item);
     return (p.rowMenuItems() as Array<{ label?: string }>).map((i) => i.label);
   };
+
+  // #3314：「已轉入」只由一鍵轉入成功後標（要帶學生），選單不給手動改
+  it('公開申請的「⋯」：有改成已聯絡等，沒有「改成已轉入」', async () => {
+    const { fixture } = await setup();
+    const p = fixture.componentInstance as any;
+    const labels = menuLabels(
+      p,
+      p.items().find((i: any) => i.source === 'public'),
+    );
+    expect(labels).toContain('改成「已聯絡」');
+    expect(labels).not.toContain('改成「已轉入」');
+  });
 
   it('待審核、候補的報名：「⋯」裡有拒絕（跟 API 可拒絕的狀態同一條）', async () => {
     for (const status of ['pending', 'waitlist']) {
@@ -964,7 +998,12 @@ describe('ApplicationsPage：版面（#1874）', () => {
 
   it('手機：安排試聽、建立家長、標為已處理也收進列尾 ⋯ 第一項（桌機列上照有、⋯ 裡那項 wide:hidden）', async () => {
     const trialReq = req({ id: 't9', kind: 'trial', status: 'pending' });
-    const renewalReq = req({ id: 'rr-9', kind: 'renewal', status: 'pending', renewalKind: 'transfer' });
+    const renewalReq = req({
+      id: 'rr-9',
+      kind: 'renewal',
+      status: 'pending',
+      renewalKind: 'transfer',
+    });
     const { fixture, el } = await setup([trialReq, renewalReq]);
     const p = page(fixture);
     for (const id of ['trial-schedule-btn', 'renewal-resolve']) {

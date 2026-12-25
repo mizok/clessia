@@ -26,7 +26,7 @@ import { waitUntilFrom } from '../../lib/wait-until';
 const notParent = { error: '不是家長身分', code: 'NOT_PARENT' } as const;
 const ErrorSchema = z.object({ error: z.string(), code: z.string().optional() });
 
-const DateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const DateSchema = z.string().date();
 const TimeSchema = z
   .string()
   .regex(/^\d{2}:\d{2}$/)

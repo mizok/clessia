@@ -543,6 +543,15 @@ describe('雜項明細', () => {
     }
   });
 
+  it.each(['issuedAt', 'dueDate'])('開帳單：%s 填 2/30 → 400 指出欄位（#3304）', async (field) => {
+    const { res } = await post('/', {
+      studentId: '00000000-0000-0000-0000-000000000099',
+      [field]: '2026-02-30',
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain(field);
+  });
+
   it('開帳單：雜項負數 → 400', async () => {
     const { res } = await post('/', {
       studentId: '00000000-0000-0000-0000-000000000099',
