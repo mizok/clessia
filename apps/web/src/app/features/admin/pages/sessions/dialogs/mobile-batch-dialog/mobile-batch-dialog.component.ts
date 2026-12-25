@@ -33,6 +33,8 @@ export type MobileBatchDialogResult =
       readonly updated: number;
       readonly skipped: number;
       readonly mode: MobileBatchMode;
+      /** 恢復上課時出席沒補到幾位（#3229），見 BatchActionResult */
+      readonly attendanceBackfillFailed?: number | null;
     }
   /** 「上一步」：回批次面板 */
   | { readonly action: 'back' };
@@ -41,10 +43,17 @@ const ROW_LIMIT = 500;
 const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 @Component({
   selector: 'app-mobile-batch-dialog',
-  imports: [DialogFrameComponent, FormsModule, SelectModule, InputTextModule],
+  imports: [
+    DialogFrameComponent,
+    InlineNoticeComponent,
+    FormsModule,
+    SelectModule,
+    InputTextModule,
+  ],
   templateUrl: './mobile-batch-dialog.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -87,6 +96,14 @@ export class MobileBatchDialogComponent implements OnInit {
     if (!preview) return 0;
     if ('skippedConflicts' in preview) return preview.skippedConflicts + preview.skippedNotEligible;
     return preview.skipped;
+  });
+
+  /** 改到別天會清掉點名的堂數（#3238） */
+  protected readonly clearedCount = computed(() => {
+    const preview = this.batchPreview();
+    return preview && 'attendanceClearedCount' in preview
+      ? (preview.attendanceClearedCount ?? 0)
+      : 0;
   });
 
   protected readonly title = computed(() => {
@@ -152,6 +169,9 @@ export class MobileBatchDialogComponent implements OnInit {
           updated,
           skipped,
           mode,
+          ...('attendanceBackfillFailed' in result
+            ? { attendanceBackfillFailed: result.attendanceBackfillFailed }
+            : {}),
         } satisfies MobileBatchDialogResult);
       },
       error: (err: unknown) => {

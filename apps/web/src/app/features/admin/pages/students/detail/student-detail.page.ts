@@ -21,7 +21,7 @@ import {
 } from '@core/students.service';
 import { ScoresService, type StudentSummary, type SubjectAverage } from '@core/scores.service';
 import { LeaveService, type LeaveRequest } from '@core/leave.service';
-import { SystemClockService } from '@core/system-clock.service';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import type { MenuItem } from 'primeng/api';
 import {
   EnrollmentsService,
@@ -168,7 +168,7 @@ export class StudentDetailPage implements OnInit {
     if (c === 'failed') return '讀不到到班卡資料';
     const blocked = c.cardBlockedReason ? CARD_BLOCKED_TEXT[c.cardBlockedReason] : null;
     if (c.active) {
-      const issued = `末四碼 ${c.active.last4} · ${c.active.issuedAt.slice(0, 10).replaceAll('-', '/')} 發卡`;
+      const issued = `末四碼 ${c.active.last4} · ${taipeiDateString(Date.parse(c.active.issuedAt)).replaceAll('-', '/')} 發卡`;
       // 改成隨堂之前發的卡還有效：照寫出來，才知道有卡可以作廢
       return blocked ? `${issued}（${blocked}）` : issued;
     }
@@ -341,7 +341,9 @@ export class StudentDetailPage implements OnInit {
   /** 讀學生失敗且不是 404（網路、伺服器）：空狀態改說「無法載入」 */
   protected readonly loadFailed = signal(false);
   /** 直接報名對話框的班級選單：只放剛選的那個班 */
-  protected readonly enrollClassOptions = signal<{ label: string; value: string }[]>([]);
+  protected readonly enrollClassOptions = signal<
+    { label: string; value: string; endDate: string | null }[]
+  >([]);
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly ENROLLMENT_STATUS_LABELS = ENROLLMENT_STATUS_LABELS;
 
@@ -610,7 +612,7 @@ export class StudentDetailPage implements OnInit {
   private addToClass(cls: Class): void {
     const s = this.student();
     if (!s) return;
-    this.enrollClassOptions.set([{ label: cls.name, value: cls.id }]);
+    this.enrollClassOptions.set([{ label: cls.name, value: cls.id, endDate: cls.endDate ?? null }]);
     this.directEnroll().open({ student: s, classId: cls.id });
   }
 

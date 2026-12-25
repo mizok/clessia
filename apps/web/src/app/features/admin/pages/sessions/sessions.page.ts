@@ -1,4 +1,8 @@
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import { AuthService } from '@core/auth.service';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import {
   Component,
@@ -117,6 +121,8 @@ const iso = (d: Date) => format(d, 'yyyy-MM-dd');
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SessionsPage extends ScheduleBoard implements OnInit {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   readonly page = input.required<RouteObj>();
 
   /** 課表工具列（A6 `#sx`）：點一天之後捲到這裡 */
@@ -251,12 +257,14 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
     });
     // 12-04：篩選只留工具列「篩選」一個入口；批次在工具列「批次處理」。
     // 手機工具列放不下操作紀錄（12-04 Q2），收在這裡；桌機工具列上有自己那顆
-    items.push({
-      label: '操作紀錄',
-      icon: 'pi pi-clock',
-      styleClass: 'wide:hidden',
-      command: () => this.openOperationsLog(),
-    });
+    if (this.canViewAuditLog) {
+      items.push({
+        label: '操作紀錄',
+        icon: 'pi pi-clock',
+        styleClass: 'wide:hidden',
+        command: () => this.openOperationsLog(),
+      });
+    }
     // #2651：「全部異動」只留異動條右邊那個入口（同一個抽屜，兩個入口兩種名字）
     if (this.mode() !== 'results' && !this.hiddenCancelledCount() && this.showsCancelled()) {
       items.push({

@@ -12,7 +12,7 @@ import {
   type SplitScheduleInput,
   type SplitScheduleResult,
 } from '@core/classes.service';
-import { addDaysToDateString, taipeiDateString } from '@core/system-clock.service';
+import { addDaysToDateString, SystemClockService } from '@core/system-clock.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { shortDate } from '@shared/utils/schedule-effective.util';
 import { classSaveErrorText } from '../class-form-dialog.component';
@@ -58,7 +58,7 @@ export class ScheduleSplitDialogComponent {
 
   /** 不能早於今天（上過的課走異動流程），也要晚於舊時段的起始日；不晚於舊時段的結束日 */
   protected readonly minDate = (() => {
-    const today = taipeiDateString(Date.now());
+    const today = inject(SystemClockService).todayTaipei();
     const afterStart = addDaysToDateString(this.old.effectiveFrom, 1);
     return afterStart > today ? afterStart : today;
   })();

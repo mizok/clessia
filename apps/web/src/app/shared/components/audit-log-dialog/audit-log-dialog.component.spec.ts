@@ -62,6 +62,15 @@ describe('AuditLogDialogComponent', () => {
     auditLogsServiceMock.list.mockReturnValue(of({ data: logs, meta: { total: 1 } }));
   });
 
+  it('時間固定寫台灣時間，並註明「時間為台灣時間」（R34，#3371）', async () => {
+    const data = [{ ...logs[0], createdAt: '2026-12-31T16:30:00Z' }];
+    auditLogsServiceMock.list.mockReturnValue(of({ data, meta: { total: 1 } }));
+    await setup();
+    // 桌機表格與手機清單各一份
+    expect(bodyText().match(/2027-01-01 00:30/g)).toHaveLength(2);
+    expect(bodyText()).toContain('時間為台灣時間');
+  });
+
   it('取數成功時渲染紀錄', async () => {
     await setup();
 
@@ -97,6 +106,17 @@ describe('AuditLogDialogComponent', () => {
 
     expect(bodyText()).toContain('載入失敗');
     expect(bodyText()).not.toContain('尚無操作紀錄');
+  });
+
+  it('403：說沒有權限，不說載入失敗也不放重試（#3394）', async () => {
+    auditLogsServiceMock.list.mockReturnValue(throwError(() => ({ status: 403 })));
+
+    await setup();
+
+    expect(bodyText()).toContain('沒有權限看操作紀錄');
+    expect(bodyText()).toContain('請找有權限的管理員');
+    expect(bodyText()).not.toContain('載入失敗');
+    expect(bodyText()).not.toContain('重試');
   });
 
   it('重試鈕真的重打', async () => {

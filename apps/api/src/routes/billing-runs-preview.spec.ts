@@ -170,6 +170,7 @@ describe('POST /api/billing-runs/preview', () => {
       mealTotal: 195,
       alreadyBilledStudents: 1, // s-billed
       invoicesAlreadyOpened: 1, // 手動的、作廢的不算
+      endingClasses: [], // 替身的班沒有結束日（R26）
       skipped: [],
     });
   });
@@ -239,6 +240,15 @@ describe('POST /api/billing-runs/preview', () => {
       expect(res.status).toBe(400);
       expect(body['error']).toBe('還沒到可以開帳的月份');
       expect(body['code']).toBe('TOO_EARLY');
+    });
+
+    it.each(['/preview', '/'])('%s：月份只收 YYYY-MM，其他 400 指出欄位（#3366）', async (path) => {
+      at('2026-12-08T04:00:00Z');
+      for (const periodMonth of ['2026-12-01', '2026-13', '2026-00', '2026-1', '十二月']) {
+        const { res, body } = await preview(seed(), { periodMonth }, path);
+        expect(res.status, periodMonth).toBe(400);
+        expect(JSON.stringify(body), periodMonth).toContain('periodMonth');
+      }
     });
 
     it.each(['/preview', '/'])('%s：下個月（跨年）與本月不擋', async (path) => {

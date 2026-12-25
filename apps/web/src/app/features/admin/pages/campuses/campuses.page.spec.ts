@@ -55,6 +55,7 @@ describe('CampusesPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(CampusesPage);
     component = fixture.componentInstance;
     await fixture.whenStable();
@@ -587,5 +588,18 @@ describe('CampusesPage', () => {
         'max-[640.02px]:[&_button]:hidden',
       );
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(CampusesPage);
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobileMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

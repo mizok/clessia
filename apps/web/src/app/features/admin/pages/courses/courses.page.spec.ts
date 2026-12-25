@@ -117,6 +117,7 @@ describe('CoursesPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(CoursesPage);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', {
@@ -1894,6 +1895,16 @@ describe('CoursesPage', () => {
         expect(gen).toHaveBeenCalledWith(expect.objectContaining({ name: '重讀後' }));
       });
 
+      it('存檔時把結束日改到過去：〔產生課堂〕不開、說已結束（#3413）', () => {
+        const open = openSpy();
+        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+        page()['openGenerateDialog'](klass('k', 'c1', { endDate: '2020-01-01' }));
+        expect(open).not.toHaveBeenCalled();
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({ detail: '班級已結束，不能再產生課堂' }),
+        );
+      });
+
       it('K16 課程停用（班級列表的 courseIsActive）：不開產生課堂、說原因', () => {
         const open = openSpy();
         const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
@@ -2315,5 +2326,19 @@ describe('CoursesPage', () => {
       refDataMock.campuses.set([]);
       expect(labels()).toEqual(['批次處理', '操作紀錄']);
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(CoursesPage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobileMenuItems() as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

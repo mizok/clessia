@@ -274,15 +274,17 @@ describe('StudentDetailPage', () => {
   // 撞課、額滿、已在班上由那支對話框處理
   it('選好班 → 開直接報名對話框，預填學生與班，不自己打 create', () => {
     const cmp = fixture.componentInstance as unknown as {
-      addToClass: (cls: { id: string; name: string }) => void;
+      addToClass: (cls: { id: string; name: string; endDate?: string }) => void;
       directEnroll: () => { open: (prefill: unknown) => void };
       enrollClassOptions: () => unknown;
       student: () => unknown;
     };
     const open = vi.spyOn(cmp.directEnroll(), 'open').mockImplementation(() => undefined);
-    cmp.addToClass({ id: 'class-1', name: '數學 B' });
+    cmp.addToClass({ id: 'class-1', name: '數學 B', endDate: '2027-02-10' });
     expect(open).toHaveBeenCalledWith({ student: cmp.student(), classId: 'class-1' });
-    expect(cmp.enrollClassOptions()).toEqual([{ label: '數學 B', value: 'class-1' }]);
+    expect(cmp.enrollClassOptions()).toEqual([
+      { label: '數學 B', value: 'class-1', endDate: '2027-02-10' },
+    ]);
     expect(enrollmentsServiceMock.create).not.toHaveBeenCalled();
   });
 
@@ -910,6 +912,15 @@ describe('StudentDetailPage', () => {
 
     const statusEl = (f = fixture) =>
       (f.nativeElement as HTMLElement).querySelector('[data-testid="checkin-card-status"]');
+
+    it('發卡日寫台灣日期：早上 8 點前發的卡，直接切 UTC 會少一天（R34，#3371）', () => {
+      (fixture.componentInstance as any).card.set({
+        active: { last4: 'CDEF', issuedAt: '2026-12-31T16:30:00Z' },
+        hasAnyCard: true,
+        cardBlockedReason: null,
+      });
+      expect((fixture.componentInstance as any).cardText()).toBe('末四碼 CDEF · 2027/01/01 發卡');
+    });
 
     it('基本資料顯示現況：有效卡只有末四碼與發卡日', () => {
       expect(checkinCardsMock.get).toHaveBeenCalledWith(seedStudentId);

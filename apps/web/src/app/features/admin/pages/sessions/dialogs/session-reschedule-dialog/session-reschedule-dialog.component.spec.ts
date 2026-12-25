@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { SessionsService } from '@core/sessions.service';
@@ -9,6 +9,10 @@ import { SessionRescheduleDialogComponent } from './session-reschedule-dialog.co
 describe('SessionRescheduleDialogComponent', () => {
   let fixture: ComponentFixture<SessionRescheduleDialogComponent>;
   let component: SessionRescheduleDialogComponent;
+  const confirmClosed = { current: new Subject<boolean | undefined>() };
+  const open = vi.fn((_component: unknown, _config: { data: { message: string } }) => ({
+    onClose: confirmClosed.current,
+  }));
   const sessionsServiceMock = {
     list: vi.fn(() =>
       of({
@@ -55,6 +59,9 @@ describe('SessionRescheduleDialogComponent', () => {
 
   beforeEach(async () => {
     sessionsServiceMock.list.mockClear();
+    sessionsServiceMock.reschedule.mockReset();
+    open.mockClear();
+    confirmClosed.current = new Subject();
 
     await TestBed.configureTestingModule({
       imports: [SessionRescheduleDialogComponent],
@@ -86,7 +93,11 @@ describe('SessionRescheduleDialogComponent', () => {
           },
         },
       ],
-    }).compileComponents();
+    })
+      .overrideComponent(SessionRescheduleDialogComponent, {
+        set: { providers: [{ provide: DialogService, useValue: { open } }] },
+      })
+      .compileComponents();
 
     fixture = TestBed.createComponent(SessionRescheduleDialogComponent);
     component = fixture.componentInstance;
@@ -131,5 +142,59 @@ describe('SessionRescheduleDialogComponent', () => {
     fixture.detectChanges();
     expect(component.submitError()).toBe(message);
     expect((fixture.nativeElement as HTMLElement).textContent).toContain(message);
+  });
+
+  // #3238：改到別天會清掉點名，先問過才送
+  describe('已點名的堂', () => {
+    type Patch = { newSessionDate?: Date; newEndTime?: Date };
+    const submitWith = (attendance: Record<string, unknown>, patch: Patch) => {
+      sessionsServiceMock.reschedule.mockReturnValue(of({ success: true }));
+      component.session.update((s) => ({ ...s!, ...attendance }));
+      component.form.patchValue(patch);
+      (component as unknown as { submit: () => void }).submit();
+    };
+    const otherDay = { newSessionDate: new Date('2026-03-23T00:00:00') };
+    const marked = { attendancePresentCount: 3, attendanceAbsentCount: 1 };
+
+    it('改到別天：先確認，寫出點名幾人；確認後才送', () => {
+      submitWith(marked, otherDay);
+      expect(open.mock.calls[0]![1].data.message).toBe(
+        '這堂已點名 4 人，改到別天會清掉點名紀錄，新日期要重新點名。',
+      );
+      expect(sessionsServiceMock.reschedule).not.toHaveBeenCalled();
+      confirmClosed.current.next(true);
+      expect(sessionsServiceMock.reschedule).toHaveBeenCalledWith(
+        'session-1',
+        '2026-03-23',
+        '09:00',
+        '11:00',
+        undefined,
+      );
+    });
+
+    it('確認框按「不調課」：不送', () => {
+      submitWith(marked, otherDay);
+      confirmClosed.current.next(false);
+      expect(sessionsServiceMock.reschedule).not.toHaveBeenCalled();
+    });
+
+    it('點過名但全班請假（沒有出席、缺席）：一樣要確認', () => {
+      submitWith({ attendanceTakenAt: '2026-03-16T01:00:00Z' }, otherDay);
+      expect(open.mock.calls[0]![1].data.message).toBe(
+        '這堂已點名，改到別天會清掉點名紀錄，新日期要重新點名。',
+      );
+    });
+
+    it('同一天換時間：出勤留著，直接送', () => {
+      submitWith(marked, { newEndTime: new Date('2026-03-16T11:30:00') });
+      expect(open).not.toHaveBeenCalled();
+      expect(sessionsServiceMock.reschedule).toHaveBeenCalledTimes(1);
+    });
+
+    it('還沒點名、只有請假紀錄：改到別天直接送', () => {
+      submitWith({ attendanceOnLeaveCount: 2 }, otherDay);
+      expect(open).not.toHaveBeenCalled();
+      expect(sessionsServiceMock.reschedule).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -22,7 +22,11 @@ import {
   type ChangeDetailRow,
   type ChangeSlot,
 } from '@core/notifications.service';
-import { addDaysToDateString, taipeiDateString } from '@core/system-clock.service';
+import {
+  addDaysToDateString,
+  SystemClockService,
+  taipeiDateString,
+} from '@core/system-clock.service';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
@@ -63,6 +67,8 @@ const KIND_LABELS: Record<string, string> = {
   // #2862：聯絡簿（一班一天）發布，發給家長與學生
   contact_book_published: '聯絡簿',
   renewal_request_received: '續課異動',
+  // #3276：日到班分校當天到班（與取消的更正），只發給家長
+  arrival_notice: '到班',
 };
 
 const SOURCE_NAMES: Record<Source, string> = { announcement: '公告', notification: '通知' };
@@ -145,6 +151,7 @@ export class AnnouncementInboxComponent {
   /** 有沒有公告（學生本人沒有）：頁尾不提收不到的公告（#2924 S11） */
   protected readonly hasAnnouncements = this.badge.hasInbox;
   private readonly router = inject(Router);
+  private readonly clock = inject(SystemClockService);
   private readonly messageService = inject(MessageService);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -201,7 +208,7 @@ export class AnnouncementInboxComponent {
    * 「這週」＝今天往前 6 天內（A6 `d > addDays(T, -7)`），不是日曆週。
    */
   protected readonly chapters = computed(() => {
-    const today = taipeiDateString(Date.now());
+    const today = this.clock.todayTaipei();
     const yesterday = addDaysToDateString(today, -1);
     const weekStart = addDaysToDateString(today, -6);
     const names = ['今天', '昨天', '這週', '更早'] as const;

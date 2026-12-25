@@ -30,14 +30,14 @@ import {
   ConfirmDialogComponent,
   type ConfirmDialogData,
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import {
   REQUEST_TAG_CLASS,
   RequestRowComponent,
   type RequestTagTone,
 } from '../../shared/request-row/request-row.component';
-import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
+import { afterClassEnd, effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { feeUnit } from '../dashboard/dashboard.util';
@@ -98,7 +98,7 @@ export class EnrollmentComponent {
   );
   protected readonly kids = this.childScope.children;
   protected readonly kidsPending = computed(() => this.childScope.status() === 'unloaded');
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
 
   // ── 新增申請 ──
   /** 預設選「目前在看的孩子」（共用切換器記住的那一個），少一步 */
@@ -157,6 +157,11 @@ export class EnrollmentComponent {
     () => this.classes().find((c) => c.classId === this.cid()) ?? null,
   );
   protected readonly isFull = computed(() => (this.selected()?.remainingSeats ?? 1) <= 0);
+
+  /** 開始日晚於班的結束日（#3392，API 也擋）：在欄位旁說，先不送 */
+  protected readonly startError = computed(() =>
+    afterClassEnd(this.start(), this.selected()?.endDate),
+  );
 
   protected readonly missing = computed(() =>
     [!this.sid() && '孩子', !this.cid() && '開課班', !this.start() && '開始日期'].filter(
@@ -222,7 +227,7 @@ export class EnrollmentComponent {
   }
 
   protected submit(): void {
-    if (this.sending() || this.missing().length) return;
+    if (this.sending() || this.missing().length || this.startError()) return;
     const kid = this.kids().find((k) => k.id === this.sid());
     const c = this.selected()!;
     this.sending.set(true);
@@ -321,8 +326,11 @@ export class EnrollmentComponent {
     return n.toLocaleString('zh-TW');
   }
 
+  /** 日期或時間戳都收；時間戳先換成台灣日期（R34，#3371） */
   protected md(iso: string | null): string {
-    return iso ? format(parseISO(iso), 'M/d') : '';
+    if (!iso) return '';
+    const day = iso.length > 10 ? taipeiDateString(Date.parse(iso)) : iso;
+    return format(parseISO(day), 'M/d');
   }
 
   protected meta(r: ParentEnrollmentRequest): string {

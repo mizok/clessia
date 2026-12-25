@@ -1,5 +1,6 @@
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
 import { completeTakenSessions } from '../lib/session-completion';
+import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { createMiddleware } from 'hono/factory';
@@ -23,6 +24,13 @@ import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guar
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
+import { writeSessionBatch } from '../lib/session-batch-write';
+import {
+  backfillMovedSessions,
+  isSessionHeld,
+  loadSessionAttendance,
+  toSlot,
+} from '../lib/session-move-attendance';
 import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 import type {
   BatchAssignMode,
@@ -30,6 +38,7 @@ import type {
   BatchAssignConflict,
 } from '../domain/session-assignment/session-assignment.types';
 import { waitUntilFrom } from '../lib/wait-until';
+import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
 import { batchSetClassesActive } from '../lib/class-batch-active';
 import { hasPermission } from '../lib/permissions';
@@ -111,8 +120,10 @@ const ClassSchema = z
     upcomingUnassignedCount: z.number().optional(),
     upcomingClassConflictCount: z.number().optional(),
     upcomingTeacherConflictCount: z.number().optional(),
-    /** 列表才有：今天在籍的人數（`lib/class-list-stats.ts`，口徑同 `countEnrolledOn`）；A6「17／24 人」 */
+    /** 列表才有：佔名額的人數＝目前在班的正式＋待繳費（`lib/class-list-stats.ts`，#3311、#3377）；A6「17／24 人」 */
     enrolledCount: z.number().int().optional(),
+    /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
+    pendingCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
       .object({
@@ -295,6 +306,7 @@ const BatchSessionConflictSchema = z.object({
   sessionDate: z.string(),
   reason: z.enum([
     'status_not_editable',
+    'already_held',
     'status_not_cancellable',
     'status_not_reopenable',
     'class_conflict',
@@ -311,6 +323,8 @@ const BatchSessionActionResponseSchema = z.object({
   processableIds: z.array(DbUuidSchema),
   conflicts: z.array(BatchSessionConflictSchema),
   dryRun: z.boolean(),
+  /** 只有復課會帶：出勤回補失敗幾位（#3229）。沒帶＝沒有失敗；null＝有失敗但不知道幾位 */
+  attendanceBackfillFailed: z.number().int().nullable().optional(),
 });
 
 const GenerateSessionsResponseSchema = z.object({
@@ -471,6 +485,7 @@ interface ClassExtras {
   upcomingClassConflictCount?: number;
   upcomingTeacherConflictCount?: number;
   enrolledCount?: number;
+  pendingCount?: number;
   latestExam?: LatestExam | null;
   updatedByName?: string | null;
 }
@@ -552,6 +567,7 @@ export function mapClass(row: Record<string, unknown>, extras?: ClassExtras) {
     upcomingClassConflictCount: extras?.upcomingClassConflictCount,
     upcomingTeacherConflictCount: extras?.upcomingTeacherConflictCount,
     enrolledCount: extras?.enrolledCount,
+    pendingCount: extras?.pendingCount,
     latestExam: extras?.latestExam,
     schedules: extras?.schedules?.map((s) => mapSchedule(s as Record<string, unknown>)),
     createdAt: row['created_at'] as string,
@@ -616,6 +632,7 @@ export function findCoveredMakeupTargets(
 
 type BatchSessionConflictReason =
   | 'status_not_editable'
+  | 'already_held'
   | 'status_not_cancellable'
   | 'status_not_reopenable'
   | 'class_conflict'
@@ -644,6 +661,7 @@ const EMPTY_STATS: ClassListStats = {
   upcomingClassConflictCount: 0,
   upcomingTeacherConflictCount: 0,
   enrolledCount: 0,
+  pendingCount: 0,
 };
 
 /**
@@ -2063,7 +2081,7 @@ app.openapi(
 
     const { data: cls, error: clsError } = await supabase
       .from('classes')
-      .select('id, is_active, courses(id, is_active)')
+      .select('id, is_active, end_date, courses(id, is_active)')
       .eq('id', id)
       .eq('org_id', orgId)
       .maybeSingle();
@@ -2073,6 +2091,11 @@ app.openapi(
     }
     if (!cls) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    }
+    // 已結束的班不再產生課堂（#3413）；要繼續開先把班重新打開
+    const endDate = cls.end_date as string | null;
+    if (endDate && isClassEnded(endDate, getCurrentTaipeiDateString())) {
+      return c.json(classEndedError(endDate), 400);
     }
     if (!(cls.is_active as boolean)) {
       return c.json({ error: '班級已停用，無法新增未來課程排程', code: 'CLASS_INACTIVE' }, 409);
@@ -2318,7 +2341,7 @@ app.openapi(
     const { data: cls, error: clsError } = await supabase
       .from('classes')
       .select(
-        'id, name, is_active, courses!course_id(id, name, is_active, campus:campuses!campus_id(name))',
+        'id, name, is_active, end_date, courses!course_id(id, name, is_active, campus:campuses!campus_id(name))',
       )
       .eq('id', id)
       .eq('org_id', orgId)
@@ -2329,6 +2352,11 @@ app.openapi(
     }
     if (!cls) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    }
+    // 已結束的班不再產生課堂（#3413）；要繼續開先把班重新打開
+    const endDate = cls.end_date as string | null;
+    if (endDate && isClassEnded(endDate, getCurrentTaipeiDateString())) {
+      return c.json(classEndedError(endDate), 400);
     }
     if (!(cls.is_active as boolean)) {
       return c.json({ error: '班級已停用，無法新增未來課程排程', code: 'CLASS_INACTIVE' }, 409);
@@ -2791,6 +2819,10 @@ app.openapi(
         description: '參數或資料錯誤',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      409: {
+        description: '同班同時段撞堂（整批已回滾）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
@@ -2904,16 +2936,36 @@ app.openapi(
       teacher_id: string | null;
     }>;
 
+    const attendance = await loadSessionAttendance(
+      supabase,
+      orgId,
+      targetSessions.map((target) => target.id),
+    );
+    if (attendance.error) {
+      return c.json({ error: attendance.error.message, code: 'DB_ERROR' }, 500);
+    }
+
     const conflicts: BatchSessionConflictItem[] = [];
     const processableIds: string[] = [];
 
     for (const target of targetSessions) {
-      if (target.status !== 'scheduled') {
+      if (isSessionHeld({ ...toSlot(target), status: target.status }, attendance.of(target.id))) {
+        conflicts.push({
+          sessionId: target.id,
+          sessionDate: target.session_date,
+          reason: 'already_held',
+          detail: '已上完並點過名，補課請另外加開',
+        });
+        continue;
+      }
+
+      // completed 但還沒下課的照樣能改（#3238，跟 `planBatchUpdateTime` 同一套）
+      if (target.status === 'cancelled') {
         conflicts.push({
           sessionId: target.id,
           sessionDate: target.session_date,
           reason: 'status_not_editable',
-          detail: '僅可修改狀態為「scheduled」的課堂',
+          detail: '停課的課堂不能改',
         });
         continue;
       }
@@ -2975,17 +3027,6 @@ app.openapi(
     const skipped = conflicts.length + missingCount;
 
     if (!dryRun && updated > 0) {
-      const { error: updateError } = await supabase
-        .from('sessions')
-        .update({ start_time: newStartTime, end_time: newEndTime })
-        .eq('org_id', orgId)
-        .eq('class_id', id)
-        .in('id', processableIds);
-
-      if (updateError) {
-        return c.json({ error: updateError.message, code: 'DB_ERROR' }, 500);
-      }
-
       const targetSessionDateMap = new Map(
         targetSessions.map((session) => [session.id, session.session_date]),
       );
@@ -2993,25 +3034,45 @@ app.openapi(
       const actorName = await loadDisplayName(supabase, orgId, userId);
 
       const batchId = crypto.randomUUID();
-      const { error: insertChangeError } = await supabase.from('schedule_changes').insert(
-        processableIds.map((sessionId) => ({
-          org_id: orgId,
-          session_id: sessionId,
-          // #1195：原本沒寫 operation_source（DB 預設 single），/admin/changes 把整批記成一堆單堂
-          operation_source: 'batch',
-          batch_id: batchId,
-          change_type: 'reschedule',
-          new_session_date: targetSessionDateMap.get(sessionId) ?? null,
-          new_start_time: newStartTime,
-          new_end_time: newEndTime,
-          reason: '批次改時間',
-          created_by_name: actorName,
-        })),
-      );
-
-      if (insertChangeError) {
-        return c.json({ error: insertChangeError.message, code: 'DB_ERROR' }, 500);
+      const slots = targetSessions
+        .filter((session) => processableIds.includes(session.id))
+        .map(toSlot);
+      try {
+        // 改時間、請假重算、流水同一筆交易（#3238）
+        await writeSessionBatch(getAuth(c).pool, orgId, {
+          updates: [
+            { ids: processableIds, set: { start_time: newStartTime, end_time: newEndTime } },
+          ],
+          moved: { recordedBy: userId, before: slots },
+          changes: processableIds.map((sessionId) => ({
+            org_id: orgId,
+            session_id: sessionId,
+            // #1195：原本沒寫 operation_source（DB 預設 single），/admin/changes 把整批記成一堆單堂
+            operation_source: 'batch',
+            batch_id: batchId,
+            change_type: 'reschedule',
+            new_session_date: targetSessionDateMap.get(sessionId) ?? null,
+            new_start_time: newStartTime,
+            new_end_time: newEndTime,
+            reason: '批次改時間',
+            created_by_name: actorName,
+          })),
+        });
+      } catch (err) {
+        console.error(
+          '[classes/batch-update-time] 寫入失敗（已回滾）:',
+          err instanceof Error ? err.message : err,
+        );
+        if ((err as { code?: string }).code === '23505') {
+          return c.json({ error: '同班級於此時段已有課堂', code: 'CLASS_CONFLICT' }, 409);
+        }
+        return c.json({ error: '寫入失敗，課堂沒有更動', code: 'WRITE_FAILED' }, 500);
       }
+      await backfillMovedSessions(
+        supabase,
+        orgId,
+        slots.map((slot) => ({ id: slot.id, newDate: slot.sessionDate })),
+      );
 
       // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
       await queueScheduleChangeNotice(
@@ -3480,6 +3541,7 @@ app.openapi(
     const updated = processableIds.length;
     const skipped = conflicts.length + missingCount;
 
+    let attendanceBackfillFailed: number | null | undefined;
     if (!dryRun && updated > 0) {
       const { error: reopenError } = await supabase
         .from('sessions')
@@ -3494,6 +3556,13 @@ app.openapi(
 
       // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
       await completeTakenSessions(supabase, orgId, processableIds);
+
+      // #3229：停課期間刷過卡的在籍者補出勤
+      attendanceBackfillFailed = await fillUncancelledAttendance(
+        supabase,
+        orgId,
+        targetSessions.filter((session) => processableIds.includes(session.id)),
+      );
 
       // #1693：這支不寫流水，通知照樣發（Q3）
       const batchId = crypto.randomUUID();
@@ -3532,6 +3601,7 @@ app.openapi(
         processableIds,
         conflicts,
         dryRun,
+        attendanceBackfillFailed,
       },
       200,
     );

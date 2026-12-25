@@ -44,7 +44,7 @@ import {
   type ConfirmDialogData,
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { EMPTY_CONDITIONS } from '@shared/components/session-conditions/session-conditions.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { hasSessionEnded, todayLocal } from '@shared/utils/session-time.util';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 
 import { SessionCancelDialogComponent } from './dialogs/session-cancel-dialog/session-cancel-dialog.component';
@@ -74,7 +74,7 @@ import type {
 } from './components/schedule-gantt/schedule-gantt.component';
 import type { TickerBatchPick } from './components/schedule-changes-ticker/schedule-changes-ticker.component';
 import { pickRange, type BlockActionKey } from './schedule-day.util';
-import { SessionsActionsService } from './services/sessions-actions.service';
+import { SessionsActionsService, backfillFailedText } from './services/sessions-actions.service';
 
 interface AttendanceDialogCloseResult {
   readonly eventId: string;
@@ -359,13 +359,18 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         label: '管理出勤狀況',
         icon: 'pi pi-id-card',
         // UTC 日期會讓半夜的「今天」被當成未來，選項會被錯誤 disable
-        // `eventId === null` 是停課（沒有出勤事件可點，#123）
-        disabled: s.sessionDate > todayLocal() || s.eventId === null,
+        // 停課堂不能點名（API 409，#3229）；`eventId === null` 是還沒有出勤事件可點（#123）
+        disabled: s.sessionDate > todayLocal() || s.eventId === null || s.status === 'cancelled',
         command: () => this.openAttendance(s),
       },
     ];
     const edits: MenuItem[] = [];
-    if (s.status === 'scheduled') {
+    // 隨堂點名一點就變 completed；還沒下課的照樣能調（#3238）
+    const ended = hasSessionEnded(
+      { date: s.sessionDate, startTime: s.startTime, endTime: s.endTime },
+      new Date(),
+    );
+    if (s.status === 'scheduled' || (s.status === 'completed' && !ended)) {
       edits.push({ label: '調課', icon: 'pi pi-arrows-h', command: () => this.openReschedule(s) });
     }
     if (s.status === 'scheduled' && s.assignmentStatus === 'assigned') {
@@ -558,8 +563,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
           cancel: '已停課的課堂無法重複操作',
           uncancel: '僅停課中的課堂可恢復上課',
           assign: '已指派老師的課堂已略過',
-          time: '已停課的課堂無法調整時間',
-          move: '已停課、撞堂或日期沒變的課堂已略過',
+          time: '已停課、撞堂或已上完點過名的課堂已略過',
+          move: '已停課、撞堂、日期沒變或已上完點過名的課堂已略過',
           sub: '已停課、未指派或撞堂的課堂已略過',
         };
         const skipReason = skipReasonMap[result.mode] ?? '條件不符';
@@ -567,7 +572,13 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
           result.skipped > 0
             ? `已${label} ${result.updated} 堂，略過 ${result.skipped} 堂（${skipReason}）`
             : `已${label} ${result.updated} 堂`;
-        this.messageService.add({ severity: 'success', summary: '批次操作完成', detail });
+        const missed = backfillFailedText(result.attendanceBackfillFailed);
+        this.messageService.add({
+          severity: missed ? 'warn' : 'success',
+          summary: '批次操作完成',
+          detail: missed ? `${detail}。${missed}` : detail,
+          ...(missed ? { life: 10000 } : {}),
+        });
       }
     });
   }
@@ -706,12 +717,15 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
 
   protected uncancelSingle(session: Session): void {
     this.sessionsActionsService.uncancelSingle(session.id).subscribe({
-      next: () => {
+      next: (result) => {
         this.loadSessions();
+        const missed = backfillFailedText(result.attendanceBackfillFailed);
+        const which = `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`;
         this.messageService.add({
-          severity: 'success',
+          severity: missed ? 'warn' : 'success',
           summary: '已恢復上課',
-          detail: `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`,
+          detail: missed ? `${which}：${missed}` : which,
+          ...(missed ? { life: 10000 } : {}),
         });
       },
       error: (err: unknown) => {

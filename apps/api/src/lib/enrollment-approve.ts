@@ -47,6 +47,7 @@ export interface ApproveInput {
 export type ApproveOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'not-approvable'; readonly current: string }
+  | { readonly status: 'class-ended'; readonly endDate: string }
   | { readonly status: 'class-full' }
   | { readonly status: 'already-enrolled' }
   | { readonly status: 'invalid-fee-template' }
@@ -86,6 +87,7 @@ export async function approveEnrollmentRequest(
       orgId,
       classId: req.class_id,
       studentIds: [req.student_id],
+      effectiveFrom: input.effectiveFrom,
     });
     if (seats.status === 'not-found') return { status: 'not-found' };
     // 範圍外跟不存在一樣（c1；分校看班，同 parent-requests 收件頁）
@@ -93,6 +95,7 @@ export async function approveEnrollmentRequest(
       return { status: 'not-found' };
     }
     if (!APPROVABLE.includes(req.status)) return { status: 'not-approvable', current: req.status };
+    if (seats.status === 'class-ended') return { status: 'class-ended', endDate: seats.endDate };
     if (seats.status === 'over-quota') return { status: 'class-full' };
 
     const r = await enrollWithFirstInvoice(db, {

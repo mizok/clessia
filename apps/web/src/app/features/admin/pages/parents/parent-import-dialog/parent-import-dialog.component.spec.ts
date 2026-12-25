@@ -1,10 +1,12 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import * as XLSX from 'xlsx';
 
-import { ParentsService } from '@core/parents.service';
+import { ParentsService, type BatchCheckResponse } from '@core/parents.service';
 import { AppVersionService } from '@core/app-version.service';
 import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
@@ -42,7 +44,7 @@ describe('ParentImportDialogComponent', () => {
   let component: ParentImportDialogComponent;
 
   const parentsServiceMock = {
-    batchCheck: vi.fn(() => of({ warnings: [], errors: [] })),
+    batchCheck: vi.fn((_rows: unknown) => of<BatchCheckResponse>({ warnings: [], errors: [] })),
     batchImport: vi.fn(),
   };
   const onImported = vi.fn();
@@ -94,6 +96,14 @@ describe('ParentImportDialogComponent', () => {
     fixture = TestBed.createComponent(ParentImportDialogComponent);
     component = fixture.componentInstance;
   }
+
+  it('報名生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(ParentImportDialogComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
 
   // 易用性策略 A（計畫席 12-10）：入口叫「匯入學生與家長」；班與方案不進 Excel，說清楚一次一班一方案
   it('預設標題「匯入學生與家長」；第一步寫明一次匯入報同一班同一方案、不同班分次匯', () => {
@@ -325,6 +335,80 @@ describe('ParentImportDialogComponent', () => {
       expect(fileError()).toBeNull();
     });
   });
+  /** #3301：檔內重複列與資料不同的列（伺服器預檢回的），預覽標出來、不送出 */
+  it('重複列標「無需匯入」不送；同一位學生資料不同標「錯誤」不送；送出的列帶畫面上的序號', async () => {
+    parentsServiceMock.batchCheck.mockReturnValueOnce(
+      of({
+        warnings: [
+          { rowIndex: 1, type: 'duplicate_in_file', message: '跟第 1 列重複，只會匯入一次' },
+        ],
+        errors: [
+          {
+            rowIndex: 2,
+            type: 'student_data_conflict',
+            message: '跟第 4 列是同一位學生，但資料不同',
+          },
+        ],
+      }),
+    );
+    const kid = (name: string, grade = '國一') => [
+      ...['王大明', '0912345678', '', '', name, grade, '測試國中', '', ''],
+    ];
+    await parse(
+      xlsxFile([...HEADER, kid('王小明'), kid('王小明'), kid('王小華'), kid('王小美', '國二')]),
+    );
+    fixture.detectChanges();
+    expect(parentsServiceMock.batchCheck).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ rowNumber: 4, studentGrade: 'J2', studentSchool: '測試國中' }),
+      ]),
+    );
+    const el = fixture.nativeElement as HTMLElement;
+    // 狀態在第二欄，不用橫向捲就看得到
+    const status = [...el.querySelectorAll('tbody tr')].map(
+      (tr) => tr.querySelectorAll('td')[1]!.textContent ?? '',
+    );
+    expect(status[1]).toContain('無需匯入');
+    expect(status[1]).toContain('跟第 1 列重複，只會匯入一次');
+    expect(status[2]).toContain('錯誤');
+    expect(status[2]).toContain('跟第 4 列是同一位學生，但資料不同');
+    expect(el.textContent).toContain('確認匯入 2 筆');
+
+    parentsServiceMock.batchImport.mockReturnValueOnce(of({ results: [] }));
+    (component as never as { onSubmit(): void }).onSubmit();
+    expect(
+      parentsServiceMock.batchImport.mock.calls[0]![0].map(
+        (r: { studentName: string; rowNumber: number }) => [r.studentName, r.rowNumber],
+      ),
+    ).toEqual([
+      ['王小明', 1],
+      ['王小美', 4],
+    ]);
+  });
+
+  /** #3301（走查 H20）：原本固定跳過前兩列，少了標題列第一位學生就無聲消失 */
+  describe('標題列用內容認', () => {
+    const KID = ['王大明', '0912345678', '', '', '王小明', '國一', '測試國中', '', ''];
+    const fileError = () => (component as never as { fileError(): string | null }).fileError();
+
+    it.each([
+      ['整個沒有標題', [KID, KID]],
+      ['只剩說明列', [HEADER[1]!, KID]],
+      ['欄位順序不對', [['學生姓名', '年級', '學校', '生日', '家長姓名'], KID]],
+    ])('%s：擋下、說找不到標題列，不進預覽、不預檢', async (_name, sheet) => {
+      expect(await parse(xlsxFile(sheet))).toEqual([]);
+      expect(fileError()).toContain('找不到標題列');
+      expect(parentsServiceMock.batchCheck).not.toHaveBeenCalled();
+    });
+
+    it('有標題、沒有說明列：第一位學生留著；標題寫「家長姓名 *」、上面有空白列也認得', async () => {
+      const header = HEADER[0]!.map((h) => `${h as string} *`);
+      const rows = await parse(xlsxFile([[''], header, KID]));
+      expect(fileError()).toBeNull();
+      expect(rows.map((r) => r['studentName'])).toEqual(['王小明']);
+    });
+  });
+
   /** #2849：受分校限制的人匯入一定要選班（孩子報名後他才找得到）；不受限的可以先不報名 */
   describe('匯入時報名到哪個班（#2849）', () => {
     const csv = () =>
