@@ -90,7 +90,9 @@ export function scopeContractProblems({ endpoints, adminPrefixes, tags, org, bas
 /** 現場產生 `METHOD /path` 清單（同 api-param-coverage 的 tsx probe；ALL 是 middleware 不算） */
 export function collectEndpoints(root) {
   const apiDir = join(root, 'apps/api');
-  const probe = join(apiDir, '.scope-contract-probe.mjs');
+  // 檔名帶 pid，理由同 api-param-coverage（#3337）
+  const probeName = `.scope-contract-probe-${process.pid}.mjs`;
+  const probe = join(apiDir, probeName);
   writeFileSync(
     probe,
     [
@@ -101,7 +103,7 @@ export function collectEndpoints(root) {
     ].join('\n'),
   );
   try {
-    const raw = execFileSync('npx', ['tsx', '.scope-contract-probe.mjs'], {
+    const raw = execFileSync('npx', ['tsx', probeName], {
       cwd: apiDir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'inherit'],

@@ -264,8 +264,8 @@ export class InvoiceDetailDialogComponent {
               hourCycle: 'h23',
             }).format(new Date(data.createdAt)),
           );
-          // 關掉時讓列表重抓，列上的「還沒聯絡」才會變「今天聯絡過」
-          this.dirty.set(true);
+          // 列表就地換成「今天聯絡過」（#3219）；帳單本身沒變，關窗不必整頁重抓
+          this.config.data.onContacted?.(this.invoice().studentId, data.createdAt);
           this.recording.set(false);
         },
         error: () => {

@@ -34,42 +34,6 @@ interface Failures {
   readonly failingWrites?: readonly string[];
 }
 
-/**
- * `annotateArrivals` 的報名與打卡走 pg（#2230 ③）。這個替身照 SQL 的條件**真的過濾**同一份 rows
- * （org、`status = 'active'`、班 id、日期區間、打卡只限這些班在籍過的學生）——
- * 列上沒填的欄位當作符合（多數 fixture 只填要測的那幾欄）。`failing` 指名的表丟例外。
- * SQL 本身的語意由 `contract/session-arrivals-2230.contract.ts` 對真 Postgres 守。
- */
-function arrivalsPool(rows: Rows, failing: readonly string[] = []) {
-  const has = (r: Record<string, unknown>, c: string, ok: (v: unknown) => boolean) =>
-    !(c in r) || ok(r[c]);
-  return {
-    query: async (sql: string, values: unknown[]) => {
-      const [orgId, classIds, from, to] = values as [string, string[], string?, string?];
-      const enrolled = (rows['enrollments'] ?? []).filter(
-        (r) =>
-          has(r, 'org_id', (v) => v === orgId) &&
-          has(r, 'status', (v) => v === 'active') &&
-          has(r, 'class_id', (v) => classIds.includes(v as string)),
-      );
-      if (sql.includes('from public.daily_checkins')) {
-        if (failing.includes('daily_checkins')) throw new Error('daily_checkins 讀取失敗');
-        const students = new Set(enrolled.map((r) => r['student_id']));
-        return {
-          rows: (rows['daily_checkins'] ?? []).filter(
-            (r) =>
-              has(r, 'org_id', (v) => v === orgId) &&
-              has(r, 'checkin_date', (v) => (v as string) >= from! && (v as string) <= to!) &&
-              students.has(r['student_id']),
-          ),
-        };
-      }
-      if (failing.includes('enrollments')) throw new Error('enrollments 讀取失敗');
-      return { rows: enrolled };
-    },
-  };
-}
-
 function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
   const f: Failures = Array.isArray(failures) ? { failing: failures } : (failures as Failures);
   const failing = f.failing ?? [];
@@ -156,7 +120,6 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
     from: (table: string) => make(table),
     writes,
     deletes,
-    pool: arrivalsPool(rows, failing),
   };
 }
 
@@ -333,7 +296,6 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     }
   });
 
-  // ④（計畫席 12-08 裁定 3）：試聽生可以人工標到（機台掃碼不管）
   it('沒報名但這堂是他的試聽 → 201 照寫；試聽讀取失敗 → 500', async () => {
     const trialRows = happy({
       enrollments: [],
@@ -345,13 +307,23 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
           sessions: [{ id: 'sess-1', class_id: CLASS }],
         },
       ],
-      trial_sessions: [{ trial_requests: { student_id: STUDENT, students: { name: '試聽生' } } }],
+      trial_sessions: [
+        {
+          session_id: 'sess-1',
+          sessions: { class_id: CLASS },
+          trial_requests: { student_id: STUDENT, students: { name: '試聽生' } },
+        },
+      ],
     });
     const ok = await checkIn(trialRows);
     expect(ok.status).toBe(201);
     expect(ok.writes.find((w) => w.table === 'daily_checkins')?.payload).toMatchObject({
       student_id: STUDENT,
     });
+    // #3230：試聽要記有沒有來
+    expect(ok.writes.find((w) => w.table === 'attendance_records')?.payload).toMatchObject([
+      { student_id: STUDENT, event_id: EVENT, status: 'present' },
+    ]);
 
     const failed = await call(trialRows, {
       method: 'POST',
@@ -652,51 +624,33 @@ describe('GET /roster/{eventId} —— 分校範圍與到班時間', () => {
   });
 });
 
-/** 自訂的假 db（只換掉一張表的那種）沒有 pool：給一個空的，它在用到 pool 之前就該回錯 */
-const poolOf = (db: unknown) =>
-  (db as { pool?: ReturnType<typeof arrivalsPool> }).pool ?? arrivalsPool({});
-
+// 「到了幾位」怎麼數（在籍、紀錄出席、去重）在 lib/session-summary.spec.ts 與契約 953；這裡只管模式
 describe('annotateArrivals —— 課堂列表的模式與到班數', () => {
-  const session = (over: Record<string, unknown> = {}) => ({
-    classId: CLASS,
-    campusId: A as string | null,
-    eventDate: TODAY,
-    startTime: null,
-    ...over,
-  });
+  const session = (campusId: string | null) => ({ campusId, arrivedCount: 3 });
 
-  it('日到班：在籍且當天打卡的人數；隨堂：null', async () => {
+  it('日到班：到班數＝紀錄出席的人數；隨堂：null；回應不帶 arrivedCount', async () => {
     const db = fakeDb({
       campuses: [
         { id: A, attendance_mode: 'daily_checkin' },
         { id: B, attendance_mode: 'per_session' },
       ],
-      enrollments: [
-        { student_id: 's1', class_id: CLASS, effective_from: '2026-01-01', effective_to: null },
-        { student_id: 's2', class_id: CLASS, effective_from: '2026-01-01', effective_to: null },
-        // 報名還沒生效 —— 打了卡也不算這班的人
-        { student_id: 's3', class_id: CLASS, effective_from: '2026-05-01', effective_to: null },
-      ],
-      daily_checkins: [
-        { student_id: 's1', checkin_date: TODAY, campus_id: A },
-        { student_id: 's3', checkin_date: TODAY, campus_id: A },
-        // 別天的卡
-        { student_id: 's2', checkin_date: '2026-04-05', campus_id: A },
-      ],
     });
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [
-      session(),
-      session({ campusId: B }),
-    ]);
+    const r = await annotateArrivals(db as never, ORG, [session(A), session(B)]);
     expect(r.error).toBeNull();
-    expect(r.data?.[0]).toMatchObject({ attendanceMode: 'daily_checkin', checkedInCount: 1 });
-    // B 是隨堂點名 → 不數到班
-    expect(r.data?.[1]).toMatchObject({ attendanceMode: 'per_session', checkedInCount: null });
+    expect(r.data?.[0]).toEqual({
+      campusId: A,
+      attendanceMode: 'daily_checkin',
+      checkedInCount: 3,
+    });
+    expect(r.data?.[1]).toEqual({
+      campusId: B,
+      attendanceMode: 'per_session',
+      checkedInCount: null,
+    });
   });
 
   it('讀不到分校點名方式 → 回錯誤，不猜模式', async () => {
-    const db = fakeDb({}, ['campuses']);
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [session()]);
+    const r = await annotateArrivals(fakeDb({}, ['campuses']) as never, ORG, [session(A)]);
     expect(r.error).not.toBeNull();
     expect(r.data).toBeNull();
   });
@@ -772,132 +726,6 @@ describe('讀寫失敗不能看起來正常', () => {
       action: 'checkin',
       details: { via: 'roster', eventId: EVENT, studentId: STUDENT },
     });
-  });
-});
-
-/** 會照 eq／in／gte／lte 過濾的替身 —— 到班數的計算靠查詢條件，固定回列的替身驗不出來 */
-function filteringDb(rows: Rows, failing: readonly string[] = []) {
-  const make = (table: string) => {
-    const preds: Array<(r: Record<string, unknown>) => boolean> = [];
-    const result = () =>
-      failing.includes(table)
-        ? { data: null, error: { message: `${table} 讀取失敗` } }
-        : { data: (rows[table] ?? []).filter((r) => preds.every((p) => p(r))), error: null };
-    const q: Record<string, unknown> = {
-      select: () => q,
-      eq: (c: string, v: unknown) => (preds.push((r) => r[c] === v), q),
-      in: (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), q),
-      gte: (c: string, v: string) => (preds.push((r) => String(r[c]) >= v), q),
-      lte: (c: string, v: string) => (preds.push((r) => String(r[c]) <= v), q),
-      maybeSingle: () => {
-        const r = result();
-        return Promise.resolve({ data: r.data?.[0] ?? null, error: r.error });
-      },
-      then: (resolve: (v: unknown) => unknown) => Promise.resolve(result()).then(resolve),
-    };
-    return q;
-  };
-  return { from: make, pool: arrivalsPool(rows, failing) };
-}
-
-describe('annotateArrivals —— 查詢條件與計數', () => {
-  const C2 = '00000000-0000-0000-0000-0000000000e9';
-  const base: Rows = {
-    campuses: [{ id: A, org_id: ORG, attendance_mode: 'daily_checkin' }],
-  };
-  const enr = (student: string, klass = CLASS, over: Record<string, unknown> = {}) => ({
-    org_id: ORG,
-    student_id: student,
-    class_id: klass,
-    status: 'active',
-    effective_from: '2026-01-01',
-    effective_to: null,
-    ...over,
-  });
-  const chk = (student: string, date = TODAY) => ({
-    org_id: ORG,
-    student_id: student,
-    checkin_date: date,
-    campus_id: A,
-  });
-  const sess = (over: Record<string, unknown> = {}) => ({
-    classId: CLASS,
-    campusId: A as string | null,
-    eventDate: TODAY,
-    startTime: null,
-    ...over,
-  });
-
-  // 一人一校一天一筆（12-06）：一天可能有好幾張卡，任一張蓋到這堂就算一個人
-  it.each([
-    ['只有別校的卡 → 0', [B], 0],
-    ['這一校的卡 → 1', [A], 1],
-    ['不限分校的卡（NULL）→ 1', [null], 1],
-    ['別校一張＋這一校一張 → 1（不重複算）', [B, A], 1],
-  ])('%s', async (_label, campuses, expected) => {
-    const db = filteringDb({
-      ...base,
-      enrollments: [enr('s1')],
-      daily_checkins: campuses.map((campus_id) => ({ ...chk('s1'), campus_id })),
-    });
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
-    expect(r.data?.[0]?.checkedInCount).toBe(expected);
-  });
-
-  it('同一班兩筆在籍報名的學生只算一次', async () => {
-    const db = filteringDb({
-      ...base,
-      enrollments: [enr('s1'), enr('s1', CLASS, { effective_from: '2026-02-01' })],
-      daily_checkins: [chk('s1')],
-    });
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
-    expect(r.data?.[0]?.checkedInCount).toBe(1);
-  });
-
-  it('只算這一班的人：同頁另一班的到班不灌進來', async () => {
-    const db = filteringDb({
-      ...base,
-      enrollments: [enr('s1'), enr('s2', C2)],
-      daily_checkins: [chk('s1'), chk('s2')],
-    });
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess(), sess({ classId: C2 })]);
-    expect(r.data?.map((s) => s.checkedInCount)).toEqual([1, 1]);
-  });
-
-  it('跨日的頁面：最後一天的到班也算得到（日期上界是最晚那天）', async () => {
-    const LATER = '2026-04-08';
-    const db = filteringDb({
-      ...base,
-      enrollments: [enr('s1')],
-      daily_checkins: [chk('s1', TODAY), chk('s1', LATER)],
-    });
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [
-      sess(),
-      sess({ eventDate: LATER }),
-    ]);
-    expect(r.data?.map((s) => s.checkedInCount)).toEqual([1, 1]);
-  });
-
-  it('非 active 的報名（退班、暫停）不算進到班數', async () => {
-    const db = filteringDb({
-      ...base,
-      enrollments: [enr('s1'), enr('s2', CLASS, { status: 'withdrawn' })],
-      daily_checkins: [chk('s1'), chk('s2')],
-    });
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
-    expect(r.data?.[0]?.checkedInCount).toBe(1);
-  });
-
-  it('讀報名失敗 → 回錯誤，不退回 null 照常回', async () => {
-    const db = filteringDb({ ...base, enrollments: [enr('s1')] }, ['enrollments']);
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
-    expect(r.error).not.toBeNull();
-  });
-
-  it('讀到班打卡失敗 → 回錯誤，不退回 null 照常回', async () => {
-    const db = filteringDb({ ...base, enrollments: [enr('s1')] }, ['daily_checkins']);
-    const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
-    expect(r.error).not.toBeNull();
   });
 });
 

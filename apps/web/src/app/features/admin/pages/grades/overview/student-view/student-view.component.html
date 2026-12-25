@@ -41,6 +41,12 @@
         />
       </p-iconfield>
     </div>
+    <!-- 手機（<640）匯出收進搜尋那一行的 ⋯（#3204），開的是同一個匯出面板 -->
+    <app-mobile-more
+      filterBarSearch
+      data-testid="grades-page-menu-mobile"
+      [model]="mobileMenuItems"
+    />
     @if (periodFilter() === 'custom') {
       <p-datepicker
         filterBarExtra
@@ -60,15 +66,14 @@
       <!-- 匯出（#1100 #40，A6 工具列下載圖示＋面板，照帳單的匯出） -->
       <button
         type="button"
-        class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+        class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden"
         aria-label="匯出"
         title="匯出"
         data-testid="export-toggle"
         popovertarget="sv-export"
         #exportTrigger
       >
-        <i class="pi pi-download" aria-hidden="true"></i
-        ><span class="min-[640.02px]:hidden">匯出</span>
+        <i class="pi pi-download" aria-hidden="true"></i>
       </button>
       <!-- 匯出成績（A6 grades-student.html `.xp`）：原生 popover，同報表、帳單、家長餐費（#2290 匯出系列統一）。
            桌機貼著匯出鈕往下開，手機是底部面板 -->

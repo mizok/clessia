@@ -231,7 +231,6 @@
     <app-student-attendance
       [attendance]="attendance()"
       [failed]="attendanceFailed()"
-      [settled]="!enrollmentsLoading()"
       [range]="attendanceWindow()"
       (retry)="retryAttendance()"
     />

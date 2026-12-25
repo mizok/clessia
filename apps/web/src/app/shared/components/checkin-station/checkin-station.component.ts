@@ -30,7 +30,7 @@ type CameraState = 'off' | 'starting' | 'scanning' | 'denied' | 'unavailable';
 /**
  * 到班打卡站（#1127）。分校門口的機台（`/kiosk/checkin`）與行政人員（`/admin/checkin`）共用。
  *
- * 分校**不送** —— 機台由後端取帳號綁的那一個；行政不指名分校時照既有規則寫。
+ * 分校：機台不送（後端取帳號綁的那一個）；行政的掃碼站帶頂欄目前分校（#3212）。
  * 日期一律台北今天（機台不補登，後端也擋）。
  *
  * 輸入是**卡號**（新卡 `CK1-` 代碼，或過渡期的舊卡＝學生 id），三種來源走同一個 `submit`：掃碼槍（鍵盤輸入＋Enter）、手打、相機掃到的 QR。
@@ -53,6 +53,8 @@ export class CheckinStationComponent {
 
   /** `auto`：一進頁就開鏡頭（機台）；`manual`：按「開啟相機」才開（管理端） */
   readonly camera = input<'auto' | 'manual'>('manual');
+  /** 行政掃碼站的目前分校；機台不給 */
+  readonly campusId = input<string | null>(null);
   protected readonly cameraState = signal<CameraState>('off');
   private stream: MediaStream | null = null;
   private decoder: QrDecoder | null = null;
@@ -186,7 +188,12 @@ export class CheckinStationComponent {
     this.result.set(null);
     // 掃碼站：明確帶 scan（#1100 #52）；機台帳號後端不看這個參數，一律 scan
     this.checkins
-      .checkIn({ ...card, checkinDate: this.clock.todayTaipei(), source: 'scan' })
+      .checkIn({
+        ...card,
+        checkinDate: this.clock.todayTaipei(),
+        source: 'scan',
+        campusId: this.campusId() ?? undefined,
+      })
       .subscribe({
         next: (confirmation) => {
           this.result.set(confirmation);

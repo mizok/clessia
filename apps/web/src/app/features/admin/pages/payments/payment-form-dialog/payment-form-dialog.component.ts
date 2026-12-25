@@ -1,4 +1,13 @@
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  computed,
+  inject,
+  signal,
+  viewChild,
+  ElementRef,
+  Injector,
+  afterNextRender,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { format, parseISO } from 'date-fns';
 
@@ -98,6 +107,8 @@ export class PaymentFormDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
   private readonly clock = inject(SystemClockService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   protected readonly invoice = signal<Invoice>(this.config.data.invoice);
   protected readonly kind = signal<PaymentKind>(this.config.data.kind ?? 'payment');
@@ -228,6 +239,7 @@ export class PaymentFormDialogComponent {
           // 回傳整張帳單 —— 狀態已由後端重新推導，呼叫端直接換掉手上那份
           if (!this.isRefund()) {
             const left = outstanding(res.data);
+            this.focusClose();
             this.result.set({
               invoice: res.data,
               amount,
@@ -251,6 +263,15 @@ export class PaymentFormDialogComponent {
           this.saving.set(false);
         },
       });
+  }
+
+  /** 成功畫面換掉了送出鈕，焦點會掉到 body、Esc 收不到（#3220）：放到關閉鈕上 */
+  private focusClose(): void {
+    afterNextRender(
+      () =>
+        this.host.nativeElement.querySelector<HTMLElement>('.dialog-header-inline__close')?.focus(),
+      { injector: this.injector },
+    );
   }
 
   /** 填表時＝不收；結果畫面時＝完成（帶回更新後的帳單） */

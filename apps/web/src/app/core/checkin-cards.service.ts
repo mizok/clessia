@@ -25,11 +25,12 @@ export interface StudentCheckinCard {
 }
 
 /** 不用到班卡的原因碼（後端判，#3241）。加原因只要加在這裡與下面的文案表 */
-export type CardBlockedReason = 'PER_SESSION_ONLY';
+export type CardBlockedReason = 'PER_SESSION_ONLY' | 'TRIAL_ONLY';
 
 /** 原因碼 → 給行政看的話；學生列表、學生詳情、批次發卡都讀這張表 */
 export const CARD_BLOCKED_TEXT: Record<CardBlockedReason, string> = {
   PER_SESSION_ONLY: '這間分校採隨堂點名，不用到班卡',
+  TRIAL_ONLY: '試聽生不發卡，報名後再發',
 };
 
 /** 印卡時被略過的人 */

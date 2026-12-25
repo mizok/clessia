@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
 import { enrolledClassIdsOn } from '../lib/enrolled-events';
@@ -6,9 +7,13 @@ import { isCancelledSession } from '../lib/cancelled-session';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
 import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { logAudit } from '../utils/audit';
-import { getCampusScope, isCampusAllowed } from '../lib/campus-scope';
-import { resourceCampusAllowed, studentWriteScope } from '../lib/campus-write-guard';
-import { hasTrialOn } from '../lib/trial-roster';
+import { getCampusScope, isCampusAllowed, type CampusScope } from '../lib/campus-scope';
+import {
+  resourceCampusAllowed,
+  studentWriteScope,
+  type WriteScope,
+} from '../lib/campus-write-guard';
+import { trialSessionsOfStudentOn } from '../lib/trial-roster';
 import { cardRefusal } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { resolveAttendanceModes } from '../lib/attendance-mode';
@@ -70,6 +75,11 @@ const CreateDailyCheckinSchema = z
      * 機台帳號不看這個參數，一律 scan
      */
     source: z.enum(['scan', 'manual']).optional(),
+    /**
+     * 補登時勾的堂次（#3227）：只有這幾堂寫出席。只給行政人工登記，掃碼帶它 400。
+     * 沒帶：今天只算還沒下課的課，過去日期整天都算
+     */
+    sessionIds: z.array(DbUuidSchema).max(50).optional(),
   })
   .openapi('CreateDailyCheckin');
 
@@ -78,6 +88,25 @@ const app = new OpenAPIHono<AppEnv>();
 /** 純機台帳號（#1127）：kiosk 角色、沒有同時是管理員 */
 const isKioskOnly = (roles: readonly string[] | undefined) =>
   (roles ?? []).includes('kiosk') && !(roles ?? []).includes('admin');
+
+/**
+ * 打卡的分校範圍：看報名之外，**那天在自己分校有試聽**也算（#3341）—— 還沒報名的試聽生推不出分校。
+ * 只有打卡用；請假、成績、聯絡簿照舊只看報名（`studentWriteScope`）。讀試聽失敗＝不放行
+ */
+async function checkinScope(
+  supabase: SupabaseClient,
+  orgId: string,
+  scope: CampusScope,
+  studentId: string,
+  date: string,
+): Promise<WriteScope> {
+  const scoped = await studentWriteScope(supabase, orgId, scope, studentId);
+  if (scoped !== 'out-of-scope') return scoped;
+  const trials = await trialSessionsOfStudentOn(supabase, orgId, studentId, date);
+  return trials.data.some((t) => !isCancelledSession(t) && resourceCampusAllowed(scope, t.campusId))
+    ? 'ok'
+    : 'out-of-scope';
+}
 
 /**
  * #1127：掃碼機台是放在門口、誰都摸得到的平板 —— **只能打卡**。這支 route 的讀（當日名單）
@@ -109,13 +138,17 @@ app.openapi(
         content: { 'application/json': { schema: CheckinConfirmationSchema } },
       },
       400: {
-        description: 'studentId 與 cardCode 要剛好給一個（BAD_REQUEST）／未來的日期（FUTURE_DATE）',
+        description:
+          'studentId 與 cardCode 要剛好給一個、掃碼不能帶堂次（BAD_REQUEST）／未來的日期（FUTURE_DATE）',
       },
-      403: { description: '沒有這個分校的權限，或已超過補登期限' },
+      403: {
+        description:
+          '沒有這個分校的權限、已超過補登期限，或在這個分校只剩退班、停權的報名（CARD_BLOCKED）',
+      },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
       409: {
         description:
-          '學生已停用（STUDENT_INACTIVE）／已退班（WITHDRAWN）／沒有在讀的班（NOT_ENROLLED）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
+          '學生已停用（STUDENT_INACTIVE）／沒有在讀的班（NOT_ENROLLED）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
       },
       500: { description: '伺服器錯誤' },
     },
@@ -129,6 +162,10 @@ app.openapi(
       return c.json({ error: 'studentId 與 cardCode 要剛好給一個', code: 'BAD_REQUEST' }, 400);
     }
     const scanned = isKioskOnly(c.get('roles')) || rest.source === 'scan';
+
+    if (scanned && rest.sessionIds) {
+      return c.json({ error: '掃碼不能指定堂次', code: 'BAD_REQUEST' }, 400);
+    }
 
     // 舊版卡（QR＝學生 id）停用（#2053：#2055 上線 30 天過渡期已過）。同一句話給兩條路：
     // 掃碼帶 studentId（還沒重載的舊頁面）、以及舊 QR 被當成代碼送進來（UUID）
@@ -187,7 +224,8 @@ app.openapi(
         return c.json({ error: '機台只能替自己的分校打卡', code: 'FORBIDDEN' }, 403);
       }
       if (body.checkinDate !== getCurrentTaipeiDateString()) {
-        return c.json({ error: '機台只能打今天的卡', code: 'FORBIDDEN' }, 403);
+        // 自己的 code：畫面要講「裝置時間不對」，不能講成別分校的學生（#3212）
+        return c.json({ error: '機台只能打今天的卡', code: 'KIOSK_DATE_MISMATCH' }, 403);
       }
       body.campusId = kioskCampus;
     }
@@ -199,7 +237,13 @@ app.openapi(
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
     // 打卡分校填自己的、學生卻是別校的 —— 上面那道擋不到（#966）
-    const scoped = await studentWriteScope(supabase, orgId, getCampusScope(c), body.studentId);
+    const scoped = await checkinScope(
+      supabase,
+      orgId,
+      getCampusScope(c),
+      body.studentId,
+      body.checkinDate,
+    );
     if (scoped === 'not-found') {
       return c.json({ error: '學生不存在', code: 'NOT_FOUND' }, 404);
     }
@@ -221,7 +265,7 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
-    // 已經不讀的人不收卡（擁有者 2026-12-24 R15 #3277、R18 #3280），判準見 `cardRefusal`。
+    // 已經不讀的人不收卡（擁有者 2026-12-24 R15、R38 #3277、R18 #3280），判準見 `cardRefusal`。
     // 當天有試聽照收。只擋掃碼：櫃台在名單上標到班是人認得他，不擋
     if (scanned) {
       const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
@@ -244,17 +288,17 @@ app.openapi(
         campusIds,
       );
       if (refusal) {
-        const trial = await hasTrialOn(supabase, orgId, studentId, body.checkinDate, campusIds);
-        if (trial.error)
-          return c.json({ error: '讀取試聽失敗', message: trial.error.message }, 500);
-        if (!trial.data) {
-          return c.json(
-            {
-              error: refusal === 'WITHDRAWN' ? '已退班，請洽櫃台' : '目前沒有在讀的班，請洽櫃台',
-              code: refusal,
-            },
-            409,
-          );
+        const trials = await trialSessionsOfStudentOn(supabase, orgId, studentId, body.checkinDate);
+        if (trials.error) {
+          return c.json({ error: '讀取試聽失敗', message: trials.error.message }, 500);
+        }
+        const hasTrial = trials.data.some(
+          (t) => !isCancelledSession(t) && (!campusIds || campusIds.includes(t.campusId ?? '')),
+        );
+        if (!hasTrial) {
+          return refusal === 'CARD_BLOCKED'
+            ? c.json({ error: '這張卡目前不能刷，請洽櫃檯', code: refusal }, 403)
+            : c.json({ error: '目前沒有在讀的班，請洽櫃台', code: refusal }, 409);
         }
       }
     }
@@ -282,6 +326,7 @@ app.openapi(
       campusScope: getCampusScope(c),
       modeOf: modes.modeOf!,
       source: isKioskOnly(c.get('roles')) ? 'scan' : (body.source ?? 'manual'),
+      sessionIds: body.sessionIds,
     });
     if (written.error) {
       return c.json({ error: '打卡失敗', message: written.error.message }, 500);
@@ -291,6 +336,7 @@ app.openapi(
       alreadyCheckedIn,
       upgradedFromManual,
       enrollmentRows,
+      trialSessions,
       coveredByLeave,
       eventIds,
     } = written;
@@ -320,12 +366,16 @@ app.openapi(
 
     // 確認資訊（#1127）。課堂讀 `sessions` 不讀 `events`：events 是讀取時才補建的，
     // 當天還沒人開過課表時它不存在。分校條件跟寫出勤同一組（指名分校，或呼叫者的範圍）。
-    const classIds = [...enrolledClassIdsOn(enrollmentRows, body.checkinDate)];
+    const enrolledClassIds = enrolledClassIdsOn(enrollmentRows, body.checkinDate);
+    const enrolledFor = (row: Record<string, any>) =>
+      enrolledClassIdsOn(enrollmentRows, body.checkinDate, row['start_time'] as string | null);
+    const trialIds = new Set(trialSessions.map((t) => t.sessionId));
+    const classIds = [...new Set([...enrolledClassIds, ...trialSessions.map((t) => t.classId)])];
     const confirmationScope = body.campusId ? [body.campusId] : getCampusScope(c);
     let sessionsQuery = supabase
       .from('sessions')
       .select(
-        'id, event_id, class_id, start_time, end_time, status, classes!inner(name, campus_id)',
+        'id, class_id, event_id, start_time, end_time, status, classes!inner(name, campus_id)',
       )
       .eq('org_id', orgId)
       .eq('session_date', body.checkinDate)
@@ -345,9 +395,8 @@ app.openapi(
     const liveSessions = ((sessionRows ?? []) as Array<Record<string, any>>).filter(
       (row) =>
         !isCancelledSession(row) &&
-        enrolledClassIdsOn(enrollmentRows, body.checkinDate, row['start_time'] as string).has(
-          row['class_id'] as string,
-        ),
+        // 只試聽的班，同一天的別堂不是他的課；退班當天「不上了」的，只列他上過的那幾堂
+        (enrolledFor(row).has(row['class_id'] as string) || trialIds.has(row['id'] as string)),
     );
     // 寫完之後讀回實際紀錄 —— 畫面講「已記出席／請假」要講真的，不是猜這次寫了什麼
     const sessionEventIds = liveSessions
@@ -380,7 +429,10 @@ app.openapi(
           className: (klass?.name as string | undefined) ?? '',
           startTime,
           endTime,
-          onLeave: coveredByLeave({ sessionId, date: body.checkinDate, startTime, endTime }),
+          // 試聽不能請假（specs/admin/enrollment/trials.md 顯示第 2 點）
+          onLeave:
+            enrolledFor(row).has(row['class_id'] as string) &&
+            coveredByLeave({ sessionId, date: body.checkinDate, startTime, endTime }),
           attendance: ((eventId && statusByEvent.get(eventId)) || null) as
             'present' | 'absent' | 'on_leave' | null,
         };
@@ -470,7 +522,7 @@ app.openapi(
       ? resourceCampusAllowed(scope, checkinCampusId)
         ? 'ok'
         : 'out-of-scope'
-      : await studentWriteScope(supabase, orgId, scope, studentId);
+      : await checkinScope(supabase, orgId, scope, studentId, checkinDate);
     if (scoped === 'not-found') {
       return c.json({ error: '學生不存在', code: 'NOT_FOUND' }, 404);
     }
@@ -487,14 +539,40 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
-    // 刪法（只刪打卡推算出來的出勤、再刪打卡）與老師端「復原」共用一支（#2651 N-14）
-    const { attendanceRecordsRemoved } = await removeDailyCheckin(supabase, {
-      orgId,
-      id,
-      studentId,
-      checkinDate,
-      campusId: checkinCampusId,
-    });
+    // 取消＝這個學生當天的卡全部拿掉（#3212）：只刪一張的話另一張還蓋著，人照樣是「到」。
+    // 受限管理員只刪自己分校的（沒記分校的那張跟著學生走，同上面的判準）
+    const { data: otherRows, error: otherError } = await supabase
+      .from('daily_checkins')
+      .select('id, campus_id')
+      .eq('org_id', orgId)
+      .eq('student_id', studentId)
+      .eq('checkin_date', checkinDate)
+      .neq('id', id);
+    if (otherError) return c.json({ error: '讀取打卡紀錄失敗' }, 500);
+    const others = (otherRows ?? []) as Array<{ id: string; campus_id: string | null }>;
+    const nullAllowed =
+      others.some((card) => !card.campus_id) &&
+      (await checkinScope(supabase, orgId, scope, studentId, checkinDate)) === 'ok';
+    const cards = [
+      ...others.filter((card) =>
+        card.campus_id ? resourceCampusAllowed(scope, card.campus_id) : nullAllowed,
+      ),
+      { id, campus_id: checkinCampusId },
+    ];
+
+    // 刪法（只刪打卡推算出來的出勤、再刪打卡）與老師端「復原」共用一支（#2651 N-14）。
+    // 要一張一張依序刪：每一張都看「剩下的卡還蓋著哪些課」
+    let attendanceRecordsRemoved = 0;
+    for (const card of cards) {
+      const removed = await removeDailyCheckin(supabase, {
+        orgId,
+        id: card.id,
+        studentId,
+        checkinDate,
+        campusId: card.campus_id ?? null,
+      });
+      attendanceRecordsRemoved += removed.attendanceRecordsRemoved;
+    }
 
     logAudit(
       supabase,
@@ -509,6 +587,7 @@ app.openapi(
           studentId,
           checkinDate,
           attendanceRecordsRemoved,
+          cardsRemoved: cards.length,
           outOfWindowByAdmin: window.outOfWindowByAdmin,
         },
       },
