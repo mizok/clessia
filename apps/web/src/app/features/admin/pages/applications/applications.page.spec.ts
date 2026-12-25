@@ -164,6 +164,13 @@ async function setup(
 }
 
 describe('ApplicationsPage（#1245）', () => {
+  it('送出時間固定寫台灣時間（R34，#3371）', async () => {
+    const { el } = await setup([req({ createdAt: '2026-12-31T16:30:00Z' })]);
+    expect(
+      el.querySelector('[data-testid="parent-request-card"]')!.textContent!.replace(/\s+/g, ' '),
+    ).toContain('1/1 00:30 送出');
+  });
+
   describe('續課異動（#1122）', () => {
     const page = (f: { componentInstance: unknown }) => f.componentInstance as any;
     const renewal = req({
@@ -964,7 +971,12 @@ describe('ApplicationsPage：版面（#1874）', () => {
 
   it('手機：安排試聽、建立家長、標為已處理也收進列尾 ⋯ 第一項（桌機列上照有、⋯ 裡那項 wide:hidden）', async () => {
     const trialReq = req({ id: 't9', kind: 'trial', status: 'pending' });
-    const renewalReq = req({ id: 'rr-9', kind: 'renewal', status: 'pending', renewalKind: 'transfer' });
+    const renewalReq = req({
+      id: 'rr-9',
+      kind: 'renewal',
+      status: 'pending',
+      renewalKind: 'transfer',
+    });
     const { fixture, el } = await setup([trialReq, renewalReq]);
     const p = page(fixture);
     for (const id of ['trial-schedule-btn', 'renewal-resolve']) {

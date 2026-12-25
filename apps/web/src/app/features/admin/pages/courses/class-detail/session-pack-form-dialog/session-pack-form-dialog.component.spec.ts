@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
@@ -52,6 +54,15 @@ describe('SessionPackFormDialogComponent', () => {
     save: () => void;
   };
   const internals = () => component as unknown as Internals;
+
+  it('購買日預設台灣的今天，不看裝置日期（R34，#3371）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(SessionPackFormDialogComponent).componentInstance as any;
+    c.save();
+    expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ purchasedAt: '2031-08-01' }));
+  });
 
   it('送出時把日期轉成 yyyy-MM-dd 字串', () => {
     internals().form.set({ purchasedCount: 8, purchasedAt: new Date('2026-09-05'), note: '' });

@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
@@ -180,6 +181,20 @@ describe('TrialComponent（家長端試聽申請）', () => {
     fixture.detectChanges();
     return el().querySelector('dialog')!;
   };
+
+  it('下一堂試聽從台灣的今天算起，不看裝置日期（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(TrialComponent).componentInstance as any;
+    c.requests.set([
+      trial({ status: 'scheduled', sessions: [ses('2031-07-31'), ses('2031-08-01')] }),
+    ]);
+    expect(c.upcoming().map((x: { next: { date: string } }) => x.next.date)).toEqual([
+      '2031-08-01',
+    ]);
+  });
 
   describe('新增申請', () => {
     it('#2441 孩子名單與目錄回來之前：孩子欄、班欄是骨架，不先說「目前沒有開放試聽的班」', async () => {

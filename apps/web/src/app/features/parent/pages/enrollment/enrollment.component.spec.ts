@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
@@ -169,6 +170,15 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   };
+
+  it('希望開始日最早選台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    await setup();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2031-08-01'),
+    });
+    const c = TestBed.createComponent(EnrollmentComponent).componentInstance as any;
+    expect(c.today).toBe('2031-08-01');
+  });
 
   describe('新增申請', () => {
     it('#2441 孩子名單與目錄回來之前：孩子欄、課程欄是骨架，不先說「目前沒有開放報名的開課班」', async () => {

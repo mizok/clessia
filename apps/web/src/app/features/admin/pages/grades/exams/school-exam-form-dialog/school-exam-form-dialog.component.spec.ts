@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { MessageService } from 'primeng/api';
@@ -75,6 +77,18 @@ describe('SchoolExamFormDialogComponent', () => {
     dialogRefMock.close.mockClear();
     routerMock.navigate.mockClear();
     TestBed.resetTestingModule();
+  });
+
+  it.each([
+    ['2031-07-31', 119],
+    ['2031-08-01', 120],
+  ])('學年照台灣的今天猜：%s → %i（R34，#3371）', async (today, year) => {
+    await createComponent();
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal(today),
+    });
+    const c = TestBed.createComponent(SchoolExamFormDialogComponent).componentInstance as any;
+    expect(c.form.controls.academicYear.value).toBe(year);
   });
 
   it('creates in create mode and loads schools', async () => {

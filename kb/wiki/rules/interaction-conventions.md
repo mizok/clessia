@@ -3,7 +3,7 @@ title: 互動規範（對話框、表格列、狀態 chip、空狀態、錯誤�
 summary: 對話框主鈕右下、取消在左、Esc 一律能關、危險動作二次確認並講後果；表格列一個主要動作可見、次要收進 ⋯；chip 顏色只代表嚴重度且文字永遠在；空狀態三要素；4xx 照實顯示並帶下一步。
 category: rule
 status: active
-updated: 2026-12-12
+updated: 2026-12-25
 tags: [rules, ux, dialog, table, empty-state, errors, a11y]
 ---
 
@@ -64,6 +64,17 @@ tags: [rules, ux, dialog, table, empty-state, errors, a11y]
   驗證錯誤指到欄位。
 - **讀取失敗**用 `app-load-failed`（「沒有讀到〇〇，可能是連線問題」＋重試），只重打那一塊（[[rules/ui-wording]] C-29）。
 - 5xx／斷線才是「可能是連線問題」；不要把 4xx 也說成連線問題。
+
+## 六、畫面一律台灣時間（R34，擁有者 2026-12-25，#3371）
+
+- 日期、時間與「今天」「已開始」「到期」的判斷一律用**台灣時間**，不看裝置的時區與時鐘。
+- 「今天」用 `SystemClockService.todayTaipei()`（跟伺服器對過時），「現在」用 `taipeiWallClock(nowEpochMs())`；
+  不寫 `new Date()`、`taipeiDateString(Date.now())`。
+- 時間戳顯示時帶 `'+0800'`（`| date: 'M/d HH:mm' : '+0800'`），不要直接切 ISO 字串 —— 那是 UTC，會少 8 小時。
+  純日期欄（`YYYY-MM-DD`）**不要**帶時區：它沒有時刻，帶了在東九區會退一天，所以也不設全域預設。
+- 裝置時區不是 `Asia/Taipei` 時，登入後的外框頂端寫一行「時間都是台灣時間」；公開頁與打卡機台不寫。
+- 操作紀錄對話框固定寫「時間為台灣時間」；匯出檔（Excel、CSV）寫在**最後一列**，標題列維持第一列。
+- 測試：把 `todayTaipei` 換成跟裝置不同的日子、時間戳用台北剛跨日的瞬間（`2026-12-31T16:30:00Z`），UTC 下也抓得到。
 
 ## 怎麼守
 

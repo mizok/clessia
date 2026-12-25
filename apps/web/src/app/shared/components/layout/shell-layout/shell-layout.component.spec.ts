@@ -147,6 +147,22 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       originalResizeObserver;
   });
 
+  it.each([
+    ['Asia/Taipei', false],
+    ['Asia/Tokyo', true],
+    ['America/Los_Angeles', true],
+  ])('裝置時區 %s：「時間都是台灣時間」出現＝%s（R34，#3371）', async (timeZone, shown) => {
+    const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+    const spy = vi
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...real.call(this), timeZone };
+      });
+    const { el } = await setup(['admin'], 'admin');
+    spy.mockRestore();
+    expect(el.textContent!.includes('時間都是台灣時間')).toBe(shown);
+  });
+
   describe('頭像圓章取字（A6）', () => {
     const initialFor = async (displayName: string, email = 'a@example.com') => {
       const { auth, fixture, el } = await setup(['admin'], 'admin');

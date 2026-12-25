@@ -126,6 +126,7 @@ describe('POST /api/scores/export（#1100 #40）', () => {
       HEADER,
       `"'=HYPERLINK(""evil"")",數學 A 班,第一次段考,國三數學,2026-10-01,88,正常`,
       '王小明,,第一次段考,,2026-10-01,,缺考',
+      '時間為台灣時間',
     ]);
     // 不受限的管理員按「全部學生」→ $2 是 NULL（不限），不是把全 org 的 id 塞進來
     expect(pg.calls[0]!.params).toEqual(['org-1', null, 20001, null]);

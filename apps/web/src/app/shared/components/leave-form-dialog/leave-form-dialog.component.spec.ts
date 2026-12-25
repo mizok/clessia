@@ -654,6 +654,13 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     return { fixture, dialog: fixture.componentInstance as any };
   }
 
+  it('從學生頁登記：日期預設台灣的今天，不看裝置日期（R34，#3371）', async () => {
+    const { dialog } = await setup({ student: STUDENT });
+    const d = dialog.startDate as Date;
+    expect([d.getFullYear(), d.getMonth() + 1, d.getDate()]).toEqual([2027, 3, 15]);
+    expect(dialog.endDate).toEqual(d);
+  });
+
   it('選學生 → 列那天的課、預設全勾能勾的；停課與已請假的不能勾；送 sessionIds（三步、不手打時間）', async () => {
     const { fixture, dialog } = await setup({ pickSessions: true });
     expect(dialog.missingHint()).toBe('還沒選學生');
