@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { isObservable, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -58,7 +58,13 @@ describe('paymentToastDetail（#1778）', () => {
 });
 
 describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-46）', () => {
-  async function mountSaved(res: object, kind: 'payment' | 'refund' = 'payment') {
+  /** `backdated`：帳單開立日與填的收款日（#3368）；`answer` 是確認框的回答 */
+  async function mountSaved(
+    res: object,
+    kind: 'payment' | 'refund' = 'payment',
+    backdated?: { issuedAt: string; paidAt: Date; answer: unknown },
+  ) {
+    const open = vi.fn().mockReturnValue({ onClose: of(backdated?.answer) });
     const recordPayment = vi.fn().mockReturnValue(isObservable(res) ? res : of(res));
     const add = vi.fn();
     const close = vi.fn();
@@ -74,12 +80,23 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
           useValue: {
             data: {
               kind,
-              invoice: { id: 'inv-1', status: 'unpaid', total: 3600, netPaid: 0, items: [] },
+              invoice: {
+                id: 'inv-1',
+                status: 'unpaid',
+                total: 3600,
+                netPaid: 0,
+                issuedAt: backdated?.issuedAt ?? '2026-11-01',
+                items: [],
+              },
             },
           },
         },
       ],
-    }).compileComponents();
+    })
+      .overrideComponent(PaymentFormDialogComponent, {
+        set: { providers: [{ provide: DialogService, useValue: { open } }] },
+      })
+      .compileComponents();
     const fixture = TestBed.createComponent(PaymentFormDialogComponent);
     fixture.detectChanges();
     const c = fixture.componentInstance as unknown as {
@@ -91,12 +108,13 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
       c.update('note', '退班');
       c.update('method', 'transfer');
     }
+    if (backdated) c.update('paidAt', backdated.paidAt);
     c.save();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     const button = (label: string) =>
       [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
-    return { add, close, el, button, fixture, recordPayment };
+    return { add, close, el, button, fixture, recordPayment, open };
   }
 
   const paid = (netPaid: number) => ({
@@ -115,6 +133,35 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
   // #2633 二讀：送出的參數要守住（金額、方式、日期、種類、備註）
   // 收款日期預設＝台北今天（SystemClockService），不是瀏覽器的本地日（#2735 前置）
   const today = () => '2026-12-01';
+
+  // 擁有者 12-25 R31：補登以前收的錢可以，但先確認一次
+  it('#3368：收款日早於開立日 → 先出確認框；按確定才送、按回去改不送', async () => {
+    const back = { issuedAt: '2026-11-10', paidAt: new Date(2026, 10, 3) };
+    const yes = await mountSaved({ data: paid(3600) }, 'payment', { ...back, answer: true });
+    expect(yes.open.mock.calls[0]![1].data.message).toBe('收款日 11/3 早於開立日 11/10，確定？');
+    expect(yes.recordPayment).toHaveBeenCalledExactlyOnceWith(
+      'inv-1',
+      expect.objectContaining({ paidAt: '2026-11-03' }),
+    );
+
+    TestBed.resetTestingModule();
+    const no = await mountSaved({ data: paid(3600) }, 'payment', { ...back, answer: false });
+    expect(no.open).toHaveBeenCalledTimes(1);
+    expect(no.recordPayment).not.toHaveBeenCalled();
+  });
+
+  it('#3368：收款日等於開立日、或是退費 → 不問，直接送', async () => {
+    const same = { issuedAt: '2026-11-10', paidAt: new Date(2026, 10, 10), answer: false };
+    const pay = await mountSaved({ data: paid(3600) }, 'payment', same);
+    expect(pay.open).not.toHaveBeenCalled();
+    expect(pay.recordPayment).toHaveBeenCalledTimes(1);
+
+    TestBed.resetTestingModule();
+    const early = { ...same, paidAt: new Date(2026, 10, 3) };
+    const refund = await mountSaved({ data: paid(3100) }, 'refund', early);
+    expect(refund.open).not.toHaveBeenCalled();
+    expect(refund.recordPayment).toHaveBeenCalledTimes(1);
+  });
 
   it('成功畫面出現時焦點在關閉鈕上，Esc 才收得到（#3220）', async () => {
     const { el, fixture, close } = await mountSaved({

@@ -70,3 +70,9 @@ export const NicknameSchema = z
   .transform((v) => v || null)
   .nullable()
   .openapi({ description: '對外暱稱；公開頁只顯示暱稱，沒設就不顯示這個人' });
+
+/** 開帳、試算的月份：只收 `YYYY-MM`（#3366），月份 01–12 */
+export const YearMonthSchema = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, '月份格式要是 YYYY-MM')
+  .openapi({ example: '2026-03' });

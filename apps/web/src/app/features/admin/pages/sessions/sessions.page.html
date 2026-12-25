@@ -15,7 +15,7 @@
   （模糊淡出 350ms＋淡入 650ms 就是使用者看到的「多拍」）。內容區那行「最滿」同理。
 -->
 <app-page-open
-  class="transition-[filter] duration-200"
+  class="transition-[filter] duration-(--motion-enter)"
   [class.grayscale]="slowSwitch()"
   [titleSwap]="false"
   [compact]="true"
@@ -110,7 +110,7 @@
             class="flex min-w-0 touch-pan-y gap-0.5 max-wide:flex-1 max-wide:gap-0"
             data-part="dtabs"
             [style.transform]="swipeDx() ? 'translateX(' + swipeDx() + 'px)' : null"
-            [class.transition-transform]="!swipeDx()"
+            [class]="swipeDx() ? '' : 'transition-transform duration-(--motion-short)'"
             (pointerdown)="swipeStart($event)"
             (pointermove)="swipeMove($event)"
             (pointerup)="swipeEnd($event)"

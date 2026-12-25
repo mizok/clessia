@@ -1709,7 +1709,7 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
     Object.assign(pgState, { throwOn: null, sent: [] });
   });
 
-  /** 第一次查 ba_user 對不到（走 2c 建帳號）→ createUser 撞重複 → 第二次查到既有帳號 */
+  /** 前兩次查 ba_user 對不到（#3301 的電話反查、2a → 走 2c 建帳號）→ createUser 撞重複 → 第三次查到既有帳號 */
   function fakeSupabase(writes: string[]) {
     return {
       from(table: string) {
@@ -1735,7 +1735,7 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
             resolve({
               data:
                 table === 'ba_user'
-                  ? baCalls++ > 0
+                  ? baCalls++ > 1
                     ? [{ id: 'ba-existing' }]
                     : []
                   : table === 'parent_student_relations' && existingKid
