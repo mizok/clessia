@@ -353,7 +353,13 @@ run('R5-7 家長回報已轉帳的路由', () => {
   const parentReportOf = async (invoiceId: string) =>
     (await adminList('admin', `studentId=${fx.s2}`)).find((r) => r.id === invoiceId)?.parentReport;
   const pay = (invoiceId: string, amount: number, kind = 'payment') =>
-    call('admin', 'POST', `/api/invoices/${invoiceId}/payments`, { kind, amount, method: 'cash' });
+    call('admin', 'POST', `/api/invoices/${invoiceId}/payments`, {
+      kind,
+      amount,
+      method: 'cash',
+      // 退完還欠錢要選（#3297 R22）；這裡照原意，帳單回到待繳
+      ...(kind === 'refund' ? { disposition: 'recollect' } : {}),
+    });
 
   it('單張不帶入（#3216）：部分繳不結；繳清那一筆結掉、連到那筆收款；全額退費後不復活、家長可以再報', async () => {
     // 前一條收了 600／1000，回報已確認；再報一次

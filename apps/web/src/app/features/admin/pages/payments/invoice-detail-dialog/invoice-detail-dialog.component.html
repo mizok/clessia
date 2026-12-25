@@ -278,7 +278,47 @@
                 </td>
                 <td appRtColCell="method">{{ PAYMENT_METHOD_LABELS[payment.method] }}</td>
                 <td appRtColCell="receiptNo">{{ payment.receiptNo ?? '—' }}</td>
-                <td appRtColCell="note">{{ payment.note ?? '—' }}</td>
+                <td appRtColCell="note">
+                  {{ payment.note ?? '—' }}
+                  <!-- #3297 R22：退費選錯了可以改選；之後又收過款後端回 409 -->
+                  @if (payment.kind === 'refund' && !isVoided()) {
+                    <span
+                      class="mt-1 flex flex-wrap items-center gap-2"
+                      data-testid="refund-disposition-row"
+                    >
+                      @if (waived(payment.id)) {
+                        <span class="text-sm text-zinc-600">不收了</span>
+                        <p-button
+                          label="改成要重收"
+                          [text]="true"
+                          size="small"
+                          [disabled]="changingDisposition()"
+                          (onClick)="changeDisposition(payment.id, 'recollect')"
+                        />
+                      } @else if (canWaive(payment.id)) {
+                        <span class="text-sm text-zinc-600">要重收</span>
+                        @if (pickingClassFor() === payment.id) {
+                          <p-select
+                            optionLabel="label"
+                            optionValue="value"
+                            placeholder="退的是哪一班的錢"
+                            size="small"
+                            [options]="refundClasses()"
+                            [ngModel]="pickedClass()"
+                            (ngModelChange)="pickedClass.set($event)"
+                          />
+                        }
+                        <p-button
+                          label="改成不收了"
+                          [text]="true"
+                          size="small"
+                          [disabled]="changingDisposition()"
+                          (onClick)="changeDisposition(payment.id, 'waive')"
+                        />
+                      }
+                    </span>
+                  }
+                </td>
               </tr>
             }
           </ng-template>

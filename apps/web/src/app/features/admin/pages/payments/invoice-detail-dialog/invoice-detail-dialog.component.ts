@@ -11,6 +11,7 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { DecimalPipe, formatDate } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TextareaModule } from 'primeng/textarea';
+import { SelectModule } from 'primeng/select';
 
 import { ButtonModule } from 'primeng/button';
 import { MessageService } from 'primeng/api';
@@ -27,8 +28,10 @@ import {
   invoiceItemLabel,
   INVOICE_STATUS_LABELS,
   InvoicesService,
+  isOpenInvoice,
   PAYMENT_METHOD_LABELS,
   type Invoice,
+  type RefundDisposition,
   type InvoiceParentContact,
   type InvoicePaymentInfo,
   type PaymentKind,
@@ -94,6 +97,7 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     DecimalPipe,
     FormsModule,
     TextareaModule,
+    SelectModule,
     ButtonModule,
     InlineNoticeComponent,
     ParentReportBlockComponent,
@@ -327,6 +331,70 @@ export class InvoiceDetailDialogComponent {
 
   protected copyMessage(): void {
     this.copy(this.message(), '簡訊內文');
+  }
+
+  // ── 退費選錯了改選（#3297 R22）──────────────────────────────
+  /** 這筆退費選了「不收了」嗎（帳單上有它補的那列） */
+  protected waived(paymentId: string): boolean {
+    return this.invoice().items.some((i) => i.refundPaymentId === paymentId);
+  }
+  /** 還沒選「不收了」、帳單還在等錢，才能改成不收了（只退多繳的部分本來就不用選） */
+  protected canWaive(paymentId: string): boolean {
+    return !this.waived(paymentId) && isOpenInvoice(this.invoice().status);
+  }
+  /** 帳單上的班（不含 R22 那列）：兩班以上改成「不收了」要選哪一班 */
+  protected readonly refundClasses = computed(() => {
+    const seen = new Map<string, string>();
+    for (const item of this.invoice().items) {
+      if (item.enrollmentId && !item.refundPaymentId && !seen.has(item.enrollmentId)) {
+        seen.set(item.enrollmentId, item.className ?? '這一班');
+      }
+    }
+    return [...seen].map(([value, label]) => ({ value, label }));
+  });
+  /** 兩班以上改成不收了：先在那一列選班 */
+  protected readonly pickingClassFor = signal<string | null>(null);
+  protected readonly pickedClass = signal<string | null>(null);
+  protected readonly changingDisposition = signal(false);
+
+  protected changeDisposition(paymentId: string, to: RefundDisposition): void {
+    const multi = to === 'waive' && this.refundClasses().length > 1;
+    if (multi && this.pickingClassFor() !== paymentId) {
+      this.pickingClassFor.set(paymentId);
+      this.pickedClass.set(null);
+      return;
+    }
+    if (multi && !this.pickedClass()) {
+      this.messageService.add({ severity: 'warn', summary: '要選退的是哪一班的錢' });
+      return;
+    }
+    this.changingDisposition.set(true);
+    this.service
+      .changeRefundDisposition(this.invoice().id, paymentId, {
+        disposition: to,
+        enrollmentId: multi ? (this.pickedClass() ?? undefined) : undefined,
+      })
+      .subscribe({
+        next: (res) => {
+          this.invoice.set(res.data);
+          this.dirty.set(true);
+          this.pickingClassFor.set(null);
+          this.changingDisposition.set(false);
+          this.messageService.add({
+            severity: 'success',
+            summary: to === 'waive' ? '改成不收了' : '改成要重收',
+            detail: to === 'waive' ? '帳單寫「已退費，不用再繳」' : '帳單回到待繳',
+          });
+        },
+        error: (err: { error?: { error?: string } }) => {
+          this.changingDisposition.set(false);
+          this.messageService.add({
+            severity: 'error',
+            summary: '沒有改成',
+            detail: err.error?.error ?? '連線有問題，請再試一次',
+          });
+        },
+      });
   }
 
   protected openPaymentDialog(kind: PaymentKind): void {

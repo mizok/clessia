@@ -133,6 +133,10 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
       note: null,
       paymentReportId: null,
       today: '2026-10-21',
+      // 收款不帶退費去向（#3297 R22）
+      disposition: null,
+      enrollmentId: null,
+      releasedSessions: null,
     });
   });
 
@@ -222,6 +226,63 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
     expect(status).toBe(409);
     expect(body.code).toBe('REFUND_EXCEEDS_PAID');
     expect(body.error).toContain('已收淨額 1,000 元，最多可退 1,000 元');
+  });
+
+  // #3297 R22：退完還欠錢要選「不收了／收錯了要重收」
+  it('退費帶去向：送進交易、稽核記下選了什麼與少收多少', async () => {
+    h.record.mockResolvedValue({
+      status: 'done',
+      paymentId: 'p-9',
+      activated: [],
+      completed: [],
+      waived: { amount: 1000, releasedSessions: 2 },
+    });
+
+    const { status, body, db } = await call({
+      kind: 'refund',
+      amount: 1000,
+      method: 'cash',
+      disposition: 'waive',
+      enrollmentId: '11111111-1111-4111-8111-111111111111',
+      releasedSessions: 2,
+    });
+
+    expect(status).toBe(201);
+    expect(body.waived).toEqual({ amount: 1000, releasedSessions: 2 });
+    expect(h.record.mock.calls[0]![1]).toMatchObject({
+      kind: 'refund',
+      disposition: 'waive',
+      enrollmentId: '11111111-1111-4111-8111-111111111111',
+      releasedSessions: 2,
+    });
+    expect(db.rows('audit_logs')[0]!['details']).toEqual({
+      payment_id: 'p-9',
+      disposition: 'waive',
+      waived: { amount: 1000, releasedSessions: 2 },
+    });
+  });
+
+  it('收款帶了去向也不理（只用在退費）', async () => {
+    h.record.mockResolvedValue({ status: 'done', paymentId: 'p-1', activated: [], completed: [] });
+
+    await call({ amount: 1000, method: 'cash', disposition: 'waive' });
+
+    expect(h.record.mock.calls[0]![1]).toMatchObject({ kind: 'payment', disposition: null });
+  });
+
+  it.each([
+    ['disposition-required', 'DISPOSITION_REQUIRED', '要選「不收了」或「收錯了，要重收」'],
+    ['enrollment-required', 'ENROLLMENT_REQUIRED', '要選退的是哪一班的錢'],
+    ['enrollment-not-on-invoice', 'ENROLLMENT_NOT_ON_INVOICE', '選的班不在這張帳單上'],
+  ])('交易回 %s → 400 %s，什麼都不記', async (outcome, code, message) => {
+    h.record.mockResolvedValue({ status: outcome });
+
+    const { status, body, db } = await call({ kind: 'refund', amount: 100, method: 'cash' });
+
+    expect(status).toBe(400);
+    expect(body.code).toBe(code);
+    expect(body.error).toContain(message);
+    expect(db.rows('audit_logs')).toEqual([]);
   });
 
   it.each([

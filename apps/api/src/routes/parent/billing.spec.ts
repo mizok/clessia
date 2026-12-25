@@ -241,8 +241,11 @@ describe('GET /api/me/billing', () => {
         'isWithdrawal',
         'periodMonth',
         'type',
+        'waivedByRefund',
       ].sort(),
     );
+    // 只給真假，不給退費 id（#3297 R22）
+    expect(items[0]['waivedByRefund']).toBe(false);
     expect(inv['invoiceNo']).toBe('INV-2609-001');
     expect(items[0]['className']).toBe('國三數學');
     // 退班減的那筆認得出來，備註本身不給（#3300）

@@ -83,12 +83,17 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<
 /** 退班時調整的明細，伺服器寫的備註開頭（`withdraw-settlement.ts`） */
 const WITHDRAW_NOTE = '退班：';
 
+/** 退費選「不收了」補的那列（#3297 R22）：不是折扣，是這筆退掉的錢不用再繳 */
+export const WAIVED_BY_REFUND_LABEL = '已退費，不用再繳';
+
 /** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300） */
 export function invoiceItemLabel(item: {
   type: InvoiceItemType;
   amount: number;
   note?: string | null;
+  refundPaymentId?: string | null;
 }): string {
+  if (item.refundPaymentId) return WAIVED_BY_REFUND_LABEL;
   if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
@@ -99,8 +104,12 @@ export function invoiceItemLabel(item: {
  * 詳情的明細表與收費單同一個寫法；都沒有回 null
  */
 export function invoiceItemDescription(
-  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth' | 'billingPeriodName'>,
+  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth' | 'billingPeriodName'> & {
+    refundPaymentId?: string | null;
+  },
 ): string | null {
+  // R22 那列的備註就是類型字（「已退費，不用再繳」），說明只寫班名
+  if (item.refundPaymentId) return item.className ?? null;
   // 12-11 重排：期繳寫期名、月繳寫「10 月」（不寫 2026-10-01）；堂數包等沒有期別的照舊
   const when =
     item.billingPeriodName ??
@@ -136,6 +145,10 @@ export interface InvoiceItem {
   enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
+  /** 退費選「不收了」補的負明細：是哪一筆退費寫的（#3297 R22）；其餘 null */
+  refundPaymentId?: string | null;
+  /** 那列一起扣掉的堂數；其餘 null */
+  releasedSessions?: number | null;
 }
 
 export interface PaymentRecord {
@@ -342,7 +355,12 @@ export interface RecordPaymentResult {
   data: Invoice;
   activatedEnrollments?: PaymentSideEffectRow[];
   completedRequests?: PaymentSideEffectRow[];
+  /** 退費選了「不收了」：少收多少、扣了幾堂（#3297 R22） */
+  waived?: { amount: number; releasedSessions: number } | null;
 }
+
+/** 退費之後這張帳單怎麼辦（#3297 R22）：不收了／收錯了，要重收 */
+export type RefundDisposition = 'waive' | 'recollect';
 
 export interface RecordPaymentInput {
   kind?: PaymentKind;
@@ -354,6 +372,12 @@ export interface RecordPaymentInput {
   note?: string;
   /** 帶入的家長回報（R5-7）：收款成功時同一交易標成已確認 */
   paymentReportId?: string;
+  /** 退費退完還欠錢時必選（R22） */
+  disposition?: RefundDisposition;
+  /** 「不收了」退的是哪一班的錢；一張帳單多班時必填 */
+  enrollmentId?: string;
+  /** 堂數制「不收了」扣幾堂；不帶照金額換算 */
+  releasedSessions?: number;
 }
 
 /** 同一位學生幾張一次收（#2651 N-9）：依到期日先後沖，每張各一筆收款 */
@@ -476,6 +500,18 @@ export class InvoicesService {
    */
   recordPayment(id: string, input: RecordPaymentInput): Observable<RecordPaymentResult> {
     return this.http.post<RecordPaymentResult>(`${this.endpoint}/${id}/payments`, input);
+  }
+
+  /** 退費選錯了改選（R22）；之後又收過款回 409 RECOLLECTED */
+  changeRefundDisposition(
+    id: string,
+    paymentId: string,
+    input: { disposition: RefundDisposition; enrollmentId?: string },
+  ): Observable<{ data: Invoice; changed: boolean }> {
+    return this.http.post<{ data: Invoice; changed: boolean }>(
+      `${this.endpoint}/${id}/refunds/${paymentId}/disposition`,
+      input,
+    );
   }
 
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {
