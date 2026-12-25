@@ -3,7 +3,7 @@ title: 計費與收款規則
 summary: 內部人訪談定案的金流業務規則：三種計費模式（月繳/期繳/堂數制）、期繳的期分「期制」（同期制不重疊、跨期制可以）、金額永遠可人工覆寫（不做折扣引擎）、插班退班共用比例試算、帳單與收款一對多、欠繳只做可見性不做強制；開錯的帳單作廢不刪除、淨額歸零才能作廢、不可撤銷。
 category: rule
 status: active
-updated: 2026-12-25
+updated: 2026-12-26
 tags: [rules, billing, payments, invoices]
 ---
 
@@ -80,6 +80,7 @@ tags: [rules, billing, payments, invoices]
   開帳預覽一班一行提醒「國三衝刺班 1/30 結束，1 月只上 2 堂（3 位）」，要少收由行政開完到帳單加「折扣」。
 - 沒設結束日的班照舊；餐費不受這條影響（跟著便當紀錄走，R13）。
 - 判斷在 `lib/billing-run.ts` 的 `planTuitionItems`（不開）與 `classEndsWithin`（預覽提醒）；預覽與開帳共用 `planRun`，不會一邊列一邊開。
+- **結束前 14 天提醒行政**（#3362）：班級所在分校、有 `manage_courses` 的管理員收一則站內通知（班名、結束日、在班人數），點進班級頁可以延長結束日或按「通知家長」；家長不自動收到。細節見 [[specs/sitemap/admin/courses-courseId-classes-classId]] §2a。
 
 ## 4. 帳單與收款：一對多
 
