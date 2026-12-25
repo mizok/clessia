@@ -33,6 +33,7 @@ run('家長回報已轉帳對真 Postgres（R5-7）', () => {
       `r57-${randomUUID()}`,
     ]);
     orgs.push(orgId);
+    await one(`INSERT INTO campuses (org_id, name) VALUES ($1, '總校')`, [orgId]);
     const studentId = await one(
       `INSERT INTO students (org_id, name, grade) VALUES ($1, '小明', 'J1')`,
       [orgId],

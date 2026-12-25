@@ -102,6 +102,7 @@ run('推播排程對真 Postgres（#1661）', () => {
   beforeEach(async () => {
     sent.length = 0;
     orgId = await one(`INSERT INTO organizations (name) VALUES ($1)`, [`c1661-${randomUUID()}`]);
+    await one(`INSERT INTO campuses (org_id, name) VALUES ($1, '總校')`, [orgId]);
     studentId = await one(
       `INSERT INTO students (org_id, name, grade) VALUES ($1, '王小明', 'J1')`,
       [orgId],

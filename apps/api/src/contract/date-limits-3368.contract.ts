@@ -71,10 +71,12 @@ run('日期邊界（#3368）', () => {
   const tomorrow = addDaysToDateString(today, 1);
   const slash = (d: string) => d.split('-').map(Number).join('/');
   let student = '';
+  let campusId = '';
 
   beforeAll(async () => {
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     ctx.orgId = await one('insert into organizations (name) values ($1)', ['#3368 契約：日期邊界']);
+    campusId = await one("insert into campuses (org_id, name) values ($1, '總校')", [ctx.orgId]);
     student = await one("insert into students (org_id, name, grade) values ($1, '小明', 'J1')", [
       ctx.orgId,
     ]);
@@ -93,6 +95,7 @@ run('日期邊界（#3368）', () => {
         'delete from invoices where org_id = $1',
         'delete from meal_records where org_id = $1',
         'delete from students where org_id = $1',
+        'delete from campuses where org_id = $1',
         'delete from audit_logs where org_id = $1',
         'delete from organizations where id = $1',
       ]) {
@@ -149,12 +152,13 @@ run('日期邊界（#3368）', () => {
 
   it('開立日：今天可以，明天 400', async () => {
     expect(
-      (await post('/api/invoices', { studentId: student, issuedAt: today, items })).status,
+      (await post('/api/invoices', { studentId: student, campusId, issuedAt: today, items }))
+        .status,
     ).toBe(201);
     await refused(
       'invoices',
       '/api/invoices',
-      { studentId: student, issuedAt: tomorrow, items },
+      { studentId: student, campusId, issuedAt: tomorrow, items },
       'ISSUED_AT_IN_FUTURE',
       today,
     );
@@ -162,12 +166,12 @@ run('日期邊界（#3368）', () => {
 
   it('繳費期限：等於開立日可以，前一天 400（手動開單、整批開帳）', async () => {
     expect(
-      (await post('/api/invoices', { studentId: student, dueDate: today, items })).status,
+      (await post('/api/invoices', { studentId: student, campusId, dueDate: today, items })).status,
     ).toBe(201);
     await refused(
       'invoices',
       '/api/invoices',
-      { studentId: student, dueDate: yesterday, items },
+      { studentId: student, campusId, dueDate: yesterday, items },
       'DUE_BEFORE_ISSUE',
       today,
     );
@@ -176,6 +180,7 @@ run('日期邊界（#3368）', () => {
       (
         await post('/api/invoices', {
           studentId: student,
+          campusId,
           issuedAt: yesterday,
           dueDate: yesterday,
           items,
@@ -243,12 +248,12 @@ run('日期邊界（#3368）', () => {
       [today],
     )) as [{ last: string; over: string }];
     const rows = [{ studentId: student, ordered: true, unitPrice: 65 }];
-    expect((await post('/api/meals/batch', { date: last, rows })).status).toBe(200);
+    expect((await post('/api/meals/batch', { date: last, campusId, rows })).status).toBe(200);
     expect(await count('meal_records')).toBe(1);
     await refused(
       'meal_records',
       '/api/meals/batch',
-      { date: over, rows },
+      { date: over, campusId, rows },
       'MEAL_DATE_TOO_FAR',
       last,
     );

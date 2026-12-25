@@ -387,11 +387,11 @@ run('#2493 帳單舊端點看分校範圍', () => {
       await q(
         `with inv as (
            insert into invoices (org_id, campus_id, student_id, due_date)
-           select $1, ${STUDENT_CAMPUS_SQL}, $2, date '2026-01-10' from generate_series(1, 205) returning id
+           select $1, $4, $2, date '2026-01-10' from generate_series(1, 205) returning id
          )
          insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
          select id, 'tuition', $3, 100, '2026-01-01' from inv`,
-        [ctx.orgId, big, fx.e2],
+        [ctx.orgId, big, fx.e2, fx.c2],
       );
       await q(
         `insert into payment_records (org_id, invoice_id, kind, amount, method)
@@ -401,8 +401,8 @@ run('#2493 帳單舊端點看分校範圍', () => {
       );
       // 再一張作廢的（學費 777，金額獨一）：待繳不算它（#898），byStatus.void 數到它（審核 B3）
       const voided = await one(
-        `insert into invoices (org_id, campus_id, student_id, due_date) values ($1, ${STUDENT_CAMPUS_SQL}, $2, date '2026-01-10')`,
-        [ctx.orgId, big],
+        `insert into invoices (org_id, campus_id, student_id, due_date) values ($1, $3, $2, date '2026-01-10')`,
+        [ctx.orgId, big, fx.c2],
       );
       await q(
         `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
