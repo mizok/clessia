@@ -1744,9 +1744,6 @@ app.openapi(
 
     if (targetClassError) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
     if (!targetClass) return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
-    // 來源班可以是已結束的（續班常從上一期複製）；要報進去的這班不行（#3367）
-    const ended = endedError(targetClass);
-    if (ended) return c.json(ended, 400);
 
     const { data: sourceClass, error: sourceClassError } = await findClassInScope(
       supabase,

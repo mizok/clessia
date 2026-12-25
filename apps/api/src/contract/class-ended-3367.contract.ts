@@ -178,6 +178,7 @@ run('已結束的班不能再加學生（#3367）', () => {
       'delete from schools where org_id = $1',
       'delete from fee_templates where org_id = $1',
       'delete from sessions where org_id = $1',
+      'delete from schedules where class_id in (select id from classes where org_id = $1)',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',
       'delete from subjects where org_id = $1',
@@ -328,6 +329,25 @@ run('已結束的班不能再加學生（#3367）', () => {
     } finally {
       ctx.campusScope = null;
     }
+  });
+
+  it('撞課又已結束：直接說已結束，不先跳撞課', async () => {
+    const [classId, other] = [await klass(yesterday), await klass(null)];
+    const studentId = await student();
+    await q(
+      `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+       select unnest($1::uuid[]), 2, '18:00', '20:00', '2026-01-01'`,
+      [[classId, other]],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+      [ctx.orgId, other, studentId],
+    );
+    const single = await post('/enrollments', { classId, studentId, ...plan(), firstInvoice: {} });
+    expect(single).toMatchObject({ status: 400, body: ENDED });
+    const batch = await post('/enrollments/batch', { classId, studentIds: [studentId], ...plan() });
+    expect(batch).toMatchObject({ status: 400, body: ENDED });
   });
 
   it('額滿又已結束：說已結束，不是額滿', async () => {
