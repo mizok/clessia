@@ -258,12 +258,12 @@ describe('GET /api/me/attendance/days（#1810）', () => {
     expect(body.data.map((r: { id: string }) => r.id)).toEqual(['s3', 's2', 's1', 'r-mock']);
   });
 
-  it('每一列的狀態：沒紀錄＝null（不是缺席）、有紀錄照紀錄、日到班當天刷卡＝derived checkin', async () => {
+  it('每一列的狀態：沒紀錄＝null（不是缺席）、有紀錄照紀錄、日到班沒紀錄＝沒到，有卡也一樣（#3227）', async () => {
     const { body } = await get(WINDOW);
     const byId = Object.fromEntries(body.data.map((r: { id: string }) => [r.id, r]));
     expect(byId['s3']).toMatchObject({ status: null, derived: null });
     expect(byId['s2']).toMatchObject({ status: 'absent', note: '沒來', derived: null });
-    expect(byId['s1']).toMatchObject({ status: null, derived: 'checkin' });
+    expect(byId['s1']).toMatchObject({ status: null, derived: 'no_checkin' });
     expect(byId['r-mock']).toMatchObject({ status: 'present', sessionId: null });
   });
 
@@ -317,7 +317,6 @@ describe('GET /api/me/attendance/days（#1810）', () => {
     'sessions',
     'attendance_records',
     'leave_requests',
-    'daily_checkins',
     // 點名方式只有分校一層（12-05）：讀分校失敗就是錯，不猜
     'campuses',
   ])('讀 %s 失敗 → 500 FETCH_ATTENDANCE_FAILED', async (table) => {
@@ -388,28 +387,28 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
     ],
   };
 
-  it('R7／R8：兄弟姊妹的假單與刷卡不會推導到這個孩子的堂', async () => {
+  it('R7／R8：兄弟姊妹的假單與紀錄不會推導到這個孩子的堂', async () => {
     const { body } = await get(WINDOW, { extra: siblingData });
     const byId = Object.fromEntries(body.data.map((r: { id: string }) => [r.id, r]));
     expect(byId['s3']).toMatchObject({ status: null, derived: null, leaveSubmittedBy: null });
-    // 兄弟姊妹的卡不算：日到班分校這堂沒有他自己的卡＝沒到（#2863 甲）
+    // 日到班分校這堂沒有他自己的紀錄＝沒到（#2863 甲）
     expect(byId['s4']).toMatchObject({ status: null, derived: 'no_checkin' });
   });
 
   it('R9／R10：本月缺席與請假只算這個孩子的', async () => {
     const { body } = await get(WINDOW, { extra: siblingData });
-    // MINE 本月：缺席 2（r2，加上 s4：日到班上完了、只有兄弟姊妹的卡＝沒到，#2863 甲）、請假 0；
+    // MINE 本月：缺席 3（r2，加上 s1、s4：日到班上完了、沒有他的紀錄＝沒到，#2863 甲、#3227）、請假 0；
     // 兄弟姊妹的缺席 r-sib、請假 r-sib-leave 都不能算進來
-    expect(body.meta).toEqual({ monthlyAbsentCount: 2, monthlyOnLeaveCount: 0 });
+    expect(body.meta).toEqual({ monthlyAbsentCount: 3, monthlyOnLeaveCount: 0 });
   });
 
   // #2863 審核 A8：看本月較早的一段（dateTo 早於今天）時，本月缺席仍要算到今天
-  it('範圍在本月內、dateTo 早於今天 → 本月缺席仍算到今天（r2 與 s4 都在窗外）', async () => {
+  it('範圍在本月內、dateTo 早於今天 → 本月缺席仍算到今天（r2、s1、s4 都在窗外）', async () => {
     const { body } = await get(`childId=${MINE}&dateFrom=2026-10-01&dateTo=2026-10-12`, {
       extra: siblingData,
     });
     expect(body.data).toEqual([]);
-    expect(body.meta.monthlyAbsentCount).toBe(2);
+    expect(body.meta.monthlyAbsentCount).toBe(3);
   });
 
   it('R5／R14／R16／R17：每一支查詢都下了窗的上下界（lib 會再過濾，回應看不出來）', async () => {
@@ -423,8 +422,6 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
       'attendance_records.lte(events.event_date,2026-10-22)',
       'leave_requests.lte(start_date,2026-10-22)',
       'leave_requests.gte(end_date,2026-10-01)',
-      'daily_checkins.gte(checkin_date,2026-10-01)',
-      'daily_checkins.lte(checkin_date,2026-10-22)',
     ]) {
       expect(log, expected).toContain(expected);
     }

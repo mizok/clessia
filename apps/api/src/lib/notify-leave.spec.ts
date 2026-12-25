@@ -283,8 +283,8 @@ describe('notifyLeaveForAdmins（#1695：家長請假通知分校管理員）', 
     const db = adminDb();
     await notifyLeaveForAdmins(db.client as SupabaseClient, adminInput());
     expect(got(db)).toEqual([
-      'u-c1|家長請假|王小明的家長請假：10/20（二）數學 A 班 等 2 堂，原因：發燒',
-      'u-star|家長請假|王小明的家長請假：10/20（二）數學 A 班 等 2 堂，原因：發燒',
+      'u-c1|新的請假：王小明（10/20）|王小明的家長請假：10/20（二）數學 A 班 等 2 堂，原因：發燒',
+      'u-star|新的請假：王小明（10/20）|王小明的家長請假：10/20（二）數學 A 班 等 2 堂，原因：發燒',
     ]);
     expect(db.rows('notifications').find((n) => n['user_id'] === 'u-c1')).toMatchObject({
       org_id: A,
@@ -304,13 +304,13 @@ describe('notifyLeaveForAdmins（#1695：家長請假通知分校管理員）', 
       adminInput({ sessionIds: ['ses-c1', 'ses-c2'], reason: null }),
     );
     expect(got(db)).toEqual([
-      'u-c1|家長請假|王小明的家長請假：10/20（二）數學 A 班 等 2 堂',
-      'u-c2|家長請假|王小明的家長請假：10/20（二）數學 A 班 等 2 堂',
-      'u-star|家長請假|王小明的家長請假：10/20（二）數學 A 班 等 2 堂',
+      'u-c1|新的請假：王小明（10/20）|王小明的家長請假：10/20（二）數學 A 班 等 2 堂',
+      'u-c2|新的請假：王小明（10/20）|王小明的家長請假：10/20（二）數學 A 班 等 2 堂',
+      'u-star|新的請假：王小明（10/20）|王小明的家長請假：10/20（二）數學 A 班 等 2 堂',
     ]);
   });
 
-  it('蓋到已開始的課：標題標「補請」；重送同一張不重複', async () => {
+  it('標題「新的請假：姓名（第一堂日期）」；蓋到已開始的課標「（補請）」；重送同一張不重複（#3309 G2-6）', async () => {
     const db = adminDb();
     await notifyLeaveForAdmins(
       db.client as SupabaseClient,
@@ -321,9 +321,9 @@ describe('notifyLeaveForAdmins（#1695：家長請假通知分校管理員）', 
       adminInput({ sessionIds: ['ses-c2'], retroactive: true, reason: '  ' }),
     );
     expect(got(db)).toEqual([
-      'u-c2|家長請假（補請）|王小明的家長請假：10/21（三）英文 B 班',
+      'u-c2|新的請假（補請）：王小明（10/21）|王小明的家長請假：10/21（三）英文 B 班',
       // `*` 是全分校
-      'u-star|家長請假（補請）|王小明的家長請假：10/21（三）英文 B 班',
+      'u-star|新的請假（補請）：王小明（10/21）|王小明的家長請假：10/21（三）英文 B 班',
     ]);
   });
 

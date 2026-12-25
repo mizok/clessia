@@ -996,4 +996,23 @@ describe('NotificationsComponent（管理端發布）', () => {
       expect(component['campusId']()).toBeNull();
     });
   });
+
+  // #3204 手機減法：發布公告手機收進 ⋯
+  describe('手機減法（#3204）', () => {
+    it('手機沒有底部主動作，⋯ 裡是「發送通知」，按了開彈窗；桌機照舊', async () => {
+      await setup([announcement()]);
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('.page-actions__dock')).toBeNull();
+      expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '發送通知',
+      );
+      const more = root.querySelector('[data-testid="notifications-page-menu-mobile"]')!;
+      expect(more.classList).toContain('min-[640.02px]:hidden');
+      const items = component['mobileMenuItems'];
+      expect(items.map((i) => i.label)).toEqual(['發送通知']);
+      items[0]!.command!({});
+      fixture.detectChanges();
+      expect(root.querySelector<HTMLDialogElement>('[data-testid="composer"]')!.open).toBe(true);
+    });
+  });
 });

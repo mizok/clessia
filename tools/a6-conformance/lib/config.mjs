@@ -1703,46 +1703,17 @@ export const PAGES = {
     app: '/admin/dashboard',
     // 稿的今天（shared/data.js：2026-10-01 17:40，週四），同 p-schedule（#1314 10-30）
     clock: '2026-10-01T17:40:00+08:00',
-    // 櫃台代刷到班（#2314）：兩邊都是原生 showModal；桌機工具列鈕、手機托盤／dock 鈕都帶這幾個字
+    // 櫃台代刷到班：稿的頁頂鈕開原生 showModal；app 的頁頂鈕與對話框都刪了（#3172），只量稿那側
     a6Open: { checkin: { click: '[data-checkin]', root: 'dialog[open]' } },
-    appOpen: { checkin: { click: 'button:has-text("櫃台代刷")', root: 'dialog[open]' } },
+    // 沒有 appOpen 時工具不配這個彈出物、整個略過；指名配對才會報「缺」
+    popovers: { checkin: 'checkin' },
     deviations: [
-      // ── 櫃台代刷到班（#2314）──
-      // 稿的時間點（10-01 17:40）seed 沒有還沒到、沒請假的人：鈕照 #2387 停用，對話框開不起來
       {
         status: '缺',
         a6: '^pop\\[checkin\\]$',
-        reason: '資料＋裁定：稿的時間點沒有可代刷的人，「櫃台代刷到班」停用、不開空對話框',
-        source: `${rule('R5')}「櫃台代刷到班：沒有可代刷的人時鈕停用」2026-11-06；#2387`,
-      },
-      // 學生：app-select-field（p-select）對稿的 .dd；稿的按鈕名「選擇：…」跟 app 的 trigger 錯配
-      ...selectFieldDeviations('選擇|學生（今天還沒到的）\\*').map((d) => ({
-        ...d,
-        pop: 'checkin',
-      })),
-      ...[
-        { status: '角色', a6: '>landmark:form\\[\\]>text:label\\[學生（今天還沒到的）\\]$' },
-        ...['文案', '位置', '樣式'].map((status) => ({
-          status,
-          a6: '>landmark:form\\[\\]>control:button\\[選擇：[^\\]]*\\]$',
-        })),
-      ].map((d) => ({ ...d, pop: 'checkin', reason: SELECT_FIELD, source: SELECT_FIELD_SOURCE })),
-      // 稿的「到班時間」欄不畫：API 用伺服器時間記到班
-      ...['text:label\\[到班時間\\]', 'control:textbox\\[到班時間\\*\\]'].map((part) => ({
-        status: '缺',
-        pop: 'checkin',
-        a6: `>landmark:form\\[\\]>${part}$`,
-        reason: '到班時間一律是伺服器收到的時間，不畫可填的欄',
-        source: `${rule('R5')}「櫃台代刷到班對話框不畫「到班時間」」2026-11-05；#2314`,
-      })),
-      {
-        status: '尺寸',
-        pop: 'checkin',
-        widths: [360],
-        a6: '>landmark:dialog\\[櫃台代刷到班\\]>control:button\\[關閉\\]$',
-        detail: '^寬 39→44$',
-        reason: '可點元素基底 ≥44px（同直接報名的關閉鈕）',
-        source: `${rule('R3')}`,
+        reason: '頁頂「櫃台代刷到班」拿掉，對話框連元件一起刪；該到沒到列的 ⋯ 直接代刷、不開對話框',
+        source:
+          'kb/wiki/specs/admin/dashboard.md:40、:111（擁有者 12-21 拿掉頁頂兩顆，#3172）；:163（#3183）',
       },
       {
         // 稿最後的「臨時狀況？」（.quick）三個入口：不放（使用者 11-06 裁定，#2396）
@@ -1752,76 +1723,35 @@ export const PAGES = {
         source: `${rule('R5')}「儀表板『臨時狀況？』不放」2026-11-06（使用者裁定，#2396）`,
       },
       {
-        // 該到沒到（#2264）：單一分校只剩 1 位，他的家長沒留電話 →「打給家長」不顯示（spec），右邊的「登記請假」
-        // 往左補上那顆的寬＋間距（168＋8）。工具的連帶只算到 168，差 gap 的 8 不夠，所以在這裡登記
-        status: '位置',
-        widths: [360],
-        app: '>landmark:region\\[該到沒到的#位，先打給家長\\]>control:button\\[登記請假\\]$',
-        detail: 'Δx -17\\d',
-        reason: '資料：這位的家長沒留電話，「打給家長」不顯示，「登記請假」往左補位',
-        source: 'kb/wiki/specs/admin/dashboard.md:55（沒有家長電話就不給「打電話」）；計畫席 11-02',
-      },
-      {
-        // 該到沒到：稿 2 位、seed 在稿的今天（10-01 17:40）有 6 位 —— ≥3 才成清單列，兩邊一邊成列一邊不成，列內配不上
+        // 該到沒到：稿 2 位、seed 有課的日子多半 ≥3 位 —— ≥3 才成清單列，兩邊一邊成列一邊不成，列內配不上。
+        // 列內也不同：app 每列是電話圖示鈕＋⋯（#3183），稿是撥號鈕＋登記請假兩顆。
+        // 示範資料相對今天（10-16 起），稿的 10-01 沒有課、這區整個不出；要量這區得把 clock 臨時改到有課的日子
         status: '缺',
         a6: '>landmark:region\\[該到沒到的#位，先打給家長\\]>[^>]+$',
-        reason: '資料：稿該到沒到 2 位不成清單列，seed 6 位成列',
-        source: 'tools/a6-conformance/README.md（列是資料：≥3 或 ≥5 個同簽名才合成 row）',
+        reason: '資料：稿該到沒到 2 位不成清單列，seed 成列；列內改成電話圖示鈕＋⋯（#3183）',
+        source:
+          'tools/a6-conformance/README.md（列是資料：≥3 或 ≥5 個同簽名才合成 row）；kb/wiki/specs/admin/dashboard.md:163（#3183）',
       },
       {
         status: '多',
         app: '>landmark:region\\[該到沒到的#位，先打給家長\\]>row(>.*)?$',
-        reason: '資料：稿該到沒到 2 位不成清單列，seed 6 位成列',
-        source: 'tools/a6-conformance/README.md（列是資料：≥3 或 ≥5 個同簽名才合成 row）',
+        reason: '資料：稿該到沒到 2 位不成清單列，seed 成列；列內改成電話圖示鈕＋⋯（#3183）',
+        source:
+          'tools/a6-conformance/README.md（列是資料：≥3 或 ≥5 個同簽名才合成 row）；kb/wiki/specs/admin/dashboard.md:163（#3183）',
       },
       {
-        // 工具列的「登記請假」：稿頁面上有三顆同名鈕（工具列＋兩列），seed 的列進了清單列，剩下的配對錯開
+        // 稿頁頂的兩顆（桌機在灰帶、手機在托盤）：app 不分模式都不畫
         status: '缺',
-        a6: '^>control:button\\[登記請假\\]$',
-        reason: '連帶：該到沒到列數不同（資料），同名的「登記請假」配不上',
-        source: 'tools/a6-conformance/README.md（列是資料）',
+        a6: '^>control:button\\[(登記請假|櫃台代刷到班)\\]$',
+        reason: '頁頂不放動作：登記請假、櫃台代刷到班從該到沒到列的 ⋯ 進',
+        source: 'kb/wiki/specs/admin/dashboard.md:40、:111（擁有者 12-21 拿掉頁頂兩顆，#3172）',
       },
       {
-        status: '多',
-        app: '>landmark:main\\[\\]>control:button\\[登記請假\\]$',
-        reason: '連帶：該到沒到列數不同（資料），同名的「登記請假」配不上',
-        source: 'tools/a6-conformance/README.md（列是資料）',
-      },
-      {
-        status: '位置',
-        a6: '^>control:button\\[櫃台代刷到班\\]$',
-        detail: '連帶自待修「control:button\\[登記請假\\] 缺」',
-        reason: '連帶：同上',
-        source: 'tools/a6-conformance/README.md（列是資料）',
-      },
-      {
-        // 同 scores-dirty：app 的手機托盤（page-actions，position: fixed）抽不到，截圖底部兩顆都在
         status: '缺',
         widths: [360],
         a6: 'landmark:toolbar\\[主要動作\\]>control:button\\[[^\\]]*\\]$',
-        reason: '工具限制：app 的手機托盤抽不到（截圖底部「櫃台代刷」「登記請假」都在）',
-        source: 'tools/a6-conformance extract.mjs；同 scores-dirty（#1925）',
-      },
-      {
-        // 同一件事的另一面：托盤兩顆鈕跟三條摺疊列被併成同一組「列」，代表樣式取到托盤鈕
-        status: '樣式',
-        widths: [360],
-        app: '^>landmark:main\\[\\]>row>control:button$',
-        reason: '工具限制：手機托盤的鈕跟摺疊列併成同一組列，代表樣式取錯',
-        source: 'tools/a6-conformance extract.mjs isRow；同 scores-dirty（#1925）',
-      },
-      {
-        // 機構名是資料（稿「晨曦文理補習班」、seed「Demo 補習班」），分校小字跟著名字寬度位移
-        status: '文案',
-        a6: 'heading:h1\\[晨曦文理補習班\\{分校\\}\\]$',
-        reason: '資料：機構名',
-        source: 'seed.sql（organizations）',
-      },
-      {
-        status: '位置',
-        a6: 'heading:h1\\[晨曦文理補習班\\{分校\\}\\]>text:span\\[\\{分校\\}\\]$',
-        reason: '資料：機構名寬度不同，旁邊的分校小字跟著位移',
-        source: 'seed.sql（organizations）',
+        reason: '手機沒有托盤',
+        source: 'kb/wiki/specs/admin/dashboard.md:46（擁有者 12-21，#3172）',
       },
       // ── #2735 重做 ──
       // 色面句帶堂數、依分校模式分句（規格 ③A），不是稿的「今天 N 人要來，已經到了 M 位。」
@@ -1838,11 +1768,34 @@ export const PAGES = {
         source: `${rule('R5')}「儀表板 D1 色面句帶堂數、母體只叫「該到」」2026-12-03；#2735`,
       },
       {
-        // 量到逐堂分校時：工具列只剩「登記請假」
+        // 倒數重整鈕（桌機色面右端）：稿沒畫
+        status: '多',
+        widths: [1440],
+        app: '>landmark:region\\[這一頁的摘要\\]>control:button\\[每#秒自動更新，按一下立即更新\\]$',
+        reason: '色面右端一顆倒數重整鈕，按下立刻重讀',
+        source: 'kb/wiki/specs/admin/dashboard.md:233（擁有者 12-05）；手機不放 :363（#3154）',
+      },
+      {
+        // 灰帶的點名方式出處：桌機整句、手機收成一顆「依設定」
+        status: '多',
+        app: '>landmark:main\\[\\]>(text:app-setting-source\\[依設定：[^\\]]*\\]|control:button\\[依設定\\])(>.*)?$',
+        reason: '點名相關的句子寫出設定來源；手機收成「依設定 ⌄」',
+        source: 'kb/wiki/specs/admin/dashboard.md:40（#2991）、:362（#3154）',
+      },
+      {
+        // 手機標題不畫分校名
         status: '缺',
-        a6: '^>control:button\\[櫃台代刷到班\\]$',
-        reason: '逐堂分校不畫「櫃台代刷到班」',
-        source: `${rule('R5')}「儀表板 D5 逐堂分校不畫「櫃台代刷到班」」2026-12-03；#2735`,
+        widths: [360],
+        a6: 'heading:h1\\[晨曦文理補習班\\{分校\\}\\]>text:span\\[\\{分校\\}\\]$',
+        reason: '手機標題只寫機構名，分校名不畫',
+        source: 'kb/wiki/specs/admin/dashboard.md:69（#2651）',
+      },
+      {
+        // 灰摺疊列：逐堂分校沒有「到班名冊」、今天沒課時也只剩請假那條 —— 只剩 1 條就不成清單列，配不上稿的列
+        status: '多',
+        app: '>landmark:main\\[\\]>control:button\\[今天的請假[^\\]]*\\]$',
+        reason: '資料／模式：灰摺疊列只剩「今天的請假」一條，不成清單列',
+        source: 'kb/wiki/specs/admin/dashboard.md:44；tools/a6-conformance/README.md（列是資料）',
       },
     ],
   },

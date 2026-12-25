@@ -374,7 +374,12 @@ export class AnnouncementInboxComponent {
     else this.badge.setNotificationsUnread(n);
   }
 
-  private load(): void {
+  /** 安靜重抓（#3195：老師／家長通知頁常駐，回來時呼叫）：清單留在畫面上，回應到了才換；失敗留著舊的 */
+  reload(): void {
+    this.load(true);
+  }
+
+  private load(quiet = false): void {
     // 公告收件匣只有老師、家長（同角標的 hasInbox）；學生本人（學生帳號 v1）公告不發，
     // 打了只會拿到錯誤、畫面寫「公告暫時讀不到」
     const sources = this.badge.hasInbox()
@@ -391,12 +396,13 @@ export class AnnouncementInboxComponent {
         .subscribe({
           next: (res) => {
             this.lists.update((l) => ({ ...l, [source]: res.data }));
+            if (quiet) this.failed.update((f) => f.filter((x) => x !== source));
             this.unreadBy.update((u) => ({ ...u, [source]: res.meta.unread }));
             this.syncBadge(source);
             done();
           },
           error: () => {
-            this.failed.update((f) => [...f, source]);
+            if (!quiet) this.failed.update((f) => [...f, source]);
             done();
           },
         });

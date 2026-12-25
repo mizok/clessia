@@ -28,7 +28,7 @@
         ]
       },
       {
-        "matcher": "Edit|Write|Bash",
+        "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "command",
@@ -54,7 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "code-review-graph status --json",
+            "command": "code-review-graph status",
             "timeout": 3
           }
         ]

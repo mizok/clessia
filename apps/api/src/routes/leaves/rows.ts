@@ -59,6 +59,8 @@ export type SessionForBinding = {
 /** 撤請假出勤：`id, events!inner(id, event_date, start_time, end_time, sessions(id))`（`!inner` → events 不為 null） */
 export type OnLeaveRecordWithEvent = {
   id: string;
+  /** 請假前的狀態；null＝請假前沒有紀錄（#3228） */
+  replaced_status: 'present' | 'absent' | null;
   events: {
     id: string;
     event_date: string;

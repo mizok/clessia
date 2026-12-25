@@ -156,6 +156,40 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
     });
   });
 
+  it('試聽：到班格與隨堂清單都標「試聽」，不進「沒到」的數字，月份摘要另寫一項（#3341）', () => {
+    const day = (date: string, state: 'unconfirmed' | 'absent' | 'came') => ({
+      date,
+      state,
+      dailyCheckin: true,
+      trial: true,
+      sessions: [],
+    });
+    render([
+      {
+        ...dailyA,
+        days: [day('2026-12-01', 'came'), day('2026-12-02', 'unconfirmed')],
+        summary: { due: 0, came: 0, absentDates: [] },
+      },
+    ]);
+    const cells = [...el().querySelectorAll('[role="listitem"]')];
+    expect(cells.map((c) => [...c.children].map(text).join(' '))).toEqual([
+      '12/1 試聽 到',
+      '12/2 試聽 未確認',
+    ]);
+    expect(cells[1]!.getAttribute('title')).toContain('試聽 未確認');
+    expect(monthHeads()).toEqual(['12 月｜試聽 2']);
+
+    render([
+      {
+        ...perSessionB,
+        sessions: [{ ...row('2026-12-03', '國中理化', 'absent'), trial: true }],
+      },
+    ]);
+    expect(rows()).toEqual(['12/3 週四｜國中理化 試聽19:00–20:30｜沒到']);
+    expect(headline()).toBe('');
+    expect(monthHeads()).toEqual(['12 月｜試聽 1']);
+  });
+
   describe('隨堂清單', () => {
     it('一堂一列：日期＋星期、班名＋時段、結果；新的在上，未來的結果欄空白', () => {
       render([perSessionB]);
@@ -267,6 +301,33 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       q('filter-sheet-clear')!.click();
       apply();
       expect(rows()).toHaveLength(7);
+    });
+
+    // R8 A（#3240）：沒有紀錄 ≠ 缺席
+    it('沒人點名的堂寫「未點名」、不算沒到；章右句與月摘要分開數，篩選選得到', () => {
+      const sessions = [
+        row('2026-12-01', '國中理化', 'came'),
+        row('2026-12-03', '國中理化', 'untaken'),
+        row('2026-12-04', '國中英文', 'untaken'),
+      ];
+      const campus = (rows: AttendanceSessionRow[]): AttendanceCampus => ({
+        campusId: 'b',
+        name: 'B 校',
+        mode: 'per_session',
+        sessions: rows,
+      });
+      render([campus(sessions)]);
+      expect(rows().map((r) => r.split('｜')[2])).toEqual(['未點名', '未點名', '到']);
+      expect(headline()).toBe('未點名 2 堂');
+      expect(monthHeads()).toEqual(['12 月｜到 1 · 未點名 2']);
+
+      choose(['result', '沒到']);
+      expect(rows()).toHaveLength(0);
+      choose(['result', '沒到'], ['result', '未點名']);
+      expect(rows()).toHaveLength(2);
+
+      render([campus([...sessions, row('2026-12-05', '國中英文', 'absent')])]);
+      expect(headline()).toBe('沒到 1 堂 · 未點名 2 堂');
     });
 
     it('期間：預設「全部」（到班格那段）；選「近 30 天」套在清單與月摘要上，期間不算進篩選數', () => {

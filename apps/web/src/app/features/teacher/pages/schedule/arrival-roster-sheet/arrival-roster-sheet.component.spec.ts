@@ -35,7 +35,11 @@ function student(id: string, name: string, over: Partial<RosterStudent> = {}): R
 }
 
 const STUDENTS = [
-  student('s1', '王小明', { checkedInAt: '2027-03-05T08:12:00Z', checkInSource: 'scan' }),
+  student('s1', '王小明', {
+    status: 'present',
+    checkedInAt: '2027-03-05T08:12:00Z',
+    checkInSource: 'scan',
+  }),
   student('s2', '李小華'),
   student('s3', '陳小美', { hasLeaveRequest: true }),
 ];
@@ -47,13 +51,16 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
   const undoMock = vi.fn();
   const closeMock = vi.fn();
 
-  async function render(input: Partial<ArrivalRosterInput> = {}) {
+  async function render(
+    input: Partial<ArrivalRosterInput> = {},
+    students: RosterStudent[] = STUDENTS,
+  ) {
     rosterMock.mockReset();
     checkInMock.mockReset();
     undoMock.mockReset();
     closeMock.mockReset();
     rosterMock.mockReturnValue(
-      of({ eventId: 'e1', takenAt: null, attendanceMode: 'daily_checkin', students: STUDENTS }),
+      of({ eventId: 'e1', takenAt: null, attendanceMode: 'daily_checkin', students }),
     );
     await TestBed.configureTestingModule({
       imports: [ArrivalRosterSheetComponent],
@@ -86,6 +93,35 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     expect(text()).toContain('請假');
   });
 
+  it('有卡又請假的人只算請假，列上兩件事都寫；請假又記了出席的算到（#3215）', async () => {
+    const at = '2027-03-05T08:12:00Z';
+    await render({}, [
+      student('s1', '王小明', { checkedInAt: at, checkInSource: 'scan', status: 'on_leave' }),
+      student('s2', '李小華'),
+      student('s3', '陳小美', { checkedInAt: at, hasLeaveRequest: true, status: 'present' }),
+    ]);
+    expect(text()).toContain('到 1／3 · 請假 1');
+    expect(text().match(/16:12 掃碼到 · 請假/g)).toHaveLength(1);
+  });
+
+  it('照出勤紀錄（#3227）：有卡被改成缺席不算到、沒卡記了出席算到；兩種都沒有「他到了」', async () => {
+    await render({}, [
+      student('s1', '王小明', {
+        checkedInAt: '2027-03-05T08:12:00Z',
+        checkInSource: 'scan',
+        status: 'absent',
+      }),
+      student('s2', '李小華', { status: 'present' }),
+      student('s3', '陳小美', { status: 'absent' }),
+    ]);
+    expect(text()).toContain('到 1／3');
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map(
+      (el) => el.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(rows).toEqual(['16:12 掃碼到 · 缺席', '出席', '缺席']);
+    expect(markButtons()).toHaveLength(0);
+  });
+
   it('只有「今天、還沒到、沒請假」的人有「他到了」', async () => {
     await render();
     expect(markButtons()).toHaveLength(1);
@@ -98,6 +134,17 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     TestBed.resetTestingModule();
     await render({ readOnly: true });
     expect(markButtons()).toHaveLength(0);
+  });
+
+  it('過去的課、試聽生沒有紀錄 → 寫「未確認」，在籍的照舊（#3230）', async () => {
+    await render({ isToday: false }, [
+      student('s1', '王小明'),
+      student('s2', '試聽生', { trial: true }),
+    ]);
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map(
+      (el) => el.textContent!.trim(),
+    );
+    expect(rows).toEqual(['沒有到班紀錄', '未確認']);
   });
 
   it('共用殼：h2「到班名單」、日期與班名在內容區第一行、說明句不放（#2396）；✕ 跟底部「關閉」都關（#2290）', async () => {

@@ -124,6 +124,9 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     render();
     c.save();
     render();
+    // #3220：焦點放到關閉鈕，Esc 才收得到
+    TestBed.tick();
+    expect(document.activeElement).toBe(el.querySelector('.dialog-header-inline__close'));
     expect(batch).toHaveBeenCalledWith(
       // 收款日期預設＝台北今天，不是瀏覽器本地日（#2735 前置）
       expect.objectContaining({
