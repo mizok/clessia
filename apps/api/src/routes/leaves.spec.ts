@@ -7,6 +7,7 @@ import { restBackedLeavePool } from '../test-utils/rest-backed-leave-pool';
 const broken = vi.hoisted(() => ({
   result: null as null | Array<{ firstDay: string; lastDay: string }>,
   calls: 0,
+  dbDown: false,
 }));
 vi.mock('../lib/leave-streak', async (orig) => {
   const actual = await orig<typeof import('../lib/leave-streak')>();
@@ -14,6 +15,15 @@ vi.mock('../lib/leave-streak', async (orig) => {
     ...actual,
     notifyBrokenStreakReviews: (...args: Parameters<typeof actual.notifyBrokenStreakReviews>) => {
       broken.calls++;
+      // 只讓這個檢查查不到資料庫，假本身照常刪掉；用真的函式，守的是它自己吞掉錯誤
+      if (broken.dbDown) {
+        const down = {
+          from: () => {
+            throw new Error('db down');
+          },
+        } as unknown as (typeof args)[0];
+        return actual.notifyBrokenStreakReviews(down, args[1]);
+      }
       return broken.result
         ? Promise.resolve(broken.result)
         : actual.notifyBrokenStreakReviews(...args);
@@ -392,6 +402,23 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ brokenStreaks: [] });
       expect(broken.calls).toBe(1);
+    });
+
+    it('檢查失敗：假已經刪掉了，照樣回 200、沒有段（回錯行政會以為沒刪成）', async () => {
+      broken.dbDown = true;
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const { app, calls } = createDeleteApp(undefined, ['manage_finance']);
+        const res = await del(app);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ brokenStreaks: [] });
+        expect(broken.calls).toBe(1);
+        expect(calls).toContainEqual({ table: 'leave_requests', op: 'delete' });
+        expect(log).toHaveBeenCalled();
+      } finally {
+        broken.dbDown = false;
+        log.mockRestore();
+      }
     });
   });
 
