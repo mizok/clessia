@@ -437,6 +437,8 @@ run('退班當天（#3277）', () => {
       await addSession(fx.math, start, end);
     }
     await addSession(fx.math, '19:00', '20:00', 'cancelled');
+    // 美術班在讀：刷卡當下就算到，之後繳數學的費不去動它
+    await enroll(fx.art, '2026-01-01', 'active');
     await addSession(fx.art, '17:30', '18:30');
     const old = await addSession(fx.math, '16:00', '17:00');
     await q('update sessions set session_date = $2 where id = $1', [old, yesterday]);
@@ -461,9 +463,9 @@ run('退班當天（#3277）', () => {
 
     expect(await scan()).toMatchObject({
       status: 201,
-      body: { seeCounter: true, student: { name: '小明' }, todaySessions: [] },
+      body: { seeCounter: true, student: { name: '小明' }, todaySessions: [expect.anything()] },
     });
-    // 事件在刷卡時就建好；同班在讀的小華當下照卡補上，小明還沒繳費一筆都沒有
+    // 事件在刷卡時就建好；同班在讀的小華當下照卡補上，小明還沒繳費的數學一筆都沒有
     const of = async (student: string) =>
       (
         await q<{ t: string }>(
@@ -473,7 +475,7 @@ run('退班當天（#3277）', () => {
           [ctx.orgId, student],
         )
       ).map((r) => r.t);
-    expect(await of(fx.student)).toEqual([]);
+    expect(await of(fx.student)).toEqual(['17:30 present']);
     expect(await of(other)).toHaveLength(4);
     await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
 
