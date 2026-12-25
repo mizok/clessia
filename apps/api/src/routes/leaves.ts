@@ -1,9 +1,10 @@
+import { hasSessionEndedByNow } from '../lib/session-end-time';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
 import { waitUntilFrom } from '../lib/wait-until';
-import { notifyLeaveForTeachers } from '../lib/notify-leave';
+import { notifyLeaveForTeachers, notifyLeaveReleased } from '../lib/notify-leave';
 import { notifyLeaveStreaks } from '../lib/leave-streak';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
@@ -316,7 +317,12 @@ const OVERLAP = (hit: { start_date: string; end_date: string }) => ({
  */
 async function planLeaveAttendance(
   input: LeaveAttendanceRangeInput & { readonly recordedBy: string },
-): Promise<{ readonly eventIds: string[]; readonly sessionIds: string[] }> {
+): Promise<{
+  readonly eventIds: string[];
+  readonly sessionIds: string[];
+  /** 其中還沒上完的（#3379：取消通知只列這些） */
+  readonly upcomingSessionIds: string[];
+}> {
   const { supabase, orgId, studentId, recordedBy, from, to } = input;
 
   // #2231：只撈**這位學生在籍班**的課堂 —— 在籍條件放在 embed 的 `!inner` 裡、在 DB 端篩。
@@ -344,7 +350,7 @@ async function planLeaveAttendance(
   const events = ((rawEvents ?? []) as Array<Record<string, unknown>>).filter((ev) =>
     coversEvent(input.window, ev),
   ) as unknown as LeaveAttendanceEventRow[];
-  if (events.length === 0) return { eventIds: [], sessionIds: [] };
+  if (events.length === 0) return { eventIds: [], sessionIds: [], upcomingSessionIds: [] };
 
   // 生效區間（那天在不在班）仍由 `buildLeaveAttendanceUpserts` 判，跟其他路徑同一支
   type Embedded = { classes?: { enrollments?: LeaveAttendanceEnrollmentRow[] } };
@@ -363,10 +369,25 @@ async function planLeaveAttendance(
   });
 
   const covered = new Set(attendanceUpserts.map((u) => u.event_id));
-  const sessionIds = events
-    .filter((ev) => covered.has(ev.id))
-    .flatMap((ev) => toSessionRows(ev.sessions).flatMap((r) => (r.id ? [r.id] : [])));
-  return { eventIds: [...covered], sessionIds };
+  const idsOf = (rows: LeaveAttendanceEventRow[]) =>
+    rows.flatMap((ev) => toSessionRows(ev.sessions).flatMap((r) => (r.id ? [r.id] : [])));
+  const coveredEvents = events.filter((ev) => covered.has(ev.id));
+  const upcoming = coveredEvents.filter((ev) => {
+    const { start_time, end_time } = ev as LeaveAttendanceEventRow & {
+      start_time: string | null;
+      end_time: string | null;
+    };
+    return !hasSessionEndedByNow({
+      date: ev.event_date,
+      startTime: toHHmm(start_time) ?? null,
+      endTime: toHHmm(end_time) ?? null,
+    });
+  });
+  return {
+    eventIds: [...covered],
+    sessionIds: idsOf(coveredEvents),
+    upcomingSessionIds: idsOf(upcoming),
+  };
 }
 
 /** 撤假要動的一筆 `on_leave`；`restores`＝請假前有紀錄，會還原（沒有的刪掉） */
@@ -471,19 +492,32 @@ export function toLeaveResponse(row: Record<string, unknown>) {
  * #1693：通知那幾堂的老師。一律在假單、綁定、出勤都寫成功之後呼叫；背景跑，失敗只記 log。
  * 建立時傳全部蓋到的堂，編輯時**只傳新增的那幾堂**（計畫席 10-16 裁）。
  */
+/** 這次不請了的堂（刪假、縮短、拿掉勾選） */
+interface ReleasedSessions {
+  readonly sessionIds: readonly string[];
+  readonly upcomingSessionIds: readonly string[];
+}
+const NOTHING_RELEASED: ReleasedSessions = { sessionIds: [], upcomingSessionIds: [] };
+
 async function queueLeaveNotice(
   c: Context<AppEnv>,
   leaveId: string,
   studentName: string,
   sessionIds: readonly string[],
+  released: ReleasedSessions = NOTHING_RELEASED,
 ): Promise<void> {
-  const job = notifyLeaveForTeachers(c.get('supabase'), {
+  const base = {
     orgId: c.get('orgId'),
     actorUserId: c.get('userId'),
     leaveId,
     studentName,
-    sessionIds,
-  });
+  };
+  // 先取消、再發新增：取消會讓出原通知的去重鍵，倒過來的話延長回來的那則會被吃掉（#3379）
+  const job = notifyLeaveReleased(c.get('supabase'), {
+    ...base,
+    releasedSessionIds: released.sessionIds,
+    upcomingSessionIds: released.upcomingSessionIds,
+  }).then(() => notifyLeaveForTeachers(c.get('supabase'), { ...base, sessionIds }));
   const wu = waitUntilFrom(c);
   if (wu) wu(job);
   else await job;
@@ -581,7 +615,24 @@ async function updateBoundSessions(
           to: applyWindow.endDate,
           window: applyWindow,
         })
-      : { eventIds: [], sessionIds: [] };
+      : { eventIds: [], sessionIds: [], upcomingSessionIds: [] };
+  // 不請了的堂：撤的那一段蓋到、而新的綁定裡沒有的（#3379）
+  const dropped =
+    !prevBound || removed.length > 0
+      ? await planLeaveAttendance({
+          supabase,
+          orgId,
+          studentId,
+          recordedBy: userId,
+          from: revertWindow.startDate,
+          to: revertWindow.endDate,
+          window: revertWindow,
+        })
+      : NOTHING_RELEASED;
+  const released: ReleasedSessions = {
+    sessionIds: dropped.sessionIds.filter((sid) => !nextIds.has(sid)),
+    upcomingSessionIds: dropped.upcomingSessionIds.filter((sid) => !nextIds.has(sid)),
+  };
   const syncedCount = applied.eventIds.length;
 
   // 取鎖 → 查重疊 → 改區間與綁定 → 撤／寫出勤，同一筆交易（#1957、#2237）
@@ -648,7 +699,7 @@ async function updateBoundSessions(
         const date = dateOf.get(sid) ?? '';
         return date < prevWindow.startDate || date > prevWindow.endDate;
       });
-  await queueLeaveNotice(c, id, input.studentName, newlyCovered);
+  await queueLeaveNotice(c, id, input.studentName, newlyCovered, released);
   // 只有變長才可能接出新的段；改短不重發（設計稿 §3）
   if (!prevBound || added.length > 0) await queueLeaveStreakCheck(c, studentId, nextWindow);
 
@@ -1178,6 +1229,7 @@ app.openapi(
     let revertedCount = 0;
     let syncedCount = 0;
     const addedSessionIds: string[] = [];
+    const released = { sessionIds: [] as string[], upcomingSessionIds: [] as string[] };
     if (rangeChanged) {
       const pool = c.get('auth')?.pool;
       if (!pool) {
@@ -1197,6 +1249,19 @@ app.openapi(
             window: prevWindow,
           })),
         );
+      }
+      for (const range of removed) {
+        const dropped = await planLeaveAttendance({
+          supabase,
+          orgId,
+          studentId,
+          recordedBy: userId,
+          from: range.startDate,
+          to: range.endDate,
+          window: prevWindow,
+        });
+        released.sessionIds.push(...dropped.sessionIds);
+        released.upcomingSessionIds.push(...dropped.upcomingSessionIds);
       }
       const addedEventIds: string[] = [];
       for (const range of added) {
@@ -1267,7 +1332,7 @@ app.openapi(
     const studentName = existing.students?.name ?? '';
 
     if (rangeChanged) {
-      await queueLeaveNotice(c, id, studentName, addedSessionIds);
+      await queueLeaveNotice(c, id, studentName, addedSessionIds, released);
       // 只有變長才可能接出新的段；改短不重發（設計稿 §3）
       if (added.length > 0) await queueLeaveStreakCheck(c, studentId, nextWindow);
 
@@ -1487,14 +1552,16 @@ app.openapi(
     }
     // 要撤的 on_leave：交易外算（只讀）；改假與撤出勤同一筆交易（#2237）——
     // 原本分開寫，撤出勤失敗時假已經刪了，那幾天的 on_leave 就沒有人收得回來
-    const revertRows = await planLeaveRevert({
+    const revertRange = {
       supabase,
       orgId,
       studentId,
       from: plan.kind === 'truncate-bound' ? plan.revert.startDate : plan.from,
       to: plan.kind === 'truncate-bound' ? plan.revert.endDate : plan.to,
       window: plan.revert,
-    });
+    };
+    const revertRows = await planLeaveRevert(revertRange);
+    const released = await planLeaveAttendance({ ...revertRange, recordedBy: c.get('userId') });
     const yesterday = addDaysToDateString(today, -1);
     let revertedCount: number;
     try {
@@ -1526,6 +1593,8 @@ app.openapi(
       console.error('[leaves] 刪除請假失敗（已回滾）:', err instanceof Error ? err.message : err);
       return c.json({ error: '刪除請假失敗', code: 'WRITE_FAILED' }, 500);
     }
+
+    await queueLeaveNotice(c, id, leave.students?.name ?? '', [], released);
 
     if (plan.kind === 'truncate-bound') {
       return new Response(null, { status: 204 });
