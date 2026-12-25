@@ -13,7 +13,7 @@ import {
   isCampusAllowed,
 } from '../lib/campus-scope';
 import { loadCourseListViaSql, type CourseListResult } from '../lib/course-list-sql';
-import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 import { findInOrg, inOrg } from '../lib/org-scope';
 import { resourceCampusAllowed } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
@@ -302,9 +302,7 @@ app.openapi(listRoute, async (c) => {
     return c.json({ error: error.message, code: 'DB_ERROR' }, 500);
   }
 
-  const pageCourses = (data || []).map((row) =>
-    mapCourse(row as Record<string, unknown>),
-  );
+  const pageCourses = (data || []).map((row) => mapCourse(row as Record<string, unknown>));
   const classCounts: CourseListResult['classCounts'] = {};
 
   // 進行中的班數（#1314 (c)）：本頁課程一次撈、記憶體數。「進行中」同班級列表預設排除歷史班那條
@@ -661,15 +659,14 @@ app.openapi(updateRoute, async (c) => {
 
   let cancelledFutureSessions = 0;
   if (shouldCancelFutureSessions) {
-    const today = new Intl.DateTimeFormat('sv-SE', {
-      timeZone: 'Asia/Taipei',
-    }).format(new Date());
+    const today = getCurrentTaipeiDateString();
     // 取消與流水一句 SQL 在 DB 端做完（#2230 ①）：不撈課堂 id 清單、不手動 rollback
     const batchId = crypto.randomUUID();
     const sessionIds = await cancelCourseFutureSessions(getAuth(c).pool, {
       orgId,
       courseId: id,
       today,
+      now: taipeiTimeOf(new Date()),
       batchId,
       actorName: await loadDisplayName(supabase, orgId, userId),
     });

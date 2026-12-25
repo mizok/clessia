@@ -24,7 +24,6 @@ import { outOfCampusScope } from './students/read-scope';
  * 標記一律讀取時現算；只碰 `leave_streak_reviews`，**不碰任何帳單、堂數、餐費紀錄**（設計稿 §7）。
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_STUDENTS = 100;
 const ErrorSchema = z.object({ error: z.string(), code: z.string().optional() });
 
@@ -341,8 +340,8 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              firstDay: z.string().regex(DATE),
-              lastDay: z.string().regex(DATE),
+              firstDay: z.string().date(),
+              lastDay: z.string().date(),
             }),
           },
         },
