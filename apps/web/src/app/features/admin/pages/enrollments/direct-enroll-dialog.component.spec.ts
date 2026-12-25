@@ -121,7 +121,10 @@ function setup(
     ],
   });
   const fixture = TestBed.createComponent(DirectEnrollDialogComponent);
-  fixture.componentRef.setInput('classes', [{ label: '國二數學 A', value: 'class-1' }]);
+  fixture.componentRef.setInput('classes', [
+    { label: '國二數學 A', value: 'class-1', endDate: null },
+    { label: '短期班', value: 'class-2', endDate: '2027-04-10' },
+  ]);
   const closed = vi.fn();
   fixture.componentInstance.closed.subscribe(closed);
   fixture.componentInstance.open();
@@ -187,6 +190,32 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       detail: '開了第一期帳單 NT$1,700，收到錢才正式',
     });
     expect(closed).toHaveBeenCalledWith({ id: 'enr-new' });
+  });
+
+  it('生效起晚於選的班結束日：欄位旁說、不送；結束當天可以；沒有結束日的班不限（#3392）', () => {
+    const { cmp, fixture, el, create, fill, hint } = setup();
+    fill();
+    const from = () => el.querySelector<HTMLInputElement>('#direct-enroll-from')!;
+    const error = () =>
+      el.querySelector('[data-testid="direct-enroll-from-error"]')?.textContent?.trim();
+    cmp.from.set('2027-04-11');
+    fixture.detectChanges();
+    expect(from().getAttribute('max')).toBeNull();
+    expect(error()).toBeUndefined();
+
+    cmp.classId.set('class-2');
+    fixture.detectChanges();
+    expect(from().getAttribute('max')).toBe('2027-04-10');
+    expect(error()).toBe('這班 4/10 結束，開始日不能晚於 4/10');
+    expect(hint()).toBe('生效起不能晚於班級結束日');
+    cmp.save();
+    expect(create).not.toHaveBeenCalled();
+
+    cmp.from.set('2027-04-10');
+    fixture.detectChanges();
+    expect(error()).toBeUndefined();
+    cmp.save();
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it('從學生頁／家長詳情開：預填學生與班，只差方案', () => {

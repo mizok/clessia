@@ -14,6 +14,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: null,
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
         {
           id: 'session-2',
@@ -21,6 +22,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: null,
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
       ],
       existingClassPeers: [],
@@ -48,6 +50,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: 'teacher-1',
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
         {
           id: 'session-2',
@@ -55,6 +58,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: 'teacher-1',
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
       ],
       existingClassPeers: [],
@@ -68,6 +72,27 @@ describe('planBatchUpdateTime', () => {
         reason: 'teacher_conflict',
         conflictingSessionId: 'session-1',
       }),
+    ]);
+  });
+
+  // #3238：已上完且點過名不能改；completed 但還沒下課的照樣能改；停課不能改
+  it('已上完點過名、停課列進衝突，completed 但還沒下課的可以改', () => {
+    const target = { classId: 'c', teacherId: null, sessionDate: '2026-03-23' };
+    const result = planBatchUpdateTime({
+      targetSessions: [
+        { ...target, id: 'held', status: 'completed', held: true },
+        { ...target, id: 'cancelled', status: 'cancelled', held: false },
+        { ...target, id: 'open', status: 'completed', held: false },
+      ],
+      newStartTime: '10:00',
+      newEndTime: '11:00',
+      existingClassPeers: [],
+      existingTeacherPeers: [],
+    });
+    expect(result.processableIds).toEqual(['open']);
+    expect(result.conflicts.map((c) => [c.sessionId, c.reason])).toEqual([
+      ['held', 'already_held'],
+      ['cancelled', 'status_not_editable'],
     ]);
   });
 });

@@ -58,6 +58,7 @@ import {
   lastFittingTemplate,
 } from './fee-template-options.util';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { afterClassEnd } from '@shared/utils/schedule-effective.util';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -187,9 +188,21 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
                 id="direct-enroll-from"
                 type="date"
                 class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] tabular-nums hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+                [attr.max]="classEnd()"
+                [attr.aria-invalid]="fromError() ? 'true' : null"
+                [attr.aria-describedby]="fromError() ? 'direct-enroll-from-error' : null"
                 [ngModel]="from()"
                 (ngModelChange)="from.set($event); clearOutcome()"
               />
+              @if (fromError(); as message) {
+                <p
+                  id="direct-enroll-from-error"
+                  class="m-0 mt-1 text-sm text-error-700"
+                  data-testid="direct-enroll-from-error"
+                >
+                  {{ message }}
+                </p>
+              }
             </div>
             <div class="min-w-0">
               <label class="mb-1 block text-md font-semibold text-zinc-700" for="direct-enroll-to"
@@ -359,7 +372,8 @@ export class DirectEnrollDialogComponent {
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
   /** 頁面篩選用的同一份班級清單（不含「全部班級」） */
-  readonly classes = input.required<readonly { label: string; value: string }[]>();
+  readonly classes =
+    input.required<readonly { label: string; value: string; endDate: string | null }[]>();
   /** 報名成功帶那一筆，取消帶 null */
   readonly closed = output<Enrollment | null>();
 
@@ -378,6 +392,11 @@ export class DirectEnrollDialogComponent {
   protected readonly feeTemplateId = signal<string | null>(null);
   protected readonly from = signal('');
   protected readonly to = signal('');
+  /** 選的班哪天結束；生效起不能晚於它（#3392，API 也擋） */
+  protected readonly classEnd = computed(
+    () => this.classes().find((c) => c.value === this.classId())?.endDate ?? null,
+  );
+  protected readonly fromError = computed(() => afterClassEnd(this.from(), this.classEnd()));
   /** 409 撞課回來的衝突；有值時送出鈕變「仍要報名」（skipConflictCheck，同學生頁加入班級） */
   protected readonly conflicts = signal<readonly ScheduleConflictWarning[]>([]);
   private readonly templates = signal<readonly FeeTemplate[]>([]);
@@ -489,6 +508,7 @@ export class DirectEnrollDialogComponent {
       this.mode() === 'session_pack' && !(Number.isInteger(sessions) && sessions! >= 1) && '堂數',
     ].filter(Boolean);
     if (missing.length) return `還沒填：${missing.join('、')}`;
+    if (this.fromError()) return '生效起不能晚於班級結束日';
     if (this.to() && this.to() < this.from()) return '生效迄不能早於生效起';
     if (this.mode() === 'period' && !this.coveringPeriod()) {
       return this.noPeriodHint;

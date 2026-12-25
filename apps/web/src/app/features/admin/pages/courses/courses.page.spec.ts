@@ -1894,6 +1894,16 @@ describe('CoursesPage', () => {
         expect(gen).toHaveBeenCalledWith(expect.objectContaining({ name: '重讀後' }));
       });
 
+      it('存檔時把結束日改到過去：〔產生課堂〕不開、說已結束（#3413）', () => {
+        const open = openSpy();
+        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+        page()['openGenerateDialog'](klass('k', 'c1', { endDate: '2020-01-01' }));
+        expect(open).not.toHaveBeenCalled();
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({ detail: '班級已結束，不能再產生課堂' }),
+        );
+      });
+
       it('K16 課程停用（班級列表的 courseIsActive）：不開產生課堂、說原因', () => {
         const open = openSpy();
         const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');

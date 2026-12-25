@@ -37,7 +37,7 @@ import {
   RequestRowComponent,
   type RequestTagTone,
 } from '../../shared/request-row/request-row.component';
-import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
+import { afterClassEnd, effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { feeUnit } from '../dashboard/dashboard.util';
@@ -158,6 +158,11 @@ export class EnrollmentComponent {
   );
   protected readonly isFull = computed(() => (this.selected()?.remainingSeats ?? 1) <= 0);
 
+  /** 開始日晚於班的結束日（#3392，API 也擋）：在欄位旁說，先不送 */
+  protected readonly startError = computed(() =>
+    afterClassEnd(this.start(), this.selected()?.endDate),
+  );
+
   protected readonly missing = computed(() =>
     [!this.sid() && '孩子', !this.cid() && '開課班', !this.start() && '開始日期'].filter(
       (m): m is string => !!m,
@@ -222,7 +227,7 @@ export class EnrollmentComponent {
   }
 
   protected submit(): void {
-    if (this.sending() || this.missing().length) return;
+    if (this.sending() || this.missing().length || this.startError()) return;
     const kid = this.kids().find((k) => k.id === this.sid());
     const c = this.selected()!;
     this.sending.set(true);
