@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { addDaysToDateString, getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -179,6 +180,8 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       takenAt?: boolean;
       noEvent?: boolean;
       teacher?: string;
+      start?: string;
+      end?: string;
     } = {},
   ) => {
     seq += 1;
@@ -188,12 +191,19 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       ? null
       : await one(
           `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id, attendance_taken_at)
-           values ($1, 'session', 't', $2, '10:00', '11:00', $3, $4)`,
-          [ctx.orgId, date, campus, opts.takenAt ? new Date().toISOString() : null],
+           values ($1, 'session', 't', $2, $5, $6, $3, $4)`,
+          [
+            ctx.orgId,
+            date,
+            campus,
+            opts.takenAt ? new Date().toISOString() : null,
+            opts.start ?? '10:00',
+            opts.end ?? '11:00',
+          ],
         );
     const sessionId = await one(
       `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, teacher_id, event_id)
-       values ($1, $2, $3, '10:00', '11:00', $4, $5, $6, $7)`,
+       values ($1, $2, $3, $8, $9, $4, $5, $6, $7)`,
       [
         ctx.orgId,
         opts.klass ?? fx.klass,
@@ -202,6 +212,8 @@ run('#2546 課堂點名提交與狀態遷移', () => {
         opts.teacher ? 'assigned' : 'unassigned',
         opts.teacher ?? null,
         eventId,
+        opts.start ?? '10:00',
+        opts.end ?? '11:00',
       ],
     );
     return { sessionId, eventId: eventId! };
@@ -351,6 +363,24 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       expect(await status(plain.sessionId)).toBe('cancelled');
     });
   });
+
+  // #3312：今天的課只停還沒開始的。00:00 開始的堂一定已經開始、23:58 的一定還沒（台北 23:58 之後不跑）
+  it.runIf(taipeiTimeOf(new Date()) < '23:58:00')(
+    '整班停課（未來）：今天已經開始的那堂不停，今天還沒開始的與明天的照停',
+    async () => {
+      const klass = await newClass(fx.campus, '今天停課班');
+      const today = getCurrentTaipeiDateString();
+      const started = await mk({ klass, date: today, start: '00:00', end: '00:01' });
+      const later = await mk({ klass, date: today, start: '23:58', end: '23:59' });
+      const tomorrow = await mk({ klass, date: addDaysToDateString(today, 1) });
+      const res = await call('POST', `/api/classes/${klass}/cancel-future-sessions`, {});
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ cancelled: 2 });
+      expect(await status(started.sessionId)).toBe('scheduled');
+      expect(await status(later.sessionId)).toBe('cancelled');
+      expect(await status(tomorrow.sessionId)).toBe('cancelled');
+    },
+  );
 
   describe('復課', () => {
     it('已點名的 cancelled 堂 → completed；沒點名 → scheduled；沒有 event → scheduled（sessions 批次）', async () => {

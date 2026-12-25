@@ -1055,8 +1055,8 @@ const WriteItemSchema = z
 const CreateInvoiceSchema = z
   .object({
     studentId: DbUuidSchema,
-    issuedAt: z.string().regex(DATE).optional(),
-    dueDate: z.string().regex(DATE).nullable().optional(),
+    issuedAt: z.string().date().optional(),
+    dueDate: z.string().date().nullable().optional(),
     note: z.string().optional(),
     items: z.array(WriteItemSchema).optional(),
   })

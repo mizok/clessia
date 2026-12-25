@@ -256,10 +256,7 @@ app.openapi(
          * 不給就是**台北時區的今天**。作業台要看得了昨天（補登就是昨天的事），
          * 所以它是參數而不是伺服器寫死 `CURRENT_DATE`。
          */
-        date: z
-          .string()
-          .regex(/^\d{4}-\d{2}-\d{2}$/)
-          .optional(),
+        date: z.string().date().optional(),
         campusId: DbUuidSchema.optional(),
       }),
     },
