@@ -518,6 +518,30 @@ describe('ClassDetailPage', () => {
       }
     });
 
+    it.each([
+      ['active', ['停權', '退班']],
+      ['suspended', ['恢復在學', '退班']],
+    ])('%s：停權、恢復、退班要財務管理，沒有的看不到；移除照常（R23、R47）', (status, money) => {
+      const page = component as unknown as {
+        selectedEnrollment: { set: (v: unknown) => void };
+        actionMenuItems: () => { label?: string }[];
+      };
+      const labels = () => {
+        page.selectedEnrollment.set({ id: 'e1', status });
+        return page
+          .actionMenuItems()
+          .map((i) => i.label)
+          .filter(Boolean);
+      };
+      expect(labels()).toEqual([money[0], '計費設定', money[1], '移除']);
+      hasPermission.mockImplementation((p) => p !== 'manage_finance');
+      try {
+        expect(labels()).toEqual(['計費設定', '移除']);
+      } finally {
+        hasPermission.mockImplementation(() => true);
+      }
+    });
+
     it('確認框寫每張帳單的金額；最後一班且有卡多一行', () => {
       const { data } = remove({
         blocked: null,

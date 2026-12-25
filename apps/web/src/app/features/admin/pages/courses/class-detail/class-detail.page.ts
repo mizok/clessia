@@ -126,10 +126,12 @@ export class ClassDetailPage implements OnInit {
     if (!e) return [];
     const items: MenuItem[] = [];
 
-    if (e.status === 'active') {
+    // 停權、恢復、退班都要財務管理，沒有的看不到（R23、R47）
+    const canManageMoney = this.auth.hasPermission('manage_finance');
+    if (e.status === 'active' && canManageMoney) {
       items.push({ label: '停權', icon: 'pi pi-lock', command: () => this.confirmSuspend(e) });
     }
-    if (e.status === 'suspended') {
+    if (e.status === 'suspended' && canManageMoney) {
       items.push({
         label: '恢復在學',
         icon: 'pi pi-unlock',
@@ -157,8 +159,8 @@ export class ClassDetailPage implements OnInit {
       });
       items.push({ separator: true });
       // 兩個都給（#3280）：能不能移除要看收過錢、轉帳回報、來上過課，按了由伺服器回答
-      // 退班會動到帳單，沒有財務管理權限的看不到（R23，#3300）；移除不用
-      if (this.auth.hasPermission('manage_finance')) {
+      // 移除不用財務管理
+      if (canManageMoney) {
         items.push({
           label: '退班',
           icon: 'pi pi-sign-out',

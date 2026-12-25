@@ -1100,6 +1100,10 @@ const WITHDRAW_FORBIDDEN = {
   error: 'FINANCE_REQUIRED',
   message: '退班要「財務管理」權限',
 } as const;
+const SUSPEND_FORBIDDEN = {
+  error: 'FINANCE_REQUIRED',
+  message: '停權與恢復要「財務管理」權限',
+} as const;
 
 const WITHDRAWAL_MESSAGE: Record<SettlementError | 'stale' | 'negative', string> = {
   'not-found': '找不到這筆報名',
@@ -1381,7 +1385,7 @@ app.openapi(
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
       403: {
         content: { 'application/json': { schema: WithdrawalErrorSchema } },
-        description: '退班要財務管理權限',
+        description: '退班、停權、恢復要財務管理權限',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       500: {
@@ -1401,7 +1405,10 @@ app.openapi(
       return c.json({ error: 'NOTES_REQUIRED' }, 400);
     }
 
-    if (status === 'withdrawal' && !canWithdraw(c)) return c.json(WITHDRAW_FORBIDDEN, 403);
+    // 退班（R23）、停權與恢復（R47）都動到該收多少，要財務管理；只有標失效不用
+    if (status !== 'void' && !canWithdraw(c)) {
+      return c.json(status === 'withdrawal' ? WITHDRAW_FORBIDDEN : SUSPEND_FORBIDDEN, 403);
+    }
 
     // #2493 W1：班在範圍外的報名跟不存在一樣（原本只看 org）
     const { data: inScope } = await findEnrollmentInScope(supabase, orgId, id, getCampusScope(c));
