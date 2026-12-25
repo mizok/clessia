@@ -8,7 +8,11 @@ import { restBackedLeavePool } from '../test-utils/rest-backed-leave-pool';
 import leavesApp from './leaves';
 
 // #1693：老師的請假通知 —— 通知的堂要跟寫成 on_leave 的堂同一份（收件人由 notify-leave.spec 守）
-vi.mock('../lib/notify-leave', () => ({ notifyLeaveForTeachers: vi.fn(async () => undefined) }));
+vi.mock('../lib/notify-leave', () => ({
+  notifyLeaveForTeachers: vi.fn(async () => undefined),
+  // 取消通知由 contract/leave-cancel-notice-3379.contract.ts 對真的 DB 守
+  notifyLeaveReleased: vi.fn(async () => undefined),
+}));
 const noticed = vi.mocked(notifyLeaveForTeachers);
 const noticedSessions = () => [...(noticed.mock.calls[0]?.[1].sessionIds ?? [])].sort();
 afterEach(() => noticed.mockClear());
