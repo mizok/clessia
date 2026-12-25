@@ -15,7 +15,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * 對真的本機 PostgREST＋Postgres 跑。盤點時範圍已 OK，這裡把它釘住。
  *
  * fixture：C1、C2 各一班一生；C2 那班有一場校內考（二校生 88 分）。管理員只被指派 C1。
- * 受限 C1：匯出不含二校生（指名 C2 也撐不大）；摘要讀二校生 403；讀 C2 班的考試 403。不受限照常。
+ * 受限 C1：匯出不含二校生（指名 C2 或二校生 → 403，#3302）；摘要讀二校生 403；讀 C2 班的考試 403。不受限照常。
  * 同 route 的列表、聚合、總覽已由 scores-scope-1928／scores-overview-1928 認領。
  */
 
@@ -162,14 +162,20 @@ run('#2493 成績匯出、摘要、單班單考看分校範圍', () => {
     }
   };
 
-  it('POST /export：受限 C1 的檔案沒有二校生，指名 C2 也撐不大（取交集）；不受限有', async () => {
+  it('POST /export：受限 C1 的檔案沒有二校生，指名 C2 或二校生 → 403；不受限有', async () => {
     const csv = async (scope: 'all' | 'c1', body: unknown) => {
       const res = await call(scope, '/export', body);
       expect(res.status).toBe(200);
       return res.text();
     };
     expect(await csv('c1', {})).not.toContain('二校生');
-    expect(await csv('c1', { campusId: fx.c2 })).not.toContain('二校生');
+    for (const body of [{ campusId: fx.c2 }, { studentIds: [fx.s2] }]) {
+      const res = await call('c1', '/export', body);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: '不在你管理的分校', code: 'OUT_OF_SCOPE' });
+    }
+    expect(await csv('c1', { campusId: fx.c1 })).not.toContain('二校生');
+    expect(await csv('all', { studentIds: [fx.s2] })).toContain('二校生');
     expect(await csv('all', {})).toContain('二校生');
   });
 

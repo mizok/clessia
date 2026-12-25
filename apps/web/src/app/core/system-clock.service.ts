@@ -30,6 +30,9 @@ export function taipeiDateString(epochMs: number): string {
   return `${year}-${month}-${day}`;
 }
 
+/** 匯出檔最後一列的註明（R34，#3371）。放最後：標題列維持第一列，匯入與樞紐不會壞 */
+export const TAIPEI_TIME_NOTE = '時間為台灣時間';
+
 /**
  * 台北此刻的「牆上時鐘」，做成**本地欄位＝台北欄位**的 `Date`。
  *

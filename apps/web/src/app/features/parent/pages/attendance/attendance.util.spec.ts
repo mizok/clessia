@@ -216,7 +216,7 @@ describe('attendance.util', () => {
     });
 
     it('以紀錄為準（#3227）：全記缺席 → 點名沒到，有刷卡也一樣；沒刷卡、記了出席 → 今天有到。', () => {
-      const marked = (status: 'present' | 'absent') =>
+      const marked = (status: 'present' | 'absent' | 'on_leave') =>
         session({ attendance: { status, checkedInAt: null } });
       const absent = '今天的課點名：沒到。';
       expect(heroLine([marked('absent')], { time: '16:41' }, DAILY, '17:30')).toBe(absent);
@@ -225,6 +225,11 @@ describe('attendance.util', () => {
       expect(heroLine([marked('absent')], byTeacher, DAILY, '17:30')).toBe(absent);
       expect(heroLine([marked('present')], byTeacher, DAILY, '17:30')).toBe('今天 老師確認到班。');
       expect(heroLine([marked('absent')], undefined, DAILY, '17:30')).toBe(absent);
+      // 請假的堂不算進「全缺席」：一堂請假、一堂缺席照樣是沒到（#3339）
+      expect(heroLine([marked('on_leave'), marked('absent')], undefined, DAILY, '17:30')).toBe(
+        absent,
+      );
+      expect(heroLine([marked('on_leave')], undefined, DAILY, '17:30')).toBe('今天請假。');
       expect(heroLine([marked('absent'), session()], { time: '16:41' }, DAILY, '17:30')).toBe(
         '今天 16:41 到班。',
       );

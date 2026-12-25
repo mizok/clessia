@@ -146,7 +146,7 @@
         }
         <strong class="font-semibold text-zinc-900">{{ editor.tally().fail }}</strong> 位
       </p>
-      @if (!isClosed()) {
+      @if (!isClosed() && !notHeldText()) {
         <app-page-actions
           class="wide:ml-auto"
           [primary]="canComplete() ? completeAction : absentAction"
@@ -207,28 +207,41 @@
       </p>
     }
 
-    @if (type() === 'academy' && academyExam(); as exam) {
-      <app-academy-score-editor
-        #academyEditor
-        [exam]="exam"
-        [examId]="examId()"
-        [onlyClassIds]="myClassIds()"
-        [linkStudents]="!teacher()"
-        (dirtyChange)="onDirtyChange($event)"
-        (savingChange)="onSavingChange($event)"
-        (saved)="onSaved()"
-      />
-    } @else if (type() === 'school' && schoolExam(); as exam) {
-      <app-school-score-editor
-        #schoolEditor
-        [exam]="exam"
-        [examId]="examId()"
-        (dirtyChange)="onDirtyChange($event)"
-        (savingChange)="onSavingChange($event)"
-        (saved)="onSaved()"
-        (filterChange)="onSchoolFilterChange($event)"
-      />
+    @if (notHeldText(); as text) {
+      <p
+        class="m-0 mb-6 flex items-center gap-2 rounded-lg bg-zinc-100 px-4 py-3 text-base text-zinc-800"
+        data-part="not-held-note"
+      >
+        <i class="pi pi-info-circle text-sm" aria-hidden="true"></i>
+        {{ text }}
+      </p>
     }
+
+    <!-- 考試日還沒到：整區反灰、點不到也 Tab 不進去（inert，#3370） -->
+    <div data-part="entry" class="[&[inert]]:opacity-50" [attr.inert]="notHeldText() ? '' : null">
+      @if (type() === 'academy' && academyExam(); as exam) {
+        <app-academy-score-editor
+          #academyEditor
+          [exam]="exam"
+          [examId]="examId()"
+          [onlyClassIds]="myClassIds()"
+          [linkStudents]="!teacher()"
+          (dirtyChange)="onDirtyChange($event)"
+          (savingChange)="onSavingChange($event)"
+          (saved)="onSaved()"
+        />
+      } @else if (type() === 'school' && schoolExam(); as exam) {
+        <app-school-score-editor
+          #schoolEditor
+          [exam]="exam"
+          [examId]="examId()"
+          (dirtyChange)="onDirtyChange($event)"
+          (savingChange)="onSavingChange($event)"
+          (saved)="onSaved()"
+          (filterChange)="onSchoolFilterChange($event)"
+        />
+      }
+    </div>
 
     <!-- 底部儲存列（A6 .savebar）：只在有沒存的變更時出現，取代原本的 FAB -->
     @if (dirty() || saving()) {

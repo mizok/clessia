@@ -662,6 +662,94 @@ run('打卡與開課表的先後（#3210）', () => {
       expect(await times(null)).toEqual(['09:00', '14:00']);
     });
 
+    // #3341：還沒報名的學生推不出分校，打卡改看那天的試聽；只放寬打卡這一支
+    it('受限主任替只有試聽的學生打卡：在自己分校試聽 → 可以打、可以取消；別校的、停課的、別天的 → 403', async () => {
+      const post = (campus?: string) => postScan(tr.student, campus);
+      ctx.campuses = [fx.daily];
+      expect((await post(fx.daily)).status).toBe(403);
+      await book(tr.student, [
+        await addSession(fx.perClass, '13:00', '14:00'),
+        await addSession(tr.klass, '11:00', '12:00', 'cancelled'),
+        // 昨天、明天各一堂
+        ...(await Promise.all(
+          [-1, 1].map((offset) =>
+            one(
+              `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+               values ($1, $2, $3::date + $4::int, '09:00', '10:00', 'scheduled', 'unassigned')`,
+              [ctx.orgId, tr.klass, day, offset],
+            ),
+          ),
+        )),
+      ]);
+      expect((await post(fx.daily)).status).toBe(403);
+
+      await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+      await book(tr.student, [await addSession(tr.klass, '09:00', '10:00')]);
+      // 不指名分校的卡也取消得掉：沒記分校時一樣看試聽
+      for (const campus of [fx.daily, undefined]) {
+        const res = await post(campus);
+        expect(res.status).toBe(201);
+        expect(await records()).toEqual(['09:00 試聽生 present']);
+        const { id } = (await res.json()) as { id: string };
+        const gone = await app.request(`/api/daily-checkins/${id}`, { method: 'DELETE' }, env);
+        expect(gone.status).toBe(200);
+        expect(await records()).toEqual([]);
+      }
+    });
+
+    it('學生檔案到班格：只有試聽的那天標 trial、不進數字；沒人確認是 unconfirmed；同天有報名的照報名算（#3341）', async () => {
+      const session = await addSession(tr.klass, '09:00', '10:00');
+      await addSession(tr.klass, '10:00', '11:00');
+      await addSession(fx.dailyClass, '11:00', '12:00');
+      await book(tr.student, [session]);
+      await book(fx.carded, [session]);
+      at('12:30');
+      type Grid = {
+        days: Array<{ state: string; trial: boolean; sessions: Array<{ startTime: string }> }>;
+        summary: Record<string, unknown>;
+        campuses: Array<{ campusId: string; summary: Record<string, unknown> }>;
+      };
+      const grid = (student: string) =>
+        get<Grid>(`/api/students/${student}/attendance-days?from=${day}&to=${day}`);
+
+      // 試聽不能請假：有整天假也不寫請假
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+         values ($1, $2, $3, $3, $4, 'admin')`,
+        [ctx.orgId, tr.student, day, ctx.userId],
+      );
+      const before = await grid(tr.student);
+      expect(before.days).toMatchObject([
+        { state: 'unconfirmed', trial: true, sessions: [{ startTime: '09:00' }] },
+      ]);
+      expect(before.days[0]!.sessions).toHaveLength(1);
+      expect(before.campuses.map((c) => c.campusId)).toEqual([fx.daily]);
+      const none = { due: 0, came: 0, absentDates: [] };
+      expect([before.summary, before.campuses[0]!.summary]).toEqual([none, none]);
+
+      at('08:00');
+      await scan(tr.student);
+      at('12:30');
+      expect(await grid(tr.student)).toMatchObject({
+        days: [{ state: 'came', trial: true }],
+        summary: none,
+      });
+
+      // 有報名的人：試聽那堂到了，報名的課沒到 → 還是沒到
+      await openList();
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status)
+         select $1, event_id, $2, 'present' from sessions where id = $3`,
+        [ctx.orgId, fx.carded, session],
+      );
+      const enrolled = await grid(fx.carded);
+      expect(enrolled).toMatchObject({
+        days: [{ state: 'absent', trial: false }],
+        summary: { due: 1, came: 0, absentDates: [day] },
+      });
+      expect(enrolled.days[0]!.sessions.map((s) => s.startTime)).toEqual(['09:00', '11:00']);
+    });
+
     it('今日應到含試聽生並標記；有報名的照在籍算，第一堂只看報名的課', async () => {
       const session = await addSession(tr.klass, '09:00', '10:00');
       await addSession(fx.dailyClass, '10:00', '11:00');

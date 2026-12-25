@@ -68,10 +68,16 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('allPermissions', ctx.role === 'admin' ? [...PERMISSIONS] : []);
       set('activeRole', ctx.role);
       set('studentScope', ctx.studentScope);
-      // pool 同正式的 middleware：家長出缺席頁要問那天有沒有刷卡資料（#3281）
+      // 跟真的 middleware 一樣把 pool 給 childDb（auth.ts：createChildDb(…, auth.pool)）：
+      // 家長帳單的堂數餘額走 pg（#3378）；沒傳 → 有堂數報名的孩子 500（#3382 退件）
       set(
         'childDb',
-        createChildDb(supabase as never, ctx.studentScope, ctx.orgId, sqlPool ?? undefined),
+        createChildDb(
+          supabase as never,
+          ctx.studentScope,
+          ctx.orgId,
+          sqlPool ? ({ query: sqlPool.query.bind(sqlPool) } as never) : undefined,
+        ),
       );
       set('campusScope', ctx.campusScope);
       // /api/me 讀的顯示欄位（#1595 P2a）—— 真的 middleware 跟身分查詢一起帶，替身不查 staff/parents

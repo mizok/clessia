@@ -192,7 +192,7 @@
                 <span class="text-md text-zinc-900">
                   {{ deviceName(device.userAgent) }}
                   <span class="text-sm text-zinc-600"
-                    >· {{ device.createdAt | date: 'yyyy/M/d' }} 開啟</span
+                    >· {{ device.createdAt | date: 'yyyy/M/d' : '+0800' }} 開啟</span
                   >
                 </span>
                 <p-button

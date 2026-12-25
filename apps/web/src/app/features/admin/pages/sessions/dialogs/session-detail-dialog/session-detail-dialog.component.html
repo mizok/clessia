@@ -54,7 +54,7 @@
               >
                 <app-data-chip>{{ changeTypeLabel(c.changeType) }}</app-data-chip>
                 <span class="session-detail__timestamp text-sm text-zinc-500">{{
-                  c.createdAt | date: 'MM/dd HH:mm'
+                  c.createdAt | date: 'MM/dd HH:mm' : '+0800'
                 }}</span>
               </div>
               <p class="session-detail__timeline-summary text-base leading-normal font-semibold">

@@ -3,7 +3,7 @@ title: 登入體驗與角色選擇的設計
 summary: 登入頁重設計（品牌卡片 + LINE 官方規範按鈕）與角色選擇回歸彈窗體感 —— /select-role 路由保留為唯一入口，薄殼自動開動態載入的彈窗，bundle 不回胖、無限重導向不回歸。
 category: architecture
 status: active
-updated: 2026-12-12
+updated: 2026-12-24
 tags: [architecture, login, select-role, ux]
 ---
 
@@ -43,6 +43,9 @@ LINE OAuth 是**整頁離開再整頁回來**（導去 LINE → 授權 → 導�
 姓名與手機唯讀（取人員資料）；人員資料沒手機就改成一句話＋「去個人設定」（到 `/<身分>/me#account`）。成功 toast「家長身分已開啟」、
 重讀 `/api/me`，身分清單當場多一個「家長」，**不必登出重登**。API 見
 [role-authorization](role-authorization.md) 的「自己開啟家長身分」。
+
+**關閉**（擁有者 12-24，#3278）：同一個選單有「關閉家長身分」，管理員／老師兼家長的人才看得到。按下直接關、不另問
+（隨時能再開），toast「家長身分已關閉」；人在家長端就換到剩下的身分。有掛孩子的看得到但按不動，寫「有掛孩子，請找櫃台處理」。
 
 **切到家長身分會重讀孩子清單**（`ChildScopeService.reset()`，12-05 擁有者實機）：切換身分不重載頁面，
 孩子清單是 root service；先切家長看過（空的）、回管理端替自己掛孩子、再切回家長時，舊做法一直沿用
