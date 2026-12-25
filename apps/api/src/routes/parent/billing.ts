@@ -530,12 +530,12 @@ app.openapi(
           paid: paidShare((item) => mine(item) && item.billingPeriodId === period['id']),
         };
       }
-      const b = balances.rows.get(e.id) ?? { purchased: 0, statuses: [] };
+      const b = balances.rows.get(e.id) ?? { purchased: 0, released: 0, statuses: [] };
       return {
         ...base,
         purchased: b.purchased,
         remaining: remainingSessions(
-          [{ purchasedCount: b.purchased }],
+          [{ purchasedCount: b.purchased, releasedCount: b.released }],
           b.statuses,
           Boolean(e.classes?.leave_deducts_session),
         ),

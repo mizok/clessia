@@ -590,7 +590,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
         ? {
             rows: (params[2] as string[])
               .filter((id) => id in purchased)
-              .map((id) => ({ enrollment_id: id, purchased: purchased[id] })),
+              .map((id) => ({ enrollment_id: id, purchased: purchased[id], released: 0 })),
           }
         : { rows: Object.entries(statuses).map(([status, n]) => ({ status, n })) },
   });
