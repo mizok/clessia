@@ -6,6 +6,7 @@ import { isOpenInvoice } from '../../lib/invoice-status';
 import { remainingSessions } from '../../lib/session-pack';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
+import { waitUntilFrom } from '../../lib/wait-until';
 import { paymentInfoEntries } from '../../lib/payment-info';
 import type { ChildDb } from '../../lib/child-db';
 import {
@@ -696,7 +697,7 @@ app.openapi(
         amount: body.amount ?? null,
         note: body.note?.trim() || null,
       },
-      'status, last5, amount, created_at',
+      'id, status, last5, amount, created_at',
     );
     if (outOfScope) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
     if ((error as { code?: string } | null)?.code === '23505') {
@@ -704,6 +705,11 @@ app.openapi(
     }
     if (error || !data) return c.json({ error: '回報失敗', code: 'SERVER_ERROR' }, 500);
     const row = data as Record<string, unknown>;
+    // R25 ①（#3352）：回報寫進去之後才通知；通知失敗只記 log，不讓回報失敗
+    const job = childDb.notifyPaymentReported(row['id'] as string);
+    const wu = waitUntilFrom(c);
+    if (wu) wu(job);
+    else await job;
     return c.json(
       {
         data: {

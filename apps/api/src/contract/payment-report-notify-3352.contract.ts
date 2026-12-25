@@ -1,0 +1,333 @@
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { createAuth } from '../auth';
+import { createChildDb } from '../lib/child-db';
+import { PERMISSIONS } from '../lib/permissions';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * **R25（擁有者 12-25，#3352）：繳費相關只發三種通知**，走真的路由與 PostgREST（保留類：收件人＝權限）。
+ *
+ * 1. 家長按「我已轉帳」→ 該分校有 `manage_finance` 的管理員（借 seed 的 `*` 管理員，在自己的機構建 C1 教職員列）
+ * 2. 櫃檯確認收到（帶入，或收到繳清自動結掉）→ 家長：實收多少；沒繳清寫還差多少
+ * 3. 櫃檯標「沒收到」→ 家長再回報一次
+ *
+ * 現場繳費（沒有回報）、退費、作廢都不發。家長帳號自建（createUser，不給 orgId 與角色），跑完刪。
+ */
+
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+const ctx = {
+  orgId: '',
+  userId: '',
+  role: 'admin' as 'admin' | 'parent',
+  studentScope: null as string[] | null,
+};
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const pg = {
+        query: pool!.query.bind(pool),
+        connect: pool!.connect.bind(pool),
+        end: async () => {},
+      };
+      const parent = ctx.role === 'parent';
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', [ctx.role]);
+      set('permissions', parent ? [] : [...PERMISSIONS]);
+      set('activeRole', ctx.role);
+      set('studentScope', parent ? ctx.studentScope : null);
+      set(
+        'childDb',
+        createChildDb(supabase as never, parent ? ctx.studentScope : null, ctx.orgId, pg as never),
+      );
+      set('campusScope', null);
+      set('auth', { pool: pg });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+interface Note {
+  user_id: string;
+  role: string;
+  kind: string;
+  dedupe_key: string;
+  push_status: string;
+  payload: { title: string; body: string; url: string | null };
+}
+
+run('R25 繳費三種通知（#3352）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const auth = createAuth(
+    {
+      DATABASE_URL: DB ?? '',
+      BETTER_AUTH_SECRET: 'contract-secret-at-least-32-characters-long',
+      BETTER_AUTH_URL: 'http://localhost:8787',
+      WEB_URL: 'http://localhost:4200',
+      ALLOWED_ORIGINS: '',
+      LINE_CLIENT_ID: '',
+      LINE_CLIENT_SECRET: '',
+    } as never,
+    () => undefined,
+  );
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const fx = { admin: '', parent: '', kid: '', enrollment: '' };
+
+  beforeAll(async () => {
+    fx.admin = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
+    ctx.orgId = await one("insert into organizations (name) values ('#3352 契約：繳費通知')", []);
+    const campus = await one("insert into campuses (org_id, name) values ($1, 'C1')", [ctx.orgId]);
+    const staff = await one(
+      "insert into staff (org_id, user_id, display_name, status) values ($1, $2, '王主任', 'active')",
+      [ctx.orgId, fx.admin],
+    );
+    await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [staff, campus]);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    const course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, campus, subject],
+    );
+    const klass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '國二數學')",
+      [ctx.orgId, campus, course],
+    );
+    fx.kid = await one("insert into students (org_id, name, grade) values ($1, '林小華', 'J2')", [
+      ctx.orgId,
+    ]);
+    fx.enrollment = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+      [ctx.orgId, klass, fx.kid],
+    );
+    const { user } = (await auth.api.createUser({
+      body: { email: `c3352-${randomUUID()}@example.com`, name: '林媽媽' },
+    })) as { user: { id: string } };
+    fx.parent = user.id;
+    const parentRow = await one(
+      "insert into parents (org_id, user_id, name, status) values ($1, $2, '林媽媽', 'active')",
+      [ctx.orgId, fx.parent],
+    );
+    await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+      parentRow,
+      fx.kid,
+    ]);
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  afterAll(async () => {
+    if (ctx.orgId) {
+      const db = await pool!.connect();
+      await db.query('BEGIN');
+      await db.query('SET LOCAL session_replication_role = replica');
+      for (const sql of [
+        'delete from notifications where org_id = $1',
+        'delete from payment_reports where org_id = $1',
+        'delete from payment_records where invoice_id in (select id from invoices where org_id = $1)',
+        'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+        'delete from invoices where org_id = $1',
+        'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
+        'delete from parents where org_id = $1',
+        'delete from enrollments where org_id = $1',
+        'delete from students where org_id = $1',
+        'delete from classes where org_id = $1',
+        'delete from courses where org_id = $1',
+        'delete from subjects where org_id = $1',
+        'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+        'delete from staff where org_id = $1',
+        'delete from campuses where org_id = $1',
+        'delete from audit_logs where org_id = $1',
+        'delete from organizations where id = $1',
+      ]) {
+        await db.query(sql, [ctx.orgId]);
+      }
+      await db.query('COMMIT');
+      db.release();
+    }
+    if (fx.parent) await (await auth.$context).internalAdapter.deleteUser(fx.parent);
+  }, 120_000);
+
+  const call = async (who: 'parent' | 'admin', method: string, path: string, body?: unknown) => {
+    ctx.role = who;
+    ctx.userId = who === 'parent' ? fx.parent : fx.admin;
+    ctx.studentScope = [fx.kid];
+    try {
+      return await app.request(
+        path,
+        {
+          method,
+          headers: { 'content-type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        env,
+      );
+    } finally {
+      ctx.role = 'admin';
+    }
+  };
+  const invoice = async () => {
+    const id = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+      ctx.orgId,
+      fx.kid,
+    ]);
+    await q(
+      `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+       values ($1, 'tuition', $2, 1000, '2026-01-01')`,
+      [id, fx.enrollment],
+    );
+    return id;
+  };
+  const report = async (invoiceId: string, body: unknown) => {
+    expect(
+      (await call('parent', 'POST', `/api/me/billing/${invoiceId}/reports`, body)).status,
+    ).toBe(201);
+    return (
+      await q<{ id: string }>(
+        "select id from payment_reports where invoice_id = $1 and status = 'pending'",
+        [invoiceId],
+      )
+    )[0]!.id;
+  };
+  const pay = async (invoiceId: string, body: Record<string, unknown>) =>
+    expect(
+      (
+        await call('admin', 'POST', `/api/invoices/${invoiceId}/payments`, {
+          method: 'cash',
+          ...body,
+        })
+      ).status,
+    ).toBe(201);
+  const notes = (dedupe: string) =>
+    q<Note>(
+      `select user_id, role::text, kind::text, dedupe_key, push_status::text, payload
+         from notifications where org_id = $1 and dedupe_key = $2`,
+      [ctx.orgId, dedupe],
+    );
+  const count = async () =>
+    (
+      await q<{ n: number }>('select count(*)::int n from notifications where org_id = $1', [
+        ctx.orgId,
+      ])
+    )[0]!.n;
+
+  it('① 家長回報已轉帳 → 該分校的財務管理員一則（只進通知中心），寫金額與末五碼、連到那張帳單', async () => {
+    const inv = await invoice();
+    const id = await report(inv, { amount: 1000, last5: '54321' });
+    const got = await notes(`payment_reported:${id}`);
+    expect(got).toEqual([
+      {
+        user_id: fx.admin,
+        role: 'admin',
+        kind: 'payment_reported',
+        dedupe_key: `payment_reported:${id}`,
+        push_status: 'skipped',
+        payload: {
+          title: '家長回報已轉帳',
+          body: '林小華 的家長回報已轉帳 1,000 元 · 末五碼 54321',
+          url: `/admin/payments?invoice=${inv}`,
+        },
+      },
+    ]);
+  });
+
+  it('② 帶入回報收一部分 → 家長「已收到 600 元，這張還差 400 元」；收到繳清自動結掉 → 「這張已繳清」', async () => {
+    const partial = await invoice();
+    const first = await report(partial, { amount: 600 });
+    await pay(partial, { amount: 600, paymentReportId: first });
+    const got = await notes(`payment_confirmed:${first}`);
+    expect(got.map((n) => [n.user_id, n.role, n.kind, n.push_status])).toEqual([
+      [fx.parent, 'parent', 'payment_confirmed', 'pending'],
+    ]);
+    expect(got[0]!.payload).toEqual({
+      title: '已收到繳費',
+      body: '已收到 林小華 的 600 元，這張還差 400 元',
+      url: `/parent/payments?child=${fx.kid}`,
+    });
+
+    const full = await invoice();
+    const second = await report(full, { last5: '11111' });
+    await pay(full, { amount: 1000 }); // 沒帶入，但收到繳清（#3216）
+    expect((await notes(`payment_confirmed:${second}`))[0]!.payload.body).toBe(
+      '已收到 林小華 的 1,000 元，這張已繳清',
+    );
+  });
+
+  it('③ 櫃檯標沒收到 → 家長再回報一次（回報那天、金額）', async () => {
+    const inv = await invoice();
+    const id = await report(inv, { amount: 1000 });
+    const res = await call('admin', 'POST', `/api/invoices/${inv}/reports/${id}/dismiss`);
+    expect(res.status).toBe(204);
+    const [created] = await q<{ md: string }>(
+      `select to_char(created_at at time zone 'Asia/Taipei', 'FMMM/FMDD') as md from payment_reports where id = $1`,
+      [id],
+    );
+    const got = await notes(`payment_dismissed:${id}`);
+    expect(got.map((n) => [n.user_id, n.role, n.kind, n.push_status])).toEqual([
+      [fx.parent, 'parent', 'payment_dismissed', 'pending'],
+    ]);
+    expect(got[0]!.payload).toEqual({
+      title: '櫃檯沒有對到轉帳',
+      body: `櫃檯沒有對到 林小華 ${created!.md} 回報的 1,000 元轉帳，確認後可以再回報一次`,
+      url: `/parent/payments?child=${fx.kid}`,
+    });
+  });
+
+  it('現場繳費（沒有回報）、退費、作廢：都不發通知', async () => {
+    const before = await count();
+    const inv = await invoice();
+    // 多收 500 再退 500：退完仍繳清，不碰 #3297 的「退完還欠要選去向」
+    await pay(inv, { amount: 1500 });
+    expect(await count()).toBe(before);
+    expect(
+      (
+        await call('admin', 'POST', `/api/invoices/${inv}/payments`, {
+          kind: 'refund',
+          amount: 500,
+          method: 'cash',
+          note: '多收退回',
+        })
+      ).status,
+    ).toBe(201);
+    expect(await count()).toBe(before);
+    const bare = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+      ctx.orgId,
+      fx.kid,
+    ]);
+    expect(
+      (await call('admin', 'POST', `/api/invoices/${bare}/void`, { reason: '開錯' })).status,
+    ).toBe(200);
+    expect(await count()).toBe(before);
+  });
+});

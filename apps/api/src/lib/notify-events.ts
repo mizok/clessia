@@ -237,3 +237,159 @@ export async function notifyEnrollmentCompleted(
     console.error('[notify] 完成通知失敗（收款已記）:', err instanceof Error ? err.message : err);
   }
 }
+
+/** 繳費通知寫給家長（R25，#3352）：同報名核准，role parent、推播走排程（PUSH_MATRIX 可關）、不丟例外 */
+async function notifyStudentParents(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly studentId: string;
+    readonly kind: 'payment_confirmed' | 'payment_dismissed';
+    readonly dedupeKey: string;
+    readonly title: string;
+    readonly body: string;
+  },
+): Promise<void> {
+  try {
+    const userIds = await activeParentUserIds(supabase, input.orgId, input.studentId);
+    if (userIds.length === 0) return;
+    const { error } = await supabase.from('notifications').upsert(
+      userIds.map((userId) => ({
+        org_id: input.orgId,
+        user_id: userId,
+        role: 'parent',
+        kind: input.kind,
+        dedupe_key: input.dedupeKey,
+        payload: {
+          title: input.title,
+          body: input.body,
+          url: `/parent/payments?child=${input.studentId}`,
+        },
+      })),
+      { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true },
+    );
+    if (error) throw new Error(error.message);
+  } catch (err) {
+    console.error('[notify] 繳費通知失敗（寫入已成功）:', err instanceof Error ? err.message : err);
+  }
+}
+
+const yuan = (n: number) => `${n.toLocaleString('zh-TW')} 元`;
+
+/**
+ * R25 ①（擁有者 12-25，#3352）：家長按「我已轉帳」→ 這張帳單所在分校有 `manage_finance` 的管理員
+ * （含不限分校的總管理者，收件人以 user_roles 為準）。分校＝有班的明細落在哪幾校；只有餐費等沒班的明細時，
+ * 用學生報名的分校 —— 跟受限管理員看得到這張帳單的判準同一條（`invoice-campus-scope.ts`）。
+ * 教職員只進通知中心（`notify()`）。去重 `payment_reported:<回報 id>`。
+ */
+export async function notifyPaymentReported(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly invoiceId: string;
+    readonly reportId: string;
+    readonly studentId: string;
+    readonly studentName: string;
+    readonly amount: number | null;
+    readonly last5: string | null;
+  },
+): Promise<void> {
+  try {
+    const campusOf = (rows: unknown[] | null) =>
+      ((rows ?? []) as Array<{ enrollments: { classes: { campus_id: string } | null } | null }>)
+        .map((r) => r.enrollments?.classes?.campus_id)
+        .filter((id): id is string => !!id);
+    const items = await supabase
+      .from('invoice_items')
+      .select('enrollments(classes(campus_id))')
+      .eq('invoice_id', input.invoiceId);
+    if (items.error) throw new Error(items.error.message);
+    let campusIds = campusOf(items.data);
+    if (campusIds.length === 0) {
+      const own = await supabase
+        .from('enrollments')
+        .select('classes(campus_id)')
+        .eq('org_id', input.orgId)
+        .eq('student_id', input.studentId);
+      if (own.error) throw new Error(own.error.message);
+      campusIds = campusOf((own.data ?? []).map((e) => ({ enrollments: e })));
+    }
+    if (campusIds.length === 0) return;
+
+    const admins = await adminsForCampuses(supabase, input.orgId, [...new Set(campusIds)], {
+      permission: 'manage_finance',
+    });
+    const parts = [
+      `${input.studentName} 的家長回報已轉帳${input.amount === null ? '' : ` ${yuan(input.amount)}`}`,
+      ...(input.last5 ? [`末五碼 ${input.last5}`] : []),
+    ];
+    await notify(
+      supabase,
+      admins.map((userId) => ({
+        orgId: input.orgId,
+        userId,
+        role: 'admin' as const,
+        kind: 'payment_reported' as const,
+        dedupeKey: `payment_reported:${input.reportId}`,
+        title: '家長回報已轉帳',
+        body: parts.join(' · '),
+        url: `/admin/payments?invoice=${input.invoiceId}`,
+      })),
+    );
+  } catch (err) {
+    console.error(
+      '[notify] 轉帳回報通知失敗（回報已寫）:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
+/** R25 ②：回報被確認（帶入收款，或收到繳清自動結掉）→ 家長：實收多少；沒繳清寫還差多少。去重 `payment_confirmed:<回報 id>` */
+export function notifyPaymentConfirmed(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly reportId: string;
+    readonly studentId: string;
+    readonly studentName: string;
+    readonly amount: number;
+    readonly outstanding: number;
+  },
+): Promise<void> {
+  return notifyStudentParents(supabase, {
+    orgId: input.orgId,
+    studentId: input.studentId,
+    kind: 'payment_confirmed',
+    dedupeKey: `payment_confirmed:${input.reportId}`,
+    title: '已收到繳費',
+    body:
+      `已收到 ${input.studentName} 的 ${yuan(input.amount)}，` +
+      (input.outstanding > 0 ? `這張還差 ${yuan(input.outstanding)}` : '這張已繳清'),
+  });
+}
+
+/** R25 ③：櫃檯標「沒收到」→ 家長再回報一次。日期是回報那天（台北）。去重 `payment_dismissed:<回報 id>` */
+export function notifyPaymentDismissed(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly reportId: string;
+    readonly studentId: string;
+    readonly studentName: string;
+    readonly amount: number | null;
+    readonly reportedAt: string;
+  },
+): Promise<void> {
+  // 台北日期：+8 小時後取 UTC 的月日
+  const taipei = new Date(new Date(input.reportedAt).getTime() + 8 * 3600_000);
+  const day = `${taipei.getUTCMonth() + 1}/${taipei.getUTCDate()}`;
+  const what = input.amount === null ? '' : ` ${yuan(input.amount)}`;
+  return notifyStudentParents(supabase, {
+    orgId: input.orgId,
+    studentId: input.studentId,
+    kind: 'payment_dismissed',
+    dedupeKey: `payment_dismissed:${input.reportId}`,
+    title: '櫃檯沒有對到轉帳',
+    body: `櫃檯沒有對到 ${input.studentName} ${day} 回報的${what}轉帳，確認後可以再回報一次`,
+  });
+}

@@ -16,6 +16,9 @@ export const PUSH_MATRIX = {
   invoice_overdue: { mutable: true, roles: ['parent'] },
   enrollment_approved: { mutable: true, roles: ['parent'] },
   enrollment_completed: { mutable: true, roles: ['parent'] },
+  /** R25（#3352）：櫃檯確認收到轉帳、標沒收到 */
+  payment_confirmed: { mutable: true, roles: ['parent'] },
+  payment_dismissed: { mutable: true, roles: ['parent'] },
 } as const satisfies Record<
   string,
   { readonly mutable: boolean; readonly roles: readonly PushRole[] }
