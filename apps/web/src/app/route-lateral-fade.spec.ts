@@ -6,8 +6,11 @@ import { describe, expect, it } from 'vitest';
  * #1681：同層換頁淡入淡出 0.3–0.35 秒（使用者 10-16 裁定）。jsdom 不載全域樣式，直接讀 styles.css 原文。
  */
 const css = readFileSync(resolve(process.cwd(), 'apps/web/src/styles.css'), 'utf8');
-const ms = (pseudo: string, root = ":root[data-route-dir='lateral']") =>
-  Number(/(\d+)ms/.exec(rule(pseudo, root))?.[1]);
+/** 規則用的 token 在 1.0 倍時的毫秒（#3201：時長都在 --motion-*） */
+const ms = (pseudo: string, root = ":root[data-route-dir='lateral']") => {
+  const token = /var\((--motion-[\w-]+)\)/.exec(rule(pseudo, root))?.[1];
+  return Math.round(Number(new RegExp(`${token}: calc\\(([\\d.]+)s`).exec(css)?.[1]) * 1000);
+};
 
 /** 某條 VT 規則的宣告區塊原文 */
 const rule = (pseudo: string, root = ":root[data-route-dir='lateral']") => {

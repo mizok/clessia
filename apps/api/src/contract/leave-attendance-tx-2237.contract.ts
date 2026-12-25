@@ -411,6 +411,18 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await impactOf(id)).toEqual({ clearCount: 0, restoreCount: 0, presentCount: 1 });
   });
 
+  it('#3256 行政代刷時沒勾的那堂（#3318）：刪假後不補出席，預覽也不算', async () => {
+    const id = await leaveThenCard();
+    await q(
+      `update daily_checkins set unticked_session_ids =
+         (select array_agg(id) from sessions where event_id = $2) where org_id = $1`,
+      [ctx.orgId, fx.pastEvent],
+    );
+    expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+    await removeLeave();
+    expect(await record(fx.pastEvent)).toBeNull();
+  });
+
   it('#3256 沒刷卡、或隨堂點名分校：刪假後沒有紀錄', async () => {
     let id = await leaveThenCard(false);
     expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
