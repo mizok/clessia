@@ -143,6 +143,7 @@ run('#2546 課堂點名提交與狀態遷移', () => {
     if (!ctx.orgId) return;
     for (const sql of [
       'delete from attendance_records where org_id = $1',
+      'delete from daily_checkins where org_id = $1',
       'delete from schedule_changes where org_id = $1',
       'delete from sessions where org_id = $1',
       'delete from events where org_id = $1',
@@ -270,9 +271,38 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       expect(await status(s.sessionId)).toBe('scheduled');
     });
 
-    it('已停課的堂補登出勤：status 維持 cancelled', async () => {
-      const s = await mk({ status: 'cancelled' });
-      expect((await submit(s.eventId)).status).toBe(200);
+    // R3 A（#3229）：停課堂不收出勤寫入 —— 批次、單筆新增、「他到了」、單筆修改
+    it('已停課的堂：四條寫入都 409，不留紀錄、不寫卡、不動 taken_at，既有紀錄不變', async () => {
+      const s = await mk({ status: 'cancelled', klass: fx.dailyClass, campus: fx.daily });
+      for (const res of [
+        await submit(s.eventId),
+        await call('POST', '/api/attendance', {
+          eventId: s.eventId,
+          studentId: fx.student,
+          status: 'present',
+        }),
+        await call('POST', `/api/attendance/roster/${s.eventId}/check-in`, {
+          studentId: fx.student,
+        }),
+      ]) {
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ code: 'SESSION_CANCELLED' });
+      }
+      expect(await records(s.eventId)).toBe(0);
+      expect(await takenAt(s.eventId)).toBeNull();
+      expect(await q('select id from daily_checkins where org_id = $1', [ctx.orgId])).toHaveLength(
+        0,
+      );
+
+      const recordId = await one(
+        "insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'absent')",
+        [ctx.orgId, s.eventId, fx.student],
+      );
+      const edit = await call('PATCH', `/api/attendance/${recordId}`, { status: 'present' });
+      expect(edit.status).toBe(409);
+      expect(await q('select status from attendance_records where id = $1', [recordId])).toEqual([
+        { status: 'absent' },
+      ]);
       expect(await status(s.sessionId)).toBe('cancelled');
     });
 

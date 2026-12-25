@@ -16,7 +16,7 @@ import {
 } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
-import { getCurrentTaipeiDateString, taipeiTimeOf } from './taipei-date';
+import { getCurrentTaipeiDateString, taipeiDateOf, taipeiTimeOf } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
 export interface CheckinEvent extends EnrolledEventInput {
@@ -46,11 +46,15 @@ export interface CheckinCard {
 
 const CARD_COLUMNS = 'campus_id, checked_in_by, checked_in_at, unticked_session_ids';
 
-/** `CARD_COLUMNS` 的一列 → 卡本身那幾欄 */
-const fromCardRow = (card: Record<string, any>) => ({
+/** `CARD_COLUMNS` 的一列 → `date` 那天的卡本身那幾欄 */
+const fromCardRow = (card: Record<string, any>, date: string) => ({
   campusId: (card['campus_id'] as string | null) ?? null,
   recordedBy: (card['checked_in_by'] as string | null) ?? null,
-  cameTo: { at: card['checked_in_at'] as string },
+  // 過去日期的補登，卡上記的是按補登那一刻，不是到班時刻，不能拿來比下課時間（同打卡那支的 `'all'`）
+  cameTo:
+    taipeiDateOf(card['checked_in_at']) === date
+      ? { at: card['checked_in_at'] as string }
+      : ('all' as const),
   untickedSessionIds: (card['unticked_session_ids'] as string[] | null) ?? [],
 });
 
@@ -78,7 +82,8 @@ function cameToSession(
 
 /**
  * 替到班卡補當天課堂的出勤 —— **「一張卡寫哪幾堂」只有這一份**（#3210）。
- * 打卡當下（`writeDailyCheckin`）與打卡後才建出 event 的課（`backfillCheckinAttendance`）都走它。
+ * 打卡當下（`writeDailyCheckin`）、打卡後才建出 event 的課（`backfillCheckinAttendance`）、
+ * 復課的堂（`lib/uncancel-attendance.ts`）都走它。
  *
  * - 隨堂點名分校的課不寫（rules/attendance-rules.md 1.2），只寫實際有報名（`enrolledEventIds`）或試聽、沒停課的課
  * - 被假單蓋到的寫 `on_leave` 不寫 `present`（#1201）：請假連動只寫得到建單當下**已經存在**的 event
@@ -86,7 +91,7 @@ function cameToSession(
  * - **只補沒有的，不動已經存在的**：掃碼是機器讀到一張卡，不該推翻老師的判斷。
  *   取消打卡只刪 `present`，這裡寫的 `on_leave` 跟著假單走
  *
- * 回傳每張卡蓋到的 event id（含本來就有紀錄的）。
+ * 回傳每張卡蓋到的 event id 與學生（都含本來就有紀錄的）。
  */
 export async function writeCheckinAttendance(
   supabase: SupabaseClient,
@@ -97,7 +102,7 @@ export async function writeCheckinAttendance(
     modeOf: (campusId: string | null | undefined) => AttendanceMode;
     cards: readonly CheckinCard[];
   },
-): Promise<{ eventIds: string[]; error: { message: string } | null }> {
+): Promise<{ eventIds: string[]; studentIds: string[]; error: { message: string } | null }> {
   const daily = input.events.filter((e) => input.modeOf(e.campus_id) === 'daily_checkin');
   const eventById = new Map(daily.map((event) => [event.id, event]));
 
@@ -128,12 +133,16 @@ export async function writeCheckinAttendance(
       };
     });
   });
-  if (rows.length === 0) return { eventIds: [], error: null };
+  if (rows.length === 0) return { eventIds: [], studentIds: [], error: null };
 
   const { error } = await supabase
     .from('attendance_records')
     .upsert(rows, { onConflict: 'student_id,event_id', ignoreDuplicates: true });
-  return { eventIds: rows.map((row) => row.event_id), error };
+  return {
+    eventIds: rows.map((row) => row.event_id),
+    studentIds: [...new Set(rows.map((row) => row.student_id))],
+    error,
+  };
 }
 
 /**
@@ -146,7 +155,24 @@ export async function backfillCheckinAttendance(
   created: ReadonlyArray<CheckinEvent & { event_date: string }>,
 ): Promise<{ error: { message: string } | null }> {
   const date = getCurrentTaipeiDateString();
-  const events = created.filter((event) => event.event_date === date);
+  return fillAttendanceFromCards(
+    supabase,
+    orgId,
+    date,
+    created.filter((event) => event.event_date === date),
+  );
+}
+
+/**
+ * `date` 這天的 `events`，替當天有卡、在籍的學生補出勤（只補沒有的）。加開（#3210）與復課（#3229）共用。
+ * `studentIds` 只在寫入那一步失敗時有：是哪些人沒補到；更早就失敗的不知道是誰。
+ */
+export async function fillAttendanceFromCards(
+  supabase: SupabaseClient,
+  orgId: string,
+  date: string,
+  events: ReadonlyArray<CheckinEvent>,
+): Promise<{ error: { message: string } | null; studentIds?: string[] }> {
   if (events.length === 0) return { error: null };
 
   const campusIds = [...new Set(events.flatMap((e) => (e.campus_id ? [e.campus_id] : [])))];
@@ -203,7 +229,7 @@ export async function backfillCheckinAttendance(
       toLeaveWindow,
     );
     return ((student?.daily_checkins ?? []) as Array<Record<string, unknown>>).map((card) => ({
-      ...fromCardRow(card),
+      ...fromCardRow(card, date),
       studentId: row['student_id'] as string,
       enrollments: [row as EnrollmentRangeRow],
       trialSessionIds: [],
@@ -215,7 +241,7 @@ export async function backfillCheckinAttendance(
     const request = row['trial_requests'];
     for (const card of request.students.daily_checkins as Array<Record<string, unknown>>) {
       cards.push({
-        ...fromCardRow(card),
+        ...fromCardRow(card, date),
         studentId: request.student_id as string,
         enrollments: [],
         trialSessionIds: [row['session_id'] as string],
@@ -230,5 +256,5 @@ export async function backfillCheckinAttendance(
     modeOf: modes.modeOf,
     cards,
   });
-  return { error: written.error };
+  return written.error ? { error: written.error, studentIds: written.studentIds } : { error: null };
 }

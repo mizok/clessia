@@ -74,7 +74,7 @@ import type {
 } from './components/schedule-gantt/schedule-gantt.component';
 import type { TickerBatchPick } from './components/schedule-changes-ticker/schedule-changes-ticker.component';
 import { pickRange, type BlockActionKey } from './schedule-day.util';
-import { SessionsActionsService } from './services/sessions-actions.service';
+import { SessionsActionsService, backfillFailedText } from './services/sessions-actions.service';
 
 interface AttendanceDialogCloseResult {
   readonly eventId: string;
@@ -359,8 +359,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         label: '管理出勤狀況',
         icon: 'pi pi-id-card',
         // UTC 日期會讓半夜的「今天」被當成未來，選項會被錯誤 disable
-        // `eventId === null` 是停課（沒有出勤事件可點，#123）
-        disabled: s.sessionDate > todayLocal() || s.eventId === null,
+        // 停課堂不能點名（API 409，#3229）；`eventId === null` 是還沒有出勤事件可點（#123）
+        disabled: s.sessionDate > todayLocal() || s.eventId === null || s.status === 'cancelled',
         command: () => this.openAttendance(s),
       },
     ];
@@ -572,7 +572,13 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
           result.skipped > 0
             ? `已${label} ${result.updated} 堂，略過 ${result.skipped} 堂（${skipReason}）`
             : `已${label} ${result.updated} 堂`;
-        this.messageService.add({ severity: 'success', summary: '批次操作完成', detail });
+        const missed = backfillFailedText(result.attendanceBackfillFailed);
+        this.messageService.add({
+          severity: missed ? 'warn' : 'success',
+          summary: '批次操作完成',
+          detail: missed ? `${detail}。${missed}` : detail,
+          ...(missed ? { life: 10000 } : {}),
+        });
       }
     });
   }
@@ -711,12 +717,15 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
 
   protected uncancelSingle(session: Session): void {
     this.sessionsActionsService.uncancelSingle(session.id).subscribe({
-      next: () => {
+      next: (result) => {
         this.loadSessions();
+        const missed = backfillFailedText(result.attendanceBackfillFailed);
+        const which = `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`;
         this.messageService.add({
-          severity: 'success',
+          severity: missed ? 'warn' : 'success',
           summary: '已恢復上課',
-          detail: `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`,
+          detail: missed ? `${which}：${missed}` : which,
+          ...(missed ? { life: 10000 } : {}),
         });
       },
       error: (err: unknown) => {
