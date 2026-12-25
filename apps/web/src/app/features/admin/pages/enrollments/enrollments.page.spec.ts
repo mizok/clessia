@@ -701,7 +701,7 @@ describe('EnrollmentsPage', () => {
       classesListMock.mockReset();
       await setup();
       // setup 內已 mockReturnValue；這裡模擬失敗後的狀態：只剩「全部班級」
-      component['classOptions'].set([{ label: '全部班級', value: null }]);
+      component['classOptions'].set([{ label: '全部班級', value: null, endDate: null }]);
       expect(component['classOptions']()).toHaveLength(1);
       expect(component['rows']()).toHaveLength(1);
     });

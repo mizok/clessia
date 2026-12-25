@@ -3,7 +3,7 @@ title: 請假綁定堂次（leave_request_sessions）
 summary: 請假單可以綁定「勾選的課堂」（規格 specs/admin/student-affairs/leave.md 多選課堂）。新增關聯表 leave_request_sessions（帶 org_id、PK (leave_request_id, session_id)、cascade）；沒有綁定列的假沿用舊語意（整天／單日時間窗），所以既有資料與 seed 不用遷移。判斷核心仍是 leaveCoversSession，加一條「有綁定就只比 id」。寫入面 create／update 收 sessionIds、server 驗在籍與非停課；update 以堂次 diff 做 revert／apply。cancel-leave、日到班 onLeave、報名回補、重疊 409 的新語意已由計畫席裁定（2026-10-03）。
 category: architecture
 status: developing
-updated: 2026-12-07
+updated: 2026-12-24
 tags: [architecture, attendance, leave, migration]
 ---
 
@@ -46,6 +46,7 @@ ALTER TABLE public.leave_request_sessions ENABLE ROW LEVEL SECURITY;  -- fail-cl
 
 - **向後相容是刻意的**：既有資料、`seed.sql`／`seed-demo.sql`（全部單日、無時間）、電話請假（只送日期）
   都不用動；`seed-demo.sql` 的「凡 on_leave 必有請假單」守衛照舊成立。
+- 綁定的堂調課時，起訖日由觸發器 `sync_session_event_datetime` 跟著改（#3238）
 - 有綁定時 `start_date`／`end_date` 仍要填（＝綁定堂次的最早／最晚日期，server 算，不吃 body），
   列表的日期篩選與 campus 過濾才不用改。`start_time`／`end_time` 與 `sessionIds` **互斥**（兩個都給 → 400）。
 - 判斷核心仍是 `leaveCoversSession` 一支：`LeaveWindow` 加 `sessionIds: readonly string[] | null`、

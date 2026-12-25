@@ -343,7 +343,9 @@ export class StudentDetailPage implements OnInit {
   /** 讀學生失敗且不是 404（網路、伺服器）：空狀態改說「無法載入」 */
   protected readonly loadFailed = signal(false);
   /** 直接報名對話框的班級選單：只放剛選的那個班 */
-  protected readonly enrollClassOptions = signal<{ label: string; value: string }[]>([]);
+  protected readonly enrollClassOptions = signal<
+    { label: string; value: string; endDate: string | null }[]
+  >([]);
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly ENROLLMENT_STATUS_LABELS = ENROLLMENT_STATUS_LABELS;
 
@@ -639,7 +641,7 @@ export class StudentDetailPage implements OnInit {
   private addToClass(cls: Class): void {
     const s = this.student();
     if (!s) return;
-    this.enrollClassOptions.set([{ label: cls.name, value: cls.id }]);
+    this.enrollClassOptions.set([{ label: cls.name, value: cls.id, endDate: cls.endDate ?? null }]);
     this.directEnroll().open({ student: s, classId: cls.id });
   }
 

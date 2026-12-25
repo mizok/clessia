@@ -137,7 +137,15 @@ describe('ClassDetailPage', () => {
       f.detectChanges();
     };
 
+    const generate = () =>
+      (f.nativeElement as HTMLElement).querySelector('[data-testid="generate-sessions"]');
+    const title = () => (f.nativeElement as HTMLElement).querySelector('h1')!.textContent!;
+
     endOn('2027-02-10');
+    // 標頭寫哪天結束、不放「產生課堂」（#3413）
+    expect(title()).toContain('已結束（2/10）');
+    expect(title()).not.toContain('開班中');
+    expect(generate()).toBeNull();
     expect(text()).toContain('這班 2/10 已結束，不能再加學生');
     expect(text()).not.toContain('用上面的');
     expect(buttons()).toEqual([]);
@@ -145,6 +153,8 @@ describe('ClassDetailPage', () => {
     endOn('2027-02-11');
     expect(text()).not.toContain('已結束');
     expect(buttons()).toEqual(['加入學生', '複製名單', 'Excel 匯入']);
+    expect(title()).toContain('開班中');
+    expect(generate()).not.toBeNull();
   });
 
   describe('工具列（A6 class.html .tbar__act）：產生課堂＋⋮', () => {

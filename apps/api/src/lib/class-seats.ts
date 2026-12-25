@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
-import { isClassEnded } from './session-roster';
+import { currentEnrollmentSql, isPastClassEnd } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
@@ -13,16 +13,13 @@ import { getCurrentTaipeiDateString } from './taipei-date';
  * 核准家長的報名申請（#1726）也要搶同一批位子，所以四條路**共用這一支**：
  * `FOR UPDATE` 鎖住班級那一列，別的交易要數名額得等這把鎖到 COMMIT／ROLLBACK。
  *
- * 佔名額 = `active`／`pending_payment`，跟 `routes/enrollments/validation.ts`、`child-db`、
- * `catalog-class` 同一個定義。規則見 `kb/wiki/architecture/pg-pool-writes.md`。
+ * 佔名額 = 目前在班（`session-roster` 的 `currentEnrollmentSql`：在籍／待繳費且結束日還沒過，#3360），
+ * 跟 `child-db`、`catalog-class` 同一個定義。規則見 `kb/wiki/architecture/pg-pool-writes.md`。
  */
-
-/** 佔名額的報名狀態 */
-const SEATED = ['active', 'pending_payment'];
 
 export type SeatCheck =
   | { readonly status: 'not-found' }
-  /** 結束日過了（#3367）。帶 campusId：呼叫端先判分校範圍，範圍外仍是找不到 */
+  /** 結束日過了（#3367），或開始日晚於結束日（#3392）；哪一種由 `classEndedError` 講。帶 campusId：呼叫端先判分校範圍，範圍外仍是找不到 */
   | { readonly status: 'class-ended'; readonly campusId: string; readonly endDate: string }
   | {
       readonly status: 'over-quota';
@@ -45,6 +42,7 @@ export async function lockClassSeats(
     readonly orgId: string;
     readonly classId: string;
     readonly studentIds: readonly string[];
+    readonly effectiveFrom: string;
   },
 ): Promise<SeatCheck> {
   const ids = [...new Set(input.studentIds)];
@@ -58,7 +56,7 @@ export async function lockClassSeats(
   );
   const cls = found[0];
   if (!cls) return { status: 'not-found' };
-  if (cls.end_date && isClassEnded(cls.end_date, getCurrentTaipeiDateString())) {
+  if (isPastClassEnd(cls.end_date, input.effectiveFrom, getCurrentTaipeiDateString())) {
     return { status: 'class-ended', campusId: cls.campus_id, endDate: cls.end_date };
   }
 
@@ -66,8 +64,8 @@ export async function lockClassSeats(
     `SELECT count(*) AS taken,
             count(*) FILTER (WHERE student_id = ANY($3::uuid[])) AS already
        FROM enrollments
-      WHERE class_id = $1 AND org_id = $2 AND status::text = ANY($4::text[])`,
-    [input.classId, input.orgId, ids, SEATED],
+      WHERE class_id = $1 AND org_id = $2 AND ${currentEnrollmentSql('enrollments', '$4::date')}`,
+    [input.classId, input.orgId, ids, getCurrentTaipeiDateString()],
   );
   const currentActive = Number(counted[0]?.taken ?? 0);
   const adding = ids.length - Number(counted[0]?.already ?? 0);
@@ -164,6 +162,11 @@ export async function enrollWithSeatLock(
       orgId: input.orgId,
       classId: input.classId,
       studentIds: input.rows.map((r) => r.studentId),
+      // 一筆晚於班級結束日就整批不寫（同名額：整批一起判）
+      effectiveFrom: input.rows
+        .map((r) => r.effectiveFrom)
+        .sort()
+        .at(-1)!,
     });
     if (seats.status === 'not-found') return seats;
     if (input.scope !== null && !input.scope.includes(seats.campusId)) {
