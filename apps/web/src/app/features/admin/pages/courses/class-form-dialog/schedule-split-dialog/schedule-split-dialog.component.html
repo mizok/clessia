@@ -94,11 +94,16 @@
         <p class="m-0 text-zinc-800">
           {{ newLabel() }} 從 {{ fromLabel() }} 起，{{ untilLabel }}。
         </p>
-        @if (p.removedCount > 0 || p.createdCount > 0) {
+        @if (p.removedCount > 0 && includedCount() === 0) {
+          <p class="m-0 text-zinc-800">
+            {{ fromLabel() }} 之後還沒上的
+            <strong class="tabular-nums">{{ p.removedCount }}</strong> 堂會刪掉，沒有重新排課。
+          </p>
+        } @else if (p.removedCount > 0) {
           <p class="m-0 text-zinc-800">
             {{ fromLabel() }} 之後還沒上的
             <strong class="tabular-nums">{{ p.removedCount }}</strong> 堂改到新時間，重新排
-            <strong class="tabular-nums">{{ p.createdCount }}</strong> 堂。
+            <strong class="tabular-nums">{{ includedCount() }}</strong> 堂。
           </p>
         } @else {
           <p class="m-0 text-zinc-800">
@@ -124,6 +129,14 @@
       <p class="m-0 text-sm text-zinc-600">改了時間、教室或老師，這裡會列出會影響哪些課。</p>
     }
   </div>
+  @if (days().length > 0) {
+    <app-session-day-picker
+      heading="要排課的日子：取消勾選就不排那一天"
+      [summary]="calendarSummary()"
+      [days]="days()"
+      [(excluded)]="excluded"
+    />
+  }
   <ng-container dialogFoot>
     <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
     <p-button

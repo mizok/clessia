@@ -49,7 +49,12 @@ import {
   type BatchFirstInvoiceOutcome,
 } from '../lib/enrollment-first-invoice';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { classEndedError, isClassEnded, isCurrentEnrollment } from '../lib/session-roster';
+import {
+  CLASS_INACTIVE_ERROR,
+  classEndedError,
+  isClassEnded,
+  isCurrentEnrollment,
+} from '../lib/session-roster';
 import { BatchPlanFields, batchPlanError, requireBatchSessionCount } from './enrollments';
 import {
   decideExistingAccount,
@@ -561,6 +566,8 @@ function enrollFailureResponse(
       return c.json({ error: '找不到這個班', code: 'CLASS_NOT_FOUND' }, 404);
     case 'class-ended':
       return c.json(classEndedError(outcome.endDate), 400);
+    case 'class-inactive':
+      return c.json(CLASS_INACTIVE_ERROR, 400);
     case 'course-not-found':
       return c.json({ error: '找不到這個課程', code: 'COURSE_NOT_FOUND' }, 404);
     case 'over-quota':
@@ -717,19 +724,21 @@ app.openapi(
       if (!course || (scope !== null && !scope.includes(campusId ?? ''))) {
         return c.json({ error: '找不到這個課程', code: 'COURSE_NOT_FOUND' }, 404);
       }
-      // 班已結束也要在建帳號前擋（#3367）；寫入的交易裡會再判一次
+      // 班已結束（#3367）、停用（#3487）也要在建帳號前擋；寫入的交易裡會再判一次
       if (body.trial.classId) {
         const { data: cls } = await supabase
           .from('classes')
-          .select('end_date')
+          .select('end_date, is_active')
           .eq('id', body.trial.classId)
           .eq('course_id', body.trial.courseId)
           .eq('org_id', orgId)
           .maybeSingle();
-        const endDate = (cls as { end_date: string | null } | null)?.end_date;
+        const klass = cls as { end_date: string | null; is_active: boolean } | null;
+        const endDate = klass?.end_date;
         if (endDate && isClassEnded(endDate, extra.today)) {
           return c.json(classEndedError(endDate), 400);
         }
+        if (klass?.is_active === false) return c.json(CLASS_INACTIVE_ERROR, 400);
       }
     }
 
@@ -2011,6 +2020,8 @@ function batchEnrollFailureResponse(c: Context<AppEnv>, outcome: BatchEnrollFail
       return c.json({ error: '找不到這個班', code: 'CLASS_NOT_FOUND' }, 404);
     case 'class-ended':
       return c.json(classEndedError(outcome.endDate), 400);
+    case 'class-inactive':
+      return c.json(CLASS_INACTIVE_ERROR, 400);
     case 'over-quota':
       return c.json(
         {

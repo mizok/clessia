@@ -265,7 +265,7 @@ describe('RosterImportDialogComponent', () => {
     expect(component['invoicedTotal']()).toBe(3000);
   });
 
-  it('比對時班已結束（#3367）：照伺服器的話說哪天結束；其他錯誤仍是比對失敗', async () => {
+  it('比對時班已結束（#3367）、已停用（#3487）：照伺服器的話說；其他錯誤仍是比對失敗', async () => {
     await setup();
     seedRows([row(1, '陳大同', '文山國中')]);
     batchMatchMock.mockReturnValue(
@@ -273,6 +273,12 @@ describe('RosterImportDialogComponent', () => {
     );
     component['runMatch']();
     expect(component['submitError']()).toBe('這班 2/10 已結束');
+
+    batchMatchMock.mockReturnValue(
+      throwError(() => ({ error: { code: 'CLASS_INACTIVE', error: '這班已停用' } })),
+    );
+    component['runMatch']();
+    expect(component['submitError']()).toBe('這班已停用');
 
     batchMatchMock.mockReturnValue(throwError(() => ({ error: { code: 'SERVER_ERROR' } })));
     component['runMatch']();
@@ -293,6 +299,7 @@ describe('RosterImportDialogComponent', () => {
 
   it.each([
     'CLASS_ENDED',
+    'CLASS_INACTIVE',
     'NO_BILLING_PERIOD',
     'ZERO_AMOUNT_NOTE_REQUIRED',
     'INVALID_FEE_TEMPLATE',
