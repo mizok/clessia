@@ -10,8 +10,9 @@
 -- 觸發器跟著那句 UPDATE 在同一筆交易，漏不掉下一個新增的寫入點。誰辦的在 audit_logs，這裡不重複記。
 --
 -- resolution：恢復時對這一段的錢怎麼決定，每段各記各的（#3455 的視窗寫，退班結算讀）。
---   refund 退、reduce 減帳單 → 沒來的不收；no_refund 不退、no_reduce 不減 → 照收。
---   空＝還沒決定（還停著，或恢復了還沒選）→ 先當不收。
+--   空＝還沒決定（還停著，或恢復了還沒選）→ 那段沒來的先當不收。
+--   有值＝決定過了 → 退班結算不再看這一段，哪幾堂不收逐堂看「不收」紀錄（#3434）。同一段可能有的帳單退、有的不減，
+--   一格存不下，所以 refund／reduce／no_refund／no_reduce 只給畫面顯示。resolution_note：選不退時的原因。
 --
 -- 時刻：status_changed_at 是今天就記現在；是更早的日子（補資料、展示資料）就記那天零點。
 --
@@ -30,6 +31,7 @@ CREATE TABLE public.enrollment_pauses (
   ended_at      timestamptz NULL,
   reason        text NULL,
   resolution    public.enrollment_pause_resolution NULL,
+  resolution_note text NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT enrollment_pauses_bounds CHECK (
     CASE kind WHEN 'suspended' THEN started_at IS NOT NULL ELSE ended_at IS NOT NULL END),

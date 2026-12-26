@@ -938,7 +938,7 @@ run('退班結算（#3300）', () => {
     });
   });
 
-  it('停權兩次：每段各看各的決定，沒決定、退、減的不收，不退、不減的照收（#3402、#3455）', async () => {
+  it('停權兩次：每段各看各的，還沒決定的那段沒來的不收，決定過的不在這裡排除（#3402、#3455）', async () => {
     const e = await enroll(fx.math, ago(40), 'active');
     for (const n of [38, 28, 21, 14, 2]) await mark(fx.math, ago(n), 'present');
     for (const n of [33, 31, 9]) await mark(fx.math, ago(n), 'absent');
@@ -966,9 +966,8 @@ run('退班結算（#3300）', () => {
       );
     for (const [first, second, amount] of [
       ['no_refund', null, 2625],
-      ['refund', 'no_reduce', 2250],
-      ['reduce', 'refund', 1875],
-      ['no_reduce', 'no_refund', 3000],
+      [null, 'refund', 2250],
+      ['reduce', 'no_reduce', 3000],
     ] as const) {
       await decide(first, second);
       expect(await used()).toEqual([amount]);

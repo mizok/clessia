@@ -347,11 +347,11 @@ const dayCount = (from: string, to: string) =>
 
 /**
  * 月繳、期繳退班時，這些時段**沒來的不收**：停權（R47）、繳費前（R19，擁有者 2026-12-26 定案，#3402）。
- * 停過幾次就有幾段，每段各看各的 `resolution`：恢復時選了不退、不減的照收；退、減、還沒決定的都不收（#3455）。
+ * 停權只看**還沒決定**的那幾段（還停著，或恢復了還沒選）。恢復時決定過的，哪幾堂不收逐堂看「不收」紀錄（#3434、#3455），不在這裡排除。
  * 還在待繳費的人沒有列（轉正式才記），看報名狀態。按堂、按天都從這裡讀
  */
 const PAUSES_SQL = `(select ep.enrollment_id, ep.started_at, ep.ended_at from public.enrollment_pauses ep
-    where ep.resolution is null or ep.resolution not in ('no_refund', 'no_reduce')
+    where ep.resolution is null
   union all select id, null, null from public.enrollments where status = 'pending_payment')`;
 
 /** 月繳、期繳：明細的金額已經照插班比例算過，所以分母是「這筆報名在那一期裡」的堂數 */
