@@ -257,6 +257,7 @@ describe('通知偏好', () => {
         { kind: 'invoice_overdue', enabled: true },
         { kind: 'enrollment_approved', enabled: true },
         { kind: 'enrollment_completed', enabled: true },
+        { kind: 'class_ending', enabled: true },
       ],
     });
   });

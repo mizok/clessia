@@ -20,6 +20,7 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   invoice_overdue: '帳單逾期',
   enrollment_approved: '報名核准',
   enrollment_completed: '報名完成',
+  class_ending: '班級快結束',
 };
 
 /** 這幾種狀態下推播根本用不了，類型開關與裝置列表都不顯示 */

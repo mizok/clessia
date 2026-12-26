@@ -12,7 +12,7 @@ import {
 const at = (local: string) => new Date(`${local}:00+08:00`);
 
 describe('推播矩陣（R46，#3399）', () => {
-  it('可以關的：家長六種、學生只有聯絡簿；停課調課不在裡面', () => {
+  it('可以關的：家長七種（#3362 加班級快結束）、學生只有聯絡簿；停課調課不在裡面', () => {
     expect(mutableKindsFor('parent')).toEqual([
       'contact_book_published',
       'arrival_notice',
@@ -20,6 +20,7 @@ describe('推播矩陣（R46，#3399）', () => {
       'invoice_overdue',
       'enrollment_approved',
       'enrollment_completed',
+      'class_ending',
     ]);
     expect(mutableKindsFor('student')).toEqual(['contact_book_published']);
   });
