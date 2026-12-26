@@ -1646,6 +1646,7 @@ app.openapi(
       const classId = body.classId as string;
       const period = { start: periodStart, end: periodEnd };
       const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
       const { rows: cls } = await pool.query<{ end_date: string | null }>(
         'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
         [classId, orgId],
