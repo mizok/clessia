@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
+  attendanceModes,
+  parseCardPeriods,
   pickAttendanceMode,
   resolveAttendanceMode,
   resolveAttendanceModes,
@@ -179,5 +181,64 @@ describe('resolveScopeMode', () => {
       mode: 'per_session',
       dailyCampusIds: null,
     });
+  });
+});
+
+describe('刷卡時間段（#3492、#3493）', () => {
+  const modes = (text: string) => attendanceModes(new Map([['c', parseCardPeriods(text)]]));
+  const on = (date: string, endTime: string | null) => ({ date, endTime });
+
+  it.each<[string, string, string[]]>([
+    // 台北 3/1 18:00＝UTC 10:00；資料庫回 UTC 或台北的寫法都要認得
+    ['改成隨堂', '{("1999-12-31 16:00:00+00","2026-03-01 10:00:00+00"]}', ['刷', '刷', '隨']],
+    ['改成刷卡', '{("2026-03-01 18:00:00+08",)}', ['隨', '隨', '刷']],
+  ])('%s：下課早於、等於、晚於切換那刻', (_n, text, want) => {
+    const got = ['17:59:00', '18:00:00', '18:01:00'].map((t) =>
+      modes(text).ofSession('c', on('2026-03-01', t)) === 'daily_checkin' ? '刷' : '隨',
+    );
+    expect(got).toEqual(want);
+  });
+
+  it('沒寫下課時間當作當天 24:00', () => {
+    const m = modes('{("2026-03-01 23:30:00+08",)}');
+    expect(m.ofSession('c', on('2026-03-01', null))).toBe('daily_checkin');
+    expect(m.ofSession('c', on('2026-02-28', null))).toBe('per_session');
+  });
+
+  it('刷卡 → 隨堂 → 刷卡：中間那段是隨堂，前後都是刷卡', () => {
+    const m = modes(
+      '{("1999-12-31 16:00:00+00","2026-03-01 04:05:06.789012+00"],("2026-05-31 16:00:00+00",)}',
+    );
+    const days = ['2026-02-01', '2026-04-01', '2026-06-01'];
+    expect(days.map((d) => m.ofSession('c', on(d, '18:00:00')))).toEqual([
+      'daily_checkin',
+      'per_session',
+      'daily_checkin',
+    ]);
+  });
+
+  it('現在與要不要發卡：約好之後改刷卡的先發卡；約好改隨堂的到期前照發', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-15T04:00:00Z') });
+    try {
+      const of = (text: string) => [modes(text).now('c'), modes(text).usesCards('c')];
+      expect(of('{}')).toEqual(['per_session', false]);
+      expect(of('{("2026-12-31 16:00:00+00",)}')).toEqual(['per_session', true]);
+      expect(of('{("1999-12-31 16:00:00+00","2026-12-31 16:00:00+00"]}')).toEqual([
+        'daily_checkin',
+        true,
+      ]);
+      expect(of('{("1999-12-31 16:00:00+00","2026-12-01 16:00:00+00"]}')).toEqual([
+        'per_session',
+        false,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('讀不到的分校當隨堂；看不懂的內容要報錯，不能當成隨堂', () => {
+    expect(modes('{}').ofSession('別間', on('2026-03-01', '18:00:00'))).toBe('per_session');
+    expect(modes('{}').usesCards(null)).toBe(false);
+    expect(() => parseCardPeriods('{[壞掉]}')).toThrow('看不懂');
   });
 });

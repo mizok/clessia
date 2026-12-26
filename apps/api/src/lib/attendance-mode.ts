@@ -72,6 +72,89 @@ export async function resolveAttendanceModes(
 }
 
 /**
+ * 分校的點名方式記成「哪幾段時間是刷卡」（`campuses.card_periods`，#3492、#3493）：課的下課時刻在段內＝刷卡，
+ * 不在＝隨堂。切換只收尾或開一段，以前的課不會跟著改。每段左開右閉，沒寫下課時間的課當作當天 24:00。
+ *
+ * SQL 片段的別名：`s`＝課堂、`ca`＝分校。欄位 NOT NULL，前面可以直接加 `not`。跟下面 TS 那份是同一條規則。
+ */
+export const DAILY_SESSION_SQL = `ca.card_periods @> ((s.session_date + coalesce(s.end_time, time '24:00')) at time zone 'Asia/Taipei')`;
+export const DAILY_NOW_SQL = `ca.card_periods @> now()`;
+/** 正在刷卡，或已經約好之後改刷卡：要發卡 */
+export const USES_CARDS_SQL = `ca.card_periods && tstzrange(now(), null)`;
+
+/** 一段刷卡的時間：`from` 不含、`to` 含；null＝沒有終點 */
+export interface CardPeriod {
+  readonly from: number;
+  readonly to: number | null;
+}
+
+/** REST 讀回來的 `{("2026-03-01 00:00:00+08","2026-06-01 00:00:00+08"],(…,)}`；只有這一支解析 */
+export function parseCardPeriods(text: string): CardPeriod[] {
+  const at = (raw: string) => {
+    const ms = Date.parse(raw.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
+    if (Number.isNaN(ms)) throw new Error(`看不懂的刷卡時間段：${text}`);
+    return ms;
+  };
+  const periods = [...text.matchAll(/\("([^"]+)",(?:"([^"]+)")?[\])]/g)].map((m) => ({
+    from: at(m[1]!),
+    to: m[2] ? at(m[2]) : null,
+  }));
+  if (periods.length === 0 && text !== '{}') throw new Error(`看不懂的刷卡時間段：${text}`);
+  return periods;
+}
+
+const inPeriods = (periods: readonly CardPeriod[], at: number): boolean =>
+  periods.some((p) => at > p.from && (p.to === null || at <= p.to));
+
+export interface AttendanceModes {
+  /** 這堂課照哪一種 */
+  readonly ofSession: (
+    campusId: string | null | undefined,
+    session: { readonly date: string; readonly endTime: string | null },
+  ) => AttendanceMode;
+  /** 分校現在是哪一種 */
+  readonly now: (campusId: string | null | undefined) => AttendanceMode;
+  /** 正在刷卡，或已經約好之後改刷卡 */
+  readonly usesCards: (campusId: string | null | undefined) => boolean;
+}
+
+/** 讀不到的分校（別的機構、沒帶）沒有任何一段＝隨堂 */
+export function attendanceModes(
+  byCampus: ReadonlyMap<string, readonly CardPeriod[]>,
+): AttendanceModes {
+  const of = (id: string | null | undefined) => (id ? byCampus.get(id) : undefined) ?? [];
+  const mode = (daily: boolean): AttendanceMode => (daily ? 'daily_checkin' : 'per_session');
+  return {
+    ofSession: (id, { date, endTime }) =>
+      mode(inPeriods(of(id), Date.parse(`${date}T${endTime ?? '24:00:00'}+08:00`))),
+    now: (id) => mode(inPeriods(of(id), Date.now())),
+    usesCards: (id) => of(id).some((p) => p.to === null || p.to >= Date.now()),
+  };
+}
+
+/**
+ * 讀分校的刷卡時間段。`campusIds` 沒給＝本機構全部分校。查詢帶 `org_id`（c1）。
+ * 讀失敗回 `error`，**呼叫端不要猜**（刷卡在任何寫入前就停）。
+ */
+export async function loadAttendanceModes(
+  supabase: SupabaseClient,
+  orgId: string,
+  campusIds?: readonly string[],
+): Promise<{ modes: AttendanceModes; error: null } | { modes: null; error: { message: string } }> {
+  if (campusIds && campusIds.length === 0)
+    return { modes: attendanceModes(new Map()), error: null };
+  let query = supabase.from('campuses').select('id, card_periods').eq('org_id', orgId);
+  if (campusIds) query = query.in('id', [...campusIds]);
+  const { data, error } = await query;
+  if (error) return { modes: null, error: { message: error.message } };
+  const rows = (data ?? []) as Array<{ id: string; card_periods: string }>;
+  return {
+    modes: attendanceModes(new Map(rows.map((r) => [r.id, parseCardPeriods(r.card_periods)]))),
+    error: null,
+  };
+}
+
+/**
  * 這間分校這個月能不能切換點名方式（R9 B，擁有者 2026-12-24 裁定，#3246）：這個月（台北，到今天為止）
  * 已經點過名或刷過卡就鎖住，下個月 1 日起才能切 —— 否則同一個月前後兩種算法。
  *
