@@ -136,7 +136,7 @@ const enrollment = (id: string, classId: string, over: Row = {}) => ({
   status: 'active',
   billing_mode: 'period',
   class_id: classId,
-  effective_from: '2026-09-01',
+  billable_from: '2026-09-01',
   effective_to: null,
   agreed_amount: null,
   fee_templates: { amount: 18100 },
@@ -340,7 +340,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     // 1/15 起上、10/1 就報名；3/4 那堂 11/1 停（報名之後）→ 整期都在，照收全額
     const early = [
       enrollment('e-pre', 'stay', {
-        effective_from: '2027-01-15',
+        billable_from: '2027-01-15',
         created_at: '2026-10-01T00:00:00Z',
       }),
     ];
@@ -354,6 +354,15 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
       },
     ];
     expect(await estimate(early, CLASSES, stopped)).toBe(18100);
+    // 改過計費方式、新方式 3/1 才起算（#3373）→ 2/4 那堂不收，2 堂中 1 堂
+    const switched = [
+      enrollment('e-switch', 'stay', {
+        effective_from: '2026-09-01',
+        billable_from: '2027-03-01',
+        created_at: '2026-08-01T00:00:00Z',
+      }),
+    ];
+    expect(await estimate(switched, CLASSES, stopped)).toBe(9050);
     // 班 5/20 結束、報名也到 5/20；5/13 那堂調到 5/27 → 讀到班結束的照原本那天收，全額
     const ending = CLASSES.map((c) => (c.id === 'stay' ? { ...c, end_date: '2027-05-20' } : c));
     const toEnd = [

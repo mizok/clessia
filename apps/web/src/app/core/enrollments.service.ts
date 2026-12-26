@@ -111,13 +111,30 @@ export interface CreateEnrollmentInput {
   };
 }
 
-export interface UpdateEnrollmentInput {
-  billingMode?: BillingMode | null;
-  feeTemplateId?: string | null;
-  agreedAmount?: number | null;
-  adjustmentNote?: string | null;
-  effectiveTo?: string | null;
-  notes?: string | null;
+/** 計費設定的草稿（R36，#3373） */
+export interface BillingChangeInput {
+  readonly billingMode: BillingMode;
+  readonly feeTemplateId: string;
+  /** null＝照方案定價；0＝免費 */
+  readonly agreedAmount: number | null;
+  readonly adjustmentNote: string | null;
+  /** 待繳費改成堂數制要填 */
+  readonly sessionCount: number | null;
+}
+
+/** 存了會怎樣：待繳費的作廢重開，付過錢的從哪天起用新方式 */
+export interface BillingChangePlan {
+  readonly reissue: {
+    readonly invoiceId: string;
+    readonly invoiceNo: string | null;
+    readonly oldTotal: number;
+    readonly newTotal: number;
+    readonly dueDate: string | null;
+    readonly note: string | null;
+    readonly reported: boolean;
+  } | null;
+  readonly from: string | null;
+  readonly sessionsLeft: number | null;
 }
 
 export interface EnrollmentListResponse {
@@ -369,8 +386,21 @@ export class EnrollmentsService {
     return this.http.post<BatchCreateResult>(`${this.base}/batch`, input);
   }
 
-  update(id: string, input: UpdateEnrollmentInput): Observable<{ data: Enrollment }> {
-    return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}`, input);
+  /** 試算改計費方式之後的結果，什麼都不寫 */
+  previewBilling(id: string, input: BillingChangeInput): Observable<{ data: BillingChangePlan }> {
+    return this.http.post<{ data: BillingChangePlan }>(`${this.base}/${id}/billing/preview`, input);
+  }
+
+  /** 照看到的試算存；帳單剛剛變了回 409 */
+  changeBilling(
+    id: string,
+    input: BillingChangeInput,
+    { reissue, from }: BillingChangePlan,
+  ): Observable<{ data: Enrollment; plan: BillingChangePlan }> {
+    return this.http.put<{ data: Enrollment; plan: BillingChangePlan }>(
+      `${this.base}/${id}/billing`,
+      { ...input, expected: { reissue, from } },
+    );
   }
 
   updateStatus(

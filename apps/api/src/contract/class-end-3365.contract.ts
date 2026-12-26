@@ -954,6 +954,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
           orgId: ctx.orgId,
           classId: klass,
           studentId: kid,
+          since: null,
         }),
         true,
       );
@@ -965,6 +966,44 @@ run('班級提前結束／停用（R29，#3365）', () => {
     );
     expect(e).toEqual({ status: 'withdrawal', effective_to: plus(-11) });
     expect(await left()).toBe(before);
+  });
+
+  // 改過計費方式（#3373）：起算日以前上的那堂不扣，收掉的那包不算 → 4 堂都在；收掉日還沒到的照舊算
+  it('還剩幾堂：改成堂數制以前的課不扣堂，收掉的堂數不算', async () => {
+    const klass = await newClass('改計費班', plus(30));
+    const event = await one(
+      `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       values ($1, 'session', '改計費班', $2, '18:00', '19:00', $3)`,
+      [ctx.orgId, plus(-6), fx.campus],
+    );
+    const held = await addSession(klass, plus(-6), '18:00', 'completed');
+    await q('update sessions set event_id = $2 where id = $1', [held, event]);
+    for (const [name, closed] of [
+      ['改計費收掉', plus(-3)],
+      ['改計費未到', plus(3)],
+    ] as const) {
+      const kid = await newKid(name);
+      const enr = await enroll(klass, kid, 'active');
+      await q(
+        "update enrollments set billing_mode = 'session_pack', billing_from = $2 where id = $1",
+        [enr, plus(-3)],
+      );
+      await q(
+        'insert into session_packs (org_id, enrollment_id, purchased_count, closed_on) values ($1, $2, 5, $3), ($1, $2, 4, null)',
+        [ctx.orgId, enr, closed],
+      );
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
+        [ctx.orgId, event, kid],
+      );
+    }
+    const { data } = await preview(klass, `endDate=${plus(10)}`);
+    expect(
+      (data['paidAfter'] as Array<{ name: string; label: string }>).map((p) => [p.name, p.label]),
+    ).toEqual([
+      ['改計費未到', '還剩 9 堂'],
+      ['改計費收掉', '還剩 4 堂'],
+    ]);
   });
 
   // 預定退班（#3405）：上到結束日之後的跟班一起截、預定關掉（不然那天過了排程又退一次、又叫財務算錢）；上到結束日以前的照舊

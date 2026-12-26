@@ -429,7 +429,7 @@ async function planRun(
   // 撈到底：大校的 active 報名會超過 1000 筆（#1934），少撈的那些這個月就沒開到
   // 班一律帶：名字與結束日是 R26 要的；受限者另用 campus_id 篩
   const enrollmentSelect =
-    'id, student_id, class_id, effective_from, effective_to, last_day_until, created_at, agreed_amount, adjustment_note, fee_templates(amount, calendar_id), classes!inner(name, end_date, campus_id)';
+    'id, student_id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, adjustment_note, fee_templates(amount, calendar_id), classes!inner(name, end_date, campus_id)';
   const enrollmentRows = await mustReadAll('學費候選報名', (from, to) => {
     let enrollmentQuery = supabase
       .from('enrollments')
@@ -487,7 +487,7 @@ async function planRun(
         ? sessionCounts(
             sessionsOf.get(row['class_id'] as string) ?? [],
             {
-              effectiveFrom: row['effective_from'] as string,
+              effectiveFrom: row['billable_from'] as string,
               effectiveTo: (row['effective_to'] as string | null) ?? null,
               lastDayUntil: (row['last_day_until'] as string | null) ?? null,
               createdAt: row['created_at'] as string,
@@ -502,7 +502,8 @@ async function planRun(
     fullAmount: Number(
       row['agreed_amount'] ?? (row['fee_templates'] as { amount?: number } | null)?.amount ?? 0,
     ),
-    effectiveFrom: row['effective_from'] as string,
+    // 換過計費方式的從新方式那天起算（#3373），不然另一種方式收過的會再收一次
+    effectiveFrom: row['billable_from'] as string,
     effectiveTo: (row['effective_to'] as string | null) ?? null,
     classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
     // 談定 0 元（不是 null）＝免收生，照開 0 元明細；原因寫在明細上

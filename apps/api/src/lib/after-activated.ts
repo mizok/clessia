@@ -1,0 +1,85 @@
+import type { Context } from 'hono';
+
+import type { AppEnv } from '../index';
+import { logAuditMany } from '../utils/audit';
+import { syncLeaveAttendanceForEnrollment } from './enrollment-leave-sync';
+import { notifyEnrollmentCompleted } from './notify-events';
+import type { ActivatedRow, ChangedRow } from './record-payment';
+import { waitUntilFrom } from './wait-until';
+
+/** 報名轉正式、申請完成之後交易外的事；收款與重開 0 元單（#3296）共用 */
+export async function afterActivated(
+  c: Context<AppEnv>,
+  invoiceId: string,
+  r: { activated: readonly ActivatedRow[]; completed: readonly ChangedRow[] },
+  via: { via: 'payment'; paymentId: string } | { via: 'zero_invoice' },
+): Promise<void> {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const userId = c.get('userId');
+  const wu = waitUntilFrom(c);
+  // 「這個學生什麼時候轉正式」查得到：報名、申請各自一列
+  logAuditMany(
+    supabase,
+    {
+      orgId,
+      userId,
+      resourceType: 'enrollment',
+      action: 'update',
+      details: {
+        before: { status: 'pending_payment' },
+        after: { status: 'active' },
+        ...via,
+      },
+    },
+    r.activated.map((e) => ({
+      resourceId: e.id,
+      resourceName: `${e.studentName}（${e.className}）`,
+    })),
+    wu,
+  );
+  logAuditMany(
+    supabase,
+    {
+      orgId,
+      userId,
+      resourceType: 'enrollment_request',
+      action: 'complete',
+      details: { ...via, invoice_id: invoiceId },
+    },
+    r.completed.map((q) => ({
+      resourceId: q.id,
+      resourceName: `${q.studentName}（${q.className}）`,
+    })),
+    wu,
+  );
+  // 轉正式跟手動 PATCH 成 active 同一個副作用：既有整天假回補 `on_leave`（計畫席 10-21）。
+  // 交易外跑，失敗只記 log，收款不回滾
+  for (const e of r.activated) {
+    const job = syncLeaveAttendanceForEnrollment({
+      supabase,
+      orgId,
+      studentId: e.studentId,
+      classId: e.classId,
+      effectiveFrom: e.effectiveFrom,
+      effectiveTo: e.effectiveTo,
+      recordedBy: userId,
+    }).catch((err: unknown) =>
+      console.error('[invoices] 收款轉正式後回補請假出勤失敗（收款已記）:', err),
+    );
+    if (wu) wu(job);
+    else await job;
+  }
+  // 交易外發（pg-pool-writes rule 7）；失敗只記 log，收款不回滾
+  for (const q of r.completed) {
+    const job = notifyEnrollmentCompleted(supabase, {
+      orgId,
+      requestId: q.id,
+      studentId: q.studentId,
+      studentName: q.studentName,
+      className: q.className,
+    });
+    if (wu) wu(job);
+    else await job;
+  }
+}

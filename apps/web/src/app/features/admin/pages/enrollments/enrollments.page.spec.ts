@@ -1051,11 +1051,11 @@ describe('EnrollmentsPage', () => {
       );
     });
 
-    it('沒有財務管理權限：看不到「退班」（R23）', async () => {
+    it('沒有財務管理權限：看不到「計費設定」「退班」（R36、R23）', async () => {
       permissions = ['manage_students'];
       await setup();
       openMenu();
-      expect(items().map((i) => i.label)).toEqual(['計費設定', '到班級詳情']);
+      expect(items().map((i) => i.label)).toEqual(['到班級詳情']);
     });
   });
 

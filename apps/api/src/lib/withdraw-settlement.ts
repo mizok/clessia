@@ -91,17 +91,21 @@ interface EnrollmentRow {
   readonly effective_from: string;
   /** 預定退班以外的結束日（預定期間 `effective_to` 是預定那天，#3405） */
   readonly effective_to: string | null;
+  readonly last_day_until: string | null;
+  readonly created_at: string;
+  /** 開帳起算日：改過計費方式的是新方式那天（#3373）。在不在籍、能選的日期照舊看 `effective_from` */
+  readonly billable_from: string;
+  /** 現在是堂數制才有：改成堂數制那天，之前的課不扣堂 */
+  readonly pack_since: string | null;
   /** 收班、預定退班之前原本的結束日：帳單的分母照開立當時算（#3459） */
   readonly original_to: string | null;
   /** 報名之後的收班把結束日收到哪天；沒有收班是 null */
   readonly run_end: string | null;
+  /** 被班級提前結束截掉過（有結束快照，#3459） */
+  readonly has_end_snapshot: boolean;
   readonly class_end: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
-  readonly last_day_until: string | null;
-  readonly created_at: string;
-  /** 被班級提前結束截掉過（有結束快照，#3459） */
-  readonly has_end_snapshot: boolean;
   readonly leave_deducts_session: boolean;
   readonly proration_basis: string | null;
 }
@@ -244,10 +248,11 @@ export async function readEnrollment(
 ): Promise<EnrollmentRow | undefined> {
   const { rows } = await db.query(
     `select e.status::text as status, e.student_id, e.class_id,
-            e.effective_from::text as effective_from,
+            to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
+            e.effective_from::text as effective_from, e.billable_from::text as billable_from,
+            case when e.billing_mode = 'session_pack' then e.billing_from::text end as pack_since,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
             c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
-            to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             x.id is not null as has_end_snapshot,
             (case when x.id is not null then ${SNAPSHOT_ORIGINAL_END}
                   when w.id is null then e.effective_to else w.prior_effective_to end)::text as original_to,
@@ -405,7 +410,9 @@ async function tuitionUsage(
       : null;
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
-  const from = enrollment.effective_from;
+  // 改方式之前開的那張（整期都在起算日以前），照報名日算
+  const from =
+    enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
   const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
   const range: DateRange = {
     start: from > period.start ? from : period.start,
@@ -470,7 +477,7 @@ interface PackUse {
 }
 
 function packUsage(item: ItemRow, use: PackUse | undefined): Usage {
-  // 明細沒連到堂數包（手動開的）：算不出用了幾堂，不猜
+  // 明細沒連到堂數包（手動開的），或那包改計費方式時就收掉了：不再照堂數折
   if (!use) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
   return {
     // 整包都收回過的，沒有東西可收
@@ -488,7 +495,10 @@ interface PackRow {
   readonly invoice_item_id: string | null;
 }
 
-/** 先買的先用：到最後上課日為止扣掉的堂數，依購買順序分到每一包 */
+/**
+ * 先買的先用：到最後上課日為止扣掉的堂數，依購買順序分到每一包。改成月繳、期繳而收掉的包不算（#3373）：
+ * 剩幾堂在改的時候就寫給行政處理了。上到那天還沒到收掉日的，照舊在用。
+ */
 async function packConsumption(
   db: Queryable,
   input: PlanInput,
@@ -499,14 +509,16 @@ async function packConsumption(
   const { rows } = await db.query(
     `select id, purchased_count - released_count as usable, invoice_item_id from public.session_packs
       where org_id = $1::uuid and enrollment_id = $2::uuid
+        and (closed_on is null or closed_on > $3::date)
       order by purchased_at, created_at, id`,
-    [input.orgId, input.enrollmentId],
+    [input.orgId, input.enrollmentId, lastDay],
   );
   if (rows.length === 0) return [];
   const statuses = await attendanceStatusesViaSql(db, {
     orgId: input.orgId,
     classId: enrollment.class_id,
     studentId: enrollment.student_id,
+    since: enrollment.pack_since,
     until: { date: lastDay, before: lastDayUntil },
   });
   let left = countDeductedSessions(statuses, enrollment.leave_deducts_session);

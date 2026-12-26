@@ -168,11 +168,14 @@ export class ClassDetailPage implements OnInit {
     if (!['withdrawal', 'void'].includes(e.status)) {
       // 計費模式是**報名層級**的選擇（billing-rules 規則 1），所以它的家在單筆名單上，
       // 不在班級設定裡 —— 同一班可以同時有月繳生與期繳生
-      items.push({
-        label: '計費設定',
-        icon: 'pi pi-wallet',
-        command: () => this.openBillingDialog(e),
-      });
+      // 沒有財務管理的看不到（R36，#3373）
+      if (this.auth.hasPermission('manage_finance')) {
+        items.push({
+          label: '計費設定',
+          icon: 'pi pi-wallet',
+          command: () => this.openBillingDialog(e),
+        });
+      }
       items.push({ separator: true });
       // 兩個都給（#3280）：能不能移除要看收過錢、轉帳回報、來上過課，按了由伺服器回答
       // 移除不用財務管理

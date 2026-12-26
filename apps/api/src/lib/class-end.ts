@@ -567,26 +567,30 @@ export async function applyClassEnd(
  */
 export async function withPackRemaining(
   db: Queryable,
-  input: Pick<ClassEndInput, 'orgId' | 'classId'>,
+  input: Pick<ClassEndInput, 'orgId' | 'classId' | 'today'>,
   preview: ClassEndPreview,
 ): Promise<ClassEndPreview> {
   const packs = preview.ending.filter((e) => e.billingMode === 'session_pack');
   if (packs.length === 0) return preview;
   const { rows } = await db.query(
-    `select e.id, e.student_id, c.leave_deducts_session,
-            (select coalesce(sum(sp.purchased_count), 0)::int from public.session_packs sp
-              where sp.enrollment_id = e.id) as purchased,
-            (select coalesce(sum(sp.released_count), 0)::int from public.session_packs sp
-              where sp.enrollment_id = e.id) as released
+    // 改計費方式時收掉的那幾包不算，改成堂數制那天以前的課不扣堂（#3373，同堂數頁）
+    `select e.id, e.student_id, c.leave_deducts_session, e.billing_from::text as since,
+            p.purchased, p.released
        from public.enrollments e join public.classes c on c.id = e.class_id
+       cross join lateral (
+         select coalesce(sum(sp.purchased_count), 0)::int as purchased,
+                coalesce(sum(sp.released_count), 0)::int as released
+           from public.session_packs sp
+          where sp.enrollment_id = e.id and (sp.closed_on is null or sp.closed_on > $3::date)) p
       where e.org_id = $1::uuid and e.id = any($2::uuid[])`,
-    [input.orgId, packs.map((p) => p.enrollmentId)],
+    [input.orgId, packs.map((p) => p.enrollmentId), input.today],
   );
   const extra: Array<ClassEndPreview['paidAfter'][number]> = [];
   for (const r of rows as Array<{
     id: string;
     student_id: string;
     leave_deducts_session: boolean;
+    since: string | null;
     purchased: number;
     released: number;
   }>) {
@@ -595,6 +599,7 @@ export async function withPackRemaining(
       orgId: input.orgId,
       classId: input.classId,
       studentId: r.student_id,
+      since: r.since,
     });
     const left = remainingSessions(
       // 跟家長繳費頁同一套：收回的堂數不算剩（#3300 released_count）

@@ -197,7 +197,7 @@
                       不在這裡標 —— 條件寫在 `needsBillingSetup()` 上方。
                       **沒有模式的報名是一筆永遠收不到錢的報名**，不是「還在等」，所以用警示色。
                     -->
-                    @if (needsBillingSetup(enrollment)) {
+                    @if (canFinance && needsBillingSetup(enrollment)) {
                       <p-button
                         label="設定計費"
                         icon="pi pi-exclamation-triangle"
