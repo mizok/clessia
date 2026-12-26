@@ -37,6 +37,8 @@ export interface ParentSession {
   status: ParentSessionStatus;
   /** 孩子試聽的堂（④）：課表與首頁標「試聽」；不能請假、不進出缺席頁 */
   trial?: boolean;
+  /** 這堂的報名還沒繳費（R37）：標「待繳費」。`invoiceId`＝要繳的那張；沒開帳單、學生本人是 null */
+  pendingPayment?: { invoiceId: string | null } | null;
   classId: string;
   className: string | null;
   courseName: string | null;
@@ -62,6 +64,18 @@ export interface ParentSession {
     status: 'present' | 'absent' | 'on_leave';
     checkedInAt: string | null;
   } | null;
+}
+
+/** 這段日期裡停權中的班（R37）：停權日起的課不列，課表改寫一行提示 */
+export interface ParentScheduleNotice {
+  type: 'suspended';
+  classId: string;
+  className: string | null;
+}
+
+export interface ParentSessionList {
+  data: ParentSession[];
+  notices: ParentScheduleNotice[];
 }
 
 /** `GET /api/me/class-logs` 的一篇已發布日誌（只有作業；教學紀錄不回） */
@@ -93,8 +107,8 @@ export class ParentSessionsService {
   private readonly base = `${environment.apiUrl}/api/me`;
 
   /** 日期窗必填、上限 42 天（API 端擋） */
-  list(childId: string, dateFrom: string, dateTo: string): Observable<{ data: ParentSession[] }> {
-    return this.http.get<{ data: ParentSession[] }>(`${this.base}/sessions`, {
+  list(childId: string, dateFrom: string, dateTo: string): Observable<ParentSessionList> {
+    return this.http.get<ParentSessionList>(`${this.base}/sessions`, {
       params: { childId, dateFrom, dateTo },
     });
   }

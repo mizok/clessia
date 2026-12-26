@@ -125,7 +125,12 @@ function appWith(
     selects?: Array<[string, string]>;
   } = {},
 ) {
-  const db = createMultiOrgDb(seed);
+  // 報名沒寫狀態的當正式報名（多數測試只在意區間）
+  const db = createMultiOrgDb({
+    invoices: [],
+    ...seed,
+    enrollments: (seed['enrollments'] ?? []).map((e) => ({ status: 'active', ...e })),
+  });
   if (opts.selects) {
     const client = db.client as unknown as { from: (t: string) => Record<string, unknown> };
     const from = client.from.bind(client);
@@ -230,6 +235,101 @@ describe('GET /api/me/sessions', () => {
     });
   });
 
+  // R37（#3375）：待繳費的課照列；停權日起的課不列、改回提示；作廢的不算
+  describe('報名狀態', () => {
+    const enrolled = (over: Record<string, unknown>) => ({
+      id: id(501),
+      student_id: CHILD,
+      class_id: CLASS_A,
+      effective_from: '2026-01-01',
+      effective_to: null,
+      classes: { name: '國三數學 A 班' },
+      ...over,
+    });
+    const seedOf = (
+      enrollments: Record<string, unknown>[],
+      invoices: Record<string, unknown>[] = [],
+    ) =>
+      baseSeed({
+        enrollments,
+        invoices,
+        sessions: [
+          session({ id: id(321), class_id: CLASS_A, session_date: '2026-10-05' }),
+          session({ id: id(322), class_id: CLASS_A, session_date: '2026-10-12' }),
+        ],
+      });
+    const invoice = (n: number, over: Record<string, unknown> = {}) => ({
+      id: id(n),
+      student_id: CHILD,
+      created_at: '2026-10-01T00:00:00Z',
+      voided_at: null,
+      invoice_items: [{ id: id(n + 50), type: 'tuition', enrollment_id: id(501), amount: 3000 }],
+      payment_records: [],
+      ...over,
+    });
+    const paymentOf = (body: any) => body.data.map((s: any) => s.pendingPayment);
+
+    it('待繳費：課照列，帶最早開、還沒繳清、有這筆報名的那張帳單（作廢、別筆的不算）', async () => {
+      const { body } = await get(
+        appWith(
+          seedOf(
+            [enrolled({ status: 'pending_payment' })],
+            [
+              invoice(601, { created_at: '2026-10-03T00:00:00Z' }),
+              invoice(602, { voided_at: '2026-10-02T00:00:00Z' }),
+              invoice(603, {
+                invoice_items: [{ id: 'x', type: 'tuition', enrollment_id: id(599), amount: 1 }],
+              }),
+              invoice(604, { created_at: '2026-10-02T00:00:00Z' }),
+            ],
+          ),
+        ),
+      );
+      expect(paymentOf(body)).toEqual([{ invoiceId: id(604) }, { invoiceId: id(604) }]);
+      expect(body.notices).toEqual([]);
+    });
+
+    it('待繳費但還沒開帳單、或學生本人在看：標待繳費、不帶帳單', async () => {
+      const pending = [enrolled({ status: 'pending_payment' })];
+      const noBill = await get(appWith(seedOf(pending)));
+      expect(paymentOf(noBill.body)).toEqual([{ invoiceId: null }, { invoiceId: null }]);
+      const self = await get(appWith(seedOf(pending, [invoice(601)]), { roles: ['student'] }));
+      expect(paymentOf(self.body)).toEqual([{ invoiceId: null }, { invoiceId: null }]);
+    });
+
+    it('停權：停權日之前的課照列、當天起不列，回停權提示；停權前的日期窗沒有提示', async () => {
+      const app = appWith(
+        seedOf([enrolled({ status: 'suspended', status_changed_at: '2026-10-12' })]),
+      );
+      const { body } = await get(app);
+      expect(body.data.map((s: any) => s.sessionId)).toEqual([id(321)]);
+      expect(paymentOf(body)).toEqual([null]);
+      expect(body.notices).toEqual([
+        { type: 'suspended', classId: CLASS_A, className: '國三數學 A 班' },
+      ]);
+      const before = await get(app, `childId=${CHILD}&dateFrom=2026-10-01&dateTo=2026-10-11`);
+      expect(before.body.notices).toEqual([]);
+    });
+
+    it('同班停權後重報：照新報名列，不回停權提示', async () => {
+      const { body } = await get(
+        appWith(
+          seedOf([
+            enrolled({ status: 'suspended', status_changed_at: '2026-10-01' }),
+            enrolled({ id: id(502), status: 'active' }),
+          ]),
+        ),
+      );
+      expect(body.data).toHaveLength(2);
+      expect(body.notices).toEqual([]);
+    });
+
+    it('作廢的報名：課不列，也沒有提示', async () => {
+      const { body } = await get(appWith(seedOf([enrolled({ status: 'void' })])));
+      expect(body).toEqual({ data: [], notices: [] });
+    });
+  });
+
   // #1100 #44（使用者 10-23 裁定）：家長看得到孩子上課分校的電話，只限有報名的分校
   describe('分校電話', () => {
     it('孩子這堂課的分校電話跟著回；兄弟姊妹、別人的班的分校電話不出現', async () => {
@@ -265,6 +365,7 @@ describe('GET /api/me/sessions', () => {
         endTime: '19:30',
         status: 'scheduled',
         trial: false,
+        pendingPayment: null,
         classId: CLASS_A,
         className: '班 101',
         courseName: '國中數學',
