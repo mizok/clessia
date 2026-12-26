@@ -91,6 +91,25 @@ describe('loadDailyAttendance', () => {
     ]);
   });
 
+  it.each([
+    ['早到晚', ['16:00', '19:00']],
+    ['晚到早', ['19:00', '16:00']],
+  ])(
+    '同一班一天兩堂（傳入順序%s）：第一堂是早的那堂，它開始了沒到就是 missing（#3332）',
+    async (_label, times) => {
+      const res = await loadDailyAttendance(
+        poolReturning({ ...RAW, present: [], leaves: [] }),
+        'org-1',
+        DATE,
+        times.map((startTime) => ({ ...SESSIONS[0]!, startTime })),
+        NO_SCOPE,
+      );
+      expect(res.expected[0]!.firstSession?.startTime).toBe('16:00');
+      const at = classifyToday(res, DATE, new Date(`${DATE}T17:00:00+08:00`));
+      expect(at.get('stu-1')?.state).toBe('missing');
+    },
+  );
+
   // #3230：試聽生列進應到；課開始了沒人確認 → 未確認，不是該到沒到。試聽不能請假
   it('試聽生標 trial、沒到是 unconfirmed；同時有報名的照在籍算；試聽生的假單不算', async () => {
     const trial = (id: string) => ({

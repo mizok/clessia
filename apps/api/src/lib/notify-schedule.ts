@@ -640,8 +640,8 @@ async function notifyParents(
   return { counts, sent: (inserted ?? []).length };
 }
 
-/** 這幾種異動會讓課堂出現在原本沒有它的時段 —— 可能落進某張假裡，要補發請假通知（#3307） */
-const MAY_ENTER_LEAVE: ReadonlySet<ScheduleNoticeKind> = new Set([
+/** 這幾種異動會讓課堂換到別的時段 —— 可能落進或搬出某張假，請假通知要跟上（#3307、#3409） */
+const CHANGES_SLOT: ReadonlySet<ScheduleNoticeKind> = new Set([
   'creation',
   'reschedule',
   'time_change',
@@ -650,7 +650,7 @@ const MAY_ENTER_LEAVE: ReadonlySet<ScheduleNoticeKind> = new Set([
 
 /**
  * 路由用：背景跑（`waitUntil`），沒有 ExecutionContext（測試）時才等它跑完。
- * 一律在業務寫入（含 `schedule_changes`）成功之後呼叫。課堂換了時段的，順帶補發請假通知。
+ * 一律在業務寫入（含 `schedule_changes`）成功之後呼叫。課堂換了時段的，順帶更新請假通知。
  */
 export async function queueScheduleChangeNotice(
   c: Context<AppEnv>,
@@ -666,6 +666,6 @@ export async function queueScheduleChangeNotice(
   else await job;
   await queueLeavesOnSessions(
     c,
-    rows.filter((r) => MAY_ENTER_LEAVE.has(r.change_type)).map((r) => r.session_id),
+    rows.filter((r) => CHANGES_SLOT.has(r.change_type)).map((r) => r.session_id),
   );
 }

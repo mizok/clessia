@@ -10,6 +10,8 @@ import { BORROW_SEED_ADMIN, SEED_STAFF_USER } from '../test-utils/seed-borrow';
 /**
  * **先請假、後來才有課落進假期 → 那堂的老師也要收到請假通知**（#3307），對真的本機 DB 跑。
  *
+ * 反過來，課從假期裡搬出去 → 收過請假通知的老師要收到「不請假了，會來上課」（#3409）。
+ *
  * 會讓課堂出現在新時段的入口每一個都走真的端點：加開、整批產生、從某日起改時段、單堂與批次調課、兩支改時間、兩支復課。
  */
 
@@ -343,5 +345,140 @@ run('假期裡後來才有的課，補發請假通知（#3307）', () => {
       { orgId: ctx.orgId, actorUserId: ctx.userId, sessionIds: [id] },
     );
     expect(await notices()).toEqual([]);
+  });
+
+  const rerun = async () => {
+    const rows = await q<{ id: string }>('select id from sessions where org_id = $1', [ctx.orgId]);
+    await notifyLeavesOnSessions(
+      createServiceClientFromEnv({ SUPABASE_URL: URL!, SUPABASE_SECRET_KEY: KEY! } as never),
+      { orgId: ctx.orgId, actorUserId: ctx.userId, sessionIds: rows.map((r) => r.id) },
+    );
+  };
+  const asked = (d: string, who = '王小明') => `${who}（甲班）請假 ${md(d)}`;
+  const coming = (d: string, who = '王小明') => `${who}（甲班）${md(d)}不請假了，會來上課`;
+  const D5 = day(5);
+  const afternoon = { startTime: '18:00', endTime: '19:00' };
+
+  it.each<[string, Record<string, unknown>, string, (id: string) => Promise<unknown>]>([
+    ['單堂調課', {}, D5, (id) => move(id, D5)],
+    [
+      '批次調課',
+      {},
+      D5,
+      (id) => send('PATCH', '/sessions/batch-reschedule', batch([id], { dayOffset: 3 })),
+    ],
+    [
+      '批次改時間（課表）',
+      afternoon,
+      D2,
+      (id) => send('PATCH', '/sessions/batch-update-time', batch([id], evening)),
+    ],
+    [
+      '批次改時間（班級頁）',
+      afternoon,
+      D2,
+      (id) =>
+        send('PATCH', `/classes/${fx.klass}/sessions/batch-update-time`, batch([id], evening)),
+    ],
+  ])('%s把課搬出假期：老師收到會來上課、原通知標已取消；重跑 0 則', async (_n, window, to, act) => {
+    const id = await session(D2);
+    await leave(D2, D2, window);
+    expect(await notices()).toEqual([asked(D2)]);
+    await q('update notifications set read_at = now() where org_id = $1', [ctx.orgId]);
+    await act(id);
+    const after = [`已取消：${asked(D2)}`, coming(to)].sort();
+    expect((await notices()).sort()).toEqual(after);
+    // 原通知只改內容，已讀與推播狀態留著
+    expect(
+      await q(
+        `select payload->>'title' as title, push_status::text from notifications
+          where org_id = $1 and read_at is not null`,
+        [ctx.orgId],
+      ),
+    ).toEqual([{ title: `已取消：${asked(D2)}`, push_status: 'skipped' }]);
+    await rerun();
+    expect((await notices()).sort()).toEqual(after);
+  });
+
+  it('搬出去、搬回來、再搬出去：每一次都通知', async () => {
+    const id = await session(D2);
+    await leave(D2, D2);
+    await move(id, D5);
+    await move(id, D2);
+    await move(id, D5);
+    const cancelled = `已取消：${asked(D2)}`;
+    expect((await notices()).sort()).toEqual([cancelled, cancelled, coming(D5), coming(D5)].sort());
+  });
+
+  it('一次搬兩個人的假：一人一則；一則涵蓋兩堂、只搬出一堂時原通知不標取消', async () => {
+    const id = await session(D2);
+    await session(day(3));
+    await leave(D2, day(3));
+    await leave(D2, D2, { studentId: fx.mei });
+    await move(id, D5);
+    expect((await notices()).sort()).toEqual(
+      [
+        `${asked(D2)} 等 2 堂`,
+        `已取消：${asked(D2, '陳小美')}`,
+        coming(D5),
+        coming(D5, '陳小美'),
+      ].sort(),
+    );
+  });
+
+  it('兩個人各請一天，兩堂一起搬出去：各自只講自己請過假的那堂', async () => {
+    const ids = [await session(D2), await session(day(3))];
+    await leave(D2, D2);
+    await leave(day(3), day(3), { studentId: fx.mei });
+    await send('PATCH', '/sessions/batch-reschedule', batch(ids, { dayOffset: 3 }));
+    expect((await notices()).sort()).toEqual(
+      [
+        `已取消：${asked(D2)}`,
+        `已取消：${asked(day(3), '陳小美')}`,
+        coming(D5),
+        coming(day(6), '陳小美'),
+      ].sort(),
+    );
+  });
+
+  it('同一堂兩個人請假，搬完只有一人的假蓋不到：另一人的通知不動', async () => {
+    const id = await session(D2);
+    await leave(D2, D5);
+    await leave(D2, D2, { studentId: fx.mei });
+    await move(id, D5);
+    expect((await notices()).sort()).toEqual(
+      [asked(D2), `已取消：${asked(D2, '陳小美')}`, coming(D5, '陳小美')].sort(),
+    );
+  });
+
+  it('勾堂次的假跟著課走：不發', async () => {
+    const id = await session(D2);
+    await leave(D2, D2, { sessionIds: [id] });
+    await move(id, D5);
+    expect(await notices()).toEqual([asked(D2)]);
+  });
+
+  it('搬進同一人的另一張假：原通知標已取消，補發那張假的，不說會來', async () => {
+    const id = await session(D2);
+    await leave(D2, D2);
+    await leave(D5, D5);
+    await move(id, D5);
+    expect((await notices()).sort()).toEqual([`已取消：${asked(D2)}`, asked(D5)].sort());
+  });
+
+  it('新日期他已退班：只標已取消', async () => {
+    const id = await session(day(1));
+    await leave(day(1), day(1), { studentId: fx.hua });
+    expect(await notices()).toEqual([asked(day(1), '李小華')]);
+    await move(id, D5);
+    expect(await notices()).toEqual([`已取消：${asked(day(1), '李小華')}`]);
+  });
+
+  it('新時段已上完：只標已取消', async () => {
+    const id = await session(D2);
+    await leave(D2, D2);
+    await q('update sessions set session_date = $2 where id = $1', [id, day(-1)]);
+    await rerun();
+    expect(await notices()).toEqual([`已取消：${asked(D2)}`]);
   });
 });
