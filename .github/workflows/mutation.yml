@@ -1,0 +1,244 @@
+name: mutation
+
+# 審核席的突變＋「併最新 main 後的全部契約」（#3456），原本在本機跑，把 CPU 吃光。
+# 只能手動觸發：tools/reviewer-merge/cimut.py 送出、等結果、印總表。推送不會跑。
+#
+# 會執行 PR 的程式，所以：
+# - 跑 PR 程式的 job 只有 contents: read、不帶 secret、不把 token 留在 git 設定裡；貼留言的 job 不碰 PR 程式
+# - 輸入一律經 env 進 shell，不寫進 run: 的字串
+# - setup-node 不開 cache：這支從 main 觸發，PR 程式若寫得進 main 的快取，之後 main 的 CI 會吃到
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR 編號
+        required: true
+        type: string
+      sha:
+        description: 要驗的 head（40 碼）
+        required: true
+        type: string
+      plan:
+        description: 突變清單（cimut.py 壓縮好的；空的＝只跑全部契約）
+        required: false
+        type: string
+      tag:
+        description: cimut.py 用來找到這次 run
+        required: false
+        type: string
+
+run-name: '突變 #${{ inputs.pr }} ${{ inputs.tag }}'
+
+# 同一張 PR 重送時取消前一次
+concurrency:
+  group: mutation-${{ inputs.pr }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  # 跟 verify.yml、migrate.yml 同一個數字（harness 的 supabase-cli-pin）
+  SUPABASE_CLI_VERSION: 2.119.0
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      kinds: ${{ steps.plan.outputs.kinds }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+      main: ${{ steps.plan.outputs.main }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # 已推分支不准 force push，所以 PR 的 commit 清單就是「目前與曾經的 head」
+      - name: SHA 是這張 PR 的 commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo '::error::PR 編號不對'; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::SHA 要 40 碼小寫十六進位'; exit 1; }
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '.[].sha' > shas.txt
+          grep -qx "$SHA" shas.txt || { echo "::error::$SHA 不是 #$PR 的 commit"; exit 1; }
+
+      # 三個 job 併同一顆 main，結果才能放在一起看
+      - name: 解開清單、定下要併的 main
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          mkdir plan
+          kinds=$(python3 tools/reviewer-merge/cimut.py unpack plan)
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          {
+            echo "kinds=$kinds"
+            # 契約那個 job 一定跑：沒有契約突變時，也要跑併 main 後的全部契約
+            echo "jobs=$(jq -c '. + ["contract"] | unique' <<<"$kinds")"
+            echo "main=$main"
+          } >> "$GITHUB_OUTPUT"
+          echo "突變：$kinds；併 main $main"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: plan
+          if-no-files-found: ignore
+
+  run:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.kind == 'web' && 120 || matrix.kind == 'contract' && 60 || 30 }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    name: ${{ matrix.kind }}
+    env:
+      KIND: ${{ matrix.kind }}
+    steps:
+      # 工具用觸發那個分支（main）的，不用 PR 裡的
+      - uses: actions/checkout@v4
+        with:
+          path: tool
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 併 main
+        working-directory: pr
+        env:
+          MAIN_SHA: ${{ needs.plan.outputs.main }}
+        run: |
+          git config user.name ci
+          git config user.email ci@localhost
+          git merge -q --no-edit "$MAIN_SHA"
+          git log -1 --format='併後 %H'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm ci
+        working-directory: pr
+
+      - run: npm ci
+        working-directory: pr/apps/api
+
+      - uses: actions/download-artifact@v4
+        if: contains(fromJSON(needs.plan.outputs.kinds), matrix.kind)
+        with:
+          name: plan
+          path: plan
+
+      - uses: supabase/setup-cli@v1
+        if: matrix.kind == 'contract'
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+
+      # migration 與種子資料都是 PR 這顆的；排除的服務同 verify.yml 的 api-contract
+      - name: supabase start（精簡）
+        if: matrix.kind == 'contract'
+        working-directory: pr
+        run: |
+          ../tool/tools/ci/supabase-up.sh start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          eval "$(supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|DB_URL)=')"
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "DATABASE_URL=$DB_URL"
+            echo 'CONTRACT_REQUIRED=1'
+            echo 'MUT_RESET_DB=supabase db reset'
+          } >> "$GITHUB_ENV"
+
+      - name: 突變
+        if: contains(fromJSON(needs.plan.outputs.kinds), matrix.kind)
+        run: |
+          mkdir -p out
+          python3 tool/tools/reviewer-merge/mut.py pr "$KIND" "$(cat "plan/$KIND.specs")" "plan/$KIND.json" "out/$KIND.result.json"
+
+      - name: 併 main 後的全部契約
+        if: ${{ !cancelled() && matrix.kind == 'contract' && env.DATABASE_URL != '' }}
+        working-directory: pr/apps/api
+        run: |
+          mkdir -p ../../../out
+          set -o pipefail
+          code=0
+          npx vitest run --config vitest.contract.config.mts 2>&1 | tee ../../../full.log || code=$?
+          sum=$(sed 's/\x1b\[[0-9;]*m//g' ../../../full.log | grep -E '^ *(Test Files|Tests|Errors) +[0-9]' | tr -s ' ' | paste -sd';' -)
+          [ "$code" = 0 ] && echo "綠（$sum）" > ../../../out/full.txt || echo "紅（$sum）" > ../../../out/full.txt
+          exit "$code"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: result-${{ matrix.kind }}
+          path: out
+          if-no-files-found: ignore
+
+  report:
+    needs: [plan, run]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: result
+          merge-multiple: true
+
+      - name: 總表（依突變名合併三個 job）
+        env:
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+          MAIN_SHA: ${{ needs.plan.outputs.main }}
+          EXPECTED: ${{ needs.plan.outputs.kinds }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p result
+          python3 tools/reviewer-merge/cimut.py report result > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: report.md
+
+  comment:
+    needs: report
+    if: ${{ !cancelled() && needs.report.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: report
+
+      - name: 貼到 PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body-file report.md
