@@ -319,6 +319,28 @@ describe('LeavePage', () => {
     expect(leaveServiceMock.delete).toHaveBeenCalledWith(activeRecord.id, 'truncate');
   });
 
+  // R11（擁有者 12-24）：刪的人自己有財務權限時 API 才帶 brokenStreaks
+  it('刪假拆掉了已處理的連續請假段：成功提示之外再當場提示一則 warn', () => {
+    const add = vi.spyOn(messageService, 'add');
+    leaveServiceMock.delete.mockReturnValueOnce(
+      of({ brokenStreaks: [{ firstDay: '2026-12-28', lastDay: '2026-12-30' }] }) as never,
+    );
+    component['confirmDelete'](activeRecord);
+    confirms[0]!.close(true);
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'warn', summary: '連續請假不成立了' }),
+    );
+    add.mockRestore();
+  });
+
+  it('刪假沒有拆掉段：不出 warn', () => {
+    const add = vi.spyOn(messageService, 'add');
+    component['confirmDelete'](activeRecord);
+    confirms[0]!.close(true);
+    expect(add).not.toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn' }));
+    add.mockRestore();
+  });
+
   it('確認完全刪除後會以 full 模式呼叫刪除 API', () => {
     component['confirmDelete'](activeRecord);
     confirms[0]!.close(false);

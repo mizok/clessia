@@ -1,10 +1,35 @@
 <!-- #1732：連續請假可不收費。沒有達標段就整塊不畫 -->
-@if (streaks().length > 0) {
+@if (streaks().length > 0 || broken().length > 0) {
   <section
     class="flex flex-col gap-3 pb-4"
     aria-label="連續請假可不收費"
     data-testid="leave-streaks"
   >
+    @for (b of broken(); track b.id) {
+      <!-- R11：已處理的段被刪假或改短拆掉了——段不在了，不列出來的話通知點進來找不到東西 -->
+      <article
+        class="flex flex-col gap-3 rounded-md border border-warning-200 bg-warning-50 p-4"
+        data-testid="streak-broken"
+      >
+        <header class="flex flex-col gap-1">
+          <h3 class="m-0 text-base font-semibold text-warning-800">連續請假不成立了</h3>
+          <p class="m-0 text-md text-zinc-700">{{ brokenLine(b) }}</p>
+          <p class="m-0 text-md text-zinc-700">
+            先前依它調過的費用可能要改回，系統不會自動改。改好後按「收掉」。
+          </p>
+        </header>
+        <div>
+          <button
+            type="button"
+            class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-60"
+            [disabled]="busy() === b.id"
+            (click)="dismissBroken(b)"
+          >
+            收掉
+          </button>
+        </div>
+      </article>
+    }
     @for (streak of streaks(); track key(streak)) {
       @if (streak.review) {
         <details
@@ -60,6 +85,10 @@
         @for (day of streak.days; track day.date) {
           <li>
             <span class="tabular-nums">{{ dayLabel(day.date) }}</span>
+            @if (day.checkedIn) {
+              <!-- R10：到班卡不打斷連續請假，旁註讓人判斷（例如別校刷卡） -->
+              <span class="text-zinc-600" data-testid="streak-checked-in">· 有到班卡</span>
+            }
             @for (s of day.sessions; track s.sessionId) {
               <span class="text-zinc-600">
                 · {{ s.className }}
