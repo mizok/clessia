@@ -253,7 +253,9 @@ export class AcademyScoreEditorComponent implements OnInit {
 
   private toScoreRows(scores: AcademyScore[]): ScoreRow[] {
     const only = this.onlyClassIds();
-    const visible = only ? scores.filter((s) => s.classIds.some((id) => only.includes(id))) : scores;
+    const visible = only
+      ? scores.filter((s) => s.classIds.some((id) => only.includes(id)))
+      : scores;
     return visible.map((s) => ({
       studentId: s.studentId,
       studentName: s.studentName,

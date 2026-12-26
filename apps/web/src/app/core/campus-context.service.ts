@@ -1,4 +1,12 @@
-import { DestroyRef, Injectable, type Signal, computed, inject, signal, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Injectable,
+  type Signal,
+  computed,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { ReferenceDataService } from './reference-data.service';
 
 /** 人的頁面各分校人數（API `summary.campusCounts`，判準在後端 `lib/campus-scope.ts` 的 `campusChipCounts`） */

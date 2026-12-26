@@ -9,9 +9,21 @@
  * **要在點擊的同一個 tick 呼叫**，不然彈出視窗會被擋。回 false＝被擋了，呼叫端負責講。
  */
 export function printDoc(node: HTMLElement, title: string): boolean {
-  const win = window.open('', '_blank', 'width=820,height=1000');
+  const win = openPrintWindow();
   if (!win) return false;
+  fillPrintWindow(win, node, title);
+  return true;
+}
 
+/**
+ * 先開視窗、資料到了再填（退費證明要先向伺服器讀快照，#3505）：開視窗要在點擊的同一個 tick，
+ * 等 fetch 回來才開會被擋。讀失敗呼叫端要 `win.close()`。
+ */
+export function openPrintWindow(): Window | null {
+  return window.open('', '_blank', 'width=820,height=1000');
+}
+
+export function fillPrintWindow(win: Window, node: HTMLElement, title: string): void {
   win.document.title = title;
   const style = win.document.createElement('style');
   style.textContent = PRINT_STYLES;
@@ -24,7 +36,6 @@ export function printDoc(node: HTMLElement, title: string): boolean {
     win.print();
     win.close();
   }, 0);
-  return true;
 }
 
 /** 彈出視窗被擋時的提示（帳單詳情與收款結果共用） */
@@ -52,4 +63,6 @@ const PRINT_STYLES = `
   .print-doc__subtotal { font-size: 13px; font-weight: 600; text-align: right; margin-top: 8px; }
   .print-doc__note { font-size: 12px; color: #71717a; margin-top: 24px; }
   .print-doc__sign { margin-top: 48px; font-size: 13px; display: flex; justify-content: space-between; }
+  .print-doc__header { font-size: 13px; line-height: 1.7; margin-bottom: 16px; }
+  .print-doc__lines { font-size: 13px; line-height: 1.9; margin: 0 0 16px; padding-left: 20px; }
 `;

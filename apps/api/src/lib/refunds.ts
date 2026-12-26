@@ -746,6 +746,10 @@ export interface RefundOptions {
     readonly block: string | null;
     /** 退的錢記在作廢的舊單上（重開搬過來的）：撤回只能選「給了，家長要再繳」 */
     readonly moneyOnVoided: boolean;
+    /** 退費證明號碼（退到錢的才有；撤回選「還沒給」後仍顯示「第 N 號，已撤回」，#3505） */
+    readonly receiptNo: number | null;
+    /** 補印用；撤回選「還沒給」收款紀錄刪了＝null（不能再印） */
+    readonly paymentId: string | null;
   }>;
 }
 
@@ -842,6 +846,7 @@ export async function refundOptions(
 
   const { rows: acts } = await db.query(
     `select id, reason::text as reason, amount, created_at::text as created_at, revoked_at::text as revoked_at,
+            receipt_no, payment_id,
             exists (select 1 from public.payment_records p
                      where p.id = ra.payment_id and p.invoice_id <> ra.invoice_id) as money_on_voided
        from public.refund_actions ra where org_id = $1::uuid and invoice_id = $2::uuid
@@ -856,6 +861,8 @@ export async function refundOptions(
     created_at: string;
     revoked_at: string | null;
     money_on_voided: boolean;
+    receipt_no: number | null;
+    payment_id: string | null;
   }>) {
     const checked = a.revoked_at
       ? { block: 'already-revoked' as const }
@@ -867,6 +874,8 @@ export async function refundOptions(
       createdAt: a.created_at,
       revokedAt: a.revoked_at,
       moneyOnVoided: a.money_on_voided,
+      receiptNo: a.receipt_no,
+      paymentId: a.payment_id,
       block:
         'block' in checked && checked.block !== 'already-revoked' && checked.block !== 'not-found'
           ? REVOKE_BLOCK_MESSAGE[checked.block]

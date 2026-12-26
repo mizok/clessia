@@ -62,8 +62,7 @@ export const TEACHER_ROUTES: Routes = [
       ),
     data: { page: RoutesCatalog.TEACHER_GRADES_SCORE_ENTRY, teacher: true },
     canDeactivate: [
-      (component: { canDeactivate: () => boolean | Promise<boolean> }) =>
-        component.canDeactivate(),
+      (component: { canDeactivate: () => boolean | Promise<boolean> }) => component.canDeactivate(),
     ],
   },
   {

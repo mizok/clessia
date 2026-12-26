@@ -278,7 +278,12 @@ describe('老師端聯絡簿頁（#3122）', () => {
     await render([
       session({ sessionId: 'a', eventDate: '2026-12-18' }),
       session({ sessionId: 'b', eventDate: '2026-12-17' }),
-      session({ sessionId: 'c', eventDate: '2026-12-16', classId: 'c-3a', className: '國三數學 A 班' }),
+      session({
+        sessionId: 'c',
+        eventDate: '2026-12-16',
+        classId: 'c-3a',
+        className: '國三數學 A 班',
+      }),
     ]);
     expect(text()).toContain('3 堂還沒寫聯絡簿。');
 

@@ -85,8 +85,7 @@ export function toTeacherExamRow(
     expectedCount: exam.expectedCount,
     wholeExam: exam.classes.length > 1,
     closed: exam.status === 'closed',
-    pct:
-      exam.expectedCount > 0 ? Math.min(100, (exam.scoreCount / exam.expectedCount) * 100) : 0,
+    pct: exam.expectedCount > 0 ? Math.min(100, (exam.scoreCount / exam.expectedCount) * 100) : 0,
   };
 }
 
