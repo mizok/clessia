@@ -26,13 +26,6 @@ export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, str
   'recharged-since': '之後補收過其中一堂，不能撤回；要收回請用補收',
 };
 
-interface Topup {
-  readonly waiverId: string;
-  readonly delta: number;
-  readonly wasWhole: boolean;
-  readonly itemId: string;
-}
-
 interface Meal {
   readonly id: string;
   readonly itemId: string | null;
@@ -44,7 +37,6 @@ export interface RevokeTarget {
   readonly enrollment_id: string | null;
   readonly payment_id: string | null;
   readonly created_at: string;
-  readonly waiver_topups: readonly Topup[];
   readonly meals: readonly Meal[];
 }
 
@@ -62,7 +54,7 @@ export async function checkRevoke(
   if (inv.rows.length === 0) return { block: 'not-found' };
   const { rows } = await db.query(
     `select a.enrollment_id, a.payment_id, a.revoked_at, a.created_at::text as created_at,
-            a.waiver_topups, a.meals, a.after_withdrawal,
+            a.meals, a.after_withdrawal,
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
                        and b.id <> a.id and b.created_at >= a.created_at) as later
@@ -76,7 +68,6 @@ export async function checkRevoke(
         payment_id: string | null;
         revoked_at: string | null;
         created_at: string;
-        waiver_topups: Topup[];
         meals: Meal[];
         after_withdrawal: boolean;
         later: boolean;
@@ -100,12 +91,10 @@ export async function checkRevoke(
     )) as { rows: Array<{ withdrawn: boolean }> };
     if (e[0]?.withdrawn) return { block: 'withdrawn-since' };
   }
-  const topupIds = a.waiver_topups.map((t) => t.waiverId);
   const { rows: recharged } = await db.query(
     `select 1 from public.session_waivers
-      where org_id = $1::uuid and (refund_action_id = $2::uuid or id = any($3::uuid[]))
-        and recharged_at > $4::timestamptz limit 1`,
-    [orgId, actionId, topupIds, a.created_at],
+      where org_id = $1::uuid and refund_action_id = $2::uuid and recharged_at is not null limit 1`,
+    [orgId, actionId],
   );
   if (recharged.length > 0) return { block: 'recharged-since' };
   return { action: a };
@@ -128,7 +117,7 @@ export async function revokeRefundInTx(
   if ('block' in checked) return { status: 'blocked', block: checked.block };
   const a = checked.action;
 
-  // 這次新增的「不收」整列拿掉（堂數照數還回去）；補高的只減回這次補的
+  // 這次記的不收整列拿掉（堂數照數還回去），負明細一起刪
   const { rows: packs } = await db.query<{ session_pack_id: string; pack_count: number }>(
     `delete from public.session_waivers where org_id = $1::uuid and refund_action_id = $2::uuid
      returning session_pack_id, pack_count`,
@@ -138,14 +127,6 @@ export async function revokeRefundInTx(
     await db.query(
       'update public.session_packs set released_count = released_count - $3 where id = $1 and org_id = $2',
       [p.session_pack_id, orgId, p.pack_count],
-    );
-  }
-  for (const t of a.waiver_topups) {
-    await db.query(
-      `update public.session_waivers set amount = amount - $3, whole = $4,
-              adjustment_item_id = nullif(adjustment_item_id, $5::uuid)
-        where id = $1 and org_id = $2`,
-      [t.waiverId, orgId, t.delta, t.wasWhole, t.itemId],
     );
   }
   await db.query(

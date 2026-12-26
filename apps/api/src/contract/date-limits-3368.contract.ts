@@ -235,7 +235,7 @@ run('日期邊界（#3368）', () => {
         method: 'cash',
         note: '退班',
         paidAt: tomorrow,
-        expected: { lowerBy: 0, refund: 100 },
+        expected: { total: 0, netPaid: 100 },
       },
       'PAID_AT_IN_FUTURE',
       today,

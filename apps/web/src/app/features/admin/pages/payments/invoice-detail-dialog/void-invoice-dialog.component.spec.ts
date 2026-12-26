@@ -13,6 +13,7 @@ const NOTHING: VoidPreview = {
   removalBlocked: null,
   remaining: null,
   lastClassWithCard: false,
+  waived: 0,
 };
 const PENDING: VoidPreview = {
   ...NOTHING,
@@ -30,7 +31,6 @@ function mount(
   preview: VoidPreview | 'fail' = NOTHING,
   permissions = ['manage_finance', 'manage_students'],
   dueDate: string | null = '2027-03-20',
-  reopenTotal: () => unknown = () => of({ data: { total: 0 } }),
 ) {
   const inv = { id: 'inv-1', netPaid, items, dueDate };
   const voidInvoice = vi.fn(() =>
@@ -41,12 +41,11 @@ function mount(
   const voidPreview = vi.fn(() =>
     preview === 'fail' ? throwError(() => new Error('x')) : of({ data: preview }),
   );
-  const previewReopen = vi.fn(reopenTotal);
   const close = vi.fn();
   TestBed.configureTestingModule({
     imports: [VoidInvoiceDialogComponent],
     providers: [
-      { provide: InvoicesService, useValue: { voidInvoice, voidPreview, previewReopen } },
+      { provide: InvoicesService, useValue: { voidInvoice, voidPreview } },
       { provide: SystemClockService, useValue: { todayTaipei: () => '2027-03-10' } },
       {
         provide: AuthService,
@@ -101,7 +100,6 @@ function mount(
     text,
     voidInvoice,
     voidPreview,
-    previewReopen,
     close,
   };
 }
@@ -353,20 +351,22 @@ describe('VoidInvoiceDialog', () => {
     expect(voidPreview).toHaveBeenCalledTimes(2);
   });
 
-  // #3434 二讀第 4 點：「不收」寫的明細重開時照新學費重算，不給改；合計用伺服器算的
-  it('有不收的明細：那筆不給改、標「照新的學費重算」；合計顯示伺服器算的，改學費就重算', () => {
+  // #3434（擁有者 12-27）：少收、補收的明細重開時照抄、不給改；合計＝畫面上的金額＋照抄的
+  it('有少收的明細：那筆不給改、標「照抄到新帳單」；合計算進去，改學費跟著變；送出不帶它', () => {
     const items = [
       { id: 'i1', type: 'tuition', amount: 3000, className: '國一數學' },
-      { id: 'w1', type: 'adjustment', amount: -750, note: '不收的堂', waiverRole: 'waive' },
+      { id: 'w1', type: 'adjustment', amount: -750, note: '少收', waiverRole: 'waive' },
     ];
-    const totals = [of({ data: { total: 2250 } }), of({ data: { total: 1800 } })];
-    const m = mount(0, items, undefined, PENDING, undefined, undefined, () => totals.shift());
+    const m = mount(0, items, undefined, PENDING);
     expect(m.el.querySelectorAll('[data-testid="reopen-items"] p-inputnumber')).toHaveLength(1);
-    expect(m.text('reopen-fixed')).toContain('照新的學費重算，不能改');
+    expect(m.text('reopen-fixed')).toContain('照抄到新帳單，不能改');
     expect(m.text('reopen-total')).toBe('新帳單合計 2,250 元');
     m.setAmount('i1', 2400);
-    expect(m.previewReopen).toHaveBeenLastCalledWith('inv-1', [{ itemId: 'i1', amount: 2400 }]);
-    expect(m.text('reopen-total')).toBe('新帳單合計 1,800 元');
+    expect(m.text('reopen-total')).toBe('新帳單合計 1,650 元');
+    m.setAmount('i1', 700);
+    expect(m.text('reopen-total')).toBe('合計不能小於 0');
+    expect(m.btn('作廢並重開').disabled).toBe(true);
+    m.setAmount('i1', 2400);
     m.type('開錯了');
     m.btn('作廢並重開').click();
     expect(m.voidInvoice).toHaveBeenCalledWith('inv-1', '開錯了', {
@@ -375,23 +375,16 @@ describe('VoidInvoiceDialog', () => {
     });
   });
 
-  it('伺服器說扣完不收會小於 0：寫出原因、不能送', () => {
-    const items = [
-      { id: 'i1', type: 'tuition', amount: 3000, className: '國一數學' },
-      { id: 'w1', type: 'adjustment', amount: -3000, note: '不收的堂', waiverRole: 'waive' },
-    ];
-    const m = mount(0, items, undefined, PENDING, undefined, undefined, () =>
-      throwError(() => ({ error: { error: '重開的金額不對，扣掉不收的堂之後不能小於 0' } })),
-    );
-    m.type('開錯了');
-    expect(m.text('reopen-total')).toBe('重開的金額不對，扣掉不收的堂之後不能小於 0');
-    expect(m.btn('作廢並重開').disabled).toBe(true);
-  });
-
-  it('沒有不收的明細：合計照畫面上的金額算，不問伺服器', () => {
-    const m = mount(0, ITEMS, undefined, PENDING);
-    expect(m.text('reopen-total')).toBe('新帳單合計 2,500 元');
-    expect(m.previewReopen).not.toHaveBeenCalled();
+  it('作廢不重開：寫之前少收的會取消、重開後要再填；選他不報了也寫；沒少收不寫', () => {
+    const plain = mount(0, ITEMS, undefined, { ...NOTHING, waived: 750 });
+    expect(plain.text('void-waived')).toBe('之前少收的 750 元也會取消，重開帳單後要再填。');
+    TestBed.resetTestingModule();
+    const remove = mount(0, ITEMS, undefined, { ...PENDING, waived: 750 });
+    expect(remove.text('void-waived')).toBeUndefined();
+    remove.pick('remove');
+    expect(remove.text('void-waived')).toBe('之前少收的 750 元也會取消，重開帳單後要再填。');
+    TestBed.resetTestingModule();
+    expect(mount(0, ITEMS).text('void-waived')).toBeUndefined();
   });
 
   it('單純作廢：月繳寫「要到開帳選那個月重開」，已退班的寫「作廢後不會再開」', () => {

@@ -46,7 +46,7 @@ export function toInvoiceResponse(row: Record<string, unknown>) {
     // 期繳明細的期名（12-11 帳單詳情重排）：說明欄寫期名，不寫期間 id；月繳、餐費等 null
     billingPeriodName: (item['billing_periods'] as { name?: string } | null)?.name ?? null,
     // 「不收」寫的明細（#3434）：作廢重開時不照抄、照新學費重算，所以重開視窗不給改
-    waiverRole: (item['waiver_role'] as 'waive' | 'topup' | 'recharge' | null) ?? null,
+    waiverRole: (item['waiver_role'] as 'waive' | 'recharge' | null) ?? null,
   }));
 
   const payments = rawPayments.map((payment) => ({

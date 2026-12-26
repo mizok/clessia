@@ -43,7 +43,7 @@ import { lastContactAtByStudent } from '../lib/last-contact';
 import { pendingReportInvoiceIds, pendingReportsByInvoice } from '../lib/payment-reports';
 import { hasPermission } from '../lib/permissions';
 import { REMOVAL_BLOCK_MESSAGE } from '../lib/remove-enrollment';
-import { previewReopen, previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
+import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
 import { withTx } from '../lib/pg-tx';
 import {
@@ -100,8 +100,8 @@ const InvoiceItemSchema = z
       .nullable(),
     /** 期繳明細的收費期間名；月繳、餐費等是 null */
     billingPeriodName: z.string().nullable(),
-    /** 「不收」寫的明細（不收、補免、補收）；作廢重開時照新學費重算，不能手改（#3434） */
-    waiverRole: z.enum(['waive', 'topup', 'recharge']).nullable(),
+    /** 少收、補收寫的明細；作廢重開時照抄，不能手改（#3434） */
+    waiverRole: z.enum(['waive', 'recharge']).nullable(),
   })
   .openapi('InvoiceItem');
 
@@ -1533,7 +1533,7 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              // 退費改走 POST /:id/refunds（先問原因、金額由系統算，#3434）
+              // 退費改走 POST /:id/refunds（先問原因、少收多少由財務填，#3434）
               kind: z.literal('payment').optional(),
               // 金額恆正，正負由 kind 決定
               amount: z.number().int().positive(),
@@ -2034,6 +2034,8 @@ app.openapi(
                 /** 「他不報了」之後這張單還留著的金額；null＝整張作廢 */
                 remaining: z.number().nullable(),
                 lastClassWithCard: z.boolean(),
+                /** 作廢不重開會一起取消的少收 */
+                waived: z.number(),
               }),
             }),
           },
@@ -2060,63 +2062,6 @@ app.openapi(
         },
       },
       200,
-    );
-  },
-);
-
-// POST /api/invoices/:id/void-preview/reopen —— 作廢重開視窗的合計（#3434）：「不收」照新學費重算，
-// 前端算不出來；在交易裡真的重開一次再回滾（lib/void-invoice previewReopen），什麼都不寫
-app.openapi(
-  createRoute({
-    method: 'post',
-    path: '/{id}/void-preview/reopen',
-    tags: ['Invoices'],
-    summary: '作廢重開前：照改過的金額，新帳單合計多少（不寫）',
-    request: {
-      params: z.object({ id: DbUuidSchema }),
-      body: {
-        content: {
-          'application/json': {
-            schema: z.object({
-              amounts: z
-                .array(z.object({ itemId: DbUuidSchema, amount: z.number().int() }))
-                .max(100),
-            }),
-          },
-        },
-      },
-    },
-    responses: {
-      200: {
-        description: '成功',
-        content: {
-          'application/json': { schema: z.object({ data: z.object({ total: z.number() }) }) },
-        },
-      },
-      400: { description: '金額不對', content: { 'application/json': { schema: ErrorSchema } } },
-      404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
-      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
-    },
-  }),
-  async (c) => {
-    const { id } = c.req.valid('param');
-    const { amounts } = c.req.valid('json');
-    if (!(await findScopedInvoice(c, id, 'id'))) {
-      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
-    }
-    const pool = getAuth(c).pool;
-    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    const r = await previewReopen(pool, {
-      orgId: c.get('orgId'),
-      userId: c.get('userId'),
-      invoiceId: id,
-      today: getCurrentTaipeiDateString(),
-      amounts: Object.fromEntries(amounts.map((a) => [a.itemId, a.amount])),
-    });
-    if (r.status === 'ok') return c.json({ data: { total: r.total } }, 200);
-    return c.json(
-      { error: '重開的金額不對，扣掉不收的堂之後不能小於 0', code: 'BAD_AMOUNTS' },
-      400,
     );
   },
 );
@@ -2190,7 +2135,7 @@ app.openapi(
 // ============================================================
 // 退費先問原因（#3434 R22，擁有者 12-26 定案）：試算、送出、撤回、補收、視窗要的選項
 //
-// 金額由系統算、不能手動改；送出時在鎖住帳單之後重算（lib/refunds.ts）。「不來了」不走這裡，前端開退班視窗。
+// 少收多少由財務填，系統只做減法；送出時鎖住帳單、比對應收已繳後重算（lib/refunds.ts）。「不來了」不走這裡，前端開退班視窗。
 // 整支 /api/invoices 已要 manage_finance；分校範圍照 findScopedInvoice（範圍外＝404）。
 // ============================================================
 
@@ -2210,6 +2155,8 @@ const RefundRequestSchema = z.object({
   sessionNotes: z.record(z.string(), z.string().max(200)).optional(),
   packCount: z.number().int().positive().optional(),
   itemId: DbUuidSchema.optional(),
+  /** 少收多少（已繳清＝退多少）；勾堂、堂數制、教材都要填（擁有者 12-27：財務自己填） */
+  amount: z.number().int().optional(),
 });
 
 const REFUND_ERROR: Record<RefundError, { status: 400 | 404 | 409; error: string }> = {
@@ -2218,20 +2165,18 @@ const REFUND_ERROR: Record<RefundError, { status: 400 | 404 | 409; error: string
   'pick-enrollment': { status: 400, error: '這張帳單有好幾班，請先選退哪一班' },
   'not-overpaid': { status: 409, error: '這張帳單沒有多繳' },
   'overpaid-only': { status: 409, error: '這張帳單有多繳，請先退多繳的部分' },
-  ended: { status: 409, error: '已經退班，只能退教材、餐費，或收錯了全退' },
   'still-enrolled': { status: 409, error: '還在班上，請選退費的原因' },
   'nothing-paid': { status: 409, error: '這張帳單還沒收過錢' },
-  'nothing-picked': { status: 400, error: '請選要不收的堂或要退的項目' },
-  'session-not-pickable': { status: 409, error: '出席的、還沒到的課不能勾' },
+  'nothing-picked': { status: 400, error: '請選要退的項目' },
+  'amount-required': { status: 400, error: '請填金額，要大於 0 的整數' },
+  'amount-exceeds': { status: 409, error: '超過上限（這班在這張帳單剩下的學費，或那一項的錢）' },
+  'pack-count-required': { status: 400, error: '堂數制要填退幾堂' },
+  'session-not-pickable': { status: 409, error: '這堂已經記過不收，不能再勾' },
   'session-class-cancel': { status: 409, error: '停課的堂到停課名單改' },
-  'note-required': { status: 400, error: '請假、缺席的堂勾了要寫原因' },
   'pack-exceeds': { status: 409, error: '超過這張帳單剩下的堂數' },
-  'item-not-refundable': { status: 409, error: '這一項不能退（餐費只能退還沒吃的）' },
-  stale: { status: 409, error: '金額剛剛變了（有人改過這張帳單），請看過新的金額再送出' },
+  'item-not-refundable': { status: 409, error: '這一項不能退（退過了，或餐費只能退還沒吃的）' },
+  stale: { status: 409, error: '帳單剛剛變了（有人收款或改過），請看過新的金額再送出' },
   'no-tuition': { status: 409, error: '這張帳單沒有這班的學費' },
-  'multi-period': { status: 409, error: '這張帳單有好幾期的學費，請到帳單上加折扣' },
-  'no-period': { status: 409, error: '這筆學費沒有寫是哪一期，算不出一堂多少，請到帳單上加折扣' },
-  'no-sessions': { status: 409, error: '這一期沒有排課，算不出一堂多少' },
 };
 
 const refundErrorResponse = (c: Context<AppEnv>, e: RefundError) =>
@@ -2351,7 +2296,7 @@ app.openapi(
     method: 'post',
     path: '/{id}/refunds',
     tags: ['Invoices'],
-    summary: '退費（先問原因、金額由系統算）',
+    summary: '退費（先問原因、少收多少由財務填）',
     request: {
       params: z.object({ id: DbUuidSchema }),
       body: {
@@ -2361,10 +2306,10 @@ app.openapi(
               method: z.enum(PAYMENT_METHODS),
               paidAt: z.string().date().optional(),
               note: z.string().max(500).optional(),
-              /** 畫面上試算出來的金額，伺服器重算不同就回 409 */
+              /** 畫面上看到的應收、已繳：送出時不同就回 409（視窗開著時有人收款或改帳） */
               expected: z.object({
-                lowerBy: z.number().int().nonnegative(),
-                refund: z.number().int().nonnegative(),
+                total: z.number().int(),
+                netPaid: z.number().int(),
               }),
             }),
           },

@@ -360,11 +360,11 @@ run('R5-7 家長回報已轉帳的路由', () => {
       await call('admin', 'POST', `/api/invoices/${invoiceId}/refunds/preview`, {
         reason: 'mistake',
       })
-    ).json()) as { data: { lowerBy: number; refund: number } };
+    ).json()) as { data: { total: number; netPaid: number } };
     return call('admin', 'POST', `/api/invoices/${invoiceId}/refunds`, {
       reason: 'mistake',
       method: 'cash',
-      expected: { lowerBy: seen.data.lowerBy, refund: seen.data.refund },
+      expected: { total: seen.data.total, netPaid: seen.data.netPaid },
     });
   };
 

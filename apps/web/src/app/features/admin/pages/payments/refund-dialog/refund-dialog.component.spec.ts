@@ -8,7 +8,7 @@ import { InvoicesService, type RefundOptions, type RefundPlan } from '@core/invo
 import { SystemClockService } from '@core/system-clock.service';
 import { RefundDialogComponent } from './refund-dialog.component';
 
-/** #3434 R22：退費先問原因、金額由系統算；同一個視窗撤回最近一筆、補收不收過的堂 */
+/** #3434 R22：退費先問原因、少收多少由財務填（擁有者 12-27）；同一個視窗撤回最近一筆、補收不收過的堂 */
 const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
   total: 3000,
   netPaid: 3000,
@@ -23,7 +23,7 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       startTime: '10:00',
       state: 'attended',
       waivedAmount: null,
-      pickable: false,
+      pickable: true,
       defaultOn: false,
       keptBefore: false,
       classCancel: false,
@@ -51,8 +51,9 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       classCancel: false,
     },
   ],
-  pricingError: null,
+  sessionsError: null,
   packRemaining: null,
+  feeLeft: 3000,
   items: [],
   actions: [],
   ...o,
@@ -126,8 +127,14 @@ describe('RefundDialogComponent（#3434）', () => {
     const button = (text: string) =>
       [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
     const total = () => el.querySelector('[data-testid="refund-total"]')?.textContent?.trim();
+    const fill = async (selector: string, value: string) => {
+      const input = el.querySelector<HTMLInputElement>(selector)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await settle();
+    };
     await settle();
-    return { el, service, open, close, add, settle, radios, pick, button, total };
+    return { el, service, open, close, add, settle, radios, pick, button, total, fill };
   }
 
   it('有多繳：只問退多繳的或收錯了，預設退多繳的；試算後底部寫退多少，送出帶 overpaid', async () => {
@@ -135,6 +142,7 @@ describe('RefundDialogComponent（#3434）', () => {
       options({ netPaid: 3500, overpaid: 500 }),
       plan({
         reason: 'overpaid',
+        netPaid: 3500,
         lowerBy: 0,
         refund: 500,
         lines: [{ label: '多繳的 500 元全部退回', amount: 500 }],
@@ -145,20 +153,20 @@ describe('RefundDialogComponent（#3434）', () => {
       reason: 'overpaid',
       enrollmentId: 'e1',
     });
-    expect(m.total()).toBe('退 500 元');
+    expect(m.total()).toBe('這次退 500 元');
     m.button('退費')!.click();
-    // 帶畫面上的金額：伺服器重算不同會擋
+    // 帶畫面上看到的應收、已繳：送出時不同會擋
     expect(m.service.refund).toHaveBeenCalledWith(
       'inv-1',
       expect.objectContaining({
         reason: 'overpaid',
         method: 'cash',
         paidAt: '2026-11-30',
-        expected: { lowerBy: 0, refund: 500 },
+        expected: { total: 3000, netPaid: 3500 },
       }),
     );
     expect(m.add).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: '已退費', detail: '退 500 元' }),
+      expect.objectContaining({ summary: '已退費', detail: '這次退 500 元' }),
     );
     expect(m.close).toHaveBeenCalledWith({ id: 'inv-1' });
   });
@@ -170,44 +178,55 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.button('關閉')).toBeTruthy();
   });
 
-  it('已退班：寫明只能退什麼，不給「有幾堂不收」與「他不來了」', async () => {
+  it('已退班：也能用同一格再退學費（退一部分學費），不給「他不來了」', async () => {
     const m = await mount(
       options({
         ended: 'withdrawn',
         items: [{ id: 'i1', type: 'misc', label: '講義', amount: 800 }],
       }),
     );
-    expect(m.el.textContent).toContain('已經退班了：只能退多繳的、教材或餐費，或收錯了全退。');
-    expect(m.radios('為什麼退')).toEqual(['退教材或餐費', '收錯了，全退']);
+    expect(m.el.textContent).toContain('已經退班了。');
+    expect(m.radios('為什麼退')).toEqual(['退一部分學費', '退教材或餐費', '收錯了，全退']);
   });
 
-  it('勾堂：出席的不能勾；缺席的勾了要寫原因，送出帶堂與原因；已不收的那堂可以補收', async () => {
+  it('少收填金額：沒填不試算；勾堂選填、只當紀錄；出席的也能勾，已記過不收的不能勾、可以補收', async () => {
     const m = await mount(options());
     await m.pick('為什麼退', '有幾堂不收');
+    // 已繳清寫「退多少」；上限是這班剩下的學費；上課狀況只列事實
+    expect(m.el.querySelector('label[for="refund-amount"]')?.textContent?.trim()).toBe('退多少');
+    expect(m.el.textContent).toContain('最多 3,000 元（這班在這張帳單剩下的學費）。');
+    expect(m.el.querySelector('[data-testid="refund-attendance"]')?.textContent?.trim()).toBe(
+      '這期排了 3 堂：出席 1 堂、缺席 1 堂、沒點名 1 堂',
+    );
+    expect(m.service.previewRefund).not.toHaveBeenCalled();
+    expect(m.button('退費')).toBeUndefined();
+
+    await m.fill('[data-testid="refund-amount"]', '700');
+    expect(m.service.previewRefund).toHaveBeenLastCalledWith('inv-1', {
+      reason: 'sessions',
+      enrollmentId: 'e1',
+      amount: 700,
+    });
     const boxes = [
       ...m.el.querySelectorAll<HTMLInputElement>(
         '[data-testid="refund-sessions"] input[type="checkbox"]',
       ),
     ];
-    expect(boxes.map((b) => b.disabled)).toEqual([true, false, true]);
+    expect(boxes.map((b) => b.disabled)).toEqual([false, false, true]);
     expect(m.el.querySelector('[data-testid="refund-sessions"]')?.textContent).toContain(
       '已不收 375 元',
     );
-
-    boxes[1]!.click();
-    await m.settle();
-    const note = m.el.querySelector<HTMLInputElement>('[aria-label="2026-11-04 不收的原因"]')!;
-    expect(note).toBeTruthy();
-    note.value = '生病';
-    note.dispatchEvent(new Event('input'));
+    boxes[0]!.click();
     await m.settle();
     expect(m.service.previewRefund).toHaveBeenLastCalledWith('inv-1', {
       reason: 'sessions',
       enrollmentId: 'e1',
-      sessionIds: ['s2'],
-      sessionNotes: { s2: '生病' },
+      amount: 700,
+      sessionIds: ['s1'],
     });
-    expect(m.total()).toBe('帳單減 375 元，退 375 元');
+    expect(m.total()).toBe('帳單減 375 元，這次退 375 元');
+    // 不再要逐堂寫原因
+    expect(m.el.querySelector('[aria-label$="不收的原因"]')).toBeNull();
 
     m.button('補收')!.click();
     await m.settle();
@@ -223,6 +242,59 @@ describe('RefundDialogComponent（#3434）', () => {
       enrollmentId: 'e1',
       sessionIds: ['s3'],
       note: '其實有來',
+    });
+  });
+
+  it('金額只收大於 0 的整數：0、小數當沒填，不試算', async () => {
+    const m = await mount(options());
+    await m.pick('為什麼退', '有幾堂不收');
+    for (const value of ['0', '1.5', '-3']) {
+      await m.fill('[data-testid="refund-amount"]', value);
+    }
+    expect(m.service.previewRefund).not.toHaveBeenCalled();
+  });
+
+  it('列不出這期的課（沒排課、手動開的帳單）：不給勾，寫直接填金額', async () => {
+    const m = await mount(options({ sessions: [], sessionsError: 'no-period' }));
+    await m.pick('為什麼退', '有幾堂不收');
+    expect(m.el.querySelector('[data-testid="refund-no-sessions"]')?.textContent?.trim()).toBe(
+      '這張帳單列不出這期的課，不用勾哪幾堂，直接填金額。',
+    );
+    expect(m.el.querySelector('[data-testid="refund-sessions"]')).toBeNull();
+    await m.fill('[data-testid="refund-amount"]', '500');
+    expect(m.service.previewRefund).toHaveBeenLastCalledWith('inv-1', {
+      reason: 'sessions',
+      enrollmentId: 'e1',
+      amount: 500,
+    });
+  });
+
+  it('教材填金額（上限那一項）；餐費照單價，不用填', async () => {
+    const m = await mount(
+      options({
+        items: [
+          { id: 'i1', type: 'misc', label: '講義', amount: 800 },
+          { id: 'i2', type: 'meal', label: '餐費（還沒吃的 2 份）', amount: 200 },
+        ],
+      }),
+    );
+    await m.pick('為什麼退', '退教材或餐費');
+    await m.pick('退哪一項', '講義');
+    expect(m.el.textContent).toContain('最多 800 元（這一項的錢）。');
+    expect(m.service.previewRefund).not.toHaveBeenCalled();
+    await m.fill('[data-testid="refund-amount"]', '500');
+    expect(m.service.previewRefund).toHaveBeenLastCalledWith('inv-1', {
+      reason: 'item',
+      enrollmentId: 'e1',
+      itemId: 'i1',
+      amount: 500,
+    });
+    await m.pick('退哪一項', '餐費');
+    expect(m.el.querySelector('[data-testid="refund-amount"]')).toBeNull();
+    expect(m.service.previewRefund).toHaveBeenLastCalledWith('inv-1', {
+      reason: 'item',
+      enrollmentId: 'e1',
+      itemId: 'i2',
     });
   });
 
@@ -255,18 +327,16 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.button('補收')).toBeFalsy();
   });
 
-  it('沒繳過錢也能不收、不列收錯了：底部寫「這次不會退錢」，主鈕是減帳單', async () => {
-    const m = await mount(options({ netPaid: 0 }), plan({ refund: 0 }));
+  it('沒繳過錢也能少收、不列收錯了：欄位寫「少收多少」，底部寫「這次退 0 元」，主鈕是減帳單', async () => {
+    const m = await mount(options({ netPaid: 0 }), plan({ netPaid: 0, refund: 0 }));
     // 沒收過錢就沒有「收錯了」可選
     expect(m.radios('為什麼退')).toEqual(['他不來了', '還會來，有幾堂不收']);
     await m.pick('為什麼退', '有幾堂不收');
-    m.el
-      .querySelectorAll<HTMLInputElement>(
-        '[data-testid="refund-sessions"] input[type="checkbox"]',
-      )[1]!
-      .click();
-    await m.settle();
-    expect(m.total()).toBe('帳單減 375 元，這次不會退錢');
+    expect(m.el.querySelector('label[for="refund-amount"]')?.textContent?.trim()).toBe(
+      '少收多少',
+    );
+    await m.fill('[data-testid="refund-amount"]', '375');
+    expect(m.total()).toBe('帳單減 375 元，這次退 0 元');
     expect(m.button('減帳單')).toBeTruthy();
     expect(m.el.querySelector('[aria-label="怎麼退"]')).toBeNull();
   });
@@ -332,7 +402,7 @@ describe('RefundDialogComponent（#3434）', () => {
     const refund = vi.fn().mockReturnValue(
       throwError(() => ({
         status: 409,
-        error: { error: '金額剛剛變了（有人改過這張帳單），請看過新的金額再送出' },
+        error: { error: '帳單剛剛變了（有人收款或改過），請看過新的金額再送出' },
       })),
     );
     const m = await mount(
@@ -344,7 +414,7 @@ describe('RefundDialogComponent（#3434）', () => {
     m.button('退費')!.click();
     await m.settle();
     expect(m.service.refundOptions).toHaveBeenCalledTimes(2);
-    expect(m.el.textContent).toContain('金額剛剛變了（有人改過這張帳單），請看過新的金額再送出');
+    expect(m.el.textContent).toContain('帳單剛剛變了（有人收款或改過），請看過新的金額再送出');
   });
 
   it('已退班還有多繳：送退班後退多繳（withdrawn），不是一般的退多繳', async () => {
@@ -358,7 +428,7 @@ describe('RefundDialogComponent（#3434）', () => {
     });
   });
 
-  it('堂數制：填退幾堂，試算與送出帶堂數', async () => {
+  it('堂數制：退幾堂、退多少錢兩格都填才試算，送出帶兩個', async () => {
     const m = await mount(
       options({
         enrollments: [{ id: 'e1', studentName: '小明', className: '國二數學', pack: true }],
@@ -369,19 +439,23 @@ describe('RefundDialogComponent（#3434）', () => {
     );
     await m.pick('為什麼退', '有幾堂不收');
     expect(m.el.textContent).toContain('這張還剩 6 堂，從最後買的那包收回。');
-    const count = m.el.querySelector<HTMLInputElement>('#refund-pack')!;
-    count.value = '2';
-    count.dispatchEvent(new Event('input'));
-    await m.settle();
+    await m.fill('#refund-pack', '2');
+    expect(m.service.previewRefund).not.toHaveBeenCalled();
+    await m.fill('[data-testid="refund-amount"]', '800');
     expect(m.service.previewRefund).toHaveBeenLastCalledWith('inv-1', {
       reason: 'sessions',
       enrollmentId: 'e1',
       packCount: 2,
+      amount: 800,
     });
     m.button('退費')!.click();
     expect(m.service.refund).toHaveBeenCalledWith(
       'inv-1',
-      expect.objectContaining({ packCount: 2, expected: { lowerBy: 800, refund: 800 } }),
+      expect.objectContaining({
+        packCount: 2,
+        amount: 800,
+        expected: { total: 3000, netPaid: 3000 },
+      }),
     );
   });
 
@@ -392,12 +466,13 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.close).toHaveBeenCalledWith('reload');
   });
 
-  it('停權期間的堂預設勾好，一打開就試算', async () => {
+  it('停權期間的堂預設勾好，填了金額就帶著試算', async () => {
     const o = options();
     const m = await mount(
       options({ sessions: o.sessions.map((s) => (s.id === 's2' ? { ...s, defaultOn: true } : s)) }),
     );
     await m.pick('為什麼退', '有幾堂不收');
+    await m.fill('[data-testid="refund-amount"]', '375');
     expect(m.service.previewRefund).toHaveBeenCalledWith(
       'inv-1',
       expect.objectContaining({ reason: 'sessions', sessionIds: ['s2'] }),

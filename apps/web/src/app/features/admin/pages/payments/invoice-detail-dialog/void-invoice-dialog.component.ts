@@ -1,12 +1,10 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { InputTextModule } from 'primeng/inputtext';
 import { TextareaModule } from 'primeng/textarea';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { catchError, map, of, Subject, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import {
@@ -100,6 +98,9 @@ export interface VoidDialogResult extends VoidResult {
               </label>
             </div>
           </div>
+          @if (choice() === 'remove' && waivedNote(); as note) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="void-waived">{{ note }}</p>
+          }
           @if (choice() === 'reopen') {
             <div class="flex flex-col gap-2" data-testid="reopen-items">
               @for (item of items; track item.id) {
@@ -126,14 +127,14 @@ export interface VoidDialogResult extends VoidResult {
                 >
                   <span class="min-w-0 text-base break-words text-zinc-900"
                     >{{ item.label }}
-                    <span class="block text-sm text-zinc-600">照新的學費重算，不能改</span></span
+                    <span class="block text-sm text-zinc-600">照抄到新帳單，不能改</span></span
                   >
                   <span class="text-right text-base text-zinc-900">{{ item.amountText }}</span>
                 </div>
               }
               <p
                 class="m-0 text-sm"
-                [class]="(newTotal() ?? 0) < 0 || totalError() ? 'text-error-700' : 'text-zinc-700'"
+                [class]="newTotal() < 0 ? 'text-error-700' : 'text-zinc-700'"
                 data-testid="reopen-total"
                 aria-live="polite"
               >
@@ -164,6 +165,9 @@ export interface VoidDialogResult extends VoidResult {
             </div>
           }
         } @else {
+          @if (waivedNote(); as note) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="void-waived">{{ note }}</p>
+          }
           @for (line of reissueNotes(); track line) {
             <p class="m-0 text-sm text-zinc-700" data-testid="void-reissue">{{ line }}</p>
           }
@@ -219,12 +223,13 @@ export class VoidInvoiceDialogComponent {
   private readonly preview = signal<VoidPreview | null>(null);
   protected readonly previewFailed = signal(false);
   protected readonly choice = signal<VoidPendingChoice['kind']>('reopen');
-  // 「不收」寫的明細不給改（#3434）：重開時照新學費重算，合計由伺服器算
+  // 少收、補收寫的明細照抄到新帳單、不給改（#3434，擁有者 12-27：不重算）
   protected readonly fixedItems = this.invoice.items
     .filter((item) => item.waiverRole)
     .map((item) => ({
       id: item.id,
-      label: item.note ?? '不收的堂',
+      amount: item.amount,
+      label: item.note ?? '少收',
       amountText: `${item.amount.toLocaleString('en-US')} 元`,
     }));
   protected readonly items = this.invoice.items
@@ -281,23 +286,23 @@ export class VoidInvoiceDialogComponent {
         : '',
     ].join('');
   });
-  protected readonly total = computed(() =>
-    Object.values(this.amounts()).reduce<number>((sum, amount) => sum + (amount ?? 0), 0),
-  );
-  /** 伺服器算的合計（有「不收」明細時）；null＝算中 */
-  private readonly serverTotal = signal<number | null>(null);
-  protected readonly totalError = signal<string | null>(null);
-  protected readonly newTotal = computed(() =>
-    this.fixedItems.length > 0 ? this.serverTotal() : this.total(),
+  protected readonly newTotal = computed(
+    () =>
+      Object.values(this.amounts()).reduce<number>((sum, amount) => sum + (amount ?? 0), 0) +
+      this.fixedItems.reduce((sum, item) => sum + item.amount, 0),
   );
   protected readonly totalNote = computed(() => {
-    const error = this.totalError();
-    if (error) return error;
     const total = this.newTotal();
-    if (total === null) return '算合計中…';
     if (total < 0) return '合計不能小於 0';
     if (total === 0) return '新帳單 0 元，不用收款，報名會直接變正式。';
     return `新帳單合計 ${total.toLocaleString('en-US')} 元`;
+  });
+  /** 作廢不重開：少收一起取消（#3434）。#3455 在這句後面接停權堂數 */
+  protected readonly waivedNote = computed(() => {
+    const waived = this.preview()?.waived ?? 0;
+    return waived > 0
+      ? `之前少收的 ${waived.toLocaleString('en-US')} 元也會取消，重開帳單後要再填。`
+      : null;
   });
 
   /** 沒重開的話之後怎麼收（#3434 反方席條件）：整批開帳才認得月份；已退班的不會再開 */
@@ -347,11 +352,8 @@ export class VoidInvoiceDialogComponent {
     if (!this.preview() || this.blocked() || this.reason().trim() === '') return false;
     if (this.pending().length === 0) return true;
     if (this.choice() === 'remove') return this.removeBlocked() === null;
-    const total = this.newTotal();
     return (
-      total !== null &&
-      total >= 0 &&
-      this.totalError() === null &&
+      this.newTotal() >= 0 &&
       Object.values(this.amounts()).every((amount) => amount !== null) &&
       this.dueProblem() === null
     );
@@ -361,38 +363,8 @@ export class VoidInvoiceDialogComponent {
     return this.choice() === 'reopen' ? '作廢並重開' : '移除報名';
   });
 
-  private readonly ask$ = new Subject<VoidPendingChoice | undefined>();
-
   constructor() {
     this.loadPreview();
-    this.ask$
-      .pipe(
-        // ponytail: 不 debounce，switchMap 取消上一個；打字太頻繁再加
-        switchMap((choice) =>
-          choice?.kind === 'reopen'
-            ? this.service.previewReopen(this.invoice.id, choice.amounts).pipe(
-                map((res) => ({ total: res.data.total, error: null })),
-                catchError((err: { error?: { error?: string } }) =>
-                  of({ total: null, error: err.error?.error ?? '算不出合計，請再試一次' }),
-                ),
-              )
-            : of(null),
-        ),
-        takeUntilDestroyed(),
-      )
-      .subscribe((res) => {
-        this.serverTotal.set(res?.total ?? null);
-        this.totalError.set(res?.error ?? null);
-      });
-    // 有「不收」明細才問伺服器；金額一改就重算
-    effect(() => {
-      if (this.fixedItems.length === 0 || this.choice() !== 'reopen' || this.pending().length === 0)
-        return;
-      const complete = Object.values(this.amounts()).every((amount) => amount !== null);
-      this.serverTotal.set(null);
-      this.totalError.set(null);
-      this.ask$.next(complete ? this.pendingChoice() : undefined);
-    });
   }
 
   protected loadPreview(): void {

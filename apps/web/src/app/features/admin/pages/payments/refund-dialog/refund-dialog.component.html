@@ -77,6 +77,27 @@
           </section>
         }
         @case ('sessions') {
+          @if (attendanceText(); as facts) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="refund-attendance">{{ facts }}</p>
+          }
+          <section class="flex flex-col gap-1">
+              <label class="text-md font-semibold text-zinc-700" for="refund-amount">{{
+                amountLabel()
+              }}</label>
+              <input
+                id="refund-amount"
+                type="number"
+                min="1"
+                [max]="o.feeLeft ?? 0"
+                inputmode="numeric"
+                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
+                aria-describedby="refund-amount-hint"
+                data-testid="refund-amount"
+                [ngModel]="amount()"
+                (ngModelChange)="setAmount($event)"
+              />
+              <p id="refund-amount-hint" class="m-0 text-sm text-zinc-600">最多 {{ money(o.feeLeft ?? 0) }}（這班在這張帳單剩下的學費）。</p>
+            </section>
           @if (pack()) {
             <section class="flex flex-col gap-1">
               <label class="text-md font-semibold text-zinc-700" for="refund-pack">退幾堂</label>
@@ -93,15 +114,15 @@
                 這張還剩 {{ o.packRemaining ?? 0 }} 堂，從最後買的那包收回。
               </p>
             </section>
-          } @else if (o.pricingError) {
-            <p class="m-0 text-base text-zinc-900" role="alert">
-              這張帳單算不出每堂多少錢，請改用加折扣。
+          } @else if (o.sessionsError) {
+            <p class="m-0 text-sm text-zinc-600" data-testid="refund-no-sessions">
+              這張帳單列不出這期的課，不用勾哪幾堂，直接填金額。
             </p>
           } @else {
             <section class="flex flex-col gap-1">
-              <h3 class="m-0 text-md font-semibold text-zinc-700">哪幾堂不收</h3>
+              <h3 class="m-0 text-md font-semibold text-zinc-700">哪幾堂不收（選填）</h3>
               <p class="m-0 text-sm text-zinc-600">
-                出席的、還沒到的不能勾；請假、缺席的勾了要寫原因。
+                只當紀錄，不影響金額；已經記過不收的堂不能再勾。
               </p>
               <ul class="m-0 flex list-none flex-col p-0" data-testid="refund-sessions">
                 @for (s of o.sessions; track s.id) {
@@ -145,17 +166,6 @@
                         <span class="text-sm text-zinc-600">之前決定不退</span>
                       }
                     </div>
-                    @if (picked().has(s.id) && needsNote(s.state)) {
-                      <input
-                        type="text"
-                        maxlength="200"
-                        class="ml-6 h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900"
-                        [attr.aria-label]="s.date + ' 不收的原因'"
-                        placeholder="為什麼不收（必填）"
-                        [ngModel]="notes()[s.id] ?? ''"
-                        (ngModelChange)="setNote(s.id, $event)"
-                      />
-                    }
                     @if (recharging() === s.id) {
                       <div
                         class="ml-6 flex flex-col gap-2 rounded-md bg-zinc-50 p-3"
@@ -223,9 +233,29 @@
               }
             </div>
             <p class="m-0 text-sm text-zinc-600">
-              教材雜項整項退；餐費只退明天以後的，連訂餐一起取消。
+              教材雜項填要退多少；餐費只退明天以後的，照單價，連訂餐一起取消。
             </p>
           </section>
+          @if (itemNeedsAmount() && selectedItem(); as selected) {
+            <section class="flex flex-col gap-1">
+              <label class="text-md font-semibold text-zinc-700" for="refund-amount">{{
+                amountLabel()
+              }}</label>
+              <input
+                id="refund-amount"
+                type="number"
+                min="1"
+                [max]="selected.amount"
+                inputmode="numeric"
+                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
+                aria-describedby="refund-item-amount-hint"
+                data-testid="refund-amount"
+                [ngModel]="amount()"
+                (ngModelChange)="setAmount($event)"
+              />
+              <p id="refund-item-amount-hint" class="m-0 text-sm text-zinc-600">最多 {{ money(selected.amount) }}（這一項的錢）。</p>
+            </section>
+          }
         }
       }
 
@@ -238,7 +268,7 @@
                 <span class="tabular-nums">{{ money(line.amount) }}</span>
               </p>
             }
-            <p class="m-0 text-sm text-zinc-600">金額由系統算；要多退或少退，另外加折扣或補收。</p>
+            <p class="m-0 text-sm text-zinc-600">退＝已收 −（應繳 − 少收），不會超過已收。</p>
           </section>
           @if (p.refund > 0) {
             <section class="flex flex-col gap-3">

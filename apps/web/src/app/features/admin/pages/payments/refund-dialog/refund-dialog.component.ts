@@ -56,11 +56,17 @@ const REASON_LABEL: Record<RefundReason, string> = {
 };
 
 const money = (n: number) => `${n.toLocaleString('en-US')} 元`;
+/** 金額、堂數只收大於 0 的整數；其他當沒填（API 也擋） */
+const positiveInt = (value: unknown): number | null => {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
 const messageOf = (err: unknown): string | null =>
   (err as { error?: { error?: string } } | null)?.error?.error ?? null;
 
 /**
- * 退費視窗（#3434 R22）：先問原因，金額由系統算、不能改；多退少退另加折扣或補收。
+ * 退費視窗（#3434 R22）：先問原因，少收多少由財務自己填（擁有者 12-27），系統只做減法；
+ * 勾哪幾堂選填、只當紀錄。
  * 同一個視窗也撤回最近一筆退費、補收之前不收的堂。從帳單詳情的〔退費〕開。
  */
 @Component({
@@ -88,8 +94,8 @@ export class RefundDialogComponent {
   protected readonly enrollmentId = signal<string | null>(null);
   protected readonly choice = signal<Choice | null>(null);
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
-  protected readonly notes = signal<Readonly<Partial<Record<string, string>>>>({});
   protected readonly packCount = signal<number | null>(null);
+  protected readonly amount = signal<number | null>(null);
   protected readonly itemId = signal<string | null>(null);
   protected readonly method = signal<PaymentMethod>('cash');
   protected readonly paidAt = signal(this.today);
@@ -133,31 +139,57 @@ export class RefundDialogComponent {
     () => this.options()?.enrollments.find((e) => e.id === this.enrollmentId())?.pack ?? false,
   );
 
-  /** 這張單現在能選的原因：有多繳先退多繳；已退班只剩教材餐費與收錯了 */
+  /** 這張單現在能選的原因：有多繳先退多繳；已退班的也能再退學費（填金額），只是不用開退班視窗 */
   protected readonly choices = computed((): ReadonlyArray<{ value: Choice; label: string }> => {
     const o = this.options();
     if (!o) return [];
     const list: Choice[] = [];
     if (o.overpaid > 0) list.push('overpaid');
-    else if (o.ended) list.push(...(o.items.length > 0 ? (['item'] as const) : []));
     else {
-      if (this.enrollmentId()) list.push('withdraw', 'sessions');
+      if (this.enrollmentId() && !o.ended) list.push('withdraw');
+      if (this.enrollmentId()) list.push('sessions');
       if (o.items.length > 0) list.push('item');
     }
     if (o.netPaid > 0) list.push('mistake');
     return list.map((value) => ({
       value,
-      label: value === 'overpaid' ? `退多繳的 ${money(o.overpaid)}` : CHOICE_LABEL[value],
+      label:
+        value === 'overpaid'
+          ? `退多繳的 ${money(o.overpaid)}`
+          : value === 'sessions' && o.ended
+            ? '退一部分學費'
+            : CHOICE_LABEL[value],
     }));
   });
 
   protected readonly endedNote = computed(() => {
     const ended = this.options()?.ended;
     if (!ended) return null;
-    return ended === 'withdrawn'
-      ? '已經退班了：只能退多繳的、教材或餐費，或收錯了全退。'
-      : '這班已經結束了：只能退多繳的、教材或餐費，或收錯了全退。';
+    return ended === 'withdrawn' ? '已經退班了。' : '這班已經結束了。';
   });
+
+  /** 已繳清寫「退多少」，沒繳清寫「少收多少」（存的都是帳單少收多少） */
+  protected readonly amountLabel = computed(() => {
+    const o = this.options();
+    return o && o.netPaid >= o.total ? '退多少' : '少收多少';
+  });
+
+  /** 上課狀況：只列事實，不列一堂多少錢（擁有者 12-27）。#3455 在後面接停權堂數 */
+  protected readonly attendanceText = computed(() => {
+    const sessions = this.options()?.sessions ?? [];
+    if (sessions.length === 0) return null;
+    const count = (state: RefundSessionState) => sessions.filter((s) => s.state === state).length;
+    const parts = (['attended', 'on_leave', 'absent', 'open', 'future'] as const)
+      .filter((state) => count(state) > 0)
+      .map((state) => `${STATE_LABEL[state]} ${count(state)} 堂`);
+    return `這期排了 ${sessions.length} 堂：${parts.join('、')}`;
+  });
+
+  protected readonly selectedItem = computed(
+    () => this.options()?.items.find((i) => i.id === this.itemId()) ?? null,
+  );
+  /** 教材雜項要填金額（上限那一項）；餐費照單價退沒吃的 */
+  protected readonly itemNeedsAmount = computed(() => this.selectedItem()?.type === 'misc');
 
   /** 送給 API 的那一份；還沒選齊就是 null */
   protected readonly request = computed((): RefundRequest | null => {
@@ -165,30 +197,29 @@ export class RefundDialogComponent {
     const choice = this.choice();
     if (!o || !choice || choice === 'withdraw') return null;
     const enrollmentId = this.enrollmentId() ?? undefined;
+    const amount = this.amount();
     switch (choice) {
       case 'overpaid':
         return { reason: o.ended ?? 'overpaid', enrollmentId };
       case 'mistake':
         return { reason: 'mistake', enrollmentId };
-      case 'item':
-        return this.itemId() ? { reason: 'item', enrollmentId, itemId: this.itemId()! } : null;
+      case 'item': {
+        const itemId = this.itemId();
+        if (!itemId) return null;
+        if (!this.itemNeedsAmount()) return { reason: 'item', enrollmentId, itemId };
+        return amount ? { reason: 'item', enrollmentId, itemId, amount } : null;
+      }
       case 'sessions': {
+        if (!amount) return null;
         if (this.pack()) {
           const n = this.packCount();
-          return n && n > 0 ? { reason: 'sessions', enrollmentId, packCount: n } : null;
+          return n ? { reason: 'sessions', enrollmentId, packCount: n, amount } : null;
         }
         const ids = [...this.picked()];
-        if (ids.length === 0) return null;
-        const notes = Object.fromEntries(
-          ids.filter((id) => this.notes()[id]?.trim()).map((id) => [id, this.notes()[id]!.trim()]),
-        );
-        return { reason: 'sessions', enrollmentId, sessionIds: ids, sessionNotes: notes };
+        return { reason: 'sessions', enrollmentId, amount, ...(ids.length ? { sessionIds: ids } : {}) };
       }
     }
   });
-
-  protected readonly needsNote = (state: RefundSessionState) =>
-    state === 'absent' || state === 'on_leave';
 
   protected readonly canSubmit = computed(
     () =>
@@ -205,7 +236,7 @@ export class RefundDialogComponent {
     if (!p || !this.request()) return null;
     const parts = [
       p.lowerBy > 0 ? `帳單減 ${money(p.lowerBy)}` : '',
-      p.refund > 0 ? `退 ${money(p.refund)}` : '這次不會退錢',
+      `這次退 ${money(p.refund)}`,
     ].filter(Boolean);
     return parts.join('，');
   });
@@ -231,7 +262,7 @@ export class RefundDialogComponent {
         this.plan.set(res?.data ?? null);
         this.asking.set(false);
       });
-    // 選的東西一變就重算（金額由系統算，畫面只顯示）
+    // 選的、填的一變就重算退多少（系統只做減法）
     effect(() => {
       const req = this.request();
       // saveError 不在這裡清：409 後重讀選項也會讓 request 重算，清了就看不到被擋的原因
@@ -249,8 +280,8 @@ export class RefundDialogComponent {
         this.options.set(data);
         this.enrollmentId.set(data.enrollmentId);
         this.picked.set(new Set(data.sessions.filter((s) => s.defaultOn).map((s) => s.id)));
-        this.notes.set({});
         this.packCount.set(null);
+        this.amount.set(null);
         const choices = this.choices();
         // 只剩一個能選就幫他選好；有多繳一定是退多繳
         if (!this.choices().some((c) => c.value === this.choice())) {
@@ -276,6 +307,7 @@ export class RefundDialogComponent {
   protected chooseItem(id: string): void {
     this.saveError.set(null);
     this.itemId.set(id);
+    this.amount.set(null);
   }
 
   protected toggle(id: string): void {
@@ -287,15 +319,14 @@ export class RefundDialogComponent {
     });
   }
 
-  protected setNote(id: string, text: string): void {
-    this.saveError.set(null);
-    this.notes.update((n) => ({ ...n, [id]: text }));
-  }
-
   protected setPackCount(value: string): void {
     this.saveError.set(null);
-    const n = Number(value);
-    this.packCount.set(Number.isInteger(n) && n > 0 ? n : null);
+    this.packCount.set(positiveInt(value));
+  }
+
+  protected setAmount(value: string): void {
+    this.saveError.set(null);
+    this.amount.set(positiveInt(value));
   }
 
   /** 他不來了：開退班視窗（退班視窗自己算清帳單、堂數、餐費），這個視窗關掉讓帳單重讀 */
@@ -321,7 +352,7 @@ export class RefundDialogComponent {
         method: this.method(),
         paidAt: this.paidAt(),
         note: this.note().trim() || undefined,
-        expected: { lowerBy: p.lowerBy, refund: p.refund },
+        expected: { total: p.total, netPaid: p.netPaid },
       })
       .subscribe({
         next: ({ data, refund }) => {
@@ -330,7 +361,7 @@ export class RefundDialogComponent {
             summary: refund.refund > 0 ? '已退費' : '已減帳單',
             detail: [
               refund.lowerBy > 0 ? `帳單減 ${money(refund.lowerBy)}` : '',
-              refund.refund > 0 ? `退 ${money(refund.refund)}` : '這次不會退錢',
+              `這次退 ${money(refund.refund)}`,
             ]
               .filter(Boolean)
               .join('，'),

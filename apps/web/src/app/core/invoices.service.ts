@@ -51,6 +51,8 @@ export interface VoidPreview {
   /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
   readonly remaining: number | null;
   readonly lastClassWithCard: boolean;
+  /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
+  readonly waived: number;
 }
 
 /** 待繳費的報名怎麼辦：重開一張（只帶改過的），或他不報了 */
@@ -136,8 +138,8 @@ export interface InvoiceItem {
   enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
-  /** 「不收」寫的明細（不收、補免、補收）：作廢重開時照新學費重算、不能手改（#3434） */
-  waiverRole?: 'waive' | 'topup' | 'recharge' | null;
+  /** 少收、補收寫的明細：作廢重開時照抄、不能手改（#3434） */
+  waiverRole?: 'waive' | 'recharge' | null;
 }
 
 export interface PaymentRecord {
@@ -346,7 +348,7 @@ export interface RecordPaymentResult {
   completedRequests?: PaymentSideEffectRow[];
 }
 
-/** 收款（退費改走 `refund()`：先問原因、金額由系統算，#3434） */
+/** 收款（退費改走 `refund()`：先問原因、少收多少由財務填，#3434） */
 export interface RecordPaymentInput {
   amount: number;
   method: PaymentMethod;
@@ -364,12 +366,13 @@ export type RefundReason =
 export interface RefundRequest {
   reason: RefundReason;
   enrollmentId?: string;
+  /** 選填：哪幾堂不收（只當紀錄） */
   sessionIds?: string[];
-  /** 請假、缺席的堂勾了要寫原因：堂 id → 原因 */
-  sessionNotes?: Record<string, string>;
   /** 堂數制：退幾堂 */
   packCount?: number;
   itemId?: string;
+  /** 少收多少（已繳清＝退多少），財務自己填（擁有者 12-27） */
+  amount?: number;
 }
 
 /** `attended` 出席、`future` 還沒上、`absent` 缺席、`on_leave` 請假、`open` 沒點名 */
@@ -396,8 +399,11 @@ export interface RefundOptions {
     /** 停課的堂：不能勾，到停課名單改 */
     classCancel: boolean;
   }>;
-  pricingError: string | null;
+  /** 列不出這期的堂（沒排課、手動開的帳單…）：不給勾，金額照樣能填 */
+  sessionsError: string | null;
   packRemaining: number | null;
+  /** 選的那班在這張帳單還剩的學費＝少收的上限 */
+  feeLeft: number | null;
   items: Array<{ id: string; type: 'misc' | 'meal'; label: string; amount: number }>;
   actions: Array<{
     id: string;
@@ -525,17 +531,6 @@ export class InvoicesService {
     return this.http.get<{ data: VoidPreview }>(`${this.endpoint}/${id}/void-preview`);
   }
 
-  /** 作廢重開的新帳單合計：「不收」照新學費重算，由伺服器試算（不寫，#3434） */
-  previewReopen(
-    id: string,
-    amounts: Extract<VoidPendingChoice, { kind: 'reopen' }>['amounts'],
-  ): Observable<{ data: { total: number } }> {
-    return this.http.post<{ data: { total: number } }>(
-      `${this.endpoint}/${id}/void-preview/reopen`,
-      { amounts },
-    );
-  }
-
   voidInvoice(id: string, reason: string, pending?: VoidPendingChoice): Observable<VoidResult> {
     return this.http.post<VoidResult>(`${this.endpoint}/${id}/void`, {
       reason,
@@ -569,15 +564,15 @@ export class InvoicesService {
     return this.http.post<{ data: RefundPlan }>(`${this.endpoint}/${id}/refunds/preview`, request);
   }
 
-  /** 送出：寫「不收」、減帳單、有錢才記退費；回整張帳單 */
+  /** 送出：寫少收、減帳單、有錢才記退費；回整張帳單 */
   refund(
     id: string,
     input: RefundRequest & {
       method: PaymentMethod;
       paidAt?: string;
       note?: string;
-      /** 畫面上試算的金額：伺服器重算不同就回 409（視窗開著時有人改過帳） */
-      expected: { lowerBy: number; refund: number };
+      /** 畫面上看到的應收、已繳：不同就回 409（視窗開著時有人收款或改過帳） */
+      expected: { total: number; netPaid: number };
     },
   ): Observable<{ data: Invoice; refund: RefundPlan }> {
     return this.http.post<{ data: Invoice; refund: RefundPlan }>(
