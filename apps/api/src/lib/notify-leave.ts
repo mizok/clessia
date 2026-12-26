@@ -248,7 +248,7 @@ async function leavesMovedOff(
       .from('leave_requests')
       .select(
         `id, student_id, ${LEAVE_WINDOW_COLUMNS},
-         students!inner(name, enrollments(class_id, effective_from, effective_to))`,
+         students!inner(name, enrollments(class_id, effective_from, effective_to, last_day_until))`,
       )
       .eq('org_id', orgId)
       .in('id', part)
@@ -269,6 +269,7 @@ async function leavesMovedOff(
         class_id: string;
         effective_from: string;
         effective_to: string | null;
+        last_day_until: string | null;
       }>;
     };
     // 說「會來上課」之前要確定他真的會來：還沒上完、那天在籍、沒有落進他的另一張假
@@ -279,8 +280,13 @@ async function leavesMovedOff(
           (e) =>
             e.class_id === s.class_id &&
             isEnrolledOn(
-              { effectiveFrom: e.effective_from, effectiveTo: e.effective_to },
+              {
+                effectiveFrom: e.effective_from,
+                effectiveTo: e.effective_to,
+                lastDayUntil: e.last_day_until,
+              },
               s.session_date,
+              s.start_time,
             ),
         ) &&
         !covered.some((l) => l.studentId === leave['student_id'] && l.sessionIds.includes(s.id)),
@@ -316,7 +322,7 @@ async function leavesOnSessions(
         supabase
           .from('enrollments')
           .select(
-            `class_id, student_id, effective_from, effective_to,
+            `class_id, student_id, effective_from, effective_to, last_day_until,
              students!inner(name, leave_requests!inner(id, ${LEAVE_WINDOW_COLUMNS}))`,
           )
           .eq('org_id', orgId)
@@ -339,6 +345,7 @@ async function leavesOnSessions(
     const range = {
       effectiveFrom: row['effective_from'] as string,
       effectiveTo: row['effective_to'] as string | null,
+      lastDayUntil: row['last_day_until'] as string | null,
     };
     const student = row['students'] as {
       name: string;
@@ -347,7 +354,8 @@ async function leavesOnSessions(
     for (const leave of student.leave_requests) {
       const window = toLeaveWindow(leave);
       for (const s of upcoming) {
-        if (s.class_id !== row['class_id'] || !isEnrolledOn(range, s.session_date)) continue;
+        if (s.class_id !== row['class_id'] || !isEnrolledOn(range, s.session_date, s.start_time))
+          continue;
         if (!leaveCoversSession(window, slotOf(s))) continue;
         const leaveId = leave['id'] as string;
         const hit = byLeave.get(leaveId) ?? {
