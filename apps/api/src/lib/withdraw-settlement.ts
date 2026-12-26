@@ -5,7 +5,7 @@ import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
-import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL, pausedOnSessionSql } from './session-roster';
 import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
 
 /**
@@ -370,15 +370,22 @@ async function tuitionUsage(
     basis === 'days'
       ? { rows: [] }
       : await db.query(
-          `select s.session_date::text as d, to_char(s.start_time, 'HH24:MI') as t
+          `select s.session_date::text as d, to_char(s.start_time, 'HH24:MI') as t,
+                  ${pausedOnSessionSql('suspended')} and not exists (
+                    select 1 from public.attendance_records ar
+                     where ar.event_id = s.event_id and ar.student_id = e.student_id
+                       and ar.status in ('present', 'absent')) as paused
              from public.sessions s
+             join public.enrollments e on e.id = $5::uuid
             where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
               and s.session_date between $3::date and $4::date`,
-          [input.orgId, enrollment.class_id, range.start, range.end],
+          [input.orgId, enrollment.class_id, range.start, range.end, input.enrollmentId],
         );
-  // 最後那天不上的那幾堂挪到隔天，`prorate` 就會算成沒上
-  const dates = (rows as Array<{ d: string; t: string }>).map((s) =>
-    s.d === lastDay && lastDayUntil && s.t >= lastDayUntil.slice(0, 5) ? nextDay(s.d) : s.d,
+  // 最後那天不上的、停權期間的（R47：不算上過；補登過的照算）挪到最後上課日的隔天，`prorate` 就會算成沒上
+  const dates = (rows as Array<{ d: string; t: string; paused: boolean }>).map((s) =>
+    s.paused || (s.d === lastDay && lastDayUntil && s.t >= lastDayUntil.slice(0, 5))
+      ? nextDay(s.d > lastDay ? s.d : lastDay)
+      : s.d,
   );
   const { amount } = prorate(basis, item.amount, range, { from, to: lastDay }, dates);
   if (dates.length > 0) {
@@ -390,10 +397,23 @@ async function tuitionUsage(
     };
   }
   const end = lastDay < range.end ? lastDay : range.end;
+  // 停權那天算停、恢復那天算有上
+  const { rows: paused } = await db.query(
+    `select count(distinct d)::int as n
+       from public.enrollment_pauses p
+       cross join lateral generate_series(
+         greatest($2::date, (p.started_at at time zone 'Asia/Taipei')::date),
+         least($3::date, (p.ended_at at time zone 'Asia/Taipei')::date - 1), interval '1 day') d
+      where p.enrollment_id = $1::uuid and p.kind = 'suspended'`,
+    [input.enrollmentId, range.start, end],
+  );
+  const days = (paused[0] as { n: number }).n;
+  const total = dayCount(range.start, range.end);
+  const used = dayCount(range.start, end) - days;
   return {
-    amount,
-    used: dayCount(range.start, end),
-    total: dayCount(range.start, range.end),
+    amount: days > 0 ? Math.round((item.amount * used) / total) : amount,
+    used,
+    total,
     unit: 'day',
   };
 }

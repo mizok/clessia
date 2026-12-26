@@ -750,6 +750,57 @@ run('退班結算（#3300）', () => {
     }
   });
 
+  it('停權那段不算上過：沒恢復就退、恢復之後才退都一樣；補登過的照算；繳費前那段不影響（R47，#3402）', async () => {
+    const e = await term();
+    const id = await termBill(e, 4000);
+    // 5 天前那堂沒有紀錄；10 天前那堂停權期間來上過
+    await q(
+      `delete from attendance_records where event_id in (select event_id from sessions where org_id = $1 and session_date = $2)`,
+      [ctx.orgId, ago(5)],
+    );
+    const used = async () =>
+      (await quote(e)).data.open.map((i: any) => [i.usage.used, i.usedAmount]);
+    expect(await used()).toEqual([[3, 3000]]);
+    const set = (status: string, on: string) =>
+      q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
+        e,
+        status,
+        on,
+      ]);
+    await set('suspended', ago(12));
+    expect(await used()).toEqual([[2, 2000]]);
+    await set('active', ago(3));
+    expect(await used()).toEqual([[2, 2000]]);
+    await q("update enrollment_pauses set kind = 'unpaid' where enrollment_id = $1", [e]);
+    expect(await used()).toEqual([[3, 3000]]);
+    await q("update enrollment_pauses set kind = 'suspended' where enrollment_id = $1", [e]);
+    expect(
+      await withdraw(e, { lastDay: day, invoices: [{ id, choice: 'used', charge: 2000 }] }),
+    ).toMatchObject({ status: 200 });
+    expect((await invoiceOf(id)).total).toBe(2000);
+  });
+
+  it('按天折算：停權那天到恢復前一天不算（#3402）', async () => {
+    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    try {
+      const e = await term();
+      await termBill(e, 8100);
+      await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
+        e,
+        ago(12),
+      ]);
+      // 41 天減 12 天前到今天的 13 天
+      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 28 }, usedAmount: 2800 }]);
+      await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
+        e,
+        ago(3),
+      ]);
+      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 32 }, usedAmount: 3200 }]);
+    } finally {
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    }
+  });
+
   it('家長說已轉帳還沒對帳：試算會帶出來，不擋', async () => {
     const e = await term();
     const id = await termBill(e, 4000);
@@ -1185,6 +1236,52 @@ run('退班結算（#3300）', () => {
       const back = await send(`/api/enrollments/${e}/status`, 'PATCH', { status: 'active' });
       expect(back.status).toBe(200);
       expect(await ordered()).toEqual([day, d(3)]);
+    });
+
+    it('停幾次記幾段：起訖與原因；退班沒恢復的留著；待繳費轉正式記繳費前（#3402）', async () => {
+      const pauses = (id: string) =>
+        q(
+          `select kind::text, reason, started_at is null as whole,
+                  started_at > now() - interval '1 minute' as just_started,
+                  ended_at > now() - interval '1 minute' as just_ended
+             from enrollment_pauses where enrollment_id = $1 order by created_at, id`,
+          [id],
+        );
+      const resume = (id: string) =>
+        send(`/api/enrollments/${id}/status`, 'PATCH', { status: 'active' });
+      const e = await term();
+      expect((await suspend(e, { reason: '出國' })).status).toBe(200);
+      const open = { kind: 'suspended', whole: false, just_started: true, just_ended: null };
+      expect(await pauses(e)).toEqual([{ ...open, reason: '出國' }]);
+      expect((await resume(e)).status).toBe(200);
+      expect(await pauses(e)).toEqual([{ ...open, reason: '出國', just_ended: true }]);
+      // 重複恢復不多寫、也不改到舊的那段
+      await resume(e);
+      expect((await suspend(e, { reason: '開刀' })).status).toBe(200);
+      const both = [
+        { ...open, reason: '出國', just_ended: true },
+        { ...open, reason: '開刀' },
+      ];
+      expect(await pauses(e)).toEqual(both);
+      expect(await withdraw(e, { lastDay: day })).toMatchObject({ status: 200 });
+      expect(await pauses(e)).toEqual(both);
+
+      const waiting = await enroll(fx.art);
+      expect(await pauses(waiting)).toEqual([]);
+      await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
+        waiting,
+        day,
+      ]);
+      expect(await pauses(waiting)).toEqual([
+        { kind: 'unpaid', reason: null, whole: true, just_started: null, just_ended: true },
+      ]);
+      await expect(
+        q(
+          `insert into enrollment_pauses (org_id, enrollment_id, kind, started_at)
+           values ($1, $2, 'suspended', now())`,
+          [ctx.orgId, e],
+        ),
+      ).rejects.toThrow('enrollment_pauses_one_open');
     });
 
     it('擋下來的什麼都沒寫：沒列出來的餐、重複停權、待繳費、減成負數、沒寫原因', async () => {

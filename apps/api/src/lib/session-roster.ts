@@ -27,11 +27,27 @@ export const ENROLLED_STATUS_OR = 'status.eq.active,effective_to.not.is.null';
 export const ENROLLED_STATUS_SQL =
   "e.status in ('active', 'withdrawal') and (e.status = 'active' or e.effective_to is not null)";
 
+/** 沒有下課時間的算到那天結束（同 `SESSION_ENDED_SQL`） */
+const SESSION_END_AT =
+  "((s.session_date + coalesce(s.end_time, time '24:00')) at time zone 'Asia/Taipei')";
+
+/**
+ * 這堂課（`s`）落在這筆報名（`e`）停著的時間裡：停權期間，或繳費前（擁有者 R47，#3402）。看**下課時刻** ——
+ * 下午停權，早上上完的照算、晚上的不算；恢復、繳費當天還沒下課的那堂開始算。起訖由觸發器記（`enrollment_pauses`）。
+ * 沒恢復就退班的，那段沒有結束時刻，照樣算停著
+ */
+export const pausedOnSessionSql = (kind?: 'suspended' | 'unpaid') => `exists (
+  select 1 from public.enrollment_pauses p
+   where p.enrollment_id = e.id${kind ? ` and p.kind = '${kind}'` : ''}
+     and (p.started_at is null or ${SESSION_END_AT} > p.started_at)
+     and (p.ended_at is null or ${SESSION_END_AT} <= p.ended_at))`;
+
 /**
  * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
  * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。
  */
 export const ENROLLED_ON_SESSION_SQL = `${ENROLLED_STATUS_SQL}
+  and not ${pausedOnSessionSql()}
   and e.effective_from <= s.session_date
   and (e.effective_to is null or e.effective_to > s.session_date
        or (e.effective_to = s.session_date
