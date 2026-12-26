@@ -317,7 +317,7 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
 
   // #2706：停用的學生不在應到名單（也不算已到）。放最後：改了列、測完還原，不影響上面兩條的人數
   it('還沒有卡：沒發過、作廢沒補的標；有卡的、分校已不用卡的不標；預約改隨堂到期前照標（#3492）', async () => {
-    const s = await seed(3, 3, 0);
+    const s = await seed(3, 3, 1); // 生0001 那天刷過卡、記出席
     const card = (name: string, revoked: boolean) =>
       q(
         `insert into checkin_cards (org_id, student_id, code, issued_by, revoked_at)
@@ -337,9 +337,16 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
     expect(await marked()).toEqual(['生0002', '生0003']);
     await periods('{("2000-01-01 00:00+08","2099-01-01 00:00+08"]}');
     expect(await marked()).toEqual(['生0002', '生0003']);
-    // 那天是刷卡，現在已改回隨堂：不用再發卡
-    await periods(`{("2000-01-01 00:00+08","${DATE} 23:00+08"]}`);
+    const people = async () => {
+      const { expected, arrived } = await load(s);
+      return { expected: expected.map((e) => e.studentName).sort(), arrived };
+    };
+    const before = await people();
+    expect([before.expected.length, before.arrived.length]).toEqual([3, 1]);
+    // 17:00 下課、17:30 改回隨堂：發不了卡就不標；那堂該到誰、誰到了照舊
+    await periods(`{("2000-01-01 00:00+08","${DATE} 17:30+08"]}`);
     expect(await marked()).toEqual([]);
+    expect(await people()).toEqual(before);
   });
 
   it('停用的學生不進應到名單', async () => {
