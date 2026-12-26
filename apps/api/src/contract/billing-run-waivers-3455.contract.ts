@@ -335,48 +335,60 @@ run('整批開帳扣不收的堂（#3455）', () => {
     }
   }, 60_000);
 
-  it('(3) 規劃之後才有人改：交易裡重讀，已經掛到別張帳單的列不扣', async () => {
-    const { billStudent } = await import('../lib/billing-run-write');
-    const { withTx } = await import('../lib/pg-tx');
-    const c = await klass('規劃後');
-    const s = await month(c, '2026-06');
-    const e = await enroll(c, '規劃後');
-    const w = await waive(e, s[0]!, 0, { whole: false });
-    const [st] = await q<{ student_id: string }>(
-      'select student_id from enrollments where id = $1',
-      [e],
-    );
-    const other = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-05-01', '2026-05-15', $3)`,
-      [ctx.orgId, st!.student_id, ctx.userId],
-    );
-    await q('update session_waivers set invoice_id = $2 where id = $1', [w, other]);
-    await withTx(pool as never, (tx) =>
-      billStudent(tx, {
-        orgId: ctx.orgId,
-        userId: ctx.userId,
-        studentId: st!.student_id,
-        issuedAt: '2026-06-01',
-        dueDate: '2026-06-15',
-        invoiceNote: '契約',
-        periodMonth: '2026-06-01',
-        billingPeriodId: null,
-        tuition: [
-          {
-            enrollmentId: e,
-            studentId: st!.student_id,
-            amount: 3000,
-            note: null,
-            chargedSessionIds: s,
-          },
-        ],
-        withMeal: false,
-        mealThrough: '2026-06-30',
-      }),
-    );
-    expect(await q('select invoice_id from session_waivers where id = $1', [w])).toEqual([
-      { invoice_id: other },
-    ]);
+  describe('(3) 規劃之後、開帳之前才有人改：以交易裡讀到的為準', () => {
+    let s: string[];
+    let c: string;
+    beforeAll(async () => {
+      c = await klass('規劃後');
+      s = await month(c, '2026-06');
+    });
+    const studentOf = async (e: string) =>
+      (await q<{ student_id: string }>('select student_id from enrollments where id = $1', [e]))[0]!
+        .student_id;
+    const bill = async (e: string) => {
+      const { billStudent } = await import('../lib/billing-run-write');
+      const { withTx } = await import('../lib/pg-tx');
+      const studentId = await studentOf(e);
+      return withTx(pool as never, (tx) =>
+        billStudent(tx, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          studentId,
+          issuedAt: '2026-06-01',
+          dueDate: '2026-06-15',
+          invoiceNote: '契約',
+          periodMonth: '2026-06-01',
+          billingPeriodId: null,
+          tuition: [{ enrollmentId: e, studentId, amount: 3000, note: null, chargedSessionIds: s }],
+          withMeal: false,
+          mealThrough: '2026-06-30',
+        }),
+      );
+    };
+
+    it('已經掛到別張帳單的列不動', async () => {
+      const e = await enroll(c, '掛到別張');
+      const w = await waive(e, s[0]!, 0, { whole: false });
+      const other = await one(
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+         values ($1, $2, '2026-05-01', '2026-05-15', $3)`,
+        [ctx.orgId, await studentOf(e), ctx.userId],
+      );
+      await q('update session_waivers set invoice_id = $2 where id = $1', [w, other]);
+      expect(await bill(e)).toMatchObject({ amount: 3000 });
+      expect(await q('select invoice_id from session_waivers where id = $1', [w])).toEqual([
+        { invoice_id: other },
+      ]);
+    });
+
+    it('變成整期都不收：不開帳單，列維持還沒開單', async () => {
+      const e = await enroll(c, '變全免');
+      for (const id of s) await waive(e, id, 375);
+      await expect(bill(e)).rejects.toThrow('NOTHING_TO_BILL');
+      expect(await q('select 1 from invoices where student_id = $1', [await studentOf(e)])).toEqual(
+        [],
+      );
+      expect((await rowsOf(e)).every((r) => !r.billed && r.amount === 375)).toBe(true);
+    });
   });
 });
