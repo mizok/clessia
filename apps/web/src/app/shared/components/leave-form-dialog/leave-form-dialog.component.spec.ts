@@ -1,3 +1,4 @@
+import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { of, throwError } from 'rxjs';
@@ -333,8 +334,11 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
   let fixture: ComponentFixture<LeaveFormDialogComponent>;
   let dialog: any;
 
+  const toast = vi.fn();
+
   beforeEach(async () => {
     close.mockReset();
+    toast.mockReset();
     leaveServiceMock.create.mockReset();
     leaveServiceMock.update.mockClear();
     leaveServiceMock.preview.mockClear();
@@ -350,12 +354,35 @@ describe('LeaveFormDialogComponent 編輯模式', () => {
           useValue: { campuses: signal<Campus[]>([]), loadCampuses: vi.fn() },
         },
         { provide: LeaveService, useValue: leaveServiceMock },
+        { provide: MessageService, useValue: { add: toast } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(LeaveFormDialogComponent);
     dialog = fixture.componentInstance;
     fixture.detectChanges();
     await fixture.whenStable();
+  });
+
+  // R11（擁有者 12-24，計畫席補充「改短也要通知」）：有財務權限的人改短時 API 才帶 brokenStreaks
+  it('改短拆掉了已處理的連續請假段：當場提示 warn，照樣關閉', () => {
+    leaveServiceMock.update.mockReturnValueOnce(
+      of({
+        id: 'leave-1',
+        studentName: '劉靖雯',
+        brokenStreaks: [{ firstDay: '2026-04-01', lastDay: '2026-04-06' }],
+      }) as never,
+    );
+    dialog.endDate = new Date(2026, 3, 3);
+    dialog.submit();
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'warn', summary: '連續請假不成立了' }),
+    );
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('沒有拆掉段：不提示', () => {
+    dialog.submit();
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it('學生唯讀、不顯示搜尋框；表單帶入原值', () => {
