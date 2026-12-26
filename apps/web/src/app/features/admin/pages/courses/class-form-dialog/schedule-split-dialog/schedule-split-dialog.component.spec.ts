@@ -238,7 +238,7 @@ describe('ScheduleSplitDialogComponent', () => {
           {
             kind: 'winter_break',
             startDate: '2099-02-01',
-            endDate: '2099-02-03',
+            endDate: '2099-02-06',
             note: null,
             schoolId: 's1',
             schoolName: '○○國中',
@@ -258,6 +258,8 @@ describe('ScheduleSplitDialogComponent', () => {
       settle();
       c.update('endTime', '12:30');
       settle();
+      // 這一輪的 2/5 在 2/1–2/6 裡：採用了舊回應就會標出來
+      expect(rows()[0]![1]).toBe('2/5（一）');
       older.next(answer);
       lastFixture.detectChanges();
       expect(rows().some((r) => String(r[1]).includes('○○國中'))).toBe(false);
