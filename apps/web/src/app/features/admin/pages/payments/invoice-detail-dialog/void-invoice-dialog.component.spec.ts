@@ -307,6 +307,26 @@ describe('VoidInvoiceDialog', () => {
       expect(b.btn('作廢並重開').disabled).toBe(false);
     });
 
+    it.each<[string, VoidPreview, string[] | undefined]>([
+      ['已經來上過課', { ...PENDING, removalBlocked: '這位學生已經來上過課' }, undefined],
+      ['沒有學生管理權限', PENDING, ['manage_finance']],
+    ])('不能移除（%s）卻選了他不報了：主鈕不能按、不送出', (_n, preview, permissions) => {
+      const { btn, pick, radio, type, voidInvoice } = mount(
+        0,
+        ITEMS,
+        undefined,
+        preview,
+        permissions,
+      );
+      type('家長說不報了');
+      // 選項本來是停用的；硬解開也要擋在主鈕
+      radio('remove').disabled = false;
+      pick('remove');
+      expect(btn('移除報名').disabled).toBe(true);
+      btn('移除報名').click();
+      expect(voidInvoice).not.toHaveBeenCalled();
+    });
+
     it('堂數包跟著重開，不擋', () => {
       const { text, btn, type } = mount(
         0,
