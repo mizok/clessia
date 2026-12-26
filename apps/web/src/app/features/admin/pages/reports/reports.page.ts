@@ -166,8 +166,7 @@ export class ReportsPage implements OnInit {
 
   protected readonly sortedGroups = computed(() => sortGroups(this.groups(), this.groupBy()));
   protected readonly figureLabels = ['實收', '退款', '已開帳', '應收未收', '其中逾期'];
-  protected readonly reasonOf = (group: RevenueGroup): string | null =>
-    ambiguousReason(group.key);
+  protected readonly reasonOf = (group: RevenueGroup): string | null => ambiguousReason(group.key);
 
   protected readonly hasFilters = computed(() => this.courseId() !== null);
 
