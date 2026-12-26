@@ -2,8 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { prorate } from '../../lib/proration';
-import { getAuth } from '../../lib/get-auth';
-import { periodSessions, sessionCounts, type PeriodSession } from '../../lib/period-sessions';
+import { sessionCounts, type PeriodSession } from '../../lib/period-sessions';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
@@ -202,14 +201,15 @@ app.openapi(
     const { basis, error: basisError } = await childDb.orgProrationBasis();
     if (basisError) return failed();
     const nextRange = { start: nextPeriod.startDate, end: nextPeriod.endDate };
-    const sessionsOf =
-      basis === 'sessions'
-        ? await periodSessions(getAuth(c).pool, {
-            orgId,
-            classIds: enrollments.map((row) => row['class_id'] as string),
-            period: nextRange,
-          })
-        : new Map<string, PeriodSession[]>();
+    let sessionsOf = new Map<string, PeriodSession[]>();
+    if (basis === 'sessions') {
+      const { sessions, error } = await childDb.periodSessionsOf(
+        enrollments.map((row) => row['class_id'] as string),
+        nextRange,
+      );
+      if (error) return failed();
+      sessionsOf = sessions;
+    }
 
     const liveInPeriod = (classRow: Row | null) =>
       many(classRow?.['schedules'])

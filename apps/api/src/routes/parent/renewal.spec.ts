@@ -3,42 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/taipei-date', () => ({ getCurrentTaipeiDateString: () => '2026-10-04' }));
 
-// 這期的堂（#3480）走 SQL：替身照 fixture 的課堂排出來，要付哪幾堂仍用真的 payableSessions
-const sessionFixture = vi.hoisted(() => ({
-  rows: [] as Array<{ class_id: string; session_date: string; status: string }>,
-}));
-vi.mock('../../lib/period-sessions', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../lib/period-sessions')>();
-  return {
-    ...real,
-    periodSessions: async (
-      _db: unknown,
-      input: { classIds: readonly string[]; period: { start: string; end: string } },
-    ) => {
-      const out = new Map<string, import('../../lib/period-sessions').PeriodSession[]>();
-      sessionFixture.rows
-        .filter((r) => input.classIds.includes(r.class_id))
-        .filter((r) => r.session_date >= input.period.start && r.session_date <= input.period.end)
-        .forEach((r, i) => {
-          const off = r.status === 'cancelled';
-          out.set(r.class_id, [
-            ...(out.get(r.class_id) ?? []),
-            {
-              sessionId: `s${i}`,
-              originalDate: r.session_date,
-              actualDate: off ? null : r.session_date,
-              startTime: off ? null : '18:00',
-              state: off ? 'cancelled' : 'held',
-              cancelledAt: null,
-              takenSessionId: off ? null : `s${i}`,
-            },
-          ]);
-        });
-      return out;
-    },
-  };
-});
-
+import type { PeriodSession } from '../../lib/period-sessions';
 import renewalRoute, { CLASS_SELECT } from './renewal';
 
 const CHILD = '00000000-0000-0000-0000-000000000001';
@@ -74,7 +39,6 @@ function fakeChildDb(fixture: {
       in: () => q,
       gte: () => q,
       lte: () => q,
-      // neq 真的過濾：續課預估查課堂要排除停課（#2973 P16）
       neq: (column: string, value: unknown) => (excluded.push([column, value]), q),
       then: (onfulfilled: (value: unknown) => unknown) =>
         Promise.resolve({
@@ -106,11 +70,40 @@ function fakeChildDb(fixture: {
             ? fixture.periods
             : table === 'classes'
               ? fixture.classes
-              : table === 'sessions'
-                ? (fixture.sessions ?? [])
-                : [],
+              : [],
         ),
     }),
+    // 這期的堂（#3480，SQL）：照 fixture 的課堂排出來；要付哪幾堂仍走真的 sessionCounts
+    periodSessionsOf: async (
+      classIds: readonly string[],
+      period: { start: string; end: string },
+    ) => {
+      const out = new Map<string, PeriodSession[]>();
+      (fixture.sessions ?? [])
+        .filter((r) => classIds.includes(r['class_id'] as string))
+        .filter(
+          (r) =>
+            (r['session_date'] as string) >= period.start &&
+            (r['session_date'] as string) <= period.end,
+        )
+        .forEach((r, i) => {
+          const off = r['status'] === 'cancelled';
+          const date = r['session_date'] as string;
+          out.set(r['class_id'] as string, [
+            ...(out.get(r['class_id'] as string) ?? []),
+            {
+              sessionId: `s${i}`,
+              originalDate: date,
+              actualDate: off ? null : date,
+              startTime: off ? null : '18:00',
+              state: off ? 'cancelled' : 'held',
+              cancelledAt: null,
+              takenSessionId: off ? null : `s${i}`,
+            },
+          ]);
+        });
+      return { sessions: out, error: null };
+    },
     orgProrationBasis: async () => ({
       basis: fixture.basis ?? 'days',
       error: fixture.basisError ? { message: 'boom' } : null,
@@ -126,7 +119,6 @@ function appWith(roles: string[], scope: string[], db: unknown) {
     set('studentScope', scope);
     set('childDb', db);
     set('orgId', 'org-1');
-    set('auth', { pool: {} });
     await next();
   });
   app.route('/', renewalRoute as unknown as Hono);
@@ -298,7 +290,6 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     ];
     const half = [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })];
     const amountOf = async (sessions: Row[]) => {
-      sessionFixture.rows = sessions as typeof sessionFixture.rows;
       const res = await request(
         fakeChildDb({
           periods: [PERIOD],
