@@ -7,6 +7,7 @@ import {
   groupByStudent,
   planTuitionItems,
 } from './billing-run';
+import { sessionCounts } from './period-sessions';
 
 const period = { start: '2026-03-01', end: '2026-03-31' };
 
@@ -118,6 +119,39 @@ describe('planTuitionItems', () => {
   it('比例算出來是 0 的整筆跳過', () => {
     expect(
       planTuitionItems([candidate({ effectiveFrom: '2026-04-01' })], new Set(), period),
+    ).toEqual([]);
+  });
+
+  // #3500 第 3 處：月結不篩日期，4/1 才插班的人也會進 3 月的候選。3/10 那堂調到 4/7 他上得到，
+  // 但整期都不在就不收 —— 不擋的話補跑 3 月會多開一張 1,125
+  it('按堂：4/1 才插班的人補跑 3 月，3 月的課調到 4 月也不開', () => {
+    const rows = ['2026-03-03', '2026-03-10', '2026-03-17', '2026-03-24'].map((d, i) => ({
+      sessionId: `m${i}`,
+      originalDate: d,
+      actualDate: i === 1 ? '2026-04-07' : d,
+      startTime: '18:00',
+      state: i === 1 ? ('moved' as const) : ('held' as const),
+      cancelledAt: null,
+      takenSessionId: `m${i}`,
+    }));
+    const sessions = sessionCounts(
+      rows,
+      {
+        effectiveFrom: '2026-04-01',
+        effectiveTo: null,
+        lastDayUntil: null,
+        createdAt: '2026-03-25T00:00:00Z',
+        classEndDate: null,
+      },
+      period,
+    );
+    expect(
+      planTuitionItems(
+        [candidate({ effectiveFrom: '2026-04-01', sessions })],
+        new Set(),
+        period,
+        'sessions',
+      ),
     ).toEqual([]);
   });
 

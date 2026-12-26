@@ -98,8 +98,11 @@ describe('payableSessions：停課留在分母', () => {
       6: s('s6', EIGHT[6]!, { state: 'class_ended', actualDate: null, takenSessionId: null }),
       7: s('s7', EIGHT[7]!, { state: 'class_ended', actualDate: null, takenSessionId: null }),
     });
-    const e = who({ effectiveTo: '2027-01-21', classEndDate: '2027-01-21' });
-    expect(sessionCounts(rows, e, jan)).toEqual({ total: 8, payable: 6 });
+    // 報名本身還沒收到結束日（快照前、或 #3459 前的資料）也一樣：收班取消的那兩堂不付
+    expect(sessionCounts(rows, who({ classEndDate: '2027-01-21' }), jan)).toEqual({
+      total: 8,
+      payable: 6,
+    });
   });
 
   it('第 8 條：停課日在最後上課日之後的不付', () => {
@@ -153,6 +156,77 @@ describe('payableSessions：調課照原本那天（n6 #3471）', () => {
   it('最後上課日上到幾點以前（#3292）：那天之後的那堂不付', () => {
     const e = who({ effectiveTo: '2027-01-20', lastDayUntil: '17:00', classEndDate: end });
     expect(sessionCounts(rows, e, jan)).toEqual({ total: 4, payable: 2 });
+  });
+});
+
+/**
+ * #3500 第 1–3 處（反方席核、討論席放行 12-26）：歸哪一期看原本那天，**這個人收不收看實際上課那天**
+ * （#3245 晚五題第 2 題，插班同一條）。1 月 4 堂：1/6、1/13、1/20、1/27，一堂 750。
+ */
+describe('payableSessions：照常上、調過課的堂看實際那天', () => {
+  const W = ['2027-01-06', '2027-01-13', '2027-01-20', '2027-01-27'];
+  const four = (patch: Record<number, string>) =>
+    W.map((d, i) =>
+      patch[i] ? s(`w${i}`, d, { state: 'moved', actualDate: patch[i] }) : s(`w${i}`, d),
+    );
+  const join = (from: string) => who({ effectiveFrom: from, createdAt: `${from}T00:00:00Z` });
+
+  it('插班 1/20：1/13 調到 1/27 → 上得到要付 2,250；1/27 調到 1/15 → 上不到不付 750', () => {
+    expect(fee(four({ 1: '2027-01-27' }), join('2027-01-20'))).toBe(2250);
+    expect(fee(four({ 3: '2027-01-15' }), join('2027-01-20'))).toBe(750);
+  });
+
+  it('插班 1/20：1/13 調到 2/3 → 算 1 月、要付，2,250', () => {
+    expect(fee(four({ 1: '2027-02-03' }), join('2027-01-20'))).toBe(2250);
+  });
+
+  it('2/1 插班的 2 月帳單：2/3 調到 1/27 → 上不到不付，2,250', () => {
+    const feb = { start: '2027-02-01', end: '2027-02-28' };
+    const rows = ['2027-02-03', '2027-02-10', '2027-02-17', '2027-02-24'].map((d, i) =>
+      i === 0 ? s('f0', d, { state: 'moved', actualDate: '2027-01-27' }) : s(`f${i}`, d),
+    );
+    const { total, payable } = sessionCounts(rows, join('2027-02-01'), feb);
+    expect(sessionsFee(FEE, payable, total)).toBe(2250);
+  });
+
+  it('整期都在的舊生不受影響：3,000', () => {
+    expect(fee(four({ 1: '2027-01-27', 3: '2027-01-15' }), who())).toBe(3000);
+  });
+
+  it('比班早退 1/13：1/27 調到 1/11 已經上過 → 要付，2,250（不是 1,500）', () => {
+    expect(fee(four({ 3: '2027-01-11' }), who({ effectiveTo: '2027-01-13' }))).toBe(2250);
+  });
+
+  it('比班早退 1/31 或 2/2：1/27 調到 2/3 沒上到 → 2,250（不是 3,000）；讀到班結束的照原本那天 3,000', () => {
+    const rows = four({ 3: '2027-02-03' });
+    expect(fee(rows, who({ effectiveTo: '2027-01-31' }))).toBe(2250);
+    expect(fee(rows, who({ effectiveTo: '2027-02-02' }))).toBe(2250);
+    expect(fee(rows, who({ effectiveTo: '2027-01-30', classEndDate: '2027-01-30' }))).toBe(3000);
+  });
+
+  it('整期都不在的擋掉：2/1 才插班的人補跑 1 月，1/13 調到 2/3 也不收', () => {
+    expect(sessionCounts(four({ 1: '2027-02-03' }), join('2027-02-01'), jan)).toEqual({
+      total: 4,
+      payable: 0,
+    });
+    // 最後上課日早於期初也是：12 月就退了，1/6 調到 12/30 也不收
+    expect(
+      sessionCounts(four({ 0: '2026-12-30' }), who({ effectiveTo: '2026-12-31' }), jan).payable,
+    ).toBe(0);
+  });
+
+  it('退掉又重報：每堂只算一次', () => {
+    const rows = four({ 1: '2027-01-27' });
+    const first = sessionCounts(rows, who({ effectiveTo: '2027-01-13' }), jan).payable;
+    const again = sessionCounts(rows, join('2027-01-20'), jan).payable;
+    expect([first, again]).toEqual([1, 3]);
+  });
+
+  it('不收的區間也看實際那天：1/27 調到 1/20、區間 1/16–1/24 → 那堂不付', () => {
+    const gap = [{ start: '2027-01-16', end: '2027-01-24' }];
+    expect(
+      sessionCounts(four({ 3: '2027-01-20' }), who(), jan, { notChargedRanges: gap }).payable,
+    ).toBe(2);
   });
 });
 

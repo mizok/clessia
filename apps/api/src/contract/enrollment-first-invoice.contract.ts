@@ -405,10 +405,18 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
            VALUES ($1, $2, $3, '18:00', '20:00', $4, $5, $6)`,
           [s.orgId, s.classId, date, teacher, status, makeupFor],
         );
+      // 這裡的日期都在過去，插班日 10/22 早於現在：報名那一刻＝10/22（補登那條）。停課要在那之前才算「報名前就停的」。
+      // 沒有停課異動紀錄 → 停課時間退回 sessions.updated_at（trigger 只在 UPDATE 時蓋，INSERT 可以直接給）
+      const stopped = (date: string, at: string) =>
+        one(
+          `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, teacher_id, status, updated_at)
+           VALUES ($1, $2, $3, '18:00', '20:00', $4, 'cancelled', $5)`,
+          [s.orgId, s.classId, date, teacher, at],
+        );
       // 10/1、8、15、22、29 照常；10/26 停課（報名前就停了）、10/27 補它 → 6 堂，10/22 起要付 10/22、10/29
       for (const date of ['2026-10-01', '2026-10-08', '2026-10-15']) await add(date, 'completed');
       await add('2026-10-22', 'scheduled');
-      const off = await add('2026-10-26', 'cancelled');
+      const off = await stopped('2026-10-26', '2026-10-20T00:00:00+08:00');
       await add('2026-10-27', 'scheduled', off);
       await add('2026-10-29', 'scheduled');
       const r = await directEnrollWithFirstInvoice(pool, s.base);
