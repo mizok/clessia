@@ -102,7 +102,7 @@ const AREAS = [
   {
     name: '分校',
     pages: ['admin/campuses'],
-    routes: ['campuses'],
+    routes: ['campuses', 'campus-attendance-mode'],
     specs: ['admin/system/campuses.md', 'admin/system/campus-classrooms.md'],
   },
   {

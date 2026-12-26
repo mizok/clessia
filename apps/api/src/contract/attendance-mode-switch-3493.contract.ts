@@ -8,6 +8,7 @@ import {
   switchAttendanceModeInTx,
   type SwitchResult,
 } from '../lib/attendance-mode-switch';
+import { DAILY_SESSION_SQL, USES_CARDS_SQL, dayModeSql } from '../lib/attendance-mode';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -322,6 +323,42 @@ run('分校切換點名方式（#3493）', () => {
         });
       },
     );
+
+    it('約 1/1 切換：12/31 整天算舊的、1/1 整天算新的；兩個方向都是。沒寫下課時間當 24:00', async () => {
+      const read = async (periods: string, date: string) =>
+        (
+          await q<Record<string, unknown>>(
+            `select ${dayModeSql('$2::date')} as day, ${DAILY_SESSION_SQL} as session
+               from (select $1::tstzmultirange as card_periods) ca,
+                    (select $2::date as session_date, null::time as end_time) s`,
+            [periods, date],
+          )
+        )[0];
+      const daily = { day: 'daily_checkin', session: true };
+      const per = { day: 'per_session', session: false };
+      const until = '{("2000-01-01 00:00+08","2027-01-01 00:00+08"]}';
+      const since = '{("2027-01-01 00:00+08",)}';
+      expect(await read(until, '2026-12-31')).toEqual(daily);
+      expect(await read(until, '2027-01-01')).toEqual(per);
+      expect(await read(since, '2026-12-31')).toEqual(per);
+      expect(await read(since, '2027-01-01')).toEqual(daily);
+      // 切換可以在任何一刻：23:59 之後切的，24:00 才下課的課照新的
+      expect(await read('{("2027-01-01 23:59:30+08",)}', '2027-01-01')).toEqual(daily);
+    });
+
+    it('要不要發卡：約好改刷卡的先發；約好改隨堂的到期前照發、到期後不發', async () => {
+      const uses = async (periods: string) =>
+        (
+          await q<{ uses: boolean }>(
+            `select ${USES_CARDS_SQL} as uses from (select $1::tstzmultirange as card_periods) ca`,
+            [periods],
+          )
+        )[0]!.uses;
+      expect(await uses('{}')).toBe(false);
+      expect(await uses('{("2099-01-01 00:00+08",)}')).toBe(true);
+      expect(await uses('{("2000-01-01 00:00+08","2099-01-01 00:00+08"]}')).toBe(true);
+      expect(await uses('{("2000-01-01 00:00+08","2026-01-01 00:00+08"]}')).toBe(false);
+    });
 
     it('有預約時改成「現在」：原本的預約被取代；想維持現在這種要先取消', async () => {
       await at(async (db) => {

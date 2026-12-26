@@ -13,7 +13,10 @@ export type AttendanceMode = 'per_session' | 'daily_checkin';
  */
 export const DAILY_SESSION_SQL = `ca.card_periods @> ((s.session_date + coalesce(s.end_time, time '24:00')) at time zone 'Asia/Taipei')`;
 export const DAILY_NOW_SQL = `ca.card_periods @> now()`;
-/** 一整天只能講一種時（作業台、學生名冊）：看那天結束時。`date` 是 SQL 片段 */
+/**
+ * 一整天只能講一種時（作業台、學生名冊）：看那天結束時。`date` 是 SQL 片段。
+ * 約 1/1 切換：12/31 的 24:00 剛好是切換那刻，左開右閉算舊的；1/1 整天算新的。
+ */
 export const dayModeSql = (date: string): string =>
   `case when ca.card_periods @> ((${date} + time '24:00') at time zone 'Asia/Taipei')
         then 'daily_checkin' else 'per_session' end`;
@@ -41,7 +44,10 @@ export function parseCardPeriods(text: string): CardPeriod[] {
     from: at(m[1]!),
     to: m[2] ? at(m[2]) : null,
   }));
-  if (periods.length === 0 && text !== '{}') throw new Error(`看不懂的刷卡時間段：${text}`);
+  // 有一段認不得就整個不收：悄悄少一段，那段時間的課會全部變成隨堂
+  if (periods.length !== (text.match(/[[(]/g)?.length ?? 0) || !/^\{.*\}$/.test(text)) {
+    throw new Error(`看不懂的刷卡時間段：${text}`);
+  }
   return periods;
 }
 
