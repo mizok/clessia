@@ -204,6 +204,26 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     ]);
   });
 
+  it('停權的班照列、標停權中，堂數與已繳照算（#3495）', async () => {
+    await q("update enrollments set status = 'suspended' where id = $1", [fx.pack]);
+    try {
+      const res = await app.request(`/api/me/billing?childId=${ctx.child}`, {}, env);
+      const body = (await res.json()) as { meta: { lines: Array<Record<string, unknown>> } };
+      expect(body.meta.lines).toEqual([
+        expect.objectContaining({
+          enrollmentId: fx.pack,
+          suspended: true,
+          purchased: 12,
+          remaining: 10,
+          paid: 6000,
+        }),
+        expect.objectContaining({ enrollmentId: fx.monthly, suspended: false }),
+      ]);
+    } finally {
+      await q("update enrollments set status = 'active' where id = $1", [fx.pack]);
+    }
+  });
+
   it('sessionPackBalances 綁回這個孩子：傳別人孩子的報名 id 拿不到', async () => {
     const supabase = createServiceClientFromEnv({
       SUPABASE_URL: URL!,

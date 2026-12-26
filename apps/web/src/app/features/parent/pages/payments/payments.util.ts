@@ -322,10 +322,11 @@ export function accountNumber(text: string): string | null {
  */
 export function paidLine(line: ParentPaidLine): { label: string; detail: string } {
   const paid = `已繳 ${money(line.paid)} 元`;
+  const paused = line.suspended ? '停權中，' : '';
   if (line.mode === 'monthly') {
     return {
       label: `${line.className}（月繳）`,
-      detail: `${Number(line.month!.slice(5, 7))} 月${paid}`,
+      detail: `${paused}${Number(line.month!.slice(5, 7))} 月${paid}`,
     };
   }
   if (line.mode === 'period') {
@@ -333,14 +334,14 @@ export function paidLine(line: ParentPaidLine): { label: string; detail: string 
     return p
       ? {
           label: `${line.className}（期繳・${p.name} ${monthDay(p.startDate)}–${monthDay(p.endDate)}）`,
-          detail: paid,
+          detail: `${paused}${paid}`,
         }
-      : { label: `${line.className}（期繳）`, detail: '現在不在收費期間' };
+      : { label: `${line.className}（期繳）`, detail: `${paused}現在不在收費期間` };
   }
   const remaining = line.remaining ?? 0;
   const left = remaining < 0 ? `已超上 ${-remaining} 堂` : `還剩 ${remaining} 堂`;
   return {
     label: `${line.className}（堂數）`,
-    detail: `${left}，買了 ${line.purchased ?? 0} 堂，${paid}`,
+    detail: `${paused}${left}，買了 ${line.purchased ?? 0} 堂，${paid}`,
   };
 }

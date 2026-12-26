@@ -601,7 +601,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     return ((await res.json()) as { meta: { lines: Array<Record<string, unknown>> } }).meta.lines;
   }
 
-  it('現在的報名一筆一行、先報的在前：已退完、作廢、暫停、兄弟姊妹的不列；待繳費的列', async () => {
+  it('現在的報名一筆一行、先報的在前：已退完、作廢、兄弟姊妹的不列；待繳費、停權中的列（#3495）', async () => {
     const result = await lines({
       billing_periods: [period('now', '2026-09-01', '2027-01-31')],
       enrollments: [
@@ -621,7 +621,10 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
           effective_to: '2026-09-30',
         }),
         enrollment('e-void', '國二作文班', 'monthly', { status: 'void' }),
-        enrollment('e-sus', '國二歷史班', 'monthly', { status: 'suspended' }),
+        enrollment('e-sus', '國二歷史班', 'monthly', {
+          status: 'suspended',
+          effective_from: '2026-09-20',
+        }),
         enrollment('e-sib', '國三英文班', 'monthly', { student_id: OTHER_CHILD_ID }),
       ],
     });
@@ -629,12 +632,15 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       '國二理化班',
       '國二英文班',
       '國二自然班',
+      '國二歷史班',
       '國二數學班',
     ]);
+    expect(result.map((l) => l['suspended'])).toEqual([false, false, false, true, false]);
     expect(result[1]).toEqual({
       enrollmentId: 'e-mon',
       className: '國二英文班',
       mode: 'monthly',
+      suspended: false,
       month: '2026-10',
       period: null,
       paid: 0,
@@ -712,6 +718,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       enrollmentId: 'e-pack',
       className: '國二數學班',
       mode: 'session_pack',
+      suspended: false,
       month: null,
       period: null,
       paid: 6000,
