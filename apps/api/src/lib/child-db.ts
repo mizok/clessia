@@ -1,3 +1,4 @@
+import { getCurrentTaipeiDateString } from './taipei-date';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
@@ -16,7 +17,6 @@ import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
-import { getCurrentTaipeiDateString } from './taipei-date';
 import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
 import { logAudit } from '../utils/audit';
@@ -250,17 +250,27 @@ export function createChildDb(
       try {
         const { rows: packs } = await pool.query(
           `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
-                  coalesce(sum(sp.released_count), 0)::int as released
+                  coalesce(sum(sp.released_count), 0)::int as released,
+                  case when e.billing_mode = 'session_pack' then e.billing_from::text end as since
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
+              and (sp.closed_on is null or sp.closed_on > $4::date)
             where e.org_id = $1 and e.student_id = $2 and e.id = any($3::uuid[])
             group by e.id`,
-          [orgId, studentId, enrollments.map((e) => e.id)],
+          [orgId, studentId, enrollments.map((e) => e.id), getCurrentTaipeiDateString()],
         );
         const counts = new Map(
-          (packs as Array<{ enrollment_id: string; purchased: number; released: number }>).map(
-            (r) => [r.enrollment_id, { purchased: r.purchased, released: r.released }],
-          ),
+          (
+            packs as Array<{
+              enrollment_id: string;
+              purchased: number;
+              released: number;
+              since: string | null;
+            }>
+          ).map((r) => [
+            r.enrollment_id,
+            { purchased: r.purchased, released: r.released, since: r.since },
+          ]),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
@@ -270,8 +280,9 @@ export function createChildDb(
             orgId,
             classId: e.classId,
             studentId,
+            since: count.since,
           });
-          rows.set(e.id, { ...count, statuses });
+          rows.set(e.id, { purchased: count.purchased, released: count.released, statuses });
         }
         return { rows, error: null };
       } catch (error) {

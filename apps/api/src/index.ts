@@ -471,11 +471,12 @@ mount('/api/teacher/session-changes', teacherSessionChangesRoute, ['teacher']); 
 // 管理員＋manage_students 的事——`write` 會放行老師，所以用 `adminWrite`（#3206）
 mount('/api/students', studentsRoute, ['admin', 'teacher'], { adminWrite: 'manage_students' });
 mount('/api/parents', parentsRoute, ADMIN_ONLY, { write: 'manage_students' });
-// 退班（含定、改、取消預定，#3405）、停權、恢復只看財務管理（R23、R47，#3300）：管錢的人不一定管學生資料
+// 退班（含定、改、取消預定，#3405）、停權、恢復、計費設定只看財務管理（R23、R47、R36）：管錢的人不一定管學生資料
 mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, {
   write: 'manage_students',
   except: [
     { path: /^\/api\/enrollments\/[^/]+\/(scheduled-)?withdrawal$/, write: 'manage_finance' },
+    { path: /^\/api\/enrollments\/[^/]+\/billing(\/preview)?$/, write: 'manage_finance' },
     // 同一支也收「標失效」（看 manage_students），哪個動作要哪個權限在路由裡分
     {
       path: /^\/api\/enrollments\/[^/]+\/status$/,
