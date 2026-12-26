@@ -141,8 +141,10 @@ export async function revokeRefundInTx(
   }
   for (const t of a.waiver_topups) {
     await db.query(
-      'update public.session_waivers set amount = amount - $3, whole = $4 where id = $1 and org_id = $2',
-      [t.waiverId, orgId, t.delta, t.wasWhole],
+      `update public.session_waivers set amount = amount - $3, whole = $4,
+              adjustment_item_id = nullif(adjustment_item_id, $5::uuid)
+        where id = $1 and org_id = $2`,
+      [t.waiverId, orgId, t.delta, t.wasWhole, t.itemId],
     );
   }
   await db.query(

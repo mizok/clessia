@@ -570,8 +570,11 @@ export async function commitRefundInTx(
     const record = [];
     for (const w of topups) {
       await db.query(
-        `update public.session_waivers set amount = amount + $3, whole = true where id = $1 and org_id = $2`,
-        [w.topup!.waiverId, orgId, w.topup!.delta],
+        // 問過照收（0）的那列原本沒有明細可指：補高後指向這筆補免，撤回時再放掉
+        `update public.session_waivers set amount = amount + $3, whole = true,
+                adjustment_item_id = coalesce(adjustment_item_id, $4)
+          where id = $1 and org_id = $2`,
+        [w.topup!.waiverId, orgId, w.topup!.delta, it[0]!.id],
       );
       record.push({
         waiverId: w.topup!.waiverId,

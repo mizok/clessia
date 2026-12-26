@@ -352,8 +352,14 @@ run('R5-7 家長回報已轉帳的路由', () => {
     )[0];
   const parentReportOf = async (invoiceId: string) =>
     (await adminList('admin', `studentId=${fx.s2}`)).find((r) => r.id === invoiceId)?.parentReport;
-  const pay = (invoiceId: string, amount: number, kind = 'payment') =>
-    call('admin', 'POST', `/api/invoices/${invoiceId}/payments`, { kind, amount, method: 'cash' });
+  const pay = (invoiceId: string, amount: number) =>
+    call('admin', 'POST', `/api/invoices/${invoiceId}/payments`, { amount, method: 'cash' });
+  /** 全額退費：收錯了全退（#3434 退費走先問原因那支） */
+  const refundAll = (invoiceId: string) =>
+    call('admin', 'POST', `/api/invoices/${invoiceId}/refunds`, {
+      reason: 'mistake',
+      method: 'cash',
+    });
 
   it('單張不帶入（#3216）：部分繳不結；繳清那一筆結掉、連到那筆收款；全額退費後不復活、家長可以再報', async () => {
     // 前一條收了 600／1000，回報已確認；再報一次
@@ -369,7 +375,7 @@ run('R5-7 家長回報已轉帳的路由', () => {
       resolved_by: ctx.userId,
     });
 
-    expect((await pay(fx.inv, 1000, 'refund')).status).toBe(201);
+    expect((await refundAll(fx.inv)).status).toBe(201);
     expect(await statusOf(fx.inv)).toBe('confirmed');
     expect(await parentReportOf(fx.inv)).toBeNull();
     expect((await adminList('admin', 'reported=true')).map((r) => r.id)).not.toContain(fx.inv);
@@ -395,7 +401,7 @@ run('R5-7 家長回報已轉帳的路由', () => {
     expect((await batch(600)).status).toBe(201);
     expect(await reportOf(fx.inv2)).toMatchObject({ status: 'confirmed', paid_by: fx.inv2 });
 
-    expect((await pay(fx.inv2, 1000, 'refund')).status).toBe(201);
+    expect((await refundAll(fx.inv2)).status).toBe(201);
     expect(await parentReportOf(fx.inv2)).toBeNull();
     expect(await adminList('admin', 'reported=true')).toEqual([]);
   });

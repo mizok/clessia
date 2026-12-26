@@ -1514,7 +1514,7 @@ app.openapi(
     method: 'post',
     path: '/{id}/payments',
     tags: ['Invoices'],
-    summary: '記錄收款／退費',
+    summary: '記錄收款（退費走 POST /:id/refunds）',
     request: {
       params: z.object({ id: DbUuidSchema }),
       body: {
@@ -1564,7 +1564,7 @@ app.openapi(
       404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
       500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '帳單已作廢，或退費超過這張帳單已收的淨額（REFUND_EXCEEDS_PAID）',
+        description: '帳單已作廢',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1616,18 +1616,8 @@ app.openapi(
         return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
       case 'voided':
         return c.json(VOIDED, 409);
-      // **退費不得超過這張帳單已收的淨額**（#1034 裁決 C）。收 1,000、退 1,500 會讓淨額變 −500，
-      // 帳務上沒有意義（輸入錯誤，或跨帳單的補償 —— 那該開新帳單），而家長端會把它算成新欠款。
-      case 'refund-exceeds-paid': {
-        const max = Math.max(0, r.net).toLocaleString('en-US');
-        return c.json(
-          {
-            error: `退費超過已收：這張帳單已收淨額 ${r.net.toLocaleString('en-US')} 元，最多可退 ${max} 元`,
-            code: 'REFUND_EXCEEDS_PAID',
-          },
-          409,
-        );
-      }
+      case 'refund-exceeds-paid':
+        return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
     }
 
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
