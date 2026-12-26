@@ -345,8 +345,16 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
   afterAll(async () => {
     if (proofFixture) {
       const db = createClient(URL!, KEY!);
-      await db.from('refund_actions').delete().eq('id', proofFixture.actionId);
-      await db.from('payment_records').delete().eq('id', proofFixture.paymentId);
+      await db
+        .from('refund_actions')
+        .delete()
+        .eq('id', proofFixture.actionId)
+        .eq('org_id', ctx.orgId);
+      await db
+        .from('payment_records')
+        .delete()
+        .eq('id', proofFixture.paymentId)
+        .eq('org_id', ctx.orgId);
     }
     if (changeNoteId) {
       await createClient(URL!, KEY!)
