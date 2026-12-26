@@ -132,6 +132,8 @@ interface RosterPerson {
   readonly state: RosterState;
   readonly reason: MissingReason | null;
   readonly arrival: WorkbenchArrival | undefined;
+  /** 請了假卻有到班卡：幾點。仍算請假，旁邊註明（#3256） */
+  readonly leaveCardAt: string | null;
 }
 
 interface TodoRow {
@@ -294,7 +296,7 @@ export class DashboardComponent implements TabLifecycle {
     const b = this.board();
     if (!b) return [];
     const arrived = new Map(b.arrived.map((a) => [a.studentId, a]));
-    const onLeave = new Set(b.onLeave.map((l) => l.studentId));
+    const onLeave = new Map(b.onLeave.map((l) => [l.studentId, l.checkedInAt]));
     return b.expected.map((student) => {
       const arrival = arrived.get(student.studentId);
       const reason = missingReason(student.firstSession, b.sessions, this.nowMinutes());
@@ -307,7 +309,8 @@ export class DashboardComponent implements TabLifecycle {
               ? 'unconfirmed'
               : 'missing'
             : 'not_yet';
-      return { student, state, reason, arrival };
+      const leaveCardAt = onLeave.get(student.studentId) ?? null;
+      return { student, state, reason, arrival, leaveCardAt };
     });
   });
 
