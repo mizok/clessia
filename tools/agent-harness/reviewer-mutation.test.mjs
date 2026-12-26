@@ -39,6 +39,19 @@ test('判讀：有測試紅才算抓到；編譯失敗、收集失敗、逾時�
   );
 });
 
+test('判讀：連線斷掉的紅不算抓到；基準本來就會印的字樣不誤判（#3451 的 A6、P6）', () => {
+  const got = py(`
+red = ['Test Files  3 failed (3)', 'Tests  9 failed | 21 passed (39)']
+pg = 'terminating connection due to unexpected postmaster exit'
+print(json.dumps([
+  mut.judge_run(red, pg, 1)[0],
+  mut.judge_run(red, 'Error: Database client error. Retrying the connection.', 1)[0],
+  mut.judge_run(red, 'AssertionError: expected 1 to be 2', 1)[0],
+  mut.judge_run(red, 'connect ECONNREFUSED', 1, 'connect ECONNREFUSED')[0],
+  mut.judge_run(['Tests  3 passed (3)'], pg, 0)[0]]))`);
+  assert.deepEqual(got, ['無效', '無效', '抓到', '抓到', '存活']);
+});
+
 test('錨點：要唯一；k 指第幾次', () => {
   const got = py(`
 def t(k, src='a b a'):
@@ -66,7 +79,17 @@ info = {'pr': '1', 'sha': 'a' * 40, 'main': 'b' * 40, 'url': 'u', 'expected': ['
 print(json.dumps(cimut.report(info, [{'kind': 'api', 'baseline': False, 'results': [{'name': 'x|y @foo\\n', 'result': '存活', 'why': ''}]}], '')))`);
   assert.match(got, /契約、api 的基準不綠或沒跑完/);
   assert.match(got, /不代替二讀/);
-  assert.match(got, /\| x｜y ＠foo {1,2}\| 存活 \| \*\*存活\*\* \|/);
+  assert.match(got, /\| x｜y ＠foo {1,2}\| 無效 \| \*\*無效\*\* \|/);
+});
+
+test('總表：那一類基準紅，整輪算無效；別類抓到的仍算數', () => {
+  const got = py(`
+r = lambda kind, ok, **by: {'kind': kind, 'baseline': ok, 'results': [{'name': n, 'result': v, 'why': ''} for n, v in by.items()]}
+print(json.dumps([[n, v] for n, _, v in cimut.merge([r('contract', False, A='抓到', B='存活'), r('api', True, A='存活', B='抓到')])]))`);
+  assert.deepEqual(got, [
+    ['A', '無效'],
+    ['B', '抓到'],
+  ]);
 });
 
 test('總表：結果檔不可信——結果只認三種，名稱、原因、契約摘要都不能帶 @、圖片、連結', () => {

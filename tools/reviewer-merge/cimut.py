@@ -59,7 +59,7 @@ def merge(results):
     for r in results:
         for x in r['results']:
             # 結果檔出自跑 PR 程式的 job，不能信：只認三種結果
-            x = {**x, 'result': x['result'] if x['result'] in ('抓到', '存活', '無效') else '無效'}
+            x = {**x, 'result': x['result'] if x['result'] in ('抓到', '存活', '無效') and r['baseline'] is True else '無效'}
             rows.setdefault(x['name'], {})[r['kind']] = x
     out = []
     for name, by in rows.items():
@@ -77,7 +77,7 @@ def safe(s):
 def report(info, results, full):
     kinds = [k for k in KINDS if any(r['kind'] == k for r in results)]
     rows = merge(results)
-    bad = [KINDS[k] for k in info['expected'] if k not in kinds] + [KINDS[r['kind']] for r in results if not r['baseline']]
+    bad = [KINDS[k] for k in info['expected'] if k not in kinds] + [KINDS[r['kind']] for r in results if r['baseline'] is not True]
     n = lambda v: sum(1 for *_, x in rows if x == v)
     lines = [f"### CI 突變＋契約：#{info['pr']}", '',
              f"- head `{info['sha']}`，併了 main `{info['main'][:9]}`",
@@ -85,7 +85,7 @@ def report(info, results, full):
     if rows:
         lines.append(f"- 突變 {len(rows)} 支：抓到 {n('抓到')}、存活 {n('存活')}、無效 {n('無效')}")
     if bad:
-        lines.append(f"- ⚠️ **{'、'.join(dict.fromkeys(bad))} 的基準不綠或沒跑完，那一欄不算數**")
+        lines.append(f"- ⚠️ **{'、'.join(dict.fromkeys(bad))} 的基準不綠或沒跑完，那一類整輪算無效**")
     lines += [f"- [明細]({info['url']})", '', '這則是機器貼的，不代替二讀；存活的要審核席判讀是不是等價突變。', '']
     if rows:
         lines += ['| 突變 | ' + ' | '.join(KINDS[k] for k in kinds) + ' | 結論 |', '| --- ' * (len(kinds) + 2) + '|']

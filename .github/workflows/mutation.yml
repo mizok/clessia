@@ -162,7 +162,7 @@ jobs:
             echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
             echo "DATABASE_URL=$DB_URL"
             echo 'CONTRACT_REQUIRED=1'
-            echo 'MUT_RESET_DB=supabase db reset'
+            echo 'MUT_DB_CONTAINER=supabase_db_clessia'
           } >> "$GITHUB_ENV"
 
       - name: 突變
