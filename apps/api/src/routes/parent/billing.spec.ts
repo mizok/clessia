@@ -586,18 +586,21 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
   /** 堂數包與出勤走 pg（childDb.sessionPackBalances）；替身依 SQL 認表 */
   const fakePool = (purchased: Record<string, number>, statuses: Record<string, number>) => ({
     query: async (sql: string, params: unknown[]) =>
-      sql.includes('session_packs')
-        ? {
-            rows: (params[2] as string[])
-              .filter((id) => id in purchased)
-              .map((id) => ({ enrollment_id: id, purchased: purchased[id], released: 0 })),
-          }
-        : {
-            // 沒紀錄的缺席（#3281）由契約守，這裡一律沒有
-            rows: sql.includes('attendance_records ar\n      where')
-              ? Object.entries(statuses).map(([status, n]) => ({ status, n }))
-              : [],
-          },
+      // 從哪天起扣堂（`packSince`）由契約守，這裡一律從頭算
+      sql.includes('counts_from')
+        ? { rows: [{ since: null }] }
+        : sql.includes('session_packs')
+          ? {
+              rows: (params[2] as string[])
+                .filter((id) => id in purchased)
+                .map((id) => ({ enrollment_id: id, purchased: purchased[id], released: 0 })),
+            }
+          : {
+              // 沒紀錄的缺席（#3281）由契約守，這裡一律沒有
+              rows: sql.includes('attendance_records ar\n      where')
+                ? Object.entries(statuses).map(([status, n]) => ({ status, n }))
+                : [],
+            },
   });
 
   async function request(
