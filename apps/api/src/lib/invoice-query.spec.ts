@@ -5,7 +5,7 @@ import { INVOICE_SELECT, toInvoiceResponse } from './invoice-query';
 /** #2924 A16：同一張兩班學費一模一樣，明細帶班名才分得出來 */
 describe('帳單明細的班名（#2924 A16）', () => {
   it('select 嵌報名的班名；學費帶班名、沒有報名的明細是 null', () => {
-    expect(INVOICE_SELECT).toContain('enrollments(classes(name))');
+    expect(INVOICE_SELECT).toContain('enrollments(status, classes(name))');
     const res = toInvoiceResponse({
       id: 'inv',
       invoice_items: [

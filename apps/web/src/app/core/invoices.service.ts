@@ -1,7 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { map, type Observable } from 'rxjs';
+import type { RemovalMeal, TodayMealChoice } from './enrollments.service';
 import { environment } from '@env/environment';
+import type { EnrollmentStatus } from './enrollments.service';
 
 /**
  * 帳單與收款。見 kb/wiki/specs/admin/finance/payments.md 與
@@ -42,6 +44,38 @@ export function isOpenInvoice(status: InvoiceStatus): boolean {
   return status === 'unpaid' || status === 'partial';
 }
 
+export interface VoidPreview {
+  /** 作廢後就沒有帳單可收的待繳費報名；空的＝不用選 */
+  readonly pending: ReadonlyArray<{ id: string; className: string; studentName: string }>;
+  /** 不能選「他不報了」的原因 */
+  readonly removalBlocked: string | null;
+  /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
+  readonly remaining: number | null;
+  /** 同上，今天的餐也選取消的話 */
+  readonly remainingIfTodayCancelled: number | null;
+  readonly lastClassWithCard: boolean;
+  /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
+  readonly waived: number;
+  /** 選「他不報了」之後那天就沒有課的餐（#3494） */
+  readonly meals: readonly RemovalMeal[];
+}
+
+/** 待繳費的報名怎麼辦：重開一張（只帶改過的），或他不報了 */
+export type VoidPendingChoice =
+  | {
+      readonly kind: 'reopen';
+      readonly amounts: ReadonlyArray<{ readonly itemId: string; readonly amount: number }>;
+      /** 改過才帶；沒帶＝沿用原本的繳費期限 */
+      readonly dueDate?: string;
+    }
+  | { readonly kind: 'remove'; readonly todayMeal?: TodayMealChoice };
+
+export interface VoidResult {
+  readonly data: Invoice;
+  /** 重開的那一張；沒有重開是 null */
+  readonly reopened: Invoice | null;
+}
+
 /** 「調整」不在這裡 —— 依正負寫「折扣」／「補收」（擁有者 12-08），一律走 `invoiceItemLabel` */
 export const INVOICE_ITEM_TYPE_LABELS: Readonly<
   Record<Exclude<InvoiceItemType, 'adjustment'>, string>
@@ -53,8 +87,16 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<
   trial: '試聽',
 };
 
-/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08） */
-export function invoiceItemLabel(item: { type: InvoiceItemType; amount: number }): string {
+/** 退班時調整的明細，伺服器寫的備註開頭（`withdraw-settlement.ts`） */
+const WITHDRAW_NOTE = '退班：';
+
+/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300） */
+export function invoiceItemLabel(item: {
+  type: InvoiceItemType;
+  amount: number;
+  note?: string | null;
+}): string {
+  if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
@@ -70,7 +112,8 @@ export function invoiceItemDescription(
   const when =
     item.billingPeriodName ??
     (item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月` : null);
-  const parts = [item.className, item.note ?? when].filter(Boolean);
+  // 「退班」寫在類型那格了，說明不再重複
+  const parts = [item.className, item.note?.replace(WITHDRAW_NOTE, '') ?? when].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -96,8 +139,12 @@ export interface InvoiceItem {
   note: string | null;
   /** 明細所屬報名的班名（#2924 A16）；沒有報名（餐費、雜項、折扣…）是 null */
   className?: string | null;
+  /** 明細所屬報名的狀態；沒有報名是 null */
+  enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
+  /** 少收、補收寫的明細：作廢重開時照抄、不能手改（#3434） */
+  waiverRole?: 'waive' | 'recharge' | null;
 }
 
 export interface PaymentRecord {
@@ -306,9 +353,8 @@ export interface RecordPaymentResult {
   completedRequests?: PaymentSideEffectRow[];
 }
 
+/** 收款（退費改走 `refund()`：先問原因、少收多少由財務填，#3434） */
 export interface RecordPaymentInput {
-  kind?: PaymentKind;
-  /** 正整數 —— 退費也填正數，由 `kind` 決定方向 */
   amount: number;
   method: PaymentMethod;
   paidAt?: string;
@@ -316,6 +362,87 @@ export interface RecordPaymentInput {
   note?: string;
   /** 帶入的家長回報（R5-7）：收款成功時同一交易標成已確認 */
   paymentReportId?: string;
+}
+
+/** 退費先問原因（#3434 R22）。`withdrawn`／`class_ended` 是已退班、已結束的多繳，由系統帶 */
+export type RefundReason =
+  'overpaid' | 'withdrawn' | 'class_ended' | 'sessions' | 'item' | 'mistake' | 'transfer';
+
+export interface RefundRequest {
+  reason: RefundReason;
+  enrollmentId?: string;
+  /** 選填：哪幾堂不收（只當紀錄） */
+  sessionIds?: string[];
+  /** 堂數制：退幾堂 */
+  packCount?: number;
+  itemId?: string;
+  /** 少收多少（已繳清＝退多少），財務自己填（擁有者 12-27） */
+  amount?: number;
+}
+
+/**
+ * `attended` 出席、`future` 還沒上、`absent` 缺席、`on_leave` 請假、`open` 沒點名、
+ * `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消
+ */
+export type RefundSessionState =
+  | 'attended'
+  | 'future'
+  | 'absent'
+  | 'on_leave'
+  | 'open'
+  | 'cancelled'
+  | 'class_ended';
+
+export interface RefundOptions {
+  total: number;
+  netPaid: number;
+  overpaid: number;
+  enrollments: Array<{ id: string; studentName: string; className: string; pack: boolean }>;
+  enrollmentId: string | null;
+  ended: 'withdrawn' | 'class_ended' | null;
+  sessions: Array<{
+    id: string;
+    date: string;
+    startTime: string;
+    state: RefundSessionState;
+    /** 已經不收多少（null＝沒問過；0＝問過、照收） */
+    waivedAmount: number | null;
+    pickable: boolean;
+    defaultOn: boolean;
+    /** 之前決定不退 */
+    keptBefore: boolean;
+    /** 停課的堂：不能勾，到停課名單改 */
+    classCancel: boolean;
+  }>;
+  /** 列不出這期的堂（沒排課、手動開的帳單…）：不給勾，金額照樣能填 */
+  sessionsError: string | null;
+  packRemaining: number | null;
+  /** 選的那班在這張帳單還剩的學費＝少收的上限 */
+  feeLeft: number | null;
+  items: Array<{ id: string; type: 'misc' | 'meal'; label: string; amount: number }>;
+  actions: Array<{
+    id: string;
+    reason: RefundReason;
+    amount: number;
+    createdAt: string;
+    revokedAt: string | null;
+    /** 撤不了的原因（null＝可以撤） */
+    block: string | null;
+    /** 退的錢記在作廢的舊單上：撤回只能選「給了，家長要再繳」 */
+    moneyOnVoided: boolean;
+  }>;
+}
+
+export interface RefundPlan {
+  reason: RefundReason;
+  enrollmentId: string | null;
+  total: number;
+  netPaid: number;
+  /** 這次帳單減多少 */
+  lowerBy: number;
+  /** 這次退多少（0＝只減帳單） */
+  refund: number;
+  lines: Array<{ label: string; amount: number }>;
 }
 
 /** 同一位學生幾張一次收（#2651 N-9）：依到期日先後沖，每張各一筆收款 */
@@ -416,8 +543,16 @@ export class InvoicesService {
    * 作廢（#898）。**不可撤銷**。淨額 ≠ 0、已作廢、連到堂數包時後端回 409，
    * `error` 是給行政看的完整句子（含下一步該做什麼），直接顯示即可。
    */
-  voidInvoice(id: string, reason: string): Observable<{ data: Invoice }> {
-    return this.http.post<{ data: Invoice }>(`${this.endpoint}/${id}/void`, { reason });
+  /** 作廢前：有沒有待繳費的報名會沒有帳單（#3296） */
+  voidPreview(id: string): Observable<{ data: VoidPreview }> {
+    return this.http.get<{ data: VoidPreview }>(`${this.endpoint}/${id}/void-preview`);
+  }
+
+  voidInvoice(id: string, reason: string, pending?: VoidPendingChoice): Observable<VoidResult> {
+    return this.http.post<VoidResult>(`${this.endpoint}/${id}/void`, {
+      reason,
+      ...(pending ? { pending } : {}),
+    });
   }
 
   removeItem(id: string, itemId: string): Observable<{ data: Invoice }> {
@@ -425,11 +560,62 @@ export class InvoicesService {
   }
 
   /**
-   * 收款與退費都走這支，差別只有 `kind`。回的是**整張帳單**（狀態已重新推導），
+   * 收款走這支（退費走 `refund()`）。回的是**整張帳單**（狀態已重新推導），
    * 收款時另帶這次轉正式的報名、完成的申請（#1778）
    */
   recordPayment(id: string, input: RecordPaymentInput): Observable<RecordPaymentResult> {
     return this.http.post<RecordPaymentResult>(`${this.endpoint}/${id}/payments`, input);
+  }
+
+  /** 退費視窗要的選項；`enrollmentId` 選了哪一班（多班時） */
+  refundOptions(id: string, enrollmentId?: string): Observable<{ data: RefundOptions }> {
+    // 多班時選了哪一班；沒選由伺服器挑（只有一班時）
+    const query: Record<string, string> = {};
+    if (enrollmentId) query['enrollmentId'] = enrollmentId;
+    return this.http.get<{ data: RefundOptions }>(`${this.endpoint}/${id}/refund-options`, {
+      params: query,
+    });
+  }
+
+  previewRefund(id: string, request: RefundRequest): Observable<{ data: RefundPlan }> {
+    return this.http.post<{ data: RefundPlan }>(`${this.endpoint}/${id}/refunds/preview`, request);
+  }
+
+  /** 送出：寫少收、減帳單、有錢才記退費；回整張帳單 */
+  refund(
+    id: string,
+    input: RefundRequest & {
+      method: PaymentMethod;
+      paidAt?: string;
+      note?: string;
+      /** 畫面上看到的應收、已繳：不同就回 409（視窗開著時有人收款或改過帳） */
+      expected: { total: number; netPaid: number };
+    },
+  ): Observable<{ data: Invoice; refund: RefundPlan }> {
+    return this.http.post<{ data: Invoice; refund: RefundPlan }>(
+      `${this.endpoint}/${id}/refunds`,
+      input,
+    );
+  }
+
+  /** 撤回最近一筆退費；`moneyReturned`＝錢已經給家長了（退費留著、家長要再繳） */
+  revokeRefund(
+    id: string,
+    actionId: string,
+    input: { moneyReturned: boolean; note: string },
+  ): Observable<{ data: Invoice }> {
+    return this.http.post<{ data: Invoice }>(
+      `${this.endpoint}/${id}/refunds/${actionId}/revoke`,
+      input,
+    );
+  }
+
+  /** 補收不收過的堂 */
+  recharge(
+    id: string,
+    input: { enrollmentId: string; sessionIds: string[]; note: string },
+  ): Observable<{ data: Invoice }> {
+    return this.http.post<{ data: Invoice }>(`${this.endpoint}/${id}/recharges`, input);
   }
 
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {

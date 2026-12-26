@@ -580,6 +580,26 @@ run('打卡與開課表的先後（#3210）', () => {
     }
   });
 
+  it('同一班一天兩堂：早的那堂開始了沒到 → 作業台第一堂是早的、名冊寫該到沒到；停課的更早那堂不算（#3332）', async () => {
+    await addSession(fx.dailyClass, '08:00', '09:00', 'cancelled');
+    await addSession(fx.dailyClass, '09:00', '10:00');
+    await addSession(fx.dailyClass, '14:00', '15:00');
+    at('09:30');
+    const read = async <T>(path: string) => {
+      const res = await app.request(path, {}, env);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      return (await res.json()) as T;
+    };
+    const { expected } = await read<{ expected: Array<{ firstSession: { startTime: string } }> }>(
+      `/api/workbench/today?date=${day}&campusId=${fx.daily}`,
+    );
+    expect(expected.map((s) => s.firstSession.startTime)).toEqual(['09:00', '09:00']);
+    const { summary } = await read<{ summary: { today: Record<string, number> } }>(
+      `/api/students?page=1&pageSize=20&campusId=${fx.daily}`,
+    );
+    expect(summary.today).toMatchObject({ missing: 2, not_yet: 0 });
+  });
+
   // 擁有者 12-24 R5（#3230）：試聽要記有沒有來 —— 「他到了」、刷卡都替試聽的堂寫出席
   describe('試聽的堂（#3230）', () => {
     const tr = { klass: '', course: '', student: '' };
@@ -838,6 +858,13 @@ run('打卡與開課表的先後（#3210）', () => {
         `insert into attendance_records (org_id, event_id, student_id, status)
          select $1, event_id, $2, 'present' from sessions where id = $3`,
         [ctx.orgId, fx.carded, session],
+      );
+      // 那天只有人工標的卡 → 不知道誰沒來；有一張掃碼的卡才算沒到（#3281）
+      expect((await grid(fx.carded)).days).toMatchObject([{ state: 'no_data', trial: false }]);
+      await q(
+        `update daily_checkins set source = 'scan'
+         where org_id = $1 and student_id = $2 and checkin_date = $3`,
+        [ctx.orgId, tr.student, day],
       );
       const enrolled = await grid(fx.carded);
       expect(enrolled).toMatchObject({

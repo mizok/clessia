@@ -7,6 +7,8 @@ export interface SessionPack {
   id: string;
   enrollmentId: string;
   purchasedCount: number;
+  /** 沒收錢、收回的堂數（退班或不收了，#3300） */
+  releasedCount: number;
   purchasedAt: string;
   expiresAt: string | null;
   invoiceItemId: string | null;
@@ -16,6 +18,7 @@ export interface SessionPack {
 
 export interface SessionPackSummary {
   purchased: number;
+  released: number;
   deducted: number;
   /** 可以是負數 —— 堂數用完不硬擋上課，負數就是該追補買的訊號 */
   remaining: number;

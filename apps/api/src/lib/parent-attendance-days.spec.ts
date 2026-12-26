@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildAttendanceDays,
+  markNoCardData,
   monthlyAbsent,
   type AttendanceDayRow,
   onRosterOn,
@@ -83,7 +84,7 @@ describe('onRosterOn —— 那天在籍（裁定 1）', () => {
     expect(onRosterOn(e, '2026-10-19')).toBe(false);
   });
 
-  it('暫停：早於暫停那天才算；沒有日期就不算', () => {
+  it('停權：早於停權那天才算；沒有日期就不算', () => {
     const e = enrollment({ status: 'suspended', statusChangedAt: '2026-10-18' });
     expect(onRosterOn(e, '2026-10-17')).toBe(true);
     expect(onRosterOn(e, '2026-10-18')).toBe(false);
@@ -129,6 +130,8 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
       { id: 's1', trial: true, status: null, derived: 'unconfirmed' },
     ]);
     expect(monthlyAbsent(trialOnly, '2026-10-01', '2026-10-22', '23:00')).toBe(0);
+    // 整間分校沒人刷卡（#3281）也一樣是未確認，不寫「沒有刷卡資料」
+    expect(markNoCardData(trialOnly, () => false)).toEqual(trialOnly);
     const perSession = buildAttendanceDays({
       ...input,
       enrollments: [],
@@ -156,7 +159,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     expect(rows[0]).toMatchObject({ sessionStatus: 'cancelled', status: null, derived: null });
   });
 
-  it('不在籍又沒紀錄的堂不列（例如暫停之後、待繳費）', () => {
+  it('不在籍又沒紀錄的堂不列（例如停權之後、待繳費）', () => {
     const rows = buildAttendanceDays({
       ...base,
       enrollments: [enrollment({ status: 'suspended', statusChangedAt: '2026-10-18' })],

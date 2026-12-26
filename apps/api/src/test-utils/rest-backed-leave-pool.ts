@@ -115,6 +115,16 @@ export function restBackedLeavePool(client: SupabaseLike): RestBackedLeavePool {
       }
       return { rows: data ? [{ row: data }] : [] };
     }
+    // 撤假後照到班卡補出席（#3256）：整批列走 jsonb，只補沒有的
+    if (sql.includes('jsonb_to_recordset')) {
+      await settle(
+        from('attendance_records')['upsert']!(JSON.parse(params[0] as string), {
+          onConflict: 'event_id,student_id',
+          ignoreDuplicates: true,
+        }),
+      );
+      return { rows: [] };
+    }
     if (sql.includes('insert into public.attendance_records')) {
       const [orgId, studentId, recordedBy, eventIds] = params as [string, string, string, string[]];
       await settle(

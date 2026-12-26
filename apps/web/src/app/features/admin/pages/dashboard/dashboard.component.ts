@@ -132,6 +132,8 @@ interface RosterPerson {
   readonly state: RosterState;
   readonly reason: MissingReason | null;
   readonly arrival: WorkbenchArrival | undefined;
+  /** 請了假卻有到班卡：幾點。仍算請假，旁邊註明（#3256） */
+  readonly leaveCardAt: string | null;
 }
 
 interface TodoRow {
@@ -294,7 +296,7 @@ export class DashboardComponent implements TabLifecycle {
     const b = this.board();
     if (!b) return [];
     const arrived = new Map(b.arrived.map((a) => [a.studentId, a]));
-    const onLeave = new Set(b.onLeave.map((l) => l.studentId));
+    const onLeave = new Map(b.onLeave.map((l) => [l.studentId, l.checkedInAt]));
     return b.expected.map((student) => {
       const arrival = arrived.get(student.studentId);
       const reason = missingReason(student.firstSession, b.sessions, this.nowMinutes());
@@ -307,7 +309,8 @@ export class DashboardComponent implements TabLifecycle {
               ? 'unconfirmed'
               : 'missing'
             : 'not_yet';
-      return { student, state, reason, arrival };
+      const leaveCardAt = onLeave.get(student.studentId) ?? null;
+      return { student, state, reason, arrival, leaveCardAt };
     });
   });
 
@@ -902,6 +905,22 @@ export class DashboardComponent implements TabLifecycle {
 
   protected readonly todoRows = computed<TodoRow[]>(() => {
     const rows: TodoRow[] = [];
+    const wb = this.workbench();
+    // 整間分校那天沒有人刷卡（#3281）：一校一天一列，去課表把那天的出勤補上
+    for (const d of wb && wb !== FAILED ? wb.noCardDays : []) {
+      rows.push({
+        key: 'noCards',
+        id: `noCards-${d.date}-${d.campusId}`,
+        bare: true,
+        label: `${monthDayWeek(d.date)} 沒有刷卡資料`,
+        sub: d.campusName,
+        unit: '',
+        value: 1,
+        action: '去補登',
+        routerLink: RoutesCatalog.ADMIN_ATTENDANCE.absolutePath,
+        queryParams: { dateFrom: d.date, dateTo: d.date },
+      });
+    }
     if (this.untakenVisible()) {
       const q = pendingAttendanceQuery(this.today(), UNTAKEN_LOOKBACK_DAYS);
       rows.push({
@@ -1018,6 +1037,7 @@ export class DashboardComponent implements TabLifecycle {
 
   protected retryTodo(key: TodoKey): void {
     ({
+      noCards: this.workbenchRefresh,
       untaken: this.untakenRefresh,
       unbilled: this.unbilledRefresh,
       monthRun: this.monthRunRefresh,

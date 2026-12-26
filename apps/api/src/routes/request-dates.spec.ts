@@ -24,6 +24,7 @@ type Def = {
   element?: Schema;
   options?: Schema[];
   shape?: Record<string, Schema>;
+  values?: string[];
 };
 type Schema = {
   _zod: { def: Def };
@@ -33,24 +34,42 @@ type Schema = {
   };
 };
 type Path = Array<string | 0>;
+/** 一個文字欄位：路徑，與「只有這一欄有值」的輸入怎麼組 */
+type Field = { path: Path; inputWith: (value: string) => unknown };
 
-/** 文字欄位的路徑（陣列用 0 代表第一個元素） */
-function stringPaths(schema: Schema, path: Path = []): Path[] {
+/** 所有文字欄位（陣列用 0 代表第一個元素） */
+function stringFields(schema: Schema): Field[] {
   const def = schema._zod.def;
-  if (def.type === 'string') return [path];
-  if (def.type === 'object')
-    return Object.entries(def.shape!).flatMap(([k, v]) => stringPaths(v, [...path, k]));
-  if (def.type === 'array') return stringPaths(def.element!, [...path, 0]);
-  if (def.type === 'union') return def.options!.flatMap((o) => stringPaths(o, path));
+  if (def.type === 'string') return [{ path: [], inputWith: (v) => v }];
+  if (def.type === 'object') {
+    const shape = Object.entries(def.shape!);
+    // 固定值的欄位（`kind: 'reopen'`）一起帶：少了它，依它分支的那幾種都對不上，驗不到日期那一欄
+    const fixed = Object.fromEntries(
+      shape.flatMap(([k, v]) =>
+        v._zod.def.type === 'literal' ? [[k, v._zod.def.values![0]]] : [],
+      ),
+    );
+    return shape.flatMap(([k, v]) =>
+      stringFields(v).map((f) => ({
+        path: [k, ...f.path],
+        inputWith: (value: string) => ({ ...fixed, [k]: f.inputWith(value) }),
+      })),
+    );
+  }
+  if (def.type === 'array') {
+    return stringFields(def.element!).map((f) => ({
+      path: [0 as const, ...f.path],
+      inputWith: (value: string) => [f.inputWith(value)],
+    }));
+  }
+  if (def.type === 'union') return def.options!.flatMap(stringFields);
   const inner = def.innerType ?? def.in;
-  return inner ? stringPaths(inner, path) : [];
+  return inner ? stringFields(inner) : [];
 }
 
-/** 只有這一欄有值的輸入；其他必填欄會各自報錯，不影響這一欄的判斷 */
-const inputWith = (path: Path, value: string): unknown =>
-  path.reduceRight<unknown>((v, key) => (key === 0 ? [v] : { [key]: v }), value);
-const rejects = (schema: Schema, path: Path, value: string) =>
-  (schema.safeParse(inputWith(path, value)).error?.issues ?? []).some(
+/** 其他必填欄會各自報錯，不影響這一欄的判斷 */
+const rejects = (schema: Schema, { path, inputWith }: Field, value: string) =>
+  (schema.safeParse(inputWith(value)).error?.issues ?? []).some(
     (i) => i.path.join('.') === path.join('.'),
   );
 
@@ -62,9 +81,13 @@ const fields = app.openAPIRegistry.definitions.flatMap((d) => {
     .filter((s) => s !== undefined)
     .map((s) => s as unknown as Schema)
     .flatMap((schema) =>
-      stringPaths(schema)
-        .filter((p) => DATE_NAME.test(String(p.filter((k) => k !== 0).at(-1) ?? '')))
-        .map((p) => ({ name: `${method.toUpperCase()} ${path} ${p.join('.')}`, schema, path: p })),
+      stringFields(schema)
+        .filter((f) => DATE_NAME.test(String(f.path.filter((k) => k !== 0).at(-1) ?? '')))
+        .map((f) => ({
+          name: `${method.toUpperCase()} ${path} ${f.path.join('.')}`,
+          schema,
+          field: f,
+        })),
     );
 });
 
@@ -80,9 +103,9 @@ describe('請求的日期欄位擋掉不存在的日子（#3356）', () => {
 
   it.each(fields.filter((f) => !(f.name in NOT_A_DATE)).map((f) => [f.name, f] as const))(
     '%s',
-    (_name, { schema, path }) => {
-      expect(rejects(schema, path, '2026-02-28')).toBe(false);
-      expect(rejects(schema, path, '2026-02-30')).toBe(true);
+    (_name, { schema, field }) => {
+      expect(rejects(schema, field, '2026-02-28')).toBe(false);
+      expect(rejects(schema, field, '2026-02-30')).toBe(true);
     },
   );
 });

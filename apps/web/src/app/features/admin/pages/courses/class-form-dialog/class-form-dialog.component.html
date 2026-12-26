@@ -346,10 +346,15 @@
           class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
           [min]="endDateMin()"
           [ngModel]="endDate()"
-          (ngModelChange)="endDate.set($event ?? '')"
+          (ngModelChange)="onEndDateChange($event ?? '')"
           [disabled]="loading()"
         />
       </div>
+      @if (scheduledNotice(); as notice) {
+        <p class="col-span-full m-0 text-sm font-semibold text-zinc-800" aria-live="polite">
+          {{ notice }}
+        </p>
+      }
       <!-- 日期是選填的，但留空要付的代價在另一個對話框才會顯現 —— 在這裡先講 -->
       <p class="col-span-full -mt-2 mb-0 text-sm text-zinc-600">
         兩邊都填，之後產生課堂會直接沿用這段期間；留空（不限期）則每次產生課堂都要另外指定範圍。

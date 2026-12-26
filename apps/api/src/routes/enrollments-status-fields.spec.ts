@@ -12,9 +12,9 @@ import enrollmentsRoute from './enrollments';
 /**
  * #1314 EN5：狀態變更要留下**日期**與**原因**，報名進出才分得出四種事件。
  *
- * 原本原因是覆寫 `notes`（行政寫的備註被吃掉），暫停則沒有任何日期落地 ——
- * 退班／作廢靠 `effective_to`，暫停不寫它（暫停不是離開）。所以另開兩欄：
- * `status_changed_at`（台北日期）與 `status_reason`。
+ * 原本原因是覆寫 `notes`（行政寫的備註被吃掉），停權則沒有任何日期落地 ——
+ * 退班／作廢靠 `effective_to`，停權不寫它（停權不是離開）。所以另開兩欄：
+ * `status_changed_at`（台北日期）與 `status_reason`。退班走交易，由 `contract/withdraw-3277.contract.ts` 驗。
  */
 
 const ORG = '00000000-0000-0000-0000-00000000000a';
@@ -64,41 +64,45 @@ async function patch(db: ReturnType<typeof seed>, body: Record<string, unknown>)
 const row = (db: ReturnType<typeof seed>) => db.rows('enrollments')[0]!;
 
 describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314 EN5）', () => {
-  it('暫停：寫日期與原因，不動 effective_to，備註不被覆寫', async () => {
+  it('待繳費不能手動改成正式（收到錢才轉，#3295）→ 400，什麼都沒寫', async () => {
+    const db = seed({ status: 'pending_payment' });
+    const res = await patch(db, { status: 'active', notes: '家長說會繳' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'INVALID_TRANSITION' });
+    expect(row(db)).toMatchObject({ status: 'pending_payment', status_changed_at: null });
+  });
+
+  it.each(['suspended', 'withdrawal'])(
+    '不收 %s：各有自己的端點（#3300、#3403）',
+    async (status) => {
+      const db = seed();
+      expect((await patch(db, { status, notes: '家長出國' })).status).toBe(400);
+      expect(row(db)).toMatchObject({ status: 'active', status_changed_at: null });
+    },
+  );
+
+  it('標失效：寫日期與原因、結束日是今天，備註不被覆寫', async () => {
     const db = seed();
     expect(row(db)['status_changed_at']).toBeNull();
 
-    const res = await patch(db, { status: 'suspended', notes: '家長出國' });
+    const res = await patch(db, { status: 'void', notes: '報錯班' });
 
     expect(res.status).toBe(200);
     expect(row(db)).toMatchObject({
-      status: 'suspended',
+      status: 'void',
       status_changed_at: '2026-10-08',
-      status_reason: '家長出國',
+      status_reason: '報錯班',
       notes: '原備註',
-      effective_to: null,
+      effective_to: '2026-10-08',
     });
     expect(res.body.data).toMatchObject({
       statusChangedAt: '2026-10-08',
-      statusReason: '家長出國',
+      statusReason: '報錯班',
       notes: '原備註',
     });
   });
 
-  it('退班：effective_to 與狀態日期都是今天，原因獨立一欄', async () => {
-    const db = seed();
-
-    await patch(db, { status: 'withdrawal', notes: '轉學' });
-
-    expect(row(db)).toMatchObject({
-      effective_to: '2026-10-08',
-      status_changed_at: '2026-10-08',
-      status_reason: '轉學',
-      notes: '原備註',
-    });
-  });
-
-  it('從暫停恢復：日期更新、上一次的原因清掉', async () => {
+  it('從停權恢復：日期更新、上一次的原因清掉', async () => {
     const db = seed({
       status: 'suspended',
       status_changed_at: '2026-09-15',

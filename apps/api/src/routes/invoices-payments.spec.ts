@@ -203,25 +203,22 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
     ]);
   });
 
-  it('沒有轉任何東西（例如退費）：不通知、只有收款那筆稽核', async () => {
+  it('沒有轉任何東西：不通知、只有收款那筆稽核', async () => {
     h.record.mockResolvedValue({ status: 'done', paymentId: 'p-1', activated: [], completed: [] });
 
-    const { body, db, upserted } = await call({ kind: 'refund', amount: 100, method: 'cash' });
+    const { body, db, upserted } = await call({ amount: 100, method: 'cash' });
 
     expect(body).toMatchObject({ activatedEnrollments: [], completedRequests: [] });
     expect(h.notify).not.toHaveBeenCalled();
-    expect(db.rows('audit_logs').map((r) => r['action'])).toEqual(['refund']);
+    expect(db.rows('audit_logs').map((r) => r['action'])).toEqual(['payment']);
     expect(upserted).toEqual([]);
   });
 
-  it('退費超過已收淨額 → 409，訊息說得出已收多少、最多可退多少', async () => {
-    h.record.mockResolvedValue({ status: 'refund-exceeds-paid', net: 1000 });
+  it('退費不從這裡記（#3434 改走 POST /:id/refunds，先問原因、少收多少由財務填）→ 400、不寫', async () => {
+    const { status } = await call({ kind: 'refund', amount: 100, method: 'cash' });
 
-    const { status, body } = await call({ kind: 'refund', amount: 1500, method: 'cash' });
-
-    expect(status).toBe(409);
-    expect(body.code).toBe('REFUND_EXCEEDS_PAID');
-    expect(body.error).toContain('已收淨額 1,000 元，最多可退 1,000 元');
+    expect(status).toBe(400);
+    expect(h.record).not.toHaveBeenCalled();
   });
 
   it.each([

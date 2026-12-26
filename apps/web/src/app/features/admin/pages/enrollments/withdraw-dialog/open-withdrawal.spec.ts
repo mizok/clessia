@@ -1,0 +1,30 @@
+import { firstValueFrom, of } from 'rxjs';
+
+import { openWithdrawal } from './open-withdrawal';
+import type { WithdrawResult } from './withdraw-dialog.component';
+
+describe('openWithdrawal：存成之後的提示', () => {
+  const said = async (result: WithdrawResult) => {
+    const dialogs = { open: () => ({ onClose: of(result) }) };
+    const { summary, detail } = await firstValueFrom(
+      openWithdrawal({ dialogs: dialogs as never, container: null }, {
+        id: 'e1',
+        studentName: '小華',
+        className: '數學',
+      } as never),
+    );
+    return `${summary}：${detail}`;
+  };
+
+  it('退班寫還要收、可以退；預定寫上到哪天；少開的學費提醒補收（#3405）', async () => {
+    expect(await said({ kind: 'withdrawn', due: 1500, refund: 0 })).toBe(
+      '已退班：小華・數學。還要收 1,500 元',
+    );
+    expect(await said({ kind: 'scheduled', lastDay: '2027-01-31', shortBilledTo: null })).toBe(
+      '已預定退班：小華・數學。上到 1/31，帳單先不動',
+    );
+    expect(await said({ kind: 'cancelled', shortBilledTo: '2027-01-31' })).toBe(
+      '已取消預定退班：小華・數學。預定期間開的學費只算到 1/31，請到帳單補收',
+    );
+  });
+});

@@ -899,7 +899,13 @@
                             <span class="text-zinc-600">未確認</span>
                           }
                           @case ('on_leave') {
-                            <span class="text-zinc-600">請假</span>
+                            <span class="text-zinc-600" data-testid="roster-leave"
+                              >請假{{
+                                person.leaveCardAt
+                                  ? ' · ' + clock(person.leaveCardAt) + ' 有到班'
+                                  : ''
+                              }}</span
+                            >
                           }
                           @default {
                             <span class="text-zinc-600">還沒到</span>

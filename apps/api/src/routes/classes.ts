@@ -32,6 +32,7 @@ import {
   toSlot,
 } from '../lib/session-move-attendance';
 import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
+import { classEndingStatus, notifyClassEndingParents } from '../lib/class-ending';
 import type {
   BatchAssignMode,
   BatchAssignPlanOutput,
@@ -224,6 +225,8 @@ const SplitScheduleSchema = z
     endTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
     teacherId: DbUuidSchema.nullable(),
     classroomId: DbUuidSchema.nullable(),
+    /** 不要排課的日子（放假日）；不給＝照預覽 `dates` 的預設（#3482） */
+    excludeDates: z.array(DateOnlySchema).optional(),
     /** true＝整段照跑再回滾，只回預覽（受影響的課堂） */
     dryRun: z.boolean().optional(),
   })
@@ -237,13 +240,22 @@ const SplitScheduleResultSchema = z
     /** 刪掉、由新時段重產的舊課堂數 */
     removedCount: z.number().int(),
     createdCount: z.number().int(),
+    /** 重排範圍內新時段碰到的每一天；`skipReason` 有值＝預設不排（原本沒有課／舊課留著，#3482） */
+    dates: z.array(
+      z.object({
+        sessionDate: z.string(),
+        skipReason: z.enum(['no_session', 'kept']).nullable(),
+      }),
+    ),
     /** 有點名／請假／異動等資料而保留的舊課堂，要行政自己處理（Q2） */
     kept: z.array(
       z.object({
         id: DbUuidSchema,
         sessionDate: z.string(),
         startTime: z.string(),
-        reasons: z.array(z.enum(['status', 'attendance', 'schedule_change', 'leave', 'makeup'])),
+        reasons: z.array(
+          z.enum(['status', 'attendance', 'schedule_change', 'leave', 'makeup', 'waiver']),
+        ),
       }),
     ),
   })
@@ -1895,6 +1907,7 @@ app.openapi(
         teacherId: body.teacherId,
         classroomId: body.classroomId,
         createdBy: userId ?? null,
+        excludeDates: body.excludeDates,
         dryRun: body.dryRun ?? false,
       });
     } catch (err) {
@@ -1960,6 +1973,7 @@ app.openapi(
           newSchedule,
           removedCount: result.removedCount,
           createdCount: result.createdCount,
+          dates: [...result.dates],
           kept: result.kept,
         },
       },
@@ -3744,6 +3758,118 @@ app.openapi(
     }
 
     return c.json({ cancelled: sessionIds.length }, 200);
+  },
+);
+
+// #3362：班級快結束了 —— 班級頁的提示（結束日前 14 天內才有）與「通知家長」
+const EndingNoticeSchema = z.object({
+  endDate: z.string(),
+  currentCount: z.number().int(),
+  parentsNotifiedOn: z.string().nullable(),
+});
+
+// GET /api/classes/:id/ending-notice
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/ending-notice',
+    tags: ['Classes'],
+    summary: '班級快結束的提示（結束日前 14 天內；不在窗內 data 是 null）',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': { schema: z.object({ data: EndingNoticeSchema.nullable() }) },
+        },
+      },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const data = await classEndingStatus(
+      c.get('supabase'),
+      c.get('orgId'),
+      id,
+      getCurrentTaipeiDateString(),
+    );
+    return c.json({ data }, 200);
+  },
+);
+
+// POST /api/classes/:id/notify-ending-parents
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/notify-ending-parents',
+    tags: ['Classes'],
+    summary: '通知在班學生的家長：這班快結束了（同一個結束日只發一次）',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '已發出',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({ endDate: z.string(), parents: z.number().int() }),
+            }),
+          },
+        },
+      },
+      404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      409: {
+        description: '這個結束日已經通知過（ALREADY_SENT）',
+        content: {
+          'application/json': { schema: ErrorSchema.extend({ notifiedOn: z.string() }) },
+        },
+      },
+      422: {
+        description:
+          '不在結束前 14 天內（NOT_ENDING_SOON）、班已停用（CLASS_INACTIVE），或沒有家長帳號（NO_PARENTS）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const orgId = c.get('orgId');
+    const { id } = c.req.valid('param');
+    const out = await notifyClassEndingParents(
+      c.get('supabase'),
+      orgId,
+      id,
+      getCurrentTaipeiDateString(),
+    );
+    switch (out.kind) {
+      case 'not-found':
+        return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+      case 'inactive':
+        return c.json({ error: '這班已停用，不能通知家長', code: 'CLASS_INACTIVE' }, 422);
+      case 'not-ending':
+        return c.json({ error: '這班不是 14 天內結束', code: 'NOT_ENDING_SOON' }, 422);
+      case 'no-parents':
+        return c.json({ error: '這班沒有家長帳號可以通知', code: 'NO_PARENTS' }, 422);
+      case 'already': {
+        const [, m, d] = out.notifiedOn.split('-').map(Number);
+        return c.json(
+          { error: `已於 ${m}/${d} 通知`, code: 'ALREADY_SENT', notifiedOn: out.notifiedOn },
+          409,
+        );
+      }
+      case 'sent':
+        logAudit(
+          c.get('supabase'),
+          {
+            orgId,
+            userId: c.get('userId'),
+            resourceType: 'class',
+            resourceId: id,
+            action: 'notify_ending_parents',
+            details: { endDate: out.endDate, parents: out.parents },
+          },
+          waitUntilFrom(c),
+        );
+        return c.json({ data: { endDate: out.endDate, parents: out.parents } }, 200);
+    }
   },
 );
 

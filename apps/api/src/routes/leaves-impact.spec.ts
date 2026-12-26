@@ -147,7 +147,7 @@ describe('GET /api/leaves/:id/impact', () => {
     const { app, calls } = setup();
     const res = await app.request(`/${LEAVE}/impact?mode=full`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 1 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 1, presentCount: 0 } });
     expect(calls).toContainEqual({
       table: 'attendance_records',
       op: 'gte',
@@ -172,7 +172,7 @@ describe('GET /api/leaves/:id/impact', () => {
       op: 'gte',
       args: ['events.event_date', TODAY],
     });
-    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 0 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 0, presentCount: 0 } });
   });
 
   it('找不到（含別 org）→ 404', async () => {
@@ -310,7 +310,7 @@ describe('取消請假的邊界（#1910 二讀）', () => {
   it('DELETE truncate（進行中、沒綁定）：撤銷的出勤查詢是 today ～ 迄日', async () => {
     const { app, calls, env } = routeApp(leaveRow(), []);
     const res = await app.request(`/${LEAVE}?mode=truncate`, { method: 'DELETE' }, undefined, env);
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
     // 撤銷從學生的 on_leave 出發、事件條件在 embed 裡（#2231）
     const rec = calls.filter((c) => c.table === 'attendance_records');
     expect(rec).toContainEqual({
@@ -343,7 +343,7 @@ describe('取消請假的邊界（#1910 二讀）', () => {
       ],
     );
     const res = await app.request(`/${LEAVE}/impact?mode=full`);
-    expect(await res.json()).toEqual({ data: { clearCount: 1, restoreCount: 0 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 1, restoreCount: 0, presentCount: 0 } });
   });
 
   // 計畫席讀 diff：讀失敗不能回 0／0 —— 前端會說「不影響任何出缺席」

@@ -246,7 +246,7 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
     ).toBe(2);
   });
 
-  it('報名狀態：待繳費 2、暫停 1、退班 ≥1、作廢 1', async () => {
+  it('報名狀態：待繳費 2、停權 1、退班 ≥1、作廢 1', async () => {
     const by = async (s: string) =>
       n(`select count(*) n from enrollments where org_id = $1 and status = $2`, [ORG, s]);
     expect(await by('pending_payment')).toBe(2);

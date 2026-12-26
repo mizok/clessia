@@ -1,9 +1,9 @@
 ---
 title: 收款後報名轉正式、申請轉完成（設計稿）
-summary: 設計稿（#1778，已裁 2026-10-21；保留類、改既有記收款路徑 → 合併由使用者決定）。核准後報名是 pending_payment、申請是 awaiting_payment，原本沒有任何路徑把它們往前推，而月結只對 active 開單。已裁：記收款同一個交易裡，第一筆收款（含定金）就把這張帳單上的 pending_payment 報名轉 active；帳單繳清時把連到它們的 awaiting_payment 申請轉 completed，並發站內＋推播通知家長（新 notification_kind enrollment_completed，migration 獨立 PR）。退費、作廢不倒轉；行政手動轉 active 也一併完成申請；多報名的帳單照帳單算。記收款路由改走 withTx（順便關掉退費先查淨額再寫的競態）。
+summary: 設計稿（#1778，已裁 2026-10-21；保留類、改既有記收款路徑 → 合併由使用者決定）。核准後報名是 pending_payment、申請是 awaiting_payment，原本沒有任何路徑把它們往前推，而月結只對 active 開單。已裁：記收款同一個交易裡，第一筆收款（含定金）就把這張帳單上的 pending_payment 報名轉 active；帳單繳清時把連到它們的 awaiting_payment 申請轉 completed，並發站內＋推播通知家長（新 notification_kind enrollment_completed，migration 獨立 PR）。退費、作廢不倒轉；（行政手動轉 active 已於 #3295 拿掉，只有收款會轉正式）；多報名的帳單照帳單算。記收款路由改走 withTx（順便關掉退費先查淨額再寫的競態）。
 category: spec
 status: accepted
-updated: 2026-10-21
+updated: 2026-12-25
 tags: [specs, admin, enrollment, enrollment-requests, billing, payments, notifications, design]
 sources: [https://github.com/mizok/clessia/issues/1778]
 ---
@@ -39,8 +39,8 @@ sources: [https://github.com/mizok/clessia/issues/1778]
 2. **申請轉完成**：帳單推導後是 `paid` 時，`enrollment_id` 在上面那群報名裡、狀態 `awaiting_payment` 的申請 → `completed`。
    部分繳時申請維持 `awaiting_payment`（家長端繼續看到「還差 N 元」）。
 3. 退費（`kind = refund`）**不倒轉**（Q3）：報名已經在上課、月結已經開；要退班走退班。
-4. 手動 `PATCH /api/enrollments/:id/status` 把 `pending_payment` 轉 `active` 時，同一個交易把連到它的 `awaiting_payment` 申請轉 `completed`（Q4）—— 「依實務分批啟用」的人工路徑也不留下懸著的申請。
-5. **通知家長**（Q5 (b)）：申請轉 `completed` 時（1.2 或 1.4 任一條路），發一則站內＋推播「○○ 的報名已完成」給申請學生的家長，深連到申請詳情。
+4. ~~手動把 `pending_payment` 轉 `active` 時一併完成申請（Q4）~~ —— **2026-12-25 拿掉**（擁有者 R19，#3295）：只有收款會轉正式。
+5. **通知家長**（Q5 (b)）：申請轉 `completed` 時，發一則站內＋推播「○○ 的報名已完成」給申請學生的家長，深連到申請詳情。
    只有**申請**完成才發 —— 直接報名沒有申請，家長本來就是在櫃台辦的。
 
 不限於從申請來的報名：**直接報名選 `pending_payment` 的也一樣**（Q2）—— 規則 1.5 說的是「報名」，不是「申請」。
@@ -83,9 +83,7 @@ COMMIT
 
 ### 2.2 `PATCH /api/enrollments/:id/status`
 
-只加一件事：`pending_payment → active` 時，同一個交易把 `enrollment_id = 這筆` 且 `awaiting_payment` 的申請轉 `completed`（Q4）。
-這支現在是 supabase-js 單句；改成 `withTx`（鎖報名列、改狀態、改申請）。其他轉換不動。
-COMMIT 後同 2.1 發 `notifyEnrollmentCompleted`、記 `enrollment_request.complete` 稽核（`details.via = 'manual'`）。
+`pending_payment → active` 回 400 `INVALID_TRANSITION`（#3295）。其他轉換不動。
 
 ### 2.3 Migration：只加一個通知種類
 
@@ -108,7 +106,7 @@ Q5 (b) 要一個新值：`ALTER TYPE public.notification_kind ADD VALUE IF NOT E
 | Q1 報名何時轉 `active`          | (a) **第一筆收款**（含定金、部分繳）；申請在帳單繳清時轉 `completed`                                       |
 | Q2 直接報名的 `pending_payment` | 照建議：適用（同帳單、同狀態，不看從哪條路建的）                                                           |
 | Q3 退費／作廢倒轉               | 照建議：**不倒轉**；退錢走退費、退班走退班                                                                 |
-| Q4 手動轉 `active` 是否完成申請 | 照建議：要，同一個交易                                                                                     |
+| Q4 手動轉 `active` 是否完成申請 | ~~要，同一個交易~~ → 2026-12-24 改裁（R19，#3295）：不能手動轉，收到第一筆才正式                           |
 | Q5 完成時通知家長               | **(b)** 站內＋推播「○○ 的報名已完成」；新 `notification_kind`（`enrollment_completed`），migration 獨立 PR |
 | Q6 一張帳單多個報名             | 照建議：照**帳單**算，第一筆收款轉全部 `pending_payment` 報名，繳清時完成連到它們的申請                    |
 

@@ -3,7 +3,7 @@ title: 連續請假滿 N 個上課日可不收費：提醒行政（設計稿）
 summary: 設計稿（#1732；使用者 10-17 已裁三題）。不成文規定「請假照收，但連續請假滿 N 個上課日，這 N 天可以不收」，系統只偵測與提醒、由行政手動調帳單或堂數，**不碰任何計費與開單邏輯**。偵測以學生為單位、某天所有有課的班都請假才算一個請假日、相鄰假單接得起來就合併、N 是機構設定（預設 3）。假單寫入後（管理端與之後的家長端 #1695 共用同一個核心）背景偵測，達標就發站內通知給有 manage_finance 的管理員；帳單頁與學生檔案的標記在讀取時現算；管理員可把一段標為「已處理」，之後被延長會重新出現。一支 migration（機構設定欄位、`leave_streak_reviews` 表、通知 enum），拆三支實作單。待裁 Q1–Q7 已於 10-17 裁定。
 category: spec
 status: accepted
-updated: 2026-10-19
+updated: 2026-12-26
 tags: [specs, finance, leave, attendance, notifications, migration]
 ---
 
@@ -15,18 +15,18 @@ tags: [specs, finance, leave, attendance, notifications, migration]
 
 ## 結論先講
 
-| 問題                   | 做法                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 系統做什麼             | **只偵測、只提醒**。不改帳單、不改堂數、不改餐費紀錄；金額由行政自己調（[[rules/billing-rules]] §8 的「人工調整」）                                 |
-| 一個「請假日」怎麼算   | 以**學生**為單位：那天該生**每一堂**有課（未停課）的課都被假單蓋到，才算一個請假日（裁定 1）                                                        |
-| 「連續」怎麼算         | 只看**該生的上課日序列**：週末、沒課的日子、整天停課的日子都跳過，不算中斷；中間夾一個「有課但沒全請」的上課日才算中斷                              |
-| 多張假單               | **接得起來就合併**（裁定 2）。同一學生的假單本來就不重疊（`findConflictingLeave`），所以只會相鄰                                                    |
-| 門檻 N                 | 機構設定 `organizations.leave_waiver_days`，預設 3；放在系統設定的財務區塊（裁定 3）                                                                |
-| 什麼時候偵測           | 假單**建立、修改、刪除成功之後**，背景跑（照 `queueLeaveNotice` 的寫法，失敗只記 log、不擋假單）                                                    |
-| 誰被提醒               | 該生分校範圍內、有 `manage_finance` 的管理員（`adminsForCampuses(..., { permission: 'manage_finance' })`）；新通知種類 `leave_streak`，不推播       |
-| 帳單頁與學生檔案的標記 | **讀取時現算**；假單改了、銷假了、停課了，標記自己跟著變。管理員可以把一段標為**已處理**（存 `leave_streak_reviews`），之後那段被**延長**就重新出現 |
-| 家長端請假（#1695）    | 家長的假走同一個建立核心（#1695 設計稿已決定把 `routes/leaves.ts` 的建立邏輯抽到 `lib/`），偵測掛在核心之後，**兩個入口只掛一次**                   |
-| Migration              | 一支（保留類）：`organizations.leave_waiver_days`、新表 `leave_streak_reviews`、`notification_kind` 加 `leave_streak`                               |
+| 問題                   | 做法                                                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 系統做什麼             | **只偵測、只提醒**。不改帳單、不改堂數、不改餐費紀錄；金額由行政自己調（[[rules/billing-rules]] §8 的「人工調整」）                                     |
+| 一個「請假日」怎麼算   | 以**學生**為單位：那天該生**每一堂**有課（未停課）的課都被假單蓋到，才算一個請假日（裁定 1）                                                            |
+| 「連續」怎麼算         | 只看**該生的上課日序列**：週末、沒課的日子、整天停課的日子都跳過，不算中斷；中間夾一個「有課但沒全請」的上課日才算中斷                                  |
+| 多張假單               | **接得起來就合併**（裁定 2）。同一學生的假單本來就不重疊（`findConflictingLeave`），所以只會相鄰                                                        |
+| 門檻 N                 | 機構設定 `organizations.leave_waiver_days`，預設 3；放在系統設定的財務區塊（裁定 3）                                                                    |
+| 什麼時候偵測           | 假單**建立、修改、刪除成功之後**，背景跑（照 `queueLeaveNotice` 的寫法，失敗只記 log、不擋假單）                                                        |
+| 誰被提醒               | 該生分校範圍內、有 `manage_finance` 的管理員與總管理者（`adminsForCampuses(..., { permission: 'manage_finance' })`）；新通知種類 `leave_streak`，不推播 |
+| 帳單頁與學生檔案的標記 | **讀取時現算**；假單改了、銷假了、停課了，標記自己跟著變。管理員可以把一段標為**已處理**（存 `leave_streak_reviews`），之後那段被**延長**就重新出現     |
+| 家長端請假（#1695）    | 家長的假走同一個建立核心（#1695 設計稿已決定把 `routes/leaves.ts` 的建立邏輯抽到 `lib/`），偵測掛在核心之後，**兩個入口只掛一次**                       |
+| Migration              | 一支（保留類）：`organizations.leave_waiver_days`、新表 `leave_streak_reviews`、`notification_kind` 加 `leave_streak`                                   |
 
 ## 1. 現況（10-17 查）
 
@@ -52,7 +52,8 @@ detectStreaks(classDays, leaves, attended, n) → Streak[]
 1. **上課日**：該生在查詢區間內，所有「有報名、在報名生效區間內、未停課」的 `sessions`，依 `session_date` 分組。
    一天有幾堂就是幾堂（跨分校、跨班都算同一天）。
 2. **請假日**：某個上課日的**每一堂**，都被該生某一張假單 `leaveCoversSession` 蓋到，而且**沒有出席紀錄**
-   （`attendance_records.status = 'present'` 的那堂算有來，見待裁 Q4）。
+   （`attendance_records.status = 'present'` 的那堂算有來，見待裁 Q4）。**到班卡不算**（R10，擁有者 12-24）：
+   有卡的那天照樣是請假日，在段上旁註「有到班卡」。
 3. **連續段**：沿著上課日序列往前走，遇到請假日就累加，遇到「非請假的上課日」就斷開。
    不是上課日的日子（週末、沒課、整天停課）**不在序列裡**，所以天然不會中斷。
 4. **達標**：連續段長度 ≥ N（讀 `organizations.leave_waiver_days`）的段就是一個 `Streak`：
@@ -71,10 +72,10 @@ detectStreaks(classDays, leaves, attended, n) → Streak[]
 | 觸發                   | 動作                                                                                                                   |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | 假單建立、修改成功     | 背景（`waitUntilFrom`）跑偵測；包含這張假單日期的段若達標、**而且沒有被「已處理」涵蓋**（§4.1）→ 發 `leave_streak`     |
-| 假單刪除（銷假）、改短 | **不發撤回通知**。標記是讀取時現算的，會自己消失；通知已經發出去的，點進去看到的是現況（沒有標記）                     |
+| 假單刪除（銷假）、改短 | 沒處理過的段**不發撤回通知**（標記現算，會自己消失）；**標過已處理的段被拆掉**才發 `leave_streak_broken`（§4.1 R11）   |
 | 停課、補課、改課表     | **不重算、不發通知**。標記一樣是現算的，所以帳單頁與學生檔案永遠是對的；只是通知不會因為課表改動才冒出來（見 §7 不做） |
 
-- **收件人**：該生這段請假涉及的分校（由那幾堂的 `campus_id` 推導），分校範圍內有 `manage_finance` 的管理員
+- **收件人**（R12，擁有者 12-24；#3232 起以 `user_roles` 為準、不綁教職員資料）：該生這段請假涉及的分校（由那幾堂的 `campus_id` 推導），分校範圍內有 `manage_finance` 的管理員，**總管理者（`*`）一律收到**
   （`adminsForCampuses(supabase, orgId, campusIds, { permission: 'manage_finance' })`）。送出假單的人如果自己就是收件人，照樣收（他要處理錢）。
 - **去重**：`dedupe_key = leave_streak:<studentId>:<firstDay>:<lastDay>`。
   同一段被改長（又接上一張假單）會變成新的 key、再發一次 —— 這是刻意的：天數變了，要扣的也變了。
@@ -121,7 +122,12 @@ detectStreaks(classDays, leaves, attended, n) → Streak[]
 - **一段算不算已處理**：有一列 review 的區間**完整涵蓋**這一段（`review.first_day <= 段.firstDay` 且 `review.last_day >= 段.lastDay`）。
   - **延長**（又接上一張假單，起或訖往外長）→ 不再被涵蓋 → **重新出現**：帳單頁小標與學生檔案明細都回來，也會再發一次通知（裁定要求）
   - **縮短**（銷掉其中一天但仍達標）→ 仍被涵蓋 → 維持已處理，不再打擾
-  - 縮到不達標 → 本來就不算一段，不顯示
+  - 縮到不達標 → 段不成立。**標過已處理的段被拆掉**（R11，擁有者 12-24；#3199 B8-3／B8-4）：先前依它調過的費用
+    可能要改回，所以假被刪或改短（`DELETE`／`PATCH /api/leaves/:id`）之後，跟那張假日期相交、已經涵蓋不到任何一段的
+    已處理列 → 通知那段分校有 `manage_finance` 的管理員（同 §3 收件人，`kind = leave_streak`，去重鍵
+    `leave_streak_broken:<review id>`，同一列只通知一次）；**刪的人自己有 `manage_finance` 就當場提示**（回應帶
+    `brokenStreaks`，沒有權限的人拿到空陣列）。學生檔案把這種列成一張「連續請假不成立了」卡、按「收掉」刪掉那筆已處理。
+    **系統不自動改帳單、不自動刪已處理列**。只限標過已處理的——沒處理過的段沒有人依它調過費用。
 - **學生檔案**：未處理的段照常一張明細卡；已處理的段收成一行「已處理：10/14–10/17，王主任 10/20」，可展開看明細（查帳用），沒有按鈕。
 - **端點**：`POST /api/leave-streaks/students/:id/reviews`（body `{ firstDay, lastDay }`）、`DELETE /api/leave-streaks/students/:id/reviews/:reviewId`（復原）。標記與復原都寫 `audit_logs`（`resource_type = 'student'`，`mark_leave_streak_reviewed`／`unmark_leave_streak_reviewed`）—— `reviewed_by` 會在帳號刪除時變 NULL，誰標的以稽核為準。
   **授權**：org 範圍（c1，`org_id` 過濾）＋該生在呼叫者的分校範圍內（`outOfCampusScope`，同學生檔案的讀取範圍）＋ `manage_finance`。

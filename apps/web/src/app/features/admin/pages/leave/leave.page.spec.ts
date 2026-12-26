@@ -39,7 +39,7 @@ describe('LeavePage', () => {
     delete: vi.fn(() => of(void 0)),
     // #1100 #33：取消前的影響預覽
     impact: vi.fn((_id?: string, _mode?: string) =>
-      of({ data: { clearCount: 2, restoreCount: 1 } }),
+      of({ data: { clearCount: 2, restoreCount: 1, presentCount: 0 } }),
     ),
   };
   const studentsServiceMock = { list: vi.fn() };
@@ -317,6 +317,28 @@ describe('LeavePage', () => {
     component['confirmDelete'](activeRecord);
     confirms[0]!.close(true);
     expect(leaveServiceMock.delete).toHaveBeenCalledWith(activeRecord.id, 'truncate');
+  });
+
+  // R11（擁有者 12-24）：刪的人自己有財務權限時 API 才帶 brokenStreaks
+  it('刪假拆掉了已處理的連續請假段：成功提示之外再當場提示一則 warn', () => {
+    const add = vi.spyOn(messageService, 'add');
+    leaveServiceMock.delete.mockReturnValueOnce(
+      of({ brokenStreaks: [{ firstDay: '2026-12-28', lastDay: '2026-12-30' }] }) as never,
+    );
+    component['confirmDelete'](activeRecord);
+    confirms[0]!.close(true);
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'warn', summary: '連續請假不成立了' }),
+    );
+    add.mockRestore();
+  });
+
+  it('刪假沒有拆掉段：不出 warn', () => {
+    const add = vi.spyOn(messageService, 'add');
+    component['confirmDelete'](activeRecord);
+    confirms[0]!.close(true);
+    expect(add).not.toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn' }));
+    add.mockRestore();
   });
 
   it('確認完全刪除後會以 full 模式呼叫刪除 API', () => {
@@ -825,7 +847,7 @@ describe('LeavePage', () => {
       it('已結束：請假前有出缺席的恢復原樣、其他的回到還沒點名', () => {
         component['confirmDelete'](rec({ startDate: '2026-04-01', endDate: '2026-04-02' }));
         expect(message()).toContain('請假前已經有出缺席的課會恢復原樣');
-        expect(message()).toContain('其他的課回到「還沒點名」');
+        expect(message()).toContain('當天刷過卡的課記成出席，其他的課回到「還沒點名」');
       });
 
       it('進行中：兩個選項各自寫清楚，截斷寫出保留到哪一天', () => {
@@ -850,8 +872,8 @@ describe('LeavePage', () => {
       it('進行中：第一窗問 truncate；選完全刪除後第二窗問 full', () => {
         leaveServiceMock.impact.mockClear();
         leaveServiceMock.impact
-          .mockReturnValueOnce(of({ data: { clearCount: 1, restoreCount: 0 } }))
-          .mockReturnValueOnce(of({ data: { clearCount: 3, restoreCount: 2 } }));
+          .mockReturnValueOnce(of({ data: { clearCount: 1, restoreCount: 0, presentCount: 0 } }))
+          .mockReturnValueOnce(of({ data: { clearCount: 3, restoreCount: 2, presentCount: 0 } }));
         component['confirmDelete'](
           rec({ id: 'lv-now', startDate: '2026-04-08', endDate: '2026-04-12' }),
         );
@@ -874,13 +896,16 @@ describe('LeavePage', () => {
     });
 
     it('impactLine：兩個都 0 也要說「沒有任何紀錄會動」；只有一種就只寫那一種', () => {
-      expect(impactLine({ clearCount: 0, restoreCount: 0 })).toBe(
+      expect(impactLine({ clearCount: 0, restoreCount: 0, presentCount: 0 })).toBe(
         '目前沒有任何出缺席紀錄會被改動。',
       );
-      expect(impactLine({ clearCount: 0, restoreCount: 4 })).toBe(
+      expect(impactLine({ clearCount: 0, restoreCount: 4, presentCount: 0 })).toBe(
         '實際會動到：4 堂會恢復成請假前的出缺席。',
       );
-      expect(impactLine({ clearCount: 2, restoreCount: 0 })).toBe(
+      expect(impactLine({ clearCount: 1, restoreCount: 0, presentCount: 2 })).toBe(
+        '實際會動到：2 堂當天有刷卡，會記成出席、1 堂會回到「還沒點名」。',
+      );
+      expect(impactLine({ clearCount: 2, restoreCount: 0, presentCount: 0 })).toBe(
         '實際會動到：2 堂會回到「還沒點名」。',
       );
     });

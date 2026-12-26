@@ -22,6 +22,7 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   enrollment_completed: '報名完成',
   payment_confirmed: '轉帳已收到',
   payment_dismissed: '轉帳沒有對到',
+  class_ending: '班級快結束',
 };
 
 /** 這幾種狀態下推播根本用不了，類型開關與裝置列表都不顯示 */

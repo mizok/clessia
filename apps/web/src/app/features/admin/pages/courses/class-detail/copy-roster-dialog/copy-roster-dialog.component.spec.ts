@@ -94,6 +94,7 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
 
   it.each([
     'CLASS_ENDED',
+    'CLASS_INACTIVE',
     'NO_BILLING_PERIOD',
     'ZERO_AMOUNT_NOTE_REQUIRED',
     'INVALID_FEE_TEMPLATE',

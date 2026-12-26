@@ -40,15 +40,15 @@ function byStatus<T extends { status: string; effective_to: string | null }>(
 ): T[] {
   const inOp = q.ops.find((op) => op.name === 'in' && op.args[0] === 'status');
   const eqOp = q.ops.find((op) => op.name === 'eq' && op.args[0] === 'status');
-  // 認得 `.or('status.eq.active,effective_to.not.is.null')`（退班沒結束日 fail-closed）；沒下就不篩
+  // 認得 `.or('status.neq.withdrawal,effective_to.not.is.null')`（退班沒結束日 fail-closed）；沒下就不篩
   const failClosed = q.ops.some(
-    (op) => op.name === 'or' && op.args[0] === 'status.eq.active,effective_to.not.is.null',
+    (op) => op.name === 'or' && op.args[0] === 'status.neq.withdrawal,effective_to.not.is.null',
   );
   return rows.filter(
     (r) =>
       (!inOp || (inOp.args[1] as readonly string[]).includes(r.status)) &&
       (!eqOp || eqOp.args[1] === r.status) &&
-      (!failClosed || r.status === 'active' || r.effective_to !== null),
+      (!failClosed || r.status !== 'withdrawal' || r.effective_to !== null),
   );
 }
 
@@ -164,8 +164,8 @@ describe('GET /api/sessions —— 在籍人數依課堂日期（#950）', () =>
     ]);
   });
 
-  // #953：在籍＝active＋withdrawal（退班靠 effective_to 收尾）；待繳費、休學、作廢都不算
-  it('退班生在退班日前的課照算、之後不算；待繳費／休學／作廢不算（#953）', async () => {
+  // #953：在籍＝active＋withdrawal（退班靠 effective_to 收尾）；停權的只算停權日之前；待繳費、作廢都不算
+  it('退班生在退班日前的課照算、之後不算；停權的同樣（#3310）；待繳費／作廢不算（#953）', async () => {
     const rows = [
       { status: 'active', class_id: 'class-1', effective_from: '2026-01-01', effective_to: null },
       // 4/10 退班：4/6 那堂算、4/13 那堂不算
@@ -181,8 +181,10 @@ describe('GET /api/sessions —— 在籍人數依課堂日期（#950）', () =>
         effective_from: '2026-01-01',
         effective_to: null,
       },
+      // 4/13 停權：4/6 那堂算、停權當天那堂不算
       {
         status: 'suspended',
+        status_changed_at: '2026-04-13',
         class_id: 'class-1',
         effective_from: '2026-01-01',
         effective_to: null,
@@ -217,7 +219,7 @@ describe('GET /api/sessions —— 在籍人數依課堂日期（#950）', () =>
       data: Array<{ id: string; attendanceEnrolledCount: number }>;
     };
     expect(body.data.map((s) => [s.id, s.attendanceEnrolledCount])).toEqual([
-      ['s-1', 2],
+      ['s-1', 3],
       ['s-2', 1],
     ]);
   });

@@ -20,6 +20,8 @@ export interface LeaveStreakDetail {
   readonly lastDay: string;
   readonly days: ReadonlyArray<{
     readonly date: string;
+    /** 那天有到班卡：不打斷連續請假，只旁註（R10） */
+    readonly checkedIn: boolean;
     readonly sessions: ReadonlyArray<{
       readonly sessionId: string;
       readonly classId: string;
@@ -44,6 +46,15 @@ export interface LeaveStreakDetail {
   readonly review: LeaveStreakReview | null;
 }
 
+/** 標過已處理、但段已經不成立的（假被刪或改短，R11）：先前調過的費用要人回頭看 */
+export interface BrokenLeaveStreakReview {
+  readonly id: string;
+  readonly firstDay: string;
+  readonly lastDay: string;
+  readonly reviewerName: string | null;
+  readonly reviewedAt: string;
+}
+
 export interface LeaveStreakFlag {
   readonly studentId: string;
   readonly firstDay: string;
@@ -64,10 +75,16 @@ export class LeaveStreaksService {
   }
 
   /** 學生檔案帳單章：近期的段，含明細與已處理 */
-  forStudent(studentId: string): Observable<{ threshold: number; data: LeaveStreakDetail[] }> {
-    return this.http.get<{ threshold: number; data: LeaveStreakDetail[] }>(
-      `${this.endpoint}/students/${studentId}`,
-    );
+  forStudent(studentId: string): Observable<{
+    threshold: number;
+    data: LeaveStreakDetail[];
+    broken: BrokenLeaveStreakReview[];
+  }> {
+    return this.http.get<{
+      threshold: number;
+      data: LeaveStreakDetail[];
+      broken: BrokenLeaveStreakReview[];
+    }>(`${this.endpoint}/students/${studentId}`);
   }
 
   markReviewed(

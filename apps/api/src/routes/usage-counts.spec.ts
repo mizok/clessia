@@ -22,7 +22,7 @@ const enrollment = (row: Record<string, unknown>) => ({
   status: 'active',
   billing_mode: 'period',
   fee_template_id: null,
-  effective_from: '2026-09-01',
+  billable_from: '2026-09-01',
   effective_to: null,
   ...row,
 });
@@ -90,10 +90,10 @@ describe('GET /api/billing-periods 的 overlappingEnrollmentCount（F4）', () =
   it('只數與期間重疊、在讀、期繳、本 org 的報名', async () => {
     const { status, body } = await get(billingPeriodsRoute, [
       enrollment({}), // 期初開始、沒結束日
-      enrollment({ effective_from: '2026-06-01', effective_to: '2026-09-01' }), // 剛好碰到期初
-      enrollment({ effective_from: '2027-01-31' }), // 剛好碰到期末
-      enrollment({ effective_from: '2026-03-01', effective_to: '2026-08-31' }), // 期前就結束
-      enrollment({ effective_from: '2027-02-01' }), // 期後才開始
+      enrollment({ billable_from: '2026-06-01', effective_to: '2026-09-01' }), // 剛好碰到期初
+      enrollment({ billable_from: '2027-01-31' }), // 剛好碰到期末
+      enrollment({ billable_from: '2026-03-01', effective_to: '2026-08-31' }), // 期前就結束
+      enrollment({ billable_from: '2027-02-01' }), // 期後才開始
       enrollment({ status: 'ended' }),
       enrollment({ billing_mode: 'monthly' }),
       enrollment({ org_id: OTHER }),

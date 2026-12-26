@@ -6,6 +6,7 @@ import {
   computed,
   inject,
   signal,
+  untracked,
   viewChild,
   type Signal,
 } from '@angular/core';
@@ -28,6 +29,7 @@ import { SessionsService, type Session, type SessionQueryParams } from '@core/se
 import type { Staff } from '@core/staff.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { StudentsService, type Student } from '@core/students.service';
+import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
 import {
   SessionAdvancedFiltersDialogComponent,
   type SessionAdvancedFiltersDialogData,
@@ -44,7 +46,7 @@ import {
   type ConfirmDialogData,
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { EMPTY_CONDITIONS } from '@shared/components/session-conditions/session-conditions.component';
-import { hasSessionEnded, todayLocal } from '@shared/utils/session-time.util';
+import { hasSessionEnded } from '@shared/utils/session-time.util';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 
 import { SessionCancelDialogComponent } from './dialogs/session-cancel-dialog/session-cancel-dialog.component';
@@ -129,6 +131,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   protected readonly overlayContainerService = inject(OverlayContainerService);
   protected readonly dialogService = inject(DialogService);
   protected readonly studentsService = inject(StudentsService);
+  protected readonly clock = inject(SystemClockService);
   protected readonly route = inject(ActivatedRoute);
   protected readonly router = inject(Router);
   protected readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -170,7 +173,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   protected readonly loadFailed = signal(false);
   protected readonly sessions = signal<Session[]>([]);
   /** 「現在」：每次取數時更新一次（上課中、現在線用）；不掛計時器 */
-  protected readonly now = signal(new Date());
+  protected readonly now = signal(this.taipeiNow());
 
   /**
    * 每 30 秒安靜重讀目前範圍。批次模式中不自動重讀、倒數顯示「—」：
@@ -358,9 +361,11 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       {
         label: '管理出勤狀況',
         icon: 'pi pi-id-card',
-        // UTC 日期會讓半夜的「今天」被當成未來，選項會被錯誤 disable
         // 停課堂不能點名（API 409，#3229）；`eventId === null` 是還沒有出勤事件可點（#123）
-        disabled: s.sessionDate > todayLocal() || s.eventId === null || s.status === 'cancelled',
+        disabled:
+          s.sessionDate > this.clock.todayTaipei() ||
+          s.eventId === null ||
+          s.status === 'cancelled',
         command: () => this.openAttendance(s),
       },
     ];
@@ -368,7 +373,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     // 隨堂點名一點就變 completed；還沒下課的照樣能調（#3238）
     const ended = hasSessionEnded(
       { date: s.sessionDate, startTime: s.startTime, endTime: s.endTime },
-      new Date(),
+      this.taipeiNow(),
     );
     if (s.status === 'scheduled' || (s.status === 'completed' && !ended)) {
       edits.push({ label: '調課', icon: 'pi pi-arrows-h', command: () => this.openReschedule(s) });
@@ -813,6 +818,14 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     return WEEKDAY[(typeof d === 'string' ? parseISO(d) : d).getDay()];
   }
 
+  /**
+   * 台灣牆上時間的「現在」（R34，#3371），拿來跟課堂的日期與時分比。
+   * untracked：時鐘每秒跳一次，選單等 computed 不跟著每秒重算
+   */
+  protected taipeiNow(): Date {
+    return taipeiWallClock(untracked(this.clock.nowEpochMs));
+  }
+
   protected isTodayDate(d: Date): boolean {
     return isSameDay(d, this.now());
   }
@@ -1053,7 +1066,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     // 批次只做眼前清單上的課：清單一換（換天、換週、篩選、換分校）就離開批次，不帶著看不見的勾
     if (!quiet && this.picking()) this.cancelBatch();
     const plan = this.loadPlan();
-    this.now.set(new Date());
+    this.now.set(this.taipeiNow());
     const rawIds = this.selectedTeacherIds();
     const realTeacherIds = rawIds.filter((id) => id !== '__unassigned__');
     const hasUnassigned = rawIds.includes('__unassigned__');

@@ -68,6 +68,18 @@ describe('checkinView（#1127）', () => {
     expect(v.summary).toBe('不用再打。');
   });
 
+  it.each([false, true])(
+    '待繳費（R38，#3376）：說已到班、請他到櫃檯，不提繳費；重掃＝%s 也一樣，別班照列',
+    (alreadyCheckedIn) => {
+      const v = checkinView(base({ seeCounter: true, alreadyCheckedIn }));
+      expect(v.headline).toBe('盧睿哲，已到班');
+      expect(v.summary).toBe('上課前請到櫃檯辦理手續');
+      expect(v.note).toBeNull();
+      expect(v.rows.map((r) => r.label)).toEqual(['已記出席']);
+      expect(JSON.stringify(v)).not.toMatch(/繳費|欠/);
+    },
+  );
+
   it('升級（老師先標、現在掃碼）：照首次到班講，note 說已改為刷卡紀錄；其他 note 接在後面', () => {
     const v = checkinView(base({ upgradedFromManual: true }));
     expect(v.headline).toContain('到班');
@@ -117,6 +129,16 @@ describe('checkinFailure', () => {
 
   it.each([400, 404])('invalid（%i）：這張卡讀不到學生', (status) => {
     expect(checkinFailure(err(status))).toMatchObject({ title: '這張卡讀不到學生', retry: false });
+  });
+
+  it('403 退班、停權、報名被移除（CARD_BLOCKED）：請洽櫃檯、不給重試；其他 403 還是講分校（#3277）', () => {
+    const blocked = new HttpErrorResponse({ status: 403, error: { code: 'CARD_BLOCKED' } });
+    expect(checkinFailure(blocked)).toEqual({
+      title: '這張卡目前不能刷',
+      note: '請洽櫃檯',
+      retry: false,
+    });
+    expect(checkinFailure(err(403)).title).toBe('這張卡不能在這裡打卡');
   });
 
   it('409 到班卡（#1100 #42）：作廢的卡、舊版卡各講各的，都不給重試', () => {

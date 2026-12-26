@@ -23,7 +23,7 @@ const enrollment = (student: string, billing_mode: 'monthly' | 'period') => ({
   class_id: 'class-1',
   status: 'active',
   billing_mode,
-  effective_from: '2026-01-01',
+  billable_from: '2026-01-01',
   effective_to: null,
   agreed_amount: 3000,
   // 期繳方案在這期的期制（期 run 只收方案期制＝這期期制的報名）

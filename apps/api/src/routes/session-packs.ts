@@ -11,7 +11,7 @@ import {
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import type { Queryable } from '../lib/identity-sql';
-import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from '../lib/session-pack-sql';
 import { getCampusScope, type CampusScope } from '../lib/campus-scope';
 
 /**
@@ -28,6 +28,8 @@ const SessionPackSchema = z
     id: DbUuidSchema,
     enrollmentId: DbUuidSchema,
     purchasedCount: z.number(),
+    /** 沒收錢、收回的堂數（退班或不收了，#3300） */
+    releasedCount: z.number(),
     purchasedAt: z.string(),
     expiresAt: z.string().nullable(),
     invoiceItemId: DbUuidSchema.nullable(),
@@ -45,6 +47,7 @@ function toSessionPack(row: Record<string, unknown>) {
     id: row['id'] as string,
     enrollmentId: row['enrollment_id'] as string,
     purchasedCount: Number(row['purchased_count']),
+    releasedCount: Number(row['released_count']),
     purchasedAt: row['purchased_at'] as string,
     expiresAt: (row['expires_at'] as string | null) ?? null,
     invoiceItemId: (row['invoice_item_id'] as string | null) ?? null,
@@ -66,6 +69,7 @@ type SessionPackResponse = ReturnType<typeof toSessionPack>;
 interface EnrollmentSessionSummary {
   packs: SessionPackResponse[];
   purchased: number;
+  released: number;
   deducted: number;
   remaining: number;
   leaveDeductsSession: boolean;
@@ -123,6 +127,8 @@ async function summariseEnrollment(
     .from('session_packs')
     .select('*')
     .eq('enrollment_id', enrollmentId)
+    // 改成月繳或期繳之後，舊的堂數不再算（#3373）
+    .or(`closed_on.is.null,closed_on.gt.${getCurrentTaipeiDateString()}`)
     .order('purchased_at', { ascending: false });
   if (packError) return readFailed('堂數包', packError);
 
@@ -160,6 +166,7 @@ async function summariseEnrollment(
         orgId,
         classId: enrollment['class_id'] as string,
         studentId: enrollment['student_id'] as string,
+        since: await packSince(db, { orgId, enrollmentId, asOf: getCurrentTaipeiDateString() }),
       });
     } catch (err) {
       return readFailed('出勤', { message: err instanceof Error ? err.message : String(err) });
@@ -195,6 +202,7 @@ async function summariseEnrollment(
   return {
     packs,
     purchased: packs.reduce((sum, pack) => sum + pack.purchasedCount, 0),
+    released: packs.reduce((sum, pack) => sum + pack.releasedCount, 0),
     deducted: countDeductedSessions(statuses, leaveDeductsSession),
     remaining: remainingSessions(packs, statuses, leaveDeductsSession),
     leaveDeductsSession,
@@ -222,6 +230,8 @@ app.openapi(
               data: z.array(SessionPackSchema),
               summary: z.object({
                 purchased: z.number(),
+                /** 沒收錢、收回的堂數 */
+                released: z.number(),
                 deducted: z.number(),
                 /** 可以是負數 —— 堂數用完不硬擋上課，負數就是該追補買的訊號 */
                 remaining: z.number(),
@@ -264,6 +274,7 @@ app.openapi(
         data: result.packs,
         summary: {
           purchased: result.purchased,
+          released: result.released,
           deducted: result.deducted,
           remaining: result.remaining,
           leaveDeductsSession: result.leaveDeductsSession,

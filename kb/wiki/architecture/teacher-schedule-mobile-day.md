@@ -125,7 +125,7 @@ repo 目前 **零** `touchstart` / `swipe` / `pointerdown` 程式碼。這條債
 所以今天晚上七點的課從凌晨 00:00 起就算「已經開始」。
 
 `shared/utils/session-time.util.ts` 的 `hasSessionEnded` 是同一個問題的既有答案，
-儀表板、課堂管理、day-timeline 三處已經在用。第四個使用者不該自己再寫一份 ——
+儀表板、課堂管理都已經在用。下一個使用者不該自己再寫一份 ——
 兩份定義會對同一堂課說不一樣的話。
 
 ## API 缺口（阻塞 spec 的其餘部分）

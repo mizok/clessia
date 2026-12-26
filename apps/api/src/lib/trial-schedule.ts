@@ -47,6 +47,8 @@ export type ScheduleTrialOutcome =
   | { readonly status: 'class-mismatch' }
   /** 班的結束日過了（#3367） */
   | { readonly status: 'class-ended'; readonly endDate: string }
+  /** 班級自己停用（#3487） */
+  | { readonly status: 'class-inactive' }
   /** 有堂不屬於那個班、已取消、或已經過了 */
   | { readonly status: 'session-mismatch' }
   /** 改安排時，舊的試聽單收過錢 */
@@ -165,8 +167,9 @@ export async function scheduleTrial(
       name: string;
       course_id: string;
       end_date: string | null;
+      is_active: boolean;
     }>(
-      'SELECT name, course_id, end_date::text FROM classes WHERE id = $1 AND org_id = $2 FOR SHARE',
+      'SELECT name, course_id, end_date::text, is_active FROM classes WHERE id = $1 AND org_id = $2 FOR SHARE',
       [input.classId, orgId],
     );
     const cls = classes[0];
@@ -174,6 +177,7 @@ export async function scheduleTrial(
     if (cls.end_date && isClassEnded(cls.end_date, input.today)) {
       return { status: 'class-ended', endDate: cls.end_date };
     }
+    if (!cls.is_active) return { status: 'class-inactive' };
 
     const ids = [...new Set(input.sessionIds)];
     const { rows: sessions } = await db.query<{

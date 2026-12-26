@@ -19,6 +19,8 @@ export interface ParentInvoiceItem {
   className: string | null;
   /** 期繳明細的收費期間名（家長繳費重做 Q3）；月繳、餐費 → null */
   billingPeriodName: string | null;
+  /** 退班時減的那筆（#3300） */
+  isWithdrawal?: boolean;
 }
 
 export interface ParentPaymentRecord {
@@ -97,6 +99,8 @@ export interface ParentPaidLine {
   enrollmentId: string;
   className: string;
   mode: 'monthly' | 'period' | 'session_pack';
+  /** 停權中：照列，前面多寫「停權中」（#3495） */
+  suspended: boolean;
   /** 月繳：本月 YYYY-MM；其他 null */
   month: string | null;
   /** 期繳：涵蓋今天的收費期間；沒有那一期或不是期繳 → null */

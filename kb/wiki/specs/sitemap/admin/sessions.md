@@ -91,7 +91,7 @@ updated: 2026-12-24
 | 項目                    | 出現條件（來自 `sessions.page.ts:304-348`）                                | 按了之後                                                     |
 | ----------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | 這堂的異動              | 永遠                                                                       | 開對話框 →「子頁面：課堂異動紀錄」                           |
-| 管理出勤狀況            | 永遠出現；**`sessionDate > 今天` 或 `eventId === null` 時 disabled**       | 開對話框 → [[specs/sitemap/_shared/attendance-roster-panel]] |
+| 管理出勤狀況            | 永遠出現；**`sessionDate > 台灣的今天` 或 `eventId === null` 時 disabled**       | 開對話框 → [[specs/sitemap/_shared/attendance-roster-panel]] |
 | 調課                    | `scheduled`，或已點名（`completed`）但還沒下課（#3238）                    | 開對話框 →「子頁面：調課」                                   |
 | 代課                    | `status === 'scheduled'` **且** `assignmentStatus === 'assigned'`          | 開對話框 →「子頁面：安排代課」                               |
 | 指派老師                | `status === 'scheduled'` **且** `assignmentStatus === 'unassigned'`        | 開對話框（**未驗** —— 本機沒有未指派老師的課堂）             |

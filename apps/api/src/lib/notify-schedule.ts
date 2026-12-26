@@ -11,7 +11,12 @@ import {
 } from './notify';
 import { fetchAllPages } from './fetch-all-pages';
 import { queueLeavesOnSessions } from './notify-leave';
-import { isEnrolledOn } from './session-roster';
+import {
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 import { waitUntilFrom } from './wait-until';
 import { ID_CHUNK } from './org-scope';
 import { type PushSlot, startsBeforeNextMorning } from './push-policy';
@@ -438,16 +443,6 @@ export async function retryParentNotice(
   }
 }
 
-/** 停權日（含）起的課不通知（總表核對 12-25，課表也不列；聯絡簿同一條，#3399）；停權日之前的照發。沒記日期的當一直停權 */
-export function isSuspendedOn(
-  e: { readonly status: string; readonly status_changed_at: string | null },
-  date: string,
-): boolean {
-  return (
-    e.status === 'suspended' && (!e.status_changed_at || date >= e.status_changed_at.slice(0, 10))
-  );
-}
-
 /** 換老師、代課只留在系統裡看；其餘的孩子會白跑或漏掉，一定跳（R46） */
 const NOT_PUSHED: ReadonlySet<ScheduleNoticeKind> = new Set(['substitute', 'assign_teacher']);
 
@@ -528,7 +523,7 @@ async function notifyParents(
     supabase
       .from('enrollments')
       .select(
-        'id, class_id, status, status_changed_at, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+        `id, class_id, ${ENROLLMENT_RANGE_COLUMNS}, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))`,
       )
       .eq('org_id', orgId)
       .in('class_id', [...byClass.keys()])
@@ -541,12 +536,8 @@ async function notifyParents(
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
 
   type Parent = { user_id: string | null; org_id: string; status: string };
-  type Row = {
+  type Row = EnrollmentRangeRow & {
     class_id: string;
-    status: string;
-    status_changed_at: string | null;
-    effective_from: string;
-    effective_to: string | null;
     students: {
       id: string;
       name: string;
@@ -572,8 +563,9 @@ async function notifyParents(
     const studentUsers = new Set<string>();
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
-      const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
-      if (!g.dates.some((d) => isEnrolledOn(range, d) && !isSuspendedOn(e, d))) continue;
+      const range = toEnrollmentRange(e);
+      // 停權日（含）起的課不通知（#3399）：`isEnrolledOn` 一起判
+      if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
       const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
         studentUsers.add(st.user_id);
@@ -640,8 +632,8 @@ async function notifyParents(
   return { counts, sent: (inserted ?? []).length };
 }
 
-/** 這幾種異動會讓課堂出現在原本沒有它的時段 —— 可能落進某張假裡，要補發請假通知（#3307） */
-const MAY_ENTER_LEAVE: ReadonlySet<ScheduleNoticeKind> = new Set([
+/** 這幾種異動會讓課堂換到別的時段 —— 可能落進或搬出某張假，請假通知要跟上（#3307、#3409） */
+const CHANGES_SLOT: ReadonlySet<ScheduleNoticeKind> = new Set([
   'creation',
   'reschedule',
   'time_change',
@@ -650,7 +642,7 @@ const MAY_ENTER_LEAVE: ReadonlySet<ScheduleNoticeKind> = new Set([
 
 /**
  * 路由用：背景跑（`waitUntil`），沒有 ExecutionContext（測試）時才等它跑完。
- * 一律在業務寫入（含 `schedule_changes`）成功之後呼叫。課堂換了時段的，順帶補發請假通知。
+ * 一律在業務寫入（含 `schedule_changes`）成功之後呼叫。課堂換了時段的，順帶更新請假通知。
  */
 export async function queueScheduleChangeNotice(
   c: Context<AppEnv>,
@@ -666,6 +658,6 @@ export async function queueScheduleChangeNotice(
   else await job;
   await queueLeavesOnSessions(
     c,
-    rows.filter((r) => MAY_ENTER_LEAVE.has(r.change_type)).map((r) => r.session_id),
+    rows.filter((r) => CHANGES_SLOT.has(r.change_type)).map((r) => r.session_id),
   );
 }

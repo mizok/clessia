@@ -5,6 +5,7 @@ import { INVOICE_SELECT, toInvoiceResponse, type InvoiceResponse } from '../../l
 import { isOpenInvoice } from '../../lib/invoice-status';
 import { remainingSessions } from '../../lib/session-pack';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
+import { WITHDRAW_NOTE } from '../../lib/withdraw-settlement';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 import { paymentInfoEntries } from '../../lib/payment-info';
@@ -38,6 +39,8 @@ const ParentInvoiceItemSchema = z
      * 只回名稱，不回 `billingPeriodId`（allowlist）
      */
     billingPeriodName: z.string().nullable(),
+    /** 退班時減的那筆（#3300）：畫面寫「退班」不寫「折扣」。備註本身不給家長看 */
+    isWithdrawal: z.boolean(),
   })
   .openapi('ParentInvoiceItem');
 
@@ -125,7 +128,7 @@ const ListResponseSchema = z
       ),
       /**
        * 上方摘要（R40，#3378，擁有者 12-25）：這個孩子現在的報名**照繳費方式一行一筆，不加總**。
-       * 報名＝在學／退班中且生效期間涵蓋台北今天，加上待繳費的。`paid` 一律是「每張帳單淨收（收款－退款）×
+       * 報名＝在學／停權中／退班中且生效期間涵蓋台北今天，加上待繳費的。`paid` 一律是「每張帳單淨收（收款－退款）×
        * 命中的正項明細 ÷ 整張正項明細合計」，不超過淨收、作廢不算（#2962 第 14 列的分攤法，多切到報名這一層）：
        * 月繳＝這筆報名本月的明細；期繳＝涵蓋今天那一期的明細；堂數＝這筆報名的堂數包明細（不分期）。
        */
@@ -134,6 +137,8 @@ const ListResponseSchema = z
           enrollmentId: DbUuidSchema,
           className: z.string(),
           mode: z.enum(['monthly', 'period', 'session_pack']),
+          /** 停權中（#3495）：照列，畫面多寫「停權中」 */
+          suspended: z.boolean(),
           /** 月繳：本月 YYYY-MM；其他 null */
           month: z.string().nullable(),
           /** 期繳：涵蓋今天的收費期間；沒有那一期或不是期繳 → null */
@@ -185,6 +190,7 @@ function toParentInvoice(
           ? trialClassNames.get(invoice.id)
           : item.enrollmentId && classNames.get(item.enrollmentId)) || null,
       billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
+      isWithdrawal: item.type === 'adjustment' && !!item.note?.startsWith(WITHDRAW_NOTE),
     })),
     payments: invoice.payments.map((payment) => ({
       id: payment.id,
@@ -371,14 +377,14 @@ app.openapi(
       childDb.from('enrollments', 'student_id').pluck('id, classes(name)', 'id', childId),
       // 期繳明細的期間名（Q3）：機構的收費期間一年幾筆，整批撈來對 id；不動 INVOICE_SELECT（管理端共用）
       childDb.orgRef('billing_periods').select('id, name'),
-      // 上方摘要的報名（R40）：在學／退班中／待繳費，生效期間在記憶體篩
+      // 上方摘要的報名（R40）：在學／停權中／退班中／待繳費，生效期間在記憶體篩
       childDb
         .from('enrollments', 'student_id')
         .select(
-          'id, class_id, status, billing_mode, effective_from, effective_to, classes(name, leave_deducts_session)',
+          'id, class_id, status, billing_mode, billing_from, effective_from, effective_to, classes(name, leave_deducts_session)',
         )
         .eq('student_id', childId)
-        .in('status', ['active', 'withdrawal', 'pending_payment']),
+        .in('status', ['active', 'suspended', 'withdrawal', 'pending_payment']),
       // 「我已轉帳」回報（R5-7）：這個孩子的全部回報，新到舊，每張取第一筆
       childDb
         .from('payment_reports', 'student_id')
@@ -468,6 +474,7 @@ app.openapi(
       class_id: string;
       status: string;
       billing_mode: 'monthly' | 'period' | 'session_pack' | null;
+      billing_from: string | null;
       effective_from: string;
       effective_to: string | null;
       classes: { name: string; leave_deducts_session: boolean } | null;
@@ -485,7 +492,9 @@ app.openapi(
           a.effective_from.localeCompare(b.effective_from) ||
           (a.classes?.name ?? '').localeCompare(b.classes?.name ?? ''),
       );
-    const packEnrollments = current.filter((e) => e.billing_mode === 'session_pack');
+    // 換了計費方式、還沒到起算日（#3373）：這段時間照舊，不能先寫成新方式「已繳 0 元」
+    const notYet = (e: LineRow) => e.billing_from !== null && e.billing_from > today;
+    const packEnrollments = current.filter((e) => e.billing_mode === 'session_pack' || notYet(e));
     const balances = packEnrollments.length
       ? await childDb.sessionPackBalances(
           childId,
@@ -497,25 +506,37 @@ app.openapi(
       return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
     }
     const month = today.slice(0, 7);
+    const modeNow = (e: LineRow) => {
+      if (!notYet(e)) return e.billing_mode!;
+      const billed = (hit: (item: InvoiceResponse['items'][number]) => boolean) =>
+        allInvoices.some(
+          (i) => i.status !== 'void' && i.items.some((x) => x.enrollmentId === e.id && hit(x)),
+        );
+      if (period && billed((x) => x.billingPeriodId === period['id'])) return 'period';
+      if (billed((x) => x.periodMonth?.slice(0, 7) === month)) return 'monthly';
+      return balances.rows.get(e.id)?.purchased ? 'session_pack' : e.billing_mode!;
+    };
     const lines = current.map((e) => {
+      const mode = modeNow(e);
       const base = {
         enrollmentId: e.id,
         className: e.classes?.name ?? '',
-        mode: e.billing_mode!,
+        mode,
+        suspended: e.status === 'suspended',
         month: null as string | null,
         period: null as { name: string; startDate: string; endDate: string } | null,
         purchased: null as number | null,
         remaining: null as number | null,
       };
       const mine = (item: InvoiceResponse['items'][number]) => item.enrollmentId === e.id;
-      if (e.billing_mode === 'monthly') {
+      if (mode === 'monthly') {
         return {
           ...base,
           month,
           paid: paidShare((item) => mine(item) && item.periodMonth?.slice(0, 7) === month),
         };
       }
-      if (e.billing_mode === 'period') {
+      if (mode === 'period') {
         if (!period) return { ...base, paid: 0 };
         return {
           ...base,
@@ -527,12 +548,12 @@ app.openapi(
           paid: paidShare((item) => mine(item) && item.billingPeriodId === period['id']),
         };
       }
-      const b = balances.rows.get(e.id) ?? { purchased: 0, statuses: [] };
+      const b = balances.rows.get(e.id) ?? { purchased: 0, released: 0, statuses: [] };
       return {
         ...base,
         purchased: b.purchased,
         remaining: remainingSessions(
-          [{ purchasedCount: b.purchased }],
+          [{ purchasedCount: b.purchased, releasedCount: b.released }],
           b.statuses,
           Boolean(e.classes?.leave_deducts_session),
         ),

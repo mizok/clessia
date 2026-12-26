@@ -1,9 +1,11 @@
+import { getCurrentTaipeiDateString } from './taipei-date';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
 import type { AttendanceStatus } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { resolveAttendanceMode } from './attendance-mode';
+import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
 import {
   findConflictingLeaveViaSql,
@@ -14,8 +16,9 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
+import { periodSessions, type PeriodSession } from './period-sessions';
+import type { DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
-import { getCurrentTaipeiDateString } from './taipei-date';
 import { notifyNewApplication, notifyPaymentReported, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
 import { logAudit } from '../utils/audit';
@@ -63,7 +66,7 @@ export function createChildDb(
   supabase: SupabaseClient,
   scope: StudentScope,
   orgId: string,
-  /** 只給 `createLeave`（#1970）、`signContactBookEntry`（#1100 #26）用；家長端 route 拿不到它，只拿得到綁好 scope 的能力 */
+  /** 只給 `createLeave`（#1970）、`signContactBookEntry`（#1100 #26）、`cardDays`（#3281）用；家長端 route 拿不到它，只拿得到綁好 scope 的能力 */
   pool?: Pool,
 ) {
   /** 寫入用：`null`（不是家長）在寫入面一律 fail-closed，跟讀取面的「不加條件」刻意不同 */
@@ -221,8 +224,8 @@ export function createChildDb(
      * - pool 是 `createChildDb` 收的（同 `createLeave`）：家長端 route 不碰原始連線（A19）。沒有 pool → `failed`
      */
     /**
-     * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂（堂數包 `purchased_count` 加總，跟管理端
-     * `routes/session-packs.ts` 同口徑）與這個班沒停課課堂上的出勤狀態（`attendanceStatusesViaSql`，同一支）。
+     * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂、退班收回幾堂（堂數包加總，跟管理端
+     * `routes/session-packs.ts` 同口徑）與算剩幾堂要數的狀態（`attendanceStatusesViaSql`，跟管理端同一支，#3383）。
      * 扣不扣由呼叫端交給 `remainingSessions`，規則不在這裡。
      *
      * 為什麼是 childDb 的能力：`session_packs` 沒有學生欄，套不上 `from()` 的 scope；pool 是沒綁 scope 的原始連線，
@@ -233,10 +236,13 @@ export function createChildDb(
       studentId: string,
       enrollments: ReadonlyArray<{ readonly id: string; readonly classId: string }>,
     ): Promise<{
-      rows: Map<string, { purchased: number; statuses: AttendanceStatus[] }>;
+      rows: Map<string, { purchased: number; released: number; statuses: AttendanceStatus[] }>;
       error: unknown;
     }> {
-      const rows = new Map<string, { purchased: number; statuses: AttendanceStatus[] }>();
+      const rows = new Map<
+        string,
+        { purchased: number; released: number; statuses: AttendanceStatus[] }
+      >();
       if (enrollments.length === 0) return { rows, error: null };
       // 兩種擋法分開寫（#3382 退件：合在一起看不出是哪一個）
       if (!writableIds.includes(studentId)) {
@@ -245,28 +251,39 @@ export function createChildDb(
       if (!pool) return { rows, error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
       try {
         const { rows: packs } = await pool.query(
-          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased
+          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
+                  coalesce(sum(sp.released_count), 0)::int as released
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
+              and (sp.closed_on is null or sp.closed_on > $4::date)
             where e.org_id = $1 and e.student_id = $2 and e.id = any($3::uuid[])
             group by e.id`,
-          [orgId, studentId, enrollments.map((e) => e.id)],
+          [orgId, studentId, enrollments.map((e) => e.id), getCurrentTaipeiDateString()],
         );
-        const purchased = new Map(
-          (packs as Array<{ enrollment_id: string; purchased: number }>).map((r) => [
-            r.enrollment_id,
-            r.purchased,
-          ]),
+        const counts = new Map(
+          (
+            packs as Array<{
+              enrollment_id: string;
+              purchased: number;
+              released: number;
+            }>
+          ).map((r) => [r.enrollment_id, { purchased: r.purchased, released: r.released }]),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
-          if (!purchased.has(e.id)) continue;
+          const count = counts.get(e.id);
+          if (!count) continue;
           const statuses = await attendanceStatusesViaSql(pool, {
             orgId,
             classId: e.classId,
             studentId,
+            since: await packSince(pool, {
+              orgId,
+              enrollmentId: e.id,
+              asOf: getCurrentTaipeiDateString(),
+            }),
           });
-          rows.set(e.id, { purchased: purchased.get(e.id)!, statuses });
+          rows.set(e.id, { purchased: count.purchased, released: count.released, statuses });
         }
         return { rows, error: null };
       } catch (error) {
@@ -582,6 +599,26 @@ export function createChildDb(
     },
 
     /**
+     * 這些班在 `period` 的「這期的堂」（#3480，續課預估跟期 run 同一套）。classIds 要是呼叫端用
+     * `orgRef('classes')` 撈過的（同機構）；只回課堂日期時間與狀態，不帶學生。沒有 pool 或讀不到回 `error`
+     */
+    async periodSessionsOf(
+      classIds: readonly string[],
+      period: DateRange,
+    ): Promise<{ sessions: Map<string, PeriodSession[]>; error: unknown }> {
+      if (!pool)
+        return {
+          sessions: new Map(),
+          error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）'),
+        };
+      try {
+        return { sessions: await periodSessions(pool, { orgId, classIds, period }), error: null };
+      } catch (error) {
+        return { sessions: new Map(), error };
+      }
+    },
+
+    /**
      * 機構的「誰負責點名」（#920 `attendance_responsible`）：家長到班頁說明句寫「由老師點名」還是
      * 「由行政人員點名」（#2924 第五輪 T6）。**只回這一欄**；讀不到照全 repo 同一個預設 `'admin'`。
      */
@@ -631,6 +668,13 @@ export function createChildDb(
       const failed = modes.find((m) => m.error);
       if (failed) return { ids: [], error: failed.error };
       return { ids: campusIds.filter((_, i) => modes[i]!.mode === 'daily_checkin'), error: null };
+    },
+
+    /**
+     * 那間分校那天有沒有任何人刷過卡（#3281）。**只回有沒有**，不回別的學生的卡。讀失敗丟例外。
+     */
+    cardDays(asked: ReadonlyArray<{ campusId: string; date: string }>): Promise<HasCards> {
+      return loadCardDays(pool, orgId, asked);
     },
 
     /**

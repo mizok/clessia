@@ -11,6 +11,8 @@ export type AttendanceStatus = 'present' | 'absent' | 'on_leave';
 
 export interface PurchasedPack {
   purchasedCount: number;
+  /** 沒收錢、收回的堂數（退班或不收了，#3300） */
+  releasedCount: number;
 }
 
 /**
@@ -26,9 +28,8 @@ export interface PurchasedPack {
  * 對應 enrollment 的班；不濾的話會把別班的出席也算進來（daily_checkin 模式尤其明顯 ——
  * 那個模式的衍生記錄是「當天分校所有 events」）。
  *
- * ⚠️ **daily_checkin 模式下沒打卡 = 沒有記錄，不是 absent。** 所以那個模式的缺席
- * 要人工補登才會扣到。這是資料完整性的已知邊界不是公式問題 —— 公式照「數有記錄的」
- * 走，少記就少扣（少收不多收，錯的方向是安全的那邊）。
+ * **日到班的缺席沒有出勤紀錄**（沒刷卡就沒有人寫），呼叫端一律用 `attendanceStatusesViaSql` 拿，它會一起補
+ * （擁有者 2026-12-24 裁 R8 補充，#3281）；整間分校那天沒有任何人刷卡的不算。
  */
 export function countDeductedSessions(
   statuses: AttendanceStatus[],
@@ -41,7 +42,7 @@ export function countDeductedSessions(
 }
 
 /**
- * 剩餘堂數 = Σ購買 − Σ應扣。
+ * 剩餘堂數 = Σ(購買 − 釋放) − Σ應扣。
  *
  * **可以是負數，刻意不 clamp 到 0。** 規則 1：堂數用完不硬擋上課，剩餘 ≤ 0 時警示
  * 行政追補買 —— clamp 掉的話「超上了三堂」會顯示成「剛好用完」，該追的補買就追不到了。
@@ -55,7 +56,7 @@ export function remainingSessions(
   statuses: AttendanceStatus[],
   leaveDeductsSession: boolean,
 ): number {
-  const purchased = packs.reduce((sum, pack) => sum + pack.purchasedCount, 0);
+  const usable = packs.reduce((sum, pack) => sum + pack.purchasedCount - pack.releasedCount, 0);
 
-  return purchased - countDeductedSessions(statuses, leaveDeductsSession);
+  return usable - countDeductedSessions(statuses, leaveDeductsSession);
 }

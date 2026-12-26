@@ -11,6 +11,8 @@ import {
   isEnrolledOn,
   tallyAttendanceCounts,
   type EnrollmentRange,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
 } from './session-roster';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 import { countExamsBySession, sessionExamKey } from './session-exams';
@@ -218,8 +220,7 @@ export async function summariseSessionsWithArrived(
   const enrollmentRanges: EnrollmentRange[] = enrollmentRows.map((row) => ({
     classId: row['class_id'] as string,
     studentId: row['student_id'] as string,
-    effectiveFrom: row['effective_from'] as string,
-    effectiveTo: (row['effective_to'] as string | null) ?? null,
+    ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
   }));
 
   const results = sessionRows.map((session: any) => {
@@ -232,6 +233,7 @@ export async function summariseSessionsWithArrived(
     const classId = session.class_id ?? null;
     const eventId = session.event_id ?? eventRow?.id ?? null;
     const sessionDate = eventRow?.event_date ?? session.session_date ?? null;
+    const startsAt = (eventRow?.start_time ?? session.start_time ?? null) as string | null;
 
     // 沒有出勤記錄的課堂不會出現在 tally 裡 —— 那是「還沒點名」，不是「全缺席」
     const counts = (eventId ? tally.get(eventId) : undefined) ?? {
@@ -254,7 +256,8 @@ export async function summariseSessionsWithArrived(
       };
       for (const range of enrollmentRanges) {
         const { studentId } = range;
-        if (!studentId || range.classId !== classId || !isEnrolledOn(range, sessionDate)) continue;
+        if (!studentId || range.classId !== classId || !isEnrolledOn(range, sessionDate, startsAt))
+          continue;
         const mark = eventId ? markOf.get(`${eventId}|${studentId}`) : undefined;
         if (mark === 'present') {
           arrivedStudentIds.add(studentId);
@@ -292,7 +295,9 @@ export async function summariseSessionsWithArrived(
       eventDate: sessionDate ?? '',
       startTime: (eventRow?.start_time ?? session.start_time)?.slice(0, 5) ?? null,
       endTime: (eventRow?.end_time ?? session.end_time)?.slice(0, 5) ?? null,
-      enrolledCount: classId ? countEnrolledOn(enrollmentRanges, classId, sessionDate) : 0,
+      enrolledCount: classId
+        ? countEnrolledOn(enrollmentRanges, classId, sessionDate, startsAt)
+        : 0,
       trialCount: trialCounts.get(session.id as string) ?? 0,
       presentCount: counts.presentCount,
       onLeaveCount: counts.onLeaveCount,

@@ -80,6 +80,17 @@ function baseView(r: DailyCheckinConfirmation): CheckinView {
   const allOnLeave = sessions.length > 0 && sessions.every((s) => s.onLeave);
   const allPresent = sessions.length > 0 && sessions.every((s) => s.attendance === 'present');
 
+  // 待繳費（擁有者 R38，#3376）：只請他去櫃檯，不寫原因，旁邊的人看得到這個畫面。重掃也一樣
+  if (r.seeCounter) {
+    return {
+      tone: 'ok',
+      headline: `${name}，已到班`,
+      summary: '上課前請到櫃檯辦理手續',
+      note: null,
+      rows,
+    };
+  }
+
   if (r.alreadyCheckedIn) {
     return {
       tone: 'ok',
@@ -154,6 +165,14 @@ export function checkinFailure(err: unknown): CheckinFailure {
     return {
       title: '這位學生已停用',
       note: '請找櫃台確認，櫃台可以先幫你處理。',
+      retry: false,
+    };
+  }
+  // 退班、停權、報名被移除（擁有者 R15、R18、R38）：不講原因，旁邊的人看得到這個畫面
+  if (status === 403 && code === 'CARD_BLOCKED') {
+    return {
+      title: '這張卡目前不能刷',
+      note: '請洽櫃檯',
       retry: false,
     };
   }

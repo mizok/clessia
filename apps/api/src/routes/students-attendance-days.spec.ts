@@ -158,6 +158,8 @@ function request(
   extraRecords: ExtraRecord[] = [],
   s06: string | null = 'absent',
   extraSessions: Array<ReturnType<typeof session>> = [],
+  /** 那天整間分校有沒有任何人刷過卡（#3281） */
+  anyCards = true,
 ) {
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -167,6 +169,13 @@ function request(
     set('userId', teacherClassId ? 'u-teacher' : 'u1');
     set('roles', teacherClassId ? ['teacher'] : ['admin']);
     set('campusScope', campusScope);
+    set('auth', {
+      pool: {
+        query: async (_sql: string, [, dates]: [string, string[]]) => ({
+          rows: anyCards ? dates.map((date) => ({ campus_id: null, date })) : [],
+        }),
+      },
+    });
     await next();
   });
   app.route('/', studentsRoute as unknown as Hono);
@@ -318,6 +327,35 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       expect(await rowAt('11:00')).toEqual(['future']);
       expect(await rowAt('11:30')).toEqual(['untaken']);
     });
+  });
+
+  // R8 補充（#3281）：機台壞了那天，不能把全班寫成沒到
+  it('日到班上完了、整間分校那天沒有任何一張卡 → no_data，不進該到的分母；上課中是 future', async () => {
+    const load = async () => {
+      const path = `/${SID}/attendance-days?from=2026-03-07&to=2026-03-07`;
+      const d07 = session('d07', 'c-daily', '2026-03-07', '15:00', { end_time: '16:00:00' });
+      return (await (await request(path, null, null, [], null, [d07], false)).json()) as {
+        days: Array<{ state: string }>;
+        summary: unknown;
+      };
+    };
+    const over = await load();
+    expect(over.days[0]!.state).toBe('no_data');
+    expect(over.summary).toEqual({ due: 0, came: 0, absentDates: [] });
+    vi.setSystemTime(new Date('2026-03-07T15:30:00+08:00'));
+    expect((await load()).days[0]!.state).toBe('future');
+  });
+
+  it('只有試聽的那天沒人確認 → 整間分校沒人刷卡也寫 unconfirmed，不寫沒有刷卡資料（#3281、#3341）', async () => {
+    const trial = session('trial-daily', 'c-daily', '2026-02-20', '18:00');
+    const path = `/${SID}/attendance-days?from=2026-02-20&to=2026-02-20`;
+    const states = async (anyCards: boolean) => {
+      const res = await request(path, null, null, [], null, [trial], anyCards);
+      const body = (await res.json()) as { days: Array<{ state: string; trial: boolean }> };
+      return body.days.map((d) => `${d.state} ${d.trial}`);
+    };
+    expect(await states(false)).toEqual(['unconfirmed true']);
+    expect(await states(true)).toEqual(['unconfirmed true']);
   });
 
   it('今天的課已經開始還沒有紀錄 → absent（不是 future）', async () => {

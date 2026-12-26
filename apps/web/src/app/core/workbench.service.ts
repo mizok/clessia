@@ -62,6 +62,8 @@ export interface WorkbenchLeave {
   submittedByRole: string;
   /** #1314 D5 */
   reason: string | null;
+  /** 請了假卻有到班卡：幾點（#3256，仍算請假）；沒有卡 null */
+  checkedInAt: string | null;
 }
 
 export interface WorkbenchToday {
@@ -85,6 +87,8 @@ export interface WorkbenchToday {
   absent: WorkbenchAbsentStudent[];
   arrived: WorkbenchArrival[];
   onLeave: WorkbenchLeave[];
+  /** 日到班分校有課卻沒有任何人刷卡、出勤也還沒補的日子（#3281），新的在前 */
+  noCardDays: { date: string; campusId: string; campusName: string }[];
 }
 
 @Injectable({ providedIn: 'root' })

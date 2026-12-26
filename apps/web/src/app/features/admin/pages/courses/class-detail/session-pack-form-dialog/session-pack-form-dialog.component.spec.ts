@@ -13,6 +13,7 @@ const pack: SessionPack = {
   id: 'sp-1',
   enrollmentId: 'en-1',
   purchasedCount: 10,
+  releasedCount: 0,
   purchasedAt: '2026-09-05',
   expiresAt: null,
   invoiceItemId: null,

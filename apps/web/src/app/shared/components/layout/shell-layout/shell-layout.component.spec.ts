@@ -1723,7 +1723,8 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(drawer.classList).toContain('overlay-motion--leaving');
     expect(hide).not.toHaveBeenCalled();
     await fixture.whenStable();
-    await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
+    // 替身關了不發 toggle，所以退場的兜底（280ms）與換頁的上限（300ms）都會關一次；真的瀏覽器第一次關就換頁了
+    await vi.waitFor(() => expect(hide).toHaveBeenCalled());
     await vi.waitFor(() => expect(router.url).toBe('/admin/checkin'));
   });
 
@@ -1756,28 +1757,29 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       window.removeEventListener('click', watch);
       return { drawer, nav, prevented };
     }
-    const ended = (propertyName: string) =>
-      Object.assign(new Event('transitionend', { bubbles: true }), { propertyName });
+    const toggled = (newState: string) => Object.assign(new Event('toggle'), { newState });
 
     afterEach(() => vi.useRealTimers());
 
-    it('transform 的 transitionend 之後才導航，只導一次、帶 DRAWER_NAV_INFO', async () => {
+    it('抽屜真的關了才導航，只導一次；照一般換頁走，不帶跳過動畫的記號（#3484）', async () => {
       const { drawer, nav } = await clickItem();
       expect(nav).not.toHaveBeenCalled();
-      drawer.dispatchEvent(ended('opacity'));
+      drawer.dispatchEvent(toggled('open'));
       expect(nav).not.toHaveBeenCalled();
-      drawer.dispatchEvent(ended('transform'));
+      drawer.dispatchEvent(toggled('closed'));
       vi.advanceTimersByTime(1000);
       expect(nav).toHaveBeenCalledTimes(1);
-      expect(nav).toHaveBeenCalledWith('/admin/checkin', { info: { drawerNav: true } });
+      expect(nav).toHaveBeenCalledWith('/admin/checkin');
     });
 
-    it('transitionend 沒來：300ms 上限到了也導航', async () => {
-      const { nav } = await clickItem();
+    it('一直沒關：上限（退場 200ms＋100ms）到了先關抽屜再導航，抽屜不會被換頁動畫凍住', async () => {
+      const { drawer, nav } = await clickItem();
+      const hide = vi.spyOn(drawer, 'hidePopover');
       vi.advanceTimersByTime(299);
       expect(nav).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
       expect(nav).toHaveBeenCalledTimes(1);
+      expect(hide.mock.invocationCallOrder[0]).toBeLessThan(nav.mock.invocationCallOrder[0]!);
     });
 
     it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])(

@@ -94,7 +94,7 @@ export class AttendancePage implements OnInit, TabLifecycle {
   private readonly viewTransition = injectViewTransition();
   /**
    * 「今天」與「現在」只在建構時取一次，來自跟伺服器對過的時鐘、換成台北牆上時間（#1810）——
-   * 原本是瀏覽器的 `new Date()`／`todayLocal()`，跨日或時區不同的機器會跟後端說不同的「今天」。
+   * 原本是瀏覽器的 `new Date()`，跨日或時區不同的機器會跟後端說不同的「今天」。
    * 頁面開著跨過上課時間，「還沒上」不會自己翻成「上課中」：同老師課表的知情取捨，換區間會重抓。
    */
   private readonly clock = inject(SystemClockService);

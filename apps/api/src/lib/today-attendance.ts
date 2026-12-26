@@ -1,4 +1,4 @@
-import { ENROLLED_STATUS_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
@@ -50,6 +50,8 @@ export interface DailyLeave {
   endDate: string;
   submittedByRole: string;
   reason: string | null;
+  /** 請了假卻有到班卡：幾點（#3256，那堂仍算請假）；沒有卡 null */
+  checkedInAt: string | null;
 }
 
 export interface DailyAttendance {
@@ -108,13 +110,11 @@ select json_build_object(
     join public.students st on st.id = e.student_id and st.org_id = $1 and st.is_active
     join public.classes c on c.id = e.class_id and c.org_id = $1
     where e.org_id = $1
-      and ${ENROLLED_STATUS_SQL}
-      and e.effective_from <= $2::date
-      and (e.effective_to is null or e.effective_to >= $2::date)
       and exists (
         select 1 from public.sessions s
         where s.class_id = e.class_id and s.org_id = $1
           and s.session_date = $2::date and s.status <> 'cancelled'
+          and ${ENROLLED_ON_SESSION_SQL}
       )
       and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
       and ($4::uuid[] is null or e.class_id = any($4::uuid[]))
@@ -187,7 +187,7 @@ export async function loadDailyAttendance(
   const held = sessions.filter((session) => session.status !== 'cancelled');
   if (held.length === 0) return { expected: [], arrived: [], onLeave: [] };
 
-  // 在籍條件**與點名名單同源**（`ENROLLED_STATUS_SQL` + 生效區間涵蓋當天，#3217）——
+  // 在籍條件**與點名名單同源**（`ENROLLED_ON_SESSION_SQL`，#3217）——
   // #178 已經在 daily-checkins.ts 建立這個先例，照抄不另立一份。
   // 兩邊條件不一致會生出「有出勤紀錄但名單上沒這個人」的鬼影。
   // **一支 pg SQL 回原料**（#1595 P2 ①）：在籍、打卡、請假原本是三支 PostgREST（在籍與打卡還要翻頁，
@@ -221,7 +221,12 @@ export async function loadDailyAttendance(
   const leaveRows = raw['leaves'] as Row[];
 
   // 一個學生可能在今天的兩個班都有課 —— 只列一次，`firstSession` 取最早那堂
-  const sessionByClass = new Map(held.map((session) => [session.classId, session]));
+  // 同一班一天兩堂也取最早（#3332）：由晚到早放，後放的蓋掉先放的
+  const sessionByClass = new Map(
+    [...held]
+      .sort((a, b) => (b.startTime ?? '99:99').localeCompare(a.startTime ?? '99:99'))
+      .map((session) => [session.classId, session]),
+  );
   const byStudent = new Map<string, ExpectedStudent>();
   /** 他今天每一堂課的分校 —— 判哪張卡算到（一人一校一天一筆，12-06） */
   const sessionCampuses = new Map<string, Array<string | null>>();
@@ -323,6 +328,8 @@ export async function loadDailyAttendance(
         endDate: row['end_date'] as string,
         submittedByRole: row['submitted_by_role'] as string,
         reason: (row['reason'] as string | null) ?? null,
+        checkedInAt:
+          (cardOf(row['student_id'] as string)?.['checked_in_at'] as string | undefined) ?? null,
       }));
   }
 

@@ -131,6 +131,7 @@ interface Options {
   arrived?: WorkbenchToday['arrived'];
   onLeave?: WorkbenchToday['onLeave'];
   absent?: WorkbenchToday['absent'];
+  noCardDays?: WorkbenchToday['noCardDays'];
   leaves?: LeaveRequest[] | 'fail';
   leavesTotal?: number;
   changes?: ChangeLogEntry[] | 'fail' | 'pending';
@@ -216,6 +217,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
               absent: o.absent ?? [],
               arrived: o.arrived ?? [],
               onLeave: o.onLeave ?? [],
+              noCardDays: o.noCardDays ?? [],
             }),
     );
     sessionsMock.mockImplementation((p: { endedOnly?: boolean; classIds?: string[] }) => {
@@ -434,6 +436,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
             endDate: TODAY,
             submittedByRole: 'parent',
             reason: null,
+            checkedInAt: null,
           },
         ],
       });
@@ -530,6 +533,22 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(row).toContain('未點名的課');
       expect(row).toContain('今天和前 7 天');
       expect(row).toContain('去點名');
+    });
+
+    // R8 補充（#3281）
+    it('整間分校沒有人刷卡的日子：一校一天一列，「去補登」到那天的課；沒有財務權限也看得到', async () => {
+      await setup({
+        noCardDays: [
+          { date: '2026-12-02', campusId: 'campus-a', campusName: '景美分校' },
+          { date: '2026-12-01', campusId: 'campus-a', campusName: '景美分校' },
+        ],
+      });
+      const rows = qa('todo-row');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('12/2（三） 沒有刷卡資料');
+      expect(rows[0].textContent).toContain('景美分校');
+      expect(rows[0].textContent).toContain('去補登');
+      expect(rows[0].getAttribute('href')).toContain('dateFrom=2026-12-02&dateTo=2026-12-02');
     });
 
     it('C1：日到班分校不打；沒有財務權限 → 整個待處理區塊不畫（連小標）', async () => {
@@ -897,6 +916,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
             endDate: TODAY,
             submittedByRole: 'parent',
             reason: null,
+            checkedInAt: null,
           },
         ],
       });
@@ -919,6 +939,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
             endDate: TODAY,
             submittedByRole: 'parent',
             reason: null,
+            checkedInAt: null,
           },
         ],
       });
@@ -1490,6 +1511,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
             endDate: TODAY,
             submittedByRole: 'parent',
             reason: null,
+            checkedInAt: null,
           },
         ],
       });
@@ -1497,6 +1519,27 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         '該到 1 位，到了 1 位',
       );
       expect(text('chapter-count')).toBe('到 1／1');
+    });
+
+    it('E1：請了假卻刷卡的算請假，旁邊寫幾點到班；沒刷卡的只寫請假（#3256）', async () => {
+      const leave = (studentId: string, checkedInAt: string | null) => ({
+        studentId,
+        studentName: studentId,
+        startDate: TODAY,
+        endDate: TODAY,
+        submittedByRole: 'parent',
+        reason: null,
+        checkedInAt,
+      });
+      await setup({
+        expected: [missing('a', '甲'), missing('b', '乙')],
+        arrived: [],
+        onLeave: [leave('a', `${TODAY}T06:00:00Z`), leave('b', null)],
+      });
+      const lines = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="roster-leave"]'),
+      ].map((n) => n.textContent!.replace(/\s+/g, ' ').trim());
+      expect(lines).toEqual(['請假 · 14:00 有到班', '請假']);
     });
 
     it('E1：試聽生課開始了沒人確認 → 標「試聽」、寫「未確認」，不進「該到沒到」（#3230）', async () => {
@@ -1612,6 +1655,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         endDate: TODAY,
         submittedByRole: 'parent' as const,
         reason: null,
+        checkedInAt: null,
       });
       const at16 = { firstSession: { startTime: '16:00', className: '國二英文 B' } };
       await setup({

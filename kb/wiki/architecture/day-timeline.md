@@ -2,12 +2,14 @@
 title: 一日時間軸元件（day-timeline）
 summary: 內部頁橘帶裡那條「今天」的資訊圖 —— 為什麼把排課畫成時間軸而不是再列一張表、佈局數學為什麼放在 pure util、以及 startTime/endTime 可為 null 這件事怎麼處理。
 category: architecture
-status: active
-updated: 2026-08-30
+status: superseded
+updated: 2026-12-26
 tags: [architecture, day-timeline, dashboard, direction-d]
 ---
 
 # 一日時間軸元件（day-timeline）
+
+> **元件已移除（2026-12-26，#3441）**：儀表板重做（#2735）後沒有頁面用它，程式已刪。這頁只留當時的設計理由與量測。
 
 方向 D 內部頁重構的共同裝置之一。橘帶（anchor）裡放的是「一句話 + 一張資訊圖」，
 儀表板那張圖就是這條時間軸。樣張見 scratchpad 的 `d-internal-mockups/interior-d.html`。

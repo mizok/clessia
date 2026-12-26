@@ -158,11 +158,11 @@
       </div>
       <app-reload-veil [loading]="enrollmentsLoading()">
         <p-skeleton reloadSkeleton height="48px" styleClass="mt-4" />
-        @if (enrollments().length === 0) {
+        @if (enrollmentRows().length === 0) {
           <p class="m-0 py-6 text-base text-zinc-700">尚未加入任何班級。</p>
         } @else {
           <ul class="m-0 list-none p-0">
-            @for (enrollment of enrollments(); track enrollment.id) {
+            @for (enrollment of enrollmentRows(); track enrollment.id) {
               <li
                 class="vt-row border-b border-surface-border"
                 [style.view-transition-name]="'enrollment-' + enrollment.id"
@@ -197,7 +197,7 @@
                       不在這裡標 —— 條件寫在 `needsBillingSetup()` 上方。
                       **沒有模式的報名是一筆永遠收不到錢的報名**，不是「還在等」，所以用警示色。
                     -->
-                    @if (needsBillingSetup(enrollment)) {
+                    @if (canFinance && needsBillingSetup(enrollment)) {
                       <p-button
                         label="設定計費"
                         icon="pi pi-exclamation-triangle"
@@ -211,6 +211,21 @@
                       <app-status-dot [tone]="enrollmentTone(enrollment.status)">{{
                         ENROLLMENT_STATUS_LABELS[enrollment.status]
                       }}</app-status-dot>
+                    }
+                    @if (scheduledText(enrollment); as scheduled) {
+                      <span class="text-md font-semibold text-zinc-700">{{ scheduled }}</span>
+                    }
+                    @if (canFinance && inScope(enrollment)) {
+                      <button
+                        type="button"
+                        class="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-3 text-md font-semibold text-zinc-700 hover:bg-zinc-100"
+                        [attr.aria-label]="withdrawLabel(enrollment) + '：' + enrollment.className"
+                        (click)="withdraw($event, enrollment)"
+                        (keydown.enter)="$event.stopPropagation()"
+                        (keydown.space)="$event.stopPropagation()"
+                      >
+                        {{ withdrawLabel(enrollment) }}
+                      </button>
                     }
                     @if (inScope(enrollment)) {
                       <i

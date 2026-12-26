@@ -5,7 +5,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
 import { waitUntilFrom } from '../lib/wait-until';
 import { notifyLeaveForTeachers, notifyLeaveReleased } from '../lib/notify-leave';
-import { notifyLeaveStreaks } from '../lib/leave-streak';
+import { notifyBrokenStreakReviews, notifyLeaveStreaks } from '../lib/leave-streak';
+import { hasPermission } from '../lib/permissions';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
 import { auditCampusIdsBeforeDelete, logAudit } from '../utils/audit';
@@ -13,9 +14,11 @@ import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { studentWriteScope } from '../lib/campus-write-guard';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { withTx } from '../lib/pg-tx';
+import { planAttendanceFromCards, type CheckinAttendanceRow } from '../lib/checkin-attendance';
 import {
   bindSessions,
   deleteLeave,
+  restoreCheckinAttendance,
   revertLeaveAttendance,
   findConflictingLeaveViaSql,
   insertLeave,
@@ -30,7 +33,13 @@ import {
   toLeaveWindow,
   type LeaveWindow,
 } from '../lib/leave-covers-session';
-import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, isEnrolledOn } from '../lib/session-roster';
+import {
+  ENROLLED_STATUSES,
+  ENROLLED_STATUS_OR,
+  isEnrolledOn,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+} from '../lib/session-roster';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import type {
   LeaveWithEmbeds,
@@ -258,14 +267,14 @@ async function resolveBoundSessions(
   const ids = [...new Set(sessionIds)];
   const { data } = await supabase
     .from('sessions')
-    .select('id, session_date, class_id, status')
+    .select('id, session_date, start_time, class_id, status')
     .eq('org_id', orgId)
     .in('id', ids);
   const byId = new Map(((data ?? []) as SessionForBinding[]).map((r) => [r['id'], r]));
 
   const { data: enrollments } = await supabase
     .from('enrollments')
-    .select('class_id, effective_from, effective_to')
+    .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
     .eq('org_id', orgId)
     .eq('student_id', studentId)
     .in('status', ENROLLED_STATUSES)
@@ -281,7 +290,7 @@ async function resolveBoundSessions(
     const enrolled = ranges.some(
       (e) =>
         e.class_id === row['class_id'] &&
-        isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date),
+        isEnrolledOn(toEnrollmentRange(e), date, row['start_time']),
     );
     if (!enrolled) return { ok: false, sessionId, message: '學生那天不在這個班' };
     sessions.push({ sessionId, date });
@@ -328,7 +337,7 @@ async function planLeaveAttendance(
     // `status` 是給 `isCancelledSession` 排除停課用的 —— 少撈它不會報錯，
     // 只會讓那道過濾靜靜地什麼都不做。理由見 `lib/cancelled-session.ts`。
     .select(
-      'id, event_date, start_time, end_time, sessions!inner(id, class_id, status, classes!inner(enrollments!inner(class_id, effective_from, effective_to)))',
+      `id, event_date, start_time, end_time, sessions!inner(id, class_id, status, classes!inner(enrollments!inner(class_id, ${ENROLLMENT_RANGE_COLUMNS})))`,
     )
     .eq('org_id', orgId)
     .eq('event_type', 'session')
@@ -385,11 +394,15 @@ async function planLeaveAttendance(
   };
 }
 
-/** 撤假要動的一筆 `on_leave`；`restores`＝請假前有紀錄，會還原（沒有的刪掉） */
-interface LeaveRevertRow {
-  readonly id: string;
-  readonly restores: boolean;
+/** 撤假要動的 `on_leave`。三種結果：還原原值、有到班卡的寫出席、其他刪掉 */
+interface LeaveRevertPlan {
+  readonly recordIds: string[];
+  /** 請假前有紀錄、會還原的筆數 */
+  readonly restoreCount: number;
+  /** 沒有原值、但當天有到班卡：刪掉之後照卡寫回去（#3256） */
+  readonly fromCards: CheckinAttendanceRow[];
 }
+const NOTHING_TO_REVERT: LeaveRevertPlan = { recordIds: [], restoreCount: 0, fromCards: [] };
 
 /**
  * 算出 `[from, to]` 內這張假蓋到、要撤的 `on_leave` 紀錄。**只讀**：寫入在請假那筆交易裡由
@@ -401,16 +414,23 @@ interface LeaveRevertRow {
  * **點過名的堂一樣要撤**：批次點名替請假的人補寫的 `on_leave` 是依假單來的，假沒了還留著，
  * 就變成沒有假單的請假。
  *
+ * **先請假、後來才刷卡的堂沒有原值**（刷卡碰到被假蓋到的堂直接寫 `on_leave`），照當天的卡補出席（#3256）。
+ * 「卡蓋到哪幾堂」用打卡那一份判斷，當作這張假已經不在。
+ *
  * 刪除請假、編輯後「被砍掉的日子」與取消前的預覽（`/impact`）共用這一支。
  */
-async function planLeaveRevert(input: LeaveAttendanceRangeInput): Promise<LeaveRevertRow[]> {
+async function planLeaveRevert(
+  input: LeaveAttendanceRangeInput & { readonly leaveId: string },
+): Promise<LeaveRevertPlan> {
   const { supabase, orgId, studentId, from, to } = input;
 
   // #2231：從**這位學生的 on_leave 紀錄**出發、事件條件放在 embed 裡 —— 原本撈區間內全 org 的事件、
   // 把整串 event id `.in()` 進 delete 的 URL，大 org 會 414，錯誤被吞，假撤了 on_leave 卻還在
   const { data: rawRecords, error: readError } = await supabase
     .from('attendance_records')
-    .select('id, replaced_status, events!inner(id, event_date, start_time, end_time, sessions(id))')
+    .select(
+      'id, replaced_status, events!inner(id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status))',
+    )
     .eq('org_id', orgId)
     .eq('student_id', studentId)
     .eq('status', 'on_leave')
@@ -420,9 +440,40 @@ async function planLeaveRevert(input: LeaveAttendanceRangeInput): Promise<LeaveR
   if (readError) throw new Error(`讀請假出勤失敗：${readError.message}`);
 
   // 跟 apply 對稱：只回這張假蓋得到的堂。綁定型不能把同日別堂（別張假寫的）on_leave 一起帶走
-  return ((rawRecords ?? []) as unknown as OnLeaveRecordWithEvent[])
-    .filter((r) => coversEvent(input.window, r['events']))
-    .map((r) => ({ id: r['id'] as string, restores: r['replaced_status'] != null }));
+  const rows = ((rawRecords ?? []) as unknown as OnLeaveRecordWithEvent[]).filter((r) =>
+    coversEvent(input.window, r['events']),
+  );
+  const cleared = rows.filter((r) => r['replaced_status'] == null).map((r) => r['events']);
+
+  const fromCards: CheckinAttendanceRow[] = [];
+  // 先一次問出哪幾天有卡，只算那幾天：逐日查的話，一張長假就會用光一次請求的子請求額度
+  const { data: cards, error: cardsError } = cleared.length
+    ? await supabase
+        .from('daily_checkins')
+        .select('checkin_date')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId)
+        .gte('checkin_date', from)
+        .lte('checkin_date', to)
+    : { data: [], error: null };
+  if (cardsError) throw new Error(`讀到班卡失敗：${cardsError.message}`);
+  for (const date of new Set((cards ?? []).map((card) => card.checkin_date as string))) {
+    const planned = await planAttendanceFromCards(
+      supabase,
+      orgId,
+      date,
+      cleared.filter((e) => e.event_date === date),
+      { studentId, withoutLeaveId: input.leaveId },
+    );
+    if (planned.error) throw new Error(`讀到班卡失敗：${planned.error.message}`);
+    fromCards.push(...planned.rows);
+  }
+  return {
+    recordIds: rows.map((r) => r['id'] as string),
+    restoreCount: rows.length - cleared.length,
+    // 同一天可以有兩張卡蓋到同一堂（不限分校的卡＋本校的卡）：一堂一筆
+    fromCards: [...new Map(fromCards.map((row) => [row.event_id, row])).values()],
+  };
 }
 
 /**
@@ -539,6 +590,34 @@ async function queueLeaveStreakCheck(
   else await job;
 }
 
+/** 被拆掉的「已處理」連續請假段（R11）：只回給自己有 manage_finance 的人，讓他當場知道要回頭看費用 */
+const BrokenStreaksSchema = z
+  .array(z.object({ firstDay: z.string(), lastDay: z.string() }))
+  .openapi('BrokenLeaveStreaks');
+
+/**
+ * R11（擁有者 12-24）：假被刪或改短之後，看標過已處理的連續請假段有沒有被拆掉——有就通知有財務權限的
+ * 管理員（`lib/leave-streak.ts` 的 notifyBrokenStreakReviews）。刪的人自己有 manage_finance 就等結果、
+ * 回傳給畫面當場提示；沒有的話背景跑、回空（他不需要、也不該看到費用的事）。系統不自動改帳單。
+ */
+async function checkBrokenStreaks(
+  c: Context<AppEnv>,
+  studentId: string,
+  window: Pick<LeaveWindow, 'startDate' | 'endDate'>,
+): Promise<Array<{ firstDay: string; lastDay: string }>> {
+  const job = notifyBrokenStreakReviews(c.get('supabase'), {
+    orgId: c.get('orgId'),
+    studentId,
+    from: window.startDate,
+    to: window.endDate,
+  });
+  if (hasPermission(c.get('permissions') ?? [], 'manage_finance')) return job;
+  const wu = waitUntilFrom(c);
+  if (wu) wu(job);
+  else await job;
+  return [];
+}
+
 async function updateBoundSessions(
   c: Context<AppEnv>,
   input: {
@@ -590,7 +669,7 @@ async function updateBoundSessions(
   // 出勤要撤哪幾筆、要蓋哪幾堂：交易外算（只讀），寫在下面那筆交易裡（#2237）
   const revertWindow = prevBound ? boundWindow(removed) : prevWindow;
   const applyWindow = prevBound ? boundWindow(added) : nextWindow;
-  const revertRows =
+  const revertPlan =
     !prevBound || removed.length > 0
       ? await planLeaveRevert({
           supabase,
@@ -599,8 +678,9 @@ async function updateBoundSessions(
           from: revertWindow.startDate,
           to: revertWindow.endDate,
           window: revertWindow,
+          leaveId: id,
         })
-      : [];
+      : NOTHING_TO_REVERT;
   const applied =
     applyWindow.boundSessions.length > 0
       ? await planLeaveAttendance({
@@ -661,12 +741,8 @@ async function updateBoundSessions(
         added.map((b) => b.sessionId),
       );
       // 先撤後寫：撤掉的堂若又被新綁定蓋到，最後留下的是 on_leave
-      const reverted = await revertLeaveAttendance(
-        tx,
-        orgId,
-        studentId,
-        revertRows.map((r) => r.id),
-      );
+      const reverted = await revertLeaveAttendance(tx, orgId, studentId, revertPlan.recordIds);
+      await restoreCheckinAttendance(tx, revertPlan.fromCards);
       await writeLeaveAttendance(tx, {
         orgId,
         studentId,
@@ -1179,8 +1255,12 @@ app.openapi(
     },
     responses: {
       200: {
-        description: '更新後的請假紀錄',
-        content: { 'application/json': { schema: LeaveRequestSchema } },
+        description: '更新後的請假紀錄（改短拆掉了已處理的連續請假段時帶 brokenStreaks，R11）',
+        content: {
+          'application/json': {
+            schema: LeaveRequestSchema.extend({ brokenStreaks: BrokenStreaksSchema }),
+          },
+        },
       },
       400: { description: '參數錯誤' },
       404: { description: '找不到請假紀錄' },
@@ -1311,17 +1391,18 @@ app.openapi(
         return c.json(POOL_UNAVAILABLE, 500);
       }
       // 出勤要撤／要蓋的：交易外算（只讀），寫在下面那筆交易裡（#2237）
-      const revertRows: LeaveRevertRow[] = [];
+      const revertPlans: LeaveRevertPlan[] = [];
       for (const range of removed) {
-        revertRows.push(
-          ...(await planLeaveRevert({
+        revertPlans.push(
+          await planLeaveRevert({
             supabase,
             orgId,
             studentId,
             from: range.startDate,
             to: range.endDate,
             window: prevWindow,
-          })),
+            leaveId: id,
+          }),
         );
       }
       for (const range of removed) {
@@ -1366,7 +1447,11 @@ app.openapi(
             tx,
             orgId,
             studentId,
-            revertRows.map((r) => r.id),
+            revertPlans.flatMap((p) => p.recordIds),
+          );
+          await restoreCheckinAttendance(
+            tx,
+            revertPlans.flatMap((p) => p.fromCards),
           );
           await writeLeaveAttendance(tx, {
             orgId,
@@ -1404,11 +1489,14 @@ app.openapi(
     }
 
     const studentName = existing.students?.name ?? '';
+    let brokenStreaks: Array<{ firstDay: string; lastDay: string }> = [];
 
     if (rangeChanged) {
       await queueLeaveNotice(c, id, studentName, addedSessionIds, released);
       // 只有變長才可能接出新的段；改短不重發（設計稿 §3）
       if (added.length > 0) await queueLeaveStreakCheck(c, studentId, nextWindow);
+      // 改短可能拆掉標過已處理的段（R11）：看原本那整段
+      if (removed.length > 0) brokenStreaks = await checkBrokenStreaks(c, studentId, previous);
 
       // 稽核沿用刪除／建立那兩條路徑的 action 名稱 —— 同一件事在稽核上要查得到同一個字，
       // 否則「這張假的出勤被動過幾次」得先知道有幾種說法
@@ -1478,7 +1566,7 @@ app.openapi(
       submitted_by_name: updated.ba_user?.name ?? null,
     };
 
-    return c.json(toLeaveResponse(row), 200);
+    return c.json({ ...toLeaveResponse(row), brokenStreaks }, 200);
   },
 );
 
@@ -1507,6 +1595,8 @@ app.openapi(
                 clearCount: z.number(),
                 /** 還原成請假前出缺席的堂數（#3228） */
                 restoreCount: z.number(),
+                /** 請假期間有到班卡、會記成出席的堂數（#3256） */
+                presentCount: z.number(),
               }),
             }),
           },
@@ -1549,15 +1639,18 @@ app.openapi(
         : { from: plan.from, to: plan.to };
     try {
       // 只算**已經存在**的紀錄：事件是懶生成的，還沒生成的那幾堂本來就沒有紀錄可動
-      const rows = await planLeaveRevert({
+      const affected = await planLeaveRevert({
         supabase,
         orgId,
         studentId,
         ...range,
         window: plan.revert,
+        leaveId: id,
       });
-      const restoreCount = rows.filter((r) => r.restores).length;
-      return c.json({ data: { clearCount: rows.length - restoreCount, restoreCount } }, 200);
+      const { restoreCount } = affected;
+      const presentCount = affected.fromCards.length;
+      const clearCount = affected.recordIds.length - restoreCount - presentCount;
+      return c.json({ data: { clearCount, restoreCount, presentCount } }, 200);
     } catch (err) {
       // 前端讀不到預覽就照原文案開窗（不擋取消），所以這裡明確回錯，不回一個猜的 0
       console.error('[leaves] impact', err);
@@ -1579,7 +1672,15 @@ app.openapi(
       }),
     },
     responses: {
-      204: { description: '已刪除' },
+      200: {
+        description: '已刪除；拆掉了標過已處理的連續請假段、而且刪的人有財務權限時帶那幾段（R11）',
+        content: {
+          'application/json': { schema: z.object({ brokenStreaks: BrokenStreaksSchema }) },
+        },
+      },
+      403: { description: '沒有這個分校的權限' },
+      404: { description: '找不到請假紀錄或學生' },
+      500: { description: '伺服器錯誤' },
     },
   }),
   async (c) => {
@@ -1634,7 +1735,7 @@ app.openapi(
       to: plan.kind === 'truncate-bound' ? plan.revert.endDate : plan.to,
       window: plan.revert,
     };
-    const revertRows = await planLeaveRevert(revertRange);
+    const revertPlan = await planLeaveRevert({ ...revertRange, leaveId: id });
     const released = await planLeaveAttendance({ ...revertRange, recordedBy: c.get('userId') });
     const yesterday = addDaysToDateString(today, -1);
     let revertedCount: number;
@@ -1656,12 +1757,9 @@ app.openapi(
         } else {
           await deleteLeave(tx, orgId, id);
         }
-        return revertLeaveAttendance(
-          tx,
-          orgId,
-          studentId,
-          revertRows.map((r) => r.id),
-        );
+        const reverted = await revertLeaveAttendance(tx, orgId, studentId, revertPlan.recordIds);
+        await restoreCheckinAttendance(tx, revertPlan.fromCards);
+        return reverted;
       });
     } catch (err) {
       console.error('[leaves] 刪除請假失敗（已回滾）:', err instanceof Error ? err.message : err);
@@ -1669,9 +1767,11 @@ app.openapi(
     }
 
     await queueLeaveNotice(c, id, leave.students?.name ?? '', [], released);
+    // R11：刪完看有沒有拆掉標過已處理的段（看原本整張假的日期）
+    const brokenStreaks = await checkBrokenStreaks(c, studentId, window);
 
     if (plan.kind === 'truncate-bound') {
-      return new Response(null, { status: 204 });
+      return c.json({ brokenStreaks }, 200);
     }
 
     // truncate 模式且為進行中：保留過去，截斷今日起（沒綁定的假）。
@@ -1716,7 +1816,7 @@ app.openapi(
         );
       }
 
-      return new Response(null, { status: 204 });
+      return c.json({ brokenStreaks }, 200);
     }
 
     // 其他情況（full 模式、未開始、已結束）：完整刪除
@@ -1759,7 +1859,7 @@ app.openapi(
       );
     }
 
-    return new Response(null, { status: 204 });
+    return c.json({ brokenStreaks }, 200);
   },
 );
 

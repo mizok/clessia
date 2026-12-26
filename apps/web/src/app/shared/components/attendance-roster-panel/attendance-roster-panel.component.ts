@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
@@ -44,6 +45,7 @@ export interface RosterPanelSession {
   selector: 'app-attendance-roster-panel',
   standalone: true,
   imports: [
+    DatePipe,
     EmptyStateComponent,
     DialogFrameComponent,
     DataChipComponent,

@@ -40,7 +40,8 @@ export type NotificationKind =
   | 'enrollment_approved'
   | 'enrollment_completed'
   | 'payment_confirmed'
-  | 'payment_dismissed';
+  | 'payment_dismissed'
+  | 'class_ending';
 export type PreferenceRole = 'parent' | 'student';
 
 export interface PushDevice {

@@ -203,6 +203,8 @@ async function get(
     extra?: Rows;
     /** 記下每一支查詢的「表.方法(參數)」—— 被 lib 再過濾一次的條件，回應看不出來有沒有下 */
     log?: string[];
+    /** 整間分校那幾天有沒有任何人刷過卡（#3281）；'fail'＝讀不到 */
+    cards?: boolean | 'fail';
   } = {},
 ) {
   const db = seed(opts.extra);
@@ -241,7 +243,15 @@ async function get(
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
     set('roles', opts.roles ?? ['parent']);
     set('studentScope', scope);
-    set('childDb', createChildDb(db.client as never, scope, ORG));
+    const pool = {
+      query: async (_sql: string, [, dates]: [string, string[]]) => {
+        if (opts.cards === 'fail') throw new Error('boom');
+        return {
+          rows: opts.cards === false ? [] : dates.map((date) => ({ campus_id: null, date })),
+        };
+      },
+    };
+    set('childDb', createChildDb(db.client as never, scope, ORG, pool as never));
     await next();
   });
   app.route('/', attendanceRoute as unknown as Hono);
@@ -265,6 +275,15 @@ describe('GET /api/me/attendance/days（#1810）', () => {
     expect(byId['s2']).toMatchObject({ status: 'absent', note: '沒來', derived: null });
     expect(byId['s1']).toMatchObject({ status: null, derived: 'no_checkin' });
     expect(byId['r-mock']).toMatchObject({ status: 'present', sessionId: null });
+  });
+
+  // R8 補充（#3281）
+  it('整間分校那天沒有任何人刷卡 → no_data；讀不到就 500，不猜', async () => {
+    const { body } = await get(WINDOW, { cards: false });
+    const byId = Object.fromEntries(body.data.map((r: { id: string }) => [r.id, r]));
+    expect(byId['s1']).toMatchObject({ status: null, derived: 'no_data' });
+    expect(byId['s3']).toMatchObject({ status: null, derived: null });
+    expect((await get(WINDOW, { cards: 'fail' })).status).toBe(500);
   });
 
   it('老師與教室：同機構的老師回顯示名；別機構的老師、沒有時段的教室回 null', async () => {
@@ -400,6 +419,11 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
     // MINE 本月：缺席 3（r2，加上 s1、s4：日到班上完了、沒有他的紀錄＝沒到，#2863 甲、#3227）、請假 0；
     // 兄弟姊妹的缺席 r-sib、請假 r-sib-leave 都不能算進來
     expect(body.meta).toEqual({ monthlyAbsentCount: 3, monthlyOnLeaveCount: 0 });
+  });
+
+  it('整間分校沒有人刷卡的堂不算本月缺席，點名寫的照算（#3281）', async () => {
+    const { body } = await get(WINDOW, { extra: siblingData, cards: false });
+    expect(body.meta.monthlyAbsentCount).toBe(1);
   });
 
   // #2863 審核 A8：看本月較早的一段（dateTo 早於今天）時，本月缺席仍要算到今天

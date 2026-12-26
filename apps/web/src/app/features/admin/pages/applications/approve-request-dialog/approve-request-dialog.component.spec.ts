@@ -611,18 +611,21 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(parents.approve).toHaveBeenCalledTimes(1);
   });
 
-  it('班已結束（#3367）：照伺服器的話說哪天結束', async () => {
+  it.each([
+    ['CLASS_ENDED', '這班 2/10 已結束'],
+    ['CLASS_INACTIVE', '這班已停用'],
+  ])('班已結束（#3367）、已停用（#3487）：照伺服器的話說（%s）', async (code, message) => {
     const { parents, render, click, hint } = await setup(req({ defaultFeeTemplateId: 'm1' }));
     await render();
     parents.approve.mockReturnValueOnce(
       throwError(() => ({
         status: 400,
-        error: { code: 'CLASS_ENDED', error: '這班 2/10 已結束' },
+        error: { code, error: message },
       })),
     );
     click('submit');
     await render();
-    expect(hint()).toContain('這班 2/10 已結束');
+    expect(hint()).toContain(message);
   });
 
   it('撞課後「仍要核准」回額滿：收掉撞課清單與「仍要核准」、寫額滿', async () => {

@@ -44,7 +44,7 @@ export interface CardActor {
   scope: CampusScope;
 }
 
-/** 在籍的報名狀態（同名冊的「在籍的班」）：退班、暫停、作廢的不看 */
+/** 在籍的報名狀態（同名冊的「在籍的班」）：退班、停權、作廢的不看 */
 export const CARD_ENROLLED_STATUSES: readonly string[] = ['active', 'pending_payment'];
 
 /** 這位學生不用到班卡的原因碼（web 的文案對照在 `core/checkin-cards.service.ts`） */

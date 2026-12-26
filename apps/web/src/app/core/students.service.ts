@@ -30,7 +30,7 @@ export interface Student {
   primaryParentPhone?: string | null;
   /** 列表、而且有算的時候才有（#1314 SL1）。null = 今天沒有他的課 */
   todayStatus?: { state: StudentTodayState; dueAt: string | null; arrivedAt: string | null } | null;
-  /** 列表才有（#1314 SL2）：任一待繳費 → pending_payment；否則在籍 → active；暫停 → suspended；只剩退班 → withdrawal；沒報名 → null */
+  /** 列表才有（#1314 SL2）：任一待繳費 → pending_payment；否則在籍 → active；停權 → suspended；只剩退班 → withdrawal；沒報名 → null */
   enrollmentState?: 'pending_payment' | 'active' | 'suspended' | 'withdrawal' | null;
   campusNames: string[];
   /** 在籍班級名稱，老師端用來分組 */
@@ -94,7 +94,15 @@ export interface StudentListResponse {
 /** `untaken`＝隨堂分校上完了沒有人點名，不等於缺席（#3240） */
 /** `unconfirmed`：日到班分校的試聽，課開始了還沒有人確認他到了（#3341） */
 export type AttendanceState =
-  'came' | 'absent' | 'untaken' | 'unconfirmed' | 'on_leave' | 'cancelled' | 'future';
+  | 'came'
+  | 'absent'
+  | 'untaken'
+  /** 日到班：那天整間分校沒有任何一張卡（#3281） */
+  | 'no_data'
+  | 'unconfirmed'
+  | 'on_leave'
+  | 'cancelled'
+  | 'future';
 
 export interface AttendanceDay {
   date: string;
