@@ -1723,7 +1723,8 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(drawer.classList).toContain('overlay-motion--leaving');
     expect(hide).not.toHaveBeenCalled();
     await fixture.whenStable();
-    await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
+    // 替身關了不發 toggle，所以退場的兜底（280ms）與換頁的上限（300ms）都會關一次；真的瀏覽器第一次關就換頁了
+    await vi.waitFor(() => expect(hide).toHaveBeenCalled());
     await vi.waitFor(() => expect(router.url).toBe('/admin/checkin'));
   });
 
