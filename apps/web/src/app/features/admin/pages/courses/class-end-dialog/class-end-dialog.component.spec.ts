@@ -4,6 +4,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
 import { ClassEndDialogComponent, type ClassEndDialogData } from './class-end-dialog.component';
 
@@ -19,11 +20,17 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     fromDate: '2027-01-31',
     toDate: '2027-01-15',
     sessions: { count: 4, first: '2027-01-18', last: '2027-01-29' },
+    unscheduled: { count: 0, first: null, last: null },
+    missedDates: [],
     ending: [
       { enrollmentId: 'e1', name: '王子睿' },
       { enrollmentId: 'e2', name: '李品妍' },
     ],
     meals: [{ enrollmentId: 'e1', name: '王子睿', count: 3 }],
+    todayMeals: [],
+    trials: [],
+    requests: [],
+    requestCount: 0,
     paidAfter: [
       { enrollmentId: 'e1', name: '王子睿', label: '2 月學費', paid: 1500 },
       { enrollmentId: 'e1', name: '王子睿', label: '1 月餐費', paid: 240 },
@@ -32,7 +39,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     paidAfterCount: 2,
   };
 
-  function setup(data: ClassEndDialogData = base, fail = false) {
+  function setup(data: ClassEndDialogData = base, fail = false, permissions = ['manage_students']) {
     const close = vi.fn();
     const add = vi.fn();
     const end = vi.fn(() =>
@@ -49,6 +56,10 @@ describe('ClassEndDialogComponent（提前結束）', () => {
         { provide: DynamicDialogRef, useValue: { close } },
         { provide: DynamicDialogConfig, useValue: { data } },
         { provide: ClassesService, useValue: { end, batchEnd } },
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         { provide: MessageService, useValue: { add } },
       ],
     });
@@ -103,6 +114,37 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     );
   });
 
+  it('課還沒排完就收班：取消的課跟還沒排的課分開寫，漏排的日子列出來（#3404）', () => {
+    const { text } = setup({
+      ...base,
+      unscheduled: { count: 8, first: '2027-02-01', last: '2027-03-22' },
+      missedDates: ['2027-01-11', '2027-01-12'],
+    });
+    expect(text('end-sessions')).toContain('取消 4 堂課');
+    expect(text('end-sessions')).toContain('另外 8 堂還沒排、也不上了：2/1（一）到 3/22（一）。');
+    expect(text('end-missed')).toBe(
+      '1/11（一）、1/12（二）照上課時段有課，但還沒排。要上的話，先關掉這個視窗，用「產生課堂」排好再來結束；不上就不用處理，沒排的課不算進堂數。',
+    );
+  });
+
+  it('沒有課被取消、但還有沒排的：寫還沒排的也不上了，首句與成功提示都寫通知家長（#3404）', () => {
+    const { el, text, submit, add } = setup({
+      ...base,
+      sessions: { count: 0, first: null, last: null },
+      unscheduled: { count: 8, first: '2027-02-01', last: '2027-03-22' },
+    });
+    expect(text('end-sessions')).toContain('還沒排的 8 堂課也不上了');
+    expect(text('end-sessions')).not.toContain('沒有要取消的課');
+    expect(text('end-missed')).toBeUndefined();
+    expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain(
+      '並通知這班的家長',
+    );
+    submit();
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '「國二數學 A 班」已處理完，已通知這班的家長' }),
+    );
+  });
+
   it('有取消課：首句寫會通知這班的家長', () => {
     const { el } = setup();
     expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain(
@@ -135,6 +177,78 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     submit();
     expect(end).toHaveBeenCalledWith('k1', { deactivate: true });
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '班級已停用' }));
+  });
+
+  it('今天的餐：列出名字、預設都不勾；勾了的才送出去取消（#3459）', () => {
+    const { el, submit, end, text } = setup({
+      ...base,
+      via: 'deactivate',
+      todayMeals: [
+        { mealId: 'm1', name: '王子睿' },
+        { mealId: 'm2', name: '李品妍' },
+      ],
+    });
+    expect(text('end-today-meals')).toContain('今天訂了 2 份餐，要取消哪幾份？');
+    expect(text('end-today-meals')).toContain('已經送來或吃了的不要勾');
+    const boxes = [
+      ...el.querySelectorAll<HTMLInputElement>('[data-testid="end-today-meals"] input'),
+    ];
+    expect(boxes.map((b) => b.checked)).toEqual([false, false]);
+    boxes[1]!.click();
+    submit();
+    expect(end).toHaveBeenCalledWith('k1', { deactivate: true, cancelMealIds: ['m2'] });
+  });
+
+  it('今天的餐都不勾：送出不帶餐', () => {
+    const { submit, end } = setup({
+      ...base,
+      via: 'deactivate',
+      todayMeals: [{ mealId: 'm1', name: '王子睿' }],
+    });
+    submit();
+    expect(end).toHaveBeenCalledWith('k1', { deactivate: true });
+  });
+
+  it('試聽、還沒處理的申請：列名字，寫明不會自動處理、去哪裡處理（#3459）', () => {
+    const { text } = setup({
+      ...base,
+      trials: [{ requestId: 't1', name: '陳小安', dates: ['2027-01-18', '2027-01-20'] }],
+      requests: [
+        { id: 'r1', name: '林小樂', waitlist: false },
+        { id: 'r2', name: '張小宇', waitlist: true },
+      ],
+      requestCount: 2,
+    });
+    expect(text('end-trials')).toContain('1 位學生的試聽排在要取消的課');
+    expect(text('end-trials')).toContain('陳小安1/18（一）、1/20（三）');
+    expect(text('end-trials')).toContain('再到「公開申請」重新安排或取消');
+    expect(text('end-requests')).toContain('還有 2 筆這班的報名申請沒處理');
+    expect(text('end-requests')).toMatch(/林小樂\s*張小宇\s*候補/);
+    expect(text('end-requests')).toContain('申請不會自動取消，請到「公開申請」處理');
+  });
+
+  it('沒有 manage_students：試聽名字照列，寫請有權限的人去處理（計畫席 12-26）', () => {
+    const { text } = setup(
+      { ...base, trials: [{ requestId: 't1', name: '陳小安', dates: ['2027-01-18'] }] },
+      false,
+      ['manage_courses'],
+    );
+    expect(text('end-trials')).toContain('陳小安');
+    expect(text('end-trials')).toContain('請有「學生管理」權限的人到「公開申請」重新安排或取消');
+    expect(text('end-trials')).not.toContain('請聯絡家長');
+  });
+
+  it('沒有 manage_students：申請只寫筆數，不列名字', () => {
+    const { text } = setup({ ...base, requests: [], requestCount: 2 });
+    expect(text('end-requests')).toContain('還有 2 筆這班的報名申請沒處理');
+    expect(text('end-requests')).toContain('請有「學生管理」權限的人到「公開申請」處理');
+  });
+
+  it('沒有今天的餐、試聽、申請：那三段不出現', () => {
+    const { text } = setup();
+    expect(text('end-today-meals')).toBeUndefined();
+    expect(text('end-trials')).toBeUndefined();
+    expect(text('end-requests')).toBeUndefined();
   });
 
   it('失敗：視窗不關，寫出原因；可以再按一次', () => {
@@ -170,6 +284,10 @@ describe('ClassEndDialogComponent（提前結束）', () => {
         campusName: '本校',
         endDate: '2027-01-15',
         sessionCount: 4,
+        unscheduledCount: 0,
+        missedDates: [],
+        trials: [],
+        requestCount: 0,
         endingCount: 2,
         paidAfter: [
           { enrollmentId: 'e1', name: '王子睿', label: '2 月學費', paid: 1500 },
@@ -183,12 +301,17 @@ describe('ClassEndDialogComponent（提前結束）', () => {
         campusName: '本校',
         endDate: '2027-01-15',
         sessionCount: 3,
+        unscheduledCount: 0,
+        missedDates: [],
+        trials: [],
+        requestCount: 0,
         endingCount: 1,
         paidAfter: [],
         paidAfterCount: 0,
       },
     ],
     meals: [{ studentId: 's1', name: '王子睿', count: 3 }],
+    todayMeals: [],
   };
 
   it('多班：合計、每班一段、已繳的錢寫在那一班底下，餐只寫合計', () => {
@@ -211,7 +334,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
   it('多班：送出全部班級 id，成功提示後關窗；失敗留在視窗寫原因', () => {
     const ok = setup(many);
     ok.submit();
-    expect(ok.batchEnd).toHaveBeenCalledWith(['k1', 'k2']);
+    expect(ok.batchEnd).toHaveBeenCalledWith(['k1', 'k2'], []);
     expect(ok.end).not.toHaveBeenCalled();
     expect(ok.add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已停用 2 個班' }));
     expect(ok.close).toHaveBeenCalledWith({ mode: 'end' });
@@ -221,6 +344,64 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     bad.submit();
     expect(bad.close).not.toHaveBeenCalled();
     expect(bad.text('class-end-error')).toBe('沒有處理：有人正在處理這幾班，請稍後再試');
+  });
+
+  it('多班：還沒排的課、漏排的日子、試聽、申請寫在那一班底下；沒什麼要處理就不寫', () => {
+    const [a, b] = many.classes as [(typeof many.classes)[0], (typeof many.classes)[0]];
+    const busy = {
+      ...b,
+      sessionCount: 0,
+      unscheduledCount: 5,
+      missedDates: ['2027-01-12'],
+      trials: [{ requestId: 't1', name: '陳小安', dates: ['2027-01-20'] }],
+      requestCount: 2,
+    };
+    const { el, text, submit, add } = setup({
+      ...many,
+      classes: [{ ...a, sessionCount: 0 }, busy],
+    });
+    const rows = [...el.querySelectorAll('[data-testid="end-many-class"]')].map((r) =>
+      r.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    for (const line of ['還沒排', '試聽', '申請']) expect(rows[0]).not.toContain(line);
+    expect(rows[1]).toContain('5 堂還沒排、也不上了');
+    expect(rows[1]).not.toContain('另外 5 堂');
+    expect(rows[1]).toContain('1/12（二）照上課時段有課，但還沒排');
+    expect(rows[1]).toContain('陳小安 1/20（三）');
+    expect(rows[1]).toContain('還有 2 筆報名申請沒處理');
+    expect(text('end-many-missed')).toContain('產生課堂');
+    expect(text('end-many-to-handle')).toBe(
+      '試聽不會自動改期、申請不會自動取消，請到「公開申請」處理。',
+    );
+    // 沒有課要取消、但有還沒排的課不上了：家長一樣會收到通知
+    expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain('並通知');
+    submit();
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '都處理完了，已通知取消課的家長' }),
+    );
+
+    TestBed.resetTestingModule();
+    const quiet = setup(many);
+    expect(quiet.text('end-many-missed')).toBeUndefined();
+    expect(quiet.text('end-many-to-handle')).toBeUndefined();
+    expect(quiet.text('end-today-meals')).toBeUndefined();
+  });
+
+  it('多班：今天的餐預設不勾，勾了的一起送出', () => {
+    const { el, batchEnd, submit } = setup({
+      ...many,
+      todayMeals: [
+        { mealId: 'm1', name: '王子睿' },
+        { mealId: 'm2', name: '李品妍' },
+      ],
+    });
+    const boxes = [
+      ...el.querySelectorAll<HTMLInputElement>('[data-testid="end-today-meals"] input'),
+    ];
+    expect(boxes.map((x) => x.checked)).toEqual([false, false]);
+    boxes[1]!.click();
+    submit();
+    expect(batchEnd).toHaveBeenCalledWith(['k1', 'k2'], ['m2']);
   });
 
   it('多班：沒有 manage_finance 的人只看到幾位有已繳的錢，沒有姓名與金額', () => {

@@ -14,15 +14,35 @@
             <h3 class="m-0 text-md font-semibold text-zinc-700">
               @if (data.sessions.count > 0) {
                 取消 {{ data.sessions.count }} 堂課
+              } @else if (data.unscheduled.count > 0) {
+                還沒排的 {{ data.unscheduled.count }} 堂課也不上了
               } @else {
                 沒有要取消的課
               }
             </h3>
             @if (data.sessions.count > 0) {
               <p class="m-0 text-sm text-zinc-600">
-                {{ day(data.sessions.first!) }}到{{
-                  day(data.sessions.last!)
-                }}，都還沒開始。已經上過的課不動。
+                {{ day(data.sessions.first!) }}到
+                {{ day(data.sessions.last!) }}，都還沒開始。已經上過的課不動。
+              </p>
+              @if (data.unscheduled.count > 0) {
+                <p class="m-0 text-sm text-zinc-600">
+                  另外 {{ data.unscheduled.count }} 堂還沒排、也不上了：{{
+                    day(data.unscheduled.first!)
+                  }}到 {{ day(data.unscheduled.last!) }}。
+                </p>
+              }
+            } @else if (data.unscheduled.count > 0) {
+              <p class="m-0 text-sm text-zinc-600">
+                照上課時段，{{ day(data.unscheduled.first!) }}到
+                {{ day(data.unscheduled.last!) }}本來有課，但還沒產生。
+              </p>
+            }
+            @if (data.missedDates.length > 0) {
+              <p class="m-0 text-sm text-warning-800" data-testid="end-missed">
+                {{
+                  days(data.missedDates)
+                }}照上課時段有課，但還沒排。要上的話，先關掉這個視窗，用「產生課堂」排好再來結束；不上就不用處理，沒排的課不算進堂數。
               </p>
             }
           </section>
@@ -57,6 +77,59 @@
               <p class="m-0 text-sm text-zinc-600">這幾天沒有別的課了，訂了的餐取消。</p>
             }
           </section>
+
+          <ng-container
+            [ngTemplateOutlet]="todayMealsPick"
+            [ngTemplateOutletContext]="{ $implicit: data.todayMeals }"
+          />
+
+          @if (data.trials.length > 0) {
+            <section class="flex flex-col gap-2" data-testid="end-trials">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">
+                {{ data.trials.length }} 位學生的試聽排在要取消的課
+              </h3>
+              <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
+                @for (t of data.trials; track t.requestId) {
+                  <li class="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span class="text-base font-semibold text-zinc-900">{{ t.name }}</span>
+                    <span class="text-sm text-zinc-600 tabular-nums">{{ days(t.dates) }}</span>
+                  </li>
+                }
+              </ul>
+              <p class="m-0 text-sm text-zinc-700">
+                @if (canHandleApplications) {
+                  試聽不會自動改期。請聯絡家長，再到「公開申請」重新安排或取消。
+                } @else {
+                  試聽不會自動改期。請有「學生管理」權限的人到「公開申請」重新安排或取消。
+                }
+              </p>
+            </section>
+          }
+
+          @if (data.requestCount > 0) {
+            <section class="flex flex-col gap-2" data-testid="end-requests">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">
+                還有 {{ data.requestCount }} 筆這班的報名申請沒處理
+              </h3>
+              @if (data.requests.length > 0) {
+                <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
+                  @for (r of data.requests; track r.id) {
+                    <li class="flex flex-wrap items-baseline justify-between gap-x-3">
+                      <span class="text-base font-semibold text-zinc-900">{{ r.name }}</span>
+                      @if (r.waitlist) {
+                        <span class="text-sm text-zinc-600">候補</span>
+                      }
+                    </li>
+                  }
+                </ul>
+                <p class="m-0 text-sm text-zinc-700">申請不會自動取消，請到「公開申請」處理。</p>
+              } @else {
+                <p class="m-0 text-sm text-zinc-700">
+                  申請不會自動取消，請有「學生管理」權限的人到「公開申請」處理。
+                </p>
+              }
+            </section>
+          }
 
           <section class="flex flex-col gap-2" data-testid="end-paid-after">
             <h3 class="m-0 text-md font-semibold text-zinc-700">
@@ -119,6 +192,32 @@
                       >{{ day(c.endDate, true) }}已經結束，結束日不動</span
                     >
                   }
+                  @if (c.unscheduledCount > 0) {
+                    <span class="text-sm text-zinc-600"
+                      >{{ c.sessionCount > 0 ? '另外 ' : ''
+                      }}{{ c.unscheduledCount }} 堂還沒排、也不上了</span
+                    >
+                  }
+                  @if (c.missedDates.length > 0) {
+                    <span class="text-sm text-warning-800"
+                      >{{ days(c.missedDates) }}照上課時段有課，但還沒排</span
+                    >
+                  }
+                  @if (c.trials.length > 0) {
+                    <span class="text-sm text-zinc-900"
+                      >試聽排在要取消的課：
+                      @for (t of c.trials; track t.requestId; let last = $last) {
+                        <span class="whitespace-nowrap"
+                          >{{ t.name }} {{ days(t.dates) }}{{ last ? '' : '、' }}</span
+                        >
+                      }
+                    </span>
+                  }
+                  @if (c.requestCount > 0) {
+                    <span class="text-sm text-zinc-900"
+                      >還有 {{ c.requestCount }} 筆報名申請沒處理</span
+                    >
+                  }
                   @if (c.paidAfterCount > 0 && c.paidAfter.length === 0) {
                     <span class="text-sm text-zinc-900">{{ c.paidAfterCount }} 位有已繳的錢</span>
                   }
@@ -134,6 +233,20 @@
                 </li>
               }
             </ul>
+            @if (totals().missed) {
+              <p class="m-0 text-sm text-zinc-700" data-testid="end-many-missed">
+                還沒排的課要上的話，先關掉這個視窗，用「產生課堂」排好再來停用；不上就不用處理。
+              </p>
+            }
+            @if (totals().toHandle) {
+              <p class="m-0 text-sm text-zinc-700" data-testid="end-many-to-handle">
+                @if (canHandleApplications) {
+                  試聽不會自動改期、申請不會自動取消，請到「公開申請」處理。
+                } @else {
+                  試聽不會自動改期、申請不會自動取消，請有「學生管理」權限的人到「公開申請」處理。
+                }
+              </p>
+            }
             <p class="m-0 text-sm text-zinc-700" data-testid="end-many-paid">
               @if (totals().paid > 0) {
                 {{ totals().paid }}
@@ -165,6 +278,11 @@
               </p>
             }
           </section>
+
+          <ng-container
+            [ngTemplateOutlet]="todayMealsPick"
+            [ngTemplateOutletContext]="{ $implicit: data.todayMeals }"
+          />
         }
       }
 
@@ -204,7 +322,7 @@
                 之前取消的 {{ data.cancelled.count }} 堂要排回來嗎？
               </h3>
               <p class="m-0 text-sm text-zinc-600">
-                {{ day(data.cancelled.first) }}到{{ day(data.cancelled.last) }}。
+                {{ day(data.cancelled.first) }}到 {{ day(data.cancelled.last) }}。
               </p>
               <div
                 class="flex flex-wrap gap-2"
@@ -296,3 +414,28 @@
     </button>
   </ng-container>
 </app-dialog-frame>
+
+<!-- 停用時今天訂了的餐：單班與整批共用 -->
+<ng-template #todayMealsPick let-list>
+  @if (list.length > 0) {
+    <section class="flex flex-col gap-1" data-testid="end-today-meals">
+      <h3 class="m-0 text-md font-semibold text-zinc-700">
+        今天訂了 {{ list.length }} 份餐，要取消哪幾份？
+      </h3>
+      <p class="m-0 text-sm text-zinc-600">勾了的會取消、不收費。已經送來或吃了的不要勾。</p>
+      <div class="flex flex-col">
+        @for (m of list; track m.mealId) {
+          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900">
+            <input
+              type="checkbox"
+              class="m-0 size-4 accent-zinc-900"
+              [checked]="picked().has(m.mealId)"
+              (change)="toggle(m.mealId)"
+            />
+            <span class="flex-1">{{ m.name }}</span>
+          </label>
+        }
+      </div>
+    </section>
+  }
+</ng-template>

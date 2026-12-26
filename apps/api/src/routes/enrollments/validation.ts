@@ -1,7 +1,7 @@
 import { applyCampusFilter, type CampusScope } from '../../lib/campus-scope';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { classEndedError, isPastClassEnd } from '../../lib/session-roster';
+import { CLASS_INACTIVE_ERROR, classEndedError, isPastClassEnd } from '../../lib/session-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
 
@@ -21,7 +21,7 @@ export interface EnrollmentPreconditionInput {
 
 export type EnrollmentPreconditionError =
   | { code: 'CLASS_NOT_FOUND'; message: string }
-  | { code: 'CLASS_ENDED' | 'ENROLLMENT_AFTER_CLASS_END'; message: string }
+  | { code: 'CLASS_ENDED' | 'ENROLLMENT_AFTER_CLASS_END' | 'CLASS_INACTIVE'; message: string }
   | { code: 'SERVER_ERROR'; message: string };
 
 export interface StudentScheduleConflict {
@@ -71,14 +71,14 @@ interface ExistingEnrollmentRow {
 type ClassLookup = {
   in(column: string, values: string[]): ClassLookup;
   maybeSingle(): PromiseLike<{
-    data: { id: string; end_date?: string | null } | null;
+    data: { id: string; end_date?: string | null; is_active?: boolean } | null;
     error: { message: string } | null;
   }>;
 };
 
 /**
  * 查一個班，**範圍外查不到 → 跟不存在一樣**（#2443）。直接報名的前置檢查與 copy-from-class 的
- * 來源／目標班共用；帶 `end_date` 給 `endedError` 判。轉成結構型別再套 `applyCampusFilter`：直接套 supabase builder 會 TS2589。
+ * 來源／目標班共用；帶 `end_date`、`is_active` 給 `endedError` 判。轉成結構型別再套 `applyCampusFilter`：直接套 supabase builder 會 TS2589。
  */
 export function findClassInScope(
   supabase: SupabaseClient,
@@ -89,7 +89,7 @@ export function findClassInScope(
   return applyCampusFilter(
     supabase
       .from('classes')
-      .select('id, end_date')
+      .select('id, end_date, is_active')
       .eq('id', classId)
       .eq('org_id', orgId) as unknown as ClassLookup,
     'campus_id',
@@ -97,15 +97,16 @@ export function findClassInScope(
   ).maybeSingle();
 }
 
-/** 班已結束（#3367）、開始日晚於結束日（#3392）→ 400 的內容；都不是回 null。早一步講清楚用的，擋點在鎖班的交易裡 */
+/** 班已結束（#3367）、開始日晚於結束日（#3392）、班級自己停用（#3487）→ 400 的內容；都不是回 null。早一步講清楚用的，擋點在鎖班的交易裡 */
 export function endedError(
-  cls: { readonly end_date?: string | null },
+  cls: { readonly end_date?: string | null; readonly is_active?: boolean },
   effectiveFrom = getCurrentTaipeiDateString(),
 ) {
   const today = getCurrentTaipeiDateString();
-  return isPastClassEnd(cls.end_date, effectiveFrom, today)
-    ? classEndedError(cls.end_date, today)
-    : null;
+  if (isPastClassEnd(cls.end_date, effectiveFrom, today)) {
+    return classEndedError(cls.end_date, today);
+  }
+  return cls.is_active === false ? CLASS_INACTIVE_ERROR : null;
 }
 
 /**
@@ -155,7 +156,7 @@ export async function checkEnrollmentPreconditions(
     };
   }
 
-  // 已結束先講，免得先跳撞課、選了「仍要報名」才被擋
+  // 已結束、停用先講，免得先跳撞課、選了「仍要報名」才被擋
   const ended = endedError(cls, input.effectiveFrom);
   if (ended) return { error: { code: ended.code, message: ended.error }, conflicts: [] };
 
@@ -275,95 +276,6 @@ export async function checkEnrollmentPreconditions(
 
 function toHM(value: string): string {
   return value.slice(0, 5);
-}
-
-// ── 刪除報名前的出勤守門 ────────────────────────────────────────────────────────────────
-
-export type EnrollmentAttendanceCheck =
-  | { readonly status: 'none' }
-  | { readonly status: 'has-attendance' }
-  | { readonly status: 'check-failed'; readonly message: string };
-
-export interface EnrollmentAttendanceCheckInput {
-  readonly supabase: SupabaseClient;
-  readonly orgId: string;
-  readonly classId: string;
-  readonly studentId: string;
-}
-
-/**
- * 這筆報名底下是否已經有出勤紀錄。
- *
- * `attendance_records` 掛在 `(event_id, student_id)` 上，**沒有 `enrollment_id`**，所以要走
- * enrollment → 該班的 sessions → 它們的 `event_id` → 配上 student 去查。
- *
- * 這是資料完整性的守門查詢，任何一段查不到答案都回 `check-failed` 讓呼叫端 **fail closed**。
- * 舊版把錯誤吞掉、用 `count ?? 0` 當 0，於是守門從來沒有生效過。
- */
-export async function checkEnrollmentAttendance({
-  supabase,
-  orgId,
-  classId,
-  studentId,
-}: EnrollmentAttendanceCheckInput): Promise<EnrollmentAttendanceCheck> {
-  const { data: sessionRows, error: sessionsError } = await supabase
-    .from('sessions')
-    .select('event_id')
-    .eq('org_id', orgId)
-    .eq('class_id', classId);
-
-  if (sessionsError) {
-    return { status: 'check-failed', message: sessionsError.message };
-  }
-
-  // 在 JS 過濾 null，而不是用 .not('event_id', 'is', null)：存量 session 允許沒有 event，
-  // 而且一個班的 session 量有限。ponytail: 真的爆量再改成 RPC/view。
-  const eventIds = (sessionRows ?? [])
-    .map((row) => (row as { event_id: string | null }).event_id)
-    .filter((eventId): eventId is string => Boolean(eventId));
-
-  if (eventIds.length === 0) {
-    return { status: 'none' };
-  }
-
-  const { count, error: attendanceError } = await supabase
-    .from('attendance_records')
-    .select('*', { count: 'exact', head: true })
-    .eq('org_id', orgId)
-    .eq('student_id', studentId)
-    .in('event_id', eventIds);
-
-  if (attendanceError) {
-    return { status: 'check-failed', message: attendanceError.message };
-  }
-
-  return (count ?? 0) > 0 ? { status: 'has-attendance' } : { status: 'none' };
-}
-
-/**
- * 這筆報名生效期間，他有沒有在這間分校打過卡（#3211）。只看出勤紀錄會漏掉還沒寫出勤的卡
- * （隨堂點名分校、當天沒課）：報名刪了、卡留著，學生變成「尚未加入任何班級」卻有到班紀錄。
- * 不限分校（NULL）的卡也算，判準同 `checkinCoversSession`。查不到答案一樣 fail closed。
- */
-export async function checkEnrollmentCheckins(input: {
-  readonly supabase: SupabaseClient;
-  readonly orgId: string;
-  readonly studentId: string;
-  readonly campusId: string;
-  readonly effectiveFrom: string;
-  readonly effectiveTo: string | null;
-}): Promise<{ readonly status: 'none' | 'has-checkin' | 'check-failed' }> {
-  let query = input.supabase
-    .from('daily_checkins')
-    .select('campus_id')
-    .eq('org_id', input.orgId)
-    .eq('student_id', input.studentId)
-    .or(`campus_id.is.null,campus_id.eq.${input.campusId}`)
-    .gte('checkin_date', input.effectiveFrom);
-  if (input.effectiveTo) query = query.lte('checkin_date', input.effectiveTo);
-  const { data, error } = await query.limit(1);
-  if (error || !data) return { status: 'check-failed' };
-  return { status: data.length > 0 ? 'has-checkin' : 'none' };
 }
 
 const maxDate = (a: string, b: string): string => (a > b ? a : b);

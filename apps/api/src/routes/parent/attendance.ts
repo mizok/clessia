@@ -1,3 +1,8 @@
+import {
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, canReadAsFamily } from '../../lib/child-scope';
@@ -590,11 +595,7 @@ app.openapi(
     // 報名：所有狀態都撈（在籍判準在 lib 裡看狀態），班級 id 清單拿去查堂
     const enrollments = await childDb
       .from('enrollments', 'student_id')
-      .pluck(
-        'class_id, status, effective_from, effective_to, status_changed_at',
-        'class_id',
-        childId,
-      );
+      .pluck(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`, 'class_id', childId);
     if (enrollments.error) return fail();
     // 本月缺席照堂算（#2863 甲）：資料要涵蓋本月一號到今天，所以查詢窗是「畫面窗 ∪ 本月至今」。
     // ponytail: 看很久以前的月份時窗會拉到那個月～今天（一個孩子一年約幾百堂）；嫌重再把本月另外查
@@ -668,10 +669,7 @@ app.openapi(
       dateTo: qTo,
       enrollments: enrollments.rows.map((e) => ({
         classId: e['class_id'] as string,
-        status: e['status'] as string,
-        effectiveFrom: e['effective_from'] as string,
-        effectiveTo: (e['effective_to'] as string | null) ?? null,
-        statusChangedAt: ((e['status_changed_at'] as string | null) ?? null)?.slice(0, 10) ?? null,
+        ...toEnrollmentRange(e as unknown as EnrollmentRangeRow),
       })),
       sessions: sessionRows.map((s) => {
         const klass = one(s['classes']);

@@ -1328,7 +1328,7 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
             Promise.resolve({
               data:
                 table === 'enrollments'
-                  ? [{ student_id: 'stu-1' }]
+                  ? [{ student_id: 'stu-1', effective_from: '2020-01-01', effective_to: null }]
                   : table === 'sessions'
                     ? // 這堂課的授課老師。`teachesThisClass` false 時換成別人，
                       // 用來驗「不是自己的課就不能寫」
@@ -1500,7 +1500,11 @@ describe('PATCH /api/attendance/batch —— 未標記且有生效請假的學�
           then: (onfulfilled?: ((value: { data: unknown[] }) => unknown) | null) => {
             const data =
               table === 'enrollments'
-                ? input.enrolledStudentIds.map((studentId) => ({ student_id: studentId }))
+                ? input.enrolledStudentIds.map((studentId) => ({
+                    student_id: studentId,
+                    effective_from: '2020-01-01',
+                    effective_to: null,
+                  }))
                 : table === 'leave_requests'
                   ? input.leaveRows
                   : table === 'sessions'

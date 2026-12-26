@@ -166,6 +166,8 @@ export interface SplitScheduleInput {
   endTime: string;
   teacherId: string | null;
   classroomId: string | null;
+  /** 不要排課的日子；不給＝照預覽 `dates` 的預設（#3482） */
+  excludeDates?: string[];
   /** true＝只預覽，什麼都不寫 */
   dryRun?: boolean;
 }
@@ -178,6 +180,8 @@ export interface SplitScheduleResult {
   /** 刪掉、由新時段重產的舊課堂數 */
   removedCount: number;
   createdCount: number;
+  /** 重排會碰到的每一天；`skipReason` 有值＝預設不排（原本沒有課／舊課有資料會留著，#3482） */
+  dates: Array<{ sessionDate: string; skipReason: 'no_session' | 'kept' | null }>;
   /** 有資料而保留的舊課堂，要行政自己用「批次改時間」處理 */
   kept: Array<{ id: string; sessionDate: string; startTime: string; reasons: SplitKeptReason[] }>;
 }
@@ -317,6 +321,14 @@ export interface ClassEndPreview {
     readonly first: string | null;
     readonly last: string | null;
   };
+  /** 結束日之後、固定課表上該有但還沒產生的課（#3404）：不算進取消的堂數 */
+  readonly unscheduled: {
+    readonly count: number;
+    readonly first: string | null;
+    readonly last: string | null;
+  };
+  /** 結束日以前、照固定課表有課但沒有排的日子 */
+  readonly missedDates: readonly string[];
   readonly ending: readonly { readonly enrollmentId: string; readonly name: string }[];
   readonly meals: readonly {
     readonly enrollmentId: string;
@@ -330,6 +342,21 @@ export interface ClassEndPreview {
     /** 堂數制剩堂是 null */
     readonly paid: number | null;
   }[];
+  /** 停用時今天訂了的餐：勾了才取消 */
+  readonly todayMeals: readonly { readonly mealId: string; readonly name: string }[];
+  /** 排在會取消的課上的試聽：只列 */
+  readonly trials: readonly {
+    readonly requestId: string;
+    readonly name: string;
+    readonly dates: readonly string[];
+  }[];
+  /** 想報這班、還沒處理的申請：只列。沒有 manage_students 時是空的，只看 `requestCount` */
+  readonly requests: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly waitlist: boolean;
+  }[];
+  readonly requestCount: number;
   /** 有已繳之後的錢的人數；沒有 manage_finance 時 `paidAfter` 是空的，只看這個 */
   readonly paidAfterCount: number;
 }
@@ -344,7 +371,11 @@ export interface BatchClassEnd {
     /** 班早就結束了就是原結束日，不往後改 */
     readonly endDate: string;
     readonly sessionCount: number;
+    readonly unscheduledCount: number;
+    readonly missedDates: ClassEndPreview['missedDates'];
     readonly endingCount: number;
+    readonly trials: ClassEndPreview['trials'];
+    readonly requestCount: number;
     readonly paidAfter: ClassEndPreview['paidAfter'];
     readonly paidAfterCount: number;
   }[];
@@ -354,6 +385,8 @@ export interface BatchClassEnd {
     readonly name: string;
     readonly count: number;
   }[];
+  /** 整批的今天的餐：勾了才取消 */
+  readonly todayMeals: ClassEndPreview['todayMeals'];
 }
 
 /** `batch-end` 一次最多幾班（後端同值，超過 400） */
@@ -528,8 +561,14 @@ export class ClassesService {
   }
 
   /** 一次停用好幾班：一班失敗整批不動 */
-  batchEnd(ids: readonly string[]): Observable<{ data: BatchClassEnd }> {
-    return this.http.post<{ data: BatchClassEnd }>(`${this.endpoint}/batch-end`, { ids });
+  batchEnd(
+    ids: readonly string[],
+    cancelMealIds: readonly string[] = [],
+  ): Observable<{ data: BatchClassEnd }> {
+    return this.http.post<{ data: BatchClassEnd }>(`${this.endpoint}/batch-end`, {
+      ids,
+      ...(cancelMealIds.length > 0 ? { cancelMealIds } : {}),
+    });
   }
 
   batchDelete(
@@ -552,7 +591,10 @@ export class ClassesService {
   }
 
   /** 一次做完：取消之後的課、結束報名、取消之後的餐，通知家長與財務 */
-  end(id: string, target: ClassEndTarget): Observable<{ data: ClassEndPreview }> {
+  end(
+    id: string,
+    target: ClassEndTarget & { readonly cancelMealIds?: readonly string[] },
+  ): Observable<{ data: ClassEndPreview }> {
     return this.http.post<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end`, target);
   }
 

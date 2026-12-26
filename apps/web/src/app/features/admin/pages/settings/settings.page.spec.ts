@@ -516,7 +516,7 @@ describe('SettingsPage', () => {
     expect(box.textContent).toContain('插班退班怎麼折算');
     expect(box.textContent).toContain('按堂數（預設）');
     expect(box.textContent).toContain('按天數');
-    expect(box.textContent).toContain('照該班當月課表算，停課不算、補課算');
+    expect(box.textContent).toContain('停課的堂也算在當月裡、補課跟停掉的那堂算一堂');
     // 兩個選項各自的後果都寫（#2991）
     expect(box.textContent).toContain('按堂數：');
     expect(box.textContent).toContain('按天數：照當月剩下的天數比例收');

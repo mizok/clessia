@@ -46,6 +46,9 @@ import {
   type EnrollmentRange,
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
 } from '../lib/session-roster';
 import {
   campusFilterIds,
@@ -209,6 +212,8 @@ const SessionListItemSchema = z
      * 停掉的補課不算 —— 排除條件跟部分唯一索引的述詞一致，見 `mapSessionMakeup`。
      */
     madeUpBy: SessionMakeupLinkSchema.nullable(),
+    /** 收班時補建、本來還沒排的課（#3404）：標「收班時還沒排」，不算停課 */
+    unscheduledAtClassEnd: z.boolean(),
 
     // ── 出勤摘要 ──────────────────────────────────────────────────────────
     //
@@ -535,11 +540,17 @@ function mapSession(
     latestChange,
     attendanceTakenAt: (eventRow?.['attendance_taken_at'] as string | null) ?? null,
     eventId: eventId ?? null,
-    attendanceEnrolledCount: countEnrolledOn(enrollmentRanges, classId, sessionDate),
+    attendanceEnrolledCount: countEnrolledOn(
+      enrollmentRanges,
+      classId,
+      sessionDate,
+      row['start_time'] as string,
+    ),
     attendancePresentCount: attendanceCounts?.presentCount ?? 0,
     attendanceOnLeaveCount: attendanceCounts?.onLeaveCount ?? 0,
     attendanceAbsentCount: attendanceCounts?.absentCount ?? 0,
     ...mapSessionMakeup(row),
+    unscheduledAtClassEnd: Boolean(row['class_end_run_id']),
   };
 }
 
@@ -627,7 +638,7 @@ export function mapSessionMakeup(row: Record<string, unknown>): {
 export function sessionListSelect(requireEvent: boolean): string {
   return `
       id, session_date, start_time, end_time, status, assignment_status,
-      class_id, teacher_id, event_id,
+      class_id, teacher_id, event_id, class_end_run_id,
       classes!inner (
         name,
         courses!inner ( id, name ),
@@ -1050,8 +1061,11 @@ app.openapi(listSessionsRoute, async (c) => {
     ? endedOnly
       ? filteredSessions({ count: 'exact' })
           .in('status', ['cancelled'])
+          .is('class_end_run_id', null)
           .limit(SESSIONS_ENDED_ONLY_CANDIDATE_LIMIT)
-      : filteredSessions({ count: 'exact', head: true }).in('status', ['cancelled'])
+      : filteredSessions({ count: 'exact', head: true })
+          .in('status', ['cancelled'])
+          .is('class_end_run_id', null)
     : null;
 
   // 本月未指派 / 今日未點名 — 受 campus filter 影響，但不受其他 filter 影響
@@ -1170,7 +1184,7 @@ app.openapi(listSessionsRoute, async (c) => {
       uniqueClassIds.length > 0
         ? supabase
             .from('enrollments')
-            .select('class_id, student_id, effective_from, effective_to')
+            .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
             .in('class_id', uniqueClassIds)
             .in('status', ENROLLED_STATUSES)
             .or(ENROLLED_STATUS_OR)
@@ -1213,8 +1227,7 @@ app.openapi(listSessionsRoute, async (c) => {
   const enrollmentRanges: EnrollmentRange[] = enrollmentRows.map((row) => ({
     classId: row['class_id'] as string,
     studentId: row['student_id'] as string,
-    effectiveFrom: row['effective_from'] as string,
-    effectiveTo: (row['effective_to'] as string | null) ?? null,
+    ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
   }));
 
   const mappedRows = rows.map((row) =>
@@ -1472,7 +1485,7 @@ app.openapi(createSessionRoute, async (c) => {
       .single(),
     supabase
       .from('enrollments')
-      .select('class_id, student_id, effective_from, effective_to')
+      .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('class_id', body.classId)
       .in('status', ENROLLED_STATUSES)
       .or(ENROLLED_STATUS_OR)
@@ -1483,8 +1496,7 @@ app.openapi(createSessionRoute, async (c) => {
   ).map((r) => ({
     classId: r['class_id'] as string,
     studentId: r['student_id'] as string,
-    effectiveFrom: r['effective_from'] as string,
-    effectiveTo: (r['effective_to'] as string | null) ?? null,
+    ...toEnrollmentRange(r as unknown as EnrollmentRangeRow),
   }));
 
   const classRow = normalizeRelationRow(

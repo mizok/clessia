@@ -11,6 +11,12 @@ import {
   type LeaveWindow,
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
+import {
+  isEnrolledOn,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../../lib/session-roster';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { trialSessionsOfStudentOn } from '../../lib/trial-roster';
 import { DbUuidSchema } from '../../lib/validation';
@@ -212,7 +218,7 @@ app.openapi(
 
     const { data: enrollmentRows, error: enrollmentError } = await supabase
       .from('enrollments')
-      .select('class_id, effective_from, effective_to')
+      .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('org_id', orgId)
       .eq('student_id', id)
       .neq('status', 'void');
@@ -233,21 +239,16 @@ app.openapi(
       mine = await loadTenure(supabase, orgId, teaching.teacherStaffId);
     }
     const enrollments = (
-      (enrollmentRows ?? []) as Array<{
-        class_id: string;
-        effective_from: string;
-        effective_to: string | null;
-      }>
+      (enrollmentRows ?? []) as unknown as Array<EnrollmentRangeRow & { class_id: string }>
     ).filter(
       (e) => mine === null || mine.current.includes(e.class_id) || mine.past.has(e.class_id),
     );
-    const covered = (classId: string, date: string) =>
+    const covered = (classId: string, date: string, startTime: string | null) =>
       enrollments.some(
         (e) =>
           e.class_id === classId &&
           (mine === null || canReadOn(mine, classId, date)) &&
-          e.effective_from <= date &&
-          (e.effective_to === null || e.effective_to >= date),
+          isEnrolledOn(toEnrollmentRange(e), date, startTime),
       );
     const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
     if (trials.error) return fail(trials.error.message);
@@ -293,7 +294,7 @@ app.openapi(
           startTime: start?.slice(0, 5) ?? null,
           endTime: end?.slice(0, 5) ?? null,
           status: row['status'] as string,
-          trial: !covered(classId, date),
+          trial: !covered(classId, date, start),
         };
       })
       .filter(

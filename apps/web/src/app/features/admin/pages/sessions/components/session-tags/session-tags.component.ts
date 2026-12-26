@@ -23,6 +23,7 @@ export class SessionTagsComponent {
   readonly clash = input(false);
 
   protected readonly cancelLabel = computed(() => {
+    if (this.session().unscheduledAtClassEnd) return '收班時還沒排';
     const c = this.session().latestChange;
     return c?.type === 'cancellation' && c.reason ? `停課 · ${c.reason}` : '停課';
   });

@@ -126,6 +126,18 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
     ]);
   });
 
+  // #3459：收班、停課取消的餐記著是哪一批；行政手動改過（含訂回）就清掉，之後重開不會把它當成收班取消的
+  it('手動寫入一律清掉 cancelled_batch_id', async () => {
+    const inserts: Array<{ table: string; rows: unknown }> = [];
+    await batch(inserts, { date: '2026-09-30', rows: [{ studentId: STUDENT_A, ordered: true }] });
+    const upserted = inserts.find((i) => i.table === 'meal_records#upsert')?.rows as Array<
+      Record<string, unknown>
+    >;
+    expect(upserted).toEqual([
+      expect.objectContaining({ ordered: true, cancelled_batch_id: null }),
+    ]);
+  });
+
   /**
    * 已結算的列不參與寫入（`meals.ts:357` 的 `writable`）。
    * **那種情況下沒有任何東西被改，就不該留下一筆說「改了」的稽核** ——

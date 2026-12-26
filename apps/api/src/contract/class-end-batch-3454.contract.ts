@@ -109,15 +109,37 @@ run('批次停用班級（#3454）', () => {
        values ($1, $2, $3, 'active', 'monthly', 3000, $4)`,
       [ctx.orgId, cls, kid, plus(-60)],
     );
-  const post = (path: 'batch-end' | 'batch-end-preview', ids: string[]) =>
+  const post = (
+    path: 'batch-end' | 'batch-end-preview',
+    ids: string[],
+    extra: Record<string, unknown> = {},
+  ) =>
     app.request(
       `/api/classes/${path}`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, ...extra }),
       },
       env,
+    );
+  const parentOf = async (kid: string) => {
+    const parent =
+      (await q<{ id: string }>('select id from parents where org_id = $1', [ctx.orgId]))[0]?.id ??
+      (await one(
+        "insert into parents (org_id, user_id, name, status) values ($1, $2, '家長', 'active')",
+        [ctx.orgId, fx.parentUser],
+      ));
+    await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+      parent,
+      kid,
+    ]);
+  };
+  const notesLike = (prefix: string) =>
+    q<{ role: string; title: string; body: string }>(
+      `select role::text, payload->>'title' as title, payload->>'body' as body from notifications
+        where org_id = $1 and role = 'parent' and payload->>'title' like $2 || '%'`,
+      [ctx.orgId, prefix],
     );
   /** 這個機構所有會被動到的表，整列比（含 updated_at）；稽核與通知也在內 */
   const TABLES = [
@@ -128,6 +150,9 @@ run('批次停用班級（#3454）', () => {
     'schedule_changes',
     'notifications',
     'audit_logs',
+    'class_end_runs',
+    'enrollment_end_snapshots',
+    'enrollment_withdrawal_plans',
   ];
   const snapshot = async () => {
     const out: Record<string, unknown> = {};
@@ -179,6 +204,7 @@ run('批次停用班級（#3454）', () => {
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
       'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+      'delete from schedules where class_id in (select id from classes where org_id = $1)',
       ...[
         'notifications',
         'meal_records',
@@ -186,6 +212,8 @@ run('批次停用班級（#3454）', () => {
         'invoices',
         'schedule_changes',
         'sessions',
+        'enrollment_end_snapshots',
+        'class_end_runs',
         'enrollments',
         'parents',
         'staff',
@@ -380,16 +408,7 @@ run('批次停用班級（#3454）', () => {
     const enr = await enroll(cls, kid);
     await q("update enrollments set billing_mode = 'session_pack' where id = $1", [enr]);
     await addSession(cls, plus(3));
-    const parent =
-      (await q<{ id: string }>('select id from parents where org_id = $1', [ctx.orgId]))[0]?.id ??
-      (await one(
-        "insert into parents (org_id, user_id, name, status) values ($1, $2, '家長', 'active')",
-        [ctx.orgId, fx.parentUser],
-      ));
-    await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
-      parent,
-      kid,
-    ]);
+    await parentOf(kid);
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     ctx.failPacks = true;
     try {
@@ -416,6 +435,105 @@ run('批次停用班級（#3454）', () => {
         ]),
       ).toEqual([{ action: 'end_class' }]),
     );
+  });
+
+  it('停權的學生：批次停用時家長也收得到通知（整班結束都要知道，計畫席 12-26）', async () => {
+    const [a, b] = [await klass('停權甲班'), await klass('停權乙班')];
+    const kid = await student('己');
+    const enr = await enroll(a, kid);
+    await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
+      enr,
+      plus(-10),
+    ]);
+    for (const cls of [a, b]) await addSession(cls, plus(4));
+    await parentOf(kid);
+    expect((await post('batch-end', [a, b])).status).toBe(200);
+    expect(await notesLike('停權')).toEqual([
+      expect.objectContaining({ role: 'parent', title: expect.stringMatching(/^停權甲班/) }),
+    ]);
+  });
+
+  it('取消的餐只寫在那一班的通知；沒有課被取消的兩班各發一則；今天的餐勾了才取消', async () => {
+    const [a, b, c1, c2] = [
+      await klass('餐甲班'),
+      await klass('餐乙班'),
+      await klass('餐丙班'),
+      await klass('餐丁班'),
+    ];
+    const kid = await student('庚');
+    const twin = await student('辛');
+    for (const cls of [a, b]) {
+      await enroll(cls, kid);
+      await addSession(cls, plus(6));
+    }
+    // 丙、丁沒有課，各有一位學生訂了之後的餐：同一位家長要收到兩則
+    const solo = await student('壬');
+    await enroll(c1, twin);
+    await enroll(c2, solo);
+    for (const st of [kid, twin, solo]) await parentOf(st);
+    const meal = (st: string, n: number) =>
+      one(
+        'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+        [ctx.orgId, st, plus(n)],
+      );
+    for (const st of [kid, twin, solo]) await meal(st, 6);
+    const today = await meal(kid, 0);
+    const keep = await meal(twin, 0);
+
+    const preview = (await (await post('batch-end-preview', [a, b, c1, c2])).json()) as {
+      data: { todayMeals: Array<{ mealId: string }> };
+    };
+    // 庚同時在兩班，今天那份只列一次
+    expect(preview.data.todayMeals.map((m) => m.mealId).sort()).toEqual([today, keep].sort());
+    const res = await post('batch-end', [a, b, c1, c2], { cancelMealIds: [today] });
+    expect(res.status).toBe(200);
+    expect(
+      await q('select id, ordered from meal_records where id = any($1) order by ordered', [
+        [today, keep],
+      ]),
+    ).toEqual([
+      { id: today, ordered: false },
+      { id: keep, ordered: true },
+    ]);
+
+    const notes = await notesLike('餐');
+    expect(notes.map((n) => n.title.slice(0, 3)).sort()).toEqual(
+      ['餐甲班', '餐乙班', '餐丙班', '餐丁班'].sort(),
+    );
+    const ofKid = notes.filter((n) => /^餐[甲乙]班/.test(n.title));
+    expect(ofKid.filter((n) => n.body.includes('便當'))).toHaveLength(1);
+    expect(ofKid.map((n) => n.body).join()).toContain('2 份便當');
+    for (const n of notes.filter((x) => /^餐[丙丁]班/.test(x.title))) {
+      expect(n.body).toContain('1 份便當');
+    }
+  });
+
+  it('課還沒排完就停：每班寫幾堂還沒排，全班家長收到「上到哪天為止」', async () => {
+    const cls = await klass('沒排完的班');
+    const other = await klass('沒排完的另一班');
+    await q(
+      `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+       select $1, d, '18:00', '19:00', $2 from generate_series(1, 7) d`,
+      [cls, plus(-60)],
+    );
+    const kid = await student('癸');
+    await enroll(cls, kid);
+    await parentOf(kid);
+    const preview = await (await post('batch-end-preview', [cls, other])).json();
+    const res = await (await post('batch-end', [cls, other])).json();
+    expect(res).toEqual(preview);
+    const row = (
+      res as { data: { classes: Array<{ classId: string; unscheduledCount: number }> } }
+    ).data.classes.find((x) => x.classId === cls)!;
+    // 每天都有課、排到這個月底：明天到月底各一堂（月底當天跑就是 0，這時不驗）
+    const daysLeft =
+      new Date(Date.UTC(+plus(0).slice(0, 4), +plus(0).slice(5, 7), 0)).getUTCDate() -
+      +plus(0).slice(8, 10);
+    expect(row.unscheduledCount).toBe(daysLeft);
+    if (daysLeft === 0) return;
+    expect(await notesLike('沒排完')).toEqual([
+      expect.objectContaining({ role: 'parent', body: expect.stringContaining('之後不再上課') }),
+    ]);
   });
 
   it('一班失敗：500，整批不動、不通知', async () => {

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
-import { isEnrolledOn } from '../lib/session-roster';
+import { isEnrolledOn, toEnrollmentRange, type EnrollmentRangeRow } from '../lib/session-roster';
 
 /**
  * **列表端點對真 PostgREST 的契約測試**（#1435）。
@@ -191,10 +191,13 @@ const PARAMS: Record<string, string> = {
   '/api/scores/student/{studentId}/summary studentId': '{student}',
   '/api/scores/class/{classId}/exam/{examId} classId': '{examClass}',
   '/api/scores/class/{classId}/exam/{examId} examId': '{academyExam}',
+  '/api/enrollments/{id}/removal id': '{enrollment}',
+  '/api/enrollments/{id}/withdrawal id': '{enrollment}',
   '/api/invoices/{id} id': '{invoice}',
   // #2962 第 6 列：學生檔案帳單章（清單＋同一份加總的摘要）
   '/api/invoices/student/{studentId} studentId': '{student}',
   '/api/invoices/{id}/meal-records id': '{invoice}',
+  '/api/invoices/{id}/void-preview id': '{invoice}',
   '/api/me/billing/{invoiceId}/meal-records invoiceId': '{childInvoice}',
   '/api/leaves/{id}/impact id': '{leave}',
   // #1100 #49：beforeAll 替 seed 的家長插一則課務異動通知（指到他孩子班上的一堂），afterAll 刪
@@ -475,10 +478,7 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
         (e) =>
           e['class_id'] === s['class_id'] &&
           isEnrolledOn(
-            {
-              effectiveFrom: e['effective_from'] as string,
-              effectiveTo: e['effective_to'] as string | null,
-            },
+            toEnrollmentRange(e as unknown as EnrollmentRangeRow),
             s['session_date'] as string,
           ),
       ),

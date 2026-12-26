@@ -33,7 +33,13 @@ import {
   toLeaveWindow,
   type LeaveWindow,
 } from '../lib/leave-covers-session';
-import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, isEnrolledOn } from '../lib/session-roster';
+import {
+  ENROLLED_STATUSES,
+  ENROLLED_STATUS_OR,
+  isEnrolledOn,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+} from '../lib/session-roster';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import type {
   LeaveWithEmbeds,
@@ -261,14 +267,14 @@ async function resolveBoundSessions(
   const ids = [...new Set(sessionIds)];
   const { data } = await supabase
     .from('sessions')
-    .select('id, session_date, class_id, status')
+    .select('id, session_date, start_time, class_id, status')
     .eq('org_id', orgId)
     .in('id', ids);
   const byId = new Map(((data ?? []) as SessionForBinding[]).map((r) => [r['id'], r]));
 
   const { data: enrollments } = await supabase
     .from('enrollments')
-    .select('class_id, effective_from, effective_to')
+    .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
     .eq('org_id', orgId)
     .eq('student_id', studentId)
     .in('status', ENROLLED_STATUSES)
@@ -284,7 +290,7 @@ async function resolveBoundSessions(
     const enrolled = ranges.some(
       (e) =>
         e.class_id === row['class_id'] &&
-        isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date),
+        isEnrolledOn(toEnrollmentRange(e), date, row['start_time']),
     );
     if (!enrolled) return { ok: false, sessionId, message: '學生那天不在這個班' };
     sessions.push({ sessionId, date });
@@ -331,7 +337,7 @@ async function planLeaveAttendance(
     // `status` 是給 `isCancelledSession` 排除停課用的 —— 少撈它不會報錯，
     // 只會讓那道過濾靜靜地什麼都不做。理由見 `lib/cancelled-session.ts`。
     .select(
-      'id, event_date, start_time, end_time, sessions!inner(id, class_id, status, classes!inner(enrollments!inner(class_id, effective_from, effective_to)))',
+      `id, event_date, start_time, end_time, sessions!inner(id, class_id, status, classes!inner(enrollments!inner(class_id, ${ENROLLMENT_RANGE_COLUMNS})))`,
     )
     .eq('org_id', orgId)
     .eq('event_type', 'session')

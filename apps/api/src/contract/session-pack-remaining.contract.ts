@@ -159,6 +159,16 @@ run('堂數帳在開很久的班上（#1928）', () => {
       summary: { purchased: number; deducted: number; remaining: number };
     };
     expect(body.summary).toMatchObject({ purchased: PURCHASED, deducted: 540, remaining: 160 });
+
+    // 沒收錢收回的 100 堂不能用；買了幾堂不變（#3300）
+    await q('update session_packs set released_count = 100 where org_id = $1', [ctx.orgId]);
+    const after = await app.request(`/api/session-packs?enrollmentId=${enrollmentId}`, {}, env);
+    expect(((await after.json()) as { summary: object }).summary).toMatchObject({
+      purchased: PURCHASED,
+      released: 100,
+      deducted: 540,
+      remaining: 60,
+    });
   });
 
   // R35（#3231）：試聽那堂不扣，試聽當天就報名（開始日＝試聽日）也不回頭扣；正式上的堂照扣

@@ -287,6 +287,35 @@ export function fakeBillingPool(opts: {
       };
     }
     if (sql.includes('select id, name from public.students')) return { rows: [] };
+    // 這期的堂（lib/period-sessions.ts，#3480）：照 REST fixture 的 sessions 排；沒有調課、補課紀錄
+    if (sql.includes('from public.sessions s') && sql.includes('makeup_for_session_id is null')) {
+      const [, classIds, start, end] = params as [string, string[], string, string];
+      return {
+        rows: opts
+          .rows('sessions')
+          .filter(
+            (x) =>
+              classIds.includes(x['class_id'] as string) &&
+              (x['session_date'] as string) >= start &&
+              (x['session_date'] as string) <= end &&
+              !x['makeup_for_session_id'],
+          )
+          .map((x, i) => ({
+            id: (x['id'] as string | undefined) ?? `fake-session-${i}`,
+            class_id: x['class_id'],
+            session_date: x['session_date'],
+            start_time: '18:00',
+            status: (x['status'] as string | undefined) ?? 'scheduled',
+            first_original: null,
+            cancelled_at: null,
+            class_end_date: null,
+            class_end_cancelled: null,
+            makeup_id: null,
+            makeup_date: null,
+            makeup_start: null,
+          })),
+      };
+    }
     throw new Error(`fake pool：認不得的語句：${sql.trim().slice(0, 80)}`);
   };
 

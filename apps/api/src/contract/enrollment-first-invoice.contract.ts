@@ -388,7 +388,7 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
         )
       )[0];
 
-    it('按堂（新機構預設）：照該班 10 月課表，停課不算、補課算', async () => {
+    it('按堂（新機構預設）：照該班 10 月這期的堂——停課留在分母、補課跟停掉那堂算一堂、報名前就停的不收（#3480）', async () => {
       const s = await setup();
       const [org] = await q(`SELECT proration_basis::text FROM organizations WHERE id = $1`, [
         s.orgId,
@@ -398,28 +398,33 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
         `INSERT INTO staff (org_id, user_id, status, display_name) VALUES ($1, $2, 'active', '老師')`,
         [s.orgId, userId],
       );
-      // 10/1、8、15、22、29 照常；10/26 停課（不算）；10/27 補課（一般課堂，算）→ 6 堂，10/22 起上 3 堂
-      for (const [date, status] of [
-        ['2026-10-01', 'completed'],
-        ['2026-10-08', 'completed'],
-        ['2026-10-15', 'completed'],
-        ['2026-10-22', 'scheduled'],
-        ['2026-10-26', 'cancelled'],
-        ['2026-10-27', 'scheduled'],
-        ['2026-10-29', 'scheduled'],
-      ]) {
-        await q(
-          `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, teacher_id, status)
-           VALUES ($1, $2, $3, '18:00', '20:00', $4, $5)`,
-          [s.orgId, s.classId, date, teacher, status],
+      const add = (date: string, status: string, makeupFor: string | null = null) =>
+        one(
+          `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, teacher_id, status,
+                                 makeup_for_session_id)
+           VALUES ($1, $2, $3, '18:00', '20:00', $4, $5, $6)`,
+          [s.orgId, s.classId, date, teacher, status, makeupFor],
         );
-      }
+      // 這裡的日期都在過去，插班日 10/22 早於現在：報名那一刻＝10/22（補登那條）。停課要在那之前才算「報名前就停的」。
+      // 沒有停課異動紀錄 → 停課時間退回 sessions.updated_at（trigger 只在 UPDATE 時蓋，INSERT 可以直接給）
+      const stopped = (date: string, at: string) =>
+        one(
+          `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, teacher_id, status, updated_at)
+           VALUES ($1, $2, $3, '18:00', '20:00', $4, 'cancelled', $5)`,
+          [s.orgId, s.classId, date, teacher, at],
+        );
+      // 10/1、8、15、22、29 照常；10/26 停課（報名前就停了）、10/27 補它 → 6 堂，10/22 起要付 10/22、10/29
+      for (const date of ['2026-10-01', '2026-10-08', '2026-10-15']) await add(date, 'completed');
+      await add('2026-10-22', 'scheduled');
+      const off = await stopped('2026-10-26', '2026-10-20T00:00:00+08:00');
+      await add('2026-10-27', 'scheduled', off);
+      await add('2026-10-29', 'scheduled');
       const r = await directEnrollWithFirstInvoice(pool, s.base);
-      expect(r).toMatchObject({ status: 'done', amount: 1550 });
+      expect(r).toMatchObject({ status: 'done', amount: 1033 });
       if (r.status !== 'done') return;
       expect(await noteOf(r.enrollmentId)).toEqual({
-        amount: '1550',
-        note: '依剩餘堂數折算：10 月 6 堂中上 3 堂，3,100 × 3 ÷ 6 ＝ 1,550',
+        amount: '1033',
+        note: '依剩餘堂數折算：10 月 6 堂中上 2 堂，3,100 × 2 ÷ 6 ＝ 1,033',
       });
     });
 
