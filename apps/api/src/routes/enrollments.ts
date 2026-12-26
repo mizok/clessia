@@ -62,7 +62,12 @@ import {
   scheduleWithdrawal,
   type ScheduleResult,
 } from '../lib/withdrawal-schedule';
-import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
+import {
+  planRemoval,
+  REMOVAL_BLOCK_MESSAGE,
+  REMOVAL_REFUSAL_MESSAGE,
+  removeEnrollment,
+} from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
   CURRENT_ENROLLMENT_STATUSES,
@@ -2437,6 +2442,15 @@ app.openapi(
                   }),
                 ),
                 lastClassWithCard: z.boolean(),
+                /** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的要選 */
+                meals: z.array(
+                  z.object({
+                    date: z.string(),
+                    unitPrice: z.number(),
+                    today: z.boolean(),
+                    invoiceId: z.string().nullable(),
+                  }),
+                ),
               }),
             }),
           },
@@ -2462,13 +2476,19 @@ app.openapi(
     if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
-    const { blocked, invoices, lastClassWithCard } = await planRemoval(pool, orgId, id);
+    const { blocked, invoices, lastClassWithCard, meals } = await planRemoval(
+      pool,
+      orgId,
+      id,
+      getCurrentTaipeiDateString(),
+    );
     return c.json(
       {
         data: {
           blocked: blocked && { code: blocked, message: REMOVAL_BLOCK_MESSAGE[blocked] },
           invoices: [...invoices],
           lastClassWithCard,
+          meals: [...meals],
         },
       },
       200,
@@ -2482,14 +2502,18 @@ app.openapi(
     method: 'delete',
     path: '/:id',
     tags: ['Enrollments'],
-    request: { params: z.object({ id: DbUuidSchema }) },
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      /** 今天的餐要不要取消；今天有訂餐時必填 */
+      query: z.object({ todayMeal: z.enum(['cancel', 'keep']).optional() }),
+    },
     responses: {
       204: { description: 'No Content' },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
         description:
-          '收過錢（paid）／家長回報已轉帳（reported）／來上過課（attended）／帳單會變負數（adjustment）／已經退班或作廢（changed）',
+          '收過錢（paid）／家長回報已轉帳（reported）／來上過課（attended）／帳單會變負數（adjustment）／已經退班或作廢（changed）／今天有訂餐還沒選（today-meal）',
       },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -2499,6 +2523,7 @@ app.openapi(
   }),
   async (c) => {
     const { id } = c.req.valid('param');
+    const { todayMeal } = c.req.valid('query');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const supabase = c.get('supabase');
@@ -2518,7 +2543,7 @@ app.openapi(
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
 
-    // 不用 manage_finance：沒動到收過的錢，比照試聽取消（擁有者 R18）
+    // 不用 manage_finance：不退錢，只會讓繳過的餐費帳單變多繳（擁有者 R18）
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
     const result = await removeEnrollment(pool, {
@@ -2526,18 +2551,10 @@ app.openapi(
       enrollmentId: id,
       userId,
       today: getCurrentTaipeiDateString(),
+      cancelTodayMeal: todayMeal && todayMeal === 'cancel',
     });
     if (!result.ok) {
-      return c.json(
-        {
-          error: result.reason,
-          message:
-            result.reason === 'changed'
-              ? '這筆報名剛剛已經退班或移除，請重新整理'
-              : REMOVAL_BLOCK_MESSAGE[result.reason],
-        },
-        409,
-      );
+      return c.json({ error: result.reason, message: REMOVAL_REFUSAL_MESSAGE[result.reason] }, 409);
     }
 
     logAudit(
@@ -2563,6 +2580,7 @@ app.openapi(
           attendanceCleared: result.attendanceCleared,
           packsRemoved: result.packsRemoved,
           requestsCancelled: result.requestsCancelled,
+          mealsCancelled: result.mealsCancelled,
         },
       },
       waitUntilFrom(c),

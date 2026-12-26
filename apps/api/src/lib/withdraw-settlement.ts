@@ -5,7 +5,7 @@ import { withTx } from './pg-tx';
 import { periodSessions, sessionCounts } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
 
@@ -94,8 +94,6 @@ interface EnrollmentRow {
   readonly created_at: string;
   /** 開帳起算日：改過計費方式的是新方式那天（#3373）。在不在籍、能選的日期照舊看 `effective_from` */
   readonly billable_from: string;
-  /** 現在是堂數制才有：改成堂數制那天，之前的課不扣堂 */
-  readonly pack_since: string | null;
   readonly class_end: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
@@ -229,7 +227,6 @@ export async function readEnrollment(
     `select e.status::text as status, e.student_id, e.class_id,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
-            case when e.billing_mode = 'session_pack' then e.billing_from::text end as pack_since,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
             c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
@@ -458,7 +455,11 @@ async function packConsumption(
     orgId: input.orgId,
     classId: enrollment.class_id,
     studentId: enrollment.student_id,
-    since: enrollment.pack_since,
+    since: await packSince(db, {
+      orgId: input.orgId,
+      enrollmentId: input.enrollmentId,
+      asOf: lastDay,
+    }),
     until: { date: lastDay, before: lastDayUntil },
   });
   let left = countDeductedSessions(statuses, enrollment.leave_deducts_session);
@@ -486,12 +487,16 @@ async function consumedByItem(
 
 /**
  * 最後上課日之後訂了的餐，而且那天沒有別的課（別班在讀、試聽）。今天的一定列出來由行政決定（除非今天上了課）。
+ * 別的班還在待繳費也算有課：錢還沒收，但人會來（#3494）。
  * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
  */
 export async function readMeals(
   db: Queryable,
-  input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'>,
-  enrollment: EnrollmentRow,
+  input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'> & {
+    /** 同一次一起不來的別班（作廢帳單「他不報了」一次好幾班，#3494） */
+    readonly alsoLeaving?: readonly string[];
+  },
+  enrollment: Pick<EnrollmentRow, 'student_id'>,
   lastDay: string,
 ): Promise<SettlementMeal[]> {
   const { rows } = await db.query(
@@ -506,7 +511,9 @@ export async function readMeals(
             join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
            where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
              and e.student_id = m.student_id
-             and case when e.id = $5::uuid then m.meal_date <= $3::date
+             and case when e.id = any($5::uuid[]) then m.meal_date <= $3::date
+                 when e.status = 'pending_payment' then e.effective_from <= s.session_date
+                   and (e.effective_to is null or e.effective_to >= s.session_date)
                  else ${ENROLLED_ON_SESSION_SQL} end)
         and not exists (
           select 1 from public.sessions s
@@ -516,7 +523,13 @@ export async function readMeals(
              and tr.org_id = m.org_id and tr.student_id = m.student_id
              and tr.status in ('scheduled', 'completed'))
       order by m.meal_date`,
-    [input.orgId, enrollment.student_id, lastDay, input.today, input.enrollmentId],
+    [
+      input.orgId,
+      enrollment.student_id,
+      lastDay,
+      input.today,
+      [input.enrollmentId, ...(input.alsoLeaving ?? [])],
+    ],
   );
   return (rows as Array<{ date: string; unit_price: number; invoice_id: string | null }>).map(
     (r) => ({
