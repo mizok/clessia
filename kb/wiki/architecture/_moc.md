@@ -70,7 +70,7 @@ Links to: [[architecture/role-authorization|角色授權設計]]
 
 Tags: `architecture`, `attendance`, `campus`, `migration`
 
-Links to: [[rules/attendance-rules]], [[architecture/deploying]], [[rules/attendance-rules]], [[specs/admin/system/campuses]], [[architecture/deploying]]
+Links to: [[rules/attendance-rules]], [[rules/attendance-rules]], [[specs/admin/system/campuses]], [[architecture/deploying]]
 
 ## [[architecture/auth-pool-lifecycle|認證連線池的生命週期]]
 
