@@ -10,8 +10,9 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 /**
  * **恢復停權**（#3455，設計 kb/wiki/architecture/resume-suspension.md），對真的本機 Postgres 跑。
  *
- * 期繳 3,000。第一期（42 天前～3 天前）8 堂，一堂 375：前 4 堂上過，之後停權，錯過 4 堂。
- * 第二期（2 天前～30 天後）4 堂，一堂 750：昨天那堂錯過，剩 3 堂還沒到。第三期再後面。
+ * 期繳 3,000。第一期（42 天前～3 天前）8 堂：前 4 堂上過，之後停權，錯過 4 堂。
+ * 第二期（2 天前～30 天後）4 堂：昨天那堂錯過，剩 3 堂還沒到。第三期再後面。
+ * 已經開的帳單由財務填少收多少；還沒開的由系統開，只收恢復後的課。
  */
 const URL = process.env['SUPABASE_URL'];
 const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
@@ -94,29 +95,44 @@ run('恢復停權（#3455）', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body['data'];
   };
-  const resume = (
+  /** `invoices`：每張填少收多少，`null`＝全部照收；`seen` 改掉畫面上看到的，用來撞 409 */
+  const resume = async (
     e: string,
-    invoices: Array<[id: string, choice: string, waived: number]> = [],
+    invoices: Array<[id: string, amount: number | null, seen?: Record<string, unknown>]> = [],
     newInvoicesTotal = 0,
-    note: string | null = null,
-  ) =>
-    send(`/api/enrollments/${e}/resume`, {
-      invoices: invoices.map(([id, choice, waived]) => ({ id, choice, waived })),
+    note: string | null = '契約',
+  ) => {
+    const plan = await send(`/api/enrollments/${e}/resume/preview`);
+    const asked: any[] = plan.body['data']?.invoices ?? [];
+    return send(`/api/enrollments/${e}/resume`, {
+      invoices: invoices.map(([id, amount, seen]) => {
+        const { total = 0, paid = 0, dates = [] } = asked.find((i) => i.id === id) ?? {};
+        return { id, amount, total, paid, dates, ...seen };
+      }),
       newInvoicesTotal,
       note,
     });
+  };
+  const billRun = (period: string) => send('/api/billing-runs', { billingPeriodId: period });
 
-  const session = async (classId: string, date: string, status = 'scheduled', makeup?: string) => {
+  const session = async (
+    classId: string,
+    date: string,
+    status = 'scheduled',
+    makeup?: string,
+    start = '10:00',
+    end = '11:00',
+  ) => {
     const event = await one(
       `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
-       values ($1, 'session', '課', $2, '10:00', '11:00', $3)`,
-      [ctx.orgId, date, fx.campus],
+       values ($1, 'session', '課', $2, $4, $5, $3)`,
+      [ctx.orgId, date, fx.campus, start, end],
     );
     return one(
       `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
                              event_id, makeup_for_session_id)
-       values ($1, $2, $3, '10:00', '11:00', $4, 'unassigned', $5, $6)`,
-      [ctx.orgId, classId, date, status, event, makeup ?? null],
+       values ($1, $2, $3, $7, $8, $4, 'unassigned', $5, $6)`,
+      [ctx.orgId, classId, date, status, event, makeup ?? null, start, end],
     );
   };
   const present = (sessionId: string, studentId: string) =>
@@ -155,6 +171,9 @@ run('恢復停權（#3455）', () => {
       "update enrollments set status = 'suspended', status_reason = '出國', status_changed_at = $2 where id = $1",
       [e, d(-n)],
     );
+  /** 不經視窗直接改回正式（今天恢復），只用來測整批開帳 */
+  const back = (e: string) =>
+    q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [e, day]);
   const bill = async (
     e: string,
     period: string,
@@ -193,8 +212,8 @@ run('恢復停權（#3455）', () => {
       )[0]!.n,
     );
   const waivers = (e: string) =>
-    q<{ amount: number; whole: boolean; invoice_id: string | null; item: number | null }>(
-      `select w.amount, w.whole, w.invoice_id, ii.amount::int as item from session_waivers w
+    q<{ amount: number; invoice_id: string | null; item: number | null }>(
+      `select w.amount, w.invoice_id, ii.amount::int as item from session_waivers w
          join sessions s on s.id = w.session_id left join invoice_items ii on ii.id = w.adjustment_item_id
         where w.enrollment_id = $1 and w.source = 'suspension' order by s.session_date`,
       [e],
@@ -292,226 +311,259 @@ run('恢復停權（#3455）', () => {
     db.release();
   }, 120_000);
 
-  it('沒繳：列出錯過的 4 堂，減 1,500；每堂一列、一筆負明細，那段停權記成 reduce', async () => {
+  /** 只留這位學生在正式，別的測試的報名先移開（整批開帳是整個機構一起開） */
+  const alone = (klass: string) =>
+    q("update enrollments set status = 'suspended' where org_id = $1 and class_id <> $2", [
+      ctx.orgId,
+      klass,
+    ]);
+  /** 第二期不在這組測試裡：已經開好繳清，昨天那堂當作來過 */
+  const onlyFirst = async (opts?: Parameters<typeof setup>[0]) => {
+    const made = await setup(opts);
+    const p2 = await second(made.e);
+    await present(made.second[0]!, made.student);
+    return { ...made, p2 };
+  };
+
+  it('沒繳：列出錯過的日期、不列每堂金額；填少收 1,000 記到各堂，補開的只收恢復後的課', async () => {
     const { e } = await setup();
     const inv = await bill(e, fx.p1);
     await suspend(e, 26);
-    // 第二期沒開過 → 補開：4 堂錯過 1 堂
     const plan = await preview(e);
-    expect(plan).toMatchObject({
-      invoices: [
-        {
-          id: inv,
-          title: '第一期學費',
-          total: 3000,
-          paid: 0,
-          sessions: MISSED.map((date) => ({ date, amount: 375 })),
-          options: [
-            { value: 'reduce', waived: 1500, newTotal: 1500, refundable: 0 },
-            { value: 'no_reduce', waived: 0, newTotal: 3000, refundable: 0 },
-          ],
-        },
-      ],
-      newInvoices: [{ title: '第二期學費', amount: 2250 }],
+    expect(plan).toEqual({
+      invoices: [{ id: inv, title: '第一期學費', total: 3000, paid: 0, max: 3000, dates: MISSED }],
+      // 第二期沒開過 → 補開：4 堂錯過 1 堂
+      newInvoices: [{ title: '第二期學費', amount: 2250, uncounted: false }],
       packRemaining: null,
       full: null,
+      cancelledMeals: 0,
       pendingReports: 0,
     });
     // 試算不寫
     expect(await statusOf(e)).toBe('suspended');
     expect(await waivers(e)).toEqual([]);
 
-    expect(await resume(e, [[inv, 'reduce', 1500]], 2250)).toMatchObject({
+    expect(await resume(e, [[inv, 1000]], 2250, '出國')).toMatchObject({
       status: 200,
       body: { data: { refundable: 0 } },
     });
     expect(await statusOf(e)).toBe('active');
-    expect(await total(inv)).toBe(1500);
+    expect(await total(inv)).toBe(2000);
+    // 補開的是一筆淨額，不寫減項、不寫「不收」
     const [opened] = await billsIn(e, fx.p2);
-    expect(opened!.total).toBe(2250);
-    expect(await waivers(e)).toEqual([
-      ...MISSED.map(() => ({ amount: 375, whole: true, invoice_id: inv, item: -1500 })),
-      { amount: 750, whole: true, invoice_id: opened!.id, item: -750 },
+    expect(
+      await q('select amount::int, note from invoice_items where invoice_id = $1', [opened!.id]),
+    ).toEqual([{ amount: 2250, note: '停權沒上的 1 堂不收：3,000 × 3 ÷ 4 ＝ 2,250' }]);
+    expect(await waivers(e)).toEqual(
+      MISSED.map(() => ({ amount: 250, invoice_id: inv, item: -1000 })),
+    );
+    expect(await pauses(e)).toEqual([
+      { resolution: 'reduce', resolution_note: '出國', ended: true },
     ]);
-    expect(await pauses(e)).toEqual([{ resolution: 'reduce', resolution_note: null, ended: true }]);
   });
 
-  it('不減：帳單不動，每堂一列金額 0', async () => {
-    const { e } = await setup();
-    const inv = await bill(e, fx.p1, { paid: 1000 });
+  it('除不盡：各堂加起來剛好是填的金額', async () => {
+    const { e } = await onlyFirst();
+    const inv = await bill(e, fx.p1);
     await suspend(e);
-    await second(e);
-    const [p2] = await billsIn(e, fx.p2);
-    const plan = await preview(e);
-    // 繳了 1,000：減完還有 500 要繳，不問退費
-    expect(plan.invoices[0].options.map((o: any) => o.value)).toEqual(['reduce', 'no_reduce']);
+    expect((await resume(e, [[inv, 1001]])).status).toBe(200);
+    expect((await amounts(e)).reduce((n, a) => n + a, 0)).toBe(1001);
+    expect(await total(inv)).toBe(1999);
+  });
+
+  it.each([
+    [0, 500, 0, 'reduce'],
+    [1000, 3000, 1000, 'refund'],
+    [1000, 500, 0, 'reduce'],
+    [2000, 1000, 0, 'reduce'],
+    [2000, 1500, 500, 'refund'],
+    [3000, 700, 700, 'refund'],
+    [0, null, 0, 'no_reduce'],
+    [1000, null, 0, 'no_reduce'],
+    [3000, null, 0, 'no_refund'],
+  ] as const)(
+    '繳了 %i、填 %s：可以退 %i，記成 %s',
+    async (paid, amount, refundable, resolution) => {
+      const { e } = await onlyFirst();
+      const inv = await bill(e, fx.p1, { paid });
+      await suspend(e);
+      expect(await resume(e, [[inv, amount]])).toMatchObject({
+        status: 200,
+        body: { data: { refundable } },
+      });
+      expect(await total(inv)).toBe(3000 - (amount ?? 0));
+      expect(await pauses(e)).toMatchObject([{ resolution }]);
+      // 照收的每堂也留一列 0，之後不再問
+      if (amount === null) expect(await amounts(e)).toEqual([0, 0, 0, 0]);
+    },
+  );
+
+  it('兩張各填各的：一張照收、一張退；整段記成退', async () => {
+    const { e } = await setup();
+    const inv = await bill(e, fx.p1);
+    const p2 = await second(e);
+    await suspend(e);
     expect(
       (
         await resume(e, [
-          [inv, 'no_reduce', 0],
-          [p2!.id, 'refund', 750],
+          [inv, null],
+          [p2, 600],
         ])
       ).status,
     ).toBe(200);
-    expect(await total(inv)).toBe(3000);
-    expect(await waivers(e)).toEqual([
-      ...MISSED.map(() => ({ amount: 0, whole: false, invoice_id: inv, item: null })),
-      { amount: 750, whole: true, invoice_id: p2!.id, item: -750 },
-    ]);
-    // 兩張各選各的：有退就記 refund
+    expect([await total(inv), await total(p2)]).toEqual([3000, 2400]);
+    expect(await amounts(e)).toEqual([0, 0, 0, 0, 600]);
     expect(await pauses(e)).toMatchObject([{ resolution: 'refund' }]);
   });
 
-  describe('繳了 2,000：減到 1,500 會多繳 500，要選退不退', () => {
-    const paid2000 = async () => {
-      const { e, ...rest } = await setup();
-      const inv = await bill(e, fx.p1, { paid: 2000 });
-      const p2 = await second(e);
-      // 昨天那堂不在這組測試裡：當作來過
-      await present(rest.second[0]!, rest.student);
-      await suspend(e);
-      return { e, inv, p2, ...rest };
+  describe('擋下來的什麼都不寫', () => {
+    const ready = async (opts: Parameters<typeof bill>[2] = {}) => {
+      const made = await onlyFirst();
+      const inv = await bill(made.e, fx.p1, opts);
+      await suspend(made.e);
+      return { ...made, inv };
     };
-
-    it('退：帳單 1,500、可退 500', async () => {
-      const { e, inv } = await paid2000();
-      expect((await preview(e)).invoices).toMatchObject([
-        {
-          options: [
-            { value: 'refund', waived: 1500, newTotal: 1500, refundable: 500 },
-            { value: 'no_refund', waived: 1000, newTotal: 2000, refundable: 0 },
-          ],
-        },
-      ]);
-      expect(await resume(e, [[inv, 'refund', 1500]])).toMatchObject({
-        status: 200,
-        body: { data: { refundable: 500 } },
-      });
-      expect(await total(inv)).toBe(1500);
-      expect(await pauses(e)).toMatchObject([{ resolution: 'refund' }]);
-    });
-
-    it('不退：沒寫原因 400、什麼都不寫；寫了帳單停在 2,000，記 375、375、250、0', async () => {
-      const { e, inv } = await paid2000();
-      expect(await resume(e, [[inv, 'no_refund', 1000]])).toMatchObject({
-        status: 400,
-        body: { code: 'NOTE_REQUIRED' },
-      });
+    const untouched = async (e: string) => {
       expect(await statusOf(e)).toBe('suspended');
       expect(await waivers(e)).toEqual([]);
+    };
 
-      expect((await resume(e, [[inv, 'no_refund', 1000]], 0, '家長同意')).status).toBe(200);
-      expect(await total(inv)).toBe(2000);
-      expect(await waivers(e)).toEqual([
-        { amount: 375, whole: true, invoice_id: inv, item: -1000 },
-        { amount: 375, whole: true, invoice_id: inv, item: -1000 },
-        { amount: 250, whole: false, invoice_id: inv, item: -1000 },
-        { amount: 0, whole: false, invoice_id: inv, item: null },
-      ]);
-      expect(await pauses(e)).toEqual([
-        { resolution: 'no_refund', resolution_note: '家長同意', ended: true },
-      ]);
+    it('少收、照收都要寫原因', async () => {
+      const { e, inv } = await ready();
+      for (const amount of [500, null]) {
+        expect(await resume(e, [[inv, amount]], 0, '  ')).toMatchObject({
+          status: 400,
+          body: { code: 'NOTE_REQUIRED' },
+        });
+      }
+      await untouched(e);
     });
 
-    it('金額跟現在算的不同、少選一張、補開金額不同 → 409，什麼都不寫', async () => {
-      const { e, inv } = await paid2000();
+    it('0、負數、小數不收；超過這班剩下的學費 400，剛好可以', async () => {
+      const { e, inv } = await ready({ discount: 600 });
+      expect((await preview(e)).invoices).toMatchObject([{ total: 2400, max: 2400 }]);
+      for (const amount of [0, -100, 1.5]) {
+        expect((await resume(e, [[inv, amount]])).status).toBe(400);
+      }
+      expect(await resume(e, [[inv, 2401]])).toMatchObject({
+        status: 400,
+        body: { code: 'RESUME_TOO_MUCH' },
+      });
+      await untouched(e);
+      expect((await resume(e, [[inv, 2400]])).status).toBe(200);
+      expect(await total(inv)).toBe(0);
+    });
+
+    it('同一張還有教材：上限只算這班的學費', async () => {
+      const { e, inv } = await ready();
+      await q(
+        "insert into invoice_items (invoice_id, type, enrollment_id, amount) values ($1, 'misc', $2, 500)",
+        [inv, e],
+      );
+      expect((await preview(e)).invoices).toMatchObject([{ total: 3500, max: 3000 }]);
+    });
+
+    it('應收、已繳、錯過的課、補開金額跟畫面不同，或少填一張 → 409', async () => {
+      const { e, inv } = await ready({ paid: 2000 });
       for (const res of [
-        await resume(e, [[inv, 'refund', 1400]]),
-        await resume(e, [[inv, 'reduce', 1500]]),
+        await resume(e, [[inv, 500, { total: 2900 }]]),
+        await resume(e, [[inv, 500, { paid: 0 }]]),
+        await resume(e, [[inv, 500, { dates: MISSED.slice(1) }]]),
         await resume(e, []),
-        await resume(e, [[inv, 'refund', 1500]], 750),
+        await resume(e, [[inv, 500]], 750),
       ]) {
         expect(res).toMatchObject({ status: 409, body: { code: 'RESUME_CHANGED' } });
       }
-      expect(await statusOf(e)).toBe('suspended');
+      await untouched(e);
       expect(await total(inv)).toBe(3000);
     });
 
     it('兩個人同時恢復：一個成功、只減一次', async () => {
-      const { e, inv } = await paid2000();
-      const both = await Promise.all([1, 2].map(() => resume(e, [[inv, 'refund', 1500]])));
+      const { e, inv } = await ready({ paid: 2000 });
+      const seen = { total: 3000, paid: 2000, dates: MISSED };
+      const both = await Promise.all(
+        [1, 2].map(() =>
+          send(`/api/enrollments/${e}/resume`, {
+            invoices: [{ id: inv, amount: 1500, ...seen }],
+            newInvoicesTotal: 0,
+            note: '契約',
+          }),
+        ),
+      );
       expect(both.map((r) => r.status).sort()).toEqual([200, 400]);
       expect(await total(inv)).toBe(1500);
-      expect(await amounts(e)).toEqual([375, 375, 375, 375]);
-    });
-
-    it('折扣後的學費算每堂：3,000 折 600 ＝ 一堂 300', async () => {
-      const { e, second: later, student } = await setup();
-      const inv = await bill(e, fx.p1, { discount: 600 });
-      await second(e);
-      await present(later[0]!, student);
-      await suspend(e);
-      expect((await preview(e)).invoices[0].sessions.map((s: any) => s.amount)).toEqual([
-        300, 300, 300, 300,
-      ]);
-      expect((await resume(e, [[inv, 'reduce', 1200]])).status).toBe(200);
-      expect(await total(inv)).toBe(1200);
-    });
-
-    it('減完會變負數：選項是空的，恢復回 409 請先到帳單調整', async () => {
-      const { e, inv } = await paid2000();
-      // 之後的退費已經把帳單減到 1,000
-      await q(
-        `with a as (insert into refund_actions (org_id, invoice_id, enrollment_id, reason, amount)
-                    values ($1, $2, $3, 'mistake', 2000) returning id)
-         insert into invoice_items (invoice_id, type, enrollment_id, amount, refund_action_id)
-         select $2, 'adjustment', $3, -2000, id from a`,
-        [ctx.orgId, inv, e],
-      );
-      expect((await preview(e)).invoices).toMatchObject([{ total: 1000, options: [] }]);
-      expect(await resume(e, [])).toMatchObject({
-        status: 409,
-        body: { code: 'RESUME_TOO_MUCH' },
-      });
-      await q('delete from refund_actions where org_id = $1', [ctx.orgId]);
     });
   });
 
-  it('哪些堂算錯過：來過的、問過的、恢復後才補課的不列；停課沒補的要列', async () => {
-    const { e, klass, first, second: later, student } = await setup();
+  it('這班已經沒有學費可以少收（之前全部減掉了、免費生）：不問，也不寫「照收」', async () => {
+    const { e } = await onlyFirst();
+    await bill(e, fx.p1, { discount: 3000 });
+    await suspend(e);
+    expect((await preview(e)).invoices).toEqual([]);
+    expect((await resume(e, [], 0, null)).status).toBe(200);
+    expect(await waivers(e)).toEqual([]);
+    expect(await pauses(e)).toMatchObject([{ resolution: 'no_reduce' }]);
+  });
+
+  it('哪些堂算錯過：來過的、問過的、恢復後才補課的不列；停課沒補的、請假的要列', async () => {
+    const { e, klass, first, student } = await onlyFirst();
     const inv = await bill(e, fx.p1);
-    await second(e);
-    await present(later[0]!, student);
     await suspend(e);
     const [came, off, moved, asked] = first.slice(4) as [string, string, string, string];
     await present(came, student);
-    for (const id of [off, moved]) {
+    const cancel = async (id: string) => {
       await q("update sessions set status = 'cancelled' where id = $1", [id]);
       await q(
         `insert into schedule_changes (org_id, session_id, change_type, operation_source)
          values ($1, $2, 'cancellation', 'single')`,
         [ctx.orgId, id],
       );
-    }
+    };
+    await cancel(off);
+    await cancel(moved);
     await session(klass, d(3), 'scheduled', moved);
-    // 停權前就停掉、停權中才補的那堂：看補課那天，他沒來
-    await q("update sessions set status = 'cancelled' where id = $1", [first[3]]);
-    await q(
-      `insert into schedule_changes (org_id, session_id, change_type, operation_source)
-       values ($1, $2, 'cancellation', 'single')`,
-      [ctx.orgId, first[3]],
-    );
+    // 停權前就停掉、停權中才補的那堂：看補課那天，他請假
+    await cancel(first[3]!);
     await q(
       'delete from attendance_records where event_id = (select event_id from sessions where id = $1)',
       [first[3]],
     );
-    await session(klass, d(-9), 'scheduled', first[3]);
+    const makeup = await session(klass, d(-9), 'scheduled', first[3]);
     await q(
-      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, whole, invoice_id)
-       values ($1, $2, $3, 'class_cancel', 0, false, $4)`,
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       select $1, event_id, $3, 'on_leave', 'admin' from sessions where id = $2`,
+      [ctx.orgId, makeup, student],
+    );
+    await q(
+      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id)
+       values ($1, $2, $3, 'class_cancel', 0, $4)`,
       [ctx.orgId, e, asked, inv],
     );
-    expect((await preview(e)).invoices[0].sessions).toEqual([
-      { date: MISSED[1], amount: 375 },
-      { date: d(-9), amount: 375 },
-    ]);
+    expect((await preview(e)).invoices[0].dates).toEqual([MISSED[1], d(-9)]);
+  });
+
+  it('停權那天、恢復那天早晚各一堂：看下課時刻', async () => {
+    const { e, klass } = await onlyFirst();
+    const evening = (n: number) => session(klass, d(n), 'scheduled', undefined, '19:00', '20:00');
+    await evening(-24);
+    await evening(-16);
+    await bill(e, fx.p1);
+    // -24 下午 3 點停權 → 早上那堂上過（照收）、晚上那堂不收；-16 下午 3 點恢復則相反
+    await suspend(e, 24);
+    await q(
+      `update enrollment_pauses set started_at = $2::timestamptz, ended_at = $3::timestamptz
+        where enrollment_id = $1`,
+      [e, `${d(-24)}T15:00:00+08:00`, `${d(-16)}T15:00:00+08:00`],
+    );
+    // 已經恢復、還沒決定的那段，下次停權恢復時一起問
+    await back(e);
+    await suspend(e, 0);
+    expect((await preview(e)).invoices[0].dates).toEqual([d(-24), d(-20), d(-16)]);
   });
 
   it('兩段都還沒決定：一次列出、一次寫完；決定過的那段之後不再列', async () => {
-    const { e, first, second: later, student } = await setup();
+    const { e, first, student } = await onlyFirst();
     const inv = await bill(e, fx.p1);
-    await second(e);
-    await present(later[0]!, student);
     await present(first[6]!, student); // 停權中還是來了
     await suspend(e, 26); // 錯過 -24
     await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
@@ -519,11 +571,8 @@ run('恢復停權（#3455）', () => {
       d(-22),
     ]);
     await suspend(e, 18); // -20 在班上；-16 有來；錯過 -12
-    expect((await preview(e)).invoices[0].sessions.map((s: any) => s.date)).toEqual([
-      MISSED[0],
-      MISSED[3],
-    ]);
-    expect((await resume(e, [[inv, 'reduce', 750]])).status).toBe(200);
+    expect((await preview(e)).invoices[0].dates).toEqual([MISSED[0], MISSED[3]]);
+    expect((await resume(e, [[inv, 750]])).status).toBe(200);
     expect(await pauses(e)).toMatchObject([{ resolution: 'reduce' }, { resolution: 'reduce' }]);
     // 決定完才把那堂更正成沒來：那段已經決定過，不再問
     await q(
@@ -532,112 +581,96 @@ run('恢復停權（#3455）', () => {
     );
     await suspend(e, 0);
     expect((await preview(e)).invoices).toEqual([]);
-    expect((await resume(e)).status).toBe(200);
+    expect((await resume(e, [], 0, null)).status).toBe(200);
     // 沒有錯過的課也要有決定，不留空
     expect((await pauses(e))[2]).toMatchObject({ resolution: 'no_reduce', ended: true });
     expect(await total(inv)).toBe(2250);
   });
 
-  describe('停權期間漏開的帳單', () => {
-    it('整期都停權：不開 0 元帳單、不收紀錄照寫；之後再跑那期整批開帳也不會開，改過學費也一樣', async () => {
-      const { e, klass, second: later, student } = await setup();
-      // 第一期 8 堂全部停權：沒上過
-      await q('delete from attendance_records where student_id = $1', [student]);
-      await second(e);
-      await present(later[0]!, student);
-      await suspend(e, 42);
-      expect((await preview(e)).newInvoices).toEqual([]);
-      expect((await resume(e)).status).toBe(200);
-      expect(await billsIn(e, fx.p1)).toEqual([]);
-      const rows = await waivers(e);
-      expect(rows).toHaveLength(8);
-      expect(rows.every((w) => w.amount === 375 && w.whole && w.invoice_id === null)).toBe(true);
-      expect(await pauses(e)).toMatchObject([{ resolution: 'reduce' }]);
-
-      await q('update enrollments set agreed_amount = 4000 where id = $1', [e]);
-      // 只看這位學生：別的測試的報名先移開
-      await q("update enrollments set status = 'suspended' where org_id = $1 and class_id <> $2", [
-        ctx.orgId,
-        klass,
-      ]);
-      const body = { billingPeriodId: fx.p1 };
-      expect((await send('/api/billing-runs/preview', body)).body).toMatchObject({ students: 0 });
-      expect((await send('/api/billing-runs', body)).body).toMatchObject({ invoicesCreated: 0 });
-      expect(await billsIn(e, fx.p1)).toEqual([]);
-    });
-
-    it('恢復後那張作廢、沒重開：再跑整批開帳照扣，不收紀錄改指新單', async () => {
-      const { e, second: later, student } = await setup();
-      const inv = await bill(e, fx.p1);
-      await second(e);
-      await present(later[0]!, student);
+  describe('還沒開的帳單：原本要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂', () => {
+    it('8 堂停 4 堂：1,500；停權中還是來了的照收', async () => {
+      const { e, first, student } = await onlyFirst();
       await suspend(e);
-      expect((await resume(e, [[inv, 'reduce', 1500]])).status).toBe(200);
-      const voided = await send(`/api/invoices/${inv}/void`, { reason: '開錯' });
-      expect(voided.status, JSON.stringify(voided.body)).toBe(200);
-      await send('/api/billing-runs', { billingPeriodId: fx.p1 });
-      const [again] = await billsIn(e, fx.p1);
-      expect(again!.total).toBe(1500);
-      expect((await waivers(e)).map((w) => [w.amount, w.invoice_id])).toEqual(
-        MISSED.map(() => [375, again!.id]),
-      );
+      expect((await preview(e)).newInvoices).toMatchObject([{ amount: 1500 }]);
+      await present(first[4]!, student);
+      expect((await preview(e)).newInvoices).toMatchObject([{ amount: 1875 }]);
     });
 
-    it('收班降掉、帳單作廢過的堂：上過的照收，停權錯過的照減；畫面跟開出來同一個數字', async () => {
-      const { e, first, second: later, student } = await setup();
-      await second(e);
-      await present(later[0]!, student);
-      // 第 1 堂上過、第 5 堂停權錯過，都留著收班的不收、沒有帳單
-      for (const id of [first[0]!, first[4]!]) {
-        await q(
-          `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, whole)
-           values ($1, $2, $3, 'class_end', 375, true)`,
-          [ctx.orgId, e, id],
-        );
-      }
-      await suspend(e);
-      expect((await preview(e)).newInvoices).toEqual([{ title: '第一期學費', amount: 1500 }]);
-      expect((await resume(e, [], 1500)).status).toBe(200);
-      const [opened] = await billsIn(e, fx.p1);
-      expect(opened!.total).toBe(1500);
-      expect(await amounts(e)).toEqual([375, 375, 375, 375]);
-      expect(
-        await q(
-          "select amount, invoice_id from session_waivers where enrollment_id = $1 and source = 'class_end'",
-          [e],
-        ),
-      ).toEqual([{ amount: 0, invoice_id: opened!.id }]);
-    });
-
-    it('收班的不收已經改成照收（0）、之後又停權錯過那堂：照樣問、減得到', async () => {
-      const { e, first, second: later, student } = await setup();
-      const inv = await bill(e, fx.p1);
-      await second(e);
-      await present(later[0]!, student);
-      await q(
-        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, whole, invoice_id)
-         values ($1, $2, $3, 'class_end', 0, false, $4)`,
-        [ctx.orgId, e, first[4]!, inv],
-      );
-      await suspend(e);
-      expect((await resume(e, [[inv, 'reduce', 1500]])).status).toBe(200);
-      expect(await total(inv)).toBe(1500);
-      expect(await amounts(e)).toEqual([375, 375, 375, 375]);
-    });
-
-    it('按天計價、期中加入的補開：每堂＝折算後的學費 ÷ 他要付的堂', async () => {
-      const { e } = await setup();
-      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    it.each(['sessions', 'days'])('插班後要上 5 堂、停 2 堂（%s）：分母不一起扣', async (basis) => {
+      const { e, klass } = await onlyFirst();
+      await q('update organizations set proration_basis = $2 where id = $1', [ctx.orgId, basis]);
       try {
-        // 第一期 40 天，-22 才加入：剩 20 天＝1,500；要付 4 堂（-20、-16、-12 加上沒課的不算）
-        await q('update enrollments set effective_from = $2 where id = $1', [e, d(-22)]);
-        await second(e);
-        await suspend(e, 14); // 錯過 -12，還有第二期的 -1
-        const plan = await preview(e);
-        expect(plan.newInvoices).toEqual([{ title: '第一期學費', amount: 1000 }]);
+        // 插班後 5 堂：按堂 3,000 × 5 ÷ 8 ＝ 1,875；按天剩 27／40 天 ＝ 2,025
+        await q('update enrollments set effective_from = $2 where id = $1', [e, d(-29)]);
+        await suspend(e, 18); // 錯過 -16、-12
+        const amount = basis === 'sessions' ? 1125 : 1215;
+        expect((await preview(e)).newInvoices).toMatchObject([{ amount }]);
+        // 整批開帳同一個數字
+        await back(e);
+        await alone(klass);
+        expect((await billRun(fx.p1)).body).toMatchObject({ invoicesCreated: 1 });
+        expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([amount]);
       } finally {
         await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
       }
+    });
+
+    it('整期都停權：不開；之後再跑那期整批開帳也不開', async () => {
+      const { e, klass, student } = await onlyFirst();
+      await q(
+        `delete from attendance_records where student_id = $1
+            and event_id in (select event_id from sessions where class_id = $2 and session_date < $3)`,
+        [student, klass, d(-3)],
+      );
+      await suspend(e, 42);
+      expect((await preview(e)).newInvoices).toEqual([]);
+      expect((await resume(e, [], 0, null)).status).toBe(200);
+      expect(await pauses(e)).toMatchObject([{ resolution: 'reduce' }]);
+      expect(await waivers(e)).toEqual([]);
+      await alone(klass);
+      expect(
+        (await send('/api/billing-runs/preview', { billingPeriodId: fx.p1 })).body,
+      ).toMatchObject({ students: 0 });
+      expect((await billRun(fx.p1)).body).toMatchObject({ invoicesCreated: 0 });
+      expect(await billsIn(e, fx.p1)).toEqual([]);
+    });
+
+    it('還沒排課、數不出堂：只停一段照原價開並提醒，整期都停不開', async () => {
+      const { e, klass } = await onlyFirst();
+      await q(
+        `delete from attendance_records where event_id in
+           (select event_id from sessions where class_id = $1 and session_date < $2)`,
+        [klass, d(-3)],
+      );
+      await q('delete from sessions where class_id = $1 and session_date < $2', [klass, d(-3)]);
+      await suspend(e, 26);
+      expect((await preview(e)).newInvoices).toEqual([
+        { title: '第一期學費', amount: 3000, uncounted: true },
+      ]);
+      await back(e);
+      await alone(klass);
+      const ask = () => send('/api/billing-runs/preview', { billingPeriodId: fx.p1 });
+      expect((await ask()).body).toMatchObject({
+        tuitionTotal: 3000,
+        suspendedUncounted: [{ studentName: '王小明' }],
+      });
+      await q('update enrollment_pauses set started_at = $2 where enrollment_id = $1', [
+        e,
+        `${d(-42)}T00:00:00+08:00`,
+      ]);
+      expect((await ask()).body).toMatchObject({ students: 0, suspendedUncounted: [] });
+    });
+
+    it('繳費前沒來的不扣：整批開帳照收 3,000', async () => {
+      const { e, klass } = await onlyFirst();
+      await q(
+        `insert into enrollment_pauses (org_id, enrollment_id, kind, ended_at)
+         values ($1, $2, 'unpaid', $3)`,
+        [ctx.orgId, e, `${d(-3)}T00:00:00+08:00`],
+      );
+      await alone(klass);
+      await billRun(fx.p1);
+      expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([3000]);
     });
 
     it('下一期：同班有人開過才一起補開；沒人開過就留給整批開帳', async () => {
@@ -645,7 +678,7 @@ run('恢復停權（#3455）', () => {
       for (const n of [35, 45]) await session(klass, d(n));
       await bill(e, fx.p1, { paid: 3000 });
       await suspend(e, 10);
-      expect((await preview(e)).newInvoices).toEqual([{ title: '第二期學費', amount: 2250 }]);
+      expect((await preview(e)).newInvoices).toMatchObject([{ title: '第二期學費', amount: 2250 }]);
       const mate = await one(
         `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
          values ($1, $2, $3, 'active', 'period', $4, $5)`,
@@ -660,7 +693,7 @@ run('恢復停權（#3455）', () => {
         ],
       );
       await bill(mate, fx.p3);
-      expect((await preview(e)).newInvoices).toEqual([
+      expect((await preview(e)).newInvoices).toMatchObject([
         { title: '第二期學費', amount: 2250 },
         { title: '第三期學費', amount: 3000 },
       ]);
@@ -673,16 +706,13 @@ run('恢復停權（#3455）', () => {
       const { e } = await setup();
       await bill(e, fx.p1, { paid: 3000 });
       await suspend(e, 10);
-      const [back] = await Promise.all([
-        resume(e, [], 2250),
-        send('/api/billing-runs', { billingPeriodId: fx.p2 }),
-      ]);
-      expect(back.status).toBe(200);
-      await send('/api/billing-runs', { billingPeriodId: fx.p2 });
+      const [res] = await Promise.all([resume(e, [], 2250), billRun(fx.p2)]);
+      expect(res.status).toBe(200);
+      await billRun(fx.p2);
       expect((await billsIn(e, fx.p2)).map((i) => i.total)).toEqual([2250]);
     });
 
-    it('續課還在處理：這期先不開，不收紀錄照寫，之後整批開帳扣得到', async () => {
+    it('續課還在處理：這期先不開，之後整批開帳只收恢復後的課', async () => {
       const { e, student } = await setup();
       await bill(e, fx.p1, { paid: 3000 });
       await suspend(e, 10);
@@ -694,10 +724,65 @@ run('恢復停權（#3455）', () => {
       expect((await preview(e)).newInvoices).toEqual([]);
       expect((await resume(e)).status).toBe(200);
       expect(await billsIn(e, fx.p2)).toEqual([]);
-      expect(await waivers(e)).toMatchObject([{ amount: 750, invoice_id: null }]);
       await q('delete from renewal_requests where id = $1', [request]);
-      await send('/api/billing-runs', { billingPeriodId: fx.p2 });
+      await billRun(fx.p2);
       expect((await billsIn(e, fx.p2)).map((i) => i.total)).toEqual([2250]);
+    });
+  });
+
+  describe('恢復之後那張帳單作廢', () => {
+    const voidIt = async (inv: string, body: Record<string, unknown> = {}) => {
+      const res = await send(`/api/invoices/${inv}/void`, { reason: '開錯', ...body });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return res.body;
+    };
+    /** 重開只在作廢後會有待繳費的報名沒帳單時才有得選：同一張再掛一班待繳費的 1,000 */
+    const addPending = async (inv: string, student: string) => {
+      const klass = await one(
+        'insert into classes (org_id, campus_id, course_id, name, max_students) values ($1, $2, $3, $4, 20)',
+        [ctx.orgId, fx.campus, fx.course, `班${Math.random()}`],
+      );
+      const e = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
+         values ($1, $2, $3, 'pending_payment', 'period', $4, $5)`,
+        [ctx.orgId, klass, student, fx.template, day],
+      );
+      await q(
+        "insert into invoice_items (invoice_id, type, enrollment_id, amount, billing_period_id) values ($1, 'tuition', $2, 1000, $3)",
+        [inv, e, fx.p1],
+      );
+    };
+    const reopen = { pending: { kind: 'reopen' } };
+
+    it.each([
+      [500, 1500],
+      [null, 3000],
+    ])('填 %s、作廢沒重開、再跑整批開帳：%i', async (amount, again) => {
+      const { e } = await onlyFirst();
+      const inv = await bill(e, fx.p1);
+      await suspend(e);
+      expect((await resume(e, [[inv, amount]])).status).toBe(200);
+      await voidIt(inv);
+      await billRun(fx.p1);
+      expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([again]);
+    });
+
+    it('作廢重開照抄：少收過的仍是 2,500；開帳時扣過停權的仍是 1,500，不再扣一次', async () => {
+      const a = await onlyFirst();
+      const inv = await bill(a.e, fx.p1);
+      await suspend(a.e);
+      expect((await resume(a.e, [[inv, 500]])).status).toBe(200);
+      await addPending(inv, a.student);
+      await voidIt(inv, reopen);
+      expect((await billsIn(a.e, fx.p1)).map((i) => i.total)).toEqual([2500 + 1000]);
+
+      const b = await onlyFirst();
+      await suspend(b.e);
+      expect((await resume(b.e, [], 1500)).status).toBe(200);
+      const [opened] = await billsIn(b.e, fx.p1);
+      await addPending(opened!.id, b.student);
+      await voidIt(opened!.id, reopen);
+      expect((await billsIn(b.e, fx.p1)).map((i) => i.total)).toEqual([1500 + 1000]);
     });
   });
 
@@ -712,7 +797,7 @@ run('恢復停權（#3455）', () => {
     await suspend(e);
     // 上過 4 堂；停權那幾堂不扣
     expect(await preview(e)).toMatchObject({ invoices: [], newInvoices: [], packRemaining: 5 });
-    expect((await resume(e)).status).toBe(200);
+    expect((await resume(e, [], 0, null)).status).toBe(200);
     expect(await pauses(e)).toMatchObject([{ resolution: 'no_reduce' }]);
     expect(await waivers(e)).toEqual([]);
   });

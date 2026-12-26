@@ -38,41 +38,57 @@
             >
           </div>
           <p class="m-0 text-base text-zinc-900">
-            錯過 {{ row.invoice.sessions.length }} 堂，{{ money(row.missed) }}
+            停權期間錯過 {{ row.invoice.dates.length }} 堂：{{ row.dates }}
           </p>
-          <p class="m-0 text-sm text-zinc-600">{{ row.dates }}</p>
-          @if (row.options.length > 0) {
-            <div
-              class="grid gap-2 wide:grid-flow-col wide:auto-cols-fr"
-              role="radiogroup"
-              [attr.aria-label]="row.invoice.title + '，錯過的課怎麼處理'"
-            >
-              @for (opt of row.options; track opt.value) {
-                <label [class]="pillClass">
-                  <input
-                    type="radio"
-                    class="m-0 accent-zinc-900"
-                    [name]="'resume-' + row.invoice.id"
-                    [value]="opt.value"
-                    [checked]="row.picked?.value === opt.value"
-                    (change)="choose(row.invoice.id, opt.value)"
-                  />{{ opt.label }}
-                </label>
-              }
+          <div
+            class="grid gap-2 wide:grid-flow-col wide:auto-cols-fr"
+            role="radiogroup"
+            [attr.aria-label]="row.invoice.title + '，錯過的課怎麼處理'"
+          >
+            @for (opt of row.options; track opt.value) {
+              <label [class]="pillClass">
+                <input
+                  type="radio"
+                  class="m-0 accent-zinc-900"
+                  [name]="'resume-' + row.invoice.id"
+                  [value]="opt.value"
+                  [checked]="row.choice === opt.value"
+                  (change)="choose(row.invoice.id, opt.value)"
+                />{{ opt.label }}
+              </label>
+            }
+          </div>
+          @if (row.choice === 'reduce') {
+            <div class="flex flex-col gap-1">
+              <label
+                class="text-md font-semibold text-zinc-700"
+                [attr.for]="'resume-amount-' + row.invoice.id"
+                >{{ row.verb }}多少元</label
+              >
+              <input
+                [id]="'resume-amount-' + row.invoice.id"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                [max]="row.invoice.max"
+                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
+                [attr.aria-invalid]="row.invalid"
+                [attr.aria-describedby]="'resume-effect-' + row.invoice.id"
+                [ngModel]="row.typed"
+                (ngModelChange)="setAmount(row.invoice.id, $event)"
+              />
             </div>
-            <p class="m-0 text-sm text-zinc-700" aria-live="polite" data-testid="resume-effect">
-              @if (row.picked; as picked) {
-                帳單會是 {{ money(picked.newTotal)
-                }}{{ picked.refundable > 0 ? '，可以退 ' + money(picked.refundable) : '' }}
-              } @else {
-                請選一個
-              }
-            </p>
-          } @else {
-            <p class="m-0 text-sm text-error-700" role="alert">
-              減掉之後帳單會變成負數，請先到帳單調整，再回來恢復。
-            </p>
           }
+          <p
+            class="m-0 text-sm"
+            [class]="row.invalid ? 'text-error-700' : 'text-zinc-700'"
+            aria-live="polite"
+            data-testid="resume-effect"
+            [id]="'resume-effect-' + row.invoice.id"
+          >
+            {{ row.effect }}
+          </p>
         </section>
       } @empty {
         @if (current.packRemaining !== null) {
@@ -80,21 +96,21 @@
             還剩 {{ current.packRemaining }} 堂，停權期間沒有扣。
           </p>
         } @else if (current.newInvoices.length === 0) {
-          <p class="m-0 text-base text-zinc-900">沒有要減或退的課。</p>
+          <p class="m-0 text-base text-zinc-900">沒有要少收或退費的課。</p>
         }
       }
 
-      @if (rows().length > 0) {
-        <p class="m-0 text-sm text-zinc-600">
-          要多退少退，到帳單加折扣或補收。{{
-            willRefund() ? '這裡不會直接退錢，恢復後請到帳單記退費。' : ''
-          }}
-        </p>
+      @if (willRefund()) {
+        <p class="m-0 text-sm text-zinc-600">這裡不會直接退錢，恢復後請到帳單記退費。</p>
       }
 
       @for (item of current.newInvoices; track item.title) {
         <p class="m-0 text-base text-zinc-900">
-          會補開 {{ item.title }} {{ money(item.amount) }}，錯過的課不收。
+          會補開 {{ item.title }} {{ money(item.amount) }}，{{
+            item.uncounted
+              ? '這期還沒排課，算不出停權幾堂，照原價開；要少收請到帳單改。'
+              : '只收恢復後的課。'
+          }}
         </p>
       }
       @if (current.cancelledMeals > 0) {
@@ -103,11 +119,9 @@
         </p>
       }
 
-      @if (showNote()) {
+      @if (rows().length > 0) {
         <section class="flex flex-col gap-1">
-          <label class="text-md font-semibold text-zinc-700" for="resume-note">{{
-            noteRequired() ? '不退的原因（必填）' : '不減的原因'
-          }}</label>
+          <label class="text-md font-semibold text-zinc-700" for="resume-note">原因（必填）</label>
           <textarea
             id="resume-note"
             pTextarea

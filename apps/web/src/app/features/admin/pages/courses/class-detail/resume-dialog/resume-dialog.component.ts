@@ -4,12 +4,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TextareaModule } from 'primeng/textarea';
 
-import {
-  EnrollmentsService,
-  type Enrollment,
-  type ResumeChoice,
-  type ResumePlan,
-} from '@core/enrollments.service';
+import { EnrollmentsService, type Enrollment, type ResumePlan } from '@core/enrollments.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { shortDate } from '@shared/utils/schedule-effective.util';
@@ -24,7 +19,9 @@ type ApiError = { error?: { code?: string; message?: string } } | null;
 
 const money = (n: number): string => `${n.toLocaleString('en-US')} 元`;
 
-/** 恢復停權的視窗（#3455）：錯過的課還沒繳的減不減、已經繳的退不退，選完才能恢復 */
+type Choice = 'reduce' | 'keep';
+
+/** 恢復停權的視窗（#3455）：列出錯過的課，每張帳單填少收（退）多少或照收，填完才能恢復。系統只做減法 */
 @Component({
   selector: 'app-resume-dialog',
   imports: [
@@ -48,50 +45,53 @@ export class ResumeDialogComponent {
   protected readonly saveError = signal<string | null>(null);
   protected readonly saving = signal(false);
   protected readonly note = signal('');
-  private readonly picks = signal<Readonly<Record<string, ResumeChoice>>>({});
+  private readonly choices = signal<Readonly<Record<string, Choice>>>({});
+  private readonly amounts = signal<Readonly<Record<string, number | null>>>({});
 
   protected readonly rows = computed(() =>
     (this.plan()?.invoices ?? []).map((invoice) => {
-      const refund = invoice.options.find((o) => o.value === 'refund');
-      // 還沒繳的預設從帳單減；要不要退沒有預設，一定要有人選
-      const value =
-        this.picks()[invoice.id] ??
-        (invoice.options.some((o) => o.value === 'reduce') ? 'reduce' : null);
+      const { id, total, paid, max } = invoice;
+      const cleared = paid >= total;
+      const verb = cleared ? '退' : '少收';
+      // 沒有預設：照收還是少收，一定要有人選
+      const choice = this.choices()[id] ?? null;
+      const typed = this.amounts()[id] ?? null;
+      const valid = typed !== null && Number.isInteger(typed) && typed > 0 && typed <= max;
+      const amount = choice === 'reduce' && valid ? typed : null;
+      const left = total - (amount ?? 0);
+      const refund = amount === null ? 0 : Math.max(0, paid - left);
+      const invalid = choice === 'reduce' && typed !== null && !valid;
       return {
         invoice,
-        dates: invoice.sessions.map((s) => shortDate(s.date)).join('、'),
-        missed: invoice.sessions.reduce((sum, s) => sum + s.amount, 0),
-        picked: invoice.options.find((o) => o.value === value) ?? null,
-        options: invoice.options.map((o) => ({
-          value: o.value,
-          label:
-            o.value === 'reduce'
-              ? '從帳單減掉'
-              : o.value === 'no_reduce'
-                ? '不減'
-                : o.value === 'refund'
-                  ? `退 ${money(refund!.refundable)}`
-                  : '不退',
-        })),
+        verb,
+        choice,
+        typed,
+        amount,
+        refund,
+        invalid,
+        ready: choice === 'keep' || amount !== null,
+        dates: invoice.dates.map((d) => shortDate(d)).join('、'),
+        options: [
+          { value: 'reduce' as const, label: `${verb}一部分` },
+          { value: 'keep' as const, label: cleared ? '不退' : '全部照收' },
+        ],
+        effect:
+          choice === null
+            ? '請選一個'
+            : choice === 'reduce' && amount === null
+              ? `請填 1 到 ${max.toLocaleString('en-US')} 的整數`
+              : `帳單會是 ${money(left)}` +
+                (amount !== null && paid > 0 ? `，這次退 ${money(refund)}` : ''),
       };
     }),
   );
-  /** 有選「不退」要填原因，選「不減」可以不填 */
-  protected readonly noteRequired = computed(() =>
-    this.rows().some((r) => r.picked?.value === 'no_refund'),
-  );
-  protected readonly showNote = computed(
-    () => this.noteRequired() || this.rows().some((r) => r.picked?.value === 'no_reduce'),
-  );
-  protected readonly willRefund = computed(() =>
-    this.rows().some((r) => (r.picked?.refundable ?? 0) > 0),
-  );
+  protected readonly willRefund = computed(() => this.rows().some((r) => r.refund > 0));
   protected readonly canSubmit = computed(
     () =>
       this.plan() !== null &&
       !this.saving() &&
-      this.rows().every((r) => r.picked !== null) &&
-      (!this.noteRequired() || this.note().trim() !== ''),
+      this.rows().every((r) => r.ready) &&
+      (this.rows().length === 0 || this.note().trim() !== ''),
   );
 
   protected readonly pillClass =
@@ -107,7 +107,8 @@ export class ResumeDialogComponent {
     this.loadError.set(null);
     this.service.resumePlan(this.target.id).subscribe({
       next: ({ data }) => {
-        this.picks.set({});
+        this.choices.set({});
+        this.amounts.set({});
         this.plan.set(data);
       },
       error: (err: ApiError) =>
@@ -115,8 +116,12 @@ export class ResumeDialogComponent {
     });
   }
 
-  protected choose(invoiceId: string, choice: ResumeChoice): void {
-    this.picks.update((p) => ({ ...p, [invoiceId]: choice }));
+  protected choose(invoiceId: string, choice: Choice): void {
+    this.choices.update((c) => ({ ...c, [invoiceId]: choice }));
+  }
+
+  protected setAmount(invoiceId: string, amount: number | null): void {
+    this.amounts.update((a) => ({ ...a, [invoiceId]: amount }));
   }
 
   protected submit(): void {
@@ -126,13 +131,15 @@ export class ResumeDialogComponent {
     this.saveError.set(null);
     this.service
       .resume(this.target.id, {
-        invoices: this.rows().map(({ invoice, picked }) => ({
+        invoices: this.rows().map(({ invoice, amount }) => ({
           id: invoice.id,
-          choice: picked!.value,
-          waived: picked!.waived,
+          amount,
+          total: invoice.total,
+          paid: invoice.paid,
+          dates: invoice.dates,
         })),
         newInvoicesTotal: plan.newInvoices.reduce((sum, i) => sum + i.amount, 0),
-        note: this.showNote() ? this.note().trim() || null : null,
+        note: this.rows().length > 0 ? this.note().trim() : null,
       })
       .subscribe({
         next: ({ data }) => this.ref.close({ refundable: data.refundable } satisfies ResumeResult),

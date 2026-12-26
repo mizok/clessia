@@ -131,8 +131,6 @@ export function fakeBillingPool(opts: {
           .map((ii) => ({ id: ii['id'] })),
       };
     }
-    // 不收的堂（#3455）：金額與條件由 billing-run-waivers-3455 契約對真 Postgres 驗
-    if (sql.includes('from public.session_waivers')) return { rows: [] };
     if (sql.includes('for update')) return { rows: [] };
     if (sql.includes('insert into public.invoices')) {
       const [orgId, studentId, issuedAt, dueDate, note, userId] = params;
@@ -317,6 +315,8 @@ export function fakeBillingPool(opts: {
           })),
       };
     }
+    // 停權過的報名（#3455）：這裡的替身都沒停過；扣停權的堂由 resume-suspension-3455 契約對真 Postgres 驗
+    if (sql.includes('from public.enrollment_pauses')) return { rows: [] };
     throw new Error(`fake pool：認不得的語句：${sql.trim().slice(0, 80)}`);
   };
 

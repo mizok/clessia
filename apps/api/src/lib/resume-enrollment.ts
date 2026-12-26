@@ -4,27 +4,21 @@ import { planTuitionItems, type PlannedTuitionItem } from './billing-run';
 import { pendingRenewalStudentsViaSql } from './billing-run-sql';
 import { billStudent, NothingToBill } from './billing-run-write';
 import type { Queryable } from './identity-sql';
-import { payableSessions, periodSessions, type PeriodSession } from './period-sessions';
+import { payableSessions, periodSessions } from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, type DateRange, type ProrationBasis } from './proration';
-import {
-  pauseResolution,
-  resumeOptions,
-  waivedSessions,
-  type ResumeChoice,
-  type ResumeInvoice,
-} from './resume-charges';
-import { currentEnrollmentSql, pausedOnSessionSql } from './session-roster';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
-import { wholeShares } from './session-waivers';
+import { currentEnrollmentSql } from './session-roster';
+import { classFeeLeft, splitAmount } from './session-waivers';
+import { countSuspended, suspensionMisses } from './suspension-misses';
 import { addDaysToDateString } from './taipei-date';
-import { deduct, fullyWaived, type ChargedTuition } from './waiver-deduction';
 import { lockForWithdrawal, readEnrollment } from './withdraw-settlement';
 
 /**
- * 恢復停權（#3455，設計 kb/wiki/architecture/resume-suspension.md）：停權錯過的課，還沒繳的從帳單減、
- * 已經繳的選退或不退；停權期間漏開的帳單當場補開。改狀態、決定、每堂的「不收」紀錄、帳單同一筆交易。
+ * 恢復停權（#3455，設計 kb/wiki/architecture/resume-suspension.md）：已經開的帳單列出錯過哪幾堂，少收或退多少
+ * 由有財務管理權限的人填，系統只做減法、守上限（擁有者 2026-12-27）；停權期間漏開的帳單當場補開，只收恢復後的課。
+ * 改狀態、決定、每堂的「不收」紀錄、帳單同一筆交易。
  *
  * 試算（`planResume`）與真的恢復走同一支；恢復時鎖住之後重算，跟行政看到的不一樣就不寫。
  */
@@ -45,25 +39,47 @@ interface MissedSession {
   readonly sessionId: string;
   readonly pauseId: string;
   readonly date: string;
-  readonly amount: number;
 }
 
 interface InvoicePlan {
   readonly id: string;
   readonly title: string;
-  readonly charges: ResumeInvoice;
+  /** 帳單現在的總額（整張，不只這一班：有沒有多繳看整張） */
+  readonly total: number;
+  /** 已繳淨額（收款 − 退費） */
+  readonly paid: number;
+  /** 最多少收多少：這班在這張帳單剩下的學費 */
+  readonly max: number;
   readonly sessions: readonly MissedSession[];
-  readonly choices: ReturnType<typeof resumeOptions>;
 }
 
 interface NewInvoicePlan {
   readonly title: string;
   readonly periodMonth: string | null;
   readonly billingPeriodId: string | null;
-  readonly tuition: PlannedTuitionItem & ChargedTuition;
-  readonly missed: readonly MissedSession[];
-  /** 扣掉不收之後的金額；`null`＝這期不開（整期都不收，或續課還在處理） */
-  readonly amount: number | null;
+  /** `null`＝這期不開（整期都停權，或續課還在處理） */
+  readonly tuition: PlannedTuitionItem | null;
+  /** 這期還沒排課、數不出停幾堂：照原價開，財務自己看 */
+  readonly uncounted: boolean;
+  readonly pauseIds: readonly string[];
+}
+
+/** 一張帳單最後怎麼處理。存進 `enrollment_pauses.resolution` */
+export type ResumeChoice = 'reduce' | 'no_reduce' | 'refund' | 'no_refund';
+
+/** 填了金額看減完有沒有多繳；沒填看這張繳清了沒 */
+export function choiceOf(
+  invoice: { readonly total: number; readonly paid: number },
+  amount: number | null,
+): ResumeChoice {
+  if (amount === null) return invoice.paid >= invoice.total ? 'no_refund' : 'no_reduce';
+  return invoice.paid > invoice.total - amount ? 'refund' : 'reduce';
+}
+
+/** 一段停權存一個值：有退就退，其次減；沒有錯過的課或堂數制是 `no_reduce`，不留空 */
+export function pauseResolution(choices: readonly ResumeChoice[]): ResumeChoice {
+  const order: readonly ResumeChoice[] = ['refund', 'reduce', 'no_refund'];
+  return order.find((c) => choices.includes(c)) ?? 'no_reduce';
 }
 
 export interface ResumePlan {
@@ -81,10 +97,6 @@ export interface ResumePlan {
 
 type ResumeError = 'not-found' | 'not-suspended' | 'too-much' | 'changed' | 'note-required';
 type Failed = { readonly ok: false; readonly reason: ResumeError };
-
-/** 還沒決定的停權段。還停著的那段算到現在：已經下課的才算錯過 */
-const UNDECIDED_SQL = `(select ep.id, ep.enrollment_id, ep.started_at, coalesce(ep.ended_at, now()) as ended_at
-    from public.enrollment_pauses ep where ep.kind = 'suspended' and ep.resolution is null)`;
 
 interface Period {
   readonly periodMonth: string | null;
@@ -120,7 +132,7 @@ export async function planResume(
   const pauseIds = (pauses as Array<{ id: string; since: string }>).map((p) => p.id);
   const since = (pauses[0] as { since: string } | undefined)?.since ?? today;
 
-  /** 這期要付的堂、錯過的、已經有「不收」紀錄的 */
+  /** 這期排了幾堂、這位要付哪幾堂 */
   const inPeriod = async (
     range: DateRange,
     from: string,
@@ -142,7 +154,7 @@ export async function planResume(
       },
       range,
     ).filter((s) => s.payable);
-    return { total: all.length, payable, ...(await readMissed(db, input, payable)) };
+    return { total: all.length, payable };
   };
 
   // ── 已經開的帳單 ───────────────────────────────────────────
@@ -167,28 +179,25 @@ export async function planResume(
         item.billed_to ?? enrollment.effective_to,
         enrollment.last_day_until,
       );
-      if (found.missed.length === 0) continue;
+      const missed = (
+        await suspensionMisses(db, orgId, [{ enrollmentId, sessions: found.payable }])
+      ).filter((m) => m.toAsk);
+      if (missed.length === 0) continue;
       titles.push(period.title);
-      const shares = wholeShares(
-        item.fee,
-        found.payable.length,
-        found.waivedWhole,
-        found.missed.length,
-      );
-      sessions.push(...found.missed.map((m, i) => ({ ...m, amount: shares[i]! })));
+      sessions.push(...missed);
     }
     if (sessions.length === 0) continue;
-    const charges = {
-      total: mine[0]!.total,
-      paid: mine[0]!.paid,
-      missed: sessions.map((s) => s.amount),
-    };
     invoices.push({
       id: invoiceId,
       title: titles.join('、'),
-      charges,
-      sessions,
-      choices: resumeOptions(charges),
+      total: mine[0]!.total,
+      paid: mine[0]!.paid,
+      // 整張有大折扣時，這班剩的可能比整張還多：帳單總額不能變負
+      max: Math.max(
+        0,
+        Math.min(mine[0]!.total, await classFeeLeft(db, { orgId, invoiceId, enrollmentId })),
+      ),
+      sessions: sessions.sort((a, b) => a.date.localeCompare(b.date)),
     });
   }
 
@@ -206,6 +215,22 @@ export async function planResume(
       to,
       enrollment.last_day_until,
     );
+    const suspended = (
+      await countSuspended(db, orgId, [
+        {
+          enrollmentId,
+          total: found.total,
+          payable: found.payable,
+          active: {
+            start:
+              enrollment.billable_from > period.range.start
+                ? enrollment.billable_from
+                : period.range.start,
+            end: to && to < period.range.end ? to : period.range.end,
+          },
+        },
+      ])
+    ).get(enrollmentId)!;
     const [tuition] = planTuitionItems(
       [
         {
@@ -216,6 +241,7 @@ export async function planResume(
           effectiveFrom: enrollment.billable_from,
           effectiveTo: to,
           sessions: { total: found.total, payable: found.payable.length },
+          suspended,
           classEndDate: enrollment.class_end,
         },
       ],
@@ -223,25 +249,11 @@ export async function planResume(
       period.range,
       head.basis,
     );
-    if (!tuition) continue;
-    const shares = wholeShares(
-      tuition.amount,
-      found.payable.length,
-      found.waivedWhole,
-      found.missed.length,
-    );
-    const missed = found.missed.map((m, i) => ({ ...m, amount: shares[i]! }));
-    const charged = { ...tuition, chargedSessionIds: found.payable.map((s) => s.sessionId) };
-    const waivers = [
-      ...found.unbilledWaivers,
-      ...missed.map((m) => ({ id: m.sessionId, amount: m.amount, whole: m.amount > 0 })),
-    ];
-    const deduction = deduct(charged, waivers);
     newInvoices.push({
       ...period,
-      tuition: charged,
-      missed,
-      amount: renewing || fullyWaived(charged, deduction) ? null : tuition.amount - deduction.total,
+      tuition: renewing ? null : (tuition ?? null),
+      uncounted: suspended.uncounted === 'part',
+      pauseIds: suspended.misses.filter((m) => m.toAsk).map((m) => m.pauseId),
     });
   }
 
@@ -320,8 +332,6 @@ interface TuitionRow {
   readonly period_start: string | null;
   readonly period_end: string | null;
   readonly billed_to: string | null;
-  /** 這筆學費加上跟著這班的折扣、補收；不含「不收」寫的明細、教材、餐費 */
-  readonly fee: number;
   readonly total: number;
   readonly paid: number;
 }
@@ -338,33 +348,24 @@ const periodOf = (r: TuitionRow): Period | null =>
         }
       : null;
 
-/** 這筆報名還有效的學費明細，一期一列。同一張有兩期的，折扣照學費比例分 */
+/** 這筆報名還有效的學費明細，一期一列 */
 async function readTuition(db: Queryable, input: ResumeKey): Promise<TuitionRow[]> {
   const { rows } = await db.query(
     `with bill as (
        select i.id, i.issued_at, i.created_at,
               (select coalesce(sum(amount), 0) from public.invoice_items where invoice_id = i.id)::int as total,
               (select coalesce(sum(case when kind = 'refund' then -amount else amount end), 0)
-                 from public.payment_records where invoice_id = i.id)::int as paid,
-              -- 只有這班的帳單，沒指名的折扣也算這班的（同退班結算）
-              not exists (select 1 from public.invoice_items o
-                           where o.invoice_id = i.id and o.type <> 'adjustment'
-                             and o.enrollment_id is distinct from $2::uuid) as alone
+                 from public.payment_records where invoice_id = i.id)::int as paid
          from public.invoices i
         where i.org_id = $1::uuid and i.voided_at is null
           and exists (select 1 from public.invoice_items ii
                        where ii.invoice_id = i.id and ii.enrollment_id = $2::uuid and ii.type = 'tuition'))
-     select b.id as invoice_id, b.total, b.paid, ii.amount::int as amount,
+     select b.id as invoice_id, b.total, b.paid,
             ii.period_month::text as period_month, ii.billing_period_id,
             bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
             (select w.last_day::text from public.enrollment_withdrawal_plans w
               where w.enrollment_id = $2::uuid and w.created_at <= b.created_at
-                and (w.ended_at is null or w.ended_at > b.created_at) limit 1) as billed_to,
-            (select coalesce(sum(a.amount), 0) from public.invoice_items a
-              where a.invoice_id = b.id and a.type = 'adjustment'
-                and a.waiver_role is null and a.refund_action_id is null
-                and (a.enrollment_id = $2::uuid or (a.enrollment_id is null and b.alone)))::int as adjust,
-            (sum(ii.amount) over (partition by b.id))::int as tuition_total
+                and (w.ended_at is null or w.ended_at > b.created_at) limit 1) as billed_to
        from bill b
        join public.invoice_items ii
          on ii.invoice_id = b.id and ii.type = 'tuition' and ii.enrollment_id = $2::uuid
@@ -372,17 +373,7 @@ async function readTuition(db: Queryable, input: ResumeKey): Promise<TuitionRow[
       order by coalesce(ii.period_month, bp.start_date), b.issued_at, b.id, ii.id`,
     [input.orgId, input.enrollmentId],
   );
-  return (
-    rows as Array<
-      Omit<TuitionRow, 'fee'> & { amount: number; adjust: number; tuition_total: number }
-    >
-  ).map(({ amount, adjust, tuition_total, ...r }) => ({
-    ...r,
-    fee: Math.max(
-      0,
-      amount + (tuition_total > 0 ? Math.round((adjust * amount) / tuition_total) : 0),
-    ),
-  }));
+  return rows as TuitionRow[];
 }
 
 /** 停權那期到今天這期還沒開過學費的；下一期同班有人開過的也算（整批開帳已經跳過他了） */
@@ -437,59 +428,6 @@ async function unbilledPeriods(
   return rows.length > 0 ? open : open.filter((p) => p !== next);
 }
 
-async function readMissed(db: Queryable, input: ResumeKey, payable: readonly PeriodSession[]) {
-  const { rows: waiverRows } = await db.query(
-    // 收班留下、現在沒有從帳單減掉的不算問過：是系統寫的，不是有人決定（`writeWaivers` 會接手那一列）
-    `select id, session_id, amount, whole, invoice_id from public.session_waivers
-      where org_id = $1::uuid and enrollment_id = $2::uuid and session_id = any($3::uuid[])
-        and not (source = 'class_end' and (invoice_id is null or amount = 0)) order by id`,
-    [input.orgId, input.enrollmentId, payable.map((s) => s.sessionId)],
-  );
-  const waivers = waiverRows as Array<{
-    id: string;
-    session_id: string;
-    amount: number;
-    whole: boolean;
-    invoice_id: string | null;
-  }>;
-  // 有紀錄的（金額 0 也是）問過了，不再列
-  const asked = new Set(waivers.map((w) => w.session_id));
-  const left = payable.filter((s) => !asked.has(s.sessionId));
-  // 看實際上課那堂：停課已補的看補課；停課沒補的看停掉那堂（停課名單不列停權的人，這裡要列）
-  const { rows } = await db.query(
-    `select s.id,
-            array(select u.id from ${UNDECIDED_SQL} u
-                   where u.enrollment_id = e.id
-                     and ${pausedOnSessionSql('(select u.enrollment_id, u.started_at, u.ended_at)')}) as pauses
-       from public.sessions s
-       join public.enrollments e on e.id = $2::uuid and e.org_id = s.org_id
-      where s.org_id = $1::uuid and s.id = any($3::uuid[])
-        and (s.status = 'cancelled' or not exists (
-              select 1 from public.attendance_records ar
-               where ar.event_id = s.event_id and ar.student_id = e.student_id
-                 and ar.status = 'present'))`,
-    [input.orgId, input.enrollmentId, left.map((s) => s.takenSessionId ?? s.sessionId)],
-  );
-  const pauseOf = new Map(
-    (rows as Array<{ id: string; pauses: string[] }>)
-      .filter((r) => r.pauses.length > 0)
-      .map((r) => [r.id, r.pauses[0]!]),
-  );
-  return {
-    missed: left
-      .flatMap((s) => {
-        const pauseId = pauseOf.get(s.takenSessionId ?? s.sessionId);
-        return pauseId
-          ? [{ sessionId: s.sessionId, pauseId, date: s.actualDate ?? s.originalDate }]
-          : [];
-      })
-      .sort((a, b) => a.date.localeCompare(b.date)),
-    /** 已經整堂免的堂數：每堂金額從第幾堂接著分 */
-    waivedWhole: waivers.filter((w) => w.whole && w.amount > 0).length,
-    unbilledWaivers: waivers.filter((w) => w.invoice_id === null),
-  };
-}
-
 async function packRemaining(
   db: Queryable,
   input: ResumeKey,
@@ -511,31 +449,25 @@ async function packRemaining(
   );
 }
 
-/** 選這個的話，從帳單減多少、減完剩多少、可以退多少 */
-export function optionOf(charges: ResumeInvoice, value: ResumeChoice) {
-  const waived = waivedSessions(charges, value).reduce((n, w) => n + w.amount, 0);
-  const newTotal = charges.total - waived;
-  return { value, waived, newTotal, refundable: Math.max(0, charges.paid - newTotal) };
-}
+/** 要讓人填的帳單；這班已經沒有學費可以少收的（免費生、全部減掉了）不問 */
+export const invoicesToAsk = (plan: ResumePlan) => plan.invoices.filter((i) => i.max > 0);
 
-/** 要讓人選的帳單；每堂 0 元（免費生）的不問 */
-export const invoicesToAsk = (plan: ResumePlan) =>
-  plan.invoices.filter((i) => i.choices === 'too-much' || i.choices.length > 0);
-
-/** 會補開的帳單，扣掉不收之後的金額 */
+/** 會補開的帳單，只收恢復後的課 */
 export const invoicesToOpen = (plan: ResumePlan) =>
   plan.newInvoices.flatMap((i) =>
-    i.amount === null ? [] : [{ title: i.title, amount: i.amount }],
+    i.tuition ? [{ title: i.title, amount: i.tuition.amount, uncounted: i.uncounted }] : [],
   );
 
 export interface ResumeRequest extends ResumeKey {
   readonly userId: string;
   readonly note: string | null;
-  /** `waived`、`newInvoicesTotal`＝畫面上看到的金額 */
+  /** `amount`＝少收（退）多少，`null`＝全部照收；其餘三個與 `newInvoicesTotal` 是畫面上看到的 */
   readonly invoices: ReadonlyArray<{
     readonly id: string;
-    readonly choice: ResumeChoice;
-    readonly waived: number;
+    readonly amount: number | null;
+    readonly total: number;
+    readonly paid: number;
+    readonly dates: readonly string[];
   }>;
   readonly newInvoicesTotal: number;
 }
@@ -545,7 +477,7 @@ export interface Resumed {
   readonly studentId: string;
   readonly classId: string;
   readonly refundable: number;
-  readonly invoices: ReadonlyArray<{ id: string; choice: ResumeChoice; waived: number }>;
+  readonly invoices: ReadonlyArray<{ id: string; choice: ResumeChoice; amount: number }>;
   readonly opened: number;
 }
 
@@ -556,25 +488,26 @@ export function resumeEnrollment(pool: Pool, input: ResumeRequest): Promise<Resu
     if (!planned.ok) return planned;
     const { plan } = planned;
     const asked = invoicesToAsk(plan);
-    if (asked.some((i) => i.choices === 'too-much')) return { ok: false, reason: 'too-much' };
     const picks = new Map(input.invoices.map((i) => [i.id, i]));
     const opened = invoicesToOpen(plan).reduce((n, i) => n + i.amount, 0);
     const same =
       picks.size === input.invoices.length &&
       picks.size === asked.length &&
       asked.every((i) => {
-        const pick = picks.get(i.id);
+        const seen = picks.get(i.id);
         return (
-          pick !== undefined &&
-          i.choices.includes(pick.choice) &&
-          optionOf(i.charges, pick.choice).waived === pick.waived
+          seen !== undefined &&
+          seen.total === i.total &&
+          seen.paid === i.paid &&
+          seen.dates.join() === i.sessions.map((s) => s.date).join()
         );
       }) &&
       opened === input.newInvoicesTotal;
     if (!same) return { ok: false, reason: 'changed' };
-    if (input.invoices.some((i) => i.choice === 'no_refund') && !input.note) {
-      return { ok: false, reason: 'note-required' };
+    if (asked.some((i) => (picks.get(i.id)!.amount ?? 0) > i.max)) {
+      return { ok: false, reason: 'too-much' };
     }
+    if (asked.length > 0 && !input.note) return { ok: false, reason: 'note-required' };
 
     // 先改狀態，觸發器才會寫上這段的結束時間；結束了才能記決定（DB 的 CHECK）
     await db.query(
@@ -585,28 +518,22 @@ export function resumeEnrollment(pool: Pool, input: ResumeRequest): Promise<Resu
     );
 
     const choicesOf = new Map<string, ResumeChoice[]>(plan.pauseIds.map((id) => [id, []]));
+    const decided: Array<{ id: string; choice: ResumeChoice; amount: number }> = [];
     let refundable = 0;
     for (const invoice of plan.invoices) {
-      const choice = picks.get(invoice.id)?.choice;
-      const waived = choice
-        ? waivedSessions(invoice.charges, choice)
-        : invoice.sessions.map(() => ({ amount: 0, whole: false }));
-      await writeWaivers(db, input, invoice.sessions, waived, invoice.id);
-      if (!choice) continue;
-      refundable += optionOf(invoice.charges, choice).refundable;
+      const pick = picks.get(invoice.id);
+      // 沒問的（這班沒有學費可以少收）不寫：寫 0 會被當成「選過照收」
+      if (!pick) continue;
+      const { amount } = pick;
+      await writeWaivers(db, input, invoice.sessions, amount ?? 0, invoice.id);
+      const choice = choiceOf(invoice, amount);
+      decided.push({ id: invoice.id, choice, amount: amount ?? 0 });
+      if (choice === 'refund') refundable += invoice.paid - (invoice.total - amount!);
       for (const s of invoice.sessions) choicesOf.get(s.pauseId)!.push(choice);
     }
     for (const period of plan.newInvoices) {
-      // 先記不收、帳單欄空著；開單那支會扣掉並回填。整期都不收的不開，留著給之後的整批開帳認
-      await writeWaivers(
-        db,
-        input,
-        period.missed,
-        period.missed.map((m) => ({ amount: m.amount, whole: m.amount > 0 })),
-        null,
-      );
-      for (const s of period.missed) choicesOf.get(s.pauseId)!.push('reduce');
-      if (period.amount !== null) await openInvoice(db, input, plan, period, period.amount);
+      for (const pauseId of period.pauseIds) choicesOf.get(pauseId)!.push('reduce');
+      if (period.tuition) await openInvoice(db, input, plan, period, period.tuition);
     }
     for (const [id, choices] of choicesOf) {
       await db.query(
@@ -620,24 +547,26 @@ export function resumeEnrollment(pool: Pool, input: ResumeRequest): Promise<Resu
       studentId: plan.studentId,
       classId: plan.classId,
       refundable,
-      invoices: input.invoices,
+      invoices: decided,
       opened,
     };
   });
 }
 
-/** 每一堂都寫一列，選不退、不減的金額 0；有帳單的補一筆負明細＝各堂加總 */
+/**
+ * 錯過的每一堂寫一列「不收」紀錄：填的總額平均記到各堂（只給撤回、補收用），全部照收的寫 0；
+ * 有少收的帳單補一筆負明細。帳單作廢後再開，0 的那幾堂照收（`suspensionMisses` 的 `charged`）。
+ * ponytail: 少收的元數比堂數還少時，有幾堂會分到 0；真有人填 3 元再處理
+ */
 async function writeWaivers(
   db: PoolClient,
   input: ResumeRequest,
   sessions: readonly MissedSession[],
-  waived: ReadonlyArray<{ readonly amount: number; readonly whole: boolean }>,
-  invoiceId: string | null,
+  total: number,
+  invoiceId: string,
 ): Promise<void> {
-  if (sessions.length === 0) return;
-  const total = waived.reduce((n, w) => n + w.amount, 0);
   let itemId: string | null = null;
-  if (invoiceId && total > 0) {
+  if (total > 0) {
     const { rows } = await db.query<{ id: string }>(
       `insert into public.invoice_items (invoice_id, enrollment_id, type, amount, note, waiver_role)
        values ($1, $2, 'adjustment', $3, $4, 'waive') returning id`,
@@ -647,12 +576,12 @@ async function writeWaivers(
   }
   const { rows: written } = await db.query(
     `insert into public.session_waivers as w
-       (org_id, enrollment_id, session_id, source, amount, whole, invoice_id, adjustment_item_id, reason, created_by)
-     select $1::uuid, $2::uuid, r.session_id, 'suspension', r.amount, r.whole, $6::uuid,
-            case when r.amount > 0 then $7::uuid end, $8, $9
-       from unnest($3::uuid[], $4::int[], $5::boolean[]) as r(session_id, amount, whole)
+       (org_id, enrollment_id, session_id, source, amount, invoice_id, adjustment_item_id, reason, created_by)
+     select $1::uuid, $2::uuid, r.session_id, 'suspension', r.amount, $5::uuid,
+            case when r.amount > 0 then $6::uuid end, $7, $8
+       from unnest($3::uuid[], $4::int[]) as r(session_id, amount)
      on conflict (enrollment_id, session_id) where session_id is not null do update
-       set source = excluded.source, amount = excluded.amount, whole = excluded.whole,
+       set source = excluded.source, amount = excluded.amount,
            invoice_id = excluded.invoice_id, adjustment_item_id = excluded.adjustment_item_id,
            reason = excluded.reason, created_by = excluded.created_by
        where w.source = 'class_end' and (w.invoice_id is null or w.amount = 0)
@@ -661,8 +590,10 @@ async function writeWaivers(
       input.orgId,
       input.enrollmentId,
       sessions.map((s) => s.sessionId),
-      waived.map((w) => w.amount),
-      waived.map((w) => w.whole),
+      splitAmount(
+        total,
+        sessions.map(() => 1),
+      ),
       invoiceId,
       itemId,
       input.note,
@@ -678,7 +609,7 @@ async function openInvoice(
   input: ResumeRequest,
   plan: ResumePlan,
   period: NewInvoicePlan,
-  expected: number,
+  tuition: PlannedTuitionItem,
 ): Promise<void> {
   try {
     const billed = await billStudent(db, {
@@ -690,12 +621,12 @@ async function openInvoice(
       invoiceNote: NEW_INVOICE_NOTE,
       periodMonth: period.periodMonth,
       billingPeriodId: period.billingPeriodId,
-      tuition: [period.tuition],
+      tuition: [tuition],
       withMeal: false,
       mealThrough: input.today,
     });
     // 說好的金額跟真的開出來的不一樣＝程式錯了，整筆退回
-    if (billed.amount !== expected) throw new Error('RESUME_AMOUNT_MISMATCH');
+    if (billed.amount !== tuition.amount) throw new Error('RESUME_AMOUNT_MISMATCH');
   } catch (err) {
     if (err instanceof NothingToBill) throw new Error('RESUME_AMOUNT_MISMATCH', { cause: err });
     throw err;

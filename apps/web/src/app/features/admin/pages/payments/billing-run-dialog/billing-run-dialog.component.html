@@ -205,6 +205,13 @@
               <p class="m-0">照原價開；要少收的，開完到帳單加一筆「折扣」</p>
             </div>
           }
+          @if (p.suspendedUncounted.length > 0) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="run-suspended">
+              {{
+                uncountedNames(p)
+              }}停權過，但還沒排課，算不出停幾堂；照原價開，要少收請開完到帳單改
+            </p>
+          }
           @if (p.skipped.length > 0) {
             <p class="m-0 text-sm text-zinc-700">
               {{ p.skipped.length }} 位續課異動處理中，這次先不開：{{ skippedNames(p) }}

@@ -49,6 +49,43 @@ export function repriceWaivers(input: {
   return { rows, total: rows.reduce((n, r) => n + r.amount, 0) };
 }
 
+/**
+ * 把財務填的總額照權重拆開（勾的堂各 1；堂數制各包＝退的堂數）：各份無條件捨去，零頭放最後一份，
+ * 加總剛好等於總額。只給撤回與補收用，不當每堂單價。
+ */
+export function splitAmount(total: number, weights: readonly number[]): number[] {
+  const sum = weights.reduce((n, w) => n + w, 0);
+  const out = weights.map((w) => (sum > 0 ? Math.floor((total * w) / sum) : 0));
+  if (out.length > 0) out[out.length - 1]! += total - out.reduce((n, a) => n + a, 0);
+  return out;
+}
+
+/**
+ * 這班在這張帳單還剩的學費（少收的上限，擁有者 12-27「不超過這班在這張帳單剩下的學費」）：
+ * 學費或堂數包＋跟著這班的折扣補收＋已經少收、補收的明細。沒指名班的折扣只在這張只有這班時算
+ * （同 withdraw-settlement readInvoices）；教材、餐費、退教材寫的負明細不算。
+ */
+export async function classFeeLeft(
+  db: Queryable,
+  input: { orgId: string; invoiceId: string; enrollmentId: string },
+): Promise<number> {
+  const { rows } = await db.query(
+    `select coalesce(sum(ii.amount), 0)::int as n
+       from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
+      where i.org_id = $1::uuid and ii.invoice_id = $2::uuid
+        and ((ii.enrollment_id = $3::uuid
+              and (ii.type in ('tuition', 'session_pack')
+                   or (ii.type = 'adjustment' and (ii.waiver_role is not null or ii.refund_action_id is null))))
+          or (ii.enrollment_id is null and ii.type = 'adjustment'
+              and ii.waiver_role is null and ii.refund_action_id is null
+              and not exists (select 1 from public.invoice_items o
+                               where o.invoice_id = ii.invoice_id and o.enrollment_id is not null
+                                 and o.enrollment_id <> $3::uuid and o.type <> 'adjustment')))`,
+    [input.orgId, input.invoiceId, input.enrollmentId],
+  );
+  return (rows[0] as { n: number }).n;
+}
+
 export type SessionState = 'attended' | 'future' | 'absent' | 'on_leave' | 'open';
 
 export interface PricedSession {

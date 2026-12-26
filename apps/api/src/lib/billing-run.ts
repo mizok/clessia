@@ -12,7 +12,8 @@
  * 蓋章式的附帶好處是 meal-rules 明講的：**遲補的舊餐記錄下次自動撈進、不會重複收**。
  */
 
-import { prorate, type DateRange, type ProrationBasis } from './proration';
+import { prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
+import type { SuspendedCount } from './suspension-misses';
 
 export interface TuitionCandidate {
   enrollmentId: string;
@@ -28,6 +29,8 @@ export interface TuitionCandidate {
   effectiveTo: string | null;
   /** 這期的堂的分母、分子（按堂折算用，`lib/period-sessions.ts`；按天時給 null） */
   sessions: { readonly total: number; readonly payable: number } | null;
+  /** 停權過的報名才給（`countSuspended`，#3455）：停權沒來的堂不收，整期都停就不開 */
+  suspended?: SuspendedCount;
   /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
   classEndDate: string | null;
 }
@@ -66,6 +69,8 @@ export function planTuitionItems(
     // R26（擁有者 12-25）：整個月（期繳是整期）都在班級結束日之後 → 不開，免收生也一樣。
     // 報名本身可能還是 active（班結束了沒人去退），只看報名的話會一直開下去
     if (candidate.classEndDate !== null && candidate.classEndDate < period.start) continue;
+    const { payable = 0, missed = 0, uncounted = null } = candidate.suspended ?? {};
+    if (uncounted === 'whole' || (missed > 0 && missed >= payable)) continue;
     if (candidate.waivedNote !== null) {
       // 這期完全沒讀（同 prorate 的 from > to）就不開
       const from = candidate.effectiveFrom > period.start ? candidate.effectiveFrom : period.start;
@@ -86,13 +91,14 @@ export function planTuitionItems(
     // 開一列 0 元只會讓帳單多一行看不懂的東西
     if (candidate.fullAmount <= 0) continue;
 
-    const { amount, note } = prorate(
+    const prorated = prorate(
       basis,
       candidate.fullAmount,
       period,
       { from: candidate.effectiveFrom, to: candidate.effectiveTo },
       candidate.sessions,
     );
+    const { amount, note } = missed > 0 ? withoutMissed(prorated, payable, missed) : prorated;
 
     if (amount <= 0) continue;
 
@@ -107,13 +113,24 @@ export function planTuitionItems(
   return planned;
 }
 
+/** 原本這期要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂；按堂、按天、插班同一條（#3455 定案） */
+function withoutMissed(
+  full: { readonly amount: number; readonly note: string | null },
+  payable: number,
+  missed: number,
+): { amount: number; note: string } {
+  const amount = sessionsFee(full.amount, payable - missed, payable);
+  const formula = `停權沒上的 ${missed} 堂不收：${full.amount.toLocaleString('en-US')} × ${payable - missed} ÷ ${payable} ＝ ${amount.toLocaleString('en-US')}`;
+  return { amount, note: full.note ? `${full.note}；${formula}` : formula };
+}
+
 /**
  * 一生一週期一張帳單 —— 收費袋是一個小孩一袋（規則 6），多子女合繳也是拆開記（規則 4）。
  *
  * 沒有明細的學生根本不會出現在結果裡，所以**不會開出空帳單**（空帳單在
  * `deriveInvoiceStatus` 裡是「未繳」，會污染逾期清單）。
  */
-export function groupByStudent<T extends { studentId: string }>(items: readonly T[]): Map<string, T[]> {
+export function groupByStudent<T extends { studentId: string }>(items: T[]): Map<string, T[]> {
   const grouped = new Map<string, T[]>();
 
   for (const item of items) {

@@ -1,4 +1,4 @@
-/** 契約用：照恢復停權視窗的第一個選項恢復（先試算、再送畫面上的金額，#3455） */
+/** 契約用：恢復停權，每張帳單都照收（先試算、再送畫面上看到的，#3455） */
 export async function resumeDefault(
   post: (path: string, body: unknown) => Response | Promise<Response>,
   enrollmentId: string,
@@ -8,15 +8,17 @@ export async function resumeDefault(
   if (preview.status !== 200) return preview;
   const { data } = (await preview.json()) as {
     data: {
-      invoices: Array<{ id: string; options: Array<{ value: string; waived: number }> }>;
+      invoices: Array<{ id: string; total: number; paid: number; dates: string[] }>;
       newInvoices: Array<{ amount: number }>;
     };
   };
   return post(base, {
-    invoices: data.invoices.map(({ id, options }) => ({
+    invoices: data.invoices.map(({ id, total, paid, dates }) => ({
       id,
-      choice: options[0]!.value,
-      waived: options[0]!.waived,
+      amount: null,
+      total,
+      paid,
+      dates,
     })),
     newInvoicesTotal: data.newInvoices.reduce((n, i) => n + i.amount, 0),
     note: '契約',

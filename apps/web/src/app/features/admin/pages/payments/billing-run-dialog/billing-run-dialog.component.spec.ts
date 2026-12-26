@@ -40,6 +40,7 @@ const preview = (over: Partial<BillingRunPreview> = {}): BillingRunPreview => ({
   alreadyBilledStudents: 0,
   invoicesAlreadyOpened: 0,
   endingClasses: [],
+  suspendedUncounted: [],
   skipped: [],
   ...over,
 });
@@ -441,6 +442,18 @@ describe('BillingRunDialogComponent', () => {
     expect(ending).toContain('照原價開；要少收的，開完到帳單加一筆「折扣」');
     // 只提醒不擋：照樣開 3 張
     expect(runButton()?.textContent?.trim()).toBe('開 3 張帳單');
+  });
+
+  it('停權過、還沒排課數不出停幾堂：寫名字與班，提醒照原價開（#3455）', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        suspendedUncounted: [{ studentName: '王小明', className: '國一數學' }],
+      }),
+    });
+    const line = text('[data-testid="run-suspended"]');
+    expect(line).toContain('王小明（國一數學）');
+    expect(line).toContain('照原價開');
   });
 
   it('期繳：寫「這期只上 N 堂」', async () => {

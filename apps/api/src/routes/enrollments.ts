@@ -60,7 +60,6 @@ import { planSuspension, suspendEnrollment } from '../lib/suspend-enrollment';
 import {
   invoicesToAsk,
   invoicesToOpen,
-  optionOf,
   planResume,
   resumeEnrollment,
 } from '../lib/resume-enrollment';
@@ -1858,31 +1857,25 @@ app.openapi(
   },
 );
 
-const ResumeChoiceSchema = z.enum(['reduce', 'no_reduce', 'refund', 'no_refund']);
-
 const ResumePlanSchema = z
   .object({
-    /** 有錯過課的帳單，一張選一次 */
+    /** 有錯過課的帳單，一張填一次 */
     invoices: z.array(
       z.object({
         id: z.string(),
         title: z.string(),
         total: z.number(),
         paid: z.number(),
-        sessions: z.array(z.object({ date: z.string(), amount: z.number() })),
-        /** 空的＝減完會變負數，要先到帳單調整 */
-        options: z.array(
-          z.object({
-            value: ResumeChoiceSchema,
-            waived: z.number(),
-            newTotal: z.number(),
-            refundable: z.number(),
-          }),
-        ),
+        /** 最多少收多少＝這班在這張帳單剩下的學費 */
+        max: z.number(),
+        /** 停權期間錯過的課，由早到晚 */
+        dates: z.array(z.string()),
       }),
     ),
-    /** 停權期間沒開到、恢復時補開的帳單，已扣掉錯過的課 */
-    newInvoices: z.array(z.object({ title: z.string(), amount: z.number() })),
+    /** 停權期間沒開到、恢復時補開的帳單，只收恢復後的課。`uncounted`＝還沒排課，數不出停幾堂 */
+    newInvoices: z.array(
+      z.object({ title: z.string(), amount: z.number(), uncounted: z.boolean() }),
+    ),
     packRemaining: z.number().nullable(),
     full: z.object({ taken: z.number(), quota: z.number() }).nullable(),
     cancelledMeals: z.number(),
@@ -1892,11 +1885,11 @@ const ResumePlanSchema = z
 
 const RESUME_ERROR = {
   'not-suspended': { status: 400, code: 'NOT_SUSPENDED', message: '這位學生沒有停權，請重新整理' },
-  'note-required': { status: 400, code: 'NOTE_REQUIRED', message: '選「不退」要寫原因' },
+  'note-required': { status: 400, code: 'NOTE_REQUIRED', message: '請寫原因' },
   'too-much': {
-    status: 409,
+    status: 400,
     code: 'RESUME_TOO_MUCH',
-    message: '帳單減掉錯過的課會變成負數，請先到帳單調整',
+    message: '超過這班在這張帳單剩下的學費，請改小一點',
   },
   changed: { status: 409, code: 'RESUME_CHANGED', message: '金額剛剛變了，請再看一次' },
 } as const;
@@ -1934,16 +1927,10 @@ app.openapi(
     return c.json(
       {
         data: {
-          invoices: invoicesToAsk(plan).map(
-            ({ id: invoiceId, title, charges, sessions, choices }) => ({
-              id: invoiceId,
-              title,
-              total: charges.total,
-              paid: charges.paid,
-              sessions: sessions.map(({ date, amount }) => ({ date, amount })),
-              options: choices === 'too-much' ? [] : choices.map((v) => optionOf(charges, v)),
-            }),
-          ),
+          invoices: invoicesToAsk(plan).map(({ sessions, ...invoice }) => ({
+            ...invoice,
+            dates: sessions.map((x) => x.date),
+          })),
           newInvoices: invoicesToOpen(plan),
           packRemaining: plan.packRemaining,
           full: plan.full,
@@ -1968,13 +1955,18 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              /** `waived`、`newInvoicesTotal`＝畫面上看到的金額，跟現在算的不同就 409 */
+              /**
+               * `amount`＝少收（退）多少，`null`＝全部照收。
+               * 其餘是畫面上看到的，跟現在的不同就 409
+               */
               invoices: z
                 .array(
                   z.object({
                     id: DbUuidSchema,
-                    choice: ResumeChoiceSchema,
-                    waived: z.number().int(),
+                    amount: z.number().int().positive().nullable(),
+                    total: z.number().int(),
+                    paid: z.number().int(),
+                    dates: z.array(z.string().date()).max(1000),
                   }),
                 )
                 .max(100),
@@ -2000,7 +1992,7 @@ app.openapi(
       ...WITHDRAWAL_ERRORS,
       409: {
         content: { 'application/json': { schema: WithdrawalErrorSchema } },
-        description: '金額剛剛變了，或減完會變負數',
+        description: '帳單或錯過的課剛剛變了',
       },
     },
   }),

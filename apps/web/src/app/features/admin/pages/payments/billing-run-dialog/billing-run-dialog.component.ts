@@ -399,6 +399,13 @@ export class BillingRunDialogComponent {
     return `${cls.className} ${Number(m)}/${Number(d)} 結束，${span}只上 ${cls.sessions} 堂（${cls.enrollments} 位）`;
   }
 
+  /** 停權過、數不出停幾堂的（#3455） */
+  protected uncountedNames(p: BillingRunPreview): string {
+    return p.suspendedUncounted
+      .map((s) => `${s.studentName ?? '（讀不到姓名）'}（${s.className}）`)
+      .join('、');
+  }
+
   protected skippedNames(p: BillingRunPreview): string {
     return p.skipped.map((s) => s.studentName ?? '（讀不到姓名）').join('、');
   }

@@ -13,7 +13,6 @@ import {
   planTuitionItems,
   type EnrollmentBillingModeCheck,
   type MealItemAnomaly,
-  type PlannedTuitionItem,
   type TuitionCandidate,
 } from '../lib/billing-run';
 import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
@@ -26,8 +25,8 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
-import { payableSessions, periodSessions } from '../lib/period-sessions';
-import { fullyWaived, waiverDeductions, type ChargedTuition } from '../lib/waiver-deduction';
+import { payableSessions, periodSessions, type PeriodSession } from '../lib/period-sessions';
+import { countSuspended, everSuspended } from '../lib/suspension-misses';
 import {
   alreadyBilledViaSql,
   billedMealStudentsViaSql,
@@ -359,10 +358,7 @@ interface RunPlan {
   readonly billingPeriodId: string | null;
   /** 這次開出的帳單備註（`lib/billing-run-note.ts`）；預覽數「開過幾張」也認它 */
   readonly runNote: string;
-  /** `amount` 是還沒扣不收的學費；`waived` 是要扣多少（預覽用，開帳在交易裡重算，#3455） */
-  readonly plannedTuition: ReadonlyArray<
-    PlannedTuitionItem & ChargedTuition & { readonly waived: number }
-  >;
+  readonly plannedTuition: ReturnType<typeof planTuitionItems>;
   /** 有待開餐費的學生（已套分校範圍） */
   readonly mealStudents: Set<string>;
   /** 餐費收到哪一天（含）：月底與開帳日（台北今天）取早的。還沒到的餐可能會改，留到下次（R13 A，#3248） */
@@ -372,6 +368,8 @@ interface RunPlan {
   readonly dueDays: number;
   /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
   readonly endingClassOf: ReadonlyMap<string, EndingClass>;
+  /** 停權過、但這期還沒排課數不出幾堂的報名 → 班名：照開，預覽提醒財務自己看（#3455） */
+  readonly suspendedUncounted: ReadonlyMap<string, string>;
 }
 
 /** 這期當中結束的班（R26）：預覽寫「這班 2/10 結束，2 月只上 2 堂」 */
@@ -463,16 +461,17 @@ async function planRun(
       .maybeSingle(),
   ) as { proration_basis?: ProrationBasis; invoice_due_days?: number } | null;
   const basis: ProrationBasis = org?.proration_basis === 'days' ? 'days' : 'sessions';
-  // 這期的堂（#3480）：停課留在分母、歸期看原本那天。按天的機構也要：扣不收的堂、R26 預覽數堂
+  // 這期的堂（#3480）：停課留在分母、歸期看原本那天。按天時只有 R26 預覽要數堂，下面另撈那幾班
   const classIds = [...new Set(enrollmentRows.map((row) => row['class_id'] as string))];
-  const sessionsOf = await sqlRead(
-    '折算用課堂',
-    periodSessions(db, { orgId, classIds, period: range }),
-  );
+  const sessionsOf =
+    basis === 'sessions'
+      ? await sqlRead('折算用課堂', periodSessions(db, { orgId, classIds, period: range }))
+      : new Map<string, PeriodSession[]>();
+
   /** 這筆報名這期要付哪幾堂 */
-  const payableOf = (row: Record<string, unknown>) =>
+  const payableOf = (row: Record<string, unknown>, sessions: Map<string, PeriodSession[]>) =>
     payableSessions(
-      sessionsOf.get(row['class_id'] as string) ?? [],
+      sessions.get(row['class_id'] as string) ?? [],
       {
         effectiveFrom: row['billable_from'] as string,
         effectiveTo: (row['effective_to'] as string | null) ?? null,
@@ -481,17 +480,59 @@ async function planRun(
         classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
       },
       range,
-    )
-      .filter((s) => s.payable)
-      .map((s) => s.sessionId);
+    ).filter((s) => s.payable);
 
-  const candidates: TuitionCandidate[] = enrollmentRows.filter(inThisCalendar).map((row) => ({
+  // ── 停權期間沒來的堂不收（#3455）：跟恢復時補開同一支 ──
+  const billable = enrollmentRows.filter(inThisCalendar);
+  const pausedIds = await sqlRead(
+    '停權過的報名',
+    everSuspended(
+      db,
+      orgId,
+      billable.map((row) => row['id'] as string),
+    ),
+  );
+  const pausedRows = billable.filter((row) => pausedIds.has(row['id'] as string));
+  const pausedSessions =
+    basis === 'sessions'
+      ? sessionsOf
+      : await sqlRead(
+          '停權學生的課堂',
+          periodSessions(db, {
+            orgId,
+            classIds: [...new Set(pausedRows.map((row) => row['class_id'] as string))],
+            period: range,
+          }),
+        );
+  const suspendedOf = await sqlRead(
+    '停權沒上的堂',
+    countSuspended(
+      db,
+      orgId,
+      pausedRows.map((row) => {
+        const from = row['billable_from'] as string;
+        const to = (row['effective_to'] as string | null) ?? range.end;
+        return {
+          enrollmentId: row['id'] as string,
+          total: pausedSessions.get(row['class_id'] as string)?.length ?? 0,
+          payable: payableOf(row, pausedSessions),
+          active: {
+            start: from > range.start ? from : range.start,
+            end: to < range.end ? to : range.end,
+          },
+        };
+      }),
+    ),
+  );
+
+  const candidates: TuitionCandidate[] = billable.map((row) => ({
+    suspended: suspendedOf.get(row['id'] as string),
     enrollmentId: row['id'] as string,
     sessions:
       basis === 'sessions'
         ? {
             total: sessionsOf.get(row['class_id'] as string)?.length ?? 0,
-            payable: payableOf(row).length,
+            payable: payableOf(row, sessionsOf).length,
           }
         : null,
     studentId: row['student_id'] as string,
@@ -522,18 +563,7 @@ async function planRun(
     );
   }
 
-  const rowById = new Map(enrollmentRows.map((row) => [row['id'] as string, row]));
-  const charged = planTuitionItems(candidates, alreadyBilled, range, basis).map((t) => ({
-    ...t,
-    chargedSessionIds: payableOf(rowById.get(t.enrollmentId)!),
-  }));
-  const deductions = await sqlRead(
-    '不收的堂',
-    waiverDeductions(db, { orgId, tuition: charged, lock: false }),
-  );
-  const plannedTuition = charged
-    .filter((t) => !fullyWaived(t, deductions.get(t.enrollmentId)))
-    .map((t) => ({ ...t, waived: deductions.get(t.enrollmentId)?.total ?? 0 }));
+  const plannedTuition = planTuitionItems(candidates, alreadyBilled, range, basis);
   const tuitionBilledStudents = new Set(
     candidates.filter((x) => alreadyBilled.has(x.enrollmentId)).map((x) => x.studentId),
   );
@@ -554,6 +584,7 @@ async function planRun(
   const dueDays = Number(org?.invoice_due_days ?? 14);
 
   // ── R26：這期當中結束的班（照原價開，預覽提醒只上幾堂）────────────
+  const rowById = new Map(enrollmentRows.map((row) => [row['id'] as string, row]));
   const endingRows = plannedTuition
     .map((t) => rowById.get(t.enrollmentId)!)
     .filter((row) =>
@@ -564,6 +595,15 @@ async function planRun(
     );
   const endingClassOf = new Map<string, EndingClass>();
   if (endingRows.length > 0) {
+    const endingIds = [...new Set(endingRows.map((row) => row['class_id'] as string))];
+    // 按堂時上面已經撈過這期的堂；按天沒撈，只查這幾班（通常一兩班）
+    const datesOf =
+      basis === 'sessions'
+        ? sessionsOf
+        : await sqlRead(
+            '班級結束前的課堂',
+            periodSessions(db, { orgId, classIds: endingIds, period: range }),
+          );
     for (const row of endingRows) {
       const cls = row['classes'] as { name: string; end_date: string };
       const classId = row['class_id'] as string;
@@ -572,7 +612,7 @@ async function planRun(
         className: cls.name,
         endDate: cls.end_date,
         // 「1 月只上 2 堂」：結束日以前、沒停掉的
-        sessions: (sessionsOf.get(classId) ?? []).filter(
+        sessions: (datesOf.get(classId) ?? []).filter(
           (x) =>
             x.originalDate <= cls.end_date &&
             (x.state === 'held' || x.state === 'moved' || x.state === 'made_up'),
@@ -593,6 +633,14 @@ async function planRun(
     tuitionBilledStudents,
     dueDays,
     endingClassOf,
+    suspendedUncounted: new Map(
+      plannedTuition
+        .filter((t) => suspendedOf.get(t.enrollmentId)?.uncounted === 'part')
+        .map((t) => [
+          t.enrollmentId,
+          (rowById.get(t.enrollmentId)!['classes'] as { name: string }).name,
+        ]),
+    ),
   };
 }
 
@@ -906,6 +954,10 @@ app.openapi(
                   enrollments: z.number(),
                 }),
               ),
+              /** 停權過、這期還沒排課數不出停幾堂：照原價開，財務自己看要不要少收（#3455） */
+              suspendedUncounted: z.array(
+                z.object({ studentName: z.string().nullable(), className: z.string() }),
+              ),
               /** 這次會略過的學生（期 run：續課異動處理中） */
               skipped: z.array(
                 z.object({
@@ -1022,6 +1074,17 @@ app.openapi(
         reason: 'RENEWAL_PENDING' as const,
       }));
 
+      const uncounted = tuition.filter((t) => plan.suspendedUncounted.has(t.enrollmentId));
+      const uncountedNames = new Map(
+        (
+          await namesOf(
+            db,
+            orgId,
+            uncounted.map(({ studentId }) => ({ studentId, code: 'SUSPENDED' })),
+          )
+        ).map((s) => [s.studentId, s.studentName]),
+      );
+
       const ending = new Map<string, EndingClass & { enrollments: number }>();
       for (const t of tuition) {
         const cls = plan.endingClassOf.get(t.enrollmentId);
@@ -1037,12 +1100,16 @@ app.openapi(
         {
           students: toBill.size,
           tuitionEnrollments: tuition.length,
-          tuitionTotal: tuition.reduce((sum, t) => sum + t.amount - t.waived, 0),
+          tuitionTotal: tuition.reduce((sum, t) => sum + t.amount, 0),
           mealRecords: meal.records,
           mealTotal: meal.total,
           alreadyBilledStudents: billed.size,
           invoicesAlreadyOpened,
           endingClasses,
+          suspendedUncounted: uncounted.map((t) => ({
+            studentName: uncountedNames.get(t.studentId) ?? null,
+            className: plan.suspendedUncounted.get(t.enrollmentId)!,
+          })),
           skipped,
         },
         200,

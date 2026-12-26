@@ -24,6 +24,36 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
 });
 
 describe('planTuitionItems', () => {
+  // 原本要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂（#3455 定案）
+  describe('停權沒來的堂', () => {
+    const plan = (
+      suspended: { payable: number; missed: number; uncounted?: 'whole' | 'part' },
+      over: Parameters<typeof candidate>[0] = {},
+    ) =>
+      planTuitionItems(
+        [candidate({ fullAmount: 3000, suspended: { uncounted: null, ...suspended }, ...over })],
+        new Set(),
+        period,
+        'sessions',
+      ).map((t) => t.amount);
+
+    it('8 堂停 4：1,500；插班後 5 堂停 2：1,125；沒停到的照原價', () => {
+      const full = { total: 8, payable: 8 };
+      expect(plan({ payable: 8, missed: 4 }, { sessions: full })).toEqual([1500]);
+      expect(plan({ payable: 5, missed: 2 }, { sessions: { total: 8, payable: 5 } })).toEqual([
+        1125,
+      ]);
+      expect(plan({ payable: 8, missed: 0 }, { sessions: full })).toEqual([3000]);
+    });
+
+    it('一堂都不剩、還沒排課但整期都停：不開，免收生也一樣；只停一段照原價', () => {
+      expect(plan({ payable: 8, missed: 8 }, { sessions: { total: 8, payable: 8 } })).toEqual([]);
+      expect(plan({ payable: 8, missed: 8 }, { waivedNote: '免收' })).toEqual([]);
+      expect(plan({ payable: 0, missed: 0, uncounted: 'whole' })).toEqual([]);
+      expect(plan({ payable: 0, missed: 0, uncounted: 'part' })).toEqual([3000]);
+    });
+  });
+
   // R26（擁有者 12-25）：班結束了報名還是 active，只看報名會一直開下去
   describe('班級結束日（R26）', () => {
     it('整期都在結束日之後 → 不開；結束日是前一期最後一天也一樣', () => {

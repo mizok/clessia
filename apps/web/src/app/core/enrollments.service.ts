@@ -299,31 +299,26 @@ export interface BatchMatchResponse {
 }
 
 /** 恢復停權時一張帳單怎麼處理（#3455）：還沒繳的減不減、已經繳的退不退 */
-export type ResumeChoice = 'reduce' | 'no_reduce' | 'refund' | 'no_refund';
-
 export interface ResumeInvoice {
   readonly id: string;
   /** 例：1 月學費 */
   readonly title: string;
   readonly total: number;
   readonly paid: number;
-  /** 錯過的堂，由早到晚 */
-  readonly sessions: readonly { readonly date: string; readonly amount: number }[];
-  /** 空的＝減完會變負數，要先到帳單調整 */
-  readonly options: readonly {
-    readonly value: ResumeChoice;
-    /** 這樣選會從帳單減多少 */
-    readonly waived: number;
-    readonly newTotal: number;
-    /** 減完之後多繳的 */
-    readonly refundable: number;
-  }[];
+  /** 最多少收多少＝這班在這張帳單剩下的學費 */
+  readonly max: number;
+  /** 停權期間錯過的課，由早到晚 */
+  readonly dates: readonly string[];
 }
 
 export interface ResumePlan {
   readonly invoices: readonly ResumeInvoice[];
-  /** 停權期間沒開到、恢復時補開的帳單 */
-  readonly newInvoices: readonly { readonly title: string; readonly amount: number }[];
+  /** 停權期間沒開到、恢復時補開的帳單。`uncounted`＝還沒排課，數不出停幾堂 */
+  readonly newInvoices: readonly {
+    readonly title: string;
+    readonly amount: number;
+    readonly uncounted: boolean;
+  }[];
   /** 堂數制剩幾堂；不是堂數制為 null */
   readonly packRemaining: number | null;
   /** 班已滿時的人數；沒滿為 null */
@@ -334,12 +329,10 @@ export interface ResumePlan {
 }
 
 export interface ResumeInput {
-  /** `waived`＝畫面上看到的金額，跟現在算的不同就回 409 */
-  readonly invoices: readonly {
-    readonly id: string;
-    readonly choice: ResumeChoice;
-    readonly waived: number;
-  }[];
+  /** `amount`＝少收（退）多少，`null`＝全部照收；其餘是畫面上看到的，跟現在不同就回 409 */
+  readonly invoices: readonly (Pick<ResumeInvoice, 'id' | 'total' | 'paid' | 'dates'> & {
+    readonly amount: number | null;
+  })[];
   readonly newInvoicesTotal: number;
   readonly note: string | null;
 }

@@ -65,6 +65,8 @@ export interface BillingRunPreview {
     sessions: number;
     enrollments: number;
   }>;
+  /** 停權過、這期還沒排課數不出停幾堂：照原價開，財務自己看要不要少收（#3455） */
+  suspendedUncounted: Array<{ studentName: string | null; className: string }>;
   skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;
 }
 

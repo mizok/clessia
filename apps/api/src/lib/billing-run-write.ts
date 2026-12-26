@@ -1,12 +1,6 @@
 import type { Queryable } from './identity-sql';
 import type { PlannedTuitionItem } from './billing-run';
 import { alreadyBilledViaSql } from './billing-run-sql';
-import {
-  fullyWaived,
-  waiverDeductions,
-  writeWaiverDeduction,
-  type ChargedTuition,
-} from './waiver-deduction';
 
 /**
  * 帳務作業的寫入：**每位學生一筆交易**（#1943，計畫席 10-23 裁定）。呼叫端用 `withTx` 包。
@@ -32,7 +26,7 @@ export interface StudentBillInput {
   readonly periodMonth: string | null;
   readonly billingPeriodId: string | null;
   /** 交易外規劃好的學費（`planTuitionItems`）；交易裡會再確認一次沒開過 */
-  readonly tuition: ReadonlyArray<PlannedTuitionItem & ChargedTuition>;
+  readonly tuition: readonly PlannedTuitionItem[];
   /** 交易外判斷這位學生有待開餐費；實際蓋到幾筆以交易裡的 UPDATE 為準 */
   readonly withMeal: boolean;
   /** 餐費收到哪一天（含）：月底與開帳日取早的；更早沒開過的一起收（R13 A，#3248） */
@@ -91,9 +85,6 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
     );
     if (rows.length > 0) throw new PausedForRenewal();
   }
-  // 扣掉不收的堂（#3455）：報名已鎖住，另一次開帳要等這筆交易結束，那時這幾列已經有帳單、不會再扣
-  const waived = await waiverDeductions(db, { orgId: p.orgId, tuition, lock: true });
-  tuition = tuition.filter((t) => !fullyWaived(t, waived.get(t.enrollmentId)));
   if (tuition.length === 0 && !p.withMeal) throw new NothingToBill();
 
   // 2. 帳單（invoice_no 由既有的 BEFORE INSERT trigger 取號；計數器的鎖握到這筆交易結束）
@@ -120,12 +111,6 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
         tuition.map((t) => t.note),
       ],
     );
-    for (const { enrollmentId } of tuition) {
-      const deduction = waived.get(enrollmentId);
-      if (deduction) {
-        await writeWaiverDeduction(db, { orgId: p.orgId, invoiceId, enrollmentId, deduction });
-      }
-    }
   }
 
   // 4. 餐費：開 item → 蓋章 → 金額＝蓋章總額、備註＝實際蓋到的日期範圍，**一句做完**。同一筆交易裡不會再有「0 元＋已蓋章」的中間態
@@ -172,8 +157,6 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
     tuitionItems: tuition.length,
     mealItem: mealRecords > 0,
     mealRecords,
-    amount:
-      tuition.reduce((sum, t) => sum + t.amount - (waived.get(t.enrollmentId)?.total ?? 0), 0) +
-      mealTotal,
+    amount: tuition.reduce((sum, t) => sum + t.amount, 0) + mealTotal,
   };
 }
