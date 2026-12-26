@@ -4,7 +4,7 @@ import type { BillingMode } from './enrollment-first-invoice';
 import { priceFirstItem } from './enrollment-first-invoice';
 import { withTx } from './pg-tx';
 import type { ActivatedRow, ChangedRow } from './record-payment';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { remainingSessions } from './session-pack';
 import { addDaysToDateString } from './taipei-date';
 import { reissueInvoice } from './void-invoice';
@@ -191,15 +191,15 @@ async function changeInTx(
   );
   if (switched && enrollment.billing_mode === 'session_pack') {
     await db.query(
-      `update public.session_packs set closed_on = $3::date
+      `update public.session_packs set closed_on = $3::date, counts_from = $4::date
         where org_id = $1::uuid and enrollment_id = $2::uuid and closed_on is null`,
-      [...ids, plan.from],
+      [...ids, plan.from, enrollment.billing_from],
     );
   }
   // 改錯了、還沒到起算日就改回堂數制：堂數照原本的算
   if (switched && input.billingMode === 'session_pack') {
     await db.query(
-      `update public.session_packs set closed_on = null
+      `update public.session_packs set closed_on = null, counts_from = null
         where org_id = $1::uuid and enrollment_id = $2::uuid and closed_on > $3::date`,
       [...ids, input.today],
     );
@@ -320,8 +320,15 @@ async function planLater(
   // 例外：改錯了、還沒到起算日就改回堂數制，照原本的算
   const undo =
     input.billingMode === 'session_pack' && (enrollment.billing_from ?? '') > input.today;
+  const countedFrom = undo
+    ? await packSince(db, {
+        orgId: input.orgId,
+        enrollmentId: input.enrollmentId,
+        asOf: input.today,
+      })
+    : enrollment.billing_from;
   const afterBilled =
-    [billedTo ? addDaysToDateString(billedTo, 1) : null, undo ? null : enrollment.billing_from]
+    [billedTo ? addDaysToDateString(billedTo, 1) : null, countedFrom]
       .filter((d) => d !== null)
       .sort()
       .at(-1) ?? null;
