@@ -1014,6 +1014,9 @@ run('班級提前結束／停用（R29，#3365）', () => {
     const c = await addSession(klass, plus(18));
     await log(c, 'cancellation');
     await log(c, 'uncancel');
+    // 丁：+16 收班前就停掉（日子在結束日之後）：不是收班取消
+    const d = await addSession(klass, plus(16), '18:00', 'cancelled');
+    await log(d, 'cancellation');
     expect((await post(klass, { endDate: plus(10) })).status).toBe(200);
     const rows =
       (
@@ -1026,6 +1029,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(rows.map((r) => [r.sessionId, r.originalDate, r.state])).toEqual([
       [a, plus(5), 'class_ended'],
       [b, plus(15), 'cancelled'],
+      [d, plus(16), 'cancelled'],
       [c, plus(18), 'class_ended'],
     ]);
   });
