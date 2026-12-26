@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin]
 created: 2026-09-12
-updated: 2026-10-23
+updated: 2026-12-25
 ---
 
 # 操作紀錄對話框（子頁面）
@@ -29,6 +29,8 @@ updated: 2026-10-23
 > → `/admin/sessions`，而 `admin/pages/attendance/attendance.page.ts` 全庫無人 import。
 > **2026-09-12 那支元件已刪除（#698）**，所以現在實際的開啟點是 **6 個**不是 7 個。
 > 詳見 [[specs/sitemap/admin/attendance]]。
+
+**要有 `view_reports` 才看得到入口**（#3394）：`/api/audit-logs` 整支要這個權限，沒有的人工具列那顆鈕與「⋯」裡的「操作紀錄」都不出現。
 
 ## 畫面區塊（#2006 起，A6 `courses.html` 的 `.logt`）
 
@@ -74,6 +76,7 @@ updated: 2026-10-23
 | 有資料   | 表格 + （超過 10 筆時）compact 分頁器（**已實測**：`/admin/payments`，12 筆分 2 頁）                                             |
 | 載入中   | **未驗**                                                                                                                         |
 | **錯誤** | `app-load-failed`（「載入失敗」＋重試），**不渲染空狀態**；不發 toast（#812）（原本零訊號，44 筆的對話框渲染成「尚無操作紀錄」） |
+| 沒有權限（403） | 「沒有權限看操作紀錄／請找有權限的管理員。」，沒有重試鈕（#3394） |
 
 ## 驗證紀錄
 

@@ -3,10 +3,11 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DatePickerModule } from 'primeng/datepicker';
 import { TextareaModule } from 'primeng/textarea';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { format, parse } from 'date-fns';
+import { format, parse, parseISO } from 'date-fns';
 import { firstValueFrom } from 'rxjs';
 
 import { type Session, SessionsService } from '@core/sessions.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
@@ -49,7 +50,8 @@ export class SessionAddMakeupDialogComponent {
   protected readonly cancelled = this.config.data.session as Session;
   protected readonly isSubmitting = signal(false);
   protected readonly submitError = signal<string | null>(null);
-  protected readonly minDate = new Date();
+  /** 台灣的今天（R34，#3371） */
+  protected readonly minDate = parseISO(inject(SystemClockService).todayTaipei());
   /** 「補 10/2 18:00 數學 A 的停課」 */
   protected readonly target = `補 ${md(this.cancelled.sessionDate)} ${this.cancelled.startTime.slice(0, 5)} ${this.cancelled.className} 的停課`;
 

@@ -175,7 +175,10 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
   // 10/5–10/7 一段舊的（沒處理）、10/8 有來、10/12–10/14 這次的
   const DATES = ['05', '06', '07', '08', '12', '13', '14'].map((d) => `2026-10-${d}`);
 
-  function seed(reviews: Array<Record<string, unknown>> = []) {
+  function seed(
+    reviews: Array<Record<string, unknown>> = [],
+    extra: Record<string, Array<Record<string, unknown>>> = {},
+  ) {
     return createMultiOrgDb({
       organizations: [{ id: ORG, leave_waiver_days: 3 }],
       students: [{ id: STU, org_id: ORG, name: '林小華' }],
@@ -237,6 +240,7 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
         { staff_id: 'st-far', campus_id: 'campus-2' },
       ],
       notifications: [],
+      ...extra,
     });
   }
   const run = (db: ReturnType<typeof seed>) =>
@@ -253,6 +257,28 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
     expect(db.rows('notifications').map((n) => [n['user_id'], n['kind'], n['dedupe_key']])).toEqual(
       [['u-fin', 'leave_streak', `leave_streak:${STU}:2026-10-12:2026-10-14`]],
     );
+  });
+
+  // #3232：總管理者（`*`、沒有教職員資料）原本一則都收不到
+  it('總管理者沒有教職員列也收到；分校裡有財務權限的照收', async () => {
+    const db = seed([], {
+      staff: [{ id: 'st-fin', org_id: ORG, user_id: 'u-fin', status: 'active' }],
+      ba_user: [
+        { id: 'u-fin', orgId: ORG },
+        { id: 'u-owner', orgId: ORG },
+      ],
+      user_roles: [
+        { user_id: 'u-fin', role: 'admin', permissions: ['manage_finance'] },
+        { user_id: 'u-owner', role: 'admin', permissions: ['*'] },
+      ],
+    });
+    await run(db);
+    expect(
+      db
+        .rows('notifications')
+        .map((n) => n['user_id'])
+        .sort(),
+    ).toEqual(['u-fin', 'u-owner']);
   });
 
   it('那一段已經被「已處理」完整涵蓋：不發', async () => {

@@ -2,12 +2,14 @@
 title: 時間軸換畫法 —— 每半小時一根，柱高是同時堂數
 summary: lane 式時間軸的高度隨並行數長，密集日會把主入口推到摺線下。換成固定高度的密度圖；但「濃度」不能用透明度做——橘帶上整個可用透明度區間只有 1.40:1，編碼必須是柱高。
 category: architecture
-status: seedling
-updated: 2026-09-03
+status: superseded
+updated: 2026-12-26
 tags: [architecture, day-timeline, dashboard, accessibility, direction-d]
 ---
 
 # 時間軸換畫法 —— 每半小時一根，柱高是同時堂數
+
+> **元件已移除（2026-12-26，#3441）**：儀表板重做（#2735）後沒有頁面用它，程式已刪。這頁只留當時的設計理由與量測。
 
 > **設計稿，不動 `day-timeline.util.ts`。** 依 `clessia-feature-slice` 的 STOP gate：
 > 計畫席初審 + 使用者批准之後才寫實作碼。
