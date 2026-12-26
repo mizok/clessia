@@ -97,7 +97,11 @@ export async function priceFirstItem(
     | 'agreedAmount'
     | 'effectiveFrom'
     | 'effectiveTo'
-  > & { readonly currentTemplateId?: string | null },
+  > & {
+    readonly currentTemplateId?: string | null;
+    /** 已經建好的報名給它的 `created_at`；不給＝現在正要寫進去 */
+    readonly createdAt?: string;
+  },
 ) {
   const { orgId } = input;
   const { rows: tpls } = await db.query<{ amount: string; calendar_id: string | null }>(
@@ -132,8 +136,7 @@ export async function priceFirstItem(
         effectiveFrom: input.effectiveFrom,
         effectiveTo: input.effectiveTo,
         lastDayUntil: null,
-        // 報名就是現在寫進去的
-        createdAt: new Date().toISOString(),
+        createdAt: input.createdAt ?? new Date().toISOString(),
         classEndDate: cls[0]?.end_date ?? null,
       },
       range,

@@ -3,6 +3,17 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
+/** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的由行政決定 */
+export interface RemovalMeal {
+  readonly date: string;
+  readonly unitPrice: number;
+  readonly today: boolean;
+  /** 已經開進哪一張帳單；還沒開是 null */
+  readonly invoiceId: string | null;
+}
+
+export type TodayMealChoice = 'cancel' | 'keep';
+
 /** 移除報名會動到什麼（#3280） */
 export interface EnrollmentRemoval {
   /** 不能移除的原因；null＝可以 */
@@ -16,6 +27,7 @@ export interface EnrollmentRemoval {
   }[];
   /** 移除後沒有別的班、手上還有能用的到班卡 */
   readonly lastClassWithCard: boolean;
+  readonly meals: readonly RemovalMeal[];
 }
 
 export type EnrollmentStatus = 'pending_payment' | 'active' | 'suspended' | 'withdrawal' | 'void';
@@ -345,8 +357,7 @@ export interface WithdrawalPlanInvoice {
   periodName: string | null;
   periodMonth: string | null;
   /** 上了幾堂／幾天；`total` 0＝看不出涵蓋哪一段，全部都要收 */
-  /** `missed`：按天的另外減掉幾堂沒來的（停權期間、繳費前，#3402） */
-  usage: { used: number; total: number; unit: 'session' | 'day'; missed: number };
+  usage: { used: number; total: number; unit: 'session' | 'day' };
   /** 這班在這張帳單上的錢 */
   amount: number;
   usedAmount: number;
@@ -516,8 +527,11 @@ export class EnrollmentsService {
     return this.http.get<{ data: EnrollmentRemoval }>(`${this.base}/${id}/removal`);
   }
 
-  delete(id: string): Observable<void> {
-    return this.http.delete<void>(`${this.base}/${id}`);
+  /** `todayMeal`：今天有訂餐時一定要給 */
+  delete(id: string, todayMeal?: TodayMealChoice): Observable<void> {
+    return this.http.delete<void>(`${this.base}/${id}`, {
+      params: todayMeal ? { todayMeal } : {},
+    });
   }
 
   batchMatch(classId: string, items: BatchMatchItem[]): Observable<BatchMatchResponse> {

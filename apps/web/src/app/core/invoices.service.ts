@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { map, type Observable } from 'rxjs';
+import type { RemovalMeal, TodayMealChoice } from './enrollments.service';
 import { environment } from '@env/environment';
 import type { EnrollmentStatus } from './enrollments.service';
 
@@ -50,7 +51,11 @@ export interface VoidPreview {
   readonly removalBlocked: string | null;
   /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
   readonly remaining: number | null;
+  /** 同上，今天的餐也選取消的話 */
+  readonly remainingIfTodayCancelled: number | null;
   readonly lastClassWithCard: boolean;
+  /** 選「他不報了」之後那天就沒有課的餐（#3494） */
+  readonly meals: readonly RemovalMeal[];
 }
 
 /** 待繳費的報名怎麼辦：重開一張（只帶改過的），或他不報了 */
@@ -61,7 +66,7 @@ export type VoidPendingChoice =
       /** 改過才帶；沒帶＝沿用原本的繳費期限 */
       readonly dueDate?: string;
     }
-  | { readonly kind: 'remove' };
+  | { readonly kind: 'remove'; readonly todayMeal?: TodayMealChoice };
 
 export interface VoidResult {
   readonly data: Invoice;

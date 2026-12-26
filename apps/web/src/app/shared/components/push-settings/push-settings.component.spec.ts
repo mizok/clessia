@@ -190,6 +190,8 @@ describe('PushSettingsComponent', () => {
           { kind: 'invoice_due', enabled: true },
           { kind: 'enrollment_approved', enabled: true },
           { kind: 'enrollment_completed', enabled: false },
+          // #3362
+          { kind: 'class_ending', enabled: true },
         ],
       }),
     );
@@ -200,7 +202,14 @@ describe('PushSettingsComponent', () => {
       const labels = Array.from(el.querySelectorAll('[data-testid="push-kinds"] label')).map((l) =>
         l.textContent?.trim(),
       );
-      expect(labels).toEqual(['聯絡簿發布', '到班通知', '帳單即將到期', '報名核准', '報名完成']);
+      expect(labels).toEqual([
+        '聯絡簿發布',
+        '到班通知',
+        '帳單即將到期',
+        '報名核准',
+        '報名完成',
+        '班級快結束',
+      ]);
       expect(text(el)).not.toContain('站內通知');
       const note = el.querySelector('[data-testid="push-kinds-note"]')!.textContent;
       expect(note).toContain('停課、調課一定會跳，不能關');

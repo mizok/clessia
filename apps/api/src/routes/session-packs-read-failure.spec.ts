@@ -93,10 +93,11 @@ describe('GET /api/session-packs：讀取失敗回 500，不回算錯的剩餘�
  * 單元與契約都綠 —— 那正是這張要修的症狀（讀不到就當沒上過課、剩餘＝已購）。這裡守住它。
  */
 describe('GET /api/session-packs：pg 那條讀取失敗也回 500（#1928 二讀）', () => {
-  /** 第一支：有紀錄的出勤；第二支：日到班上完了沒紀錄的堂（#3281）；有這種堂才問第三支：假單 */
+  /** 依序：從哪天起扣堂（#3503）、有紀錄的出勤、日到班上完了沒紀錄的堂（#3281）；有這種堂才問假單 */
   const poolWith = (unrecorded: unknown[], leaves: () => Promise<unknown>) => ({
     query: vi
       .fn()
+      .mockResolvedValueOnce({ rows: [{ since: null }] })
       .mockResolvedValueOnce({
         rows: [
           { status: 'present', n: 3 },
@@ -115,7 +116,7 @@ describe('GET /api/session-packs：pg 那條讀取失敗也回 500（#1928 二�
     const pool = poolWith(unrecorded, async () => ({ rows: [] }));
     const res = await appWith(null, pool).request(`/?enrollmentId=${ENROLLMENT_ID}`);
     expect(res.status).toBe(200);
-    expect(pool.query).toHaveBeenCalledTimes(unrecorded.length > 0 ? 3 : 2);
+    expect(pool.query).toHaveBeenCalledTimes(unrecorded.length > 0 ? 4 : 3);
     expect(((await res.json()) as { summary: { remaining: number } }).summary.remaining).toBe(
       remaining,
     );
