@@ -68,6 +68,7 @@
             </p>
             <button
               type="button"
+              class="min-h-11"
               [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
               (click)="openWithdraw()"
             >
@@ -129,6 +130,7 @@
                         >
                         <button
                           type="button"
+                          class="min-h-11"
                           [class]="linkClass"
                           [disabled]="saving()"
                           (click)="startRecharge(s.id)"
@@ -170,6 +172,7 @@
                         <div class="flex gap-2">
                           <button
                             type="button"
+                            class="min-h-11"
                             [class]="buttonClass + ' ' + primaryClass"
                             [disabled]="!sideNote().trim() || saving()"
                             (click)="confirmRecharge()"
@@ -178,6 +181,7 @@
                           </button>
                           <button
                             type="button"
+                            class="min-h-11"
                             [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
                             (click)="cancelSide()"
                           >
@@ -296,6 +300,7 @@
                 } @else {
                   <button
                     type="button"
+                    class="min-h-11"
                     [class]="linkClass"
                     [disabled]="saving()"
                     (click)="startRevoke(a.id)"
@@ -342,6 +347,7 @@
                   <div class="flex gap-2">
                     <button
                       type="button"
+                      class="min-h-11"
                       [class]="buttonClass + ' ' + primaryClass"
                       [disabled]="moneyReturned() === null || !sideNote().trim() || saving()"
                       (click)="confirmRevoke()"
@@ -350,6 +356,7 @@
                     </button>
                     <button
                       type="button"
+                      class="min-h-11"
                       [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
                       (click)="cancelSide()"
                     >

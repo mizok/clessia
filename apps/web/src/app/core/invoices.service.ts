@@ -542,8 +542,11 @@ export class InvoicesService {
 
   /** 退費視窗要的選項；`enrollmentId` 選了哪一班（多班時） */
   refundOptions(id: string, enrollmentId?: string): Observable<{ data: RefundOptions }> {
+    // 多班時選了哪一班；沒選由伺服器挑（只有一班時）
+    const query: Record<string, string> = {};
+    if (enrollmentId) query['enrollmentId'] = enrollmentId;
     return this.http.get<{ data: RefundOptions }>(`${this.endpoint}/${id}/refund-options`, {
-      params: enrollmentId ? { enrollmentId } : {},
+      params: query,
     });
   }
 
