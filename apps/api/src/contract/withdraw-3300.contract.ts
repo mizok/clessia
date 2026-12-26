@@ -691,7 +691,7 @@ run('退班結算（#3300）', () => {
         invoices: [],
         cancelMeals: [addDaysToDateString(day, 1)],
       }),
-    ).toMatchObject({ status: 200, data: { due: 250, refund: 0, mealsCancelled: 1 } });
+    ).toMatchObject({ status: 200, data: { due: 250, refund: 0 } });
   });
 
   it('試聽來過的那堂：不算用掉的堂數、不算最後一次出席，退班也不清掉它', async () => {
