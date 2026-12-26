@@ -58,6 +58,8 @@ def merge(results):
     rows = {}
     for r in results:
         for x in r['results']:
+            # 結果檔出自跑 PR 程式的 job，不能信：只認三種結果
+            x = {**x, 'result': x['result'] if x['result'] in ('抓到', '存活', '無效') else '無效'}
             rows.setdefault(x['name'], {})[r['kind']] = x
     out = []
     for name, by in rows.items():
@@ -67,8 +69,9 @@ def merge(results):
 
 
 def safe(s):
-    """放進留言的文字：不破壞表格、不 @ 到人"""
-    return re.sub(r'\s+', ' ', str(s)).replace('|', '｜').replace('@', '＠').replace('<', '＜').replace('`', "'")[:120]
+    """放進留言的文字：不破壞表格、不 @ 到人、不帶圖片或連結"""
+    s = re.sub(r'\s+', ' ', str(s)).replace('://', '：//')
+    return s.translate(str.maketrans('|@<`[]', "｜＠＜'［］"))[:120]
 
 
 def report(info, results, full):
@@ -159,7 +162,7 @@ def main():
         print(json.dumps(list(plan)))
     elif cmd == 'report':  # report <放結果的目錄>
         d = sys.argv[2]
-        results = [json.load(open(f'{d}/{k}.result.json')) for k in KINDS if os.path.exists(f'{d}/{k}.result.json')]
+        results = [{**json.load(open(f'{d}/{k}.result.json')), 'kind': k} for k in KINDS if os.path.exists(f'{d}/{k}.result.json')]
         full = open(f'{d}/full.txt').read().strip() if os.path.exists(f'{d}/full.txt') else ''
         e = os.environ
         print(report({'pr': e['PR'], 'sha': e['SHA'], 'main': e['MAIN_SHA'], 'url': e['RUN_URL'], 'expected': json.loads(e['EXPECTED'])}, results, safe(full)), end='')

@@ -69,6 +69,17 @@ print(json.dumps(cimut.report(info, [{'kind': 'api', 'baseline': False, 'results
   assert.match(got, /\| x｜y ＠foo {1,2}\| 存活 \| \*\*存活\*\* \|/);
 });
 
+test('總表：結果檔不可信——結果只認三種，名稱、原因、契約摘要都不能帶 @、圖片、連結', () => {
+  const evil = '@someone ![i](http://e/x.png) <img src=x> www.e.com';
+  const got = py(`
+evil = ${JSON.stringify(evil)}
+info = {'pr': '1', 'sha': 'a' * 40, 'main': 'b' * 40, 'url': 'u', 'expected': ['api']}
+rows = [{'name': 'A', 'result': evil, 'why': ''}, {'name': evil, 'result': '存活', 'why': evil}]
+print(json.dumps(cimut.report(info, [{'kind': 'api', 'baseline': True, 'results': rows}], cimut.safe(evil))))`);
+  assert.match(got, /\| A \| 無效 \| \*\*無效\*\* \|/);
+  assert.doesNotMatch(got, /@|!\[|<img|http:/);
+});
+
 test('清單：來回一樣；路徑跳出 repo、帶選項、同名不同內容都擋下', () => {
   const m = { name: 'A', f: 'apps/api/src/a.ts', o: '1', n: '2' };
   const plan = (over = {}, specs = ['src/a.spec.ts']) => ({
