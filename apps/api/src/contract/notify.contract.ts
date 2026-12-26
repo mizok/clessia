@@ -10,6 +10,7 @@ import {
   teachersForSessions,
 } from '../lib/notify';
 import { groupByClass } from '../lib/notify-schedule';
+import { RECIPIENTS_SQL } from '../lib/staff-digests';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -47,25 +48,24 @@ run('站內通知的收件人推導對真 DB（#1693）', () => {
     (await pool.query<T>(sql, params)).rows;
   const sorted = (xs: string[]) => [...xs].sort();
 
-  /** 獨立的 SQL 版：角色與權限取聯集，範圍 = 全分校權限 或 被指派到其中一個分校 */
+  /**
+   * 獨立的 SQL 版（#3232 起不只看教職員列）：本機構的人＝ba_user."orgId" 是本機構 ∪ 在本機構有教職員列；
+   * 有教職員列就要有 active 的；權限看 admin 那一列；範圍 = 全分校權限 或 本機構教職員列被指派到其中一個分校
+   */
   const adminsBySql = async (orgId: string, campusIds: string[], permission?: string) =>
     (
       await q<{ user_id: string }>(
-        `WITH ids AS (
-           SELECT s.id AS staff_id, s.user_id,
-                  array_agg(DISTINCT ur.role::text) AS roles,
-                  COALESCE(jsonb_agg(p) FILTER (WHERE p IS NOT NULL), '[]'::jsonb) AS perms
-           FROM staff s
-           JOIN user_roles ur ON ur.user_id = s.user_id
-           LEFT JOIN LATERAL jsonb_array_elements_text(ur.permissions) AS p ON true
-           WHERE s.org_id = $1 AND s.status = 'active'
-           GROUP BY s.id, s.user_id)
-         SELECT user_id FROM ids
-         WHERE 'admin' = ANY(roles)
-           AND ($3::text IS NULL OR perms ? $3 OR perms ? '*')
-           AND (perms ? 'all_campuses' OR perms ? '*'
-                OR EXISTS (SELECT 1 FROM staff_campuses sc
-                           WHERE sc.staff_id = ids.staff_id AND sc.campus_id = ANY($2::uuid[])))`,
+        `WITH members AS (
+           SELECT id AS user_id FROM ba_user WHERE "orgId" = $1
+           UNION SELECT user_id FROM staff WHERE org_id = $1)
+         SELECT m.user_id FROM members m
+         JOIN user_roles ur ON ur.user_id = m.user_id AND ur.role = 'admin'
+         WHERE (NOT EXISTS (SELECT 1 FROM staff s WHERE s.user_id = m.user_id AND s.org_id = $1)
+                OR EXISTS (SELECT 1 FROM staff s WHERE s.user_id = m.user_id AND s.org_id = $1 AND s.status = 'active'))
+           AND ($3::text IS NULL OR ur.permissions ? $3 OR ur.permissions ? '*')
+           AND (ur.permissions ? 'all_campuses' OR ur.permissions ? '*'
+                OR EXISTS (SELECT 1 FROM staff s JOIN staff_campuses sc ON sc.staff_id = s.id
+                           WHERE s.user_id = m.user_id AND s.org_id = $1 AND sc.campus_id = ANY($2::uuid[])))`,
         [orgId, campusIds, permission ?? null],
       )
     ).map((r) => r.user_id);
@@ -97,6 +97,27 @@ run('站內通知的收件人推導對真 DB（#1693）', () => {
       if (viaLib.length < allInOrg.length) discriminating++; // 有人被排除 = 分校範圍真的在作用
     }
     expect(discriminating).toBeGreaterThan(0);
+  });
+
+  // #3232：總管理者（`*`、沒有教職員資料）原本一則都收不到。seed 的機構裡就有這種人
+  it('沒有教職員列的總管理者：每個分校都收得到（REST 與排程的 RECIPIENTS_SQL 兩條都是）', async () => {
+    const [owner] = await q<{ user_id: string; org_id: string }>(
+      `SELECT ur.user_id, u."orgId" AS org_id FROM user_roles ur JOIN ba_user u ON u.id = ur.user_id
+        WHERE ur.role = 'admin' AND ur.permissions ? '*' AND u."orgId" = (${SEED_ORG})
+          AND NOT EXISTS (SELECT 1 FROM staff s WHERE s.user_id = ur.user_id AND s.org_id = u."orgId")
+        ORDER BY ur.user_id LIMIT 1`,
+    );
+    expect(owner).toBeDefined();
+    const campuses = await q<{ id: string }>(`SELECT id FROM campuses WHERE org_id = $1`, [
+      owner!.org_id,
+    ]);
+    for (const c of campuses) {
+      expect(await adminsForCampuses(supabase, owner!.org_id, [c.id])).toContain(owner!.user_id);
+    }
+    const recipients = await q<{ user_id: string; permissions: string[] }>(RECIPIENTS_SQL, [
+      [owner!.org_id],
+    ]);
+    expect(recipients.find((r) => r.user_id === owner!.user_id)?.permissions).toContain('*');
   });
 
   it('課堂的老師：teachersForSessions 與 SQL 逐筆相同', async () => {
