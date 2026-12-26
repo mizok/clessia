@@ -38,8 +38,8 @@ describe('PushPromptComponent', () => {
     },
   );
 
-  it('地標名跟內容一致：尚未決定＝繳費提醒；可安裝（加入主畫面）＝加入主畫面提示', () => {
-    expect(setup('default').card()?.getAttribute('aria-label')).toBe('繳費提醒');
+  it('地標名跟內容一致：尚未決定＝手機通知；可安裝（加入主畫面）＝加入主畫面提示', () => {
+    expect(setup('default').card()?.getAttribute('aria-label')).toBe('手機通知');
     TestBed.resetTestingModule();
     expect(setup('installable').card()?.getAttribute('aria-label')).toBe('加入主畫面提示');
   });

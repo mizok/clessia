@@ -105,6 +105,7 @@ export class StudentAttendanceComponent {
     came: 'bg-zinc-900 text-white',
     absent: 'bg-white text-error-700 shadow-[inset_0_0_0_1.5px_var(--error-600)]',
     untaken: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
+    no_data: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
     unconfirmed: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
     on_leave: 'bg-white text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-400)]',
     cancelled: 'border-[1.5px] border-dashed border-zinc-300 text-zinc-600',

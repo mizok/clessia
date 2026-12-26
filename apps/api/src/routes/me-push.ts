@@ -2,6 +2,12 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
 import { isAllowedPushEndpoint } from '../lib/push-endpoint';
+import {
+  MUTABLE_KINDS,
+  mutableKindsFor,
+  type MutableKind,
+  type PushRole,
+} from '../lib/push-policy';
 import { DbUuidSchema } from '../lib/validation';
 
 /**
@@ -10,26 +16,10 @@ import { DbUuidSchema } from '../lib/validation';
  * body 只收裝置給的東西（c1）。
  */
 
-/**
- * 每個角色開放哪些通知類型。**第一版只有家長**（#1626 Q7）；之後開放老師／行政是在這裡加一列，
- * 不改 schema（preferences 已帶 role）。
- */
-export const ROLE_NOTIFICATION_KINDS = {
-  // contact_book_published（#2862）：v1 不推播，**關掉＝連站內通知都不寫**（計畫席 12-08，只有這一種這樣）
-  // arrival_notice（#3276）：同上，關掉＝站內與推播都不收
-  parent: ['invoice_due', 'invoice_overdue', 'contact_book_published', 'arrival_notice'],
-  // 學生帳號 v1：可以訂閱推播（`PUSH_ENABLED_ROLES` 有它），但帳單類不給（Q4）；
-  // 它收的課務異動 v1 跟家長一樣不推播（寫成 skipped），不能開關
-  student: ['contact_book_published'],
-} as const satisfies Record<string, readonly string[]>;
-type PushRole = keyof typeof ROLE_NOTIFICATION_KINDS;
-const PushRoleSchema = z.enum(Object.keys(ROLE_NOTIFICATION_KINDS) as [PushRole]);
-const KindSchema = z.enum([
-  'invoice_due',
-  'invoice_overdue',
-  'contact_book_published',
-  'arrival_notice',
-]);
+/** 能設定推播的身分；每個身分有哪些開關見 `lib/push-policy.ts`（R46）。老師與行政不推播 */
+const PUSH_ROLES = ['parent', 'student'] as const satisfies readonly PushRole[];
+const PushRoleSchema = z.enum(PUSH_ROLES);
+const KindSchema = z.enum(MUTABLE_KINDS as [MutableKind, ...MutableKind[]]);
 
 const ErrorSchema = z.object({ error: z.string(), code: z.string() });
 
@@ -256,7 +246,7 @@ app.openapi(
 
 /** role 要是開放推播的角色（400），而且是這個人擁有的（403） */
 function checkRole(roles: readonly string[], role: string) {
-  if (!(role in ROLE_NOTIFICATION_KINDS)) {
+  if (!(PUSH_ROLES as readonly string[]).includes(role)) {
     return { error: '這個身分沒有開放推播', code: 'ROLE_NOT_SUPPORTED', status: 400 as const };
   }
   if (!roles.includes(role)) {
@@ -310,7 +300,7 @@ app.openapi(
     return c.json(
       {
         role: pushRole,
-        preferences: ROLE_NOTIFICATION_KINDS[pushRole].map((kind) => ({
+        preferences: mutableKindsFor(pushRole).map((kind) => ({
           kind,
           enabled: stored.get(kind) ?? true,
         })),
@@ -350,7 +340,7 @@ app.openapi(
       const err = { error: denied.error, code: denied.code };
       return denied.status === 400 ? c.json(err, 400) : c.json(err, 403);
     }
-    const allowed: readonly string[] = ROLE_NOTIFICATION_KINDS[body.role];
+    const allowed: readonly string[] = mutableKindsFor(body.role);
     if (body.preferences.some((p) => !allowed.includes(p.kind))) {
       return c.json({ error: '這個身分沒有這種通知', code: 'KIND_NOT_FOR_ROLE' }, 400);
     }
