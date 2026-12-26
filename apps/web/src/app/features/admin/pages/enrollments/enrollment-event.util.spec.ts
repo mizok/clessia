@@ -30,8 +30,8 @@ describe('toEnrollmentEvent', () => {
     });
   });
 
-  // 暫停不寫 effective_to，人還在班上 —— 它唯一的日期是 status_changed_at
-  it('暫停是「暫停」，日期看 statusChangedAt', () => {
+  // 停權不寫 effective_to，人還在班上 —— 它唯一的日期是 status_changed_at
+  it('停權是「停權中」，日期看 statusChangedAt', () => {
     expect(
       ev({
         status: 'suspended',
@@ -42,7 +42,7 @@ describe('toEnrollmentEvent', () => {
     ).toEqual({ kind: 'paused', date: '2026-08-10' });
   });
 
-  it('暫停但舊資料沒有 statusChangedAt 時退回生效起日', () => {
+  it('停權但舊資料沒有 statusChangedAt 時退回生效起日', () => {
     expect(ev({ status: 'suspended', effectiveFrom: '2026-08-01', effectiveTo: null }).date).toBe(
       '2026-08-01',
     );

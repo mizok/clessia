@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import { isEnrolledOn } from './session-roster';
+import { isEnrolledOn, toEnrollmentRange, type EnrollmentRangeRow } from './session-roster';
 
 /**
  * 補習班考試的「應登錄人數」（分母）。
@@ -27,11 +27,9 @@ import { isEnrolledOn } from './session-roster';
  * 「某天在籍」**語意本來就不同**，所以不是重複而是其中一份是錯的。
  */
 
-export interface ExamEnrollmentRow {
+export interface ExamEnrollmentRow extends EnrollmentRangeRow {
   readonly class_id: string;
   readonly student_id: string;
-  readonly effective_from: string;
-  readonly effective_to: string | null;
 }
 
 export interface ExamExpectedCountInput {
@@ -77,12 +75,7 @@ export function buildAcademyExamExpectedCounts(input: ExamExpectedCountInput): M
 
     for (const classId of classesByExam.get(exam.id) ?? []) {
       for (const row of enrollmentsByClass.get(classId) ?? []) {
-        if (
-          isEnrolledOn(
-            { effectiveFrom: row.effective_from, effectiveTo: row.effective_to },
-            exam.examDate,
-          )
-        ) {
+        if (isEnrolledOn(toEnrollmentRange(row), exam.examDate)) {
           students.add(row.student_id);
         }
       }
@@ -147,10 +140,11 @@ export async function loadAcademyExamCounts(
     db.query(
       // **排除 `void`，保留 `withdrawal`**：作廢的報名是「這筆不算數」，
       // 退班的是「他真的來過然後走了」——後者在考試日還在籍就該算進分母。
-      // 其餘（`pending_payment` / `suspended`）都是真的在這個班上，由日期區間決定。
+      // 待繳費的也在這個班上，由日期區間決定；停權的只算停權日之前的考試（#3310，`isEnrolledOn`）。
       // 日期轉 text：pg 預設把 date 解成 JS Date，`isEnrolledOn` 比的是 'YYYY-MM-DD' 字串
       `select e.class_id, e.student_id,
-              e.effective_from::text as effective_from, e.effective_to::text as effective_to
+              e.effective_from::text as effective_from, e.effective_to::text as effective_to,
+              e.status, e.status_changed_at::text as status_changed_at, null as last_day_until
          from public.enrollments e
         where e.org_id = $1::uuid and e.status <> 'void'
           and e.class_id in (
