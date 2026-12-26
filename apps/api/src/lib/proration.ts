@@ -130,7 +130,7 @@ export function chargeAfterAbsence(input: {
   readonly denominator: number;
   /** 其中到最後上課日為止的堂數 */
   readonly toDate: number;
-  /** `toDate` 裡不收的堂數。同一堂只能減一次，由呼叫端保證 */
+  /** `toDate` 裡不收的堂數，**可以有小數**（恢復停權時只減了一部分的錢，#3455）。同一堂只能減一次，由呼叫端保證 */
   readonly absent: number;
 }): number {
   const { base, fee, denominator, toDate, absent } = input;

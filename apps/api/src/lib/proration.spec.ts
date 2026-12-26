@@ -160,6 +160,14 @@ describe('chargeAfterAbsence（#3402）', () => {
     expect(chargeAfterAbsence({ ...month, base, toDate, absent })).toBe(expected);
   });
 
+  it('不收的堂數可以有小數：已經減過 1,000 元＝2.67 堂', () => {
+    // 8 堂都到了：3,000 − 1,000；只到 3 堂：1,125 − 1,000
+    const input = { fee: 3000, denominator: 8, absent: 1000 / 375 };
+    expect(chargeAfterAbsence({ ...input, base: 3000, toDate: 8 })).toBe(2000);
+    expect(chargeAfterAbsence({ ...input, base: 1125, toDate: 3 })).toBe(125);
+    expect(chargeAfterAbsence({ ...input, base: 750, toDate: 2 })).toBe(0);
+  });
+
   it('全部算完才取整數', () => {
     // 先取整數會是 667 − 333 ＝ 334
     expect(
