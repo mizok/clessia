@@ -257,6 +257,12 @@ describe('payableSessions：停課已補', () => {
     expect(fee(withMakeup('2027-01-11'), who({ effectiveTo: '2027-01-13' }))).toBe(2250);
   });
 
+  // reviewer3 查到、計畫席 12-26 裁：上過就收。原本「讀到班結束的照原本那天」會讓 1/27 落在結束日後而漏收
+  it('1/27 停、1/11 補完，之後班改成 1/20 結束、報名也到 1/20：補課上過了照收 → 3,000（同一堂用調課也收）', () => {
+    const e = who({ effectiveTo: '2027-01-20', classEndDate: '2027-01-20' });
+    expect(sessionCounts(withMakeup('2027-01-11'), e, jan)).toEqual({ total: 4, payable: 4 });
+  });
+
   it('1/5 報名、1/20 開始上，1/27 那堂 1/8 停、1/11 補：補課在插班日以前 → 不收，只收 1/20 那堂 750（不是 1,500）', () => {
     const e = who({ effectiveFrom: '2027-01-20', createdAt: '2027-01-05T00:00:00Z' });
     expect(fee(withMakeup('2027-01-11', '2027-01-08T00:00:00Z'), e)).toBe(750);

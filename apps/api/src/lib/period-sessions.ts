@@ -229,9 +229,14 @@ export function payableSessions(
     // （1/27 停課、1/11 補完、1/13 退班 → 上過了要收；補在 2/3、1/31 退班 → 沒上到不收。計畫席 12-26）
     // ponytail: 補課已過還要在名單上才算上到（n6 #3471 補 attendee_ids 條件）
     if (actual < from) return { ...s, payable: false };
-    const madeUp = beforeClassEnd
-      ? s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime)
-      : (to === null || s.originalDate <= to) && !cutOnLastDay(actual, s.startTime);
+    // 補課實際那天在最後上課日以前＝上過了，一律收；讀到班結束的另外照原本那天收（補在結束後也不算沒上到）。
+    // 班結束日提前到補課之後、原本那天之前的，不因此漏收（1/27 停、1/11 補，班改 1/20 結束；計畫席 12-26，reviewer3）
+    const tookMakeup = s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime);
+    const madeUp =
+      tookMakeup ||
+      (!beforeClassEnd &&
+        (to === null || s.originalDate <= to) &&
+        !cutOnLastDay(actual, s.startTime));
     return { ...s, payable: madeUp };
   });
 }
