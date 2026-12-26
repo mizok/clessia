@@ -11,14 +11,15 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **按堂折算的課堂條件**（#2961，審核席 #2973 突變 P1／P12／P13／P15；#3480 這期的堂），對真的本機 Postgres 跑。
  *
  * 替身看不出 SQL／PostgREST 的條件被拿掉，所以每個條件放一筆「拿掉就會算錯」的資料：
- * - A 班 3 月 5 堂照常＋3/12 停課 → 分母 6（停課留在分母；不算停課＝5）
- * - 3/12 停課在 3/19 補 → 跟停掉那堂合成一堂（補課也算一堂＝7）
- * - 3/26 純加課（creation）→ 不算（算進來＝7）
- * - 一堂原本 2/26、調到 3/5 → 照原本那天歸 2 月（照實際日期＝7）
- * - B 班同月 8 堂、全照常 → 不分班的話分母變 14
+ * - A 班 3 月 5 堂照常＋3/12 停課 → 停課留在分母（不算停課＝6 堂中 4 堂）
+ * - 3/12 停課在 3/19 補 → 跟停掉那堂合成一堂（補課也算一堂＝8 堂中 5 堂）
+ * - 3/26 純加課（creation）→ 不算（算進來＝8 堂中 5 堂）
+ * - 一堂原本 2/26、調到 3/5 → 照原本那天歸 2 月（照實際日期＝8）
+ * - 一堂原本 3/28、調到 4/2 → 照原本那天歸 3 月、要付（照實際日期＝6 堂中 3 堂）
+ * - B 班同月 8 堂、全照常 → 不分班的話分母變 15
  *
- * 插班生 3/15 進 A 班、3,000 元：3/15 起要付 3/17、3/24、3/31 三堂 → 3,000 × 3 ÷ 6 ＝ **1,500**。
- * 停課不進分母 → 1,800；補課另算或加課算進來 → 3,000 × 4 ÷ 7 ＝ 1,714。月結預覽、第一張帳單、試算三條都要是 1,500。
+ * A 班 3 月共 7 堂。插班生 3/15 進 A 班、3,000 元：要付 3/17、3/24、3/28（調到 4/2）、3/31 四堂
+ * → 3,000 × 4 ÷ 7 ＝ **1,714**。月結預覽、第一張帳單、試算三條都要是 1,714。
  */
 const URL = process.env['SUPABASE_URL'];
 const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
@@ -139,6 +140,11 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     await session(fx.classA, '19', 'completed', off);
     await change(await session(fx.classA, '26', 'completed'), 'creation');
     await change(await session(fx.classA, '05', 'completed'), 'reschedule', '2026-02-26');
+    await change(
+      await session(fx.classA, '02', 'completed', null, '04'),
+      'reschedule',
+      '2026-03-28',
+    );
     for (const d of ['02', '04', '09', '11', '16', '18', '23', '25']) {
       await session(classB, d, 'completed');
     }
@@ -175,7 +181,7 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     db.release();
   }, 120_000);
 
-  it('試算（proration-preview 帶 classId）：A 班 6 堂中付 3 堂 ＝ 1,500', async () => {
+  it('試算（proration-preview 帶 classId）：A 班 7 堂中付 4 堂 ＝ 1,714', async () => {
     const res = await post('/api/enrollments/proration-preview', {
       periodMonth: '2026-03',
       effectiveFrom: '2026-03-15',
@@ -184,12 +190,12 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
-      amount: 1500,
-      note: '依剩餘堂數折算：3 月 6 堂中上 3 堂，3,000 × 3 ÷ 6 ＝ 1,500',
+      amount: 1714,
+      note: '依剩餘堂數折算：3 月 7 堂中上 4 堂，3,000 × 4 ÷ 7 ＝ 1,714',
     });
   });
 
-  it('第一張帳單：A 班 6 堂中付 3 堂 ＝ 1,500（B 班的課、補課、加課、2 月調來的都不另算）', async () => {
+  it('第一張帳單：A 班 7 堂中付 4 堂 ＝ 1,714（B 班的課、補課、加課、2 月調來的都不另算）', async () => {
     const r = await directEnrollWithFirstInvoice(pool!, {
       orgId: ctx.orgId,
       userId: ctx.userId,
@@ -210,10 +216,10 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
       notes: null,
       canSetPrice: true,
     });
-    expect(r).toMatchObject({ status: 'done', amount: 1500 });
+    expect(r).toMatchObject({ status: 'done', amount: 1714 });
   });
 
-  it('月結預覽：A 班插班生的學費 ＝ 1,500（同上）', async () => {
+  it('月結預覽：A 班插班生的學費 ＝ 1,714（同上）', async () => {
     // 這位直接寫報名（沒有 3 月的帳單），讓月 run 去開；上一案那位已經開過不會再算
     await q(
       `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
@@ -222,6 +228,6 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     );
     const res = await post('/api/billing-runs/preview', { periodMonth: '2026-03' });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ tuitionEnrollments: 1, tuitionTotal: 1500 });
+    expect(res.body).toMatchObject({ tuitionEnrollments: 1, tuitionTotal: 1714 });
   });
 });

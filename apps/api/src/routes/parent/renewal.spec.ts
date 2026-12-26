@@ -27,6 +27,8 @@ function fakeChildDb(fixture: {
   sessions?: Row[];
   /** 讀折算依據失敗 */
   basisError?: boolean;
+  /** 讀這期的堂失敗 */
+  sessionsError?: boolean;
 }) {
   const chain = (rows: Row[]) => {
     const filters: Array<[string, unknown]> = [];
@@ -102,7 +104,7 @@ function fakeChildDb(fixture: {
             },
           ]);
         });
-      return { sessions: out, error: null };
+      return { sessions: out, error: fixture.sessionsError ? new Error('boom') : null };
     },
     orgProrationBasis: async () => ({
       basis: fixture.basis ?? 'days',
@@ -320,6 +322,21 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
         enrollments: [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })],
         classes: CLASSES,
         basisError: true,
+      }),
+    );
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ code: 'FETCH_RENEWAL_FAILED' });
+  });
+
+  it('按堂時讀這期的堂失敗 → 500，不出預估（不退回按天）', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await request(
+      fakeChildDb({
+        periods: [PERIOD],
+        enrollments: [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })],
+        classes: CLASSES,
+        basis: 'sessions',
+        sessionsError: true,
       }),
     );
     expect(res.status).toBe(500);
