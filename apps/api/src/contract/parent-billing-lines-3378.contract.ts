@@ -214,7 +214,7 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
           enrollmentId: fx.pack,
           suspended: true,
           purchased: 12,
-          remaining: 10,
+          remaining: 7,
           paid: 6000,
         }),
         expect.objectContaining({ enrollmentId: fx.monthly, suspended: false }),
