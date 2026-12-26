@@ -5,10 +5,7 @@ import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
 import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
-import { inOrg } from '../lib/org-scope';
 import {
-  checkEnrollmentAttendance,
-  checkEnrollmentCheckins,
   checkEnrollmentPreconditions,
   endedError,
   findClassInScope,
@@ -35,7 +32,7 @@ import {
   getCampusScope,
   type CampusScope,
 } from '../lib/campus-scope';
-import { auditCampusIdsBeforeDelete, logAudit, logAuditMany } from '../utils/audit';
+import { logAudit, logAuditMany } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
 import { activatePendingEnrollment, type ChangedRow } from '../lib/record-payment';
 import { notifyEnrollmentCompleted } from '../lib/notify-events';
@@ -45,7 +42,6 @@ import {
   buildEnrollmentAuditResourceName,
   buildEnrollmentCreateDetails,
 } from '../lib/enrollment-audit';
-import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guard';
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import {
@@ -55,6 +51,7 @@ import {
   withdrawalSessions,
   type WithdrawalPlan,
 } from '../lib/withdraw-enrollment';
+import { planRemoval, removeEnrollment, type RemovalBlock } from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
   CURRENT_ENROLLMENT_STATUSES,
@@ -1686,7 +1683,83 @@ app.openapi(
   },
 );
 
-// DELETE /api/enrollments/:id
+/** 移除被擋時的說明；家長回報與帳單調整先處理完還能再移除，另外兩種只能走退班 */
+const REMOVAL_BLOCK_MESSAGE: Record<RemovalBlock, string> = {
+  paid: '這筆報名收過錢，請改用退班或退費',
+  reported: '家長回報已轉帳，請先到帳單確認有沒有收到',
+  attended: '這位學生已經來上過課，請改用退班',
+  adjustment: '拿掉這班後帳單會變成負數，請先到帳單改人工調整的金額',
+};
+
+// GET /api/enrollments/:id/removal —— 移除前的確認框要講的事：能不能移除、哪些帳單會怎樣（#3280）
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/removal',
+    tags: ['Enrollments'],
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                /** 不能移除的原因；null＝可以 */
+                blocked: z
+                  .object({
+                    code: z.enum(['paid', 'reported', 'attended', 'adjustment']),
+                    message: z.string(),
+                  })
+                  .nullable(),
+                invoices: z.array(
+                  z.object({
+                    id: z.string(),
+                    invoiceNo: z.string().nullable(),
+                    action: z.enum(['void', 'trim']),
+                    amount: z.number(),
+                  }),
+                ),
+                lastClassWithCard: z.boolean(),
+              }),
+            }),
+          },
+        },
+        description: 'OK',
+      },
+      404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
+      500: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: 'Internal Server Error',
+      },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const orgId = c.get('orgId');
+    const { data: inScope } = await findEnrollmentInScope(
+      c.get('supabase'),
+      orgId,
+      id,
+      getCampusScope(c),
+    );
+    if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+    const { blocked, invoices, lastClassWithCard } = await planRemoval(pool, orgId, id);
+    return c.json(
+      {
+        data: {
+          blocked: blocked && { code: blocked, message: REMOVAL_BLOCK_MESSAGE[blocked] },
+          invoices: [...invoices],
+          lastClassWithCard,
+        },
+      },
+      200,
+    );
+  },
+);
+
+// DELETE /api/enrollments/:id —— 移除報名：標作廢，不真刪（#3280，擁有者 R18）
 app.openapi(
   createRoute({
     method: 'delete',
@@ -1695,15 +1768,15 @@ app.openapi(
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
       204: { description: 'No Content' },
-      400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: 'Has attendance records or check-ins, or has a purchased session pack',
+        description:
+          '收過錢（paid）／家長回報已轉帳（reported）／來上過課（attended）／帳單會變負數（adjustment）／已經退班或作廢（changed）',
       },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: 'Guard query failed — deletion refused (fail closed)',
+        description: 'Internal Server Error',
       },
     },
   }),
@@ -1719,8 +1792,6 @@ app.openapi(
 
     const { data: existing } = await supabase
       .from('enrollments')
-      // #846：稽核要答得出「刪掉的是誰的哪一筆」——**刪完就查不到了**，
-      // 所以這裡順帶把關聯名稱一起讀出來（原本只有三個 id）
       .select(
         'id, student_id, class_id, status, effective_from, effective_to, students(name), classes(name, campus_id)',
       )
@@ -1730,66 +1801,28 @@ app.openapi(
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
 
-    const attendance = await checkEnrollmentAttendance({
-      supabase,
+    // 不用 manage_finance：沒動到收過的錢，比照試聽取消（擁有者 R18）
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+    const result = await removeEnrollment(pool, {
       orgId,
-      classId: existing.class_id,
-      studentId: existing.student_id,
+      enrollmentId: id,
+      userId,
+      today: getCurrentTaipeiDateString(),
     });
-
-    // 守門查詢失敗一律 fail closed —— 不確定有沒有出勤紀錄時，不准刪。
-    if (attendance.status === 'check-failed') {
-      return c.json({ error: 'ATTENDANCE_CHECK_FAILED' }, 500);
-    }
-
-    if (attendance.status === 'has-attendance') {
-      return c.json({ error: 'has_attendance' }, 409);
-    }
-
-    const checkins = await checkEnrollmentCheckins({
-      supabase,
-      orgId,
-      studentId: existing.student_id,
-      campusId: (existing.classes as unknown as { campus_id: string }).campus_id,
-      effectiveFrom: existing.effective_from,
-      effectiveTo: existing.effective_to,
-    });
-    if (checkins.status === 'check-failed') {
-      return c.json({ error: 'CHECKIN_CHECK_FAILED' }, 500);
-    }
-    if (checkins.status === 'has-checkin') {
+    if (!result.ok) {
       return c.json(
         {
-          error: 'has_checkin',
-          message: '這位學生報名期間已經有到班紀錄，不能刪除報名，請改用退班',
+          error: result.reason,
+          message:
+            result.reason === 'changed'
+              ? '這筆報名剛剛已經退班或移除，請重新整理'
+              : REMOVAL_BLOCK_MESSAGE[result.reason],
         },
         409,
       );
     }
 
-    const sessionPacks = await checkEnrollmentSessionPacks({
-      supabase,
-      orgId,
-      enrollmentIds: [existing.id],
-    });
-
-    if (sessionPacks.status === 'check-failed') {
-      return c.json({ error: 'SESSION_PACK_CHECK_FAILED' }, 500);
-    }
-
-    if (sessionPacks.status === 'has-session-pack') {
-      return c.json({ error: 'has_session_pack' }, 409);
-    }
-
-    // 刪完 trigger 反查不到這筆報名（#2496）：用它的班算分校（班還在）
-    const auditCampusIds = existing.class_id
-      ? await auditCampusIdsBeforeDelete(supabase, 'class', existing.class_id)
-      : undefined;
-    await inOrg(supabase.from('enrollments').delete().eq('id', id), orgId);
-
-    // **真刪不是退班** —— 退班走 `PATCH /:id/status`（status → withdrawal）。
-    // 這支有出勤與堂數包的守衛，所以能走到這裡的是「真的沒有留下任何痕跡的報名」
-    // —— 而那正是最需要稽核的一種：**刪完之後沒有任何地方查得到它存在過。**
     logAudit(
       supabase,
       {
@@ -1799,12 +1832,20 @@ app.openapi(
         resourceId: id,
         resourceName: buildEnrollmentAuditResourceName(existing),
         action: 'delete',
-        campusIds: auditCampusIds,
         details: {
           student_id: existing.student_id ?? null,
           class_id: existing.class_id ?? null,
           status: existing.status ?? null,
           effective_from: existing.effective_from ?? null,
+          // 一起收掉的：之後查得到這筆應收去哪了
+          invoices: result.invoices.map(({ invoiceNo, action, amount }) => ({
+            invoiceNo,
+            action,
+            amount,
+          })),
+          attendanceCleared: result.attendanceCleared,
+          packsRemoved: result.packsRemoved,
+          requestsCancelled: result.requestsCancelled,
         },
       },
       waitUntilFrom(c),

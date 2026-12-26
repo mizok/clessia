@@ -31,6 +31,8 @@ import {
   EnrollmentStatus,
   ENROLLMENT_STATUS_LABELS,
 } from '@core/enrollments.service';
+import type { EnrollmentRemoval } from '@core/enrollments.service';
+import { removalMessage } from './removal-message.util';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
@@ -163,20 +165,16 @@ export class ClassDetailPage implements OnInit {
         command: () => this.openBillingDialog(e),
       });
       items.push({ separator: true });
-      if (e.attendanceCount === 0) {
-        items.push({
+      // 兩個都給（#3280）：能不能移除要看收過錢、轉帳回報、來上過課，按了由伺服器回答
+      items.push(
+        { label: '退班', icon: 'pi pi-sign-out', command: () => this.confirmWithdrawal(e) },
+        {
           label: '移除',
           icon: 'pi pi-trash',
           danger: true,
           command: () => this.confirmRemove(e),
-        });
-      } else {
-        items.push({
-          label: '退班',
-          icon: 'pi pi-sign-out',
-          command: () => this.confirmWithdrawal(e),
-        });
-      }
+        },
+      );
     }
 
     return items;
@@ -599,17 +597,41 @@ export class ClassDetailPage implements OnInit {
     );
   }
 
+  /** 先問伺服器能不能移除、會動到哪些帳單，再開確認框（#3280） */
   private confirmRemove(enrollment: Enrollment): void {
+    this.enrollmentsService
+      .removal(enrollment.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => this.openRemoval(enrollment, data),
+        error: () =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '沒有讀到這筆報名的帳單',
+            detail: '可能是連線問題，請再按一次移除',
+          }),
+      });
+  }
+
+  private openRemoval(enrollment: Enrollment, removal: EnrollmentRemoval): void {
+    if (removal.blocked) {
+      this.openConfirmDialog(
+        '不能移除',
+        { message: removal.blocked.message, acceptLabel: '知道了', rejectVisible: false },
+        () => undefined,
+      );
+      return;
+    }
     this.openConfirmDialog(
       '移除學生',
       {
         // #999：原本寫「此操作不留紀錄」—— 刪除報名在後端會寫 audit_logs（#851），那半句是錯的
-        message: `確定要移除「${enrollment.studentName}」？移除後無法復原（操作紀錄會保留）。`,
+        message: removalMessage(enrollment.studentName, removal),
         acceptLabel: '移除',
         rejectLabel: '取消',
         acceptSeverity: 'danger',
       },
-      // 樂觀移除（#1641 5b 第 1 點）：只有出勤 0 筆才給移除，被擋下的情況少見；失敗放回並說明
+      // 樂觀移除（#1641 5b 第 1 點）：開窗前剛問過能不能移除，這時被擋的情況少見；失敗放回並說明
       () =>
         this.optimisticRemove(
           this.enrollments,
@@ -625,13 +647,7 @@ export class ClassDetailPage implements OnInit {
               this.loadEnrollments({ quiet: true, rows: true });
             },
             error: (err: any) => {
-              const code = err.error?.error;
-              const detail =
-                code === 'has_attendance'
-                  ? '此學生已有出勤紀錄，請改用退班流程'
-                  : code === 'has_checkin'
-                    ? '此學生已有到班紀錄，請改用退班流程'
-                    : '請稍後再試';
+              const detail = err.error?.message ?? '請稍後再試';
               this.messageService.add({ severity: 'error', summary: '移除失敗', detail });
             },
           },
