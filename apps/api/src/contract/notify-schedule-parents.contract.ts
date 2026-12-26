@@ -21,6 +21,10 @@ if ((!DB || !URL || !KEY) && process.env['CONTRACT_REQUIRED']) {
 }
 const run = DB && URL && KEY ? describe : describe.skip;
 
+/** 停權日（含）起的課不通知（R46，#3399）；沒記日期的當一直停權 */
+const SUSPENDED = `(e.status = 'suspended'
+  AND (e.status_changed_at IS NULL OR s.session_date >= e.status_changed_at))`;
+
 run('課務異動 → 家長（#1100 #49）對真 DB', () => {
   const pool = new Pool({ connectionString: DB });
   const supabase = createClient(URL!, KEY!, { auth: { persistSession: false } });
@@ -30,8 +34,9 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
     await pool.end();
   });
 
-  it('收件人＝那堂當天在籍（非作廢）學生的 active 家長，跟 SQL 逐人相同', async () => {
-    // 挑一堂「有在籍學生且學生有家長帳號」的課
+  it('收件人＝那堂當天在籍（非作廢、沒停權）學生的 active 家長，跟 SQL 逐人相同', async () => {
+    // 挑一堂「有在籍學生且學生有家長帳號」的課，班上有停權學生的優先：課堂 id 每次重建都不同，
+    // 只照 id 挑的話，要剛好抽到那幾堂才驗得到停權（2026-12-26 main 因此偶發紅）
     const { rows: picked } = await pool.query<{ id: string; org_id: string }>(
       `SELECT s.id, s.org_id::text
        FROM sessions s
@@ -41,8 +46,8 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
        JOIN parent_student_relations r ON r.student_id = e.student_id
        JOIN parents p ON p.id = r.parent_id AND p.org_id = s.org_id AND p.status = 'active'
        GROUP BY s.id, s.org_id
-       HAVING count(DISTINCT p.user_id) >= 2
-       ORDER BY s.id LIMIT 1`,
+       HAVING count(DISTINCT p.user_id) FILTER (WHERE NOT ${SUSPENDED}) >= 2
+       ORDER BY bool_or(${SUSPENDED}) DESC, s.id LIMIT 1`,
     );
     expect(picked.length).toBe(1); // seed 沒有就什麼都沒驗到
     const { id: sessionId, org_id: orgId } = picked[0]!;
@@ -55,7 +60,7 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
          AND (e.effective_to IS NULL OR e.effective_to >= s.session_date)
        JOIN parent_student_relations r ON r.student_id = e.student_id
        JOIN parents p ON p.id = r.parent_id AND p.org_id = s.org_id AND p.status = 'active'
-       WHERE s.id = $1 AND p.user_id IS NOT NULL
+       WHERE s.id = $1 AND p.user_id IS NOT NULL AND NOT ${SUSPENDED}
        ORDER BY 1`,
       [sessionId],
     );
