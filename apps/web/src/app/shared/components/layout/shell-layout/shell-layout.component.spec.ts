@@ -1771,10 +1771,10 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       expect(nav).toHaveBeenCalledWith('/admin/checkin');
     });
 
-    it('一直沒關：上限（退場 350ms＋100ms）到了先關抽屜再導航，抽屜不會被換頁動畫凍住', async () => {
+    it('一直沒關：上限（退場 200ms＋100ms）到了先關抽屜再導航，抽屜不會被換頁動畫凍住', async () => {
       const { drawer, nav } = await clickItem();
       const hide = vi.spyOn(drawer, 'hidePopover');
-      vi.advanceTimersByTime(449);
+      vi.advanceTimersByTime(299);
       expect(nav).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
       expect(nav).toHaveBeenCalledTimes(1);

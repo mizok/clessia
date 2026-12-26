@@ -6,7 +6,7 @@ export const MOTION_BASE_MS = {
   '--motion-enter': 200,
   '--motion-exit': 140,
   '--motion-value': 170,
-  '--motion-drawer-exit': 350,
+  '--motion-drawer-exit': 200,
   '--motion-height-max': 500,
   '--motion-pane': 320,
   '--motion-settle-min': 300,
