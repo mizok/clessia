@@ -166,6 +166,8 @@ export interface SplitScheduleInput {
   endTime: string;
   teacherId: string | null;
   classroomId: string | null;
+  /** 不要排課的日子；不給＝照預覽 `dates` 的預設（#3482） */
+  excludeDates?: string[];
   /** true＝只預覽，什麼都不寫 */
   dryRun?: boolean;
 }
@@ -178,6 +180,8 @@ export interface SplitScheduleResult {
   /** 刪掉、由新時段重產的舊課堂數 */
   removedCount: number;
   createdCount: number;
+  /** 重排會碰到的每一天；`skipReason` 有值＝預設不排（原本沒有課／舊課有資料會留著，#3482） */
+  dates: Array<{ sessionDate: string; skipReason: 'no_session' | 'kept' | null }>;
   /** 有資料而保留的舊課堂，要行政自己用「批次改時間」處理 */
   kept: Array<{ id: string; sessionDate: string; startTime: string; reasons: SplitKeptReason[] }>;
 }

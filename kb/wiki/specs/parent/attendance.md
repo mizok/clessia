@@ -168,7 +168,7 @@ tags: [specs, parent, attendance]
 `fromScopedIds('sessions','class_id', ids)` 查堂；出勤、假單都走 `childDb.from(…,'student_id')` 再疊 `.eq('student_id', childId)`
 （兄弟姊妹不混）。窗上限 42 天（同 `/api/me/sessions`；近 30 天、選月份 ≤ 31 天都在內），倒置或超過回 400。
 
-**為什麼不直接改 `/api/me/sessions`**：它是課表、首頁共用的，在籍判斷沒看報名狀態（待繳費的班也算），
+**為什麼不直接改 `/api/me/sessions`**：它是課表、首頁共用的，待繳費的班也列（R37，#3375），
 而且不併回「沒被課堂收到的紀錄」。在那支上改判準會連帶改掉課表 —— 另起一支，課表不動。
 **既有 `GET /api/me/attendance` 先不刪**（加法優先）：月度錨點仍由它算；確認沒有別的呼叫端後另開單收掉。
 
@@ -269,7 +269,7 @@ tags: [specs, parent, attendance]
 `fromScopedIds('sessions','class_id', ids)` 查堂；出勤、假單都走 `childDb.from(…,'student_id')` 再疊 `.eq('student_id', childId)`
 （兄弟姊妹不混）。窗上限 42 天（同 `/api/me/sessions`；近 30 天、選月份 ≤ 31 天都在內），倒置或超過回 400。
 
-**為什麼不直接改 `/api/me/sessions`**：它是課表、首頁共用的，在籍判斷沒看報名狀態（待繳費的班也算），
+**為什麼不直接改 `/api/me/sessions`**：它是課表、首頁共用的，待繳費的班也列（R37，#3375），
 而且不併回「沒被課堂收到的紀錄」。在那支上改判準會連帶改掉課表 —— 另起一支，課表不動。
 **既有 `GET /api/me/attendance` 先不刪**（加法優先）：月度錨點仍由它算；確認沒有別的呼叫端後另開單收掉。
 
