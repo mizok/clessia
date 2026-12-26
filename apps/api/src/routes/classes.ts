@@ -3831,9 +3831,11 @@ app.openapi(
       );
     }
     // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班）；這則就是 R49 那則（#3404）
+    // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
+    const payerCount = new Set(preview.paidAfter.map((p) => p.enrollmentId)).size;
     const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
     // 財務收件人才看得到名字與金額；人數含堂數制剩堂
-    if (payers.length > 0) {
+    if (payerCount > 0) {
       const job = adminsForCampuses(supabase, orgId, [preview.campusId], {
         permission: 'manage_finance',
       })
@@ -3846,7 +3848,7 @@ app.openapi(
               role: 'admin' as const,
               kind: 'class_ended' as const,
               dedupeKey: `class_ended:${id}:${endDate}`,
-              title: `${preview.className} ${md(endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
+              title: `${preview.className} ${md(endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
               body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。`,
               url: `/admin/courses/${preview.courseId}/classes/${id}`,
             })),

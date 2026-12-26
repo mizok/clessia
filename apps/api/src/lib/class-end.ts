@@ -285,7 +285,12 @@ export async function applyClassEnd(
   await db.query(
     `with ${BASE}
      update public.enrollments e
-        set effective_to = $3::date,
+        -- 停權改退班：收到停權日前一天（不晚於結束日、不早於生效日）。否則停權那段變回在籍，
+        -- 日到班的堂數制學生沒來的課會被當缺席扣堂（計畫席 12-26）。結束日在未來、狀態不變的照收結束日
+        set effective_to = case
+              when $3::date <= $4::date and e.status = 'suspended' and e.status_changed_at is not null
+                then greatest(e.effective_from, least($3::date, e.status_changed_at - 1))
+              else $3::date end,
             status = case when $3::date <= $4::date and e.status in ('active', 'suspended')
                           then 'withdrawal'::public.enrollment_status else e.status end,
             status_changed_at = case when $3::date <= $4::date and e.status in ('active', 'suspended')
@@ -312,7 +317,7 @@ export async function applyClassEnd(
 
 /**
  * 堂數制還有剩堂的列進已繳之後的錢（計畫席 12-26 裁 B）：「還剩 N 堂」，沒有金額。
- * 跟堂數帳同一套算法（`packStatusesViaSql`＋`remainingSessions`）；剩餘不受這次取消的課影響，做完再算也一樣。
+ * 跟堂數帳同一套算法（`packStatusesViaSql`＋`remainingSessions`）；剩餘不受這次取消的課影響；停權改退班的收到停權日前一天，停權那段也不會變回在籍補扣，所以做完再算跟預覽相同。
  */
 export async function withPackRemaining(
   supabase: SupabaseClient,

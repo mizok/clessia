@@ -490,6 +490,16 @@ describe('ClassFormDialogComponent', () => {
         expect((classesServiceMock as any).endPreview).toHaveBeenCalledTimes(2);
       });
 
+      it('原本沒設結束日、第一次設：也先開提前結束視窗', () => {
+        recreate({ cls: { ...existing, startDate: '2020-01-01', endDate: null } });
+        (component as any).endDate.set('2099-03-31');
+        (component as any).save();
+        expect((classesServiceMock as any).endPreview).toHaveBeenCalledWith('class-1', {
+          endDate: '2099-03-31',
+        });
+        expect(classesServiceMock.update).not.toHaveBeenCalled();
+      });
+
       it('結束日往後延：不開視窗，直接存', () => {
         (component as any).endDate.set('2099-12-31');
         (component as any).save();
