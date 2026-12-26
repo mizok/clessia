@@ -267,6 +267,29 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect(await runPreview()).toEqual([]);
   });
 
+  it('開帳預覽：整期沒排也沒課表、排過但一堂都沒有的班，照天數算也列；整期在讀的不算', async () => {
+    const none = await klass([]);
+    await slotsUntil(none, null);
+    const skipped = await klass([]);
+    await q("update classes set sessions_through = '2026-11-29' where id = $1", [skipped]);
+    for (const c of [none, skipped]) {
+      await reading(c, '2026-10-01');
+      await reading(c, '2026-09-07');
+    }
+    const res = await post('/api/billing-runs/preview', { billingPeriodId: fx.period });
+    const rows = res.body['unscheduledClasses'] as Array<{ classId: string }>;
+    expect(rows).toHaveLength(2);
+    for (const c of [none, skipped]) {
+      expect(rows.find((r) => r.classId === c)).toEqual({
+        classId: c,
+        className: expect.any(String),
+        sessions: 0,
+        unscheduled: null,
+        enrollments: 1,
+      });
+    }
+  });
+
   it('只排到 9/14：9/15 插班 12 堂中 10 堂＝12,500、10/1 插班 12 堂中 8 堂＝10,000', async () => {
     const c = await klass(SEP.slice(0, 2));
     expect((await preview(c, '2026-09-15')).amount).toBe(12500);

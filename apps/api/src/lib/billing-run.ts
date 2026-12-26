@@ -50,7 +50,7 @@ export interface PlannedTuitionItem {
   billedSessions: number | null;
   /**
    * 金額受還沒排的課影響（預覽提醒用，#3501）：這班這期幾堂、其中幾堂照固定課表數；
-   * 後面沒有固定課表、照天數的兩個都是 null。全額的（沒有折算）不受影響，不給
+   * `count` null＝照天數算：`total` null 是後面沒有固定課表，0 是這期一堂都沒有。全額的（沒有折算）不受影響，不給
    */
   unscheduled?: { readonly total: number | null; readonly count: number | null };
 }
@@ -121,7 +121,8 @@ export function planTuitionItems(
 
 function unscheduledOf(sessions: BillableCounts | null): PlannedTuitionItem['unscheduled'] {
   if (sessions?.openEnded) return { total: null, count: null };
-  return sessions?.unscheduled ? { total: sessions.total, count: sessions.unscheduled } : undefined;
+  if (!sessions || sessions.total === 0) return { total: 0, count: null };
+  return sessions.unscheduled ? { total: sessions.total, count: sessions.unscheduled } : undefined;
 }
 
 /**

@@ -539,6 +539,22 @@ describe('BillingRunDialogComponent', () => {
     expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
   });
 
+  it('這期一堂都沒有的班：寫這段期間還沒排課，照天數算', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        unscheduledClasses: [
+          { classId: 'k1', className: '數學班', sessions: 0, unscheduled: null, enrollments: 1 },
+        ],
+      }),
+    });
+    expect(text('[data-testid="run-unscheduled"]')).toContain(
+      '數學班 這段期間還沒排課，照天數算（1 位不是整個月在讀）',
+    );
+    expect(runButton()?.textContent?.trim()).toBe('開 1 張帳單');
+  });
+
   it('課都排好了：不出現還沒排的提醒', async () => {
     await create({ '2026-11': preview({ students: 3, tuitionEnrollments: 3 }) });
     expect(el.querySelector('[data-testid="run-unscheduled"]')).toBeNull();

@@ -896,8 +896,8 @@ app.openapi(
               ),
               /**
                * 有人的學費是用還沒排的課折算的（#3501）：一班一列，行政可以先排好課再開。
-               * `sessions`＝這班這期幾堂，`unscheduled`＝其中幾堂還沒排、照固定課表數；後面沒有固定課表、
-               * 照天數算的兩個都是 null。`enrollments`＝受影響的報名數
+               * `sessions`＝這班這期幾堂，`unscheduled`＝其中幾堂還沒排、照固定課表數；
+               * `unscheduled` null＝照天數算：`sessions` null 是後面沒有固定課表，0 是這期一堂都沒有。`enrollments`＝受影響的報名數
                */
               unscheduledClasses: z.array(
                 z.object({

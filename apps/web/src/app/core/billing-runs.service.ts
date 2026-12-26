@@ -66,7 +66,7 @@ export interface BillingRunPreview {
     enrollments: number;
   }>;
   /** 有人的學費是用還沒排的課折算的（#3501）：這班這期 `sessions` 堂、其中 `unscheduled` 堂照固定課表數，影響幾筆報名；
-   * 兩個都 null＝後面沒有固定課表，照天數算 */
+   * `unscheduled` null＝照天數算：`sessions` null 是後面沒有固定課表，0 是這期一堂都沒有 */
   unscheduledClasses: Array<{
     classId: string;
     className: string;
