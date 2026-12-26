@@ -501,22 +501,6 @@ async function consumedByItem(
  * 最後上課日之後訂了的餐，而且那天沒有別的課（別班在讀、試聽）。今天的一定列出來由行政決定（除非今天上了課）。
  * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
  */
-async function readUnbilledMeals(
-  db: Queryable,
-  input: Pick<PlanInput, 'orgId' | 'today'>,
-  studentId: string,
-  listed: readonly SettlementMeal[],
-): Promise<SettlementPlan['unbilledMeals']> {
-  const { rows } = await db.query(
-    `select count(*)::int as count, coalesce(sum(unit_price), 0)::int as amount
-       from public.meal_records
-      where org_id = $1::uuid and student_id = $2::uuid and ordered and chargeable
-        and invoice_item_id is null and meal_date <= $3::date and meal_date <> all($4::date[])`,
-    [input.orgId, studentId, input.today, listed.map((m) => m.date)],
-  );
-  return rows[0] as SettlementPlan['unbilledMeals'];
-}
-
 export async function readMeals(
   db: Queryable,
   input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'>,
@@ -554,6 +538,22 @@ export async function readMeals(
       invoiceId: r.invoice_id,
     }),
   );
+}
+
+async function readUnbilledMeals(
+  db: Queryable,
+  input: Pick<PlanInput, 'orgId' | 'today'>,
+  studentId: string,
+  listed: readonly SettlementMeal[],
+): Promise<SettlementPlan['unbilledMeals']> {
+  const { rows } = await db.query(
+    `select count(*)::int as count, coalesce(sum(unit_price), 0)::int as amount
+       from public.meal_records
+      where org_id = $1::uuid and student_id = $2::uuid and ordered and chargeable
+        and invoice_item_id is null and meal_date <= $3::date and meal_date <> all($4::date[])`,
+    [input.orgId, studentId, input.today, listed.map((m) => m.date)],
+  );
+  return rows[0] as SettlementPlan['unbilledMeals'];
 }
 
 /** 選了之後這班要收多少 */
