@@ -2124,7 +2124,14 @@ const REFUND_ERROR: Record<RefundError, { status: 400 | 404 | 409; error: string
   'amount-exceeds': { status: 409, error: '超過上限（這班在這張帳單剩下的學費，或那一項的錢）' },
   'pack-count-required': { status: 400, error: '堂數制要填退幾堂' },
   'session-not-pickable': { status: 409, error: '這堂已經記過不收，不能再勾' },
-  'session-class-cancel': { status: 409, error: '停課的堂到停課名單改' },
+  'session-class-cancel': {
+    status: 409,
+    error: '停課或班結束取消的堂不能勾（停課的到停課名單改）',
+  },
+  'meal-over-item': {
+    status: 409,
+    error: '這筆餐費的金額改過，照每餐單價退會比明細還多，不能這樣退',
+  },
   'pack-exceeds': { status: 409, error: '超過這張帳單剩下的堂數' },
   'item-not-refundable': { status: 409, error: '這一項不能退（退過了，或餐費只能退還沒吃的）' },
   stale: { status: 409, error: '帳單剛剛變了（有人收款或改過），請看過新的金額再送出' },

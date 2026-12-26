@@ -104,6 +104,8 @@ export type RefundError =
   | 'pack-count-required'
   | 'session-not-pickable'
   | 'session-class-cancel'
+  /** 餐費明細改過（重開改低）：照單價退會比明細多、明細變負（#3434 二讀） */
+  | 'meal-over-item'
   | 'pack-exceeds'
   | 'item-not-refundable'
   | 'stale'
@@ -474,6 +476,8 @@ async function planItem(
   const list = meals as Array<{ id: string; date: string; price: number }>;
   if (list.length === 0) return 'item-not-refundable';
   const lowerBy = list.reduce((n, m) => n + m.price, 0);
+  // 不削到明細金額：撤回照單價加回，削了會多加
+  if (lowerBy > item.amount) return 'meal-over-item';
   return {
     reason: 'item',
     enrollmentId: input.base.enrollmentId,

@@ -1219,6 +1219,32 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect((await state(fx.invoice)).net).toBe(0);
   });
 
+  it('二讀：餐費重開時改低（5 餐 500 → 300），再退 4 餐 400：擋 meal-over-item、什麼都沒寫', async () => {
+    const fx = await setup({ paid: 0, present: 0, status: 'pending_payment' });
+    const meal = await one(
+      `insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 500)`,
+      [fx.invoice],
+    );
+    for (const date of [TODAY, '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']) {
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+         values ($1, $2, $3, true, true, 100, $4)`,
+        [ctx.orgId, ctx.student, date, meal],
+      );
+    }
+    const next = await reopen(fx.invoice, { [meal]: 300 });
+    const moved = await itemOf(next.id, 'meal');
+    expect(await plan(next.id, { reason: 'item', itemId: moved })).toBe('meal-over-item');
+    expect(await refund(next.id, { reason: 'item', itemId: moved }, { total: 3300, netPaid: 0 })).toEqual({
+      status: 'error',
+      error: 'meal-over-item',
+    });
+    expect(await state(next.id)).toEqual({ total: 3300, net: 0 });
+    expect(
+      await q(`select count(*)::int as n from meal_records where invoice_item_id = $1 and ordered`, [moved]),
+    ).toEqual([{ n: 5 }]);
+  });
+
   it('二讀 F10：班結束而取消的堂（收班取消）列出來、不能勾，試算回錯', async () => {
     const fx = await setup({ paid: 3000, present: 0 });
     await q(
