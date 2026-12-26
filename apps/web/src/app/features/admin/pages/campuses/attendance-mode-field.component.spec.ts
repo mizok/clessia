@@ -101,7 +101,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
     expect(line({ ...DAILY, withoutCard: 3 }, false).text).toBe('還有 3 位學生沒有到班卡。');
 
     const { t } = line({ ...DAILY, withoutCard: 3 });
-    t.press('看名單、發卡');
+    t.press('看名單');
     expect(t.select).toHaveBeenCalledWith('cp-1');
     expect(TestBed.inject(StudentsFilterStateService).openWithoutCard).toBe(true);
     expect(t.navigateByUrl).toHaveBeenCalledWith('/admin/students');

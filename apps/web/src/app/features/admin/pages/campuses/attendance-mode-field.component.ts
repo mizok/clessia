@@ -74,7 +74,7 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
               class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
               (click)="openWithoutCard()"
             >
-              看名單、發卡
+              看名單
             </button>
           }
         </p>
@@ -112,7 +112,7 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
         <app-dialog-frame [title]="campus().name + '改成' + targetLabel()" (closed)="close()">
           <div class="flex flex-col gap-4">
             <div role="radiogroup" aria-label="什麼時候開始" class="flex flex-col gap-2">
-              <label [class]="option" [class.opacity-55]="s.locked">
+              <label [class]="option" [class.text-zinc-500]="s.locked">
                 <input
                   type="radio"
                   name="mode-from"
