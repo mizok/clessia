@@ -901,7 +901,15 @@ export class DashboardComponent implements TabLifecycle {
   });
 
   // ── C 待處理 ──────────────────────────────────────────────────────────────
-  private readonly untakenVisible = computed(() => this.mode() === 'per_session');
+  /**
+   * 清單只收隨堂點名的課。分校現在是刷卡時，有沒點的（切換前留下的）或讀不到才畫，
+   * 沒有就不提（#3493）
+   */
+  private readonly untakenVisible = computed(() => {
+    if (this.mode() === 'per_session') return true;
+    const count = this.untakenCount();
+    return this.mode() === 'daily_checkin' && (count === FAILED || (count ?? 0) > 0);
+  });
 
   protected readonly todoRows = computed<TodoRow[]>(() => {
     const rows: TodoRow[] = [];
@@ -1178,7 +1186,7 @@ export class DashboardComponent implements TabLifecycle {
       (res) => {
         const mode = res === FAILED ? null : res.mode;
         // 先 require 再交進閘：未點名那列串在 workbench 之後，也要等它一起畫
-        if (mode === 'per_session') this.gate.require('untaken');
+        if (mode !== null) this.gate.require('untaken');
         this.arrivedMode.set(mode);
         this.arrivedSessions.set(res === FAILED ? [] : res.sessions);
       },
@@ -1194,7 +1202,7 @@ export class DashboardComponent implements TabLifecycle {
         }),
       (res) => this.untakenCount.set(res === FAILED ? FAILED : res.meta.total),
       computed(() => this.untakenRefresh() + this.endedCount() * 1e6),
-      computed(() => this.arrivedMode() === 'per_session'),
+      computed(() => this.arrivedMode() !== null),
       'untaken',
     );
 

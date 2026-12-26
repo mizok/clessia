@@ -3,77 +3,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export type AttendanceMode = 'per_session' | 'daily_checkin';
 
 /**
- * **點名方式只有分校一層**（擁有者 2026-12-05 裁定：拿掉機構層）。`campuses.attendance_mode`
- * NOT NULL，分校值直接生效，沒有 fallback。
- *
- * 讀不到分校（沒帶分校、別 org 的分校 id、課堂沒有分校）＝**沒有日到班的依據**，當隨堂點名：
- * 不會替任何課堂自動寫出席，出席交給點名。`classes.campus_id` NOT NULL、課堂事件的分校跟著班級，
- * 所以正常資料走不到這裡。
- */
-export function pickAttendanceMode(campusMode: string | null | undefined): AttendanceMode {
-  return (campusMode ?? 'per_session') as AttendanceMode;
-}
-
-/**
- * 讀某個分校的點名方式。**所有讀點名方式的地方都走這支（或批次版）**。
- * 分校查詢帶 `org_id`（c1）。讀失敗回 `error`，**呼叫端不要猜**（daily-checkins 在任何寫入前就停）。
- */
-export async function resolveAttendanceMode(
-  supabase: SupabaseClient,
-  orgId: string,
-  campusId: string | null | undefined,
-): Promise<{ mode: AttendanceMode; error: null } | { mode: null; error: { message: string } }> {
-  if (!campusId) return { mode: pickAttendanceMode(null), error: null };
-  const campus = await supabase
-    .from('campuses')
-    .select('attendance_mode')
-    .eq('id', campusId)
-    .eq('org_id', orgId)
-    .maybeSingle();
-  if (campus.error) return { mode: null, error: { message: campus.error.message } };
-  return {
-    mode: pickAttendanceMode(
-      (campus.data as { attendance_mode?: string | null } | null)?.attendance_mode,
-    ),
-    error: null,
-  };
-}
-
-/**
- * `resolveAttendanceMode` 的批次版：一頁課堂跨好幾個分校時一支查詢讀完。
- * `campusIds` 沒給＝讀本 org 全部分校（打卡沒帶分校時，逐堂看課堂所在分校）。
- */
-export async function resolveAttendanceModes(
-  supabase: SupabaseClient,
-  orgId: string,
-  campusIds?: readonly string[],
-): Promise<
-  | { modeOf: (campusId: string | null | undefined) => AttendanceMode; error: null }
-  | { modeOf: null; error: { message: string } }
-> {
-  if (campusIds && campusIds.length === 0) {
-    return { modeOf: () => pickAttendanceMode(null), error: null };
-  }
-  let query = supabase.from('campuses').select('id, attendance_mode').eq('org_id', orgId);
-  if (campusIds) query = query.in('id', [...campusIds]);
-  const { data, error } = await query;
-  if (error) return { modeOf: null, error: { message: error.message } };
-
-  const byCampus = new Map(
-    ((data ?? []) as Array<{ id: string; attendance_mode?: string | null }>).map((row) => [
-      row.id,
-      row.attendance_mode,
-    ]),
-  );
-  return {
-    modeOf: (campusId) => pickAttendanceMode(campusId ? byCampus.get(campusId) : null),
-    error: null,
-  };
-}
-
-/**
  * 分校的點名方式記成「哪幾段時間是刷卡」（`campuses.card_periods`，#3492、#3493）：課的下課時刻在段內＝刷卡，
  * 不在＝隨堂。切換只收尾或開一段，以前的課不會跟著改。每段左開右閉，沒寫下課時間的課當作當天 24:00。
+ *
+ * 點名方式只有分校一層（擁有者 2026-12-05 裁定），沒有機構層的 fallback。讀不到分校＝當隨堂：
+ * 沒有刷卡的依據，就不替任何課自動寫出席。
  *
  * SQL 片段的別名：`s`＝課堂、`ca`＝分校。欄位 NOT NULL，前面可以直接加 `not`。跟下面 TS 那份是同一條規則。
  */
@@ -85,6 +19,10 @@ export const dayModeSql = (date: string): string =>
         then 'daily_checkin' else 'per_session' end`;
 /** 正在刷卡，或已經約好之後改刷卡：要發卡 */
 export const USES_CARDS_SQL = `ca.card_periods && tstzrange(now(), null)`;
+
+/** 一直是這種點名方式的分校，`card_periods` 要寫什麼（新增分校、整間切換） */
+export const wholeCardPeriods = (mode: AttendanceMode): string =>
+  mode === 'daily_checkin' ? '{("2000-01-01 00:00+08",)}' : '{}';
 
 /** 一段刷卡的時間：`from` 不含、`to` 含；null＝沒有終點 */
 export interface CardPeriod {
@@ -111,6 +49,10 @@ export function parseCardPeriods(text: string): CardPeriod[] {
 export const periodsUseCards = (periods: readonly CardPeriod[]): boolean =>
   periods.some((p) => p.to === null || p.to >= Date.now());
 
+/** 分校現在是哪一種（同 `DAILY_NOW_SQL`） */
+export const modeNow = (periods: readonly CardPeriod[]): AttendanceMode =>
+  inPeriods(periods, Date.now()) ? 'daily_checkin' : 'per_session';
+
 const inPeriods = (periods: readonly CardPeriod[], at: number): boolean =>
   periods.some((p) => at > p.from && (p.to === null || at <= p.to));
 
@@ -135,7 +77,7 @@ export function attendanceModes(
   return {
     ofSession: (id, { date, endTime }) =>
       mode(inPeriods(of(id), Date.parse(`${date}T${endTime ?? '24:00:00'}+08:00`))),
-    now: (id) => mode(inPeriods(of(id), Date.now())),
+    now: (id) => modeNow(of(id)),
     usesCards: (id) => periodsUseCards(of(id)),
   };
 }
@@ -216,10 +158,9 @@ export function resolveScopeMode(r: {
   singleCampus: string | null;
   campuses: readonly { id: string; mode: string | null }[];
 }): { mode: AttendanceMode; dailyCampusIds: readonly string[] | null } {
-  if (r.singleCampus) return { mode: pickAttendanceMode(r.campusMode), dailyCampusIds: null };
-  const daily = r.campuses
-    .filter((ca) => pickAttendanceMode(ca.mode) === 'daily_checkin')
-    .map((ca) => ca.id);
+  if (r.singleCampus)
+    return { mode: (r.campusMode ?? 'per_session') as AttendanceMode, dailyCampusIds: null };
+  const daily = r.campuses.filter((ca) => ca.mode === 'daily_checkin').map((ca) => ca.id);
   if (daily.length === 0) return { mode: 'per_session', dailyCampusIds: null };
   return {
     mode: 'daily_checkin',

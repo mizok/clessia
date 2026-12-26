@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import type { AttendanceMode } from './attendance-mode';
+import type { AttendanceModes } from './attendance-mode';
 import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import type { CampusScope } from './campus-scope';
 import { isCancelledSession } from './cancelled-session';
@@ -27,7 +27,7 @@ export type DailyCheckinEnrollment = ClassEnrollmentRow;
  * 上游（扣堂），各寫一份的話兩邊對「誰該寫成出席」遲早會有兩個答案。
  *
  * 授權（誰能替誰、哪天、哪個分校打卡）**不在這裡** —— 兩個入口的規則不同，各自在路由裡先擋完。
- * `modeOf` 也由呼叫端先讀好：讀不到模式時該在任何寫入之前停（見 `resolveAttendanceMode`）。
+ * `modes` 也由呼叫端先讀好：讀不到點名方式時該在任何寫入之前停（見 `loadAttendanceModes`）。
  */
 export async function writeDailyCheckin(
   supabase: SupabaseClient,
@@ -39,11 +39,8 @@ export async function writeDailyCheckin(
     checkinDate: string;
     /** 沒指名分校時，受限的呼叫者只寫得到自己分校的課堂（#966） */
     campusScope: CampusScope;
-    /**
-     * 課堂所在分校的點名方式（只有分校一層，12-05）。指名分校時課堂都在那間；
-     * 沒指名（行政掃碼站）時逐堂看，只有日到班分校的課堂補出席
-     */
-    modeOf: (campusId: string | null | undefined) => AttendanceMode;
+    /** 每堂課照哪一種點名方式（#3493）：只有刷卡的課補出席 */
+    modes: Pick<AttendanceModes, 'ofSession'>;
     /**
      * 到班來源（#1100 #52）：`scan`＝掃碼、`manual`＝人工標記。**由呼叫端（伺服器）決定**，不信前端：
      * 機台一律 scan、老師名單「他到了」一律 manual、行政打卡端點照參數（沒帶當 manual）。
@@ -240,7 +237,7 @@ export async function writeDailyCheckin(
   }
 
   let eventIds: string[] = [];
-  // 兩種模式都讀當天課堂：點名方式是逐堂看分校的（沒指名分校時同一次打卡可能跨兩種分校）
+  // 兩種模式都讀當天課堂：點名方式是逐堂看的（同一次打卡可能跨兩種）
   {
     // 2. 替該學生當天**實際有報名**（或試聽，#3230）的課堂建立 attendance_records（present）
     //
@@ -280,7 +277,7 @@ export async function writeDailyCheckin(
       orgId,
       date: checkinDate,
       events: (events ?? []) as CheckinEvent[],
-      modeOf: input.modeOf,
+      modes: input.modes,
       cards: [
         {
           studentId,

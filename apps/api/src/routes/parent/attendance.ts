@@ -49,7 +49,7 @@ const ParentAttendanceRecordSchema = z
     eventDate: z.string(),
     startTime: z.string().nullable(),
     endTime: z.string().nullable(),
-    /** 課堂的分校（#1075）：前端拿它對 `/checkins` 的 `dailyCheckinCampusIds` */
+    /** 課堂的分校（#1075） */
     campusId: z.string().nullable(),
     campusName: z.string().nullable(),
     className: z.string().nullable(),
@@ -277,11 +277,6 @@ const CheckinsResponseSchema = z
       }),
     ),
     /**
-     * 孩子報過名（任何狀態，過去的日子也要判）的班所在分校裡，生效模式是日到班的那些。
-     * 前端拿它對出勤紀錄的 `campusId`：那天有任何一堂在這些分校才畫到班行（設計稿 §1）
-     */
-    dailyCheckinCampusIds: z.array(z.string()),
-    /**
      * 每一張卡（#2863 跨校）：一人一校一天一筆，跨校那天有兩張 —— 到班行要寫「幾點到哪一校」。
      * `campusId` null＝沒指名分校的卡（蓋得到當天每一堂，同 `checkinCoversSession`）
      */
@@ -419,7 +414,7 @@ app.openapi(
       .map((r) => r['checked_in_by'] as string | null)
       .filter((id): id is string => !!id);
     const [modes, names, responsible, teachers] = await Promise.all([
-      childDb.dailyCheckinCampusIds(campusIds),
+      childDb.attendanceModes(campusIds),
       nameIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : childDb.orgRef('campuses').select('id, name').in('id', nameIds),
@@ -460,7 +455,7 @@ app.openapi(
           .map((id) => ({
             id,
             name: nameOf.get(id) ?? '',
-            mode: modes.ids.includes(id) ? ('daily_checkin' as const) : ('per_session' as const),
+            mode: modes.modes!.now(id),
           }))
           .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')),
         // 一人一校一天一筆（12-06）：跨校那天有兩張卡，這支是「那天幾點到班」—— 一天一列：
@@ -481,7 +476,6 @@ app.openapi(
             }, new Map<string, { date: string; time: string | null; recordedByRole: 'admin' | 'teacher' | null }>())
             .values(),
         ],
-        dailyCheckinCampusIds: modes.ids,
         attendanceResponsible: responsible.responsible,
       },
       200,
@@ -503,6 +497,8 @@ const AttendanceDayRowSchema = z
     startTime: z.string().nullable(),
     endTime: z.string().nullable(),
     campusId: z.string().nullable(),
+    /** 這堂是刷卡的課（看它的下課時刻，#3493）：那天有任何一堂是，才畫到班行 */
+    dailyCheckin: z.boolean(),
     campusName: z.string().nullable(),
     className: z.string().nullable(),
     sessionStatus: z.enum(['scheduled', 'completed', 'cancelled']).nullable(),
@@ -661,8 +657,8 @@ app.openapi(
           .filter((id): id is string => !!id),
       ),
     ];
-    const modes = await childDb.dailyCheckinCampusIds(campusIds);
-    if (modes.error) return fail();
+    const { modes, error: modeError } = await childDb.attendanceModes(campusIds);
+    if (modeError) return fail();
 
     const built = buildAttendanceDays({
       dateFrom: qFrom,
@@ -718,7 +714,7 @@ app.openapi(
         submittedByRole: (l['submitted_by_role'] as string | null) ?? null,
         reason: (l['reason'] as string | null) ?? null,
       })),
-      dailyCampusIds: new Set(modes.ids),
+      modes,
     });
 
     let allRows: typeof built;

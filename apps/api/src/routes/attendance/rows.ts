@@ -107,6 +107,7 @@ export interface EventForCheckin {
   id: string;
   event_date: string;
   start_time: string | null;
+  end_time: string | null;
   campus_id: string | null;
   sessions: Array<{ id?: string; class_id: string; status?: string }>;
 }

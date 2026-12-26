@@ -8,7 +8,7 @@ import { DAILY_SESSION_SQL } from './attendance-mode';
  *   台北今天以前、且沒停課
  * - 刷卡還是隨堂看這堂課的下課時刻（`DAILY_SESSION_SQL`，#3493）。`campuses.card_periods` 與 `classes.campus_id`
  *   都 NOT NULL，`coalesce(…, true)` 與 left join 是防呆：哪天放寬了，也不會變成 NULL → 條件不成立 → 班被當沒發生而可刪
- *   （這裡寧可多保護，所以跟 `pickAttendanceMode` 讀不到分校時的「當隨堂」方向相反，是刻意的）
+ *   （這裡寧可多保護，所以跟 `attendanceModes` 讀不到分校時的「當隨堂」方向相反，是刻意的）
  *
  * 計畫席 11-18 裁（#2544）：停課的堂無論哪種模式都沒發生。
  *

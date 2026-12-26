@@ -21,7 +21,7 @@ import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
 import { cardBlockedReason } from '../lib/checkin-cards';
 import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
-import { parseCardPeriods, periodsUseCards, resolveAttendanceMode } from '../lib/attendance-mode';
+import { loadAttendanceModes, parseCardPeriods, periodsUseCards } from '../lib/attendance-mode';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { isCurrentEnrollment } from '../lib/session-roster';
 import { loadStudentListViaSql, type StudentListParams } from '../lib/student-list-sql';
@@ -483,8 +483,12 @@ app.openapi(
       // 有 pool：模式＋當天課堂一支 pg（刀 2），在籍／打卡／請假也是 pg（#2303）；失敗 500 不退回 REST。
       // 沒有 pool（只有單元測試）：模式照舊走 REST，日到班模式回 500（同 #2303）
       if (!pool) {
-        const { mode } = await resolveAttendanceMode(supabase, orgId, singleCampus);
-        if ((mode ?? 'per_session') === 'daily_checkin') {
+        const { modes } = await loadAttendanceModes(
+          supabase,
+          orgId,
+          singleCampus ? [singleCampus] : [],
+        );
+        if (modes?.ofSession(singleCampus, { date, endTime: null }) === 'daily_checkin') {
           return {
             response: c.json({ error: '讀取學生列表失敗', code: 'DB_POOL_UNAVAILABLE' }, 500),
           };

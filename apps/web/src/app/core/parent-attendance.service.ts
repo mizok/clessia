@@ -13,7 +13,7 @@ export interface ParentAttendanceRecord {
   eventDate: string;
   startTime: string | null;
   endTime: string | null;
-  /** 課堂的分校（#1075）：對 `dailyCheckinCampusIds` 決定那天畫不畫到班行 */
+  /** 課堂的分校（#1075） */
   campusId: string | null;
   campusName: string | null;
   className: string | null;
@@ -70,6 +70,8 @@ export interface ParentAttendanceDayRow {
   endTime: string | null;
   campusId: string | null;
   campusName: string | null;
+  /** 這堂是刷卡的課：那天有任何一堂是，才畫到班行（#3493） */
+  dailyCheckin: boolean;
   className: string | null;
   sessionStatus: 'scheduled' | 'completed' | 'cancelled' | null;
   /** 出勤紀錄上寫的；`null`＝沒有紀錄 —— **不等於缺席** */
@@ -96,15 +98,13 @@ export interface ParentAttendanceDaysResponse {
   meta: { monthlyAbsentCount: number; monthlyOnLeaveCount: number };
 }
 
-/** `GET /api/me/attendance/checkins`（#1075）：每日到班時間＋哪些分校是日到班 */
+/** `GET /api/me/attendance/checkins`（#1075）：每日到班時間＋分校的點名方式 */
 export interface ParentCheckinsResponse {
   /** 每一次到班：日期與台北時間 `HH:mm`；`null`＝只有人工標記的卡，沒有到班時刻（#3213） */
   data: Array<{ date: string; time: string | null; recordedByRole: ManualRole }>;
-  /** 孩子報過名的分校裡，生效模式是日到班的那些 */
-  dailyCheckinCampusIds: string[];
   /** 每一張卡（跨校那天有兩張）；`campusId` null＝沒指名分校、蓋得到當天每一堂（#2863） */
   cards: ParentCheckinCard[];
-  /** 孩子報過名的分校與點名方式，依名字排（#2863：說明句依分校分寫） */
+  /** 孩子報過名的分校與**現在**的點名方式，依名字排（#2863：說明句依分校分寫） */
   campuses: Array<{ id: string; name: string; mode: 'daily_checkin' | 'per_session' }>;
   /** 機構的「誰負責點名」（#920）：隨堂分校說明句寫誰點名（#2924 第五輪 T6） */
   attendanceResponsible: 'admin' | 'teacher';
