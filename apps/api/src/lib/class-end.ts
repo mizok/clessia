@@ -443,10 +443,11 @@ export async function applyClassEnd(
        from public.enrollments e
       where e.org_id = $1::uuid and e.id in (select id from ending)
      -- 停權時設了未來的結束日、之後復學的：狀態記最近一次，開帳只挑原本在籍的（#3459）。
-     -- 原本的結束日與哪次收班只留最初那次
+     -- 已經被收班改成退班的不蓋（n1）。原本的結束日與哪次收班只留最初那次
      on conflict (enrollment_id) do update
         set status = excluded.status, status_changed_at = excluded.status_changed_at,
-            status_reason = excluded.status_reason`,
+            status_reason = excluded.status_reason
+      where excluded.status <> 'withdrawal'`,
     [...params(resolved), (runRows[0] as { id: string }).id],
   );
 

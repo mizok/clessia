@@ -1057,6 +1057,49 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(await snapshot()).toEqual({ status: 'active', effective_to: null });
   });
 
+  it('收到今天、改成退班之後再往前收 5 天：快照仍是原本的在籍、原因與狀態日期', async () => {
+    const klass = await newClass('收錯日子班', plus(30));
+    const enr = await enroll(klass, await newKid('收錯生'), 'active');
+    await q("update enrollments set status_changed_at = $2, status_reason = '復學' where id = $1", [
+      enr,
+      plus(-20),
+    ]);
+    // 往前收到過去的日子，網頁送不出來（API 擋 400），所以直接呼叫函式
+    for (const end of [plus(0), plus(-5)]) {
+      const done = await withTx(pool!, (db) =>
+        applyClassEnd(db, {
+          orgId: ctx.orgId,
+          classId: klass,
+          userId: ctx.userId,
+          today: plus(0),
+          now: '12:00:00',
+          endDate: end,
+          deactivate: false,
+          reason: '收班',
+          batchId: crypto.randomUUID(),
+          actorName: null,
+        }),
+      );
+      expect(done).toMatchObject({ preview: { ending: [{ enrollmentId: enr }] } });
+    }
+    expect(
+      await q(
+        `select e.status::text as now, e.effective_to::text as last_day, x.status::text as status,
+                x.status_reason, x.status_changed_at::text as changed
+           from enrollments e join enrollment_end_snapshots x on x.enrollment_id = e.id where e.id = $1`,
+        [enr],
+      ),
+    ).toEqual([
+      {
+        now: 'withdrawal',
+        last_day: plus(-5),
+        status: 'active',
+        status_reason: '復學',
+        changed: plus(-20),
+      },
+    ]);
+  });
+
   it('兩班同一批收班（共用 batch_id）：每堂認到自己班那次收班，不會認到別班的', async () => {
     const batchId = crypto.randomUUID();
     const sessions: string[] = [];
