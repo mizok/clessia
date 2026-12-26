@@ -50,6 +50,7 @@ describe('ClassDetailPage', () => {
     ),
     updateStatus: vi.fn(),
     withdrawalToday: vi.fn(),
+    removal: vi.fn(() => of({ data: { blocked: null, invoices: [], lastClassWithCard: false } })),
     delete: vi.fn(),
   };
   const coursesServiceMock = {
@@ -523,6 +524,75 @@ describe('ClassDetailPage', () => {
     });
   });
 
+  describe('移除前先問（#3280）', () => {
+    const remove = (data: unknown) => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(true) } as never);
+      enrollmentsServiceMock.delete.mockReset().mockReturnValue(NEVER as never);
+      enrollmentsServiceMock.removal.mockReturnValueOnce(of({ data }) as never);
+      (component as unknown as { confirmRemove(e: unknown): void }).confirmRemove({
+        id: 'e1',
+        studentName: '甲',
+      });
+      return open.mock.calls[0]![1] as { header: string; data: { message: string } };
+    };
+
+    it('退班與移除都給，不看出勤筆數', () => {
+      const page = component as unknown as {
+        selectedEnrollment: { set: (v: unknown) => void };
+        actionMenuItems: () => { label?: string }[];
+      };
+      for (const attendanceCount of [0, 3]) {
+        page.selectedEnrollment.set({ id: 'e1', status: 'active', attendanceCount });
+        const labels = page.actionMenuItems().map((i) => i.label);
+        expect(labels).toEqual(expect.arrayContaining(['退班', '移除']));
+      }
+    });
+
+    it('確認框寫每張帳單的金額；最後一班且有卡多一行', () => {
+      const { data } = remove({
+        blocked: null,
+        invoices: [
+          { id: 'i1', invoiceNo: 'A001', action: 'void', amount: 12000 },
+          { id: 'i2', invoiceNo: 'A002', action: 'trim', amount: 3000 },
+        ],
+        lastClassWithCard: true,
+      });
+      expect(data.message.split('\n')).toEqual([
+        '確定要移除「甲」？移除後無法復原（操作紀錄會保留）。',
+        '帳單 A001（12,000 元）會整張作廢。',
+        '帳單 A002 會拿掉這班的 3,000 元，其他項目照收。',
+        '這是最後一個在讀的班，移除後到班卡刷不進去；之後報了別班，同一張卡就能用。',
+      ]);
+      expect(enrollmentsServiceMock.delete).toHaveBeenCalledWith('e1');
+    });
+
+    it('擋：只講原因，按了知道了也不移除', () => {
+      const opened = remove({
+        blocked: { code: 'paid', message: '這筆報名收過錢，請改用退班或退費' },
+        invoices: [],
+        lastClassWithCard: false,
+      });
+      expect(opened).toMatchObject({
+        header: '不能移除',
+        data: { message: '這筆報名收過錢，請改用退班或退費', rejectVisible: false },
+      });
+      expect(enrollmentsServiceMock.delete).not.toHaveBeenCalled();
+    });
+
+    it('沒讀到：跳錯誤，不開確認框', () => {
+      const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+      open.mockClear();
+      enrollmentsServiceMock.removal.mockReturnValueOnce(throwError(() => new Error('x')) as never);
+      (component as unknown as { confirmRemove(e: unknown): void }).confirmRemove({ id: 'e1' });
+      expect(open).not.toHaveBeenCalled();
+      expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'error' }),
+      );
+    });
+  });
+
   describe('樂觀移除（#1641 5b）', () => {
     type Page = {
       enrollments: { set: (v: unknown[]) => void; (): { id: string }[] };
@@ -542,7 +612,7 @@ describe('ClassDetailPage', () => {
       accept();
       page().enrollments.set([{ id: 'e1' }, { id: 'e2' }]);
       enrollmentsServiceMock.delete.mockReturnValueOnce(
-        throwError(() => ({ error: { error: 'has_session_pack' } })),
+        throwError(() => ({ error: { error: 'changed' } })),
       );
       page().confirmRemove({ id: 'e2', studentName: '乙' });
       expect(ids()).toEqual(['e1', 'e2']);
@@ -551,16 +621,18 @@ describe('ClassDetailPage', () => {
       );
     });
 
-    it('有到班紀錄被擋（#3211）：說明原因並指向退班', () => {
+    it('開窗後才被擋：放回並照伺服器給的原因說明', () => {
       accept();
       page().enrollments.set([{ id: 'e1' }]);
       enrollmentsServiceMock.delete.mockReturnValueOnce(
-        throwError(() => ({ error: { error: 'has_checkin' } })),
+        throwError(() => ({
+          error: { error: 'attended', message: '這位學生已經來上過課，請改用退班' },
+        })),
       );
       page().confirmRemove({ id: 'e1', studentName: '甲' });
       expect(ids()).toEqual(['e1']);
       expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: '此學生已有到班紀錄，請改用退班流程' }),
+        expect.objectContaining({ detail: '這位學生已經來上過課，請改用退班' }),
       );
     });
 

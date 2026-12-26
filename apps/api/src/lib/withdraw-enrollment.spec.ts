@@ -55,12 +55,13 @@ describe('最後一天算到幾點（#3277）', () => {
   });
 });
 
-describe('機台拒刷（#3277）', () => {
-  const e = (status: string, effective_to: string | null = null, until: string | null = null) => ({
-    status,
-    effective_to,
-    last_day_until: until,
-  });
+describe('機台拒刷（#3277、#3280）', () => {
+  const e = (
+    status: string,
+    effective_to: string | null = null,
+    last_day_until: string | null = null,
+    campusId = 'c1',
+  ) => ({ status, effective_to, last_day_until, campusId });
   it.each([
     ['生效日隔天起擋', [e('withdrawal', '2026-11-30')], true],
     ['生效日當天照收', [e('withdrawal', '2026-12-01')], false],
@@ -71,11 +72,25 @@ describe('機台拒刷（#3277）', () => {
     ['只有停權', [e('suspended')], true],
     ['停權、別班在讀', [e('suspended'), e('active')], false],
     ['停權、別班待繳費', [e('suspended'), e('pending_payment')], false],
+    ['這間停權、別的分校還在讀：這間仍擋', [e('suspended'), e('active', null, null, 'c2')], true],
     ['別班已經到期', [e('withdrawal', '2026-11-30'), e('active', '2026-11-01')], true],
     ['別班作廢不算', [e('withdrawal', '2026-11-30'), e('void')], true],
-    ['從來沒退過班', [e('active', '2026-11-01')], false],
-    ['沒有報名', [], false],
+    [
+      '這間退了、別的分校還在讀：這間仍擋',
+      [e('withdrawal', '2026-11-30'), e('active', null, null, 'c2')],
+      true,
+    ],
+    ['報名被移除', [e('void')], true],
+    ['讀到期滿', [e('active', '2026-11-01')], true],
+    ['從來沒報名', [], true],
+    ['移除後又報了別班（待繳費）', [e('void'), e('pending_payment')], false],
+    ['只在別的分校讀', [e('void'), e('active', null, null, 'c2')], false],
   ])('%s', (_, rows, expected) => {
-    expect(isCardBlockedOn(rows, '2026-12-01')).toBe(expected);
+    expect(isCardBlockedOn(rows, '2026-12-01', ['c1'])).toBe(expected);
+  });
+
+  it('不限分校的掃碼站：任一間在讀就收', () => {
+    const rows = [e('withdrawal', '2026-11-30'), e('active', null, null, 'c2')];
+    expect(isCardBlockedOn(rows, '2026-12-01', null)).toBe(false);
   });
 });

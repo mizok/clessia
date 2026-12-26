@@ -3,6 +3,21 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
+/** 移除報名會動到什麼（#3280） */
+export interface EnrollmentRemoval {
+  /** 不能移除的原因；null＝可以 */
+  readonly blocked: { readonly code: string; readonly message: string } | null;
+  readonly invoices: readonly {
+    readonly id: string;
+    readonly invoiceNo: string | null;
+    /** `void`＝整張作廢；`trim`＝只拿掉這班的明細 */
+    readonly action: 'void' | 'trim';
+    readonly amount: number;
+  }[];
+  /** 移除後沒有別的班、手上還有能用的到班卡 */
+  readonly lastClassWithCard: boolean;
+}
+
 export type EnrollmentStatus = 'pending_payment' | 'active' | 'suspended' | 'withdrawal' | 'void';
 /**
  * 計費模式。**掛在報名上不是班級上** —— 同一班可以同時有月繳生與期繳生
@@ -328,6 +343,11 @@ export class EnrollmentsService {
   /** 今天這班還沒開始的課（`HH:MM`）：退班視窗決定要不要問「不上了／會上完再走」（#3277） */
   withdrawalToday(id: string): Observable<{ data: { upcoming: string[] } }> {
     return this.http.get<{ data: { upcoming: string[] } }>(`${this.base}/${id}/withdrawal-today`);
+  }
+
+  /** 移除前先問：能不能移除、哪些帳單會怎樣（#3280） */
+  removal(id: string): Observable<{ data: EnrollmentRemoval }> {
+    return this.http.get<{ data: EnrollmentRemoval }>(`${this.base}/${id}/removal`);
   }
 
   delete(id: string): Observable<void> {
