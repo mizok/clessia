@@ -29,7 +29,7 @@ export type BillingMode = 'monthly' | 'period' | 'session_pack';
 export const ENROLLMENT_STATUS_LABELS: Record<EnrollmentStatus, string> = {
   pending_payment: '待繳費',
   active: '在學',
-  suspended: '暫停',
+  suspended: '停權中',
   withdrawal: '退班',
   void: '作廢',
 };
@@ -58,9 +58,9 @@ export interface Enrollment {
   effectiveFrom: string;
   effectiveTo: string | null;
   notes: string | null;
-  /** 最近一次狀態變更的日期（#1314 EN5）；暫停事件的日期只在這裡。舊資料為 null */
+  /** 最近一次狀態變更的日期（#1314 EN5）；停權事件的日期只在這裡。舊資料為 null */
   statusChangedAt?: string | null;
-  /** 暫停／退班／作廢的原因；不再寫進 notes */
+  /** 停權／退班／作廢的原因；不再寫進 notes */
   statusReason?: string | null;
   /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
   scheduledWithdrawal?: { lastDay: string; reason: string } | null;
@@ -155,7 +155,7 @@ export interface EnrollmentFilterParams {
   status?: EnrollmentStatus;
   /** 用這個費用方案的報名（#1314 F1b） */
   feeTemplateId?: string;
-  /** 期間內「發生過事情」：新報名、退班（含到期結束）、暫停、作廢 */
+  /** 期間內「發生過事情」：新報名、退班（含到期結束）、停權、作廢 */
   from?: string;
   to?: string;
 }

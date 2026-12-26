@@ -56,6 +56,9 @@
                 @if (student.trial) {
                   <app-data-chip data-testid="trial-chip">試聽</app-data-chip>
                 }
+                @if (student.suspended) {
+                  <app-data-chip data-testid="suspended-chip">停權中</app-data-chip>
+                }
                 @if (onLeave) {
                   <app-data-chip>{{ came(student) ? '請假 · 有來' : '請假' }}</app-data-chip>
                 }

@@ -136,6 +136,19 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     expect(markButtons()).toHaveLength(0);
   });
 
+  it('停權的人在以前的課照列、標「停權中」（#3310）', async () => {
+    await render({ isToday: false }, [
+      student('s1', '王小明'),
+      student('s2', '林停權', { suspended: true }),
+    ]);
+    const marks = [
+      ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="suspended-mark"]'),
+    ];
+    expect(marks.map((m) => m.closest('span.text-md')!.textContent!.trim())).toEqual([
+      expect.stringMatching(/林停權\s+停權中/),
+    ]);
+  });
+
   it('過去的課、試聽生沒有紀錄 → 寫「未確認」，在籍的照舊（#3230）', async () => {
     await render({ isToday: false }, [
       student('s1', '王小明'),
