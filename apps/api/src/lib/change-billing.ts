@@ -93,6 +93,7 @@ interface EnrollmentRow {
   billing_mode: BillingMode | null;
   fee_template_id: string | null;
   agreed_amount: number | null;
+  created_at: string;
   effective_from: string;
   effective_to: string | null;
   billing_from: string | null;
@@ -128,7 +129,7 @@ async function changeInTx(
   await lockInvoices();
   const { rows } = await db.query<EnrollmentRow>(
     `select e.class_id, e.student_id, e.status::text, e.billing_mode::text, e.fee_template_id,
-            e.agreed_amount::int, e.effective_from::text, e.effective_to::text, e.billing_from::text,
+            e.agreed_amount::int, e.created_at::text, e.effective_from::text, e.effective_to::text, e.billing_from::text,
             (select ft.calendar_id from public.fee_templates ft where ft.id = e.fee_template_id),
             c.leave_deducts_session
        from public.enrollments e join public.classes c on c.id = e.class_id
@@ -271,6 +272,7 @@ async function planReissue(
     effectiveFrom: enrollment.effective_from,
     effectiveTo: enrollment.effective_to,
     currentTemplateId: enrollment.fee_template_id,
+    createdAt: new Date(enrollment.created_at).toISOString(),
   });
   if (priced.status !== 'ok') return priced.status;
   if (priced.amount === 0 && !note) return 'note-required' as const;

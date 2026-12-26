@@ -2,7 +2,8 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
-import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
+import { periodSessions, sessionCounts } from './period-sessions';
+import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
@@ -89,6 +90,8 @@ interface EnrollmentRow {
   readonly effective_from: string;
   /** 預定退班以外的結束日（預定期間 `effective_to` 是預定那天，#3405） */
   readonly effective_to: string | null;
+  readonly last_day_until: string | null;
+  readonly created_at: string;
   /** 開帳起算日：改過計費方式的是新方式那天（#3373）。在不在籍、能選的日期照舊看 `effective_from` */
   readonly billable_from: string;
   /** 現在是堂數制才有：改成堂數制那天，之前的課不扣堂 */
@@ -224,6 +227,7 @@ export async function readEnrollment(
 ): Promise<EnrollmentRow | undefined> {
   const { rows } = await db.query(
     `select e.status::text as status, e.student_id, e.class_id,
+            to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
             case when e.billing_mode = 'session_pack' then e.billing_from::text end as pack_since,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
@@ -339,9 +343,11 @@ interface Usage {
 const DAY_MS = 86_400_000;
 const dayCount = (from: string, to: string) =>
   from > to ? 0 : Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
-const nextDay = (date: string) => new Date(Date.parse(date) + DAY_MS).toISOString().slice(0, 10);
 
-/** 月繳、期繳：明細的金額已經照插班比例算過，所以分母是「這筆報名在那一期裡」的堂數 */
+/**
+ * 月繳、期繳：明細的金額已經照插班比例算過，所以「用掉的」＝金額 × 到最後上課日要付的堂 ÷ 原本要付的堂。
+ * 按堂用「這期的堂」（#3480）：停課留在分母；最後上課日以前停課沒補的，預設不收（擁有者定案⑩）。
+ */
 async function tuitionUsage(
   db: Queryable,
   input: PlanInput,
@@ -366,30 +372,37 @@ async function tuitionUsage(
     end: to && to < period.end ? to : period.end,
   };
   const basis: ProrationBasis = enrollment.proration_basis === 'days' ? 'days' : 'sessions';
-  const { rows } =
-    basis === 'days'
-      ? { rows: [] }
-      : await db.query(
-          `select s.session_date::text as d, to_char(s.start_time, 'HH24:MI') as t
-             from public.sessions s
-            where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
-              and s.session_date between $3::date and $4::date`,
-          [input.orgId, enrollment.class_id, range.start, range.end],
-        );
-  // 最後那天不上的那幾堂挪到隔天，`prorate` 就會算成沒上
-  const dates = (rows as Array<{ d: string; t: string }>).map((s) =>
-    s.d === lastDay && lastDayUntil && s.t >= lastDayUntil.slice(0, 5) ? nextDay(s.d) : s.d,
-  );
-  const { amount } = prorate(basis, item.amount, range, { from, to: lastDay }, dates);
-  if (dates.length > 0) {
-    return {
-      amount,
-      used: dates.filter((d) => d <= lastDay).length,
-      total: dates.length,
-      unit: 'session',
+  // 要付的以報名本來的結束日為上限：已經過了結束日才來辦退班，不能比原本要付的還多（審核席 12-26）
+  const capped = to !== null && to < lastDay;
+  const stopDay = capped ? to : lastDay;
+  const stopUntil = capped ? enrollment.last_day_until : lastDayUntil;
+  if (basis === 'sessions') {
+    const rows =
+      (
+        await periodSessions(db, { orgId: input.orgId, classIds: [enrollment.class_id], period })
+      ).get(enrollment.class_id) ?? [];
+    const who = {
+      effectiveFrom: from,
+      createdAt: new Date(enrollment.created_at).toISOString(),
+      classEndDate: enrollment.class_end,
     };
+    const full = sessionCounts(
+      rows,
+      { ...who, effectiveTo: to, lastDayUntil: enrollment.last_day_until },
+      period,
+    ).payable;
+    if (full > 0) {
+      const used = sessionCounts(
+        rows,
+        { ...who, effectiveTo: stopDay, lastDayUntil: stopUntil },
+        period,
+      ).payable;
+      return { amount: sessionsFee(item.amount, used, full), used, total: full, unit: 'session' };
+    }
+    // 這期一堂都沒排（或都不用付）：退回按天，同 `prorate`
   }
-  const end = lastDay < range.end ? lastDay : range.end;
+  const { amount } = prorate('days', item.amount, range, { from, to: stopDay });
+  const end = stopDay < range.end ? stopDay : range.end;
   return {
     amount,
     used: dayCount(range.start, end),
