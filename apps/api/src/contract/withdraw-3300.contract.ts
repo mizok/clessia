@@ -313,6 +313,72 @@ run('退班結算（#3300）', () => {
     }
   });
 
+  // 審核席 12-26：要付的以報名本來的結束日為上限 —— 過了結束日才辦退班，不能比原本要付的多
+  it('報名本來就到某天、過了那天才辦退班：只收已上的＝原金額，不會變 1.5 倍', async () => {
+    const e = await term();
+    await q('update enrollments set effective_to = $2 where id = $1', [e, ago(8)]);
+    const id = await termBill(e, 4000);
+    const r = await quote(e);
+    expect(r.data.open).toEqual([
+      expect.objectContaining({
+        id,
+        usage: { used: 2, total: 2, unit: 'session' },
+        usedAmount: 4000,
+      }),
+    ]);
+  });
+
+  // 報名那一刻用報名建立的時間（#3480 第 3 條）：先報名、還沒開始上之前才停的那堂，算在原本要付的裡
+  it('先報名、開始上之前才停的那堂：在原本要付的分母裡', async () => {
+    const e = await term();
+    await q('update enrollments set created_at = $2 where id = $1', [
+      e,
+      `${ago(70)}T10:00:00+08:00`,
+    ]);
+    const off = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '10:00', '11:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, fx.math, ago(15)],
+    );
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, created_at)
+       values ($1, $2, 'cancellation', 'single', $3)`,
+      [ctx.orgId, off, `${ago(65)}T10:00:00+08:00`],
+    );
+    const id = await termBill(e, 4000);
+    const r = await quote(e);
+    expect(r.data.open).toEqual([
+      expect.objectContaining({ id, usage: expect.objectContaining({ total: 5 }) }),
+    ]);
+  });
+
+  // 班結束日要傳進去：讀到班結束的人，調到班結束後的那堂照原本那天算
+  it('讀到班結束的報名：調到班結束後的那堂照算在原本要付的裡', async () => {
+    const e = await term();
+    const end = addDaysToDateString(day, 6);
+    await q('update classes set end_date = $2 where id = $1', [fx.math, end]);
+    await q('update enrollments set effective_to = $2 where id = $1', [e, end]);
+    const moved = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned')`,
+      [ctx.orgId, fx.math, addDaysToDateString(day, 8)],
+    );
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+       values ($1, $2, 'reschedule', 'single', $3)`,
+      [ctx.orgId, moved, addDaysToDateString(day, 3)],
+    );
+    try {
+      const id = await termBill(e, 4000);
+      const r = await quote(e);
+      expect(r.data.open).toEqual([
+        expect.objectContaining({ id, usage: expect.objectContaining({ total: 5 }) }),
+      ]);
+    } finally {
+      await q('update classes set end_date = null where id = $1', [fx.math]);
+    }
+  });
+
   it('試算：選哪一天就算到哪一天；最早到最後一次出席、最晚到今天', async () => {
     const e = await term();
     const id = await termBill(e, 4000);

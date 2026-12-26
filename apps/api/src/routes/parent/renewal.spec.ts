@@ -90,16 +90,17 @@ function fakeChildDb(fixture: {
         )
         .forEach((r, i) => {
           const off = r['status'] === 'cancelled';
-          const date = r['session_date'] as string;
+          const date = (r['original_date'] as string | undefined) ?? (r['session_date'] as string);
+          const actual = r['session_date'] as string;
           out.set(r['class_id'] as string, [
             ...(out.get(r['class_id'] as string) ?? []),
             {
               sessionId: `s${i}`,
               originalDate: date,
-              actualDate: off ? null : date,
+              actualDate: off ? null : actual,
               startTime: off ? null : '18:00',
-              state: off ? 'cancelled' : 'held',
-              cancelledAt: null,
+              state: off ? 'cancelled' : actual === date ? 'held' : 'moved',
+              cancelledAt: (r['cancelled_at'] as string | undefined) ?? null,
               takenSessionId: off ? null : `s${i}`,
             },
           ]);
@@ -326,6 +327,51 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     );
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ code: 'FETCH_RENEWAL_FAILED' });
+  });
+
+  // 報名那一刻用報名建立的時間、班結束日用班上的（#3500 二讀補測）
+  it('按堂：先報名、開始上之前才停的那堂照收；讀到班結束、最後一堂調到結束後照收', async () => {
+    const estimate = async (enrollments: Row[], classes: Row[], sessions: Row[]) => {
+      const res = await request(
+        fakeChildDb({ periods: [PERIOD], enrollments, classes, basis: 'sessions', sessions }),
+      );
+      return ((await res.json()) as { data: { items: Row[] } }).data.items[0]?.['estimatedAmount'];
+    };
+    // 1/15 起上、10/1 就報名；3/4 那堂 11/1 停（報名之後）→ 整期都在，照收全額
+    const early = [
+      enrollment('e-pre', 'stay', {
+        effective_from: '2027-01-15',
+        created_at: '2026-10-01T00:00:00Z',
+      }),
+    ];
+    const stopped = [
+      { class_id: 'stay', session_date: '2027-02-04', status: 'scheduled' },
+      {
+        class_id: 'stay',
+        session_date: '2027-03-04',
+        status: 'cancelled',
+        cancelled_at: '2026-11-01T00:00:00Z',
+      },
+    ];
+    expect(await estimate(early, CLASSES, stopped)).toBe(18100);
+    // 班 5/20 結束、報名也到 5/20；5/13 那堂調到 5/27 → 讀到班結束的照原本那天收，全額
+    const ending = CLASSES.map((c) => (c.id === 'stay' ? { ...c, end_date: '2027-05-20' } : c));
+    const toEnd = [
+      enrollment('e-end', 'stay', {
+        effective_to: '2027-05-20',
+        created_at: '2026-08-01T00:00:00Z',
+      }),
+    ];
+    const moved = [
+      { class_id: 'stay', session_date: '2027-05-06', status: 'scheduled' },
+      {
+        class_id: 'stay',
+        session_date: '2027-05-27',
+        original_date: '2027-05-13',
+        status: 'scheduled',
+      },
+    ];
+    expect(await estimate(toEnd, ending, moved)).toBe(18100);
   });
 
   it('按堂時讀這期的堂失敗 → 500，不出預估（不退回按天）', async () => {

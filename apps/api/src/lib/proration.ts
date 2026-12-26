@@ -121,7 +121,6 @@ export function prorate(
   }
 
   const { total, payable } = sessions;
-  if (payable === 0) return { amount: 0, note: null };
   if (payable >= total) return { amount: fullAmount, note: null };
 
   const amount = sessionsFee(fullAmount, payable, total);
