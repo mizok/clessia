@@ -211,8 +211,10 @@ describe('RefundDialogComponent（#3434）', () => {
     });
   });
 
-  it('沒繳過錢也能不收：底部寫「這次不會退錢」，主鈕是減帳單', async () => {
+  it('沒繳過錢也能不收、不列收錯了：底部寫「這次不會退錢」，主鈕是減帳單', async () => {
     const m = await mount(options({ netPaid: 0 }), plan({ refund: 0 }));
+    // 沒收過錢就沒有「收錯了」可選
+    expect(m.radios('為什麼退')).toEqual(['他不來了', '還會來，有幾堂不收']);
     await m.pick('為什麼退', '有幾堂不收');
     m.el
       .querySelectorAll<HTMLInputElement>(
