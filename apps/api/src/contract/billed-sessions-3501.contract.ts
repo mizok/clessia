@@ -313,7 +313,7 @@ run('開帳時記下堂數與時間（#3501）', () => {
       const old = await now();
       const res = await post(`/api/invoices/${old.invoice}/void`, {
         reason: '開錯',
-        pending: { kind: 'reopen', amounts: { [old.item]: amount } },
+        pending: { kind: 'reopen', amounts: [{ itemId: old.item, amount }] },
       });
       expect(res.status).toBe(200);
       const next = await now();
@@ -333,7 +333,7 @@ run('開帳時記下堂數與時間（#3501）', () => {
     ]);
     const res = await post(`/api/invoices/${invoiceId}/void`, {
       reason: '開錯',
-      pending: { kind: 'reopen', amounts: {} },
+      pending: { kind: 'reopen' },
     });
     expect(res.status).toBe(200);
     expect(
