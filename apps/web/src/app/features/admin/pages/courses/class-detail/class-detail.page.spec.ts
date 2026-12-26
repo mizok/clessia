@@ -251,8 +251,8 @@ describe('ClassDetailPage', () => {
     expect(updateStatus).toHaveBeenCalledTimes(2);
   });
 
-  // #3311：在籍人數跟班級列表同一個口徑（在籍＋待繳費）；名單照樣列暫停的人
-  it('在籍人數只算在籍與待繳費，暫停的照列在名單上但不算', async () => {
+  // #3311：在籍人數跟班級列表同一個口徑（在籍＋待繳費）；名單照樣列停權的人
+  it('在籍人數只算在籍與待繳費，停權的照列在名單上但不算', async () => {
     const row = (id: string, status: string) =>
       ({
         id,

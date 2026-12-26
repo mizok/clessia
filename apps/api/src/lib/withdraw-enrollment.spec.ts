@@ -39,6 +39,8 @@ describe('最後一天算到幾點（#3277）', () => {
     effectiveFrom: '2026-09-01',
     effectiveTo: '2026-12-01',
     lastDayUntil: '17:00:00',
+    status: 'withdrawal',
+    statusChangedAt: '2026-12-01',
   };
   it.each([
     ['2026-12-01', '10:00', true],

@@ -101,6 +101,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           effective_from: '2026-04-01',
           effective_to: '2026-04-05',
           last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });
@@ -136,6 +138,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           effective_from: '2026-04-01',
           effective_to: null,
           last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });
@@ -171,6 +175,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           effective_from: '2026-04-01',
           effective_to: null,
           last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });
@@ -197,6 +203,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           effective_from: '2026-04-01',
           effective_to: null,
           last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });
@@ -223,6 +231,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           effective_from: '2026-04-01',
           effective_to: null,
           last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });
@@ -252,6 +262,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           effective_from: '2026-04-01',
           effective_to: null,
           last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });

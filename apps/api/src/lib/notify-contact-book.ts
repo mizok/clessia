@@ -4,7 +4,12 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../index';
 import { fetchAllPages } from './fetch-all-pages';
 import { shortDate } from './notify-schedule';
-import { isEnrolledOn } from './session-roster';
+import {
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 /**
  * 聯絡簿（教務日誌，一班一天）**第一次發布** → 家長與學生本人的站內通知（#2862，計畫席 12-08）。
@@ -39,7 +44,7 @@ export async function notifyContactBookPublished(
     supabase
       .from('enrollments')
       .select(
-        'id, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+        `id, ${ENROLLMENT_RANGE_COLUMNS}, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))`,
       )
       .eq('org_id', orgId)
       .eq('class_id', classId)
@@ -51,9 +56,7 @@ export async function notifyContactBookPublished(
   );
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
 
-  type Row = {
-    effective_from: string;
-    effective_to: string | null;
+  type Row = EnrollmentRangeRow & {
     students: {
       id: string;
       name: string;
@@ -89,10 +92,7 @@ export async function notifyContactBookPublished(
     });
   for (const e of data as unknown as Row[]) {
     const st = e.students;
-    if (
-      !st ||
-      !isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date)
-    ) {
+    if (!st || !isEnrolledOn(toEnrollmentRange(e), date)) {
       continue;
     }
     if (st.user_id && st.is_active && st.account_active && st.user_id !== input.actorUserId) {

@@ -1190,7 +1190,7 @@ describe('StudentsPage', () => {
       expect(text).not.toContain('請假');
     });
 
-    it('待繳費／暫停／退班是名字旁小標，暫停與退班整格淡化', () => {
+    it('待繳費／停權中／退班是名字旁小標，停權與退班整格淡化', () => {
       respond([
         row('a', '王一', 'J3', { enrollmentState: 'pending_payment' }),
         row('b', '李二', 'J3', { enrollmentState: 'suspended' }),
@@ -1200,7 +1200,7 @@ describe('StudentsPage', () => {
       const items = [...root().querySelectorAll('[data-chapter="J3"] li')];
       expect(items[0].textContent).toContain('待繳費');
       expect(items[0].classList.contains('opacity-70')).toBe(false);
-      expect(items[1].textContent).toContain('暫停');
+      expect(items[1].textContent).toContain('停權中');
       expect(items[1].classList.contains('opacity-70')).toBe(true);
       expect(items[2].textContent).toContain('退班');
     });

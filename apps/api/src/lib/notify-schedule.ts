@@ -10,7 +10,12 @@ import {
   type StaffNotification,
 } from './notify';
 import { fetchAllPages } from './fetch-all-pages';
-import { isEnrolledOn } from './session-roster';
+import {
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 import { waitUntilFrom } from './wait-until';
 import { ID_CHUNK } from './org-scope';
 
@@ -451,7 +456,7 @@ async function notifyParents(
     supabase
       .from('enrollments')
       .select(
-        'id, class_id, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+        `id, class_id, ${ENROLLMENT_RANGE_COLUMNS}, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))`,
       )
       .eq('org_id', orgId)
       .in('class_id', [...byClass.keys()])
@@ -464,10 +469,8 @@ async function notifyParents(
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
 
   type Parent = { user_id: string | null; org_id: string; status: string };
-  type Row = {
+  type Row = EnrollmentRangeRow & {
     class_id: string;
-    effective_from: string;
-    effective_to: string | null;
     students: {
       id: string;
       name: string;
@@ -485,7 +488,7 @@ async function notifyParents(
     const studentUsers = new Set<string>();
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
-      const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
+      const range = toEnrollmentRange(e);
       if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
       const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {

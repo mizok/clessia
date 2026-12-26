@@ -1,4 +1,4 @@
-import { isEnrolledOn } from './session-roster';
+import { isEnrolledOn, isEnrolledStatus } from './session-roster';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 
 /**
@@ -15,7 +15,7 @@ export interface DaysEnrollment {
   effectiveTo: string | null;
   /** 退班當天「不上了」：那天只算這個時刻之前開始的課（#3277） */
   lastDayUntil?: string | null;
-  /** 狀態最後一次改變的台北日期（暫停用它界定從哪天起不收） */
+  /** 狀態最後一次改變的台北日期（停權用它界定從哪天起不收） */
   statusChangedAt: string | null;
 }
 
@@ -89,20 +89,9 @@ export interface AttendanceDayRow {
   classroomName: string | null;
 }
 
-/**
- * 這筆報名在 `date` 那天算不算在籍（裁定 1）：
- * active／退班看生效區間（退班會把 effective_to 寫成退班當天）；暫停另外要早於狀態改變那天；
- * 待繳費、作廢一律不算。
- */
+/** 這筆報名在 `date` 那天算不算在籍（裁定 1）：跟點名名單同一條；待繳費、作廢一律不算 */
 export function onRosterOn(e: DaysEnrollment, date: string, startTime?: string | null): boolean {
-  const inRange = isEnrolledOn(
-    { effectiveFrom: e.effectiveFrom, effectiveTo: e.effectiveTo, lastDayUntil: e.lastDayUntil },
-    date,
-    startTime,
-  );
-  if (e.status === 'active' || e.status === 'withdrawal') return inRange;
-  if (e.status === 'suspended') return inRange && !!e.statusChangedAt && date < e.statusChangedAt;
-  return false;
+  return isEnrolledStatus(e.status, e.effectiveTo) && isEnrolledOn(e, date, startTime);
 }
 
 export function buildAttendanceDays(input: {

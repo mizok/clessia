@@ -32,6 +32,11 @@
                   >試聽</span
                 >
               }
+              @if (s.suspended) {
+                <span class="ml-1 text-sm font-semibold text-zinc-700" data-testid="suspended-mark"
+                  >停權中</span
+                >
+              }
             </span>
             <small class="text-sm text-muted tabular-nums">
               @if (s.checkedInAt) {

@@ -20,7 +20,14 @@ import { splitReplacedRecords } from '../lib/leave-attendance';
 import { buildStudentDay } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
-import { isEnrolledOn, ENROLLED_STATUSES, ENROLLED_STATUS_OR } from '../lib/session-roster';
+import {
+  isEnrolledOn,
+  ENROLLED_STATUSES,
+  ENROLLED_STATUS_OR,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../lib/session-roster';
 import { trialSessionsOfStudentOn, trialStudentsOfSession } from '../lib/trial-roster';
 import { formatAuditSessionResourceName, logAudit } from '../utils/audit';
 import {
@@ -245,6 +252,8 @@ const RosterStudentSchema = z
      * 只有出席／缺席（不能請假，裁定 2），所以 `hasLeaveRequest` 一律 false
      */
     trial: z.boolean(),
+    /** 現在停權中（#3310）：這堂在停權日之前，名單照列、標「停權中」 */
+    suspended: z.boolean(),
   })
   .openapi('RosterStudent');
 
@@ -494,7 +503,7 @@ async function onRoster(
   const { data, error } = classId
     ? await supabase
         .from('enrollments')
-        .select('effective_from, effective_to, last_day_until')
+        .select(ENROLLMENT_RANGE_COLUMNS)
         .eq('org_id', orgId)
         .eq('class_id', classId)
         .eq('student_id', studentId)
@@ -502,22 +511,8 @@ async function onRoster(
         .or(ENROLLED_STATUS_OR)
     : { data: [], error: null };
   if (error) return { onRoster: false, error };
-  const enrolled = (
-    (data ?? []) as Array<{
-      effective_from: string;
-      effective_to: string | null;
-      last_day_until: string | null;
-    }>
-  ).some((row) =>
-    isEnrolledOn(
-      {
-        effectiveFrom: row.effective_from,
-        effectiveTo: row.effective_to ?? null,
-        lastDayUntil: row.last_day_until,
-      },
-      eventDate,
-      startTime,
-    ),
+  const enrolled = ((data ?? []) as unknown as EnrollmentRangeRow[]).some((row) =>
+    isEnrolledOn(toEnrollmentRange(row), eventDate, startTime),
   );
   if (enrolled) return { onRoster: true, error: null };
   const trial = await trialStudentsOfSession(supabase, orgId, session?.id);
@@ -779,27 +774,17 @@ app.openapi(
 
     const { data: validEnrollments } = await supabase
       .from('enrollments')
-      .select('student_id, effective_from, effective_to, last_day_until')
+      .select(`student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('class_id', classId)
-      // 跟名單 GET 同一個前提（#953，session-roster.ts 的 ENROLLED_STATUSES）：active＋withdrawal，
-      // 退班靠 effective_to 收尾。結束日是 null 只放 active —— 退班沒有結束日＝資料不一致，fail-closed
+      // 跟名單 GET 同一個前提（#953，session-roster.ts 的 ENROLLED_STATUSES）：退班靠 effective_to 收尾、
+      // 停權靠停權日（`isEnrolledOn`）。退班沒有結束日＝資料不一致，fail-closed 不放
       .in('status', ENROLLED_STATUSES)
       .lte('effective_from', eventDate)
-      .or(`and(status.eq.active,effective_to.is.null),effective_to.gte.${eventDate}`);
+      .or(`and(status.neq.withdrawal,effective_to.is.null),effective_to.gte.${eventDate}`);
 
     const validIds = new Set(
       ((validEnrollments ?? []) as unknown as RosterEnrollmentRow[])
-        .filter((e) =>
-          isEnrolledOn(
-            {
-              effectiveFrom: e.effective_from,
-              effectiveTo: e.effective_to,
-              lastDayUntil: e.last_day_until,
-            },
-            eventDate,
-            ev.start_time,
-          ),
-        )
+        .filter((e) => isEnrolledOn(toEnrollmentRange(e), eventDate, ev.start_time))
         .map((e) => e.student_id),
     );
     // 試聽生（④）：名單上有、可以點出席／缺席；不能請假（裁定 2），也不在下面補寫請假的範圍
@@ -1406,7 +1391,7 @@ app.openapi(
       supabase
         .from('enrollments')
         .select(
-          'class_id, effective_from, effective_to, last_day_until, classes!inner(name, campus_id, campuses(name))',
+          `class_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(name, campus_id, campuses(name))`,
         )
         .eq('org_id', orgId)
         .eq('student_id', studentId)
@@ -1426,9 +1411,7 @@ app.openapi(
       className: (row['classes']?.name as string | undefined) ?? '',
       campusId: (row['classes']?.campus_id as string | undefined) ?? null,
       campusName: crossCampus ? (row['classes']?.campuses?.name ?? null) : null,
-      effectiveFrom: row['effective_from'] as string,
-      effectiveTo: (row['effective_to'] as string | null) ?? null,
-      lastDayUntil: row['last_day_until'] ?? null,
+      ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
     }));
     const trials = withTrial
       ? await trialSessionsOfStudentOn(supabase, orgId, studentId, date)
@@ -1570,7 +1553,7 @@ app.openapi(
     const { data: classEnrollments } = await supabase
       .from('enrollments')
       .select(
-        'student_id, effective_from, effective_to, last_day_until, students(name, grade, schools(id, name, short_name))',
+        `student_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name, grade, schools(id, name, short_name))`,
       )
       .eq('class_id', classId)
       .in('status', ENROLLED_STATUSES)
@@ -1579,17 +1562,7 @@ app.openapi(
     const enrollments = [
       ...new Map(
         ((classEnrollments ?? []) as unknown as RosterEnrollmentRow[])
-          .filter((row) =>
-            isEnrolledOn(
-              {
-                effectiveFrom: row.effective_from,
-                effectiveTo: row.effective_to ?? null,
-                lastDayUntil: row.last_day_until,
-              },
-              eventDate,
-              ev.start_time,
-            ),
-          )
+          .filter((row) => isEnrolledOn(toEnrollmentRange(row), eventDate, ev.start_time))
           .map((row) => [row.student_id, row]),
       ).values(),
     ];
@@ -1721,6 +1694,7 @@ app.openapi(
         checkedInAt: checkedInAtByStudent.get(e.student_id)?.at ?? null,
         checkInSource: checkedInAtByStudent.get(e.student_id)?.source ?? null,
         trial: false,
+        suspended: e.status === 'suspended',
       };
     });
     for (const t of trialStudents) {
@@ -1738,6 +1712,7 @@ app.openapi(
         checkedInAt: checkedInAtByStudent.get(t.studentId)?.at ?? null,
         checkInSource: checkedInAtByStudent.get(t.studentId)?.source ?? null,
         trial: true,
+        suspended: false,
       });
     }
 

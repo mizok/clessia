@@ -10,7 +10,12 @@ import {
 } from './leave-covers-session';
 import { adminsForCampuses, notify } from './notify';
 import { shortDate } from './notify-schedule';
-import { isEnrolledOn } from './session-roster';
+import {
+  isEnrolledOn,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 import { addDaysToDateString } from './taipei-date';
 
 /**
@@ -149,7 +154,7 @@ export async function loadLeaveStreaks(
     supabase.from('organizations').select('leave_waiver_days').eq('id', orgId).maybeSingle(),
     supabase
       .from('enrollments')
-      .select('student_id, class_id, effective_from, effective_to, last_day_until')
+      .select(`student_id, class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('org_id', orgId)
       .in('student_id', ids)
       .neq('status', 'void'),
@@ -159,13 +164,9 @@ export async function loadLeaveStreaks(
   const threshold =
     (org.data as { leave_waiver_days?: number } | null)?.leave_waiver_days ??
     DEFAULT_LEAVE_WAIVER_DAYS;
-  const enrollmentRows = (enrollments.data ?? []) as Array<{
-    student_id: string;
-    class_id: string;
-    effective_from: string;
-    effective_to: string | null;
-    last_day_until: string | null;
-  }>;
+  const enrollmentRows = (enrollments.data ?? []) as unknown as Array<
+    EnrollmentRangeRow & { student_id: string; class_id: string }
+  >;
   const classIds = [...new Set(enrollmentRows.map((e) => e.class_id))];
   if (classIds.length === 0) return { byStudent, threshold };
 
@@ -265,16 +266,7 @@ export async function loadLeaveStreaks(
       .filter((s) =>
         mine.some(
           (e) =>
-            e.class_id === s.classId &&
-            isEnrolledOn(
-              {
-                effectiveFrom: e.effective_from,
-                effectiveTo: e.effective_to,
-                lastDayUntil: e.last_day_until,
-              },
-              s.date,
-              s.startTime,
-            ),
+            e.class_id === s.classId && isEnrolledOn(toEnrollmentRange(e), s.date, s.startTime),
         ),
       )
       .map(({ eventId, ...s }) => ({
