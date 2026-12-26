@@ -20,11 +20,11 @@ with page as (
   from public.leave_requests lr
   where lr.org_id = $1 and lr.id = any($2::uuid[])
 ), cand as (
-  select p.id as leave_id, b.session_id, true as bound, null::date as eff_from, null::date as eff_to
+  select p.id as leave_id, b.session_id, true as bound, null::date as eff_from, null::date as eff_to, null::time as until
   from page p
   join public.leave_request_sessions b on b.leave_request_id = p.id and b.org_id = $1
   union all
-  select p.id, s.id, false, e.effective_from, e.effective_to
+  select p.id, s.id, false, e.effective_from, e.effective_to, e.last_day_until
   from page p
   join public.enrollments e on e.org_id = $1 and e.student_id = p.student_id and ${ENROLLED_STATUS_SQL}
   join public.sessions s on s.org_id = $1 and s.class_id = e.class_id
@@ -37,7 +37,8 @@ select c.leave_id, c.bound, s.id as session_id, s.status,
   to_char(s.end_time, 'HH24:MI:SS') as end_time,
   cl.name as class_name,
   to_char(c.eff_from, 'YYYY-MM-DD') as effective_from,
-  to_char(c.eff_to, 'YYYY-MM-DD') as effective_to
+  to_char(c.eff_to, 'YYYY-MM-DD') as effective_to,
+  to_char(c.until, 'HH24:MI:SS') as last_day_until
 from cand c
 join public.sessions s on s.id = c.session_id and s.org_id = $1
 join public.classes cl on cl.id = s.class_id and cl.org_id = $1
@@ -55,6 +56,7 @@ export interface CoveredSessionCandidate {
   class_name: string;
   effective_from: string | null;
   effective_to: string | null;
+  last_day_until: string | null;
 }
 
 export interface CoveredSession {
@@ -77,8 +79,13 @@ export function coveredSessionsOf(
     if (
       !row.bound &&
       !isEnrolledOn(
-        { effectiveFrom: row.effective_from ?? '', effectiveTo: row.effective_to },
+        {
+          effectiveFrom: row.effective_from ?? '',
+          effectiveTo: row.effective_to,
+          lastDayUntil: row.last_day_until,
+        },
         row.session_date,
+        row.start_time,
       )
     )
       continue;

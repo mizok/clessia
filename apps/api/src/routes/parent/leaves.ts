@@ -91,7 +91,7 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
   // 1. 這段時間孩子有報名、沒停課、被這張假蓋到的堂（在籍判準跟管理端、點名名單同一份，#3217）
   const enrolled = await childDb
     .from('enrollments', 'student_id')
-    .pluck('class_id, effective_from, effective_to, status', 'class_id', studentId);
+    .pluck('class_id, effective_from, effective_to, last_day_until, status', 'class_id', studentId);
   if (enrolled.error) return failed();
   const enrollments = enrolled.rows
     .filter((row) =>
@@ -101,12 +101,21 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
       class_id: row['class_id'] as string,
       effective_from: row['effective_from'] as string,
       effective_to: (row['effective_to'] as string | null) ?? null,
+      last_day_until: (row['last_day_until'] as string | null) ?? null,
     }));
-  const enrolledOn = (classId: string, date: string) =>
+  const enrolledOn = (classId: string, date: string, startTime: string | null) =>
     enrollments.some(
       (e) =>
         e.class_id === classId &&
-        isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date),
+        isEnrolledOn(
+          {
+            effectiveFrom: e.effective_from,
+            effectiveTo: e.effective_to,
+            lastDayUntil: e.last_day_until,
+          },
+          date,
+          startTime,
+        ),
     );
 
   const sessionResult =
@@ -124,7 +133,7 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
     const date = s['session_date'] as string;
     return (
       !isCancelledSession(s as never) &&
-      enrolledOn(s['class_id'] as string, date) &&
+      enrolledOn(s['class_id'] as string, date, (s['start_time'] as string | null) ?? null) &&
       leaveCoversSession(window, {
         sessionId: s['id'] as string,
         date,
@@ -263,6 +272,7 @@ app.openapi(
         .map((s) => ({
           id: s['event_id'] as string,
           event_date: s['session_date'] as string,
+          start_time: (s['start_time'] as string | null) ?? null,
           sessions: {
             id: s['id'] as string,
             class_id: s['class_id'] as string,

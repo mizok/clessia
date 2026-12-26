@@ -13,6 +13,7 @@ const row = (over: Partial<CoveredSessionCandidate>): CoveredSessionCandidate =>
   class_name: 'A 班',
   effective_from: '2026-01-01',
   effective_to: null,
+  last_day_until: null,
   ...over,
 });
 const window = {

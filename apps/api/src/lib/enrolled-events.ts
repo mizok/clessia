@@ -30,6 +30,8 @@ export interface EnrolledEventSession {
 
 export interface EnrolledEventInput {
   id: string;
+  /** 那堂幾點開始：退班當天「不上了」的人，剩下那幾堂不算他（#3277） */
+  start_time?: string | null;
   /** PostgREST 的巢狀關聯可能回物件也可能回陣列 */
   sessions?: EnrolledEventSession | EnrolledEventSession[] | null;
 }
@@ -38,19 +40,26 @@ export interface EnrollmentRangeRow {
   class_id: string;
   effective_from: string;
   effective_to: string | null;
+  last_day_until?: string | null;
 }
 
 /** 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）。打卡寫出勤與確認畫面共用（#1127） */
 export function enrolledClassIdsOn(
   enrollments: ReadonlyArray<EnrollmentRangeRow>,
   date: string,
+  startTime?: string | null,
 ): Set<string> {
   return new Set(
     enrollments
       .filter((enrollment) =>
         isEnrolledOn(
-          { effectiveFrom: enrollment.effective_from, effectiveTo: enrollment.effective_to },
+          {
+            effectiveFrom: enrollment.effective_from,
+            effectiveTo: enrollment.effective_to,
+            lastDayUntil: enrollment.last_day_until,
+          },
           date,
+          startTime,
         ),
       )
       .map((enrollment) => enrollment.class_id),
@@ -62,11 +71,10 @@ export function enrolledEventIds(
   enrollments: ReadonlyArray<EnrollmentRangeRow>,
   date: string,
 ): string[] {
-  const enrolledClassIds = enrolledClassIdsOn(enrollments, date);
-
   return events
     .filter((event) => {
       const sessionRows = toSessionRows(event.sessions);
+      const enrolledClassIds = enrolledClassIdsOn(enrollments, date, event.start_time);
 
       // 沒有 session 的 event（目前 `event_type` 只有 `session` / `mock_exam`）
       // 不是課堂 —— 掃碼不該替它寫出勤。

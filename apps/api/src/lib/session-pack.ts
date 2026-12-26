@@ -26,7 +26,7 @@ export interface PurchasedPack {
  * 對應 enrollment 的班；不濾的話會把別班的出席也算進來（daily_checkin 模式尤其明顯 ——
  * 那個模式的衍生記錄是「當天分校所有 events」）。
  *
- * **日到班的缺席沒有出勤紀錄**（沒刷卡就沒有人寫），呼叫端一律用 `packStatusesViaSql` 拿，它會一起補
+ * **日到班的缺席沒有出勤紀錄**（沒刷卡就沒有人寫），呼叫端一律用 `attendanceStatusesViaSql` 拿，它會一起補
  * （擁有者 2026-12-24 裁 R8 補充，#3281）；整間分校那天沒有任何人刷卡的不算。
  */
 export function countDeductedSessions(

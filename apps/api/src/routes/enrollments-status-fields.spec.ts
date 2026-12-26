@@ -14,7 +14,7 @@ import enrollmentsRoute from './enrollments';
  *
  * 原本原因是覆寫 `notes`（行政寫的備註被吃掉），暫停則沒有任何日期落地 ——
  * 退班／作廢靠 `effective_to`，暫停不寫它（暫停不是離開）。所以另開兩欄：
- * `status_changed_at`（台北日期）與 `status_reason`。
+ * `status_changed_at`（台北日期）與 `status_reason`。退班走交易，由 `contract/withdraw-3277.contract.ts` 驗。
  */
 
 const ORG = '00000000-0000-0000-0000-00000000000a';
@@ -81,19 +81,6 @@ describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314
     expect(res.body.data).toMatchObject({
       statusChangedAt: '2026-10-08',
       statusReason: '家長出國',
-      notes: '原備註',
-    });
-  });
-
-  it('退班：effective_to 與狀態日期都是今天，原因獨立一欄', async () => {
-    const db = seed();
-
-    await patch(db, { status: 'withdrawal', notes: '轉學' });
-
-    expect(row(db)).toMatchObject({
-      effective_to: '2026-10-08',
-      status_changed_at: '2026-10-08',
-      status_reason: '轉學',
       notes: '原備註',
     });
   });

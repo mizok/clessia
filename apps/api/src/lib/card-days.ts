@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import { ENROLLED_STATUS_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 
 /**
  * 「那天那間分校有沒有刷卡資料」（擁有者 2026-12-24 裁 R8 補充，#3281）。
@@ -77,9 +77,7 @@ export async function loadNoCardDays(
         and exists (
           select 1 from public.enrollments e
            where e.class_id = s.class_id
-             and ${ENROLLED_STATUS_SQL}
-             and e.effective_from <= s.session_date
-             and (e.effective_to is null or e.effective_to >= s.session_date)
+             and ${ENROLLED_ON_SESSION_SQL}
              and not exists (select 1 from public.attendance_records ar
                               where ar.event_id = s.event_id and ar.student_id = e.student_id)
              and not exists (select 1 from public.leave_requests l
