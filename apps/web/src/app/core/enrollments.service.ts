@@ -344,6 +344,16 @@ export interface WithdrawalPlan {
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
 }
 
+/** 停權視窗要的（R48，#3403） */
+export interface SuspensionPlan {
+  today: string;
+  /** 還有多少沒繳：只提醒 */
+  unpaid: number;
+  /** 明天起訂了的餐，那天沒有別的課 */
+  mealsAfter: WithdrawalPlan['meals'];
+  mealsToday: WithdrawalPlan['meals'];
+}
+
 export interface WithdrawInput {
   lastDay: string;
   finishToday: boolean;
@@ -419,12 +429,26 @@ export class EnrollmentsService {
     id: string,
     status: EnrollmentStatus,
     notes?: string,
-    /** 只給退班：今天還沒開始的課會上完再走（#3277） */
   ): Observable<{ data: Enrollment }> {
     return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}/status`, {
       status,
       notes,
     });
+  }
+
+  suspensionPlan(id: string): Observable<{ data: SuspensionPlan }> {
+    return this.http.get<{ data: SuspensionPlan }>(`${this.base}/${id}/suspension`);
+  }
+
+  /** 停權，連同勾選要取消的餐（#3403） */
+  suspend(
+    id: string,
+    input: { reason: string; cancelMeals: string[] },
+  ): Observable<{ data: { mealsCancelled: number } }> {
+    return this.http.post<{ data: { mealsCancelled: number } }>(
+      `${this.base}/${id}/suspension`,
+      input,
+    );
   }
 
   /** 退班視窗要的帳單、餐、能選的日期；改日期就帶 `lastDay` 再問一次（#3300） */

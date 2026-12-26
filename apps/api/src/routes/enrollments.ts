@@ -56,6 +56,7 @@ import {
   withdrawWithSettlement,
   type SettlementError,
 } from '../lib/withdraw-settlement';
+import { planSuspension, suspendEnrollment } from '../lib/suspend-enrollment';
 import {
   cancelScheduledWithdrawal,
   scheduleWithdrawal,
@@ -222,8 +223,8 @@ const UpdateEnrollmentSchema = z
 
 const UpdateEnrollmentStatusSchema = z
   .object({
-    /** 退班不走這裡：要一起處理帳單與餐，見 `POST /:id/withdrawal`（#3300） */
-    status: EnrollmentStatusSchema.exclude(['withdrawal']),
+    /** 退班、停權不走這裡：要一起處理帳單或餐，見 `POST /:id/withdrawal`（#3300）、`POST /:id/suspension`（#3403） */
+    status: EnrollmentStatusSchema.exclude(['withdrawal', 'suspended']),
     /** 狀態變更的原因，寫進 `status_reason`（#1314 EN5 起不再覆寫 `notes`） */
     notes: z.string().max(2000).optional(),
   })
@@ -1672,6 +1673,165 @@ const SCHEDULE_RESPONSES = {
   },
 };
 
+const SuspensionMealSchema = z.object({
+  date: z.string(),
+  unitPrice: z.number(),
+  invoiceId: z.string().nullable(),
+});
+
+const SuspensionPlanSchema = z
+  .object({
+    today: z.string(),
+    /** 這筆報名的帳單還有多少沒繳：只提醒，停權不改金額 */
+    unpaid: z.number(),
+    /** 明天起訂了的餐，那天沒有別的課 */
+    mealsAfter: z.array(SuspensionMealSchema),
+    /** 今天的 */
+    mealsToday: z.array(SuspensionMealSchema),
+  })
+  .openapi('SuspensionPlan');
+
+const SUSPENSION_MESSAGE = {
+  'not-active': '只有在學的可以停權，請重新整理',
+  stale: '訂餐剛剛有變動，請看過再按一次',
+  negative: WITHDRAWAL_MESSAGE.negative,
+};
+
+/** 停權兩支共用：權限、範圍、連線 */
+async function suspensionPool(c: Context<AppEnv>, id: string) {
+  if (!canWithdraw(c)) return { status: 403, body: SUSPEND_FORBIDDEN } as const;
+  const { data: inScope } = await findEnrollmentInScope(
+    c.get('supabase'),
+    c.get('orgId'),
+    id,
+    getCampusScope(c),
+  );
+  if (!inScope) return { status: 404, body: { error: 'NOT_FOUND' } } as const;
+  const pool = getAuth(c).pool;
+  if (!pool) return { status: 500, body: { error: 'DB_POOL_UNAVAILABLE' } } as const;
+  return { status: 200, pool } as const;
+}
+
+// GET /api/enrollments/:id/suspension —— 停權視窗：之後的餐、今天的餐、還有多少沒繳（R48，#3403）
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/suspension',
+    tags: ['Enrollments'],
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        content: { 'application/json': { schema: z.object({ data: SuspensionPlanSchema }) } },
+        description: 'OK',
+      },
+      ...WITHDRAWAL_ERRORS,
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const ready = await suspensionPool(c, id);
+    if (ready.status !== 200) return c.json(ready.body as never, ready.status);
+    const result = await planSuspension(ready.pool, {
+      orgId: c.get('orgId'),
+      enrollmentId: id,
+      today: getCurrentTaipeiDateString(),
+    });
+    if (!result.ok) {
+      if (result.reason === 'not-found') return c.json({ error: 'NOT_FOUND' }, 404);
+      return c.json({ error: result.reason, message: SUSPENSION_MESSAGE[result.reason] }, 400);
+    }
+    const { plan } = result;
+    return c.json(
+      { data: { ...plan, mealsAfter: [...plan.mealsAfter], mealsToday: [...plan.mealsToday] } },
+      200,
+    );
+  },
+);
+
+// POST /api/enrollments/:id/suspension —— 停權，連同勾選要取消的餐（R47、R48，#3403）
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/suspension',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              reason: z.string().trim().min(1).max(500),
+              cancelMeals: z.array(z.string().date()).max(200).default([]),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        content: {
+          'application/json': {
+            schema: z.object({ data: z.object({ mealsCancelled: z.number().int() }) }),
+          },
+        },
+        description: 'OK',
+      },
+      ...WITHDRAWAL_ERRORS,
+      409: {
+        content: { 'application/json': { schema: WithdrawalErrorSchema } },
+        description: '訂餐剛剛有變動，或減掉後帳單會變負數',
+      },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { reason, cancelMeals } = c.req.valid('json');
+    const ready = await suspensionPool(c, id);
+    if (ready.status !== 200) return c.json(ready.body as never, ready.status);
+    const orgId = c.get('orgId');
+    const supabase = c.get('supabase');
+    const today = getCurrentTaipeiDateString();
+    const result = await suspendEnrollment(ready.pool, {
+      orgId,
+      enrollmentId: id,
+      today,
+      reason,
+      cancelMeals,
+    });
+    if (!result.ok) {
+      if (result.reason === 'not-found') return c.json({ error: 'NOT_FOUND' }, 404);
+      const body = { error: result.reason, message: SUSPENSION_MESSAGE[result.reason] };
+      return c.json(body, result.reason === 'not-active' ? 400 : 409);
+    }
+    const { data: row } = await supabase
+      .from('enrollments')
+      .select(ENROLLMENT_ROW)
+      .eq('id', id)
+      .eq('org_id', orgId)
+      .maybeSingle();
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId: c.get('userId'),
+        resourceType: 'enrollment',
+        resourceId: id,
+        resourceName: row ? buildEnrollmentAuditResourceName(row) : undefined,
+        action: 'update',
+        details: {
+          ...auditFieldDiff(
+            { status: 'active' },
+            { status: 'suspended', status_changed_at: today, status_reason: reason },
+          ),
+          mealsCancelled: result.mealsCancelled,
+        },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json({ data: { mealsCancelled: result.mealsCancelled } }, 200);
+  },
+);
+
 // PUT /api/enrollments/:id/scheduled-withdrawal —— 預定退班、改日期：只定日子與還沒開帳的餐，帳單不動（#3405）
 app.openapi(
   createRoute({
@@ -1776,7 +1936,7 @@ app.openapi(
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
       403: {
         content: { 'application/json': { schema: WithdrawalErrorSchema } },
-        description: '停權、恢復要財務管理權限；標失效要學生管理權限',
+        description: '恢復要財務管理權限；標失效要學生管理權限',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       500: {
@@ -1792,11 +1952,11 @@ app.openapi(
     const userId = c.get('userId');
     const supabase = c.get('supabase');
 
-    if (['suspended', 'void'].includes(status) && !notes?.trim()) {
+    if (status === 'void' && !notes?.trim()) {
       return c.json({ error: 'NOTES_REQUIRED' }, 400);
     }
 
-    // 停權與恢復都動到該收多少，只看財務管理（R47）；標失效照報名的寫入看學生管理。
+    // 恢復動到該收多少，只看財務管理（R47）；標失效照報名的寫入看學生管理。
     // 掛載層對這條路徑兩個權限有一個就放行，所以這裡兩邊都要擋
     if (status === 'void') {
       if (!hasPermission(c.get('permissions') ?? [], 'manage_students')) {
@@ -1840,7 +2000,7 @@ app.openapi(
     }
 
     // 待繳費只有收到錢才轉正式（第一筆收款，含定金：lib/record-payment），這裡不能手動轉（R19，#3295）
-    if (existing.status === 'pending_payment' && ['active', 'suspended'].includes(status)) {
+    if (existing.status === 'pending_payment' && status === 'active') {
       return c.json({ error: 'INVALID_TRANSITION' }, 400);
     }
 
