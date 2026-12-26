@@ -180,6 +180,8 @@ describe('ResumeDialogComponent（#3455）', () => {
     expect(text()).toContain('有轉帳還沒對帳');
     submit().click();
     expect(resume.mock.calls[0]![1].newInvoicesTotal).toBe(1500);
+    // 有補開就不寫這句：兩句擺在一起互相矛盾
+    expect(text()).not.toContain('沒有要減或退的課');
   });
 
   it('送出時金額變了：重抓、清掉選擇、寫原因，視窗不關', async () => {

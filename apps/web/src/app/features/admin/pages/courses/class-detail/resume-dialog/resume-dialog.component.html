@@ -75,13 +75,13 @@
           }
         </section>
       } @empty {
-        <p class="m-0 text-base text-zinc-900">
-          @if (current.packRemaining === null) {
-            沒有要減或退的課。
-          } @else {
+        @if (current.packRemaining !== null) {
+          <p class="m-0 text-base text-zinc-900">
             還剩 {{ current.packRemaining }} 堂，停權期間沒有扣。
-          }
-        </p>
+          </p>
+        } @else if (current.newInvoices.length === 0) {
+          <p class="m-0 text-base text-zinc-900">沒有要減或退的課。</p>
+        }
       }
 
       @if (rows().length > 0) {
