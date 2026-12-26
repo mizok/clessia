@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { pauseResolution, resumeOptions, waivedAmounts } from './resume-charges';
+import { pauseResolution, resumeOptions, waivedSessions } from './resume-charges';
 
 /** 月費 3,000、8 堂、錯過 4 堂，每堂 375 */
 const inv = (paid: number) => ({ total: 3000, paid, missed: [375, 375, 375, 375] });
@@ -26,7 +26,10 @@ describe('恢復停權：一張帳單減多少（#3455）', () => {
     [3000, 'no_refund', [0, 0, 0, 0]],
     [3500, 'no_refund', [0, 0, 0, 0]],
   ] as const)('已繳 %i、選 %s → 每堂不收 %j', (paid, choice, amounts) => {
-    expect(waivedAmounts(inv(paid), choice)).toEqual(amounts);
+    const rows = waivedSessions(inv(paid), choice);
+    expect(rows.map((r) => r.amount)).toEqual(amounts);
+    // 只有整堂免的才標 whole：250 與 0 都不是
+    expect(rows.map((r) => r.whole)).toEqual(amounts.map((a) => a === 375));
   });
 
   it('全減掉會變負數就不能送；剛好減到 0 可以', () => {

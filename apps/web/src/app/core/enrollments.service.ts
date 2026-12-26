@@ -277,6 +277,52 @@ export interface BatchMatchResponse {
   results: BatchMatchResultItem[];
 }
 
+/** 恢復停權時一張帳單怎麼處理（#3455）：還沒繳的減不減、已經繳的退不退 */
+export type ResumeChoice = 'reduce' | 'no_reduce' | 'refund' | 'no_refund';
+
+export interface ResumeInvoice {
+  readonly id: string;
+  /** 例：1 月學費 */
+  readonly title: string;
+  readonly total: number;
+  readonly paid: number;
+  /** 錯過的堂，由早到晚 */
+  readonly sessions: readonly { readonly date: string; readonly amount: number }[];
+  /** 空的＝減完會變負數，要先到帳單調整 */
+  readonly options: readonly {
+    readonly value: ResumeChoice;
+    /** 這樣選會從帳單減多少 */
+    readonly waived: number;
+    readonly newTotal: number;
+    /** 減完之後多繳的 */
+    readonly refundable: number;
+  }[];
+}
+
+export interface ResumePlan {
+  readonly invoices: readonly ResumeInvoice[];
+  /** 停權期間沒開到、恢復時補開的帳單 */
+  readonly newInvoices: readonly { readonly title: string; readonly amount: number }[];
+  /** 堂數制剩幾堂；不是堂數制為 null */
+  readonly packRemaining: number | null;
+  /** 班已滿時的人數；沒滿為 null */
+  readonly full: { readonly taken: number; readonly quota: number } | null;
+  /** 停權時取消掉的餐，恢復不會訂回 */
+  readonly cancelledMeals: number;
+  readonly pendingReports: number;
+}
+
+export interface ResumeInput {
+  /** `waived`＝畫面上看到的金額，跟現在算的不同就回 409 */
+  readonly invoices: readonly {
+    readonly id: string;
+    readonly choice: ResumeChoice;
+    readonly waived: number;
+  }[];
+  readonly newInvoicesTotal: number;
+  readonly note: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class EnrollmentsService {
   private readonly http = inject(HttpClient);
@@ -368,5 +414,14 @@ export class EnrollmentsService {
    */
   prorationPreview(input: ProrationPreviewInput): Observable<ProrationPreview> {
     return this.http.post<ProrationPreview>(`${this.base}/proration-preview`, input);
+  }
+
+  /** 恢復停權前先看：錯過哪些堂、每張帳單怎麼選、會補開什麼（不寫入） */
+  resumePlan(id: string): Observable<{ data: ResumePlan }> {
+    return this.http.post<{ data: ResumePlan }>(`${this.base}/${id}/resume/preview`, {});
+  }
+
+  resume(id: string, input: ResumeInput): Observable<{ data: { refundable: number } }> {
+    return this.http.post<{ data: { refundable: number } }>(`${this.base}/${id}/resume`, input);
   }
 }

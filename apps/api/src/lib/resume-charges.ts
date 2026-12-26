@@ -25,18 +25,24 @@ export function resumeOptions(inv: ResumeInvoice): readonly ResumeChoice[] | 'to
   return inv.paid > inv.total - missed ? ['refund', 'no_refund'] : ['reduce', 'no_reduce'];
 }
 
+/** `whole`＝整堂免：之後學費改了，整堂免的照新的每堂金額，部分免的維持原金額 */
+export interface WaivedSession {
+  readonly amount: number;
+  readonly whole: boolean;
+}
+
 /**
  * 每一堂不收多少，跟 `missed` 同序。不退、不減也回 0，因為列出的每一堂都要寫一列。
  *
  * 選「不退」時只減還沒繳的部分，帳單停在已繳的金額；從最早那堂記起，最後一堂可能只免一部分。
  */
-export function waivedAmounts(inv: ResumeInvoice, choice: ResumeChoice): readonly number[] {
-  if (choice === 'no_reduce') return inv.missed.map(() => 0);
+export function waivedSessions(inv: ResumeInvoice, choice: ResumeChoice): readonly WaivedSession[] {
+  if (choice === 'no_reduce') return inv.missed.map(() => ({ amount: 0, whole: false }));
   let left = choice === 'no_refund' ? Math.max(0, inv.total - inv.paid) : sum(inv.missed);
-  return inv.missed.map((amount) => {
-    const waived = Math.min(amount, left);
-    left -= waived;
-    return waived;
+  return inv.missed.map((full) => {
+    const amount = Math.min(full, left);
+    left -= amount;
+    return { amount, whole: amount > 0 && amount === full };
   });
 }
 
