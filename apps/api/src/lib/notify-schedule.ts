@@ -145,6 +145,8 @@ export async function notifyScheduleChange(
      * 之後的課當天已經沒人在籍 —— 不改看結束日，被取消那幾堂的家長一個都收不到
      */
     readonly enrolledOn?: string;
+    /** 報名 id → 改之前的狀態（#3365：停用時同一個交易把停權改成退班，停權的不通知要看原本的） */
+    readonly statusBefore?: ReadonlyMap<string, StatusBefore>;
   },
 ): Promise<void> {
   const { rows } = input;
@@ -186,6 +188,7 @@ export async function notifyScheduleChange(
       byClass,
       changeIds,
       input.enrolledOn,
+      input.statusBefore,
     );
     await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
   } catch (err) {
@@ -444,6 +447,11 @@ export async function retryParentNotice(
   }
 }
 
+export interface StatusBefore {
+  readonly status: string;
+  readonly status_changed_at: string | null;
+}
+
 /** 停權日（含）起的課不通知（總表核對 12-25，課表也不列；聯絡簿同一條，#3399）；停權日之前的照發。沒記日期的當一直停權 */
 export function isSuspendedOn(
   e: { readonly status: string; readonly status_changed_at: string | null },
@@ -522,6 +530,7 @@ async function notifyParents(
   changeIds: readonly string[],
   // ponytail: 重發（retryParentNotice）不帶這個，提前結束那批重發會照各堂日期算、收不到人；要重發時再存進 schedule_changes
   enrolledOn?: string,
+  statusBefore?: ReadonlyMap<string, StatusBefore>,
 ): Promise<{ counts: Map<string, number>; sent: number }> {
   /**
    * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
@@ -551,6 +560,7 @@ async function notifyParents(
 
   type Parent = { user_id: string | null; org_id: string; status: string };
   type Row = {
+    id: string;
     class_id: string;
     status: string;
     status_changed_at: string | null;
@@ -583,7 +593,8 @@ async function notifyParents(
       if (e.class_id !== classId || !e.students) continue;
       const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
       const on = enrolledOn ? [enrolledOn] : g.dates;
-      if (!on.some((d) => isEnrolledOn(range, d) && !isSuspendedOn(e, d))) continue;
+      const before = statusBefore?.get(e.id) ?? e;
+      if (!on.some((d) => isEnrolledOn(range, d) && !isSuspendedOn(before, d))) continue;
       const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
         studentUsers.add(st.user_id);
@@ -665,7 +676,10 @@ const CHANGES_SLOT: ReadonlySet<ScheduleNoticeKind> = new Set([
 export async function queueScheduleChangeNotice(
   c: Context<AppEnv>,
   rows: readonly ScheduleChangeNoticeRow[],
-  options: { readonly enrolledOn?: string } = {},
+  options: {
+    readonly enrolledOn?: string;
+    readonly statusBefore?: ReadonlyMap<string, StatusBefore>;
+  } = {},
 ): Promise<void> {
   const job = notifyScheduleChange(c.get('supabase'), {
     orgId: c.get('orgId'),

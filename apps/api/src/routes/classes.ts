@@ -41,7 +41,13 @@ import { waitUntilFrom } from '../lib/wait-until';
 import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
-import { applyClassEnd, previewClassEnd, type ClassEndPreview } from '../lib/class-end';
+import {
+  applyClassEnd,
+  previewClassEnd,
+  withPackRemaining,
+  type ClassEndError,
+  type ClassEndPreview,
+} from '../lib/class-end';
 import { withTx } from '../lib/pg-tx';
 import { adminsForCampuses, notify } from '../lib/notify';
 import { batchSetClassesActive } from '../lib/class-batch-active';
@@ -3637,9 +3643,18 @@ const ClassEndPreviewSchema = z
     }),
     ending: z.array(z.object({ enrollmentId: z.string(), name: z.string() })),
     meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
+    /** 姓名與金額只給有 manage_finance 的人（計畫席 12-26 裁 A）；沒有的是空陣列，只看 `paidAfterCount` */
     paidAfter: z.array(
-      z.object({ enrollmentId: z.string(), name: z.string(), label: z.string(), paid: z.number() }),
+      z.object({
+        enrollmentId: z.string(),
+        name: z.string(),
+        label: z.string(),
+        /** 堂數制剩堂是 null（只寫「還剩 N 堂」） */
+        paid: z.number().nullable(),
+      }),
     ),
+    /** 有已繳之後的錢（含堂數制剩堂）的人數，會通知財務 */
+    paidAfterCount: z.number(),
   })
   .openapi('ClassEndPreview');
 
@@ -3664,16 +3679,22 @@ function classEndInput(
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
-const classEndPublic = (p: ClassEndPreview, endDate: string) => ({
-  endDate,
+const classEndPublic = (p: ClassEndPreview, canSeeMoney: boolean) => ({
+  endDate: p.endDate,
   className: p.className,
   campusName: p.campusName,
   fromDate: p.fromDate,
   sessions: { ...p.sessions },
-  ending: [...p.ending],
+  ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
   meals: [...p.meals],
-  paidAfter: [...p.paidAfter],
+  paidAfter: canSeeMoney ? [...p.paidAfter] : [],
+  paidAfterCount: new Set(p.paidAfter.map((x) => x.enrollmentId)).size,
 });
+
+const classEndFailed = (c: Context<AppEnv>, error: ClassEndError) =>
+  error === 'later'
+    ? c.json({ error: '結束日只能提早，不能晚於原本的結束日', code: 'END_DATE_LATER' }, 400)
+    : c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
 
 // GET /api/classes/:id/end-preview
 app.openapi(
@@ -3704,9 +3725,11 @@ app.openapi(
     }
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
-    const preview = await previewClassEnd(pool, input);
-    if (!preview) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    return c.json({ data: classEndPublic(preview, input.endDate) }, 200);
+    const found = await previewClassEnd(pool, input);
+    if (typeof found === 'string') return classEndFailed(c, found);
+    const preview = await withPackRemaining(c.get('supabase'), pool, input, found);
+    const canSeeMoney = hasPermission(c.get('permissions') ?? [], 'manage_finance');
+    return c.json({ data: classEndPublic(preview, canSeeMoney) }, 200);
   },
 );
 
@@ -3766,8 +3789,10 @@ app.openapi(
       applyClassEnd(db, { ...input, userId, reason, batchId, actorName }),
     ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
     if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
-    if (!done) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    const { preview, sessionIds } = done;
+    if (typeof done === 'string') return classEndFailed(c, done);
+    const { sessionIds } = done;
+    const preview = await withPackRemaining(supabase, pool, input, done.preview);
+    const endDate = preview.endDate;
 
     // 交易外發（pg-pool-writes rule 7）；失敗只記 log，不回滾
     // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了
@@ -3779,11 +3804,21 @@ app.openapi(
           change_type: 'cancellation' as const,
           batch_id: batchId,
         })),
-        { enrolledOn: input.endDate },
+        {
+          enrolledOn: endDate,
+          // 停權的不通知（R4）：停用時同一個交易已改成退班，看改之前的狀態
+          statusBefore: new Map(
+            preview.ending.map((e) => [
+              e.enrollmentId,
+              { status: e.status, status_changed_at: e.statusChangedAt },
+            ]),
+          ),
+        },
       );
     }
     // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班）；這則就是 R49 那則（#3404）
     const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
+    // 財務收件人才看得到名字與金額；人數含堂數制剩堂
     if (payers.length > 0) {
       const job = adminsForCampuses(supabase, orgId, [preview.campusId], {
         permission: 'manage_finance',
@@ -3796,9 +3831,9 @@ app.openapi(
               userId: recipient,
               role: 'admin' as const,
               kind: 'class_ended' as const,
-              dedupeKey: `class_ended:${id}:${input.endDate}`,
-              title: `${preview.className} ${md(input.endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
-              body: `${payers.join('、')}已繳結束日之後的學費或餐費，不會自動退，請決定退費或轉班。`,
+              dedupeKey: `class_ended:${id}:${endDate}`,
+              title: `${preview.className} ${md(endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
+              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。`,
               url: `/admin/courses/${preview.courseId}/classes/${id}`,
             })),
           ),
@@ -3824,7 +3859,7 @@ app.openapi(
         resourceName: preview.className,
         action: 'end_class',
         details: {
-          endDate: input.endDate,
+          endDate,
           fromDate: preview.fromDate,
           deactivate: input.deactivate,
           cancelledSessions: sessionIds.length,
@@ -3837,7 +3872,12 @@ app.openapi(
       waitUntilFrom(c),
     );
 
-    return c.json({ data: classEndPublic(preview, input.endDate) }, 200);
+    return c.json(
+      {
+        data: classEndPublic(preview, hasPermission(c.get('permissions') ?? [], 'manage_finance')),
+      },
+      200,
+    );
   },
 );
 

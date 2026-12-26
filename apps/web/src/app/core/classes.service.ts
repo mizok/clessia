@@ -327,8 +327,11 @@ export interface ClassEndPreview {
     readonly enrollmentId: string;
     readonly name: string;
     readonly label: string;
-    readonly paid: number;
+    /** 堂數制剩堂是 null */
+    readonly paid: number | null;
   }[];
+  /** 有已繳之後的錢的人數；沒有 manage_finance 時 `paidAfter` 是空的，只看這個 */
+  readonly paidAfterCount: number;
 }
 
 @Injectable({ providedIn: 'root' })

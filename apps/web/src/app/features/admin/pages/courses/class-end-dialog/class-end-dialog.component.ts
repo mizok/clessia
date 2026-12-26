@@ -18,7 +18,8 @@ export interface ClassEndStudent {
 export interface ClassEndPaidAfter extends ClassEndStudent {
   /** 帳單上寫的那一期，例「1 月學費」「2027 上學期學費」 */
   readonly label: string;
-  readonly paid: number;
+  /** 堂數制剩堂是 null（label 寫「還剩 N 堂」） */
+  readonly paid: number | null;
 }
 
 export interface ClassEndLeft extends ClassEndStudent {
@@ -48,12 +49,16 @@ export type ClassEndDialogData =
       };
       readonly ending: readonly ClassEndStudent[];
       /**
-       * 結束日之後訂了的餐（照 R23：這幾天在這間分校沒有別的課才取消；計畫席 12-25 裁）。
+       * 結束日之後訂了的餐（照 R23：這幾天沒有別的課才取消，不分分校）。
        * 已繳的餐費不在這裡，跟學費一起列在 `paidAfter`
        */
       readonly meals: readonly (ClassEndStudent & { readonly count: number })[];
-      /** 已繳結束日之後的學費、餐費：不自動退，通知財務 */
+      /**
+       * 已繳結束日之後的學費、餐費、堂數制剩堂：不自動退，通知財務。
+       * 沒有 manage_finance 的人拿到空陣列，只看 `paidAfterCount`（計畫席 12-26 裁 A）
+       */
       readonly paidAfter: readonly ClassEndPaidAfter[];
+      readonly paidAfterCount: number;
     })
   | (ClassRef & {
       readonly mode: 'restore';
@@ -131,9 +136,15 @@ export class ClassEndDialogComponent {
     const until = (to: string | null) => (to ? `上到 ${day(to, true)}` : '不設結束日');
     if (d.mode === 'end') {
       const from = d.fromDate ? `結束日從 ${day(d.fromDate, true)}改成 ${day(d.toDate)}` : '';
-      return d.via === 'deactivate'
-        ? `停用後這班今天 ${day(d.toDate)}就結束。確認後一次處理下面幾件事，並通知這班的家長。`
-        : `${from || `結束日改成 ${day(d.toDate)}`}。確認後一次處理下面幾件事，並通知這班的家長。`;
+      // 有取消課才發家長通知（計畫席 12-26 裁 C①）
+      const tail = `確認後一次處理下面幾件事${d.sessions.count > 0 ? '，並通知這班的家長' : ''}。`;
+      if (d.via === 'deactivate') {
+        // 班早就結束了：結束日不動（只往前不往後）
+        return d.fromDate === d.toDate
+          ? `這班 ${day(d.toDate, true)}已經結束，停用後不再開。${tail}`
+          : `停用後這班今天 ${day(d.toDate)}就結束。${tail}`;
+      }
+      return `${from || `結束日改成 ${day(d.toDate)}`}。${tail}`;
     }
     if (d.mode === 'restore') {
       return `原本 ${day(d.fromDate)}結束，還沒到。改回${until(d.toDate)}。`;
@@ -194,7 +205,10 @@ export class ClassEndDialogComponent {
         this.messageService.add({
           severity: 'success',
           summary: 'deactivate' in target ? '班級已停用' : '班級已提前結束',
-          detail: `「${this.data.className}」已處理完，已通知這班的家長`,
+          detail:
+            this.data.mode === 'end' && this.data.sessions.count > 0
+              ? `「${this.data.className}」已處理完，已通知這班的家長`
+              : `「${this.data.className}」已處理完`,
         });
         this.ref.close({ mode: 'end' } satisfies ClassEndDialogResult);
       },
