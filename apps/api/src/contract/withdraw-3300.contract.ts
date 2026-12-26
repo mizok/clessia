@@ -715,6 +715,22 @@ run('退班結算（#3300）', () => {
     expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(8), d(9), d(10)]);
   });
 
+  it('別班還在待繳費、那天有課：不列那份餐；待繳費的起訖之外照列（#3494）', async () => {
+    const d = (n: number) => addDaysToDateString(day, n);
+    const e = await term();
+    const art = await enroll(fx.art, d(6));
+    await q('update enrollments set effective_to = $2 where id = $1', [art, d(8)]);
+    for (const n of [5, 6, 8, 9]) {
+      await mark(fx.art, d(n), 'on_leave');
+      await q(
+        'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+        [ctx.orgId, fx.student, d(n)],
+      );
+    }
+    const { data } = await quote(e, `?lastDay=${day}`);
+    expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(5), d(9)]);
+  });
+
   it('試聽來過的那堂：不算用掉的堂數、不算最後一次出席，退班也不清掉它', async () => {
     const e = await enroll(fx.math, ago(12), 'active');
     const trial = await mark(fx.math, ago(10), 'present');

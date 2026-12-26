@@ -41,7 +41,7 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { lastContactAtByStudent } from '../lib/last-contact';
 import { pendingReportInvoiceIds, pendingReportsByInvoice } from '../lib/payment-reports';
 import { hasPermission } from '../lib/permissions';
-import { REMOVAL_BLOCK_MESSAGE } from '../lib/remove-enrollment';
+import { REMOVAL_BLOCK_MESSAGE, REMOVAL_REFUSAL_MESSAGE } from '../lib/remove-enrollment';
 import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
 import { isOpenInvoice, type InvoiceStatus, type VoidBlockReason } from '../lib/invoice-status';
@@ -1721,7 +1721,11 @@ app.openapi(
                     /** 沒給＝沿用原本的繳費期限（逾期就還是逾期）；改的話不能早於今天 */
                     dueDate: z.string().date().optional(),
                   }),
-                  z.object({ kind: z.literal('remove') }),
+                  z.object({
+                    kind: z.literal('remove'),
+                    /** 今天的餐要不要取消；今天有訂餐時必填（#3494） */
+                    todayMeal: z.enum(['cancel', 'keep']).optional(),
+                  }),
                 ])
                 .optional(),
             }),
@@ -1791,7 +1795,12 @@ app.openapi(
                 ),
                 dueDate: pending.dueDate,
               }
-            : (pending ?? null),
+            : pending
+              ? {
+                  kind: 'remove',
+                  cancelTodayMeal: pending.todayMeal && pending.todayMeal === 'cancel',
+                }
+              : null,
       });
     } catch (err) {
       console.error('[invoices] void failed', err);
@@ -1821,16 +1830,7 @@ app.openapi(
           409,
         );
       case 'removal-blocked':
-        return c.json(
-          {
-            error:
-              r.reason === 'changed'
-                ? '這筆報名剛剛已經退班或移除，請重新整理'
-                : REMOVAL_BLOCK_MESSAGE[r.reason],
-            code: 'REMOVAL_BLOCKED',
-          },
-          409,
-        );
+        return c.json({ error: REMOVAL_REFUSAL_MESSAGE[r.reason], code: 'REMOVAL_BLOCKED' }, 409);
     }
 
     const ids = [id, ...(r.reopened ? [r.reopened.id] : [])];
@@ -1892,6 +1892,7 @@ app.openapi(
             attendanceCleared: result.attendanceCleared,
             packsRemoved: result.packsRemoved,
             requestsCancelled: result.requestsCancelled,
+            mealsCancelled: result.mealsCancelled,
           },
         },
         wu,
@@ -1926,7 +1927,18 @@ app.openapi(
                 removalBlocked: z.string().nullable(),
                 /** 「他不報了」之後這張單還留著的金額；null＝整張作廢 */
                 remaining: z.number().nullable(),
+                /** 同上，今天的餐也選取消的話 */
+                remainingIfTodayCancelled: z.number().nullable(),
                 lastClassWithCard: z.boolean(),
+                /** 選「他不報了」之後那天就沒有課的餐（#3494）：之後的一起取消，今天的要選 */
+                meals: z.array(
+                  z.object({
+                    date: z.string(),
+                    unitPrice: z.number(),
+                    today: z.boolean(),
+                    invoiceId: z.string().nullable(),
+                  }),
+                ),
               }),
             }),
           },
@@ -1943,12 +1955,18 @@ app.openapi(
     }
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    const { removalBlocked, ...preview } = await previewVoid(pool, c.get('orgId'), id);
+    const { removalBlocked, ...preview } = await previewVoid(
+      pool,
+      c.get('orgId'),
+      id,
+      getCurrentTaipeiDateString(),
+    );
     return c.json(
       {
         data: {
           ...preview,
           pending: [...preview.pending],
+          meals: [...preview.meals],
           removalBlocked: removalBlocked && REMOVAL_BLOCK_MESSAGE[removalBlocked],
         },
       },

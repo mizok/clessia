@@ -134,8 +134,9 @@ run('移除報名（#3280）', () => {
   };
   const preview = async (id: string) =>
     ((await (await send(`/api/enrollments/${id}/removal`, 'GET')).json()) as { data: any }).data;
-  const remove = async (id: string) => {
-    const res = await send(`/api/enrollments/${id}`, 'DELETE');
+  const remove = async (id: string, todayMeal?: 'cancel' | 'keep') => {
+    const query = todayMeal ? `?todayMeal=${todayMeal}` : '';
+    const res = await send(`/api/enrollments/${id}${query}`, 'DELETE');
     return {
       status: res.status,
       error: res.status === 204 ? null : ((await res.json()) as { error: string }).error,
@@ -202,6 +203,7 @@ run('移除報名（#3280）', () => {
 
   const clear = async () => {
     for (const table of [
+      'meal_records',
       'attendance_records',
       'daily_checkins',
       'payment_reports',
@@ -393,5 +395,265 @@ run('移除報名（#3280）', () => {
       cashier.release();
     }
     expect(await invoiceOf(invoice)).toEqual({ voided: false, total: 3000 });
+  });
+
+  describe('之後的餐（#3494）', () => {
+    const d = (n: number) => addDaysToDateString(day, n);
+    const lesson = async (klass: string, date: string) => {
+      const event = await one(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+         values ($1, 'session', '課', $2, '10:00', '11:00', $3)`,
+        [ctx.orgId, date, fx.campus],
+      );
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+         values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned', $4)`,
+        [ctx.orgId, klass, date, event],
+      );
+    };
+    const meal = (date: string, item: string | null = null, price = 80) =>
+      q(
+        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, $5, $4)`,
+        [ctx.orgId, fx.student, date, item, price],
+      );
+    const ordered = async () =>
+      (
+        await q<{ d: string }>(
+          'select meal_date::text as d from meal_records where org_id = $1 and ordered order by 1',
+          [ctx.orgId],
+        )
+      ).map((r) => r.d);
+    const mealItem = async (invoice: string) =>
+      (
+        await q<{ id: string }>(
+          "select id from invoice_items where invoice_id = $1 and type = 'meal'",
+          [invoice],
+        )
+      )[0]!.id;
+    const clearMeals = () => q('delete from meal_records where org_id = $1', [ctx.orgId]);
+
+    it('單上的重現：7 天後那班有課、訂了餐 → 移除後那餐取消；以前吃過的不動', async () => {
+      const e = await enroll(fx.math);
+      await lesson(fx.math, d(7));
+      await meal(d(-3));
+      await meal(d(7));
+      expect((await preview(e)).meals).toEqual([
+        { date: d(7), unitPrice: 80, today: false, invoiceId: null },
+      ]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await ordered()).toEqual([d(-3)]);
+    });
+
+    it('那天還有別班的課就留著，別班在待繳費也一樣', async () => {
+      const e = await enroll(fx.math);
+      const art = await enroll(fx.art);
+      for (const n of [7, 8, 9]) await lesson(fx.math, d(n));
+      for (const n of [7, 8]) await lesson(fx.art, d(n));
+      for (const n of [7, 8, 9]) await meal(d(n));
+      const days = async () => (await preview(e)).meals.map((m: { date: string }) => m.date);
+      expect(await days()).toEqual([d(9)]);
+      await q("update enrollments set status = 'active' where id = $1", [art]);
+      expect(await days()).toEqual([d(9)]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await ordered()).toEqual([d(7), d(8)]);
+    });
+
+    it('今天有訂餐：沒選不能移除、什麼都沒動；選不取消就留著，選取消就取消', async () => {
+      const e = await enroll(fx.math);
+      await meal(day);
+      await meal(d(1));
+      expect((await preview(e)).meals).toMatchObject([{ today: true }, { today: false }]);
+      expect(await remove(e)).toEqual({ status: 409, error: 'today-meal' });
+      expect(await ordered()).toEqual([day, d(1)]);
+      expect(await statusOf('enrollments', e)).toBe('pending_payment');
+      expect(await remove(e, 'keep')).toMatchObject({ status: 204 });
+      expect(await ordered()).toEqual([day]);
+
+      const again = await enroll(fx.math);
+      expect(await remove(again, 'cancel')).toMatchObject({ status: 204 });
+      expect(await ordered()).toEqual([]);
+    });
+
+    it('今天這班自己有課：今天的餐照樣要選，選取消就取消、選不取消就留著', async () => {
+      await lesson(fx.math, day);
+      for (const [choice, after] of [
+        ['cancel', []],
+        ['keep', [day]],
+      ] as const) {
+        const e = await enroll(fx.math);
+        await meal(day);
+        expect((await preview(e)).meals).toMatchObject([{ date: day, today: true }]);
+        expect(await remove(e)).toEqual({ status: 409, error: 'today-meal' });
+        expect(await remove(e, choice)).toMatchObject({ status: 204 });
+        expect(await ordered(), choice).toEqual(after);
+        await clearMeals();
+      }
+    });
+
+    it('同一張還有別班的 0 元學費：只拿掉這班，別班的明細留著', async () => {
+      const e = await enroll(fx.math);
+      const art = await enroll(fx.art, '2026-01-01', 'active');
+      const id = await bill([
+        ['tuition', 3000, e],
+        ['tuition', 0, art],
+      ]);
+      expect((await preview(e)).invoices).toMatchObject([{ action: 'trim', amount: 3000 }]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await invoiceOf(id)).toEqual({ voided: false, total: 0 });
+      expect(
+        await q('select enrollment_id from invoice_items where invoice_id = $1', [id]),
+      ).toEqual([{ enrollment_id: art }]);
+    });
+
+    it('餐費單價 0 元：餐全取消就整張作廢；還有吃過的就留著', async () => {
+      for (const eaten of [false, true]) {
+        const e = await enroll(fx.math);
+        const id = await bill([
+          ['tuition', 3000, e],
+          ['meal', 0, null],
+        ]);
+        await meal(d(7), await mealItem(id), 0);
+        if (eaten) await meal(d(-3), await mealItem(id), 0);
+        expect(await remove(e)).toMatchObject({ status: 204 });
+        expect(await invoiceOf(id)).toEqual({ voided: !eaten, total: eaten ? 0 : 3000 });
+        await clearMeals();
+      }
+    });
+
+    it('只有餐費的帳單正在收款時移除：等收款寫完再判斷，收過錢的不作廢', async () => {
+      const e = await enroll(fx.math);
+      const id = await bill([['meal', 80, null]]);
+      await meal(d(7), await mealItem(id));
+      const cashier = await pool!.connect();
+      try {
+        await cashier.query('begin');
+        await cashier.query('select 1 from invoices where id = $1 for update', [id]);
+        const { rows } = await cashier.query('select pg_backend_pid() as pid');
+        const pending = remove(e);
+        // 等到移除真的卡在這張帳單上，才寫收款
+        await vi.waitFor(
+          async () =>
+            expect(
+              await q('select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))', [
+                rows[0].pid,
+              ]),
+            ).not.toHaveLength(0),
+          { timeout: 5000, interval: 50 },
+        );
+        await cashier.query(
+          `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+           values ($1, $2, 'payment', 80, $3, 'cash', $4)`,
+          [ctx.orgId, id, day, ctx.userId],
+        );
+        await cashier.query('commit');
+        expect(await pending).toMatchObject({ status: 204 });
+      } finally {
+        await cashier.query('rollback').catch(() => undefined);
+        cashier.release();
+      }
+      expect(await invoiceOf(id)).toEqual({ voided: false, total: 0 });
+      expect(await ordered()).toEqual([]);
+    });
+
+    it('同一張有學費和餐費、餐全取消：整張作廢不留 0 元，作廢單看得到原本的金額', async () => {
+      const e = await enroll(fx.math);
+      const id = await bill([
+        ['tuition', 3000, e],
+        ['meal', 160, null],
+      ]);
+      for (const n of [7, 8]) await meal(d(n), await mealItem(id));
+      expect((await preview(e)).invoices).toMatchObject([{ id, action: 'void', amount: 3160 }]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await invoiceOf(id)).toEqual({ voided: true, total: 3160 });
+      expect(await ordered()).toEqual([]);
+    });
+
+    it('同一張還有吃過的餐：拿掉學費與取消的餐，吃過的照收', async () => {
+      const e = await enroll(fx.math);
+      const id = await bill([
+        ['tuition', 3000, e],
+        ['meal', 160, null],
+      ]);
+      await meal(d(-3), await mealItem(id));
+      await meal(d(7), await mealItem(id));
+      expect((await preview(e)).invoices).toMatchObject([{ action: 'trim', amount: 3000 }]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await invoiceOf(id)).toEqual({ voided: false, total: 80 });
+      expect(await ordered()).toEqual([d(-3)]);
+    });
+
+    it('今天的餐是帳單上最後一筆：選取消才整張作廢，選不取消就照收', async () => {
+      for (const [choice, after] of [
+        ['cancel', { voided: true, total: 3080 }],
+        ['keep', { voided: false, total: 80 }],
+      ] as const) {
+        const e = await enroll(fx.math);
+        const id = await bill([
+          ['tuition', 3000, e],
+          ['meal', 80, null],
+        ]);
+        await meal(day, await mealItem(id));
+        expect(await remove(e, choice)).toMatchObject({ status: 204 });
+        expect(await invoiceOf(id), choice).toEqual(after);
+        await clearMeals();
+      }
+    });
+
+    it('扣掉餐之後會變負數（折扣還在）：擋，什麼都沒動', async () => {
+      const e = await enroll(fx.math);
+      const id = await bill([
+        ['tuition', 3000, e],
+        ['meal', 160, null],
+        ['adjustment', -100, null],
+      ]);
+      await meal(d(-3), await mealItem(id));
+      await meal(d(7), await mealItem(id));
+      expect(await remove(e)).toEqual({ status: 409, error: 'adjustment' });
+      expect(await invoiceOf(id)).toEqual({ voided: false, total: 3060 });
+      expect(await ordered()).toEqual([d(-3), d(7)]);
+    });
+
+    it.each<[string, (id: string) => Promise<unknown>, boolean]>([
+      ['沒收過錢：作廢', async () => undefined, true],
+      ['收過錢：不作廢，照多繳處理', (id) => pay(id, 80), false],
+      [
+        '收了又退完：不作廢',
+        async (id) => {
+          await pay(id, 80);
+          await pay(id, 80, 'refund');
+        },
+        false,
+      ],
+      [
+        '家長回報已轉帳還沒對帳：不作廢',
+        (id) =>
+          q('insert into payment_reports (org_id, invoice_id, student_id) values ($1, $2, $3)', [
+            ctx.orgId,
+            id,
+            fx.student,
+          ]),
+        false,
+      ],
+      [
+        '家長回報已經處理完（沒收到）：作廢',
+        (id) =>
+          q(
+            `insert into payment_reports (org_id, invoice_id, student_id, status, resolved_at)
+             values ($1, $2, $3, 'dismissed', now())`,
+            [ctx.orgId, id, fx.student],
+          ),
+        true,
+      ],
+    ])('餐費另外開一張、餐全取消——%s', async (_name, prepare, voided) => {
+      const e = await enroll(fx.math);
+      const id = await bill([['meal', 80, null]]);
+      await meal(d(7), await mealItem(id));
+      await prepare(id);
+      expect((await preview(e)).invoices).toHaveLength(voided ? 1 : 0);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await invoiceOf(id)).toEqual({ voided, total: voided ? 80 : 0 });
+      expect(await ordered()).toEqual([]);
+    });
   });
 });
