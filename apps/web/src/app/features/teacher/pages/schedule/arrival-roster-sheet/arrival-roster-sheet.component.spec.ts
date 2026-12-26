@@ -149,6 +149,25 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     ]);
   });
 
+  it('停權期間、繳費前的人：寫哪一種，不算應到，沒有「他到了」；行政補登過的算（#3402）', async () => {
+    await render({}, [
+      student('s1', '王小明', { status: 'present' }),
+      student('s2', '停權', { pause: 'suspended' }),
+      student('s3', '還沒繳', { pause: 'unpaid' }),
+    ]);
+    expect(text()).toContain('到 1／1');
+    expect(markButtons()).toHaveLength(0);
+    const notes = () =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map((el) =>
+        el.textContent!.trim(),
+      );
+    expect(notes().slice(1)).toEqual(['停權', '繳費前']);
+    TestBed.resetTestingModule();
+    await render({}, [student('s2', '停權', { pause: 'suspended', status: 'present' })]);
+    expect(text()).toContain('到 1／1');
+    expect(notes()).toEqual(['出席']);
+  });
+
   it('過去的課、試聽生沒有紀錄 → 寫「未確認」，在籍的照舊（#3230）', async () => {
     await render({ isToday: false }, [
       student('s1', '王小明'),

@@ -50,6 +50,8 @@
                 請假
               } @else if (s.status === 'present') {
                 出席
+              } @else if (s.pause) {
+                {{ s.pause === 'suspended' ? '停權' : '繳費前' }}
               } @else if (s.status === 'absent') {
                 缺席
               } @else if (input.isToday) {

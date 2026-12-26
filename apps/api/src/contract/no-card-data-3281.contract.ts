@@ -384,6 +384,8 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
 
   it('停權前沒來的堂照扣；停權當天起不扣、也不提醒補登（#3310）', async () => {
     const suspendedOn = async (date: string) => {
+      await q("update enrollments set status = 'active' where class_id = $1", [fx.klass]);
+      await q('delete from enrollment_pauses where org_id = $1', [ctx.orgId]);
       await q(
         "update enrollments set status = 'suspended', status_changed_at = $2 where class_id = $1",
         [fx.klass, date],
@@ -507,6 +509,24 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       expect([name, await deducted()]).toEqual([name, counted.filter((c) => c !== name).length]);
       await q("update sessions set status = 'scheduled' where id = $1", [id]);
     }
+    // 學生頁、家長端：停著的那堂寫停權／繳費前，同一天別堂照常算的看別堂；都不進缺席（這兩堂都沒來）
+    const page = await get<{
+      days: Array<{ state: string }>;
+      summary: { due: number; absentDates: string[] };
+    }>(`/api/students/${fx.kid}/attendance-days?from=${day}&to=${day}`);
+    const parent = await get<{ data: Array<{ sessionId: string; derived: string }> }>(
+      `/api/me/attendance/days?childId=${fx.kid}&dateFrom=${day}&dateTo=${day}`,
+      [fx.kid],
+    );
+    expect(page).toMatchObject(
+      counted.length > 0
+        ? { days: [{ state: 'absent' }], summary: { due: 1, absentDates: [day] } }
+        : { days: [{ state: kind }], summary: { due: 0, absentDates: [] } },
+    );
+    expect(Object.fromEntries(parent.data.map((r) => [r.sessionId, r.derived]))).toEqual({
+      [early]: counted.includes('早') ? 'no_checkin' : kind,
+      [sessionId]: counted.includes('晚') ? 'no_checkin' : kind,
+    });
     // 真的來上、行政補登成出席：照紀錄扣
     await mark(fx.kid, 'present');
     expect(await deducted()).toBe(new Set([...counted, '晚']).size);

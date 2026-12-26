@@ -84,7 +84,8 @@ export class ArrivalRosterSheetComponent {
     return {
       // 讀出勤紀錄，不拿卡推（#3227）：跟課表卡的「已掃碼到班」同一個數
       arrived: list.filter((s) => s.status === 'present').length,
-      total: list.length,
+      // 停權、繳費前的不算應到；行政補登有來的才算（#3402）
+      total: list.filter((s) => !s.pause || s.status === 'present').length,
       onLeave: list.filter((s) => this.onLeave(s)).length,
     };
   });
@@ -135,6 +136,7 @@ export class ArrivalRosterSheetComponent {
       !this.input.readOnly &&
       !s.checkedInAt &&
       s.status === null &&
+      !s.pause &&
       !this.onLeave(s)
     );
   }
