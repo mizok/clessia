@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { closeRequestsOnEnd } from './record-payment';
 import { periodSessions, sessionCounts } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
@@ -671,6 +672,12 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
     [...ids, input.today, input.reason, lastDay, plan.lastDayUntil],
   );
   const { student_id: studentId } = rows[0]!;
+  await closeRequestsOnEnd(db, {
+    orgId,
+    enrollmentIds: [enrollmentId],
+    userId: input.userId,
+    note: input.reason,
+  });
   // 有預定的，錢算完就結掉（轉班也是：離開這班了，預定不用再留）
   await db.query(
     `update public.enrollment_withdrawal_plans set ended_at = now()

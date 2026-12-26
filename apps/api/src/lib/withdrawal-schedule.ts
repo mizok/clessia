@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { resolveCampusScope } from './campus-scope';
 import { hasPermission } from './permissions';
 import { withTx } from './pg-tx';
+import { closeRequestsOnEnd } from './record-payment';
 import { RECIPIENTS_SQL, type Recipient } from './staff-digests';
 import {
   cancelMeals,
@@ -151,6 +152,8 @@ export async function runDueWithdrawals(
 ): Promise<number> {
   const { rows: due } = await db.query<{
     plan_id: string;
+    enrollment_id: string;
+    reason: string;
     org_id: string;
     campus_id: string;
     student_id: string;
@@ -167,11 +170,20 @@ export async function runDueWithdrawals(
         and e.effective_to < $1::date
         and c.id = e.class_id and s.id = e.student_id
         and ($2::uuid[] is null or e.org_id = any($2))
-      returning w.id as plan_id, e.org_id, c.campus_id, e.student_id, s.name as student_name,
+      returning w.id as plan_id, e.id as enrollment_id, w.reason, e.org_id, c.campus_id, e.student_id, s.name as student_name,
                 c.name as class_name, w.last_day::text as last_day`,
     [today, orgs],
   );
   if (due.length === 0) return 0;
+  // 到期才取消等繳費的申請，預定當下不動（討論席 12-27，#3477）
+  for (const d of due) {
+    await closeRequestsOnEnd(db, {
+      orgId: d.org_id,
+      enrollmentIds: [d.enrollment_id],
+      userId: null,
+      note: d.reason,
+    });
+  }
 
   const { rows: staff } = await db.query<Recipient>(RECIPIENTS_SQL, [
     [...new Set(due.map((d) => d.org_id))],

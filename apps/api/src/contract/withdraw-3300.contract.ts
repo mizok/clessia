@@ -224,6 +224,7 @@ run('退班結算（#3300）', () => {
       'daily_checkins',
       'payment_reports',
       'enrollment_requests',
+      'renewal_requests',
       'trial_requests',
       'session_packs',
       'sessions',
@@ -435,6 +436,115 @@ run('退班結算（#3300）', () => {
     ).toEqual([{ status: 'present' }, { status: 'present' }]);
     // 已經退班了不能再退一次
     expect(await withdraw(e, { lastDay: ago(10) })).toMatchObject({ status: 400, error: 'closed' });
+  });
+
+  /** 家長借 seed 的固定帳號（c2：不寫 ba_*）；`run` 跑完連通知一起刪 */
+  const withParent = async (run: () => Promise<void>) => {
+    const [user] = await q<{ id: string }>(
+      "select id from ba_user where email like '%@demo.clessia.app' order by id limit 1",
+    );
+    const mom = await one(
+      `insert into parents (org_id, name, user_id, status) values ($1, 'p', $2, 'active')`,
+      [ctx.orgId, user!.id],
+    );
+    await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+      mom,
+      fx.student,
+    ]);
+    try {
+      await run();
+    } finally {
+      await q('delete from parent_student_relations where parent_id = $1', [mom]);
+      await q('delete from notifications where org_id = $1', [ctx.orgId]);
+      await q('delete from parents where id = $1', [mom]);
+    }
+  };
+  const requestOf = (e: string, status = 'awaiting_payment') =>
+    one(
+      `insert into enrollment_requests (org_id, student_id, class_id, status, enrollment_id, requested_by)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [ctx.orgId, fx.student, fx.math, status, e, ctx.userId],
+    );
+  const completedNotes = (r: string) =>
+    q(`select 1 from notifications where org_id = $1 and dedupe_key = $2`, [
+      ctx.orgId,
+      `enrollment_completed:${r}`,
+    ]);
+
+  it('退班同一交易取消那筆等繳費申請（#3477）：退班當下付清、之後才付清，都不標完成、不發「報名已完成」', async () => {
+    await withParent(async () => {
+      // 甲：已繳 2,000，退班把帳單降到 2,000（當下就付清）
+      const a = await term('pending_payment');
+      const ra = await requestOf(a);
+      const ia = await termBill(a, 4000);
+      await pay(ia, 2000);
+      expect(
+        await withdraw(a, {
+          lastDay: ago(10),
+          invoices: [{ id: ia, choice: 'used', charge: 2000 }],
+        }),
+      ).toMatchObject({ status: 200 });
+      expect(await statusOf('enrollments', a)).toBe('withdrawal');
+      expect(await statusOf('enrollment_requests', ra)).toBe('cancelled');
+      expect(await completedNotes(ra)).toEqual([]);
+      await clear();
+      // 乙：沒繳，退班降到 2,000，之後在帳單收 2,000 付清
+      const b = await term('pending_payment');
+      const rb = await requestOf(b);
+      const ib = await termBill(b, 4000);
+      expect(
+        await withdraw(b, {
+          lastDay: ago(10),
+          invoices: [{ id: ib, choice: 'used', charge: 2000 }],
+        }),
+      ).toMatchObject({ status: 200 });
+      expect(await statusOf('enrollment_requests', rb)).toBe('cancelled');
+      const res = await send(`/api/invoices/${ib}/payments`, 'POST', {
+        amount: 2000,
+        method: 'cash',
+      });
+      expect(res.status).toBe(201);
+      expect(await statusOf('enrollments', b)).toBe('withdrawal');
+      expect(await statusOf('enrollment_requests', rb)).toBe('cancelled');
+      expect(await completedNotes(rb)).toEqual([]);
+    });
+  });
+
+  it('退班只取消等繳費的：已完成的申請不動；還沒處理的續報結掉', async () => {
+    const e = await term();
+    const done = await requestOf(e, 'completed');
+    const renewal = await one(
+      `insert into renewal_requests (org_id, student_id, enrollment_id, requested_by, kind, detail)
+       values ($1, $2, $3, $4, 'stop', '不續了')`,
+      [ctx.orgId, fx.student, e, ctx.userId],
+    );
+    const id = await termBill(e, 4000);
+    expect(
+      await withdraw(e, { lastDay: ago(10), invoices: [{ id, choice: 'used', charge: 2000 }] }),
+    ).toMatchObject({ status: 200 });
+    expect(await statusOf('enrollment_requests', done)).toBe('completed');
+    expect(
+      await q('select status::text, resolution_note from renewal_requests where id = $1', [
+        renewal,
+      ]),
+    ).toEqual([{ status: 'resolved', resolution_note: '家長說不上了' }]);
+  });
+
+  it('保險：報名已退班、申請卻還在等繳費（漏接的路徑），之後付清也不標完成、不發通知', async () => {
+    await withParent(async () => {
+      const e = await term('pending_payment');
+      const id = await termBill(e, 4000);
+      expect(
+        await withdraw(e, { lastDay: ago(10), invoices: [{ id, choice: 'used', charge: 2000 }] }),
+      ).toMatchObject({ status: 200 });
+      const r = await requestOf(e);
+      expect(
+        (await send(`/api/invoices/${id}/payments`, 'POST', { amount: 2000, method: 'cash' }))
+          .status,
+      ).toBe(201);
+      expect(await statusOf('enrollment_requests', r)).toBe('awaiting_payment');
+      expect(await completedNotes(r)).toEqual([]);
+    });
   });
 
   it('全部照收、都不收了：前者帳單不動，後者降到 0 但帳單留著', async () => {
@@ -984,6 +1094,16 @@ run('退班結算（#3300）', () => {
     const goAfter = () =>
       vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${AFTER}T12:00:00+08:00`) });
     afterEach(() => vi.useRealTimers());
+
+    it('等繳費的申請：預定當下不動，到期轉退班時取消（#3477）', async () => {
+      const e = await term('pending_payment');
+      const r = await requestOf(e);
+      expect(await schedule(e)).toMatchObject({ status: 200 });
+      expect(await statusOf('enrollment_requests', r)).toBe('awaiting_payment');
+      await runDue(AFTER);
+      expect(await statusOf('enrollments', e)).toBe('withdrawal');
+      expect(await statusOf('enrollment_requests', r)).toBe('cancelled');
+    });
 
     it('只定日期：帳單與開過帳的餐不動，還沒開帳的餐照勾的取消；名單標得出來', async () => {
       const e = await term();

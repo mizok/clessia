@@ -470,6 +470,14 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       expect(text()).toContain('1 筆在等補習班審核');
     });
 
+    it('已取消的申請：時間軸寫「這筆報名已結束」（退班時一起取消的也是這個狀態，#3477）', async () => {
+      await setup({ requests: [req({ id: 'r-x', status: 'cancelled' })], fragment: 'records' });
+      el().querySelector<HTMLButtonElement>('[data-request="r-x"]')!.click();
+      fixture.detectChanges();
+      expect(text()).toContain('這筆報名已結束');
+      expect(text()).not.toContain('你取消了');
+    });
+
     const INV = {
       id: 'inv-1',
       invoiceNo: 'INV-2610-001',
