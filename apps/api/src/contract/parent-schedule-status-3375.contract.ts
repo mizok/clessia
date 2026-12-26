@@ -53,10 +53,11 @@ run('家長課表的報名狀態（R37）', () => {
         'INSERT INTO classes (org_id, campus_id, course_id, name) VALUES ($1, $2, $3, $4)',
         [org, campus, course, name],
       );
+      // 下課寫到最晚：今天「現在」才停權，已經下課的那堂算停權前上完的（#3402）
       for (const date of [past, today, next]) {
         await q(
           `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
-           VALUES ($1, $2, $3, '17:00', '19:00', 'scheduled', 'unassigned')`,
+           VALUES ($1, $2, $3, '17:00', '23:59', 'scheduled', 'unassigned')`,
           [org, klass, date],
         );
       }

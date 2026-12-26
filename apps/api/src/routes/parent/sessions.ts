@@ -12,15 +12,15 @@ import {
 import { checkinCoversSession } from '../../lib/session-arrivals';
 import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
 import {
-  type EnrollmentRange,
+  coversSession,
   ENROLLMENT_RANGE_COLUMNS,
-  isEnrolledOn,
   isEnrolledStatus,
+  pauseOn,
   toEnrollmentRange,
   type EnrollmentRangeRow,
-  rosterStateOf,
 } from '../../lib/session-roster';
 import { isSubstituteSession } from '../../lib/session-substitute';
+import { taipeiDateOf } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 
 /**
@@ -238,20 +238,24 @@ app.openapi(
     const enrollments = enrollmentRows
       .map((row) => ({
         id: row['id'] as string,
+        status: row['status'] as string,
         classId: row['class_id'] as string,
         className: (one(row['classes'])?.['name'] as string | undefined) ?? null,
         ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
       }))
       .filter((e) => e.status === 'pending_payment' || isEnrolledStatus(e.status, e.effectiveTo));
-    const ranges: EnrollmentRange[] = enrollments;
 
     // 停權期間落在這段日期的班；同班另有一筆有效報名（重報）就不是停權
     const notices = enrollments
+      .map((e) => {
+        const from = e.pauses.find((p) => p.kind === 'suspended' && p.to === null)?.from;
+        const since = from ? taipeiDateOf(from) : e.effectiveFrom;
+        return { ...e, since: since > e.effectiveFrom ? since : e.effectiveFrom };
+      })
       .filter(
         (e) =>
           e.status === 'suspended' &&
-          (e.statusChangedAt ?? dateFrom) <= dateTo &&
-          e.effectiveFrom <= dateTo &&
+          e.since <= dateTo &&
           (e.effectiveTo ?? dateTo) >= dateFrom &&
           !enrollments.some(
             (o) => o.classId === e.classId && ['active', 'pending_payment'].includes(o.status),
@@ -261,10 +265,7 @@ app.openapi(
         type: 'suspended' as const,
         classId: e.classId,
         className: e.className,
-        since:
-          e.statusChangedAt && e.statusChangedAt > e.effectiveFrom
-            ? e.statusChangedAt
-            : e.effectiveFrom,
+        since: e.since,
       }));
 
     // 待繳費的報名 → 最早開、還沒繳清的那張帳單
@@ -322,14 +323,19 @@ app.openapi(
 
     // 轉班防線：只用「讀過的班」查到的堂，要再落在那個班的在籍區間內
     // 停權期間的不排；還沒繳費的照排（繳了就要來上）
-    const enrolledSessions = ((sessionResult.data ?? []) as unknown as Row[]).filter((s) => {
-      const state = rosterStateOf(
-        ranges.filter((r) => r.classId === s['class_id']),
-        s['session_date'] as string,
-        { startTime: s['start_time'] as string, endTime: s['end_time'] as string },
+    const coveringOf = (s: Row) => {
+      const date = s['session_date'] as string;
+      const slot = { startTime: s['start_time'] as string, endTime: s['end_time'] as string };
+      return enrollments.filter(
+        (e) =>
+          e.classId === s['class_id'] &&
+          coversSession(e, date, slot) &&
+          pauseOn(e, date, slot) !== 'suspended',
       );
-      return state === null || state === 'unpaid';
-    });
+    };
+    const enrolledSessions = ((sessionResult.data ?? []) as unknown as Row[]).filter(
+      (s) => coveringOf(s).length > 0,
+    );
     // 在籍的堂優先（同一堂又是試聽 → 照在籍算，不標試聽）
     const enrolledIds = new Set(enrolledSessions.map((s) => s['id'] as string));
     const trialIds = new Set<string>();
@@ -395,11 +401,7 @@ app.openapi(
       // 點名前把請假的堂說成「有課」「還沒上課」，跟出缺席頁的「請假」矛盾
       const trial = trialIds.has(s['id'] as string);
       // 同一堂又有已繳費的報名（重報）→ 不標待繳費
-      const covering = trial
-        ? []
-        : enrollments.filter(
-            (e) => e.classId === s['class_id'] && isEnrolledOn(e, date, s['start_time'] as string),
-          );
+      const covering = trial ? [] : coveringOf(s);
       const unpaid = covering.every((e) => e.status === 'pending_payment')
         ? covering[0]
         : undefined;

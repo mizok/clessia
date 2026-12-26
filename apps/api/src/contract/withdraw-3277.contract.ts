@@ -558,7 +558,12 @@ run('退班當天（#3277）', () => {
   });
 
   it('停權、同一分校還有別班在讀：照刷，只有停權那班不算出席（R38）', async () => {
-    await enroll(fx.math, '2026-01-01', 'suspended');
+    const stopped = await enroll(fx.math, '2026-01-01', 'suspended');
+    // 昨天就停了：停權看時刻，「現在」才停的話傍晚跑這則，17 點那堂會算停權前上完的（#3402）
+    await q(
+      `update enrollment_pauses set started_at = now() - interval '1 day' where enrollment_id = $1`,
+      [stopped],
+    );
     await enroll(fx.art);
     await addSession(fx.math, '17:00', '18:00');
     await addSession(fx.art, '19:00', '20:00');
