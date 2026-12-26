@@ -71,7 +71,8 @@ export interface SettlementPlan {
 }
 
 /** `before-start`：還沒上過課該走移除；`too-early`：早於最後一次出席；`future`：晚於今天 */
-export type SettlementError = 'not-found' | 'closed' | 'before-start' | 'too-early' | 'future';
+export type SettlementError =
+  'not-found' | 'closed' | 'class-ended' | 'before-start' | 'too-early' | 'future';
 
 interface EnrollmentRow {
   readonly status: string;
@@ -82,6 +83,8 @@ interface EnrollmentRow {
   readonly last_day_until: string | null;
   readonly created_at: string;
   readonly class_end_date: string | null;
+  /** 被班級提前結束截掉過（有結束快照，#3459） */
+  readonly has_end_snapshot: boolean;
   readonly leave_deducts_session: boolean;
   readonly proration_basis: string | null;
 }
@@ -128,6 +131,9 @@ export async function planSettlement(
   const enrollment = await readEnrollment(db, orgId, enrollmentId);
   if (!enrollment) return { ok: false, reason: 'not-found' };
   if (['withdrawal', 'void'].includes(enrollment.status)) return { ok: false, reason: 'closed' };
+  // C(a)（計畫席 12-26）：跟班一起提前結束、班也已經結束了的，錢在班級頁的結束後處理名單算（#3404），
+  // 這裡不再算一次。要改成照算時只動這一行
+  if (endedWithClass(enrollment, today)) return { ok: false, reason: 'class-ended' };
 
   const sessions = await withdrawalSessions(db, orgId, enrollmentId, today);
   const upcoming = upcomingSessions(sessions, input.now);
@@ -185,6 +191,9 @@ export async function planSettlement(
   };
 }
 
+const endedWithClass = (e: EnrollmentRow, today: string) =>
+  e.has_end_snapshot && e.class_end_date !== null && today > e.class_end_date;
+
 async function readEnrollment(
   db: Queryable,
   orgId: string,
@@ -195,6 +204,8 @@ async function readEnrollment(
             e.effective_from::text as effective_from, e.effective_to::text as effective_to,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             c.end_date::text as class_end_date,
+            exists (select 1 from public.enrollment_end_snapshots ses where ses.enrollment_id = e.id)
+              as has_end_snapshot,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
        from public.enrollments e
        join public.classes c on c.id = e.class_id

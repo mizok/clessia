@@ -217,6 +217,8 @@ run('退班結算（#3300）', () => {
       'enrollment_requests',
       'trial_requests',
       'session_packs',
+      'enrollment_end_snapshots',
+      'class_end_runs',
       'sessions',
       'events',
     ]) {
@@ -288,6 +290,27 @@ run('退班結算（#3300）', () => {
     expect((await quote(e)).status).toBe(200);
     expect((await withdraw(e, { lastDay: day })).status).toBe(200);
     expect(await statusOf('enrollments', e)).toBe('withdrawal');
+  });
+
+  // C(a)（計畫席 12-26，#3459）：跟班一起提前結束、班也已經結束的，錢在班級頁的結束後名單算，這裡不再算一次
+  it('跟班一起提前結束、班已經結束了：試算回 class-ended；班今天才結束的照常試算', async () => {
+    const e = await term();
+    const [run] = await q<{ id: string }>(
+      'insert into class_end_runs (org_id, class_id, end_date) values ($1, $2, $3) returning id',
+      [ctx.orgId, fx.math, ago(1)],
+    );
+    await q(
+      "insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status) values ($1, $2, $3, 'active')",
+      [ctx.orgId, e, run!.id],
+    );
+    try {
+      await q('update classes set end_date = $2 where id = $1', [fx.math, ago(1)]);
+      expect(await quote(e)).toMatchObject({ status: 400, error: 'class-ended' });
+      await q('update classes set end_date = $2 where id = $1', [fx.math, day]);
+      expect((await quote(e)).status).toBe(200);
+    } finally {
+      await q('update classes set end_date = null where id = $1', [fx.math]);
+    }
   });
 
   it('試算：選哪一天就算到哪一天；最早到最後一次出席、最晚到今天', async () => {

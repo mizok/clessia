@@ -136,6 +136,8 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
       'delete from sessions where org_id = $1',
+      'delete from enrollment_end_snapshots where org_id = $1',
+      'delete from class_end_runs where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
@@ -215,5 +217,77 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
   it('4 月：衝刺班也整個月在結束日之後 → 只開丁', async () => {
     const r = await call('/preview', { periodMonth: '2026-04' });
     expect(r.body).toMatchObject({ tuitionEnrollments: 1, tuitionTotal: 3000, endingClasses: [] });
+  });
+
+  /**
+   * #3459：班 5/15 提早收班，報名同一個交易改成退班、effective_to 收到 5/15（結束快照記原本是 active）。
+   * 只看 active 的話 5 月的帳永遠不會開；照乙只收上到的：按堂 4 堂中 2 堂＝1,500，按天 31 天中 15 天＝1,452。
+   * 己：快照原本是停權 → 不收；庚：自己退班（沒有快照）→ 照舊不收（#3478 另一張）
+   */
+  it('5 月：跟班一起結束的照收到結束那天；停權跟著結束的、自己退班的不收', async () => {
+    const klass = await one(
+      `insert into classes (org_id, campus_id, course_id, name, start_date, end_date)
+       select org_id, campus_id, course_id, '提早收班', '2026-05-01', '2026-05-15' from classes where id = $1`,
+      [fx.regular],
+    );
+    const run = await one(
+      `insert into class_end_runs (org_id, class_id, batch_id, class_end_date_before, end_date)
+       values ($1, $2, gen_random_uuid(), '2026-06-30', '2026-05-15')`,
+      [ctx.orgId, klass],
+    );
+    for (const [name, before] of [
+      ['戊', 'active'],
+      ['己', 'suspended'],
+      ['庚', null],
+    ] as const) {
+      const kid = await one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [
+        ctx.orgId,
+        name,
+      ]);
+      const enr = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount,
+                                  effective_from, effective_to)
+         values ($1, $2, $3, 'withdrawal', 'monthly', 3000, '2026-05-01', '2026-05-15')`,
+        [ctx.orgId, klass, kid],
+      );
+      if (before) {
+        await q(
+          `insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status)
+           values ($1, $2, $3, $4)`,
+          [ctx.orgId, enr, run, before],
+        );
+      }
+    }
+    for (const [date, status] of [
+      ['2026-05-05', 'completed'],
+      ['2026-05-12', 'completed'],
+      ['2026-05-19', 'cancelled'],
+      ['2026-05-26', 'cancelled'],
+    ] as const) {
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '19:00', $4, 'unassigned')`,
+        [ctx.orgId, klass, date, status],
+      );
+    }
+    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    try {
+      const days = await call('/preview', { periodMonth: '2026-05' });
+      expect(days.body).toMatchObject({ tuitionEnrollments: 2, tuitionTotal: 3000 + 1452 });
+    } finally {
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    }
+    const r = await call('', { periodMonth: '2026-05' });
+    expect(r.status).toBe(200);
+    const may = await q<{ name: string; amount: string }>(
+      `select s.name, ii.amount from invoice_items ii
+         join invoices i on i.id = ii.invoice_id join students s on s.id = i.student_id
+        where i.org_id = $1 and ii.type = 'tuition' and ii.period_month = '2026-05-01'`,
+      [ctx.orgId],
+    );
+    expect(Object.fromEntries(may.map((m) => [m.name, Number(m.amount)]))).toEqual({
+      丁: 3000,
+      戊: 1500,
+    });
   });
 });

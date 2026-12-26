@@ -253,14 +253,36 @@ export async function applyClassEnd(
   if (typeof preview === 'string') return preview;
   const resolved = { ...input, endDate: preview.endDate };
 
-  // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生
+  // 這次收班一列（班級改結束日之前讀原本的結束日），被截掉的報名留原值（#3459）：
+  // 開帳（R26）、重開還原（#3469）、財務處理名單（#3404）都讀它。同一筆報名只留最初那次
+  const { rows: runRows } = await db.query(
+    `insert into public.class_end_runs
+       (org_id, class_id, batch_id, class_end_date_before, end_date, deactivated, created_by)
+     select $1::uuid, $2::uuid, $3::uuid, c.end_date, $4::date, $5::boolean, $6::text
+       from public.classes c where c.org_id = $1::uuid and c.id = $2::uuid
+     returning id`,
+    [input.orgId, input.classId, input.batchId, resolved.endDate, input.deactivate, input.userId],
+  );
   await db.query(
     `with ${BASE}
-     update public.meal_records m set ordered = false
+     insert into public.enrollment_end_snapshots
+       (org_id, enrollment_id, run_id, status, effective_to, status_changed_at, status_reason, last_day_until)
+     select e.org_id, e.id, $7::uuid, e.status, e.effective_to, e.status_changed_at, e.status_reason,
+            e.last_day_until
+       from public.enrollments e
+      where e.org_id = $1::uuid and e.id in (select id from ending)
+     on conflict (enrollment_id) do nothing`,
+    [...params(resolved), (runRows[0] as { id: string }).id],
+  );
+
+  // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生。記是哪一批取消的（訂回時清掉）
+  await db.query(
+    `with ${BASE}
+     update public.meal_records m set ordered = false, cancelled_batch_id = $7::uuid
       where m.org_id = $1::uuid and m.id in (select id from after_meals where invoice_item_id is null)
         -- 等鎖期間剛開進帳單的不動（R5）：列鎖之後只重查這幾個直接條件
         and m.invoice_item_id is null and m.ordered`,
-    params(resolved),
+    [...params(resolved), input.batchId],
   );
 
   const { rows: cancelled } = await db.query(

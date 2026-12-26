@@ -268,6 +268,8 @@ run('班級提前結束／停用（R29，#3365）', () => {
         'sessions',
         'events',
         'session_packs',
+        'enrollment_end_snapshots',
+        'class_end_runs',
         'enrollments',
         'daily_checkins',
         'parents',
@@ -474,10 +476,32 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [jiEnr]: ['withdrawal', plus(-11)],
       [gengEnr]: ['pending_payment', plus(0)],
     });
-    const [m] = await q<{ ordered: boolean }>('select ordered from meal_records where id = $1', [
-      gengMeal,
+    const [m] = await q<{ ordered: boolean; batched: boolean }>(
+      'select ordered, cancelled_batch_id is not null as batched from meal_records where id = $1',
+      [gengMeal],
+    );
+    expect(m).toEqual({ ordered: false, batched: true });
+    // #3459：這次收班一列；被截掉的報名留原值（停權的也留，開帳與重開要用）
+    const runs = await q<{ id: string; batch_id: string; deactivated: boolean; end_date: string }>(
+      "select id, batch_id, deactivated, to_char(end_date, 'YYYY-MM-DD') as end_date from class_end_runs where class_id = $1",
+      [fx.d],
+    );
+    expect(runs).toEqual([
+      expect.objectContaining({
+        deactivated: true,
+        end_date: plus(0),
+        batch_id: expect.any(String),
+      }),
     ]);
-    expect(m!.ordered).toBe(false);
+    const snaps = await q<{ enrollment_id: string; status: string; run_id: string }>(
+      'select enrollment_id, status::text as status, run_id from enrollment_end_snapshots where enrollment_id = any($1)',
+      [[enr['戊'], jiEnr, gengEnr]],
+    );
+    expect(Object.fromEntries(snaps.map((r) => [r.enrollment_id, [r.status, r.run_id]]))).toEqual({
+      [enr['戊']!]: ['active', runs[0]!.id],
+      [jiEnr]: ['suspended', runs[0]!.id],
+      [gengEnr]: ['pending_payment', runs[0]!.id],
+    });
     // 停用之後家長真的收到；同一位家長的三個孩子一則、名字都寫（停權的己、待繳費的庚也要知道班收了）
     const [note] = await q<{ body: string }>(
       `select payload->>'body' as body from notifications

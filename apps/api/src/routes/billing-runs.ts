@@ -440,6 +440,21 @@ async function planRun(
     if (scope !== null) enrollmentQuery = enrollmentQuery.in('classes.campus_id', [...scope]);
     return enrollmentQuery.order('id').range(from, to);
   });
+  // 班提前結束跟著改成退班的（#3459）：原本在讀、最後上課日落在這期裡的照收到結束那天（乙：只收上到的）。
+  // 只看 active 的話，結束日在月中、當月帳還沒開的那幾天永遠不會收
+  const endedWithClassRows = await mustReadAll('隨班結束的報名', (from, to) => {
+    let q = supabase
+      .from('enrollments')
+      .select(`${enrollmentSelect}, enrollment_end_snapshots!inner(status)`)
+      .eq('org_id', orgId)
+      .eq('status', 'withdrawal')
+      .eq('enrollment_end_snapshots.status', 'active')
+      .gte('effective_to', range.start)
+      .eq('billing_mode', isMonthRun ? 'monthly' : 'period');
+    if (scope !== null) q = q.in('classes.campus_id', [...scope]);
+    return q.order('id').range(from, to);
+  });
+  enrollmentRows.push(...endedWithClassRows);
 
   // 期 run：只收方案指到這期期制的報名。沒有方案（或方案沒有期制）的期繳報名不屬於任何期制，
   // 不會被任何期 run 開（ponytail: 開帳後的掃描還沒涵蓋這種，見 PR 後續）
