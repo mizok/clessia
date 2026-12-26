@@ -218,11 +218,7 @@ export async function voidInvoice(
 
       const reopened = choice?.kind === 'reopen' ? await reopenInvoice(db, input, choice) : null;
       if (typeof reopened === 'string') return { status: reopened };
-      await db.query(
-        `update public.invoices set voided_at = now(), voided_by = $3, void_reason = $4
-          where id = $1 and org_id = $2`,
-        [invoiceId, orgId, userId, reason],
-      );
+      await markVoided(db, input);
       // 沒重開：這張上的少收一起取消，重開帳單後財務再填（#3434）
       if (!reopened) await cancelWaiversOnVoid(db, { orgId, invoiceIds: [invoiceId] });
       // 重開時餐費已經搬到新單，這裡只會放掉沒重開的
@@ -243,6 +239,39 @@ export async function voidInvoice(
 
 class BadAmounts extends Error {}
 
+const markVoided = (
+  db: PoolClient,
+  i: { invoiceId: string; orgId: string; userId: string; reason: string },
+) =>
+  db.query(
+    `update public.invoices set voided_at = now(), voided_by = $3, void_reason = $4
+      where id = $1 and org_id = $2`,
+    [i.invoiceId, i.orgId, i.userId, i.reason],
+  );
+
+/** 重開時換掉的那筆學費（待繳費改計費方式，#3373）；舊的堂數不搬，照新的堂數開一包 */
+export interface ReplacedItem {
+  readonly itemId: string;
+  readonly type: 'tuition' | 'session_pack';
+  readonly amount: number;
+  readonly periodMonth: string | null;
+  readonly billingPeriodId: string | null;
+  readonly note: string | null;
+  readonly sessionCount: number | null;
+}
+
+/** 作廢舊的、重開一張。呼叫端要先鎖好帳單與報名、確認沒收過錢 */
+export async function reissueInvoice(
+  db: PoolClient,
+  input: Parameters<typeof reopenInvoice>[1],
+  choice: Extract<VoidChoice, { kind: 'reopen' }>,
+  replace: ReplacedItem,
+) {
+  const reopened = await reopenInvoice(db, input, choice, replace);
+  if (typeof reopened !== 'string') await markVoided(db, input);
+  return reopened;
+}
+
 /** 照原內容（含同單別班、餐費）開新的一張；堂數、餐費紀錄、家長回報的轉帳跟著搬過去 */
 async function reopenInvoice(
   db: PoolClient,
@@ -254,6 +283,7 @@ async function reopenInvoice(
     readonly today: string;
   },
   { amounts, dueDate: newDueDate }: Extract<VoidChoice, { kind: 'reopen' }>,
+  replace?: ReplacedItem,
 ) {
   const { orgId, userId, invoiceId, reason, today } = input;
   // 少收、補收的明細照抄、不能改金額（#3434，擁有者 12-27：不重算）；沒勾堂的那筆也一起帶
@@ -268,7 +298,8 @@ async function reopenInvoice(
     [invoiceId],
   );
   const known = new Set(items.filter((i) => !i.written).map((i) => i.id));
-  const amountOf = (item: { id: string; amount: number }) => amounts[item.id] ?? item.amount;
+  const amountOf = (item: { id: string; amount: number }) =>
+    item.id === replace?.itemId ? replace.amount : (amounts[item.id] ?? item.amount);
   const total = items.reduce((sum, item) => sum + amountOf(item), 0);
   if (Object.keys(amounts).some((id) => !known.has(id)) || total < 0) return 'bad-amounts' as const;
 
@@ -289,6 +320,10 @@ async function reopenInvoice(
   const newId = created[0]!.id;
 
   for (const item of items) {
+    if (item.id === replace?.itemId) {
+      await insertReplaced(db, { orgId, userId, today, newId }, replace);
+      continue;
+    }
     const amount = amountOf(item);
     const { rows } = await db.query<{ id: string }>(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
@@ -338,4 +373,30 @@ async function reopenInvoice(
     activated: total === 0 ? await activatePendingOnInvoice(db, orgId, newId, today) : [],
     completed: total === 0 ? await completeRequestsOnInvoice(db, orgId, newId) : [],
   };
+}
+
+async function insertReplaced(
+  db: PoolClient,
+  { orgId, userId, today, newId }: Record<'orgId' | 'userId' | 'today' | 'newId', string>,
+  item: ReplacedItem,
+) {
+  const { rows } = await db.query<{ id: string; enrollment_id: string }>(
+    `insert into public.invoice_items
+       (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note)
+     select $2, $3, enrollment_id, $4, $5, $6, $7 from public.invoice_items where id = $1
+     returning id, enrollment_id`,
+    [item.itemId, newId, item.type, item.amount, item.billingPeriodId, item.periodMonth, item.note],
+  );
+  await db.query('delete from public.session_packs where invoice_item_id = $1 and org_id = $2', [
+    item.itemId,
+    orgId,
+  ]);
+  if (item.sessionCount !== null) {
+    await db.query(
+      `insert into public.session_packs
+         (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id, created_by)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [orgId, rows[0]!.enrollment_id, item.sessionCount, today, rows[0]!.id, userId],
+    );
+  }
 }

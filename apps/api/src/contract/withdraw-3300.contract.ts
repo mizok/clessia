@@ -1,11 +1,15 @@
+// scope-contract: PUT /api/enrollments/:id/scheduled-withdrawal
+// scope-contract: DELETE /api/enrollments/:id/scheduled-withdrawal
 import { Pool } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ADMIN_USER } from '../test-utils/seed-borrow';
+import { withTx } from '../lib/pg-tx';
+import { runDueWithdrawals } from '../lib/withdrawal-schedule';
 
 /**
  * 退班一次處理最後上課日、未繳帳單、之後的餐（擁有者 2026-12-25 R23，#3300），對真的本機 PostgREST＋Postgres 跑。
@@ -25,7 +29,12 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', permissions: [...PERMISSIONS] as string[] };
+const ctx = {
+  orgId: '',
+  userId: '',
+  permissions: [...PERMISSIONS] as string[],
+  campusScope: null as string[] | null,
+};
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -46,7 +55,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -237,6 +246,7 @@ run('退班結算（#3300）', () => {
     for (const table of [
       'notifications',
       'audit_logs',
+      'staff',
       'students',
       'classes',
       'billing_periods',
@@ -290,7 +300,7 @@ run('退班結算（#3300）', () => {
     expect(await statusOf('enrollments', e)).toBe('withdrawal');
   });
 
-  it('試算：選哪一天就算到哪一天；最早到最後一次出席、最晚到今天', async () => {
+  it('試算：選哪一天就算到哪一天；最早到最後一次出席', async () => {
     const e = await term();
     const id = await termBill(e, 4000);
     const today = await quote(e);
@@ -318,10 +328,6 @@ run('退班結算（#3300）', () => {
     expect(await quote(e, `?lastDay=${ago(11)}`)).toMatchObject({
       status: 400,
       error: 'too-early',
-    });
-    expect(await quote(e, `?lastDay=${addDaysToDateString(day, 1)}`)).toMatchObject({
-      status: 400,
-      error: 'future',
     });
     expect(await quote(e, `?lastDay=${ago(61)}`)).toMatchObject({
       status: 400,
@@ -851,5 +857,343 @@ run('退班結算（#3300）', () => {
     }
     expect((await invoiceOf(id)).total).toBe(4000);
     expect(await statusOf('enrollments', e)).toBe('active');
+  });
+
+  describe('預定退班（#3405）', () => {
+    const LAST = addDaysToDateString(day, 6);
+    const AFTER = addDaysToDateString(day, 7);
+    const schedule = async (id: string, body: object = {}) => {
+      const res = await send(`/api/enrollments/${id}/scheduled-withdrawal`, 'PUT', {
+        lastDay: LAST,
+        reason: '月底搬家',
+        ...body,
+      });
+      return { status: res.status, ...((await res.json()) as { data?: any; error?: string }) };
+    };
+    const cancel = async (id: string) => {
+      const res = await send(`/api/enrollments/${id}/scheduled-withdrawal`, 'DELETE');
+      return { status: res.status, ...((await res.json()) as { data?: any; error?: string }) };
+    };
+    const rowOf = async (id: string) => {
+      const res = await send(`/api/enrollments?studentId=${fx.student}`, 'GET');
+      const { data } = (await res.json()) as { data: Array<Record<string, unknown>> };
+      const { status, effectiveTo, scheduledWithdrawal } = data.find((e) => e['id'] === id)!;
+      return { status, effectiveTo, scheduledWithdrawal };
+    };
+    const runDue = (today: string) =>
+      withTx(pool!, (db) => runDueWithdrawals(db, today, [ctx.orgId]));
+    const meal = (date: string, item: string | null = null) =>
+      q(
+        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, 80, $4)`,
+        [ctx.orgId, fx.student, date, item],
+      );
+    const orderedMeals = async () =>
+      (
+        await q<{ d: string }>(
+          `select meal_date::text as d from meal_records where org_id = $1 and ordered order by 1`,
+          [ctx.orgId],
+        )
+      ).map((m) => m.d);
+    /** 把「今天」撥到預定日的隔天中午 */
+    const goAfter = () =>
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${AFTER}T12:00:00+08:00`) });
+    afterEach(() => vi.useRealTimers());
+
+    it('只定日期：帳單與開過帳的餐不動，還沒開帳的餐照勾的取消；名單標得出來', async () => {
+      const e = await term();
+      const id = await termBill(e, 4000);
+      const mealBill = await bill([['meal', 80, null]]);
+      const [item] = await itemsOf(mealBill);
+      const d = (n: number) => addDaysToDateString(day, n);
+      await meal(day);
+      await meal(d(3));
+      await meal(d(8), item!.id);
+      await meal(d(9));
+      await meal(d(10));
+
+      const { data } = await quote(e, `?lastDay=${LAST}`);
+      expect(data).toMatchObject({ maxDay: null, scheduled: null, open: [], refundable: [] });
+      expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(8), d(9), d(10)]);
+
+      // 開進帳單的那餐要等算帳時再取消
+      expect(await schedule(e, { cancelMeals: [d(8)] })).toMatchObject({ status: 409 });
+      expect(await rowOf(e)).toMatchObject({ effectiveTo: null, scheduledWithdrawal: null });
+      expect(await schedule(e, { cancelMeals: [d(9)] })).toMatchObject({
+        status: 200,
+        data: { shortBilledTo: null },
+      });
+
+      expect(await rowOf(e)).toEqual({
+        status: 'active',
+        effectiveTo: LAST,
+        scheduledWithdrawal: { lastDay: LAST, reason: '月底搬家' },
+      });
+      expect(await orderedMeals()).toEqual([day, d(3), d(8), d(10)]);
+      expect((await invoiceOf(id)).total).toBe(4000);
+      expect((await invoiceOf(mealBill)).total).toBe(80);
+      // 再打開就是原本的預定
+      expect((await quote(e)).data).toMatchObject({
+        lastDay: LAST,
+        scheduled: { lastDay: LAST, reason: '月底搬家', due: false },
+      });
+      // 還沒到的日期不能直接算帳
+      expect(await withdraw(e, { lastDay: LAST })).toMatchObject({ status: 400, error: 'future' });
+    });
+
+    it('擋：不是未來、晚於班級結束日、沒有財務管理', async () => {
+      const e = await term();
+      expect(await schedule(e, { lastDay: day })).toMatchObject({
+        status: 400,
+        error: 'not-future',
+      });
+      await q('update classes set end_date = $2 where id = $1', [
+        fx.math,
+        addDaysToDateString(day, 5),
+      ]);
+      try {
+        expect((await quote(e)).data.maxDay).toBe(addDaysToDateString(day, 5));
+        expect(await schedule(e)).toMatchObject({ status: 400, error: 'too-late' });
+      } finally {
+        await q('update classes set end_date = null where id = $1', [fx.math]);
+      }
+      ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
+      expect(await schedule(e)).toMatchObject({ status: 403 });
+      expect(await cancel(e)).toMatchObject({ status: 403 });
+      expect(await rowOf(e)).toMatchObject({ effectiveTo: null, scheduledWithdrawal: null });
+      // 只有財務管理就夠，不用學生管理
+      ctx.permissions = ['manage_finance'];
+      expect(await schedule(e)).toMatchObject({ status: 200 });
+      expect((await cancel(e)).status).toBe(200);
+    });
+
+    it('只管別校或沒被指派分校的：定不了、取消不了，404', async () => {
+      const e = await term();
+      expect(await schedule(e)).toMatchObject({ status: 200 });
+      try {
+        for (const scope of [['00000000-0000-4000-8000-0000000000ff'], []]) {
+          ctx.campusScope = scope;
+          expect((await schedule(e, { lastDay: addDaysToDateString(day, 3) })).status).toBe(404);
+          expect((await cancel(e)).status).toBe(404);
+        }
+        ctx.campusScope = [fx.campus];
+        expect(await rowOf(e)).toMatchObject({ effectiveTo: LAST });
+        expect((await cancel(e)).status).toBe(200);
+      } finally {
+        ctx.campusScope = null;
+      }
+    });
+
+    it('改日期、取消預定：結束日還原；預定期間開的學費只算到那天，會提醒補收', async () => {
+      const e = await term();
+      const original = addDaysToDateString(day, 90);
+      await q('update enrollments set effective_to = $2 where id = $1', [e, original]);
+      expect(await cancel(e)).toMatchObject({ status: 400, error: 'no-plan' });
+      expect(await schedule(e)).toMatchObject({ status: 200 });
+      await termBill(e, 1000);
+      const later = addDaysToDateString(day, 20);
+      const sooner = addDaysToDateString(day, 3);
+      expect(await schedule(e, { lastDay: sooner })).toMatchObject({
+        data: { shortBilledTo: null },
+      });
+      expect(await schedule(e)).toMatchObject({ data: { shortBilledTo: null } });
+      await termBill(e, 1000);
+      expect(await schedule(e, { lastDay: later })).toMatchObject({
+        data: { shortBilledTo: LAST },
+      });
+      expect(await rowOf(e)).toMatchObject({ effectiveTo: later });
+      // 往前改再取消：更早那次預定少開的還是要提醒
+      await schedule(e, { lastDay: sooner });
+      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: LAST } });
+      expect(await rowOf(e)).toEqual({
+        status: 'active',
+        effectiveTo: original,
+        scheduledWithdrawal: null,
+      });
+    });
+
+    it('預定期間沒開過帳單、或開了又作廢：取消不用補收', async () => {
+      const e = await term();
+      await termBill(e, 4000);
+      await schedule(e);
+      const wrong = await termBill(e, 1000);
+      await q(
+        `update invoices set voided_at = now(), voided_by = $2, void_reason = '開錯' where id = $1`,
+        [wrong, ctx.userId],
+      );
+      expect(await cancel(e)).toMatchObject({ status: 200, data: { shortBilledTo: null } });
+    });
+
+    it('那天過了：自動退班、通知管得到這間分校的財務管理；再跑一次不重複', async () => {
+      const other = await one("insert into campuses (org_id, name) values ($1, '別的分校')", [
+        ctx.orgId,
+      ]);
+      // 只管別間分校的財務管理：不通知
+      const [limited] = await q<{ user_id: string }>(
+        `select user_id from user_roles where role = 'admin' and permissions ? 'manage_finance'
+            and not permissions ? '*' and not permissions ? 'all_campuses' and ${SEED_ADMIN_USER}
+          order by user_id limit 1`,
+      );
+      expect(limited).toBeDefined();
+      // 管這間分校、但沒有財務管理：也不通知
+      const [clerk] = await q<{ user_id: string }>(
+        `select user_id from user_roles where role = 'admin' and not permissions ? 'manage_finance'
+            and not permissions ? '*' and ${SEED_ADMIN_USER} order by user_id limit 1`,
+      );
+      expect(clerk).toBeDefined();
+      for (const [user, campus] of [
+        [ctx.userId, fx.campus],
+        [limited!.user_id, other],
+        [clerk!.user_id, fx.campus],
+      ]) {
+        const staff = await one(
+          "insert into staff (org_id, user_id, status, display_name) values ($1, $2, 'active', '管理員')",
+          [ctx.orgId, user],
+        );
+        await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [
+          staff,
+          campus,
+        ]);
+      }
+      const e = await term();
+      await schedule(e);
+      expect(await runDue(LAST)).toBe(0);
+      expect((await rowOf(e)).status).toBe('active');
+
+      expect(await runDue(AFTER)).toBe(1);
+      expect(await rowOf(e)).toEqual({
+        status: 'withdrawal',
+        effectiveTo: LAST,
+        scheduledWithdrawal: { lastDay: LAST, reason: '月底搬家' },
+      });
+      expect(await runDue(AFTER)).toBe(0);
+      const sent = await q<{ user_id: string; kind: string; payload: { url: string } }>(
+        'select user_id, kind::text, payload from notifications where org_id = $1',
+        [ctx.orgId],
+      );
+      expect(sent.map((n) => [n.user_id, n.kind, n.payload.url])).toEqual([
+        [ctx.userId, 'withdrawal_due', `/admin/students/${fx.student}`],
+      ]);
+    });
+
+    it('最後上課日當天不退，隔天才退；結束日比預定的早也一樣', async () => {
+      const e = await term();
+      await schedule(e);
+      await q('update enrollments set effective_to = $2 where id = $1', [
+        e,
+        addDaysToDateString(day, 2),
+      ]);
+      expect(await runDue(LAST)).toBe(0);
+      expect(await statusOf('enrollments', e)).toBe('active');
+      await runDue(AFTER);
+      expect(await statusOf('enrollments', e)).toBe('withdrawal');
+    });
+
+    it('那天過了、排程還沒跑：不能取消，預定還在', async () => {
+      const e = await term();
+      await schedule(e);
+      goAfter();
+      expect(await cancel(e)).toMatchObject({ status: 400, error: 'closed' });
+      expect(await rowOf(e)).toEqual({
+        status: 'active',
+        effectiveTo: LAST,
+        scheduledWithdrawal: { lastDay: LAST, reason: '月底搬家' },
+      });
+    });
+
+    it('算帳：預定前開的照整期算、預定後開的照開到那天算；開過帳的餐這時才扣；算完就結掉', async () => {
+      const e = await term();
+      // 這期五堂：20、10、5 天前，5 天後，20 天後（退班之後）
+      await mark(fx.math, addDaysToDateString(day, 20), 'on_leave');
+      await q("update attendance_records set status = 'present' where org_id = $1", [ctx.orgId]);
+      await q(
+        `delete from attendance_records r using events ev
+          where ev.id = r.event_id and r.org_id = $1 and ev.event_date > $2`,
+        [ctx.orgId, LAST],
+      );
+      const before = await termBill(e, 5000);
+      const mealBill = await bill([['meal', 80, null]]);
+      const [item] = await itemsOf(mealBill);
+      const mealDay = addDaysToDateString(day, 9);
+      await meal(mealDay, item!.id);
+      await schedule(e);
+      const during = await termBill(e, 4000);
+      await runDue(AFTER);
+
+      goAfter();
+      const { data } = await quote(e);
+      expect(data).toMatchObject({ lastDay: LAST, maxDay: AFTER, scheduled: { due: true } });
+      expect(
+        data.open.map((i: { id: string; usage: object; usedAmount: number }) => [
+          i.id,
+          i.usage,
+          i.usedAmount,
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          [before, { used: 4, total: 5, unit: 'session' }, 4000],
+          [during, { used: 4, total: 4, unit: 'session' }, 4000],
+        ]),
+      );
+      expect(data.meals).toEqual([{ date: mealDay, unitPrice: 80, invoiceId: mealBill }]);
+      expect(await cancel(e)).toMatchObject({ status: 400, error: 'closed' });
+
+      expect(
+        await withdraw(e, {
+          lastDay: LAST,
+          invoices: [
+            { id: before, choice: 'used', charge: 4000 },
+            { id: during, choice: 'used', charge: 4000 },
+          ],
+          cancelMeals: [mealDay],
+        }),
+      ).toMatchObject({ status: 200, data: { due: 8000 } });
+      expect((await invoiceOf(before)).total).toBe(4000);
+      expect((await invoiceOf(mealBill)).total).toBe(0);
+      expect(await rowOf(e)).toEqual({
+        status: 'withdrawal',
+        effectiveTo: LAST,
+        scheduledWithdrawal: null,
+      });
+      expect(await quote(e)).toMatchObject({ status: 400, error: 'closed' });
+    });
+
+    it('排程正要退班時剛好把日期往後改：照新的日期，不退', async () => {
+      const e = await term();
+      await schedule(e);
+      const clerk = await pool!.connect();
+      try {
+        await clerk.query('begin');
+        await clerk.query('select 1 from enrollments where id = $1 for update', [e]);
+        const due = runDue(AFTER);
+        await new Promise((done) => setTimeout(done, 300));
+        await clerk.query(
+          'update enrollment_withdrawal_plans set ended_at = now() where enrollment_id = $1',
+          [e],
+        );
+        await clerk.query('update enrollments set effective_to = $2 where id = $1', [
+          e,
+          addDaysToDateString(day, 30),
+        ]);
+        await clerk.query('commit');
+        expect(await due).toBe(0);
+      } finally {
+        await clerk.query('rollback').catch(() => undefined);
+        clerk.release();
+      }
+      expect(await statusOf('enrollments', e)).toBe('active');
+    });
+
+    it('有預定的提早退班：預定一起結掉', async () => {
+      const e = await term();
+      await schedule(e);
+      expect(await withdraw(e, { lastDay: day })).toMatchObject({ status: 200 });
+      expect(await rowOf(e)).toEqual({
+        status: 'withdrawal',
+        effectiveTo: day,
+        scheduledWithdrawal: null,
+      });
+      expect(await runDue(AFTER)).toBe(0);
+    });
   });
 });

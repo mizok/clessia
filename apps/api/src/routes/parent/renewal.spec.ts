@@ -104,7 +104,7 @@ const enrollment = (id: string, classId: string, over: Row = {}) => ({
   status: 'active',
   billing_mode: 'period',
   class_id: classId,
-  effective_from: '2026-09-01',
+  billable_from: '2026-09-01',
   effective_to: null,
   agreed_amount: null,
   fee_templates: { amount: 18100 },

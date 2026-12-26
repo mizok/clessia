@@ -492,7 +492,7 @@ describe('ClassDetailPage', () => {
       WithdrawDialogComponent,
       expect.objectContaining({ data: { enrollment: e } }),
     );
-    expect(withdraw({ due: 2000, refund: 500 })).toBe(1);
+    expect(withdraw({ kind: 'withdrawn', due: 2000, refund: 500 })).toBe(1);
     expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
       expect.objectContaining({
         summary: '已退班',
@@ -611,25 +611,47 @@ describe('ClassDetailPage', () => {
     it.each([
       ['active', ['停權', '退班']],
       ['suspended', ['恢復在學', '退班']],
-    ])('%s：停權、恢復、退班要財務管理，沒有的看不到；移除照常（R23、R47）', (status, money) => {
-      const page = component as unknown as {
-        selectedEnrollment: { set: (v: unknown) => void };
-        actionMenuItems: () => { label?: string }[];
+    ])(
+      '%s：停權、恢復、計費設定、退班要財務管理，沒有的看不到；移除照常（R23、R36、R47）',
+      (status, money) => {
+        const page = component as unknown as {
+          selectedEnrollment: { set: (v: unknown) => void };
+          actionMenuItems: () => { label?: string }[];
+        };
+        const labels = () => {
+          page.selectedEnrollment.set({ id: 'e1', status });
+          return page
+            .actionMenuItems()
+            .map((i) => i.label)
+            .filter(Boolean);
+        };
+        expect(labels()).toEqual([money[0], '計費設定', money[1], '移除']);
+        hasPermission.mockImplementation((p) => p !== 'manage_finance');
+        try {
+          expect(labels()).toEqual(['移除']);
+        } finally {
+          hasPermission.mockImplementation(() => true);
+        }
+      },
+    );
+
+    it('預定退班的人停權：確認框先講那天照樣退班；沒預定的不寫（#3405）', () => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(undefined) } as never);
+      const message = (scheduledWithdrawal: unknown) => {
+        open.mockClear();
+        (component as unknown as { confirmSuspend(e: unknown): void }).confirmSuspend({
+          id: 'e1',
+          studentName: '甲',
+          scheduledWithdrawal,
+        });
+        return (open.mock.calls[0]![1] as { data: { message: string } }).data.message;
       };
-      const labels = () => {
-        page.selectedEnrollment.set({ id: 'e1', status });
-        return page
-          .actionMenuItems()
-          .map((i) => i.label)
-          .filter(Boolean);
-      };
-      expect(labels()).toEqual([money[0], '計費設定', money[1], '移除']);
-      hasPermission.mockImplementation((p) => p !== 'manage_finance');
-      try {
-        expect(labels()).toEqual(['計費設定', '移除']);
-      } finally {
-        hasPermission.mockImplementation(() => true);
-      }
+      expect(message(null)).toBe('確定要停權「甲」嗎？請填寫停權原因。');
+      expect(message({ lastDay: '2027-01-31', reason: '搬家' })).toBe(
+        '確定要停權「甲」嗎？他已經預定上到 1/31，停權後還是那天退班。請填寫停權原因。',
+      );
     });
 
     it('確認框寫每張帳單的金額；最後一班且有卡多一行', () => {

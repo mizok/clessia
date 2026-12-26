@@ -1,11 +1,35 @@
 import type { DialogService } from 'primeng/dynamicdialog';
 import { EMPTY, filter, map, type Observable } from 'rxjs';
 
+import { shortDate } from '@shared/utils/schedule-effective.util';
 import {
   WithdrawDialogComponent,
   type WithdrawResult,
   type WithdrawTarget,
 } from './withdraw-dialog.component';
+
+const SUMMARY: Record<WithdrawResult['kind'], string> = {
+  withdrawn: '已退班',
+  scheduled: '已預定退班',
+  cancelled: '已取消預定退班',
+};
+
+/** 存成之後還要記得做的事 */
+function nextSteps(result: WithdrawResult): string[] {
+  if (result.kind === 'withdrawn') {
+    const { due, refund } = result;
+    return [
+      due > 0 ? `還要收 ${due.toLocaleString('en-US')} 元` : '',
+      refund > 0 ? `可以退 ${refund.toLocaleString('en-US')} 元，請到帳單記退費` : '',
+    ].filter(Boolean);
+  }
+  return [
+    result.kind === 'scheduled' ? `上到 ${shortDate(result.lastDay)}，帳單先不動` : '',
+    result.shortBilledTo
+      ? `預定期間開的學費只算到 ${shortDate(result.shortBilledTo)}，請到帳單補收`
+      : '',
+  ].filter(Boolean);
+}
 
 /** 開退班視窗（#3300）。退成了才發一次、帶要給人看的那句；重抓與放哪裡由各畫面決定 */
 export function openWithdrawal(
@@ -25,16 +49,12 @@ export function openWithdrawal(
   });
   return (ref?.onClose ?? EMPTY).pipe(
     filter((result: WithdrawResult | undefined) => result !== undefined),
-    map(({ due, refund }) => {
-      const next = [
-        due > 0 ? `還要收 ${due.toLocaleString('en-US')} 元` : '',
-        refund > 0 ? `可以退 ${refund.toLocaleString('en-US')} 元，請到帳單記退費` : '',
-      ].filter(Boolean);
-      return {
-        severity: 'success' as const,
-        summary: '已退班',
-        detail: [`${enrollment.studentName}・${enrollment.className}`, ...next].join('。'),
-      };
-    }),
+    map((result) => ({
+      severity: 'success' as const,
+      summary: SUMMARY[result.kind],
+      detail: [`${enrollment.studentName}・${enrollment.className}`, ...nextSteps(result)].join(
+        '。',
+      ),
+    })),
   );
 }

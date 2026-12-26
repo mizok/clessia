@@ -825,6 +825,33 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect((await state(fx.invoice)).total).toBe(3500);
   });
 
+  it('改過計費方式、舊包已收掉：舊帳單退不了堂；新包只算改回之後上的（8 堂用 3 → 月繳 → 買 8 用 2 → 最多退 6）', async () => {
+    // 11/2、11/4、11/6 用舊包上了 3 堂，11/7 改月繳收掉舊包、又改回堂數制買新包；之後 11/9、11/11 上了 2 堂
+    const fx = await setupPack({ packs: [[8, 4000]], paid: 0, present: 5 });
+    await q(`update session_packs set closed_on = '2026-11-07' where id = $1`, [fx.packs[0]]);
+    await q(`update enrollments set billing_from = '2026-11-07' where id = $1`, [fx.enrollment]);
+    const fresh = await one(
+      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+       values ($1, $2, '2026-11-07', '2026-11-17', $3)`,
+      [ctx.orgId, ctx.student, ctx.userId],
+    );
+    const item = await one(
+      `insert into invoice_items (invoice_id, type, amount, enrollment_id) values ($1, 'session_pack', 4000, $2)`,
+      [fresh, fx.enrollment],
+    );
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, invoice_item_id, purchased_at)
+       values ($1, $2, 8, $3, '2026-11-07T09:00:00+08:00')`,
+      [ctx.orgId, fx.enrollment, item],
+    );
+    const base = { reason: 'sessions' as const, enrollmentId: fx.enrollment, amount: 500 };
+    expect((await options(fx.invoice))!.packRemaining).toBe(0);
+    expect(await plan(fx.invoice, { ...base, packCount: 1 })).toBe('pack-exceeds');
+    expect((await options(fresh))!.packRemaining).toBe(6);
+    expect(await plan(fresh, { ...base, packCount: 7 })).toBe('pack-exceeds');
+    expect(await plan(fresh, { ...base, packCount: 6 })).toMatchObject({ lowerBy: 500 });
+  });
+
   it('堂數制作廢重開：少收照抄（跟著那一包），新單一樣減', async () => {
     const fx = await setupPack({
       packs: [[8, 4000]],

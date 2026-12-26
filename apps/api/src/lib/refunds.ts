@@ -298,24 +298,30 @@ async function planSessions(
 export const pickable = (s: InvoiceSession): boolean =>
   s.waiver === null;
 
-/** 這張帳單上這班的堂數包，還剩幾堂可退（先買的先用；從最後買的那包收回，所以倒過來排） */
+/**
+ * 這張帳單上這班的堂數包，還剩幾堂可退（先買的先用；從最後買的那包收回，所以倒過來排）。
+ * 改成月繳、期繳而收掉的包不算、出勤從改回堂數制那天算起（#3373，同 withdraw-settlement packConsumption）
+ */
 async function packCandidates(
   db: Queryable,
   orgId: string,
   invoiceId: string,
   enrollmentId: string,
+  today: string,
 ) {
   const { rows } = await db.query(
     `select sp.id, sp.purchased_count, sp.released_count, sp.invoice_item_id,
             ii.invoice_id = $3::uuid as on_this,
-            e.class_id, e.student_id, c.leave_deducts_session
+            e.class_id, e.student_id, c.leave_deducts_session,
+            case when e.billing_mode = 'session_pack' then e.billing_from::text end as since
        from public.session_packs sp
        join public.enrollments e on e.id = sp.enrollment_id
        join public.classes c on c.id = e.class_id
        left join public.invoice_items ii on ii.id = sp.invoice_item_id
       where sp.org_id = $1::uuid and sp.enrollment_id = $2::uuid
+        and (sp.closed_on is null or sp.closed_on > $4::date)
       order by sp.purchased_at, sp.created_at, sp.id`,
-    [orgId, enrollmentId, invoiceId],
+    [orgId, enrollmentId, invoiceId, today],
   );
   const packs = rows as Array<{
     id: string;
@@ -326,6 +332,7 @@ async function packCandidates(
     class_id: string;
     student_id: string;
     leave_deducts_session: boolean;
+    since: string | null;
   }>;
   if (packs.length === 0) return [];
   const first = packs[0]!;
@@ -333,6 +340,7 @@ async function packCandidates(
     orgId,
     classId: first.class_id,
     studentId: first.student_id,
+    since: first.since,
   });
   // 先買的先用：用掉的從最早那包扣起，剩下的從最後買的那包收回
   let used = countDeductedSessions(statuses, first.leave_deducts_session);
@@ -354,11 +362,12 @@ async function planPack(
     enrollmentId: string;
     count: number;
     amount: number;
+    today: string;
   },
 ): Promise<RefundPlan | RefundError> {
   const { orgId, invoiceId, head, enrollmentId, count, amount } = input;
   if (!Number.isInteger(count) || count <= 0) return 'pack-count-required';
-  const candidates = await packCandidates(db, orgId, invoiceId, enrollmentId);
+  const candidates = await packCandidates(db, orgId, invoiceId, enrollmentId, input.today);
   if (count > candidates.reduce((n, p) => n + p.left, 0)) return 'pack-exceeds';
   let need = count;
   const takes: Array<{ id: string; take: number }> = [];
@@ -713,7 +722,7 @@ export async function refundOptions(
       }));
   }
   if (picked?.pack) {
-    const candidates = await packCandidates(db, orgId, invoiceId, picked.id);
+    const candidates = await packCandidates(db, orgId, invoiceId, picked.id, input.today);
     packRemaining = candidates.reduce((n, p) => n + p.left, 0);
   }
   const feeLeft = picked
