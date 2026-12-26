@@ -222,7 +222,7 @@ run('開帳時記下堂數與時間（#3501）', () => {
     const c = await klass(SEP);
     expect(await preview(c, '2026-10-01')).toEqual({
       amount: 10000,
-      note: '依剩餘堂數折算：這期 12 堂中上 8 堂，15,000 × 8 ÷ 12 ＝ 10,000',
+      note: '依剩餘堂數折算：這期 12 堂（其中 8 堂還沒排，照固定課表數）中上 8 堂，15,000 × 8 ÷ 12 ＝ 10,000',
     });
     const first = await enroll(c, '2026-10-01');
     expect(await billed(first.enrollmentId)).toEqual([{ amount: 10000, sessions: 8, fresh: true }]);
@@ -262,7 +262,7 @@ run('開帳時記下堂數與時間（#3501）', () => {
     ]) {
       expect(await preview(await klass(dates), '2026-10-01')).toMatchObject({
         amount: 10000,
-        note: expect.stringContaining('這期 12 堂中上 8 堂'),
+        note: expect.stringMatching(/這期 12 堂.*中上 8 堂/),
       });
     }
     // 還沒排到的日子照那天有效的時段：11/1 起一週兩次 → 4＋4＋8，10/1 起 12 堂
@@ -296,7 +296,7 @@ run('開帳時記下堂數與時間（#3501）', () => {
     );
     expect(await preview(c, '2026-10-01')).toMatchObject({
       amount: 12000,
-      note: expect.stringContaining('這期 10 堂中上 8 堂'),
+      note: expect.stringMatching(/這期 10 堂.*中上 8 堂/),
     });
   });
 
@@ -337,10 +337,68 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect((await preview(c, '2026-10-01')).amount).toBe(11250);
   });
 
-  it('整期都還沒排課（含只排到期初以前）：照原本退回按天，堂數留空', async () => {
+  /** 把固定課表收在這天（null＝整份刪掉） */
+  const slotsUntil = (classId: string, date: string | null) =>
+    date
+      ? q('update schedules set effective_to = $2 where class_id = $1', [classId, date])
+      : q('delete from schedules where class_id = $1', [classId]);
+
+  it('後面 7 天以上沒設固定課表：整班這期照天數、堂數留空；缺不到 7 天照堂數', async () => {
+    const c = await klass(SEP);
+    await slotsUntil(c, '2026-09-30');
+    expect(await preview(c, '2026-10-01')).toEqual({
+      amount: 10714,
+      note: '後面的課還沒排，照天數算：84 天中讀 60 天，15,000 × 60 ÷ 84 ＝ 10,714',
+    });
+    const late = await enroll(c, '2026-10-01');
+    expect(await billed(late.enrollmentId)).toEqual([
+      { amount: 10714, sessions: null, fresh: true },
+    ]);
+    const whole = await reading(c, '2026-09-07');
+    expect((await post('/api/billing-runs', { billingPeriodId: fx.period })).status).toBe(200);
+    expect(await billed(whole)).toEqual([{ amount: 15000, sessions: null, fresh: true }]);
+
+    // 期末 11/29：課表到 11/22 → 缺 7 天，照天數；到 11/23 → 缺 6 天，照堂數
+    await slotsUntil(c, '2026-11-22');
+    expect((await preview(c, '2026-10-01')).amount).toBe(10714);
+    await slotsUntil(c, '2026-11-23');
+    expect((await preview(c, '2026-10-01')).amount).toBe(10000);
+    // 班 9/30 結束：後面本來就沒課，不算缺
+    await slotsUntil(c, '2026-09-30');
+    await q("update classes set end_date = '2026-09-30' where id = $1", [c]);
+    expect((await preview(c, '2026-09-15')).amount).toBe(7500);
+  });
+
+  it('整期都還沒排課、有固定課表（含只排到期初以前）：照課表 12 堂中 8 堂，三條路同數', async () => {
     for (const dates of [[], ['2026-08-24', '2026-08-31']]) {
-      const r = await enroll(await klass(dates), '2026-10-01');
-      // 84 天中讀 60 天
+      const c = await klass(dates);
+      expect(await preview(c, '2026-10-01')).toEqual({
+        amount: 10000,
+        note: '依剩餘堂數折算：這期 12 堂（其中 12 堂還沒排，照固定課表數）中上 8 堂，15,000 × 8 ÷ 12 ＝ 10,000',
+      });
+      const first = await enroll(c, '2026-10-01');
+      const late = await reading(c, '2026-10-01');
+      expect((await post('/api/billing-runs', { billingPeriodId: fx.period })).status).toBe(200);
+      for (const id of [first.enrollmentId, late]) {
+        expect(await billed(id)).toEqual([{ amount: 10000, sessions: 8, fresh: true }]);
+      }
+    }
+    // 班 9/21 才開始：10 堂中 8 堂
+    const later = await klass([]);
+    await q("update classes set start_date = '2026-09-21' where id = $1", [later]);
+    expect((await preview(later, '2026-10-01')).amount).toBe(12000);
+  });
+
+  it('整期沒課也沒課表、或排過這期刻意一堂都沒有：照天數，堂數留空', async () => {
+    const none = await klass([]);
+    await slotsUntil(none, null);
+    const skipped = await klass([]);
+    await q("update classes set sessions_through = '2026-11-29' where id = $1", [skipped]);
+    for (const c of [none, skipped]) {
+      expect((await preview(c, '2026-10-01')).note).toBe(
+        '這段期間還沒排課，依剩餘天數折算：84 天中讀 60 天，15,000 × 60 ÷ 84 ＝ 10,714',
+      );
+      const r = await enroll(c, '2026-10-01');
       expect(await billed(r.enrollmentId)).toEqual([
         { amount: 10714, sessions: null, fresh: true },
       ]);
