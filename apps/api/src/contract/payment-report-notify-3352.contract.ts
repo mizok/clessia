@@ -428,13 +428,17 @@ run('R25 繳費三種通知（#3352）', () => {
     // 多收 500 再退 500：退完仍繳清，不碰 #3297 的「退完還欠要選去向」
     await pay(inv, { amount: 1500 });
     expect(await count()).toBe(before);
+    // 退費走先問原因那支（#3434）：退多繳的，先試算、送出帶看到的應收已繳
+    const seen = (await (
+      await call('admin', 'POST', `/api/invoices/${inv}/refunds/preview`, { reason: 'overpaid' })
+    ).json()) as { data: { total: number; netPaid: number; refund: number } };
+    expect(seen.data.refund).toBe(500);
     expect(
       (
-        await call('admin', 'POST', `/api/invoices/${inv}/payments`, {
-          kind: 'refund',
-          amount: 500,
+        await call('admin', 'POST', `/api/invoices/${inv}/refunds`, {
+          reason: 'overpaid',
           method: 'cash',
-          note: '多收退回',
+          expected: { total: seen.data.total, netPaid: seen.data.netPaid },
         })
       ).status,
     ).toBe(201);
