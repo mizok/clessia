@@ -41,13 +41,11 @@ import { summarizeInvoices } from '../lib/invoice-summary';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { lastContactAtByStudent } from '../lib/last-contact';
 import { pendingReportInvoiceIds, pendingReportsByInvoice } from '../lib/payment-reports';
+import { hasPermission } from '../lib/permissions';
+import { REMOVAL_BLOCK_MESSAGE } from '../lib/remove-enrollment';
+import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
-import {
-  invoiceTotals,
-  isOpenInvoice,
-  voidBlockReason,
-  type InvoiceStatus,
-} from '../lib/invoice-status';
+import { isOpenInvoice, type InvoiceStatus, type VoidBlockReason } from '../lib/invoice-status';
 
 /**
  * 帳單、明細、收款、催繳。
@@ -1275,6 +1273,19 @@ app.openapi(
   },
 );
 
+interface ItemWithEnrollment {
+  readonly id: string;
+  readonly enrollment_id: string | null;
+  readonly enrollments: { readonly status: string } | null;
+}
+
+/** 刪掉這筆之後，這張帳單上還有沒有同一筆待繳費報名的明細 */
+function leavesPendingUnbilled(items: readonly ItemWithEnrollment[], itemId: string): boolean {
+  const target = items.find((item) => item.id === itemId);
+  if (target?.enrollments?.status !== 'pending_payment') return false;
+  return !items.some((i) => i.id !== itemId && i.enrollment_id === target.enrollment_id);
+}
+
 app.openapi(
   createRoute({
     method: 'delete',
@@ -1289,7 +1300,7 @@ app.openapi(
       },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '帳單已作廢，或是試聽明細',
+        description: '帳單已作廢、試聽明細，或待繳費報名的學費',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1300,7 +1311,11 @@ app.openapi(
     const userId = c.get('userId');
     const { id, itemId } = c.req.valid('param');
 
-    const invoice = await findScopedInvoice(c, id, 'id, voided_at');
+    const invoice = await findScopedInvoice(
+      c,
+      id,
+      'id, voided_at, invoice_items(id, enrollment_id, enrollments(status))',
+    );
 
     if (!invoice) {
       return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
@@ -1317,6 +1332,18 @@ app.openapi(
     if ((item as { type?: string } | null)?.type === 'trial') {
       return c.json(
         { error: '試聽明細跟著試聽走，要改請到申請頁改安排或取消', code: 'TRIAL_ITEM' },
+        409,
+      );
+    }
+
+    // 待繳費的報名只能靠收這張的錢轉正式：刪掉學費就沒有單可收了（#3296）
+    const target = invoice['invoice_items'] as ItemWithEnrollment[] | null;
+    if (leavesPendingUnbilled(target ?? [], itemId)) {
+      return c.json(
+        {
+          error: '這筆是待繳費報名的學費，不能單獨刪掉。請作廢這張帳單，再選重開一張或他不報了',
+          code: 'PENDING_ENROLLMENT',
+        },
         409,
       );
     }
@@ -1367,6 +1394,20 @@ async function afterPaymentRecorded(
     },
     wu,
   );
+  await afterActivated(c, invoiceId, r, { via: 'payment', paymentId: r.paymentId });
+}
+
+/** 報名轉正式、申請完成之後交易外的事；收款與重開 0 元單（#3296）共用 */
+async function afterActivated(
+  c: Context<AppEnv>,
+  invoiceId: string,
+  r: { activated: readonly ActivatedRow[]; completed: readonly ChangedRow[] },
+  via: { via: 'payment'; paymentId: string } | { via: 'zero_invoice' },
+): Promise<void> {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const userId = c.get('userId');
+  const wu = waitUntilFrom(c);
   // 「這個學生什麼時候轉正式」查得到：報名、申請各自一列
   logAuditMany(
     supabase,
@@ -1378,8 +1419,7 @@ async function afterPaymentRecorded(
       details: {
         before: { status: 'pending_payment' },
         after: { status: 'active' },
-        via: 'payment',
-        paymentId: r.paymentId,
+        ...via,
       },
     },
     r.activated.map((e) => ({
@@ -1395,7 +1435,7 @@ async function afterPaymentRecorded(
       userId,
       resourceType: 'enrollment_request',
       action: 'complete',
-      details: { via: 'payment', paymentId: r.paymentId, invoice_id: invoiceId },
+      details: { ...via, invoice_id: invoiceId },
     },
     r.completed.map((q) => ({
       resourceId: q.id,
@@ -1722,28 +1762,9 @@ app.openapi(
 // （ALREADY_VOIDED 那條路也跑一次，where 只挑這張帳單的 item，冪等）。
 // ============================================================
 
-/** 解除這張帳單餐費明細的蓋章，回解了幾筆 */
-async function releaseMealStamps(
-  supabase: AppEnv['Variables']['supabase'],
-  orgId: string,
-  items: Array<{ id: string; type: string }>,
-): Promise<number> {
-  const mealItemIds = items.filter((item) => item.type === 'meal').map((item) => item.id);
-  if (mealItemIds.length === 0) return 0;
-
-  const { data } = await inOrg(
-    supabase
-      .from('meal_records')
-      .update({ invoice_item_id: null })
-      .in('invoice_item_id', mealItemIds),
-    orgId,
-  ).select('id');
-
-  return (data ?? []).length;
-}
-
 /** 前置檢查失敗時給行政看的話 —— 要說清楚下一步該做什麼 */
-function voidBlockMessage(code: 'NET_PAID_NONZERO' | 'HAS_SESSION_PACK', netPaid: number): string {
+function voidBlockMessage(code: VoidBlockReason, netPaid: number): string {
+  if (code === 'ALREADY_VOIDED') return '這張帳單已經作廢過了';
   if (code === 'HAS_SESSION_PACK') {
     return '這張帳單的明細連到堂數包 —— 先處理堂數包才能作廢';
   }
@@ -1764,7 +1785,24 @@ app.openapi(
       body: {
         content: {
           'application/json': {
-            schema: z.object({ reason: z.string().trim().min(1).max(500) }),
+            schema: z.object({
+              reason: z.string().trim().min(1).max(500),
+              /** 有待繳費的報名會沒有帳單時必填（#3296）：照原內容重開一張（可改金額），或他不報了 */
+              pending: z
+                .discriminatedUnion('kind', [
+                  z.object({
+                    kind: z.literal('reopen'),
+                    amounts: z
+                      .array(z.object({ itemId: DbUuidSchema, amount: z.number().int() }))
+                      .max(100)
+                      .optional(),
+                    /** 沒給＝沿用原本的繳費期限（逾期就還是逾期）；改的話不能早於今天 */
+                    dueDate: z.string().date().optional(),
+                  }),
+                  z.object({ kind: z.literal('remove') }),
+                ])
+                .optional(),
+            }),
           },
         },
       },
@@ -1772,12 +1810,20 @@ app.openapi(
     responses: {
       200: {
         description: '成功',
-        content: { 'application/json': { schema: z.object({ data: InvoiceSchema }) } },
+        content: {
+          'application/json': {
+            schema: z.object({ data: InvoiceSchema, reopened: InvoiceSchema.nullable() }),
+          },
+        },
       },
       400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      403: {
+        description: '沒有學生管理權限',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '已作廢／淨額不為 0／連到堂數包',
+        description: '已作廢／淨額不為 0／連到堂數包／待繳費的報名還沒選怎麼辦',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '檢查失敗', content: { 'application/json': { schema: ErrorSchema } } },
@@ -1788,68 +1834,98 @@ app.openapi(
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const { id } = c.req.valid('param');
-    const { reason } = c.req.valid('json');
+    const { reason, pending } = c.req.valid('json');
 
     const row = await findScopedInvoice(c, id, INVOICE_SELECT);
-
-    if (!row) {
-      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
-    }
-
-    const invoice = toInvoiceResponse(row as unknown as Record<string, unknown>);
-
-    if (invoice.voidedAt !== null) {
-      await releaseMealStamps(supabase, orgId, invoice.items);
-      return c.json({ error: '這張帳單已經作廢過了', code: 'ALREADY_VOIDED' }, 409);
-    }
-
-    // 堂數包：查不到答案要當成「擋」（fail-closed，跟 enrollment-session-pack-guard 同形狀）
-    let hasSessionPack = false;
-    if (invoice.items.length > 0) {
-      const { count, error } = await supabase
-        .from('session_packs')
-        .select('id', { count: 'exact', head: true })
-        .in(
-          'invoice_item_id',
-          invoice.items.map((item) => item.id),
-        );
-      if (error) {
-        return c.json({ error: '無法確認堂數包，請稍後再試', code: 'CHECK_FAILED' }, 500);
-      }
-      hasSessionPack = (count ?? 0) > 0;
-    }
-
-    const { net } = invoiceTotals(invoice.items, invoice.payments);
-    const blocked = voidBlockReason({ voided: false, netPaid: net, hasSessionPack });
-    if (blocked === 'NET_PAID_NONZERO' || blocked === 'HAS_SESSION_PACK') {
-      return c.json({ error: voidBlockMessage(blocked, net), code: blocked }, 409);
-    }
-
-    // 條件式：只在 voided_at 仍為空時生效 —— 檢查之後被別人先作廢了，這裡回 0 列
-    const { data: updated, error: updateError } = await supabase
-      .from('invoices')
-      .update({ voided_at: new Date().toISOString(), voided_by: userId, void_reason: reason })
-      .eq('id', id)
-      .eq('org_id', orgId)
-      .is('voided_at', null)
-      .select('id');
-
-    if (updateError) {
-      // 檢查之後插進一筆收款：trigger 以淨額 ≠ 0 拒絕。這是業務衝突不是系統錯誤
+    if (!row) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    const before = toInvoiceResponse(row);
+    // 「他不報了」動的是報名：這頁只看 manage_finance，移除報名本身要 manage_students
+    if (
+      pending?.kind === 'remove' &&
+      !hasPermission(c.get('permissions') ?? [], 'manage_students')
+    ) {
       return c.json(
-        {
-          error: '帳單在作廢的同時有變動（例如剛記了一筆收款），請重新整理再試',
-          code: 'VOID_REJECTED',
-        },
-        409,
+        { error: '移除報名需要「學生管理」權限，請改選重開一張', code: 'STUDENTS_REQUIRED' },
+        403,
       );
     }
-    if (!updated || updated.length === 0) {
-      return c.json({ error: '這張帳單已經作廢過了', code: 'ALREADY_VOIDED' }, 409);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '作廢失敗，請稍後再試', code: 'DB_POOL_UNAVAILABLE' }, 500);
+
+    let r: VoidOutcome;
+    try {
+      r = await voidInvoice(pool, {
+        orgId,
+        userId,
+        invoiceId: id,
+        reason,
+        today: getCurrentTaipeiDateString(),
+        choice:
+          pending?.kind === 'reopen'
+            ? {
+                kind: 'reopen',
+                amounts: Object.fromEntries(
+                  (pending.amounts ?? []).map((a) => [a.itemId, a.amount]),
+                ),
+                dueDate: pending.dueDate,
+              }
+            : (pending ?? null),
+      });
+    } catch (err) {
+      console.error('[invoices] void failed', err);
+      return c.json({ error: '作廢失敗，請稍後再試', code: 'SERVER_ERROR' }, 500);
     }
 
-    const mealRecordsReleased = await releaseMealStamps(supabase, orgId, invoice.items);
+    switch (r.status) {
+      case 'not-found':
+        return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+      case 'bad-amounts':
+        return c.json({ error: '重開的金額不對，合計不能小於 0', code: 'BAD_AMOUNTS' }, 400);
+      case 'bad-due-date':
+        return c.json({ error: '繳費期限不能改成今天以前', code: 'BAD_DUE_DATE' }, 400);
+      case 'blocked':
+        return c.json({ error: voidBlockMessage(r.reason, r.net), code: r.reason }, 409);
+      case 'choice-required':
+        return c.json(
+          {
+            error: '這張帳單有還在待繳費的報名，請先選要重開一張還是他不報了',
+            code: 'CHOICE_REQUIRED',
+          },
+          409,
+        );
+      case 'choice-stale':
+        return c.json(
+          { error: '這筆報名剛剛有變動，請關掉視窗重新整理再試', code: 'CHOICE_STALE' },
+          409,
+        );
+      case 'removal-blocked':
+        return c.json(
+          {
+            error:
+              r.reason === 'changed'
+                ? '這筆報名剛剛已經退班或移除，請重新整理'
+                : REMOVAL_BLOCK_MESSAGE[r.reason],
+            code: 'REMOVAL_BLOCKED',
+          },
+          409,
+        );
+    }
 
+    const ids = [id, ...(r.reopened ? [r.reopened.id] : [])];
+    const { data } = await supabase.from('invoices').select(INVOICE_SELECT).in('id', ids);
+    const byId = new Map(
+      ((data ?? []) as unknown as Record<string, unknown>[]).map((d) => [
+        d['id'] as string,
+        toInvoiceResponse(d),
+      ]),
+    );
+    const after = byId.get(id);
+    const reopened = r.reopened ? byId.get(r.reopened.id) : null;
+    if (!after || reopened === undefined) {
+      return c.json({ error: '帳單已處理，但重新讀取失敗，請重新整理', code: 'READ_FAILED' }, 500);
+    }
+
+    const wu = waitUntilFrom(c);
     logAudit(
       supabase,
       {
@@ -1857,15 +1933,105 @@ app.openapi(
         userId,
         resourceType: 'invoice',
         resourceId: id,
-        action: 'invoice.void',
-        details: { reason, total: invoice.total, mealRecordsReleased },
+        action: after.voidedAt ? 'invoice.void' : 'remove_item',
+        details: {
+          reason,
+          total: before.total,
+          mealRecordsReleased: r.mealRecordsReleased,
+          ...(reopened
+            ? {
+                reopenedAs: reopened.invoiceNo,
+                reopenedTotal: reopened.total,
+                amounts: r.reopened?.changes,
+              }
+            : {}),
+        },
       },
-      waitUntilFrom(c),
+      wu,
     );
+    for (const { enrollment, result } of r.removed) {
+      logAudit(
+        supabase,
+        {
+          orgId,
+          userId,
+          resourceType: 'enrollment',
+          resourceId: enrollment.id,
+          resourceName: `${enrollment.studentName}（${enrollment.className}）`,
+          action: 'delete',
+          details: {
+            via: 'invoice.void',
+            reason,
+            invoices: result.invoices.map(({ invoiceNo, action, amount }) => ({
+              invoiceNo,
+              action,
+              amount,
+            })),
+            attendanceCleared: result.attendanceCleared,
+            packsRemoved: result.packsRemoved,
+            requestsCancelled: result.requestsCancelled,
+          },
+        },
+        wu,
+      );
+    }
+    if (r.reopened) await afterActivated(c, r.reopened.id, r.reopened, { via: 'zero_invoice' });
 
-    const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
+    return c.json({ data: after, reopened }, 200);
+  },
+);
 
-    return c.json({ data: toInvoiceResponse(data as unknown as Record<string, unknown>) }, 200);
+// GET /api/invoices/:id/void-preview —— 作廢視窗要不要問「重開一張／他不報了」（#3296）
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/void-preview',
+    tags: ['Invoices'],
+    summary: '作廢前：哪些待繳費的報名會沒有帳單、選「他不報了」會怎樣',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                /** 空的＝不用選 */
+                pending: z.array(
+                  z.object({ id: z.string(), className: z.string(), studentName: z.string() }),
+                ),
+                /** 不能選「他不報了」的原因 */
+                removalBlocked: z.string().nullable(),
+                /** 「他不報了」之後這張單還留著的金額；null＝整張作廢 */
+                remaining: z.number().nullable(),
+                lastClassWithCard: z.boolean(),
+              }),
+            }),
+          },
+        },
+      },
+      404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    if (!(await findScopedInvoice(c, id, 'id'))) {
+      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const { removalBlocked, ...preview } = await previewVoid(pool, c.get('orgId'), id);
+    return c.json(
+      {
+        data: {
+          ...preview,
+          pending: [...preview.pending],
+          removalBlocked: removalBlocked && REMOVAL_BLOCK_MESSAGE[removalBlocked],
+        },
+      },
+      200,
+    );
   },
 );
 

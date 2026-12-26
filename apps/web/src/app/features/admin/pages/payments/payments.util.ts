@@ -228,6 +228,34 @@ export function parentReportBlock(report: InvoiceParentReport): string {
     .join(' · ');
 }
 
+/** 作廢之後的提示（#3296）：重開了、移除了、還是單純作廢 */
+export function voidedToast(result: {
+  readonly data: Pick<Invoice, 'voidedAt' | 'total'>;
+  readonly reopened: Pick<Invoice, 'total'> | null;
+  readonly choice: 'reopen' | 'remove' | null;
+}) {
+  const money = (n: number) => `${n.toLocaleString('en-US')} 元`;
+  if (result.reopened) {
+    const { total } = result.reopened;
+    return {
+      severity: 'success',
+      summary: '已作廢並重開一張',
+      detail:
+        total === 0 ? '新帳單 0 元，報名已經變正式' : `新帳單 ${money(total)}，請跟家長說一聲`,
+    };
+  }
+  if (result.choice === 'remove') {
+    return {
+      severity: 'success',
+      summary: '報名已移除',
+      detail: result.data.voidedAt
+        ? '這張帳單也一起作廢了'
+        : `帳單拿掉這班，還有 ${money(result.data.total)}`,
+    };
+  }
+  return { severity: 'success', summary: '帳單已作廢', detail: '要重新收費請另開一張新帳單' };
+}
+
 /**
  * 收款日早於開立日（補登以前收的錢）：可以存，但先確認一次（擁有者 12-25 R31，#3368）。不早就回 null。
  * 幾張一起收時跟最晚開的那張比；兩個日期跨年才寫年份

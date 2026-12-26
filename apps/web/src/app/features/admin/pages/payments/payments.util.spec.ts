@@ -13,6 +13,7 @@ import {
   parentReportBlock,
   parentReportLine,
   pendingClassesNote,
+  voidedToast,
 } from './payments.util';
 import type { Invoice, InvoiceItem, PaymentRecord } from '@core/invoices.service';
 
@@ -383,5 +384,30 @@ describe('pendingClassesNote（#3295）', () => {
     expect(
       pendingClassesNote({ items: [item('數學A', 'pending_payment'), item('國文C', 'active')] }),
     ).toBeNull();
+  });
+});
+
+describe('voidedToast（#3296）', () => {
+  const data = { voidedAt: '2026-12-25T00:00:00Z', total: 3000 };
+  it('重開：寫新帳單金額；0 元寫已經變正式', () => {
+    expect(voidedToast({ data, reopened: { total: 2500 }, choice: 'reopen' }).detail).toBe(
+      '新帳單 2,500 元，請跟家長說一聲',
+    );
+    expect(voidedToast({ data, reopened: { total: 0 }, choice: 'reopen' }).detail).toBe(
+      '新帳單 0 元，報名已經變正式',
+    );
+  });
+  it('移除：整張作廢，或帳單還留著多少', () => {
+    expect(voidedToast({ data, reopened: null, choice: 'remove' })).toMatchObject({
+      summary: '報名已移除',
+      detail: '這張帳單也一起作廢了',
+    });
+    expect(
+      voidedToast({ data: { voidedAt: null, total: 1200 }, reopened: null, choice: 'remove' })
+        .detail,
+    ).toBe('帳單拿掉這班，還有 1,200 元');
+  });
+  it('單純作廢照舊', () => {
+    expect(voidedToast({ data, reopened: null, choice: null }).summary).toBe('帳單已作廢');
   });
 });

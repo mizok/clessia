@@ -49,7 +49,7 @@ import {
   withdrawalSessions,
   type WithdrawalPlan,
 } from '../lib/withdraw-enrollment';
-import { planRemoval, removeEnrollment, type RemovalBlock } from '../lib/remove-enrollment';
+import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
   CURRENT_ENROLLMENT_STATUSES,
@@ -1634,14 +1634,6 @@ app.openapi(
     return c.json({ results, warnings: [...preconditions.conflicts] }, 200);
   },
 );
-
-/** 移除被擋時的說明；家長回報與帳單調整先處理完還能再移除，另外兩種只能走退班 */
-const REMOVAL_BLOCK_MESSAGE: Record<RemovalBlock, string> = {
-  paid: '這筆報名收過錢，請改用退班或退費',
-  reported: '家長回報已轉帳，請先到帳單確認有沒有收到',
-  attended: '這位學生已經來上過課，請改用退班',
-  adjustment: '拿掉這班後帳單會變成負數，請先到帳單改人工調整的金額',
-};
 
 // GET /api/enrollments/:id/removal —— 移除前的確認框要講的事：能不能移除、哪些帳單會怎樣（#3280）
 app.openapi(
