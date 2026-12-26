@@ -18,8 +18,8 @@ import { addDaysToDateString } from './taipei-date';
 export type PeriodSessionState = 'held' | 'moved' | 'cancelled' | 'made_up' | 'class_ended';
 
 export interface PeriodSession {
-  /** 停課＝停掉那堂；調走＝同一列。「不收」紀錄（session_waivers）寫這個。還沒產生的課是 null（只有 `billableSessions` 會回） */
-  readonly sessionId: string | null;
+  /** 停課＝停掉那堂；調走＝同一列。「不收」紀錄（session_waivers）寫這個 */
+  readonly sessionId: string;
   /** 歸期與分母用 */
   readonly originalDate: string;
   /** 有沒有上到、還沒到。停課已補＝補課那堂；停課沒補、收班取消＝null */
@@ -102,17 +102,21 @@ export async function periodSessions(
   for (const list of out.values()) {
     list.sort(
       (a, b) =>
-        a.originalDate.localeCompare(b.originalDate) ||
-        (a.sessionId ?? '').localeCompare(b.sessionId ?? ''),
+        a.originalDate.localeCompare(b.originalDate) || a.sessionId.localeCompare(b.sessionId),
     );
   }
   return out;
 }
 
+/** 開帳數堂用的一堂：還沒產生的課沒有 id */
+export type CountedSession = Omit<PeriodSession, 'sessionId'> & {
+  readonly sessionId: string | null;
+};
+
 /** 開帳用的一班一期（`billableSessions`） */
 export interface BillableSessions {
   /** 已經產生的課＋照固定課表數的（`sessionId` 是 null） */
-  readonly rows: readonly PeriodSession[];
+  readonly rows: readonly CountedSession[];
   /** 排過一段，但後面 7 天以上沒有固定課表：數不出來，整班這期照天數 */
   readonly openEnded: boolean;
 }
@@ -178,7 +182,7 @@ export async function billableSessions(
       existingKeys: new Set(),
       excludeDates: new Set(),
     });
-    const planned = preview.map((p): PeriodSession => ({
+    const planned = preview.map((p): CountedSession => ({
       sessionId: null,
       originalDate: p.sessionDate,
       actualDate: p.sessionDate,
@@ -286,11 +290,11 @@ const TAIPEI_MIDNIGHT = (date: string) => Date.parse(`${date}T00:00:00+08:00`);
  * 歸期看原本那天（`periodSessions` 已篩）；收不收：照常上、調過課的看實際上課那天，停課與停課已補的看原本那天。
  */
 export function payableSessions(
-  rows: readonly PeriodSession[],
+  rows: readonly CountedSession[],
   enrollment: PayableEnrollment,
   period: DateRange,
   options: PayableOptions = {},
-): Array<PeriodSession & { readonly payable: boolean }> {
+): Array<CountedSession & { readonly payable: boolean }> {
   const { effectiveFrom: from, effectiveTo: to, lastDayUntil, classEndDate } = enrollment;
   // 報名那一刻＝least(created_at, effective_from 當天 00:00)：補登過去日期的用 effective_from（計畫席 12-26）
   const enrolledAt = Math.min(Date.parse(enrollment.createdAt), TAIPEI_MIDNIGHT(from));
@@ -351,7 +355,7 @@ export const billedSessionsOf = (
 
 /** 分母、分子 */
 export function sessionCounts(
-  rows: readonly PeriodSession[],
+  rows: readonly CountedSession[],
   ...args: Parameters<typeof payableSessions> extends [unknown, ...infer R] ? R : never
 ): { readonly total: number; readonly payable: number } {
   return {

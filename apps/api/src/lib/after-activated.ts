@@ -13,7 +13,10 @@ export async function afterActivated(
   c: Context<AppEnv>,
   invoiceId: string,
   r: { activated: readonly ActivatedRow[]; completed: readonly ChangedRow[] },
-  via: { via: 'payment'; paymentId: string } | { via: 'zero_invoice' },
+  via:
+    | { via: 'payment'; paymentId: string }
+    | { via: 'zero_invoice' }
+    | { via: 'refund'; actionId: string },
 ): Promise<void> {
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');
