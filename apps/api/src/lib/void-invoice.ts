@@ -11,8 +11,11 @@ import {
 } from './record-payment';
 import {
   planRemoval,
+  removalMeals,
   removeEnrollmentInTx,
   type RemovalBlock,
+  type RemovalMeal,
+  type RemovalRefusal,
   type RemoveResult,
 } from './remove-enrollment';
 
@@ -62,22 +65,37 @@ export interface VoidPreview {
   /** 選「他不報了」之後這張單還留著的金額（別班、餐費…）；null＝整張作廢 */
   readonly remaining: number | null;
   readonly lastClassWithCard: boolean;
+  /** 選「他不報了」之後那天就沒有課的餐：之後的一起取消，今天的要選（#3494） */
+  readonly meals: readonly RemovalMeal[];
 }
 
 export async function previewVoid(
   db: Queryable,
   orgId: string,
   invoiceId: string,
+  today: string,
 ): Promise<VoidPreview> {
   const pending = await pendingLeftWithoutInvoice(db, orgId, invoiceId);
   // ponytail: 好幾班時逐班問，折扣可能讓「逐班」擋、「一起」其實可以；擋了就先到帳單改調整金額
   const plans = [];
-  for (const e of pending) plans.push(await planRemoval(db, orgId, e.id));
+  for (const e of pending) plans.push(await planRemoval(db, orgId, e.id, today));
+  // 幾班一起算：分開問的話，另一班那天的課會讓餐看起來還要留
+  const meals = await removalMeals(
+    db,
+    orgId,
+    pending.map((e) => e.id),
+    today,
+  );
   const { rows } = await db.query(
-    `select coalesce(sum(amount), 0)::int as total, coalesce(bool_or(type <> 'adjustment'), false) as keeps
-       from public.invoice_items
-      where invoice_id = $1::uuid and (enrollment_id is null or enrollment_id <> all($2::uuid[]))`,
-    [invoiceId, pending.map((e) => e.id)],
+    `select coalesce(sum(ii.amount - off.amount), 0)::int as total,
+            coalesce(bool_or(ii.type <> 'adjustment' and not (off.amount > 0 and ii.amount <= off.amount)), false) as keeps
+       from public.invoice_items ii
+       cross join lateral (
+         select coalesce(sum(m.unit_price), 0)::int as amount from public.meal_records m
+          where m.invoice_item_id = ii.id and m.meal_date = any($3::date[])) off
+      where ii.invoice_id = $1::uuid
+        and (ii.enrollment_id is null or ii.enrollment_id <> all($2::uuid[]))`,
+    [invoiceId, pending.map((e) => e.id), meals.filter((m) => !m.today).map((m) => m.date)],
   );
   const rest = rows[0] as { total: number; keeps: boolean };
   return {
@@ -85,6 +103,7 @@ export async function previewVoid(
     removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
     remaining: pending.length > 0 && rest.keeps ? rest.total : null,
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
+    meals,
   };
 }
 
@@ -96,7 +115,7 @@ export type VoidChoice =
       readonly dueDate?: string;
     }
   /** 他不報了：走移除報名（R18，#3280） */
-  | { readonly kind: 'remove' };
+  | { readonly kind: 'remove'; readonly cancelTodayMeal?: boolean };
 
 export type VoidOutcome =
   | { readonly status: 'not-found' }
@@ -107,7 +126,7 @@ export type VoidOutcome =
   | { readonly status: 'choice-stale' }
   | { readonly status: 'bad-amounts' }
   | { readonly status: 'bad-due-date' }
-  | { readonly status: 'removal-blocked'; readonly reason: RemovalBlock | 'changed' }
+  | { readonly status: 'removal-blocked'; readonly reason: RemovalRefusal }
   | {
       readonly status: 'done';
       readonly mealRecordsReleased: number;
@@ -126,7 +145,7 @@ export type VoidOutcome =
 
 /** 移除做到一半被擋：前面寫的要整筆退回 */
 class RemovalBlocked extends Error {
-  constructor(readonly reason: RemovalBlock | 'changed') {
+  constructor(readonly reason: RemovalRefusal) {
     super(reason);
   }
 }
@@ -199,6 +218,7 @@ export async function voidInvoice(
             enrollmentId: enrollment.id,
             userId,
             today,
+            cancelTodayMeal: choice.cancelTodayMeal,
             reason,
           });
           if (!result.ok) throw new RemovalBlocked(result.reason);

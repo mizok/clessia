@@ -30,4 +30,19 @@ describe('移除報名時帳單怎麼處理（#3280）', () => {
     expect(planInvoices([...items, item('adjustment', -501)], 'e').negative).toBe(true);
     expect(planInvoices([...items, item('adjustment', -500)], 'e').negative).toBe(false);
   });
+
+  it('取消的餐（#3494）：餐取消光了不算還有別的；只有餐費的帳單沒作廢就不列', () => {
+    const off = (amount: number, meals_off: number, over = {}) => ({
+      ...item('meal', amount),
+      meals_off,
+      ...over,
+    });
+    const plan = (items: Parameters<typeof planInvoices>[0]) => planInvoices(items, 'e').invoices;
+    const tuition = item('tuition', 3000, 'e');
+    expect(plan([tuition, off(160, 160)])).toMatchObject([{ action: 'void', amount: 3160 }]);
+    expect(plan([tuition, off(160, 80)])).toMatchObject([{ action: 'trim', amount: 3000 }]);
+    expect(plan([off(80, 80)])).toMatchObject([{ action: 'void', amount: 80 }]);
+    expect(plan([off(160, 80)])).toEqual([]);
+    expect(plan([off(80, 80, { touched: true })])).toEqual([]);
+  });
 });

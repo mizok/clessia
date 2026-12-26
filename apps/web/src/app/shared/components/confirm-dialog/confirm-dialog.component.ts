@@ -4,9 +4,10 @@ import { TextareaModule } from 'primeng/textarea';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
-/** 確認前多問一題，第一個選項是預設 */
+/** 確認前多問一題，第一個選項是預設；`required` 不給預設，沒選不能按主鈕 */
 export interface ConfirmDialogChoice {
   label: string;
+  required?: boolean;
   options: readonly { value: string; label: string; hint: string }[];
 }
 
@@ -39,12 +40,17 @@ export class ConfirmDialogComponent {
   }
 
   protected notes = '';
-  protected readonly choice = signal(this.data.choice?.options[0]?.value);
-  protected readonly choiceHint = computed(
-    () => this.data.choice?.options.find((o) => o.value === this.choice())?.hint,
+  protected readonly choice = signal(
+    this.data.choice?.required ? undefined : this.data.choice?.options[0]?.value,
+  );
+  protected readonly choiceHint = computed(() =>
+    this.choice() === undefined
+      ? '請先選一個'
+      : this.data.choice?.options.find((o) => o.value === this.choice())?.hint,
   );
 
   protected get canAccept(): boolean {
+    if (this.data.choice && this.choice() === undefined) return false;
     if (this.data.requireNotes) return this.notes.trim().length > 0;
     return true;
   }

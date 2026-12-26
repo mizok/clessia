@@ -13,6 +13,7 @@ const NOTHING: VoidPreview = {
   removalBlocked: null,
   remaining: null,
   lastClassWithCard: false,
+  meals: [],
 };
 const PENDING: VoidPreview = {
   ...NOTHING,
@@ -293,6 +294,32 @@ describe('VoidInvoiceDialog', () => {
       type('家長說不報了');
       btn('移除報名').click();
       expect(voidInvoice).toHaveBeenCalledWith('inv-1', '家長說不報了', { kind: 'remove' });
+    });
+
+    it('今天有訂餐：選他不報了才問，沒選不能送；選了帶出去，剩的錢跟著算（#3494）', () => {
+      const { btn, pick, text, type, voidInvoice } = mount(0, ITEMS, undefined, {
+        ...PENDING,
+        remaining: 80,
+        meals: [
+          { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-1' },
+          { date: '2027-03-12', unitPrice: 80, today: false, invoiceId: null },
+        ],
+      });
+      type('家長說不報了');
+      expect(text('void-today-meal')).toBeUndefined();
+      pick('remove');
+      expect(text('void-today-meal')).toContain('今天的餐（80 元）要不要取消？');
+      expect(text('void-remove-hint')).toContain('之後沒有課的餐一起取消：3/12（80 元）');
+      expect(text('void-remove-hint')).toContain('還剩 80 元照收');
+      expect(btn('移除報名').disabled).toBe(true);
+      pick('cancel');
+      expect(text('void-remove-hint')).not.toContain('還剩');
+      expect(btn('移除報名').disabled).toBe(false);
+      btn('移除報名').click();
+      expect(voidInvoice).toHaveBeenCalledWith('inv-1', '家長說不報了', {
+        kind: 'remove',
+        todayMeal: 'cancel',
+      });
     });
 
     it('不能移除時：選項停用並寫原因；沒有學生管理權限也一樣，重開照常', () => {

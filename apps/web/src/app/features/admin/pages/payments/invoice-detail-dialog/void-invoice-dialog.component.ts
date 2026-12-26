@@ -7,6 +7,7 @@ import { TextareaModule } from 'primeng/textarea';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService } from '@core/auth.service';
+import type { TodayMealChoice } from '@core/enrollments.service';
 import {
   invoiceItemLabel,
   InvoicesService,
@@ -16,6 +17,10 @@ import {
   type VoidResult,
 } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
+import {
+  removalMealNotes,
+  todayMealQuestion,
+} from '../../courses/class-detail/removal-message.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
 /** 關窗時帶回詳情：API 結果＋選了哪一個 */
@@ -98,6 +103,32 @@ export interface VoidDialogResult extends VoidResult {
               </label>
             </div>
           </div>
+          @if (choice() === 'remove' && mealQuestion(); as question) {
+            <div class="min-w-0" data-testid="void-today-meal">
+              <p class="m-0 mb-1 text-md font-semibold text-zinc-700" id="void-today-meal-label">
+                {{ question }}
+              </p>
+              <div
+                class="flex flex-wrap gap-2"
+                role="radiogroup"
+                aria-labelledby="void-today-meal-label"
+              >
+                @for (opt of todayMealOptions; track opt.value) {
+                  <label [class]="optionClass">
+                    <input
+                      type="radio"
+                      name="void-today-meal"
+                      class="m-0 mt-1 accent-zinc-900"
+                      [value]="opt.value"
+                      [checked]="todayMeal() === opt.value"
+                      (change)="todayMeal.set(opt.value)"
+                    />
+                    <span class="font-semibold text-zinc-900">{{ opt.label }}</span>
+                  </label>
+                }
+              </div>
+            </div>
+          }
           @if (choice() === 'reopen') {
             <div class="flex flex-col gap-2" data-testid="reopen-items">
               @for (item of items; track item.id) {
@@ -243,15 +274,27 @@ export class VoidInvoiceDialogComponent {
   );
   protected readonly removeHint = computed(() => {
     const preview = this.preview();
-    const rest = preview?.remaining ?? null;
+    const today = preview?.meals.find((m) => m.today && m.invoiceId === this.invoice.id);
+    const off = this.todayMeal() === 'cancel' ? (today?.unitPrice ?? 0) : 0;
+    const left = (preview?.remaining ?? 0) - off;
+    // 取消後一毛不剩就整張作廢，不寫「還剩 0 元」
+    const rest = preview?.remaining == null || (off > 0 && left === 0) ? null : left;
     return [
       '報名會移除，不會留在名單上。',
       rest === null ? '' : `這張帳單只拿掉這班，還剩 ${rest.toLocaleString('en-US')} 元照收。`,
       preview?.lastClassWithCard
         ? '這是最後一個在讀的班，移除後到班卡刷不進去；之後報了別班，同一張卡就能用。'
         : '',
+      ...removalMealNotes(preview?.meals ?? []),
     ].join('');
   });
+  /** 今天的餐要不要取消（#3494）：不給預設，沒選不能送 */
+  protected readonly todayMeal = signal<TodayMealChoice | null>(null);
+  protected readonly mealQuestion = computed(() => todayMealQuestion(this.preview()?.meals ?? []));
+  protected readonly todayMealOptions = [
+    { value: 'cancel', label: '取消' },
+    { value: 'keep', label: '不取消，照送照收' },
+  ] as const;
   protected readonly total = computed(() =>
     Object.values(this.amounts()).reduce<number>((sum, amount) => sum + (amount ?? 0), 0),
   );
@@ -287,7 +330,9 @@ export class VoidInvoiceDialogComponent {
   protected readonly canConfirm = computed(() => {
     if (!this.preview() || this.blocked() || this.reason().trim() === '') return false;
     if (this.pending().length === 0) return true;
-    if (this.choice() === 'remove') return this.removeBlocked() === null;
+    if (this.choice() === 'remove') {
+      return this.removeBlocked() === null && (!this.mealQuestion() || this.todayMeal() !== null);
+    }
     return (
       this.total() >= 0 &&
       Object.values(this.amounts()).every((amount) => amount !== null) &&
@@ -337,7 +382,10 @@ export class VoidInvoiceDialogComponent {
 
   private pendingChoice(): VoidPendingChoice | undefined {
     if (this.pending().length === 0) return undefined;
-    if (this.choice() === 'remove') return { kind: 'remove' };
+    if (this.choice() === 'remove') {
+      const todayMeal = this.mealQuestion() && this.todayMeal();
+      return { kind: 'remove', ...(todayMeal ? { todayMeal } : {}) };
+    }
     const amounts = this.amounts();
     return {
       kind: 'reopen',

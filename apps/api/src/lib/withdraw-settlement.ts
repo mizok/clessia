@@ -419,12 +419,16 @@ async function consumedByItem(
 
 /**
  * 最後上課日之後訂了的餐，而且那天沒有別的課。今天的一定列出來由行政決定（除非今天上了課）。
+ * 別的班還在待繳費也算有課：錢還沒收，但人會來（#3494）。
  * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
  */
-async function readMeals(
+export async function readMeals(
   db: Queryable,
-  input: PlanInput,
-  enrollment: EnrollmentRow,
+  input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'> & {
+    /** 同一次一起不來的別班（作廢帳單「他不報了」一次好幾班，#3494） */
+    readonly alsoLeaving?: readonly string[];
+  },
+  enrollment: Pick<EnrollmentRow, 'student_id'>,
   lastDay: string,
 ): Promise<SettlementMeal[]> {
   const { rows } = await db.query(
@@ -439,10 +443,18 @@ async function readMeals(
             join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
            where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
              and e.student_id = m.student_id
-             and case when e.id = $5::uuid then m.meal_date <= $3::date
+             and case when e.id = any($5::uuid[]) then m.meal_date <= $3::date
+                 when e.status = 'pending_payment' then e.effective_from <= s.session_date
+                   and (e.effective_to is null or e.effective_to >= s.session_date)
                  else ${ENROLLED_ON_SESSION_SQL} end)
       order by m.meal_date`,
-    [input.orgId, enrollment.student_id, lastDay, input.today, input.enrollmentId],
+    [
+      input.orgId,
+      enrollment.student_id,
+      lastDay,
+      input.today,
+      [input.enrollmentId, ...(input.alsoLeaving ?? [])],
+    ],
   );
   return (rows as Array<{ date: string; unit_price: number; invoice_id: string | null }>).map(
     (r) => ({
@@ -675,7 +687,11 @@ async function trimPacks(
 }
 
 /** 取消訂餐；已經開進帳單的從餐費明細扣掉（餐費明細＝蓋了章的餐加總，跟訂餐表對得起來） */
-async function cancelMeals(db: PoolClient, input: SettleInput, studentId: string): Promise<number> {
+export async function cancelMeals(
+  db: PoolClient,
+  input: Pick<SettleInput, 'orgId' | 'cancelMeals'>,
+  studentId: string,
+): Promise<number> {
   if (input.cancelMeals.length === 0) return 0;
   const { rows } = await db.query<{ invoice_item_id: string | null; price: number }>(
     `with old as (

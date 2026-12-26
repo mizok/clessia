@@ -279,6 +279,7 @@ run('作廢帳單（#898、#3296）', () => {
       removalBlocked: null,
       remaining: null,
       lastClassWithCard: false,
+      meals: [],
     });
     expect(await voidIt(first)).toMatchObject({ status: 409, code: 'CHOICE_REQUIRED' });
     expect((await invoiceOf(first)).voided).toBe(false);
@@ -544,5 +545,58 @@ run('作廢帳單（#898、#3296）', () => {
     const res = await Promise.all([voidIt(id, { kind: 'reopen' }), voidIt(id, { kind: 'reopen' })]);
     expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await invoiceCount()).toBe(2);
+  });
+
+  it('他不報了、兩班一起：只有這兩班有課的餐全取消、今天的要選；帳單變 0 元就整張作廢（#3494）', async () => {
+    const later = addDaysToDateString(day, 7);
+    const math = await enroll(fx.math);
+    const art = await enroll(fx.art);
+    const id = await bill([
+      ['tuition', 3000, math],
+      ['tuition', 2000, art],
+      ['meal', 160, null],
+    ]);
+    const mealItem = (await itemsOf(id)).find((i) => i.type === 'meal')!.id;
+    for (const klass of [fx.math, fx.art]) {
+      const event = await one(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+         values ($1, 'session', '課', $2, '10:00', '11:00', $3)`,
+        [ctx.orgId, later, fx.campus],
+      );
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+         values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned', $4)`,
+        [ctx.orgId, klass, later, event],
+      );
+    }
+    for (const date of [day, later]) {
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, 80, $4)`,
+        [ctx.orgId, fx.student, date, mealItem],
+      );
+    }
+    // 今天的還沒選，先當成留著：剩一餐 80
+    expect(await preview(id)).toMatchObject({
+      remaining: 80,
+      meals: [
+        { date: day, today: true },
+        { date: later, today: false },
+      ],
+    });
+    expect(await voidIt(id, { kind: 'remove' })).toMatchObject({
+      status: 409,
+      code: 'REMOVAL_BLOCKED',
+    });
+    expect((await invoiceOf(id)).voided).toBe(false);
+    expect(await statusOf('enrollments', math)).toBe('pending_payment');
+
+    expect(await voidIt(id, { kind: 'remove', todayMeal: 'cancel' })).toMatchObject({
+      status: 200,
+      data: { status: 'void' },
+    });
+    expect(
+      await q('select 1 from meal_records where org_id = $1 and ordered', [ctx.orgId]),
+    ).toEqual([]);
   });
 });

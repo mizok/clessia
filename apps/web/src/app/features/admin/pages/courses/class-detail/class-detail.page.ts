@@ -31,8 +31,8 @@ import {
   EnrollmentStatus,
   ENROLLMENT_STATUS_LABELS,
 } from '@core/enrollments.service';
-import type { EnrollmentRemoval } from '@core/enrollments.service';
-import { removalMessage } from './removal-message.util';
+import type { EnrollmentRemoval, TodayMealChoice } from '@core/enrollments.service';
+import { removalMessage, todayMealQuestion } from './removal-message.util';
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -675,21 +675,34 @@ export class ClassDetailPage implements OnInit {
       );
       return;
     }
+    const mealQuestion = todayMealQuestion(removal.meals);
     this.openConfirmDialog(
       '移除學生',
       {
         // #999：原本寫「此操作不留紀錄」—— 刪除報名在後端會寫 audit_logs（#851），那半句是錯的
         message: removalMessage(enrollment.studentName, removal),
+        ...(mealQuestion && {
+          choice: {
+            label: mealQuestion,
+            required: true,
+            options: [
+              { value: 'cancel', label: '取消', hint: '不送也不收這餐' },
+              { value: 'keep', label: '不取消', hint: '照送照收' },
+            ],
+          },
+        }),
         acceptLabel: '移除',
         rejectLabel: '取消',
         acceptSeverity: 'danger',
       },
       // 樂觀移除（#1641 5b 第 1 點）：開窗前剛問過能不能移除，這時被擋的情況少見；失敗放回並說明
-      () =>
+      (_notes, todayMeal) =>
         this.optimisticRemove(
           this.enrollments,
           (e) => e.id === enrollment.id,
-          this.enrollmentsService.delete(enrollment.id).pipe(takeUntilDestroyed(this.destroyRef)),
+          this.enrollmentsService
+            .delete(enrollment.id, todayMeal as TodayMealChoice | undefined)
+            .pipe(takeUntilDestroyed(this.destroyRef)),
           {
             next: () => {
               this.messageService.add({
