@@ -197,7 +197,8 @@ run('批次停用班級（#3454）', () => {
     const enrA = await enroll(a, both);
     await enroll(b, both);
     const enrOnlyA = await enroll(a, onlyA);
-    for (const cls of [a, a, b]) await addSession(cls, plus(12));
+    for (const cls of [a, b]) await addSession(cls, plus(12));
+    await addSession(a, plus(13));
     // 甲那天兩班都有課：單看哪一班都不取消，兩班都停才取消
     const shared = await one(
       'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',

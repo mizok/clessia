@@ -10,6 +10,7 @@ import {
   type StaffNotification,
 } from './notify';
 import { fetchAllPages } from './fetch-all-pages';
+import { inChunks } from './in-chunks';
 import { queueLeavesOnSessions } from './notify-leave';
 import { isEnrolledOn } from './session-roster';
 import { waitUntilFrom } from './wait-until';
@@ -288,13 +289,19 @@ async function linkChangeRows(
   const first = rows[0]!;
   if (first.batch_id) {
     if (first.change_type === 'assign_teacher') return { eventKey: first.batch_id, ids: [] };
-    const { data, error } = await supabase
-      .from('schedule_changes')
-      .select('id')
-      .eq('org_id', orgId)
-      .eq('batch_id', first.batch_id);
-    if (error) throw new Error(error.message);
-    return { eventKey: first.batch_id, ids: (data ?? []).map((r) => r.id as string) };
+    // 翻到底：一批超過 max_rows 1000 堂時，後面的列會漏掉、通知人數寫不回去（#3454）
+    const batchId = first.batch_id;
+    const { rows: data, error } = await fetchAllPages((from, to) =>
+      supabase
+        .from('schedule_changes')
+        .select('id')
+        .eq('org_id', orgId)
+        .eq('batch_id', batchId)
+        .order('id')
+        .range(from, to),
+    );
+    if (error) throw new Error((error as { message?: string }).message ?? String(error));
+    return { eventKey: batchId, ids: data.map((r) => r.id as string) };
   }
   if (first.change_type === 'assign_teacher') return { eventKey: crypto.randomUUID(), ids: [] };
   const { data, error } = await supabase
@@ -320,17 +327,16 @@ async function recordParentNotice(
   counts: ReadonlyMap<string, number>,
 ): Promise<void> {
   if (changeIds.length === 0) return;
-  const { data, error } = await supabase
-    .from('schedule_changes')
-    .select('id, session_id')
-    .eq('org_id', orgId)
-    .in('id', [...changeIds]);
+  // 分段（#3454）：一批幾百堂時一條 URL 放不下，整段失敗、畫面寫成「通知沒發出去」
+  const { data, error } = await inChunks<{ id: string; session_id: string }>(changeIds, (part) =>
+    supabase.from('schedule_changes').select('id, session_id').eq('org_id', orgId).in('id', part),
+  );
   if (error) throw new Error(error.message);
   const classOfSession = new Map<string, string>();
   for (const [classId, g] of byClass) for (const s of g.sessionIds) classOfSession.set(s, classId);
   // 同一個數字的列一起寫：一批通常一兩個班，就是一兩次更新
   const idsByCount = new Map<number, string[]>();
-  for (const r of (data ?? []) as { id: string; session_id: string }[]) {
+  for (const r of data) {
     const classId = classOfSession.get(r.session_id);
     // 不在這次發送範圍的班（受限管理員重發一批跨分校的異動）：不動它的數
     if (!classId) continue;

@@ -211,13 +211,15 @@ export async function applyClassEnd(
   const preview = await previewClassEnd(db, input);
   if (!preview) return null;
 
-  // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生
-  await db.query(
-    `with ${BASE}
-     update public.meal_records m set ordered = false
-      where m.org_id = $1::uuid and m.id in (select id from after_meals where invoice_item_id is null)`,
-    params(input),
-  );
+  // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生。沒有要取消的就不送這句（條件最重；批次停用逐班跑，省得每班都算一次）
+  if (preview.meals.length > 0) {
+    await db.query(
+      `with ${BASE}
+       update public.meal_records m set ordered = false
+        where m.org_id = $1::uuid and m.id in (select id from after_meals where invoice_item_id is null)`,
+      params(input),
+    );
+  }
 
   const { rows: cancelled } = await db.query(
     `with ${BASE}, cancelled as (

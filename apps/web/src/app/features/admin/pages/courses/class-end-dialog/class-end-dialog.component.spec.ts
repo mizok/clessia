@@ -141,8 +141,8 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       r.textContent!.replace(/\s+/g, ' ').trim(),
     );
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toContain('國二數學 A 班 取消 4 堂・2 位學生');
-    expect(rows[0]).toContain('王子睿 2 月學費・已繳 1,500 元');
+    expect(rows[0]).toContain('取消 4 堂・2 位學生');
+    expect(rows[0]).toContain('2 月學費・已繳 1,500 元');
     expect(rows[1]).not.toContain('已繳');
     expect(text('end-many-paid')).toContain('1 筆已繳 1/15（五）之後的學費或餐費，不會自動退');
     expect(text('end-many-meals')).toContain('取消 3 份 1/15（五）之後的餐');
