@@ -325,6 +325,10 @@ async function tuitionUsage(
     end: to && to < period.end ? to : period.end,
   };
   const basis: ProrationBasis = enrollment.proration_basis === 'days' ? 'days' : 'sessions';
+  // 要付的以報名本來的結束日為上限：已經過了結束日才來辦退班，不能比原本要付的還多（審核席 12-26）
+  const capped = to !== null && to < lastDay;
+  const stopDay = capped ? to : lastDay;
+  const stopUntil = capped ? enrollment.last_day_until : lastDayUntil;
   if (basis === 'sessions') {
     const rows =
       (
@@ -343,15 +347,15 @@ async function tuitionUsage(
     if (full > 0) {
       const used = sessionCounts(
         rows,
-        { ...who, effectiveTo: lastDay, lastDayUntil },
+        { ...who, effectiveTo: stopDay, lastDayUntil: stopUntil },
         period,
       ).payable;
       return { amount: sessionsFee(item.amount, used, full), used, total: full, unit: 'session' };
     }
     // 這期一堂都沒排（或都不用付）：退回按天，同 `prorate`
   }
-  const { amount } = prorate('days', item.amount, range, { from, to: lastDay });
-  const end = lastDay < range.end ? lastDay : range.end;
+  const { amount } = prorate('days', item.amount, range, { from, to: stopDay });
+  const end = stopDay < range.end ? stopDay : range.end;
   return {
     amount,
     used: dayCount(range.start, end),

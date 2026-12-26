@@ -230,4 +230,118 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ tuitionEnrollments: 1, tuitionTotal: 1714 });
   });
+  /**
+   * #3500 二讀補測（6 月「收尾班」，班 6/26 結束）：班結束日、報名那一刻、補課、異動紀錄取哪一筆，
+   * 每個條件放一筆「拿掉就算錯」的資料。6 月共 6 堂（原本日期在 6 月）：
+   * - g 6/3 照常
+   * - a 6/5 停課（5/25 停），補課 6/8 自己又停了 → 算沒補
+   * - b 6/10 停課（5/25 停），6/20 補
+   * - c 6/12 停課：5/10 停、5/15 復課、5/25 再停 → 停課時間取最近那次 5/25
+   * - d 6/19 調到 6/29（班結束之後）
+   * - e 6/26 照常
+   * - f 原本 5/29，先調到 6/3、再調到 6/30 → 取最早那筆，歸 5 月，不算
+   */
+  it('6 月收尾班：試算、第一張帳單、月結三條各自釘班結束日、報名那一刻、補課、異動紀錄', async () => {
+    const [cls] = await q<{ course_id: string }>('select course_id from classes where id = $1', [
+      fx.classA,
+    ]);
+    const klass = await one(
+      `insert into classes (org_id, campus_id, course_id, name, end_date)
+       values ($1, $2, $3, '收尾班', '2026-06-26')`,
+      [ctx.orgId, fx.campus, cls!.course_id],
+    );
+    const add = (date: string, status: string, makeupFor: string | null = null) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
+                               makeup_for_session_id)
+         values ($1, $2, $3, '18:00', '20:00', $4, 'unassigned', $5)`,
+        [ctx.orgId, klass, date, status, makeupFor],
+      );
+    const log = (sessionId: string, type: string, at: string, original: string | null = null) =>
+      q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, created_at,
+                                       original_session_date)
+         values ($1, $2, $3, 'single', $4, $5)`,
+        [ctx.orgId, sessionId, type, at, original],
+      );
+    await add('2026-06-03', 'scheduled');
+    const a = await add('2026-06-05', 'cancelled');
+    await log(a, 'cancellation', '2026-05-25T10:00:00+08:00');
+    await add('2026-06-08', 'cancelled', a);
+    const b = await add('2026-06-10', 'cancelled');
+    await log(b, 'cancellation', '2026-05-25T10:00:00+08:00');
+    await add('2026-06-20', 'scheduled', b);
+    const c = await add('2026-06-12', 'cancelled');
+    await log(c, 'cancellation', '2026-05-10T10:00:00+08:00');
+    await log(c, 'uncancel', '2026-05-15T10:00:00+08:00');
+    await log(c, 'cancellation', '2026-05-25T10:00:00+08:00');
+    const d = await add('2026-06-29', 'scheduled');
+    await log(d, 'reschedule', '2026-05-01T10:00:00+08:00', '2026-06-19');
+    await add('2026-06-26', 'scheduled');
+    const f = await add('2026-06-30', 'scheduled');
+    await log(f, 'reschedule', '2026-05-01T10:00:00+08:00', '2026-05-29');
+    await log(f, 'reschedule', '2026-05-02T10:00:00+08:00', '2026-06-03');
+
+    // 試算與第一張：還沒建報名，報名那一刻＝現在與 6/1 較早的＝6/1，5/25 停的那三堂都不付。
+    // 讀到班結束（6/26）：d 調到 6/29 照原本那天收 → 6 堂中 g、d、e 三堂＝1,500
+    const res = await post('/api/enrollments/proration-preview', {
+      periodMonth: '2026-06',
+      effectiveFrom: '2026-06-01',
+      effectiveTo: '2026-06-26',
+      classId: klass,
+      agreedAmount: 3000,
+    });
+    expect(res.body).toMatchObject({
+      amount: 1500,
+      note: '依剩餘堂數折算：6 月 6 堂中上 3 堂，3,000 × 3 ÷ 6 ＝ 1,500',
+    });
+    const first = await directEnrollWithFirstInvoice(pool!, {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      studentId: await student('收尾第一張'),
+      classId: klass,
+      scope: null,
+      billingMode: 'monthly',
+      feeTemplateId: fx.template,
+      agreedAmount: null,
+      adjustmentNote: null,
+      effectiveFrom: '2026-06-01',
+      effectiveTo: '2026-06-26',
+      amount: null,
+      amountNote: null,
+      issuedAt: '2026-06-01',
+      dueDate: null,
+      sessionCount: null,
+      notes: null,
+      canSetPrice: true,
+    });
+    expect(first).toMatchObject({ status: 'done', amount: 1500 });
+
+    // 月結：5/20 就報名的兩位。整月：停課都在報名後 → 6 堂全付＝3,000。
+    // 早走（最後上課日 6/15）：停課沒補的不收（⑩）、補課 6/20 在 6/15 之後、d e 在之後 → 只有 g＝500
+    for (const [name, to] of [
+      ['收尾整月', '2026-06-26'],
+      ['收尾早走', '2026-06-15'],
+    ] as const) {
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount,
+                                  effective_from, effective_to, created_at)
+         values ($1, $2, $3, 'active', 'monthly', 3000, '2026-06-01', $4, '2026-05-20T10:00:00+08:00')`,
+        [ctx.orgId, klass, await student(name), to],
+      );
+    }
+    expect((await post('/api/billing-runs', { periodMonth: '2026-06' })).status).toBe(200);
+    const june = await q<{ name: string; amount: string }>(
+      `select st.name, ii.amount from invoice_items ii
+         join invoices i on i.id = ii.invoice_id join students st on st.id = i.student_id
+        where i.org_id = $1 and ii.type = 'tuition' and ii.period_month = '2026-06-01'
+          and st.name like '收尾%'`,
+      [ctx.orgId],
+    );
+    expect(Object.fromEntries(june.map((r) => [r.name, Number(r.amount)]))).toEqual({
+      收尾第一張: 1500,
+      收尾整月: 3000,
+      收尾早走: 500,
+    });
+  });
 });

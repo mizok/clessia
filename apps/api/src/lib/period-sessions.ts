@@ -196,41 +196,43 @@ export function payableSessions(
   const ranges = options.notChargedRanges ?? [];
   const cancelledRule = options.cancelledBeforeLastDay ?? CANCELLED_BEFORE_LAST_DAY_DEFAULT;
 
-  const beforeLastDay = (date: string, time: string | null) => {
-    if (to === null || date < to) return true;
-    if (date > to) return false;
-    return !lastDayUntil || !time || time < lastDayUntil.slice(0, 5);
-  };
+  // 最後上課日那天、上到幾點以前（#3292）之後的堂：沒上到。讀到班結束的人班最後一天也一樣
+  const cutOnLastDay = (date: string, time: string | null) =>
+    to !== null && date === to && !!lastDayUntil && !!time && time >= lastDayUntil.slice(0, 5);
+  const beforeLastDay = (date: string, time: string | null) =>
+    to === null || date < to || (date === to && !cutOnLastDay(date, time));
 
   return rows.map((s) => {
     // 歸哪一期看原本那天（periodSessions 已經篩過）；這個人收不收：
     // 照常上、調過課的看實際上課那天（#3245 晚五題第 2 題，插班同一條；反方席＋討論席 12-26）
     if (absent || s.state === 'class_ended') return { ...s, payable: false };
+    const actual = s.actualDate ?? s.originalDate;
+    // 讀到班結束的照原本那天收（1/27 調到 2/3 不算沒上到），只扣最後一天幾點以後的
+    const tookIt = (date: string, time: string | null) =>
+      beforeClassEnd ? beforeLastDay(date, time) : !cutOnLastDay(date, time);
     if (s.state === 'held' || s.state === 'moved') {
-      const actual = s.actualDate ?? s.originalDate;
-      // 比班早走的實際那天要在最後上課日以前；讀到班結束的照原本那天收（1/27 調到 2/3 不算沒上到）
-      const payable =
-        actual >= from && !inGap(actual) && (!beforeClassEnd || beforeLastDay(actual, s.startTime));
-      return { ...s, payable };
+      return { ...s, payable: actual >= from && !inGap(actual) && tookIt(actual, s.startTime) };
     }
-    // 停課、停課已補：看原本那天
-    const enrolled =
-      s.originalDate >= from && (to === null || s.originalDate <= to) && !inGap(s.originalDate);
-    const cancelledBeforeEnrolled =
-      s.cancelledAt !== null && Date.parse(s.cancelledAt) < enrolledAt;
-    let payable: boolean;
-    if (!enrolled) {
-      payable = false;
-    } else if (s.state === 'cancelled') {
-      payable = !cancelledBeforeEnrolled && (!leftEarly || cancelledRule === 'charge');
-    } else {
-      // 停課已補（made_up）
-      // ponytail: 比班早退班的人，補課已過還要在名單上才算上到（n6 #3471 補 attendee_ids 條件）
-      payable =
-        !cancelledBeforeEnrolled &&
-        (!leftEarly || (s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime)));
+    // 停課、停課已補：插班這一側看原本那天，報名前就停掉的不付（補課有自己的名單，新來的預設不收）
+    const started =
+      s.originalDate >= from &&
+      !inGap(s.originalDate) &&
+      !(s.cancelledAt !== null && Date.parse(s.cancelledAt) < enrolledAt);
+    if (!started) return { ...s, payable: false };
+    if (s.state === 'cancelled') {
+      // 停課沒補：最後上課日以後的本來就沒上；比班早退（而且早於期末）的，以前那幾堂預設不收（⑩）
+      const inRange = to === null || s.originalDate <= to;
+      return { ...s, payable: inRange && (!leftEarly || cancelledRule === 'charge') };
     }
-    return { ...s, payable };
+    // 停課已補（made_up）：補課那天早於插班日的不收（退掉又重報、之後才指定成補課的，不收兩次；反方席 12-26）。
+    // 比班早退的只看補課實際那天在不在最後上課日以前，不另看原本那天
+    // （1/27 停課、1/11 補完、1/13 退班 → 上過了要收；補在 2/3、1/31 退班 → 沒上到不收。計畫席 12-26）
+    // ponytail: 補課已過還要在名單上才算上到（n6 #3471 補 attendee_ids 條件）
+    if (actual < from) return { ...s, payable: false };
+    const madeUp = beforeClassEnd
+      ? s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime)
+      : (to === null || s.originalDate <= to) && !cutOnLastDay(actual, s.startTime);
+    return { ...s, payable: madeUp };
   });
 }
 

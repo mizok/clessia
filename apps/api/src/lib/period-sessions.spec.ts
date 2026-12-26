@@ -230,6 +230,65 @@ describe('payableSessions：照常上、調過課的堂看實際那天', () => {
   });
 });
 
+/**
+ * #3500 二讀退回＋計畫席、反方席 12-26：停課已補的堂，比班早退的只看補課實際那天；補課那天早於插班日不收。
+ * 1 月 4 堂：1/6、1/13、1/20、1/27，一堂 750。
+ */
+describe('payableSessions：停課已補', () => {
+  const W = ['2027-01-06', '2027-01-13', '2027-01-20', '2027-01-27'];
+  const withMakeup = (makeupDate: string, cancelledAt = '2027-01-02T00:00:00Z') =>
+    W.map((d, i) =>
+      i === 3
+        ? s(`w${i}`, d, {
+            state: 'made_up',
+            actualDate: makeupDate,
+            cancelledAt,
+            takenSessionId: 'mk',
+          })
+        : s(`w${i}`, d),
+    );
+
+  it('1/27 停、補在 2/3：1/31 或 2/2 退班沒上到補課 → 2,250（「早於期末」不套在補課）', () => {
+    expect(fee(withMakeup('2027-02-03'), who({ effectiveTo: '2027-01-31' }))).toBe(2250);
+    expect(fee(withMakeup('2027-02-03'), who({ effectiveTo: '2027-02-02' }))).toBe(2250);
+  });
+
+  it('1/27 停、提前在 1/11 補完、1/13 退班：補課上過了要收 → 2,250', () => {
+    expect(fee(withMakeup('2027-01-11'), who({ effectiveTo: '2027-01-13' }))).toBe(2250);
+  });
+
+  it('1/5 報名、1/20 開始上，1/27 那堂 1/8 停、1/11 補：補課在插班日以前 → 不收，只收 1/20 那堂 750（不是 1,500）', () => {
+    const e = who({ effectiveFrom: '2027-01-20', createdAt: '2027-01-05T00:00:00Z' });
+    expect(fee(withMakeup('2027-01-11', '2027-01-08T00:00:00Z'), e)).toBe(750);
+  });
+
+  it('退到 1/13、1/20 重報，1/25 才停 1/27 並指定 1/11 補：兩筆合起來只收那一堂一次', () => {
+    const rows = withMakeup('2027-01-11', '2027-01-25T00:00:00Z');
+    const first = sessionCounts(rows, who({ effectiveTo: '2027-01-13' }), jan).payable;
+    const again = sessionCounts(
+      rows,
+      who({ effectiveFrom: '2027-01-20', createdAt: '2027-01-20T00:00:00Z' }),
+      jan,
+    ).payable;
+    // 第一筆：1/6、1/13、補課 1/11；第二筆：只有 1/20
+    expect([first, again]).toEqual([3, 1]);
+  });
+});
+
+describe('payableSessions：最後一天上到幾點以前', () => {
+  it('班最後一天兩堂、只上第一堂：讀到班結束的人第二堂也不收（5 堂中 4 堂）', () => {
+    const rows = [
+      s('a', '2027-01-06'),
+      s('b', '2027-01-13'),
+      s('c', '2027-01-20'),
+      s('d', '2027-01-27', { startTime: '15:00' }),
+      s('e', '2027-01-27', { startTime: '18:00' }),
+    ];
+    const e = who({ effectiveTo: '2027-01-27', lastDayUntil: '17:00', classEndDate: '2027-01-27' });
+    expect(sessionCounts(rows, e, jan)).toEqual({ total: 5, payable: 4 });
+  });
+});
+
 describe('payableSessions：不收的區間（擁有者定案⑫第 3 題）', () => {
   it('1/15 收掉、1/25 重開，傳 1/16–1/24 → 按堂 6÷9＝2,000', () => {
     const nine = ['04', '07', '11', '14', '17', '20', '23', '27', '30'].map((d) => `2027-01-${d}`);

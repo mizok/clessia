@@ -118,7 +118,11 @@ describe('prorate', () => {
       note: null,
     });
     const none = { total: 9, payable: 0 };
-    expect(prorate('sessions', 3100, dec, { from: '2026-12-31', to: null }, none).amount).toBe(0);
+    // 0 元也留著算式，試算才看得懂為什麼是 0（審核席 12-26）
+    expect(prorate('sessions', 3100, dec, { from: '2026-12-31', to: null }, none)).toEqual({
+      amount: 0,
+      note: '依剩餘堂數折算：12 月 9 堂中上 0 堂，3,100 × 0 ÷ 9 ＝ 0',
+    });
   });
 
   it('按堂、期繳：不是整月就寫「這期」', () => {
