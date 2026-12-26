@@ -52,6 +52,28 @@ describe('ConfirmDialogComponent（共用殼，#2290）', () => {
     expect(close).toHaveBeenCalledWith(true);
   });
 
+  it('多問一題（#3277）：預設第一個選項，說明跟著選的換；主鈕帶選項關', async () => {
+    const { fixture, host, close } = setup({
+      message: 'x',
+      choice: {
+        label: '今天 17:00 的課還沒開始',
+        options: [
+          { value: 'leave', label: '不上了', hint: '不算堂數' },
+          { value: 'finish', label: '會上完再走', hint: '照常算' },
+        ],
+      },
+    });
+    const radios = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(radios.map((r) => r.checked)).toEqual([true, false]);
+    expect(host.textContent).toContain('不算堂數');
+    radios[1]!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(host.textContent).toContain('照常算');
+    host.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')!.click();
+    expect(close).toHaveBeenCalledWith({ choice: 'finish' });
+  });
+
   it('必填原因沒填：主鈕標成停用、按了不關；填了帶原因關', async () => {
     const { fixture, host, close } = setup({ message: 'x', requireNotes: true });
     const accept = host.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')!;

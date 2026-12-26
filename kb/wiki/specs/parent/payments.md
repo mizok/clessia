@@ -3,13 +3,13 @@ title: 繳費
 summary: 家長從繳費提醒或選單進來的那一頁：一屏回答「這個孩子還要繳多少、哪天前、是哪幾張、怎麼繳、繳了有沒有記到」，其他孩子的待繳也在同一頁。逐一列出每個狀態的畫面與文字、每個數字的唯一來源、桌機與手機的區塊順序。
 category: spec
 status: developing
-updated: 2026-12-25
+updated: 2026-12-26
 tags: [specs, parent, payments]
 ---
 
 # 繳費
 
-**路徑**：`/parent/payments`（`?child=<id>` 先切到那個孩子）　**角色**：parent　**元件**：`features/parent/pages/payments/`
+**路徑**：`/parent/payments`（`?child=<id>` 先切到那個孩子；`?invoice=<id>` 打開那張的明細，課表「待繳費」的「看帳單」用，#3375）　**角色**：parent　**元件**：`features/parent/pages/payments/`
 
 > 2026-12-04 重寫（重做第三頁，labor-rebuild-20261204-0015-4）。流程照首頁（[[specs/parent/dashboard]]，#2756）。
 > 現況基準：main `63d314776`（含 #2739 本期已繳口徑、期別、電話、複製鈕；#2756 首頁重做）。
@@ -88,7 +88,7 @@ tags: [specs, parent, payments]
   - 月繳 `國二英文班（月繳）：1 月已繳 4,000 元`（本月）
   - 期繳 `國二自然班（期繳・2027 上學期 2/1–6/30）：已繳 15,000 元`（涵蓋今天那一期）；現在不在任何一期 → `國二自然班（期繳）：現在不在收費期間`
   - 堂數 `國二數學班（堂數）：還剩 9 堂，買了 12 堂，已繳 6,000 元`；剩餘是負的寫 `已超上 N 堂`
-  - 報名＝在學、退班中（退班日還沒到）、待繳費；暫停、作廢、已退完的不列。先報的在前。`lines` 空（沒有報名）→ 整塊不畫，不寫「已繳 0 元」。讀到才滑出（`appHeightFollow`）。
+  - 報名＝在學、退班中（退班日還沒到）、待繳費；停權、作廢、已退完的不列。先報的在前。`lines` 空（沒有報名）→ 整塊不畫，不寫「已繳 0 元」。讀到才滑出（`appHeightFollow`）。
   - 為什麼：以前只有一格「{期名}已繳」，只買堂數的孩子寫「已繳 0 元」，家長以為錢沒入帳（#3208 H21）。
 - A7 的待繳章不畫（設計審查 S1 後半：h1、數字列已講兩次，章裡再寫一次是第三次）；已繳清、作廢照畫。
 - A8／A9／A9b／A9c 的判斷要「全家摘要讀完了沒」：`family.dues().length + family.failedIds().size === 孩子數`（不新增 signal；ponytail：refresh 期間舊值還在，換孩子不 refresh，夠用）。
@@ -115,7 +115,7 @@ tags: [specs, parent, payments]
 | B5  | 部分繳（疊在 B1–B4 上） | 前綴 `部分繳 · `；B4 時只剩灰點＋`部分繳`  | 同上＋小字 `已收 {netPaid}／應繳 {total}` |
 
 - 列的標籤天數：`dueDate` 對今天，**每一列自己的期限**（不是色面的「最早一張」），所以不加「最早一張」。
-- 列的主行：`invoiceTitle`（班名去重；沒班名退回項目種類「餐費」「堂數包」；折扣／補收〔DB 的調整，依正負寫，擁有者 12-08〕不進主行，整張只有它們才寫「折扣」／「補收」——「國二數學 A 班、折扣」讀起來像兩個班；雜項寫「雜項」）。副行 `{期別}`：`invoicePeriodLabel`——月繳「12 月學費」、**期繳「2026 年 9 月–2027 年 1 月期學費」**（`items[].billingPeriodName`，Q3）、多種「12 月學費、11 月餐費」、超過兩種「12 月學費 等 3 項」。管理端收費袋目前只寫「學費」，家長端多出期間名，對得上紙本的是班名＋金額＋單號。
+- 列的主行：`invoiceTitle`（班名去重；沒班名退回項目種類「餐費」「堂數包」；折扣／補收〔DB 的調整，依正負寫，擁有者 12-08；退班減的寫「退班」，明細列寫在班名後面，#3300〕不進主行，整張只有它們才寫「折扣」／「補收」——「國二數學 A 班、折扣」讀起來像兩個班；雜項寫「雜項」）。副行 `{期別}`：`invoicePeriodLabel`——月繳「12 月學費」、**期繳「2026 年 9 月–2027 年 1 月期學費」**（`items[].billingPeriodName`，Q3）、多種「12 月學費、11 月餐費」、超過兩種「12 月學費 等 3 項」。管理端收費袋目前只寫「學費」，家長端多出期間名，對得上紙本的是班名＋金額＋單號。
 - 沒有期限的不寫「繳費期限」。沒有單號（回填前的舊單）不寫 `#`。
 - 列序照 API（待繳依期限升冪，沒期限墊底）。
 - **已回報、等櫃檯確認**（R5-7）：按過「我已轉帳」、櫃檯還沒對的列，標籤後多一顆灰點＋`已回報，等確認`；櫃檯標沒收到的不畫（明細裡寫，G5）。
@@ -260,7 +260,7 @@ tags: [specs, parent, payments]
 | 逾期、天數、下一張期限           | 同上 · `meta.overdueSince`、`meta.nextDue`，經 `dueState(meta, today)`（`pay-due.util.ts`，首頁 `payStrip` 改用同一支）                                                                                                      | 現況 `dueSummary`（不認 nextDue < 今天）；從列裡自己挑 |
 | 色面副行、標籤字                 | `dueLine`、`overdueLabel`、`soonLabel`（`pay-due.util.ts`，首頁同一支）                                                                                                                                                      | 兩頁各寫一份                                           |
 | 每筆報名的已繳（R40）            | 同上 · `meta.lines[].paid`：非作廢單取「淨收 × 命中正項 ÷ 整張正項」、不超過淨收（#2962 第 14 列，切到 `enrollment_id`）：月繳本月、期繳本期、堂數只算堂數包。契約 `payment-reports-routes-r57`、`parent-billing-lines-3378` | —                                                      |
-| 堂數制的買幾堂、剩幾堂（R40）    | `meta.lines[].purchased`／`remaining`：堂數包 `purchased_count` 加總、`remainingSessions`（跟管理端堂數帳同一支算，日到班沒刷卡沒請假的堂也扣，#3383；可以是負的），經 `childDb.sessionPackBalances`；讀不到 → 500，不寫成剩 0 堂                                       | —                                                      |
+| 堂數制的買幾堂、剩幾堂（R40）    | `meta.lines[].purchased`／`remaining`：堂數包 `purchased_count` 加總、`remainingSessions`（扣掉退班收回的 `released_count`；跟管理端堂數帳同一支算，日到班沒刷卡沒請假的堂也扣，#3383；可以是負的），經 `childDb.sessionPackBalances`；讀不到 → 500，不寫成剩 0 堂      | —                                                      |
 | 一列的還要繳／已收／應繳         | 同上 · `data[].total`、`data[].netPaid`                                                                                                                                                                                      | —                                                      |
 | 列的標籤天數                     | `data[].dueDate` 對今天，門檻 `SOON_DAYS`                                                                                                                                                                                    | 現況 7 天                                              |
 | 班名、期別                       | `data[].items[].className`、`periodMonth`、`type`、`billingPeriodName`（Q3，新）                                                                                                                                             | —                                                      |

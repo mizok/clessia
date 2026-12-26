@@ -18,7 +18,9 @@ const REPORT = {
   reportedAt: '2026-12-03T12:00:00Z',
 };
 
-async function mount(o: { kind?: 'payment' | 'refund'; dismiss?: () => Observable<void> } = {}) {
+async function mount(
+  o: { kind?: 'payment' | 'refund'; dismiss?: () => Observable<void>; items?: unknown[] } = {},
+) {
   const recordPayment = vi.fn().mockReturnValue(of({ data: { id: 'inv-1', payments: [] } }));
   const dismissReport = vi.fn(o.dismiss ?? (() => of(undefined)));
   const add = vi.fn();
@@ -40,7 +42,7 @@ async function mount(o: { kind?: 'payment' | 'refund'; dismiss?: () => Observabl
               status: 'unpaid',
               total: 3600,
               netPaid: 0,
-              items: [],
+              items: o.items ?? [],
               parentReport: REPORT,
             },
           },
@@ -80,6 +82,22 @@ describe('PaymentFormDialogComponent：家長回報已轉帳（R5-7）', () => {
       note: '末五碼 12345',
       paymentReportId: 'rep-1',
     });
+  });
+
+  it('一張有兩班待繳費（#3295）：收款前寫明會一起開始上課；退費不寫', async () => {
+    const items = ['數學A', '英文B'].map((className, i) => ({
+      id: `it-${i}`,
+      type: 'tuition',
+      amount: 1800,
+      enrollmentId: `e${i}`,
+      className,
+      enrollmentStatus: 'pending_payment',
+    }));
+    const note = (el: HTMLElement) =>
+      el.querySelector('[data-testid="pending-classes"]')?.textContent?.trim();
+    expect(note((await mount({ items })).el)).toContain('數學A、英文B');
+    TestBed.resetTestingModule();
+    expect(note((await mount({ items, kind: 'refund' })).el)).toBeUndefined();
   });
 
   it('取消帶入 → 送出：回到原本的（尚欠、現金、沒備註），不帶 paymentReportId', async () => {
@@ -126,7 +144,9 @@ describe('PaymentFormDialogComponent：家長回報已轉帳（R5-7）', () => {
     });
     click('沒收到');
     click('確定沒收到');
-    expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '這筆回報已經有人處理了' }));
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: '這筆回報已經有人處理了' }),
+    );
     expect(el.querySelector('[data-testid="parent-report-block"]')).toBeNull();
   });
 

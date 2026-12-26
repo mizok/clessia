@@ -8,9 +8,9 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 /**
  * **#953：在籍依課堂日期做滿**（計畫席 11-13 裁），對真的本機 PostgREST／Postgres 跑。
  *
- * 在籍＝報名生效區間涵蓋課堂日期＋狀態是 `active` 或 `withdrawal`。退班不再靠 status 排除（退班一定寫 `effective_to`）。
+ * 在籍＝報名生效區間涵蓋課堂日期＋狀態是 `active`、`withdrawal`，或 `suspended` 而且早於停權日（#3310）。退班不再靠 status 排除（退班一定寫 `effective_to`）。
  * 契約三條：上個月的課在本月退班後人數不變、未來課堂不含退班生、作廢永遠不算。
- * 另外：待繳費（還沒生效）與休學（休學期間不在名單）在任何一堂都不出現（計畫席 11-13 裁）。
+ * 另外：待繳費（還沒生效）在任何一堂都不出現（計畫席 11-13 裁）。
  * 另外一條：同一天退班又重報同一班（兩筆涵蓋同一天）只算一人、名單一列。
  *
  * fixture：一個班三堂（PAST、MID、FUTURE），六個學生，報名都從 2026-01-01 起
@@ -19,7 +19,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * - 作廢：void，到 WITHDRAWN_ON
  * - 重報：withdrawal 到 PAST ＋ active 從 PAST 起（PAST 那天兩筆都涵蓋）
  * - 待繳費：pending_payment，沒有結束日
- * - 休學：suspended，沒有結束日
+ * - 停權：suspended，MID 那天停的（當天就不算）
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -87,6 +87,8 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     rejoined: '',
     pending: '',
     suspended: '',
+    // 日到班、今天停權：今日應到、名單、人數都不算他
+    dailySuspended: '',
     // 退班卻沒結束日（資料不一致）：fail-closed，哪一堂都不算
     wdNoEnd: '',
     // 日到班分校（今天一堂）：今天退班的兩個人（一個已打卡）＋一個在讀（已打卡）
@@ -150,7 +152,7 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     [fx.active, fx.withdrawn, fx.voided, fx.rejoined, fx.pending, fx.suspended, fx.wdNoEnd] = (
       await q<{ id: string }>(
         `insert into students (org_id, name, grade)
-         select $1, n, 'J1' from unnest(array['在讀','退班','作廢','重報','待繳費','休學','退班無結束日']) with ordinality t(n, i)
+         select $1, n, 'J1' from unnest(array['在讀','退班','作廢','重報','待繳費','停權','退班無結束日']) with ordinality t(n, i)
          order by i returning id`,
         [ctx.orgId],
       )
@@ -179,6 +181,10 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
         fx.wdNoEnd,
       ],
     );
+    await q('update enrollments set status_changed_at = $2 where student_id = $1', [
+      fx.suspended,
+      MID,
+    ]);
     // 日到班：記到班（attendance.ts check-in）與到班數（session-arrivals）也走同一個狀態前提
     today = (
       await q<{ d: string }>("select (now() at time zone 'Asia/Taipei')::date::text as d")
@@ -202,14 +208,14 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
        values ($1, $2, $3, '08:00', '09:00', 'scheduled', 'unassigned', $4)`,
       [ctx.orgId, dailyClass!.id, today, fx.dailyEvent],
     );
-    [fx.wdTodayIn, fx.wdTodayOut, fx.dailyActive, fx.dailyNoEnd] = (
+    [fx.wdTodayIn, fx.wdTodayOut, fx.dailyActive, fx.dailyNoEnd, fx.dailySuspended] = (
       await q<{ id: string }>(
         `insert into students (org_id, name, grade)
-         select $1, n, 'J1' from unnest(array['今天退班已打卡','今天退班沒打卡','日到班在讀','退班無結束日已打卡']) with ordinality t(n, i)
+         select $1, n, 'J1' from unnest(array['今天退班已打卡','今天退班沒打卡','日到班在讀','退班無結束日已打卡','今天停權']) with ordinality t(n, i)
          order by i returning id`,
         [ctx.orgId],
       )
-    ).map((r) => r.id) as [string, string, string, string];
+    ).map((r) => r.id) as [string, string, string, string, string];
     await q(
       `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, effective_to)
        values ($1, $2, $3, 'withdrawal', 'monthly', 1000, '2026-01-01', $6),
@@ -225,6 +231,11 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
         today,
         fx.dailyNoEnd,
       ],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, status_changed_at)
+       values ($1, $2, $3, 'suspended', 'monthly', 1000, '2026-01-01', $4)`,
+      [ctx.orgId, dailyClass!.id, fx.dailySuspended, today],
     );
     await q(
       `insert into daily_checkins (org_id, campus_id, student_id, checkin_date)
@@ -278,18 +289,24 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
   const roster = async (date: string) => {
     const res = await app.request(`/api/attendance/roster/${eventOf[date]}`, {}, env);
     expect(res.status).toBe(200);
-    const { students } = (await res.json()) as { students: Array<{ studentId: string }> };
+    const { students } = (await res.json()) as {
+      students: Array<{ studentId: string; suspended: boolean }>;
+    };
+    // 只有停權的那位標「停權中」
+    expect(students.filter((s) => s.suspended).map((s) => s.studentId)).toEqual(
+      students.map((s) => s.studentId).filter((id) => id === fx.suspended),
+    );
     return students.map((s) => s.studentId);
   };
 
-  it('上個月的課：本月退班的學生照算，重報那天只算一人，作廢不算', async () => {
-    expect(await workbenchCount(PAST)).toBe(3);
-    expect(await sessionListCount(PAST)).toBe(3);
+  it('上個月的課：本月退班、停權的學生照算，重報那天只算一人，作廢不算', async () => {
+    expect(await workbenchCount(PAST)).toBe(4);
+    expect(await sessionListCount(PAST)).toBe(4);
     const ids = await roster(PAST);
-    expect([...ids].sort()).toEqual([fx.active, fx.withdrawn, fx.rejoined].sort());
+    expect([...ids].sort()).toEqual([fx.active, fx.withdrawn, fx.rejoined, fx.suspended].sort());
   });
 
-  it('退班日之後的課（本月、未來）：不含退班生，作廢不算', async () => {
+  it('退班日、停權日之後的課（停權當天、未來）：不含這兩位，作廢不算', async () => {
     for (const d of [MID, FUTURE]) {
       expect(await workbenchCount(d)).toBe(2);
       expect(await sessionListCount(d)).toBe(2);
@@ -297,17 +314,16 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     }
   });
 
-  it('待繳費與休學在任何一堂都不在名單、不算人數（休學前的過去課堂也不算＝已知限制）', async () => {
+  it('待繳費與沒有結束日的退班在任何一堂都不在名單、不算人數', async () => {
     for (const d of [PAST, MID, FUTURE]) {
       const ids = await roster(d);
       expect(ids).not.toContain(fx.pending);
-      expect(ids).not.toContain(fx.suspended);
       expect(ids).not.toContain(fx.wdNoEnd);
     }
-    // 人數已在上面兩條釘死（3／2），這裡只確認名單
+    // 人數已在上面兩條釘死（4／2），這裡只確認名單
   });
 
-  it('點名寫入跟名單同一條：上個月的課可以替退班生補登，作廢的報名不行', async () => {
+  it('點名寫入跟名單同一條：上個月的課可以替退班生、停權生補登，作廢的報名不行', async () => {
     const save = (studentId: string, date = PAST) =>
       app.request(
         '/api/attendance/batch',
@@ -325,10 +341,13 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     expect(voided.status).toBe(400);
     // 確認是被在籍擋下，不是被別的關（例如「未來課堂」）擋下
     expect(((await voided.json()) as { error: string }).error).toBe('部分學生不在此課堂修課名單中');
-    for (const id of [fx.pending, fx.suspended, fx.wdNoEnd]) {
+    for (const id of [fx.pending, fx.wdNoEnd]) {
       const res = await save(id);
       expect({ status: res.status, body: await res.text() }).toMatchObject({ status: 400 });
     }
+    // 停權的同一條：停權日之前可以補登，停權當天那堂擋
+    expect((await save(fx.suspended, MID)).status).toBe(400);
+    expect((await save(fx.suspended)).status).toBe(200);
     // 退班生只能補登退班日（effective_to）之前的課；之後那堂一樣擋
     const after = await save(fx.withdrawn, MID);
     expect(after.status).toBe(400);
@@ -337,6 +356,32 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     expect({ status: withdrawn.status, body: await withdrawn.text() }).toMatchObject({
       status: 200,
     });
+  });
+
+  it('停權的人（#3310）：學生詳情的到班與請假蓋到的堂，都只有停權日之前那堂', async () => {
+    const get = async <T>(path: string) => {
+      const res = await app.request(path, {}, env);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      return (await res.json()) as T;
+    };
+    const { days } = await get<{ days: Array<{ date: string }> }>(
+      `/api/students/${fx.suspended}/attendance-days?from=${PAST}&to=${MID}`,
+    );
+    expect(days.map((d) => d.date)).toEqual([PAST]);
+
+    const [leave] = await q<{ id: string }>(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+       values ($1, $2, $3, $4, $5, 'admin') returning id`,
+      [ctx.orgId, fx.suspended, PAST, MID, ctx.userId],
+    );
+    try {
+      const { data } = await get<{ data: Array<{ coveredSessions: Array<{ date: string }> }> }>(
+        `/api/leaves?studentId=${fx.suspended}`,
+      );
+      expect(data.flatMap((l) => l.coveredSessions.map((s) => s.date))).toEqual([PAST]);
+    } finally {
+      await q('delete from leave_requests where id = $1', [leave!.id]);
+    }
   });
 
   // #3215：先掃碼、又請了假的人原本到班與請假各算一次，課表卡的「到＋還沒到＋請假」大於應到

@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { map, type Observable } from 'rxjs';
 import { environment } from '@env/environment';
+import type { EnrollmentStatus } from './enrollments.service';
 
 /**
  * 帳單與收款。見 kb/wiki/specs/admin/finance/payments.md 與
@@ -42,6 +43,32 @@ export function isOpenInvoice(status: InvoiceStatus): boolean {
   return status === 'unpaid' || status === 'partial';
 }
 
+export interface VoidPreview {
+  /** 作廢後就沒有帳單可收的待繳費報名；空的＝不用選 */
+  readonly pending: ReadonlyArray<{ id: string; className: string; studentName: string }>;
+  /** 不能選「他不報了」的原因 */
+  readonly removalBlocked: string | null;
+  /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
+  readonly remaining: number | null;
+  readonly lastClassWithCard: boolean;
+}
+
+/** 待繳費的報名怎麼辦：重開一張（只帶改過的），或他不報了 */
+export type VoidPendingChoice =
+  | {
+      readonly kind: 'reopen';
+      readonly amounts: ReadonlyArray<{ readonly itemId: string; readonly amount: number }>;
+      /** 改過才帶；沒帶＝沿用原本的繳費期限 */
+      readonly dueDate?: string;
+    }
+  | { readonly kind: 'remove' };
+
+export interface VoidResult {
+  readonly data: Invoice;
+  /** 重開的那一張；沒有重開是 null */
+  readonly reopened: Invoice | null;
+}
+
 /** 「調整」不在這裡 —— 依正負寫「折扣」／「補收」（擁有者 12-08），一律走 `invoiceItemLabel` */
 export const INVOICE_ITEM_TYPE_LABELS: Readonly<
   Record<Exclude<InvoiceItemType, 'adjustment'>, string>
@@ -53,8 +80,16 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<
   trial: '試聽',
 };
 
-/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08） */
-export function invoiceItemLabel(item: { type: InvoiceItemType; amount: number }): string {
+/** 退班時調整的明細，伺服器寫的備註開頭（`withdraw-settlement.ts`） */
+const WITHDRAW_NOTE = '退班：';
+
+/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300） */
+export function invoiceItemLabel(item: {
+  type: InvoiceItemType;
+  amount: number;
+  note?: string | null;
+}): string {
+  if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
@@ -70,7 +105,8 @@ export function invoiceItemDescription(
   const when =
     item.billingPeriodName ??
     (item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月` : null);
-  const parts = [item.className, item.note ?? when].filter(Boolean);
+  // 「退班」寫在類型那格了，說明不再重複
+  const parts = [item.className, item.note?.replace(WITHDRAW_NOTE, '') ?? when].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -96,6 +132,8 @@ export interface InvoiceItem {
   note: string | null;
   /** 明細所屬報名的班名（#2924 A16）；沒有報名（餐費、雜項、折扣…）是 null */
   className?: string | null;
+  /** 明細所屬報名的狀態；沒有報名是 null */
+  enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
 }
@@ -416,8 +454,16 @@ export class InvoicesService {
    * 作廢（#898）。**不可撤銷**。淨額 ≠ 0、已作廢、連到堂數包時後端回 409，
    * `error` 是給行政看的完整句子（含下一步該做什麼），直接顯示即可。
    */
-  voidInvoice(id: string, reason: string): Observable<{ data: Invoice }> {
-    return this.http.post<{ data: Invoice }>(`${this.endpoint}/${id}/void`, { reason });
+  /** 作廢前：有沒有待繳費的報名會沒有帳單（#3296） */
+  voidPreview(id: string): Observable<{ data: VoidPreview }> {
+    return this.http.get<{ data: VoidPreview }>(`${this.endpoint}/${id}/void-preview`);
+  }
+
+  voidInvoice(id: string, reason: string, pending?: VoidPendingChoice): Observable<VoidResult> {
+    return this.http.post<VoidResult>(`${this.endpoint}/${id}/void`, {
+      reason,
+      ...(pending ? { pending } : {}),
+    });
   }
 
   removeItem(id: string, itemId: string): Observable<{ data: Invoice }> {

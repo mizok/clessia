@@ -62,6 +62,8 @@ export interface WorkbenchLeave {
   submittedByRole: string;
   /** #1314 D5 */
   reason: string | null;
+  /** 請了假卻有到班卡：幾點（#3256，仍算請假）；沒有卡 null */
+  checkedInAt: string | null;
 }
 
 export interface WorkbenchToday {

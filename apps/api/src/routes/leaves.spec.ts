@@ -107,16 +107,19 @@ describe('buildLeaveAttendanceUpserts', () => {
         {
           id: 'event-1',
           event_date: '2026-04-02',
+          start_time: null,
           sessions: { class_id: 'class-1' },
         },
         {
           id: 'event-2',
           event_date: '2026-04-02',
+          start_time: null,
           sessions: { class_id: 'class-2' },
         },
         {
           id: 'event-3',
           event_date: '2026-04-10',
+          start_time: null,
           sessions: { class_id: 'class-1' },
         },
       ],
@@ -125,6 +128,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           class_id: 'class-1',
           effective_from: '2026-04-01',
           effective_to: '2026-04-05',
+          last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });
@@ -150,6 +156,7 @@ describe('buildLeaveAttendanceUpserts', () => {
         {
           id: 'event-1',
           event_date: '2026-04-02',
+          start_time: null,
           sessions: [{ class_id: 'class-1' }],
         } as any,
       ],
@@ -158,6 +165,9 @@ describe('buildLeaveAttendanceUpserts', () => {
           class_id: 'class-1',
           effective_from: '2026-04-01',
           effective_to: null,
+          last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
         },
       ],
     });
@@ -183,10 +193,20 @@ describe('buildLeaveAttendanceUpserts', () => {
         {
           id: 'event-1',
           event_date: '2026-04-02',
+          start_time: null,
           sessions: { class_id: 'class-1', status: 'cancelled' },
         },
       ],
-      enrollments: [{ class_id: 'class-1', effective_from: '2026-04-01', effective_to: null }],
+      enrollments: [
+        {
+          class_id: 'class-1',
+          effective_from: '2026-04-01',
+          effective_to: null,
+          last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
+        },
+      ],
     });
 
     expect(rows).toEqual([]);
@@ -201,10 +221,20 @@ describe('buildLeaveAttendanceUpserts', () => {
         {
           id: 'event-1',
           event_date: '2026-04-02',
+          start_time: null,
           sessions: [{ class_id: 'class-1', status: 'cancelled' }],
         },
       ],
-      enrollments: [{ class_id: 'class-1', effective_from: '2026-04-01', effective_to: null }],
+      enrollments: [
+        {
+          class_id: 'class-1',
+          effective_from: '2026-04-01',
+          effective_to: null,
+          last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
+        },
+      ],
     });
 
     expect(rows).toEqual([]);
@@ -219,10 +249,20 @@ describe('buildLeaveAttendanceUpserts', () => {
         {
           id: 'event-1',
           event_date: '2026-04-02',
+          start_time: null,
           sessions: { class_id: 'class-1', status: 'scheduled' },
         },
       ],
-      enrollments: [{ class_id: 'class-1', effective_from: '2026-04-01', effective_to: null }],
+      enrollments: [
+        {
+          class_id: 'class-1',
+          effective_from: '2026-04-01',
+          effective_to: null,
+          last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
+        },
+      ],
     });
 
     expect(rows).toHaveLength(1);
@@ -240,10 +280,20 @@ describe('buildLeaveAttendanceUpserts', () => {
         {
           id: 'event-1',
           event_date: '2026-04-02',
+          start_time: null,
           sessions: { class_id: 'class-1' },
         },
       ],
-      enrollments: [{ class_id: 'class-1', effective_from: '2026-04-01', effective_to: null }],
+      enrollments: [
+        {
+          class_id: 'class-1',
+          effective_from: '2026-04-01',
+          effective_to: null,
+          last_day_until: null,
+          status: 'active',
+          status_changed_at: null,
+        },
+      ],
     });
 
     expect(rows).toHaveLength(1);

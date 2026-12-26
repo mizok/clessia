@@ -3,7 +3,7 @@ title: 報名管理端的設計
 summary: M2。兩個互不依賴的切片：班級頁的 Excel 名單匯入精靈、獨立的報名進出總覽頁。既有的班級／學生兩個報名入口不動。
 category: architecture
 status: active
-updated: 2026-10-21
+updated: 2026-12-25
 tags: [architecture, enrollment-admin-view]
 ---
 
@@ -128,7 +128,7 @@ API 完全不同，抽成共用精靈會變成一個帶滿 flag 的殼。
 只有「**這個月進了幾個、退了幾個**」沒有任何畫面回答。那是總覽頁獨佔的價值，
 而它是招生進出的檢視，不是名冊瀏覽。
 
-資料對得上：退班會把 `effective_to` 寫成當天（`enrollments.ts` 的 `PATCH /:id/status` handler）。所以本月進出 =
+資料對得上：退班會把 `effective_to` 寫成最後上課日（`POST /:id/withdrawal`，#3300）。所以本月進出 =
 `effective_from` 落在本月（新進）**或** `effective_to` 落在本月（退出）。
 
 一張表兩種列，用一欄標「新報名 / 退班」。期間欄位**可以清空**，清空後退化成全部在籍的

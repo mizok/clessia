@@ -30,6 +30,7 @@ export type OrgTable =
   | 'courses'
   | 'daily_checkins'
   | 'enrollment_requests'
+  | 'enrollment_withdrawal_plans'
   | 'enrollments'
   | 'events'
   | 'fee_templates'

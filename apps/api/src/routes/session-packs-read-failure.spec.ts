@@ -22,7 +22,7 @@ function appWith(failTable: string | null, pool?: { query: (...a: unknown[]) => 
   const supabase = {
     from(table: string) {
       const query: Record<string, unknown> = {};
-      for (const m of ['select', 'eq', 'order', 'not', 'neq', 'in']) query[m] = () => query;
+      for (const m of ['select', 'eq', 'order', 'not', 'neq', 'in', 'or']) query[m] = () => query;
       const result = (data: unknown) =>
         table === failTable ? { data: null, error: BOOM } : { data, error: null };
       query['maybeSingle'] = () =>
@@ -42,6 +42,7 @@ function appWith(failTable: string | null, pool?: { query: (...a: unknown[]) => 
                   id: 'pack-1',
                   enrollment_id: ENROLLMENT_ID,
                   purchased_count: 10,
+                  released_count: 0,
                   purchased_at: '2026-04-01T00:00:00Z',
                   amount: 5000,
                 },
@@ -92,8 +93,8 @@ describe('GET /api/session-packs：讀取失敗回 500，不回算錯的剩餘�
  * 單元與契約都綠 —— 那正是這張要修的症狀（讀不到就當沒上過課、剩餘＝已購）。這裡守住它。
  */
 describe('GET /api/session-packs：pg 那條讀取失敗也回 500（#1928 二讀）', () => {
-  /** 第一支：有紀錄的出勤；第二支：日到班上完了沒紀錄的堂（#3281） */
-  const poolWith = (unrecorded: unknown[]) => ({
+  /** 第一支：有紀錄的出勤；第二支：日到班上完了沒紀錄的堂（#3281）；有這種堂才問第三支：假單 */
+  const poolWith = (unrecorded: unknown[], leaves: () => Promise<unknown>) => ({
     query: vi
       .fn()
       .mockResolvedValueOnce({
@@ -102,7 +103,8 @@ describe('GET /api/session-packs：pg 那條讀取失敗也回 500（#1928 二�
           { status: 'on_leave', n: 1 },
         ],
       })
-      .mockResolvedValueOnce({ rows: unrecorded }),
+      .mockResolvedValueOnce({ rows: unrecorded })
+      .mockImplementationOnce(leaves),
   });
   const missed = { sessionId: 's-9', date: '2026-04-09', startTime: '09:00', endTime: '10:00' };
 
@@ -110,10 +112,10 @@ describe('GET /api/session-packs：pg 那條讀取失敗也回 500（#1928 二�
     ['買 10、到 3、請假不扣 1 → 剩 7', [], 7],
     ['再加一堂沒來、沒紀錄 → 剩 6', [missed], 6],
   ])('對照組：pg 回出勤 → 照算（%s）', async (_label, unrecorded, remaining) => {
-    const pool = poolWith(unrecorded);
+    const pool = poolWith(unrecorded, async () => ({ rows: [] }));
     const res = await appWith(null, pool).request(`/?enrollmentId=${ENROLLMENT_ID}`);
     expect(res.status).toBe(200);
-    expect(pool.query).toHaveBeenCalledTimes(2);
+    expect(pool.query).toHaveBeenCalledTimes(unrecorded.length > 0 ? 3 : 2);
     expect(((await res.json()) as { summary: { remaining: number } }).summary.remaining).toBe(
       remaining,
     );
@@ -121,9 +123,10 @@ describe('GET /api/session-packs：pg 那條讀取失敗也回 500（#1928 二�
 
   it('假單讀不到 → 500 READ_FAILED（不然請假的堂會被當成沒來扣掉）', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const res = await appWith('leave_requests', poolWith([missed])).request(
-      `/?enrollmentId=${ENROLLMENT_ID}`,
-    );
+    const res = await appWith(
+      null,
+      poolWith([missed], () => Promise.reject(new Error('x'))),
+    ).request(`/?enrollmentId=${ENROLLMENT_ID}`);
     expect(res.status).toBe(500);
     expect(((await res.json()) as { code: string }).code).toBe('READ_FAILED');
   });

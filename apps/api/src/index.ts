@@ -126,7 +126,7 @@ export type Bindings = {
    * `/api/me/push-config` 回 404。產生方式見 `scripts/generate-vapid-keys.ts`（#1657）
    */
   VAPID_PUBLIC_KEY?: string;
-  /** VAPID 私鑰（#1661，**機密**，`wrangler secret put`）。沒設 = 排程回 500 PUSH_NOT_CONFIGURED */
+  /** VAPID 私鑰（#1661，**機密**，`wrangler secret put`）。沒設＝排程照跑、只不推播（回 `pushSkipped`）*/
   VAPID_PRIVATE_KEY?: string;
   /** VAPID 的 `sub`：`mailto:` 補習班聯絡信箱（#1661，非機密，vars） */
   VAPID_SUBJECT?: string;
@@ -402,18 +402,30 @@ const ME_ROLES = ['admin', 'teacher', 'parent', 'kiosk', 'student'];
  *
  * 讀寫用同一個權限是最容易寫、也最容易讓人放棄使用權限的做法。
  */
+interface WriteException {
+  readonly path: RegExp;
+  readonly write: Permission | readonly Permission[];
+}
 type MountPermission =
   | { all: Permission | readonly Permission[] }
-  | { write: Permission | readonly Permission[] }
+  | {
+      write: Permission | readonly Permission[];
+      /** 這幾條路徑的寫入改看別的權限（不是兩個都要） */
+      except?: readonly WriteException[];
+    }
   | { adminWrite: Permission };
 
 /** 只對會改資料的方法套權限。GET / HEAD / OPTIONS 交給角色層。 */
-const requireAdminPermissionOnWrite = (permission: string | readonly string[]) =>
+const requireAdminPermissionOnWrite = (
+  permission: string | readonly string[],
+  except: readonly WriteException[] = [],
+) =>
   createMiddleware<AppEnv>(async (c, next) => {
     if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.req.method === 'OPTIONS') {
       return next();
     }
-    return requireAdminPermission(permission)(c, next);
+    const needed = except.find((e) => e.path.test(c.req.path))?.write ?? permission;
+    return requireAdminPermission(needed)(c, next);
   });
 
 // app.route 有多載，Parameters<> 取不到正確的那一個；掛載的 route 全是 OpenAPIHono
@@ -434,7 +446,7 @@ function mount(
         ? requireAdminPermission(permission.all)
         : 'adminWrite' in permission
           ? writeRequiresAdmin(permission.adminWrite)
-          : requireAdminPermissionOnWrite(permission.write);
+          : requireAdminPermissionOnWrite(permission.write, permission.except);
     app.use(path, guard);
     app.use(`${path}/*`, guard);
   }
@@ -459,7 +471,19 @@ mount('/api/teacher/session-changes', teacherSessionChangesRoute, ['teacher']); 
 // 管理員＋manage_students 的事——`write` 會放行老師，所以用 `adminWrite`（#3206）
 mount('/api/students', studentsRoute, ['admin', 'teacher'], { adminWrite: 'manage_students' });
 mount('/api/parents', parentsRoute, ADMIN_ONLY, { write: 'manage_students' });
-mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, { write: 'manage_students' });
+// 退班（含定、改、取消預定，#3405）、停權、恢復、計費設定只看財務管理（R23、R47、R36）：管錢的人不一定管學生資料
+mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, {
+  write: 'manage_students',
+  except: [
+    { path: /^\/api\/enrollments\/[^/]+\/(scheduled-)?withdrawal$/, write: 'manage_finance' },
+    { path: /^\/api\/enrollments\/[^/]+\/billing(\/preview)?$/, write: 'manage_finance' },
+    // 同一支也收「標失效」（看 manage_students），哪個動作要哪個權限在路由裡分
+    {
+      path: /^\/api\/enrollments\/[^/]+\/status$/,
+      write: ['manage_students', 'manage_finance'],
+    },
+  ],
+});
 mount('/api/org', orgSettingsRoute, ['admin', 'teacher']);
 // 建置進度：讀給所有管理員（數全機構），略過要 manage_org_settings
 mount('/api/setup-progress', setupProgressRoute, ADMIN_ONLY, { write: 'manage_org_settings' });
