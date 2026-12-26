@@ -274,6 +274,12 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect(await everywhere()).toMatchObject({ page: 'on_leave', remind: [] });
   });
 
+  it('沒刷卡那天只有停課的堂 → 不提醒補登（#3345）', async () => {
+    expect((await everywhere()).remind).toEqual([`${day} 本校`]);
+    await q("update sessions set status = 'cancelled' where id = $1", [sessionId]);
+    expect((await everywhere()).remind).toEqual([]);
+  });
+
   it('試聽當天就報名、那堂沒有紀錄 → 不當缺席扣（R35，#3231）；別人的試聽、取消的試聽照扣', async () => {
     await card(fx.campus);
     const trial = async (student: string) => {

@@ -241,6 +241,8 @@ const WorkbenchTodaySchema = z
         submittedByRole: z.string(),
         /** #1314 D5 */
         reason: z.string().nullable(),
+        /** 請了假卻有到班卡：幾點（#3256）；沒有卡 null */
+        checkedInAt: z.string().nullable(),
       }),
     ),
     /** 日到班分校有課卻沒有任何人刷卡、出勤也還沒補的日子（#3281）：這天和前 7 天，新的在前 */
