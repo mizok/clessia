@@ -11,7 +11,7 @@ import {
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import type { Queryable } from '../lib/identity-sql';
-import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from '../lib/session-pack-sql';
 import { getCampusScope, type CampusScope } from '../lib/campus-scope';
 
 /**
@@ -107,8 +107,8 @@ async function summariseEnrollment(
     .from('enrollments')
     .select(
       campusIds === null
-        ? 'id, class_id, student_id, billing_mode, billing_from, classes(leave_deducts_session)'
-        : 'id, class_id, student_id, billing_mode, billing_from, classes!inner(leave_deducts_session, campus_id)',
+        ? 'id, class_id, student_id, classes(leave_deducts_session)'
+        : 'id, class_id, student_id, classes!inner(leave_deducts_session, campus_id)',
     )
     .eq('id', enrollmentId)
     .eq('org_id', orgId);
@@ -166,10 +166,7 @@ async function summariseEnrollment(
         orgId,
         classId: enrollment['class_id'] as string,
         studentId: enrollment['student_id'] as string,
-        since:
-          enrollment['billing_mode'] === 'session_pack'
-            ? ((enrollment['billing_from'] as string | null) ?? null)
-            : null,
+        since: await packSince(db, { orgId, enrollmentId, asOf: getCurrentTaipeiDateString() }),
       });
     } catch (err) {
       return readFailed('出勤', { message: err instanceof Error ? err.message : String(err) });

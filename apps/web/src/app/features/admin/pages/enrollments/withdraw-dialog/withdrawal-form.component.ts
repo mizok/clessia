@@ -9,6 +9,7 @@ import type {
 } from '@core/enrollments.service';
 import { shortDate } from '@shared/utils/schedule-effective.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
+import { MealCancelListComponent } from './meal-cancel-list.component';
 import {
   invoiceOptions,
   invoiceTitle,
@@ -18,10 +19,6 @@ import {
   type InvoiceOption,
 } from './withdrawal-options';
 
-/** `12/28（一）` */
-const dayLabel = (date: string) =>
-  `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}（${'日一二三四五六'[new Date(date).getUTCDay()]}）`;
-
 /**
  * 離開一個班要處理的事（R23，#3300）：最後上課日、還沒繳清的帳單、可以退的、之後的餐、原因、總額。
  * 退班與轉班（#3299）共用這一塊，`mode` 只換字；沒有的項目不顯示。
@@ -29,7 +26,7 @@ const dayLabel = (date: string) =>
  */
 @Component({
   selector: 'app-withdrawal-form',
-  imports: [FormsModule, TextareaModule, InlineNoticeComponent],
+  imports: [FormsModule, TextareaModule, InlineNoticeComponent, MealCancelListComponent],
   templateUrl: './withdrawal-form.component.html',
 })
 export class WithdrawalFormComponent {
@@ -132,13 +129,8 @@ export class WithdrawalFormComponent {
   protected readonly mealRows = computed(() =>
     this.listedMeals().map((meal) => ({
       ...meal,
-      label: dayLabel(meal.date) + (meal.date === this.plan().today ? '（今天，已經訂了）' : ''),
       cancelled: this.isCancelled(meal.date),
     })),
-  );
-  /** 取消的餐有已經開進帳單的 */
-  protected readonly billedMeals = computed(() =>
-    this.mealRows().some((meal) => meal.cancelled && meal.invoiceId !== null),
   );
   protected readonly refundNext = computed(() =>
     this.mode() === 'withdraw' ? '退班後到帳單記退費。' : '可以抵新班的學費。',

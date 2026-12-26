@@ -48,6 +48,7 @@ const REASON_LABEL: Record<SplitKeptReason, string> = {
   schedule_change: '有異動紀錄',
   leave: '有人請假',
   makeup: '有補課指著它',
+  waiver: '有人這堂不收',
 };
 
 /**
