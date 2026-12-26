@@ -5,7 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { SelectModule } from 'primeng/select';
-import { Subject, of, switchMap } from 'rxjs';
+import { Subject, switchMap } from 'rxjs';
 
 import {
   ClassesService,
@@ -99,8 +99,7 @@ export class ScheduleSplitDialogComponent {
   /** 不排的日子：預覽回來時照預設，之後由行政勾 */
   protected readonly excluded = signal<ReadonlySet<string>>(new Set());
   private readonly calendar = signal<CalendarState | null>(null);
-  /** null＝預覽作廢，取消還沒回來的那一輪 */
-  private readonly calendarRequests = new Subject<{ from: string; to: string } | null>();
+  private readonly calendarRequests = new Subject<{ from: string; to: string }>();
   protected readonly days = computed<SessionPickDay[]>(() =>
     (this.preview()?.dates ?? []).map(({ sessionDate, skipReason }) => ({
       date: sessionDate,
@@ -174,9 +173,7 @@ export class ScheduleSplitDialogComponent {
     this.calendarRequests
       .pipe(
         switchMap((req) =>
-          req
-            ? calendarStateOf(this.classesService, this.data.classId, req.from, req.to)
-            : of(null),
+          calendarStateOf(this.classesService, this.data.classId, req.from, req.to),
         ),
         takeUntilDestroyed(),
       )
@@ -195,7 +192,6 @@ export class ScheduleSplitDialogComponent {
   ): void {
     this.form.update((f) => ({ ...f, [field]: value }));
     this.preview.set(null);
-    this.calendarRequests.next(null);
     this.error.set(null);
     clearTimeout(this.previewTimer);
     if (this.invalid() || this.unchanged()) return;

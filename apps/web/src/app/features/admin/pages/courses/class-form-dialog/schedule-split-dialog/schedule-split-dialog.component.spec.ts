@@ -209,6 +209,8 @@ describe('ScheduleSplitDialogComponent', () => {
     it('改勾選：堂數跟著變、不重算預覽；確定時送畫面上沒勾的日子', () => {
       const c = open();
       boxes()[1]!.click();
+      lastFixture.detectChanges();
+      expect(text()).toContain('重新排 2 堂');
       boxes()[0]!.click();
       lastFixture.detectChanges();
       expect(text()).toContain('重新排 1 堂');
