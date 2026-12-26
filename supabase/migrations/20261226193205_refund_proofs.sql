@@ -6,7 +6,7 @@
 --                              明細會變，補印要跟正本一字不差。沒退到錢的是 null。
 --   invoice_items.proof_action_id  這筆少收／補收明細印在哪一張退費證明上：退多繳時只列還沒印過的。
 --                              作廢重開照抄（同 waiver_role）；撤回選「還沒給」時清掉，下次退費再列。
---   notification_kind          refund_recorded（家長：有一筆退費）、refund_revoked（家長：退費取消／撤回後還要繳）。
+-- 不發退費／撤回通知（擁有者 12-25 R25「退費、作廢不發通知」，#3352）。
 ALTER TABLE public.refund_actions
   ADD COLUMN receipt_no integer,
   ADD COLUMN proof jsonb;
@@ -15,6 +15,3 @@ CREATE UNIQUE INDEX refund_actions_org_receipt_no_key
 
 ALTER TABLE public.invoice_items
   ADD COLUMN proof_action_id uuid REFERENCES public.refund_actions(id) ON DELETE SET NULL;
-
-ALTER TYPE public.notification_kind ADD VALUE IF NOT EXISTS 'refund_recorded';
-ALTER TYPE public.notification_kind ADD VALUE IF NOT EXISTS 'refund_revoked';

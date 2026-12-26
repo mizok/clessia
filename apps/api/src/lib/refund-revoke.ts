@@ -1,5 +1,4 @@
 import type { PoolClient } from 'pg';
-import { owedOn, type RevokeNotice } from './refund-proof';
 
 import type { Queryable } from './identity-sql';
 import { paidSince, rechargeWaiverInTx } from './session-waivers';
@@ -117,11 +116,10 @@ export async function revokeRefundInTx(
     note: string;
     today: string;
   },
-): Promise<{ status: 'done'; notice: RevokeNotice } | { status: 'blocked'; block: RevokeBlock }> {
+): Promise<{ status: 'done' } | { status: 'blocked'; block: RevokeBlock }> {
   const { orgId, invoiceId, actionId } = input;
   const checked = await checkRevoke(db, { orgId, invoiceId, actionId, lock: true });
   if ('block' in checked) return { status: 'blocked', block: checked.block };
-  const owedBefore = await owedOn(db, invoiceId);
   const a = checked.action;
   if (!input.moneyReturned && a.payment_id) {
     const { rows: own } = await db.query(
@@ -186,13 +184,7 @@ export async function revokeRefundInTx(
       [actionId],
     );
   }
-  const owedMore = (await owedOn(db, invoiceId)) > owedBefore;
-  const notice: RevokeNotice = owedMore
-    ? 'owe_more'
-    : !input.moneyReturned && a.payment_id
-      ? 'cancelled'
-      : null;
-  return { status: 'done', notice };
+  return { status: 'done' };
 }
 
 export type RechargeBlock = 'not-found' | 'voided' | 'nothing' | 'withdrawn' | 'class-cancel';

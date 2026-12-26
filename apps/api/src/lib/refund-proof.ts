@@ -199,17 +199,3 @@ export async function refundProof(
     campus: r.campus_name ? { name: r.campus_name, address: r.address, phone: r.phone } : null,
   };
 }
-
-/** 撤回後要不要通知家長（看帳單、不看錢給了沒）：還要繳變多→owe_more；選「還沒給」→cancelled；其他不發 */
-export type RevokeNotice = 'owe_more' | 'cancelled' | null;
-
-export async function owedOn(db: Pick<PoolClient, 'query'>, invoiceId: string): Promise<number> {
-  const { rows } = await db.query<{ owed: number }>(
-    `select greatest(0,
-              (select coalesce(sum(amount), 0) from public.invoice_items where invoice_id = $1)
-            - (select coalesce(sum(case when kind = 'refund' then -amount else amount end), 0)
-                 from public.payment_records where invoice_id = $1))::int as owed`,
-    [invoiceId],
-  );
-  return rows[0]?.owed ?? 0;
-}

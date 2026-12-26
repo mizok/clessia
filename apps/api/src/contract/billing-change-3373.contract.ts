@@ -454,7 +454,10 @@ run('改計費方式（#3373）', () => {
       );
       const before = await open();
       const cheap = draft('monthly', { agreedAmount: 300, adjustmentNote: '議價' });
-      expect(await preview(e, cheap)).toMatchObject({ status: 409, body: { code: 'negative-total' } });
+      expect(await preview(e, cheap)).toMatchObject({
+        status: 409,
+        body: { code: 'negative-total' },
+      });
       expect(
         await send(`/api/enrollments/${e}/billing`, 'PUT', {
           ...cheap,
@@ -463,7 +466,12 @@ run('改計費方式（#3373）', () => {
       ).toMatchObject({ status: 409, body: { code: 'negative-total' } });
       expect(await rowOf(e)).toMatchObject({ mode: 'monthly' });
       expect(
-        (await q<{ agreed_amount: number | null }>('select agreed_amount from enrollments where id = $1', [e]))[0],
+        (
+          await q<{ agreed_amount: number | null }>(
+            'select agreed_amount from enrollments where id = $1',
+            [e],
+          )
+        )[0],
       ).toEqual({ agreed_amount: null });
       expect(await open()).toEqual(before);
     });
@@ -481,7 +489,10 @@ run('改計費方式（#3373）', () => {
       );
       const before = await open();
       for (const body of [draft('session_pack', { sessionCount: 10 }), draft('monthly')]) {
-        expect(await preview(e, body)).toMatchObject({ status: 409, body: { code: 'pack-refunded' } });
+        expect(await preview(e, body)).toMatchObject({
+          status: 409,
+          body: { code: 'pack-refunded' },
+        });
       }
       expect(await open()).toEqual(before);
     });

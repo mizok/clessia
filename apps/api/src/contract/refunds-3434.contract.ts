@@ -1507,32 +1507,19 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       ]);
     });
 
-    it('撤回選「還沒給」：那筆少收清掉印過的記號，下次退費會再列；撤回通知看帳單', async () => {
+    it('撤回選「還沒給」：那筆少收清掉印過的記號，下次退費會再列；選「給了」記號留著', async () => {
       const fx = await setup({ paid: 3000, present: 0 });
       await classCancel(fx, [3], 375);
       const a = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
-      expect(await revoke(fx.invoice, a, false)).toMatchObject({
-        status: 'done',
-        notice: 'cancelled',
-      });
+      expect(await revoke(fx.invoice, a, false)).toMatchObject({ status: 'done' });
       expect(await actionRow(a)).toMatchObject({ receipt_no: expect.any(Number) });
       const b = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
       expect((await actionRow(b)).proof!.lines).toEqual(['停課 11/9：375 元']);
-      // 退多繳選「給了」：帳單沒變，不發
-      expect(await revoke(fx.invoice, b, true)).toMatchObject({ status: 'done', notice: null });
-      // 少收退了錢、選「給了」：帳單回升、還要繳變多 → 通知
-      await clear();
-      const fy = await setup({ paid: 3000, present: 0 });
-      const c = actionId(await refund(fy.invoice, { reason: 'sessions', amount: 750 }));
-      expect(await revoke(fy.invoice, c, true)).toMatchObject({
-        status: 'done',
-        notice: 'owe_more',
-      });
-      // 沒退到錢的少收撤回：還要繳變多 → 通知
-      await clear();
-      const fz = await setup({ paid: 0, present: 0 });
-      const d = actionId(await refund(fz.invoice, { reason: 'sessions', amount: 750 }));
-      expect(await revoke(fz.invoice, d)).toMatchObject({ status: 'done', notice: 'owe_more' });
+      // 選「給了」：紙本仍有效，記號留著——再退多繳不重列
+      expect(await revoke(fx.invoice, b, true)).toMatchObject({ status: 'done' });
+      await pay(fx.invoice, 100);
+      const c = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
+      expect((await actionRow(c)).proof!.lines).toEqual(['多繳 100 元退回']);
     });
 
     it('作廢重開：舊的少收照抄印過的記號，重開後再退不重印；從作廢的舊單用收款紀錄補印得到', async () => {

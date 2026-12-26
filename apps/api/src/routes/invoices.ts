@@ -12,12 +12,7 @@ import {
   type ConfirmedReport,
   type RecordPaymentOutcome,
 } from '../lib/record-payment';
-import {
-  notifyPaymentConfirmed,
-  notifyPaymentDismissed,
-  notifyRefundRecorded,
-  notifyRefundRevoked,
-} from '../lib/notify-events';
+import { notifyPaymentConfirmed, notifyPaymentDismissed } from '../lib/notify-events';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
 import {
   InvoiceMealRecordSchema,
@@ -2446,15 +2441,6 @@ app.openapi(
     const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
     const receiptNo =
       invoice.payments.find((p: { id: string }) => p.id === r.paymentId)?.receiptNo ?? null;
-    if (r.paymentId) {
-      await notifyRefundRecorded(supabase, {
-        orgId,
-        actionId: r.actionId,
-        studentId: invoice.studentId,
-        studentName: invoice.studentName ?? '',
-        unpaidAgain: r.plan.reason === 'mistake' && invoice.total > invoice.netPaid,
-      });
-    }
     return c.json(
       {
         data: invoice,
@@ -2548,20 +2534,6 @@ app.openapi(
     );
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
     const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
-    if (r.notice) {
-      const { data: act } = await supabase
-        .from('refund_actions')
-        .select('created_at')
-        .eq('id', actionId)
-        .single();
-      await notifyRefundRevoked(supabase, {
-        orgId,
-        actionId,
-        studentId: invoice.studentId,
-        notice: r.notice,
-        createdAt: (act?.created_at as string | undefined) ?? new Date().toISOString(),
-      });
-    }
     return c.json({ data: invoice }, 200);
   },
 );
