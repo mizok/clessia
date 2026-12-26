@@ -171,9 +171,9 @@ run('#3310 停權當天起不算在籍：各呼叫端', () => {
     otherClassId = await klass(campus, '沒報過的班');
     for (const cls of [classId, otherClassId]) {
       await q(
-        `insert into schedules (org_id, class_id, weekday, start_time, end_time, effective_from)
-         values ($1, $2, 1, '18:00', '19:00', $3)`,
-        [org, cls, addDaysToDateString(today, -60)],
+        `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+         values ($1, 1, '18:00', '19:00', $2)`,
+        [cls, addDaysToDateString(today, -60)],
       );
     }
     ctx.childId = await student('停權生');
@@ -195,8 +195,8 @@ run('#3310 停權當天起不算在籍：各呼叫端', () => {
         classId,
       ]);
       schoolExamOf[date] = await one(
-        `insert into school_exams (org_id, academic_year, semester, exam_type, label, exam_date, school_id, subject_id)
-         values ($1, 115, 1, 'other', $2, $3, $4, $5)`,
+        `insert into school_exams (org_id, academic_year, semester, exam_type, name, label, exam_date, school_id, subject_id)
+         values ($1, 115, 1, 'other', $2, $2, $3, $4, $5)`,
         [org, `段考 ${date}`, date, school, subject],
       );
       await q(
@@ -237,13 +237,15 @@ run('#3310 停權當天起不算在籍：各呼叫端', () => {
       'delete from academy_exam_classes where exam_id in (select id from academy_exams where org_id = $1)',
       [ctx.orgId],
     );
+    await q('delete from schedules where class_id in (select id from classes where org_id = $1)', [
+      ctx.orgId,
+    ]);
     for (const t of [
       'school_exams',
       'academy_exams',
       'class_logs',
       'sessions',
       'events',
-      'schedules',
       'enrollments',
       'students',
       'classes',
