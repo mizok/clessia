@@ -1,3 +1,4 @@
+import type { Pool } from 'pg';
 import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
@@ -48,6 +49,11 @@ import {
   withdrawWithSettlement,
   type SettlementError,
 } from '../lib/withdraw-settlement';
+import {
+  cancelScheduledWithdrawal,
+  scheduleWithdrawal,
+  type ScheduleResult,
+} from '../lib/withdrawal-schedule';
 import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
@@ -100,6 +106,8 @@ const EnrollmentSchema = z
     statusChangedAt: z.string().nullable(),
     /** 那次變更的原因（暫停／退班／作廢）；恢復或舊資料為 null。**不再寫進 notes** */
     statusReason: z.string().nullable(),
+    /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
+    scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
     createdBy: z.string().nullable(),
     createdByName: z.string().nullable(),
     createdAt: z.string(),
@@ -330,6 +338,16 @@ const CopyFromClassResponseSchema = z
 // Helper
 // ============================================================
 
+function openWithdrawalPlan(row: any): { lastDay: string; reason: string } | null {
+  const plans = (row.enrollment_withdrawal_plans ?? []) as Array<{
+    last_day: string;
+    reason: string;
+    ended_at: string | null;
+  }>;
+  const open = plans.find((p) => p.ended_at === null);
+  return open ? { lastDay: open.last_day, reason: open.reason } : null;
+}
+
 export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema> {
   const today = getCurrentTaipeiDateString();
   // 那天有效的時段（#1100 #22：舊段與「下個月起」的新段不能同時列）。還沒開始讀的報名看它開始那天，
@@ -371,6 +389,7 @@ export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema>
     notes: row.notes ?? null,
     statusChangedAt: row.status_changed_at ?? null,
     statusReason: row.status_reason ?? null,
+    scheduledWithdrawal: openWithdrawalPlan(row),
     createdBy: row.created_by ?? null,
     createdByName: row.creator?.name ?? null,
     createdAt: row.created_at,
@@ -953,7 +972,7 @@ app.openapi(
  * schedules 給 classSchedule（#1314 SD1）
  */
 const ENROLLMENT_ROW =
-  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name)' as const;
+  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name), enrollment_withdrawal_plans(last_day, reason, ended_at)' as const;
 
 // PATCH /api/enrollments/:id
 app.openapi(
@@ -1090,9 +1109,15 @@ const WITHDRAWAL_MESSAGE: Record<SettlementError | 'stale' | 'negative', string>
   closed: '這筆報名已經退班或作廢了，請重新整理',
   'before-start': '這筆報名還沒上過課，退班日會早於報名日。請改用「移除」',
   'too-early': '最後上課日不能早於最後一次出席的那天',
+  'too-late': '最後上課日不能晚於這班的結束日',
   future: '最後上課日不能晚於今天',
   stale: '帳單、出席或訂餐剛剛有變動，請看過新的金額再按一次',
   negative: '減掉之後帳單會變成負數，請先到帳單改折扣的金額',
+};
+
+const SCHEDULE_MESSAGE = {
+  'not-future': '預定退班要選明天以後的日期；今天就不上了，請直接退班',
+  'no-plan': '這筆報名沒有預定退班，請重新整理',
 };
 
 const withdrawalError = (reason: SettlementError | 'stale' | 'negative') => ({
@@ -1122,7 +1147,12 @@ const WithdrawalPlanSchema = z
   .object({
     lastDay: z.string(),
     minDay: z.string(),
+    /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
+    maxDay: z.string().nullable(),
     today: z.string(),
+    /** 已經預定的；`due`：那天過了，等著算帳 */
+    scheduled: z.object({ lastDay: z.string(), reason: z.string(), due: z.boolean() }).nullable(),
+    finishToday: z.boolean(),
     lastDayUntil: z.string().nullable(),
     /** 今天這班還沒開始的課（`HH:MM`） */
     upcoming: z.array(z.string()),
@@ -1207,7 +1237,7 @@ app.openapi(
       today: getCurrentTaipeiDateString(),
       now: taipeiTimeNow(),
       lastDay,
-      finishToday: finishToday === 'true',
+      finishToday: finishToday === undefined ? undefined : finishToday === 'true',
     });
     if (!result.ok) {
       if (result.reason === 'not-found') return c.json({ error: 'NOT_FOUND' }, 404);
@@ -1346,6 +1376,153 @@ app.openapi(
       { data: { lastDay: result.lastDay, due: result.due, refund: result.refund } },
       200,
     );
+  },
+);
+
+const ScheduledSchema = z.object({
+  data: z.object({
+    /** 預定期間開過只算到這天的學費，差的那段要另外補收；沒有是 null */
+    shortBilledTo: z.string().nullable(),
+  }),
+});
+
+/** 預定與取消預定共用：權限、範圍、錯誤、稽核 */
+async function changeSchedule(
+  c: Context<AppEnv>,
+  id: string,
+  after: Record<string, unknown>,
+  run: (pool: Pool) => Promise<ScheduleResult>,
+) {
+  if (!canWithdraw(c)) return { status: 403, body: WITHDRAW_FORBIDDEN } as const;
+  const orgId = c.get('orgId');
+  const supabase = c.get('supabase');
+  const { data: inScope } = await findEnrollmentInScope(supabase, orgId, id, getCampusScope(c));
+  if (!inScope) return { status: 404, body: { error: 'NOT_FOUND' } } as const;
+  const pool = getAuth(c).pool;
+  if (!pool) return { status: 500, body: { error: 'DB_POOL_UNAVAILABLE' } } as const;
+  const readRow = () =>
+    supabase.from('enrollments').select(ENROLLMENT_ROW).eq('id', id).eq('org_id', orgId).single();
+  const { data: before } = await readRow();
+
+  const result = await run(pool);
+  if (!result.ok) {
+    const { reason } = result;
+    if (reason === 'not-found') return { status: 404, body: { error: 'NOT_FOUND' } } as const;
+    if (reason === 'not-future' || reason === 'no-plan') {
+      return { status: 400, body: { error: reason, message: SCHEDULE_MESSAGE[reason] } } as const;
+    }
+    if (reason === 'stale') return { status: 409, body: withdrawalError(reason) } as const;
+    return { status: 400, body: withdrawalError(reason) } as const;
+  }
+
+  const { data: row } = await readRow();
+  // 結束日往後的話，那幾天本來就請好的假要補上（同改結束日）
+  if (row?.status === 'active') {
+    await syncLeaveAttendanceForEnrollment({
+      supabase,
+      orgId,
+      studentId: row.student_id,
+      classId: row.class_id,
+      effectiveFrom: row.effective_from,
+      effectiveTo: row.effective_to ?? null,
+      recordedBy: c.get('userId'),
+    });
+  }
+  logAudit(
+    supabase,
+    {
+      orgId,
+      userId: c.get('userId'),
+      resourceType: 'enrollment',
+      resourceId: id,
+      resourceName: before ? buildEnrollmentAuditResourceName(before) : undefined,
+      action: 'update',
+      details: {
+        before: { scheduled_withdrawal: before ? openWithdrawalPlan(before) : null },
+        after,
+        mealsCancelled: result.mealsCancelled,
+      },
+    },
+    waitUntilFrom(c),
+  );
+  return { status: 200, body: { data: { shortBilledTo: result.shortBilledTo } } } as const;
+}
+
+const SCHEDULE_RESPONSES = {
+  200: { content: { 'application/json': { schema: ScheduledSchema } }, description: 'OK' },
+  ...WITHDRAWAL_ERRORS,
+  409: {
+    content: { 'application/json': { schema: WithdrawalErrorSchema } },
+    description: '訂餐剛剛有變動',
+  },
+};
+
+// PUT /api/enrollments/:id/scheduled-withdrawal —— 預定退班、改日期：只定日子與還沒開帳的餐，帳單不動（#3405）
+app.openapi(
+  createRoute({
+    method: 'put',
+    path: '/{id}/scheduled-withdrawal',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              lastDay: z.string().date(),
+              reason: z.string().trim().min(1).max(500),
+              cancelMeals: z.array(z.string().date()).max(200).default([]),
+            }),
+          },
+        },
+      },
+    },
+    responses: SCHEDULE_RESPONSES,
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const { status, body: out } = await changeSchedule(
+      c,
+      id,
+      { scheduled_withdrawal: { lastDay: body.lastDay, reason: body.reason } },
+      (pool) =>
+        scheduleWithdrawal(pool, {
+          orgId: c.get('orgId'),
+          userId: c.get('userId'),
+          enrollmentId: id,
+          today: getCurrentTaipeiDateString(),
+          now: taipeiTimeNow(),
+          ...body,
+        }),
+    );
+    return c.json(out as never, status);
+  },
+);
+
+// DELETE /api/enrollments/:id/scheduled-withdrawal —— 取消預定（#3405）
+app.openapi(
+  createRoute({
+    method: 'delete',
+    path: '/{id}/scheduled-withdrawal',
+    tags: ['Enrollments'],
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: SCHEDULE_RESPONSES,
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { status, body: out } = await changeSchedule(
+      c,
+      id,
+      { scheduled_withdrawal: null },
+      (pool) =>
+        cancelScheduledWithdrawal(pool, {
+          orgId: c.get('orgId'),
+          enrollmentId: id,
+          today: getCurrentTaipeiDateString(),
+        }),
+    );
+    return c.json(out as never, status);
   },
 );
 

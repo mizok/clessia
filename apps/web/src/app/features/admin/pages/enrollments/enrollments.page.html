@@ -215,6 +215,9 @@
             <span class="block text-md font-normal text-zinc-800" data-testid="status-text">{{
               row.statusText
             }}</span>
+            @if (scheduledText(row.enrollment); as scheduled) {
+              <span class="block text-sm font-semibold text-zinc-800">{{ scheduled }}</span>
+            }
             @if (row.enrollment.statusReason) {
               <span class="block text-sm text-zinc-600" data-testid="status-reason">{{
                 row.enrollment.statusReason

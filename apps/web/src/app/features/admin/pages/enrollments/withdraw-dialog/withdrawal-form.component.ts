@@ -7,6 +7,7 @@ import type {
   WithdrawalPlanInvoice,
   WithdrawInput,
 } from '@core/enrollments.service';
+import { shortDate } from '@shared/utils/schedule-effective.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import {
   invoiceOptions,
@@ -39,6 +40,8 @@ export class WithdrawalFormComponent {
   readonly dayError = input<string | null>(null);
   readonly lastDay = model.required<string>();
   readonly finishToday = model(false);
+  /** 選了未來的日期（#3405）：只定日子、取消還沒開帳的餐，錢等那天過了再算 */
+  readonly planned = computed(() => this.lastDay() > this.plan().today);
   readonly reason = model('');
 
   private readonly choices = signal<Readonly<Record<string, InvoiceChoice>>>({});
@@ -58,6 +61,10 @@ export class WithdrawalFormComponent {
   });
   protected readonly dayHint = computed(() => {
     const { today, upcoming } = this.plan();
+    if (this.planned()) {
+      const next = new Date(Date.parse(this.lastDay()) + 86_400_000).toISOString().slice(0, 10);
+      return `上到 ${shortDate(this.lastDay())}，這之前照常上課。帳單先不動，${shortDate(next)} 自動退班，再通知有財務管理權限的人來算帳。`;
+    }
     const times = upcoming.join('、');
     if (this.askToday()) return `今天 ${times} 還有課：`;
     if (times && this.lastDay() < today) {
@@ -75,6 +82,23 @@ export class WithdrawalFormComponent {
         .join('，'),
     );
     return `家長回報已轉帳：${each.join('；')}。先到帳單對帳再辦${this.mode() === 'withdraw' ? '退班' : '轉班'}，金額才會對。`;
+  });
+
+  /** 已經預定過的提醒：轉班會取消預定，退班看那天到了沒 */
+  protected readonly scheduledNotice = computed(() => {
+    const { scheduled } = this.plan();
+    if (!scheduled) return null;
+    const day = shortDate(scheduled.lastDay);
+    if (scheduled.due) {
+      return { summary: `${day} 上完，已經退班`, detail: '帳還沒算，請在這裡算完。' };
+    }
+    return {
+      summary: `已經預定 ${day} 退班`,
+      detail:
+        this.mode() === 'transfer'
+          ? '轉班之後，這個預定就取消。'
+          : '可以改日期，或取消預定。之前取消的餐不會自動訂回。',
+    };
   });
 
   protected readonly rows = computed(() =>
@@ -98,8 +122,15 @@ export class WithdrawalFormComponent {
       usage: usageText(invoice),
     })),
   );
+  /** 預定時開進帳單的餐先不動 */
+  private readonly listedMeals = computed(() =>
+    this.plan().meals.filter((meal) => !this.planned() || meal.invoiceId === null),
+  );
+  protected readonly laterMeals = computed(
+    () => this.plan().meals.length - this.listedMeals().length,
+  );
   protected readonly mealRows = computed(() =>
-    this.plan().meals.map((meal) => ({
+    this.listedMeals().map((meal) => ({
       ...meal,
       label: dayLabel(meal.date) + (meal.date === this.plan().today ? '（今天，已經訂了）' : ''),
       cancelled: this.isCancelled(meal.date),
@@ -114,6 +145,7 @@ export class WithdrawalFormComponent {
   );
   /** 還要收或可以退的總額，外框放在底部列；沒有帳單也沒有餐就不寫 */
   readonly totalText = computed(() => {
+    if (this.planned()) return null;
     const { open, refundable, meals } = this.plan();
     if (![open, refundable, meals].some((list) => list.length > 0)) return null;
     const { due, refund } = settle(
@@ -160,7 +192,13 @@ export class WithdrawalFormComponent {
     return options.find((o) => o.value === this.choices()[invoice.id]) ?? options[0]!;
   }
 
+  /** 沒改過的預設：今天的留著；預定那時就看過、留下來的也留著；其他取消 */
   private isCancelled(date: string): boolean {
-    return this.mealPicks()[date] ?? date !== this.plan().today;
+    const { today, scheduled, meals } = this.plan();
+    const kept =
+      scheduled !== null &&
+      date > scheduled.lastDay &&
+      meals.some((meal) => meal.date === date && meal.invoiceId === null);
+    return this.mealPicks()[date] ?? (date !== today && !kept);
   }
 }
