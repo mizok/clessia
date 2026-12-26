@@ -186,6 +186,8 @@ Worker route 的優先權高於 Pages，所以 `/api/*` 會被 Worker 接走，�
   `scheduled()` 在行程內呼叫同一支端點。
 - **自架（Node，c12）**：系統 cron 每 10 分鐘打一次同一支端點：
   `*/10 9-10 * * *  curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<網域>/api/internal/push/run`
+  再加一條每分鐘只送出的（#3399，少了它停課、調課要等到隔天早上才跳）：
+  `* * * * *  curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" 'https://<網域>/api/internal/push/run?only=send'`
   （系統 cron 用主機時區；主機不是台北時間的話自己換算）。Workers 與自架 cron 同時開著也不會送兩次：
   每次 run 開頭拿 advisory lock，排入有去重鍵。
 - **開啟順序**：migration `20261016073848_push_notifications` 已套 → 設 VAPID 三項 → 部署 → 設 `CRON_SECRET`。
@@ -524,7 +526,7 @@ main 上 verify 綠 → migrate（差集 0 直接綠；有待套 → 等 Approve
 - **verify workflow 裡每個 job 都是這條鏈的前提**（#1437）：`migrate` 的觸發是 `workflow_run [verify]` 的**整體
   conclusion**，不是名叫 `verify` 的那一個 job。所以 `seed-reset`、`api-contract`（起真的 PostgREST 對每支 GET
   列表打一次，抓替身看不出來的 select／order／embed 錯誤）**任何一個紅都會連 migrate → deploy 一起擋**；
-  連 `supabase start`／拉 image 這類基礎設施抖動也算。這是「不可繞過」的設計，但 flake 時要去 workflow 層找是哪個 job，
+  連 `supabase start`／拉 image 這類基礎設施抖動也算（`tools/ci/supabase-up.sh` 會先擋掉映像限流與 port 被占，自動重試一次，#3456）。這是「不可繞過」的設計，但 flake 時要去 workflow 層找是哪個 job，
   不是只看 `verify`。反過來，`tools/steward-merge.sh` 只看名叫 `verify` 的那個 job（`steward-verify.jq`），
   **不會**被 `api-contract` 擋住合併 —— 代合前自己看一眼整個 rollup。
 - **接在 migrate 後面而不是 verify** —— 「套完才部署」是結構保證，不靠 poll。

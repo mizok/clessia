@@ -36,14 +36,4 @@ describe('invoiceItemLabel', () => {
     expect(invoiceItemLabel({ type: 'misc', amount: 800 })).toBe('雜項');
     expect(invoiceItemLabel({ type: 'tuition', amount: 3000 })).toBe('學費');
   });
-
-  // #3297 R22：退費選「不收了」補的那列不是折扣
-  it('退費不收了補的負明細＝「已退費，不用再繳」，不寫折扣', () => {
-    expect(invoiceItemLabel({ type: 'adjustment', amount: -1200, refundPaymentId: 'p-1' })).toBe(
-      '已退費，不用再繳',
-    );
-    expect(invoiceItemLabel({ type: 'adjustment', amount: -1200, refundPaymentId: null })).toBe(
-      '折扣',
-    );
-  });
 });

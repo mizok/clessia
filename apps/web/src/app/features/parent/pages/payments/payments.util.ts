@@ -38,10 +38,7 @@ export function itemTypeLabel(item: {
   type: ParentInvoiceItemType;
   amount: number;
   isWithdrawal?: boolean;
-  waivedByRefund?: boolean;
 }): string {
-  // R22：退費選「不收了」補的那列，不是折扣
-  if (item.waivedByRefund) return '已退費，不用再繳';
   if (item.isWithdrawal) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];

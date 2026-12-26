@@ -99,11 +99,11 @@ run('退班當天（#3277）', () => {
        values ($1, $2, $3, $4, 'monthly', 1000, $5)`,
       [ctx.orgId, klass, fx.student, status, from],
     );
-  const scan = async () => {
+  const scan = async (campusId = fx.campus) => {
     const res = await send('/api/daily-checkins', 'POST', {
       cardCode: CARD,
       checkinDate: day,
-      campusId: fx.campus,
+      campusId,
       source: 'scan',
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
@@ -317,6 +317,62 @@ run('退班當天（#3277）', () => {
     expect(await scan()).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
   });
 
+  it('不上了之後：今日應到只看他上過的那堂；不上的那堂改時間，不替他寫請假（#3432）', async () => {
+    const id = await enroll(fx.math);
+    const morning = await addSession(fx.math, '10:00', '11:00');
+    const evening = await addSession(fx.math, '17:00', '18:00');
+    // 還在讀的同學：同樣的假，改時間後要寫請假
+    const mate = await one("insert into students (org_id, name, grade) values ($1, '小華', 'J1')", [
+      ctx.orgId,
+    ]);
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+      [ctx.orgId, fx.math, mate],
+    );
+    const expected = async () => {
+      const res = await app.request(
+        `/api/workbench/today?date=${day}&campusId=${fx.campus}`,
+        {},
+        env,
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        expected: { studentName: string; firstSession: { startTime: string } | null }[];
+      };
+      return body.expected.map((s) => `${s.studentName} ${s.firstSession?.startTime}`).sort();
+    };
+    expect((await scan()).status).toBe(201);
+    expect((await withdraw(id, false)).status).toBe(200);
+    expect(await enrollment(id)).toMatchObject({ last_day_until: '17:00:00' });
+    expect(await expected()).toEqual(['小明 10:00', '小華 10:00']);
+
+    for (const student of [fx.student, mate]) {
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, start_time, end_time, submitted_by, submitted_by_role)
+         values ($1, $2, $3, $3, '19:00', '20:00', $4, 'admin')`,
+        [ctx.orgId, student, day, ctx.userId],
+      );
+    }
+    const moved = await send(`/api/sessions/${evening}/reschedule`, 'POST', {
+      newSessionDate: day,
+      newStartTime: '19:00',
+      newEndTime: '20:00',
+    });
+    expect(moved.status).toBe(200);
+    expect(
+      await q(
+        `select r.student_id as id, r.status::text as status from attendance_records r
+           join sessions s on s.event_id = r.event_id where s.id = $1`,
+        [evening],
+      ),
+    ).toEqual([{ id: mate, status: 'on_leave' }]);
+
+    // 早上那堂也停課：今天沒有他的課了
+    await q("update sessions set status = 'cancelled' where id = $1", [morning]);
+    expect(await expected()).toEqual(['小華 19:00']);
+  });
+
   it('會上完再走：生效日今天，之後刷卡照常算出席', async () => {
     const id = await enroll(fx.math);
     const evening = await addSession(fx.math, '17:00', '18:00');
@@ -347,6 +403,24 @@ run('退班當天（#3277）', () => {
       status === 'active' && from < day ? ['19:00:00'] : [],
     );
     expect(await records()).toEqual(status === 'active' && from < day ? ['19:00 present'] : []);
+  });
+
+  it('這個分校退班、別的分校還在讀：在這裡刷被擋，在別的分校刷照收', async () => {
+    const other = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, '別校', 'daily_checkin')",
+      [ctx.orgId],
+    );
+    const klass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '別校的班')",
+      [ctx.orgId, other, fx.course],
+    );
+    const id = await enroll(fx.math);
+    await enroll(klass);
+    // 今天還有課沒上才會退到昨天
+    await addSession(fx.math, '17:00', '18:00');
+    expect((await withdraw(id)).status).toBe(200);
+    expect(await scan()).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
+    expect((await scan(other)).status).toBe(201);
   });
 
   it('停權：拒刷，不寫到班卡、不發通知；恢復後照刷（R38）', async () => {

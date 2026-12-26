@@ -15,21 +15,44 @@ import { getCurrentTaipeiDateString } from './taipei-date';
  */
 
 /**
- * **哪些報名狀態算在籍**（#953，計畫席 11-13 裁）：`active`，或**有結束日的** `withdrawal`。
+ * **哪些報名狀態算在籍**（#953，計畫席 11-13 裁）：`active`、`suspended`（只算停權日之前，#3310），
+ * 或**有結束日的** `withdrawal`。
  * 退班唯一入口一定寫 `effective_to`；萬一資料不一致（退班卻沒有結束日），**fail-closed 不算** ——
- * 與其從退班那天起算到永遠，不如不算。生效區間仍由 `isEnrolledOn` 判。
+ * 與其從退班那天起算到永遠，不如不算。生效區間與停權日仍由 `isEnrolledOn` 判。
  *
  * 規則只寫這裡一份，三種寫法：`isEnrolledStatus`（JS）、REST（PostgREST `.in('status', ENROLLED_STATUSES).or(ENROLLED_STATUS_OR)`）
  * 與 SQL（`ENROLLED_STATUS_SQL`，報名表別名 `e`）。
  */
-export const ENROLLED_STATUSES = ['active', 'withdrawal'];
-export const ENROLLED_STATUS_OR = 'status.eq.active,effective_to.not.is.null';
+export const ENROLLED_STATUSES = ['active', 'suspended', 'withdrawal'];
+export const ENROLLED_STATUS_OR = 'status.neq.withdrawal,effective_to.not.is.null';
 export const ENROLLED_STATUS_SQL =
-  "e.status in ('active', 'withdrawal') and (e.status = 'active' or e.effective_to is not null)";
+  "e.status in ('active', 'suspended', 'withdrawal') and (e.status <> 'withdrawal' or e.effective_to is not null)";
+
+/**
+ * 那堂課（`s`）在不在這筆報名（`e`）的停權期間；JS 版是 `isSuspendedOn`，**停權的日期只在這兩處判**
+ *（#3402 改成看停權起訖時只改這裡）。停權當天就不算在籍；沒有停權日的當作一直停權，不猜
+ */
+const SUSPENDED_ON_SESSION_SQL =
+  "(e.status = 'suspended' and (e.status_changed_at is null or e.status_changed_at <= s.session_date))";
+
+/**
+ * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
+ * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。
+ */
+export const ENROLLED_ON_SESSION_SQL = `${ENROLLED_STATUS_SQL}
+  and not ${SUSPENDED_ON_SESSION_SQL}
+  and e.effective_from <= s.session_date
+  and (e.effective_to is null or e.effective_to > s.session_date
+       or (e.effective_to = s.session_date
+           and (e.last_day_until is null or s.start_time is null or s.start_time < e.last_day_until)))`;
 
 /** 同一份規則的 JS 版：已經撈回來的列用（家長端請假，`childDb.pluck` 不帶狀態條件） */
 export function isEnrolledStatus(status: unknown, effectiveTo: string | null): boolean {
-  return status === 'active' || (status === 'withdrawal' && effectiveTo !== null);
+  return (
+    status === 'active' ||
+    status === 'suspended' ||
+    (status === 'withdrawal' && effectiveTo !== null)
+  );
 }
 
 /**
@@ -89,6 +112,12 @@ export function classEndedError(endDate: string, today = getCurrentTaipeiDateStr
       };
 }
 
+/**
+ * 班級**自己**停用時的 400 內容（#3487）。課程停用不算：課程選「只是不再開新班」時，
+ * 現有的班照常上課、行政仍可加學生（#3463）
+ */
+export const CLASS_INACTIVE_ERROR = { error: '這班已停用', code: 'CLASS_INACTIVE' as const };
+
 export interface EnrollmentRange {
   classId: string;
   /**
@@ -101,6 +130,42 @@ export interface EnrollmentRange {
   effectiveTo: string | null;
   /** `effectiveTo` 那天只算這個時刻**之前開始**的課（退班「不上了」，#3277）；沒有＝整天都算 */
   lastDayUntil?: string | null;
+  status: string;
+  /** 狀態最後一次改變的日子（台北）；停權的報名靠它知道從哪天起不算（#3310） */
+  statusChangedAt: string | null;
+}
+
+/** 判在不在籍要撈的報名欄位（REST）。跟 `toEnrollmentRange` 一組：問 `isEnrolledOn` 的都走這兩個（#3310） */
+export const ENROLLMENT_RANGE_COLUMNS =
+  'status, status_changed_at, effective_from, effective_to, last_day_until';
+
+/** `ENROLLMENT_RANGE_COLUMNS` 撈回來的列 */
+export interface EnrollmentRangeRow {
+  readonly status: string;
+  readonly status_changed_at: string | null;
+  readonly effective_from: string;
+  readonly effective_to: string | null;
+  readonly last_day_until: string | null;
+}
+
+export type EnrollmentSpan = Omit<EnrollmentRange, 'classId' | 'studentId'>;
+
+export function toEnrollmentRange(row: EnrollmentRangeRow): EnrollmentSpan {
+  return {
+    status: row.status,
+    statusChangedAt: row.status_changed_at,
+    effectiveFrom: row.effective_from,
+    effectiveTo: row.effective_to,
+    lastDayUntil: row.last_day_until,
+  };
+}
+
+/** `date` 那天是不是停權中（停權當天就算）。沒有停權日的當作一直停權，不猜。SQL 版見 `SUSPENDED_ON_SESSION_SQL` */
+function isSuspendedOn(
+  range: Pick<EnrollmentRange, 'status' | 'statusChangedAt'>,
+  date: string,
+): boolean {
+  return range.status === 'suspended' && (!range.statusChangedAt || range.statusChangedAt <= date);
 }
 
 /**
@@ -134,21 +199,22 @@ export function countEnrolledOn(
  * `startTime`：問的是**某一堂課**時一定要帶（那堂幾點開始）—— 退班當天「不上了」的人，剩下那幾堂不算他（#3277）。
  * 只問「那天」（考試、聯絡簿、通知）就不帶。
  *
- * **狀態前提（#953，計畫席 11-13 裁「在籍依課堂日期」做滿）**：呼叫端只撈 `status in ('active', 'withdrawal')`，
+ * **狀態前提（#953，計畫席 11-13 裁「在籍依課堂日期」做滿）**：呼叫端只撈 `ENROLLED_STATUSES`，
  * 再交給生效區間判。退班一定會寫 `effective_to`（唯一入口 `PATCH /enrollments/:id/status`），
  * 所以上個月的課不會因為這個月退班而少一人，退班日之後的課也不會有他。
- * 不算的：作廢（這筆報名不算數）、待繳費（還沒生效）、休學（休學期間不在名單）。
- * ⚠️ 已知限制：休學沒有結束日可收尾，所以休學生**休學前的過去課堂也不算** —— 等休學改成有區間再做。
+ * 停權的只算停權日之前（#3310）：以前上過的課照看，停權之後的課沒有他。
+ * 不算的：作廢（這筆報名不算數）、待繳費（還沒生效）。
+ * ⚠️ 已知限制：恢復停權會把 `status_changed_at` 蓋成恢復日，停權那段又算在籍 —— 等 #3402 記停權起訖。
  * 點名名單、點名寫入驗證、課堂列表人數、作業台、今日應到、到班掃碼、請假連動都走這個前提（#3217）；
  * 帳單批次仍是 `status = 'active'`（那是收費，不是「那天在不在班」）。
  */
 export function isEnrolledOn(
-  range: Pick<EnrollmentRange, 'effectiveFrom' | 'effectiveTo' | 'lastDayUntil'>,
+  range: EnrollmentSpan,
   date: string | null,
   startTime?: string | null,
 ): boolean {
   if (date === null) return true;
-  if (range.effectiveFrom > date) return false;
+  if (range.effectiveFrom > date || isSuspendedOn(range, date)) return false;
   if (date === range.effectiveTo && range.lastDayUntil && startTime) {
     // `HH:MM` 與 `HH:MM:SS` 都會進來，截到分再比（分是排課的最小單位）
     return startTime.slice(0, 5) < range.lastDayUntil.slice(0, 5);

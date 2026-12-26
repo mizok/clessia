@@ -1,7 +1,9 @@
 import { TRIAL_ROSTER_STATUSES } from '../../lib/trial-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
-import { isChildAllowed, canReadAsFamily } from '../../lib/child-scope';
+import { isChildAllowed, canReadAsFamily, isParentRole } from '../../lib/child-scope';
+import { INVOICE_SELECT, toInvoiceResponse } from '../../lib/invoice-query';
+import { isOpenInvoice } from '../../lib/invoice-status';
 import {
   LEAVE_WINDOW_COLUMNS,
   leaveCoversSession,
@@ -9,7 +11,15 @@ import {
 } from '../../lib/leave-covers-session';
 import { checkinCoversSession } from '../../lib/session-arrivals';
 import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
-import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
+import {
+  countEnrolledOn,
+  type EnrollmentRange,
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  isEnrolledStatus,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../../lib/session-roster';
 import { isSubstituteSession } from '../../lib/session-substitute';
 import { DbUuidSchema } from '../../lib/validation';
 
@@ -74,6 +84,11 @@ const ParentSessionSchema = z
     status: z.enum(['scheduled', 'completed', 'cancelled']),
     /** 這堂是孩子的試聽（④，計畫席 12-08）：課表標「試聽」；不推請假（試聽不能請假） */
     trial: z.boolean(),
+    /**
+     * 這堂的報名還沒繳費（R37，#3375）：課照列，標「待繳費」。`invoiceId`＝要繳的那張帳單；
+     * 還沒開帳單、或學生本人在看（學生看不到帳單）是 null
+     */
+    pendingPayment: z.object({ invoiceId: DbUuidSchema.nullable() }).nullable(),
     classId: DbUuidSchema,
     className: z.string().nullable(),
     courseName: z.string().nullable(),
@@ -114,7 +129,19 @@ const ParentSessionSchema = z
   .openapi('ParentSession');
 
 const ListResponseSchema = z
-  .object({ data: z.array(ParentSessionSchema) })
+  .object({
+    data: z.array(ParentSessionSchema),
+    /** 這段日期裡停權中的班（R37，#3375）：停權日起的課不列，畫面改寫一行提示 */
+    notices: z.array(
+      z.object({
+        type: z.literal('suspended'),
+        classId: DbUuidSchema,
+        className: z.string().nullable(),
+        /** 從哪天起看不到課（停權日；報名更晚才開始就是開始那天）。課表一次查兩週，靠它判這一週要不要寫 */
+        since: z.string(),
+      }),
+    ),
+  })
   .openapi('ParentSessionListResponse');
 
 const ErrorSchema = z.object({ error: z.string(), code: z.string() }).openapi('ParentSessionError');
@@ -188,7 +215,7 @@ app.openapi(
       error: enrollmentError,
     } = await childDb
       .from('enrollments', 'student_id')
-      .pluck('class_id, effective_from, effective_to, last_day_until', 'class_id', childId);
+      .pluck(`id, class_id, ${ENROLLMENT_RANGE_COLUMNS}, classes(name)`, 'class_id', childId);
     if (enrollmentError) return failed();
 
     // 試聽的堂（④）：孩子已排定／已完成的試聽掛的那幾堂。試聽生多半還沒報名，所以不能先看報名就收工
@@ -204,14 +231,60 @@ app.openapi(
         const date = se?.['session_date'] as string | undefined;
         return !!date && date >= dateFrom && date <= dateTo;
       });
-    if (classIds.length === 0 && trialSessions.length === 0) return c.json({ data: [] }, 200);
+    if (classIds.length === 0 && trialSessions.length === 0)
+      return c.json({ data: [], notices: [] }, 200);
 
-    const ranges: EnrollmentRange[] = enrollmentRows.map((row) => ({
-      classId: row['class_id'] as string,
-      effectiveFrom: row['effective_from'] as string,
-      effectiveTo: (row['effective_to'] as string | null) ?? null,
-      lastDayUntil: (row['last_day_until'] as string | null) ?? null,
-    }));
+    // 待繳費的課照列（R37），其餘照點名名單的在籍規則；作廢的報名不算
+    const enrollments = enrollmentRows
+      .map((row) => ({
+        id: row['id'] as string,
+        classId: row['class_id'] as string,
+        className: (one(row['classes'])?.['name'] as string | undefined) ?? null,
+        ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
+      }))
+      .filter((e) => e.status === 'pending_payment' || isEnrolledStatus(e.status, e.effectiveTo));
+    const ranges: EnrollmentRange[] = enrollments;
+
+    // 停權期間落在這段日期的班；同班另有一筆有效報名（重報）就不是停權
+    const notices = enrollments
+      .filter(
+        (e) =>
+          e.status === 'suspended' &&
+          (e.statusChangedAt ?? dateFrom) <= dateTo &&
+          e.effectiveFrom <= dateTo &&
+          (e.effectiveTo ?? dateTo) >= dateFrom &&
+          !enrollments.some(
+            (o) => o.classId === e.classId && ['active', 'pending_payment'].includes(o.status),
+          ),
+      )
+      .map((e) => ({
+        type: 'suspended' as const,
+        classId: e.classId,
+        className: e.className,
+        since:
+          e.statusChangedAt && e.statusChangedAt > e.effectiveFrom
+            ? e.statusChangedAt
+            : e.effectiveFrom,
+      }));
+
+    // 待繳費的報名 → 最早開、還沒繳清的那張帳單
+    const invoiceByEnrollment = new Map<string, string>();
+    const pending = enrollments.filter((e) => e.status === 'pending_payment');
+    if (pending.length > 0 && isParentRole(c.get('roles'))) {
+      const { data: invoiceRows, error: invoiceError } = await childDb
+        .from('invoices', 'student_id')
+        .select(INVOICE_SELECT)
+        .eq('student_id', childId);
+      if (invoiceError) return failed();
+      const open = ((invoiceRows ?? []) as unknown as Row[])
+        .map((row) => toInvoiceResponse(row))
+        .filter((invoice) => isOpenInvoice(invoice.status))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      for (const e of pending) {
+        const hit = open.find((invoice) => invoice.items.some((i) => i.enrollmentId === e.id));
+        if (hit) invoiceByEnrollment.set(e.id, hit.id);
+      }
+    }
 
     const none = Promise.resolve({ data: [] as unknown[], error: null });
     const [sessionResult, examResult, checkinResult, leaveResult] = await Promise.all([
@@ -321,6 +394,15 @@ app.openapi(
       // 有紀錄照紀錄；沒紀錄、沒停課、有假單蓋到 → 請假（#2693）。不推的話首頁、課表會在
       // 點名前把請假的堂說成「有課」「還沒上課」，跟出缺席頁的「請假」矛盾
       const trial = trialIds.has(s['id'] as string);
+      // 同一堂又有已繳費的報名（重報）→ 不標待繳費
+      const covering = trial
+        ? []
+        : enrollments.filter(
+            (e) => e.classId === s['class_id'] && isEnrolledOn(e, date, s['start_time'] as string),
+          );
+      const unpaid = covering.every((e) => e.status === 'pending_payment')
+        ? covering[0]
+        : undefined;
       const attendanceStatus =
         attendanceByEvent.get(s['event_id']) ??
         (!trial &&
@@ -343,6 +425,7 @@ app.openapi(
         endTime: hhmm(s['end_time']),
         status: s['status'] as 'scheduled' | 'completed' | 'cancelled',
         trial,
+        pendingPayment: unpaid ? { invoiceId: invoiceByEnrollment.get(unpaid.id) ?? null } : null,
         classId: s['class_id'] as string,
         className: (classRow?.['name'] as string | undefined) ?? null,
         courseName: (one(classRow?.['courses'])?.['name'] as string | undefined) ?? null,
@@ -388,7 +471,7 @@ app.openapi(
       };
     });
 
-    return c.json({ data }, 200);
+    return c.json({ data, notices }, 200);
   },
 );
 

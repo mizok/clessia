@@ -4,6 +4,7 @@ import { orgTakenSeats } from './catalog-class';
 import type { AttendanceStatus } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
 import { resolveAttendanceMode } from './attendance-mode';
+import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
 import {
   findConflictingLeaveViaSql,
@@ -63,7 +64,7 @@ export function createChildDb(
   supabase: SupabaseClient,
   scope: StudentScope,
   orgId: string,
-  /** 只給 `createLeave`（#1970）、`signContactBookEntry`（#1100 #26）用；家長端 route 拿不到它，只拿得到綁好 scope 的能力 */
+  /** 只給 `createLeave`（#1970）、`signContactBookEntry`（#1100 #26）、`cardDays`（#3281）用；家長端 route 拿不到它，只拿得到綁好 scope 的能力 */
   pool?: Pool,
 ) {
   /** 寫入用：`null`（不是家長）在寫入面一律 fail-closed，跟讀取面的「不加條件」刻意不同 */
@@ -222,7 +223,7 @@ export function createChildDb(
      */
     /**
      * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂、退班收回幾堂（堂數包加總，跟管理端
-     * `routes/session-packs.ts` 同口徑）與這個班沒停課課堂上的出勤狀態（`attendanceStatusesViaSql`，同一支）。
+     * `routes/session-packs.ts` 同口徑）與算剩幾堂要數的狀態（`attendanceStatusesViaSql`，跟管理端同一支，#3383）。
      * 扣不扣由呼叫端交給 `remainingSessions`，規則不在這裡。
      *
      * 為什麼是 childDb 的能力：`session_packs` 沒有學生欄，套不上 `from()` 的 scope；pool 是沒綁 scope 的原始連線，
@@ -602,6 +603,13 @@ export function createChildDb(
       const failed = modes.find((m) => m.error);
       if (failed) return { ids: [], error: failed.error };
       return { ids: campusIds.filter((_, i) => modes[i]!.mode === 'daily_checkin'), error: null };
+    },
+
+    /**
+     * 那間分校那天有沒有任何人刷過卡（#3281）。**只回有沒有**，不回別的學生的卡。讀失敗丟例外。
+     */
+    cardDays(asked: ReadonlyArray<{ campusId: string; date: string }>): Promise<HasCards> {
+      return loadCardDays(pool, orgId, asked);
     },
 
     /**

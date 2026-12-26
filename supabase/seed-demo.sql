@@ -1123,6 +1123,8 @@ BEGIN
   -- ==========================================================================
   -- 17. 收件匣：通知（主任 8、周雅琳 4、張建國 5）與公告
   -- ==========================================================================
+  -- ⚠️ 這些通知是手寫的示範資料（去重鍵 seed-demo:…），不是流程產生的：收件人推導在 TS（lib/notify.ts），
+  -- seed 叫不到。本機收件匣有東西不代表收件人推導對（#3232 就是這樣藏住的），見 kb demo-data.md
   SELECT id INTO v_id FROM public.students WHERE org_id = v_org AND name = '張宇軒';
   INSERT INTO public.notifications (org_id, user_id, role, kind, dedupe_key, payload, created_at, push_status, read_at)
   SELECT v_org, x.uid, x.role::public.user_role, x.kind::public.notification_kind,

@@ -241,11 +241,8 @@ describe('GET /api/me/billing', () => {
         'isWithdrawal',
         'periodMonth',
         'type',
-        'waivedByRefund',
       ].sort(),
     );
-    // 只給真假，不給退費 id（#3297 R22）
-    expect(items[0]['waivedByRefund']).toBe(false);
     expect(inv['invoiceNo']).toBe('INV-2609-001');
     expect(items[0]['className']).toBe('國三數學');
     // 退班減的那筆認得出來，備註本身不給（#3300）
@@ -595,7 +592,12 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
               .filter((id) => id in purchased)
               .map((id) => ({ enrollment_id: id, purchased: purchased[id], released: 0 })),
           }
-        : { rows: Object.entries(statuses).map(([status, n]) => ({ status, n })) },
+        : {
+            // 沒紀錄的缺席（#3281）由契約守，這裡一律沒有
+            rows: sql.includes('attendance_records ar\n      where')
+              ? Object.entries(statuses).map(([status, n]) => ({ status, n }))
+              : [],
+          },
   });
 
   async function request(

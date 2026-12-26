@@ -21,7 +21,7 @@ import { stubViewTransition } from '../../../../../testing/stub-view-transition'
 import { PrintCardsDialogComponent } from './print-cards-dialog/print-cards-dialog.component';
 
 /** 到班卡（#1100 #42）：basic_operations 或 manage_students 任一；既有測試不看這個，預設給 */
-let permissions = ['manage_students'];
+let permissions = ['manage_students', 'view_reports'];
 const checkinCardsMock = { print: vi.fn() };
 
 describe('StudentsPage', () => {
@@ -376,7 +376,7 @@ describe('StudentsPage', () => {
 
   describe('空狀態的第一個動作依權限（interaction-conventions 四-3）', () => {
     afterEach(() => {
-      permissions = ['manage_students'];
+      permissions = ['manage_students', 'view_reports'];
     });
     const emptyFor = (perms: string[]) => {
       permissions = perms;
@@ -472,7 +472,7 @@ describe('StudentsPage', () => {
       other.detectChanges();
       return other;
     };
-    afterEach(() => (permissions = ['manage_students']));
+    afterEach(() => (permissions = ['manage_students', 'view_reports']));
 
     it('工具列只有「⋯」一顆（念得出「更多動作」），發卡、匯入不再各佔一顆鈕', () => {
       answer([{ id: 's0', name: '王小明', grade: 'J3', isActive: true, parentNames: [] }]);
@@ -537,8 +537,16 @@ describe('StudentsPage', () => {
       expect(root.querySelector('.page-actions__dock')).toBeNull();
     });
 
-    it('只有日常行政：重印到班卡、操作紀錄；不能匯入', () => {
-      const other = createWith(['basic_operations']);
+    it('沒有權限看操作紀錄：⋯ 裡沒有它；桌機一項都不剩時不放「⋯」，手機還有新增學生（#3394）', () => {
+      const other = createWith([]);
+      expect(labels(other.componentInstance)).toEqual(['新增學生']);
+      const el = other.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="students-page-menu"]')).toBeNull();
+      expect(el.querySelector('[data-testid="students-page-menu-mobile"]')).not.toBeNull();
+    });
+
+    it('只有日常行政＋看報表：重印到班卡、操作紀錄；不能匯入', () => {
+      const other = createWith(['basic_operations', 'view_reports']);
       pending.at(-1)!.subject.next(emptyRes(['王小明']));
       other.detectChanges();
       expect(labels(other.componentInstance)).toEqual([
@@ -1190,7 +1198,7 @@ describe('StudentsPage', () => {
       expect(text).not.toContain('請假');
     });
 
-    it('待繳費／暫停／退班是名字旁小標，暫停與退班整格淡化', () => {
+    it('待繳費／停權中／退班是名字旁小標，停權與退班整格淡化', () => {
       respond([
         row('a', '王一', 'J3', { enrollmentState: 'pending_payment' }),
         row('b', '李二', 'J3', { enrollmentState: 'suspended' }),
@@ -1200,7 +1208,7 @@ describe('StudentsPage', () => {
       const items = [...root().querySelectorAll('[data-chapter="J3"] li')];
       expect(items[0].textContent).toContain('待繳費');
       expect(items[0].classList.contains('opacity-70')).toBe(false);
-      expect(items[1].textContent).toContain('暫停');
+      expect(items[1].textContent).toContain('停權中');
       expect(items[1].classList.contains('opacity-70')).toBe(true);
       expect(items[2].textContent).toContain('退班');
     });

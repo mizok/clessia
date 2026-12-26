@@ -108,7 +108,7 @@ export class ClassDetailPage implements OnInit {
 
   protected readonly enrollments = signal<Enrollment[]>([]);
   /**
-   * 在籍人數（#3311）：在籍＋待繳費，跟班級列表的人數同一個口徑。名單另外還列暫停的人（帶標籤），
+   * 在籍人數（#3311）：在籍＋待繳費，跟班級列表的人數同一個口徑。名單另外還列停權的人（帶標籤），
    * 所以不能直接用名單長度
    */
   protected readonly enrolledCount = computed(

@@ -21,6 +21,8 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * 每個入口各走一次：結束日＝昨天 → 400 `CLASS_ENDED`、訊息帶哪天、整個機構一筆都沒多；
  * 結束日＝今天 → 照常成立（結束當天還可以）。
  *
+ * **#3487：班級自己停用的也擋**，同一批入口；只停用課程不擋（#3463）。
+ *
  * 路由有前置檢查先擋（訊息早一步），真正的擋點在鎖班的交易裡 —— 下面另外直接叫寫入那一層，
  * 免得前置檢查替它擋住、拿掉了也看不出來。
  */
@@ -98,16 +100,18 @@ run('已結束的班不能再加學生（#3367）', () => {
   const today = getCurrentTaipeiDateString();
   const yesterday = addDaysToDateString(today, -1);
   const [, ym, yd] = yesterday.split('-').map(Number);
+  const INACTIVE = { error: '這班已停用', code: 'CLASS_INACTIVE' };
   const ENDED = { error: `這班 ${ym}/${yd} 已結束`, code: 'CLASS_ENDED' };
   const fx = { campus: '', otherCampus: '', course: '', source: '', fee: '' };
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
 
   let seq = 0;
-  const klass = (endDate: string | null, campus = fx.campus) =>
+  const klass = (endDate: string | null, campus = fx.campus, active = true) =>
     one(
-      'insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, $4, $5)',
-      [ctx.orgId, campus, fx.course, `班 ${++seq}`, endDate],
+      `insert into classes (org_id, campus_id, course_id, name, end_date, is_active)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [ctx.orgId, campus, fx.course, `班 ${++seq}`, endDate, active],
     );
   const student = () =>
     one("insert into students (org_id, name, grade) values ($1, $2, 'J1')", [
@@ -318,6 +322,59 @@ run('已結束的班不能再加學生（#3367）', () => {
       expect([200, 201], JSON.stringify(ok.body)).toContain(ok.status);
     },
   );
+
+  describe('班級自己停用（#3487）', () => {
+    it.each(entries)('%s：400、一筆都沒寫', async (_, prepare) => {
+      const blocked = await prepare(await klass(null, fx.campus, false));
+      const before = await written();
+      expect(await blocked()).toMatchObject({ status: 400, body: INACTIVE });
+      expect(await written()).toEqual(before);
+    });
+
+    it.each([null, today])(
+      '按下停用（結束日 %s）後馬上直接報名：擋下、沒開帳單',
+      async (endDate) => {
+        const classId = await klass(endDate);
+        const studentId = await student();
+        const before = await written();
+        const off = await app.request(
+          `/api/classes/${classId}/toggle-active`,
+          { method: 'PATCH' },
+          env,
+        );
+        expect(off.status).toBe(200);
+        const out = await post('/enrollments', { classId, studentId, ...plan(), firstInvoice: {} });
+        expect(out).toMatchObject({ status: 400, body: INACTIVE });
+        expect(await written()).toEqual(before);
+      },
+    );
+
+    it('停用又已結束：說哪天結束；範圍外照樣 404', async () => {
+      const studentId = await student();
+      const send = (classId: string) =>
+        post('/enrollments', { classId, studentId, ...plan(), firstInvoice: {} });
+      expect(await send(await klass(yesterday, fx.campus, false))).toMatchObject({ body: ENDED });
+      ctx.campusScope = [fx.campus];
+      try {
+        const out = await send(await klass(null, fx.otherCampus, false));
+        expect(out).toMatchObject({ status: 404, body: { code: 'CLASS_NOT_FOUND' } });
+      } finally {
+        ctx.campusScope = null;
+      }
+    });
+
+    it('只停用課程、班還開著：每個入口照常可以（#3463）', async () => {
+      await q('update courses set is_active = false where id = $1', [fx.course]);
+      try {
+        for (const [name, prepare] of entries) {
+          const ok = await (await prepare(await klass(null)))();
+          expect([200, 201], `${name} ${JSON.stringify(ok.body)}`).toContain(ok.status);
+        }
+      } finally {
+        await q('update courses set is_active = true where id = $1', [fx.course]);
+      }
+    });
+  });
 
   it('範圍外的班照樣 404，不說它哪天結束', async () => {
     const classId = await klass(yesterday, fx.otherCampus);
@@ -534,7 +591,10 @@ run('已結束的班不能再加學生（#3367）', () => {
   });
 
   describe('寫入那一層自己也擋（不靠路由的前置檢查）', () => {
-    const ended = { status: 'class-ended', endDate: yesterday };
+    const blocked = [
+      ['已結束', { status: 'class-ended', endDate: yesterday }, () => klass(yesterday)],
+      ['停用', { status: 'class-inactive' }, () => klass(null, fx.campus, false)],
+    ] as const;
     const base = () => ({
       orgId: ctx.orgId,
       userId: ctx.userId,
@@ -545,8 +605,8 @@ run('已結束的班不能再加學生（#3367）', () => {
       sessionCount: null,
     });
 
-    it('直接報名與批次', async () => {
-      const classId = await klass(yesterday);
+    it.each(blocked)('直接報名與批次：%s', async (_, want, make) => {
+      const classId = await make();
       const studentId = await student();
       const before = await written();
       expect(
@@ -563,15 +623,17 @@ run('已結束的班不能再加學生（#3367）', () => {
           notes: null,
           canSetPrice: true,
         }),
-      ).toEqual(ended);
+      ).toEqual(want);
       expect(
         await batchEnrollWithFirstInvoices(pool!, { ...base(), classId, studentIds: [studentId] }),
-      ).toEqual(ended);
+      ).toEqual(want);
       expect(await written()).toEqual(before);
     });
 
-    it.each(['enroll', 'trial'] as const)('建家長附帶的 %s', async (kind) => {
-      const classId = await klass(yesterday);
+    it.each(
+      (['enroll', 'trial'] as const).flatMap((kind) => blocked.map((b) => [kind, ...b] as const)),
+    )('建家長附帶的 %s：%s', async (kind, _, want, make) => {
+      const classId = await make();
       const abort = new Error('rollback');
       let got: unknown;
       // 看完結果就丟例外回滾：借用的帳號不留下任何東西
@@ -594,7 +656,7 @@ run('已結束的班不能再加學生（#3367）', () => {
       }).catch((err: unknown) => {
         if (err !== abort) throw err;
       });
-      expect(got).toEqual(ended);
+      expect(got).toEqual(want);
     });
   });
 });

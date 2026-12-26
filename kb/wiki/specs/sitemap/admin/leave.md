@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-21
+updated: 2026-12-26
 ---
 
 # 學生請假管理
@@ -70,7 +70,7 @@ updated: 2026-12-21
 
 | 元素         | 類型   | 出現條件 | 按了之後                                                                    |
 | ------------ | ------ | -------- | --------------------------------------------------------------------------- |
-| `操作紀錄`   | 按鈕   | 永遠     | 開 [[specs/sitemap/_shared/audit-log-dialog]]（`resourceTypes: ['leave']`） |
+| `操作紀錄`   | 按鈕   | 有 `view_reports`（#3394）     | 開 [[specs/sitemap/_shared/audit-log-dialog]]（`resourceTypes: ['leave']`） |
 | `新增請假`   | 按鈕   | 永遠     | 開「新增請假」對話框                                                        |
 | 分校下拉     | 下拉   | 永遠     | 重查                                                                        |
 | 日期範圍     | 日期   | 永遠     | 重查                                                                        |
@@ -266,6 +266,8 @@ updated: 2026-12-21
 
 `audit_logs` 兩顆各留**兩筆**：`leave/create` + `attendance/sync_leave_to_attendance`，
 `leave/delete` + `attendance/revert_leave_attendance`。
+
+> #3256 起有卡的那天改照卡寫出席（不再一律清掉；上面是 12-21 的快照）。
 
 > ⚠️ 我第一次只查 `where resource_type='leave'`，就只看到一半。
 > **`group by resource_type, action` 才看得到全貌** —— 白名單式的 `in (...)` 只會回你列出的那些。

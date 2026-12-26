@@ -76,7 +76,7 @@ export class SessionsWeekPage extends ScheduleBoard {
   protected readonly schedulePath = SCHEDULE;
 
   /** 畫面上的那週（週一）：跟 `sessions` 同一刻換（資料回來才動） */
-  protected readonly monday = signal(mondayOf(new Date()));
+  protected readonly monday = signal(mondayOf(this.taipeiNow()));
   /** 使用者要看的那週：請求回來才併進 `monday` */
   private pendingMonday = this.monday();
 
@@ -160,7 +160,7 @@ export class SessionsWeekPage extends ScheduleBoard {
 
   /** 中間「本週」 */
   protected goThisWeek(): void {
-    this.goToWeek(new Date());
+    this.goToWeek(this.taipeiNow());
   }
 
   private goToWeek(d: Date): void {

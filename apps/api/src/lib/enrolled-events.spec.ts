@@ -6,6 +6,9 @@ const enrollment = (classId: string, from = '2020-01-01', to: string | null = nu
   class_id: classId,
   effective_from: from,
   effective_to: to,
+  status: 'active',
+  status_changed_at: null,
+  last_day_until: null,
 });
 
 describe('enrolledEventIds', () => {
@@ -83,7 +86,7 @@ describe('enrolledEventIds', () => {
  * **一堂停掉的課會扣掉學生一堂已付費的堂數**。
  */
 describe('enrolledEventIds —— 停課的課堂', () => {
-  const enrolled = [{ class_id: 'class-1', effective_from: '2020-01-01', effective_to: null }];
+  const enrolled = [enrollment('class-1', '2020-01-01')];
 
   it('⚠️ 停課的課堂不寫出勤 —— 否則那堂課會扣掉一堂已付費的堂數', () => {
     expect(

@@ -3,9 +3,9 @@ import { of, throwError } from 'rxjs';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AttendanceRosterPanelComponent } from './attendance-roster-panel.component';
-import { todayLocal } from '@shared/utils/session-time.util';
 import { AttendanceService } from '@core/attendance.service';
 import { AuthService } from '@core/auth.service';
+import { taipeiDateString } from '@core/system-clock.service';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 
@@ -69,7 +69,7 @@ describe('AttendanceRosterPanelComponent', () => {
   }
 
   beforeEach(async () => {
-    panelDate = todayLocal();
+    panelDate = taipeiDateString(Date.now());
     panelReadOnly = false;
     rosterStudents = DEFAULT_STUDENTS;
     attendanceServiceMock.roster.mockClear();
@@ -142,6 +142,14 @@ describe('AttendanceRosterPanelComponent', () => {
       '在籍 2 · 試聽 1',
     );
     expect(el().querySelectorAll('[data-testid="trial-chip"]').length).toBe(1);
+  });
+
+  it('停權的人在以前的課照列、標「停權中」；其他人不標（#3310）', async () => {
+    await render([{ ...DEFAULT_STUDENTS[0]!, suspended: true }, ...DEFAULT_STUDENTS.slice(1)]);
+    const chips = [
+      ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="suspended-chip"]'),
+    ];
+    expect(chips.map((c) => c.textContent!.trim())).toEqual(['停權中']);
   });
 
   /**

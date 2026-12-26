@@ -543,12 +543,23 @@ run('退班結算（#3300）', () => {
     expect((await packs()).map((x) => x.back)).toEqual([0, 0]);
   });
 
-  it('餐：最後上課日之後、那天這間分校沒有別的課才列；取消後開過帳單的一起扣', async () => {
+  it('餐：最後上課日之後、那天沒有別的課才列（別的分校有課也算有課）；取消後開過帳單的一起扣', async () => {
     const e = await term();
     const art = await enroll(fx.art, ago(60), 'active');
     void art;
     const d = (n: number) => addDaysToDateString(day, n);
     await mark(fx.art, d(5), 'on_leave');
+    // 7 天後在別的分校有課：那份餐可能是在那裡吃的
+    const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+      ctx.orgId,
+    ]);
+    const far = await one(
+      `insert into classes (org_id, campus_id, course_id, name)
+       select org_id, $2, course_id, '別校的班' from classes where id = $1`,
+      [fx.art, campus],
+    );
+    await enroll(far, ago(60), 'active');
+    await mark(far, d(7), 'on_leave');
     const mealBill = await bill([['meal', 160, null]]);
     const [mealItem] = await itemsOf(mealBill);
     for (const [date, item] of [
@@ -556,6 +567,7 @@ run('退班結算（#3300）', () => {
       [ago(3), mealItem!.id],
       [d(5), null],
       [d(6), null],
+      [d(7), null],
     ] as const) {
       await q(
         `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
@@ -563,7 +575,7 @@ run('退班結算（#3300）', () => {
         [ctx.orgId, fx.student, date, item],
       );
     }
-    // 上過課那天、5 天後（美術有課）都不列
+    // 上過課那天、5 天後（美術有課）、7 天後（別校有課）都不列
     const { data } = await quote(e, `?lastDay=${ago(5)}`);
     expect(data.meals).toEqual([
       { date: ago(3), unitPrice: 80, invoiceId: mealBill },
@@ -589,7 +601,78 @@ run('退班結算（#3300）', () => {
       { d: ago(3), ordered: false, billed: false },
       { d: d(5), ordered: true, billed: false },
       { d: d(6), ordered: true, billed: false },
+      { d: d(7), ordered: true, billed: false },
     ]);
+  });
+
+  it('那天只有別的學生的課、已經退掉的班、或停課的堂：不算有課，餐照列；自己別班有課才不列', async () => {
+    const d = (n: number) => addDaysToDateString(day, n);
+    const e = await term();
+    const klass = (name: string) =>
+      one(`insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)`, [
+        ctx.orgId,
+        fx.campus,
+        fx.course,
+        name,
+      ]);
+    const others = await klass('別人的班');
+    const mate = await one("insert into students (org_id, name, grade) values ($1, '小華', 'J1')", [
+      ctx.orgId,
+    ]);
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 3000, $4)`,
+      [ctx.orgId, others, mate, ago(60)],
+    );
+    await mark(others, d(8), 'on_leave');
+    const left = await klass('退掉的班');
+    const old = await enroll(left, ago(60), 'withdrawal');
+    await q('update enrollments set effective_to = $2 where id = $1', [old, ago(1)]);
+    await mark(left, d(9), 'on_leave');
+    await enroll(fx.art, ago(60), 'active');
+    const cancelled = await mark(fx.art, d(10), 'on_leave');
+    await q("update sessions set status = 'cancelled' where id = $1", [cancelled]);
+    await mark(fx.art, d(11), 'on_leave');
+    for (const n of [8, 9, 10, 11]) {
+      await q(
+        'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+        [ctx.orgId, fx.student, d(n)],
+      );
+    }
+    const { data } = await quote(e, `?lastDay=${day}`);
+    expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(8), d(9), d(10)]);
+  });
+
+  it('試聽來過的那堂：不算用掉的堂數、不算最後一次出席，退班也不清掉它', async () => {
+    const e = await enroll(fx.math, ago(12), 'active');
+    const trial = await mark(fx.math, ago(10), 'present');
+    const request = await one(
+      `insert into trial_requests (org_id, student_id, course_id, class_id, status, requested_by)
+       values ($1, $2, $3, $4, 'completed', $5)`,
+      [ctx.orgId, fx.student, fx.course, fx.math, ctx.userId],
+    );
+    await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+      request,
+      trial,
+    ]);
+    await mark(fx.math, ago(5), 'absent');
+    const id = await bill([['session_pack', 2000, e]]);
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id)
+       values ($1, $2, 4, $3, $4)`,
+      [ctx.orgId, e, ago(12), (await itemsOf(id))[0]!.id],
+    );
+    expect((await quote(e)).data).toMatchObject({
+      minDay: ago(12),
+      open: [{ id, usage: { used: 1, total: 4 }, usedAmount: 500 }],
+    });
+    expect(
+      await withdraw(e, { lastDay: ago(11), invoices: [{ id, choice: 'used', charge: 0 }] }),
+    ).toMatchObject({ status: 200, data: { due: 0 } });
+    // 最後上課日之後的缺席清掉，試聽那筆留著
+    expect(
+      await q('select status::text from attendance_records where org_id = $1', [ctx.orgId]),
+    ).toEqual([{ status: 'present' }]);
   });
 
   /** 今天的課跟現在幾點有關，直接給時間叫函式，不看機器的時鐘 */

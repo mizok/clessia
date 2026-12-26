@@ -195,8 +195,6 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
       method: 'transfer',
       paidAt: today(),
       note: '退班',
-      // 退完還欠錢，帶預設的「不收了」（#3297 R22）
-      disposition: 'waive',
     });
   });
 

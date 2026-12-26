@@ -523,9 +523,6 @@
                     (click)="closeDetail()"
                     >{{ itemTypeLabel(item) }}</a
                   >
-                } @else if (item.waivedByRefund) {
-                  <!-- R22：退費不收了那列寫「已退費，不用再繳」，不寫班名（讀起來像又收一次那班） -->
-                  {{ itemTypeLabel(item) }}
                 } @else {
                   {{ item.className ?? itemTypeLabel(item) }}
                   @if (item.isWithdrawal && item.className) {

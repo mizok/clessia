@@ -34,7 +34,6 @@ import {
   type PaymentKind,
   type PaymentMethod,
   type RecordPaymentResult,
-  type RefundDisposition,
 } from '@core/invoices.service';
 
 import {
@@ -158,58 +157,6 @@ export class PaymentFormDialogComponent {
     this.isRefund() ? null : pendingClassesNote(this.invoice()),
   );
 
-  // ── 退費之後這張帳單怎麼辦（#3297 R22，擁有者 12-25）──────────────
-  /** 預設「不收了」；退完仍繳清（只退多繳的部分）不問 */
-  protected readonly disposition = signal<RefundDisposition>('waive');
-  /** 選項框：跟作廢視窗「待繳費的報名怎麼辦」同一個樣子 */
-  protected readonly optionClass =
-    'flex min-h-11 cursor-pointer items-start gap-2 rounded-md border border-solid border-zinc-300 bg-white px-3 py-2 has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset';
-  private readonly refundAmount = computed(() => Math.round(this.form().amount ?? 0));
-  protected readonly askDisposition = computed(() => {
-    const inv = this.invoice();
-    const amount = this.refundAmount();
-    return this.isRefund() && amount > 0 && inv.netPaid - amount < inv.total;
-  });
-  /** 「不收了」會少收多少：退的錢扣掉多繳的那一段（跟後端 waiveAmount 同一條） */
-  protected readonly waiveAmount = computed(() => {
-    const inv = this.invoice();
-    const amount = this.refundAmount();
-    return Math.max(0, Math.min(amount, inv.total - (inv.netPaid - amount)));
-  });
-  /** 帳單上的班（不含 R22 補的那列）；兩班以上「不收了」要選退的是哪一班的錢 */
-  protected readonly refundClasses = computed(() => {
-    const seen = new Map<string, string>();
-    for (const item of this.invoice().items) {
-      if (item.enrollmentId && !item.refundPaymentId && !seen.has(item.enrollmentId)) {
-        seen.set(item.enrollmentId, item.className ?? '這一班');
-      }
-    }
-    return [...seen].map(([value, label]) => ({ value, label }));
-  });
-  protected readonly refundEnrollment = signal<string | null>(null);
-  protected readonly needsClass = computed(
-    () =>
-      this.askDisposition() && this.disposition() === 'waive' && this.refundClasses().length > 1,
-  );
-  /** 退的那班是堂數包：「不收了」一起扣堂，可以自己填，不填照金額換算 */
-  protected readonly packRefund = computed(() => {
-    if (!this.askDisposition() || this.disposition() !== 'waive') return false;
-    const id = this.needsClass() ? this.refundEnrollment() : this.refundClasses()[0]?.value;
-    return this.invoice().items.some((i) => i.enrollmentId === id && i.type === 'session_pack');
-  });
-  protected readonly releasedSessions = signal<number | null>(null);
-  /** 全額退、帳單上還有正式學生的班：提醒要不要一起退班，不強制 */
-  protected readonly withdrawHint = computed(() => {
-    const inv = this.invoice();
-    const amount = this.refundAmount();
-    return (
-      this.isRefund() &&
-      amount > 0 &&
-      amount >= inv.netPaid &&
-      inv.items.some((i) => i.enrollmentStatus === 'active')
-    );
-  });
-
   protected readonly methodOptions = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map(
     (value) => ({ value, label: PAYMENT_METHOD_LABELS[value] }),
   );
@@ -288,23 +235,12 @@ export class PaymentFormDialogComponent {
       return;
     }
 
-    if (this.needsClass() && !this.refundEnrollment()) {
-      this.messageService.add({
-        severity: 'warn',
-        summary: '要選退的是哪一班的錢',
-        detail: '這張帳單有好幾班，「不收了」只少收那一班',
-      });
-      return;
-    }
-
     const paidAt = format(form.paidAt, 'yyyy-MM-dd');
     const issuedAts = this.isRefund() ? [] : [this.invoice().issuedAt];
     this.confirmPaidAt(paidAt, issuedAts, () => this.send(amount, note, paidAt));
   }
 
   private send(amount: number, note: string, paidAt: string): void {
-    const ask = this.askDisposition();
-    const waive = ask && this.disposition() === 'waive';
     this.saving.set(true);
     this.service
       .recordPayment(this.invoice().id, {
@@ -314,13 +250,6 @@ export class PaymentFormDialogComponent {
         paidAt,
         note: note || undefined,
         paymentReportId: this.reportApplied() ? this.report()?.id : undefined,
-        disposition: ask ? this.disposition() : undefined,
-        enrollmentId:
-          waive && this.needsClass() ? (this.refundEnrollment() ?? undefined) : undefined,
-        releasedSessions:
-          waive && this.packRefund() && this.releasedSessions() !== null
-            ? Math.round(this.releasedSessions()!)
-            : undefined,
       })
       .subscribe({
         next: (res) => {

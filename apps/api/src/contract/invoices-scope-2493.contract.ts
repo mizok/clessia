@@ -10,7 +10,6 @@
 // scope-contract: POST /api/invoices/:id/void
 // scope-contract: GET /api/invoices/:id/void-preview
 // scope-contract: POST /api/invoices/payments/batch
-// scope-contract: POST /api/invoices/:id/refunds/:paymentId/disposition
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -468,50 +467,5 @@ run('#2493 帳單舊端點看分校範圍', () => {
       expect(body.data).toEqual([]);
       expect(body.summary.outstanding).toBe(0);
     });
-  });
-
-  // #3297 R22：退費改選（不收了 ⇄ 要重收）跟收款同一道範圍；以 id 指名別校的單 404、什麼都沒寫
-  it('退費改選：受限 C1 改二校生的單 → 404、沒補明細；改一校生的單照常；不受限改二校生照常', async () => {
-    const refunded = async (student: string, enrollment: string) => {
-      const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-        ctx.orgId,
-        student,
-      ]);
-      await q(
-        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
-         values ($1, 'tuition', $2, 1000, '2026-03-01')`,
-        [inv, enrollment],
-      );
-      await q(
-        `insert into payment_records (org_id, invoice_id, kind, amount, method)
-         values ($1, $2, 'payment', 1000, 'cash')`,
-        [ctx.orgId, inv],
-      );
-      const refund = await one(
-        `insert into payment_records (org_id, invoice_id, kind, amount, method, note)
-         values ($1, $2, 'refund', 400, 'cash', '契約退費')`,
-        [ctx.orgId, inv],
-      );
-      return { inv, path: `/${inv}/refunds/${refund}/disposition` };
-    };
-    const waivers = async (inv: string) =>
-      (
-        await q<{ n: number }>(
-          'select count(*)::int n from invoice_items where invoice_id = $1 and refund_payment_id is not null',
-          [inv],
-        )
-      )[0]!.n;
-
-    const other = await refunded(fx.s2, fx.e2);
-    const denied = await call('c1', 'POST', other.path, { disposition: 'waive' });
-    expect(denied.status).toBe(404);
-    expect(await waivers(other.inv)).toBe(0);
-
-    const mine = await refunded(own.s1, own.e1);
-    expect((await call('c1', 'POST', mine.path, { disposition: 'waive' })).status).toBe(200);
-    expect(await waivers(mine.inv)).toBe(1);
-
-    expect((await call('all', 'POST', other.path, { disposition: 'waive' })).status).toBe(200);
-    expect(await waivers(other.inv)).toBe(1);
   });
 });

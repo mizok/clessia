@@ -137,10 +137,6 @@ describe('invoiceTitle／invoicePeriodLabel', () => {
         invoice({ items: [item({ type: 'adjustment', className: null, amount: -500 })] }),
       ),
     ).toBe('折扣');
-    // #3297 R22：退費不收了那列寫「已退費，不用再繳」，不寫折扣
-    expect(itemTypeLabel({ type: 'adjustment', amount: -1200, waivedByRefund: true })).toBe(
-      '已退費，不用再繳',
-    );
     expect(
       invoicePeriodLabel(
         invoice({

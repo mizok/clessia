@@ -3,7 +3,7 @@ title: 課堂狀態（sessions.status）規則
 summary: sessions.status 在點名制（隨堂）分校由點名提交寫成 completed（#2546），日到班分校不寫；這一頁記錄誰負責寫、哪些程式碼依賴它、「曾發生課堂」怎麼判，以及 #2546 之前零寫入時期的歷史。
 category: rule
 status: active
-updated: 2026-12-25
+updated: 2026-12-26
 tags: [rules, sessions, attendance, classes]
 ---
 
@@ -148,7 +148,7 @@ API 側對應的預設值在 `routes/attendance.ts:1002` 與 `routes/sessions.ts
 - 查詢失敗照舊 fail-closed（刪除在交易裡丟出 → 500、什麼都沒刪；列表 → 500 不回 0）
 
 前提是 #2546：點名提交（`PATCH /api/attendance/batch`、停課／復課／代課的遷移）就把那堂寫成 `completed`，
-#2559 回填了正式站的舊資料。**不設 `completed` 的出勤寫入**：請假同步的 `on_leave`（請假單本身還在）、撤假的還原（#3228，還原的是請假前的紀錄）、
+#2559 回填了正式站的舊資料。**不設 `completed` 的出勤寫入**：請假同步的 `on_leave`（請假單本身還在）、撤假的還原（#3228，還原的是請假前的紀錄；含照卡補的出席，#3256）、
 單筆修改 `PATCH /api/attendance/:id`（改既有的一筆），以及前端沒在用的 `POST /api/attendance` 單筆新增。
 日到班的刷卡、「他到了」也不設，但日到班本來就不看 `completed`。契約：`class-delete.contract.ts` 的 #2544 六條。
 

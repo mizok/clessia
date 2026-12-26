@@ -103,8 +103,6 @@ run('記收款的交易對真 Postgres（#1778）', () => {
       proofPath: null,
       note: null,
       today: '2026-10-21',
-      // 退完還欠錢要選（#3297 R22）；這支驗的是交易本身，照原意帳單回到待繳
-      disposition: kind === 'refund' ? 'recollect' : null,
     });
 
   beforeAll(async () => {

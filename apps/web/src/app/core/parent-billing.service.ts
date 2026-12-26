@@ -21,8 +21,6 @@ export interface ParentInvoiceItem {
   billingPeriodName: string | null;
   /** 退班時減的那筆（#3300） */
   isWithdrawal?: boolean;
-  /** 退費選「不收了」補的那列（#3297 R22）：寫「已退費，不用再繳」不寫「折扣」 */
-  waivedByRefund?: boolean;
 }
 
 export interface ParentPaymentRecord {

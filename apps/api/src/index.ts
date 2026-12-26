@@ -42,6 +42,7 @@ import billingRunsRoute from './routes/billing-runs';
 import reportsRoute from './routes/reports';
 import leaveStreaksRoute from './routes/leave-streaks';
 import { isPubliclyBlockedAuthPath } from './lib/auth-paths';
+import { SEND_ONLY_CRON } from './lib/push-policy';
 import campusesRoute from './routes/campuses';
 import schoolsRoute from './routes/schools';
 import coursesRoute from './routes/courses';
@@ -125,7 +126,7 @@ export type Bindings = {
    * `/api/me/push-config` 回 404。產生方式見 `scripts/generate-vapid-keys.ts`（#1657）
    */
   VAPID_PUBLIC_KEY?: string;
-  /** VAPID 私鑰（#1661，**機密**，`wrangler secret put`）。沒設 = 排程回 500 PUSH_NOT_CONFIGURED */
+  /** VAPID 私鑰（#1661，**機密**，`wrangler secret put`）。沒設＝排程照跑、只不推播（回 `pushSkipped`）*/
   VAPID_PRIVATE_KEY?: string;
   /** VAPID 的 `sub`：`mailto:` 補習班聯絡信箱（#1661，非機密，vars） */
   VAPID_SUBJECT?: string;
@@ -582,11 +583,17 @@ app.notFound((c) => {
 /**
  * Workers 的 Cron Trigger（#1661）：在行程內呼叫同一支 `/api/internal/push/run` —— 跟自架的系統 cron
  * 走完全相同的程式碼路徑（c12）。`app` 本身照舊是預設匯出（`server.ts`、測試都用它），只多掛一個 handler。
+ * 每分鐘那條只送出排隊中的（#3399），其餘的全做。
  */
-async function scheduled(_event: unknown, env: Bindings, ctx: ExecutionContext): Promise<void> {
+async function scheduled(
+  event: { readonly cron?: string },
+  env: Bindings,
+  ctx: ExecutionContext,
+): Promise<void> {
   if (!env.CRON_SECRET) return;
+  const query = event.cron === SEND_ONLY_CRON ? '?only=send' : '';
   const res = await app.fetch(
-    new Request('https://cron.internal/api/internal/push/run', {
+    new Request(`https://cron.internal/api/internal/push/run${query}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${env.CRON_SECRET}` },
     }),
