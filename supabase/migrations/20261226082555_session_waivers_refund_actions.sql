@@ -30,6 +30,9 @@ CREATE TABLE public.refund_actions (
   payment_id     uuid REFERENCES public.payment_records(id) ON DELETE SET NULL,
   -- 退教材、餐費退的是哪一項：同一項沒撤回前不能再退（重開時跟著搬到新單那一列）
   invoice_item_id uuid REFERENCES public.invoice_items(id) ON DELETE SET NULL,
+  -- 退費當下這筆報名已經退班了沒：status_changed_at 只有日期，同一天先退班再退費分不出先後，
+  -- 撤回只擋「退費之後才退班」的
+  after_withdrawal boolean NOT NULL DEFAULT false,
   amount         integer NOT NULL CHECK (amount >= 0),
   note           text,
   waiver_topups  jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -61,7 +64,8 @@ CREATE TABLE public.session_waivers (
   amount             integer NOT NULL CHECK (amount >= 0),
   whole              boolean NOT NULL,
   invoice_id         uuid REFERENCES public.invoices(id) ON DELETE RESTRICT,
-  adjustment_item_id uuid REFERENCES public.invoice_items(id) ON DELETE RESTRICT,
+  -- 明細被刪＝那班從帳單移除（待繳費報名移除），那班在這張的不收一起拿掉
+  adjustment_item_id uuid REFERENCES public.invoice_items(id) ON DELETE CASCADE,
   refund_action_id   uuid REFERENCES public.refund_actions(id) ON DELETE SET NULL,
   reason             text,
   created_by         text REFERENCES public.ba_user(id) ON DELETE SET NULL,

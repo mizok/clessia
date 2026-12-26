@@ -1,10 +1,12 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { InputTextModule } from 'primeng/inputtext';
 import { TextareaModule } from 'primeng/textarea';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { catchError, map, of, Subject, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import {
@@ -117,9 +119,21 @@ export interface VoidDialogResult extends VoidResult {
                   />
                 </div>
               }
+              @for (item of fixedItems; track item.id) {
+                <div
+                  class="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-2"
+                  data-testid="reopen-fixed"
+                >
+                  <span class="min-w-0 text-base break-words text-zinc-900"
+                    >{{ item.label }}
+                    <span class="block text-sm text-zinc-600">照新的學費重算，不能改</span></span
+                  >
+                  <span class="text-right text-base text-zinc-900">{{ item.amountText }}</span>
+                </div>
+              }
               <p
                 class="m-0 text-sm"
-                [class]="total() < 0 ? 'text-error-700' : 'text-zinc-700'"
+                [class]="(newTotal() ?? 0) < 0 || totalError() ? 'text-error-700' : 'text-zinc-700'"
                 data-testid="reopen-total"
                 aria-live="polite"
               >
@@ -149,10 +163,15 @@ export interface VoidDialogResult extends VoidResult {
               </p>
             </div>
           }
-        } @else if (mealItemCount() > 0) {
-          <p class="m-0 text-sm text-zinc-700">
-            這張帳單的餐費會回到未結算，下次帳務作業會重新計入。
-          </p>
+        } @else {
+          @for (line of reissueNotes(); track line) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="void-reissue">{{ line }}</p>
+          }
+          @if (mealItemCount() > 0) {
+            <p class="m-0 text-sm text-zinc-700">
+              這張帳單的餐費會回到未結算，下次帳務作業會重新計入。
+            </p>
+          }
         }
         <label class="text-sm font-medium text-zinc-900" for="invoice-void-reason"
           >作廢原因（必填）</label
@@ -200,13 +219,23 @@ export class VoidInvoiceDialogComponent {
   private readonly preview = signal<VoidPreview | null>(null);
   protected readonly previewFailed = signal(false);
   protected readonly choice = signal<VoidPendingChoice['kind']>('reopen');
-  protected readonly items = this.invoice.items.map((item) => ({
-    id: item.id,
-    amount: item.amount,
-    label: [item.className, invoiceItemLabel(item)].filter(Boolean).join(' '),
-    // 折扣、補收可正可負，其他明細不收負數
-    min: item.type === 'adjustment' ? undefined : 0,
-  }));
+  // 「不收」寫的明細不給改（#3434）：重開時照新學費重算，合計由伺服器算
+  protected readonly fixedItems = this.invoice.items
+    .filter((item) => item.waiverRole)
+    .map((item) => ({
+      id: item.id,
+      label: item.note ?? '不收的堂',
+      amountText: `${item.amount.toLocaleString('en-US')} 元`,
+    }));
+  protected readonly items = this.invoice.items
+    .filter((item) => !item.waiverRole)
+    .map((item) => ({
+      id: item.id,
+      amount: item.amount,
+      label: [item.className, invoiceItemLabel(item)].filter(Boolean).join(' '),
+      // 折扣、補收可正可負，其他明細不收負數
+      min: item.type === 'adjustment' ? undefined : 0,
+    }));
   protected readonly amounts = signal<Readonly<Record<string, number | null>>>(
     Object.fromEntries(this.items.map((item) => [item.id, item.amount])),
   );
@@ -255,11 +284,41 @@ export class VoidInvoiceDialogComponent {
   protected readonly total = computed(() =>
     Object.values(this.amounts()).reduce<number>((sum, amount) => sum + (amount ?? 0), 0),
   );
+  /** 伺服器算的合計（有「不收」明細時）；null＝算中 */
+  private readonly serverTotal = signal<number | null>(null);
+  protected readonly totalError = signal<string | null>(null);
+  protected readonly newTotal = computed(() =>
+    this.fixedItems.length > 0 ? this.serverTotal() : this.total(),
+  );
   protected readonly totalNote = computed(() => {
-    const total = this.total();
+    const error = this.totalError();
+    if (error) return error;
+    const total = this.newTotal();
+    if (total === null) return '算合計中…';
     if (total < 0) return '合計不能小於 0';
     if (total === 0) return '新帳單 0 元，不用收款，報名會直接變正式。';
     return `新帳單合計 ${total.toLocaleString('en-US')} 元`;
+  });
+
+  /** 沒重開的話之後怎麼收（#3434 反方席條件）：整批開帳才認得月份；已退班的不會再開 */
+  protected readonly reissueNotes = computed(() => {
+    const lines = this.invoice.items
+      .filter((item) => item.type === 'tuition')
+      .map((item) => {
+        if (item.enrollmentStatus === 'withdrawal') {
+          return `${item.className ?? '這班'}已經退班，作廢後不會再開。`;
+        }
+        if (item.periodMonth) {
+          const m = Number(item.periodMonth.slice(5, 7));
+          return `${m} 月學費要到「開帳」選 ${m} 月重開，不要手動開。`;
+        }
+        if (item.billingPeriodName) {
+          return `${item.billingPeriodName}的學費要到「開帳」選${item.billingPeriodName}重開，不要手動開。`;
+        }
+        return null;
+      })
+      .filter((line): line is string => line !== null);
+    return [...new Set(lines)];
   });
 
   protected readonly mealItemCount = computed(
@@ -288,8 +347,11 @@ export class VoidInvoiceDialogComponent {
     if (!this.preview() || this.blocked() || this.reason().trim() === '') return false;
     if (this.pending().length === 0) return true;
     if (this.choice() === 'remove') return this.removeBlocked() === null;
+    const total = this.newTotal();
     return (
-      this.total() >= 0 &&
+      total !== null &&
+      total >= 0 &&
+      this.totalError() === null &&
       Object.values(this.amounts()).every((amount) => amount !== null) &&
       this.dueProblem() === null
     );
@@ -299,8 +361,38 @@ export class VoidInvoiceDialogComponent {
     return this.choice() === 'reopen' ? '作廢並重開' : '移除報名';
   });
 
+  private readonly ask$ = new Subject<VoidPendingChoice | undefined>();
+
   constructor() {
     this.loadPreview();
+    this.ask$
+      .pipe(
+        // ponytail: 不 debounce，switchMap 取消上一個；打字太頻繁再加
+        switchMap((choice) =>
+          choice?.kind === 'reopen'
+            ? this.service.previewReopen(this.invoice.id, choice.amounts).pipe(
+                map((res) => ({ total: res.data.total, error: null })),
+                catchError((err: { error?: { error?: string } }) =>
+                  of({ total: null, error: err.error?.error ?? '算不出合計，請再試一次' }),
+                ),
+              )
+            : of(null),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((res) => {
+        this.serverTotal.set(res?.total ?? null);
+        this.totalError.set(res?.error ?? null);
+      });
+    // 有「不收」明細才問伺服器；金額一改就重算
+    effect(() => {
+      if (this.fixedItems.length === 0 || this.choice() !== 'reopen' || this.pending().length === 0)
+        return;
+      const complete = Object.values(this.amounts()).every((amount) => amount !== null);
+      this.serverTotal.set(null);
+      this.totalError.set(null);
+      this.ask$.next(complete ? this.pendingChoice() : undefined);
+    });
   }
 
   protected loadPreview(): void {

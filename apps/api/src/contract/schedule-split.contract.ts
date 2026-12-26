@@ -102,6 +102,8 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
         [orgs],
       );
       for (const t of [
+        'session_waivers',
+        'enrollments',
         'schedule_changes',
         'leave_request_sessions',
         'leave_requests',
@@ -249,6 +251,19 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
       [p.orgId, p.classId, madeUp],
     );
 
+    // 有人這堂不收（#3434）：刪了課堂就跟帳單上減的錢對不上
+    const waived = await p.session('2030-02-11');
+    const enrollmentId = await one(
+      `INSERT INTO enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+       VALUES ($1, $2, $3, 'active', 'monthly', '2030-01-01')`,
+      [p.orgId, p.classId, studentId],
+    );
+    await q(
+      `INSERT INTO session_waivers (org_id, enrollment_id, session_id, source, amount, whole)
+       VALUES ($1, $2, $3, 'refund', 375, true)`,
+      [p.orgId, enrollmentId, waived],
+    );
+
     const r = await splitSchedule(pool, input(p));
     expect(r).toMatchObject({ status: 'done', removedCount: 0, createdCount: 0 });
     if (r.status !== 'done') return;
@@ -256,11 +271,12 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
       [cancelled, ['status']],
       [onLeave, ['leave']],
       [madeUp, ['makeup']],
+      [waived, ['waiver']],
     ]);
     const alive = await q<{ id: string }>(`SELECT id FROM sessions WHERE id = ANY($1::uuid[])`, [
-      [cancelled, onLeave, madeUp],
+      [cancelled, onLeave, madeUp, waived],
     ]);
-    expect(alive).toHaveLength(3);
+    expect(alive).toHaveLength(4);
     expect(
       await q(
         `SELECT 1 FROM leave_request_sessions WHERE leave_request_id = $1 AND session_id = $2`,

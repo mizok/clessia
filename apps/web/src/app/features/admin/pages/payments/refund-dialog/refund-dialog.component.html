@@ -52,7 +52,7 @@
                   name="refund-reason"
                   class="m-0 accent-zinc-900"
                   [checked]="choice() === c.value"
-                  (change)="choice.set(c.value)"
+                  (change)="chooseReason(c.value)"
                 />{{ c.label }}
               </label>
             }
@@ -207,7 +207,7 @@
                     name="refund-item"
                     class="m-0 accent-zinc-900"
                     [checked]="itemId() === item.id"
-                    (change)="itemId.set(item.id)"
+                    (change)="chooseItem(item.id)"
                   />
                   <span class="flex flex-1 items-baseline justify-between gap-x-2">
                     <span>{{ item.label }}</span>

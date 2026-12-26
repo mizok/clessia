@@ -62,7 +62,7 @@ export async function checkRevoke(
   if (inv.rows.length === 0) return { block: 'not-found' };
   const { rows } = await db.query(
     `select a.enrollment_id, a.payment_id, a.revoked_at, a.created_at::text as created_at,
-            a.waiver_topups, a.meals,
+            a.waiver_topups, a.meals, a.after_withdrawal,
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
                        and b.id <> a.id and b.created_at >= a.created_at) as later
@@ -78,6 +78,7 @@ export async function checkRevoke(
         created_at: string;
         waiver_topups: Topup[];
         meals: Meal[];
+        after_withdrawal: boolean;
         later: boolean;
       }
     | undefined;
@@ -88,14 +89,14 @@ export async function checkRevoke(
   if (await paidSince(db, { orgId, invoiceId, since: a.created_at })) {
     return { block: 'paid-since' };
   }
-  if (a.enrollment_id) {
+  if (a.enrollment_id && !a.after_withdrawal) {
+    // 退費之後才退班的才擋（退費當下就已退班的，例如退班後退多繳，撤回不影響退班）。
     // ponytail: 預定退班（#3430）與「因收班而結束、結算還沒處理」的例外（#3459 classEndSettled）
     // 進 main 後補進這裡；現在只認辦過退班
     const { rows: e } = (await db.query(
-      `select status = 'withdrawal' and status_changed_at >= ($3::timestamptz at time zone 'Asia/Taipei')::date
-                as withdrawn
+      `select status = 'withdrawal' as withdrawn
          from public.enrollments where id = $1 and org_id = $2${lock}`,
-      [a.enrollment_id, orgId, a.created_at],
+      [a.enrollment_id, orgId],
     )) as { rows: Array<{ withdrawn: boolean }> };
     if (e[0]?.withdrawn) return { block: 'withdrawn-since' };
   }
@@ -153,16 +154,21 @@ export async function revokeRefundInTx(
   );
   // 退餐費取消的餐：還沒過的訂回、帳單照收；過了的不訂回也不收（計畫席 12-26 Q1 (a)）
   const back = a.meals.filter((m) => m.date > input.today);
+  // 只訂回仍是取消狀態的：退掉之後又訂回、開進別張的，不再收一次（#3434 二讀第 5 點）
   if (back.length > 0) {
-    await db.query(
+    const { rows: again } = await db.query<{ price: number }>(
       `update public.meal_records set ordered = true, invoice_item_id = $3
-        where org_id = $1::uuid and id = any($2::uuid[])`,
+        where org_id = $1::uuid and id = any($2::uuid[]) and not ordered and invoice_item_id is null
+        returning unit_price::int as price`,
       [orgId, back.map((m) => m.id), back[0]!.itemId],
     );
-    await db.query('update public.invoice_items set amount = amount + $2 where id = $1', [
-      back[0]!.itemId,
-      back.reduce((n, m) => n + m.price, 0),
-    ]);
+    const add = again.reduce((n, m) => n + m.price, 0);
+    if (add > 0) {
+      await db.query('update public.invoice_items set amount = amount + $2 where id = $1', [
+        back[0]!.itemId,
+        add,
+      ]);
+    }
   }
   // 錢還沒給家長：那筆退費一起沖掉；給了就留著，帳單回升、家長要再繳
   if (!input.moneyReturned && a.payment_id) {

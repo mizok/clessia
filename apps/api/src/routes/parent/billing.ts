@@ -190,7 +190,7 @@ function toParentInvoice(
           : item.enrollmentId && classNames.get(item.enrollmentId)) || null,
       billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
       isWithdrawal: item.type === 'adjustment' && !!item.note?.startsWith(WITHDRAW_NOTE),
-      isWaived: item.isWaived,
+      isWaived: item.waiverRole === 'waive' || item.waiverRole === 'topup',
     })),
     payments: invoice.payments.map((payment) => ({
       id: payment.id,

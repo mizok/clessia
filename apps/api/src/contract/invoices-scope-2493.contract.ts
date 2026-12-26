@@ -9,6 +9,7 @@
 // scope-contract: POST /api/invoices/:id/payments
 // scope-contract: POST /api/invoices/:id/void
 // scope-contract: GET /api/invoices/:id/void-preview
+// scope-contract: POST /api/invoices/:id/void-preview/reopen
 // scope-contract: POST /api/invoices/payments/batch
 // scope-contract: GET /api/invoices/:id/refund-options
 // scope-contract: POST /api/invoices/:id/refunds/preview
@@ -220,9 +221,15 @@ run('#2493 帳單舊端點看分校範圍', () => {
     ['POST', '/payments/batch', { invoiceIds: [fx.inv], amount: 100, method: 'cash' }],
     // #3434：退費先問原因的試算、送出、撤回、補收，範圍外一樣 404、什麼都沒寫
     ['POST', `/${fx.inv}/refunds/preview`, { reason: 'mistake' }],
-    ['POST', `/${fx.inv}/refunds`, { reason: 'mistake', method: 'cash' }],
+    [
+      'POST',
+      `/${fx.inv}/refunds`,
+      { reason: 'mistake', method: 'cash', expected: { lowerBy: 0, refund: 0 } },
+    ],
     ['POST', `/${fx.inv}/refunds/${itemId}/revoke`, { moneyReturned: false, note: '契約' }],
     ['POST', `/${fx.inv}/recharges`, { enrollmentId: itemId, sessionIds: [itemId], note: '契約' }],
+    // 作廢重開的合計試算：不寫，但會回帳單金額，範圍外一樣 404
+    ['POST', `/${fx.inv}/void-preview/reopen`, { amounts: [] }],
   ];
 
   it('GET /、GET /summary：受限 C1 看不到二校生的帳單、彙總沒算它，看得到一校生的；不受限都有', async () => {

@@ -354,12 +354,19 @@ run('R5-7 家長回報已轉帳的路由', () => {
     (await adminList('admin', `studentId=${fx.s2}`)).find((r) => r.id === invoiceId)?.parentReport;
   const pay = (invoiceId: string, amount: number) =>
     call('admin', 'POST', `/api/invoices/${invoiceId}/payments`, { amount, method: 'cash' });
-  /** 全額退費：收錯了全退（#3434 退費走先問原因那支） */
-  const refundAll = (invoiceId: string) =>
-    call('admin', 'POST', `/api/invoices/${invoiceId}/refunds`, {
+  /** 全額退費：收錯了全退（#3434 退費走先問原因那支；先試算，送出帶畫面上的金額） */
+  const refundAll = async (invoiceId: string) => {
+    const seen = (await (
+      await call('admin', 'POST', `/api/invoices/${invoiceId}/refunds/preview`, {
+        reason: 'mistake',
+      })
+    ).json()) as { data: { lowerBy: number; refund: number } };
+    return call('admin', 'POST', `/api/invoices/${invoiceId}/refunds`, {
       reason: 'mistake',
       method: 'cash',
+      expected: { lowerBy: seen.data.lowerBy, refund: seen.data.refund },
     });
+  };
 
   it('單張不帶入（#3216）：部分繳不結；繳清那一筆結掉、連到那筆收款；全額退費後不復活、家長可以再報', async () => {
     // 前一條收了 600／1000，回報已確認；再報一次
