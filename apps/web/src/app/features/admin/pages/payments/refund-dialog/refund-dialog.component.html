@@ -1,0 +1,445 @@
+<app-dialog-frame title="退費" (closed)="close()">
+  @if (options(); as o) {
+    <div class="flex flex-col gap-5">
+      <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">
+        {{ subject() }}・應繳 {{ money(o.total) }}・已收 {{ money(o.netPaid) }}
+      </p>
+
+      @if (saveError(); as message) {
+        <app-inline-notice
+          severity="error"
+          summary="還沒改"
+          [detail]="message"
+          [dismissible]="false"
+        />
+      }
+
+      @if (o.enrollments.length > 1) {
+        <section class="flex flex-col gap-2">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">退哪一班</h3>
+          <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="退哪一班">
+            @for (e of o.enrollments; track e.id) {
+              <label [class]="pillClass">
+                <input
+                  type="radio"
+                  name="refund-enrollment"
+                  class="m-0 accent-zinc-900"
+                  [checked]="enrollmentId() === e.id"
+                  (change)="chooseEnrollment(e.id)"
+                />{{ e.className }}
+              </label>
+            }
+          </div>
+        </section>
+      }
+
+      @if (endedNote(); as ended) {
+        <p class="m-0 text-sm text-zinc-700">{{ ended }}</p>
+      }
+
+      @if (choices().length === 0) {
+        <p class="m-0 text-base text-zinc-900" data-testid="refund-nothing">
+          這張帳單現在沒有可以退的。
+        </p>
+      } @else {
+        <section class="flex flex-col gap-2">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">為什麼退</h3>
+          <div class="grid gap-2" role="radiogroup" aria-label="為什麼退">
+            @for (c of choices(); track c.value) {
+              <label [class]="pillClass">
+                <input
+                  type="radio"
+                  name="refund-reason"
+                  class="m-0 accent-zinc-900"
+                  [checked]="choice() === c.value"
+                  (change)="chooseReason(c.value)"
+                />{{ c.label }}
+              </label>
+            }
+          </div>
+        </section>
+      }
+
+      @switch (choice()) {
+        @case ('withdraw') {
+          <section class="flex flex-col items-start gap-2">
+            <p class="m-0 text-sm text-zinc-700">
+              退班視窗會一起算清這期上過幾堂、要退多少、餐要不要取消。
+            </p>
+            <button
+              type="button"
+              class="min-h-11"
+              [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+              (click)="openWithdraw()"
+            >
+              開退班視窗
+            </button>
+          </section>
+        }
+        @case ('sessions') {
+          @if (attendanceText(); as facts) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="refund-attendance">{{ facts }}</p>
+          }
+          <section class="flex flex-col gap-1">
+              <label class="text-md font-semibold text-zinc-700" for="refund-amount">{{
+                amountLabel()
+              }}</label>
+              <input
+                id="refund-amount"
+                type="number"
+                min="1"
+                [max]="o.feeLeft ?? 0"
+                inputmode="numeric"
+                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
+                aria-describedby="refund-amount-hint"
+                data-testid="refund-amount"
+                [ngModel]="amount()"
+                (ngModelChange)="setAmount($event)"
+              />
+              <p id="refund-amount-hint" class="m-0 text-sm text-zinc-600">最多 {{ money(o.feeLeft ?? 0) }}（這班在這張帳單剩下的學費）。</p>
+            </section>
+          @if (pack()) {
+            <section class="flex flex-col gap-1">
+              <label class="text-md font-semibold text-zinc-700" for="refund-pack">退幾堂</label>
+              <input
+                id="refund-pack"
+                type="number"
+                min="1"
+                [max]="o.packRemaining ?? 0"
+                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-32"
+                [ngModel]="packCount()"
+                (ngModelChange)="setPackCount($event)"
+              />
+              <p class="m-0 text-sm text-zinc-600">
+                這張還剩 {{ o.packRemaining ?? 0 }} 堂，從最後買的那包收回。
+              </p>
+            </section>
+          } @else if (o.sessionsError) {
+            <p class="m-0 text-sm text-zinc-600" data-testid="refund-no-sessions">
+              這張帳單列不出這期的課，不用勾哪幾堂，直接填金額。
+            </p>
+          } @else {
+            <section class="flex flex-col gap-1">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">哪幾堂不收（選填）</h3>
+              <p class="m-0 text-sm text-zinc-600">
+                只當紀錄，不影響金額；已經記過不收的堂不能再勾。
+              </p>
+              <ul class="m-0 flex list-none flex-col p-0" data-testid="refund-sessions">
+                @for (s of o.sessions; track s.id) {
+                  <li class="flex flex-col gap-1 py-1">
+                    <div
+                      class="flex min-h-11 flex-wrap items-center gap-x-2 text-base text-zinc-900"
+                    >
+                      <label
+                        class="flex flex-1 items-center gap-2"
+                        [class.cursor-pointer]="s.pickable"
+                        [class.text-zinc-500]="!s.pickable"
+                      >
+                        <input
+                          type="checkbox"
+                          class="m-0 size-4 accent-zinc-900"
+                          [disabled]="!s.pickable"
+                          [checked]="picked().has(s.id)"
+                          (change)="toggle(s.id)"
+                        />
+                        <span class="tabular-nums">{{ s.date }} {{ s.startTime }}</span>
+                        <span class="text-sm text-zinc-600">{{ stateLabel[s.state] }}</span>
+                      </label>
+                      @if (s.classCancel) {
+                        <span class="text-sm text-zinc-600" data-testid="refund-class-cancel"
+                          >停課的堂到停課名單改</span
+                        >
+                      } @else if (s.waivedAmount !== null && s.waivedAmount > 0) {
+                        <span class="text-sm text-zinc-600"
+                          >已不收 {{ money(s.waivedAmount) }}</span
+                        >
+                        <button
+                          type="button"
+                          class="min-h-11"
+                          [class]="linkClass"
+                          [disabled]="saving()"
+                          (click)="startRecharge(s.id)"
+                        >
+                          補收
+                        </button>
+                      } @else if (s.keptBefore) {
+                        <span class="text-sm text-zinc-600">之前決定不退</span>
+                      }
+                    </div>
+                    @if (recharging() === s.id) {
+                      <div
+                        class="ml-6 flex flex-col gap-2 rounded-md bg-zinc-50 p-3"
+                        data-testid="recharge-confirm"
+                      >
+                        <p class="m-0 text-sm text-zinc-700">
+                          補收這堂：帳單加回 {{ money(s.waivedAmount ?? 0) }}。
+                        </p>
+                        <input
+                          type="text"
+                          maxlength="200"
+                          class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900"
+                          aria-label="補收的原因"
+                          placeholder="為什麼補收（必填）"
+                          [ngModel]="sideNote()"
+                          (ngModelChange)="sideNote.set($event)"
+                        />
+                        <div class="flex gap-2">
+                          <button
+                            type="button"
+                            class="min-h-11"
+                            [class]="buttonClass + ' ' + primaryClass"
+                            [disabled]="!sideNote().trim() || saving()"
+                            (click)="confirmRecharge()"
+                          >
+                            確定補收
+                          </button>
+                          <button
+                            type="button"
+                            class="min-h-11"
+                            [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+                            (click)="cancelSide()"
+                          >
+                            返回
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+        }
+        @case ('item') {
+          <section class="flex flex-col gap-2">
+            <h3 class="m-0 text-md font-semibold text-zinc-700">退哪一項</h3>
+            <div class="grid gap-2" role="radiogroup" aria-label="退哪一項">
+              @for (item of o.items; track item.id) {
+                <label [class]="pillClass">
+                  <input
+                    type="radio"
+                    name="refund-item"
+                    class="m-0 accent-zinc-900"
+                    [checked]="itemId() === item.id"
+                    (change)="chooseItem(item.id)"
+                  />
+                  <span class="flex flex-1 items-baseline justify-between gap-x-2">
+                    <span>{{ item.label }}</span>
+                    <span class="text-sm font-normal text-zinc-600 tabular-nums">{{
+                      money(item.amount)
+                    }}</span>
+                  </span>
+                </label>
+              }
+            </div>
+            <p class="m-0 text-sm text-zinc-600">
+              教材雜項填要退多少；餐費只退明天以後的，照單價，連訂餐一起取消。
+            </p>
+          </section>
+          @if (itemNeedsAmount() && selectedItem(); as selected) {
+            <section class="flex flex-col gap-1">
+              <label class="text-md font-semibold text-zinc-700" for="refund-amount">{{
+                amountLabel()
+              }}</label>
+              <input
+                id="refund-amount"
+                type="number"
+                min="1"
+                [max]="selected.amount"
+                inputmode="numeric"
+                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
+                aria-describedby="refund-item-amount-hint"
+                data-testid="refund-amount"
+                [ngModel]="amount()"
+                (ngModelChange)="setAmount($event)"
+              />
+              <p id="refund-item-amount-hint" class="m-0 text-sm text-zinc-600">最多 {{ money(selected.amount) }}（這一項的錢）。</p>
+            </section>
+          }
+        }
+      }
+
+      @if (plan(); as p) {
+        @if (request()) {
+          <section class="flex flex-col gap-1" data-testid="refund-plan">
+            @for (line of p.lines; track $index) {
+              <p class="m-0 flex justify-between gap-x-3 text-base text-zinc-900">
+                <span>{{ line.label }}</span>
+                <span class="tabular-nums">{{ money(line.amount) }}</span>
+              </p>
+            }
+            <p class="m-0 text-sm text-zinc-600">退＝已收 −（應繳 − 少收），不會超過已收。</p>
+          </section>
+          @if (p.refund > 0) {
+            <section class="flex flex-col gap-3">
+              <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="怎麼退">
+                @for (m of methodOptions; track m.value) {
+                  <label [class]="pillClass">
+                    <input
+                      type="radio"
+                      name="refund-method"
+                      class="m-0 accent-zinc-900"
+                      [checked]="method() === m.value"
+                      (change)="method.set(m.value)"
+                    />{{ m.label }}
+                  </label>
+                }
+              </div>
+              <div class="flex flex-col gap-1">
+                <label class="text-md font-semibold text-zinc-700" for="refund-paid-at"
+                  >退費日期</label
+                >
+                <input
+                  id="refund-paid-at"
+                  type="date"
+                  class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-48"
+                  [max]="today"
+                  [ngModel]="paidAt()"
+                  (ngModelChange)="paidAt.set($event)"
+                />
+              </div>
+            </section>
+          }
+          <section class="flex flex-col gap-1">
+            <label class="text-md font-semibold text-zinc-700" for="refund-note">備註</label>
+            <textarea
+              id="refund-note"
+              pTextarea
+              rows="2"
+              maxlength="200"
+              class="w-full"
+              [ngModel]="note()"
+              (ngModelChange)="note.set($event)"
+            ></textarea>
+          </section>
+        }
+      } @else if (planError(); as message) {
+        <p class="m-0 text-base text-error-700" role="alert">{{ message }}</p>
+      }
+
+      @if (o.actions.length > 0) {
+        <section class="flex flex-col gap-1" data-testid="refund-actions">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">之前的退費</h3>
+          @for (a of o.actions; track a.id) {
+            <div class="flex flex-col gap-1 py-1">
+              <div class="flex min-h-11 flex-wrap items-center gap-x-3 text-base text-zinc-900">
+                <span class="flex-1"
+                  >{{ a.createdAt.slice(0, 10) }} {{ reasonLabel[a.reason] }}</span
+                >
+                <span class="tabular-nums">{{ money(a.amount) }}</span>
+                @if (a.revokedAt) {
+                  <span class="text-sm text-zinc-600">已撤回</span>
+                } @else if (a.block) {
+                  <span class="w-full text-sm text-zinc-600">{{ a.block }}</span>
+                } @else {
+                  <button
+                    type="button"
+                    class="min-h-11"
+                    [class]="linkClass"
+                    [disabled]="saving()"
+                    (click)="startRevoke(a.id)"
+                  >
+                    撤回
+                  </button>
+                }
+              </div>
+              @if (revoking() === a.id) {
+                <div
+                  class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3"
+                  data-testid="revoke-confirm"
+                >
+                  <p class="m-0 text-sm font-semibold text-zinc-700">錢退給家長了嗎？</p>
+                  <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="錢退給家長了嗎">
+                    <label [class]="pillClass">
+                      <input
+                        type="radio"
+                        name="refund-returned"
+                        class="m-0 accent-zinc-900"
+                        [checked]="moneyReturned() === false"
+                        (change)="moneyReturned.set(false)"
+                      />還沒給，這筆退費一起刪掉
+                    </label>
+                    <label [class]="pillClass">
+                      <input
+                        type="radio"
+                        name="refund-returned"
+                        class="m-0 accent-zinc-900"
+                        [checked]="moneyReturned() === true"
+                        (change)="moneyReturned.set(true)"
+                      />給了，家長要再繳
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    maxlength="200"
+                    class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900"
+                    aria-label="撤回的原因"
+                    placeholder="為什麼撤回（必填）"
+                    [ngModel]="sideNote()"
+                    (ngModelChange)="sideNote.set($event)"
+                  />
+                  <div class="flex gap-2">
+                    <button
+                      type="button"
+                      class="min-h-11"
+                      [class]="buttonClass + ' ' + primaryClass"
+                      [disabled]="moneyReturned() === null || !sideNote().trim() || saving()"
+                      (click)="confirmRevoke()"
+                    >
+                      確定撤回
+                    </button>
+                    <button
+                      type="button"
+                      class="min-h-11"
+                      [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+                      (click)="cancelSide()"
+                    >
+                      返回
+                    </button>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </section>
+      }
+    </div>
+  } @else {
+    @if (loadError(); as message) {
+      <p class="m-0 text-base text-zinc-900" role="alert">{{ message }}</p>
+    } @else {
+      <p-skeleton height="2.75rem" styleClass="mb-3" />
+      <p-skeleton height="6rem" />
+    }
+  }
+  <ng-container dialogFoot>
+    @if (totalText(); as total) {
+      <p
+        class="form-dialog__why m-0 mr-auto text-base font-semibold text-zinc-900"
+        data-testid="refund-total"
+        aria-live="polite"
+      >
+        {{ asking() ? '重新計算中…' : total }}
+      </p>
+    }
+    <button
+      type="button"
+      class="min-h-11"
+      [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+      (click)="close()"
+    >
+      {{ request() ? '取消' : '關閉' }}
+    </button>
+    @if (request()) {
+      <button
+        type="button"
+        class="min-h-11"
+        [class]="buttonClass + ' ' + primaryClass"
+        [disabled]="!canSubmit()"
+        (click)="submit()"
+      >
+        {{ saving() ? '處理中…' : (plan()?.refund ?? 0) > 0 ? '退費' : '減帳單' }}
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

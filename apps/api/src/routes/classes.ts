@@ -252,7 +252,9 @@ const SplitScheduleResultSchema = z
         id: DbUuidSchema,
         sessionDate: z.string(),
         startTime: z.string(),
-        reasons: z.array(z.enum(['status', 'attendance', 'schedule_change', 'leave', 'makeup'])),
+        reasons: z.array(
+          z.enum(['status', 'attendance', 'schedule_change', 'leave', 'makeup', 'waiver']),
+        ),
       }),
     ),
   })

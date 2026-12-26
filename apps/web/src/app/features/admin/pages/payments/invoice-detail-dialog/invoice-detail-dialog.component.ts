@@ -31,7 +31,6 @@ import {
   type Invoice,
   type InvoiceParentContact,
   type InvoicePaymentInfo,
-  type PaymentKind,
 } from '@core/invoices.service';
 import { RouterLink } from '@angular/router';
 import { TooltipModule } from 'primeng/tooltip';
@@ -42,6 +41,10 @@ import { contactMessage, contactSubject, mailtoHref, smsHref, telHref } from '..
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 
 import { VoidInvoiceDialogComponent, type VoidDialogResult } from './void-invoice-dialog.component';
+import {
+  RefundDialogComponent,
+  type RefundDialogResult,
+} from '../refund-dialog/refund-dialog.component';
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
 import {
   daysOverdue,
@@ -329,14 +332,14 @@ export class InvoiceDetailDialogComponent {
     this.copy(this.message(), '簡訊內文');
   }
 
-  protected openPaymentDialog(kind: PaymentKind): void {
+  protected openPaymentDialog(): void {
     const dialogRef = this.dialogService.open(PaymentFormDialogComponent, {
-      header: kind === 'refund' ? '記錄退費' : '記錄收款',
+      header: '記錄收款',
       width: 'var(--dlg-w-md)',
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: { invoice: this.invoice(), kind },
+      data: { invoice: this.invoice() },
     });
 
     dialogRef?.onClose.subscribe((updated: Invoice | undefined) => {
@@ -345,6 +348,28 @@ export class InvoiceDetailDialogComponent {
       this.invoice.set(updated);
       this.dirty.set(true);
     });
+  }
+
+  /** 退費視窗（#3434）：送出、撤回、補收回整張帳單；走退班視窗的回 'reload'，要重讀 */
+  protected openRefundDialog(): void {
+    this.dialogService
+      .open(RefundDialogComponent, {
+        header: '退費',
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: this.overlayContainer || 'body',
+        data: { invoice: this.invoice() },
+      })
+      ?.onClose.subscribe((result: RefundDialogResult) => {
+        if (!result) return;
+        this.dirty.set(true);
+        if (result !== 'reload') {
+          this.invoice.set(result);
+          return;
+        }
+        this.service.get(this.invoice().id).subscribe(({ data }) => this.invoice.set(data));
+      });
   }
 
   /** R5-7 標成沒收到：塊拿掉，關窗時讓列表重讀（列上那行、待處理數都變了） */

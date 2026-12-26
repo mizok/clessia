@@ -27,9 +27,7 @@
     }
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium text-zinc-600" for="pf-amount">
-          {{ isRefund() ? '退費金額 *' : '收款金額 *' }}
-        </label>
+        <label class="text-sm font-medium text-zinc-600" for="pf-amount"> 收款金額 * </label>
         <p-inputnumber
           inputId="pf-amount"
           mode="currency"
@@ -40,11 +38,9 @@
           [ngModel]="form().amount"
           (ngModelChange)="update('amount', $event)"
         />
-        @if (!isRefund()) {
-          <span class="text-xs text-zinc-500">
-            可以少於應繳 —— 部分收款是常態，帳單會自動變成「部分繳」。
-          </span>
-        }
+        <span class="text-xs text-zinc-500">
+          可以少於應繳 —— 部分收款是常態，帳單會自動變成「部分繳」。
+        </span>
       </div>
 
       <div class="flex flex-col gap-2">
@@ -60,9 +56,7 @@
       </div>
 
       <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium text-zinc-600" for="pf-paid-at">
-          {{ isRefund() ? '退費日期 *' : '收款日期 *' }}
-        </label>
+        <label class="text-sm font-medium text-zinc-600" for="pf-paid-at"> 收款日期 * </label>
         <p-datepicker
           inputId="pf-paid-at"
           dateFormat="yy-mm-dd"
@@ -74,21 +68,13 @@
       </div>
 
       <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium text-zinc-600" for="pf-note">
-          備註{{ isRefund() ? '（退費原因，必填）' : '' }}
-        </label>
+        <label class="text-sm font-medium text-zinc-600" for="pf-note"> 備註 </label>
         <input
           id="pf-note"
           type="text"
           pInputText
           maxlength="200"
-          [placeholder]="
-            isRefund()
-              ? '如：期中退班，剩餘 6 週按比例退'
-              : form().method === 'transfer'
-                ? '如：轉帳末五碼 12345'
-                : '如：定金'
-          "
+          [placeholder]="form().method === 'transfer' ? '如：轉帳末五碼 12345' : '如：定金'"
           [ngModel]="form().note"
           (ngModelChange)="update('note', $event)"
         />
@@ -130,12 +116,7 @@
       <p-button class="wide:hidden" label="完成" (onClick)="cancel()" />
     } @else {
       <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
-      <p-button
-        [label]="isRefund() ? '記錄退費' : '記錄收款'"
-        [severity]="isRefund() ? 'danger' : 'primary'"
-        [loading]="saving()"
-        (onClick)="save()"
-      />
+      <p-button label="記錄收款" [loading]="saving()" (onClick)="save()" />
     }
   </ng-container>
 </app-dialog-frame>

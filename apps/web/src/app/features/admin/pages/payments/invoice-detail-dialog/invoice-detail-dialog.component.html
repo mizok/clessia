@@ -12,7 +12,7 @@
       title="列印收費單"
       (onClick)="printInvoice()"
     />
-    <!-- 列印收據、記錄退費手機砍（#3156 盤點表：收據要印；退費要比例試算） -->
+    <!-- 列印收據、退費手機砍（#3156 盤點表：收據要印；退費要勾堂試算）。退費沒收過錢也能按：不收幾堂只減帳單（#3434） -->
     <p-button
       icon="pi pi-receipt"
       severity="secondary"
@@ -29,10 +29,9 @@
         severity="secondary"
         [text]="true"
         class="max-[640.02px]:hidden"
-        ariaLabel="記錄退費"
-        [disabled]="invoice().payments.length === 0"
-        [attr.title]="invoice().payments.length === 0 ? '還沒有收款，沒有可退的' : '記錄退費'"
-        (onClick)="openPaymentDialog('refund')"
+        ariaLabel="退費"
+        title="退費、不收幾堂、撤回或補收"
+        (onClick)="openRefundDialog()"
       />
     }
     <!-- 手機（≤640）的 ⋯：作廢帳單折進來（#3156 盤點表：不急、危險動作）；桌機作廢照舊在底部列左邊 -->
@@ -110,7 +109,7 @@
           [invoiceId]="invoice().id"
           [report]="report"
           applyLabel="收款"
-          (apply)="openPaymentDialog('payment')"
+          (apply)="openPaymentDialog()"
           (dismissed)="reportDismissed()"
         />
       }
@@ -203,7 +202,7 @@
               <button
                 type="button"
                 class="ml-2 inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
-                (click)="openPaymentDialog('payment')"
+                (click)="openPaymentDialog()"
               >
                 記錄收款
               </button>
@@ -476,7 +475,7 @@
         label="記錄收款"
         icon="pi pi-plus"
         data-testid="invoice-record-payment"
-        (onClick)="openPaymentDialog('payment')"
+        (onClick)="openPaymentDialog()"
       />
     }
   </ng-container>

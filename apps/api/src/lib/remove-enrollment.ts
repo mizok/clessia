@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { cancelWaiversOnVoid } from './session-waivers';
 
 /** 擋的原因：收過錢（含已退）／家長回報已轉帳還沒對帳／這次報名來上過課／拿掉這班後帳單會變負數 */
 export type RemovalBlock = 'paid' | 'reported' | 'attended' | 'adjustment';
@@ -225,6 +226,8 @@ export async function removeEnrollmentInTx(
         where org_id = $1::uuid and id = any($2::uuid[]) and voided_at is null`,
     [orgId, of('void'), userId, reason],
   );
+  // 作廢不重開：同張別班的少收一起取消（#3434）
+  await cancelWaiversOnVoid(db, { orgId, invoiceIds: of('void') });
   const attendance = await db.query(
     `delete from public.attendance_records
         where org_id = $1::uuid and id in (select ar.id ${ATTENDANCE_OF_ENROLLMENT})`,

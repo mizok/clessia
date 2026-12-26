@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Queryable } from './identity-sql';
 import { invoiceTotals, voidBlockReason, type VoidBlockReason } from './invoice-status';
 import { withTx } from './pg-tx';
+import { cancelWaiversOnVoid, classFeeLeft, waivedOnInvoice } from './session-waivers';
 import {
   activatePendingOnInvoice,
   completeRequestsOnInvoice,
@@ -62,6 +63,8 @@ export interface VoidPreview {
   /** 選「他不報了」之後這張單還留著的金額（別班、餐費…）；null＝整張作廢 */
   readonly remaining: number | null;
   readonly lastClassWithCard: boolean;
+  /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
+  readonly waived: number;
 }
 
 export async function previewVoid(
@@ -85,6 +88,7 @@ export async function previewVoid(
     removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
     remaining: pending.length > 0 && rest.keeps ? rest.total : null,
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
+    waived: await waivedOnInvoice(db, { orgId, invoiceIds: [invoiceId] }),
   };
 }
 
@@ -215,6 +219,8 @@ export async function voidInvoice(
       const reopened = choice?.kind === 'reopen' ? await reopenInvoice(db, input, choice) : null;
       if (typeof reopened === 'string') return { status: reopened };
       await markVoided(db, input);
+      // 沒重開：這張上的少收一起取消，重開帳單後財務再填（#3434）
+      if (!reopened) await cancelWaiversOnVoid(db, { orgId, invoiceIds: [invoiceId] });
       // 重開時餐費已經搬到新單，這裡只會放掉沒重開的
       const meals = await db.query(
         `update public.meal_records set invoice_item_id = null
@@ -226,9 +232,13 @@ export async function voidInvoice(
     });
   } catch (err) {
     if (err instanceof RemovalBlocked) return { status: 'removal-blocked', reason: err.reason };
+    if (err instanceof BadAmounts) return { status: 'bad-amounts' };
     throw err;
   }
 }
+
+/** 重開時某班學費不夠減那班已經少收的（#3434）；丟出去讓交易整個回滾 */
+export class BadAmounts extends Error {}
 
 const markVoided = (
   db: PoolClient,
@@ -277,12 +287,18 @@ async function reopenInvoice(
   replace?: ReplacedItem,
 ) {
   const { orgId, userId, invoiceId, reason, today } = input;
-  const { rows: items } = await db.query<{ id: string; amount: number }>(
-    `select id, amount::int as amount from public.invoice_items
-      where invoice_id = $1 order by created_at, id`,
+  // 少收、補收的明細照抄、不能改金額（#3434，擁有者 12-27：不重算）；沒勾堂的那筆也一起帶
+  const { rows: items } = await db.query<{
+    id: string;
+    amount: number;
+    enrollment_id: string | null;
+    written: boolean;
+  }>(
+    `select id, amount::int as amount, enrollment_id, waiver_role is not null as written
+       from public.invoice_items where invoice_id = $1 order by created_at, id`,
     [invoiceId],
   );
-  const known = new Set(items.map((i) => i.id));
+  const known = new Set(items.filter((i) => !i.written).map((i) => i.id));
   const amountOf = (item: { id: string; amount: number }) =>
     item.id === replace?.itemId ? replace.amount : (amounts[item.id] ?? item.amount);
   const total = items.reduce((sum, item) => sum + amountOf(item), 0);
@@ -313,13 +329,21 @@ async function reopenInvoice(
     const { rows } = await db.query<{ id: string }>(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
-         (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note)
+         (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
+          refund_action_id, waiver_role)
        select $2, type, enrollment_id, $3, billing_period_id, period_month,
-              case when $4 then $5 else note end
+              case when $4 then $5 else note end, refund_action_id, waiver_role
          from public.invoice_items where id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],
     );
-    for (const table of ['session_packs', 'meal_records']) {
+    // 不收紀錄跟著明細搬到新單（金額不動）
+    await db.query(
+      `update public.session_waivers set invoice_id = $3, adjustment_item_id = $2
+        where adjustment_item_id = $1 and org_id = $4`,
+      [item.id, rows[0]!.id, newId, orgId],
+    );
+    // refund_actions：退過的教材跟著搬，新單那一列一樣不能再退
+    for (const table of ['session_packs', 'meal_records', 'refund_actions']) {
       await db.query(
         `update public.${table} set invoice_item_id = $2 where invoice_item_id = $1 and org_id = $3`,
         [item.id, rows[0]!.id, orgId],
@@ -331,6 +355,17 @@ async function reopenInvoice(
       where invoice_id = $1 and org_id = $3 and status = 'pending'`,
     [invoiceId, newId, orgId],
   );
+  // 0 元的不收列沒掛明細，直接搬
+  await db.query(
+    `update public.session_waivers set invoice_id = $2
+      where invoice_id = $1 and org_id = $3 and adjustment_item_id is null`,
+    [invoiceId, newId, orgId],
+  );
+  // 學費改到不夠減那班已經少收的：擋（逐班算，不讓應收變負）
+  for (const enrollmentId of new Set(items.filter((i) => i.written).map((i) => i.enrollment_id!))) {
+    if ((await classFeeLeft(db, { orgId, invoiceId: newId, enrollmentId })) < 0)
+      throw new BadAmounts();
+  }
   return {
     id: newId,
     changes: items

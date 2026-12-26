@@ -7,7 +7,8 @@ import type { ActivatedRow, ChangedRow } from './record-payment';
 import { attendanceStatusesViaSql } from './session-pack-sql';
 import { remainingSessions } from './session-pack';
 import { addDaysToDateString } from './taipei-date';
-import { reissueInvoice } from './void-invoice';
+import { classFeeLeft } from './session-waivers';
+import { BadAmounts, reissueInvoice } from './void-invoice';
 
 /**
  * 改計費方式（擁有者 2026-12-25 R36，#3373）。
@@ -107,7 +108,11 @@ export function changeBilling(
   /** 存檔時帶畫面上看到的試算；不給＝只試算、什麼都不寫 */
   expected?: Pick<BillingChangePlan, 'reissue' | 'from'>,
 ): Promise<BillingChangeResult> {
-  return withTx(pool, (db) => changeInTx(db, input, expected));
+  // 重開照抄少收（#3434）：新學費不夠減那班已經少收的，回滾、回 negative-total
+  return withTx(pool, (db) => changeInTx(db, input, expected)).catch((err: unknown) => {
+    if (err instanceof BadAmounts) return fail('negative-total');
+    throw err;
+  });
 }
 
 async function changeInTx(
@@ -278,6 +283,13 @@ async function planReissue(
   if (priced.amount === 0 && !note) return 'note-required' as const;
   const newTotal = old.total - old.amount + priced.amount;
   if (newTotal < 0) return 'negative-total' as const;
+  // 這班已經少收的照抄到新單（#3434），新學費要夠減；試算就擋，不等存檔
+  const left = await classFeeLeft(db, {
+    orgId: input.orgId,
+    invoiceId: old.invoice_id,
+    enrollmentId: input.enrollmentId,
+  });
+  if (left - old.amount + priced.amount < 0) return 'negative-total' as const;
   const itemNote = priced.amount === 0 ? note : priced.note;
   return {
     itemId: old.id,

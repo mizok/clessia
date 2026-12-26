@@ -4,6 +4,7 @@ import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, Subject, of, throwError } from 'rxjs';
+import { RefundDialogComponent } from '../refund-dialog/refund-dialog.component';
 
 import { AuthService } from '@core/auth.service';
 import { ContactLogsService } from '@core/contact-logs.service';
@@ -289,12 +290,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(foot()).toEqual(['作廢帳單', '關閉', '記錄收款']);
     el.querySelector<HTMLButtonElement>('[data-testid="invoice-record-payment"] button')!.click();
     expect(open).toHaveBeenCalledTimes(1);
-    expect(open.mock.calls[0][1]).toEqual(
-      expect.objectContaining({
-        header: '記錄收款',
-        data: expect.objectContaining({ kind: 'payment' }),
-      }),
-    );
+    expect(open.mock.calls[0][1]).toEqual(expect.objectContaining({ header: '記錄收款' }));
   });
 
   // D10：底部主鈕依狀態 —— 已繳清的下一步是印收據（原本是記錄收款，會變溢收）；多退是補習班欠家長，不放主鈕
@@ -320,18 +316,18 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     const name = (e: Element) =>
       (e.getAttribute('aria-label') ?? e.textContent ?? '').replace(/\s+/g, ' ').trim();
 
-    it('列印收費單／列印收據／記錄退費是標題旁的圖示鈕，有名稱也有滑過提示；狀態緊接在標題下', () => {
+    it('列印收費單／列印收據／退費是標題旁的圖示鈕，有名稱也有滑過提示；狀態緊接在標題下', () => {
       const { el } = mount();
       const head = el.querySelector('.dialog-header-inline')!;
       const icons = [...head.querySelectorAll('[data-testid="invoice-secondary-actions"] button')];
       // 最後一顆 ⋯ 只在手機（#3156，見下面「手機減法」）
-      expect(icons.map(name)).toEqual(['列印收費單', '列印收據', '記錄退費', '更多動作']);
+      expect(icons.map(name)).toEqual(['列印收費單', '列印收據', '退費', '更多動作']);
       // #3155：列印收費單手機砍（桌機照有）
       expect(icons[0].closest('p-button')!.classList).toContain('max-[640.02px]:hidden');
       expect(icons.slice(0, 3).map((b) => b.closest('[title]')?.getAttribute('title'))).toEqual([
         '列印收費單',
         '還沒有收款，沒有收據可印',
-        '還沒有收款，沒有可退的',
+        '退費、不收幾堂、撤回或補收',
       ]);
       const first = el.querySelector('.dialog-frame__body [data-part="dialog-context"]')!;
       expect(first.textContent!.replace(/\s+/g, '')).toBe('待繳');
@@ -365,9 +361,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
           (b) => name(b) === '記錄收款',
         );
       link()!.dispatchEvent(new MouseEvent('click'));
-      expect(open.mock.calls[0][1]).toEqual(
-        expect.objectContaining({ data: expect.objectContaining({ kind: 'payment' }) }),
-      );
+      expect(open.mock.calls[0][1]).toEqual(expect.objectContaining({ header: '記錄收款' }));
       TestBed.resetTestingModule();
       const voided = mount({ status: 'void' }).el;
       expect(voided.querySelector('[data-testid="payments-empty"]')!.textContent).not.toContain(
@@ -429,7 +423,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       expect(order).toEqual([
         '列印收費單',
         '列印收據',
-        '記錄退費',
+        '退費',
         '更多動作', // 手機才看得到（#3156）；桌機藏起來不進 Tab
         '關閉',
         '展開詳細資訊', // 收款那一列（responsive-table）
@@ -449,7 +443,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     });
   });
 
-  // 手機減法 D（#3156 盤點表）：≤640 列印收據、記錄退費砍；作廢帳單折進標題旁 ⋯。桌機不變。
+  // 手機減法 D（#3156 盤點表）：≤640 列印收據、退費砍；作廢帳單折進標題旁 ⋯。桌機不變。
   // jsdom 沒有 media query：手機看得到＝沒有 max-[640.02px]:hidden，桌機看得到＝沒有 min-[640.02px]:hidden
   describe('手機減法（#3156）', () => {
     const MOBILE_HIDDEN = 'max-[640.02px]:hidden';
@@ -472,9 +466,9 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       expect(shown(el, foot, MOBILE_HIDDEN)).toEqual(['關閉', '記錄收款']);
     });
 
-    it('桌機・待繳：列印收費單、列印收據、記錄退費照在，作廢在底部列，沒有 ⋯', () => {
+    it('桌機・待繳：列印收費單、列印收據、退費照在，作廢在底部列，沒有 ⋯', () => {
       const { el } = mount();
-      expect(shown(el, head, DESKTOP_HIDDEN)).toEqual(['列印收費單', '列印收據', '記錄退費']);
+      expect(shown(el, head, DESKTOP_HIDDEN)).toEqual(['列印收費單', '列印收據', '退費']);
       expect(shown(el, foot, DESKTOP_HIDDEN)).toEqual(['作廢帳單', '關閉', '記錄收款']);
     });
 
@@ -503,33 +497,29 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     });
   });
 
-  it('沒有「更多」選單；列印收費單、列印收據直接在畫面上，沒收款時退費與收據停用並說明', () => {
+  it('沒有「更多」選單；列印收費單、列印收據直接在畫面上，沒收款時收據停用並說明；退費照樣可按（不收幾堂只減帳單，#3434）', () => {
     const { el, item } = mount();
     expect(el.querySelector('[aria-label="帳單的更多動作"]')).toBeNull();
     expect(el.querySelector('[role="menu"]')).toBeNull();
-    expect(item('記錄退費')!.disabled).toBe(true);
+    expect(item('退費')!.disabled).toBe(false);
     expect(item('列印收費單')!.disabled).toBe(false);
     expect(item('列印收據')!.disabled).toBe(true);
     expect(el.querySelector('[title="還沒有收款，沒有收據可印"]')).toBeTruthy();
   });
 
-  it('有收款：退費與收據可按，退費開收款對話框', () => {
+  it('有收款：退費與收據可按，退費開退費視窗（先問原因，#3434）', () => {
     const { item, open } = mount({
       payments: [payment] as never,
       netPaid: 1000,
       status: 'partial',
     });
-    expect(item('記錄退費')!.disabled).toBe(false);
+    expect(item('退費')!.disabled).toBe(false);
     expect(item('列印收據')!.disabled).toBe(false);
-    item('記錄退費')!.click();
+    item('退費')!.click();
     expect(open).toHaveBeenCalledTimes(1);
-    // 開的是「退費」，不是收款（#2419 二讀 V1）
-    expect(open.mock.calls[0][1]).toEqual(
-      expect.objectContaining({
-        header: '記錄退費',
-        data: expect.objectContaining({ kind: 'refund' }),
-      }),
-    );
+    // 開的是退費視窗，不是收款（#2419 二讀 V1）
+    expect(open.mock.calls[0][0]).toBe(RefundDialogComponent);
+    expect(open.mock.calls[0][1]).toEqual(expect.objectContaining({ header: '退費' }));
   });
 
   // #2419 二讀 V2／V3／V5：兩種列印各自印對的那一份（收費單、收據不互換）
@@ -616,7 +606,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
   it('已作廢：底部列只剩「關閉」，沒有退費與作廢，列印仍在', () => {
     const { foot, item } = mount({ status: 'void' });
     expect(foot()).toEqual(['關閉']);
-    expect(item('記錄退費')).toBeUndefined();
+    expect(item('退費')).toBeUndefined();
     expect(item('作廢帳單')).toBeUndefined();
     expect(item('列印收費單')).toBeTruthy();
   });
@@ -823,7 +813,7 @@ describe('R5-7 家長回報已轉帳', () => {
     click('收款');
     expect(open).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ data: expect.objectContaining({ kind: 'payment' }) }),
+      expect.objectContaining({ header: '記錄收款' }),
     );
   });
 

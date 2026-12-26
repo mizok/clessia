@@ -439,6 +439,33 @@ run('改計費方式（#3373）', () => {
       expect(await rowOf(e)).toMatchObject({ mode: 'monthly' });
       expect(await open()).toHaveLength(2);
     });
+
+    it('已少收 500：改成學費 300 的方案擋 409（帳單上還有講義、合計夠也擋），什麼都沒寫（#3434）', async () => {
+      const e = await enroll('monthly', 'pending_payment');
+      const first = await bill([
+        { amount: 3000, enrollment: e, month: '2026-02-01' },
+        { type: 'misc', amount: 1000 },
+      ]);
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, waiver_role)
+         values ($1, 'adjustment', -500, $2, 'waive')`,
+        [first.id, e],
+      );
+      const before = await open();
+      const cheap = draft('monthly', { agreedAmount: 300, adjustmentNote: '議價' });
+      expect(await preview(e, cheap)).toMatchObject({ status: 409, body: { code: 'negative-total' } });
+      expect(
+        await send(`/api/enrollments/${e}/billing`, 'PUT', {
+          ...cheap,
+          expected: { reissue: null, from: null },
+        }),
+      ).toMatchObject({ status: 409, body: { code: 'negative-total' } });
+      expect(await rowOf(e)).toMatchObject({ mode: 'monthly' });
+      expect(
+        (await q<{ agreed_amount: number | null }>('select agreed_amount from enrollments where id = $1', [e]))[0],
+      ).toEqual({ agreed_amount: null });
+      expect(await open()).toEqual(before);
+    });
   });
 
   describe('付過錢的：已開的照舊，之後才用新方式', () => {

@@ -496,6 +496,47 @@ describe('試聽明細不能手動加刪', () => {
     expect(fake.chains.filter((c) => fake.has(c, 'delete'))).toEqual([]);
   });
 
+  // #3434：退費、不收、補收寫的明細，與退過費的原明細，都不能手動刪
+  const dropWritten = async (row: Record<string, unknown>, refunded: unknown[] = []) => {
+    const fake = chainFake((chain) =>
+      chain.table === 'invoices'
+        ? { data: live }
+        : chain.table === 'invoice_items'
+          ? { data: { type: 'adjustment', waiver_role: null, refund_action_id: null, ...row } }
+          : chain.table === 'refund_actions'
+            ? { data: refunded }
+            : {},
+    );
+    const res = await appWith(fake.client).request(
+      `/${VOID_ID}/items/00000000-0000-0000-0000-000000000077`,
+      { method: 'DELETE' },
+    );
+    return {
+      status: res.status,
+      code: ((await res.json()) as { code?: string }).code,
+      deleted: fake.chains.filter((c) => fake.has(c, 'delete')).length,
+    };
+  };
+
+  it('刪不收、補收、退費寫的明細：409 WAIVER_ITEM，沒有刪', async () => {
+    for (const row of [
+      { waiver_role: 'waive' },
+      { waiver_role: 'recharge' },
+      { refund_action_id: 'a1' },
+    ]) {
+      expect(await dropWritten(row)).toEqual({ status: 409, code: 'WAIVER_ITEM', deleted: 0 });
+    }
+  });
+
+  it('刪退過費的教材原明細：409 REFUNDED_ITEM，沒有刪；沒退過的照刪', async () => {
+    expect(await dropWritten({ type: 'misc' }, [{ id: 'a1' }])).toEqual({
+      status: 409,
+      code: 'REFUNDED_ITEM',
+      deleted: 0,
+    });
+    expect(await dropWritten({ type: 'misc' })).toMatchObject({ status: 200, deleted: 1 });
+  });
+
   it('新增明細帶 type trial：400（不收）', async () => {
     const fake = chainFake((chain) => (chain.table === 'invoices' ? { data: live } : {}));
     const res = await appWith(fake.client).request(`/${VOID_ID}/items`, {

@@ -13,6 +13,7 @@ const NOTHING: VoidPreview = {
   removalBlocked: null,
   remaining: null,
   lastClassWithCard: false,
+  waived: 0,
 };
 const PENDING: VoidPreview = {
   ...NOTHING,
@@ -348,5 +349,61 @@ describe('VoidInvoiceDialog', () => {
     expect(voidInvoice).not.toHaveBeenCalled();
     btn('再試一次').click();
     expect(voidPreview).toHaveBeenCalledTimes(2);
+  });
+
+  // #3434（擁有者 12-27）：少收、補收的明細重開時照抄、不給改；合計＝畫面上的金額＋照抄的
+  it('有少收的明細：那筆不給改、標「照抄到新帳單」；合計算進去，改學費跟著變；送出不帶它', () => {
+    const items = [
+      { id: 'i1', type: 'tuition', amount: 3000, className: '國一數學' },
+      { id: 'w1', type: 'adjustment', amount: -750, note: '少收', waiverRole: 'waive' },
+    ];
+    const m = mount(0, items, undefined, PENDING);
+    expect(m.el.querySelectorAll('[data-testid="reopen-items"] p-inputnumber')).toHaveLength(1);
+    expect(m.text('reopen-fixed')).toContain('照抄到新帳單，不能改');
+    expect(m.text('reopen-total')).toBe('新帳單合計 2,250 元');
+    m.setAmount('i1', 2400);
+    expect(m.text('reopen-total')).toBe('新帳單合計 1,650 元');
+    m.setAmount('i1', 700);
+    expect(m.text('reopen-total')).toBe('合計不能小於 0');
+    expect(m.btn('作廢並重開').disabled).toBe(true);
+    m.setAmount('i1', 2400);
+    m.type('開錯了');
+    m.btn('作廢並重開').click();
+    expect(m.voidInvoice).toHaveBeenCalledWith('inv-1', '開錯了', {
+      kind: 'reopen',
+      amounts: [{ itemId: 'i1', amount: 2400 }],
+    });
+  });
+
+  it('作廢不重開：寫之前少收的會取消、重開後要再填；選他不報了也寫；沒少收不寫', () => {
+    const plain = mount(0, ITEMS, undefined, { ...NOTHING, waived: 750 });
+    expect(plain.text('void-waived')).toBe('之前少收的 750 元也會取消，重開帳單後要再填。');
+    TestBed.resetTestingModule();
+    const remove = mount(0, ITEMS, undefined, { ...PENDING, waived: 750 });
+    expect(remove.text('void-waived')).toBeUndefined();
+    remove.pick('remove');
+    expect(remove.text('void-waived')).toBe('之前少收的 750 元也會取消，重開帳單後要再填。');
+    TestBed.resetTestingModule();
+    expect(mount(0, ITEMS).text('void-waived')).toBeUndefined();
+  });
+
+  it('單純作廢：月繳寫「要到開帳選那個月重開」，已退班的寫「作廢後不會再開」', () => {
+    const m = mount(0, [
+      { id: 'i1', type: 'tuition', amount: 3000, className: '國一數學', periodMonth: '2027-01-01' },
+      {
+        id: 'i2',
+        type: 'tuition',
+        amount: 2000,
+        className: '國一英文',
+        periodMonth: '2027-01-01',
+        enrollmentStatus: 'withdrawal',
+      },
+    ]);
+    expect(
+      [...m.el.querySelectorAll('[data-testid="void-reissue"]')].map((p) => p.textContent?.trim()),
+    ).toEqual([
+      '1 月學費要到「開帳」選 1 月重開，不要手動開。',
+      '國一英文已經退班，作廢後不會再開。',
+    ]);
   });
 });
