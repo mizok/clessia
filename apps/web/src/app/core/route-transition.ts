@@ -29,11 +29,6 @@ export const SWIPE_DIR_INFO = 'swipeDir';
  */
 export const TAB_PAGER_INFO = 'tabPager';
 
-/**
- * 從側邊抽屜點過去的導航：不走換頁 VT —— VT 會把開著的抽屜凍成快照，看不到它滑出去（#3220）。
- */
-export const DRAWER_NAV_INFO = 'drawerNav';
-
 function swipeDirOf(info: unknown): SwipeDirection | null {
   const v = (info as Record<string, unknown> | null | undefined)?.[SWIPE_DIR_INFO];
   return v === 'next' || v === 'prev' ? v : null;
@@ -101,7 +96,6 @@ export function routeDirection(fromDepth: number, toDepth: number): RouteDirecti
  *   內容慢慢變實（#2292，使用者 11-05 錄影）。
  * - **窄螢幕、前後都在自己有轉場的殼層裡**（`NARROW_OWN_TRANSITION`）：也 `skipTransition()`。
  * - **跟手預覽已滑完**（`extras.info` 帶 `TAB_PAGER_INFO`）：也 `skipTransition()`。
- * - **從側邊抽屜點過去**（`DRAWER_NAV_INFO`）：也 `skipTransition()`。
  * - 其餘情況：把方向寫到 `<html>`，transition 結束後拿掉。這次導航的 `extras.info` 帶了滑動方向
  *   （`SWIPE_DIR_INFO`）就用它，沒有照段數算。本函式在注入情境裡跑（router 的約定），所以能 `inject(Router)`。
  *
@@ -113,7 +107,6 @@ export function onRouteViewTransition({ transition, from, to }: ViewTransitionIn
     Record<string, unknown> | null | undefined;
   if (
     info?.[TAB_PAGER_INFO] === true ||
-    info?.[DRAWER_NAV_INFO] === true ||
     samePage(from, to) ||
     matchMedia('(prefers-reduced-motion: reduce)').matches ||
     (ownsNarrowTransition(from) && ownsNarrowTransition(to) && matchMedia(NARROW_QUERY).matches)

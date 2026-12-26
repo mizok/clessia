@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
 import type { AttendanceStatus } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { resolveAttendanceMode } from './attendance-mode';
 import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
@@ -16,6 +16,8 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
+import { periodSessions, type PeriodSession } from './period-sessions';
+import type { DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
 import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
@@ -250,8 +252,7 @@ export function createChildDb(
       try {
         const { rows: packs } = await pool.query(
           `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
-                  coalesce(sum(sp.released_count), 0)::int as released,
-                  case when e.billing_mode = 'session_pack' then e.billing_from::text end as since
+                  coalesce(sum(sp.released_count), 0)::int as released
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
               and (sp.closed_on is null or sp.closed_on > $4::date)
@@ -265,12 +266,8 @@ export function createChildDb(
               enrollment_id: string;
               purchased: number;
               released: number;
-              since: string | null;
             }>
-          ).map((r) => [
-            r.enrollment_id,
-            { purchased: r.purchased, released: r.released, since: r.since },
-          ]),
+          ).map((r) => [r.enrollment_id, { purchased: r.purchased, released: r.released }]),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
@@ -280,7 +277,11 @@ export function createChildDb(
             orgId,
             classId: e.classId,
             studentId,
-            since: count.since,
+            since: await packSince(pool, {
+              orgId,
+              enrollmentId: e.id,
+              asOf: getCurrentTaipeiDateString(),
+            }),
           });
           rows.set(e.id, { purchased: count.purchased, released: count.released, statuses });
         }
@@ -562,6 +563,26 @@ export function createChildDb(
         .maybeSingle();
       const v = (data as { proration_basis?: string } | null)?.proration_basis;
       return { basis: v === 'days' ? 'days' : 'sessions', error };
+    },
+
+    /**
+     * 這些班在 `period` 的「這期的堂」（#3480，續課預估跟期 run 同一套）。classIds 要是呼叫端用
+     * `orgRef('classes')` 撈過的（同機構）；只回課堂日期時間與狀態，不帶學生。沒有 pool 或讀不到回 `error`
+     */
+    async periodSessionsOf(
+      classIds: readonly string[],
+      period: DateRange,
+    ): Promise<{ sessions: Map<string, PeriodSession[]>; error: unknown }> {
+      if (!pool)
+        return {
+          sessions: new Map(),
+          error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）'),
+        };
+      try {
+        return { sessions: await periodSessions(pool, { orgId, classIds, period }), error: null };
+      } catch (error) {
+        return { sessions: new Map(), error };
+      }
     },
 
     /**

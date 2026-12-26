@@ -303,6 +303,72 @@ run('退班結算（#3300）', () => {
     expect(await statusOf('enrollments', e)).toBe('withdrawal');
   });
 
+  // 審核席 12-26：要付的以報名本來的結束日為上限 —— 過了結束日才辦退班，不能比原本要付的多
+  it('報名本來就到某天、過了那天才辦退班：只收已上的＝原金額，不會變 1.5 倍', async () => {
+    const e = await term();
+    await q('update enrollments set effective_to = $2 where id = $1', [e, ago(8)]);
+    const id = await termBill(e, 4000);
+    const r = await quote(e);
+    expect(r.data.open).toEqual([
+      expect.objectContaining({
+        id,
+        usage: { used: 2, total: 2, unit: 'session' },
+        usedAmount: 4000,
+      }),
+    ]);
+  });
+
+  // 報名那一刻用報名建立的時間（#3480 第 3 條）：先報名、還沒開始上之前才停的那堂，算在原本要付的裡
+  it('先報名、開始上之前才停的那堂：在原本要付的分母裡', async () => {
+    const e = await term();
+    await q('update enrollments set created_at = $2 where id = $1', [
+      e,
+      `${ago(70)}T10:00:00+08:00`,
+    ]);
+    const off = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '10:00', '11:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, fx.math, ago(15)],
+    );
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, created_at)
+       values ($1, $2, 'cancellation', 'single', $3)`,
+      [ctx.orgId, off, `${ago(65)}T10:00:00+08:00`],
+    );
+    const id = await termBill(e, 4000);
+    const r = await quote(e);
+    expect(r.data.open).toEqual([
+      expect.objectContaining({ id, usage: expect.objectContaining({ total: 5 }) }),
+    ]);
+  });
+
+  // 班結束日要傳進去：讀到班結束的人，調到班結束後的那堂照原本那天算
+  it('讀到班結束的報名：調到班結束後的那堂照算在原本要付的裡', async () => {
+    const e = await term();
+    const end = addDaysToDateString(day, 6);
+    await q('update classes set end_date = $2 where id = $1', [fx.math, end]);
+    await q('update enrollments set effective_to = $2 where id = $1', [e, end]);
+    const moved = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned')`,
+      [ctx.orgId, fx.math, addDaysToDateString(day, 8)],
+    );
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+       values ($1, $2, 'reschedule', 'single', $3)`,
+      [ctx.orgId, moved, addDaysToDateString(day, 3)],
+    );
+    try {
+      const id = await termBill(e, 4000);
+      const r = await quote(e);
+      expect(r.data.open).toEqual([
+        expect.objectContaining({ id, usage: expect.objectContaining({ total: 5 }) }),
+      ]);
+    } finally {
+      await q('update classes set end_date = null where id = $1', [fx.math]);
+    }
+  });
+
   it('試算：選哪一天就算到哪一天；最早到最後一次出席', async () => {
     const e = await term();
     const id = await termBill(e, 4000);
@@ -692,6 +758,22 @@ run('退班結算（#3300）', () => {
         cancelMeals: [addDaysToDateString(day, 1)],
       }),
     ).toMatchObject({ status: 200, data: { due: 250, refund: 0 } });
+  });
+
+  it('別班還在待繳費、那天有課：不列那份餐；待繳費的起訖之外照列（#3494）', async () => {
+    const d = (n: number) => addDaysToDateString(day, n);
+    const e = await term();
+    const art = await enroll(fx.art, d(6));
+    await q('update enrollments set effective_to = $2 where id = $1', [art, d(8)]);
+    for (const n of [5, 6, 8, 9]) {
+      await mark(fx.art, d(n), 'on_leave');
+      await q(
+        'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+        [ctx.orgId, fx.student, d(n)],
+      );
+    }
+    const { data } = await quote(e, `?lastDay=${day}`);
+    expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(5), d(9)]);
   });
 
   it('試聽來過的那堂：不算用掉的堂數、不算最後一次出席，退班也不清掉它', async () => {
@@ -1301,6 +1383,14 @@ run('退班結算（#3300）', () => {
       expect((await ask(e)).data.mealsAfter).toHaveLength(2);
       await q('update trial_requests set status = $2 where id = $1', [request, 'cancelled']);
       expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1), d(3), d(5)]);
+    });
+
+    it('別班還在待繳費、那天有課：停權也不列那份餐（#3494）', async () => {
+      const e = await term();
+      await enroll(fx.art);
+      await mark(fx.art, d(2), 'on_leave');
+      for (const n of [1, 2]) await meal(d(n));
+      expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
     });
 
     it('停權只取消勾的：開過帳的一起扣、學費不動；恢復不訂回來', async () => {

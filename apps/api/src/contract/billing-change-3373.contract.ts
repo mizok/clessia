@@ -667,6 +667,71 @@ run('改計費方式（#3373）', () => {
       });
     });
 
+    /** 4 月月繳上了 2 堂，5 月起堂數制買 10 堂 5,000、上 1 堂 */
+    const monthlyThenPack = async () => {
+      const e = await enroll('monthly');
+      await bill([{ amount: 3000, enrollment: e, month: '2026-04-01' }]);
+      await attend('2026-04-07', '2026-04-14');
+      expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-05-01');
+      const paper = await bill([{ type: 'session_pack', amount: 5000, enrollment: e }]);
+      await pack(e, 10, paper.items[0]);
+      await attend('2026-05-05');
+      at('2026-05-06');
+      return { e, invoice: paper.id };
+    };
+
+    it('又排定改回月繳：到那天以前剩幾堂不變，家長端一樣（#3503）', async () => {
+      const { e } = await monthlyThenPack();
+      const seen = async () => ({
+        staff: (await balance(e)).remaining,
+        parent: (await lineOf())['remaining'],
+      });
+      expect(await seen()).toEqual({ staff: 9, parent: 9 });
+      expect((await change(e, draft('monthly'))).body.plan).toMatchObject({
+        from: '2026-06-01',
+        sessionsLeft: 9,
+      });
+      expect(await seen()).toEqual({ staff: 9, parent: 9 });
+      // 改回來就是沒改過
+      expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-05-01');
+      expect(await seen()).toEqual({ staff: 9, parent: 9 });
+    });
+
+    it('又排定改回月繳，這時退班：堂數包只收這包用掉的（#3503）', async () => {
+      const { e, invoice } = await monthlyThenPack();
+      await change(e, draft('monthly'));
+      const { open: bills } = await quote(e, '2026-05-06');
+      expect(bills.find((i) => i.id === invoice)).toMatchObject({
+        usage: { used: 1, total: 10, unit: 'session' },
+        usedAmount: 500,
+      });
+    });
+
+    it('換過一輪、退班日填在舊包還在用的那段：舊包照用掉的算（#3503）', async () => {
+      const { e, invoice } = await packed();
+      await change(e, draft('monthly'));
+      at('2026-05-20');
+      expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-05-01');
+      await pack(e, 10);
+      const { open: bills } = await quote(e, '2026-04-28');
+      expect(bills.find((i) => i.id === invoice)).toMatchObject({
+        usage: { used: 3, total: 10, unit: 'session' },
+        usedAmount: 1500,
+      });
+    });
+
+    it('沒開過帳就換了一輪，再排定改走又改回來：第一輪的課不扣新的那包（#3503）', async () => {
+      const { e } = await packed();
+      await change(e, draft('monthly'));
+      at('2026-05-20');
+      await change(e, draft('session_pack'));
+      await pack(e, 10);
+      await attend('2026-05-19');
+      await change(e, draft('monthly'));
+      await change(e, draft('session_pack'));
+      expect(await balance(e)).toMatchObject({ purchased: 10, deducted: 1, remaining: 9 });
+    });
+
     it('收回過的堂數不算剩下的', async () => {
       const { e } = await packed();
       await q('update session_packs set released_count = 4 where enrollment_id = $1', [e]);

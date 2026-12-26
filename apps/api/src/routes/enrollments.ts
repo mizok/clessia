@@ -33,6 +33,7 @@ import {
   studentNamePattern,
 } from './enrollments/list-query';
 import { monthRange, prorate, type ProrationBasis } from '../lib/proration';
+import { periodSessions, sessionCounts } from '../lib/period-sessions';
 import {
   applyCampusFilter,
   filtersCampus,
@@ -61,7 +62,12 @@ import {
   scheduleWithdrawal,
   type ScheduleResult,
 } from '../lib/withdrawal-schedule';
-import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
+import {
+  planRemoval,
+  REMOVAL_BLOCK_MESSAGE,
+  REMOVAL_REFUSAL_MESSAGE,
+  removeEnrollment,
+} from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
   CURRENT_ENROLLMENT_STATUSES,
@@ -2205,18 +2211,31 @@ app.openapi(
       (org as { proration_basis?: string } | null)?.proration_basis === 'days' || !body.classId
         ? 'days'
         : 'sessions';
-    let sessionDates: string[] = [];
+    // 這期的堂（#3480）：跟真的開首張帳單同一套
+    let sessions: { total: number; payable: number } | null = null;
     if (basis === 'sessions') {
-      const { data: sessions, error } = await supabase
-        .from('sessions')
-        .select('session_date')
-        .eq('org_id', orgId)
-        .eq('class_id', body.classId as string)
-        .gte('session_date', periodStart)
-        .lte('session_date', periodEnd)
-        .neq('status', 'cancelled');
-      if (error) return c.json({ error: '讀取課表失敗' }, 500);
-      sessionDates = (sessions ?? []).map((x) => (x as { session_date: string }).session_date);
+      const classId = body.classId as string;
+      const period = { start: periodStart, end: periodEnd };
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const { rows: cls } = await pool.query<{ end_date: string | null }>(
+        'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
+        [classId, orgId],
+      );
+      const list = (await periodSessions(pool, { orgId, classIds: [classId], period })).get(
+        classId,
+      );
+      sessions = sessionCounts(
+        list ?? [],
+        {
+          effectiveFrom: body.effectiveFrom,
+          effectiveTo: body.effectiveTo ?? null,
+          lastDayUntil: null,
+          createdAt: new Date().toISOString(),
+          classEndDate: cls[0]?.end_date ?? null,
+        },
+        period,
+      );
     }
 
     const { amount, note } = prorate(
@@ -2224,7 +2243,7 @@ app.openapi(
       fullAmount,
       { start: periodStart, end: periodEnd },
       { from: body.effectiveFrom, to: body.effectiveTo ?? null },
-      sessionDates,
+      sessions,
     );
 
     return c.json({ fullAmount, amount, note, periodStart, periodEnd }, 200);
@@ -2447,6 +2466,15 @@ app.openapi(
                   }),
                 ),
                 lastClassWithCard: z.boolean(),
+                /** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的要選 */
+                meals: z.array(
+                  z.object({
+                    date: z.string(),
+                    unitPrice: z.number(),
+                    today: z.boolean(),
+                    invoiceId: z.string().nullable(),
+                  }),
+                ),
               }),
             }),
           },
@@ -2472,13 +2500,19 @@ app.openapi(
     if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
-    const { blocked, invoices, lastClassWithCard } = await planRemoval(pool, orgId, id);
+    const { blocked, invoices, lastClassWithCard, meals } = await planRemoval(
+      pool,
+      orgId,
+      id,
+      getCurrentTaipeiDateString(),
+    );
     return c.json(
       {
         data: {
           blocked: blocked && { code: blocked, message: REMOVAL_BLOCK_MESSAGE[blocked] },
           invoices: [...invoices],
           lastClassWithCard,
+          meals: [...meals],
         },
       },
       200,
@@ -2492,14 +2526,18 @@ app.openapi(
     method: 'delete',
     path: '/:id',
     tags: ['Enrollments'],
-    request: { params: z.object({ id: DbUuidSchema }) },
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      /** 今天的餐要不要取消；今天有訂餐時必填 */
+      query: z.object({ todayMeal: z.enum(['cancel', 'keep']).optional() }),
+    },
     responses: {
       204: { description: 'No Content' },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
         description:
-          '收過錢（paid）／家長回報已轉帳（reported）／來上過課（attended）／帳單會變負數（adjustment）／已經退班或作廢（changed）',
+          '收過錢（paid）／家長回報已轉帳（reported）／來上過課（attended）／帳單會變負數（adjustment）／已經退班或作廢（changed）／今天有訂餐還沒選（today-meal）',
       },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -2509,6 +2547,7 @@ app.openapi(
   }),
   async (c) => {
     const { id } = c.req.valid('param');
+    const { todayMeal } = c.req.valid('query');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const supabase = c.get('supabase');
@@ -2528,7 +2567,7 @@ app.openapi(
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
 
-    // 不用 manage_finance：沒動到收過的錢，比照試聽取消（擁有者 R18）
+    // 不用 manage_finance：不退錢，只會讓繳過的餐費帳單變多繳（擁有者 R18）
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
     const result = await removeEnrollment(pool, {
@@ -2536,18 +2575,10 @@ app.openapi(
       enrollmentId: id,
       userId,
       today: getCurrentTaipeiDateString(),
+      cancelTodayMeal: todayMeal && todayMeal === 'cancel',
     });
     if (!result.ok) {
-      return c.json(
-        {
-          error: result.reason,
-          message:
-            result.reason === 'changed'
-              ? '這筆報名剛剛已經退班或移除，請重新整理'
-              : REMOVAL_BLOCK_MESSAGE[result.reason],
-        },
-        409,
-      );
+      return c.json({ error: result.reason, message: REMOVAL_REFUSAL_MESSAGE[result.reason] }, 409);
     }
 
     logAudit(
@@ -2573,6 +2604,7 @@ app.openapi(
           attendanceCleared: result.attendanceCleared,
           packsRemoved: result.packsRemoved,
           requestsCancelled: result.requestsCancelled,
+          mealsCancelled: result.mealsCancelled,
         },
       },
       waitUntilFrom(c),

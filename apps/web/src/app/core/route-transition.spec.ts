@@ -8,7 +8,6 @@ import {
   ROUTE_DIR_ATTR,
   SWIPE_DIR_INFO,
   TAB_PAGER_INFO,
-  DRAWER_NAV_INFO,
   onRouteViewTransition,
   routeDirection,
   samePage,
@@ -211,15 +210,6 @@ describe('onRouteViewTransition', () => {
       stubReducedMotion(false);
       const t = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
       run(t.info, { [SWIPE_DIR_INFO]: 'next', [TAB_PAGER_INFO]: true });
-      expect(t.transition.skipTransition).toHaveBeenCalled();
-      expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
-    });
-
-    // #3220：VT 會把開著的抽屜凍成快照，滑出看不到
-    it('info 帶 DRAWER_NAV_INFO（從抽屜點過去）：跳過這次換頁 VT', () => {
-      stubReducedMotion(false);
-      const t = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
-      run(t.info, { [DRAWER_NAV_INFO]: true });
       expect(t.transition.skipTransition).toHaveBeenCalled();
       expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
     });

@@ -28,6 +28,30 @@ interface PackScope {
   readonly until?: { readonly date: string; readonly before: string | null };
 }
 
+/**
+ * 剩餘堂數從哪天以後的課開始扣（`PackScope.since`，#3503）；null＝從頭算。`asOf`＝算到哪天（今天，退班是最後上課日）。
+ * 還在用的那包，收掉了（含排定改走、還沒到那天）看它自己記的 `counts_from`，沒收掉看報名的 `billing_from`。
+ * 數剩幾堂的都走這支，而且包也要用同一個條件挑：`closed_on is null or closed_on > asOf`。
+ */
+export async function packSince(
+  db: Queryable,
+  p: { readonly orgId: string; readonly enrollmentId: string; readonly asOf: string },
+): Promise<string | null> {
+  const { rows } = await db.query(
+    `select (case when p.closed_on is not null then p.counts_from
+                  when e.billing_mode = 'session_pack' then e.billing_from end)::text as since
+       from public.enrollments e
+       left join lateral (
+         select sp.closed_on, sp.counts_from from public.session_packs sp
+          where sp.org_id = e.org_id and sp.enrollment_id = e.id
+            and (sp.closed_on is null or sp.closed_on > $3::date)
+          order by sp.purchased_at, sp.created_at, sp.id limit 1) p on true
+      where e.org_id = $1::uuid and e.id = $2::uuid`,
+    [p.orgId, p.enrollmentId, p.asOf],
+  );
+  return (rows[0] as { since: string | null } | undefined)?.since ?? null;
+}
+
 /** `s` 這堂在要算的範圍裡。有紀錄、沒紀錄的兩支都要帶 */
 const IN_SCOPE_SQL = `($6::date is null or s.session_date >= $6::date)
   and ($4::date is null or s.session_date < $4::date
