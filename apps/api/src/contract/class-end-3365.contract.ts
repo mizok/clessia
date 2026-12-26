@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
+import { periodSessions } from '../lib/period-sessions';
 import { PERMISSIONS } from '../lib/permissions';
 import { remainingSessions } from '../lib/session-pack';
 import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
@@ -511,6 +512,39 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(note?.body).toContain('戊');
     expect(note?.body).toContain('己');
     expect(note?.body).toContain('庚');
+    // 同一批取消的餐併進這則（#3459）：三個孩子，前面帶名字
+    const d3 = plus(3);
+    expect(note?.body).toContain(
+      `庚之後訂的 1 份便當（${Number(d3.slice(5, 7))}/${Number(d3.slice(8, 10))}）已取消，不會收費`,
+    );
+  });
+
+  // #3459：只取消了餐、沒有課被取消 → 家長另收一則「某班 M/D 結束」＋餐那句
+  it('收班只取消餐、沒有課可取消：家長另收一則，標題是班結束、內文是取消的餐', async () => {
+    const klass = await newClass('只有餐班', plus(30));
+    const kid = await newKid('辰');
+    await enroll(klass, kid, 'active');
+    await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+      fx.parent,
+      kid,
+    ]);
+    const m = await meal(kid, plus(15));
+    expect((await post(klass, { endDate: plus(10) })).status).toBe(200);
+    const [row] = await q<{ ordered: boolean }>('select ordered from meal_records where id = $1', [
+      m,
+    ]);
+    expect(row?.ordered).toBe(false);
+    const d = plus(10);
+    const d15 = plus(15);
+    const md = (x: string) => `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}`;
+    const notes = await q<{ title: string; body: string }>(
+      `select payload->>'title' as title, payload->>'body' as body from notifications
+        where org_id = $1 and user_id = $2 and kind = 'schedule_change' and payload->>'title' like '只有餐班%'`,
+      [ctx.orgId, fx.parentUser],
+    );
+    expect(notes).toEqual([
+      { title: `只有餐班 ${md(d)} 結束`, body: `之後訂的 1 份便當（${md(d15)}）已取消，不會收費` },
+    ]);
   });
 
   it('停用一個早就結束的班：結束日不往後改（R1）；過去與當天的餐、過去沒標完成的課都不動，只動今天之後的', async () => {
@@ -594,6 +628,42 @@ run('班級提前結束／停用（R29，#3365）', () => {
     );
     expect(e).toEqual({ status: 'withdrawal', effective_to: plus(-11) });
     expect(await left()).toBe(before);
+  });
+
+  // 收班取消看那堂最近一次取消是不是收班那批（class_end_runs.batch_id），不用日期猜（反方席 12-26，原 #3469）
+  it('這期的堂：調到結束日後被收班取消的算收班取消；調到結束日前、之前就停課的仍是一般停課', async () => {
+    const klass = await newClass('調課收班班', plus(30));
+    const log = (session: string, type: string, original: string | null = null) =>
+      q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+         values ($1, $2, $3, 'single', $4)`,
+        [ctx.orgId, session, type, original],
+      );
+    // 甲：+5 調到 +15，之後班改 +10 結束、被收班取消
+    const a = await addSession(klass, plus(15));
+    await log(a, 'reschedule', plus(5));
+    // 乙：+15 調到 +5，老師請假停掉
+    const b = await addSession(klass, plus(5), '18:00', 'cancelled');
+    await log(b, 'reschedule', plus(15));
+    await log(b, 'cancellation');
+    // 丙：+18 先停課又復課，之後被收班取消 → 看最近那次
+    const c = await addSession(klass, plus(18));
+    await log(c, 'cancellation');
+    await log(c, 'uncancel');
+    expect((await post(klass, { endDate: plus(10) })).status).toBe(200);
+    const rows =
+      (
+        await periodSessions(pool!, {
+          orgId: ctx.orgId,
+          classIds: [klass],
+          period: { start: plus(0), end: plus(20) },
+        })
+      ).get(klass) ?? [];
+    expect(rows.map((r) => [r.sessionId, r.originalDate, r.state])).toEqual([
+      [a, plus(5), 'class_ended'],
+      [b, plus(15), 'cancelled'],
+      [c, plus(18), 'class_ended'],
+    ]);
   });
 
   it('並行：另一個連線先把報名退在較早的日子，等它 COMMIT 後送出的提前結束不蓋掉那天', async () => {

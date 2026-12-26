@@ -40,7 +40,7 @@ import type {
 import { waitUntilFrom } from '../lib/wait-until';
 import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
-import { queueScheduleChangeNotice } from '../lib/notify-schedule';
+import { notifyMealsOnly, queueScheduleChangeNotice } from '../lib/notify-schedule';
 import {
   applyClassEnd,
   previewClassEnd,
@@ -3801,7 +3801,7 @@ app.openapi(
     ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
     if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
     if (typeof done === 'string') return classEndFailed(c, done);
-    const { sessionIds } = done;
+    const { sessionIds, cancelledMeals } = done;
     // 以下都在 COMMIT 之後（pg-pool-writes rule 7）：班已經結束，每一步各自接住、只記 log，
     // 不回 500、不拖累後面——稽核一定要寫（計畫席 12-26）
     const preview = await withPackRemaining(pool, input, done.preview).catch((err: unknown) => {
@@ -3823,13 +3823,32 @@ app.openapi(
           batch_id: batchId,
         })),
         // 收件人＝這次結束的報名（含停權、待繳費、已排退班但最後一天在後面的）：整班結束都要知道（計畫席 12-26）
-        { recipients: new Set(preview.ending.map((e) => e.enrollmentId)) },
+        // 同一批取消的餐併進這則（#3459）
+        { recipients: new Set(preview.ending.map((e) => e.enrollmentId)), cancelledMeals },
       ).catch((err: unknown) =>
         console.error(
           '[notify] 班級結束通知家長失敗（班級已結束）:',
           err instanceof Error ? err.message : err,
         ),
       );
+    }
+    // 只取消了餐、沒有課被取消：另發一則「國三衝刺班 1/30 結束」＋取消的餐（#3459）
+    if (sessionIds.length === 0 && cancelledMeals.size > 0) {
+      const job = notifyMealsOnly(supabase, {
+        orgId,
+        actorUserId: userId,
+        batchId,
+        title: `${preview.className} ${md(endDate)} 結束`,
+        cancelledMeals,
+      }).catch((err: unknown) =>
+        console.error(
+          '[notify] 班級結束取消餐的通知失敗（班級已結束）:',
+          err instanceof Error ? err.message : err,
+        ),
+      );
+      const wu = waitUntilFrom(c);
+      if (wu) wu(job);
+      else await job;
     }
     // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班）；這則就是 R49 那則（#3404）
     // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列

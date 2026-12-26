@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   payableSessions,
+  periodSessions,
   sessionCounts,
   type PayableEnrollment,
   type PeriodSession,
@@ -263,6 +264,29 @@ describe('payableSessions：停課已補', () => {
     expect(sessionCounts(withMakeup('2027-01-11'), e, jan)).toEqual({ total: 4, payable: 4 });
   });
 
+  // 反方席 12-26 (2)：讀到班結束的，原本那天或補課那天有一個在最後一天以前就收（不能只看補課那天）
+  it('班 1/30 正常結束、1/27 停課補在 2/3：讀到班結束的照收 → 3,000', () => {
+    const e = who({ effectiveTo: '2027-01-30', classEndDate: '2027-01-30' });
+    expect(sessionCounts(withMakeup('2027-02-03'), e, jan)).toEqual({ total: 4, payable: 4 });
+  });
+
+  // reviewer3 S8：讀到班結束的人，班最後一天上到 17:00；1/13 那堂補在 1/27 18:00 → 沒上到
+  it('讀到班結束、最後一天上到幾點以前：補在最後一天那個時間之後的不收 → 4 堂中 3 堂', () => {
+    const rows = W.map((d, i) =>
+      i === 1
+        ? s(`w${i}`, d, {
+            state: 'made_up',
+            actualDate: '2027-01-27',
+            startTime: '18:00',
+            cancelledAt: '2027-01-02T00:00:00Z',
+            takenSessionId: 'mk',
+          })
+        : s(`w${i}`, d, { startTime: '15:00' }),
+    );
+    const e = who({ effectiveTo: '2027-01-27', lastDayUntil: '17:00', classEndDate: '2027-01-27' });
+    expect(sessionCounts(rows, e, jan)).toEqual({ total: 4, payable: 3 });
+  });
+
   it('1/5 報名、1/20 開始上，1/27 那堂 1/8 停、1/11 補：補課在插班日以前 → 不收，只收 1/20 那堂 750（不是 1,500）', () => {
     const e = who({ effectiveFrom: '2027-01-20', createdAt: '2027-01-05T00:00:00Z' });
     expect(fee(withMakeup('2027-01-11', '2027-01-08T00:00:00Z'), e)).toBe(750);
@@ -310,5 +334,47 @@ describe('payableSessions 回每堂', () => {
   it('每列帶 payable，其餘欄位不動', () => {
     const rows = [s('a', '2027-01-06')];
     expect(payableSessions(rows, who(), jan)).toEqual([{ ...rows[0], payable: true }]);
+  });
+});
+
+/**
+ * 收班取消看那堂最近一次取消是不是收班那批（class_end_runs.batch_id），不用日期猜（反方席 12-26，原 #3469）。
+ * 班 1/20 提前結束；SQL 的 class_end_cancelled 由契約 class-end-3365 對真 DB 驗
+ */
+describe('periodSessions：收班取消看是哪一批取消的', () => {
+  const row = (over: Record<string, unknown>) => ({
+    id: 'x',
+    class_id: 'k',
+    start_time: '18:00',
+    status: 'cancelled',
+    cancelled_at: '2027-01-18T00:00:00Z',
+    class_end_date: '2027-01-20',
+    makeup_id: null,
+    makeup_date: null,
+    makeup_start: null,
+    ...over,
+  });
+  const read = async (r: Record<string, unknown>) =>
+    (
+      await periodSessions({ query: async () => ({ rows: [r] }) } as never, {
+        orgId: 'o',
+        classIds: ['k'],
+        period: jan,
+      })
+    ).get('k')![0]!;
+
+  it('1/13 調到 1/27、被收班取消：歸 1/13 但算收班取消，不收、不進停課名單', async () => {
+    const got = await read(
+      row({ session_date: '2027-01-27', first_original: '2027-01-13', class_end_cancelled: true }),
+    );
+    expect(got).toMatchObject({ originalDate: '2027-01-13', state: 'class_ended' });
+    expect(payableSessions([got], who(), jan)[0]!.payable).toBe(false);
+  });
+
+  it('1/27 調到 1/15、老師請假停課，班再改 1/20 結束：是一般停課，留在停課名單', async () => {
+    const got = await read(
+      row({ session_date: '2027-01-15', first_original: '2027-01-27', class_end_cancelled: false }),
+    );
+    expect(got).toMatchObject({ originalDate: '2027-01-27', state: 'cancelled' });
   });
 });

@@ -44,6 +44,7 @@ interface Row {
   first_original: string | null;
   cancelled_at: string | null;
   class_end_date: string | null;
+  class_end_cancelled: boolean | null;
   makeup_id: string | null;
   makeup_date: string | null;
   makeup_start: string | null;
@@ -72,6 +73,13 @@ export async function periodSessions(
                 where sc.session_id = s.id and sc.change_type = 'cancellation'),
               s.updated_at) end as cancelled_at,
             c.end_date::text as class_end_date,
+            -- 最近那次取消是不是收班那批（class_end_runs.batch_id）：不用日期猜（反方席 12-26，原 #3469）
+            case when s.status = 'cancelled' then (
+              select exists (select 1 from public.class_end_runs r
+                              where r.org_id = sc.org_id and r.batch_id = sc.batch_id)
+                from public.schedule_changes sc
+               where sc.session_id = s.id and sc.change_type = 'cancellation'
+               order by sc.created_at desc, sc.id desc limit 1) end as class_end_cancelled,
             m.id as makeup_id, m.session_date::text as makeup_date,
             to_char(m.start_time, 'HH24:MI') as makeup_start
        from public.sessions s
@@ -125,9 +133,8 @@ function toPeriodSession(r: Row, originalDate: string): PeriodSession {
         takenSessionId: r.makeup_id,
       };
     }
-    // 收班先改結束日再取消（#3459），所以結束日之後的停課就是收班取消的。
-    // ponytail: 先用日期判；重開過的班要用 class_end_runs 的 batch_id 精確認（n1 #3469 補）
-    const classEnded = r.class_end_date !== null && originalDate > r.class_end_date;
+    // 收班取消＝那堂最近一次取消是收班那批（不看日期：調過課的兩邊都會猜錯）
+    const classEnded = r.class_end_cancelled === true;
     return {
       ...base,
       actualDate: null,

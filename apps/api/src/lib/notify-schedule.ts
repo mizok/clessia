@@ -150,6 +150,8 @@ export async function notifyScheduleChange(
      * 之後的課當天已經沒人在籍。整班結束連停權、待繳費的也通知（計畫席 12-26）
      */
     readonly recipients?: ReadonlySet<string>;
+    /** 同一批取消的餐（班級提前結束）：學生 id → 日期，併進家長那則（#3459） */
+    readonly cancelledMeals?: ReadonlyMap<string, readonly string[]>;
   },
 ): Promise<void> {
   const { rows } = input;
@@ -191,6 +193,7 @@ export async function notifyScheduleChange(
       byClass,
       changeIds,
       input.recipients,
+      input.cancelledMeals,
     );
     await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
   } catch (err) {
@@ -517,6 +520,7 @@ async function notifyParents(
   changeIds: readonly string[],
   // ponytail: 重發（retryParentNotice）不帶這個，提前結束那批重發會照各堂日期算、收不到人；要重發時再存進 schedule_changes
   recipients?: ReadonlySet<string>,
+  cancelledMeals?: ReadonlyMap<string, readonly string[]>,
 ): Promise<{ counts: Map<string, number>; sent: number }> {
   /**
    * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
@@ -611,7 +615,7 @@ async function notifyParents(
         dedupe_key: `schedule_change:parent:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}`,
+          body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}${mealLine(kids, cancelledMeals)}`,
           // 只有一個孩子就帶他：點進去先切到這個孩子（#2497）；兩個以上不知道該切誰，維持目前選的
           url:
             kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
@@ -651,6 +655,93 @@ async function notifyParents(
   return { counts, sent: (inserted ?? []).length };
 }
 
+/**
+ * 取消的餐那句（#3459）：「之後訂的 2 份便當（2/2、2/3）已取消，不會收費」；兩個孩子以上前面帶名字。
+ * 只取消餐、沒有課被取消時，班級頁另外發一則（`mealOnlyNotices`），用同一句
+ */
+export function mealSentence(
+  kids: ReadonlyMap<string, string>,
+  meals: ReadonlyMap<string, readonly string[]>,
+): string {
+  const lines = [...kids]
+    .filter(([id]) => (meals.get(id)?.length ?? 0) > 0)
+    .sort(([, a], [, b]) => a.localeCompare(b))
+    .map(([id, name]) => {
+      const dates = meals.get(id)!;
+      const who = kids.size > 1 ? name : '';
+      return `${who}之後訂的 ${dates.length} 份便當（${dates.map(shortDate).join('、')}）已取消，不會收費`;
+    });
+  return lines.join('；');
+}
+
+const mealLine = (
+  kids: ReadonlyMap<string, string>,
+  meals: ReadonlyMap<string, readonly string[]> | undefined,
+) => {
+  const line = meals ? mealSentence(kids, meals) : '';
+  return line ? `。${line}` : '';
+};
+
+/**
+ * 班級提前結束只取消了餐、沒有課被取消（#3459）：家長收一則「國三衝刺班 1/30 結束」＋取消的餐那句。
+ * 有課被取消時餐併進停課那則（`cancelledMeals`），不走這支。
+ * ponytail: 只發家長（學生本人的帳號不收餐費的事）；不擋業務、失敗只記 log
+ */
+export async function notifyMealsOnly(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actorUserId: string;
+    readonly batchId: string;
+    readonly title: string;
+    readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
+  },
+): Promise<number> {
+  const ids = [...input.cancelledMeals.keys()];
+  if (ids.length === 0) return 0;
+  const { data, error } = await supabase
+    .from('students')
+    .select('id, name, parent_student_relations(parents(user_id, org_id, status))')
+    .eq('org_id', input.orgId)
+    .in('id', ids);
+  if (error) throw new Error(error.message);
+  const children = new Map<string, Map<string, string>>();
+  for (const st of (data ?? []) as unknown as Array<{
+    id: string;
+    name: string;
+    parent_student_relations: {
+      parents: { user_id: string | null; org_id: string; status: string } | null;
+    }[];
+  }>) {
+    for (const { parents: p } of st.parent_student_relations ?? []) {
+      if (!p?.user_id || p.org_id !== input.orgId || p.status !== 'active') continue;
+      if (p.user_id === input.actorUserId) continue;
+      children.set(p.user_id, (children.get(p.user_id) ?? new Map()).set(st.id, st.name));
+    }
+  }
+  const rows = [...children].map(([userId, kids]) => ({
+    org_id: input.orgId,
+    user_id: userId,
+    role: 'parent',
+    kind: 'schedule_change',
+    dedupe_key: `schedule_change:parent:meals:${input.batchId}`,
+    payload: {
+      title: input.title,
+      body: mealSentence(kids, input.cancelledMeals),
+      url: '/parent/meals',
+    },
+    push_status: 'pending',
+    push_error: null,
+  }));
+  if (rows.length === 0) return 0;
+  const { data: inserted, error: writeError } = await supabase
+    .from('notifications')
+    .upsert(rows, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true })
+    .select('id');
+  if (writeError) throw new Error(writeError.message);
+  return (inserted ?? []).length;
+}
+
 /** 這幾種異動會讓課堂換到別的時段 —— 可能落進或搬出某張假，請假通知要跟上（#3307、#3409） */
 const CHANGES_SLOT: ReadonlySet<ScheduleNoticeKind> = new Set([
   'creation',
@@ -668,6 +759,7 @@ export async function queueScheduleChangeNotice(
   rows: readonly ScheduleChangeNoticeRow[],
   options: {
     readonly recipients?: ReadonlySet<string>;
+    readonly cancelledMeals?: ReadonlyMap<string, readonly string[]>;
   } = {},
 ): Promise<void> {
   const job = notifyScheduleChange(c.get('supabase'), {

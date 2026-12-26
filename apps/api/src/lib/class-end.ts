@@ -237,7 +237,15 @@ export async function applyClassEnd(
     readonly batchId: string;
     readonly actorName: string | null;
   },
-): Promise<{ readonly preview: ClassEndPreview; readonly sessionIds: string[] } | ClassEndError> {
+): Promise<
+  | {
+      readonly preview: ClassEndPreview;
+      readonly sessionIds: string[];
+      /** 這次取消的餐：學生 id → 日期（通知家長用） */
+      readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
+    }
+  | ClassEndError
+> {
   // 鎖班級：同一班兩個人同時按，第二個等第一個做完再算
   const { rows: locked } = await db.query(
     `select id from public.classes where org_id = $1::uuid and id = $2::uuid for update`,
@@ -276,12 +284,13 @@ export async function applyClassEnd(
   );
 
   // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生。記是哪一批取消的（訂回時清掉）
-  await db.query(
+  const { rows: meals } = await db.query(
     `with ${BASE}
      update public.meal_records m set ordered = false, cancelled_batch_id = $7::uuid
       where m.org_id = $1::uuid and m.id in (select id from after_meals where invoice_item_id is null)
         -- 等鎖期間剛開進帳單的不動（R5）：列鎖之後只重查這幾個直接條件
-        and m.invoice_item_id is null and m.ordered`,
+        and m.invoice_item_id is null and m.ordered
+     returning m.student_id::text as student_id, m.meal_date::text as meal_date`,
     [...params(resolved), input.batchId],
   );
 
@@ -332,6 +341,12 @@ export async function applyClassEnd(
   return {
     preview,
     sessionIds: (cancelled as Array<{ session_id: string }>).map((r) => r.session_id),
+    cancelledMeals: (meals as Array<{ student_id: string; meal_date: string }>)
+      .sort((a, b) => a.meal_date.localeCompare(b.meal_date))
+      .reduce(
+        (m, r) => m.set(r.student_id, [...(m.get(r.student_id) ?? []), r.meal_date]),
+        new Map<string, string[]>(),
+      ),
   };
 }
 
