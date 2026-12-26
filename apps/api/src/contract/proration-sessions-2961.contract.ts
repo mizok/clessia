@@ -241,7 +241,7 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
    * - e 6/26 照常
    * - f 原本 5/29，先調到 6/3、再調到 6/30 → 取最早那筆，歸 5 月，不算
    */
-  it('6 月收尾班：試算、第一張帳單、月結三條各自釘班結束日、報名那一刻、補課、異動紀錄', async () => {
+  it('6 月收尾班：試算、月結兩條各自釘班結束日、報名那一刻、補課、異動紀錄', async () => {
     const [cls] = await q<{ course_id: string }>('select course_id from classes where id = $1', [
       fx.classA,
     ]);
@@ -282,7 +282,7 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     await log(f, 'reschedule', '2026-05-01T10:00:00+08:00', '2026-05-29');
     await log(f, 'reschedule', '2026-05-02T10:00:00+08:00', '2026-06-03');
 
-    // 試算與第一張：還沒建報名，報名那一刻＝現在與 6/1 較早的＝6/1，5/25 停的那三堂都不付。
+    // 試算：還沒建報名，報名那一刻＝現在與 6/1 較早的＝6/1，5/25 停的那三堂都不付。
     // 讀到班結束（6/26）：d 調到 6/29 照原本那天收 → 6 堂中 g、d、e 三堂＝1,500
     const res = await post('/api/enrollments/proration-preview', {
       periodMonth: '2026-06',
@@ -295,27 +295,6 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
       amount: 1500,
       note: '依剩餘堂數折算：6 月 6 堂中上 3 堂，3,000 × 3 ÷ 6 ＝ 1,500',
     });
-    const first = await directEnrollWithFirstInvoice(pool!, {
-      orgId: ctx.orgId,
-      userId: ctx.userId,
-      studentId: await student('收尾第一張'),
-      classId: klass,
-      scope: null,
-      billingMode: 'monthly',
-      feeTemplateId: fx.template,
-      agreedAmount: null,
-      adjustmentNote: null,
-      effectiveFrom: '2026-06-01',
-      effectiveTo: '2026-06-26',
-      amount: null,
-      amountNote: null,
-      issuedAt: '2026-06-01',
-      dueDate: null,
-      sessionCount: null,
-      notes: null,
-      canSetPrice: true,
-    });
-    expect(first).toMatchObject({ status: 'done', amount: 1500 });
 
     // 月結：5/20 就報名的兩位。整月：停課都在報名後 → 6 堂全付＝3,000。
     // 早走（最後上課日 6/15）：停課沒補的不收（⑩）、補課 6/20 在 6/15 之後、d e 在之後 → 只有 g＝500
@@ -339,9 +318,55 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
       [ctx.orgId],
     );
     expect(Object.fromEntries(june.map((r) => [r.name, Number(r.amount)]))).toEqual({
-      收尾第一張: 1500,
       收尾整月: 3000,
       收尾早走: 500,
     });
+  });
+  // 第一張帳單也要傳班結束日：讀到班結束、最後一堂調到結束後照收。已結束的班不能報名，所以用明年 6 月
+  it('第一張帳單：讀到班結束、調到結束後的那堂照收（全額，不是 3 堂中 2 堂）', async () => {
+    const Y = new Date().getUTCFullYear() + 1;
+    const [cls] = await q<{ course_id: string }>('select course_id from classes where id = $1', [
+      fx.classA,
+    ]);
+    const klass = await one(
+      `insert into classes (org_id, campus_id, course_id, name, end_date)
+       values ($1, $2, $3, '明年收尾班', $4)`,
+      [ctx.orgId, fx.campus, cls!.course_id, `${Y}-06-26`],
+    );
+    const add = (date: string) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '20:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, klass, date],
+      );
+    await add(`${Y}-06-03`);
+    await add(`${Y}-06-26`);
+    const moved = await add(`${Y}-06-29`);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+       values ($1, $2, 'reschedule', 'single', $3)`,
+      [ctx.orgId, moved, `${Y}-06-19`],
+    );
+    const first = await directEnrollWithFirstInvoice(pool!, {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      studentId: await student('明年收尾第一張'),
+      classId: klass,
+      scope: null,
+      billingMode: 'monthly',
+      feeTemplateId: fx.template,
+      agreedAmount: null,
+      adjustmentNote: null,
+      effectiveFrom: `${Y}-06-01`,
+      effectiveTo: `${Y}-06-26`,
+      amount: null,
+      amountNote: null,
+      issuedAt: `${Y}-06-01`,
+      dueDate: null,
+      sessionCount: null,
+      notes: null,
+      canSetPrice: true,
+    });
+    expect(first).toMatchObject({ status: 'done', amount: 3000 });
   });
 });
