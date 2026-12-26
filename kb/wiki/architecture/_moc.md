@@ -64,6 +64,14 @@ Tags: `architecture`, `announcements`
 
 Links to: [[architecture/role-authorization|角色授權設計]]
 
+## [[architecture/attendance-mode-periods|分校切換點名方式：記哪幾段時間是刷卡]]
+
+分校的點名方式改記成刷卡的時間段，課的下課時刻落在哪段就照哪種；切換不改以前的堂數，兩個方向都能預約。已定案，還沒做。
+
+Tags: `architecture`, `attendance`, `campus`, `migration`
+
+Links to: [[rules/attendance-rules]], [[architecture/deploying]], [[rules/attendance-rules]], [[specs/admin/system/campuses]], [[architecture/deploying]]
+
 ## [[architecture/auth-pool-lifecycle|認證連線池的生命週期]]
 
 createAuth() 每請求開 1–2 個 pg Pool 且從不關閉（批次匯入的迴圈裡一次開 50 個）；Workers 凍結 timer 使 pg 的 idle 自救失效。修法：getAuth(c) 讓同請求共用單一池，收尾交給掛在最前面的 cleanup middleware 在 await next() 之後做。singleton 在 Workers 是錯的，而在 getAuth 裡 waitUntil(pool.end()) 也是錯的。
