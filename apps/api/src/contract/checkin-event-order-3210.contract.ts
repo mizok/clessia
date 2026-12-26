@@ -288,6 +288,33 @@ run('打卡與開課表的先後（#3210）', () => {
     expect(await records()).toEqual(['15:00 有卡 present', '18:00 有卡 on_leave']);
   });
 
+  it('當天才改成刷卡：刷卡只替切換後才下課的課寫出席，之後加開的也一樣（#3493）', async () => {
+    const setPeriods = (periods: string) =>
+      q('update campuses set card_periods = $2 where id = $1', [fx.daily, periods]);
+    try {
+      await setPeriods(`{("${day} 10:00+08",)}`);
+      await addSession(fx.dailyClass, '09:00', '10:00');
+      await addSession(fx.dailyClass, '10:00', '11:00');
+      await scan(fx.carded, fx.daily);
+      expect(await records()).toEqual(['10:00 有卡 present']);
+      await addSession(fx.dailyClass, '08:30', '09:30');
+      await addSession(fx.dailyClass, '15:00', '16:00');
+      const modes = (await openList()).map((s) => [
+        String(s['startTime']).slice(0, 5),
+        s['attendanceMode'],
+      ]);
+      expect(await records()).toEqual(['10:00 有卡 present', '15:00 有卡 present']);
+      expect(modes.sort()).toEqual([
+        ['08:30', 'per_session'],
+        ['09:00', 'per_session'],
+        ['10:00', 'daily_checkin'],
+        ['15:00', 'daily_checkin'],
+      ]);
+    } finally {
+      await setPeriods(cardPeriodsOf('daily_checkin'));
+    }
+  });
+
   it('別校的卡不蓋這一校加開的課', async () => {
     await scan(fx.carded, fx.per);
     await addSession(fx.dailyClass, '15:00', '16:00');
