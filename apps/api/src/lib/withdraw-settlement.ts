@@ -642,6 +642,11 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
     [...ids, input.today, input.reason, lastDay, plan.lastDayUntil],
   );
   const { student_id: studentId } = rows[0]!;
+  // 收班設在未來時快照先留了，之後自己退班就不算跟班一起結束：留著的話開帳會再收一次（#3459）
+  await db.query(
+    'delete from public.enrollment_end_snapshots where org_id = $1::uuid and enrollment_id = $2::uuid',
+    ids,
+  );
   // 有預定的，錢算完就結掉（轉班也是：離開這班了，預定不用再留）
   await db.query(
     `update public.enrollment_withdrawal_plans set ended_at = now()

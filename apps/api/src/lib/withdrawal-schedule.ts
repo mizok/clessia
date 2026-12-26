@@ -158,7 +158,7 @@ export async function runDueWithdrawals(
     class_name: string;
     last_day: string;
   }>(
-    `update public.enrollments e
+    `with due as (update public.enrollments e
         set status = 'withdrawal', status_changed_at = $1::date, status_reason = w.reason
        from public.enrollment_withdrawal_plans w, public.classes c, public.students s
       where w.enrollment_id = e.id and w.ended_at is null and w.last_day < $1::date
@@ -167,8 +167,12 @@ export async function runDueWithdrawals(
         and e.effective_to < $1::date
         and c.id = e.class_id and s.id = e.student_id
         and ($2::uuid[] is null or e.org_id = any($2))
-      returning w.id as plan_id, e.org_id, c.campus_id, e.student_id, s.name as student_name,
-                c.name as class_name, w.last_day::text as last_day`,
+      returning w.id as plan_id, e.id as enrollment_id, e.org_id, c.campus_id, e.student_id,
+                s.name as student_name, c.name as class_name, w.last_day::text as last_day),
+     -- 自己退班的不算跟班一起結束，收班快照跟著刪（同 settleInTx，#3459）
+     dropped as (delete from public.enrollment_end_snapshots x using due
+                  where x.org_id = due.org_id and x.enrollment_id = due.enrollment_id)
+     select plan_id, org_id, campus_id, student_id, student_name, class_name, last_day from due`,
     [today, orgs],
   );
   if (due.length === 0) return 0;

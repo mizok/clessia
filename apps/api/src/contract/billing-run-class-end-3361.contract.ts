@@ -2,8 +2,12 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { applyClassEnd } from '../lib/class-end';
 import { PERMISSIONS } from '../lib/permissions';
+import { withTx } from '../lib/pg-tx';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { withdrawWithSettlement } from '../lib/withdraw-settlement';
+import { runDueWithdrawals, scheduleWithdrawal } from '../lib/withdrawal-schedule';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -288,6 +292,103 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
     expect(Object.fromEntries(may.map((m) => [m.name, Number(m.amount)]))).toEqual({
       丁: 3000,
       戊: 1500,
+    });
+  });
+
+  /**
+   * #3459（n1、計畫席 12-26）：班 7/10 設定 7/30 結束，留了快照；之後才自己退班的不算跟班一起結束，照庚不收（#3478 另一張）。
+   * 走真的收班與退班，不手寫快照：
+   * - 辛：7/20 自己退班；壬：預定上到 7/20，隔天排程退
+   * - 癸：沒退。7/25 班又停用（最後一堂 7/28 取消）→ 4 堂上 3 堂＝2,250。快照只留第一次的，
+   *   所以不能拿快照那次的結束日（7/30）比：會連癸也不收
+   */
+  it('7 月：先設好未來的結束日，之後自己退班的不收；留到收班的照收到結束那天', async () => {
+    const klass = await one(
+      `insert into classes (org_id, campus_id, course_id, name, start_date, end_date)
+       select org_id, campus_id, course_id, '先設結束日', '2026-07-01', '2026-08-31' from classes where id = $1`,
+      [fx.regular],
+    );
+    const enr = { 辛: '', 壬: '', 癸: '' };
+    for (const name of ['辛', '壬', '癸'] as const) {
+      const kid = await one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [
+        ctx.orgId,
+        name,
+      ]);
+      enr[name] = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount,
+                                  effective_from, created_at)
+         values ($1, $2, $3, 'active', 'monthly', 3000, '2026-07-01', '2026-07-01')`,
+        [ctx.orgId, klass, kid],
+      );
+    }
+    for (const date of ['2026-07-07', '2026-07-14', '2026-07-21', '2026-07-28']) {
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, klass, date],
+      );
+    }
+    const endClass = (today: string, endDate: string, deactivate: boolean) =>
+      withTx(pool!, (db) =>
+        applyClassEnd(db, {
+          orgId: ctx.orgId,
+          classId: klass,
+          userId: ctx.userId,
+          today,
+          now: '12:00:00',
+          endDate,
+          deactivate,
+          reason: '收班',
+          batchId: crypto.randomUUID(),
+          actorName: null,
+        }),
+      );
+    expect(await endClass('2026-07-10', '2026-07-30', false)).toMatchObject({
+      preview: { ending: [{}, {}, {}] },
+    });
+
+    const leave = {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      now: '12:00',
+      lastDay: '2026-07-20',
+      reason: '搬家',
+      cancelMeals: [],
+    };
+    expect(
+      await scheduleWithdrawal(pool!, { ...leave, enrollmentId: enr.壬, today: '2026-07-15' }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await withdrawWithSettlement(pool!, {
+        ...leave,
+        enrollmentId: enr.辛,
+        today: '2026-07-20',
+        invoices: [],
+      }),
+    ).toMatchObject({ ok: true, lastDay: '2026-07-20' });
+    await withTx(pool!, (db) => runDueWithdrawals(db, '2026-07-21', [ctx.orgId]));
+    expect(await q('select status from enrollments where id = $1', [enr.壬])).toEqual([
+      { status: 'withdrawal' },
+    ]);
+
+    // 丁 3,000（常態班）＋癸 3,000：辛、壬不在裡面
+    const before = await call('/preview', { periodMonth: '2026-07' });
+    expect(before.body).toMatchObject({ tuitionEnrollments: 2, tuitionTotal: 6000 });
+
+    expect(await endClass('2026-07-25', '2026-07-25', true)).toMatchObject({
+      preview: { ending: [{ enrollmentId: enr.癸 }] },
+    });
+    const r = await call('', { periodMonth: '2026-07' });
+    expect(r.status).toBe(200);
+    const july = await q<{ name: string; amount: string }>(
+      `select s.name, ii.amount from invoice_items ii
+         join invoices i on i.id = ii.invoice_id join students s on s.id = i.student_id
+        where i.org_id = $1 and ii.type = 'tuition' and ii.period_month = '2026-07-01'`,
+      [ctx.orgId],
+    );
+    expect(Object.fromEntries(july.map((j) => [j.name, Number(j.amount)]))).toEqual({
+      丁: 3000,
+      癸: 2250,
     });
   });
 });
