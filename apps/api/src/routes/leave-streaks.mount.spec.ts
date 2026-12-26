@@ -11,7 +11,12 @@ import { createMultiOrgDb } from '../test-utils/multi-org-db';
 
 vi.mock('../lib/leave-streak', async (importActual) => ({
   ...(await importActual<typeof import('../lib/leave-streak')>()),
-  loadLeaveStreaks: vi.fn(async () => ({ byStudent: new Map(), threshold: 3 })),
+  loadLeaveStreaks: vi.fn(async () => ({
+    byStudent: new Map(),
+    threshold: 3,
+    reviewsByStudent: new Map(),
+    sessionsByStudent: new Map(),
+  })),
 }));
 
 const ORG = 'org-a';
