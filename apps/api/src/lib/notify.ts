@@ -30,6 +30,8 @@ export type StaffNotificationKind =
   | 'leave_streak'
   | 'contact_book_reminder'
   | 'renewal_request_received'
+  // R25（#3352）：家長回報已轉帳 → 該分校 manage_finance 管理員
+  | 'payment_reported'
   | 'withdrawal_due';
 
 export interface StaffNotification {

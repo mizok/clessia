@@ -52,7 +52,9 @@ describe('ClassDetailPage', () => {
       }),
     ),
     updateStatus: vi.fn(),
-    removal: vi.fn(() => of({ data: { blocked: null, invoices: [], lastClassWithCard: false } })),
+    removal: vi.fn(() =>
+      of({ data: { blocked: null, invoices: [], lastClassWithCard: false, meals: [] } }),
+    ),
     delete: vi.fn(),
   };
   const coursesServiceMock = {
@@ -635,23 +637,26 @@ describe('ClassDetailPage', () => {
       },
     );
 
-    it('預定退班的人停權：確認框先講那天照樣退班；沒預定的不寫（#3405）', () => {
+    it('停權開視窗；停成了才重抓，寫取消了幾天的餐；關掉什麼都不做（#3403）', () => {
+      const onClose = new Subject<unknown>();
       const open = vi
         .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
-        .mockReturnValue({ onClose: of(undefined) } as never);
-      const message = (scheduledWithdrawal: unknown) => {
-        open.mockClear();
-        (component as unknown as { confirmSuspend(e: unknown): void }).confirmSuspend({
-          id: 'e1',
-          studentName: '甲',
-          scheduledWithdrawal,
-        });
-        return (open.mock.calls[0]![1] as { data: { message: string } }).data.message;
-      };
-      expect(message(null)).toBe('確定要停權「甲」嗎？請填寫停權原因。');
-      expect(message({ lastDay: '2027-01-31', reason: '搬家' })).toBe(
-        '確定要停權「甲」嗎？他已經預定上到 1/31，停權後還是那天退班。請填寫停權原因。',
+        .mockReturnValue({ onClose } as never);
+      const add = TestBed.inject(MessageService).add as ReturnType<typeof vi.fn>;
+      add.mockClear();
+      const page = component as unknown as { confirmSuspend(e: unknown): void };
+      const enrollment = { id: 'e1', studentName: '甲' };
+      page.confirmSuspend(enrollment);
+      expect((open.mock.calls[0]![1] as { data: unknown }).data).toEqual({ enrollment });
+      enrollmentsServiceMock.list.mockClear();
+      onClose.next(undefined);
+      expect(add).not.toHaveBeenCalled();
+      expect(enrollmentsServiceMock.list).not.toHaveBeenCalled();
+      onClose.next({ mealsCancelled: 2 });
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '已停權', detail: '甲。取消了 2 天的餐' }),
       );
+      expect(enrollmentsServiceMock.list).toHaveBeenCalled();
     });
 
     it('確認框寫每張帳單的金額；最後一班且有卡多一行', () => {
@@ -662,6 +667,7 @@ describe('ClassDetailPage', () => {
           { id: 'i2', invoiceNo: 'A002', action: 'trim', amount: 3000 },
         ],
         lastClassWithCard: true,
+        meals: [],
       });
       expect(data.message.split('\n')).toEqual([
         '確定要移除「甲」？移除後無法復原（操作紀錄會保留）。',
@@ -669,7 +675,34 @@ describe('ClassDetailPage', () => {
         '帳單 A002 會拿掉這班的 3,000 元，其他項目照收。',
         '這是最後一個在讀的班，移除後到班卡刷不進去；之後報了別班，同一張卡就能用。',
       ]);
-      expect(enrollmentsServiceMock.delete).toHaveBeenCalledWith('e1');
+      expect(enrollmentsServiceMock.delete).toHaveBeenCalledWith('e1', undefined);
+    });
+
+    it('之後的餐寫在確認框；今天有訂餐多一題、沒有預設，選的帶去移除（#3494）', () => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of({ choice: 'keep' }) } as never);
+      enrollmentsServiceMock.delete.mockReset().mockReturnValue(NEVER as never);
+      const meals = [
+        { date: '2026-12-26', unitPrice: 80, today: true, invoiceId: null },
+        { date: '2027-01-05', unitPrice: 80, today: false, invoiceId: null },
+        { date: '2027-01-07', unitPrice: 90, today: false, invoiceId: 'i1' },
+      ];
+      enrollmentsServiceMock.removal.mockReturnValueOnce(
+        of({ data: { blocked: null, invoices: [], lastClassWithCard: false, meals } }) as never,
+      );
+      (component as unknown as { confirmRemove(e: unknown): void }).confirmRemove({
+        id: 'e1',
+        studentName: '甲',
+      });
+      const { data } = open.mock.calls[0]![1] as {
+        data: { message: string; choice: { label: string; required: boolean } };
+      };
+      expect(data.message).toContain(
+        '之後沒有課的餐一起取消：1/5、1/7（170 元）。已經開進帳單的會扣掉，繳過的到帳單記退費。',
+      );
+      expect(data.choice).toMatchObject({ label: '今天的餐（80 元）要不要取消？', required: true });
+      expect(enrollmentsServiceMock.delete).toHaveBeenCalledWith('e1', 'keep');
     });
 
     it('擋：只講原因，按了知道了也不移除', () => {
@@ -677,6 +710,7 @@ describe('ClassDetailPage', () => {
         blocked: { code: 'paid', message: '這筆報名收過錢，請有財務管理權限的人辦理退班或退費' },
         invoices: [],
         lastClassWithCard: false,
+        meals: [],
       });
       expect(opened).toMatchObject({
         header: '不能移除',

@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
 import type { AttendanceStatus } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { resolveAttendanceMode } from './attendance-mode';
 import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
@@ -19,7 +19,7 @@ import { withTx } from './pg-tx';
 import { periodSessions, type PeriodSession } from './period-sessions';
 import type { DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
-import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
+import { notifyNewApplication, notifyPaymentReported, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
 import { logAudit } from '../utils/audit';
 
@@ -252,8 +252,7 @@ export function createChildDb(
       try {
         const { rows: packs } = await pool.query(
           `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
-                  coalesce(sum(sp.released_count), 0)::int as released,
-                  case when e.billing_mode = 'session_pack' then e.billing_from::text end as since
+                  coalesce(sum(sp.released_count), 0)::int as released
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
               and (sp.closed_on is null or sp.closed_on > $4::date)
@@ -267,12 +266,8 @@ export function createChildDb(
               enrollment_id: string;
               purchased: number;
               released: number;
-              since: string | null;
             }>
-          ).map((r) => [
-            r.enrollment_id,
-            { purchased: r.purchased, released: r.released, since: r.since },
-          ]),
+          ).map((r) => [r.enrollment_id, { purchased: r.purchased, released: r.released }]),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
@@ -282,7 +277,11 @@ export function createChildDb(
             orgId,
             classId: e.classId,
             studentId,
-            since: count.since,
+            since: await packSince(pool, {
+              orgId,
+              enrollmentId: e.id,
+              asOf: getCurrentTaipeiDateString(),
+            }),
           });
           rows.set(e.id, { purchased: count.purchased, released: count.released, statuses });
         }
@@ -431,6 +430,39 @@ export function createChildDb(
         studentName: row.students?.name ?? '',
         campusId: cls.campus_id,
         className: cls.name,
+      });
+      return true;
+    },
+
+    /**
+     * 家長回報已轉帳之後通知該分校的財務管理員（R25，#3352）。窄能力，同 `notifyRenewalRequest`：
+     * 回報要是 scope 內孩子的、同 org 的，對不上就不發、回 false；帳單、學生、金額、末五碼從 DB 讀，不吃呼叫端。
+     */
+    async notifyPaymentReported(reportId: string): Promise<boolean> {
+      if (writableIds.length === 0) return false;
+      const { data, error } = await supabase
+        .from('payment_reports')
+        .select('id, invoice_id, student_id, amount, last5, students(name)')
+        .eq('org_id', orgId)
+        .eq('id', reportId)
+        .in('student_id', writableIds)
+        .maybeSingle();
+      const row = data as unknown as {
+        invoice_id: string;
+        student_id: string;
+        amount: number | string | null;
+        last5: string | null;
+        students: { name?: string } | null;
+      } | null;
+      if (error || !row) return false;
+      await notifyPaymentReported(supabase, {
+        orgId,
+        invoiceId: row.invoice_id,
+        reportId,
+        studentId: row.student_id,
+        studentName: row.students?.name ?? '',
+        amount: row.amount === null ? null : Number(row.amount),
+        last5: row.last5,
       });
       return true;
     },

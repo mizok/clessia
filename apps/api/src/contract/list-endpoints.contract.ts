@@ -194,11 +194,13 @@ const PARAMS: Record<string, string> = {
   '/api/scores/class/{classId}/exam/{examId} examId': '{academyExam}',
   '/api/enrollments/{id}/removal id': '{enrollment}',
   '/api/enrollments/{id}/withdrawal id': '{enrollment}',
+  '/api/enrollments/{id}/suspension id': '{enrollment}',
   '/api/invoices/{id} id': '{invoice}',
   // #2962 第 6 列：學生檔案帳單章（清單＋同一份加總的摘要）
   '/api/invoices/student/{studentId} studentId': '{student}',
   '/api/invoices/{id}/meal-records id': '{invoice}',
   '/api/invoices/{id}/void-preview id': '{invoice}',
+  '/api/invoices/{id}/refund-options id': '{invoice}',
   '/api/me/billing/{invoiceId}/meal-records invoiceId': '{childInvoice}',
   '/api/leaves/{id}/impact id': '{leave}',
   // #1100 #49：beforeAll 替 seed 的家長插一則課務異動通知（指到他孩子班上的一堂），afterAll 刪

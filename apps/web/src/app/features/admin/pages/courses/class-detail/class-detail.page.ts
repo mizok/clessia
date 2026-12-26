@@ -28,7 +28,7 @@ import {
 } from '@core/classes.service';
 import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
 import { isEnded } from '../courses.util';
-import { effectiveRangeLabel, shortDate } from '@shared/utils/schedule-effective.util';
+import { effectiveRangeLabel } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
   EnrollmentsService,
@@ -36,8 +36,8 @@ import {
   EnrollmentStatus,
   ENROLLMENT_STATUS_LABELS,
 } from '@core/enrollments.service';
-import type { EnrollmentRemoval } from '@core/enrollments.service';
-import { removalMessage } from './removal-message.util';
+import type { EnrollmentRemoval, TodayMealChoice } from '@core/enrollments.service';
+import { removalMessage, todayMealQuestion } from './removal-message.util';
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -62,6 +62,10 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
+import {
+  SuspendDialogComponent,
+  type SuspendResult,
+} from '../../enrollments/suspend-dialog/suspend-dialog.component';
 import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
 
 @Component({
@@ -639,21 +643,29 @@ export class ClassDetailPage implements OnInit {
       });
   }
 
+  /** 停權視窗（#3403）：原因、之後的餐一起處理 */
   private confirmSuspend(enrollment: Enrollment): void {
-    const plan = enrollment.scheduledWithdrawal;
-    // 停權不會動到預定退班的日期（#3405）
-    const scheduled = plan ? `他已經預定上到 ${shortDate(plan.lastDay)}，停權後還是那天退班。` : '';
-    this.openConfirmDialog(
-      '停權',
-      {
-        message: `確定要停權「${enrollment.studentName}」嗎？${scheduled}請填寫停權原因。`,
-        acceptLabel: '停權',
-        rejectLabel: '取消',
-        acceptSeverity: 'warn',
-        requireNotes: true,
-      },
-      (notes) => this.changeStatus(enrollment, 'suspended', notes),
-    );
+    this.dialogService
+      .open(SuspendDialogComponent, {
+        header: '停權',
+        width: 'var(--dlg-w-md)',
+        showHeader: false,
+        modal: true,
+        appendTo: this.overlayContainer || 'body',
+        data: { enrollment },
+      })
+      ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: SuspendResult | undefined) => {
+        if (!result) return;
+        this.messageService.add({
+          severity: 'success',
+          summary: '已停權',
+          detail:
+            enrollment.studentName +
+            (result.mealsCancelled > 0 ? `。取消了 ${result.mealsCancelled} 天的餐` : ''),
+        });
+        this.loadEnrollments({ rows: true });
+      });
   }
 
   /** 收這筆報名還沒繳清的帳單（#3295）：一張直接開收款框，好幾張先選 */
@@ -759,21 +771,34 @@ export class ClassDetailPage implements OnInit {
       );
       return;
     }
+    const mealQuestion = todayMealQuestion(removal.meals);
     this.openConfirmDialog(
       '移除學生',
       {
         // #999：原本寫「此操作不留紀錄」—— 刪除報名在後端會寫 audit_logs（#851），那半句是錯的
         message: removalMessage(enrollment.studentName, removal),
+        ...(mealQuestion && {
+          choice: {
+            label: mealQuestion,
+            required: true,
+            options: [
+              { value: 'cancel', label: '取消這餐', hint: '不送也不收錢' },
+              { value: 'keep', label: '照送照收', hint: '餐留著，錢照收' },
+            ],
+          },
+        }),
         acceptLabel: '移除',
         rejectLabel: '取消',
         acceptSeverity: 'danger',
       },
       // 樂觀移除（#1641 5b 第 1 點）：開窗前剛問過能不能移除，這時被擋的情況少見；失敗放回並說明
-      () =>
+      (_notes, todayMeal) =>
         this.optimisticRemove(
           this.enrollments,
           (e) => e.id === enrollment.id,
-          this.enrollmentsService.delete(enrollment.id).pipe(takeUntilDestroyed(this.destroyRef)),
+          this.enrollmentsService
+            .delete(enrollment.id, todayMeal as TodayMealChoice | undefined)
+            .pipe(takeUntilDestroyed(this.destroyRef)),
           {
             next: () => {
               this.messageService.add({
