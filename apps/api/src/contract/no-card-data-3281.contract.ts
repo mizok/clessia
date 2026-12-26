@@ -581,14 +581,29 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
         { kind: 'suspended', since: start, until: dayBefore },
         { kind: 'suspended', since: day, until: null },
       ]);
-      // 沒先改回在學、直接又停權也不撞
+    });
+
+    it('停權中退班、直接改回停權（收掉的班重開，#3469）：還是同一段，起點的時刻不變', async () => {
+      const rows = () =>
+        q(
+          `select id, started_at, ended_at, reason from enrollment_pauses where enrollment_id = $1`,
+          [fx.enrollment],
+        );
+      await to('suspended', dayBefore);
+      // 下午兩點停的：還原時 `status_changed_at` 只剩日期，不能變成那天零點
+      await q(
+        `update enrollment_pauses set started_at = started_at + interval '14 hours', reason = '出國'
+          where enrollment_id = $1`,
+        [fx.enrollment],
+      );
+      const before = await rows();
+      expect(before).toMatchObject([{ ended_at: null, reason: '出國' }]);
       await to('withdrawal', day);
-      await to('suspended', nextDay);
-      expect((await pauses()).map((p) => (p as { until: string | null }).until)).toEqual([
-        dayBefore,
-        nextDay,
-        null,
-      ]);
+      await to('suspended', dayBefore);
+      expect(await rows()).toEqual(before);
+      // 之後回來上課，照樣關掉這一段
+      await to('active', day);
+      expect(await pauses()).toEqual([{ kind: 'suspended', since: dayBefore, until: day }]);
     });
 
     it('待繳費直接變停權：停權前的課寫繳費前，之後的寫停權', async () => {

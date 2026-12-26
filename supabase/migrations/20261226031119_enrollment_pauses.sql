@@ -60,14 +60,20 @@ DECLARE
     THEN NEW.status_changed_at::timestamp AT TIME ZONE 'Asia/Taipei'
     ELSE now() END;
 BEGIN
-  IF TG_OP = 'UPDATE' AND NEW.status IN ('active', 'suspended') THEN
-    -- 不看是從哪個狀態回來的：停權中退班的那段還開著，復班或再停權都要先關，不然撞 one_open
+  -- 停權中退班、又改回停權（收掉的班重開）：中間沒回來上過課，還是同一段，起點與原因不動
+  IF NEW.status = 'suspended' AND EXISTS (
+    SELECT 1 FROM public.enrollment_pauses WHERE enrollment_id = NEW.id AND ended_at IS NULL
+  ) THEN
+    RETURN NULL;
+  END IF;
+  IF TG_OP = 'UPDATE' AND NEW.status = 'active' THEN
+    -- 不看是從哪個狀態回來的：停權中退班的那段還開著，復班也要關
     UPDATE public.enrollment_pauses SET ended_at = GREATEST(started_at, v_at)
      WHERE enrollment_id = NEW.id AND ended_at IS NULL;
-    IF OLD.status = 'pending_payment' THEN
-      INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, ended_at)
-      VALUES (NEW.org_id, NEW.id, 'unpaid', v_at);
-    END IF;
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.status = 'pending_payment' AND NEW.status IN ('active', 'suspended') THEN
+    INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, ended_at)
+    VALUES (NEW.org_id, NEW.id, 'unpaid', v_at);
   END IF;
   IF NEW.status = 'suspended' THEN
     INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, started_at, reason)
