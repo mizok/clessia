@@ -1293,6 +1293,27 @@ interface ItemWithEnrollment {
   readonly id: string;
   readonly enrollment_id: string | null;
   readonly enrollments: { readonly status: string } | null;
+  readonly type?: string;
+  readonly amount?: number | string;
+  readonly waiver_role?: string | null;
+  readonly refund_action_id?: string | null;
+}
+
+/**
+ * 刪掉這筆學費後，那班在這張帳單剩的學費會不會小於 0（少收過的那班，#3434 二讀 4）。
+ * 同 lib/session-waivers `classFeeLeft` 的這班部分：學費、堂數包，加這班的折扣與少收；不算教材、退教材
+ */
+function leavesNegativeClassFee(items: readonly ItemWithEnrollment[], itemId: string): boolean {
+  const target = items.find((i) => i.id === itemId);
+  if (!target?.enrollment_id || !['tuition', 'session_pack'].includes(target.type ?? '')) return false;
+  const counted = items.filter(
+    (i) =>
+      i.id !== itemId &&
+      i.enrollment_id === target.enrollment_id &&
+      (['tuition', 'session_pack'].includes(i.type ?? '') ||
+        (i.type === 'adjustment' && (i.waiver_role || !i.refund_action_id))),
+  );
+  return counted.reduce((n, i) => n + Number(i.amount ?? 0), 0) < 0;
 }
 
 /** 刪掉這筆之後，這張帳單上還有沒有同一筆待繳費報名的明細 */
@@ -1316,7 +1337,7 @@ app.openapi(
       },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '帳單已作廢、試聽明細，或待繳費報名的學費',
+        description: '帳單已作廢、試聽明細、待繳費報名的學費，或刪了會讓少收過的那班不夠減',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1330,7 +1351,7 @@ app.openapi(
     const invoice = await findScopedInvoice(
       c,
       id,
-      'id, voided_at, invoice_items(id, enrollment_id, enrollments(status))',
+      'id, voided_at, invoice_items(id, enrollment_id, type, amount, waiver_role, refund_action_id, enrollments(status))',
     );
 
     if (!invoice) {
@@ -1373,8 +1394,17 @@ app.openapi(
       );
     }
 
-    // 待繳費的報名只能靠收這張的錢轉正式：刪掉學費就沒有單可收了（#3296）
     const target = invoice['invoice_items'] as ItemWithEnrollment[] | null;
+    if (leavesNegativeClassFee(target ?? [], itemId)) {
+      return c.json(
+        {
+          error: '刪掉這筆學費，這班在這張帳單會變負的（扣掉少收、折扣後不夠減）。要改請先撤回那筆少收或刪掉折扣',
+          code: 'WAIVED_CLASS',
+        },
+        409,
+      );
+    }
+    // 待繳費的報名只能靠收這張的錢轉正式：刪掉學費就沒有單可收了（#3296）
     if (leavesPendingUnbilled(target ?? [], itemId)) {
       return c.json(
         {
@@ -2295,6 +2325,10 @@ app.openapi(
       return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
     }
     if (r.status === 'error') return refundErrorResponse(c, r.error);
+    // 少收到付清時報名轉正式：回補請假出勤、申請完成通知（同收款）
+    if (r.activated.length > 0 || r.completed.length > 0) {
+      await afterActivated(c, id, r, { via: 'refund', actionId: r.actionId });
+    }
     logAudit(
       supabase,
       {

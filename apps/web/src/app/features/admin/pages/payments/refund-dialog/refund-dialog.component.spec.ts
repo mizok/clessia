@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { InvoicesService, type RefundOptions, type RefundPlan } from '@core/invoices.service';
@@ -369,6 +369,7 @@ describe('RefundDialogComponent（#3434）', () => {
             createdAt: '2026-11-20T03:00:00Z',
             revokedAt: null,
             block: null,
+            moneyOnVoided: false,
           },
           {
             id: 'a1',
@@ -377,6 +378,7 @@ describe('RefundDialogComponent（#3434）', () => {
             createdAt: '2026-11-10T03:00:00Z',
             revokedAt: null,
             block: '之後還有別的退費，只能先撤回最近那筆',
+            moneyOnVoided: false,
           },
         ],
       }),
@@ -407,6 +409,39 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.close).toHaveBeenCalledWith({ id: 'inv-1' });
   });
 
+  it('二讀 2：重開搬過來、錢記在作廢舊單上的退費：撤回只剩「給了」、先選好，寫原因就能撤', async () => {
+    const m = await mount(
+      options({
+        actions: [
+          {
+            id: 'a9',
+            reason: 'mistake',
+            amount: 2600,
+            createdAt: '2026-11-20T03:00:00Z',
+            revokedAt: null,
+            block: null,
+            moneyOnVoided: true,
+          },
+        ],
+      }),
+    );
+    m.button('撤回')!.click();
+    await m.settle();
+    expect(m.radios('錢退給家長了嗎')).toEqual(['給了，家長要再繳']);
+    expect(m.el.querySelector('[data-testid="revoke-money-on-voided"]')?.textContent?.trim()).toBe(
+      '這筆退的錢記在作廢的舊帳單上，撤回後帳單回升、家長要再繳。',
+    );
+    const why = m.el.querySelector<HTMLInputElement>('[aria-label="撤回的原因"]')!;
+    why.value = '選錯了';
+    why.dispatchEvent(new Event('input'));
+    await m.settle();
+    m.button('確定撤回')!.click();
+    expect(m.service.revokeRefund).toHaveBeenCalledWith('inv-1', 'a9', {
+      moneyReturned: true,
+      note: '選錯了',
+    });
+  });
+
   it('送出被 409 擋：重讀選項、被擋的原因留在畫面上', async () => {
     const refund = vi.fn().mockReturnValue(
       throwError(() => ({
@@ -435,6 +470,44 @@ describe('RefundDialogComponent（#3434）', () => {
       reason: 'withdrawn',
       enrollmentId: 'e1',
     });
+  });
+
+  it('二讀 W3：堂數制先填金額、退幾堂空白：不試算、不能送', async () => {
+    const m = await mount(
+      options({
+        enrollments: [{ id: 'e1', studentName: '小明', className: '國二數學', pack: true }],
+        sessions: [],
+        packRemaining: 6,
+      }),
+    );
+    await m.pick('為什麼退', '有幾堂不收');
+    await m.fill('[data-testid="refund-amount"]', '800');
+    expect(m.service.previewRefund).not.toHaveBeenCalled();
+    expect([m.button('退費'), m.button('減帳單')]).toEqual([undefined, undefined]);
+  });
+
+  it('二讀 W1：改了金額、試算還沒回來：按鈕不能按', async () => {
+    const m = await mount(options());
+    await m.pick('為什麼退', '有幾堂不收');
+    await m.fill('[data-testid="refund-amount"]', '375');
+    expect(m.button('退費')!.disabled).toBe(false);
+    m.service.previewRefund.mockReturnValue(NEVER);
+    await m.fill('[data-testid="refund-amount"]', '400');
+    expect(m.button('退費')!.disabled).toBe(true);
+    m.button('退費')!.click();
+    expect(m.service.refund).not.toHaveBeenCalled();
+  });
+
+  it('二讀 3：送出比對的是畫面上方那份應繳／已收（選項），不是試算回來的', async () => {
+    // 視窗開著時別人收了 2,000：試算已經是新的已收，上方還寫舊的 1,000
+    const m = await mount(options({ total: 3000, netPaid: 1000 }), plan({ netPaid: 3000 }));
+    await m.pick('為什麼退', '有幾堂不收');
+    await m.fill('[data-testid="refund-amount"]', '375');
+    [...m.el.querySelectorAll('button')].find((b) => !b.disabled && /退費|減帳單/.test(b.textContent ?? ''))!.click();
+    expect(m.service.refund).toHaveBeenCalledWith(
+      'inv-1',
+      expect.objectContaining({ expected: { total: 3000, netPaid: 1000 } }),
+    );
   });
 
   it('堂數制：退幾堂、退多少錢兩格都填才試算，送出帶兩個', async () => {

@@ -423,6 +423,8 @@ export interface RefundOptions {
     revokedAt: string | null;
     /** 撤不了的原因（null＝可以撤） */
     block: string | null;
+    /** 退的錢記在作廢的舊單上：撤回只能選「給了，家長要再繳」 */
+    moneyOnVoided: boolean;
   }>;
 }
 

@@ -15,7 +15,9 @@ export type RevokeBlock =
   | 'not-latest'
   | 'paid-since'
   | 'withdrawn-since'
-  | 'recharged-since';
+  | 'recharged-since'
+  /** 退的錢記在作廢的舊單上（重開後搬過來的退費）：沖掉會讓舊單淨額不是 0，只能選「錢已經給了」 */
+  | 'refund-on-voided';
 
 export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, string> = {
   voided: '這張已作廢',
@@ -24,6 +26,7 @@ export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, str
   'paid-since': '之後已經收過錢，不能撤回；要收回請用補收',
   'withdrawn-since': '已經退班，撤回救不回來；要回來上課請重新加人',
   'recharged-since': '之後補收過其中一堂，不能撤回；要收回請用補收',
+  'refund-on-voided': '這筆退的錢記在作廢的舊帳單上，只能選「給了，家長要再繳」',
 };
 
 interface Meal {
@@ -36,6 +39,7 @@ interface Meal {
 export interface RevokeTarget {
   readonly enrollment_id: string | null;
   readonly payment_id: string | null;
+  readonly invoice_item_id: string | null;
   readonly created_at: string;
   readonly meals: readonly Meal[];
 }
@@ -53,7 +57,7 @@ export async function checkRevoke(
   )) as { rows: Array<{ voided_at: string | null }> };
   if (inv.rows.length === 0) return { block: 'not-found' };
   const { rows } = await db.query(
-    `select a.enrollment_id, a.payment_id, a.revoked_at, a.created_at::text as created_at,
+    `select a.enrollment_id, a.payment_id, a.invoice_item_id, a.revoked_at, a.created_at::text as created_at,
             a.meals, a.after_withdrawal,
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
@@ -66,6 +70,7 @@ export async function checkRevoke(
     | {
         enrollment_id: string | null;
         payment_id: string | null;
+        invoice_item_id: string | null;
         revoked_at: string | null;
         created_at: string;
         meals: Meal[];
@@ -116,6 +121,13 @@ export async function revokeRefundInTx(
   const checked = await checkRevoke(db, { orgId, invoiceId, actionId, lock: true });
   if ('block' in checked) return { status: 'blocked', block: checked.block };
   const a = checked.action;
+  if (!input.moneyReturned && a.payment_id) {
+    const { rows: own } = await db.query(
+      'select 1 from public.payment_records where id = $1 and invoice_id = $2',
+      [a.payment_id, invoiceId],
+    );
+    if (own.length === 0) return { status: 'blocked', block: 'refund-on-voided' };
+  }
 
   // 這次記的不收整列拿掉（堂數照數還回去），負明細一起刪
   const { rows: packs } = await db.query<{ session_pack_id: string; pack_count: number }>(
@@ -141,12 +153,13 @@ export async function revokeRefundInTx(
       `update public.meal_records set ordered = true, invoice_item_id = $3
         where org_id = $1::uuid and id = any($2::uuid[]) and not ordered and invoice_item_id is null
         returning unit_price::int as price`,
-      [orgId, back.map((m) => m.id), back[0]!.itemId],
+      // 重開過的餐費明細換了 id：invoice_item_id 跟著搬（void-invoice），jsonb 裡的是舊的
+      [orgId, back.map((m) => m.id), a.invoice_item_id ?? back[0]!.itemId],
     );
     const add = again.reduce((n, m) => n + m.price, 0);
     if (add > 0) {
       await db.query('update public.invoice_items set amount = amount + $2 where id = $1', [
-        back[0]!.itemId,
+        a.invoice_item_id ?? back[0]!.itemId,
         add,
       ]);
     }

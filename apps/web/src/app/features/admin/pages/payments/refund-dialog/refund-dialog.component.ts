@@ -346,8 +346,8 @@ export class RefundDialogComponent {
 
   protected submit(): void {
     const req = this.request();
-    const p = this.plan();
-    if (!req || !p || !this.canSubmit()) return;
+    const o = this.options();
+    if (!req || !o || !this.plan() || !this.canSubmit()) return;
     this.saving.set(true);
     this.saveError.set(null);
     this.service
@@ -356,7 +356,8 @@ export class RefundDialogComponent {
         method: this.method(),
         paidAt: this.paidAt(),
         note: this.note().trim() || undefined,
-        expected: { total: p.total, netPaid: p.netPaid },
+        // 比對畫面上方那份（選項），別人中途收款才擋得到（#3434 二讀 3）
+        expected: { total: o.total, netPaid: o.netPaid },
       })
       .subscribe({
         next: ({ data, refund }) => {
@@ -382,10 +383,11 @@ export class RefundDialogComponent {
       });
   }
 
-  protected startRevoke(actionId: string): void {
+  /** 錢記在作廢的舊單上（重開搬過來的）只剩「給了」一個選項，先選好 */
+  protected startRevoke(actionId: string, moneyOnVoided = false): void {
     this.recharging.set(null);
     this.revoking.set(actionId);
-    this.moneyReturned.set(null);
+    this.moneyReturned.set(moneyOnVoided ? true : null);
     this.sideNote.set('');
   }
 

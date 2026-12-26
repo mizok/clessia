@@ -355,6 +355,13 @@ async function reopenInvoice(
       where invoice_id = $1 and org_id = $3 and status = 'pending'`,
     [invoiceId, newId, orgId],
   );
+  // 退費動作跟著少收明細搬過去，新單才撤得回來（#3434 二讀 2）；退的錢（payment_id）留在舊單，
+  // 撤回時只能選「錢已經給了」（refund-revoke 的 refund-on-voided）
+  await db.query('update public.refund_actions set invoice_id = $2 where invoice_id = $1 and org_id = $3', [
+    invoiceId,
+    newId,
+    orgId,
+  ]);
   // 0 元的不收列沒掛明細，直接搬
   await db.query(
     `update public.session_waivers set invoice_id = $2

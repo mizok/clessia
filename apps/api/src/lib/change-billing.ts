@@ -64,6 +64,8 @@ export type BillingChangeError =
   | 'many-invoices'
   /** 帳單上的折扣比新學費還多 */
   | 'negative-total'
+  /** 待繳費的堂數包退過堂：換掉那包會把退掉的堂數還回來、少收的錢卻照抄（#3434 二讀） */
+  | 'pack-refunded'
   /** 跟畫面上試算的不一樣（帳單剛剛變了） */
   | 'stale';
 
@@ -263,6 +265,12 @@ async function planReissue(
   }
   if (items.length > 1) return 'many-invoices' as const;
   const old = items[0]!;
+  const { rows: refunded } = await db.query(
+    `select 1 from public.session_waivers w join public.session_packs p on p.id = w.session_pack_id
+      where w.org_id = $1::uuid and p.invoice_item_id = $2::uuid limit 1`,
+    [input.orgId, old.id],
+  );
+  if (refunded.length > 0) return 'pack-refunded' as const;
   const sessionCount =
     input.billingMode === 'session_pack' ? (input.sessionCount ?? old.session_count) : null;
   if (input.billingMode === 'session_pack' && !sessionCount) {

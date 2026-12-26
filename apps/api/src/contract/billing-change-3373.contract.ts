@@ -281,6 +281,7 @@ run('改計費方式（#3373）', () => {
 
   const clear = async () => {
     for (const table of [
+      'session_waivers',
       'meal_records',
       'attendance_records',
       'payment_reports',
@@ -464,6 +465,24 @@ run('改計費方式（#3373）', () => {
       expect(
         (await q<{ agreed_amount: number | null }>('select agreed_amount from enrollments where id = $1', [e]))[0],
       ).toEqual({ agreed_amount: null });
+      expect(await open()).toEqual(before);
+    });
+  });
+
+  describe('待繳費的堂數包退過堂（#3434 二讀）', () => {
+    it('再改方案（仍是堂數制或改月繳）都擋 409：換掉那包會把退掉的堂數還回來', async () => {
+      const e = await enroll('session_pack', 'pending_payment');
+      const first = await bill([{ type: 'session_pack', amount: 4000, enrollment: e }]);
+      const p = await pack(e, 8, first.items[0]!);
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_pack_id, pack_count, source, amount)
+         values ($1, $2, $3, 2, 'refund', 0)`,
+        [ctx.orgId, e, p],
+      );
+      const before = await open();
+      for (const body of [draft('session_pack', { sessionCount: 10 }), draft('monthly')]) {
+        expect(await preview(e, body)).toMatchObject({ status: 409, body: { code: 'pack-refunded' } });
+      }
       expect(await open()).toEqual(before);
     });
   });
