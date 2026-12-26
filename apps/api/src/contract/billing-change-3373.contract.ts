@@ -518,6 +518,21 @@ run('改計費方式（#3373）', () => {
       expect(await balance(e)).toMatchObject({ purchased: 0, deducted: 0 });
     });
 
+    it('堂數制改月繳、改回堂數制、再改：剩幾堂不含用月繳上的課，也不含收掉的那包', async () => {
+      const e = await enroll('session_pack');
+      await pack(e, 10);
+      await attend('2026-04-07');
+      await change(e, draft('monthly'));
+      at('2026-05-10');
+      await bill([{ amount: 3000, enrollment: e, month: '2026-05-01' }]);
+      expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-06-01');
+      at('2026-06-10');
+      await pack(e, 6);
+      await attend('2026-05-05', '2026-06-03', '2026-06-08');
+      // 6 堂用掉 6 月那 2 堂；4 月那堂算舊的那包，5 月那堂是月繳的
+      expect((await preview(e, draft('monthly'))).body.data.sessionsLeft).toBe(4);
+    });
+
     it('期繳換到別的期制：接在已開的後面，重疊的 7、8 月不收第二次', async () => {
       const calendar = await one(
         "insert into billing_calendars (org_id, name) values ($1, '衝刺制')",
