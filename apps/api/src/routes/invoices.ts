@@ -2153,6 +2153,8 @@ const REFUND_ERROR: Record<RefundError, { status: 400 | 404 | 409; error: string
   'pack-exceeds': { status: 409, error: '超過這張帳單剩下的堂數' },
   'item-not-refundable': { status: 409, error: '這一項不能退（退過了，或餐費只能退還沒吃的）' },
   stale: { status: 409, error: '帳單剛剛變了（有人收款或改過），請看過新的金額再送出' },
+  'note-required': { status: 400, error: '請寫退費原因——之後才查得回來為什麼退這個數' },
+  'amount-too-small': { status: 400, error: '金額要不少於勾的堂數（堂數制：退的堂數），每堂至少記 1 元' },
   'no-tuition': { status: 409, error: '這張帳單沒有這班的學費' },
 };
 

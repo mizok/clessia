@@ -472,6 +472,32 @@ describe('RefundDialogComponent（#3434）', () => {
     });
   });
 
+  it('重讀：少收要寫原因——欄位標「原因（必填）」、沒寫不能送；退多繳的叫備註、不寫也能送', async () => {
+    const m = await mount(options());
+    await m.pick('為什麼退', '有幾堂不收');
+    await m.fill('[data-testid="refund-amount"]', '375');
+    const label = () => m.el.querySelector('label[for="refund-note"]')?.textContent?.trim();
+    expect(label()).toBe('原因（必填）');
+    expect(m.button('退費')!.disabled).toBe(true);
+    await m.fill('#refund-note', '   ');
+    expect(m.button('退費')!.disabled).toBe(true);
+    await m.fill('#refund-note', '家長出國兩週');
+    m.button('退費')!.click();
+    expect(m.service.refund).toHaveBeenCalledWith(
+      'inv-1',
+      expect.objectContaining({ note: '家長出國兩週' }),
+    );
+  });
+
+  it('重讀：退多繳的不問原因（備註選填）', async () => {
+    const m = await mount(
+      options({ netPaid: 3500, overpaid: 500 }),
+      plan({ reason: 'overpaid', lowerBy: 0, refund: 500 }),
+    );
+    expect(m.el.querySelector('label[for="refund-note"]')?.textContent?.trim()).toBe('備註');
+    expect(m.button('退費')!.disabled).toBe(false);
+  });
+
   it('二讀 W3：堂數制先填金額、退幾堂空白：不試算、不能送', async () => {
     const m = await mount(
       options({
@@ -490,6 +516,7 @@ describe('RefundDialogComponent（#3434）', () => {
     const m = await mount(options());
     await m.pick('為什麼退', '有幾堂不收');
     await m.fill('[data-testid="refund-amount"]', '375');
+    await m.fill('#refund-note', '家長出國');
     expect(m.button('退費')!.disabled).toBe(false);
     m.service.previewRefund.mockReturnValue(NEVER);
     await m.fill('[data-testid="refund-amount"]', '400');
@@ -503,6 +530,7 @@ describe('RefundDialogComponent（#3434）', () => {
     const m = await mount(options({ total: 3000, netPaid: 1000 }), plan({ netPaid: 3000 }));
     await m.pick('為什麼退', '有幾堂不收');
     await m.fill('[data-testid="refund-amount"]', '375');
+    await m.fill('#refund-note', '家長出國');
     [...m.el.querySelectorAll('button')].find((b) => !b.disabled && /退費|減帳單/.test(b.textContent ?? ''))!.click();
     expect(m.service.refund).toHaveBeenCalledWith(
       'inv-1',
@@ -530,6 +558,7 @@ describe('RefundDialogComponent（#3434）', () => {
       packCount: 2,
       amount: 800,
     });
+    await m.fill('#refund-note', '退兩堂');
     m.button('退費')!.click();
     expect(m.service.refund).toHaveBeenCalledWith(
       'inv-1',

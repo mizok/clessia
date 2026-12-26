@@ -301,7 +301,9 @@
             </section>
           }
           <section class="flex flex-col gap-1">
-            <label class="text-md font-semibold text-zinc-700" for="refund-note">備註</label>
+            <label class="text-md font-semibold text-zinc-700" for="refund-note">{{
+              noteRequired() ? '原因（必填）' : '備註'
+            }}</label>
             <textarea
               id="refund-note"
               pTextarea

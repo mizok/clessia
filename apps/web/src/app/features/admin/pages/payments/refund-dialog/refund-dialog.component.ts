@@ -225,10 +225,16 @@ export class RefundDialogComponent {
     }
   });
 
+  /** 少收、退教材餐費、收錯了要寫原因；退多繳的不問（同 API NOTE_REQUIRED） */
+  protected readonly noteRequired = computed(() =>
+    ['sessions', 'item', 'mistake'].includes(this.request()?.reason ?? ''),
+  );
+
   protected readonly canSubmit = computed(
     () =>
       this.plan() !== null &&
       this.request() !== null &&
+      (!this.noteRequired() || this.note().trim() !== '') &&
       !this.asking() &&
       !this.saving() &&
       this.planError() === null,

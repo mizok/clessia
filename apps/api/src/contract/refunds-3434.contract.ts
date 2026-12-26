@@ -1042,7 +1042,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
           request: a,
           method: 'cash',
           paidAt: TODAY,
-          note: null,
+          note: '契約',
           today: TODAY,
           now: NOW,
           expected: { total: 3000, netPaid: 0 },
@@ -1243,6 +1243,51 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(
       await q(`select count(*)::int as n from meal_records where invoice_item_id = $1 and ordered`, [moved]),
     ).toEqual([{ n: 5 }]);
+  });
+
+  it('重讀：少收、退教材、收錯了要寫原因（空白也算沒寫）；退多繳的不問', async () => {
+    const fx = await setup({ paid: 3000, present: 0 });
+    const commit = (request: RefundRequest, note: string | null) =>
+      withTx(pool!, async (db) => {
+        const p = await planRefund(db, { orgId: ctx.orgId, invoiceId: fx.invoice, request, today: TODAY, now: NOW });
+        if (typeof p === 'string') throw new Error(p);
+        return commitRefundInTx(db, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          invoiceId: fx.invoice,
+          request,
+          method: 'cash',
+          paidAt: TODAY,
+          note,
+          today: TODAY,
+          now: NOW,
+          expected: { total: p.total, netPaid: p.netPaid },
+        });
+      });
+    for (const request of [
+      { reason: 'mistake' as const },
+      { reason: 'sessions' as const, enrollmentId: fx.enrollment, amount: 300 },
+    ]) {
+      for (const note of [null, '   ']) {
+        expect(await commit(request, note)).toEqual({ status: 'error', error: 'note-required' });
+      }
+    }
+    expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
+    await pay(fx.invoice, 500);
+    expect(await commit({ reason: 'overpaid' }, null)).toMatchObject({ status: 'done' });
+    expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
+  });
+
+  it('重讀：金額比勾的堂數少（堂數制：比退的堂數少）擋——不讓有堂分到 0（0＝問過照收）', async () => {
+    const fx = await setup({ paid: 3000, present: 0 });
+    const three = [fx.sessions[5]!, fx.sessions[6]!, fx.sessions[7]!];
+    expect(await plan(fx.invoice, { reason: 'sessions', amount: 2, sessionIds: three })).toBe('amount-too-small');
+    expect(await plan(fx.invoice, { reason: 'sessions', amount: 3, sessionIds: three })).toMatchObject({ lowerBy: 3 });
+    await clear();
+    const pk = await setupPack({ packs: [[8, 4000]], paid: 4000, present: 0 });
+    const base = { reason: 'sessions' as const, enrollmentId: pk.enrollment };
+    expect(await plan(pk.invoice, { ...base, packCount: 3, amount: 2 })).toBe('amount-too-small');
+    expect(await plan(pk.invoice, { ...base, packCount: 3, amount: 3 })).toMatchObject({ lowerBy: 3 });
   });
 
   it('二讀 F10：班結束而取消的堂（收班取消）列出來、不能勾，試算回錯', async () => {

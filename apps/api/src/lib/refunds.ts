@@ -36,6 +36,9 @@ import {
 export type RefundReason =
   'overpaid' | 'withdrawn' | 'class_ended' | 'sessions' | 'item' | 'mistake';
 
+/** 這三種要寫原因（財務自己填的金額、退哪一項、收錯了，之後才查得回來）；退多繳的不問（#3434 規格第 2 點） */
+export const NOTE_REQUIRED: ReadonlySet<RefundReason> = new Set(['sessions', 'item', 'mistake']);
+
 export interface RefundRequest {
   readonly reason: RefundReason;
   /** 一張帳單有好幾班時先選班；只有一班時可省略 */
@@ -104,6 +107,9 @@ export type RefundError =
   | 'pack-count-required'
   | 'session-not-pickable'
   | 'session-class-cancel'
+  | 'note-required'
+  /** 金額比勾的堂數（堂數制：退的堂數）少：會有堂分到 0＝「問過照收」，之後勾不了也補收不了 */
+  | 'amount-too-small'
   /** 餐費明細改過（重開改低）：照單價退會比明細多、明細變負（#3434 二讀） */
   | 'meal-over-item'
   | 'pack-exceeds'
@@ -273,6 +279,7 @@ async function planSessions(
     }
     chosen = sessions.filter((s) => picked.has(s.id));
   }
+  if (amount < chosen.length) return 'amount-too-small';
   const shares = splitAmount(amount, chosen.map(() => 1));
   const waivers: WaiverWrite[] = chosen.map((s, i) => ({
     sessionId: s.id,
@@ -373,6 +380,7 @@ async function planPack(
 ): Promise<RefundPlan | RefundError> {
   const { orgId, invoiceId, head, enrollmentId, count, amount } = input;
   if (!Number.isInteger(count) || count <= 0) return 'pack-count-required';
+  if (amount < count) return 'amount-too-small';
   const candidates = await packCandidates(db, orgId, invoiceId, enrollmentId, input.today);
   if (count > candidates.reduce((n, p) => n + p.left, 0)) return 'pack-exceeds';
   let need = count;
@@ -519,6 +527,9 @@ export async function commitRefundInTx(
   },
 ): Promise<CommitRefundResult> {
   const { orgId, invoiceId, userId } = input;
+  if (NOTE_REQUIRED.has(input.request.reason) && !input.note?.trim()) {
+    return { status: 'error', error: 'note-required' };
+  }
   await db.query('select 1 from public.invoices where id = $1 and org_id = $2 for update', [
     invoiceId,
     orgId,
