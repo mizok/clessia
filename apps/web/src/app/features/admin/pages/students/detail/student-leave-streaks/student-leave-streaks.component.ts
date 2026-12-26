@@ -12,7 +12,11 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { MessageService } from 'primeng/api';
 
-import { LeaveStreaksService, type LeaveStreakDetail } from '@core/leave-streaks.service';
+import {
+  LeaveStreaksService,
+  type BrokenLeaveStreakReview,
+  type LeaveStreakDetail,
+} from '@core/leave-streaks.service';
 import { taipeiDateString } from '@core/system-clock.service';
 
 const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
@@ -45,6 +49,8 @@ export class StudentLeaveStreaksComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly streaks = signal<LeaveStreakDetail[]>([]);
+  /** 標過已處理、段已經不成立的（R11）；看完按「收掉」刪掉那筆已處理 */
+  protected readonly broken = signal<BrokenLeaveStreakReview[]>([]);
   protected readonly busy = signal<string | null>(null);
   protected readonly dayLabel = dayLabel;
 
@@ -58,8 +64,14 @@ export class StudentLeaveStreaksComponent implements OnInit {
       .forStudent(this.studentId())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (res) => this.streaks.set(res.data),
-        error: () => this.streaks.set([]),
+        next: (res) => {
+          this.streaks.set(res.data);
+          this.broken.set(res.broken ?? []);
+        },
+        error: () => {
+          this.streaks.set([]);
+          this.broken.set([]);
+        },
       });
   }
 
@@ -67,7 +79,7 @@ export class StudentLeaveStreaksComponent implements OnInit {
     return `${streak.firstDay}:${streak.lastDay}`;
   }
 
-  protected range(streak: LeaveStreakDetail): string {
+  protected range(streak: Pick<LeaveStreakDetail, 'firstDay' | 'lastDay'>): string {
     const short = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
     return `${short(streak.firstDay)}–${short(streak.lastDay)}`;
   }
@@ -96,6 +108,25 @@ export class StudentLeaveStreaksComponent implements OnInit {
       default:
         return '沒有設定計費方式';
     }
+  }
+
+  protected brokenLine(b: BrokenLeaveStreakReview): string {
+    return `${this.range(b)}標過已處理，但有假被刪或改短，已經不是連續請假。`;
+  }
+
+  /** 收掉被拆掉的已處理：就是刪那筆已處理列（同「復原」那支），先前調過的費用由人自己改回 */
+  protected dismissBroken(b: BrokenLeaveStreakReview): void {
+    this.busy.set(b.id);
+    this.service.undoReview(this.studentId(), b.id).subscribe({
+      next: () => {
+        this.busy.set(null);
+        this.load();
+      },
+      error: () => {
+        this.busy.set(null);
+        this.messageService.add({ severity: 'error', summary: '收掉失敗，請再試一次' });
+      },
+    });
   }
 
   protected reviewedLine(streak: LeaveStreakDetail): string {

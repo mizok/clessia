@@ -3,7 +3,11 @@ import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { of, throwError } from 'rxjs';
 
-import { LeaveStreaksService, type LeaveStreakDetail } from '@core/leave-streaks.service';
+import {
+  LeaveStreaksService,
+  type BrokenLeaveStreakReview,
+  type LeaveStreakDetail,
+} from '@core/leave-streaks.service';
 
 import { StudentLeaveStreaksComponent, dayLabel } from './student-leave-streaks.component';
 
@@ -12,6 +16,7 @@ const streak = (over: Partial<LeaveStreakDetail> = {}): LeaveStreakDetail => ({
   lastDay: '2026-10-19',
   days: ['2026-10-14', '2026-10-16', '2026-10-19'].map((date) => ({
     date,
+    checkedIn: date === '2026-10-16', // R10：那天有到班卡（別校刷卡），不打斷、只旁註
     sessions: [
       {
         sessionId: `s-${date}`,
@@ -54,8 +59,8 @@ describe('StudentLeaveStreaksComponent（#1732）', () => {
   };
   const add = vi.fn();
 
-  async function setup(data: LeaveStreakDetail[]) {
-    service.forStudent.mockReset().mockReturnValue(of({ threshold: 3, data }));
+  async function setup(data: LeaveStreakDetail[], broken: BrokenLeaveStreakReview[] = []) {
+    service.forStudent.mockReset().mockReturnValue(of({ threshold: 3, data, broken }));
     service.markReviewed.mockReset();
     service.undoReview.mockReset();
     add.mockReset();
@@ -181,5 +186,54 @@ describe('StudentLeaveStreaksComponent（#1732）', () => {
 
   it('dayLabel：日期配星期', () => {
     expect(dayLabel('2026-10-18')).toBe('10/18（日）');
+  });
+
+  it('有到班卡的那天旁註「有到班卡」，其他天不寫（R10）', async () => {
+    const { el } = await setup([streak()]);
+    const items = [...el.querySelectorAll('[data-testid="streak-open"] li')].filter((li) =>
+      /\d+\/\d+（/.test(li.textContent ?? ''),
+    );
+    expect(items.map((li) => !!li.querySelector('[data-testid="streak-checked-in"]'))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(items[1]!.textContent).toContain('有到班卡');
+  });
+
+  describe('被拆掉的已處理（R11，擁有者 12-24）', () => {
+    const b: BrokenLeaveStreakReview = {
+      id: 'r-1',
+      firstDay: '2026-12-28',
+      lastDay: '2026-12-30',
+      reviewerName: '王主任',
+      reviewedAt: '2026-12-20T02:00:00Z',
+    };
+
+    it('沒有現存的段、只有被拆掉的已處理：照樣畫出來，寫日期與要改回費用，不寫「財務」', async () => {
+      const { el, text } = await setup([], [b]);
+      expect(el.querySelector('[data-testid="streak-broken"]')).not.toBeNull();
+      expect(text()).toContain('連續請假不成立了');
+      expect(text()).toContain('12/28–12/30標過已處理，但有假被刪或改短');
+      expect(text()).toContain('先前依它調過的費用可能要改回');
+      expect(text()).not.toContain('財務');
+    });
+
+    it('按「收掉」：刪那筆已處理、重讀；失敗給錯誤提示', async () => {
+      const { el, fixture } = await setup([], [b]);
+      service.undoReview.mockReturnValue(of(undefined));
+      service.forStudent.mockReturnValue(of({ threshold: 3, data: [], broken: [] }));
+      (el.querySelector('[data-testid="streak-broken"] button') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(service.undoReview).toHaveBeenCalledWith('stu-1', 'r-1');
+      expect(el.querySelector('[data-testid="streak-broken"]')).toBeNull();
+
+      service.forStudent.mockReturnValue(of({ threshold: 3, data: [], broken: [b] }));
+      fixture.componentInstance['load']();
+      fixture.detectChanges();
+      service.undoReview.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+      (el.querySelector('[data-testid="streak-broken"] button') as HTMLButtonElement).click();
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
+    });
   });
 });

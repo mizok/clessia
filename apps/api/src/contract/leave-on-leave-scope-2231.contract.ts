@@ -171,7 +171,7 @@ run('#2231 請假的 on_leave 只看這位學生的班（POST／DELETE /leaves�
 
     const { id } = (await created.json()) as { id: string };
     const removed = await app.request(`/api/leaves/${id}?mode=full`, { method: 'DELETE' }, env);
-    expect(removed.status).toBe(204);
+    expect(removed.status).toBe(200);
     expect(await onLeave()).toEqual([]);
   });
 });

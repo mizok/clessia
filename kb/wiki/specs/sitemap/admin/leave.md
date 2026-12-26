@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-21
+updated: 2026-12-26
 ---
 
 # 學生請假管理
@@ -266,6 +266,8 @@ updated: 2026-12-21
 
 `audit_logs` 兩顆各留**兩筆**：`leave/create` + `attendance/sync_leave_to_attendance`，
 `leave/delete` + `attendance/revert_leave_attendance`。
+
+> #3256 起有卡的那天改照卡寫出席（不再一律清掉；上面是 12-21 的快照）。
 
 > ⚠️ 我第一次只查 `where resource_type='leave'`，就只看到一半。
 > **`group by resource_type, action` 才看得到全貌** —— 白名單式的 `in (...)` 只會回你列出的那些。

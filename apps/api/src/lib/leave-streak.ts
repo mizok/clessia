@@ -33,14 +33,24 @@ export interface StreakSession {
   readonly date: string;
   readonly startTime: string | null;
   readonly endTime: string | null;
-  /** 那堂有出席（或當天打過卡）—— 請了假又來的那天不算請假日（Q4） */
+  /** 那堂有出席紀錄 —— 請了假又來上課的那天不算請假日（Q4） */
   readonly attended: boolean;
+  /**
+   * 當天有到班卡（不分分校）。**不打斷連續請假**（R10，擁有者 12-24）：減免由人決定，不該因為一張卡
+   * （例如別校刷卡）就少了提醒；只在段上旁註「有到班卡」讓人判斷。
+   */
+  readonly checkedIn: boolean;
 }
 
 export interface LeaveStreak {
   readonly firstDay: string;
   readonly lastDay: string;
-  readonly days: ReadonlyArray<{ readonly date: string; readonly sessions: StreakSession[] }>;
+  readonly days: ReadonlyArray<{
+    readonly date: string;
+    readonly sessions: StreakSession[];
+    /** 那天有到班卡（R10 的旁註） */
+    readonly checkedIn: boolean;
+  }>;
 }
 
 export interface StreakReviewRow {
@@ -53,7 +63,7 @@ export interface StreakReviewRow {
 
 /**
  * 1. 上課日：依日期分組（跨班、跨分校都算同一天）
- * 2. 請假日：那天**每一堂**都被某張假蓋到、而且沒有一堂有出席（裁定 1、Q4）
+ * 2. 請假日：那天**每一堂**都被某張假蓋到、而且沒有一堂有出席（裁定 1、Q4）；到班卡不算出席（R10）
  * 3. 沿上課日序列走：請假日累加、非請假的上課日斷開；不是上課日的日子不在序列裡，天然不斷
  * 4. 長度 ≥ n 的段就是一個 streak（整段列出，Q1）
  */
@@ -80,7 +90,7 @@ export function detectLeaveStreaks(
     );
 
   const out: LeaveStreak[] = [];
-  let run: Array<{ date: string; sessions: StreakSession[] }> = [];
+  let run: Array<{ date: string; sessions: StreakSession[]; checkedIn: boolean }> = [];
   const flush = () => {
     if (run.length >= n) {
       out.push({ firstDay: run[0]!.date, lastDay: run[run.length - 1]!.date, days: run });
@@ -89,7 +99,8 @@ export function detectLeaveStreaks(
   };
   for (const date of [...byDate.keys()].sort()) {
     const list = byDate.get(date)!;
-    if (isLeaveDay(list)) run.push({ date, sessions: list });
+    if (isLeaveDay(list))
+      run.push({ date, sessions: list, checkedIn: list.some((s) => s.checkedIn) });
     else flush();
   }
   flush();
@@ -127,6 +138,15 @@ export interface ReviewedLeaveStreak extends LeaveStreak {
   readonly review: StreakReviewRow | null;
 }
 
+export interface LoadedLeaveStreaks {
+  readonly byStudent: Map<string, ReviewedLeaveStreak[]>;
+  readonly threshold: number;
+  /** 每位學生窗內**全部**的已處理列（含已經涵蓋不到任何段的，R11 要找的就是那些） */
+  readonly reviewsByStudent: Map<string, StreakReviewRow[]>;
+  /** 每位學生窗內的上課（R11 用來找被拆掉那段的分校） */
+  readonly sessionsByStudent: Map<string, StreakSession[]>;
+}
+
 /**
  * 這些學生在 [from, to] 內的連續請假段（含每段的已處理）。查詢支數固定、不隨學生數成長。
  * 母體同學生檔案的到班格：報名排除作廢、只取報名生效區間涵蓋的那天、排除停課。
@@ -137,9 +157,12 @@ export async function loadLeaveStreaks(
   studentIds: readonly string[],
   from: string,
   to: string,
-): Promise<{ byStudent: Map<string, ReviewedLeaveStreak[]>; threshold: number }> {
+): Promise<LoadedLeaveStreaks> {
   const byStudent = new Map<string, ReviewedLeaveStreak[]>();
-  if (studentIds.length === 0) return { byStudent, threshold: DEFAULT_LEAVE_WAIVER_DAYS };
+  const reviewsByStudent = new Map<string, StreakReviewRow[]>();
+  const sessionsByStudent = new Map<string, StreakSession[]>();
+  const empty = { byStudent, reviewsByStudent, sessionsByStudent };
+  if (studentIds.length === 0) return { ...empty, threshold: DEFAULT_LEAVE_WAIVER_DAYS };
   const ids = [...studentIds];
   const fail = (what: string, error: unknown): never => {
     throw new Error(`查詢${what}失敗：${(error as { message?: string })?.message ?? error}`);
@@ -167,7 +190,7 @@ export async function loadLeaveStreaks(
     last_day_until: string | null;
   }>;
   const classIds = [...new Set(enrollmentRows.map((e) => e.class_id))];
-  if (classIds.length === 0) return { byStudent, threshold };
+  if (classIds.length === 0) return { ...empty, threshold };
 
   const [sessionPages, recordPages, checkins, leaves, reviews] = await Promise.all([
     fetchAllPages((a, b) =>
@@ -254,7 +277,7 @@ export async function loadLeaveStreaks(
   const presentKeys = new Set(
     recordPages.rows.map((r) => `${r['student_id'] as string}:${r['event_id'] as string}`),
   );
-  // ponytail: 打過卡就算當天有來，不分分校的點名模式（打卡只會發生在日到班分校）
+  // 到班卡只做旁註、不打斷（R10）；不分分校（打卡只會發生在日到班分校）
   const checkinKeys = new Set(
     checkins.rows.map((r) => `${r['student_id'] as string}:${r['checkin_date'] as string}`),
   );
@@ -279,9 +302,8 @@ export async function loadLeaveStreaks(
       )
       .map(({ eventId, ...s }) => ({
         ...s,
-        attended:
-          (eventId !== null && presentKeys.has(`${studentId}:${eventId}`)) ||
-          checkinKeys.has(`${studentId}:${s.date}`),
+        attended: eventId !== null && presentKeys.has(`${studentId}:${eventId}`),
+        checkedIn: checkinKeys.has(`${studentId}:${s.date}`),
       }));
     const windows = ((leaves.data ?? []) as Row[])
       .filter((r) => r['student_id'] === studentId)
@@ -289,13 +311,15 @@ export async function loadLeaveStreaks(
     const myReviews = (
       (reviews.data ?? []) as Array<StreakReviewRow & { student_id: string }>
     ).filter((r) => r.student_id === studentId);
+    reviewsByStudent.set(studentId, myReviews);
+    sessionsByStudent.set(studentId, sessions);
     const streaks = detectLeaveStreaks(sessions, windows, threshold).map((streak) => ({
       ...streak,
       review: reviewCovering(streak, myReviews),
     }));
     if (streaks.length > 0) byStudent.set(studentId, streaks);
   }
-  return { byStudent, threshold };
+  return { ...empty, threshold };
 }
 
 /**
@@ -365,5 +389,88 @@ export async function notifyLeaveStreaks(
       '[notify] 連續請假偵測失敗（假單已寫入）:',
       err instanceof Error ? err.message : err,
     );
+  }
+}
+
+/**
+ * 標過「已處理」的段被拆掉了（R11，擁有者 12-24）：假被刪或改短之後，跟 [from, to] 相交的已處理列
+ * 若已經涵蓋不到任何一段（不再連續滿 N 天），先前依它調過的費用可能要改回。
+ *
+ * 通知那段分校內有 `manage_finance` 的管理員（總管理者一律收，收件人同 notifyLeaveStreaks，R12）；
+ * 回傳被拆掉的段，讓刪假的人自己有財務權限時當場提示。**系統不自動改帳單、不刪已處理列**
+ * （復原或重標由人決定）。只限標過已處理的——沒處理過的段沒有人依它調過費用。
+ *
+ * 去重鍵帶已處理列的 id：同一列只通知一次（之後再刪別的假不會重發）。
+ * 失敗回空陣列、只記 `[notify]` log：假單已經寫入，不能因為提醒失敗讓刪假回錯。
+ */
+export async function notifyBrokenStreakReviews(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly studentId: string;
+    readonly from: string;
+    readonly to: string;
+  },
+): Promise<Array<{ firstDay: string; lastDay: string }>> {
+  try {
+    const loaded = await loadLeaveStreaks(
+      supabase,
+      input.orgId,
+      [input.studentId],
+      addDaysToDateString(input.from, -STREAK_WINDOW_DAYS),
+      addDaysToDateString(input.to, STREAK_WINDOW_DAYS),
+    );
+    const streaks = loaded.byStudent.get(input.studentId) ?? [];
+    const broken = (loaded.reviewsByStudent.get(input.studentId) ?? []).filter(
+      (r) =>
+        r.first_day <= input.to &&
+        r.last_day >= input.from &&
+        !streaks.some((s) => reviewCovering(s, [r])),
+    );
+    if (broken.length === 0) return [];
+
+    const { data: student } = await supabase
+      .from('students')
+      .select('name')
+      .eq('id', input.studentId)
+      .eq('org_id', input.orgId)
+      .maybeSingle();
+    const name = (student as { name?: string } | null)?.name ?? '';
+    const sessions = loaded.sessionsByStudent.get(input.studentId) ?? [];
+
+    const rows = [];
+    for (const r of broken) {
+      const campusIds = [
+        ...new Set(
+          sessions
+            .filter((s) => s.date >= r.first_day && s.date <= r.last_day && s.campusId)
+            .map((s) => s.campusId!),
+        ),
+      ];
+      const recipients = await adminsForCampuses(supabase, input.orgId, campusIds, {
+        permission: 'manage_finance',
+      });
+      const range = `${withWeekday(r.first_day)}–${withWeekday(r.last_day)}`;
+      rows.push(
+        ...recipients.map((userId) => ({
+          orgId: input.orgId,
+          userId,
+          role: 'admin' as const,
+          kind: 'leave_streak' as const,
+          dedupeKey: `leave_streak_broken:${r.id}`,
+          title: `${name}的連續請假不成立了`,
+          body: `${range}標過已處理，但有假被刪或改短，已經不是連續請假。先前調過的費用可能要改回。`,
+          url: `/admin/students/${input.studentId}#billing`,
+        })),
+      );
+    }
+    await notify(supabase, rows);
+    return broken.map((r) => ({ firstDay: r.first_day, lastDay: r.last_day }));
+  } catch (err) {
+    console.error(
+      '[notify] 連續請假已處理段檢查失敗（假單已寫入）:',
+      err instanceof Error ? err.message : err,
+    );
+    return [];
   }
 }

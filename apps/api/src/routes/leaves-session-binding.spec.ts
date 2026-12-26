@@ -18,7 +18,10 @@ const noticedSessions = () => [...(noticed.mock.calls[0]?.[1].sessionIds ?? [])]
 afterEach(() => noticed.mockClear());
 
 // #1732：連續請假偵測 —— 建立與改長才跑，改短、只改事由不跑（演算法由 leave-streak.spec 守）
-vi.mock('../lib/leave-streak', () => ({ notifyLeaveStreaks: vi.fn(async () => undefined) }));
+vi.mock('../lib/leave-streak', () => ({
+  notifyLeaveStreaks: vi.fn(async () => undefined),
+  notifyBrokenStreakReviews: vi.fn(async () => []),
+}));
 const streakChecked = vi.mocked(notifyLeaveStreaks);
 afterEach(() => streakChecked.mockClear());
 
@@ -568,7 +571,7 @@ describe('DELETE /api/leaves/:id —— 綁定型', () => {
     const del = await appWith(db).request(`/api/leaves/${leaveId}?mode=full`, {
       method: 'DELETE',
     });
-    expect(del.status).toBe(204);
+    expect(del.status).toBe(200);
     // 綁定列由 FK 的 ON DELETE CASCADE 收（migration），替身不模擬 FK
     expect(onLeaveEvents(db)).toEqual([EV_PM]);
   });
@@ -589,7 +592,7 @@ describe('DELETE /api/leaves/:id?mode=truncate —— 進行中的綁定型', ()
     const del = await appWith(db).request(`/api/leaves/${leaveId}?mode=truncate`, {
       method: 'DELETE',
     });
-    expect(del.status).toBe(204);
+    expect(del.status).toBe(200);
     expect(db.rows('leave_request_sessions').map((r) => r['session_id'])).toEqual([S_AM]);
     expect(db.rows('leave_requests')[0]).toMatchObject({ start_date: D, end_date: D });
     expect(onLeaveEvents(db)).toEqual([EV_AM]);
@@ -647,7 +650,7 @@ describe('POST /api/leaves —— 取鎖、查重疊、寫入同一筆交易（#
         method: 'DELETE',
       });
       vi.useRealTimers();
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(200);
       const order = pool.statements.map((s) =>
         s.includes('BEGIN')
           ? 'BEGIN'
