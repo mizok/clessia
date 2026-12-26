@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cardBlockedReason, generateCardCode, normalizeCardCode } from '../lib/checkin-cards';
+import type { AttendanceMode } from '../lib/attendance-mode';
 import { cardPeriodsOf } from '../test-utils/card-periods';
 
 /**
@@ -224,7 +225,7 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   /** `modes`＝在籍班級各自分校的點名方式 */
   const cardsTable = (
     rows: unknown[],
-    modes: Array<string | { mode: string; status: string }> = ['daily_checkin'],
+    modes: Array<AttendanceMode | { mode: AttendanceMode; status: string }> = ['daily_checkin'],
     failTable?: string,
     trials: unknown[] = [],
   ) => ({
