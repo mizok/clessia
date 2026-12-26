@@ -344,9 +344,8 @@ export interface RecordPaymentResult {
   completedRequests?: PaymentSideEffectRow[];
 }
 
+/** 收款（退費改走 `refund()`：先問原因、金額由系統算，#3434） */
 export interface RecordPaymentInput {
-  kind?: PaymentKind;
-  /** 正整數 —— 退費也填正數，由 `kind` 決定方向 */
   amount: number;
   method: PaymentMethod;
   paidAt?: string;
@@ -354,6 +353,69 @@ export interface RecordPaymentInput {
   note?: string;
   /** 帶入的家長回報（R5-7）：收款成功時同一交易標成已確認 */
   paymentReportId?: string;
+}
+
+/** 退費先問原因（#3434 R22）。`withdrawn`／`class_ended` 是已退班、已結束的多繳，由系統帶 */
+export type RefundReason =
+  'overpaid' | 'withdrawn' | 'class_ended' | 'sessions' | 'item' | 'mistake' | 'transfer';
+
+export interface RefundRequest {
+  reason: RefundReason;
+  enrollmentId?: string;
+  sessionIds?: string[];
+  /** 請假、缺席的堂勾了要寫原因：堂 id → 原因 */
+  sessionNotes?: Record<string, string>;
+  /** 堂數制：退幾堂 */
+  packCount?: number;
+  itemId?: string;
+}
+
+/** `attended` 出席、`future` 還沒上、`absent` 缺席、`on_leave` 請假、`open` 沒點名 */
+export type RefundSessionState = 'attended' | 'future' | 'absent' | 'on_leave' | 'open';
+
+export interface RefundOptions {
+  total: number;
+  netPaid: number;
+  overpaid: number;
+  enrollments: Array<{ id: string; studentName: string; className: string; pack: boolean }>;
+  enrollmentId: string | null;
+  ended: 'withdrawn' | 'class_ended' | null;
+  sessions: Array<{
+    id: string;
+    date: string;
+    startTime: string;
+    state: RefundSessionState;
+    /** 已經不收多少（null＝沒問過；0＝問過、照收） */
+    waivedAmount: number | null;
+    pickable: boolean;
+    defaultOn: boolean;
+    /** 之前決定不退 */
+    keptBefore: boolean;
+  }>;
+  pricingError: string | null;
+  packRemaining: number | null;
+  items: Array<{ id: string; type: 'misc' | 'meal'; label: string; amount: number }>;
+  actions: Array<{
+    id: string;
+    reason: RefundReason;
+    amount: number;
+    createdAt: string;
+    revokedAt: string | null;
+    /** 撤不了的原因（null＝可以撤） */
+    block: string | null;
+  }>;
+}
+
+export interface RefundPlan {
+  reason: RefundReason;
+  enrollmentId: string | null;
+  total: number;
+  netPaid: number;
+  /** 這次帳單減多少 */
+  lowerBy: number;
+  /** 這次退多少（0＝只減帳單） */
+  refund: number;
+  lines: Array<{ label: string; amount: number }>;
 }
 
 /** 同一位學生幾張一次收（#2651 N-9）：依到期日先後沖，每張各一筆收款 */
@@ -471,11 +533,53 @@ export class InvoicesService {
   }
 
   /**
-   * 收款與退費都走這支，差別只有 `kind`。回的是**整張帳單**（狀態已重新推導），
+   * 收款走這支（退費走 `refund()`）。回的是**整張帳單**（狀態已重新推導），
    * 收款時另帶這次轉正式的報名、完成的申請（#1778）
    */
   recordPayment(id: string, input: RecordPaymentInput): Observable<RecordPaymentResult> {
     return this.http.post<RecordPaymentResult>(`${this.endpoint}/${id}/payments`, input);
+  }
+
+  /** 退費視窗要的選項；`enrollmentId` 選了哪一班（多班時） */
+  refundOptions(id: string, enrollmentId?: string): Observable<{ data: RefundOptions }> {
+    return this.http.get<{ data: RefundOptions }>(`${this.endpoint}/${id}/refund-options`, {
+      params: enrollmentId ? { enrollmentId } : {},
+    });
+  }
+
+  previewRefund(id: string, request: RefundRequest): Observable<{ data: RefundPlan }> {
+    return this.http.post<{ data: RefundPlan }>(`${this.endpoint}/${id}/refunds/preview`, request);
+  }
+
+  /** 送出：寫「不收」、減帳單、有錢才記退費；回整張帳單 */
+  refund(
+    id: string,
+    input: RefundRequest & { method: PaymentMethod; paidAt?: string; note?: string },
+  ): Observable<{ data: Invoice; refund: RefundPlan }> {
+    return this.http.post<{ data: Invoice; refund: RefundPlan }>(
+      `${this.endpoint}/${id}/refunds`,
+      input,
+    );
+  }
+
+  /** 撤回最近一筆退費；`moneyReturned`＝錢已經給家長了（退費留著、家長要再繳） */
+  revokeRefund(
+    id: string,
+    actionId: string,
+    input: { moneyReturned: boolean; note: string },
+  ): Observable<{ data: Invoice }> {
+    return this.http.post<{ data: Invoice }>(
+      `${this.endpoint}/${id}/refunds/${actionId}/revoke`,
+      input,
+    );
+  }
+
+  /** 補收不收過的堂 */
+  recharge(
+    id: string,
+    input: { enrollmentId: string; sessionIds: string[]; note: string },
+  ): Observable<{ data: Invoice }> {
+    return this.http.post<{ data: Invoice }>(`${this.endpoint}/${id}/recharges`, input);
   }
 
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {

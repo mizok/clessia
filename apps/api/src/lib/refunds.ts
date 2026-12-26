@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
-import { checkRevoke, type RevokeBlock } from './refund-revoke';
+import { checkRevoke, REVOKE_BLOCK_MESSAGE } from './refund-revoke';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
 import {
@@ -619,7 +619,8 @@ export interface RefundOptions {
   readonly overpaid: number;
   readonly enrollments: ReadonlyArray<{
     readonly id: string;
-    readonly label: string;
+    readonly studentName: string;
+    readonly className: string;
     readonly pack: boolean;
   }>;
   readonly enrollmentId: string | null;
@@ -648,7 +649,8 @@ export interface RefundOptions {
     readonly amount: number;
     readonly createdAt: string;
     readonly revokedAt: string | null;
-    readonly block: RevokeBlock | null;
+    /** 撤不了的那句話（null＝可以撤；撤回過的也是 null，看 revokedAt） */
+    readonly block: string | null;
   }>;
 }
 
@@ -678,7 +680,7 @@ export async function refundOptions(
   );
   const enrollments = (
     ens as Array<{ id: string; student: string; class_name: string; pack: boolean }>
-  ).map((e) => ({ id: e.id, label: `${e.student}・${e.class_name}`, pack: e.pack }));
+  ).map((e) => ({ id: e.id, studentName: e.student, className: e.class_name, pack: e.pack }));
   const enrollmentId = input.enrollmentId ?? (enrollments.length === 1 ? enrollments[0]!.id : null);
   const ended = enrollmentId ? await endedAs(db, orgId, enrollmentId, input.today) : null;
   const picked = enrollments.find((e) => e.id === enrollmentId);
@@ -761,7 +763,10 @@ export async function refundOptions(
       amount: a.amount,
       createdAt: a.created_at,
       revokedAt: a.revoked_at,
-      block: 'block' in checked ? checked.block : null,
+      block:
+        'block' in checked && checked.block !== 'already-revoked' && checked.block !== 'not-found'
+          ? REVOKE_BLOCK_MESSAGE[checked.block]
+          : null,
     });
   }
   return {

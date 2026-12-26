@@ -18,9 +18,7 @@ const REPORT = {
   reportedAt: '2026-12-03T12:00:00Z',
 };
 
-async function mount(
-  o: { kind?: 'payment' | 'refund'; dismiss?: () => Observable<void>; items?: unknown[] } = {},
-) {
+async function mount(o: { dismiss?: () => Observable<void>; items?: unknown[] } = {}) {
   const recordPayment = vi.fn().mockReturnValue(of({ data: { id: 'inv-1', payments: [] } }));
   const dismissReport = vi.fn(o.dismiss ?? (() => of(undefined)));
   const add = vi.fn();
@@ -35,7 +33,6 @@ async function mount(
         provide: DynamicDialogConfig,
         useValue: {
           data: {
-            kind: o.kind ?? 'payment',
             invoice: {
               id: 'inv-1',
               studentName: '林小華',
@@ -75,7 +72,6 @@ describe('PaymentFormDialogComponent：家長回報已轉帳（R5-7）', () => {
     expect(block()).toBe('已帶入家長回報，收款後會標成已確認');
     click('記錄收款');
     expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {
-      kind: 'payment',
       amount: 2800,
       method: 'transfer',
       paidAt: '2026-12-04',
@@ -96,8 +92,6 @@ describe('PaymentFormDialogComponent：家長回報已轉帳（R5-7）', () => {
     const note = (el: HTMLElement) =>
       el.querySelector('[data-testid="pending-classes"]')?.textContent?.trim();
     expect(note((await mount({ items })).el)).toContain('數學A、英文B');
-    TestBed.resetTestingModule();
-    expect(note((await mount({ items, kind: 'refund' })).el)).toBeUndefined();
   });
 
   it('取消帶入 → 送出：回到原本的（尚欠、現金、沒備註），不帶 paymentReportId', async () => {
@@ -157,10 +151,5 @@ describe('PaymentFormDialogComponent：家長回報已轉帳（R5-7）', () => {
     expect(el.querySelector('[data-testid="parent-report-block"]')?.textContent).toContain(
       '沒有標成功，請再試一次',
     );
-  });
-
-  it('退費不畫那塊', async () => {
-    const { el } = await mount({ kind: 'refund' });
-    expect(el.querySelector('[data-testid="parent-report-block"]')).toBeNull();
   });
 });
