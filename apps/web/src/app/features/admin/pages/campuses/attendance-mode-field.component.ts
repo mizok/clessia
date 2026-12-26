@@ -39,7 +39,12 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
           {{ nowText() }}
         </p>
         @if (s.scheduled) {
-          <button type="button" [class]="button" [disabled]="busy()" (click)="cancelScheduled()">
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+            [disabled]="busy()"
+            (click)="cancelScheduled()"
+          >
             取消預約
           </button>
         }
@@ -47,7 +52,7 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
           <button
             type="button"
             data-part="mode-change"
-            [class]="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
             [disabled]="busy()"
             (click)="open()"
           >
@@ -58,7 +63,13 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
     } @else if (failed()) {
       <p class="m-0 text-base text-zinc-700" data-part="mode-failed">
         沒有讀到點名方式，可能是連線問題
-        <button type="button" [class]="button" (click)="load()">重試</button>
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+          (click)="load()"
+        >
+          重試
+        </button>
       </p>
     } @else {
       <p class="m-0 text-base text-zinc-600" data-part="mode-loading">讀取中…</p>
@@ -124,7 +135,12 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
           </div>
           <ng-container dialogFoot>
             <p class="form-dialog__why text-error-700" aria-live="polite">{{ error() }}</p>
-            <button type="button" [class]="button" [disabled]="busy()" (click)="close()">
+            <button
+              type="button"
+              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+              [disabled]="busy()"
+              (click)="close()"
+            >
               取消
             </button>
             <button
@@ -151,8 +167,6 @@ export class AttendanceModeFieldComponent {
   /** 切換、預約、取消成功：列表要重讀 */
   readonly changed = output<void>();
 
-  protected readonly button =
-    'inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9';
   protected readonly option =
     'flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-solid border-zinc-300 bg-white px-3 py-2 text-base font-semibold has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset has-disabled:cursor-not-allowed';
 

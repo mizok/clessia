@@ -425,6 +425,9 @@ run('分校切換點名方式（#3493）', () => {
     });
   });
 
+  // scope-contract: GET /api/campuses/:id/attendance-mode
+  // scope-contract: POST /api/campuses/:id/attendance-mode
+  // scope-contract: DELETE /api/campuses/:id/attendance-mode/scheduled
   it('權限、分校範圍、別的機構：讀寫都擋，資料不變', async () => {
     const before = await periods();
     const all = async () => [
@@ -435,8 +438,13 @@ run('分校切換點名方式（#3493）', () => {
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_org_settings');
     expect(await all()).toEqual([403, 403, 403]);
     ctx.permissions = [...PERMISSIONS];
-    ctx.scope = ['00000000-0000-4000-8000-000000000001'];
-    expect(await all()).toEqual([403, 403, 403]);
+    // 只管別校、一校都不管：都擋；只管這一校：看得到
+    for (const scope of [['00000000-0000-4000-8000-000000000001'], []]) {
+      ctx.scope = scope;
+      expect(await all()).toEqual([403, 403, 403]);
+    }
+    ctx.scope = [fx.campus];
+    expect((await call('GET', base())).status).toBe(200);
     ctx.scope = null;
     const mine = ctx.orgId;
     const stranger = await one(
