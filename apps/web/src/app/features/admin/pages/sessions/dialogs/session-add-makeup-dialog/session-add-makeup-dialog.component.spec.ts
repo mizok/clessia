@@ -1,3 +1,4 @@
+import { format } from 'date-fns';
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -49,6 +50,18 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
     c.form.patchValue({ date: new Date(2026, 9, 9) });
     return { fixture, c, sessions, ref };
   }
+
+  // R34（#3371）：台北 4/15 00:30，UTC 還是 4/14
+  it('台灣剛跨日：最早能選的是台灣的今天，不是裝置的昨天', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-04-14T16:30:00Z'));
+      const { minDate } = setup().fixture.componentInstance as unknown as { minDate: Date };
+      expect(format(minDate, 'yyyy-MM-dd')).toBe('2026-04-15');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('寫出補的是哪堂；時段、老師、原因預設沿用停課那堂', () => {
     const { fixture } = setup();
