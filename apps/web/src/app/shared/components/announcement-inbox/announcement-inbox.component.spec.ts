@@ -154,6 +154,12 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
     }
   });
 
+  // #3276：到班通知與取消的更正都標「到班」
+  it('到班通知標「到班」', async () => {
+    await setup([], [notification({ kind: 'arrival_notice', title: '王小明 到班了' })]);
+    expect(items().map((i) => i.label)).toEqual(['到班']);
+  });
+
   it('顯示未讀數', async () => {
     await setup([
       announcement({ id: 'a', isRead: false }),
