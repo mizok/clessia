@@ -24,7 +24,7 @@ import { getAuth } from '../lib/get-auth';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { classEndedError } from '../lib/session-roster';
+import { CLASS_INACTIVE_ERROR, classEndedError } from '../lib/session-roster';
 import { scheduleTrial, unscheduleTrial } from '../lib/trial-schedule';
 import { checkEnrollmentPreconditions } from './enrollments/validation';
 
@@ -672,6 +672,8 @@ app.openapi(
         return c.json({ error: '這筆申請已經不是待審核', code: 'NOT_APPROVABLE' }, 409);
       case 'class-ended':
         return c.json(classEndedError(r.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'class-full':
         return c.json({ error: '這班已額滿', code: 'CLASS_FULL' }, 409);
       case 'already-enrolled':
@@ -873,6 +875,8 @@ app.openapi(
         return c.json({ error: '這個班不是這門課的班，請重新選班', code: 'CLASS_MISMATCH' }, 400);
       case 'class-ended':
         return c.json(classEndedError(r.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'session-mismatch':
         return c.json(
           {

@@ -14,6 +14,8 @@ import { buildSessionGenerationPlan } from '../domain/session-assignment/session
  * 4. 舊段已產生、日期 ≥ X 的課堂（Q2，計畫席 10-23）：
  *    - **沒有任何資料的**刪掉，再依新段在同一段日期裡重產（到舊段最後一堂為止）
  *    - 有資料的（見 `KeptReason`）保留，列給行政用「批次改時間」處理 —— 不默默刪有資料的課堂
+ *    - 放假日沒有存下來（產生課堂時排除的，只看得出那天沒有課）。所以星期沒換時，預設只重排
+ *      「刪掉的那幾天」；沒課的日子、舊課還留著的日子都不排。行政給了 `excludeDates` 就只看它（#3482）
  *
  * `dryRun`＝整段照跑再 ROLLBACK：預覽跟真的送出是同一份 SQL，撞約束也在預覽就看得到。
  */
@@ -25,6 +27,13 @@ export interface KeptSession {
   readonly sessionDate: string;
   readonly startTime: string;
   readonly reasons: KeptReason[];
+}
+
+/** 重排會碰到的一天；`skipReason` 有值＝預設不排 */
+export interface SplitDate {
+  readonly sessionDate: string;
+  /** `no_session`：那天原本就沒有課（放假日）；`kept`：那天的舊課有資料、會留著 */
+  readonly skipReason: 'no_session' | 'kept' | null;
 }
 
 export interface ScheduleSplitInput {
@@ -39,6 +48,8 @@ export interface ScheduleSplitInput {
   readonly teacherId: string | null;
   readonly classroomId: string | null;
   readonly createdBy: string | null;
+  /** 不要排課的日子；不給＝照 `SplitDate.skipReason` 的預設 */
+  readonly excludeDates?: readonly string[];
   readonly dryRun: boolean;
 }
 
@@ -58,6 +69,8 @@ export type ScheduleSplitOutcome =
       readonly createdCount: number;
       /** 重產出來的課堂（補發請假通知用，#3307）；dryRun 時已回滾 */
       readonly createdIds: readonly string[];
+      /** 重排範圍內新時段碰到的每一天，含預設不排與被排除的 */
+      readonly dates: readonly SplitDate[];
       readonly kept: KeptSession[];
     };
 
@@ -89,10 +102,11 @@ export async function splitSchedule(
 
       // schedules 沒有 org_id：org 條件靠父班級（同 c1 #966 B2）
       const { rows: olds } = await db.query<{
+        weekday: number;
         effective_from: string;
         effective_to: string | null;
       }>(
-        `SELECT s.effective_from::text, s.effective_to::text FROM schedules s
+        `SELECT s.weekday, s.effective_from::text, s.effective_to::text FROM schedules s
          JOIN classes c ON c.id = s.class_id AND c.org_id = $2
          WHERE s.id = $3 AND s.class_id = $1 FOR UPDATE OF s`,
         [classId, orgId, scheduleId],
@@ -163,6 +177,7 @@ export async function splitSchedule(
       const kept: KeptSession[] = [];
       const removable: string[] = [];
       const removableEvents: string[] = [];
+      const removedDates = new Set<string>();
       for (const r of affected) {
         const reasons: KeptReason[] = [];
         if (r.status !== 'scheduled') reasons.push('status');
@@ -174,6 +189,7 @@ export async function splitSchedule(
           kept.push({ id: r.id, sessionDate: r.session_date, startTime: r.start_time, reasons });
         } else {
           removable.push(r.id);
+          removedDates.add(r.session_date);
           if (r.event_id) removableEvents.push(r.event_id);
         }
       }
@@ -198,6 +214,7 @@ export async function splitSchedule(
 
       // 重產到舊段最後一堂為止：原本排到哪天，新段就接到哪天；舊段一堂都沒產生過就不替使用者產
       let createdIds: string[] = [];
+      let dates: SplitDate[] = [];
       const horizon = affected.at(-1)?.session_date;
       if (horizon && removable.length > 0) {
         const { rows: existing } = await db.query<{ session_date: string; start_time: string }>(
@@ -226,9 +243,25 @@ export async function splitSchedule(
           existingKeys: new Set(existing.map((s) => `${s.session_date}|${s.start_time}`)),
           excludeDates: new Set(),
         });
-        if (plan.toInsert.length > 0) {
-          const col = <K extends keyof (typeof plan.toInsert)[number]>(k: K) =>
-            plan.toInsert.map((r) => r[k]);
+        const keptDates = new Set(kept.map((k) => k.sessionDate));
+        // 換了星期就沒有原本的日子可以對照，全部列出來讓行政自己挑
+        const sameWeekday = input.weekday === old.weekday;
+        dates = plan.toInsert.map(({ session_date: sessionDate }) => ({
+          sessionDate,
+          skipReason:
+            !sameWeekday || removedDates.has(sessionDate)
+              ? null
+              : keptDates.has(sessionDate)
+                ? 'kept'
+                : 'no_session',
+        }));
+        const skipped = new Set(
+          input.excludeDates ?? dates.filter((d) => d.skipReason).map((d) => d.sessionDate),
+        );
+        const toInsert = plan.toInsert.filter((r) => !skipped.has(r.session_date));
+        if (toInsert.length > 0) {
+          const col = <K extends keyof (typeof toInsert)[number]>(k: K) =>
+            toInsert.map((r) => r[k]);
           const { rows: created } = await db.query<{ id: string }>(
             `INSERT INTO sessions (org_id, class_id, schedule_id, session_date, start_time, end_time,
                                    teacher_id, created_by, status, assignment_status)
@@ -242,7 +275,7 @@ export async function splitSchedule(
               newScheduleId,
               input.teacherId,
               input.createdBy,
-              plan.toInsert[0]!.assignment_status,
+              toInsert[0]!.assignment_status,
               col('session_date'),
               col('start_time'),
               col('end_time'),
@@ -259,6 +292,7 @@ export async function splitSchedule(
         removedCount: removable.length,
         createdCount: createdIds.length,
         createdIds,
+        dates,
         kept,
       } as const;
       if (input.dryRun) throw new DryRunRollback(outcome);

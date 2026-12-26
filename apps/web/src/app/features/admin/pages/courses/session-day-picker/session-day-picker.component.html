@@ -1,0 +1,40 @@
+<div class="flex flex-col gap-2">
+  <p class="m-0 text-md font-semibold text-zinc-700" id="session-day-picker-label">
+    {{ heading() }}
+  </p>
+  @if (summary(); as s) {
+    <p class="m-0 text-sm text-zinc-600" data-testid="gen-calendar-summary">{{ s }}</p>
+  }
+  <div
+    class="max-h-60 overflow-auto rounded-md bg-zinc-50 p-2 shadow-[inset_0_0_0_1px_var(--zinc-200)]"
+    role="group"
+    aria-labelledby="session-day-picker-label"
+  >
+    @for (day of days(); track day.date) {
+      <label
+        class="flex min-h-11 cursor-pointer items-center gap-2 px-2 text-base tabular-nums has-[input:not(:checked)]:text-zinc-500 has-[input:not(:checked)]:line-through wide:min-h-9"
+      >
+        <input
+          type="checkbox"
+          class="size-[18px] shrink-0 accent-zinc-900"
+          [checked]="!excluded().has(day.date)"
+          (change)="toggle(day.date, $any($event.target).checked)"
+        />
+        <span class="min-w-0 py-1">
+          {{ day.label }}
+          @if (day.hint) {
+            <!-- inline-block：原因不跟著日期一起被劃掉 -->
+            <span class="inline-block text-sm text-zinc-600" data-part="day-hint">{{
+              day.hint
+            }}</span>
+          }
+          @for (mark of day.marks; track mark) {
+            <span class="block text-sm text-zinc-600" data-part="gen-calendar-mark">{{
+              mark
+            }}</span>
+          }
+        </span>
+      </label>
+    }
+  </div>
+</div>
