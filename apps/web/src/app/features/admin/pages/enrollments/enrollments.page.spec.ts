@@ -22,8 +22,8 @@ import { StudentsService } from '@core/students.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 
 import { EnrollmentsPage } from './enrollments.page';
+import { WithdrawDialogComponent } from './withdraw-dialog/withdraw-dialog.component';
 import { EnrollmentBillingDialogComponent } from '../courses/class-detail/enrollment-billing-dialog/enrollment-billing-dialog.component';
-import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
 
 function enrollment(overrides: Partial<Enrollment> = {}): Enrollment {
@@ -60,20 +60,18 @@ function enrollment(overrides: Partial<Enrollment> = {}): Enrollment {
 }
 
 /** 報名入口依 manage_students 畫不畫（#2924 A3） */
-let permissions = ['manage_students'];
+let permissions = ['manage_students', 'manage_finance'];
 const authStub = { hasPermission: (p: string) => permissions.includes(p) };
 
 describe('EnrollmentsPage', () => {
   afterEach(() => {
-    permissions = ['manage_students'];
+    permissions = ['manage_students', 'manage_finance'];
   });
 
   let fixture: ComponentFixture<EnrollmentsPage>;
   let component: EnrollmentsPage;
 
   const listMock = vi.fn();
-  const updateStatusMock = vi.fn();
-  const withdrawalTodayMock = vi.fn(() => of({ data: { upcoming: ['17:00'] } }));
   const messageAdd = vi.fn();
   /**
    * 列的事件歸類與「已結束」看伺服器時鐘的台北今天。刻意釘在離真實日期很遠的一天：
@@ -141,8 +139,6 @@ describe('EnrollmentsPage', () => {
           useValue: {
             list: listMock,
             getEventCounts: countsMock,
-            updateStatus: updateStatusMock,
-            withdrawalToday: withdrawalTodayMock,
           },
         },
         { provide: MessageService, useValue: { add: messageAdd } },
@@ -1008,10 +1004,10 @@ describe('EnrollmentsPage', () => {
     // 元件自己 provide DialogService（遮蔽 TestBed），spy 要掛在元件的 injector 上
     const dialogOpen = () => vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
 
-    it('進行中的報名：計費設定／終止報名／到班級詳情；點 ⋯ 不會觸發整列導頁', async () => {
+    it('進行中的報名：計費設定／退班／到班級詳情；點 ⋯ 不會觸發整列導頁', async () => {
       await setup();
       openMenu();
-      expect(items().map((i) => i.label)).toEqual(['計費設定', '終止報名', '到班級詳情']);
+      expect(items().map((i) => i.label)).toEqual(['計費設定', '退班', '到班級詳情']);
       expect(navigateMock).not.toHaveBeenCalled();
     });
 
@@ -1034,34 +1030,32 @@ describe('EnrollmentsPage', () => {
       expect(listMock).toHaveBeenCalled();
     });
 
-    it('終止報名：填了原因才寫 withdrawal，走既有的 PATCH status', async () => {
+    it('退班：開共用的退班視窗，退成了提示並回第一頁重抓；關掉不動（#3300）', async () => {
       await setup();
-      const open = dialogOpen().mockReturnValue({
-        onClose: of({ notes: '搬家', choice: 'finish' }),
-      } as never);
-      updateStatusMock.mockReturnValue(of({ data: enrollment({ status: 'withdrawal' }) }));
-      openMenu();
-      items()[1].command!();
+      const open = dialogOpen();
+      const withdraw = (result: unknown) => {
+        open.mockReturnValueOnce({ onClose: of(result) } as never);
+        openMenu();
+        listMock.mockClear();
+        items().find((i) => i.label === '退班')!.command!();
+        return listMock.mock.calls.length;
+      };
+      expect(withdraw(undefined)).toBe(0);
       expect(open).toHaveBeenCalledWith(
-        ConfirmDialogComponent,
-        expect.objectContaining({
-          data: expect.objectContaining({
-            requireNotes: true,
-            choice: expect.objectContaining({ label: '今天 17:00 的課還沒開始' }),
-          }),
-        }),
+        WithdrawDialogComponent,
+        expect.objectContaining({ data: { enrollment: expect.objectContaining({ id: 'enr-1' }) } }),
       );
-      expect(updateStatusMock).toHaveBeenCalledWith('enr-1', 'withdrawal', '搬家', true);
-      expect(messageAdd).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }));
+      expect(withdraw({ due: 0, refund: 0 })).toBeGreaterThan(0);
+      expect(messageAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '已退班', detail: '陳大同・國二數學 A' }),
+      );
     });
 
-    it('終止報名按取消：不寫', async () => {
+    it('沒有財務管理權限：看不到「退班」（R23）', async () => {
+      permissions = ['manage_students'];
       await setup();
-      dialogOpen().mockReturnValue({ onClose: of(false) } as never);
-      updateStatusMock.mockClear();
       openMenu();
-      items()[1].command!();
-      expect(updateStatusMock).not.toHaveBeenCalled();
+      expect(items().map((i) => i.label)).toEqual(['計費設定', '到班級詳情']);
     });
   });
 

@@ -222,7 +222,7 @@ export function createChildDb(
      * - pool 是 `createChildDb` 收的（同 `createLeave`）：家長端 route 不碰原始連線（A19）。沒有 pool → `failed`
      */
     /**
-     * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂（堂數包 `purchased_count` 加總，跟管理端
+     * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂、退班收回幾堂（堂數包加總，跟管理端
      * `routes/session-packs.ts` 同口徑）與算剩幾堂要數的狀態（`attendanceStatusesViaSql`，跟管理端同一支，#3383）。
      * 扣不扣由呼叫端交給 `remainingSessions`，規則不在這裡。
      *
@@ -234,10 +234,13 @@ export function createChildDb(
       studentId: string,
       enrollments: ReadonlyArray<{ readonly id: string; readonly classId: string }>,
     ): Promise<{
-      rows: Map<string, { purchased: number; statuses: AttendanceStatus[] }>;
+      rows: Map<string, { purchased: number; released: number; statuses: AttendanceStatus[] }>;
       error: unknown;
     }> {
-      const rows = new Map<string, { purchased: number; statuses: AttendanceStatus[] }>();
+      const rows = new Map<
+        string,
+        { purchased: number; released: number; statuses: AttendanceStatus[] }
+      >();
       if (enrollments.length === 0) return { rows, error: null };
       // 兩種擋法分開寫（#3382 退件：合在一起看不出是哪一個）
       if (!writableIds.includes(studentId)) {
@@ -246,28 +249,29 @@ export function createChildDb(
       if (!pool) return { rows, error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
       try {
         const { rows: packs } = await pool.query(
-          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased
+          `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
+                  coalesce(sum(sp.released_count), 0)::int as released
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
             where e.org_id = $1 and e.student_id = $2 and e.id = any($3::uuid[])
             group by e.id`,
           [orgId, studentId, enrollments.map((e) => e.id)],
         );
-        const purchased = new Map(
-          (packs as Array<{ enrollment_id: string; purchased: number }>).map((r) => [
-            r.enrollment_id,
-            r.purchased,
-          ]),
+        const counts = new Map(
+          (packs as Array<{ enrollment_id: string; purchased: number; released: number }>).map(
+            (r) => [r.enrollment_id, { purchased: r.purchased, released: r.released }],
+          ),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
-          if (!purchased.has(e.id)) continue;
+          const count = counts.get(e.id);
+          if (!count) continue;
           const statuses = await attendanceStatusesViaSql(pool, {
             orgId,
             classId: e.classId,
             studentId,
           });
-          rows.set(e.id, { purchased: purchased.get(e.id)!, statuses });
+          rows.set(e.id, { ...count, statuses });
         }
         return { rows, error: null };
       } catch (error) {
