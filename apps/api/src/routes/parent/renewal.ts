@@ -169,7 +169,7 @@ app.openapi(
     const { data: enrollmentRows, error: enrollmentError } = await childDb
       .from('enrollments', 'student_id')
       .select(
-        'id, class_id, effective_from, effective_to, last_day_until, created_at, agreed_amount, fee_templates(amount)',
+        'id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, fee_templates(amount)',
       )
       .eq('student_id', childId)
       .eq('status', 'active')
@@ -256,14 +256,14 @@ app.openapi(
           full,
           { start: nextPeriod.startDate, end: nextPeriod.endDate },
           {
-            from: enrollment['effective_from'] as string,
+            from: enrollment['billable_from'] as string,
             to: (enrollment['effective_to'] as string | null) ?? null,
           },
           basis === 'sessions'
             ? sessionCounts(
                 sessionsOf.get(enrollment['class_id'] as string) ?? [],
                 {
-                  effectiveFrom: enrollment['effective_from'] as string,
+                  effectiveFrom: enrollment['billable_from'] as string,
                   effectiveTo: (enrollment['effective_to'] as string | null) ?? null,
                   lastDayUntil: (enrollment['last_day_until'] as string | null) ?? null,
                   createdAt: enrollment['created_at'] as string,

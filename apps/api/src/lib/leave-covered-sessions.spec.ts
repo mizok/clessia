@@ -14,8 +14,7 @@ const row = (over: Partial<CoveredSessionCandidate>): CoveredSessionCandidate =>
   effective_from: '2026-01-01',
   effective_to: null,
   last_day_until: null,
-  enrollment_status: 'active',
-  status_changed_at: null,
+  enrollment_pauses: [],
   ...over,
 });
 const window = {
@@ -37,6 +36,14 @@ describe('coveredSessionsOf（#1314 LV2）', () => {
       row({ session_id: 'a', start_time: '11:00:00', end_time: '12:00:00' }),
       row({ session_id: 'x', start_time: '11:00:00', status: 'cancelled' }),
       row({ session_id: 'y', start_time: '11:00:00', effective_to: '2026-06-03' }),
+      // 12:00 停權：13:00 才下課的那堂已經不算他的（#3402）
+      row({
+        session_id: 'z',
+        start_time: '11:00:00',
+        enrollment_pauses: [
+          { kind: 'suspended', started_at: '2026-06-04T12:00:00+08:00', ended_at: null },
+        ],
+      }),
     ]);
     expect(got).toEqual([
       { id: 'a', date: '2026-06-04', startTime: '11:00', endTime: '12:00', className: 'A 班' },

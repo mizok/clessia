@@ -18,6 +18,29 @@ const NOT_OWN_TRIAL_SQL = `not exists (
      and tr.student_id = $3::uuid
      and tr.status in ('scheduled', 'completed'))`;
 
+interface PackScope {
+  readonly orgId: string;
+  readonly classId: string;
+  readonly studentId: string;
+  /** 改成堂數制的起算日（#3373）：之前照月繳或期繳上的課不扣堂。null＝從頭算 */
+  readonly since: string | null;
+  /** 只算到這天；`before` 有給時，那天只算這時刻之前開始的課（退班，#3300） */
+  readonly until?: { readonly date: string; readonly before: string | null };
+}
+
+/** `s` 這堂在要算的範圍裡。有紀錄、沒紀錄的兩支都要帶 */
+const IN_SCOPE_SQL = `($6::date is null or s.session_date >= $6::date)
+  and ($4::date is null or s.session_date < $4::date
+  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))`;
+const scopeParams = (p: PackScope) => [
+  p.orgId,
+  p.classId,
+  p.studentId,
+  p.until?.date ?? null,
+  p.until?.before ?? null,
+  p.since,
+];
+
 /**
  * 堂數帳「這個學生在這個班、沒停課的課堂上有哪些出勤」，改走 pg（#1928）。
  *
@@ -32,25 +55,6 @@ const NOT_OWN_TRIAL_SQL = `not exists (
  *
  * 失敗一律丟例外，呼叫端回 500。
  */
-interface PackScope {
-  readonly orgId: string;
-  readonly classId: string;
-  readonly studentId: string;
-  /** 只算到這天；`before` 有給時，那天只算這時刻之前開始的課（退班，#3300） */
-  readonly until?: { readonly date: string; readonly before: string | null };
-}
-
-/** `s` 這堂在要算的範圍裡。有紀錄、沒紀錄的兩支都要帶 */
-const IN_SCOPE_SQL = `($4::date is null or s.session_date < $4::date
-  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))`;
-const scopeParams = (p: PackScope) => [
-  p.orgId,
-  p.classId,
-  p.studentId,
-  p.until?.date ?? null,
-  p.until?.before ?? null,
-];
-
 export async function attendanceStatusesViaSql(
   db: Queryable,
   p: PackScope,

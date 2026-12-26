@@ -7,6 +7,8 @@
 // scope-contract: GET /api/enrollments/:id/withdrawal
 // scope-contract: POST /api/enrollments/:id/withdrawal
 // scope-contract: POST /api/enrollments/batch-match
+// scope-contract: GET /api/enrollments/:id/suspension
+// scope-contract: POST /api/enrollments/:id/suspension
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -170,8 +172,8 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
   };
   const row = async (id: string) =>
     (
-      await q<{ agreed_amount: number; status: string }>(
-        'select agreed_amount::int as agreed_amount, status from enrollments where id = $1',
+      await q<{ notes: string | null; status: string }>(
+        'select notes, status from enrollments where id = $1',
         [id],
       )
     )[0];
@@ -205,30 +207,39 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     expect((await call('c1', 'GET', `/event-counts?campusId=${fx.c2}`)).status).toBe(403);
   });
 
-  it('PATCH /:id：受限 C1 改 C2 的報名 → 404、議價不變；空範圍連 C1 的也改不了；C1 的照常', async () => {
-    expect((await call('c1', 'PATCH', `/${fx.eX}`, { agreedAmount: 1 })).status).toBe(404);
-    expect((await row(fx.eX))!.agreed_amount).toBe(1000);
+  it('PATCH /:id：受限 C1 改 C2 的報名 → 404、備註不變；空範圍連 C1 的也改不了；C1 的照常', async () => {
+    expect((await call('c1', 'PATCH', `/${fx.eX}`, { notes: '備註' })).status).toBe(404);
+    expect((await row(fx.eX))!.notes).toBeNull();
 
-    expect((await call('none', 'PATCH', `/${fx.eA}`, { agreedAmount: 1 })).status).toBe(404);
-    expect((await row(fx.eA))!.agreed_amount).toBe(1000);
+    expect((await call('none', 'PATCH', `/${fx.eA}`, { notes: '備註' })).status).toBe(404);
+    expect((await row(fx.eA))!.notes).toBeNull();
 
-    expect((await call('c1', 'PATCH', `/${fx.eA}`, { agreedAmount: 900 })).status).toBe(200);
-    expect((await row(fx.eA))!.agreed_amount).toBe(900);
+    expect((await call('c1', 'PATCH', `/${fx.eA}`, { notes: '備註' })).status).toBe(200);
+    expect((await row(fx.eA))!.notes).toBe('備註');
   });
 
-  it('PATCH /:id/status：受限 C1 停 C2 的報名 → 404、仍是 active；C1 的照常', async () => {
-    const suspend = { status: 'suspended', notes: '契約' };
-    expect((await call('c1', 'PATCH', `/${fx.eX}/status`, suspend)).status).toBe(404);
+  it('POST /:id/suspension：受限 C1 停 C2 的報名 → 404、仍是 active；C1 的照常', async () => {
+    const suspend = { reason: '契約' };
+    expect((await call('c1', 'POST', `/${fx.eX}/suspension`, suspend)).status).toBe(404);
     expect((await row(fx.eX))!.status).toBe('active');
 
-    expect((await call('none', 'PATCH', `/${fx.eA}/status`, suspend)).status).toBe(404);
+    expect((await call('none', 'POST', `/${fx.eA}/suspension`, suspend)).status).toBe(404);
     expect((await row(fx.eA))!.status).toBe('active');
 
-    expect((await call('c1', 'PATCH', `/${fx.eA}/status`, suspend)).status).toBe(200);
+    expect((await call('c1', 'POST', `/${fx.eA}/suspension`, suspend)).status).toBe(200);
     expect((await row(fx.eA))!.status).toBe('suspended');
+
+    // 恢復也看範圍
+    await pool!.query("update enrollments set status = 'suspended' where id = $1", [fx.eX]);
+    const back = { status: 'active' };
+    expect((await call('c1', 'PATCH', `/${fx.eX}/status`, back)).status).toBe(404);
+    expect((await row(fx.eX))!.status).toBe('suspended');
+    expect((await call('c1', 'PATCH', `/${fx.eA}/status`, back)).status).toBe(200);
+    expect((await row(fx.eA))!.status).toBe('active');
+    await pool!.query("update enrollments set status = 'active' where id = $1", [fx.eX]);
   });
 
-  it.each(['removal', 'withdrawal'])(
+  it.each(['removal', 'withdrawal', 'suspension'])(
     'GET /:id/%s：受限 C1、空範圍問 C2 的報名 → 404；自己的與不受限 200',
     async (tail) => {
       const path = `/${fx.eX2}/${tail}`;

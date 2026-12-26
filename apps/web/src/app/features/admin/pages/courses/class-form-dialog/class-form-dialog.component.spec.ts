@@ -1,3 +1,4 @@
+import { EnrollmentsService } from '@core/enrollments.service';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, of, throwError } from 'rxjs';
@@ -31,6 +32,7 @@ describe('ClassFormDialogComponent', () => {
   let canManageFinance = false;
   let feeTemplatesMock: { list: ReturnType<typeof vi.fn> };
 
+  const enrollmentsMock = { list: vi.fn() };
   let campusesMock: { listClassrooms: ReturnType<typeof vi.fn> };
   beforeEach(async () => {
     campusesMock = {
@@ -102,6 +104,7 @@ describe('ClassFormDialogComponent', () => {
         },
         { provide: FeeTemplatesService, useValue: feeTemplatesMock },
         { provide: CampusesService, useValue: campusesMock },
+        { provide: EnrollmentsService, useValue: enrollmentsMock },
         {
           provide: DynamicDialogConfig,
           useValue: {
@@ -1053,6 +1056,47 @@ describe('ClassFormDialogComponent', () => {
   });
 
   // #2110／#2115 二讀：日期下限原本只有 [min] 提示
+  it('改結束日期時提醒有人預定退班（#3405）：改回原值就收起來，只問一次；沒人預定不寫', () => {
+    const edit = (days: string[]) => {
+      enrollmentsMock.list.mockReset().mockReturnValue(
+        of({
+          data: [
+            { scheduledWithdrawal: null },
+            ...days.map((lastDay) => ({ scheduledWithdrawal: { lastDay, reason: 'x' } })),
+          ],
+        }),
+      );
+      TestBed.inject(DynamicDialogConfig).data.cls = {
+        id: 'class-1',
+        name: '班',
+        maxStudents: 20,
+        nextClassId: null,
+        startDate: '2099-01-01',
+        endDate: '2099-06-30',
+        gradeLevels: [],
+        schedules: [],
+      };
+      fixture = TestBed.createComponent(ClassFormDialogComponent);
+      fixture.detectChanges();
+      return (date: string) => {
+        const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+          '#class-end',
+        )!;
+        input.value = date;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        return (fixture.nativeElement as HTMLElement).textContent!;
+      };
+    };
+    const change = edit(['2099-03-31', '2099-01-31']);
+    expect(enrollmentsMock.list).not.toHaveBeenCalled();
+    expect(change('2099-02-28')).toContain('這班有 2 位預定退班（最晚上到 3/31），日期不會跟著改');
+    expect(change('2099-06-30')).not.toContain('預定退班');
+    expect(change('2099-05-31')).toContain('預定退班');
+    expect(enrollmentsMock.list).toHaveBeenCalledTimes(1);
+    expect(edit([])('2099-02-28')).not.toContain('預定退班');
+  });
+
   describe('日期下限', () => {
     const msg = () => (component as any).formValidationMessage();
     beforeEach(() =>

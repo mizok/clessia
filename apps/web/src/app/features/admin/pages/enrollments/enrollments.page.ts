@@ -47,6 +47,7 @@ import {
 import {
   EVENT_LABELS,
   leftNote,
+  scheduledText,
   statusLabel,
   toEnrollmentEvent,
   type EnrollmentEvent,
@@ -122,7 +123,8 @@ export class EnrollmentsPage {
 
   private readonly enrollmentsService = inject(EnrollmentsService);
   /** 報名 API 要 manage_students（#2924 A3）：沒有就不畫「直接報名」 */
-  protected readonly canEnroll = inject(AuthService).hasPermission('manage_students');
+  private readonly auth = inject(AuthService);
+  protected readonly canEnroll = this.auth.hasPermission('manage_students');
   /** 手機（<640）搜尋那一行的 ⋯（#3157 手機減法：直接報名折）；桌機是工具列那顆，見模板 */
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly mobilePageMenuItems: MenuItem[] = [
@@ -157,16 +159,26 @@ export class EnrollmentsPage {
       },
     };
     // 退班／作廢是終態，API 會擋（TERMINAL_STATE），不給按
-    if (['withdrawal', 'void'].includes(e.status)) return [toClass];
+    if (['withdrawal', 'void'].includes(e.status)) {
+      // 預定的那天過了、自動退班的：帳還沒算（#3405）
+      return e.status === 'withdrawal' && e.scheduledWithdrawal && this.canManageMoney
+        ? [{ label: '算退班的帳', command: () => this.withdraw(e) }, toClass]
+        : [toClass];
+    }
     return [
-      { label: '計費設定', command: () => this.openBillingDialog(e) },
-      // 退班會動到帳單，要財務管理，沒有的看不到（R23）
-      ...(this.canManageMoney ? [{ label: '退班', command: () => this.withdraw(e) }] : []),
+      // 計費設定、退班都動到帳單：沒有財務管理的看不到（R36、R23）
+      ...(this.canManageMoney
+        ? [
+            { label: '計費設定', command: () => this.openBillingDialog(e) },
+            { label: '退班', command: () => this.withdraw(e) },
+          ]
+        : []),
       toClass,
     ];
   });
 
   protected readonly EVENT_LABELS = EVENT_LABELS;
+  protected readonly scheduledText = scheduledText;
   /** 事件 pill 只用字＋細框，不用底色塊（A6：新報名黑框、退班紅、停權／作廢灰）。完整 class 字串，Tailwind 才掃得到 */
   protected readonly PILL_CLASS: Record<EnrollmentEvent['kind'], string> = {
     joined: 'text-zinc-900 ring-[1.5px] ring-zinc-900',

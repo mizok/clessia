@@ -25,6 +25,8 @@ export interface DailyCheckinConfirmation extends DailyCheckin {
   alreadyCheckedIn: boolean;
   /** 老師先標了到班、這次掃碼改成掃碼紀錄（#2708）；`checkedInAt` 仍是老師標的那一刻 */
   upgradedFromManual?: boolean;
+  /** 有待繳費的報名，請他上課前到櫃檯（R38，#3376）；只有掃碼會是 true */
+  seeCounter?: boolean;
   /** 分校層級的出勤模式。課堂模式只記到班，出席由老師點名 */
   attendanceMode: 'daily_checkin' | 'per_session';
   /** 當天有在籍、沒停課的課堂，依開始時間排序 */

@@ -314,12 +314,15 @@ async function packCandidates(
 ) {
   const { rows } = await db.query(
     `select sp.id, sp.purchased_count, sp.released_count, sp.invoice_item_id, ii.amount::int as amount,
-            e.class_id, e.student_id, c.leave_deducts_session
+            e.class_id, e.student_id, c.leave_deducts_session,
+            case when e.billing_mode = 'session_pack' then e.billing_from::text end as pack_since
        from public.session_packs sp
        join public.enrollments e on e.id = sp.enrollment_id
        join public.classes c on c.id = e.class_id
        left join public.invoice_items ii on ii.id = sp.invoice_item_id
       where sp.org_id = $1::uuid and sp.enrollment_id = $2::uuid
+        -- 改成月繳、期繳時收掉的舊包不算（#3373）
+        and (sp.closed_on is null or sp.closed_on > (now() at time zone 'Asia/Taipei')::date)
       order by sp.purchased_at, sp.created_at, sp.id`,
     [orgId, enrollmentId],
   );
@@ -332,6 +335,7 @@ async function packCandidates(
     class_id: string;
     student_id: string;
     leave_deducts_session: boolean;
+    pack_since: string | null;
   }>;
   const mine = packs.filter((p) => p.amount !== null);
   if (mine.length === 0) return null;
@@ -340,6 +344,7 @@ async function packCandidates(
     orgId,
     classId: first.class_id,
     studentId: first.student_id,
+    since: first.pack_since,
   });
   // 先買的先用：用掉的從最早那包扣起，剩下的從最後買的那包收回
   let used = countDeductedSessions(statuses, first.leave_deducts_session);

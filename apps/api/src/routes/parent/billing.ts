@@ -378,7 +378,7 @@ app.openapi(
       childDb
         .from('enrollments', 'student_id')
         .select(
-          'id, class_id, status, billing_mode, effective_from, effective_to, classes(name, leave_deducts_session)',
+          'id, class_id, status, billing_mode, billing_from, effective_from, effective_to, classes(name, leave_deducts_session)',
         )
         .eq('student_id', childId)
         .in('status', ['active', 'withdrawal', 'pending_payment']),
@@ -471,6 +471,7 @@ app.openapi(
       class_id: string;
       status: string;
       billing_mode: 'monthly' | 'period' | 'session_pack' | null;
+      billing_from: string | null;
       effective_from: string;
       effective_to: string | null;
       classes: { name: string; leave_deducts_session: boolean } | null;
@@ -488,7 +489,9 @@ app.openapi(
           a.effective_from.localeCompare(b.effective_from) ||
           (a.classes?.name ?? '').localeCompare(b.classes?.name ?? ''),
       );
-    const packEnrollments = current.filter((e) => e.billing_mode === 'session_pack');
+    // 換了計費方式、還沒到起算日（#3373）：這段時間照舊，不能先寫成新方式「已繳 0 元」
+    const notYet = (e: LineRow) => e.billing_from !== null && e.billing_from > today;
+    const packEnrollments = current.filter((e) => e.billing_mode === 'session_pack' || notYet(e));
     const balances = packEnrollments.length
       ? await childDb.sessionPackBalances(
           childId,
@@ -500,25 +503,36 @@ app.openapi(
       return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
     }
     const month = today.slice(0, 7);
+    const modeNow = (e: LineRow) => {
+      if (!notYet(e)) return e.billing_mode!;
+      const billed = (hit: (item: InvoiceResponse['items'][number]) => boolean) =>
+        allInvoices.some(
+          (i) => i.status !== 'void' && i.items.some((x) => x.enrollmentId === e.id && hit(x)),
+        );
+      if (period && billed((x) => x.billingPeriodId === period['id'])) return 'period';
+      if (billed((x) => x.periodMonth?.slice(0, 7) === month)) return 'monthly';
+      return balances.rows.get(e.id)?.purchased ? 'session_pack' : e.billing_mode!;
+    };
     const lines = current.map((e) => {
+      const mode = modeNow(e);
       const base = {
         enrollmentId: e.id,
         className: e.classes?.name ?? '',
-        mode: e.billing_mode!,
+        mode,
         month: null as string | null,
         period: null as { name: string; startDate: string; endDate: string } | null,
         purchased: null as number | null,
         remaining: null as number | null,
       };
       const mine = (item: InvoiceResponse['items'][number]) => item.enrollmentId === e.id;
-      if (e.billing_mode === 'monthly') {
+      if (mode === 'monthly') {
         return {
           ...base,
           month,
           paid: paidShare((item) => mine(item) && item.periodMonth?.slice(0, 7) === month),
         };
       }
-      if (e.billing_mode === 'period') {
+      if (mode === 'period') {
         if (!period) return { ...base, paid: 0 };
         return {
           ...base,

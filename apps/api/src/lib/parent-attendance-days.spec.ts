@@ -5,7 +5,6 @@ import {
   markNoCardData,
   monthlyAbsent,
   type AttendanceDayRow,
-  onRosterOn,
   type DaysEnrollment,
   type DaysRecord,
   type DaysSession,
@@ -20,7 +19,7 @@ const enrollment = (over: Partial<DaysEnrollment> = {}): DaysEnrollment => ({
   status: 'active',
   effectiveFrom: '2026-01-01',
   effectiveTo: null,
-  statusChangedAt: null,
+  pauses: [],
   ...over,
 });
 
@@ -70,30 +69,61 @@ const base = {
   records: [] as DaysRecord[],
   leaves: [],
   dailyCampusIds: new Set<string>(),
+  now: { date: '2026-10-22', time: '20:00' },
 };
 
-describe('onRosterOn —— 那天在籍（裁定 1）', () => {
-  it('active：看生效區間', () => {
-    expect(onRosterOn(enrollment(), '2026-10-20')).toBe(true);
-    expect(onRosterOn(enrollment({ effectiveFrom: '2026-10-21' }), '2026-10-20')).toBe(false);
+/** 10/18 18:00 停權 */
+const SUSPENDED = enrollment({
+  status: 'suspended',
+  pauses: [{ kind: 'suspended', from: '2026-10-18T18:00:00+08:00', to: null }],
+});
+const UNPAID = enrollment({
+  status: 'pending_payment',
+  pauses: [{ kind: 'unpaid', from: null, to: null }],
+});
+
+describe('哪些堂列、停著的怎麼寫（裁定 1；R47，#3402）', () => {
+  const derivedOn = (e: DaysEnrollment, ...dates: string[]) =>
+    buildAttendanceDays({
+      ...base,
+      dateTo: '2026-10-31',
+      dailyCampusIds: new Set([CAMPUS_A]),
+      enrollments: [e],
+      sessions: dates.map((d) => session(d, d)),
+    }).map((r) => [r.id.slice(-2), r.derived]);
+
+  it('在學看生效區間；退班當天還算、之後不列；作廢不列', () => {
+    expect(derivedOn(enrollment({ effectiveFrom: '2026-10-21' }), '2026-10-20')).toEqual([]);
+    const left = enrollment({ status: 'withdrawal', effectiveTo: '2026-10-18' });
+    expect(derivedOn(left, '2026-10-18', '2026-10-19')).toEqual([['18', 'no_checkin']]);
+    expect(derivedOn(enrollment({ status: 'void' }), '2026-10-20')).toEqual([]);
   });
 
-  it('退班：退班當天（effective_to）還算，之後不算', () => {
-    const e = enrollment({ status: 'withdrawal', effectiveTo: '2026-10-18' });
-    expect(onRosterOn(e, '2026-10-18')).toBe(true);
-    expect(onRosterOn(e, '2026-10-19')).toBe(false);
+  it('停權：之前沒到的照寫沒到，停權期間寫停權；還沒上完的不列', () => {
+    expect(derivedOn(SUSPENDED, '2026-10-17', '2026-10-18', '2026-10-20', '2026-10-25')).toEqual([
+      ['20', 'suspended'],
+      ['18', 'suspended'],
+      ['17', 'no_checkin'],
+    ]);
   });
 
-  it('停權：早於停權那天才算；沒有日期就不算', () => {
-    const e = enrollment({ status: 'suspended', statusChangedAt: '2026-10-18' });
-    expect(onRosterOn(e, '2026-10-17')).toBe(true);
-    expect(onRosterOn(e, '2026-10-18')).toBe(false);
-    expect(onRosterOn(enrollment({ status: 'suspended' }), '2026-10-17')).toBe(false);
+  it('待繳費：上完的寫繳費前，還沒上完的不列', () => {
+    expect(derivedOn(UNPAID, '2026-10-20', '2026-10-25')).toEqual([['20', 'unpaid']]);
   });
 
-  it('待繳費、作廢：一律不算', () => {
-    expect(onRosterOn(enrollment({ status: 'pending_payment' }), '2026-10-20')).toBe(false);
-    expect(onRosterOn(enrollment({ status: 'void' }), '2026-10-20')).toBe(false);
+  it('停著的不算本月缺席；行政補登有來的照紀錄', () => {
+    const rows = buildAttendanceDays({
+      ...base,
+      dailyCampusIds: new Set([CAMPUS_A]),
+      enrollments: [SUSPENDED],
+      sessions: [session('s1', '2026-10-19'), session('s2', '2026-10-20')],
+      records: [record('r1', 'ev-s2', '2026-10-20')],
+    });
+    expect(rows).toMatchObject([
+      { derived: null, status: 'present' },
+      { derived: 'suspended', status: null },
+    ]);
+    expect(monthlyAbsent(rows, '2026-10-01', '2026-10-22', '20:00')).toBe(0);
   });
 });
 
@@ -159,10 +189,10 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     expect(rows[0]).toMatchObject({ sessionStatus: 'cancelled', status: null, derived: null });
   });
 
-  it('不在籍又沒紀錄的堂不列（例如停權之後、待繳費）', () => {
+  it('不在籍又沒紀錄的堂不列（例如退班之後）', () => {
     const rows = buildAttendanceDays({
       ...base,
-      enrollments: [enrollment({ status: 'suspended', statusChangedAt: '2026-10-18' })],
+      enrollments: [enrollment({ status: 'withdrawal', effectiveTo: '2026-10-17' })],
       sessions: [session('s1', '2026-10-17'), session('s2', '2026-10-20')],
     });
     expect(rows.map((r) => r.id)).toEqual(['s1']);
@@ -171,7 +201,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
   it('不在籍但有紀錄 → 照列（判準錯了只會多列，不會吃掉紀錄）', () => {
     const rows = buildAttendanceDays({
       ...base,
-      enrollments: [enrollment({ status: 'pending_payment' })],
+      enrollments: [enrollment({ status: 'void' })],
       sessions: [session('s1', '2026-10-20')],
       records: [record('r1', 'ev-s1', '2026-10-20')],
     });

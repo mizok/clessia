@@ -102,11 +102,12 @@ export interface StudentDayEnrollmentRow extends EnrollmentRangeRow {
   } | null;
 }
 
-/** 手動記到班：`'id, event_date, start_time, campus_id, sessions(class_id)'` */
+/** 手動記到班：`'id, event_date, start_time, end_time, campus_id, sessions(class_id)'` */
 export interface EventForCheckin {
   id: string;
   event_date: string;
   start_time: string | null;
+  end_time: string | null;
   campus_id: string | null;
   sessions: Array<{ id?: string; class_id: string; status?: string }>;
 }

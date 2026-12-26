@@ -28,6 +28,7 @@ tags: [specs, public, qr-checkin]
   （`manage_students`），細節見 [[architecture/kiosk-checkin]]
 - 停用學生掃碼回 409 `STUDENT_INACTIVE`、不記到班（✅ #2706，細節見 [[architecture/kiosk-checkin]]）
 - 退班、停權、沒有任何在讀的班的人掃碼回 403 `CARD_BLOCKED`、不記到班，顯示「這張卡目前不能刷／請洽櫃檯」（#3277、#3280，細節見 [[architecture/kiosk-checkin]]）
+- 待繳費的人照刷、寫到班卡，顯示「小華，已到班／上課前請到櫃檯辦理手續」（R38，#3376，細節見 [[architecture/kiosk-checkin]]）
 - 顯示打卡成功/失敗訊息（✅；結果卡視覺置頂 `order-first`，鏡頭被拒的卡收成「標題＋一句怎麼開＋重試」，#2709）
 - 顯示學生姓名確認（✅，POST 回應的 `student.name`）
 - 顯示今日課堂列表（打卡成功後）（✅，`todaySessions`）

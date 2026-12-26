@@ -1,5 +1,10 @@
 import type { Queryable } from './identity-sql';
-import { isEnrolledOn, toEnrollmentRange, type EnrollmentRangeRow } from './session-roster';
+import {
+  ENROLLMENT_PAUSES_SQL,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 /**
  * 補習班考試的「應登錄人數」（分母）。
@@ -140,11 +145,11 @@ export async function loadAcademyExamCounts(
     db.query(
       // **排除 `void`，保留 `withdrawal`**：作廢的報名是「這筆不算數」，
       // 退班的是「他真的來過然後走了」——後者在考試日還在籍就該算進分母。
-      // 待繳費的也在這個班上，由日期區間決定；停權的只算停權日之前的考試（#3310，`isEnrolledOn`）。
+      // 待繳費的也在這個班上，由日期區間決定；考試那天停權中的不算（#3310、#3402，`isEnrolledOn`）。
       // 日期轉 text：pg 預設把 date 解成 JS Date，`isEnrolledOn` 比的是 'YYYY-MM-DD' 字串
       `select e.class_id, e.student_id,
               e.effective_from::text as effective_from, e.effective_to::text as effective_to,
-              e.status, e.status_changed_at::text as status_changed_at, null as last_day_until
+              e.status, null as last_day_until, ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses
          from public.enrollments e
         where e.org_id = $1::uuid and e.status <> 'void'
           and e.class_id in (

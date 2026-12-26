@@ -538,12 +538,10 @@ function mapSession(
     latestChange,
     attendanceTakenAt: (eventRow?.['attendance_taken_at'] as string | null) ?? null,
     eventId: eventId ?? null,
-    attendanceEnrolledCount: countEnrolledOn(
-      enrollmentRanges,
-      classId,
-      sessionDate,
-      row['start_time'] as string,
-    ),
+    attendanceEnrolledCount: countEnrolledOn(enrollmentRanges, classId, sessionDate, {
+      startTime: row['start_time'] as string,
+      endTime: row['end_time'] as string,
+    }),
     attendancePresentCount: attendanceCounts?.presentCount ?? 0,
     attendanceOnLeaveCount: attendanceCounts?.onLeaveCount ?? 0,
     attendanceAbsentCount: attendanceCounts?.absentCount ?? 0,

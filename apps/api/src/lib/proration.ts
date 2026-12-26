@@ -131,6 +131,31 @@ export function prorate(
   };
 }
 
+/**
+ * 從算到最後上課日的學費裡，減掉**不收的那幾堂**（停權期間、繳費前沒來的；擁有者 2026-12-26 定案，#3402）。
+ * 按天、按堂同一條：每堂＝學費 ÷ 這期堂數，全部算完才四捨五入。
+ * 該收的堂一堂都不剩就是 0；還有該收的就不會被減成 0，最低照該收的堂數佔比算。
+ */
+export function chargeAfterAbsence(input: {
+  /** 照按天或按堂算到最後上課日的金額，**不要先取整數** */
+  readonly base: number;
+  /** 這班在這張帳單上的學費；插班的用自己那張 */
+  readonly fee: number;
+  /** 這張帳單涵蓋的堂數 */
+  readonly denominator: number;
+  /** 其中到最後上課日為止的堂數 */
+  readonly toDate: number;
+  /** `toDate` 裡不收的堂數，**可以有小數**（恢復停權時只減了一部分的錢，#3455）。同一堂只能減一次，由呼叫端保證 */
+  readonly absent: number;
+}): number {
+  const { base, fee, denominator, toDate, absent } = input;
+  if (absent <= 0) return Math.round(base);
+  if (absent >= toDate) return 0;
+  return Math.round(
+    Math.max(base - (fee * absent) / denominator, (base * (toDate - absent)) / toDate),
+  );
+}
+
 function isWholeMonth(period: DateRange): boolean {
   const month = monthRange(period.start);
   return month.start === period.start && month.end === period.end;

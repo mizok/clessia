@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { monthRange, prorate, prorateByDays, sessionsFee } from './proration';
+import { chargeAfterAbsence, monthRange, prorate, prorateByDays, sessionsFee } from './proration';
 
 const march = { start: '2026-03-01', end: '2026-03-31' };
 
@@ -164,5 +164,33 @@ describe('sessionsFee', () => {
     expect(sessionsFee(3000, 1, 8)).toBe(375);
     expect(sessionsFee(3000, 3, 8)).toBe(1125);
     expect(sessionsFee(3000, 1, 0)).toBe(0);
+  });
+});
+
+describe('chargeAfterAbsence（#3402）', () => {
+  const month = { fee: 3000, denominator: 9 };
+  it.each([
+    ['減一堂', 2000, 5, 1, 1667],
+    ['減四堂', 2000, 5, 4, 667],
+    ['有來過，最低照該收的堂數佔比', 300, 2, 1, 150],
+    ['一堂都不該收', 2500, 7, 7, 0],
+    ['沒有要減的，一堂都還沒上也照原本的', 2000, 0, 0, 2000],
+  ])('%s', (_, base, toDate, absent, expected) => {
+    expect(chargeAfterAbsence({ ...month, base, toDate, absent })).toBe(expected);
+  });
+
+  it('不收的堂數可以有小數：已經減過 1,000 元＝2.67 堂', () => {
+    // 8 堂都到了：3,000 − 1,000；只到 3 堂：1,125 − 1,000
+    const input = { fee: 3000, denominator: 8, absent: 1000 / 375 };
+    expect(chargeAfterAbsence({ ...input, base: 3000, toDate: 8 })).toBe(2000);
+    expect(chargeAfterAbsence({ ...input, base: 1125, toDate: 3 })).toBe(125);
+    expect(chargeAfterAbsence({ ...input, base: 750, toDate: 2 })).toBe(0);
+  });
+
+  it('全部算完才取整數', () => {
+    // 先取整數會是 667 − 333 ＝ 334
+    expect(
+      chargeAfterAbsence({ fee: 1000, denominator: 3, base: 2000 / 3, toDate: 2, absent: 1 }),
+    ).toBe(333);
   });
 });

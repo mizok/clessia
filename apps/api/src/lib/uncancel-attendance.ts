@@ -3,7 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import { fillAttendanceFromCards, type CheckinEvent } from './checkin-attendance';
 import { inChunks } from './in-chunks';
+import type { ActivatedRow } from './record-payment';
 import { getCurrentTaipeiDateString } from './taipei-date';
+import { taipeiTimeNow } from './withdraw-enrollment';
 
 /**
  * 復課的堂，替當天已經打過卡的在籍學生補出勤（#3229）。停課期間刷卡只記到班、不寫這堂的出席，
@@ -17,6 +19,7 @@ export async function fillUncancelledAttendance(
   supabase: SupabaseClient,
   orgId: string,
   restored: ReadonlyArray<{ id: string; class_id: string; session_date: string }>,
+  only?: { readonly studentId: string },
 ): Promise<number | null | undefined> {
   const today = getCurrentTaipeiDateString();
   const past = restored.filter((session) => session.session_date <= today);
@@ -68,7 +71,7 @@ export async function fillUncancelledAttendance(
         end_time: row['end_time'],
         sessions: row as CheckinEvent['sessions'],
       }));
-    const filled = await fillAttendanceFromCards(supabase, orgId, date, events);
+    const filled = await fillAttendanceFromCards(supabase, orgId, date, events, only);
     if (filled.error) {
       console.error(`[uncancel-attendance] ${date} 補打卡出勤失敗:`, filled.error.message);
       if (filled.studentIds) filled.studentIds.forEach((id) => failed.add(id));
@@ -77,4 +80,28 @@ export async function fillUncancelledAttendance(
   }
   if (unknown) return null;
   return failed.size > 0 ? failed.size : undefined;
+}
+
+/**
+ * 待繳費的人刷過卡、當天繳費轉正式：**繳費這一刻還沒下課**的課照卡補出席（擁有者 R38，#3376）。
+ * 繳費前已經上完的課、之前幾天的都不補。失敗丟出來，由呼叫端記 log（收款已經成立）。
+ */
+export async function fillActivatedAttendance(
+  supabase: SupabaseClient,
+  orgId: string,
+  activated: Pick<ActivatedRow, 'studentId' | 'classId'>,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from('sessions')
+    .select('id, class_id, session_date')
+    .eq('org_id', orgId)
+    .eq('class_id', activated.classId)
+    .eq('session_date', getCurrentTaipeiDateString())
+    .in('status', ['scheduled', 'completed'])
+    .gt('end_time', taipeiTimeNow());
+  if (error) throw error;
+  const failed = await fillUncancelledAttendance(supabase, orgId, data ?? [], {
+    studentId: activated.studentId,
+  });
+  if (failed !== undefined) throw new Error('補出席失敗');
 }

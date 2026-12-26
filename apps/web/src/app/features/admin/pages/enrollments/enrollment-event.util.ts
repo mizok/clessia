@@ -3,6 +3,7 @@ import {
   type Enrollment,
   type EnrollmentEventKind,
 } from '@core/enrollments.service';
+import { shortDate } from '@shared/utils/schedule-effective.util';
 
 export type { EnrollmentEventKind };
 
@@ -67,6 +68,21 @@ const expired = (enrollment: EventFields, today: string): boolean =>
  */
 export function statusLabel(enrollment: EventFields, today: string): string {
   return expired(enrollment, today) ? '已結束' : ENROLLMENT_STATUS_LABELS[enrollment.status];
+}
+
+/** 預定退班的標記（#3405）：還在上的寫上到哪天，已經自動退班的寫帳還沒算；沒有預定是 null */
+export function scheduledText(
+  enrollment: Pick<Enrollment, 'status' | 'scheduledWithdrawal'>,
+): string | null {
+  const plan = enrollment.scheduledWithdrawal;
+  if (!plan || enrollment.status === 'void') return null;
+  return enrollment.status === 'withdrawal' ? '帳還沒算' : `上到 ${shortDate(plan.lastDay)}`;
+}
+
+/** 停權紀錄一行（#3402）：「12/1 停權，12/9 恢復：出國」 */
+export function suspensionText(s: NonNullable<Enrollment['suspensions']>[number]): string {
+  const end = s.to ? `，${shortDate(s.to)} 恢復` : '，還沒恢復';
+  return `${shortDate(s.from)} 停權${end}${s.reason ? `：${s.reason}` : ''}`;
 }
 
 /** 「退班」pill 下的副行：A6 只有一種退班 pill，辦理退班與到期結束靠這行分 */

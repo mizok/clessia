@@ -36,6 +36,7 @@ import { removalMessage } from './removal-message.util';
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
+import { scheduledText } from '../../enrollments/enrollment-event.util';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
   ConfirmDialogComponent,
@@ -55,6 +56,10 @@ import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deact
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
+import {
+  SuspendDialogComponent,
+  type SuspendResult,
+} from '../../enrollments/suspend-dialog/suspend-dialog.component';
 import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
 
 @Component({
@@ -130,6 +135,7 @@ export class ClassDetailPage implements OnInit {
   protected readonly enrollmentsLoading = signal(true);
 
   protected readonly statusLabels = ENROLLMENT_STATUS_LABELS;
+  protected readonly scheduledText = scheduledText;
   /** 學生名單｜課表（A6 灰工具列上的兩個分頁） */
   protected readonly tab = signal<'roster' | 'schedule'>('roster');
 
@@ -166,11 +172,14 @@ export class ClassDetailPage implements OnInit {
     if (!['withdrawal', 'void'].includes(e.status)) {
       // 計費模式是**報名層級**的選擇（billing-rules 規則 1），所以它的家在單筆名單上，
       // 不在班級設定裡 —— 同一班可以同時有月繳生與期繳生
-      items.push({
-        label: '計費設定',
-        icon: 'pi pi-wallet',
-        command: () => this.openBillingDialog(e),
-      });
+      // 沒有財務管理的看不到（R36，#3373）
+      if (this.auth.hasPermission('manage_finance')) {
+        items.push({
+          label: '計費設定',
+          icon: 'pi pi-wallet',
+          command: () => this.openBillingDialog(e),
+        });
+      }
       items.push({ separator: true });
       // 兩個都給（#3280）：能不能移除要看收過錢、轉帳回報、來上過課，按了由伺服器回答
       // 移除不用財務管理
@@ -558,18 +567,29 @@ export class ClassDetailPage implements OnInit {
       });
   }
 
+  /** 停權視窗（#3403）：原因、之後的餐一起處理 */
   private confirmSuspend(enrollment: Enrollment): void {
-    this.openConfirmDialog(
-      '停權',
-      {
-        message: `確定要停權「${enrollment.studentName}」嗎？請填寫停權原因。`,
-        acceptLabel: '停權',
-        rejectLabel: '取消',
-        acceptSeverity: 'warn',
-        requireNotes: true,
-      },
-      (notes) => this.changeStatus(enrollment, 'suspended', notes),
-    );
+    this.dialogService
+      .open(SuspendDialogComponent, {
+        header: '停權',
+        width: 'var(--dlg-w-md)',
+        showHeader: false,
+        modal: true,
+        appendTo: this.overlayContainer || 'body',
+        data: { enrollment },
+      })
+      ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: SuspendResult | undefined) => {
+        if (!result) return;
+        this.messageService.add({
+          severity: 'success',
+          summary: '已停權',
+          detail:
+            enrollment.studentName +
+            (result.mealsCancelled > 0 ? `。取消了 ${result.mealsCancelled} 天的餐` : ''),
+        });
+        this.loadEnrollments({ rows: true });
+      });
   }
 
   /** 收這筆報名還沒繳清的帳單（#3295）：一張直接開收款框，好幾張先選 */

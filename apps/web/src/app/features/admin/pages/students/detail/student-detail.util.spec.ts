@@ -228,13 +228,15 @@ describe('attendanceMonths（擁有者 12-03：按月分組、更早的摺起）
     sessions: [],
   });
 
-  it('按月分組；摘要依 到／沒到／請假／停課 排、0 的不寫、未來不算', () => {
+  it('按月分組；摘要依 到／沒到／請假／停權／繳費前／停課 排、0 的不寫、未來不算', () => {
     const ms = attendanceMonths(
       [
         day('2026-11-02', 'came'),
         day('2026-11-05', 'absent'),
         day('2026-11-09', 'came'),
         day('2026-12-01', 'cancelled'),
+        day('2026-12-02', 'suspended'),
+        day('2026-12-03', 'unpaid'),
         day('2026-12-04', 'on_leave'),
         day('2026-12-08', 'future'),
       ],
@@ -244,7 +246,7 @@ describe('attendanceMonths（擁有者 12-03：按月分組、更早的摺起）
       ms.map((m) => [m.label, m.summary.map((x) => x.text).join(' · '), m.days.length]),
     ).toEqual([
       ['11 月', '到 2 · 沒到 1', 3],
-      ['12 月', '請假 1 · 停課 1', 3],
+      ['12 月', '請假 1 · 停權 1 · 繳費前 1 · 停課 1', 5],
     ]);
     expect(ms[0].summary.find((x) => x.absent)?.text).toBe('沒到 1');
   });

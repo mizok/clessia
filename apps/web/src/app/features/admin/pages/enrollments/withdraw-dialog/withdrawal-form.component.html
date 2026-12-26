@@ -3,6 +3,15 @@
     {{ subject() }}
   </p>
 
+  @if (scheduledNotice(); as notice) {
+    <app-inline-notice
+      severity="info"
+      [summary]="notice.summary"
+      [detail]="notice.detail"
+      [dismissible]="false"
+    />
+  }
+
   @if (reportText(); as report) {
     <app-inline-notice
       severity="warning"
@@ -20,7 +29,7 @@
       class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-48"
       aria-describedby="withdraw-last-day-hint"
       [min]="plan().minDay"
-      [max]="plan().today"
+      [attr.max]="mode() === 'transfer' ? plan().today : plan().maxDay"
       [ngModel]="lastDay()"
       (ngModelChange)="lastDay.set($event)"
       [attr.aria-invalid]="dayError() ? true : null"
@@ -122,26 +131,25 @@
     <section class="flex flex-col gap-1">
       <h3 class="m-0 text-md font-semibold text-zinc-700">取消這些天的餐</h3>
       <p class="m-0 text-sm text-zinc-600">這幾天沒有別的課了。不勾的照送照收。</p>
-      <div class="flex flex-col">
-        @for (meal of mealRows(); track meal.date) {
-          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900">
-            <input
-              type="checkbox"
-              class="m-0 size-4 accent-zinc-900"
-              [checked]="meal.cancelled"
-              (change)="toggleMeal(meal.date)"
-            />
-            <span class="flex-1">{{ meal.label }}</span>
-            <span class="text-sm text-zinc-600 tabular-nums">{{ money(meal.unitPrice) }}</span>
-          </label>
-        }
-      </div>
-      @if (billedMeals()) {
-        <p class="m-0 text-sm text-zinc-600">
-          已經開進帳單的，取消後從那張帳單扣掉；已經繳了的，到帳單記退費。
-        </p>
-      }
+      <app-meal-cancel-list
+        [meals]="mealRows()"
+        [today]="plan().today"
+        (toggled)="toggleMeal($event)"
+      />
     </section>
+  }
+
+  @if (laterMeals() > 0) {
+    <p class="m-0 text-sm text-zinc-600">
+      另外有 {{ laterMeals() }} 天的餐已經開進帳單，先不動，算帳時再取消。
+    </p>
+  }
+
+  @if (plan().unbilledMeals.count > 0) {
+    <p class="m-0 text-sm text-zinc-600">
+      另有 {{ plan().unbilledMeals.count }} 餐
+      {{ money(plan().unbilledMeals.amount) }}還沒開帳，照收。
+    </p>
   }
 
   <section class="flex flex-col gap-1">

@@ -38,6 +38,7 @@ describe('GET /api/session-packs —— 停課的課堂不扣堂數', () => {
           select: () => query,
           eq: () => query,
           order: () => query,
+          or: () => query,
           not: () => query,
           neq: (column: string, value: unknown) => {
             neqs.push([column, value]);

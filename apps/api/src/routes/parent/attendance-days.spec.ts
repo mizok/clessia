@@ -451,7 +451,7 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
     }
   });
 
-  it('R13：暫停的報名 —— 暫停那天之前的堂照列，之後的不列（status_changed_at 有接上）', async () => {
+  it('停權的報名 —— 停權之前的堂照舊，停權期間上完的寫停權、不算缺席，還沒上的不列（#3402）', async () => {
     const extra: Rows = {
       enrollments: [
         {
@@ -462,17 +462,24 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
           status: 'suspended',
           effective_from: '2026-01-01',
           effective_to: null,
-          status_changed_at: '2026-10-18',
+          enrollment_pauses: [
+            { kind: 'suspended', started_at: '2026-10-18T00:00:00+08:00', ended_at: null },
+          ],
         },
       ],
       sessions: [
         session('susp-before', 'cls-susp', '2026-10-16'),
         session('susp-after', 'cls-susp', '2026-10-20'),
+        session('susp-future', 'cls-susp', '2099-10-20'),
       ],
     };
     const { body } = await get(WINDOW, { extra });
     const ids = body.data.map((r: { id: string }) => r.id);
     expect(ids).toContain('susp-before');
-    expect(ids).not.toContain('susp-after');
+    expect(ids).not.toContain('susp-future');
+    const derived = (id: string) =>
+      body.data.find((r: { id: string }) => r.id === id)?.derived as string | null | undefined;
+    expect(derived('susp-before')).not.toBe('suspended');
+    expect(derived('susp-after')).toBe('suspended');
   });
 });

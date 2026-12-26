@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import { deriveInvoiceStatus, isOpenInvoice, type PaymentRow } from './invoice-status';
 import { withTx } from './pg-tx';
+import { runDueWithdrawals } from './withdrawal-schedule';
 import { isQuietHour, MUTABLE_KINDS } from './push-policy';
 import { isAllowedPushEndpoint } from './push-endpoint';
 import { enqueueApplicationReminders } from './application-reminders';
@@ -411,7 +412,11 @@ async function staffDigests(db: PoolClient, today: string, orgs: Orgs): Promise<
     (await guarded(db, 'grade_promotion_reminders', () =>
       enqueueGradePromotionReminders(db, today, orgs),
     )) +
-    (await guarded(db, 'application_reminders', () => enqueueApplicationReminders(db, today, orgs)))
+    (await guarded(db, 'application_reminders', () =>
+      enqueueApplicationReminders(db, today, orgs),
+    )) +
+    // 預定退班的那天過了（#3405）：轉成退班、通知來算錢
+    (await guarded(db, 'due_withdrawals', () => runDueWithdrawals(db, today, orgs)))
   );
 }
 

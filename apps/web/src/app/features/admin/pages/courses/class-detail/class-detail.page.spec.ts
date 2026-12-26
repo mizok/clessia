@@ -492,7 +492,7 @@ describe('ClassDetailPage', () => {
       WithdrawDialogComponent,
       expect.objectContaining({ data: { enrollment: e } }),
     );
-    expect(withdraw({ due: 2000, refund: 500 })).toBe(1);
+    expect(withdraw({ kind: 'withdrawn', due: 2000, refund: 500 })).toBe(1);
     expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
       expect.objectContaining({
         summary: '已退班',
@@ -611,25 +611,50 @@ describe('ClassDetailPage', () => {
     it.each([
       ['active', ['停權', '退班']],
       ['suspended', ['恢復在學', '退班']],
-    ])('%s：停權、恢復、退班要財務管理，沒有的看不到；移除照常（R23、R47）', (status, money) => {
-      const page = component as unknown as {
-        selectedEnrollment: { set: (v: unknown) => void };
-        actionMenuItems: () => { label?: string }[];
-      };
-      const labels = () => {
-        page.selectedEnrollment.set({ id: 'e1', status });
-        return page
-          .actionMenuItems()
-          .map((i) => i.label)
-          .filter(Boolean);
-      };
-      expect(labels()).toEqual([money[0], '計費設定', money[1], '移除']);
-      hasPermission.mockImplementation((p) => p !== 'manage_finance');
-      try {
-        expect(labels()).toEqual(['計費設定', '移除']);
-      } finally {
-        hasPermission.mockImplementation(() => true);
-      }
+    ])(
+      '%s：停權、恢復、計費設定、退班要財務管理，沒有的看不到；移除照常（R23、R36、R47）',
+      (status, money) => {
+        const page = component as unknown as {
+          selectedEnrollment: { set: (v: unknown) => void };
+          actionMenuItems: () => { label?: string }[];
+        };
+        const labels = () => {
+          page.selectedEnrollment.set({ id: 'e1', status });
+          return page
+            .actionMenuItems()
+            .map((i) => i.label)
+            .filter(Boolean);
+        };
+        expect(labels()).toEqual([money[0], '計費設定', money[1], '移除']);
+        hasPermission.mockImplementation((p) => p !== 'manage_finance');
+        try {
+          expect(labels()).toEqual(['移除']);
+        } finally {
+          hasPermission.mockImplementation(() => true);
+        }
+      },
+    );
+
+    it('停權開視窗；停成了才重抓，寫取消了幾天的餐；關掉什麼都不做（#3403）', () => {
+      const onClose = new Subject<unknown>();
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose } as never);
+      const add = TestBed.inject(MessageService).add as ReturnType<typeof vi.fn>;
+      add.mockClear();
+      const page = component as unknown as { confirmSuspend(e: unknown): void };
+      const enrollment = { id: 'e1', studentName: '甲' };
+      page.confirmSuspend(enrollment);
+      expect((open.mock.calls[0]![1] as { data: unknown }).data).toEqual({ enrollment });
+      enrollmentsServiceMock.list.mockClear();
+      onClose.next(undefined);
+      expect(add).not.toHaveBeenCalled();
+      expect(enrollmentsServiceMock.list).not.toHaveBeenCalled();
+      onClose.next({ mealsCancelled: 2 });
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '已停權', detail: '甲。取消了 2 天的餐' }),
+      );
+      expect(enrollmentsServiceMock.list).toHaveBeenCalled();
     });
 
     it('確認框寫每張帳單的金額；最後一班且有卡多一行', () => {
