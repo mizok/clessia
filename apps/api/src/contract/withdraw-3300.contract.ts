@@ -1307,8 +1307,8 @@ run('退班結算（#3300）', () => {
         ]),
       ).toEqual(
         expect.arrayContaining([
-          [before, { used: 4, total: 5, unit: 'session' }, 4000],
-          [during, { used: 4, total: 4, unit: 'session' }, 4000],
+          [before, { used: 4, total: 5, unit: 'session', missed: 0 }, 4000],
+          [during, { used: 4, total: 4, unit: 'session', missed: 0 }, 4000],
         ]),
       );
       expect(data.meals).toEqual([{ date: mealDay, unitPrice: 80, invoiceId: mealBill }]);
