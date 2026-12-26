@@ -64,6 +64,7 @@ import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/rem
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
   CURRENT_ENROLLMENT_STATUSES,
+  CLASS_INACTIVE_ERROR,
   classEndedError,
   currentEnrollmentOr,
 } from '../lib/session-roster';
@@ -811,6 +812,7 @@ app.openapi(
           return c.json({ error: preconditions.error.message, code: 'CLASS_NOT_FOUND' }, 404);
         case 'CLASS_ENDED':
         case 'ENROLLMENT_AFTER_CLASS_END':
+        case 'CLASS_INACTIVE':
           return c.json(
             { error: preconditions.error.message, code: preconditions.error.code },
             400,
@@ -869,6 +871,8 @@ app.openapi(
         return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
       case 'class-ended':
         return c.json(classEndedError(r.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'over-quota':
         return c.json(
           {
@@ -2106,6 +2110,7 @@ app.openapi(
           return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
         case 'CLASS_ENDED':
         case 'ENROLLMENT_AFTER_CLASS_END':
+        case 'CLASS_INACTIVE':
           return c.json(
             { error: preconditions.error.message, code: preconditions.error.code },
             400,
@@ -2154,6 +2159,8 @@ app.openapi(
         return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
       case 'class-ended':
         return c.json(classEndedError(outcome.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'over-quota':
         // 帶數字才有辦法告訴使用者超了幾個 —— 只說「已達上限」等於要他自己去數
         return c.json(
@@ -2517,6 +2524,8 @@ app.openapi(
         return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
       case 'class-ended':
         return c.json(classEndedError(outcome.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'over-quota':
         return c.json({ error: '人數已達上限', code: 'OVER_QUOTA' }, 400);
       case 'invalid-fee-template':
@@ -2570,7 +2579,7 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '班已結束（CLASS_ENDED）',
+        description: '班已結束（CLASS_ENDED）、停用（CLASS_INACTIVE）',
       },
       404: {
         content: { 'application/json': { schema: ErrorSchema } },

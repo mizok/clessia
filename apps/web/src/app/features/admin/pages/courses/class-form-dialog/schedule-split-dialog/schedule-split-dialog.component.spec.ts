@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { vi } from 'vitest';
 
@@ -15,18 +15,24 @@ describe('ScheduleSplitDialogComponent', () => {
     newSchedule: null,
     removedCount: 2,
     createdCount: 2,
+    dates: [
+      { sessionDate: '2099-02-05', skipReason: null },
+      { sessionDate: '2099-02-12', skipReason: null },
+    ],
     kept: [{ id: 's9', sessionDate: '2099-02-04', startTime: '09:00:00', reasons: ['attendance'] }],
   });
   const split = vi.fn((_c: string, _s: string, input: { dryRun?: boolean }) =>
     of({ data: result(!!input.dryRun) }),
   );
+  const noCalendar = () => of({ data: [] as unknown[], meta: { studentCount: 3 } });
+  const schoolCalendar = vi.fn(noCalendar as (c: string, f: string, t: string) => any);
   const close = vi.fn();
 
   const create = (sched: Record<string, unknown> = {}) => {
     TestBed.configureTestingModule({
       imports: [ScheduleSplitDialogComponent],
       providers: [
-        { provide: ClassesService, useValue: { splitSchedule: split } },
+        { provide: ClassesService, useValue: { splitSchedule: split, schoolCalendar } },
         { provide: DynamicDialogRef, useValue: { close } },
         {
           provide: DynamicDialogConfig,
@@ -66,6 +72,7 @@ describe('ScheduleSplitDialogComponent', () => {
 
   beforeEach(() => {
     split.mockClear();
+    schoolCalendar.mockReset().mockImplementation(noCalendar);
     close.mockClear();
   });
 
@@ -139,7 +146,14 @@ describe('ScheduleSplitDialogComponent', () => {
   it('K19 之後還沒產生課堂：寫「之後再按產生課堂」', () => {
     split.mockReturnValueOnce(
       of({
-        data: { dryRun: true, newSchedule: null, removedCount: 0, createdCount: 0, kept: [] },
+        data: {
+          dryRun: true,
+          newSchedule: null,
+          removedCount: 0,
+          createdCount: 0,
+          dates: [],
+          kept: [],
+        },
       }) as never,
     );
     const c = create();
@@ -147,6 +161,109 @@ describe('ScheduleSplitDialogComponent', () => {
     c.update('startTime', '10:00');
     settle();
     expect(text()).toContain('2/1 之後還沒有產生課堂，要的話之後再按「產生課堂」。');
+  });
+
+  describe('放假日（#3482）', () => {
+    const boxes = () => [
+      ...(lastFixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>(
+        'app-session-day-picker input',
+      ),
+    ];
+    const rows = () =>
+      boxes().map((b) => [b.checked, b.closest('label')!.textContent!.replace(/\s+/g, ' ').trim()]);
+    const holidays = () =>
+      split.mockReturnValueOnce(
+        of({
+          data: {
+            ...result(true),
+            removedCount: 1,
+            createdCount: 1,
+            dates: [
+              { sessionDate: '2099-02-02', skipReason: null },
+              { sessionDate: '2099-02-09', skipReason: 'no_session' },
+              { sessionDate: '2099-02-16', skipReason: 'kept' },
+            ],
+          },
+        }) as never,
+      );
+    const open = () => {
+      holidays();
+      const c = create();
+      c.update('fromDate', '2099-02-01');
+      c.update('startTime', '10:00');
+      settle();
+      return c;
+    };
+
+    it('列出每一天；原本沒有課、舊課留著的預設不勾並寫原因；預覽不帶 excludeDates', () => {
+      open();
+      expect(rows()).toEqual([
+        [true, '2/2（一）'],
+        [false, '2/9（一） 原本沒有課'],
+        [false, '2/16（一） 原本的課會留著'],
+      ]);
+      expect(split.mock.calls[0]![2]).not.toHaveProperty('excludeDates');
+      expect(text()).toContain('還沒上的 1 堂改到新時間，重新排 1 堂。');
+    });
+
+    it('改勾選：堂數跟著變、不重算預覽；確定時送畫面上沒勾的日子', () => {
+      const c = open();
+      boxes()[1]!.click();
+      lastFixture.detectChanges();
+      expect(text()).toContain('重新排 2 堂');
+      boxes()[0]!.click();
+      lastFixture.detectChanges();
+      expect(text()).toContain('重新排 1 堂');
+      boxes()[1]!.click();
+      lastFixture.detectChanges();
+      expect(text()).toContain('還沒上的 1 堂會刪掉，沒有重新排課。');
+      boxes()[1]!.click();
+      settle();
+      expect(split).toHaveBeenCalledTimes(1);
+      c.confirm();
+      expect(split).toHaveBeenLastCalledWith(
+        'class-1',
+        'sch-1',
+        expect.objectContaining({ dryRun: false, excludeDates: ['2099-02-16', '2099-02-02'] }),
+      );
+    });
+
+    it('學校行事曆：查重排的那段日期、標在那天；改了欄位，晚到的舊回應不採用', () => {
+      const late = new Subject<unknown>();
+      schoolCalendar.mockReturnValueOnce(late);
+      const c = open();
+      expect(schoolCalendar).toHaveBeenCalledWith('class-1', '2099-02-02', '2099-02-16');
+      const answer = {
+        data: [
+          {
+            kind: 'winter_break',
+            startDate: '2099-02-01',
+            endDate: '2099-02-06',
+            note: null,
+            schoolId: 's1',
+            schoolName: '○○國中',
+            studentCount: 3,
+          },
+        ],
+        meta: { studentCount: 3 },
+      };
+      late.next(answer);
+      lastFixture.detectChanges();
+      expect(rows()[0]![1]).toContain('○○國中（共 3 位學生）');
+      expect(rows()[1]![1]).not.toContain('○○國中');
+
+      const older = new Subject<unknown>();
+      schoolCalendar.mockReturnValueOnce(older);
+      c.update('endTime', '12:00');
+      settle();
+      c.update('endTime', '12:30');
+      settle();
+      // 這一輪的 2/5 在 2/1–2/6 裡：採用了舊回應就會標出來
+      expect(rows()[0]![1]).toBe('2/5（一）');
+      older.next(answer);
+      lastFixture.detectChanges();
+      expect(rows().some((r) => String(r[1]).includes('○○國中'))).toBe(false);
+    });
   });
 
   it('只動日期（內容跟原本一樣）：不預覽、確定不送', () => {

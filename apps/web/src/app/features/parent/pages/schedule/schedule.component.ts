@@ -25,6 +25,7 @@ import {
   type ParentClassLog,
   type ParentContactBookEntry,
   type ParentSession,
+  type ParentSessionList,
 } from '@core/parent-sessions.service';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
@@ -125,8 +126,8 @@ export class ScheduleComponent implements OnInit {
    * 回來的資料都**帶著是哪個孩子、哪一週查的**，讀的時候跟現在的孩子／週比對 ——
    * 切孩子時舊孩子的資料不會被當成新孩子的 Hero（別週切孩子曾經殘留前一個孩子的「下一堂」）。
    */
-  private readonly heroStore = signal<{ childId: string; data: ParentSession[] } | null>(null);
-  private readonly weekStore = signal<{ childId: string; data: ParentSession[] } | null>(null);
+  private readonly heroStore = signal<({ childId: string } & ParentSessionList) | null>(null);
+  private readonly weekStore = signal<({ childId: string } & ParentSessionList) | null>(null);
   /** 開場用：本週＋下週（一次查；看本週時週曆直接用它，回到本週會重查一次拿新資料） */
   private readonly heroSessions = computed(() => {
     const store = this.heroStore();
@@ -143,6 +144,16 @@ export class ScheduleComponent implements OnInit {
   protected readonly weekSessions = computed(() =>
     sortSessions(this.isThisWeek() ? this.heroSessions() : this.otherWeekSessions()),
   );
+  /**
+   * 看的這一週已經停權的班（R37，#3375）：停權日起的課 API 不回，這裡寫一行說明為什麼沒有。
+   * 本週用的是兩週的資料，下週才停的要等看下週才寫
+   */
+  protected readonly notices = computed(() => {
+    const store = this.isThisWeek() ? this.heroStore() : this.weekStore();
+    return store && store.childId === this.childScope.activeChildId()
+      ? store.notices.filter((n) => n.since < addDaysToDateString(this.monday(), 7))
+      : [];
+  });
   protected readonly weekEmpty = computed(
     () => !this.loading() && this.weekSessions().length === 0,
   );
@@ -381,20 +392,16 @@ export class ScheduleComponent implements OnInit {
     needHero: boolean;
   }): Observable<unknown> {
     const hero$ = r.needHero
-      ? this.sessionsService
-          .list(r.childId, r.thisMonday, addDaysToDateString(r.thisMonday, 13))
-          .pipe(map((res) => res.data))
+      ? this.sessionsService.list(r.childId, r.thisMonday, addDaysToDateString(r.thisMonday, 13))
       : of(null);
     const week$ =
       r.monday === r.thisMonday
         ? of(null)
-        : this.sessionsService
-            .list(r.childId, r.monday, addDaysToDateString(r.monday, 6))
-            .pipe(map((res) => res.data));
+        : this.sessionsService.list(r.childId, r.monday, addDaysToDateString(r.monday, 6));
     return forkJoin({ hero: hero$, week: week$ }).pipe(
       tap(({ hero, week }) => {
-        if (hero) this.heroStore.set({ childId: r.childId, data: hero });
-        if (week) this.weekStore.set({ childId: r.childId, data: week });
+        if (hero) this.heroStore.set({ childId: r.childId, ...hero });
+        if (week) this.weekStore.set({ childId: r.childId, ...week });
         this.loading.set(false);
         if (this.pendingStep) this.contentMotion.set(stepMotion(this.pendingStep));
         this.pendingStep = null;

@@ -258,9 +258,10 @@ export class CopyRosterDialogComponent implements OnInit {
             this.copyError.set('人數已達上限，請縮減篩選的學生狀態後重試。');
             return;
           }
-          // 班已結束、方案不符（整批沒寫）：伺服器的訊息說得出原因
+          // 班已結束或停用、方案不符（整批沒寫）：伺服器的訊息說得出原因
           if (
             code === 'CLASS_ENDED' ||
+            code === 'CLASS_INACTIVE' ||
             code === 'NO_BILLING_PERIOD' ||
             code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
             code === 'INVALID_FEE_TEMPLATE'
