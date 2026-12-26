@@ -358,15 +358,38 @@ run('作廢帳單（#898、#3296）', () => {
     expect(await statusOf('enrollments', math)).toBe('active');
   });
 
-  it('期限還沒到就沿用；重開成 0 元：報名直接正式', async () => {
+  it('期限還沒到就沿用；重開成 0 元：報名直接正式、線上申請完成，兩件都留稽核；不是 0 元的還在等繳費', async () => {
     const e = await enroll(fx.math);
+    const request = await one(
+      `insert into enrollment_requests (org_id, student_id, class_id, status, enrollment_id, requested_by)
+       values ($1, $2, $3, 'awaiting_payment', $4, $5)`,
+      [ctx.orgId, fx.student, fx.math, e, ctx.userId],
+    );
     const old = await bill([['tuition', 3000, e]]);
     const due = addDaysToDateString(day, 3);
     await q('update invoices set due_date = $2 where id = $1', [old, due]);
-    const [item] = await itemsOf(old);
-    const res = await voidIt(old, { kind: 'reopen', amounts: [{ itemId: item!.id, amount: 0 }] });
+    const { reopened } = await voidIt(old, { kind: 'reopen' });
+    expect(await statusOf('enrollment_requests', request)).toBe('awaiting_payment');
+    const [item] = await itemsOf(reopened.id);
+    const res = await voidIt(reopened.id, {
+      kind: 'reopen',
+      amounts: [{ itemId: item!.id, amount: 0 }],
+    });
     expect(res.reopened).toMatchObject({ total: 0, dueDate: due });
     expect(await statusOf('enrollments', e)).toBe('active');
+    expect(await statusOf('enrollment_requests', request)).toBe('completed');
+    await vi.waitFor(async () =>
+      expect(
+        await q(
+          `select resource_type, action::text from audit_logs
+            where org_id = $1 and resource_id = any($2) order by resource_type`,
+          [ctx.orgId, [e, request]],
+        ),
+      ).toEqual([
+        { resource_type: 'enrollment', action: 'update' },
+        { resource_type: 'enrollment_request', action: 'complete' },
+      ]),
+    );
   });
 
   it('重開時改期限：用新的那天，今天可以；原本沒有期限的照樣沒有', async () => {
