@@ -281,6 +281,7 @@ run('改計費方式（#3373）', () => {
 
   const clear = async () => {
     for (const table of [
+      'session_waivers',
       'meal_records',
       'attendance_records',
       'payment_reports',
@@ -438,6 +439,51 @@ run('改計費方式（#3373）', () => {
       expect((await preview(e, draft('period'))).body.code).toBe('many-invoices');
       expect(await rowOf(e)).toMatchObject({ mode: 'monthly' });
       expect(await open()).toHaveLength(2);
+    });
+
+    it('已少收 500：改成學費 300 的方案擋 409（帳單上還有講義、合計夠也擋），什麼都沒寫（#3434）', async () => {
+      const e = await enroll('monthly', 'pending_payment');
+      const first = await bill([
+        { amount: 3000, enrollment: e, month: '2026-02-01' },
+        { type: 'misc', amount: 1000 },
+      ]);
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, waiver_role)
+         values ($1, 'adjustment', -500, $2, 'waive')`,
+        [first.id, e],
+      );
+      const before = await open();
+      const cheap = draft('monthly', { agreedAmount: 300, adjustmentNote: '議價' });
+      expect(await preview(e, cheap)).toMatchObject({ status: 409, body: { code: 'negative-total' } });
+      expect(
+        await send(`/api/enrollments/${e}/billing`, 'PUT', {
+          ...cheap,
+          expected: { reissue: null, from: null },
+        }),
+      ).toMatchObject({ status: 409, body: { code: 'negative-total' } });
+      expect(await rowOf(e)).toMatchObject({ mode: 'monthly' });
+      expect(
+        (await q<{ agreed_amount: number | null }>('select agreed_amount from enrollments where id = $1', [e]))[0],
+      ).toEqual({ agreed_amount: null });
+      expect(await open()).toEqual(before);
+    });
+  });
+
+  describe('待繳費的堂數包退過堂（#3434 二讀）', () => {
+    it('再改方案（仍是堂數制或改月繳）都擋 409：換掉那包會把退掉的堂數還回來', async () => {
+      const e = await enroll('session_pack', 'pending_payment');
+      const first = await bill([{ type: 'session_pack', amount: 4000, enrollment: e }]);
+      const p = await pack(e, 8, first.items[0]!);
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_pack_id, pack_count, source, amount)
+         values ($1, $2, $3, 2, 'refund', 0)`,
+        [ctx.orgId, e, p],
+      );
+      const before = await open();
+      for (const body of [draft('session_pack', { sessionCount: 10 }), draft('monthly')]) {
+        expect(await preview(e, body)).toMatchObject({ status: 409, body: { code: 'pack-refunded' } });
+      }
+      expect(await open()).toEqual(before);
     });
   });
 

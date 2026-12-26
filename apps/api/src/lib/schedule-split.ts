@@ -20,7 +20,8 @@ import { buildSessionGenerationPlan } from '../domain/session-assignment/session
  * `dryRun`＝整段照跑再 ROLLBACK：預覽跟真的送出是同一份 SQL，撞約束也在預覽就看得到。
  */
 
-export type KeptReason = 'status' | 'attendance' | 'schedule_change' | 'leave' | 'makeup';
+export type KeptReason =
+  'status' | 'attendance' | 'schedule_change' | 'leave' | 'makeup' | 'waiver';
 
 export interface KeptSession {
   readonly id: string;
@@ -158,6 +159,7 @@ export async function splitSchedule(
         schedule_change: boolean;
         leave: boolean;
         makeup: boolean;
+        waiver: boolean;
       }>(
         `SELECT s.id, s.event_id, s.session_date::text, s.start_time::text, s.status,
                 -- 有 event 不等於點過名：課堂產生時就可能帶著 event。看點名時間或出勤紀錄
@@ -166,7 +168,9 @@ export async function splitSchedule(
                                OR EXISTS (SELECT 1 FROM attendance_records a WHERE a.event_id = e.id AND a.org_id = $2))) AS attendance,
                 EXISTS (SELECT 1 FROM schedule_changes x WHERE x.session_id = s.id AND x.org_id = $2) AS schedule_change,
                 EXISTS (SELECT 1 FROM leave_request_sessions x WHERE x.session_id = s.id) AS leave,
-                EXISTS (SELECT 1 FROM sessions x WHERE x.makeup_for_session_id = s.id AND x.org_id = $2) AS makeup
+                EXISTS (SELECT 1 FROM sessions x WHERE x.makeup_for_session_id = s.id AND x.org_id = $2) AS makeup,
+                -- 有人這堂不收（#3434）：刪了「不收」紀錄就沒地方掛，跟有出勤一樣留著
+                EXISTS (SELECT 1 FROM session_waivers w WHERE w.session_id = s.id AND w.org_id = $2) AS waiver
          FROM sessions s
          WHERE s.class_id = $1 AND s.org_id = $2 AND s.schedule_id = $3 AND s.session_date >= $4::date
          ORDER BY s.session_date, s.start_time
@@ -185,6 +189,7 @@ export async function splitSchedule(
         if (r.schedule_change) reasons.push('schedule_change');
         if (r.leave) reasons.push('leave');
         if (r.makeup) reasons.push('makeup');
+        if (r.waiver) reasons.push('waiver');
         if (reasons.length > 0) {
           kept.push({ id: r.id, sessionDate: r.session_date, startTime: r.start_time, reasons });
         } else {

@@ -280,6 +280,7 @@ run('作廢帳單（#898、#3296）', () => {
       remaining: null,
       remainingIfTodayCancelled: null,
       lastClassWithCard: false,
+      waived: 0,
       meals: [],
     });
     expect(await voidIt(first)).toMatchObject({ status: 409, code: 'CHOICE_REQUIRED' });

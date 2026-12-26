@@ -31,7 +31,6 @@ import {
   InvoicesService,
   PAYMENT_METHOD_LABELS,
   type Invoice,
-  type PaymentKind,
   type PaymentMethod,
   type RecordPaymentResult,
 } from '@core/invoices.service';
@@ -66,29 +65,14 @@ export function paymentFollowUps(
   return parts;
 }
 
-/** 記退費後的 toast 內文：金額，加上連帶結果 */
-export function paymentToastDetail(
-  amount: number,
-  refund: boolean,
-  res: Pick<RecordPaymentResult, 'activatedEnrollments' | 'completedRequests'>,
-): string {
-  return [
-    `${refund ? '退費' : '收款'} ${amount.toLocaleString('zh-TW')} 元`,
-    ...paymentFollowUps(res),
-  ].join(' · ');
-}
-
 /**
- * 記一筆收款或退費。
- *
- * **收款與退費共用這一個元件**：送的是同一支端點、同一組欄位，差別只有 `kind`
- * 與「退費必須寫原因」。拆成兩個元件會是同一份程式碼複製兩次。
+ * 記一筆收款（退費改走帳單詳情的退費視窗：先問原因、少收多少由財務填，#3434）。
  *
  * 部分收款是常態（billing-rules）—— 金額小於應繳**不需要任何額外確認**，
  * 帳單狀態自己會變成「部分繳」。新生定金就是這條路徑，備註寫「定金」。
  *
  * **收款成功後換成結果畫面**（#2621 C-46）：「已收 N 元」＋〔列印收據〕〔完成〕——收完最常見的
- * 下一步就是印收據，原本要關掉、再開帳單詳情、再開 ⋯。退費照舊 toast 後關掉。
+ * 下一步就是印收據，原本要關掉、再開帳單詳情、再開 ⋯。
  * 結果畫面怎麼關（完成、×、Esc）都回傳更新後的帳單：錢已經記了，呼叫端要重抓。
  */
 @Component({
@@ -122,8 +106,6 @@ export class PaymentFormDialogComponent {
   private readonly injector = inject(Injector);
 
   protected readonly invoice = signal<Invoice>(this.config.data.invoice);
-  protected readonly kind = signal<PaymentKind>(this.config.data.kind ?? 'payment');
-  protected readonly isRefund = computed(() => this.kind() === 'refund');
   protected readonly saving = signal(false);
   /** 收款成功後的結果畫面；null＝還在填表 */
   protected readonly result = signal<{ invoice: Invoice; amount: number; notes: string[] } | null>(
@@ -137,7 +119,7 @@ export class PaymentFormDialogComponent {
   protected readonly title = computed(() => {
     const done = this.result();
     if (done) return `已收 ${done.amount.toLocaleString('zh-TW')} 元`;
-    return (this.isRefund() ? '記錄退費' : '記錄收款') + (this.period ? ` · ${this.period}` : '');
+    return '記錄收款' + (this.period ? ` · ${this.period}` : '');
   });
   /** 學生 · 應繳／已收／尚欠 · 到期（#2316：到期日放在金額旁） */
   protected readonly context = computed(() => {
@@ -152,19 +134,15 @@ export class PaymentFormDialogComponent {
     ].join(' · ');
   });
 
-  /** 收這筆會一起變正式的班（兩班以上才寫）；退費不倒轉，不寫 */
-  protected readonly pendingNote = computed(() =>
-    this.isRefund() ? null : pendingClassesNote(this.invoice()),
-  );
+  /** 收這筆會一起變正式的班（兩班以上才寫） */
+  protected readonly pendingNote = computed(() => pendingClassesNote(this.invoice()));
 
   protected readonly methodOptions = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map(
     (value) => ({ value, label: PAYMENT_METHOD_LABELS[value] }),
   );
 
   private readonly initialForm = {
-    // 退費預設不填金額 —— 退多少是行政判斷，預設一個數字會被順手按下去
-    amount:
-      this.config.data.kind === 'refund' ? 0 : Math.max(0, outstanding(this.config.data.invoice)),
+    amount: Math.max(0, outstanding(this.config.data.invoice)),
     method: 'cash' as PaymentMethod,
     // 台北今天（瀏覽器本地日在台北凌晨、機器在別的時區時會記成昨天）
     paidAt: parseISO(this.clock.todayTaipei()),
@@ -172,10 +150,8 @@ export class PaymentFormDialogComponent {
   };
   protected readonly form = signal(this.initialForm);
 
-  /** R5-7：家長回報已轉帳、等確認的那一筆（退費不畫） */
-  protected readonly report = signal(
-    this.config.data.kind === 'refund' ? null : (this.invoice().parentReport ?? null),
-  );
+  /** R5-7：家長回報已轉帳、等確認的那一筆 */
+  protected readonly report = signal(this.invoice().parentReport ?? null);
   /** 帶入了：送出時一起帶 paymentReportId，收款成功同一個交易把回報標成已確認 */
   protected readonly reportApplied = signal(false);
 
@@ -219,32 +195,21 @@ export class PaymentFormDialogComponent {
       this.messageService.add({
         severity: 'warn',
         summary: '金額必須大於零',
-        detail: this.isRefund() ? '退費金額填正數即可' : '請輸入這次實際收到的金額',
+        detail: '請輸入這次實際收到的金額',
       });
       return;
     }
 
     const note = form.note.trim();
-    // 退費要留得住為什麼 —— 經手人由後端記，原因只有人寫得出來
-    if (this.isRefund() && !note) {
-      this.messageService.add({
-        severity: 'warn',
-        summary: '請填寫退費原因',
-        detail: '退費必須說明原因，之後才查得回來',
-      });
-      return;
-    }
 
     const paidAt = format(form.paidAt, 'yyyy-MM-dd');
-    const issuedAts = this.isRefund() ? [] : [this.invoice().issuedAt];
-    this.confirmPaidAt(paidAt, issuedAts, () => this.send(amount, note, paidAt));
+    this.confirmPaidAt(paidAt, [this.invoice().issuedAt], () => this.send(amount, note, paidAt));
   }
 
   private send(amount: number, note: string, paidAt: string): void {
     this.saving.set(true);
     this.service
       .recordPayment(this.invoice().id, {
-        kind: this.kind(),
         amount,
         method: this.form().method,
         paidAt,
@@ -254,26 +219,17 @@ export class PaymentFormDialogComponent {
       .subscribe({
         next: (res) => {
           // 回傳整張帳單 —— 狀態已由後端重新推導，呼叫端直接換掉手上那份
-          if (!this.isRefund()) {
-            const left = outstanding(res.data);
-            this.focusClose();
-            this.result.set({
-              invoice: res.data,
-              amount,
-              notes: [
-                ...(left > 0 ? [`這張尚欠 ${left.toLocaleString('zh-TW')} 元`] : []),
-                ...paymentFollowUps(res),
-              ],
-            });
-            this.saving.set(false);
-            return;
-          }
-          this.messageService.add({
-            severity: 'success',
-            summary: '已記錄退費',
-            detail: paymentToastDetail(amount, true, res),
+          const left = outstanding(res.data);
+          this.focusClose();
+          this.result.set({
+            invoice: res.data,
+            amount,
+            notes: [
+              ...(left > 0 ? [`這張尚欠 ${left.toLocaleString('zh-TW')} 元`] : []),
+              ...paymentFollowUps(res),
+            ],
           });
-          this.ref.close(res.data);
+          this.saving.set(false);
         },
         error: (err) => {
           this.messageService.add(paymentWriteFailedToast(err));
