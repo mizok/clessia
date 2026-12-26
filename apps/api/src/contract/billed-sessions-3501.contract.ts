@@ -93,7 +93,7 @@ run('開帳時記下堂數與時間（#3501）', () => {
     );
     await q(
       `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
-       values ($1, 1, '18:00', '20:00', '2026-09-01')`,
+       values ($1, 1, '18:00', '20:00', '2026-08-01')`,
       [id],
     );
     for (const date of dates) await session(id, date);
