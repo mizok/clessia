@@ -13,7 +13,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  *
  * 1. 家長按「我已轉帳」→ 該分校有 `manage_finance` 的管理員（借 seed 的 `*` 管理員，在自己的機構建 C1 教職員列）。
  *    收件人判準另建兩位：C1 沒有 `manage_finance` 的管理員（不收）、只管 C2 的財務管理員（孩子也報了 C2 的班；
- *    C1 的帳單不收，只有餐費的帳單照孩子報名的分校收）
+ *    C1 的帳單不收，只有餐費的帳單照孩子報名的分校收）；另有只管 C3 的財務管理員，C3 只有別的學生報名（不收）
  * 2. 櫃檯確認收到（帶入，或收到繳清自動結掉）→ 家長：實收多少；沒繳清寫還差多少
  * 3. 櫃檯標「沒收到」→ 家長再回報一次
  *
@@ -144,6 +144,8 @@ run('R25 繳費三種通知（#3352）', () => {
     };
     fx.clerk = await admin('陳櫃檯', ['basic_operations', 'manage_students'], campus);
     fx.c2Finance = await admin('李會計', ['manage_finance'], campus2);
+    const campus3 = await one("insert into campuses (org_id, name) values ($1, 'C3')", [ctx.orgId]);
+    await admin('趙會計', ['manage_finance'], campus3);
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
       ctx.orgId,
     ]);
@@ -176,10 +178,23 @@ run('R25 繳費三種通知（#3352）', () => {
        values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, klass2, fx.kid],
     );
-    // 不是這位家長的孩子（child-db 窄能力的範圍）
+    // 不是這位家長的孩子（child-db 窄能力的範圍）；只報 C3——只有餐費的帳單備援要撈「這位孩子」的報名，不是全機構
     fx.other = await one("insert into students (org_id, name, grade) values ($1, '張小明', 'J2')", [
       ctx.orgId,
     ]);
+    const course3 = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, campus3, subject],
+    );
+    const klass3 = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '國二數學 C3')",
+      [ctx.orgId, campus3, course3],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+      [ctx.orgId, klass3, fx.other],
+    );
     const { user } = (await auth.api.createUser({
       body: { email: `c3352-${randomUUID()}@example.com`, name: '林媽媽' },
     })) as { user: { id: string } };
@@ -314,7 +329,7 @@ run('R25 繳費三種通知（#3352）', () => {
     ]);
   });
 
-  it('① 只有餐費（沒有班）的帳單 → 照孩子報名的分校找財務管理員（C1、C2 都收，沒權限的不收）', async () => {
+  it('① 只有餐費（沒有班）的帳單 → 照孩子報名的分校找財務管理員（C1、C2 都收；沒權限的、只有別的學生報名的 C3 不收）', async () => {
     const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
       ctx.orgId,
       fx.kid,
