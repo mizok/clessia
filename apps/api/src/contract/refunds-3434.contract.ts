@@ -652,7 +652,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
         [ctx.orgId, fx.enrollment, fx.sessions[i], source, fx.invoice],
       );
     }
-    expect((await previewVoid(pool!, ctx.orgId, fx.invoice)).waived).toBe(375);
+    expect((await previewVoid(pool!, ctx.orgId, fx.invoice, TODAY)).waived).toBe(375);
     expect(await voidPlain(fx.invoice)).toMatchObject({ status: 'done', reopened: null });
     expect(
       await q(
@@ -676,7 +676,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       }),
     );
     await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!]);
-    expect((await previewVoid(pool!, ctx.orgId, fx.invoice)).waived).toBe(375);
+    expect((await previewVoid(pool!, ctx.orgId, fx.invoice, TODAY)).waived).toBe(375);
   });
 
   it('退教材填金額（上限那一項）、退還沒吃的餐照單價（連訂餐取消）；撤回時還沒過的餐訂回', async () => {

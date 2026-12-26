@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import type { Queryable } from './identity-sql';
 import { checkRevoke, REVOKE_BLOCK_MESSAGE } from './refund-revoke';
 import { countDeductedSessions } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import {
   classFeeLeft,
   invoiceSessions,
@@ -308,7 +308,7 @@ export const pickable = (s: InvoiceSession): boolean =>
 
 /**
  * 這張帳單上這班的堂數包，還剩幾堂可退（先買的先用；從最後買的那包收回，所以倒過來排）。
- * 改成月繳、期繳而收掉的包不算、出勤從改回堂數制那天算起（#3373，同 withdraw-settlement packConsumption）
+ * 改成月繳、期繳而收掉的包不算，出勤起算日照 `packSince`（#3503，挑包的條件同它）
  */
 async function packCandidates(
   db: Queryable,
@@ -320,8 +320,7 @@ async function packCandidates(
   const { rows } = await db.query(
     `select sp.id, sp.purchased_count, sp.released_count, sp.invoice_item_id,
             ii.invoice_id = $3::uuid as on_this,
-            e.class_id, e.student_id, c.leave_deducts_session,
-            case when e.billing_mode = 'session_pack' then e.billing_from::text end as since
+            e.class_id, e.student_id, c.leave_deducts_session
        from public.session_packs sp
        join public.enrollments e on e.id = sp.enrollment_id
        join public.classes c on c.id = e.class_id
@@ -340,7 +339,6 @@ async function packCandidates(
     class_id: string;
     student_id: string;
     leave_deducts_session: boolean;
-    since: string | null;
   }>;
   if (packs.length === 0) return [];
   const first = packs[0]!;
@@ -348,7 +346,7 @@ async function packCandidates(
     orgId,
     classId: first.class_id,
     studentId: first.student_id,
-    since: first.since,
+    since: await packSince(db, { orgId, enrollmentId, asOf: today }),
   });
   // 先買的先用：用掉的從最早那包扣起，剩下的從最後買的那包收回
   let used = countDeductedSessions(statuses, first.leave_deducts_session);
