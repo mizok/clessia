@@ -2,7 +2,6 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { classGradeLevels } from '../../lib/class-grade-levels';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
-import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import {
@@ -91,14 +90,17 @@ app.openapi(
     if (classResult.error || studentResult.error || enrollmentResult.error) return failed();
 
     const grade = (one(studentResult.data)?.['grade'] as string | undefined) ?? null;
-    const ranges: EnrollmentRange[] = ((enrollmentResult.data ?? []) as Row[]).map((r) => ({
-      classId: r['class_id'],
-      effectiveFrom: r['effective_from'],
-      effectiveTo: r['effective_to'] ?? null,
-    }));
+    // 問的是「這班報過了沒」，不是「那天在不在籍」：停權、待繳費的也算報過，不能再報一次
+    const enrolledClassIds = new Set(
+      ((enrollmentResult.data ?? []) as Row[])
+        .filter(
+          (r) => r['effective_from'] <= today && (!r['effective_to'] || r['effective_to'] >= today),
+        )
+        .map((r) => r['class_id'] as string),
+    );
 
     // ponytail: 結束日與「今天在籍」在記憶體算 —— 一間補習班的開課班是幾十到幾百班
-    const isEnrolled = (row: Row) => countEnrolledOn(ranges, row['id'], today) > 0;
+    const isEnrolled = (row: Row) => enrolledClassIds.has(row['id']);
     // 可報名班（擁有者 12-08，家長端不看 is_public_enrollment）
     const classes = ((classResult.data ?? []) as Row[]).filter((row) =>
       isEnrollableClass(row, today, false),

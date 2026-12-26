@@ -755,7 +755,7 @@ export class StudentDetailPage implements OnInit {
   }
 
   /**
-   * 在學 = 還在用；退班 / 作廢 = 不在等任何事了；待繳費 / 暫停 = 還在等某件事發生。
+   * 在學 = 還在用；退班 / 作廢 = 不在等任何事了；待繳費 / 停權 = 還在等某件事發生。
    *
    * **待繳費沒有 overdue**：這一頁拿不到帳單的 `due_date`，而「逾期」的定義是
    * 過了 due_date 未繳清（billing-rules 規則 7）。沒有那個日期就沒有依據判逾期 ——

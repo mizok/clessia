@@ -11,7 +11,12 @@ import {
   type LeaveWindow,
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
-import { isEnrolledOn } from '../../lib/session-roster';
+import {
+  isEnrolledOn,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../../lib/session-roster';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { trialSessionsOfStudentOn } from '../../lib/trial-roster';
 import { DbUuidSchema } from '../../lib/validation';
@@ -213,7 +218,7 @@ app.openapi(
 
     const { data: enrollmentRows, error: enrollmentError } = await supabase
       .from('enrollments')
-      .select('class_id, effective_from, effective_to, last_day_until')
+      .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('org_id', orgId)
       .eq('student_id', id)
       .neq('status', 'void');
@@ -234,12 +239,7 @@ app.openapi(
       mine = await loadTenure(supabase, orgId, teaching.teacherStaffId);
     }
     const enrollments = (
-      (enrollmentRows ?? []) as Array<{
-        class_id: string;
-        effective_from: string;
-        effective_to: string | null;
-        last_day_until: string | null;
-      }>
+      (enrollmentRows ?? []) as unknown as Array<EnrollmentRangeRow & { class_id: string }>
     ).filter(
       (e) => mine === null || mine.current.includes(e.class_id) || mine.past.has(e.class_id),
     );
@@ -248,15 +248,7 @@ app.openapi(
         (e) =>
           e.class_id === classId &&
           (mine === null || canReadOn(mine, classId, date)) &&
-          isEnrolledOn(
-            {
-              effectiveFrom: e.effective_from,
-              effectiveTo: e.effective_to,
-              lastDayUntil: e.last_day_until,
-            },
-            date,
-            startTime,
-          ),
+          isEnrolledOn(toEnrollmentRange(e), date, startTime),
       );
     const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
     if (trials.error) return fail(trials.error.message);

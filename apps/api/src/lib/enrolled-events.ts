@@ -1,5 +1,5 @@
 import { isCancelledSession, toSessionRows } from './cancelled-session';
-import { isEnrolledOn } from './session-roster';
+import { isEnrolledOn, toEnrollmentRange, type EnrollmentRangeRow } from './session-roster';
 
 /**
  * 這個學生當天**實際有報名**的課堂事件。
@@ -36,39 +36,26 @@ export interface EnrolledEventInput {
   sessions?: EnrolledEventSession | EnrolledEventSession[] | null;
 }
 
-export interface EnrollmentRangeRow {
-  class_id: string;
-  effective_from: string;
-  effective_to: string | null;
-  last_day_until?: string | null;
+export interface ClassEnrollmentRow extends EnrollmentRangeRow {
+  readonly class_id: string;
 }
 
 /** 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）。打卡寫出勤與確認畫面共用（#1127） */
 export function enrolledClassIdsOn(
-  enrollments: ReadonlyArray<EnrollmentRangeRow>,
+  enrollments: ReadonlyArray<ClassEnrollmentRow>,
   date: string,
   startTime?: string | null,
 ): Set<string> {
   return new Set(
     enrollments
-      .filter((enrollment) =>
-        isEnrolledOn(
-          {
-            effectiveFrom: enrollment.effective_from,
-            effectiveTo: enrollment.effective_to,
-            lastDayUntil: enrollment.last_day_until,
-          },
-          date,
-          startTime,
-        ),
-      )
+      .filter((enrollment) => isEnrolledOn(toEnrollmentRange(enrollment), date, startTime))
       .map((enrollment) => enrollment.class_id),
   );
 }
 
 export function enrolledEventIds(
   events: ReadonlyArray<EnrolledEventInput>,
-  enrollments: ReadonlyArray<EnrollmentRangeRow>,
+  enrollments: ReadonlyArray<ClassEnrollmentRow>,
   date: string,
 ): string[] {
   return events
