@@ -19,11 +19,11 @@ const ENV = {
   DATABASE_URL: 'postgresql://u:p@127.0.0.1:1/x', // 不會真的連：runPush 是替身
 };
 
-function call(env: Record<string, string>, authorization?: string) {
+function call(env: Record<string, string>, authorization?: string, path = '/run') {
   const app = new Hono();
   app.route('/', internalPushRoute as unknown as Hono);
   return app.request(
-    '/run',
+    path,
     { method: 'POST', headers: authorization ? { authorization } : {} },
     env,
   );
@@ -64,7 +64,14 @@ describe('POST /api/internal/push/run 的門（#1661）', () => {
         vapid: { publicKey: 'BPUB', privateKey: 'priv' },
         subject: 'mailto:ops@example.com',
       },
+      sendOnly: false,
     });
+  });
+
+  it('?only=send → 只送出（#3399，每分鐘那條）', async () => {
+    runPush.mockResolvedValue({});
+    await call(ENV, 'Bearer s3cret', '/run?only=send');
+    expect(runPush.mock.calls[0]![1]).toMatchObject({ sendOnly: true });
   });
 
   it('PUSH_BATCH_SIZE 可以調', async () => {
