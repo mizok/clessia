@@ -968,8 +968,9 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(await left()).toBe(before);
   });
 
-  // 改過計費方式（#3373）：起算日以前上的那堂不扣，收掉的那包不算 → 4 堂都在；收掉日還沒到的照舊算
-  it('還剩幾堂：改成堂數制以前的課不扣堂，收掉的堂數不算', async () => {
+  // 改過計費方式（#3373）：起算日以前上的那堂不扣，收掉的那包不算；收掉日還沒到的照舊算。
+  // 新的那包買 4 堂、收回過 1 堂（#3300）→ 剩 3 堂
+  it('還剩幾堂：改成堂數制以前的課不扣堂，收掉的、收回的堂數不算', async () => {
     const klass = await newClass('改計費班', plus(30));
     const event = await one(
       `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
@@ -989,7 +990,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
         [enr, plus(-3)],
       );
       await q(
-        'insert into session_packs (org_id, enrollment_id, purchased_count, closed_on) values ($1, $2, 5, $3), ($1, $2, 4, null)',
+        'insert into session_packs (org_id, enrollment_id, purchased_count, released_count, closed_on) values ($1, $2, 5, 0, $3), ($1, $2, 4, 1, null)',
         [ctx.orgId, enr, closed],
       );
       await q(
@@ -1001,8 +1002,8 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(
       (data['paidAfter'] as Array<{ name: string; label: string }>).map((p) => [p.name, p.label]),
     ).toEqual([
-      ['改計費未到', '還剩 9 堂'],
-      ['改計費收掉', '還剩 4 堂'],
+      ['改計費未到', '還剩 8 堂'],
+      ['改計費收掉', '還剩 3 堂'],
     ]);
   });
 
