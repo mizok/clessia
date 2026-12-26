@@ -4,8 +4,8 @@ import { resolveAttendanceModes, type AttendanceMode } from './attendance-mode';
 import { isCancelledSession, toSessionRows } from './cancelled-session';
 import {
   enrolledEventIds,
+  type ClassEnrollmentRow,
   type EnrolledEventInput,
-  type EnrollmentRangeRow,
 } from './enrolled-events';
 import { inChunks } from './in-chunks';
 import {
@@ -15,7 +15,7 @@ import {
   type LeaveWindow,
 } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
-import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, ENROLLMENT_RANGE_COLUMNS } from './session-roster';
 import { getCurrentTaipeiDateString, taipeiDateOf, taipeiTimeOf } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
@@ -38,7 +38,7 @@ export interface CheckinCard {
   /** 行政代刷時沒勾的堂（#3318）：不自動寫出席；人點名、老師按「他到了」照舊 */
   untickedSessionIds: readonly string[];
   /** 他的在籍報名（呼叫端先濾 `ENROLLED_STATUSES`） */
-  enrollments: ReadonlyArray<EnrollmentRangeRow>;
+  enrollments: ReadonlyArray<ClassEnrollmentRow>;
   /** 他當天試聽的堂（#3230）：沒報名也寫出席；試聽不能請假，不看假單 */
   trialSessionIds: readonly string[];
   leaves: ReadonlyArray<LeaveWindow>;
@@ -230,7 +230,7 @@ export async function planAttendanceFromCards(
     const query = supabase
       .from('enrollments')
       .select(
-        `student_id, class_id, effective_from, effective_to, last_day_until,
+        `student_id, class_id, ${ENROLLMENT_RANGE_COLUMNS},
          students!inner(daily_checkins!inner(${CARD_COLUMNS}), leave_requests(id, ${LEAVE_WINDOW_COLUMNS}))`,
       )
       .eq('org_id', orgId)
@@ -271,7 +271,7 @@ export async function planAttendanceFromCards(
     return ((student?.daily_checkins ?? []) as Array<Record<string, unknown>>).map((card) => ({
       ...fromCardRow(card, date),
       studentId: row['student_id'] as string,
-      enrollments: [row as EnrollmentRangeRow],
+      enrollments: [row as ClassEnrollmentRow],
       trialSessionIds: [],
       leaves,
     }));

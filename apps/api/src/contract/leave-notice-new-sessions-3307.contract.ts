@@ -527,6 +527,33 @@ run('假期裡後來才有的課，補發請假通知（#3307）', () => {
     }
   });
 
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      '改到停權日之後的堂只標已取消、不說會來',
+      { startTime: '18:00', endTime: '19:00' },
+      '已取消：',
+    ],
+    ['整天的假：停權日加開的堂不發請假通知', {}, ''],
+  ])('停權：%s（#3310）', async (_n, window, mark) => {
+    const id = await session(day(1));
+    await leave(day(1), day(1), { studentId: fx.hua, ...window });
+    const told = asked(day(1), '李小華');
+    expect(await notices()).toEqual([told]);
+    await q(
+      "update enrollments set status = 'suspended', status_changed_at = $2 where student_id = $1",
+      [fx.hua, day(1)],
+    );
+    try {
+      await (mark ? move(id, day(1), '20:00') : add(day(1), '20:00'));
+      expect(await notices()).toEqual([`${mark}${told}`]);
+    } finally {
+      await q(
+        "update enrollments set status = 'active', status_changed_at = null where student_id = $1",
+        [fx.hua],
+      );
+    }
+  });
+
   it('新時段已上完：只標已取消', async () => {
     const id = await session(D2);
     await leave(D2, D2);

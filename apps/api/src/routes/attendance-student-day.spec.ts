@@ -131,7 +131,9 @@ describe('GET /api/attendance/student-day', () => {
         ['student_id', STUDENT],
       ]),
     );
-    expect(fake.argsOf('enrollments', 'in')).toEqual([['status', ['active', 'withdrawal']]]);
+    expect(fake.argsOf('enrollments', 'in')).toEqual([
+      ['status', ['active', 'suspended', 'withdrawal']],
+    ]);
     expect(fake.argsOf('leave_requests', 'eq')).toEqual(
       expect.arrayContaining([
         ['org_id', 'org-1'],

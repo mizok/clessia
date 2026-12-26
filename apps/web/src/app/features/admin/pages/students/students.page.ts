@@ -378,11 +378,11 @@ export class StudentsPage implements OnInit, TabLifecycle {
 
   protected readonly flagLabels = {
     pending_payment: '待繳費',
-    suspended: '暫停',
+    suspended: '停權中',
     withdrawal: '退班',
   } as const;
 
-  /** 暫停／退班／停用的人整格淡化（A6 `who--quiet`） */
+  /** 停權／退班／停用的人整格淡化（A6 `who--quiet`） */
   protected isQuiet(student: Student): boolean {
     return (
       !student.isActive ||

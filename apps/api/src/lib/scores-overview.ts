@@ -1,4 +1,8 @@
-import { buildAcademyExamExpectedCounts, classifyAcademyExamTodo } from './academy-exam-roster';
+import {
+  buildAcademyExamExpectedCounts,
+  classifyAcademyExamTodo,
+  type ExamEnrollmentRow,
+} from './academy-exam-roster';
 import { buildLatestExams } from './class-latest-exam';
 import { scorePercent } from './score-percent';
 import { isFailingScore } from './score-threshold';
@@ -32,12 +36,7 @@ export interface OverviewScore {
   status: string;
 }
 
-export interface OverviewEnrollment {
-  class_id: string;
-  student_id: string;
-  effective_from: string;
-  effective_to: string | null;
-}
+export type OverviewEnrollment = ExamEnrollmentRow;
 
 /** 得分率升冪；算不出得分率的排最後 */
 const byPct = (a: number | null, b: number | null) =>

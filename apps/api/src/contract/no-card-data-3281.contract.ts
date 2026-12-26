@@ -356,6 +356,35 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect((await everywhere()).deducted).toBe(0);
   });
 
+  it('停權前沒來的堂照扣；停權當天起不扣、也不提醒補登（#3310）', async () => {
+    const suspendedOn = async (date: string) => {
+      await q(
+        "update enrollments set status = 'suspended', status_changed_at = $2 where class_id = $1",
+        [fx.klass, date],
+      );
+      const pack = await get<{ summary: { deducted: number } }>(
+        `/api/session-packs?enrollmentId=${fx.enrollment}`,
+      );
+      const bench = await get<{ noCardDays: Array<{ date: string }> }>('/api/workbench/today');
+      return { deducted: pack.summary.deducted, remind: bench.noCardDays.map((d) => d.date) };
+    };
+    try {
+      expect(await suspendedOn(day)).toEqual({ deducted: 0, remind: [] });
+      expect(await suspendedOn(addDaysToDateString(day, 1))).toEqual({
+        deducted: 0,
+        remind: [day],
+      });
+      await card(fx.campus);
+      expect(await suspendedOn(day)).toEqual({ deducted: 0, remind: [] });
+      expect(await suspendedOn(addDaysToDateString(day, 1))).toEqual({ deducted: 1, remind: [] });
+    } finally {
+      await q(
+        "update enrollments set status = 'active', status_changed_at = null where class_id = $1",
+        [fx.klass],
+      );
+    }
+  });
+
   it('同班同學請假、他沒請假 → 他照扣一堂；同學的假單不會抵到他', async () => {
     await card(fx.campus);
     await q(
