@@ -1171,7 +1171,7 @@
     --motion-pane: calc(0.32s * var(--motion-scale));
     /* 手機 ☰ 側邊選單與它的遮罩：整片滑入，比浮層慢（#3201，擁有者 12-25） */
     --motion-drawer-enter: calc(0.5s * var(--motion-scale));
-    --motion-drawer-exit: calc(0.35s * var(--motion-scale));
+    --motion-drawer-exit: calc(0.2s * var(--motion-scale));
     /* 手機翻頁放手後滑完／彈回的上下限：時長依放手速度算，夾在這之間（tab-swipe，#3200、#3201） */
     --motion-settle-min: calc(0.3s * var(--motion-scale));
     --motion-settle-max: calc(0.54s * var(--motion-scale));
