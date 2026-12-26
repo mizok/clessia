@@ -1,9 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import { modeNow, parseCardPeriods } from '../lib/attendance-mode';
 import { cardPeriodsOf } from '../test-utils/card-periods';
 
-import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import * as campusesRoute from './campuses';
 

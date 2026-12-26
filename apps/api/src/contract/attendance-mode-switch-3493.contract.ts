@@ -445,10 +445,13 @@ run('分校切換點名方式（#3493）', () => {
     });
 
     it('稽核：真的改到才記一筆，重複按不記', async () => {
+      // 稽核是回應之後才寫，前一題的可能這時才到：用專屬的分校名稱只認自己的
+      const NAME = '稽核這題的分校';
+      await q('update campuses set name = $2 where id = $1', [fx.campus, NAME]);
       const audits = () =>
         q<{ details: Record<string, any> }>(
-          "select details from audit_logs where org_id = $1 and resource_type = 'campus'",
-          [ctx.orgId],
+          'select details from audit_logs where org_id = $1 and resource_name = $2',
+          [ctx.orgId, NAME],
         );
       await change('per_session', 'now');
       await vi.waitFor(async () => expect(await audits()).toHaveLength(1));
