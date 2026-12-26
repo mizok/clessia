@@ -188,7 +188,7 @@ app.openapi(
           'application/json': {
             schema: z.object({
               mode: ModeSchema,
-              from: z.union([z.literal('now'), z.string().regex(/^\d{4}-\d{2}-01$/)]),
+              from: z.union([z.literal('now'), z.string().date()]),
             }),
           },
         },

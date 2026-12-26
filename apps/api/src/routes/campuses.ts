@@ -10,6 +10,7 @@ import { findInOrg, inOrg } from '../lib/org-scope';
 import { hasPermission } from '../lib/permissions';
 import { resourceCampusAllowed } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
+import campusAttendanceModeRoute from './campus-attendance-mode';
 import { PAYMENT_INFO_MAX, normalizePaymentInfo } from '../lib/payment-info';
 import { MEDIA_BUCKET, handleMediaWrite, mediaUrl, supabaseUrlOf } from '../lib/media';
 
@@ -1021,5 +1022,8 @@ app.openapi(deleteClassroomRoute, async (c) => {
 
   return c.json({ success: true, affectedSchedules: count ?? 0 }, 200);
 });
+
+// 切換點名方式（#3493）：權限與分校範圍在那支自己判
+app.route('/', campusAttendanceModeRoute);
 
 export default app;
