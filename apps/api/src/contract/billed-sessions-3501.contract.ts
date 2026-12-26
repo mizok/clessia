@@ -236,9 +236,26 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect(await q('select 1 from sessions where class_id = $1', [c])).toHaveLength(4);
   });
 
-  it('排過課的月份不補：9/28 放假沒排是 11 堂；班結束日之後不補；時段換了照那天有效的；全部排好的不變', async () => {
+  it('只排到 9/14：9/15 插班 12 堂中 10 堂＝12,500、10/1 插班 12 堂中 8 堂＝10,000', async () => {
+    const c = await klass(SEP.slice(0, 2));
+    expect((await preview(c, '2026-09-15')).amount).toBe(12500);
+    expect((await preview(c, '2026-10-01')).amount).toBe(10000);
+    const [early, later] = [await reading(c, '2026-09-15'), await reading(c, '2026-10-01')];
+    expect((await post('/api/billing-runs', { billingPeriodId: fx.period })).status).toBe(200);
+    expect(await billed(early)).toEqual([{ amount: 12500, sessions: 10, fresh: true }]);
+    expect(await billed(later)).toEqual([{ amount: 10000, sessions: 8, fresh: true }]);
+  });
+
+  it('月繳只排到 9/14、9/15 插班：9 月 4 堂中 2 堂＝1,500，不是 0 元', async () => {
+    const r = await enroll(await klass(SEP.slice(0, 2)), '2026-09-15', { mode: 'monthly' });
+    expect(await billed(r.enrollmentId)).toEqual([{ amount: 1500, sessions: 2, fresh: true }]);
+  });
+
+  it('排到的那天以前不補：9/28 放假沒排是 11 堂；班結束日之後不補；時段換了照那天有效的；全部排好的不變', async () => {
+    const holiday = await klass(SEP.slice(0, 3));
+    await q("update classes set sessions_through = '2026-09-30' where id = $1", [holiday]);
     // 11 堂中 8 堂
-    expect((await preview(await klass(SEP.slice(0, 3)), '2026-10-01')).amount).toBe(10909);
+    expect((await preview(holiday, '2026-10-01')).amount).toBe(10909);
     // 班 10/31 結束：9 月 4 堂＋10 月 4 堂
     expect((await preview(await klass(SEP, '2026-10-31'), '2026-10-01')).amount).toBe(7500);
     // 11/1 起改成一週兩次：4＋4＋8，10/1 起 12 堂
