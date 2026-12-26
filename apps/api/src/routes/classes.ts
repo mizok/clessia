@@ -3727,7 +3727,7 @@ app.openapi(
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
     const found = await previewClassEnd(pool, input);
     if (typeof found === 'string') return classEndFailed(c, found);
-    const preview = await withPackRemaining(c.get('supabase'), pool, input, found);
+    const preview = await withPackRemaining(pool, input, found);
     const canSeeMoney = hasPermission(c.get('permissions') ?? [], 'manage_finance');
     return c.json({ data: classEndPublic(preview, canSeeMoney) }, 200);
   },
@@ -3793,15 +3793,13 @@ app.openapi(
     const { sessionIds } = done;
     // 以下都在 COMMIT 之後（pg-pool-writes rule 7）：班已經結束，每一步各自接住、只記 log，
     // 不回 500、不拖累後面——稽核一定要寫（計畫席 12-26）
-    const preview = await withPackRemaining(supabase, pool, input, done.preview).catch(
-      (err: unknown) => {
-        console.error(
-          '[class-end] 算剩堂失敗（班級已結束，通知不含剩堂）:',
-          err instanceof Error ? err.message : err,
-        );
-        return done.preview;
-      },
-    );
+    const preview = await withPackRemaining(pool, input, done.preview).catch((err: unknown) => {
+      console.error(
+        '[class-end] 算剩堂失敗（班級已結束，通知不含剩堂）:',
+        err instanceof Error ? err.message : err,
+      );
+      return done.preview;
+    });
     const endDate = preview.endDate;
 
     // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了

@@ -7,7 +7,7 @@ import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { remainingSessions } from '../lib/session-pack';
-import { packStatusesViaSql } from '../lib/session-pack-sql';
+import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
 
@@ -551,14 +551,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
       "insert into daily_checkins (org_id, student_id, checkin_date, campus_id, source) values ($1, $2, $3, $4, 'scan')",
       [ctx.orgId, other, plus(-5), daily],
     );
-    const supabase = createServiceClientFromEnv({
-      SUPABASE_URL: URL!,
-      SUPABASE_SECRET_KEY: KEY!,
-    } as never);
     const left = async () =>
       remainingSessions(
         [{ purchasedCount: 10 }],
-        await packStatusesViaSql(supabase as never, pool!, {
+        await attendanceStatusesViaSql(pool!, {
           orgId: ctx.orgId,
           classId: klass,
           studentId: kid,
@@ -623,7 +619,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(row!.ordered).toBe(true);
   });
 
-  it('報名本來就比結束日早到期的不改晚；別班那堂停課、別班報名已到期 → 那天的餐取消', async () => {
+  it('報名本來就比結束日早到期的不改晚；別班那堂停課、別班報名已到期、退班當天那堂不算、別班停權 → 那天的餐取消', async () => {
     const klass = await newClass('到期班', plus(60));
     const end = plus(10);
     // 午：報名 plus(5) 就到期 → 不動
@@ -641,6 +637,21 @@ run('班級提前結束／停用（R29，#3365）', () => {
     const zEnr = await enroll(z, wei, 'active');
     await q('update enrollments set effective_to = $2 where id = $1', [zEnr, plus(13)]);
     await addSession(z, plus(14));
+    // W 班：退班最後一天 plus(18)、只算到 12:00，那天的課 18:00 → 不算在籍（ENROLLED_ON_SESSION_SQL）
+    const w = await newClass('W 班', plus(90));
+    const wEnr = await enroll(w, wei, 'withdrawal');
+    await q("update enrollments set effective_to = $2, last_day_until = '12:00' where id = $1", [
+      wEnr,
+      plus(18),
+    ]);
+    await addSession(w, plus(18));
+    // V 班：停權中，plus(22) 有課 → 不算在籍
+    const v = await newClass('V 班', plus(90));
+    const vEnr = await enroll(v, wei, 'suspended');
+    await q('update enrollments set status_changed_at = $2 where id = $1', [vEnr, plus(-1)]);
+    await addSession(v, plus(22));
+    const m18 = await meal(wei, plus(18));
+    const m22 = await meal(wei, plus(22));
     const m12 = await meal(wei, plus(12));
     const m14 = await meal(wei, plus(14));
     const m16 = await meal(wei, plus(16));
@@ -653,12 +664,14 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(e).toEqual({ status: 'active', effective_to: plus(5) });
     const meals = await q<{ id: string; ordered: boolean }>(
       'select id, ordered from meal_records where id = any($1)',
-      [[m12, m14, m16]],
+      [[m12, m14, m16, m18, m22]],
     );
     expect(Object.fromEntries(meals.map((x) => [x.id, x.ordered]))).toEqual({
       [m12]: false,
       [m14]: false,
       [m16]: true,
+      [m18]: false,
+      [m22]: false,
     });
   });
 
@@ -805,7 +818,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
     // 壬：已辦退班、最後一天 plus(30) → 收到結束日、狀態不變、之後的餐取消
     const ren = await newKid('壬');
     const renEnr = await enroll(klass, ren, 'withdrawal');
-    await q('update enrollments set effective_to = $2 where id = $1', [renEnr, plus(30)]);
+    await q("update enrollments set effective_to = $2, last_day_until = '18:00' where id = $1", [
+      renEnr,
+      plus(30),
+    ]);
     const renMeal = await meal(ren, plus(20));
     // 癸：堂數制買 10 堂、還沒上 → 還剩 10 堂
     const gui = await newKid('癸');
@@ -869,11 +885,12 @@ run('班級提前結束／停用（R29，#3365）', () => {
       ctx.permissions = [...PERMISSIONS];
     }
 
-    const [e] = await q<{ status: string; effective_to: string }>(
-      "select status, to_char(effective_to, 'YYYY-MM-DD') as effective_to from enrollments where id = $1",
+    const [e] = await q<{ status: string; effective_to: string; last_day_until: string | null }>(
+      "select status, to_char(effective_to, 'YYYY-MM-DD') as effective_to, last_day_until::text from enrollments where id = $1",
       [renEnr],
     );
-    expect(e).toEqual({ status: 'withdrawal', effective_to: end });
+    // 退班當天算到幾點是舊那一天的，日子改了就清掉
+    expect(e).toEqual({ status: 'withdrawal', effective_to: end, last_day_until: null });
     const [m] = await q<{ ordered: boolean }>('select ordered from meal_records where id = $1', [
       renMeal,
     ]);

@@ -1,8 +1,7 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Queryable } from './identity-sql';
 import { remainingSessions } from './session-pack';
-import { packStatusesViaSql } from './session-pack-sql';
-import { ENROLLED_STATUS_SQL } from './session-roster';
+import { attendanceStatusesViaSql } from './session-pack-sql';
+import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 
 /**
  * 班級提前結束／停用（R29，#3365，擁有者 12-25；設計計畫席 12-25 同意）。
@@ -13,7 +12,7 @@ import { ENROLLED_STATUS_SQL } from './session-roster';
  * - **報名**：在籍、待繳費、停權，且生效到結束日之後的；已辦退班、最後一天晚於結束日的也收（狀態不變）。
  *   結束日 ≤ 今天：在籍與停權改退班；待繳費只把 effective_to 收到結束日，留給 R49 名單（#3404）取消報名、作廢帳單。
  *   結束日在未來：只收 effective_to，到那天照 R29 自然結束
- * - **餐**：結束日之後、這位學生**那天沒有別的課**的（R23；不分分校，同 #3429；別班在籍用 `ENROLLED_STATUS_SQL`）。沒開進帳單的取消（ordered=false）；
+ * - **餐**：結束日之後、這位學生**那天沒有別的課**的（R23；不分分校，同 #3429；別班在籍用 `ENROLLED_ON_SESSION_SQL`，同點名名單）。沒開進帳單的取消（ordered=false）；
  *   已開進帳單、已繳的跟學費一起算進 `paidAfter`，不自動退
  * - **已繳之後的錢**：月繳那個月的月底晚於結束日、期繳那一期的最後一天晚於結束日的學費明細，
  *   照 #2962 分攤（淨收 × 這筆 ÷ 整張正項，不超過淨收）；作廢單、淨收 ≤ 0 的不算。
@@ -123,16 +122,13 @@ const BASE = `
      where m.org_id = $1::uuid and m.ordered and m.meal_date > greatest($3::date, $4::date)
        and m.student_id in (select student_id from ending)
        -- 不分分校（同 #3429）：訂餐沒有記分校，別校那天有課的話那份餐可能是在那裡吃的
-       -- ponytail: #3429 合入後換成 ENROLLED_ON_SESSION_SQL（多看退班當天 last_day_until）
        and not exists (
          select 1
            from public.enrollments e
            join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
           where e.org_id = $1::uuid and e.student_id = m.student_id and e.class_id <> $2::uuid
-            and ${ENROLLED_STATUS_SQL}
-            and e.effective_from <= m.meal_date
-            and (e.effective_to is null or e.effective_to >= m.meal_date)
-            and s.session_date = m.meal_date and s.status <> 'cancelled')
+            and s.session_date = m.meal_date and s.status <> 'cancelled'
+            and ${ENROLLED_ON_SESSION_SQL})
   ),
   inv as (
     select i.id,
@@ -291,6 +287,8 @@ export async function applyClassEnd(
               when $3::date <= $4::date and e.status = 'suspended' and e.status_changed_at is not null
                 then greatest(e.effective_from, least($3::date, e.status_changed_at - 1))
               else $3::date end,
+            -- 退班當天算到幾點（#3292）是舊的那一天的；日子改了就清掉（第三審核席 12-26）
+            last_day_until = null,
             status = case when $3::date <= $4::date and e.status in ('active', 'suspended')
                           then 'withdrawal'::public.enrollment_status else e.status end,
             status_changed_at = case when $3::date <= $4::date and e.status in ('active', 'suspended')
@@ -317,10 +315,9 @@ export async function applyClassEnd(
 
 /**
  * 堂數制還有剩堂的列進已繳之後的錢（計畫席 12-26 裁 B）：「還剩 N 堂」，沒有金額。
- * 跟堂數帳同一套算法（`packStatusesViaSql`＋`remainingSessions`）；剩餘不受這次取消的課影響；停權改退班的收到停權日前一天，停權那段也不會變回在籍補扣，所以做完再算跟預覽相同。
+ * 跟堂數帳同一套算法（`attendanceStatusesViaSql`＋`remainingSessions`）；剩餘不受這次取消的課影響；停權改退班的收到停權日前一天，停權那段也不會變回在籍補扣，所以做完再算跟預覽相同。
  */
 export async function withPackRemaining(
-  supabase: SupabaseClient,
   db: Queryable,
   input: Pick<ClassEndInput, 'orgId' | 'classId'>,
   preview: ClassEndPreview,
@@ -343,7 +340,7 @@ export async function withPackRemaining(
     purchased: number;
   }>) {
     if (r.purchased <= 0) continue;
-    const statuses = await packStatusesViaSql(supabase, db, {
+    const statuses = await attendanceStatusesViaSql(db, {
       orgId: input.orgId,
       classId: input.classId,
       studentId: r.student_id,
