@@ -8,8 +8,6 @@ name: mutation
 # - 輸入一律經 env 進 shell，不寫進 run: 的字串
 # - setup-node 不開 cache：這支從 main 觸發，PR 程式若寫得進 main 的快取，之後 main 的 CI 會吃到
 on:
-  push: # 暫時：合入前讓 GitHub 認得這支，驗完拿掉
-    branches: [ci/mutation-dispatch]
   workflow_dispatch:
     inputs:
       pr:
@@ -181,7 +179,7 @@ jobs:
           set -o pipefail
           code=0
           npx vitest run --config vitest.contract.config.mts 2>&1 | tee ../../../full.log || code=$?
-          sum=$(sed 's/\x1b\[[0-9;]*m//g' ../../../full.log | grep -E '^ *(Test Files|Tests|Errors) +[0-9]' | tr -s ' ' | paste -sd';' -)
+          sum=$(sed 's/\x1b\[[0-9;]*m//g' ../../../full.log | grep -E '^ *(Test Files|Tests|Errors) +[0-9]' | tr -s ' ' | sed 's/^ //' | paste -sd';' -)
           [ "$code" = 0 ] && echo "綠（$sum）" > ../../../out/full.txt || echo "紅（$sum）" > ../../../out/full.txt
           exit "$code"
 
