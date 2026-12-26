@@ -327,8 +327,11 @@ export interface ClassEndPreview {
     readonly enrollmentId: string;
     readonly name: string;
     readonly label: string;
-    readonly paid: number;
+    /** 堂數制剩堂是 null */
+    readonly paid: number | null;
   }[];
+  /** 有已繳之後的錢的人數；沒有 manage_finance 時 `paidAfter` 是空的，只看這個 */
+  readonly paidAfterCount: number;
 }
 
 /** 一次停用好幾班（#3454）：預覽與執行同一種形狀 */
@@ -338,9 +341,12 @@ export interface BatchClassEnd {
     readonly classId: string;
     readonly className: string;
     readonly campusName: string;
+    /** 班早就結束了就是原結束日，不往後改 */
+    readonly endDate: string;
     readonly sessionCount: number;
     readonly endingCount: number;
     readonly paidAfter: ClassEndPreview['paidAfter'];
+    readonly paidAfterCount: number;
   }[];
   /** 整批合計、一位一列：一份餐可能同時跟兩班有關，不分班 */
   readonly meals: readonly {

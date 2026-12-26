@@ -165,6 +165,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     await q(`drop function if exists ${FN}()`);
     for (const sql of [
       'delete from attendance_records where org_id = $1',
+      'delete from daily_checkins where org_id = $1',
       'delete from leave_request_sessions where org_id = $1',
       'delete from leave_requests where org_id = $1',
       'update sessions set event_id = null where org_id = $1',
@@ -262,6 +263,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
 
   /** 自己建起點，不靠上一條留下的狀態 */
   const reset = async () => {
+    await q('delete from daily_checkins where org_id = $1', [ctx.orgId]);
     await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
     await q('delete from leave_requests where org_id = $1', [ctx.orgId]);
     await q('update events set attendance_taken_at = null where org_id = $1', [ctx.orgId]);
@@ -319,11 +321,199 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
 
     const [leave] = await leaves();
     const impact = await app.request(`/api/leaves/${leave!.id}/impact?mode=full`, {}, env);
-    expect(await impact.json()).toEqual({ data: { clearCount: 0, restoreCount: 1 } });
+    expect(await impact.json()).toEqual({
+      data: { clearCount: 0, restoreCount: 1, presentCount: 0 },
+    });
 
     await removeLeave();
     expect(await record()).toEqual(plain('present', 'system'));
     expect(await deducted()).toBe(1);
+  });
+
+  const cardOn = async (studentId: string) => {
+    const scan = await app.request(
+      '/api/daily-checkins',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ studentId, checkinDate: PAST }),
+      },
+      env,
+    );
+    expect(scan.status).toBe(201);
+  };
+  /** 先請假、後來才刷卡的那堂（#3256）。補登過去的日子，跟今天刷卡同一支寫入 */
+  const leaveThenCard = async (card = true) => {
+    await reset();
+    const created = await app.request(
+      '/api/leaves',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ studentId: fx.student, startDate: '2026-11-30', endDate: PAST }),
+      },
+      env,
+    );
+    expect(created.status).toBe(201);
+    if (card) await cardOn(fx.student);
+    // 刷了卡仍是請假，不扣堂
+    expect(await record(fx.pastEvent)).toMatchObject({ status: 'on_leave', replaced_status: null });
+    expect(await deducted()).toBe(0);
+    return (await leaves())[0]!.id;
+  };
+  const impactOf = async (id: string) =>
+    (
+      (await (await app.request(`/api/leaves/${id}/impact?mode=full`, {}, env)).json()) as {
+        data: unknown;
+      }
+    ).data;
+
+  it('#3256 請假 → 刷卡 → 刪假：那堂出席、扣一堂；預覽先講明', async () => {
+    const id = await leaveThenCard();
+    expect(await impactOf(id)).toEqual({ clearCount: 0, restoreCount: 0, presentCount: 1 });
+    await removeLeave();
+    expect(await record(fx.pastEvent)).toMatchObject({
+      status: 'present',
+      recorded_by_role: 'system',
+      replaced_status: null,
+    });
+    expect(await deducted()).toBe(1);
+  });
+
+  it('#3256 請假 → 刷卡 → 縮短假期：被砍掉那天出席', async () => {
+    const id = await leaveThenCard();
+    const res = await app.request(
+      `/api/leaves/${id}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endDate: '2026-11-30' }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await record(fx.pastEvent)).toMatchObject({ status: 'present' });
+  });
+
+  it('#3256 同班同學同一天也刷卡：刪假後補的是請假那位自己的出席', async () => {
+    const everyone = () =>
+      q<{ student_id: string; status: string }>(
+        `select student_id, status::text from attendance_records where event_id = $1
+          order by student_id = $2 desc`,
+        [fx.pastEvent, fx.student],
+      );
+    // 兩張卡誰先讀到都一樣：一堂只補一筆，不能補成同學那筆
+    for (const last of [fx.other, fx.student]) {
+      const id = await leaveThenCard();
+      await cardOn(fx.other);
+      await q(
+        'update daily_checkins set checked_in_by = checked_in_by where org_id = $1 and student_id = $2',
+        [ctx.orgId, last],
+      );
+      expect(await impactOf(id)).toEqual({ clearCount: 0, restoreCount: 0, presentCount: 1 });
+      await removeLeave();
+      expect(await everyone()).toEqual([
+        { student_id: fx.student, status: 'present' },
+        { student_id: fx.other, status: 'present' },
+      ]);
+    }
+
+    // 只有同學刷卡：請假那位沒來，不補
+    const id = await leaveThenCard(false);
+    await cardOn(fx.other);
+    expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+    await removeLeave();
+    expect(await everyone()).toEqual([{ student_id: fx.other, status: 'present' }]);
+  });
+
+  it('#3256 勾堂次請的假 → 刷卡 → 改成不請那堂：那堂出席，還請著的不動', async () => {
+    await reset();
+    const sessionOf = async (event: string) =>
+      (await q<{ id: string }>('select id from sessions where event_id = $1', [event]))[0]!.id;
+    const [past, later] = [await sessionOf(fx.pastEvent), await sessionOf(fx.event)];
+    const send = (path: string, method: string, body: object) =>
+      app.request(
+        path,
+        { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+        env,
+      );
+    const created = await send('/api/leaves', 'POST', {
+      studentId: fx.student,
+      startDate: PAST,
+      endDate: D,
+      sessionIds: [past, later],
+    });
+    expect(created.status).toBe(201);
+    await cardOn(fx.student);
+    expect(await record(fx.pastEvent)).toMatchObject({ status: 'on_leave' });
+
+    const [leave] = await leaves();
+    const changed = await send(`/api/leaves/${leave!.id}`, 'PATCH', { sessionIds: [later] });
+    expect(changed.status).toBe(200);
+    expect(await record(fx.pastEvent)).toMatchObject({
+      status: 'present',
+      recorded_by_role: 'system',
+    });
+    expect(await record()).toMatchObject({ status: 'on_leave' });
+    expect(await deducted()).toBe(1);
+  });
+
+  it('#3256 那堂下課後才刷的卡：刪假後不算出席；還沒下課的算（#3227）', async () => {
+    const cardAt = (time: string) =>
+      q('update daily_checkins set checked_in_at = $2::timestamptz where org_id = $1', [
+        ctx.orgId,
+        `${PAST}T${time}:00+08:00`,
+      ]);
+    let id = await leaveThenCard();
+    await cardAt('19:00');
+    expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+    await removeLeave();
+    expect(await record(fx.pastEvent)).toBeNull();
+
+    id = await leaveThenCard();
+    await cardAt('18:59');
+    expect(await impactOf(id)).toEqual({ clearCount: 0, restoreCount: 0, presentCount: 1 });
+  });
+
+  it('#3256 行政代刷時沒勾的那堂（#3318）：刪假後不補出席，預覽也不算', async () => {
+    const id = await leaveThenCard();
+    await q(
+      `update daily_checkins set unticked_session_ids =
+         (select array_agg(id) from sessions where event_id = $2) where org_id = $1`,
+      [ctx.orgId, fx.pastEvent],
+    );
+    expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+    await removeLeave();
+    expect(await record(fx.pastEvent)).toBeNull();
+  });
+
+  it('#3256 沒刷卡、或隨堂點名分校：刪假後沒有紀錄', async () => {
+    let id = await leaveThenCard(false);
+    expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+    await removeLeave();
+    expect(await record(fx.pastEvent)).toBeNull();
+
+    await q("update campuses set attendance_mode = 'per_session' where org_id = $1", [ctx.orgId]);
+    try {
+      id = await leaveThenCard();
+      expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
+      await removeLeave();
+      expect(await record(fx.pastEvent)).toBeNull();
+    } finally {
+      await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [
+        ctx.orgId,
+      ]);
+    }
+  });
+
+  it('#3256 補出席寫入失敗 → 500，假與請假紀錄都還在（同一筆交易）', async () => {
+    const id = await leaveThenCard();
+    await withAttendanceFailing('INSERT OR UPDATE', async () => {
+      const res = await app.request(`/api/leaves/${id}?mode=full`, { method: 'DELETE' }, env);
+      expect(res.status).toBe(500);
+    });
+    expect(await leaves()).toHaveLength(1);
+    expect(await record(fx.pastEvent)).toMatchObject({ status: 'on_leave' });
   });
 
   it('#3228 已點名 absent → 請假 → 刪假：回到 absent；已點名但沒有紀錄的 → 回到沒有紀錄', async () => {

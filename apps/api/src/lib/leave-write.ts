@@ -1,3 +1,4 @@
+import type { CheckinAttendanceRow } from './checkin-attendance';
 import type { Queryable } from './identity-sql';
 import { leavesConflict, toLeaveWindow, type LeaveWindow } from './leave-covers-session';
 
@@ -249,6 +250,27 @@ export async function revertLeaveAttendance(
     [orgId, studentId, [...recordIds]],
   );
   return rows.length;
+}
+
+/**
+ * 撤假後，當天有到班卡的堂寫回出席（#3256，跟請假同一筆交易）。先請假、後來才刷卡的堂沒有原值可還原，
+ * 不補的話人到了卻沒有出席、也不扣堂。`rows` 由 `planAttendanceFromCards` 在交易外算好；只補沒有的。
+ */
+export async function restoreCheckinAttendance(
+  db: Queryable,
+  rows: readonly CheckinAttendanceRow[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  await db.query(
+    `insert into public.attendance_records
+       (org_id, event_id, student_id, status, recorded_by, recorded_by_role)
+     select r.org_id, r.event_id, r.student_id, r.status, r.recorded_by, r.recorded_by_role
+       from jsonb_to_recordset($1::jsonb) as r(
+         org_id uuid, event_id uuid, student_id uuid, status public.attendance_status,
+         recorded_by text, recorded_by_role text)
+     on conflict (event_id, student_id) do nothing`,
+    [JSON.stringify(rows)],
+  );
 }
 
 /** 整張刪掉（綁定列 ON DELETE CASCADE） */

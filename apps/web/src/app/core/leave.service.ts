@@ -123,17 +123,16 @@ export class LeaveService {
   }
 
   /**
-   * 取消前的影響（#1100 #33）：這個模式會讓幾堂回到「還沒點名」、幾堂已點名不動。
+   * 取消前的影響（#1100 #33）：幾堂恢復成請假前的出缺席、幾堂因為有到班卡記成出席、幾堂回到「還沒點名」。
    * 範圍與 DELETE 共用同一個判斷（後端 `cancelPlan`）
    */
   impact(
     id: string,
     mode: 'truncate' | 'full',
-  ): Observable<{ data: { clearCount: number; restoreCount: number } }> {
-    return this.http.get<{ data: { clearCount: number; restoreCount: number } }>(
-      `${this.baseUrl}/${id}/impact`,
-      { params: new HttpParams().set('mode', mode) },
-    );
+  ): Observable<{ data: { clearCount: number; restoreCount: number; presentCount: number } }> {
+    return this.http.get<{
+      data: { clearCount: number; restoreCount: number; presentCount: number };
+    }>(`${this.baseUrl}/${id}/impact`, { params: new HttpParams().set('mode', mode) });
   }
 
   delete(id: string, mode: 'truncate' | 'full' = 'truncate'): Observable<BrokenStreaksResult> {

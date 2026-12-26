@@ -50,6 +50,8 @@ export interface DailyLeave {
   endDate: string;
   submittedByRole: string;
   reason: string | null;
+  /** 請了假卻有到班卡：幾點（#3256，那堂仍算請假）；沒有卡 null */
+  checkedInAt: string | null;
 }
 
 export interface DailyAttendance {
@@ -328,6 +330,8 @@ export async function loadDailyAttendance(
         endDate: row['end_date'] as string,
         submittedByRole: row['submitted_by_role'] as string,
         reason: (row['reason'] as string | null) ?? null,
+        checkedInAt:
+          (cardOf(row['student_id'] as string)?.['checked_in_at'] as string | undefined) ?? null,
       }));
   }
 

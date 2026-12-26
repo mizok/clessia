@@ -440,6 +440,7 @@ describe('ClassFormDialogComponent', () => {
         ending: [],
         meals: [],
         paidAfter: [],
+        paidAfterCount: 0,
       };
       beforeEach(() => {
         (classesServiceMock as any).endPreview = vi.fn(() => of({ data: preview }));
@@ -472,6 +473,21 @@ describe('ClassFormDialogComponent', () => {
           expect.objectContaining({ endDate: '2099-03-31' }),
         );
         expect((classesServiceMock as any).endPreview).toHaveBeenCalledTimes(1);
+      });
+
+      it('處理完但其餘欄位存失敗，再改得更早：要再開一次視窗（R6）', () => {
+        (classesServiceMock.update as any).mockReturnValueOnce(
+          throwError(() => ({ error: { error: '存不進去' } })),
+        );
+        (component as any).endDate.set('2099-03-31');
+        (component as any).save();
+        (conflictClose$ as Subject<unknown>).next({ mode: 'end' });
+        (component as any).endDate.set('2099-03-15');
+        (component as any).save();
+        expect((classesServiceMock as any).endPreview).toHaveBeenLastCalledWith('class-1', {
+          endDate: '2099-03-15',
+        });
+        expect((classesServiceMock as any).endPreview).toHaveBeenCalledTimes(2);
       });
 
       it('結束日往後延：不開視窗，直接存', () => {

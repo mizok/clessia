@@ -239,8 +239,11 @@ export class ClassFormDialogComponent {
   protected readonly startDate = signal<string>(this.cls()?.startDate ?? '');
   protected readonly endDate = signal<string>(this.cls()?.endDate ?? '');
   private readonly today = inject(SystemClockService).todayTaipei();
-  /** 提前結束視窗已經處理完（再存其餘欄位時不再開一次） */
-  private endConfirmed = false;
+  /**
+   * 提前結束視窗已經處理到哪一天（伺服器上的結束日已是它）。再存其餘欄位時不再開；
+   * 存失敗後又把結束日改得更早，就比它早 → 再開一次（R6）
+   */
+  private endedThrough: string | null = null;
   /** 原開始日期在過去：允許保留但不能選更早；否則限今天（字串比較，`yyyy-MM-dd` 可直接比） */
   protected readonly startDateMin = computed(() => {
     const original = this.cls()?.startDate;
@@ -617,9 +620,9 @@ export class ClassFormDialogComponent {
   private doSave(): void {
     // 結束日改早（或原本沒設、現在設了）：先走提前結束視窗，一次取消之後的課、結束報名（R29，#3365）。
     // 視窗取消＝什麼都不存；處理完再存其餘欄位（結束日已經是新值，照送不會再動）
-    const original = this.cls()?.endDate ?? null;
+    const current = this.endedThrough ?? this.cls()?.endDate ?? null;
     const next = this.endDate() || null;
-    if (this.isEditing() && next && (original === null || next < original) && !this.endConfirmed) {
+    if (this.isEditing() && next && (current === null || next < current)) {
       this.loading.set(true);
       openClassEnd(
         { dialogService: this.dialogService, classesService: this.classesService },
@@ -629,7 +632,7 @@ export class ClassFormDialogComponent {
         next: (ended) => {
           this.loading.set(false);
           if (!ended) return;
-          this.endConfirmed = true;
+          this.endedThrough = next;
           this.doSave();
         },
         error: (err) => {

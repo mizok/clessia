@@ -26,7 +26,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', campusScope: null as string[] | null };
+const ctx = { orgId: '', userId: '', campusScope: null as string[] | null, seesMoney: true };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -43,7 +43,10 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
       set('roles', ['admin']);
-      set('permissions', [...PERMISSIONS]);
+      set(
+        'permissions',
+        PERMISSIONS.filter((p) => ctx.seesMoney || p !== 'manage_finance'),
+      );
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
@@ -304,6 +307,61 @@ run('批次停用班級（#3454）', () => {
         ),
       ).toEqual([a, b].sort().map((id) => ({ resource_id: id }))),
     );
+  });
+
+  it('早就結束的班：結束日不往後改、已經吃過的餐不動；沒有財務權限只看到人數', async () => {
+    const live = await klass('還在上的班');
+    const past = await klass('早就結束的班');
+    await q('update classes set end_date = $2 where id = $1', [past, plus(-20)]);
+    const kid = await student('丙');
+    const gone = await student('丁');
+    const enr = await enroll(live, kid);
+    await enroll(past, gone);
+    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+      ctx.orgId,
+      kid,
+    ]);
+    await one(
+      `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
+       values ($1, $2, 'tuition', 3000, $3)`,
+      [inv, enr, firstOfMonth(plus(40))],
+    );
+    await q(
+      `insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 3000, 'cash')`,
+      [ctx.orgId, inv],
+    );
+    const eaten = await one(
+      'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+      [ctx.orgId, gone, plus(-5)],
+    );
+    ctx.seesMoney = false;
+    let data: { classes: Array<Record<string, unknown>> };
+    try {
+      const preview = await (await post('batch-end-preview', [live, past])).json();
+      const res = await post('batch-end', [live, past]);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(JSON.parse(text)).toEqual(preview);
+      expect(text).not.toContain('月學費');
+      data = (JSON.parse(text) as { data: typeof data }).data;
+    } finally {
+      ctx.seesMoney = true;
+    }
+    const byName = Object.fromEntries(data.classes.map((x) => [x['className'], x]));
+    expect(byName['還在上的班']).toMatchObject({
+      endDate: plus(0),
+      paidAfter: [],
+      paidAfterCount: 1,
+    });
+    expect(byName['早就結束的班']).toMatchObject({ endDate: plus(-20), paidAfterCount: 0 });
+    expect(
+      await q("select to_char(end_date, 'YYYY-MM-DD') as d, is_active from classes where id = $1", [
+        past,
+      ]),
+    ).toEqual([{ d: plus(-20), is_active: false }]);
+    expect(await q('select ordered from meal_records where id = $1', [eaten])).toEqual([
+      { ordered: true },
+    ]);
   });
 
   it('一班失敗：500，整批不動、不通知', async () => {

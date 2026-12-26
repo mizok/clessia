@@ -54,27 +54,33 @@
                   >
                 }
               </p>
-              <p class="m-0 text-sm text-zinc-600">
-                這幾天在{{ data.campusName }}沒有別的課了，訂了的餐取消。
-              </p>
+              <p class="m-0 text-sm text-zinc-600">這幾天沒有別的課了，訂了的餐取消。</p>
             }
           </section>
 
           <section class="flex flex-col gap-2" data-testid="end-paid-after">
             <h3 class="m-0 text-md font-semibold text-zinc-700">
-              @if (data.paidAfter.length > 0) {
-                {{ data.paidAfter.length }} 筆已繳 {{ day(data.toDate) }}之後的學費或餐費
-              } @else {
+              @if (data.paidAfterCount === 0) {
                 沒有人繳了 {{ day(data.toDate) }}之後的學費或餐費
+              } @else if (data.paidAfter.length > 0) {
+                {{ data.paidAfterCount }} 位已繳 {{ day(data.toDate) }}之後的學費、餐費或還有剩堂
+              } @else {
+                {{ data.paidAfterCount }} 位有已繳的錢，會通知財務
               }
             </h3>
+            @if (data.paidAfterCount > 0 && data.paidAfter.length === 0) {
+              <p class="m-0 text-sm text-zinc-700">
+                已繳的不會自動退，由{{ data.campusName }}有財務權限的人和總管理者決定退費或轉班。
+              </p>
+            }
             @if (data.paidAfter.length > 0) {
               <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
                 @for (row of data.paidAfter; track $index) {
                   <li class="flex flex-wrap items-baseline justify-between gap-x-3">
                     <span class="text-base font-semibold text-zinc-900">{{ row.name }}</span>
                     <span class="text-sm text-zinc-600 tabular-nums"
-                      >{{ row.label }}・已繳 {{ money(row.paid) }} 元</span
+                      >{{ row.label
+                      }}{{ row.paid === null ? '' : '・已繳 ' + money(row.paid) + ' 元' }}</span
                     >
                   </li>
                 }
@@ -108,11 +114,20 @@
                       >取消 {{ c.sessionCount }} 堂・{{ c.endingCount }} 位學生</span
                     >
                   </div>
+                  @if (c.endDate < data.endDate) {
+                    <span class="text-sm text-zinc-600"
+                      >{{ day(c.endDate, true) }}已經結束，結束日不動</span
+                    >
+                  }
+                  @if (c.paidAfterCount > 0 && c.paidAfter.length === 0) {
+                    <span class="text-sm text-zinc-900">{{ c.paidAfterCount }} 位有已繳的錢</span>
+                  }
                   @for (row of c.paidAfter; track $index) {
                     <div class="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
                       <span class="text-zinc-900">{{ row.name }}</span>
                       <span class="text-zinc-600 tabular-nums"
-                        >{{ row.label }}・已繳 {{ money(row.paid) }} 元</span
+                        >{{ row.label
+                        }}{{ row.paid === null ? '' : '・已繳 ' + money(row.paid) + ' 元' }}</span
                       >
                     </div>
                   }
@@ -121,10 +136,8 @@
             </ul>
             <p class="m-0 text-sm text-zinc-700" data-testid="end-many-paid">
               @if (totals().paid > 0) {
-                {{ totals().paid }} 筆已繳
-                {{
-                  day(data.endDate)
-                }}之後的學費或餐費，不會自動退。確認後會通知有財務權限的人和總管理者，由他們決定退費或轉班。
+                {{ totals().paid }}
+                筆報名有已繳的錢或剩堂，不會自動退。確認後會通知有財務權限的人和總管理者，由他們決定退費或轉班。
               } @else {
                 沒有人繳了 {{ day(data.endDate) }}之後的學費或餐費
               }

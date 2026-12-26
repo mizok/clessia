@@ -53,6 +53,7 @@ export function openClassEnd(
         ending: p.ending,
         meals: p.meals,
         paidAfter: p.paidAfter,
+        paidAfterCount: p.paidAfterCount,
       });
     }),
   );

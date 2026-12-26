@@ -45,7 +45,9 @@ import {
   applyClassEnd,
   endClasses,
   previewClassEnd,
+  withPackRemaining,
   type ClassEndDone,
+  type ClassEndError,
   type ClassEndPreview,
 } from '../lib/class-end';
 import { withTx } from '../lib/pg-tx';
@@ -3642,9 +3644,18 @@ const ClassEndPreviewSchema = z
     }),
     ending: z.array(z.object({ enrollmentId: z.string(), name: z.string() })),
     meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
+    /** 姓名與金額只給有 manage_finance 的人（計畫席 12-26 裁 A）；沒有的是空陣列，只看 `paidAfterCount` */
     paidAfter: z.array(
-      z.object({ enrollmentId: z.string(), name: z.string(), label: z.string(), paid: z.number() }),
+      z.object({
+        enrollmentId: z.string(),
+        name: z.string(),
+        label: z.string(),
+        /** 堂數制剩堂是 null（只寫「還剩 N 堂」） */
+        paid: z.number().nullable(),
+      }),
     ),
+    /** 有已繳之後的錢（含堂數制剩堂）的人數，會通知財務 */
+    paidAfterCount: z.number(),
   })
   .openapi('ClassEndPreview');
 
@@ -3669,16 +3680,30 @@ function classEndInput(
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
-const classEndPublic = (p: ClassEndPreview, endDate: string) => ({
-  endDate,
+const canSeeMoney = (c: Context<AppEnv>) =>
+  hasPermission(c.get('permissions') ?? [], 'manage_finance');
+
+/** 姓名與金額只給看得到錢的人，其他人只有人數（計畫席 12-26 裁 A）。單班與批次共用 */
+const paidAfterPublic = (p: ClassEndPreview, money: boolean) => ({
+  paidAfter: money ? [...p.paidAfter] : [],
+  paidAfterCount: new Set(p.paidAfter.map((x) => x.enrollmentId)).size,
+});
+
+const classEndPublic = (p: ClassEndPreview, money: boolean) => ({
+  endDate: p.endDate,
   className: p.className,
   campusName: p.campusName,
   fromDate: p.fromDate,
   sessions: { ...p.sessions },
-  ending: [...p.ending],
+  ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
   meals: p.meals.map(({ enrollmentId, name, count }) => ({ enrollmentId, name, count })),
-  paidAfter: [...p.paidAfter],
+  ...paidAfterPublic(p, money),
 });
+
+const classEndFailed = (c: Context<AppEnv>, error: ClassEndError) =>
+  error === 'later'
+    ? c.json({ error: '結束日只能提早，不能晚於原本的結束日', code: 'END_DATE_LATER' }, 400)
+    : c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
 
 /**
  * 班級結束之後（交易外）：通知家長、通知財務、寫稽核。單班與批次停用（#3454）共用。
@@ -3688,26 +3713,39 @@ async function announceClassEnd(
   c: Context<AppEnv>,
   input: {
     readonly orgId: string;
-    readonly endDate: string;
     readonly deactivate: boolean;
     readonly batchId: string;
     readonly classes: readonly ClassEndDone[];
   },
 ): Promise<void> {
   const supabase = c.get('supabase');
-  const { orgId, endDate, deactivate, batchId, classes } = input;
+  const { orgId, deactivate, batchId, classes } = input;
   // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了。
-  // 整批同一個 batch_id：通知那邊照班分，一班一則
-  const sessionIds = classes.flatMap((x) => x.sessionIds);
-  if (sessionIds.length > 0) {
+  // 整批同一個 batch_id：通知那邊照班分，一班一則。結束日多半都是今天，早就結束的班留原結束日，所以照結束日分開送
+  const notifying = classes.filter((x) => x.sessionIds.length > 0);
+  for (const endDate of new Set(notifying.map((x) => x.preview.endDate))) {
+    const same = notifying.filter((x) => x.preview.endDate === endDate);
     await queueScheduleChangeNotice(
       c,
-      sessionIds.map((sessionId) => ({
-        session_id: sessionId,
-        change_type: 'cancellation' as const,
-        batch_id: batchId,
-      })),
-      { enrolledOn: endDate },
+      same
+        .flatMap((x) => x.sessionIds)
+        .map((sessionId) => ({
+          session_id: sessionId,
+          change_type: 'cancellation' as const,
+          batch_id: batchId,
+        })),
+      {
+        enrolledOn: endDate,
+        // 停權的不通知（R4）：停用時同一個交易已改成退班，看改之前的狀態
+        statusBefore: new Map(
+          same.flatMap((x) =>
+            x.preview.ending.map((e) => [
+              e.enrollmentId,
+              { status: e.status, status_changed_at: e.statusChangedAt },
+            ]),
+          ),
+        ),
+      },
     );
   }
   // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班），一班一則；這則就是 R49 那則（#3404）
@@ -3731,9 +3769,9 @@ async function announceClassEnd(
             userId: recipient,
             role: 'admin' as const,
             kind: 'class_ended' as const,
-            dedupeKey: `class_ended:${classId}:${endDate}`,
-            title: `${preview.className} ${md(endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
-            body: `${payers.join('、')}已繳結束日之後的學費或餐費，不會自動退，請決定退費或轉班。`,
+            dedupeKey: `class_ended:${classId}:${preview.endDate}`,
+            title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
+            body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。`,
             url: `/admin/courses/${preview.courseId}/classes/${classId}`,
           }));
         }),
@@ -3756,7 +3794,7 @@ async function announceClassEnd(
       resourceId: classId,
       resourceName: preview.className,
       details: {
-        endDate,
+        endDate: preview.endDate,
         fromDate: preview.fromDate,
         deactivate,
         cancelledSessions: cancelled.length,
@@ -3799,9 +3837,10 @@ app.openapi(
     }
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
-    const preview = await previewClassEnd(pool, input);
-    if (!preview) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    return c.json({ data: classEndPublic(preview, input.endDate) }, 200);
+    const found = await previewClassEnd(pool, input);
+    if (typeof found === 'string') return classEndFailed(c, found);
+    const preview = await withPackRemaining(c.get('supabase'), pool, input, found);
+    return c.json({ data: classEndPublic(preview, canSeeMoney(c)) }, 200);
   },
 );
 
@@ -3861,10 +3900,16 @@ app.openapi(
       applyClassEnd(db, { ...input, userId, reason, batchId, actorName }),
     ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
     if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
-    if (!done) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    await announceClassEnd(c, { ...input, batchId, classes: [{ classId: id, ...done }] });
+    if (typeof done === 'string') return classEndFailed(c, done);
+    const preview = await withPackRemaining(supabase, pool, input, done.preview);
+    await announceClassEnd(c, {
+      orgId,
+      deactivate: input.deactivate,
+      batchId,
+      classes: [{ classId: id, preview, sessionIds: done.sessionIds }],
+    });
 
-    return c.json({ data: classEndPublic(done.preview, input.endDate) }, 200);
+    return c.json({ data: classEndPublic(preview, canSeeMoney(c)) }, 200);
   },
 );
 
@@ -3873,16 +3918,19 @@ app.openapi(
 const BATCH_END_MAX = 50;
 const BatchClassEndSchema = z
   .object({
-    /** 台北今天＝這幾班的結束日 */
+    /** 台北今天＝這幾班的結束日（早就結束的班除外，看各班的 endDate） */
     endDate: z.string(),
     classes: z.array(
       z.object({
         classId: z.string(),
         className: z.string(),
         campusName: z.string(),
+        /** 班早就結束了就是原結束日，不往後改 */
+        endDate: z.string(),
         sessionCount: z.number(),
         endingCount: z.number(),
         paidAfter: ClassEndPreviewSchema.shape.paidAfter,
+        paidAfterCount: ClassEndPreviewSchema.shape.paidAfterCount,
       }),
     ),
     /** 整批合計、一位一列：一份餐可能同時跟兩班有關，不分班列 */
@@ -3890,7 +3938,7 @@ const BatchClassEndSchema = z
   })
   .openapi('BatchClassEnd');
 
-const batchClassEndPublic = (endDate: string, classes: readonly ClassEndDone[]) => {
+const batchClassEndPublic = (endDate: string, classes: readonly ClassEndDone[], money: boolean) => {
   const meals = new Map<string, { studentId: string; name: string; count: number }>();
   for (const m of classes.flatMap((x) => x.preview.meals)) {
     const seen = meals.get(m.studentId);
@@ -3903,9 +3951,10 @@ const batchClassEndPublic = (endDate: string, classes: readonly ClassEndDone[]) 
       classId,
       className: p.className,
       campusName: p.campusName,
+      endDate: p.endDate,
       sessionCount: p.sessions.count,
       endingCount: p.ending.length,
-      paidAfter: [...p.paidAfter],
+      ...paidAfterPublic(p, money),
     })),
     meals: [...meals.values()],
   };
@@ -3980,16 +4029,20 @@ for (const preview of [true, false]) {
         }
         return c.json({ error: '有人正在處理這幾班，請稍後再試', code: 'CLASS_BUSY' }, 409);
       }
-      if (!preview) {
-        await announceClassEnd(c, {
-          orgId,
-          endDate: today,
-          deactivate: true,
-          batchId,
-          classes: result.classes,
-        });
-      }
-      return c.json({ data: batchClassEndPublic(today, result.classes) }, 200);
+      // 剩堂不受這次取消影響，出了交易再算（跟單班同一支）
+      const classes = await Promise.all(
+        result.classes.map(async (x) => ({
+          ...x,
+          preview: await withPackRemaining(
+            c.get('supabase'),
+            pool,
+            { orgId, classId: x.classId },
+            x.preview,
+          ),
+        })),
+      );
+      if (!preview) await announceClassEnd(c, { orgId, deactivate: true, batchId, classes });
+      return c.json({ data: batchClassEndPublic(today, classes, canSeeMoney(c)) }, 200);
     },
   );
 }
