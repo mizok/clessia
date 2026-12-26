@@ -3,7 +3,7 @@ title: 請假綁定堂次（leave_request_sessions）
 summary: 請假單可以綁定「勾選的課堂」（規格 specs/admin/student-affairs/leave.md 多選課堂）。新增關聯表 leave_request_sessions（帶 org_id、PK (leave_request_id, session_id)、cascade）；沒有綁定列的假沿用舊語意（整天／單日時間窗），所以既有資料與 seed 不用遷移。判斷核心仍是 leaveCoversSession，加一條「有綁定就只比 id」。寫入面 create／update 收 sessionIds、server 驗在籍與非停課；update 以堂次 diff 做 revert／apply。cancel-leave、日到班 onLeave、報名回補、重疊 409 的新語意已由計畫席裁定（2026-10-03）。
 category: architecture
 status: developing
-updated: 2026-12-24
+updated: 2026-12-26
 tags: [architecture, attendance, leave, migration]
 ---
 
@@ -58,8 +58,8 @@ ALTER TABLE public.leave_request_sessions ENABLE ROW LEVEL SECURITY;  -- fail-cl
 - `POST /api/leaves`：`sessionIds?: uuid[]`（1～N）。server 驗每一堂：屬於本 org、學生在那天在籍
   （`countEnrolledOn`）、不是停課（`isCancelledSession`）；任一不合 → 400 指名哪一堂。
   驗過之後 insert 假單＋綁定列，`applyLeaveAttendance` **只寫綁定那幾堂**的 `on_leave`。
-- `PATCH /api/leaves/:id`：給了 `sessionIds` 就整組替換；用堂次 diff（新增的 apply、拿掉的 revert，
-  沿用「只刪 `attendance_taken_at` 為 null 的 event」那條保護）。沒給就不動綁定。
+- `PATCH /api/leaves/:id`：給了 `sessionIds` 就整組替換；用堂次 diff（新增的 apply；拿掉的 revert，
+  照 attendance-rules §7 還原，已點名的堂也一樣）。沒給就不動綁定。
 - `DELETE`：綁定列跟著 cascade；revert 只回綁定那幾堂。
 - 授權：沿用 `studentWriteScope`（campus-write-guard）；session 走 org 定位查詢（c1）。
 - 稽核：綁定變更寫進既有的 `sync_leave_to_attendance`／`revert_leave_attendance` diff。
