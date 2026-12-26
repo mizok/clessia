@@ -17,14 +17,14 @@ import {
 } from '../lib/campus-scope';
 import { buildScoresOverview, type OverviewEnrollment } from '../lib/scores-overview';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { isEnrolledOn } from '../lib/session-roster';
+import { isEnrolledOn, ENROLLMENT_RANGE_COLUMNS, toEnrollmentRange } from '../lib/session-roster';
 import { classWriteScope, studentWriteScope } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
 import { TAIPEI_TIME_NOTE, toCsv } from '../lib/csv';
 import { getAuth } from '../lib/get-auth';
 import { isFailingScore } from '../lib/score-threshold';
 import { scorePercent } from '../lib/score-percent';
-import { buildAcademyExamExpectedCounts } from '../lib/academy-exam-roster';
+import { buildAcademyExamExpectedCounts, type ExamEnrollmentRow } from '../lib/academy-exam-roster';
 import { buildExamAggregates } from '../lib/exam-aggregates';
 import {
   ACADEMY_SCORE_SELECT,
@@ -1727,7 +1727,7 @@ app.openapi(classExamStatsRoute, async (c) => {
   // 排除 void、保留 withdrawal —— 同 loadAcademyExamCounts
   const { data: enrollments, error: enrollmentsError } = await supabase
     .from('enrollments')
-    .select('student_id, effective_from, effective_to, students(name)')
+    .select(`student_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name)`)
     .eq('org_id', orgId)
     .eq('class_id', classId)
     .neq('status', 'void');
@@ -1766,10 +1766,7 @@ app.openapi(classExamStatsRoute, async (c) => {
   // 一個學生在這班可能有多筆報名（退了又回來）—— 依學生去重
   const roster = new Map<string, string>();
   for (const row of enrollments ?? []) {
-    const onExamDay = isEnrolledOn(
-      { effectiveFrom: row.effective_from, effectiveTo: row.effective_to },
-      examDate,
-    );
+    const onExamDay = isEnrolledOn(toEnrollmentRange(row), examDate);
     if (!onExamDay && !scoreMap.has(row.student_id)) continue;
     const student = Array.isArray(row.students) ? row.students[0] : row.students;
     roster.set(row.student_id, student?.name ?? '');
@@ -1968,17 +1965,12 @@ app.openapi(examAggregatesRoute, async (c) => {
         : [],
       // 應登＝考試日在籍 ∪ 已登（academy-exam-roster）；排除作廢、保留退班，同 /overview
       wantAcademy
-        ? fetchAllRows<{
-            class_id: string;
-            student_id: string;
-            effective_from: string;
-            effective_to: string | null;
-          }>((from, to) =>
+        ? fetchAllRows<ExamEnrollmentRow>((from, to) =>
             academyWhere(
               supabase
                 .from('enrollments')
                 .select(
-                  'class_id, student_id, effective_from, effective_to, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))',
+                  `class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
                 )
                 .eq('org_id', orgId)
                 .neq('status', 'void'),
@@ -2275,7 +2267,7 @@ app.openapi(overviewRoute, async (c) => {
                 supabase
                   .from('enrollments')
                   .select(
-                    'id, class_id, student_id, effective_from, effective_to, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))',
+                    `id, class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
                   )
                   .eq('org_id', orgId)
                   // 同 academy-exam-roster：排除作廢、保留退班

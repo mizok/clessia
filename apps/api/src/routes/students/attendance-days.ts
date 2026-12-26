@@ -11,7 +11,14 @@ import {
   type LeaveWindow,
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
-import { isEnrolledOn } from '../../lib/session-roster';
+import {
+  ENROLLMENT_RANGE_COLUMNS,
+  rosterStateOf,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+  type PauseKind,
+  type SessionSlot,
+} from '../../lib/session-roster';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { trialSessionsOfStudentOn } from '../../lib/trial-roster';
 import { DbUuidSchema } from '../../lib/validation';
@@ -60,6 +67,9 @@ const DayStateSchema = z.enum([
   'no_data',
   'unconfirmed',
   'on_leave',
+  /** 停權期間、繳費前（R47，#3402）：不算該到、不算缺席 */
+  'suspended',
+  'unpaid',
   'cancelled',
   'future',
 ]);
@@ -160,6 +170,8 @@ interface DaySession {
   status: string;
   /** 沒報名、來試聽的那一堂 */
   trial: boolean;
+  /** 上完了、落在停權期間或繳費前 */
+  pause: PauseKind | null;
 }
 
 const app = new OpenAPIHono<AppEnv>();
@@ -213,7 +225,7 @@ app.openapi(
 
     const { data: enrollmentRows, error: enrollmentError } = await supabase
       .from('enrollments')
-      .select('class_id, effective_from, effective_to, last_day_until')
+      .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('org_id', orgId)
       .eq('student_id', id)
       .neq('status', 'void');
@@ -234,30 +246,18 @@ app.openapi(
       mine = await loadTenure(supabase, orgId, teaching.teacherStaffId);
     }
     const enrollments = (
-      (enrollmentRows ?? []) as Array<{
-        class_id: string;
-        effective_from: string;
-        effective_to: string | null;
-        last_day_until: string | null;
-      }>
+      (enrollmentRows ?? []) as unknown as Array<EnrollmentRangeRow & { class_id: string }>
     ).filter(
       (e) => mine === null || mine.current.includes(e.class_id) || mine.past.has(e.class_id),
     );
-    const covered = (classId: string, date: string, startTime: string | null) =>
-      enrollments.some(
-        (e) =>
-          e.class_id === classId &&
-          (mine === null || canReadOn(mine, classId, date)) &&
-          isEnrolledOn(
-            {
-              effectiveFrom: e.effective_from,
-              effectiveTo: e.effective_to,
-              lastDayUntil: e.last_day_until,
-            },
+    const stateIn = (classId: string, date: string, slot: SessionSlot) =>
+      mine === null || canReadOn(mine, classId, date)
+        ? rosterStateOf(
+            enrollments.filter((e) => e.class_id === classId).map(toEnrollmentRange),
             date,
-            startTime,
-          ),
-      );
+            slot,
+          )
+        : undefined;
     const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
     if (trials.error) return fail(trials.error.message);
     const trialIds = new Set(trials.data.map((t) => t.sessionId));
@@ -284,14 +284,29 @@ app.openapi(
     if (sessionError) return fail(sessionError.message);
     if ((sessionRows ?? []).length >= 1000) return fail('區間內的課超過 1000 堂，請縮短區間');
 
+    const today = getCurrentTaipeiDateString();
+    const now = Date.now();
+    const started = (s: DaySession) =>
+      s.startTime !== null && new Date(`${s.date}T${s.startTime}:00+08:00`).getTime() <= now;
+
+    const ended = (s: Pick<DaySession, 'date' | 'endTime'>) =>
+      s.date < today ||
+      (s.date === today &&
+        s.endTime !== null &&
+        new Date(`${s.date}T${s.endTime}:00+08:00`).getTime() <= now);
+
     const sessions: DaySession[] = ((sessionRows ?? []) as Row[])
-      .map((row) => {
+      .flatMap((row) => {
         const event = row['events'] as Row | null;
         const cls = row['classes'] as Row | null;
         const start = (event?.['start_time'] ?? row['start_time']) as string | null;
         const end = (event?.['end_time'] ?? row['end_time']) as string | null;
         const classId = row['class_id'] as string;
         const date = row['session_date'] as string;
+        const state = stateIn(classId, date, { startTime: start, endTime: end });
+        const over = ended({ date, endTime: end?.slice(0, 5) ?? null });
+        // 還停著的，接下來的課不排給他；還沒繳費的照排（繳了就要來上）
+        if (state === 'suspended' && !over && !trialIds.has(row['id'] as string)) return [];
         return {
           sessionId: row['id'] as string,
           eventId: (row['event_id'] as string | null) ?? null,
@@ -302,7 +317,8 @@ app.openapi(
           startTime: start?.slice(0, 5) ?? null,
           endTime: end?.slice(0, 5) ?? null,
           status: row['status'] as string,
-          trial: !covered(classId, date, start),
+          trial: state === undefined || (state !== null && trialIds.has(row['id'] as string)),
+          pause: over ? (state ?? null) : null,
         };
       })
       .filter(
@@ -347,17 +363,6 @@ app.openapi(
     );
     const leaveWindows: LeaveWindow[] = ((leaves.data ?? []) as Row[]).map(toLeaveWindow);
 
-    const today = getCurrentTaipeiDateString();
-    const now = Date.now();
-    const started = (s: DaySession) =>
-      s.startTime !== null && new Date(`${s.date}T${s.startTime}:00+08:00`).getTime() <= now;
-
-    const ended = (s: DaySession) =>
-      s.date < today ||
-      (s.date === today &&
-        s.endTime !== null &&
-        new Date(`${s.date}T${s.endTime}:00+08:00`).getTime() <= now);
-
     const markOf = (s: DaySession) => (s.eventId ? recordOf.get(s.eventId) : undefined);
     const isPresent = (s: DaySession) => markOf(s) === 'present';
     const isOnLeave = (s: DaySession) =>
@@ -394,11 +399,15 @@ app.openapi(
       return fail(err instanceof Error ? err.message : String(err));
     }
 
+    const isPaused = (s: DaySession) => s.pause !== null && !s.trial && !isPresent(s);
     /** 算數的堂：沒停課的；同一天有報名的課就不看試聽的 */
     const countedOf = (list: DaySession[]) => {
       const held = list.filter((s) => s.status !== 'cancelled');
       const enrolled = held.filter((s) => !s.trial);
-      return enrolled.length > 0 ? enrolled : held;
+      const mineOnly = enrolled.length > 0 ? enrolled : held;
+      // 同一天別班照常上的，看那班；停著卻有來的照算
+      const live = mineOnly.filter((s) => !isPaused(s));
+      return live.length > 0 ? live : mineOnly;
     };
 
     /** 一組課（一天的、或單獨一堂）的狀態：格子與隨堂清單同一套判定 */
@@ -406,6 +415,8 @@ app.openapi(
       const held = countedOf(list);
       if (held.length === 0) return 'cancelled';
       if (date > today) return 'future';
+      const paused = held.find(isPaused);
+      if (paused) return paused.pause!;
       if (held.some(isPresent)) return 'came';
       if (held.some(isOnLeave)) return 'on_leave';
       // 日到班沒有紀錄也沒請假＝沒到，不管那天有沒有卡（晚到的人，前面已下課的那幾堂就是沒上到）
@@ -450,7 +461,9 @@ app.openapi(
     };
     const summarize = (ds: ReturnType<typeof buildDays>) => {
       const due = ds.filter(
-        (d) => !d.trial && !['cancelled', 'future', 'untaken', 'no_data'].includes(d.state),
+        (d) =>
+          !d.trial &&
+          !['cancelled', 'future', 'untaken', 'no_data', 'suspended', 'unpaid'].includes(d.state),
       );
       return {
         due: due.length,

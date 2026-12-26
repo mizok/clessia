@@ -9,7 +9,13 @@ import {
 } from '../../lib/leave-covers-session';
 import { checkinCoversSession } from '../../lib/session-arrivals';
 import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
-import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
+import {
+  type EnrollmentRange,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+  rosterStateOf,
+} from '../../lib/session-roster';
 import { isSubstituteSession } from '../../lib/session-substitute';
 import { DbUuidSchema } from '../../lib/validation';
 
@@ -188,7 +194,7 @@ app.openapi(
       error: enrollmentError,
     } = await childDb
       .from('enrollments', 'student_id')
-      .pluck('class_id, effective_from, effective_to, last_day_until', 'class_id', childId);
+      .pluck(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`, 'class_id', childId);
     if (enrollmentError) return failed();
 
     // 試聽的堂（④）：孩子已排定／已完成的試聽掛的那幾堂。試聽生多半還沒報名，所以不能先看報名就收工
@@ -208,9 +214,7 @@ app.openapi(
 
     const ranges: EnrollmentRange[] = enrollmentRows.map((row) => ({
       classId: row['class_id'] as string,
-      effectiveFrom: row['effective_from'] as string,
-      effectiveTo: (row['effective_to'] as string | null) ?? null,
-      lastDayUntil: (row['last_day_until'] as string | null) ?? null,
+      ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
     }));
 
     const none = Promise.resolve({ data: [] as unknown[], error: null });
@@ -248,15 +252,15 @@ app.openapi(
     const leaves = ((leaveResult.data ?? []) as unknown as Row[]).map(toLeaveWindow);
 
     // 轉班防線：只用「讀過的班」查到的堂，要再落在那個班的在籍區間內
-    const enrolledSessions = ((sessionResult.data ?? []) as unknown as Row[]).filter(
-      (s) =>
-        countEnrolledOn(
-          ranges,
-          s['class_id'] as string,
-          s['session_date'] as string,
-          s['start_time'] as string,
-        ) > 0,
-    );
+    // 停權期間的不排；還沒繳費的照排（繳了就要來上）
+    const enrolledSessions = ((sessionResult.data ?? []) as unknown as Row[]).filter((s) => {
+      const state = rosterStateOf(
+        ranges.filter((r) => r.classId === s['class_id']),
+        s['session_date'] as string,
+        { startTime: s['start_time'] as string, endTime: s['end_time'] as string },
+      );
+      return state === null || state === 'unpaid';
+    });
     // 在籍的堂優先（同一堂又是試聽 → 照在籍算，不標試聽）
     const enrolledIds = new Set(enrolledSessions.map((s) => s['id'] as string));
     const trialIds = new Set<string>();

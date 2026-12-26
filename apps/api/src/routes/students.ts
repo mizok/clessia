@@ -259,7 +259,7 @@ export function toStudentResponse(
 
 /**
  * 名冊上的報名狀態旗標（#1314 SL2），照 A6 `students.html` 的 `stateOf`：
- * 任一待繳費 → 待繳費；否則有在籍 → 在籍；否則有暫停 → 暫停；否則（只剩退班）→ 退班。
+ * 任一待繳費 → 待繳費；否則有在籍 → 在籍；否則有停權 → 停權；否則（只剩退班）→ 退班。
  * `void`（作廢的報名）不算數；一筆都沒有 → null。
  */
 export function deriveEnrollmentState(

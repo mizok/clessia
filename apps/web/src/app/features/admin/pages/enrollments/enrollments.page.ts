@@ -77,7 +77,7 @@ interface EnrollmentRow {
   readonly event: EnrollmentEvent;
   /** 班名下面那行：「08/03–12/31 · 月繳」。沒有結束日寫「08/03 起」；計費模式沒填就不寫 */
   readonly periodText: string;
-  /** 右欄第二行：新報名才有經手人（建立者）——暫停／退班是誰按的只在稽核裡，不編造 */
+  /** 右欄第二行：新報名才有經手人（建立者）——停權／退班是誰按的只在稽核裡，不編造 */
   readonly handlerText: string;
   /** 狀態欄：到期結束的 active 推導成「已結束」（#1314 EN Hero (c)） */
   readonly statusText: string;
@@ -179,7 +179,7 @@ export class EnrollmentsPage {
 
   protected readonly EVENT_LABELS = EVENT_LABELS;
   protected readonly scheduledText = scheduledText;
-  /** 事件 pill 只用字＋細框，不用底色塊（A6：新報名黑框、退班紅、暫停／作廢灰）。完整 class 字串，Tailwind 才掃得到 */
+  /** 事件 pill 只用字＋細框，不用底色塊（A6：新報名黑框、退班紅、停權／作廢灰）。完整 class 字串，Tailwind 才掃得到 */
   protected readonly PILL_CLASS: Record<EnrollmentEvent['kind'], string> = {
     joined: 'text-zinc-900 ring-[1.5px] ring-zinc-900',
     left: 'text-error-700 ring-1 ring-error-200',

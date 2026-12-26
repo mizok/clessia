@@ -1515,10 +1515,20 @@ describe('POST /api/enrollments/batch route integration', () => {
       const dayBeforeJoining = '2026-09-05';
 
       const enrollmentWithWrongDate = [
-        { classId: 'class-1', effectiveFrom: wrongEffectiveFrom, effectiveTo: null },
+        {
+          classId: 'class-1',
+          effectiveFrom: wrongEffectiveFrom,
+          effectiveTo: null,
+          pauses: [],
+        },
       ];
       const enrollmentWithCorrectDate = [
-        { classId: 'class-1', effectiveFrom: correctEffectiveFrom, effectiveTo: null },
+        {
+          classId: 'class-1',
+          effectiveFrom: correctEffectiveFrom,
+          effectiveTo: null,
+          pauses: [],
+        },
       ];
 
       // 錯的日期會讓孩子「看起來」在他加入前一天就已經在籍 —— 過度曝光

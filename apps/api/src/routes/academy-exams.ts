@@ -9,7 +9,7 @@ import {
   loadAcademyExamCounts,
   type ExamEnrollmentRow,
 } from '../lib/academy-exam-roster';
-import { isEnrolledOn } from '../lib/session-roster';
+import { isEnrolledOn, ENROLLMENT_RANGE_COLUMNS, toEnrollmentRange } from '../lib/session-roster';
 import {
   canReadOn,
   loadTeachingScope,
@@ -1742,7 +1742,7 @@ app.openapi(listScoresRoute, async (c) => {
     classIds.length > 0
       ? await supabase
           .from('enrollments')
-          .select('student_id, class_id, effective_from, effective_to, students(name, grade)')
+          .select(`student_id, class_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name, grade)`)
           .eq('org_id', orgId)
           // **排除 `void`，保留 `withdrawal`**：作廢是「這筆報名不算數」，
           // 退班是「他真的來過然後走了」—— 後者在考試日還在籍就該出現在名單上
@@ -1760,12 +1760,7 @@ app.openapi(listScoresRoute, async (c) => {
   // 「某天在不在籍」的判斷跟出勤名單共用 `isEnrolledOn`，不在這裡再寫一次日期比較。
   const enrolledStudents = (
     (enrollmentRows ?? []) as unknown as Array<ExamEnrollmentRow & { students: unknown }>
-  ).filter((row) =>
-    isEnrolledOn(
-      { effectiveFrom: row.effective_from, effectiveTo: row.effective_to },
-      exam.exam_date,
-    ),
-  );
+  ).filter((row) => isEnrolledOn(toEnrollmentRange(row), exam.exam_date));
 
   const { data: scoredRows, error: scoredRowsError } = await supabase
     .from('academy_scores')

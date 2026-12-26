@@ -4,7 +4,13 @@ import {
   classEndedError,
   countEnrolledOn,
   isClassEnded,
+  isEnrolledOn,
+  isEnrolledStatus,
   isPastClassEnd,
+  pauseOn,
+  rosterStateOf,
+  toEnrollmentRange,
+  type EnrollmentPause,
   tallyAttendance,
 } from './session-roster';
 
@@ -12,6 +18,7 @@ const enrollment = (classId: string, from: string, to: string | null) => ({
   classId,
   effectiveFrom: from,
   effectiveTo: to,
+  pauses: [] as EnrollmentPause[],
 });
 
 describe('countEnrolledOn', () => {
@@ -54,12 +61,34 @@ describe('countEnrolledOn', () => {
   // #953：退班不再靠 status 排除，同一天退班又重報同一班會有兩筆涵蓋那天 —— 一個人只算一次
   it('有 studentId 時依學生去重：同日退班重報只算一人', () => {
     const rejoin = [
-      { classId: 'c1', studentId: 's1', effectiveFrom: '2026-01-01', effectiveTo: '2026-02-10' },
-      { classId: 'c1', studentId: 's1', effectiveFrom: '2026-02-10', effectiveTo: null },
-      { classId: 'c1', studentId: 's2', effectiveFrom: '2026-01-01', effectiveTo: null },
+      {
+        ...enrollment('c1', '', null),
+        classId: 'c1',
+        studentId: 's1',
+        effectiveFrom: '2026-01-01',
+        effectiveTo: '2026-02-10',
+      },
+      {
+        ...enrollment('c1', '', null),
+        classId: 'c1',
+        studentId: 's1',
+        effectiveFrom: '2026-02-10',
+        effectiveTo: null,
+      },
+      {
+        ...enrollment('c1', '', null),
+        classId: 'c1',
+        studentId: 's2',
+        effectiveFrom: '2026-01-01',
+        effectiveTo: null,
+      },
     ];
     expect(countEnrolledOn(rejoin, 'c1', '2026-02-10')).toBe(2);
     expect(countEnrolledOn(rejoin, 'c1', '2026-02-09')).toBe(2);
+  });
+
+  it('停權的也算在籍的狀態，停不停看起訖（#3310、#3402）', () => {
+    expect(isEnrolledStatus('suspended', null)).toBe(true);
   });
 
   /**
@@ -91,6 +120,70 @@ describe('countEnrolledOn', () => {
       expect(countEnrolledOn(transferRows, 'classA', '2026-02-01')).toBe(1);
       expect(countEnrolledOn(transferRows, 'classB', '2026-04-01')).toBe(1);
     });
+  });
+});
+
+describe('停著的時間（R47，#3402）', () => {
+  const at = (date: string, time: string) => `${date}T${time}:00+08:00`;
+  const range = (...pauses: EnrollmentPause[]) => ({
+    ...enrollment('c1', '2026-01-01', null),
+    pauses,
+  });
+  /** 3/10 14:00 停權、3/20 14:00 恢復 */
+  const suspended = range({
+    kind: 'suspended',
+    from: at('2026-03-10', '14:00'),
+    to: at('2026-03-20', '14:00'),
+  });
+  const morning = { startTime: '10:00', endTime: '12:00' };
+  const evening = { startTime: '19:00', endTime: '21:00' };
+  /** 停權、恢復那一刻正在上 */
+  const during = { startTime: '13:00', endTime: '15:00' };
+
+  it.each([
+    ['停權當天，早上上完的照算', '2026-03-10', morning, null],
+    ['停權當天，還沒下課的算停', '2026-03-10', during, 'suspended'],
+    ['停權當天，晚上算停', '2026-03-10', evening, 'suspended'],
+    ['中間整天', '2026-03-15', morning, 'suspended'],
+    ['恢復當天，早上上完的仍停', '2026-03-20', morning, 'suspended'],
+    ['恢復當天，還沒下課的開始算', '2026-03-20', during, null],
+    ['恢復當天，晚上開始算', '2026-03-20', evening, null],
+    ['沒有下課時間的算到那天結束', '2026-03-10', { startTime: null, endTime: null }, 'suspended'],
+    ['只問停權那天', '2026-03-10', undefined, 'suspended'],
+    ['只問恢復那天', '2026-03-20', undefined, null],
+  ] as const)('%s', (_name, date, slot, expected) => {
+    expect(pauseOn(suspended, date, slot)).toBe(expected);
+    expect(isEnrolledOn(suspended, date, slot)).toBe(expected === null);
+  });
+
+  it('繳費前：從報名開始到繳費那一刻；只問那天的照算在班（考試、聯絡簿）', () => {
+    const paid = range({ kind: 'unpaid', from: null, to: at('2026-03-10', '14:00') });
+    expect(pauseOn(paid, '2026-02-01', evening)).toBe('unpaid');
+    expect(pauseOn(paid, '2026-03-10', morning)).toBe('unpaid');
+    expect(pauseOn(paid, '2026-03-10', evening)).toBeNull();
+    expect(isEnrolledOn(paid, '2026-02-01')).toBe(true);
+  });
+
+  it('還沒繳費的沒有起訖可記，整段都是繳費前；沒停過的是空的', () => {
+    const row = (status: string) =>
+      toEnrollmentRange({
+        status,
+        effective_from: '2026-01-01',
+        effective_to: null,
+        last_day_until: null,
+        enrollment_pauses: [],
+      });
+    expect(pauseOn(row('pending_payment'), '2099-01-01', evening)).toBe('unpaid');
+    expect(row('active').pauses).toEqual([]);
+  });
+
+  it('名單三態：正常、停著、不在名單；兩筆報名有一筆沒停就是正常', () => {
+    const later = { ...range(), effectiveFrom: '2026-03-15' };
+    expect(rosterStateOf([suspended], '2026-03-09', evening)).toBeNull();
+    expect(rosterStateOf([suspended], '2026-03-12', evening)).toBe('suspended');
+    expect(rosterStateOf([suspended], '2025-12-31', evening)).toBeUndefined();
+    expect(rosterStateOf([suspended, later], '2026-03-12', evening)).toBe('suspended');
+    expect(rosterStateOf([suspended, later], '2026-03-16', evening)).toBeNull();
   });
 });
 

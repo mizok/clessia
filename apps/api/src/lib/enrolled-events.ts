@@ -1,5 +1,11 @@
 import { isCancelledSession, toSessionRows } from './cancelled-session';
-import { isEnrolledOn } from './session-roster';
+import {
+  coversSession,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+  type SessionSlot,
+} from './session-roster';
 
 /**
  * 這個學生當天**實際有報名**的課堂事件。
@@ -31,36 +37,30 @@ export interface EnrolledEventSession {
 export interface EnrolledEventInput {
   id: string;
   /** 那堂幾點開始：退班當天「不上了」的人，剩下那幾堂不算他（#3277） */
-  start_time?: string | null;
+  start_time: string | null;
+  /** 停權、恢復、繳費當天看下課時刻（#3402） */
+  end_time: string | null;
   /** PostgREST 的巢狀關聯可能回物件也可能回陣列 */
   sessions?: EnrolledEventSession | EnrolledEventSession[] | null;
 }
 
-export interface EnrollmentRangeRow {
-  class_id: string;
-  effective_from: string;
-  effective_to: string | null;
-  last_day_until?: string | null;
+export interface ClassEnrollmentRow extends EnrollmentRangeRow {
+  readonly class_id: string;
 }
 
-/** 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）。打卡寫出勤與確認畫面共用（#1127） */
+/**
+ * 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）。沒帶 `slot`＝先圈哪些班有可能，
+ * 停沒停看那堂幾點下課，這時還不知道，不先排除。打卡寫出勤與確認畫面共用（#1127）
+ */
 export function enrolledClassIdsOn(
-  enrollments: ReadonlyArray<EnrollmentRangeRow>,
+  enrollments: ReadonlyArray<ClassEnrollmentRow>,
   date: string,
-  startTime?: string | null,
+  slot?: SessionSlot,
 ): Set<string> {
   return new Set(
     enrollments
       .filter((enrollment) =>
-        isEnrolledOn(
-          {
-            effectiveFrom: enrollment.effective_from,
-            effectiveTo: enrollment.effective_to,
-            lastDayUntil: enrollment.last_day_until,
-          },
-          date,
-          startTime,
-        ),
+        (slot ? isEnrolledOn : coversSession)(toEnrollmentRange(enrollment), date, slot),
       )
       .map((enrollment) => enrollment.class_id),
   );
@@ -68,13 +68,16 @@ export function enrolledClassIdsOn(
 
 export function enrolledEventIds(
   events: ReadonlyArray<EnrolledEventInput>,
-  enrollments: ReadonlyArray<EnrollmentRangeRow>,
+  enrollments: ReadonlyArray<ClassEnrollmentRow>,
   date: string,
 ): string[] {
   return events
     .filter((event) => {
       const sessionRows = toSessionRows(event.sessions);
-      const enrolledClassIds = enrolledClassIdsOn(enrollments, date, event.start_time);
+      const enrolledClassIds = enrolledClassIdsOn(enrollments, date, {
+        startTime: event.start_time,
+        endTime: event.end_time,
+      });
 
       // 沒有 session 的 event（目前 `event_type` 只有 `session` / `mock_exam`）
       // 不是課堂 —— 掃碼不該替它寫出勤。

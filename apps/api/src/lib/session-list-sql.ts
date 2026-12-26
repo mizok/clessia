@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import { ENROLLED_STATUS_SQL } from './session-roster';
+import { ENROLLED_STATUS_SQL, ENROLLMENT_PAUSES_SQL } from './session-roster';
 
 /**
  * `GET /api/sessions` 主查詢之後的三支補充讀取，改走 pg（#1928）。課堂摘要（`lib/session-summary.ts`，
@@ -105,7 +105,7 @@ export async function trialCountsViaSql(
   return new Map(list.map((x) => [x.sessionId, Number(x.count)]));
 }
 
-/** 這些班 active＋withdrawal 報名的生效區間（#953；在籍人數由 `countEnrolledOn` 照舊在 TS 數） */
+/** 這些班在籍（`ENROLLED_STATUS_SQL`）報名的生效區間（#953；在籍人數由 `countEnrolledOn` 照舊在 TS 數） */
 export async function enrollmentRangesViaSql(
   db: Queryable,
   orgId: string,
@@ -115,7 +115,8 @@ export async function enrollmentRangesViaSql(
   const { rows } = await db.query(
     `select coalesce(json_agg(json_build_object(
         'class_id', e.class_id, 'student_id', e.student_id, 'effective_from', e.effective_from,
-        'effective_to', e.effective_to, 'last_day_until', e.last_day_until)), '[]'::json) as result
+        'effective_to', e.effective_to, 'last_day_until', e.last_day_until,
+        'status', e.status, 'enrollment_pauses', ${ENROLLMENT_PAUSES_SQL})), '[]'::json) as result
        from public.enrollments e
       where e.org_id = $1::uuid
         and ${ENROLLED_STATUS_SQL}
