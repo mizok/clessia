@@ -278,6 +278,7 @@ run('作廢帳單（#898、#3296）', () => {
       pending: [{ id: e, className: 'math', studentName: '小明' }],
       removalBlocked: null,
       remaining: null,
+      remainingIfTodayCancelled: null,
       lastClassWithCard: false,
       meals: [],
     });
