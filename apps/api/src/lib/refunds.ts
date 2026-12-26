@@ -685,6 +685,7 @@ export async function commitRefundInTx(
       userId,
       reason: plan.reason,
       refund: plan.refund,
+      due: plan.total - plan.lowerBy,
       own,
     });
   }

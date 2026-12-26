@@ -473,7 +473,7 @@ run('R25 繳費三種通知（#3352）', () => {
     expect(proof.status).toBe(200);
     expect(((await proof.json()) as { data: unknown }).data).toMatchObject({
       receiptNo: r.receiptNo,
-      lines: ['多繳 500 元退回'],
+      lines: ['這張帳單已繳 1,500 元，應繳 1,000 元，退回 500 元'],
       // 收款紀錄的金額恆正（kind 決定方向）：證明印正數
       amount: 500,
     });

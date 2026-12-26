@@ -1451,12 +1451,19 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       );
       expect(row.receipt_no).toBe(pay!.receipt_no);
       expect(row.proof).toEqual({
-        lines: ['11/16、11/18 的課不收：750 元'],
+        lines: [
+          '11/16、11/18 的課不收：750 元',
+          '這張帳單已繳 3,000 元，調整後應繳 2,250 元，退回 750 元',
+        ],
         handlerName: await handler(),
       });
       // 沒勾堂
       const b = actionId(await refund(fx.invoice, { reason: 'sessions', amount: 300 }));
-      expect((await actionRow(b)).proof!.lines).toEqual(['學費少收：300 元']);
+      // 退兩次：寫之前退過、這次退回
+      expect((await actionRow(b)).proof!.lines).toEqual([
+        '學費少收：300 元',
+        '這張帳單已繳 3,000 元，之前退過 750 元，調整後應繳 1,950 元，這次退回 300 元',
+      ]);
       // 只減帳單、沒退到錢的不出證明
       await clear();
       const fy = await setup({ paid: 0, present: 0 });
@@ -1469,8 +1476,11 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       actionId(await refund(fx.invoice, { reason: 'sessions', amount: 750 }));
       await pay(fx.invoice, 2250);
       const a = actionId(await refund(fx.invoice, { reason: 'sessions', amount: 300 }));
-      expect((await actionRow(a)).proof!.lines).toEqual(['學費少收：300 元']);
-      // 那筆 750 還沒印過，之後退多繳時會被列出；那時的對帳句怎麼寫留給討論席（PR 說明待決 1）
+      expect((await actionRow(a)).proof!.lines).toEqual([
+        '學費少收：300 元',
+        '這張帳單已繳 2,250 元，調整後應繳 1,950 元，退回 300 元',
+      ]);
+      // 那筆 750 還沒印過，之後退多繳時才列（字見下一則）
       expect(
         (
           await q<{ n: number }>(
@@ -1481,12 +1491,119 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       ).toBe(1);
     });
 
+    it('退多繳列出先前沒退到錢的少收：對帳句寫帳單的數字，不出現「還沒繳」（討論席 PR #3513）', async () => {
+      const fx = await setup({ paid: 0, present: 0 });
+      actionId(await refund(fx.invoice, { reason: 'sessions', amount: 750 }));
+      await pay(fx.invoice, 2250);
+      await pay(fx.invoice, 100);
+      const a = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
+      const lines = (await actionRow(a)).proof!.lines;
+      expect(lines).toEqual([
+        '學費少收：750 元',
+        '這張帳單已繳 2,350 元，調整後應繳 2,250 元，退回 100 元',
+      ]);
+      expect(lines.join()).not.toContain('還沒繳');
+    });
+
+    it('對帳句定案（PR #3513）：已繳清少收 375；先少收 750 再多轉 750（數字一樣也印）', async () => {
+      const fx = await setup({ paid: 3000, present: 0 });
+      const a = actionId(await refund(fx.invoice, { reason: 'sessions', amount: 375 }));
+      expect((await actionRow(a)).proof!.lines).toEqual([
+        '學費少收：375 元',
+        '這張帳單已繳 3,000 元，調整後應繳 2,625 元，退回 375 元',
+      ]);
+      await clear();
+      const fy = await setup({ paid: 0, present: 0 });
+      actionId(await refund(fy.invoice, { reason: 'sessions', amount: 750 }));
+      await pay(fy.invoice, 3000);
+      const b = actionId(await refund(fy.invoice, { reason: 'overpaid' }));
+      expect((await actionRow(b)).proof!.lines).toEqual([
+        '學費少收：750 元',
+        '這張帳單已繳 3,000 元，調整後應繳 2,250 元，退回 750 元',
+      ]);
+    });
+
+    it('審核席例：少收退過、補收、誤繳再退多繳：不印「多繳 875」，帳單數字對得上（PR #3513）', async () => {
+      const fx = await setup({ paid: 3000, present: 0 });
+      actionId(
+        await refund(fx.invoice, {
+          reason: 'sessions',
+          amount: 750,
+          sessionIds: [fx.sessions[6]!, fx.sessions[7]!],
+        }),
+      );
+      expect(await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!])).toMatchObject({
+        status: 'done',
+      });
+      await pay(fx.invoice, 875);
+      const a = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
+      expect((await actionRow(a)).proof!.lines).toEqual([
+        '補收 375 元',
+        '這張帳單已繳 3,875 元，之前退過 750 元，調整後應繳 2,625 元，這次退回 500 元',
+      ]);
+    });
+
+    it('退教材、退餐費、堂數制各一行（堂數制寫退幾堂、不印單價）', async () => {
+      const fx = await setup({ paid: 3800, present: 0, extra: [['misc', 800, '講義']] });
+      const misc = await itemOf(fx.invoice, 'misc');
+      const a = actionId(await refund(fx.invoice, { reason: 'item', itemId: misc, amount: 800 }));
+      expect((await actionRow(a)).proof!.lines).toEqual([
+        '講義：800 元',
+        '這張帳單已繳 3,800 元，調整後應繳 3,000 元，退回 800 元',
+      ]);
+      await clear();
+      const fy = await setup({ paid: 3200, present: 0 });
+      const meal = await one(
+        `insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 200)`,
+        [fy.invoice],
+      );
+      for (const date of ['2026-12-28', '2026-12-29']) {
+        await q(
+          `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+           values ($1, $2, $3, true, true, 100, $4)`,
+          [ctx.orgId, ctx.student, date, meal],
+        );
+      }
+      const b = actionId(await refund(fy.invoice, { reason: 'item', itemId: meal }));
+      expect((await actionRow(b)).proof!.lines).toEqual([
+        '餐費 12/28、12/29（2 餐）：200 元',
+        '這張帳單已繳 3,200 元，調整後應繳 3,000 元，退回 200 元',
+      ]);
+      await clear();
+      const fz = await setupPack({ packs: [[8, 4000]], paid: 4000, present: 2 });
+      const c = actionId(
+        await refund(fz.invoice, {
+          reason: 'sessions',
+          enrollmentId: fz.enrollment,
+          packCount: 4,
+          amount: 2000,
+        }),
+      );
+      expect((await actionRow(c)).proof!.lines[0]).toBe('退 4 堂：2,000 元');
+    });
+
+    it('經手人取這個機構的顯示名稱（staff.display_name），沒有才用登入名', async () => {
+      await q(
+        `insert into staff (org_id, user_id, display_name) values ($1, $2, '王櫃檯')
+         on conflict do nothing`,
+        [ctx.orgId, ctx.userId],
+      );
+      try {
+        const fx = await setup({ paid: 3000, present: 0 });
+        const a = actionId(await refund(fx.invoice, { reason: 'sessions', amount: 300 }));
+        expect((await actionRow(a)).proof!.handlerName).toBe('王櫃檯');
+        expect(await handler()).not.toBe('王櫃檯');
+      } finally {
+        await q('delete from staff where org_id = $1 and user_id = $2', [ctx.orgId, ctx.userId]);
+      }
+    });
+
     it('少收比實退多（還沒繳清）：寫對帳那句；收錯了全退一行', async () => {
       const fx = await setup({ paid: 2500, present: 0 });
       const a = actionId(await refund(fx.invoice, { reason: 'sessions', amount: 750 }));
       expect((await actionRow(a)).proof!.lines).toEqual([
         '學費少收：750 元',
-        '少收 750 元，扣掉還沒繳的 500 元，實退 250 元',
+        '這張帳單已繳 2,500 元，調整後應繳 2,250 元，退回 250 元',
       ]);
       await clear();
       const fy = await setup({ paid: 3000, present: 0 });
@@ -1499,10 +1616,16 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       await classCancel(fx, [3], 375);
       await pay(fx.invoice, 500);
       const a = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
-      expect((await actionRow(a)).proof!.lines).toEqual(['停課 11/9：375 元', '多繳 500 元退回']);
+      expect((await actionRow(a)).proof!.lines).toEqual([
+        '停課 11/9：375 元',
+        '這張帳單已繳 3,500 元，調整後應繳 2,625 元，退回 875 元',
+      ]);
       await pay(fx.invoice, 200);
       const b = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
-      expect((await actionRow(b)).proof!.lines).toEqual(['多繳 200 元退回']);
+      // 單純多繳：寫「應繳」不寫「調整後應繳」
+      expect((await actionRow(b)).proof!.lines).toEqual([
+        '這張帳單已繳 3,700 元，之前退過 875 元，應繳 2,625 元，這次退回 200 元',
+      ]);
       // 補收：之前沒退到錢的少收 750（兩堂）、補收其中一堂，再多繳退回
       await clear();
       const fy = await setup({ paid: 0, present: 0 });
@@ -1520,7 +1643,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       const c = actionId(await refund(fy.invoice, { reason: 'overpaid' }));
       expect((await actionRow(c)).proof!.lines).toEqual([
         '11/16、11/18 的課不收：750 元',
-        '補收：−375 元',
+        '補收 375 元',
+        '這張帳單已繳 3,000 元，調整後應繳 2,625 元，退回 375 元',
       ]);
     });
 
@@ -1531,12 +1655,19 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       expect(await revoke(fx.invoice, a, false)).toMatchObject({ status: 'done' });
       expect(await actionRow(a)).toMatchObject({ receipt_no: expect.any(Number) });
       const b = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
-      expect((await actionRow(b)).proof!.lines).toEqual(['停課 11/9：375 元']);
+      // 選「還沒給」的那筆收款已刪，不算「之前退過」（定案規則 4）
+      expect((await actionRow(b)).proof!.lines).toEqual([
+        '停課 11/9：375 元',
+        '這張帳單已繳 3,000 元，調整後應繳 2,625 元，退回 375 元',
+      ]);
       // 選「給了」：紙本仍有效，記號留著——再退多繳不重列
       expect(await revoke(fx.invoice, b, true)).toMatchObject({ status: 'done' });
       await pay(fx.invoice, 100);
       const c = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
-      expect((await actionRow(c)).proof!.lines).toEqual(['多繳 100 元退回']);
+      // 選「給了」的算「之前退過」
+      expect((await actionRow(c)).proof!.lines).toEqual([
+        '這張帳單已繳 3,100 元，之前退過 375 元，應繳 2,625 元，這次退回 100 元',
+      ]);
     });
 
     it('作廢重開：舊的少收照抄印過的記號，重開後再退不重印；從作廢的舊單用收款紀錄補印得到', async () => {
@@ -1548,7 +1679,9 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       const next = await reopen(fx.invoice);
       await pay(next.id, 3000);
       const b = actionId(await refund(next.id, { reason: 'overpaid' }));
-      expect((await actionRow(b)).proof!.lines).toEqual(['多繳 375 元退回']);
+      expect((await actionRow(b)).proof!.lines).toEqual([
+        '這張帳單已繳 3,000 元，應繳 2,625 元，退回 375 元',
+      ]);
       const old = await actionRow(back);
       // 網址是作廢的舊單（錢在那）也印得到；新單（動作在那）也可以；別張帳單不行
       const of = (invoiceId: string) =>

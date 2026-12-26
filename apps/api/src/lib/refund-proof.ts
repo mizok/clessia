@@ -33,10 +33,12 @@ async function unprintedWaivers(
     role: string;
     cancel: boolean;
     dates: string[] | null;
+    packs: number;
   }>(
     `select ii.id, ii.amount::int as amount, ii.waiver_role::text as role,
             coalesce(bool_or(w.source = 'class_cancel'), false) as cancel,
-            array_agg(s.session_date::text order by s.session_date) filter (where s.id is not null) as dates
+            array_agg(s.session_date::text order by s.session_date) filter (where s.id is not null) as dates,
+            coalesce(sum(w.pack_count) filter (where w.session_pack_id is not null), 0)::int as packs
        from public.invoice_items ii
        left join public.session_waivers w on w.adjustment_item_id = ii.id
        left join public.sessions s on s.id = w.session_id
@@ -49,7 +51,7 @@ async function unprintedWaivers(
   );
   return rows.map((r) => {
     if (r.role === 'recharge')
-      return { id: r.id, label: `補收：−${money(r.amount)}`, value: -r.amount };
+      return { id: r.id, label: `補收 ${money(r.amount)}`, value: -r.amount };
     const dates = [...new Set(r.dates ?? [])].map(md).join('、');
     const head = r.cancel
       ? dates
@@ -57,9 +59,33 @@ async function unprintedWaivers(
         : '停課'
       : dates
         ? `${dates} 的課不收`
-        : '學費少收';
+        : r.packs > 0
+          ? `退 ${r.packs} 堂` // 堂數制：寫退幾堂、不印單價（討論席 PR #3513）
+          : '學費少收';
     return { id: r.id, label: `${head}：${money(-r.amount)}`, value: -r.amount };
   });
+}
+
+/**
+ * 對帳句（PR #3513 對帳句定案）：除了收錯了每張都印、整句存進快照。
+ * 已繳＝這張帳單的收款合計；之前退過＝這筆以外的退費（撤回選「還沒給」的收款紀錄已刪，自然不算；選「給了」的還在，算）；
+ * 應繳＝這筆少收扣掉之後的；沒有任何少收明細（單純多繳）寫「應繳」而不是「調整後應繳」。
+ */
+async function settleLine(
+  db: Pick<PoolClient, 'query'>,
+  input: { invoiceId: string; paymentId: string; refund: number; due: number; adjusted: boolean },
+): Promise<string> {
+  const { rows } = await db.query<{ paid: number; before: number }>(
+    `select coalesce(sum(amount) filter (where kind = 'payment'), 0)::int as paid,
+            coalesce(sum(amount) filter (where kind = 'refund' and id <> $2), 0)::int as before
+       from public.payment_records where invoice_id = $1`,
+    [input.invoiceId, input.paymentId],
+  );
+  const { paid, before } = rows[0] ?? { paid: 0, before: 0 };
+  const due = `${input.adjusted ? '調整後應繳' : '應繳'} ${money(input.due)}`;
+  return before > 0
+    ? `這張帳單已繳 ${money(paid)}，之前退過 ${money(before)}，${due}，這次退回 ${money(input.refund)}`
+    : `這張帳單已繳 ${money(paid)}，${due}，退回 ${money(input.refund)}`;
 }
 
 /** 在 commitRefundInTx 寫完明細之後呼叫；只在退到錢（有收款紀錄）時呼叫 */
@@ -73,16 +99,18 @@ export async function writeProofInTx(
     userId: string;
     reason: string;
     refund: number;
+    /** 這筆減完之後的應繳（plan.total − plan.lowerBy），對帳句用（PR #3513 對帳句定案規則 1） */
+    due: number;
     /** 這筆退的教材／餐（不是少收明細的那種）：一行 */
     own: { label: string; value: number } | null;
   },
 ): Promise<void> {
   let lines: string[];
   if (input.reason === 'mistake') {
+    // 收錯了：只這一行，不印對帳句（定案規則 5）
     lines = [`收錯了，已收的全退：${money(input.refund)}`];
   } else {
-    // 退多繳才列帳單上所有還沒印過的少收（多出來的錢是它們造成的）；其他原因只列這筆自己的那一行，
-    // 不然先前沒退到錢的少收會被算進對帳句，印出「扣掉還沒繳的」而家長其實沒欠（計畫席讀 diff 12-27）
+    // 退多繳才列帳單上所有還沒印過的少收；其他原因只列這筆自己的那一行（計畫席讀 diff 12-27）
     const waivers = await unprintedWaivers(
       db,
       input.invoiceId,
@@ -90,14 +118,7 @@ export async function writeProofInTx(
     );
     const listed = input.own ? [...waivers, input.own] : waivers;
     lines = listed.map((l) => l.label);
-    const sum = listed.reduce((s, l) => s + l.value, 0);
-    if (sum > input.refund) {
-      lines.push(
-        `少收 ${money(sum)}，扣掉還沒繳的 ${money(sum - input.refund)}，實退 ${money(input.refund)}`,
-      );
-    } else if (sum < input.refund) {
-      lines.push(`多繳 ${money(input.refund - sum)}退回`);
-    }
+    lines.push(await settleLine(db, { ...input, adjusted: listed.length > 0 }));
     if (waivers.length > 0) {
       await db.query(
         'update public.invoice_items set proof_action_id = $2 where id = any($1::uuid[])',
@@ -105,9 +126,16 @@ export async function writeProofInTx(
       );
     }
   }
+  // 經手人照 resolveDisplayName 的順序：這個機構的 staff.display_name → parents.name → ba_user.name
+  // （改顯示名稱只寫 staff／parents，不寫 ba_user；display-name.ts）
   const { rows } = await db.query<{ name: string }>(
-    'select name from public.ba_user where id = $1',
-    [input.userId],
+    `select coalesce(nullif(trim(st.display_name), ''), nullif(trim(pa.name), ''), trim(u.name), '') as name
+       from public.ba_user u
+       left join public.staff st on st.user_id = u.id and st.org_id = $2
+       left join public.parents pa on pa.user_id = u.id and pa.org_id = $2
+      where u.id = $1
+      limit 1`,
+    [input.userId, input.orgId],
   );
   const proof: ProofSnapshot = { lines, handlerName: rows[0]?.name ?? '' };
   await db.query(

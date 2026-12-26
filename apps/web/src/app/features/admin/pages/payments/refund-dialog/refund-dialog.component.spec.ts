@@ -717,4 +717,48 @@ describe('RefundDialogComponent（#3434）', () => {
       '如果印過第 12 號退費證明，請收回作廢。',
     );
   });
+
+  it('退費證明紙本（#3505）：轉帳不印簽收欄、補印寫今天、撤回選「給了」寫已撤回；讀不到就關掉空白視窗並提示', async () => {
+    const m = await mount(
+      options({
+        actions: [
+          {
+            id: 'a2',
+            reason: 'overpaid',
+            amount: 500,
+            createdAt: '2026-11-20T03:00:00Z',
+            revokedAt: '2026-11-25T03:00:00Z',
+            block: null,
+            moneyOnVoided: false,
+            receiptNo: 12,
+            paymentId: 'p2',
+          },
+        ],
+      }),
+    );
+    m.service.refundProof.mockReturnValueOnce(
+      of({ ...PROOF, method: 'transfer', revokedAt: '2026-11-25T03:00:00Z' }),
+    );
+    const win = fakeWindow();
+    const open = vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window);
+    m.button('補印')!.click();
+    await m.settle();
+    const paper = win.document.body.textContent ?? '';
+    expect(paper).toContain('補印');
+    expect(paper).toContain('2026-11-30');
+    expect(paper).toContain('這筆退費 11/25 已撤回。');
+    expect(paper).toContain('轉帳');
+    expect(paper).not.toContain('簽收');
+    expect(paper).not.toContain('本人已收到');
+
+    m.service.refundProof.mockReturnValueOnce(throwError(() => ({ status: 500 })));
+    const blank = fakeWindow();
+    open.mockReturnValue(blank as unknown as Window);
+    m.button('補印')!.click();
+    await m.settle();
+    expect(blank.close).toHaveBeenCalled();
+    expect(blank.print).not.toHaveBeenCalled();
+    expect(m.add).toHaveBeenCalledWith(expect.objectContaining({ summary: '印不出退費證明' }));
+    open.mockRestore();
+  });
 });
