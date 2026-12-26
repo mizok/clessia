@@ -583,6 +583,48 @@ run('恢復停權（#3455）', () => {
       );
     });
 
+    it('收班降掉、帳單作廢過的堂：上過的照收，停權錯過的照減；畫面跟開出來同一個數字', async () => {
+      const { e, first, second: later, student } = await setup();
+      await second(e);
+      await present(later[0]!, student);
+      // 第 1 堂上過、第 5 堂停權錯過，都留著收班的不收、沒有帳單
+      for (const id of [first[0]!, first[4]!]) {
+        await q(
+          `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, whole)
+           values ($1, $2, $3, 'class_end', 375, true)`,
+          [ctx.orgId, e, id],
+        );
+      }
+      await suspend(e);
+      expect((await preview(e)).newInvoices).toEqual([{ title: '第一期學費', amount: 1500 }]);
+      expect((await resume(e, [], 1500)).status).toBe(200);
+      const [opened] = await billsIn(e, fx.p1);
+      expect(opened!.total).toBe(1500);
+      expect(await amounts(e)).toEqual([375, 375, 375, 375]);
+      expect(
+        await q(
+          "select amount, invoice_id from session_waivers where enrollment_id = $1 and source = 'class_end'",
+          [e],
+        ),
+      ).toEqual([{ amount: 0, invoice_id: opened!.id }]);
+    });
+
+    it('收班的不收已經改成照收（0）、之後又停權錯過那堂：照樣問、減得到', async () => {
+      const { e, first, second: later, student } = await setup();
+      const inv = await bill(e, fx.p1);
+      await second(e);
+      await present(later[0]!, student);
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, whole, invoice_id)
+         values ($1, $2, $3, 'class_end', 0, false, $4)`,
+        [ctx.orgId, e, first[4]!, inv],
+      );
+      await suspend(e);
+      expect((await resume(e, [[inv, 'reduce', 1500]])).status).toBe(200);
+      expect(await total(inv)).toBe(1500);
+      expect(await amounts(e)).toEqual([375, 375, 375, 375]);
+    });
+
     it('按天計價、期中加入的補開：每堂＝折算後的學費 ÷ 他要付的堂', async () => {
       const { e } = await setup();
       await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);

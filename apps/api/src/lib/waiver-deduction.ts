@@ -3,11 +3,12 @@ import { repriceWaivers } from './session-waivers';
 
 /**
  * 整批開帳扣掉「不收」的堂（#3455）：退費、停權恢復、停課……寫進 `session_waivers`、那期還沒開單的列，
- * 開那期時扣。**不分來源**。試算與正式開帳共用這支。
+ * 開那期時扣。試算與正式開帳共用這支。
  *
  * - 只看 `invoice_id` 空著的（帳單作廢不重開時 #3434 會清空，所以也扣得到）。
  * - 只看這次真的有收錢的堂（`chargedSessionIds`＝`payableSessions` 的 payable）：歸期已照原本那天，
  *   1/27 調到 2/3 的只會扣 1 月；班提早收掉、本來就沒算錢的堂不會再扣一次。
+ * - 收班降帳單留下的（`class_end`）不扣：那堂這次有收錢＝班重開、課排回來了，改成照收（0）、指到新帳單。
  */
 
 export interface ChargedTuition {
@@ -36,7 +37,8 @@ export async function waiverDeductions(
   const sessionIds = [...new Set(p.tuition.flatMap((t) => t.chargedSessionIds))];
   if (sessionIds.length === 0) return new Map();
   const { rows } = await db.query(
-    `select w.id, w.enrollment_id, w.session_id, w.amount, w.whole
+    `select w.id, w.enrollment_id, w.session_id, w.whole,
+            case when w.source = 'class_end' then 0 else w.amount end as amount
        from public.session_waivers w
       where w.org_id = $1::uuid and w.enrollment_id = any($2::uuid[])
         and w.session_id = any($3::uuid[]) and w.invoice_id is null

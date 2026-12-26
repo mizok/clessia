@@ -314,6 +314,44 @@ run('整批開帳扣不收的堂（#3455）', () => {
     await leaveAll();
   }, 60_000);
 
+  it('(2) 收班降掉的 5 堂，重開後都排回來：帳單作廢再開照收 3,000，那幾堂改成照收；別種不收照扣', async () => {
+    const c = await klass('收了又開');
+    const s = await month(c, '2026-07');
+    const back = await enroll(c, '回來的');
+    const both = await enroll(c, '回來的，另有一堂停權');
+    const body = { periodMonth: '2026-07' };
+    expect((await post('/api/billing-runs', body)).body).toMatchObject({ totalAmount: 6000 });
+    for (const e of [back, both]) {
+      // 收班：後 5 堂不收，帳單 3,000 降成 1,125
+      for (const id of s.slice(3)) await waive(e, id, 375, { source: 'class_end' });
+      const [inv] = await q<{ id: string }>(
+        `with inv as (select invoice_id as id from invoice_items where enrollment_id = $1 and type = 'tuition'),
+              ii as (insert into invoice_items (invoice_id, enrollment_id, type, amount, waiver_role)
+                     select id, $1, 'adjustment', -1875, 'waive' from inv returning id, invoice_id)
+         update session_waivers w set invoice_id = ii.invoice_id, adjustment_item_id = ii.id
+           from ii where w.enrollment_id = $1 returning w.invoice_id as id`,
+        [e],
+      );
+      expect((await post(`/api/invoices/${inv!.id}/void`, { reason: '開錯' })).status).toBe(200);
+    }
+    await waive(both, s[0]!, 375);
+
+    expect((await post('/api/billing-runs/preview', body)).body).toMatchObject({
+      tuitionTotal: 3000 + 2625,
+    });
+    expect((await post('/api/billing-runs', body)).body).toMatchObject({
+      invoicesCreated: 2,
+      totalAmount: 3000 + 2625,
+      failedStudents: [],
+    });
+    expect(await billed(back, '2026-07')).toEqual([3000]);
+    const kept = Array.from({ length: 5 }, () => ({ amount: 0, billed: true, item: null }));
+    expect(await rowsOf(back)).toEqual(kept);
+    expect(await billed(both, '2026-07')).toEqual([-375, 3000]);
+    expect(await rowsOf(both)).toEqual([{ amount: 375, billed: true, item: -375 }, ...kept]);
+    await leaveAll();
+  }, 60_000);
+
   it('(3) 兩個人同時開同一個月：帳單一張、負明細一筆，不收的列指到那一張', async () => {
     const c = await klass('同時開');
     const s = await month(c, '2026-05');

@@ -439,8 +439,10 @@ async function unbilledPeriods(
 
 async function readMissed(db: Queryable, input: ResumeKey, payable: readonly PeriodSession[]) {
   const { rows: waiverRows } = await db.query(
+    // 收班留下、現在沒有從帳單減掉的不算問過：是系統寫的，不是有人決定（`writeWaivers` 會接手那一列）
     `select id, session_id, amount, whole, invoice_id from public.session_waivers
-      where org_id = $1::uuid and enrollment_id = $2::uuid and session_id = any($3::uuid[]) order by id`,
+      where org_id = $1::uuid and enrollment_id = $2::uuid and session_id = any($3::uuid[])
+        and not (source = 'class_end' and (invoice_id is null or amount = 0)) order by id`,
     [input.orgId, input.enrollmentId, payable.map((s) => s.sessionId)],
   );
   const waivers = waiverRows as Array<{
@@ -643,12 +645,18 @@ async function writeWaivers(
     );
     itemId = rows[0]!.id;
   }
-  await db.query(
-    `insert into public.session_waivers
+  const { rows: written } = await db.query(
+    `insert into public.session_waivers as w
        (org_id, enrollment_id, session_id, source, amount, whole, invoice_id, adjustment_item_id, reason, created_by)
      select $1::uuid, $2::uuid, r.session_id, 'suspension', r.amount, r.whole, $6::uuid,
             case when r.amount > 0 then $7::uuid end, $8, $9
-       from unnest($3::uuid[], $4::int[], $5::boolean[]) as r(session_id, amount, whole)`,
+       from unnest($3::uuid[], $4::int[], $5::boolean[]) as r(session_id, amount, whole)
+     on conflict (enrollment_id, session_id) where session_id is not null do update
+       set source = excluded.source, amount = excluded.amount, whole = excluded.whole,
+           invoice_id = excluded.invoice_id, adjustment_item_id = excluded.adjustment_item_id,
+           reason = excluded.reason, created_by = excluded.created_by
+       where w.source = 'class_end' and (w.invoice_id is null or w.amount = 0)
+     returning w.id`,
     [
       input.orgId,
       input.enrollmentId,
@@ -661,6 +669,8 @@ async function writeWaivers(
       input.userId,
     ],
   );
+  // 少寫一列＝那堂已經有別的不收，帳單卻減了：整筆退回
+  if (written.length !== sessions.length) throw new Error('RESUME_WAIVER_CONFLICT');
 }
 
 async function openInvoice(
