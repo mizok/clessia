@@ -26,7 +26,13 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', campusScope: null as string[] | null, seesMoney: true };
+const ctx = {
+  orgId: '',
+  userId: '',
+  campusScope: null as string[] | null,
+  seesMoney: true,
+  failPacks: false,
+};
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -53,7 +59,11 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
-          query: pool!.query.bind(pool),
+          // failPacks：模擬算剩堂那支查詢失敗（交易走 connect，不受影響）
+          query: (sql: string, values?: unknown[]) =>
+            ctx.failPacks && sql.includes('session_packs')
+              ? Promise.reject(new Error('contract 3454 packs down'))
+              : pool!.query(sql, values),
           connect: pool!.connect.bind(pool),
           end: async () => {},
         },
@@ -362,6 +372,50 @@ run('批次停用班級（#3454）', () => {
     expect(await q('select ordered from meal_records where id = $1', [eaten])).toEqual([
       { ordered: true },
     ]);
+  });
+
+  it('停用完算剩堂失敗：照樣 200、通知家長、寫稽核（班已經停用了，不能回 500）', async () => {
+    const cls = await klass('剩堂讀不到的班');
+    const kid = await student('戊');
+    const enr = await enroll(cls, kid);
+    await q("update enrollments set billing_mode = 'session_pack' where id = $1", [enr]);
+    await addSession(cls, plus(3));
+    const parent =
+      (await q<{ id: string }>('select id from parents where org_id = $1', [ctx.orgId]))[0]?.id ??
+      (await one(
+        "insert into parents (org_id, user_id, name, status) values ($1, $2, '家長', 'active')",
+        [ctx.orgId, fx.parentUser],
+      ));
+    await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+      parent,
+      kid,
+    ]);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    ctx.failPacks = true;
+    try {
+      expect((await post('batch-end', [cls])).status).toBe(200);
+      // 真的走到失敗那條路，不是查詢沒被攔到
+      expect(log.mock.calls.flat().join(' ')).toContain('contract 3454 packs down');
+    } finally {
+      ctx.failPacks = false;
+      log.mockRestore();
+    }
+    expect(await q('select is_active from classes where id = $1', [cls])).toEqual([
+      { is_active: false },
+    ]);
+    expect(
+      await q(
+        "select role::text from notifications where org_id = $1 and payload->>'title' like '剩堂讀不到的班%'",
+        [ctx.orgId],
+      ),
+    ).toEqual([{ role: 'parent' }]);
+    await vi.waitFor(async () =>
+      expect(
+        await q("select action from audit_logs where resource_id = $1 and action = 'end_class'", [
+          cls,
+        ]),
+      ).toEqual([{ action: 'end_class' }]),
+    );
   });
 
   it('一班失敗：500，整批不動、不通知', async () => {
