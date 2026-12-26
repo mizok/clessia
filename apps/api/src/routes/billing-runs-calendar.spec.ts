@@ -21,7 +21,7 @@ const enrollment = (id: string, student: string, calendarId: string | null) => (
   class_id: 'class-1',
   status: 'active',
   billing_mode: 'period',
-  effective_from: '2026-01-01',
+  billable_from: '2026-01-01',
   effective_to: null,
   agreed_amount: 3000,
   fee_templates: calendarId === null ? null : { amount: 3000, calendar_id: calendarId },

@@ -18,6 +18,29 @@ const NOT_OWN_TRIAL_SQL = `not exists (
      and tr.student_id = $3::uuid
      and tr.status in ('scheduled', 'completed'))`;
 
+interface PackScope {
+  readonly orgId: string;
+  readonly classId: string;
+  readonly studentId: string;
+  /** 改成堂數制的起算日（#3373）：之前照月繳或期繳上的課不扣堂。null＝從頭算 */
+  readonly since: string | null;
+  /** 只算到這天；`before` 有給時，那天只算這時刻之前開始的課（退班，#3300） */
+  readonly until?: { readonly date: string; readonly before: string | null };
+}
+
+/** `s` 這堂在要算的範圍裡。有紀錄、沒紀錄的兩支都要帶 */
+const IN_SCOPE_SQL = `($6::date is null or s.session_date >= $6::date)
+  and ($4::date is null or s.session_date < $4::date
+  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))`;
+const scopeParams = (p: PackScope) => [
+  p.orgId,
+  p.classId,
+  p.studentId,
+  p.until?.date ?? null,
+  p.until?.before ?? null,
+  p.since,
+];
+
 /**
  * 堂數帳「這個學生在這個班、沒停課的課堂上有哪些出勤」，改走 pg（#1928）。
  *
@@ -32,12 +55,6 @@ const NOT_OWN_TRIAL_SQL = `not exists (
  *
  * 失敗一律丟例外，呼叫端回 500。
  */
-interface PackScope {
-  readonly orgId: string;
-  readonly classId: string;
-  readonly studentId: string;
-}
-
 export async function attendanceStatusesViaSql(
   db: Queryable,
   p: PackScope,
@@ -52,9 +69,10 @@ export async function attendanceStatusesViaSql(
              and s.class_id = $2::uuid
              and s.status <> 'cancelled'
              and s.event_id is not null
+             and ${IN_SCOPE_SQL}
              and ${NOT_OWN_TRIAL_SQL})
       group by ar.status`,
-    [p.orgId, p.classId, p.studentId],
+    scopeParams(p),
   );
   const recorded = (rows as Array<{ status: AttendanceStatus; n: number }>).flatMap((r) =>
     Array<AttendanceStatus>(r.n).fill(r.status),
@@ -80,6 +98,7 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
         and s.class_id = $2::uuid
         and s.status <> 'cancelled'
         and ${SESSION_ENDED_SQL}
+        and ${IN_SCOPE_SQL}
         and ${CARD_ON_DAY_SQL}
         and ${NOT_OWN_TRIAL_SQL}
         and exists (
@@ -90,7 +109,7 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
         and not exists (
           select 1 from public.attendance_records ar
            where ar.event_id = s.event_id and ar.student_id = $3::uuid)`,
-    [p.orgId, p.classId, p.studentId],
+    scopeParams(p),
   );
   if (rows.length === 0) return [];
   // 欄位形狀跟 REST 撈的一樣，才能共用 `toLeaveWindow`

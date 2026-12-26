@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
+import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -332,6 +333,36 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
           where id = $1`,
         [fx.enrollment],
       );
+    }
+  });
+
+  it('退班結算只算到最後上課日：之後沒來、沒紀錄的堂不扣（#3300）', async () => {
+    await card(fx.campus);
+    const until = (date: string, before: string | null) =>
+      attendanceStatusesViaSql(pool!, {
+        orgId: ctx.orgId,
+        classId: fx.klass,
+        studentId: fx.kid,
+        since: null,
+        until: { date, before },
+      });
+    expect(await until(day, null)).toEqual(['absent']);
+    expect(await until(day, '18:30')).toEqual(['absent']);
+    expect(await until(day, '18:00')).toEqual([]);
+    expect(await until(addDaysToDateString(day, -1), null)).toEqual([]);
+  });
+
+  it('改成堂數制之前沒來的堂不扣，起算日當天起才扣（#3373）', async () => {
+    await card(fx.campus);
+    const from = (date: string | null) =>
+      q('update enrollments set billing_from = $2 where id = $1', [fx.enrollment, date]);
+    try {
+      await from(addDaysToDateString(day, 1));
+      expect((await everywhere()).deducted).toBe(0);
+      await from(day);
+      expect((await everywhere()).deducted).toBe(1);
+    } finally {
+      await from(null);
     }
   });
 

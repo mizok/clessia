@@ -1,3 +1,4 @@
+import type { Pool } from 'pg';
 import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
@@ -16,6 +17,12 @@ import {
   directEnrollWithFirstInvoice,
 } from '../lib/enrollment-first-invoice';
 import { hasPermission } from '../lib/permissions';
+import { afterActivated } from '../lib/after-activated';
+import {
+  changeBilling,
+  type BillingChangeError,
+  type BillingChangePlan,
+} from '../lib/change-billing';
 import { getAuth } from '../lib/get-auth';
 import {
   ENROLLMENT_EVENT_KINDS,
@@ -42,17 +49,22 @@ import {
 } from '../lib/enrollment-audit';
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { taipeiTimeNow } from '../lib/withdraw-enrollment';
 import {
-  taipeiTimeNow,
-  upcomingSessions,
-  withdrawEnrollment,
-  withdrawalSessions,
-  type WithdrawalPlan,
-} from '../lib/withdraw-enrollment';
+  planSettlement,
+  withdrawWithSettlement,
+  type SettlementError,
+} from '../lib/withdraw-settlement';
+import {
+  cancelScheduledWithdrawal,
+  scheduleWithdrawal,
+  type ScheduleResult,
+} from '../lib/withdrawal-schedule';
 import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
   CURRENT_ENROLLMENT_STATUSES,
+  CLASS_INACTIVE_ERROR,
   classEndedError,
   currentEnrollmentOr,
 } from '../lib/session-roster';
@@ -100,6 +112,8 @@ const EnrollmentSchema = z
     statusChangedAt: z.string().nullable(),
     /** 那次變更的原因（暫停／退班／作廢）；恢復或舊資料為 null。**不再寫進 notes** */
     statusReason: z.string().nullable(),
+    /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
+    scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
     createdBy: z.string().nullable(),
     createdByName: z.string().nullable(),
     createdAt: z.string(),
@@ -191,12 +205,9 @@ const CreateEnrollmentSchema = z
 
 // 不收開始日（#3313）：收款後往前改，缺席跟著變多、帳單不變。畫面本來就沒有這個欄位；
 // 要改走 R18 移除原報名再重報。`.strict()`：還帶 effectiveFrom 來的回 400，不默默吞掉
+// 也不收計費（#3373）：改方式要連帳單一起處理，只有 `PUT /{id}/billing` 一條路
 const UpdateEnrollmentSchema = z
   .object({
-    billingMode: BillingModeSchema.nullable().optional(),
-    feeTemplateId: DbUuidSchema.nullable().optional(),
-    agreedAmount: z.number().int().min(0).nullable().optional(),
-    adjustmentNote: z.string().nullable().optional(),
     effectiveTo: z.string().date().nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })
@@ -205,11 +216,10 @@ const UpdateEnrollmentSchema = z
 
 const UpdateEnrollmentStatusSchema = z
   .object({
-    status: EnrollmentStatusSchema,
+    /** 退班不走這裡：要一起處理帳單與餐，見 `POST /:id/withdrawal`（#3300） */
+    status: EnrollmentStatusSchema.exclude(['withdrawal']),
     /** 狀態變更的原因，寫進 `status_reason`（#1314 EN5 起不再覆寫 `notes`） */
     notes: z.string().max(2000).optional(),
-    /** 只給退班：今天還有沒開始的課時，true＝會上完再走、false＝不上了（預設）（#3277） */
-    finishToday: z.boolean().optional(),
   })
   .openapi('UpdateEnrollmentStatus');
 
@@ -331,6 +341,16 @@ const CopyFromClassResponseSchema = z
 // Helper
 // ============================================================
 
+function openWithdrawalPlan(row: any): { lastDay: string; reason: string } | null {
+  const plans = (row.enrollment_withdrawal_plans ?? []) as Array<{
+    last_day: string;
+    reason: string;
+    ended_at: string | null;
+  }>;
+  const open = plans.find((p) => p.ended_at === null);
+  return open ? { lastDay: open.last_day, reason: open.reason } : null;
+}
+
 export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema> {
   const today = getCurrentTaipeiDateString();
   // 那天有效的時段（#1100 #22：舊段與「下個月起」的新段不能同時列）。還沒開始讀的報名看它開始那天，
@@ -372,6 +392,7 @@ export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema>
     notes: row.notes ?? null,
     statusChangedAt: row.status_changed_at ?? null,
     statusReason: row.status_reason ?? null,
+    scheduledWithdrawal: openWithdrawalPlan(row),
     createdBy: row.created_by ?? null,
     createdByName: row.creator?.name ?? null,
     createdAt: row.created_at,
@@ -791,6 +812,7 @@ app.openapi(
           return c.json({ error: preconditions.error.message, code: 'CLASS_NOT_FOUND' }, 404);
         case 'CLASS_ENDED':
         case 'ENROLLMENT_AFTER_CLASS_END':
+        case 'CLASS_INACTIVE':
           return c.json(
             { error: preconditions.error.message, code: preconditions.error.code },
             400,
@@ -849,6 +871,8 @@ app.openapi(
         return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
       case 'class-ended':
         return c.json(classEndedError(r.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'over-quota':
         return c.json(
           {
@@ -951,7 +975,7 @@ app.openapi(
  * schedules 給 classSchedule（#1314 SD1）
  */
 const ENROLLMENT_ROW =
-  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name)' as const;
+  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name), enrollment_withdrawal_plans(last_day, reason, ended_at)' as const;
 
 // PATCH /api/enrollments/:id
 app.openapi(
@@ -970,11 +994,7 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '帶了不收的欄位（開始日不能改，#3313）',
-      },
-      403: {
-        content: { 'application/json': { schema: ErrorSchema } },
-        description: '議價／免費／改談定金額需要 manage_finance',
+        description: '帶了不收的欄位（開始日不能改，#3313；計費走 PUT /{id}/billing，#3373）',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
     },
@@ -990,13 +1010,7 @@ app.openapi(
     const { data: inScope } = await findEnrollmentInScope(supabase, orgId, id, getCampusScope(c));
     if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
 
-    /**
-     * **改動前先讀一次** —— 這支端點改得動 `agreed_amount` / `billing_mode` /
-     * `fee_template_id`，而「誰把這個學生的議價改掉了」正是行政上會被追問的事（#846）。
-     *
-     * ⚠️ **這裡只是把值抄進稽核，不參與任何金額計算。** enrollments 是金額的上游，
-     * 動到帳單欄位的**邏輯**要先報（#846 的邊界）—— 記錄它變了什麼不在那個範圍裡。
-     */
+    // 改動前先讀一次，稽核才寫得出改了什麼
     const { data: before } = await supabase
       .from('enrollments')
       .select('*')
@@ -1005,32 +1019,8 @@ app.openapi(
       .single();
 
     const updates: Record<string, unknown> = {};
-    if (body.billingMode !== undefined) updates['billing_mode'] = body.billingMode;
-    if (body.feeTemplateId !== undefined) updates['fee_template_id'] = body.feeTemplateId;
-    if (body.agreedAmount !== undefined) updates['agreed_amount'] = body.agreedAmount;
-    if (body.adjustmentNote !== undefined) updates['adjustment_note'] = body.adjustmentNote;
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
-
-    // #3206：議價／免費是錢的決定（enrollment-rules §6），改既有報名也一樣要 manage_finance——原本只有新報名擋。
-    // 跟改動前那一列比，值真的變了才算（計費設定表單會整包送回原值）。照方案價換方案不必財務權限，
-    // 但有談定金額時換方案＝把議價套到別的方案上，同樣要
-    if (!hasPermission(c.get('permissions') ?? [], 'manage_finance') && before) {
-      const changed = (col: string) =>
-        col in updates && String(updates[col] ?? '') !== String(before[col] ?? '');
-      const agreedAfter =
-        'agreed_amount' in updates ? updates['agreed_amount'] : before['agreed_amount'];
-      const moneyChanged =
-        changed('agreed_amount') ||
-        changed('adjustment_note') ||
-        ((changed('fee_template_id') || changed('billing_mode')) && agreedAfter != null);
-      if (moneyChanged) {
-        return c.json(
-          { error: '議價、免費或改談定金額需要財務權限', code: 'FINANCE_REQUIRED' },
-          403,
-        );
-      }
-    }
 
     const { data, error } = await supabase
       .from('enrollments')
@@ -1072,36 +1062,370 @@ app.openapi(
   },
 );
 
-// GET /api/enrollments/:id/withdrawal-today —— 退班視窗要不要問「不上了／會上完再走」（#3277）
+// ── 計費設定（R36，#3373）：先試算、再存 ─────────────────────
+const BillingChangeSchema = z
+  .object({
+    billingMode: BillingModeSchema,
+    feeTemplateId: DbUuidSchema,
+    /** null＝照方案定價 */
+    agreedAmount: z.number().int().min(0).nullable(),
+    adjustmentNote: z.string().max(500).nullable(),
+    /** 待繳費改成堂數制必填 */
+    sessionCount: z.number().int().positive().nullable(),
+  })
+  .openapi('BillingChange');
+
+const BillingChangePlanSchema = z
+  .object({
+    /** 待繳費：會作廢重開的那張；null＝不動帳單 */
+    reissue: z
+      .object({
+        invoiceId: DbUuidSchema,
+        invoiceNo: z.string().nullable(),
+        oldTotal: z.number().int(),
+        newTotal: z.number().int(),
+        dueDate: z.string().date().nullable(),
+        note: z.string().nullable(),
+        reported: z.boolean(),
+      })
+      .nullable(),
+    /** 付過錢的：新方式從哪天起算 */
+    from: z.string().date().nullable(),
+    sessionsLeft: z.number().int().nullable(),
+  })
+  .openapi('BillingChangePlan');
+
+const BILLING_CHANGE_ERROR: Record<BillingChangeError, { status: 400 | 404 | 409; error: string }> =
+  {
+    'not-found': { status: 404, error: '找不到這筆報名' },
+    closed: { status: 409, error: '這筆報名已經退班或作廢，不能改計費方式' },
+    'invalid-fee-template': { status: 400, error: '這個方案不能用，請重新選一個' },
+    'no-billing-period': {
+      status: 400,
+      error: '這個方案沒有涵蓋報名開始日的繳費期間，請先到繳費期間新增',
+    },
+    'session-count-required': { status: 400, error: '請填買幾堂' },
+    'note-required': { status: 400, error: '金額跟定價不同，或算出來是 0 元，請寫原因' },
+    'many-invoices': {
+      status: 409,
+      error: '這筆報名有兩筆以上還沒繳的學費，請先到帳單把多的作廢',
+    },
+    'negative-total': { status: 409, error: '帳單上的折扣比新的學費還多，請先到帳單調整' },
+    stale: { status: 409, error: '帳單剛剛有變動，請看過新的金額再存一次' },
+  };
+
+const BillingErrorResponses = {
+  400: { content: { 'application/json': { schema: ErrorSchema } }, description: '資料不對' },
+  403: {
+    content: { 'application/json': { schema: ErrorSchema } },
+    description: '需要「財務管理」權限',
+  },
+  404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
+  409: {
+    content: { 'application/json': { schema: ErrorSchema } },
+    description: '已退班／有兩筆未繳學費／合計會變負數／跟試算不一樣',
+  },
+  500: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Server Error' },
+};
+
+/** 試算與存檔共用：權限、範圍、跑 `changeBilling`、錯誤轉成回應 */
+async function runBillingChange(
+  c: Context<AppEnv>,
+  id: string,
+  body: z.infer<typeof BillingChangeSchema>,
+  expected?: Pick<BillingChangePlan, 'reissue' | 'from'>,
+) {
+  if (!hasPermission(c.get('permissions') ?? [], 'manage_finance')) {
+    return {
+      status: 403,
+      body: { error: '改計費設定需要「財務管理」權限', code: 'FINANCE_REQUIRED' },
+    } as const;
+  }
+  const orgId = c.get('orgId');
+  const { data: inScope } = await findEnrollmentInScope(
+    c.get('supabase'),
+    orgId,
+    id,
+    getCampusScope(c),
+  );
+  if (!inScope) return { status: 404, body: { error: 'NOT_FOUND', code: 'NOT_FOUND' } } as const;
+  const pool = getAuth(c).pool;
+  if (!pool) {
+    return { status: 500, body: { error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' } } as const;
+  }
+  try {
+    const result = await changeBilling(
+      pool,
+      {
+        ...body,
+        orgId,
+        userId: c.get('userId'),
+        enrollmentId: id,
+        today: getCurrentTaipeiDateString(),
+      },
+      expected,
+    );
+    if (!result.ok) {
+      const { status, error } = BILLING_CHANGE_ERROR[result.reason];
+      return { status, body: { error, code: result.reason } } as const;
+    }
+    return { status: 200, result } as const;
+  } catch (err) {
+    console.error('[enrollments] billing change failed', err);
+    return { status: 500, body: { error: '沒有存成，請再試一次', code: 'SERVER_ERROR' } } as const;
+  }
+}
+
+// POST /api/enrollments/:id/billing/preview —— 只試算，什麼都不寫
 app.openapi(
   createRoute({
-    method: 'get',
-    path: '/{id}/withdrawal-today',
+    method: 'post',
+    path: '/{id}/billing/preview',
     tags: ['Enrollments'],
-    request: { params: z.object({ id: DbUuidSchema }) },
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: { content: { 'application/json': { schema: BillingChangeSchema } } },
+    },
+    responses: {
+      200: {
+        content: { 'application/json': { schema: z.object({ data: BillingChangePlanSchema }) } },
+        description: 'OK',
+      },
+      ...BillingErrorResponses,
+    },
+  }),
+  async (c) => {
+    const r = await runBillingChange(c, c.req.valid('param').id, c.req.valid('json'));
+    if (r.status !== 200) return c.json(r.body, r.status);
+    return c.json({ data: r.result.plan }, 200);
+  },
+);
+
+// PUT /api/enrollments/:id/billing —— 照試算存；待繳費的同時作廢舊單、重開新單
+app.openapi(
+  createRoute({
+    method: 'put',
+    path: '/{id}/billing',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: BillingChangeSchema.extend({
+              /** 畫面上看到的試算；跟現在算的不同就不寫（409） */
+              expected: BillingChangePlanSchema.pick({ reissue: true, from: true }),
+            }),
+          },
+        },
+      },
+    },
     responses: {
       200: {
         content: {
           'application/json': {
-            schema: z.object({
-              data: z.object({
-                /** 今天這班還沒開始的課（`HH:MM`）；空的就不用問 */
-                upcoming: z.array(z.string()),
-              }),
-            }),
+            schema: z.object({ data: EnrollmentSchema, plan: BillingChangePlanSchema }),
           },
         },
         description: 'OK',
       },
-      404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
-      500: {
-        content: { 'application/json': { schema: ErrorSchema } },
-        description: 'Internal Server Error',
-      },
+      ...BillingErrorResponses,
     },
   }),
   async (c) => {
     const { id } = c.req.valid('param');
+    const { expected, ...body } = c.req.valid('json');
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const read = () =>
+      supabase
+        .from('enrollments')
+        .select(ENROLLMENT_ROW)
+        .eq('id', id)
+        .eq('org_id', orgId)
+        .maybeSingle();
+    const { data: before } = await read();
+    const r = await runBillingChange(c, id, body, expected);
+    if (r.status !== 200) return c.json(r.body, r.status);
+    const { plan, reopened } = r.result;
+    const { data: after } = await read();
+    if (!after) return c.json({ error: '已經存好，但重新讀取失敗，請重新整理' }, 500);
+
+    const wu = waitUntilFrom(c);
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'enrollment',
+        resourceId: id,
+        resourceName: buildEnrollmentAuditResourceName(after),
+        action: 'update',
+        details: {
+          ...auditFieldDiff(before as Record<string, unknown> | null, {
+            billing_mode: body.billingMode,
+            fee_template_id: body.feeTemplateId,
+            agreed_amount: body.agreedAmount,
+            adjustment_note: body.adjustmentNote,
+          }),
+          ...(plan.from ? { billingFrom: plan.from } : {}),
+        },
+      },
+      wu,
+    );
+    if (plan.reissue && reopened) {
+      logAudit(
+        supabase,
+        {
+          orgId,
+          userId,
+          resourceType: 'invoice',
+          resourceId: plan.reissue.invoiceId,
+          action: 'invoice.void',
+          details: {
+            via: 'enrollment.billing',
+            total: plan.reissue.oldTotal,
+            reopenedId: reopened.id,
+            reopenedTotal: plan.reissue.newTotal,
+          },
+        },
+        wu,
+      );
+      await afterActivated(c, reopened.id, reopened, { via: 'zero_invoice' });
+    }
+    return c.json({ data: toEnrollmentResponse(after), plan }, 200);
+  },
+);
+
+const canWithdraw = (c: Context<AppEnv>) =>
+  hasPermission(c.get('permissions') ?? [], 'manage_finance');
+const WITHDRAW_FORBIDDEN = {
+  error: 'FINANCE_REQUIRED',
+  message: '退班要「財務管理」權限',
+} as const;
+const SUSPEND_FORBIDDEN = {
+  error: 'FINANCE_REQUIRED',
+  message: '停權與恢復要「財務管理」權限',
+} as const;
+
+const WITHDRAWAL_MESSAGE: Record<SettlementError | 'stale' | 'negative', string> = {
+  'not-found': '找不到這筆報名',
+  closed: '這筆報名已經退班或作廢了，請重新整理',
+  'before-start': '這筆報名還沒上過課，退班日會早於報名日。請改用「移除」',
+  'too-early': '最後上課日不能早於最後一次出席的那天',
+  'too-late': '最後上課日不能晚於這班的結束日',
+  future: '最後上課日不能晚於今天',
+  stale: '帳單、出席或訂餐剛剛有變動，請看過新的金額再按一次',
+  negative: '減掉之後帳單會變成負數，請先到帳單改折扣的金額',
+};
+
+const SCHEDULE_MESSAGE = {
+  'not-future': '預定退班要選明天以後的日期；今天就不上了，請直接退班',
+  'no-plan': '這筆報名沒有預定退班，請重新整理',
+};
+
+const withdrawalError = (reason: SettlementError | 'stale' | 'negative') => ({
+  error: reason,
+  message: WITHDRAWAL_MESSAGE[reason],
+});
+
+const SettlementInvoiceSchema = z.object({
+  id: z.string(),
+  invoiceNo: z.string().nullable(),
+  type: z.enum(['tuition', 'session_pack']),
+  periodName: z.string().nullable(),
+  periodMonth: z.string().nullable(),
+  /** 上了幾堂；按天折算或還沒排課時是天數。`total` 0＝看不出涵蓋哪一段，全部都要收 */
+  usage: z.object({ used: z.number(), total: z.number(), unit: z.enum(['session', 'day']) }),
+  /** 這班在這張帳單上的錢 */
+  amount: z.number(),
+  /** 只收已上的 */
+  usedAmount: z.number(),
+  /** 同一張帳單上別班、餐費的錢 */
+  othersAmount: z.number(),
+  /** 整張帳單已收淨額 */
+  netPaid: z.number(),
+});
+
+const WithdrawalPlanSchema = z
+  .object({
+    lastDay: z.string(),
+    minDay: z.string(),
+    /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
+    maxDay: z.string().nullable(),
+    today: z.string(),
+    /** 已經預定的；`due`：那天過了，等著算帳 */
+    scheduled: z.object({ lastDay: z.string(), reason: z.string(), due: z.boolean() }).nullable(),
+    finishToday: z.boolean(),
+    lastDayUntil: z.string().nullable(),
+    /** 今天這班還沒開始的課（`HH:MM`） */
+    upcoming: z.array(z.string()),
+    /** 今天這班已經有課開始了 */
+    startedToday: z.boolean(),
+    /** 家長說已轉帳、還沒對帳的 */
+    pendingReports: z.array(
+      z.object({
+        invoiceId: z.string(),
+        amount: z.number().nullable(),
+        last5: z.string().nullable(),
+      }),
+    ),
+    /** 還沒繳清的帳單：每張選一個收法 */
+    open: z.array(SettlementInvoiceSchema),
+    /** 已經繳清、繳的比上過的多：只提醒 */
+    refundable: z.array(SettlementInvoiceSchema.extend({ refund: z.number() })),
+    /** 最後上課日之後訂的餐，那天沒有別的課 */
+    meals: z.array(
+      z.object({ date: z.string(), unitPrice: z.number(), invoiceId: z.string().nullable() }),
+    ),
+  })
+  .openapi('WithdrawalPlan');
+
+/** `message` 是給行政看的那句 */
+const WithdrawalErrorSchema = ErrorSchema.extend({ message: z.string() });
+
+const WITHDRAWAL_ERRORS = {
+  400: {
+    content: { 'application/json': { schema: WithdrawalErrorSchema } },
+    description: '日期或報名狀態不對',
+  },
+  403: {
+    content: { 'application/json': { schema: WithdrawalErrorSchema } },
+    description: '要財務管理權限',
+  },
+  404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
+  500: {
+    content: { 'application/json': { schema: ErrorSchema } },
+    description: 'Internal Server Error',
+  },
+};
+
+// GET /api/enrollments/:id/withdrawal —— 退班視窗：帳單、餐、能選的日期；改日期就帶 lastDay 再問一次（#3300）
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/withdrawal',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      query: z.object({
+        lastDay: z.string().date().optional(),
+        finishToday: z.enum(['true', 'false']).optional(),
+      }),
+    },
+    responses: {
+      200: {
+        content: { 'application/json': { schema: z.object({ data: WithdrawalPlanSchema }) } },
+        description: 'OK',
+      },
+      ...WITHDRAWAL_ERRORS,
+    },
+  }),
+  async (c) => {
+    if (!canWithdraw(c)) return c.json(WITHDRAW_FORBIDDEN, 403);
+    const { id } = c.req.valid('param');
+    const { lastDay, finishToday } = c.req.valid('query');
     const orgId = c.get('orgId');
     const { data: inScope } = await findEnrollmentInScope(
       c.get('supabase'),
@@ -1112,9 +1436,298 @@ app.openapi(
     if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
-    const sessions = await withdrawalSessions(pool, orgId, id, getCurrentTaipeiDateString());
-    const upcoming = upcomingSessions(sessions, taipeiTimeNow());
-    return c.json({ data: { upcoming: upcoming.map((s) => s.startTime.slice(0, 5)) } }, 200);
+    const result = await planSettlement(pool, {
+      orgId,
+      enrollmentId: id,
+      today: getCurrentTaipeiDateString(),
+      now: taipeiTimeNow(),
+      lastDay,
+      finishToday: finishToday === undefined ? undefined : finishToday === 'true',
+    });
+    if (!result.ok) {
+      if (result.reason === 'not-found') return c.json({ error: 'NOT_FOUND' }, 404);
+      return c.json(withdrawalError(result.reason), 400);
+    }
+    const { plan } = result;
+    return c.json(
+      {
+        data: {
+          ...plan,
+          upcoming: [...plan.upcoming],
+          pendingReports: [...plan.pendingReports],
+          open: [...plan.open],
+          refundable: [...plan.refundable],
+          meals: [...plan.meals],
+        },
+      },
+      200,
+    );
+  },
+);
+
+// POST /api/enrollments/:id/withdrawal —— 退班：最後上課日、未繳帳單、之後的餐同一筆交易（#3300）
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/withdrawal',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              lastDay: z.string().date(),
+              finishToday: z.boolean().default(false),
+              reason: z.string().trim().min(1).max(500),
+              /** 每張還沒繳清的都要選；`charge` 是畫面上看到的金額，跟伺服器算的不同就 409 */
+              invoices: z
+                .array(
+                  z.object({
+                    id: DbUuidSchema,
+                    choice: z.enum(['used', 'full', 'none']),
+                    charge: z.number().int(),
+                  }),
+                )
+                .max(100),
+              cancelMeals: z.array(z.string().date()).max(200).default([]),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                lastDay: z.string(),
+                /** 還要收、可以退：處理完之後的合計 */
+                due: z.number(),
+                refund: z.number(),
+              }),
+            }),
+          },
+        },
+        description: 'OK',
+      },
+      ...WITHDRAWAL_ERRORS,
+      409: {
+        content: { 'application/json': { schema: WithdrawalErrorSchema } },
+        description: 'Conflict',
+      },
+    },
+  }),
+  async (c) => {
+    if (!canWithdraw(c)) return c.json(WITHDRAW_FORBIDDEN, 403);
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const supabase = c.get('supabase');
+    const { data: inScope } = await findEnrollmentInScope(supabase, orgId, id, getCampusScope(c));
+    if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+    const { data: before } = await supabase
+      .from('enrollments')
+      .select(ENROLLMENT_ROW)
+      .eq('id', id)
+      .eq('org_id', orgId)
+      .single();
+
+    const result = await withdrawWithSettlement(pool, {
+      orgId,
+      userId,
+      enrollmentId: id,
+      today: getCurrentTaipeiDateString(),
+      now: taipeiTimeNow(),
+      ...body,
+    });
+    if (!result.ok) {
+      const { reason } = result;
+      if (reason === 'not-found') return c.json({ error: 'NOT_FOUND' }, 404);
+      if (reason === 'stale' || reason === 'negative') return c.json(withdrawalError(reason), 409);
+      return c.json(withdrawalError(reason), 400);
+    }
+
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'enrollment',
+        resourceId: id,
+        resourceName: before ? buildEnrollmentAuditResourceName(before) : undefined,
+        action: 'update',
+        details: {
+          before: { status: before?.status ?? null },
+          after: {
+            status: 'withdrawal',
+            status_reason: body.reason,
+            effective_to: result.lastDay,
+            last_day_until: result.lastDayUntil,
+          },
+          // 動了哪幾張帳單、怎麼選的：之後查得到這筆應收為什麼變少
+          invoices: result.invoices,
+          mealsCancelled: result.mealsCancelled,
+          attendanceCleared: result.attendanceCleared,
+        },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json(
+      { data: { lastDay: result.lastDay, due: result.due, refund: result.refund } },
+      200,
+    );
+  },
+);
+
+const ScheduledSchema = z.object({
+  data: z.object({
+    /** 預定期間開過只算到這天的學費，差的那段要另外補收；沒有是 null */
+    shortBilledTo: z.string().nullable(),
+  }),
+});
+
+/** 預定與取消預定共用：權限、範圍、錯誤、稽核 */
+async function changeSchedule(
+  c: Context<AppEnv>,
+  id: string,
+  after: Record<string, unknown>,
+  run: (pool: Pool) => Promise<ScheduleResult>,
+) {
+  if (!canWithdraw(c)) return { status: 403, body: WITHDRAW_FORBIDDEN } as const;
+  const orgId = c.get('orgId');
+  const supabase = c.get('supabase');
+  const { data: inScope } = await findEnrollmentInScope(supabase, orgId, id, getCampusScope(c));
+  if (!inScope) return { status: 404, body: { error: 'NOT_FOUND' } } as const;
+  const pool = getAuth(c).pool;
+  if (!pool) return { status: 500, body: { error: 'DB_POOL_UNAVAILABLE' } } as const;
+  const readRow = () =>
+    supabase.from('enrollments').select(ENROLLMENT_ROW).eq('id', id).eq('org_id', orgId).single();
+  const { data: before } = await readRow();
+
+  const result = await run(pool);
+  if (!result.ok) {
+    const { reason } = result;
+    if (reason === 'not-found') return { status: 404, body: { error: 'NOT_FOUND' } } as const;
+    if (reason === 'not-future' || reason === 'no-plan') {
+      return { status: 400, body: { error: reason, message: SCHEDULE_MESSAGE[reason] } } as const;
+    }
+    if (reason === 'stale') return { status: 409, body: withdrawalError(reason) } as const;
+    return { status: 400, body: withdrawalError(reason) } as const;
+  }
+
+  const { data: row } = await readRow();
+  // 結束日往後的話，那幾天本來就請好的假要補上（同改結束日）
+  if (row?.status === 'active') {
+    await syncLeaveAttendanceForEnrollment({
+      supabase,
+      orgId,
+      studentId: row.student_id,
+      classId: row.class_id,
+      effectiveFrom: row.effective_from,
+      effectiveTo: row.effective_to ?? null,
+      recordedBy: c.get('userId'),
+    });
+  }
+  logAudit(
+    supabase,
+    {
+      orgId,
+      userId: c.get('userId'),
+      resourceType: 'enrollment',
+      resourceId: id,
+      resourceName: before ? buildEnrollmentAuditResourceName(before) : undefined,
+      action: 'update',
+      details: {
+        before: { scheduled_withdrawal: before ? openWithdrawalPlan(before) : null },
+        after,
+        mealsCancelled: result.mealsCancelled,
+      },
+    },
+    waitUntilFrom(c),
+  );
+  return { status: 200, body: { data: { shortBilledTo: result.shortBilledTo } } } as const;
+}
+
+const SCHEDULE_RESPONSES = {
+  200: { content: { 'application/json': { schema: ScheduledSchema } }, description: 'OK' },
+  ...WITHDRAWAL_ERRORS,
+  409: {
+    content: { 'application/json': { schema: WithdrawalErrorSchema } },
+    description: '訂餐剛剛有變動',
+  },
+};
+
+// PUT /api/enrollments/:id/scheduled-withdrawal —— 預定退班、改日期：只定日子與還沒開帳的餐，帳單不動（#3405）
+app.openapi(
+  createRoute({
+    method: 'put',
+    path: '/{id}/scheduled-withdrawal',
+    tags: ['Enrollments'],
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              lastDay: z.string().date(),
+              reason: z.string().trim().min(1).max(500),
+              cancelMeals: z.array(z.string().date()).max(200).default([]),
+            }),
+          },
+        },
+      },
+    },
+    responses: SCHEDULE_RESPONSES,
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const { status, body: out } = await changeSchedule(
+      c,
+      id,
+      { scheduled_withdrawal: { lastDay: body.lastDay, reason: body.reason } },
+      (pool) =>
+        scheduleWithdrawal(pool, {
+          orgId: c.get('orgId'),
+          userId: c.get('userId'),
+          enrollmentId: id,
+          today: getCurrentTaipeiDateString(),
+          now: taipeiTimeNow(),
+          ...body,
+        }),
+    );
+    return c.json(out as never, status);
+  },
+);
+
+// DELETE /api/enrollments/:id/scheduled-withdrawal —— 取消預定（#3405）
+app.openapi(
+  createRoute({
+    method: 'delete',
+    path: '/{id}/scheduled-withdrawal',
+    tags: ['Enrollments'],
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: SCHEDULE_RESPONSES,
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { status, body: out } = await changeSchedule(
+      c,
+      id,
+      { scheduled_withdrawal: null },
+      (pool) =>
+        cancelScheduledWithdrawal(pool, {
+          orgId: c.get('orgId'),
+          enrollmentId: id,
+          today: getCurrentTaipeiDateString(),
+        }),
+    );
+    return c.json(out as never, status);
   },
 );
 
@@ -1151,6 +1764,10 @@ app.openapi(
         description: 'OK',
       },
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
+      403: {
+        content: { 'application/json': { schema: WithdrawalErrorSchema } },
+        description: '停權、恢復要財務管理權限；標失效要學生管理權限',
+      },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -1160,13 +1777,23 @@ app.openapi(
   }),
   async (c) => {
     const { id } = c.req.valid('param');
-    const { status, notes, finishToday } = c.req.valid('json');
+    const { status, notes } = c.req.valid('json');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const supabase = c.get('supabase');
 
-    if (['suspended', 'withdrawal', 'void'].includes(status) && !notes?.trim()) {
+    if (['suspended', 'void'].includes(status) && !notes?.trim()) {
       return c.json({ error: 'NOTES_REQUIRED' }, 400);
+    }
+
+    // 停權與恢復都動到該收多少，只看財務管理（R47）；標失效照報名的寫入看學生管理。
+    // 掛載層對這條路徑兩個權限有一個就放行，所以這裡兩邊都要擋
+    if (status === 'void') {
+      if (!hasPermission(c.get('permissions') ?? [], 'manage_students')) {
+        return c.json({ error: 'FORBIDDEN', message: '標失效需要「學生管理」權限' }, 403);
+      }
+    } else if (!canWithdraw(c)) {
+      return c.json(SUSPEND_FORBIDDEN, 403);
     }
 
     // #2493 W1：班在範圍外的報名跟不存在一樣（原本只看 org）
@@ -1221,40 +1848,13 @@ app.openapi(
       updates['effective_to'] = today;
     }
 
-    let withdrawn: { plan: WithdrawalPlan; attendanceCleared: number } | null = null;
-    if (status === 'withdrawal') {
-      // 生效日看今天的課與行政選了什麼，並清掉不上的那幾堂出席（#3277）—— 同一筆交易
-      const pool = getAuth(c).pool;
-      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
-      const result = await withdrawEnrollment(pool, {
-        orgId,
-        enrollmentId: id,
-        today,
-        now: taipeiTimeNow(),
-        finishToday: finishToday ?? false,
-        reason: notes!.trim(),
-      });
-      if (!result.ok) {
-        return c.json(
-          { error: result.reason === 'before-start' ? 'WITHDRAW_BEFORE_START' : 'TERMINAL_STATE' },
-          400,
-        );
-      }
-      withdrawn = result;
-      updates['effective_to'] = result.plan.effectiveTo;
-      updates['last_day_until'] = result.plan.lastDayUntil;
-    }
-
-    const { data, error } = await (
-      withdrawn
-        ? supabase.from('enrollments').select(ENROLLMENT_ROW).eq('id', id).eq('org_id', orgId)
-        : supabase
-            .from('enrollments')
-            .update(updates)
-            .eq('id', id)
-            .eq('org_id', orgId)
-            .select(ENROLLMENT_ROW)
-    ).single();
+    const { data, error } = await supabase
+      .from('enrollments')
+      .update(updates)
+      .eq('id', id)
+      .eq('org_id', orgId)
+      .select(ENROLLMENT_ROW)
+      .single();
 
     if (error) return c.json({ error: error.message }, 500);
 
@@ -1270,11 +1870,7 @@ app.openapi(
         resourceId: id,
         resourceName: buildEnrollmentAuditResourceName(data),
         action: 'update',
-        details: {
-          ...auditFieldDiff({ status: existing.status }, updates),
-          // 退班清掉了幾筆今天的出勤：堂數跟著少，之後查得到是誰、什麼時候
-          ...(withdrawn ? { attendanceCleared: withdrawn.attendanceCleared } : {}),
-        },
+        details: auditFieldDiff({ status: existing.status }, updates),
       },
       waitUntilFrom(c),
     );
@@ -1514,6 +2110,7 @@ app.openapi(
           return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
         case 'CLASS_ENDED':
         case 'ENROLLMENT_AFTER_CLASS_END':
+        case 'CLASS_INACTIVE':
           return c.json(
             { error: preconditions.error.message, code: preconditions.error.code },
             400,
@@ -1562,6 +2159,8 @@ app.openapi(
         return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
       case 'class-ended':
         return c.json(classEndedError(outcome.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'over-quota':
         // 帶數字才有辦法告訴使用者超了幾個 —— 只說「已達上限」等於要他自己去數
         return c.json(
@@ -1925,6 +2524,8 @@ app.openapi(
         return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
       case 'class-ended':
         return c.json(classEndedError(outcome.endDate), 400);
+      case 'class-inactive':
+        return c.json(CLASS_INACTIVE_ERROR, 400);
       case 'over-quota':
         return c.json({ error: '人數已達上限', code: 'OVER_QUOTA' }, 400);
       case 'invalid-fee-template':
@@ -1978,7 +2579,7 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '班已結束（CLASS_ENDED）',
+        description: '班已結束（CLASS_ENDED）、停用（CLASS_INACTIVE）',
       },
       404: {
         content: { 'application/json': { schema: ErrorSchema } },

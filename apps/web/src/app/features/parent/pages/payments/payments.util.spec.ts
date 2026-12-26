@@ -13,6 +13,7 @@ import {
   howToPay,
   invoicePeriodLabel,
   invoiceTitle,
+  itemTypeLabel,
   moreLabel,
   paidLine,
   paidOn,
@@ -66,6 +67,15 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   contacts: [],
   lines: [],
   ...over,
+});
+
+describe('itemTypeLabel', () => {
+  it('調整看正負寫折扣／補收；退班減的寫「退班」（#3300）', () => {
+    const adjust = { type: 'adjustment' as const, amount: -300 };
+    expect(itemTypeLabel(adjust)).toBe('折扣');
+    expect(itemTypeLabel({ ...adjust, amount: 300 })).toBe('補收');
+    expect(itemTypeLabel({ ...adjust, isWithdrawal: true })).toBe('退班');
+  });
 });
 
 describe('groupInvoices', () => {
