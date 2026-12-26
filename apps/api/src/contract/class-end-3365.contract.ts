@@ -1036,6 +1036,27 @@ run('班級提前結束／停用（R29，#3365）', () => {
     ]);
   });
 
+  it('停權時設了結束日、復學後再提早收一次：快照記收班前的在籍', async () => {
+    const klass = await newClass('復學再收班', plus(30));
+    const enr = await enroll(klass, await newKid('復學生'), 'suspended');
+    const snapshot = async () =>
+      (
+        await q<{ status: string; effective_to: string | null }>(
+          'select status::text as status, effective_to::text as effective_to from enrollment_end_snapshots where enrollment_id = $1',
+          [enr],
+        )
+      )[0];
+    expect((await post(klass, { endDate: plus(20) })).status).toBe(200);
+    expect(await snapshot()).toEqual({ status: 'suspended', effective_to: null });
+    await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
+      enr,
+      plus(0),
+    ]);
+    // 開帳只挑快照是在籍的（billing-runs）：還記停權的話，最後那期不會開
+    expect((await post(klass, { endDate: plus(0) })).status).toBe(200);
+    expect(await snapshot()).toEqual({ status: 'active', effective_to: null });
+  });
+
   it('兩班同一批收班（共用 batch_id）：每堂認到自己班那次收班，不會認到別班的', async () => {
     const batchId = crypto.randomUUID();
     const sessions: string[] = [];

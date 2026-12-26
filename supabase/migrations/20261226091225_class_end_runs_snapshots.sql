@@ -3,7 +3,7 @@
 --
 --   class_end_runs           每次「提前結束／停用」一列。batch_id 可以是 null：重開與舊資料的列（n1 #3469）
 --                            也寫在這裡，不設會擋 null 的 unique
---   enrollment_end_snapshots 被收班截掉的報名，改之前的原值（一筆報名只留最初那次：同一班再提早一次不蓋掉）。
+--   enrollment_end_snapshots 被收班截掉的報名，改之前的原值（一筆報名一列；同一班再提早一次只更新狀態，原本的結束日不蓋）。
 --                            開帳（R26）、重開還原（#3469）、財務處理名單（#3404，settled_at）都讀它
 --   meal_records.cancelled_batch_id  哪一批取消的餐（收班＝run 的 batch_id；停課／調課＝那次的 batch_id）。
 --                            訂回或手動改訂清成 null；行政自己取消的維持 null。不設 FK：來源有兩種

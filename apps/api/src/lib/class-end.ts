@@ -425,7 +425,7 @@ export async function applyClassEnd(
   const resolved = { ...input, endDate: preview.endDate };
 
   // 這次收班一列（班級改結束日之前讀原本的結束日），被截掉的報名留原值（#3459）：
-  // 開帳（R26）、重開還原（#3469）、財務處理名單（#3404）都讀它。同一筆報名只留最初那次
+  // 開帳（R26）、重開還原（#3469）、財務處理名單（#3404）都讀它。同一筆報名只留一筆
   const { rows: runRows } = await db.query(
     `insert into public.class_end_runs
        (org_id, class_id, batch_id, class_end_date_before, end_date, deactivated, created_by)
@@ -442,7 +442,11 @@ export async function applyClassEnd(
             e.last_day_until
        from public.enrollments e
       where e.org_id = $1::uuid and e.id in (select id from ending)
-     on conflict (enrollment_id) do nothing`,
+     -- 停權時設了未來的結束日、之後復學的：狀態記最近一次，開帳只挑原本在籍的（#3459）。
+     -- 原本的結束日與哪次收班只留最初那次
+     on conflict (enrollment_id) do update
+        set status = excluded.status, status_changed_at = excluded.status_changed_at,
+            status_reason = excluded.status_reason`,
     [...params(resolved), (runRows[0] as { id: string }).id],
   );
 
