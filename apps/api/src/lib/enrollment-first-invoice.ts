@@ -231,6 +231,7 @@ export async function enrollWithFirstInvoice(
 export type DirectEnrollInvoiceOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'class-ended'; readonly endDate: string }
+  | { readonly status: 'class-inactive' }
   | { readonly status: 'over-quota'; readonly quota: number; readonly currentActive: number }
   | FirstInvoiceOutcome;
 
@@ -254,6 +255,7 @@ export async function directEnrollWithFirstInvoice(
       return { status: 'not-found' };
     }
     if (seats.status === 'class-ended') return { status: 'class-ended', endDate: seats.endDate };
+    if (seats.status === 'class-inactive') return { status: 'class-inactive' };
     if (seats.status === 'over-quota') {
       return { status: 'over-quota', quota: seats.quota, currentActive: seats.currentActive };
     }
@@ -287,6 +289,7 @@ export interface BatchFirstInvoiceRow {
 export type BatchFirstInvoiceOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'class-ended'; readonly endDate: string }
+  | { readonly status: 'class-inactive' }
   | {
       readonly status: 'over-quota';
       readonly quota: number;
@@ -348,6 +351,7 @@ export async function batchEnrollInTx(
     return { status: 'not-found' };
   }
   if (seats.status === 'class-ended') return { status: 'class-ended', endDate: seats.endDate };
+  if (seats.status === 'class-inactive') return { status: 'class-inactive' };
   if (seats.status === 'over-quota') {
     const { quota, currentActive, adding } = seats;
     return { status: 'over-quota', quota, currentActive, adding };
