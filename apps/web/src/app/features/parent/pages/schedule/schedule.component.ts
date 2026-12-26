@@ -144,10 +144,15 @@ export class ScheduleComponent implements OnInit {
   protected readonly weekSessions = computed(() =>
     sortSessions(this.isThisWeek() ? this.heroSessions() : this.otherWeekSessions()),
   );
-  /** 這段日期停權中的班（R37，#3375）：停權日起的課 API 不回，這裡寫一行說明為什麼沒有 */
+  /**
+   * 看的這一週已經停權的班（R37，#3375）：停權日起的課 API 不回，這裡寫一行說明為什麼沒有。
+   * 本週用的是兩週的資料，下週才停的要等看下週才寫
+   */
   protected readonly notices = computed(() => {
     const store = this.isThisWeek() ? this.heroStore() : this.weekStore();
-    return store && store.childId === this.childScope.activeChildId() ? store.notices : [];
+    return store && store.childId === this.childScope.activeChildId()
+      ? store.notices.filter((n) => n.since < addDaysToDateString(this.monday(), 7))
+      : [];
   });
   protected readonly weekEmpty = computed(
     () => !this.loading() && this.weekSessions().length === 0,

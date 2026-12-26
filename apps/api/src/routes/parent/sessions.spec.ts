@@ -305,7 +305,7 @@ describe('GET /api/me/sessions', () => {
       expect(body.data.map((s: any) => s.sessionId)).toEqual([id(321)]);
       expect(paymentOf(body)).toEqual([null]);
       expect(body.notices).toEqual([
-        { type: 'suspended', classId: CLASS_A, className: '國三數學 A 班' },
+        { type: 'suspended', classId: CLASS_A, className: '國三數學 A 班', since: '2026-10-12' },
       ]);
       const before = await get(app, `childId=${CHILD}&dateFrom=2026-10-01&dateTo=2026-10-11`);
       expect(before.body.notices).toEqual([]);

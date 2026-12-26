@@ -71,6 +71,8 @@ export interface ParentScheduleNotice {
   type: 'suspended';
   classId: string;
   className: string | null;
+  /** 從哪天起看不到課 */
+  since: string;
 }
 
 export interface ParentSessionList {

@@ -59,7 +59,8 @@ tags: [architecture, parent, authorization, sessions, schedule]
 
 報名的狀態（R37，#3375）：**待繳費的課照列**，每堂回 `pendingPayment: { invoiceId }`（最早開、還沒繳清的那張；
 沒開帳單、學生本人是 `null`）；其餘照點名名單的在籍規則（[[rules/attendance-rules]] §8）：停權只列停權日之前，作廢不列。
-這段日期裡停權中的班放在回應最外層的 `notices`（`type: 'suspended'`、`classId`、`className`）。
+這段日期裡停權中的班放在回應最外層的 `notices`（`type: 'suspended'`、`classId`、`className`、`since` 從哪天起看不到課）。
+課表看本週時一次查兩週，靠 `since` 只寫這一週內已經停權的班。
 
 ## 不能複用的東西
 

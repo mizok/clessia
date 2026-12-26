@@ -307,7 +307,9 @@ describe('家長端課表 ScheduleComponent', () => {
     list.mockReturnValueOnce(
       of({
         data: [],
-        notices: [{ type: 'suspended', classId: 'c1', className: '國三數學 B 班' }],
+        notices: [
+          { type: 'suspended', classId: 'c1', className: '國三數學 B 班', since: '2026-10-11' },
+        ],
       }) as never,
     );
     activeChildId.set('kid-2');
@@ -320,6 +322,24 @@ describe('家長端課表 ScheduleComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(notice()).toBeNull();
+  });
+
+  it('下週一才停權：看本週不寫，翻到下一週才寫（本週用的是兩週的資料）', async () => {
+    list.mockImplementation((() =>
+      of({
+        data: SESSIONS,
+        notices: [
+          { type: 'suspended', classId: 'c1', className: '國三數學 B 班', since: '2026-10-12' },
+        ],
+      })) as never);
+    activeChildId.set('kid-2');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const notice = () => host().querySelector('[data-part="suspended-notice"]');
+    expect(notice()).toBeNull();
+    (host().querySelector('[aria-label="下一週"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notice()!.textContent!.trim()).toBe('國三數學 B 班：停權中，恢復請洽補習班');
   });
 
   it('下一週：只查那一週（週一到週日）；回本週重查本週＋下週、週標籤寫（本週）', () => {
@@ -397,7 +417,10 @@ describe('家長端課表 ScheduleComponent', () => {
 
     it('開聯絡簿的班：看得到聯絡簿，但沒有簽收鈕（簽收是家長的事），寫「家長還沒簽收」', () => {
       list.mockImplementation((() =>
-        of({ data: [session({ sessionId: 'live', usesContactBook: true })] })) as never);
+        of({
+          data: [session({ sessionId: 'live', usesContactBook: true })],
+          notices: [],
+        })) as never);
       activeChildId.set('kid-2');
       fixture.detectChanges();
       card('live').click();
@@ -439,7 +462,10 @@ describe('家長端課表 ScheduleComponent', () => {
   describe('#1100 #26 開聯絡簿的班：當天的聯絡簿＋已閱簽收', () => {
     function openElemLive() {
       list.mockImplementation((() =>
-        of({ data: [session({ sessionId: 'live', usesContactBook: true })] })) as never);
+        of({
+          data: [session({ sessionId: 'live', usesContactBook: true })],
+          notices: [],
+        })) as never);
       activeChildId.set('kid-2');
       fixture.detectChanges();
       card('live').click();
@@ -574,6 +600,7 @@ describe('家長端課表 ScheduleComponent', () => {
     list.mockImplementation((() =>
       of({
         data: [session({ sessionId: 'tmr', date: '2026-10-09', usesContactBook: true })],
+        notices: [],
       })) as never);
     contactBook.mockReturnValueOnce(
       of({
@@ -620,6 +647,7 @@ describe('家長端課表 ScheduleComponent', () => {
             ],
           }),
         ],
+        notices: [],
       })) as never);
     (host().querySelector('[aria-label="下一週"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -662,6 +690,7 @@ describe('家長端課表 ScheduleComponent', () => {
             ],
           }),
         ],
+        notices: [],
       })) as never);
     (host().querySelector('[aria-label="下一週"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -693,6 +722,7 @@ describe('家長端課表 ScheduleComponent', () => {
       list.mockReturnValueOnce(
         of({
           data: [session({ sessionId: 'k1w2', date: '2026-10-13', className: '林子晴的第二週課' })],
+          notices: [],
         }) as never,
       );
       (host().querySelector('[aria-label="下一週"]') as HTMLButtonElement).click();
@@ -700,9 +730,11 @@ describe('家長端課表 ScheduleComponent', () => {
       expect(host().querySelector('h1')!.textContent).toContain('林子晴 正在上');
       expect(host().textContent).toContain('林子晴的第二週課');
 
-      const heroOfKid2 = new Subject<{ data: ParentSession[] }>();
+      const heroOfKid2 = new Subject<{ data: ParentSession[]; notices: unknown[] }>();
       list.mockImplementation(((childId: string, from: string) =>
-        childId === 'kid-2' && from === '2026-10-05' ? heroOfKid2 : of({ data: [] })) as never);
+        childId === 'kid-2' && from === '2026-10-05'
+          ? heroOfKid2
+          : of({ data: [], notices: [] })) as never);
       activeChildId.set('kid-2');
       await flush();
 
@@ -719,6 +751,7 @@ describe('家長端課表 ScheduleComponent', () => {
 
       heroOfKid2.next({
         data: [session({ sessionId: 'k2', className: '國小英文班', classId: 'c9' })],
+        notices: [],
       });
       heroOfKid2.complete(); // HTTP 回應會自己 complete；forkJoin 等它
       await flush();
@@ -726,8 +759,8 @@ describe('家長端課表 ScheduleComponent', () => {
     });
 
     it('連按下一週：先送出的慢回應晚到，不能蓋掉最後選的那一週', async () => {
-      const slow = new Subject<{ data: ParentSession[] }>();
-      const fast = new Subject<{ data: ParentSession[] }>();
+      const slow = new Subject<{ data: ParentSession[]; notices: unknown[] }>();
+      const fast = new Subject<{ data: ParentSession[]; notices: unknown[] }>();
       list.mockReset();
       list.mockReturnValueOnce(slow as never).mockReturnValueOnce(fast as never);
       const next = host().querySelector('[aria-label="下一週"]') as HTMLButtonElement;
@@ -741,10 +774,12 @@ describe('家長端課表 ScheduleComponent', () => {
 
       fast.next({
         data: [session({ sessionId: 'w3', date: '2026-10-20', className: '第三週的課' })],
+        notices: [],
       });
       fast.complete();
       slow.next({
         data: [session({ sessionId: 'w2', date: '2026-10-13', className: '第二週的課' })],
+        notices: [],
       });
       slow.complete();
       await flush();
@@ -757,6 +792,7 @@ describe('家長端課表 ScheduleComponent', () => {
       list.mockReturnValueOnce(
         of({
           data: [session({ sessionId: 'w2', date: '2026-10-13', className: '第二週的課' })],
+          notices: [],
         }) as never,
       );
       const next = host().querySelector('[aria-label="下一週"]') as HTMLButtonElement;

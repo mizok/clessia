@@ -124,7 +124,7 @@ run('家長課表的報名狀態（R37）', () => {
     expect(of(unpaidClass)).toEqual([past, today, next].map((d) => [d, { invoiceId: invoice }]));
     expect(of(suspendedClass)).toEqual([[past, null]]);
     expect(body.notices).toEqual([
-      { type: 'suspended', classId: suspendedClass, className: '停權班' },
+      { type: 'suspended', classId: suspendedClass, className: '停權班', since: today },
     ]);
   });
 });

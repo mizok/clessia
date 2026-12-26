@@ -137,6 +137,8 @@ const ListResponseSchema = z
         type: z.literal('suspended'),
         classId: DbUuidSchema,
         className: z.string().nullable(),
+        /** 從哪天起看不到課（停權日；報名更晚才開始就是開始那天）。課表一次查兩週，靠它判這一週要不要寫 */
+        since: z.string(),
       }),
     ),
   })
@@ -255,7 +257,15 @@ app.openapi(
             (o) => o.classId === e.classId && ['active', 'pending_payment'].includes(o.status),
           ),
       )
-      .map((e) => ({ type: 'suspended' as const, classId: e.classId, className: e.className }));
+      .map((e) => ({
+        type: 'suspended' as const,
+        classId: e.classId,
+        className: e.className,
+        since:
+          e.statusChangedAt && e.statusChangedAt > e.effectiveFrom
+            ? e.statusChangedAt
+            : e.effectiveFrom,
+      }));
 
     // 待繳費的報名 → 最早開、還沒繳清的那張帳單
     const invoiceByEnrollment = new Map<string, string>();
