@@ -171,6 +171,8 @@ const PARAMS: Record<string, string> = {
   '/api/classes/{id} id': '{class}',
   '/api/classes/{id}/sessions/preview id': '{class}',
   '/api/classes/{id}/school-calendar id': '{class}',
+  // #3362：seed 的班不在 14 天內結束 → 200＋data null
+  '/api/classes/{id}/ending-notice id': '{class}',
   '/api/sessions/{id}/changes id': '{session}',
   '/api/sessions/{id}/makeup-candidates id': '{session}',
   '/api/students/{id} id': '{student}',

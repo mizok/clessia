@@ -756,4 +756,111 @@ describe('ClassDetailPage', () => {
       expect(component['enrollmentsLoading']()).toBe(false);
     });
   });
+  // #3362（R26）：結束日前 14 天內，色面下提示＋「延長結束日」「通知家長」；發過改寫「已於 M/D 通知家長」
+  describe('班級快結束的提示（#3362）', () => {
+    const setup = async (endDate: string, notifiedOn: string | null = null) => {
+      Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+        value: signal('2026-12-25'),
+      });
+      const getEndingNotice = vi.fn(() =>
+        of({ data: { endDate, currentCount: 12, parentsNotifiedOn: notifiedOn } }),
+      );
+      const notifyEndingParents = vi.fn();
+      Object.assign(classesServiceMock, { getEndingNotice, notifyEndingParents });
+      const data = { ...(classDataOf() as object), endDate };
+      classesServiceMock.get.mockImplementationOnce(() => of({ data }) as never);
+      const f = TestBed.createComponent(ClassDetailPage);
+      f.detectChanges();
+      await f.whenStable();
+      f.detectChanges();
+      const el = f.nativeElement as HTMLElement;
+      const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      const text = (id: string) => q(id)?.textContent!.replace(/\s+/g, ' ').trim() ?? null;
+      return { f, q, text, getEndingNotice, notifyEndingParents };
+    };
+    const classDataOf = () => {
+      let data: unknown;
+      classesServiceMock.get().subscribe((r) => (data = r.data));
+      return data;
+    };
+
+    it('14 天內：寫哪天結束、幾位在班，兩顆鈕；第 15 天、已結束的不拿也不出', async () => {
+      const t = await setup('2027-01-08');
+      expect(t.text('class-ending-line')).toBe('這班 1/8 結束，還有 12 位在班');
+      expect(t.text('extend-end-date')).toBe('延長結束日');
+      expect(t.text('notify-ending-parents')).toBe('通知家長');
+      // 「延長結束日」打開編輯班級
+      const edit = vi
+        .spyOn(t.f.componentInstance as unknown as { openEditClass(): void }, 'openEditClass')
+        .mockImplementation(() => undefined);
+      t.q('extend-end-date')!.click();
+      expect(edit).toHaveBeenCalledTimes(1);
+
+      for (const end of ['2027-01-09', '2026-12-24']) {
+        const u = await setup(end);
+        expect(u.getEndingNotice).not.toHaveBeenCalled();
+        expect(u.q('class-ending')).toBeNull();
+      }
+    });
+
+    it('發過了：不給鈕，寫「已於 M/D 通知家長」', async () => {
+      const t = await setup('2027-01-08', '2026-12-20');
+      expect(t.q('notify-ending-parents')).toBeNull();
+      expect(t.text('class-ending-notified')).toBe('已於 12/20 通知家長');
+    });
+
+    it('按「通知家長」先確認，確認了才送；送出後改寫「已於（今天）通知家長」', async () => {
+      const t = await setup('2027-01-08');
+      t.notifyEndingParents.mockReturnValue(of({ data: { endDate: '2027-01-08', parents: 9 } }));
+      const onClose = new Subject<unknown>();
+      const open = vi
+        .spyOn(t.f.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose } as never);
+      t.q('notify-ending-parents')!.click();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(t.notifyEndingParents).not.toHaveBeenCalled();
+      onClose.next(true);
+      t.f.detectChanges();
+      expect(t.notifyEndingParents).toHaveBeenCalledWith(seedClassId);
+      expect(t.text('class-ending-notified')).toBe('已於 12/25 通知家長');
+    });
+
+    it('別人先發過（409 ALREADY_SENT）：照伺服器的日期改寫，不報錯；沒家長帳號（422）報錯、鈕還在', async () => {
+      const t = await setup('2027-01-08');
+      // 每次開確認框給新的 onClose：共用一個的話，第二次 next 會連第一次的訂閱一起觸發
+      let onClose = new Subject<unknown>();
+      vi.spyOn(t.f.debugElement.injector.get(DialogService), 'open').mockImplementation(() => {
+        onClose = new Subject<unknown>();
+        return { onClose } as never;
+      });
+      messageAdd.mockClear();
+      t.notifyEndingParents.mockReturnValueOnce(
+        throwError(() => ({
+          status: 422,
+          error: { error: '這班沒有家長帳號可以通知', code: 'NO_PARENTS' },
+        })),
+      );
+      t.q('notify-ending-parents')!.click();
+      onClose.next(true);
+      t.f.detectChanges();
+      expect(messageAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'error', detail: '這班沒有家長帳號可以通知' }),
+      );
+      // 失敗後鈕不鎖，可以再按
+      expect((t.q('notify-ending-parents') as HTMLButtonElement).disabled).toBe(false);
+
+      messageAdd.mockClear();
+      t.notifyEndingParents.mockReturnValueOnce(
+        throwError(() => ({
+          status: 409,
+          error: { error: '已於 12/21 通知', code: 'ALREADY_SENT', notifiedOn: '2026-12-21' },
+        })),
+      );
+      t.q('notify-ending-parents')!.click();
+      onClose.next(true);
+      t.f.detectChanges();
+      expect(messageAdd).not.toHaveBeenCalled();
+      expect(t.text('class-ending-notified')).toBe('已於 12/21 通知家長');
+    });
+  });
 });

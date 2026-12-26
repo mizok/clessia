@@ -20,8 +20,13 @@ import { forkJoin } from 'rxjs';
 import { CoursesService } from '@core/courses.service';
 import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.component';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { ClassesService, Class, type Schedule } from '@core/classes.service';
-import { SystemClockService } from '@core/system-clock.service';
+import {
+  ClassesService,
+  Class,
+  type ClassEndingNotice,
+  type Schedule,
+} from '@core/classes.service';
+import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
 import { isEnded } from '../courses.util';
 import { effectiveRangeLabel, shortDate } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
@@ -54,6 +59,7 @@ import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
 import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deactivate-class-dialog.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
 import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
@@ -62,6 +68,7 @@ import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawa
   selector: 'app-class-detail',
   standalone: true,
   imports: [
+    HeightFollowDirective,
     EmptyStateComponent,
     SkeletonComponent,
     ReloadVeilComponent,
@@ -125,6 +132,16 @@ export class ClassDetailPage implements OnInit {
     const [, month, day] = cls.endDate.slice(0, 10).split('-').map(Number);
     return `${month}/${day}`;
   });
+  /**
+   * 班級快結束的提示（#3362，R26）：結束日在今天～今天＋14 天內才去拿（在班人數、通知過家長沒）。
+   * 延長結束日走既有的編輯班級對話框，改完 `loadClass` 會重算；轉班鈕等 #3299 的視窗
+   */
+  protected readonly endingNotice = signal<ClassEndingNotice | null>(null);
+  protected readonly notifyingParents = signal(false);
+  protected monthDay(date: string): string {
+    const [, month, day] = date.slice(0, 10).split('-').map(Number);
+    return `${month}/${day}`;
+  }
   protected readonly loading = signal(true);
   /** #998：取數失敗要有自己的畫面（同課程列表 #795）—— toast 幾秒就消失，之後只剩麵包屑 */
   protected readonly loadFailed = signal(false);
@@ -343,6 +360,64 @@ export class ClassDetailPage implements OnInit {
     );
   }
 
+  private loadEndingNotice(cls: Class): void {
+    const today = this.today();
+    const end = cls.endDate?.slice(0, 10);
+    if (!end || end < today || end > addDaysToDateString(today, 14)) {
+      this.endingNotice.set(null);
+      return;
+    }
+    this.classesService
+      .getEndingNotice(cls.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      // 提示是附帶的：拿不到就不出，不擋整頁
+      .subscribe({ next: (res) => this.endingNotice.set(res.data), error: () => {} });
+  }
+
+  /** 通知在班學生的家長（同一個結束日只發一次）；發過了伺服器回 409 帶日期，照樣改成「已於 M/D 通知家長」 */
+  protected notifyEndingParents(): void {
+    const cls = this.cls();
+    const notice = this.endingNotice();
+    if (!cls || !notice || this.notifyingParents()) return;
+    this.openConfirmDialog(
+      '通知家長',
+      {
+        message: `要通知「${cls.name}」在班學生的家長：這班 ${this.monthDay(notice.endDate)} 結束？同一個結束日只會發一次。`,
+        acceptLabel: '通知家長',
+        rejectLabel: '取消',
+      },
+      () => {
+        this.notifyingParents.set(true);
+        this.classesService
+          .notifyEndingParents(cls.id)
+          .pipe(takeUntilDestroyed(this.destroyRef))
+          .subscribe({
+            next: (res) => {
+              this.notifyingParents.set(false);
+              this.endingNotice.set({ ...notice, parentsNotifiedOn: this.today() });
+              this.messageService.add({
+                severity: 'success',
+                summary: '已通知家長',
+                detail: `通知了 ${res.data.parents} 位家長`,
+              });
+            },
+            error: (err: { error?: { error?: string; code?: string; notifiedOn?: string } }) => {
+              this.notifyingParents.set(false);
+              if (err.error?.code === 'ALREADY_SENT' && err.error.notifiedOn) {
+                this.endingNotice.set({ ...notice, parentsNotifiedOn: err.error.notifiedOn });
+                return;
+              }
+              this.messageService.add({
+                severity: 'error',
+                summary: '沒有通知出去',
+                detail: err.error?.error || '請稍後再試',
+              });
+            },
+          });
+      },
+    );
+  }
+
   private openSessions(): void {
     const cls = this.cls();
     if (!cls) return;
@@ -367,6 +442,7 @@ export class ClassDetailPage implements OnInit {
         next: (res) => {
           this.cls.set(res.data);
           this.loading.set(false);
+          this.loadEndingNotice(res.data);
         },
         error: (e: { status?: number }) => {
           this.loading.set(false);

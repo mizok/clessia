@@ -68,6 +68,8 @@ const KINDS: Record<string, { label: string; icon: string; go: string }> = {
   trial_followup: { label: '試聽跟進', icon: 'pi-phone', go: '看試聽' },
   // #1122：家長送續課異動，處理入口在申請頁
   renewal_request_received: { label: '續課異動', icon: 'pi-refresh', go: '看申請' },
+  // #3362：班級結束前 14 天，連到班級頁（延長結束日、通知家長）
+  class_ending: { label: '班級快結束', icon: 'pi-hourglass', go: '看班級' },
   // #3405：預定的那天過了、自動退班，連到學生檔案算帳
   withdrawal_due: { label: '退班算帳', icon: 'pi-calculator', go: '去算帳' },
 };
