@@ -11,7 +11,9 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 /**
  * **R25（擁有者 12-25，#3352）：繳費相關只發三種通知**，走真的路由與 PostgREST（保留類：收件人＝權限）。
  *
- * 1. 家長按「我已轉帳」→ 該分校有 `manage_finance` 的管理員（借 seed 的 `*` 管理員，在自己的機構建 C1 教職員列）
+ * 1. 家長按「我已轉帳」→ 該分校有 `manage_finance` 的管理員（借 seed 的 `*` 管理員，在自己的機構建 C1 教職員列）。
+ *    收件人判準另建兩位：C1 沒有 `manage_finance` 的管理員（不收）、只管 C2 的財務管理員（孩子也報了 C2 的班；
+ *    C1 的帳單不收，只有餐費的帳單照孩子報名的分校收）
  * 2. 櫃檯確認收到（帶入，或收到繳清自動結掉）→ 家長：實收多少；沒繳清寫還差多少
  * 3. 櫃檯標「沒收到」→ 家長再回報一次
  *
@@ -102,7 +104,16 @@ run('R25 繳費三種通知（#3352）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { admin: '', parent: '', kid: '', enrollment: '' };
+  const fx = {
+    admin: '',
+    parent: '',
+    kid: '',
+    enrollment: '',
+    clerk: '',
+    c2Finance: '',
+    other: '',
+  };
+  const users: string[] = [];
 
   beforeAll(async () => {
     fx.admin = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
@@ -113,6 +124,26 @@ run('R25 繳費三種通知（#3352）', () => {
       [ctx.orgId, fx.admin],
     );
     await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [staff, campus]);
+    const campus2 = await one("insert into campuses (org_id, name) values ($1, 'C2')", [ctx.orgId]);
+    // 自建管理員：createUser（不給 orgId），user_roles 給 admin＋權限，本機構教職員列指派分校
+    const admin = async (name: string, permissions: string[], campusId: string) => {
+      const { user } = (await auth.api.createUser({
+        body: { email: `c3352-${randomUUID()}@example.com`, name },
+      })) as { user: { id: string } };
+      users.push(user.id);
+      await q("insert into user_roles (user_id, role, permissions) values ($1, 'admin', $2)", [
+        user.id,
+        JSON.stringify(permissions),
+      ]);
+      const row = await one(
+        "insert into staff (org_id, user_id, display_name, status) values ($1, $2, $3, 'active')",
+        [ctx.orgId, user.id, name],
+      );
+      await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [row, campusId]);
+      return user.id;
+    };
+    fx.clerk = await admin('陳櫃檯', ['basic_operations', 'manage_students'], campus);
+    fx.c2Finance = await admin('李會計', ['manage_finance'], campus2);
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
       ctx.orgId,
     ]);
@@ -132,6 +163,23 @@ run('R25 繳費三種通知（#3352）', () => {
        values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, klass, fx.kid],
     );
+    const course2 = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, campus2, subject],
+    );
+    const klass2 = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '國二數學 C2')",
+      [ctx.orgId, campus2, course2],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+      [ctx.orgId, klass2, fx.kid],
+    );
+    // 不是這位家長的孩子（child-db 窄能力的範圍）
+    fx.other = await one("insert into students (org_id, name, grade) values ($1, '張小明', 'J2')", [
+      ctx.orgId,
+    ]);
     const { user } = (await auth.api.createUser({
       body: { email: `c3352-${randomUUID()}@example.com`, name: '林媽媽' },
     })) as { user: { id: string } };
@@ -176,7 +224,10 @@ run('R25 繳費三種通知（#3352）', () => {
       await db.query('COMMIT');
       db.release();
     }
-    if (fx.parent) await (await auth.$context).internalAdapter.deleteUser(fx.parent);
+    if (users.length > 0) await q('delete from user_roles where user_id = any($1)', [users]);
+    for (const id of [fx.parent, ...users].filter(Boolean)) {
+      await (await auth.$context).internalAdapter.deleteUser(id);
+    }
   }, 120_000);
 
   const call = async (who: 'parent' | 'admin', method: string, path: string, body?: unknown) => {
@@ -242,6 +293,7 @@ run('R25 繳費三種通知（#3352）', () => {
       ])
     )[0]!.n;
 
+  // 只有 fx.admin：同校沒有 manage_finance 的 fx.clerk、只管 C2 的 fx.c2Finance（孩子也報了 C2）都不收
   it('① 家長回報已轉帳 → 該分校的財務管理員一則（只進通知中心），寫金額與末五碼、連到那張帳單', async () => {
     const inv = await invoice();
     const id = await report(inv, { amount: 1000, last5: '54321' });
@@ -260,6 +312,39 @@ run('R25 繳費三種通知（#3352）', () => {
         },
       },
     ]);
+  });
+
+  it('① 只有餐費（沒有班）的帳單 → 照孩子報名的分校找財務管理員（C1、C2 都收，沒權限的不收）', async () => {
+    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+      ctx.orgId,
+      fx.kid,
+    ]);
+    await q(
+      `insert into invoice_items (invoice_id, type, amount, period_month)
+       values ($1, 'meal', 800, '2026-01-01')`,
+      [inv],
+    );
+    const id = await report(inv, { amount: 800 });
+    const got = await notes(`payment_reported:${id}`);
+    expect(got.map((n) => n.user_id).sort()).toEqual([fx.admin, fx.c2Finance].sort());
+  });
+
+  it('① 家長端只能替自己的孩子發：回報屬於別的孩子 → 不發、回 false', async () => {
+    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+      ctx.orgId,
+      fx.other,
+    ]);
+    const id = await one(
+      `insert into payment_reports (org_id, invoice_id, student_id, amount) values ($1, $2, $3, 500)`,
+      [ctx.orgId, inv, fx.other],
+    );
+    const supabase = createServiceClientFromEnv({
+      SUPABASE_URL: URL!,
+      SUPABASE_SECRET_KEY: KEY!,
+    } as never);
+    const childDb = createChildDb(supabase as never, [fx.kid], ctx.orgId, pool as never);
+    expect(await childDb.notifyPaymentReported(id)).toBe(false);
+    expect(await notes(`payment_reported:${id}`)).toEqual([]);
   });
 
   it('② 帶入回報收一部分 → 家長「已收到 600 元，這張還差 400 元」；收到繳清自動結掉 → 「這張已繳清」', async () => {
@@ -282,6 +367,24 @@ run('R25 繳費三種通知（#3352）', () => {
     expect((await notes(`payment_confirmed:${second}`))[0]!.payload.body).toBe(
       '已收到 林小華 的 1,000 元，這張已繳清',
     );
+  });
+
+  it('② 一次收多張（批次）收到繳清自動結掉回報 → 家長「這張已繳清」', async () => {
+    const inv = await invoice();
+    const id = await report(inv, { amount: 1000 });
+    expect(
+      (
+        await call('admin', 'POST', '/api/invoices/payments/batch', {
+          invoiceIds: [inv],
+          amount: 1000,
+          method: 'cash',
+        })
+      ).status,
+    ).toBe(201);
+    const got = await notes(`payment_confirmed:${id}`);
+    expect(got.map((n) => [n.user_id, n.kind, n.payload.body])).toEqual([
+      [fx.parent, 'payment_confirmed', '已收到 林小華 的 1,000 元，這張已繳清'],
+    ]);
   });
 
   it('③ 櫃檯標沒收到 → 家長再回報一次（回報那天、金額）', async () => {
