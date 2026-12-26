@@ -47,9 +47,7 @@ describe('DayChipComponent（#3081）', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const cells = [...document.body.querySelectorAll<HTMLElement>('.p-datepicker-day')];
-    const ten = cells.find(
-      (c) => c.textContent!.trim() === '10' && !c.closest('.p-datepicker-other-month'),
-    );
+    const ten = cells.find((c) => c.textContent!.trim() === '10' && !c.closest('.p-datepicker-other-month'));
     expect(ten).toBeTruthy();
     ten!.click();
     expect(picked).toEqual(['2026-12-10']);

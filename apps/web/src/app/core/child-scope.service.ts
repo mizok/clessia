@@ -75,7 +75,9 @@ export class ChildScopeService {
   readonly isSelf = computed(() => this.auth.activeRole() === 'student');
 
   /** 色面開頭的稱呼：家長看到孩子名字；學生本人不寫（空字串）。還沒讀到孩子也是空字串 */
-  readonly bandName = computed(() => (this.isSelf() ? '' : (this.activeChild()?.name ?? '')));
+  readonly bandName = computed(() =>
+    this.isSelf() ? '' : (this.activeChild()?.name ?? ''),
+  );
 
   constructor() {
     // 第一次導頁時這支常常還沒建出來（頁面元件才 inject 它）：先看一次現在的網址，之後每次導頁再看
@@ -90,53 +92,51 @@ export class ChildScopeService {
     this.loaded = true;
     this._loading.set(true);
     // 個人設定的預設孩子一起讀（它自己讀不到回 {}，不擋孩子清單）
-    forkJoin([this.childrenService.list(), this.injector.get(UserSettingsService).get()]).subscribe(
-      {
-        next: ([res, settings]) => {
-          const kids = res.data;
-          /** 個人設定的「預設孩子」：還在清單裡就優先於全家摘要與上次看的（計畫席 12-12） */
-          const preferred = kids.find((c) => c.id === settings.defaultChildId)?.id ?? null;
-          const saved = readSaved(this.auth.user()?.id);
-          const settle = (pick: string | null) => {
-            this._children.set(kids);
-            // 空清單不記成已載入：剛設為家長、孩子還沒掛時讀到空的，
-            // 下一次進頁要再讀 —— 不然要整頁重載才看得到孩子（12-05 擁有者實機）
-            if (kids.length === 0) this.loaded = false;
-            if (this._activeChildId() === null && kids.length > 0) {
-              // 存著的孩子還在清單（沒被解除綁定）就選它，不然第一個
-              this._activeChildId.set(pick ?? kids.find((c) => c.id === saved)?.id ?? kids[0].id);
-            }
-            this._status.set('ready');
-            this._loading.set(false);
-            this.applyRequestedChild();
-          };
-          // #2651 N-16：多孩子、網址沒指定孩子 → 先看全家摘要，有逾期／今天有課的優先（只在開 app 時）
-          if (
-            kids.length < 2 ||
-            preferred !== null ||
-            this.requestedChildId !== null ||
-            this._activeChildId() !== null
-          ) {
-            settle(preferred);
-            return;
+    forkJoin([this.childrenService.list(), this.injector.get(UserSettingsService).get()]).subscribe({
+      next: ([res, settings]) => {
+        const kids = res.data;
+        /** 個人設定的「預設孩子」：還在清單裡就優先於全家摘要與上次看的（計畫席 12-12） */
+        const preferred = kids.find((c) => c.id === settings.defaultChildId)?.id ?? null;
+        const saved = readSaved(this.auth.user()?.id);
+        const settle = (pick: string | null) => {
+          this._children.set(kids);
+          // 空清單不記成已載入：剛設為家長、孩子還沒掛時讀到空的，
+          // 下一次進頁要再讀 —— 不然要整頁重載才看得到孩子（12-05 擁有者實機）
+          if (kids.length === 0) this.loaded = false;
+          if (this._activeChildId() === null && kids.length > 0) {
+            // 存著的孩子還在清單（沒被解除綁定）就選它，不然第一個
+            this._activeChildId.set(pick ?? kids.find((c) => c.id === saved)?.id ?? kids[0].id);
           }
-          this.injector
-            .get(FamilyDueService)
-            .summarize(kids)
-            .pipe(
-              timeout(DEFAULT_CHILD_WAIT_MS),
-              catchError(() => of(null)),
-            )
-            .subscribe((rows) => settle(rows ? pickDefaultChild(kids, rows, saved) : null));
-        },
-        error: () => {
-          this._status.set('failed');
-          // 失敗不算「已載入過」——允許呼叫端之後重試，不然一次網路抖動就永久卡死
-          this.loaded = false;
+          this._status.set('ready');
           this._loading.set(false);
-        },
+          this.applyRequestedChild();
+        };
+        // #2651 N-16：多孩子、網址沒指定孩子 → 先看全家摘要，有逾期／今天有課的優先（只在開 app 時）
+        if (
+          kids.length < 2 ||
+          preferred !== null ||
+          this.requestedChildId !== null ||
+          this._activeChildId() !== null
+        ) {
+          settle(preferred);
+          return;
+        }
+        this.injector
+          .get(FamilyDueService)
+          .summarize(kids)
+          .pipe(
+            timeout(DEFAULT_CHILD_WAIT_MS),
+            catchError(() => of(null)),
+          )
+          .subscribe((rows) => settle(rows ? pickDefaultChild(kids, rows, saved) : null));
       },
-    );
+      error: () => {
+        this._status.set('failed');
+        // 失敗不算「已載入過」——允許呼叫端之後重試，不然一次網路抖動就永久卡死
+        this.loaded = false;
+        this._loading.set(false);
+      },
+    });
   }
 
   /**

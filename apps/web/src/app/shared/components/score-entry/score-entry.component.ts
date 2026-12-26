@@ -348,9 +348,7 @@ export class ScoreEntryComponent implements OnInit {
       const mine$ = this.teacher()
         ? this.studentsService
             .listAllTaughtByMe()
-            .pipe(
-              map((list) => [...new Set(list.flatMap((s) => (s.classes ?? []).map((c) => c.id)))]),
-            )
+            .pipe(map((list) => [...new Set(list.flatMap((s) => (s.classes ?? []).map((c) => c.id)))]))
         : of(null);
       forkJoin([this.academyExamsService.get(this.examId()), mine$])
         .pipe(takeUntilDestroyed(this.destroyRef))

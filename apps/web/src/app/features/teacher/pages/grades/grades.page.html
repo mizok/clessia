@@ -94,10 +94,7 @@
           />
           <ul class="m-0 list-none p-0" [attr.aria-label]="ch.name">
             @for (row of ch.rows; track row.id) {
-              <ng-container
-                [ngTemplateOutlet]="examRow"
-                [ngTemplateOutletContext]="{ $implicit: row }"
-              />
+              <ng-container [ngTemplateOutlet]="examRow" [ngTemplateOutletContext]="{ $implicit: row }" />
             }
           </ul>
         </section>
@@ -120,10 +117,7 @@
     } @else {
       <ul class="m-0 mt-6 list-none border-t border-zinc-900 p-0" aria-label="考試">
         @for (row of allRows(); track row.id) {
-          <ng-container
-            [ngTemplateOutlet]="examRow"
-            [ngTemplateOutletContext]="{ $implicit: row }"
-          />
+          <ng-container [ngTemplateOutlet]="examRow" [ngTemplateOutletContext]="{ $implicit: row }" />
         }
       </ul>
       @if ((all()?.total ?? 0) > PAGE_SIZE) {

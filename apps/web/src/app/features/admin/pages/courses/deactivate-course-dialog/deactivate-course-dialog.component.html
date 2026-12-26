@@ -3,7 +3,9 @@
   <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
     @if (openCount > 0) {
       這門課還有
-      {{ openCount }}
+      {{
+        openCount
+      }}
       個班開班中。停用課程不會停掉這些班：它們照常上課、照常算需介入，只是這門課不能再開新班。
     } @else {
       停用後課程資料都留著，只是不能再開新班。

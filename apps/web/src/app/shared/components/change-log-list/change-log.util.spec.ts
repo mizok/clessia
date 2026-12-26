@@ -136,8 +136,6 @@ describe('noticeText', () => {
   });
 
   it('班上沒有家長帳號 → 沒有要通知的家長或學生', () => {
-    expect(noticeText([entry({ notifiedCount: 0, readCount: 0 })])?.text).toBe(
-      '沒有要通知的家長或學生',
-    );
+    expect(noticeText([entry({ notifiedCount: 0, readCount: 0 })])?.text).toBe('沒有要通知的家長或學生');
   });
 });

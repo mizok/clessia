@@ -40,15 +40,7 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [
-        {
-          provide: StudentsService,
-          useValue: {
-            list: listMock,
-            listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
-          },
-        },
-      ],
+      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(StudentsPage);
@@ -65,15 +57,7 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [
-        {
-          provide: StudentsService,
-          useValue: {
-            list: listMock,
-            listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
-          },
-        },
-      ],
+      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
     }).compileComponents();
 
     const f = TestBed.createComponent(StudentsPage);
@@ -110,11 +94,7 @@ describe('StudentsPage（老師端）', () => {
 
   it('色面沒有說明副行（#3078）', async () => {
     await setup();
-    expect(
-      (fixture.nativeElement as HTMLElement)
-        .querySelector('app-page-open h1 + p')!
-        .textContent!.trim(),
-    ).toBe('');
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
   });
 
   it('查詢時表明只要自己任課的學生', async () => {
@@ -227,15 +207,7 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [
-        {
-          provide: StudentsService,
-          useValue: {
-            list: listMock,
-            listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
-          },
-        },
-      ],
+      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
     }).compileComponents();
 
     const f = TestBed.createComponent(StudentsPage);
@@ -272,15 +244,7 @@ describe('StudentsPage（老師端）', () => {
       });
       await TestBed.configureTestingModule({
         imports: [StudentsPage],
-        providers: [
-          {
-            provide: StudentsService,
-            useValue: {
-              list: listMock,
-              listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
-            },
-          },
-        ],
+        providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
       }).compileComponents();
       fixture = TestBed.createComponent(StudentsPage);
       component = fixture.componentInstance;
@@ -330,15 +294,7 @@ describe('StudentsPage（老師端）', () => {
       );
       await TestBed.configureTestingModule({
         imports: [StudentsPage],
-        providers: [
-          {
-            provide: StudentsService,
-            useValue: {
-              list: listMock,
-              listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
-            },
-          },
-        ],
+        providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
       }).compileComponents();
       fixture = TestBed.createComponent(StudentsPage);
       component = fixture.componentInstance;

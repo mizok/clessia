@@ -27,9 +27,7 @@ describe('MultiAutocompleteA11yDirective', () => {
     const el: HTMLElement = fixture.nativeElement;
     expect(el.querySelector('.p-autocomplete-input-multiple')?.getAttribute('role')).toBe('none');
     expect(el.querySelector('.p-autocomplete-input-chip')?.getAttribute('role')).toBe('none');
-    expect(
-      el.querySelector('.p-autocomplete-input-multiple')?.hasAttribute('aria-orientation'),
-    ).toBe(false);
+    expect(el.querySelector('.p-autocomplete-input-multiple')?.hasAttribute('aria-orientation')).toBe(false);
     const input = el.querySelector('input[role="combobox"]');
     expect(input?.getAttribute('aria-label')).toBe('關聯學生');
   });
