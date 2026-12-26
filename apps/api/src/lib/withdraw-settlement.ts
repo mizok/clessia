@@ -52,7 +52,16 @@ export interface SettlementMeal {
 export interface SettlementPlan {
   readonly lastDay: string;
   readonly minDay: string;
+  /** 最晚能選哪天：班級結束日；沒有結束日是 null。晚於今天＝預定（`withdrawal-schedule.ts`），錢等那天過了再算 */
+  readonly maxDay: string | null;
   readonly today: string;
+  /** 已經預定的；`due`：那天過了，等著算帳 */
+  readonly scheduled: {
+    readonly lastDay: string;
+    readonly reason: string;
+    readonly due: boolean;
+  } | null;
+  readonly finishToday: boolean;
   readonly lastDayUntil: string | null;
   /** 今天這班還沒開始的課（`HH:MM`） */
   readonly upcoming: readonly string[];
@@ -70,19 +79,23 @@ export interface SettlementPlan {
   readonly meals: readonly SettlementMeal[];
 }
 
-/** `before-start`：還沒上過課該走移除；`too-early`：早於最後一次出席；`future`：晚於今天 */
+/** `before-start`：還沒上過課該走移除；`too-early`：早於最後一次出席；`too-late`：晚於班級結束日；`future`：現在就要算帳的只能到今天；
+ * `class-ended`：跟班一起提前結束、班也已經結束了（錢在班級頁算，#3459） */
 export type SettlementError =
-  'not-found' | 'closed' | 'class-ended' | 'before-start' | 'too-early' | 'future';
+  'not-found' | 'closed' | 'class-ended' | 'before-start' | 'too-early' | 'too-late' | 'future';
 
 interface EnrollmentRow {
   readonly status: string;
   readonly student_id: string;
   readonly class_id: string;
   readonly effective_from: string;
+  /** 預定退班以外的結束日（預定期間 `effective_to` 是預定那天，#3405） */
   readonly effective_to: string | null;
+  readonly class_end: string | null;
+  readonly plan_last_day: string | null;
+  readonly plan_reason: string | null;
   readonly last_day_until: string | null;
   readonly created_at: string;
-  readonly class_end_date: string | null;
   /** 被班級提前結束截掉過（有結束快照，#3459） */
   readonly has_end_snapshot: boolean;
   readonly leave_deducts_session: boolean;
@@ -130,10 +143,15 @@ export async function planSettlement(
   const { orgId, enrollmentId, today } = input;
   const enrollment = await readEnrollment(db, orgId, enrollmentId);
   if (!enrollment) return { ok: false, reason: 'not-found' };
-  if (['withdrawal', 'void'].includes(enrollment.status)) return { ok: false, reason: 'closed' };
+  const planned = enrollment.plan_last_day;
+  // 預定的那天過了、排程自動退班的，錢還沒算（#3405）
+  if (enrollment.status === 'void' || (enrollment.status === 'withdrawal' && !planned)) {
+    return { ok: false, reason: 'closed' };
+  }
   // C(a)（計畫席 12-26）：跟班一起提前結束、班也已經結束了的，錢在班級頁的結束後處理名單算（#3404），
   // 這裡不再算一次。要改成照算時只動這一行
   if (endedWithClass(enrollment, today)) return { ok: false, reason: 'class-ended' };
+  const due = planned !== null && (enrollment.status === 'withdrawal' || planned < today);
 
   const sessions = await withdrawalSessions(db, orgId, enrollmentId, today);
   const upcoming = upcomingSessions(sessions, input.now);
@@ -152,16 +170,23 @@ export async function planSettlement(
   // 今天才開始的人，「不上了」會早於報名日：預設就今天（還沒上過、也不會來的走移除）
   const lastDay =
     input.lastDay ??
+    planned ??
     (byDefault.effectiveTo < enrollment.effective_from ? today : byDefault.effectiveTo);
   if (lastDay < enrollment.effective_from) return { ok: false, reason: 'before-start' };
-  if (lastDay > today) return { ok: false, reason: 'future' };
+  // 班已經結束的照樣可以選到今天
+  const end = [enrollment.class_end, enrollment.effective_to].filter((d) => d !== null).sort()[0];
+  const maxDay = due || (end && end < today) ? today : (end ?? null);
+  if (maxDay && lastDay > maxDay) return { ok: false, reason: due ? 'future' : 'too-late' };
   if (lastDay < minDay) return { ok: false, reason: 'too-early' };
+  // 預定上到今天的，今天的課會上完
+  const finishToday = input.finishToday ?? planned === today;
   const lastDayUntil =
-    lastDay === today && startedToday && upcoming.length > 0 && !input.finishToday
+    lastDay === today && startedToday && upcoming.length > 0 && !finishToday
       ? upcoming[0]!.startTime
       : null;
 
-  const invoices = await readInvoices(db, input, enrollment, lastDay, lastDayUntil);
+  const later = lastDay > today;
+  const invoices = later ? [] : await readInvoices(db, input, enrollment, lastDay, lastDayUntil);
   const reports = await db.query(
     `select r.invoice_id, r.amount::int as amount, r.last5 from public.payment_reports r
       where r.org_id = $1::uuid and r.status = 'pending' and r.invoice_id = any($2::uuid[])
@@ -174,7 +199,10 @@ export async function planSettlement(
     plan: {
       lastDay,
       minDay,
+      maxDay,
       today,
+      scheduled: planned ? { lastDay: planned, reason: enrollment.plan_reason!, due } : null,
+      finishToday,
       lastDayUntil,
       upcoming: upcoming.map((s) => s.startTime.slice(0, 5)),
       startedToday,
@@ -186,30 +214,35 @@ export async function planSettlement(
         .filter((i) => !isOpen(i))
         .map((i) => ({ ...i, refund: i.netPaid - i.othersAmount - i.usedAmount }))
         .filter((i) => i.refund > 0),
-      meals: await readMeals(db, input, enrollment, lastDay),
+      // 那天還沒到：今天的餐照吃，不用問
+      meals: (await readMeals(db, input, enrollment, lastDay)).filter(
+        (m) => !later || m.date > lastDay,
+      ),
     },
   };
 }
 
 const endedWithClass = (e: EnrollmentRow, today: string) =>
-  e.has_end_snapshot && e.class_end_date !== null && today > e.class_end_date;
+  e.has_end_snapshot && e.class_end !== null && today > e.class_end;
 
-async function readEnrollment(
+export async function readEnrollment(
   db: Queryable,
   orgId: string,
   enrollmentId: string,
 ): Promise<EnrollmentRow | undefined> {
   const { rows } = await db.query(
     `select e.status::text as status, e.student_id, e.class_id,
-            e.effective_from::text as effective_from, e.effective_to::text as effective_to,
+            e.effective_from::text as effective_from,
+            (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
+            c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
-            c.end_date::text as class_end_date,
             exists (select 1 from public.enrollment_end_snapshots ses where ses.enrollment_id = e.id)
               as has_end_snapshot,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
        from public.enrollments e
        join public.classes c on c.id = e.class_id
        join public.organizations o on o.id = e.org_id
+       left join public.enrollment_withdrawal_plans w on w.enrollment_id = e.id and w.ended_at is null
       where e.org_id = $1::uuid and e.id = $2::uuid`,
     [orgId, enrollmentId],
   );
@@ -227,6 +260,8 @@ interface ItemRow {
   readonly period_name: string | null;
   readonly period_start: string | null;
   readonly period_end: string | null;
+  /** 開立當時已經預定上到哪天：那張只開到那天（#3405）；沒有預定是 null */
+  readonly billed_to: string | null;
   readonly net_paid: number;
 }
 
@@ -242,6 +277,10 @@ async function readInvoices(
     `select ii.id, i.id as invoice_id, i.invoice_no, ii.enrollment_id, ii.type::text as type,
             ii.amount::int as amount, ii.period_month::text as period_month,
             bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
+            (select w.last_day::text from public.enrollment_withdrawal_plans w
+              where w.enrollment_id = $2::uuid and w.created_at <= i.created_at
+                and (w.ended_at is null or w.ended_at > i.created_at)
+              limit 1) as billed_to,
             coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
                         from public.payment_records p where p.invoice_id = i.id), 0)::int as net_paid
        from public.invoices i
@@ -330,7 +369,8 @@ async function tuitionUsage(
       : null;
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
-  const { effective_from: from, effective_to: to } = enrollment;
+  const from = enrollment.effective_from;
+  const to = item.billed_to ?? enrollment.effective_to;
   const range: DateRange = {
     start: from > period.start ? from : period.start,
     end: to && to < period.end ? to : period.end,
@@ -348,7 +388,7 @@ async function tuitionUsage(
     const who = {
       effectiveFrom: from,
       createdAt: new Date(enrollment.created_at).toISOString(),
-      classEndDate: enrollment.class_end_date,
+      classEndDate: enrollment.class_end,
     };
     const full = sessionCounts(
       rows,
@@ -543,10 +583,12 @@ export async function withdrawWithSettlement(
   }
 }
 
-/** 本體，跑在呼叫端給的交易裡（轉班 #3299 要跟新班的報名同一筆） */
-export async function settleInTx(db: PoolClient, input: SettleInput): Promise<SettleResult> {
-  const { orgId, enrollmentId, lastDay } = input;
-  const ids = [orgId, enrollmentId];
+/** 退班、預定退班要改的列先鎖起來 */
+export async function lockForWithdrawal(
+  db: PoolClient,
+  input: Pick<SettleInput, 'orgId' | 'enrollmentId' | 'cancelMeals'>,
+): Promise<void> {
+  const ids = [input.orgId, input.enrollmentId];
   // 先帳單再報名：跟收款、移除同一個順序。取消餐會動到的餐費帳單也要一起鎖
   const lockInvoices = () =>
     db.query(
@@ -569,7 +611,14 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
   );
   // 等鎖的時候可能剛開了一張新的（開帳會鎖報名）
   await lockInvoices();
+}
 
+/** 本體，跑在呼叫端給的交易裡（轉班 #3299 要跟新班的報名同一筆） */
+export async function settleInTx(db: PoolClient, input: SettleInput): Promise<SettleResult> {
+  const { orgId, enrollmentId, lastDay } = input;
+  const ids = [orgId, enrollmentId];
+  await lockForWithdrawal(db, input);
+  if (lastDay > input.today) return { ok: false, reason: 'future' };
   const planned = await planSettlement(db, input);
   if (!planned.ok) return planned;
   const { plan } = planned;
@@ -593,6 +642,12 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
     [...ids, input.today, input.reason, lastDay, plan.lastDayUntil],
   );
   const { student_id: studentId } = rows[0]!;
+  // 有預定的，錢算完就結掉（轉班也是：離開這班了，預定不用再留）
+  await db.query(
+    `update public.enrollment_withdrawal_plans set ended_at = now()
+      where org_id = $1::uuid and enrollment_id = $2::uuid and ended_at is null`,
+    ids,
+  );
 
   const settled: SettledInvoice[] = [];
   for (const invoice of plan.open) {
@@ -701,7 +756,11 @@ async function trimPacks(
 }
 
 /** 取消訂餐；已經開進帳單的從餐費明細扣掉（餐費明細＝蓋了章的餐加總，跟訂餐表對得起來） */
-async function cancelMeals(db: PoolClient, input: SettleInput, studentId: string): Promise<number> {
+export async function cancelMeals(
+  db: PoolClient,
+  input: Pick<SettleInput, 'orgId' | 'cancelMeals'>,
+  studentId: string,
+): Promise<number> {
   if (input.cancelMeals.length === 0) return 0;
   const { rows } = await db.query<{ invoice_item_id: string | null; price: number }>(
     `with old as (

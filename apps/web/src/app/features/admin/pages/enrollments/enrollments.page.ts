@@ -47,6 +47,7 @@ import {
 import {
   EVENT_LABELS,
   leftNote,
+  scheduledText,
   statusLabel,
   toEnrollmentEvent,
   type EnrollmentEvent,
@@ -157,7 +158,12 @@ export class EnrollmentsPage {
       },
     };
     // 退班／作廢是終態，API 會擋（TERMINAL_STATE），不給按
-    if (['withdrawal', 'void'].includes(e.status)) return [toClass];
+    if (['withdrawal', 'void'].includes(e.status)) {
+      // 預定的那天過了、自動退班的：帳還沒算（#3405）
+      return e.status === 'withdrawal' && e.scheduledWithdrawal && this.canManageMoney
+        ? [{ label: '算退班的帳', command: () => this.withdraw(e) }, toClass]
+        : [toClass];
+    }
     return [
       { label: '計費設定', command: () => this.openBillingDialog(e) },
       // 退班會動到帳單，要財務管理，沒有的看不到（R23）
@@ -167,6 +173,7 @@ export class EnrollmentsPage {
   });
 
   protected readonly EVENT_LABELS = EVENT_LABELS;
+  protected readonly scheduledText = scheduledText;
   /** 事件 pill 只用字＋細框，不用底色塊（A6：新報名黑框、退班紅、停權／作廢灰）。完整 class 字串，Tailwind 才掃得到 */
   protected readonly PILL_CLASS: Record<EnrollmentEvent['kind'], string> = {
     joined: 'text-zinc-900 ring-[1.5px] ring-zinc-900',

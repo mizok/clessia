@@ -62,6 +62,8 @@ export interface Enrollment {
   statusChangedAt?: string | null;
   /** 停權／退班／作廢的原因；不再寫進 notes */
   statusReason?: string | null;
+  /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
+  scheduledWithdrawal?: { lastDay: string; reason: string } | null;
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -297,7 +299,12 @@ export interface WithdrawalPlanInvoice {
 export interface WithdrawalPlan {
   lastDay: string;
   minDay: string;
+  /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
+  maxDay: string | null;
   today: string;
+  /** 已經預定的；`due`：那天過了，等著算帳 */
+  scheduled: { lastDay: string; reason: string; due: boolean } | null;
+  finishToday: boolean;
   lastDayUntil: string | null;
   upcoming: string[];
   startedToday: boolean;
@@ -385,7 +392,7 @@ export class EnrollmentsService {
   ): Observable<{ data: WithdrawalPlan }> {
     const params: Record<string, string> = {};
     if (pick.lastDay) params['lastDay'] = pick.lastDay;
-    if (pick.finishToday) params['finishToday'] = 'true';
+    if (pick.finishToday !== undefined) params['finishToday'] = String(pick.finishToday);
     return this.http.get<{ data: WithdrawalPlan }>(`${this.base}/${id}/withdrawal`, { params });
   }
 
@@ -397,6 +404,23 @@ export class EnrollmentsService {
     return this.http.post<{ data: { lastDay: string; due: number; refund: number } }>(
       `${this.base}/${id}/withdrawal`,
       input,
+    );
+  }
+
+  /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilledTo`：預定期間開過只算到這天的學費，要補收 */
+  scheduleWithdrawal(
+    id: string,
+    input: Pick<WithdrawInput, 'lastDay' | 'reason' | 'cancelMeals'>,
+  ): Observable<{ data: { shortBilledTo: string | null } }> {
+    return this.http.put<{ data: { shortBilledTo: string | null } }>(
+      `${this.base}/${id}/scheduled-withdrawal`,
+      input,
+    );
+  }
+
+  cancelScheduledWithdrawal(id: string): Observable<{ data: { shortBilledTo: string | null } }> {
+    return this.http.delete<{ data: { shortBilledTo: string | null } }>(
+      `${this.base}/${id}/scheduled-withdrawal`,
     );
   }
 

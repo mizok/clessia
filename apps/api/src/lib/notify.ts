@@ -30,7 +30,8 @@ export type StaffNotificationKind =
   | 'leave_streak'
   | 'class_ended'
   | 'contact_book_reminder'
-  | 'renewal_request_received';
+  | 'renewal_request_received'
+  | 'withdrawal_due';
 
 export interface StaffNotification {
   readonly orgId: string;

@@ -23,7 +23,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { ClassesService, Class, type ClassEndTarget, type Schedule } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { isEnded } from '../courses.util';
-import { effectiveRangeLabel } from '@shared/utils/schedule-effective.util';
+import { effectiveRangeLabel, shortDate } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
   EnrollmentsService,
@@ -36,6 +36,7 @@ import { removalMessage } from './removal-message.util';
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
+import { scheduledText } from '../../enrollments/enrollment-event.util';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
   ConfirmDialogComponent,
@@ -130,6 +131,7 @@ export class ClassDetailPage implements OnInit {
   protected readonly enrollmentsLoading = signal(true);
 
   protected readonly statusLabels = ENROLLMENT_STATUS_LABELS;
+  protected readonly scheduledText = scheduledText;
   /** 學生名單｜課表（A6 灰工具列上的兩個分頁） */
   protected readonly tab = signal<'roster' | 'schedule'>('roster');
 
@@ -575,10 +577,13 @@ export class ClassDetailPage implements OnInit {
   }
 
   private confirmSuspend(enrollment: Enrollment): void {
+    const plan = enrollment.scheduledWithdrawal;
+    // 停權不會動到預定退班的日期（#3405）
+    const scheduled = plan ? `他已經預定上到 ${shortDate(plan.lastDay)}，停權後還是那天退班。` : '';
     this.openConfirmDialog(
       '停權',
       {
-        message: `確定要停權「${enrollment.studentName}」嗎？請填寫停權原因。`,
+        message: `確定要停權「${enrollment.studentName}」嗎？${scheduled}請填寫停權原因。`,
         acceptLabel: '停權',
         rejectLabel: '取消',
         acceptSeverity: 'warn',

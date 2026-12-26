@@ -36,6 +36,7 @@ import {
   ScheduleSplitDialogComponent,
   type ScheduleSplitDialogData,
 } from './schedule-split-dialog/schedule-split-dialog.component';
+import { EnrollmentsService } from '@core/enrollments.service';
 import type { Schedule, SplitScheduleResult } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { GRADE_LEVELS, GRADE_LEVEL_LABELS } from '@core/students.service';
@@ -82,6 +83,7 @@ export class ClassFormDialogComponent {
   private readonly auth = inject(AuthService);
   private readonly feeTemplatesService = inject(FeeTemplatesService);
   private readonly campusesService = inject(CampusesService);
+  private readonly enrollmentsService = inject(EnrollmentsService);
 
   protected readonly loading = signal(false);
   protected readonly cls = signal<Class | null>(this.config.data?.cls ?? null);
@@ -244,6 +246,31 @@ export class ClassFormDialogComponent {
    * 存失敗後又把結束日改得更早，就比它早 → 再開一次（R6）
    */
   private endedThrough: string | null = null;
+
+  /** 這班預定退班的人上到哪天（#3405）：改結束日期時才問 */
+  private readonly scheduledDays = signal<readonly string[] | null>(null);
+  protected readonly scheduledNotice = computed(() => {
+    // 預定上到新結束日之後的人，提前結束會把他截到結束日、預定一起關掉（#3459），只提醒其餘的
+    const end = this.endDate();
+    const days = (this.scheduledDays() ?? []).filter((d) => !end || d <= end);
+    if (days.length === 0 || end === (this.cls()?.endDate ?? '')) return null;
+    const last = [...days].sort().at(-1)!;
+    return `這班有 ${days.length} 位預定退班（最晚上到 ${shortDate(last)}），日期不會跟著改。要改，到班級名單按「退班」。`;
+  });
+  protected onEndDateChange(date: string): void {
+    this.endDate.set(date);
+    const classId = this.cls()?.id;
+    if (!classId || this.scheduledDays()) return;
+    this.scheduledDays.set([]);
+    this.enrollmentsService.list({ classId, current: true, pageSize: 100 }).subscribe({
+      next: ({ data }) =>
+        this.scheduledDays.set(
+          data.flatMap((e) => (e.scheduledWithdrawal ? [e.scheduledWithdrawal.lastDay] : [])),
+        ),
+      // 只是提醒，讀不到不擋存檔；下次再改就再問一次
+      error: () => this.scheduledDays.set(null),
+    });
+  }
   /** 原開始日期在過去：允許保留但不能選更早；否則限今天（字串比較，`yyyy-MM-dd` 可直接比） */
   protected readonly startDateMin = computed(() => {
     const original = this.cls()?.startDate;

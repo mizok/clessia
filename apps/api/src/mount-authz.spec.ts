@@ -239,6 +239,11 @@ describe('mount() 的授權（#1730）', () => {
       probe('/api/enrollments', method, ['admin'], [perm], sub);
     expect(await status('POST', '/e-1/withdrawal', 'manage_finance')).not.toBe(403);
     expect(await status('POST', '/e-1/withdrawal', 'manage_students')).toBe(403);
+    // 定、改、取消預定退班也是（#3405）
+    for (const method of ['PUT', 'DELETE'] as const) {
+      expect(await status(method, '/e-1/scheduled-withdrawal', 'manage_finance')).not.toBe(403);
+      expect(await status(method, '/e-1/scheduled-withdrawal', 'manage_students')).toBe(403);
+    }
     for (const perm of ['manage_finance', 'manage_students']) {
       expect(await status('PATCH', '/e-1/status', perm), perm).not.toBe(403);
     }
