@@ -5,7 +5,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
 import { waitUntilFrom } from '../lib/wait-until';
 import { notifyLeaveForTeachers, notifyLeaveReleased } from '../lib/notify-leave';
-import { notifyLeaveStreaks } from '../lib/leave-streak';
+import { notifyBrokenStreakReviews, notifyLeaveStreaks } from '../lib/leave-streak';
+import { hasPermission } from '../lib/permissions';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
 import { auditCampusIdsBeforeDelete, logAudit } from '../utils/audit';
@@ -589,6 +590,34 @@ async function queueLeaveStreakCheck(
   const wu = waitUntilFrom(c);
   if (wu) wu(job);
   else await job;
+}
+
+/** 被拆掉的「已處理」連續請假段（R11）：只回給自己有 manage_finance 的人，讓他當場知道要回頭看費用 */
+const BrokenStreaksSchema = z
+  .array(z.object({ firstDay: z.string(), lastDay: z.string() }))
+  .openapi('BrokenLeaveStreaks');
+
+/**
+ * R11（擁有者 12-24）：假被刪或改短之後，看標過已處理的連續請假段有沒有被拆掉——有就通知有財務權限的
+ * 管理員（`lib/leave-streak.ts` 的 notifyBrokenStreakReviews）。刪的人自己有 manage_finance 就等結果、
+ * 回傳給畫面當場提示；沒有的話背景跑、回空（他不需要、也不該看到費用的事）。系統不自動改帳單。
+ */
+async function checkBrokenStreaks(
+  c: Context<AppEnv>,
+  studentId: string,
+  window: Pick<LeaveWindow, 'startDate' | 'endDate'>,
+): Promise<Array<{ firstDay: string; lastDay: string }>> {
+  const job = notifyBrokenStreakReviews(c.get('supabase'), {
+    orgId: c.get('orgId'),
+    studentId,
+    from: window.startDate,
+    to: window.endDate,
+  });
+  if (hasPermission(c.get('permissions') ?? [], 'manage_finance')) return job;
+  const wu = waitUntilFrom(c);
+  if (wu) wu(job);
+  else await job;
+  return [];
 }
 
 async function updateBoundSessions(
@@ -1228,8 +1257,12 @@ app.openapi(
     },
     responses: {
       200: {
-        description: '更新後的請假紀錄',
-        content: { 'application/json': { schema: LeaveRequestSchema } },
+        description: '更新後的請假紀錄（改短拆掉了已處理的連續請假段時帶 brokenStreaks，R11）',
+        content: {
+          'application/json': {
+            schema: LeaveRequestSchema.extend({ brokenStreaks: BrokenStreaksSchema }),
+          },
+        },
       },
       400: { description: '參數錯誤' },
       404: { description: '找不到請假紀錄' },
@@ -1458,11 +1491,14 @@ app.openapi(
     }
 
     const studentName = existing.students?.name ?? '';
+    let brokenStreaks: Array<{ firstDay: string; lastDay: string }> = [];
 
     if (rangeChanged) {
       await queueLeaveNotice(c, id, studentName, addedSessionIds, released);
       // 只有變長才可能接出新的段；改短不重發（設計稿 §3）
       if (added.length > 0) await queueLeaveStreakCheck(c, studentId, nextWindow);
+      // 改短可能拆掉標過已處理的段（R11）：看原本那整段
+      if (removed.length > 0) brokenStreaks = await checkBrokenStreaks(c, studentId, previous);
 
       // 稽核沿用刪除／建立那兩條路徑的 action 名稱 —— 同一件事在稽核上要查得到同一個字，
       // 否則「這張假的出勤被動過幾次」得先知道有幾種說法
@@ -1532,7 +1568,7 @@ app.openapi(
       submitted_by_name: updated.ba_user?.name ?? null,
     };
 
-    return c.json(toLeaveResponse(row), 200);
+    return c.json({ ...toLeaveResponse(row), brokenStreaks }, 200);
   },
 );
 
@@ -1638,7 +1674,15 @@ app.openapi(
       }),
     },
     responses: {
-      204: { description: '已刪除' },
+      200: {
+        description: '已刪除；拆掉了標過已處理的連續請假段、而且刪的人有財務權限時帶那幾段（R11）',
+        content: {
+          'application/json': { schema: z.object({ brokenStreaks: BrokenStreaksSchema }) },
+        },
+      },
+      403: { description: '沒有這個分校的權限' },
+      404: { description: '找不到請假紀錄或學生' },
+      500: { description: '伺服器錯誤' },
     },
   }),
   async (c) => {
@@ -1725,9 +1769,11 @@ app.openapi(
     }
 
     await queueLeaveNotice(c, id, leave.students?.name ?? '', [], released);
+    // R11：刪完看有沒有拆掉標過已處理的段（看原本整張假的日期）
+    const brokenStreaks = await checkBrokenStreaks(c, studentId, window);
 
     if (plan.kind === 'truncate-bound') {
-      return new Response(null, { status: 204 });
+      return c.json({ brokenStreaks }, 200);
     }
 
     // truncate 模式且為進行中：保留過去，截斷今日起（沒綁定的假）。
@@ -1772,7 +1818,7 @@ app.openapi(
         );
       }
 
-      return new Response(null, { status: 204 });
+      return c.json({ brokenStreaks }, 200);
     }
 
     // 其他情況（full 模式、未開始、已結束）：完整刪除
@@ -1815,7 +1861,7 @@ app.openapi(
       );
     }
 
-    return new Response(null, { status: 204 });
+    return c.json({ brokenStreaks }, 200);
   },
 );
 

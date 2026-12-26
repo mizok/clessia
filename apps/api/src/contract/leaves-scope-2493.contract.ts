@@ -227,9 +227,9 @@ run('#2493 請假寫入看分校範圍', () => {
     expect(await exists(fx.lX)).toBe(true);
     expect((await call('none', 'DELETE', `/${fx.lA}?mode=full`)).status).toBe(403);
     expect(await exists(fx.lA)).toBe(true);
-    expect((await call('c1', 'DELETE', `/${fx.lA}?mode=full`)).status).toBe(204);
+    expect((await call('c1', 'DELETE', `/${fx.lA}?mode=full`)).status).toBe(200);
     expect(await exists(fx.lA)).toBe(false);
-    expect((await call('all', 'DELETE', `/${fx.lX}?mode=full`)).status).toBe(204);
+    expect((await call('all', 'DELETE', `/${fx.lX}?mode=full`)).status).toBe(200);
     expect(await exists(fx.lX)).toBe(false);
   });
 });
