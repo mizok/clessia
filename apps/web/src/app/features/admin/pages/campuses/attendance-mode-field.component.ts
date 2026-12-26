@@ -98,7 +98,8 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
     }
     <p class="m-0 mt-1 text-sm text-zinc-600" data-part="mode-help">
       日到班：學生在門口刷一次卡，當天所有的課都算到，不逐堂點名。<br />
-      隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。
+      隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。<br />
+      在這裡改完就算數，不用再按「儲存」。
     </p>
 
     <dialog
@@ -238,7 +239,8 @@ export class AttendanceModeFieldComponent {
         ? ['以前缺席扣掉的堂數不變。', ...left, '正在上的課和之後的課都要逐堂點名。']
         : ['以前缺席扣掉的堂數不變。', `${this.day(this.from())} 起要逐堂點名，在那之前照常刷卡。`];
     }
-    const cards = s.withoutCard > 0 ? [`還有 ${s.withoutCard} 位學生沒有到班卡。`] : [];
+    const cards =
+      s.withoutCard > 0 ? [`還有 ${s.withoutCard} 位學生沒有到班卡，要先發卡，不然會算缺席。`] : [];
     return now
       ? [...cards, ...left, '正在上的課也算刷卡，沒刷的算缺席。', '以前的課不變。']
       : [...cards, `${this.day(this.from())} 起刷卡，沒刷的算缺席。在那之前照常逐堂點名。`];

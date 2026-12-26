@@ -131,7 +131,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
     const t = setup({ ...PER, withoutCard: 12, remainingToday: 3 });
     t.press('改成日到班');
     expect(t.radios().map((r) => r.checked)).toEqual([false, true]);
-    expect(t.part('mode-effects')).toContain('還有 12 位學生沒有到班卡');
+    expect(t.part('mode-effects')).toContain('還有 12 位學生沒有到班卡，要先發卡');
     expect(t.part('mode-effects')).toContain('1/1 起刷卡');
     expect(t.part('mode-effects')).not.toContain('今天還有');
     t.pick(0);

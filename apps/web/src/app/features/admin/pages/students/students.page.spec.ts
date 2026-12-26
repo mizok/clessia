@@ -1443,7 +1443,7 @@ describe('StudentsPage', () => {
       ).toBe(true);
     });
 
-    it('到班卡（在「⋯」裡）：有列才出現；篩「還沒有卡」時那行多「為這 N 位發卡並列印」（#2621 C-11）', () => {
+    it('到班卡（在「⋯」裡）：有列才出現；篩「還沒有卡」時那行多「為這 N 位還沒有卡的學生發卡並列印」（#2621 C-11）', () => {
       const menu = () =>
         ((component as any).pageMenuItems() as Array<{ label?: string }>).map((i) => i.label);
       expect(menu()).not.toContain('列印到班卡 · 1 位');
@@ -1455,7 +1455,7 @@ describe('StudentsPage', () => {
       (component as any).onCardFilterChange('without');
       respond([row('a', '王一', 'J3', { hasActiveCard: false })]);
       expect(root().querySelector('[data-testid="issue-filtered"]')?.textContent?.trim()).toBe(
-        '為這 1 位發卡並列印',
+        '為這 1 位還沒有卡的學生發卡並列印',
       );
       // #3155：發卡要列印，手機砍
       expect(root().querySelector('[data-testid="issue-filtered"]')!.classList).toContain(
