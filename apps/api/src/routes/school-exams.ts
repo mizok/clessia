@@ -16,7 +16,12 @@ import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { getAuth } from '../lib/get-auth';
 import { loadDisplayName } from '../lib/display-name';
 import { buildSchoolClassSummary } from '../lib/exam-aggregates';
-import { isEnrolledOn } from '../lib/session-roster';
+import {
+  isEnrolledOn,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../lib/session-roster';
 const SchoolExamTypeSchema = z.enum(['term_exam', 'mock_exam', 'other']).openapi('SchoolExamType');
 const SchoolExamStatusSchema = z.enum(['active', 'closed']).openapi('SchoolExamStatus');
 
@@ -772,7 +777,7 @@ app.openapi(getRoute, async (c) => {
       .from('school_scores')
       .select(
         'id, student_id, subject_id, score, status, subjects(id, name), ' +
-          'cls:students(enrollments(class_id, status, effective_from, effective_to, classes(name, campus_id)))' +
+          `cls:students(enrollments(class_id, ${ENROLLMENT_RANGE_COLUMNS}, classes(name, campus_id)))` +
           (filtered ? ', filt:students!inner(grade, is_active)' : '') +
           (campusIds
             ? ', scope_campus:students!inner(enrollments!inner(classes!inner(campus_id)))'
@@ -869,11 +874,8 @@ function classSummary(
   examDay: string,
   campusIds: readonly string[] | null,
 ) {
-  type Enrollment = {
+  type Enrollment = EnrollmentRangeRow & {
     class_id: string;
-    status: string;
-    effective_from: string;
-    effective_to: string | null;
     classes: { name: string; campus_id: string | null } | null;
   };
   const classesByStudent = new Map<string, Array<{ classId: string; className: string }>>();
@@ -883,10 +885,7 @@ function classSummary(
     const cls = pickRelationFirst(row['cls'] as { enrollments?: Enrollment[] } | null);
     const seen = new Set<string>();
     const classes = (cls?.enrollments ?? []).flatMap((e) => {
-      const inDay = isEnrolledOn(
-        { effectiveFrom: e.effective_from, effectiveTo: e.effective_to },
-        examDay,
-      );
+      const inDay = isEnrolledOn(toEnrollmentRange(e), examDay);
       const inScope = !campusIds || campusIds.includes(e.classes?.campus_id ?? '');
       if (e.status === 'void' || !inDay || !inScope || seen.has(e.class_id)) return [];
       seen.add(e.class_id);
