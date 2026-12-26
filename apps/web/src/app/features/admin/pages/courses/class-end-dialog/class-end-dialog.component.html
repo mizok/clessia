@@ -58,6 +58,76 @@
             }
           </section>
 
+          @if (data.todayMeals.length > 0) {
+            <section class="flex flex-col gap-1" data-testid="end-today-meals">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">
+                今天訂了 {{ data.todayMeals.length }} 份餐，要取消哪幾份？
+              </h3>
+              <p class="m-0 text-sm text-zinc-600">
+                勾了的會取消、不收費。已經送來或吃了的不要勾。
+              </p>
+              <div class="flex flex-col">
+                @for (m of data.todayMeals; track m.mealId) {
+                  <label
+                    class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900"
+                  >
+                    <input
+                      type="checkbox"
+                      class="m-0 size-4 accent-zinc-900"
+                      [checked]="picked().has(m.mealId)"
+                      (change)="toggle(m.mealId)"
+                    />
+                    <span class="flex-1">{{ m.name }}</span>
+                  </label>
+                }
+              </div>
+            </section>
+          }
+
+          @if (data.trials.length > 0) {
+            <section class="flex flex-col gap-2" data-testid="end-trials">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">
+                {{ data.trials.length }} 位學生的試聽排在要取消的課
+              </h3>
+              <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
+                @for (t of data.trials; track t.requestId) {
+                  <li class="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span class="text-base font-semibold text-zinc-900">{{ t.name }}</span>
+                    <span class="text-sm text-zinc-600 tabular-nums">{{ days(t.dates) }}</span>
+                  </li>
+                }
+              </ul>
+              <p class="m-0 text-sm text-zinc-700">
+                試聽不會自動改期。請聯絡家長，再到「公開申請」重新安排或取消。
+              </p>
+            </section>
+          }
+
+          @if (data.requestCount > 0) {
+            <section class="flex flex-col gap-2" data-testid="end-requests">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">
+                還有 {{ data.requestCount }} 筆這班的報名申請沒處理
+              </h3>
+              @if (data.requests.length > 0) {
+                <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
+                  @for (r of data.requests; track r.id) {
+                    <li class="flex flex-wrap items-baseline justify-between gap-x-3">
+                      <span class="text-base font-semibold text-zinc-900">{{ r.name }}</span>
+                      @if (r.waitlist) {
+                        <span class="text-sm text-zinc-600">候補</span>
+                      }
+                    </li>
+                  }
+                </ul>
+                <p class="m-0 text-sm text-zinc-700">申請不會自動取消，請到「公開申請」處理。</p>
+              } @else {
+                <p class="m-0 text-sm text-zinc-700">
+                  申請不會自動取消，請有「學生管理」權限的人到「公開申請」處理。
+                </p>
+              }
+            </section>
+          }
+
           <section class="flex flex-col gap-2" data-testid="end-paid-after">
             <h3 class="m-0 text-md font-semibold text-zinc-700">
               @if (data.paidAfterCount === 0) {

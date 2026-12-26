@@ -334,6 +334,21 @@ export interface ClassEndPreview {
     /** 堂數制剩堂是 null */
     readonly paid: number | null;
   }[];
+  /** 停用時今天訂了的餐：勾了才取消 */
+  readonly todayMeals: readonly { readonly mealId: string; readonly name: string }[];
+  /** 排在會取消的課上的試聽：只列 */
+  readonly trials: readonly {
+    readonly requestId: string;
+    readonly name: string;
+    readonly dates: readonly string[];
+  }[];
+  /** 想報這班、還沒處理的申請：只列。沒有 manage_students 時是空的，只看 `requestCount` */
+  readonly requests: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly waitlist: boolean;
+  }[];
+  readonly requestCount: number;
   /** 有已繳之後的錢的人數；沒有 manage_finance 時 `paidAfter` 是空的，只看這個 */
   readonly paidAfterCount: number;
 }
@@ -520,7 +535,10 @@ export class ClassesService {
   }
 
   /** 一次做完：取消之後的課、結束報名、取消之後的餐，通知家長與財務 */
-  end(id: string, target: ClassEndTarget): Observable<{ data: ClassEndPreview }> {
+  end(
+    id: string,
+    target: ClassEndTarget & { readonly cancelMealIds?: readonly string[] },
+  ): Observable<{ data: ClassEndPreview }> {
     return this.http.post<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end`, target);
   }
 

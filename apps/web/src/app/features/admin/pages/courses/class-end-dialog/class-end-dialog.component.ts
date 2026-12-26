@@ -1,7 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { ClassesService, type ClassEndTarget } from '@core/classes.service';
+import { ClassesService, type ClassEndPreview, type ClassEndTarget } from '@core/classes.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
 /**
@@ -53,6 +53,12 @@ export type ClassEndDialogData =
        * 已繳的餐費不在這裡，跟學費一起列在 `paidAfter`
        */
       readonly meals: readonly (ClassEndStudent & { readonly count: number })[];
+      /** 停用時今天訂了的餐：預設不勾，勾了才取消（#3459） */
+      readonly todayMeals: ClassEndPreview['todayMeals'];
+      /** 只列、不動：排在會取消的課上的試聽、想報這班還沒處理的申請（沒有 manage_students 只看筆數） */
+      readonly trials: ClassEndPreview['trials'];
+      readonly requests: ClassEndPreview['requests'];
+      readonly requestCount: number;
       /**
        * 已繳結束日之後的學費、餐費、堂數制剩堂：不自動退，通知財務。
        * 沒有 manage_finance 的人拿到空陣列，只看 `paidAfterCount`（計畫席 12-26 裁 A）
@@ -108,6 +114,7 @@ export class ClassEndDialogComponent {
   protected readonly data = inject(DynamicDialogConfig).data as ClassEndDialogData;
 
   protected readonly day = day;
+  protected readonly days = (dates: readonly string[]) => dates.map((d) => day(d)).join('、');
   protected readonly money = money;
   protected readonly sum = sum;
 
@@ -117,7 +124,7 @@ export class ClassEndDialogComponent {
 
   /** restore：取消的課要不要排回來（預設排回來：改回去通常就是要照原本上） */
   protected readonly reschedule = signal(true);
-  /** reopen：勾了誰（預設都不勾，擁有者 12-25） */
+  /** reopen：勾了誰（預設都不勾，擁有者 12-25）；end：勾了今天哪幾份餐 */
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
 
   protected readonly title = computed(() => {
@@ -198,9 +205,11 @@ export class ClassEndDialogComponent {
 
   private end(classId: string, target: ClassEndTarget): void {
     if (this.saving()) return;
+    const cancelMealIds = [...this.picked()];
+    const body = cancelMealIds.length > 0 ? { ...target, cancelMealIds } : target;
     this.saving.set(true);
     this.error.set(null);
-    this.classesService.end(classId, target).subscribe({
+    this.classesService.end(classId, body).subscribe({
       next: () => {
         this.messageService.add({
           severity: 'success',

@@ -17,6 +17,7 @@ import {
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from './session-roster';
+import { getCurrentTaipeiDateString } from './taipei-date';
 import { waitUntilFrom } from './wait-until';
 import { ID_CHUNK } from './org-scope';
 import { type PushSlot, startsBeforeNextMorning } from './push-policy';
@@ -657,6 +658,7 @@ async function notifyParents(
 
 /**
  * 取消的餐那句（#3459）：「之後訂的 2 份便當（2/2、2/3）已取消，不會收費」；兩個孩子以上前面帶名字。
+ * 停用時連今天的一起取消，就不寫「之後」。
  * 只取消餐、沒有課被取消時，班級頁另外發一則（`mealOnlyNotices`），用同一句
  */
 export function mealSentence(
@@ -669,7 +671,8 @@ export function mealSentence(
     .map(([id, name]) => {
       const dates = meals.get(id)!;
       const who = kids.size > 1 ? name : '';
-      return `${who}之後訂的 ${dates.length} 份便當（${dates.map(shortDate).join('、')}）已取消，不會收費`;
+      const later = dates.includes(getCurrentTaipeiDateString()) ? '' : '之後';
+      return `${who}${later}訂的 ${dates.length} 份便當（${dates.map(shortDate).join('、')}）已取消，不會收費`;
     });
   return lines.join('；');
 }

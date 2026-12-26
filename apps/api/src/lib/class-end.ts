@@ -2,6 +2,7 @@ import type { Queryable } from './identity-sql';
 import { remainingSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
 /**
  * 班級提前結束／停用（R29，#3365，擁有者 12-25；設計計畫席 12-25 同意）。
@@ -14,6 +15,8 @@ import { ENROLLED_ON_SESSION_SQL } from './session-roster';
  *   結束日在未來：只收 effective_to，到那天照 R29 自然結束
  * - **餐**：結束日之後、這位學生**那天沒有別的課**的（R23；不分分校，同 #3429；別班在籍用 `ENROLLED_ON_SESSION_SQL`，同點名名單）。沒開進帳單的取消（ordered=false）；
  *   已開進帳單、已繳的跟學費一起算進 `paidAfter`，不自動退
+ * - **今天的餐**：停用時才列（改結束日的話今天照上課），行政勾了才取消；今天這班還有沒取消的課就不列（同退班，#3300）
+ * - **試聽、還沒處理的申請**：只列、不動。試聽＝會取消的那幾堂上的試聽生；申請＝家長 App 的待審核與候補、公開表單的新送進來與已聯絡
  * - **已繳之後的錢**：月繳那個月的月底晚於結束日、期繳那一期的最後一天晚於結束日的學費明細，
  *   照 #2962 分攤（淨收 × 這筆 ÷ 整張正項，不超過淨收）；作廢單、淨收 ≤ 0 的不算。
  *   堂數制還有剩堂的也列（`withPackRemaining`，「還剩 N 堂」，沒有金額 —— 沒有現成的堂數換錢，不另寫）
@@ -57,6 +60,20 @@ export interface ClassEndPreview {
     readonly enrollmentId: string;
     readonly name: string;
     readonly count: number;
+  }[];
+  /** 停用時今天訂了的餐，行政勾了才取消（#3459） */
+  readonly todayMeals: readonly { readonly mealId: string; readonly name: string }[];
+  /** 排在會取消的課上的試聽：只列 */
+  readonly trials: readonly {
+    readonly requestId: string;
+    readonly name: string;
+    readonly dates: readonly string[];
+  }[];
+  /** 想報這班、還沒處理的申請：只列 */
+  readonly requests: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly waitlist: boolean;
   }[];
   readonly paidAfter: readonly {
     readonly enrollmentId: string;
@@ -115,11 +132,10 @@ const BASE = `
             or (e.status = 'withdrawal' and e.effective_to > $3::date))
   ),
   -- R23：那天還有別的課（別班、有效報名、課沒取消）就不動那天的餐。
-  -- 只取消今天之後的：結束日在過去時，結束日到今天之間已經吃過的餐照收；當天的也不動（同 R48，計畫席 12-26）
-  after_meals as (
+  free_meals as (
     select m.id, m.student_id, m.invoice_item_id, m.unit_price, m.chargeable, m.meal_date
       from public.meal_records m
-     where m.org_id = $1::uuid and m.ordered and m.meal_date > greatest($3::date, $4::date)
+     where m.org_id = $1::uuid and m.ordered and m.meal_date >= $4::date
        and m.student_id in (select student_id from ending)
        -- 不分分校（同 #3429）：訂餐沒有記分校，別校那天有課的話那份餐可能是在那裡吃的
        and not exists (
@@ -129,6 +145,19 @@ const BASE = `
           where e.org_id = $1::uuid and e.student_id = m.student_id and e.class_id <> $2::uuid
             and s.session_date = m.meal_date and s.status <> 'cancelled'
             and ${ENROLLED_ON_SESSION_SQL})
+  ),
+  -- 自動取消的只有今天之後的：結束日在過去時，結束日到今天之間已經吃過的餐照收（計畫席 12-26）
+  after_meals as (
+    select * from free_meals where meal_date > greatest($3::date, $4::date)
+  ),
+  -- 當天的不自動動（同 R48），停用時列給行政勾；這班今天有課留著（已開始或上完）就不列
+  today_meals as (
+    select f.* from free_meals f
+     where $6::boolean and f.meal_date = $4::date and f.invoice_item_id is null
+       and not exists (
+         select 1 from public.sessions s
+          where s.org_id = $1::uuid and s.class_id = $2::uuid and s.session_date = $4::date
+            and s.status <> 'cancelled' and s.id not in (select id from target_sessions))
   ),
   inv as (
     select i.id,
@@ -189,11 +218,35 @@ export async function previewClassEnd(
                           from after_meals m join ending e on e.student_id = m.student_id
                          where m.invoice_item_id is null
                          group by e.student_id, e.name) t), '[]') as meals,
+            coalesce((select json_agg(json_build_object('mealId', t.id, 'name', st.name) order by st.name, t.id)
+                        from today_meals t join public.students st on st.id = t.student_id), '[]') as today_meals,
+            coalesce((select json_agg(x order by x->>'name') from (
+                        select json_build_object('requestId', tr.id, 'name', st.name,
+                                                 'dates', json_agg(distinct s.session_date)) as x
+                          from target_sessions s
+                          join public.trial_sessions ts on ts.session_id = s.id
+                          join public.trial_requests tr on tr.id = ts.trial_request_id
+                          join public.students st on st.id = tr.student_id
+                         where tr.org_id = $1::uuid and tr.status::text = any($7::text[])
+                         group by tr.id, st.name) t), '[]') as trials,
+            coalesce((select json_agg(json_build_object('id', r.id, 'name', r.name, 'waitlist', r.waitlist)
+                                      order by r.created_at, r.id) from (
+                        select er.id, st.name, er.status = 'waitlist' as waitlist, er.created_at
+                          from public.enrollment_requests er join public.students st on st.id = er.student_id
+                         where er.org_id = $1::uuid and er.class_id = $2::uuid
+                           and er.status in ('pending', 'waitlist')
+                        union all
+                        select pa.id, pa.student_name, bool_or(t.is_waitlist), pa.created_at
+                          from public.public_applications pa
+                          join public.public_application_targets t on t.application_id = pa.id
+                         where pa.org_id = $1::uuid and t.class_id = $2::uuid
+                           and pa.status in ('new', 'contacted')
+                         group by pa.id) r), '[]') as requests,
             coalesce((select json_agg(json_build_object('enrollmentId', enrollment_id, 'name', name,
                                                         'label', label, 'paid', paid)
                                       order by name, sort_date)
                         from paid_items where paid > 0), '[]') as paid_after`,
-    params(input),
+    [...params(input), [...TRIAL_ROSTER_STATUSES]],
   );
   const row = rows[0] as
     | {
@@ -207,6 +260,9 @@ export async function previewClassEnd(
         sessions: ClassEndPreview['sessions'];
         ending: ClassEndPreview['ending'];
         meals: ClassEndPreview['meals'];
+        today_meals: ClassEndPreview['todayMeals'];
+        trials: ClassEndPreview['trials'];
+        requests: ClassEndPreview['requests'];
         paid_after: ClassEndPreview['paidAfter'];
       }
     | undefined;
@@ -221,6 +277,9 @@ export async function previewClassEnd(
     sessions: row.sessions,
     ending: row.ending,
     meals: row.meals,
+    todayMeals: row.today_meals,
+    trials: row.trials,
+    requests: row.requests,
     paidAfter: row.paid_after,
   };
 }
@@ -236,6 +295,8 @@ export async function applyClassEnd(
     readonly reason: string;
     readonly batchId: string;
     readonly actorName: string | null;
+    /** 行政勾了要取消的今天的餐；不在 `today_meals` 裡的（已開進帳單、別班的）不動 */
+    readonly cancelMealIds?: readonly string[];
   },
 ): Promise<
   | {
@@ -297,11 +358,12 @@ export async function applyClassEnd(
   const { rows: meals } = await db.query(
     `with ${BASE}
      update public.meal_records m set ordered = false, cancelled_batch_id = $7::uuid
-      where m.org_id = $1::uuid and m.id in (select id from after_meals where invoice_item_id is null)
+      where m.org_id = $1::uuid and (m.id in (select id from after_meals where invoice_item_id is null)
+             or m.id in (select id from today_meals where id = any($8::uuid[])))
         -- 等鎖期間剛開進帳單的不動（R5）：列鎖之後只重查這幾個直接條件
         and m.invoice_item_id is null and m.ordered
      returning m.student_id::text as student_id, m.meal_date::text as meal_date`,
-    [...params(resolved), input.batchId],
+    [...params(resolved), input.batchId, [...(input.cancelMealIds ?? [])]],
   );
 
   const { rows: cancelled } = await db.query(

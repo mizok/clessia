@@ -3654,6 +3654,15 @@ const ClassEndPreviewSchema = z
     }),
     ending: z.array(z.object({ enrollmentId: z.string(), name: z.string() })),
     meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
+    /** 停用時今天訂了的餐：送出時帶 `cancelMealIds` 才取消（#3459） */
+    todayMeals: z.array(z.object({ mealId: z.string(), name: z.string() })),
+    /** 排在會取消的課上的試聽：只列、不動 */
+    trials: z.array(
+      z.object({ requestId: z.string(), name: z.string(), dates: z.array(z.string()) }),
+    ),
+    /** 想報這班、還沒處理的申請：只列、不動。姓名只給有 manage_students 的人（同公開申請頁）；沒有的只看 `requestCount` */
+    requests: z.array(z.object({ id: z.string(), name: z.string(), waitlist: z.boolean() })),
+    requestCount: z.number(),
     /** 姓名與金額只給有 manage_finance 的人（計畫席 12-26 裁 A）；沒有的是空陣列，只看 `paidAfterCount` */
     paidAfter: z.array(
       z.object({
@@ -3690,7 +3699,7 @@ function classEndInput(
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
-const classEndPublic = (p: ClassEndPreview, canSeeMoney: boolean) => ({
+const classEndPublic = (p: ClassEndPreview, permissions: readonly string[]) => ({
   endDate: p.endDate,
   className: p.className,
   campusName: p.campusName,
@@ -3698,7 +3707,11 @@ const classEndPublic = (p: ClassEndPreview, canSeeMoney: boolean) => ({
   sessions: { ...p.sessions },
   ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
   meals: [...p.meals],
-  paidAfter: canSeeMoney ? [...p.paidAfter] : [],
+  todayMeals: [...p.todayMeals],
+  trials: p.trials.map((t) => ({ ...t, dates: [...t.dates] })),
+  requests: hasPermission(permissions, 'manage_students') ? [...p.requests] : [],
+  requestCount: p.requests.length,
+  paidAfter: hasPermission(permissions, 'manage_finance') ? [...p.paidAfter] : [],
   paidAfterCount: new Set(p.paidAfter.map((x) => x.enrollmentId)).size,
 });
 
@@ -3739,8 +3752,7 @@ app.openapi(
     const found = await previewClassEnd(pool, input);
     if (typeof found === 'string') return classEndFailed(c, found);
     const preview = await withPackRemaining(pool, input, found);
-    const canSeeMoney = hasPermission(c.get('permissions') ?? [], 'manage_finance');
-    return c.json({ data: classEndPublic(preview, canSeeMoney) }, 200);
+    return c.json({ data: classEndPublic(preview, c.get('permissions') ?? []) }, 200);
   },
 );
 
@@ -3759,6 +3771,8 @@ app.openapi(
           'application/json': {
             schema: ClassEndQuerySchema.extend({
               deactivate: z.boolean().optional(),
+              /** 停用時行政勾了要取消的今天的餐（預覽的 `todayMeals`） */
+              cancelMealIds: z.array(DbUuidSchema).max(500).optional(),
             }),
           },
         },
@@ -3797,7 +3811,14 @@ app.openapi(
     const batchId = crypto.randomUUID();
     const actorName = await loadDisplayName(supabase, orgId, userId);
     const done = await withTx(pool, (db) =>
-      applyClassEnd(db, { ...input, userId, reason, batchId, actorName }),
+      applyClassEnd(db, {
+        ...input,
+        userId,
+        reason,
+        batchId,
+        actorName,
+        cancelMealIds: body.cancelMealIds ?? [],
+      }),
     ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
     if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
     if (typeof done === 'string') return classEndFailed(c, done);
@@ -3900,7 +3921,7 @@ app.openapi(
           deactivate: input.deactivate,
           cancelledSessions: sessionIds.length,
           endedEnrollments: preview.ending.length,
-          cancelledMeals: preview.meals.reduce((n, m) => n + m.count, 0),
+          cancelledMeals: [...cancelledMeals.values()].reduce((n, dates) => n + dates.length, 0),
           paidAfter: preview.paidAfter.length,
           batchId,
         },
@@ -3910,7 +3931,7 @@ app.openapi(
 
     return c.json(
       {
-        data: classEndPublic(preview, hasPermission(c.get('permissions') ?? [], 'manage_finance')),
+        data: classEndPublic(preview, c.get('permissions') ?? []),
       },
       200,
     );

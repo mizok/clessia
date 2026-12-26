@@ -24,6 +24,10 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       { enrollmentId: 'e2', name: '李品妍' },
     ],
     meals: [{ enrollmentId: 'e1', name: '王子睿', count: 3 }],
+    todayMeals: [],
+    trials: [],
+    requests: [],
+    requestCount: 0,
     paidAfter: [
       { enrollmentId: 'e1', name: '王子睿', label: '2 月學費', paid: 1500 },
       { enrollmentId: 'e1', name: '王子睿', label: '1 月餐費', paid: 240 },
@@ -130,6 +134,67 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     submit();
     expect(end).toHaveBeenCalledWith('k1', { deactivate: true });
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '班級已停用' }));
+  });
+
+  it('今天的餐：列出名字、預設都不勾；勾了的才送出去取消（#3459）', () => {
+    const { el, submit, end, text } = setup({
+      ...base,
+      via: 'deactivate',
+      todayMeals: [
+        { mealId: 'm1', name: '王子睿' },
+        { mealId: 'm2', name: '李品妍' },
+      ],
+    });
+    expect(text('end-today-meals')).toContain('今天訂了 2 份餐，要取消哪幾份？');
+    expect(text('end-today-meals')).toContain('已經送來或吃了的不要勾');
+    const boxes = [
+      ...el.querySelectorAll<HTMLInputElement>('[data-testid="end-today-meals"] input'),
+    ];
+    expect(boxes.map((b) => b.checked)).toEqual([false, false]);
+    boxes[1]!.click();
+    submit();
+    expect(end).toHaveBeenCalledWith('k1', { deactivate: true, cancelMealIds: ['m2'] });
+  });
+
+  it('今天的餐都不勾：送出不帶餐', () => {
+    const { submit, end } = setup({
+      ...base,
+      via: 'deactivate',
+      todayMeals: [{ mealId: 'm1', name: '王子睿' }],
+    });
+    submit();
+    expect(end).toHaveBeenCalledWith('k1', { deactivate: true });
+  });
+
+  it('試聽、還沒處理的申請：列名字，寫明不會自動處理、去哪裡處理（#3459）', () => {
+    const { text } = setup({
+      ...base,
+      trials: [{ requestId: 't1', name: '陳小安', dates: ['2027-01-18', '2027-01-20'] }],
+      requests: [
+        { id: 'r1', name: '林小樂', waitlist: false },
+        { id: 'r2', name: '張小宇', waitlist: true },
+      ],
+      requestCount: 2,
+    });
+    expect(text('end-trials')).toContain('1 位學生的試聽排在要取消的課');
+    expect(text('end-trials')).toContain('陳小安1/18（一）、1/20（三）');
+    expect(text('end-trials')).toContain('試聽不會自動改期');
+    expect(text('end-requests')).toContain('還有 2 筆這班的報名申請沒處理');
+    expect(text('end-requests')).toMatch(/林小樂\s*張小宇\s*候補/);
+    expect(text('end-requests')).toContain('申請不會自動取消，請到「公開申請」處理');
+  });
+
+  it('沒有 manage_students：申請只寫筆數，不列名字', () => {
+    const { text } = setup({ ...base, requests: [], requestCount: 2 });
+    expect(text('end-requests')).toContain('還有 2 筆這班的報名申請沒處理');
+    expect(text('end-requests')).toContain('請有「學生管理」權限的人到「公開申請」處理');
+  });
+
+  it('沒有今天的餐、試聽、申請：那三段不出現', () => {
+    const { text } = setup();
+    expect(text('end-today-meals')).toBeUndefined();
+    expect(text('end-trials')).toBeUndefined();
+    expect(text('end-requests')).toBeUndefined();
   });
 
   it('失敗：視窗不關，寫出原因；可以再按一次', () => {
