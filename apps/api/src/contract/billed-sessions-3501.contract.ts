@@ -251,14 +251,21 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect(await billed(r.enrollmentId)).toEqual([{ amount: 1500, sessions: 2, fresh: true }]);
   });
 
-  it('排到的那天以前不補：9/28 放假沒排是 11 堂；班結束日之後不補；時段換了照那天有效的；全部排好的不變', async () => {
-    const holiday = await klass(SEP.slice(0, 3));
-    await q("update classes set sessions_through = '2026-09-30' where id = $1", [holiday]);
-    // 11 堂中 8 堂
-    expect((await preview(holiday, '2026-10-01')).amount).toBe(10909);
-    // 班 10/31 結束：9 月 4 堂＋10 月 4 堂
-    expect((await preview(await klass(SEP, '2026-10-31'), '2026-10-01')).amount).toBe(7500);
-    // 11/1 起改成一週兩次：4＋4＋8，10/1 起 12 堂
+  // 以下五則對應討論席定的五條邊界（#3501 issuecomment-8100364988）
+  it('邊界 1：只補還沒排到的日子 —— 整期排好、排到一半，10/1 插班都是 12 堂中 8 堂', async () => {
+    const rest = ['10-05', '10-12', '10-19', '10-26', '11-02', '11-09', '11-16', '11-23'].map(
+      (d) => `2026-${d}`,
+    );
+    for (const dates of [
+      [...SEP, ...rest],
+      [...SEP, ...rest.slice(0, 5)],
+    ]) {
+      expect(await preview(await klass(dates), '2026-10-01')).toMatchObject({
+        amount: 10000,
+        note: expect.stringContaining('這期 12 堂中上 8 堂'),
+      });
+    }
+    // 還沒排到的日子照那天有效的時段：11/1 起一週兩次 → 4＋4＋8，10/1 起 12 堂
     const twice = await klass(SEP);
     await q(
       `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
@@ -266,13 +273,56 @@ run('開帳時記下堂數與時間（#3501）', () => {
       [twice],
     );
     expect((await preview(twice, '2026-10-01')).amount).toBe(11250);
-    const full = await klass([
-      ...SEP,
-      ...['10-05', '10-12', '10-19', '10-26', '11-02', '11-09', '11-16', '11-23'].map(
-        (d) => `2026-${d}`,
-      ),
+  });
+
+  it('邊界 2：已排的範圍以實際課堂為準 —— 停課那堂不多補一堂，刪掉的（含最後一堂）不補回來', async () => {
+    const c = await klass(SEP);
+    await q("update classes set sessions_through = '2026-09-30' where id = $1", [c]);
+    const [off] = await q<{ id: string }>(
+      `update sessions set status = 'cancelled' where class_id = $1 and session_date = '2026-09-21'
+       returning id`,
+      [c],
+    );
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source)
+       values ($1, $2, 'cancellation', 'single')`,
+      [ctx.orgId, off!.id],
+    );
+    // 停課留在分母，還是 12 堂
+    expect((await preview(c, '2026-10-01')).amount).toBe(10000);
+    await q(
+      "delete from sessions where class_id = $1 and session_date in ('2026-09-14', '2026-09-28')",
+      [c],
+    );
+    expect(await preview(c, '2026-10-01')).toMatchObject({
+      amount: 12000,
+      note: expect.stringContaining('這期 10 堂中上 8 堂'),
+    });
+  });
+
+  it('邊界 3：產生課堂時排除的放假日不算 —— 9/28 放假，11 堂中 8 堂', async () => {
+    const c = await klass(SEP.slice(0, 3));
+    await q("update classes set sessions_through = '2026-09-30' where id = $1", [c]);
+    expect((await preview(c, '2026-10-01')).amount).toBe(10909);
+  });
+
+  it('邊界 4：班級結束日之後不算 —— 10/31 結束，8 堂中 4 堂', async () => {
+    expect((await preview(await klass(SEP, '2026-10-31'), '2026-10-01')).amount).toBe(7500);
+  });
+
+  it('邊界 5：分子分母同一份堂數 —— 補的課兩邊都進，插班前後兩段加起來等於整期', async () => {
+    const c = await klass(SEP.slice(0, 2));
+    const parts = [
+      await enroll(c, '2026-09-07', { to: '2026-10-11' }),
+      await enroll(c, '2026-10-12'),
+    ];
+    // 10/5 以前 5 堂、10/12 起 7 堂，分母都是 12
+    expect(await billed(parts[0]!.enrollmentId)).toEqual([
+      { amount: 6250, sessions: 5, fresh: true },
     ]);
-    expect((await preview(full, '2026-10-01')).amount).toBe(10000);
+    expect(await billed(parts[1]!.enrollmentId)).toEqual([
+      { amount: 8750, sessions: 7, fresh: true },
+    ]);
   });
 
   it('最後一堂調到下個月：照原本那天看排到哪個月，10 月照補', async () => {
