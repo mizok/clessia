@@ -22,27 +22,27 @@
             </h3>
             @if (data.sessions.count > 0) {
               <p class="m-0 text-sm text-zinc-600">
-                {{ day(data.sessions.first!) }}到{{
-                  day(data.sessions.last!)
-                }}，都還沒開始。已經上過的課不動。
+                {{ day(data.sessions.first!) }}到
+                {{ day(data.sessions.last!) }}，都還沒開始。已經上過的課不動。
               </p>
               @if (data.unscheduled.count > 0) {
                 <p class="m-0 text-sm text-zinc-600">
                   另外 {{ data.unscheduled.count }} 堂還沒排、也不上了：{{
                     day(data.unscheduled.first!)
-                  }}到{{ day(data.unscheduled.last!) }}。
+                  }}到 {{ day(data.unscheduled.last!) }}。
                 </p>
               }
             } @else if (data.unscheduled.count > 0) {
               <p class="m-0 text-sm text-zinc-600">
-                照上課時段，{{ day(data.unscheduled.first!) }}到{{
-                  day(data.unscheduled.last!)
-                }}本來有課，但還沒產生。
+                照上課時段，{{ day(data.unscheduled.first!) }}到
+                {{ day(data.unscheduled.last!) }}本來有課，但還沒產生。
               </p>
             }
             @if (data.missedDates.length > 0) {
               <p class="m-0 text-sm text-warning-800" data-testid="end-missed">
-                照上課時段，{{ days(data.missedDates) }}有課，但沒有排。
+                {{
+                  days(data.missedDates)
+                }}照上課時段有課，但還沒排。要上的話，先關掉這個視窗，用「產生課堂」排好再來結束；不上就不用處理，沒排的課不算進堂數。
               </p>
             }
           </section>
@@ -225,7 +225,7 @@
                 之前取消的 {{ data.cancelled.count }} 堂要排回來嗎？
               </h3>
               <p class="m-0 text-sm text-zinc-600">
-                {{ day(data.cancelled.first) }}到{{ day(data.cancelled.last) }}。
+                {{ day(data.cancelled.first) }}到 {{ day(data.cancelled.last) }}。
               </p>
               <div
                 class="flex flex-wrap gap-2"

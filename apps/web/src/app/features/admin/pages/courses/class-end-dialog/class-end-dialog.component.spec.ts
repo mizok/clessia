@@ -116,8 +116,10 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       missedDates: ['2027-01-11', '2027-01-12'],
     });
     expect(text('end-sessions')).toContain('取消 4 堂課');
-    expect(text('end-sessions')).toContain('另外 8 堂還沒排、也不上了：2/1（一）到3/22（一）。');
-    expect(text('end-missed')).toBe('照上課時段，1/11（一）、1/12（二）有課，但沒有排。');
+    expect(text('end-sessions')).toContain('另外 8 堂還沒排、也不上了：2/1（一）到 3/22（一）。');
+    expect(text('end-missed')).toBe(
+      '1/11（一）、1/12（二）照上課時段有課，但還沒排。要上的話，先關掉這個視窗，用「產生課堂」排好再來結束；不上就不用處理，沒排的課不算進堂數。',
+    );
   });
 
   it('沒有課被取消、但還有沒排的：寫還沒排的也不上了，首句與成功提示都寫通知家長（#3404）', () => {
