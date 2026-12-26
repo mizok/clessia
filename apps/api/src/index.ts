@@ -43,7 +43,6 @@ import reportsRoute from './routes/reports';
 import leaveStreaksRoute from './routes/leave-streaks';
 import { isPubliclyBlockedAuthPath } from './lib/auth-paths';
 import { SEND_ONLY_CRON } from './lib/push-policy';
-import campusAttendanceModeRoute from './routes/campus-attendance-mode';
 import campusesRoute from './routes/campuses';
 import schoolsRoute from './routes/schools';
 import coursesRoute from './routes/courses';
@@ -457,7 +456,6 @@ function mount(
 mount('/api/me', meRoute, ME_ROLES);
 mount('/api/courses', coursesRoute, ADMIN_ONLY, { write: 'manage_courses' });
 mount('/api/campuses', campusesRoute, ADMIN_ONLY);
-mount('/api/campuses', campusAttendanceModeRoute, ADMIN_ONLY);
 mount('/api/schools', schoolsRoute, ADMIN_ONLY, { write: 'manage_courses' });
 // 只擋寫、不擋讀是刻意的（#1059）：人員管理「頁」要 manage_staff（前端 permissionGuard），
 // 但排課指派、代課、人員挑選器都要讀人員清單。改成 { all } 之前先把挑選器換成精簡端點。
