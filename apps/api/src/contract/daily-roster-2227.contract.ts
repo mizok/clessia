@@ -91,7 +91,7 @@ run('#2227 第 2 張：今天有課的在籍學生在 DB 端篩（作業台日�
     )[0]!.id;
     [fx.campusA, fx.campusB] = (
       await q<{ id: string }>(
-        "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'daily_checkin'), ($1, 'B 校', 'daily_checkin') returning id",
+        "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{(2000-01-01 00:00+08,)}'), ($1, 'B 校', '{(2000-01-01 00:00+08,)}') returning id",
         [ctx.orgId],
       )
     ).map((r) => r.id) as [string, string];

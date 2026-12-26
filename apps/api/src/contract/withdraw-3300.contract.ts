@@ -189,7 +189,7 @@ run('退班結算（#3300）', () => {
       ctx.orgId,
     ]);
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     fx.course = await one(

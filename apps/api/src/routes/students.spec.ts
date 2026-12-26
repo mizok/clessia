@@ -182,7 +182,7 @@ describe('GET /api/students —— 退班報名仍算分校歸屬，但不算在
             id: 'c-1',
             name: '國一數學A',
             campus_id: 'campus-1',
-            campuses: { name: '中正分校' },
+            campuses: { name: '中正分校', card_periods: '{}' },
           },
         },
         {
@@ -192,7 +192,7 @@ describe('GET /api/students —— 退班報名仍算分校歸屬，但不算在
             id: 'c-2',
             name: '國一英文B',
             campus_id: 'campus-2',
-            campuses: { name: '大安分校' },
+            campuses: { name: '大安分校', card_periods: '{}' },
           },
         },
       ],

@@ -10,6 +10,7 @@
  * `contract/session-summary-2227.contract.ts` 對真 Postgres 驗。認不得的語句直接丟錯。
  */
 
+import { attendanceModes, parseCardPeriods } from '../lib/attendance-mode';
 import { LEAVE_WINDOW_COLUMNS } from '../lib/leave-covers-session';
 import { ENROLLED_STATUSES } from '../lib/session-roster';
 import { SESSION_SUMMARY_SELECT } from '../lib/session-summary';
@@ -28,6 +29,14 @@ interface SupabaseLike {
 }
 
 type Row = Record<string, unknown>;
+
+/** 那天結束時是哪一種（同 `dayModeSql`）；讀不到分校是 null */
+const dayModeOf = (campus: Row | null, date: string) =>
+  campus
+    ? attendanceModes(
+        new Map([['c', parseCardPeriods((campus['card_periods'] as string | undefined) ?? '{}')]]),
+      ).ofSession('c', { date, endTime: null })
+    : null;
 
 export function restBackedSummaryPool(client: SupabaseLike) {
   const from = (table: string) => client.from(table) as Chain;
@@ -109,7 +118,7 @@ export function restBackedSummaryPool(client: SupabaseLike) {
           null) as Row | null;
       const campus = singleCampus
         ? await single(
-            from('campuses')['select']!('attendance_mode')['eq']!('id', singleCampus)['eq']!(
+            from('campuses')['select']!('card_periods')['eq']!('id', singleCampus)['eq']!(
               'org_id',
               orgId,
             ),
@@ -126,17 +135,17 @@ export function restBackedSummaryPool(client: SupabaseLike) {
           classIds.length > 0 ? classIds : ['00000000-0000-0000-0000-000000000000'],
         );
       const sessions = await settle(q);
-      let cq = from('campuses')['select']!('id, attendance_mode')['eq']!('org_id', orgId);
+      let cq = from('campuses')['select']!('id, card_periods')['eq']!('org_id', orgId);
       if (campusIds) cq = cq['in']!('id', campusIds);
       const campuses = ((await settle(cq)) as Row[] | null) ?? [];
       return {
         rows: [
           {
             result: {
-              campusMode: campus?.['attendance_mode'] ?? null,
+              campusMode: dayModeOf(campus, date),
               campuses: campuses.map((ca) => ({
                 id: ca['id'],
-                mode: ca['attendance_mode'] ?? null,
+                mode: dayModeOf(ca, date),
               })),
               sessions,
             },
@@ -188,7 +197,7 @@ export function restBackedSummaryPool(client: SupabaseLike) {
         string[] | null,
         string | null,
       ];
-      // 同 `resolveAttendanceMode`：`.maybeSingle()` 回單一物件
+      // `.maybeSingle()` 回單一物件
       const single = async (q: Chain) => {
         const { data, error } = await (q['maybeSingle']!() as unknown as PromiseLike<{
           data: Row | null;
@@ -199,13 +208,13 @@ export function restBackedSummaryPool(client: SupabaseLike) {
       };
       const campus = singleCampus
         ? await single(
-            from('campuses')['select']!('attendance_mode')['eq']!('id', singleCampus)['eq']!(
+            from('campuses')['select']!('card_periods')['eq']!('id', singleCampus)['eq']!(
               'org_id',
               orgId,
             ),
           )
         : null;
-      let cq = from('campuses')['select']!('id, attendance_mode')['eq']!('org_id', orgId);
+      let cq = from('campuses')['select']!('id, card_periods')['eq']!('org_id', orgId);
       if (campusIds) cq = cq['in']!('id', campusIds);
       const campuses = ((await settle(cq)) as Row[] | null) ?? [];
       let q = from('sessions')['select']!(SESSION_SUMMARY_SELECT)['eq']!('org_id', orgId)['eq']!(
@@ -217,10 +226,10 @@ export function restBackedSummaryPool(client: SupabaseLike) {
         rows: [
           {
             result: {
-              campusMode: campus?.['attendance_mode'] ?? null,
+              campusMode: dayModeOf(campus, date),
               campuses: campuses.map((ca) => ({
                 id: ca['id'],
-                mode: ca['attendance_mode'] ?? null,
+                mode: dayModeOf(ca, date),
               })),
               sessions: await settle(q),
             },

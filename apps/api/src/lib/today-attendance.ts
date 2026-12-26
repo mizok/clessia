@@ -1,3 +1,4 @@
+import { DAILY_SESSION_SQL } from './attendance-mode';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
@@ -97,6 +98,8 @@ export interface DailyAttendanceScope {
 /**
  * `loadDailyAttendance` 的原料，一支 SQL（#1595 P2 ①）。$1 org、$2 日期、$3 分校（null＝不篩、空陣列＝零筆）、
  * $4 班（只給老師；null＝不篩）。每張表都帶 `org_id = $1`（c1）。
+ * 只收刷卡的課（看下課時刻，#3493）：切換那天，隨堂點名的課沒點不是「該到沒到」。
+ * ponytail: 同一班切換那天前後各有一堂時，「第一堂」可能寫到前面那堂隨堂的
  * 形狀照原本三支 REST 的 select：在籍 `students(name, grade)`、請假帶 `leave_request_sessions(session_id, sessions(session_date))`。
  */
 export const DAILY_ATTENDANCE_SQL = `
@@ -109,11 +112,13 @@ select json_build_object(
     from public.enrollments e
     join public.students st on st.id = e.student_id and st.org_id = $1 and st.is_active
     join public.classes c on c.id = e.class_id and c.org_id = $1
+    join public.campuses ca on ca.id = c.campus_id and ca.org_id = $1
     where e.org_id = $1
       and exists (
         select 1 from public.sessions s
         where s.class_id = e.class_id and s.org_id = $1
           and s.session_date = $2::date and s.status <> 'cancelled'
+          and ${DAILY_SESSION_SQL}
           and ${ENROLLED_ON_SESSION_SQL}
       )
       and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
@@ -132,7 +137,9 @@ select json_build_object(
       and s.session_date = $2::date and s.status <> 'cancelled'
     join public.students st on st.id = tr.student_id and st.org_id = $1 and st.is_active
     join public.classes c on c.id = s.class_id and c.org_id = $1
-    where ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
+    join public.campuses ca on ca.id = c.campus_id and ca.org_id = $1
+    where ${DAILY_SESSION_SQL}
+      and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
       and ($4::uuid[] is null or s.class_id = any($4::uuid[]))
   ), '[]'::json),
   'checkins', coalesce((
@@ -147,8 +154,10 @@ select json_build_object(
     select json_agg(distinct ar.student_id)
     from public.sessions s
     join public.classes c on c.id = s.class_id and c.org_id = $1
+    join public.campuses ca on ca.id = c.campus_id and ca.org_id = $1
     join public.attendance_records ar on ar.event_id = s.event_id and ar.org_id = $1
     where s.org_id = $1 and s.session_date = $2::date and s.status <> 'cancelled'
+      and ${DAILY_SESSION_SQL}
       and ar.status = 'present'
       and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
       and ($4::uuid[] is null or s.class_id = any($4::uuid[]))

@@ -1,7 +1,9 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DAILY_SESSION_SQL, loadAttendanceModes } from '../lib/attendance-mode';
 import { createChildDb } from '../lib/child-db';
+import { pastSessionSql } from '../lib/class-past-sessions';
 import { PERMISSIONS } from '../lib/permissions';
 import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -79,10 +81,10 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       [],
     );
     const campus = (name: string) =>
-      one("insert into campuses (org_id, name, attendance_mode) values ($1, $2, 'daily_checkin')", [
-        ctx.orgId,
-        name,
-      ]);
+      one(
+        "insert into campuses (org_id, name, card_periods) values ($1, $2, '{(2000-01-01 00:00+08,)}')",
+        [ctx.orgId, name],
+      );
     fx.campus = await campus('本校');
     fx.other = await campus('別校');
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
@@ -131,7 +133,9 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
 
   beforeEach(async () => {
     await clear();
-    await q("update campuses set attendance_mode = 'daily_checkin' where id = $1", [fx.campus]);
+    await q("update campuses set card_periods = '{(2000-01-01 00:00+08,)}' where id = $1", [
+      fx.campus,
+    ]);
     await q(
       "update enrollments set status = 'active', effective_from = '2026-01-01', effective_to = null where id = $1",
       [fx.enrollment],
@@ -496,7 +500,102 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect(await deducted()).toBe(0);
     await q("update enrollments set effective_from = '2026-01-01' where id = $1", [fx.enrollment]);
 
-    await q("update campuses set attendance_mode = 'per_session' where id = $1", [fx.campus]);
+    await q("update campuses set card_periods = '{}' where id = $1", [fx.campus]);
     expect(await everywhere()).toMatchObject({ deducted: 0, page: 'untaken', parent: null });
+  });
+
+  // #3493：切換過的分校，每堂課照自己的下課時刻（這裡是 18:00–19:30）落在哪一段
+  describe('分校切換過點名方式（#3493）', () => {
+    const at = (time: string) => `"${day} ${time}+08"`;
+    const setPeriods = (periods: string) =>
+      q('update campuses set card_periods = $2 where id = $1', [fx.campus, periods]);
+    const until = (time: string) => `{("2000-01-01 00:00+08",${at(time)}]}`;
+    const since = (time: string) => `{(${at(time)},)}`;
+
+    /** 未點名清單（兩支端點）、課堂列表、刪班保護怎麼看這堂 */
+    const lists = async () => {
+      const range = `attendanceTaken=false&endedOnly=true&campusId=${fx.campus}`;
+      const attendance = await get<{ data: Array<{ sessionId: string }>; meta: { total: number } }>(
+        `/api/attendance/sessions?${range}&dateFrom=${day}&dateTo=${day}`,
+      );
+      const schedule = await get<{ data: Array<{ id: string }>; meta: { total: number } }>(
+        `/api/sessions?${range}&from=${day}&to=${day}`,
+      );
+      const all = await get<{ data: Array<{ attendanceMode: string }> }>(
+        `/api/attendance/sessions?dateFrom=${day}&dateTo=${day}&campusId=${fx.campus}`,
+      );
+      const [past] = await q<{ past: boolean }>(
+        `select ${pastSessionSql('$2::date')} as past from sessions s where s.id = $1`,
+        [sessionId, addDaysToDateString(day, 2)],
+      );
+      return {
+        untaken: [attendance.meta.total, schedule.meta.total],
+        mode: all.data.map((s) => s.attendanceMode),
+        past: past!.past,
+      };
+    };
+
+    const DAILY = [
+      { deducted: 1, page: 'absent', parent: 'no_checkin', remind: [] },
+      { untaken: [0, 0], mode: ['daily_checkin'], past: true },
+    ];
+    const PER_SESSION = [
+      { deducted: 0, page: 'untaken', parent: null, remind: [] },
+      { untaken: [1, 1], mode: ['per_session'], past: false },
+    ];
+
+    it.each([
+      ['切回隨堂之後才下課 → 隨堂點名', until('19:29'), PER_SESSION],
+      ['切回隨堂那刻剛好下課 → 照切換前，刷卡', until('19:30'), DAILY],
+      ['下課後才切回隨堂 → 刷卡，扣過的不變', until('20:00'), DAILY],
+      ['改刷卡之後才下課 → 刷卡', since('19:29'), DAILY],
+      ['改刷卡那刻剛好下課 → 照切換前，隨堂點名', since('19:30'), PER_SESSION],
+      ['下課後才改刷卡 → 隨堂點名，不會變成缺席', since('20:00'), PER_SESSION],
+    ] as const)('%s', async (_name, periods, expected) => {
+      await card(fx.campus);
+      await setPeriods(periods);
+      expect([await everywhere(), await lists()]).toEqual(expected);
+    });
+
+    it('下課後切回隨堂、那天整間沒有人刷卡 → 提醒還在、不扣堂', async () => {
+      await setPeriods(until('20:00'));
+      expect(await everywhere()).toEqual({
+        deducted: 0,
+        page: 'no_data',
+        parent: 'no_data',
+        remind: [`${day} 本校`],
+      });
+    });
+
+    it('SQL 與程式兩邊同一個答案：兩段時間、每個邊界前後、沒寫下課時間', async () => {
+      const periods = `{(${at('08:00')},${at('10:00')}],(${at('12:00')},"${addDaysToDateString(day, 1)} 00:00+08"]}`;
+      await setPeriods(periods);
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const { modes } = await loadAttendanceModes(supabase, ctx.orgId, [fx.campus]);
+      const ends = [
+        [day, '08:00:00', false],
+        [day, '08:01:00', true],
+        [day, '10:00:00', true],
+        [day, '10:01:00', false],
+        [day, '12:00:00', false],
+        [day, '12:01:00', true],
+        // 沒寫下課時間＝當天 24:00，剛好是第二段的終點
+        [day, null, true],
+        [addDaysToDateString(day, 1), null, false],
+      ] as const;
+      for (const [date, end, daily] of ends) {
+        const [row] = await q<{ daily: boolean }>(
+          `select ${DAILY_SESSION_SQL} as daily
+             from campuses ca, (select $2::date as session_date, $3::time as end_time) s
+            where ca.id = $1`,
+          [fx.campus, date, end],
+        );
+        const inTs = modes!.ofSession(fx.campus, { date, endTime: end }) === 'daily_checkin';
+        expect([row!.daily, inTs], `${date} ${end}`).toEqual([daily, daily]);
+      }
+    });
   });
 });

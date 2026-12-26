@@ -125,11 +125,11 @@ run('#3310 停權當天起不算在籍：各呼叫端', () => {
     ]);
     const org = ctx.orgId;
     const campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session')",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}')",
       [org],
     );
     const daily = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'B 校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'B 校', '{(2000-01-01 00:00+08,)}')",
       [org],
     );
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [org]);

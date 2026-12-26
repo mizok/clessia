@@ -93,11 +93,11 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       [],
     );
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session')",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}')",
       [ctx.orgId],
     );
     fx.daily = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'B 校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'B 校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     fx.subject = await one('insert into subjects (org_id, name) values ($1, $2)', [
@@ -253,6 +253,28 @@ run('#2546 課堂點名提交與狀態遷移', () => {
     });
 
   describe('點名提交 → completed', () => {
+    it('切換過的分校看這堂的下課時刻：切回隨堂之後的堂點完名 → 已上完；之前刷卡的堂不動（#3493）', async () => {
+      const date = '2026-01-20';
+      const at = { klass: fx.dailyClass, campus: fx.daily, date };
+      const before = await mk({ ...at, start: '09:00', end: '10:00' });
+      const after = await mk({ ...at, start: '10:00', end: '11:00' });
+      await q('update campuses set card_periods = $2 where id = $1', [
+        fx.daily,
+        `{("2000-01-01 00:00+08","${date} 10:00+08"]}`,
+      ]);
+      try {
+        for (const s of [before, after]) expect((await submit(s.eventId)).status).toBe(200);
+        expect([await status(before.sessionId), await status(after.sessionId)]).toEqual([
+          'scheduled',
+          'completed',
+        ]);
+      } finally {
+        await q("update campuses set card_periods = '{(2000-01-01 00:00+08,)}' where id = $1", [
+          fx.daily,
+        ]);
+      }
+    });
+
     it('點名制：第一次提交 → completed、taken_at 有值；再提交一次 → 仍 completed、taken_at 不變', async () => {
       const s = await mk();
       expect((await submit(s.eventId)).status).toBe(200);

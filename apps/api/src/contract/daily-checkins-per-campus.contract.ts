@@ -95,7 +95,7 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     );
     for (const key of ['c1', 'c2'] as const) {
       const campus = await one(
-        "insert into campuses (org_id, name, attendance_mode) values ($1, $2, 'daily_checkin')",
+        "insert into campuses (org_id, name, card_periods) values ($1, $2, '{(2000-01-01 00:00+08,)}')",
         [ctx.orgId, key],
       );
       fx[key] = campus;
@@ -319,7 +319,7 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
   // R9 B（#3246）：embed 篩選（events!inner）與 .or() 要真的 PostgREST 才驗得到
   it('切換點名方式：本月點過名、刷過卡（含不限分校的卡）就 409；別校的、上個月的、請假、只改電話不擋', async () => {
     const campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'c3', 'per_session')",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'c3', '{}')",
       [ctx.orgId],
     );
     const put = async (body: unknown) => {

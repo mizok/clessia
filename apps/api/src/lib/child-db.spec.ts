@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import { notifyLeaveStreaks } from './leave-streak';
@@ -393,29 +394,31 @@ describe('createChildDb —— orgPaymentInfo（#1073）', () => {
   });
 });
 
-describe('createChildDb —— dailyCheckinCampusIds（#1075）', () => {
+describe('createChildDb —— attendanceModes（#1075、#3493）', () => {
   const db = () =>
     createMultiOrgDb({
       campuses: [
-        { id: 'c-daily', org_id: 'org-1', attendance_mode: 'daily_checkin' },
-        { id: 'c-session', org_id: 'org-1', attendance_mode: 'per_session' },
-        { id: 'c-other-org', org_id: 'org-2', attendance_mode: 'daily_checkin' },
+        { id: 'c-daily', org_id: 'org-1', card_periods: cardPeriodsOf('daily_checkin') },
+        { id: 'c-session', org_id: 'org-1', card_periods: cardPeriodsOf('per_session') },
+        { id: 'c-other-org', org_id: 'org-2', card_periods: cardPeriodsOf('daily_checkin') },
       ],
     });
 
-  it('只看分校自己的點名方式（12-05 拿掉機構層）；只回日到班的', async () => {
+  it('只看分校自己的點名方式（12-05 拿掉機構層）', async () => {
     const childDb = createChildDb(db().client as never, ['s1'], 'org-1');
 
-    expect(await childDb.dailyCheckinCampusIds(['c-daily', 'c-session'])).toEqual({
-      ids: ['c-daily'],
-      error: null,
-    });
+    const { modes } = await childDb.attendanceModes(['c-daily', 'c-session']);
+    expect([modes!.now('c-daily'), modes!.now('c-session')]).toEqual([
+      'daily_checkin',
+      'per_session',
+    ]);
   });
 
   it('別 org 的分校 id 讀不到列＝隨堂點名（不是那個分校的設定）', async () => {
     const childDb = createChildDb(db().client as never, ['s1'], 'org-1');
 
-    expect((await childDb.dailyCheckinCampusIds(['c-other-org'])).ids).toEqual([]);
+    const { modes } = await childDb.attendanceModes(['c-other-org']);
+    expect(modes!.now('c-other-org')).toBe('per_session');
   });
 
   it('讀分校失敗 → 回 error，不猜', async () => {
@@ -423,9 +426,7 @@ describe('createChildDb —— dailyCheckinCampusIds（#1075）', () => {
       {
         from: () => ({
           select: () => ({
-            eq: () => ({
-              eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'boom' } }) }),
-            }),
+            eq: () => ({ in: async () => ({ data: null, error: { message: 'boom' } }) }),
           }),
         }),
       } as never,
@@ -433,8 +434,8 @@ describe('createChildDb —— dailyCheckinCampusIds（#1075）', () => {
       'org-1',
     );
 
-    expect(await childDb.dailyCheckinCampusIds(['c-daily'])).toEqual({
-      ids: [],
+    expect(await childDb.attendanceModes(['c-daily'])).toEqual({
+      modes: null,
       error: { message: 'boom' },
     });
   });

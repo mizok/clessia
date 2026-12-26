@@ -310,9 +310,18 @@ describe('GET /api/sessions —— meta.todayPendingAttendanceCount（R5-3）', 
               { session_date: '2026-12-04', start_time: '17:00:00', end_time: '18:00:00' },
               // 正在上課（14:00 開始、16:00 下課）：開始了不等於上完，不算
               { session_date: '2026-12-04', start_time: '14:00:00', end_time: '16:00:00' },
+              // 刷卡的課沒有點名這個動作，上完了也不算（#3493）
+              {
+                session_date: '2026-12-04',
+                start_time: '08:00:00',
+                end_time: '10:00:00',
+                classes: { campus_id: 'daily' },
+              },
             ],
           };
         }
+        if (q.table === 'campuses')
+          return { data: [{ id: 'daily', card_periods: '{("2000-01-01 00:00:00+08",)}' }] };
         if (isMainQuery(q)) return { data: [], count: 0 };
         return { data: [] };
       });
@@ -327,6 +336,51 @@ describe('GET /api/sessions —— meta.todayPendingAttendanceCount（R5-3）', 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// #3493：刷卡的課沒有點名這個動作，不列進未點名；看的是那堂的下課時刻，不是分校現在哪一種
+describe('GET /api/sessions —— 未點名只列隨堂點名的課（#3493）', () => {
+  const pending = (id: string, campusId: string, date = '2026-04-06') => {
+    const row = sessionRow(id, date, `e-${id}`);
+    return { ...row, classes: { ...row.classes, campus_id: campusId } };
+  };
+  const rows = [
+    pending('before', 'switched', '2026-03-31'),
+    pending('after', 'switched', '2026-04-01'),
+    pending('daily', 'daily'),
+    pending('roll', 'roll'),
+  ];
+  const campuses = [
+    { id: 'switched', card_periods: '{("2000-01-01 00:00:00+08","2026-04-01 00:00:00+08"]}' },
+    { id: 'daily', card_periods: '{("2000-01-01 00:00:00+08",)}' },
+    { id: 'roll', card_periods: '{}' },
+  ];
+  const setup = (campusError = false) =>
+    createApp((q) => {
+      if (q.table === 'campuses')
+        return campusError
+          ? ({ data: null, error: { message: 'boom' } } as never)
+          : { data: campuses };
+      if (isMainQuery(q)) return { data: rows, count: rows.length };
+      return { data: [] };
+    });
+
+  it('attendanceTaken=false：只剩隨堂點名的，total 跟著算；不帶時全列', async () => {
+    const list = async (query: string) => {
+      const res = await setup().app.request(`/api/sessions?${query}`);
+      const body = (await res.json()) as { data: Array<{ id: string }>; meta: { total: number } };
+      return [body.data.map((r) => r.id), body.meta.total];
+    };
+    expect(await list('attendanceTaken=false&endedOnly=true')).toEqual([['after', 'roll'], 2]);
+    expect(await list('attendanceTaken=false')).toEqual([['after', 'roll'], 2]);
+    expect(await list('attendanceTaken=false&pageSize=1&page=2')).toEqual([['roll'], 2]);
+    expect(await list('endedOnly=true')).toEqual([['before', 'after', 'daily', 'roll'], 4]);
+  });
+
+  it('讀不到分校的點名方式 → 500，不猜', async () => {
+    const res = await setup(true).app.request('/api/sessions?attendanceTaken=false');
+    expect(res.status).toBe(500);
   });
 });
 
