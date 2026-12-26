@@ -4,7 +4,7 @@
       <app-inline-notice
         class="mb-4 block"
         severity="error"
-        summary="還沒退班"
+        summary="沒有存成"
         [detail]="message"
         [dismissible]="false"
       />
@@ -15,7 +15,7 @@
       [dayError]="askError()"
       [lastDay]="lastDay()"
       (lastDayChange)="changeDay($event)"
-      [finishToday]="finishToday()"
+      [finishToday]="finishToday() ?? current.finishToday"
       (finishTodayChange)="changeFinish($event)"
       [(reason)]="reason"
     />
@@ -41,13 +41,24 @@
         </p>
       }
     }
+    @if (pending()) {
+      <button
+        type="button"
+        class="mr-auto min-h-11"
+        [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+        [disabled]="saving()"
+        (click)="cancelPlan()"
+      >
+        取消預定
+      </button>
+    }
     <button
       type="button"
       class="min-h-11"
       [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
       (click)="ref.close()"
     >
-      {{ plan() ? '取消' : '關閉' }}
+      {{ plan() && !pending() ? '取消' : '關閉' }}
     </button>
     @if (plan()) {
       <button
@@ -57,7 +68,7 @@
         [disabled]="!canSubmit()"
         (click)="submit()"
       >
-        {{ saving() ? '處理中…' : '退班' }}
+        {{ saving() ? '處理中…' : submitLabel() }}
       </button>
     }
   </ng-container>

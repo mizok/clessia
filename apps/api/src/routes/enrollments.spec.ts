@@ -20,7 +20,9 @@ interface SeatInput {
 const seatLock = vi.hoisted(() => ({
   impl: null as null | ((input: SeatInput) => Promise<unknown>),
 }));
-vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ pool: {} }) }));
+vi.mock('../lib/get-auth', () => ({
+  getAuth: (c: { get: (k: string) => unknown }) => c.get('auth') ?? { pool: {} },
+}));
 vi.mock('../lib/class-seats', () => ({
   enrollWithSeatLock: (_pool: unknown, input: SeatInput) =>
     seatLock.impl
@@ -1724,6 +1726,8 @@ describe('B3 —— 報名的計費 API', () => {
       /** 機構折算依據（#2961）與 sessions 回的課堂日期 */
       basis?: 'days' | 'sessions';
       sessions?: string[];
+      /** 請求沒有 pg pool（按堂試算要擋） */
+      noPool?: boolean;
       /** 預設 `['*']`；#3206 那組給沒有 manage_finance 的管理員 */
       permissions?: string[];
       /** 蓋過 `single()` 回的那一列（#3206：照定價、沒有議價的報名） */
@@ -1865,6 +1869,30 @@ describe('B3 —— 報名的計費 API', () => {
       // 主題不是分校範圍 —— 宣告成「不受分校限制」；不宣告會走進 getCampusScope 的缺席分支
       context.set('campusScope', fixture.campusScope ?? null);
       context.set('permissions', fixture.permissions ?? ['*']);
+      // 報名試算按堂走「這期的堂」（#3480，SQL）：照 fixture 的課堂日期回，沒有停課／調課
+      context.set('auth', {
+        pool: fixture.noPool
+          ? null
+          : {
+              query: async (sql: string) => ({
+                rows: sql.includes('from public.sessions s')
+                  ? (fixture.sessions ?? []).map((d, i) => ({
+                      id: `s${i}`,
+                      class_id: '22222222-2222-4222-8222-222222222222',
+                      session_date: d,
+                      start_time: '18:00',
+                      status: 'scheduled',
+                      first_original: null,
+                      cancelled_at: null,
+                      class_end_date: null,
+                      makeup_id: null,
+                      makeup_date: null,
+                      makeup_start: null,
+                    }))
+                  : [{ end_date: null }],
+              }),
+            },
+      });
       await next();
     });
     app.route('/api/enrollments', enrollmentsRoute.default);
@@ -2159,6 +2187,18 @@ describe('B3 —— 報名的計費 API', () => {
       expect((await preview(app, base)).body).toMatchObject({ amount: 1500 });
     });
 
+    it('按堂但請求沒有 pg pool → 500，不硬算', async () => {
+      const { app } = createApp({ basis: 'sessions', sessions: ['2026-04-02'], noPool: true });
+      const { status, body } = await preview(app, {
+        billingPeriodId: '11111111-1111-4111-8111-111111111111',
+        effectiveFrom: '2026-04-16',
+        agreedAmount: 3000,
+        classId: '22222222-2222-4222-8222-222222222222',
+      });
+      expect(status).toBe(500);
+      expect(body).toMatchObject({ code: 'DB_POOL_UNAVAILABLE' });
+    });
+
     it('整期都在讀就是原價，沒有算式要解釋', async () => {
       const { app } = createApp();
 
@@ -2269,79 +2309,7 @@ describe('B3 —— 報名的計費 API', () => {
    * 而追問的形狀是「誰把**這個學生**加進**這個班**」。形狀照 `leaves.ts` 的
    * `buildLeaveAuditResourceName`，不自創第二種。
    */
-  /**
-   * #3206：議價／免費是錢的決定（enrollment-rules §6）——新報名擋了，改既有報名原本沒擋（填 0 元也 200）。
-   * 改動前那一列（`single()` 替身）：agreed_amount 3000、fee_template_id null、billing_mode per_session
-   */
-  describe('PATCH /:id 改金額要 manage_finance（#3206）', () => {
-    const ENROLLMENT_ID = '33333333-3333-4333-8333-333333333333';
-    const TEMPLATE_ID = '66666666-6666-4666-8666-666666666666';
-    const NO_FINANCE = ['manage_students', 'basic_operations'];
-    const patch = (app: Hono, body: Record<string, unknown>) =>
-      app.request(`/api/enrollments/${ENROLLMENT_ID}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-    const enrollmentUpdates = <T extends { table: string }>(rows: T[]) =>
-      rows.filter((r) => r.table === 'enrollments');
-
-    it.each([
-      ['議定金額改成 0（免費）', { agreedAmount: 0 }],
-      ['議定金額改成 1 元', { agreedAmount: 1 }],
-      ['清掉議價（回照定價）', { agreedAmount: null }],
-      ['只改調整原因', { adjustmentNote: '老闆特批' }],
-      ['有議價時換方案', { feeTemplateId: TEMPLATE_ID }],
-      ['有議價時換計費模式', { billingMode: 'monthly' }],
-    ])('沒有財務權限：%s → 403 FINANCE_REQUIRED，不寫', async (_label, body) => {
-      const { app, updatedPayloads } = createApp({ permissions: NO_FINANCE });
-      const res = await patch(app, body);
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as { code: string }).code).toBe('FINANCE_REQUIRED');
-      expect(enrollmentUpdates(updatedPayloads)).toHaveLength(0);
-    });
-
-    it('沒有財務權限：金額原值送回（計費設定表單整包送）＋改備註照常', async () => {
-      const { app, updatedPayloads } = createApp({ permissions: NO_FINANCE });
-      const res = await patch(app, {
-        agreedAmount: 3000,
-        notes: '週三改週四',
-      });
-      expect(res.status).toBe(200);
-      expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({
-        agreed_amount: 3000,
-        notes: '週三改週四',
-      });
-    });
-
-    it('沒有財務權限：照定價的報名換方案／計費模式照常（不是議價）', async () => {
-      const { app, updatedPayloads } = createApp({
-        permissions: NO_FINANCE,
-        row: { agreed_amount: null },
-      });
-      const res = await patch(app, { feeTemplateId: TEMPLATE_ID, billingMode: 'monthly' });
-      expect(res.status).toBe(200);
-      expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({
-        fee_template_id: TEMPLATE_ID,
-      });
-    });
-
-    it('有財務權限：改成 0 元照常寫', async () => {
-      const { app, updatedPayloads } = createApp({
-        permissions: ['manage_students', 'manage_finance'],
-      });
-      const res = await patch(app, { agreedAmount: 0, adjustmentNote: '清寒' });
-      expect(res.status).toBe(200);
-      expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({ agreed_amount: 0 });
-    });
-  });
-
-  /**
-   * #3313（走查六 H22）：收款後用 PATCH 把開始日往前改，家長端缺席立刻變 18 次、帳單不變。
-   * 畫面本來就沒有開始日欄位；PATCH 不再收它（`.strict()`，跟 org-settings 同樣回 400 不默默吞掉）。
-   * 開始日要改走 R18：移除原報名再重報。
-   */
-  describe('PATCH /:id 不收開始日（#3313）', () => {
+  describe('PATCH /:id 不收開始日（#3313）與計費（#3373）', () => {
     const ENROLLMENT_ID = '33333333-3333-4333-8333-333333333333';
     const patch = (app: Hono, body: Record<string, unknown>) =>
       app.request(`/api/enrollments/${ENROLLMENT_ID}`, {
@@ -2354,7 +2322,11 @@ describe('B3 —— 報名的計費 API', () => {
 
     it.each([
       ['只帶開始日', { effectiveFrom: '2026-12-01' }],
-      ['夾在計費欄位裡', { billingMode: 'monthly', effectiveFrom: '2026-12-01' }],
+      ['夾在備註裡', { notes: '備註', effectiveFrom: '2026-12-01' }],
+      ['計費方式', { billingMode: 'monthly' }],
+      ['方案', { feeTemplateId: null }],
+      ['談定金額', { agreedAmount: 0 }],
+      ['調整原因', { adjustmentNote: '免' }],
     ])('%s → 400，不寫', async (_label, body) => {
       const { app, updatedPayloads } = createApp({
         permissions: ['manage_students', 'manage_finance'],
@@ -2364,20 +2336,10 @@ describe('B3 —— 報名的計費 API', () => {
       expect(enrollmentUpdates(updatedPayloads)).toHaveLength(0);
     });
 
-    it('計費設定對話框送的那組欄位照常 200', async () => {
-      const { app, updatedPayloads } = createApp({
-        permissions: ['manage_students', 'manage_finance'],
-      });
-      const res = await patch(app, {
-        billingMode: 'monthly',
-        feeTemplateId: null,
-        agreedAmount: 2800,
-        adjustmentNote: '兄弟同班',
-      });
-      expect(res.status).toBe(200);
-      const payload = enrollmentUpdates(updatedPayloads)[0]?.payload;
-      expect(payload).toMatchObject({ billing_mode: 'monthly', agreed_amount: 2800 });
-      expect(payload).not.toHaveProperty('effective_from');
+    it('只改備註照常 200', async () => {
+      const { app, updatedPayloads } = createApp({ permissions: ['manage_students'] });
+      expect((await patch(app, { notes: '備註' })).status).toBe(200);
+      expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toEqual({ notes: '備註' });
     });
   });
 

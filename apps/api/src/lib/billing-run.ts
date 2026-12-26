@@ -26,8 +26,8 @@ export interface TuitionCandidate {
   waivedNote: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
-  /** 該班這段期間沒停課的課堂日期（按堂折算用；按天時給空陣列） */
-  sessionDates: readonly string[];
+  /** 這期的堂的分母、分子（按堂折算用，`lib/period-sessions.ts`；按天時給 null） */
+  sessions: { readonly total: number; readonly payable: number } | null;
   /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
   classEndDate: string | null;
 }
@@ -91,7 +91,7 @@ export function planTuitionItems(
       candidate.fullAmount,
       period,
       { from: candidate.effectiveFrom, to: candidate.effectiveTo },
-      candidate.sessionDates,
+      candidate.sessions,
     );
 
     if (amount <= 0) continue;

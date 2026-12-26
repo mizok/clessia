@@ -70,7 +70,7 @@ const enrollment = (over: Row = {}) => ({
   org_id: 'org-1',
   status: 'active',
   billing_mode: 'period',
-  effective_from: '2026-09-01',
+  billable_from: '2026-09-01',
   effective_to: null,
   fee_templates: { calendar_id: 'cal-term' },
   ...over,
@@ -114,7 +114,7 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
         period('edge', '2026-10-18', '2027-01-31'),
         period('far', '2026-10-19', '2027-01-31'),
       ],
-      enrollments: [enrollment({ effective_from: '2026-05-01' })],
+      enrollments: [enrollment({ billable_from: '2026-05-01' })],
       invoice_items: [],
     });
     expect(body.data.map((d) => [d['periodId'], d['stage'], d['daysUntil']])).toEqual([
@@ -210,7 +210,7 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
         enrollment({ billing_mode: 'monthly' }),
         enrollment({ status: 'withdrawn' }),
         enrollment({ effective_to: '2026-10-10' }), // 這期開始前就結束
-        enrollment({ effective_from: '2027-02-01' }), // 這期結束後才開始
+        enrollment({ billable_from: '2027-02-01' }), // 這期結束後才開始
       ],
       invoice_items: [],
     });
