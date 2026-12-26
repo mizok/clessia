@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import { AuthService } from '@core/auth.service';
 import { PushService } from '@core/push.service';
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { AnnouncementInboxComponent } from '@shared/components/announcement-inbox/announcement-inbox.component';
@@ -24,8 +23,6 @@ export class NotificationsComponent {
   readonly page = input.required<RouteObj>();
 
   protected readonly push = inject(PushService);
-  private readonly auth = inject(AuthService);
-  protected readonly isSelf = computed(() => this.auth.activeRole() === 'student');
   protected readonly enabling = signal(false);
   protected readonly enableFailed = signal(false);
 

@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import { provideRouter } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -27,6 +28,7 @@ import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/aud
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
 
 describe('LeavePage', () => {
+  let permissions: string[];
   const leaveServiceMock = {
     list: vi.fn((_params?: unknown) =>
       of({
@@ -103,9 +105,15 @@ describe('LeavePage', () => {
       },
     );
 
+    permissions = ['view_reports'];
     await TestBed.configureTestingModule({
       imports: [LeavePage],
       providers: [
+        // 真的 AuthService 一建構就讀登入狀態，假時鐘下 whenStable 等不到
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         provideRouter([]),
         { provide: StudentsService, useValue: studentsServiceMock },
         { provide: CoursesService, useValue: coursesServiceMock },
@@ -309,6 +317,28 @@ describe('LeavePage', () => {
     component['confirmDelete'](activeRecord);
     confirms[0]!.close(true);
     expect(leaveServiceMock.delete).toHaveBeenCalledWith(activeRecord.id, 'truncate');
+  });
+
+  // R11（擁有者 12-24）：刪的人自己有財務權限時 API 才帶 brokenStreaks
+  it('刪假拆掉了已處理的連續請假段：成功提示之外再當場提示一則 warn', () => {
+    const add = vi.spyOn(messageService, 'add');
+    leaveServiceMock.delete.mockReturnValueOnce(
+      of({ brokenStreaks: [{ firstDay: '2026-12-28', lastDay: '2026-12-30' }] }) as never,
+    );
+    component['confirmDelete'](activeRecord);
+    confirms[0]!.close(true);
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'warn', summary: '連續請假不成立了' }),
+    );
+    add.mockRestore();
+  });
+
+  it('刪假沒有拆掉段：不出 warn', () => {
+    const add = vi.spyOn(messageService, 'add');
+    component['confirmDelete'](activeRecord);
+    confirms[0]!.close(true);
+    expect(add).not.toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn' }));
+    add.mockRestore();
   });
 
   it('確認完全刪除後會以 full 模式呼叫刪除 API', () => {
@@ -918,5 +948,19 @@ describe('LeavePage', () => {
       component['executeDelete'](activeRecord, 'truncate', '已結束', '');
       expect(ids()).toEqual(['leave-0', 'leave-1']);
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    permissions = [];
+    const f = TestBed.createComponent(LeavePage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobilePageMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

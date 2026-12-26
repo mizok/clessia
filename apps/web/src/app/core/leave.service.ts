@@ -118,8 +118,8 @@ export class LeaveService {
     return this.http.post<LeaveRequest>(this.baseUrl, input);
   }
 
-  update(id: string, input: UpdateLeaveInput): Observable<LeaveRequest> {
-    return this.http.patch<LeaveRequest>(`${this.baseUrl}/${id}`, input);
+  update(id: string, input: UpdateLeaveInput): Observable<LeaveRequest & BrokenStreaksResult> {
+    return this.http.patch<LeaveRequest & BrokenStreaksResult>(`${this.baseUrl}/${id}`, input);
   }
 
   /**
@@ -136,9 +136,33 @@ export class LeaveService {
     );
   }
 
-  delete(id: string, mode: 'truncate' | 'full' = 'truncate'): Observable<void> {
-    return this.http.delete<void>(`${this.baseUrl}/${id}`, {
+  delete(id: string, mode: 'truncate' | 'full' = 'truncate'): Observable<BrokenStreaksResult> {
+    return this.http.delete<BrokenStreaksResult>(`${this.baseUrl}/${id}`, {
       params: new HttpParams().set('mode', mode),
     });
   }
+}
+
+/**
+ * 刪假或改短之後被拆掉的「已處理」連續請假段（R11，擁有者 12-24）。API 只回給自己有財務權限的人；
+ * 沒有的人拿到空陣列（有財務權限的管理員會收到通知）。
+ */
+export interface BrokenStreaksResult {
+  readonly brokenStreaks?: ReadonlyArray<{ readonly firstDay: string; readonly lastDay: string }>;
+}
+
+/** 被拆掉的段 → 當場提示的 toast；沒有就 null。文案不寫「財務」角色（系統沒有這個角色） */
+export function brokenStreaksNotice(
+  res: BrokenStreaksResult | null | undefined,
+): { severity: 'warn'; summary: string; detail: string; life: number } | null {
+  const list = res?.brokenStreaks ?? [];
+  if (list.length === 0) return null;
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  const ranges = list.map((s) => `${md(s.firstDay)}–${md(s.lastDay)}`).join('、');
+  return {
+    severity: 'warn',
+    summary: '連續請假不成立了',
+    detail: `${ranges}標過已處理，先前調過的費用可能要改回。到學生的帳單看明細。`,
+    life: 10_000,
+  };
 }

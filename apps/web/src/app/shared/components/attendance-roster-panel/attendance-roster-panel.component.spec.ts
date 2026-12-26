@@ -3,9 +3,9 @@ import { of, throwError } from 'rxjs';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AttendanceRosterPanelComponent } from './attendance-roster-panel.component';
-import { todayLocal } from '@shared/utils/session-time.util';
 import { AttendanceService } from '@core/attendance.service';
 import { AuthService } from '@core/auth.service';
+import { taipeiDateString } from '@core/system-clock.service';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 
@@ -69,7 +69,7 @@ describe('AttendanceRosterPanelComponent', () => {
   }
 
   beforeEach(async () => {
-    panelDate = todayLocal();
+    panelDate = taipeiDateString(Date.now());
     panelReadOnly = false;
     rosterStudents = DEFAULT_STUDENTS;
     attendanceServiceMock.roster.mockClear();

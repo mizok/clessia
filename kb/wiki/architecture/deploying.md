@@ -186,6 +186,8 @@ Worker route 的優先權高於 Pages，所以 `/api/*` 會被 Worker 接走，�
   `scheduled()` 在行程內呼叫同一支端點。
 - **自架（Node，c12）**：系統 cron 每 10 分鐘打一次同一支端點：
   `*/10 9-10 * * *  curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<網域>/api/internal/push/run`
+  再加一條每分鐘只送出的（#3399，少了它停課、調課要等到隔天早上才跳）：
+  `* * * * *  curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" 'https://<網域>/api/internal/push/run?only=send'`
   （系統 cron 用主機時區；主機不是台北時間的話自己換算）。Workers 與自架 cron 同時開著也不會送兩次：
   每次 run 開頭拿 advisory lock，排入有去重鍵。
 - **開啟順序**：migration `20261016073848_push_notifications` 已套 → 設 VAPID 三項 → 部署 → 設 `CRON_SECRET`。
