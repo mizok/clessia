@@ -115,6 +115,16 @@ run('假期裡後來才有的課，補發請假通知（#3307）', () => {
     fx.ming = await student('王小明');
     fx.mei = await student('陳小美');
     fx.hua = await student('李小華', day(1));
+    // 他退了甲班、還在乙班：不能因為在別班就跟甲班老師說他會來
+    const other = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '乙班')",
+      [org, campus, course],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2020-01-01')`,
+      [org, other, fx.hua],
+    );
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -466,13 +476,36 @@ run('假期裡後來才有的課，補發請假通知（#3307）', () => {
     expect((await notices()).sort()).toEqual([`已取消：${asked(D2)}`, asked(D5)].sort());
   });
 
-  it('新日期他已退班：只標已取消', async () => {
+  it('新日期他已退這班（還在別班）：只標已取消', async () => {
     const id = await session(day(1));
     await leave(day(1), day(1), { studentId: fx.hua });
     expect(await notices()).toEqual([asked(day(1), '李小華')]);
     await move(id, D5);
     expect(await notices()).toEqual([`已取消：${asked(day(1), '李小華')}`]);
   });
+
+  // 找原通知每 40 堂一段。一堂一張假、一則通知，漏查任何一段都會少
+  it('一次搬超過 40 堂：每一堂的老師都收到', async () => {
+    // 一次最多往後搬 28 天，所以用 21 天、每天兩堂
+    const slots = Array.from({ length: 21 }, (_, i) => day(2 + i)).flatMap((date) =>
+      ['18:00', '20:00'].map((start) => ({ date, start })),
+    );
+    const ids: string[] = [];
+    for (const s of slots) ids.push(await session(s.date, s.start));
+    await q(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, start_time, end_time, submitted_by, submitted_by_role)
+       select $1, $2, d, d, t, t + interval '1 hour', $5, 'admin' from unnest($3::date[], $4::time[]) as x(d, t)`,
+      [ctx.orgId, fx.ming, slots.map((s) => s.date), slots.map((s) => s.start), ctx.userId],
+    );
+    await rerun();
+    expect((await notices()).sort()).toEqual(slots.map((s) => asked(s.date)).sort());
+    await send('PATCH', '/sessions/batch-reschedule', batch(ids, { dayOffset: 28 }));
+    expect((await notices()).sort()).toEqual(
+      slots
+        .flatMap(({ date }) => [`已取消：${asked(date)}`, coming(addDaysToDateString(date, 28))])
+        .sort(),
+    );
+  }, 60_000);
 
   it('新時段已上完：只標已取消', async () => {
     const id = await session(D2);
