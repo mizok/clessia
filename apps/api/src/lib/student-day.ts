@@ -1,4 +1,4 @@
-import { isEnrolledOn } from './session-roster';
+import { isEnrolledOn, type EnrollmentSpan } from './session-roster';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 
 /**
@@ -11,15 +11,12 @@ import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
  * 前端送出後以 `GET /api/attendance` 顯示**實際寫入**的結果，兩者若有差以實際為準。
  */
 
-export interface StudentDayEnrollment {
+export interface StudentDayEnrollment extends EnrollmentSpan {
   classId: string;
   className: string;
   campusId: string | null;
   /** 要標在這堂旁邊的校名；null＝不用標（只在一間分校上課） */
   campusName: string | null;
-  effectiveFrom: string;
-  effectiveTo: string | null;
-  lastDayUntil?: string | null;
 }
 
 export interface StudentDaySessionRow {

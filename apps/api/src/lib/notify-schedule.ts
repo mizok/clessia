@@ -11,7 +11,12 @@ import {
 } from './notify';
 import { fetchAllPages } from './fetch-all-pages';
 import { queueLeavesOnSessions } from './notify-leave';
-import { isEnrolledOn } from './session-roster';
+import {
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 import { waitUntilFrom } from './wait-until';
 import { ID_CHUNK } from './org-scope';
 import { type PushSlot, startsBeforeNextMorning } from './push-policy';
@@ -438,16 +443,6 @@ export async function retryParentNotice(
   }
 }
 
-/** 停權日（含）起的課不通知（總表核對 12-25，課表也不列；聯絡簿同一條，#3399）；停權日之前的照發。沒記日期的當一直停權 */
-export function isSuspendedOn(
-  e: { readonly status: string; readonly status_changed_at: string | null },
-  date: string,
-): boolean {
-  return (
-    e.status === 'suspended' && (!e.status_changed_at || date >= e.status_changed_at.slice(0, 10))
-  );
-}
-
 /** 換老師、代課只留在系統裡看；其餘的孩子會白跑或漏掉，一定跳（R46） */
 const NOT_PUSHED: ReadonlySet<ScheduleNoticeKind> = new Set(['substitute', 'assign_teacher']);
 
@@ -528,7 +523,7 @@ async function notifyParents(
     supabase
       .from('enrollments')
       .select(
-        'id, class_id, status, status_changed_at, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+        `id, class_id, ${ENROLLMENT_RANGE_COLUMNS}, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))`,
       )
       .eq('org_id', orgId)
       .in('class_id', [...byClass.keys()])
@@ -541,12 +536,8 @@ async function notifyParents(
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
 
   type Parent = { user_id: string | null; org_id: string; status: string };
-  type Row = {
+  type Row = EnrollmentRangeRow & {
     class_id: string;
-    status: string;
-    status_changed_at: string | null;
-    effective_from: string;
-    effective_to: string | null;
     students: {
       id: string;
       name: string;
@@ -572,8 +563,9 @@ async function notifyParents(
     const studentUsers = new Set<string>();
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
-      const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
-      if (!g.dates.some((d) => isEnrolledOn(range, d) && !isSuspendedOn(e, d))) continue;
+      const range = toEnrollmentRange(e);
+      // 停權日（含）起的課不通知（#3399）：`isEnrolledOn` 一起判
+      if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
       const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
         studentUsers.add(st.user_id);

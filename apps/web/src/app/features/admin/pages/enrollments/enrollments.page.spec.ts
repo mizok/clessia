@@ -331,14 +331,14 @@ describe('EnrollmentsPage', () => {
     ]);
 
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
-    for (const word of ['新報名', '退班', '暫停', '作廢']) expect(text).toContain(word);
+    for (const word of ['新報名', '退班', '停權中', '作廢']) expect(text).toContain(word);
     expect(component['rows']().map((r) => r.event.kind)).toEqual([
       'joined',
       'left',
       'paused',
       'voided',
     ]);
-    // 暫停的日期是 status_changed_at（它不寫 effective_to）
+    // 停權的日期是 status_changed_at（它不寫 effective_to）
     expect(text).toContain('8/10');
     for (const why of ['搬家', '長期請病假', '重複報名']) expect(text).toContain(why);
   });
@@ -593,7 +593,7 @@ describe('EnrollmentsPage', () => {
       });
     });
 
-    it('事件 pill：新報名黑框、退班紅、暫停與作廢灰', async () => {
+    it('事件 pill：新報名黑框、退班紅、停權與作廢灰', async () => {
       await setup([
         enrollment({ id: 'a', status: 'active' }),
         enrollment({ id: 'b', status: 'withdrawal', effectiveTo: '2026-08-14' }),
@@ -831,7 +831,7 @@ describe('EnrollmentsPage', () => {
       expect(qa('event-count').map((el) => el.textContent!.replace(/\s+/g, ''))).toEqual([
         '·新報名5',
         '·退班2',
-        '·暫停1',
+        '·停權中1',
         '·作廢1',
       ]);
     });

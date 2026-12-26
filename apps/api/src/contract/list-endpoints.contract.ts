@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
-import { isEnrolledOn } from '../lib/session-roster';
+import { isEnrolledOn, toEnrollmentRange, type EnrollmentRangeRow } from '../lib/session-roster';
 
 /**
  * **列表端點對真 PostgREST 的契約測試**（#1435）。
@@ -474,10 +474,7 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
         (e) =>
           e['class_id'] === s['class_id'] &&
           isEnrolledOn(
-            {
-              effectiveFrom: e['effective_from'] as string,
-              effectiveTo: e['effective_to'] as string | null,
-            },
+            toEnrollmentRange(e as unknown as EnrollmentRangeRow),
             s['session_date'] as string,
           ),
       ),
