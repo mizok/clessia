@@ -67,6 +67,7 @@ describe('classifyToday', () => {
           endDate: DATE,
           submittedByRole: 'parent',
           reason: null,
+          checkedInAt: null,
         },
         {
           studentId: 'late',
@@ -75,6 +76,7 @@ describe('classifyToday', () => {
           endDate: DATE,
           submittedByRole: 'parent',
           reason: null,
+          checkedInAt: null,
         },
       ],
     });
