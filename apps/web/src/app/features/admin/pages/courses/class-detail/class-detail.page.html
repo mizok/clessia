@@ -96,6 +96,48 @@
     />
   </div>
 } @else if (cls(); as c) {
+  <!-- #3362（R26）：結束日前 14 天內，色面下一條提示＋延長結束日／通知家長（轉班鈕等 #3299）。
+       資料晚一步到：滑出來，不是一下把名冊往下推 -->
+  <div appHeightFollow appHeightFollowGrow>
+    @if (endingNotice(); as n) {
+      <div class="page-wrap pt-4 pb-1">
+        <div
+          class="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-solid border-accent-200 bg-accent-50 px-4 py-3 text-sm text-zinc-900"
+          data-testid="class-ending"
+        >
+          <i class="pi pi-hourglass shrink-0 text-lg" aria-hidden="true"></i>
+          <p class="m-0 min-w-0 flex-1 leading-normal" data-testid="class-ending-line">
+            這班 {{ monthDay(n.endDate) }} 結束，還有 {{ n.currentCount }} 位在班
+          </p>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <button
+              type="button"
+              class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-500 wide:h-9"
+              data-testid="extend-end-date"
+              (click)="openEditClass()"
+            >
+              延長結束日
+            </button>
+            @if (n.parentsNotifiedOn) {
+              <span class="text-md text-zinc-700" data-testid="class-ending-notified"
+                >已於 {{ monthDay(n.parentsNotifiedOn) }} 通知家長</span
+              >
+            } @else {
+              <button
+                type="button"
+                class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-500 wide:h-9"
+                data-testid="notify-ending-parents"
+                [disabled]="notifyingParents()"
+                (click)="notifyEndingParents()"
+              >
+                通知家長
+              </button>
+            }
+          </div>
+        </div>
+      </div>
+    }
+  </div>
   <!-- A6 `.tbar`＋`.tabs`／`.tlink`（同餐費頁）：分頁是 nav 裡的按鈕、aria-current 標目前那頁 -->
   <div class="bg-zinc-100">
     <div class="page-wrap flex min-h-16 flex-wrap items-center gap-x-3 gap-y-3 py-3 wide:gap-x-4">

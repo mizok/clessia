@@ -12,6 +12,7 @@ import { payableSessions, periodSessions } from '../lib/period-sessions';
 import { PERMISSIONS } from '../lib/permissions';
 import { backfillMovedSessions } from '../lib/session-move-attendance';
 import { ENROLLED_ON_SESSION_SQL } from '../lib/session-roster';
+import { invoiceSessions } from '../lib/session-waivers';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
@@ -720,5 +721,36 @@ run('#3471 補課名單：各呼叫端', () => {
     } finally {
       await q('update classes set end_date = null where id = $1', [classId]);
     }
+  });
+
+  it('退費勾堂：補課沒排小明，他那堂是停課沒補；小華看到補課那天', async () => {
+    const lineOf = async (studentId: string) => {
+      const invoiceId = await one(
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+         values ($1, $2, $3, $3, $4)`,
+        [ctx.orgId, studentId, today, ctx.userId],
+      );
+      const enrollmentId = enrollmentOf[`${studentId}|${classId}`]!;
+      await q(
+        `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
+         values ($1, $2, 'tuition', 1000, date_trunc('month', $3::date))`,
+        [invoiceId, enrollmentId, REGULAR],
+      );
+      try {
+        const list = await invoiceSessions(pool!, {
+          orgId: ctx.orgId,
+          invoiceId,
+          enrollmentId,
+          now: new Date(),
+        });
+        if (typeof list === 'string') throw new Error(list);
+        const line = list.find((s) => s.id === slot.cancelled.id)!;
+        return { date: line.date, cancelled: line.state === 'cancelled' };
+      } finally {
+        await q('delete from invoices where id = $1', [invoiceId]);
+      }
+    };
+    expect(await lineOf(hua)).toEqual({ date: MAKEUP, cancelled: false });
+    expect(await lineOf(ming)).toEqual({ date: REGULAR, cancelled: true });
   });
 });

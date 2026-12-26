@@ -127,7 +127,7 @@ const ListResponseSchema = z
       ),
       /**
        * 上方摘要（R40，#3378，擁有者 12-25）：這個孩子現在的報名**照繳費方式一行一筆，不加總**。
-       * 報名＝在學／退班中且生效期間涵蓋台北今天，加上待繳費的。`paid` 一律是「每張帳單淨收（收款－退款）×
+       * 報名＝在學／停權中／退班中且生效期間涵蓋台北今天，加上待繳費的。`paid` 一律是「每張帳單淨收（收款－退款）×
        * 命中的正項明細 ÷ 整張正項明細合計」，不超過淨收、作廢不算（#2962 第 14 列的分攤法，多切到報名這一層）：
        * 月繳＝這筆報名本月的明細；期繳＝涵蓋今天那一期的明細；堂數＝這筆報名的堂數包明細（不分期）。
        */
@@ -136,6 +136,8 @@ const ListResponseSchema = z
           enrollmentId: DbUuidSchema,
           className: z.string(),
           mode: z.enum(['monthly', 'period', 'session_pack']),
+          /** 停權中（#3495）：照列，畫面多寫「停權中」 */
+          suspended: z.boolean(),
           /** 月繳：本月 YYYY-MM；其他 null */
           month: z.string().nullable(),
           /** 期繳：涵蓋今天的收費期間；沒有那一期或不是期繳 → null */
@@ -374,14 +376,14 @@ app.openapi(
       childDb.from('enrollments', 'student_id').pluck('id, classes(name)', 'id', childId),
       // 期繳明細的期間名（Q3）：機構的收費期間一年幾筆，整批撈來對 id；不動 INVOICE_SELECT（管理端共用）
       childDb.orgRef('billing_periods').select('id, name'),
-      // 上方摘要的報名（R40）：在學／退班中／待繳費，生效期間在記憶體篩
+      // 上方摘要的報名（R40）：在學／停權中／退班中／待繳費，生效期間在記憶體篩
       childDb
         .from('enrollments', 'student_id')
         .select(
           'id, class_id, status, billing_mode, billing_from, effective_from, effective_to, classes(name, leave_deducts_session)',
         )
         .eq('student_id', childId)
-        .in('status', ['active', 'withdrawal', 'pending_payment']),
+        .in('status', ['active', 'suspended', 'withdrawal', 'pending_payment']),
       // 「我已轉帳」回報（R5-7）：這個孩子的全部回報，新到舊，每張取第一筆
       childDb
         .from('payment_reports', 'student_id')
@@ -519,6 +521,7 @@ app.openapi(
         enrollmentId: e.id,
         className: e.classes?.name ?? '',
         mode,
+        suspended: e.status === 'suspended',
         month: null as string | null,
         period: null as { name: string; startDate: string; endDate: string } | null,
         purchased: null as number | null,

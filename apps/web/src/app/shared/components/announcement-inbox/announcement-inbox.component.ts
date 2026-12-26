@@ -67,6 +67,8 @@ const KIND_LABELS: Record<string, string> = {
   // #2862：聯絡簿（一班一天）發布，發給家長與學生
   contact_book_published: '聯絡簿',
   renewal_request_received: '續課異動',
+  // #3362：行政按「通知家長」才發
+  class_ending: '班級結束',
   // #3276：日到班分校當天到班（與取消的更正），只發給家長
   arrival_notice: '到班',
 };

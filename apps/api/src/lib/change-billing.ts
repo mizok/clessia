@@ -4,10 +4,11 @@ import type { BillingMode } from './enrollment-first-invoice';
 import { priceFirstItem } from './enrollment-first-invoice';
 import { withTx } from './pg-tx';
 import type { ActivatedRow, ChangedRow } from './record-payment';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { remainingSessions } from './session-pack';
 import { addDaysToDateString } from './taipei-date';
-import { reissueInvoice } from './void-invoice';
+import { classFeeLeft } from './session-waivers';
+import { BadAmounts, reissueInvoice } from './void-invoice';
 
 /**
  * 改計費方式（擁有者 2026-12-25 R36，#3373）。
@@ -63,6 +64,8 @@ export type BillingChangeError =
   | 'many-invoices'
   /** 帳單上的折扣比新學費還多 */
   | 'negative-total'
+  /** 待繳費的堂數包退過堂：換掉那包會把退掉的堂數還回來、少收的錢卻照抄（#3434 二讀） */
+  | 'pack-refunded'
   /** 跟畫面上試算的不一樣（帳單剛剛變了） */
   | 'stale';
 
@@ -107,7 +110,11 @@ export function changeBilling(
   /** 存檔時帶畫面上看到的試算；不給＝只試算、什麼都不寫 */
   expected?: Pick<BillingChangePlan, 'reissue' | 'from'>,
 ): Promise<BillingChangeResult> {
-  return withTx(pool, (db) => changeInTx(db, input, expected));
+  // 重開照抄少收（#3434）：新學費不夠減那班已經少收的，回滾、回 negative-total
+  return withTx(pool, (db) => changeInTx(db, input, expected)).catch((err: unknown) => {
+    if (err instanceof BadAmounts) return fail('negative-total');
+    throw err;
+  });
 }
 
 async function changeInTx(
@@ -191,15 +198,15 @@ async function changeInTx(
   );
   if (switched && enrollment.billing_mode === 'session_pack') {
     await db.query(
-      `update public.session_packs set closed_on = $3::date
+      `update public.session_packs set closed_on = $3::date, counts_from = $4::date
         where org_id = $1::uuid and enrollment_id = $2::uuid and closed_on is null`,
-      [...ids, plan.from],
+      [...ids, plan.from, enrollment.billing_from],
     );
   }
   // 改錯了、還沒到起算日就改回堂數制：堂數照原本的算
   if (switched && input.billingMode === 'session_pack') {
     await db.query(
-      `update public.session_packs set closed_on = null
+      `update public.session_packs set closed_on = null, counts_from = null
         where org_id = $1::uuid and enrollment_id = $2::uuid and closed_on > $3::date`,
       [...ids, input.today],
     );
@@ -258,6 +265,12 @@ async function planReissue(
   }
   if (items.length > 1) return 'many-invoices' as const;
   const old = items[0]!;
+  const { rows: refunded } = await db.query(
+    `select 1 from public.session_waivers w join public.session_packs p on p.id = w.session_pack_id
+      where w.org_id = $1::uuid and p.invoice_item_id = $2::uuid limit 1`,
+    [input.orgId, old.id],
+  );
+  if (refunded.length > 0) return 'pack-refunded' as const;
   const sessionCount =
     input.billingMode === 'session_pack' ? (input.sessionCount ?? old.session_count) : null;
   if (input.billingMode === 'session_pack' && !sessionCount) {
@@ -279,6 +292,13 @@ async function planReissue(
   if (priced.amount === 0 && !note) return 'note-required' as const;
   const newTotal = old.total - old.amount + priced.amount;
   if (newTotal < 0) return 'negative-total' as const;
+  // 這班已經少收的照抄到新單（#3434），新學費要夠減；試算就擋，不等存檔
+  const left = await classFeeLeft(db, {
+    orgId: input.orgId,
+    invoiceId: old.invoice_id,
+    enrollmentId: input.enrollmentId,
+  });
+  if (left - old.amount + priced.amount < 0) return 'negative-total' as const;
   const itemNote = priced.amount === 0 ? note : priced.note;
   return {
     itemId: old.id,
@@ -321,8 +341,15 @@ async function planLater(
   // 例外：改錯了、還沒到起算日就改回堂數制，照原本的算
   const undo =
     input.billingMode === 'session_pack' && (enrollment.billing_from ?? '') > input.today;
+  const countedFrom = undo
+    ? await packSince(db, {
+        orgId: input.orgId,
+        enrollmentId: input.enrollmentId,
+        asOf: input.today,
+      })
+    : enrollment.billing_from;
   const afterBilled =
-    [billedTo ? addDaysToDateString(billedTo, 1) : null, undo ? null : enrollment.billing_from]
+    [billedTo ? addDaysToDateString(billedTo, 1) : null, countedFrom]
       .filter((d) => d !== null)
       .sort()
       .at(-1) ?? null;

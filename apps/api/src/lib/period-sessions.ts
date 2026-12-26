@@ -184,8 +184,8 @@ export const CANCELLED_BEFORE_LAST_DAY_DEFAULT: 'waive' | 'charge' = 'waive';
 
 const TAIPEI_MIDNIGHT = (date: string) => Date.parse(`${date}T00:00:00+08:00`);
 
-/** 這一堂對他來說是什麼：補課沒排他，就當作沒補（#3471） */
-function forStudent(row: PeriodSession, studentId: string | null): PeriodSession {
+/** 這一堂對他來說是什麼：補課沒排他，就當作沒補（#3471）。逐位學生列堂的（退費勾堂）也用這支 */
+export function forStudent(row: PeriodSession, studentId: string | null): PeriodSession {
   if (row.state !== 'made_up' || isOnAttendeeList(row.attendeeIds, studentId)) return row;
   return {
     ...row,

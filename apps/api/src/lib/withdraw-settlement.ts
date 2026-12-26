@@ -5,7 +5,7 @@ import { withTx } from './pg-tx';
 import { periodSessions, sessionCounts } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL, ON_ATTENDEE_LIST_SQL } from './session-roster';
 import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
 
@@ -94,8 +94,6 @@ interface EnrollmentRow {
   readonly created_at: string;
   /** 開帳起算日：改過計費方式的是新方式那天（#3373）。在不在籍、能選的日期照舊看 `effective_from` */
   readonly billable_from: string;
-  /** 現在是堂數制才有：改成堂數制那天，之前的課不扣堂 */
-  readonly pack_since: string | null;
   readonly class_end: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
@@ -229,7 +227,6 @@ export async function readEnrollment(
     `select e.status::text as status, e.student_id, e.class_id,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
-            case when e.billing_mode = 'session_pack' then e.billing_from::text end as pack_since,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
             c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
@@ -257,6 +254,8 @@ interface ItemRow {
   /** 開立當時已經預定上到哪天：那張只開到那天（#3405）；沒有預定是 null */
   readonly billed_to: string | null;
   readonly net_paid: number;
+  /** 退費、不收、補收寫的明細（#3434） */
+  readonly written: boolean;
 }
 
 async function readInvoices(
@@ -270,6 +269,7 @@ async function readInvoices(
   const { rows } = await db.query(
     `select ii.id, i.id as invoice_id, i.invoice_no, ii.enrollment_id, ii.type::text as type,
             ii.amount::int as amount, ii.period_month::text as period_month,
+            (ii.waiver_role is not null or ii.refund_action_id is not null) as written,
             bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
             (select w.last_day::text from public.enrollment_withdrawal_plans w
               where w.enrollment_id = $2::uuid and w.created_at <= i.created_at
@@ -314,6 +314,7 @@ async function readInvoices(
       unit = part.unit;
     }
     const amount = sum(mine);
+    const written = sum(mine.filter((i) => i.written));
     const full = sum(fees);
     const first = fees[0]!;
     invoices.push({
@@ -324,8 +325,12 @@ async function readInvoices(
       periodMonth: first.period_month,
       usage: { used, total, unit },
       amount,
-      // 折扣跟著上過的比例走：談好 2,500 上了一半就是 1,250，不是原價的一半再扣整筆折扣
-      usedAmount: full > 0 ? Math.max(0, Math.round((amount * usedFee) / full)) : amount,
+      // 折扣跟著上過的比例走：談好 2,500 上了一半就是 1,250，不是原價的一半再扣整筆折扣。
+      // 退費、不收寫的明細不是折扣（#3434）：那幾堂已經免了，不能再按比例縮一次——先拿掉再算、上限是帳單現在的金額
+      usedAmount:
+        full > 0
+          ? Math.min(amount, Math.max(0, Math.round(((amount - written) * usedFee) / full)))
+          : amount,
       othersAmount: sum(items) - amount,
       netPaid: first.net_paid,
     });
@@ -459,7 +464,11 @@ async function packConsumption(
     orgId: input.orgId,
     classId: enrollment.class_id,
     studentId: enrollment.student_id,
-    since: enrollment.pack_since,
+    since: await packSince(db, {
+      orgId: input.orgId,
+      enrollmentId: input.enrollmentId,
+      asOf: lastDay,
+    }),
     until: { date: lastDay, before: lastDayUntil },
   });
   let left = countDeductedSessions(statuses, enrollment.leave_deducts_session);
@@ -486,13 +495,17 @@ async function consumedByItem(
 }
 
 /**
- * 最後上課日之後訂了的餐，而且那天沒有別的課。今天的一定列出來由行政決定（除非今天上了課）。
+ * 最後上課日之後訂了的餐，而且那天沒有別的課（別班在讀、試聽）。今天的一定列出來由行政決定（除非今天上了課）。
+ * 別的班還在待繳費也算有課：錢還沒收，但人會來（#3494）。
  * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
  */
-async function readMeals(
+export async function readMeals(
   db: Queryable,
-  input: PlanInput,
-  enrollment: EnrollmentRow,
+  input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'> & {
+    /** 同一次一起不來的別班（作廢帳單「他不報了」一次好幾班，#3494） */
+    readonly alsoLeaving?: readonly string[];
+  },
+  enrollment: Pick<EnrollmentRow, 'student_id'>,
   lastDay: string,
 ): Promise<SettlementMeal[]> {
   const { rows } = await db.query(
@@ -507,10 +520,25 @@ async function readMeals(
             join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
            where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
              and e.student_id = m.student_id and ${ON_ATTENDEE_LIST_SQL}
-             and case when e.id = $5::uuid then m.meal_date <= $3::date
+             and case when e.id = any($5::uuid[]) then m.meal_date <= $3::date
+                 when e.status = 'pending_payment' then e.effective_from <= s.session_date
+                   and (e.effective_to is null or e.effective_to >= s.session_date)
                  else ${ENROLLED_ON_SESSION_SQL} end)
+        and not exists (
+          select 1 from public.sessions s
+            join public.trial_sessions ts on ts.session_id = s.id
+            join public.trial_requests tr on tr.id = ts.trial_request_id
+           where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
+             and tr.org_id = m.org_id and tr.student_id = m.student_id
+             and tr.status in ('scheduled', 'completed'))
       order by m.meal_date`,
-    [input.orgId, enrollment.student_id, lastDay, input.today, input.enrollmentId],
+    [
+      input.orgId,
+      enrollment.student_id,
+      lastDay,
+      input.today,
+      [input.enrollmentId, ...(input.alsoLeaving ?? [])],
+    ],
   );
   return (rows as Array<{ date: string; unit_price: number; invoice_id: string | null }>).map(
     (r) => ({

@@ -279,14 +279,17 @@ run('退班結算（#3300）', () => {
       const res = await send(`/api/enrollments/${e}/status`, 'PATCH', { status, notes: '出國' });
       return { status: res.status, error: ((await res.json()) as { error?: string }).error };
     };
-    expect(await setStatus('suspended')).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
+    const suspend = () => send(`/api/enrollments/${e}/suspension`, 'POST', { reason: '出國' });
+    expect((await suspend()).status).toBe(403);
+    expect((await send(`/api/enrollments/${e}/suspension`, 'GET')).status).toBe(403);
     expect(await statusOf('enrollments', e)).toBe('active');
 
     // 停權中的也恢復不了（R47）；只有財務管理就兩個都可以，不用學生管理。退班一律走退班端點
     ctx.permissions = ['manage_finance'];
     expect((await setStatus('withdrawal')).status).toBe(400);
     expect(await statusOf('enrollments', e)).toBe('active');
-    expect((await setStatus('suspended')).status).toBe(200);
+    expect((await setStatus('suspended')).status).toBe(400);
+    expect((await suspend()).status).toBe(200);
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
     expect(await setStatus('active')).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
     expect(await statusOf('enrollments', e)).toBe('suspended');
@@ -713,6 +716,22 @@ run('退班結算（#3300）', () => {
     }
     const { data } = await quote(e, `?lastDay=${day}`);
     expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(8), d(9), d(10)]);
+  });
+
+  it('別班還在待繳費、那天有課：不列那份餐；待繳費的起訖之外照列（#3494）', async () => {
+    const d = (n: number) => addDaysToDateString(day, n);
+    const e = await term();
+    const art = await enroll(fx.art, d(6));
+    await q('update enrollments set effective_to = $2 where id = $1', [art, d(8)]);
+    for (const n of [5, 6, 8, 9]) {
+      await mark(fx.art, d(n), 'on_leave');
+      await q(
+        'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+        [ctx.orgId, fx.student, d(n)],
+      );
+    }
+    const { data } = await quote(e, `?lastDay=${day}`);
+    expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(5), d(9)]);
   });
 
   it('試聽來過的那堂：不算用掉的堂數、不算最後一次出席，退班也不清掉它', async () => {
@@ -1260,6 +1279,132 @@ run('退班結算（#3300）', () => {
         scheduledWithdrawal: null,
       });
       expect(await runDue(AFTER)).toBe(0);
+    });
+  });
+
+  describe('停權視窗（R48，#3403）', () => {
+    const d = (n: number) => addDaysToDateString(day, n);
+    const meal = (date: string, item: string | null = null) =>
+      q(
+        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, 80, $4)`,
+        [ctx.orgId, fx.student, date, item],
+      );
+    const ordered = async () =>
+      (
+        await q<{ d: string }>(
+          'select meal_date::text as d from meal_records where org_id = $1 and ordered order by 1',
+          [ctx.orgId],
+        )
+      ).map((r) => r.d);
+    const ask = async (id: string) => {
+      const res = await send(`/api/enrollments/${id}/suspension`, 'GET');
+      return { status: res.status, ...((await res.json()) as { data?: any; error?: string }) };
+    };
+    const suspend = async (id: string, body: object) => {
+      const res = await send(`/api/enrollments/${id}/suspension`, 'POST', {
+        reason: '出國',
+        ...body,
+      });
+      return { status: res.status, ...((await res.json()) as { data?: any; error?: string }) };
+    };
+
+    it('之後與今天的餐分開列；別班在讀、試聽那天不列；還沒繳的只提醒', async () => {
+      const e = await term();
+      const tuition = await termBill(e, 4000);
+      await pay(tuition, 1000);
+      await enroll(fx.art, ago(60), 'active');
+      await mark(fx.art, d(2), 'on_leave');
+      const trialSession = await mark(fx.art, d(3), 'on_leave');
+      await q('update enrollments set effective_to = $2 where class_id = $1', [fx.art, d(2)]);
+      const request = await one(
+        `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+         values ($1, $2, $3, 'scheduled', $4)`,
+        [ctx.orgId, fx.student, fx.course, ctx.userId],
+      );
+      await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+        request,
+        trialSession,
+      ]);
+      // 今天跟 5 天後都有他自己這班的課：停權就不會來，照列
+      await mark(fx.math, day, 'on_leave');
+      for (const n of [-1, 0, 1, 2, 3, 5]) await meal(d(n));
+      expect(await ask(e)).toMatchObject({
+        status: 200,
+        data: {
+          today: day,
+          unpaid: 3000,
+          mealsAfter: [{ date: d(1) }, { date: d(5) }],
+          mealsToday: [{ date: day, unitPrice: 80, invoiceId: null }],
+        },
+      });
+      expect((await ask(e)).data.mealsAfter).toHaveLength(2);
+      await q('update trial_requests set status = $2 where id = $1', [request, 'cancelled']);
+      expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1), d(3), d(5)]);
+    });
+
+    it('別班還在待繳費、那天有課：停權也不列那份餐（#3494）', async () => {
+      const e = await term();
+      await enroll(fx.art);
+      await mark(fx.art, d(2), 'on_leave');
+      for (const n of [1, 2]) await meal(d(n));
+      expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
+    });
+
+    it('停權只取消勾的：開過帳的一起扣、學費不動；恢復不訂回來', async () => {
+      const e = await term();
+      const tuition = await termBill(e, 4000);
+      const mealBill = await bill([['meal', 160, null]]);
+      const [item] = await itemsOf(mealBill);
+      await meal(day, item!.id);
+      await meal(d(1), item!.id);
+      await meal(d(2));
+      await meal(d(3));
+      expect(await suspend(e, { cancelMeals: [d(1), d(2)] })).toMatchObject({
+        status: 200,
+        data: { mealsCancelled: 2 },
+      });
+      expect(
+        await q(
+          `select status::text, status_reason, status_changed_at::text as at, effective_to
+             from enrollments where id = $1`,
+          [e],
+        ),
+      ).toEqual([{ status: 'suspended', status_reason: '出國', at: day, effective_to: null }]);
+      expect(await ordered()).toEqual([day, d(3)]);
+      expect((await invoiceOf(mealBill)).total).toBe(80);
+      expect((await invoiceOf(tuition)).total).toBe(4000);
+      const back = await send(`/api/enrollments/${e}/status`, 'PATCH', { status: 'active' });
+      expect(back.status).toBe(200);
+      expect(await ordered()).toEqual([day, d(3)]);
+    });
+
+    it('擋下來的什麼都沒寫：沒列出來的餐、重複停權、待繳費、減成負數、沒寫原因', async () => {
+      const e = await term();
+      await meal(d(1));
+      expect(await suspend(e, { cancelMeals: [d(1), d(2)] })).toMatchObject({
+        status: 409,
+        error: 'stale',
+      });
+      expect((await suspend(e, { reason: '  ' })).status).toBe(400);
+      const mealBill = await bill([
+        ['meal', 80, null],
+        ['adjustment', -50, null],
+      ]);
+      await meal(d(2), (await itemsOf(mealBill))[0]!.id);
+      expect(await suspend(e, { cancelMeals: [d(1), d(2)] })).toMatchObject({
+        status: 409,
+        error: 'negative',
+      });
+      expect(await ordered()).toEqual([d(1), d(2)]);
+      expect((await invoiceOf(mealBill)).total).toBe(30);
+      expect(await statusOf('enrollments', e)).toBe('active');
+
+      const waiting = await enroll(fx.art);
+      expect(await suspend(waiting, {})).toMatchObject({ status: 400, error: 'not-active' });
+      expect(await statusOf('enrollments', waiting)).toBe('pending_payment');
+      expect((await suspend(e, {})).status).toBe(200);
+      expect(await suspend(e, {})).toMatchObject({ status: 400, error: 'not-active' });
     });
   });
 });
