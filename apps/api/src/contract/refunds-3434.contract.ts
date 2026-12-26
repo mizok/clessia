@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { withTx } from '../lib/pg-tx';
 import { rechargeSessionsInTx, revokeRefundInTx } from '../lib/refund-revoke';
 import { commitRefundInTx, planRefund, refundOptions, type RefundRequest } from '../lib/refunds';
+import { releaseWaiversOnVoid } from '../lib/session-waivers';
 import { previewReopen, voidInvoice } from '../lib/void-invoice';
 import { planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -728,6 +729,25 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(await state(fx.invoice)).toEqual({ total: 3200, net: 3200 });
   });
 
+  it('堂數制的上限：退 4 堂後加折扣 800，再退剩下 4 堂只能減到 0（照份額會減成負的）', async () => {
+    const fx = await setupPack({ packs: [[8, 4000]], paid: 0, present: 0 });
+    const req = (packCount: number): RefundRequest => ({
+      reason: 'sessions',
+      enrollmentId: fx.enrollment,
+      packCount,
+    });
+    actionId(await refund(fx.invoice, req(4)));
+    await q(
+      `insert into invoice_items (invoice_id, type, amount, enrollment_id, note) values ($1, 'adjustment', -800, $2, '補給的折扣')`,
+      [fx.invoice, fx.enrollment],
+    );
+    expect((await state(fx.invoice)).total).toBe(1200);
+    // 淨額 3,200、已不收 2,000 → 上限 1,200（照份額是 1,600）
+    const r = await refund(fx.invoice, req(4));
+    expect(r).toMatchObject({ status: 'done', plan: { lowerBy: 1200, refund: 0 } });
+    expect((await state(fx.invoice)).total).toBe(0);
+  });
+
   it('堂數制同一張買兩包：從最後買的那包收回（照那包的每堂金額）', async () => {
     // 先買 5 堂 2,000（一堂 400）、再買 5 堂 2,500（一堂 500）；上過 2 堂從先買的扣
     const fx = await setupPack({
@@ -840,6 +860,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(await plan(fx.invoice, { reason: 'sessions', sessionIds: [fx.sessions[5]!] })).toBe(
       'pick-enrollment',
     );
+    // 不只勾堂：收錯了全退也要先選班（退費紀錄記在哪一班）
+    expect(await plan(fx.invoice, { reason: 'mistake' })).toBe('pick-enrollment');
     expect(
       await plan(fx.invoice, {
         reason: 'sessions',
@@ -1113,6 +1135,19 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
         choice: null,
       }),
     ).toMatchObject({ status: 'blocked', reason: 'HAS_SESSION_PACK' });
+    expect(
+      await q('select invoice_id from session_waivers where enrollment_id = $1', [fx.enrollment]),
+    ).toEqual([{ invoice_id: fx.invoice }]);
+  });
+
+  it('改回未開單遇到堂數制的不收列：丟錯、什麼都沒改（不該發生，前面要先擋）', async () => {
+    const fx = await setupPack({ packs: [[8, 4000]], paid: 0, present: 0 });
+    actionId(
+      await refund(fx.invoice, { reason: 'sessions', enrollmentId: fx.enrollment, packCount: 2 }),
+    );
+    await expect(
+      releaseWaiversOnVoid(pool!, { orgId: ctx.orgId, invoiceIds: [fx.invoice] }),
+    ).rejects.toThrow('堂數制的不收列');
     expect(
       await q('select invoice_id from session_waivers where enrollment_id = $1', [fx.enrollment]),
     ).toEqual([{ invoice_id: fx.invoice }]);
