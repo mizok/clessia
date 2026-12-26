@@ -223,7 +223,7 @@ export function createChildDb(
      */
     /**
      * 家長繳費頁堂數制那一行（R40，#3378）：每筆報名買了幾堂（堂數包 `purchased_count` 加總，跟管理端
-     * `routes/session-packs.ts` 同口徑）與這個班沒停課課堂上的出勤狀態（`attendanceStatusesViaSql`，同一支）。
+     * `routes/session-packs.ts` 同口徑）與算剩幾堂要數的狀態（`attendanceStatusesViaSql`，跟管理端同一支，#3383）。
      * 扣不扣由呼叫端交給 `remainingSessions`，規則不在這裡。
      *
      * 為什麼是 childDb 的能力：`session_packs` 沒有學生欄，套不上 `from()` 的 scope；pool 是沒綁 scope 的原始連線，
