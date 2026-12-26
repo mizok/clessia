@@ -9,8 +9,10 @@ import {
   recordPayment,
   type ActivatedRow,
   type ChangedRow,
+  type ConfirmedReport,
   type RecordPaymentOutcome,
 } from '../lib/record-payment';
+import { notifyPaymentConfirmed, notifyPaymentDismissed } from '../lib/notify-events';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
 import {
   InvoiceMealRecordSchema,
@@ -1444,7 +1446,13 @@ async function afterPaymentRecorded(
   c: Context<AppEnv>,
   invoiceId: string,
   kind: 'payment' | 'refund',
-  r: { paymentId: string; activated: readonly ActivatedRow[]; completed: readonly ChangedRow[] },
+  r: {
+    paymentId: string;
+    activated: readonly ActivatedRow[];
+    completed: readonly ChangedRow[];
+    confirmedReport: ConfirmedReport | null;
+  },
+  amount: number,
 ): Promise<void> {
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');
@@ -1462,6 +1470,19 @@ async function afterPaymentRecorded(
     wu,
   );
   await afterActivated(c, invoiceId, r, { via: 'payment', paymentId: r.paymentId });
+  // R25 ②（#3352）：這筆收款結掉了家長回報 → 家長收到「已收到」。現場收款沒有回報，不發
+  if (r.confirmedReport) {
+    const job = notifyPaymentConfirmed(supabase, {
+      orgId,
+      reportId: r.confirmedReport.id,
+      studentId: r.confirmedReport.studentId,
+      studentName: r.confirmedReport.studentName,
+      amount,
+      outstanding: r.confirmedReport.outstanding,
+    });
+    if (wu) wu(job);
+    else await job;
+  }
 }
 
 // ============================================================
@@ -1586,7 +1607,7 @@ app.openapi(
 
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
 
-    await afterPaymentRecorded(c, id, kind, r);
+    await afterPaymentRecorded(c, id, kind, r, body.amount);
 
     return c.json(
       {
@@ -1706,7 +1727,8 @@ app.openapi(
       }
     }
 
-    for (const a of r.allocations) await afterPaymentRecorded(c, a.invoiceId, 'payment', a);
+    for (const a of r.allocations)
+      await afterPaymentRecorded(c, a.invoiceId, 'payment', a, a.amount);
 
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).in('id', ids);
     return c.json(
@@ -2084,9 +2106,24 @@ app.openapi(
       .eq('invoice_id', id)
       .eq('org_id', orgId)
       .eq('status', 'pending')
-      .select('id');
+      .select('id, student_id, amount, created_at, students(name)');
     if (error) return c.json({ error: '寫入失敗', code: 'SERVER_ERROR' }, 500);
-    if ((data ?? []).length > 0) return c.body(null, 204);
+    const dismissed = (data ?? [])[0] as Record<string, unknown> | undefined;
+    if (dismissed) {
+      // R25 ③（#3352）：標完才通知家長再回報；失敗只記 log
+      const job = notifyPaymentDismissed(supabase, {
+        orgId,
+        reportId: dismissed['id'] as string,
+        studentId: dismissed['student_id'] as string,
+        studentName: (dismissed['students'] as { name: string } | null)?.name ?? '',
+        amount: dismissed['amount'] === null ? null : Number(dismissed['amount']),
+        reportedAt: dismissed['created_at'] as string,
+      });
+      const wu = waitUntilFrom(c);
+      if (wu) wu(job);
+      else await job;
+      return c.body(null, 204);
+    }
 
     // 0 列：分清楚是沒有這筆，還是已經處理過
     const exists = await supabase
