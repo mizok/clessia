@@ -492,7 +492,7 @@ describe('BillingRunDialogComponent', () => {
     );
     const note = text('[data-testid="run-unscheduled"]');
     expect(note).toContain('國三班 這期 12 堂，其中 8 堂還沒排，照固定課表數（2 位不是整期在讀）');
-    expect(note).toContain('有放假或堂數會變的，先排好課再開');
+    expect(note).toContain('要照實際堂數算的，先排好課再開');
     expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
   });
 
@@ -509,6 +509,34 @@ describe('BillingRunDialogComponent', () => {
     expect(text('[data-testid="run-unscheduled"]')).toContain(
       '數學班 11 月 4 堂，其中 2 堂還沒排，照固定課表數（1 位不是整個月在讀）',
     );
+  });
+
+  it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {
+    await create(
+      {
+        'p-1': preview({
+          students: 2,
+          tuitionEnrollments: 2,
+          unscheduledClasses: [
+            {
+              classId: 'k1',
+              className: '國三班',
+              sessions: null,
+              unscheduled: null,
+              enrollments: 2,
+            },
+          ],
+        }),
+      },
+      { mode: 'period', periodId: 'p-1' },
+      result,
+      [period('p-1', '秋季班', '2026-09-07', '2026-11-29')],
+    );
+    const note = text('[data-testid="run-unscheduled"]');
+    expect(note).toContain('國三班 後面的課還沒排，照天數算（2 位不是整期在讀）');
+    expect(note).toContain('要照實際堂數算的，先排好課再開');
+    expect(note).not.toContain('null');
+    expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
   });
 
   it('課都排好了：不出現還沒排的提醒', async () => {

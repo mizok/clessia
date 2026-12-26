@@ -250,6 +250,17 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect(await runPreview()).toEqual([
       { classId: c, className: expect.any(String), sessions: 12, unscheduled: 8, enrollments: 2 },
     ]);
+    // 後面沒有固定課表 → 照天數，也要列（兩個堂數是 null）；整期全額的那位一樣不算
+    await slotsUntil(c, '2026-09-30');
+    expect(await runPreview()).toEqual([
+      {
+        classId: c,
+        className: expect.any(String),
+        sessions: null,
+        unscheduled: null,
+        enrollments: 2,
+      },
+    ]);
     for (const d of ['10-05', '10-12', '10-19', '10-26', '11-02', '11-09', '11-16', '11-23']) {
       await session(c, `2026-${d}`);
     }

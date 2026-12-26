@@ -896,14 +896,15 @@ app.openapi(
               ),
               /**
                * 有人的學費是用還沒排的課折算的（#3501）：一班一列，行政可以先排好課再開。
-               * `sessions`＝這班這期幾堂，`unscheduled`＝其中幾堂還沒排、照固定課表數；`enrollments`＝受影響的報名數
+               * `sessions`＝這班這期幾堂，`unscheduled`＝其中幾堂還沒排、照固定課表數；後面沒有固定課表、
+               * 照天數算的兩個都是 null。`enrollments`＝受影響的報名數
                */
               unscheduledClasses: z.array(
                 z.object({
                   classId: DbUuidSchema,
                   className: z.string(),
-                  sessions: z.number(),
-                  unscheduled: z.number(),
+                  sessions: z.number().nullable(),
+                  unscheduled: z.number().nullable(),
                   enrollments: z.number(),
                 }),
               ),
@@ -1039,8 +1040,8 @@ app.openapi(
         {
           classId: string;
           className: string;
-          sessions: number;
-          unscheduled: number;
+          sessions: number | null;
+          unscheduled: number | null;
           enrollments: number;
         }
       >();

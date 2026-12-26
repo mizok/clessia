@@ -108,6 +108,16 @@ describe('planTuitionItems', () => {
       plan({ sessions: { ...sessions, payable: 12 } }, 'sessions')?.unscheduled,
     ).toBeUndefined();
     expect(plan({}, 'days')?.unscheduled).toBeUndefined();
+    // 後面沒有固定課表、照天數的：也標，堂數是 null；按天的機構本來就照天數，不標
+    const openEnded = { total: 0, payable: 0, unscheduled: 0, openEnded: true };
+    expect(plan({ sessions: openEnded }, 'sessions')?.unscheduled).toEqual({
+      total: null,
+      count: null,
+    });
+    expect(plan({ sessions: openEnded }, 'days')?.unscheduled).toBeUndefined();
+    expect(
+      plan({ sessions: openEnded, effectiveFrom: '2026-03-01' }, 'sessions')?.unscheduled,
+    ).toBeUndefined();
   });
 
   it('沒開過的報名會被排進來', () => {
