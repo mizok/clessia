@@ -504,7 +504,7 @@ app.openapi(
     // 缺漏只配對「這班那天有一堂」，堂已經只剩他的了。管理員不限
     let sessionQuery = supabase
       .from('sessions')
-      .select('class_id, status, teacher_id')
+      .select('class_id, status, teacher_id, attendee_ids')
       .eq('org_id', orgId)
       .eq('session_date', date);
     if (scope.teacherStaffId) sessionQuery = sessionQuery.eq('teacher_id', scope.teacherStaffId);
@@ -548,6 +548,7 @@ app.openapi(
         classId: row['class_id'] as string,
         status: row['status'] as string,
         teacherId: (row['teacher_id'] as string | null) ?? null,
+        attendeeIds: (row['attendee_ids'] as string[] | null) ?? null,
       }),
     );
 
@@ -684,7 +685,7 @@ app.openapi(
     // 實際上課老師（同 `/missing`，R5-1）
     let sessionQuery = supabase
       .from('sessions')
-      .select('class_id, status, session_date, end_time')
+      .select('class_id, status, session_date, end_time, attendee_ids')
       .eq('org_id', orgId)
       .gte('session_date', dateFrom)
       .lte('session_date', dateTo);
@@ -740,7 +741,11 @@ app.openapi(
       const date = row['session_date'] as string;
       if (!ended(date, (row['end_time'] as string | null | undefined) ?? null)) continue;
       const bucket = sessionsByDate.get(date) ?? [];
-      bucket.push({ classId: row['class_id'] as string, status: row['status'] as string });
+      bucket.push({
+        classId: row['class_id'] as string,
+        status: row['status'] as string,
+        attendeeIds: (row['attendee_ids'] as string[] | null) ?? null,
+      });
       sessionsByDate.set(date, bucket);
     }
 
@@ -852,7 +857,7 @@ app.openapi(
         .eq('entry_date', date),
       supabase
         .from('sessions')
-        .select('class_id, status, teacher_id, end_time')
+        .select('class_id, status, teacher_id, end_time, attendee_ids')
         .eq('org_id', orgId)
         .eq('class_id', classId)
         .eq('session_date', date),
@@ -888,6 +893,7 @@ app.openapi(
       classId: row['class_id'] as string,
       status: row['status'] as string,
       teacherId: (row['teacher_id'] as string | null) ?? null,
+      attendeeIds: (row['attendee_ids'] as string[] | null) ?? null,
     }));
     const missing = missingContactBookStudents(candidates, written, sessions);
     if (missing.length === 0) {

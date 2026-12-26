@@ -35,11 +35,17 @@ export const ENROLLED_STATUS_SQL =
 const SUSPENDED_ON_SESSION_SQL =
   "(e.status = 'suspended' and (e.status_changed_at is null or e.status_changed_at <= s.session_date))";
 
+/** 補課名單有沒有這筆報名（`e`）的學生；一般課堂（沒有名單）不篩。JS 版是 `isOnAttendeeList`（#3471） */
+export const ON_ATTENDEE_LIST_SQL =
+  '(s.attendee_ids is null or e.student_id = any(s.attendee_ids))';
+
 /**
  * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
  * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。
+ * 有補課名單的堂（`s.attendee_ids`，#3471）還要在名單上；JS 版是 `isOnSessionRoster`。
  */
 export const ENROLLED_ON_SESSION_SQL = `${ENROLLED_STATUS_SQL}
+  and ${ON_ATTENDEE_LIST_SQL}
   and not ${SUSPENDED_ON_SESSION_SQL}
   and e.effective_from <= s.session_date
   and (e.effective_to is null or e.effective_to > s.session_date
@@ -122,7 +128,8 @@ export interface EnrollmentRange {
   classId: string;
   /**
    * 有給就依學生去重（#953）：退班不再靠 status 排除之後，同一天退班又重報同一班的學生
-   * 會有兩筆報名同時涵蓋那一天（舊的 effective_to＝新的 effective_from＝當天）
+   * 會有兩筆報名同時涵蓋那一天（舊的 effective_to＝新的 effective_from＝當天）。
+   * 補課名單（#3471）也靠它對；沒給的一律當作不在名單上
    */
   studentId?: string;
   effectiveFrom: string;
@@ -168,8 +175,61 @@ function isSuspendedOn(
   return range.status === 'suspended' && (!range.statusChangedAt || range.statusChangedAt <= date);
 }
 
+/** 問「誰在這一堂」要的課堂欄位。`attendeeIds` 必填：查詢漏撈 `attendee_ids` 會把補課當成全班都來 */
+export interface RosterSession {
+  /** `null`＝還沒排定時間，不套生效區間 */
+  readonly date: string | null;
+  readonly startTime?: string | null;
+  /** 補課名單（`sessions.attendee_ids`，#3471）：null＝一般課堂；空陣列＝沒人來 */
+  readonly attendeeIds: readonly string[] | null | undefined;
+}
+
+/** 補課名單有沒有他；一般課堂（沒有名單）不篩。只看名單，不看在不在籍 */
+export const isOnAttendeeList = (
+  attendeeIds: readonly string[] | null | undefined,
+  studentId: string | null | undefined,
+): boolean => attendeeIds == null || (!!studentId && attendeeIds.includes(studentId));
+
 /**
- * 某一天這個班有幾個在籍學生。
+ * 這筆報名在不在**這一堂**的名單上（#3471）；SQL 版是 `ENROLLED_ON_SESSION_SQL`。
+ *
+ * - 一般課堂：照報名日期（`isEnrolledOn`，狀態由呼叫端先濾）。
+ * - 有補課名單：在名單上，而且報名那天還有效。這時**自己判狀態** —— 家長課表、課務通知沒有先濾，
+ *   待繳費的人不該靠名單混進來。
+ *
+ * 問「某一天」（考試）的用 `isEnrolledOn`；只看「那天」但要認補課的用 `isOnDayRoster`。
+ */
+export function isOnSessionRoster(
+  range: EnrollmentSpan,
+  studentId: string | null | undefined,
+  session: RosterSession,
+): boolean {
+  if (!isEnrolledOn(range, session.date, session.startTime)) return false;
+  if (session.attendeeIds == null) return true;
+  return (
+    isOnAttendeeList(session.attendeeIds, studentId) &&
+    isEnrolledStatus(range.status, range.effectiveTo)
+  );
+}
+
+/**
+ * 只看「那天」的（課務通知、聯絡簿、教務日誌）：那天任何一堂有他就算（#3471）。
+ * `attendeeLists`＝這班那天**沒停課的每一堂**的 `attendee_ids`；一堂都沒有的照報名日期。
+ */
+export function isOnDayRoster(
+  range: EnrollmentSpan,
+  studentId: string | null | undefined,
+  date: string,
+  attendeeLists: ReadonlyArray<readonly string[] | null>,
+): boolean {
+  if (attendeeLists.length === 0) return isEnrolledOn(range, date);
+  return attendeeLists.some((attendeeIds) =>
+    isOnSessionRoster(range, studentId, { date, attendeeIds }),
+  );
+}
+
+/**
+ * 某一堂這個班有幾個在籍學生。
  *
  * `date` 是 null 時（課堂還沒排定時間）**不套生效區間**，只依班級算 ——
  * 原本的實作會把 null 丟進 `.lte('effective_from', null)`，那個查詢的結果沒有人說得準。
@@ -177,17 +237,17 @@ function isSuspendedOn(
 export function countEnrolledOn(
   enrollments: readonly EnrollmentRange[],
   classId: string,
-  date: string | null,
-  startTime?: string | null,
+  session: RosterSession,
 ): number {
   const hits = enrollments.filter(
-    (row) => row.classId === classId && isEnrolledOn(row, date, startTime),
+    (row) => row.classId === classId && isOnSessionRoster(row, row.studentId, session),
   );
   return new Set(hits.map((row, i) => row.studentId ?? i)).size;
 }
 
 /**
  * 這筆報名在 `date` 那天涵不涵蓋得到 —— **「某一天在不在籍」的唯一定義**。
+ * 問「這一堂有沒有他」不要直接用它，用 `isOnSessionRoster`（補課有自己的名單，#3471）。
  *
  * 從 `countEnrolledOn` 裡抽出來，因為第二個問題出現了：**考試的分母是「考試日在籍的
  * 學生有幾個」，而一個學生可能同時在同一場考試的多個班裡**（數學 A 班 + 數學進階班），

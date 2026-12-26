@@ -11,7 +11,7 @@ import {
 import { adminsForCampuses, notify } from './notify';
 import { shortDate } from './notify-schedule';
 import {
-  isEnrolledOn,
+  isOnSessionRoster,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -198,7 +198,7 @@ export async function loadLeaveStreaks(
       supabase
         .from('sessions')
         .select(
-          'id, event_id, class_id, session_date, start_time, end_time, status, events!event_id(start_time, end_time, campus_id), classes!inner(name, campus_id)',
+          'id, event_id, class_id, session_date, start_time, end_time, status, attendee_ids, events!event_id(start_time, end_time, campus_id), classes!inner(name, campus_id)',
         )
         .eq('org_id', orgId)
         .in('class_id', classIds)
@@ -268,6 +268,7 @@ export async function loadLeaveStreaks(
         date: row['session_date'] as string,
         startTime: start?.slice(0, 5) ?? null,
         endTime: end?.slice(0, 5) ?? null,
+        attendeeIds: row['attendee_ids'] as string[] | null,
       };
     })
     .sort(
@@ -288,11 +289,10 @@ export async function loadLeaveStreaks(
     const sessions: StreakSession[] = held
       .filter((s) =>
         mine.some(
-          (e) =>
-            e.class_id === s.classId && isEnrolledOn(toEnrollmentRange(e), s.date, s.startTime),
+          (e) => e.class_id === s.classId && isOnSessionRoster(toEnrollmentRange(e), studentId, s),
         ),
       )
-      .map(({ eventId, ...s }) => ({
+      .map(({ eventId, attendeeIds: _, ...s }) => ({
         ...s,
         attended: eventId !== null && presentKeys.has(`${studentId}:${eventId}`),
         checkedIn: checkinKeys.has(`${studentId}:${s.date}`),

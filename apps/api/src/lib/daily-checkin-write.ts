@@ -6,7 +6,12 @@ import type { CampusScope } from './campus-scope';
 import { isCancelledSession } from './cancelled-session';
 import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
 import { enrolledClassIdsOn, type ClassEnrollmentRow } from './enrolled-events';
-import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, ENROLLMENT_RANGE_COLUMNS } from './session-roster';
+import {
+  ENROLLED_STATUSES,
+  ENROLLED_STATUS_OR,
+  ENROLLMENT_RANGE_COLUMNS,
+  isOnAttendeeList,
+} from './session-roster';
 import { checkinCoversSession } from './session-arrivals';
 import { getCurrentTaipeiDateString } from './taipei-date';
 import { trialSessionsOfStudentOn, type TrialSession } from './trial-roster';
@@ -178,7 +183,7 @@ export async function writeDailyCheckin(
     const ticked = input.sessionIds;
     let sessionsQuery = supabase
       .from('sessions')
-      .select('id, status, start_time, end_time, classes!inner(campus_id)')
+      .select('id, status, start_time, end_time, attendee_ids, classes!inner(campus_id)')
       .eq('org_id', orgId)
       .eq('session_date', checkinDate)
       .in('class_id', classIds);
@@ -190,6 +195,7 @@ export async function writeDailyCheckin(
         (s) =>
           !ticked.includes(s.id as string) &&
           !isCancelledSession(s) &&
+          isOnAttendeeList(s.attendee_ids as string[] | null, studentId) &&
           !coveredByLeave({
             sessionId: s.id as string,
             date: checkinDate,
@@ -239,7 +245,7 @@ export async function writeDailyCheckin(
     // **停課的課堂不寫**（使用者 2026-09-06 裁定 1(a)，issue #485）——
     // 裁的是不寫**課堂出勤**（這一層），**學生本人的到班紀錄（步驟 1）照舊寫**。
     // 兩層在這裡是兩張表、兩段程式碼，所以分得開。
-    // `sessions(class_id, status)` —— **`status` 是給停課過濾用的**，漏了它
+    // `sessions(class_id, status, attendee_ids)` —— **`status` 是給停課過濾用的**，漏了它
     // `enrolledEventIds` 會退回「照舊寫」（理由見 `lib/cancelled-session.ts`）。
     // 條件不下在查詢上是刻意的：對 embed 欄位下條件要配 `!inner`，而那會連
     // 「沒有 session 的 event」（**`event_type = 'mock_exam'`**）一起排除掉 ——
@@ -249,7 +255,7 @@ export async function writeDailyCheckin(
     // 加上 `!inner` 回 19 筆 —— 那筆確實會被吃掉。
     let eventsQuery = supabase
       .from('events')
-      .select('id, start_time, end_time, campus_id, sessions(id, class_id, status)')
+      .select('id, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)')
       .eq('org_id', orgId)
       .eq('event_date', checkinDate);
 

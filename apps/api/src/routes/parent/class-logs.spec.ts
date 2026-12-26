@@ -37,6 +37,7 @@ interface ClassLogFixture {
 function chainable<T>(resolve: () => { data: T[]; error: unknown }) {
   const obj: any = {
     not: () => obj,
+    neq: () => obj,
     gte: () => obj,
     lte: () => obj,
     order: () => obj,
@@ -55,7 +56,13 @@ function fakeChildDb(config: {
     from: (_table: string, _studentIdColumn: string) => ({
       pluck: fakePluck(config.enrollmentRows as unknown as Record<string, unknown>[], CHILD_ID),
     }),
-    fromScopedIds: (_table: string, _column: string, _ids: readonly string[]) => {
+    fromScopedIds: (table: string, _column: string, _ids: readonly string[]) => {
+      // 沒有補課名單的堂（#3471）；有名單的由 makeup-roster-3471 契約對真 DB 守
+      if (table === 'sessions') {
+        const sessions = chainable(() => ({ data: [], error: null }));
+        sessions.select = () => sessions;
+        return sessions;
+      }
       let selectedColumns = '';
       const builder = chainable(() => ({
         data:

@@ -6,7 +6,7 @@ import { fetchAllPages } from './fetch-all-pages';
 import { shortDate } from './notify-schedule';
 import {
   ENROLLMENT_RANGE_COLUMNS,
-  isEnrolledOn,
+  isOnDayRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from './session-roster';
@@ -55,6 +55,18 @@ export async function notifyContactBookPublished(
       .range(from, to),
   );
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
+  // 那天的課：只有補課而他不在名單上，就不通知（#3471）
+  const { data: sessionRows, error: sessionError } = await supabase
+    .from('sessions')
+    .select('attendee_ids')
+    .eq('org_id', orgId)
+    .eq('class_id', classId)
+    .eq('session_date', date)
+    .neq('status', 'cancelled');
+  if (sessionError) throw new Error(sessionError.message);
+  const attendeeLists = ((sessionRows ?? []) as Array<{ attendee_ids: string[] | null }>).map(
+    (s) => s.attendee_ids,
+  );
 
   type Row = EnrollmentRangeRow & {
     students: {
@@ -90,7 +102,7 @@ export async function notifyContactBookPublished(
     });
   for (const e of data as unknown as Row[]) {
     const st = e.students;
-    if (!st || !isEnrolledOn(toEnrollmentRange(e), date)) {
+    if (!st || !isOnDayRoster(toEnrollmentRange(e), st.id, date, attendeeLists)) {
       continue;
     }
     if (st.user_id && st.is_active && st.account_active && st.user_id !== input.actorUserId) {

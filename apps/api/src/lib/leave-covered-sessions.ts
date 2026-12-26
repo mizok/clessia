@@ -1,6 +1,6 @@
 import { isCancelledSession } from './cancelled-session';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
-import { ENROLLED_STATUS_SQL, isEnrolledOn } from './session-roster';
+import { ENROLLED_STATUS_SQL, isEnrolledOn, ON_ATTENDEE_LIST_SQL } from './session-roster';
 
 /**
  * 請假列表每張假「蓋到哪幾堂」（#1314 LV2，使用者 11-05 裁定：只填日期區間的假也列）。
@@ -29,7 +29,7 @@ with page as (
   from page p
   join public.enrollments e on e.org_id = $1 and e.student_id = p.student_id and ${ENROLLED_STATUS_SQL}
   join public.sessions s on s.org_id = $1 and s.class_id = e.class_id
-    and s.session_date between p.start_date and p.end_date
+    and s.session_date between p.start_date and p.end_date and ${ON_ATTENDEE_LIST_SQL}
   where not exists (select 1 from public.leave_request_sessions b where b.leave_request_id = p.id)
 )
 select c.leave_id, c.bound, s.id as session_id, s.status,

@@ -6,7 +6,7 @@ import { periodSessions, sessionCounts } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
-import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL, ON_ATTENDEE_LIST_SQL } from './session-roster';
 import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
 
 /**
@@ -382,6 +382,7 @@ async function tuitionUsage(
         await periodSessions(db, { orgId: input.orgId, classIds: [enrollment.class_id], period })
       ).get(enrollment.class_id) ?? [];
     const who = {
+      studentId: enrollment.student_id,
       effectiveFrom: from,
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
@@ -505,7 +506,7 @@ async function readMeals(
           select 1 from public.sessions s
             join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
            where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
-             and e.student_id = m.student_id
+             and e.student_id = m.student_id and ${ON_ATTENDEE_LIST_SQL}
              and case when e.id = $5::uuid then m.meal_date <= $3::date
                  else ${ENROLLED_ON_SESSION_SQL} end)
       order by m.meal_date`,

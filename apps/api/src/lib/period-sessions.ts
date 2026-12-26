@@ -11,6 +11,7 @@
  */
 import type { Queryable } from './identity-sql';
 import type { DateRange } from './proration';
+import { isOnAttendeeList } from './session-roster';
 
 export type PeriodSessionState = 'held' | 'moved' | 'cancelled' | 'made_up' | 'class_ended';
 
@@ -27,6 +28,10 @@ export interface PeriodSession {
   readonly cancelledAt: string | null;
   /** 查出席／名單看這一堂：已補＝補課那堂，停課沒補＝null，其餘＝sessionId */
   readonly takenSessionId: string | null;
+  /** 補課那堂的名單（`sessions.attendee_ids`，#3471）；沒補、或補課沒有名單＝null */
+  readonly attendeeIds: readonly string[] | null;
+  /** 原本那堂是收班取消的（不管後來有沒有補）。`state` 是全班的；沒排進補課的人要看這個 */
+  readonly classEndCancelled: boolean;
 }
 
 /**
@@ -47,6 +52,7 @@ interface Row {
   makeup_id: string | null;
   makeup_date: string | null;
   makeup_start: string | null;
+  makeup_attendees: string[] | null;
 }
 
 /** 一班一期一份（多班一次撈，回 classId → 那班的堂，依原本日期排） */
@@ -73,7 +79,8 @@ export async function periodSessions(
               s.updated_at) end as cancelled_at,
             c.end_date::text as class_end_date,
             m.id as makeup_id, m.session_date::text as makeup_date,
-            to_char(m.start_time, 'HH24:MI') as makeup_start
+            to_char(m.start_time, 'HH24:MI') as makeup_start,
+            m.attendee_ids as makeup_attendees
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
        left join public.sessions m
@@ -112,7 +119,11 @@ function originalDateOf(r: Row): string {
 }
 
 function toPeriodSession(r: Row, originalDate: string): PeriodSession {
-  const base = { sessionId: r.id, originalDate };
+  // 收班先改結束日再取消（#3459），所以結束日之後的停課就是收班取消的。
+  // ponytail: 先用日期判；重開過的班要用 class_end_runs 的 batch_id 精確認（n1 #3469 補）
+  const classEndCancelled =
+    r.status === 'cancelled' && r.class_end_date !== null && originalDate > r.class_end_date;
+  const base = { sessionId: r.id, originalDate, attendeeIds: null, classEndCancelled };
   if (r.status === 'cancelled') {
     const cancelledAt = r.cancelled_at ? new Date(r.cancelled_at).toISOString() : null;
     if (r.makeup_id) {
@@ -123,16 +134,14 @@ function toPeriodSession(r: Row, originalDate: string): PeriodSession {
         state: 'made_up',
         cancelledAt,
         takenSessionId: r.makeup_id,
+        attendeeIds: r.makeup_attendees,
       };
     }
-    // 收班先改結束日再取消（#3459），所以結束日之後的停課就是收班取消的。
-    // ponytail: 先用日期判；重開過的班要用 class_end_runs 的 batch_id 精確認（n1 #3469 補）
-    const classEnded = r.class_end_date !== null && originalDate > r.class_end_date;
     return {
       ...base,
       actualDate: null,
       startTime: null,
-      state: classEnded ? 'class_ended' : 'cancelled',
+      state: classEndCancelled ? 'class_ended' : 'cancelled',
       cancelledAt,
       takenSessionId: null,
     };
@@ -148,6 +157,8 @@ function toPeriodSession(r: Row, originalDate: string): PeriodSession {
 }
 
 export interface PayableEnrollment {
+  /** 對補課名單用（#3471）；還沒建的學生給 null＝不在任何名單上 */
+  readonly studentId: string | null;
   readonly effectiveFrom: string;
   /** 最後上課日；null＝讀到期末 */
   readonly effectiveTo: string | null;
@@ -173,8 +184,20 @@ export const CANCELLED_BEFORE_LAST_DAY_DEFAULT: 'waive' | 'charge' = 'waive';
 
 const TAIPEI_MIDNIGHT = (date: string) => Date.parse(`${date}T00:00:00+08:00`);
 
+/** 這一堂對他來說是什麼：補課沒排他，就當作沒補（#3471） */
+function forStudent(row: PeriodSession, studentId: string | null): PeriodSession {
+  if (row.state !== 'made_up' || isOnAttendeeList(row.attendeeIds, studentId)) return row;
+  return {
+    ...row,
+    state: row.classEndCancelled ? 'class_ended' : 'cancelled',
+    actualDate: null,
+    startTime: null,
+  };
+}
+
 /**
  * 這位學生這期要付哪幾堂。分子＝`payable` 的數量，分母＝`rows.length`。
+ * 補課沒排他的（#3471）：對他來說那堂就是停課沒補（或收班取消），回傳的 `state` 仍是全班的。
  * 歸期看原本那天（`periodSessions` 已篩）；收不收：照常上、調過課的看實際上課那天，停課與停課已補的看原本那天。
  */
 export function payableSessions(
@@ -202,38 +225,38 @@ export function payableSessions(
   const beforeLastDay = (date: string, time: string | null) =>
     to === null || date < to || (date === to && !cutOnLastDay(date, time));
 
-  return rows.map((s) => {
+  const isPayable = (s: PeriodSession): boolean => {
     // 歸哪一期看原本那天（periodSessions 已經篩過）；這個人收不收：
     // 照常上、調過課的看實際上課那天（#3245 晚五題第 2 題，插班同一條；反方席＋討論席 12-26）
-    if (absent || s.state === 'class_ended') return { ...s, payable: false };
+    if (absent || s.state === 'class_ended') return false;
     const actual = s.actualDate ?? s.originalDate;
     // 讀到班結束的照原本那天收（1/27 調到 2/3 不算沒上到），只扣最後一天幾點以後的
     const tookIt = (date: string, time: string | null) =>
       beforeClassEnd ? beforeLastDay(date, time) : !cutOnLastDay(date, time);
     if (s.state === 'held' || s.state === 'moved') {
-      return { ...s, payable: actual >= from && !inGap(actual) && tookIt(actual, s.startTime) };
+      return actual >= from && !inGap(actual) && tookIt(actual, s.startTime);
     }
     // 停課、停課已補：插班這一側看原本那天，報名前就停掉的不付（補課有自己的名單，新來的預設不收）
     const started =
       s.originalDate >= from &&
       !inGap(s.originalDate) &&
       !(s.cancelledAt !== null && Date.parse(s.cancelledAt) < enrolledAt);
-    if (!started) return { ...s, payable: false };
+    if (!started) return false;
     if (s.state === 'cancelled') {
       // 停課沒補：最後上課日以後的本來就沒上；比班早退（而且早於期末）的，以前那幾堂預設不收（⑩）
       const inRange = to === null || s.originalDate <= to;
-      return { ...s, payable: inRange && (!leftEarly || cancelledRule === 'charge') };
+      return inRange && (!leftEarly || cancelledRule === 'charge');
     }
     // 停課已補（made_up）：補課那天早於插班日的不收（退掉又重報、之後才指定成補課的，不收兩次；反方席 12-26）。
     // 比班早退的只看補課實際那天在不在最後上課日以前，不另看原本那天
     // （1/27 停課、1/11 補完、1/13 退班 → 上過了要收；補在 2/3、1/31 退班 → 沒上到不收。計畫席 12-26）
-    // ponytail: 補課已過還要在名單上才算上到（n6 #3471 補 attendee_ids 條件）
-    if (actual < from) return { ...s, payable: false };
-    const madeUp = beforeClassEnd
+    if (actual < from) return false;
+    return beforeClassEnd
       ? s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime)
       : (to === null || s.originalDate <= to) && !cutOnLastDay(actual, s.startTime);
-    return { ...s, payable: madeUp };
-  });
+  };
+
+  return rows.map((row) => ({ ...row, payable: isPayable(forStudent(row, enrollment.studentId)) }));
 }
 
 /** 分母、分子 */

@@ -265,6 +265,7 @@ async function planReissue(
   }
   const priced = await priceFirstItem(db, {
     orgId: input.orgId,
+    studentId: enrollment.student_id,
     classId: enrollment.class_id,
     billingMode: input.billingMode,
     feeTemplateId: input.feeTemplateId,

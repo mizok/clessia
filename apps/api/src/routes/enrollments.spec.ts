@@ -1536,11 +1536,19 @@ describe('POST /api/enrollments/batch route integration', () => {
       ];
 
       // 錯的日期會讓孩子「看起來」在他加入前一天就已經在籍 —— 過度曝光
-      expect(countEnrolledOn(enrollmentWithWrongDate, 'class-1', dayBeforeJoining)).toBeGreaterThan(
-        0,
-      );
+      expect(
+        countEnrolledOn(enrollmentWithWrongDate, 'class-1', {
+          date: dayBeforeJoining,
+          attendeeIds: null,
+        }),
+      ).toBeGreaterThan(0);
       // 對的日期正確地把加入前一天排除在在籍範圍之外
-      expect(countEnrolledOn(enrollmentWithCorrectDate, 'class-1', dayBeforeJoining)).toBe(0);
+      expect(
+        countEnrolledOn(enrollmentWithCorrectDate, 'class-1', {
+          date: dayBeforeJoining,
+          attendeeIds: null,
+        }),
+      ).toBe(0);
     });
   });
 });

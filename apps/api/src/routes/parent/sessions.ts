@@ -15,7 +15,7 @@ import {
   countEnrolledOn,
   type EnrollmentRange,
   ENROLLMENT_RANGE_COLUMNS,
-  isEnrolledOn,
+  isOnSessionRoster,
   isEnrolledStatus,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -35,8 +35,15 @@ import { DbUuidSchema } from '../../lib/validation';
 /** 月曆一頁最多 6 週 */
 const MAX_WINDOW_DAYS = 42;
 
+/** 一列課堂 → 問名單要的欄位（補課名單 #3471） */
+const rosterSessionOf = (s: Record<string, unknown>) => ({
+  date: s['session_date'] as string,
+  startTime: s['start_time'] as string,
+  attendeeIds: s['attendee_ids'] as string[] | null,
+});
+
 const SESSION_SELECT = `
-  id, event_id, session_date, start_time, end_time, status, class_id, teacher_id,
+  id, event_id, session_date, start_time, end_time, status, class_id, teacher_id, attendee_ids,
   teacher:staff!teacher_id(display_name),
   schedules!schedule_id(teacher_id, teacher:staff!teacher_id(display_name), classrooms(name)),
   classes!inner(name, campus_id, uses_contact_book, campuses(name, phone, business_hours), courses(name)),
@@ -239,6 +246,7 @@ app.openapi(
       .map((row) => ({
         id: row['id'] as string,
         classId: row['class_id'] as string,
+        studentId: childId,
         className: (one(row['classes'])?.['name'] as string | undefined) ?? null,
         ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
       }))
@@ -322,13 +330,7 @@ app.openapi(
 
     // 轉班防線：只用「讀過的班」查到的堂，要再落在那個班的在籍區間內
     const enrolledSessions = ((sessionResult.data ?? []) as unknown as Row[]).filter(
-      (s) =>
-        countEnrolledOn(
-          ranges,
-          s['class_id'] as string,
-          s['session_date'] as string,
-          s['start_time'] as string,
-        ) > 0,
+      (s) => countEnrolledOn(ranges, s['class_id'] as string, rosterSessionOf(s)) > 0,
     );
     // 在籍的堂優先（同一堂又是試聽 → 照在籍算，不標試聽）
     const enrolledIds = new Set(enrolledSessions.map((s) => s['id'] as string));
@@ -398,7 +400,7 @@ app.openapi(
       const covering = trial
         ? []
         : enrollments.filter(
-            (e) => e.classId === s['class_id'] && isEnrolledOn(e, date, s['start_time'] as string),
+            (e) => e.classId === s['class_id'] && isOnSessionRoster(e, childId, rosterSessionOf(s)),
           );
       const unpaid = covering.every((e) => e.status === 'pending_payment')
         ? covering[0]

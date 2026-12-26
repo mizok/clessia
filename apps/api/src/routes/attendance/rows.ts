@@ -45,7 +45,7 @@ export interface AttendanceRecordWithEmbeds {
   } | null;
 }
 
-/** 批次點名：`'id, attendance_taken_at, event_date, start_time, end_time, campus_id, sessions(id, status, class_id, classes(name, courses(name)))'` */
+/** 批次點名：`'id, attendance_taken_at, event_date, start_time, end_time, campus_id, sessions(id, status, class_id, attendee_ids, classes(name, courses(name)))'` */
 export interface EventForBatchWrite {
   id: string;
   attendance_taken_at: string | null;
@@ -57,6 +57,7 @@ export interface EventForBatchWrite {
     id: string;
     status: string;
     class_id: string;
+    attendee_ids: string[] | null;
     classes: ClassWithCourse | null;
   }>;
 }
@@ -71,7 +72,7 @@ export interface RecordEventRef {
   } | null;
 }
 
-/** 點名名單：`'id, event_date, start_time, end_time, attendance_taken_at, campus_id, sessions(id, class_id)'` */
+/** 點名名單：`'id, event_date, start_time, end_time, attendance_taken_at, campus_id, sessions(id, class_id, attendee_ids)'` */
 export interface EventForRoster {
   id: string;
   event_date: string;
@@ -79,7 +80,7 @@ export interface EventForRoster {
   end_time: string | null;
   attendance_taken_at: string | null;
   campus_id: string | null;
-  sessions: Array<{ id: string; class_id: string }>;
+  sessions: Array<{ id: string; class_id: string; attendee_ids: string[] | null }>;
 }
 
 /** 點名名單的報名：`'student_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name, grade, schools(id, name, short_name))'` */
@@ -102,13 +103,18 @@ export interface StudentDayEnrollmentRow extends EnrollmentRangeRow {
   } | null;
 }
 
-/** 手動記到班：`'id, event_date, start_time, campus_id, sessions(class_id)'` */
+/** 手動記到班：`'id, event_date, start_time, campus_id, sessions(id, class_id, status, attendee_ids)'` */
 export interface EventForCheckin {
   id: string;
   event_date: string;
   start_time: string | null;
   campus_id: string | null;
-  sessions: Array<{ id?: string; class_id: string; status?: string }>;
+  sessions: Array<{
+    id?: string;
+    class_id: string;
+    status?: string;
+    attendee_ids: string[] | null;
+  }>;
 }
 
 /** `extractAttendanceAuditContext` 讀的那幾個欄位：可以是帶 `events` embed 的紀錄，也可以是 event 本身 */

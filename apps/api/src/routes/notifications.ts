@@ -3,6 +3,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import {
   isEnrolledOn,
+  isOnSessionRoster,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -305,12 +306,14 @@ app.openapi(
           .from('enrollments', 'student_id')
           .pluck(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`, 'class_id', childId);
         if (plucked.error) return { error: plucked.error, ranges: [], sessions: [] };
-        const ranges = plucked.rows.filter((r) => r['status'] !== 'void');
+        const ranges = plucked.rows
+          .filter((r) => r['status'] !== 'void')
+          .map((r) => ({ ...r, childId }));
         if (plucked.ids.length === 0) return { error: null, ranges, sessions: [] };
         const { data, error } = await childDb
           .fromScopedIds('sessions', 'class_id', plucked.ids)
           .select(
-            'id, class_id, session_date, start_time, end_time, status, classes(name), teacher:staff!teacher_id(display_name)',
+            'id, class_id, session_date, start_time, end_time, status, attendee_ids, classes(name), teacher:staff!teacher_id(display_name)',
           )
           .eq('org_id', orgId)
           .in('id', sessionIds);
@@ -319,7 +322,7 @@ app.openapi(
     );
     if (perChild.some((r) => r.error)) return failed();
     const ranges = perChild.flatMap((r) => r.ranges) as unknown as Array<
-      EnrollmentRangeRow & { class_id: string }
+      EnrollmentRangeRow & { class_id: string; childId: string }
     >;
     const scopedSessions = [
       ...new Map(perChild.flatMap((r) => r.sessions).map((x) => [x['id'] as string, x])).values(),
@@ -349,15 +352,19 @@ app.openapi(
       .filter((s) => {
         const ch = latest.get(s['id'] as string);
         // 原本那天或現在那天在籍其一就算（調課可能把課調出他的在籍區間）
-        const days = [
-          s['session_date'] as string,
-          (ch?.['original_session_date'] as string) ?? null,
-        ];
-        return ranges.some(
-          (r) =>
-            r.class_id === s['class_id'] &&
-            days.some((d) => d !== null && isEnrolledOn(toEnrollmentRange(r), d)),
-        );
+        // 現在那天認補課名單（#3471），原本那天照報名日期
+        const was = (ch?.['original_session_date'] as string) ?? null;
+        return ranges.some((r) => {
+          if (r.class_id !== s['class_id']) return false;
+          const range = toEnrollmentRange(r);
+          return (
+            isOnSessionRoster(range, r.childId, {
+              date: s['session_date'] as string,
+              attendeeIds: s['attendee_ids'] as string[] | null,
+            }) ||
+            (was !== null && isEnrolledOn(range, was))
+          );
+        });
       })
       .sort((a, b) => String(a['session_date']).localeCompare(String(b['session_date'])))
       .map((s) => {

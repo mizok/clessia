@@ -217,7 +217,7 @@ export async function backfillMovedSessions(
     supabase
       .from('sessions')
       .select(
-        'id, class_id, status, events!event_id(id, event_date, start_time, end_time, campus_id)',
+        'id, class_id, status, attendee_ids, events!event_id(id, event_date, start_time, end_time, campus_id)',
       )
       .eq('org_id', orgId)
       .in('id', part),
@@ -227,7 +227,12 @@ export async function backfillMovedSessions(
       ? [
           {
             ...row['events'],
-            sessions: { id: row['id'], class_id: row['class_id'], status: row['status'] },
+            sessions: {
+              id: row['id'],
+              class_id: row['class_id'],
+              status: row['status'],
+              attendee_ids: row['attendee_ids'],
+            } as CheckinEvent['sessions'],
           },
         ]
       : [],

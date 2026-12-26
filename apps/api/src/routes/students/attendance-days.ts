@@ -12,7 +12,7 @@ import {
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
 import {
-  isEnrolledOn,
+  isOnSessionRoster,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -243,12 +243,17 @@ app.openapi(
     ).filter(
       (e) => mine === null || mine.current.includes(e.class_id) || mine.past.has(e.class_id),
     );
-    const covered = (classId: string, date: string, startTime: string | null) =>
+    const covered = (
+      classId: string,
+      date: string,
+      startTime: string | null,
+      attendeeIds: string[] | null,
+    ) =>
       enrollments.some(
         (e) =>
           e.class_id === classId &&
           (mine === null || canReadOn(mine, classId, date)) &&
-          isEnrolledOn(toEnrollmentRange(e), date, startTime),
+          isOnSessionRoster(toEnrollmentRange(e), id, { date, startTime, attendeeIds }),
       );
     const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
     if (trials.error) return fail(trials.error.message);
@@ -264,7 +269,7 @@ app.openapi(
         : await supabase
             .from('sessions')
             .select(
-              'id, event_id, class_id, session_date, start_time, end_time, status, events!event_id(start_time, end_time, campus_id), classes!inner(name, campus_id)',
+              'id, event_id, class_id, session_date, start_time, end_time, status, attendee_ids, events!event_id(start_time, end_time, campus_id), classes!inner(name, campus_id)',
             )
             .eq('org_id', orgId)
             .in('class_id', classIds)
@@ -294,7 +299,7 @@ app.openapi(
           startTime: start?.slice(0, 5) ?? null,
           endTime: end?.slice(0, 5) ?? null,
           status: row['status'] as string,
-          trial: !covered(classId, date, start),
+          trial: !covered(classId, date, start, row['attendee_ids'] as string[] | null),
         };
       })
       .filter(

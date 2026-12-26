@@ -45,7 +45,7 @@ export async function fillUncancelledAttendance(
       supabase
         .from('sessions')
         .select(
-          'id, class_id, status, session_date, start_time, end_time, events!event_id(id, campus_id)',
+          'id, class_id, status, attendee_ids, session_date, start_time, end_time, events!event_id(id, campus_id)',
         )
         .eq('org_id', orgId)
         .in('id', part)

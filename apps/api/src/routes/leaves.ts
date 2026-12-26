@@ -36,7 +36,7 @@ import {
 import {
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
-  isEnrolledOn,
+  isOnSessionRoster,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
 } from '../lib/session-roster';
@@ -267,7 +267,7 @@ async function resolveBoundSessions(
   const ids = [...new Set(sessionIds)];
   const { data } = await supabase
     .from('sessions')
-    .select('id, session_date, start_time, class_id, status')
+    .select('id, session_date, start_time, class_id, status, attendee_ids')
     .eq('org_id', orgId)
     .in('id', ids);
   const byId = new Map(((data ?? []) as SessionForBinding[]).map((r) => [r['id'], r]));
@@ -290,7 +290,11 @@ async function resolveBoundSessions(
     const enrolled = ranges.some(
       (e) =>
         e.class_id === row['class_id'] &&
-        isEnrolledOn(toEnrollmentRange(e), date, row['start_time']),
+        isOnSessionRoster(toEnrollmentRange(e), studentId, {
+          date,
+          startTime: row['start_time'],
+          attendeeIds: row['attendee_ids'],
+        }),
     );
     if (!enrolled) return { ok: false, sessionId, message: '學生那天不在這個班' };
     sessions.push({ sessionId, date });
@@ -337,7 +341,7 @@ async function planLeaveAttendance(
     // `status` 是給 `isCancelledSession` 排除停課用的 —— 少撈它不會報錯，
     // 只會讓那道過濾靜靜地什麼都不做。理由見 `lib/cancelled-session.ts`。
     .select(
-      `id, event_date, start_time, end_time, sessions!inner(id, class_id, status, classes!inner(enrollments!inner(class_id, ${ENROLLMENT_RANGE_COLUMNS})))`,
+      `id, event_date, start_time, end_time, sessions!inner(id, class_id, status, attendee_ids, classes!inner(enrollments!inner(class_id, ${ENROLLMENT_RANGE_COLUMNS})))`,
     )
     .eq('org_id', orgId)
     .eq('event_type', 'session')
@@ -429,7 +433,7 @@ async function planLeaveRevert(
   const { data: rawRecords, error: readError } = await supabase
     .from('attendance_records')
     .select(
-      'id, replaced_status, events!inner(id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status))',
+      'id, replaced_status, events!inner(id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids))',
     )
     .eq('org_id', orgId)
     .eq('student_id', studentId)

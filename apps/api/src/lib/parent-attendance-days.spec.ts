@@ -5,7 +5,7 @@ import {
   markNoCardData,
   monthlyAbsent,
   type AttendanceDayRow,
-  onRosterOn,
+  onRosterOf,
   type DaysEnrollment,
   type DaysRecord,
   type DaysSession,
@@ -72,28 +72,42 @@ const base = {
   dailyCampusIds: new Set<string>(),
 };
 
-describe('onRosterOn —— 那天在籍（裁定 1）', () => {
+describe('onRosterOf —— 那天在籍（裁定 1）', () => {
   it('active：看生效區間', () => {
-    expect(onRosterOn(enrollment(), '2026-10-20')).toBe(true);
-    expect(onRosterOn(enrollment({ effectiveFrom: '2026-10-21' }), '2026-10-20')).toBe(false);
+    expect(onRosterOf(enrollment(), { date: '2026-10-20', startTime: null })).toBe(true);
+    expect(
+      onRosterOf(enrollment({ effectiveFrom: '2026-10-21' }), {
+        date: '2026-10-20',
+        startTime: null,
+      }),
+    ).toBe(false);
   });
 
   it('退班：退班當天（effective_to）還算，之後不算', () => {
     const e = enrollment({ status: 'withdrawal', effectiveTo: '2026-10-18' });
-    expect(onRosterOn(e, '2026-10-18')).toBe(true);
-    expect(onRosterOn(e, '2026-10-19')).toBe(false);
+    expect(onRosterOf(e, { date: '2026-10-18', startTime: null })).toBe(true);
+    expect(onRosterOf(e, { date: '2026-10-19', startTime: null })).toBe(false);
   });
 
   it('停權：早於停權那天才算；沒有日期就不算', () => {
     const e = enrollment({ status: 'suspended', statusChangedAt: '2026-10-18' });
-    expect(onRosterOn(e, '2026-10-17')).toBe(true);
-    expect(onRosterOn(e, '2026-10-18')).toBe(false);
-    expect(onRosterOn(enrollment({ status: 'suspended' }), '2026-10-17')).toBe(false);
+    expect(onRosterOf(e, { date: '2026-10-17', startTime: null })).toBe(true);
+    expect(onRosterOf(e, { date: '2026-10-18', startTime: null })).toBe(false);
+    expect(
+      onRosterOf(enrollment({ status: 'suspended' }), { date: '2026-10-17', startTime: null }),
+    ).toBe(false);
   });
 
   it('待繳費、作廢：一律不算', () => {
-    expect(onRosterOn(enrollment({ status: 'pending_payment' }), '2026-10-20')).toBe(false);
-    expect(onRosterOn(enrollment({ status: 'void' }), '2026-10-20')).toBe(false);
+    expect(
+      onRosterOf(enrollment({ status: 'pending_payment' }), {
+        date: '2026-10-20',
+        startTime: null,
+      }),
+    ).toBe(false);
+    expect(
+      onRosterOf(enrollment({ status: 'void' }), { date: '2026-10-20', startTime: null }),
+    ).toBe(false);
   });
 });
 

@@ -91,6 +91,7 @@ export async function priceFirstItem(
   input: Pick<
     FirstInvoiceInput,
     | 'orgId'
+    | 'studentId'
     | 'classId'
     | 'billingMode'
     | 'feeTemplateId'
@@ -133,6 +134,7 @@ export async function priceFirstItem(
     const counts = sessionCounts(
       list,
       {
+        studentId: input.studentId,
         effectiveFrom: input.effectiveFrom,
         effectiveTo: input.effectiveTo,
         lastDayUntil: null,

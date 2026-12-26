@@ -2039,6 +2039,8 @@ app.openapi(
       sessions = sessionCounts(
         list ?? [],
         {
+          // 還沒報名，不會在補課名單上（#3471）
+          studentId: null,
           effectiveFrom: body.effectiveFrom,
           effectiveTo: body.effectiveTo ?? null,
           lastDayUntil: null,
