@@ -377,12 +377,8 @@ run('批次停用班級（#3454）', () => {
     );
     expect((await post('batch-end-preview', ids)).status).toBe(400);
     const batch = ids.slice(0, 50);
-    let t0 = Date.now();
     expect((await post('batch-end-preview', batch)).status).toBe(200);
-    const previewMs = Date.now() - t0;
-    t0 = Date.now();
     expect((await post('batch-end', batch)).status).toBe(200);
-    console.info(`#3454 50 班、1000 堂：預覽 ${previewMs} ms、執行含通知 ${Date.now() - t0} ms`);
     expect(
       await q(
         `select count(*)::int n, count(sc.notified_count)::int noted
