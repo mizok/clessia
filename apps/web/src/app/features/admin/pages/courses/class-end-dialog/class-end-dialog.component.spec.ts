@@ -4,6 +4,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
 import { ClassEndDialogComponent, type ClassEndDialogData } from './class-end-dialog.component';
 
@@ -36,7 +37,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     paidAfterCount: 2,
   };
 
-  function setup(data: ClassEndDialogData = base, fail = false) {
+  function setup(data: ClassEndDialogData = base, fail = false, permissions = ['manage_students']) {
     const close = vi.fn();
     const add = vi.fn();
     const end = vi.fn(() =>
@@ -48,6 +49,10 @@ describe('ClassEndDialogComponent（提前結束）', () => {
         { provide: DynamicDialogRef, useValue: { close } },
         { provide: DynamicDialogConfig, useValue: { data } },
         { provide: ClassesService, useValue: { end } },
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         { provide: MessageService, useValue: { add } },
       ],
     });
@@ -178,10 +183,21 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     });
     expect(text('end-trials')).toContain('1 位學生的試聽排在要取消的課');
     expect(text('end-trials')).toContain('陳小安1/18（一）、1/20（三）');
-    expect(text('end-trials')).toContain('試聽不會自動改期');
+    expect(text('end-trials')).toContain('再到「公開申請」重新安排或取消');
     expect(text('end-requests')).toContain('還有 2 筆這班的報名申請沒處理');
     expect(text('end-requests')).toMatch(/林小樂\s*張小宇\s*候補/);
     expect(text('end-requests')).toContain('申請不會自動取消，請到「公開申請」處理');
+  });
+
+  it('沒有 manage_students：試聽名字照列，寫請有權限的人去處理（計畫席 12-26）', () => {
+    const { text } = setup(
+      { ...base, trials: [{ requestId: 't1', name: '陳小安', dates: ['2027-01-18'] }] },
+      false,
+      ['manage_courses'],
+    );
+    expect(text('end-trials')).toContain('陳小安');
+    expect(text('end-trials')).toContain('請有「學生管理」權限的人到「公開申請」重新安排或取消');
+    expect(text('end-trials')).not.toContain('請聯絡家長');
   });
 
   it('沒有 manage_students：申請只寫筆數，不列名字', () => {

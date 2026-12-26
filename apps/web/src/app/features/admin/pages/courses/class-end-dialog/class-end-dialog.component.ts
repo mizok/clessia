@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { AuthService } from '@core/auth.service';
 import { ClassesService, type ClassEndPreview, type ClassEndTarget } from '@core/classes.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
@@ -112,6 +113,9 @@ export class ClassEndDialogComponent {
   private readonly classesService = inject(ClassesService);
   private readonly messageService = inject(MessageService);
   protected readonly data = inject(DynamicDialogConfig).data as ClassEndDialogData;
+
+  /** 「公開申請」整頁要這個權限；沒有的人叫他請別人去 */
+  protected readonly canHandleApplications = inject(AuthService).hasPermission('manage_students');
 
   protected readonly day = day;
   protected readonly days = (dates: readonly string[]) => dates.map((d) => day(d)).join('、');
