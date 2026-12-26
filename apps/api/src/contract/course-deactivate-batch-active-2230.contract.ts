@@ -293,15 +293,24 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
     expect(await statusCount(fx.brokenClass)).toEqual({ scheduled: 5 });
   });
 
-  it(`batch-set-active：${MANY} 班一次停用全數生效`, async () => {
-    const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
+  it(`batch-set-active：${MANY} 班一次啟用全數生效；停用一律 400（走 batch-end，#3454）`, async () => {
+    const off = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
       ids: fx.many,
       isActive: false,
+    });
+    expect(off.status).toBe(400);
+    await q('update classes set is_active = false where org_id = $1 and id <> $2', [
+      ctx.orgId,
+      fx.brokenClass,
+    ]);
+    const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
+      ids: fx.many,
+      isActive: true,
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ updated: MANY });
     const [row] = await q<{ n: string }>(
-      'select count(*) n from classes where id = any($1::uuid[]) and is_active = false',
+      'select count(*) n from classes where id = any($1::uuid[]) and is_active',
       [fx.many],
     );
     expect(Number(row!.n)).toBe(MANY);
@@ -318,14 +327,14 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
   it('batch-set-active 受限 C1：混一個二校班 → 403，整批都沒動', async () => {
     const res = await send('c1', 'PATCH', '/api/classes/batch-set-active', {
       ids: [fx.otherClass, fx.c2Class],
-      isActive: false,
+      isActive: true,
     });
     expect(res.status).toBe(403);
     const rows = await q<{ is_active: boolean }>(
       'select is_active from classes where id = any($1::uuid[])',
       [[fx.otherClass, fx.c2Class]],
     );
-    expect(rows.every((r) => r.is_active)).toBe(true);
+    expect(rows.some((r) => r.is_active)).toBe(false);
     // 只送自己分校的 → 200（防過度擋）
     const own = await send('c1', 'PATCH', '/api/classes/batch-set-active', {
       ids: [fx.otherClass],
@@ -335,9 +344,10 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
   });
 
   it('batch-set-active：混一個別 org／不存在的 id → 404，整批都沒動', async () => {
+    await q('update classes set is_active = false where id = $1', [fx.otherClass]);
     const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
       ids: [fx.otherClass, '00000000-0000-4000-8000-000000002230'],
-      isActive: false,
+      isActive: true,
     });
     expect(res.status).toBe(404);
     expect(
@@ -346,13 +356,14 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
           fx.otherClass,
         ])
       )[0]!.is_active,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('batch-set-active：更新失敗 → 500，不是 { updated: 0 } 200；同批其他班也沒動', async () => {
+    await q('update classes set is_active = false where id = $1', [fx.otherClass]);
     const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
       ids: [fx.otherClass, fx.brokenClass],
-      isActive: false,
+      isActive: true,
     });
     expect(res.status).toBe(500);
     expect(
@@ -361,6 +372,6 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
           fx.otherClass,
         ])
       )[0]!.is_active,
-    ).toBe(true);
+    ).toBe(false);
   });
 });

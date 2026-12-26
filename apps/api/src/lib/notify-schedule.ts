@@ -10,6 +10,7 @@ import {
   type StaffNotification,
 } from './notify';
 import { fetchAllPages } from './fetch-all-pages';
+import { inChunks } from './in-chunks';
 import { queueLeavesOnSessions } from './notify-leave';
 import {
   ENROLLMENT_RANGE_COLUMNS,
@@ -151,8 +152,8 @@ export async function notifyScheduleChange(
      * 之後的課當天已經沒人在籍。整班結束連停權、待繳費的也通知（計畫席 12-26）
      */
     readonly recipients?: ReadonlySet<string>;
-    /** 同一批取消的餐（班級提前結束）：學生 id → 日期，併進家長那則（#3459） */
-    readonly cancelledMeals?: ReadonlyMap<string, readonly string[]>;
+    /** 同一批取消的餐（班級提前結束）：班 id → 學生 id → 日期，只併進那一班的那則（#3459；一批好幾班 #3454） */
+    readonly cancelledMeals?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
   },
 ): Promise<void> {
   const { rows } = input;
@@ -297,13 +298,19 @@ async function linkChangeRows(
   const first = rows[0]!;
   if (first.batch_id) {
     if (first.change_type === 'assign_teacher') return { eventKey: first.batch_id, ids: [] };
-    const { data, error } = await supabase
-      .from('schedule_changes')
-      .select('id')
-      .eq('org_id', orgId)
-      .eq('batch_id', first.batch_id);
-    if (error) throw new Error(error.message);
-    return { eventKey: first.batch_id, ids: (data ?? []).map((r) => r.id as string) };
+    // 翻到底：一批超過 max_rows 1000 堂時，後面的列會漏掉、通知人數寫不回去（#3454）
+    const batchId = first.batch_id;
+    const { rows: data, error } = await fetchAllPages((from, to) =>
+      supabase
+        .from('schedule_changes')
+        .select('id')
+        .eq('org_id', orgId)
+        .eq('batch_id', batchId)
+        .order('id')
+        .range(from, to),
+    );
+    if (error) throw new Error((error as { message?: string }).message ?? String(error));
+    return { eventKey: batchId, ids: data.map((r) => r['id'] as string) };
   }
   if (first.change_type === 'assign_teacher') return { eventKey: crypto.randomUUID(), ids: [] };
   const { data, error } = await supabase
@@ -329,17 +336,16 @@ async function recordParentNotice(
   counts: ReadonlyMap<string, number>,
 ): Promise<void> {
   if (changeIds.length === 0) return;
-  const { data, error } = await supabase
-    .from('schedule_changes')
-    .select('id, session_id')
-    .eq('org_id', orgId)
-    .in('id', [...changeIds]);
+  // 分段（#3454）：一批幾百堂時一條 URL 放不下，整段失敗、畫面寫成「通知沒發出去」
+  const { data, error } = await inChunks<{ id: string; session_id: string }>(changeIds, (part) =>
+    supabase.from('schedule_changes').select('id, session_id').eq('org_id', orgId).in('id', part),
+  );
   if (error) throw new Error(error.message);
   const classOfSession = new Map<string, string>();
   for (const [classId, g] of byClass) for (const s of g.sessionIds) classOfSession.set(s, classId);
   // 同一個數字的列一起寫：一批通常一兩個班，就是一兩次更新
   const idsByCount = new Map<number, string[]>();
-  for (const r of (data ?? []) as { id: string; session_id: string }[]) {
+  for (const r of data) {
     const classId = classOfSession.get(r.session_id);
     // 不在這次發送範圍的班（受限管理員重發一批跨分校的異動）：不動它的數
     if (!classId) continue;
@@ -521,7 +527,7 @@ async function notifyParents(
   changeIds: readonly string[],
   // ponytail: 重發（retryParentNotice）不帶這個，提前結束那批重發會照各堂日期算、收不到人；要重發時再存進 schedule_changes
   recipients?: ReadonlySet<string>,
-  cancelledMeals?: ReadonlyMap<string, readonly string[]>,
+  cancelledMeals?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>,
 ): Promise<{ counts: Map<string, number>; sent: number }> {
   /**
    * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
@@ -616,7 +622,7 @@ async function notifyParents(
         dedupe_key: `schedule_change:parent:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}${mealLine(kids, cancelledMeals)}`,
+          body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}${mealLine(kids, cancelledMeals?.get(classId))}`,
           // 只有一個孩子就帶他：點進去先切到這個孩子（#2497）；兩個以上不知道該切誰，維持目前選的
           url:
             kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
@@ -697,6 +703,8 @@ export async function notifyClassEndOnly(
     readonly orgId: string;
     readonly actorUserId: string;
     readonly batchId: string;
+    /** 一批好幾班時一班一則（#3454），不能只用 batchId 去重 */
+    readonly classId: string;
     readonly title: string;
     readonly ended?: { readonly studentIds: readonly string[]; readonly sentence: string };
     readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
@@ -729,7 +737,7 @@ export async function notifyClassEndOnly(
     user_id: userId,
     role: 'parent',
     kind: 'schedule_change',
-    dedupe_key: `schedule_change:parent:meals:${input.batchId}`,
+    dedupe_key: `schedule_change:parent:meals:${input.batchId}:${input.classId}`,
     payload: {
       title: input.title,
       body: [input.ended?.sentence, mealSentence(kids, input.cancelledMeals)]
@@ -766,7 +774,7 @@ export async function queueScheduleChangeNotice(
   rows: readonly ScheduleChangeNoticeRow[],
   options: {
     readonly recipients?: ReadonlySet<string>;
-    readonly cancelledMeals?: ReadonlyMap<string, readonly string[]>;
+    readonly cancelledMeals?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
   } = {},
 ): Promise<void> {
   const job = notifyScheduleChange(c.get('supabase'), {

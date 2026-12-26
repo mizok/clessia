@@ -1,13 +1,21 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import type { Observable } from 'rxjs';
 import { AuthService } from '@core/auth.service';
-import { ClassesService, type ClassEndPreview, type ClassEndTarget } from '@core/classes.service';
+import {
+  ClassesService,
+  type BatchClassEnd,
+  type ClassEndPreview,
+  type ClassEndTarget,
+} from '@core/classes.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
 /**
- * 班級提前結束／改回／重開（R29，#3365，擁有者 12-25）。三種情況一個視窗：
+ * 班級提前結束／改回／重開（R29，#3365，擁有者 12-25）。四種情況一個視窗：
  * - `end`：改結束日往前、或停用班級 → 寫出會取消幾堂、幾位報名一起結束、誰已繳結束日之後的學費
+ * - `end-many`：一次停用好幾班（#3454）→ 每班一段寫取消幾堂、幾位、誰已繳之後的錢；餐只寫合計
  * - `restore`：結束日還沒到就改回去 → 還在班上的繼續、已退費／轉班／退班的不回來、取消的課要不要排回來
  * - `reopen`：結束日已過才重開 → 原本的學生不自動回來，行政勾選，預設不勾；已退費／轉班的不能勾
  */
@@ -40,6 +48,8 @@ export type ClassEndDialogData =
       readonly classId: string;
       /** 改結束日（shorten）或停用班級（deactivate）：只差標題與首句 */
       readonly via: 'shorten' | 'deactivate';
+      /** 為什麼開這個視窗（刪除被擋下時），寫在首句前面 */
+      readonly note?: string;
       readonly fromDate: string | null;
       readonly toDate: string;
       /** 會取消的課：只算還沒開始的（#3312） */
@@ -70,6 +80,7 @@ export type ClassEndDialogData =
       readonly paidAfter: readonly ClassEndPaidAfter[];
       readonly paidAfterCount: number;
     })
+  | (BatchClassEnd & { readonly mode: 'end-many'; readonly note?: string })
   | (ClassRef & {
       readonly mode: 'restore';
       readonly fromDate: string;
@@ -108,7 +119,7 @@ const sum = (list: readonly { readonly count: number }[]) =>
 @Component({
   selector: 'app-class-end-dialog',
   standalone: true,
-  imports: [DialogFrameComponent],
+  imports: [DialogFrameComponent, NgTemplateOutlet],
   templateUrl: './class-end-dialog.component.html',
 })
 export class ClassEndDialogComponent {
@@ -134,6 +145,18 @@ export class ClassEndDialogComponent {
   /** reopen：勾了誰（預設都不勾，擁有者 12-25）；end：勾了今天哪幾份餐 */
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
 
+  /** end-many：整批合計 */
+  protected readonly totals = computed(() => {
+    const list = this.data.mode === 'end-many' ? this.data.classes : [];
+    return {
+      sessions: sum(list.map((x) => ({ count: x.sessionCount }))),
+      ending: sum(list.map((x) => ({ count: x.endingCount }))),
+      paid: sum(list.map((x) => ({ count: x.paidAfterCount }))),
+      missed: list.some((x) => x.missedDates.length > 0),
+      toHandle: list.some((x) => x.trials.length + x.requestCount > 0),
+    };
+  });
+
   protected readonly title = computed(() => {
     const d = this.data;
     if (d.mode === 'end') {
@@ -141,12 +164,16 @@ export class ClassEndDialogComponent {
         ? `停用「${d.className}」`
         : `「${d.className}」提前在 ${day(d.toDate)}結束`;
     }
+    if (d.mode === 'end-many') return `停用 ${d.classes.length} 個班`;
     if (d.mode === 'restore') return `「${d.className}」改回原本的結束日`;
     return `重開「${d.className}」`;
   });
 
   private readonly tellsParents =
-    this.data.mode === 'end' && this.data.sessions.count + this.data.unscheduled.count > 0;
+    this.data.mode === 'end'
+      ? this.data.sessions.count + this.data.unscheduled.count > 0
+      : this.data.mode === 'end-many' &&
+        this.data.classes.some((x) => x.sessionCount + x.unscheduledCount > 0);
 
   protected readonly lead = computed(() => {
     const d = this.data;
@@ -158,10 +185,22 @@ export class ClassEndDialogComponent {
       if (d.via === 'deactivate') {
         // 班早就結束了：結束日不動（只往前不往後）
         return d.fromDate === d.toDate
-          ? `這班 ${day(d.toDate, true)}已經結束，停用後不再開。${tail}`
-          : `停用後這班今天 ${day(d.toDate)}就結束。${tail}`;
+          ? `${d.note ?? ''}這班 ${day(d.toDate, true)}已經結束，停用後不再開。${tail}`
+          : `${d.note ?? ''}停用後這班今天 ${day(d.toDate)}就結束。${tail}`;
       }
       return `${from || `結束日改成 ${day(d.toDate)}`}。${tail}`;
+    }
+    if (d.mode === 'end-many') {
+      const n = d.classes.length;
+      // 早就結束的班：結束日不動（只往前不往後）
+      const ended = d.classes.filter((x) => x.endDate < d.endDate).length;
+      const what =
+        ended === n
+          ? `這 ${n} 個班都已經結束，停用後不再開。`
+          : ended > 0
+            ? `停用後還在上的 ${n - ended} 個班今天 ${day(d.endDate)}就結束，另外 ${ended} 個早就結束了。`
+            : `停用後這 ${n} 個班今天 ${day(d.endDate)}就結束。`;
+      return `${d.note ?? ''}${what}確認後一次處理下面幾件事${this.tellsParents ? '，並通知取消課的家長' : ''}。`;
     }
     if (d.mode === 'restore') {
       return `原本 ${day(d.fromDate)}結束，還沒到。改回${until(d.toDate)}。`;
@@ -172,6 +211,7 @@ export class ClassEndDialogComponent {
   protected readonly submitLabel = computed(() => {
     const d = this.data;
     if (d.mode === 'end') return d.via === 'deactivate' ? '停用班級' : '提前結束';
+    if (d.mode === 'end-many') return `停用 ${d.classes.length} 個班`;
     if (d.mode === 'restore') return '改回';
     const n = this.picked().size;
     return n > 0 ? `重開，帶回 ${n} 位` : '重開，先不帶人';
@@ -199,7 +239,12 @@ export class ClassEndDialogComponent {
   protected submit(): void {
     const d = this.data;
     if (d.mode === 'end')
-      this.end(d.classId, d.via === 'deactivate' ? { deactivate: true } : { endDate: d.toDate });
+      this.end(
+        d.classId,
+        d.className,
+        d.via === 'deactivate' ? { deactivate: true } : { endDate: d.toDate },
+      );
+    else if (d.mode === 'end-many') this.endMany(d.classes.map((x) => x.classId));
     else if (d.mode === 'restore') {
       this.ref.close({
         mode: 'restore',
@@ -213,21 +258,31 @@ export class ClassEndDialogComponent {
     }
   }
 
-  private end(classId: string, target: ClassEndTarget): void {
-    if (this.saving()) return;
+  private end(classId: string, className: string, target: ClassEndTarget): void {
     const cancelMealIds = [...this.picked()];
     const body = cancelMealIds.length > 0 ? { ...target, cancelMealIds } : target;
+    this.send(this.classesService.end(classId, body), {
+      summary: 'deactivate' in target ? '班級已停用' : '班級已提前結束',
+      detail: this.tellsParents
+        ? `「${className}」已處理完，已通知這班的家長`
+        : `「${className}」已處理完`,
+    });
+  }
+
+  private endMany(ids: readonly string[]): void {
+    this.send(this.classesService.batchEnd(ids, [...this.picked()]), {
+      summary: `已停用 ${ids.length} 個班`,
+      detail: this.tellsParents ? '都處理完了，已通知取消課的家長' : '都處理完了',
+    });
+  }
+
+  private send(request: Observable<unknown>, done: { summary: string; detail: string }): void {
+    if (this.saving()) return;
     this.saving.set(true);
     this.error.set(null);
-    this.classesService.end(classId, body).subscribe({
+    request.subscribe({
       next: () => {
-        this.messageService.add({
-          severity: 'success',
-          summary: 'deactivate' in target ? '班級已停用' : '班級已提前結束',
-          detail: this.tellsParents
-            ? `「${this.data.className}」已處理完，已通知這班的家長`
-            : `「${this.data.className}」已處理完`,
-        });
+        this.messageService.add({ severity: 'success', ...done });
         this.ref.close({ mode: 'end' } satisfies ClassEndDialogResult);
       },
       error: (err: { error?: { error?: string } }) => {

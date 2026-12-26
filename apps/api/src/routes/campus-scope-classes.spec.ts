@@ -26,7 +26,8 @@ const SCHEDULE_THEIRS = id(202);
 const SLOT = { weekday: 2, startTime: '14:00', endTime: '15:00' };
 const RANGE = { from: '2099-01-01', to: '2099-01-31' };
 
-function seed() {
+/** 批次只收啟用（#3454）：要看有沒有動到就先放成停用（`classActive` false） */
+function seed(classActive = true) {
   return createMultiOrgDb({
     courses: [
       { id: COURSE_1, org_id: ORG, campus_id: CAMPUS_1, name: '一校課', is_active: true },
@@ -39,7 +40,7 @@ function seed() {
         campus_id: CAMPUS_1,
         course_id: COURSE_1,
         name: '一校班',
-        is_active: true,
+        is_active: classActive,
       },
       {
         id: THEIRS,
@@ -47,7 +48,7 @@ function seed() {
         campus_id: CAMPUS_2,
         course_id: COURSE_2,
         name: '二校班',
-        is_active: true,
+        is_active: classActive,
       },
     ],
     schedules: [
@@ -274,11 +275,9 @@ describe.each(PATH_READS)('%s', (_name, path) => {
 describe('路徑段不是班級 id 的寫入（/batch-set-active、/check-conflicts）', () => {
   // `/:id/*` 也吃得到這幾支；中介層要認得出它們不是班級 id，不然受限的管理員打過來，
   // 拿 'batch-set-active' 去查 uuid 欄位 → 真 DB 22P02 → 500
-  it('受限的管理員批次停用自己的班：200，不是 500', async () => {
+  it('受限的管理員批次啟用自己的班：200，不是 500', async () => {
     const db = realisticErrors(seed());
-    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: false })).toBe(
-      200,
-    );
+    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: true })).toBe(200);
   });
 
   it('受限的管理員查撞課：不是 500', async () => {
@@ -291,25 +290,21 @@ describe('路徑段不是班級 id 的寫入（/batch-set-active、/check-confli
 });
 
 describe('id 在 body 裡的寫入', () => {
-  it('PATCH /batch-set-active：範圍查詢讀失敗 → 500，不放行（fail-closed），一個都沒停', async () => {
-    const db = realisticErrors(seed(), { failCampusRead: true });
-    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: false })).toBe(
-      500,
-    );
-    expect(db.rows('classes').every((r) => r['is_active'] === true)).toBe(true);
+  it('PATCH /batch-set-active：範圍查詢讀失敗 → 500，不放行（fail-closed），一個都沒啟用', async () => {
+    const db = realisticErrors(seed(false), { failCampusRead: true });
+    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: true })).toBe(500);
+    expect(db.rows('classes').every((r) => r['is_active'] === false)).toBe(true);
   });
 
-  it('PATCH /batch-set-active：混了一個分校 2 的班 → 整批 403，兩個都沒停；只有自己的 → 200', async () => {
-    const db = seed();
+  it('PATCH /batch-set-active：混了一個分校 2 的班 → 整批 403，兩個都沒啟用；只有自己的 → 200', async () => {
+    const db = seed(false);
     expect(
-      await call(db, 'PATCH', '/batch-set-active', { ids: [MINE, THEIRS], isActive: false }),
+      await call(db, 'PATCH', '/batch-set-active', { ids: [MINE, THEIRS], isActive: true }),
     ).toBe(403);
-    expect(db.rows('classes').every((r) => r['is_active'] === true)).toBe(true);
+    expect(db.rows('classes').every((r) => r['is_active'] === false)).toBe(true);
 
-    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: false })).toBe(
-      200,
-    );
-    expect(db.rows('classes').find((r) => r['id'] === MINE)?.['is_active']).toBe(false);
+    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: true })).toBe(200);
+    expect(db.rows('classes').find((r) => r['id'] === MINE)?.['is_active']).toBe(true);
   });
 
   it('POST /：在分校 2 的課程底下開班 → 403，沒開出來；自己分校的課程 → 201', async () => {

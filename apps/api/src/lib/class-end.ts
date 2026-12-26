@@ -1,9 +1,12 @@
+import type { Pool } from 'pg';
+
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 import type {
   SessionGenerationInsertRow,
   SessionGenerationSchedule,
 } from '../domain/session-assignment/session-assignment.types';
 import type { Queryable } from './identity-sql';
+import { withTx } from './pg-tx';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
@@ -75,6 +78,8 @@ export interface ClassEndPreview {
     readonly billingMode: string;
   }[];
   readonly meals: readonly {
+    /** 批次停用合計時認人用（同一位可能跨兩班、同名的是兩位），不回給單班的預覽 */
+    readonly studentId: string;
     readonly enrollmentId: string;
     readonly name: string;
     readonly count: number;
@@ -308,7 +313,7 @@ export async function previewClassEnd(
                                                         'billingMode', billing_mode) order by name)
                         from ending), '[]') as ending,
             coalesce((select json_agg(x order by x->>'name') from (
-                        select json_build_object('enrollmentId', min(e.id::text), 'name', e.name,
+                        select json_build_object('studentId', e.student_id, 'enrollmentId', min(e.id::text), 'name', e.name,
                                                  'count', count(distinct m.id)) as x
                           from after_meals m join ending e on e.student_id = m.student_id
                          where m.invoice_item_id is null
@@ -493,17 +498,22 @@ export async function applyClassEnd(
     params(resolved),
   );
 
-  // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生。記是哪一批取消的（訂回時清掉）
-  const { rows: meals } = await db.query(
-    `with ${BASE}
-     update public.meal_records m set ordered = false, cancelled_batch_id = $7::uuid
-      where m.org_id = $1::uuid and (m.id in (select id from after_meals where invoice_item_id is null)
-             or m.id in (select id from today_meals where id = any($8::uuid[])))
-        -- 等鎖期間剛開進帳單的不動（R5）：列鎖之後只重查這幾個直接條件
-        and m.invoice_item_id is null and m.ordered
-     returning m.student_id::text as student_id, m.meal_date::text as meal_date`,
-    [...params(resolved), input.batchId, [...(input.cancelMealIds ?? [])]],
-  );
+  // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生。記是哪一批取消的（訂回時清掉）。
+  // 沒有要取消的就不送這句（條件最重；批次停用逐班跑，省得每班都算一次）
+  const cancelMealIds = [...(input.cancelMealIds ?? [])];
+  const { rows: meals } =
+    preview.meals.length + cancelMealIds.length === 0
+      ? { rows: [] }
+      : await db.query(
+          `with ${BASE}
+           update public.meal_records m set ordered = false, cancelled_batch_id = $7::uuid
+            where m.org_id = $1::uuid and (m.id in (select id from after_meals where invoice_item_id is null)
+                   or m.id in (select id from today_meals where id = any($8::uuid[])))
+              -- 等鎖期間剛開進帳單的不動（R5）：列鎖之後只重查這幾個直接條件
+              and m.invoice_item_id is null and m.ordered
+           returning m.student_id::text as student_id, m.meal_date::text as meal_date`,
+          [...params(resolved), input.batchId, cancelMealIds],
+        );
 
   const { rows: cancelled } = await db.query(
     `with ${BASE}, cancelled as (
@@ -559,6 +569,89 @@ export async function applyClassEnd(
         new Map<string, string[]>(),
       ),
   };
+}
+
+export interface ClassEndDone {
+  readonly classId: string;
+  readonly preview: ClassEndPreview;
+  readonly sessionIds: readonly string[];
+  /** 這班取消的餐：學生 id → 日期（通知家長用） */
+  readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
+}
+
+export type BatchClassEndResult =
+  | { readonly status: 'done'; readonly classes: readonly ClassEndDone[] }
+  | { readonly status: 'not-found' | 'forbidden' | 'busy' };
+
+/** 預覽跑完要丟掉的那一份：靠丟例外讓 `withTx` ROLLBACK */
+class PreviewRollback extends Error {
+  constructor(readonly result: BatchClassEndResult) {
+    super('class end preview');
+  }
+}
+
+/** 55P03 鎖等逾時、40P01 死結：有人正在處理同一批，請他再按一次 */
+const isLockBusy = (err: unknown): boolean =>
+  ['55P03', '40P01'].includes(String((err as { code?: unknown } | null)?.code));
+
+/**
+ * 一次停用好幾班（#3454）：一個交易，依 id 順序鎖班、逐班跑 `applyClassEnd`，一班失敗整批不動。
+ *
+ * - **逐班而不是一次算完**：學生同時上這次要停的兩班時，先收掉甲班，輪到乙班「那天沒有別的課」才成立，餐才會取消
+ * - **預覽（`preview`）＝同一段跑完再 ROLLBACK**：數字就是按下去的結果，不另寫一份條件。鎖等不到就回 busy，
+ *   不排在正在執行的人後面。通知與稽核在路由、只有真的執行才發
+ * - 範圍在交易裡比（同 `class-batch-active.ts`）：有一班不在本機構整批 not-found，不在分校範圍整批 forbidden
+ */
+export async function endClasses(
+  pool: Pool,
+  input: Omit<ClassEndInput, 'classId' | 'endDate' | 'deactivate'> & {
+    readonly classIds: readonly string[];
+    readonly campusScope: readonly string[] | null;
+    readonly userId: string;
+    readonly batchId: string;
+    readonly actorName: string | null;
+    /** 行政勾了要取消的今天的餐：每班都帶同一份，輪到「那天沒有別的課」的那班才取消 */
+    readonly cancelMealIds?: readonly string[];
+  },
+  { preview }: { readonly preview: boolean },
+): Promise<BatchClassEndResult> {
+  const { classIds, campusScope: scope, ...rest } = input;
+  const ids = [...new Set(classIds)];
+  try {
+    return await withTx<BatchClassEndResult>(pool, async (db) => {
+      if (preview) await db.query("set local lock_timeout = '2s'");
+      const { rows } = await db.query(
+        `select id, campus_id from public.classes
+          where org_id = $1::uuid and id = any($2::uuid[]) order by id for update`,
+        [input.orgId, ids],
+      );
+      const found = rows as Array<{ id: string; campus_id: string | null }>;
+      if (found.length !== ids.length) return { status: 'not-found' };
+      if (scope && found.some((r) => !r.campus_id || !scope.includes(r.campus_id))) {
+        return { status: 'forbidden' };
+      }
+      const classes: ClassEndDone[] = [];
+      for (const { id: classId } of found) {
+        const done = await applyClassEnd(db, {
+          ...rest,
+          classId,
+          endDate: input.today,
+          deactivate: true,
+          reason: '班級停用',
+        });
+        // 班剛剛鎖住、停用也不會「太晚」；真的發生要丟例外整批退回，不能 return（會 COMMIT 前面幾班）
+        if (typeof done === 'string') throw new Error(`class ${classId}: ${done}`);
+        classes.push({ classId, ...done });
+      }
+      const result: BatchClassEndResult = { status: 'done', classes };
+      if (preview) throw new PreviewRollback(result);
+      return result;
+    });
+  } catch (err) {
+    if (err instanceof PreviewRollback) return err.result;
+    if (isLockBusy(err)) return { status: 'busy' };
+    throw err;
+  }
 }
 
 /**

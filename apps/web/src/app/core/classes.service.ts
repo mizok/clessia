@@ -361,6 +361,37 @@ export interface ClassEndPreview {
   readonly paidAfterCount: number;
 }
 
+/** 一次停用好幾班（#3454）：預覽與執行同一種形狀 */
+export interface BatchClassEnd {
+  readonly endDate: string;
+  readonly classes: readonly {
+    readonly classId: string;
+    readonly className: string;
+    readonly campusName: string;
+    /** 班早就結束了就是原結束日，不往後改 */
+    readonly endDate: string;
+    readonly sessionCount: number;
+    readonly unscheduledCount: number;
+    readonly missedDates: ClassEndPreview['missedDates'];
+    readonly endingCount: number;
+    readonly trials: ClassEndPreview['trials'];
+    readonly requestCount: number;
+    readonly paidAfter: ClassEndPreview['paidAfter'];
+    readonly paidAfterCount: number;
+  }[];
+  /** 整批合計、一位一列：一份餐可能同時跟兩班有關，不分班 */
+  readonly meals: readonly {
+    readonly studentId: string;
+    readonly name: string;
+    readonly count: number;
+  }[];
+  /** 整批的今天的餐：勾了才取消 */
+  readonly todayMeals: ClassEndPreview['todayMeals'];
+}
+
+/** `batch-end` 一次最多幾班（後端同值，超過 400） */
+export const BATCH_END_MAX = 50;
+
 @Injectable({ providedIn: 'root' })
 export class ClassesService {
   private readonly http = inject(HttpClient);
@@ -516,10 +547,27 @@ export class ClassesService {
     );
   }
 
-  batchSetActive(ids: string[], isActive: boolean): Observable<{ updated: number }> {
+  /** 只有啟用；停用走 `batchEnd`（#3454） */
+  batchActivate(ids: string[]): Observable<{ updated: number }> {
     return this.http.patch<{ updated: number }>(`${this.endpoint}/batch-set-active`, {
       ids,
-      isActive,
+      isActive: true,
+    });
+  }
+
+  /** 批次停用前的預覽：什麼都不寫、不通知 */
+  batchEndPreview(ids: readonly string[]): Observable<{ data: BatchClassEnd }> {
+    return this.http.post<{ data: BatchClassEnd }>(`${this.endpoint}/batch-end-preview`, { ids });
+  }
+
+  /** 一次停用好幾班：一班失敗整批不動 */
+  batchEnd(
+    ids: readonly string[],
+    cancelMealIds: readonly string[] = [],
+  ): Observable<{ data: BatchClassEnd }> {
+    return this.http.post<{ data: BatchClassEnd }>(`${this.endpoint}/batch-end`, {
+      ids,
+      ...(cancelMealIds.length > 0 ? { cancelMealIds } : {}),
     });
   }
 
