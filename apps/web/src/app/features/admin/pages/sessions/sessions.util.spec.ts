@@ -143,7 +143,7 @@ describe('跨頁契約：儀表板的 queryParams 跟課堂管理頁解出來的
     const dashboardQuery = pendingAttendanceQuery(NOW, 7);
     const parsed = parseAttendanceQueryParams(toRouteQueryParams(dashboardQuery));
 
-    expect(format(parsed!.dateTo, 'yyyy-MM-dd')).toBe(format(NOW, 'yyyy-MM-dd'));
+    expect(format(parsed!.dateTo, 'yyyy-MM-dd')).toBe(NOW);
   });
 
   // 陷阱：把 dashboard 的 statuses 換成別的清單，落地頁解出來的要跟著換。

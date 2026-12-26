@@ -1,4 +1,8 @@
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import { AuthService } from '@core/auth.service';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { ValueArriveDirective } from '@shared/directives/value-arrive.directive';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
@@ -216,6 +220,8 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
   },
 })
 export class PaymentsPage implements OnInit, TabLifecycle {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   readonly page = input.required<RouteObj>();
   /** 營收報表的「看逾期帳單」帶過來的（#1314 RP3）：`?due=overdue|outstanding|dueSoon` */
   readonly due = input<string | undefined>();
@@ -1060,7 +1066,9 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly pageMenuItems: MenuItem[] = [
     { label: '手動開一張', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
     { label: '匯出', icon: 'pi pi-download', command: () => this.openExport() },
-    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
   ];
   private readonly exportPopover = viewChild<ElementRef<HTMLElement>>('exportPopover');
   /** 從選單開匯出面板（工具列那顆走 popovertarget）；手機是底部面板，`placeExport` 不定位 */

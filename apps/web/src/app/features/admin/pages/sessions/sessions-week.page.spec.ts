@@ -169,6 +169,14 @@ describe('SessionsWeekPage（週總覽，12-05）', () => {
     );
   });
 
+  // R34（#3371）：台北週一 4/20 00:30，UTC 還是週日 4/19
+  it('台灣剛跨到週一：本週是新的那一週，今天標在週一', async () => {
+    vi.setSystemTime(new Date('2026-04-19T16:30:00Z'));
+    const { el } = await open();
+    expect(lastRange()).toBe('2026-04-20..2026-04-26');
+    expect(text(el.querySelector('section[aria-label="週一 4/20"] header'))).toContain('今天');
+  });
+
   it('?from= 任一天：看那天所在的那週', async () => {
     await open('/admin/sessions/week?from=2026-04-22');
     expect(lastRange()).toBe('2026-04-20..2026-04-26');
