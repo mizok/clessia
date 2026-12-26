@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
+import { checkRevoke, type RevokeBlock } from './refund-revoke';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
 import {
@@ -294,18 +295,13 @@ export const pickable = (s: PricedSession): boolean =>
   s.state !== 'future' &&
   !(s.waiver && s.waiver.whole && s.waiver.amount > 0);
 
-async function planPack(
+/** 這張帳單上這班的堂數包，還剩幾堂可退（先買的先用；從最後買的那包收回，所以倒過來排） */
+async function packCandidates(
   db: Queryable,
-  input: {
-    orgId: string;
-    invoiceId: string;
-    head: InvoiceHead;
-    enrollmentId: string;
-    count: number;
-  },
-): Promise<RefundPlan | RefundError> {
-  const { orgId, invoiceId, head, enrollmentId, count } = input;
-  if (!Number.isInteger(count) || count <= 0) return 'nothing-picked';
+  orgId: string,
+  invoiceId: string,
+  enrollmentId: string,
+) {
   const { rows } = await db.query(
     `select sp.id, sp.purchased_count, sp.released_count, sp.invoice_item_id, ii.amount::int as amount,
             e.class_id, e.student_id, c.leave_deducts_session
@@ -328,7 +324,7 @@ async function planPack(
     leave_deducts_session: boolean;
   }>;
   const mine = packs.filter((p) => p.amount !== null);
-  if (mine.length === 0) return 'no-tuition';
+  if (mine.length === 0) return null;
   const first = packs[0]!;
   const statuses = await attendanceStatusesViaSql(db, {
     orgId,
@@ -350,6 +346,23 @@ async function planPack(
   );
   const items = new Set((onInvoice as Array<{ id: string }>).map((r) => r.id));
   const candidates = onThis.filter((p) => items.has(p.invoice_item_id!)).reverse();
+  return candidates;
+}
+
+async function planPack(
+  db: Queryable,
+  input: {
+    orgId: string;
+    invoiceId: string;
+    head: InvoiceHead;
+    enrollmentId: string;
+    count: number;
+  },
+): Promise<RefundPlan | RefundError> {
+  const { orgId, invoiceId, head, enrollmentId, count } = input;
+  if (!Number.isInteger(count) || count <= 0) return 'nothing-picked';
+  const candidates = await packCandidates(db, orgId, invoiceId, enrollmentId);
+  if (!candidates) return 'no-tuition';
   const remaining = candidates.reduce((n, p) => n + p.left, 0);
   if (count > remaining) return 'pack-exceeds';
   let need = count;
@@ -595,4 +608,170 @@ export async function commitRefundInTx(
     ]);
   }
   return { status: 'done', actionId, plan };
+}
+
+export interface RefundOptions {
+  readonly total: number;
+  readonly netPaid: number;
+  readonly overpaid: number;
+  readonly enrollments: ReadonlyArray<{
+    readonly id: string;
+    readonly label: string;
+    readonly pack: boolean;
+  }>;
+  readonly enrollmentId: string | null;
+  readonly ended: 'withdrawn' | 'class_ended' | null;
+  readonly sessions: ReadonlyArray<{
+    readonly id: string;
+    readonly date: string;
+    readonly startTime: string;
+    readonly state: PricedSession['state'];
+    readonly waivedAmount: number | null;
+    readonly pickable: boolean;
+    readonly defaultOn: boolean;
+    readonly keptBefore: boolean;
+  }>;
+  readonly pricingError: PricingError | null;
+  readonly packRemaining: number | null;
+  readonly items: ReadonlyArray<{
+    readonly id: string;
+    readonly type: 'misc' | 'meal';
+    readonly label: string;
+    readonly amount: number;
+  }>;
+  readonly actions: ReadonlyArray<{
+    readonly id: string;
+    readonly reason: RefundReason | 'transfer';
+    readonly amount: number;
+    readonly createdAt: string;
+    readonly revokedAt: string | null;
+    readonly block: RevokeBlock | null;
+  }>;
+}
+
+/** 退費視窗要的選項（讀，不寫）；撤回能不能按用 checkRevoke 同一支 */
+export async function refundOptions(
+  db: Queryable,
+  input: {
+    orgId: string;
+    invoiceId: string;
+    enrollmentId: string | null;
+    today: string;
+    now: Date;
+  },
+): Promise<RefundOptions | null> {
+  const { orgId, invoiceId } = input;
+  const head = await readHead(db, orgId, invoiceId);
+  if (!head) return null;
+  const { rows: ens } = await db.query(
+    `select distinct e.id, st.name as student, c.name as class_name,
+            bool_or(ii.type = 'session_pack') over (partition by e.id) as pack
+       from public.invoice_items ii
+       join public.enrollments e on e.id = ii.enrollment_id
+       join public.students st on st.id = e.student_id
+       join public.classes c on c.id = e.class_id
+      where ii.invoice_id = $1::uuid and ii.type in ('tuition', 'session_pack')`,
+    [invoiceId],
+  );
+  const enrollments = (
+    ens as Array<{ id: string; student: string; class_name: string; pack: boolean }>
+  ).map((e) => ({ id: e.id, label: `${e.student}・${e.class_name}`, pack: e.pack }));
+  const enrollmentId = input.enrollmentId ?? (enrollments.length === 1 ? enrollments[0]!.id : null);
+  const ended = enrollmentId ? await endedAs(db, orgId, enrollmentId, input.today) : null;
+  const picked = enrollments.find((e) => e.id === enrollmentId);
+
+  let sessions: RefundOptions['sessions'] = [];
+  let pricingError: PricingError | null = null;
+  let packRemaining: number | null = null;
+  if (picked && !ended && !picked.pack) {
+    const pricing = await invoicePricing(db, {
+      orgId,
+      invoiceId,
+      enrollmentId: picked.id,
+      now: input.now,
+    });
+    if (typeof pricing === 'string') pricingError = pricing;
+    else {
+      sessions = pricing.sessions.map((s) => ({
+        id: s.id,
+        date: s.date,
+        startTime: s.startTime,
+        state: s.state,
+        waivedAmount: s.waiver ? s.waiver.amount : null,
+        pickable: pickable(s),
+        defaultOn: pickable(s) && s.suspended === 'default_on',
+        keptBefore: s.suspended === 'kept',
+      }));
+    }
+  }
+  if (picked && !ended && picked.pack) {
+    const candidates = await packCandidates(db, orgId, invoiceId, picked.id);
+    packRemaining = (candidates ?? []).reduce((n, p) => n + p.left, 0);
+  }
+
+  const { rows: its } = await db.query(
+    `select ii.id, ii.type::text as type, ii.amount::int as amount, ii.note,
+            (select count(*)::int from public.meal_records m
+              where m.invoice_item_id = ii.id and m.ordered and m.chargeable and m.meal_date > $2::date) as future_meals
+       from public.invoice_items ii
+      where ii.invoice_id = $1::uuid and ii.type in ('misc', 'meal') and ii.amount > 0
+      order by ii.created_at, ii.id`,
+    [invoiceId, input.today],
+  );
+  const items = (
+    its as Array<{
+      id: string;
+      type: 'misc' | 'meal';
+      amount: number;
+      note: string | null;
+      future_meals: number;
+    }>
+  )
+    .filter((i) => i.type === 'misc' || i.future_meals > 0)
+    .map((i) => ({
+      id: i.id,
+      type: i.type,
+      label: i.type === 'meal' ? `餐費（還沒吃的 ${i.future_meals} 份）` : (i.note ?? '雜項'),
+      amount: i.amount,
+    }));
+
+  const { rows: acts } = await db.query(
+    `select id, reason::text as reason, amount, created_at::text as created_at, revoked_at::text as revoked_at
+       from public.refund_actions where org_id = $1::uuid and invoice_id = $2::uuid
+      order by created_at desc, id`,
+    [orgId, invoiceId],
+  );
+  const actions = [];
+  for (const a of acts as Array<{
+    id: string;
+    reason: RefundReason;
+    amount: number;
+    created_at: string;
+    revoked_at: string | null;
+  }>) {
+    const checked = a.revoked_at
+      ? { block: 'already-revoked' as const }
+      : await checkRevoke(db, { orgId, invoiceId, actionId: a.id, lock: false });
+    actions.push({
+      id: a.id,
+      reason: a.reason,
+      amount: a.amount,
+      createdAt: a.created_at,
+      revokedAt: a.revoked_at,
+      block: 'block' in checked ? checked.block : null,
+    });
+  }
+  return {
+    total: head.total,
+    netPaid: head.netPaid,
+    overpaid: Math.max(0, head.netPaid - head.total),
+    enrollments,
+    enrollmentId,
+    ended,
+    sessions,
+    pricingError,
+    packRemaining,
+    items,
+    actions,
+  };
 }

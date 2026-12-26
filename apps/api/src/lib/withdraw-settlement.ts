@@ -211,6 +211,8 @@ interface ItemRow {
   readonly period_start: string | null;
   readonly period_end: string | null;
   readonly net_paid: number;
+  /** 退費、不收、補收寫的明細（#3434） */
+  readonly written: boolean;
 }
 
 async function readInvoices(
@@ -224,6 +226,7 @@ async function readInvoices(
   const { rows } = await db.query(
     `select ii.id, i.id as invoice_id, i.invoice_no, ii.enrollment_id, ii.type::text as type,
             ii.amount::int as amount, ii.period_month::text as period_month,
+            (ii.waiver_role is not null or ii.refund_action_id is not null) as written,
             bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
             coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
                         from public.payment_records p where p.invoice_id = i.id), 0)::int as net_paid
@@ -264,6 +267,7 @@ async function readInvoices(
       unit = part.unit;
     }
     const amount = sum(mine);
+    const written = sum(mine.filter((i) => i.written));
     const full = sum(fees);
     const first = fees[0]!;
     invoices.push({
@@ -274,8 +278,12 @@ async function readInvoices(
       periodMonth: first.period_month,
       usage: { used, total, unit },
       amount,
-      // 折扣跟著上過的比例走：談好 2,500 上了一半就是 1,250，不是原價的一半再扣整筆折扣
-      usedAmount: full > 0 ? Math.max(0, Math.round((amount * usedFee) / full)) : amount,
+      // 折扣跟著上過的比例走：談好 2,500 上了一半就是 1,250，不是原價的一半再扣整筆折扣。
+      // 退費、不收寫的明細不是折扣（#3434）：那幾堂已經免了，不能再按比例縮一次——先拿掉再算、上限是帳單現在的金額
+      usedAmount:
+        full > 0
+          ? Math.min(amount, Math.max(0, Math.round(((amount - written) * usedFee) / full)))
+          : amount,
       othersAmount: sum(items) - amount,
       netPaid: first.net_paid,
     });

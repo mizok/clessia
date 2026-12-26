@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Queryable } from './identity-sql';
 import { invoiceTotals, voidBlockReason, type VoidBlockReason } from './invoice-status';
 import { withTx } from './pg-tx';
+import { invoicePricing, repriceWaivers } from './session-waivers';
 import {
   activatePendingOnInvoice,
   completeRequestsOnInvoice,
@@ -230,8 +231,72 @@ export async function voidInvoice(
     });
   } catch (err) {
     if (err instanceof RemovalBlocked) return { status: 'removal-blocked', reason: err.reason };
+    if (err instanceof BadAmounts) return { status: 'bad-amounts' };
     throw err;
   }
+}
+
+class BadAmounts extends Error {}
+
+/**
+ * 「不收」紀錄帶到新單（#3434；反方席 12-26）：每班一筆負明細＝那班各堂不收金額總和，金額 0 的列照帶。
+ * 學費改了照 repriceWaivers：整堂免的照新的每堂金額、部分免的維持原金額上限新的每堂金額、0 還是 0。
+ * 堂數制的列金額照舊（跟著那一包，不跟學費）。回傳新單減了多少。
+ */
+async function carryWaivers(
+  db: PoolClient,
+  input: { orgId: string; oldId: string; newId: string; reason: string },
+): Promise<number> {
+  const { orgId, oldId, newId } = input;
+  const { rows } = await db.query<{
+    id: string;
+    enrollment_id: string;
+    amount: number;
+    whole: boolean;
+    session_id: string | null;
+  }>(
+    `select id, enrollment_id, amount, whole, session_id from public.session_waivers
+      where org_id = $1::uuid and invoice_id = $2::uuid order by enrollment_id, id`,
+    [orgId, oldId],
+  );
+  let waived = 0;
+  for (const enrollmentId of new Set(rows.map((r) => r.enrollment_id))) {
+    const mine = rows.filter((r) => r.enrollment_id === enrollmentId);
+    const sessionRows = mine.filter((r) => r.session_id);
+    const pricing = sessionRows.length
+      ? await invoicePricing(db, { orgId, invoiceId: newId, enrollmentId, now: new Date() })
+      : null;
+    const repriced =
+      pricing && typeof pricing !== 'string'
+        ? repriceWaivers({ fee: pricing.fee, denominator: pricing.denominator, rows: sessionRows })
+            .rows
+        : sessionRows.map((r) => ({ id: r.id, amount: r.amount }));
+    const amountOf = new Map([
+      ...mine.filter((r) => !r.session_id).map((r) => [r.id, r.amount] as const),
+      ...repriced.map((r) => [r.id, r.amount] as const),
+    ]);
+    const sum = [...amountOf.values()].reduce((n, a) => n + a, 0);
+    let itemId: string | null = null;
+    if (sum > 0) {
+      const { rows: it } = await db.query<{ id: string }>(
+        `insert into public.invoice_items (invoice_id, enrollment_id, type, amount, note, waiver_role)
+         values ($1, $2, 'adjustment', $3, $4, 'waive') returning id`,
+        [newId, enrollmentId, -sum, `不收的堂（帶自作廢的帳單：${input.reason}）`],
+      );
+      itemId = it[0]!.id;
+    }
+    for (const r of mine) {
+      const amount = amountOf.get(r.id)!;
+      await db.query(
+        `update public.session_waivers set invoice_id = $3, amount = $4,
+                adjustment_item_id = case when $4 > 0 then $5::uuid else null end
+          where id = $1 and org_id = $2`,
+        [r.id, orgId, newId, amount, itemId],
+      );
+    }
+    waived += sum;
+  }
+  return waived;
 }
 
 /** 照原內容（含同單別班、餐費）開新的一張；堂數、餐費紀錄、家長回報的轉帳跟著搬過去 */
@@ -247,9 +312,10 @@ async function reopenInvoice(
   { amounts, dueDate: newDueDate }: Extract<VoidChoice, { kind: 'reopen' }>,
 ) {
   const { orgId, userId, invoiceId, reason, today } = input;
+  // 「不收」寫的明細（負明細、補免差額、補收）不照抄：新單每班重開一筆＝各堂不收金額總和（#3434）
   const { rows: items } = await db.query<{ id: string; amount: number }>(
     `select id, amount::int as amount from public.invoice_items
-      where invoice_id = $1 order by created_at, id`,
+      where invoice_id = $1 and waiver_role is null order by created_at, id`,
     [invoiceId],
   );
   const known = new Set(items.map((i) => i.id));
@@ -278,9 +344,9 @@ async function reopenInvoice(
     const { rows } = await db.query<{ id: string }>(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
-         (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note)
+         (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note, refund_action_id)
        select $2, type, enrollment_id, $3, billing_period_id, period_month,
-              case when $4 then $5 else note end
+              case when $4 then $5 else note end, refund_action_id
          from public.invoice_items where id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],
     );
@@ -296,12 +362,14 @@ async function reopenInvoice(
       where invoice_id = $1 and org_id = $3 and status = 'pending'`,
     [invoiceId, newId, orgId],
   );
+  const waived = await carryWaivers(db, { orgId, oldId: invoiceId, newId, reason });
+  if (total - waived < 0) throw new BadAmounts();
   return {
     id: newId,
     changes: items
       .filter((item) => amountOf(item) !== item.amount)
       .map((item) => ({ from: item.amount, to: amountOf(item) })),
-    activated: total === 0 ? await activatePendingOnInvoice(db, orgId, newId, today) : [],
-    completed: total === 0 ? await completeRequestsOnInvoice(db, orgId, newId) : [],
+    activated: total - waived === 0 ? await activatePendingOnInvoice(db, orgId, newId, today) : [],
+    completed: total - waived === 0 ? await completeRequestsOnInvoice(db, orgId, newId) : [],
   };
 }

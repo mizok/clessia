@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 
+import type { Queryable } from './identity-sql';
 import { paidSince, rechargeWaiverInTx } from './session-waivers';
 
 /**
@@ -39,24 +40,26 @@ interface Meal {
   readonly date: string;
 }
 
-export async function revokeRefundInTx(
-  db: PoolClient,
-  input: {
-    orgId: string;
-    userId: string;
-    invoiceId: string;
-    actionId: string;
-    moneyReturned: boolean;
-    note: string;
-    today: string;
-  },
-): Promise<{ status: 'done' } | { status: 'blocked'; block: RevokeBlock }> {
+export interface RevokeTarget {
+  readonly enrollment_id: string | null;
+  readonly payment_id: string | null;
+  readonly created_at: string;
+  readonly waiver_topups: readonly Topup[];
+  readonly meals: readonly Meal[];
+}
+
+/** 撤回前的檢查；退費視窗列〔撤回〕時用同一支（lock=false），真的撤回時在交易裡鎖住再判一次 */
+export async function checkRevoke(
+  db: Queryable,
+  input: { orgId: string; invoiceId: string; actionId: string; lock: boolean },
+): Promise<{ block: RevokeBlock } | { action: RevokeTarget }> {
   const { orgId, invoiceId, actionId } = input;
-  const inv = await db.query<{ voided_at: string | null }>(
-    'select voided_at from public.invoices where id = $1 and org_id = $2 for update',
+  const lock = input.lock ? ' for update' : '';
+  const inv = (await db.query(
+    `select voided_at from public.invoices where id = $1 and org_id = $2${lock}`,
     [invoiceId, orgId],
-  );
-  if (inv.rows.length === 0) return { status: 'blocked', block: 'not-found' };
+  )) as { rows: Array<{ voided_at: string | null }> };
+  if (inv.rows.length === 0) return { block: 'not-found' };
   const { rows } = await db.query(
     `select a.enrollment_id, a.payment_id, a.revoked_at, a.created_at::text as created_at,
             a.waiver_topups, a.meals,
@@ -78,23 +81,23 @@ export async function revokeRefundInTx(
         later: boolean;
       }
     | undefined;
-  if (!a) return { status: 'blocked', block: 'not-found' };
-  if (inv.rows[0]!.voided_at) return { status: 'blocked', block: 'voided' };
-  if (a.revoked_at) return { status: 'blocked', block: 'already-revoked' };
-  if (a.later) return { status: 'blocked', block: 'not-latest' };
+  if (!a) return { block: 'not-found' };
+  if (inv.rows[0]!.voided_at) return { block: 'voided' };
+  if (a.revoked_at) return { block: 'already-revoked' };
+  if (a.later) return { block: 'not-latest' };
   if (await paidSince(db, { orgId, invoiceId, since: a.created_at })) {
-    return { status: 'blocked', block: 'paid-since' };
+    return { block: 'paid-since' };
   }
   if (a.enrollment_id) {
     // ponytail: 預定退班（#3430）與「因收班而結束、結算還沒處理」的例外（#3459 classEndSettled）
     // 進 main 後補進這裡；現在只認辦過退班
-    const { rows: e } = await db.query<{ withdrawn: boolean }>(
+    const { rows: e } = (await db.query(
       `select status = 'withdrawal' and status_changed_at >= ($3::timestamptz at time zone 'Asia/Taipei')::date
                 as withdrawn
-         from public.enrollments where id = $1 and org_id = $2 for update`,
+         from public.enrollments where id = $1 and org_id = $2${lock}`,
       [a.enrollment_id, orgId, a.created_at],
-    );
-    if (e[0]?.withdrawn) return { status: 'blocked', block: 'withdrawn-since' };
+    )) as { rows: Array<{ withdrawn: boolean }> };
+    if (e[0]?.withdrawn) return { block: 'withdrawn-since' };
   }
   const topupIds = a.waiver_topups.map((t) => t.waiverId);
   const { rows: recharged } = await db.query(
@@ -103,7 +106,26 @@ export async function revokeRefundInTx(
         and recharged_at > $4::timestamptz limit 1`,
     [orgId, actionId, topupIds, a.created_at],
   );
-  if (recharged.length > 0) return { status: 'blocked', block: 'recharged-since' };
+  if (recharged.length > 0) return { block: 'recharged-since' };
+  return { action: a };
+}
+
+export async function revokeRefundInTx(
+  db: PoolClient,
+  input: {
+    orgId: string;
+    userId: string;
+    invoiceId: string;
+    actionId: string;
+    moneyReturned: boolean;
+    note: string;
+    today: string;
+  },
+): Promise<{ status: 'done' } | { status: 'blocked'; block: RevokeBlock }> {
+  const { orgId, invoiceId, actionId } = input;
+  const checked = await checkRevoke(db, { orgId, invoiceId, actionId, lock: true });
+  if ('block' in checked) return { status: 'blocked', block: checked.block };
+  const a = checked.action;
 
   // 這次新增的「不收」整列拿掉（堂數照數還回去）；補高的只減回這次補的
   const { rows: packs } = await db.query<{ session_pack_id: string; pack_count: number }>(
@@ -156,8 +178,7 @@ export async function revokeRefundInTx(
   return { status: 'done' };
 }
 
-export type RechargeBlock =
-  'not-found' | 'voided' | 'nothing' | 'withdrawn' | 'class-cancel';
+export type RechargeBlock = 'not-found' | 'voided' | 'nothing' | 'withdrawn' | 'class-cancel';
 
 export const RECHARGE_BLOCK_MESSAGE: Record<Exclude<RechargeBlock, 'not-found'>, string> = {
   voided: '這張已作廢',
