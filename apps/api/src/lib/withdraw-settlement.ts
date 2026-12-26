@@ -486,7 +486,7 @@ async function consumedByItem(
 }
 
 /**
- * 最後上課日之後訂了的餐，而且那天沒有別的課。今天的一定列出來由行政決定（除非今天上了課）。
+ * 最後上課日之後訂了的餐，而且那天沒有別的課（別班在讀、試聽）。今天的一定列出來由行政決定（除非今天上了課）。
  * 別的班還在待繳費也算有課：錢還沒收，但人會來（#3494）。
  * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
  */
@@ -515,6 +515,13 @@ export async function readMeals(
                  when e.status = 'pending_payment' then e.effective_from <= s.session_date
                    and (e.effective_to is null or e.effective_to >= s.session_date)
                  else ${ENROLLED_ON_SESSION_SQL} end)
+        and not exists (
+          select 1 from public.sessions s
+            join public.trial_sessions ts on ts.session_id = s.id
+            join public.trial_requests tr on tr.id = ts.trial_request_id
+           where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
+             and tr.org_id = m.org_id and tr.student_id = m.student_id
+             and tr.status in ('scheduled', 'completed'))
       order by m.meal_date`,
     [
       input.orgId,
