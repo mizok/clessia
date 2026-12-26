@@ -12,8 +12,9 @@ import {
   paymentWriteFailedToast,
   parentReportBlock,
   parentReportLine,
+  pendingClassesNote,
 } from './payments.util';
-import type { Invoice, PaymentRecord } from '@core/invoices.service';
+import type { Invoice, InvoiceItem, PaymentRecord } from '@core/invoices.service';
 
 function invoice(overrides: Partial<Invoice> = {}): Invoice {
   return {
@@ -358,5 +359,29 @@ describe('家長回報已轉帳的字（R5-7）', () => {
     expect(parentReportBlock({ ...r, amount: null, last5: null, note: null })).toBe(
       '家長 12/4 回報已轉帳',
     );
+  });
+});
+
+describe('pendingClassesNote（#3295）', () => {
+  const item = (className: string, enrollmentStatus: 'pending_payment' | 'active') =>
+    ({ className, enrollmentStatus }) as InvoiceItem;
+
+  it('兩班以上待繳費：列出班名；同班兩筆明細算一班', () => {
+    expect(
+      pendingClassesNote({
+        items: [
+          item('數學A', 'pending_payment'),
+          item('數學A', 'pending_payment'),
+          item('英文B', 'pending_payment'),
+          item('國文C', 'active'),
+        ],
+      }),
+    ).toBe('這張帳單有 2 班還在待繳費：數學A、英文B。收到第一筆（含定金），就都可以開始上課。');
+  });
+
+  it('只有一班待繳費，或都已經正式：不寫', () => {
+    expect(
+      pendingClassesNote({ items: [item('數學A', 'pending_payment'), item('國文C', 'active')] }),
+    ).toBeNull();
   });
 });

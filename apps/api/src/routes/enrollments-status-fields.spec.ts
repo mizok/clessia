@@ -64,6 +64,17 @@ async function patch(db: ReturnType<typeof seed>, body: Record<string, unknown>)
 const row = (db: ReturnType<typeof seed>) => db.rows('enrollments')[0]!;
 
 describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314 EN5）', () => {
+  it.each(['active', 'suspended'])(
+    '待繳費不能手動改成 %s（收到錢才轉正式，#3295）→ 400，什麼都沒寫',
+    async (status) => {
+      const db = seed({ status: 'pending_payment' });
+      const res = await patch(db, { status, notes: '家長說會繳' });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'INVALID_TRANSITION' });
+      expect(row(db)).toMatchObject({ status: 'pending_payment', status_changed_at: null });
+    },
+  );
+
   it('停權：寫日期與原因，不動 effective_to，備註不被覆寫', async () => {
     const db = seed();
     expect(row(db)['status_changed_at']).toBeNull();

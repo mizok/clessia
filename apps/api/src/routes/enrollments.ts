@@ -32,10 +32,8 @@ import {
   getCampusScope,
   type CampusScope,
 } from '../lib/campus-scope';
-import { logAudit, logAuditMany } from '../utils/audit';
+import { logAudit } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
-import { activatePendingEnrollment, type ChangedRow } from '../lib/record-payment';
-import { notifyEnrollmentCompleted } from '../lib/notify-events';
 import { waitUntilFrom } from '../lib/wait-until';
 import { auditFieldDiff } from '../lib/audit-diff';
 import {
@@ -1204,7 +1202,8 @@ app.openapi(
       return c.json({ error: 'TERMINAL_STATE' }, 400);
     }
 
-    if (existing.status === 'pending_payment' && status === 'suspended') {
+    // 待繳費只有收到錢才轉正式（第一筆收款，含定金：lib/record-payment），這裡不能手動轉（R19，#3295）
+    if (existing.status === 'pending_payment' && ['active', 'suspended'].includes(status)) {
       return c.json({ error: 'INVALID_TRANSITION' }, 400);
     }
 
@@ -1222,11 +1221,6 @@ app.openapi(
       updates['effective_to'] = today;
     }
 
-    // #1778 拆單 2（Q4）：待付款轉正式走交易，連到它的待付款申請同一個交易轉完成；
-    // 交易之後只讀回應的列，不再寫 —— 被收款先轉走（activated false）時也不蓋掉收款寫的日期與原因
-    const viaTx = existing.status === 'pending_payment' && status === 'active';
-    let completed: readonly ChangedRow[] = [];
-    let wrote = true;
     let withdrawn: { plan: WithdrawalPlan; attendanceCleared: number } | null = null;
     if (status === 'withdrawal') {
       // 生效日看今天的課與行政選了什麼，並清掉不上的那幾堂出席（#3277）—— 同一筆交易
@@ -1249,21 +1243,10 @@ app.openapi(
       withdrawn = result;
       updates['effective_to'] = result.plan.effectiveTo;
       updates['last_day_until'] = result.plan.lastDayUntil;
-    } else if (viaTx) {
-      const pool = getAuth(c).pool;
-      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
-      const r = await activatePendingEnrollment(pool, {
-        orgId,
-        enrollmentId: id,
-        today,
-        reason: updates['status_reason'] as string | null,
-      });
-      ({ completed } = r);
-      wrote = r.activated;
     }
 
     const { data, error } = await (
-      viaTx || withdrawn
+      withdrawn
         ? supabase.from('enrollments').select(ENROLLMENT_ROW).eq('id', id).eq('org_id', orgId)
         : supabase
             .from('enrollments')
@@ -1278,54 +1261,23 @@ app.openapi(
     // #846：在籍狀態變更（含退班）要留痕 —— 「誰在什麼時候把這個學生退掉」
     // 是行政上最常被追問的事，而在這之前只能靠計數推。
     // `existing.status` 是上面已經讀過的舊值，不必多查一次。
-    // 交易沒轉（被收款先轉走）＝這次請求沒寫任何東西，不留一筆假的手動變更
-    if (wrote) {
-      logAudit(
-        supabase,
-        {
-          orgId,
-          userId,
-          resourceType: 'enrollment',
-          resourceId: id,
-          resourceName: buildEnrollmentAuditResourceName(data),
-          action: 'update',
-          details: {
-            ...auditFieldDiff({ status: existing.status }, updates),
-            // 退班清掉了幾筆今天的出勤：堂數跟著少，之後查得到是誰、什麼時候
-            ...(withdrawn ? { attendanceCleared: withdrawn.attendanceCleared } : {}),
-          },
-        },
-        waitUntilFrom(c),
-      );
-    }
-    logAuditMany(
+    logAudit(
       supabase,
       {
         orgId,
         userId,
-        resourceType: 'enrollment_request',
-        action: 'complete',
-        details: { via: 'manual', enrollment_id: id },
+        resourceType: 'enrollment',
+        resourceId: id,
+        resourceName: buildEnrollmentAuditResourceName(data),
+        action: 'update',
+        details: {
+          ...auditFieldDiff({ status: existing.status }, updates),
+          // 退班清掉了幾筆今天的出勤：堂數跟著少，之後查得到是誰、什麼時候
+          ...(withdrawn ? { attendanceCleared: withdrawn.attendanceCleared } : {}),
+        },
       },
-      completed.map((q) => ({
-        resourceId: q.id,
-        resourceName: `${q.studentName}（${q.className}）`,
-      })),
       waitUntilFrom(c),
     );
-    // 交易外發（pg-pool-writes rule 7）；失敗只記 log，狀態不回滾
-    for (const q of completed) {
-      const job = notifyEnrollmentCompleted(supabase, {
-        orgId,
-        requestId: q.id,
-        studentId: q.studentId,
-        studentName: q.studentName,
-        className: q.className,
-      });
-      const wu = waitUntilFrom(c);
-      if (wu) wu(job);
-      else await job;
-    }
 
     if (data.status === 'active') {
       await syncLeaveAttendanceForEnrollment({
