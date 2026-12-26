@@ -248,7 +248,7 @@ async function planSessions(
   const already = pricing.sessions.filter((s) => s.waiver?.whole && s.waiver.amount > 0).length;
   const chosen = pricing.sessions.filter((s) => picked.has(s.id));
   const shares = wholeShares(pricing.fee, pricing.denominator, already, chosen.length);
-  const waivers: WaiverWrite[] = chosen.map((s, i) => {
+  const all: WaiverWrite[] = chosen.map((s, i) => {
     const full = shares[i]!;
     const note = request.sessionNotes?.[s.id]?.trim() || null;
     return s.waiver
@@ -259,7 +259,12 @@ async function planSessions(
           amount: full,
           whole: true,
           reason: note,
-          topup: { waiverId: s.waiver.id, delta: full - s.waiver.amount, wasWhole: s.waiver.whole },
+          // 部分不收的金額可能因四捨五入等於或超過這堂的份額：差額夾到 0（計畫席讀 diff 第 3 題）
+          topup: {
+            waiverId: s.waiver.id,
+            delta: Math.max(0, full - s.waiver.amount),
+            wasWhole: s.waiver.whole,
+          },
         }
       : {
           sessionId: s.id,
@@ -271,7 +276,12 @@ async function planSessions(
           topup: null,
         };
   });
-  const lowerBy = waivers.reduce((n, w) => n + (w.topup ? w.topup.delta : w.amount), 0);
+  // 差額 0 的不寫也不列：試算與寫入同一份
+  const lowerOf = (w: WaiverWrite) => (w.topup ? w.topup.delta : w.amount);
+  const waivers = all.filter((w) => lowerOf(w) > 0);
+  if (waivers.length === 0) return 'nothing-picked';
+  const lowerBy = waivers.reduce((n, w) => n + lowerOf(w), 0);
+  const dateOf = new Map(chosen.map((s) => [s.id, s.date]));
   return {
     reason: 'sessions',
     enrollmentId,
@@ -279,9 +289,9 @@ async function planSessions(
     netPaid: head.netPaid,
     lowerBy,
     refund: refundOf(head, lowerBy),
-    lines: chosen.map((s, i) => ({
-      label: `${s.date} 那堂不收`,
-      amount: waivers[i]!.topup ? waivers[i]!.topup!.delta : waivers[i]!.amount,
+    lines: waivers.map((w) => ({
+      label: `${dateOf.get(w.sessionId!)} 那堂不收`,
+      amount: lowerOf(w),
     })),
     waivers,
     lowerItem: null,
@@ -401,6 +411,15 @@ async function planPack(
   };
 }
 
+const itemRefunded = async (db: Queryable, orgId: string, itemId: string) =>
+  (
+    await db.query(
+      `select 1 from public.refund_actions
+        where org_id = $1::uuid and invoice_item_id = $2::uuid and revoked_at is null limit 1`,
+      [orgId, itemId],
+    )
+  ).rows.length > 0;
+
 async function planItem(
   db: Queryable,
   input: {
@@ -424,6 +443,8 @@ async function planItem(
     { id: string; type: string; amount: number; note: string | null } | undefined;
   if (!item || item.amount <= 0) return 'item-not-refundable';
   if (item.type === 'misc') {
+    // 原明細金額不變（退的是另一筆負明細）：沒撤回的退過一次就不能再退（計畫席讀 diff 第 1 題）
+    if (await itemRefunded(db, orgId, item.id)) return 'item-not-refundable';
     return {
       reason: 'item',
       enrollmentId: input.base.enrollmentId,
@@ -515,9 +536,20 @@ export async function commitRefundInTx(
     paymentId = r.paymentId;
   }
   const { rows: act } = await db.query<{ id: string }>(
-    `insert into public.refund_actions (org_id, invoice_id, enrollment_id, reason, payment_id, amount, note, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-    [orgId, invoiceId, plan.enrollmentId, plan.reason, paymentId, plan.refund, input.note, userId],
+    `insert into public.refund_actions
+       (org_id, invoice_id, enrollment_id, reason, payment_id, amount, note, created_by, invoice_item_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+    [
+      orgId,
+      invoiceId,
+      plan.enrollmentId,
+      plan.reason,
+      paymentId,
+      plan.refund,
+      input.note,
+      userId,
+      plan.lowerItem?.id ?? plan.meals[0]?.itemId ?? null,
+    ],
   );
   const actionId = act[0]!.id;
 
@@ -697,14 +729,18 @@ export async function refundOptions(
     });
     if (typeof pricing === 'string') pricingError = pricing;
     else {
+      // 下一堂整堂不收的份額：部分不收已經到這個數的，補不出差額，不給勾
+      const already = pricing.sessions.filter((s) => s.waiver?.whole && s.waiver.amount > 0).length;
+      const next = wholeShares(pricing.fee, pricing.denominator, already, 1)[0] ?? 0;
+      const canPick = (s: PricedSession) => pickable(s) && !(s.waiver && s.waiver.amount >= next);
       sessions = pricing.sessions.map((s) => ({
         id: s.id,
         date: s.date,
         startTime: s.startTime,
         state: s.state,
         waivedAmount: s.waiver ? s.waiver.amount : null,
-        pickable: pickable(s),
-        defaultOn: pickable(s) && s.suspended === 'default_on',
+        pickable: canPick(s),
+        defaultOn: canPick(s) && s.suspended === 'default_on',
         keptBefore: s.suspended === 'kept',
       }));
     }
@@ -720,6 +756,8 @@ export async function refundOptions(
               where m.invoice_item_id = ii.id and m.ordered and m.chargeable and m.meal_date > $2::date) as future_meals
        from public.invoice_items ii
       where ii.invoice_id = $1::uuid and ii.type in ('misc', 'meal') and ii.amount > 0
+        and not (ii.type = 'misc' and exists (select 1 from public.refund_actions ra
+                  where ra.invoice_item_id = ii.id and ra.revoked_at is null))
       order by ii.created_at, ii.id`,
     [invoiceId, input.today],
   );

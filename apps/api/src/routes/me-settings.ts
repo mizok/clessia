@@ -24,10 +24,7 @@ export const SettingsSchema = z
   .openapi('UserSettings');
 
 const ErrorSchema = z.object({ error: z.string(), code: z.string() });
-const db500 = {
-  description: '資料庫錯誤',
-  content: { 'application/json': { schema: ErrorSchema } },
-};
+const db500 = { description: '資料庫錯誤', content: { 'application/json': { schema: ErrorSchema } } };
 const ok = (description: string) => ({
   description,
   content: { 'application/json': { schema: SettingsSchema } },
@@ -52,9 +49,7 @@ app.openapi(
       .maybeSingle();
     if (error) return c.json({ error: '讀取失敗', code: 'DB_ERROR' }, 500);
     // 存著的形狀可能比現在的 schema 舊／新：不認得的鍵丟掉，不讓一個壞值擋掉整頁
-    const parsed = z
-      .object(SettingsSchema.shape)
-      .safeParse((data as { settings?: unknown } | null)?.settings ?? {});
+    const parsed = z.object(SettingsSchema.shape).safeParse((data as { settings?: unknown } | null)?.settings ?? {});
     return c.json(parsed.success ? parsed.data : {}, 200);
   },
 );

@@ -325,9 +325,7 @@ describe('socialProvidersFromEnv 的 google', () => {
 describe('Google 的 idToken 登入入口被關掉（#1842）', () => {
   it('provider 設定帶 disableIdTokenSignIn', () => {
     expect(
-      socialProvidersFromEnv({ GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret' })[
-        'google'
-      ],
+      socialProvidersFromEnv({ GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret' })['google'],
     ).toMatchObject({ disableIdTokenSignIn: true });
   });
 });

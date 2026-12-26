@@ -18,10 +18,7 @@ function memoryDb(seed: Row[] = []) {
       select: () => b,
       eq: (k: keyof Row, v: unknown) => (filters.push((r) => r[k] === v), b),
       maybeSingle: () =>
-        Promise.resolve({
-          data: rows.filter((r) => filters.every((f) => f(r)))[0] ?? null,
-          error: null,
-        }),
+        Promise.resolve({ data: rows.filter((r) => filters.every((f) => f(r)))[0] ?? null, error: null }),
       upsert: (row: Row, opts: { onConflict: string }) => {
         expect(opts.onConflict).toBe('user_id');
         const hit = rows.find((r) => r.user_id === row.user_id);
@@ -47,9 +44,7 @@ function call(db: ReturnType<typeof memoryDb>, userId = 'me') {
   return (method: string, body?: unknown) =>
     a.request('/settings', {
       method,
-      ...(body
-        ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }
-        : {}),
+      ...(body ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}),
     });
 }
 
@@ -75,10 +70,7 @@ describe('PUT /settings', () => {
     const res = await call(db)('PUT', { hand: 'right', defaultCampusId: CAMPUS });
     expect(res.status).toBe(200);
     expect(db.rows).toEqual([
-      expect.objectContaining({
-        user_id: 'me',
-        settings: { hand: 'right', defaultCampusId: CAMPUS },
-      }),
+      expect.objectContaining({ user_id: 'me', settings: { hand: 'right', defaultCampusId: CAMPUS } }),
     ]);
     const sneaky = await call(db)('PUT', { hand: 'left', user_id: 'other' });
     expect(sneaky.status).toBe(400);

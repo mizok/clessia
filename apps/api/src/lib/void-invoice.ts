@@ -350,7 +350,8 @@ async function reopenInvoice(
          from public.invoice_items where id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],
     );
-    for (const table of ['session_packs', 'meal_records']) {
+    // refund_actions：退過的教材跟著搬，新單那一列一樣不能再退
+    for (const table of ['session_packs', 'meal_records', 'refund_actions']) {
       await db.query(
         `update public.${table} set invoice_item_id = $2 where invoice_item_id = $1 and org_id = $3`,
         [item.id, rows[0]!.id, orgId],

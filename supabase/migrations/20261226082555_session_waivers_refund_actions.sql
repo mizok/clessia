@@ -28,6 +28,8 @@ CREATE TABLE public.refund_actions (
   enrollment_id  uuid REFERENCES public.enrollments(id) ON DELETE CASCADE,
   reason         public.refund_reason NOT NULL,
   payment_id     uuid REFERENCES public.payment_records(id) ON DELETE SET NULL,
+  -- 退教材、餐費退的是哪一項：同一項沒撤回前不能再退（重開時跟著搬到新單那一列）
+  invoice_item_id uuid REFERENCES public.invoice_items(id) ON DELETE SET NULL,
   amount         integer NOT NULL CHECK (amount >= 0),
   note           text,
   waiver_topups  jsonb NOT NULL DEFAULT '[]'::jsonb,

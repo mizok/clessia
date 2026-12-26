@@ -46,22 +46,8 @@ function seed() {
     organizations: [{ id: ORG, invoice_due_days: 14 }],
     // 兩期日期重疊，但在不同期制
     billing_periods: [
-      {
-        id: TERM_PERIOD,
-        org_id: ORG,
-        calendar_id: 'cal-term',
-        start_date: '2026-02-01',
-        end_date: '2026-07-31',
-        name: '學期',
-      },
-      {
-        id: EXAM_PERIOD,
-        org_id: ORG,
-        calendar_id: 'cal-exam',
-        start_date: '2026-03-01',
-        end_date: '2026-05-31',
-        name: '衝刺',
-      },
+      { id: TERM_PERIOD, org_id: ORG, calendar_id: 'cal-term', start_date: '2026-02-01', end_date: '2026-07-31', name: '學期' },
+      { id: EXAM_PERIOD, org_id: ORG, calendar_id: 'cal-exam', start_date: '2026-03-01', end_date: '2026-05-31', name: '衝刺' },
     ],
   });
 }
