@@ -26,6 +26,36 @@ export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'ad
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
+/** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
+export interface RefundResult {
+  readonly data: Invoice;
+  readonly refund: RefundPlan;
+  readonly actionId: string;
+  readonly paymentId: string | null;
+  readonly receiptNo: number | null;
+}
+
+/** 退費證明（#3505）：全是退費當下存的快照＋收款紀錄 */
+export interface RefundProof {
+  readonly receiptNo: number;
+  readonly lines: readonly string[];
+  readonly handlerName: string;
+  readonly amount: number;
+  readonly method: string;
+  readonly paidAt: string;
+  readonly revokedAt: string | null;
+  readonly invoiceNo: string | null;
+  readonly invoiceVoided: boolean;
+  readonly reissuedAs: string | null;
+  readonly studentName: string;
+  readonly orgName: string;
+  readonly campus: {
+    readonly name: string;
+    readonly address: string | null;
+    readonly phone: string | null;
+  } | null;
+}
+
 /** 管理端家長端同一組字（#2621 C-39，rules/ui-wording「帳單狀態」） */
 export const INVOICE_STATUS_LABELS: Readonly<Record<InvoiceStatus, string>> = {
   unpaid: '待繳',
@@ -385,13 +415,7 @@ export interface RefundRequest {
  * `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消
  */
 export type RefundSessionState =
-  | 'attended'
-  | 'future'
-  | 'absent'
-  | 'on_leave'
-  | 'open'
-  | 'cancelled'
-  | 'class_ended';
+  'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
 export interface RefundOptions {
   total: number;
@@ -430,6 +454,10 @@ export interface RefundOptions {
     block: string | null;
     /** 退的錢記在作廢的舊單上：撤回只能選「給了，家長要再繳」 */
     moneyOnVoided: boolean;
+    /** 退費證明號碼（退到錢的才有，#3505） */
+    receiptNo: number | null;
+    /** 補印用；撤回選「還沒給」後是 null（不能再印） */
+    paymentId: string | null;
   }>;
 }
 
@@ -591,11 +619,15 @@ export class InvoicesService {
       /** 畫面上看到的應收、已繳：不同就回 409（視窗開著時有人收款或改過帳） */
       expected: { total: number; netPaid: number };
     },
-  ): Observable<{ data: Invoice; refund: RefundPlan }> {
-    return this.http.post<{ data: Invoice; refund: RefundPlan }>(
-      `${this.endpoint}/${id}/refunds`,
-      input,
-    );
+  ): Observable<RefundResult> {
+    return this.http.post<RefundResult>(`${this.endpoint}/${id}/refunds`, input);
+  }
+
+  /** 退費證明要印的內容（退費當下的快照；`id` 是錢所在的舊單或動作搬去的新單都可以，#3505） */
+  refundProof(id: string, paymentId: string): Observable<RefundProof> {
+    return this.http
+      .get<{ data: RefundProof }>(`${this.endpoint}/${id}/refund-proofs/${paymentId}`)
+      .pipe(map((r) => r.data));
   }
 
   /** 撤回最近一筆退費；`moneyReturned`＝錢已經給家長了（退費留著、家長要再繳） */

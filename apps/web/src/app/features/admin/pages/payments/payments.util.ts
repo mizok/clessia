@@ -74,8 +74,8 @@ export function overRefunded(invoice: Invoice): number {
 }
 
 /**
- * 收據號取**最近一次收款**的。`receipt_no` 由 DB trigger 在收款時取號，
- * 退費沒有號碼 —— 拿退費那筆去印會印出一張不存在的收款憑證。
+ * 收據號取**最近一次收款**的。`receipt_no` 由 DB trigger 取號，收款與退費共用同一個流水號；
+ * 退費那筆的號碼是**退費證明**的（#3505），拿去印收據會印出一張不存在的收款憑證，所以濾掉。
  */
 export function receiptNoOf(invoice: Invoice): number | null {
   const receipts = invoice.payments

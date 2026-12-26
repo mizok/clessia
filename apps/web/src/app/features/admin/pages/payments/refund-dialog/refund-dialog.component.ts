@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MessageService } from 'primeng/api';
@@ -22,6 +22,8 @@ import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
+import { PRINT_BLOCKED_TOAST } from '../print-doc';
+import { RefundProofPrintComponent } from '../refund-proof-print/refund-proof-print.component';
 
 /** 視窗關掉時帶回：更新後的帳單、`'reload'`（退班視窗改了帳，要重讀）、或沒動 */
 export type RefundDialogResult = Invoice | 'reload' | undefined;
@@ -80,6 +82,7 @@ const messageOf = (err: unknown): string | null =>
     TextareaModule,
     DialogFrameComponent,
     InlineNoticeComponent,
+    RefundProofPrintComponent,
   ],
   templateUrl: './refund-dialog.component.html',
 })
@@ -107,6 +110,13 @@ export class RefundDialogComponent {
   protected readonly planError = signal<string | null>(null);
   protected readonly asking = signal(false);
   protected readonly saving = signal(false);
+  /** 退到錢存好：換成結果畫面，可印退費證明（#3505）；只減帳單的照舊直接關 */
+  protected readonly done = signal<{
+    readonly amount: number;
+    readonly receiptNo: number | null;
+    readonly paymentId: string;
+  } | null>(null);
+  private readonly proofPrint = viewChild.required(RefundProofPrintComponent);
   protected readonly saveError = signal<string | null>(null);
 
   /** 撤回、補收的確認列：一次只開一個 */
@@ -220,7 +230,12 @@ export class RefundDialogComponent {
           return n ? { reason: 'sessions', enrollmentId, packCount: n, amount } : null;
         }
         const ids = [...this.picked()];
-        return { reason: 'sessions', enrollmentId, amount, ...(ids.length ? { sessionIds: ids } : {}) };
+        return {
+          reason: 'sessions',
+          enrollmentId,
+          amount,
+          ...(ids.length ? { sessionIds: ids } : {}),
+        };
       }
     }
   });
@@ -366,7 +381,13 @@ export class RefundDialogComponent {
         expected: { total: o.total, netPaid: o.netPaid },
       })
       .subscribe({
-        next: ({ data, refund }) => {
+        next: ({ data, refund, paymentId, receiptNo }) => {
+          if (paymentId) {
+            this.latest = data;
+            this.saving.set(false);
+            this.done.set({ amount: refund.refund, receiptNo, paymentId });
+            return;
+          }
           this.messages.add({
             severity: 'success',
             summary: refund.refund > 0 ? '已退費' : '已減帳單',
@@ -450,6 +471,22 @@ export class RefundDialogComponent {
         this.saveError.set(messageOf(err) ?? '沒有改成，請稍後再試');
       },
     };
+  }
+
+  /** 正本與補印同一支；要在點擊的同一個 tick 呼叫（先開視窗再讀快照） */
+  protected printProof(paymentId: string, reprint: boolean): void {
+    this.proofPrint()
+      .print(this.service.refundProof(this.invoiceId, paymentId), reprint)
+      .then((r) => {
+        if (r === 'blocked') this.messages.add(PRINT_BLOCKED_TOAST);
+      })
+      .catch((err: unknown) =>
+        this.messages.add({
+          severity: 'error',
+          summary: '印不出退費證明',
+          detail: messageOf(err) ?? '請稍後再試',
+        }),
+      );
   }
 
   protected close(): void {

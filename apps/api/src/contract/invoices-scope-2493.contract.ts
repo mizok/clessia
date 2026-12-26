@@ -15,6 +15,7 @@
 // scope-contract: POST /api/invoices/:id/refunds
 // scope-contract: POST /api/invoices/:id/refunds/:actionId/revoke
 // scope-contract: POST /api/invoices/:id/recharges
+// scope-contract: GET /api/invoices/:id/refund-proofs/:paymentId
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -291,6 +292,41 @@ run('#2493 帳單舊端點看分校範圍', () => {
     expect(created.status).toBe(404);
     expect(await created.json()).toMatchObject({ code: 'STUDENT_NOT_FOUND' });
     expect(await invoiceCount()).toBe(count);
+  });
+
+  it('退費證明（#3505）：二校生的退費證明受限 C1 → 404、不透露學生名；不受限讀得到', async () => {
+    // 直接寫一筆 1 元退費＋帶快照的退費動作（印證明只讀快照），測完刪掉
+    const pay = await one(
+      `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+       values ($1, $2, 'refund', 1, '2026-11-30', 'cash', $3)`,
+      [ctx.orgId, fx.inv, ctx.userId],
+    );
+    const act = await one(
+      `insert into refund_actions (org_id, invoice_id, reason, payment_id, amount, created_by, receipt_no, proof)
+       values ($1, $2, 'overpaid', $3, 1, $4,
+               (select receipt_no from payment_records where id = $3), $5::jsonb)`,
+      [
+        ctx.orgId,
+        fx.inv,
+        pay,
+        ctx.userId,
+        JSON.stringify({ lines: ['多繳 1 元退回'], handlerName: '契約' }),
+      ],
+    );
+    try {
+      const path = `/${fx.inv}/refund-proofs/${pay}`;
+      const hidden = await call('c1', 'GET', path);
+      expect(hidden.status).toBe(404);
+      expect(JSON.stringify(await hidden.json())).not.toContain('二校生');
+      const seen = await call('all', 'GET', path);
+      expect(seen.status).toBe(200);
+      expect(((await seen.json()) as { data: { studentName: string } }).data.studentName).toBe(
+        '二校生',
+      );
+    } finally {
+      await q('delete from refund_actions where id = $1 and org_id = $2', [act, ctx.orgId]);
+      await q('delete from payment_records where id = $1 and org_id = $2', [pay, ctx.orgId]);
+    }
   });
 
   it('不受限：單筆讀、開單、加明細、收款、刪明細、作廢照常', async () => {

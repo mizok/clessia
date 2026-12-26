@@ -276,7 +276,13 @@
                   {{ payment.kind === 'refund' ? '−' : '' }}{{ payment.amount | number }}
                 </td>
                 <td appRtColCell="method">{{ PAYMENT_METHOD_LABELS[payment.method] }}</td>
-                <td appRtColCell="receiptNo">{{ payment.receiptNo ?? '—' }}</td>
+                <td appRtColCell="receiptNo">
+                  {{
+                    payment.receiptNo === null
+                      ? '—'
+                      : (payment.kind === 'refund' ? '退費證明 ' : '') + payment.receiptNo
+                  }}
+                </td>
                 <td appRtColCell="note">{{ payment.note ?? '—' }}</td>
               </tr>
             }

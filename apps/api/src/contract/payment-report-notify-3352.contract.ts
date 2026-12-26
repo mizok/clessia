@@ -452,4 +452,43 @@ run('R25 繳費三種通知（#3352）', () => {
     ).toBe(200);
     expect(await count()).toBe(before);
   });
+
+  it('退費證明（#3505）：退到錢回號碼、證明讀得到；撤回選「還沒給」後證明 404；退費與撤回都不發通知（R25）', async () => {
+    const before = await count();
+    const inv = await invoice();
+    await call('admin', 'POST', `/api/invoices/${inv}/payments`, { method: 'cash', amount: 1500 });
+    const after = await count();
+    const seen = (await (
+      await call('admin', 'POST', `/api/invoices/${inv}/refunds/preview`, { reason: 'overpaid' })
+    ).json()) as { data: { total: number; netPaid: number } };
+    const res = await call('admin', 'POST', `/api/invoices/${inv}/refunds`, {
+      reason: 'overpaid',
+      method: 'cash',
+      expected: { total: seen.data.total, netPaid: seen.data.netPaid },
+    });
+    expect(res.status).toBe(201);
+    const r = (await res.json()) as { actionId: string; paymentId: string; receiptNo: number };
+    expect(r.receiptNo).toEqual(expect.any(Number));
+    const proof = await call('admin', 'GET', `/api/invoices/${inv}/refund-proofs/${r.paymentId}`);
+    expect(proof.status).toBe(200);
+    expect(((await proof.json()) as { data: unknown }).data).toMatchObject({
+      receiptNo: r.receiptNo,
+      lines: ['這張帳單已繳 1,500 元，應繳 1,000 元，退回 500 元'],
+      // 收款紀錄的金額恆正（kind 決定方向）：證明印正數
+      amount: 500,
+    });
+    expect(
+      (
+        await call('admin', 'POST', `/api/invoices/${inv}/refunds/${r.actionId}/revoke`, {
+          moneyReturned: false,
+          note: '選錯了',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await call('admin', 'GET', `/api/invoices/${inv}/refund-proofs/${r.paymentId}`)).status,
+    ).toBe(404);
+    expect(await count()).toBe(after);
+    expect(after).toBe(before);
+  });
 });
