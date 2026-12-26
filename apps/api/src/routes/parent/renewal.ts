@@ -2,6 +2,8 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { prorate } from '../../lib/proration';
+import { getAuth } from '../../lib/get-auth';
+import { periodSessions, sessionCounts, type PeriodSession } from '../../lib/period-sessions';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
@@ -167,7 +169,9 @@ app.openapi(
     // scope 是這個家長的所有孩子 —— eq 這一個（charter 1155 §一）
     const { data: enrollmentRows, error: enrollmentError } = await childDb
       .from('enrollments', 'student_id')
-      .select('id, class_id, effective_from, effective_to, agreed_amount, fee_templates(amount)')
+      .select(
+        'id, class_id, effective_from, effective_to, last_day_until, created_at, agreed_amount, fee_templates(amount)',
+      )
       .eq('student_id', childId)
       .eq('status', 'active')
       .eq('billing_mode', 'period');
@@ -194,28 +198,18 @@ app.openapi(
       ((classRows ?? []) as unknown as Row[]).map((row) => [row['id'] as string, row]),
     );
 
-    // 折算依據（#2961）：按堂時撈這些班在下期沒停課的課堂（下期還沒排課＝空，prorate 退回按天）
+    // 折算依據（#2961）：按堂時用下期的「這期的堂」（#3480；下期還沒排課＝空，prorate 退回按天）
     const { basis, error: basisError } = await childDb.orgProrationBasis();
     if (basisError) return failed();
-    const sessionDates = new Map<string, string[]>();
-    if (basis === 'sessions') {
-      const { data: sessionRows, error: sessionError } = await childDb
-        .orgRef('sessions')
-        .select('class_id, session_date')
-        .in(
-          'class_id',
-          enrollments.map((row) => row['class_id'] as string),
-        )
-        .gte('session_date', nextPeriod.startDate)
-        .lte('session_date', nextPeriod.endDate)
-        .neq('status', 'cancelled');
-      if (sessionError) return failed();
-      for (const s of (sessionRows ?? []) as unknown as Row[]) {
-        const list = sessionDates.get(s['class_id'] as string) ?? [];
-        list.push(s['session_date'] as string);
-        sessionDates.set(s['class_id'] as string, list);
-      }
-    }
+    const nextRange = { start: nextPeriod.startDate, end: nextPeriod.endDate };
+    const sessionsOf =
+      basis === 'sessions'
+        ? await periodSessions(getAuth(c).pool, {
+            orgId,
+            classIds: enrollments.map((row) => row['class_id'] as string),
+            period: nextRange,
+          })
+        : new Map<string, PeriodSession[]>();
 
     const liveInPeriod = (classRow: Row | null) =>
       many(classRow?.['schedules'])
@@ -265,7 +259,19 @@ app.openapi(
             from: enrollment['effective_from'] as string,
             to: (enrollment['effective_to'] as string | null) ?? null,
           },
-          sessionDates.get(enrollment['class_id'] as string),
+          basis === 'sessions'
+            ? sessionCounts(
+                sessionsOf.get(enrollment['class_id'] as string) ?? [],
+                {
+                  effectiveFrom: enrollment['effective_from'] as string,
+                  effectiveTo: (enrollment['effective_to'] as string | null) ?? null,
+                  lastDayUntil: (enrollment['last_day_until'] as string | null) ?? null,
+                  createdAt: enrollment['created_at'] as string,
+                  classEndDate: (current['end_date'] as string | null) ?? null,
+                },
+                nextRange,
+              )
+            : null,
         );
         if (amount > 0) {
           estimatedAmount = amount;

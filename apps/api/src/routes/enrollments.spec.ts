@@ -20,7 +20,9 @@ interface SeatInput {
 const seatLock = vi.hoisted(() => ({
   impl: null as null | ((input: SeatInput) => Promise<unknown>),
 }));
-vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ pool: {} }) }));
+vi.mock('../lib/get-auth', () => ({
+  getAuth: (c: { get: (k: string) => unknown }) => c.get('auth') ?? { pool: {} },
+}));
 vi.mock('../lib/class-seats', () => ({
   enrollWithSeatLock: (_pool: unknown, input: SeatInput) =>
     seatLock.impl
@@ -1865,6 +1867,28 @@ describe('B3 —— 報名的計費 API', () => {
       // 主題不是分校範圍 —— 宣告成「不受分校限制」；不宣告會走進 getCampusScope 的缺席分支
       context.set('campusScope', fixture.campusScope ?? null);
       context.set('permissions', fixture.permissions ?? ['*']);
+      // 報名試算按堂走「這期的堂」（#3480，SQL）：照 fixture 的課堂日期回，沒有停課／調課
+      context.set('auth', {
+        pool: {
+          query: async (sql: string) => ({
+            rows: sql.includes('from public.sessions s')
+              ? (fixture.sessions ?? []).map((d, i) => ({
+                  id: `s${i}`,
+                  class_id: '22222222-2222-4222-8222-222222222222',
+                  session_date: d,
+                  start_time: '18:00',
+                  status: 'scheduled',
+                  first_original: null,
+                  cancelled_at: null,
+                  class_end_date: null,
+                  makeup_id: null,
+                  makeup_date: null,
+                  makeup_start: null,
+                }))
+              : [{ end_date: null }],
+          }),
+        },
+      });
       await next();
     });
     app.route('/api/enrollments', enrollmentsRoute.default);

@@ -3,6 +3,42 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/taipei-date', () => ({ getCurrentTaipeiDateString: () => '2026-10-04' }));
 
+// 這期的堂（#3480）走 SQL：替身照 fixture 的課堂排出來，要付哪幾堂仍用真的 payableSessions
+const sessionFixture = vi.hoisted(() => ({
+  rows: [] as Array<{ class_id: string; session_date: string; status: string }>,
+}));
+vi.mock('../../lib/period-sessions', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../lib/period-sessions')>();
+  return {
+    ...real,
+    periodSessions: async (
+      _db: unknown,
+      input: { classIds: readonly string[]; period: { start: string; end: string } },
+    ) => {
+      const out = new Map<string, import('../../lib/period-sessions').PeriodSession[]>();
+      sessionFixture.rows
+        .filter((r) => input.classIds.includes(r.class_id))
+        .filter((r) => r.session_date >= input.period.start && r.session_date <= input.period.end)
+        .forEach((r, i) => {
+          const off = r.status === 'cancelled';
+          out.set(r.class_id, [
+            ...(out.get(r.class_id) ?? []),
+            {
+              sessionId: `s${i}`,
+              originalDate: r.session_date,
+              actualDate: off ? null : r.session_date,
+              startTime: off ? null : '18:00',
+              state: off ? 'cancelled' : 'held',
+              cancelledAt: null,
+              takenSessionId: off ? null : `s${i}`,
+            },
+          ]);
+        });
+      return out;
+    },
+  };
+});
+
 import renewalRoute, { CLASS_SELECT } from './renewal';
 
 const CHILD = '00000000-0000-0000-0000-000000000001';
@@ -90,6 +126,7 @@ function appWith(roles: string[], scope: string[], db: unknown) {
     set('studentScope', scope);
     set('childDb', db);
     set('orgId', 'org-1');
+    set('auth', { pool: {} });
     await next();
   });
   app.route('/', renewalRoute as unknown as Hono);
@@ -246,7 +283,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
   });
 
   // #2961：機構按堂折算時，預估跟期 run 同一套（下期 10 堂、4/30 前上 4 堂）
-  it('按堂折算：期中才結束 → 18,100 × 4 ÷ 10；下期還沒排課 → 退回按天', async () => {
+  it('按堂折算：期中才結束 → 停課留在分母 18,100 × 4 ÷ 11；下期還沒排課 → 退回按天', async () => {
     const dates = [
       '02-04',
       '02-18',
@@ -261,6 +298,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     ];
     const half = [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })];
     const amountOf = async (sessions: Row[]) => {
+      sessionFixture.rows = sessions as typeof sessionFixture.rows;
       const res = await request(
         fakeChildDb({
           periods: [PERIOD],
@@ -272,12 +310,13 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
       );
       return ((await res.json()) as { data: { items: Row[] } }).data.items[0]?.['estimatedAmount'];
     };
-    // 3/11 停課：不算（算進去＝11 堂中 5 堂 ＝ 8,227）
+    // 3/11 停課留在分母（#3480）：11 堂；讀到 4/30 是期中走，停課預設不收（定案⑩）→ 付 4 堂
+    // 18,100 × 4 ÷ 11 ＝ 6,582（以前停課不進分母＝10 堂中 4 堂＝7,240）
     const sessions = [
       ...dates.map((d) => ({ class_id: 'stay', session_date: `2027-${d}`, status: 'scheduled' })),
       { class_id: 'stay', session_date: '2027-03-11', status: 'cancelled' },
     ];
-    expect(await amountOf(sessions)).toBe(7240);
+    expect(await amountOf(sessions)).toBe(6582);
     // 2/1–4/30 共 89 天，整期 181 天：18,100 × 89 ÷ 181 ＝ 8,900
     expect(await amountOf([])).toBe(8900);
   });
