@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { owedOn, type RevokeNotice } from './refund-proof';
 
 import type { Queryable } from './identity-sql';
 import { paidSince, rechargeWaiverInTx } from './session-waivers';
@@ -116,10 +117,11 @@ export async function revokeRefundInTx(
     note: string;
     today: string;
   },
-): Promise<{ status: 'done' } | { status: 'blocked'; block: RevokeBlock }> {
+): Promise<{ status: 'done'; notice: RevokeNotice } | { status: 'blocked'; block: RevokeBlock }> {
   const { orgId, invoiceId, actionId } = input;
   const checked = await checkRevoke(db, { orgId, invoiceId, actionId, lock: true });
   if ('block' in checked) return { status: 'blocked', block: checked.block };
+  const owedBefore = await owedOn(db, invoiceId);
   const a = checked.action;
   if (!input.moneyReturned && a.payment_id) {
     const { rows: own } = await db.query(
@@ -177,7 +179,20 @@ export async function revokeRefundInTx(
       where id = $1`,
     [actionId, input.userId, input.note, input.moneyReturned],
   );
-  return { status: 'done' };
+  // 錢沒給＝那張退費證明作廢：它印過的少收清掉記號，下次退費再列（#3505）
+  if (!input.moneyReturned && a.payment_id) {
+    await db.query(
+      'update public.invoice_items set proof_action_id = null where proof_action_id = $1',
+      [actionId],
+    );
+  }
+  const owedMore = (await owedOn(db, invoiceId)) > owedBefore;
+  const notice: RevokeNotice = owedMore
+    ? 'owe_more'
+    : !input.moneyReturned && a.payment_id
+      ? 'cancelled'
+      : null;
+  return { status: 'done', notice };
 }
 
 export type RechargeBlock = 'not-found' | 'voided' | 'nothing' | 'withdrawn' | 'class-cancel';

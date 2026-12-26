@@ -12,7 +12,12 @@ import {
   type ConfirmedReport,
   type RecordPaymentOutcome,
 } from '../lib/record-payment';
-import { notifyPaymentConfirmed, notifyPaymentDismissed } from '../lib/notify-events';
+import {
+  notifyPaymentConfirmed,
+  notifyPaymentDismissed,
+  notifyRefundRecorded,
+  notifyRefundRevoked,
+} from '../lib/notify-events';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
 import {
   InvoiceMealRecordSchema,
@@ -47,6 +52,7 @@ import { REMOVAL_BLOCK_MESSAGE, REMOVAL_REFUSAL_MESSAGE } from '../lib/remove-en
 import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
 import { withTx } from '../lib/pg-tx';
+import { refundProof } from '../lib/refund-proof';
 import {
   commitRefundInTx,
   planRefund,
@@ -1307,7 +1313,8 @@ interface ItemWithEnrollment {
  */
 function leavesNegativeClassFee(items: readonly ItemWithEnrollment[], itemId: string): boolean {
   const target = items.find((i) => i.id === itemId);
-  if (!target?.enrollment_id || !['tuition', 'session_pack'].includes(target.type ?? '')) return false;
+  if (!target?.enrollment_id || !['tuition', 'session_pack'].includes(target.type ?? ''))
+    return false;
   const counted = items.filter(
     (i) =>
       i.id !== itemId &&
@@ -1400,7 +1407,8 @@ app.openapi(
     if (leavesNegativeClassFee(target ?? [], itemId)) {
       return c.json(
         {
-          error: '刪掉這筆學費，這班在這張帳單會變負的（扣掉少收、折扣後不夠減）。要改請先撤回那筆少收或刪掉折扣',
+          error:
+            '刪掉這筆學費，這班在這張帳單會變負的（扣掉少收、折扣後不夠減）。要改請先撤回那筆少收或刪掉折扣',
           code: 'WAIVED_CLASS',
         },
         409,
@@ -2191,7 +2199,10 @@ const REFUND_ERROR: Record<RefundError, { status: 400 | 404 | 409; error: string
   'item-not-refundable': { status: 409, error: '這一項不能退（退過了，或餐費只能退還沒吃的）' },
   stale: { status: 409, error: '帳單剛剛變了（有人收款或改過），請看過新的金額再送出' },
   'note-required': { status: 400, error: '請寫退費原因——之後才查得回來為什麼退這個數' },
-  'amount-too-small': { status: 400, error: '金額要不少於勾的堂數（堂數制：退的堂數），每堂至少記 1 元' },
+  'amount-too-small': {
+    status: 400,
+    error: '金額要不少於勾的堂數（堂數制：退的堂數），每堂至少記 1 元',
+  },
   'no-tuition': { status: 409, error: '這張帳單沒有這班的學費' },
 };
 
@@ -2200,6 +2211,24 @@ const refundErrorResponse = (c: Context<AppEnv>, e: RefundError) =>
     { error: REFUND_ERROR[e].error, code: e.toUpperCase().replace(/-/g, '_') },
     REFUND_ERROR[e].status,
   );
+
+const RefundProofSchema = z.object({
+  receiptNo: z.number(),
+  lines: z.array(z.string()),
+  handlerName: z.string(),
+  amount: z.number(),
+  method: z.string(),
+  paidAt: z.string(),
+  revokedAt: z.string().nullable(),
+  invoiceNo: z.string().nullable(),
+  invoiceVoided: z.boolean(),
+  reissuedAs: z.string().nullable(),
+  studentName: z.string(),
+  orgName: z.string(),
+  campus: z
+    .object({ name: z.string(), address: z.string().nullable(), phone: z.string().nullable() })
+    .nullable(),
+});
 
 const RefundPlanSchema = z.object({
   reason: z.enum(REFUND_REASONS),
@@ -2341,6 +2370,9 @@ app.openapi(
               data: InvoiceSchema,
               refund: RefundPlanSchema,
               actionId: z.string(),
+              /** 退到錢才有：退費證明的收款紀錄與號碼（#3505）；只減帳單的是 null */
+              paymentId: z.string().nullable(),
+              receiptNo: z.number().nullable(),
             }),
           },
         },
@@ -2411,11 +2443,25 @@ app.openapi(
       waitUntilFrom(c),
     );
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
+    const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
+    const receiptNo =
+      invoice.payments.find((p: { id: string }) => p.id === r.paymentId)?.receiptNo ?? null;
+    if (r.paymentId) {
+      await notifyRefundRecorded(supabase, {
+        orgId,
+        actionId: r.actionId,
+        studentId: invoice.studentId,
+        studentName: invoice.studentName ?? '',
+        unpaidAgain: r.plan.reason === 'mistake' && invoice.total > invoice.netPaid,
+      });
+    }
     return c.json(
       {
-        data: toInvoiceResponse(data as unknown as Record<string, unknown>),
+        data: invoice,
         refund: toPlanResponse(r.plan),
         actionId: r.actionId,
+        paymentId: r.paymentId,
+        receiptNo,
       },
       201,
     );
@@ -2501,7 +2547,52 @@ app.openapi(
       waitUntilFrom(c),
     );
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
-    return c.json({ data: toInvoiceResponse(data as unknown as Record<string, unknown>) }, 200);
+    const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
+    if (r.notice) {
+      const { data: act } = await supabase
+        .from('refund_actions')
+        .select('created_at')
+        .eq('id', actionId)
+        .single();
+      await notifyRefundRevoked(supabase, {
+        orgId,
+        actionId,
+        studentId: invoice.studentId,
+        notice: r.notice,
+        createdAt: (act?.created_at as string | undefined) ?? new Date().toISOString(),
+      });
+    }
+    return c.json({ data: invoice }, 200);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/refund-proofs/{paymentId}',
+    tags: ['Invoices'],
+    summary: '退費證明要印的內容（正本與補印都讀退費當下存的快照；作廢的舊單也查得到，#3505）',
+    request: { params: z.object({ id: DbUuidSchema, paymentId: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: z.object({ data: RefundProofSchema }) } },
+      },
+      404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { id, paymentId } = c.req.valid('param');
+    if (!(await findScopedInvoice(c, id, 'id'))) {
+      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const proof = await refundProof(pool, { orgId: c.get('orgId'), paymentId, invoiceId: id });
+    // 撤回選「還沒給」那筆收款已刪：查不到＝不能再印
+    if (!proof) return c.json({ error: '沒有這張退費證明', code: 'NOT_FOUND' }, 404);
+    return c.json({ data: { ...proof, lines: [...proof.lines] } }, 200);
   },
 );
 

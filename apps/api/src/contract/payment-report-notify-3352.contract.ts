@@ -422,26 +422,10 @@ run('R25 繳費三種通知（#3352）', () => {
     });
   });
 
-  it('現場繳費（沒有回報）、退費、作廢：都不發通知', async () => {
+  it('現場繳費（沒有回報）、作廢：都不發通知（退費改發 #3505 的，見下一則）', async () => {
     const before = await count();
     const inv = await invoice();
-    // 多收 500 再退 500：退完仍繳清，不碰 #3297 的「退完還欠要選去向」
     await pay(inv, { amount: 1500 });
-    expect(await count()).toBe(before);
-    // 退費走先問原因那支（#3434）：退多繳的，先試算、送出帶看到的應收已繳
-    const seen = (await (
-      await call('admin', 'POST', `/api/invoices/${inv}/refunds/preview`, { reason: 'overpaid' })
-    ).json()) as { data: { total: number; netPaid: number; refund: number } };
-    expect(seen.data.refund).toBe(500);
-    expect(
-      (
-        await call('admin', 'POST', `/api/invoices/${inv}/refunds`, {
-          reason: 'overpaid',
-          method: 'cash',
-          expected: { total: seen.data.total, netPaid: seen.data.netPaid },
-        })
-      ).status,
-    ).toBe(201);
     expect(await count()).toBe(before);
     const bare = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
       ctx.orgId,
@@ -451,5 +435,73 @@ run('R25 繳費三種通知（#3352）', () => {
       (await call('admin', 'POST', `/api/invoices/${bare}/void`, { reason: '開錯' })).status,
     ).toBe(200);
     expect(await count()).toBe(before);
+  });
+
+  /** 退多繳的：先試算、送出帶看到的應收已繳（#3434） */
+  const refundVia = async (inv: string, body: Record<string, unknown>) => {
+    const seen = (await (
+      await call('admin', 'POST', `/api/invoices/${inv}/refunds/preview`, body)
+    ).json()) as { data: { total: number; netPaid: number } };
+    const res = await call('admin', 'POST', `/api/invoices/${inv}/refunds`, {
+      ...body,
+      method: 'cash',
+      expected: { total: seen.data.total, netPaid: seen.data.netPaid },
+    });
+    expect(res.status).toBe(201);
+    return (await res.json()) as {
+      actionId: string;
+      paymentId: string | null;
+      receiptNo: number | null;
+    };
+  };
+  const revokeVia = async (inv: string, actionId: string, moneyReturned: boolean) =>
+    expect(
+      (
+        await call('admin', 'POST', `/api/invoices/${inv}/refunds/${actionId}/revoke`, {
+          moneyReturned,
+          note: '選錯了',
+        })
+      ).status,
+    ).toBe(200);
+
+  it('退費證明（#3505）：退到錢 → 家長「有一筆退費」不寫金額；回號碼、證明讀得到；退多繳選「給了」撤回不發', async () => {
+    const inv = await invoice();
+    await pay(inv, { amount: 1500 });
+    const r = await refundVia(inv, { reason: 'overpaid' });
+    expect(r.receiptNo).toEqual(expect.any(Number));
+    const [n] = await notes(`refund_recorded:${r.actionId}`);
+    expect(n).toMatchObject({ role: 'parent', kind: 'refund_recorded' });
+    expect(n!.payload.body).toContain('有一筆退費，請點開看金額');
+    expect(n!.payload.body).not.toContain('500');
+    const proof = await call('admin', 'GET', `/api/invoices/${inv}/refund-proofs/${r.paymentId}`);
+    expect(proof.status).toBe(200);
+    expect(
+      ((await proof.json()) as { data: { receiptNo: number; lines: string[] } }).data,
+    ).toMatchObject({
+      receiptNo: r.receiptNo,
+      lines: ['多繳 500 元退回'],
+    });
+    await revokeVia(inv, r.actionId, true);
+    expect(await notes(`refund_revoked:${r.actionId}`)).toEqual([]);
+  });
+
+  it('退費證明（#3505）：少收退了錢、撤回選「給了」帳單又要繳 → 「退費已撤回…還有錢要繳」；選「還沒給」→「退費已取消」、證明不能再印', async () => {
+    const inv = await invoice();
+    await pay(inv, { amount: 1000 });
+    const a = await refundVia(inv, { reason: 'sessions', amount: 300, note: '請假' });
+    await revokeVia(inv, a.actionId, true);
+    const [owe] = await notes(`refund_revoked:${a.actionId}`);
+    expect(owe!.payload.body).toContain('的退費已撤回，這張帳單還有錢要繳，請看帳單或聯絡分校。');
+    expect(owe!.payload.body).not.toContain('300');
+
+    const inv2 = await invoice();
+    await pay(inv2, { amount: 1000 });
+    const b = await refundVia(inv2, { reason: 'sessions', amount: 300, note: '請假' });
+    await revokeVia(inv2, b.actionId, false);
+    const [cancel] = await notes(`refund_revoked:${b.actionId}`);
+    expect(cancel!.payload.body).toMatch(/^\d+\/\d+ 的退費已取消。$/);
+    expect(
+      (await call('admin', 'GET', `/api/invoices/${inv2}/refund-proofs/${b.paymentId}`)).status,
+    ).toBe(404);
   });
 });

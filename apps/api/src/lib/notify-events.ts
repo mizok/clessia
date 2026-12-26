@@ -244,7 +244,7 @@ async function notifyStudentParents(
   input: {
     readonly orgId: string;
     readonly studentId: string;
-    readonly kind: 'payment_confirmed' | 'payment_dismissed';
+    readonly kind: 'payment_confirmed' | 'payment_dismissed' | 'refund_recorded' | 'refund_revoked';
     readonly dedupeKey: string;
     readonly title: string;
     readonly body: string;
@@ -391,5 +391,57 @@ export function notifyPaymentDismissed(
     dedupeKey: `payment_dismissed:${input.reportId}`,
     title: '櫃檯沒有對到轉帳',
     body: `櫃檯沒有對到 ${input.studentName} ${day} 回報的${what}轉帳，確認後可以再回報一次`,
+  });
+}
+
+/**
+ * 退費證明（#3505 定案 8101438637）：通知不寫金額，請家長點開看。收錯了全退的帳單又要繳，加一句。
+ * 去重 `refund_recorded:<退費動作 id>`。字句是 n5 擬的，PR 說明列給討論席看。
+ */
+export function notifyRefundRecorded(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actionId: string;
+    readonly studentId: string;
+    readonly studentName: string;
+    readonly unpaidAgain: boolean;
+  },
+): Promise<void> {
+  return notifyStudentParents(supabase, {
+    orgId: input.orgId,
+    studentId: input.studentId,
+    kind: 'refund_recorded',
+    dedupeKey: `refund_recorded:${input.actionId}`,
+    title: '有一筆退費',
+    body:
+      `${input.studentName}有一筆退費，請點開看金額；沒收到或金額不對，請聯絡分校。` +
+      (input.unpaidAgain ? '這張帳單還沒繳清。' : ''),
+  });
+}
+
+/** 撤回（同上定案第 3 題）：看帳單——還要繳變多、或選「還沒給」才發；日期是記退費那天（台北） */
+export function notifyRefundRevoked(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actionId: string;
+    readonly studentId: string;
+    readonly notice: 'owe_more' | 'cancelled';
+    readonly createdAt: string;
+  },
+): Promise<void> {
+  const taipei = new Date(new Date(input.createdAt).getTime() + 8 * 3600_000);
+  const day = `${taipei.getUTCMonth() + 1}/${taipei.getUTCDate()}`;
+  return notifyStudentParents(supabase, {
+    orgId: input.orgId,
+    studentId: input.studentId,
+    kind: 'refund_revoked',
+    dedupeKey: `refund_revoked:${input.actionId}`,
+    title: input.notice === 'owe_more' ? '退費已撤回' : '退費已取消',
+    body:
+      input.notice === 'owe_more'
+        ? `${day} 的退費已撤回，這張帳單還有錢要繳，請看帳單或聯絡分校。`
+        : `${day} 的退費已取消。`,
   });
 }
