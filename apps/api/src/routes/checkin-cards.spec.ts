@@ -288,7 +288,7 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   );
 
   it('只有試聽、沒有報名 → TRIAL_ONLY；有報名又來試聽 → 照報名判（#3230）', async () => {
-    const reason = async (modes: string[]) =>
+    const reason = async (modes: AttendanceMode[]) =>
       (
         (await (await get(cardsTable([], modes, undefined, [{ id: 't1' }]))).json()) as {
           cardBlockedReason: string | null;
