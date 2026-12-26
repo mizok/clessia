@@ -179,6 +179,8 @@ export interface RosterStudent {
   checkInSource?: 'scan' | 'manual' | null;
   /** 試聽生（④）：這堂是他排的試聽，不是在籍。名單標「試聽」；只有出席／缺席，不能請假 */
   trial?: boolean;
+  /** 現在停權中，這堂在停權日之前（#3310）：名單照列、標「停權中」 */
+  suspended?: boolean;
 }
 
 export interface AttendanceRoster {

@@ -108,14 +108,14 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     fx.pack = await enroll(packClass, ctx.child, 'session_pack', '2026-01-01');
     fx.monthly = await enroll(monthlyClass, ctx.child, 'monthly', '2026-01-02');
     fx.otherPack = await enroll(packClass, other, 'session_pack', '2026-01-01');
-    for (const [enrollment, count] of [
-      [fx.pack, 8],
-      [fx.pack, 4],
-      [fx.otherPack, 30],
+    for (const [enrollment, count, released] of [
+      [fx.pack, 8, 0],
+      [fx.pack, 4, 3],
+      [fx.otherPack, 30, 0],
     ] as const) {
       await q(
-        'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, $3)',
-        [ctx.orgId, enrollment, count],
+        'insert into session_packs (org_id, enrollment_id, purchased_count, released_count) values ($1, $2, $3, $4)',
+        [ctx.orgId, enrollment, count, released],
       );
     }
     // 四堂：三堂照常、一堂停課；每堂一個 event
@@ -188,7 +188,7 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     }
   }, 120_000);
 
-  it('堂數行：買 8＋4、到缺各扣一、請假不扣、停課不扣、同學的不算 → 剩 10；已繳只算堂數包；月繳行本月 4000', async () => {
+  it('堂數行：買 8＋4、收回 3（#3300）、到缺各扣一、請假不扣、停課不扣、同學的不算 → 剩 7；已繳只算堂數包；月繳行本月 4000', async () => {
     const res = await app.request(`/api/me/billing?childId=${ctx.child}`, {}, env);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { meta: { lines: Array<Record<string, unknown>> } };
@@ -198,7 +198,7 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
         className: '國二數學班',
         mode: 'session_pack',
         purchased: 12,
-        remaining: 10,
+        remaining: 7,
         paid: 6000,
       }),
       expect.objectContaining({ enrollmentId: fx.monthly, mode: 'monthly', paid: 4000 }),

@@ -23,7 +23,7 @@ const enrollment = (
   class_id: 'class-1',
   status: 'active',
   billing_mode: 'monthly',
-  effective_from: '2026-01-01',
+  billable_from: '2026-01-01',
   effective_to: null,
   agreed_amount,
   adjustment_note,

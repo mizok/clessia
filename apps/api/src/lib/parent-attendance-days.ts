@@ -1,4 +1,4 @@
-import { isEnrolledOn } from './session-roster';
+import { isEnrolledOn, isEnrolledStatus } from './session-roster';
 import type { HasCards } from './card-days';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 
@@ -14,7 +14,9 @@ export interface DaysEnrollment {
   status: string;
   effectiveFrom: string;
   effectiveTo: string | null;
-  /** 狀態最後一次改變的台北日期（暫停用它界定從哪天起不收） */
+  /** 退班當天「不上了」：那天只算這個時刻之前開始的課（#3277） */
+  lastDayUntil?: string | null;
+  /** 狀態最後一次改變的台北日期（停權用它界定從哪天起不收） */
   statusChangedAt: string | null;
 }
 
@@ -89,19 +91,9 @@ export interface AttendanceDayRow {
   classroomName: string | null;
 }
 
-/**
- * 這筆報名在 `date` 那天算不算在籍（裁定 1）：
- * active／退班看生效區間（退班會把 effective_to 寫成退班當天）；暫停另外要早於狀態改變那天；
- * 待繳費、作廢一律不算。
- */
-export function onRosterOn(e: DaysEnrollment, date: string): boolean {
-  const inRange = isEnrolledOn(
-    { effectiveFrom: e.effectiveFrom, effectiveTo: e.effectiveTo },
-    date,
-  );
-  if (e.status === 'active' || e.status === 'withdrawal') return inRange;
-  if (e.status === 'suspended') return inRange && !!e.statusChangedAt && date < e.statusChangedAt;
-  return false;
+/** 這筆報名在 `date` 那天算不算在籍（裁定 1）：跟點名名單同一條；待繳費、作廢一律不算 */
+export function onRosterOn(e: DaysEnrollment, date: string, startTime?: string | null): boolean {
+  return isEnrolledStatus(e.status, e.effectiveTo) && isEnrolledOn(e, date, startTime);
 }
 
 export function buildAttendanceDays(input: {
@@ -143,7 +135,7 @@ export function buildAttendanceDays(input: {
     const hit = s.eventId ? recordByEvent.get(s.eventId) : undefined;
     const record = hit && !used.has(hit.id) ? hit : undefined;
     const enrolled = input.enrollments.some(
-      (e) => e.classId === s.classId && onRosterOn(e, s.date),
+      (e) => e.classId === s.classId && onRosterOn(e, s.date, s.startTime),
     );
     const trial = !enrolled && input.trialSessionIds.has(s.sessionId);
     // 不在籍、不是試聽又沒紀錄 → 不列；不在籍但有紀錄 → 照列（判準錯了也只多列、不吃紀錄）

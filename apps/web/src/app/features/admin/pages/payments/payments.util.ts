@@ -120,6 +120,22 @@ export function canCollect(invoice: Invoice): boolean {
   return outstanding(invoice) > 0;
 }
 
+/**
+ * 收款框的一行（R19，#3295）：一張帳單有好幾班還在待繳費時，第一筆收款會讓它們一起變正式，收之前要看得到。
+ * 只有一班就不寫 —— 收完的結果畫面會說。
+ */
+export function pendingClassesNote(invoice: Pick<Invoice, 'items'>): string | null {
+  const names = [
+    ...new Set(
+      invoice.items
+        .filter((item) => item.enrollmentStatus === 'pending_payment')
+        .map((item) => item.className ?? '未知班級'),
+    ),
+  ];
+  if (names.length < 2) return null;
+  return `這張帳單有 ${names.length} 班還在待繳費：${names.join('、')}。收到第一筆（含定金），就都可以開始上課。`;
+}
+
 /** 能不能印收據：至少有一筆收款（收據號由收款觸發，退費沒有） */
 export function canReceipt(invoice: Invoice): boolean {
   return invoice.status !== 'void' && receiptNoOf(invoice) !== null;
@@ -169,7 +185,8 @@ export function invoicePeriodLabel(
         if (item.periodMonth) return `${Number(item.periodMonth.slice(5, 7))} 月${type}`;
         // 試聽明細的 note 本身就是「試聽 2 堂 · 班名 · 12/10」（④），再包一層會「試聽（試聽…）」
         if (item.type === 'trial') return item.note ?? type;
-        return item.note ? `${type}（${item.note}）` : type;
+        // 退班的備註是算式，標題只要「退班」（#3300）
+        return item.note && type !== '退班' ? `${type}（${item.note}）` : type;
       }),
     ),
   ];
@@ -210,6 +227,34 @@ export function parentReportBlock(report: InvoiceParentReport): string {
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+/** 作廢之後的提示（#3296）：重開了、移除了、還是單純作廢 */
+export function voidedToast(result: {
+  readonly data: Pick<Invoice, 'voidedAt' | 'total'>;
+  readonly reopened: Pick<Invoice, 'total'> | null;
+  readonly choice: 'reopen' | 'remove' | null;
+}) {
+  const money = (n: number) => `${n.toLocaleString('en-US')} 元`;
+  if (result.reopened) {
+    const { total } = result.reopened;
+    return {
+      severity: 'success',
+      summary: '已作廢並重開一張',
+      detail:
+        total === 0 ? '新帳單 0 元，報名已經變正式' : `新帳單 ${money(total)}，請跟家長說一聲`,
+    };
+  }
+  if (result.choice === 'remove') {
+    return {
+      severity: 'success',
+      summary: '報名已移除',
+      detail: result.data.voidedAt
+        ? '這張帳單也一起作廢了'
+        : `帳單拿掉這班，還有 ${money(result.data.total)}`,
+    };
+  }
+  return { severity: 'success', summary: '帳單已作廢', detail: '要重新收費請另開一張新帳單' };
 }
 
 /**

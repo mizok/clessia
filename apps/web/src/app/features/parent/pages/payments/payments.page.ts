@@ -14,7 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import type { HttpErrorResponse } from '@angular/common/http';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import type { Subscription } from 'rxjs';
 
@@ -272,6 +272,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   }
 
   private hiddenAt: number | null = null;
+  /** `?invoice=<id>`（課表「待繳費」的「看帳單」，#3375）：讀到那張就開它的明細，只開一次 */
+  private wantInvoice = inject(ActivatedRoute).snapshot.queryParamMap.get('invoice');
 
   constructor() {
     // 換孩子：列表立刻清空、對話框關掉、讀新孩子的第一頁（H8）
@@ -484,6 +486,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
         this.meta.set(res.meta);
         this.currentPage.set(page);
         this.loading.set(false);
+        const wanted = this.invoices().find((i) => i.id === this.wantInvoice);
+        if (wanted) {
+          this.wantInvoice = null;
+          this.openDetail(wanted);
+        }
         // 待繳排在最前：已載張數還沒蓋過待繳張數就接著抓（#2672）
         if (this.invoices().length < res.meta.counts.pending && this.hasMore()) {
           this.load(childId, page + 1, true);

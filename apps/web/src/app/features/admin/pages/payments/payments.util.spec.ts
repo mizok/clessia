@@ -12,8 +12,10 @@ import {
   paymentWriteFailedToast,
   parentReportBlock,
   parentReportLine,
+  pendingClassesNote,
+  voidedToast,
 } from './payments.util';
-import type { Invoice, PaymentRecord } from '@core/invoices.service';
+import type { Invoice, InvoiceItem, PaymentRecord } from '@core/invoices.service';
 
 function invoice(overrides: Partial<Invoice> = {}): Invoice {
   return {
@@ -358,5 +360,54 @@ describe('家長回報已轉帳的字（R5-7）', () => {
     expect(parentReportBlock({ ...r, amount: null, last5: null, note: null })).toBe(
       '家長 12/4 回報已轉帳',
     );
+  });
+});
+
+describe('pendingClassesNote（#3295）', () => {
+  const item = (className: string, enrollmentStatus: 'pending_payment' | 'active') =>
+    ({ className, enrollmentStatus }) as InvoiceItem;
+
+  it('兩班以上待繳費：列出班名；同班兩筆明細算一班', () => {
+    expect(
+      pendingClassesNote({
+        items: [
+          item('數學A', 'pending_payment'),
+          item('數學A', 'pending_payment'),
+          item('英文B', 'pending_payment'),
+          item('國文C', 'active'),
+        ],
+      }),
+    ).toBe('這張帳單有 2 班還在待繳費：數學A、英文B。收到第一筆（含定金），就都可以開始上課。');
+  });
+
+  it('只有一班待繳費，或都已經正式：不寫', () => {
+    expect(
+      pendingClassesNote({ items: [item('數學A', 'pending_payment'), item('國文C', 'active')] }),
+    ).toBeNull();
+  });
+});
+
+describe('voidedToast（#3296）', () => {
+  const data = { voidedAt: '2026-12-25T00:00:00Z', total: 3000 };
+  it('重開：寫新帳單金額；0 元寫已經變正式', () => {
+    expect(voidedToast({ data, reopened: { total: 2500 }, choice: 'reopen' }).detail).toBe(
+      '新帳單 2,500 元，請跟家長說一聲',
+    );
+    expect(voidedToast({ data, reopened: { total: 0 }, choice: 'reopen' }).detail).toBe(
+      '新帳單 0 元，報名已經變正式',
+    );
+  });
+  it('移除：整張作廢，或帳單還留著多少', () => {
+    expect(voidedToast({ data, reopened: null, choice: 'remove' })).toMatchObject({
+      summary: '報名已移除',
+      detail: '這張帳單也一起作廢了',
+    });
+    expect(
+      voidedToast({ data: { voidedAt: null, total: 1200 }, reopened: null, choice: 'remove' })
+        .detail,
+    ).toBe('帳單拿掉這班，還有 1,200 元');
+  });
+  it('單純作廢照舊', () => {
+    expect(voidedToast({ data, reopened: null, choice: null }).summary).toBe('帳單已作廢');
   });
 });

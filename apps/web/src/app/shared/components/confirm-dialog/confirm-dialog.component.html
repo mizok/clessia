@@ -11,6 +11,37 @@
   >
     {{ data.message }}
   </p>
+  @if (data.choice; as choiceField) {
+    <div class="min-w-0">
+      <span class="mb-1 block text-md font-semibold text-zinc-700" id="confirm-choice-label">{{
+        choiceField.label
+      }}</span>
+      <div
+        class="flex flex-wrap gap-2"
+        role="radiogroup"
+        aria-labelledby="confirm-choice-label"
+        aria-describedby="confirm-choice-hint"
+      >
+        @for (opt of choiceField.options; track opt.value) {
+          <label
+            class="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 py-1 font-semibold text-zinc-900 has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset max-wide:min-h-11"
+          >
+            <input
+              type="radio"
+              name="confirm-choice"
+              class="m-0 accent-zinc-900"
+              [value]="opt.value"
+              [checked]="choice() === opt.value"
+              (change)="choice.set(opt.value)"
+            />{{ opt.label }}
+          </label>
+        }
+      </div>
+      <p class="m-0 mt-1 text-sm text-zinc-600" id="confirm-choice-hint" aria-live="polite">
+        {{ choiceHint() }}
+      </p>
+    </div>
+  }
   @if (data.requireNotes) {
     <textarea
       pTextarea

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { countDeductedSessions, remainingSessions } from './session-pack';
 
-const packs = (...counts: number[]) => counts.map((purchasedCount) => ({ purchasedCount }));
+const packs = (...counts: number[]) =>
+  counts.map((purchasedCount) => ({ purchasedCount, releasedCount: 0 }));
 
 describe('countDeductedSessions', () => {
   it('出席扣堂', () => {

@@ -27,7 +27,7 @@ const enrollment = (
   class_id: `class-${campusId}`,
   status: 'active',
   billing_mode: billingMode,
-  effective_from: '2026-01-01',
+  billable_from: '2026-01-01',
   effective_to: null,
   agreed_amount: 3000,
   fee_templates: null,

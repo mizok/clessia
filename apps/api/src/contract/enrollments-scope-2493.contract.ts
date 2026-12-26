@@ -3,6 +3,9 @@
 // scope-contract: PATCH /api/enrollments/:id
 // scope-contract: PATCH /api/enrollments/:id/status
 // scope-contract: DELETE /api/enrollments/:id
+// scope-contract: GET /api/enrollments/:id/removal
+// scope-contract: GET /api/enrollments/:id/withdrawal
+// scope-contract: POST /api/enrollments/:id/withdrawal
 // scope-contract: POST /api/enrollments/batch-match
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -147,41 +150,6 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     }
   }, 120_000);
 
-  // #3211：卡留著、報名刪了 → 學生「尚未加入任何班級」卻有到班紀錄
-  it.each([
-    ['這間分校的卡', 'c1', '2026-06-01', 409],
-    ['不限分校的卡', null, '2026-06-01', 409],
-    ['生效當天的卡', 'c1', '2026-01-01', 409],
-    ['別間分校的卡', 'c2', '2026-06-01', 204],
-    ['報名生效前的卡', 'c1', '2025-12-31', 204],
-    ['報名結束後的卡', 'c1', '2026-07-01', 204],
-  ] as const)('刪報名（#3211）：%s → %s %s %s', async (_label, campus, date, status) => {
-    const studentId = await one(
-      "insert into students (org_id, name, grade) values ($1, '刪報名的人', 'J1')",
-      [ctx.orgId],
-    );
-    const id = await one(
-      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, effective_to)
-       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01', '2026-06-30')`,
-      [ctx.orgId, fx.a, studentId],
-    );
-    await q(
-      'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
-      [ctx.orgId, studentId, date, campus && fx[campus]],
-    );
-    try {
-      const res = await call('all', 'DELETE', `/${id}`);
-      expect(res.status).toBe(status);
-      if (status === 409) expect(await res.json()).toMatchObject({ error: 'has_checkin' });
-      expect((await row(id)) === undefined).toBe(status === 204);
-    } finally {
-      // 其他題會數報名筆數
-      await q('delete from daily_checkins where student_id = $1', [studentId]);
-      await q('delete from enrollments where student_id = $1', [studentId]);
-      await q('delete from students where id = $1', [studentId]);
-    }
-  });
-
   type Scope = 'all' | 'c1' | 'none';
   type MatchBody = { results: Array<{ status: string; candidates?: unknown[] }> };
   const call = async (scope: Scope, method: string, path: string, body?: unknown) => {
@@ -202,8 +170,8 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
   };
   const row = async (id: string) =>
     (
-      await q<{ agreed_amount: number; status: string }>(
-        'select agreed_amount::int as agreed_amount, status from enrollments where id = $1',
+      await q<{ notes: string | null; status: string }>(
+        'select notes, status from enrollments where id = $1',
         [id],
       )
     )[0];
@@ -237,15 +205,15 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     expect((await call('c1', 'GET', `/event-counts?campusId=${fx.c2}`)).status).toBe(403);
   });
 
-  it('PATCH /:id：受限 C1 改 C2 的報名 → 404、議價不變；空範圍連 C1 的也改不了；C1 的照常', async () => {
-    expect((await call('c1', 'PATCH', `/${fx.eX}`, { agreedAmount: 1 })).status).toBe(404);
-    expect((await row(fx.eX))!.agreed_amount).toBe(1000);
+  it('PATCH /:id：受限 C1 改 C2 的報名 → 404、備註不變；空範圍連 C1 的也改不了；C1 的照常', async () => {
+    expect((await call('c1', 'PATCH', `/${fx.eX}`, { notes: '備註' })).status).toBe(404);
+    expect((await row(fx.eX))!.notes).toBeNull();
 
-    expect((await call('none', 'PATCH', `/${fx.eA}`, { agreedAmount: 1 })).status).toBe(404);
-    expect((await row(fx.eA))!.agreed_amount).toBe(1000);
+    expect((await call('none', 'PATCH', `/${fx.eA}`, { notes: '備註' })).status).toBe(404);
+    expect((await row(fx.eA))!.notes).toBeNull();
 
-    expect((await call('c1', 'PATCH', `/${fx.eA}`, { agreedAmount: 900 })).status).toBe(200);
-    expect((await row(fx.eA))!.agreed_amount).toBe(900);
+    expect((await call('c1', 'PATCH', `/${fx.eA}`, { notes: '備註' })).status).toBe(200);
+    expect((await row(fx.eA))!.notes).toBe('備註');
   });
 
   it('PATCH /:id/status：受限 C1 停 C2 的報名 → 404、仍是 active；C1 的照常', async () => {
@@ -260,13 +228,33 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     expect((await row(fx.eA))!.status).toBe('suspended');
   });
 
+  it.each(['removal', 'withdrawal'])(
+    'GET /:id/%s：受限 C1、空範圍問 C2 的報名 → 404；自己的與不受限 200',
+    async (tail) => {
+      const path = `/${fx.eX2}/${tail}`;
+      expect((await call('c1', 'GET', path)).status).toBe(404);
+      expect((await call('none', 'GET', path)).status).toBe(404);
+      expect((await call('all', 'GET', path)).status).toBe(200);
+      expect((await call('c1', 'GET', `/${fx.eA}/${tail}`)).status).toBe(200);
+    },
+  );
+
+  it('POST /:id/withdrawal：受限 C1、空範圍退 C2 的報名 → 404、還在讀', async () => {
+    const body = { lastDay: '2026-12-01', reason: '契約', invoices: [] };
+    const before = (await row(fx.eX2))!.status;
+    expect((await call('c1', 'POST', `/${fx.eX2}/withdrawal`, body)).status).toBe(404);
+    expect((await call('none', 'POST', `/${fx.eX2}/withdrawal`, body)).status).toBe(404);
+    expect((await row(fx.eX2))!.status).toBe(before);
+  });
+
   it('DELETE /:id：受限 C1、空範圍刪 C2 的報名 → 404、還在；不受限照常', async () => {
     expect((await call('c1', 'DELETE', `/${fx.eX2}`)).status).toBe(404);
     expect((await call('none', 'DELETE', `/${fx.eX2}`)).status).toBe(404);
     expect(await row(fx.eX2)).toBeDefined();
 
     expect((await call('all', 'DELETE', `/${fx.eX2}`)).status).toBe(204);
-    expect(await row(fx.eX2)).toBeUndefined();
+    // 移除＝標作廢，不真刪（#3280）
+    expect((await row(fx.eX2))!.status).toBe('void');
   });
 
   it('POST /batch-match：受限 C1 指名 C2 的班 → 404；候選只有範圍內的「王同名」，不吐 C2 那位', async () => {

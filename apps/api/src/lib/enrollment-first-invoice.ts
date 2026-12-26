@@ -22,12 +22,14 @@ import { monthRange, prorate, type DateRange, type ProrationBasis } from './pror
  * 0 元單沒有收款可觸發「第一筆收款轉正式」（`record-payment.ts`），所以**報名直接建成 `active`**。
  */
 
+export type BillingMode = 'monthly' | 'period' | 'session_pack';
+
 export interface FirstInvoiceInput {
   readonly orgId: string;
   readonly userId: string;
   readonly studentId: string;
   readonly classId: string;
-  readonly billingMode: 'monthly' | 'period' | 'session_pack';
+  readonly billingMode: BillingMode;
   readonly feeTemplateId: string;
   readonly agreedAmount: number | null;
   readonly adjustmentNote: string | null;
@@ -79,22 +81,31 @@ function addDays(date: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function enrollWithFirstInvoice(
+/**
+ * 第一期收多少、算在哪個月（哪一期）。報名開第一張與待繳費改計費方式重開（`change-billing.ts`）共用。
+ * `currentTemplateId`：停用的方案不能新選，但本來就用它的照算。
+ */
+export async function priceFirstItem(
   db: PoolClient,
-  input: FirstInvoiceInput,
-): Promise<FirstInvoiceOutcome> {
+  input: Pick<
+    FirstInvoiceInput,
+    | 'orgId'
+    | 'classId'
+    | 'billingMode'
+    | 'feeTemplateId'
+    | 'agreedAmount'
+    | 'effectiveFrom'
+    | 'effectiveTo'
+  > & { readonly currentTemplateId?: string | null },
+) {
   const { orgId } = input;
   const { rows: tpls } = await db.query<{ amount: string; calendar_id: string | null }>(
     `SELECT amount, calendar_id FROM fee_templates
-      WHERE id = $1 AND org_id = $2 AND is_active AND billing_mode::text = $3`,
-    [input.feeTemplateId, orgId, input.billingMode],
+      WHERE id = $1 AND org_id = $2 AND (is_active OR id = $4) AND billing_mode::text = $3`,
+    [input.feeTemplateId, orgId, input.billingMode, input.currentTemplateId ?? null],
   );
   const tpl = tpls[0];
-  if (!tpl) return { status: 'invalid-fee-template' };
-  const negotiated = input.agreedAmount !== null && input.agreedAmount !== Number(tpl.amount);
-  if (!input.canSetPrice && (negotiated || input.amount !== null)) {
-    return { status: 'finance-required' };
-  }
+  if (!tpl) return { status: 'invalid-fee-template' } as const;
   const fullAmount = input.agreedAmount ?? Number(tpl.amount);
   const active = { from: input.effectiveFrom, to: input.effectiveTo };
 
@@ -141,13 +152,35 @@ export async function enrollWithFirstInvoice(
       [orgId, input.effectiveFrom, tpl.calendar_id],
     );
     const period = periods[0];
-    if (!period) return { status: 'no-billing-period' };
+    if (!period) return { status: 'no-billing-period' } as const;
     billingPeriodId = period.id;
     ({ amount: suggested, note: suggestedNote } = await prorateFor({
       start: period.start_date,
       end: period.end_date,
     }));
   }
+  return {
+    status: 'ok',
+    listPrice: Number(tpl.amount),
+    amount: suggested,
+    note: suggestedNote,
+    periodMonth,
+    billingPeriodId,
+  } as const;
+}
+
+export async function enrollWithFirstInvoice(
+  db: PoolClient,
+  input: FirstInvoiceInput,
+): Promise<FirstInvoiceOutcome> {
+  const { orgId } = input;
+  const priced = await priceFirstItem(db, input);
+  if (priced.status !== 'ok') return { status: priced.status };
+  const negotiated = input.agreedAmount !== null && input.agreedAmount !== priced.listPrice;
+  if (!input.canSetPrice && (negotiated || input.amount !== null)) {
+    return { status: 'finance-required' };
+  }
+  const { amount: suggested, note: suggestedNote, periodMonth, billingPeriodId } = priced;
 
   const amount = input.amount ?? suggested;
   if (amount !== suggested && !input.amountNote?.trim()) {
@@ -233,6 +266,7 @@ export async function enrollWithFirstInvoice(
 export type DirectEnrollInvoiceOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'class-ended'; readonly endDate: string }
+  | { readonly status: 'class-inactive' }
   | { readonly status: 'over-quota'; readonly quota: number; readonly currentActive: number }
   | FirstInvoiceOutcome;
 
@@ -256,6 +290,7 @@ export async function directEnrollWithFirstInvoice(
       return { status: 'not-found' };
     }
     if (seats.status === 'class-ended') return { status: 'class-ended', endDate: seats.endDate };
+    if (seats.status === 'class-inactive') return { status: 'class-inactive' };
     if (seats.status === 'over-quota') {
       return { status: 'over-quota', quota: seats.quota, currentActive: seats.currentActive };
     }
@@ -289,6 +324,7 @@ export interface BatchFirstInvoiceRow {
 export type BatchFirstInvoiceOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'class-ended'; readonly endDate: string }
+  | { readonly status: 'class-inactive' }
   | {
       readonly status: 'over-quota';
       readonly quota: number;
@@ -350,6 +386,7 @@ export async function batchEnrollInTx(
     return { status: 'not-found' };
   }
   if (seats.status === 'class-ended') return { status: 'class-ended', endDate: seats.endDate };
+  if (seats.status === 'class-inactive') return { status: 'class-inactive' };
   if (seats.status === 'over-quota') {
     const { quota, currentActive, adding } = seats;
     return { status: 'over-quota', quota, currentActive, adding };

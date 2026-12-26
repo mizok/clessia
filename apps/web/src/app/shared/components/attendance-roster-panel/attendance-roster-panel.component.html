@@ -56,6 +56,9 @@
                 @if (student.trial) {
                   <app-data-chip data-testid="trial-chip">試聽</app-data-chip>
                 }
+                @if (student.suspended) {
+                  <app-data-chip data-testid="suspended-chip">停權中</app-data-chip>
+                }
                 @if (onLeave) {
                   <app-data-chip>{{ came(student) ? '請假 · 有來' : '請假' }}</app-data-chip>
                 }
@@ -67,6 +70,12 @@
               >
                 {{ gradeLabel(student.grade) }}{{ student.school ? ' · ' + student.school : '' }}
               </span>
+              @if (onLeave && !came(student) && student.checkedInAt) {
+                <span class="text-[0.75rem] font-semibold text-zinc-800" data-testid="leave-card"
+                  >{{ student.checkedInAt | date: 'HH:mm' : '+0800' }}
+                  {{ student.checkInSource === 'manual' ? '有到班' : '有刷卡' }}</span
+                >
+              }
               @if (onLeave && !session.readOnly && !came(student)) {
                 <span class="roster-panel__leave-hint text-[0.75rem] text-zinc-600"
                   >請假中，不記缺席；人來了按「有來」</span

@@ -310,6 +310,97 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
     expect(event!.attendance_taken_at).not.toBeNull();
   });
 
+  /**
+   * #3482：產生課堂時排除的放假日（01-14、02-04）沒有存下來，只看得出「那天沒有課」；
+   * 01-28 是排了才停課。從 01-08 起重排，最後一堂 02-11。
+   */
+  const withHolidays = async () => {
+    const p = await org();
+    for (const d of ['2030-01-07', '2030-01-21', '2030-02-11']) await p.session(d);
+    const cancelled = await p.session('2030-01-28');
+    await q(`UPDATE sessions SET status = 'cancelled' WHERE id = $1`, [cancelled]);
+    return p;
+  };
+  const timesOf = async (classId: string) =>
+    (
+      await q<{ d: string; t: string; status: string }>(
+        `SELECT session_date::text AS d, to_char(start_time, 'HH24:MI') AS t, status::text
+           FROM sessions WHERE class_id = $1 ORDER BY session_date, start_time`,
+        [classId],
+      )
+    ).map((s) => `${s.d} ${s.t}${s.status === 'scheduled' ? '' : ` ${s.status}`}`);
+
+  it('放假日（#3482）：星期、時間都沒換（只換老師）→ 原本沒有課的日子不冒出課', async () => {
+    const p = await withHolidays();
+    const r = await splitSchedule(pool, input(p, { fromDate: '2030-01-08', weekday: 1 }));
+    expect(await timesOf(p.classId)).toEqual([
+      '2030-01-07 10:00',
+      '2030-01-21 10:00',
+      '2030-01-28 10:00 cancelled',
+      '2030-02-11 10:00',
+    ]);
+    expect(r).toMatchObject({ removedCount: 2, createdCount: 2 });
+  });
+
+  it('放假日（#3482）：只改時間 → 沒課的日子、停課那天都不排新的；預覽列出每一天跟原因', async () => {
+    const p = await withHolidays();
+    const over = { fromDate: '2030-01-08', weekday: 1, startTime: '14:00', endTime: '15:00' };
+    const dates = [
+      { sessionDate: '2030-01-14', skipReason: 'no_session' },
+      { sessionDate: '2030-01-21', skipReason: null },
+      { sessionDate: '2030-01-28', skipReason: 'kept' },
+      { sessionDate: '2030-02-04', skipReason: 'no_session' },
+      { sessionDate: '2030-02-11', skipReason: null },
+    ];
+    expect(await splitSchedule(pool, input(p, { ...over, dryRun: true }))).toMatchObject({
+      createdCount: 2,
+      dates,
+    });
+    expect(await splitSchedule(pool, input(p, over))).toMatchObject({ createdCount: 2, dates });
+    expect(await timesOf(p.classId)).toEqual([
+      '2030-01-07 10:00',
+      '2030-01-21 14:00',
+      '2030-01-28 10:00 cancelled',
+      '2030-02-11 14:00',
+    ]);
+  });
+
+  it('放假日（#3482）：行政勾回來的照排，給了 excludeDates 就只看它', async () => {
+    const p = await withHolidays();
+    await splitSchedule(
+      pool,
+      input(p, { fromDate: '2030-01-08', weekday: 1, excludeDates: ['2030-02-04', '2030-02-11'] }),
+    );
+    expect(await timesOf(p.classId)).toEqual([
+      '2030-01-07 10:00',
+      '2030-01-14 10:00',
+      '2030-01-21 10:00',
+      '2030-01-28 10:00 cancelled',
+    ]);
+  });
+
+  it('放假日（#3482）：換星期 → 沒有原本的日子可對照、預設都排；排除的那天沒有課', async () => {
+    const p = await withHolidays();
+    const over = { fromDate: '2030-01-08', weekday: 3 };
+    const preview = await splitSchedule(pool, input(p, { ...over, dryRun: true }));
+    expect(preview).toMatchObject({
+      createdCount: 5,
+      dates: ['2030-01-09', '2030-01-16', '2030-01-23', '2030-01-30', '2030-02-06'].map((d) => ({
+        sessionDate: d,
+        skipReason: null,
+      })),
+    });
+    await splitSchedule(pool, input(p, { ...over, excludeDates: ['2030-02-06'] }));
+    expect(await timesOf(p.classId)).toEqual([
+      '2030-01-07 10:00',
+      '2030-01-09 10:00',
+      '2030-01-16 10:00',
+      '2030-01-23 10:00',
+      '2030-01-28 10:00 cancelled',
+      '2030-01-30 10:00',
+    ]);
+  });
+
   it('同班同星期同開始時間、區間重疊：排除約束擋下（直接寫入 23P01；split 回 overlap 且整筆回滾）', async () => {
     await expect(
       q(
@@ -449,6 +540,13 @@ runRoute('時段生效日的路由對真 PostgREST（#1100 #22）', () => {
     });
     expect(foreign.status).toBe(404);
 
+    for (const d of ['2030-03-04', '2030-03-11', '2030-03-18']) {
+      await one(
+        `INSERT INTO sessions (org_id, class_id, schedule_id, session_date, start_time, end_time, assignment_status)
+         VALUES ($1, $2, $3, $4, '10:00', '11:00', 'unassigned')`,
+        [orgId, classId, scheduleId, d],
+      );
+    }
     const preview = await call('POST', `/${classId}/schedules/${scheduleId}/split`, {
       ...slot,
       fromDate: '2030-03-01',
@@ -456,14 +554,31 @@ runRoute('時段生效日的路由對真 PostgREST（#1100 #22）', () => {
     });
     expect(preview).toMatchObject({
       status: 200,
-      body: { data: { dryRun: true, newSchedule: null } },
+      body: {
+        data: {
+          dryRun: true,
+          newSchedule: null,
+          createdCount: 2,
+          dates: [
+            { sessionDate: '2030-03-06', skipReason: null },
+            { sessionDate: '2030-03-13', skipReason: null },
+          ],
+        },
+      },
     });
 
     const ok = await call('POST', `/${classId}/schedules/${scheduleId}/split`, {
       ...slot,
       fromDate: '2030-03-01',
+      excludeDates: ['2030-03-06'],
     });
     expect(ok.status).toBe(200);
+    // 排除的日子有傳到交易裡（#3482）
+    const { rows } = await pool.query<{ d: string }>(
+      'SELECT session_date::text AS d FROM sessions WHERE class_id = $1 ORDER BY session_date',
+      [classId],
+    );
+    expect(rows.map((x) => x.d)).toEqual(['2030-03-13']);
     expect(ok.body.data.newSchedule).toMatchObject({
       weekday: 3,
       effectiveFrom: '2030-03-01',

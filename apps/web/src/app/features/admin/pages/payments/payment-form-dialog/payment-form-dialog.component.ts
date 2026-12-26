@@ -40,6 +40,7 @@ import {
   invoicePeriodLabel,
   outstanding,
   paymentWriteFailedToast,
+  pendingClassesNote,
   paidBeforeIssueMessage,
 } from '../payments.util';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
@@ -150,6 +151,11 @@ export class PaymentFormDialogComponent {
       `到期 ${inv.dueDate ?? '未設定'}`,
     ].join(' · ');
   });
+
+  /** 收這筆會一起變正式的班（兩班以上才寫）；退費不倒轉，不寫 */
+  protected readonly pendingNote = computed(() =>
+    this.isRefund() ? null : pendingClassesNote(this.invoice()),
+  );
 
   protected readonly methodOptions = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map(
     (value) => ({ value, label: PAYMENT_METHOD_LABELS[value] }),

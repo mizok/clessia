@@ -81,6 +81,16 @@ describe('loadDailyAttendance', () => {
     expect(res.onLeave.map((l) => l.studentId)).toEqual(['stu-2']);
   });
 
+  it('請了假卻刷卡：仍算請假，帶幾點到班；沒刷卡是 null（#3256）', async () => {
+    const raw = { ...RAW, present: [], leaves: [leave('stu-1'), leave('stu-2')] };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(res.arrived).toEqual([]);
+    expect(res.onLeave.map((l) => [l.studentId, l.checkedInAt])).toEqual([
+      ['stu-1', '2026-06-01T08:00:00+00:00'],
+      ['stu-2', null],
+    ]);
+  });
+
   it.each([
     ['早到晚', ['16:00', '19:00']],
     ['晚到早', ['19:00', '16:00']],

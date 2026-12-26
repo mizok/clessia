@@ -3,6 +3,7 @@ import {
   type Enrollment,
   type EnrollmentEventKind,
 } from '@core/enrollments.service';
+import { shortDate } from '@shared/utils/schedule-effective.util';
 
 export type { EnrollmentEventKind };
 
@@ -14,7 +15,7 @@ export type { EnrollmentEventKind };
  */
 export interface EnrollmentEvent {
   readonly kind: EnrollmentEventKind;
-  /** 這件事發生的日期：退班／作廢看 effectiveTo、暫停看 statusChangedAt、新報名看 effectiveFrom */
+  /** 這件事發生的日期：退班／作廢看 effectiveTo、停權看 statusChangedAt、新報名看 effectiveFrom */
   readonly date: string;
 }
 
@@ -23,7 +24,7 @@ type EventFields = Pick<Enrollment, 'status' | 'effectiveFrom' | 'effectiveTo' |
 /**
  * 同一列可能兩件事都發生過（當月報名、當月又退掉）：
  * - 有指定事件篩選時，就顯示那件事 —— 篩「新報名」時那列寫「新報名」，不寫「退班」
- * - 沒指定時取最終狀態：作廢 → 作廢；退班或 effective_to 已到（含到期結束）→ 退班；暫停 → 暫停
+ * - 沒指定時取最終狀態：作廢 → 作廢；退班或 effective_to 已到（含到期結束）→ 退班；停權 → 停權中
  */
 export function toEnrollmentEvent(
   enrollment: EventFields,
@@ -38,7 +39,7 @@ export function toEnrollmentEvent(
     case 'left':
     case 'voided':
       return { kind, date: endedOn };
-    // 暫停不寫 effective_to（人還在班上），它唯一的日期是 status_changed_at
+    // 停權不寫 effective_to（人還在班上），它唯一的日期是 status_changed_at
     case 'paused':
       return { kind, date: enrollment.statusChangedAt ?? enrollment.effectiveFrom };
     default:
@@ -69,6 +70,15 @@ export function statusLabel(enrollment: EventFields, today: string): string {
   return expired(enrollment, today) ? '已結束' : ENROLLMENT_STATUS_LABELS[enrollment.status];
 }
 
+/** 預定退班的標記（#3405）：還在上的寫上到哪天，已經自動退班的寫帳還沒算；沒有預定是 null */
+export function scheduledText(
+  enrollment: Pick<Enrollment, 'status' | 'scheduledWithdrawal'>,
+): string | null {
+  const plan = enrollment.scheduledWithdrawal;
+  if (!plan || enrollment.status === 'void') return null;
+  return enrollment.status === 'withdrawal' ? '帳還沒算' : `上到 ${shortDate(plan.lastDay)}`;
+}
+
 /** 「退班」pill 下的副行：A6 只有一種退班 pill，辦理退班與到期結束靠這行分 */
 export function leftNote(enrollment: EventFields): string {
   return enrollment.status === 'withdrawal' ? '辦理退班' : '到期結束';
@@ -77,6 +87,6 @@ export function leftNote(enrollment: EventFields): string {
 export const EVENT_LABELS: Record<EnrollmentEventKind, string> = {
   joined: '新報名',
   left: '退班',
-  paused: '暫停',
+  paused: '停權中',
   voided: '作廢',
 };

@@ -119,6 +119,16 @@ describe('checkinFailure', () => {
     expect(checkinFailure(err(status))).toMatchObject({ title: '這張卡讀不到學生', retry: false });
   });
 
+  it('403 退班、停權、報名被移除（CARD_BLOCKED）：請洽櫃檯、不給重試；其他 403 還是講分校（#3277）', () => {
+    const blocked = new HttpErrorResponse({ status: 403, error: { code: 'CARD_BLOCKED' } });
+    expect(checkinFailure(blocked)).toEqual({
+      title: '這張卡目前不能刷',
+      note: '請洽櫃檯',
+      retry: false,
+    });
+    expect(checkinFailure(err(403)).title).toBe('這張卡不能在這裡打卡');
+  });
+
   it('409 到班卡（#1100 #42）：作廢的卡、舊版卡各講各的，都不給重試', () => {
     const conflict = (code: string) => new HttpErrorResponse({ status: 409, error: { code } });
     expect(checkinFailure(conflict('CARD_REVOKED'))).toMatchObject({

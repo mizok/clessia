@@ -167,7 +167,7 @@ app.openapi(
     // scope 是這個家長的所有孩子 —— eq 這一個（charter 1155 §一）
     const { data: enrollmentRows, error: enrollmentError } = await childDb
       .from('enrollments', 'student_id')
-      .select('id, class_id, effective_from, effective_to, agreed_amount, fee_templates(amount)')
+      .select('id, class_id, billable_from, effective_to, agreed_amount, fee_templates(amount)')
       .eq('student_id', childId)
       .eq('status', 'active')
       .eq('billing_mode', 'period');
@@ -262,7 +262,7 @@ app.openapi(
           full,
           { start: nextPeriod.startDate, end: nextPeriod.endDate },
           {
-            from: enrollment['effective_from'] as string,
+            from: enrollment['billable_from'] as string,
             to: (enrollment['effective_to'] as string | null) ?? null,
           },
           sessionDates.get(enrollment['class_id'] as string),

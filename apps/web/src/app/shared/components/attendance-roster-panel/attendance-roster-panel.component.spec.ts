@@ -144,6 +144,14 @@ describe('AttendanceRosterPanelComponent', () => {
     expect(el().querySelectorAll('[data-testid="trial-chip"]').length).toBe(1);
   });
 
+  it('停權的人在以前的課照列、標「停權中」；其他人不標（#3310）', async () => {
+    await render([{ ...DEFAULT_STUDENTS[0]!, suspended: true }, ...DEFAULT_STUDENTS.slice(1)]);
+    const chips = [
+      ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="suspended-chip"]'),
+    ];
+    expect(chips.map((c) => c.textContent!.trim())).toEqual(['停權中']);
+  });
+
   /**
    * #920：行政負責點名的機構，老師端看名單用唯讀模式。
    * 只是畫面上不給按 —— 真正的擋在 API（老師寫入一律 403），這裡守的是「不要給一顆必然失敗的按鈕」。
@@ -528,6 +536,26 @@ describe('AttendanceRosterPanelComponent', () => {
         expect(row.querySelector('.data-chip')?.textContent?.trim()).toBe('請假');
       });
     }
+
+    it('請了假卻有到班卡：旁註幾點有刷卡；按了「有來」就收起來（#3256）', async () => {
+      const at = '2026-04-02T09:40:00Z';
+      await render([
+        { ...ON_LEAVE, checkedInAt: at, checkInSource: 'scan' },
+        { ...NOT_SYNCED, checkedInAt: at, checkInSource: 'manual' },
+        { ...NORMAL, checkedInAt: at, checkInSource: 'scan' },
+      ]);
+      const note = (name: string) =>
+        rowOf(name)
+          .querySelector('[data-testid="leave-card"]')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim() ?? null;
+      expect(note(ON_LEAVE.studentName)).toBe('17:40 有刷卡');
+      expect(note(NOT_SYNCED.studentName)).toBe('17:40 有到班');
+      expect(note(NORMAL.studentName)).toBeNull();
+      btn(rowOf(ON_LEAVE.studentName), '有來')!.click();
+      fixture.detectChanges();
+      expect(note(ON_LEAVE.studentName)).toBeNull();
+    });
 
     it('一般學生的缺席照常可按', async () => {
       await render([NORMAL]);

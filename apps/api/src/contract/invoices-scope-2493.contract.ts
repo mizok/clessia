@@ -8,6 +8,7 @@
 // scope-contract: DELETE /api/invoices/:id/items/:itemId
 // scope-contract: POST /api/invoices/:id/payments
 // scope-contract: POST /api/invoices/:id/void
+// scope-contract: GET /api/invoices/:id/void-preview
 // scope-contract: POST /api/invoices/payments/batch
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -253,6 +254,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
     const read = await call('c1', 'GET', `/${fx.inv}`);
     expect(read.status).toBe(404);
     expect(JSON.stringify(await read.json())).not.toContain('二校生');
+    // 作廢前先問（#3296）會回學生名與班名，範圍跟單筆讀一樣
+    const ask = await call('c1', 'GET', `/${fx.inv}/void-preview`);
+    expect(ask.status).toBe(404);
+    expect(JSON.stringify(await ask.json())).not.toContain('二校生');
     for (const [method, path, body] of WRITES(fx.item)) {
       expect(`${method} ${path} → ${(await call('c1', method, path, body)).status}`).toBe(
         `${method} ${path} → 404`,
@@ -332,6 +337,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
       periodMonth: '2026-04-01',
     };
     expect((await call('c1', 'GET', `/${own.inv}`)).status).toBe(200);
+    expect((await call('c1', 'GET', `/${own.inv}/void-preview`)).status).toBe(200);
     expect((await call('c1', 'POST', '', { studentId: own.s1, items: [tuition] })).status).toBe(
       201,
     );

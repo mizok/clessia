@@ -187,6 +187,7 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
   function seed(
     reviews: Array<Record<string, unknown>> = [],
     extra: Record<string, Array<Record<string, unknown>>> = {},
+    enrollment: Record<string, unknown> = {},
   ) {
     return createMultiOrgDb({
       organizations: [{ id: ORG, leave_waiver_days: 3 }],
@@ -199,6 +200,8 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
           status: 'active',
           effective_from: '2026-09-01',
           effective_to: null,
+          last_day_until: null,
+          ...enrollment,
         },
       ],
       sessions: DATES.map((date) => ({
@@ -266,6 +269,17 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
     expect(db.rows('notifications').map((n) => [n['user_id'], n['kind'], n['dedupe_key']])).toEqual(
       [['u-fin', 'leave_streak', `leave_streak:${STU}:2026-10-12:2026-10-14`]],
     );
+  });
+
+  it('最後一天只上到 17:00（退班當天不上了）：18:00 那堂不算他的，連續兩天不到門檻（#3277）', async () => {
+    const last = { status: 'withdrawal', effective_to: '2026-10-14' };
+    const left = seed([], {}, { ...last, last_day_until: '17:00:00' });
+    await run(left);
+    expect(left.rows('notifications')).toEqual([]);
+
+    const stayed = seed([], {}, last);
+    await run(stayed);
+    expect(stayed.rows('notifications')).toHaveLength(1);
   });
 
   // #3232：總管理者（`*`、沒有教職員資料）原本一則都收不到
