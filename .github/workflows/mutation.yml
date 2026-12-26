@@ -8,6 +8,8 @@ name: mutation
 # - 輸入一律經 env 進 shell，不寫進 run: 的字串
 # - setup-node 不開 cache：這支從 main 觸發，PR 程式若寫得進 main 的快取，之後 main 的 CI 會吃到
 on:
+  push: # 暫時：合入前讓 GitHub 認得這支，驗完拿掉
+    branches: [ci/mutation-dispatch]
   workflow_dispatch:
     inputs:
       pr:
