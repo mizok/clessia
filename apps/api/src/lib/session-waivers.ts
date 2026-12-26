@@ -202,6 +202,34 @@ export async function suspendedSessionsForRefund(
   return new Map();
 }
 
+/**
+ * 帳單作廢而不重開：上面月繳、期繳的「不收」改回還沒開單（#3434 計畫席裁定、反方席條件 (1)）——
+ * 帳單與負明細兩欄一起清空（金額 0 的也清，否則 invoice_check 擋），金額與 whole 不動，
+ * 由下次整批開帳扣掉再回填（扣減在 #3455）。作廢的每一處都走這支（void-invoice、remove-enrollment、
+ * #3431 的 markVoided）；重開的不走這支，由 carryWaivers 帶到新單。
+ * 堂數制的列不改回（計畫席 12-26 定案）：它跟著那一包——單純作廢有堂數包會被擋、移除報名刪包時 cascade、
+ * 重開跟包一起搬；真的遇到就丟錯（不該發生），不默默清。整批開帳扣減也只看 session_id 的列。
+ */
+export async function releaseWaiversOnVoid(
+  db: Queryable,
+  input: { orgId: string; invoiceIds: readonly string[] },
+): Promise<void> {
+  if (input.invoiceIds.length === 0) return;
+  // 計畫席 12-26 定案：堂數制的列不改回；走到這裡＝前面該擋的沒擋，丟錯回滾，不默默清
+  const { rows: packs } = await db.query(
+    `select 1 from public.session_waivers
+      where org_id = $1::uuid and invoice_id = any($2::uuid[]) and session_pack_id is not null limit 1`,
+    [input.orgId, input.invoiceIds],
+  );
+  if (packs.length > 0)
+    throw new Error('作廢不重開的帳單上有堂數制的不收列（應先被 HAS_SESSION_PACK 擋下）');
+  await db.query(
+    `update public.session_waivers set invoice_id = null, adjustment_item_id = null
+      where org_id = $1::uuid and invoice_id = any($2::uuid[]) and session_id is not null`,
+    [input.orgId, input.invoiceIds],
+  );
+}
+
 /** 這張帳單在 `since`（timestamptz 原文）之後有沒有收款；在 SQL 裡比，不經 JS Date 掉到毫秒 */
 export async function paidSince(
   db: Queryable,

@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Queryable } from './identity-sql';
 import { invoiceTotals, voidBlockReason, type VoidBlockReason } from './invoice-status';
 import { withTx } from './pg-tx';
-import { invoicePricing, repriceWaivers } from './session-waivers';
+import { invoicePricing, releaseWaiversOnVoid, repriceWaivers } from './session-waivers';
 import {
   activatePendingOnInvoice,
   completeRequestsOnInvoice,
@@ -220,6 +220,8 @@ export async function voidInvoice(
           where id = $1 and org_id = $2`,
         [invoiceId, orgId, userId, reason],
       );
+      // 沒重開：這張上的「不收」改回還沒開單（扣減在 #3455）
+      if (!reopened) await releaseWaiversOnVoid(db, { orgId, invoiceIds: [invoiceId] });
       // 重開時餐費已經搬到新單，這裡只會放掉沒重開的
       const meals = await db.query(
         `update public.meal_records set invoice_item_id = null
@@ -237,6 +239,55 @@ export async function voidInvoice(
 }
 
 class BadAmounts extends Error {}
+
+class PreviewRollback extends Error {
+  constructor(readonly out: ReopenPreview) {
+    super('preview');
+  }
+}
+
+export type ReopenPreview =
+  | { readonly status: 'ok'; readonly total: number }
+  | { readonly status: 'bad-amounts' | 'bad-due-date' };
+
+/**
+ * 作廢重開視窗的合計（#3434 二讀第 4 點）：「不收」照新學費重算（repriceWaivers），前端算不出來——
+ * 在交易裡真的重開一次、讀新單合計，再整個回滾。跟送出走同一支 reopenInvoice，不會兩邊算法不同。
+ */
+export async function previewReopen(
+  pool: Pool,
+  input: {
+    readonly orgId: string;
+    readonly userId: string;
+    readonly invoiceId: string;
+    readonly today: string;
+    readonly amounts: Readonly<Record<string, number>>;
+  },
+): Promise<ReopenPreview> {
+  try {
+    await withTx(pool, async (db) => {
+      const r = await reopenInvoice(
+        db,
+        { ...input, reason: '試算' },
+        {
+          kind: 'reopen',
+          amounts: input.amounts,
+        },
+      );
+      if (typeof r === 'string') throw new PreviewRollback({ status: r });
+      const { rows } = await db.query<{ total: number }>(
+        'select coalesce(sum(amount), 0)::int as total from public.invoice_items where invoice_id = $1',
+        [r.id],
+      );
+      throw new PreviewRollback({ status: 'ok', total: rows[0]!.total });
+    });
+  } catch (err) {
+    if (err instanceof PreviewRollback) return err.out;
+    if (err instanceof BadAmounts) return { status: 'bad-amounts' };
+    throw err;
+  }
+  throw new Error('unreachable');
+}
 
 /**
  * 「不收」紀錄帶到新單（#3434；反方席 12-26）：每班一筆負明細＝那班各堂不收金額總和，金額 0 的列照帶。

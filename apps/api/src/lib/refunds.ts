@@ -74,6 +74,8 @@ export interface RefundPlan {
     readonly id: string;
     readonly amount: number;
     readonly misc: boolean;
+    /** 退的負明細掛在原明細那一班（講義沒掛班就不掛），退班結算才不會把它當這班的折扣 */
+    readonly enrollmentId: string | null;
   } | null;
   readonly meals: ReadonlyArray<{
     readonly id: string;
@@ -97,6 +99,7 @@ export type RefundError =
   | 'note-required'
   | 'pack-exceeds'
   | 'item-not-refundable'
+  | 'stale'
   | PricingError;
 
 interface InvoiceHead {
@@ -277,8 +280,10 @@ async function planSessions(
         };
   });
   // 差額 0 的不寫也不列：試算與寫入同一份
-  const lowerOf = (w: WaiverWrite) => (w.topup ? w.topup.delta : w.amount);
-  const waivers = all.filter((w) => lowerOf(w) > 0);
+  // 退的總額以「淨學費 − 已經不收的」為上限（#3434 二讀第 3 點）：不收之後又加折扣、或補收過再勾，
+  // 照每堂份額算會超過剩下的學費
+  const waivedSoFar = pricing.sessions.reduce((n, s) => n + (s.waiver?.amount ?? 0), 0);
+  const waivers = capWaivers(all, pricing.fee - waivedSoFar);
   if (waivers.length === 0) return 'nothing-picked';
   const lowerBy = waivers.reduce((n, w) => n + lowerOf(w), 0);
   const dateOf = new Map(chosen.map((s) => [s.id, s.date]));
@@ -297,6 +302,23 @@ async function planSessions(
     lowerItem: null,
     meals: [],
   };
+}
+
+const lowerOf = (w: WaiverWrite) => (w.topup ? w.topup.delta : w.amount);
+
+/** 從最後一列往前削到不超過 cap；削到 0 的不寫也不列（試算與寫入同一份） */
+function capWaivers(list: readonly WaiverWrite[], cap: number): WaiverWrite[] {
+  let over = list.reduce((n, w) => n + lowerOf(w), 0) - Math.max(0, cap);
+  const out = [...list];
+  for (let i = out.length - 1; i >= 0 && over > 0; i--) {
+    const w = out[i]!;
+    const cut = Math.min(over, lowerOf(w));
+    over -= cut;
+    out[i] = w.topup
+      ? { ...w, amount: w.amount - cut, topup: { ...w.topup, delta: w.topup.delta - cut } }
+      : { ...w, amount: w.amount - cut };
+  }
+  return out.filter((w) => lowerOf(w) > 0);
 }
 
 /** 出席的、還沒到的不能勾；已經整堂免了的也不能（部分免、決定照收的可以再勾，補到全額） */
@@ -355,9 +377,42 @@ async function packCandidates(
     [invoiceId],
   );
   const items = new Set((onInvoice as Array<{ id: string }>).map((r) => r.id));
-  const candidates = onThis.filter((p) => items.has(p.invoice_item_id!)).reverse();
-  return candidates;
+  const billed = onThis.filter((p) => items.has(p.invoice_item_id!));
+  // 跟著這班的折扣／補收要攤進每包的金額（#3434 二讀）：照原價退會多退。
+  // 沒指名的只在這張只有這班時算這班的（同 invoicePricing）；不收、退費寫的明細不算
+  const { rows: adj } = await db.query(
+    `select coalesce(sum(ii.amount), 0)::int as d from public.invoice_items ii
+      where ii.invoice_id = $1::uuid and ii.type = 'adjustment'
+        and ii.waiver_role is null and ii.refund_action_id is null
+        and (ii.enrollment_id = $2::uuid
+             or (ii.enrollment_id is null and not exists (
+                   select 1 from public.invoice_items o
+                    where o.invoice_id = $1::uuid and o.enrollment_id is not null
+                      and o.enrollment_id <> $2::uuid and o.type <> 'adjustment')))`,
+    [invoiceId, enrollmentId],
+  );
+  const gross = billed.reduce((n, p) => n + p.amount!, 0);
+  const net = Math.max(0, gross + (adj[0] as { d: number }).d);
+  // 累計差分攤：加總剛好等於淨額
+  let cum = 0;
+  const priced = billed.map((p) => {
+    const before = gross > 0 ? Math.round((net * cum) / gross) : 0;
+    cum += p.amount!;
+    const after = gross > 0 ? Math.round((net * cum) / gross) : 0;
+    return { ...p, amount: after - before };
+  });
+  // 這班的堂數包在這張已經不收多少（上限＝淨額 − 這個）
+  const { rows: w } = await db.query(
+    `select coalesce(sum(amount), 0)::int as w from public.session_waivers
+      where invoice_id = $1::uuid and enrollment_id = $2::uuid and session_pack_id is not null`,
+    [invoiceId, enrollmentId],
+  );
+  const waived = (w[0] as { w: number }).w;
+  return priced.reverse().map((p) => ({ ...p, net, waived }));
 }
+
+const packLeftFee = (candidates: ReadonlyArray<{ net: number; waived: number }>) =>
+  candidates.length > 0 ? candidates[0]!.net - candidates[0]!.waived : 0;
 
 async function planPack(
   db: Queryable,
@@ -396,7 +451,9 @@ async function planPack(
       topup: null,
     });
   }
-  const lowerBy = waivers.reduce((n, w) => n + w.amount, 0);
+  const capped = capWaivers(waivers, packLeftFee(candidates));
+  if (capped.length === 0) return 'nothing-picked';
+  const lowerBy = capped.reduce((n, w) => n + w.amount, 0);
   return {
     reason: 'sessions',
     enrollmentId,
@@ -405,7 +462,7 @@ async function planPack(
     lowerBy,
     refund: refundOf(head, lowerBy),
     lines: [{ label: `退 ${count} 堂`, amount: lowerBy }],
-    waivers,
+    waivers: capped,
     lowerItem: null,
     meals: [],
   };
@@ -434,13 +491,20 @@ async function planItem(
   const { orgId, invoiceId, request, head, today } = input;
   if (!request.itemId) return 'nothing-picked';
   const { rows } = await db.query(
-    `select ii.id, ii.type::text as type, ii.amount::int as amount, ii.note
+    `select ii.id, ii.type::text as type, ii.amount::int as amount, ii.note, ii.enrollment_id
        from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
       where i.org_id = $1::uuid and i.id = $2::uuid and ii.id = $3::uuid`,
     [orgId, invoiceId, request.itemId],
   );
   const item = rows[0] as
-    { id: string; type: string; amount: number; note: string | null } | undefined;
+    | {
+        id: string;
+        type: string;
+        amount: number;
+        note: string | null;
+        enrollment_id: string | null;
+      }
+    | undefined;
   if (!item || item.amount <= 0) return 'item-not-refundable';
   if (item.type === 'misc') {
     // 原明細金額不變（退的是另一筆負明細）：沒撤回的退過一次就不能再退（計畫席讀 diff 第 1 題）
@@ -454,7 +518,7 @@ async function planItem(
       refund: refundOf(head, item.amount),
       lines: [{ label: `${item.note ?? '雜項'}整項退`, amount: item.amount }],
       waivers: [],
-      lowerItem: { id: item.id, amount: item.amount, misc: true },
+      lowerItem: { id: item.id, amount: item.amount, misc: true, enrollmentId: item.enrollment_id },
       meals: [],
     };
   }
@@ -501,6 +565,8 @@ export async function commitRefundInTx(
     note: string | null;
     today: string;
     now: Date;
+    /** 畫面上看到的金額：重算後不同＝視窗開著時有人改過帳，回 stale 不寫（同退班的 charge 比對） */
+    expected: { lowerBy: number; refund: number };
   },
 ): Promise<CommitRefundResult> {
   const { orgId, invoiceId, userId } = input;
@@ -510,6 +576,9 @@ export async function commitRefundInTx(
   ]);
   const plan = await planRefund(db, input);
   if (typeof plan === 'string') return { status: 'error', error: plan };
+  if (plan.lowerBy !== input.expected.lowerBy || plan.refund !== input.expected.refund) {
+    return { status: 'error', error: 'stale' };
+  }
   if (plan.enrollmentId) {
     await db.query('select 1 from public.enrollments where id = $1 and org_id = $2 for update', [
       plan.enrollmentId,
@@ -537,8 +606,11 @@ export async function commitRefundInTx(
   }
   const { rows: act } = await db.query<{ id: string }>(
     `insert into public.refund_actions
-       (org_id, invoice_id, enrollment_id, reason, payment_id, amount, note, created_by, invoice_item_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+       (org_id, invoice_id, enrollment_id, reason, payment_id, amount, note, created_by, invoice_item_id,
+        after_withdrawal)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+             coalesce((select status = 'withdrawal' from public.enrollments where id = $3), false))
+     returning id`,
     [
       orgId,
       invoiceId,
@@ -624,7 +696,7 @@ export async function commitRefundInTx(
     await db.query(
       `insert into public.invoice_items (invoice_id, enrollment_id, type, amount, note, refund_action_id)
        values ($1, $2, 'adjustment', $3, $4, $5)`,
-      [invoiceId, plan.enrollmentId, -plan.lowerItem.amount, label, actionId],
+      [invoiceId, plan.lowerItem.enrollmentId, -plan.lowerItem.amount, label, actionId],
     );
   }
   if (plan.meals.length > 0) {

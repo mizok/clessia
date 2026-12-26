@@ -230,7 +230,13 @@ run('日期邊界（#3368）', () => {
       'payment_records',
       // 退費走先問原因那支（#3434）
       `/api/invoices/${id}/refunds`,
-      { reason: 'mistake', method: 'cash', note: '退班', paidAt: tomorrow },
+      {
+        reason: 'mistake',
+        method: 'cash',
+        note: '退班',
+        paidAt: tomorrow,
+        expected: { lowerBy: 0, refund: 100 },
+      },
       'PAID_AT_IN_FUTURE',
       today,
     );

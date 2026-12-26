@@ -136,6 +136,8 @@ export interface InvoiceItem {
   enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
+  /** 「不收」寫的明細（不收、補免、補收）：作廢重開時照新學費重算、不能手改（#3434） */
+  waiverRole?: 'waive' | 'topup' | 'recharge' | null;
 }
 
 export interface PaymentRecord {
@@ -521,6 +523,17 @@ export class InvoicesService {
     return this.http.get<{ data: VoidPreview }>(`${this.endpoint}/${id}/void-preview`);
   }
 
+  /** 作廢重開的新帳單合計：「不收」照新學費重算，由伺服器試算（不寫，#3434） */
+  previewReopen(
+    id: string,
+    amounts: Extract<VoidPendingChoice, { kind: 'reopen' }>['amounts'],
+  ): Observable<{ data: { total: number } }> {
+    return this.http.post<{ data: { total: number } }>(
+      `${this.endpoint}/${id}/void-preview/reopen`,
+      { amounts },
+    );
+  }
+
   voidInvoice(id: string, reason: string, pending?: VoidPendingChoice): Observable<VoidResult> {
     return this.http.post<VoidResult>(`${this.endpoint}/${id}/void`, {
       reason,
@@ -557,7 +570,13 @@ export class InvoicesService {
   /** 送出：寫「不收」、減帳單、有錢才記退費；回整張帳單 */
   refund(
     id: string,
-    input: RefundRequest & { method: PaymentMethod; paidAt?: string; note?: string },
+    input: RefundRequest & {
+      method: PaymentMethod;
+      paidAt?: string;
+      note?: string;
+      /** 畫面上試算的金額：伺服器重算不同就回 409（視窗開著時有人改過帳） */
+      expected: { lowerBy: number; refund: number };
+    },
   ): Observable<{ data: Invoice; refund: RefundPlan }> {
     return this.http.post<{ data: Invoice; refund: RefundPlan }>(
       `${this.endpoint}/${id}/refunds`,

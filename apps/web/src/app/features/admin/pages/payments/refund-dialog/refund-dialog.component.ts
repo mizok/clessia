@@ -234,8 +234,8 @@ export class RefundDialogComponent {
     // 選的東西一變就重算（金額由系統算，畫面只顯示）
     effect(() => {
       const req = this.request();
+      // saveError 不在這裡清：409 後重讀選項也會讓 request 重算，清了就看不到被擋的原因
       this.planError.set(null);
-      this.saveError.set(null);
       this.asking.set(req !== null);
       if (req === null) this.plan.set(null);
       this.ask$.next(req);
@@ -263,11 +263,23 @@ export class RefundDialogComponent {
   }
 
   protected chooseEnrollment(id: string): void {
+    this.saveError.set(null);
     this.enrollmentId.set(id);
     this.load(id);
   }
 
+  protected chooseReason(value: Choice): void {
+    this.saveError.set(null);
+    this.choice.set(value);
+  }
+
+  protected chooseItem(id: string): void {
+    this.saveError.set(null);
+    this.itemId.set(id);
+  }
+
   protected toggle(id: string): void {
+    this.saveError.set(null);
     this.picked.update((set) => {
       const next = new Set(set);
       if (!next.delete(id)) next.add(id);
@@ -276,10 +288,12 @@ export class RefundDialogComponent {
   }
 
   protected setNote(id: string, text: string): void {
+    this.saveError.set(null);
     this.notes.update((n) => ({ ...n, [id]: text }));
   }
 
   protected setPackCount(value: string): void {
+    this.saveError.set(null);
     const n = Number(value);
     this.packCount.set(Number.isInteger(n) && n > 0 ? n : null);
   }
@@ -300,12 +314,14 @@ export class RefundDialogComponent {
     const p = this.plan();
     if (!req || !p || !this.canSubmit()) return;
     this.saving.set(true);
+    this.saveError.set(null);
     this.service
       .refund(this.invoiceId, {
         ...req,
         method: this.method(),
         paidAt: this.paidAt(),
         note: this.note().trim() || undefined,
+        expected: { lowerBy: p.lowerBy, refund: p.refund },
       })
       .subscribe({
         next: ({ data, refund }) => {

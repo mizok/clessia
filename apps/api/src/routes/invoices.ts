@@ -43,7 +43,7 @@ import { lastContactAtByStudent } from '../lib/last-contact';
 import { pendingReportInvoiceIds, pendingReportsByInvoice } from '../lib/payment-reports';
 import { hasPermission } from '../lib/permissions';
 import { REMOVAL_BLOCK_MESSAGE } from '../lib/remove-enrollment';
-import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
+import { previewReopen, previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
 import { withTx } from '../lib/pg-tx';
 import {
@@ -100,6 +100,8 @@ const InvoiceItemSchema = z
       .nullable(),
     /** 期繳明細的收費期間名；月繳、餐費等是 null */
     billingPeriodName: z.string().nullable(),
+    /** 「不收」寫的明細（不收、補免、補收）；作廢重開時照新學費重算，不能手改（#3434） */
+    waiverRole: z.enum(['waive', 'topup', 'recharge']).nullable(),
   })
   .openapi('InvoiceItem');
 
@@ -1355,6 +1357,16 @@ app.openapi(
         409,
       );
     }
+    // 退過的教材原明細也不能刪：刪了只剩退費那筆負的（#3434 二讀第 9 點）
+    const { data: refunded } = await supabase
+      .from('refund_actions')
+      .select('id')
+      .eq('org_id', c.get('orgId'))
+      .eq('invoice_item_id', itemId)
+      .is('revoked_at', null);
+    if ((refunded ?? []).length > 0) {
+      return c.json({ error: '這一項退過費了，要改請先撤回那筆退費', code: 'REFUNDED_ITEM' }, 409);
+    }
     if ((item as { type?: string } | null)?.type === 'trial') {
       return c.json(
         { error: '試聽明細跟著試聽走，要改請到申請頁改安排或取消', code: 'TRIAL_ITEM' },
@@ -2052,6 +2064,63 @@ app.openapi(
   },
 );
 
+// POST /api/invoices/:id/void-preview/reopen —— 作廢重開視窗的合計（#3434）：「不收」照新學費重算，
+// 前端算不出來；在交易裡真的重開一次再回滾（lib/void-invoice previewReopen），什麼都不寫
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/void-preview/reopen',
+    tags: ['Invoices'],
+    summary: '作廢重開前：照改過的金額，新帳單合計多少（不寫）',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              amounts: z
+                .array(z.object({ itemId: DbUuidSchema, amount: z.number().int() }))
+                .max(100),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': { schema: z.object({ data: z.object({ total: z.number() }) }) },
+        },
+      },
+      400: { description: '金額不對', content: { 'application/json': { schema: ErrorSchema } } },
+      404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { amounts } = c.req.valid('json');
+    if (!(await findScopedInvoice(c, id, 'id'))) {
+      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const r = await previewReopen(pool, {
+      orgId: c.get('orgId'),
+      userId: c.get('userId'),
+      invoiceId: id,
+      today: getCurrentTaipeiDateString(),
+      amounts: Object.fromEntries(amounts.map((a) => [a.itemId, a.amount])),
+    });
+    if (r.status === 'ok') return c.json({ data: { total: r.total } }, 200);
+    return c.json(
+      { error: '重開的金額不對，扣掉不收的堂之後不能小於 0', code: 'BAD_AMOUNTS' },
+      400,
+    );
+  },
+);
+
 // 催繳紀錄（`payment_reminders` 的三支端點、列表的 lastRemindedAt）在 #1625 拿掉：使用者裁定
 // 「只記錄有沒有用某種軟體催過」沒有意義，改成帳單詳情直接聯絡家長。表與既有資料保留（加法優先）。
 
@@ -2157,6 +2226,7 @@ const REFUND_ERROR: Record<RefundError, { status: 400 | 404 | 409; error: string
   'note-required': { status: 400, error: '請假、缺席的堂勾了要寫原因' },
   'pack-exceeds': { status: 409, error: '超過這張帳單剩下的堂數' },
   'item-not-refundable': { status: 409, error: '這一項不能退（餐費只能退還沒吃的）' },
+  stale: { status: 409, error: '金額剛剛變了（有人改過這張帳單），請看過新的金額再送出' },
   'no-tuition': { status: 409, error: '這張帳單沒有這班的學費' },
   'multi-period': { status: 409, error: '這張帳單有好幾期的學費，請到帳單上加折扣' },
   'no-period': { status: 409, error: '這筆學費沒有寫是哪一期，算不出一堂多少，請到帳單上加折扣' },
@@ -2290,6 +2360,11 @@ app.openapi(
               method: z.enum(PAYMENT_METHODS),
               paidAt: z.string().date().optional(),
               note: z.string().max(500).optional(),
+              /** 畫面上試算出來的金額，伺服器重算不同就回 409 */
+              expected: z.object({
+                lowerBy: z.number().int().nonnegative(),
+                refund: z.number().int().nonnegative(),
+              }),
             }),
           },
         },
@@ -2344,6 +2419,7 @@ app.openapi(
           note: body.note ?? null,
           today,
           now: new Date(),
+          expected: body.expected,
         }),
       );
     } catch (err) {
