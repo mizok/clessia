@@ -21,6 +21,8 @@ export interface ParentInvoiceItem {
   billingPeriodName: string | null;
   /** 退班時減的那筆（#3300） */
   isWithdrawal?: boolean;
+  /** 沒上的課不收，減的那筆（#3455） */
+  isWaived?: boolean;
 }
 
 export interface ParentPaymentRecord {

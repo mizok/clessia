@@ -99,6 +99,8 @@ const InvoiceItemSchema = z
       .nullable(),
     /** 期繳明細的收費期間名；月繳、餐費等是 null */
     billingPeriodName: z.string().nullable(),
+    /** 沒上的課不收，減的那筆（#3455）：畫面不寫「折扣」 */
+    isWaived: z.boolean(),
   })
   .openapi('InvoiceItem');
 

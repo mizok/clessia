@@ -546,6 +546,38 @@ run('恢復停權（#3455）', () => {
       expect(await billsIn(e, fx.p1)).toEqual([]);
     });
 
+    it('恢復後那張作廢、沒重開：再跑整批開帳照扣，不收紀錄改指新單', async () => {
+      const { e, second: later, student } = await setup();
+      const inv = await bill(e, fx.p1);
+      await second(e);
+      await present(later[0]!, student);
+      await suspend(e);
+      expect((await resume(e, [[inv, 'reduce', 1500]])).status).toBe(200);
+      const voided = await send(`/api/invoices/${inv}/void`, { reason: '開錯' });
+      expect(voided.status, JSON.stringify(voided.body)).toBe(200);
+      await send('/api/billing-runs', { billingPeriodId: fx.p1 });
+      const [again] = await billsIn(e, fx.p1);
+      expect(again!.total).toBe(1500);
+      expect((await waivers(e)).map((w) => [w.amount, w.invoice_id])).toEqual(
+        MISSED.map(() => [375, again!.id]),
+      );
+    });
+
+    it('按天計價、期中加入的補開：每堂＝折算後的學費 ÷ 他要付的堂', async () => {
+      const { e } = await setup();
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+      try {
+        // 第一期 40 天，-22 才加入：剩 20 天＝1,500；要付 4 堂（-20、-16、-12 加上沒課的不算）
+        await q('update enrollments set effective_from = $2 where id = $1', [e, d(-22)]);
+        await second(e);
+        await suspend(e, 14); // 錯過 -12，還有第二期的 -1
+        const plan = await preview(e);
+        expect(plan.newInvoices).toEqual([{ title: '第一期學費', amount: 1000 }]);
+      } finally {
+        await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+      }
+    });
+
     it('下一期：同班有人開過才一起補開；沒人開過就留給整批開帳', async () => {
       const { e, klass } = await setup();
       for (const n of [35, 45]) await session(klass, d(n));

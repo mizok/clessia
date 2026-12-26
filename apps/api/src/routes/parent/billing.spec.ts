@@ -201,6 +201,12 @@ describe('GET /api/me/billing', () => {
           note: '退班：不收了',
         },
         { ...UNPAID_INVOICE.invoice_items[0], type: 'adjustment', amount: -100, note: '老師介紹' },
+        {
+          ...UNPAID_INVOICE.invoice_items[0],
+          type: 'adjustment',
+          amount: -50,
+          waiver_role: 'waive',
+        },
       ],
     };
     const childDb = fakeChildDb([withEnrollment], [withEnrollment]);
@@ -238,6 +244,7 @@ describe('GET /api/me/billing', () => {
         'billingPeriodName',
         'className',
         'id',
+        'isWaived',
         'isWithdrawal',
         'periodMonth',
         'type',
@@ -246,7 +253,8 @@ describe('GET /api/me/billing', () => {
     expect(inv['invoiceNo']).toBe('INV-2609-001');
     expect(items[0]['className']).toBe('國三數學');
     // 退班減的那筆認得出來，備註本身不給（#3300）
-    expect(items.map((i) => i['isWithdrawal'])).toEqual([false, true, false]);
+    expect(items.map((i) => i['isWithdrawal'])).toEqual([false, true, false, false]);
+    expect(items.map((i) => i['isWaived'])).toEqual([false, false, false, true]);
   });
 
   // ④：試聽單的明細沒有報名、note 不外流 → 班名從試聽申請反查（申請連著的那張單才有）
