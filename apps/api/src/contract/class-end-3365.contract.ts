@@ -461,8 +461,17 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(note?.body).not.toContain('己');
   });
 
-  it('停用一個早就結束的班：結束日不往後改（R1）', async () => {
+  it('停用一個早就結束的班：結束日不往後改（R1）；過去與當天的餐、過去沒標完成的課都不動，只動今天之後的', async () => {
     const klass = await newClass('早結束班', plus(-5));
+    const kid = await newKid('丑');
+    await enroll(klass, kid, 'active');
+    const eaten = await meal(kid, plus(-3));
+    const today = await meal(kid, plus(0));
+    const future = await meal(kid, plus(4));
+    const pastSession = await addSession(klass, plus(-2));
+    const futureSession = await addSession(klass, plus(3));
+    const before = await preview(klass, 'deactivate=true');
+    expect(before.data['meals']).toEqual([expect.objectContaining({ name: '丑', count: 1 })]);
     const res = await post(klass, { deactivate: true });
     expect(res.status).toBe(200);
     const [cls] = await q<{ end_date: string; is_active: boolean }>(
@@ -470,6 +479,23 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [klass],
     );
     expect(cls).toEqual({ end_date: plus(-5), is_active: false });
+    const meals = await q<{ id: string; ordered: boolean }>(
+      'select id, ordered from meal_records where id = any($1)',
+      [[eaten, today, future]],
+    );
+    expect(Object.fromEntries(meals.map((m) => [m.id, m.ordered]))).toEqual({
+      [eaten]: true,
+      [today]: true,
+      [future]: false,
+    });
+    const sessions = await q<{ id: string; status: string }>(
+      'select id, status from sessions where id = any($1)',
+      [[pastSession, futureSession]],
+    );
+    expect(Object.fromEntries(sessions.map((x) => [x.id, x.status]))).toEqual({
+      [pastSession]: 'scheduled',
+      [futureSession]: 'cancelled',
+    });
   });
 
   it('結束日晚於原結束日 → 400，什麼都沒動（R2）', async () => {

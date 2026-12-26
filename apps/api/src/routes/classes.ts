@@ -3791,10 +3791,19 @@ app.openapi(
     if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
     if (typeof done === 'string') return classEndFailed(c, done);
     const { sessionIds } = done;
-    const preview = await withPackRemaining(supabase, pool, input, done.preview);
+    // 以下都在 COMMIT 之後（pg-pool-writes rule 7）：班已經結束，每一步各自接住、只記 log，
+    // 不回 500、不拖累後面——稽核一定要寫（計畫席 12-26）
+    const preview = await withPackRemaining(supabase, pool, input, done.preview).catch(
+      (err: unknown) => {
+        console.error(
+          '[class-end] 算剩堂失敗（班級已結束，通知不含剩堂）:',
+          err instanceof Error ? err.message : err,
+        );
+        return done.preview;
+      },
+    );
     const endDate = preview.endDate;
 
-    // 交易外發（pg-pool-writes rule 7）；失敗只記 log，不回滾
     // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了
     if (sessionIds.length > 0) {
       await queueScheduleChangeNotice(
@@ -3814,6 +3823,11 @@ app.openapi(
             ]),
           ),
         },
+      ).catch((err: unknown) =>
+        console.error(
+          '[notify] 班級結束通知家長失敗（班級已結束）:',
+          err instanceof Error ? err.message : err,
+        ),
       );
     }
     // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班）；這則就是 R49 那則（#3404）
