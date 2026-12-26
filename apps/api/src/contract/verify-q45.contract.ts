@@ -1,4 +1,5 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -275,23 +276,31 @@ run('反方席第 4、5 題查證（verify-q45）', () => {
     expect((results['waive'] as any).afterRefund.total).toBe(750);
   });
 
-  it('Q2 上 2 堂時退 2,250 選不收了（帳單 750），再立刻退班：可退算成多少', async () => {
+  // 原本實跑出 usedAmount 188、可退 562（R22 負明細被當折扣再乘一次比例）；修好後是下面這樣
+  it('Q2 上 2 堂時退 2,250 選不收了（帳單 750）：立刻退班、多上兩堂才退班，都收 750、不提示可退', async () => {
     const e = await enroll();
     await november(2);
     const inv = await bill([['tuition', 3000, e]]);
     await pay(inv, 3000);
-    const rf = await refund(inv, 2250, { disposition: 'waive' });
-    const before = await invoice(inv);
-    const qt = await quote(e, '2026-11-04');
-    const r = qt.body?.data?.refundable?.[0];
-    log('Q2', {
-      refund: rf.status,
-      invoice: { total: before.total, net: before.net },
-      quote: qt.status,
-      refundable: r && { amount: r.amount, usedAmount: r.usedAmount, refund: r.refund },
-      open: qt.body?.data?.open?.map((o: any) => ({ amount: o.amount, usedAmount: o.usedAmount })),
-    });
-    expect(qt.status).toBe(200);
+    expect((await refund(inv, 2250, { disposition: 'waive' })).status).toBe(201);
+    expect(await invoice(inv)).toMatchObject({ total: 750, net: 750 });
+
+    const now = await quote(e, '2026-11-04');
+    expect(now.status).toBe(200);
+    expect(now.body.data.open).toEqual([]);
+    expect(now.body.data.refundable).toEqual([]);
+
+    // 選不收了之後又上了兩堂（11/6、11/9）才退班：說好不收的不收回來，也不會算成可以再退
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       select $1, s.event_id, $2, 'present', 'admin' from sessions s
+        where s.org_id = $1 and s.session_date in ('2026-11-06', '2026-11-09')`,
+      [ctx.orgId, fx.student],
+    );
+    const later = await quote(e, '2026-11-09');
+    expect(later.status).toBe(200);
+    expect(later.body.data.open).toEqual([]);
+    expect(later.body.data.refundable).toEqual([]);
   });
 
   it('Q3 負明細 −750（模擬停權免 2 堂）後再上課、上到第 6 堂（第 3、4 堂是停權）退班', async () => {
@@ -353,106 +362,112 @@ run('反方席第 4、5 題查證（verify-q45）', () => {
     expect(ra.status).toBe(201);
   });
 
-  // 只在 #3430（875be1f36）以上跑得動：`-t Q5`
-  it('Q5 預定退班到期：先變退班、錢還沒算；中間的帳單與開帳', async () => {
-    const e = await enroll('2026-12-01');
-    for (const d of [
-      '2026-12-21',
-      '2026-12-23',
-      '2027-01-04',
-      '2027-01-11',
-      '2027-01-18',
-      '2027-01-25',
-    ]) {
-      await session(d, d < '2026-12-26' ? 'present' : null);
-    }
-    const inv = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+  // 預定退班（#3430）合進來之前這支模組不存在，就略過
+  const SCHEDULE = fileURLToPath(import.meta.resolve('../lib/withdrawal-schedule.ts'));
+  it.skipIf(!existsSync(SCHEDULE))(
+    'Q5 預定退班到期：先變退班、錢還沒算；中間的帳單與開帳',
+    async () => {
+      const e = await enroll('2026-12-01');
+      for (const d of [
+        '2026-12-21',
+        '2026-12-23',
+        '2027-01-04',
+        '2027-01-11',
+        '2027-01-18',
+        '2027-01-25',
+      ]) {
+        await session(d, d < '2026-12-26' ? 'present' : null);
+      }
+      const inv = await one(
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
        values ($1, $2, '2026-12-01', '2026-12-10', $3)`,
-      [ctx.orgId, fx.student, ctx.userId],
-    );
-    await q(
-      `insert into invoice_items (invoice_id, type, amount, enrollment_id, period_month)
+        [ctx.orgId, fx.student, ctx.userId],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, period_month)
        values ($1, 'tuition', 3000, $2, '2026-12-01')`,
-      [inv, e],
-    );
-    const state = async () =>
-      (
-        await q<{ status: string; effective_to: string | null; plans: unknown }>(
-          `select status::text, effective_to::text,
+        [inv, e],
+      );
+      const state = async () =>
+        (
+          await q<{ status: string; effective_to: string | null; plans: unknown }>(
+            `select status::text, effective_to::text,
                   (select json_agg(json_build_object('last_day', last_day::text, 'ended', ended_at is not null))
                      from enrollment_withdrawal_plans where enrollment_id = e.id) as plans
              from enrollments e where id = $1`,
-          [e],
-        )
-      )[0]!;
-    const preview = async (periodMonth: string) => {
-      const r = await send('/api/billing-runs/preview', 'POST', { periodMonth });
-      return r.status === 200
-        ? { tuitionEnrollments: r.body.tuitionEnrollments, tuitionTotal: r.body.tuitionTotal }
-        : { status: r.status, code: r.body?.code };
-    };
-    const sched = await send(`/api/enrollments/${e}/scheduled-withdrawal`, 'PUT', {
-      lastDay: '2027-01-15',
-      reason: '查證：預定退班',
-      cancelMeals: [],
-    });
-    const afterSchedule = {
-      schedule: { status: sched.status, body: sched.body },
-      enrollment: await state(),
-      invoice: await invoice(inv),
-      previewJan: await preview('2027-01'),
-      previewFeb: await preview('2027-02'),
-    };
-    const { runDueWithdrawals } = await import('../lib/withdrawal-schedule');
-    const db = await pool!.connect();
-    let due = 0;
-    try {
-      due = await runDueWithdrawals(db, '2027-01-16', [ctx.orgId]);
-    } finally {
-      db.release();
-    }
-    const qt = await quote(e, '2027-01-15');
-    // 路由用真的今天（還沒到 1/15）會回 future；直接用 1/16 當今天叫試算
-    const { planSettlement } = await import('../lib/withdraw-settlement');
-    const direct = await planSettlement(pool!, {
-      orgId: ctx.orgId,
-      enrollmentId: e,
-      today: '2027-01-16',
-      now: '09:00',
-    });
-    log('Q5', {
-      planOn0116: direct.ok
-        ? {
-            lastDay: direct.plan.lastDay,
-            open: direct.plan.open.map((o) => ({
+            [e],
+          )
+        )[0]!;
+      const preview = async (periodMonth: string) => {
+        const r = await send('/api/billing-runs/preview', 'POST', { periodMonth });
+        return r.status === 200
+          ? { tuitionEnrollments: r.body.tuitionEnrollments, tuitionTotal: r.body.tuitionTotal }
+          : { status: r.status, code: r.body?.code };
+      };
+      const sched = await send(`/api/enrollments/${e}/scheduled-withdrawal`, 'PUT', {
+        lastDay: '2027-01-15',
+        reason: '查證：預定退班',
+        cancelMeals: [],
+      });
+      const afterSchedule = {
+        schedule: { status: sched.status, body: sched.body },
+        enrollment: await state(),
+        invoice: await invoice(inv),
+        previewJan: await preview('2027-01'),
+        previewFeb: await preview('2027-02'),
+      };
+      const { runDueWithdrawals } = (await import(pathToFileURL(SCHEDULE).href)) as {
+        runDueWithdrawals: (db: unknown, today: string, orgs: string[]) => Promise<number>;
+      };
+      const db = await pool!.connect();
+      let due = 0;
+      try {
+        due = await runDueWithdrawals(db, '2027-01-16', [ctx.orgId]);
+      } finally {
+        db.release();
+      }
+      const qt = await quote(e, '2027-01-15');
+      // 路由用真的今天（還沒到 1/15）會回 future；直接用 1/16 當今天叫試算
+      const { planSettlement } = await import('../lib/withdraw-settlement');
+      const direct = await planSettlement(pool!, {
+        orgId: ctx.orgId,
+        enrollmentId: e,
+        today: '2027-01-16',
+        now: '09:00',
+      });
+      log('Q5', {
+        planOn0116: direct.ok
+          ? {
+              lastDay: direct.plan.lastDay,
+              open: direct.plan.open.map((o) => ({
+                amount: o.amount,
+                usedAmount: o.usedAmount,
+                usage: o.usage,
+              })),
+              refundable: direct.plan.refundable.length,
+            }
+          : direct,
+        afterSchedule,
+        runDue: { notified: due },
+        afterDue: {
+          enrollment: await state(),
+          invoice: await invoice(inv),
+          quote: {
+            status: qt.status,
+            code: qt.body?.code ?? qt.body?.error,
+            lastDay: qt.body?.data?.lastDay,
+            open: qt.body?.data?.open?.map((o: any) => ({
               amount: o.amount,
               usedAmount: o.usedAmount,
               usage: o.usage,
             })),
-            refundable: direct.plan.refundable.length,
-          }
-        : direct,
-      afterSchedule,
-      runDue: { notified: due },
-      afterDue: {
-        enrollment: await state(),
-        invoice: await invoice(inv),
-        quote: {
-          status: qt.status,
-          code: qt.body?.code ?? qt.body?.error,
-          lastDay: qt.body?.data?.lastDay,
-          open: qt.body?.data?.open?.map((o: any) => ({
-            amount: o.amount,
-            usedAmount: o.usedAmount,
-            usage: o.usage,
-          })),
+          },
+          previewFeb: await preview('2027-02'),
         },
-        previewFeb: await preview('2027-02'),
-      },
-    });
-    expect(sched.status).toBe(200);
-  });
+      });
+      expect(sched.status).toBe(200);
+    },
+  );
 
   it('Q6 期繳 15,000、這一期只排了 16 堂：退班與插班試算每堂多少', async () => {
     const dates: string[] = [];
