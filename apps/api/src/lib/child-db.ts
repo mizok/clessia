@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
 import type { AttendanceStatus } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { resolveAttendanceMode } from './attendance-mode';
 import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
@@ -250,8 +250,7 @@ export function createChildDb(
       try {
         const { rows: packs } = await pool.query(
           `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
-                  coalesce(sum(sp.released_count), 0)::int as released,
-                  case when e.billing_mode = 'session_pack' then e.billing_from::text end as since
+                  coalesce(sum(sp.released_count), 0)::int as released
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
               and (sp.closed_on is null or sp.closed_on > $4::date)
@@ -265,12 +264,8 @@ export function createChildDb(
               enrollment_id: string;
               purchased: number;
               released: number;
-              since: string | null;
             }>
-          ).map((r) => [
-            r.enrollment_id,
-            { purchased: r.purchased, released: r.released, since: r.since },
-          ]),
+          ).map((r) => [r.enrollment_id, { purchased: r.purchased, released: r.released }]),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
@@ -280,7 +275,11 @@ export function createChildDb(
             orgId,
             classId: e.classId,
             studentId,
-            since: count.since,
+            since: await packSince(pool, {
+              orgId,
+              enrollmentId: e.id,
+              asOf: getCurrentTaipeiDateString(),
+            }),
           });
           rows.set(e.id, { purchased: count.purchased, released: count.released, statuses });
         }

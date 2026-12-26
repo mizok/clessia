@@ -4,7 +4,7 @@ import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
 
@@ -91,8 +91,6 @@ interface EnrollmentRow {
   readonly effective_to: string | null;
   /** 開帳起算日：改過計費方式的是新方式那天（#3373）。在不在籍、能選的日期照舊看 `effective_from` */
   readonly billable_from: string;
-  /** 現在是堂數制才有：改成堂數制那天，之前的課不扣堂 */
-  readonly pack_since: string | null;
   readonly class_end: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
@@ -225,7 +223,6 @@ export async function readEnrollment(
   const { rows } = await db.query(
     `select e.status::text as status, e.student_id, e.class_id,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
-            case when e.billing_mode = 'session_pack' then e.billing_from::text end as pack_since,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
             c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
@@ -445,7 +442,11 @@ async function packConsumption(
     orgId: input.orgId,
     classId: enrollment.class_id,
     studentId: enrollment.student_id,
-    since: enrollment.pack_since,
+    since: await packSince(db, {
+      orgId: input.orgId,
+      enrollmentId: input.enrollmentId,
+      asOf: lastDay,
+    }),
     until: { date: lastDay, before: lastDayUntil },
   });
   let left = countDeductedSessions(statuses, enrollment.leave_deducts_session);
