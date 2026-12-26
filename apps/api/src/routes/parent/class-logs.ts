@@ -2,7 +2,13 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, canReadAsFamily } from '../../lib/child-scope';
 import { CLASS_LOG_SELECT, toClassLogResponse } from '../../lib/class-log-query';
-import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
+import {
+  countEnrolledOn,
+  type EnrollmentRange,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../../lib/session-roster';
 import { sliceDerivedPage } from '../../lib/derived-page';
 import { DbUuidSchema } from '../../lib/validation';
 
@@ -80,17 +86,10 @@ function toParentClassLogRecord(row: Record<string, unknown>) {
   };
 }
 
-interface EnrollmentPluckRow {
-  class_id: string;
-  effective_from: string;
-  effective_to: string | null;
-}
-
 function toEnrollmentRanges(rows: readonly Record<string, unknown>[]): EnrollmentRange[] {
-  return (rows as unknown as EnrollmentPluckRow[]).map((row) => ({
+  return (rows as unknown as Array<EnrollmentRangeRow & { class_id: string }>).map((row) => ({
     classId: row.class_id,
-    effectiveFrom: row.effective_from,
-    effectiveTo: row.effective_to,
+    ...toEnrollmentRange(row),
   }));
 }
 
@@ -158,7 +157,7 @@ app.openapi(
       error: enrollmentError,
     } = await childDb
       .from('enrollments', 'student_id')
-      .pluck('class_id, effective_from, effective_to', 'class_id', childId);
+      .pluck(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`, 'class_id', childId);
 
     if (enrollmentError) {
       return c.json({ error: '讀取教務日誌失敗', code: 'FETCH_CLASS_LOGS_FAILED' }, 500);
