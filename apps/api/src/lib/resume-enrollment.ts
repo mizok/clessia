@@ -8,7 +8,7 @@ import { payableSessions, periodSessions } from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { currentEnrollmentSql } from './session-roster';
 import { classFeeLeft, splitAmount } from './session-waivers';
 import { countSuspended, suspensionMisses } from './suspension-misses';
@@ -442,7 +442,11 @@ async function packRemaining(
     orgId: input.orgId,
     classId: enrollment.class_id,
     studentId: enrollment.student_id,
-    since: enrollment.pack_since,
+    since: await packSince(db, {
+      orgId: input.orgId,
+      enrollmentId: input.enrollmentId,
+      asOf: input.today,
+    }),
   });
   return (
     (rows[0] as { n: number }).n - countDeductedSessions(statuses, enrollment.leave_deducts_session)

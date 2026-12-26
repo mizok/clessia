@@ -97,7 +97,7 @@ export function invoiceItemLabel(item: {
   note?: string | null;
   waiverRole?: InvoiceItem['waiverRole'];
 }): string {
-  if (item.waiverRole === 'waive' || item.waiverRole === 'topup') return '沒上的課';
+  if (item.waiverRole === 'waive') return '沒上的課';
   if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
@@ -387,13 +387,7 @@ export interface RefundRequest {
  * `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消
  */
 export type RefundSessionState =
-  | 'attended'
-  | 'future'
-  | 'absent'
-  | 'on_leave'
-  | 'open'
-  | 'cancelled'
-  | 'class_ended';
+  'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
 export interface RefundOptions {
   total: number;

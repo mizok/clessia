@@ -229,7 +229,8 @@ export async function planRefund(
       if (overpaid > 0) return 'overpaid-only';
       if (!enrollmentId) return 'pick-enrollment';
       const amount = request.amount;
-      if (amount === undefined || !Number.isInteger(amount) || amount <= 0) return 'amount-required';
+      if (amount === undefined || !Number.isInteger(amount) || amount <= 0)
+        return 'amount-required';
       const pack = await hasPack(db, invoiceId, enrollmentId);
       if (amount > (await classFeeLeft(db, { orgId, invoiceId, enrollmentId })))
         return 'amount-exceeds';
@@ -273,14 +274,21 @@ async function planSessions(
     const byId = new Map(sessions.map((s) => [s.id, s]));
     for (const id of picked) {
       const s = byId.get(id);
-      if (s?.waiver?.source === 'class_cancel' || s?.state === 'cancelled' || s?.state === 'class_ended')
+      if (
+        s?.waiver?.source === 'class_cancel' ||
+        s?.state === 'cancelled' ||
+        s?.state === 'class_ended'
+      )
         return 'session-class-cancel';
       if (!s || !pickable(s)) return 'session-not-pickable';
     }
     chosen = sessions.filter((s) => picked.has(s.id));
   }
   if (amount < chosen.length) return 'amount-too-small';
-  const shares = splitAmount(amount, chosen.map(() => 1));
+  const shares = splitAmount(
+    amount,
+    chosen.map(() => 1),
+  );
   const waivers: WaiverWrite[] = chosen.map((s, i) => ({
     sessionId: s.id,
     packId: null,
@@ -393,7 +401,10 @@ async function planPack(
     takes.push({ id: p.id, take });
   }
   // 金額照各包退的堂數拆，零頭放最後一包（計畫席 12-27）
-  const shares = splitAmount(amount, takes.map((t) => t.take));
+  const shares = splitAmount(
+    amount,
+    takes.map((t) => t.take),
+  );
   return {
     reason: 'sessions',
     enrollmentId,

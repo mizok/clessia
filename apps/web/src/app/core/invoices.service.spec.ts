@@ -22,9 +22,9 @@ describe('invoiceItemLabel', () => {
   it('調整負數＝折扣、正數＝補收；其餘照類型', () => {
     expect(invoiceItemLabel({ type: 'adjustment', amount: -300 })).toBe('折扣');
     expect(invoiceItemLabel({ type: 'adjustment', amount: 300 })).toBe('補收');
-    for (const waiverRole of ['waive', 'topup'] as const) {
-      expect(invoiceItemLabel({ type: 'adjustment', amount: -300, waiverRole })).toBe('沒上的課');
-    }
+    expect(invoiceItemLabel({ type: 'adjustment', amount: -300, waiverRole: 'waive' })).toBe(
+      '沒上的課',
+    );
     expect(invoiceItemLabel({ type: 'adjustment', amount: 300, waiverRole: 'recharge' })).toBe(
       '補收',
     );
