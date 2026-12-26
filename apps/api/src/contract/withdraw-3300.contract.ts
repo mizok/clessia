@@ -652,6 +652,48 @@ run('退班結算（#3300）', () => {
     expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(8), d(9), d(10)]);
   });
 
+  it('吃過、還沒開帳的餐：不問要不要取消，照收、算進總額；開過帳的、沒訂的、不收費的不算（#3402）', async () => {
+    const e = await term();
+    const mealBill = await bill([['meal', 80, null]]);
+    await pay(mealBill, 80);
+    const [item] = await itemsOf(mealBill);
+    const meal = (date: string, over: { price?: number; item?: string; off?: string } = {}) =>
+      q(
+        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id, ordered, chargeable)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          ctx.orgId,
+          fx.student,
+          date,
+          over.price ?? 80,
+          over.item ?? null,
+          over.off !== 'ordered',
+          over.off !== 'chargeable',
+        ],
+      );
+    await meal(ago(8));
+    await meal(ago(7), { price: 90 });
+    await meal(ago(6), { item: item!.id });
+    await meal(ago(9), { off: 'ordered' });
+    await meal(ago(11), { off: 'chargeable' });
+    await meal(day);
+    await meal(addDaysToDateString(day, 1));
+    const { data } = await quote(e, `?lastDay=${ago(5)}`);
+    expect(data.meals.map((m: { date: string }) => m.date)).toEqual([
+      day,
+      addDaysToDateString(day, 1),
+    ]);
+    expect(data.unbilledMeals).toEqual({ count: 2, amount: 170 });
+    // 170 ＋ 今天留著的 80；明天那餐取消
+    expect(
+      await withdraw(e, {
+        lastDay: ago(5),
+        invoices: [],
+        cancelMeals: [addDaysToDateString(day, 1)],
+      }),
+    ).toMatchObject({ status: 200, data: { due: 250, refund: 0, mealsCancelled: 1 } });
+  });
+
   it('試聽來過的那堂：不算用掉的堂數、不算最後一次出席，退班也不清掉它', async () => {
     const e = await enroll(fx.math, ago(12), 'active');
     const trial = await mark(fx.math, ago(10), 'present');

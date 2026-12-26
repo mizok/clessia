@@ -333,6 +333,8 @@ export interface WithdrawalPlan {
   refundable: (WithdrawalPlanInvoice & { refund: number })[];
   /** `invoiceId`：已經開進哪一張；還沒開是 null */
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
+  /** 吃過、還沒開進帳單的餐：照收，算進總額 */
+  unbilledMeals: { count: number; amount: number };
 }
 
 /** 停權視窗要的（R48，#3403） */

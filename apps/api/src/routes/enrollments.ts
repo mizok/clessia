@@ -1403,6 +1403,8 @@ const WithdrawalPlanSchema = z
     meals: z.array(
       z.object({ date: z.string(), unitPrice: z.number(), invoiceId: z.string().nullable() }),
     ),
+    /** 吃過、還沒開進帳單的餐：照收 */
+    unbilledMeals: z.object({ count: z.number(), amount: z.number() }),
   })
   .openapi('WithdrawalPlan');
 
@@ -1482,6 +1484,7 @@ app.openapi(
           open: [...plan.open],
           refundable: [...plan.refundable],
           meals: [...plan.meals],
+          unbilledMeals: plan.unbilledMeals,
         },
       },
       200,
