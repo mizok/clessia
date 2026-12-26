@@ -1533,7 +1533,17 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       const b = actionId(await refund(next.id, { reason: 'overpaid' }));
       expect((await actionRow(b)).proof!.lines).toEqual(['多繳 375 元退回']);
       const old = await actionRow(back);
-      const proof = await refundProof(pool!, { orgId: ctx.orgId, paymentId: old.payment_id! });
+      // 網址是作廢的舊單（錢在那）也印得到；新單（動作在那）也可以；別張帳單不行
+      const of = (invoiceId: string) =>
+        refundProof(pool!, { orgId: ctx.orgId, paymentId: old.payment_id!, invoiceId });
+      expect(await of(next.id)).not.toBeNull();
+      expect(await of(fx.invoice)).not.toBeNull();
+      const other = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+        ctx.orgId,
+        ctx.student,
+      ]);
+      expect(await of(other)).toBeNull();
+      const proof = await of(fx.invoice);
       expect(proof).toMatchObject({
         receiptNo: old.receipt_no,
         lines: ['收錯了，已收的全退：2,625 元'],
