@@ -91,6 +91,10 @@ interface EnrollmentRow {
   readonly effective_from: string;
   /** 預定退班以外的結束日（預定期間 `effective_to` 是預定那天，#3405） */
   readonly effective_to: string | null;
+  /** 收班、預定退班之前原本的結束日：帳單的分母照開立當時算（#3459） */
+  readonly original_to: string | null;
+  /** 報名之後的收班把結束日收到哪天（重開過的不算）；沒有收班是 null */
+  readonly run_end: string | null;
   readonly class_end: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
@@ -222,6 +226,14 @@ export async function planSettlement(
   };
 }
 
+/**
+ * 收班快照上「原本的結束日」（`x`＝快照、`p`＝收班時一起關掉的那筆預定，見 `applyClassEnd`：同一個交易，時間相同）。
+ * 收班前已經預定退班的，快照記的是預定那天，再往前的在那筆預定上。
+ */
+export const SNAPSHOT_ORIGINAL_END = `case when p.id is null then x.effective_to else p.prior_effective_to end`;
+export const SNAPSHOT_CLOSED_PLAN = `left join public.enrollment_withdrawal_plans p
+         on p.enrollment_id = x.enrollment_id and p.ended_at = x.created_at`;
+
 const endedWithClass = (e: EnrollmentRow, today: string) =>
   e.has_end_snapshot && e.class_end !== null && today > e.class_end;
 
@@ -236,13 +248,19 @@ export async function readEnrollment(
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
             c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
-            exists (select 1 from public.enrollment_end_snapshots ses where ses.enrollment_id = e.id)
-              as has_end_snapshot,
+            x.id is not null as has_end_snapshot,
+            (case when x.id is not null then ${SNAPSHOT_ORIGINAL_END}
+                  when w.id is null then e.effective_to else w.prior_effective_to end)::text as original_to,
+            (select min(r.end_date)::text from public.class_end_runs r
+              where r.org_id = e.org_id and r.class_id = e.class_id and r.created_at >= e.created_at
+                and r.reopened_at is null) as run_end,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
        from public.enrollments e
        join public.classes c on c.id = e.class_id
        join public.organizations o on o.id = e.org_id
        left join public.enrollment_withdrawal_plans w on w.enrollment_id = e.id and w.ended_at is null
+       left join public.enrollment_end_snapshots x on x.enrollment_id = e.id
+       ${SNAPSHOT_CLOSED_PLAN}
       where e.org_id = $1::uuid and e.id = $2::uuid`,
     [orgId, enrollmentId],
   );
@@ -262,6 +280,12 @@ interface ItemRow {
   readonly period_end: string | null;
   /** 開立當時已經預定上到哪天：那張只開到那天（#3405）；沒有預定是 null */
   readonly billed_to: string | null;
+  /** 開立當時收班已經收到哪天；還沒收班是 null（#3459） */
+  readonly billed_run_end: string | null;
+  /** 開立當時班的結束日：之後才收班的，用那次收班之前的 */
+  readonly billed_class_end: string | null;
+  /** 帳單開立時間（ISO） */
+  readonly issued: string;
   readonly net_paid: number;
 }
 
@@ -281,17 +305,27 @@ async function readInvoices(
               where w.enrollment_id = $2::uuid and w.created_at <= i.created_at
                 and (w.ended_at is null or w.ended_at > i.created_at)
               limit 1) as billed_to,
+            (select min(r.end_date)::text from public.class_end_runs r
+              where r.org_id = $1::uuid and r.class_id = $3::uuid and r.created_at >= $4::timestamptz
+                and r.created_at <= i.created_at
+                and (r.reopened_at is null or r.reopened_at > i.created_at)) as billed_run_end,
+            (case when next_run.id is null then $5::date else next_run.class_end_date_before end)::text
+              as billed_class_end,
+            i.created_at::text as issued,
             coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
                         from public.payment_records p where p.invoice_id = i.id), 0)::int as net_paid
        from public.invoices i
        join public.invoice_items ii on ii.invoice_id = i.id
        left join public.billing_periods bp on bp.id = ii.billing_period_id
+       left join lateral (select r.id, r.class_end_date_before from public.class_end_runs r
+                           where r.org_id = $1::uuid and r.class_id = $3::uuid and r.created_at > i.created_at
+                           order by r.created_at limit 1) next_run on true
       where i.org_id = $1::uuid and i.voided_at is null
         and exists (select 1 from public.invoice_items mine
                      where mine.invoice_id = i.id and mine.enrollment_id = $2::uuid
                        and mine.type in ('tuition', 'session_pack'))
       order by coalesce(ii.period_month, bp.start_date, i.issued_at), i.issued_at, i.id, ii.created_at, ii.id`,
-    [orgId, enrollmentId],
+    [orgId, enrollmentId, enrollment.class_id, enrollment.created_at, enrollment.class_end],
   );
   const byInvoice = new Map<string, ItemRow[]>();
   for (const row of rows as ItemRow[]) {
@@ -346,6 +380,9 @@ interface Usage {
   readonly unit: 'session' | 'day';
 }
 
+const earliest = (...days: Array<string | null>): string | null =>
+  days.filter((d) => d !== null).sort()[0] ?? null;
+
 const DAY_MS = 86_400_000;
 const dayCount = (from: string, to: string) =>
   from > to ? 0 : Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
@@ -353,6 +390,7 @@ const dayCount = (from: string, to: string) =>
 /**
  * 月繳、期繳：明細的金額已經照插班比例算過，所以「用掉的」＝金額 × 到最後上課日要付的堂 ÷ 原本要付的堂。
  * 按堂用「這期的堂」（#3480）：停課留在分母；最後上課日以前停課沒補的，預設不收（擁有者定案⑩）。
+ * 原本要付的照帳單開立當時算：開完帳才收班的，結束日用原本的、被收班取消的那幾堂還在分母（#3459，計畫席 12-26）。
  */
 async function tuitionUsage(
   db: Queryable,
@@ -370,15 +408,16 @@ async function tuitionUsage(
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
   const from = enrollment.effective_from;
-  const to = item.billed_to ?? enrollment.effective_to;
+  const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
   const range: DateRange = {
     start: from > period.start ? from : period.start,
     end: to && to < period.end ? to : period.end,
   };
   const basis: ProrationBasis = enrollment.proration_basis === 'days' ? 'days' : 'sessions';
   // 要付的以報名本來的結束日為上限：已經過了結束日才來辦退班，不能比原本要付的還多（審核席 12-26）
-  const capped = to !== null && to < lastDay;
-  const stopDay = capped ? to : lastDay;
+  const served = earliest(to, enrollment.run_end);
+  const capped = served !== null && served < lastDay;
+  const stopDay = capped ? served : lastDay;
   const stopUntil = capped ? enrollment.last_day_until : lastDayUntil;
   if (basis === 'sessions') {
     const rows =
@@ -390,9 +429,21 @@ async function tuitionUsage(
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
     };
+    // ponytail: 調過課又被收班取消的，用原本那天判在不在結束日以前（PeriodSession 沒留調到哪天）
+    const issued = Date.parse(item.issued);
+    const billed = rows.map((s) =>
+      s.state === 'class_ended' && s.cancelledAt !== null && Date.parse(s.cancelledAt) >= issued
+        ? { ...s, state: 'held' as const, actualDate: s.originalDate }
+        : s,
+    );
     const full = sessionCounts(
-      rows,
-      { ...who, effectiveTo: to, lastDayUntil: enrollment.last_day_until },
+      billed,
+      {
+        ...who,
+        classEndDate: item.billed_class_end,
+        effectiveTo: to,
+        lastDayUntil: enrollment.last_day_until,
+      },
       period,
     ).payable;
     if (full > 0) {

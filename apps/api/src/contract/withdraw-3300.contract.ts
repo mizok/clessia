@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { applyClassEnd } from '../lib/class-end';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
@@ -262,6 +263,23 @@ run('退班結算（#3300）', () => {
     await q('delete from organizations where id = $1', [ctx.orgId]);
   });
 
+  /** 走真的收班：留快照、取消結束日之後的課 */
+  const endClass = (endDate: string) =>
+    withTx(pool!, (db) =>
+      applyClassEnd(db, {
+        orgId: ctx.orgId,
+        classId: fx.math,
+        userId: ctx.userId,
+        today: day,
+        now: '12:00:00',
+        endDate,
+        deactivate: false,
+        reason: '收班',
+        batchId: crypto.randomUUID(),
+        actorName: null,
+      }),
+    );
+
   /** 這班排四堂：20、10、5 天前與 5 天後；前兩堂來了、第三堂缺席 */
   const term = async (status = 'active') => {
     const e = await enroll(fx.math, ago(60), status);
@@ -336,6 +354,105 @@ run('退班結算（#3300）', () => {
         usedAmount: 4000,
       }),
     ]);
+  });
+
+  // 每張帳單的分母照開立當時算（計畫席 12-26，#3459）：開完帳才收班的，被取消的堂留在分母、不付
+  describe('班設了提前結束、結束前自己退班（#3459）', () => {
+    const at = (n: number) => addDaysToDateString(day, n);
+    afterEach(async () => {
+      await q('update classes set end_date = null where id = $1', [fx.math]);
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    });
+    const open = async (e: string) => {
+      const { data } = await quote(e, `?lastDay=${day}`);
+      return Object.fromEntries(
+        data.open.map((i: { id: string; usage: object; usedAmount: number }) => [
+          i.id,
+          { ...i.usage, usedAmount: i.usedAmount },
+        ]),
+      );
+    };
+
+    it('按堂：5 堂 5,000、收班取消 1 堂，上 3 堂收 3,000', async () => {
+      const e = await term();
+      await mark(fx.math, at(20), 'on_leave');
+      const id = await termBill(e, 5000);
+      await endClass(at(8));
+      expect(await open(e)).toEqual({
+        [id]: { used: 3, total: 5, unit: 'session', usedAmount: 3000 },
+      });
+    });
+
+    it('按天：這期 81 天、讀 41 天收 2,531，分母不因收班變成 49 天', async () => {
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+      const e = await term();
+      const id = await termBill(e, 5000);
+      await endClass(at(8));
+      expect(await open(e)).toEqual({
+        [id]: { used: 41, total: 81, unit: 'day', usedAmount: 2531 },
+      });
+    });
+
+    it('收班後才開的帳單：開的時候只有 4 堂 4,000，上 3 堂收 3,000', async () => {
+      const e = await term();
+      await mark(fx.math, at(20), 'on_leave');
+      await endClass(at(8));
+      const id = await termBill(e, 4000);
+      expect(await open(e)).toEqual({
+        [id]: { used: 3, total: 4, unit: 'session', usedAmount: 3000 },
+      });
+    });
+
+    it('收班後才開的帳單、按天：分母只到結束日，49 天 4,900 讀 41 天收 4,100', async () => {
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+      const e = await term();
+      await endClass(at(8));
+      const id = await termBill(e, 4900);
+      expect(await open(e)).toEqual({
+        [id]: { used: 41, total: 49, unit: 'day', usedAmount: 4100 },
+      });
+    });
+
+    it('收兩次班：每張照開立當時的堂數，6 堂 6,000 與 5 堂 5,000 上 3 堂各收 3,000', async () => {
+      const e = await term();
+      await mark(fx.math, at(20), 'on_leave');
+      await mark(fx.math, at(35), 'on_leave');
+      const first = await termBill(e, 6000);
+      await endClass(at(25));
+      const second = await termBill(e, 5000);
+      await endClass(at(8));
+      expect(await open(e)).toEqual({
+        [first]: { used: 3, total: 6, unit: 'session', usedAmount: 3000 },
+        [second]: { used: 3, total: 5, unit: 'session', usedAmount: 3000 },
+      });
+    });
+
+    it('自己本來就只報到某天：那天之後、原本就沒開進帳單的堂不進分母', async () => {
+      const e = await term();
+      await mark(fx.math, at(12), 'on_leave');
+      await mark(fx.math, at(20), 'on_leave');
+      await q('update enrollments set effective_to = $2 where id = $1', [e, at(15)]);
+      const id = await termBill(e, 5000);
+      await endClass(at(8));
+      expect(await open(e)).toEqual({
+        [id]: { used: 3, total: 5, unit: 'session', usedAmount: 3000 },
+      });
+    });
+
+    it('先開帳、再預定退班、收班把預定關掉：分母還是開帳時的 5 堂', async () => {
+      const e = await term();
+      await mark(fx.math, at(20), 'on_leave');
+      const id = await termBill(e, 5000);
+      const res = await send(`/api/enrollments/${e}/scheduled-withdrawal`, 'PUT', {
+        lastDay: at(15),
+        reason: '月底搬家',
+      });
+      expect(res.status).toBe(200);
+      await endClass(at(8));
+      expect(await open(e)).toEqual({
+        [id]: { used: 3, total: 5, unit: 'session', usedAmount: 3000 },
+      });
+    });
   });
 
   // 報名那一刻用報名建立的時間（#3480 第 3 條）：先報名、還沒開始上之前才停的那堂，算在原本要付的裡
@@ -1245,6 +1362,88 @@ run('退班結算（#3300）', () => {
         scheduledWithdrawal: null,
       });
       expect(await quote(e)).toMatchObject({ status: 400, error: 'closed' });
+    });
+
+    // 計畫席 12-26（#3459）：自己先退班的不算跟班一起結束，班結束後照樣在這裡算帳，不回 class-ended
+    it('班先設好結束日、預定退班先到期：班結束後才算帳也照常算，5 堂上 4 堂收 4,000', async () => {
+      const e = await term();
+      await mark(fx.math, addDaysToDateString(day, 20), 'on_leave');
+      const id = await termBill(e, 5000);
+      const classEnd = addDaysToDateString(day, 8);
+      try {
+        // 走真的收班：留快照、取消 20 天後那堂
+        expect(await endClass(classEnd)).toMatchObject({
+          preview: { ending: [{ enrollmentId: e }], sessions: { count: 1 } },
+        });
+        expect(await schedule(e)).toMatchObject({ status: 200 });
+        await runDue(AFTER);
+
+        vi.useFakeTimers({
+          toFake: ['Date'],
+          now: new Date(`${addDaysToDateString(day, 10)}T12:00:00+08:00`),
+        });
+        const r = await quote(e);
+        expect(r).toMatchObject({
+          status: 200,
+          data: { lastDay: LAST, scheduled: { due: true } },
+        });
+        expect(r.data.open).toEqual([
+          expect.objectContaining({
+            id,
+            usage: { used: 4, total: 5, unit: 'session' },
+            usedAmount: 4000,
+          }),
+        ]);
+        expect(
+          await withdraw(e, {
+            lastDay: LAST,
+            invoices: [{ id, choice: 'used', charge: 4000 }],
+            cancelMeals: [],
+          }),
+        ).toMatchObject({ status: 200, data: { due: 4000 } });
+        expect((await invoiceOf(id)).total).toBe(4000);
+      } finally {
+        await q('update classes set end_date = null where id = $1', [fx.math]);
+      }
+    });
+
+    it('按天、班結束後才算帳：選到班結束之後那天，也只算到結束日（49／81 天＝3,025）', async () => {
+      const e = await term();
+      const id = await termBill(e, 5000);
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+      try {
+        await endClass(addDaysToDateString(day, 8));
+        expect(await schedule(e)).toMatchObject({ status: 200 });
+        await runDue(AFTER);
+        const later = addDaysToDateString(day, 10);
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${later}T12:00:00+08:00`) });
+        const r = await quote(e, `?lastDay=${later}`);
+        expect(r.data.open).toEqual([
+          expect.objectContaining({
+            id,
+            usage: { used: 49, total: 81, unit: 'day' },
+            usedAmount: 3025,
+          }),
+        ]);
+      } finally {
+        await q('update classes set end_date = null where id = $1', [fx.math]);
+        await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+      }
+    });
+
+    it('沒有收班快照的預定到期：原本的結束日留著，不會被清空（#3469 重開會改它）', async () => {
+      const e = await term();
+      const until = addDaysToDateString(day, 30);
+      await q('update enrollments set effective_to = $2 where id = $1', [e, until]);
+      await schedule(e);
+      await runDue(AFTER);
+      expect(await statusOf('enrollments', e)).toBe('withdrawal');
+      expect(
+        await q(
+          'select prior_effective_to::text as d from enrollment_withdrawal_plans where enrollment_id = $1',
+          [e],
+        ),
+      ).toEqual([{ d: until }]);
     });
 
     it('排程正要退班時剛好把日期往後改：照新的日期，不退', async () => {

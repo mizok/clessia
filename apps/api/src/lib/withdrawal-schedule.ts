@@ -9,6 +9,8 @@ import {
   lockForWithdrawal,
   planSettlement,
   readEnrollment,
+  SNAPSHOT_CLOSED_PLAN,
+  SNAPSHOT_ORIGINAL_END,
   type SettlementError,
 } from './withdraw-settlement';
 
@@ -17,6 +19,8 @@ import {
  *
  * 預定期間 `enrollments.effective_to` 就寫成那天，所以名單、請假、機台、開帳都不用另外認得「預定」；
  * 原本的結束日留在 `enrollment_withdrawal_plans.prior_effective_to`，取消時還原。
+ * 班先收班（結束日收短）、預定才到期的：到期退班時改寫成收班前原本的結束日（從收班快照搬來，快照同時刪掉）。
+ * 那時預定已經不能取消，這欄只剩算帳用：帳單的分母照開立當時算（#3459，計畫席 12-26）。
  */
 
 interface PlanKey {
@@ -169,6 +173,14 @@ export async function runDueWithdrawals(
         and ($2::uuid[] is null or e.org_id = any($2))
       returning w.id as plan_id, e.id as enrollment_id, e.org_id, c.campus_id, e.student_id,
                 s.name as student_name, c.name as class_name, w.last_day::text as last_day),
+     original as (select x.enrollment_id, ${SNAPSHOT_ORIGINAL_END} as day
+                    from public.enrollment_end_snapshots x
+                    join due on due.enrollment_id = x.enrollment_id and due.org_id = x.org_id
+                    ${SNAPSHOT_CLOSED_PLAN}),
+     -- 收班前原本的結束日搬到這筆預定上，算帳時的分母要用（檔頭）
+     kept as (update public.enrollment_withdrawal_plans w set prior_effective_to = o.day
+                from due join original o on o.enrollment_id = due.enrollment_id
+               where w.id = due.plan_id),
      -- 自己退班的不算跟班一起結束，收班快照跟著刪（同 settleInTx，#3459）
      dropped as (delete from public.enrollment_end_snapshots x using due
                   where x.org_id = due.org_id and x.enrollment_id = due.enrollment_id)
