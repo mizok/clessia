@@ -549,6 +549,12 @@ describe('ClassDetailPage', () => {
       expect(t.text('class-ending-line')).toBe('這班 1/8 結束，還有 12 位在班');
       expect(t.text('extend-end-date')).toBe('延長結束日');
       expect(t.text('notify-ending-parents')).toBe('通知家長');
+      // 「延長結束日」打開編輯班級
+      const edit = vi
+        .spyOn(t.f.componentInstance as unknown as { openEditClass(): void }, 'openEditClass')
+        .mockImplementation(() => undefined);
+      t.q('extend-end-date')!.click();
+      expect(edit).toHaveBeenCalledTimes(1);
 
       for (const end of ['2027-01-09', '2026-12-24']) {
         const u = await setup(end);
@@ -600,7 +606,8 @@ describe('ClassDetailPage', () => {
       expect(messageAdd).toHaveBeenCalledWith(
         expect.objectContaining({ severity: 'error', detail: '這班沒有家長帳號可以通知' }),
       );
-      expect(t.q('notify-ending-parents')).not.toBeNull();
+      // 失敗後鈕不鎖，可以再按
+      expect((t.q('notify-ending-parents') as HTMLButtonElement).disabled).toBe(false);
 
       messageAdd.mockClear();
       t.notifyEndingParents.mockReturnValueOnce(

@@ -80,7 +80,7 @@ tags: [rules, billing, payments, invoices]
   開帳預覽一班一行提醒「國三衝刺班 1/30 結束，1 月只上 2 堂（3 位）」，要少收由行政開完到帳單加「折扣」。
 - 沒設結束日的班照舊；餐費不受這條影響（跟著便當紀錄走，R13）。
 - 判斷在 `lib/billing-run.ts` 的 `planTuitionItems`（不開）與 `classEndsWithin`（預覽提醒）；預覽與開帳共用 `planRun`，不會一邊列一邊開。
-- **結束前 14 天提醒行政**（#3362）：班級所在分校、有 `manage_courses` 的管理員收一則站內通知（班名、結束日、在班人數），點進班級頁可以延長結束日或按「通知家長」；家長不自動收到。按了才發的那則家長通知會跳到手機、可以在設定頁關（`PUSH_MATRIX`，計畫席 12-26：是告知不是停課）。細節見 [[specs/sitemap/admin/courses-courseId-classes-classId]] §2a。
+- **結束前 14 天提醒行政**（#3362，停用的班不提醒、不能通知家長）：班級所在分校、有 `manage_courses` 的管理員收一則站內通知（班名、結束日、在班人數），點進班級頁可以延長結束日或按「通知家長」；家長不自動收到。按了才發的那則家長通知會跳到手機、可以在設定頁關（`PUSH_MATRIX`，計畫席 12-26：是告知不是停課）。細節見 [[specs/sitemap/admin/courses-courseId-classes-classId]] §2a。
 
 ## 4. 帳單與收款：一對多
 

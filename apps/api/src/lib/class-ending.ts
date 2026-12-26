@@ -136,6 +136,7 @@ interface ClassRow {
   id: string;
   name: string;
   end_date: string | null;
+  is_active: boolean;
 }
 
 interface RosterRow {
@@ -151,7 +152,7 @@ interface RosterRow {
 async function loadClass(supabase: SupabaseClient, orgId: string, classId: string) {
   const { data, error } = await supabase
     .from('classes')
-    .select('id, name, end_date')
+    .select('id, name, end_date, is_active')
     .eq('id', classId)
     .eq('org_id', orgId)
     .maybeSingle();
@@ -206,7 +207,7 @@ export interface ClassEndingStatus {
   readonly parentsNotifiedOn: string | null;
 }
 
-/** 班級頁的提示要的資料；不在 14 天窗內（或班不存在）回 null */
+/** 班級頁的提示要的資料；不在 14 天窗內、班停用了（跟排程一致）或班不存在回 null */
 export async function classEndingStatus(
   supabase: SupabaseClient,
   orgId: string,
@@ -214,7 +215,7 @@ export async function classEndingStatus(
   today: string,
 ): Promise<ClassEndingStatus | null> {
   const cls = await loadClass(supabase, orgId, classId);
-  if (!cls || !isEndingSoon(cls.end_date, today)) return null;
+  if (!cls?.is_active || !isEndingSoon(cls.end_date, today)) return null;
   const endDate = cls.end_date!;
   const [roster, notifiedOn] = await Promise.all([
     loadRoster(supabase, orgId, classId, today),
@@ -229,6 +230,8 @@ export async function classEndingStatus(
 
 export type NotifyEndingOutcome =
   | { readonly kind: 'not-found' }
+  /** 停用的班走停課通知（#3365），不再發「M/D 結束」（計畫席 12-26） */
+  | { readonly kind: 'inactive' }
   | { readonly kind: 'not-ending' }
   | { readonly kind: 'already'; readonly notifiedOn: string }
   | { readonly kind: 'no-parents' }
@@ -246,6 +249,7 @@ export async function notifyClassEndingParents(
 ): Promise<NotifyEndingOutcome> {
   const cls = await loadClass(supabase, orgId, classId);
   if (!cls) return { kind: 'not-found' };
+  if (!cls.is_active) return { kind: 'inactive' };
   if (!isEndingSoon(cls.end_date, today)) return { kind: 'not-ending' };
   const endDate = cls.end_date!;
   const key = parentKey(classId, endDate);

@@ -63,7 +63,12 @@ describe('POST /api/classes/{id}/notify-ending-parents（#3362）', () => {
     expect(await res.json()).toEqual({ data: { endDate: '2027-01-08', parents: 4 } });
     expect(notify).toHaveBeenCalledWith(expect.anything(), 'org-1', CLASS, expect.any(String));
     await new Promise((r) => setTimeout(r, 0));
-    expect(inserts.filter((i) => i.table === 'audit_logs')).toHaveLength(1);
+    expect(inserts.filter((i) => i.table === 'audit_logs')).toEqual([
+      {
+        table: 'audit_logs',
+        row: expect.objectContaining({ action: 'notify_ending_parents' }),
+      },
+    ]);
   });
 
   it('同一個結束日第二次：409 ALREADY_SENT，寫「已於 M/D 通知」並帶日期', async () => {
@@ -80,6 +85,7 @@ describe('POST /api/classes/{id}/notify-ending-parents（#3362）', () => {
   it.each([
     ['no-parents', 422, 'NO_PARENTS', '這班沒有家長帳號可以通知'],
     ['not-ending', 422, 'NOT_ENDING_SOON', '這班不是 14 天內結束'],
+    ['inactive', 422, 'CLASS_INACTIVE', '這班已停用，不能通知家長'],
     ['not-found', 404, 'NOT_FOUND', '班級不存在'],
   ] as const)('%s → %i %s', async (kind, code, errCode, error) => {
     notify.mockResolvedValue({ kind } as never);

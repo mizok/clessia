@@ -3811,7 +3811,8 @@ app.openapi(
         },
       },
       422: {
-        description: '不在結束前 14 天內（NOT_ENDING_SOON），或沒有家長帳號（NO_PARENTS）',
+        description:
+          '不在結束前 14 天內（NOT_ENDING_SOON）、班已停用（CLASS_INACTIVE），或沒有家長帳號（NO_PARENTS）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -3828,6 +3829,8 @@ app.openapi(
     switch (out.kind) {
       case 'not-found':
         return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+      case 'inactive':
+        return c.json({ error: '這班已停用，不能通知家長', code: 'CLASS_INACTIVE' }, 422);
       case 'not-ending':
         return c.json({ error: '這班不是 14 天內結束', code: 'NOT_ENDING_SOON' }, 422);
       case 'no-parents':
