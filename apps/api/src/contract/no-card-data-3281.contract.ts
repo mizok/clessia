@@ -188,7 +188,8 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     return (await res.json()) as T;
   };
   /** 四個地方各自怎麼說 `day` 這天 */
-  const everywhere = async () => {
+  /** `listed: false`＝已經退班，家長繳費頁不一定還列這個班；有列就要一樣 */
+  const everywhere = async ({ listed = true } = {}) => {
     const pack = await get<{ summary: { deducted: number; remaining: number } }>(
       `/api/session-packs?enrollmentId=${fx.enrollment}`,
     );
@@ -197,7 +198,8 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       `/api/me/billing?childId=${fx.kid}`,
       [fx.kid],
     );
-    expect(bill.meta.lines.map((l) => l.remaining)).toEqual([pack.summary.remaining]);
+    const remaining = bill.meta.lines.map((l) => l.remaining);
+    if (listed || remaining.length > 0) expect(remaining).toEqual([pack.summary.remaining]);
     const page = await get<{ days: Array<{ state: string }> }>(
       `/api/students/${fx.kid}/attendance-days?from=${day}&to=${day}`,
     );
@@ -305,6 +307,53 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect(await deducted()).toBe(0);
     await setStatus('cancelled');
     expect(await deducted()).toBe(1);
+  });
+
+  it('退班當天「不上了」：那之後才開始的堂不扣、不提醒補登；之前開始的照扣（#3277）', async () => {
+    const leftAt = (until: string | null) =>
+      q(
+        `update enrollments set status = 'withdrawal', effective_to = $2, last_day_until = $3
+          where id = $1`,
+        [fx.enrollment, day, until],
+      );
+    await mark(fx.mate, 'present');
+    try {
+      await leftAt('17:00');
+      expect((await everywhere({ listed: false })).remind).toEqual([]);
+      await leftAt('18:30');
+      expect((await everywhere({ listed: false })).remind).toEqual([`${day} 本校`]);
+      await card(fx.campus);
+      expect((await everywhere({ listed: false })).deducted).toBe(1);
+      await leftAt('17:00');
+      expect((await everywhere({ listed: false })).deducted).toBe(0);
+    } finally {
+      await q(
+        `update enrollments set status = 'active', effective_to = null, last_day_until = null
+          where id = $1`,
+        [fx.enrollment],
+      );
+    }
+  });
+
+  it('只請某一堂的假：蓋到這堂不扣，請的是別堂照扣', async () => {
+    await card(fx.campus);
+    const next = await addSession(addDaysToDateString(day, 1));
+    const leave = await one(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by_role, submitted_by)
+       values ($1, $2, $3, $4, 'admin', $5)`,
+      [ctx.orgId, fx.kid, day, addDaysToDateString(day, 1), ctx.userId],
+    );
+    const bind = async (id: string) => {
+      await q('delete from leave_request_sessions where leave_request_id = $1', [leave]);
+      await q(
+        'insert into leave_request_sessions (org_id, leave_request_id, session_id) values ($1, $2, $3)',
+        [ctx.orgId, leave, id],
+      );
+    };
+    await bind(next);
+    expect((await everywhere()).deducted).toBe(1);
+    await bind(sessionId);
+    expect((await everywhere()).deducted).toBe(0);
   });
 
   it('同班同學請假、他沒請假 → 他照扣一堂；同學的假單不會抵到他', async () => {

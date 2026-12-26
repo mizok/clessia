@@ -49,6 +49,11 @@ import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
 import { openClassEnd } from '../class-end-dialog/open-class-end';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import {
+  FINISH_TODAY,
+  withdrawChoice,
+  withdrawFailure,
+} from '../../enrollments/withdraw-choice.util';
 
 @Component({
   selector: 'app-class-detail',
@@ -536,9 +541,14 @@ export class ClassDetailPage implements OnInit {
     );
   }
 
-  protected changeStatus(enrollment: Enrollment, status: EnrollmentStatus, notes?: string): void {
+  protected changeStatus(
+    enrollment: Enrollment,
+    status: EnrollmentStatus,
+    notes?: string,
+    finishToday?: boolean,
+  ): void {
     this.enrollmentsService
-      .updateStatus(enrollment.id, status, notes)
+      .updateStatus(enrollment.id, status, notes, finishToday)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
@@ -549,8 +559,12 @@ export class ClassDetailPage implements OnInit {
           });
           this.loadEnrollments({ rows: true });
         },
-        error: () => {
-          this.messageService.add({ severity: 'error', summary: '更新失敗', detail: '請稍後再試' });
+        error: (err: unknown) => {
+          this.messageService.add({
+            severity: 'error',
+            summary: '更新失敗',
+            detail: withdrawFailure(err),
+          });
         },
       });
   }
@@ -569,7 +583,23 @@ export class ClassDetailPage implements OnInit {
     );
   }
 
+  /** 先問伺服器今天還有沒有沒開始的課，有才多一題（#3277） */
   private confirmWithdrawal(enrollment: Enrollment): void {
+    this.enrollmentsService
+      .withdrawalToday(enrollment.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => this.openWithdrawal(enrollment, data.upcoming),
+        error: () =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '沒有讀到今天的課',
+            detail: '可能是連線問題，請再按一次退班',
+          }),
+      });
+  }
+
+  private openWithdrawal(enrollment: Enrollment, upcoming: readonly string[]): void {
     this.openConfirmDialog(
       '退班',
       {
@@ -578,8 +608,10 @@ export class ClassDetailPage implements OnInit {
         rejectLabel: '取消',
         acceptSeverity: 'danger',
         requireNotes: true,
+        choice: withdrawChoice(upcoming),
       },
-      (notes) => this.changeStatus(enrollment, 'withdrawal', notes),
+      (notes, choice) =>
+        this.changeStatus(enrollment, 'withdrawal', notes, choice === FINISH_TODAY),
     );
   }
 
@@ -626,7 +658,7 @@ export class ClassDetailPage implements OnInit {
   private openConfirmDialog(
     header: string,
     data: ConfirmDialogData,
-    onAccept: (notes?: string) => void,
+    onAccept: (notes?: string, choice?: string) => void,
   ): void {
     const ref = this.dialogService.open(ConfirmDialogComponent, {
       header,
@@ -637,7 +669,9 @@ export class ClassDetailPage implements OnInit {
       data,
     });
     ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
-      if (result) onAccept(typeof result === 'object' ? result.notes : undefined);
+      if (!result) return;
+      if (typeof result === 'object') onAccept(result.notes, result.choice);
+      else onAccept();
     });
   }
 

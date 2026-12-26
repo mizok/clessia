@@ -489,12 +489,13 @@ async function onRoster(
   session: { id?: string | null; class_id?: string | null } | undefined,
   studentId: string,
   eventDate: string,
+  startTime: string | null | undefined,
 ): Promise<{ onRoster: boolean; error: { message: string } | null }> {
   const classId = session?.class_id;
   const { data, error } = classId
     ? await supabase
         .from('enrollments')
-        .select('effective_from, effective_to')
+        .select('effective_from, effective_to, last_day_until')
         .eq('org_id', orgId)
         .eq('class_id', classId)
         .eq('student_id', studentId)
@@ -503,11 +504,20 @@ async function onRoster(
     : { data: [], error: null };
   if (error) return { onRoster: false, error };
   const enrolled = (
-    (data ?? []) as Array<{ effective_from: string; effective_to: string | null }>
+    (data ?? []) as Array<{
+      effective_from: string;
+      effective_to: string | null;
+      last_day_until: string | null;
+    }>
   ).some((row) =>
     isEnrolledOn(
-      { effectiveFrom: row.effective_from, effectiveTo: row.effective_to ?? null },
+      {
+        effectiveFrom: row.effective_from,
+        effectiveTo: row.effective_to ?? null,
+        lastDayUntil: row.last_day_until,
+      },
       eventDate,
+      startTime,
     ),
   );
   if (enrolled) return { onRoster: true, error: null };
@@ -544,11 +554,12 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('event_date, campus_id, sessions(id, class_id, status)')
+      .select('event_date, start_time, campus_id, sessions(id, class_id, status)')
       .eq('id', body.eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<{
       event_date: string;
+      start_time: string | null;
       campus_id: string | null;
       sessions:
         | { id: string; class_id: string | null; status: string }
@@ -586,6 +597,7 @@ app.openapi(
       toSessionRows(ev.sessions)[0],
       body.studentId,
       ev.event_date,
+      ev.start_time,
     );
     if (roster.error) return c.json({ error: '讀取名單失敗', message: roster.error.message }, 500);
     if (!roster.onRoster) {
@@ -768,7 +780,7 @@ app.openapi(
 
     const { data: validEnrollments } = await supabase
       .from('enrollments')
-      .select('student_id')
+      .select('student_id, effective_from, effective_to, last_day_until')
       .eq('class_id', classId)
       // 跟名單 GET 同一個前提（#953，session-roster.ts 的 ENROLLED_STATUSES）：active＋withdrawal，
       // 退班靠 effective_to 收尾。結束日是 null 只放 active —— 退班沒有結束日＝資料不一致，fail-closed
@@ -777,7 +789,19 @@ app.openapi(
       .or(`and(status.eq.active,effective_to.is.null),effective_to.gte.${eventDate}`);
 
     const validIds = new Set(
-      ((validEnrollments ?? []) as Array<{ student_id: string }>).map((e) => e.student_id),
+      ((validEnrollments ?? []) as unknown as RosterEnrollmentRow[])
+        .filter((e) =>
+          isEnrolledOn(
+            {
+              effectiveFrom: e.effective_from,
+              effectiveTo: e.effective_to,
+              lastDayUntil: e.last_day_until,
+            },
+            eventDate,
+            ev.start_time,
+          ),
+        )
+        .map((e) => e.student_id),
     );
     // 試聽生（④）：名單上有、可以點出席／缺席；不能請假（裁定 2），也不在下面補寫請假的範圍
     const trialResult = await trialStudentsOfSession(supabase, orgId, ev.sessions?.[0]?.id);
@@ -1383,7 +1407,7 @@ app.openapi(
       supabase
         .from('enrollments')
         .select(
-          'class_id, effective_from, effective_to, classes!inner(name, campus_id, campuses(name))',
+          'class_id, effective_from, effective_to, last_day_until, classes!inner(name, campus_id, campuses(name))',
         )
         .eq('org_id', orgId)
         .eq('student_id', studentId)
@@ -1405,6 +1429,7 @@ app.openapi(
       campusName: crossCampus ? (row['classes']?.campuses?.name ?? null) : null,
       effectiveFrom: row['effective_from'] as string,
       effectiveTo: (row['effective_to'] as string | null) ?? null,
+      lastDayUntil: row['last_day_until'] ?? null,
     }));
     const trials = withTrial
       ? await trialSessionsOfStudentOn(supabase, orgId, studentId, date)
@@ -1546,7 +1571,7 @@ app.openapi(
     const { data: classEnrollments } = await supabase
       .from('enrollments')
       .select(
-        'student_id, effective_from, effective_to, students(name, grade, schools(id, name, short_name))',
+        'student_id, effective_from, effective_to, last_day_until, students(name, grade, schools(id, name, short_name))',
       )
       .eq('class_id', classId)
       .in('status', ENROLLED_STATUSES)
@@ -1557,8 +1582,13 @@ app.openapi(
         ((classEnrollments ?? []) as unknown as RosterEnrollmentRow[])
           .filter((row) =>
             isEnrolledOn(
-              { effectiveFrom: row.effective_from, effectiveTo: row.effective_to ?? null },
+              {
+                effectiveFrom: row.effective_from,
+                effectiveTo: row.effective_to ?? null,
+                lastDayUntil: row.last_day_until,
+              },
               eventDate,
+              ev.start_time,
             ),
           )
           .map((row) => [row.student_id, row]),
@@ -1781,7 +1811,7 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, campus_id, sessions(id, class_id, status)')
+      .select('id, event_date, start_time, campus_id, sessions(id, class_id, status)')
       .eq('id', eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<EventForCheckin>;
@@ -1818,6 +1848,7 @@ app.openapi(
       toSessionRows(ev.sessions)[0],
       studentId,
       eventDate,
+      ev.start_time,
     );
     // 讀失敗不是「不在籍」—— 回 404 會讓老師以為這個學生不在這班
     if (roster.error) return c.json({ error: '讀取名單失敗', message: roster.error.message }, 500);

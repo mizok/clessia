@@ -6,7 +6,7 @@ import { inChunks } from './in-chunks';
 import { leaveCoversSession, toLeaveWindow, type LeaveWindow } from './leave-covers-session';
 import { revertLeaveAttendance, writeLeaveAttendance } from './leave-write';
 import { hasSessionEndedByNow } from './session-end-time';
-import { ENROLLED_STATUS_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
@@ -153,9 +153,7 @@ export async function recalcLeaveAttendance(
               '[]'::json) as leave_request_sessions
        from public.sessions s
        join public.enrollments e
-         on e.org_id = $1::uuid and e.class_id = s.class_id and ${ENROLLED_STATUS_SQL}
-        and e.effective_from <= s.session_date
-        and (e.effective_to is null or e.effective_to >= s.session_date)
+         on e.org_id = $1::uuid and e.class_id = s.class_id and ${ENROLLED_ON_SESSION_SQL}
        join public.leave_requests l
          on l.org_id = $1::uuid and l.student_id = e.student_id
         and l.start_date <= s.session_date and l.end_date >= s.session_date

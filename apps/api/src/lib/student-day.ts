@@ -19,6 +19,7 @@ export interface StudentDayEnrollment {
   campusName: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
+  lastDayUntil?: string | null;
 }
 
 export interface StudentDaySessionRow {
@@ -76,12 +77,12 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
   const campusNameById = new Map(input.enrollments.map((e) => [e.classId, e.campusName]));
   const classNameById = new Map(input.enrollments.map((e) => [e.classId, e.className]));
   const campusByClass = new Map(input.enrollments.map((e) => [e.classId, e.campusId]));
-  const enrolledOn = (classId: string, date: string) =>
-    input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date));
+  const enrolledOn = (classId: string, date: string, startTime: string | null) =>
+    input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date, startTime));
 
   const statusByEvent = new Map(input.records.map((r) => [r.eventId, r.status]));
 
-  const enrolled = input.sessions.filter((s) => enrolledOn(s.classId, input.date));
+  const enrolled = input.sessions.filter((s) => enrolledOn(s.classId, input.date, s.startTime));
   const enrolledIds = new Set(enrolled.map((s) => s.sessionId));
   const sessions = [
     ...enrolled.map((s) => ({
@@ -120,7 +121,9 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
 
   const next =
     sessions.length === 0
-      ? input.upcoming.find((u) => u.status !== 'cancelled' && enrolledOn(u.classId, u.date))
+      ? input.upcoming.find(
+          (u) => u.status !== 'cancelled' && enrolledOn(u.classId, u.date, u.startTime),
+        )
       : undefined;
 
   return {

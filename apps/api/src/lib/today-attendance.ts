@@ -1,4 +1,4 @@
-import { ENROLLED_STATUS_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
@@ -110,13 +110,11 @@ select json_build_object(
     join public.students st on st.id = e.student_id and st.org_id = $1 and st.is_active
     join public.classes c on c.id = e.class_id and c.org_id = $1
     where e.org_id = $1
-      and ${ENROLLED_STATUS_SQL}
-      and e.effective_from <= $2::date
-      and (e.effective_to is null or e.effective_to >= $2::date)
       and exists (
         select 1 from public.sessions s
         where s.class_id = e.class_id and s.org_id = $1
           and s.session_date = $2::date and s.status <> 'cancelled'
+          and ${ENROLLED_ON_SESSION_SQL}
       )
       and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
       and ($4::uuid[] is null or e.class_id = any($4::uuid[]))
@@ -189,7 +187,7 @@ export async function loadDailyAttendance(
   const held = sessions.filter((session) => session.status !== 'cancelled');
   if (held.length === 0) return { expected: [], arrived: [], onLeave: [] };
 
-  // 在籍條件**與點名名單同源**（`ENROLLED_STATUS_SQL` + 生效區間涵蓋當天，#3217）——
+  // 在籍條件**與點名名單同源**（`ENROLLED_ON_SESSION_SQL`，#3217）——
   // #178 已經在 daily-checkins.ts 建立這個先例，照抄不另立一份。
   // 兩邊條件不一致會生出「有出勤紀錄但名單上沒這個人」的鬼影。
   // **一支 pg SQL 回原料**（#1595 P2 ①）：在籍、打卡、請假原本是三支 PostgREST（在籍與打卡還要翻頁，

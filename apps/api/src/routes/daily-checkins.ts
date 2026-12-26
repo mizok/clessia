@@ -14,11 +14,12 @@ import {
   studentWriteScope,
   type WriteScope,
 } from '../lib/campus-write-guard';
+import { trialSessionsOfStudentOn } from '../lib/trial-roster';
+import { isCardBlockedOn } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { resolveAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { normalizeCardCode } from '../lib/checkin-cards';
-import { trialSessionsOfStudentOn } from '../lib/trial-roster';
 
 const DailyCheckinSchema = z
   .object({
@@ -141,7 +142,10 @@ app.openapi(
         description:
           'studentId 與 cardCode 要剛好給一個、掃碼不能帶堂次（BAD_REQUEST）／未來的日期（FUTURE_DATE）',
       },
-      403: { description: '沒有這個分校的權限，或已超過補登期限' },
+      403: {
+        description:
+          '沒有這個分校的權限、已超過補登期限，或在這個分校只剩退班、停權的報名（CARD_BLOCKED）',
+      },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
       409: {
         description:
@@ -262,6 +266,37 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
+    // 退班、停權的人不收卡（擁有者 R15、R38，#3277）：不寫到班、不通知家長，請他洽櫃檯。
+    // 只看這個分校；還有別班（在讀、待繳費、還沒開課都算）或當天有試聽就照收。
+    // 只擋掃碼：櫃台在名單上標到班是人認得他，不擋
+    if (scanned) {
+      const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
+      let enrollmentQuery = supabase
+        .from('enrollments')
+        .select('status, effective_to, last_day_until, classes!inner(campus_id)')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId);
+      if (campusIds) {
+        enrollmentQuery = enrollmentQuery.in('classes.campus_id', [...campusIds]);
+      }
+      const { data: enrolled, error: enrolledError } = await enrollmentQuery;
+      if (enrolledError) {
+        return c.json({ error: '讀取報名失敗', message: enrolledError.message }, 500);
+      }
+      if (isCardBlockedOn(enrolled ?? [], body.checkinDate)) {
+        const trials = await trialSessionsOfStudentOn(supabase, orgId, studentId, body.checkinDate);
+        if (trials.error) {
+          return c.json({ error: '讀取試聽失敗', message: trials.error.message }, 500);
+        }
+        const hasTrial = trials.data.some(
+          (t) => !isCancelledSession(t) && (!campusIds || campusIds.includes(t.campusId ?? '')),
+        );
+        if (!hasTrial) {
+          return c.json({ error: '這張卡目前不能刷，請洽櫃檯', code: 'CARD_BLOCKED' }, 403);
+        }
+      }
+    }
+
     // 0. 點名方式（#1099）。**在任何寫入之前讀** —— 讀不到就不知道該不該替課堂寫出勤，
     //    停在這裡比「到班寫了、課堂出勤猜一個」好。只有分校一層（12-05）：打卡帶了分校看那間；
     //    沒帶（行政掃碼站）就讀全機構的分校，逐堂看課堂所在分校。
@@ -335,6 +370,8 @@ app.openapi(
     // 確認資訊（#1127）。課堂讀 `sessions` 不讀 `events`：events 是讀取時才補建的，
     // 當天還沒人開過課表時它不存在。分校條件跟寫出勤同一組（指名分校，或呼叫者的範圍）。
     const enrolledClassIds = enrolledClassIdsOn(enrollmentRows, body.checkinDate);
+    const enrolledFor = (row: Record<string, any>) =>
+      enrolledClassIdsOn(enrollmentRows, body.checkinDate, row['start_time'] as string | null);
     const trialIds = new Set(trialSessions.map((t) => t.sessionId));
     const classIds = [...new Set([...enrolledClassIds, ...trialSessions.map((t) => t.classId)])];
     const confirmationScope = body.campusId ? [body.campusId] : getCampusScope(c);
@@ -361,8 +398,8 @@ app.openapi(
     const liveSessions = ((sessionRows ?? []) as Array<Record<string, any>>).filter(
       (row) =>
         !isCancelledSession(row) &&
-        // 只試聽的班，同一天的別堂不是他的課
-        (enrolledClassIds.has(row['class_id'] as string) || trialIds.has(row['id'] as string)),
+        // 只試聽的班，同一天的別堂不是他的課；退班當天「不上了」的，只列他上過的那幾堂
+        (enrolledFor(row).has(row['class_id'] as string) || trialIds.has(row['id'] as string)),
     );
     // 寫完之後讀回實際紀錄 —— 畫面講「已記出席／請假」要講真的，不是猜這次寫了什麼
     const sessionEventIds = liveSessions
@@ -397,7 +434,7 @@ app.openapi(
           endTime,
           // 試聽不能請假（specs/admin/enrollment/trials.md 顯示第 2 點）
           onLeave:
-            enrolledClassIds.has(row['class_id'] as string) &&
+            enrolledFor(row).has(row['class_id'] as string) &&
             coveredByLeave({ sessionId, date: body.checkinDate, startTime, endTime }),
           attendance: ((eventId && statusByEvent.get(eventId)) || null) as
             'present' | 'absent' | 'on_leave' | null,
