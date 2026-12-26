@@ -3,7 +3,7 @@ title: 學生報名
 summary: 管理員直接將學生加入開課班（跳過申請流程），適用現場報名、老生加報、特殊例外。
 category: spec
 status: active
-updated: 2026-12-25
+updated: 2026-12-26
 tags: [specs, admin, enrollment]
 ---
 
@@ -112,7 +112,7 @@ tags: [specs, admin, enrollment]
 ## 費用計算邏輯
 
 - 預設依對應 Fee Template 計算應繳金額
-- 學期中加入按剩餘課堂數折算（機構預設，#2961；試算帶 `classId` 照該班課表，停課不算、補課算）
+- 學期中加入按剩餘課堂數折算（機構預設，#2961；試算帶 `classId` 照該班這期的堂，停課留在分母、報名前就停的不付，見 billing-rules 第 3 節）
 - 管理員可調整金額，但必須填寫調整原因（如折扣、優惠）
 
 ## 資料依賴

@@ -33,6 +33,7 @@ import {
   studentNamePattern,
 } from './enrollments/list-query';
 import { monthRange, prorate, type ProrationBasis } from '../lib/proration';
+import { periodSessions, sessionCounts } from '../lib/period-sessions';
 import {
   applyCampusFilter,
   filtersCampus,
@@ -2021,18 +2022,31 @@ app.openapi(
       (org as { proration_basis?: string } | null)?.proration_basis === 'days' || !body.classId
         ? 'days'
         : 'sessions';
-    let sessionDates: string[] = [];
+    // 這期的堂（#3480）：跟真的開首張帳單同一套
+    let sessions: { total: number; payable: number } | null = null;
     if (basis === 'sessions') {
-      const { data: sessions, error } = await supabase
-        .from('sessions')
-        .select('session_date')
-        .eq('org_id', orgId)
-        .eq('class_id', body.classId as string)
-        .gte('session_date', periodStart)
-        .lte('session_date', periodEnd)
-        .neq('status', 'cancelled');
-      if (error) return c.json({ error: '讀取課表失敗' }, 500);
-      sessionDates = (sessions ?? []).map((x) => (x as { session_date: string }).session_date);
+      const classId = body.classId as string;
+      const period = { start: periodStart, end: periodEnd };
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const { rows: cls } = await pool.query<{ end_date: string | null }>(
+        'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
+        [classId, orgId],
+      );
+      const list = (await periodSessions(pool, { orgId, classIds: [classId], period })).get(
+        classId,
+      );
+      sessions = sessionCounts(
+        list ?? [],
+        {
+          effectiveFrom: body.effectiveFrom,
+          effectiveTo: body.effectiveTo ?? null,
+          lastDayUntil: null,
+          createdAt: new Date().toISOString(),
+          classEndDate: cls[0]?.end_date ?? null,
+        },
+        period,
+      );
     }
 
     const { amount, note } = prorate(
@@ -2040,7 +2054,7 @@ app.openapi(
       fullAmount,
       { start: periodStart, end: periodEnd },
       { from: body.effectiveFrom, to: body.effectiveTo ?? null },
-      sessionDates,
+      sessions,
     );
 
     return c.json({ fullAmount, amount, note, periodStart, periodEnd }, 200);
