@@ -72,7 +72,7 @@ tags: [specs, admin, enrollment]
 **狀態變更規則**：
 
 - 變更為非活躍狀態（`suspended`、`withdrawal`、`void`）時，**必須填寫原因**
-- `pending_payment` 的學生在寬限期內可出現在課堂名單，標記「待繳費」
+- `pending_payment` 的學生照列在點名名單，寫「繳費前」，不算應到、不能標缺席；有來上的由行政補登（[[rules/attendance-rules]] §8）
 
 ## 報名列表管理
 
