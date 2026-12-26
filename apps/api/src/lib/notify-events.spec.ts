@@ -115,6 +115,26 @@ describe('notifyNewApplication（公開表單的申請 → 分校範圍＋manage
     ]);
   });
 
+  // #3232：分校沒有被指派的人時原本整則沒人收；總管理者（`*`、沒有教職員資料）也收不到
+  it('試聽：總管理者沒有教職員列也收到（課程所在分校沒有任何被指派的人）', async () => {
+    const db = createMultiOrgDb({
+      courses: [{ id: 'r9', org_id: A, campus_id: 'c9' }],
+      staff: [],
+      ba_user: [{ id: 'u-owner', orgId: A }],
+      user_roles: [{ user_id: 'u-owner', role: 'admin', permissions: ['*'] }],
+      staff_campuses: [],
+      notifications: [],
+    });
+    await notifyNewApplication(db.client as SupabaseClient, {
+      orgId: A,
+      applicationId: 'app-9',
+      kind: 'trial',
+      studentName: '李小華',
+      courseIds: ['r9'],
+    });
+    expect(db.rows('notifications').map((n) => n['user_id'])).toEqual(['u-owner']);
+  });
+
   // #1731：家長 App 送的申請，去重鍵跟公開表單分開；試聽一次多門課合成一則（計畫席 10-19 Q7 (b)）
   it('家長 App 送的：去重鍵 parent_request:<kind>:<id>，多筆合成一則「送出 N 門」', async () => {
     const db = seed();

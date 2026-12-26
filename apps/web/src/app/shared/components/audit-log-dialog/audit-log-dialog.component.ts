@@ -6,6 +6,7 @@ import { TabsModule } from 'primeng/tabs';
 import { AuditLogsService, type AuditLog } from '@core/audit-logs.service';
 import { DataChipComponent } from '@shared/components/status/data-chip/data-chip.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
@@ -102,6 +103,7 @@ const RESOURCE_TYPE_LABEL: Record<string, string> = {
     PagerComponent,
     TabsModule,
     LoadFailedComponent,
+    EmptyStateComponent,
   ],
   templateUrl: './audit-log-dialog.component.html',
 })
@@ -124,6 +126,8 @@ export class AuditLogDialogComponent {
   protected readonly loading = signal(false);
   /** 取數失敗。**不能沿用 `logs().length === 0`** —— 「尚無操作紀錄」在失敗時是謊話（#812） */
   protected readonly loadFailed = signal(false);
+  /** 403：沒有權限，不是連線問題（#3394） */
+  protected readonly forbidden = signal(false);
   protected readonly page = signal(1);
   protected readonly pageSize = 10;
   protected readonly total = signal(0);
@@ -198,6 +202,7 @@ export class AuditLogDialogComponent {
   protected loadPage(): void {
     this.loading.set(true);
     this.loadFailed.set(false);
+    this.forbidden.set(false);
     this.auditLogsService
       .list({
         resourceTypes: [...this.resourceTypes()],
@@ -211,8 +216,8 @@ export class AuditLogDialogComponent {
           this.loading.set(false);
         },
         // 原本只關掉 loading —— **零訊號**，44 筆紀錄的對話框變成「尚無操作紀錄」（#812）
-        error: () => {
-          this.loadFailed.set(true);
+        error: (err: { status?: number } | null) => {
+          (err?.status === 403 ? this.forbidden : this.loadFailed).set(true);
           this.loading.set(false);
         },
       });

@@ -101,6 +101,55 @@ describe('adminsForCampuses（#1693：resolveCampusScope 反過來用）', () =>
   });
 });
 
+// #3232：收件人原本只從 staff active 找——總管理者（`*`、沒有教職員資料）一則都收不到，
+// 分校沒有符合的人時就整則沒人收。改以 user_roles＋ba_user."orgId" 為準
+describe('adminsForCampuses 不依賴教職員列（#3232）', () => {
+  const db = () =>
+    memoryDb({
+      ba_user: [
+        { id: 'u-owner', orgId: A },
+        { id: 'u-bare', orgId: A },
+        { id: 'u-c1', orgId: A },
+        { id: 'u-off', orgId: A },
+        { id: 'u-owner-b', orgId: B },
+      ],
+      // 總管理者、u-bare、別 org 的總管理者都沒有教職員列
+      staff: [
+        { id: 's-c1', user_id: 'u-c1', org_id: A, status: 'active' },
+        { id: 's-off', user_id: 'u-off', org_id: A, status: 'inactive' },
+      ],
+      user_roles: [
+        { user_id: 'u-owner', role: 'admin', permissions: ['*'] },
+        { user_id: 'u-bare', role: 'admin', permissions: ['manage_students'] },
+        { user_id: 'u-c1', role: 'admin', permissions: ['manage_students'] },
+        { user_id: 'u-off', role: 'admin', permissions: ['*'] },
+        { user_id: 'u-owner-b', role: 'admin', permissions: ['*'] },
+      ],
+      staff_campuses: [
+        { staff_id: 's-c1', campus_id: 'c1' },
+        { staff_id: 's-off', campus_id: 'c1' },
+      ],
+    });
+
+  it('總管理者沒有教職員列也收到；被指派的照收；停用的、別 org 的不收', async () => {
+    expect((await adminsForCampuses(db().client, A, ['c1'])).sort()).toEqual(['u-c1', 'u-owner']);
+  });
+
+  it('分校沒有任何被指派的人：總管理者收（不會整則沒人收）', async () => {
+    expect(await adminsForCampuses(db().client, A, ['c9'])).toEqual(['u-owner']);
+  });
+
+  it('財務類：總管理者的 * 也算', async () => {
+    expect(
+      await adminsForCampuses(db().client, A, ['c1'], { permission: 'manage_finance' }),
+    ).toEqual(['u-owner']);
+  });
+
+  it('沒有教職員列的受限管理員：沒有分校指派＝範圍是空的，不收', async () => {
+    expect(await adminsForCampuses(db().client, A, ['c1', 'c9'])).not.toContain('u-bare');
+  });
+});
+
 describe('teachersForSessions（#1693：任課班的老師 ∪ 該堂上課的人）', () => {
   const db = () =>
     memoryDb({
