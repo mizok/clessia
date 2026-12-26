@@ -237,7 +237,8 @@ export async function voidInvoice(
   }
 }
 
-class BadAmounts extends Error {}
+/** 重開時某班學費不夠減那班已經少收的（#3434）；丟出去讓交易整個回滾 */
+export class BadAmounts extends Error {}
 
 const markVoided = (
   db: PoolClient,

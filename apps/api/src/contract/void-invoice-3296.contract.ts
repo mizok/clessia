@@ -279,6 +279,7 @@ run('作廢帳單（#898、#3296）', () => {
       removalBlocked: null,
       remaining: null,
       lastClassWithCard: false,
+      waived: 0,
     });
     expect(await voidIt(first)).toMatchObject({ status: 409, code: 'CHOICE_REQUIRED' });
     expect((await invoiceOf(first)).voided).toBe(false);
