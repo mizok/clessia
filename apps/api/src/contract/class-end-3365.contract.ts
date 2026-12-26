@@ -281,17 +281,18 @@ run('班級提前結束／停用（R29，#3365）', () => {
       ]) {
         await db.query(`delete from ${table} where org_id = $1`, [ctx.orgId]);
       }
-      const authCtx = await auth.$context;
-      for (const userId of users) {
-        await db.query('delete from user_roles where user_id = $1', [userId]);
-        await authCtx.internalAdapter.deleteUser(userId);
-      }
       await db.query('COMMIT');
     } catch (err) {
       await db.query('ROLLBACK');
       throw err;
     } finally {
       db.release();
+    }
+    // 帳號在交易外刪：better-auth 走自己的連線，放在交易裡會等這個交易的鎖、卡死
+    const authCtx = await auth.$context;
+    for (const userId of users) {
+      await q('delete from user_roles where user_id = $1', [userId]);
+      await authCtx.internalAdapter.deleteUser(userId);
     }
     await q('delete from organizations where id = $1', [ctx.orgId]);
   }, 120_000);
@@ -707,7 +708,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [ctx.orgId, youInv],
     );
     // 戌：買 3 堂上過 1 堂 → 還剩 2 堂；亥：買 1 堂上過 1 堂 → 不列
-    const attended = async (enrollment: string, student: string, bought: number) => {
+    const attended = async (enrollment: string, student: string, bought: number, day: number) => {
       await q("update enrollments set billing_mode = 'session_pack' where id = $1", [enrollment]);
       await q(
         'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, $3)',
@@ -716,12 +717,12 @@ run('班級提前結束／停用（R29，#3365）', () => {
       const event = await one(
         `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
          values ($1, 'session', '財務班', $2, '18:00', '19:00', $3)`,
-        [ctx.orgId, plus(-3), fx.campus],
+        [ctx.orgId, plus(day), fx.campus],
       );
       await q(
         `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
          values ($1, $2, $3, '18:00', '19:00', 'completed', 'unassigned', $4)`,
-        [ctx.orgId, klass, plus(-3), event],
+        [ctx.orgId, klass, plus(day), event],
       );
       await q(
         `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
@@ -729,9 +730,9 @@ run('班級提前結束／停用（R29，#3365）', () => {
       );
     };
     const xu = await newKid('戌');
-    await attended(await enroll(klass, xu, 'active'), xu, 3);
+    await attended(await enroll(klass, xu, 'active'), xu, 3, -3);
     const hai = await newKid('亥');
-    await attended(await enroll(klass, hai, 'active'), hai, 1);
+    await attended(await enroll(klass, hai, 'active'), hai, 1, -4);
     // 同分校、沒有 manage_finance 的管理員：收不到財務通知
     const { user: plain } = (await auth.api.createUser({
       body: {
