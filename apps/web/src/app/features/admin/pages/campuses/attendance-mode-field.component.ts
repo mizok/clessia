@@ -317,19 +317,17 @@ export class AttendanceModeFieldComponent {
               sticky: true,
             });
           }
-          this.close();
         },
         error: (err) => {
-          this.busy.set(false);
           const message = err.error?.error ?? '沒有切換成功，請再試一次';
           if (err.status !== 409) {
+            this.busy.set(false);
             this.error.set(message);
             return;
           }
           // 畫面過期：關掉、重讀現況，讓他照新的重選（留著的話，標題與按鈕可能變成反方向）
           this.rowError.set(message);
-          this.close();
-          this.load();
+          this.finish();
         },
       });
   }
@@ -351,9 +349,23 @@ export class AttendanceModeFieldComponent {
   }
 
   private done(summary: string): void {
-    this.busy.set(false);
     this.messages.add({ severity: 'success', summary });
     this.changed.emit();
-    this.load();
+    this.finish();
+  }
+
+  /**
+   * 視窗真的關完才能再按、才重讀：淡出那段時間重讀先回來的話，方向會反過來，
+   * 再按一下就把剛切好的切回去
+   */
+  private finish(): void {
+    const dialog = this.dialog().nativeElement;
+    const settle = () => {
+      this.busy.set(false);
+      this.load();
+    };
+    if (!dialog.open) return settle();
+    dialog.addEventListener('close', settle, { once: true });
+    this.close();
   }
 }

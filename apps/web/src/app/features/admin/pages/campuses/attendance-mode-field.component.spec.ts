@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { MessageService } from 'primeng/api';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { AuthService } from '@core/auth.service';
@@ -203,6 +203,49 @@ describe('分校的點名方式（#3492、#3493）', () => {
     expect(t.attendanceMode).toHaveBeenCalledTimes(2);
     expect(t.el.querySelector('[role="alert"]')!.textContent).toContain('請重新確認');
     expect(t.changed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['切換成功', of({ checkToday: false })],
+    ['畫面過期（409）', throwError(() => ({ status: 409, error: { error: '請重新確認' } }))],
+  ])('%s：視窗淡出中再按不會送第二次、也還不重讀；關完才放開', async (_name, reply) => {
+    const t = setup(DAILY);
+    const dialog = t.el.querySelector('dialog')!;
+    let faded = () => {};
+    const finished = new Promise<void>((resolve) => (faded = resolve));
+    dialog.getAnimations = () => [{ finished, effect: null } as unknown as Animation];
+    t.changeAttendanceMode.mockReturnValue(reply);
+    t.press('改成隨堂點名');
+    const submit = t.el.querySelector<HTMLButtonElement>('[data-part="mode-submit"]')!;
+    submit.click();
+    // 重讀回來就是反方向了
+    t.attendanceMode.mockReturnValue(of({ data: PER }));
+    t.fixture.detectChanges();
+    submit.click();
+    expect(dialog.open).toBe(true);
+    expect(t.changeAttendanceMode).toHaveBeenCalledTimes(1);
+    expect(t.attendanceMode).toHaveBeenCalledTimes(1);
+
+    faded();
+    await vi.waitFor(() => expect(dialog.open).toBe(false));
+    t.fixture.detectChanges();
+    expect(t.attendanceMode).toHaveBeenCalledTimes(2);
+    t.press('改成日到班');
+    expect(dialog.open).toBe(true);
+  });
+
+  it('送出中先按 X 關掉：回來後照樣重讀、按鈕放開', () => {
+    const t = setup(DAILY);
+    const reply = new Subject<{ checkToday: boolean }>();
+    t.changeAttendanceMode.mockReturnValueOnce(reply);
+    t.press('改成隨堂點名');
+    t.press('現在改成隨堂點名');
+    t.press('取消');
+    reply.next({ checkToday: false });
+    t.fixture.detectChanges();
+    expect(t.attendanceMode).toHaveBeenCalledTimes(2);
+    t.press('改成隨堂點名');
+    expect(t.el.querySelector('dialog')!.open).toBe(true);
   });
 
   it('切換當下的刷卡沒補成：提醒看今天的名單', () => {

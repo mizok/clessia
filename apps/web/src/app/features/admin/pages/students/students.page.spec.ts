@@ -219,6 +219,20 @@ describe('StudentsPage', () => {
       expect(TestBed.inject(StudentsFilterStateService).openWithoutCard).toBe(false);
     });
 
+    it('第一次進學生頁就是從「N 位還沒有卡」來的：蓋過上次離開時記住的篩選（#3492）', () => {
+      const saved = TestBed.inject(StudentsFilterStateService);
+      saved.schoolMismatch = true;
+      saved.openWithoutCard = true;
+      const other = TestBed.createComponent(StudentsPage);
+      other.componentRef.setInput('page', component.page());
+      other.detectChanges();
+      const sent = studentsServiceMock.list.mock.calls.at(-1)![0] as Record<string, unknown>;
+      expect(sent['withoutCard']).toBe(true);
+      expect(sent['schoolMismatch']).toBeUndefined();
+      expect(saved.openWithoutCard).toBe(false);
+      other.destroy();
+    });
+
     it('分頁常駐：離開期間頂欄分校被別頁換成單一間又換回全部——回來只安靜重抓那一次', () => {
       answer(open);
       component.onTabPause();
