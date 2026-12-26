@@ -395,6 +395,7 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     enrollmentId: 'e',
     className: '國二英文班',
     mode: 'monthly',
+    suspended: false,
     month: null,
     period: null,
     paid: 0,
@@ -432,6 +433,24 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
         }),
       ),
     ).toBe('國二數學班（堂數）：還剩 9 堂，買了 12 堂，已繳 6,000 元');
+  });
+
+  it('停權中的班：前面多寫「停權中」，三種繳費方式都寫（#3495）', () => {
+    const paused = (over: Partial<ParentPaidLine>) => text(line({ suspended: true, ...over }));
+    expect(paused({ mode: 'session_pack', purchased: 12, remaining: 9, paid: 6000 })).toBe(
+      '國二英文班（堂數）：停權中，還剩 9 堂，買了 12 堂，已繳 6,000 元',
+    );
+    expect(paused({ month: '2027-01', paid: 4000 })).toBe(
+      '國二英文班（月繳）：停權中，1 月已繳 4,000 元',
+    );
+    expect(
+      paused({
+        mode: 'period',
+        period: { name: '2027 上學期', startDate: '2027-02-01', endDate: '2027-06-30' },
+        paid: 15000,
+      }),
+    ).toBe('國二英文班（期繳・2027 上學期 2/1–6/30）：停權中，已繳 15,000 元');
+    expect(paused({ mode: 'period' })).toBe('國二英文班（期繳）：停權中，現在不在收費期間');
   });
 
   it('期繳但現在不在任何一期：不寫「已繳 0 元」', () => {
