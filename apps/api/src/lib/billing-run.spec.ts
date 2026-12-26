@@ -6,6 +6,7 @@ import {
   detectMealItemAnomalies,
   groupByStudent,
   planTuitionItems,
+  type TuitionCandidate,
 } from './billing-run';
 import { sessionCounts } from './period-sessions';
 
@@ -87,6 +88,26 @@ describe('planTuitionItems', () => {
       note: '依剩餘堂數折算：3 月 4 堂中上 2 堂，3,000 × 2 ÷ 4 ＝ 1,500',
       billedSessions: 2,
     });
+  });
+
+  // #3501：金額真的用到還沒排的課才標；整期全額、照天數的不標（預覽只提醒受影響的）
+  it('按堂折算用到還沒排的課：標出這班幾堂、其中幾堂；全額或按天的不標', () => {
+    const sessions = { total: 12, payable: 8, unscheduled: 8 };
+    const plan = (over: Partial<TuitionCandidate>, basis: 'sessions' | 'days') =>
+      planTuitionItems(
+        [candidate({ fullAmount: 15000, effectiveFrom: '2026-03-15', sessions, ...over })],
+        new Set(),
+        period,
+        basis,
+      )[0];
+    expect(plan({}, 'sessions')).toMatchObject({
+      amount: 10000,
+      unscheduled: { total: 12, count: 8 },
+    });
+    expect(
+      plan({ sessions: { ...sessions, payable: 12 } }, 'sessions')?.unscheduled,
+    ).toBeUndefined();
+    expect(plan({}, 'days')?.unscheduled).toBeUndefined();
   });
 
   it('沒開過的報名會被排進來', () => {

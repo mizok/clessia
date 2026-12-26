@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { insertEnrollments, lockClassSeats } from './class-seats';
-import { billableSessions, billedSessionsOf, sessionCounts } from './period-sessions';
+import { billableCounts, billableSessions, billedSessionsOf } from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 
@@ -125,12 +125,13 @@ export async function priceFirstItem(
       'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
       [input.classId, orgId],
     );
-    const list =
-      (await billableSessions(db, { orgId, classIds: [input.classId], period: range })).get(
-        input.classId,
-      ) ?? [];
-    const counts = sessionCounts(
-      list,
+    const billable = await billableSessions(db, {
+      orgId,
+      classIds: [input.classId],
+      period: range,
+    });
+    const counts = billableCounts(
+      billable.get(input.classId),
       {
         effectiveFrom: input.effectiveFrom,
         effectiveTo: input.effectiveTo,

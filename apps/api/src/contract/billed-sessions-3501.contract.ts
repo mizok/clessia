@@ -236,6 +236,26 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect(await q('select 1 from sessions where class_id = $1', [c])).toHaveLength(4);
   });
 
+  it('開帳預覽：有人的學費用到還沒排的課才列那個班，寫幾堂、其中幾堂、影響幾位；排完就不列', async () => {
+    const c = await klass(SEP);
+    await reading(c, '2026-10-01');
+    await reading(c, '2026-10-12');
+    await reading(c, '2026-09-07'); // 整期在讀：全額，不受堂數影響，不算
+    await reading(await klass(SEP), '2026-09-07'); // 全班都整期 → 不列
+    const runPreview = async () => {
+      const res = await post('/api/billing-runs/preview', { billingPeriodId: fx.period });
+      expect(res.status).toBe(200);
+      return res.body['unscheduledClasses'];
+    };
+    expect(await runPreview()).toEqual([
+      { classId: c, className: expect.any(String), sessions: 12, unscheduled: 8, enrollments: 2 },
+    ]);
+    for (const d of ['10-05', '10-12', '10-19', '10-26', '11-02', '11-09', '11-16', '11-23']) {
+      await session(c, `2026-${d}`);
+    }
+    expect(await runPreview()).toEqual([]);
+  });
+
   it('只排到 9/14：9/15 插班 12 堂中 10 堂＝12,500、10/1 插班 12 堂中 8 堂＝10,000', async () => {
     const c = await klass(SEP.slice(0, 2));
     expect((await preview(c, '2026-09-15')).amount).toBe(12500);

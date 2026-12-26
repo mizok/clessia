@@ -12,7 +12,7 @@
  * 蓋章式的附帶好處是 meal-rules 明講的：**遲補的舊餐記錄下次自動撈進、不會重複收**。
  */
 
-import { billedSessionsOf } from './period-sessions';
+import { billedSessionsOf, type BillableCounts } from './period-sessions';
 import { prorate, type DateRange, type ProrationBasis } from './proration';
 
 export interface TuitionCandidate {
@@ -28,7 +28,7 @@ export interface TuitionCandidate {
   effectiveFrom: string;
   effectiveTo: string | null;
   /** 這期的堂的分母、分子（`lib/period-sessions.ts`）。按天的機構也給：金額不看它，但要記在明細上（#3501） */
-  sessions: { readonly total: number; readonly payable: number } | null;
+  sessions: BillableCounts | null;
   /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
   classEndDate: string | null;
 }
@@ -48,6 +48,8 @@ export interface PlannedTuitionItem {
   note: string | null;
   /** 這位要上幾堂，記在明細上（#3501） */
   billedSessions: number | null;
+  /** 金額是用還沒排的課（照固定課表數）折算出來的：這班這期幾堂、其中幾堂還沒排（預覽提醒用，#3501） */
+  unscheduled?: { readonly total: number; readonly count: number };
 }
 
 /**
@@ -106,6 +108,11 @@ export function planTuitionItems(
       amount,
       note,
       billedSessions: billedSessionsOf(candidate.sessions),
+      // 全額的（沒有折算）不受堂數影響，不提醒
+      unscheduled:
+        basis === 'sessions' && note !== null && candidate.sessions?.unscheduled
+          ? { total: candidate.sessions.total, count: candidate.sessions.unscheduled }
+          : undefined,
     });
   }
 

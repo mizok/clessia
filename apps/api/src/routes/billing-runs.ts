@@ -25,7 +25,7 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
-import { billableSessions, sessionCounts } from '../lib/period-sessions';
+import { billableCounts, billableSessions } from '../lib/period-sessions';
 import {
   alreadyBilledViaSql,
   billedMealStudentsViaSql,
@@ -367,6 +367,11 @@ interface RunPlan {
   readonly dueDays: number;
   /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
   readonly endingClassOf: ReadonlyMap<string, EndingClass>;
+  /** 學費用到還沒排的課的報名 → 班（預覽一班一行用，#3501） */
+  readonly unscheduledClassOf: ReadonlyMap<
+    string,
+    { readonly classId: string; readonly className: string }
+  >;
 }
 
 /** 這期當中結束的班（R26）：預覽寫「這班 2/10 結束，2 月只上 2 堂」 */
@@ -467,8 +472,8 @@ async function planRun(
 
   const candidates: TuitionCandidate[] = enrollmentRows.filter(inThisCalendar).map((row) => ({
     enrollmentId: row['id'] as string,
-    sessions: sessionCounts(
-      sessionsOf.get(row['class_id'] as string) ?? [],
+    sessions: billableCounts(
+      sessionsOf.get(row['class_id'] as string),
       {
         effectiveFrom: row['billable_from'] as string,
         effectiveTo: (row['effective_to'] as string | null) ?? null,
@@ -546,7 +551,7 @@ async function planRun(
         className: cls.name,
         endDate: cls.end_date,
         // 「1 月只上 2 堂」：結束日以前、沒停掉的
-        sessions: (sessionsOf.get(classId) ?? []).filter(
+        sessions: (sessionsOf.get(classId)?.rows ?? []).filter(
           (x) =>
             x.originalDate <= cls.end_date &&
             (x.state === 'held' || x.state === 'moved' || x.state === 'made_up'),
@@ -567,6 +572,15 @@ async function planRun(
     tuitionBilledStudents,
     dueDays,
     endingClassOf,
+    unscheduledClassOf: new Map(
+      plannedTuition
+        .filter((t) => t.unscheduled)
+        .map(({ enrollmentId }) => {
+          const row = rowById.get(enrollmentId)!;
+          const className = (row['classes'] as { name: string }).name;
+          return [enrollmentId, { classId: row['class_id'] as string, className }];
+        }),
+    ),
   };
 }
 
@@ -880,6 +894,19 @@ app.openapi(
                   enrollments: z.number(),
                 }),
               ),
+              /**
+               * 有人的學費是用還沒排的課折算的（#3501）：一班一列，行政可以先排好課再開。
+               * `sessions`＝這班這期幾堂，`unscheduled`＝其中幾堂還沒排、照固定課表數；`enrollments`＝受影響的報名數
+               */
+              unscheduledClasses: z.array(
+                z.object({
+                  classId: DbUuidSchema,
+                  className: z.string(),
+                  sessions: z.number(),
+                  unscheduled: z.number(),
+                  enrollments: z.number(),
+                }),
+              ),
               /** 這次會略過的學生（期 run：續課異動處理中） */
               skipped: z.array(
                 z.object({
@@ -1007,6 +1034,27 @@ app.openapi(
         (a, b) => a.endDate.localeCompare(b.endDate) || a.className.localeCompare(b.className),
       );
 
+      const unscheduled = new Map<
+        string,
+        {
+          classId: string;
+          className: string;
+          sessions: number;
+          unscheduled: number;
+          enrollments: number;
+        }
+      >();
+      for (const t of tuition) {
+        if (!t.unscheduled) continue;
+        const cls = plan.unscheduledClassOf.get(t.enrollmentId)!;
+        unscheduled.set(cls.classId, {
+          ...cls,
+          sessions: t.unscheduled.total,
+          unscheduled: t.unscheduled.count,
+          enrollments: (unscheduled.get(cls.classId)?.enrollments ?? 0) + 1,
+        });
+      }
+
       return c.json(
         {
           students: toBill.size,
@@ -1017,6 +1065,9 @@ app.openapi(
           alreadyBilledStudents: billed.size,
           invoicesAlreadyOpened,
           endingClasses,
+          unscheduledClasses: [...unscheduled.values()].sort((a, b) =>
+            a.className.localeCompare(b.className),
+          ),
           skipped,
         },
         200,

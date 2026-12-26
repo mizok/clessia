@@ -33,7 +33,7 @@ import {
   studentNamePattern,
 } from './enrollments/list-query';
 import { monthRange, prorate, type ProrationBasis } from '../lib/proration';
-import { billableSessions, sessionCounts } from '../lib/period-sessions';
+import { billableCounts, billableSessions, type BillableCounts } from '../lib/period-sessions';
 import {
   applyCampusFilter,
   filtersCampus,
@@ -2188,7 +2188,7 @@ app.openapi(
         ? 'days'
         : 'sessions';
     // 這期的堂（#3480）：跟真的開首張帳單同一套
-    let sessions: { total: number; payable: number } | null = null;
+    let sessions: BillableCounts | null = null;
     if (basis === 'sessions') {
       const classId = body.classId as string;
       const period = { start: periodStart, end: periodEnd };
@@ -2198,11 +2198,11 @@ app.openapi(
         'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
         [classId, orgId],
       );
-      const list = (await billableSessions(pool, { orgId, classIds: [classId], period })).get(
+      const billable = (await billableSessions(pool, { orgId, classIds: [classId], period })).get(
         classId,
       );
-      sessions = sessionCounts(
-        list ?? [],
+      sessions = billableCounts(
+        billable,
         {
           effectiveFrom: body.effectiveFrom,
           effectiveTo: body.effectiveTo ?? null,

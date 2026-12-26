@@ -12,7 +12,8 @@
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 import type { Queryable } from './identity-sql';
 import type { DateRange } from './proration';
-import { SESSIONS_THROUGH_SQL } from './schedule-effective';
+import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
+import { addDaysToDateString } from './taipei-date';
 
 export type PeriodSessionState = 'held' | 'moved' | 'cancelled' | 'made_up' | 'class_ended';
 
@@ -108,77 +109,108 @@ export async function periodSessions(
   return out;
 }
 
+/** 開帳用的一班一期（`billableSessions`） */
+export interface BillableSessions {
+  /** 已經產生的課＋照固定課表數的（`sessionId` 是 null） */
+  readonly rows: readonly PeriodSession[];
+  /** 排過一段，但後面 7 天以上沒有固定課表：數不出來，整班這期照天數 */
+  readonly openEnded: boolean;
+}
+
 /**
  * 開帳用的「這期的堂」：`periodSessions`＋固定課表上有、但還沒產生的課（#3501）。
  * 期繳常只先排第一個月；不補的話第二個月才插班的人會數成「4 堂中 0 堂」，開 0 元。
  *
- * 只補「課已經排到的那天」之後的（`SESSIONS_THROUGH_SQL`，#3459）：那天以前沒有的課是刻意不上（例如放假），不補。
- * 這期一堂都還沒排的不補（不在 `periodSessions` 的結果裡），照舊退回按天。只拿來數，不寫進資料庫；補到班結束日為止。
+ * 從「課已經排到的那天」（`SESSIONS_THROUGH_SQL`，#3459）的隔天、期初、班開始日最晚的那天補到期末或班結束日：
+ * 排到的那天以前沒有的課是刻意不上（例如放假），不補。還沒排到的日子不知道哪天放假，照課表算。
+ * 只拿來數，不寫進資料庫。
  */
 export async function billableSessions(
   db: Queryable,
   input: Parameters<typeof periodSessions>[1],
-): Promise<Map<string, PeriodSession[]>> {
-  const out = await periodSessions(db, input);
-  const classIds = [...out.keys()];
-  if (classIds.length === 0) return out;
+): Promise<Map<string, BillableSessions>> {
+  const generated = await periodSessions(db, input);
+  const out = new Map<string, BillableSessions>(
+    [...generated].map(([classId, rows]) => [classId, { rows, openEnded: false }]),
+  );
+  if (input.classIds.length === 0) return out;
   const { rows } = await db.query(
     `select c.id as class_id, slot.weekday, slot.effective_from::text as effective_from,
             slot.effective_to::text as effective_to,
             to_char(slot.start_time, 'HH24:MI') as start_time, to_char(slot.end_time, 'HH24:MI') as end_time,
-            (r.through + 1)::text as fill_from, least(c.end_date, $3::date)::text as fill_to
+            r.fill_from::text as fill_from, r.fill_to::text as fill_to
        from public.classes c
-       cross join lateral (select ${SESSIONS_THROUGH_SQL} as through) r
-       join public.schedules slot on slot.class_id = c.id
-      where c.org_id = $1::uuid and c.id = any($2::uuid[])
-        and r.through < least(c.end_date, $3::date)`,
-    [input.orgId, classIds, input.period.end],
+       cross join lateral (select greatest(${SESSIONS_THROUGH_SQL} + 1, $3::date, c.start_date) as fill_from,
+                                  least(c.end_date, $4::date) as fill_to) r
+       left join public.schedules slot on slot.class_id = c.id
+      where c.org_id = $1::uuid and c.id = any($2::uuid[]) and r.fill_from <= r.fill_to`,
+    [input.orgId, [...input.classIds], input.period.start, input.period.end],
   );
-  for (const classId of classIds) {
-    const slots = (rows as UnscheduledRow[]).filter((r) => r.class_id === classId);
-    if (slots.length === 0) continue;
+  for (const [classId, slots] of groupByClass(rows as UnscheduledRow[])) {
+    const { fill_from: from, fill_to: to } = slots[0]!;
+    const schedules = slots.flatMap((r) =>
+      r.weekday === null
+        ? []
+        : {
+            id: '',
+            weekday: r.weekday,
+            startTime: r.start_time,
+            endTime: r.end_time,
+            teacherId: null,
+            effectiveFrom: r.effective_from,
+            effectiveTo: r.effective_to,
+          },
+    );
+    const before = generated.get(classId) ?? [];
+    const covered = coveredThrough(schedules, from, to) ?? addDaysToDateString(from, -1);
+    if (addDaysToDateString(covered, OPEN_ENDED_DAYS) <= to) {
+      // 一堂都沒排過的班維持沒有堂數（照天數、寫「還沒排課」）
+      out.set(classId, { rows: before, openEnded: before.length > 0 });
+      continue;
+    }
     const { preview } = buildSessionGenerationPlan({
       orgId: input.orgId,
       classId,
-      from: slots[0]!.fill_from,
-      to: slots[0]!.fill_to,
+      from,
+      to,
       includeUnassigned: true,
-      schedules: slots.map((r) => ({
-        id: '',
-        weekday: r.weekday,
-        startTime: r.start_time,
-        endTime: r.end_time,
-        teacherId: null,
-        effectiveFrom: r.effective_from,
-        effectiveTo: r.effective_to,
-      })),
+      schedules,
       existingKeys: new Set(),
       excludeDates: new Set(),
     });
-    out.get(classId)!.push(
-      ...preview.map((p): PeriodSession => ({
-        sessionId: null,
-        originalDate: p.sessionDate,
-        actualDate: p.sessionDate,
-        startTime: p.startTime.slice(0, 5),
-        state: 'held',
-        cancelledAt: null,
-        takenSessionId: null,
-      })),
-    );
+    const planned = preview.map((p): PeriodSession => ({
+      sessionId: null,
+      originalDate: p.sessionDate,
+      actualDate: p.sessionDate,
+      startTime: p.startTime.slice(0, 5),
+      state: 'held',
+      cancelledAt: null,
+      takenSessionId: null,
+    }));
+    out.set(classId, { rows: [...before, ...planned], openEnded: false });
   }
   return out;
 }
 
+/** 尾端連續幾天沒有固定課表，就當作後面的課還沒排（討論席 12-27，#3501） */
+const OPEN_ENDED_DAYS = 7;
+
 interface UnscheduledRow {
   class_id: string;
-  weekday: number;
+  /** 沒有任何時段的班是 null（left join），其他時段欄位也是 */
+  weekday: number | null;
   effective_from: string;
   effective_to: string | null;
   start_time: string;
   end_time: string;
   fill_from: string;
   fill_to: string;
+}
+
+function groupByClass(rows: readonly UnscheduledRow[]): Map<string, UnscheduledRow[]> {
+  const out = new Map<string, UnscheduledRow[]>();
+  for (const r of rows) out.set(r.class_id, [...(out.get(r.class_id) ?? []), r]);
+  return out;
 }
 
 function originalDateOf(r: Row): string {
@@ -325,5 +357,29 @@ export function sessionCounts(
   return {
     total: rows.length,
     payable: payableSessions(rows, ...args).filter((s) => s.payable).length,
+  };
+}
+
+/** 開帳用的分母、分子（`prorate` 吃這個）。`openEnded` 的班數不出來，堂數一律 0 → 照天數 */
+export interface BillableCounts {
+  readonly total: number;
+  readonly payable: number;
+  /** 分母裡有幾堂還沒排、是照固定課表數的 */
+  readonly unscheduled?: number;
+  /** 排過一段、後面沒有固定課表，數不出來 */
+  readonly openEnded?: boolean;
+}
+
+export function billableCounts(
+  billable: BillableSessions | undefined,
+  ...args: Parameters<typeof payableSessions> extends [unknown, ...infer R] ? R : never
+): BillableCounts {
+  if (!billable || billable.openEnded) {
+    return { total: 0, payable: 0, unscheduled: 0, openEnded: billable?.openEnded ?? false };
+  }
+  return {
+    ...sessionCounts(billable.rows, ...args),
+    unscheduled: billable.rows.filter((s) => s.sessionId === null).length,
+    openEnded: false,
   };
 }

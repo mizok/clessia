@@ -11,6 +11,8 @@
  * 按堂依賴該班課表已經排出來；這段期間一堂都沒排時退回按天，note 寫明（計畫席 12-10）。
  */
 
+import type { BillableCounts } from './period-sessions';
+
 export interface DateRange {
   start: string;
   end: string;
@@ -109,7 +111,7 @@ export function prorate(
   fullAmount: number,
   period: DateRange,
   active: ActiveRange,
-  sessions: { readonly total: number; readonly payable: number } | null = null,
+  sessions: BillableCounts | null = null,
   notCharged: readonly DateRange[] = [],
 ): { amount: number; note: string | null } {
   if (basis === 'days') return prorateByDays(fullAmount, period, active, notCharged);
@@ -117,17 +119,23 @@ export function prorate(
   if (!sessions || sessions.total === 0) {
     // 課表還沒排出來：退回按天，不擋開單
     const byDays = prorateByDays(fullAmount, period, active, notCharged);
-    return byDays.note ? { ...byDays, note: `這段期間還沒排課，${byDays.note}` } : byDays;
+    if (!byDays.note) return byDays;
+    return {
+      ...byDays,
+      note: sessions?.openEnded
+        ? byDays.note.replace('依剩餘天數折算', '後面的課還沒排，照天數算')
+        : `這段期間還沒排課，${byDays.note}`,
+    };
   }
 
-  const { total, payable } = sessions;
+  const { total, payable, unscheduled = 0 } = sessions;
   if (payable >= total) return { amount: fullAmount, note: null };
 
   const amount = sessionsFee(fullAmount, payable, total);
   const label = isWholeMonth(period) ? `${Number(period.start.slice(5, 7))} 月` : '這期';
   return {
     amount,
-    note: `依剩餘堂數折算：${label} ${total} 堂中上 ${payable} 堂，${money(fullAmount)} × ${payable} ÷ ${total} ＝ ${money(amount)}`,
+    note: `依剩餘堂數折算：${label} ${total} 堂${unscheduled > 0 ? `（其中 ${unscheduled} 堂還沒排，照固定課表數）` : ''}中上 ${payable} 堂，${money(fullAmount)} × ${payable} ÷ ${total} ＝ ${money(amount)}`,
   };
 }
 

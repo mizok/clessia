@@ -105,7 +105,8 @@ function fakeChildDb(fixture: {
             },
           ]);
         });
-      return { sessions: out, error: fixture.sessionsError ? new Error('boom') : null };
+      const sessions = new Map([...out].map(([id, rows]) => [id, { rows, openEnded: false }]));
+      return { sessions, error: fixture.sessionsError ? new Error('boom') : null };
     },
     orgProrationBasis: async () => ({
       basis: fixture.basis ?? 'days',

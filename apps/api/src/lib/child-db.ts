@@ -16,7 +16,7 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
-import { billableSessions, type PeriodSession } from './period-sessions';
+import { billableSessions, type BillableSessions } from './period-sessions';
 import type { DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
 import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
@@ -572,7 +572,7 @@ export function createChildDb(
     async periodSessionsOf(
       classIds: readonly string[],
       period: DateRange,
-    ): Promise<{ sessions: Map<string, PeriodSession[]>; error: unknown }> {
+    ): Promise<{ sessions: Map<string, BillableSessions>; error: unknown }> {
       if (!pool)
         return {
           sessions: new Map(),

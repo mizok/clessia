@@ -2,7 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { prorate } from '../../lib/proration';
-import { sessionCounts, type PeriodSession } from '../../lib/period-sessions';
+import { billableCounts, type BillableSessions } from '../../lib/period-sessions';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
@@ -197,11 +197,11 @@ app.openapi(
       ((classRows ?? []) as unknown as Row[]).map((row) => [row['id'] as string, row]),
     );
 
-    // 折算依據（#2961）：按堂時用下期的「這期的堂」（#3480；下期還沒排課＝空，prorate 退回按天）
+    // 折算依據（#2961）：按堂時用下期的「這期的堂」（#3480；還沒排的照固定課表數，沒有課表才按天，#3501）
     const { basis, error: basisError } = await childDb.orgProrationBasis();
     if (basisError) return failed();
     const nextRange = { start: nextPeriod.startDate, end: nextPeriod.endDate };
-    let sessionsOf = new Map<string, PeriodSession[]>();
+    let sessionsOf = new Map<string, BillableSessions>();
     if (basis === 'sessions') {
       const { sessions, error } = await childDb.periodSessionsOf(
         enrollments.map((row) => row['class_id'] as string),
@@ -260,8 +260,8 @@ app.openapi(
             to: (enrollment['effective_to'] as string | null) ?? null,
           },
           basis === 'sessions'
-            ? sessionCounts(
-                sessionsOf.get(enrollment['class_id'] as string) ?? [],
+            ? billableCounts(
+                sessionsOf.get(enrollment['class_id'] as string),
                 {
                   effectiveFrom: enrollment['billable_from'] as string,
                   effectiveTo: (enrollment['effective_to'] as string | null) ?? null,

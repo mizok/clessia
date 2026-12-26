@@ -65,6 +65,14 @@ export interface BillingRunPreview {
     sessions: number;
     enrollments: number;
   }>;
+  /** 有人的學費是用還沒排的課折算的（#3501）：這班這期 `sessions` 堂、其中 `unscheduled` 堂照固定課表數，影響幾筆報名 */
+  unscheduledClasses: Array<{
+    classId: string;
+    className: string;
+    sessions: number;
+    unscheduled: number;
+    enrollments: number;
+  }>;
   skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;
 }
 
