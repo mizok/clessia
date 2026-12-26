@@ -182,8 +182,8 @@ run('開帳時記下堂數與時間（#3501）', () => {
     );
     const template = (name: string, mode: string, amount: number, cal: string | null) =>
       one(
-        `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id) values ($1, $2, $3, $4, $5)`,
-        [ctx.orgId, name, mode, amount, cal],
+        `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id, session_count) values ($1, $2, $3, $4, $5, $6)`,
+        [ctx.orgId, name, mode, amount, cal, mode === 'session_pack' ? 10 : null],
       );
     fx.term = await template('期繳', 'period', 15000, calendar);
     fx.monthly = await template('月繳', 'monthly', 3000, null);
