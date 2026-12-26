@@ -15,6 +15,8 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
+import { periodSessions, type PeriodSession } from './period-sessions';
+import type { DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
@@ -551,6 +553,26 @@ export function createChildDb(
         .maybeSingle();
       const v = (data as { proration_basis?: string } | null)?.proration_basis;
       return { basis: v === 'days' ? 'days' : 'sessions', error };
+    },
+
+    /**
+     * 這些班在 `period` 的「這期的堂」（#3480，續課預估跟期 run 同一套）。classIds 要是呼叫端用
+     * `orgRef('classes')` 撈過的（同機構）；只回課堂日期時間與狀態，不帶學生。沒有 pool 或讀不到回 `error`
+     */
+    async periodSessionsOf(
+      classIds: readonly string[],
+      period: DateRange,
+    ): Promise<{ sessions: Map<string, PeriodSession[]>; error: unknown }> {
+      if (!pool)
+        return {
+          sessions: new Map(),
+          error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）'),
+        };
+      try {
+        return { sessions: await periodSessions(pool, { orgId, classIds, period }), error: null };
+      } catch (error) {
+        return { sessions: new Map(), error };
+      }
     },
 
     /**

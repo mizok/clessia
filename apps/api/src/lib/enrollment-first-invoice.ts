@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { insertEnrollments, lockClassSeats } from './class-seats';
+import { periodSessions, sessionCounts } from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 
@@ -98,7 +99,7 @@ export async function enrollWithFirstInvoice(
   const fullAmount = input.agreedAmount ?? Number(tpl.amount);
   const active = { from: input.effectiveFrom, to: input.effectiveTo };
 
-  // 折算依據（#2961）：按堂＝該班這段期間沒停課的課堂（補課是一般課堂，算）
+  // 折算依據（#2961）：按堂＝這期的堂（#3480：停課留在分母、歸期看原本那天、報名前就停的不收）
   const { rows: orgRows } = await db.query<{ proration_basis: ProrationBasis }>(
     'SELECT proration_basis FROM organizations WHERE id = $1',
     [orgId],
@@ -106,19 +107,27 @@ export async function enrollWithFirstInvoice(
   const basis: ProrationBasis = orgRows[0]?.proration_basis === 'days' ? 'days' : 'sessions';
   const prorateFor = async (range: DateRange) => {
     if (basis === 'days') return prorate(basis, fullAmount, range, active);
-    const { rows } = await db.query<{ d: string }>(
-      `SELECT session_date::text AS d FROM sessions
-        WHERE org_id = $1 AND class_id = $2 AND session_date BETWEEN $3::date AND $4::date
-          AND status <> 'cancelled'`,
-      [orgId, input.classId, range.start, range.end],
+    const { rows: cls } = await db.query<{ end_date: string | null }>(
+      'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
+      [input.classId, orgId],
     );
-    return prorate(
-      basis,
-      fullAmount,
+    const list =
+      (await periodSessions(db, { orgId, classIds: [input.classId], period: range })).get(
+        input.classId,
+      ) ?? [];
+    const counts = sessionCounts(
+      list,
+      {
+        effectiveFrom: input.effectiveFrom,
+        effectiveTo: input.effectiveTo,
+        lastDayUntil: null,
+        // 報名就是現在寫進去的
+        createdAt: new Date().toISOString(),
+        classEndDate: cls[0]?.end_date ?? null,
+      },
       range,
-      active,
-      rows.map((x) => x.d),
     );
+    return prorate(basis, fullAmount, range, active, counts);
   };
 
   let periodMonth: string | null = null;

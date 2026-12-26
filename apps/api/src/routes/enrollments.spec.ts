@@ -20,7 +20,9 @@ interface SeatInput {
 const seatLock = vi.hoisted(() => ({
   impl: null as null | ((input: SeatInput) => Promise<unknown>),
 }));
-vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ pool: {} }) }));
+vi.mock('../lib/get-auth', () => ({
+  getAuth: (c: { get: (k: string) => unknown }) => c.get('auth') ?? { pool: {} },
+}));
 vi.mock('../lib/class-seats', () => ({
   enrollWithSeatLock: (_pool: unknown, input: SeatInput) =>
     seatLock.impl
@@ -1724,6 +1726,8 @@ describe('B3 —— 報名的計費 API', () => {
       /** 機構折算依據（#2961）與 sessions 回的課堂日期 */
       basis?: 'days' | 'sessions';
       sessions?: string[];
+      /** 請求沒有 pg pool（按堂試算要擋） */
+      noPool?: boolean;
       /** 預設 `['*']`；#3206 那組給沒有 manage_finance 的管理員 */
       permissions?: string[];
       /** 蓋過 `single()` 回的那一列（#3206：照定價、沒有議價的報名） */
@@ -1865,6 +1869,30 @@ describe('B3 —— 報名的計費 API', () => {
       // 主題不是分校範圍 —— 宣告成「不受分校限制」；不宣告會走進 getCampusScope 的缺席分支
       context.set('campusScope', fixture.campusScope ?? null);
       context.set('permissions', fixture.permissions ?? ['*']);
+      // 報名試算按堂走「這期的堂」（#3480，SQL）：照 fixture 的課堂日期回，沒有停課／調課
+      context.set('auth', {
+        pool: fixture.noPool
+          ? null
+          : {
+              query: async (sql: string) => ({
+                rows: sql.includes('from public.sessions s')
+                  ? (fixture.sessions ?? []).map((d, i) => ({
+                      id: `s${i}`,
+                      class_id: '22222222-2222-4222-8222-222222222222',
+                      session_date: d,
+                      start_time: '18:00',
+                      status: 'scheduled',
+                      first_original: null,
+                      cancelled_at: null,
+                      class_end_date: null,
+                      makeup_id: null,
+                      makeup_date: null,
+                      makeup_start: null,
+                    }))
+                  : [{ end_date: null }],
+              }),
+            },
+      });
       await next();
     });
     app.route('/api/enrollments', enrollmentsRoute.default);
@@ -2157,6 +2185,18 @@ describe('B3 —— 報名的計費 API', () => {
         note: '依剩餘堂數折算：4 月 5 堂中上 3 堂，3,000 × 3 ÷ 5 ＝ 1,800',
       });
       expect((await preview(app, base)).body).toMatchObject({ amount: 1500 });
+    });
+
+    it('按堂但請求沒有 pg pool → 500，不硬算', async () => {
+      const { app } = createApp({ basis: 'sessions', sessions: ['2026-04-02'], noPool: true });
+      const { status, body } = await preview(app, {
+        billingPeriodId: '11111111-1111-4111-8111-111111111111',
+        effectiveFrom: '2026-04-16',
+        agreedAmount: 3000,
+        classId: '22222222-2222-4222-8222-222222222222',
+      });
+      expect(status).toBe(500);
+      expect(body).toMatchObject({ code: 'DB_POOL_UNAVAILABLE' });
     });
 
     it('整期都在讀就是原價，沒有算式要解釋', async () => {
