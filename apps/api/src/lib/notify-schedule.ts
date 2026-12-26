@@ -10,6 +10,7 @@ import {
   type StaffNotification,
 } from './notify';
 import { fetchAllPages } from './fetch-all-pages';
+import { queueLeavesOnSessions } from './notify-leave';
 import { isEnrolledOn } from './session-roster';
 import { waitUntilFrom } from './wait-until';
 import { ID_CHUNK } from './org-scope';
@@ -639,11 +640,19 @@ async function notifyParents(
   return { counts, sent: (inserted ?? []).length };
 }
 
+/** 這幾種異動會讓課堂換到別的時段 —— 可能落進或搬出某張假，請假通知要跟上（#3307、#3409） */
+const CHANGES_SLOT: ReadonlySet<ScheduleNoticeKind> = new Set([
+  'creation',
+  'reschedule',
+  'time_change',
+  'uncancel',
+]);
+
 /**
  * 路由用：背景跑（`waitUntil`），沒有 ExecutionContext（測試）時才等它跑完。
- * 一律在業務寫入（含 `schedule_changes`）成功之後呼叫。
+ * 一律在業務寫入（含 `schedule_changes`）成功之後呼叫。課堂換了時段的，順帶更新請假通知。
  */
-export function queueScheduleChangeNotice(
+export async function queueScheduleChangeNotice(
   c: Context<AppEnv>,
   rows: readonly ScheduleChangeNoticeRow[],
 ): Promise<void> {
@@ -653,7 +662,10 @@ export function queueScheduleChangeNotice(
     rows,
   });
   const wu = waitUntilFrom(c);
-  if (!wu) return job;
-  wu(job);
-  return Promise.resolve();
+  if (wu) wu(job);
+  else await job;
+  await queueLeavesOnSessions(
+    c,
+    rows.filter((r) => CHANGES_SLOT.has(r.change_type)).map((r) => r.session_id),
+  );
 }

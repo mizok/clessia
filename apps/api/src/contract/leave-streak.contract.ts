@@ -121,7 +121,7 @@ run('連續請假偵測對真 DB（#1732）', () => {
         );
       }
     }
-    // b：週三請了假還是來了（Q4）；c：週三打卡
+    // b：週三請了假還是來了（Q4）；c：週三只有到班卡（R10：卡不算出席、不打斷，旁註「有到班卡」）
     await q(
       `INSERT INTO attendance_records (org_id, event_id, student_id, status) VALUES ($1, $2, $3, 'present')`,
       [orgId, wedEvent, st.b],
@@ -178,7 +178,7 @@ run('連續請假偵測對真 DB（#1732）', () => {
     await pool.end();
   });
 
-  it('a：週一、週三、週四＝一段 3 天（停課跳過、相鄰假單合併、下週一斷開）；b、c 有來的那天斷開', async () => {
+  it('a：週一、週三、週四＝一段 3 天（停課跳過、相鄰假單合併、下週一斷開）；b 有來的那天斷開、c 只有卡不斷', async () => {
     const { byStudent, threshold } = await loadLeaveStreaks(
       supabase,
       orgId,
@@ -191,7 +191,14 @@ run('連續請假偵測對真 DB（#1732）', () => {
       byStudent.get(st.a)?.map((s) => [s.firstDay, s.lastDay, s.days.map((d) => d.date)]),
     ).toEqual([[MON, THU, [MON, WED, THU]]]);
     expect(byStudent.has(st.b)).toBe(false);
-    expect(byStudent.has(st.c)).toBe(false);
+    // R10（擁有者 12-24）：週三只有卡 → 照樣接成一段，週三旁註 checkedIn
+    expect(byStudent.get(st.c)?.map((s) => s.days.map((d) => [d.date, d.checkedIn]))).toEqual([
+      [
+        [MON, false],
+        [WED, true],
+        [THU, false],
+      ],
+    ]);
   });
 
   it('通知：a 發一則給分校的財務管理員，重跑不重複；b 不發', async () => {
