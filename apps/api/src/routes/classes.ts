@@ -4,6 +4,7 @@ import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { createMiddleware } from 'hono/factory';
+import type { Pool } from 'pg';
 import type { Context } from 'hono';
 import type { AppEnv } from '../index';
 import { formatAuditClassResourceName, logAudit, logAuditMany } from '../utils/audit';
@@ -3705,9 +3706,21 @@ const classEndFailed = (c: Context<AppEnv>, error: ClassEndError) =>
     ? c.json({ error: '結束日只能提早，不能晚於原本的結束日', code: 'END_DATE_LATER' }, 400)
     : c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
 
+/** COMMIT 之後算剩堂：班已經結束，算不出來只記 log、照樣通知與寫稽核，不回 500（計畫席 12-26） */
+const packsAfterCommit = (c: Context<AppEnv>, pool: Pool, classId: string, p: ClassEndPreview) =>
+  withPackRemaining(c.get('supabase'), pool, { orgId: c.get('orgId'), classId }, p).catch(
+    (err: unknown) => {
+      console.error(
+        '[class-end] 算剩堂失敗（班級已結束，通知不含剩堂）:',
+        err instanceof Error ? err.message : err,
+      );
+      return p;
+    },
+  );
+
 /**
  * 班級結束之後（交易外）：通知家長、通知財務、寫稽核。單班與批次停用（#3454）共用。
- * 失敗只記 log，不回滾（pg-pool-writes rule 7）。**預覽絕不能呼叫這支**。
+ * 每一步各自接住、只記 log，不回滾、不拖累後面——稽核一定要寫（pg-pool-writes rule 7）。**預覽絕不能呼叫這支**。
  */
 async function announceClassEnd(
   c: Context<AppEnv>,
@@ -3746,6 +3759,11 @@ async function announceClassEnd(
           ),
         ),
       },
+    ).catch((err: unknown) =>
+      console.error(
+        '[notify] 班級結束通知家長失敗（班級已結束）:',
+        err instanceof Error ? err.message : err,
+      ),
     );
   }
   // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班），一班一則；這則就是 R49 那則（#3404）
@@ -3901,7 +3919,7 @@ app.openapi(
     ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
     if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
     if (typeof done === 'string') return classEndFailed(c, done);
-    const preview = await withPackRemaining(supabase, pool, input, done.preview);
+    const preview = await packsAfterCommit(c, pool, id, done.preview);
     await announceClassEnd(c, {
       orgId,
       deactivate: input.deactivate,
@@ -4030,21 +4048,17 @@ for (const preview of [true, false]) {
         return c.json({ error: '有人正在處理這幾班，請稍後再試', code: 'CLASS_BUSY' }, 409);
       }
       // 剩堂不受這次取消影響，出了交易再算（跟單班同一支）
-      const withPacks = (x: ClassEndDone) =>
-        withPackRemaining(c.get('supabase'), pool, { orgId, classId: x.classId }, x.preview);
       const classes = await Promise.all(
         result.classes.map(async (x) => ({
           ...x,
           preview: preview
-            ? await withPacks(x)
-            : // 已經 COMMIT：剩堂算不出來也要照樣通知、寫稽核，不能回 500
-              await withPacks(x).catch((err: unknown) => {
-                console.error(
-                  '[class-end] 剩堂讀取失敗（班級已停用）:',
-                  err instanceof Error ? err.message : err,
-                );
-                return x.preview;
-              }),
+            ? await withPackRemaining(
+                c.get('supabase'),
+                pool,
+                { orgId, classId: x.classId },
+                x.preview,
+              )
+            : await packsAfterCommit(c, pool, x.classId, x.preview),
         })),
       );
       if (!preview) await announceClassEnd(c, { orgId, deactivate: true, batchId, classes });

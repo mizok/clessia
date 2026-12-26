@@ -107,7 +107,8 @@ const BASE = `
       from public.sessions s
      where s.org_id = $1::uuid and s.class_id = $2::uuid
        and s.status not in ('completed', 'cancelled')
-       and (s.session_date > $3::date
+       -- 結束日在過去（停用早就結束的班）：過去沒標完成的課不取消，只看今天之後（計畫席 12-26）
+       and (s.session_date > greatest($3::date, $4::date)
             or ($6::boolean and s.session_date = $4::date and s.start_time > $5::time))
   ),
   ending as (
@@ -119,11 +120,12 @@ const BASE = `
             -- 已辦退班、最後一天還沒到的（R3）：只收日期，狀態不變
             or (e.status = 'withdrawal' and e.effective_to > $3::date))
   ),
-  -- R23：那天在這間分校還有別的課（別班、有效報名、課沒取消）就不動那天的餐
+  -- R23：那天還有別的課（別班、有效報名、課沒取消）就不動那天的餐。
+  -- 只取消今天之後的：結束日在過去時，結束日到今天之間已經吃過的餐照收；當天的也不動（同 R48，計畫席 12-26）
   after_meals as (
     select m.id, m.student_id, m.invoice_item_id, m.unit_price, m.chargeable, m.meal_date
       from public.meal_records m
-     where m.org_id = $1::uuid and m.ordered and m.meal_date > $3::date
+     where m.org_id = $1::uuid and m.ordered and m.meal_date > greatest($3::date, $4::date)
        and m.student_id in (select student_id from ending)
        -- 不分分校（同 #3429）：訂餐沒有記分校，別校那天有課的話那份餐可能是在那裡吃的
        -- ponytail: #3429 合入後換成 ENROLLED_ON_SESSION_SQL（多看退班當天 last_day_until）
