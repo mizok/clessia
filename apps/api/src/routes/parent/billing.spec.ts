@@ -573,7 +573,10 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
               .filter((id) => id in purchased)
               .map((id) => ({ enrollment_id: id, purchased: purchased[id] })),
           }
-        : { rows: Object.entries(statuses).map(([status, n]) => ({ status, n })) },
+        : // 日到班沒紀錄的堂（#3281）：真 SQL 由 contract/no-card-data-3281 驗
+          sql.includes('daily_checkins')
+          ? { rows: [] }
+          : { rows: Object.entries(statuses).map(([status, n]) => ({ status, n })) },
   });
 
   async function request(
