@@ -48,7 +48,7 @@ import {
   buildEnrollmentCreateDetails,
 } from '../lib/enrollment-audit';
 import { outOfCampusScope } from './students/read-scope';
-import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiDateOf } from '../lib/taipei-date';
 import { taipeiTimeNow } from '../lib/withdraw-enrollment';
 import {
   planSettlement,
@@ -114,6 +114,12 @@ const EnrollmentSchema = z
     statusReason: z.string().nullable(),
     /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
     scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
+    /** 停權過幾次就幾段，舊到新（R47，#3402）。`to`＝恢復那天，null＝沒恢復。只有列表給、只給有財務管理權限的人 */
+    suspensions: z
+      .array(
+        z.object({ from: z.string(), to: z.string().nullable(), reason: z.string().nullable() }),
+      )
+      .optional(),
     createdBy: z.string().nullable(),
     createdByName: z.string().nullable(),
     createdAt: z.string(),
@@ -349,6 +355,17 @@ function openWithdrawalPlan(row: any): { lastDay: string; reason: string } | nul
   }>;
   const open = plans.find((p) => p.ended_at === null);
   return open ? { lastDay: open.last_day, reason: open.reason } : null;
+}
+
+function suspensionsOf(row: any): { from: string; to: string | null; reason: string | null }[] {
+  return ((row.enrollment_pauses ?? []) as any[])
+    .filter((p) => p.kind === 'suspended')
+    .map((p) => ({
+      from: taipeiDateOf(p.started_at),
+      to: p.ended_at ? taipeiDateOf(p.ended_at) : null,
+      reason: p.reason ?? null,
+    }))
+    .sort((a, b) => a.from.localeCompare(b.from));
 }
 
 export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema> {
@@ -644,7 +661,11 @@ app.openapi(
     if (error) return c.json({ error: error.message }, 500);
 
     const total = count ?? 0;
-    let rows = (data ?? []).map(toEnrollmentResponse);
+    const finance = canWithdraw(c);
+    let rows = (data ?? []).map((row) => ({
+      ...toEnrollmentResponse(row),
+      ...(finance ? { suspensions: suspensionsOf(row) } : {}),
+    }));
     if (hasInvoice === false && rows.length > 0) {
       const { data: pending, error: pendingError } = await supabase
         .from('renewal_requests')

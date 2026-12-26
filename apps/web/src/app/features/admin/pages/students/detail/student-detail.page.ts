@@ -86,7 +86,7 @@ import {
   type InlineNoticeSeverity,
 } from '@shared/components/inline-notice/inline-notice.component';
 import { StudentFormDialogComponent } from '../student-form-dialog.component';
-import { scheduledText } from '../../enrollments/enrollment-event.util';
+import { scheduledText, suspensionText } from '../../enrollments/enrollment-event.util';
 import type { Class } from '@core/classes.service';
 import { DataChipComponent } from '@shared/components/status/data-chip/data-chip.component';
 import {
@@ -602,9 +602,12 @@ export class StudentDetailPage implements OnInit {
   /** 這學期的課，加上已經自動退班、帳還沒算的（#3405：通知點過來要看得到） */
   protected readonly enrollmentRows = computed(() => [
     ...this.enrollments(),
-    ...this.allEnrollments().filter((e) => e.status === 'withdrawal' && e.scheduledWithdrawal),
+    ...this.allEnrollments().filter(
+      (e) => e.status === 'suspended' || (e.status === 'withdrawal' && e.scheduledWithdrawal),
+    ),
   ]);
   protected readonly scheduledText = scheduledText;
+  protected readonly suspensionText = suspensionText;
   protected withdrawLabel(enrollment: Enrollment): string {
     return enrollment.status === 'withdrawal' ? '算退班的帳' : '退班';
   }
