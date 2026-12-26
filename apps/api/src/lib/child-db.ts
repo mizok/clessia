@@ -16,7 +16,7 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
-import { periodSessions, type PeriodSession } from './period-sessions';
+import { billableSessions, type PeriodSession } from './period-sessions';
 import type { DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
 import { notifyNewApplication, notifyRenewalRequest } from './notify-events';
@@ -579,7 +579,7 @@ export function createChildDb(
           error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）'),
         };
       try {
-        return { sessions: await periodSessions(pool, { orgId, classIds, period }), error: null };
+        return { sessions: await billableSessions(pool, { orgId, classIds, period }), error: null };
       } catch (error) {
         return { sessions: new Map(), error };
       }

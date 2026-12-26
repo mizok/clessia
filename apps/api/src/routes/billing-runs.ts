@@ -25,7 +25,7 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
-import { periodSessions, sessionCounts, type PeriodSession } from '../lib/period-sessions';
+import { billableSessions, sessionCounts } from '../lib/period-sessions';
 import {
   alreadyBilledViaSql,
   billedMealStudentsViaSql,
@@ -458,30 +458,26 @@ async function planRun(
       .maybeSingle(),
   ) as { proration_basis?: ProrationBasis; invoice_due_days?: number } | null;
   const basis: ProrationBasis = org?.proration_basis === 'days' ? 'days' : 'sessions';
-  // 這期的堂（#3480）：停課留在分母、歸期看原本那天。按天時只有 R26 預覽要數堂，下面另撈那幾班
+  // 這期的堂（#3480）：停課留在分母、歸期看原本那天。按天的機構也要：堂數記在明細上（#3501）
   const classIds = [...new Set(enrollmentRows.map((row) => row['class_id'] as string))];
-  const sessionsOf =
-    basis === 'sessions'
-      ? await sqlRead('折算用課堂', periodSessions(db, { orgId, classIds, period: range }))
-      : new Map<string, PeriodSession[]>();
+  const sessionsOf = await sqlRead(
+    '折算用課堂',
+    billableSessions(db, { orgId, classIds, period: range }),
+  );
 
   const candidates: TuitionCandidate[] = enrollmentRows.filter(inThisCalendar).map((row) => ({
     enrollmentId: row['id'] as string,
-    sessions:
-      basis === 'sessions'
-        ? sessionCounts(
-            sessionsOf.get(row['class_id'] as string) ?? [],
-            {
-              effectiveFrom: row['billable_from'] as string,
-              effectiveTo: (row['effective_to'] as string | null) ?? null,
-              lastDayUntil: (row['last_day_until'] as string | null) ?? null,
-              createdAt: row['created_at'] as string,
-              classEndDate:
-                (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
-            },
-            range,
-          )
-        : null,
+    sessions: sessionCounts(
+      sessionsOf.get(row['class_id'] as string) ?? [],
+      {
+        effectiveFrom: row['billable_from'] as string,
+        effectiveTo: (row['effective_to'] as string | null) ?? null,
+        lastDayUntil: (row['last_day_until'] as string | null) ?? null,
+        createdAt: row['created_at'] as string,
+        classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
+      },
+      range,
+    ),
     studentId: row['student_id'] as string,
     // agreed_amount 優先 —— 議價是常態，價目表只是定價（規則 2）
     fullAmount: Number(
@@ -542,15 +538,6 @@ async function planRun(
     );
   const endingClassOf = new Map<string, EndingClass>();
   if (endingRows.length > 0) {
-    const endingIds = [...new Set(endingRows.map((row) => row['class_id'] as string))];
-    // 按堂時上面已經撈過這期的堂；按天沒撈，只查這幾班（通常一兩班）
-    const datesOf =
-      basis === 'sessions'
-        ? sessionsOf
-        : await sqlRead(
-            '班級結束前的課堂',
-            periodSessions(db, { orgId, classIds: endingIds, period: range }),
-          );
     for (const row of endingRows) {
       const cls = row['classes'] as { name: string; end_date: string };
       const classId = row['class_id'] as string;
@@ -559,7 +546,7 @@ async function planRun(
         className: cls.name,
         endDate: cls.end_date,
         // 「1 月只上 2 堂」：結束日以前、沒停掉的
-        sessions: (datesOf.get(classId) ?? []).filter(
+        sessions: (sessionsOf.get(classId) ?? []).filter(
           (x) =>
             x.originalDate <= cls.end_date &&
             (x.state === 'held' || x.state === 'moved' || x.state === 'made_up'),

@@ -9,14 +9,15 @@
  *
  * 規則全文：kb/wiki/rules/billing-rules.md「這期的堂」。
  */
+import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 import type { Queryable } from './identity-sql';
 import type { DateRange } from './proration';
 
 export type PeriodSessionState = 'held' | 'moved' | 'cancelled' | 'made_up' | 'class_ended';
 
 export interface PeriodSession {
-  /** 停課＝停掉那堂；調走＝同一列。「不收」紀錄（session_waivers）寫這個 */
-  readonly sessionId: string;
+  /** 停課＝停掉那堂；調走＝同一列。「不收」紀錄（session_waivers）寫這個。還沒產生的課是 null（只有 `billableSessions` 會回） */
+  readonly sessionId: string | null;
   /** 歸期與分母用 */
   readonly originalDate: string;
   /** 有沒有上到、還沒到。停課已補＝補課那堂；停課沒補、收班取消＝null */
@@ -99,10 +100,99 @@ export async function periodSessions(
   for (const list of out.values()) {
     list.sort(
       (a, b) =>
-        a.originalDate.localeCompare(b.originalDate) || a.sessionId.localeCompare(b.sessionId),
+        a.originalDate.localeCompare(b.originalDate) ||
+        (a.sessionId ?? '').localeCompare(b.sessionId ?? ''),
     );
   }
   return out;
+}
+
+/**
+ * 開帳用的「這期的堂」：`periodSessions`＋固定課表上有、但還沒產生的課（#3501）。
+ * 期繳常只先排第一個月；不補的話第二個月才插班的人會數成「4 堂中 0 堂」，開 0 元。
+ *
+ * 只補「最後一堂固定課的那個月」之後的月份：排過的月份缺的課是刻意不上（例如放假），不補。
+ * 這期一堂都還沒排的不補（起點要晚於期初），照舊退回按天。只拿來數，不寫進資料庫；補到班結束日為止。
+ * ponytail: 以月為單位。#3459 進 main 後改用它記的 `classes.sessions_through`，可以精確到哪一天
+ */
+export async function billableSessions(
+  db: Queryable,
+  input: Parameters<typeof periodSessions>[1],
+): Promise<Map<string, PeriodSession[]>> {
+  const out = await periodSessions(db, input);
+  const classIds = [...out.keys()];
+  // 整期在同一個月裡就沒有「之後的月份」，月繳不用多查
+  if (classIds.length === 0 || input.period.start.slice(0, 7) === input.period.end.slice(0, 7)) {
+    return out;
+  }
+  const { rows } = await db.query(
+    `select c.id as class_id, sc.weekday, sc.effective_from::text as effective_from,
+            sc.effective_to::text as effective_to,
+            to_char(sc.start_time, 'HH24:MI') as start_time, to_char(sc.end_time, 'HH24:MI') as end_time,
+            r.fill_from::text as fill_from, r.fill_to::text as fill_to
+       from public.classes c
+       cross join lateral (
+         select (date_trunc('month', max(coalesce(
+                  (select ch.original_session_date from public.schedule_changes ch
+                    where ch.session_id = s.id and ch.change_type = 'reschedule'
+                      and ch.original_session_date is not null
+                    order by ch.created_at, ch.id limit 1), s.session_date)))
+                 + interval '1 month')::date as fill_from,
+                least(c.end_date, $3::date) as fill_to
+           from public.sessions s
+          where s.org_id = c.org_id and s.class_id = c.id and s.makeup_for_session_id is null
+            and not exists (select 1 from public.schedule_changes ch
+                             where ch.session_id = s.id and ch.change_type = 'creation')) r
+       join public.schedules sc on sc.class_id = c.id
+      where c.org_id = $1::uuid and c.id = any($2::uuid[]) and r.fill_from <= r.fill_to
+        and r.fill_from > $4::date`,
+    [input.orgId, classIds, input.period.end, input.period.start],
+  );
+  for (const classId of classIds) {
+    const slots = (rows as UnscheduledRow[]).filter((r) => r.class_id === classId);
+    if (slots.length === 0) continue;
+    const { preview } = buildSessionGenerationPlan({
+      orgId: input.orgId,
+      classId,
+      from: slots[0]!.fill_from,
+      to: slots[0]!.fill_to,
+      includeUnassigned: true,
+      schedules: slots.map((r) => ({
+        id: '',
+        weekday: r.weekday,
+        startTime: r.start_time,
+        endTime: r.end_time,
+        teacherId: null,
+        effectiveFrom: r.effective_from,
+        effectiveTo: r.effective_to,
+      })),
+      existingKeys: new Set(),
+      excludeDates: new Set(),
+    });
+    out.get(classId)!.push(
+      ...preview.map((p): PeriodSession => ({
+        sessionId: null,
+        originalDate: p.sessionDate,
+        actualDate: p.sessionDate,
+        startTime: p.startTime.slice(0, 5),
+        state: 'held',
+        cancelledAt: null,
+        takenSessionId: null,
+      })),
+    );
+  }
+  return out;
+}
+
+interface UnscheduledRow {
+  class_id: string;
+  weekday: number;
+  effective_from: string;
+  effective_to: string | null;
+  start_time: string;
+  end_time: string;
+  fill_from: string;
+  fill_to: string;
 }
 
 function originalDateOf(r: Row): string {
@@ -235,6 +325,11 @@ export function payableSessions(
     return { ...s, payable: madeUp };
   });
 }
+
+/** 記在學費明細上的堂數（`invoice_items.billed_sessions`，#3501）：這位要上幾堂；這期一堂都沒排＝數不到，留空 */
+export const billedSessionsOf = (
+  counts: { readonly total: number; readonly payable: number } | null,
+): number | null => (counts && counts.total > 0 ? counts.payable : null);
 
 /** 分母、分子 */
 export function sessionCounts(

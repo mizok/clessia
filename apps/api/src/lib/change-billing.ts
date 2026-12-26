@@ -287,6 +287,7 @@ async function planReissue(
       periodMonth: priced.periodMonth,
       billingPeriodId: priced.billingPeriodId,
       note: itemNote,
+      billedSessions: priced.billedSessions,
       sessionCount,
     },
     summary: {

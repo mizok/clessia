@@ -12,6 +12,7 @@
  * 蓋章式的附帶好處是 meal-rules 明講的：**遲補的舊餐記錄下次自動撈進、不會重複收**。
  */
 
+import { billedSessionsOf } from './period-sessions';
 import { prorate, type DateRange, type ProrationBasis } from './proration';
 
 export interface TuitionCandidate {
@@ -26,7 +27,7 @@ export interface TuitionCandidate {
   waivedNote: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
-  /** 這期的堂的分母、分子（按堂折算用，`lib/period-sessions.ts`；按天時給 null） */
+  /** 這期的堂的分母、分子（`lib/period-sessions.ts`）。按天的機構也給：金額不看它，但要記在明細上（#3501） */
   sessions: { readonly total: number; readonly payable: number } | null;
   /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
   classEndDate: string | null;
@@ -45,6 +46,8 @@ export interface PlannedTuitionItem {
   studentId: string;
   amount: number;
   note: string | null;
+  /** 這位要上幾堂，記在明細上（#3501） */
+  billedSessions: number | null;
 }
 
 /**
@@ -79,6 +82,7 @@ export function planTuitionItems(
         studentId: candidate.studentId,
         amount: 0,
         note: candidate.waivedNote,
+        billedSessions: billedSessionsOf(candidate.sessions),
       });
       continue;
     }
@@ -101,6 +105,7 @@ export function planTuitionItems(
       studentId: candidate.studentId,
       amount,
       note,
+      billedSessions: billedSessionsOf(candidate.sessions),
     });
   }
 

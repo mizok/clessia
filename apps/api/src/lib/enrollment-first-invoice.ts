@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { insertEnrollments, lockClassSeats } from './class-seats';
-import { periodSessions, sessionCounts } from './period-sessions';
+import { billableSessions, billedSessionsOf, sessionCounts } from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 
@@ -121,13 +121,12 @@ export async function priceFirstItem(
   );
   const basis: ProrationBasis = orgRows[0]?.proration_basis === 'days' ? 'days' : 'sessions';
   const prorateFor = async (range: DateRange) => {
-    if (basis === 'days') return prorate(basis, fullAmount, range, active);
     const { rows: cls } = await db.query<{ end_date: string | null }>(
       'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
       [input.classId, orgId],
     );
     const list =
-      (await periodSessions(db, { orgId, classIds: [input.classId], period: range })).get(
+      (await billableSessions(db, { orgId, classIds: [input.classId], period: range })).get(
         input.classId,
       ) ?? [];
     const counts = sessionCounts(
@@ -141,16 +140,24 @@ export async function priceFirstItem(
       },
       range,
     );
-    return prorate(basis, fullAmount, range, active, counts);
+    return {
+      ...prorate(basis, fullAmount, range, active, counts),
+      billedSessions: billedSessionsOf(counts),
+    };
   };
 
   let periodMonth: string | null = null;
   let billingPeriodId: string | null = null;
   let suggested = fullAmount;
   let suggestedNote: string | null = null;
+  let billedSessions: number | null = null;
   if (input.billingMode === 'monthly') {
     periodMonth = `${input.effectiveFrom.slice(0, 7)}-01`;
-    ({ amount: suggested, note: suggestedNote } = await prorateFor(monthRange(periodMonth)));
+    ({
+      amount: suggested,
+      note: suggestedNote,
+      billedSessions,
+    } = await prorateFor(monthRange(periodMonth)));
   } else if (input.billingMode === 'period') {
     // 方案的期制裡、涵蓋開始日的那一期（同期制的期不重疊，所以最多一期；billing-rules 規則 1）
     const { rows: periods } = await db.query<{
@@ -166,7 +173,11 @@ export async function priceFirstItem(
     const period = periods[0];
     if (!period) return { status: 'no-billing-period' } as const;
     billingPeriodId = period.id;
-    ({ amount: suggested, note: suggestedNote } = await prorateFor({
+    ({
+      amount: suggested,
+      note: suggestedNote,
+      billedSessions,
+    } = await prorateFor({
       start: period.start_date,
       end: period.end_date,
     }));
@@ -178,6 +189,7 @@ export async function priceFirstItem(
     note: suggestedNote,
     periodMonth,
     billingPeriodId,
+    billedSessions,
   } as const;
 }
 
@@ -240,8 +252,9 @@ export async function enrollWithFirstInvoice(
   const invoice = invs[0]!;
 
   const { rows: items } = await db.query<{ id: string }>(
-    `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount, period_month, billing_period_id, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount, period_month, billing_period_id, note,
+                                billed_sessions, priced_at)
+     VALUES ($1, $2::invoice_item_type, $3, $4, $5, $6, $7, $8, CASE WHEN $2::invoice_item_type = 'tuition' THEN now() END) RETURNING id`,
     [
       invoice.id,
       input.billingMode === 'session_pack' ? 'session_pack' : 'tuition',
@@ -251,6 +264,7 @@ export async function enrollWithFirstInvoice(
       billingPeriodId,
       // 0 元單：原因寫在明細上（帳本看得到為什麼不收）
       input.amountNote?.trim() || (amount === 0 ? reason : null) || suggestedNote,
+      priced.billedSessions,
     ],
   );
 

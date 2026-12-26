@@ -157,7 +157,13 @@ describe('billStudent —— 擋點在「已開過濾」之後（C5）', () => {
     periodMonth: null,
     billingPeriodId: PERIOD,
     tuition: [
-      { enrollmentId: 'e1-s-paused-period', studentId: 's-paused', amount: 3000, note: null },
+      {
+        enrollmentId: 'e1-s-paused-period',
+        studentId: 's-paused',
+        amount: 3000,
+        note: null,
+        billedSessions: null,
+      },
     ],
     withMeal: false,
     mealThrough: '2026-07-31',

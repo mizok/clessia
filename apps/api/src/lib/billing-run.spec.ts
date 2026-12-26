@@ -85,6 +85,7 @@ describe('planTuitionItems', () => {
     expect(planned[0]).toMatchObject({
       amount: 1500,
       note: '依剩餘堂數折算：3 月 4 堂中上 2 堂，3,000 × 2 ÷ 4 ＝ 1,500',
+      billedSessions: 2,
     });
   });
 
@@ -176,8 +177,14 @@ describe('planTuitionItems', () => {
         period,
       ),
     ).toEqual([
-      { enrollmentId: 'e1', studentId: 's1', amount: 0, note: '老闆親戚，免學費' },
-      { enrollmentId: 'e2', studentId: 's1', amount: 0, note: '清寒' },
+      {
+        enrollmentId: 'e1',
+        studentId: 's1',
+        amount: 0,
+        note: '老闆親戚，免學費',
+        billedSessions: null,
+      },
+      { enrollmentId: 'e2', studentId: 's1', amount: 0, note: '清寒', billedSessions: null },
     ]);
   });
 

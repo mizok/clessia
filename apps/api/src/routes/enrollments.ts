@@ -33,7 +33,7 @@ import {
   studentNamePattern,
 } from './enrollments/list-query';
 import { monthRange, prorate, type ProrationBasis } from '../lib/proration';
-import { periodSessions, sessionCounts } from '../lib/period-sessions';
+import { billableSessions, sessionCounts } from '../lib/period-sessions';
 import {
   applyCampusFilter,
   filtersCampus,
@@ -2198,7 +2198,7 @@ app.openapi(
         'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
         [classId, orgId],
       );
-      const list = (await periodSessions(pool, { orgId, classIds: [classId], period })).get(
+      const list = (await billableSessions(pool, { orgId, classIds: [classId], period })).get(
         classId,
       );
       sessions = sessionCounts(

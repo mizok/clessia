@@ -270,10 +270,14 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect((await preview(c, '2026-10-01')).amount).toBe(11250);
   });
 
-  it('整期都還沒排課：照原本退回按天，堂數留空', async () => {
-    const r = await enroll(await klass([]), '2026-10-01');
-    // 84 天中讀 60 天
-    expect(await billed(r.enrollmentId)).toEqual([{ amount: 10714, sessions: null, fresh: true }]);
+  it('整期都還沒排課（含只排到期初以前）：照原本退回按天，堂數留空', async () => {
+    for (const dates of [[], ['2026-08-24', '2026-08-31']]) {
+      const r = await enroll(await klass(dates), '2026-10-01');
+      // 84 天中讀 60 天
+      expect(await billed(r.enrollmentId)).toEqual([
+        { amount: 10714, sessions: null, fresh: true },
+      ]);
+    }
   });
 
   it('按天的機構：金額照天數，堂數照記；堂數制兩欄都空', async () => {
