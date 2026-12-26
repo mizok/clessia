@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
+import { resumeDefault } from '../test-utils/resume-default';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN, SEED_ADMIN_USER } from '../test-utils/seed-borrow';
@@ -285,19 +286,23 @@ run('退班結算（#3300）', () => {
     expect(await statusOf('enrollments', e)).toBe('active');
 
     // 停權中的也恢復不了（R47）；只有財務管理就兩個都可以，不用學生管理。退班一律走退班端點
-    ctx.permissions = ['manage_finance'];
-    expect((await setStatus('withdrawal')).status).toBe(400);
+    for (const status of ['withdrawal', 'suspended', 'active']) {
+      expect((await setStatus(status)).status, status).toBe(400);
+    }
     expect(await statusOf('enrollments', e)).toBe('active');
-    expect((await setStatus('suspended')).status).toBe(400);
+    ctx.permissions = ['manage_finance'];
     expect((await suspend()).status).toBe(200);
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
-    expect(await setStatus('active')).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
+    const resume = () => resumeDefault((path, body) => send(path, 'POST', body), e);
+    expect((await resume()).status).toBe(403);
     expect(await statusOf('enrollments', e)).toBe('suspended');
     ctx.permissions = ['manage_finance'];
-    expect((await setStatus('active')).status).toBe(200);
+    expect((await resume()).status).toBe(200);
     // 標失效不是錢的事，照舊看學生管理
-    expect(await setStatus('void')).toMatchObject({ status: 403, error: 'FORBIDDEN' });
+    expect((await setStatus('void')).status).toBe(403);
     expect(await statusOf('enrollments', e)).toBe('active');
+    // 恢復時補開的帳單不在這條要驗的範圍
+    await q('delete from invoices where org_id = $1', [ctx.orgId]);
     expect((await quote(e)).status).toBe(200);
     expect((await withdraw(e, { lastDay: day })).status).toBe(200);
     expect(await statusOf('enrollments', e)).toBe('withdrawal');
@@ -1565,7 +1570,7 @@ run('退班結算（#3300）', () => {
       expect(await ordered()).toEqual([day, d(3)]);
       expect((await invoiceOf(mealBill)).total).toBe(80);
       expect((await invoiceOf(tuition)).total).toBe(4000);
-      const back = await send(`/api/enrollments/${e}/status`, 'PATCH', { status: 'active' });
+      const back = await resumeDefault((path, body) => send(path, 'POST', body), e);
       expect(back.status).toBe(200);
       expect(await ordered()).toEqual([day, d(3)]);
     });
@@ -1579,8 +1584,7 @@ run('退班結算（#3300）', () => {
              from enrollment_pauses where enrollment_id = $1 order by created_at, id`,
           [id],
         );
-      const resume = (id: string) =>
-        send(`/api/enrollments/${id}/status`, 'PATCH', { status: 'active' });
+      const resume = (id: string) => resumeDefault((path, body) => send(path, 'POST', body), id);
       const e = await term();
       expect((await suspend(e, { reason: '出國' })).status).toBe(200);
       const open = { kind: 'suspended', whole: false, just_started: true, just_ended: null };
@@ -1595,6 +1599,8 @@ run('退班結算（#3300）', () => {
         { ...open, reason: '開刀' },
       ];
       expect(await pauses(e)).toEqual(both);
+      // 恢復時補開的帳單不在這條要驗的範圍
+      await q('delete from invoices where org_id = $1', [ctx.orgId]);
       expect(await withdraw(e, { lastDay: day })).toMatchObject({ status: 200 });
       expect(await pauses(e)).toEqual(both);
 

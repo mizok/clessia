@@ -464,17 +464,6 @@ export class EnrollmentsService {
     );
   }
 
-  updateStatus(
-    id: string,
-    status: EnrollmentStatus,
-    notes?: string,
-  ): Observable<{ data: Enrollment }> {
-    return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}/status`, {
-      status,
-      notes,
-    });
-  }
-
   suspensionPlan(id: string): Observable<{ data: SuspensionPlan }> {
     return this.http.get<{ data: SuspensionPlan }>(`${this.base}/${id}/suspension`);
   }

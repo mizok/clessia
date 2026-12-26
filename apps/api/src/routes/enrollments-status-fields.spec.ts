@@ -64,22 +64,16 @@ async function patch(db: ReturnType<typeof seed>, body: Record<string, unknown>)
 const row = (db: ReturnType<typeof seed>) => db.rows('enrollments')[0]!;
 
 describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314 EN5）', () => {
-  it('待繳費不能手動改成正式（收到錢才轉，#3295）→ 400，什麼都沒寫', async () => {
-    const db = seed({ status: 'pending_payment' });
-    const res = await patch(db, { status: 'active', notes: '家長說會繳' });
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'INVALID_TRANSITION' });
-    expect(row(db)).toMatchObject({ status: 'pending_payment', status_changed_at: null });
+  it.each([
+    ['pending_payment', 'active'],
+    ['suspended', 'active'],
+    ['active', 'suspended'],
+    ['active', 'withdrawal'],
+  ])('%s 改 %s 不走這裡：只收標失效（#3295、#3300、#3403、#3455）', async (from, to) => {
+    const db = seed({ status: from });
+    expect((await patch(db, { status: to, notes: '家長說的' })).status).toBe(400);
+    expect(row(db)).toMatchObject({ status: from, status_changed_at: null });
   });
-
-  it.each(['suspended', 'withdrawal'])(
-    '不收 %s：各有自己的端點（#3300、#3403）',
-    async (status) => {
-      const db = seed();
-      expect((await patch(db, { status, notes: '家長出國' })).status).toBe(400);
-      expect(row(db)).toMatchObject({ status: 'active', status_changed_at: null });
-    },
-  );
 
   it('標失效：寫日期與原因、結束日是今天，備註不被覆寫', async () => {
     const db = seed();
@@ -99,22 +93,6 @@ describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314
       statusChangedAt: '2026-10-08',
       statusReason: '報錯班',
       notes: '原備註',
-    });
-  });
-
-  it('從停權恢復：日期更新、上一次的原因清掉', async () => {
-    const db = seed({
-      status: 'suspended',
-      status_changed_at: '2026-09-15',
-      status_reason: '家長出國',
-    });
-
-    await patch(db, { status: 'active' });
-
-    expect(row(db)).toMatchObject({
-      status: 'active',
-      status_changed_at: '2026-10-08',
-      status_reason: null,
     });
   });
 });

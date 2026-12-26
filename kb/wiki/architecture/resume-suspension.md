@@ -2,7 +2,7 @@
 title: 恢復停權的視窗與算錢（#3455）
 summary: 恢復停權時列出錯過的課與金額，還沒繳的從帳單減、已經繳的選退或不退；錯過的堂寫進共用的「不收」紀錄，決定存在那一段停權上；停權期間漏開的帳單當場補開。
 category: architecture
-status: draft
+status: active
 updated: 2026-12-26
 ---
 

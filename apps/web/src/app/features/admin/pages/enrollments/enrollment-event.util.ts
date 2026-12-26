@@ -32,7 +32,7 @@ export function toEnrollmentEvent(
   filtered?: EnrollmentEventKind | null,
 ): EnrollmentEvent {
   const kind = filtered ?? finalKind(enrollment, today);
-  // 理論上退班／作廢一定有 effectiveTo（updateStatus 會寫），但舊資料或手改的不保證
+  // 理論上退班／作廢一定有 effectiveTo（API 會寫），但舊資料或手改的不保證
   const endedOn = enrollment.effectiveTo ?? enrollment.statusChangedAt ?? enrollment.effectiveFrom;
 
   switch (kind) {

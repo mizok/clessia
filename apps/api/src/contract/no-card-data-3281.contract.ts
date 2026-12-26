@@ -571,9 +571,9 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       const start = addDaysToDateString(day, -3);
       await to('suspended', start);
       await to('withdrawal', addDaysToDateString(day, -2));
-      expect(await send('PATCH', '/status', { status: 'active' })).toEqual({
+      expect(await send('POST', '/resume', { invoices: [], newInvoicesTotal: 0 })).toEqual({
         status: 400,
-        error: 'TERMINAL_STATE',
+        error: 'NOT_SUSPENDED',
       });
       await to('active', dayBefore);
       await to('suspended', day);

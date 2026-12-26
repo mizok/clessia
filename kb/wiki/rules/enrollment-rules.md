@@ -160,8 +160,8 @@ tags: [rules, enrollment-rules]
    開始日填錯要改，走 R18 移除原報名再重報。
 
 9. **退班、停權、恢復要「財務管理」權限**（擁有者 2026-12-25 R23、R47，#3300）：都動到該收多少，只看 `manage_finance`（不用 `manage_students`），沒有一律 403
-   （`GET`／`POST /:id/withdrawal`，`GET`／`POST /:id/suspension`，以及 `PATCH /:id/status` 改回在學），名單上也看不到。移除照舊只要「學生管理」。
-   退班只有這一條路：班級名單、報名管理、學生頁開同一個視窗（`withdraw-dialog`），`PATCH /:id/status` 不收 `withdrawal`，也不收 `suspended`（第 11 點）。
+   （`GET`／`POST /:id/withdrawal`，`GET`／`POST /:id/suspension`，`POST /:id/resume` 與它的試算），名單上也看不到。移除照舊只要「學生管理」。
+   退班只有這一條路：班級名單、報名管理、學生頁開同一個視窗（`withdraw-dialog`），`PATCH /:id/status` 只收標失效（`void`，看「學生管理」）。
    `POST /:id/withdrawal` 一次處理，同一筆交易，任何一步不行就整筆不寫：
    - **最後上課日可以選**：最早是最後一次出席那天，最晚今天（今天以後走第 10 點的預定）；預設照第 7 點。之後的缺席、請假清掉。
    - **還沒繳清的帳單**每張選一種收法，見 [[rules/billing-rules]] 第 3 節。
@@ -183,6 +183,14 @@ tags: [rules, enrollment-rules]
     - 已經開進帳單的餐一起減；減完帳單會變負數就整筆不寫。
     - 學費不動，只提醒還有多少沒繳。
     - 恢復之後不會把取消的餐訂回來。
+
+12. **恢復停權**（#3455；`lib/resume-enrollment.ts`，算法與例子見 [[architecture/resume-suspension]]）：只有停權中的能恢復，只有這一條路。
+    `POST /:id/resume/preview` 試算、`POST /:id/resume` 寫入；金額在視窗開著時變了回 409，什麼都不寫。
+    - **錯過的課**：列出還沒決定的每一段停權裡沒來的課，一張帳單選一次。還沒繳的選減或不減；減完會多繳的選退或不退，**不退要寫原因**。
+    - 每一堂都寫一列「不收」紀錄（`session_waivers`），選不減、不退的金額是 0，之後不會再問。恢復不直接退錢，到帳單記退費。
+    - 減完帳單會變負數：擋下來，先到帳單調整。
+    - **停權期間沒開到的帳單**當場補開，錯過的課不收；整期都錯過的不開。續課還在處理的先不開，之後的整批開帳會扣掉。
+    - 堂數制不問錢，只寫剩幾堂。
 
 ## 7. 通知規則
 
@@ -310,7 +318,7 @@ tags: [rules, enrollment-rules]
 
 **列表人數的寫法**（擁有者 12-25，#3377 R39）：人數＝佔名額的人（正式＋待繳費），有待繳費時補寫幾位：「5／5 人　待繳費 4」；沒有待繳費就只寫「5／5 人」。
 
-**恢復停權**（同上）：停權不佔名額。恢復時班已經滿了，**照樣能恢復、不擋**：畫面先問「這班已滿 5／5，仍要恢復「某某」？」，API（`PATCH /api/enrollments/:id/status`）成功並回 `warning: { code: 'CLASS_FULL', taken, quota }`。
+**恢復停權**（同上）：停權不佔名額。恢復時班已經滿了，**照樣能恢復、不擋**：恢復的視窗寫「班已滿，目前 5／5，仍然可以恢復」（試算回的 `full`）。
 判準只寫一份：`apps/api/src/lib/session-roster.ts` 的 `isCurrentEnrollment`／`currentEnrollmentSql`／`currentEnrollmentOr`。
 契約：`contract/current-enrollment-3311.contract.ts`（三處同一批人）。
 

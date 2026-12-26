@@ -56,6 +56,7 @@ import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deact
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
+import { ResumeDialogComponent, type ResumeResult } from './resume-dialog/resume-dialog.component';
 import {
   SuspendDialogComponent,
   type SuspendResult,
@@ -522,48 +523,30 @@ export class ClassDetailPage implements OnInit {
     });
   }
 
-  /**
-   * 恢復停權（#3377，擁有者 12-25）：停權不佔名額，恢復時班已滿就先問一聲，由行政決定、不擋死。
-   * 人數＝頁上的在籍人數（正式＋待繳費），跟列表與後端的提醒同一個口徑
-   */
+  /** 恢復停權的視窗（#3455）：錯過的課怎麼算、會補開什麼、班滿了提醒，都在裡面 */
   private resume(enrollment: Enrollment): void {
-    const quota = this.cls()?.maxStudents;
-    const taken = this.enrolledCount();
-    if (!quota || taken < quota) {
-      this.changeStatus(enrollment, 'active');
-      return;
-    }
-    this.openConfirmDialog(
-      '班已滿',
-      {
-        message: `這班已滿 ${taken}／${quota}，仍要恢復「${enrollment.studentName}」？`,
-        acceptLabel: '仍要恢復',
-        rejectLabel: '取消',
-      },
-      () => this.changeStatus(enrollment, 'active'),
-    );
-  }
-
-  protected changeStatus(enrollment: Enrollment, status: EnrollmentStatus, notes?: string): void {
-    this.enrollmentsService
-      .updateStatus(enrollment.id, status, notes)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          this.messageService.add({
-            severity: 'success',
-            summary: '狀態已更新',
-            detail: ENROLLMENT_STATUS_LABELS[status],
-          });
-          this.loadEnrollments({ rows: true });
-        },
-        error: () => {
-          this.messageService.add({
-            severity: 'error',
-            summary: '更新失敗',
-            detail: '請稍後再試',
-          });
-        },
+    this.dialogService
+      .open(ResumeDialogComponent, {
+        header: '恢復在學',
+        width: 'var(--dlg-w-md)',
+        showHeader: false,
+        modal: true,
+        appendTo: this.overlayContainer || 'body',
+        data: { enrollment },
+      })
+      ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: ResumeResult | undefined) => {
+        if (!result) return;
+        this.messageService.add({
+          severity: 'success',
+          summary: '已恢復在學',
+          detail:
+            enrollment.studentName +
+            (result.refundable > 0
+              ? `。多繳 ${result.refundable.toLocaleString('en-US')} 元，請到帳單記退費`
+              : ''),
+        });
+        this.loadEnrollments({ rows: true });
       });
   }
 
