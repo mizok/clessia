@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 繳費紀錄
@@ -117,7 +117,7 @@ updated: 2026-12-26
   `付款方式 *`（`現金` / `轉帳`，預設 `現金`）、`收款日期 *`、`備註`（placeholder `如：定金`）
 - 結束動作：`取消`、`記錄收款`（**寫入，未按**）
 
-〔退費〕開退費視窗（#3434 R22 甲：先問原因、金額由系統算；長相見 `kb/wiki/specs/admin/finance/payments.md` J6）。收款表單不再有退費模式。
+〔退費〕開退費視窗（#3434 R22 甲：先問原因、少收多少由財務填；長相見 `kb/wiki/specs/admin/finance/payments.md` J6）。收款表單不再有退費模式。
 
 ## 子頁面：手動開立帳單
 

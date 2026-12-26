@@ -1143,6 +1143,10 @@ const BILLING_CHANGE_ERROR: Record<BillingChangeError, { status: 400 | 404 | 409
       error: '這筆報名有兩筆以上還沒繳的學費，請先到帳單把多的作廢',
     },
     'negative-total': { status: 409, error: '帳單上的折扣比新的學費還多，請先到帳單調整' },
+    'pack-refunded': {
+      status: 409,
+      error: '這張帳單的堂數退過，請先到帳單撤回那筆退費再改方案',
+    },
     stale: { status: 409, error: '帳單剛剛有變動，請看過新的金額再存一次' },
   };
 

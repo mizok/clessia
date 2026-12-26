@@ -259,8 +259,8 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
       [p.orgId, p.classId, studentId],
     );
     await q(
-      `INSERT INTO session_waivers (org_id, enrollment_id, session_id, source, amount, whole)
-       VALUES ($1, $2, $3, 'refund', 375, true)`,
+      `INSERT INTO session_waivers (org_id, enrollment_id, session_id, source, amount)
+       VALUES ($1, $2, $3, 'refund', 375)`,
       [p.orgId, enrollmentId, waived],
     );
 

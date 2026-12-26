@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
-import { releaseWaiversOnVoid } from './session-waivers';
+import { cancelWaiversOnVoid } from './session-waivers';
 import { addDaysToDateString } from './taipei-date';
 import { cancelMeals, readMeals } from './withdraw-settlement';
 
@@ -330,8 +330,8 @@ export async function removeEnrollmentInTx(
         where org_id = $1::uuid and id = any($2::uuid[]) and voided_at is null`,
     [orgId, of('void'), userId, reason],
   );
-  // 作廢不重開：同張別班（只會是月繳、期繳）的「不收」改回還沒開單（#3434）
-  await releaseWaiversOnVoid(db, { orgId, invoiceIds: of('void') });
+  // 作廢不重開：同張別班的少收一起取消（#3434）
+  await cancelWaiversOnVoid(db, { orgId, invoiceIds: of('void') });
   const attendance = await db.query(
     `delete from public.attendance_records
         where org_id = $1::uuid and id in (select ar.id ${ATTENDANCE_OF_ENROLLMENT})`,

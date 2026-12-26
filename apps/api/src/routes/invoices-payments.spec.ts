@@ -214,7 +214,7 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
     expect(upserted).toEqual([]);
   });
 
-  it('退費不從這裡記（#3434 改走 POST /:id/refunds，先問原因、金額由系統算）→ 400、不寫', async () => {
+  it('退費不從這裡記（#3434 改走 POST /:id/refunds，先問原因、少收多少由財務填）→ 400、不寫', async () => {
     const { status } = await call({ kind: 'refund', amount: 100, method: 'cash' });
 
     expect(status).toBe(400);

@@ -1,16 +1,13 @@
 -- ============================================================
--- 退費先問原因、共用的「不收」紀錄（#3434 R22，擁有者 2026-12-26 定案）
+-- 退費先問原因、共用的「不收」紀錄（#3434 R22；擁有者 2026-12-27 定方向：少收多少由財務填，系統只做減法）
 --
 -- refund_actions —— 一次退費（含只減帳單、不退錢的）。原因留在這裡（沒繳過錢時沒有退費紀錄，
---   原因仍要留）；撤回不刪列，填 revoked_*。waiver_topups 記這次把哪幾列「不收」補高多少、
---   差額是哪筆明細，撤回時照數減回；meals 記退餐費取消了哪幾份餐（撤回時還沒過的訂回）。
--- session_waivers —— 同一堂只能免一次（停權恢復、請假、退費、轉班、退班、停課、收班共用）。
---   amount 是這堂免多少：可以只免一部分，0＝問過、決定照收（例：恢復停權選不退）。
---   whole＝整堂免（學費改了重算時照新的每堂金額；部分免的維持原金額、上限新的每堂金額）。
---   invoice_id 空＝那期還沒開單，整批開帳時扣掉再回填；有帳單時要嘛有負明細、要嘛金額 0。
---   堂數制記 session_pack_id＋pack_count（剩餘照舊從 session_packs.released_count 推）。
--- invoice_items.waiver_role —— 「不收」寫的明細（waive 負明細、topup 補免差額、recharge 補收）。
---   算每堂金額時排除這三種，作廢重開不照抄（重開時每班重開一筆）。
+--   原因仍要留）；撤回不刪列，填 revoked_*。meals 記退餐費取消了哪幾份餐（撤回時還沒過的訂回）。
+-- session_waivers —— 同一堂只能記一次（停權恢復、請假、退費、轉班、退班、停課、收班共用）。
+--   amount 是財務填的少收平均分到這堂的錢，只給撤回與補收用，不當每堂單價；0＝問過、決定照收。
+--   有帳單時要嘛有負明細、要嘛金額 0。堂數制記 session_pack_id＋pack_count（剩餘照舊從
+--   session_packs.released_count 推）。
+-- invoice_items.waiver_role —— 少收寫的明細（waive 負明細、recharge 補收）。作廢重開照抄、不重算。
 -- ============================================================
 
 CREATE TYPE public.waiver_source AS ENUM (
@@ -19,7 +16,7 @@ CREATE TYPE public.waiver_source AS ENUM (
 CREATE TYPE public.refund_reason AS ENUM (
   'overpaid', 'withdrawn', 'class_ended', 'sessions', 'item', 'mistake', 'transfer'
 );
-CREATE TYPE public.waiver_item_role AS ENUM ('waive', 'topup', 'recharge');
+CREATE TYPE public.waiver_item_role AS ENUM ('waive', 'recharge');
 
 CREATE TABLE public.refund_actions (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -35,7 +32,6 @@ CREATE TABLE public.refund_actions (
   after_withdrawal boolean NOT NULL DEFAULT false,
   amount         integer NOT NULL CHECK (amount >= 0),
   note           text,
-  waiver_topups  jsonb NOT NULL DEFAULT '[]'::jsonb,
   meals          jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_by     text REFERENCES public.ba_user(id) ON DELETE SET NULL,
   created_at     timestamptz NOT NULL DEFAULT now(),
@@ -62,7 +58,6 @@ CREATE TABLE public.session_waivers (
   pack_count         integer,
   source             public.waiver_source NOT NULL,
   amount             integer NOT NULL CHECK (amount >= 0),
-  whole              boolean NOT NULL,
   invoice_id         uuid REFERENCES public.invoices(id) ON DELETE RESTRICT,
   -- 明細被刪＝那班從帳單移除（待繳費報名移除），那班在這張的不收一起拿掉
   adjustment_item_id uuid REFERENCES public.invoice_items(id) ON DELETE CASCADE,

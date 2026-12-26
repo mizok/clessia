@@ -478,6 +478,7 @@ describe('待繳費報名的學費不能單獨刪掉（#3296）', () => {
 
 describe('試聽明細不能手動加刪', () => {
   const live = voidableRow({});
+  const ITEM77 = '00000000-0000-0000-0000-000000000077';
 
   it('刪除試聽明細：409 TRIAL_ITEM，沒有刪', async () => {
     const fake = chainFake((chain) =>
@@ -535,6 +536,36 @@ describe('試聽明細不能手動加刪', () => {
       deleted: 0,
     });
     expect(await dropWritten({ type: 'misc' })).toMatchObject({ status: 200, deleted: 1 });
+  });
+
+  it('二讀 4：有少收的那班，刪學費會讓那班應收變負：409 WAIVED_CLASS，沒有刪；夠減的照刪', async () => {
+    const drop = async (waive: number) => {
+      const rows = [
+        { id: ITEM77, type: 'tuition', amount: 3000, enrollment_id: 'e1', waiver_role: null, refund_action_id: null, enrollments: { status: 'active' } },
+        { id: 'w', type: 'adjustment', amount: -waive, enrollment_id: 'e1', waiver_role: 'waive', refund_action_id: 'a1', enrollments: { status: 'active' } },
+        { id: 't2', type: 'tuition', amount: 1000, enrollment_id: 'e1', waiver_role: null, refund_action_id: null, enrollments: { status: 'active' } },
+      ];
+      const fake = chainFake((chain) =>
+        chain.table === 'invoices'
+          ? { data: voidableRow({ invoice_items: rows }) }
+          : chain.table === 'invoice_items'
+            ? { data: { type: 'tuition', waiver_role: null, refund_action_id: null } }
+            : chain.table === 'refund_actions'
+              ? { data: [] }
+              : {},
+      );
+      const res = await appWith(fake.client).request(`/${VOID_ID}/items/${ITEM77}`, {
+        method: 'DELETE',
+      });
+      return {
+        status: res.status,
+        code: ((await res.json()) as { code?: string }).code,
+        deleted: fake.chains.filter((c) => fake.has(c, 'delete')).length,
+      };
+    };
+    // 3,000＋1,000 學費、少收 1,500：刪 3,000 剩 1,000 − 1,500 < 0
+    expect(await drop(1500)).toEqual({ status: 409, code: 'WAIVED_CLASS', deleted: 0 });
+    expect(await drop(1000)).toMatchObject({ status: 200, deleted: 1 });
   });
 
   it('新增明細帶 type trial：400（不收）', async () => {
