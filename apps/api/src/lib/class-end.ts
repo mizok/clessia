@@ -48,7 +48,7 @@ export interface ClassEndPreview {
   readonly ending: readonly {
     readonly enrollmentId: string;
     readonly name: string;
-    /** 改之前的狀態：停權的不通知家長（#3365 R4），通知在改完之後才發 */
+    /** 改之前的狀態（結束快照要記原本的狀態） */
     readonly status: string;
     readonly statusChangedAt: string | null;
     readonly billingMode: string;
@@ -327,7 +327,9 @@ export async function withPackRemaining(
   const { rows } = await db.query(
     `select e.id, e.student_id, c.leave_deducts_session,
             (select coalesce(sum(sp.purchased_count), 0)::int from public.session_packs sp
-              where sp.enrollment_id = e.id) as purchased
+              where sp.enrollment_id = e.id) as purchased,
+            (select coalesce(sum(sp.released_count), 0)::int from public.session_packs sp
+              where sp.enrollment_id = e.id) as released
        from public.enrollments e join public.classes c on c.id = e.class_id
       where e.org_id = $1::uuid and e.id = any($2::uuid[])`,
     [input.orgId, packs.map((p) => p.enrollmentId)],
@@ -338,6 +340,7 @@ export async function withPackRemaining(
     student_id: string;
     leave_deducts_session: boolean;
     purchased: number;
+    released: number;
   }>) {
     if (r.purchased <= 0) continue;
     const statuses = await attendanceStatusesViaSql(db, {
@@ -346,7 +349,8 @@ export async function withPackRemaining(
       studentId: r.student_id,
     });
     const left = remainingSessions(
-      [{ purchasedCount: r.purchased }],
+      // 跟家長繳費頁同一套：收回的堂數不算剩（#3300 released_count）
+      [{ purchasedCount: r.purchased, releasedCount: r.released }],
       statuses,
       r.leave_deducts_session,
     );

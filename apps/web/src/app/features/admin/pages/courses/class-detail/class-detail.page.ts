@@ -31,6 +31,10 @@ import {
   EnrollmentStatus,
   ENROLLMENT_STATUS_LABELS,
 } from '@core/enrollments.service';
+import type { EnrollmentRemoval } from '@core/enrollments.service';
+import { removalMessage } from './removal-message.util';
+import { AuthService } from '@core/auth.service';
+import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
@@ -49,11 +53,9 @@ import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
 import { openClassEnd } from '../class-end-dialog/open-class-end';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
-import {
-  FINISH_TODAY,
-  withdrawChoice,
-  withdrawFailure,
-} from '../../enrollments/withdraw-choice.util';
+import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
+import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
+import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
 
 @Component({
   selector: 'app-class-detail',
@@ -75,6 +77,8 @@ export class ClassDetailPage implements OnInit {
   private readonly coursesService = inject(CoursesService);
   private readonly refData = inject(ReferenceDataService);
   private readonly enrollmentsService = inject(EnrollmentsService);
+  private readonly invoicesService = inject(InvoicesService);
+  private readonly auth = inject(AuthService);
   private readonly messageService = inject(MessageService);
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
@@ -104,7 +108,7 @@ export class ClassDetailPage implements OnInit {
 
   protected readonly enrollments = signal<Enrollment[]>([]);
   /**
-   * 在籍人數（#3311）：在籍＋待繳費，跟班級列表的人數同一個口徑。名單另外還列暫停的人（帶標籤），
+   * 在籍人數（#3311）：在籍＋待繳費，跟班級列表的人數同一個口徑。名單另外還列停權的人（帶標籤），
    * 所以不能直接用名單長度
    */
   protected readonly enrolledCount = computed(
@@ -136,10 +140,12 @@ export class ClassDetailPage implements OnInit {
     if (!e) return [];
     const items: MenuItem[] = [];
 
-    if (e.status === 'active') {
+    // 停權、恢復、退班都要財務管理，沒有的看不到（R23、R47）
+    const canManageMoney = this.auth.hasPermission('manage_finance');
+    if (e.status === 'active' && canManageMoney) {
       items.push({ label: '停權', icon: 'pi pi-lock', command: () => this.confirmSuspend(e) });
     }
-    if (e.status === 'suspended') {
+    if (e.status === 'suspended' && canManageMoney) {
       items.push({
         label: '恢復在學',
         icon: 'pi pi-unlock',
@@ -147,10 +153,13 @@ export class ClassDetailPage implements OnInit {
       });
     }
     if (e.status === 'pending_payment') {
+      // 收到第一筆（含定金）才變正式（R19，#3295）；沒有財務管理權限的看得到、按不了，寫明原因
+      const canCollectMoney = this.auth.hasPermission('manage_finance');
       items.push({
-        label: '確認收款',
-        icon: 'pi pi-check',
-        command: () => this.changeStatus(e, 'active'),
+        label: canCollectMoney ? '收款' : '收款（需要財務管理權限）',
+        icon: 'pi pi-dollar',
+        disabled: !canCollectMoney,
+        command: () => this.collect(e),
       });
     }
 
@@ -163,20 +172,21 @@ export class ClassDetailPage implements OnInit {
         command: () => this.openBillingDialog(e),
       });
       items.push({ separator: true });
-      if (e.attendanceCount === 0) {
-        items.push({
-          label: '移除',
-          icon: 'pi pi-trash',
-          danger: true,
-          command: () => this.confirmRemove(e),
-        });
-      } else {
+      // 兩個都給（#3280）：能不能移除要看收過錢、轉帳回報、來上過課，按了由伺服器回答
+      // 移除不用財務管理
+      if (canManageMoney) {
         items.push({
           label: '退班',
           icon: 'pi pi-sign-out',
-          command: () => this.confirmWithdrawal(e),
+          command: () => this.withdraw(e),
         });
       }
+      items.push({
+        label: '移除',
+        icon: 'pi pi-trash',
+        danger: true,
+        command: () => this.confirmRemove(e),
+      });
     }
 
     return items;
@@ -541,14 +551,9 @@ export class ClassDetailPage implements OnInit {
     );
   }
 
-  protected changeStatus(
-    enrollment: Enrollment,
-    status: EnrollmentStatus,
-    notes?: string,
-    finishToday?: boolean,
-  ): void {
+  protected changeStatus(enrollment: Enrollment, status: EnrollmentStatus, notes?: string): void {
     this.enrollmentsService
-      .updateStatus(enrollment.id, status, notes, finishToday)
+      .updateStatus(enrollment.id, status, notes)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
@@ -559,11 +564,11 @@ export class ClassDetailPage implements OnInit {
           });
           this.loadEnrollments({ rows: true });
         },
-        error: (err: unknown) => {
+        error: () => {
           this.messageService.add({
             severity: 'error',
             summary: '更新失敗',
-            detail: withdrawFailure(err),
+            detail: '請稍後再試',
           });
         },
       });
@@ -583,49 +588,119 @@ export class ClassDetailPage implements OnInit {
     );
   }
 
-  /** 先問伺服器今天還有沒有沒開始的課，有才多一題（#3277） */
-  private confirmWithdrawal(enrollment: Enrollment): void {
-    this.enrollmentsService
-      .withdrawalToday(enrollment.id)
+  /** 收這筆報名還沒繳清的帳單（#3295）：一張直接開收款框，好幾張先選 */
+  private collect(enrollment: Enrollment): void {
+    this.invoicesService
+      .forStudent(enrollment.studentId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ data }) => this.openWithdrawal(enrollment, data.upcoming),
+        next: ({ data }) => {
+          const open = data.filter(
+            (inv) => canCollect(inv) && inv.items.some((i) => i.enrollmentId === enrollment.id),
+          );
+          if (open.length > 1) this.pickInvoice(open);
+          else if (open.length === 1) this.openPayment(open[0]);
+          else {
+            this.messageService.add({
+              severity: 'warn',
+              summary: '沒有可以收款的帳單',
+              detail: `「${enrollment.studentName}」在這班沒有還沒繳清的帳單，請到「帳單」頁看看`,
+            });
+          }
+        },
         error: () =>
           this.messageService.add({
             severity: 'error',
-            summary: '沒有讀到今天的課',
-            detail: '可能是連線問題，請再按一次退班',
+            summary: '沒有讀到帳單',
+            detail: '可能是連線問題，請再按一次收款',
           }),
       });
   }
 
-  private openWithdrawal(enrollment: Enrollment, upcoming: readonly string[]): void {
+  private pickInvoice(invoices: readonly Invoice[]): void {
     this.openConfirmDialog(
-      '退班',
+      '收哪一張',
       {
-        message: `確定要讓「${enrollment.studentName}」退班嗎？`,
-        acceptLabel: '退班',
+        message: `這筆報名有 ${invoices.length} 張帳單還沒繳清。`,
+        acceptLabel: '下一步',
         rejectLabel: '取消',
-        acceptSeverity: 'danger',
-        requireNotes: true,
-        choice: withdrawChoice(upcoming),
+        choice: {
+          label: '這次收的是',
+          options: invoices.map((inv) => ({
+            value: inv.id,
+            label: invoicePeriodLabel(inv),
+            hint: `${inv.invoiceNo ?? '沒有編號'} · 尚欠 ${outstanding(inv).toLocaleString('zh-TW')} 元`,
+          })),
+        },
       },
-      (notes, choice) =>
-        this.changeStatus(enrollment, 'withdrawal', notes, choice === FINISH_TODAY),
+      (_notes, id) => this.openPayment(invoices.find((inv) => inv.id === id)!),
     );
   }
 
+  private openPayment(invoice: Invoice): void {
+    const ref = this.dialogService.open(PaymentFormDialogComponent, {
+      header: '記錄收款',
+      width: 'var(--dlg-w-md)',
+      showHeader: false,
+      modal: true,
+      appendTo: this.overlayContainer || 'body',
+      data: { invoice, kind: 'payment' },
+    });
+    ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((updated) => {
+      if (updated) this.loadEnrollments({ rows: true });
+    });
+  }
+
+  private withdraw(enrollment: Enrollment): void {
+    openWithdrawal(
+      {
+        dialogs: this.dialogService,
+        container: this.overlayContainer,
+      },
+      enrollment,
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((message) => {
+        this.messageService.add(message);
+        this.loadEnrollments({ rows: true });
+      });
+  }
+
+  /** 先問伺服器能不能移除、會動到哪些帳單，再開確認框（#3280） */
   private confirmRemove(enrollment: Enrollment): void {
+    this.enrollmentsService
+      .removal(enrollment.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => this.openRemoval(enrollment, data),
+        error: () =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '沒有讀到這筆報名的帳單',
+            detail: '可能是連線問題，請再按一次移除',
+          }),
+      });
+  }
+
+  private openRemoval(enrollment: Enrollment, removal: EnrollmentRemoval): void {
+    if (removal.blocked) {
+      this.openConfirmDialog(
+        '不能移除',
+        { message: removal.blocked.message, acceptLabel: '知道了', rejectVisible: false },
+        () => undefined,
+      );
+      return;
+    }
     this.openConfirmDialog(
       '移除學生',
       {
         // #999：原本寫「此操作不留紀錄」—— 刪除報名在後端會寫 audit_logs（#851），那半句是錯的
-        message: `確定要移除「${enrollment.studentName}」？移除後無法復原（操作紀錄會保留）。`,
+        message: removalMessage(enrollment.studentName, removal),
         acceptLabel: '移除',
         rejectLabel: '取消',
         acceptSeverity: 'danger',
       },
-      // 樂觀移除（#1641 5b 第 1 點）：只有出勤 0 筆才給移除，被擋下的情況少見；失敗放回並說明
+      // 樂觀移除（#1641 5b 第 1 點）：開窗前剛問過能不能移除，這時被擋的情況少見；失敗放回並說明
       () =>
         this.optimisticRemove(
           this.enrollments,
@@ -641,13 +716,7 @@ export class ClassDetailPage implements OnInit {
               this.loadEnrollments({ quiet: true, rows: true });
             },
             error: (err: any) => {
-              const code = err.error?.error;
-              const detail =
-                code === 'has_attendance'
-                  ? '此學生已有出勤紀錄，請改用退班流程'
-                  : code === 'has_checkin'
-                    ? '此學生已有到班紀錄，請改用退班流程'
-                    : '請稍後再試';
+              const detail = err.error?.message ?? '請稍後再試';
               this.messageService.add({ severity: 'error', summary: '移除失敗', detail });
             },
           },

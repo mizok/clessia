@@ -108,11 +108,19 @@ run('退班當天（#3277）', () => {
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
-  const withdraw = async (id: string, finishToday?: boolean) => {
-    const res = await send(`/api/enrollments/${id}/status`, 'PATCH', {
-      status: 'withdrawal',
-      notes: '搬家',
+  /** 退班視窗先問的那一包 */
+  const planOf = async (id: string) => {
+    const res = await app.request(`/api/enrollments/${id}/withdrawal`, {}, env);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { data: { lastDay: string; upcoming: string[] } }).data;
+  };
+  /** 照視窗的預設退；`finishToday`＝會上完再走 */
+  const withdraw = async (id: string, finishToday = false, lastDay?: string) => {
+    const res = await send(`/api/enrollments/${id}/withdrawal`, 'POST', {
+      lastDay: lastDay ?? (finishToday ? day : (await planOf(id)).lastDay),
       finishToday,
+      reason: '搬家',
+      invoices: [],
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
@@ -183,6 +191,8 @@ run('退班當天（#3277）', () => {
       'trial_requests',
       'sessions',
       'events',
+      'payment_records',
+      'invoices',
       'enrollments',
     ]) {
       await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
@@ -221,8 +231,7 @@ run('退班當天（#3277）', () => {
     await addSession(fx.math, '17:00', '18:00');
     expect((await scan()).status).toBe(201);
     expect(await records()).toEqual(['17:00 present']);
-    const today = await app.request(`/api/enrollments/${id}/withdrawal-today`, {}, env);
-    expect(await today.json()).toEqual({ data: { upcoming: ['17:00'] } });
+    expect((await planOf(id)).upcoming).toEqual(['17:00']);
 
     expect((await withdraw(id)).status).toBe(200);
     expect(await enrollment(id)).toEqual({
@@ -493,9 +502,11 @@ run('退班當天（#3277）', () => {
     const id = await enroll(fx.math, day);
     await addSession(fx.math, '17:00', '18:00');
     await scan();
-    expect(await withdraw(id)).toMatchObject({
+    // 視窗預設今天，不會一開就是錯的
+    expect((await planOf(id)).lastDay).toBe(day);
+    expect(await withdraw(id, false, yesterday)).toMatchObject({
       status: 400,
-      body: { error: 'WITHDRAW_BEFORE_START' },
+      body: { error: 'before-start' },
     });
     expect(await enrollment(id)).toMatchObject({ status: 'active', effective_to: null });
     expect(await records()).toEqual(['17:00 present']);
@@ -504,9 +515,40 @@ run('退班當天（#3277）', () => {
   it('停課的堂不算還沒開始的課', async () => {
     const id = await enroll(fx.math);
     await addSession(fx.math, '17:00', '18:00', 'cancelled');
-    const today = await app.request(`/api/enrollments/${id}/withdrawal-today`, {}, env);
-    expect(await today.json()).toEqual({ data: { upcoming: [] } });
+    expect((await planOf(id)).upcoming).toEqual([]);
     expect((await withdraw(id)).status).toBe(200);
     expect(await enrollment(id)).toMatchObject({ effective_to: day, last_day_until: null });
+  });
+
+  it('待繳費：不能手動轉正式；收第一筆定金（還沒繳清）就轉，帳單明細跟著回報狀態（#3295）', async () => {
+    const id = await enroll(fx.math, '2026-01-01', 'pending_payment');
+    const invoice = await one(
+      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+       values ($1, $2, $3, $3, $4)`,
+      [ctx.orgId, fx.student, day, ctx.userId],
+    );
+    await q(
+      "insert into invoice_items (invoice_id, type, amount, enrollment_id) values ($1, 'tuition', 3000, $2)",
+      [invoice, id],
+    );
+    const itemStatus = async () => {
+      const res = await app.request(`/api/invoices/student/${fx.student}`, {}, env);
+      const { data } = (await res.json()) as { data: Array<Record<string, any>> };
+      const inv = data.find((i) => i['id'] === invoice)!;
+      return [inv['status'], inv['items'][0].enrollmentStatus];
+    };
+
+    const manual = await send(`/api/enrollments/${id}/status`, 'PATCH', { status: 'active' });
+    expect(manual.status).toBe(400);
+    expect(await itemStatus()).toEqual(['unpaid', 'pending_payment']);
+
+    const paid = await send(`/api/invoices/${invoice}/payments`, 'POST', {
+      kind: 'payment',
+      amount: 500,
+      method: 'cash',
+      paidAt: day,
+    });
+    expect(paid.status).toBe(201);
+    expect(await itemStatus()).toEqual(['partial', 'active']);
   });
 });

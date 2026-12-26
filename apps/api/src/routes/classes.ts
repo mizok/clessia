@@ -233,6 +233,8 @@ const SplitScheduleSchema = z
     endTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
     teacherId: DbUuidSchema.nullable(),
     classroomId: DbUuidSchema.nullable(),
+    /** 不要排課的日子（放假日）；不給＝照預覽 `dates` 的預設（#3482） */
+    excludeDates: z.array(DateOnlySchema).optional(),
     /** true＝整段照跑再回滾，只回預覽（受影響的課堂） */
     dryRun: z.boolean().optional(),
   })
@@ -246,6 +248,13 @@ const SplitScheduleResultSchema = z
     /** 刪掉、由新時段重產的舊課堂數 */
     removedCount: z.number().int(),
     createdCount: z.number().int(),
+    /** 重排範圍內新時段碰到的每一天；`skipReason` 有值＝預設不排（原本沒有課／舊課留著，#3482） */
+    dates: z.array(
+      z.object({
+        sessionDate: z.string(),
+        skipReason: z.enum(['no_session', 'kept']).nullable(),
+      }),
+    ),
     /** 有點名／請假／異動等資料而保留的舊課堂，要行政自己處理（Q2） */
     kept: z.array(
       z.object({
@@ -1904,6 +1913,7 @@ app.openapi(
         teacherId: body.teacherId,
         classroomId: body.classroomId,
         createdBy: userId ?? null,
+        excludeDates: body.excludeDates,
         dryRun: body.dryRun ?? false,
       });
     } catch (err) {
@@ -1969,6 +1979,7 @@ app.openapi(
           newSchedule,
           removedCount: result.removedCount,
           createdCount: result.createdCount,
+          dates: [...result.dates],
           kept: result.kept,
         },
       },
@@ -3802,7 +3813,7 @@ app.openapi(
     });
     const endDate = preview.endDate;
 
-    // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了
+    // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。收件人直接給這次結束的報名 —— 報名剛收到結束日，看各堂日期就沒人了
     if (sessionIds.length > 0) {
       await queueScheduleChangeNotice(
         c,
@@ -3811,16 +3822,8 @@ app.openapi(
           change_type: 'cancellation' as const,
           batch_id: batchId,
         })),
-        {
-          enrolledOn: endDate,
-          // 停權的不通知（R4）：停用時同一個交易已改成退班，看改之前的狀態
-          statusBefore: new Map(
-            preview.ending.map((e) => [
-              e.enrollmentId,
-              { status: e.status, status_changed_at: e.statusChangedAt },
-            ]),
-          ),
-        },
+        // 收件人＝這次結束的報名（含停權、待繳費、已排退班但最後一天在後面的）：整班結束都要知道（計畫席 12-26）
+        { recipients: new Set(preview.ending.map((e) => e.enrollmentId)) },
       ).catch((err: unknown) =>
         console.error(
           '[notify] 班級結束通知家長失敗（班級已結束）:',

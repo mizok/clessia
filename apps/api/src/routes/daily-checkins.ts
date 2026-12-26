@@ -144,7 +144,7 @@ app.openapi(
       },
       403: {
         description:
-          '沒有這個分校的權限、已超過補登期限，或在這個分校只剩退班、停權的報名（CARD_BLOCKED）',
+          '沒有這個分校的權限、已超過補登期限，或在這個分校沒有還在讀的班（CARD_BLOCKED）',
       },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
       409: {
@@ -266,24 +266,29 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
-    // 退班、停權的人不收卡（擁有者 R15、R38，#3277）：不寫到班、不通知家長，請他洽櫃檯。
-    // 只看這個分校；還有別班（在讀、待繳費、還沒開課都算）或當天有試聽就照收。
-    // 只擋掃碼：櫃台在名單上標到班是人認得他，不擋
+    // 已經不讀的人不收卡（擁有者 2026-12-24 R15、R38 #3277、R18 #3280），判準見 `isCardBlockedOn`。
+    // 當天有試聽照收。只擋掃碼：櫃台在名單上標到班是人認得他，不擋
     if (scanned) {
       const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
-      let enrollmentQuery = supabase
+      const { data: enrolled, error: enrolledError } = await supabase
         .from('enrollments')
         .select('status, effective_to, last_day_until, classes!inner(campus_id)')
         .eq('org_id', orgId)
         .eq('student_id', studentId);
-      if (campusIds) {
-        enrollmentQuery = enrollmentQuery.in('classes.campus_id', [...campusIds]);
-      }
-      const { data: enrolled, error: enrolledError } = await enrollmentQuery;
       if (enrolledError) {
         return c.json({ error: '讀取報名失敗', message: enrolledError.message }, 500);
       }
-      if (isCardBlockedOn(enrolled ?? [], body.checkinDate)) {
+      const blocked = isCardBlockedOn(
+        ((enrolled ?? []) as Array<Record<string, any>>).map((row) => ({
+          status: row['status'],
+          effective_to: row['effective_to'],
+          last_day_until: row['last_day_until'],
+          campusId: row['classes'].campus_id,
+        })),
+        body.checkinDate,
+        campusIds,
+      );
+      if (blocked) {
         const trials = await trialSessionsOfStudentOn(supabase, orgId, studentId, body.checkinDate);
         if (trials.error) {
           return c.json({ error: '讀取試聽失敗', message: trials.error.message }, 500);

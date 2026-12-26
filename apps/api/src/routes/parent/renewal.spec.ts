@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/taipei-date', () => ({ getCurrentTaipeiDateString: () => '2026-10-04' }));
 
+import type { PeriodSession } from '../../lib/period-sessions';
 import renewalRoute, { CLASS_SELECT } from './renewal';
 
 const CHILD = '00000000-0000-0000-0000-000000000001';
@@ -26,6 +27,8 @@ function fakeChildDb(fixture: {
   sessions?: Row[];
   /** 讀折算依據失敗 */
   basisError?: boolean;
+  /** 讀這期的堂失敗 */
+  sessionsError?: boolean;
 }) {
   const chain = (rows: Row[]) => {
     const filters: Array<[string, unknown]> = [];
@@ -38,7 +41,6 @@ function fakeChildDb(fixture: {
       in: () => q,
       gte: () => q,
       lte: () => q,
-      // neq 真的過濾：續課預估查課堂要排除停課（#2973 P16）
       neq: (column: string, value: unknown) => (excluded.push([column, value]), q),
       then: (onfulfilled: (value: unknown) => unknown) =>
         Promise.resolve({
@@ -70,11 +72,40 @@ function fakeChildDb(fixture: {
             ? fixture.periods
             : table === 'classes'
               ? fixture.classes
-              : table === 'sessions'
-                ? (fixture.sessions ?? [])
-                : [],
+              : [],
         ),
     }),
+    // 這期的堂（#3480，SQL）：照 fixture 的課堂排出來；要付哪幾堂仍走真的 sessionCounts
+    periodSessionsOf: async (
+      classIds: readonly string[],
+      period: { start: string; end: string },
+    ) => {
+      const out = new Map<string, PeriodSession[]>();
+      (fixture.sessions ?? [])
+        .filter((r) => classIds.includes(r['class_id'] as string))
+        .filter(
+          (r) =>
+            (r['session_date'] as string) >= period.start &&
+            (r['session_date'] as string) <= period.end,
+        )
+        .forEach((r, i) => {
+          const off = r['status'] === 'cancelled';
+          const date = r['session_date'] as string;
+          out.set(r['class_id'] as string, [
+            ...(out.get(r['class_id'] as string) ?? []),
+            {
+              sessionId: `s${i}`,
+              originalDate: date,
+              actualDate: off ? null : date,
+              startTime: off ? null : '18:00',
+              state: off ? 'cancelled' : 'held',
+              cancelledAt: null,
+              takenSessionId: off ? null : `s${i}`,
+            },
+          ]);
+        });
+      return { sessions: out, error: fixture.sessionsError ? new Error('boom') : null };
+    },
     orgProrationBasis: async () => ({
       basis: fixture.basis ?? 'days',
       error: fixture.basisError ? { message: 'boom' } : null,
@@ -246,7 +277,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
   });
 
   // #2961：機構按堂折算時，預估跟期 run 同一套（下期 10 堂、4/30 前上 4 堂）
-  it('按堂折算：期中才結束 → 18,100 × 4 ÷ 10；下期還沒排課 → 退回按天', async () => {
+  it('按堂折算：期中才結束 → 停課留在分母 18,100 × 4 ÷ 11；下期還沒排課 → 退回按天', async () => {
     const dates = [
       '02-04',
       '02-18',
@@ -272,12 +303,13 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
       );
       return ((await res.json()) as { data: { items: Row[] } }).data.items[0]?.['estimatedAmount'];
     };
-    // 3/11 停課：不算（算進去＝11 堂中 5 堂 ＝ 8,227）
+    // 3/11 停課留在分母（#3480）：11 堂；讀到 4/30 是期中走，停課預設不收（定案⑩）→ 付 4 堂
+    // 18,100 × 4 ÷ 11 ＝ 6,582（以前停課不進分母＝10 堂中 4 堂＝7,240）
     const sessions = [
       ...dates.map((d) => ({ class_id: 'stay', session_date: `2027-${d}`, status: 'scheduled' })),
       { class_id: 'stay', session_date: '2027-03-11', status: 'cancelled' },
     ];
-    expect(await amountOf(sessions)).toBe(7240);
+    expect(await amountOf(sessions)).toBe(6582);
     // 2/1–4/30 共 89 天，整期 181 天：18,100 × 89 ÷ 181 ＝ 8,900
     expect(await amountOf([])).toBe(8900);
   });
@@ -290,6 +322,21 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
         enrollments: [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })],
         classes: CLASSES,
         basisError: true,
+      }),
+    );
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ code: 'FETCH_RENEWAL_FAILED' });
+  });
+
+  it('按堂時讀這期的堂失敗 → 500，不出預估（不退回按天）', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await request(
+      fakeChildDb({
+        periods: [PERIOD],
+        enrollments: [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })],
+        classes: CLASSES,
+        basis: 'sessions',
+        sessionsError: true,
       }),
     );
     expect(res.status).toBe(500);

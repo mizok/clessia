@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
+import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -335,6 +336,21 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     }
   });
 
+  it('退班結算只算到最後上課日：之後沒來、沒紀錄的堂不扣（#3300）', async () => {
+    await card(fx.campus);
+    const until = (date: string, before: string | null) =>
+      attendanceStatusesViaSql(pool!, {
+        orgId: ctx.orgId,
+        classId: fx.klass,
+        studentId: fx.kid,
+        until: { date, before },
+      });
+    expect(await until(day, null)).toEqual(['absent']);
+    expect(await until(day, '18:30')).toEqual(['absent']);
+    expect(await until(day, '18:00')).toEqual([]);
+    expect(await until(addDaysToDateString(day, -1), null)).toEqual([]);
+  });
+
   it('只請某一堂的假：蓋到這堂不扣，請的是別堂照扣', async () => {
     await card(fx.campus);
     const next = await addSession(addDaysToDateString(day, 1));
@@ -354,6 +370,35 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect((await everywhere()).deducted).toBe(1);
     await bind(sessionId);
     expect((await everywhere()).deducted).toBe(0);
+  });
+
+  it('停權前沒來的堂照扣；停權當天起不扣、也不提醒補登（#3310）', async () => {
+    const suspendedOn = async (date: string) => {
+      await q(
+        "update enrollments set status = 'suspended', status_changed_at = $2 where class_id = $1",
+        [fx.klass, date],
+      );
+      const pack = await get<{ summary: { deducted: number } }>(
+        `/api/session-packs?enrollmentId=${fx.enrollment}`,
+      );
+      const bench = await get<{ noCardDays: Array<{ date: string }> }>('/api/workbench/today');
+      return { deducted: pack.summary.deducted, remind: bench.noCardDays.map((d) => d.date) };
+    };
+    try {
+      expect(await suspendedOn(day)).toEqual({ deducted: 0, remind: [] });
+      expect(await suspendedOn(addDaysToDateString(day, 1))).toEqual({
+        deducted: 0,
+        remind: [day],
+      });
+      await card(fx.campus);
+      expect(await suspendedOn(day)).toEqual({ deducted: 0, remind: [] });
+      expect(await suspendedOn(addDaysToDateString(day, 1))).toEqual({ deducted: 1, remind: [] });
+    } finally {
+      await q(
+        "update enrollments set status = 'active', status_changed_at = null where class_id = $1",
+        [fx.klass],
+      );
+    }
   });
 
   it('同班同學請假、他沒請假 → 他照扣一堂；同學的假單不會抵到他', async () => {

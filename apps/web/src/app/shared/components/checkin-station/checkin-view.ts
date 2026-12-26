@@ -157,7 +157,7 @@ export function checkinFailure(err: unknown): CheckinFailure {
       retry: false,
     };
   }
-  // 退班、停權（擁有者 R15、R38，#3277）：不講原因，旁邊的人看得到這個畫面
+  // 退班、停權、報名被移除（擁有者 R15、R18、R38）：不講原因，旁邊的人看得到這個畫面
   if (status === 403 && code === 'CARD_BLOCKED') {
     return {
       title: '這張卡目前不能刷',

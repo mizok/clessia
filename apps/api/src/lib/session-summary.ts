@@ -11,6 +11,8 @@ import {
   isEnrolledOn,
   tallyAttendanceCounts,
   type EnrollmentRange,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
 } from './session-roster';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 import { countExamsBySession, sessionExamKey } from './session-exams';
@@ -218,9 +220,7 @@ export async function summariseSessionsWithArrived(
   const enrollmentRanges: EnrollmentRange[] = enrollmentRows.map((row) => ({
     classId: row['class_id'] as string,
     studentId: row['student_id'] as string,
-    effectiveFrom: row['effective_from'] as string,
-    effectiveTo: (row['effective_to'] as string | null) ?? null,
-    lastDayUntil: (row['last_day_until'] as string | null) ?? null,
+    ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
   }));
 
   const results = sessionRows.map((session: any) => {

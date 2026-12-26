@@ -432,14 +432,14 @@ run('班級提前結束／停用（R29，#3365）', () => {
   it('停用＝今天結束：今天還沒開始的課取消、已開始的留著；在籍改退班，班級停用', async () => {
     const started = await addSession(fx.d, plus(0), '00:00');
     const later = await addSession(fx.d, plus(0), '23:59');
-    // 己：停權（停權日在前）→ 家長不收停課通知（R4）；庚：待繳費 → 只收日期、之後的餐取消
+    // 己：停權（停權日在前）、庚：待繳費 → 整班結束也通知家長（計畫席 12-26）；庚只收日期、之後的餐取消
     const ji = await newKid('己');
     const jiEnr = await enroll(fx.d, ji, 'suspended');
     await q('update enrollments set status_changed_at = $2 where id = $1', [jiEnr, plus(-10)]);
     const geng = await newKid('庚');
     const gengEnr = await enroll(fx.d, geng, 'pending_payment');
     const gengMeal = await meal(geng, plus(3));
-    for (const k of [kid['戊']!, ji]) {
+    for (const k of [kid['戊']!, ji, geng]) {
       await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
         fx.parent,
         k,
@@ -478,14 +478,15 @@ run('班級提前結束／停用（R29，#3365）', () => {
       gengMeal,
     ]);
     expect(m!.ordered).toBe(false);
-    // 停用之後家長真的收到；同一位家長的兩個孩子，只寫在籍的戊、不寫停權的己
+    // 停用之後家長真的收到；同一位家長的三個孩子一則、名字都寫（停權的己、待繳費的庚也要知道班收了）
     const [note] = await q<{ body: string }>(
       `select payload->>'body' as body from notifications
         where org_id = $1 and user_id = $2 and kind = 'schedule_change' and payload->>'body' like '%國三數學班%'`,
       [ctx.orgId, fx.parentUser],
     );
     expect(note?.body).toContain('戊');
-    expect(note?.body).not.toContain('己');
+    expect(note?.body).toContain('己');
+    expect(note?.body).toContain('庚');
   });
 
   it('停用一個早就結束的班：結束日不往後改（R1）；過去與當天的餐、過去沒標完成的課都不動，只動今天之後的', async () => {
@@ -553,7 +554,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     );
     const left = async () =>
       remainingSessions(
-        [{ purchasedCount: 10 }],
+        [{ purchasedCount: 10, releasedCount: 0 }],
         await attendanceStatusesViaSql(pool!, {
           orgId: ctx.orgId,
           classId: klass,

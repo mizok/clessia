@@ -17,7 +17,7 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
   waivedNote: null,
   effectiveFrom: '2026-01-01',
   effectiveTo: null,
-  sessionDates: [] as readonly string[],
+  sessions: null as { total: number; payable: number } | null,
   classEndDate: null as string | null,
   ...over,
 });
@@ -45,11 +45,12 @@ describe('planTuitionItems', () => {
     });
 
     it('這期當中結束、或結束日就是這期第一天 → 照原價開，不折算', () => {
-      const sessionDates = ['2026-03-03', '2026-03-10', '2026-03-17', '2026-03-24'];
+      // 讀到班結束：這期的堂都要付（period-sessions 判），4 堂付 4 堂
+      const sessions = { total: 4, payable: 4 };
       for (const classEndDate of ['2026-03-10', '2026-03-01']) {
         expect(
           planTuitionItems(
-            [candidate({ fullAmount: 3000, classEndDate, sessionDates })],
+            [candidate({ fullAmount: 3000, classEndDate, sessions })],
             new Set(),
             period,
             'sessions',
@@ -68,9 +69,14 @@ describe('planTuitionItems', () => {
 
   // #2961：機構按堂折算時，月結的插班也照該班課表算
   it('按堂：插班生依剩餘堂數；note 寫堂數算式', () => {
-    const sessionDates = ['2026-03-03', '2026-03-10', '2026-03-17', '2026-03-24'];
     const planned = planTuitionItems(
-      [candidate({ fullAmount: 3000, effectiveFrom: '2026-03-15', sessionDates })],
+      [
+        candidate({
+          fullAmount: 3000,
+          effectiveFrom: '2026-03-15',
+          sessions: { total: 4, payable: 2 },
+        }),
+      ],
       new Set(),
       period,
       'sessions',

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as enrollmentsRoute from './enrollments';
 import { buildEnrollmentLeaveAttendanceUpserts } from '../lib/enrollment-leave-sync';
-import { checkEnrollmentAttendance, checkEnrollmentPreconditions } from './enrollments/validation';
+import { checkEnrollmentPreconditions } from './enrollments/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { countEnrolledOn } from '../lib/session-roster';
 import type { NewEnrollment } from '../lib/class-seats';
@@ -20,7 +20,9 @@ interface SeatInput {
 const seatLock = vi.hoisted(() => ({
   impl: null as null | ((input: SeatInput) => Promise<unknown>),
 }));
-vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ pool: {} }) }));
+vi.mock('../lib/get-auth', () => ({
+  getAuth: (c: { get: (k: string) => unknown }) => c.get('auth') ?? { pool: {} },
+}));
 vi.mock('../lib/class-seats', () => ({
   enrollWithSeatLock: (_pool: unknown, input: SeatInput) =>
     seatLock.impl
@@ -1515,10 +1517,22 @@ describe('POST /api/enrollments/batch route integration', () => {
       const dayBeforeJoining = '2026-09-05';
 
       const enrollmentWithWrongDate = [
-        { classId: 'class-1', effectiveFrom: wrongEffectiveFrom, effectiveTo: null },
+        {
+          classId: 'class-1',
+          effectiveFrom: wrongEffectiveFrom,
+          effectiveTo: null,
+          status: 'active',
+          statusChangedAt: null,
+        },
       ];
       const enrollmentWithCorrectDate = [
-        { classId: 'class-1', effectiveFrom: correctEffectiveFrom, effectiveTo: null },
+        {
+          classId: 'class-1',
+          effectiveFrom: correctEffectiveFrom,
+          effectiveTo: null,
+          status: 'active',
+          statusChangedAt: null,
+        },
       ];
 
       // 錯的日期會讓孩子「看起來」在他加入前一天就已經在籍 —— 過度曝光
@@ -1528,30 +1542,6 @@ describe('POST /api/enrollments/batch route integration', () => {
       // 對的日期正確地把加入前一天排除在在籍範圍之外
       expect(countEnrolledOn(enrollmentWithCorrectDate, 'class-1', dayBeforeJoining)).toBe(0);
     });
-  });
-});
-
-describe('DELETE enrollment attendance gate logic', () => {
-  it('allows hard delete when attendanceCount is 0', () => {
-    const attendanceCount = 0;
-    const canDelete = attendanceCount === 0;
-    expect(canDelete).toBe(true);
-  });
-
-  it('blocks delete and returns 409 when attendanceCount > 0', () => {
-    const attendanceCount: number = 3;
-    const canDelete = attendanceCount === 0;
-    expect(canDelete).toBe(false);
-    const errorCode = 'has_attendance';
-    expect(errorCode).toBe('has_attendance');
-  });
-
-  it('blocks delete even when status is suspended but has attendance', () => {
-    const status = 'suspended';
-    const attendanceCount: number = 1;
-    const canDelete = attendanceCount === 0;
-    expect(canDelete).toBe(false);
-    expect(status).toBe('suspended');
   });
 });
 
@@ -1711,253 +1701,6 @@ describe('leave backfill helper logic', () => {
     });
 
     expect(rows).toEqual([]);
-  });
-});
-
-describe('checkEnrollmentAttendance', () => {
-  const base = { orgId: 'org-1', classId: 'class-1', studentId: 'student-1' };
-
-  /** 讓指定資料表的查詢回傳錯誤，用來驗證 fail-closed。 */
-  function createFailingSupabase(failingTable: string) {
-    const error = { message: `${failingTable} exploded` };
-    const builder = {
-      select: () => builder,
-      eq: () => builder,
-      in: () => builder,
-      then: (onfulfilled?: (value: unknown) => unknown) =>
-        Promise.resolve({ data: null, count: null, error }).then(onfulfilled ?? undefined),
-    };
-    return { from: () => builder };
-  }
-
-  it('沒有任何 session 時視為無出勤紀錄', async () => {
-    const supabase = createFakeSupabase({ sessions: [] });
-    await expect(
-      checkEnrollmentAttendance({ supabase: supabase as never, ...base }),
-    ).resolves.toEqual({ status: 'none' });
-  });
-
-  it('session 都還沒產生 event 時視為無出勤紀錄', async () => {
-    const supabase = createFakeSupabase({
-      sessions: [{ org_id: 'org-1', class_id: 'class-1', event_id: null }],
-    });
-    await expect(
-      checkEnrollmentAttendance({ supabase: supabase as never, ...base }),
-    ).resolves.toEqual({ status: 'none' });
-  });
-
-  it('該學生在本班的 event 上有出勤紀錄時要擋下刪除', async () => {
-    const supabase = createFakeSupabase({
-      sessions: [{ org_id: 'org-1', class_id: 'class-1', event_id: 'event-1' }],
-      attendance_records: [{ org_id: 'org-1', event_id: 'event-1', student_id: 'student-1' }],
-    });
-    await expect(
-      checkEnrollmentAttendance({ supabase: supabase as never, ...base }),
-    ).resolves.toEqual({ status: 'has-attendance' });
-  });
-
-  it('出勤紀錄屬於別的學生時不算數（守門必須以 student 為範圍）', async () => {
-    const supabase = createFakeSupabase({
-      sessions: [{ org_id: 'org-1', class_id: 'class-1', event_id: 'event-1' }],
-      attendance_records: [{ org_id: 'org-1', event_id: 'event-1', student_id: 'student-2' }],
-    });
-    await expect(
-      checkEnrollmentAttendance({ supabase: supabase as never, ...base }),
-    ).resolves.toEqual({ status: 'none' });
-  });
-
-  it('別班 session 的出勤紀錄不算數', async () => {
-    const supabase = createFakeSupabase({
-      sessions: [{ org_id: 'org-1', class_id: 'class-2', event_id: 'event-9' }],
-      attendance_records: [{ org_id: 'org-1', event_id: 'event-9', student_id: 'student-1' }],
-    });
-    await expect(
-      checkEnrollmentAttendance({ supabase: supabase as never, ...base }),
-    ).resolves.toEqual({ status: 'none' });
-  });
-
-  it('sessions 查詢失敗時 fail closed，不得回報「沒有出勤」', async () => {
-    const result = await checkEnrollmentAttendance({
-      supabase: createFailingSupabase('sessions') as never,
-      ...base,
-    });
-    expect(result.status).toBe('check-failed');
-  });
-
-  it('attendance_records 查詢失敗時 fail closed', async () => {
-    // sessions 正常、attendance 爆炸 —— 這正是舊版 `count ?? 0` 會誤判成「可以刪」的情境。
-    const supabase = {
-      from(table: string) {
-        if (table === 'sessions') {
-          return createFakeSupabase({
-            sessions: [{ org_id: 'org-1', class_id: 'class-1', event_id: 'event-1' }],
-          }).from('sessions' as never);
-        }
-        return createFailingSupabase('attendance_records').from();
-      },
-    };
-    const result = await checkEnrollmentAttendance({ supabase: supabase as never, ...base });
-    expect(result.status).toBe('check-failed');
-  });
-});
-
-/**
- * M8 稽核發現：刪報名會連坐刪掉已收費的 session_packs（ON DELETE CASCADE），
- * 而「零出勤、零過去課堂」正是既有兩道守門（checkEnrollmentAttendance、
- * classes.ts 的過去課堂檢查）都會放行的組合 —— 這裡釘住那個「無辜」情境：
- * 報名存在、有 session_pack、零出勤紀錄、零過去課堂，DELETE 一律回 409。
- */
-describe('DELETE /api/enrollments/:id —— session_packs 守門（真的打路由）', () => {
-  interface DeleteRouteFixture {
-    readonly enrollment: { id: string; student_id: string; class_id: string };
-    readonly sessionPackCount: number;
-    /** 報名生效期間、這間分校的到班卡（#3211）；`'error'`＝查詢失敗 */
-    readonly checkins?: unknown[] | 'error';
-  }
-
-  function createDeleteRouteApp(fixture: DeleteRouteFixture) {
-    let enrollmentDeleted = false;
-
-    const enrollmentsQuery = {
-      select: () => enrollmentsQuery,
-      eq: () => enrollmentsQuery,
-      async single() {
-        return {
-          data: {
-            effective_from: '2026-01-01',
-            effective_to: null,
-            classes: { name: 'A 班', campus_id: 'campus-1' },
-            ...fixture.enrollment,
-          },
-          error: null,
-        };
-      },
-      // #2493 W1：刪之前先過 findEnrollmentInScope（不受限 → 查得到就是範圍內）
-      async maybeSingle() {
-        return { data: { id: fixture.enrollment.id }, error: null };
-      },
-      delete: () => enrollmentsQuery,
-      then: (onfulfilled?: (value: unknown) => unknown) => {
-        enrollmentDeleted = true;
-        return Promise.resolve({ data: null, error: null }).then(onfulfilled ?? undefined);
-      },
-    };
-
-    const sessionsQuery = {
-      select: () => sessionsQuery,
-      eq: () => sessionsQuery,
-      then: (onfulfilled?: (value: unknown) => unknown) =>
-        Promise.resolve({ data: [], error: null }).then(onfulfilled ?? undefined),
-    };
-
-    // 條件（分校、生效區間）對真 DB 驗：contract/enrollments-scope-2493
-    const checkinsQuery = {
-      select: () => checkinsQuery,
-      eq: () => checkinsQuery,
-      or: () => checkinsQuery,
-      gte: () => checkinsQuery,
-      limit: () =>
-        Promise.resolve(
-          fixture.checkins === 'error'
-            ? { data: null, error: { message: 'boom' } }
-            : { data: fixture.checkins ?? [], error: null },
-        ),
-    };
-
-    const sessionPacksQuery = {
-      select: () => sessionPacksQuery,
-      eq: () => sessionPacksQuery,
-      in: () => sessionPacksQuery,
-      then: (onfulfilled?: (value: unknown) => unknown) =>
-        Promise.resolve({ data: null, count: fixture.sessionPackCount, error: null }).then(
-          onfulfilled ?? undefined,
-        ),
-    };
-
-    const supabase = {
-      from(table: string) {
-        if (table === 'enrollments') return enrollmentsQuery;
-        if (table === 'sessions') return sessionsQuery;
-        if (table === 'session_packs') return sessionPacksQuery;
-        if (table === 'daily_checkins') return checkinsQuery;
-        // #846：`logAudit` 走 `profiles` → `audit_logs`，兩段都要在
-        //（`test-setup.ts` 的守衛會把「靜默失敗」變成紅燈，訊息逐字告訴你要補什麼）
-        if (table === 'profiles') {
-          return {
-            select: () => ({
-              eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }),
-            }),
-          } as never;
-        }
-
-        if (table === 'audit_logs') {
-          return {
-            insert: () => Promise.resolve({ error: null }),
-          } as never;
-        }
-
-        throw new Error(`Unsupported table: ${table}`);
-      },
-    };
-
-    const app = new Hono();
-    app.use('/api/enrollments/*', async (c, next) => {
-      const context = c as unknown as { set: (key: string, value: unknown) => void };
-      context.set('supabase', supabase);
-      context.set('orgId', 'org-1');
-      context.set('userId', 'user-1');
-      // 主題不是分校範圍 —— 宣告成「不受分校限制」；不宣告會走進 getCampusScope 的缺席分支
-      context.set('campusScope', null);
-      await next();
-    });
-    app.route('/api/enrollments', enrollmentsRoute.default);
-
-    return { app, wasEnrollmentDeleted: () => enrollmentDeleted };
-  }
-
-  it('報名有 session_pack、零出勤、零過去課堂 —— 仍要回 409，不能刪', async () => {
-    const enrollmentId = '11111111-1111-4111-8111-111111111111';
-    const { app, wasEnrollmentDeleted } = createDeleteRouteApp({
-      enrollment: { id: enrollmentId, student_id: 'student-1', class_id: 'class-1' },
-      sessionPackCount: 1,
-    });
-
-    const res = await app.request(`/api/enrollments/${enrollmentId}`, { method: 'DELETE' });
-
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: 'has_session_pack' });
-    expect(wasEnrollmentDeleted()).toBe(false);
-  });
-
-  it.each([
-    ['有到班卡、零出勤紀錄 → 409', [{ campus_id: 'campus-1' }], 409, 'has_checkin'],
-    ['到班卡查不到答案 → 500，不准刪', 'error' as const, 500, 'CHECKIN_CHECK_FAILED'],
-  ])('%s（#3211）', async (_label, checkins, status, error) => {
-    const enrollmentId = '11111111-1111-4111-8111-111111111111';
-    const { app, wasEnrollmentDeleted } = createDeleteRouteApp({
-      enrollment: { id: enrollmentId, student_id: 'student-1', class_id: 'class-1' },
-      sessionPackCount: 0,
-      checkins,
-    });
-
-    const res = await app.request(`/api/enrollments/${enrollmentId}`, { method: 'DELETE' });
-
-    expect(res.status).toBe(status);
-    expect(await res.json()).toMatchObject({ error });
-    expect(wasEnrollmentDeleted()).toBe(false);
-  });
-
-  it('報名沒有 session_pack 時維持原行為，正常刪除', async () => {
-    const enrollmentId = '11111111-1111-4111-8111-111111111111';
-    const { app, wasEnrollmentDeleted } = createDeleteRouteApp({
-      enrollment: { id: enrollmentId, student_id: 'student-1', class_id: 'class-1' },
-      sessionPackCount: 0,
-    });
-
-    const res = await app.request(`/api/enrollments/${enrollmentId}`, { method: 'DELETE' });
-
-    expect(res.status).toBe(204);
-    expect(wasEnrollmentDeleted()).toBe(true);
   });
 });
 
@@ -2124,6 +1867,28 @@ describe('B3 —— 報名的計費 API', () => {
       // 主題不是分校範圍 —— 宣告成「不受分校限制」；不宣告會走進 getCampusScope 的缺席分支
       context.set('campusScope', fixture.campusScope ?? null);
       context.set('permissions', fixture.permissions ?? ['*']);
+      // 報名試算按堂走「這期的堂」（#3480，SQL）：照 fixture 的課堂日期回，沒有停課／調課
+      context.set('auth', {
+        pool: {
+          query: async (sql: string) => ({
+            rows: sql.includes('from public.sessions s')
+              ? (fixture.sessions ?? []).map((d, i) => ({
+                  id: `s${i}`,
+                  class_id: '22222222-2222-4222-8222-222222222222',
+                  session_date: d,
+                  start_time: '18:00',
+                  status: 'scheduled',
+                  first_original: null,
+                  cancelled_at: null,
+                  class_end_date: null,
+                  makeup_id: null,
+                  makeup_date: null,
+                  makeup_start: null,
+                }))
+              : [{ end_date: null }],
+          }),
+        },
+      });
       await next();
     });
     app.route('/api/enrollments', enrollmentsRoute.default);

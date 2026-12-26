@@ -41,9 +41,16 @@ import { contactMessage, contactSubject, mailtoHref, smsHref, telHref } from '..
 
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 
-import { VoidInvoiceDialogComponent } from './void-invoice-dialog.component';
+import { VoidInvoiceDialogComponent, type VoidDialogResult } from './void-invoice-dialog.component';
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
-import { daysOverdue, isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
+import {
+  daysOverdue,
+  isOverdue,
+  outstanding,
+  overRefunded,
+  receiptNoOf,
+  voidedToast,
+} from '../payments.util';
 import { mealSheet, type MealSheet } from '@shared/utils/meal-sheet.util';
 import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
@@ -358,18 +365,15 @@ export class InvoiceDetailDialogComponent {
       appendTo: this.overlayContainer || 'body',
       data: { invoice: this.invoice() },
     });
-    ref?.onClose.subscribe((updated: Invoice | undefined) => {
-      if (!updated) {
+    ref?.onClose.subscribe((result: VoidDialogResult | undefined) => {
+      if (!result) {
         if (trigger?.isConnected) trigger.focus();
         return;
       }
-      this.invoice.set(updated);
+      // 重開了就換成新的那一張：接下來要收款、傳給家長的是它
+      this.invoice.set(result.reopened ?? result.data);
       this.dirty.set(true);
-      this.messageService.add({
-        severity: 'success',
-        summary: '帳單已作廢',
-        detail: '要重新收費請另開一張新帳單',
-      });
+      this.messageService.add(voidedToast(result));
     });
   }
 

@@ -126,16 +126,7 @@ export async function recordPaymentInTx(
   const paymentId = ins.rows[0]!.id;
   if (input.kind === 'refund') return { status: 'done', paymentId, activated: [], completed: [] };
 
-  const activated = await db.query(
-    `WITH done AS (
-         UPDATE enrollments SET status = 'active', status_changed_at = $3
-          WHERE org_id = $2 AND status = 'pending_payment' AND id IN (${INVOICE_ENROLLMENTS})
-          RETURNING id, student_id, class_id, effective_from, effective_to)
-       SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name, d.class_id,
-              d.effective_from::text AS effective_from, d.effective_to::text AS effective_to
-         FROM done d JOIN students s ON s.id = d.student_id JOIN classes c ON c.id = d.class_id`,
-    [invoiceId, orgId, input.today],
-  );
+  const activated = await activatePendingOnInvoice(db, orgId, invoiceId, input.today);
 
   const items = await db.query<{ amount: string }>(
     `SELECT amount FROM invoice_items WHERE invoice_id = $1`,
@@ -157,66 +148,51 @@ export async function recordPaymentInTx(
     [paymentId, input.userId, invoiceId, orgId, input.paymentReportId ?? null, status === 'paid'],
   );
 
-  const completed =
-    status === 'paid'
-      ? await db.query(
-          `WITH done AS (
-               UPDATE enrollment_requests SET status = 'completed'
-                WHERE org_id = $2 AND status = 'awaiting_payment'
-                  AND enrollment_id IN (${INVOICE_ENROLLMENTS})
-                RETURNING id, student_id, class_id)
-             SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name
-               FROM done d JOIN students s ON s.id = d.student_id LEFT JOIN classes c ON c.id = d.class_id`,
-          [invoiceId, orgId],
-        )
-      : { rows: [] };
+  const completed = status === 'paid' ? await completeRequestsOnInvoice(db, orgId, invoiceId) : [];
 
-  return {
-    status: 'done',
-    paymentId,
-    activated: activated.rows.map((r) => ({
-      ...toChanged(r),
-      classId: r['class_id'] as string,
-      effectiveFrom: r['effective_from'] as string,
-      effectiveTo: (r['effective_to'] as string | null) ?? null,
-    })),
-    completed: completed.rows.map(toChanged),
-  };
+  return { status: 'done', paymentId, activated, completed };
 }
 
-/**
- * 行政手動把報名從 `pending_payment` 轉 `active`（`PATCH /api/enrollments/:id/status`，#1778 拆單 2，
- * 設計稿 §2.2、Q4）：同一個交易把連到這筆報名的 `awaiting_payment` 申請轉 `completed`。
- *
- * 只在報名**此刻**仍是 `pending_payment` 時轉（鎖列重讀），回 `activated: false` 代表
- * 它在路由讀過之後已經被別的路徑轉走（例如收款）—— 呼叫端照原本的逐句寫走。
- */
-export async function activatePendingEnrollment(
-  pool: Pool,
-  input: {
-    readonly orgId: string;
-    readonly enrollmentId: string;
-    readonly today: string;
-    readonly reason: string | null;
-  },
-): Promise<{ readonly activated: boolean; readonly completed: readonly ChangedRow[] }> {
-  return withTx(pool, async (db) => {
-    const done = await db.query(
-      `UPDATE enrollments SET status = 'active', status_changed_at = $3, status_reason = $4
-        WHERE id = $1 AND org_id = $2 AND status = 'pending_payment'`,
-      [input.enrollmentId, input.orgId, input.today, input.reason],
-    );
-    if (done.rowCount === 0) return { activated: false, completed: [] };
+/** 這張帳單明細上還在待繳費的報名 → 正式 */
+export async function activatePendingOnInvoice(
+  db: PoolClient,
+  orgId: string,
+  invoiceId: string,
+  today: string,
+): Promise<ActivatedRow[]> {
+  const { rows } = await db.query(
+    `WITH done AS (
+         UPDATE enrollments SET status = 'active', status_changed_at = $3
+          WHERE org_id = $2 AND status = 'pending_payment' AND id IN (${INVOICE_ENROLLMENTS})
+          RETURNING id, student_id, class_id, effective_from, effective_to)
+       SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name, d.class_id,
+              d.effective_from::text AS effective_from, d.effective_to::text AS effective_to
+         FROM done d JOIN students s ON s.id = d.student_id JOIN classes c ON c.id = d.class_id`,
+    [invoiceId, orgId, today],
+  );
+  return rows.map((r) => ({
+    ...toChanged(r),
+    classId: r['class_id'] as string,
+    effectiveFrom: r['effective_from'] as string,
+    effectiveTo: (r['effective_to'] as string | null) ?? null,
+  }));
+}
 
-    const completed = await db.query(
-      `WITH done AS (
+/** 這張帳單繳清了：連到明細報名的 `awaiting_payment` 申請 → 完成 */
+export async function completeRequestsOnInvoice(
+  db: PoolClient,
+  orgId: string,
+  invoiceId: string,
+): Promise<ChangedRow[]> {
+  const { rows } = await db.query(
+    `WITH done AS (
          UPDATE enrollment_requests SET status = 'completed'
-          WHERE org_id = $2 AND status = 'awaiting_payment' AND enrollment_id = $1
+          WHERE org_id = $2 AND status = 'awaiting_payment'
+            AND enrollment_id IN (${INVOICE_ENROLLMENTS})
           RETURNING id, student_id, class_id)
        SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name
          FROM done d JOIN students s ON s.id = d.student_id LEFT JOIN classes c ON c.id = d.class_id`,
-      [input.enrollmentId, input.orgId],
-    );
-    return { activated: true, completed: completed.rows.map(toChanged) };
-  });
+    [invoiceId, orgId],
+  );
+  return rows.map(toChanged);
 }

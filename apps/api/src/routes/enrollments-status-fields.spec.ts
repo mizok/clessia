@@ -12,8 +12,8 @@ import enrollmentsRoute from './enrollments';
 /**
  * #1314 EN5：狀態變更要留下**日期**與**原因**，報名進出才分得出四種事件。
  *
- * 原本原因是覆寫 `notes`（行政寫的備註被吃掉），暫停則沒有任何日期落地 ——
- * 退班／作廢靠 `effective_to`，暫停不寫它（暫停不是離開）。所以另開兩欄：
+ * 原本原因是覆寫 `notes`（行政寫的備註被吃掉），停權則沒有任何日期落地 ——
+ * 退班／作廢靠 `effective_to`，停權不寫它（停權不是離開）。所以另開兩欄：
  * `status_changed_at`（台北日期）與 `status_reason`。退班走交易，由 `contract/withdraw-3277.contract.ts` 驗。
  */
 
@@ -64,7 +64,18 @@ async function patch(db: ReturnType<typeof seed>, body: Record<string, unknown>)
 const row = (db: ReturnType<typeof seed>) => db.rows('enrollments')[0]!;
 
 describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314 EN5）', () => {
-  it('暫停：寫日期與原因，不動 effective_to，備註不被覆寫', async () => {
+  it.each(['active', 'suspended'])(
+    '待繳費不能手動改成 %s（收到錢才轉正式，#3295）→ 400，什麼都沒寫',
+    async (status) => {
+      const db = seed({ status: 'pending_payment' });
+      const res = await patch(db, { status, notes: '家長說會繳' });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'INVALID_TRANSITION' });
+      expect(row(db)).toMatchObject({ status: 'pending_payment', status_changed_at: null });
+    },
+  );
+
+  it('停權：寫日期與原因，不動 effective_to，備註不被覆寫', async () => {
     const db = seed();
     expect(row(db)['status_changed_at']).toBeNull();
 
@@ -85,7 +96,7 @@ describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314
     });
   });
 
-  it('從暫停恢復：日期更新、上一次的原因清掉', async () => {
+  it('從停權恢復：日期更新、上一次的原因清掉', async () => {
     const db = seed({
       status: 'suspended',
       status_changed_at: '2026-09-15',

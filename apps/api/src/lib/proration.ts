@@ -47,10 +47,21 @@ function days(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1;
 }
 
+/** 區間內、落在 [from, to] 裡的天數（區間可多段，不重疊） */
+function daysWithin(ranges: readonly DateRange[], from: string, to: string): number {
+  return ranges.reduce((n, r) => {
+    const a = r.start > from ? r.start : from;
+    const b = r.end < to ? r.end : to;
+    return a > b ? n : n + days(a, b);
+  }, 0);
+}
+
 export function prorateByDays(
   fullAmount: number,
   period: DateRange,
   active: ActiveRange,
+  /** 不收的日期區間：留在分母、不算讀（同月收掉又重開，擁有者定案⑫第 3 題） */
+  notCharged: readonly DateRange[] = [],
 ): { amount: number; note: string | null } {
   const totalDays = days(period.start, period.end);
   const from = active.from > period.start ? active.from : period.start;
@@ -61,7 +72,7 @@ export function prorateByDays(
     return { amount: 0, note: null };
   }
 
-  const activeDays = days(from, to);
+  const activeDays = days(from, to) - daysWithin(notCharged, from, to);
   if (activeDays >= totalDays) {
     return { amount: fullAmount, note: null };
   }
@@ -74,45 +85,50 @@ export function prorateByDays(
   };
 }
 
+/**
+ * 每堂金額 × 堂數：`round(學費 × 堂數 ÷ 分母)`。按堂折算、「有幾堂不收」（#3434）都用這支；
+ * 按天計價的機構「一堂」也一律是學費÷堂數（擁有者 12-26）
+ */
+export function sessionsFee(fee: number, count: number, denominator: number): number {
+  return denominator > 0 ? Math.round((fee * count) / denominator) : 0;
+}
+
 const money = (n: number) => n.toLocaleString('en-US');
 
 export type ProrationBasis = 'days' | 'sessions';
 
 /**
- * 按機構的折算依據分派 —— 試算、第一張帳單、月結／期 run、續課預估都走這支，
+ * 按機構的折算依據分派 —— 試算、第一張帳單、月結／期 run、續課預估、退班結算都走這支，
  * 同一位學生不會在兩個地方算出兩種金額。
  *
- * `sessionDates`：該班在 `period` 內**沒停課**的每一堂的日期（補課是一般課堂，算；
- * 同一天兩堂就出現兩次）。按天時不用給。
+ * `sessions`：這期的堂的分母、分子（`lib/period-sessions.ts` 的 `sessionCounts`：停課留在分母、
+ * 歸期看原本那天、補課跟停掉那堂算一堂，#3480）。按天時不用給。
  */
 export function prorate(
   basis: ProrationBasis,
   fullAmount: number,
   period: DateRange,
   active: ActiveRange,
-  sessionDates: readonly string[] = [],
+  sessions: { readonly total: number; readonly payable: number } | null = null,
+  notCharged: readonly DateRange[] = [],
 ): { amount: number; note: string | null } {
-  if (basis === 'days') return prorateByDays(fullAmount, period, active);
+  if (basis === 'days') return prorateByDays(fullAmount, period, active, notCharged);
 
-  if (sessionDates.length === 0) {
+  if (!sessions || sessions.total === 0) {
     // 課表還沒排出來：退回按天，不擋開單
-    const byDays = prorateByDays(fullAmount, period, active);
+    const byDays = prorateByDays(fullAmount, period, active, notCharged);
     return byDays.note ? { ...byDays, note: `這段期間還沒排課，${byDays.note}` } : byDays;
   }
 
-  const from = active.from > period.start ? active.from : period.start;
-  const to = active.to && active.to < period.end ? active.to : period.end;
-  if (from > to) return { amount: 0, note: null };
+  const { total, payable } = sessions;
+  if (payable === 0) return { amount: 0, note: null };
+  if (payable >= total) return { amount: fullAmount, note: null };
 
-  const total = sessionDates.length;
-  const attended = sessionDates.filter((d) => d >= from && d <= to).length;
-  if (attended >= total) return { amount: fullAmount, note: null };
-
-  const amount = Math.round((fullAmount * attended) / total);
+  const amount = sessionsFee(fullAmount, payable, total);
   const label = isWholeMonth(period) ? `${Number(period.start.slice(5, 7))} 月` : '這期';
   return {
     amount,
-    note: `依剩餘堂數折算：${label} ${total} 堂中上 ${attended} 堂，${money(fullAmount)} × ${attended} ÷ ${total} ＝ ${money(amount)}`,
+    note: `依剩餘堂數折算：${label} ${total} 堂中上 ${payable} 堂，${money(fullAmount)} × ${payable} ÷ ${total} ＝ ${money(amount)}`,
   };
 }
 

@@ -65,6 +65,16 @@
 
   <!-- 換週：資料套上時依方向淡入（#1641 項 3）。掛在整個內容區，「這週沒有課」也一起動 -->
   <div class="page-wrap pt-6 pb-28 wide:pt-8 wide:pb-32" [appStepMotion]="contentMotion()">
+    @if (!failed()) {
+      @for (n of notices(); track n.classId) {
+        <p
+          class="mt-0 mb-4 rounded-lg bg-zinc-100 px-4 py-3 text-base text-zinc-900"
+          data-part="suspended-notice"
+        >
+          {{ n.className ?? '這個班' }}：停權中，恢復請洽補習班
+        </p>
+      }
+    }
     @if (loading() && weekSessions().length === 0) {
       <app-skeleton label="課表載入中" [count]="3" />
     } @else if (failed()) {
@@ -138,7 +148,11 @@
                   }
                 </span>
                 @if (
-                  s.trial || changeLabels(s).length > 0 || s.examCount > 0 || phase(s) === 'live'
+                  s.trial ||
+                  s.pendingPayment ||
+                  changeLabels(s).length > 0 ||
+                  s.examCount > 0 ||
+                  phase(s) === 'live'
                 ) {
                   <span class="flex flex-wrap gap-1">
                     @if (s.trial) {
@@ -147,6 +161,14 @@
                         data-part="chip"
                         data-testid="trial-chip"
                         >試聽</span
+                      >
+                    }
+                    @if (s.pendingPayment) {
+                      <span
+                        class="inline-flex items-center gap-1 rounded-sm border border-zinc-900 px-1.5 text-xs leading-[18px] font-semibold text-zinc-800"
+                        data-part="chip"
+                        data-testid="pending-payment-chip"
+                        >待繳費</span
                       >
                     }
                     @for (label of changeLabels(s); track label) {
@@ -173,6 +195,17 @@
                   </span>
                 }
               </button>
+              @if (s.pendingPayment?.invoiceId; as invoiceId) {
+                <!-- 卡片本身是按鈕、裡面放不了連結，所以接在卡片下面 -->
+                <a
+                  class="inline-flex min-h-11 items-center text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-8"
+                  routerLink="/parent/payments"
+                  [queryParams]="{ invoice: invoiceId }"
+                  [attr.aria-label]="'看帳單，' + (s.className ?? '這個班')"
+                  data-testid="pending-payment-link"
+                  >看帳單</a
+                >
+              }
             } @empty {
               <p class="m-0 py-3 text-md text-zinc-600 max-wide:p-0">沒課</p>
             }

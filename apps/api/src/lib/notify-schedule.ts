@@ -11,7 +11,12 @@ import {
 } from './notify';
 import { fetchAllPages } from './fetch-all-pages';
 import { queueLeavesOnSessions } from './notify-leave';
-import { isEnrolledOn } from './session-roster';
+import {
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 import { waitUntilFrom } from './wait-until';
 import { ID_CHUNK } from './org-scope';
 import { type PushSlot, startsBeforeNextMorning } from './push-policy';
@@ -141,12 +146,10 @@ export async function notifyScheduleChange(
     readonly actorUserId: string;
     readonly rows: readonly ScheduleChangeNoticeRow[];
     /**
-     * 在籍改看這一天，不看各堂的日期（#3365）：班級提前結束時報名同一個交易收到結束日，
-     * 之後的課當天已經沒人在籍 —— 不改看結束日，被取消那幾堂的家長一個都收不到
+     * 收件人直接給報名 id，不看各堂當天在不在籍（#3365）：班級提前結束時報名同一個交易收到結束日，
+     * 之後的課當天已經沒人在籍。整班結束連停權、待繳費的也通知（計畫席 12-26）
      */
-    readonly enrolledOn?: string;
-    /** 報名 id → 改之前的狀態（#3365：停用時同一個交易把停權改成退班，停權的不通知要看原本的） */
-    readonly statusBefore?: ReadonlyMap<string, StatusBefore>;
+    readonly recipients?: ReadonlySet<string>;
   },
 ): Promise<void> {
   const { rows } = input;
@@ -187,8 +190,7 @@ export async function notifyScheduleChange(
       rows[0]!.change_type,
       byClass,
       changeIds,
-      input.enrolledOn,
-      input.statusBefore,
+      input.recipients,
     );
     await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
   } catch (err) {
@@ -447,21 +449,6 @@ export async function retryParentNotice(
   }
 }
 
-export interface StatusBefore {
-  readonly status: string;
-  readonly status_changed_at: string | null;
-}
-
-/** 停權日（含）起的課不通知（總表核對 12-25，課表也不列；聯絡簿同一條，#3399）；停權日之前的照發。沒記日期的當一直停權 */
-export function isSuspendedOn(
-  e: { readonly status: string; readonly status_changed_at: string | null },
-  date: string,
-): boolean {
-  return (
-    e.status === 'suspended' && (!e.status_changed_at || date >= e.status_changed_at.slice(0, 10))
-  );
-}
-
 /** 換老師、代課只留在系統裡看；其餘的孩子會白跑或漏掉，一定跳（R46） */
 const NOT_PUSHED: ReadonlySet<ScheduleNoticeKind> = new Set(['substitute', 'assign_teacher']);
 
@@ -529,8 +516,7 @@ async function notifyParents(
   byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
   changeIds: readonly string[],
   // ponytail: 重發（retryParentNotice）不帶這個，提前結束那批重發會照各堂日期算、收不到人；要重發時再存進 schedule_changes
-  enrolledOn?: string,
-  statusBefore?: ReadonlyMap<string, StatusBefore>,
+  recipients?: ReadonlySet<string>,
 ): Promise<{ counts: Map<string, number>; sent: number }> {
   /**
    * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
@@ -540,32 +526,33 @@ async function notifyParents(
   const counts = new Map<string, number>();
   const sessionDates = [...byClass.values()].flatMap((g) => g.dates).sort();
   if (sessionDates.length === 0) return { counts, sent: 0 };
-  const dates = enrolledOn ? [enrolledOn] : sessionDates;
   // 翻到底：一批（整門課停課）超過 PostgREST max_rows 1000 筆在籍時，一次撈會靜默截掉後面的家長（計畫席 10-23）
-  const { rows: data, error } = await fetchAllPages((from, to) =>
-    supabase
+  const { rows: data, error } = await fetchAllPages((from, to) => {
+    const q = supabase
       .from('enrollments')
       .select(
-        'id, class_id, status, status_changed_at, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+        `id, class_id, ${ENROLLMENT_RANGE_COLUMNS}, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))`,
       )
       .eq('org_id', orgId)
       .in('class_id', [...byClass.keys()])
-      .neq('status', 'void')
-      .lte('effective_from', dates.at(-1)!)
-      .or(`effective_to.is.null,effective_to.gte.${dates[0]}`)
+      .neq('status', 'void');
+    // 給了收件人：報名已經收到結束日，不能用各堂日期篩
+    return (
+      recipients
+        ? q
+        : q
+            .lte('effective_from', sessionDates.at(-1)!)
+            .or(`effective_to.is.null,effective_to.gte.${sessionDates[0]}`)
+    )
       .order('id')
-      .range(from, to),
-  );
+      .range(from, to);
+  });
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
 
   type Parent = { user_id: string | null; org_id: string; status: string };
-  type Row = {
+  type Row = EnrollmentRangeRow & {
     id: string;
     class_id: string;
-    status: string;
-    status_changed_at: string | null;
-    effective_from: string;
-    effective_to: string | null;
     students: {
       id: string;
       name: string;
@@ -591,10 +578,13 @@ async function notifyParents(
     const studentUsers = new Set<string>();
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
-      const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
-      const on = enrolledOn ? [enrolledOn] : g.dates;
-      const before = statusBefore?.get(e.id) ?? e;
-      if (!on.some((d) => isEnrolledOn(range, d) && !isSuspendedOn(before, d))) continue;
+      if (recipients) {
+        if (!recipients.has(e.id)) continue;
+      } else {
+        const range = toEnrollmentRange(e);
+        // 停權日（含）起的課不通知（#3399）：`isEnrolledOn` 一起判
+        if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
+      }
       const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
         studentUsers.add(st.user_id);
@@ -677,8 +667,7 @@ export async function queueScheduleChangeNotice(
   c: Context<AppEnv>,
   rows: readonly ScheduleChangeNoticeRow[],
   options: {
-    readonly enrolledOn?: string;
-    readonly statusBefore?: ReadonlyMap<string, StatusBefore>;
+    readonly recipients?: ReadonlySet<string>;
   } = {},
 ): Promise<void> {
   const job = notifyScheduleChange(c.get('supabase'), {
