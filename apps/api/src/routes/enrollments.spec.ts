@@ -1875,21 +1875,24 @@ describe('B3 —— 報名的計費 API', () => {
           ? null
           : {
               query: async (sql: string) => ({
-                rows: sql.includes('from public.sessions s')
-                  ? (fixture.sessions ?? []).map((d, i) => ({
-                      id: `s${i}`,
-                      class_id: '22222222-2222-4222-8222-222222222222',
-                      session_date: d,
-                      start_time: '18:00',
-                      status: 'scheduled',
-                      first_original: null,
-                      cancelled_at: null,
-                      class_end_date: null,
-                      makeup_id: null,
-                      makeup_date: null,
-                      makeup_start: null,
-                    }))
-                  : [{ end_date: null }],
+                // 還沒產生的課（#3501）由契約驗，這裡一律沒有
+                rows: sql.includes('join public.schedules slot')
+                  ? []
+                  : sql.includes('from public.sessions s')
+                    ? (fixture.sessions ?? []).map((d, i) => ({
+                        id: `s${i}`,
+                        class_id: '22222222-2222-4222-8222-222222222222',
+                        session_date: d,
+                        start_time: '18:00',
+                        status: 'scheduled',
+                        first_original: null,
+                        cancelled_at: null,
+                        class_end_date: null,
+                        makeup_id: null,
+                        makeup_date: null,
+                        makeup_start: null,
+                      }))
+                    : [{ end_date: null }],
               }),
             },
       });

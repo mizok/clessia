@@ -12,6 +12,7 @@
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 import type { Queryable } from './identity-sql';
 import type { DateRange } from './proration';
+import { SESSIONS_THROUGH_SQL } from './schedule-effective';
 
 export type PeriodSessionState = 'held' | 'moved' | 'cancelled' | 'made_up' | 'class_ended';
 
@@ -111,11 +112,8 @@ export async function periodSessions(
  * 開帳用的「這期的堂」：`periodSessions`＋固定課表上有、但還沒產生的課（#3501）。
  * 期繳常只先排第一個月；不補的話第二個月才插班的人會數成「4 堂中 0 堂」，開 0 元。
  *
- * 只補「最後一堂固定課的那個月」之後的月份：排過的月份缺的課是刻意不上（例如放假），不補。
+ * 只補「課已經排到的那天」之後的（`SESSIONS_THROUGH_SQL`，#3459）：那天以前沒有的課是刻意不上（例如放假），不補。
  * 這期一堂都還沒排的不補（不在 `periodSessions` 的結果裡），照舊退回按天。只拿來數，不寫進資料庫；補到班結束日為止。
- * ponytail: 以月為單位。上限：只排到月中的班，那個月剩下的課不補 —— 那幾堂要上的人少收（12 堂只數到 10 堂，
- * 9/15 插班收 8/10 不是 10/12），之後才插班的人多收（10/1 插班收 8/10 不是 8/12）。
- * 升級：#3459 進 main 後起點換成它記的 `classes.sessions_through`，精確到哪一天
  */
 export async function billableSessions(
   db: Queryable,
@@ -123,30 +121,17 @@ export async function billableSessions(
 ): Promise<Map<string, PeriodSession[]>> {
   const out = await periodSessions(db, input);
   const classIds = [...out.keys()];
-  // 整期在同一個月裡就沒有「之後的月份」，月繳不用多查
-  if (classIds.length === 0 || input.period.start.slice(0, 7) === input.period.end.slice(0, 7)) {
-    return out;
-  }
+  if (classIds.length === 0) return out;
   const { rows } = await db.query(
-    `select c.id as class_id, sc.weekday, sc.effective_from::text as effective_from,
-            sc.effective_to::text as effective_to,
-            to_char(sc.start_time, 'HH24:MI') as start_time, to_char(sc.end_time, 'HH24:MI') as end_time,
-            r.fill_from::text as fill_from, r.fill_to::text as fill_to
+    `select c.id as class_id, slot.weekday, slot.effective_from::text as effective_from,
+            slot.effective_to::text as effective_to,
+            to_char(slot.start_time, 'HH24:MI') as start_time, to_char(slot.end_time, 'HH24:MI') as end_time,
+            (r.through + 1)::text as fill_from, least(c.end_date, $3::date)::text as fill_to
        from public.classes c
-       cross join lateral (
-         select (date_trunc('month', max(coalesce(
-                  (select ch.original_session_date from public.schedule_changes ch
-                    where ch.session_id = s.id and ch.change_type = 'reschedule'
-                      and ch.original_session_date is not null
-                    order by ch.created_at, ch.id limit 1), s.session_date)))
-                 + interval '1 month')::date as fill_from,
-                least(c.end_date, $3::date) as fill_to
-           from public.sessions s
-          where s.org_id = c.org_id and s.class_id = c.id and s.makeup_for_session_id is null
-            and not exists (select 1 from public.schedule_changes ch
-                             where ch.session_id = s.id and ch.change_type = 'creation')) r
-       join public.schedules sc on sc.class_id = c.id
-      where c.org_id = $1::uuid and c.id = any($2::uuid[]) and r.fill_from <= r.fill_to`,
+       cross join lateral (select ${SESSIONS_THROUGH_SQL} as through) r
+       join public.schedules slot on slot.class_id = c.id
+      where c.org_id = $1::uuid and c.id = any($2::uuid[])
+        and r.through < least(c.end_date, $3::date)`,
     [input.orgId, classIds, input.period.end],
   );
   for (const classId of classIds) {

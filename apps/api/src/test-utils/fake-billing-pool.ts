@@ -291,7 +291,7 @@ export function fakeBillingPool(opts: {
     }
     if (sql.includes('select id, name from public.students')) return { rows: [] };
     // 還沒產生的課（`billableSessions` 補的，#3501）：由契約驗，這裡一律沒有
-    if (sql.includes('join public.schedules sc')) return { rows: [] };
+    if (sql.includes('join public.schedules slot')) return { rows: [] };
     // 這期的堂（lib/period-sessions.ts，#3480）：照 REST fixture 的 sessions 排；沒有調課、補課紀錄
     if (sql.includes('from public.sessions s') && sql.includes('makeup_for_session_id is null')) {
       const [, classIds, start, end] = params as [string, string[], string, string];
