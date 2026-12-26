@@ -1,7 +1,14 @@
+import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
+import type {
+  SessionGenerationInsertRow,
+  SessionGenerationSchedule,
+} from '../domain/session-assignment/session-assignment.types';
 import type { Queryable } from './identity-sql';
+import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
 import { attendanceStatusesViaSql } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import { addDaysToDateString } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
 /**
@@ -9,6 +16,8 @@ import { TRIAL_ROSTER_STATUSES } from './trial-roster';
  *
  * 預覽與執行共用同一組條件（`BASE`），視窗看到的數字就是按下去會動的那些：
  * - **課**：結束日之後、還沒開始的（#3312）；停用＝今天結束，今天還沒開始的也取消。已上完、已取消的不碰
+ * - **還沒排的課**（#3404，反方席 12-26）：結束日之後固定課表上該有、還沒產生的，補建成取消的（`class_end_run_id`），
+ *   金額才會跟「排好了再收班」一樣（期繳 12 堂上 4 堂＝4÷12，不是 4÷4）。沒人看過這些課：不寫課務異動、不算進停課堂數
  * - **結束日**：只能提早，不能延後（晚於原結束日 → `later`）；停用＝今天結束，但班早就結束了就留原結束日
  * - **報名**：在籍、待繳費、停權，且生效到結束日之後的；已辦退班、最後一天晚於結束日的也收（狀態不變）。
  *   結束日 ≤ 今天：在籍與停權改退班；待繳費只把 effective_to 收到結束日，留給 R49 名單（#3404）取消報名、作廢帳單。
@@ -46,10 +55,19 @@ export interface ClassEndPreview {
     readonly first: string | null;
     readonly last: string | null;
   };
+  /** 結束日之後、固定課表上該有但還沒產生的課：收班時補建成取消的 */
+  readonly unscheduled: {
+    readonly count: number;
+    readonly first: string | null;
+    readonly last: string | null;
+  };
+  /** 結束日以前、照固定課表有課但沒有排的日子：只列（排到哪天之前沒有的是刻意不上，不算） */
+  readonly missedDates: readonly string[];
   /** 這次算的結束日（停用＝今天，班早就結束了就是原結束日） */
   readonly endDate: string;
   readonly ending: readonly {
     readonly enrollmentId: string;
+    readonly studentId: string;
     readonly name: string;
     /** 改之前的狀態（結束快照要記原本的狀態） */
     readonly status: string;
@@ -103,6 +121,8 @@ async function resolveEnd(
     return current && current < input.endDate ? { ...input, endDate: current } : input;
   return current && input.endDate > current ? 'later' : input;
 }
+
+const nextDay = (d: string) => addDaysToDateString(d, 1);
 
 /** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用 */
 const params = (i: ClassEndInput) => [i.orgId, i.classId, i.endDate, i.today, i.now, i.deactivate];
@@ -196,6 +216,81 @@ const BASE = `
      group by e.id, e.name, ii.id, ii.amount, inv.net, inv.charges
   )`;
 
+/**
+ * 固定課表上該有、還沒產生的課（#3404）。從「已經排到哪一天」的隔天起，到「原本的班結束日」與
+ * 「這些報名的收費期最後一天」（結束日所在那期、已開帳的更後面那期）先到的那天。
+ * 結束日之後的要補建（`fill`）；結束日以前的只列（`missedDates`），行政可能還會去排。
+ * 固定課表沒涵蓋的日子數不出來，不補。
+ */
+async function unscheduledSessions(
+  db: Queryable,
+  input: ClassEndInput,
+): Promise<{
+  readonly fill: SessionGenerationInsertRow[];
+  readonly missedDates: string[];
+  /** 補建之後課排到哪一天；沒有補建是 null */
+  readonly through: string | null;
+}> {
+  const { rows } = await db.query(
+    `with ${BASE},
+     until as (
+       select max(d) as d from (
+         select ($3::date - extract(day from $3::date)::int + 1 + interval '1 month - 1 day')::date as d
+           from ending where billing_mode = 'monthly'
+         union all
+         select bp.end_date
+           from ending en
+           join public.enrollments e on e.id = en.id
+           join public.fee_templates ft on ft.id = e.fee_template_id
+           join public.billing_periods bp on bp.org_id = e.org_id and bp.calendar_id = ft.calendar_id
+          where en.billing_mode = 'period' and $3::date between bp.start_date and bp.end_date
+         union all
+         select coalesce((ii.period_month + interval '1 month - 1 day')::date, bp.end_date)
+           from public.invoice_items ii
+           join public.invoices i on i.id = ii.invoice_id and i.org_id = $1::uuid and i.voided_at is null
+           left join public.billing_periods bp on bp.id = ii.billing_period_id
+          where ii.type = 'tuition' and ii.enrollment_id in (select id from ending)) t
+     )
+     select ${SESSIONS_THROUGH_SQL}::text as through,
+            -- least 略過 null：班沒設結束日就到收費期最後一天；沒有收費期（只有堂數制）不補
+            (select case when until.d is not null then least(until.d, c.end_date) end from until)::text as until,
+            coalesce((select json_agg(json_build_object(
+                        'id', sch.id, 'weekday', sch.weekday, 'startTime', sch.start_time,
+                        'endTime', sch.end_time, 'teacherId', sch.teacher_id,
+                        'effectiveFrom', sch.effective_from, 'effectiveTo', sch.effective_to))
+                        from public.schedules sch where sch.class_id = c.id), '[]') as schedules,
+            coalesce((select json_agg(s.session_date || '|' || s.start_time) from public.sessions s
+                       where s.org_id = c.org_id and s.class_id = c.id), '[]') as existing
+       from public.classes c where c.org_id = $1::uuid and c.id = $2::uuid`,
+    params(input),
+  );
+  const row = rows[0] as {
+    through: string | null;
+    until: string | null;
+    schedules: SessionGenerationSchedule[];
+    existing: string[];
+  };
+  const until = row.until && row.until > input.endDate ? row.until : input.endDate;
+  const planned = buildSessionGenerationPlan({
+    orgId: input.orgId,
+    classId: input.classId,
+    from: nextDay(row.through ?? input.endDate),
+    to: until,
+    includeUnassigned: true,
+    schedules: row.schedules,
+    existingKeys: new Set(row.existing),
+    excludeDates: new Set(),
+  }).toInsert;
+  const fill = planned.filter((s) => s.session_date > input.endDate);
+  return {
+    fill,
+    missedDates: [
+      ...new Set(planned.filter((s) => s.session_date <= input.endDate).map((s) => s.session_date)),
+    ],
+    through: fill.length > 0 ? coveredThrough(row.schedules, nextDay(input.endDate), until) : null,
+  };
+}
+
 export async function previewClassEnd(
   db: Queryable,
   raw: ClassEndInput,
@@ -207,7 +302,7 @@ export async function previewClassEnd(
      select (select row_to_json(cls) from cls) as cls,
             (select json_build_object('count', count(*), 'first', min(session_date), 'last', max(session_date))
                from target_sessions) as sessions,
-            coalesce((select json_agg(json_build_object('enrollmentId', id, 'name', name,
+            coalesce((select json_agg(json_build_object('enrollmentId', id, 'studentId', student_id, 'name', name,
                                                         'status', status,
                                                         'statusChangedAt', status_changed_at,
                                                         'billingMode', billing_mode) order by name)
@@ -267,6 +362,7 @@ export async function previewClassEnd(
       }
     | undefined;
   if (!row?.cls) return 'not-found';
+  const { fill, missedDates } = await unscheduledSessions(db, input);
   return {
     endDate: input.endDate,
     className: row.cls.name,
@@ -275,6 +371,12 @@ export async function previewClassEnd(
     campusName: row.cls.campus_name,
     fromDate: row.cls.end_date,
     sessions: row.sessions,
+    unscheduled: {
+      count: fill.length,
+      first: fill[0]?.session_date ?? null,
+      last: fill.at(-1)?.session_date ?? null,
+    },
+    missedDates,
     ending: row.ending,
     meals: row.meals,
     todayMeals: row.today_meals,
@@ -343,6 +445,38 @@ export async function applyClassEnd(
      on conflict (enrollment_id) do nothing`,
     [...params(resolved), (runRows[0] as { id: string }).id],
   );
+
+  // 還沒排的課補建成取消的（#3404）：要在班級與報名改掉之前算。跟這次收班同一個交易，建立時間相同
+  const { fill, through } = await unscheduledSessions(db, resolved);
+  if (fill.length > 0) {
+    await db.query(
+      `insert into public.sessions
+         (org_id, class_id, schedule_id, session_date, start_time, end_time, teacher_id, created_by,
+          status, assignment_status, class_end_run_id)
+       select $1::uuid, $2::uuid, t.schedule_id, t.d, t.st, t.et, t.teacher_id, $3::text, 'cancelled',
+              (case when t.teacher_id is null then 'unassigned' else 'assigned' end)::public.session_assignment_status,
+              $4::uuid
+         from unnest($5::uuid[], $6::date[], $7::time[], $8::time[], $9::uuid[])
+              as t(schedule_id, d, st, et, teacher_id)
+       on conflict (class_id, session_date, start_time) do nothing`,
+      [
+        input.orgId,
+        input.classId,
+        input.userId,
+        (runRows[0] as { id: string }).id,
+        fill.map((s) => s.schedule_id),
+        fill.map((s) => s.session_date),
+        fill.map((s) => s.start_time),
+        fill.map((s) => s.end_time),
+        fill.map((s) => s.teacher_id),
+      ],
+    );
+    await db.query(
+      `update public.classes set sessions_through = greatest(sessions_through, $3::date)
+        where org_id = $1::uuid and id = $2::uuid`,
+      [input.orgId, input.classId, through],
+    );
+  }
 
   // 預定退班上到結束日之後的（#3405）：跟班一起截到結束日，預定關掉 —— 不然那天一過排程又退一次、
   // 通知財務再算一次錢；這筆錢在班級頁的結束後名單算（#3404）。上到結束日以前的不在 ending，照舊排程。

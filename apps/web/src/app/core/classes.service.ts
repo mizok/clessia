@@ -321,6 +321,14 @@ export interface ClassEndPreview {
     readonly first: string | null;
     readonly last: string | null;
   };
+  /** 結束日之後、固定課表上該有但還沒產生的課（#3404）：不算進取消的堂數 */
+  readonly unscheduled: {
+    readonly count: number;
+    readonly first: string | null;
+    readonly last: string | null;
+  };
+  /** 結束日以前、照固定課表有課但沒有排的日子 */
+  readonly missedDates: readonly string[];
   readonly ending: readonly { readonly enrollmentId: string; readonly name: string }[];
   readonly meals: readonly {
     readonly enrollmentId: string;

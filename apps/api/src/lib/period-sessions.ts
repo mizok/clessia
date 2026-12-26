@@ -44,11 +44,24 @@ interface Row {
   first_original: string | null;
   cancelled_at: string | null;
   class_end_date: string | null;
-  class_end_cancelled: boolean | null;
+  class_end_cancelled: boolean;
   makeup_id: string | null;
   makeup_date: string | null;
   makeup_start: string | null;
 }
+
+/**
+ * 這堂是哪一次收班取消的（SQL，`s`＝sessions；回 `class_end_runs.id`，不是收班取消＝null）。
+ * 收班時補建的看 `class_end_run_id`（沒有課務異動紀錄；復課時觸發器清掉）；其餘看最近一次停課是不是收班那批，
+ * 不用日期猜（反方席 12-26，原 #3469）。n1 #3469、n7 #3471 用同一份
+ */
+export const CLASS_END_RUN_ID_SQL = `case when s.status = 'cancelled' then coalesce(s.class_end_run_id, (
+  select r.id
+    from (select sc.org_id, sc.batch_id from public.schedule_changes sc
+           where sc.session_id = s.id and sc.change_type = 'cancellation'
+           order by sc.created_at desc, sc.id desc limit 1) latest
+    join public.class_end_runs r on r.org_id = latest.org_id and r.batch_id = latest.batch_id
+   limit 1)) end`;
 
 /** 一班一期一份（多班一次撈，回 classId → 那班的堂，依原本日期排） */
 export async function periodSessions(
@@ -71,15 +84,10 @@ export async function periodSessions(
             case when s.status = 'cancelled' then coalesce(
               (select max(sc.created_at) from public.schedule_changes sc
                 where sc.session_id = s.id and sc.change_type = 'cancellation'),
+              case when s.class_end_run_id is not null then s.created_at end,
               s.updated_at) end as cancelled_at,
             c.end_date::text as class_end_date,
-            -- 最近那次取消是不是收班那批（class_end_runs.batch_id）：不用日期猜（反方席 12-26，原 #3469）
-            case when s.status = 'cancelled' then (
-              select exists (select 1 from public.class_end_runs r
-                              where r.org_id = sc.org_id and r.batch_id = sc.batch_id)
-                from public.schedule_changes sc
-               where sc.session_id = s.id and sc.change_type = 'cancellation'
-               order by sc.created_at desc, sc.id desc limit 1) end as class_end_cancelled,
+            (${CLASS_END_RUN_ID_SQL}) is not null as class_end_cancelled,
             m.id as makeup_id, m.session_date::text as makeup_date,
             to_char(m.start_time, 'HH24:MI') as makeup_start
        from public.sessions s
@@ -134,7 +142,7 @@ function toPeriodSession(r: Row, originalDate: string): PeriodSession {
       };
     }
     // 收班取消＝那堂最近一次取消是收班那批（不看日期：調過課的兩邊都會猜錯）
-    const classEnded = r.class_end_cancelled === true;
+    const classEnded = r.class_end_cancelled;
     return {
       ...base,
       actualDate: null,

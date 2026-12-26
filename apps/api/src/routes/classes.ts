@@ -12,6 +12,7 @@ import { DbUuidSchema } from '../lib/validation';
 import { findInOrg, inOrg } from '../lib/org-scope';
 import { checkTeacherEligibility } from '../lib/teacher-eligibility';
 import {
+  coveredThrough,
   isScheduleCurrentOrUpcoming,
   isScheduleEffectiveOn,
   scheduleOverlaps,
@@ -40,7 +41,7 @@ import type {
 import { waitUntilFrom } from '../lib/wait-until';
 import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
-import { notifyMealsOnly, queueScheduleChangeNotice } from '../lib/notify-schedule';
+import { notifyClassEndOnly, queueScheduleChangeNotice } from '../lib/notify-schedule';
 import {
   applyClassEnd,
   previewClassEnd,
@@ -2456,7 +2457,28 @@ app.openapi(
       excludeDates: excludeSet,
     });
 
+    // 課已經排到哪一天（#3404）：只往後推。全部排除、一堂都沒建也要記；寫失敗回錯，再按一次不會重複建課。
+    // 沒老師又沒勾「也建立」的時段這次沒排，不算
+    const through = coveredThrough(
+      schedules.filter((s) => s.teacher_id || includeUnassignedValue).map(scheduleRangeOf),
+      from,
+      to,
+    );
+    const saveThrough = async () =>
+      through === null
+        ? null
+        : (
+            await supabase
+              .from('classes')
+              .update({ sessions_through: through })
+              .eq('id', id)
+              .eq('org_id', orgId)
+              .or(`sessions_through.is.null,sessions_through.lt.${through}`)
+          ).error;
+
     if (plan.toInsert.length === 0) {
+      const throughError = await saveThrough();
+      if (throughError) return c.json({ error: throughError.message, code: 'DB_ERROR' }, 500);
       logAudit(
         supabase,
         {
@@ -2489,6 +2511,7 @@ app.openapi(
     if (error) {
       return c.json({ error: error.message, code: 'DB_ERROR' }, 500);
     }
+    const throughError = await saveThrough();
 
     const insertedRows = inserted ?? [];
     const createdAssigned = insertedRows.filter(
@@ -2504,6 +2527,8 @@ app.openapi(
       c,
       insertedRows.map((row) => row.id as string),
     );
+    // 課已經建了：請假通知照發，再回錯請他重按
+    if (throughError) return c.json({ error: throughError.message, code: 'DB_ERROR' }, 500);
 
     logAudit(
       supabase,
@@ -3652,6 +3677,14 @@ const ClassEndPreviewSchema = z
       first: z.string().nullable(),
       last: z.string().nullable(),
     }),
+    /** 結束日之後、固定課表上該有但還沒產生的課（#3404）：跟取消的課分開寫 */
+    unscheduled: z.object({
+      count: z.number(),
+      first: z.string().nullable(),
+      last: z.string().nullable(),
+    }),
+    /** 結束日以前、照固定課表有課但沒有排的日子：只列 */
+    missedDates: z.array(z.string()),
     ending: z.array(z.object({ enrollmentId: z.string(), name: z.string() })),
     meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
     /** 停用時今天訂了的餐：送出時帶 `cancelMealIds` 才取消（#3459） */
@@ -3705,6 +3738,8 @@ const classEndPublic = (p: ClassEndPreview, permissions: readonly string[]) => (
   campusName: p.campusName,
   fromDate: p.fromDate,
   sessions: { ...p.sessions },
+  unscheduled: { ...p.unscheduled },
+  missedDates: [...p.missedDates],
   ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
   meals: [...p.meals],
   todayMeals: [...p.todayMeals],
@@ -3853,17 +3888,27 @@ app.openapi(
         ),
       );
     }
-    // 只取消了餐、沒有課被取消：另發一則「國三衝刺班 1/30 結束」＋取消的餐（#3459）
-    if (sessionIds.length === 0 && cancelledMeals.size > 0) {
-      const job = notifyMealsOnly(supabase, {
+    // 沒有課被取消：另發一則「國三衝刺班 1/30 結束」＋取消的餐（#3459）。課還沒排完就收班的（#3404）
+    // 全班家長都要知道後面不上了；他們沒看過那幾堂，只寫上到哪天、不寫堂數
+    const unscheduled = preview.unscheduled.count;
+    if (sessionIds.length === 0 && (cancelledMeals.size > 0 || unscheduled > 0)) {
+      const job = notifyClassEndOnly(supabase, {
         orgId,
         actorUserId: userId,
         batchId,
         title: `${preview.className} ${md(endDate)} 結束`,
+        ...(unscheduled > 0
+          ? {
+              ended: {
+                studentIds: preview.ending.map((e) => e.studentId),
+                sentence: `${preview.className}上到 ${md(endDate)} 為止，之後不再上課`,
+              },
+            }
+          : {}),
         cancelledMeals,
       }).catch((err: unknown) =>
         console.error(
-          '[notify] 班級結束取消餐的通知失敗（班級已結束）:',
+          '[notify] 班級結束（沒有課被取消）的通知失敗（班級已結束）:',
           err instanceof Error ? err.message : err,
         ),
       );
@@ -3875,6 +3920,10 @@ app.openapi(
     // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
     const payerCount = new Set(preview.paidAfter.map((p) => p.enrollmentId)).size;
     const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
+    const unscheduledLine =
+      unscheduled === 0
+        ? ''
+        : `${sessionIds.length > 0 ? `取消 ${sessionIds.length} 堂，` : ''}另外 ${unscheduled} 堂還沒排、也不上了。`;
     // 財務收件人才看得到名字與金額；人數含堂數制剩堂
     if (payerCount > 0) {
       const job = adminsForCampuses(supabase, orgId, [preview.campusId], {
@@ -3890,7 +3939,7 @@ app.openapi(
               kind: 'class_ended' as const,
               dedupeKey: `class_ended:${id}:${endDate}`,
               title: `${preview.className} ${md(endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
-              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。`,
+              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${unscheduledLine}`,
               url: `/admin/courses/${preview.courseId}/classes/${id}`,
             })),
           ),
@@ -3920,6 +3969,7 @@ app.openapi(
           fromDate: preview.fromDate,
           deactivate: input.deactivate,
           cancelledSessions: sessionIds.length,
+          unscheduledSessions: unscheduled,
           endedEnrollments: preview.ending.length,
           cancelledMeals: [...cancelledMeals.values()].reduce((n, dates) => n + dates.length, 0),
           paidAfter: preview.paidAfter.length,

@@ -48,6 +48,9 @@ export type ClassEndDialogData =
         readonly first: string | null;
         readonly last: string | null;
       };
+      /** 還沒排的課、結束日以前漏排的日子（#3404）：跟取消的課分開寫 */
+      readonly unscheduled: ClassEndPreview['unscheduled'];
+      readonly missedDates: ClassEndPreview['missedDates'];
       readonly ending: readonly ClassEndStudent[];
       /**
        * 結束日之後訂了的餐（照 R23：這幾天沒有別的課才取消，不分分校）。
@@ -142,13 +145,16 @@ export class ClassEndDialogComponent {
     return `重開「${d.className}」`;
   });
 
+  private readonly tellsParents =
+    this.data.mode === 'end' && this.data.sessions.count + this.data.unscheduled.count > 0;
+
   protected readonly lead = computed(() => {
     const d = this.data;
     const until = (to: string | null) => (to ? `上到 ${day(to, true)}` : '不設結束日');
     if (d.mode === 'end') {
       const from = d.fromDate ? `結束日從 ${day(d.fromDate, true)}改成 ${day(d.toDate)}` : '';
-      // 有取消課才發家長通知（計畫席 12-26 裁 C①）
-      const tail = `確認後一次處理下面幾件事${d.sessions.count > 0 ? '，並通知這班的家長' : ''}。`;
+      // 有課取消、或還有沒排的課不上了，才發家長通知（計畫席 12-26 裁 C①、#3404）
+      const tail = `確認後一次處理下面幾件事${this.tellsParents ? '，並通知這班的家長' : ''}。`;
       if (d.via === 'deactivate') {
         // 班早就結束了：結束日不動（只往前不往後）
         return d.fromDate === d.toDate
@@ -218,10 +224,9 @@ export class ClassEndDialogComponent {
         this.messageService.add({
           severity: 'success',
           summary: 'deactivate' in target ? '班級已停用' : '班級已提前結束',
-          detail:
-            this.data.mode === 'end' && this.data.sessions.count > 0
-              ? `「${this.data.className}」已處理完，已通知這班的家長`
-              : `「${this.data.className}」已處理完`,
+          detail: this.tellsParents
+            ? `「${this.data.className}」已處理完，已通知這班的家長`
+            : `「${this.data.className}」已處理完`,
         });
         this.ref.close({ mode: 'end' } satisfies ClassEndDialogResult);
       },

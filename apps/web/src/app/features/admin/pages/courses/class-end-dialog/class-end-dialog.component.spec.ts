@@ -20,6 +20,8 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     fromDate: '2027-01-31',
     toDate: '2027-01-15',
     sessions: { count: 4, first: '2027-01-18', last: '2027-01-29' },
+    unscheduled: { count: 0, first: null, last: null },
+    missedDates: [],
     ending: [
       { enrollmentId: 'e1', name: '王子睿' },
       { enrollmentId: 'e2', name: '李品妍' },
@@ -104,6 +106,35 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     submit();
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({ detail: '「國二數學 A 班」已處理完' }),
+    );
+  });
+
+  it('課還沒排完就收班：取消的課跟還沒排的課分開寫，漏排的日子列出來（#3404）', () => {
+    const { text } = setup({
+      ...base,
+      unscheduled: { count: 8, first: '2027-02-01', last: '2027-03-22' },
+      missedDates: ['2027-01-11', '2027-01-12'],
+    });
+    expect(text('end-sessions')).toContain('取消 4 堂課');
+    expect(text('end-sessions')).toContain('另外 8 堂還沒排、也不上了：2/1（一）到3/22（一）。');
+    expect(text('end-missed')).toBe('照上課時段，1/11（一）、1/12（二）有課，但沒有排。');
+  });
+
+  it('沒有課被取消、但還有沒排的：寫還沒排的也不上了，首句與成功提示都寫通知家長（#3404）', () => {
+    const { el, text, submit, add } = setup({
+      ...base,
+      sessions: { count: 0, first: null, last: null },
+      unscheduled: { count: 8, first: '2027-02-01', last: '2027-03-22' },
+    });
+    expect(text('end-sessions')).toContain('還沒排的 8 堂課也不上了');
+    expect(text('end-sessions')).not.toContain('沒有要取消的課');
+    expect(text('end-missed')).toBeUndefined();
+    expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain(
+      '並通知這班的家長',
+    );
+    submit();
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '「國二數學 A 班」已處理完，已通知這班的家長' }),
     );
   });
 

@@ -34,6 +34,8 @@ export function openClassEnd(
           fromDate: p.fromDate,
           toDate: p.endDate,
           sessions: p.sessions,
+          unscheduled: p.unscheduled,
+          missedDates: p.missedDates,
           ending: p.ending,
           meals: p.meals,
           todayMeals: p.todayMeals,

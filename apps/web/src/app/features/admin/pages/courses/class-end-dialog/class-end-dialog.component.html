@@ -14,6 +14,8 @@
             <h3 class="m-0 text-md font-semibold text-zinc-700">
               @if (data.sessions.count > 0) {
                 取消 {{ data.sessions.count }} 堂課
+              } @else if (data.unscheduled.count > 0) {
+                還沒排的 {{ data.unscheduled.count }} 堂課也不上了
               } @else {
                 沒有要取消的課
               }
@@ -23,6 +25,24 @@
                 {{ day(data.sessions.first!) }}到{{
                   day(data.sessions.last!)
                 }}，都還沒開始。已經上過的課不動。
+              </p>
+              @if (data.unscheduled.count > 0) {
+                <p class="m-0 text-sm text-zinc-600">
+                  另外 {{ data.unscheduled.count }} 堂還沒排、也不上了：{{
+                    day(data.unscheduled.first!)
+                  }}到{{ day(data.unscheduled.last!) }}。
+                </p>
+              }
+            } @else if (data.unscheduled.count > 0) {
+              <p class="m-0 text-sm text-zinc-600">
+                照上課時段，{{ day(data.unscheduled.first!) }}到{{
+                  day(data.unscheduled.last!)
+                }}本來有課，但還沒產生。
+              </p>
+            }
+            @if (data.missedDates.length > 0) {
+              <p class="m-0 text-sm text-warning-800" data-testid="end-missed">
+                照上課時段，{{ days(data.missedDates) }}有課，但沒有排。
               </p>
             }
           </section>

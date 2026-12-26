@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
+import { loadClassListStats } from '../lib/class-list-stats';
 import { periodSessions } from '../lib/period-sessions';
 import { PERMISSIONS } from '../lib/permissions';
 import { remainingSessions } from '../lib/session-pack';
@@ -263,6 +264,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
       );
       await db.query(
         'delete from public_application_targets where application_id in (select id from public_applications where org_id = $1)',
+        [ctx.orgId],
+      );
+      await db.query(
+        'delete from schedules where class_id in (select id from classes where org_id = $1)',
         [ctx.orgId],
       );
       for (const table of [
@@ -531,6 +536,164 @@ run('班級提前結束／停用（R29，#3365）', () => {
   });
 
   // #3459：只取消了餐、沒有課被取消 → 家長另收一則「某班 M/D 結束」＋餐那句
+  /** 每週七天 18:00 都有固定時段的班；`to`＝時段到哪一天 */
+  const slotClass = async (name: string, end: string, to: string | null = null) => {
+    const klass = await newClass(name, end);
+    await q(
+      `insert into schedules (class_id, weekday, start_time, end_time, effective_from, effective_to)
+       select $1, d, '18:00', '19:00', $2::date, $3::date from generate_series(1, 7) d`,
+      [klass, plus(-60), to],
+    );
+    return klass;
+  };
+  const generate = (klass: string, body: object) =>
+    app.request(
+      `/api/classes/${klass}/sessions/generate`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ includeUnassigned: true, ...body }),
+      },
+      env,
+    );
+  const through = async (klass: string) =>
+    (
+      await q<{ d: string | null }>(
+        'select sessions_through::text as d from classes where id = $1',
+        [klass],
+      )
+    )[0]!.d;
+
+  it('產生課堂記下課已經排到哪一天：固定課表涵蓋到的最後一天，只往後推；全排除也記，沒時段涵蓋不記（#3404）', async () => {
+    // 選到第 30 天、課表只到第 5 天 → 記第 5 天
+    const klass = await slotClass('排到哪天', plus(60), plus(5));
+    expect((await generate(klass, { from: plus(1), to: plus(30) })).status).toBe(200);
+    expect(await through(klass)).toBe(plus(5));
+    // 之後補排比較早的一段：不往回蓋
+    expect((await generate(klass, { from: plus(1), to: plus(3) })).status).toBe(200);
+    expect(await through(klass)).toBe(plus(5));
+    // 整段都沒有時段涵蓋：不動
+    expect((await generate(klass, { from: plus(10), to: plus(20) })).status).toBe(200);
+    expect(await through(klass)).toBe(plus(5));
+
+    // 一堂都沒建（那兩天是放假日）也記
+    const holiday = await slotClass('全排除', plus(60));
+    const res = await generate(holiday, {
+      from: plus(1),
+      to: plus(2),
+      excludeDates: [plus(1), plus(2)],
+    });
+    expect(await res.json()).toMatchObject({ createdUnassigned: 0 });
+    expect(await through(holiday)).toBe(plus(2));
+
+    // 沒老師又沒勾「也建立」：那些時段沒排過，不記
+    const noTeacher = await slotClass('沒老師', plus(60));
+    expect(
+      (await generate(noTeacher, { from: plus(1), to: plus(2), includeUnassigned: false })).status,
+    ).toBe(200);
+    expect(await through(noTeacher)).toBeNull();
+  });
+
+  it('課沒排完就收班：預覽分開列取消與還沒排的堂數；沒有課被取消時家長收一則「上到哪天」、不寫堂數（#3404）', async () => {
+    const md = (x: string) => `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}`;
+    const bill = async (klass: string, name: string) => {
+      const student = await newKid(name);
+      const e = await enroll(klass, student, 'active');
+      await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+        fx.parent,
+        student,
+      ]);
+      // 已開、已繳到班結束日之後的那個月：補建到原本的班結束日
+      await invoice(student, [[e, 'tuition', 3000, firstOfMonth(plus(60))]], 3000);
+    };
+    const notes = (name: string) =>
+      q<{ title: string; body: string }>(
+        `select payload->>'title' as title, payload->>'body' as body from notifications
+          where org_id = $1 and payload->>'title' like $2 order by kind::text`,
+        [ctx.orgId, `${name}%`],
+      );
+
+    // 排到第 12 天、上到第 10 天、原本第 20 天結束：取消 2 堂、另外 8 堂還沒排
+    const some = await slotClass('排了一點', plus(20));
+    await bill(some, '巳');
+    await generate(some, { from: plus(1), to: plus(12) });
+    const { data } = await preview(some, `endDate=${plus(10)}`);
+    expect(data).toMatchObject({
+      sessions: { count: 2, first: plus(11), last: plus(12) },
+      unscheduled: { count: 8, first: plus(13), last: plus(20) },
+      missedDates: [],
+    });
+    expect(
+      ((await (await post(some, { endDate: plus(10) })).json()) as { data: unknown }).data,
+    ).toEqual(data);
+    expect(await through(some)).toBe(plus(20));
+    // 家長照停課那則（2 堂），看不到那 8 堂；財務那則寫清楚
+    const someNotes = await notes('排了一點');
+    const parentNote = someNotes.find((n) => n.title.endsWith('停課'))!;
+    expect(parentNote.title).toContain('等 2 堂');
+    expect(parentNote.body).not.toContain('8 堂');
+    expect(someNotes.find((n) => n.title.includes('的錢要處理'))!.body).toContain(
+      '取消 2 堂，另外 8 堂還沒排、也不上了',
+    );
+
+    // 剛好排到結束日：沒有課被取消，家長還是要知道
+    const none = await slotClass('排到結束', plus(20));
+    await bill(none, '午');
+    await generate(none, { from: plus(1), to: plus(10) });
+    expect((await post(none, { endDate: plus(10) })).status).toBe(200);
+    const noneNotes = await notes('排到結束');
+    expect(noneNotes).toContainEqual({
+      title: `排到結束 ${md(plus(10))} 結束`,
+      body: `排到結束上到 ${md(plus(10))} 為止，之後不再上課`,
+    });
+    expect(noneNotes.find((n) => n.title.includes('的錢要處理'))!.body).toContain(
+      '另外 10 堂還沒排、也不上了',
+    );
+
+    // 作廢的帳單不算已開帳：只補到結束日所在的那個月底
+    const voided = await slotClass('作廢單班', plus(90));
+    const student = await newKid('未');
+    const e = await enroll(voided, student, 'active');
+    await invoice(student, [[e, 'tuition', 3000, firstOfMonth(plus(70))]], 0, true);
+    await generate(voided, { from: plus(1), to: plus(10) });
+    const left = Array.from({ length: 31 }, (_, i) => plus(11 + i)).filter(
+      (d) => d.slice(0, 7) === plus(10).slice(0, 7),
+    );
+    expect((await preview(voided, `endDate=${plus(10)}`)).data).toMatchObject({
+      unscheduled: { count: left.length, last: left.at(-1) ?? null },
+    });
+
+    // 班級列不會寫「未來的課都停了」：補建的不是停課
+    const stats = await loadClassListStats(pool!, ctx.orgId, [some, none], plus(0));
+    expect([some, none].map((k) => stats.get(k)!.upcomingCancelledCount)).toEqual([2, 0]);
+
+    // 課務異動看不到補建的課；課表列表標得出來，也不算進「已隱藏 N 堂停課」
+    const log = await app.request(
+      `/api/sessions/changes?from=${plus(0)}&to=${plus(30)}&pageSize=100`,
+      {},
+      env,
+    );
+    const changes = ((await log.json()) as { data: Array<{ className?: string }> }).data;
+    expect(changes.filter((x) => x.className === '排了一點')).toHaveLength(2);
+    const list = async (status: string) =>
+      (await (
+        await app.request(
+          `/api/sessions?classId=${some}&statuses=${status}&from=${plus(0)}&to=${plus(30)}`,
+          {},
+          env,
+        )
+      ).json()) as {
+        data: Array<{ sessionDate: string; unscheduledAtClassEnd: boolean }>;
+        meta: { hiddenCancelledCount: number };
+      };
+    expect((await list('scheduled')).meta.hiddenCancelledCount).toBe(2);
+    expect(
+      (await list('cancelled')).data
+        .filter((s) => s.unscheduledAtClassEnd)
+        .map((s) => s.sessionDate),
+    ).toEqual([13, 14, 15, 16, 17, 18, 19, 20].map(plus));
+  });
+
   it('收班只取消餐、沒有課可取消：家長另收一則，標題是班結束、內文是取消的餐', async () => {
     const klass = await newClass('只有餐班', plus(30));
     const kid = await newKid('辰');

@@ -218,6 +218,28 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
     ]);
   });
 
+  it('重排之後記下課已經排到哪一天（原本最後一堂 2/4），不往回蓋；試算不寫（#3404）', async () => {
+    const through = async (classId: string) =>
+      (
+        await q<{ d: string | null }>(
+          'SELECT sessions_through::text AS d FROM classes WHERE id = $1',
+          [classId],
+        )
+      )[0]!.d;
+    const p = await org();
+    for (const d of ['2030-01-21', '2030-02-04']) await p.session(d);
+    await splitSchedule(pool, input(p, { dryRun: true }));
+    expect(await through(p.classId)).toBeNull();
+    await splitSchedule(pool, input(p));
+    expect(await through(p.classId)).toBe('2030-02-04');
+
+    const later = await org();
+    await later.session('2030-01-21');
+    await q("UPDATE classes SET sessions_through = '2030-03-31' WHERE id = $1", [later.classId]);
+    await splitSchedule(pool, input(later));
+    expect(await through(later.classId)).toBe('2030-03-31');
+  });
+
   // 審核席二讀：每個保留理由各一堂，拿掉任何一個判斷都要紅。
   // **leave 最要緊**：刪了課堂，`leave_request_sessions` 會跟著 CASCADE 消失 —— 請假綁定不見，
   // 那張假就從「請這幾堂」變成整天的語意

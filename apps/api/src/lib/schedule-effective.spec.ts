@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  coveredThrough,
   isScheduleCurrentOrUpcoming,
   isScheduleEffectiveOn,
   scheduleOverlaps,
@@ -41,5 +42,25 @@ describe('schedule-effective（兩端都含）', () => {
   it('isScheduleCurrentOrUpcoming：止日當天仍算目前', () => {
     expect(isScheduleCurrentOrUpcoming(r, '2026-03-31')).toBe(true);
     expect(isScheduleCurrentOrUpcoming(r, '2026-04-01')).toBe(false);
+  });
+
+  it('coveredThrough：課表只到 1/31、選到 3/31 → 1/31；多個時段取最晚；期間外的不算；都沒涵蓋 null', () => {
+    const slot = (effectiveFrom: string, effectiveTo: string | null) => ({
+      effectiveFrom,
+      effectiveTo,
+    });
+    const jan = slot('2027-01-01', '2027-01-31');
+    expect(coveredThrough([jan], '2027-01-01', '2027-03-31')).toBe('2027-01-31');
+    expect(
+      coveredThrough([jan, slot('2027-01-01', '2027-02-10')], '2027-01-01', '2027-03-31'),
+    ).toBe('2027-02-10');
+    expect(coveredThrough([jan, slot('2027-01-01', null)], '2027-01-01', '2027-03-31')).toBe(
+      '2027-03-31',
+    );
+    expect(coveredThrough([jan, slot('2027-04-01', null)], '2027-01-01', '2027-03-31')).toBe(
+      '2027-01-31',
+    );
+    expect(coveredThrough([jan], '2027-02-01', '2027-03-31')).toBeNull();
+    expect(coveredThrough([], '2027-01-01', '2027-03-31')).toBeNull();
   });
 });

@@ -659,7 +659,7 @@ async function notifyParents(
 /**
  * 取消的餐那句（#3459）：「之後訂的 2 份便當（2/2、2/3）已取消，不會收費」；兩個孩子以上前面帶名字。
  * 停用時連今天的一起取消，就不寫「之後」。
- * 只取消餐、沒有課被取消時，班級頁另外發一則（`mealOnlyNotices`），用同一句
+ * 只取消餐、沒有課被取消時，班級頁另外發一則（`notifyClassEndOnly`），用同一句
  */
 export function mealSentence(
   kids: ReadonlyMap<string, string>,
@@ -686,21 +686,23 @@ const mealLine = (
 };
 
 /**
- * 班級提前結束只取消了餐、沒有課被取消（#3459）：家長收一則「國三衝刺班 1/30 結束」＋取消的餐那句。
+ * 班級提前結束、沒有課被取消（#3459）：家長收一則「國三衝刺班 1/30 結束」。只取消了餐的寫餐那句、只發給有餐的；
+ * 課還沒排完就收班的（`ended`，#3404）全班都發，寫上到哪天為止。
  * 有課被取消時餐併進停課那則（`cancelledMeals`），不走這支。
  * ponytail: 只發家長（學生本人的帳號不收餐費的事）；不擋業務、失敗只記 log
  */
-export async function notifyMealsOnly(
+export async function notifyClassEndOnly(
   supabase: SupabaseClient,
   input: {
     readonly orgId: string;
     readonly actorUserId: string;
     readonly batchId: string;
     readonly title: string;
+    readonly ended?: { readonly studentIds: readonly string[]; readonly sentence: string };
     readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
   },
 ): Promise<number> {
-  const ids = [...input.cancelledMeals.keys()];
+  const ids = [...new Set([...(input.ended?.studentIds ?? []), ...input.cancelledMeals.keys()])];
   if (ids.length === 0) return 0;
   const { data, error } = await supabase
     .from('students')
@@ -730,8 +732,10 @@ export async function notifyMealsOnly(
     dedupe_key: `schedule_change:parent:meals:${input.batchId}`,
     payload: {
       title: input.title,
-      body: mealSentence(kids, input.cancelledMeals),
-      url: '/parent/meals',
+      body: [input.ended?.sentence, mealSentence(kids, input.cancelledMeals)]
+        .filter(Boolean)
+        .join('。'),
+      url: input.ended ? '/parent/schedule' : '/parent/meals',
     },
     push_status: 'pending',
     push_error: null,
