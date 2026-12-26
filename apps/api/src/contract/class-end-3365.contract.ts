@@ -1079,6 +1079,56 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(await labels()).toEqual(['還剩 5 堂']);
   });
 
+  it('撤回退費：之後因收班而結束的可以撤，報名狀態不變；結算過的、自己退班的照擋（#3434）', async () => {
+    const klass = await newClass('撤回班', plus(30));
+    const make = async (name: string) => {
+      const student = await newKid(name);
+      const enrollment = await enroll(klass, student, 'active');
+      const [item] = await invoice(student, [[enrollment, 'tuition', 3000, null]], 3000);
+      const id = await invoiceOf(item!);
+      return { enrollment, id, action: await refund(id, 3000, { amount: 500 }) };
+    };
+    const ended = await make('收班的');
+    const settled = await make('結算過的');
+    const left = await make('自己先退班的');
+    // 辦好退班、最後一天還沒到（R3）：收班也會留快照，記的是退班
+    await q("update enrollments set status = 'withdrawal', effective_to = $2 where id = $1", [
+      left.enrollment,
+      plus(3),
+    ]);
+    expect((await post(klass, { deactivate: true })).status).toBe(200);
+    await q('update enrollment_end_snapshots set settled_at = now() where enrollment_id = $1', [
+      settled.enrollment,
+    ]);
+    const enrollmentOf = (id: string) =>
+      q(
+        `select e.status::text as status, e.effective_to::text as effective_to, e.status_reason,
+                x.status::text as snapshot, x.settled_at
+           from enrollments e join enrollment_end_snapshots x on x.enrollment_id = e.id where e.id = $1`,
+        [id],
+      );
+    const before = await enrollmentOf(ended.enrollment);
+    expect(before).toMatchObject([{ status: 'withdrawal', snapshot: 'active' }]);
+
+    const revoke = async (r: { id: string; action: string }) => {
+      const res = await send(`/api/invoices/${r.id}/refunds/${r.action}/revoke`, {
+        moneyReturned: false,
+        note: '選錯了',
+      });
+      const [money] = await q<{ total: number; net: number }>(
+        `select (select sum(amount)::int from invoice_items where invoice_id = $1) as total,
+                (select sum(case when kind = 'refund' then -amount else amount end)::int
+                   from payment_records where invoice_id = $1) as net`,
+        [r.id],
+      );
+      return [res.status, ((await res.json()) as { code?: string }).code, money!.total, money!.net];
+    };
+    expect(await revoke(ended)).toEqual([200, undefined, 3000, 3000]);
+    expect(await enrollmentOf(ended.enrollment)).toEqual(before);
+    expect(await revoke(settled)).toEqual([409, 'WITHDRAWN_SINCE', 2500, 2500]);
+    expect(await revoke(left)).toEqual([409, 'WITHDRAWN_SINCE', 2500, 2500]);
+  });
+
   // 預定退班（#3405）：上到結束日之後的跟班一起截、預定關掉（不然那天過了排程又退一次、又叫財務算錢）；上到結束日以前的照舊
   it('預定退班：上到結束日之後的截到結束日、預定關掉；結束日以前的預定不動', async () => {
     const klass = await newClass('預定退班班', plus(30));
