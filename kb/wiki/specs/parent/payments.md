@@ -3,13 +3,13 @@ title: 繳費
 summary: 家長從繳費提醒或選單進來的那一頁：一屏回答「這個孩子還要繳多少、哪天前、是哪幾張、怎麼繳、繳了有沒有記到」，其他孩子的待繳也在同一頁。逐一列出每個狀態的畫面與文字、每個數字的唯一來源、桌機與手機的區塊順序。
 category: spec
 status: developing
-updated: 2026-12-25
+updated: 2026-12-26
 tags: [specs, parent, payments]
 ---
 
 # 繳費
 
-**路徑**：`/parent/payments`（`?child=<id>` 先切到那個孩子）　**角色**：parent　**元件**：`features/parent/pages/payments/`
+**路徑**：`/parent/payments`（`?child=<id>` 先切到那個孩子；`?invoice=<id>` 打開那張的明細，課表「待繳費」的「看帳單」用，#3375）　**角色**：parent　**元件**：`features/parent/pages/payments/`
 
 > 2026-12-04 重寫（重做第三頁，labor-rebuild-20261204-0015-4）。流程照首頁（[[specs/parent/dashboard]]，#2756）。
 > 現況基準：main `63d314776`（含 #2739 本期已繳口徑、期別、電話、複製鈕；#2756 首頁重做）。

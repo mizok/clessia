@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { computed, signal } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { Subject, of, throwError, type Observable } from 'rxjs';
 import { vi } from 'vitest';
 import { MessageService } from 'primeng/api';
@@ -168,6 +168,8 @@ let report: ReturnType<typeof vi.fn>;
 let mealRecords: ReturnType<typeof vi.fn>;
 
 interface Setup {
+  /** 網址帶的參數（`?invoice=`，#3375） */
+  query?: Record<string, string>;
   response?:
     | ParentInvoiceListResponse
     | 'error'
@@ -223,6 +225,10 @@ function setup(o: Setup = {}) {
     imports: [PaymentsPage],
     providers: [
       provideRouter([]),
+      {
+        provide: ActivatedRoute,
+        useValue: { snapshot: { queryParamMap: convertToParamMap(o.query ?? {}) } },
+      },
       {
         provide: MessageService,
         useValue: { add: toast, messageObserver: of(), clearObserver: of() },
@@ -314,6 +320,29 @@ function leavingDialog(d: HTMLDialogElement) {
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'clipboard');
   vi.unstubAllGlobals();
+});
+
+describe('從課表「待繳費」進來（?invoice=，#3375）', () => {
+  const context = () => txt(el().querySelector('[data-part="dialog-context"]'));
+
+  it('讀到那張就開它的明細；關掉後重讀不再開', async () => {
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    setup({ query: { invoice: 'paid-10' } });
+    rerender();
+    expect(context()).toContain('#INV-2610-0010');
+    const page = fixture.componentInstance as unknown as { closeDetail(): void; retry(): void };
+    page.closeDetail();
+    page.retry();
+    await fixture.whenStable();
+    rerender();
+    expect(el().querySelector('app-dialog-frame')).toBeNull();
+  });
+
+  it('不是這個孩子的帳單、或沒帶：不開', () => {
+    setup({ query: { invoice: 'someone-else' } });
+    rerender();
+    expect(el().querySelector('app-dialog-frame')).toBeNull();
+  });
 });
 
 describe('③A 色面', () => {
