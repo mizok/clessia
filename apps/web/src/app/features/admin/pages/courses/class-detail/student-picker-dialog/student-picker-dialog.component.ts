@@ -276,6 +276,7 @@ export class StudentPickerDialogComponent implements OnInit {
             code === 'OVER_QUOTA' || code === 'over_quota'
               ? '超過班級人數上限，請減少加入人數'
               : code === 'CLASS_ENDED' ||
+                  code === 'CLASS_INACTIVE' ||
                   code === 'NO_BILLING_PERIOD' ||
                   code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
                   code === 'INVALID_FEE_TEMPLATE'
