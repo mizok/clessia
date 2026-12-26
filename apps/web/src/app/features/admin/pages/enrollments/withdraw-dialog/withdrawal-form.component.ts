@@ -1,23 +1,19 @@
 import { Component, computed, input, model, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { InputTextModule } from 'primeng/inputtext';
 import { TextareaModule } from 'primeng/textarea';
 
-import type {
-  WithdrawalPlan,
-  WithdrawalPlanInvoice,
-  WithdrawInput,
-} from '@core/enrollments.service';
+import type { WithdrawalPlan, WithdrawalUnbilled, WithdrawInput } from '@core/enrollments.service';
 import { shortDate } from '@shared/utils/schedule-effective.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { MealCancelListComponent } from './meal-cancel-list.component';
-import {
-  invoiceOptions,
-  invoiceTitle,
-  settle,
-  usageText,
-  type InvoiceChoice,
-  type InvoiceOption,
-} from './withdrawal-options';
+import { canWaive, invoiceTitle, keepNoteLabel, settle, usageText } from './withdrawal-options';
+
+type Mode = 'waive' | 'full';
+/** 正整數或 0 的字串才算數；其他（空白、小數、負數）＝還沒填好 */
+const wholeOf = (text: string): number | null =>
+  /^\d+$/.test(text.trim()) ? Number(text.trim()) : null;
+const unbilledKey = (u: WithdrawalUnbilled) => u.billingPeriodId ?? u.periodMonth ?? '';
 
 /**
  * 離開一個班要處理的事（R23，#3300）：最後上課日、還沒繳清的帳單、可以退的、之後的餐、原因、總額。
@@ -26,7 +22,13 @@ import {
  */
 @Component({
   selector: 'app-withdrawal-form',
-  imports: [FormsModule, TextareaModule, InlineNoticeComponent, MealCancelListComponent],
+  imports: [
+    FormsModule,
+    InputTextModule,
+    TextareaModule,
+    InlineNoticeComponent,
+    MealCancelListComponent,
+  ],
   templateUrl: './withdrawal-form.component.html',
 })
 export class WithdrawalFormComponent {
@@ -41,7 +43,11 @@ export class WithdrawalFormComponent {
   readonly planned = computed(() => this.lastDay() > this.plan().today);
   readonly reason = model('');
 
-  private readonly choices = signal<Readonly<Record<string, InvoiceChoice>>>({});
+  /** 每張選少收還是全部照收、少收填多少；沒選過＝還沒處理（#3477：每張都要處理才能送） */
+  private readonly modes = signal<Readonly<Record<string, Mode>>>({});
+  private readonly waiveTexts = signal<Readonly<Record<string, string>>>({});
+  private readonly unbilledTexts = signal<Readonly<Record<string, string>>>({});
+  protected readonly keepNote = signal('');
   /** 改過的餐；沒改的照預設：今天的通常已經訂了，留著，之後的取消 */
   private readonly mealPicks = signal<Readonly<Record<string, boolean>>>({});
 
@@ -99,25 +105,73 @@ export class WithdrawalFormComponent {
   });
 
   protected readonly rows = computed(() =>
-    this.plan().open.map((invoice) => {
-      const picked = this.pickedOf(invoice);
+    this.plan().invoices.map((invoice) => {
+      const ask = canWaive(invoice);
+      const mode: Mode | null = ask ? (this.modes()[invoice.id] ?? null) : 'full';
+      const text = this.waiveTexts()[invoice.id] ?? '';
+      const typed = wholeOf(text);
+      const min = Math.max(1, invoice.laterSessions);
+      const error =
+        mode !== 'waive' || text.trim() === ''
+          ? null
+          : typed === null || typed < 1
+            ? '請填大於 0 的整數'
+            : typed > invoice.maxWaive
+              ? `最多 ${this.money(invoice.maxWaive)}`
+              : typed < min
+                ? `之後還有 ${invoice.laterSessions} 堂，每堂至少 1 元，最少 ${this.money(min)}`
+                : null;
+      // null＝全部照收；undefined＝還沒處理好（沒選、沒填、填錯）
+      const waive: number | null | undefined =
+        mode === 'full' ? null : mode === 'waive' && typed !== null && !error ? typed : undefined;
       return {
         invoice,
+        ask,
+        mode,
+        text,
+        error,
+        waive,
         title: invoiceTitle(invoice),
         usage: usageText(invoice),
-        options: invoiceOptions(invoice),
-        picked,
         paidText: invoice.netPaid > 0 ? `已繳 ${this.money(invoice.netPaid)}` : '還沒繳',
-        refund: invoice.netPaid - invoice.othersAmount - picked.amount,
+        refund: invoice.netPaid - invoice.othersAmount - (invoice.amount - (waive ?? 0)),
+        hint:
+          invoice.laterSessions > 0
+            ? `最多 ${this.money(invoice.maxWaive)}；之後還有 ${invoice.laterSessions} 堂，少收會平均記到這幾堂`
+            : `最多 ${this.money(invoice.maxWaive)}`,
       };
     }),
   );
-  protected readonly refundRows = computed(() =>
-    this.plan().refundable.map((invoice) => ({
-      invoice,
-      title: invoiceTitle(invoice),
-      usage: usageText(invoice),
-    })),
+  protected readonly unbilledRows = computed(() =>
+    this.plan().unbilled.map((row) => {
+      const key = unbilledKey(row);
+      const text = this.unbilledTexts()[key] ?? '';
+      const amount = wholeOf(text);
+      return {
+        row,
+        key,
+        text,
+        amount,
+        error: text.trim() !== '' && amount === null ? '請填 0 或正整數' : null,
+        title: `${invoiceTitle(row)}（還沒開帳）`,
+        usage: usageText(row),
+      };
+    }),
+  );
+  /** 照收／少收原因那一格：null＝不用問 */
+  protected readonly keepNoteTitle = computed(() =>
+    keepNoteLabel(
+      this.rows().map((r) => ({ invoice: r.invoice, waive: r.waive ?? null })),
+      this.unbilledRows().map((u) => ({ row: u.row, amount: u.amount })),
+    ),
+  );
+  /** 每張都處理好、還沒開帳的都填了、要寫原因的寫了，才能送 */
+  readonly ready = computed(
+    () =>
+      this.planned() ||
+      (this.rows().every((r) => r.waive !== undefined) &&
+        this.unbilledRows().every((u) => u.amount !== null) &&
+        (this.keepNoteTitle() === null || this.keepNote().trim() !== '')),
   );
   /** 預定時開進帳單的餐先不動 */
   private readonly listedMeals = computed(() =>
@@ -133,21 +187,23 @@ export class WithdrawalFormComponent {
     })),
   );
   protected readonly refundNext = computed(() =>
-    this.mode() === 'withdraw' ? '退班後到帳單記退費。' : '可以抵新班的學費。',
+    this.mode() === 'withdraw' ? '這裡不會直接退錢，退班後到帳單記退費。' : '可以抵新班的學費。',
   );
   /** 還要收或可以退的總額，外框放在底部列；沒有帳單也沒有餐就不寫 */
   readonly totalText = computed(() => {
     if (this.planned()) return null;
-    const { open, refundable, meals } = this.plan();
-    if (![open, refundable, meals].some((list) => list.length > 0)) return null;
+    const { invoices, unbilled, meals } = this.plan();
+    if (![invoices, unbilled, meals].some((list) => list.length > 0)) return null;
+    const waives = new Map(this.rows().map((r) => [r.invoice.id, r.waive ?? 0]));
     const { due, refund } = settle(
       this.plan(),
-      (invoice) => this.pickedOf(invoice),
+      (invoice) => waives.get(invoice.id) ?? 0,
+      this.unbilledRows().reduce((n, u) => n + (u.amount ?? 0), 0),
       (date) => this.isCancelled(date),
     );
     const parts = [
       due > 0 ? `還要收 ${this.money(due)}` : '',
-      refund > 0 ? `可以退 ${this.money(refund)}` : '',
+      refund > 0 ? `可以退 ${this.money(refund)}（${this.refundNext()}）` : '',
     ].filter(Boolean);
     return parts.length > 0 ? parts.join('，') : '沒有要再收或要退的錢';
   });
@@ -156,18 +212,33 @@ export class WithdrawalFormComponent {
     lastDay: this.lastDay(),
     finishToday: this.askToday() && this.finishToday(),
     reason: this.reason().trim(),
-    invoices: this.rows().map(({ invoice, picked }) => ({
+    invoices: this.rows().map(({ invoice, waive }) => ({
       id: invoice.id,
-      choice: picked.value,
-      charge: picked.amount,
+      waive: waive ?? null,
+      total: invoice.amount + invoice.othersAmount,
+      netPaid: invoice.netPaid,
     })),
+    unbilled: this.unbilledRows().map(({ row, amount }) => ({
+      periodMonth: row.periodMonth,
+      billingPeriodId: row.billingPeriodId,
+      amount: amount ?? 0,
+    })),
+    keepNote: this.keepNoteTitle() === null ? null : this.keepNote().trim() || null,
     cancelMeals: this.mealRows()
       .filter((meal) => meal.cancelled)
       .map((meal) => meal.date),
   }));
 
-  protected choose(id: string, value: InvoiceChoice): void {
-    this.choices.update((prev) => ({ ...prev, [id]: value }));
+  protected choose(id: string, mode: Mode): void {
+    this.modes.update((prev) => ({ ...prev, [id]: mode }));
+  }
+
+  protected typeWaive(id: string, text: string): void {
+    this.waiveTexts.update((prev) => ({ ...prev, [id]: text }));
+  }
+
+  protected typeUnbilled(key: string, text: string): void {
+    this.unbilledTexts.update((prev) => ({ ...prev, [key]: text }));
   }
 
   protected toggleMeal(date: string): void {
@@ -177,11 +248,6 @@ export class WithdrawalFormComponent {
 
   protected money(amount: number): string {
     return `${amount.toLocaleString('en-US')} 元`;
-  }
-
-  private pickedOf(invoice: WithdrawalPlanInvoice): InvoiceOption {
-    const options = invoiceOptions(invoice);
-    return options.find((o) => o.value === this.choices()[invoice.id]) ?? options[0]!;
   }
 
   /** 沒改過的預設：今天的留著；預定那時就看過、留下來的也留著；其他取消 */
