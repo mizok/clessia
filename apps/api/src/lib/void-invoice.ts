@@ -64,6 +64,8 @@ export interface VoidPreview {
   readonly removalBlocked: RemovalBlock | null;
   /** 選「他不報了」之後這張單還留著的金額（別班、餐費…）；null＝整張作廢 */
   readonly remaining: number | null;
+  /** 同上，今天的餐也選取消的話。折扣可能讓整張作廢，前端不能自己減 */
+  readonly remainingIfTodayCancelled: number | null;
   readonly lastClassWithCard: boolean;
   /** 選「他不報了」之後那天就沒有課的餐：之後的一起取消，今天的要選（#3494） */
   readonly meals: readonly RemovalMeal[];
@@ -86,22 +88,29 @@ export async function previewVoid(
     pending.map((e) => e.id),
     today,
   );
-  const { rows } = await db.query(
-    `select coalesce(sum(ii.amount - off.amount), 0)::int as total,
-            coalesce(bool_or(ii.type <> 'adjustment' and not (off.amount > 0 and ii.amount <= off.amount)), false) as keeps
-       from public.invoice_items ii
-       cross join lateral (
-         select coalesce(sum(m.unit_price), 0)::int as amount from public.meal_records m
-          where m.invoice_item_id = ii.id and m.meal_date = any($3::date[])) off
-      where ii.invoice_id = $1::uuid
-        and (ii.enrollment_id is null or ii.enrollment_id <> all($2::uuid[]))`,
-    [invoiceId, pending.map((e) => e.id), meals.filter((m) => !m.today).map((m) => m.date)],
-  );
-  const rest = rows[0] as { total: number; keeps: boolean };
+  // 「還有別的」跟移除的 planInvoices 同一個判準：調整、餐全取消的餐費明細都不算
+  const remainingWithout = async (cancelled: readonly RemovalMeal[]): Promise<number | null> => {
+    if (pending.length === 0) return null;
+    const { rows } = await db.query(
+      `select coalesce(sum(ii.amount - off.amount), 0)::int as total,
+              coalesce(bool_or(ii.type <> 'adjustment' and not off.gone), false) as keeps
+         from public.invoice_items ii
+         cross join lateral (
+           select coalesce(sum(m.unit_price) filter (where m.meal_date = any($3::date[])), 0)::int as amount,
+                  coalesce(bool_and(m.meal_date = any($3::date[])), false) as gone
+             from public.meal_records m where m.invoice_item_id = ii.id) off
+        where ii.invoice_id = $1::uuid
+          and (ii.enrollment_id is null or ii.enrollment_id <> all($2::uuid[]))`,
+      [invoiceId, pending.map((e) => e.id), cancelled.map((m) => m.date)],
+    );
+    const rest = rows[0] as { total: number; keeps: boolean };
+    return rest.keeps ? rest.total : null;
+  };
   return {
     pending,
     removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
-    remaining: pending.length > 0 && rest.keeps ? rest.total : null,
+    remaining: await remainingWithout(meals.filter((m) => !m.today)),
+    remainingIfTodayCancelled: await remainingWithout(meals),
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
     meals,
   };

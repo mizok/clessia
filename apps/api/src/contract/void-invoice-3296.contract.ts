@@ -579,6 +579,7 @@ run('作廢帳單（#898、#3296）', () => {
     // 今天的還沒選，先當成留著：剩一餐 80
     expect(await preview(id)).toMatchObject({
       remaining: 80,
+      remainingIfTodayCancelled: null,
       meals: [
         { date: day, today: true },
         { date: later, today: false },
@@ -598,5 +599,66 @@ run('作廢帳單（#898、#3296）', () => {
     expect(
       await q('select 1 from meal_records where org_id = $1 and ordered', [ctx.orgId]),
     ).toEqual([]);
+  });
+
+  it.each<[string, Array<[string, number]>, string[], number | null, number | null]>([
+    ['之後的餐全取消：整張作廢', [['meal', 80]], ['later'], null, null],
+    ['別班的 0 元學費還在：不是整張作廢', [['tuition', 0]], [], 0, 0],
+    [
+      '今天的餐＋折扣：取消就整張作廢，不是剩負的',
+      [
+        ['meal', 80],
+        ['adjustment', -50],
+      ],
+      ['today'],
+      30,
+      null,
+    ],
+    [
+      '今天的餐＋加收：取消就整張作廢',
+      [
+        ['meal', 80],
+        ['adjustment', 50],
+      ],
+      ['today'],
+      130,
+      null,
+    ],
+    ['今天的餐不在這張：取消也不扣這張', [['misc', 200]], ['today-elsewhere'], 200, 200],
+    ['餐費單價 0 元、全取消：整張作廢', [['meal', 0]], ['later-free'], null, null],
+  ])('他不報了，預覽還剩多少——%s（#3494）', async (_n, items, meals, keep, cancel) => {
+    const math = await enroll(fx.math);
+    const art = await enroll(fx.art, '2026-01-01', 'active');
+    const id = await bill([
+      ['tuition', 3000, math],
+      ...items.map(([type, amount]): [string, number, string | null] => [
+        type,
+        amount,
+        type === 'tuition' ? art : null,
+      ]),
+    ]);
+    const mealItem = (await itemsOf(id)).find((i) => i.type === 'meal')?.id ?? null;
+    for (const m of meals) {
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, $4, $5)`,
+        [
+          ctx.orgId,
+          fx.student,
+          m.startsWith('today') ? day : addDaysToDateString(day, 7),
+          m.endsWith('free') ? 0 : 80,
+          mealItem,
+        ],
+      );
+    }
+    expect(await preview(id)).toMatchObject({
+      remaining: keep,
+      remainingIfTodayCancelled: cancel,
+    });
+    // 真的做一次，跟預覽對得上
+    const todayMeal = meals.some((m) => m.startsWith('today')) ? { todayMeal: 'cancel' } : {};
+    expect(await voidIt(id, { kind: 'remove', ...todayMeal })).toMatchObject({ status: 200 });
+    const after = await invoiceOf(id);
+    expect(after.voided ? null : after.total).toBe(cancel);
   });
 });

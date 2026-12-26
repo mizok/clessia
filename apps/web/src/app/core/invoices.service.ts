@@ -51,6 +51,8 @@ export interface VoidPreview {
   readonly removalBlocked: string | null;
   /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
   readonly remaining: number | null;
+  /** 同上，今天的餐也選取消的話 */
+  readonly remainingIfTodayCancelled: number | null;
   readonly lastClassWithCard: boolean;
   /** 選「他不報了」之後那天就沒有課的餐（#3494） */
   readonly meals: readonly RemovalMeal[];

@@ -2005,6 +2005,8 @@ app.openapi(
                 removalBlocked: z.string().nullable(),
                 /** 「他不報了」之後這張單還留著的金額；null＝整張作廢 */
                 remaining: z.number().nullable(),
+                /** 同上，今天的餐也選取消的話 */
+                remainingIfTodayCancelled: z.number().nullable(),
                 lastClassWithCard: z.boolean(),
                 /** 選「他不報了」之後那天就沒有課的餐（#3494）：之後的一起取消，今天的要選 */
                 meals: z.array(

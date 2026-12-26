@@ -1987,7 +1987,7 @@ app.openapi(
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
 
-    // 不用 manage_finance：沒動到收過的錢，比照試聽取消（擁有者 R18）
+    // 不用 manage_finance：不退錢，只會讓繳過的餐費帳單變多繳（擁有者 R18）
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
     const result = await removeEnrollment(pool, {

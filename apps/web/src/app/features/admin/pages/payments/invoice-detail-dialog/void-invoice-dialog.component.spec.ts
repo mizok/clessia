@@ -12,6 +12,7 @@ const NOTHING: VoidPreview = {
   pending: [],
   removalBlocked: null,
   remaining: null,
+  remainingIfTodayCancelled: null,
   lastClassWithCard: false,
   meals: [],
 };
@@ -320,6 +321,26 @@ describe('VoidInvoiceDialog', () => {
         kind: 'remove',
         todayMeal: 'cancel',
       });
+    });
+
+    it.each<[string, number | null, string | null, boolean]>([
+      ['今天的餐開在別張：剩的不變', 80, '還剩 80 元照收', false],
+      ['折扣比剩的多：不寫負的金額，不能送', -50, '帳單會變成負數', true],
+      ['剩下的只有折扣：整張作廢，不寫還剩', null, null, false],
+    ])('選取消今天的餐——%s（#3494）', (_n, remainingIfTodayCancelled, hint, disabled) => {
+      const { btn, pick, text, type } = mount(0, ITEMS, undefined, {
+        ...PENDING,
+        remaining: 80,
+        remainingIfTodayCancelled,
+        meals: [{ date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-9' }],
+      });
+      type('家長說不報了');
+      pick('remove');
+      pick('cancel');
+      if (hint) expect(text('void-remove-hint')).toContain(hint);
+      else expect(text('void-remove-hint')).not.toContain('還剩');
+      expect(text('void-remove-hint')).not.toContain('-50');
+      expect(btn('移除報名').disabled).toBe(disabled);
     });
 
     it('不能移除時：選項停用並寫原因；沒有學生管理權限也一樣，重開照常', () => {

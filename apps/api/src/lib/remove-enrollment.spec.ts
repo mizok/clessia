@@ -35,6 +35,7 @@ describe('移除報名時帳單怎麼處理（#3280）', () => {
     const off = (amount: number, meals_off: number, over = {}) => ({
       ...item('meal', amount),
       meals_off,
+      meals_gone: meals_off === amount,
       ...over,
     });
     const plan = (items: Parameters<typeof planInvoices>[0]) => planInvoices(items, 'e').invoices;
@@ -44,5 +45,8 @@ describe('移除報名時帳單怎麼處理（#3280）', () => {
     expect(plan([off(80, 80)])).toMatchObject([{ action: 'void', amount: 80 }]);
     expect(plan([off(160, 80)])).toEqual([]);
     expect(plan([off(80, 80, { touched: true })])).toEqual([]);
+    // 餐費單價 0 元：看餐有沒有全取消，不看金額
+    expect(plan([tuition, off(0, 0)])).toMatchObject([{ action: 'void', amount: 3000 }]);
+    expect(plan([tuition, off(0, 0, { meals_gone: false })])).toMatchObject([{ action: 'trim' }]);
   });
 });

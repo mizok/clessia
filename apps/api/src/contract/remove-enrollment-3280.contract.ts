@@ -411,11 +411,11 @@ run('移除報名（#3280）', () => {
         [ctx.orgId, klass, date, event],
       );
     };
-    const meal = (date: string, item: string | null = null) =>
+    const meal = (date: string, item: string | null = null, price = 80) =>
       q(
         `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-         values ($1, $2, $3, 80, $4)`,
-        [ctx.orgId, fx.student, date, item],
+         values ($1, $2, $3, $5, $4)`,
+        [ctx.orgId, fx.student, date, item, price],
       );
     const ordered = async () =>
       (
@@ -472,6 +472,87 @@ run('移除報名（#3280）', () => {
 
       const again = await enroll(fx.math);
       expect(await remove(again, 'cancel')).toMatchObject({ status: 204 });
+      expect(await ordered()).toEqual([]);
+    });
+
+    it('今天這班自己有課：今天的餐照樣要選，選取消就取消、選不取消就留著', async () => {
+      await lesson(fx.math, day);
+      for (const [choice, after] of [
+        ['cancel', []],
+        ['keep', [day]],
+      ] as const) {
+        const e = await enroll(fx.math);
+        await meal(day);
+        expect((await preview(e)).meals).toMatchObject([{ date: day, today: true }]);
+        expect(await remove(e)).toEqual({ status: 409, error: 'today-meal' });
+        expect(await remove(e, choice)).toMatchObject({ status: 204 });
+        expect(await ordered(), choice).toEqual(after);
+        await clearMeals();
+      }
+    });
+
+    it('同一張還有別班的 0 元學費：只拿掉這班，別班的明細留著', async () => {
+      const e = await enroll(fx.math);
+      const art = await enroll(fx.art, '2026-01-01', 'active');
+      const id = await bill([
+        ['tuition', 3000, e],
+        ['tuition', 0, art],
+      ]);
+      expect((await preview(e)).invoices).toMatchObject([{ action: 'trim', amount: 3000 }]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await invoiceOf(id)).toEqual({ voided: false, total: 0 });
+      expect(
+        await q('select enrollment_id from invoice_items where invoice_id = $1', [id]),
+      ).toEqual([{ enrollment_id: art }]);
+    });
+
+    it('餐費單價 0 元：餐全取消就整張作廢；還有吃過的就留著', async () => {
+      for (const eaten of [false, true]) {
+        const e = await enroll(fx.math);
+        const id = await bill([
+          ['tuition', 3000, e],
+          ['meal', 0, null],
+        ]);
+        await meal(d(7), await mealItem(id), 0);
+        if (eaten) await meal(d(-3), await mealItem(id), 0);
+        expect(await remove(e)).toMatchObject({ status: 204 });
+        expect(await invoiceOf(id)).toEqual({ voided: !eaten, total: eaten ? 0 : 3000 });
+        await clearMeals();
+      }
+    });
+
+    it('只有餐費的帳單正在收款時移除：等收款寫完再判斷，收過錢的不作廢', async () => {
+      const e = await enroll(fx.math);
+      const id = await bill([['meal', 80, null]]);
+      await meal(d(7), await mealItem(id));
+      const cashier = await pool!.connect();
+      try {
+        await cashier.query('begin');
+        await cashier.query('select 1 from invoices where id = $1 for update', [id]);
+        const { rows } = await cashier.query('select pg_backend_pid() as pid');
+        const pending = remove(e);
+        // 等到移除真的卡在這張帳單上，才寫收款
+        await vi.waitFor(
+          async () =>
+            expect(
+              await q('select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))', [
+                rows[0].pid,
+              ]),
+            ).not.toHaveLength(0),
+          { timeout: 5000, interval: 50 },
+        );
+        await cashier.query(
+          `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+           values ($1, $2, 'payment', 80, $3, 'cash', $4)`,
+          [ctx.orgId, id, day, ctx.userId],
+        );
+        await cashier.query('commit');
+        expect(await pending).toMatchObject({ status: 204 });
+      } finally {
+        await cashier.query('rollback').catch(() => undefined);
+        cashier.release();
+      }
+      expect(await invoiceOf(id)).toEqual({ voided: false, total: 0 });
       expect(await ordered()).toEqual([]);
     });
 
@@ -553,6 +634,16 @@ run('移除報名（#3280）', () => {
             fx.student,
           ]),
         false,
+      ],
+      [
+        '家長回報已經處理完（沒收到）：作廢',
+        (id) =>
+          q(
+            `insert into payment_reports (org_id, invoice_id, student_id, status, resolved_at)
+             values ($1, $2, $3, 'dismissed', now())`,
+            [ctx.orgId, id, fx.student],
+          ),
+        true,
       ],
     ])('餐費另外開一張、餐全取消——%s', async (_name, prepare, voided) => {
       const e = await enroll(fx.math);

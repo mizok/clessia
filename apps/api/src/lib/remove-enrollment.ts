@@ -42,6 +42,8 @@ interface ItemRow {
   readonly amount: number;
   /** 這筆餐費明細裡要取消的餐，合計多少 */
   readonly meals_off?: number;
+  /** 這筆餐費明細的餐全部要取消。不看金額：單價可能是 0 元，金額也可能被改過 */
+  readonly meals_gone?: boolean;
   /** 這張有收款紀錄（含已退）或家長回報還沒對帳：變 0 元也不作廢，照多繳處理 */
   readonly touched?: boolean;
 }
@@ -66,7 +68,7 @@ export function planInvoices(
     const off = (row: ItemRow) => row.meals_off ?? 0;
     const trim =
       rows.some((row) => row.touched) ||
-      rest.some((row) => row.type !== 'adjustment' && !(off(row) > 0 && row.amount <= off(row)));
+      rest.some((row) => row.type !== 'adjustment' && !row.meals_gone);
     if (trim && sum(rest) - rest.reduce((n, row) => n + off(row), 0) < 0) negative = true;
     if (trim && rest.length === rows.length) return [];
     return [
@@ -173,6 +175,9 @@ export async function planRemoval(
         group by m.invoice_item_id)
      select i.id as invoice_id, i.invoice_no, ii.enrollment_id, ii.type::text as type,
             ii.amount::int as amount, coalesce(off.amount, 0) as meals_off,
+            off.id is not null and not exists (
+              select 1 from public.meal_records k
+               where k.invoice_item_id = ii.id and k.meal_date <> all($3::date[])) as meals_gone,
             exists (select 1 from public.payment_records p where p.invoice_id = i.id)
               or exists (select 1 from public.payment_reports r
                           where r.invoice_id = i.id and r.status = 'pending') as touched

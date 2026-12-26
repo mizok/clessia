@@ -272,13 +272,20 @@ export class VoidInvoiceDialogComponent {
       this.preview()?.removalBlocked ??
       (this.auth.hasPermission('manage_students') ? null : '需要「學生管理」權限'),
   );
+  /** 選「他不報了」後這張還剩多少；null＝整張作廢。小於 0（折扣比剩的多）伺服器會擋 */
+  private readonly rest = computed(() => {
+    const preview = this.preview();
+    return (
+      (this.todayMeal() === 'cancel' ? preview?.remainingIfTodayCancelled : preview?.remaining) ??
+      null
+    );
+  });
   protected readonly removeHint = computed(() => {
     const preview = this.preview();
-    const today = preview?.meals.find((m) => m.today && m.invoiceId === this.invoice.id);
-    const off = this.todayMeal() === 'cancel' ? (today?.unitPrice ?? 0) : 0;
-    const left = (preview?.remaining ?? 0) - off;
-    // 取消後一毛不剩就整張作廢，不寫「還剩 0 元」
-    const rest = preview?.remaining == null || (off > 0 && left === 0) ? null : left;
+    const rest = this.rest();
+    if (rest !== null && rest < 0) {
+      return '拿掉這班和取消的餐後帳單會變成負數，請先到帳單改人工調整的金額';
+    }
     return [
       '報名會移除，不會留在名單上。',
       rest === null ? '' : `這張帳單只拿掉這班，還剩 ${rest.toLocaleString('en-US')} 元照收。`,
@@ -331,7 +338,11 @@ export class VoidInvoiceDialogComponent {
     if (!this.preview() || this.blocked() || this.reason().trim() === '') return false;
     if (this.pending().length === 0) return true;
     if (this.choice() === 'remove') {
-      return this.removeBlocked() === null && (!this.mealQuestion() || this.todayMeal() !== null);
+      return (
+        this.removeBlocked() === null &&
+        (this.rest() ?? 0) >= 0 &&
+        (!this.mealQuestion() || this.todayMeal() !== null)
+      );
     }
     return (
       this.total() >= 0 &&
