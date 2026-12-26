@@ -1246,7 +1246,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
   });
 
   it('重讀：少收、退教材、收錯了要寫原因（空白也算沒寫）；退多繳的不問', async () => {
-    const fx = await setup({ paid: 3000, present: 0 });
+    const fx = await setup({ paid: 3000, present: 0, extra: [['misc', 800, '講義']] });
+    const misc = await itemOf(fx.invoice, 'misc');
     const commit = (request: RefundRequest, note: string | null) =>
       withTx(pool!, async (db) => {
         const p = await planRefund(db, { orgId: ctx.orgId, invoiceId: fx.invoice, request, today: TODAY, now: NOW });
@@ -1267,15 +1268,16 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     for (const request of [
       { reason: 'mistake' as const },
       { reason: 'sessions' as const, enrollmentId: fx.enrollment, amount: 300 },
+      { reason: 'item' as const, itemId: misc, amount: 300 },
     ]) {
       for (const note of [null, '   ']) {
         expect(await commit(request, note)).toEqual({ status: 'error', error: 'note-required' });
       }
     }
-    expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
-    await pay(fx.invoice, 500);
+    expect(await state(fx.invoice)).toEqual({ total: 3800, net: 3000 });
+    await pay(fx.invoice, 1300);
     expect(await commit({ reason: 'overpaid' }, null)).toMatchObject({ status: 'done' });
-    expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
+    expect(await state(fx.invoice)).toEqual({ total: 3800, net: 3800 });
   });
 
   it('重讀：金額比勾的堂數少（堂數制：比退的堂數少）擋——不讓有堂分到 0（0＝問過照收）', async () => {
