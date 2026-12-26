@@ -210,12 +210,13 @@ export async function refundProof(
        join public.invoices ni on ni.id = ra.invoice_id
        join public.students st on st.id = i.student_id
        join public.organizations o on o.id = ra.org_id
-       -- 帳單的 campus_id 沒人填：用明細那班的分校（同轉帳回報通知 notifyPaymentReported）
-       left join public.campuses c on c.id = coalesce(i.campus_id, (
+       -- 用明細那班的分校（同轉帳回報通知 notifyPaymentReported）；invoices.campus_id 是 #3458 才加的，
+       -- main 還沒有——#3458 併進來時再改成先取帳單自己的分校
+       left join public.campuses c on c.id = (
          select cl.campus_id from public.invoice_items ii
            join public.enrollments e on e.id = ii.enrollment_id
            join public.classes cl on cl.id = e.class_id
-          where ii.invoice_id = i.id order by ii.created_at limit 1))
+          where ii.invoice_id = i.id order by ii.created_at limit 1)
       where ra.payment_id = $1 and ra.org_id = $2 and ra.proof is not null
         and ($3::uuid is null or $3 in (p.invoice_id, ra.invoice_id))`,
     [input.paymentId, input.orgId, input.invoiceId ?? null],
