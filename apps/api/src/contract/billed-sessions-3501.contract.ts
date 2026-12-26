@@ -88,7 +88,7 @@ run('開帳時記下堂數與時間（#3501）', () => {
   /** 每週一 18:00 的班，已經產生 `dates` 這幾堂 */
   const klass = async (dates: readonly string[], endDate: string | null = null) => {
     const id = await one(
-      `insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, '國三班', $4)`,
+      `insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, '國三班' || gen_random_uuid(), $4)`,
       [ctx.orgId, fx.campus, fx.course, endDate],
     );
     await q(
@@ -356,8 +356,8 @@ run('開帳時記下堂數與時間（#3501）', () => {
   it('待繳費改計費方式：換掉的學費照新方式重記；改成堂數制就清空', async () => {
     const c = await klass(SEP);
     const { enrollmentId } = await enroll(c, '2026-10-01', { mode: 'monthly' });
-    const change = (mode: 'period' | 'session_pack', template: string) =>
-      changeBilling(pool!, {
+    const change = async (mode: 'period' | 'session_pack', template: string) => {
+      const input = {
         orgId: ctx.orgId,
         userId: ctx.userId,
         enrollmentId,
@@ -367,7 +367,11 @@ run('開帳時記下堂數與時間（#3501）', () => {
         agreedAmount: null,
         adjustmentNote: null,
         sessionCount: mode === 'session_pack' ? 10 : null,
-      });
+      };
+      // 先試算、再帶著試算存檔，跟畫面一樣
+      const tried = await changeBilling(pool!, input);
+      return tried.ok ? changeBilling(pool!, input, tried.plan) : tried;
+    };
     expect(await change('period', fx.term)).toMatchObject({ ok: true });
     expect(await billed(enrollmentId)).toEqual([{ amount: 10000, sessions: 8, fresh: true }]);
     expect(await change('session_pack', fx.pack)).toMatchObject({ ok: true });
