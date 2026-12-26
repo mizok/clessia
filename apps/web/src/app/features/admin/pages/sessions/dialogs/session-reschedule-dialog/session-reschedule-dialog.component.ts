@@ -13,8 +13,9 @@ import { TextareaModule } from 'primeng/textarea';
 import { DatePickerModule } from 'primeng/datepicker';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { Session, SessionsService } from '@core/sessions.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
-import { format, parse } from 'date-fns';
+import { format, parse, parseISO } from 'date-fns';
 
 import {
   ConfirmDialogComponent,
@@ -47,7 +48,8 @@ export class SessionRescheduleDialogComponent implements OnInit {
   readonly session = signal<Session | null>(null);
   readonly isSubmitting = signal(false);
   readonly submitError = signal<string | null>(null);
-  readonly minDate = new Date();
+  /** 台灣的今天（R34，#3371） */
+  readonly minDate = parseISO(inject(SystemClockService).todayTaipei());
 
   readonly targetDateSessions = signal<
     Array<{
