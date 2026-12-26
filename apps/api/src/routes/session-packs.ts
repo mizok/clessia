@@ -11,7 +11,7 @@ import {
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import type { Queryable } from '../lib/identity-sql';
-import { packStatusesViaSql } from '../lib/session-pack-sql';
+import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
 import { getCampusScope, type CampusScope } from '../lib/campus-scope';
 
 /**
@@ -156,7 +156,7 @@ async function summariseEnrollment(
   if (db) {
     // 正式環境：一條 SQL 數好（不把班級歷來所有 event 塞進網址、也不受 1000 列截斷，#1928）
     try {
-      statuses = await packStatusesViaSql(supabase, db, {
+      statuses = await attendanceStatusesViaSql(db, {
         orgId,
         classId: enrollment['class_id'] as string,
         studentId: enrollment['student_id'] as string,

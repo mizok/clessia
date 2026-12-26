@@ -10,6 +10,7 @@ import {
 } from './leave-covers-session';
 import { adminsForCampuses, notify } from './notify';
 import { shortDate } from './notify-schedule';
+import { isEnrolledOn } from './session-roster';
 import { addDaysToDateString } from './taipei-date';
 
 /**
@@ -171,7 +172,7 @@ export async function loadLeaveStreaks(
     supabase.from('organizations').select('leave_waiver_days').eq('id', orgId).maybeSingle(),
     supabase
       .from('enrollments')
-      .select('student_id, class_id, effective_from, effective_to')
+      .select('student_id, class_id, effective_from, effective_to, last_day_until')
       .eq('org_id', orgId)
       .in('student_id', ids)
       .neq('status', 'void'),
@@ -186,6 +187,7 @@ export async function loadLeaveStreaks(
     class_id: string;
     effective_from: string;
     effective_to: string | null;
+    last_day_until: string | null;
   }>;
   const classIds = [...new Set(enrollmentRows.map((e) => e.class_id))];
   if (classIds.length === 0) return { ...empty, threshold };
@@ -287,8 +289,15 @@ export async function loadLeaveStreaks(
         mine.some(
           (e) =>
             e.class_id === s.classId &&
-            e.effective_from <= s.date &&
-            (e.effective_to === null || e.effective_to >= s.date),
+            isEnrolledOn(
+              {
+                effectiveFrom: e.effective_from,
+                effectiveTo: e.effective_to,
+                lastDayUntil: e.last_day_until,
+              },
+              s.date,
+              s.startTime,
+            ),
         ),
       )
       .map(({ eventId, ...s }) => ({

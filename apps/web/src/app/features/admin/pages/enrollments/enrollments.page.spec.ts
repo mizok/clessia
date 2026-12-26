@@ -73,6 +73,7 @@ describe('EnrollmentsPage', () => {
 
   const listMock = vi.fn();
   const updateStatusMock = vi.fn();
+  const withdrawalTodayMock = vi.fn(() => of({ data: { upcoming: ['17:00'] } }));
   const messageAdd = vi.fn();
   /**
    * 列的事件歸類與「已結束」看伺服器時鐘的台北今天。刻意釘在離真實日期很遠的一天：
@@ -137,7 +138,12 @@ describe('EnrollmentsPage', () => {
         { provide: AuthService, useValue: authStub },
         {
           provide: EnrollmentsService,
-          useValue: { list: listMock, getEventCounts: countsMock, updateStatus: updateStatusMock },
+          useValue: {
+            list: listMock,
+            getEventCounts: countsMock,
+            updateStatus: updateStatusMock,
+            withdrawalToday: withdrawalTodayMock,
+          },
         },
         { provide: MessageService, useValue: { add: messageAdd } },
         { provide: StudentsService, useValue: { list: studentsListMock } },
@@ -1030,15 +1036,22 @@ describe('EnrollmentsPage', () => {
 
     it('終止報名：填了原因才寫 withdrawal，走既有的 PATCH status', async () => {
       await setup();
-      const open = dialogOpen().mockReturnValue({ onClose: of({ notes: '搬家' }) } as never);
+      const open = dialogOpen().mockReturnValue({
+        onClose: of({ notes: '搬家', choice: 'finish' }),
+      } as never);
       updateStatusMock.mockReturnValue(of({ data: enrollment({ status: 'withdrawal' }) }));
       openMenu();
       items()[1].command!();
       expect(open).toHaveBeenCalledWith(
         ConfirmDialogComponent,
-        expect.objectContaining({ data: expect.objectContaining({ requireNotes: true }) }),
+        expect.objectContaining({
+          data: expect.objectContaining({
+            requireNotes: true,
+            choice: expect.objectContaining({ label: '今天 17:00 的課還沒開始' }),
+          }),
+        }),
       );
-      expect(updateStatusMock).toHaveBeenCalledWith('enr-1', 'withdrawal', '搬家');
+      expect(updateStatusMock).toHaveBeenCalledWith('enr-1', 'withdrawal', '搬家', true);
       expect(messageAdd).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }));
     });
 

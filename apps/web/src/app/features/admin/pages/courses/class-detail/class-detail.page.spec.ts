@@ -49,6 +49,7 @@ describe('ClassDetailPage', () => {
       }),
     ),
     updateStatus: vi.fn(),
+    withdrawalToday: vi.fn(),
     delete: vi.fn(),
   };
   const coursesServiceMock = {
@@ -463,6 +464,63 @@ describe('ClassDetailPage', () => {
     };
     page.selectedEnrollment.set({ id: 'e1', status: 'active', attendanceCount: 0 });
     expect(page.actionMenuItems().find((i) => i.label === '移除')?.danger).toBe(true);
+  });
+
+  describe('退班（#3277）', () => {
+    const withdraw = (upcoming: string[], result: unknown) => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(result) } as never);
+      enrollmentsServiceMock.withdrawalToday.mockReturnValueOnce(of({ data: { upcoming } }));
+      enrollmentsServiceMock.updateStatus.mockReset().mockReturnValue(of({ data: {} }));
+      (component as unknown as { confirmWithdrawal(e: unknown): void }).confirmWithdrawal({
+        id: 'e1',
+        studentName: '甲',
+      });
+      return (open.mock.calls[0]![1]!.data as { choice?: { label: string } }).choice;
+    };
+
+    it('今天還有沒開始的課：多一題，預設不上了；選會上完再走才帶 true', () => {
+      const choice = withdraw(['17:00', '19:00'], { notes: '搬家', choice: 'finish' });
+      expect(choice).toMatchObject({
+        label: '今天 17:00、19:00 的課還沒開始',
+        options: [{ label: '不上了' }, { label: '會上完再走' }],
+      });
+      expect(enrollmentsServiceMock.updateStatus).toHaveBeenCalledWith(
+        'e1',
+        'withdrawal',
+        '搬家',
+        true,
+      );
+      withdraw(['17:00'], { notes: '搬家', choice: 'leave' });
+      expect(enrollmentsServiceMock.updateStatus).toHaveBeenCalledWith(
+        'e1',
+        'withdrawal',
+        '搬家',
+        false,
+      );
+    });
+
+    it('沒有這種課就不多問', () => {
+      expect(withdraw([], { notes: '搬家' })).toBeUndefined();
+    });
+
+    it('還沒上過課就退：指向移除', () => {
+      vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue({
+        onClose: of({ notes: 'x' }),
+      } as never);
+      enrollmentsServiceMock.withdrawalToday.mockReturnValueOnce(of({ data: { upcoming: [] } }));
+      enrollmentsServiceMock.updateStatus.mockReturnValue(
+        throwError(() => ({ error: { error: 'WITHDRAW_BEFORE_START' } })),
+      );
+      (component as unknown as { confirmWithdrawal(e: unknown): void }).confirmWithdrawal({
+        id: 'e1',
+        studentName: '甲',
+      });
+      expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: expect.stringContaining('請改用「移除」') }),
+      );
+    });
   });
 
   describe('樂觀移除（#1641 5b）', () => {

@@ -115,7 +115,7 @@ export async function enrollmentRangesViaSql(
   const { rows } = await db.query(
     `select coalesce(json_agg(json_build_object(
         'class_id', e.class_id, 'student_id', e.student_id, 'effective_from', e.effective_from,
-        'effective_to', e.effective_to)), '[]'::json) as result
+        'effective_to', e.effective_to, 'last_day_until', e.last_day_until)), '[]'::json) as result
        from public.enrollments e
       where e.org_id = $1::uuid
         and ${ENROLLED_STATUS_SQL}

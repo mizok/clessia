@@ -48,6 +48,13 @@ import {
 import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guard';
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import {
+  taipeiTimeNow,
+  upcomingSessions,
+  withdrawEnrollment,
+  withdrawalSessions,
+  type WithdrawalPlan,
+} from '../lib/withdraw-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 import {
   CURRENT_ENROLLMENT_STATUSES,
@@ -206,6 +213,8 @@ const UpdateEnrollmentStatusSchema = z
     status: EnrollmentStatusSchema,
     /** 狀態變更的原因，寫進 `status_reason`（#1314 EN5 起不再覆寫 `notes`） */
     notes: z.string().max(2000).optional(),
+    /** 只給退班：今天還有沒開始的課時，true＝會上完再走、false＝不上了（預設）（#3277） */
+    finishToday: z.boolean().optional(),
   })
   .openapi('UpdateEnrollmentStatus');
 
@@ -1068,6 +1077,52 @@ app.openapi(
   },
 );
 
+// GET /api/enrollments/:id/withdrawal-today —— 退班視窗要不要問「不上了／會上完再走」（#3277）
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/withdrawal-today',
+    tags: ['Enrollments'],
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                /** 今天這班還沒開始的課（`HH:MM`）；空的就不用問 */
+                upcoming: z.array(z.string()),
+              }),
+            }),
+          },
+        },
+        description: 'OK',
+      },
+      404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
+      500: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: 'Internal Server Error',
+      },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const orgId = c.get('orgId');
+    const { data: inScope } = await findEnrollmentInScope(
+      c.get('supabase'),
+      orgId,
+      id,
+      getCampusScope(c),
+    );
+    if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+    const sessions = await withdrawalSessions(pool, orgId, id, getCurrentTaipeiDateString());
+    const upcoming = upcomingSessions(sessions, taipeiTimeNow());
+    return c.json({ data: { upcoming: upcoming.map((s) => s.startTime.slice(0, 5)) } }, 200);
+  },
+);
+
 // PATCH /api/enrollments/:id/status
 app.openapi(
   createRoute({
@@ -1110,7 +1165,7 @@ app.openapi(
   }),
   async (c) => {
     const { id } = c.req.valid('param');
-    const { status, notes } = c.req.valid('json');
+    const { status, notes, finishToday } = c.req.valid('json');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const supabase = c.get('supabase');
@@ -1164,7 +1219,7 @@ app.openapi(
       status_changed_at: today,
       status_reason: notes?.trim() || null,
     };
-    if (['withdrawal', 'void'].includes(status)) {
+    if (status === 'void') {
       // 台北時間，不是 UTC —— 同一個理由：effective_to 也是 countEnrolledOn
       // 判斷在籍範圍的邊界，算錯一天會讓退班日跟實際操作日期對不上。
       updates['effective_to'] = today;
@@ -1175,7 +1230,29 @@ app.openapi(
     const viaTx = existing.status === 'pending_payment' && status === 'active';
     let completed: readonly ChangedRow[] = [];
     let wrote = true;
-    if (viaTx) {
+    let withdrawn: { plan: WithdrawalPlan; attendanceCleared: number } | null = null;
+    if (status === 'withdrawal') {
+      // 生效日看今天的課與行政選了什麼，並清掉不上的那幾堂出席（#3277）—— 同一筆交易
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+      const result = await withdrawEnrollment(pool, {
+        orgId,
+        enrollmentId: id,
+        today,
+        now: taipeiTimeNow(),
+        finishToday: finishToday ?? false,
+        reason: notes!.trim(),
+      });
+      if (!result.ok) {
+        return c.json(
+          { error: result.reason === 'before-start' ? 'WITHDRAW_BEFORE_START' : 'TERMINAL_STATE' },
+          400,
+        );
+      }
+      withdrawn = result;
+      updates['effective_to'] = result.plan.effectiveTo;
+      updates['last_day_until'] = result.plan.lastDayUntil;
+    } else if (viaTx) {
       const pool = getAuth(c).pool;
       if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
       const r = await activatePendingEnrollment(pool, {
@@ -1189,7 +1266,7 @@ app.openapi(
     }
 
     const { data, error } = await (
-      viaTx
+      viaTx || withdrawn
         ? supabase.from('enrollments').select(ENROLLMENT_ROW).eq('id', id).eq('org_id', orgId)
         : supabase
             .from('enrollments')
@@ -1215,7 +1292,11 @@ app.openapi(
           resourceId: id,
           resourceName: buildEnrollmentAuditResourceName(data),
           action: 'update',
-          details: auditFieldDiff({ status: existing.status }, updates),
+          details: {
+            ...auditFieldDiff({ status: existing.status }, updates),
+            // 退班清掉了幾筆今天的出勤：堂數跟著少，之後查得到是誰、什麼時候
+            ...(withdrawn ? { attendanceCleared: withdrawn.attendanceCleared } : {}),
+          },
         },
         waitUntilFrom(c),
       );
