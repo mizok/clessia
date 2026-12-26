@@ -113,7 +113,7 @@ export function planTuitionItems(
  * 沒有明細的學生根本不會出現在結果裡，所以**不會開出空帳單**（空帳單在
  * `deriveInvoiceStatus` 裡是「未繳」，會污染逾期清單）。
  */
-export function groupByStudent<T extends { studentId: string }>(items: T[]): Map<string, T[]> {
+export function groupByStudent<T extends { studentId: string }>(items: readonly T[]): Map<string, T[]> {
   const grouped = new Map<string, T[]>();
 
   for (const item of items) {

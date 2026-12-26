@@ -131,6 +131,8 @@ export function fakeBillingPool(opts: {
           .map((ii) => ({ id: ii['id'] })),
       };
     }
+    // 不收的堂（#3455）：金額與條件由 billing-run-waivers-3455 契約對真 Postgres 驗
+    if (sql.includes('from public.session_waivers')) return { rows: [] };
     if (sql.includes('for update')) return { rows: [] };
     if (sql.includes('insert into public.invoices')) {
       const [orgId, studentId, issuedAt, dueDate, note, userId] = params;
