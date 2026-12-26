@@ -79,6 +79,10 @@ export async function resolveAttendanceModes(
  */
 export const DAILY_SESSION_SQL = `ca.card_periods @> ((s.session_date + coalesce(s.end_time, time '24:00')) at time zone 'Asia/Taipei')`;
 export const DAILY_NOW_SQL = `ca.card_periods @> now()`;
+/** 一整天只能講一種時（作業台、學生名冊）：看那天結束時。`date` 是 SQL 片段 */
+export const dayModeSql = (date: string): string =>
+  `case when ca.card_periods @> ((${date} + time '24:00') at time zone 'Asia/Taipei')
+        then 'daily_checkin' else 'per_session' end`;
 /** 正在刷卡，或已經約好之後改刷卡：要發卡 */
 export const USES_CARDS_SQL = `ca.card_periods && tstzrange(now(), null)`;
 
@@ -102,6 +106,10 @@ export function parseCardPeriods(text: string): CardPeriod[] {
   if (periods.length === 0 && text !== '{}') throw new Error(`看不懂的刷卡時間段：${text}`);
   return periods;
 }
+
+/** 正在刷卡，或已經約好之後改刷卡（同 `USES_CARDS_SQL`） */
+export const periodsUseCards = (periods: readonly CardPeriod[]): boolean =>
+  periods.some((p) => p.to === null || p.to >= Date.now());
 
 const inPeriods = (periods: readonly CardPeriod[], at: number): boolean =>
   periods.some((p) => at > p.from && (p.to === null || at <= p.to));
@@ -128,7 +136,7 @@ export function attendanceModes(
     ofSession: (id, { date, endTime }) =>
       mode(inPeriods(of(id), Date.parse(`${date}T${endTime ?? '24:00:00'}+08:00`))),
     now: (id) => mode(inPeriods(of(id), Date.now())),
-    usesCards: (id) => of(id).some((p) => p.to === null || p.to >= Date.now()),
+    usesCards: (id) => periodsUseCards(of(id)),
   };
 }
 

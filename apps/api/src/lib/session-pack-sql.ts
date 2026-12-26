@@ -1,3 +1,4 @@
+import { DAILY_SESSION_SQL } from './attendance-mode';
 import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
@@ -93,7 +94,7 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
             to_char(s.start_time, 'HH24:MI') as "startTime", to_char(s.end_time, 'HH24:MI') as "endTime"
        from public.sessions s
        join public.classes c on c.id = s.class_id
-       join public.campuses ca on ca.id = c.campus_id and ca.attendance_mode = 'daily_checkin'
+       join public.campuses ca on ca.id = c.campus_id and ${DAILY_SESSION_SQL}
       where s.org_id = $1::uuid
         and s.class_id = $2::uuid
         and s.status <> 'cancelled'

@@ -6,6 +6,8 @@ import { STUDENT_TODAY_SQL } from '../lib/student-today-sql';
 import { TEACHER_ROSTER_SQL } from '../lib/teacher-roster-sql';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import studentsRoute from './students';
+import type { AttendanceMode } from '../lib/attendance-mode';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 /**
  * `GET /api/students` 有 pool 就走 SQL、失敗回 500 不退回（#1595 P2 ② 刀 1a、#2230 (c)）；沒有 pool、
@@ -277,10 +279,15 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
 
   // #3241：不用到班卡的原因
   describe('cardBlockedReason', () => {
-    const enrollment = (id: string, status: string, attendance_mode: string) => ({
+    const enrollment = (id: string, status: string, mode: AttendanceMode) => ({
       id: `e-${id}`,
       status,
-      classes: { id, name: id, campus_id: CA, campuses: { name: '本校', attendance_mode } },
+      classes: {
+        id,
+        name: id,
+        campus_id: CA,
+        campuses: { name: '本校', card_periods: cardPeriodsOf(mode) },
+      },
     });
     const withEnrollments = (enrollments: unknown[]) => ({
       ...SQL_RESULT,
