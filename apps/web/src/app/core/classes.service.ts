@@ -172,7 +172,8 @@ export interface SplitScheduleInput {
   dryRun?: boolean;
 }
 
-export type SplitKeptReason = 'status' | 'attendance' | 'schedule_change' | 'leave' | 'makeup';
+export type SplitKeptReason =
+  'status' | 'attendance' | 'schedule_change' | 'leave' | 'makeup' | 'waiver';
 
 export interface SplitScheduleResult {
   dryRun: boolean;

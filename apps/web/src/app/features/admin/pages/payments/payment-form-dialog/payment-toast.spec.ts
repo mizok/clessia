@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { InvoicesService } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
-import { PaymentFormDialogComponent, paymentToastDetail } from './payment-form-dialog.component';
+import { PaymentFormDialogComponent, paymentFollowUps } from './payment-form-dialog.component';
 
 /** #1778 拆單 3：記收款 toast 帶出伺服器同一個交易做的轉正式、完成申請（有才寫） */
 const row = (studentName: string, className: string) => ({
@@ -16,44 +16,40 @@ const row = (studentName: string, className: string) => ({
   className,
 });
 
-describe('paymentToastDetail（#1778）', () => {
-  it('沒有連帶結果：只寫金額', () => {
-    expect(
-      paymentToastDetail(3600, false, { activatedEnrollments: [], completedRequests: [] }),
-    ).toBe('收款 3,600 元');
-  });
-
-  it('退費：寫退費（伺服器兩個都回空陣列）；舊版回應沒有這兩欄也不壞', () => {
-    expect(paymentToastDetail(500, true, {})).toBe('退費 500 元');
+describe('paymentFollowUps（#1778）', () => {
+  it('沒有連帶結果：空的；舊版回應沒有這兩欄也不壞', () => {
+    expect(paymentFollowUps({ activatedEnrollments: [], completedRequests: [] })).toEqual([]);
+    expect(paymentFollowUps({})).toEqual([]);
   });
 
   it('第一筆收款（定金）：報名轉正式，申請還沒完成', () => {
     expect(
-      paymentToastDetail(1000, false, {
+      paymentFollowUps({
         activatedEnrollments: [row('林小華', '國二數學 B')],
         completedRequests: [],
       }),
-    ).toBe('收款 1,000 元 · 林小華（國二數學 B）可以開始上課了');
+    ).toEqual(['林小華（國二數學 B）可以開始上課了']);
   });
 
   it('一次繳清：轉正式＋申請完成；一張帳單多個報名全部列出', () => {
     expect(
-      paymentToastDetail(7200, false, {
+      paymentFollowUps({
         activatedEnrollments: [row('林小華', '國二數學 B'), row('林小華', '國二英文 A')],
         completedRequests: [row('林小華', '國二數學 B')],
       }),
-    ).toBe(
-      '收款 7,200 元 · 林小華（國二數學 B）、林小華（國二英文 A）可以開始上課了 · 家長的報名申請處理完了',
-    );
+    ).toEqual([
+      '林小華（國二數學 B）、林小華（國二英文 A）可以開始上課了',
+      '家長的報名申請處理完了',
+    ]);
   });
 
   it('之前已轉正式、這次繳清：只寫申請完成', () => {
     expect(
-      paymentToastDetail(2600, false, {
+      paymentFollowUps({
         activatedEnrollments: [],
         completedRequests: [row('林小華', '國二數學 B')],
       }),
-    ).toBe('收款 2,600 元 · 家長的報名申請處理完了');
+    ).toEqual(['家長的報名申請處理完了']);
   });
 });
 
@@ -61,7 +57,6 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
   /** `backdated`：帳單開立日與填的收款日（#3368）；`answer` 是確認框的回答 */
   async function mountSaved(
     res: object,
-    kind: 'payment' | 'refund' = 'payment',
     backdated?: { issuedAt: string; paidAt: Date; answer: unknown },
   ) {
     const open = vi.fn().mockReturnValue({ onClose: of(backdated?.answer) });
@@ -79,7 +74,6 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
           provide: DynamicDialogConfig,
           useValue: {
             data: {
-              kind,
               invoice: {
                 id: 'inv-1',
                 status: 'unpaid',
@@ -103,11 +97,6 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
       save(): void;
       update(k: string, v: unknown): void;
     };
-    if (kind === 'refund') {
-      c.update('amount', 500);
-      c.update('note', '退班');
-      c.update('method', 'transfer');
-    }
     if (backdated) c.update('paidAt', backdated.paidAt);
     c.save();
     fixture.detectChanges();
@@ -137,7 +126,7 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
   // 擁有者 12-25 R31：補登以前收的錢可以，但先確認一次
   it('#3368：收款日早於開立日 → 先出確認框；按確定才送、按回去改不送', async () => {
     const back = { issuedAt: '2026-11-10', paidAt: new Date(2026, 10, 3) };
-    const yes = await mountSaved({ data: paid(3600) }, 'payment', { ...back, answer: true });
+    const yes = await mountSaved({ data: paid(3600) }, { ...back, answer: true });
     expect(yes.open.mock.calls[0]![1].data.message).toBe('收款日 11/3 早於開立日 11/10，確定？');
     expect(yes.recordPayment).toHaveBeenCalledExactlyOnceWith(
       'inv-1',
@@ -145,22 +134,16 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     );
 
     TestBed.resetTestingModule();
-    const no = await mountSaved({ data: paid(3600) }, 'payment', { ...back, answer: false });
+    const no = await mountSaved({ data: paid(3600) }, { ...back, answer: false });
     expect(no.open).toHaveBeenCalledTimes(1);
     expect(no.recordPayment).not.toHaveBeenCalled();
   });
 
-  it('#3368：收款日等於開立日、或是退費 → 不問，直接送', async () => {
+  it('#3368：收款日等於開立日 → 不問，直接送', async () => {
     const same = { issuedAt: '2026-11-10', paidAt: new Date(2026, 10, 10), answer: false };
-    const pay = await mountSaved({ data: paid(3600) }, 'payment', same);
+    const pay = await mountSaved({ data: paid(3600) }, same);
     expect(pay.open).not.toHaveBeenCalled();
     expect(pay.recordPayment).toHaveBeenCalledTimes(1);
-
-    TestBed.resetTestingModule();
-    const early = { ...same, paidAt: new Date(2026, 10, 3) };
-    const refund = await mountSaved({ data: paid(3100) }, 'refund', early);
-    expect(refund.open).not.toHaveBeenCalled();
-    expect(refund.recordPayment).toHaveBeenCalledTimes(1);
   });
 
   it('成功畫面出現時焦點在關閉鈕上，Esc 才收得到（#3220）', async () => {
@@ -176,25 +159,13 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     expect(close).toHaveBeenCalled();
   });
 
-  it('收款送出 recordPayment(帳單 id, { kind: payment, 金額=尚欠, 現金, 今天, 沒備註 })', async () => {
+  it('收款送出 recordPayment(帳單 id, { 金額=尚欠, 現金, 今天, 沒備註 })（退費不從這裡送，#3434）', async () => {
     const { recordPayment } = await mountSaved({ data: paid(3600) });
     expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {
-      kind: 'payment',
       amount: 3600,
       method: 'cash',
       paidAt: today(),
       note: undefined,
-    });
-  });
-
-  it('退費送出 recordPayment(帳單 id, { kind: refund, 填的金額, 選的方式, 今天, 原因 })', async () => {
-    const { recordPayment } = await mountSaved({ data: paid(3100) }, 'refund');
-    expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {
-      kind: 'refund',
-      amount: 500,
-      method: 'transfer',
-      paidAt: today(),
-      note: '退班',
     });
   });
 
@@ -252,15 +223,6 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     );
     expect(toast.detail).not.toMatch(/再試|再按一次|稍後/);
     expect(close).not.toHaveBeenCalled();
-  });
-
-  it('退費照舊：toast 後直接關', async () => {
-    const res = { data: paid(3100) };
-    const { add, close } = await mountSaved(res, 'refund');
-    expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: '已記錄退費', detail: '退費 500 元' }),
-    );
-    expect(close).toHaveBeenCalledWith(res.data);
   });
 });
 

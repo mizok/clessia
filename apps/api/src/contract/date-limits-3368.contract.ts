@@ -228,8 +228,9 @@ run('日期邊界（#3368）', () => {
     await post(`/api/invoices/${id}/payments`, pay);
     await refused(
       'payment_records',
-      `/api/invoices/${id}/payments`,
-      { ...pay, kind: 'refund', note: '退班', paidAt: tomorrow },
+      // 退費走先問原因那支（#3434）
+      `/api/invoices/${id}/refunds`,
+      { reason: 'mistake', method: 'cash', note: '退班', paidAt: tomorrow },
       'PAID_AT_IN_FUTURE',
       today,
     );
