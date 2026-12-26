@@ -1045,18 +1045,41 @@ describe('EnrollmentsPage', () => {
         WithdrawDialogComponent,
         expect.objectContaining({ data: { enrollment: expect.objectContaining({ id: 'enr-1' }) } }),
       );
-      expect(withdraw({ due: 0, refund: 0 })).toBeGreaterThan(0);
+      expect(withdraw({ kind: 'withdrawn', due: 0, refund: 0 })).toBeGreaterThan(0);
       expect(messageAdd).toHaveBeenCalledWith(
         expect.objectContaining({ summary: '已退班', detail: '陳大同・國二數學 A' }),
       );
     });
 
-    it('沒有財務管理權限：看不到「退班」（R23）', async () => {
+    it('沒有財務管理權限：看不到「計費設定」「退班」（R36、R23）', async () => {
       permissions = ['manage_students'];
       await setup();
       openMenu();
-      expect(items().map((i) => i.label)).toEqual(['計費設定', '到班級詳情']);
+      expect(items().map((i) => i.label)).toEqual(['到班級詳情']);
     });
+  });
+
+  it('預定退班（#3405）：上課中的寫上到哪天；自動退班的寫帳還沒算、⋯ 有「算退班的帳」，要財務管理', async () => {
+    const scheduledWithdrawal = { lastDay: '2026-08-14', reason: '搬家' };
+    const rows = [
+      enrollment({ id: 'a', status: 'active', scheduledWithdrawal }),
+      enrollment({ id: 'b', status: 'withdrawal', effectiveTo: '2026-08-14', scheduledWithdrawal }),
+      enrollment({ id: 'c', status: 'withdrawal', effectiveTo: '2026-08-14' }),
+    ];
+    const menu = () =>
+      rows.map((row) => {
+        component['menuRow'].set(row);
+        return component['rowMenuItems']().map((i) => i.label);
+      });
+    await setup(rows);
+    const text = fixture.nativeElement.textContent;
+    expect(text.match(/上到 8\/14/g)).toHaveLength(1);
+    expect(text.match(/帳還沒算/g)).toHaveLength(1);
+    expect(menu()).toEqual([
+      ['計費設定', '退班', '到班級詳情'],
+      ['算退班的帳', '到班級詳情'],
+      ['到班級詳情'],
+    ]);
   });
 
   // #2924 A3：報名 API 要 manage_students，只有 basic_operations 的不畫「直接報名」

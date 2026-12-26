@@ -23,7 +23,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { ClassesService, Class, type Schedule } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { isEnded } from '../courses.util';
-import { effectiveRangeLabel } from '@shared/utils/schedule-effective.util';
+import { effectiveRangeLabel, shortDate } from '@shared/utils/schedule-effective.util';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
   EnrollmentsService,
@@ -36,6 +36,7 @@ import { removalMessage } from './removal-message.util';
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
+import { scheduledText } from '../../enrollments/enrollment-event.util';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
   ConfirmDialogComponent,
@@ -130,6 +131,7 @@ export class ClassDetailPage implements OnInit {
   protected readonly enrollmentsLoading = signal(true);
 
   protected readonly statusLabels = ENROLLMENT_STATUS_LABELS;
+  protected readonly scheduledText = scheduledText;
   /** 學生名單｜課表（A6 灰工具列上的兩個分頁） */
   protected readonly tab = signal<'roster' | 'schedule'>('roster');
 
@@ -166,11 +168,14 @@ export class ClassDetailPage implements OnInit {
     if (!['withdrawal', 'void'].includes(e.status)) {
       // 計費模式是**報名層級**的選擇（billing-rules 規則 1），所以它的家在單筆名單上，
       // 不在班級設定裡 —— 同一班可以同時有月繳生與期繳生
-      items.push({
-        label: '計費設定',
-        icon: 'pi pi-wallet',
-        command: () => this.openBillingDialog(e),
-      });
+      // 沒有財務管理的看不到（R36，#3373）
+      if (this.auth.hasPermission('manage_finance')) {
+        items.push({
+          label: '計費設定',
+          icon: 'pi pi-wallet',
+          command: () => this.openBillingDialog(e),
+        });
+      }
       items.push({ separator: true });
       // 兩個都給（#3280）：能不能移除要看收過錢、轉帳回報、來上過課，按了由伺服器回答
       // 移除不用財務管理
@@ -559,10 +564,13 @@ export class ClassDetailPage implements OnInit {
   }
 
   private confirmSuspend(enrollment: Enrollment): void {
+    const plan = enrollment.scheduledWithdrawal;
+    // 停權不會動到預定退班的日期（#3405）
+    const scheduled = plan ? `他已經預定上到 ${shortDate(plan.lastDay)}，停權後還是那天退班。` : '';
     this.openConfirmDialog(
       '停權',
       {
-        message: `確定要停權「${enrollment.studentName}」嗎？請填寫停權原因。`,
+        message: `確定要停權「${enrollment.studentName}」嗎？${scheduled}請填寫停權原因。`,
         acceptLabel: '停權',
         rejectLabel: '取消',
         acceptSeverity: 'warn',

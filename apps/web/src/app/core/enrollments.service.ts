@@ -62,6 +62,8 @@ export interface Enrollment {
   statusChangedAt?: string | null;
   /** 停權／退班／作廢的原因；不再寫進 notes */
   statusReason?: string | null;
+  /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
+  scheduledWithdrawal?: { lastDay: string; reason: string } | null;
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -109,13 +111,30 @@ export interface CreateEnrollmentInput {
   };
 }
 
-export interface UpdateEnrollmentInput {
-  billingMode?: BillingMode | null;
-  feeTemplateId?: string | null;
-  agreedAmount?: number | null;
-  adjustmentNote?: string | null;
-  effectiveTo?: string | null;
-  notes?: string | null;
+/** 計費設定的草稿（R36，#3373） */
+export interface BillingChangeInput {
+  readonly billingMode: BillingMode;
+  readonly feeTemplateId: string;
+  /** null＝照方案定價；0＝免費 */
+  readonly agreedAmount: number | null;
+  readonly adjustmentNote: string | null;
+  /** 待繳費改成堂數制要填 */
+  readonly sessionCount: number | null;
+}
+
+/** 存了會怎樣：待繳費的作廢重開，付過錢的從哪天起用新方式 */
+export interface BillingChangePlan {
+  readonly reissue: {
+    readonly invoiceId: string;
+    readonly invoiceNo: string | null;
+    readonly oldTotal: number;
+    readonly newTotal: number;
+    readonly dueDate: string | null;
+    readonly note: string | null;
+    readonly reported: boolean;
+  } | null;
+  readonly from: string | null;
+  readonly sessionsLeft: number | null;
 }
 
 export interface EnrollmentListResponse {
@@ -297,7 +316,12 @@ export interface WithdrawalPlanInvoice {
 export interface WithdrawalPlan {
   lastDay: string;
   minDay: string;
+  /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
+  maxDay: string | null;
   today: string;
+  /** 已經預定的；`due`：那天過了，等著算帳 */
+  scheduled: { lastDay: string; reason: string; due: boolean } | null;
+  finishToday: boolean;
   lastDayUntil: string | null;
   upcoming: string[];
   startedToday: boolean;
@@ -362,8 +386,21 @@ export class EnrollmentsService {
     return this.http.post<BatchCreateResult>(`${this.base}/batch`, input);
   }
 
-  update(id: string, input: UpdateEnrollmentInput): Observable<{ data: Enrollment }> {
-    return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}`, input);
+  /** 試算改計費方式之後的結果，什麼都不寫 */
+  previewBilling(id: string, input: BillingChangeInput): Observable<{ data: BillingChangePlan }> {
+    return this.http.post<{ data: BillingChangePlan }>(`${this.base}/${id}/billing/preview`, input);
+  }
+
+  /** 照看到的試算存；帳單剛剛變了回 409 */
+  changeBilling(
+    id: string,
+    input: BillingChangeInput,
+    { reissue, from }: BillingChangePlan,
+  ): Observable<{ data: Enrollment; plan: BillingChangePlan }> {
+    return this.http.put<{ data: Enrollment; plan: BillingChangePlan }>(
+      `${this.base}/${id}/billing`,
+      { ...input, expected: { reissue, from } },
+    );
   }
 
   updateStatus(
@@ -385,7 +422,7 @@ export class EnrollmentsService {
   ): Observable<{ data: WithdrawalPlan }> {
     const params: Record<string, string> = {};
     if (pick.lastDay) params['lastDay'] = pick.lastDay;
-    if (pick.finishToday) params['finishToday'] = 'true';
+    if (pick.finishToday !== undefined) params['finishToday'] = String(pick.finishToday);
     return this.http.get<{ data: WithdrawalPlan }>(`${this.base}/${id}/withdrawal`, { params });
   }
 
@@ -397,6 +434,23 @@ export class EnrollmentsService {
     return this.http.post<{ data: { lastDay: string; due: number; refund: number } }>(
       `${this.base}/${id}/withdrawal`,
       input,
+    );
+  }
+
+  /** 預定退班、改日期：帳單先不動，那天過了再算（#3405）。`shortBilledTo`：預定期間開過只算到這天的學費，要補收 */
+  scheduleWithdrawal(
+    id: string,
+    input: Pick<WithdrawInput, 'lastDay' | 'reason' | 'cancelMeals'>,
+  ): Observable<{ data: { shortBilledTo: string | null } }> {
+    return this.http.put<{ data: { shortBilledTo: string | null } }>(
+      `${this.base}/${id}/scheduled-withdrawal`,
+      input,
+    );
+  }
+
+  cancelScheduledWithdrawal(id: string): Observable<{ data: { shortBilledTo: string | null } }> {
+    return this.http.delete<{ data: { shortBilledTo: string | null } }>(
+      `${this.base}/${id}/scheduled-withdrawal`,
     );
   }
 

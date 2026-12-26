@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { changeBilling } from '../lib/change-billing';
 import { createChildDb } from '../lib/child-db';
 import { directEnrollWithFirstInvoice } from '../lib/enrollment-first-invoice';
 import { PERMISSIONS } from '../lib/permissions';
@@ -368,5 +369,79 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
       canSetPrice: true,
     });
     expect(first).toMatchObject({ status: 'done', amount: 3000 });
+  });
+
+  // 改過計費方式的從起算日算（#3373）：1 月就在班、新方式 3/15 起 → 跟 3/15 插班一樣 7 堂中付 4 堂
+  it('月結預覽：中途改計費方式的，起算日以前的堂不收', async () => {
+    const total = async () =>
+      (await post('/api/billing-runs/preview', { periodMonth: '2026-03' })).body[
+        'tuitionTotal'
+      ] as number;
+    const before = await total();
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount,
+                                effective_from, billing_from, created_at)
+       values ($1, $2, $3, 'active', 'monthly', 3000, '2026-01-01', '2026-03-15', '2025-12-20T10:00:00+08:00')`,
+      [ctx.orgId, fx.classA, await student('改計費方式')],
+    );
+    expect((await total()) - before).toBe(1714);
+  });
+
+  // 待繳費改方案重開：報名那一刻照報名建立的時間，不是現在。9 月 4 堂、一堂在報名後才停 → 照收全額，不是 4 堂中 3 堂
+  it('待繳費改方案重開：報名後才停的那堂照收', async () => {
+    const [cls] = await q<{ course_id: string }>('select course_id from classes where id = $1', [
+      fx.classA,
+    ]);
+    const klass = await one(
+      `insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '九月班')`,
+      [ctx.orgId, fx.campus, cls!.course_id],
+    );
+    for (const day of ['04', '11', '18', '25']) {
+      const id = await one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '20:00', $4, 'unassigned')`,
+        [ctx.orgId, klass, `2026-09-${day}`, day === '11' ? 'cancelled' : 'scheduled'],
+      );
+      if (day === '11') {
+        await q(
+          `insert into schedule_changes (org_id, session_id, change_type, operation_source, created_at)
+           values ($1, $2, 'cancellation', 'single', '2026-08-25T10:00:00+08:00')`,
+          [ctx.orgId, id],
+        );
+      }
+    }
+    const pupil = await student('待繳費改方案');
+    const enrollmentId = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id,
+                                effective_from, created_at)
+       values ($1, $2, $3, 'pending_payment', 'monthly', $4, '2026-09-01', '2026-08-20T10:00:00+08:00')`,
+      [ctx.orgId, klass, pupil, fx.template],
+    );
+    const invoice = await one(
+      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+       values ($1, $2, '2026-08-20', '2026-09-03', $3)`,
+      [ctx.orgId, pupil, ctx.userId],
+    );
+    await q(
+      `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+       values ($1, 'tuition', $2, 3000, '2026-09-01')`,
+      [invoice, enrollmentId],
+    );
+    const other = await one(
+      `insert into fee_templates (org_id, name, billing_mode, amount) values ($1, '月繳 B', 'monthly', 3600)`,
+      [ctx.orgId],
+    );
+    const res = await changeBilling(pool!, {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      enrollmentId,
+      today: '2026-08-28',
+      billingMode: 'monthly',
+      feeTemplateId: other,
+      agreedAmount: null,
+      adjustmentNote: null,
+      sessionCount: null,
+    });
+    expect(res).toMatchObject({ ok: true, plan: { reissue: { oldTotal: 3000, newTotal: 3600 } } });
   });
 });

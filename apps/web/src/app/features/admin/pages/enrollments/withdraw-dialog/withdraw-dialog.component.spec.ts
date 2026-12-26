@@ -20,6 +20,9 @@ const BILL = {
 const PLAN: WithdrawalPlan = {
   lastDay: '2026-12-25',
   minDay: '2026-12-10',
+  maxDay: null,
+  scheduled: null,
+  finishToday: false,
   today: '2026-12-25',
   lastDayUntil: null,
   upcoming: [],
@@ -34,6 +37,8 @@ describe('WithdrawDialogComponent（#3300）', () => {
   let fixture: ComponentFixture<WithdrawDialogComponent>;
   const plan = vi.fn();
   const withdraw = vi.fn();
+  const schedule = vi.fn();
+  const cancelPlan = vi.fn();
   const close = vi.fn();
 
   const el = () => fixture.nativeElement as HTMLElement;
@@ -67,11 +72,21 @@ describe('WithdrawDialogComponent（#3300）', () => {
           : of({ data: { ...PLAN, ...over } }),
       );
     withdraw.mockReset().mockReturnValue(of({ data: { lastDay: '', due: 1500, refund: 0 } }));
+    schedule.mockReset().mockReturnValue(of({ data: { shortBilledTo: null } }));
+    cancelPlan.mockReset().mockReturnValue(of({ data: { shortBilledTo: '2027-01-31' } }));
     close.mockReset();
     TestBed.configureTestingModule({
       imports: [WithdrawDialogComponent],
       providers: [
-        { provide: EnrollmentsService, useValue: { withdrawalPlan: plan, withdraw } },
+        {
+          provide: EnrollmentsService,
+          useValue: {
+            withdrawalPlan: plan,
+            withdraw,
+            scheduleWithdrawal: schedule,
+            cancelScheduledWithdrawal: cancelPlan,
+          },
+        },
         { provide: DynamicDialogRef, useValue: { close } },
         {
           provide: DynamicDialogConfig,
@@ -102,7 +117,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
       invoices: [{ id: 'i1', choice: 'used', charge: 1500 }],
       cancelMeals: [],
     });
-    expect(close).toHaveBeenCalledWith({ due: 1500, refund: 0 });
+    expect(close).toHaveBeenCalledWith({ kind: 'withdrawn', due: 1500, refund: 0 });
   });
 
   it('結果一樣的選項只留一個：都上過沒有「只收已上的」，沒上過的預設不收', async () => {
@@ -159,7 +174,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     const answer = new Subject<{ data: WithdrawalPlan }>();
     plan.mockReturnValueOnce(answer);
     await fill('#withdraw-last-day', '2026-12-12');
-    expect(plan).toHaveBeenLastCalledWith('e1', { lastDay: '2026-12-12', finishToday: false });
+    expect(plan).toHaveBeenLastCalledWith('e1', { lastDay: '2026-12-12', finishToday: undefined });
     expect(submit().disabled).toBe(true);
     answer.next({
       data: { ...PLAN, lastDay: '2026-12-12', open: [{ ...BILL, usedAmount: 500 }] },
@@ -221,5 +236,94 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await open({}, message);
     expect(text()).toContain(message);
     expect(submit()).toBeUndefined();
+  });
+
+  describe('預定退班（#3405）', () => {
+    const button = (label: string) =>
+      [...el().querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent!.trim() === label,
+      );
+    const boxes = () =>
+      [...el().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((i) => i.checked);
+    const LATER = { lastDay: '2027-01-31', maxDay: '2027-06-30' };
+    const SCHEDULED = { lastDay: '2027-01-31', reason: '搬家', due: false };
+    const MEALS = [
+      { date: '2027-02-02', unitPrice: 80, invoiceId: 'i9' },
+      { date: '2027-02-03', unitPrice: 80, invoiceId: null },
+    ];
+
+    it('選未來：只定日子、不寫合計；開進帳單的餐不列，寫明之後再算；按「預定退班」', async () => {
+      await open({ open: [BILL] });
+      expect(el().querySelector('#withdraw-last-day')!.getAttribute('max')).toBeNull();
+      plan.mockReturnValueOnce(of({ data: { ...PLAN, ...LATER, meals: MEALS } }));
+      await fill('#withdraw-last-day', '2027-01-31');
+      expect(el().querySelector('#withdraw-last-day')!.getAttribute('max')).toBe('2027-06-30');
+      expect(text()).toContain('上到 1/31，這之前照常上課。帳單先不動，2/1 自動退班');
+      expect(text()).toContain('另外有 1 天的餐已經開進帳單，先不動');
+      expect(boxes()).toEqual([true]);
+      expect(total()).toBeUndefined();
+      expect(button('取消預定')).toBeUndefined();
+      await fill('#withdraw-reason', '搬家');
+      button('預定退班')!.click();
+      expect(withdraw).not.toHaveBeenCalled();
+      expect(schedule).toHaveBeenCalledWith('e1', {
+        lastDay: '2027-01-31',
+        reason: '搬家',
+        cancelMeals: ['2027-02-03'],
+      });
+      expect(close).toHaveBeenCalledWith({
+        kind: 'scheduled',
+        lastDay: '2027-01-31',
+        shortBilledTo: null,
+      });
+    });
+
+    it('已經預定：帶出原本的日期與原因，留下來的餐不會又被勾；改了日期才能存', async () => {
+      await open({ ...LATER, scheduled: SCHEDULED, meals: MEALS });
+      expect(text()).toContain('已經預定 1/31 退班');
+      expect(el().querySelector<HTMLTextAreaElement>('#withdraw-reason')!.value).toBe('搬家');
+      expect(boxes()).toEqual([false]);
+      expect(button('改日期')!.disabled).toBe(true);
+      plan.mockReturnValueOnce(
+        of({ data: { ...PLAN, ...LATER, lastDay: '2027-02-28', scheduled: SCHEDULED } }),
+      );
+      await fill('#withdraw-last-day', '2027-02-28');
+      expect(button('改日期')!.disabled).toBe(false);
+    });
+
+    it('取消預定：不用再填什麼，要補收的一起帶回去；失敗留在視窗裡', async () => {
+      await open({ ...LATER, scheduled: SCHEDULED });
+      cancelPlan.mockReturnValueOnce(throwError(() => ({ error: { message: '已經退班了' } })));
+      button('取消預定')!.click();
+      await settle();
+      expect(text()).toContain('已經退班了');
+      expect(close).not.toHaveBeenCalled();
+      button('取消預定')!.click();
+      expect(cancelPlan).toHaveBeenLastCalledWith('e1');
+      expect(close).toHaveBeenCalledWith({ kind: 'cancelled', shortBilledTo: '2027-01-31' });
+    });
+
+    it('那天過了：不能取消，照平常算帳；開進帳單的餐預設取消，當時留下來的照留', async () => {
+      await open({
+        lastDay: '2026-12-24',
+        maxDay: '2026-12-25',
+        scheduled: { lastDay: '2026-12-24', reason: '搬家', due: true },
+        open: [BILL],
+        meals: MEALS,
+      });
+      expect(text()).toContain('12/24 上完，已經退班');
+      expect(button('取消預定')).toBeUndefined();
+      expect(boxes()).toEqual([true, false]);
+      button('算完了')!.click();
+      expect(withdraw).toHaveBeenCalledWith(
+        'e1',
+        expect.objectContaining({
+          lastDay: '2026-12-24',
+          reason: '搬家',
+          cancelMeals: ['2027-02-02'],
+        }),
+      );
+      expect(close).toHaveBeenCalledWith({ kind: 'withdrawn', due: 1500, refund: 0 });
+    });
   });
 });

@@ -775,10 +775,18 @@ describe('StudentDetailPage', () => {
       expect(rows[1].textContent).toContain('景美分校');
     });
 
-    it('沒有計費模式：範圍內的列有「設定計費」，範圍外的列沒有（寫入 API 會擋）', async () => {
-      const rows = await render({ billingMode: null });
-      expect(rows[0].textContent).toContain('設定計費');
-      expect(rows[1].textContent).not.toContain('設定計費');
+    it('沒有計費模式：範圍內的列有「設定計費」，範圍外的列沒有；沒有財務管理的都沒有（#3373）', async () => {
+      expect(
+        (await render({ billingMode: null })).map((r) => r.textContent!.includes('設定計費')),
+      ).toEqual([false, false]);
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        const rows = await render({ billingMode: null });
+        expect(rows[0].textContent).toContain('設定計費');
+        expect(rows[1].textContent).not.toContain('設定計費');
+      } finally {
+        permissions = ['manage_students'];
+      }
     });
 
     it('退班（#3300）：要財務管理、班在範圍內；按了只開視窗不進班級，退成了提示並重抓', async () => {
@@ -801,12 +809,56 @@ describe('StudentDetailPage', () => {
         );
         expect(navigate).not.toHaveBeenCalled();
         enrollmentsServiceMock.list.mockClear();
-        closed.next({ due: 0, refund: 500 });
+        closed.next({ kind: 'withdrawn', due: 0, refund: 500 });
         fixture.detectChanges();
         expect(enrollmentsServiceMock.list).toHaveBeenCalledTimes(1);
         expect((fixture.nativeElement as HTMLElement).textContent).toContain(
           '可以退 500 元，請到帳單記退費',
         );
+      } finally {
+        permissions = ['manage_students'];
+      }
+    });
+
+    it('預定退班（#3405）：上課中的寫上到哪天；自動退班、帳還沒算的也列出來，算完的不列', async () => {
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        await render();
+        const base = { classId: 'c-a', campusId: 'cp-a', campusName: '文山分校' };
+        const plan = { lastDay: '2026-08-14', reason: '搬家' };
+        enrollmentsServiceMock.list.mockReturnValue(
+          of({
+            data: [
+              row({ ...base, id: 'e-1', className: '數學', scheduledWithdrawal: plan }),
+              row({
+                ...base,
+                id: 'e-2',
+                className: '英文',
+                status: 'withdrawal',
+                scheduledWithdrawal: plan,
+              }),
+              row({ ...base, id: 'e-3', className: '自然', status: 'withdrawal' }),
+            ],
+            meta: { total: 3, page: 1, pageSize: 50, totalPages: 1 },
+          }),
+        );
+        fixture = TestBed.createComponent(StudentDetailPage);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        const listed = [
+          ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+            '[data-testid="enrollment-item"]',
+          ),
+        ];
+        expect(listed).toHaveLength(2);
+        expect(listed[0].textContent).toContain('上到 8/14');
+        expect(listed[1].textContent).toContain('帳還沒算');
+        expect(
+          listed.map((li) =>
+            [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')),
+          ),
+        ).toEqual([['退班：數學'], ['算退班的帳：英文']]);
       } finally {
         permissions = ['manage_students'];
       }
