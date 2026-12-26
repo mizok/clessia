@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
+import { coveredThrough } from './schedule-effective';
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 
 /**
@@ -283,11 +284,20 @@ export async function splitSchedule(
           );
           createdIds = created.map((r) => r.id);
         }
-        // 課已經排到哪一天（#3404）：只往後推。沒排的那幾天（放假日）是刻意不上，也算排過
+        // 課已經排到哪一天（#3404）：只往後推。沒排的那幾天（放假日）是刻意不上，也算排過；
+        // 最後一堂可能調到時段止日之後，所以收到課表涵蓋的那天
         await db.query(
           `UPDATE classes SET sessions_through = greatest(sessions_through, $3::date)
            WHERE id = $1 AND org_id = $2`,
-          [classId, orgId, horizon],
+          [
+            classId,
+            orgId,
+            coveredThrough(
+              [{ effectiveFrom: fromDate, effectiveTo: old.effective_to }],
+              fromDate,
+              horizon,
+            ),
+          ],
         );
       }
 

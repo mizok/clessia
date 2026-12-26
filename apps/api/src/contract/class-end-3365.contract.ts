@@ -5,8 +5,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
+import { applyClassEnd } from '../lib/class-end';
 import { loadClassListStats } from '../lib/class-list-stats';
-import { periodSessions } from '../lib/period-sessions';
+import { CLASS_END_RUN_ID_SQL, periodSessions } from '../lib/period-sessions';
+import { withTx } from '../lib/pg-tx';
 import { PERMISSIONS } from '../lib/permissions';
 import { remainingSessions } from '../lib/session-pack';
 import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
@@ -1032,6 +1034,39 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [d, plus(16), 'cancelled'],
       [c, plus(18), 'class_ended'],
     ]);
+  });
+
+  it('兩班同一批收班（共用 batch_id）：每堂認到自己班那次收班，不會認到別班的', async () => {
+    const batchId = crypto.randomUUID();
+    const sessions: string[] = [];
+    const klasses = [await newClass('同批一班', plus(30)), await newClass('同批二班', plus(30))];
+    for (const klass of klasses) {
+      sessions.push(await addSession(klass, plus(15)));
+      await withTx(pool!, (db) =>
+        applyClassEnd(db, {
+          orgId: ctx.orgId,
+          classId: klass,
+          userId: ctx.userId,
+          today: plus(0),
+          now: '12:00:00',
+          endDate: plus(10),
+          deactivate: false,
+          reason: '收班',
+          batchId,
+          actorName: null,
+        }),
+      );
+    }
+    const rows = await q<{ id: string; run_class: string }>(
+      `select s.id, r.class_id as run_class
+         from sessions s left join class_end_runs r on r.id = (${CLASS_END_RUN_ID_SQL})
+        where s.id = any($1)`,
+      [sessions],
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.run_class]))).toEqual({
+      [sessions[0]!]: klasses[0],
+      [sessions[1]!]: klasses[1],
+    });
   });
 
   it('並行：另一個連線先把報名退在較早的日子，等它 COMMIT 後送出的提前結束不蓋掉那天', async () => {

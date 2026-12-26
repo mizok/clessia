@@ -540,7 +540,7 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
 
     await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     try {
-      // 丁 3,000＋沒排完 1,452＋排完了 22/31＝2,129（按天的機構「沒少上課不降」在 #3404 的收班金額做）
+      // 丁 3,000＋沒排完 1,452＋排完了 22/31＝2,129；留給 #3501（按天：後面沒少上課就不降，應 3,000）
       const days = await call('/preview', { periodMonth: '2027-01' });
       expect(days.body['tuitionTotal']).toBe(3000 + 1452 + 2129);
     } finally {

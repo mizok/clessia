@@ -53,14 +53,15 @@ interface Row {
 /**
  * 這堂是哪一次收班取消的（SQL，`s`＝sessions；回 `class_end_runs.id`，不是收班取消＝null）。
  * 收班時補建的看 `class_end_run_id`（沒有課務異動紀錄；復課時觸發器清掉）；其餘看最近一次停課是不是收班那批，
- * 不用日期猜（反方席 12-26，原 #3469）。n1 #3469、n7 #3471 用同一份
+ * 不用日期猜（反方席 12-26，原 #3469）。要比班級：批次停用好幾班會共用一個 batch_id（n1、n2 12-26）。n1 #3469、n7 #3471 用同一份
  */
 export const CLASS_END_RUN_ID_SQL = `case when s.status = 'cancelled' then coalesce(s.class_end_run_id, (
   select r.id
     from (select sc.org_id, sc.batch_id from public.schedule_changes sc
            where sc.session_id = s.id and sc.change_type = 'cancellation'
            order by sc.created_at desc, sc.id desc limit 1) latest
-    join public.class_end_runs r on r.org_id = latest.org_id and r.batch_id = latest.batch_id
+    join public.class_end_runs r on r.org_id = latest.org_id and r.class_id = s.class_id
+                                and r.batch_id = latest.batch_id
    limit 1)) end`;
 
 /** 一班一期一份（多班一次撈，回 classId → 那班的堂，依原本日期排） */

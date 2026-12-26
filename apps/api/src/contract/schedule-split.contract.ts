@@ -238,6 +238,19 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
     await q("UPDATE classes SET sessions_through = '2030-03-31' WHERE id = $1", [later.classId]);
     await splitSchedule(pool, input(later));
     expect(await through(later.classId)).toBe('2030-03-31');
+
+    // 時段只到 1/31、最後一堂調到 2/3：課表涵蓋到 1/31
+    const moved = await org();
+    await q("UPDATE schedules SET effective_to = '2030-01-31' WHERE id = $1", [moved.scheduleId]);
+    await moved.session('2030-01-21');
+    const last = await moved.session('2030-02-03');
+    await q(
+      `INSERT INTO schedule_changes (org_id, session_id, change_type, original_session_date)
+       VALUES ($1, $2, 'reschedule', '2030-01-28')`,
+      [moved.orgId, last],
+    );
+    await splitSchedule(pool, input(moved));
+    expect(await through(moved.classId)).toBe('2030-01-31');
   });
 
   // 審核席二讀：每個保留理由各一堂，拿掉任何一個判斷都要紅。
