@@ -89,6 +89,72 @@
         }
       }
 
+      @case ('end-many') {
+        @if (data.mode === 'end-many') {
+          <section class="flex flex-col gap-2" data-testid="end-many-classes">
+            <h3 class="m-0 text-md font-semibold text-zinc-700">
+              一共取消 {{ totals().sessions }} 堂課、結束 {{ totals().ending }} 筆報名
+            </h3>
+            <p class="m-0 text-sm text-zinc-600">只取消還沒開始的課，已經上過的不動。</p>
+            <ul class="m-0 flex list-none flex-col gap-2 p-0">
+              @for (c of data.classes; track c.classId) {
+                <li
+                  class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3"
+                  data-testid="end-many-class"
+                >
+                  <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span class="text-base font-semibold text-zinc-900">{{ c.className }}</span>
+                    <span class="text-sm text-zinc-600 tabular-nums"
+                      >取消 {{ c.sessionCount }} 堂・{{ c.endingCount }} 位學生</span
+                    >
+                  </div>
+                  @for (row of c.paidAfter; track $index) {
+                    <div class="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+                      <span class="text-zinc-900">{{ row.name }}</span>
+                      <span class="text-zinc-600 tabular-nums"
+                        >{{ row.label }}・已繳 {{ money(row.paid) }} 元</span
+                      >
+                    </div>
+                  }
+                </li>
+              }
+            </ul>
+            <p class="m-0 text-sm text-zinc-700" data-testid="end-many-paid">
+              @if (totals().paid > 0) {
+                {{ totals().paid }} 筆已繳
+                {{
+                  day(data.endDate)
+                }}之後的學費或餐費，不會自動退。確認後會通知有財務權限的人和總管理者，由他們決定退費或轉班。
+              } @else {
+                沒有人繳了 {{ day(data.endDate) }}之後的學費或餐費
+              }
+            </p>
+          </section>
+
+          <section class="flex flex-col gap-1" data-testid="end-many-meals">
+            <h3 class="m-0 text-md font-semibold text-zinc-700">
+              @if (data.meals.length > 0) {
+                取消 {{ sum(data.meals) }} 份 {{ day(data.endDate) }}之後的餐
+              } @else {
+                沒有要取消的餐
+              }
+            </h3>
+            @if (data.meals.length > 0) {
+              <p class="m-0 text-sm text-zinc-600">
+                @for (m of data.meals; track m.studentId; let last = $last) {
+                  <span class="whitespace-nowrap"
+                    >{{ m.name }} {{ m.count }} 份{{ last ? '' : '、' }}</span
+                  >
+                }
+              </p>
+              <p class="m-0 text-sm text-zinc-600">
+                這些班都停用後，那幾天沒有別的課了，訂了的餐取消。
+              </p>
+            }
+          </section>
+        }
+      }
+
       @case ('restore') {
         @if (data.mode === 'restore') {
           <section class="flex flex-col gap-1" data-testid="restore-staying">

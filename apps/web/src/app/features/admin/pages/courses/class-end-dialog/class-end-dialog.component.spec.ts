@@ -35,12 +35,17 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     const end = vi.fn(() =>
       fail ? throwError(() => ({ error: { error: '結束日不能早於今天' } })) : of({ data: {} }),
     );
+    const batchEnd = vi.fn(() =>
+      fail
+        ? throwError(() => ({ error: { error: '有人正在處理這幾班，請稍後再試' } }))
+        : of({ data: {} }),
+    );
     TestBed.configureTestingModule({
       imports: [ClassEndDialogComponent],
       providers: [
         { provide: DynamicDialogRef, useValue: { close } },
         { provide: DynamicDialogConfig, useValue: { data } },
-        { provide: ClassesService, useValue: { end } },
+        { provide: ClassesService, useValue: { end, batchEnd } },
         { provide: MessageService, useValue: { add } },
       ],
     });
@@ -53,7 +58,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       el.querySelector<HTMLFormElement>('#class-end-form')!.requestSubmit();
       fixture.detectChanges();
     };
-    return { el, close, add, end, text, submit };
+    return { el, close, add, end, batchEnd, text, submit };
   }
 
   it('四段寫出會取消幾堂、幾位一起結束、取消幾份餐、幾筆已繳之後的錢', () => {
@@ -101,5 +106,74 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(text('end-sessions')).toBe('沒有要取消的課');
     expect(text('end-meals')).toBe('沒有 1/15（五）之後的餐');
     expect(text('end-paid-after')).toBe('沒有人繳了 1/15（五）之後的學費或餐費');
+  });
+
+  // #3454：一次停用好幾班
+  const many: Extract<ClassEndDialogData, { mode: 'end-many' }> = {
+    mode: 'end-many',
+    endDate: '2027-01-15',
+    classes: [
+      {
+        classId: 'k1',
+        className: '國二數學 A 班',
+        campusName: '本校',
+        sessionCount: 4,
+        endingCount: 2,
+        paidAfter: [{ enrollmentId: 'e1', name: '王子睿', label: '2 月學費', paid: 1500 }],
+      },
+      {
+        classId: 'k2',
+        className: '國二數學 B 班',
+        campusName: '本校',
+        sessionCount: 3,
+        endingCount: 1,
+        paidAfter: [],
+      },
+    ],
+    meals: [{ studentId: 's1', name: '王子睿', count: 3 }],
+  };
+
+  it('多班：合計、每班一段、已繳的錢寫在那一班底下，餐只寫合計', () => {
+    const { el, text } = setup(many);
+    expect(el.textContent).toContain('停用 2 個班');
+    expect(text('end-many-classes')).toContain('一共取消 7 堂課、結束 3 筆報名');
+    const rows = [...el.querySelectorAll('[data-testid="end-many-class"]')].map((r) =>
+      r.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('國二數學 A 班 取消 4 堂・2 位學生');
+    expect(rows[0]).toContain('王子睿 2 月學費・已繳 1,500 元');
+    expect(rows[1]).not.toContain('已繳');
+    expect(text('end-many-paid')).toContain('1 筆已繳 1/15（五）之後的學費或餐費，不會自動退');
+    expect(text('end-many-meals')).toContain('取消 3 份 1/15（五）之後的餐');
+  });
+
+  it('多班：送出全部班級 id，成功提示後關窗；失敗留在視窗寫原因', () => {
+    const ok = setup(many);
+    ok.submit();
+    expect(ok.batchEnd).toHaveBeenCalledWith(['k1', 'k2']);
+    expect(ok.end).not.toHaveBeenCalled();
+    expect(ok.add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已停用 2 個班' }));
+    expect(ok.close).toHaveBeenCalledWith({ mode: 'end' });
+
+    TestBed.resetTestingModule();
+    const bad = setup(many, true);
+    bad.submit();
+    expect(bad.close).not.toHaveBeenCalled();
+    expect(bad.text('class-end-error')).toBe('沒有處理：有人正在處理這幾班，請稍後再試');
+  });
+
+  it('多班：沒有人繳之後的錢、沒有餐，寫「沒有」；刪除被擋時首句先寫為什麼不能刪', () => {
+    const { el, text } = setup({
+      ...many,
+      note: '「A」已經有帳單，不能刪除，可以改成停用。',
+      classes: many.classes.map((c) => ({ ...c, paidAfter: [] })),
+      meals: [],
+    });
+    expect(text('end-many-paid')).toBe('沒有人繳了 1/15（五）之後的學費或餐費');
+    expect(text('end-many-meals')).toBe('沒有要取消的餐');
+    expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toMatch(
+      /^「A」已經有帳單，不能刪除，可以改成停用。停用後這 2 個班今天/,
+    );
   });
 });
