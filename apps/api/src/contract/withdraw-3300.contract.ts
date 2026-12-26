@@ -820,14 +820,10 @@ run('退班結算（#3300）', () => {
     }
   });
 
-  it('停權那段不算上過：沒恢復就退、恢復之後才退都一樣；補登過的照算；繳費前那段不影響（R47，#3402）', async () => {
+  it('停權那段不算上過：沒恢復就退、恢復之後才退都一樣；有來的照算（R47，#3402）', async () => {
     const e = await term();
     const id = await termBill(e, 4000);
-    // 5 天前那堂沒有紀錄；10 天前那堂停權期間來上過
-    await q(
-      `delete from attendance_records where event_id in (select event_id from sessions where org_id = $1 and session_date = $2)`,
-      [ctx.orgId, ago(5)],
-    );
+    // 5 天前那堂缺席；10 天前那堂停權期間來上過
     const used = async () =>
       (await quote(e)).data.open.map((i: any) => [i.usage.used, i.usedAmount]);
     expect(await used()).toEqual([[3, 3000]]);
@@ -841,33 +837,51 @@ run('退班結算（#3300）', () => {
     expect(await used()).toEqual([[2, 2000]]);
     await set('active', ago(3));
     expect(await used()).toEqual([[2, 2000]]);
-    await q("update enrollment_pauses set kind = 'unpaid' where enrollment_id = $1", [e]);
-    expect(await used()).toEqual([[3, 3000]]);
-    await q("update enrollment_pauses set kind = 'suspended' where enrollment_id = $1", [e]);
     expect(
       await withdraw(e, { lastDay: day, invoices: [{ id, choice: 'used', charge: 2000 }] }),
     ).toMatchObject({ status: 200 });
     expect((await invoiceOf(id)).total).toBe(2000);
   });
 
-  // 待擁有者定案：改成繳費前也不算時，換 `NOT_ATTENDED_PAUSES`，這裡變 2 堂 2,000 元、0 天 0 元
-  it('還在待繳費就退班：繳費前那段照算上過，按堂按天都是（#3402）', async () => {
-    const e = await term('pending_payment');
-    await termBill(e, 4000);
+  it('繳費前沒來的不收、有來的補登後就收（R19，#3402）：8 堂 3,000，繳費後上 2 堂退班收 750', async () => {
+    const e = await enroll(fx.math, ago(20));
+    const missed = await mark(fx.math, ago(18), 'absent');
+    await mark(fx.math, ago(16), 'absent');
+    await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
+      e,
+      ago(15),
+    ]);
+    await mark(fx.math, ago(10), 'present');
+    await mark(fx.math, ago(5), 'present');
+    for (const n of [3, 5, 7, 9]) await mark(fx.math, addDaysToDateString(day, n), 'on_leave');
+    await termBill(e, 3000);
+    const open = async () => (await quote(e)).data.open;
+    expect(await open()).toMatchObject([{ usage: { used: 2, total: 8 }, usedAmount: 750 }]);
     await q(
-      `delete from attendance_records where event_id in (select event_id from sessions where org_id = $1 and session_date = $2)`,
-      [ctx.orgId, ago(5)],
+      `update attendance_records set status = 'present'
+        where event_id = (select event_id from sessions where id = $1)`,
+      [missed],
     );
-    expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 3 }, usedAmount: 3000 }]);
+    expect(await open()).toMatchObject([{ usage: { used: 3, total: 8 }, usedAmount: 1125 }]);
+  });
+
+  it('一直沒繳就退班：只收有來的，按堂按天都是（#3402）', async () => {
+    const e = await term('pending_payment');
+    await termBill(e, 8100);
+    expect((await quote(e)).data.open).toMatchObject([
+      { usage: { used: 2, total: 4 }, usedAmount: 4050 },
+    ]);
     await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     try {
-      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 41, unit: 'day' } }]);
+      expect((await quote(e)).data.open).toMatchObject([
+        { usage: { used: 2, total: 81, unit: 'day' }, usedAmount: 200 },
+      ]);
     } finally {
       await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
     }
   });
 
-  it('按天折算：停權那天到恢復前一天不算（#3402）', async () => {
+  it('按天折算：停權那天到恢復前一天不算，有來的那天照算（#3402）', async () => {
     await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     try {
       const e = await term();
@@ -876,13 +890,13 @@ run('退班結算（#3300）', () => {
         e,
         ago(12),
       ]);
-      // 41 天減 12 天前到今天的 13 天
-      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 28 }, usedAmount: 2800 }]);
+      // 41 天減 12 天前到今天的 13 天，10 天前那天有來
+      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 29 }, usedAmount: 2900 }]);
       await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
         e,
         ago(3),
       ]);
-      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 32 }, usedAmount: 3200 }]);
+      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 33 }, usedAmount: 3300 }]);
     } finally {
       await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
     }

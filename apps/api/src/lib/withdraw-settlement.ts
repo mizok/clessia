@@ -342,13 +342,11 @@ const dayCount = (from: string, to: string) =>
 const nextDay = (date: string) => new Date(Date.parse(date) + DAY_MS).toISOString().slice(0, 10);
 
 /**
- * 月繳、期繳退班時，**哪些時段不算上過**：只有停權（R47）。繳費前那段照算上過 —— 待擁有者定案（跟 R19、R47 的關係）。
- * 按堂、按天都從這裡讀；要改成繳費前也不算，只換這一段（還沒繳的沒有列，看報名狀態）：
- *   (select enrollment_id, started_at, ended_at from public.enrollment_pauses
- *    union all select id, null, null from public.enrollments where status = 'pending_payment')
+ * 月繳、期繳退班時，這些時段的課**有來才收**：停權（R47）、繳費前（R19，擁有者 2026-12-26 定案，#3402）。
+ * 還在待繳費的人沒有列（轉正式才記），看報名狀態。按堂、按天都從這裡讀
  */
-const NOT_ATTENDED_PAUSES = `(select enrollment_id, started_at, ended_at
-    from public.enrollment_pauses where kind = 'suspended')`;
+const PAUSES_SQL = `(select enrollment_id, started_at, ended_at from public.enrollment_pauses
+  union all select id, null, null from public.enrollments where status = 'pending_payment')`;
 
 /** 月繳、期繳：明細的金額已經照插班比例算過，所以分母是「這筆報名在那一期裡」的堂數 */
 async function tuitionUsage(
@@ -380,17 +378,17 @@ async function tuitionUsage(
       ? { rows: [] }
       : await db.query(
           `select s.session_date::text as d, to_char(s.start_time, 'HH24:MI') as t,
-                  ${pausedOnSessionSql(NOT_ATTENDED_PAUSES)} and not exists (
+                  ${pausedOnSessionSql(PAUSES_SQL)} and not exists (
                     select 1 from public.attendance_records ar
                      where ar.event_id = s.event_id and ar.student_id = e.student_id
-                       and ar.status in ('present', 'absent')) as paused
+                       and ar.status = 'present') as paused
              from public.sessions s
              join public.enrollments e on e.id = $5::uuid
             where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
               and s.session_date between $3::date and $4::date`,
           [input.orgId, enrollment.class_id, range.start, range.end, input.enrollmentId],
         );
-  // 最後那天不上的、停權期間的（R47：不算上過；補登過的照算）挪到最後上課日的隔天，`prorate` 就會算成沒上
+  // 最後那天不上的、停權期間與繳費前沒來的，挪到最後上課日的隔天，`prorate` 就會算成沒上
   const dates = (rows as Array<{ d: string; t: string; paused: boolean }>).map((s) =>
     s.paused || (s.d === lastDay && lastDayUntil && s.t >= lastDayUntil.slice(0, 5))
       ? nextDay(s.d > lastDay ? s.d : lastDay)
@@ -406,15 +404,20 @@ async function tuitionUsage(
     };
   }
   const end = lastDay < range.end ? lastDay : range.end;
-  // 停權那天算停、恢復那天算有上
+  // 停權那天算停，恢復、繳費那天算有上；那段裡有來上過課的日子照算
   const { rows: paused } = await db.query(
     `select count(distinct d)::int as n
-       from ${NOT_ATTENDED_PAUSES} p
+       from ${PAUSES_SQL} p
        cross join lateral generate_series(
          greatest($2::date, (p.started_at at time zone 'Asia/Taipei')::date),
          least($3::date, (p.ended_at at time zone 'Asia/Taipei')::date - 1), interval '1 day') d
-      where p.enrollment_id = $1::uuid`,
-    [input.enrollmentId, range.start, end],
+      where p.enrollment_id = $1::uuid
+        and not exists (
+          select 1 from public.sessions s
+            join public.attendance_records ar on ar.event_id = s.event_id
+           where s.org_id = $4::uuid and s.class_id = $5::uuid and s.session_date = d::date
+             and s.status <> 'cancelled' and ar.student_id = $6::uuid and ar.status = 'present')`,
+    [input.enrollmentId, range.start, end, input.orgId, enrollment.class_id, enrollment.student_id],
   );
   const days = (paused[0] as { n: number }).n;
   const total = dayCount(range.start, range.end);
