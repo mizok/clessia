@@ -484,38 +484,58 @@ run('恢復停權（#3455）', () => {
       );
     }
     await session(klass, d(3), 'scheduled', moved);
+    // 停權前就停掉、停權中才補的那堂：看補課那天，他沒來
+    await q("update sessions set status = 'cancelled' where id = $1", [first[3]]);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source)
+       values ($1, $2, 'cancellation', 'single')`,
+      [ctx.orgId, first[3]],
+    );
+    await q(
+      'delete from attendance_records where event_id = (select event_id from sessions where id = $1)',
+      [first[3]],
+    );
+    await session(klass, d(-9), 'scheduled', first[3]);
     await q(
       `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, whole, invoice_id)
        values ($1, $2, $3, 'class_cancel', 0, false, $4)`,
       [ctx.orgId, e, asked, inv],
     );
-    expect((await preview(e)).invoices[0].sessions).toEqual([{ date: MISSED[1], amount: 375 }]);
+    expect((await preview(e)).invoices[0].sessions).toEqual([
+      { date: MISSED[1], amount: 375 },
+      { date: d(-9), amount: 375 },
+    ]);
   });
 
   it('兩段都還沒決定：一次列出、一次寫完；決定過的那段之後不再列', async () => {
-    const { e, second: later, student } = await setup();
+    const { e, first, second: later, student } = await setup();
     const inv = await bill(e, fx.p1);
     await second(e);
     await present(later[0]!, student);
+    await present(first[6]!, student); // 停權中還是來了
     await suspend(e, 26); // 錯過 -24
     await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
       e,
       d(-22),
     ]);
-    await suspend(e, 18); // -20 在班上；錯過 -16、-12
+    await suspend(e, 18); // -20 在班上；-16 有來；錯過 -12
     expect((await preview(e)).invoices[0].sessions.map((s: any) => s.date)).toEqual([
       MISSED[0],
-      MISSED[2],
       MISSED[3],
     ]);
-    expect((await resume(e, [[inv, 'reduce', 1125]])).status).toBe(200);
+    expect((await resume(e, [[inv, 'reduce', 750]])).status).toBe(200);
     expect(await pauses(e)).toMatchObject([{ resolution: 'reduce' }, { resolution: 'reduce' }]);
+    // 決定完才把那堂更正成沒來：那段已經決定過，不再問
+    await q(
+      'delete from attendance_records where event_id = (select event_id from sessions where id = $1)',
+      [first[6]],
+    );
     await suspend(e, 0);
     expect((await preview(e)).invoices).toEqual([]);
     expect((await resume(e)).status).toBe(200);
     // 沒有錯過的課也要有決定，不留空
     expect((await pauses(e))[2]).toMatchObject({ resolution: 'no_reduce', ended: true });
-    expect(await total(inv)).toBe(1875);
+    expect(await total(inv)).toBe(2250);
   });
 
   describe('停權期間漏開的帳單', () => {
@@ -642,12 +662,14 @@ run('恢復停權（#3455）', () => {
   it('堂數制：不問錢、寫剩幾堂，決定記 no_reduce', async () => {
     const { e } = await setup({ mode: 'session_pack' });
     await q(
-      'insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at) values ($1, $2, 10, $3)',
-      [ctx.orgId, e, d(-42)],
+      // 10 堂退掉 1 堂；另一包已經收掉
+      `insert into session_packs (org_id, enrollment_id, purchased_count, released_count, purchased_at, closed_on)
+       values ($1, $2, 10, 1, $3, null), ($1, $2, 7, 0, $3, $4)`,
+      [ctx.orgId, e, d(-42), d(-30)],
     );
     await suspend(e);
     // 上過 4 堂；停權那幾堂不扣
-    expect(await preview(e)).toMatchObject({ invoices: [], newInvoices: [], packRemaining: 6 });
+    expect(await preview(e)).toMatchObject({ invoices: [], newInvoices: [], packRemaining: 5 });
     expect((await resume(e)).status).toBe(200);
     expect(await pauses(e)).toMatchObject([{ resolution: 'no_reduce' }]);
     expect(await waivers(e)).toEqual([]);
