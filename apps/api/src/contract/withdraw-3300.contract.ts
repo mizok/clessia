@@ -850,6 +850,23 @@ run('退班結算（#3300）', () => {
     expect((await invoiceOf(id)).total).toBe(2000);
   });
 
+  // 待擁有者定案：改成繳費前也不算時，換 `NOT_ATTENDED_PAUSES`，這裡變 2 堂 2,000 元、0 天 0 元
+  it('還在待繳費就退班：繳費前那段照算上過，按堂按天都是（#3402）', async () => {
+    const e = await term('pending_payment');
+    await termBill(e, 4000);
+    await q(
+      `delete from attendance_records where event_id in (select event_id from sessions where org_id = $1 and session_date = $2)`,
+      [ctx.orgId, ago(5)],
+    );
+    expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 3 }, usedAmount: 3000 }]);
+    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    try {
+      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 41, unit: 'day' } }]);
+    } finally {
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    }
+  });
+
   it('按天折算：停權那天到恢復前一天不算（#3402）', async () => {
     await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     try {

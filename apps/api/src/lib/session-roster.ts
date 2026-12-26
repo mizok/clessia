@@ -35,11 +35,12 @@ const SESSION_END_AT =
 /**
  * 這堂課（`s`）落在這筆報名（`e`）停著的時間裡：停權期間，或繳費前（擁有者 R47，#3402）。看**下課時刻** ——
  * 下午停權，早上上完的照算、晚上的不算；恢復、繳費當天還沒下課的那堂開始算。起訖由觸發器記（`enrollment_pauses`）。
- * 沒恢復就退班的，那段沒有結束時刻，照樣算停著。JS 版是 `pauseOn`，**停著的時間只在這兩處判**
+ * 沒恢復就退班的，那段沒有結束時刻，照樣算停著。JS 版是 `pauseOn`，**停著的時間只在這兩處判**。
+ * `pauses` 換成別的來源（同樣三欄）就只看那些段
  */
-export const pausedOnSessionSql = (kind?: 'suspended' | 'unpaid') => `exists (
-  select 1 from public.enrollment_pauses p
-   where p.enrollment_id = e.id${kind ? ` and p.kind = '${kind}'` : ''}
+export const pausedOnSessionSql = (pauses = 'public.enrollment_pauses') => `exists (
+  select 1 from ${pauses} p
+   where p.enrollment_id = e.id
      and (p.started_at is null or ${SESSION_END_AT} > p.started_at)
      and (p.ended_at is null or ${SESSION_END_AT} <= p.ended_at))`;
 

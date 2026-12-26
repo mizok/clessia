@@ -341,6 +341,15 @@ const dayCount = (from: string, to: string) =>
   from > to ? 0 : Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
 const nextDay = (date: string) => new Date(Date.parse(date) + DAY_MS).toISOString().slice(0, 10);
 
+/**
+ * 月繳、期繳退班時，**哪些時段不算上過**：只有停權（R47）。繳費前那段照算上過 —— 待擁有者定案（跟 R19、R47 的關係）。
+ * 按堂、按天都從這裡讀；要改成繳費前也不算，只換這一段（還沒繳的沒有列，看報名狀態）：
+ *   (select enrollment_id, started_at, ended_at from public.enrollment_pauses
+ *    union all select id, null, null from public.enrollments where status = 'pending_payment')
+ */
+const NOT_ATTENDED_PAUSES = `(select enrollment_id, started_at, ended_at
+    from public.enrollment_pauses where kind = 'suspended')`;
+
 /** 月繳、期繳：明細的金額已經照插班比例算過，所以分母是「這筆報名在那一期裡」的堂數 */
 async function tuitionUsage(
   db: Queryable,
@@ -371,7 +380,7 @@ async function tuitionUsage(
       ? { rows: [] }
       : await db.query(
           `select s.session_date::text as d, to_char(s.start_time, 'HH24:MI') as t,
-                  ${pausedOnSessionSql('suspended')} and not exists (
+                  ${pausedOnSessionSql(NOT_ATTENDED_PAUSES)} and not exists (
                     select 1 from public.attendance_records ar
                      where ar.event_id = s.event_id and ar.student_id = e.student_id
                        and ar.status in ('present', 'absent')) as paused
@@ -400,11 +409,11 @@ async function tuitionUsage(
   // 停權那天算停、恢復那天算有上
   const { rows: paused } = await db.query(
     `select count(distinct d)::int as n
-       from public.enrollment_pauses p
+       from ${NOT_ATTENDED_PAUSES} p
        cross join lateral generate_series(
          greatest($2::date, (p.started_at at time zone 'Asia/Taipei')::date),
          least($3::date, (p.ended_at at time zone 'Asia/Taipei')::date - 1), interval '1 day') d
-      where p.enrollment_id = $1::uuid and p.kind = 'suspended'`,
+      where p.enrollment_id = $1::uuid`,
     [input.enrollmentId, range.start, end],
   );
   const days = (paused[0] as { n: number }).n;
