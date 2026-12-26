@@ -1,0 +1,218 @@
+import type { PoolClient } from 'pg';
+
+import { paidSince, rechargeWaiverInTx } from './session-waivers';
+
+/**
+ * 撤回一次退費、補收指定堂（#3434 R22：「選錯可以改選並留紀錄；已經重新收款的不能改」）。
+ * 鎖序：先帳單、再報名（同 withdraw-settlement）。分校範圍與財務權限由路由先擋。
+ */
+
+export type RevokeBlock =
+  | 'not-found'
+  | 'voided'
+  | 'already-revoked'
+  | 'not-latest'
+  | 'paid-since'
+  | 'withdrawn-since'
+  | 'recharged-since';
+
+export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, string> = {
+  voided: '這張已作廢',
+  'already-revoked': '這筆已經撤回過了',
+  'not-latest': '之後還有別的退費，只能先撤回最近那筆',
+  'paid-since': '之後已經收過錢，不能撤回；要收回請用補收',
+  'withdrawn-since': '已經退班，撤回救不回來；要回來上課請重新加人',
+  'recharged-since': '之後補收過其中一堂，不能撤回；要收回請用補收',
+};
+
+interface Topup {
+  readonly waiverId: string;
+  readonly delta: number;
+  readonly wasWhole: boolean;
+  readonly itemId: string;
+}
+
+interface Meal {
+  readonly id: string;
+  readonly itemId: string | null;
+  readonly price: number;
+  readonly date: string;
+}
+
+export async function revokeRefundInTx(
+  db: PoolClient,
+  input: {
+    orgId: string;
+    userId: string;
+    invoiceId: string;
+    actionId: string;
+    moneyReturned: boolean;
+    note: string;
+    today: string;
+  },
+): Promise<{ status: 'done' } | { status: 'blocked'; block: RevokeBlock }> {
+  const { orgId, invoiceId, actionId } = input;
+  const inv = await db.query<{ voided_at: string | null }>(
+    'select voided_at from public.invoices where id = $1 and org_id = $2 for update',
+    [invoiceId, orgId],
+  );
+  if (inv.rows.length === 0) return { status: 'blocked', block: 'not-found' };
+  const { rows } = await db.query(
+    `select a.enrollment_id, a.payment_id, a.revoked_at, a.created_at::text as created_at,
+            a.waiver_topups, a.meals,
+            exists (select 1 from public.refund_actions b
+                     where b.invoice_id = a.invoice_id and b.revoked_at is null
+                       and b.id <> a.id and b.created_at >= a.created_at) as later
+       from public.refund_actions a
+      where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid`,
+    [orgId, invoiceId, actionId],
+  );
+  const a = rows[0] as
+    | {
+        enrollment_id: string | null;
+        payment_id: string | null;
+        revoked_at: string | null;
+        created_at: string;
+        waiver_topups: Topup[];
+        meals: Meal[];
+        later: boolean;
+      }
+    | undefined;
+  if (!a) return { status: 'blocked', block: 'not-found' };
+  if (inv.rows[0]!.voided_at) return { status: 'blocked', block: 'voided' };
+  if (a.revoked_at) return { status: 'blocked', block: 'already-revoked' };
+  if (a.later) return { status: 'blocked', block: 'not-latest' };
+  if (await paidSince(db, { orgId, invoiceId, since: a.created_at })) {
+    return { status: 'blocked', block: 'paid-since' };
+  }
+  if (a.enrollment_id) {
+    // ponytail: 預定退班（#3430）與「因收班而結束、結算還沒處理」的例外（#3459 classEndSettled）
+    // 進 main 後補進這裡；現在只認辦過退班
+    const { rows: e } = await db.query<{ withdrawn: boolean }>(
+      `select status = 'withdrawal' and status_changed_at >= ($3::timestamptz at time zone 'Asia/Taipei')::date
+                as withdrawn
+         from public.enrollments where id = $1 and org_id = $2 for update`,
+      [a.enrollment_id, orgId, a.created_at],
+    );
+    if (e[0]?.withdrawn) return { status: 'blocked', block: 'withdrawn-since' };
+  }
+  const topupIds = a.waiver_topups.map((t) => t.waiverId);
+  const { rows: recharged } = await db.query(
+    `select 1 from public.session_waivers
+      where org_id = $1::uuid and (refund_action_id = $2::uuid or id = any($3::uuid[]))
+        and recharged_at > $4::timestamptz limit 1`,
+    [orgId, actionId, topupIds, a.created_at],
+  );
+  if (recharged.length > 0) return { status: 'blocked', block: 'recharged-since' };
+
+  // 這次新增的「不收」整列拿掉（堂數照數還回去）；補高的只減回這次補的
+  const { rows: packs } = await db.query<{ session_pack_id: string; pack_count: number }>(
+    `delete from public.session_waivers where org_id = $1::uuid and refund_action_id = $2::uuid
+     returning session_pack_id, pack_count`,
+    [orgId, actionId],
+  );
+  for (const p of packs.filter((r) => r.session_pack_id)) {
+    await db.query(
+      'update public.session_packs set released_count = released_count - $3 where id = $1 and org_id = $2',
+      [p.session_pack_id, orgId, p.pack_count],
+    );
+  }
+  for (const t of a.waiver_topups) {
+    await db.query(
+      'update public.session_waivers set amount = amount - $3, whole = $4 where id = $1 and org_id = $2',
+      [t.waiverId, orgId, t.delta, t.wasWhole],
+    );
+  }
+  await db.query(
+    'delete from public.invoice_items where invoice_id = $1 and refund_action_id = $2',
+    [invoiceId, actionId],
+  );
+  // 退餐費取消的餐：還沒過的訂回、帳單照收；過了的不訂回也不收（計畫席 12-26 Q1 (a)）
+  const back = a.meals.filter((m) => m.date > input.today);
+  if (back.length > 0) {
+    await db.query(
+      `update public.meal_records set ordered = true, invoice_item_id = $3
+        where org_id = $1::uuid and id = any($2::uuid[])`,
+      [orgId, back.map((m) => m.id), back[0]!.itemId],
+    );
+    await db.query('update public.invoice_items set amount = amount + $2 where id = $1', [
+      back[0]!.itemId,
+      back.reduce((n, m) => n + m.price, 0),
+    ]);
+  }
+  // 錢還沒給家長：那筆退費一起沖掉；給了就留著，帳單回升、家長要再繳
+  if (!input.moneyReturned && a.payment_id) {
+    await db.query('delete from public.payment_records where id = $1 and org_id = $2', [
+      a.payment_id,
+      orgId,
+    ]);
+  }
+  await db.query(
+    `update public.refund_actions
+        set revoked_at = now(), revoked_by = $2, revoke_note = $3, money_returned = $4
+      where id = $1`,
+    [actionId, input.userId, input.note, input.moneyReturned],
+  );
+  return { status: 'done' };
+}
+
+export type RechargeBlock =
+  'not-found' | 'voided' | 'nothing' | 'withdrawn' | 'class-cancel';
+
+export const RECHARGE_BLOCK_MESSAGE: Record<Exclude<RechargeBlock, 'not-found'>, string> = {
+  voided: '這張已作廢',
+  nothing: '這堂沒有免，不用補收',
+  withdrawn: '已經退班，撤回救不回來；要回來上課請重新加人',
+  'class-cancel': '這堂是停課退的，請到停課名單改',
+};
+
+/** 補收指定堂：每堂金額改 0＋正明細（rechargeWaiverInTx），不刪列 */
+export async function rechargeSessionsInTx(
+  db: PoolClient,
+  input: {
+    orgId: string;
+    userId: string;
+    invoiceId: string;
+    enrollmentId: string;
+    sessionIds: readonly string[];
+    note: string;
+  },
+): Promise<{ status: 'done'; amount: number } | { status: 'blocked'; block: RechargeBlock }> {
+  const { orgId, invoiceId } = input;
+  const inv = await db.query<{ voided_at: string | null }>(
+    'select voided_at from public.invoices where id = $1 and org_id = $2 for update',
+    [invoiceId, orgId],
+  );
+  if (inv.rows.length === 0) return { status: 'blocked', block: 'not-found' };
+  if (inv.rows[0]!.voided_at) return { status: 'blocked', block: 'voided' };
+  await db.query('select 1 from public.enrollments where id = $1 and org_id = $2 for update', [
+    input.enrollmentId,
+    orgId,
+  ]);
+  const { rows } = await db.query<{
+    id: string;
+    source: string;
+    amount: number;
+    session_id: string | null;
+  }>(
+    `select id, source::text as source, amount, session_id from public.session_waivers
+      where org_id = $1::uuid and invoice_id = $2::uuid and enrollment_id = $3::uuid
+        and session_id = any($4::uuid[])
+      order by id for update`,
+    [orgId, invoiceId, input.enrollmentId, input.sessionIds],
+  );
+  if (rows.length !== new Set(input.sessionIds).size)
+    return { status: 'blocked', block: 'not-found' };
+  for (const w of rows) {
+    if (w.amount <= 0) return { status: 'blocked', block: 'nothing' };
+    if (w.source === 'withdrawal') return { status: 'blocked', block: 'withdrawn' };
+    // 停課退的（x2 #3472）：那期之後又收過款才放行並改停課名單的決定，接線在 #3472 加
+    if (w.source === 'class_cancel') return { status: 'blocked', block: 'class-cancel' };
+  }
+  let amount = 0;
+  for (const w of rows) {
+    amount += w.amount;
+    await rechargeWaiverInTx(db, { orgId, waiverId: w.id, by: input.userId, note: input.note });
+  }
+  return { status: 'done', amount };
+}
