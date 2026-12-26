@@ -112,7 +112,7 @@ export async function periodSessions(
  * 期繳常只先排第一個月；不補的話第二個月才插班的人會數成「4 堂中 0 堂」，開 0 元。
  *
  * 只補「最後一堂固定課的那個月」之後的月份：排過的月份缺的課是刻意不上（例如放假），不補。
- * 這期一堂都還沒排的不補（起點要晚於期初），照舊退回按天。只拿來數，不寫進資料庫；補到班結束日為止。
+ * 這期一堂都還沒排的不補（不在 `periodSessions` 的結果裡），照舊退回按天。只拿來數，不寫進資料庫；補到班結束日為止。
  * ponytail: 以月為單位。#3459 進 main 後改用它記的 `classes.sessions_through`，可以精確到哪一天
  */
 export async function billableSessions(
@@ -144,9 +144,8 @@ export async function billableSessions(
             and not exists (select 1 from public.schedule_changes ch
                              where ch.session_id = s.id and ch.change_type = 'creation')) r
        join public.schedules sc on sc.class_id = c.id
-      where c.org_id = $1::uuid and c.id = any($2::uuid[]) and r.fill_from <= r.fill_to
-        and r.fill_from > $4::date`,
-    [input.orgId, classIds, input.period.end, input.period.start],
+      where c.org_id = $1::uuid and c.id = any($2::uuid[]) and r.fill_from <= r.fill_to`,
+    [input.orgId, classIds, input.period.end],
   );
   for (const classId of classIds) {
     const slots = (rows as UnscheduledRow[]).filter((r) => r.class_id === classId);
