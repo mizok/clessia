@@ -4,6 +4,7 @@ import { DbUuidSchema } from '../lib/validation';
 
 import type { AppEnv } from '../index';
 import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
+import { loadNoCardDays } from '../lib/card-days';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { summariseSessions } from '../lib/session-summary';
 import { loadDailyAttendance } from '../lib/today-attendance';
@@ -125,6 +126,9 @@ async function absentByEvent(
   }>;
 }
 
+/** 「沒有刷卡資料」往前看幾天（含今天），同儀表板「未點名的課」那一列 */
+const NO_CARD_LOOKBACK_DAYS = 7;
+
 const app = new OpenAPIHono<AppEnv>();
 
 const PrimaryParentSchema = z
@@ -240,6 +244,10 @@ const WorkbenchTodaySchema = z
         /** 請了假卻有到班卡：幾點（#3256）；沒有卡 null */
         checkedInAt: z.string().nullable(),
       }),
+    ),
+    /** 日到班分校有課卻沒有任何人刷卡、出勤也還沒補的日子（#3281）：這天和前 7 天，新的在前 */
+    noCardDays: z.array(
+      z.object({ date: z.string(), campusId: z.string(), campusName: z.string() }),
     ),
   })
   .openapi('WorkbenchToday');
@@ -357,13 +365,20 @@ app.openapi(
       ...daily.expected.map((student) => student.studentId),
       ...absentByStudent.keys(),
     ];
-    const [primaryParents, lastContacts] =
+    const [[primaryParents, lastContacts], noCardDays] = await Promise.all([
       callIds.length > 0
-        ? await Promise.all([
+        ? Promise.all([
             primaryParentByStudent(pool, orgId, callIds),
             lastContactByStudent(pool, orgId, callIds, targetDate),
           ])
-        : [new Map(), new Map()];
+        : ([new Map(), new Map()] as const),
+      loadNoCardDays(pool, {
+        orgId,
+        campusIds,
+        from: addDaysToDateString(targetDate, -NO_CARD_LOOKBACK_DAYS),
+        to: targetDate,
+      }),
+    ]);
     const byStart = (a: string | null, b: string | null) =>
       (a ?? '99:99').localeCompare(b ?? '99:99');
     const absent = [...absentByStudent.values()]
@@ -394,7 +409,7 @@ app.openapi(
     const { arrived, onLeave } = daily;
 
     return c.json(
-      { date: targetDate, mode, sessions, rosters, expected, absent, arrived, onLeave },
+      { date: targetDate, mode, sessions, rosters, expected, absent, arrived, onLeave, noCardDays },
       200,
     );
   },

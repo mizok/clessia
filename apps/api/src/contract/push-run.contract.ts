@@ -28,6 +28,8 @@ const AUTH = 'BTBZMqHH6r4Tts7J_aSIgg';
 run('推播排程對真 Postgres（#1661）', () => {
   const pool = new Pool({ connectionString: DB });
   const today = getCurrentTaipeiDateString();
+  /** 固定中午：夜間不送（#3399），照真的時鐘跑的話晚上會紅 */
+  const noon = new Date(`${today}T12:00:00+08:00`);
   let orgId = '';
   let studentId = '';
   let mom = ''; // 跟學生有關係的家長帳號
@@ -44,6 +46,7 @@ run('推播排程對真 Postgres（#1661）', () => {
     runPush(pool, {
       orgIds: [orgId], // 共用 DB 裡還有 seed 的帳單：只跑自己建的 org
       today,
+      now: noon,
       batchSize: 10,
       push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: async (url) => {
@@ -259,6 +262,7 @@ run('推播排程對真 Postgres（#1661）', () => {
       return runPush(pool, {
         orgIds: [orgId], // 共用 DB 裡還有 seed 的帳單：只跑自己建的 org
         today,
+        now: noon,
         batchSize: 10,
         push: { vapid, subject: 'mailto:contract@example.invalid' },
         send: async (url) => {
@@ -282,6 +286,7 @@ run('推播排程對真 Postgres（#1661）', () => {
     await runPush(pool, {
       orgIds: [orgId],
       today,
+      now: noon,
       batchSize: 0,
       push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: async () => {
@@ -293,6 +298,7 @@ run('推播排程對真 Postgres（#1661）', () => {
     await runPush(pool, {
       orgIds: [orgId],
       today,
+      now: noon,
       batchSize: 10,
       push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: async (url) => {
@@ -321,6 +327,7 @@ run('推播排程對真 Postgres（#1661）', () => {
     void runPush(pool, {
       orgIds: [orgId], // 共用 DB 裡還有 seed 的帳單：只跑自己建的 org
       today,
+      now: noon,
       batchSize: 10,
       push: { vapid, subject: 'mailto:contract@example.invalid' },
       send: () => new Promise(() => undefined),

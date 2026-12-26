@@ -328,6 +328,14 @@ describe('sessionChipLabel', () => {
     });
 
     // #2863 甲：日到班沒蓋到的卡 → 上完才「沒到」；隨堂沒點名寫「未點名」（§6）
+    it('derived no_data：上完了寫「沒有刷卡資料」、不是紅字（#3281）', () => {
+      expect(label({ status: null, derived: 'no_data' }, at(9, 30))).toBe('上課中');
+      expect(rowStatus(record({ status: null, derived: 'no_data' }), at(12))).toEqual({
+        label: '沒有刷卡資料',
+        tone: 'muted',
+      });
+    });
+
     it('derived no_checkin：還沒上 → 上課中 → 沒到（紅字）', () => {
       expect(label({ status: null, derived: 'no_checkin' }, at(8, 30))).toBe('還沒上');
       expect(label({ status: null, derived: 'no_checkin' }, at(9, 30))).toBe('上課中');

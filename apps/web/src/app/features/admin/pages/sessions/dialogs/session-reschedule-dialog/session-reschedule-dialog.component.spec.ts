@@ -1,8 +1,10 @@
+import { format } from 'date-fns';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
+import { SystemClockService } from '@core/system-clock.service';
 import { SessionsService } from '@core/sessions.service';
 import { SessionRescheduleDialogComponent } from './session-reschedule-dialog.component';
 
@@ -104,6 +106,21 @@ describe('SessionRescheduleDialogComponent', () => {
     fixture.detectChanges();
   });
 
+  // R34（#3371）：台北 4/15 00:30，UTC 還是 4/14
+  it('台灣剛跨日：最早能選的是台灣的今天，不是裝置的昨天', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-04-14T16:30:00Z'));
+      TestBed.inject(SystemClockService)['ticker'].update((n) => n + 1); // 時鐘每秒才重算一次
+      const { minDate } = TestBed.createComponent(
+        SessionRescheduleDialogComponent,
+      ).componentInstance;
+      expect(format(minDate, 'yyyy-MM-dd')).toBe('2026-04-15');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('splits same-day sessions into campus and teacher context lists', () => {
     (
       component as unknown as {
@@ -111,7 +128,7 @@ describe('SessionRescheduleDialogComponent', () => {
       }
     ).form
       .get('newSessionDate')
-      ?.setValue(new Date('2026-03-23'));
+      ?.setValue(new Date('2026-03-23T00:00:00'));
 
     const campusSessions = (
       component as unknown as {

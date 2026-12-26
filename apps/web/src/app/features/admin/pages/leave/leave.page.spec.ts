@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import { provideRouter } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -27,6 +28,7 @@ import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/aud
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
 
 describe('LeavePage', () => {
+  let permissions: string[];
   const leaveServiceMock = {
     list: vi.fn((_params?: unknown) =>
       of({
@@ -103,9 +105,15 @@ describe('LeavePage', () => {
       },
     );
 
+    permissions = ['view_reports'];
     await TestBed.configureTestingModule({
       imports: [LeavePage],
       providers: [
+        // 真的 AuthService 一建構就讀登入狀態，假時鐘下 whenStable 等不到
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         provideRouter([]),
         { provide: StudentsService, useValue: studentsServiceMock },
         { provide: CoursesService, useValue: coursesServiceMock },
@@ -921,5 +929,19 @@ describe('LeavePage', () => {
       component['executeDelete'](activeRecord, 'truncate', '已結束', '');
       expect(ids()).toEqual(['leave-0', 'leave-1']);
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    permissions = [];
+    const f = TestBed.createComponent(LeavePage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).mobilePageMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

@@ -87,6 +87,8 @@ export interface WorkbenchToday {
   absent: WorkbenchAbsentStudent[];
   arrived: WorkbenchArrival[];
   onLeave: WorkbenchLeave[];
+  /** 日到班分校有課卻沒有任何人刷卡、出勤也還沒補的日子（#3281），新的在前 */
+  noCardDays: { date: string; campusId: string; campusName: string }[];
 }
 
 @Injectable({ providedIn: 'root' })

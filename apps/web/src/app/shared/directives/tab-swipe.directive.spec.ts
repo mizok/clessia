@@ -482,6 +482,25 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(router.navigateByUrl).not.toHaveBeenCalled();
     });
 
+    it('拖到一半旋轉（寬度變了）：預覽層收掉、main 歸位，放手不換頁；下一次滑用新寬度（#3433）', () => {
+      ptr('pointerdown', q('row'), 200, 300);
+      ptr('pointermove', q('row'), 120, 300);
+      // 寬度沒變的 resize（工具列收放）照樣跟手
+      window.dispatchEvent(new Event('resize'));
+      expect(main().style.transform).toBe('translate3d(-80px, 0, 0)');
+
+      main().getBoundingClientRect = () => ({ ...BOX, width: 844, right: 844 }) as DOMRect;
+      window.dispatchEvent(new Event('resize'));
+      expect(layer()).toBeNull();
+      expect(main().style.transform).toBe('');
+      ptr('pointerup', q('row'), 100, 300);
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+      ptr('pointerdown', q('row'), 200, 300);
+      ptr('pointermove', q('row'), 120, 300);
+      expect(layer()!.style.transform).toBe('translate3d(764px, 0, 0)');
+    });
+
     it('減少動態：不跟手、沒有預覽，放手直接換頁（不帶 pager 記號，VT 本來就 skip）', () => {
       reduce = true;
       ptr('pointerdown', q('row'), 200, 300);

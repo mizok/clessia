@@ -905,6 +905,22 @@ export class DashboardComponent implements TabLifecycle {
 
   protected readonly todoRows = computed<TodoRow[]>(() => {
     const rows: TodoRow[] = [];
+    const wb = this.workbench();
+    // 整間分校那天沒有人刷卡（#3281）：一校一天一列，去課表把那天的出勤補上
+    for (const d of wb && wb !== FAILED ? wb.noCardDays : []) {
+      rows.push({
+        key: 'noCards',
+        id: `noCards-${d.date}-${d.campusId}`,
+        bare: true,
+        label: `${monthDayWeek(d.date)} 沒有刷卡資料`,
+        sub: d.campusName,
+        unit: '',
+        value: 1,
+        action: '去補登',
+        routerLink: RoutesCatalog.ADMIN_ATTENDANCE.absolutePath,
+        queryParams: { dateFrom: d.date, dateTo: d.date },
+      });
+    }
     if (this.untakenVisible()) {
       const q = pendingAttendanceQuery(this.today(), UNTAKEN_LOOKBACK_DAYS);
       rows.push({
@@ -1021,6 +1037,7 @@ export class DashboardComponent implements TabLifecycle {
 
   protected retryTodo(key: TodoKey): void {
     ({
+      noCards: this.workbenchRefresh,
       untaken: this.untakenRefresh,
       unbilled: this.unbilledRefresh,
       monthRun: this.monthRunRefresh,

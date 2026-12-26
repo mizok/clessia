@@ -177,6 +177,7 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
 
   function seed(
     reviews: Array<Record<string, unknown>> = [],
+    extra: Record<string, Array<Record<string, unknown>>> = {},
     enrollment: Record<string, unknown> = {},
   ) {
     return createMultiOrgDb({
@@ -242,6 +243,7 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
         { staff_id: 'st-far', campus_id: 'campus-2' },
       ],
       notifications: [],
+      ...extra,
     });
   }
   const run = (db: ReturnType<typeof seed>) =>
@@ -262,13 +264,35 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
 
   it('最後一天只上到 17:00（退班當天不上了）：18:00 那堂不算他的，連續兩天不到門檻（#3277）', async () => {
     const last = { status: 'withdrawal', effective_to: '2026-10-14' };
-    const left = seed([], { ...last, last_day_until: '17:00:00' });
+    const left = seed([], {}, { ...last, last_day_until: '17:00:00' });
     await run(left);
     expect(left.rows('notifications')).toEqual([]);
 
-    const stayed = seed([], last);
+    const stayed = seed([], {}, last);
     await run(stayed);
     expect(stayed.rows('notifications')).toHaveLength(1);
+  });
+
+  // #3232：總管理者（`*`、沒有教職員資料）原本一則都收不到
+  it('總管理者沒有教職員列也收到；分校裡有財務權限的照收', async () => {
+    const db = seed([], {
+      staff: [{ id: 'st-fin', org_id: ORG, user_id: 'u-fin', status: 'active' }],
+      ba_user: [
+        { id: 'u-fin', orgId: ORG },
+        { id: 'u-owner', orgId: ORG },
+      ],
+      user_roles: [
+        { user_id: 'u-fin', role: 'admin', permissions: ['manage_finance'] },
+        { user_id: 'u-owner', role: 'admin', permissions: ['*'] },
+      ],
+    });
+    await run(db);
+    expect(
+      db
+        .rows('notifications')
+        .map((n) => n['user_id'])
+        .sort(),
+    ).toEqual(['u-fin', 'u-owner']);
   });
 
   it('那一段已經被「已處理」完整涵蓋：不發', async () => {

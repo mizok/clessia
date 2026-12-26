@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMultiOrgDb, withMaxRows } from '../test-utils/multi-org-db';
 import { notifyScheduleChange, retryParentNotice } from './notify-schedule';
@@ -12,7 +12,12 @@ import { notifyScheduleChange, retryParentNotice } from './notify-schedule';
 const A = 'org-a';
 const B = 'org-b';
 
-afterEach(() => vi.restoreAllMocks());
+// 種子的課在 10/20–10/27：停在那之前，課都還沒上
+beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-19T04:00:00Z') }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const seed = () =>
   createMultiOrgDb({
@@ -448,7 +453,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
     ]);
   });
 
-  it('role parent、kind schedule_change、去重鍵加 parent: 前綴、連家長課表、帶 sessionIds、不推播', async () => {
+  it('role parent、kind schedule_change、去重鍵加 parent: 前綴、連家長課表、帶 sessionIds、排進推播', async () => {
     const db = seedWithParents();
     await run(db);
     expect(
@@ -462,8 +467,8 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
         url: '/parent/schedule',
         sessionIds: ['ses-1', 'ses-2'],
       },
-      push_status: 'skipped',
-      push_error: 'KIND_PUSH_DISABLED',
+      push_status: 'pending',
+      push_error: null,
     });
   });
 
@@ -763,7 +768,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       expect(studentSent(db).map((n) => n['user_id'])).toEqual(['u-st']);
     });
 
-    it('role student、去重鍵 student: 前綴、內文不寫名字、連課表、不推播', async () => {
+    it('role student、去重鍵 student: 前綴、內文不寫名字、連課表、排進推播', async () => {
       const db = seedWithStudents();
       await run(db);
       expect(studentSent(db)[0]).toMatchObject({
@@ -776,7 +781,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
           url: '/parent/schedule',
           sessionIds: ['ses-1', 'ses-2'],
         },
-        push_status: 'skipped',
+        push_status: 'pending',
       });
     });
 

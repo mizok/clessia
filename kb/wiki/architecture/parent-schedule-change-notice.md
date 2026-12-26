@@ -1,6 +1,6 @@
 ---
 title: 課務異動通知發給該班家長
-summary: 課務異動存檔時，接在 notifyScheduleChange 後面多寫一批 role=parent 的個人通知（不是公告）；收件人＝那幾堂當天在籍學生的家長，一批一班一位家長一則，v1 不推播；用班級 id 查在籍，因為背景工作裡請求的 pg pool 已經關了。
+summary: 課務異動存檔時，接在 notifyScheduleChange 後面多寫一批 role=parent 的個人通知（不是公告）；收件人＝那幾堂當天在籍學生的家長，一批一班一位家長一則，會推播；用班級 id 查在籍，因為背景工作裡請求的 pg pool 已經關了。
 category: architecture
 tags: [architecture, notifications, schedule-changes, parent]
 status: active
@@ -21,8 +21,8 @@ updated: 2026-10-23
   家長要本 org、`status = 'active'`、有帳號。做異動的人自己不收。
 - **一批一班一位家長一則**：去重鍵 `schedule_change:parent:{batch}:{classId}`（跟老師、管理員分開）。
   同一位家長兩個孩子在同班 → 一則，內文列兩個名字。
-- **v1 不推播**：寫成 `push_status = 'skipped'`、`push_error = 'KIND_PUSH_DISABLED'`，推播排程不會撿；
-  通知中心照樣看得到。推播排程本來只在台北 09–11 點跑，晚上的停課要隔天才推得到 —— 要推另開單。
+- **會跳到手機、不能關**（R46，#3399）：寫成 `pending`，每分鐘那條排程送出；換老師、代課與已上完的課寫成 `skipped`。
+  夜間規則見 [[specs/parent/notifications]]。停權日起的課不發給停權的學生與家長。
 - `payload.sessionIds`：給「原本／改為」展開用（即時從 `schedule_changes` 算，展開時要用 `childDb`
   確認是自己孩子在籍的班，payload 不當授權依據）。
 - 原因只給停課（#46）。

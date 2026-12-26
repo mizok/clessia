@@ -1,4 +1,8 @@
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import { AuthService } from '@core/auth.service';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import {
@@ -87,6 +91,8 @@ import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/c
   templateUrl: './leave.page.html',
 })
 export class LeavePage implements OnInit {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   /** 主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '登記請假', icon: 'pi pi-plus' };
@@ -94,7 +100,9 @@ export class LeavePage implements OnInit {
   /** 手機（<640）工具列的 ⋯（#3157、#3204）：批次請假、操作紀錄折進來；桌機它們在標頭 */
   protected readonly mobilePageMenuItems: MenuItem[] = [
     { label: '批次請假', icon: 'pi pi-users', command: () => this.openBatchDialog() },
-    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
   ];
 
   /** 列尾 ⋯（只在 <640 出現，#3157）：編輯要重挑堂次，手機收進來；全頁一份，打開時依那一列重算 */

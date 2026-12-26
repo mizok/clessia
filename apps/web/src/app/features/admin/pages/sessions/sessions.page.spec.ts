@@ -1,3 +1,5 @@
+import { SystemClockService } from '@core/system-clock.service';
+import { AuthService } from '@core/auth.service';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
@@ -113,7 +115,7 @@ describe('SessionsPage', () => {
     ),
   };
 
-  // 元件的預設日期範圍是 startOfMonth(new Date()) ~ endOfMonth(new Date())，而本檔所有 fixture
+  // 元件的預設日期範圍是台灣時間的這個月，而本檔所有 fixture
   // 都是 2026-04。不凍結時鐘的話，這支測試只有 2026 年 4 月會通過。
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] }); // 只假造 Date，setTimeout 保持真實，否則 whenStable 會卡住
@@ -184,6 +186,7 @@ describe('SessionsPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(SessionsPage);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('page', {
@@ -226,6 +229,39 @@ describe('SessionsPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  // R34（#3371）：台北 4/15 00:30，UTC 還是 4/14 —— 「今天」要看台灣，不看裝置
+  it('台灣剛跨日：開在台灣的今天、今天的課能點名、明天的不能；現在線是台灣的時刻', async () => {
+    vi.setSystemTime(new Date('2026-04-14T16:30:00Z'));
+    TestBed.inject(SystemClockService)['ticker'].update((n) => n + 1); // 時鐘每秒才重算一次
+    sessionsServiceMock.list.mockClear();
+    const late = TestBed.createComponent(SessionsPage);
+    late.componentRef.setInput('page', { label: 'Test', absolutePath: '' });
+    await late.whenStable();
+    expect(sessionsServiceMock.list).toHaveBeenCalledWith(
+      expect.objectContaining({ from: '2026-04-15' }),
+    );
+    const c = late.componentInstance as unknown as {
+      now: () => Date;
+      dayName: () => string;
+      contextSession: { set: (value: Session) => void };
+      contextMenuItems: () => Array<{ label?: string; disabled?: boolean }>;
+    };
+    expect(c.dayName()).toBe('今天');
+    expect([c.now().getHours(), c.now().getMinutes()]).toEqual([0, 30]);
+    const locked = (sessionDate: string) => {
+      c.contextSession.set({
+        id: 's',
+        sessionDate,
+        startTime: '09:00',
+        endTime: '10:00',
+        status: 'scheduled',
+        eventId: 'ev',
+      } as unknown as Session);
+      return c.contextMenuItems().find((i) => i.label === '管理出勤狀況')?.disabled;
+    };
+    expect([locked('2026-04-15'), locked('2026-04-16')]).toEqual([false, true]);
   });
 
   it('openAssignSingle should open assign dialog without calling API immediately', () => {
@@ -1093,6 +1129,7 @@ describe('SessionsPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     const localFixture = TestBed.createComponent(SessionsPage);
     localFixture.componentRef.setInput('page', {
       label: 'Test',
@@ -1162,7 +1199,7 @@ describe('SessionsPage', () => {
       component as unknown as {
         listDateRange: { set: (value: Date[]) => void };
       }
-    ).listDateRange.set([new Date('2026-03-01'), new Date('2026-03-10')]);
+    ).listDateRange.set([parseISO('2026-03-01'), parseISO('2026-03-10')]);
     (
       component as unknown as {
         listDateRangeModified: { set: (value: boolean) => void };
@@ -1331,7 +1368,7 @@ describe('SessionsPage', () => {
       component as unknown as {
         listDateRange: { set: (value: Date[]) => void };
       }
-    ).listDateRange.set([new Date('2026-03-09'), new Date('2026-03-16')]);
+    ).listDateRange.set([parseISO('2026-03-09'), parseISO('2026-03-16')]);
 
     (
       component as unknown as {
@@ -1366,7 +1403,7 @@ describe('SessionsPage', () => {
       component as unknown as {
         listDateRange: { set: (value: Date[]) => void };
       }
-    ).listDateRange.set([new Date('2026-03-16'), new Date('2026-07-02')]);
+    ).listDateRange.set([parseISO('2026-03-16'), parseISO('2026-07-02')]);
 
     (
       component as unknown as {
@@ -2253,6 +2290,7 @@ describe('SessionsPage', () => {
       const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => undefined);
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
+      TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
       fixture = TestBed.createComponent(SessionsPage);
       fixture.componentRef.setInput('page', {
         label: 'Test',
@@ -2337,6 +2375,7 @@ describe('SessionsPage', () => {
           { provide: EnrollmentsService, useValue: enrollmentsServiceMock },
         ],
       }).compileComponents();
+      TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
       const f = TestBed.createComponent(SessionsPage);
       f.componentRef.setInput('page', {
         label: 'Test',
@@ -3626,5 +3665,19 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(h1().querySelectorAll('br').length).toBe(0);
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(SessionsPage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).moreMenuItems() as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });

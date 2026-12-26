@@ -38,6 +38,7 @@ import type {
   BatchAssignConflict,
 } from '../domain/session-assignment/session-assignment.types';
 import { waitUntilFrom } from '../lib/wait-until';
+import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
 import { batchSetClassesActive } from '../lib/class-batch-active';
@@ -1925,6 +1926,8 @@ app.openapi(
         .single();
       newSchedule = data ? mapSchedule(data as Record<string, unknown>) : null;
 
+      await queueLeavesOnSessions(c, result.createdIds); // 重產的堂可能落在假裡（#3307）
+
       logAudit(
         supabase,
         {
@@ -2475,6 +2478,12 @@ app.openapi(
       (row) => row.assignment_status === 'unassigned',
     ).length;
     const raceConditionSkipped = plan.toInsert.length - insertedRows.length;
+
+    // 產生課堂不發課務異動，但可能落在已經請好的假裡（#3307）
+    await queueLeavesOnSessions(
+      c,
+      insertedRows.map((row) => row.id as string),
+    );
 
     logAudit(
       supabase,
@@ -3027,9 +3036,7 @@ app.openapi(
     const skipped = conflicts.length + missingCount;
 
     if (!dryRun && updated > 0) {
-      const targetSessionDateMap = new Map(
-        targetSessions.map((session) => [session.id, session.session_date]),
-      );
+      const before = new Map(targetSessions.map((session) => [session.id, session]));
 
       const actorName = await loadDisplayName(supabase, orgId, userId);
 
@@ -3051,7 +3058,11 @@ app.openapi(
             operation_source: 'batch',
             batch_id: batchId,
             change_type: 'reschedule',
-            new_session_date: targetSessionDateMap.get(sessionId) ?? null,
+            // 原時段：家長課表寫「從幾點改來」、夜間要不要照推都靠它（#3399）
+            original_session_date: before.get(sessionId)?.session_date ?? null,
+            original_start_time: before.get(sessionId)?.start_time ?? null,
+            original_end_time: before.get(sessionId)?.end_time ?? null,
+            new_session_date: before.get(sessionId)?.session_date ?? null,
             new_start_time: newStartTime,
             new_end_time: newEndTime,
             reason: '批次改時間',

@@ -3,7 +3,10 @@ import { AuthService } from '@core/auth.service';
 import { Router, RouterLink } from '@angular/router';
 import { TabsModule } from 'primeng/tabs';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import {
   Component,
   DestroyRef,
@@ -185,6 +188,8 @@ const BILLING_GUIDE: readonly GuideCard[] = [
   templateUrl: './fee-templates.component.html',
 })
 export class FeeTemplatesComponent implements OnInit {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   readonly page = input.required<RouteObj>();
   /** `?tab=periods` 直連收費期間分頁（報名、建期的提示連這裡）；其他值或沒帶＝價目表 */
   readonly tab = input<string | undefined>();
@@ -373,7 +378,9 @@ export class FeeTemplatesComponent implements OnInit {
   protected readonly mobileMenuItems: MenuItem[] = [
     { label: '新增價目表', icon: 'pi pi-plus', command: () => this.openTemplateDialog() },
     { label: '新增期制', icon: 'pi pi-plus', command: () => this.openCalendarDialog() },
-    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
   ];
 
   protected readonly actionMenuItems = computed<MenuItem[]>(() => {

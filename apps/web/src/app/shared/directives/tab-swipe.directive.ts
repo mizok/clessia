@@ -65,6 +65,7 @@ interface TabItem {
     '(pointermove)': 'move($event)',
     '(pointerup)': 'end($event)',
     '(pointercancel)': 'cancel($event)',
+    '(window:resize)': 'resized()',
   },
 })
 export class TabSwipeDirective {
@@ -161,6 +162,14 @@ export class TabSwipeDirective {
     this.from = null;
     this.dropFrame();
     this.rebound();
+  }
+
+  /** 拖到一半旋轉（#3433）：起手量的框是舊寬度，預覽層與釘住的停靠列都對不上了 —— 不接著拖，直接歸位 */
+  protected resized(): void {
+    if (!this.from || this.host.getBoundingClientRect().width === this.box?.width) return;
+    this.from = null;
+    this.dropFrame();
+    this.settle();
   }
 
   /**

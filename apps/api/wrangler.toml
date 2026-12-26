@@ -133,8 +133,9 @@ id = "3ed039ca0967497e81e9262cb4a367a4"
 
 # ── 推播排程（#1661）────────────────────────────────────────────────────────
 # Cron 是 UTC：01:00–02:50 UTC = 台北 09:00–10:50，每 10 分鐘一次、一天 12 次（#1626 Q4）。
+# 第二條每分鐘一次，只送出排隊中的推播（#3399：停課、調課要馬上跳）；字串要跟 src/lib/push-policy.ts 的 SEND_ONLY_CRON 一致。
 # 直接寫在 env.production 底下，不賭頂層會不會繼承。
 # **沒設 CRON_SECRET 時 scheduled() 什麼都不做**（src/index.ts），所以先掛上也無害。
-# 免費方案每帳號 5 個 Cron Trigger，這裡用 1 個。
+# 免費方案每帳號 5 個 Cron Trigger，這裡用 2 個。
 [env.production.triggers]
-crons = ["*/10 1-2 * * *"]
+crons = ["*/10 1-2 * * *", "* * * * *"]

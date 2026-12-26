@@ -13,6 +13,8 @@ import { getCurrentTaipeiDateString } from '../lib/taipei-date';
  * 唯一的門是 `CRON_SECRET`：沒設 → 404（這份部署沒開排程，跟 PUBLIC_ORG_SLUG 同一個慣例），
  * 帶錯 → 401。它不收任何「推給誰」的參數 —— 密鑰外洩能做的也只有提早觸發今天本來就要送的提醒，
  * 而且被去重鍵擋住。
+ *
+ * `?only=send`：只送出已經在排隊的（#3399，每分鐘一次）；不帶＝早上那幾輪，連提醒與摘要一起排入。
  */
 
 const enc = new TextEncoder();
@@ -61,6 +63,7 @@ app.post('/run', async (c) => {
       // ponytail: 校準旋鈕。免費方案用預設 10（#1657 實測）；自架或升級後可以調大
       batchSize: Number(env.PUSH_BATCH_SIZE) || DEFAULT_PUSH_BATCH_SIZE,
       push,
+      sendOnly: c.req.query('only') === 'send',
     });
     console.log('[push] run', JSON.stringify(result));
     return c.json(result, 200);

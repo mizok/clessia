@@ -20,7 +20,7 @@ import { createServiceClientFromEnv } from '../lib/supabase';
  * - 甲、乙兩個孩子都在籍；家長 A 同時是兩個孩子的家長 → **一位孩子一則**（兩則）
  * - 家長 B 是甲的家長但 status inactive → 不收
  * - 甲有自己的帳號、啟用 → 本人一則（role student）
- * - 丙在籍，家長 C 把「聯絡簿發布」關掉 → 不寫
+ * - 丙在籍，家長 C 把「聯絡簿發布」關掉 → 照寫，只是手機不跳（R46，#3399；送不送由 parent-push-matrix 契約守）
  * - 丁的報名在那天之前就結束、戊的報名作廢 → 他們的家長 D、E 不收
  */
 const DB = process.env['DATABASE_URL'];
@@ -196,29 +196,31 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
       [fx.orgId],
     );
 
-  it('收件人：A 一位孩子一則（甲、乙），甲本人一則；B 停用、C 關掉、D 已結束、E 作廢都不收', async () => {
-    // #2924 T1：回「通知了幾位」——A 兩個孩子算一位，加甲本人＝2
-    expect(await publish()).toBe(2);
+  it('收件人：A 一位孩子一則（甲、乙），甲本人一則；C 關掉推播照收；B 停用、D 已結束、E 作廢都不收', async () => {
+    // #2924 T1：回「通知了幾位」——A 兩個孩子算一位，加 C、甲本人＝3
+    expect(await publish()).toBe(3);
     const got = await notes();
     const who = Object.fromEntries(Object.entries(fx.users).map(([k, v]) => [v, k]));
     expect(got.map((n) => [who[n.user_id], n.role])).toEqual(
       expect.arrayContaining([
         ['A', 'parent'],
         ['A', 'parent'],
+        ['C', 'parent'],
         ['self', 'student'],
       ]),
     );
-    expect(got).toHaveLength(3);
+    expect(got).toHaveLength(4);
     const keys = got.map((n) => n.dedupe_key).sort();
     expect(keys).toEqual(
       [
         `contact_book_published:parent:${fx.classId}:${DATE}:${fx.kids.甲}`,
         `contact_book_published:parent:${fx.classId}:${DATE}:${fx.kids.乙}`,
+        `contact_book_published:parent:${fx.classId}:${DATE}:${fx.kids.丙}`,
         `contact_book_published:student:${fx.classId}:${DATE}`,
       ].sort(),
     );
-    // v1 不推播；文案與連結
-    expect(got.every((n) => n.push_status === 'skipped')).toBe(true);
+    // 排進推播；文案與連結
+    expect(got.every((n) => n.push_status === 'pending')).toBe(true);
     const forKid = got.find((n) => n.dedupe_key.endsWith(fx.kids.乙))!;
     expect(forKid.payload).toEqual({
       // #2924 P2：家長那則標題就帶孩子名
@@ -231,7 +233,7 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
 
   it('同一班同一天再跑一次：不重複（去重鍵）', async () => {
     await publish();
-    expect(await notes()).toHaveLength(3);
+    expect(await notes()).toHaveLength(4);
   });
 
   it('發布的人自己不收（老師剛好也是家長）', async () => {
@@ -246,7 +248,9 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
       date: DATE,
       homework: '習作 p.12–13',
     });
-    expect((await notes()).map((n) => n.user_id)).toEqual([fx.users.self]);
+    expect((await notes()).map((n) => n.user_id).sort()).toEqual(
+      [fx.users.C, fx.users.self].sort(),
+    );
   });
 
   // ── 審核突變補強（#2914 二讀）──
@@ -270,7 +274,7 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
     try {
       await publish();
       expect(await studentNotes()).toEqual([]);
-      expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(2);
+      expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(3);
     } finally {
       await q('update students set is_active = true, account_active = true where id = $1', [
         fx.kids.甲,
@@ -289,32 +293,9 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
       homework: '習作 p.12–13',
     });
     expect(await studentNotes()).toEqual([]);
-    expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(2);
+    expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(3);
   });
 
-  it('偏好分角色：學生本人關掉（role student）→ 本人不收；家長 A 不受影響', async () => {
-    await reset();
-    await q(
-      `insert into notification_preferences (user_id, org_id, role, kind, enabled)
-       values ($1, $2, 'student', 'contact_book_published', false)`,
-      [fx.users.self, fx.orgId],
-    );
-    // 同一個帳號的 parent 偏好關掉，不影響他以學生身分收（反向：偏好不能跨角色套）
-    await q(
-      `insert into notification_preferences (user_id, org_id, role, kind, enabled)
-       values ($1, $2, 'student', 'contact_book_published', false)`,
-      [fx.users.A, fx.orgId],
-    );
-    try {
-      await publish();
-      expect(await studentNotes()).toEqual([]);
-      expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(2);
-    } finally {
-      await q("delete from notification_preferences where org_id = $1 and role = 'student'", [
-        fx.orgId,
-      ]);
-    }
-  });
   it('發布路由：發一則有作業安排的日誌 → 家長與學生收到的通知內文就是那段作業（#3353 N9）', async () => {
     // 換一天，不跟上面幾則的去重鍵撞；發布的人是不收通知的家長 D
     const day = '2026-12-09';
@@ -336,9 +317,9 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
     );
     expect(res.status).toBe(200);
     const got = (await notes()).filter((n) => n.dedupe_key.includes(`:${day}`));
-    // A 一位孩子一則（甲、乙）＋甲本人；B 停用、C 關掉、D 是發布的人
-    expect(got.map((n) => n.role).sort()).toEqual(['parent', 'parent', 'student']);
-    expect(got.map((n) => n.payload.body)).toEqual([homework, homework, homework]);
+    // A 一位孩子一則（甲、乙）、C 一則＋甲本人；B 停用、D 是發布的人
+    expect(got.map((n) => n.role).sort()).toEqual(['parent', 'parent', 'parent', 'student']);
+    expect(got.map((n) => n.payload.body)).toEqual([homework, homework, homework, homework]);
     expect(got.some((n) => String(n.payload.body).includes('內部'))).toBe(false);
   });
 });

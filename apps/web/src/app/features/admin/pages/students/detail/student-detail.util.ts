@@ -93,7 +93,7 @@ export function attendanceMonths<T extends Dated>(
   }
   return [...byMonth].map(([key, ds]) => {
     const m = Number(key.slice(5, 7));
-    const summary = (['came', 'absent', 'untaken', 'on_leave', 'cancelled'] as const)
+    const summary = (['came', 'absent', 'untaken', 'no_data', 'on_leave', 'cancelled'] as const)
       .map((s) => ({ s, n: ds.filter((d) => d.state === s && !d.trial).length }))
       .filter((x) => x.n > 0)
       .map((x) => ({ text: `${ATTENDANCE_CELL_LABELS[x.s]} ${x.n}`, absent: x.s === 'absent' }));
@@ -135,6 +135,7 @@ export const ATTENDANCE_CELL_LABELS = {
   came: '到',
   absent: '沒到',
   untaken: '未點名',
+  no_data: '無資料',
   unconfirmed: '未確認',
   on_leave: '請假',
   cancelled: '停課',
@@ -144,6 +145,7 @@ export const ATTENDANCE_STATE_LABELS = {
   came: '到班',
   absent: '沒到',
   untaken: '未點名',
+  no_data: '沒有刷卡資料',
   unconfirmed: '未確認',
   on_leave: '請假',
   cancelled: '停課',

@@ -75,15 +75,18 @@
       <!-- 「⋯」（#3108 擁有者 12-18）：發卡並列印、匯入、操作紀錄收在這裡，灰帶只留「新增學生」一顆主要的。
            手機的入口在搜尋那一行（上面那顆）；底部欄只有新增學生 -->
       <app-popup-menu #pageMenu [model]="pageMenuItems()" />
-      <p-button
-        class="max-[640.02px]:hidden"
-        icon="pi pi-ellipsis-h"
-        severity="secondary"
-        [outlined]="true"
-        ariaLabel="更多動作"
-        data-testid="students-page-menu"
-        (onClick)="pageMenu.toggle($event)"
-      />
+      <!-- 桌機一項都沒有時不放（「新增學生」那項只在手機，#3394） -->
+      @if (hasDesktopMenu()) {
+        <p-button
+          class="max-[640.02px]:hidden"
+          icon="pi pi-ellipsis-h"
+          severity="secondary"
+          [outlined]="true"
+          ariaLabel="更多動作"
+          data-testid="students-page-menu"
+          (onClick)="pageMenu.toggle($event)"
+        />
+      }
     </app-page-actions>
   </app-filter-bar>
 </div>

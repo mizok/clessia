@@ -65,19 +65,26 @@ SELECT o.id AS org_id,
 FROM organizations o
 WHERE ($2::uuid[] IS NULL OR o.id = ANY($2))`;
 
-/** 本 org、active、有 admin 角色的教職員；角色與權限是 user_roles 各列的聯集（同 middleware/auth.ts） */
+/**
+ * 本 org 有 admin 角色的人（#3232：**不依賴教職員列**，總管理者沒有教職員資料也算）。同 `adminsForCampuses`：
+ * 本機構的人＝`ba_user."orgId"` 是本機構，或在本機構有教職員列；有教職員列就要有 active 的（#1846）；
+ * 權限取 admin 那一列；分校指派取本機構的教職員列
+ */
 export const RECIPIENTS_SQL = `
-SELECT st.org_id, st.user_id,
-       array_agg(DISTINCT ur.role::text) AS roles,
-       COALESCE((SELECT array_agg(p) FROM user_roles u2
-                 CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(u2.permissions, '[]'::jsonb)) AS p
-                 WHERE u2.user_id = st.user_id), '{}') AS permissions,
-       COALESCE((SELECT array_agg(sc.campus_id) FROM staff_campuses sc WHERE sc.staff_id = st.id), '{}') AS campus_ids
-FROM staff st
-JOIN user_roles ur ON ur.user_id = st.user_id
-WHERE st.status = 'active' AND st.org_id = ANY($1)
-GROUP BY st.org_id, st.id, st.user_id
-HAVING bool_or(ur.role = 'admin')`;
+WITH members AS (
+  SELECT u.id AS user_id, u."orgId" AS org_id FROM ba_user u WHERE u."orgId" = ANY($1)
+  UNION
+  SELECT st.user_id, st.org_id FROM staff st WHERE st.org_id = ANY($1)
+)
+SELECT m.org_id, m.user_id,
+       ARRAY['admin'] AS roles,
+       COALESCE((SELECT array_agg(p) FROM jsonb_array_elements_text(COALESCE(ur.permissions, '[]'::jsonb)) AS p), '{}') AS permissions,
+       COALESCE((SELECT array_agg(sc.campus_id) FROM staff st JOIN staff_campuses sc ON sc.staff_id = st.id
+                 WHERE st.user_id = m.user_id AND st.org_id = m.org_id), '{}') AS campus_ids
+FROM members m
+JOIN user_roles ur ON ur.user_id = m.user_id AND ur.role = 'admin'
+WHERE NOT EXISTS (SELECT 1 FROM staff st WHERE st.user_id = m.user_id AND st.org_id = m.org_id)
+   OR EXISTS (SELECT 1 FROM staff st WHERE st.user_id = m.user_id AND st.org_id = m.org_id AND st.status = 'active')`;
 
 /**
  * 逾期候選：未作廢、過了到期日（`isOverdueOn`）。未繳清在 JS 判（`deriveInvoiceStatus`）。

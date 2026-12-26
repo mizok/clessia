@@ -27,6 +27,10 @@ import { DOCUMENT } from '@angular/common';
  * 之後也不一定再發一次 → --window-height 停在舊方向：殼層（flex 欄，吃這個變數）跟貼底的 fixed 元件
  * （B5 行動列、批次列，吃 fixed 的包含區塊）一個照舊一個照新，底部列錯位。量尺就是 fixed 元件的包含區塊，
  * 兩邊必然一致；ResizeObserver 在版面算完之後才通知，不吃事件時序。量尺量不到（還沒排版、jsdom）才退回 inner*。
+ *
+ * **根元素不該捲，被捲走就歸零**（#3433）。捲的是殼層裡的 main，`html`／`body` 是 overflow: hidden ——
+ * 但那只擋手勢，系統自己照樣捲得動。主畫面 app 轉回直向時 index.html 的 `standalone-fill` 會把 html 撐得比視窗高，
+ * 那段時間根一被捲，整個畫面往上跑：頂欄被切掉、底部列下面多一塊空白。
  */
 @Directive({
   selector: '[appWindowSize]',
@@ -59,6 +63,14 @@ export class WindowSizeDirective implements OnInit {
     }
     this.updateSize();
     if (!window) return;
+
+    // 系統捲根元素不一定跟 resize 同時（#3433）。輸入欄有焦點時不動：鍵盤升起途中 iOS 就是靠捲根把欄位讓出來
+    const onRootScroll = () => {
+      if (!this.document.activeElement?.matches('input, textarea, select, [contenteditable]'))
+        this.resetRootScroll();
+    };
+    window.addEventListener('scroll', onRootScroll);
+    this.destroyRef.onDestroy(() => window.removeEventListener('scroll', onRootScroll));
 
     // 回到前景重量（#2033，使用者 iPhone 實機）：主畫面 PWA 跳到 Safari（LINE 登入）再回來，
     // iOS 在背景期間改了視窗高，回到前景**不一定發 resize** → --window-height 停在舊值，底部空一塊白。
@@ -113,6 +125,19 @@ export class WindowSizeDirective implements OnInit {
     if (Number.isFinite(height) && height > 0)
       root.style.setProperty(this.heightVar(), `${height}px`);
     this.updateKeyboardInset();
+    this.resetRootScroll();
+  }
+
+  /**
+   * 根元素捲走了就捲回頂端。鍵盤開著時不動（iOS 靠它讓出輸入欄），收起時 visual viewport 會再發 resize。
+   * 這裡不看 --keyboard-inset：它扣掉了 offsetTop，iOS 捲到底時鍵盤開著也可能是 0
+   */
+  private resetRootScroll() {
+    const window = this.document.defaultView;
+    if (!window) return;
+    const vv = window.visualViewport;
+    if (vv && window.innerHeight - vv.height > 100) return;
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
   }
 
   private updateKeyboardInset() {

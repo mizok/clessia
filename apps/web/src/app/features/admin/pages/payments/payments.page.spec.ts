@@ -198,6 +198,7 @@ describe('PaymentsPage', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(AuthService)['_permissions'].set(['view_reports']); // 看得到操作紀錄（#3394）
     fixture = TestBed.createComponent(PaymentsPage);
     fixture.componentRef.setInput('page', { label: '繳費紀錄' });
     for (const [key, value] of Object.entries(inputs)) fixture.componentRef.setInput(key, value);
@@ -3333,5 +3334,19 @@ describe('PaymentsPage', () => {
       expect(billingRuns.preview.mock.calls.every((c) => c[1] === 'c8')).toBe(true);
       open.mockRestore();
     });
+  });
+
+  it('沒有權限看操作紀錄：工具列沒有那顆鈕，⋯ 裡也沒有（#3394）', () => {
+    TestBed.inject(AuthService)['_permissions'].set([]);
+    const f = TestBed.createComponent(PaymentsPage);
+    f.componentRef.setInput('page', { label: 'Test', relativePath: '', absolutePath: '' });
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="audit-log-button"]')).toBe(
+      null,
+    );
+    const items = (f.componentInstance as any).pageMenuItems as { label?: string }[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map((i) => i.label)).not.toContain('操作紀錄');
+    f.destroy();
   });
 });
