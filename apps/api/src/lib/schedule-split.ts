@@ -56,6 +56,8 @@ export type ScheduleSplitOutcome =
       readonly newScheduleId: string;
       readonly removedCount: number;
       readonly createdCount: number;
+      /** 重產出來的課堂（補發請假通知用，#3307）；dryRun 時已回滾 */
+      readonly createdIds: readonly string[];
       readonly kept: KeptSession[];
     };
 
@@ -195,7 +197,7 @@ export async function splitSchedule(
       }
 
       // 重產到舊段最後一堂為止：原本排到哪天，新段就接到哪天；舊段一堂都沒產生過就不替使用者產
-      let createdCount = 0;
+      let createdIds: string[] = [];
       const horizon = affected.at(-1)?.session_date;
       if (horizon && removable.length > 0) {
         const { rows: existing } = await db.query<{ session_date: string; start_time: string }>(
@@ -227,12 +229,13 @@ export async function splitSchedule(
         if (plan.toInsert.length > 0) {
           const col = <K extends keyof (typeof plan.toInsert)[number]>(k: K) =>
             plan.toInsert.map((r) => r[k]);
-          const { rowCount } = await db.query(
+          const { rows: created } = await db.query<{ id: string }>(
             `INSERT INTO sessions (org_id, class_id, schedule_id, session_date, start_time, end_time,
                                    teacher_id, created_by, status, assignment_status)
              SELECT $1, $2, $3, d, st, et, $4, $5, 'scheduled', $6::session_assignment_status
              FROM unnest($7::date[], $8::time[], $9::time[]) AS t(d, st, et)
-             ON CONFLICT (class_id, session_date, start_time) DO NOTHING`,
+             ON CONFLICT (class_id, session_date, start_time) DO NOTHING
+             RETURNING id`,
             [
               orgId,
               classId,
@@ -245,7 +248,7 @@ export async function splitSchedule(
               col('end_time'),
             ],
           );
-          createdCount = rowCount ?? 0;
+          createdIds = created.map((r) => r.id);
         }
       }
 
@@ -254,7 +257,8 @@ export async function splitSchedule(
         dryRun: input.dryRun,
         newScheduleId,
         removedCount: removable.length,
-        createdCount,
+        createdCount: createdIds.length,
+        createdIds,
         kept,
       } as const;
       if (input.dryRun) throw new DryRunRollback(outcome);

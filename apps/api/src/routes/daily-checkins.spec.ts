@@ -1,8 +1,15 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 
+import { queueArrivalCancel } from '../lib/notify-arrival';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import dailyCheckinsApp from './daily-checkins';
+
+// 到班通知的更正（#3276）：只看路由有沒有每張卡各排一次，實際行為照舊
+vi.mock('../lib/notify-arrival', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/notify-arrival')>();
+  return { ...actual, queueArrivalCancel: vi.fn(actual.queueArrivalCancel) };
+});
 
 /**
  * 掃碼是**自動寫入**：機器讀到一張卡，就替該學生當天所有課程記一筆 `present`。
@@ -806,6 +813,17 @@ describe('DELETE /api/daily-checkins/:id', () => {
     // 稽核在背景寫
     await vi.waitFor(() => expect(audits).toHaveLength(1));
     expect(audits[0]!.details).toMatchObject({ cardsRemoved: 2 });
+  });
+
+  // #3276：每一張被刪的卡各自補一則更正，分校用那張卡自己的
+  it('同一天兩張卡 → 每張卡各排一則到班更正，帶各自的分校', async () => {
+    vi.mocked(queueArrivalCancel).mockClear();
+    await cancel({ eventDate: today, otherCards: [{ id: 'checkin-2', campus_id: 'campus-b' }] });
+
+    expect(vi.mocked(queueArrivalCancel).mock.calls.map(([, card]) => card)).toEqual([
+      { studentId: 'stu-1', checkinDate: today, campusId: 'campus-b' },
+      { studentId: 'stu-1', checkinDate: today, campusId: null },
+    ]);
   });
 
   it('讀當天其他卡失敗 → 500，一張都不刪（只刪一張會留下「還是到」的半套）', async () => {

@@ -1,6 +1,8 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { AuthService } from '@core/auth.service';
 
 import { AuditLogButtonComponent } from './audit-log-button.component';
 
@@ -13,6 +15,26 @@ class HostComponent {
 }
 
 describe('AuditLogButtonComponent（#2006）', () => {
+  let permissions: string[];
+  beforeEach(() => {
+    permissions = ['view_reports'];
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
+      ],
+    });
+  });
+
+  it('沒有權限看操作紀錄（API 要 view_reports）就不渲染鈕（#3394）', () => {
+    permissions = ['basic_operations'];
+    const f = TestBed.createComponent(HostComponent);
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('button')).toBeNull();
+  });
+
   it('時鐘圖示鈕，名稱是「操作紀錄」；點了送出 opened', () => {
     const f = TestBed.createComponent(HostComponent);
     f.detectChanges();

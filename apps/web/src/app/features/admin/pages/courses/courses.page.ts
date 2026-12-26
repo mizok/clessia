@@ -1,5 +1,8 @@
 import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
-import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
+import {
+  AUDIT_LOG_PERMISSION,
+  AuditLogButtonComponent,
+} from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
@@ -136,6 +139,8 @@ interface CourseChapter {
   templateUrl: './courses.page.html',
 })
 export class CoursesPage implements OnInit {
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = inject(AuthService).hasPermission(AUDIT_LOG_PERMISSION);
   /** 這一頁的主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '新增課程', icon: 'pi pi-plus' };
@@ -862,7 +867,9 @@ export class CoursesPage implements OnInit {
       icon: 'pi pi-check-square',
       command: () => this.toggleBatchMode(),
     },
-    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+    ...(this.canViewAuditLog
+      ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+      : []),
   ]);
 
   openAuditLog(): void {
