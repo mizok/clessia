@@ -99,11 +99,11 @@ run('退班當天（#3277）', () => {
        values ($1, $2, $3, $4, 'monthly', 1000, $5)`,
       [ctx.orgId, klass, fx.student, status, from],
     );
-  const scan = async () => {
+  const scan = async (campusId = fx.campus) => {
     const res = await send('/api/daily-checkins', 'POST', {
       cardCode: CARD,
       checkinDate: day,
-      campusId: fx.campus,
+      campusId,
       source: 'scan',
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
@@ -403,6 +403,22 @@ run('退班當天（#3277）', () => {
       status === 'active' && from < day ? ['19:00:00'] : [],
     );
     expect(await records()).toEqual(status === 'active' && from < day ? ['19:00 present'] : []);
+  });
+
+  it('這個分校退班、別的分校還在讀：在這裡刷被擋，在別的分校刷照收', async () => {
+    const other = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, '別校', 'daily_checkin')",
+      [ctx.orgId],
+    );
+    const klass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '別校的班')",
+      [ctx.orgId, other, fx.course],
+    );
+    const id = await enroll(fx.math);
+    await enroll(klass);
+    expect((await withdraw(id)).status).toBe(200);
+    expect(await scan()).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
+    expect((await scan(other)).status).toBe(201);
   });
 
   it('停權：拒刷，不寫到班卡、不發通知；恢復後照刷（R38）', async () => {
