@@ -5,6 +5,7 @@ import { logAuditMany } from '../utils/audit';
 import { syncLeaveAttendanceForEnrollment } from './enrollment-leave-sync';
 import { notifyEnrollmentCompleted } from './notify-events';
 import type { ActivatedRow, ChangedRow } from './record-payment';
+import { fillActivatedAttendance } from './uncancel-attendance';
 import { waitUntilFrom } from './wait-until';
 
 /** 報名轉正式、申請完成之後交易外的事；收款與重開 0 元單（#3296）共用 */
@@ -54,7 +55,7 @@ export async function afterActivated(
     wu,
   );
   // 轉正式跟手動 PATCH 成 active 同一個副作用：既有整天假回補 `on_leave`（計畫席 10-21）。
-  // 交易外跑，失敗只記 log，收款不回滾
+  // 再把今天刷過的卡算進還沒下課的課（#3376）。交易外跑，失敗只記 log，收款不回滾
   for (const e of r.activated) {
     const job = syncLeaveAttendanceForEnrollment({
       supabase,
@@ -64,9 +65,14 @@ export async function afterActivated(
       effectiveFrom: e.effectiveFrom,
       effectiveTo: e.effectiveTo,
       recordedBy: userId,
-    }).catch((err: unknown) =>
-      console.error('[invoices] 收款轉正式後回補請假出勤失敗（收款已記）:', err),
-    );
+    })
+      .catch((err: unknown) =>
+        console.error('[invoices] 收款轉正式後回補請假出勤失敗（收款已記）:', err),
+      )
+      .then(() => fillActivatedAttendance(supabase, orgId, e))
+      .catch((err: unknown) =>
+        console.error('[invoices] 收款轉正式後補刷卡出席失敗（收款已記）:', err),
+      );
     if (wu) wu(job);
     else await job;
   }

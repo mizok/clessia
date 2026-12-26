@@ -444,6 +444,118 @@ run('退班當天（#3277）', () => {
     expect(await records()).toEqual(['17:00 present']);
   });
 
+  it('待繳費：照刷、不寫出席；當天繳費後只補繳費時還沒下課的，昨天的不補、別人不動（R38，#3376）', async () => {
+    const id = await enroll(fx.math, '2026-01-01', 'pending_payment');
+    for (const [start, end] of [
+      ['09:00', '10:00'],
+      ['11:00', '13:00'],
+      ['14:30', '15:01'],
+      ['17:00', '18:00'],
+    ] as const) {
+      await addSession(fx.math, start, end);
+    }
+    await addSession(fx.math, '19:00', '20:00', 'cancelled');
+    // 美術班在讀：刷卡當下就算到，之後繳數學的費不去動它
+    await enroll(fx.art, '2026-01-01', 'active');
+    await addSession(fx.art, '17:30', '18:30');
+    const old = await addSession(fx.math, '16:00', '17:00');
+    await q('update sessions set session_date = $2 where id = $1', [old, yesterday]);
+    const card = (student: string, date: string) =>
+      q(
+        `insert into daily_checkins (org_id, student_id, checkin_date, campus_id, checked_in_at)
+         values ($1, $2, $3, $4, $5)`,
+        [ctx.orgId, student, date, fx.campus, `${date}T08:00:00+08:00`],
+      );
+    await card(fx.student, yesterday);
+    // 同班在讀、有卡、還沒有紀錄的人：別人繳費不該替他寫
+    const other = await one(
+      "insert into students (org_id, name, grade) values ($1, '小華', 'J1')",
+      [ctx.orgId],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+      [ctx.orgId, fx.math, other],
+    );
+    await card(other, day);
+
+    expect(await scan()).toMatchObject({
+      status: 201,
+      body: { seeCounter: true, student: { name: '小明' }, todaySessions: [expect.anything()] },
+    });
+    // 事件在刷卡時就建好；同班在讀的小華當下照卡補上，小明還沒繳費的數學一筆都沒有
+    const of = async (student: string) =>
+      (
+        await q<{ t: string }>(
+          `select to_char(s.start_time, 'HH24:MI') || ' ' || r.status as t
+             from attendance_records r join sessions s on s.event_id = r.event_id
+            where r.org_id = $1 and r.student_id = $2 order by 1`,
+          [ctx.orgId, student],
+        )
+      ).map((r) => r.t);
+    expect(await of(fx.student)).toEqual(['17:30 present']);
+    expect(await of(other)).toHaveLength(4);
+    await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
+
+    const invoice = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+      ctx.orgId,
+      fx.student,
+    ]);
+    await q(
+      "insert into invoice_items (invoice_id, type, enrollment_id, amount) values ($1, 'tuition', $2, 1000)",
+      [invoice, id],
+    );
+    vi.setSystemTime(new Date(`${day}T15:00:00+08:00`)); // 跟上面釘住的 taipeiTimeNow 同一刻
+    const paid = await send(`/api/invoices/${invoice}/payments`, 'POST', {
+      amount: 300,
+      method: 'cash',
+    });
+    expect(paid.status).toBe(201);
+    expect((await enrollment(id))['status']).toBe('active');
+    expect(await of(fx.student)).toEqual(['14:30 present', '17:00 present']);
+    expect(await of(other)).toEqual([]);
+    // 繳完再刷就不用去櫃檯了
+    expect((await scan()).body['seeCounter']).toBe(false);
+  });
+
+  it.each([
+    ['待繳費、別班在讀', 'pending_payment', '2026-01-01', 'scan', true],
+    ['下一期先報名、還沒開始', 'pending_payment', '2099-01-01', 'scan', false],
+    ['行政在名單上標到班', 'pending_payment', '2026-01-01', 'manual', false],
+    ['都在讀', 'active', '2026-01-01', 'scan', false],
+  ])('請他到櫃檯的提示：%s（R38，#3376）', async (_, status, from, source, expected) => {
+    await enroll(fx.math, from, status);
+    await enroll(fx.art);
+    await addSession(fx.art, '19:00', '20:00');
+    const res = await send('/api/daily-checkins', 'POST', {
+      ...(source === 'scan' ? { cardCode: CARD } : { studentId: fx.student }),
+      checkinDate: day,
+      campusId: fx.campus,
+      source,
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      seeCounter: boolean;
+      todaySessions: { startTime: string }[];
+    };
+    expect(body.seeCounter).toBe(expected);
+    expect(body.todaySessions.map((s) => s.startTime)).toEqual(['19:00:00']);
+  });
+
+  it('待繳費在別的分校：這一校不提示（#3376）', async () => {
+    const campus = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, '分校', 'daily_checkin')",
+      [ctx.orgId],
+    );
+    const far = await one(
+      'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
+      [ctx.orgId, campus, fx.course, 'far'],
+    );
+    await enroll(far, '2026-01-01', 'pending_payment');
+    await enroll(fx.art);
+    expect((await scan()).body['seeCounter']).toBe(false);
+  });
+
   it('停權、同一分校還有別班在讀：照刷，只有停權那班不算出席（R38）', async () => {
     await enroll(fx.math, '2026-01-01', 'suspended');
     await enroll(fx.art);
