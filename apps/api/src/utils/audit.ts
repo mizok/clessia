@@ -165,7 +165,12 @@ export function logAudit(
 export function logAuditMany(
   supabase: SupabaseClient,
   base: Omit<AuditLogParams, 'resourceId' | 'resourceName'>,
-  resources: ReadonlyArray<{ resourceId: string; resourceName?: string | null }>,
+  resources: ReadonlyArray<{
+    resourceId: string;
+    resourceName?: string | null;
+    /** 每筆不同時才給；不給就用 `base.details` */
+    details?: Record<string, unknown>;
+  }>,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): void {
   if (resources.length === 0) return;
@@ -182,7 +187,7 @@ export function logAuditMany(
           resource_id: r.resourceId,
           resource_name: r.resourceName ?? null,
           action: base.action,
-          details: base.details ?? {},
+          details: r.details ?? base.details ?? {},
         })),
       );
     } catch (e) {

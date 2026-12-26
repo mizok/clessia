@@ -41,7 +41,7 @@ const ACTION_MAP: Record<string, ActionConfig> = {
   activate: { label: '啟用' },
   toggle_active: { label: '切換狀態' },
   batch_activate: { label: '批次啟用' },
-  batch_deactivate: { label: '批次停用' },
+  end_class: { label: '班級結束' },
   batch_delete: { label: '批次刪除' },
   batch_assign_teacher: { label: '批次指派老師' },
   batch_update_session_time: { label: '批次調整時間' },

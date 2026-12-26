@@ -6,7 +6,7 @@ import { loadDisplayName } from '../lib/display-name';
 import { createMiddleware } from 'hono/factory';
 import type { Context } from 'hono';
 import type { AppEnv } from '../index';
-import { formatAuditClassResourceName, logAudit } from '../utils/audit';
+import { formatAuditClassResourceName, logAudit, logAuditMany } from '../utils/audit';
 import { GRADE_KEYS, classGradeLevels, ownClassGradeLevels } from '../lib/class-grade-levels';
 import { DbUuidSchema } from '../lib/validation';
 import { findInOrg, inOrg } from '../lib/org-scope';
@@ -41,10 +41,16 @@ import { waitUntilFrom } from '../lib/wait-until';
 import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
-import { applyClassEnd, previewClassEnd, type ClassEndPreview } from '../lib/class-end';
+import {
+  applyClassEnd,
+  endClasses,
+  previewClassEnd,
+  type ClassEndDone,
+  type ClassEndPreview,
+} from '../lib/class-end';
 import { withTx } from '../lib/pg-tx';
 import { adminsForCampuses, notify } from '../lib/notify';
-import { batchSetClassesActive } from '../lib/class-batch-active';
+import { batchActivateClasses } from '../lib/class-batch-active';
 import { hasPermission } from '../lib/permissions';
 import { loadLatestExams, type LatestExam } from '../lib/class-latest-exam';
 import { loadClassListStats, type ClassListStats } from '../lib/class-list-stats';
@@ -941,13 +947,13 @@ app.openapi(
     method: 'patch',
     path: '/batch-set-active',
     tags: ['Classes'],
-    summary: '批次啟用/停用班級',
+    summary: '批次啟用班級（停用走 /batch-end，#3454）',
     request: {
       body: {
         content: {
           'application/json': {
             // 上限 200（#2230 裁定）：前端一次勾選的量級；走 pg 之後不會 414，上限是擋濫用
-            schema: z.object({ ids: z.array(DbUuidSchema).max(200), isActive: z.boolean() }),
+            schema: z.object({ ids: z.array(DbUuidSchema).max(200), isActive: z.literal(true) }),
           },
         },
       },
@@ -971,15 +977,14 @@ app.openapi(
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
-    const { ids, isActive } = c.req.valid('json');
+    const { ids } = c.req.valid('json');
     if (ids.length === 0) return c.json({ updated: 0 }, 200);
 
     // 本 org／分校範圍的判斷與更新同一筆交易（#2230 ①，`lib/class-batch-active.ts`）：
     // 任何一個 id 不屬於本 org → 整批 404（c1，#966 B2）；不在分校範圍 → 整批 403（#1797）
-    const result = await batchSetClassesActive(getAuth(c).pool, {
+    const result = await batchActivateClasses(getAuth(c).pool, {
       orgId,
       ids,
-      isActive,
       userId,
       campusScope: getCampusScope(c),
     });
@@ -996,7 +1001,7 @@ app.openapi(
         orgId,
         userId,
         resourceType: 'class',
-        action: isActive ? 'batch_activate' : 'batch_deactivate',
+        action: 'batch_activate',
         details: { count: ids.length },
       },
       waitUntilFrom(c),
@@ -3674,9 +3679,99 @@ const classEndPublic = (p: ClassEndPreview, endDate: string) => ({
   fromDate: p.fromDate,
   sessions: { ...p.sessions },
   ending: [...p.ending],
-  meals: [...p.meals],
+  meals: p.meals.map(({ enrollmentId, name, count }) => ({ enrollmentId, name, count })),
   paidAfter: [...p.paidAfter],
 });
+
+/**
+ * 班級結束之後（交易外）：通知家長、通知財務、寫稽核。單班與批次停用（#3454）共用。
+ * 失敗只記 log，不回滾（pg-pool-writes rule 7）。**預覽絕不能呼叫這支**。
+ */
+async function announceClassEnd(
+  c: Context<AppEnv>,
+  input: {
+    readonly orgId: string;
+    readonly endDate: string;
+    readonly deactivate: boolean;
+    readonly batchId: string;
+    readonly classes: readonly ClassEndDone[];
+  },
+): Promise<void> {
+  const supabase = c.get('supabase');
+  const { orgId, endDate, deactivate, batchId, classes } = input;
+  // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了。
+  // 整批同一個 batch_id：通知那邊照班分，一班一則
+  const sessionIds = classes.flatMap((x) => x.sessionIds);
+  if (sessionIds.length > 0) {
+    await queueScheduleChangeNotice(
+      c,
+      sessionIds.map((sessionId) => ({
+        session_id: sessionId,
+        change_type: 'cancellation' as const,
+        batch_id: batchId,
+      })),
+      { enrolledOn: endDate },
+    );
+  }
+  // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班），一班一則；這則就是 R49 那則（#3404）
+  const owing = classes.filter((x) => x.preview.paidAfter.length > 0);
+  if (owing.length > 0) {
+    const job = (async () => {
+      // 一間分校查一次收件人，不是一班一次
+      const byCampus = new Map<string, string[]>();
+      for (const campusId of new Set(owing.map((x) => x.preview.campusId))) {
+        byCampus.set(
+          campusId,
+          await adminsForCampuses(supabase, orgId, [campusId], { permission: 'manage_finance' }),
+        );
+      }
+      await notify(
+        supabase,
+        owing.flatMap(({ classId, preview }) => {
+          const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
+          return (byCampus.get(preview.campusId) ?? []).map((recipient) => ({
+            orgId,
+            userId: recipient,
+            role: 'admin' as const,
+            kind: 'class_ended' as const,
+            dedupeKey: `class_ended:${classId}:${endDate}`,
+            title: `${preview.className} ${md(endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
+            body: `${payers.join('、')}已繳結束日之後的學費或餐費，不會自動退，請決定退費或轉班。`,
+            url: `/admin/courses/${preview.courseId}/classes/${classId}`,
+          }));
+        }),
+      );
+    })().catch((err: unknown) =>
+      console.error(
+        '[notify] 班級結束通知財務失敗（班級已結束）:',
+        err instanceof Error ? err.message : err,
+      ),
+    );
+    const wu = waitUntilFrom(c);
+    if (wu) wu(job);
+    else await job;
+  }
+
+  logAuditMany(
+    supabase,
+    { orgId, userId: c.get('userId'), resourceType: 'class', action: 'end_class' },
+    classes.map(({ classId, preview, sessionIds: cancelled }) => ({
+      resourceId: classId,
+      resourceName: preview.className,
+      details: {
+        endDate,
+        fromDate: preview.fromDate,
+        deactivate,
+        cancelledSessions: cancelled.length,
+        endedEnrollments: preview.ending.length,
+        cancelledMeals: preview.meals.reduce((n, m) => n + m.count, 0),
+        paidAfter: preview.paidAfter.length,
+        batchId,
+      },
+    })),
+    waitUntilFrom(c),
+  );
+}
 
 // GET /api/classes/:id/end-preview
 app.openapi(
@@ -3770,79 +3865,137 @@ app.openapi(
     ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
     if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
     if (!done) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
-    const { preview, sessionIds } = done;
+    await announceClassEnd(c, { ...input, batchId, classes: [{ classId: id, ...done }] });
 
-    // 交易外發（pg-pool-writes rule 7）；失敗只記 log，不回滾
-    // 家長：照停課發（R46 #3399 會讓它馬上推、不能關）。在籍看結束日 —— 報名剛收到那天，看各堂日期就沒人了
-    if (sessionIds.length > 0) {
-      await queueScheduleChangeNotice(
-        c,
-        sessionIds.map((sessionId) => ({
-          session_id: sessionId,
-          change_type: 'cancellation' as const,
-          batch_id: batchId,
-        })),
-        { enrolledOn: input.endDate },
-      );
-    }
-    // 財務：有人已繳之後的錢才發（R29：不自動退，由有財務權限的人決定退費或轉班）；這則就是 R49 那則（#3404）
-    const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
-    if (payers.length > 0) {
-      const job = adminsForCampuses(supabase, orgId, [preview.campusId], {
-        permission: 'manage_finance',
-      })
-        .then((recipients) =>
-          notify(
-            supabase,
-            recipients.map((recipient) => ({
-              orgId,
-              userId: recipient,
-              role: 'admin' as const,
-              kind: 'class_ended' as const,
-              dedupeKey: `class_ended:${id}:${input.endDate}`,
-              title: `${preview.className} ${md(input.endDate)} 結束，還有 ${payers.length} 位的錢要處理`,
-              body: `${payers.join('、')}已繳結束日之後的學費或餐費，不會自動退，請決定退費或轉班。`,
-              url: `/admin/courses/${preview.courseId}/classes/${id}`,
-            })),
-          ),
-        )
-        .catch((err: unknown) =>
-          console.error(
-            '[notify] 班級結束通知財務失敗（班級已結束）:',
-            err instanceof Error ? err.message : err,
-          ),
-        );
-      const wu = waitUntilFrom(c);
-      if (wu) wu(job);
-      else await job;
-    }
-
-    logAudit(
-      supabase,
-      {
-        orgId,
-        userId,
-        resourceType: 'class',
-        resourceId: id,
-        resourceName: preview.className,
-        action: 'end_class',
-        details: {
-          endDate: input.endDate,
-          fromDate: preview.fromDate,
-          deactivate: input.deactivate,
-          cancelledSessions: sessionIds.length,
-          endedEnrollments: preview.ending.length,
-          cancelledMeals: preview.meals.reduce((n, m) => n + m.count, 0),
-          paidAfter: preview.paidAfter.length,
-          batchId,
-        },
-      },
-      waitUntilFrom(c),
-    );
-
-    return c.json({ data: classEndPublic(preview, input.endDate) }, 200);
+    return c.json({ data: classEndPublic(done.preview, input.endDate) }, 200);
   },
 );
+
+// ── 一次停用好幾班（#3454）：預覽與執行跑同一段 `endClasses`，預覽最後 ROLLBACK ──
+/** 每班約 6 句 SQL、鎖到整批做完，所以比其他批次的 200 小 */
+const BATCH_END_MAX = 50;
+const BatchClassEndSchema = z
+  .object({
+    /** 台北今天＝這幾班的結束日 */
+    endDate: z.string(),
+    classes: z.array(
+      z.object({
+        classId: z.string(),
+        className: z.string(),
+        campusName: z.string(),
+        sessionCount: z.number(),
+        endingCount: z.number(),
+        paidAfter: ClassEndPreviewSchema.shape.paidAfter,
+      }),
+    ),
+    /** 整批合計、一位一列：一份餐可能同時跟兩班有關，不分班列 */
+    meals: z.array(z.object({ studentId: z.string(), name: z.string(), count: z.number() })),
+  })
+  .openapi('BatchClassEnd');
+
+const batchClassEndPublic = (endDate: string, classes: readonly ClassEndDone[]) => {
+  const meals = new Map<string, { studentId: string; name: string; count: number }>();
+  for (const m of classes.flatMap((x) => x.preview.meals)) {
+    const seen = meals.get(m.studentId);
+    if (seen) seen.count += m.count;
+    else meals.set(m.studentId, { studentId: m.studentId, name: m.name, count: m.count });
+  }
+  return {
+    endDate,
+    classes: classes.map(({ classId, preview: p }) => ({
+      classId,
+      className: p.className,
+      campusName: p.campusName,
+      sessionCount: p.sessions.count,
+      endingCount: p.ending.length,
+      paidAfter: [...p.paidAfter],
+    })),
+    meals: [...meals.values()],
+  };
+};
+
+for (const preview of [true, false]) {
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: preview ? '/batch-end-preview' : '/batch-end',
+      tags: ['Classes'],
+      summary: preview
+        ? '批次停用班級前的預覽：什麼都不寫、不通知（#3454）'
+        : '批次停用班級：一個交易取消之後的課、結束報名、取消之後的餐，一班失敗整批不動（#3454）',
+      request: {
+        body: {
+          content: {
+            'application/json': {
+              schema: z.object({ ids: z.array(DbUuidSchema).min(1).max(BATCH_END_MAX) }),
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: '成功；預覽與執行回同一種形狀',
+          content: { 'application/json': { schema: z.object({ data: BatchClassEndSchema }) } },
+        },
+        403: {
+          description: '有班級不在分校範圍 —— 整批不動',
+          content: { 'application/json': { schema: ErrorSchema } },
+        },
+        404: {
+          description: '有班級不存在（含別 org 的 id）—— 整批不動',
+          content: { 'application/json': { schema: ErrorSchema } },
+        },
+        409: {
+          description: '有人正在處理這幾班',
+          content: { 'application/json': { schema: ErrorSchema } },
+        },
+        500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      },
+    }),
+    async (c) => {
+      const orgId = c.get('orgId');
+      const userId = c.get('userId');
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
+      const today = getCurrentTaipeiDateString();
+      const batchId = crypto.randomUUID();
+      const result = await endClasses(
+        pool,
+        {
+          orgId,
+          classIds: c.req.valid('json').ids,
+          campusScope: getCampusScope(c),
+          today,
+          now: taipeiTimeOf(new Date()),
+          userId,
+          batchId,
+          actorName: await loadDisplayName(c.get('supabase'), orgId, userId),
+        },
+        { preview },
+      ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
+      if (result instanceof Error) return c.json({ error: result.message, code: 'DB_ERROR' }, 500);
+      if (result.status !== 'done') {
+        if (result.status === 'not-found') {
+          return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+        }
+        if (result.status === 'forbidden') {
+          return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+        }
+        return c.json({ error: '有人正在處理這幾班，請稍後再試', code: 'CLASS_BUSY' }, 409);
+      }
+      if (!preview) {
+        await announceClassEnd(c, {
+          orgId,
+          endDate: today,
+          deactivate: true,
+          batchId,
+          classes: result.classes,
+        });
+      }
+      return c.json({ data: batchClassEndPublic(today, result.classes) }, 200);
+    },
+  );
+}
 
 // POST /api/classes/:id/cancel-future-sessions
 app.openapi(

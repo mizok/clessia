@@ -263,7 +263,7 @@ run('#2493 班級舊端點看分校範圍', () => {
     const before = await snapshot();
     const denied = await call('c1', 'PATCH', '/batch-set-active', {
       ids: [fx.class1, fx.class2],
-      isActive: false,
+      isActive: true,
     });
     expect(denied.status).toBe(403);
     const gone = await call('c1', 'DELETE', '/batch', { ids: [fx.spare2, fx.class2] });

@@ -34,12 +34,11 @@ export function restBackedClassWritePool(client: SupabaseLike) {
       return { rows };
     }
     if (sql.includes('update public.classes set is_active')) {
-      const [orgId, ids, isActive, userId] = params as [string, string[], boolean, string];
+      const [orgId, ids, userId] = params as [string, string[], string];
       const rows = await settle(
-        from('classes')['update']!({ is_active: isActive, updated_by: userId })['eq']!(
-          'org_id',
-          orgId,
-        )['in']!('id', ids)['select']!('id'),
+        from('classes')['update']!({ is_active: true, updated_by: userId })['eq']!('org_id', orgId)[
+          'in'
+        ]!('id', ids)['select']!('id'),
       );
       return { rows };
     }

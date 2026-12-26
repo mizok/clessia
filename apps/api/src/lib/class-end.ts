@@ -1,4 +1,7 @@
+import type { Pool } from 'pg';
+
 import type { Queryable } from './identity-sql';
+import { withTx } from './pg-tx';
 import { ENROLLED_STATUS_SQL } from './session-roster';
 
 /**
@@ -41,6 +44,8 @@ export interface ClassEndPreview {
   };
   readonly ending: readonly { readonly enrollmentId: string; readonly name: string }[];
   readonly meals: readonly {
+    /** 批次停用合計時認人用（同一位可能跨兩班、同名的是兩位），不回給單班的預覽 */
+    readonly studentId: string;
     readonly enrollmentId: string;
     readonly name: string;
     readonly count: number;
@@ -144,7 +149,7 @@ export async function previewClassEnd(
             coalesce((select json_agg(json_build_object('enrollmentId', id, 'name', name) order by name)
                         from ending), '[]') as ending,
             coalesce((select json_agg(x order by x->>'name') from (
-                        select json_build_object('enrollmentId', min(e.id::text), 'name', e.name,
+                        select json_build_object('studentId', e.student_id, 'enrollmentId', min(e.id::text), 'name', e.name,
                                                  'count', count(distinct m.id)) as x
                           from after_meals m join ending e on e.student_id = m.student_id
                          where m.invoice_item_id is null
@@ -255,4 +260,83 @@ export async function applyClassEnd(
     preview,
     sessionIds: (cancelled as Array<{ session_id: string }>).map((r) => r.session_id),
   };
+}
+
+export interface ClassEndDone {
+  readonly classId: string;
+  readonly preview: ClassEndPreview;
+  readonly sessionIds: readonly string[];
+}
+
+export type BatchClassEndResult =
+  | { readonly status: 'done'; readonly classes: readonly ClassEndDone[] }
+  | { readonly status: 'not-found' | 'forbidden' | 'busy' };
+
+/** 預覽跑完要丟掉的那一份：靠丟例外讓 `withTx` ROLLBACK */
+class PreviewRollback extends Error {
+  constructor(readonly result: BatchClassEndResult) {
+    super('class end preview');
+  }
+}
+
+/** 55P03 鎖等逾時、40P01 死結：有人正在處理同一批，請他再按一次 */
+const isLockBusy = (err: unknown): boolean =>
+  ['55P03', '40P01'].includes(String((err as { code?: unknown } | null)?.code));
+
+/**
+ * 一次停用好幾班（#3454）：一個交易，依 id 順序鎖班、逐班跑 `applyClassEnd`，一班失敗整批不動。
+ *
+ * - **逐班而不是一次算完**：學生同時上這次要停的兩班時，先收掉甲班，輪到乙班「那天沒有別的課」才成立，餐才會取消
+ * - **預覽（`preview`）＝同一段跑完再 ROLLBACK**：數字就是按下去的結果，不另寫一份條件。鎖等不到就回 busy，
+ *   不排在正在執行的人後面。通知與稽核在路由、只有真的執行才發
+ * - 範圍在交易裡比（同 `class-batch-active.ts`）：有一班不在本機構整批 not-found，不在分校範圍整批 forbidden
+ */
+export async function endClasses(
+  pool: Pool,
+  input: Omit<ClassEndInput, 'classId' | 'endDate' | 'deactivate'> & {
+    readonly classIds: readonly string[];
+    readonly campusScope: readonly string[] | null;
+    readonly userId: string;
+    readonly batchId: string;
+    readonly actorName: string | null;
+  },
+  { preview }: { readonly preview: boolean },
+): Promise<BatchClassEndResult> {
+  const { classIds, campusScope: scope, ...rest } = input;
+  const ids = [...new Set(classIds)];
+  try {
+    return await withTx<BatchClassEndResult>(pool, async (db) => {
+      if (preview) await db.query("set local lock_timeout = '2s'");
+      const { rows } = await db.query(
+        `select id, campus_id from public.classes
+          where org_id = $1::uuid and id = any($2::uuid[]) order by id for update`,
+        [input.orgId, ids],
+      );
+      const found = rows as Array<{ id: string; campus_id: string | null }>;
+      if (found.length !== ids.length) return { status: 'not-found' };
+      if (scope && found.some((r) => !r.campus_id || !scope.includes(r.campus_id))) {
+        return { status: 'forbidden' };
+      }
+      const classes: ClassEndDone[] = [];
+      for (const { id: classId } of found) {
+        const done = await applyClassEnd(db, {
+          ...rest,
+          classId,
+          endDate: input.today,
+          deactivate: true,
+          reason: '班級停用',
+        });
+        // 班剛剛鎖住、不會不見；真的發生要丟例外整批退回，不能 return（會 COMMIT 前面幾班）
+        if (!done) throw new Error(`class ${classId} disappeared`);
+        classes.push({ classId, ...done });
+      }
+      const result: BatchClassEndResult = { status: 'done', classes };
+      if (preview) throw new PreviewRollback(result);
+      return result;
+    });
+  } catch (err) {
+    if (err instanceof PreviewRollback) return err.result;
+    if (isLockBusy(err)) return { status: 'busy' };
+    throw err;
+  }
 }
