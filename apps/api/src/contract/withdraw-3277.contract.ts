@@ -407,6 +407,8 @@ run('退班當天（#3277）', () => {
     );
     const id = await enroll(fx.math);
     await enroll(klass);
+    // 今天還有課沒上才會退到昨天
+    await addSession(fx.math, '17:00', '18:00');
     expect((await withdraw(id)).status).toBe(200);
     expect(await scan()).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
     expect((await scan(other)).status).toBe(201);
