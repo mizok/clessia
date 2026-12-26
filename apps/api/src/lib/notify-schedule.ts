@@ -301,7 +301,7 @@ async function linkChangeRows(
         .range(from, to),
     );
     if (error) throw new Error((error as { message?: string }).message ?? String(error));
-    return { eventKey: batchId, ids: data.map((r) => r.id as string) };
+    return { eventKey: batchId, ids: data.map((r) => r['id'] as string) };
   }
   if (first.change_type === 'assign_teacher') return { eventKey: crypto.randomUUID(), ids: [] };
   const { data, error } = await supabase
