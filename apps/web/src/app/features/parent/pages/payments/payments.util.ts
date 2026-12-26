@@ -33,8 +33,13 @@ export const INVOICE_ITEM_TYPE_LABELS: Record<
   trial: '試聽',
 };
 
-/** 明細類型的字（同管理端 `invoiceItemLabel`）：調整負數寫「折扣」、正數寫「補收」（擁有者 12-08） */
-export function itemTypeLabel(item: { type: ParentInvoiceItemType; amount: number }): string {
+/** 明細類型的字（同管理端 `invoiceItemLabel`）：調整負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300） */
+export function itemTypeLabel(item: {
+  type: ParentInvoiceItemType;
+  amount: number;
+  isWithdrawal?: boolean;
+}): string {
+  if (item.isWithdrawal) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }

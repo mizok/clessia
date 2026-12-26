@@ -279,7 +279,7 @@ tags: [rules, attendance-rules]
 報名生效區間蓋到那一天（`effective_to` 當天仍算在籍），**且狀態是 `active`、`withdrawal`，或 `suspended` 而且課在停權日之前**。
 
 **退班不靠 status 排除，靠 `effective_to` 收尾**（#953，計畫席 2026-11-13 裁「依課堂日期」做滿）：
-退班唯一入口（`PATCH /api/enrollments/:id/status`）一定寫 `effective_to`，所以上個月的課不會因為
+退班（`POST /api/enrollments/:id/withdrawal`）一定寫 `effective_to`，所以上個月的課不會因為
 這個月退班而少一人，退班日之後的課也不會有他。退班當天選了「不上了」的，那天只算 `last_day_until` 之前開始的課
 （#3277，[[rules/enrollment-rules]] 第 6 節第 7 點）。不算的兩種：作廢（這筆報名不算數）、
 待繳費（還沒生效）。

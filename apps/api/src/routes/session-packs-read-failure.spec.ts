@@ -42,6 +42,7 @@ function appWith(failTable: string | null, pool?: { query: (...a: unknown[]) => 
                   id: 'pack-1',
                   enrollment_id: ENROLLMENT_ID,
                   purchased_count: 10,
+                  released_count: 0,
                   purchased_at: '2026-04-01T00:00:00Z',
                   amount: 5000,
                 },

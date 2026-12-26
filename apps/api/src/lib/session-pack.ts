@@ -11,6 +11,8 @@ export type AttendanceStatus = 'present' | 'absent' | 'on_leave';
 
 export interface PurchasedPack {
   purchasedCount: number;
+  /** 沒收錢、收回的堂數（退班或不收了，#3300） */
+  releasedCount: number;
 }
 
 /**
@@ -40,7 +42,7 @@ export function countDeductedSessions(
 }
 
 /**
- * 剩餘堂數 = Σ購買 − Σ應扣。
+ * 剩餘堂數 = Σ(購買 − 釋放) − Σ應扣。
  *
  * **可以是負數，刻意不 clamp 到 0。** 規則 1：堂數用完不硬擋上課，剩餘 ≤ 0 時警示
  * 行政追補買 —— clamp 掉的話「超上了三堂」會顯示成「剛好用完」，該追的補買就追不到了。
@@ -54,7 +56,7 @@ export function remainingSessions(
   statuses: AttendanceStatus[],
   leaveDeductsSession: boolean,
 ): number {
-  const purchased = packs.reduce((sum, pack) => sum + pack.purchasedCount, 0);
+  const usable = packs.reduce((sum, pack) => sum + pack.purchasedCount - pack.releasedCount, 0);
 
-  return purchased - countDeductedSessions(statuses, leaveDeductsSession);
+  return usable - countDeductedSessions(statuses, leaveDeductsSession);
 }

@@ -1,0 +1,161 @@
+<div class="flex flex-col gap-5">
+  <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">
+    {{ subject() }}
+  </p>
+
+  @if (reportText(); as report) {
+    <app-inline-notice
+      severity="warning"
+      summary="有一筆轉帳還沒對帳"
+      [detail]="report"
+      [dismissible]="false"
+    />
+  }
+
+  <section class="flex flex-col gap-1">
+    <label class="text-md font-semibold text-zinc-700" for="withdraw-last-day">最後上課日</label>
+    <input
+      id="withdraw-last-day"
+      type="date"
+      class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-48"
+      aria-describedby="withdraw-last-day-hint"
+      [min]="plan().minDay"
+      [max]="plan().today"
+      [ngModel]="lastDay()"
+      (ngModelChange)="lastDay.set($event)"
+      [attr.aria-invalid]="dayError() ? true : null"
+    />
+    <p
+      id="withdraw-last-day-hint"
+      class="m-0 text-sm"
+      [class.text-zinc-600]="!dayError()"
+      [class.text-error-700]="dayError()"
+      aria-live="polite"
+    >
+      {{ dayError() ?? dayHint() }}
+    </p>
+    @if (askToday()) {
+      <div class="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="今天剩下的課">
+        @for (opt of todayOptions; track opt.value) {
+          <label [class]="pillClass">
+            <input
+              type="radio"
+              name="withdraw-today"
+              class="m-0 accent-zinc-900"
+              [value]="opt.value"
+              [checked]="finishToday() === opt.value"
+              (change)="finishToday.set(opt.value)"
+            />{{ opt.label }}
+          </label>
+        }
+      </div>
+    }
+  </section>
+
+  @if (rows().length > 0) {
+    <section class="flex flex-col gap-2">
+      <h3 class="m-0 text-md font-semibold text-zinc-700">還沒繳清的帳單</h3>
+      @for (row of rows(); track row.invoice.id) {
+        <div class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <span class="text-base font-semibold text-zinc-900">{{ row.title }}</span>
+            <span class="text-sm text-zinc-600">{{ row.usage }}・{{ row.paidText }}</span>
+          </div>
+          <div
+            class="grid gap-2 wide:grid-flow-col wide:auto-cols-fr"
+            role="radiogroup"
+            [attr.aria-label]="row.title + '怎麼收'"
+          >
+            @for (opt of row.options; track opt.value) {
+              <label [class]="pillClass">
+                <input
+                  type="radio"
+                  class="m-0 accent-zinc-900"
+                  [name]="'withdraw-' + row.invoice.id"
+                  [value]="opt.value"
+                  [checked]="row.picked.value === opt.value"
+                  (change)="choose(row.invoice.id, opt.value)"
+                />
+                <span class="flex flex-1 items-baseline justify-between gap-x-2 wide:flex-col">
+                  <span class="whitespace-nowrap">{{ opt.label }}</span>
+                  <span class="text-sm font-normal text-zinc-600 tabular-nums">{{
+                    money(opt.amount)
+                  }}</span>
+                </span>
+              </label>
+            }
+          </div>
+          @if (row.invoice.othersAmount > 0) {
+            <p class="m-0 text-sm text-zinc-600">
+              同一張還有別的項目 {{ money(row.invoice.othersAmount) }}，照收。
+            </p>
+          }
+          @if (row.refund > 0) {
+            <p class="m-0 text-sm text-zinc-700">
+              已經繳的比要收的多 {{ money(row.refund) }}，可以退。{{ refundNext() }}
+            </p>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  @if (refundRows().length > 0) {
+    <section class="flex flex-col gap-2">
+      <h3 class="m-0 text-md font-semibold text-zinc-700">繳清了、沒上完</h3>
+      @for (row of refundRows(); track row.invoice.id) {
+        <div class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <span class="text-base font-semibold text-zinc-900">{{ row.title }}</span>
+            <span class="text-sm text-zinc-600"
+              >{{ row.usage }}・已繳 {{ money(row.invoice.netPaid) }}</span
+            >
+          </div>
+          <p class="m-0 text-base text-zinc-900">可以退 {{ money(row.invoice.refund) }}</p>
+        </div>
+      }
+      <p class="m-0 text-sm text-zinc-600">這裡不會直接退錢。{{ refundNext() }}</p>
+    </section>
+  }
+
+  @if (mealRows().length > 0) {
+    <section class="flex flex-col gap-1">
+      <h3 class="m-0 text-md font-semibold text-zinc-700">取消這些天的餐</h3>
+      <p class="m-0 text-sm text-zinc-600">這幾天沒有別的課了。不勾的照送照收。</p>
+      <div class="flex flex-col">
+        @for (meal of mealRows(); track meal.date) {
+          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900">
+            <input
+              type="checkbox"
+              class="m-0 size-4 accent-zinc-900"
+              [checked]="meal.cancelled"
+              (change)="toggleMeal(meal.date)"
+            />
+            <span class="flex-1">{{ meal.label }}</span>
+            <span class="text-sm text-zinc-600 tabular-nums">{{ money(meal.unitPrice) }}</span>
+          </label>
+        }
+      </div>
+      @if (billedMeals()) {
+        <p class="m-0 text-sm text-zinc-600">
+          已經開進帳單的，取消後從那張帳單扣掉；已經繳了的，到帳單記退費。
+        </p>
+      }
+    </section>
+  }
+
+  <section class="flex flex-col gap-1">
+    <label class="text-md font-semibold text-zinc-700" for="withdraw-reason">{{
+      mode() === 'withdraw' ? '退班原因（必填）' : '轉班原因（必填）'
+    }}</label>
+    <textarea
+      id="withdraw-reason"
+      pTextarea
+      rows="2"
+      maxlength="500"
+      class="w-full"
+      [ngModel]="reason()"
+      (ngModelChange)="reason.set($event)"
+    ></textarea>
+  </section>
+</div>

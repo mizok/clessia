@@ -140,9 +140,9 @@ const REASON = '移除報名';
 
 /** 移除被擋時的說明；家長回報與帳單調整先處理完還能再移除，另外兩種只能走退班 */
 export const REMOVAL_BLOCK_MESSAGE: Record<RemovalBlock, string> = {
-  paid: '這筆報名收過錢，請改用退班或退費',
+  paid: '這筆報名收過錢，請有財務管理權限的人辦理退班或退費',
   reported: '家長回報已轉帳，請先到帳單確認有沒有收到',
-  attended: '這位學生已經來上過課，請改用退班',
+  attended: '這位學生已經來上過課，請有財務管理權限的人辦理退班',
   adjustment: '拿掉這班後帳單會變成負數，請先到帳單改人工調整的金額',
 };
 

@@ -19,6 +19,8 @@ export interface ParentInvoiceItem {
   className: string | null;
   /** 期繳明細的收費期間名（家長繳費重做 Q3）；月繳、餐費 → null */
   billingPeriodName: string | null;
+  /** 退班時減的那筆（#3300） */
+  isWithdrawal?: boolean;
 }
 
 export interface ParentPaymentRecord {

@@ -1,0 +1,64 @@
+<app-dialog-frame title="退班" (closed)="ref.close()">
+  @if (plan(); as current) {
+    @if (saveError(); as message) {
+      <app-inline-notice
+        class="mb-4 block"
+        severity="error"
+        summary="還沒退班"
+        [detail]="message"
+        [dismissible]="false"
+      />
+    }
+    <app-withdrawal-form
+      [plan]="current"
+      [subject]="subject"
+      [dayError]="askError()"
+      [lastDay]="lastDay()"
+      (lastDayChange)="changeDay($event)"
+      [finishToday]="finishToday()"
+      (finishTodayChange)="changeFinish($event)"
+      [(reason)]="reason"
+    />
+  } @else {
+    <p class="m-0 mb-4 text-sm text-zinc-600" data-part="dialog-context">{{ subject }}</p>
+    @if (askError(); as message) {
+      <p class="m-0 text-base text-zinc-900" role="alert">{{ message }}</p>
+    } @else {
+      <p-skeleton height="2.75rem" styleClass="mb-3" />
+      <p-skeleton height="6rem" />
+    }
+  }
+  <ng-container dialogFoot>
+    <!-- 分兩層：form() 剛建好時還沒有 plan，內層要等它的輸入設好才讀 -->
+    @if (form(); as f) {
+      @if (f.totalText(); as total) {
+        <p
+          class="form-dialog__why m-0 mr-auto text-base font-semibold text-zinc-900"
+          data-testid="withdraw-total"
+          aria-live="polite"
+        >
+          {{ asking() ? '重新計算中…' : total }}
+        </p>
+      }
+    }
+    <button
+      type="button"
+      class="min-h-11"
+      [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+      (click)="ref.close()"
+    >
+      {{ plan() ? '取消' : '關閉' }}
+    </button>
+    @if (plan()) {
+      <button
+        type="button"
+        class="min-h-11"
+        [class]="buttonClass + ' ' + primaryClass"
+        [disabled]="!canSubmit()"
+        (click)="submit()"
+      >
+        {{ saving() ? '處理中…' : '退班' }}
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

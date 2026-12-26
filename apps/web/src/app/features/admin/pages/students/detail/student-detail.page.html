@@ -212,6 +212,18 @@
                         ENROLLMENT_STATUS_LABELS[enrollment.status]
                       }}</app-status-dot>
                     }
+                    @if (canFinance && inScope(enrollment)) {
+                      <button
+                        type="button"
+                        class="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-3 text-md font-semibold text-zinc-700 hover:bg-zinc-100"
+                        [attr.aria-label]="'退班：' + enrollment.className"
+                        (click)="withdraw($event, enrollment)"
+                        (keydown.enter)="$event.stopPropagation()"
+                        (keydown.space)="$event.stopPropagation()"
+                      >
+                        退班
+                      </button>
+                    }
                     @if (inScope(enrollment)) {
                       <i
                         class="pi pi-chevron-right text-xs text-zinc-600 transition-transform group-hover:translate-x-0.5"
