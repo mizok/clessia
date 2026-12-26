@@ -3,7 +3,7 @@ title: 家長端讀取孩子的課堂（課表三頁的共用 API）
 summary: GET /api/me/sessions —— 給 p-schedule／p-dashboard 今日課／p-attendance 用。範圍走 childDb：pluck 孩子的 enrollments 得班級 ScopedIds，fromScopedIds 查 sessions，再用 countEnrolledOn 把在籍區間外的堂濾掉（同 class-logs 的轉班防線）。回老師（代課露實際老師＋原任課老師）、分校、小考數、課務異動（不帶原因）、停課照回、這個孩子那堂的出勤。日期窗必填、上限 42 天。pluck 改成必填 studentId（scope 含兄弟姊妹）。admin 的 summariseSessions 吃原始 supabase，不能複用，只複用純函式。
 category: architecture
 status: developing
-updated: 2026-12-08
+updated: 2026-12-26
 tags: [architecture, parent, authorization, sessions, schedule]
 ---
 
@@ -57,8 +57,10 @@ tags: [architecture, parent, authorization, sessions, schedule]
    **試聽生多半還沒報名**，所以「沒有報名就回空」改成「沒報名也沒試聽才回空」；同一堂又在籍 → 照在籍（`trial: false`）。
    試聽堂不推請假（試聽不能請假）。規則見 [[specs/admin/enrollment/trials]]「試聽顯示」。
 
-報名的狀態：**不濾 status，只看生效區間** —— 跟 `countEnrolledOn` 現有呼叫端一致（退班的人
-`effective_to` 已經填了，區間本身就把他切掉）。
+報名的狀態（R37，#3375）：**待繳費的課照列**，每堂回 `pendingPayment: { invoiceId }`（最早開、還沒繳清的那張；
+沒開帳單、學生本人是 `null`）；其餘照點名名單的在籍規則（[[rules/attendance-rules]] §8）：停權只列停權日之前，作廢不列。
+這段日期裡停權中的班放在回應最外層的 `notices`（`type: 'suspended'`、`classId`、`className`、`since` 從哪天起看不到課）。
+課表看本週時一次查兩週，靠 `since` 只寫這一週內已經停權的班。
 
 ## 不能複用的東西
 
