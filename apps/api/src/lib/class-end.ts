@@ -283,6 +283,16 @@ export async function applyClassEnd(
     [...params(resolved), (runRows[0] as { id: string }).id],
   );
 
+  // 預定退班上到結束日之後的（#3405）：跟班一起截到結束日，預定關掉 —— 不然那天一過排程又退一次、
+  // 通知財務再算一次錢；這筆錢在班級頁的結束後名單算（#3404）。上到結束日以前的不在 ending，照舊排程。
+  // ponytail: 快照的 effective_to 是預定那天；重開（#3404）要連預定一起還原時，從快照的 effective_to 重開一列
+  await db.query(
+    `with ${BASE}
+     update public.enrollment_withdrawal_plans w set ended_at = now()
+      where w.org_id = $1::uuid and w.ended_at is null and w.enrollment_id in (select id from ending)`,
+    params(resolved),
+  );
+
   // 餐要在報名改掉之前取消：after_meals 靠 ending 找學生。記是哪一批取消的（訂回時清掉）
   const { rows: meals } = await db.query(
     `with ${BASE}

@@ -630,6 +630,35 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(await left()).toBe(before);
   });
 
+  // 預定退班（#3405）：上到結束日之後的跟班一起截、預定關掉（不然那天過了排程又退一次、又叫財務算錢）；上到結束日以前的照舊
+  it('預定退班：上到結束日之後的截到結束日、預定關掉；結束日以前的預定不動', async () => {
+    const klass = await newClass('預定退班班', plus(30));
+    const plan = async (name: string, lastDay: string) => {
+      const enr = await enroll(klass, await newKid(name), 'active');
+      await q('update enrollments set effective_to = $2 where id = $1', [enr, lastDay]);
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason)
+         values ($1, $2, $3, '搬家')`,
+        [ctx.orgId, enr, lastDay],
+      );
+      return enr;
+    };
+    const late = await plan('巳', plus(20));
+    const early = await plan('午', plus(5));
+    expect((await post(klass, { endDate: plus(10) })).status).toBe(200);
+    const rows = await q<{ id: string; effective_to: string; open: boolean }>(
+      `select e.id, to_char(e.effective_to, 'YYYY-MM-DD') as effective_to,
+              exists (select 1 from enrollment_withdrawal_plans w
+                       where w.enrollment_id = e.id and w.ended_at is null) as open
+         from enrollments e where e.id = any($1)`,
+      [[late, early]],
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.id, [r.effective_to, r.open]]))).toEqual({
+      [late]: [plus(10), false],
+      [early]: [plus(5), true],
+    });
+  });
+
   // 收班取消看那堂最近一次取消是不是收班那批（class_end_runs.batch_id），不用日期猜（反方席 12-26，原 #3469）
   it('這期的堂：調到結束日後被收班取消的算收班取消；調到結束日前、之前就停課的仍是一般停課', async () => {
     const klass = await newClass('調課收班班', plus(30));
