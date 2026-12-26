@@ -566,6 +566,12 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     );
     // 沒勾堂的那筆：沒有不收列，以前重開會不見、多收學生
     actionId(await refund(fx.invoice, { reason: 'sessions', amount: 400 }));
+    // 0 元的停權列（問過照收）沒掛明細，也要跟著搬
+    await q(
+      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id)
+       values ($1, $2, $3, 'suspension', 0, $4)`,
+      [ctx.orgId, fx.enrollment, fx.sessions[0], fx.invoice],
+    );
     expect((await state(fx.invoice)).total).toBe(1850);
     const next = await reopen(fx.invoice);
     const items = await q<{ type: string; amount: number; waiver_role: string | null }>(
@@ -588,6 +594,11 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       { amount: 375, same: true },
       { amount: 375, same: true },
     ]);
+    expect(
+      await q(`select invoice_id from session_waivers where enrollment_id = $1 and amount = 0`, [
+        fx.enrollment,
+      ]),
+    ).toEqual([{ invoice_id: next.id }]);
   });
 
   it('作廢重開：少收明細不能改金額；學費改到不夠減那班已經少收的要擋（合計沒變負也擋，逐班算）', async () => {
@@ -755,6 +766,17 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     );
     expect(await revoke(fx.invoice, m)).toEqual({ status: 'done' });
     expect(await state(fx.invoice)).toEqual({ total: 3100, net: 3200 });
+  });
+
+  it('掛在這班的講義退過 800：上限不扣它（退教材的負明細不算這班學費），少收仍可填到 3,000', async () => {
+    const fx = await setup({ paid: 3800, extra: [['misc', 800, '講義']] });
+    const misc = await itemOf(fx.invoice, 'misc');
+    await q(`update invoice_items set enrollment_id = $2 where id = $1`, [misc, fx.enrollment]);
+    actionId(await refund(fx.invoice, { reason: 'item', itemId: misc, amount: 800 }));
+    const base = { reason: 'sessions' as const, enrollmentId: fx.enrollment };
+    expect((await options(fx.invoice, fx.enrollment))!.feeLeft).toBe(3000);
+    expect(await plan(fx.invoice, { ...base, amount: 3001 })).toBe('amount-exceeds');
+    expect(await plan(fx.invoice, { ...base, amount: 3000 })).toMatchObject({ lowerBy: 3000 });
   });
 
   it('退過 800 講義的人上到一半退班：可退 1,500（退講義的負明細跟講義一樣不掛班）', async () => {

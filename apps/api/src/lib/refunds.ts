@@ -217,11 +217,10 @@ export async function planRefund(
       const amount = request.amount;
       if (amount === undefined || !Number.isInteger(amount) || amount <= 0) return 'amount-required';
       const pack = await hasPack(db, invoiceId, enrollmentId);
-      if (pack && request.packCount === undefined) return 'pack-count-required';
       if (amount > (await classFeeLeft(db, { orgId, invoiceId, enrollmentId })))
         return 'amount-exceeds';
       return pack
-        ? planPack(db, { ...input, head, enrollmentId, count: request.packCount!, amount })
+        ? planPack(db, { ...input, head, enrollmentId, count: request.packCount ?? 0, amount })
         : planSessions(db, { ...input, head, enrollmentId, amount });
     }
   }
