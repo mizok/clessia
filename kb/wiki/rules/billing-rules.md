@@ -3,7 +3,7 @@ title: 計費與收款規則
 summary: 內部人訪談定案的金流業務規則：三種計費模式（月繳/期繳/堂數制）、期繳的期分「期制」（同期制不重疊、跨期制可以）、金額永遠可人工覆寫（不做折扣引擎）、插班退班共用比例試算、帳單與收款一對多、欠繳只做可見性不做強制；開錯的帳單作廢不刪除、淨額歸零才能作廢、不可撤銷。
 category: rule
 status: active
-updated: 2026-12-25
+updated: 2026-12-26
 tags: [rules, billing, payments, invoices]
 ---
 
