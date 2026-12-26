@@ -184,7 +184,7 @@ export async function backfillCheckinAttendance(
 }
 
 /**
- * `date` 這天的 `events`，替當天有卡、在籍的學生補出勤（只補沒有的）。加開（#3210）與復課（#3229）共用。
+ * `date` 這天的 `events`，替當天有卡、在籍的學生補出勤（只補沒有的）。加開（#3210）、復課（#3229）、繳費轉正式（#3376，`only` 那一位）共用。
  * `studentIds` 只在寫入那一步失敗時有：是哪些人沒補到；更早就失敗的不知道是誰。
  */
 export async function fillAttendanceFromCards(
@@ -192,8 +192,9 @@ export async function fillAttendanceFromCards(
   orgId: string,
   date: string,
   events: ReadonlyArray<CheckinEvent>,
+  only?: { readonly studentId: string },
 ): Promise<{ error: { message: string } | null; studentIds?: string[] }> {
-  const planned = await planAttendanceFromCards(supabase, orgId, date, events);
+  const planned = await planAttendanceFromCards(supabase, orgId, date, events, only);
   if (planned.error) return { error: planned.error };
   const written = await insertRows(supabase, planned.rows);
   return written.error ? { error: written.error, studentIds: written.studentIds } : { error: null };
@@ -201,14 +202,14 @@ export async function fillAttendanceFromCards(
 
 /**
  * 上面那支的**只讀**那半：讀當天的卡，算出該寫哪幾筆。撤假要跟改假單同一筆交易寫，所以分開（#3256）。
- * `only`：只算這一位，而且當作 `withoutLeaveId` 那張假已經不在。
+ * `only`：只算這一位的在籍報名；撤假時另外當作 `withoutLeaveId` 那張假已經不在。
  */
 export async function planAttendanceFromCards(
   supabase: SupabaseClient,
   orgId: string,
   date: string,
   events: ReadonlyArray<CheckinEvent>,
-  only?: { readonly studentId: string; readonly withoutLeaveId: string },
+  only?: { readonly studentId: string; readonly withoutLeaveId?: string },
 ): Promise<{ rows: CheckinAttendanceRow[]; error: { message: string } | null }> {
   if (events.length === 0) return { rows: [], error: null };
 

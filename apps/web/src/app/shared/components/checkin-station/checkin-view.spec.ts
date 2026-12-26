@@ -68,6 +68,18 @@ describe('checkinView（#1127）', () => {
     expect(v.summary).toBe('不用再打。');
   });
 
+  it.each([false, true])(
+    '待繳費（R38，#3376）：說已到班、請他到櫃檯，不提繳費；重掃＝%s 也一樣，別班照列',
+    (alreadyCheckedIn) => {
+      const v = checkinView(base({ seeCounter: true, alreadyCheckedIn }));
+      expect(v.headline).toBe('盧睿哲，已到班');
+      expect(v.summary).toBe('上課前請到櫃檯辦理手續');
+      expect(v.note).toBeNull();
+      expect(v.rows.map((r) => r.label)).toEqual(['已記出席']);
+      expect(JSON.stringify(v)).not.toMatch(/繳費|欠/);
+    },
+  );
+
   it('升級（老師先標、現在掃碼）：照首次到班講，note 說已改為刷卡紀錄；其他 note 接在後面', () => {
     const v = checkinView(base({ upgradedFromManual: true }));
     expect(v.headline).toContain('到班');

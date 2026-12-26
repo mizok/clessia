@@ -80,6 +80,17 @@ function baseView(r: DailyCheckinConfirmation): CheckinView {
   const allOnLeave = sessions.length > 0 && sessions.every((s) => s.onLeave);
   const allPresent = sessions.length > 0 && sessions.every((s) => s.attendance === 'present');
 
+  // 待繳費（擁有者 R38，#3376）：只請他去櫃檯，不寫原因，旁邊的人看得到這個畫面。重掃也一樣
+  if (r.seeCounter) {
+    return {
+      tone: 'ok',
+      headline: `${name}，已到班`,
+      summary: '上課前請到櫃檯辦理手續',
+      note: null,
+      rows,
+    };
+  }
+
   if (r.alreadyCheckedIn) {
     return {
       tone: 'ok',
