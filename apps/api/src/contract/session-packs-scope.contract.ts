@@ -8,6 +8,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **堂數帳三支端點套分校範圍**（#2147，保留類：授權面），對真的本機 PostgREST 跑 ——
@@ -90,7 +91,7 @@ run('堂數帳的分校範圍（#2147）', () => {
 
   const itemFor = async (orgId: string, studentId: string, enrollmentId: string | null) => {
     const [invoice] = await q<{ id: string }>(
-      "insert into invoices (org_id, student_id, issued_at) values ($1, $2, '2026-09-01') returning id",
+      `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-09-01') returning id`,
       [orgId, studentId],
     );
     const [item] = await q<{ id: string }>(

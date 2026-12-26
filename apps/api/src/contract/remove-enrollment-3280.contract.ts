@@ -7,6 +7,7 @@ import { normalizeCardCode } from '../lib/checkin-cards';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 移除報名（擁有者 2026-12-24 R18，#3280），對真的本機 PostgREST＋Postgres 跑：三種擋、帳單整張作廢或
@@ -96,8 +97,8 @@ run('移除報名（#3280）', () => {
   /** 一張帳單；明細 `[類型, 金額, 報名]` */
   const bill = async (items: Array<[string, number, string | null]>) => {
     const id = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, $3, $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
       [ctx.orgId, fx.student, day, ctx.userId],
     );
     for (const [type, amount, enrollment] of items) {

@@ -7,6 +7,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 改計費方式（擁有者 2026-12-25 R36，#3373），對真的本機 PostgREST＋Postgres 跑。
@@ -137,8 +138,8 @@ run('改計費方式（#3373）', () => {
   type Item = { type?: string; amount: number; enrollment?: string; month?: string; term?: string };
   const bill = async (items: Item[], due = '2026-04-10') => {
     const id = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-04-01', $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-04-01', $3, $4)`,
       [ctx.orgId, fx.student, due, ctx.userId],
     );
     const ids = [];
@@ -332,8 +333,8 @@ run('改計費方式（#3373）', () => {
         { type: 'meal', amount: 80 },
       ]);
       const meal = await one(
-        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id, created_by)
-         values ($1, $2, '2026-04-02', 80, $3, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id, created_by)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-04-02', 80, $3, $4)`,
         [ctx.orgId, fx.student, old.items[2], ctx.userId],
       );
       const report = await one(

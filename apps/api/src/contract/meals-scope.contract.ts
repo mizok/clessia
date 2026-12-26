@@ -7,6 +7,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **餐費兩支端點套分校範圍**（#2138，保留類：授權面），對真的本機 PostgREST 跑 ——
@@ -135,8 +136,8 @@ run('餐費的分校範圍（#2138）', () => {
         );
       }
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-         values ($1, $2, $3, true, true, 80)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, true, 80)`,
         [ctx.orgId, s!.id, DAY],
       );
       return s!.id;
@@ -188,7 +189,7 @@ run('餐費的分校範圍（#2138）', () => {
     }
   };
   type Meals = {
-    data: Array<{ studentId: string; studentName: string }>;
+    data: Array<{ studentId: string; studentName: string; otherCampusName: string | null }>;
     meta: { total: number; totalAmount: number };
   };
   const get = async (scope: Scope, path: string) => {
@@ -216,7 +217,7 @@ run('餐費的分校範圍（#2138）', () => {
       )[0]!.unit_price,
     );
 
-  it('區間查詢：受限 C1 只看得到 C1 學生（含跨校的）的記錄，金額也只算他們', async () => {
+  it('區間查詢：受限 C1 只看得到算在 C1 的記錄（跨校生那份訂在 C1），金額也只算他們', async () => {
     const path = `/api/meals?dateFrom=${DAY}&dateTo=${DAY}`;
     const all = await get('all', path);
     expect(ids(all)).toEqual(new Set([fx.a, fx.b, fx.ab]));
@@ -325,15 +326,20 @@ run('餐費的分校範圍（#2138）', () => {
   });
 
   // K4（#1314 盤點）：頂欄分校的 `campusId`。只能縮小範圍，撐不大
-  it('campusId：不受限指名 C2 只剩 C2（含跨校的）；受限 C1 指名自己＝不帶；指名別校 403', async () => {
+  it('campusId：不受限指名 C2 只剩算在 C2 的；跨校生那份訂在 C1，單日名單看得到、寫「c1」；受限 C1 指名自己＝不帶；指名別校 403', async () => {
     const range = `/api/meals?dateFrom=${DAY}&dateTo=${DAY}`;
     const day = `/api/meals?date=${DAY}`;
 
     const pickRange = await get('all', `${range}&campusId=${fx.c2}`);
-    expect(ids(pickRange)).toEqual(new Set([fx.b, fx.ab]));
-    expect(pickRange.meta.total).toBe(2);
+    expect(ids(pickRange)).toEqual(new Set([fx.b]));
+    expect(pickRange.meta.total).toBe(1);
     const pickDay = await get('all', `${day}&campusId=${fx.c2}`);
     expect(ids(pickDay)).toEqual(new Set([fx.b, fx.ab]));
+    expect(pickDay.meta.total).toBe(1);
+    expect(Object.fromEntries(pickDay.data.map((r) => [r.studentId, r.otherCampusName]))).toEqual({
+      [fx.b]: null,
+      [fx.ab]: 'c1',
+    });
 
     const own = await get('c1', `${range}&campusId=${fx.c1}`);
     expect(ids(own)).toEqual(new Set([fx.a, fx.ab]));
@@ -354,9 +360,9 @@ run('餐費的分校範圍（#2138）', () => {
          insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
          select $1, $2, id, 'active', 'monthly', 1000, '2026-01-01' from s
        )
-       insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, id, $3, true, true, 80 from s`,
-      [ctx.orgId, fx.k1, DAY],
+       insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, $4, id, $3, true, true, 80 from s`,
+      [ctx.orgId, fx.k1, DAY, fx.c1],
     );
 
     const range = await get('c1', `/api/meals?dateFrom=${DAY}&dateTo=${DAY}`);
@@ -398,8 +404,8 @@ run('餐費的分校範圍（#2138）', () => {
       [ctx.orgId, fx.k1],
     );
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, $2, date '2020-01-01' + g, true, g % 2 = 0, 80 from generate_series(0, 1099) g`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${STUDENT_CAMPUS_SQL}, $2, date '2020-01-01' + g, true, g % 2 = 0, 80 from generate_series(0, 1099) g`,
       [ctx.orgId, stu!.id],
     );
     const base = `/api/meals?dateFrom=2020-01-01&dateTo=2023-12-31&studentId=${stu!.id}`;

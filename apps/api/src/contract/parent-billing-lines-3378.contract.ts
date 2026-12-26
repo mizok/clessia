@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **家長繳費頁上方摘要分行**（R40，#3378），對真的本機 PostgREST＋Postgres 跑：堂數那一行的買幾堂／剩幾堂
@@ -144,10 +145,10 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     await mark(sessions[3]!, ctx.child, 'present'); // 停課前就點好的名：不扣
     for (const event of sessions) await mark(event, other, 'present');
 
-    const invoice = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      ctx.child,
-    ]);
+    const invoice = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, ctx.child],
+    );
     await q(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month) values
          ($1, 'session_pack', $2, 6000, null),

@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 作廢帳單（#898）＋待繳費的報名當下二選一（擁有者 2026-12-24 R20，#3296），對真的本機 PostgREST＋Postgres 跑：
@@ -90,8 +91,8 @@ run('作廢帳單（#898、#3296）', () => {
   /** 一張帳單；明細 `[類型, 金額, 報名]` */
   const bill = async (items: Array<[string, number, string | null]>) => {
     const id = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, $3, $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
       [ctx.orgId, fx.student, day, ctx.userId],
     );
     for (const [type, amount, enrollment] of items) {
@@ -256,8 +257,8 @@ run('作廢帳單（#898、#3296）', () => {
     ]);
     const mealItem = (await itemsOf(id)).find((i) => i.type === 'meal')!.id;
     const meal = await one(
-      `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-       values ($1, $2, $3, 80, $4)`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
       [ctx.orgId, fx.student, day, mealItem],
     );
     expect(await preview(id)).toMatchObject({ pending: [] });
@@ -310,10 +311,15 @@ run('作廢帳單（#898、#3296）', () => {
       [ctx.orgId, math, packItem!.id],
     );
     const meal = await one(
-      `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-       values ($1, $2, $3, 80, $4)`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
       [ctx.orgId, fx.student, day, mealItem!.id],
     );
+    // 原單的分校跟報名的班不同校：新單照原單，不重算（#3298）
+    const other = await one("insert into campuses (org_id, name) values ($1, '原單的分校')", [
+      ctx.orgId,
+    ]);
+    await q('update invoices set campus_id = $2 where id = $1', [old, other]);
     const report = await one(
       `insert into payment_reports (org_id, invoice_id, student_id, last5) values ($1, $2, $3, '12345')`,
       [ctx.orgId, old, fx.student],
@@ -328,6 +334,9 @@ run('作廢帳單（#898、#3296）', () => {
       data: { id: old, status: 'void' },
       reopened: { status: 'unpaid', total: 6800, note: '分兩次繳', issuedAt: day },
     });
+    expect(await q('select campus_id from invoices where id = $1', [res.reopened.id])).toEqual([
+      { campus_id: other },
+    ]);
     // 原本逾期就還是逾期
     expect(res.reopened.dueDate).toBe(past);
     const fresh = await itemsOf(res.reopened.id);

@@ -308,11 +308,10 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(foot()).toEqual(['作廢帳單', '關閉']);
   });
 
-  it('逾期點寫天數（台北今天 10/10、10/1 到期＝逾期 9 天）；跨校帳單多一個「跨校」點', () => {
-    const { el } = mount({ dueDate: '2026-10-01', campusCount: 2 });
+  it('逾期點寫天數（台北今天 10/10、10/1 到期＝逾期 9 天）', () => {
+    const { el } = mount({ dueDate: '2026-10-01' });
     const dots = [...el.querySelectorAll('app-status-dot')].map((d) => d.textContent!.trim());
     expect(dots).toContain('逾期 9 天');
-    expect(dots).toContain('跨校');
   });
 
   // 12-11 重排（擁有者提案）

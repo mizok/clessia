@@ -47,8 +47,10 @@ export interface BillingRunResult {
 
 /** 開帳預覽（`POST /billing-runs/preview`）：跟真的開帳同一套挑選邏輯，不寫入 */
 export interface BillingRunPreview {
-  /** 會開幾張＝幾位學生（一生一張） */
+  /** 幾位學生 */
   students: number;
+  /** 會開幾張：一位學生 × 一間分校一張（#3298） */
+  invoices: number;
   tuitionEnrollments: number;
   tuitionTotal: number;
   mealRecords: number;

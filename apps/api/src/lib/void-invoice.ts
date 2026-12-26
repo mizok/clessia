@@ -297,8 +297,8 @@ async function reopenInvoice(
   const dueDate = newDueDate ?? oldDueDate;
   if (dueDate !== oldDueDate && dueDate! < today) return 'bad-due-date' as const;
   const { rows: created } = await db.query<{ id: string }>(
-    `insert into public.invoices (org_id, student_id, issued_at, due_date, note, created_by)
-     select org_id, student_id, $2::date, $3::date, note, $4 from public.invoices where id = $1
+    `insert into public.invoices (org_id, campus_id, student_id, issued_at, due_date, note, created_by)
+     select org_id, campus_id, student_id, $2::date, $3::date, note, $4 from public.invoices where id = $1
      returning id`,
     [invoiceId, today, dueDate, userId],
   );

@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * #2651 N-9：一次收多張的交易對**真的** Postgres 跑 —— 鎖內數尚欠、依到期日沖、每張各自收據號、
@@ -80,7 +81,7 @@ run('一次收多張的交易對真 Postgres（#2651 N-9）', () => {
     dueDate: string | null = null,
   ) {
     const invoiceId = await one(
-      `INSERT INTO invoices (org_id, student_id, due_date) VALUES ($1, $2, $3)`,
+      `INSERT INTO invoices (org_id, campus_id, student_id, due_date) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
       [orgId, studentId, dueDate],
     );
     // 沒掛報名的帳單也要有金額：一列不連報名的明細

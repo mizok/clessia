@@ -7,6 +7,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **#2493 R8：營收報表看帳單學生的分校範圍**（保留類：授權範圍＋金額），對真的本機 PostgREST＋Postgres 跑。
@@ -115,7 +116,7 @@ run('#2493 營收報表看帳單學生的分校範圍', () => {
       item: { type: string; enrollment: string | null; amount: number },
     ) => {
       const inv = await one(
-        "insert into invoices (org_id, student_id, issued_at, due_date) values ($1, $2, '2026-10-01', '2026-10-31')",
+        `insert into invoices (org_id, campus_id, student_id, issued_at, due_date) values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-10-01', '2026-10-31')`,
         [ctx.orgId, studentId],
       );
       await q(

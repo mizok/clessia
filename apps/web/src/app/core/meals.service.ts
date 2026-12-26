@@ -34,6 +34,8 @@ export interface MealRosterRow {
   note: string | null;
   /** 已結算（蓋了 `invoice_item_id`）。要改得走帳單作廢或下期 adjustment（規則 2） */
   settled: boolean;
+  /** 別校已經幫他訂了：那間分校名，這校只能看（#3298）。`null`＝沒有 */
+  otherCampusName: string | null;
   /**
    * 這天有請假（#1314 ME1）：按日判斷，當天有任何一張假蓋到就算（含半天假）。只是提示，不自動改勾選。
    * 區間模式、或後端讀不到請假時是 `null`
@@ -82,6 +84,8 @@ export interface MealBatchResponse {
    * 呼叫端要把它顯示出來，行政才知道哪幾筆沒改到。
    */
   lockedStudentIds: string[];
+  /** 名單讀到之後才被別校訂走、因此沒有被改動的學生 */
+  otherCampusStudentIds: string[];
 }
 
 /** 後端 `POST /api/meals/batch` 的 `rows` 上限 */
@@ -132,7 +136,8 @@ export class MealsService {
     return this.http.get<MealRosterResponse>(this.endpoint, { params: query });
   }
 
-  batch(date: string, rows: MealBatchRow[]): Observable<MealBatchResponse> {
-    return this.http.post<MealBatchResponse>(`${this.endpoint}/batch`, { date, rows });
+  /** `campusId`＝頂欄分校：這批便當算那間分校的，開帳時進那校的帳單 */
+  batch(date: string, rows: MealBatchRow[], campusId?: string): Observable<MealBatchResponse> {
+    return this.http.post<MealBatchResponse>(`${this.endpoint}/batch`, { date, rows, campusId });
   }
 }

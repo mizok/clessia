@@ -44,15 +44,10 @@ export function studentsOnLeave(
 }
 
 /**
- * 分校範圍（#2138）：**學生任一報名的班在範圍內**，跟學生列表與帳單（`studentInScope`）同一條判準 ——
- * 同一個學生在學生頁看得到、在餐費看不到（或反過來）就是兩條授權。
- *
- * 用 embed 依分校篩（同 `contact-book.ts` 的 `SCOPE_EMBED`），**不先把範圍內學生撈出來再 `.in()` 回去**：
- * 一個分校幾百位學生，id 塞進 GET URL 會 414；撈報名名單也會被 max_rows（1000）靜默截斷（#1928 型，計畫席 11-02）。
- * URL 裡只有分校 id（幾個）。
+ * 分校範圍（#2138、#3298）：**每一筆餐自己記分校**（`meal_records.campus_id`，訂的時候決定），開帳時進那校的
+ * 帳單。範圍與頂欄選校都看這一欄，所以各校的份數加起來＝全部分校。一人一天仍只有一份便當：別校訂了，
+ * 這校的名單上看得到、不能改（`otherCampusName`）。
  */
-const SCOPE_EMBED = ', scope_student:students!inner(enrollments!inner(classes!inner(campus_id)))';
-const SCOPE_FILTER = 'scope_student.enrollments.classes.campus_id';
 /** 空範圍（一個分校都沒被指派）：`.in()` 給一個不存在的 id，什麼都不中（fail-closed） */
 const NO_ID = '00000000-0000-0000-0000-000000000000';
 /**
@@ -63,6 +58,32 @@ const scopeCampusIds = (scope: CampusScope, requested?: string): string[] | null
   const ids = campusFilterIds(scope, requested);
   return ids === null ? null : ids.length > 0 ? [...ids] : [NO_ID];
 };
+
+interface ExistingMeal {
+  readonly student_id: string;
+  readonly campus_id: string;
+  readonly ordered: boolean;
+  readonly invoice_item_id: string | null;
+}
+
+interface DayClassRow {
+  readonly student_id: string;
+  readonly classes: { campus_id: string; sessions: ReadonlyArray<{ start_time: string }> };
+}
+
+/** 每位學生當天最早那堂課在哪間分校；同時開始就取 id 小的，結果才固定 */
+export function earliestCampus(rows: readonly DayClassRow[]): Map<string, string> {
+  const best = new Map<string, readonly [string, string]>();
+  for (const { student_id, classes } of rows) {
+    for (const { start_time } of classes.sessions) {
+      const cur = best.get(student_id);
+      if (!cur || start_time < cur[0] || (start_time === cur[0] && classes.campus_id < cur[1])) {
+        best.set(student_id, [start_time, classes.campus_id]);
+      }
+    }
+  }
+  return new Map([...best].map(([studentId, [, campus]]) => [studentId, campus]));
+}
 
 const MealRosterRowSchema = z
   .object({
@@ -85,6 +106,8 @@ const MealRosterRowSchema = z
     note: z.string().nullable(),
     /** 已結算的記錄鎖住，要改走帳單作廢或下期 adjustment（規則 2） */
     settled: z.boolean(),
+    /** 別校（不在這次看的範圍內）已經幫他訂了：寫那間分校名，這裡只能看。null＝沒有 */
+    otherCampusName: z.string().nullable(),
     /**
      * 這天有請假（#1314 ME1）：**按日判斷**，當天有任何一張假蓋到就算（含半天假、只綁一堂的假，計畫席 11-02）。
      * 只是提示 —— 半天假的學生可能照樣來吃飯，勾選不自動改（A6）。單日名單才有；區間模式 `null`；
@@ -180,9 +203,8 @@ app.openapi(
     const page = Math.max(1, Number(params.page ?? 1));
     const pageSize = Math.min(100, Math.max(1, Number(params.pageSize ?? 100)));
 
-    // 分校範圍（#2138）：受限的管理員只看得到範圍內學生的餐費；null＝不受限，不加條件
+    // 分校範圍（#2138）：受限的管理員只看得到自己分校的餐費；null＝不受限，不加條件
     const campusIds = scopeCampusIds(getCampusScope(c), params.campusId);
-    const scopeEmbed = campusIds === null ? '' : SCOPE_EMBED;
 
     const { data: org } = await supabase
       .from('organizations')
@@ -198,30 +220,37 @@ app.openapi(
     const summaryPage = (rangeFrom: number, rangeTo: number) => {
       let query = supabase
         .from('meal_records')
-        .select('id, ordered, chargeable, unit_price, invoice_item_id' + scopeEmbed)
+        .select('id, ordered, chargeable, unit_price, invoice_item_id')
         .eq('org_id', orgId)
         .gte('meal_date', from)
         .lte('meal_date', to);
       if (params.studentId) query = query.eq('student_id', params.studentId);
-      if (campusIds) query = query.in(SCOPE_FILTER, campusIds);
+      if (campusIds) query = query.in('campus_id', campusIds);
       return query.order('id').range(rangeFrom, rangeTo);
     };
 
-    // 明細
-    let recordQuery = supabase
-      .from('meal_records')
-      .select('*, students(name)' + scopeEmbed)
-      .eq('org_id', orgId)
-      .gte('meal_date', from)
-      .lte('meal_date', to);
-    if (params.studentId) recordQuery = recordQuery.eq('student_id', params.studentId);
-    if (campusIds) recordQuery = recordQuery.in(SCOPE_FILTER, campusIds);
-    if (rangeMode) recordQuery = recordQuery.range((page - 1) * pageSize, page * pageSize - 1);
+    // 明細。單日不套分校：別校已經訂的那份要在這校的名單上寫「在○○訂了」，下面再分
+    const recordPage = (rangeFrom: number, rangeTo: number) => {
+      let query = supabase
+        .from('meal_records')
+        .select('*, students(name), campuses(name)')
+        .eq('org_id', orgId)
+        .gte('meal_date', from)
+        .lte('meal_date', to);
+      if (params.studentId) query = query.eq('student_id', params.studentId);
+      if (rangeMode && campusIds) query = query.in('campus_id', campusIds);
+      return query.order('meal_date', { ascending: false }).order('id').range(rangeFrom, rangeTo);
+    };
 
-    const [{ rows: summaryRows, error: summaryError }, { data: recordRows, error: recordError }] =
+    const [{ rows: summaryRows, error: summaryError }, { rows: recordRows, error: recordError }] =
       await Promise.all([
         fetchAllPages(summaryPage),
-        recordQuery.order('meal_date', { ascending: false }),
+        rangeMode
+          ? recordPage((page - 1) * pageSize, page * pageSize - 1).then(({ data, error }) => ({
+              rows: data ?? [],
+              error,
+            }))
+          : fetchAllPages(recordPage),
       ]);
     // 兩支的錯誤都要看（#2962）：原本丟掉，讀失敗回 200＋「0 份便當，NT$ 0」，行政會當成真的沒訂
     if (summaryError || recordError) {
@@ -238,7 +267,9 @@ app.openapi(
       })),
     );
 
-    const records = ((recordRows ?? []) as unknown as Record<string, unknown>[]).map((row) => ({
+    const allRecords = (recordRows as unknown as Record<string, unknown>[]).map((row) => ({
+      campusId: row['campus_id'] as string,
+      campusName: (row['campuses'] as { name?: string } | null)?.name ?? '別的分校',
       studentId: row['student_id'] as string,
       studentName: (row['students'] as { name?: string } | null)?.name ?? '',
       mealDate: row['meal_date'] as string,
@@ -249,6 +280,9 @@ app.openapi(
       note: (row['note'] as string | null) ?? null,
       settled: Boolean(row['invoice_item_id']),
     }));
+    const ours = (record: { campusId: string }) =>
+      campusIds === null || campusIds.includes(record.campusId);
+    const records = allRecords.filter(ours).map(({ campusId: _c, campusName: _n, ...row }) => row);
 
     // ── 區間模式：只回實際記錄 ────────────────────────────────
     if (rangeMode) {
@@ -258,6 +292,7 @@ app.openapi(
             ...record,
             classNames: [] as string[],
             mealDefault: false,
+            otherCampusName: null,
             onLeave: null,
           })),
           defaultUnitPrice,
@@ -372,6 +407,12 @@ app.openapi(
     }
 
     const byStudent = new Map(records.map((record) => [record.studentId, record]));
+    // 別校記「不訂」的不算（這校照樣可以幫他訂）；真的訂了才鎖
+    const elsewhere = new Map(
+      allRecords
+        .filter((record) => !ours(record) && record.ordered)
+        .map((record) => [record.studentId, record.campusName]),
+    );
 
     const roster = Array.from(candidates.values())
       .sort((a, b) => a.studentName.localeCompare(b.studentName, 'zh-Hant'))
@@ -386,6 +427,7 @@ app.openapi(
           unitPrice: record ? record.unitPrice : null,
           note: record?.note ?? null,
           settled: record?.settled ?? false,
+          otherCampusName: elsewhere.get(candidate.studentId) ?? null,
           onLeave: onLeave ? onLeave.has(candidate.studentId) : null,
         };
       });
@@ -413,6 +455,8 @@ app.openapi(
           'application/json': {
             schema: z.object({
               date: z.string().date(),
+              /** 頂欄分校：這批算哪間分校的。不帶（全部分校）就看每位學生當天最早那堂課 */
+              campusId: DbUuidSchema.optional(),
               rows: z
                 .array(
                   z.object({
@@ -439,6 +483,8 @@ app.openapi(
               updated: z.number(),
               /** 已結算、因此沒有被改動的學生 */
               lockedStudentIds: z.array(DbUuidSchema),
+              /** 別校已經訂了、因此沒有被改動的學生 */
+              otherCampusStudentIds: z.array(DbUuidSchema),
             }),
           },
         },
@@ -452,7 +498,7 @@ app.openapi(
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
-    const { date, rows } = c.req.valid('json');
+    const { date, rows, campusId } = c.req.valid('json');
     const dateError = mealDateTooFarError(date, getCurrentTaipeiDateString());
     if (dateError) return c.json(dateError, 400);
 
@@ -469,12 +515,38 @@ app.openapi(
       return c.json({ error: '學生不存在', code: 'STUDENT_NOT_FOUND' }, 404);
     }
 
+    const { data: org } = await supabase
+      .from('organizations')
+      .select('meal_default_price')
+      .eq('id', orgId)
+      .maybeSingle();
+    const defaultPrice = Number(
+      (org as { meal_default_price?: number } | null)?.meal_default_price ?? 0,
+    );
+
+    const campusIds = scopeCampusIds(getCampusScope(c), campusId);
+    // 這天已經有的記錄：已結算的、別校訂的都不參與這次寫入；其他的保留原本的分校
+    const { rows: existingRows, error: existingError } = await fetchAllPages((from, to) =>
+      supabase
+        .from('meal_records')
+        .select('id, student_id, campus_id, ordered, invoice_item_id')
+        .eq('org_id', orgId)
+        .eq('meal_date', date)
+        .order('id')
+        .range(from, to),
+    );
+    if (existingError) return c.json({ error: '讀取當天訂餐失敗', code: 'DB_ERROR' }, 500);
+    const existing = new Map(
+      (existingRows as unknown as ExistingMeal[]).map((row) => [row.student_id, row]),
+    );
     // 分校範圍（#2138）：範圍外的學生跟不存在一樣，整批拒絕（同上：不部分成功）。
-    // 只查這一批學生（依分校 embed 篩），不撈整個分校的名單
-    const campusIds = scopeCampusIds(getCampusScope(c));
+    // 只查這一批學生（依分校 embed 篩），不撈整個分校的名單。
+    // 這天在這校有記錄的也算（名單上看得到他）：後來轉校、沒有這校的報名，不能害整天的名單都存不進去
     if (campusIds) {
       const unique = [...new Set(rows.map((row) => row.studentId))];
-      const inScope = new Set<string>();
+      const inScope = new Set(
+        unique.filter((id) => campusIds.includes(existing.get(id)?.campus_id ?? '')),
+      );
       for (let i = 0; i < unique.length; i += ID_CHUNK) {
         const { data, error } = await supabase
           .from('students')
@@ -490,33 +562,67 @@ app.openapi(
       }
     }
 
-    const { data: org } = await supabase
-      .from('organizations')
-      .select('meal_default_price')
-      .eq('id', orgId)
-      .maybeSingle();
-    const defaultPrice = Number(
-      (org as { meal_default_price?: number } | null)?.meal_default_price ?? 0,
+    const inCampuses = (id: string) => campusIds === null || campusIds.includes(id);
+
+    const locked = new Set<string>();
+    const otherCampus = new Set<string>();
+    for (const row of rows) {
+      const record = existing.get(row.studentId);
+      if (!record) continue;
+      if (record.ordered && !inCampuses(record.campus_id)) otherCampus.add(row.studentId);
+      else if (record.invoice_item_id) locked.add(row.studentId);
+    }
+
+    const writable = rows.filter(
+      (row) => !locked.has(row.studentId) && !otherCampus.has(row.studentId),
     );
 
-    // 已結算的先撈出來，它們不參與這次寫入
-    const { data: settledRows } = await supabase
-      .from('meal_records')
-      .select('student_id')
-      .eq('org_id', orgId)
-      .eq('meal_date', date)
-      .not('invoice_item_id', 'is', null);
-
-    const locked = new Set(
-      (settledRows ?? []).map((row) => (row as Record<string, unknown>)['student_id'] as string),
-    );
-
-    const writable = rows.filter((row) => !locked.has(row.studentId));
+    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天最早那堂課的分校
+    const campusOf = new Map<string, string>();
+    const undecided: string[] = [];
+    for (const { studentId } of writable) {
+      const kept = existing.get(studentId)?.campus_id;
+      const known =
+        campusId ??
+        (kept && inCampuses(kept) ? kept : campusIds?.length === 1 ? campusIds[0] : undefined);
+      if (known) campusOf.set(studentId, known);
+      else undecided.push(studentId);
+    }
+    if (undecided.length > 0) {
+      const { rows: classRows, error } = await fetchAllPages((from, to) => {
+        let query = supabase
+          .from('enrollments')
+          .select(
+            'id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time))',
+          )
+          .eq('org_id', orgId)
+          .eq('status', 'active')
+          .eq('classes.sessions.session_date', date);
+        if (campusIds) query = query.in('classes.campus_id', campusIds);
+        return query.order('id').range(from, to);
+      });
+      if (error) return c.json({ error: '讀取當天課表失敗', code: 'DB_ERROR' }, 500);
+      const earliest = earliestCampus(classRows as unknown as DayClassRow[]);
+      for (const studentId of undecided) {
+        const found = earliest.get(studentId);
+        if (!found) {
+          return c.json(
+            {
+              error: '有學生當天沒課，看不出算哪間分校，請先在上方選分校再存',
+              code: 'CAMPUS_REQUIRED',
+            },
+            400,
+          );
+        }
+        campusOf.set(studentId, found);
+      }
+    }
 
     if (writable.length > 0) {
       const { error } = await supabase.from('meal_records').upsert(
         writable.map((row) => ({
           org_id: orgId,
+          campus_id: campusOf.get(row.studentId)!,
           student_id: row.studentId,
           meal_date: date,
           ordered: row.ordered,
@@ -553,6 +659,7 @@ app.openapi(
             date,
             updated: writable.length,
             lockedCount: rows.length - writable.length,
+            ...(campusId ? { campusId } : {}),
           },
         },
         waitUntilFrom(c),
@@ -565,6 +672,7 @@ app.openapi(
         lockedStudentIds: rows
           .filter((row) => locked.has(row.studentId))
           .map((row) => row.studentId),
+        otherCampusStudentIds: [...otherCampus],
       },
       200,
     );

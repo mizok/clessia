@@ -168,7 +168,7 @@
         } @else if (readyPreview(); as p) {
           @if (p.students > 0) {
             <p class="m-0 flex items-baseline justify-between gap-3 text-base text-zinc-900">
-              <strong>會開 {{ p.students }} 張帳單給 {{ p.students }} 位學生</strong>
+              <strong>會開 {{ p.invoices }} 張帳單給 {{ p.students }} 位學生</strong>
               <strong class="tabular-nums">{{ money(p.tuitionTotal + p.mealTotal) }} 元</strong>
             </p>
             @if (p.tuitionEnrollments > 0) {

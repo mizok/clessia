@@ -8,8 +8,7 @@ import billingRunsRoute from './billing-runs';
 /**
  * #1393：受限的管理員跑帳務作業，只開自己分校那一份；異常也只看、只修範圍內的。
  *
- * 判準與 `lib/invoice-campus-scope.ts` 同一條：學費挑班在範圍內的報名，餐費（沒有分校）
- * 挑任一報名在範圍內的學生。替身真的照 `classes.campus_id` 過濾，所以條件沒下就會紅。
+ * 學費挑班在範圍內的報名，餐費挑自己記著的分校在範圍內的（#3298）。一位學生在兩校就開兩張。
  */
 
 const ORG = '00000000-0000-0000-0000-0000000000aa';
@@ -35,8 +34,9 @@ const enrollment = (
   classes: { campus_id: campusId },
 });
 
-const meal = (id: string, studentId: string) => ({
+const meal = (id: string, studentId: string, campusId: string) => ({
   id,
+  campus_id: campusId,
   org_id: ORG,
   student_id: studentId,
   meal_date: '2026-03-10',
@@ -46,7 +46,7 @@ const meal = (id: string, studentId: string) => ({
   unit_price: 80,
 });
 
-/** 一張金額對不上蓋章總額的餐費明細，帳單掛在只讀 `campusId` 的學生身上 */
+/** 一張金額對不上蓋章總額的餐費明細，帳單在 `campusId` */
 const mealItem = (id: string, campusId: string) => ({
   id,
   type: 'meal',
@@ -54,8 +54,7 @@ const mealItem = (id: string, campusId: string) => ({
   invoices: {
     org_id: ORG,
     voided_at: null,
-    scope_student: { enrollments: [{ classes: { campus_id: campusId } }] },
-    scope_items: [{ enrollments: null }],
+    campus_id: campusId,
   },
 });
 
@@ -70,13 +69,14 @@ function seed() {
       enrollment('e5', 's5', C1, null),
       enrollment('e6', 's6', C2, null),
     ],
-    // s4 沒有任何報名 —— 推不出分校，受限者不開
+    // s4 沒有報名、只有在 C2 訂的餐；s1 另在 C2 訂了一份：不能併進他 C1 的帳單
     meal_records: [
-      meal('m1', 's1'),
-      meal('m2', 's2'),
-      meal('m4', 's4'),
-      { ...meal('stamped-1', 'x'), meal_date: '2026-02-01', invoice_item_id: 'mi-c1' },
-      { ...meal('stamped-2', 'y'), meal_date: '2026-02-01', invoice_item_id: 'mi-c2' },
+      meal('m1', 's1', C1),
+      { ...meal('m1b', 's1', C2), meal_date: '2026-03-11' },
+      meal('m2', 's2', C2),
+      meal('m4', 's4', C2),
+      { ...meal('stamped-1', 'x', C1), meal_date: '2026-02-01', invoice_item_id: 'mi-c1' },
+      { ...meal('stamped-2', 'y', C2), meal_date: '2026-02-01', invoice_item_id: 'mi-c2' },
     ],
     invoice_items: [mealItem('mi-c1', C1), mealItem('mi-c2', C2)],
     invoices: [],
@@ -124,7 +124,7 @@ const tuitionOf = (db: ReturnType<typeof seed>) =>
     .sort();
 
 describe('POST /api/billing-runs —— 分校範圍（#1393）', () => {
-  it('受限 C1：只開 C1 的報名與 C1 學生的餐費', async () => {
+  it('受限 C1：只開 C1 的報名與在 C1 訂的餐', async () => {
     const db = seed();
     const body = await run(db, [C1]);
 
@@ -136,10 +136,12 @@ describe('POST /api/billing-runs —— 分校範圍（#1393）', () => {
     ).toEqual(['s1', 's3']);
     expect(body.invoicesCreated).toBe(2);
     expect(tuitionOf(db)).toEqual(['e1', 'e3']);
-    // 只有 s1 的餐被蓋章；s2（C2）、s4（無報名）原封不動
+    // 只有 s1 在 C1 的那份被蓋章；在 C2 訂的原封不動
     const stamped = db
       .rows('meal_records')
-      .filter((row) => row['meal_date'] === '2026-03-10' && row['invoice_item_id'] !== null)
+      .filter(
+        (row) => String(row['meal_date']).startsWith('2026-03') && row['invoice_item_id'] !== null,
+      )
       .map((row) => row['id']);
     expect(stamped).toEqual(['m1']);
     expect(body.anomalies.map((a) => a.invoiceItemId)).toEqual(['mi-c1']);
@@ -157,16 +159,24 @@ describe('POST /api/billing-runs —— 分校範圍（#1393）', () => {
   });
 
   // 對照組：不受限時行為不變 —— 證明上面的少開是範圍造成的
-  it('不受限：全 org 照開', async () => {
+  it('不受限：全 org 照開，一位學生在兩校就是兩張、各記各的分校', async () => {
     const db = seed();
+    const res = await appWith(db, null).request('/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ periodMonth: '2026-03' }),
+    });
+    // 預覽先說清楚：4 位學生、6 張
+    expect(await res.json()).toMatchObject({ students: 4, invoices: 6 });
     const body = await run(db, null);
 
+    expect(body.invoicesCreated).toBe(6);
     expect(
       db
         .rows('invoices')
-        .map((row) => row['student_id'])
+        .map((row) => `${row['student_id']}@${row['campus_id']}`)
         .sort(),
-    ).toEqual(['s1', 's2', 's3', 's4']);
+    ).toEqual([`s1@${C1}`, `s1@${C2}`, `s2@${C2}`, `s3@${C1}`, `s3@${C2}`, `s4@${C2}`]);
     expect(tuitionOf(db)).toEqual(['e1', 'e2', 'e3', 'e4']);
     expect(body.enrollmentsWithoutBillingMode.map((e) => e.id).sort()).toEqual(['e5', 'e6']);
   });

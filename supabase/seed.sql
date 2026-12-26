@@ -775,10 +775,11 @@ BEGIN
   -- ===== 帳單與收款（P1 A2）=====
   -- 一張部分繳的帳單：規則 6 的「定金」就長這樣 —— 報名時開全額，定金是第一筆部分收款，
   -- 帳單自動變「部分繳」，系統不需要「定金」這個概念。
-  INSERT INTO public.invoices (id, org_id, student_id, issued_at, due_date, note)
+  INSERT INTO public.invoices (id, org_id, campus_id, student_id, issued_at, due_date, note)
   SELECT
     '71000000-0000-0000-0000-000000000001',
     demo_org_id,
+    (SELECT campus_id FROM public.classes WHERE id = math_class_id),
     e.student_id,
     CURRENT_DATE - 20,
     CURRENT_DATE - 6,
@@ -838,9 +839,10 @@ BEGIN
 
   -- 上個月的餐記錄：大部分要收費，一筆刻意 chargeable = false
   -- （規則 3：「便當已經送到了」那種狀況是人工裁量，不是自動規則）
-  INSERT INTO public.meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
+  INSERT INTO public.meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
   SELECT
     demo_org_id,
+    (SELECT campus_id FROM public.classes WHERE id = math_class_id),
     s.id,
     d::date,
     true,

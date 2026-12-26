@@ -7,6 +7,7 @@ import { normalizeCardCode } from '../lib/checkin-cards';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 退班的生效日、當天出席與機台拒刷（擁有者 2026-12-24 R15，#3277），對真的本機 PostgREST＋Postgres 跑。
@@ -523,8 +524,8 @@ run('退班當天（#3277）', () => {
   it('待繳費：不能手動轉正式；收第一筆定金（還沒繳清）就轉，帳單明細跟著回報狀態（#3295）', async () => {
     const id = await enroll(fx.math, '2026-01-01', 'pending_payment');
     const invoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, $3, $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
       [ctx.orgId, fx.student, day, ctx.userId],
     );
     await q(

@@ -26,14 +26,8 @@ import { paymentInfoEntries } from '../lib/payment-info';
 import { isPlaceholderEmail } from './parents';
 import { findInOrg, inOrg, missingInOrg } from '../lib/org-scope';
 import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
-import {
-  enrollmentsInScope,
-  INVOICE_SCOPE_EMBED,
-  invoiceCampusIds,
-  invoiceInScope,
-  invoiceInSelectedCampus,
-  studentInScope,
-} from '../lib/invoice-campus-scope';
+import { invoiceInScope, studentInScope } from '../lib/invoice-campus-scope';
+import { enrollmentCampuses, itemCampusError, resolveInvoiceCampus } from '../lib/invoice-campus';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { dueStateOn, whereDueWithin, whereOverdue } from '../lib/invoice-overdue';
 import { summarizeInvoices } from '../lib/invoice-summary';
@@ -105,6 +99,9 @@ const InvoiceSchema = z
   .object({
     id: DbUuidSchema,
     orgId: DbUuidSchema,
+    /** 這張帳單屬於哪間分校（一張只屬於一間，#3298） */
+    campusId: DbUuidSchema,
+    campusName: z.string().nullable(),
     /** INV-YYMM-NNN（#1459）。null 只會是回填前的舊單 */
     invoiceNo: z.string().nullable(),
     studentId: DbUuidSchema,
@@ -138,11 +135,6 @@ const CONTACT_READ_FAILED = {
   message: '聯絡紀錄讀取失敗',
 } as const;
 /**
- * 明細的班落在幾間分校（#2735 D12：兩間以上＝跨校，帳務頁在期別後寫「· 跨校」）。
- * 只有帶了分校條件（或受限者）時才算得出來，否則 null —— 帳務頁一律帶 campusId
- */
-const CampusCountSchema = z.number().int().nullable();
-/**
  * 家長「我已轉帳」回報（R5-7）：這張帳單等確認的那一筆（一張同時只有一筆）。只在未繳清的帳單上帶；
  * 回報不等於收款，金額與狀態不受它影響
  */
@@ -158,7 +150,6 @@ const ParentReportSchema = z
   .openapi('InvoiceParentReport');
 const InvoiceListItemSchema = InvoiceSchema.extend({
   lastContactAt: z.string().nullable(),
-  campusCount: CampusCountSchema,
   parentReport: ParentReportSchema,
 });
 
@@ -206,7 +197,6 @@ const REPORT_READ_FAILED = {
  * 家長只在帳單過了 `findScopedInvoice`（org＋分校範圍）之後才讀，授權跟著帳單走。
  */
 const InvoiceDetailSchema = InvoiceSchema.extend({
-  campusCount: CampusCountSchema,
   parentReport: ParentReportSchema,
   parents: z.array(
     z.object({
@@ -219,7 +209,7 @@ const InvoiceDetailSchema = InvoiceSchema.extend({
       isPrimary: z.boolean(),
     }),
   ),
-  /** 帳單明細所屬分校的匯款資料（分校覆寫優先、以內容去重）；沒有班的單退回機構預設 */
+  /** 帳單所屬分校的匯款資料（分校覆寫優先）；分校沒填就是機構預設 */
   paymentInfo: z.array(z.object({ campusName: z.string().nullable(), text: z.string() })),
 }).openapi('InvoiceDetail');
 
@@ -227,12 +217,6 @@ const ErrorSchema = z
   .object({ error: z.string(), code: z.string().optional() })
   .openapi('InvoiceError');
 
-/**
- * 指定分校（#1314 DB-campus、#2691）。**授權與選校分開**：授權＝`invoiceInScope(row, getCampusScope(c))`
- * （受限者整張都不沾別校才給，不變）；選校＝`invoiceInSelectedCampus`，只在授權範圍內再縮小。
- * 跨校帳單（明細的班分屬兩校）在它沾到的每一校都列、總額各算一次，
- * 所以各校加總可能大於全部分校（計畫席 12-03 裁，取代 10-10 的「選任一校都不出現」）。
- */
 const CampusIdQuerySchema = DbUuidSchema.optional().openapi({
   description: '只看這間分校的帳單（與受限範圍取交集；不帶＝範圍內全部）',
 });
@@ -257,7 +241,7 @@ async function findScopedInvoice(
   id: string,
   columns: string,
 ): Promise<Record<string, unknown> | null> {
-  const select: string = columns + INVOICE_SCOPE_EMBED;
+  const select: string = `campus_id, ${columns}`;
   const { data, error } = await c
     .get('supabase')
     .from('invoices')
@@ -271,38 +255,9 @@ async function findScopedInvoice(
   return row && invoiceInScope(row, getCampusScope(c)) ? row : null;
 }
 
-/**
- * body 指名的報名，班在範圍外的有沒有（#1381）—— 否則受限者可以往自己看得到的單塞別校明細。
- * 不受限時不查。查詢失敗丟（500），不折成「都在範圍內」。
- */
-async function hasEnrollmentOutOfScope(
-  c: Context<AppEnv>,
-  enrollmentIds: readonly string[],
-): Promise<boolean> {
-  const scope = getCampusScope(c);
-  if (scope === null || enrollmentIds.length === 0) return false;
-  const { data, error } = await c
-    .get('supabase')
-    .from('enrollments')
-    .select('id, classes(campus_id)')
-    .eq('org_id', c.get('orgId'))
-    .in('id', [...new Set(enrollmentIds)]);
-  if (error) throw new Error(`hasEnrollmentOutOfScope failed: ${error.message}`);
-  return !enrollmentsInScope(data ?? [], scope);
-}
-
-/**
- * 列表與彙總共用的「這張列不列」：授權（受限範圍）與選校（顯示篩選）都要成立（#2691）。
- * `campusScope` 是受限範圍 ∩ 指名分校；交集為空（受限者指名範圍外的校）一律不列，不會變寬。
- */
-function rowVisible(
-  row: Record<string, unknown>,
-  baseScope: CampusScope,
-  campusScope: readonly string[] | null,
-  campusId: string | undefined,
-): boolean {
-  if (campusScope !== null && campusScope.length === 0) return false;
-  return invoiceInScope(row, baseScope) && invoiceInSelectedCampus(row, campusId);
+/** body 指名的報名，班在範圍外的有沒有（#1381）—— 受限者指名別校的班跟不存在一樣 */
+function outOfScope(campuses: ReadonlyArray<{ campusId: string }>, scope: CampusScope): boolean {
+  return scope !== null && campuses.some((c) => !scope.includes(c.campusId));
 }
 
 const ListQuerySchema = z.object({
@@ -374,15 +329,12 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
     reported ||
     dueWithinDays !== undefined ||
     params.dueState !== undefined;
-  // 分校範圍（#1381）在記憶體判（`lib/invoice-campus-scope.ts`），所以受限者也走推導路徑。
-  // 授權判準用受限範圍；指定分校另走顯示篩選（#2691），兩者都要成立。
-  // campusScope 只用來決定要不要撈判準欄位、要不要放棄 DB 分頁
-  const baseScope = getCampusScope(c);
-  const campusScope = campusFilterIds(baseScope, params.campusId);
+  // 帳單自己記分校（#3298）：受限範圍 ∩ 指名分校直接下在 DB。空範圍 `in.()` 是零筆（fail-closed）
+  const campusScope = campusFilterIds(getCampusScope(c), params.campusId);
   // 全都是推導條件 —— 帶了任一個就不能讓 DB 分頁，否則被篩掉的那些會在頁與頁之間留洞
-  const derivedFilter = unpaidOnly || Boolean(params.status) || campusScope !== null;
+  const derivedFilter = unpaidOnly || Boolean(params.status);
 
-  const select: string = INVOICE_SELECT + (campusScope === null ? '' : INVOICE_SCOPE_EMBED);
+  const select: string = INVOICE_SELECT;
   // 搜尋先解析成學生 id（姓名或家長姓名），再當條件下 —— 兩條分頁路徑都吃得到。
   // 沒命中 = 空集合（`in.()` 零筆），不是「不篩」
   const search = params.search?.trim().replace(/[,()*%"\\]/g, '');
@@ -427,6 +379,7 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
       .from('invoices')
       .select(select, derivedFilter ? undefined : { count: 'exact' })
       .eq('org_id', orgId);
+    if (campusScope !== null) query = query.in('campus_id', campusScope);
     if (params.studentId) query = query.eq('student_id', params.studentId);
     if (reportedInvoiceIds) query = query.in('id', reportedInvoiceIds);
     // 學生（姓名／家長）或帳單編號（#1459）其一命中。空的 `in.()` 合法、只是那一半不命中
@@ -460,12 +413,7 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
   };
 
   const finish = (fetched: Array<Record<string, unknown>>) => {
-    let rows = fetched
-      .filter((row) => rowVisible(row, baseScope, campusScope, params.campusId))
-      .map((row) => ({
-        ...toInvoiceResponse(row),
-        campusCount: invoiceCampusIds(row)?.length ?? null,
-      }));
+    let rows = fetched.map((row) => toInvoiceResponse(row));
     // 作廢單不在母體裡（#898）—— 它的 total − netPaid 是全額，放進來就是叫行政去催一張
     // 不存在的帳單。所以是 isOpenInvoice，不是 `!== 'paid'`
     if (unpaidOnly) rows = rows.filter((invoice) => isOpenInvoice(invoice.status));
@@ -556,7 +504,6 @@ app.openapi(
       // 這條路徑沒有分校條件、沒撈明細的分校 —— 跨校算不出來
       const mapped = (data ?? []).map((row) => ({
         ...toInvoiceResponse(row as unknown as Record<string, unknown>),
-        campusCount: null,
       }));
       const withContact = await withLastContact(supabase, orgId, mapped);
       if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
@@ -852,20 +799,18 @@ app.openapi(
     const orgId = c.get('orgId');
 
     const { studentId, campusId } = c.req.valid('query');
-    const baseScope = getCampusScope(c);
-    const campusScope = campusFilterIds(baseScope, campusId);
-    const select: string =
-      'id, issued_at, due_date, voided_at, invoice_items(amount), payment_records(kind, amount)' +
-      (campusScope === null ? '' : INVOICE_SCOPE_EMBED);
+    const campusScope = campusFilterIds(getCampusScope(c), campusId);
+    const select =
+      'id, issued_at, due_date, voided_at, invoice_items(amount), payment_records(kind, amount)';
     const { rows: fetched, error } = await fetchAllPages((from, to) => {
       let query = supabase.from('invoices').select(select).eq('org_id', orgId);
+      if (campusScope !== null) query = query.in('campus_id', campusScope);
       if (studentId) query = query.eq('student_id', studentId);
       return query.order('id').range(from, to);
     });
     // 撈一半失敗就不回半套數字
     if (error) return c.json({ error: '查詢帳單彙總失敗', code: 'DB_ERROR' }, 500);
-    const rows = fetched.filter((row) => rowVisible(row, baseScope, campusScope, campusId));
-    const summary = summarizeInvoices(rows.map(toSummaryInvoice), getCurrentTaipeiDateString());
+    const summary = summarizeInvoices(fetched.map(toSummaryInvoice), getCurrentTaipeiDateString());
 
     return c.json(summary, 200);
   },
@@ -959,19 +904,16 @@ app.openapi(
     }
 
     // ⚠️ 以下兩段都在範圍判斷之後 —— 帳單看不到，就什麼家長都不讀（#1625 保留類）
-    const campusIds = invoiceCampusIds(data) ?? [];
     const [relations, campuses, org, reports] = await Promise.all([
       supabase
         .from('parent_student_relations')
         .select('id, is_primary, relation, parents(id, name, user_id)')
         .eq('student_id', data['student_id'] as string),
-      campusIds.length === 0
-        ? Promise.resolve({ data: [] })
-        : supabase
-            .from('campuses')
-            .select('name, payment_info')
-            .eq('org_id', orgId)
-            .in('id', campusIds),
+      supabase
+        .from('campuses')
+        .select('name, payment_info')
+        .eq('org_id', orgId)
+        .eq('id', data['campus_id'] as string),
       supabase.from('organizations').select('payment_info').eq('id', orgId).maybeSingle(),
       pendingReportsByInvoice(supabase, orgId, [id]),
     ]);
@@ -984,11 +926,7 @@ app.openapi(
           (relations.data ?? []) as unknown as ParentRelationRow[],
         );
     const readError =
-      relations.error ??
-      contacts?.error ??
-      ('error' in campuses ? campuses.error : null) ??
-      org.error ??
-      reports.error;
+      relations.error ?? contacts?.error ?? campuses.error ?? org.error ?? reports.error;
     if (readError || !contacts) {
       return c.json({ error: '讀取家長聯絡方式失敗', code: 'SERVER_ERROR' }, 500);
     }
@@ -1017,7 +955,6 @@ app.openapi(
       {
         data: {
           ...invoice,
-          campusCount: campusIds.length,
           parentReport: isOpenInvoice(invoice.status) ? (reports.map.get(id) ?? null) : null,
           parents,
           paymentInfo,
@@ -1053,6 +990,8 @@ const WriteItemSchema = z
 const CreateInvoiceSchema = z
   .object({
     studentId: DbUuidSchema,
+    /** 算哪間分校（#3298）。有班的明細就是那班的分校，可以不帶；都沒有班又判斷不出來才必填 */
+    campusId: DbUuidSchema.optional(),
     issuedAt: z.string().date().optional(),
     dueDate: z.string().date().nullable().optional(),
     note: z.string().optional(),
@@ -1099,7 +1038,8 @@ app.openapi(
     const itemEnrollmentIds = items.flatMap((item) =>
       item.enrollmentId ? [item.enrollmentId] : [],
     );
-    const [student, foreignEnrollments, foreignPeriods, outOfScope] = await Promise.all([
+    const scope = getCampusScope(c);
+    const [student, foreignEnrollments, foreignPeriods, itemCampuses] = await Promise.all([
       findInOrg(supabase, 'students', orgId, body.studentId, 'id, enrollments(classes(campus_id))'),
       missingInOrg(supabase, 'enrollments', orgId, itemEnrollmentIds),
       missingInOrg(
@@ -1108,15 +1048,29 @@ app.openapi(
         orgId,
         items.flatMap((item) => (item.billingPeriodId ? [item.billingPeriodId] : [])),
       ),
-      hasEnrollmentOutOfScope(c, itemEnrollmentIds),
+      enrollmentCampuses(supabase, orgId, itemEnrollmentIds),
     ]);
     // 分校範圍外的學生跟不存在一樣（#1381）
-    if (!student || !studentInScope(student['enrollments'], getCampusScope(c))) {
+    if (!student || !studentInScope(student['enrollments'], scope)) {
       return c.json({ error: '學生不存在', code: 'STUDENT_NOT_FOUND' }, 404);
     }
-    if (foreignEnrollments.length > 0 || foreignPeriods.length > 0 || outOfScope) {
+    if (
+      foreignEnrollments.length > 0 ||
+      foreignPeriods.length > 0 ||
+      outOfScope(itemCampuses, scope)
+    ) {
       return c.json({ error: '明細指名的報名或計費期不存在', code: 'REFERENCE_NOT_FOUND' }, 404);
     }
+    const campus = await resolveInvoiceCampus(supabase, {
+      orgId,
+      scope,
+      requested: body.campusId,
+      itemCampuses,
+      studentCampusIds: (
+        (student['enrollments'] as Array<{ classes: { campus_id: string } | null }> | null) ?? []
+      ).flatMap((e) => (e.classes ? [e.classes.campus_id] : [])),
+    });
+    if (!campus.ok) return c.json({ error: campus.error, code: campus.code }, campus.status);
 
     let dueDate = body.dueDate ?? null;
     if (dueDate === undefined || body.dueDate === undefined) {
@@ -1136,6 +1090,7 @@ app.openapi(
       .insert({
         org_id: orgId,
         student_id: body.studentId,
+        campus_id: campus.campusId,
         issued_at: issuedAt,
         due_date: dueDate,
         note: body.note ?? null,
@@ -1232,7 +1187,7 @@ app.openapi(
     // body 指名的報名與計費期要屬於本 org（#1409，同開單端點）—— 不受限的管理員不查範圍，
     // 少了這兩支就能把別 org 的 id 塞進本 org 的明細
     const enrollmentIds = body.enrollmentId ? [body.enrollmentId] : [];
-    const [foreignEnrollments, foreignPeriods, outOfScope] = await Promise.all([
+    const [foreignEnrollments, foreignPeriods, itemCampuses] = await Promise.all([
       missingInOrg(supabase, 'enrollments', orgId, enrollmentIds),
       missingInOrg(
         supabase,
@@ -1240,11 +1195,17 @@ app.openapi(
         orgId,
         body.billingPeriodId ? [body.billingPeriodId] : [],
       ),
-      hasEnrollmentOutOfScope(c, enrollmentIds),
+      enrollmentCampuses(supabase, orgId, enrollmentIds),
     ]);
-    if (foreignEnrollments.length > 0 || foreignPeriods.length > 0 || outOfScope) {
+    if (
+      foreignEnrollments.length > 0 ||
+      foreignPeriods.length > 0 ||
+      outOfScope(itemCampuses, getCampusScope(c))
+    ) {
       return c.json({ error: '明細指名的報名或計費期不存在', code: 'REFERENCE_NOT_FOUND' }, 404);
     }
+    const crossCampus = itemCampusError(itemCampuses, invoice['campus_id'] as string);
+    if (crossCampus) return c.json({ error: crossCampus.error, code: crossCampus.code }, 400);
 
     const { error } = await supabase.from('invoice_items').insert({
       invoice_id: id,

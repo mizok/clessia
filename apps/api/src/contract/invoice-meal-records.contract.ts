@@ -6,6 +6,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **帳單的訂餐表**（擁有者 12-08：收費單附整月訂餐表、家長端帳單詳情同一張表），對真的本機 PostgREST＋Postgres 跑。
@@ -116,7 +117,10 @@ run('帳單的訂餐表（meal_records.invoice_item_id 反查）', () => {
     fx.s2 = s2.id;
     fx.s1 = s1.id;
     const invoice = async (studentId: string) =>
-      one('insert into invoices (org_id, student_id) values ($1, $2)', [ctx.orgId, studentId]);
+      one(
+        `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+        [ctx.orgId, studentId],
+      );
     const item = (
       invoiceId: string,
       type: 'meal' | 'tuition',
@@ -130,8 +134,8 @@ run('帳單的訂餐表（meal_records.invoice_item_id 反查）', () => {
       );
     const meal = (studentId: string, date: string, itemId: string | null, price = 65) =>
       q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
-         values ($1, $2, $3, true, true, $4, $5)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, true, $4, $5)`,
         [ctx.orgId, studentId, date, price, itemId],
       );
 

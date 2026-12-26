@@ -33,6 +33,7 @@ function seed(n: number) {
     })),
     meal_records: ids.map((i) => ({
       id: `m${i}`,
+      campus_id: 'campus-1',
       org_id: ORG,
       student_id: `s${i}`,
       meal_date: '2026-03-10',

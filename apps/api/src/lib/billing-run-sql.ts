@@ -10,8 +10,7 @@ import type { Queryable } from './identity-sql';
  * 這兩件在帳務上都會動到錢：學費冪等查詢少看到 → 重複開帳；蓋章總額少加 → repair 把金額改低。
  * pg 的陣列參數走 bind，沒有網址長度；查詢也沒有列數上限。
  *
- * **授權範圍不在這裡判斷**：分校範圍（`invoiceInScope` 等）留在 TS（`lib/invoice-campus-scope.ts`）。
- * 這裡只接已經篩好的 id，或跟原本 REST 一字不差的單純條件，並且一律帶 `org_id`（c1）。
+ * 一律帶 `org_id`（c1）。`scope` 是受限者的分校（null＝不限）：帳單與餐都自己記分校（#3298），直接比那一欄。
  *
  * 失敗一律丟例外（呼叫端轉成 500、不寫入）—— **不回 null 讓呼叫端去猜**。
  */
@@ -76,48 +75,32 @@ export async function pendingFirstBilledStudentsViaSql(
 }
 
 /**
- * 到 `through`（含）為止有「已訂、要收、還沒開帳」餐記錄的學生（distinct；原本一天一列撈回來會被截在 1000）。
+ * 到 `through`（含）為止有「已訂、要收、還沒開帳」餐記錄的（學生 × 分校）——一組開一張帳單（#3298）。
+ * distinct：原本一天一列撈回來會被截在 1000。
  * **沒有下限**（R13 A，#3248）：開帳日之後的餐留到下次，下次開的是別的月也要撈得到，不然就漏收了
  */
-export async function unbilledMealStudentsViaSql(
+export async function unbilledMealsViaSql(
   db: Queryable,
-  p: { readonly orgId: string; readonly through: string },
-): Promise<string[]> {
+  p: {
+    readonly orgId: string;
+    readonly through: string;
+    readonly scope: readonly string[] | null;
+  },
+): Promise<Array<{ studentId: string; campusId: string }>> {
   const { rows } = await db.query(
-    `select distinct m.student_id
+    `select distinct m.student_id, m.campus_id
        from public.meal_records m
       where m.org_id = $1::uuid
         and m.meal_date <= $2::date
         and m.ordered and m.chargeable
-        and m.invoice_item_id is null`,
-    [p.orgId, p.through],
+        and m.invoice_item_id is null
+        and ($3::uuid[] is null or m.campus_id = any($3::uuid[]))`,
+    [p.orgId, p.through, p.scope],
   );
-  return (rows as Array<{ student_id: string }>).map((r) => r.student_id);
-}
-
-/**
- * 受限者的餐費學生：**任一報名（不分 status）的班在範圍內**。條件跟原本 REST 那支一樣
- * （`enrollments` + `classes!inner(campus_id)` + `.in(campus_id, scope)`），只是 id 改成陣列參數。
- */
-export async function mealStudentsInScopeViaSql(
-  db: Queryable,
-  p: {
-    readonly orgId: string;
-    readonly studentIds: readonly string[];
-    readonly scope: readonly string[];
-  },
-): Promise<Set<string>> {
-  if (p.studentIds.length === 0 || p.scope.length === 0) return new Set();
-  const { rows } = await db.query(
-    `select distinct e.student_id
-       from public.enrollments e
-       join public.classes k on k.id = e.class_id
-      where e.org_id = $1::uuid
-        and e.student_id = any($2::uuid[])
-        and k.campus_id = any($3::uuid[])`,
-    [p.orgId, p.studentIds, p.scope],
-  );
-  return new Set((rows as Array<{ student_id: string }>).map((r) => r.student_id));
+  return (rows as Array<{ student_id: string; campus_id: string }>).map((r) => ({
+    studentId: r.student_id,
+    campusId: r.campus_id,
+  }));
 }
 
 /**
@@ -175,27 +158,26 @@ export async function paidMealItemsViaSql(
 }
 
 /**
- * 預覽（`POST /billing-runs/preview`）：這些學生在這個月份區間「已訂、要收、還沒開帳」的餐記錄
+ * 預覽（`POST /billing-runs/preview`）：範圍內到這天為止「已訂、要收、還沒開帳」的餐記錄
  * 份數與單價合計 —— 跟 `billStudent` 蓋章那句同一組條件，所以預覽的錢就是按下去會開的錢。
  */
 export async function unbilledMealTotalsViaSql(
   db: Queryable,
   p: {
     readonly orgId: string;
-    readonly studentIds: readonly string[];
     readonly through: string;
+    readonly scope: readonly string[] | null;
   },
 ): Promise<{ records: number; total: number }> {
-  if (p.studentIds.length === 0) return { records: 0, total: 0 };
   const { rows } = await db.query(
     `select count(*)::int as records, coalesce(sum(m.unit_price), 0)::text as total
        from public.meal_records m
       where m.org_id = $1::uuid
-        and m.student_id = any($2::uuid[])
-        and m.meal_date <= $3::date
+        and m.meal_date <= $2::date
         and m.ordered and m.chargeable
-        and m.invoice_item_id is null`,
-    [p.orgId, p.studentIds, p.through],
+        and m.invoice_item_id is null
+        and ($3::uuid[] is null or m.campus_id = any($3::uuid[]))`,
+    [p.orgId, p.through, p.scope],
   );
   const row = rows[0] as { records: number; total: string } | undefined;
   return { records: row?.records ?? 0, total: Number(row?.total ?? 0) };
@@ -204,15 +186,21 @@ export async function unbilledMealTotalsViaSql(
 /** 預覽的「已開過」：這個月份區間有餐記錄已經蓋章（開進帳單）的學生 */
 export async function billedMealStudentsViaSql(
   db: Queryable,
-  p: { readonly orgId: string; readonly start: string; readonly end: string },
+  p: {
+    readonly orgId: string;
+    readonly start: string;
+    readonly end: string;
+    readonly scope: readonly string[] | null;
+  },
 ): Promise<string[]> {
   const { rows } = await db.query(
     `select distinct m.student_id
        from public.meal_records m
       where m.org_id = $1::uuid
         and m.meal_date between $2::date and $3::date
-        and m.invoice_item_id is not null`,
-    [p.orgId, p.start, p.end],
+        and m.invoice_item_id is not null
+        and ($4::uuid[] is null or m.campus_id = any($4::uuid[]))`,
+    [p.orgId, p.start, p.end, p.scope],
   );
   return (rows as Array<{ student_id: string }>).map((r) => r.student_id);
 }

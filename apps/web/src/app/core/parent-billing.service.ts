@@ -41,6 +41,8 @@ export interface ParentInvoice {
   status: ParentInvoiceStatus;
   /** 只給時間 —— 作廢理由與經手人是行政內部，後端不外流 */
   voidedAt: string | null;
+  /** 這張帳單屬於哪間分校（#3298） */
+  campusName: string | null;
   total: number;
   netPaid: number;
   items: ParentInvoiceItem[];

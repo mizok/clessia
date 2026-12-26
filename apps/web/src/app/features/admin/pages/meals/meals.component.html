@@ -585,14 +585,19 @@
           >
           <span
             ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
-              rows().length - totals().ordered
+              rows().length - otherCampusCount() - totals().ordered
             }}</b>
             不訂</span
           >
           @if (settledCount() > 0) {
             <span>（{{ settledCount() }} 位已開帳單，鎖住不能改）</span>
           }
-          @if (settledCount() < rows().length) {
+          @if (otherCampusCount() > 0) {
+            <span data-testid="meals-other-campus"
+              >（{{ otherCampusCount() }} 位在別的分校訂了）</span
+            >
+          }
+          @if (editableCount() > 0) {
             <!-- 手機收進分頁列的 ⋯（#3157 盤點表：一按改一整天的人，手機誤觸代價高） -->
             <span class="flex gap-2 max-wide:hidden wide:ml-auto">
               <button
@@ -817,42 +822,48 @@
                       <div
                         class="row-span-2 flex items-center gap-2 justify-self-end wide:row-span-1"
                       >
-                        @if (!row.confirmed && !row.settled) {
-                          <span class="text-sm text-zinc-500" data-testid="meal-suggested"
-                            >平常</span
+                        @if (row.otherCampusName) {
+                          <span class="text-sm text-zinc-600" data-testid="meal-elsewhere"
+                            >在{{ row.otherCampusName }}訂了</span
                           >
+                        } @else {
+                          @if (!row.confirmed && !row.settled) {
+                            <span class="text-sm text-zinc-500" data-testid="meal-suggested"
+                              >平常</span
+                            >
+                          }
+                          <div
+                            class="inline-flex h-11 border border-zinc-300 wide:h-9"
+                            [class.border-dashed]="!row.confirmed"
+                            [class.border-solid]="row.confirmed"
+                            role="group"
+                            [attr.aria-label]="row.studentName + ' 訂不訂便當'"
+                            data-testid="meal-seg"
+                          >
+                            <button
+                              type="button"
+                              class="h-11 cursor-pointer border-0 border-r border-solid border-inherit px-4 text-md font-semibold wide:h-full disabled:cursor-default disabled:opacity-60"
+                              [class]="segClass(row, true)"
+                              [attr.aria-pressed]="row.ordered"
+                              [disabled]="row.settled"
+                              data-testid="meal-order-on"
+                              (click)="setOrdered(row.studentId, true)"
+                            >
+                              訂
+                            </button>
+                            <button
+                              type="button"
+                              class="h-11 cursor-pointer border-0 px-4 text-md font-semibold wide:h-full disabled:cursor-default disabled:opacity-60"
+                              [class]="segClass(row, false)"
+                              [attr.aria-pressed]="!row.ordered"
+                              [disabled]="row.settled"
+                              data-testid="meal-order-off"
+                              (click)="setOrdered(row.studentId, false)"
+                            >
+                              不訂
+                            </button>
+                          </div>
                         }
-                        <div
-                          class="inline-flex h-11 border border-zinc-300 wide:h-9"
-                          [class.border-dashed]="!row.confirmed"
-                          [class.border-solid]="row.confirmed"
-                          role="group"
-                          [attr.aria-label]="row.studentName + ' 訂不訂便當'"
-                          data-testid="meal-seg"
-                        >
-                          <button
-                            type="button"
-                            class="h-11 cursor-pointer border-0 border-r border-solid border-inherit px-4 text-md font-semibold wide:h-full disabled:cursor-default disabled:opacity-60"
-                            [class]="segClass(row, true)"
-                            [attr.aria-pressed]="row.ordered"
-                            [disabled]="row.settled"
-                            data-testid="meal-order-on"
-                            (click)="setOrdered(row.studentId, true)"
-                          >
-                            訂
-                          </button>
-                          <button
-                            type="button"
-                            class="h-11 cursor-pointer border-0 px-4 text-md font-semibold wide:h-full disabled:cursor-default disabled:opacity-60"
-                            [class]="segClass(row, false)"
-                            [attr.aria-pressed]="!row.ordered"
-                            [disabled]="row.settled"
-                            data-testid="meal-order-off"
-                            (click)="setOrdered(row.studentId, false)"
-                          >
-                            不訂
-                          </button>
-                        </div>
                       </div>
                       <!-- 列尾例外格：平常只寫單價；不收費、有備註才外露 tag。點開面板改；已開帳單鎖住 -->
                       @if (row.settled) {
@@ -864,7 +875,7 @@
                             >已開帳單</span
                           ></span
                         >
-                      } @else {
+                      } @else if (!row.otherCampusName) {
                         <button
                           #exTrigger
                           type="button"

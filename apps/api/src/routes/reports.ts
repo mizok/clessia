@@ -3,7 +3,7 @@ import type { AppEnv } from '../index';
 import { aggregateRevenue, type RevenueInvoice, type RevenuePayment } from '../lib/revenue-report';
 import { TAIPEI_TIME_NOTE, toCsv, type CsvValue } from '../lib/csv';
 import { type CampusScope, getCampusScope } from '../lib/campus-scope';
-import { invoiceInScope, invoiceInSelectedCampus } from '../lib/invoice-campus-scope';
+import { invoiceInScope } from '../lib/invoice-campus-scope';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -21,21 +21,16 @@ import { getCurrentTaipeiDateString } from '../lib/taipei-date';
  *
  * ## 分校／課程怎麼歸屬
  *
- * 錢的歸屬要繞一圈：`payment_records → invoices → invoice_items → enrollments →
- * classes → campus/course`。而**一張帳單可以跨班**（同一個學生修兩科），也可以完全
- * 沒有班（純餐費帳單）。
- *
- * - **篩選**（`campusId` / `courseId`）＝「這張帳單有沒有沾到」，任一明細命中就算
- * - **分組**＝一張帳單只進一個組。跨兩個分校的進 `（跨分校）`，沒有班的進 `（未分類）`
- * - **沒有班的帳單（雜項、餐費）的分校看學生報名的班**，篩選與分組都是（#3218）。判準跟帳單頁同一支
- *   （`lib/invoice-campus-scope.ts`）—— 這裡曾經另寫一份、漏了這一條，兩頁同一個月差了雜項的錢
+ * - **分校**：帳單自己記著（`invoices.campus_id`，#3298），一張只屬於一間。範圍判準跟帳單頁同一支
+ *   （`lib/invoice-campus-scope.ts`），所以兩頁同一個月的數字一樣（#3218）
+ * - **課程**：從明細的班推。一張帳單可以有兩門課（同校修兩科），也可以完全沒有班（純餐費、雜項）。
+ *   篩選＝任一明細命中就算；分組＝一張只進一個組，兩門課的進 `（跨課程）`，沒有班的進 `（未分類）`
  *
  * 刻意**不做比例拆分** —— 那會產生沒有人能跟收據對得起來的數字。也刻意**不重複計入
- * 多個組** —— 那會讓小計加起來大於總計。用一個看得見的「跨分校」組，代價是多一列，
+ * 多個組** —— 那會讓小計加起來大於總計。用一個看得見的「跨課程」組，代價是多一列，
  * 換來小計永遠加得回總計，而且模糊的地方是**明著標出來的**而不是藏起來的。
  */
 
-const CROSS_CAMPUS = '（跨分校）';
 const CROSS_COURSE = '（跨課程）';
 const UNCLASSIFIED = '（未分類）';
 /** 營收明細 CSV 的欄名。**唯一一份**：CSV 表頭用它，也由 `/revenue` 的 `csvColumns` 帶給前端確認浮層 */
@@ -57,92 +52,63 @@ const READ_FAILED = '讀取營收資料失敗，請稍後再試';
 
 const app = new OpenAPIHono<AppEnv>();
 
-/** 一張帳單的明細沾到哪些班 —— 巢狀 select 回來的形狀在這裡攤平 */
-interface ClassContext {
-  campusId: string | null;
-  campusName: string | null;
-  courseId: string | null;
-  courseName: string | null;
+interface CourseContext {
+  readonly courseId: string | null;
+  readonly courseName: string | null;
 }
 
-function classContexts(invoiceRow: Record<string, unknown>): ClassContext[] {
+/** 一張帳單的明細是哪些課程的班 —— 巢狀 select 回來的形狀在這裡攤平 */
+function courseContexts(invoiceRow: Record<string, unknown>): CourseContext[] {
   const items = (invoiceRow['invoice_items'] as Record<string, unknown>[] | null) ?? [];
-
-  return items
-    .map((item) => {
-      const enrollment = item['enrollments'] as Record<string, unknown> | null;
-      const cls = enrollment?.['classes'] as Record<string, unknown> | null;
-      if (!cls) return null;
-      return {
-        campusId: (cls['campus_id'] as string | null) ?? null,
-        campusName: (cls['campuses'] as { name?: string } | null)?.name ?? null,
+  return items.flatMap((item) => {
+    const enrollment = item['enrollments'] as Record<string, unknown> | null;
+    const cls = enrollment?.['classes'] as Record<string, unknown> | null;
+    if (!cls) return [];
+    return [
+      {
         courseId: (cls['course_id'] as string | null) ?? null,
         courseName: (cls['courses'] as { name?: string } | null)?.name ?? null,
-      };
-    })
-    .filter((ctx): ctx is ClassContext => ctx !== null);
+      },
+    ];
+  });
 }
 
-/** 一張帳單進哪一組。跨組的進「（跨分校）」而不是重複計入或比例拆分 */
+/** 一張帳單進哪一組。兩門課的進「（跨課程）」而不是重複計入或比例拆分 */
 function groupKeyOf(
-  contexts: ClassContext[],
+  invoiceRow: Record<string, unknown>,
   groupBy: 'campus' | 'course' | 'month',
   monthSource: string,
 ): string {
   if (groupBy === 'month') return monthSource.slice(0, 7);
-
-  const names = Array.from(
-    new Set(
-      contexts
-        .map((ctx) => (groupBy === 'campus' ? ctx.campusName : ctx.courseName))
-        .filter((name): name is string => Boolean(name)),
+  if (groupBy === 'campus') {
+    return (invoiceRow['campuses'] as { name?: string } | null)?.name ?? UNCLASSIFIED;
+  }
+  const names = [
+    ...new Set(
+      courseContexts(invoiceRow).flatMap((ctx) => (ctx.courseName ? [ctx.courseName] : [])),
     ),
-  );
-
+  ];
   if (names.length === 0) return UNCLASSIFIED;
-  if (names.length === 1) return names[0] as string;
-  return groupBy === 'campus' ? CROSS_CAMPUS : CROSS_COURSE;
+  return names.length === 1 ? names[0]! : CROSS_COURSE;
 }
 
-/** 沒有班的帳單歸到學生報名的分校（同 `invoiceInSelectedCampus`）；課程推不出來，留空 */
-function studentContexts(invoiceRow: Record<string, unknown>): ClassContext[] {
-  const student = invoiceRow['scope_student'] as Record<string, unknown> | null | undefined;
-  const enrollments = (student?.['enrollments'] as Record<string, unknown>[] | null) ?? [];
-  return enrollments.map((enrollment) => {
-    const cls = enrollment['classes'] as Record<string, unknown> | null;
-    return {
-      campusId: (cls?.['campus_id'] as string | null) ?? null,
-      campusName: (cls?.['campuses'] as { name?: string } | null)?.name ?? null,
-      courseId: null,
-      courseName: null,
-    };
-  });
-}
-
-/** 這張帳單歸屬哪些分校／課程：有班看明細的班，沒有班看學生 */
-function invoiceContexts(invoiceRow: Record<string, unknown>): ClassContext[] {
-  const contexts = classContexts(invoiceRow);
-  return contexts.length > 0 ? contexts : studentContexts(invoiceRow);
-}
-
-/** 授權範圍與選校走帳單頁那同一支判準（#2493 R8、#3218）；課程是「沾到就算」 */
+/** 授權範圍走帳單頁那同一支判準（#2493 R8、#3218）；選校比帳單的分校；課程是「沾到就算」 */
 function matchesFilter(
   invoice: Record<string, unknown>,
   campusId: string | undefined,
   courseId: string | undefined,
   campusScope: CampusScope,
 ): boolean {
-  const row = { ...invoice, scope_items: invoice['invoice_items'] };
   return (
-    invoiceInScope(row, campusScope) &&
-    invoiceInSelectedCampus(row, campusId) &&
-    (!courseId || classContexts(invoice).some((ctx) => ctx.courseId === courseId))
+    invoiceInScope(invoice, campusScope) &&
+    (!campusId || invoice['campus_id'] === campusId) &&
+    (!courseId || courseContexts(invoice).some((ctx) => ctx.courseId === courseId))
   );
 }
 
 const INVOICE_SELECT =
-  'id, issued_at, due_date, voided_at, scope_student:students(enrollments(classes(campus_id, campuses(name)))),' +
-  ' invoice_items(amount, enrollments(classes(campus_id, course_id, campuses(name), courses(name)))),' +
+  'id, issued_at, due_date, voided_at, campus_id, campuses(name),' +
+  ' invoice_items(amount, enrollments(classes(course_id, courses(name)))),' +
   ' payment_records(kind, amount)';
 
 // ============================================================
@@ -228,12 +194,11 @@ app.openapi(
       // `invoices!inner`：一定有
       const invoice = row['invoices'] as Record<string, unknown>;
       if (!matchesFilter(invoice, params.campusId, params.courseId, campusScope)) continue;
-      const contexts = invoiceContexts(invoice);
 
       payments.push({
         kind: (row['kind'] as 'payment' | 'refund') ?? 'payment',
         amount: Number(row['amount']),
-        groupKey: groupKeyOf(contexts, groupBy, row['paid_at'] as string),
+        groupKey: groupKeyOf(invoice, groupBy, row['paid_at'] as string),
       });
     }
 
@@ -244,7 +209,6 @@ app.openapi(
       // 在記憶體篩而不是下在查詢上，跟分校過濾同一個理由：替身不模擬過濾，這樣測得到。
       if (row['voided_at']) continue;
       if (!matchesFilter(row, params.campusId, params.courseId, campusScope)) continue;
-      const contexts = invoiceContexts(row);
 
       const items = (row['invoice_items'] as Record<string, unknown>[] | null) ?? [];
       const records = (row['payment_records'] as Record<string, unknown>[] | null) ?? [];
@@ -262,7 +226,7 @@ app.openapi(
           0,
         ),
         dueDate: (row['due_date'] as string | null) ?? null,
-        groupKey: groupKeyOf(contexts, groupBy, row['issued_at'] as string),
+        groupKey: groupKeyOf(row, groupBy, row['issued_at'] as string),
       });
     }
 
@@ -341,12 +305,11 @@ app.openapi(
       // `invoices!inner`：一定有
       const invoice = row['invoices'] as Record<string, unknown>;
       if (!matchesFilter(invoice, params.campusId, params.courseId, campusScope)) continue;
-      const contexts = invoiceContexts(invoice);
 
       rows.push([
         row['paid_at'] as string,
-        groupKeyOf(contexts, 'campus', row['paid_at'] as string),
-        groupKeyOf(contexts, 'course', row['paid_at'] as string),
+        groupKeyOf(invoice, 'campus', row['paid_at'] as string),
+        groupKeyOf(invoice, 'course', row['paid_at'] as string),
         Number(row['amount']),
         row['kind'] === 'refund' ? '退款' : '實收',
         (row['note'] as string | null) ?? null,

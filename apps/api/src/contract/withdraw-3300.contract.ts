@@ -10,6 +10,7 @@ import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN, SEED_ADMIN_USER } from '../test-utils/seed-borrow';
 import { withTx } from '../lib/pg-tx';
 import { runDueWithdrawals } from '../lib/withdrawal-schedule';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 退班一次處理最後上課日、未繳帳單、之後的餐（擁有者 2026-12-25 R23，#3300），對真的本機 PostgREST＋Postgres 跑。
@@ -98,8 +99,8 @@ run('退班結算（#3300）', () => {
   /** 一張帳單；明細 `[類型, 金額, 報名]` */
   const bill = async (items: Array<[string, number, string | null]>) => {
     const id = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, $3, $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
       [ctx.orgId, fx.student, day, ctx.userId],
     );
     for (const [type, amount, enrollment] of items) {
@@ -576,8 +577,8 @@ run('退班結算（#3300）', () => {
       [d(7), null],
     ] as const) {
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-         values ($1, $2, $3, 80, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
         [ctx.orgId, fx.student, date, item],
       );
     }
@@ -641,7 +642,7 @@ run('退班結算（#3300）', () => {
     await mark(fx.art, d(11), 'on_leave');
     for (const n of [8, 9, 10, 11]) {
       await q(
-        'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price) values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80)`,
         [ctx.orgId, fx.student, d(n)],
       );
     }
@@ -791,7 +792,7 @@ run('退班結算（#3300）', () => {
     const e = await enroll(fx.math, ago(60), 'active');
     await mark(fx.math, day, 'present', 10);
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price) values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80)`,
       [ctx.orgId, fx.student, day],
     );
     expect(await planAt(e, '09:00')).toMatchObject({ meals: [{ date: day }] });
@@ -884,8 +885,8 @@ run('退班結算（#3300）', () => {
       withTx(pool!, (db) => runDueWithdrawals(db, today, [ctx.orgId]));
     const meal = (date: string, item: string | null = null) =>
       q(
-        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-         values ($1, $2, $3, 80, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
         [ctx.orgId, fx.student, date, item],
       );
     const orderedMeals = async () =>

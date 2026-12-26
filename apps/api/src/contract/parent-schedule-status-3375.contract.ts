@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import parentSessionsRoute from '../routes/parent/sessions';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * R37（#3375）家長課表對真 DB：待繳費的課照列、帶帳單；停權日起的課不列、回提示，之前的照列。
@@ -70,10 +71,10 @@ run('家長課表的報名狀態（R37）', () => {
     const unpaid = await enroll('待繳班', 'pending_payment', null);
     unpaidClass = unpaid.klass;
     suspendedClass = (await enroll('停權班', 'suspended', today)).klass;
-    invoice = await one('INSERT INTO invoices (org_id, student_id) VALUES ($1, $2)', [
-      org,
-      student,
-    ]);
+    invoice = await one(
+      `INSERT INTO invoices (org_id, campus_id, student_id) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [org, student],
+    );
     await q(
       `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount) VALUES ($1, 'tuition', $2, 3000)`,
       [invoice, unpaid.enrollment],

@@ -193,6 +193,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   });
 
   protected readonly groups = computed(() => groupInvoices(this.invoices()));
+  /** 帳單分屬兩間以上分校才寫分校名（帳戶不同，要知道匯到哪個；#3298） */
+  protected readonly showCampus = computed(
+    () => new Set(this.invoices().map((i) => i.campusName)).size > 1,
+  );
   protected readonly hasMore = computed(() => this.invoices().length < (this.meta()?.total ?? 0));
   protected readonly moreLabel = computed(() =>
     moreLabel(this.meta()?.counts ?? { pending: 0, paid: 0, voided: 0 }, this.groups()),

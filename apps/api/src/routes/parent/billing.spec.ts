@@ -186,9 +186,9 @@ describe('GET /api/me/billing', () => {
     expect(body.meta).toMatchObject({ totalDue: 600 });
   });
 
-  // 家長資料面（#1314 PP2）：回應鍵集合是契約 —— 這一輪只多 className、invoiceNo，
+  // 家長資料面（#1314 PP2）：回應鍵集合是契約 —— 這一輪只多 campusName，
   // 之後誰再加欄位（尤其是 note／recordedBy 這類內部欄位）會在這裡紅燈
-  it('回應的鍵集合固定：只比上一版多 className、invoiceNo；className 來自報名的班', async () => {
+  it('回應的鍵集合固定：只比上一版多 campusName（#3298）；className 來自報名的班', async () => {
     const withEnrollment = {
       ...UNPAID_INVOICE,
       invoice_no: 'INV-2609-001',
@@ -217,6 +217,7 @@ describe('GET /api/me/billing', () => {
     const [inv] = body.data;
     expect(Object.keys(inv).sort()).toEqual(
       [
+        'campusName',
         'createdAt',
         'dueDate',
         'id',
@@ -444,13 +445,14 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
   it('在籍分校有覆寫 → 用分校的；退班的班與兄弟姊妹的班不算', async () => {
     const result = await run({
       enrollments: [
-        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-zz', status: 'active' },
-        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-xy', status: 'withdrawn' },
-        { org_id: ORG, student_id: OTHER_CHILD_ID, class_id: 'c-xy', status: 'active' },
-      ],
-      classes: [
-        { id: 'c-zz', org_id: ORG, campus_id: 'cp-zz' },
-        { id: 'c-xy', org_id: ORG, campus_id: 'cp-xy' },
+        { org_id: ORG, student_id: CHILD_ID, classes: { campus_id: 'cp-zz' }, status: 'active' },
+        { org_id: ORG, student_id: CHILD_ID, classes: { campus_id: 'cp-xy' }, status: 'withdrawn' },
+        {
+          org_id: ORG,
+          student_id: OTHER_CHILD_ID,
+          classes: { campus_id: 'cp-xy' },
+          status: 'active',
+        },
       ],
       campuses: [
         { id: 'cp-zz', org_id: ORG, name: '中正', payment_info: '中正專戶' },
@@ -462,12 +464,45 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
     expect(result.paymentInfo).toEqual([{ campusName: null, text: '中正專戶' }]);
   });
 
+  // #3298：匯款要匯到帳單的分校 —— 兩校都上課、只有信義那張沒繳，就只給信義的帳戶
+  it('有待繳帳單 → 看帳單的分校，不看在籍分校；繳清的單不算', async () => {
+    const invoice = (over: Record<string, unknown>) => ({
+      ...UNPAID_INVOICE,
+      org_id: ORG,
+      student_id: CHILD_ID,
+      ...over,
+    });
+    const result = await run({
+      enrollments: ['cp-zz', 'cp-xy'].map((campus_id) => ({
+        org_id: ORG,
+        student_id: CHILD_ID,
+        status: 'active',
+        classes: { campus_id },
+      })),
+      campuses: [
+        { id: 'cp-zz', org_id: ORG, name: '中正', payment_info: '中正專戶' },
+        { id: 'cp-xy', org_id: ORG, name: '信義', payment_info: '信義專戶' },
+      ],
+      invoices: [
+        invoice({ id: 'open', campus_id: 'cp-xy' }),
+        invoice({ ...PAID_INVOICE, id: 'paid', campus_id: 'cp-zz' }),
+      ],
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.paymentInfo).toEqual([{ campusName: null, text: '信義專戶' }]);
+  });
+
   it('待繳費的報名也算在籍；分校沒覆寫 → 機構預設', async () => {
     const result = await run({
       enrollments: [
-        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-zz', status: 'pending_payment' },
+        {
+          org_id: ORG,
+          student_id: CHILD_ID,
+          classes: { campus_id: 'cp-zz' },
+          status: 'pending_payment',
+        },
       ],
-      classes: [{ id: 'c-zz', org_id: ORG, campus_id: 'cp-zz' }],
       campuses: [{ id: 'cp-zz', org_id: ORG, name: '中正', payment_info: null }],
     });
 
@@ -475,7 +510,7 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
   });
 
   it('沒有在籍報名 → 機構預設（不是別 org 的）', async () => {
-    const result = await run({ enrollments: [], classes: [], campuses: [] });
+    const result = await run({ enrollments: [], campuses: [] });
 
     expect(result.paymentInfo).toEqual([{ campusName: null, text: '機構：台銀 004' }]);
     expect(result.contacts).toEqual([]);
@@ -485,16 +520,10 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
   it('contacts：只列在籍分校、有電話的，以電話去重', async () => {
     const result = await run({
       enrollments: [
-        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-zz', status: 'active' },
-        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-da', status: 'active' },
-        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-nn', status: 'active' },
-        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-xy', status: 'withdrawn' },
-      ],
-      classes: [
-        { id: 'c-zz', org_id: ORG, campus_id: 'cp-zz' },
-        { id: 'c-da', org_id: ORG, campus_id: 'cp-da' },
-        { id: 'c-nn', org_id: ORG, campus_id: 'cp-nn' },
-        { id: 'c-xy', org_id: ORG, campus_id: 'cp-xy' },
+        { org_id: ORG, student_id: CHILD_ID, classes: { campus_id: 'cp-zz' }, status: 'active' },
+        { org_id: ORG, student_id: CHILD_ID, classes: { campus_id: 'cp-da' }, status: 'active' },
+        { org_id: ORG, student_id: CHILD_ID, classes: { campus_id: 'cp-nn' }, status: 'active' },
+        { org_id: ORG, student_id: CHILD_ID, classes: { campus_id: 'cp-xy' }, status: 'withdrawn' },
       ],
       campuses: [
         {
@@ -519,8 +548,9 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
 
   it('contacts：營業時間沒填 → businessHours null', async () => {
     const result = await run({
-      enrollments: [{ org_id: ORG, student_id: CHILD_ID, class_id: 'c-zz', status: 'active' }],
-      classes: [{ id: 'c-zz', org_id: ORG, campus_id: 'cp-zz' }],
+      enrollments: [
+        { org_id: ORG, student_id: CHILD_ID, classes: { campus_id: 'cp-zz' }, status: 'active' },
+      ],
       campuses: [
         { id: 'cp-zz', org_id: ORG, name: '中正', payment_info: null, phone: '02-2311-0000' },
       ],

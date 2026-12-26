@@ -3,7 +3,7 @@ import type { PlannedTuitionItem } from './billing-run';
 import { alreadyBilledViaSql } from './billing-run-sql';
 
 /**
- * 帳務作業的寫入：**每位學生一筆交易**（#1943，計畫席 10-23 裁定）。呼叫端用 `withTx` 包。
+ * 帳務作業的寫入：**每張帳單（一位學生 × 一間分校，#3298）一筆交易**（#1943，計畫席 10-23 裁定）。呼叫端用 `withTx` 包。
  *
  * **為什麼**：原本每位學生依序打 4～5 支 supabase-js 寫入，每支一個 PostgREST 交易、錯誤幾乎沒檢查：
  * - 學費明細 insert 失敗 → 留下沒有明細的空帳單，回應照樣成功
@@ -20,6 +20,8 @@ export interface StudentBillInput {
   readonly orgId: string;
   readonly userId: string;
   readonly studentId: string;
+  /** 這張帳單的分校：`tuition` 都是這校的班，餐費只收這校的 */
+  readonly campusId: string;
   readonly issuedAt: string;
   readonly dueDate: string;
   readonly invoiceNote: string;
@@ -89,9 +91,9 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
 
   // 2. 帳單（invoice_no 由既有的 BEFORE INSERT trigger 取號；計數器的鎖握到這筆交易結束）
   const { rows: invoiceRows } = await db.query(
-    `insert into public.invoices (org_id, student_id, issued_at, due_date, note, created_by)
-     values ($1::uuid, $2::uuid, $3::date, $4::date, $5, $6) returning id`,
-    [p.orgId, p.studentId, p.issuedAt, p.dueDate, p.invoiceNote, p.userId],
+    `insert into public.invoices (org_id, student_id, issued_at, due_date, note, created_by, campus_id)
+     values ($1::uuid, $2::uuid, $3::date, $4::date, $5, $6, $7::uuid) returning id`,
+    [p.orgId, p.studentId, p.issuedAt, p.dueDate, p.invoiceNote, p.userId, p.campusId],
   );
   const invoiceId = (invoiceRows[0] as { id: string }).id;
 
@@ -129,6 +131,7 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
             set invoice_item_id = $1::uuid
           where org_id = $2::uuid and student_id = $3::uuid
             and meal_date <= $4::date
+            and campus_id = $5::uuid
             and ordered and chargeable and invoice_item_id is null
          returning unit_price, meal_date
        )
@@ -139,7 +142,7 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
         where id = $1::uuid
        returning (select count(*) from stamped)::int as n,
                  (select coalesce(sum(unit_price), 0) from stamped)::text as total`,
-      [mealItemId, p.orgId, p.studentId, p.mealThrough],
+      [mealItemId, p.orgId, p.studentId, p.mealThrough, p.campusId],
     );
     const stampedRow = stampedRows[0] as { n: number; total: string };
     mealRecords = stampedRow.n;

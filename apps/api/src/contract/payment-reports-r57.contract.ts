@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { recordPayment } from '../lib/record-payment';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * R5-7 家長「我已轉帳」回報對**真的** Postgres：一張帳單同時只有一筆 pending（partial unique）、
@@ -32,14 +33,15 @@ run('家長回報已轉帳對真 Postgres（R5-7）', () => {
       `r57-${randomUUID()}`,
     ]);
     orgs.push(orgId);
+    await one(`INSERT INTO campuses (org_id, name) VALUES ($1, '總校')`, [orgId]);
     const studentId = await one(
       `INSERT INTO students (org_id, name, grade) VALUES ($1, '小明', 'J1')`,
       [orgId],
     );
-    const invoiceId = await one(`INSERT INTO invoices (org_id, student_id) VALUES ($1, $2)`, [
-      orgId,
-      studentId,
-    ]);
+    const invoiceId = await one(
+      `INSERT INTO invoices (org_id, campus_id, student_id) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [orgId, studentId],
+    );
     await q(`INSERT INTO invoice_items (invoice_id, type, amount) VALUES ($1, 'tuition', 3000)`, [
       invoiceId,
     ]);
@@ -171,10 +173,10 @@ run('家長回報已轉帳對真 Postgres（R5-7）', () => {
   it('同機構別張帳單的回報：收款照記，那筆回報維持 pending（綁 invoice_id）', async () => {
     const a = await setup();
     // 同一個 org、同一位學生的第二張帳單 —— 只有 invoice_id 不同，org_id 那道擋不到
-    const bInvoice = await one(`INSERT INTO invoices (org_id, student_id) VALUES ($1, $2)`, [
-      a.orgId,
-      a.studentId,
-    ]);
+    const bInvoice = await one(
+      `INSERT INTO invoices (org_id, campus_id, student_id) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [a.orgId, a.studentId],
+    );
     await q(`INSERT INTO invoice_items (invoice_id, type, amount) VALUES ($1, 'tuition', 3000)`, [
       bInvoice,
     ]);
