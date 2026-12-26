@@ -1,9 +1,11 @@
 import { Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { SelectModule } from 'primeng/select';
+import { Subject, switchMap } from 'rxjs';
 
 import {
   ClassesService,
@@ -15,6 +17,16 @@ import {
 import { addDaysToDateString, SystemClockService } from '@core/system-clock.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { shortDate } from '@shared/utils/schedule-effective.util';
+import {
+  calendarStateOf,
+  calendarSummary,
+  marksOn,
+  type CalendarState,
+} from '../../session-day-picker/school-calendar-marks';
+import {
+  SessionDayPickerComponent,
+  type SessionPickDay,
+} from '../../session-day-picker/session-day-picker.component';
 import { classSaveErrorText } from '../class-form-dialog.component';
 
 export interface ScheduleSplitDialogData {
@@ -26,6 +38,9 @@ export interface ScheduleSplitDialogData {
 }
 
 const WEEKDAY = ['', '週一', '週二', '週三', '週四', '週五', '週六', '週日'];
+
+/** 預設沒勾的原因（#3482） */
+const SKIP_HINT = { no_session: '原本沒有課', kept: '原本的課會留著' } as const;
 
 const REASON_LABEL: Record<SplitKeptReason, string> = {
   status: '已上課或已停課',
@@ -39,12 +54,20 @@ const REASON_LABEL: Record<SplitKeptReason, string> = {
  * 「從某日起改時段」（#1100 #22）：舊時段止於前一天、新時段從這天起。
  * **一定先預覽**（API `dryRun`，整段照跑再回滾）才能送出 —— 送出會刪掉沒資料的舊課堂並重產，
  * 有資料的保留，要讓行政在按下去之前就看到哪幾堂要自己處理。改了任何欄位，預覽就作廢。
+ * 預覽同時列出要重排的每一天，取消勾選就不排；放假日原本沒有課，預設不勾（#3482）。
  * 關閉時回傳送出的結果；取消回 undefined。
  */
 @Component({
   selector: 'app-schedule-split-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, FormsModule, ButtonModule, SelectModule, InlineNoticeComponent],
+  imports: [
+    DialogFrameComponent,
+    FormsModule,
+    ButtonModule,
+    SelectModule,
+    InlineNoticeComponent,
+    SessionDayPickerComponent,
+  ],
   templateUrl: './schedule-split-dialog.component.html',
 })
 export class ScheduleSplitDialogComponent {
@@ -73,6 +96,24 @@ export class ScheduleSplitDialogComponent {
     teacherId: this.old.teacherId,
   });
   protected readonly preview = signal<SplitScheduleResult | null>(null);
+  /** 不排的日子：預覽回來時照預設，之後由行政勾 */
+  protected readonly excluded = signal<ReadonlySet<string>>(new Set());
+  private readonly calendar = signal<CalendarState | null>(null);
+  private readonly calendarRequests = new Subject<{ from: string; to: string }>();
+  protected readonly days = computed<SessionPickDay[]>(() =>
+    (this.preview()?.dates ?? []).map(({ sessionDate, skipReason }) => ({
+      date: sessionDate,
+      label: `${shortDate(sessionDate)}（${WEEKDAY[this.form().weekday]!.slice(1)}）`,
+      hint: skipReason && SKIP_HINT[skipReason],
+      marks: marksOn(sessionDate, this.calendar()),
+    })),
+  );
+  protected readonly calendarSummary = computed(() =>
+    calendarSummary(this.calendar(), this.days()),
+  );
+  protected readonly includedCount = computed(
+    () => this.days().filter((d) => !this.excluded().has(d.date)).length,
+  );
   protected readonly loading = signal(false);
   protected readonly error = signal<string | null>(null);
 
@@ -128,6 +169,17 @@ export class ScheduleSplitDialogComponent {
     );
   });
 
+  constructor() {
+    this.calendarRequests
+      .pipe(
+        switchMap((req) =>
+          calendarStateOf(this.classesService, this.data.classId, req.from, req.to),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((state) => this.calendar.set(state));
+  }
+
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
@@ -159,6 +211,15 @@ export class ScheduleSplitDialogComponent {
     this.ref.close();
   }
 
+  private showPreview(result: SplitScheduleResult): void {
+    this.excluded.set(new Set(result.dates.filter((d) => d.skipReason).map((d) => d.sessionDate)));
+    this.preview.set(result);
+    const [first, last] = [result.dates[0], result.dates.at(-1)];
+    if (first && last) {
+      this.calendarRequests.next({ from: first.sessionDate, to: last.sessionDate });
+    }
+  }
+
   private send(dryRun: boolean): void {
     if (this.invalid()) return;
     const f = this.form();
@@ -169,6 +230,8 @@ export class ScheduleSplitDialogComponent {
       endTime: f.endTime,
       teacherId: f.teacherId,
       classroomId: f.classroomId,
+      // 預覽不帶：由 API 給預設；送出帶畫面上沒勾的
+      ...(dryRun ? {} : { excludeDates: [...this.excluded()] }),
       dryRun,
     };
     this.loading.set(true);
@@ -176,7 +239,7 @@ export class ScheduleSplitDialogComponent {
     this.classesService.splitSchedule(this.data.classId, this.old.id, input).subscribe({
       next: (res) => {
         this.loading.set(false);
-        if (dryRun) this.preview.set(res.data);
+        if (dryRun) this.showPreview(res.data);
         else this.ref.close(res.data);
       },
       error: (err) => {
