@@ -965,9 +965,16 @@ run('退班結算（#3300）', () => {
           order by user_id limit 1`,
       );
       expect(limited).toBeDefined();
+      // 管這間分校、但沒有財務管理：也不通知
+      const [clerk] = await q<{ user_id: string }>(
+        `select user_id from user_roles where role = 'admin' and not permissions ? 'manage_finance'
+            and not permissions ? '*' and ${SEED_ADMIN_USER} order by user_id limit 1`,
+      );
+      expect(clerk).toBeDefined();
       for (const [user, campus] of [
         [ctx.userId, fx.campus],
         [limited!.user_id, other],
+        [clerk!.user_id, fx.campus],
       ]) {
         const staff = await one(
           "insert into staff (org_id, user_id, status, display_name) values ($1, $2, 'active', '管理員')",
@@ -997,6 +1004,31 @@ run('退班結算（#3300）', () => {
       expect(sent.map((n) => [n.user_id, n.kind, n.payload.url])).toEqual([
         [ctx.userId, 'withdrawal_due', `/admin/students/${fx.student}`],
       ]);
+    });
+
+    it('最後上課日當天不退，隔天才退；結束日比預定的早也一樣', async () => {
+      const e = await term();
+      await schedule(e);
+      await q('update enrollments set effective_to = $2 where id = $1', [
+        e,
+        addDaysToDateString(day, 2),
+      ]);
+      expect(await runDue(LAST)).toBe(0);
+      expect(await statusOf('enrollments', e)).toBe('active');
+      await runDue(AFTER);
+      expect(await statusOf('enrollments', e)).toBe('withdrawal');
+    });
+
+    it('那天過了、排程還沒跑：不能取消，預定還在', async () => {
+      const e = await term();
+      await schedule(e);
+      goAfter();
+      expect(await cancel(e)).toMatchObject({ status: 400, error: 'closed' });
+      expect(await rowOf(e)).toEqual({
+        status: 'active',
+        effectiveTo: LAST,
+        scheduledWithdrawal: { lastDay: LAST, reason: '月底搬家' },
+      });
     });
 
     it('算帳：預定前開的照整期算、預定後開的照開到那天算；開過帳的餐這時才扣；算完就結掉', async () => {
