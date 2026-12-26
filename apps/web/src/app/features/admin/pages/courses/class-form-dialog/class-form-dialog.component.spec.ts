@@ -1175,8 +1175,11 @@ describe('ClassFormDialogComponent', () => {
     expect(enrollmentsMock.list).not.toHaveBeenCalled();
     expect(change('2099-04-30')).toContain('這班有 2 位預定退班（最晚上到 3/31），日期不會跟著改');
     // 預定上到新結束日之後的會被提前結束截掉（#3459），不算在「不會跟著改」裡
-    expect(change('2099-02-28')).toContain('這班有 1 位預定退班（最晚上到 1/31）');
-    expect(change('2099-01-15')).not.toContain('預定退班');
+    const both = change('2099-02-28');
+    expect(both).toContain('這班有 1 位預定退班（最晚上到 1/31）');
+    expect(both).toContain('另有 1 位會改成上到新的結束日');
+    expect(change('2099-04-30')).not.toContain('另有');
+    expect(change('2099-01-15')).toContain('這班有 2 位預定退班會改成上到新的結束日');
     expect(change('2099-06-30')).not.toContain('預定退班');
     expect(change('2099-05-31')).toContain('預定退班');
     expect(enrollmentsMock.list).toHaveBeenCalledTimes(1);

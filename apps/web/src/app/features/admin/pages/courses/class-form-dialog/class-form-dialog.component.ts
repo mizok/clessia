@@ -250,12 +250,16 @@ export class ClassFormDialogComponent {
   /** 這班預定退班的人上到哪天（#3405）：改結束日期時才問 */
   private readonly scheduledDays = signal<readonly string[] | null>(null);
   protected readonly scheduledNotice = computed(() => {
-    // 預定上到新結束日之後的人，提前結束會把他截到結束日、預定一起關掉（#3459），只提醒其餘的
+    // 預定上到新結束日之後的人，提前結束會把他截到結束日、預定一起關掉（#3459）：分開講
     const end = this.endDate();
-    const days = (this.scheduledDays() ?? []).filter((d) => !end || d <= end);
-    if (days.length === 0 || end === (this.cls()?.endDate ?? '')) return null;
+    const all = this.scheduledDays() ?? [];
+    if (all.length === 0 || end === (this.cls()?.endDate ?? '')) return null;
+    const days = all.filter((d) => !end || d <= end);
+    const cut = all.length - days.length;
+    if (days.length === 0) return `這班有 ${cut} 位預定退班會改成上到新的結束日。`;
     const last = [...days].sort().at(-1)!;
-    return `這班有 ${days.length} 位預定退班（最晚上到 ${shortDate(last)}），日期不會跟著改。要改，到班級名單按「退班」。`;
+    const tail = cut > 0 ? `另有 ${cut} 位會改成上到新的結束日。` : '';
+    return `這班有 ${days.length} 位預定退班（最晚上到 ${shortDate(last)}），日期不會跟著改。要改，到班級名單按「退班」。${tail}`;
   });
   protected onEndDateChange(date: string): void {
     this.endDate.set(date);
