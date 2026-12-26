@@ -165,6 +165,7 @@ const PARAMS: Record<string, string> = {
   '/api/courses/{id} id': '{course}',
   '/api/campuses/{id} id': '{campus}',
   '/api/campuses/{id}/classrooms id': '{campus}',
+  '/api/campuses/{id}/attendance-mode id': '{campus}',
   // #1160：學校行事曆（seed 的學校沒有行事曆也是 200＋空陣列）
   '/api/schools/{id}/calendar-events id': '{school}',
   '/api/staff/{id} id': '{teacher}',

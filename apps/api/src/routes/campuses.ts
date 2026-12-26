@@ -2,13 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
-import {
-  attendanceModeLocked,
-  modeNow,
-  parseCardPeriods,
-  wholeCardPeriods,
-} from '../lib/attendance-mode';
-import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { modeNow, parseCardPeriods, wholeCardPeriods } from '../lib/attendance-mode';
 import { logAudit } from '../utils/audit';
 import { auditDeleteSnapshot, auditFieldDiff } from '../lib/audit-diff';
 import { applyCampusFilter, getCampusScope } from '../lib/campus-scope';
@@ -78,7 +72,7 @@ const CreateCampusSchema = z
     phone: z.string().max(30).nullable().optional().openapi({ description: '分校電話' }),
     businessHours: BusinessHoursInput,
     isActive: z.boolean().optional().openapi({ description: '是否啟用' }),
-    /** 同 UpdateCampus：要 `manage_org_settings`；不帶＝日到班（DB 預設，#976）。不收 null（沒有機構層可跟） */
+    /** 要 `manage_org_settings`；不帶＝日到班（DB 預設，#976）。之後要換走 `/attendance-mode`（#3493） */
     attendanceMode: z.enum(['per_session', 'daily_checkin']).optional(),
     /** 同 UpdateCampus：要 `manage_finance`；不帶／空白 = 沿用機構預設 */
     paymentInfo: z.string().max(PAYMENT_INFO_MAX).nullable().optional(),
@@ -92,8 +86,6 @@ const UpdateCampusSchema = z
     phone: z.string().max(30).nullable().optional(),
     businessHours: BusinessHoursInput,
     isActive: z.boolean().optional(),
-    /** 要 `manage_org_settings`。不收 null（沒有機構層可跟，12-05） */
-    attendanceMode: z.enum(['per_session', 'daily_checkin']).optional(),
     /** null／空白 = 改回沿用機構預設。要 `manage_finance`（跟機構預設同一個門檻，#1073） */
     paymentInfo: z.string().max(PAYMENT_INFO_MAX).nullable().optional(),
   })
@@ -357,8 +349,7 @@ const getRoute = createRoute({
       content: {
         'application/json': {
           schema: z.object({
-            /** `attendanceModeLocked`：這個月已有出勤或到班卡，點名方式下個月 1 日起才能切（#3246） */
-            data: CampusSchema.extend({ attendanceModeLocked: z.boolean() }),
+            data: CampusSchema,
           }),
         },
       },
@@ -390,18 +381,9 @@ app.openapi(getRoute, async (c) => {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
   }
 
-  const lock = await attendanceModeLocked(supabase, orgId, id, getCurrentTaipeiDateString());
-  if (lock.error) {
-    console.error('[campuses] 點名方式能不能切換讀取失敗：', lock.error.message);
-    return c.json({ error: '讀取分校失敗，請稍後再試', code: 'DB_ERROR' }, 500);
-  }
-
   return c.json(
     {
-      data: {
-        ...mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)),
-        attendanceModeLocked: lock.locked,
-      },
+      data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)),
     },
     200,
   );
@@ -563,20 +545,12 @@ const updateRoute = createRoute({
       },
     },
     403: {
-      description: '不在自己管的分校範圍，或沒有權限修改出勤模式（#1112）',
+      description: '不在自己管的分校範圍，或沒有權限修改帳戶資訊',
       content: {
         'application/json': {
           schema: ErrorSchema,
         },
       },
-    },
-    409: {
-      description: '這個月已有出勤或到班卡，不能切換點名方式（#3246）',
-      content: { 'application/json': { schema: ErrorSchema } },
-    },
-    500: {
-      description: '讀取失敗，沒有寫入',
-      content: { 'application/json': { schema: ErrorSchema } },
     },
     404: {
       description: '分校不存在',
@@ -609,18 +583,6 @@ app.openapi(updateRoute, async (c) => {
   }
   if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
 
-  // #1112：點名方式要 manage_org_settings —— 這支 PUT 只要 admin，
-  // 不另擋的話沒有 manage_org_settings 的管理員就改得到這個開關（機構層 12-05 拿掉，門檻照舊）。
-  // 受分校限制者只能改自己管的分校（這支 PUT 的其餘欄位目前沒有分校範圍，那是另一張單）。
-  if (body.attendanceMode !== undefined) {
-    if (
-      !hasPermission(c.get('permissions') ?? [], 'manage_org_settings') ||
-      !resourceCampusAllowed(getCampusScope(c), id)
-    ) {
-      return c.json({ error: '沒有權限修改這個分校的出勤模式', code: 'FORBIDDEN' }, 403);
-    }
-  }
-
   // #1073：帳戶資訊跟機構預設（`PATCH /api/org/settings`）同一個門檻 —— 改帳號等於改家長匯款的去向
   if (body.paymentInfo !== undefined) {
     if (!hasPermission(c.get('permissions') ?? [], 'manage_finance')) {
@@ -637,28 +599,6 @@ app.openapi(updateRoute, async (c) => {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
   }
 
-  // 真的換了才查：表單每次存都會帶目前的值，只改電話不能被擋
-  const beforeMode = modeOfRow(before);
-  // 沒換就寫回原本的時間段：改寫成「一直都是」會把以前切換過的時段洗掉
-  if (body.attendanceMode === beforeMode) updateData['card_periods'] = before['card_periods'];
-  if (body.attendanceMode !== undefined && body.attendanceMode !== beforeMode) {
-    updateData['card_periods'] = wholeCardPeriods(body.attendanceMode);
-    const lock = await attendanceModeLocked(supabase, orgId, id, getCurrentTaipeiDateString());
-    if (lock.error) {
-      console.error('[campuses] 點名方式能不能切換讀取失敗：', lock.error.message);
-      return c.json({ error: '讀取出勤紀錄失敗，沒有儲存，請稍後再試', code: 'DB_ERROR' }, 500);
-    }
-    if (lock.locked) {
-      return c.json(
-        {
-          error: '這個月已有出勤紀錄，下個月 1 日起才能切換點名方式',
-          code: 'ATTENDANCE_MODE_LOCKED',
-        },
-        409,
-      );
-    }
-  }
-
   const { data, error } = await inOrg(
     supabase.from('campuses').update(updateData).eq('id', id),
     orgId,
@@ -670,9 +610,6 @@ app.openapi(updateRoute, async (c) => {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
   }
 
-  const { card_periods: periods, ...rest } = updateData;
-  const auditedUpdate =
-    periods === undefined ? rest : { ...rest, attendance_mode: body.attendanceMode };
   logAudit(
     supabase,
     {
@@ -682,8 +619,7 @@ app.openapi(updateRoute, async (c) => {
       resourceId: id,
       resourceName: data.name as string,
       action: 'update',
-      // 稽核照舊寫「隨堂／刷卡」，不寫時間段
-      details: auditFieldDiff({ ...before, attendance_mode: beforeMode }, auditedUpdate),
+      details: auditFieldDiff(before, updateData),
     },
     waitUntilFrom(c),
   );
