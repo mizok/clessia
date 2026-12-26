@@ -258,6 +258,20 @@ run('班級提前結束／停用（R29，#3365）', () => {
 
     const kept = await meal(kid['甲']!, plus(12)); // 那天 B 班有課：不動
     const cut = await meal(kid['甲']!, plus(20)); // 取消
+    // 別校那天有課（訂餐沒記分校，可能在那裡吃）：不取消（#3429 同一條）
+    const elsewhere = await one(
+      "insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, '分校英文班', $4)",
+      [ctx.orgId, fx.other, fx.course, plus(90)],
+    );
+    await enroll(elsewhere, kid['甲']!, 'active');
+    await addSession(elsewhere, plus(25));
+    const keptElsewhere = await meal(kid['甲']!, plus(25));
+    // 別班的在籍跟點名名單同一份：待繳費不算有課 → 取消；預定退班、還沒到最後上課日算有課 → 不動
+    await enroll(fx.b, kid['乙']!, 'pending_payment');
+    const cutPending = await meal(kid['乙']!, plus(12));
+    const leaving = await enroll(fx.b, kid['丙']!, 'withdrawal');
+    await q('update enrollments set effective_to = $2 where id = $1', [leaving, plus(30)]);
+    const keptLeaving = await meal(kid['丙']!, plus(12));
     // 甲：月繳兩筆合一張（之後那個月 3000、之前那個月 2000），繳了 2500 → 之後那份 1500
     await invoice(
       kid['甲']!,
@@ -286,7 +300,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
       '乙',
       '甲',
     ]);
-    expect(data['meals']).toEqual([{ enrollmentId: enr['甲'], name: '甲', count: 1 }]);
+    expect(data['meals']).toEqual([
+      { enrollmentId: enr['乙'], name: '乙', count: 1 },
+      { enrollmentId: enr['甲'], name: '甲', count: 1 },
+    ]);
     expect(
       (data['paidAfter'] as Array<{ name: string; label: string; paid: number }>).map((p) => [
         p.name,
@@ -333,12 +350,15 @@ run('班級提前結束／停用（R29，#3365）', () => {
     });
     const meals = await q<{ id: string; ordered: boolean }>(
       'select id, ordered from meal_records where id = any($1)',
-      [[kept, cut, billedMeal]],
+      [[kept, cut, billedMeal, keptElsewhere, cutPending, keptLeaving]],
     );
     expect(Object.fromEntries(meals.map((m) => [m.id, m.ordered]))).toEqual({
       [kept]: true,
       [cut]: false,
       [billedMeal]: true,
+      [keptElsewhere]: true,
+      [cutPending]: false,
+      [keptLeaving]: true,
     });
     const [cls] = await q<{ end_date: string; is_active: boolean }>(
       "select to_char(end_date, 'YYYY-MM-DD') as end_date, is_active from classes where id = $1",
