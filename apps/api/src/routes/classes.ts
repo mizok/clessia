@@ -4030,15 +4030,21 @@ for (const preview of [true, false]) {
         return c.json({ error: '有人正在處理這幾班，請稍後再試', code: 'CLASS_BUSY' }, 409);
       }
       // 剩堂不受這次取消影響，出了交易再算（跟單班同一支）
+      const withPacks = (x: ClassEndDone) =>
+        withPackRemaining(c.get('supabase'), pool, { orgId, classId: x.classId }, x.preview);
       const classes = await Promise.all(
         result.classes.map(async (x) => ({
           ...x,
-          preview: await withPackRemaining(
-            c.get('supabase'),
-            pool,
-            { orgId, classId: x.classId },
-            x.preview,
-          ),
+          preview: preview
+            ? await withPacks(x)
+            : // 已經 COMMIT：剩堂算不出來也要照樣通知、寫稽核，不能回 500
+              await withPacks(x).catch((err: unknown) => {
+                console.error(
+                  '[class-end] 剩堂讀取失敗（班級已停用）:',
+                  err instanceof Error ? err.message : err,
+                );
+                return x.preview;
+              }),
         })),
       );
       if (!preview) await announceClassEnd(c, { orgId, deactivate: true, batchId, classes });
