@@ -501,8 +501,11 @@ run('批次停用班級（#3454）', () => {
       ['餐甲班', '餐乙班', '餐丙班', '餐丁班'].sort(),
     );
     const ofKid = notes.filter((n) => /^餐[甲乙]班/.test(n.title));
-    expect(ofKid.filter((n) => n.body.includes('便當'))).toHaveLength(1);
-    expect(ofKid.map((n) => n.body).join()).toContain('2 份便當');
+    // 今天那份收第一班就取消、之後那份兩班都停才取消：不管分在哪幾則，每份餐只寫一次
+    const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+    expect(
+      ofKid.flatMap((n) => /便當（(.*?)）/.exec(n.body)?.[1]?.split('、') ?? []).sort(),
+    ).toEqual([md(plus(0)), md(plus(6))].sort());
     for (const n of notes.filter((x) => /^餐[丙丁]班/.test(x.title))) {
       expect(n.body).toContain('1 份便當');
     }
