@@ -10,6 +10,8 @@ export interface ProofSnapshot {
   readonly handlerName: string;
 }
 
+const OVERPAID_REASONS: ReadonlySet<string> = new Set(['overpaid', 'withdrawn', 'class_ended']);
+
 const money = (n: number) => `${n.toLocaleString('en-US')} 元`;
 /** 'YYYY-MM-DD' → 'M/D' */
 const md = (d: string) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
@@ -18,10 +20,12 @@ const md = (d: string) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
  * 每筆少收／補收一行，不印每堂金額（每堂的數字是平均分的、勾堂也是選填）。
  * 「停課」只給停課名單（class_cancel）來的；其他有勾堂寫「12/9、12/10 的課不收」、沒勾寫「學費少收」。
  * 退多繳時列帳單上還沒印過的（proof_action_id is null），不看建立時間——重開會重抄明細。
+ * `onlyAction` 給了＝只列這筆退費自己寫的少收（少收幾堂、退教材或餐費：證明只寫這次為什麼退）。
  */
 async function unprintedWaivers(
   db: Pick<PoolClient, 'query'>,
   invoiceId: string,
+  onlyAction: string | null,
 ): Promise<Array<{ id: string; label: string; value: number }>> {
   const { rows } = await db.query<{
     id: string;
@@ -37,10 +41,11 @@ async function unprintedWaivers(
        left join public.session_waivers w on w.adjustment_item_id = ii.id
        left join public.sessions s on s.id = w.session_id
       where ii.invoice_id = $1 and ii.waiver_role is not null and ii.proof_action_id is null
+        and ($2::uuid is null or ii.refund_action_id = $2)
         and ii.amount <> 0
       group by ii.id
       order by min(ii.created_at), ii.id`,
-    [invoiceId],
+    [invoiceId, onlyAction],
   );
   return rows.map((r) => {
     if (r.role === 'recharge')
@@ -76,7 +81,13 @@ export async function writeProofInTx(
   if (input.reason === 'mistake') {
     lines = [`收錯了，已收的全退：${money(input.refund)}`];
   } else {
-    const waivers = await unprintedWaivers(db, input.invoiceId);
+    // 退多繳才列帳單上所有還沒印過的少收（多出來的錢是它們造成的）；其他原因只列這筆自己的那一行，
+    // 不然先前沒退到錢的少收會被算進對帳句，印出「扣掉還沒繳的」而家長其實沒欠（計畫席讀 diff 12-27）
+    const waivers = await unprintedWaivers(
+      db,
+      input.invoiceId,
+      OVERPAID_REASONS.has(input.reason) ? null : input.actionId,
+    );
     const listed = input.own ? [...waivers, input.own] : waivers;
     lines = listed.map((l) => l.label);
     const sum = listed.reduce((s, l) => s + l.value, 0);

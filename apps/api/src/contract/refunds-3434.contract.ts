@@ -1464,6 +1464,23 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       expect(await actionRow(c)).toMatchObject({ receipt_no: null, proof: null });
     });
 
+    it('少收幾堂只列這筆自己的：之前沒退到錢的少收不算進來，家長已繳清就沒有對帳句（計畫席讀 diff 12-27）', async () => {
+      const fx = await setup({ paid: 0, present: 0 });
+      actionId(await refund(fx.invoice, { reason: 'sessions', amount: 750 }));
+      await pay(fx.invoice, 2250);
+      const a = actionId(await refund(fx.invoice, { reason: 'sessions', amount: 300 }));
+      expect((await actionRow(a)).proof!.lines).toEqual(['學費少收：300 元']);
+      // 那筆 750 還沒印過，之後退多繳時會被列出；那時的對帳句怎麼寫留給討論席（PR 說明待決 1）
+      expect(
+        (
+          await q<{ n: number }>(
+            'select count(*)::int n from invoice_items where invoice_id = $1 and waiver_role is not null and proof_action_id is null',
+            [fx.invoice],
+          )
+        )[0]!.n,
+      ).toBe(1);
+    });
+
     it('少收比實退多（還沒繳清）：寫對帳那句；收錯了全退一行', async () => {
       const fx = await setup({ paid: 2500, present: 0 });
       const a = actionId(await refund(fx.invoice, { reason: 'sessions', amount: 750 }));
@@ -1547,6 +1564,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       expect(proof).toMatchObject({
         receiptNo: old.receipt_no,
         lines: ['收錯了，已收的全退：2,625 元'],
+        amount: 2625,
         handlerName: await handler(),
         invoiceVoided: true,
         reissuedAs: (
