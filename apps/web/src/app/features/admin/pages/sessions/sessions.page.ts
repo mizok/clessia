@@ -130,8 +130,8 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
 
   // ── List date range ────────────────────────────────────────────────────
   protected readonly listDateRange = signal<Date[]>([
-    startOfMonth(new Date()),
-    endOfMonth(new Date()),
+    startOfMonth(this.taipeiNow()),
+    endOfMonth(this.taipeiNow()),
   ]);
   protected readonly listDateRangeModified = signal(false);
 
@@ -139,7 +139,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
   /** `day`＝一天的甘特（手機是依開始時間分組的清單）；`results`＝範圍條件的篩選結果（依日期分章） */
   protected readonly mode = signal<'day' | 'results'>('day');
   /** 內容用的那天：跟 `sessions` 同一刻換（資料回來才動），標題、週列都吃它 */
-  protected readonly day = signal<Date>(startOfDay(new Date()));
+  protected readonly day = signal<Date>(startOfDay(this.taipeiNow()));
   /** 使用者點下的目標那天：只給日期條高亮與 ‹ › 的下一步用，請求回來才併進 `day`（切日只重畫一次） */
   protected readonly pendingDay = signal<Date>(this.day());
   protected readonly isToday = computed(() => isSameDay(this.day(), this.now()));
@@ -405,7 +405,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
   protected onFilterUnassigned(): void {
     this.mode.set('results');
     this.clearSelection();
-    const now = new Date();
+    const now = this.taipeiNow();
     this.listDateRange.set([startOfMonth(now), endOfMonth(now)]);
     this.listDateRangeModified.set(false);
     this.selectedCourseIds.set([]);
@@ -421,7 +421,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
   protected onFilterPendingAttendance(): void {
     this.mode.set('results');
     this.clearSelection();
-    const today = new Date();
+    const today = this.taipeiNow();
     this.listDateRange.set([today, today]);
     this.listDateRangeModified.set(true);
     this.selectedCourseIds.set([]);
@@ -652,7 +652,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
 
   /** 「本週」：回到本週並選今天 */
   protected goThisWeek(): void {
-    this.moveTo(new Date());
+    this.moveTo(this.taipeiNow());
   }
 
   /** `isStep`＝往前或往後一步，資料回來時依方向淡入（#1641 項 3） */
