@@ -155,7 +155,7 @@ export function toEnrollmentRange(row: EnrollmentRangeRow): EnrollmentSpan {
 }
 
 /** `date` 那天是不是停權中（停權當天就算）。沒有停權日的當作一直停權，不猜。SQL 版見 `SUSPENDED_ON_SESSION_SQL` */
-export function isSuspendedOn(
+function isSuspendedOn(
   range: Pick<EnrollmentRange, 'status' | 'statusChangedAt'>,
   date: string,
 ): boolean {

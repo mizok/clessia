@@ -19,7 +19,12 @@ import {
 import { DbUuidSchema } from '../../lib/validation';
 import { TRIAL_ROSTER_STATUSES, notInList, trialEventIdsOfChild } from '../../lib/trial-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
-import { buildAttendanceDays, monthlyAbsent } from '../../lib/parent-attendance-days';
+import {
+  buildAttendanceDays,
+  cardDaysToAsk,
+  markNoCardData,
+  monthlyAbsent,
+} from '../../lib/parent-attendance-days';
 
 type Notable = { not: (...args: any[]) => any };
 /**
@@ -505,10 +510,11 @@ const AttendanceDayRowSchema = z
     status: z.enum(['present', 'absent', 'on_leave']).nullable(),
     /**
      * 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天有蓋到這堂的卡（計畫席 10-22 裁定 2、3）、
-     * `no_checkin` 日到班當天沒有蓋到這堂的卡（#2863 甲；上完了才寫「沒到」，前端判時間）、
+     * `no_checkin` 日到班這堂沒有紀錄（#2863 甲、#3227；上完了才寫「沒到」，前端判時間）；
+     * `no_data` 同上，但那天整間分校沒有任何人刷卡（#3281，不算缺席）；
      * `unconfirmed` 日到班的試聽堂沒有紀錄（#3230；上完了寫「未確認」）
      */
-    derived: z.enum(['leave', 'no_checkin', 'unconfirmed']).nullable(),
+    derived: z.enum(['leave', 'no_checkin', 'no_data', 'unconfirmed']).nullable(),
     /** 孩子的試聽堂：標「試聽」、不計本月缺席（#3230） */
     trial: z.boolean(),
     note: z.string().nullable(),
@@ -658,7 +664,7 @@ app.openapi(
     const modes = await childDb.dailyCheckinCampusIds(campusIds);
     if (modes.error) return fail();
 
-    const allRows = buildAttendanceDays({
+    const built = buildAttendanceDays({
       dateFrom: qFrom,
       dateTo: qTo,
       enrollments: enrollments.rows.map((e) => ({
@@ -714,6 +720,14 @@ app.openapi(
       })),
       dailyCampusIds: new Set(modes.ids),
     });
+
+    let allRows: typeof built;
+    try {
+      allRows = markNoCardData(built, await childDb.cardDays(cardDaysToAsk(built)));
+    } catch (err) {
+      console.error('[parent-attendance] 讀不到刷卡資料', err);
+      return fail();
+    }
 
     const rows = allRows.filter((r) => r.eventDate >= dateFrom && r.eventDate <= dateTo);
 

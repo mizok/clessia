@@ -1,3 +1,4 @@
+import { AUDIT_LOG_PERMISSION } from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
@@ -174,6 +175,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
+  /** 沒權限看的人，工具列與 ⋯ 都不放操作紀錄（#3394） */
+  private readonly canViewAuditLog = this.auth.hasPermission(AUDIT_LOG_PERMISSION);
   /** 新增學生要 manage_students（API 寫入門檻） */
   protected readonly canManageStudents = this.auth.hasPermission('manage_students');
   private readonly orgSettings = inject(OrgSettingsService);
@@ -439,9 +442,14 @@ export class StudentsPage implements OnInit, TabLifecycle {
             },
           ]
         : []),
-      { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+      ...(this.canViewAuditLog
+        ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
+        : []),
     ];
   });
+
+  /** 第一項「新增學生」只在手機；桌機要還有別的才放「⋯」 */
+  protected readonly hasDesktopMenu = computed(() => this.pageMenuItems().length > 1);
 
   protected openAuditLog(): void {
     this.dialogService.open(AuditLogDialogComponent, {

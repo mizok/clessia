@@ -94,7 +94,15 @@ export interface StudentListResponse {
 /** `untaken`＝隨堂分校上完了沒有人點名，不等於缺席（#3240） */
 /** `unconfirmed`：日到班分校的試聽，課開始了還沒有人確認他到了（#3341） */
 export type AttendanceState =
-  'came' | 'absent' | 'untaken' | 'unconfirmed' | 'on_leave' | 'cancelled' | 'future';
+  | 'came'
+  | 'absent'
+  | 'untaken'
+  /** 日到班：那天整間分校沒有任何一張卡（#3281） */
+  | 'no_data'
+  | 'unconfirmed'
+  | 'on_leave'
+  | 'cancelled'
+  | 'future';
 
 export interface AttendanceDay {
   date: string;

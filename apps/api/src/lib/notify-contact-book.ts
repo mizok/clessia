@@ -14,12 +14,12 @@ import {
 /**
  * 聯絡簿（教務日誌，一班一天）**第一次發布** → 家長與學生本人的站內通知（#2862，計畫席 12-08）。
  *
- * - 收件人：那天在籍（`isEnrolledOn`、不算 void）的每位學生 ——
+ * - 收件人：那天在籍（`isEnrolledOn`、不算 void、停權日起不算）的每位學生 ——
  *   他的 active 家長各一則（**一位孩子一則**，去重鍵＝班＋日期＋學生），有帳號且啟用的學生本人一則
  * - 文案「〔班名〕12/8 的聯絡簿已發布」；家長那則標題前面加孩子名（#2924 P2：兩個孩子時收合就看得出是誰的）、點進去切到那個孩子
  * - 內文放**作業安排**（#3309 G3-1，原本是標題再寫一次）：教學紀錄是內部的、家長和學生看不到，不能放
- * - **v1 不推播**（同 schedule_change）：寫成 skipped
- * - **偏好關掉＝不寫**（計畫席 12-08 (a)，只有這一種這樣；其他種類的偏好照舊只管推播）
+ * - **會推播、可以自己關**（R46，#3399）：寫成 pending 交給排程；關掉的只是手機不跳，這裡照寫。
+ *   去重鍵是一班一天，所以發布後再改內容不會再跳
  * - 做發布的人自己不收；不丟例外：發布已成功，失敗只記 `[notify]` log
  * - 走 supabase，用班級 id 查在籍、翻到底
  * - 回寫了通知的**人數**（同一位家長兩個孩子算一位）——老師發布完卡片寫「已發布・通知了 N 位」
@@ -87,8 +87,6 @@ export async function notifyContactBookPublished(
       kind: CONTACT_BOOK_PUBLISHED,
       dedupe_key: key,
       payload: { title, body, url },
-      push_status: 'skipped',
-      push_error: 'KIND_PUSH_DISABLED',
     });
   for (const e of data as unknown as Row[]) {
     const st = e.students;
@@ -121,24 +119,11 @@ export async function notifyContactBookPublished(
   }
   if (rows.size === 0) return 0;
 
-  // 關掉這一種的人（沒有列＝開）。只撈 enabled=false 的列：量小，不帶收件人 id（`.in()` 414 坑）
-  const { data: off, error: prefError } = await supabase
-    .from('notification_preferences')
-    .select('user_id, role')
-    .eq('org_id', orgId)
-    .eq('kind', CONTACT_BOOK_PUBLISHED)
-    .eq('enabled', false);
-  if (prefError) throw new Error(prefError.message);
-  const muted = new Set(
-    ((off ?? []) as Array<{ user_id: string; role: string }>).map((r) => `${r.user_id}|${r.role}`),
-  );
-  const out = [...rows.values()].filter((r) => !muted.has(`${r['user_id']}|${r['role']}`));
-  if (out.length === 0) return 0;
   const { error: writeError } = await supabase
     .from('notifications')
-    .upsert(out, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true });
+    .upsert([...rows.values()], { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true });
   if (writeError) throw new Error(writeError.message);
-  return new Set(out.map((r) => r['user_id'])).size;
+  return new Set([...rows.values()].map((r) => r['user_id'])).size;
 }
 
 /** 通知內文最多幾個字；全文在點進去的課表裡 */
