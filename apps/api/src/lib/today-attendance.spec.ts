@@ -81,6 +81,30 @@ describe('loadDailyAttendance', () => {
     expect(res.onLeave.map((l) => l.studentId)).toEqual(['stu-2']);
   });
 
+  it('還沒有卡的標出來；試聽那筆不影響、只試聽的不標（#3492）', async () => {
+    const [ming, hua] = RAW.enrollments;
+    const trial = (student_id: string) => ({
+      student_id,
+      class_id: 'class-1',
+      start_time: '16:00',
+      students: { name: student_id, grade: 'J1' },
+    });
+    const raw = {
+      ...RAW,
+      enrollments: [
+        { ...ming, needs_card: true },
+        { ...hua, needs_card: false },
+      ],
+      trials: [trial('stu-1'), trial('stu-3')],
+    };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(Object.fromEntries(res.expected.map((e) => [e.studentId, e.needsCard]))).toEqual({
+      'stu-1': true,
+      'stu-2': false,
+      'stu-3': false,
+    });
+  });
+
   it('請了假卻刷卡：仍算請假，帶幾點到班；沒刷卡是 null（#3256）', async () => {
     const raw = { ...RAW, present: [], leaves: [leave('stu-1'), leave('stu-2')] };
     const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);

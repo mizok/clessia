@@ -175,8 +175,8 @@ export class StudentDetailPage implements OnInit {
       return blocked ? `${issued}（${blocked}）` : issued;
     }
     if (blocked) return blocked;
-    // 印過新卡、現在沒有有效卡＝被作廢了；從沒印過＝尚未發卡（舊版卡已停用，#2053）
-    return c.hasAnyCard ? '已作廢，尚未補發' : '尚未發卡';
+    // 印過新卡、現在沒有有效卡＝被作廢了；從沒印過＝還沒有卡（用字同今日應到、名冊篩選，#3492）
+    return c.hasAnyCard ? '還沒有卡（舊卡已作廢）' : '還沒有卡';
   });
 
   /** 帳單章持有帳單與待收金額；工具列的「收款」與紀錄時間軸讀它，不重打 API */

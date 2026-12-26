@@ -10,13 +10,18 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { MessageService } from 'primeng/api';
 
+import { AuthService } from '@core/auth.service';
+import { CampusContextService } from '@core/campus-context.service';
 import { CampusesService, type Campus, type CampusAttendanceMode } from '@core/campuses.service';
 import type { AttendanceMode } from '@core/org-settings.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { StudentsFilterStateService } from '../students/students-filter-state.service';
 
 export const MODE_LABEL: Record<AttendanceMode, string> = {
   per_session: '隨堂點名',
@@ -60,6 +65,20 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
           </button>
         }
       </div>
+      @if (cardsToIssue() > 0) {
+        <p class="m-0 text-base text-zinc-900" data-part="mode-cards">
+          還有 {{ cardsToIssue() }} 位學生沒有到班卡。
+          @if (canIssueCards) {
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
+              (click)="openWithoutCard()"
+            >
+              看名單、發卡
+            </button>
+          }
+        </p>
+      }
     } @else if (failed()) {
       <p class="m-0 text-base text-zinc-700" data-part="mode-failed">
         沒有讀到點名方式，可能是連線問題
@@ -161,6 +180,11 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
 export class AttendanceModeFieldComponent {
   private readonly campuses = inject(CampusesService);
   private readonly messages = inject(MessageService);
+  private readonly router = inject(Router);
+  private readonly campusCtx = inject(CampusContextService);
+  private readonly studentsFilter = inject(StudentsFilterStateService);
+  /** 第一次發卡要「學生管理」，同名冊 */
+  protected readonly canIssueCards = inject(AuthService).hasPermission('manage_students');
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
   readonly campus = input.required<Campus>();
@@ -197,6 +221,12 @@ export class AttendanceModeFieldComponent {
       ? `現在改成${this.targetLabel()}`
       : `${this.day(from)} 起改成${this.targetLabel()}`;
   });
+  /** 在刷卡或已約好要刷：還要發幾張。隨堂點名、沒預約的分校發不了卡，不提 */
+  protected readonly cardsToIssue = computed(() => {
+    const s = this.state();
+    const uses = s?.mode === 'daily_checkin' || s?.scheduled?.mode === 'daily_checkin';
+    return s && uses ? s.withoutCard : 0;
+  });
   /** 按下去會怎樣，照選的時間換 */
   protected readonly effects = computed(() => {
     const s = this.state();
@@ -224,6 +254,13 @@ export class AttendanceModeFieldComponent {
         this.load();
       });
     });
+  }
+
+  /** 名冊切到這間分校、只篩「還沒有卡」：人數就是這裡的數字，那頁有批次發卡 */
+  protected openWithoutCard(): void {
+    this.campusCtx.select(this.campus().id);
+    this.studentsFilter.openWithoutCard = true;
+    void this.router.navigateByUrl(RoutesCatalog.ADMIN_STUDENTS.absolutePath);
   }
 
   protected day(date: string): string {

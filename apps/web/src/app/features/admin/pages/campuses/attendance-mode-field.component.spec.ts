@@ -1,9 +1,13 @@
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
+import { CampusContextService } from '@core/campus-context.service';
 import { CampusesService, type Campus, type CampusAttendanceMode } from '@core/campuses.service';
+import { StudentsFilterStateService } from '../students/students-filter-state.service';
 import { AttendanceModeFieldComponent } from './attendance-mode-field.component';
 
 const CAMPUS = { id: 'cp-1', name: '中正', attendanceMode: 'daily_checkin' } as Campus;
@@ -17,7 +21,9 @@ const PER: CampusAttendanceMode = {
 };
 const DAILY: CampusAttendanceMode = { ...PER, mode: 'daily_checkin' };
 
-function setup(state: CampusAttendanceMode) {
+function setup(state: CampusAttendanceMode, canIssue = true) {
+  const select = vi.fn();
+  const navigateByUrl = vi.fn();
   const proto = HTMLDialogElement.prototype as any;
   proto.showModal = function (this: HTMLDialogElement) {
     this.setAttribute('open', '');
@@ -40,6 +46,9 @@ function setup(state: CampusAttendanceMode) {
         useValue: { attendanceMode, changeAttendanceMode, cancelAttendanceModeChange },
       },
       { provide: MessageService, useValue: { add } },
+      { provide: AuthService, useValue: { hasPermission: () => canIssue } },
+      { provide: CampusContextService, useValue: { select } },
+      { provide: Router, useValue: { navigateByUrl } },
     ],
   });
   const fixture = TestBed.createComponent(AttendanceModeFieldComponent);
@@ -62,6 +71,8 @@ function setup(state: CampusAttendanceMode) {
   return {
     el,
     fixture,
+    select,
+    navigateByUrl,
     attendanceMode,
     changeAttendanceMode,
     cancelAttendanceModeChange,
@@ -76,6 +87,26 @@ function setup(state: CampusAttendanceMode) {
 }
 
 describe('分校的點名方式（#3492、#3493）', () => {
+  it('在刷卡或已約好要刷：寫還有幾位沒有卡，點了到那間分校的名單；發不了卡的分校不提', () => {
+    const soon = { mode: 'daily_checkin' as const, from: '2027-01-01' };
+    const line = (state: CampusAttendanceMode, canIssue = true) => {
+      TestBed.resetTestingModule();
+      const t = setup(state, canIssue);
+      return { t, text: t.part('mode-cards')?.replace(/\s+/g, ' ') };
+    };
+    expect(line({ ...PER, withoutCard: 3 }).text).toBeUndefined();
+    expect(line({ ...DAILY, withoutCard: 0 }).text).toBeUndefined();
+    expect(line({ ...PER, withoutCard: 3, scheduled: soon }).text).toContain('還有 3 位');
+    // 沒有發卡權限：看得到人數，沒有按鈕
+    expect(line({ ...DAILY, withoutCard: 3 }, false).text).toBe('還有 3 位學生沒有到班卡。');
+
+    const { t } = line({ ...DAILY, withoutCard: 3 });
+    t.press('看名單、發卡');
+    expect(t.select).toHaveBeenCalledWith('cp-1');
+    expect(TestBed.inject(StudentsFilterStateService).openWithoutCard).toBe(true);
+    expect(t.navigateByUrl).toHaveBeenCalledWith('/admin/students');
+  });
+
   it('現況一行＋一顆「改成另一種」；已預約就寫哪天改成什麼，可以取消', () => {
     const a = setup(PER);
     expect(a.part('mode-now')).toBe('隨堂點名');

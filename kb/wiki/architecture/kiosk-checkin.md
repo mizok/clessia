@@ -151,14 +151,14 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   印卡（`students/checkin-cards.ts`）收「之後才會有的卡」：**先在點擊的 tick 開視窗，再等 API 發碼**，失敗就關掉空視窗。
   卡面多印分組代碼。學生列表的印卡入口 `basic_operations` 或 `manage_students` 任一可見（新開由後端擋）；
   學生詳情頁「⋯」有補發（填理由 → 補發 → 直接印新卡；視窗被擋就不呼叫 API，卡不會換掉）與作廢。
-  「基本資料」顯示現況（`basic_operations` 或 `manage_students`）：末四碼＋發卡日／已作廢尚未補發／尚未發卡／不用到班卡的原因（見下）。
-- **批次發卡（#2053）**：學生列表篩選「卡片：還沒換新卡」（`withoutCard=true`，沒有有效卡＝舊卡、從沒發過、作廢沒補發），
+  「基本資料」顯示現況（`basic_operations` 或 `manage_students`）：末四碼＋發卡日／還沒有卡（舊卡已作廢）／還沒有卡／不用到班卡的原因（見下）。
+- **批次發卡（#2053）**：學生列表篩選「卡片：還沒有卡」（`withoutCard=true`，沒有有效卡＝舊卡、從沒發過、作廢沒補發），
   按「顯示 N 位」那行的「為這 N 位發卡並列印」（或工具列「到班卡」）。確認框先開、邊抓名單（同一組篩選、每頁 100 抓齊）邊寫
   「正在整理名單…」，抓齊前就能取消；抓齊後寫幾位新開、幾位重印，超過 200 張建議先縮小篩選（#2621 C-10／C-11）。只有 `basic_operations`
   的人略過沒卡的、只重印有卡的。篩選是 embed 反連接，條件全在 DB；PostgREST 聚合不吃 embed 過濾，所以這個篩選開著時
   年級章節改成每級一支 HEAD count（+12 subrequest，最壞情況 26，`students-subrequest-budget.spec.ts` 守 ≤45）。
 - **發了沒印成**（#2267）：發卡交易 COMMIT 後才開列印視窗；被關掉或印失敗時，篩「卡片：今天發的卡」
-  （`cardIssuedToday=true`：`active_card` 限台北今天發、且非空，跟「還沒換新卡」同一個 embed、同一份章節計數條件），
+  （`cardIssuedToday=true`：`active_card` 限台北今天發、且非空，跟「還沒有卡」同一個 embed、同一份章節計數條件），
   再按「到班卡」重印（重印不換碼，`basic_operations` 也可以）。範圍是符合篩選的全部（#2621 C-10 取代原本「逐頁按可接受」）。
 
 ## 不用到班卡的學生（#3241，擁有者 2026-12-24 R42）

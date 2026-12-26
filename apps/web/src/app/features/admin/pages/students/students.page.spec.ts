@@ -16,6 +16,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { CheckinCardsService } from '@core/checkin-cards.service';
 import { HttpErrorResponse } from '@angular/common/http';
 
+import { StudentsFilterStateService } from './students-filter-state.service';
 import { StudentsPage } from './students.page';
 import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { PrintCardsDialogComponent } from './print-cards-dialog/print-cards-dialog.component';
@@ -197,6 +198,25 @@ describe('StudentsPage', () => {
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
       expect(component.loading()).toBe(false);
       expect(line()).toBe('全部分校 · 東區分校 18、西區分校 12，2 位還沒報名。');
+    });
+
+    it('從分校設定點「N 位還沒有卡」：頁還在快取裡也套上，清掉原本的篩選、切到那間分校，只抓一次（#3492）', () => {
+      answer(open);
+      (component as any).onSchoolMismatchChange(true);
+      answer(open);
+      component.onTabPause();
+      ctx().select('campus-1');
+      TestBed.inject(StudentsFilterStateService).openWithoutCard = true;
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+      const sent = studentsServiceMock.list.mock.calls.at(-1)![0] as Record<string, unknown>;
+      expect(sent).toMatchObject({ withoutCard: true, campusIds: ['campus-1'], isActive: true });
+      expect(sent['schoolMismatch']).toBeUndefined();
+      // 用過就清：下次自己回來不會又被帶進這份名單
+      expect(TestBed.inject(StudentsFilterStateService).openWithoutCard).toBe(false);
     });
 
     it('分頁常駐：離開期間頂欄分校被別頁換成單一間又換回全部——回來只安靜重抓那一次', () => {
@@ -768,10 +788,10 @@ describe('StudentsPage', () => {
       return other.componentInstance;
     };
 
-    it('卡片篩選三個選項（全部／還沒換新卡／今天發的卡）只給有卡片權限的人（#2267）', () => {
+    it('卡片篩選三個選項（全部／還沒有卡／今天發的卡）只給有卡片權限的人（#2267）', () => {
       const labels = (page: StudentsPage) =>
         ((page as any).cardFilterOptions() as Array<{ label: string }>).map((o) => o.label);
-      const all = ['全部', '還沒換新卡', '今天發的卡'];
+      const all = ['全部', '還沒有卡', '今天發的卡'];
       expect(labels(createWith(['manage_students']))).toEqual(all);
       expect(labels(createWith(['basic_operations']))).toEqual(all);
       expect(labels(createWith(['view_reports']))).toEqual([]);
@@ -1379,21 +1399,21 @@ describe('StudentsPage', () => {
       expect(lastCall()['schoolMismatch']).toBeUndefined();
     });
 
-    it('還沒換新卡（#2053）：送 withoutCard、chip 寫出來，清除篩選一併清', () => {
+    it('還沒有卡（#2053）：送 withoutCard、chip 寫出來，清除篩選一併清', () => {
       respond([row('a', '王一', 'J3')]);
 
       (component as any).onFilterChange({ key: 'card', value: 'without' });
       expect(lastCall()['withoutCard']).toBe(true);
       respond([row('a', '王一', 'J3')]);
-      expect(chipTexts()).toContain('卡片：還沒換新卡');
+      expect(chipTexts()).toContain('卡片：還沒有卡');
 
       (component as any).clearFilters();
       vi.advanceTimersByTime(500);
       expect(lastCall()['withoutCard']).toBeUndefined();
     });
 
-    // #2267：發卡 COMMIT 後列印被關掉／印失敗，那批人已不在「還沒換新卡」裡 —— 用這個找回來重印
-    it('今天發的卡（#2267）：送 cardIssuedToday、跟還沒換新卡互斥；chip 寫出來；改回全部一併清', () => {
+    // #2267：發卡 COMMIT 後列印被關掉／印失敗，那批人已不在「還沒有卡」裡 —— 用這個找回來重印
+    it('今天發的卡（#2267）：送 cardIssuedToday、跟還沒有卡互斥；chip 寫出來；改回全部一併清', () => {
       respond([row('a', '王一', 'J3')]);
 
       (component as any).onFilterChange({ key: 'card', value: 'today' });
@@ -1423,7 +1443,7 @@ describe('StudentsPage', () => {
       ).toBe(true);
     });
 
-    it('到班卡（在「⋯」裡）：有列才出現；篩「還沒換新卡」時那行多「為這 N 位發卡並列印」（#2621 C-11）', () => {
+    it('到班卡（在「⋯」裡）：有列才出現；篩「還沒有卡」時那行多「為這 N 位發卡並列印」（#2621 C-11）', () => {
       const menu = () =>
         ((component as any).pageMenuItems() as Array<{ label?: string }>).map((i) => i.label);
       expect(menu()).not.toContain('列印到班卡 · 1 位');

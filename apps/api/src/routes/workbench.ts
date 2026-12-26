@@ -199,6 +199,8 @@ const WorkbenchTodaySchema = z
           .nullable(),
         /** 今天只有試聽的課（#3230）：名單標「試聽」，沒到寫「未確認」 */
         trial: z.boolean(),
+        /** 還沒有到班卡（#3492）：要先發卡，不是忘了刷 */
+        needsCard: z.boolean(),
         /** 主要家長（#1314 D1）：該到沒到的列直接撥電話，不必逐筆打 `/students/{id}`。沒有家長 → null */
         primaryParent: PrimaryParentSchema,
         /** 這一天（台北）最近一筆聯絡（#1314 D2）—— 「已聯絡 17:42」。這天沒聯絡過 → null */

@@ -78,6 +78,7 @@ function student(over: Partial<WorkbenchExpectedStudent> = {}): WorkbenchExpecte
     campusName: '文山',
     firstSession: { startTime: '14:00', className: '國三數學 A' },
     trial: false,
+    needsCard: false,
     primaryParent: { name: '林媽媽', relation: '母親', phone: '0912345678' },
     lastContact: null,
     ...over,
@@ -1560,6 +1561,18 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(row).toBe('甲試聽未確認');
       expect(q('call-row')).toBeNull();
       expect(text('roster-line')).toContain('試聽的學生有沒有來，還沒有人確認');
+    });
+
+    it('還沒有卡的人兩處都標：該到沒到那列、名冊那行；有卡的不標（#3492）', async () => {
+      await setup({
+        expected: [missing('a', '甲', { needsCard: true }), missing('b', '乙')],
+      });
+      const has = (id: string) =>
+        [...el().querySelectorAll(`[data-testid="${id}"]`)].map((n) =>
+          n.textContent!.includes('還沒有卡'),
+        );
+      expect(has('call-row')).toEqual([true, false]);
+      expect(has('roster-person')).toEqual([true, false]);
     });
 
     it('E1：取消到班要 basic_operations；有權限時先在列上問一句', async () => {
