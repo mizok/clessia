@@ -3646,10 +3646,7 @@ const ClassEndPreviewSchema = z
 const ClassEndQuerySchema = z.object({
   /** 停用＝今天結束，今天還沒開始的課也取消；不帶就是改結束日 */
   deactivate: z.enum(['true', 'false']).optional(),
-  endDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
+  endDate: z.string().date().optional(),
 });
 
 /** 結束日不能早於今天（ponytail: 要補「結束日早於今天、不早於最後一次出席」時再放寬）；停用一律今天 */
