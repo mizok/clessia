@@ -223,7 +223,12 @@ export async function loadDailyAttendance(
   const leaveRows = raw['leaves'] as Row[];
 
   // 一個學生可能在今天的兩個班都有課 —— 只列一次，`firstSession` 取最早那堂
-  const sessionByClass = new Map(held.map((session) => [session.classId, session]));
+  // 同一班一天兩堂也取最早（#3332）：由晚到早放，後放的蓋掉先放的
+  const sessionByClass = new Map(
+    [...held]
+      .sort((a, b) => (b.startTime ?? '99:99').localeCompare(a.startTime ?? '99:99'))
+      .map((session) => [session.classId, session]),
+  );
   const byStudent = new Map<string, ExpectedStudent>();
   /** 他今天每一堂課的分校 —— 判哪張卡算到（一人一校一天一筆，12-06） */
   const sessionCampuses = new Map<string, Array<string | null>>();

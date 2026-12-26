@@ -1,6 +1,13 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
-import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
+import {
+  LEAVE_WINDOW_COLUMNS,
+  leaveCoversSession,
+  toLeaveWindow,
+  type LeaveWindow,
+} from './leave-covers-session';
 import type { AttendanceStatus } from './session-pack';
 import { ENROLLED_STATUS_SQL } from './session-roster';
 
@@ -100,4 +107,30 @@ export async function unrecordedAbsences(
   )
     .filter((s) => !leaves.some((leave) => leaveCoversSession(leave, s)))
     .map(() => 'absent');
+}
+
+/**
+ * 算「剩幾堂」要數的全部狀態：有紀錄的＋日到班沒來、沒有紀錄的（#3281）。
+ * 管理端堂數帳與家長繳費頁都讀這一支，兩邊才不會對不上（#3383）。失敗一律丟例外：
+ * 假單讀不到不能當成沒請假，那會把請假的堂當沒來扣掉。呼叫端要先確認這個學生在自己的範圍內。
+ */
+export async function packStatusesViaSql(
+  supabase: SupabaseClient,
+  db: Queryable,
+  who: { readonly orgId: string; readonly classId: string; readonly studentId: string },
+): Promise<AttendanceStatus[]> {
+  const { data, error } = await supabase
+    .from('leave_requests')
+    .select(LEAVE_WINDOW_COLUMNS)
+    .eq('org_id', who.orgId)
+    .eq('student_id', who.studentId);
+  if (error) throw new Error(`請假讀取失敗：${error.message}`);
+  return [
+    ...(await attendanceStatusesViaSql(db, who)),
+    ...(await unrecordedAbsences(
+      db,
+      who,
+      ((data ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow),
+    )),
+  ];
 }
