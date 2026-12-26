@@ -751,8 +751,10 @@ export class ApproveRequestDialogComponent implements OnInit {
           return;
         }
         this.errorMessage.set(
-          // 結束日擋下的（#3367、#3392）照伺服器那句說
-          (code === 'CLASS_ENDED' || code === 'ENROLLMENT_AFTER_CLASS_END'
+          // 結束日（#3367、#3392）、停用（#3487）擋下的照伺服器那句說
+          (code === 'CLASS_ENDED' ||
+          code === 'CLASS_INACTIVE' ||
+          code === 'ENROLLMENT_AFTER_CLASS_END'
             ? err.error?.error
             : code && ERROR_MESSAGES[code]) ??
             (err.status === 0 ? '連線失敗，請檢查網路後再試' : '核准失敗，請稍後再試'),

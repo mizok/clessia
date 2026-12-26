@@ -112,6 +112,12 @@ export function classEndedError(endDate: string, today = getCurrentTaipeiDateStr
       };
 }
 
+/**
+ * 班級**自己**停用時的 400 內容（#3487）。課程停用不算：課程選「只是不再開新班」時，
+ * 現有的班照常上課、行政仍可加學生（#3463）
+ */
+export const CLASS_INACTIVE_ERROR = { error: '這班已停用', code: 'CLASS_INACTIVE' as const };
+
 export interface EnrollmentRange {
   classId: string;
   /**
