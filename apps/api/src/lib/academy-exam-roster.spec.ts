@@ -9,6 +9,7 @@ import { buildAcademyExamExpectedCounts } from './academy-exam-roster';
  * 用被測程式碼自己的算法算期望值，測的只是「兩份抄本一不一致」。
  */
 describe('buildAcademyExamExpectedCounts', () => {
+  const ACTIVE = { status: 'active', status_changed_at: null, last_day_until: null };
   const exams = [{ id: 'exam-1', examDate: '2026-04-10' }];
   const examClasses = [{ exam_id: 'exam-1', class_id: 'class-1' }];
 
@@ -23,12 +24,35 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-1',
           effective_from: '2026-01-01',
           effective_to: '2026-04-20',
+          ...ACTIVE,
         },
       ],
       scores: [],
     });
 
     expect(counts.get('exam-1')).toBe(1);
+  });
+
+  it('停權的只算停權日之前的考試（#3310）', () => {
+    const expectedWhenSuspendedOn = (date: string) =>
+      buildAcademyExamExpectedCounts({
+        exams,
+        examClasses,
+        enrollments: [
+          {
+            class_id: 'class-1',
+            student_id: 'stu-1',
+            effective_from: '2026-01-01',
+            effective_to: null,
+            status: 'suspended',
+            status_changed_at: date,
+            last_day_until: null,
+          },
+        ],
+        scores: [],
+      }).get('exam-1');
+    expect(expectedWhenSuspendedOn('2026-04-11')).toBe(1);
+    expect(expectedWhenSuspendedOn('2026-04-10')).toBe(0);
   });
 
   it('考試日之前就退班 → 不算，即使他曾經在這個班', () => {
@@ -41,6 +65,7 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-1',
           effective_from: '2026-01-01',
           effective_to: '2026-04-09',
+          ...ACTIVE,
         },
       ],
       scores: [],
@@ -62,6 +87,7 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-late',
           effective_from: '2026-06-01',
           effective_to: null,
+          ...ACTIVE,
         },
       ],
       scores: [],
@@ -80,6 +106,7 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-1',
           effective_from: '2026-01-01',
           effective_to: '2026-04-10',
+          ...ACTIVE,
         },
       ],
       scores: [],
@@ -98,6 +125,7 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-1',
           effective_from: '2026-04-10',
           effective_to: null,
+          ...ACTIVE,
         },
       ],
       scores: [],
@@ -121,12 +149,14 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-1',
           effective_from: '2026-01-01',
           effective_to: null,
+          ...ACTIVE,
         },
         {
           class_id: 'class-2',
           student_id: 'stu-1',
           effective_from: '2026-01-01',
           effective_to: null,
+          ...ACTIVE,
         },
       ],
       scores: [],
@@ -156,6 +186,7 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-1',
           effective_from: '2026-01-01',
           effective_to: null,
+          ...ACTIVE,
         },
       ],
       scores: [{ exam_id: 'exam-1', student_id: 'stu-1' }],
@@ -205,6 +236,7 @@ describe('buildAcademyExamExpectedCounts', () => {
           student_id: 'stu-1',
           effective_from: '2026-01-01',
           effective_to: '2026-05-01',
+          ...ACTIVE,
         },
       ],
       scores: [],

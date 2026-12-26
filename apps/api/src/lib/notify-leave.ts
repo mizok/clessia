@@ -9,7 +9,14 @@ import { LEAVE_WINDOW_COLUMNS, leaveCoversSession, toLeaveWindow } from './leave
 import { adminsForCampuses, notify, teachersForSessionGroups } from './notify';
 import { groupByClass, shortDate } from './notify-schedule';
 import { hasSessionEndedByNow } from './session-end-time';
-import { ENROLLED_STATUS_OR, ENROLLED_STATUSES, isEnrolledOn } from './session-roster';
+import {
+  ENROLLED_STATUS_OR,
+  ENROLLED_STATUSES,
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 import { waitUntilFrom } from './wait-until';
 
 /**
@@ -248,7 +255,7 @@ async function leavesMovedOff(
       .from('leave_requests')
       .select(
         `id, student_id, ${LEAVE_WINDOW_COLUMNS},
-         students!inner(name, enrollments(class_id, effective_from, effective_to, last_day_until))`,
+         students!inner(name, enrollments(class_id, ${ENROLLMENT_RANGE_COLUMNS}))`,
       )
       .eq('org_id', orgId)
       .in('id', part)
@@ -265,12 +272,7 @@ async function leavesMovedOff(
     if (off.length === 0) return [];
     const student = leave['students'] as {
       name: string;
-      enrollments: Array<{
-        class_id: string;
-        effective_from: string;
-        effective_to: string | null;
-        last_day_until: string | null;
-      }>;
+      enrollments: Array<EnrollmentRangeRow & { class_id: string }>;
     };
     // 說「會來上課」之前要確定他真的會來：還沒上完、那天在籍、沒有落進他的另一張假
     const coming = off.filter(
@@ -279,15 +281,7 @@ async function leavesMovedOff(
         student.enrollments.some(
           (e) =>
             e.class_id === s.class_id &&
-            isEnrolledOn(
-              {
-                effectiveFrom: e.effective_from,
-                effectiveTo: e.effective_to,
-                lastDayUntil: e.last_day_until,
-              },
-              s.session_date,
-              s.start_time,
-            ),
+            isEnrolledOn(toEnrollmentRange(e), s.session_date, s.start_time),
         ) &&
         !covered.some((l) => l.studentId === leave['student_id'] && l.sessionIds.includes(s.id)),
     );
@@ -322,7 +316,7 @@ async function leavesOnSessions(
         supabase
           .from('enrollments')
           .select(
-            `class_id, student_id, effective_from, effective_to, last_day_until,
+            `class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS},
              students!inner(name, leave_requests!inner(id, ${LEAVE_WINDOW_COLUMNS}))`,
           )
           .eq('org_id', orgId)
@@ -342,11 +336,7 @@ async function leavesOnSessions(
   // 同一人同一班可能有兩筆報名（退班當天重報），用 Set 去重
   const byLeave = new Map<string, { studentId: string; studentName: string; ids: Set<string> }>();
   for (const row of enrollments.data) {
-    const range = {
-      effectiveFrom: row['effective_from'] as string,
-      effectiveTo: row['effective_to'] as string | null,
-      lastDayUntil: row['last_day_until'] as string | null,
-    };
+    const range = toEnrollmentRange(row as unknown as EnrollmentRangeRow);
     const student = row['students'] as {
       name: string;
       leave_requests: Array<Record<string, unknown>>;

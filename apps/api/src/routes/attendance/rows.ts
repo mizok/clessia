@@ -10,6 +10,8 @@
  * 那幾支在 attendance.ts 是 `as unknown as` —— 推論是錯的，實測的形狀才是對的。
  */
 
+import { type EnrollmentRangeRow } from '../../lib/session-roster';
+
 interface CourseName {
   name: string | null;
 }
@@ -80,12 +82,9 @@ export interface EventForRoster {
   sessions: Array<{ id: string; class_id: string }>;
 }
 
-/** 點名名單的報名：`'student_id, effective_from, effective_to, last_day_until, students(name, grade, schools(id, name, short_name))'` */
-export interface RosterEnrollmentRow {
+/** 點名名單的報名：`'student_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name, grade, schools(id, name, short_name))'` */
+export interface RosterEnrollmentRow extends EnrollmentRangeRow {
   student_id: string;
-  effective_from: string;
-  effective_to: string | null;
-  last_day_until: string | null;
   students: {
     name: string | null;
     grade: string | null;
@@ -93,12 +92,9 @@ export interface RosterEnrollmentRow {
   } | null;
 }
 
-/** 學生單日：`'class_id, effective_from, effective_to, last_day_until, classes!inner(name, campus_id)'` */
-export interface StudentDayEnrollmentRow {
+/** 學生單日：`'class_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(name, campus_id)'` */
+export interface StudentDayEnrollmentRow extends EnrollmentRangeRow {
   class_id: string;
-  effective_from: string;
-  effective_to: string | null;
-  last_day_until: string | null;
   classes: {
     name: string | null;
     campus_id: string | null;

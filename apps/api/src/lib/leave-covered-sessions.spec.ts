@@ -14,6 +14,8 @@ const row = (over: Partial<CoveredSessionCandidate>): CoveredSessionCandidate =>
   effective_from: '2026-01-01',
   effective_to: null,
   last_day_until: null,
+  enrollment_status: 'active',
+  status_changed_at: null,
   ...over,
 });
 const window = {

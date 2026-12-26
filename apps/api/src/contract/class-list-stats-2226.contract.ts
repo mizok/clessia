@@ -160,7 +160,7 @@ run('#2226 班級列表的統計在 DB 端數（GET /classes）', () => {
     await enroll('pending_payment', '2000-01-01', null); // 待繳費：算
     await enroll('pending_payment', '2000-01-01', '2000-06-01'); // 待繳費但已結束：不算
     await enroll('withdrawal', '2000-01-01', null); // 退班：不算
-    await enroll('suspended', '2000-01-01', null); // 暫停：不算
+    await enroll('suspended', '2000-01-01', null); // 停權：不算
     app = (await import('../index')).default as never;
   }, 180_000);
 

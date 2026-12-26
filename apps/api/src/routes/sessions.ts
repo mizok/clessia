@@ -46,6 +46,9 @@ import {
   type EnrollmentRange,
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
 } from '../lib/session-roster';
 import {
   campusFilterIds,
@@ -1175,7 +1178,7 @@ app.openapi(listSessionsRoute, async (c) => {
       uniqueClassIds.length > 0
         ? supabase
             .from('enrollments')
-            .select('class_id, student_id, effective_from, effective_to, last_day_until')
+            .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
             .in('class_id', uniqueClassIds)
             .in('status', ENROLLED_STATUSES)
             .or(ENROLLED_STATUS_OR)
@@ -1218,9 +1221,7 @@ app.openapi(listSessionsRoute, async (c) => {
   const enrollmentRanges: EnrollmentRange[] = enrollmentRows.map((row) => ({
     classId: row['class_id'] as string,
     studentId: row['student_id'] as string,
-    effectiveFrom: row['effective_from'] as string,
-    effectiveTo: (row['effective_to'] as string | null) ?? null,
-    lastDayUntil: (row['last_day_until'] as string | null) ?? null,
+    ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
   }));
 
   const mappedRows = rows.map((row) =>
@@ -1478,7 +1479,7 @@ app.openapi(createSessionRoute, async (c) => {
       .single(),
     supabase
       .from('enrollments')
-      .select('class_id, student_id, effective_from, effective_to, last_day_until')
+      .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('class_id', body.classId)
       .in('status', ENROLLED_STATUSES)
       .or(ENROLLED_STATUS_OR)
@@ -1489,9 +1490,7 @@ app.openapi(createSessionRoute, async (c) => {
   ).map((r) => ({
     classId: r['class_id'] as string,
     studentId: r['student_id'] as string,
-    effectiveFrom: r['effective_from'] as string,
-    effectiveTo: (r['effective_to'] as string | null) ?? null,
-    lastDayUntil: (r['last_day_until'] as string | null) ?? null,
+    ...toEnrollmentRange(r as unknown as EnrollmentRangeRow),
   }));
 
   const classRow = normalizeRelationRow(

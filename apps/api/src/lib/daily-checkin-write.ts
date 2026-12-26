@@ -5,8 +5,8 @@ import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import type { CampusScope } from './campus-scope';
 import { isCancelledSession } from './cancelled-session';
 import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
-import { enrolledClassIdsOn } from './enrolled-events';
-import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
+import { enrolledClassIdsOn, type ClassEnrollmentRow } from './enrolled-events';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, ENROLLMENT_RANGE_COLUMNS } from './session-roster';
 import { checkinCoversSession } from './session-arrivals';
 import { getCurrentTaipeiDateString } from './taipei-date';
 import { trialSessionsOfStudentOn, type TrialSession } from './trial-roster';
@@ -17,12 +17,7 @@ import {
   type SessionWindow,
 } from './leave-covers-session';
 
-export interface DailyCheckinEnrollment {
-  class_id: string;
-  effective_from: string;
-  effective_to: string | null;
-  last_day_until?: string | null;
-}
+export type DailyCheckinEnrollment = ClassEnrollmentRow;
 
 /**
  * 到班打卡的寫入：一筆 `daily_checkins`，日到班模式再替當天有報名的課堂補 `attendance_records`。
@@ -147,7 +142,7 @@ export async function writeDailyCheckin(
   const [{ data: enrollments }, { data: leaveRows }, trials, pending] = await Promise.all([
     supabase
       .from('enrollments')
-      .select('class_id, effective_from, effective_to, last_day_until')
+      .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('org_id', orgId)
       .eq('student_id', studentId)
       .in('status', ENROLLED_STATUSES)

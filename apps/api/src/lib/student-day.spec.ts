@@ -21,6 +21,8 @@ const base: StudentDayInput = {
       campusName: null,
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
+      status: 'active',
+      statusChangedAt: null,
     },
     {
       classId: 'eng',
@@ -29,6 +31,8 @@ const base: StudentDayInput = {
       campusName: null,
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
+      status: 'active',
+      statusChangedAt: null,
     },
   ],
   sessions: [
@@ -82,6 +86,8 @@ describe('buildStudentDay', () => {
           campusName: null,
           effectiveFrom: '2026-10-02',
           effectiveTo: null,
+          status: 'active',
+          statusChangedAt: null,
         },
         {
           classId: 'eng',
@@ -90,6 +96,8 @@ describe('buildStudentDay', () => {
           campusName: null,
           effectiveFrom: '2026-09-01',
           effectiveTo: '2026-09-30',
+          status: 'active',
+          statusChangedAt: null,
         },
       ],
     });
@@ -175,6 +183,8 @@ describe('buildStudentDay', () => {
             campusName: null,
             effectiveFrom: '2026-09-01',
             effectiveTo: '2026-10-02',
+            status: 'active',
+            statusChangedAt: null,
           },
         ],
         upcoming: [

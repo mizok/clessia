@@ -1,7 +1,12 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
-import { isEnrolledOn } from '../lib/session-roster';
+import {
+  isEnrolledOn,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../lib/session-roster';
 import { DbUuidSchema } from '../lib/validation';
 
 /**
@@ -298,7 +303,7 @@ app.openapi(
       children.map(async (childId) => {
         const plucked = await childDb
           .from('enrollments', 'student_id')
-          .pluck('class_id, effective_from, effective_to, status', 'class_id', childId);
+          .pluck(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`, 'class_id', childId);
         if (plucked.error) return { error: plucked.error, ranges: [], sessions: [] };
         const ranges = plucked.rows.filter((r) => r['status'] !== 'void');
         if (plucked.ids.length === 0) return { error: null, ranges, sessions: [] };
@@ -313,11 +318,9 @@ app.openapi(
       }),
     );
     if (perChild.some((r) => r.error)) return failed();
-    const ranges = perChild.flatMap((r) => r.ranges) as unknown as Array<{
-      class_id: string;
-      effective_from: string;
-      effective_to: string | null;
-    }>;
+    const ranges = perChild.flatMap((r) => r.ranges) as unknown as Array<
+      EnrollmentRangeRow & { class_id: string }
+    >;
     const scopedSessions = [
       ...new Map(perChild.flatMap((r) => r.sessions).map((x) => [x['id'] as string, x])).values(),
     ];
@@ -353,11 +356,7 @@ app.openapi(
         return ranges.some(
           (r) =>
             r.class_id === s['class_id'] &&
-            days.some(
-              (d) =>
-                d !== null &&
-                isEnrolledOn({ effectiveFrom: r.effective_from, effectiveTo: r.effective_to }, d),
-            ),
+            days.some((d) => d !== null && isEnrolledOn(toEnrollmentRange(r), d)),
         );
       })
       .sort((a, b) => String(a['session_date']).localeCompare(String(b['session_date'])))

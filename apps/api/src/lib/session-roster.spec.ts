@@ -4,6 +4,8 @@ import {
   classEndedError,
   countEnrolledOn,
   isClassEnded,
+  isEnrolledOn,
+  isEnrolledStatus,
   isPastClassEnd,
   tallyAttendance,
 } from './session-roster';
@@ -12,6 +14,8 @@ const enrollment = (classId: string, from: string, to: string | null) => ({
   classId,
   effectiveFrom: from,
   effectiveTo: to,
+  status: 'active',
+  statusChangedAt: null,
 });
 
 describe('countEnrolledOn', () => {
@@ -54,12 +58,45 @@ describe('countEnrolledOn', () => {
   // #953：退班不再靠 status 排除，同一天退班又重報同一班會有兩筆涵蓋那天 —— 一個人只算一次
   it('有 studentId 時依學生去重：同日退班重報只算一人', () => {
     const rejoin = [
-      { classId: 'c1', studentId: 's1', effectiveFrom: '2026-01-01', effectiveTo: '2026-02-10' },
-      { classId: 'c1', studentId: 's1', effectiveFrom: '2026-02-10', effectiveTo: null },
-      { classId: 'c1', studentId: 's2', effectiveFrom: '2026-01-01', effectiveTo: null },
+      {
+        ...enrollment('c1', '', null),
+        classId: 'c1',
+        studentId: 's1',
+        effectiveFrom: '2026-01-01',
+        effectiveTo: '2026-02-10',
+      },
+      {
+        ...enrollment('c1', '', null),
+        classId: 'c1',
+        studentId: 's1',
+        effectiveFrom: '2026-02-10',
+        effectiveTo: null,
+      },
+      {
+        ...enrollment('c1', '', null),
+        classId: 'c1',
+        studentId: 's2',
+        effectiveFrom: '2026-01-01',
+        effectiveTo: null,
+      },
     ];
     expect(countEnrolledOn(rejoin, 'c1', '2026-02-10')).toBe(2);
     expect(countEnrolledOn(rejoin, 'c1', '2026-02-09')).toBe(2);
+  });
+
+  it('停權的只算停權日之前，停權當天就不算；沒有停權日的一律不算（#3310）', () => {
+    const suspended = (statusChangedAt: string | null) => ({
+      ...enrollment('c1', '2026-01-01', null),
+      status: 'suspended',
+      statusChangedAt,
+    });
+    expect(isEnrolledStatus('suspended', null)).toBe(true);
+    expect(isEnrolledOn(suspended('2026-03-10'), '2025-12-31')).toBe(false);
+    expect(isEnrolledOn(suspended('2026-03-10'), '2026-03-09')).toBe(true);
+    expect(isEnrolledOn(suspended('2026-03-10'), '2026-03-10')).toBe(false);
+    expect(isEnrolledOn(suspended(null), '2026-03-09')).toBe(false);
+    // 日期只對停權有意義：在籍的（例如剛恢復）不看
+    expect(isEnrolledOn({ ...suspended('2026-03-10'), status: 'active' }, '2026-04-01')).toBe(true);
   });
 
   /**
