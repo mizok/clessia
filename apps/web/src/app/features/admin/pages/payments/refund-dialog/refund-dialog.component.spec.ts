@@ -298,12 +298,12 @@ describe('RefundDialogComponent（#3434）', () => {
     });
   });
 
-  it('停課的堂：不能勾、沒有補收鈕，寫「停課的堂到停課名單改」（照收的 0 元、退了的都一樣）', async () => {
-    const cancelled = (id: string, waivedAmount: number) => ({
+  it('停課的堂：不能勾、沒有補收鈕，寫「停課的堂到停課名單改」（照收的 0 元、退了的、還沒決定的都一樣）', async () => {
+    const cancelled = (id: string, waivedAmount: number | null) => ({
       id,
       date: '2026-11-09',
       startTime: '10:00',
-      state: 'open' as const,
+      state: 'cancelled' as const,
       waivedAmount,
       pickable: false,
       defaultOn: false,
@@ -312,18 +312,27 @@ describe('RefundDialogComponent（#3434）', () => {
     });
     const m = await mount(
       options({
-        sessions: [...options().sessions.slice(1, 2), cancelled('c0', 0), cancelled('c1', 375)],
+        sessions: [
+          ...options().sessions.slice(1, 2),
+          cancelled('c0', 0),
+          cancelled('c1', 375),
+          cancelled('c2', null),
+        ],
       }),
     );
     await m.pick('為什麼退', '有幾堂不收');
     const list = m.el.querySelector('[data-testid="refund-sessions"]')!;
     const boxes = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-    expect(boxes.map((b) => b.disabled)).toEqual([false, true, true]);
+    expect(boxes.map((b) => b.disabled)).toEqual([false, true, true, true]);
     expect(
       [...list.querySelectorAll('[data-testid="refund-class-cancel"]')].map((e) =>
         e.textContent?.trim(),
       ),
-    ).toEqual(['停課的堂到停課名單改', '停課的堂到停課名單改']);
+    ).toEqual(['停課的堂到停課名單改', '停課的堂到停課名單改', '停課的堂到停課名單改']);
+    // 還沒進停課名單的停課也列出來（#3480 這期的堂），上課狀況照數
+    expect(m.el.querySelector('[data-testid="refund-attendance"]')?.textContent?.trim()).toBe(
+      '這期排了 4 堂：缺席 1 堂、停課 3 堂',
+    );
     expect(m.button('補收')).toBeFalsy();
   });
 

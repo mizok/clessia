@@ -964,6 +964,23 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
   });
 
+  it('停課沒補的堂（還沒進停課名單）也列在清單上：寫停課、不能勾；上課狀況照數', async () => {
+    const fx = await setup({ present: 2, paid: 3000 });
+    await q(`update sessions set status = 'cancelled' where id = $1`, [fx.sessions[5]]);
+    const o = (await options(fx.invoice))!;
+    expect(o.sessions).toHaveLength(8);
+    expect(o.sessions.find((s) => s.id === fx.sessions[5])).toMatchObject({
+      state: 'cancelled',
+      pickable: false,
+      classCancel: true,
+      waivedAmount: null,
+    });
+    expect(o.sessions.filter((s) => s.state === 'attended')).toHaveLength(2);
+    expect(
+      await plan(fx.invoice, { reason: 'sessions', amount: 375, sessionIds: [fx.sessions[5]!] }),
+    ).toBe('session-class-cancel');
+  });
+
   it('送出時應收或已繳跟畫面上不同（視窗開著時有人收款、改帳）：stale、什麼都沒寫', async () => {
     const fx = await setup({ present: 0, paid: 1000 });
     const pick: RefundRequest = { reason: 'sessions', amount: 375, sessionIds: [fx.sessions[5]!] };

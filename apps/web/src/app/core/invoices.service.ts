@@ -375,8 +375,18 @@ export interface RefundRequest {
   amount?: number;
 }
 
-/** `attended` 出席、`future` 還沒上、`absent` 缺席、`on_leave` 請假、`open` 沒點名 */
-export type RefundSessionState = 'attended' | 'future' | 'absent' | 'on_leave' | 'open';
+/**
+ * `attended` 出席、`future` 還沒上、`absent` 缺席、`on_leave` 請假、`open` 沒點名、
+ * `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消
+ */
+export type RefundSessionState =
+  | 'attended'
+  | 'future'
+  | 'absent'
+  | 'on_leave'
+  | 'open'
+  | 'cancelled'
+  | 'class_ended';
 
 export interface RefundOptions {
   total: number;

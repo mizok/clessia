@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
+import { periodSessions } from './period-sessions';
 import { monthRange, type DateRange } from './proration';
 
 /**
@@ -23,7 +24,15 @@ export function splitAmount(total: number, weights: readonly number[]): number[]
   return out;
 }
 
-export type SessionState = 'attended' | 'future' | 'absent' | 'on_leave' | 'open';
+/** `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消；這兩種不能勾 */
+export type SessionState =
+  | 'attended'
+  | 'future'
+  | 'absent'
+  | 'on_leave'
+  | 'open'
+  | 'cancelled'
+  | 'class_ended';
 
 export interface InvoiceSession {
   readonly id: string;
@@ -42,8 +51,7 @@ export type SessionsError = 'no-tuition' | 'multi-period' | 'no-period' | 'no-se
 /**
  * 這張帳單這班這期的堂（月繳、期繳），給退費勾「哪幾堂」當紀錄用；不算每堂多少錢。
  *
- * ponytail: 「這期的堂」暫用 DB 排好、沒取消、不是補課那堂的課；d2 #3480 lib/period-sessions.ts
- * 進 main 後整段換成它。
+ * 這期的堂照 #3480 `periodSessions`（停課留著、調課照原本那天歸期、補課併一列、純加課不算）。
  */
 export async function invoiceSessions(
   db: Queryable,
@@ -75,49 +83,60 @@ export async function invoiceSessions(
       : null;
   if (!period) return 'no-period';
 
-  const { rows } = await db.query(
-    `select s.id, s.session_date::text as d, to_char(s.start_time, 'HH24:MI') as t,
-            (s.session_date + s.start_time) > ($3::timestamptz at time zone 'Asia/Taipei') as future,
-            (select ar.status::text from public.attendance_records ar
-              where ar.event_id = s.event_id and ar.student_id = e.student_id and ar.org_id = e.org_id
-              limit 1) as att,
-            w.id as waiver_id, w.amount as waiver_amount, w.source::text as waiver_source
-       from public.enrollments e
-       join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
-        and s.session_date between greatest(e.effective_from, $4::date)
-                               and least(coalesce(e.effective_to, $5::date), $5::date)
-       left join public.session_waivers w on w.enrollment_id = e.id and w.session_id = s.id
-      where e.org_id = $1::uuid and e.id = $2::uuid and s.status <> 'cancelled'
-        and s.makeup_for_session_id is null
-      order by s.session_date, s.start_time`,
-    [orgId, enrollmentId, input.now.toISOString(), period.start, period.end],
+  const { rows: ens } = await db.query(
+    `select class_id, student_id, effective_from::text as effective_from,
+            effective_to::text as effective_to
+       from public.enrollments where org_id = $1::uuid and id = $2::uuid`,
+    [orgId, enrollmentId],
   );
-  if (rows.length === 0) return 'no-sessions';
-  const sessions = (
-    rows as Array<{
-      id: string;
-      d: string;
-      t: string;
-      future: boolean;
-      att: string | null;
-      waiver_id: string | null;
-      waiver_amount: number | null;
-      waiver_source: string | null;
-    }>
-  ).map((r) => ({
-    id: r.id,
-    date: r.d,
-    startTime: r.t,
-    state: (r.att === 'present'
-      ? 'attended'
-      : r.future
-        ? 'future'
-        : r.att === 'absent' || r.att === 'on_leave'
-          ? r.att
-          : 'open') as SessionState,
-    waiver: r.waiver_id
-      ? { id: r.waiver_id, amount: r.waiver_amount ?? 0, source: r.waiver_source ?? '' }
-      : null,
+  const e = ens[0] as
+    | { class_id: string; student_id: string; effective_from: string; effective_to: string | null }
+    | undefined;
+  if (!e) return 'no-sessions';
+  // 這期的堂用 #3480 的同一份（停課的也在，財務看得到）；只留報名期間內的（看實際那天，停課看原本那天）
+  const list = ((await periodSessions(db, { orgId, classIds: [e.class_id], period })).get(
+    e.class_id,
+  ) ?? []).filter((p) => {
+    const day = p.actualDate ?? p.originalDate;
+    return day >= e.effective_from && (!e.effective_to || day <= e.effective_to);
+  });
+  if (list.length === 0) return 'no-sessions';
+  const taken = list.flatMap((p) => (p.takenSessionId ? [p.takenSessionId] : []));
+  const { rows } = await db.query(
+    `select s.id, (s.session_date + s.start_time) > ($3::timestamptz at time zone 'Asia/Taipei') as future,
+            (select ar.status::text from public.attendance_records ar
+              where ar.event_id = s.event_id and ar.student_id = $2::uuid and ar.org_id = s.org_id
+              limit 1) as att
+       from public.sessions s where s.org_id = $1::uuid and s.id = any($4::uuid[])`,
+    [orgId, e.student_id, input.now.toISOString(), taken],
+  );
+  const facts = new Map(
+    (rows as Array<{ id: string; future: boolean; att: string | null }>).map((r) => [r.id, r]),
+  );
+  const { rows: ws } = await db.query(
+    `select id, session_id, amount, source::text as source from public.session_waivers
+      where enrollment_id = $1::uuid and session_id = any($2::uuid[])`,
+    [enrollmentId, list.map((p) => p.sessionId)],
+  );
+  const waiverOf = new Map(
+    (ws as Array<{ id: string; session_id: string; amount: number; source: string }>).map((w) => [
+      w.session_id,
+      { id: w.id, amount: w.amount, source: w.source },
+    ]),
+  );
+  const stateOf = (p: (typeof list)[number]): SessionState => {
+    if (p.state === 'cancelled' || p.state === 'class_ended') return p.state;
+    const f = p.takenSessionId ? facts.get(p.takenSessionId) : undefined;
+    if (f?.att === 'present') return 'attended';
+    if (f?.future) return 'future';
+    return f?.att === 'absent' || f?.att === 'on_leave' ? f.att : 'open';
+  };
+  const sessions = list.map((p) => ({
+    id: p.sessionId,
+    date: p.actualDate ?? p.originalDate,
+    startTime: p.startTime ?? '',
+    state: stateOf(p),
+    waiver: waiverOf.get(p.sessionId) ?? null,
   }));
   const suspended = await suspendedSessionsForRefund(db, {
     orgId,

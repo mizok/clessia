@@ -43,6 +43,8 @@ const STATE_LABEL: Record<RefundSessionState, string> = {
   absent: '缺席',
   on_leave: '請假',
   open: '沒點名',
+  cancelled: '停課',
+  class_ended: '收班取消',
 };
 
 const REASON_LABEL: Record<RefundReason, string> = {
@@ -179,7 +181,9 @@ export class RefundDialogComponent {
     const sessions = this.options()?.sessions ?? [];
     if (sessions.length === 0) return null;
     const count = (state: RefundSessionState) => sessions.filter((s) => s.state === state).length;
-    const parts = (['attended', 'on_leave', 'absent', 'open', 'future'] as const)
+    const parts = (
+      ['attended', 'on_leave', 'absent', 'open', 'future', 'cancelled', 'class_ended'] as const
+    )
       .filter((state) => count(state) > 0)
       .map((state) => `${STATE_LABEL[state]} ${count(state)} 堂`);
     return `這期排了 ${sessions.length} 堂：${parts.join('、')}`;

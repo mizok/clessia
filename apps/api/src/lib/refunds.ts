@@ -260,7 +260,8 @@ async function planSessions(
     const byId = new Map(sessions.map((s) => [s.id, s]));
     for (const id of picked) {
       const s = byId.get(id);
-      if (s?.waiver?.source === 'class_cancel') return 'session-class-cancel';
+      if (s?.waiver?.source === 'class_cancel' || s?.state === 'cancelled')
+        return 'session-class-cancel';
       if (!s || !pickable(s)) return 'session-not-pickable';
     }
     chosen = sessions.filter((s) => picked.has(s.id));
@@ -294,9 +295,9 @@ async function planSessions(
   };
 }
 
-/** 勾堂只擋兩種：已經記過不收的（含 0 元「問過、決定照收」）、停課的（到停課名單改） */
+/** 勾堂只擋：已經記過不收的（含 0 元「問過、決定照收」）、停課的（到停課名單改）、收班取消的 */
 export const pickable = (s: InvoiceSession): boolean =>
-  s.waiver === null;
+  s.waiver === null && s.state !== 'cancelled' && s.state !== 'class_ended';
 
 /**
  * 這張帳單上這班的堂數包，還剩幾堂可退（先買的先用；從最後買的那包收回，所以倒過來排）。
@@ -716,7 +717,7 @@ export async function refundOptions(
         state: s.state,
         waivedAmount: s.waiver ? s.waiver.amount : null,
         pickable: pickable(s),
-        classCancel: s.waiver?.source === 'class_cancel',
+        classCancel: s.waiver?.source === 'class_cancel' || s.state === 'cancelled',
         defaultOn: pickable(s) && s.suspended === 'default_on',
         keptBefore: s.suspended === 'kept',
       }));
