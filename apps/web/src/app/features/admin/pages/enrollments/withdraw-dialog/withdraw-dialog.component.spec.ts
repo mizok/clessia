@@ -4,6 +4,7 @@ import { of, Subject, throwError } from 'rxjs';
 
 import { EnrollmentsService, type WithdrawalPlan } from '@core/enrollments.service';
 import { WithdrawDialogComponent } from './withdraw-dialog.component';
+import { usageText } from './withdrawal-options';
 
 const BILL = {
   id: 'i1',
@@ -11,7 +12,7 @@ const BILL = {
   type: 'tuition' as const,
   periodName: null,
   periodMonth: '2026-12-01',
-  usage: { used: 3, total: 8, unit: 'session' as const },
+  usage: { used: 3, total: 8, unit: 'session' as const, missed: 0 },
   amount: 4000,
   usedAmount: 1500,
   othersAmount: 0,
@@ -325,5 +326,15 @@ describe('WithdrawDialogComponent（#3300）', () => {
       );
       expect(close).toHaveBeenCalledWith({ kind: 'withdrawn', due: 1500, refund: 0 });
     });
+  });
+});
+
+describe('usageText', () => {
+  it('按天計價扣掉沒來的堂要寫出來，讀滿整期的也是（#3402）', () => {
+    const text = (used: number, missed: number) =>
+      usageText({ type: 'tuition', usage: { used, total: 30, unit: 'day', missed } });
+    expect(text(20, 1)).toBe('讀了 20／30 天，扣掉沒來的 1 堂');
+    expect(text(30, 2)).toBe('讀了 30／30 天，扣掉沒來的 2 堂');
+    expect(text(20, 0)).toBe('讀了 20／30 天');
   });
 });

@@ -865,41 +865,133 @@ run('退班結算（#3300）', () => {
     expect(await open()).toMatchObject([{ usage: { used: 3, total: 8 }, usedAmount: 1125 }]);
   });
 
-  it('一直沒繳就退班：只收有來的，按堂按天都是（#3402）', async () => {
-    const e = await term('pending_payment');
-    await termBill(e, 8100);
-    expect((await quote(e)).data.open).toMatchObject([
-      { usage: { used: 2, total: 4 }, usedAmount: 4050 },
-    ]);
-    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
-    try {
-      expect((await quote(e)).data.open).toMatchObject([
-        { usage: { used: 2, total: 81, unit: 'day' }, usedAmount: 200 },
+  /** 9 月、月費 3,000、30 天、9 堂；定案的五個例子（#3402，2026-12-26） */
+  describe('按天計價：照按天算，再減掉停權、繳費前沒來的堂', () => {
+    beforeEach(() =>
+      q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]),
+    );
+    afterEach(() =>
+      q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]),
+    );
+    const sep = (n: number) => `2026-09-${String(n).padStart(2, '0')}`;
+    /** `came` 有來、`rest` 沒來；9/1 報名 */
+    const september = async (status: string, came: number[], rest: number[]) => {
+      const e = await enroll(fx.math, sep(1), status);
+      for (const n of came) await mark(fx.math, sep(n), 'present');
+      for (const n of rest) await mark(fx.math, sep(n), 'absent');
+      const id = await bill([['tuition', 3000, e]]);
+      await q('update invoice_items set period_month = $2 where invoice_id = $1', [id, sep(1)]);
+      return { e, id };
+    };
+    const set = (e: string, status: string, on: number) =>
+      q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
+        e,
+        status,
+        sep(on),
       ]);
-    } finally {
-      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
-    }
+    const until = async (e: string, last: number) =>
+      (await quote(e, `?lastDay=${sep(last)}`)).data.open;
+
+    it('9/10 才繳、之前 2 堂來了 1 堂，9/20 退班：2,000 − 333 ＝ 1,667，寫進帳單', async () => {
+      const { e, id } = await september('pending_payment', [8, 11, 15, 18], [3, 22, 24, 26, 29]);
+      await set(e, 'active', 10);
+      expect(await until(e, 20)).toMatchObject([
+        { usage: { used: 20, total: 30, unit: 'day', missed: 1 }, usedAmount: 1667 },
+      ]);
+      expect(
+        await withdraw(e, {
+          lastDay: sep(20),
+          invoices: [{ id, choice: 'used', charge: 1667 }],
+        }),
+      ).toMatchObject({ status: 200 });
+      expect((await itemsOf(id))[1]).toMatchObject({
+        amount: -1333,
+        note: '退班：只收已上的，30 天中讀 20 天，扣掉沒來的 1 堂',
+      });
+    });
+
+    it('9/5–9/19 停權錯過 4 堂、恢復後 9/20 退班：667', async () => {
+      const { e } = await september('active', [2], [6, 9, 13, 16, 22, 24, 27, 29]);
+      await set(e, 'suspended', 5);
+      await set(e, 'active', 20);
+      expect(await until(e, 20)).toMatchObject([{ usage: { missed: 4 }, usedAmount: 667 }]);
+    });
+
+    it('9/1 沒來、9/3 來了就退班：有來過不會變 0，150', async () => {
+      const { e } = await september('pending_payment', [3], [1, 8, 10, 15, 17, 22, 24, 29]);
+      expect(await until(e, 3)).toMatchObject([{ usage: { missed: 1 }, usedAmount: 150 }]);
+    });
+
+    it('一直沒繳、7 堂都沒來，9/25 退班：0', async () => {
+      const { e } = await september('pending_payment', [], [1, 3, 8, 10, 15, 17, 22, 28, 29]);
+      expect(await until(e, 25)).toMatchObject([{ usage: { missed: 7 }, usedAmount: 0 }]);
+    });
+
+    it('還沒排課、或那段剛好沒課：照按天，不減', async () => {
+      const none = await september('pending_payment', [], []);
+      expect(await until(none.e, 20)).toMatchObject([
+        { usage: { used: 20, total: 30, missed: 0 }, usedAmount: 2000 },
+      ]);
+      await set(none.e, 'active', 10);
+      for (const n of [11, 15]) await mark(fx.math, sep(n), 'absent');
+      expect(await until(none.e, 20)).toMatchObject([{ usage: { missed: 0 }, usedAmount: 2000 }]);
+    });
   });
 
-  it('按天折算：停權那天到恢復前一天不算，有來的那天照算（#3402）', async () => {
-    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
-    try {
-      const e = await term();
-      await termBill(e, 8100);
-      await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
+  it('停權兩次：每段各看各的決定，沒決定、退、減的不收，不退、不減的照收（#3402、#3455）', async () => {
+    const e = await enroll(fx.math, ago(40), 'active');
+    for (const n of [38, 28, 21, 14, 2]) await mark(fx.math, ago(n), 'present');
+    for (const n of [33, 31, 9]) await mark(fx.math, ago(n), 'absent');
+    for (const [status, on] of [
+      ['suspended', 35],
+      ['active', 30],
+      ['suspended', 10],
+      ['active', 5],
+    ] as const) {
+      await q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
         e,
-        ago(12),
+        status,
+        ago(on),
       ]);
-      // 41 天減 12 天前到今天的 13 天，10 天前那天有來
-      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 29 }, usedAmount: 2900 }]);
-      await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
-        e,
-        ago(3),
-      ]);
-      expect((await quote(e)).data.open).toMatchObject([{ usage: { used: 33 }, usedAmount: 3300 }]);
-    } finally {
-      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
     }
+    await termBill(e, 3000);
+    const used = async () => (await quote(e)).data.open.map((i: any) => i.usedAmount);
+    expect(await used()).toEqual([1875]);
+    // 第一段停掉 2 堂，第二段 1 堂
+    const decide = (first: string | null, second: string | null) =>
+      q(
+        `update enrollment_pauses set resolution = (case when started_at < $4 then $2 else $3 end)::enrollment_pause_resolution
+          where enrollment_id = $1`,
+        [e, first, second, ago(20)],
+      );
+    for (const [first, second, amount] of [
+      ['no_refund', null, 2625],
+      ['refund', 'no_reduce', 2250],
+      ['reduce', 'refund', 1875],
+      ['no_reduce', 'no_refund', 3000],
+    ] as const) {
+      await decide(first, second);
+      expect(await used()).toEqual([amount]);
+    }
+    // 還停著的沒有得決定
+    await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
+      e,
+      day,
+    ]);
+    await expect(
+      q(
+        "update enrollment_pauses set resolution = 'refund' where enrollment_id = $1 and ended_at is null",
+        [e],
+      ),
+    ).rejects.toThrow('enrollment_pauses_resolution');
+  });
+
+  it('一直沒繳就退班：按堂只收有來的（#3402）', async () => {
+    const e = await term('pending_payment');
+    await termBill(e, 4000);
+    expect((await quote(e)).data.open).toMatchObject([
+      { usage: { used: 2, total: 4, missed: 0 }, usedAmount: 2000 },
+    ]);
   });
 
   it('家長說已轉帳還沒對帳：試算會帶出來，不擋', async () => {

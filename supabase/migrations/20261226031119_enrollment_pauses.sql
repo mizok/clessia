@@ -9,11 +9,17 @@
 -- 用觸發器而不是在各支路由補一句：改報名狀態的寫入分散在停權、恢復、退班、自動退班、收款與 0 元單轉正式，
 -- 觸發器跟著那句 UPDATE 在同一筆交易，漏不掉下一個新增的寫入點。誰辦的在 audit_logs，這裡不重複記。
 --
+-- resolution：恢復時對這一段的錢怎麼決定，每段各記各的（#3455 的視窗寫，退班結算讀）。
+--   refund 退、reduce 減帳單 → 沒來的不收；no_refund 不退、no_reduce 不減 → 照收。
+--   空＝還沒決定（還停著，或恢復了還沒選）→ 先當不收。
+--
 -- 時刻：status_changed_at 是今天就記現在；是更早的日子（補資料、展示資料）就記那天零點。
 --
 -- 純加表＋觸發器；api 讀新表 → 套完才部署。RLS 啟用、不加 policy（fail-closed 後盾）。產品未上線，不 backfill。
 -- ============================================================
 CREATE TYPE public.enrollment_pause_kind AS ENUM ('suspended', 'unpaid');
+
+CREATE TYPE public.enrollment_pause_resolution AS ENUM ('refund', 'reduce', 'no_refund', 'no_reduce');
 
 CREATE TABLE public.enrollment_pauses (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -23,10 +29,14 @@ CREATE TABLE public.enrollment_pauses (
   started_at    timestamptz NULL,
   ended_at      timestamptz NULL,
   reason        text NULL,
+  resolution    public.enrollment_pause_resolution NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT enrollment_pauses_bounds CHECK (
     CASE kind WHEN 'suspended' THEN started_at IS NOT NULL ELSE ended_at IS NOT NULL END),
-  CONSTRAINT enrollment_pauses_order CHECK (ended_at >= started_at)
+  CONSTRAINT enrollment_pauses_order CHECK (ended_at >= started_at),
+  -- 恢復了的停權才有得決定
+  CONSTRAINT enrollment_pauses_resolution CHECK (
+    resolution IS NULL OR (kind = 'suspended' AND ended_at IS NOT NULL))
 );
 
 CREATE UNIQUE INDEX enrollment_pauses_one_open
