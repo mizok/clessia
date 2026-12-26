@@ -80,7 +80,7 @@ export interface SettlementPlan {
 }
 
 /** `before-start`：還沒上過課該走移除；`too-early`：早於最後一次出席；`too-late`：晚於班級結束日；`future`：現在就要算帳的只能到今天；
- * `class-ended`：跟班一起提前結束、班也已經結束了（錢在班級頁算，#3459） */
+ * `class-ended`：跟班一起提前結束、班也已經結束了（錢在帳單按「退費」處理；#3404 做好後改到班級頁的名單） */
 export type SettlementError =
   'not-found' | 'closed' | 'class-ended' | 'before-start' | 'too-early' | 'too-late' | 'future';
 
@@ -154,8 +154,8 @@ export async function planSettlement(
   if (enrollment.status === 'void' || (enrollment.status === 'withdrawal' && !planned)) {
     return { ok: false, reason: 'closed' };
   }
-  // C(a)（計畫席 12-26）：跟班一起提前結束、班也已經結束了的，錢在班級頁的結束後處理名單算（#3404），
-  // 這裡不再算一次。要改成照算時只動這一行
+  // C(a)（計畫席 12-26）：跟班一起提前結束、班也已經結束了的，這裡不再算一次：現在到帳單按「退費」，
+  // #3404 做好後在班級頁的結束後處理名單。要改成照算時只動這一行
   if (endedWithClass(enrollment, today)) return { ok: false, reason: 'class-ended' };
   const due = planned !== null && (enrollment.status === 'withdrawal' || planned < today);
 
