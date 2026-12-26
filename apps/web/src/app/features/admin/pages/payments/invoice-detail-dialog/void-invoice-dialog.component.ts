@@ -292,8 +292,8 @@ export class VoidInvoiceDialogComponent {
   protected readonly todayMeal = signal<TodayMealChoice | null>(null);
   protected readonly mealQuestion = computed(() => todayMealQuestion(this.preview()?.meals ?? []));
   protected readonly todayMealOptions = [
-    { value: 'cancel', label: '取消' },
-    { value: 'keep', label: '不取消，照送照收' },
+    { value: 'cancel', label: '取消這餐' },
+    { value: 'keep', label: '照送照收' },
   ] as const;
   protected readonly total = computed(() =>
     Object.values(this.amounts()).reduce<number>((sum, amount) => sum + (amount ?? 0), 0),

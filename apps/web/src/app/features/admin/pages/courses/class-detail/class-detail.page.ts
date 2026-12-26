@@ -686,8 +686,8 @@ export class ClassDetailPage implements OnInit {
             label: mealQuestion,
             required: true,
             options: [
-              { value: 'cancel', label: '取消', hint: '不送也不收這餐' },
-              { value: 'keep', label: '不取消', hint: '照送照收' },
+              { value: 'cancel', label: '取消這餐', hint: '不送也不收錢' },
+              { value: 'keep', label: '照送照收', hint: '餐留著，錢照收' },
             ],
           },
         }),
