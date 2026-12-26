@@ -532,6 +532,88 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     expect(await deducted()).toBe(new Set([...counted, '晚']).size);
   });
 
+  // 這兩條路 API 都不放行；觸發器不能靠這一點才不出錯
+  describe('停權起訖的觸發器：少見的狀態順序（#3402）', () => {
+    const to = (status: string, date: string) =>
+      q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
+        fx.enrollment,
+        status,
+        date,
+      ]);
+    const pauses = () =>
+      q(
+        `select kind::text, (started_at at time zone 'Asia/Taipei')::date::text as since,
+                (ended_at at time zone 'Asia/Taipei')::date::text as until
+           from enrollment_pauses where enrollment_id = $1 order by coalesce(started_at, ended_at)`,
+        [fx.enrollment],
+      );
+    const send = async (method: string, path: string, body: unknown) => {
+      ctx.children = null;
+      const res = await app.request(
+        `/api/enrollments/${fx.enrollment}${path}`,
+        {
+          method,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      );
+      return { status: res.status, error: ((await res.json()) as { error: string }).error };
+    };
+
+    it('停權中退班、改回在學、再停權：前一段關掉，另記一段', async () => {
+      const start = addDaysToDateString(day, -3);
+      await to('suspended', start);
+      await to('withdrawal', addDaysToDateString(day, -2));
+      expect(await send('PATCH', '/status', { status: 'active' })).toEqual({
+        status: 400,
+        error: 'TERMINAL_STATE',
+      });
+      await to('active', dayBefore);
+      await to('suspended', day);
+      expect(await pauses()).toEqual([
+        { kind: 'suspended', since: start, until: dayBefore },
+        { kind: 'suspended', since: day, until: null },
+      ]);
+      // 沒先改回在學、直接又停權也不撞
+      await to('withdrawal', day);
+      await to('suspended', nextDay);
+      expect((await pauses()).map((p) => (p as { until: string | null }).until)).toEqual([
+        dayBefore,
+        nextDay,
+        null,
+      ]);
+    });
+
+    it('待繳費直接變停權：停權前的課寫繳費前，之後的寫停權', async () => {
+      await card(fx.campus);
+      await card(fx.campus, dayBefore);
+      await addSession(dayBefore);
+      await to('pending_payment', dayBefore);
+      expect((await send('POST', '/suspension', { reason: '出國', cancelMeals: [] })).status).toBe(
+        400,
+      );
+      await to('suspended', day);
+      expect(await pauses()).toEqual([
+        { kind: 'unpaid', since: null, until: day },
+        { kind: 'suspended', since: day, until: null },
+      ]);
+      for (const [date, pause] of [
+        [dayBefore, 'unpaid'],
+        [day, 'suspended'],
+      ]) {
+        const [{ event_id }] = (await q(
+          'select event_id from sessions where org_id = $1 and session_date = $2',
+          [ctx.orgId, date],
+        )) as [{ event_id: string }];
+        const { students } = await get<{ students: Array<{ studentId: string; pause: string }> }>(
+          `/api/attendance/roster/${event_id}`,
+        );
+        expect(students.find((s) => s.studentId === fx.kid)?.pause).toBe(pause);
+      }
+    });
+  });
+
   it('請假、停課、還沒報名、還沒上的課、隨堂分校都不扣', async () => {
     await card(fx.campus);
     // 還沒上的那堂也放一張卡：要由「還沒上完」擋下，不是因為那天沒有卡
