@@ -8,6 +8,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { WithdrawDialogComponent } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 
 import { ClassDetailPage } from './class-detail.page';
+import { ClassEndDialogComponent } from '../class-end-dialog/class-end-dialog.component';
 import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { AuthService } from '@core/auth.service';
@@ -193,6 +194,65 @@ describe('ClassDetailPage', () => {
         'edit',
       ]);
       expect(coursesServiceMock.get).not.toHaveBeenCalled();
+    });
+
+    // R29（#3365）：停用＝今天結束，不再有「僅停用、課照常」；先抓預覽再開提前結束視窗，處理完重抓班級
+    it('停用班級：抓停用的預覽、開提前結束視窗（停用模式、結束日＝預覽給的今天）；處理完重抓', () => {
+      const preview = {
+        className: '英文班 B',
+        campusName: '本校',
+        fromDate: null,
+        endDate: '2026-12-26',
+        sessions: { count: 2, first: '2026-12-28', last: '2027-01-04' },
+        ending: [{ enrollmentId: 'e1', name: '王子睿' }],
+        meals: [],
+        paidAfter: [],
+      };
+      (classesServiceMock as any).endPreview = vi.fn(() => of({ data: preview }));
+      const onClose = new Subject<unknown>();
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose } as never);
+      const items = (component as any).classMenuItems() as Array<{
+        label: string;
+        command: () => void;
+      }>;
+      items.find((i) => i.label === '停用班級')!.command();
+      expect((classesServiceMock as any).endPreview).toHaveBeenCalledWith(seedClassId, {
+        deactivate: true,
+      });
+      expect(open).toHaveBeenCalledWith(
+        ClassEndDialogComponent,
+        expect.objectContaining({
+          data: expect.objectContaining({
+            mode: 'end',
+            via: 'deactivate',
+            classId: seedClassId,
+            toDate: '2026-12-26',
+            ending: preview.ending,
+          }),
+        }),
+      );
+      classesServiceMock.get.mockClear();
+      onClose.next({ mode: 'end' });
+      expect(classesServiceMock.get).toHaveBeenCalledWith(seedClassId);
+    });
+
+    it('停用班級：預覽抓不到就提示，不開視窗', () => {
+      (classesServiceMock as any).endPreview = vi.fn(() =>
+        throwError(() => ({ error: { error: '班級不存在' } })),
+      );
+      const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+      messageAdd.mockClear();
+      const items = (component as any).classMenuItems() as Array<{
+        label: string;
+        command: () => void;
+      }>;
+      items.find((i) => i.label === '停用班級')!.command();
+      expect(open).not.toHaveBeenCalled();
+      expect(messageAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'error', detail: '班級不存在' }),
+      );
     });
 
     it('編輯班級：點了才抓課程與班級清單（表單要課程、下一階班級）', () => {

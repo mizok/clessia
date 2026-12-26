@@ -307,6 +307,60 @@ export interface GenerateSessionsResult {
   totalPlanned: number;
 }
 
+/** 改結束日到 `endDate`（不早於今天），或停用（今天結束） */
+export type ClassEndTarget = { readonly endDate: string } | { readonly deactivate: true };
+
+export interface ClassEndPreview {
+  readonly className: string;
+  readonly campusName: string;
+  readonly fromDate: string | null;
+  /** 這次算的結束日（停用＝台北今天） */
+  readonly endDate: string;
+  readonly sessions: {
+    readonly count: number;
+    readonly first: string | null;
+    readonly last: string | null;
+  };
+  /** 結束日之後、固定課表上該有但還沒產生的課（#3404）：不算進取消的堂數 */
+  readonly unscheduled: {
+    readonly count: number;
+    readonly first: string | null;
+    readonly last: string | null;
+  };
+  /** 結束日以前、照固定課表有課但沒有排的日子 */
+  readonly missedDates: readonly string[];
+  readonly ending: readonly { readonly enrollmentId: string; readonly name: string }[];
+  readonly meals: readonly {
+    readonly enrollmentId: string;
+    readonly name: string;
+    readonly count: number;
+  }[];
+  readonly paidAfter: readonly {
+    readonly enrollmentId: string;
+    readonly name: string;
+    readonly label: string;
+    /** 堂數制剩堂是 null */
+    readonly paid: number | null;
+  }[];
+  /** 停用時今天訂了的餐：勾了才取消 */
+  readonly todayMeals: readonly { readonly mealId: string; readonly name: string }[];
+  /** 排在會取消的課上的試聽：只列 */
+  readonly trials: readonly {
+    readonly requestId: string;
+    readonly name: string;
+    readonly dates: readonly string[];
+  }[];
+  /** 想報這班、還沒處理的申請：只列。沒有 manage_students 時是空的，只看 `requestCount` */
+  readonly requests: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly waitlist: boolean;
+  }[];
+  readonly requestCount: number;
+  /** 有已繳之後的錢的人數；沒有 manage_finance 時 `paidAfter` 是空的，只看這個 */
+  readonly paidAfterCount: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ClassesService {
   private readonly http = inject(HttpClient);
@@ -478,11 +532,22 @@ export class ClassesService {
     );
   }
 
-  cancelFutureSessions(id: string): Observable<{ cancelled: number }> {
-    return this.http.post<{ cancelled: number }>(
-      `${this.endpoint}/${id}/cancel-future-sessions`,
-      {},
-    );
+  /** 提前結束／停用前的預覽（R29，#3365）：停用＝今天結束 */
+  endPreview(id: string, target: ClassEndTarget): Observable<{ data: ClassEndPreview }> {
+    const params: Record<string, string> = {};
+    if ('deactivate' in target) params['deactivate'] = 'true';
+    else params['endDate'] = target.endDate;
+    return this.http.get<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end-preview`, {
+      params,
+    });
+  }
+
+  /** 一次做完：取消之後的課、結束報名、取消之後的餐，通知家長與財務 */
+  end(
+    id: string,
+    target: ClassEndTarget & { readonly cancelMealIds?: readonly string[] },
+  ): Observable<{ data: ClassEndPreview }> {
+    return this.http.post<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end`, target);
   }
 
   private toListParams(params?: ClassQueryParams): Record<string, string | number | boolean> {

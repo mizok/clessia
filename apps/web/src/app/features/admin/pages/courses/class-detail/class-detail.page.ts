@@ -20,7 +20,7 @@ import { forkJoin } from 'rxjs';
 import { CoursesService } from '@core/courses.service';
 import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.component';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { ClassesService, Class, type Schedule } from '@core/classes.service';
+import { ClassesService, Class, type ClassEndTarget, type Schedule } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { isEnded } from '../courses.util';
 import { effectiveRangeLabel, shortDate } from '@shared/utils/schedule-effective.util';
@@ -52,7 +52,7 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog.component';
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
-import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deactivate-class-dialog.component';
+import { openClassEnd } from '../class-end-dialog/open-class-end';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
@@ -301,18 +301,8 @@ export class ClassDetailPage implements OnInit {
     const cls = this.cls();
     if (!cls) return;
     if (cls.isActive) {
-      // 副標「目前 N 位學生在籍」（A6）：班級資料沒帶人數，用頁上的名單算（同挑學生時的口徑）
-      const enrolledCount = this.enrolledCount();
-      const ref = this.dialogService.open(DeactivateClassDialogComponent, {
-        width: 'var(--dlg-w-md)',
-        modal: true,
-        showHeader: false,
-        appendTo: this.overlayContainer || 'body',
-        data: { cls: { ...cls, enrolledCount } },
-      });
-      ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
-        if (result) this.loadClass();
-      });
+      // 停用＝今天結束（R29，計畫席 12-25 拿掉「僅停用、課照常」）：先看預覽，一次處理課、報名、餐
+      this.endClass({ deactivate: true });
       return;
     }
     this.openConfirmDialog(
@@ -341,6 +331,32 @@ export class ClassDetailPage implements OnInit {
             }),
         }),
     );
+  }
+
+  private endClass(target: ClassEndTarget): void {
+    const cls = this.cls();
+    if (!cls) return;
+    openClassEnd(
+      {
+        dialogService: this.dialogService,
+        classesService: this.classesService,
+        appendTo: this.overlayContainer || 'body',
+      },
+      cls.id,
+      target,
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (ended) => {
+          if (ended) this.loadClass();
+        },
+        error: (err) =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '打不開',
+            detail: err.error?.error || '讀不到要處理的課與報名，請稍後再試',
+          }),
+      });
   }
 
   private openSessions(): void {

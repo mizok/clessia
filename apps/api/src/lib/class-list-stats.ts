@@ -65,6 +65,7 @@ past as (
 cancelled as (
   select class_id, count(*)::int as n from sessions
    where org_id = $2 and class_id = any($1::uuid[]) and session_date >= $3 and status = 'cancelled'
+     and class_end_run_id is null -- 收班時補建的本來就沒排，不是停課（#3404）
    group by class_id
 ),
 enrolled as (

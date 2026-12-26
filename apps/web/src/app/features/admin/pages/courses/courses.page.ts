@@ -50,7 +50,7 @@ import { ClassFormDialogComponent } from './class-form-dialog/class-form-dialog.
 import { ClassRowComponent } from './class-row/class-row.component';
 import { GenerateSessionsDialogComponent } from './generate-sessions-dialog/generate-sessions-dialog.component';
 // SessionListDialogComponent removed — replaced by sessions list view
-import { DeactivateClassDialogComponent } from './deactivate-class-dialog/deactivate-class-dialog.component';
+import { openClassEnd } from './class-end-dialog/open-class-end';
 import { DeactivateCourseDialogComponent } from './deactivate-course-dialog/deactivate-course-dialog.component';
 
 // Services
@@ -1612,17 +1612,26 @@ export class CoursesPage implements OnInit {
 
   protected confirmToggleActive(cls: Class): void {
     if (cls.isActive) {
-      const ref = this.dialogService.open(DeactivateClassDialogComponent, {
-        width: 'var(--dlg-w-md)',
-        modal: true,
-        showHeader: false,
-        appendTo: this.overlayContainer || 'body',
-        data: { cls },
+      // 停用＝今天結束（R29，#3365）：同班級頁，先看預覽再一次處理
+      openClassEnd(
+        {
+          dialogService: this.dialogService,
+          classesService: this.classesService,
+          appendTo: this.overlayContainer || 'body',
+        },
+        cls.id,
+        { deactivate: true },
+      ).subscribe({
+        next: (ended) => {
+          if (ended) this.loadAll({ rows: true });
+        },
+        error: (err) =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '打不開',
+            detail: err.error?.error || '讀不到要處理的課與報名，請稍後再試',
+          }),
       });
-      if (ref)
-        ref.onClose.subscribe((result) => {
-          if (result) this.loadAll({ rows: true });
-        });
     } else {
       this.openConfirmDialog(
         '恢復開班',

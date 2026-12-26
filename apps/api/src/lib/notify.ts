@@ -28,6 +28,7 @@ export type StaffNotificationKind =
   | 'application_overdue'
   | 'trial_followup'
   | 'leave_streak'
+  | 'class_ended'
   | 'contact_book_reminder'
   | 'renewal_request_received'
   | 'withdrawal_due';
