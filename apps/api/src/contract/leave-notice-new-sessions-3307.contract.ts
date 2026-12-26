@@ -474,17 +474,18 @@ run('假期裡後來才有的課，補發請假通知（#3307）', () => {
     expect(await notices()).toEqual([`已取消：${asked(day(1), '李小華')}`]);
   });
 
-  it('退班當天「不上了」：改到那之後的堂只標已取消、不說會來；那之後加開的堂也不發請假通知（#3277）', async () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    ['改到那之後的堂只標已取消、不說會來', { startTime: '18:00', endTime: '19:00' }, '已取消：'],
+    ['整天的假：那之後加開的堂不發請假通知', {}, ''],
+  ])('退班當天「不上了」：%s（#3277）', async (_n, window, mark) => {
     const id = await session(day(1));
-    await leave(day(1), day(1), { studentId: fx.hua, startTime: '18:00', endTime: '19:00' });
-    await leave(day(1), day(1), { studentId: fx.hua, startTime: '21:00', endTime: '22:00' });
+    await leave(day(1), day(1), { studentId: fx.hua, ...window });
     const told = asked(day(1), '李小華');
+    expect(await notices()).toEqual([told]);
     await q("update enrollments set last_day_until = '19:30' where student_id = $1", [fx.hua]);
     try {
-      expect(await notices()).toEqual([told]);
-      await move(id, day(1), '20:00');
-      await add(day(1), '21:00');
-      expect(await notices()).toEqual([`已取消：${told}`]);
+      await (mark ? move(id, day(1), '20:00') : add(day(1), '20:00'));
+      expect(await notices()).toEqual([`${mark}${told}`]);
     } finally {
       await q('update enrollments set last_day_until = null where student_id = $1', [fx.hua]);
     }
