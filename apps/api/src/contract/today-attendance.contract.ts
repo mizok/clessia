@@ -321,7 +321,7 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
     const card = (name: string, revoked: boolean) =>
       q(
         `insert into checkin_cards (org_id, student_id, code, issued_by, revoked_at)
-         select $1, id, substr(md5(id::text), 1, 16), $3, case when $4 then now() end
+         select $1, id, 'CK1-' || upper(substr(md5(id::text), 1, 16)), $3, case when $4 then now() end
            from students where org_id = $1 and name = $2`,
         [s.orgId, name, adminId, revoked],
       );
