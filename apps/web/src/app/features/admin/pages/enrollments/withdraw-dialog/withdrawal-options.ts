@@ -37,10 +37,9 @@ export function invoiceTitle(invoice: WithdrawalPlanInvoice): string {
 }
 
 export function usageText({ type, usage }: Pick<WithdrawalPlanInvoice, 'type' | 'usage'>): string {
-  const { used, total, unit, missed } = usage;
+  const { used, total, unit } = usage;
   if (total === 0) return type === 'session_pack' ? '看不出用了幾堂' : '看不出上了幾堂';
   if (type === 'session_pack') return `用掉 ${used} 堂、剩 ${total - used} 堂`;
-  if (missed > 0) return `讀了 ${used}／${total} 天，扣掉沒來的 ${missed} 堂`;
   if (used === 0) return '還沒開始上';
   if (used >= total) return '課都上過了';
   return unit === 'day' ? `讀了 ${used}／${total} 天` : `上了 ${used}／${total} 堂`;

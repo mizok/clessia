@@ -1359,13 +1359,7 @@ const SettlementInvoiceSchema = z.object({
   periodName: z.string().nullable(),
   periodMonth: z.string().nullable(),
   /** 上了幾堂；按天折算或還沒排課時是天數。`total` 0＝看不出涵蓋哪一段，全部都要收 */
-  usage: z.object({
-    used: z.number(),
-    total: z.number(),
-    unit: z.enum(['session', 'day']),
-    /** 按天的另外減掉幾堂沒來的（停權期間、繳費前，#3402） */
-    missed: z.number(),
-  }),
+  usage: z.object({ used: z.number(), total: z.number(), unit: z.enum(['session', 'day']) }),
   /** 這班在這張帳單上的錢 */
   amount: z.number(),
   /** 只收已上的 */

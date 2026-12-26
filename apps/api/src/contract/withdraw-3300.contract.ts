@@ -862,179 +862,6 @@ run('退班結算（#3300）', () => {
     }
   });
 
-  it('停權那段不算上過：沒恢復就退、恢復之後才退都一樣；有來的照算（R47，#3402）', async () => {
-    const e = await term();
-    const id = await termBill(e, 4000);
-    // 5 天前那堂缺席；10 天前那堂停權期間來上過
-    const used = async () =>
-      (await quote(e)).data.open.map((i: any) => [i.usage.used, i.usedAmount]);
-    expect(await used()).toEqual([[3, 3000]]);
-    const set = (status: string, on: string) =>
-      q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
-        e,
-        status,
-        on,
-      ]);
-    await set('suspended', ago(12));
-    expect(await used()).toEqual([[2, 2000]]);
-    await set('active', ago(3));
-    expect(await used()).toEqual([[2, 2000]]);
-    expect(
-      await withdraw(e, { lastDay: day, invoices: [{ id, choice: 'used', charge: 2000 }] }),
-    ).toMatchObject({ status: 200 });
-    expect((await invoiceOf(id)).total).toBe(2000);
-  });
-
-  it('繳費前沒來的不收、有來的補登後就收（R19，#3402）：8 堂 3,000，繳費後上 2 堂退班收 750', async () => {
-    const e = await enroll(fx.math, ago(20));
-    const missed = await mark(fx.math, ago(18), 'absent');
-    await mark(fx.math, ago(16), 'absent');
-    await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
-      e,
-      ago(15),
-    ]);
-    await mark(fx.math, ago(10), 'present');
-    await mark(fx.math, ago(5), 'present');
-    for (const n of [3, 5, 7, 9]) await mark(fx.math, addDaysToDateString(day, n), 'on_leave');
-    await termBill(e, 3000);
-    const open = async () => (await quote(e)).data.open;
-    expect(await open()).toMatchObject([{ usage: { used: 2, total: 8 }, usedAmount: 750 }]);
-    await q(
-      `update attendance_records set status = 'present'
-        where event_id = (select event_id from sessions where id = $1)`,
-      [missed],
-    );
-    expect(await open()).toMatchObject([{ usage: { used: 3, total: 8 }, usedAmount: 1125 }]);
-  });
-
-  /** 9 月、月費 3,000、30 天、9 堂；定案的五個例子（#3402，2026-12-26） */
-  describe('按天計價：照按天算，再減掉停權、繳費前沒來的堂', () => {
-    beforeEach(() =>
-      q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]),
-    );
-    afterEach(() =>
-      q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]),
-    );
-    const sep = (n: number) => `2026-09-${String(n).padStart(2, '0')}`;
-    /** `came` 有來、`rest` 沒來；9/1 報名 */
-    const september = async (status: string, came: number[], rest: number[]) => {
-      const e = await enroll(fx.math, sep(1), status);
-      for (const n of came) await mark(fx.math, sep(n), 'present');
-      for (const n of rest) await mark(fx.math, sep(n), 'absent');
-      const id = await bill([['tuition', 3000, e]]);
-      await q('update invoice_items set period_month = $2 where invoice_id = $1', [id, sep(1)]);
-      return { e, id };
-    };
-    const set = (e: string, status: string, on: number) =>
-      q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
-        e,
-        status,
-        sep(on),
-      ]);
-    const until = async (e: string, last: number) =>
-      (await quote(e, `?lastDay=${sep(last)}`)).data.open;
-
-    it('9/10 才繳、之前 2 堂來了 1 堂，9/20 退班：2,000 − 333 ＝ 1,667，寫進帳單', async () => {
-      const { e, id } = await september('pending_payment', [8, 11, 15, 18], [3, 22, 24, 26, 29]);
-      await set(e, 'active', 10);
-      expect(await until(e, 20)).toMatchObject([
-        { usage: { used: 20, total: 30, unit: 'day', missed: 1 }, usedAmount: 1667 },
-      ]);
-      expect(
-        await withdraw(e, {
-          lastDay: sep(20),
-          invoices: [{ id, choice: 'used', charge: 1667 }],
-        }),
-      ).toMatchObject({ status: 200 });
-      expect((await itemsOf(id))[1]).toMatchObject({
-        amount: -1333,
-        note: '退班：只收已上的，30 天中讀 20 天，扣掉沒來的 1 堂',
-      });
-    });
-
-    it('9/5–9/19 停權錯過 4 堂、恢復後 9/20 退班：667', async () => {
-      const { e } = await september('active', [2], [6, 9, 13, 16, 22, 24, 27, 29]);
-      await set(e, 'suspended', 5);
-      await set(e, 'active', 20);
-      expect(await until(e, 20)).toMatchObject([{ usage: { missed: 4 }, usedAmount: 667 }]);
-    });
-
-    it('9/1 沒來、9/3 來了就退班：有來過不會變 0，150', async () => {
-      const { e } = await september('pending_payment', [3], [1, 8, 10, 15, 17, 22, 24, 29]);
-      expect(await until(e, 3)).toMatchObject([{ usage: { missed: 1 }, usedAmount: 150 }]);
-    });
-
-    it('一直沒繳、7 堂都沒來，9/25 退班：0', async () => {
-      const { e } = await september('pending_payment', [], [1, 3, 8, 10, 15, 17, 22, 28, 29]);
-      expect(await until(e, 25)).toMatchObject([{ usage: { missed: 7 }, usedAmount: 0 }]);
-    });
-
-    it('還沒排課、或那段剛好沒課：照按天，不減', async () => {
-      const none = await september('pending_payment', [], []);
-      expect(await until(none.e, 20)).toMatchObject([
-        { usage: { used: 20, total: 30, missed: 0 }, usedAmount: 2000 },
-      ]);
-      await set(none.e, 'active', 10);
-      for (const n of [11, 15]) await mark(fx.math, sep(n), 'absent');
-      expect(await until(none.e, 20)).toMatchObject([{ usage: { missed: 0 }, usedAmount: 2000 }]);
-    });
-  });
-
-  it('停權兩次：每段各看各的，還沒決定的那段沒來的不收，決定過的不在這裡排除（#3402、#3455）', async () => {
-    const e = await enroll(fx.math, ago(40), 'active');
-    for (const n of [38, 28, 21, 14, 2]) await mark(fx.math, ago(n), 'present');
-    for (const n of [33, 31, 9]) await mark(fx.math, ago(n), 'absent');
-    for (const [status, on] of [
-      ['suspended', 35],
-      ['active', 30],
-      ['suspended', 10],
-      ['active', 5],
-    ] as const) {
-      await q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
-        e,
-        status,
-        ago(on),
-      ]);
-    }
-    await termBill(e, 3000);
-    const used = async () => (await quote(e)).data.open.map((i: any) => i.usedAmount);
-    expect(await used()).toEqual([1875]);
-    // 第一段停掉 2 堂，第二段 1 堂
-    const decide = (first: string | null, second: string | null) =>
-      q(
-        `update enrollment_pauses set resolution = (case when started_at < $4 then $2 else $3 end)::enrollment_pause_resolution
-          where enrollment_id = $1`,
-        [e, first, second, ago(20)],
-      );
-    for (const [first, second, amount] of [
-      ['no_refund', null, 2625],
-      [null, 'refund', 2250],
-      ['reduce', 'no_reduce', 3000],
-    ] as const) {
-      await decide(first, second);
-      expect(await used()).toEqual([amount]);
-    }
-    // 還停著的沒有得決定
-    await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
-      e,
-      day,
-    ]);
-    await expect(
-      q(
-        "update enrollment_pauses set resolution = 'refund' where enrollment_id = $1 and ended_at is null",
-        [e],
-      ),
-    ).rejects.toThrow('enrollment_pauses_resolution');
-  });
-
-  it('一直沒繳就退班：按堂只收有來的（#3402）', async () => {
-    const e = await term('pending_payment');
-    await termBill(e, 4000);
-    expect((await quote(e)).data.open).toMatchObject([
-      { usage: { used: 2, total: 4, missed: 0 }, usedAmount: 2000 },
-    ]);
-  });
-
   it('家長說已轉帳還沒對帳：試算會帶出來，不擋', async () => {
     const e = await term();
     const id = await termBill(e, 4000);
@@ -1349,8 +1176,8 @@ run('退班結算（#3300）', () => {
         ]),
       ).toEqual(
         expect.arrayContaining([
-          [before, { used: 4, total: 5, unit: 'session', missed: 0 }, 4000],
-          [during, { used: 4, total: 4, unit: 'session', missed: 0 }, 4000],
+          [before, { used: 4, total: 5, unit: 'session' }, 4000],
+          [during, { used: 4, total: 4, unit: 'session' }, 4000],
         ]),
       );
       expect(data.meals).toEqual([{ date: mealDay, unitPrice: 80, invoiceId: mealBill }]);
@@ -1548,6 +1375,13 @@ run('退班結算（#3300）', () => {
           [ctx.orgId, e],
         ),
       ).rejects.toThrow('enrollment_pauses_one_open');
+      // 還停著的沒有得決定，恢復了才有（#3455）
+      await expect(
+        q(
+          "update enrollment_pauses set resolution = 'refund' where enrollment_id = $1 and ended_at is null",
+          [e],
+        ),
+      ).rejects.toThrow('enrollment_pauses_resolution');
     });
 
     it('擋下來的什麼都沒寫：沒列出來的餐、重複停權、待繳費、減成負數、沒寫原因', async () => {

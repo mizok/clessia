@@ -306,8 +306,7 @@ export interface WithdrawalPlanInvoice {
   periodName: string | null;
   periodMonth: string | null;
   /** 上了幾堂／幾天；`total` 0＝看不出涵蓋哪一段，全部都要收 */
-  /** `missed`：按天的另外減掉幾堂沒來的（停權期間、繳費前，#3402） */
-  usage: { used: number; total: number; unit: 'session' | 'day'; missed: number };
+  usage: { used: number; total: number; unit: 'session' | 'day' };
   /** 這班在這張帳單上的錢 */
   amount: number;
   usedAmount: number;
