@@ -37,8 +37,10 @@ const streak = (firstDay: string, lastDay: string, review = false): ReviewedLeav
         startTime: '18:00',
         endTime: '20:00',
         attended: false,
+        checkedIn: false,
       },
     ],
+    checkedIn: date === lastDay && firstDay !== lastDay, // 最後一天有到班卡（R10 旁註）
   })),
   review: review
     ? { id: REVIEW, first_day: firstDay, last_day: lastDay, reviewed_by: 'u', reviewed_at: 't' }
@@ -145,6 +147,8 @@ function appWith(db: ReturnType<typeof createMultiOrgDb>, scope: CampusScope = n
 describe('GET /api/leave-streaks?studentIds=（帳單頁）', () => {
   it('只問本 org、範圍內的學生；只回未處理的段', async () => {
     load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
       threshold: 3,
       byStudent: new Map([
         [STU, [streak(D1, D2), streak(addDays(D1, -20), addDays(D1, -18), true)]],
@@ -161,7 +165,12 @@ describe('GET /api/leave-streaks?studentIds=（帳單頁）', () => {
   });
 
   it('不分校受限也只問本 org 的學生（c1）', async () => {
-    load.mockResolvedValue({ threshold: 3, byStudent: new Map() });
+    load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map(),
+    });
     await appWith(seed()).request(`/api/leave-streaks?studentIds=${STU},${ALIEN}`);
     expect(load.mock.calls[0]![2]).toEqual([STU]);
   });
@@ -187,7 +196,12 @@ describe('GET /api/leave-streaks/students/:id（學生檔案明細）', () => {
   });
 
   it('明細：只列訂了而且收費的餐（含已開在哪個月）、報名的計費方式與扣不扣堂', async () => {
-    load.mockResolvedValue({ threshold: 3, byStudent: new Map([[STU, [streak(D1, D2)]]]) });
+    load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map([[STU, [streak(D1, D2)]]]),
+    });
     const res = await appWith(seed()).request(`/api/leave-streaks/students/${STU}`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { threshold: number; data: Array<Record<string, unknown>> };
@@ -210,9 +224,63 @@ describe('GET /api/leave-streaks/students/:id（學生檔案明細）', () => {
   });
 });
 
+describe('GET /api/leave-streaks/students/:id —— R10 旁註與 R11 被拆掉的已處理（擁有者 12-24）', () => {
+  const reviewRow = {
+    id: REVIEW,
+    first_day: D1,
+    last_day: D2,
+    reviewed_by: 'u',
+    reviewed_at: 't',
+  };
+
+  it('每天帶 checkedIn：有到班卡的那天旁註（卡不打斷段）', async () => {
+    load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map([[STU, [streak(D1, D2)]]]),
+    });
+    const res = await appWith(seed()).request(`/api/leave-streaks/students/${STU}`);
+    const body = (await res.json()) as { data: Array<{ days: Array<{ checkedIn: boolean }> }> };
+    expect(body.data[0]!.days.map((d) => d.checkedIn)).toEqual([false, true]);
+  });
+
+  it('已處理列還在、段已經不成立：列在 broken（含標的人），不再默默消失（#3199 B8-3）', async () => {
+    load.mockResolvedValue({
+      reviewsByStudent: new Map([[STU, [reviewRow]]]),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map(),
+    });
+    const res = await appWith(seed()).request(`/api/leave-streaks/students/${STU}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      threshold: 3,
+      data: [],
+      broken: [{ id: REVIEW, firstDay: D1, lastDay: D2, reviewerName: '王主任', reviewedAt: 't' }],
+    });
+  });
+
+  it('已處理照樣涵蓋現存的段：不算被拆掉', async () => {
+    load.mockResolvedValue({
+      reviewsByStudent: new Map([[STU, [reviewRow]]]),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map([[STU, [streak(D1, D2, true)]]]),
+    });
+    const res = await appWith(seed()).request(`/api/leave-streaks/students/${STU}`);
+    expect(((await res.json()) as { broken: unknown[] }).broken).toEqual([]);
+  });
+});
+
 describe('GET /api/leave-streaks/students/:id —— 已處理的段帶標的人（§4.1「王主任 10/20」）', () => {
   it('reviewerName 讀本 org 的教職員名', async () => {
-    load.mockResolvedValue({ threshold: 3, byStudent: new Map([[STU, [streak(D1, D2, true)]]]) });
+    load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map([[STU, [streak(D1, D2, true)]]]),
+    });
     const res = await appWith(seed()).request(`/api/leave-streaks/students/${STU}`);
     const body = (await res.json()) as { data: Array<{ review: unknown }> };
     expect(body.data[0]!.review).toEqual({
@@ -228,7 +296,12 @@ describe('GET /api/leave-streaks/students/:id —— 標的人不是本機構教
   it.each(['ba_user', 'staff'])(
     '標的人名字查詢失敗（%s）：500，不默默少一個名字（#1741 二讀）',
     async (table) => {
-      load.mockResolvedValue({ threshold: 3, byStudent: new Map([[STU, [streak(D1, D2, true)]]]) });
+      load.mockResolvedValue({
+        reviewsByStudent: new Map(),
+        sessionsByStudent: new Map(),
+        threshold: 3,
+        byStudent: new Map([[STU, [streak(D1, D2, true)]]]),
+      });
       const res = await appWith(failingOn(seed(), table)).request(
         `/api/leave-streaks/students/${STU}`,
       );
@@ -239,6 +312,8 @@ describe('GET /api/leave-streaks/students/:id —— 標的人不是本機構教
   it('退回帳號名（ba_user.name）', async () => {
     const reviewed = streak(D1, D2, true);
     load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
       threshold: 3,
       byStudent: new Map([
         [STU, [{ ...reviewed, review: { ...reviewed.review!, reviewed_by: 'u-outsider' } }]],
@@ -260,7 +335,12 @@ describe('POST /api/leave-streaks/students/:id/reviews（標為已處理）', ()
 
   it('伺服器重算：不是現存的達標段 → 409，不寫', async () => {
     const db = seed();
-    load.mockResolvedValue({ threshold: 3, byStudent: new Map([[STU, [streak(D1, D2)]]]) });
+    load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map([[STU, [streak(D1, D2)]]]),
+    });
     const res = await post(db, STU, { firstDay: D1, lastDay: addDays(D2, 1) });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe('STREAK_NOT_FOUND');
@@ -271,7 +351,12 @@ describe('POST /api/leave-streaks/students/:id/reviews（標為已處理）', ()
     const db = seed();
     const first = addDays(D1, -10);
     const last = addDays(D1, -8);
-    load.mockResolvedValue({ threshold: 3, byStudent: new Map([[STU, [streak(first, last)]]]) });
+    load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map([[STU, [streak(first, last)]]]),
+    });
     const res = await post(db, STU, { firstDay: first, lastDay: last });
     expect(res.status).toBe(201);
     expect(db.rows('leave_streak_reviews').at(-1)).toMatchObject({
@@ -289,7 +374,12 @@ describe('POST /api/leave-streaks/students/:id/reviews（標為已處理）', ()
   });
 
   it('已經被涵蓋 → 409 ALREADY_REVIEWED', async () => {
-    load.mockResolvedValue({ threshold: 3, byStudent: new Map([[STU, [streak(D1, D2, true)]]]) });
+    load.mockResolvedValue({
+      reviewsByStudent: new Map(),
+      sessionsByStudent: new Map(),
+      threshold: 3,
+      byStudent: new Map([[STU, [streak(D1, D2, true)]]]),
+    });
     const res = await post(seed(), STU, { firstDay: D1, lastDay: D2 });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe('ALREADY_REVIEWED');

@@ -362,7 +362,7 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
       ),
     ).toEqual([{ a: day(4), b: day(4) }]);
     const res = await app.request(`/api/leaves/${leave}?mode=full`, { method: 'DELETE' }, env);
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
     expect(await records(s.event)).toEqual([]);
   });
 
