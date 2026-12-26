@@ -393,6 +393,8 @@ export interface RefundOptions {
     defaultOn: boolean;
     /** 之前決定不退 */
     keptBefore: boolean;
+    /** 停課的堂：不能勾，到停課名單改 */
+    classCancel: boolean;
   }>;
   pricingError: string | null;
   packRemaining: number | null;

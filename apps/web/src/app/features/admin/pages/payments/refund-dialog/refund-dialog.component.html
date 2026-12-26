@@ -124,7 +124,11 @@
                         <span class="tabular-nums">{{ s.date }} {{ s.startTime }}</span>
                         <span class="text-sm text-zinc-600">{{ stateLabel[s.state] }}</span>
                       </label>
-                      @if (s.waivedAmount !== null && s.waivedAmount > 0) {
+                      @if (s.classCancel) {
+                        <span class="text-sm text-zinc-600" data-testid="refund-class-cancel"
+                          >停課的堂到停課名單改</span
+                        >
+                      } @else if (s.waivedAmount !== null && s.waivedAmount > 0) {
                         <span class="text-sm text-zinc-600"
                           >已不收 {{ money(s.waivedAmount) }}</span
                         >

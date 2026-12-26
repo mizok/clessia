@@ -96,6 +96,7 @@ export type RefundError =
   | 'nothing-paid'
   | 'nothing-picked'
   | 'session-not-pickable'
+  | 'session-class-cancel'
   | 'note-required'
   | 'pack-exceeds'
   | 'item-not-refundable'
@@ -243,6 +244,7 @@ async function planSessions(
   const byId = new Map(pricing.sessions.map((s) => [s.id, s]));
   for (const id of picked) {
     const s = byId.get(id);
+    if (s?.waiver?.source === 'class_cancel') return 'session-class-cancel';
     if (!s || !pickable(s)) return 'session-not-pickable';
     if ((s.state === 'absent' || s.state === 'on_leave') && !request.sessionNotes?.[id]?.trim()) {
       return 'note-required';
@@ -321,8 +323,12 @@ function capWaivers(list: readonly WaiverWrite[], cap: number): WaiverWrite[] {
   return out.filter((w) => lowerOf(w) > 0);
 }
 
-/** 出席的、還沒到的不能勾；已經整堂免了的也不能（部分免、決定照收的可以再勾，補到全額） */
+/**
+ * 出席的、還沒到的不能勾；已經整堂免了的也不能（部分免、決定照收的可以再勾，補到全額）。
+ * 停課的（不管退了沒、金額多少）到停課名單改，同補收的擋法
+ */
 export const pickable = (s: PricedSession): boolean =>
+  s.waiver?.source !== 'class_cancel' &&
   s.state !== 'attended' &&
   s.state !== 'future' &&
   !(s.waiver && s.waiver.whole && s.waiver.amount > 0);
@@ -736,6 +742,8 @@ export interface RefundOptions {
     readonly state: PricedSession['state'];
     readonly waivedAmount: number | null;
     readonly pickable: boolean;
+    /** 停課的堂：視窗寫「停課的堂到停課名單改」 */
+    readonly classCancel: boolean;
     readonly defaultOn: boolean;
     readonly keptBefore: boolean;
   }>;
@@ -812,6 +820,7 @@ export async function refundOptions(
         state: s.state,
         waivedAmount: s.waiver ? s.waiver.amount : null,
         pickable: canPick(s),
+        classCancel: s.waiver?.source === 'class_cancel',
         defaultOn: canPick(s) && s.suspended === 'default_on',
         keptBefore: s.suspended === 'kept',
       }));

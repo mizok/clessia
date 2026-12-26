@@ -26,6 +26,7 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       pickable: false,
       defaultOn: false,
       keptBefore: false,
+      classCancel: false,
     },
     {
       id: 's2',
@@ -36,6 +37,7 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       pickable: true,
       defaultOn: false,
       keptBefore: false,
+      classCancel: false,
     },
     {
       id: 's3',
@@ -46,6 +48,7 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       pickable: false,
       defaultOn: false,
       keptBefore: false,
+      classCancel: false,
     },
   ],
   pricingError: null,
@@ -223,6 +226,35 @@ describe('RefundDialogComponent（#3434）', () => {
     });
   });
 
+  it('停課的堂：不能勾、沒有補收鈕，寫「停課的堂到停課名單改」（照收的 0 元、退了的都一樣）', async () => {
+    const cancelled = (id: string, waivedAmount: number) => ({
+      id,
+      date: '2026-11-09',
+      startTime: '10:00',
+      state: 'open' as const,
+      waivedAmount,
+      pickable: false,
+      defaultOn: false,
+      keptBefore: false,
+      classCancel: true,
+    });
+    const m = await mount(
+      options({
+        sessions: [...options().sessions.slice(1, 2), cancelled('c0', 0), cancelled('c1', 375)],
+      }),
+    );
+    await m.pick('為什麼退', '有幾堂不收');
+    const list = m.el.querySelector('[data-testid="refund-sessions"]')!;
+    const boxes = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(boxes.map((b) => b.disabled)).toEqual([false, true, true]);
+    expect(
+      [...list.querySelectorAll('[data-testid="refund-class-cancel"]')].map((e) =>
+        e.textContent?.trim(),
+      ),
+    ).toEqual(['停課的堂到停課名單改', '停課的堂到停課名單改']);
+    expect(m.button('補收')).toBeFalsy();
+  });
+
   it('沒繳過錢也能不收、不列收錯了：底部寫「這次不會退錢」，主鈕是減帳單', async () => {
     const m = await mount(options({ netPaid: 0 }), plan({ refund: 0 }));
     // 沒收過錢就沒有「收錯了」可選
@@ -297,14 +329,12 @@ describe('RefundDialogComponent（#3434）', () => {
   });
 
   it('送出被 409 擋：重讀選項、被擋的原因留在畫面上', async () => {
-    const refund = vi
-      .fn()
-      .mockReturnValue(
-        throwError(() => ({
-          status: 409,
-          error: { error: '金額剛剛變了（有人改過這張帳單），請看過新的金額再送出' },
-        })),
-      );
+    const refund = vi.fn().mockReturnValue(
+      throwError(() => ({
+        status: 409,
+        error: { error: '金額剛剛變了（有人改過這張帳單），請看過新的金額再送出' },
+      })),
+    );
     const m = await mount(
       options({ netPaid: 3500, overpaid: 500 }),
       plan({ reason: 'overpaid', lowerBy: 0, refund: 500 }),

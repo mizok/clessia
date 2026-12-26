@@ -2223,6 +2223,7 @@ const REFUND_ERROR: Record<RefundError, { status: 400 | 404 | 409; error: string
   'nothing-paid': { status: 409, error: '這張帳單還沒收過錢' },
   'nothing-picked': { status: 400, error: '請選要不收的堂或要退的項目' },
   'session-not-pickable': { status: 409, error: '出席的、還沒到的課不能勾' },
+  'session-class-cancel': { status: 409, error: '停課的堂到停課名單改' },
   'note-required': { status: 400, error: '請假、缺席的堂勾了要寫原因' },
   'pack-exceeds': { status: 409, error: '超過這張帳單剩下的堂數' },
   'item-not-refundable': { status: 409, error: '這一項不能退（餐費只能退還沒吃的）' },

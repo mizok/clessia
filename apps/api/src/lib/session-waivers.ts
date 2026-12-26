@@ -57,7 +57,12 @@ export interface PricedSession {
   readonly startTime: string;
   readonly state: SessionState;
   /** 已經有的「不收」列（金額 0＝問過、決定照收） */
-  readonly waiver: { readonly id: string; readonly amount: number; readonly whole: boolean } | null;
+  readonly waiver: {
+    readonly id: string;
+    readonly amount: number;
+    readonly whole: boolean;
+    readonly source: string;
+  } | null;
   /** 停權期間（預設勾；選過不退的不預設勾，由 #3477 接上） */
   readonly suspended: 'none' | 'default_on' | 'kept';
 }
@@ -135,7 +140,8 @@ export async function invoicePricing(
             (select ar.status::text from public.attendance_records ar
               where ar.event_id = s.event_id and ar.student_id = e.student_id and ar.org_id = e.org_id
               limit 1) as att,
-            w.id as waiver_id, w.amount as waiver_amount, w.whole as waiver_whole
+            w.id as waiver_id, w.amount as waiver_amount, w.whole as waiver_whole,
+            w.source::text as waiver_source
        from public.enrollments e
        join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
         and s.session_date between greatest(e.effective_from, $5::date)
@@ -157,6 +163,7 @@ export async function invoicePricing(
       waiver_id: string | null;
       waiver_amount: number | null;
       waiver_whole: boolean | null;
+      waiver_source: string | null;
     }>
   ).map((r) => ({
     id: r.id,
@@ -171,7 +178,12 @@ export async function invoicePricing(
             ? r.att
             : 'open',
     waiver: r.waiver_id
-      ? { id: r.waiver_id, amount: r.waiver_amount ?? 0, whole: r.waiver_whole ?? false }
+      ? {
+          id: r.waiver_id,
+          amount: r.waiver_amount ?? 0,
+          whole: r.waiver_whole ?? false,
+          source: r.waiver_source ?? '',
+        }
       : null,
     suspended: 'none',
   }));

@@ -903,6 +903,32 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(await state(fx.invoice)).toEqual({ total: 0, net: 0 });
   });
 
+  it('停課決定照收的那堂（0 元停課列）：退費視窗勾不到、試算回錯，金額仍是 0', async () => {
+    const fx = await setup({ present: 0, paid: 3000 });
+    await q(
+      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, whole, invoice_id)
+       values ($1, $2, $3, 'class_cancel', 0, false, $4)`,
+      [ctx.orgId, fx.enrollment, fx.sessions[5], fx.invoice],
+    );
+    const o = (await options(fx.invoice))!;
+    expect(o.sessions.find((s) => s.id === fx.sessions[5])).toMatchObject({
+      pickable: false,
+      classCancel: true,
+      waivedAmount: 0,
+    });
+    expect(o.sessions.find((s) => s.id === fx.sessions[4])).toMatchObject({
+      pickable: true,
+      classCancel: false,
+    });
+    expect(await plan(fx.invoice, { reason: 'sessions', sessionIds: [fx.sessions[5]!] })).toBe(
+      'session-class-cancel',
+    );
+    expect(
+      await q('select amount, whole from session_waivers where session_id = $1', [fx.sessions[5]]),
+    ).toEqual([{ amount: 0, whole: false }]);
+    expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
+  });
+
   it('送出時金額跟畫面上不同（視窗開著時有人改過帳）：stale、什麼都沒寫', async () => {
     const fx = await setup({ present: 0, paid: 0 });
     const pick: RefundRequest = { reason: 'sessions', sessionIds: [fx.sessions[5]!] };
