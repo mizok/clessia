@@ -93,7 +93,7 @@ interface EnrollmentRow {
   readonly effective_to: string | null;
   /** 收班、預定退班之前原本的結束日：帳單的分母照開立當時算（#3459） */
   readonly original_to: string | null;
-  /** 報名之後的收班把結束日收到哪天（重開過的不算）；沒有收班是 null */
+  /** 報名之後的收班把結束日收到哪天；沒有收班是 null */
   readonly run_end: string | null;
   readonly class_end: string | null;
   readonly plan_last_day: string | null;
@@ -252,8 +252,7 @@ export async function readEnrollment(
             (case when x.id is not null then ${SNAPSHOT_ORIGINAL_END}
                   when w.id is null then e.effective_to else w.prior_effective_to end)::text as original_to,
             (select min(r.end_date)::text from public.class_end_runs r
-              where r.org_id = e.org_id and r.class_id = e.class_id and r.created_at >= e.created_at
-                and r.reopened_at is null) as run_end,
+              where r.org_id = e.org_id and r.class_id = e.class_id and r.created_at >= e.created_at) as run_end,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
        from public.enrollments e
        join public.classes c on c.id = e.class_id
@@ -307,8 +306,7 @@ async function readInvoices(
               limit 1) as billed_to,
             (select min(r.end_date)::text from public.class_end_runs r
               where r.org_id = $1::uuid and r.class_id = $3::uuid and r.created_at >= $4::timestamptz
-                and r.created_at <= i.created_at
-                and (r.reopened_at is null or r.reopened_at > i.created_at)) as billed_run_end,
+                and r.created_at <= i.created_at) as billed_run_end,
             (case when next_run.id is null then $5::date else next_run.class_end_date_before end)::text
               as billed_class_end,
             i.created_at::text as issued,
