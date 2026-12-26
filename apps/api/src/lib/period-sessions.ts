@@ -113,7 +113,9 @@ export async function periodSessions(
  *
  * 只補「最後一堂固定課的那個月」之後的月份：排過的月份缺的課是刻意不上（例如放假），不補。
  * 這期一堂都還沒排的不補（不在 `periodSessions` 的結果裡），照舊退回按天。只拿來數，不寫進資料庫；補到班結束日為止。
- * ponytail: 以月為單位。#3459 進 main 後改用它記的 `classes.sessions_through`，可以精確到哪一天
+ * ponytail: 以月為單位。上限：只排到月中的班，那個月剩下的課不補 —— 那幾堂要上的人少收（12 堂只數到 10 堂，
+ * 9/15 插班收 8/10 不是 10/12），之後才插班的人多收（10/1 插班收 8/10 不是 8/12）。
+ * 升級：#3459 進 main 後起點換成它記的 `classes.sessions_through`，精確到哪一天
  */
 export async function billableSessions(
   db: Queryable,
