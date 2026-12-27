@@ -62,10 +62,11 @@ export async function suspensionMisses(
   return rows as SuspensionMiss[];
 }
 
-/** 給 `planTuitionItems`：這期要上幾堂、其中停權沒來幾堂 */
+/** 給 `planTuitionItems`：這期要上幾堂、其中停權沒來哪幾堂 */
 export interface SuspendedCount {
   readonly payable: number;
-  readonly missed: number;
+  /** 其中停權沒來、不收的；開帳時記在 `invoice_items.suspended_session_ids` */
+  readonly misses: ReadonlyArray<Pick<SuspensionMiss, 'sessionId'>>;
   /** 這期還沒排課、數不出堂，但停權過：整期都停＝不開；只停一段＝照開，請財務自己看 */
   readonly uncounted: 'whole' | 'part' | null;
 }
@@ -84,7 +85,9 @@ export async function countSuspended(
   db: Queryable,
   orgId: string,
   list: readonly SuspendedEnrollment[],
-): Promise<Map<string, SuspendedCount & { readonly misses: readonly SuspensionMiss[] }>> {
+): Promise<
+  Map<string, Omit<SuspendedCount, 'misses'> & { readonly misses: readonly SuspensionMiss[] }>
+> {
   if (list.length === 0) return new Map();
   const misses = await suspensionMisses(
     db,
@@ -107,7 +110,6 @@ export async function countSuspended(
         e.enrollmentId,
         {
           payable: e.payable.length,
-          missed: mine.length,
           uncounted: whole ? 'whole' : overlap.length > 0 ? 'part' : null,
           misses: mine,
         },

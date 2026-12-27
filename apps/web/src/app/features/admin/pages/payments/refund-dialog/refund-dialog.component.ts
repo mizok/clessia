@@ -43,6 +43,7 @@ const MARK_LABEL: Record<Exclude<RefundSessionMark, 'waived'>, string> = {
   recharged: '已補收',
   kept: '之前決定不退',
   class_cancel: '停課的堂到停課名單改',
+  deducted: '停權，開帳時已扣',
   handled: '停權，之前處理過',
   suspended: '停權沒來',
 };
@@ -186,7 +187,7 @@ export class RefundDialogComponent {
     return o && o.netPaid >= o.total ? '退多少' : '少收多少';
   });
 
-  /** 上課狀況：只列事實，不列一堂多少錢（擁有者 12-27）。#3455 在後面接停權堂數 */
+  /** 上課狀況：只列事實，不列一堂多少錢（擁有者 12-27） */
   protected readonly attendanceText = computed(() => {
     const sessions = this.options()?.sessions ?? [];
     if (sessions.length === 0) return null;
@@ -196,7 +197,8 @@ export class RefundDialogComponent {
     )
       .filter((state) => count(state) > 0)
       .map((state) => `${STATE_LABEL[state]} ${count(state)} 堂`);
-    return `這期排了 ${sessions.length} 堂：${parts.join('、')}`;
+    const deducted = sessions.filter((s) => s.mark === 'deducted').length;
+    return `這期排了 ${sessions.length} 堂：${parts.join('、')}${deducted ? `；開帳時已扣停權 ${deducted} 堂` : ''}`;
   });
 
   protected readonly selectedItem = computed(

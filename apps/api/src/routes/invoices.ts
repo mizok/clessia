@@ -1991,6 +1991,7 @@ app.openapi(
                 lastClassWithCard: z.boolean(),
                 /** 作廢不重開會一起取消的少收 */
                 waived: z.number(),
+                suspendedDeducted: z.array(z.object({ itemId: z.string(), count: z.number() })),
                 /** 選「他不報了」之後那天就沒有課的餐（#3494）：之後的一起取消，今天的要選 */
                 meals: z.array(
                   z.object({

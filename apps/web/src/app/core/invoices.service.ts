@@ -56,6 +56,8 @@ export interface VoidPreview {
   readonly lastClassWithCard: boolean;
   /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
   readonly waived: number;
+  /** 開帳時扣過停權的學費明細各扣幾堂 */
+  readonly suspendedDeducted: ReadonlyArray<{ readonly itemId: string; readonly count: number }>;
   /** 選「他不報了」之後那天就沒有課的餐（#3494） */
   readonly meals: readonly RemovalMeal[];
 }
@@ -390,12 +392,7 @@ export type RefundSessionState =
   'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
 export type RefundSessionMark =
-  | 'waived'
-  | 'recharged'
-  | 'kept'
-  | 'class_cancel'
-  | 'handled'
-  | 'suspended';
+  'waived' | 'recharged' | 'kept' | 'class_cancel' | 'deducted' | 'handled' | 'suspended';
 
 export interface RefundOptions {
   total: number;

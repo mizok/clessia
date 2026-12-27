@@ -594,11 +594,17 @@ export async function commitRefundInTx(
       [invoiceId, plan.enrollmentId, -plan.lowerBy, label, actionId],
     );
     for (const w of plan.waivers) {
-      await db.query(
-        `insert into public.session_waivers (org_id, enrollment_id, session_id, session_pack_id, pack_count,
+      const { rowCount } = await db.query(
+        `insert into public.session_waivers as w (org_id, enrollment_id, session_id, session_pack_id, pack_count,
                                              source, amount, invoice_id, adjustment_item_id,
                                              refund_action_id, reason, created_by)
-         values ($1, $2, $3, $4, $5, 'refund', $6, $7, $8, $9, $10, $11)`,
+         values ($1, $2, $3, $4, $5, 'refund', $6, $7, $8, $9, $10, $11)
+         -- 班重開後，收班時系統寫的 0 元還佔著那堂：蓋掉
+         on conflict (enrollment_id, session_id) where session_id is not null do update
+           set source = excluded.source, amount = excluded.amount, invoice_id = excluded.invoice_id,
+               adjustment_item_id = excluded.adjustment_item_id, refund_action_id = excluded.refund_action_id,
+               reason = excluded.reason, created_by = excluded.created_by
+           where w.source = 'class_end' and w.amount = 0 and w.recharged_at is null`,
         [
           orgId,
           plan.enrollmentId,
@@ -613,6 +619,8 @@ export async function commitRefundInTx(
           userId,
         ],
       );
+      // 少寫一列＝那堂剛被別的不收佔走，帳單卻減了：整筆退回
+      if (rowCount !== 1) throw new Error('REFUND_WAIVER_CONFLICT');
       if (w.packId) {
         await db.query(
           'update public.session_packs set released_count = released_count + $3 where id = $1 and org_id = $2',

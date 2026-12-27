@@ -99,9 +99,9 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
   if (tuition.length > 0) {
     await db.query(
       `insert into public.invoice_items
-         (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note)
-       select $1::uuid, 'tuition', t.enrollment_id, t.amount, $4::uuid, $5::date, t.note
-         from unnest($2::uuid[], $3::numeric[], $6::text[]) as t(enrollment_id, amount, note)`,
+         (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note, suspended_session_ids)
+       select $1::uuid, 'tuition', t.enrollment_id, t.amount, $4::uuid, $5::date, t.note, t.suspended::uuid[]
+         from unnest($2::uuid[], $3::numeric[], $6::text[], $7::text[]) as t(enrollment_id, amount, note, suspended)`,
       [
         invoiceId,
         tuition.map((t) => t.enrollmentId),
@@ -109,6 +109,8 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
         p.billingPeriodId,
         p.periodMonth,
         tuition.map((t) => t.note),
+        // unnest 會把二維陣列攤平，每筆用一個陣列字面值
+        tuition.map((t) => t.suspendedSessionIds && `{${t.suspendedSessionIds.join(',')}}`),
       ],
     );
   }

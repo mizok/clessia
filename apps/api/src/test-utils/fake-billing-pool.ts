@@ -149,12 +149,13 @@ export function fakeBillingPool(opts: {
       return { rows: [{ id }] };
     }
     if (sql.includes("'tuition', t.enrollment_id")) {
-      const [invoiceId, enrollmentIds, amounts, billingPeriodId, periodMonth, notes] = params as [
+      const [invoiceId, enrollmentIds, amounts, billingPeriodId, periodMonth, notes, suspended] = params as [
         string,
         string[],
         number[],
         string | null,
         string | null,
+        Array<string | null>,
         Array<string | null>,
       ];
       await run(
@@ -168,6 +169,7 @@ export function fakeBillingPool(opts: {
             billing_period_id: billingPeriodId,
             period_month: periodMonth,
             note: notes[i],
+            suspended_session_ids: suspended[i],
           })),
         ),
       );

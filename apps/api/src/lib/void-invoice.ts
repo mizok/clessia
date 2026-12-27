@@ -70,6 +70,8 @@ export interface VoidPreview {
   readonly lastClassWithCard: boolean;
   /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
   readonly waived: number;
+  /** 開帳時扣過停權的學費明細各扣幾堂；重開把金額改高就當作沒扣（#3455） */
+  readonly suspendedDeducted: Array<{ readonly itemId: string; readonly count: number }>;
   /** 選「他不報了」之後那天就沒有課的餐：之後的一起取消，今天的要選（#3494） */
   readonly meals: readonly RemovalMeal[];
 }
@@ -109,6 +111,11 @@ export async function previewVoid(
     const rest = rows[0] as { total: number; keeps: boolean };
     return rest.keeps ? rest.total : null;
   };
+  const { rows: deducted } = await db.query(
+    `select id as "itemId", cardinality(suspended_session_ids) as count from public.invoice_items
+      where invoice_id = $1::uuid and cardinality(suspended_session_ids) > 0 order by created_at, id`,
+    [invoiceId],
+  );
   return {
     pending,
     removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
@@ -116,6 +123,7 @@ export async function previewVoid(
     remainingIfTodayCancelled: await remainingWithout(meals),
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
     waived: await waivedOnInvoice(db, { orgId, invoiceIds: [invoiceId] }),
+    suspendedDeducted: deducted as VoidPreview['suspendedDeducted'],
     meals,
   };
 }
@@ -359,9 +367,11 @@ async function reopenInvoice(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-          refund_action_id, waiver_role)
+          refund_action_id, waiver_role, suspended_session_ids)
        select $2, type, enrollment_id, $3, billing_period_id, period_month,
-              case when $4 then $5 else note end, refund_action_id, waiver_role
+              case when $4 then $5 else note end, refund_action_id, waiver_role,
+              -- 金額改高＝停權那幾堂的錢又收了，當作沒扣（#3455）
+              case when $3::numeric <= amount then suspended_session_ids end
          from public.invoice_items where id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],
     );

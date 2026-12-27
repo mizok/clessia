@@ -48,6 +48,8 @@ export interface PlannedTuitionItem {
   studentId: string;
   amount: number;
   note: string | null;
+  /** 因為停權真的扣掉的堂；沒扣是 null */
+  suspendedSessionIds: readonly string[] | null;
 }
 
 /**
@@ -69,7 +71,8 @@ export function planTuitionItems(
     // R26（擁有者 12-25）：整個月（期繳是整期）都在班級結束日之後 → 不開，免收生也一樣。
     // 報名本身可能還是 active（班結束了沒人去退），只看報名的話會一直開下去
     if (candidate.classEndDate !== null && candidate.classEndDate < period.start) continue;
-    const { payable = 0, missed = 0, uncounted = null } = candidate.suspended ?? {};
+    const { payable = 0, misses = [], uncounted = null } = candidate.suspended ?? {};
+    const missed = misses.length;
     if (uncounted === 'whole' || (missed > 0 && missed >= payable)) continue;
     if (candidate.waivedNote !== null) {
       // 這期完全沒讀（同 prorate 的 from > to）就不開
@@ -84,6 +87,7 @@ export function planTuitionItems(
         studentId: candidate.studentId,
         amount: 0,
         note: candidate.waivedNote,
+        suspendedSessionIds: null,
       });
       continue;
     }
@@ -107,6 +111,7 @@ export function planTuitionItems(
       studentId: candidate.studentId,
       amount,
       note,
+      suspendedSessionIds: missed > 0 ? misses.map((m) => m.sessionId) : null,
     });
   }
 

@@ -181,7 +181,7 @@ export async function planResume(
       );
       const missed = (
         await suspensionMisses(db, orgId, [{ enrollmentId, sessions: found.payable }])
-      ).filter((m) => m.toAsk);
+      ).filter((m) => m.toAsk && !item.deducted?.includes(m.sessionId));
       if (missed.length === 0) continue;
       titles.push(period.title);
       sessions.push(...missed);
@@ -307,7 +307,8 @@ async function readHead(db: Queryable, input: ResumeKey): Promise<Head> {
               where a.org_id = $1::text and a.resource_type = 'enrollment' and a.resource_id = $2::text
                 and a.details ? 'mealsCancelled'
                 and a.created_at >= (select max(p.started_at) from public.enrollment_pauses p
-                                      where p.enrollment_id = e.id and p.ended_at is null)), 0)::int
+                                      where p.enrollment_id = e.id and p.kind = 'suspended'
+                                        and p.ended_at is null)), 0)::int
               as cancelled_meals,
             (select count(*) from public.payment_reports r
               where r.org_id = e.org_id and r.status = 'pending'
@@ -332,6 +333,8 @@ interface TuitionRow {
   readonly period_start: string | null;
   readonly period_end: string | null;
   readonly billed_to: string | null;
+  /** 開帳時已經因為停權扣掉的堂 */
+  readonly deducted: readonly string[] | null;
   readonly total: number;
   readonly paid: number;
 }
@@ -362,6 +365,7 @@ async function readTuition(db: Queryable, input: ResumeKey): Promise<TuitionRow[
                        where ii.invoice_id = i.id and ii.enrollment_id = $2::uuid and ii.type = 'tuition'))
      select b.id as invoice_id, b.total, b.paid,
             ii.period_month::text as period_month, ii.billing_period_id,
+            ii.suspended_session_ids as deducted,
             bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
             (select w.last_day::text from public.enrollment_withdrawal_plans w
               where w.enrollment_id = $2::uuid and w.created_at <= b.created_at

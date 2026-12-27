@@ -31,11 +31,25 @@ describe('planTuitionItems', () => {
       over: Parameters<typeof candidate>[0] = {},
     ) =>
       planTuitionItems(
-        [candidate({ fullAmount: 3000, suspended: { uncounted: null, ...suspended }, ...over })],
+        [
+          candidate({
+            fullAmount: 3000,
+            suspended: {
+              uncounted: null,
+              ...suspended,
+              misses: Array.from({ length: suspended.missed }, (_, i) => ({ sessionId: `s${i}` })),
+            },
+            ...over,
+          }),
+        ],
         new Set(),
         period,
         'sessions',
-      ).map((t) => t.amount);
+      ).map((t) => {
+        // 記下的堂跟算式的堂數一致；沒扣是 null
+        expect(t.suspendedSessionIds?.length ?? 0).toBe(suspended.missed);
+        return t.amount;
+      });
 
     it('8 堂停 4：1,500；插班後 5 堂停 2：1,125；沒停到的照原價', () => {
       const full = { total: 8, payable: 8 };
@@ -205,7 +219,7 @@ describe('planTuitionItems', () => {
         new Set(),
         period,
       ),
-    ).toEqual([
+    ).toMatchObject([
       { enrollmentId: 'e1', studentId: 's1', amount: 0, note: '老闆親戚，免學費' },
       { enrollmentId: 'e2', studentId: 's1', amount: 0, note: '清寒' },
     ]);

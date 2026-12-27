@@ -38,13 +38,14 @@ export type SessionState =
 /**
  * 退費勾堂清單那堂旁邊寫什麼（#3455 issuecomment-8107958875，由上往下先符合的先用）：
  * `waived` 已不收 N 元＋補收、`recharged` 已補收、`kept` 之前決定不退、`class_cancel` 到停課名單改、
- * `handled` 停權之前處理過、`suspended` 停權沒來
+ * `deducted` 停權，開帳時已扣（`invoice_items.suspended_session_ids`）、`handled` 停權之前處理過、`suspended` 停權沒來
  */
 export type SessionMark =
   | 'waived'
   | 'recharged'
   | 'kept'
   | 'class_cancel'
+  | 'deducted'
   | 'handled'
   | 'suspended';
 
@@ -79,7 +80,7 @@ export async function invoiceSessions(
 ): Promise<InvoiceSession[] | SessionsError> {
   const { orgId, invoiceId, enrollmentId } = input;
   const { rows: items } = await db.query(
-    `select ii.period_month::text as period_month,
+    `select ii.suspended_session_ids as deducted, ii.period_month::text as period_month,
             bp.start_date::text as period_start, bp.end_date::text as period_end
        from public.invoice_items ii
        join public.invoices i on i.id = ii.invoice_id
@@ -89,6 +90,7 @@ export async function invoiceSessions(
     [orgId, invoiceId, enrollmentId],
   );
   const tuition = items as Array<{
+    deducted: string[] | null;
     period_month: string | null;
     period_start: string | null;
     period_end: string | null;
@@ -136,7 +138,9 @@ export async function invoiceSessions(
   const { rows: ws } = await db.query(
     `select id, session_id, amount, source::text as source, recharged_at is not null as recharged
        from public.session_waivers
-      where enrollment_id = $1::uuid and session_id = any($2::uuid[])`,
+      where enrollment_id = $1::uuid and session_id = any($2::uuid[])
+        -- 收班時系統寫的 0 元不是人決定的：當作沒有，照那堂現在的狀況（#3455 issuecomment-8108156851）
+        and not (source = 'class_end' and amount = 0 and recharged_at is null)`,
     [enrollmentId, list.map((p) => p.sessionId)],
   );
   const waiverOf = new Map(
@@ -178,17 +182,16 @@ export async function invoiceSessions(
   // 補收、撤回後加回來的不算「已經有少收」
   const reduced = (cut[0] as { n: number }).n < 0;
   const markOf = ({ id, state, waiver }: (typeof sessions)[number]): SessionMark | null => {
-    // 停課名單、收班自己寫的列照舊
+    // 停課名單自己寫的列照舊
     if (waiver?.source === 'class_cancel') return 'class_cancel';
     if (waiver && waiver.amount > 0) return 'waived';
     if (waiver?.recharged) return 'recharged';
-    if (waiver && waiver.source !== 'class_end') return 'kept';
+    if (waiver) return 'kept';
     if (state === 'cancelled') return 'class_cancel';
     if (state === 'class_ended') return null;
+    if (t.deducted?.includes(id)) return 'deducted';
     const miss = misses.get(id);
     if (!miss) return null;
-    // ponytail: 待接 #3511 的 `priced_at`——下課早於這筆學費的 priced_at＝「停權，開帳時已扣」、不預設勾，
-    // 要排在 handled 前面。沒接之前本張不能進 main，否則已扣的會預設勾、再退一次
     return miss.toAsk ? 'suspended' : 'handled';
   };
   return sessions.map((s) => {
