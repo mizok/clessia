@@ -1010,6 +1010,46 @@ run('#3471 補課名單：各呼叫端', () => {
     expect(unticked).toEqual([[slot.todayMakeup.id], []]);
   });
 
+  it('學生單日的「下一堂」：小明跳過沒排他的補課', async () => {
+    const next = await both(
+      async (studentId) =>
+        (
+          await read(
+            'admin',
+            `/api/attendance/student-day?studentId=${studentId}&date=${addDaysToDateString(MAKEUP, -1)}`,
+          )
+        )['data'].nextSession?.date,
+    );
+    expect(next).toEqual([MAKEUP, BOTH]);
+  });
+
+  it('撤假照到班卡補出席：之後移出名單的小明，補課那堂不補', async () => {
+    await both(async (studentId) => {
+      const card = await call('admin', '/api/daily-checkins', { studentId, checkinDate: today });
+      expect(card.status).toBeLessThan(300);
+      const leave = await call('admin', '/api/leaves', {
+        studentId,
+        startDate: today,
+        endDate: today,
+      });
+      expect(leave.status).toBe(201);
+      // 請假當時還在名單上，寫過這堂的請假
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status)
+         values ($1, $2, $3, 'on_leave')
+         on conflict (event_id, student_id) do update set status = 'on_leave', replaced_status = null`,
+        [ctx.orgId, slot.todayMakeup.event, studentId],
+      );
+      const [row] = await q<{ id: string }>('select id from leave_requests where student_id = $1', [
+        studentId,
+      ]);
+      const gone = await call('admin', `/api/leaves/${row!.id}`, {}, 'DELETE');
+      expect(gone.status).toBeLessThan(300);
+    });
+    expect(await recordsOf(hua, 'present')).toEqual(events(slot.todayPlain, slot.todayMakeup));
+    expect(await recordsOf(ming, 'present')).toEqual(events(slot.todayPlain));
+  });
+
   // 以下兩則放最後：留下的紀錄跟著學生、課堂一起清
   it('提醒老師寫聯絡簿：只有補課的那天，小華寫了就是都寫了', async () => {
     const remind = () => call('admin', '/api/contact-book/remind', { classId, date: MAKEUP });
