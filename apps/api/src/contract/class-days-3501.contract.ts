@@ -349,6 +349,38 @@ run('按天折算看班的起訖日（#3501）', () => {
     expect(await everywhere(third)).toEqual(all(2129));
   });
 
+  // 沒取消課＝本來就排到那天：結束日所在那期照原價；下一期從重開那天算
+  it('1/30 自然結束、2/10 重開：1 月補開照原價 3,000（不是 2,903），2 月 19÷28＝2,036', async () => {
+    const classId = await klass({ end: d('01-30') });
+    await end(classId, '01-30');
+    const reading = await read(classId);
+    expect(await batch()).toBe(3000); // 重開前開、重開後才補開，同一個金額
+    await reopen(classId, '02-10', d('03-31'));
+    expect(await everywhere(reading)).toEqual(all(3000));
+
+    await q('delete from invoices where org_id = $1', [ctx.orgId]);
+    await q('update billing_periods set start_date = $2, end_date = $3 where id = $1', [
+      fx.period,
+      d('02-01'),
+      d('02-28'),
+    ]);
+    try {
+      const feb = await send('POST', '/api/enrollments/proration-preview', {
+        billingPeriodId: fx.period,
+        effectiveFrom: FROM,
+        classId,
+        agreedAmount: 3000,
+      });
+      expect(feb.body['amount']).toBe(2036);
+    } finally {
+      await q('update billing_periods set start_date = $2, end_date = $3 where id = $1', [
+        fx.period,
+        JAN.start,
+        JAN.end,
+      ]);
+    }
+  });
+
   it('只往後延（1/30 → 3/31）：分母照現在的，1 月全收、1/15 加入＝17÷31', async () => {
     const classId = await klass({ end: d('03-31') });
     await q(
@@ -469,5 +501,17 @@ run('按天折算看班的起訖日（#3501）', () => {
       expect(await endOf(classId)).toBe(next);
     }
     expect((await put(classId, d('03-31'))).status).toBe(400);
+  });
+
+  it('還沒開始的班：結束日改早、補填都照收（開班設定）；這次順便把開始日改到以後，不會繞過已開始的', async () => {
+    const put = (id: string, body: object) => send('PUT', `/api/classes/${id}`, body);
+    const future = await klass({ start: d('01-15'), end: d('03-31') });
+    expect((await put(future, { endDate: d('02-28') })).status).toBe(200);
+    expect((await put(future, { endDate: null })).status).toBe(200);
+    expect((await put(future, { endDate: d('02-20') })).status).toBe(200);
+
+    const started = await klass({ start: `${Y - 1}-01-01`, end: d('03-31') });
+    const sneaky = { startDate: d('01-15'), endDate: d('02-28') };
+    expect((await put(started, sneaky)).status).toBe(400);
   });
 });

@@ -31,8 +31,8 @@ export interface ClassDays {
   readonly end: string | null;
   /** 收班之前的結束日：分母算到這天 */
   readonly originalEnd: string | null;
-  /** 收掉又重開、中間停的那幾段：留在分母、不收。不重疊 */
-  readonly closed: readonly DateRange[];
+  /** 收掉又重開、中間停的那幾段，不收、不重疊。`planned`＝本來就排到那天，不是臨時收掉 */
+  readonly closed: readonly (DateRange & { readonly planned: boolean })[];
 }
 
 /**
@@ -83,7 +83,10 @@ export function prorateByDays(
 ): { amount: number; note: string | null } {
   const first = latest(period.start, cls?.start);
   const last = earliest(period.end, cls?.originalEnd);
-  const totalDays = days(first, last);
+  // 停的那段留在分母；只有本來就排到那天、結束日又在這期裡的，分母也不算（那期照原價）
+  const closed = cls?.closed ?? [];
+  const planned = closed.filter((r) => r.planned && r.start > first);
+  const totalDays = days(first, last) - daysWithin(planned, first, last);
   const from = latest(first, active.from);
   const to = earliest(last, active.to, cls?.end);
 
@@ -92,7 +95,7 @@ export function prorateByDays(
     return { amount: 0, note: null };
   }
 
-  const activeDays = days(from, to) - daysWithin(cls?.closed ?? [], from, to);
+  const activeDays = days(from, to) - daysWithin(closed, from, to);
   if (activeDays >= totalDays) {
     return { amount: fullAmount, note: null };
   }

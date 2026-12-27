@@ -3,7 +3,8 @@
  *
  * `originalEnd`（分母的尾端）＝現在的結束日，跟「真的有取消課的收班」之前的結束日，取最晚的；有一個沒設就是沒有尾端。
  * 沒取消課的（原本沒設、補填結束日）本來就排到那天，不算收班。跟按堂同一個道理：收班取消的堂留在分母。
- * `closed`＝收掉又重開、中間停的那段（收班隔天～重開前一天）：留在分母、不收（擁有者 12-26）。
+ * `closed`＝收掉又重開、中間停的那段（收班隔天～重開前一天），不收（擁有者 12-26）。`planned`＝那段裡沒有一次收班取消過課，
+ * 本來就排到那天：結束日所在的那一期照原價（計畫席 12-27），怎麼算見 `prorateByDays`。
  */
 import type { Queryable } from './identity-sql';
 import { CLASS_END_RUN_ID_SQL } from './period-sessions';
@@ -16,25 +17,29 @@ export async function classDays(
   if (input.classIds.length === 0) return new Map();
   const { rows } = await db.query(
     `select c.id, c.start_date::text as start, c.end_date::text as end,
-            (case when c.end_date is null or cut.open then null
-                  else greatest(c.end_date, cut.latest) end)::text as original_end,
-            coalesce(gap.closed, '[]'::json) as closed
+            (case when c.end_date is null or runs.open then null
+                  else greatest(c.end_date, runs.latest) end)::text as original_end,
+            coalesce(gaps.closed, '[]'::json) as closed
        from public.classes c
        cross join lateral (
-         select coalesce(bool_or(r.class_end_date_before is null), false) as open,
-                max(r.class_end_date_before) as latest
-           from public.class_end_runs r
-          where r.org_id = c.org_id and r.class_id = c.id
-            and r.id in (select ${CLASS_END_RUN_ID_SQL} from public.sessions s
-                          where s.class_id = c.id and s.status = 'cancelled')) cut
-       cross join lateral (
          -- 收兩次再重開的會重疊，先合併才不會扣兩次
-         select json_agg(json_build_object('start', lower(g), 'end', upper(g) - 1)) as closed
-           from (select unnest(range_agg(daterange(r.end_date + 1, d.reopened))) as g
+         select coalesce(bool_or(x.before is null) filter (where x.cut), false) as open,
+                max(x.before) filter (where x.cut) as latest,
+                coalesce(range_agg(x.gap) filter (where x.cut), '{}') as cut_gaps,
+                range_agg(x.gap) as all_gaps
+           from (select r.class_end_date_before as before,
+                        r.id in (select ${CLASS_END_RUN_ID_SQL} from public.sessions s
+                                  where s.class_id = c.id and s.status = 'cancelled') as cut,
+                        case when d.reopened > r.end_date
+                             then daterange(r.end_date + 1, d.reopened) end as gap
                    from public.class_end_runs r
                    cross join lateral (
                      select (r.reopened_at at time zone 'Asia/Taipei')::date as reopened) d
-                  where r.org_id = c.org_id and r.class_id = c.id and d.reopened > r.end_date) x) gap
+                  where r.org_id = c.org_id and r.class_id = c.id) x) runs
+       cross join lateral (
+         select json_agg(json_build_object('start', lower(g.r), 'end', upper(g.r) - 1,
+                                           'planned', not g.r && runs.cut_gaps)) as closed
+           from (select unnest(runs.all_gaps) as r) g) gaps
       where c.org_id = $1::uuid and c.id = any($2::uuid[])`,
     [input.orgId, [...input.classIds]],
   );
