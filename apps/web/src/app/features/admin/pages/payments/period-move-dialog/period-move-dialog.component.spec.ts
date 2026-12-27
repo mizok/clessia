@@ -102,6 +102,8 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
     expect(t.text('move-partial')).toContain('原本只收 6,000 元（整期 12,000 元）');
     t.click('改 1 位的學費');
     expect(t.text('move-done-partial')).toContain('小明：原本只收 6,000 元');
+    // 已經改好了，連結寫新的那期
+    expect(t.text('move-done-partial')).toContain('看 1–3 月的帳單');
     expect(t.el.querySelector('[data-testid="move-done-partial"] a')?.getAttribute('href')).toBe(
       '/admin/payments?invoice=inv1',
     );
@@ -127,7 +129,7 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
       }),
     ]);
     expect(t.el.querySelector('input[type=checkbox]')).toBeNull();
-    expect(t.text('move-blocked')).toContain('看1–3 月的帳單');
+    expect(t.text('move-blocked')).toContain('看 1–3 月的帳單');
     expect(t.el.querySelector('[data-testid="move-blocked"] a')?.getAttribute('href')).toBe(
       '/admin/payments?invoice=inv2',
     );
@@ -142,7 +144,7 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
     expect(all({ blocked: 'NO_BILLING_PERIOD', to: null })).toContain('1/5');
     // 這張還沒收錢：作廢這張就好，不必再回來改
     const mine = all({ blocked: 'TARGET_BILLED', otherInvoice: other });
-    expect(mine).toContain('看10–12 月的帳單');
+    expect(mine).toContain('看 10–12 月的帳單');
     expect(mine).not.toContain('再回來');
     expect(all({ blocked: 'TARGET_BILLED', paid: true, otherInvoice: other })).toContain(
       '兩期都收了錢',

@@ -24,11 +24,11 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 
 const monthDay = (date: string) => format(parseISO(date), 'M/d');
 
-/** 要先處理的那張帳單：新那期另外有一張還沒收錢的就是它，其餘是這張 */
+/** 要看的那張帳單：新那期另外有一張還沒收錢的就是它，其餘是這張（已經改好的寫新的那期） */
 export function invoiceToOpen(m: PeriodMove): { id: string; label: string } {
   return m.blocked === 'TARGET_BILLED' && m.paid && m.otherInvoice && !m.otherInvoice.paid
     ? { id: m.otherInvoice.id, label: m.to!.label }
-    : { id: m.invoiceId, label: m.from.label };
+    : { id: m.invoiceId, label: (m.blocked || !m.to ? m.from : m.to).label };
 }
 
 const VOID_STEPS = [
@@ -38,7 +38,7 @@ const VOID_STEPS = [
 
 /** 不能直接改的：先寫原因，再一步一步寫怎麼做（每一種都要有路，不然那位會一直被開帳跳過） */
 export function blockedReason(m: PeriodMove): { why: string; steps: string[] } {
-  const open = `按下面的「看${invoiceToOpen(m).label}的帳單」`;
+  const open = `按下面的「看 ${invoiceToOpen(m).label}的帳單」`;
   switch (m.blocked) {
     case 'NO_BILLING_PERIOD':
       return {

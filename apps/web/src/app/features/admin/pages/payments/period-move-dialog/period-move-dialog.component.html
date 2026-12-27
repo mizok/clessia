@@ -87,9 +87,7 @@
                     @if (m.waivedAmount > 0) {
                       <p class="m-0" data-testid="move-waived">
                         這張帳單先前少收了
-                        {{
-                          m.waivedAmount | number
-                        }}
+                        {{ m.waivedAmount | number }}
                         元，所以沒有先打勾。打勾：少收後的學費改到新的那期。不打勾：先不動，新的那期也先不開他的帳單
                       </p>
                     }
@@ -167,8 +165,8 @@
       [href]="'/admin/payments?invoice=' + open.id"
       target="_blank"
       rel="noopener"
-      [attr.aria-label]="'看' + m.studentName + open.label + '的帳單（新分頁）'"
-      >看{{ open.label }}的帳單（新分頁）</a
+      [attr.aria-label]="'看' + m.studentName + ' ' + open.label + '的帳單（新分頁）'"
+      >看 {{ open.label }}的帳單（新分頁）</a
     >
   </ng-template>
 
