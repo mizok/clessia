@@ -100,10 +100,12 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     button('決定不退')!.click();
     await settle();
     expect(text()).toContain('為什麼不退（必填，家長看不到）');
+    // 舉例不暗示會抵下期（不會自動抵）
+    expect(el().querySelector<HTMLInputElement>('#keep-note-i1')!.placeholder).toBe('例：家長說不用退');
     const confirm = button('確定不退')!;
     expect(confirm.disabled).toBe(true);
     const input = el().querySelector<HTMLInputElement>('#keep-note-i1')!;
-    input.value = '家長說留著抵下個月';
+    input.value = '家長說不用退';
     input.dispatchEvent(new Event('input'));
     await settle();
     expect(button('確定不退')!.disabled).toBe(false);
@@ -112,7 +114,7 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     button('確定不退')!.click();
     await settle();
     expect(service.keepOverpaid).toHaveBeenCalledWith('i1', {
-      note: '家長說留著抵下個月',
+      note: '家長說不用退',
       expected: { total: 1600, netPaid: 2000 },
     });
     expect(text()).toContain('沒有多繳要退的帳單');

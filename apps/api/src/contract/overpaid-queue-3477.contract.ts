@@ -225,12 +225,12 @@ run('待退清單（#3477 PR2）', () => {
       status: 400,
     });
     expect(
-      await keep(id, { note: '家長說留著抵下個月', expected: { total: 1000, netPaid: 1400 } }),
+      await keep(id, { note: '家長說不用退', expected: { total: 1000, netPaid: 1400 } }),
     ).toMatchObject({ status: 409, body: { code: 'STALE' } });
     expect((await queue()).map((r: any) => r.invoiceId)).toEqual([id]);
 
     const kept = await keep(id, {
-      note: '家長說留著抵下個月',
+      note: '家長說不用退',
       expected: { total: 1000, netPaid: 1500 },
     });
     expect(kept.status).toBe(201);
@@ -248,7 +248,7 @@ run('待退清單（#3477 PR2）', () => {
       {
         reason: 'keep_overpaid',
         amount: 500,
-        note: '家長說留著抵下個月',
+        note: '家長說不用退',
         payment_id: null,
         receipt_no: null,
         proof: null,
@@ -270,7 +270,7 @@ run('待退清單（#3477 PR2）', () => {
   it('決定不退之後又多繳（多繳金額變了）：回到清單，可退的是現在的數字', async () => {
     const id = await bill([[1000, fx.math_e]]);
     await pay(id, 1500);
-    const kept = await keep(id, { note: '留著抵學費', expected: { total: 1000, netPaid: 1500 } });
+    const kept = await keep(id, { note: '家長說不用退', expected: { total: 1000, netPaid: 1500 } });
     expect(kept.status).toBe(201);
     expect(await queue()).toEqual([]);
     await pay(id, 200);
@@ -312,7 +312,7 @@ run('待退清單（#3477 PR2）', () => {
     const before = await read();
     expect(before.invoice).toMatchObject({ total: 1000, netPaid: 1500 });
     expect(
-      (await keep(id, { note: '留著抵學費', expected: { total: 1000, netPaid: 1500 } })).status,
+      (await keep(id, { note: '家長說不用退', expected: { total: 1000, netPaid: 1500 } })).status,
     ).toBe(201);
     expect(await read()).toEqual(before);
   });
@@ -335,7 +335,7 @@ run('待退清單（#3477 PR2）', () => {
       id,
       fx.art_e,
     ]);
-    const kept = await keep(id, { note: '下期抵', expected: { total: 600, netPaid: 1000 } });
+    const kept = await keep(id, { note: '家長說不用退', expected: { total: 600, netPaid: 1000 } });
     expect(kept.status).toBe(201);
     const earlier = refunded.body.actionId as string;
     expect((await options(id)).actions.find((a: any) => a.id === earlier).block).toBeNull();

@@ -60,7 +60,7 @@
                 maxlength="200"
                 class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900"
                 [id]="'keep-note-' + row.invoiceId"
-                placeholder="例：家長說留著抵下個月"
+                placeholder="例：家長說不用退"
                 [ngModel]="note()"
                 (ngModelChange)="note.set($event)"
               />
