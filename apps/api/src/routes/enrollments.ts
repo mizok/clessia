@@ -41,6 +41,7 @@ import {
   getCampusScope,
   type CampusScope,
 } from '../lib/campus-scope';
+import { setEnrollmentEnd } from '../lib/class-end';
 import { logAudit } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -76,6 +77,9 @@ import {
   CLASS_INACTIVE_ERROR,
   classEndedError,
   currentEnrollmentOr,
+  orEndedWithClass,
+  statusBeforeClassEnd,
+  WITH_CLASS_EMBED,
 } from '../lib/session-roster';
 
 // ============================================================
@@ -123,6 +127,8 @@ const EnrollmentSchema = z
     statusReason: z.string().nullable(),
     /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
     scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
+    /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
+    statusBeforeClassEnd: EnrollmentStatusSchema.nullable(),
     /** 停權過幾次就幾段，舊到新（R47，#3402）。`to`＝恢復那天，null＝沒恢復。只有列表給、只給有財務管理權限的人 */
     suspensions: z
       .array(
@@ -420,6 +426,7 @@ export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema>
     statusChangedAt: row.status_changed_at ?? null,
     statusReason: row.status_reason ?? null,
     scheduledWithdrawal: openWithdrawalPlan(row),
+    statusBeforeClassEnd: statusBeforeClassEnd(row),
     createdBy: row.created_by ?? null,
     createdByName: row.creator?.name ?? null,
     createdAt: row.created_at,
@@ -590,6 +597,11 @@ app.openapi(
           .enum(['true', 'false'])
           .optional()
           .transform((value) => value === 'true'),
+        /** 配 `status`：跟著班結束的照結束前的狀態算（#3476）。「還沒開單」用，班結束了學費還是要開 */
+        includeEnded: z
+          .enum(['true', 'false'])
+          .optional()
+          .transform((value) => value === 'true'),
         page: z.coerce.number().int().min(1).default(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).default(20).optional(),
       }),
@@ -619,6 +631,7 @@ app.openapi(
       sort,
       hasInvoice,
       current,
+      includeEnded,
       page = 1,
       pageSize = 20,
     } = c.req.valid('query');
@@ -653,9 +666,12 @@ app.openapi(
       classId,
       studentId,
       studentName,
-      status,
+      status: includeEnded ? undefined : status,
       feeTemplateId,
     });
+    if (includeEnded && status) {
+      query = query.eq('enrollment_end_snapshots.status', status).or(orEndedWithClass(status));
+    }
 
     // `true` 的過濾由 select 裡的 `!inner` 完成；`false` 要再下這一條
     // 兩個方向都先把作廢單的明細篩掉（#898）—— 作廢 = 收費項回到未開帳
@@ -1007,7 +1023,7 @@ app.openapi(
  * schedules 給 classSchedule（#1314 SD1）
  */
 const ENROLLMENT_ROW =
-  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name), enrollment_withdrawal_plans(last_day, reason, ended_at)' as const;
+  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name), enrollment_withdrawal_plans(last_day, reason, ended_at), enrollment_end_snapshots(status)' as const;
 
 // PATCH /api/enrollments/:id
 app.openapi(
@@ -1029,6 +1045,10 @@ app.openapi(
         description: '帶了不收的欄位（開始日不能改，#3313；計費走 PUT /{id}/billing，#3373）',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
+      500: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: 'Server Error',
+      },
     },
   }),
   async (c) => {
@@ -1053,6 +1073,13 @@ app.openapi(
     const updates: Record<string, unknown> = {};
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
+
+    // 行政改了結束日，就不再是收班寫的那天：收班快照跟著刪，不然到期會被當成跟著班結束（#3476）
+    if (body.effectiveTo !== undefined) {
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+      await setEnrollmentEnd(pool, { orgId, id, effectiveTo: body.effectiveTo });
+    }
 
     const { data, error } = await supabase
       .from('enrollments')
@@ -2661,14 +2688,19 @@ app.openapi(
 
     const { data: sourceEnrollments, error: sourceEnrollmentsError } = await supabase
       .from('enrollments')
-      .select('student_id')
+      .select(`student_id, status, ${WITH_CLASS_EMBED}`)
       .eq('class_id', sourceClassId)
       .eq('org_id', orgId)
-      .in('status', statuses);
+      .in('status', [...new Set([...statuses, 'withdrawal'])]);
 
     if (sourceEnrollmentsError) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
 
-    const sourceRows = (sourceEnrollments ?? []) as Array<CopyFromClassStudentRow>;
+    // 跟著班結束的照結束前的狀態算（#3476）：上學期的班結束後才複製名單，不然全是退班
+    const sourceRows = (
+      (sourceEnrollments ?? []) as unknown as Array<
+        CopyFromClassStudentRow & Parameters<typeof statusBeforeClassEnd>[0]
+      >
+    ).filter((row) => (statuses as string[]).includes(statusBeforeClassEnd(row) ?? row.status));
     if (sourceRows.length === 0) {
       return c.json({ copied: 0, skipped: 0, invoicedTotal: 0 }, 200);
     }

@@ -85,9 +85,13 @@ export function suspensionText(s: NonNullable<Enrollment['suspensions']>[number]
   return `${shortDate(s.from)} 停權${end}${s.reason ? `：${s.reason}` : ''}`;
 }
 
-/** 「退班」pill 下的副行：A6 只有一種退班 pill，辦理退班與到期結束靠這行分 */
-export function leftNote(enrollment: EventFields): string {
-  return enrollment.status === 'withdrawal' ? '辦理退班' : '到期結束';
+/** 「退班」pill 下的副行：A6 只有一種退班 pill，辦理退班與到期結束（含跟著班結束的，#3476）靠這行分 */
+export function leftNote(
+  enrollment: EventFields & Pick<Enrollment, 'statusBeforeClassEnd'>,
+): string {
+  return enrollment.status === 'withdrawal' && !enrollment.statusBeforeClassEnd
+    ? '辦理退班'
+    : '到期結束';
 }
 
 export const EVENT_LABELS: Record<EnrollmentEventKind, string> = {

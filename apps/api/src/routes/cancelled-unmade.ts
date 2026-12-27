@@ -1,0 +1,396 @@
+import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
+
+import type { AppEnv } from '../index';
+import { afterActivated } from '../lib/after-activated';
+import { getCampusScope } from '../lib/campus-scope';
+import {
+  DecisionRejected,
+  invoiceMoney,
+  saveDecisionsInTx,
+  undecidedSessions,
+  type DecisionError,
+  type DecisionResult,
+} from '../lib/cancelled-unmade';
+import { getAuth } from '../lib/get-auth';
+import { hasPermission } from '../lib/permissions';
+import { withTx } from '../lib/pg-tx';
+import { classFeeLeft } from '../lib/session-waivers';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { DbUuidSchema } from '../lib/validation';
+import { logAudit } from '../utils/audit';
+import { waitUntilFrom } from '../lib/wait-until';
+
+/**
+ * 停課沒補課（#3472）：一堂停課沒排補課，月繳／期繳的學生這堂要決定退錢、不退。
+ *
+ * 權限（後端清單 5.11）：名單課務（manage_courses）或財務（manage_finance）都能看；
+ * 沒有財務權限的**不回任何金額欄位**（不是前端藏）。退錢、不退、改選只有財務。
+ * 排補課是課務的事，走既有的補課路由，不在這支。
+ *
+ * 改選：退錢那筆用帳單的撤回（POST /api/invoices/{id}/refunds/{actionId}/revoke，#3434 認得這個形狀）；
+ * 不退的用這支的 DELETE /keeps。
+ */
+const app = new OpenAPIHono<AppEnv>();
+
+const ErrorSchema = z
+  .object({ error: z.string(), code: z.string().optional() })
+  .openapi('CancelledUnmadeError');
+
+const perms = (c: Context<AppEnv>) => c.get('permissions') ?? [];
+const FORBIDDEN = { error: '沒有權限', code: 'FORBIDDEN' } as const;
+
+const RowSchema = z.object({
+  sessionId: z.string(),
+  classId: z.string(),
+  className: z.string(),
+  /** 停掉那堂現在的日期；名單照它由舊到新、同一天照班名（5.9） */
+  sessionDate: z.string(),
+  date: z.string(),
+  startTime: z.string(),
+  enrollmentId: z.string(),
+  studentId: z.string(),
+  studentName: z.string(),
+  billingMode: z.enum(['monthly', 'period']),
+  periodKey: z.string(),
+  periodLabel: z.string(),
+  invoiceId: z.string().nullable(),
+  source: z.enum(['cancel', 'class_end']),
+});
+
+const MoneySchema = z.object({
+  invoiceId: z.string(),
+  enrollmentId: z.string(),
+  /** 這張帳單上這位的學費（明細原價，分組「月繳 3,000 元」用） */
+  tuition: z.number(),
+  /** 還能退的上限（學費扣掉已經退的） */
+  left: z.number(),
+  total: z.number(),
+  netPaid: z.number(),
+});
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/',
+    tags: ['CancelledUnmade'],
+    summary: '還沒決定的（一堂一人一列；有財務權限才回金額）',
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.array(RowSchema),
+              /** 沒有財務權限＝不回這個 key（5.12） */
+              money: z.array(MoneySchema).optional(),
+              /** 停課退過、多繳還沒退給家長的（「還有 N 位的錢沒退」）；沒有財務權限＝不回這個 key */
+              owed: z
+                .array(
+                  z.object({ invoiceId: z.string(), studentName: z.string(), amount: z.number() }),
+                )
+                .optional(),
+            }),
+          },
+        },
+      },
+      403: { description: '沒有權限', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const p = perms(c);
+    const finance = hasPermission(p, 'manage_finance');
+    if (!finance && !hasPermission(p, 'manage_courses')) return c.json(FORBIDDEN, 403);
+    const orgId = c.get('orgId');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '查詢失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const campusIds = getCampusScope(c);
+    const rows = await undecidedSessions(pool, { orgId, campusIds });
+
+    const names = await namesOf(pool, orgId, rows);
+    const data = rows.map((r) => ({
+      ...r,
+      className: names.classes.get(r.classId) ?? '',
+      studentName: names.students.get(r.studentId) ?? '',
+    }));
+    data.sort(
+      (a, b) =>
+        a.sessionDate.localeCompare(b.sessionDate) ||
+        a.className.localeCompare(b.className, 'zh-Hant') ||
+        a.startTime.localeCompare(b.startTime),
+    );
+    if (!finance) return c.json({ data }, 200);
+
+    const pairs = [
+      ...new Map(
+        rows.flatMap((r) =>
+          r.invoiceId ? [[`${r.invoiceId}|${r.enrollmentId}`, r] as const] : [],
+        ),
+      ).values(),
+    ];
+    const heads = await invoiceMoney(
+      pool,
+      orgId,
+      pairs.map((r) => r.invoiceId!),
+    );
+    const { rows: fees } = await pool.query<{
+      invoice_id: string;
+      enrollment_id: string;
+      n: number;
+    }>(
+      `select invoice_id, enrollment_id, sum(amount)::int as n from public.invoice_items
+        where invoice_id = any($1::uuid[]) and type = 'tuition' group by invoice_id, enrollment_id`,
+      [pairs.map((r) => r.invoiceId!)],
+    );
+    const money = [];
+    for (const r of pairs) {
+      const h = heads.get(r.invoiceId!)!;
+      money.push({
+        invoiceId: r.invoiceId!,
+        enrollmentId: r.enrollmentId,
+        tuition:
+          fees.find((f) => f.invoice_id === r.invoiceId && f.enrollment_id === r.enrollmentId)?.n ??
+          0,
+        left: await classFeeLeft(pool, {
+          orgId,
+          invoiceId: r.invoiceId!,
+          enrollmentId: r.enrollmentId,
+        }),
+        total: h.total,
+        netPaid: h.netPaid,
+      });
+    }
+    return c.json({ data, money, owed: await owedRefunds(pool, orgId, campusIds) }, 200);
+  },
+);
+
+const DecisionBody = z.discriminatedUnion('choice', [
+  z.object({
+    choice: z.literal('refund'),
+    reason: z.string().trim().min(1).max(500),
+    rows: z
+      .array(
+        z.object({
+          enrollmentId: DbUuidSchema,
+          invoiceId: DbUuidSchema,
+          sessionIds: z.array(DbUuidSchema).min(1),
+          amount: z.number().int().positive(),
+          /** 畫面上看到的應收、已繳：送出時不同就 409 */
+          expected: z.object({ total: z.number().int(), netPaid: z.number().int() }),
+        }),
+      )
+      .min(1),
+  }),
+  z.object({
+    choice: z.literal('keep'),
+    /** 不退的原因：自由文字、必填（擁有者：「不退的原因不用有選項」） */
+    reason: z.string().trim().min(1).max(500),
+    rows: z
+      .array(z.object({ enrollmentId: DbUuidSchema, sessionIds: z.array(DbUuidSchema).min(1) }))
+      .min(1),
+  }),
+]);
+
+const DECISION_MESSAGE: Record<DecisionError['code'], { status: 400 | 409; error: string }> = {
+  STALE: { status: 409, error: '有人剛處理過其中幾位，請重新整理再存' },
+  MONEY_CHANGED: { status: 409, error: '帳單剛有人收款或改過，請重新整理再存' },
+  AMOUNT_EXCEEDS: { status: 400, error: '退的金額超過這期剩下的學費' },
+  AMOUNT_TOO_SMALL: { status: 400, error: '金額至少要跟勾的堂數一樣多（每堂至少 1 元）' },
+  NO_INVOICE: { status: 400, error: '帳單還沒開，開帳後才能填' },
+  WRONG_INVOICE: { status: 400, error: '這幾堂不在這張帳單上' },
+};
+
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/decisions',
+    tags: ['CancelledUnmade'],
+    summary: '存退錢（只減帳單，錢不會自動退）或不退（照收、要寫原因）；整批全存或全不存',
+    request: { body: { content: { 'application/json': { schema: DecisionBody } } } },
+    responses: {
+      201: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              /** 這幾堂還剩幾位沒決定 */
+              left: z.number(),
+            }),
+          },
+        },
+      },
+      400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      403: {
+        description: '沒有財務權限',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: { description: '資料變了', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    if (!hasPermission(perms(c), 'manage_finance')) return c.json(FORBIDDEN, 403);
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const body = c.req.valid('json');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const seen = new Set<string>();
+    for (const r of body.rows) {
+      for (const s of r.sessionIds) {
+        const k = `${r.enrollmentId}|${s}`;
+        if (seen.has(k)) return c.json({ error: '同一位同一堂送了兩次', code: 'DUPLICATE' }, 400);
+        seen.add(k);
+      }
+    }
+    let r: DecisionResult;
+    try {
+      r = await withTx(pool, (db) =>
+        saveDecisionsInTx(db, {
+          orgId,
+          userId,
+          today: getCurrentTaipeiDateString(),
+          campusIds: getCampusScope(c),
+          ...body,
+        }),
+      );
+    } catch (err) {
+      if (err instanceof DecisionRejected) {
+        const m = DECISION_MESSAGE[err.detail.code];
+        return c.json({ error: m.error, code: err.detail.code }, m.status);
+      }
+      console.error('[cancelled-unmade] save failed', err);
+      return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
+    }
+    for (const a of r.activated) {
+      await afterActivated(c, a.invoiceId, a, { via: 'refund', actionId: a.actionId });
+    }
+    logAudit(
+      c.get('supabase'),
+      {
+        orgId,
+        userId,
+        resourceType: 'enrollment',
+        resourceId: body.rows[0]!.enrollmentId,
+        action: body.choice === 'refund' ? 'cancelled_unmade_refund' : 'cancelled_unmade_keep',
+        details: { reason: body.reason, rows: body.rows },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json({ left: r.left }, 201);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: 'delete',
+    path: '/keeps',
+    tags: ['CancelledUnmade'],
+    summary: '改選：拿掉不退（照收）的決定，這幾堂回到還沒決定',
+    request: {
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              enrollmentId: DbUuidSchema,
+              sessionIds: z.array(DbUuidSchema).min(1),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: z.object({ removed: z.number() }) } },
+      },
+      403: {
+        description: '沒有財務權限',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '找不到', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    if (!hasPermission(perms(c), 'manage_finance')) return c.json(FORBIDDEN, 403);
+    const orgId = c.get('orgId');
+    const body = c.req.valid('json');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const campusIds = getCampusScope(c);
+    const { rowCount } = await pool.query(
+      `delete from public.session_waivers w
+        using public.enrollments e, public.classes cl
+        where w.org_id = $1 and w.enrollment_id = $2 and w.session_id = any($3::uuid[])
+          and w.source = 'class_cancel' and w.keep_reason is not null
+          and e.id = w.enrollment_id and cl.id = e.class_id
+          and ($4::uuid[] is null or cl.campus_id = any($4::uuid[]))`,
+      [orgId, body.enrollmentId, body.sessionIds, campusIds],
+    );
+    if (!rowCount) return c.json({ error: '找不到這幾堂不退的紀錄', code: 'NOT_FOUND' }, 404);
+    logAudit(
+      c.get('supabase'),
+      {
+        orgId,
+        userId: c.get('userId'),
+        resourceType: 'enrollment',
+        resourceId: body.enrollmentId,
+        action: 'cancelled_unmade_keep_undo',
+        details: { sessionIds: body.sessionIds },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json({ removed: rowCount }, 200);
+  },
+);
+
+async function namesOf(
+  db: { query: (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }> },
+  orgId: string,
+  rows: ReadonlyArray<{ classId: string; studentId: string }>,
+) {
+  const { rows: cs } = await db.query(
+    'select id, name from public.classes where org_id = $1 and id = any($2::uuid[])',
+    [orgId, [...new Set(rows.map((r) => r.classId))]],
+  );
+  const { rows: ss } = await db.query(
+    'select id, name from public.students where org_id = $1 and id = any($2::uuid[])',
+    [orgId, [...new Set(rows.map((r) => r.studentId))]],
+  );
+  const map = (xs: unknown[]) =>
+    new Map((xs as Array<{ id: string; name: string }>).map((x) => [x.id, x.name]));
+  return { classes: map(cs), students: map(ss) };
+}
+
+/** 停課退過（減了帳單）、現在多繳的：錢要財務到帳單退給家長 */
+async function owedRefunds(
+  db: { query: (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }> },
+  orgId: string,
+  campusIds: readonly string[] | null,
+) {
+  const { rows } = await db.query(
+    `select i.id as invoice_id, st.name as student_name, (x.net_paid - x.total)::int as amount
+       from public.invoices i
+       join public.students st on st.id = i.student_id
+       cross join lateral (
+         select coalesce((select sum(ii.amount) from public.invoice_items ii where ii.invoice_id = i.id), 0) as total,
+                coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
+                            from public.payment_records p where p.invoice_id = i.id), 0) as net_paid) x
+      where i.org_id = $1 and i.voided_at is null and x.net_paid > x.total
+        -- 分校範圍只看帳單自己的分校（#3458）
+        and ($2::uuid[] is null or i.campus_id = any($2::uuid[]))
+        and exists (select 1 from public.session_waivers w
+                     where w.invoice_id = i.id and w.source = 'class_cancel' and w.amount > 0)
+      order by st.name, i.id`,
+    [orgId, campusIds],
+  );
+  return (rows as Array<{ invoice_id: string; student_name: string; amount: number }>).map((r) => ({
+    invoiceId: r.invoice_id,
+    studentName: r.student_name,
+    amount: r.amount,
+  }));
+}
+
+export default app;

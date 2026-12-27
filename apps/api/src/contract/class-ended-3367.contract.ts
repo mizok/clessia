@@ -338,8 +338,12 @@ run('已結束的班不能再加學生（#3367）', () => {
         const studentId = await student();
         const before = await written();
         const off = await app.request(
-          `/api/classes/${classId}/toggle-active`,
-          { method: 'PATCH' },
+          `/api/classes/${classId}/end`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ deactivate: true }),
+          },
           env,
         );
         expect(off.status).toBe(200);
@@ -348,6 +352,90 @@ run('已結束的班不能再加學生（#3367）', () => {
         expect(await written()).toEqual(before);
       },
     );
+
+    describe('停用只能走「提前結束」（#3522）', () => {
+      const send = async (method: string, path: string, body?: object) => {
+        const res = await app.request(
+          `/api/classes/${path}`,
+          {
+            method,
+            headers: { 'content-type': 'application/json' },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          },
+          env,
+        );
+        return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+      };
+      const look = async (id: string) =>
+        (
+          await q<{ name: string; is_active: boolean }>(
+            'select name, is_active from classes where id = $1',
+            [id],
+          )
+        )[0]!;
+      const USE_END = {
+        status: 409,
+        body: { error: '要讓班提前結束，請用「提前結束」', code: 'CLASS_END_REQUIRED' },
+      };
+
+      it('編輯班級：開班中的送 isActive:false → 409、班名也沒存；恢復開班、已停用的再存照舊', async () => {
+        const open = await klass(null);
+        const was = await look(open);
+        expect(await send('PUT', open, { name: '改名', isActive: false })).toEqual(USE_END);
+        expect(await look(open)).toEqual(was);
+        expect((await send('PUT', open, { name: '改名', isActive: true })).status).toBe(200);
+        expect(await look(open)).toEqual({ name: '改名', is_active: true });
+
+        const off = await klass(null, fx.campus, false);
+        expect((await send('PUT', off, { name: '停用的班', isActive: false })).status).toBe(200);
+        expect(await look(off)).toEqual({ name: '停用的班', is_active: false });
+        expect((await send('PUT', off, { isActive: true })).status).toBe(200);
+        expect(await look(off)).toEqual({ name: '停用的班', is_active: true });
+      });
+
+      const plus = (n: number) => addDaysToDateString(today, n);
+      it('走提前結束以後，編輯視窗照新的結束日再存：收，不當成又改早', async () => {
+        const id = await klass(plus(60));
+        expect((await send('POST', `${id}/end`, { endDate: plus(10) })).status).toBe(200);
+        const again = { name: '收完改名', endDate: plus(10) };
+        expect((await send('PUT', id, again)).status).toBe(200);
+        expect((await look(id)).name).toBe('收完改名');
+      });
+
+      it('讀完之後、寫入之前有人改了結束日：409、什麼都不蓋', async () => {
+        const id = await klass(plus(60));
+        const was = await look(id);
+        const other = await pool!.connect();
+        try {
+          await other.query('begin');
+          await other.query('update classes set end_date = $2 where id = $1', [id, plus(5)]);
+          const saving = send('PUT', id, { name: '改名', endDate: plus(90) });
+          await vi.waitFor(async () =>
+            expect(
+              await q(
+                "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+              ),
+            ).not.toHaveLength(0),
+          );
+          await other.query('commit');
+          expect(await saving).toMatchObject({ status: 409, body: { code: 'CLASS_CHANGED' } });
+        } finally {
+          other.release();
+        }
+        expect(await look(id)).toEqual(was);
+        expect(await q('select end_date::text as e from classes where id = $1', [id])).toEqual([
+          { e: plus(5) },
+        ]);
+      });
+
+      it('切換：停用的班開得回來；開班中的 → 409、沒停用', async () => {
+        const id = await klass(null, fx.campus, false);
+        expect((await send('PATCH', `${id}/toggle-active`)).status).toBe(200);
+        expect((await look(id)).is_active).toBe(true);
+        expect(await send('PATCH', `${id}/toggle-active`)).toEqual(USE_END);
+        expect((await look(id)).is_active).toBe(true);
+      });
+    });
 
     it('停用又已結束：說哪天結束；範圍外照樣 404', async () => {
       const studentId = await student();

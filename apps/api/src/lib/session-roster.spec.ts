@@ -9,6 +9,7 @@ import {
   isPastClassEnd,
   pauseOn,
   rosterStateOf,
+  statusBeforeClassEnd,
   toEnrollmentRange,
   type EnrollmentPause,
   tallyAttendance,
@@ -19,6 +20,30 @@ const enrollment = (classId: string, from: string, to: string | null) => ({
   effectiveFrom: from,
   effectiveTo: to,
   pauses: [] as EnrollmentPause[],
+});
+
+describe('statusBeforeClassEnd', () => {
+  const was = (status: string, snapshot?: string) =>
+    statusBeforeClassEnd({
+      status,
+      enrollment_end_snapshots: snapshot ? { status: snapshot } : null,
+    });
+
+  it('跟著班結束的回結束前的狀態', () => {
+    expect([was('withdrawal', 'active'), was('withdrawal', 'suspended')]).toEqual([
+      'active',
+      'suspended',
+    ]);
+  });
+
+  it('自己退班的、收班前就辦了退班的、還沒退班的（待繳費也有快照）都是 null', () => {
+    expect([
+      was('withdrawal'),
+      was('withdrawal', 'withdrawal'),
+      was('pending_payment', 'pending_payment'),
+      was('active', 'active'),
+    ]).toEqual([null, null, null, null]);
+  });
 });
 
 describe('countEnrolledOn', () => {

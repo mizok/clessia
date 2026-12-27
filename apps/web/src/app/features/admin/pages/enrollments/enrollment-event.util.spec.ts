@@ -145,5 +145,14 @@ describe('leftNote', () => {
     expect(
       leftNote({ status: 'active', effectiveFrom: '2026-08-01', effectiveTo: '2026-09-01' }),
     ).toBe('到期結束');
+    // 跟著班結束的狀態也是退班，但沒有人辦過退班（#3476）
+    expect(
+      leftNote({
+        status: 'withdrawal',
+        effectiveFrom: '2026-08-01',
+        effectiveTo: '2026-09-01',
+        statusBeforeClassEnd: 'active',
+      }),
+    ).toBe('到期結束');
   });
 });

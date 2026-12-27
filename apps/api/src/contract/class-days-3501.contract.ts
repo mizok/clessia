@@ -863,7 +863,7 @@ run('按天折算看班的起訖日（#3501）', () => {
         await q<{ e: string | null }>('select end_date::text as e from classes where id = $1', [id])
       )[0]!.e;
     expect(await put(classId, d('01-20'))).toMatchObject({
-      status: 400,
+      status: 409,
       body: { code: 'CLASS_END_REQUIRED' },
     });
     expect(await endOf(classId)).toBe(d('01-30'));
@@ -871,7 +871,7 @@ run('按天折算看班的起訖日（#3501）', () => {
       expect((await put(classId, next)).status).toBe(200);
       expect(await endOf(classId)).toBe(next);
     }
-    expect((await put(classId, d('03-31'))).status).toBe(400);
+    expect((await put(classId, d('03-31'))).status).toBe(409);
   });
 
   it('還沒開始的班：結束日改早、補填都照收（開班設定）；這次順便把開始日改到以後，不會繞過已開始的', async () => {
@@ -883,6 +883,6 @@ run('按天折算看班的起訖日（#3501）', () => {
 
     const started = await klass({ start: `${Y - 1}-01-01`, end: d('03-31') });
     const sneaky = { startDate: d('01-15'), endDate: d('02-28') };
-    expect((await put(started, sneaky)).status).toBe(400);
+    expect((await put(started, sneaky)).status).toBe(409);
   });
 });
