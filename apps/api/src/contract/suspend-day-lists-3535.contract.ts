@@ -167,7 +167,7 @@ run('#3535 停權當天的考試名單與聯絡簿', () => {
         'expectedCount'
       ],
       考試彙總: inList((await call('admin', `/api/scores/exams?${range}`))['data'], 'examId'),
-      總覽待登: (await call('admin', `/api/scores/overview?campusId=${f.campus}`))['summary'][
+      總覽待登: (await call('admin', `/api/scores/overview?campusId=${f.campus}`))['exams'][
         'pendingCount'
       ],
     };
