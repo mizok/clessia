@@ -1095,7 +1095,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     });
   });
 
-  it('補收：停課退的、退班不收的不能在這裡補收', async () => {
+  it('補收：停課退的不能在這裡補收；退班時少收的可以（#3477 每一種都要能改回來）', async () => {
     const fx = await setup({ paid: 0, present: 0 });
     const item = await one(
       `insert into invoice_items (invoice_id, enrollment_id, type, amount, note, waiver_role)
@@ -1116,11 +1116,12 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       status: 'blocked',
       block: 'class-cancel',
     });
-    expect(await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!])).toEqual({
-      status: 'blocked',
-      block: 'withdrawn',
-    });
     expect((await state(fx.invoice)).total).toBe(2250);
+    expect(await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!])).toEqual({
+      status: 'done',
+      amount: 375,
+    });
+    expect((await state(fx.invoice)).total).toBe(2625);
   });
 
   it('作廢重開：退過的教材在新單仍不能再退；重開改到 0 元轉正式', async () => {

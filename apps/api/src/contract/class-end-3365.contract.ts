@@ -482,6 +482,35 @@ run('班級提前結束／停用（R29，#3365）', () => {
     });
   });
 
+  it('等繳費的申請：狀態真的改成退班的才取消；結束日在未來、待繳費的不動（#3477 契約 9）', async () => {
+    const req = (student: string, enrollment: string) =>
+      one(
+        `insert into enrollment_requests (org_id, student_id, class_id, status, enrollment_id, requested_by)
+         values ($1, $2, $3, 'awaiting_payment', $4, $5)`,
+        [ctx.orgId, student, klass, enrollment, ctx.userId],
+      );
+    // 自己一個班：收班會改班的結束日，不能動到別則共用的班
+    const klass = await one(
+      'insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, $4, $5)',
+      [ctx.orgId, fx.campus, fx.course, '申請收班', plus(60)],
+    );
+    const ren = await newKid('壬');
+    const active = await req(ren, await enroll(klass, ren, 'active'));
+    const gui = await newKid('癸');
+    const pending = await req(gui, await enroll(klass, gui, 'pending_payment'));
+    const statuses = async () =>
+      (
+        await q<{ status: string }>(
+          'select status::text from enrollment_requests where id = any($1) order by id = $2 desc',
+          [[active, pending], active],
+        )
+      ).map((r) => r.status);
+    expect((await post(klass, { endDate: plus(10) })).status).toBe(200);
+    expect(await statuses()).toEqual(['awaiting_payment', 'awaiting_payment']);
+    expect((await post(klass, { deactivate: true })).status).toBe(200);
+    expect(await statuses()).toEqual(['cancelled', 'awaiting_payment']);
+  });
+
   it('停用＝今天結束：今天還沒開始的課取消、已開始的留著；在籍改退班，班級停用', async () => {
     const started = await addSession(fx.d, plus(0), '00:00');
     const later = await addSession(fx.d, plus(0), '23:59');

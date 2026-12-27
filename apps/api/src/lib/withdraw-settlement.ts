@@ -369,6 +369,8 @@ async function readInvoices(
   }
   const consumed = await consumedByItem(db, input, enrollment, lastDay, lastDayUntil);
   const invoices: PlannedInvoice[] = [];
+  // 同一堂只能記一次不收（DB unique）：同一期開了兩張的，那幾堂算在先列的那張，後面那張只寫負明細
+  const taken = new Set<string>();
   for (const [id, items] of byInvoice) {
     // 只有這班的帳單，折扣／補收是跟著這班開的，算這班的（同移除 `planInvoices`）
     const shared = items.some((i) => i.enrollment_id !== enrollmentId && i.type !== 'adjustment');
@@ -391,8 +393,19 @@ async function readInvoices(
     const first = fees[0]!;
     const later =
       first.type === 'tuition'
-        ? await laterSessionsOf(db, input, enrollment, id, lastDay, lastDayUntil)
+        ? (
+            await laterSessionsOf(
+              db,
+              input,
+              id,
+              // 這張涵蓋到哪天：同 tuitionUsage（預定期間開的只到那天）
+              first.billed_to ?? earliest(enrollment.original_to, first.billed_run_end),
+              lastDay,
+              lastDayUntil,
+            )
+          ).filter((s) => !taken.has(s))
         : [];
+    for (const s of later) taken.add(s);
     invoices.push({
       id,
       invoiceNo: first.invoice_no,
@@ -413,13 +426,13 @@ async function readInvoices(
 
 /**
  * 這張帳單那一期、最後上課日之後還能免的堂（沒停課、沒被收班取消、還沒有不收紀錄的）：少收平均記到這幾堂。
- * 結束日用原本的（預定退班期間報名的結束日是預定那天，之後的堂一樣要列）。堂數制沒有「這期的堂」，回空。
+ * 結束日用這張涵蓋到的那天（預定退班期間報名的結束日是預定那天，預定前開的照原本的結束日、之後的堂一樣要列）。堂數制沒有「這期的堂」，回空。
  */
 async function laterSessionsOf(
   db: Queryable,
   input: PlanInput,
-  enrollment: EnrollmentRow,
   invoiceId: string,
+  to: string | null,
   lastDay: string,
   lastDayUntil: string | null,
 ): Promise<string[]> {
@@ -428,7 +441,7 @@ async function laterSessionsOf(
     invoiceId,
     enrollmentId: input.enrollmentId,
     now: new Date(),
-    effectiveTo: enrollment.original_to,
+    effectiveTo: to,
   });
   if (typeof sessions === 'string') return [];
   return sessions
@@ -438,7 +451,9 @@ async function laterSessionsOf(
         s.state !== 'cancelled' &&
         s.state !== 'class_ended' &&
         (s.date > lastDay ||
-          (s.date === lastDay && lastDayUntil !== null && s.startTime.slice(0, 5) >= lastDayUntil)),
+          (s.date === lastDay &&
+            lastDayUntil !== null &&
+            s.startTime.slice(0, 5) >= lastDayUntil.slice(0, 5))),
     )
     .map((s) => s.id);
 }
@@ -446,6 +461,7 @@ async function laterSessionsOf(
 /**
  * 最後上課日那期（含之前）這筆報名還沒開學費的月（月繳）或期（期繳）：退班時當場開（#3478、#3477 (b)）。
  * 「開過」跟整批開帳同一個判準（`alreadyBilledViaSql`）；到最後上課日一堂應上的課都沒有的不列。堂數制沒有期，不列。
+ * ponytail: 數堂只看這班的課沒停課，不扣停權、請假；要更細再接 ENROLLED_ON_SESSION_SQL。
  */
 async function readUnbilled(
   db: Queryable,
@@ -497,6 +513,16 @@ async function readUnbilled(
       billingPeriodId: c.billingPeriodId,
     });
     if (billed.size > 0) continue;
+    // 那段一堂應上的課都沒有就不列（#3477 (b)）；按天折算或還沒排課時 tuitionUsage 會改算天數，所以另外數堂
+    const { rows: had } = await db.query(
+      `select 1 from public.sessions s
+        where s.org_id = $1::uuid and s.status <> 'cancelled'
+          and s.class_id = (select class_id from public.enrollments where id = $2::uuid)
+          and s.session_date between greatest($3::date, $5::date) and least($4::date, $6::date)
+        limit 1`,
+      [orgId, enrollmentId, c.start, c.end, enrollment.billable_from, lastDay],
+    );
+    if (had.length === 0) continue;
     const usage = await tuitionUsage(
       db,
       input,

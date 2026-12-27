@@ -789,6 +789,8 @@ run('退班結算（#3300）', () => {
         const months: string[] = [];
         for (let m = `${ago(60).slice(0, 7)}-01`; m <= day;) {
           months.push(m);
+          // 每個月排一堂（報名那天以前的不算）；沒有課的月不列，另外一則測
+          await mark(fx.math, m < ago(60) ? ago(60) : m, 'present');
           const next = new Date(`${m}T00:00:00Z`);
           next.setUTCMonth(next.getUTCMonth() + 1);
           m = next.toISOString().slice(0, 10);
@@ -851,6 +853,14 @@ run('退班結算（#3300）', () => {
     } finally {
       await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
     }
+  });
+
+  it('還沒開帳、那個月一堂課都沒有：不列', async () => {
+    const first = `${day.slice(0, 7)}-01`;
+    const e = await enroll(fx.math, first, 'active', 'monthly');
+    expect((await quote(e)).data.unbilled).toEqual([]);
+    await mark(fx.math, first, 'present');
+    expect((await quote(e)).data.unbilled).toMatchObject([{ periodMonth: first }]);
   });
 
   it('同一張帳單 A 班少收、讓 B 班付清：B 轉正式、申請完成，「報名已完成」只發一次', async () => {
