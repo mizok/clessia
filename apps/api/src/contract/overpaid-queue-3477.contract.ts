@@ -290,6 +290,30 @@ run('待退清單（#3477 PR2）', () => {
     expect(await revoke(id, kept.body.actionId)).toMatchObject({ status: 200 });
   });
 
+  it('決定不退之後直接退掉、又多繳同樣的金額：舊的決定不算數，回到清單、可以重記（主審核席 #3579）', async () => {
+    const id = await bill([[1000, fx.math_e]]);
+    await pay(id, 1500);
+    const kept = await keep(id, { note: '家長說不用退', expected: { total: 1000, netPaid: 1500 } });
+    expect(kept.status).toBe(201);
+    // 家長改口：沒先撤回，直接退 500
+    expect(
+      (
+        await send(`/api/invoices/${id}/refunds`, 'POST', {
+          reason: 'overpaid',
+          method: 'cash',
+          expected: { total: 1000, netPaid: 1500 },
+        })
+      ).status,
+    ).toBe(201);
+    expect(await queue()).toEqual([]);
+    // 又多繳 500：跟舊的決定同額，也要回到清單
+    await pay(id, 500);
+    expect(await queue()).toEqual([expect.objectContaining({ invoiceId: id, overpaid: 500 })]);
+    const again = await keep(id, { note: '這次也不退', expected: { total: 1000, netPaid: 1500 } });
+    expect(again.status).toBe(201);
+    expect(await queue()).toEqual([]);
+  });
+
   it('不算錢：記了決定不退，帳單的應繳已繳、退費證明、營收報表都不變', async () => {
     const id = await bill([[1000, fx.math_e]]);
     await pay(id, 1500);

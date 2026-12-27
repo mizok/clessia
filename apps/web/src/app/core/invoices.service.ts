@@ -676,7 +676,6 @@ export class InvoicesService {
     return this.http.post<RecordPaymentsBatchResult>(`${this.endpoint}/payments/batch`, input);
   }
 
-  /** 家長回報已轉帳、等確認的未繳清帳單張數（R5-7 待處理列）：同一支列表，只取 `meta.total` */
   /** 待退清單；待辦列的數字就是這支的筆數（同一支查詢） */
   overpaidQueue(campusId?: string): Observable<OverpaidRow[]> {
     return this.http
@@ -694,6 +693,7 @@ export class InvoicesService {
     return this.http.post<{ actionId: string }>(`${this.endpoint}/${id}/keep-overpaid`, input);
   }
 
+  /** 家長回報已轉帳、等確認的未繳清帳單張數（R5-7 待處理列）：同一支列表，只取 `meta.total` */
   countReported(campusId?: string): Observable<number> {
     return this.list({ reported: true, campusId, pageSize: 1 }).pipe(map((res) => res.meta.total));
   }
