@@ -237,6 +237,8 @@ const BASE = `
           where s.org_id = $1::uuid and s.class_id = $2::uuid and s.session_date = $4::date
             and (cls.campus_id = m.campus_id or m.campus_id not in (${LEAVING_CAMPUSES}))
             and s.status <> 'cancelled' and s.id not in (select id from target_sessions)
+            -- 沒排他的補課不算有課（#3471）
+            and (s.attendee_ids is null or m.student_id = any(s.attendee_ids))
             -- 停權中的那堂不會來，不算有課（看下課時刻）；還沒繳費的人會來，只看停權那幾段
             and not exists (
               select 1 from public.enrollments e

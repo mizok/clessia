@@ -1,9 +1,10 @@
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ensureAttendanceSessionEvents } from '../lib/attendance-session-events';
 import { undecidedSessions } from '../lib/cancelled-unmade';
 import { createChildDb } from '../lib/child-db';
+import { previewClassEnd } from '../lib/class-end';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { loadLeaveStreaks } from '../lib/leave-streak';
 import { hasOtherClassSql } from '../lib/meal-other-class-sql';
@@ -19,6 +20,7 @@ import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { withdrawalSessions } from '../lib/withdraw-enrollment';
+import { planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -852,5 +854,167 @@ run('#3471 補課名單：各呼叫端', () => {
       await q("update enrollments set status = 'active' where id = $1", [e]);
       await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
     }
+  });
+
+  /** 同分校另開一班，小華小明都報名；整段在一筆交易裡，驗完 ROLLBACK，不留資料 */
+  const inOtherClass = async (
+    from: string,
+    check: (c: {
+      db: PoolClient;
+      id: string;
+      enrollment: Record<string, string>;
+      insert: (table: string, row: Record<string, unknown>) => Promise<string>;
+      session: (date: string, over?: Record<string, unknown>) => Promise<string>;
+    }) => Promise<void>,
+  ) => {
+    const db = await pool!.connect();
+    const insert = async (table: string, row: Record<string, unknown>) => {
+      const keys = Object.keys(row);
+      const { rows } = await db.query(
+        `insert into ${table} (${keys.join(', ')})
+         values (${keys.map((_, n) => `$${n + 1}`).join(', ')}) returning id`,
+        Object.values(row),
+      );
+      return (rows[0] as { id: string }).id;
+    };
+    try {
+      await db.query('BEGIN');
+      const { rows } = await db.query('select course_id from classes where id = $1', [classId]);
+      const id = await insert('classes', {
+        org_id: ctx.orgId,
+        campus_id: campusId,
+        course_id: (rows[0] as { course_id: string }).course_id,
+        name: '另一班',
+      });
+      const enrollment: Record<string, string> = {};
+      for (const student of [hua, ming]) {
+        enrollment[student] = await insert('enrollments', {
+          org_id: ctx.orgId,
+          class_id: id,
+          student_id: student,
+          status: 'active',
+          billing_mode: 'monthly',
+          agreed_amount: 3000,
+          effective_from: from,
+          created_at: `${from}T00:00:00+08:00`,
+        });
+      }
+      const session = (date: string, over: Record<string, unknown> = {}) =>
+        insert('sessions', {
+          org_id: ctx.orgId,
+          class_id: id,
+          session_date: date,
+          start_time: '18:00',
+          end_time: '19:00',
+          status: 'scheduled',
+          assignment_status: 'unassigned',
+          ...over,
+        });
+      await check({ db, id, enrollment, insert, session });
+    } finally {
+      await db.query('ROLLBACK');
+      db.release();
+    }
+  };
+
+  it('退班結算：開帳後被收班取消、重開後補課沒排小明，那堂還是原本要付的（3／4＝2,250）', async () => {
+    const month = addDaysToDateString(today, -45).slice(0, 7);
+    const at = (d: string) => `${month}-${d}`;
+    await inOtherClass(at('01'), async (c) => {
+      for (const d of ['06', '13', '20']) await c.session(at(d));
+      const ending = await c.insert('class_end_runs', {
+        org_id: ctx.orgId,
+        class_id: c.id,
+        end_date: at('21'),
+        created_at: at('21'),
+        reopened_at: at('22'),
+      });
+      const cancelled = await c.session(at('27'), {
+        status: 'cancelled',
+        class_end_run_id: ending,
+        created_at: at('21'),
+      });
+      await c.session(at('28'), { makeup_for_session_id: cancelled, attendee_ids: [hua] });
+      const usedOf = async (student: string, lastDay: string) => {
+        const invoice = await c.insert('invoices', {
+          org_id: ctx.orgId,
+          student_id: student,
+          issued_at: at('02'),
+          due_date: at('02'),
+          created_by: ctx.userId,
+          campus_id: campusId,
+          created_at: at('02'),
+        });
+        await c.insert('invoice_items', {
+          invoice_id: invoice,
+          enrollment_id: c.enrollment[student],
+          type: 'tuition',
+          amount: 3000,
+          period_month: at('01'),
+        });
+        const res = await planSettlement(c.db, {
+          orgId: ctx.orgId,
+          enrollmentId: c.enrollment[student]!,
+          today,
+          now: '12:00',
+          lastDay,
+        });
+        if (!res.ok) throw new Error(res.reason);
+        const line = res.plan.open[0]!;
+        return [line.usage.used, line.usage.total, line.usedAmount];
+      };
+      expect(await usedOf(ming, at('20'))).toEqual([3, 4, 2250]);
+      expect(await usedOf(hua, at('28'))).toEqual([4, 4, 3000]);
+    });
+  });
+
+  it('今天停用：今天只剩別人的補課，小明今天的餐要列給行政，小華的不列', async () => {
+    await inOtherClass(addDaysToDateString(today, -30), async (c) => {
+      await c.session(today, { start_time: '00:01', end_time: '00:02', attendee_ids: [hua] });
+      for (const student of [hua, ming]) {
+        await c.insert('meal_records', {
+          org_id: ctx.orgId,
+          student_id: student,
+          meal_date: today,
+          unit_price: 80,
+          campus_id: campusId,
+        });
+      }
+      const preview = await previewClassEnd(c.db, {
+        orgId: ctx.orgId,
+        classId: c.id,
+        endDate: today,
+        today,
+        now: '12:00:00',
+        deactivate: true,
+      });
+      if (typeof preview === 'string') throw new Error(preview);
+      expect(preview.todayMeals.map((m) => m.name)).toEqual(['小明']);
+    });
+  });
+
+  // 放最後：留下的改期紀錄跟著課堂一起清
+  it('家長通知頁：補課改期，原本那天也不露給沒排到的小明', async () => {
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, original_session_date, new_session_date)
+       values ($1, $2, 'reschedule', $3, $4)`,
+      [ctx.orgId, slot.makeup.id, addDaysToDateString(MAKEUP, -1), MAKEUP],
+    );
+    const id = await one(
+      `insert into notifications (org_id, user_id, role, kind, dedupe_key, payload)
+       values ($1, $2, 'parent', 'schedule_change', $3, $4)`,
+      [
+        ctx.orgId,
+        ctx.userId,
+        `c-3471-moved-${ctx.orgId}`,
+        JSON.stringify({ sessionIds: [slot.makeup.id, slot.plain.id] }),
+      ],
+    );
+    const seen = await both(async () =>
+      (await read('parent', `/api/notifications/${id}/schedule-change`))['data'].map(
+        (r: { sessionId: string }) => r.sessionId,
+      ),
+    );
+    expect(seen).toEqual([[slot.makeup.id, slot.plain.id], [slot.plain.id]]);
   });
 });
