@@ -1760,6 +1760,20 @@ run('退班結算（#3300）', () => {
     expect(await openedSessions(e)).toEqual([{ period_month: month, billed_sessions: 1 }]);
   });
 
+  it('billed_sessions：報名自己的結束日已經過了、又選更晚的最後上課日——只數到原本的結束日（同上了幾堂的上限）', async () => {
+    const prev = monthOf(addDaysToDateString(monthOf(day), -1));
+    const ownEnd = addDaysToDateString(prev, 10);
+    const e = await enroll(fx.math, prev, 'active', 'monthly');
+    await q('update enrollments set effective_to = $2 where id = $1', [e, ownEnd]);
+    await mark(fx.math, addDaysToDateString(prev, 5), 'present');
+    await mark(fx.math, addDaysToDateString(prev, 15), 'absent');
+    // 課排到月底（不然後面沒排課＝數不到 null）；原本的結束日之後那兩堂都不算
+    await mark(fx.math, addDaysToDateString(monthOf(day), -1), 'absent');
+    expect(await planAt(e, '12:00', { lastDay: day })).toMatchObject({
+      unbilled: [{ periodMonth: prev, usage: { used: 1, unit: 'session' }, billedSessions: 1 }],
+    });
+  });
+
   it('billed_sessions：調課照整批開帳——上個月底那堂調到這個月，算在上個月', async () => {
     const month = monthOf(day);
     const prevEnd = addDaysToDateString(month, -1);
