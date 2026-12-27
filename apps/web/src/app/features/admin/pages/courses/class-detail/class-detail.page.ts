@@ -17,6 +17,7 @@ import { MessageService } from 'primeng/api';
 import type { MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { forkJoin } from 'rxjs';
+import { LIST_RETURN } from '@core/list-return.service';
 import { CoursesService } from '@core/courses.service';
 import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.component';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -87,6 +88,7 @@ import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawa
   templateUrl: './class-detail.page.html',
 })
 export class ClassDetailPage implements OnInit {
+  protected readonly listReturn = LIST_RETURN;
   private readonly classesService = inject(ClassesService);
   private readonly coursesService = inject(CoursesService);
   private readonly refData = inject(ReferenceDataService);

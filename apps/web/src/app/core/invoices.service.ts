@@ -397,7 +397,14 @@ export interface RecordPaymentInput {
 
 /** 退費先問原因（#3434 R22）。`withdrawn`／`class_ended` 是已退班、已結束的多繳，由系統帶 */
 export type RefundReason =
-  'overpaid' | 'withdrawn' | 'class_ended' | 'sessions' | 'item' | 'mistake' | 'transfer';
+  | 'overpaid'
+  | 'withdrawn'
+  | 'class_ended'
+  | 'sessions'
+  | 'item'
+  | 'mistake'
+  | 'transfer'
+  | 'withdrawal_settle';
 
 export interface RefundRequest {
   reason: RefundReason;
@@ -460,6 +467,8 @@ export interface RefundOptions {
     receiptNo: number | null;
     /** 補印用；撤回選「還沒給」後是 null（不能再印） */
     paymentId: string | null;
+    /** 退班時少收、列不出堂的：還能整筆補收多少（#3477）；其他是 null */
+    rechargeable: number | null;
   }>;
 }
 
@@ -647,7 +656,9 @@ export class InvoicesService {
   /** 補收不收過的堂 */
   recharge(
     id: string,
-    input: { enrollmentId: string; sessionIds: string[]; note: string },
+    input:
+      | { enrollmentId: string; sessionIds: string[]; note: string }
+      | { actionId: string; note: string },
   ): Observable<{ data: Invoice }> {
     return this.http.post<{ data: Invoice }>(`${this.endpoint}/${id}/recharges`, input);
   }

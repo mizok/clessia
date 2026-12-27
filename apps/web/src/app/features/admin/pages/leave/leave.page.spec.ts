@@ -237,9 +237,17 @@ describe('LeavePage', () => {
 
   // #1100 #31 二讀
   it('初次載入就抓課程與開課班的選項', () => {
-    expect(coursesServiceMock.list).toHaveBeenCalledWith(
-      expect.objectContaining({ isActive: true }),
-    );
+    // 停用的課程也列、標出來：底下的班可能還在上（#3463）
+    expect(coursesServiceMock.list).toHaveBeenCalledWith({ pageSize: 0 });
+    component['courses'].set([
+      { id: 'c1', name: '國中數學', isActive: true },
+      { id: 'c2', name: '國中理化', isActive: false },
+    ] as never);
+    expect(component['courseOptions']().map((o) => o.label)).toEqual([
+      '全部課程',
+      '國中數學',
+      '國中理化（停用）',
+    ]);
     expect(classesServiceMock.list).toHaveBeenCalledWith(
       expect.objectContaining({ isActive: true }),
     );

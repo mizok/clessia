@@ -33,6 +33,8 @@ export interface AcademyExamDetailClass {
   className: string;
   campusName: string | null;
   courseName: string | null;
+  /** 老師對這班的這場考試：edit 可登、read 只能看（班結束超過 30 天、或已換老師）、none 不是他的班。管理員沒有 */
+  myAccess?: 'edit' | 'read' | 'none';
 }
 
 export interface AcademyExamDetailSummary {

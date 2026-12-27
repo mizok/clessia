@@ -16,6 +16,7 @@ import {
   batchEnrollWithFirstInvoices,
   directEnrollWithFirstInvoice,
   noBillingPeriodMessage,
+  endsTooEarly,
   priceFirstItem,
   type NoBillingPeriod,
 } from '../lib/enrollment-first-invoice';
@@ -820,7 +821,8 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: OverQuotaErrorSchema } },
-        description: '額滿；費用方案不符、金額改了沒寫原因、金額 0 沒寫原因、期限早於開帳日',
+        description:
+          '額滿；生效迄早於生效起或開課日；費用方案不符、金額改了沒寫原因、金額 0 沒寫原因、期限早於開帳日',
       },
       403: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -941,6 +943,8 @@ app.openapi(
           },
           400,
         );
+      case 'ends-too-early':
+        return c.json({ error: r.message, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
       case 'already-enrolled':
         return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
@@ -1380,7 +1384,10 @@ const SUSPEND_FORBIDDEN = {
   message: '停權與恢復要「財務管理」權限',
 } as const;
 
-const WITHDRAWAL_MESSAGE: Record<SettlementError | 'stale' | 'negative', string> = {
+type WithdrawalFailure =
+  SettlementError | 'stale' | 'negative' | 'amount-invalid' | 'note-required';
+
+const WITHDRAWAL_MESSAGE: Record<WithdrawalFailure, string> = {
   'not-found': '找不到這筆報名',
   closed: '這筆報名已經退班或作廢了，請重新整理',
   'class-ended': '這個班已經提前結束了。要少收或退錢，請到這位學生的帳單按「退費」',
@@ -1390,6 +1397,8 @@ const WITHDRAWAL_MESSAGE: Record<SettlementError | 'stale' | 'negative', string>
   future: '最後上課日不能晚於今天',
   stale: '帳單、出席或訂餐剛剛有變動，請看過新的金額再按一次',
   negative: '減掉之後帳單會變成負數，請先到帳單改折扣的金額',
+  'amount-invalid': '少收或還沒開帳的金額不對，請重新填',
+  'note-required': '請寫照收或少收的原因（家長看不到）',
 };
 
 const SCHEDULE_MESSAGE = {
@@ -1397,7 +1406,7 @@ const SCHEDULE_MESSAGE = {
   'no-plan': '這筆報名沒有預定退班，請重新整理',
 };
 
-const withdrawalError = (reason: SettlementError | 'stale' | 'negative') => ({
+const withdrawalError = (reason: WithdrawalFailure) => ({
   error: reason,
   message: WITHDRAWAL_MESSAGE[reason],
 });
@@ -1412,12 +1421,14 @@ const SettlementInvoiceSchema = z.object({
   usage: z.object({ used: z.number(), total: z.number(), unit: z.enum(['session', 'day']) }),
   /** 這班在這張帳單上的錢 */
   amount: z.number(),
-  /** 只收已上的 */
-  usedAmount: z.number(),
   /** 同一張帳單上別班、餐費的錢 */
   othersAmount: z.number(),
   /** 整張帳單已收淨額 */
   netPaid: z.number(),
+  /** 最多能少收多少：這班在這張帳單剩下的學費 */
+  maxWaive: z.number(),
+  /** 最後上課日之後、這期還能免的堂數（少收平均記到這幾堂，每堂至少 1 元） */
+  laterSessions: z.number(),
 });
 
 const WithdrawalPlanSchema = z
@@ -1443,10 +1454,23 @@ const WithdrawalPlanSchema = z
         last5: z.string().nullable(),
       }),
     ),
-    /** 還沒繳清的帳單：每張選一個收法 */
-    open: z.array(SettlementInvoiceSchema),
-    /** 已經繳清、繳的比上過的多：只提醒 */
-    refundable: z.array(SettlementInvoiceSchema.extend({ refund: z.number() })),
+    /** 這班的帳單，沒繳清、已繳清都列：每張填少收或全部照收（#3477） */
+    invoices: z.array(SettlementInvoiceSchema),
+    /** 最後上課日那期（含之前）還沒開學費的：財務填多少就當場開，0 也開 */
+    unbilled: z.array(
+      z.object({
+        periodMonth: z.string().nullable(),
+        billingPeriodId: z.string().nullable(),
+        periodName: z.string().nullable(),
+        usage: z.object({
+          used: z.number(),
+          total: z.number(),
+          unit: z.enum(['session', 'day']),
+        }),
+        /** 這段到最後上課日要上幾堂（同整批開帳的算法，數不到 null）；當場開的學費明細記成 billed_sessions（#3501） */
+        billedSessions: z.number().nullable(),
+      }),
+    ),
     /** 最後上課日之後訂的餐，那天在這間分校沒有別的課 */
     meals: z.array(
       z.object({ date: z.string(), unitPrice: z.number(), invoiceId: z.string().nullable() }),
@@ -1529,8 +1553,9 @@ app.openapi(
           ...plan,
           upcoming: [...plan.upcoming],
           pendingReports: [...plan.pendingReports],
-          open: [...plan.open],
-          refundable: [...plan.refundable],
+          // 最後上課日之後那幾堂的 id 是伺服器自己用的，不給
+          invoices: plan.invoices.map(({ later: _later, ...invoice }) => invoice),
+          unbilled: [...plan.unbilled],
           meals: [...plan.meals],
           unbilledMeals: plan.unbilledMeals,
         },
@@ -1555,16 +1580,34 @@ app.openapi(
               lastDay: z.string().date(),
               finishToday: z.boolean().default(false),
               reason: z.string().trim().min(1).max(500),
-              /** 每張還沒繳清的都要選；`charge` 是畫面上看到的金額，跟伺服器算的不同就 409 */
+              /**
+               * 這班的每張帳單都要有：`waive` 少收多少、null＝全部照收；`total`／`netPaid` 是畫面上看到的，
+               * 跟伺服器鎖住後重算的不同就 409
+               */
               invoices: z
                 .array(
                   z.object({
                     id: DbUuidSchema,
-                    choice: z.enum(['used', 'full', 'none']),
-                    charge: z.number().int(),
+                    // 上限同 parent-requests 的金額欄
+                    waive: z.number().int().positive().max(1_000_000).nullable(),
+                    total: z.number().int(),
+                    netPaid: z.number().int(),
                   }),
                 )
                 .max(100),
+              /** 還沒開帳的月或期都要有：填多少就開多少，0 也開 */
+              unbilled: z
+                .array(
+                  z.object({
+                    periodMonth: z.string().date().nullable(),
+                    billingPeriodId: DbUuidSchema.nullable(),
+                    amount: z.number().int().nonnegative().max(1_000_000),
+                  }),
+                )
+                .max(24)
+                .default([]),
+              /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
+              keepNote: z.string().trim().max(500).nullable().default(null),
               cancelMeals: z.array(z.string().date()).max(200).default([]),
             }),
           },
@@ -1626,6 +1669,12 @@ app.openapi(
       if (reason === 'stale' || reason === 'negative') return c.json(withdrawalError(reason), 409);
       return c.json(withdrawalError(reason), 400);
     }
+    // A 班少收讓同一張付清：B 轉正式、申請完成之後的事（同收款付清，#3477）
+    for (const p of result.paidOff) {
+      if (p.activated.length > 0 || p.completed.length > 0) {
+        await afterActivated(c, p.invoiceId, p, { via: 'withdrawal', enrollmentId: id });
+      }
+    }
 
     logAudit(
       supabase,
@@ -1644,8 +1693,10 @@ app.openapi(
             effective_to: result.lastDay,
             last_day_until: result.lastDayUntil,
           },
-          // 動了哪幾張帳單、怎麼選的：之後查得到這筆應收為什麼變少
+          // 動了哪幾張帳單、少收多少、當場開了哪幾張：之後查得到這筆應收為什麼變了
           invoices: result.invoices,
+          opened: result.opened,
+          keep_note: body.keepNote,
           mealsCancelled: result.mealsCancelled,
           attendanceCleared: result.attendanceCleared,
         },
@@ -2330,7 +2381,10 @@ app.openapi(
         content: { 'application/json': { schema: ProrationPreviewResultSchema } },
         description: 'OK',
       },
-      400: { content: { 'application/json': { schema: ErrorSchema } }, description: '方案不能用' },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日',
+      },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: 'NO_BILLING_PERIOD：要用的期還沒建',
@@ -2345,12 +2399,15 @@ app.openapi(
     const body = c.req.valid('json');
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    const priced = await priceFirstItem(pool, {
+    const input = {
       ...body,
       orgId: c.get('orgId'),
       agreedAmount: body.agreedAmount ?? null,
       effectiveTo: body.effectiveTo ?? null,
-    });
+    };
+    const tooEarly = await endsTooEarly(pool, input);
+    if (tooEarly) return c.json({ error: tooEarly, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
+    const priced = await priceFirstItem(pool, input);
     if (priced.status !== 'ok') return batchPlanError(c, priced);
     const { fullAmount, amount, note, opensOn } = priced;
     return c.json(

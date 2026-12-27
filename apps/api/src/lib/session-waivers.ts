@@ -28,13 +28,7 @@ export function splitAmount(total: number, weights: readonly number[]): number[]
 
 /** `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消；這兩種不能勾 */
 export type SessionState =
-  | 'attended'
-  | 'future'
-  | 'absent'
-  | 'on_leave'
-  | 'open'
-  | 'cancelled'
-  | 'class_ended';
+  'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
 /**
  * 退費勾堂清單那堂旁邊寫什麼（#3455 issuecomment-8107958875，由上往下先符合的先用）：
@@ -77,7 +71,14 @@ export type SessionsError = 'no-tuition' | 'multi-period' | 'no-period' | 'no-se
  */
 export async function invoiceSessions(
   db: Queryable,
-  input: { orgId: string; invoiceId: string; enrollmentId: string; now: Date },
+  input: {
+    orgId: string;
+    invoiceId: string;
+    enrollmentId: string;
+    now: Date;
+    /** 退班試算用原本的結束日（預定退班期間報名的結束日是預定那天，之後的堂要列出來，#3477） */
+    effectiveTo?: string | null;
+  },
 ): Promise<InvoiceSession[] | SessionsError> {
   const { orgId, invoiceId, enrollmentId } = input;
   const { rows: items } = await db.query(
@@ -116,12 +117,36 @@ export async function invoiceSessions(
     | { class_id: string; student_id: string; effective_from: string; effective_to: string | null }
     | undefined;
   if (!e) return 'no-sessions';
-  // 這期的堂用 #3480 的同一份（停課的也在，財務看得到）；只留報名期間內的（看實際那天，停課看原本那天）
-  const list = ((await periodSessions(db, { orgId, classIds: [e.class_id], period })).get(
-    e.class_id,
-  ) ?? []).filter((p) => {
+  if (input.effectiveTo !== undefined) e.effective_to = input.effectiveTo;
+  // 這期的堂用 #3480 的同一份（停課的也在，財務看得到）；只留報名期間內的（看實際那天，停課看原本那天）。
+  // 期間外但這筆報名記過不收的也留（退班少收記到最後上課日之後的堂，退費視窗要補收得到，#3477 二讀）
+  const all =
+    (await periodSessions(db, { orgId, classIds: [e.class_id], period })).get(e.class_id) ?? [];
+  const { rows: ws } = await db.query(
+    `select id, session_id, amount, source::text as source, recharged_at is not null as recharged
+       from public.session_waivers w
+      where enrollment_id = $1::uuid and session_id = any($2::uuid[])
+        -- 收班時系統寫的 0 元不是人決定的：當作沒有，照那堂現在的狀況；補收過的也是（計畫席 12-27）
+        and not (${OPEN_CLASS_END_ROW})`,
+    [enrollmentId, all.map((p) => p.sessionId)],
+  );
+  const waiverOf = new Map(
+    (
+      ws as Array<{
+        id: string;
+        session_id: string;
+        amount: number;
+        source: string;
+        recharged: boolean;
+      }>
+    ).map(({ session_id, ...w }) => [session_id, w]),
+  );
+  const list = all.filter((p) => {
     const day = p.actualDate ?? p.originalDate;
-    return day >= e.effective_from && (!e.effective_to || day <= e.effective_to);
+    return (
+      (day >= e.effective_from && (!e.effective_to || day <= e.effective_to)) ||
+      waiverOf.has(p.sessionId)
+    );
   });
   if (list.length === 0) return 'no-sessions';
   const taken = list.flatMap((p) => (p.takenSessionId ? [p.takenSessionId] : []));
@@ -135,25 +160,6 @@ export async function invoiceSessions(
   );
   const facts = new Map(
     (rows as Array<{ id: string; future: boolean; att: string | null }>).map((r) => [r.id, r]),
-  );
-  const { rows: ws } = await db.query(
-    `select id, session_id, amount, source::text as source, recharged_at is not null as recharged
-       from public.session_waivers w
-      where enrollment_id = $1::uuid and session_id = any($2::uuid[])
-        -- 收班時系統寫的 0 元不是人決定的：當作沒有，照那堂現在的狀況；補收過的也是（計畫席 12-27）
-        and not (${OPEN_CLASS_END_ROW})`,
-    [enrollmentId, list.map((p) => p.sessionId)],
-  );
-  const waiverOf = new Map(
-    (
-      ws as Array<{
-        id: string;
-        session_id: string;
-        amount: number;
-        source: string;
-        recharged: boolean;
-      }>
-    ).map(({ session_id, ...w }) => [session_id, w]),
   );
   const stateOf = (p: (typeof list)[number]): SessionState => {
     if (p.state === 'cancelled' || p.state === 'class_ended') return p.state;

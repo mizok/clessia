@@ -5,6 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { planSettlement, withdrawWithSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -862,6 +863,81 @@ run('恢復停權（#3455）', () => {
           ]),
         ).toEqual([{ note: expect.stringContaining(`停權沒上的 ${n} 堂不收`) }]);
       });
+    });
+  });
+
+  describe('停權的人後來退班（#3477 的退班視窗）', () => {
+    const at = (e: string) => ({
+      orgId: ctx.orgId,
+      enrollmentId: e,
+      today: day,
+      now: '23:00',
+      lastDay: d(-29),
+    });
+    const quit = async (e: string, waive: number) => {
+      const res = await planSettlement(pool!, at(e));
+      if (!res.ok) throw new Error(res.reason);
+      const [bill] = res.plan.invoices;
+      const done = await withdrawWithSettlement(pool!, {
+        ...at(e),
+        userId: ctx.userId,
+        reason: '搬家',
+        invoices: [
+          {
+            id: bill!.id,
+            waive,
+            total: bill!.amount + bill!.othersAmount,
+            netPaid: bill!.netPaid,
+          },
+        ],
+        unbilled: [],
+        keepNote: '契約',
+        cancelMeals: [],
+      });
+      expect(done).toMatchObject({ ok: true });
+      return bill!;
+    };
+    const written = (e: string) =>
+      q(
+        `select w.session_id, w.source::text as source, w.amount from session_waivers w
+           join sessions s on s.id = w.session_id where w.enrollment_id = $1 order by s.session_date`,
+        [e],
+      );
+
+    it('收班時系統寫的 0 元還佔著那堂：照樣記到那堂、蓋掉', async () => {
+      const { e, first } = await setup();
+      const inv = await bill(e, fx.p1);
+      await suspend(e);
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id)
+         values ($1, $2, $3, 'class_end', 0, $4)`,
+        [ctx.orgId, e, first[4], inv],
+      );
+      expect(await quit(e, 1000)).toMatchObject({ laterSessions: 4 });
+      expect(await written(e)).toEqual(
+        first.slice(4).map((id) => ({ session_id: id, source: 'withdrawal', amount: 250 })),
+      );
+      expect(await total(inv)).toBe(2000);
+    });
+
+    it('開帳時已扣的兩堂：不算在共幾堂裡，少收也不記到那兩堂', async () => {
+      const { e, klass, first } = await setup();
+      await suspend(e);
+      await back(e);
+      await q('update enrollment_pauses set ended_at = $2 where enrollment_id = $1', [
+        e,
+        `${d(-18)}T00:00:00+08:00`,
+      ]);
+      await alone(klass);
+      await billRun(fx.p1);
+      expect(await quit(e, 750)).toMatchObject({
+        amount: 2250,
+        usage: { used: 4, total: 6, unit: 'session' },
+        laterSessions: 2,
+      });
+      expect(await written(e)).toEqual(
+        first.slice(6).map((id) => ({ session_id: id, source: 'withdrawal', amount: 375 })),
+      );
     });
   });
 

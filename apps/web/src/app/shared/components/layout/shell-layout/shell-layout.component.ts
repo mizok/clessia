@@ -18,6 +18,7 @@ import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { AuthService, type UserRole } from '@core/auth.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
+import { ListReturnService } from '@core/list-return.service';
 import { NavigationService } from '@core/navigation.service';
 import { SetupProgressService } from '@core/setup-progress.service';
 import { CampusContextService } from '@core/campus-context.service';
@@ -33,9 +34,11 @@ import { GlobalSearchComponent } from '@shared/components/layout/global-search/g
 import { UpdateDialogComponent } from '@shared/components/update-dialog/update-dialog.component';
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
+import { ScrollHintComponent } from '@shared/components/scroll-hint/scroll-hint.component';
 import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
-import { TabReuseStrategy, type TabLifecycle } from '@core/tab-reuse.strategy';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { motionMs } from '@shared/utils/motion.util';
+import { changingPage, onPathChange } from '@shared/utils/on-path-change.util';
 import { cancelLeave, leaveOverlay } from '@shared/utils/overlay-enter.util';
 import {
   ParentIdentityDialogComponent,
@@ -44,6 +47,9 @@ import {
 
 /** A6 的手機／桌機切換（tailwind.css 的 `--breakpoint-wide`） */
 const WIDE = '(min-width: 861px)';
+
+/** 換完頁停多久才判斷要不要出現往下捲的箭頭：骨架畫面先閃一下很吵 */
+const HINT_SETTLE_MS = 300;
 
 /**
  * 三個角色共用的殼（A6 頂欄，#991 殼切片 S3）：頂欄＋main。桌機導覽在頂欄，其餘項目進「更多」；
@@ -70,6 +76,7 @@ const WIDE = '(min-width: 861px)';
     ValueArriveDirective,
     UpdateDialogComponent,
     UpdatePillComponent,
+    ScrollHintComponent,
     TabSwipeDirective,
   ],
   providers: [DialogService],
@@ -90,9 +97,15 @@ export class ShellLayoutComponent {
   private readonly childScope = inject(ChildScopeService);
   private readonly router = inject(Router);
   private readonly setup = inject(SetupProgressService);
-  private readonly tabs = inject(TabReuseStrategy);
+  private readonly listReturn = inject(ListReturnService);
   private readonly tabSwipe = viewChild(TabSwipeDirective);
   private readonly content = viewChild.required<ElementRef<HTMLElement>>('content');
+
+  private readonly changingPage = changingPage(HINT_SETTLE_MS);
+  /** 往下捲的箭頭先不出現：換頁還沒停穩，或返回名單、還在等資料捲回原位（#3552） */
+  protected readonly hintPaused = computed(
+    () => this.changingPage() || this.listReturn.pending() !== null,
+  );
 
   private readonly url = toSignal(
     this.router.events.pipe(
@@ -116,6 +129,8 @@ export class ShellLayoutComponent {
         this.closeDrawer();
       });
     });
+    this.listReturn.clear();
+    onPathChange((from, to) => this.onPageChange(from, to));
     // 「更多」要不要列「開始使用」看建置進度：切到管理員、還不知道進度時讀一次（讀失敗就不列，不重試）
     effect(() => {
       if (this.auth.activeRole() !== 'admin' || untracked(this.setup.complete) !== null) return;
@@ -229,18 +244,15 @@ export class ShellLayoutComponent {
 
   /**
    * 底部列分頁常駐（#3192，`TabReuseStrategy`）：頁面被收進快取／接回時，outlet 發 `(detach)`／`(attach)`，一次導航恰一次。
-   * 捲動位置在這裡記與還原（main 是共用的捲動容器）；接回時呼叫頁面的 `onTabResume()` 靜默重抓。
+   * 捲動不在這裡管（`onPageChange`）；接回時呼叫頁面的 `onTabResume()` 靜默重抓。
    * 跟手預覽滑完才導航，新頁接進 outlet 的這一拍收掉預覽層（`(activate)` 是沒快取、新建的那種）。
    */
   protected onTabDetach(page: unknown): void {
-    // 不能在這裡讀 main.scrollTop：RouterOutlet.detach() 先把節點拿掉才發事件，那時 main 已經空了、被夾回 0
-    this.tabs.rememberScroll(page as object, this.lastScrollTop);
     (page as Partial<TabLifecycle>).onTabPause?.();
   }
 
   protected onTabAttach(page: unknown): void {
     this.tabSwipe()?.settle();
-    this.content().nativeElement.scrollTop = this.tabs.scrollOf(page as object);
     (page as Partial<TabLifecycle>).onTabResume?.();
   }
 
@@ -248,7 +260,18 @@ export class ShellLayoutComponent {
     this.tabSwipe()?.settle();
   }
 
-  /** main 最後捲到哪（每次 scroll 記），給 `onTabDetach` 用 */
+  /**
+   * 換頁從最上面開始（#3551，取代 #3192 的「回到分頁：捲動位置保留」）；按返回回到學生、家長、課程名單
+   * 才接回離開時的位置（`ListReturnService`）。陰影與記下的位置一起換，不等 scroll 事件（晚一拍陰影才變）
+   */
+  private onPageChange(from: string, to: string): void {
+    const main = this.content().nativeElement;
+    this.listReturn.apply(main, this.listReturn.topFor(from, to, this.lastScrollTop));
+    this.lastScrollTop = main.scrollTop;
+    this.scrolled.set(main.scrollTop > 0);
+  }
+
+  /** main 最後捲到哪（每次 scroll 記）：換頁當下舊頁已經拿掉、main 被夾回 0，讀不到離開前的位置 */
   private lastScrollTop = 0;
 
   protected onScroll(event: Event) {

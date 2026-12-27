@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { LIST_RETURN } from '@core/list-return.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { Subject, BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
@@ -186,6 +187,22 @@ describe('StudentDetailPage', () => {
     fixture = TestBed.createComponent(StudentDetailPage);
     fixture.detectChanges();
     await fixture.whenStable();
+  });
+
+  // #3551：選單的同一個網址不帶記號，才分得出是返回
+  it('上方的返回連結帶「返回」記號', () => {
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLAnchorElement>('a[href="/admin/students"]')!
+      .click();
+    expect(nav.mock.calls[0][0].toString()).toBe('/admin/students');
+    expect(nav.mock.calls[0][1]?.info).toBe(LIST_RETURN);
+  });
+
+  it('找不到學生時的「返回列表」也帶記號', () => {
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    (fixture.componentInstance as unknown as { goBack: () => void }).goBack();
+    expect(nav).toHaveBeenCalledWith(['/admin/students'], { info: LIST_RETURN });
   });
 
   // #1705：學生檔案的摺疊列（含帳單章）同一組，一次只開一個 —— 帳單章是另一個元件，名字要自己對上

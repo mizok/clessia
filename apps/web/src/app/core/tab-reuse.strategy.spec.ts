@@ -86,8 +86,8 @@ describe('TabReuseStrategy（#3192 底部列分頁常駐）', () => {
     expect(strategy.peek('/a/two')).toBeNull();
     await go('/a/two');
     const peeked = strategy.peek('/a/one')!;
-    expect(peeked.host.tagName.toLowerCase()).toBe('kept-tab');
-    expect(peeked.host.isConnected).toBe(false);
+    expect(peeked.tagName.toLowerCase()).toBe('kept-tab');
+    expect(peeked.isConnected).toBe(false);
   });
 
   it('沒實作 onTabResume 的頁不保留（opt-in）', async () => {
@@ -145,13 +145,5 @@ describe('TabReuseStrategy（#3192 底部列分頁常駐）', () => {
     await go('/a/one');
     await go('/a/two');
     expect(strategy.retrieveStoredRouteHandles()).toHaveLength(1);
-  });
-
-  it('捲動位置依 instance 記', async () => {
-    const page = (await go('/a/one')) as KeptTab;
-    strategy.rememberScroll(page, 340);
-    await go('/a/two');
-    expect(strategy.scrollOf(page)).toBe(340);
-    expect(strategy.peek('/a/one')!.scrollTop).toBe(340);
   });
 });
