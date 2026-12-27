@@ -991,6 +991,28 @@ run('退班結算（#3300）', () => {
     expect(await voided.json()).toMatchObject({ code: 'VOIDED' });
   });
 
+  it('堂數制在讀、堂數剛好用完：只填金額也擋（只有已退班的才能只填金額）', async () => {
+    const e = await term();
+    const id = await bill([['session_pack', 1500, e]]);
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id)
+       values ($1, $2, 3, $3, $4)`,
+      [ctx.orgId, e, ago(30), (await itemsOf(id))[0]!.id],
+    );
+    expect((await refundOptions(id, e)).packRemaining).toBe(0);
+    const res = await send(`/api/invoices/${id}/refunds`, 'POST', {
+      reason: 'sessions',
+      enrollmentId: e,
+      amount: 100,
+      method: 'cash',
+      note: '只填金額',
+      expected: { total: 1500, netPaid: 0 },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: '堂數制要填退幾堂' });
+    expect((await invoiceOf(id)).total).toBe(1500);
+  });
+
   it('堂數制還有剩堂：在讀、或已退班沒收回的，只填金額都擋（要填退幾堂）', async () => {
     const e = await term();
     const id = await bill([['session_pack', 3000, e]]);
