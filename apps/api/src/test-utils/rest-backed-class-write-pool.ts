@@ -32,14 +32,9 @@ export function restBackedClassWritePool(client: SupabaseLike) {
       let ids = [target].flat();
       if (sql.includes('select course_id from public.classes')) {
         const classes = await settle(
-          from('classes')['select']!('course_id, is_active')['eq']!('org_id', orgId)['in']!(
-            'id',
-            ids,
-          ),
+          from('classes')['select']!('course_id')['eq']!('org_id', orgId)['in']!('id', ids),
         );
-        ids = classes
-          .filter((r) => !sql.includes('not is_active') || !r['is_active'])
-          .map((r) => r['course_id'] as string);
+        ids = classes.map((r) => r['course_id'] as string);
       }
       const rows = await settle(
         from('courses')['select']!('id, is_active')['eq']!('org_id', orgId)['in']!('id', ids),
@@ -53,10 +48,12 @@ export function restBackedClassWritePool(client: SupabaseLike) {
       );
       return { rows };
     }
-    if (sql.includes('select id, campus_id from public.classes')) {
+    if (sql.includes('select id, campus_id, course_id, is_active from public.classes')) {
       const [orgId, ids] = params as [string, string[]];
       const rows = await settle(
-        from('classes')['select']!('id, campus_id')['eq']!('org_id', orgId)['in']!('id', ids),
+        from('classes')['select']!('id, campus_id, course_id, is_active')['eq']!('org_id', orgId)[
+          'in'
+        ]!('id', ids),
       );
       return { rows };
     }

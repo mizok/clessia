@@ -1,8 +1,8 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { catchError, map, of, Subject, switchMap } from 'rxjs';
+import { catchError, map, of } from 'rxjs';
 
 import {
   CoursesService,
@@ -52,6 +52,7 @@ export class DeactivateCourseDialogComponent {
   private readonly coursesService = inject(CoursesService);
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly data = inject(DynamicDialogConfig).data as DeactivateCourseDialogData;
 
   protected readonly course = this.data.course;
@@ -161,36 +162,8 @@ export class DeactivateCourseDialogComponent {
       }),
   );
 
-  private readonly recalc = new Subject<void>();
-
-  constructor() {
-    this.recalc
-      .pipe(
-        // 連續改日期只認最後一次
-        switchMap(() =>
-          this.coursesService
-            .deactivatePreview(this.course.id, { mode: 'keep_classes', endDates: this.endDates() })
-            .pipe(
-              map(({ data }): Loaded => ({ data })),
-              catchError((err: { error?: { error?: string } }) =>
-                of<Loaded>({ error: err.error?.error ?? '算不出會動到什麼，請再試一次' }),
-              ),
-            ),
-        ),
-        takeUntilDestroyed(),
-      )
-      .subscribe((loaded) => {
-        this.keep.set(loaded);
-        if (!('data' in loaded)) return;
-        this.openClasses.set(loaded.data.openClasses);
-        const ids = loaded.data.elsewhereMeals.map((m) => m.mealId);
-        const before = this.keepPicked();
-        this.keepPicked.set(
-          new Set(ids.filter((id) => !this.keepListed.has(id) || before.has(id))),
-        );
-        this.keepListed = new Set(ids);
-      });
-  }
+  private recalculating = false;
+  private stale = false;
 
   protected choose(mode: Mode): void {
     this.mode.set(mode);
@@ -206,9 +179,36 @@ export class DeactivateCourseDialogComponent {
     this.recompute();
   }
 
+  /** 一次只算一個：後端要鎖同一門課，還沒算完又送會等不到鎖。算的時候又改了日期，回來再算最後那次 */
   protected recompute(): void {
     this.keep.set(null);
-    this.recalc.next();
+    this.stale = this.recalculating;
+    if (this.stale) return;
+    this.recalculating = true;
+    this.coursesService
+      .deactivatePreview(this.course.id, { mode: 'keep_classes', endDates: this.endDates() })
+      .pipe(
+        map(({ data }): Loaded => ({ data })),
+        catchError((err: { error?: { error?: string } }) =>
+          of<Loaded>({ error: err.error?.error ?? '算不出會動到什麼，請再試一次' }),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((loaded) => {
+        this.recalculating = false;
+        if (this.stale) this.recompute();
+        else this.show(loaded);
+      });
+  }
+
+  private show(loaded: Loaded): void {
+    this.keep.set(loaded);
+    if (!('data' in loaded)) return;
+    this.openClasses.set(loaded.data.openClasses);
+    const ids = loaded.data.elsewhereMeals.map((m) => m.mealId);
+    const before = this.keepPicked();
+    this.keepPicked.set(new Set(ids.filter((id) => !this.keepListed.has(id) || before.has(id))));
+    this.keepListed = new Set(ids);
   }
 
   protected submit(): void {

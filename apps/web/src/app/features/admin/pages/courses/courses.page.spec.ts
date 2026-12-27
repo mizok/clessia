@@ -2293,6 +2293,23 @@ describe('CoursesPage', () => {
       expect(coursesServiceMock.list).toHaveBeenCalled();
     });
 
+    it('⋯ 停用課程：第一個預覽沒回來之前不送第二個（兩個都要鎖同一門課，班多時會 409）', () => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(undefined) } as any);
+      const data = { openClasses: [], classes: [], elsewhereMeals: [] };
+      const keep = new Subject<unknown>();
+      coursesServiceMock.deactivatePreview.mockClear();
+      coursesServiceMock.deactivatePreview.mockReturnValueOnce(keep);
+      page()['toggleCourseActive'](course('c1'));
+      expect(coursesServiceMock.deactivatePreview).toHaveBeenCalledTimes(1);
+      expect(open).not.toHaveBeenCalled();
+      keep.next({ data });
+      keep.complete();
+      expect(coursesServiceMock.deactivatePreview).toHaveBeenCalledTimes(2);
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
     it('⋯ 停用課程：「班也一起停用」算不出來照樣開窗，原因帶進去；名單讀不到就不開、說原因', () => {
       const open = vi
         .spyOn(fixture.debugElement.injector.get(DialogService), 'open')

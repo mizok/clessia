@@ -519,6 +519,14 @@ run('停用課程（#3463）', () => {
     expect(await endOf(live)).toBe(plus(14));
     // 改別的欄位照常
     expect((await send('PUT', `/api/classes/${live}`, { maxStudents: 9 })).status).toBe(200);
+    // 還開著的班一起送批次啟用：不變，也不害別門課的班被擋
+    const other = await klass(await course('還在開的課'), '停過的班', plus(14));
+    await q('update classes set is_active = false where id = $1', [other]);
+    expect(
+      (await send('PATCH', '/api/classes/batch-set-active', { ids: [live, other], isActive: true }))
+        .status,
+    ).toBe(200);
+    expect(await isActive('classes', other)).toBe(true);
 
     for (const res of [
       await send('PATCH', `/api/classes/${off}/toggle-active`),
@@ -535,22 +543,57 @@ run('停用課程（#3463）', () => {
     expect((await send('POST', '/api/classes', { courseId: c, name: '新班' })).status).toBe(409);
   });
 
-  it('同時有人在停課程：等他停完才判，開新班、恢復開班、清空結束日都擋下', async () => {
+  it('課程停用後改晚結束日：已經結束的班不行，還在上的（含今天最後一天）可以；啟用課程後都可以', async () => {
+    const c = await course('停用後要延的課');
+    const ended = await klass(c, '已結束的班', plus(-1));
+    const lastDay = await klass(c, '今天最後一天的班', plus(0));
+    const live = await klass(c, '還在上的班', plus(14));
+    await q('update courses set is_active = false where id = $1', [c]);
+    const later = (id: string) => send('PUT', `/api/classes/${id}`, { endDate: plus(20) });
+
+    const blocked = await later(ended);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({
+      code: 'COURSE_INACTIVE',
+      error: `這班 ${md(plus(-1))} 已經結束，課程也停用了。要再開這班，請先啟用課程。`,
+    });
+    expect(await endOf(ended)).toBe(plus(-1));
+    for (const id of [lastDay, live]) {
+      expect((await later(id)).status).toBe(200);
+      expect(await endOf(id)).toBe(plus(20));
+    }
+    // 編輯視窗每次都送結束日：沒改的放行，過期的班還能改名
+    expect(
+      (await send('PUT', `/api/classes/${ended}`, { name: '改過名的班', endDate: plus(-1) }))
+        .status,
+    ).toBe(200);
+
+    await q('update courses set is_active = true where id = $1', [c]);
+    expect((await later(ended)).status).toBe(200);
+    expect(await endOf(ended)).toBe(plus(20));
+  });
+
+  it('同時有人在停課程：等他停完才判，開新班、恢復開班、清空結束日、已結束的班改晚都擋下', async () => {
     const c = await course('正在停的課');
     const live = await klass(c, '還在上的班', plus(14));
     const off = await klass(c, '停用的班', plus(14));
+    const going = await klass(c, '送出時還開著的班', plus(14));
+    const ended = await klass(c, '已結束的班', plus(-1));
     await q('update classes set is_active = false where id = $1', [off]);
     const db = await pool!.connect();
     let results: Response[] = [];
     try {
       await db.query('begin');
       await db.query('update courses set is_active = false where id = $1', [c]);
+      await db.query('update classes set is_active = false where id = $1', [going]);
       const pending = Promise.all([
         send('POST', '/api/classes', { courseId: c, name: '插隊的班' }),
         send('PATCH', `/api/classes/${off}/toggle-active`),
         send('PUT', `/api/classes/${off}`, { isActive: true }),
         send('PATCH', '/api/classes/batch-set-active', { ids: [off], isActive: true }),
         send('PUT', `/api/classes/${live}`, { endDate: null }),
+        send('PUT', `/api/classes/${ended}`, { endDate: plus(20) }),
+        send('PATCH', '/api/classes/batch-set-active', { ids: [going], isActive: true }),
       ]);
       await new Promise((r) => setTimeout(r, 800));
       await db.query('commit');
@@ -558,11 +601,37 @@ run('停用課程（#3463）', () => {
     } finally {
       db.release();
     }
-    expect(results.map((r) => r.status)).toEqual([409, 409, 409, 409, 400]);
+    expect(results.map((r) => r.status)).toEqual([409, 409, 409, 409, 400, 409, 409]);
     expect(
       await q('select name from classes where course_id = $1 order by name', [c]),
-    ).toHaveLength(2);
+    ).toHaveLength(4);
     expect(await isActive('classes', off)).toBe(false);
+    expect(await isActive('classes', going)).toBe(false);
     expect(await endOf(live)).toBe(plus(14));
+  });
+
+  it('停用時有人正按住課程開新班：等他做完才列班，沒看過的新班不停（409）', async () => {
+    const c = await course('有人在開新班的課');
+    const a = await klass(c, '看過的班', null);
+    const db = await pool!.connect();
+    let res: Response;
+    try {
+      await db.query('begin');
+      await db.query('select 1 from courses where id = $1 for share', [c]);
+      const pending = deactivate(c, { mode: 'end_classes', classIds: [a] });
+      await new Promise((r) => setTimeout(r, 800));
+      await db.query(
+        'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
+        [ctx.orgId, fx.campus, c, '剛開的班'],
+      );
+      await db.query('commit');
+      res = await pending;
+    } finally {
+      db.release();
+    }
+    expect(res.status).toBe(409);
+    expect(await code(res)).toBe('CLASSES_CHANGED');
+    expect(await isActive('courses', c)).toBe(true);
+    expect(await endOf(a)).toBeNull();
   });
 });

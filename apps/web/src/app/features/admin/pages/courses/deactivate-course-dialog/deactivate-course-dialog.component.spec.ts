@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError, type Observable } from 'rxjs';
+import { of, Subject, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from '@core/auth.service';
@@ -224,6 +224,34 @@ describe('DeactivateCourseDialogComponent', () => {
     t.fill('b', '');
     expect(t.rows()[1]).not.toContain('會取消');
     expect(t.text('deactivate-missing')).toBe('還有 2 個班沒填結束日');
+  });
+
+  it('還沒算完又改日期：不同時送第二個，回來再算最後填的那天，中間算的不顯示', () => {
+    const answers: Subject<{ data: CourseDeactivatePreview }>[] = [];
+    const t = setup({}, () => {
+      answers.push(new Subject());
+      return answers.at(-1)!;
+    });
+    const reply = (endDate: string) => {
+      const a = answers.at(-1)!;
+      a.next({ data: preview({ classes: [cls('b', endDate, 4, 3)] }) });
+      a.complete();
+      t.fixture.detectChanges();
+    };
+    t.pick('只是不再開新班');
+    t.fill('b', '2027-01-12');
+    t.fill('b', '2027-01-13');
+    expect(answers).toHaveLength(1);
+    reply('2027-01-15');
+    expect(answers).toHaveLength(2);
+    expect(t.deactivatePreview.mock.calls.at(-1)![1]).toEqual({
+      mode: 'keep_classes',
+      endDates: [{ classId: 'b', endDate: '2027-01-13' }],
+    });
+    expect(t.rows()[1]).not.toContain('會取消');
+    reply('2027-01-13');
+    expect(answers).toHaveLength(2);
+    expect(t.rows()[1]).toContain('上到 1/13（三），之後的 4 堂會取消');
   });
 
   it('改日期重算：取消勾選的餐留著不勾，新出現的預設勾', () => {

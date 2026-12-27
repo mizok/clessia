@@ -1398,7 +1398,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '課程已停用，不能恢復開班（#3463）',
+        description: '課程已停用，不能恢復開班、已結束的班不能改晚結束日（#3463）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1464,21 +1464,34 @@ app.openapi(
       inOrg(supabase.from('classes').update(updateData).eq('id', id), orgId)
         .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
         .single();
-    // 課程停用著：不能恢復開班、不能把結束日清空（#3463）。其他欄位不用按住課程
+    // 課程停用著：不能恢復開班、結束日不能清空，已經結束的班不能改晚（等於又開班；還在上的可以延，#3463）
     const reopens = body.isActive === true;
-    const clearsEnd = body.endDate === null;
+    const { endDate } = body;
     const pool = getAuth(c).pool;
     const updated =
-      reopens || clearsEnd
+      reopens || endDate !== undefined
         ? await holdCourse(pool, orgId, { classId: id }, async ({ courseActive, cls }) => {
             if (!courseActive && reopens && !cls?.isActive) return 'reopen' as const;
-            if (!courseActive && clearsEnd && cls?.endDate) return 'clear' as const;
+            if (!courseActive && cls?.endDate) {
+              if (endDate === null) return 'clear' as const;
+              const ended = cls.endDate < getCurrentTaipeiDateString();
+              if (ended && endDate && endDate > cls.endDate) return { ended: cls.endDate };
+            }
             return update();
           })
         : await update();
     if (updated === 'reopen') return c.json(COURSE_INACTIVE_FOR_REOPEN, 409);
     if (updated === 'clear') {
       return c.json({ error: '課程已停用，班要有結束日', code: 'END_DATE_REQUIRED' }, 400);
+    }
+    if (updated && 'ended' in updated) {
+      return c.json(
+        {
+          error: `這班 ${md(updated.ended)} 已經結束，課程也停用了。要再開這班，請先啟用課程。`,
+          code: 'COURSE_INACTIVE',
+        },
+        409,
+      );
     }
     if (!updated) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     const { data, error } = updated;
