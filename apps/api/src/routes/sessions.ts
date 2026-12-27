@@ -36,6 +36,15 @@ import {
   toSlot,
 } from '../lib/session-move-attendance';
 import type { Context } from 'hono';
+import {
+  createMakeupSessionInTx,
+  lockForMakeupInTx,
+  MakeupError,
+  type CreateMakeupInput,
+  type MakeupErrorCode,
+} from '../lib/makeup-session';
+import { getAuth } from '../lib/get-auth';
+import { withTx } from '../lib/pg-tx';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { hasSessionEndedByNow } from '../lib/session-end-time';
 import { sliceDerivedPage } from '../lib/derived-page';
@@ -1316,8 +1325,179 @@ const CreateSessionBodySchema = z
     /** 不帶或 null = 未指派 */
     teacherId: DbUuidSchema.nullable().optional(),
     reason: z.string().max(500).optional(),
+    /** 補哪一堂停課（#3471）。帶了就要帶 `attendeeIds`；不帶＝單純加開 */
+    makeupForSessionId: DbUuidSchema.optional(),
+    /** 補課名單（student id） */
+    attendeeIds: z.array(DbUuidSchema).max(500).optional(),
+  })
+  .refine((b) => !!b.makeupForSessionId || !b.attendeeIds, {
+    message: '只有補課可以帶名單',
+    path: ['attendeeIds'],
   })
   .openapi('CreateSessionBody');
+
+/** 剛加開的那堂：寫稽核，回列表的形狀（單純加開與補課共用） */
+async function createdSessionRow(
+  c: Context<AppEnv>,
+  body: z.infer<typeof CreateSessionBodySchema>,
+  sessionId: string,
+) {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const userId = c.get('userId');
+  const teacherId = body.teacherId ?? null;
+  const startTime = normalizeTime(body.startTime);
+  const endTime = normalizeTime(body.endTime);
+
+  // 讀回列表的形狀（新課堂沒有 event、沒有點名，只差在籍人數要查）
+  const [{ data: row }, { data: enrollmentRows }] = await Promise.all([
+    supabase
+      .from('sessions')
+      .select(sessionListSelect(false))
+      .eq('org_id', orgId)
+      .eq('id', sessionId)
+      .single(),
+    supabase
+      .from('enrollments')
+      .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
+      .eq('class_id', body.classId)
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR)
+      .eq('org_id', orgId),
+  ]);
+  const enrollmentRanges: EnrollmentRange[] = (
+    (enrollmentRows ?? []) as Array<Record<string, unknown>>
+  ).map((r) => ({
+    classId: r['class_id'] as string,
+    studentId: r['student_id'] as string,
+    ...toEnrollmentRange(r as unknown as EnrollmentRangeRow),
+  }));
+
+  const classRow = normalizeRelationRow(
+    (row as unknown as Record<string, unknown> | null)?.['classes'],
+  );
+  logAudit(
+    supabase,
+    {
+      orgId,
+      userId,
+      resourceType: 'session',
+      resourceId: sessionId,
+      action: 'create_session',
+      resourceName: (classRow?.['name'] as string | undefined) ?? 'session',
+      details: {
+        classId: body.classId,
+        sessionDate: body.sessionDate,
+        startTime,
+        endTime,
+        teacherId,
+        ...(body.makeupForSessionId && {
+          makeupForSessionId: body.makeupForSessionId,
+          attendeeIds: body.attendeeIds,
+        }),
+      },
+    },
+    waitUntilFrom(c),
+  );
+
+  return mapSession(
+    row as unknown as Record<string, unknown>,
+    {
+      type: 'creation',
+      reason: body.reason ?? null,
+      originalTeacherName: null,
+      originalDate: null,
+      originalStartTime: null,
+      originalEndTime: null,
+      createdAt: new Date().toISOString(),
+    },
+    new Map(),
+    enrollmentRanges,
+  );
+}
+
+const MAKEUP_STATUS: Partial<Record<MakeupErrorCode, 400 | 404>> = {
+  TARGET_NOT_FOUND: 404,
+  INVALID_TIME_RANGE: 400,
+  ATTENDEES_REQUIRED: 400,
+  ATTENDEE_NOT_ELIGIBLE: 400,
+};
+
+class MakeupRejected extends Error {
+  constructor(
+    readonly code: 'DIFFERENT_CLASS' | 'TEACHER_CONFLICT',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** 單堂加補課（#3471）：課、連結、名單、流水同一筆交易，不成立就什麼都不寫。分校與老師存不存在由路由先驗 */
+async function createMakeup(
+  c: Context<AppEnv>,
+  { classId, ...input }: CreateMakeupInput & { readonly classId: string },
+): Promise<
+  { sessionId: string } | { error: { error: string; code: string }; status: 400 | 404 | 409 | 500 }
+> {
+  const pool = getAuth(c).pool;
+  if (!pool) return { error: { error: '建立失敗', code: 'DB_POOL_UNAVAILABLE' }, status: 500 };
+  try {
+    const made = await withTx(pool, async (db) => {
+      await lockForMakeupInTx(db, input.orgId, [input]);
+      if (input.teacherId) {
+        const { rowCount } = await db.query(
+          `select 1 from public.sessions
+            where org_id = $1::uuid and teacher_id = $2::uuid and session_date = $3::date
+              and status = any($4::text[]) and start_time < $6::time and end_time > $5::time limit 1`,
+          [
+            input.orgId,
+            input.teacherId,
+            input.date,
+            [...OCCUPYING_SESSION_STATUSES],
+            input.startTime,
+            input.endTime,
+          ],
+        );
+        if (rowCount) {
+          throw new MakeupRejected('TEACHER_CONFLICT', '老師於此時段已有其他課堂');
+        }
+      }
+      const out = await createMakeupSessionInTx(db, input);
+      // 分校是用 body 的班驗的，停課那堂不是這班就等於繞過分校範圍
+      if (out.classId !== classId) {
+        throw new MakeupRejected('DIFFERENT_CLASS', '只能補同一個班的課堂');
+      }
+      return out;
+    });
+    for (const keep of made.clearedKeeps) {
+      logAudit(
+        c.get('supabase'),
+        {
+          orgId: input.orgId,
+          userId: input.userId,
+          resourceType: 'enrollment',
+          resourceId: keep.enrollmentId,
+          action: 'cancelled_unmade_keep_undo',
+          details: { sessionIds: [keep.sessionId], makeupSessionId: made.sessionId },
+        },
+        waitUntilFrom(c),
+      );
+    }
+    return { sessionId: made.sessionId };
+  } catch (err) {
+    if (err instanceof MakeupError) {
+      return {
+        error: { error: err.message, code: err.code },
+        status: MAKEUP_STATUS[err.code] ?? 409,
+      };
+    }
+    if (err instanceof MakeupRejected) {
+      return { error: { error: err.message, code: err.code }, status: 409 };
+    }
+    console.error('[sessions/create makeup]', err);
+    return { error: { error: '建立失敗', code: 'DB_ERROR' }, status: 500 };
+  }
+}
 
 const createSessionRoute = createRoute({
   method: 'post',
@@ -1373,6 +1553,27 @@ app.openapi(createSessionRoute, async (c) => {
   }
   if (toMinutes(startTime) >= toMinutes(endTime)) {
     return c.json({ error: '開始時間需早於結束時間', code: 'INVALID_TIME_RANGE' }, 400);
+  }
+
+  if (body.makeupForSessionId) {
+    const made = await createMakeup(c, {
+      classId: body.classId,
+      orgId,
+      cancelledSessionId: body.makeupForSessionId,
+      date: body.sessionDate,
+      startTime,
+      endTime,
+      teacherId,
+      attendeeIds: body.attendeeIds ?? [],
+      reason: body.reason ?? null,
+      userId,
+      actorName: await loadDisplayName(supabase, orgId, userId),
+      batchId: null,
+    });
+    if ('error' in made) return c.json(made.error, made.status);
+    // 通知只發「補課」一則；流水有加開、補課兩筆
+    await queueScheduleChangeNotice(c, [{ session_id: made.sessionId, change_type: 'makeup' }]);
+    return c.json({ data: await createdSessionRow(c, body, made.sessionId) }, 201);
   }
 
   const cls = await findInOrg(supabase, 'classes', orgId, body.classId, 'id, is_active');
@@ -1475,72 +1676,7 @@ app.openapi(createSessionRoute, async (c) => {
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
   await queueScheduleChangeNotice(c, [{ session_id: sessionId, change_type: 'creation' }]);
 
-  // 讀回列表的形狀（新課堂沒有 event、沒有點名，只差在籍人數要查）
-  const [{ data: row }, { data: enrollmentRows }] = await Promise.all([
-    supabase
-      .from('sessions')
-      .select(sessionListSelect(false))
-      .eq('org_id', orgId)
-      .eq('id', sessionId)
-      .single(),
-    supabase
-      .from('enrollments')
-      .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
-      .eq('class_id', body.classId)
-      .in('status', ENROLLED_STATUSES)
-      .or(ENROLLED_STATUS_OR)
-      .eq('org_id', orgId),
-  ]);
-  const enrollmentRanges: EnrollmentRange[] = (
-    (enrollmentRows ?? []) as Array<Record<string, unknown>>
-  ).map((r) => ({
-    classId: r['class_id'] as string,
-    studentId: r['student_id'] as string,
-    ...toEnrollmentRange(r as unknown as EnrollmentRangeRow),
-  }));
-
-  const classRow = normalizeRelationRow(
-    (row as unknown as Record<string, unknown> | null)?.['classes'],
-  );
-  logAudit(
-    supabase,
-    {
-      orgId,
-      userId,
-      resourceType: 'session',
-      resourceId: sessionId,
-      action: 'create_session',
-      resourceName: (classRow?.['name'] as string | undefined) ?? 'session',
-      details: {
-        classId: body.classId,
-        sessionDate: body.sessionDate,
-        startTime,
-        endTime,
-        teacherId,
-      },
-    },
-    waitUntilFrom(c),
-  );
-
-  return c.json(
-    {
-      data: mapSession(
-        row as unknown as Record<string, unknown>,
-        {
-          type: 'creation',
-          reason: body.reason ?? null,
-          originalTeacherName: null,
-          originalDate: null,
-          originalStartTime: null,
-          originalEndTime: null,
-          createdAt: new Date().toISOString(),
-        },
-        new Map(),
-        enrollmentRanges,
-      ),
-    },
-    201,
-  );
+  return c.json({ data: await createdSessionRow(c, body, sessionId) }, 201);
 });
 
 const SubstitutedAwayQuerySchema = z.object({

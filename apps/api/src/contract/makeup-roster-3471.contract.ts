@@ -1044,4 +1044,73 @@ run('#3471 補課名單：各呼叫端', () => {
     );
     expect(seen).toEqual([[slot.makeup.id, slot.plain.id], [slot.plain.id]]);
   });
+
+  it('加補課一次寫完：課、連結、名單、兩筆異動；只通知名單上的一次；不成立什麼都不寫', async () => {
+    const stopped = addDaysToDateString(today, -20);
+    const date = addDaysToDateString(today, 3);
+    const cancelledIn = (cls: string) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '10:00', '11:00', 'cancelled', 'unassigned')`,
+        [ctx.orgId, cls, stopped],
+      );
+    const target = await cancelledIn(classId);
+    const [dailyClass] = await q<{ class_id: string }>(
+      'select class_id from sessions where id = $1',
+      [slot.todayPlain.id],
+    );
+    const elsewhere = await cancelledIn(dailyClass!.class_id);
+    const post = (over: Record<string, unknown> = {}) =>
+      call('admin', '/api/sessions', {
+        classId,
+        sessionDate: date,
+        startTime: '10:00',
+        endTime: '11:00',
+        makeupForSessionId: target,
+        attendeeIds: [hua],
+        ...over,
+      });
+    const codeOf = async (over: Record<string, unknown>) => {
+      const res = await post(over);
+      return [res.status, res.body['code']];
+    };
+    const written = async () =>
+      (
+        await q<{ id: string }>(
+          'select id from sessions where class_id = $1 and session_date = $2',
+          [classId, date],
+        )
+      ).length;
+
+    expect(await codeOf({ attendeeIds: undefined })).toEqual([400, 'ATTENDEES_REQUIRED']);
+    // 停課那堂是別班的：分校是用這班驗的，不能靠它繞過去
+    expect(await codeOf({ makeupForSessionId: elsewhere })).toEqual([409, 'DIFFERENT_CLASS']);
+    expect((await post({ makeupForSessionId: undefined })).status).toBe(400);
+    expect(await written()).toBe(0);
+
+    const res = await post();
+    expect(res).toMatchObject({
+      status: 201,
+      body: { data: { attendanceEnrolledCount: 1, makeupFor: { id: target } } },
+    });
+    const id = res.body['data'].id as string;
+    const changes = await q<{ t: string }>(
+      'select change_type::text as t from schedule_changes where session_id = $1 order by 1',
+      [id],
+    );
+    expect(changes.map((x) => x.t)).toEqual(['creation', 'makeup']);
+    await vi.waitFor(async () => {
+      const sent = await q<{ user_id: string; key: string }>(
+        `select user_id, dedupe_key as key from notifications where org_id = $1 and role = 'parent'`,
+        [ctx.orgId],
+      );
+      expect(names(sent)).toEqual([hua]);
+      expect(sent).toHaveLength(1);
+    });
+    expect(await codeOf({ startTime: '12:00', endTime: '13:00' })).toEqual([
+      409,
+      'MAKEUP_TARGET_ALREADY_COVERED',
+    ]);
+    expect(await written()).toBe(1);
+  });
 });
