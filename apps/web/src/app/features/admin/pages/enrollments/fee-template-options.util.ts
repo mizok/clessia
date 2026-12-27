@@ -27,25 +27,31 @@ export function feeTemplateOptions(
     }));
 }
 
-/** 第一張帳單的試算結果。`noPeriod`＝要用的期還沒建，伺服器寫好的那句（要建哪一期） */
+/**
+ * 第一張帳單的試算結果。擋下時是伺服器寫好的那句：`noPeriod`＝要用的期還沒建（要建哪一期）、
+ * `tooEarly`＝生效迄早於開課日（#3531；只有直接報名填得到生效迄）
+ */
 export interface FirstInvoicePreview {
   readonly preview: ProrationPreview | null;
   readonly noPeriod: string | null;
+  readonly tooEarly: string | null;
 }
 
-export const NO_PREVIEW: FirstInvoicePreview = { preview: null, noPeriod: null };
+export const NO_PREVIEW: FirstInvoicePreview = { preview: null, noPeriod: null, tooEarly: null };
 
 export function firstInvoicePreview(
   call: Observable<ProrationPreview>,
 ): Observable<FirstInvoicePreview> {
   return call.pipe(
-    map((preview) => ({ preview, noPeriod: null })),
-    catchError((err: { error?: { code?: string; error?: string } }) =>
-      of({
+    map((preview) => ({ ...NO_PREVIEW, preview })),
+    catchError((err: { error?: { code?: string; error?: string } }) => {
+      const said = (code: string) => (err.error?.code === code ? (err.error.error ?? null) : null);
+      return of({
         preview: null,
-        noPeriod: err.error?.code === 'NO_BILLING_PERIOD' ? (err.error.error ?? null) : null,
-      }),
-    ),
+        noPeriod: said('NO_BILLING_PERIOD'),
+        tooEarly: said('EFFECTIVE_TO_TOO_EARLY'),
+      });
+    }),
   );
 }
 
