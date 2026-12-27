@@ -993,7 +993,34 @@ run('#3471 補課名單：各呼叫端', () => {
     });
   });
 
-  // 放最後：留下的改期紀錄跟著課堂一起清
+  it('刷卡沒勾的堂：沒排小明的補課不算他沒勾', async () => {
+    const unticked = await both(async (studentId) => {
+      const res = await call('admin', '/api/daily-checkins', {
+        studentId,
+        checkinDate: today,
+        sessionIds: [slot.todayPlain.id],
+      });
+      expect(res.status).toBeLessThan(300);
+      const [card] = await q<{ ids: string[] | null }>(
+        'select unticked_session_ids as ids from daily_checkins where student_id = $1',
+        [studentId],
+      );
+      return card!.ids ?? [];
+    });
+    expect(unticked).toEqual([[slot.todayMakeup.id], []]);
+  });
+
+  // 以下兩則放最後：留下的紀錄跟著學生、課堂一起清
+  it('提醒老師寫聯絡簿：只有補課的那天，小華寫了就是都寫了', async () => {
+    const remind = () => call('admin', '/api/contact-book/remind', { classId, date: MAKEUP });
+    expect((await remind()).body['code']).not.toBe('NOTHING_MISSING');
+    await q(
+      `insert into contact_book_entries (org_id, student_id, entry_date, content) values ($1, $2, $3, '習作')`,
+      [ctx.orgId, hua, MAKEUP],
+    );
+    expect(await remind()).toMatchObject({ status: 409, body: { code: 'NOTHING_MISSING' } });
+  });
+
   it('家長通知頁：補課改期，原本那天也不露給沒排到的小明', async () => {
     await q(
       `insert into schedule_changes (org_id, session_id, change_type, original_session_date, new_session_date)
