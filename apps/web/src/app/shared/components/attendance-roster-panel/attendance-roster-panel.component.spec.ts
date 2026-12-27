@@ -629,6 +629,15 @@ describe('AttendanceRosterPanelComponent', () => {
         );
       });
 
+      it('存檔回報的請假人數不含停權、繳費前的人', async () => {
+        await render([NORMAL, ON_LEAVE, SUSPENDED, { ...UNPAID, hasLeaveRequest: true }]);
+        panel().markAllPresent();
+        panel().save();
+        expect(dialogRefMock.close).toHaveBeenCalledWith(
+          expect.objectContaining({ presentCount: 1, onLeaveCount: 1 }),
+        );
+      });
+
       it('老師：名單只剩補登過的人，不打 API、說沒有要記錄的，不當成存好了', async () => {
         await render([{ ...SUSPENDED, status: 'present' }]);
         panel().save();

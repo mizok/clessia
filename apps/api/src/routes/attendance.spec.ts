@@ -1449,6 +1449,32 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
     expect(admin.upserted).toHaveLength(1);
   });
 
+  it.each(['suspended', 'pending_payment'])(
+    '單筆點名同一道閘（%s）：老師標出席 403，行政標缺席 400',
+    async (enrollmentStatus) => {
+      const post = async (role: string, status: string) => {
+        const { app } = createBatchApp([role], true, 'teacher', enrollmentStatus);
+        const res = await app.request(
+          '/api/attendance',
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              eventId: '00000000-0000-4000-8000-000000000001',
+              studentId: 'stu-1',
+              status,
+            }),
+          },
+          undefined,
+          { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
+        );
+        return [res.status, ((await res.json()) as { code?: string }).code];
+      };
+      expect(await post('teacher', 'present')).toEqual([403, 'PAUSED_ADMIN_ONLY']);
+      expect(await post('admin', 'absent')).toEqual([400, 'PAUSED_PRESENT_ONLY']);
+    },
+  );
+
   it('管理員點的名記成 admin', async () => {
     const { upserted } = await save(['admin']);
 
