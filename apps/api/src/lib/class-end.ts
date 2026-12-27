@@ -112,6 +112,8 @@ export interface ClassEndPreview {
   }[];
   readonly paidAfter: readonly {
     readonly enrollmentId: string;
+    /** 帳單在哪校（剩堂＝班的分校）：通知那校的財務，不回給畫面 */
+    readonly campusId: string;
     readonly name: string;
     readonly label: string;
     /** 堂數制剩堂是 null（只寫堂數） */
@@ -163,6 +165,13 @@ const LEAVING = {
   trialCounts: 's.class_id <> all($7::uuid[])',
 };
 
+/** 「要離開的那校」＝這批裡他報過的班的分校（單班就是那一校）。外層要有 `m`（餐） */
+const LEAVING_CAMPUSES = `select lc.campus_id from public.classes lc
+           where lc.org_id = $1::uuid and (lc.id = $2::uuid
+             or lc.id = any($7::uuid[]) and exists (
+               select 1 from public.enrollments le
+                where le.class_id = lc.id and le.student_id = m.student_id and le.status <> 'void'))`;
+
 const BASE = `
   cls as (
     select c.id, c.name, c.course_id, c.campus_id, c.end_date, cp.name as campus_name
@@ -202,15 +211,7 @@ const BASE = `
           where le.org_id = $1::uuid and le.class_id = any($8::uuid[]) and le.student_id = m.student_id
             and le.status in ('active', 'pending_payment', 'suspended', 'withdrawal')
             and (le.effective_to is null or le.effective_to > $4::date))
-       and not ${hasOtherClassSql({
-         ...LEAVING,
-         // 「要離開的那校」＝這批裡他報過的班的分校
-         leavingCampuses: `select lc.campus_id from public.classes lc
-           where lc.org_id = $1::uuid and (lc.id = $2::uuid
-             or lc.id = any($7::uuid[]) and exists (
-               select 1 from public.enrollments le
-                where le.class_id = lc.id and le.student_id = m.student_id and le.status <> 'void'))`,
-       })}
+       and not ${hasOtherClassSql({ ...LEAVING, leavingCampuses: LEAVING_CAMPUSES })}
   ),
   -- 只有今天之後的：結束日在過去時，結束日到今天之間已經吃過的餐照收（計畫席 12-26）
   after_meals as (
@@ -224,17 +225,20 @@ const BASE = `
   elsewhere_meals as (
     select * from after_meals where invoice_item_id is null and cardinality(elsewhere) > 0
   ),
-  -- 當天的不自動動（同 R48），停用時列給行政勾；這班今天有課留著（已開始或上完）就不列
+  -- 當天的不自動動（同 R48），停用時列給行政勾；這班今天有課留著（已開始或上完）就不列。
+  -- 只看餐訂在的那校（餐訂在這批以外的分校才看任何一校），同 hasOtherClassSql：
+  -- 批次的前幾班在那裡判，最後這班在這裡判，問不問才不隨班的順序變
   today_meals as (
-    select f.* from free_meals f
-     where $6::boolean and f.meal_date = $4::date and f.invoice_item_id is null
+    select m.* from free_meals m
+     where $6::boolean and m.meal_date = $4::date and m.invoice_item_id is null
        and not exists (
-         select 1 from public.sessions s
+         select 1 from public.sessions s, cls
           where s.org_id = $1::uuid and s.class_id = $2::uuid and s.session_date = $4::date
+            and (cls.campus_id = m.campus_id or m.campus_id not in (${LEAVING_CAMPUSES}))
             and s.status <> 'cancelled' and s.id not in (select id from target_sessions))
   ),
   inv as (
-    select i.id,
+    select i.id, i.campus_id,
            coalesce((select sum(case p.kind when 'refund' then -p.amount else p.amount end)
                        from public.payment_records p where p.invoice_id = i.id), 0) as net,
            (select sum(ii.amount) from public.invoice_items ii
@@ -243,7 +247,7 @@ const BASE = `
      where i.org_id = $1::uuid and i.voided_at is null
   ),
   paid_items as (
-    select e.id as enrollment_id, e.name,
+    select e.id as enrollment_id, e.name, inv.campus_id,
            case when ii.period_month is not null
                 then extract(month from ii.period_month)::int || ' 月學費'
                 else bp.name || '學費' end as label,
@@ -259,7 +263,7 @@ const BASE = `
             or bp.end_date > $3::date)
     union all
     -- 已開進帳單的之後的餐：照單價加總，再以那筆餐費明細的已繳份為上限
-    select e.id, e.name, extract(month from min(m.meal_date))::int || ' 月餐費'
+    select e.id, e.name, inv.campus_id, extract(month from min(m.meal_date))::int || ' 月餐費'
              || case when bool_or(cardinality(m.elsewhere) > 0) then '${ELSEWHERE_NOTE}' else '' end,
            least(sum(case when m.chargeable then m.unit_price else 0 end),
                  round(inv.net * ii.amount / inv.charges), inv.net)::int,
@@ -268,7 +272,7 @@ const BASE = `
       join ending e on e.student_id = m.student_id
       join public.invoice_items ii on ii.id = m.invoice_item_id
       join inv on inv.id = ii.invoice_id and inv.net > 0
-     group by e.id, e.name, ii.id, ii.amount, inv.net, inv.charges
+     group by e.id, e.name, inv.campus_id, ii.id, ii.amount, inv.net, inv.charges
   )`;
 
 /**
@@ -396,7 +400,7 @@ export async function previewClassEnd(
                          where pa.org_id = $1::uuid and t.class_id = $2::uuid
                            and pa.status in ('new', 'contacted')
                          group by pa.id) r), '[]') as requests,
-            coalesce((select json_agg(json_build_object('enrollmentId', enrollment_id, 'name', name,
+            coalesce((select json_agg(json_build_object('campusId', campus_id, 'enrollmentId', enrollment_id, 'name', name,
                                                         'label', label, 'paid', paid)
                                       order by name, sort_date)
                         from paid_items where paid > 0), '[]') as paid_after`,
@@ -759,7 +763,15 @@ export async function withPackRemaining(
       r.leave_deducts_session,
     );
     const name = preview.ending.find((p) => p.enrollmentId === r.id)!.name;
-    if (left > 0) extra.push({ enrollmentId: r.id, name, label: `還剩 ${left} 堂`, paid: null });
+    if (left > 0) {
+      extra.push({
+        enrollmentId: r.id,
+        campusId: preview.campusId,
+        name,
+        label: `還剩 ${left} 堂`,
+        paid: null,
+      });
+    }
   }
   if (extra.length === 0) return preview;
   return {

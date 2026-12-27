@@ -3752,7 +3752,9 @@ const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
 /** 姓名與金額只給看得到錢的人，其他人只有人數（計畫席 12-26 裁 A）。單班與批次共用 */
 const paidAfterPublic = (p: ClassEndPreview, permissions: readonly string[]) => ({
-  paidAfter: hasPermission(permissions, 'manage_finance') ? [...p.paidAfter] : [],
+  paidAfter: hasPermission(permissions, 'manage_finance')
+    ? p.paidAfter.map(({ campusId: _, ...rest }) => rest)
+    : [],
   paidAfterCount: new Set(p.paidAfter.map((x) => x.enrollmentId)).size,
 });
 
@@ -3879,38 +3881,52 @@ async function announceClassEnd(
   const owing = classes.filter((x) => x.preview.paidAfter.length > 0);
   if (owing.length > 0) {
     const job = (async () => {
-      // 一間分校查一次收件人，不是一班一次
+      // 一間分校查一次收件人，不是一班一次。收件人看**帳單**的分校（#3468）：批次停用時，本校的餐可能
+      // 列在分校的班底下，要通知的是看得到那張帳單的本校財務；每個人只看到自己分校的那幾位
       const byCampus = new Map<string, string[]>();
-      for (const campusId of new Set(owing.map((x) => x.preview.campusId))) {
+      for (const campusId of new Set(
+        owing.flatMap((x) => [x.preview.campusId, ...x.preview.paidAfter.map((p) => p.campusId)]),
+      )) {
         byCampus.set(
           campusId,
           await adminsForCampuses(supabase, orgId, [campusId], { permission: 'manage_finance' }),
         );
       }
+      const sees = (userId: string, campusId: string) =>
+        (byCampus.get(campusId) ?? []).includes(userId);
       await notify(
         supabase,
         owing.flatMap(({ classId, preview, sessionIds }) => {
-          // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
-          const payerCount = new Set(preview.paidAfter.map((p) => p.enrollmentId)).size;
-          const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
           const unscheduledLine =
             preview.unscheduled.count === 0
               ? ''
               : `${sessionIds.length > 0 ? `取消 ${sessionIds.length} 堂，` : ''}另外 ${preview.unscheduled.count} 堂還沒排、也不上了。`;
-          return (byCampus.get(preview.campusId) ?? []).map((recipient) => ({
-            orgId,
-            userId: recipient,
-            role: 'admin' as const,
-            kind: 'class_ended' as const,
-            dedupeKey: `class_ended:${classId}:${preview.endDate}`,
-            title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
-            body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${
-              preview.paidAfter.some((p) => p.label.endsWith(ELSEWHERE_NOTE))
-                ? '有餐費那幾天別校還有課，先確認要不要留。'
-                : ''
-            }${unscheduledLine}`,
-            url: `/admin/courses/${preview.courseId}/classes/${classId}`,
-          }));
+          const recipients = new Set(
+            preview.paidAfter.flatMap((p) => byCampus.get(p.campusId) ?? []),
+          );
+          return [...recipients].map((recipient) => {
+            const paid = preview.paidAfter.filter((p) => sees(recipient, p.campusId));
+            // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
+            const payerCount = new Set(paid.map((p) => p.enrollmentId)).size;
+            const payers = [...new Set(paid.map((p) => p.name))];
+            return {
+              orgId,
+              userId: recipient,
+              role: 'admin' as const,
+              kind: 'class_ended' as const,
+              dedupeKey: `class_ended:${classId}:${preview.endDate}`,
+              title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
+              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${
+                paid.some((p) => p.label.endsWith(ELSEWHERE_NOTE))
+                  ? '有餐費那幾天別校還有課，先確認要不要留。'
+                  : ''
+              }${unscheduledLine}`,
+              // 別校的班他打不開，改連帳單
+              url: sees(recipient, preview.campusId)
+                ? `/admin/courses/${preview.courseId}/classes/${classId}`
+                : '/admin/payments',
+            };
+          });
         }),
       );
     })().catch((err: unknown) =>
