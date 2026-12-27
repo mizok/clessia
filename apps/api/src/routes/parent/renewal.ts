@@ -172,11 +172,8 @@ app.openapi(
       let estimateSource: 'enrollment' | 'next_class_default' | null = null;
       if (upgraded) {
         const template = one(target['fee_template']);
-        if (
-          template?.['is_active'] &&
-          template['billing_mode'] === 'period' &&
-          template['calendar_id'] === period.calendarId
-        ) {
+        // 月繳方案沒有期制（DB 限制），比期制就一起擋掉
+        if (template?.['is_active'] && template['calendar_id'] === period.calendarId) {
           estimatedAmount = Number(template['amount']);
           estimateSource = 'next_class_default';
         }

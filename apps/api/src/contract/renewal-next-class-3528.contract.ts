@@ -136,7 +136,7 @@ run('家長續課頁：舊班與下一班（#3528、#3470）', () => {
   const enroll = (
     kid: string,
     klass: string,
-    o: { status?: string; from?: string; to?: string | null; fee?: string } = {},
+    o: { status?: string; from?: string; to?: string | null; fee?: string | null } = {},
   ) =>
     one(
       `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id,
@@ -147,21 +147,21 @@ run('家長續課頁：舊班與下一班（#3528、#3470）', () => {
         klass,
         kid,
         o.status ?? 'active',
-        o.fee ?? term.fee,
+        o.fee === undefined ? term.fee : o.fee,
         o.from ?? day(-150),
         o.to ?? null,
       ],
     );
   /** 開這筆報名某一期的學費單 */
-  const bill = async (kid: string, enrollment: string, period: string) => {
+  const bill = async (kid: string, enrollment: string, period: string, type = 'tuition') => {
     const invoice = await one(
       'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
       [ctx.orgId, fx.campus, kid],
     );
     await one(
       `insert into invoice_items (invoice_id, enrollment_id, type, amount, billing_period_id)
-       values ($1, $2, 'tuition', 6000, $3)`,
-      [invoice, enrollment, period],
+       values ($1, $2, $4, 6000, $3)`,
+      [invoice, enrollment, period, type],
     );
     return invoice;
   };
@@ -350,6 +350,65 @@ run('家長續課頁：舊班與下一班（#3528、#3470）', () => {
     expect((await preview(kid)).items).toMatchObject([
       { enrollmentId: mine, billed: false, estimatedAmount: 6000 },
     ]);
+  });
+
+  it('只有學費明細才算開單：同一期的別種明細不算', async () => {
+    const kid = await newKid();
+    const mine = await enroll(kid, await newClass('學期班'));
+    await bill(kid, mine, term.next, 'misc');
+    expect((await preview(kid)).items).toMatchObject([{ billed: false, estimatedAmount: 6000 }]);
+  });
+
+  it('單純待繳費（沒有舊班）：下期已開單才列', async () => {
+    const kid = await newKid();
+    const mine = await enroll(kid, await newClass('學期班'), { status: 'pending_payment' });
+    expect(await rows(kid)).toEqual([]);
+    await bill(kid, mine, term.next);
+    expect((await preview(kid)).items).toMatchObject([{ billed: true, pendingPayment: true }]);
+  });
+
+  it('B 比 A 還早報、現在還在籍：也算報了，A 不列', async () => {
+    const { b, kid } = await ended();
+    await enroll(kid, b, { from: day(-10) });
+    await q(
+      "update enrollments set created_at = now() - interval '1 year' where class_id = $1 and student_id = $2",
+      [b, kid],
+    );
+    expect(await rows(kid)).toEqual(['B']);
+  });
+
+  it('A、B 不同課程：晚報的 C 跟哪一門同課程都算換班，沒寫結束日的也算', async () => {
+    for (const course of [fx.course, fx.otherCourse]) {
+      const { kid } = await ended({ course: fx.otherCourse });
+      await enroll(kid, await newClass('C', { start: day(10), course }), { from: day(10) });
+      expect(await rows(kid)).toEqual(['C']);
+    }
+  });
+
+  it('沒掛方案的期繳報名：不列（整批開帳不收），也不出錯', async () => {
+    const kid = await newKid();
+    await enroll(kid, await newClass('學期班'), { fee: null });
+    expect(await rows(kid)).toEqual([]);
+  });
+
+  it('今天剛開始的期不是下期', async () => {
+    const calendar = await one('insert into billing_calendars (org_id, name) values ($1, $2)', [
+      ctx.orgId,
+      '今天起',
+    ]);
+    const fee = await one(
+      `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id)
+       values ($1, '今天起方案', 'period', 6000, $2)`,
+      [ctx.orgId, calendar],
+    );
+    await q(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '這期', $3, $4), ($1, $2, '下一期', $5, $6)`,
+      [ctx.orgId, calendar, today, day(30), day(31), day(60)],
+    );
+    const kid = await newKid();
+    await enroll(kid, await newClass('今天起的班'), { fee });
+    expect((await preview(kid)).items).toMatchObject([{ period: { name: '下一期' } }]);
   });
 
   it.each(['void', 'withdrawal'])('報過 B 又取消（%s）：A 不回來', async (status) => {
@@ -547,10 +606,22 @@ run('家長續課頁：舊班與下一班（#3528、#3470）', () => {
         ['衝刺班', '衝刺一'],
       ]),
     );
+    // 還沒開課的班：衝刺一（3 天後起）也涵蓋那天，但要用自己學期制的那期
+    const later = await newKid();
+    await enroll(later, await newClass('衝刺班'), { fee: sprint.fee });
+    await enroll(later, await newClass('新班', { start: day(20) }), { from: day(20) });
+    expect((await preview(later)).items.find((i) => i.nextClassName === '新班')?.period.name).toBe(
+      '學期下',
+    );
   });
 
-  it('B 的參考價是月繳或別的期制：待確認', async () => {
-    for (const fee of [monthlyFee, sprint.fee]) {
+  it('B 的參考價是月繳、別的期制、或已停用：待確認', async () => {
+    const retired = await one(
+      `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id, is_active)
+       values ($1, '停用方案', 'period', 6000, $2, false)`,
+      [ctx.orgId, term.calendar],
+    );
+    for (const fee of [monthlyFee, sprint.fee, retired]) {
       expect((await preview((await ended({ fee })).kid)).items).toMatchObject([
         { upgraded: true, estimatedAmount: null },
       ]);

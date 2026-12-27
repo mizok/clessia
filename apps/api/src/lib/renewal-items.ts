@@ -23,14 +23,14 @@ export const CLASS_SELECT = `
   next_class:next_class_id(
     id, name, org_id, end_date, course_id, is_active,
     ${SCHEDULE_SELECT},
-    fee_template:fee_templates!default_fee_template_id(amount, is_active, billing_mode, calendar_id)
+    fee_template:fee_templates!default_fee_template_id(amount, is_active, calendar_id)
   )
 `;
 const ENROLLMENT_SELECT = `
   id, class_id, status, billing_mode, billable_from, effective_to, last_day_until, created_at, agreed_amount,
   classes(course_id, end_date),
   fee_templates(amount, calendar_id),
-  enrollment_end_snapshots(status, effective_to, last_day_until)
+  enrollment_end_snapshots(status)
 `;
 
 export interface RenewalPeriod {
@@ -42,7 +42,6 @@ export interface RenewalPeriod {
 }
 
 export interface RenewalRow {
-  /** 跟著班結束的，結束日已換回收班前原本的 */
   readonly enrollment: Row;
   /** 現在的班（`CLASS_SELECT`） */
   readonly current: Row;
@@ -81,17 +80,10 @@ export async function renewalRows(
     // 沒有方案、方案沒掛期制的，整批開帳本來就不會收
     if (row['billing_mode'] !== 'period' || !one(row['fee_templates'])?.['calendar_id']) return [];
     if (row['status'] === 'active' || row['status'] === 'pending_payment') return [row];
-    // 跟著班結束、原本在籍的（#3476）：結束日是收班寫的，換回原本的來判斷
+    // 跟著班結束、原本在籍的（#3476）。收班把結束日收到班結束那天（更早的不動），
+    // 跟班的結束日比大小前後一樣，不用換回快照的
     const before = row['status'] === 'withdrawal' ? one(row['enrollment_end_snapshots']) : null;
-    return before?.['status'] === 'active'
-      ? [
-          {
-            ...row,
-            effective_to: before['effective_to'],
-            last_day_until: before['last_day_until'],
-          },
-        ]
-      : [];
+    return before?.['status'] === 'active' ? [row] : [];
   });
   if (candidates.length === 0) return { rows: [], days: new Map(), error: null };
 
