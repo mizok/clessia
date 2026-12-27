@@ -67,9 +67,7 @@ export class UnmadeKeepComponent {
     keepClasses(this.rows(), this.sessionIds(), this.money()),
   );
   /** 預設全勾（不退頁「下一步可以挑學生」：預設全部照收，沒同意的取消勾） */
-  protected readonly picks = linkedSignal<Map<string, Set<string>>>(() =>
-    allPicks(this.classes()),
-  );
+  protected readonly picks = linkedSignal<Map<string, Set<string>>>(() => allPicks(this.classes()));
 
   protected readonly mode = signal<'all' | 'monthly' | 'period'>('all');
   protected readonly pay = signal<'all' | PayStatus>('all');

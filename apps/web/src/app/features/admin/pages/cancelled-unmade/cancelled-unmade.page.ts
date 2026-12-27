@@ -50,6 +50,8 @@ export class CancelledUnmadePage {
   protected readonly step = signal<Step>('list');
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly saved = signal<SavedNote | null>(null);
+  /** 存好後重讀完了沒：沒讀完不寫「還有 N 位」（舊名單會把剛存的人算進去） */
+  private readonly fresh = signal(false);
 
   protected readonly items = computed(() => sessionItems(this.data()?.data ?? []));
   protected readonly owed = computed(() => this.data()?.owed?.length ?? 0);
@@ -59,12 +61,14 @@ export class CancelledUnmadePage {
   protected readonly allPicked = computed(
     () => this.items().length > 0 && this.items().every((i) => this.picked().has(i.sessionId)),
   );
-  /** 「還有 N 位沒決定」：這次處理的那幾堂存好後還剩的人 */
+  /** 「還有 N 位沒決定」：這次處理的那幾堂存好後還剩的學生（同一位停兩堂算一位）；重讀完才算 */
   protected readonly leftAfterSave = computed(() => {
     const s = this.saved();
-    if (!s) return 0;
+    if (!s || !this.fresh()) return 0;
     const ids = new Set(s.sessionIds);
-    return (this.data()?.data ?? []).filter((r) => ids.has(r.sessionId)).length;
+    return new Set(
+      (this.data()?.data ?? []).filter((r) => ids.has(r.sessionId)).map((r) => r.studentId),
+    ).size;
   });
 
   constructor() {
@@ -76,6 +80,7 @@ export class CancelledUnmadePage {
       next: (d) => {
         this.data.set(d);
         this.error.set(null);
+        this.fresh.set(true);
       },
       error: (e: unknown) => this.error.set(extractErrorMessage(e, '讀不到停課名單，請重新整理')),
     });
@@ -116,6 +121,7 @@ export class CancelledUnmadePage {
     this.picked.set(new Set());
     this.step.set('list');
     this.saved.set(note);
+    this.fresh.set(false);
     this.load();
   }
 

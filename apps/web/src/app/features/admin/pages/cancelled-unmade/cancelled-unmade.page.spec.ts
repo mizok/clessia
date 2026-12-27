@@ -6,7 +6,7 @@ import {
   type UnmadeList,
   type UnmadeRow,
 } from '@core/cancelled-unmade.service';
-import { of } from 'rxjs';
+import { of, Subject, type Observable } from 'rxjs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { CancelledUnmadePage } from './cancelled-unmade.page';
@@ -51,13 +51,18 @@ const LIST: UnmadeList = {
   ],
 };
 
-function setup(finance: boolean) {
+function setup(finance: boolean, lists: Array<UnmadeList | Observable<UnmadeList>> = [LIST]) {
   const decide = vi.fn(() => of({ left: 0 }));
+  let n = 0;
+  const list = vi.fn(() => {
+    const l = lists[Math.min(n++, lists.length - 1)]!;
+    return 'subscribe' in l ? l : of(l);
+  });
   TestBed.configureTestingModule({
     imports: [CancelledUnmadePage],
     providers: [
       provideRouter([]),
-      { provide: CancelledUnmadeService, useValue: { list: () => of(LIST), decide } },
+      { provide: CancelledUnmadeService, useValue: { list, decide } },
       { provide: AuthService, useValue: { hasPermission: () => finance } },
     ],
   });
@@ -132,7 +137,10 @@ describe('CancelledUnmadePage（#3472）', () => {
     t.type('#batch-amount', '500');
     t.click(t.button('確定'));
     const save = t.q('[data-testid="refund-save"]') as HTMLButtonElement;
-    expect(save.textContent).toContain('存好：2 位，退 500 元、少收 500 元');
+    expect(save.textContent).toContain('存好：共 2 位，退 500 元、少收 500 元');
+    expect(t.q('[data-testid="refund-not-auto"]')!.textContent).toContain(
+      '錢不會自動退，要還給家長後到帳單記退費',
+    );
     t.type('#refund-reason', '颱風停課');
     t.click(save);
     expect(t.decide).toHaveBeenCalledWith({
@@ -168,5 +176,51 @@ describe('CancelledUnmadePage（#3472）', () => {
     expect((t.q('[data-testid="refund-save"]') as HTMLButtonElement).textContent!.trim()).toBe(
       '存好',
     );
+  });
+
+  it('整組都還沒開帳：整組勾選框不能按', () => {
+    const t = setup(true, [{ data: [row({ invoiceId: null })], money: [] }]);
+    t.toChoose();
+    t.click(t.q('[data-testid="choose-refund"]'));
+    const box = t.q('[data-testid="refund-group"] input[type="checkbox"]') as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+  });
+
+  it('存好後：重讀完才寫還有幾位，同一位停兩堂算一位；有退才提醒錢不會自動退', () => {
+    const two: UnmadeList = {
+      data: [
+        row({}),
+        row({ sessionId: 's2', sessionDate: '2026-12-10', date: '2026-12-10' }),
+        row({ enrollmentId: 'e2', studentId: 'st2', studentName: '曾柏宇', invoiceId: 'i2' }),
+      ],
+      money: LIST.money!,
+    };
+    const after = new Subject<UnmadeList>();
+    const t = setup(true, [two, after]);
+    t.click(t.q('[data-testid="unmade-list"] input[type="checkbox"]'));
+    t.click(t.q('[data-testid="unmade-list"] li:nth-child(2) input[type="checkbox"]'));
+    t.click(t.button('處理勾選的'));
+    t.click(t.q('[data-testid="choose-refund"]'));
+    // 只勾曾柏宇（沒繳）：只有少收
+    t.click(t.button('全部取消'));
+    const groups = [
+      ...t.f.nativeElement.querySelectorAll('[data-testid="refund-group"]'),
+    ] as HTMLElement[];
+    const his = groups.find((g) => !g.textContent!.includes('12/10'))!; // 曾柏宇只停 12/3
+    t.click(his.querySelector<HTMLElement>('input[type="checkbox"]'));
+    t.click([...his.querySelectorAll('button')].find((b) => b.textContent!.includes('填金額')));
+    t.type('#batch-amount', '500');
+    t.click(t.button('確定'));
+    expect(t.q('[data-testid="refund-not-auto"]')).toBeNull();
+    t.type('#refund-reason', '颱風停課');
+    t.click(t.q('[data-testid="refund-save"]'));
+    const note = () => t.q('[data-testid="unmade-saved"]')!.textContent!;
+    expect(note()).toContain('存好了：共 1 位，少收 500 元');
+    expect(note()).not.toContain('還有');
+    expect(note()).not.toContain('錢不會自動退');
+    // 重讀回來：周子晴兩堂都還沒決定＝1 位
+    after.next({ data: [row({}), two.data[1]!], money: LIST.money! });
+    t.f.detectChanges();
+    expect(note()).toContain('還有 1 位沒決定');
   });
 });

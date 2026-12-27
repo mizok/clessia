@@ -14,6 +14,7 @@ import {
   keepRows,
   keepSummary,
   keepToggle,
+  moneySplit,
   nextEmptyGroup,
   overwriteText,
   parseAmount,
@@ -21,6 +22,9 @@ import {
   rowSummary,
   savePlan,
   sessionItems,
+  splitText,
+  tooSmallText,
+  totalText,
   toggleAll,
   type RefundState,
 } from './cancelled-unmade.model';
@@ -239,6 +243,60 @@ describe('停課沒補課頁的規則', () => {
       },
     );
     expect(partial).toMatchObject({ people: 1, outside: 1, notFilled: 1 });
+  });
+
+  // 討論席 12-27（#3573 留言）：未繳的先抵、超過的才是退；四種情況各一則（應收 3,000）
+  it('全繳清：只有退，頁尾要提醒錢不會自動退', () => {
+    const x = moneySplit({ total: 3000, netPaid: 3000 }, 1000);
+    expect(x).toEqual({ less: 0, refund: 1000 });
+    expect(splitText(x)).toBe('退 1,000 元');
+  });
+  it('都沒繳：只有少收，不提醒', () => {
+    const x = moneySplit({ total: 3000, netPaid: 0 }, 1000);
+    expect(x).toEqual({ less: 1000, refund: 0 });
+    expect(splitText(x)).toBe('少收 1,000 元');
+  });
+  it('繳一部分、填超過欠的：欠的 500 先抵，多的 500 才是退', () => {
+    const x = moneySplit({ total: 3000, netPaid: 2500 }, 1000);
+    expect(x).toEqual({ less: 500, refund: 500 });
+    expect(splitText(x)).toBe('少收 500 元、退 500 元');
+  });
+  it('繳一部分、填不到欠的：只有少收，不提醒', () => {
+    const x = moneySplit({ total: 3000, netPaid: 2500 }, 300);
+    expect(x).toEqual({ less: 300, refund: 0 });
+    expect(splitText(x)).toBe('少收 300 元');
+  });
+  it('同一張帳單兩個班：整張一起算，前面那列先抵掉欠的；頁尾退寫前面', () => {
+    const two = [
+      row({ ...S1, enrollmentId: 'a', classId: 'math', invoiceId: 'inv-x' }),
+      row({ ...S1, enrollmentId: 'b', classId: 'eng', className: '國二英文', invoiceId: 'inv-x' }),
+    ];
+    const m = { invoiceId: 'inv-x', tuition: 1500, left: 1500, total: 3000, netPaid: 2500 };
+    const g = refundGroups(two, new Set(['s1']), [
+      { ...m, enrollmentId: 'a' },
+      { ...m, enrollmentId: 'b' },
+    ]);
+    const plan = savePlan(
+      g,
+      state(
+        ['a', 'b'],
+        [
+          ['a', 300],
+          ['b', 400],
+        ],
+      ),
+      ALL,
+    );
+    expect(plan).toMatchObject({ less: 500, refund: 200 });
+    expect(totalText(plan.refund, plan.less)).toBe('退 200 元、少收 500 元');
+  });
+  it('每堂至少 1 元：寫出是誰、停幾堂；存檔也擋', () => {
+    const [g] = groups;
+    const targets = batchTargets(g!.members, state(everyone).checked);
+    expect(tooSmallText(targets, 1)).toContain('曾柏宇停 2 堂');
+    expect(exceedText(targets, 1)).toContain('每堂至少 1 元');
+    expect(tooSmallText(targets, 2)).toBeNull();
+    expect(savePlan(groups, state(['曾柏宇'], [['曾柏宇', 1]]), ALL).over).toBe(1);
   });
 
   it('金額格：空白＝還沒填，0、小數、字＝格式不對', () => {

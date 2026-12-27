@@ -26,7 +26,10 @@
             </p>
           }
           @if (s.refunded) {
-            <p class="m-0 flex flex-wrap items-center gap-3">
+            <p class="m-0 hidden flex-wrap items-center gap-3 font-bold max-wide:flex">
+              錢不會自動退，請用電腦到帳單記退費
+            </p>
+            <p class="m-0 flex flex-wrap items-center gap-3 font-bold max-wide:hidden">
               錢不會自動退
               <a
                 class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-bold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"

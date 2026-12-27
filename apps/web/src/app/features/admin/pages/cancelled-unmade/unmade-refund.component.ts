@@ -34,7 +34,9 @@ import {
   PAY_LABEL,
   parseAmount,
   refundGroups,
-  refundVerb,
+  moneySplit,
+  splitText,
+  totalText,
   rowSummary,
   savePlan,
   shortDay,
@@ -78,7 +80,6 @@ export class UnmadeRefundComponent {
   protected readonly yuan = yuan;
   protected readonly modeLabel = modeLabel;
   protected readonly payLabel = PAY_LABEL;
-  protected readonly verb = refundVerb;
   protected readonly canCheck = canCheck;
 
   private readonly rosterDlg = viewChild<ElementRef<HTMLDialogElement>>('roster');
@@ -124,15 +125,14 @@ export class UnmadeRefundComponent {
   protected readonly why = computed(() => {
     const p = this.plan();
     if (!p.rows.length) return '先填金額才能存。';
-    if (p.over) return '有人的金額超過剩下的學費，改好才能存。';
+    if (p.over) return '有人的金額要改（超過剩下的學費，或每堂不到 1 元），改好才能存。';
     if (!this.reason().trim()) return '寫下退錢的原因，才能存。';
     return null;
   });
   protected readonly saveLabel = computed(() => {
     const p = this.plan();
     if (!p.rows.length) return '存好';
-    const parts = [p.refund ? `退 ${yuan(p.refund)}` : '', p.less ? `少收 ${yuan(p.less)}` : ''];
-    return `存好：${p.people} 位，${parts.filter(Boolean).join('、')}`;
+    return `存好：共 ${p.people} 位，${totalText(p.refund, p.less)}`;
   });
 
   protected setFilter(patch: Partial<RefundFilter>): void {
@@ -156,6 +156,15 @@ export class UnmadeRefundComponent {
   }
   protected filled(g: RefundGroup): boolean {
     return this.list(g).some((m) => this.state().amounts.has(m.key));
+  }
+  /** 整組都還沒開帳＝沒有人可勾，整組勾選框 disabled（不然瀏覽器會自己打勾） */
+  protected checkable(g: RefundGroup): boolean {
+    return this.list(g).some(canCheck);
+  }
+  /** 點某位那頁：照現在格子裡的數字即時寫「少收 500 元、退 500 元」 */
+  protected memberSplit(m: Member): string {
+    const v = parseAmount(this.memberText());
+    return v === null || Number.isNaN(v) || !m.money ? '' : splitText(moneySplit(m.money, v));
   }
   protected hasChecked(g: RefundGroup): boolean {
     return batchTargets(this.list(g), this.state().checked).length > 0;
@@ -260,7 +269,8 @@ export class UnmadeRefundComponent {
     const a = this.state().amounts.get(m.key);
     if (!this.state().checked.has(m.key))
       return a === undefined ? '不退' : `不退（填過 ${yuan(a)}）`;
-    return a === undefined ? '還沒填' : `${refundVerb(m)} ${yuan(a)}`;
+    if (a === undefined) return '還沒填';
+    return splitText(this.plan().split.get(m.key) ?? moneySplit(m.money!, a));
   }
 
   protected openMember(m: Member): void {
@@ -282,6 +292,12 @@ export class UnmadeRefundComponent {
     }
     if (v !== null && m.money && v > m.money.left) {
       this.memberError.set(`${m.studentName}只剩 ${yuan(m.money.left)}，請改小。`);
+      return;
+    }
+    if (v !== null && v < m.sessionIds.length) {
+      this.memberError.set(
+        `每堂至少 1 元：停 ${m.sessionIds.length} 堂，至少 ${yuan(m.sessionIds.length)}。`,
+      );
       return;
     }
     const before = this.state().amounts.get(m.key);
@@ -384,12 +400,8 @@ export class UnmadeRefundComponent {
     this.error.set(null);
     this.api.decide({ choice: 'refund', reason: this.reason().trim(), rows: p.rows }).subscribe({
       next: () => {
-        const parts = [
-          p.refund ? `退 ${yuan(p.refund)}` : '',
-          p.less ? `少收 ${yuan(p.less)}` : '',
-        ];
         this.saved.emit({
-          text: `${p.people} 位，${parts.filter(Boolean).join('、')}`,
+          text: `共 ${p.people} 位，${totalText(p.refund, p.less)}`,
           sessionIds: [...this.sessionIds()],
           refunded: p.refund > 0,
         });

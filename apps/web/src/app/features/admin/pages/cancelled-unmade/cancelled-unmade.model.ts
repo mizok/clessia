@@ -97,8 +97,37 @@ export const PAY_LABEL: Record<PayStatus, string> = {
   unpaid: '還沒繳',
 };
 
-/** 繳清的退錢給家長；沒繳清的是少收（帳單減掉） */
-export const refundVerb = (m: Member): '退' | '少收' => (m.pay === 'paid' ? '退' : '少收');
+/** 填的金額拆成少收（還沒繳的先抵）和退（超過欠的才退給家長） */
+export interface MoneySplit {
+  readonly less: number;
+  readonly refund: number;
+}
+
+/**
+ * 未繳的先抵、超過的才是退（#3472 規則；討論席 12-27 對過 v24 稿 `money()`）。
+ * 同一張帳單勾好幾列時整張一起算：`before`＝這張帳單排在前面那幾列已經減掉的。
+ * 跟後端 `refunds.ts` 的 `refundOf`（`max(0, 已繳 − (應收 − 減掉的))`）同一條式子；
+ * 後端決定那支 API 不回拆法，存之前就要顯示，所以前端照算。
+ */
+export function moneySplit(
+  m: { readonly total: number; readonly netPaid: number },
+  amount: number,
+  before = 0,
+): MoneySplit {
+  const refundOf = (lowerBy: number) => Math.max(0, m.netPaid - (m.total - lowerBy));
+  const refund = refundOf(before + amount) - refundOf(before);
+  return { less: amount - refund, refund };
+}
+
+/** 「少收 500 元、退 500 元」：只有一種就只寫一種 */
+export const splitText = (x: MoneySplit): string =>
+  [x.less ? `少收 ${yuan(x.less)}` : '', x.refund ? `退 ${yuan(x.refund)}` : '']
+    .filter(Boolean)
+    .join('、');
+
+/** 頁尾與存好那句：「退 X 元、少收 Y 元」（討論席 12-27） */
+export const totalText = (refund: number, less: number): string =>
+  [refund ? `退 ${yuan(refund)}` : '', less ? `少收 ${yuan(less)}` : ''].filter(Boolean).join('、');
 
 export const modeLabel = (mode: 'monthly' | 'period'): string =>
   mode === 'monthly' ? '月繳' : '期繳';
@@ -264,10 +293,20 @@ export function overwriteText(
 
 /** 超過剩下的學費：一個都不寫（契約第 5 點） */
 export function exceedText(targets: readonly Member[], amount: number): string | null {
+  const small = tooSmallText(targets, amount);
+  if (small) return small;
   const over = targets.filter((m) => m.money && amount > m.money.left);
   if (!over.length) return null;
   const who = over.map((m) => `${m.studentName}只剩 ${yuan(m.money!.left)}`).join('、');
   return `${who}。請改小；或先在名單取消勾他，寫完再點他另外填。`;
+}
+
+/** 每堂至少 1 元（後端 AMOUNT_TOO_SMALL 整批退回、不說是誰，前端先擋並寫名字） */
+export function tooSmallText(targets: readonly Member[], amount: number): string | null {
+  const small = targets.filter((m) => amount < m.sessionIds.length);
+  if (!small.length) return null;
+  const who = small.map((m) => `${m.studentName}停 ${m.sessionIds.length} 堂`).join('、');
+  return `每堂至少 1 元：${who}，至少要填堂數那麼多元。`;
 }
 
 export function applyAmount(
@@ -300,7 +339,10 @@ export function rowSummary(ms: readonly Member[], s: RefundState): RowSummary {
   const count = `${ms.length} 位，勾 ${checkedMs.length} 位`;
   const notes: string[] = [];
   const unopened = ms.filter((m) => !canCheck(m)).map((m) => m.studentName);
-  const over = checkedMs.filter((m) => m.money && (s.amounts.get(m.key) ?? 0) > m.money.left);
+  const over = checkedMs.filter((m) => {
+    const a = s.amounts.get(m.key);
+    return a !== undefined && ((m.money && a > m.money.left) || a < m.sessionIds.length);
+  });
   const overText = over.length
     ? `${over.map((m) => m.studentName).join('、')}的金額要改，改好才能存。`
     : null;
@@ -362,6 +404,8 @@ export interface SavePlan {
   readonly outside: number;
   /** 有勾的人裡金額超過剩下學費的 */
   readonly over: number;
+  /** 每位（member key）的少收／退；同一張帳單整張一起算 */
+  readonly split: ReadonlyMap<string, MoneySplit>;
 }
 
 /** 存檔只算有勾、有金額、在篩選裡的（契約第 8 點） */
@@ -377,6 +421,8 @@ export function savePlan(
   let notFilled = 0;
   let outside = 0;
   let over = 0;
+  const split = new Map<string, MoneySplit>();
+  const lowered = new Map<string, number>();
   for (const g of groups) {
     for (const m of g.members) {
       if (!canCheck(m) || !s.checked.has(m.key)) continue;
@@ -389,10 +435,14 @@ export function savePlan(
         notFilled++;
         continue;
       }
-      if (amount > m.money!.left) over++;
+      if (amount > m.money!.left || amount < m.sessionIds.length) over++;
       people.add(m.enrollmentId);
-      if (refundVerb(m) === '退') refund += amount;
-      else less += amount;
+      const before = lowered.get(m.invoiceId!) ?? 0;
+      const x = moneySplit(m.money!, amount, before);
+      lowered.set(m.invoiceId!, before + amount);
+      split.set(m.key, x);
+      refund += x.refund;
+      less += x.less;
       rows.push({
         enrollmentId: m.enrollmentId,
         invoiceId: m.invoiceId!,
@@ -402,7 +452,7 @@ export function savePlan(
       });
     }
   }
-  return { rows, people: people.size, refund, less, notFilled, outside, over };
+  return { rows, people: people.size, refund, less, notFilled, outside, over, split };
 }
 
 /** 金額格：正整數才算；空白＝還沒填（null）；其他＝格式不對（NaN） */

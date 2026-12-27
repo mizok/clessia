@@ -92,6 +92,7 @@
             class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
             [checked]="t === 'true'"
             [indeterminate]="t === 'mixed'"
+            [disabled]="!checkable(g)"
             [attr.aria-label]="'整組勾選：' + g.title"
             (change)="toggleGroup(g)"
           />
@@ -180,6 +181,11 @@
           }
         </span>
       </div>
+      @if (plan().refund > 0) {
+        <p class="m-0 text-base font-bold text-zinc-900" data-testid="refund-not-auto">
+          錢不會自動退，要還給家長後到帳單記退費
+        </p>
+      }
       @if (error(); as e) {
         <p class="m-0 text-base text-red-700" role="alert">{{ e }}</p>
       }
@@ -218,7 +224,7 @@
             <p class="m-0">這次處理：{{ m.dates.map(shortDay).join('、') }}</p>
           </div>
           <label class="flex items-center gap-3 text-base" for="member-amount">
-            {{ verb(m) }}多少
+            退多少
             <input
               id="member-amount"
               class="h-11 w-40 rounded-md border border-solid border-zinc-300 px-3 text-right text-base focus-visible:outline-2 focus-visible:outline-accent-400"
@@ -230,6 +236,9 @@
             />
             元
           </label>
+          @if (memberSplit(m); as x) {
+            <p class="m-0 text-base text-zinc-900" data-testid="member-split">＝{{ x }}</p>
+          }
           <p class="m-0 text-base text-zinc-700">空白＝還沒填。</p>
           @if (memberError(); as e) {
             <p class="m-0 text-base text-red-700" role="alert">{{ e }}</p>
