@@ -7,6 +7,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **一次停用好幾班（#3454）**，對真的本機 PostgREST＋Postgres 跑：
@@ -242,7 +243,8 @@ run('批次停用班級（#3454）', () => {
     await addSession(a, plus(13));
     // 甲那天兩班都有課：單看哪一班都不取消，兩班都停才取消
     const shared = await one(
-      'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80)`,
       [ctx.orgId, both, plus(12)],
     );
     const parent = await one(
@@ -258,10 +260,10 @@ run('批次停用班級（#3454）', () => {
       [both, enrA],
       [onlyA, enrOnlyA],
     ]) {
-      const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-        ctx.orgId,
-        kid,
-      ]);
+      const inv = await one(
+        `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+        [ctx.orgId, kid],
+      );
       await one(
         `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
          values ($1, $2, 'tuition', 3000, $3)`,
@@ -355,10 +357,10 @@ run('批次停用班級（#3454）', () => {
     const gone = await student('丁');
     const enr = await enroll(live, kid);
     await enroll(past, gone);
-    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      kid,
-    ]);
+    const inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, kid],
+    );
     await one(
       `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
        values ($1, $2, 'tuition', 3000, $3)`,
@@ -369,7 +371,8 @@ run('批次停用班級（#3454）', () => {
       [ctx.orgId, inv],
     );
     const eaten = await one(
-      'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80)`,
       [ctx.orgId, gone, plus(-5)],
     );
     ctx.seesMoney = false;
@@ -473,7 +476,8 @@ run('批次停用班級（#3454）', () => {
     for (const st of [kid, twin, solo]) await parentOf(st);
     const meal = (st: string, n: number) =>
       one(
-        'insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)',
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80)`,
         [ctx.orgId, st, plus(n)],
       );
     for (const st of [kid, twin, solo]) await meal(st, 6);
