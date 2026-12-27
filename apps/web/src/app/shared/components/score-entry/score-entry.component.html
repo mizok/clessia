@@ -146,7 +146,7 @@
         }
         <strong class="font-semibold text-zinc-900">{{ editor.tally().fail }}</strong> 位
       </p>
-      @if (!isClosed() && !notHeldText()) {
+      @if (!isClosed() && !notHeldText() && !readOnly()) {
         <app-page-actions
           class="wide:ml-auto"
           [primary]="canComplete() ? completeAction : absentAction"
@@ -196,7 +196,7 @@
   @if (loading()) {
     <app-skeleton label="考試資料載入中" [count]="5" />
   } @else if (examInfo()) {
-    @if (isClosed()) {
+    @if (isClosed() && !readOnly()) {
       <!-- A6 scores `.note`（#1931）：完成後照樣可改，改過的記在操作紀錄 -->
       <p
         class="m-0 mb-6 flex items-center gap-2 rounded-lg bg-zinc-100 px-4 py-3 text-base text-zinc-800"
@@ -204,6 +204,16 @@
       >
         <i class="pi pi-info-circle text-sm" aria-hidden="true"></i>
         這場考試已完成。成績仍可修改，改過的會記在操作紀錄。
+      </p>
+    }
+
+    @if (readOnly()) {
+      <p
+        class="m-0 mb-6 flex items-center gap-2 rounded-lg bg-zinc-100 px-4 py-3 text-base text-zinc-800"
+        data-part="read-only-note"
+      >
+        <i class="pi pi-info-circle text-sm" aria-hidden="true"></i>
+        這班已經不是你在教（班結束超過 30 天，或改由別的老師教），成績只能看、不能改。
       </p>
     }
 
@@ -225,6 +235,8 @@
           [exam]="exam"
           [examId]="examId()"
           [onlyClassIds]="myClassIds()"
+          [disabled]="readOnly()"
+          [editableClassIds]="editableClassIds()"
           [linkStudents]="!teacher()"
           (dirtyChange)="onDirtyChange($event)"
           (savingChange)="onSavingChange($event)"
