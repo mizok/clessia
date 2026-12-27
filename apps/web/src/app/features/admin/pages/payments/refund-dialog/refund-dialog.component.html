@@ -343,7 +343,9 @@
                 <span class="flex-1"
                   >{{ a.createdAt.slice(0, 10) }} {{ reasonLabel[a.reason] }}</span
                 >
-                <span class="tabular-nums">{{ money(a.amount) }}</span>
+                @if (a.reason !== 'withdrawal_settle') {
+                  <span class="tabular-nums">{{ money(a.amount) }}</span>
+                }
                 @if (a.receiptNo !== null) {
                   <span class="text-sm text-zinc-600">退費證明 第 {{ a.receiptNo }} 號</span>
                 }
@@ -360,6 +362,18 @@
                 }
                 @if (a.revokedAt) {
                   <span class="text-sm text-zinc-600">已撤回</span>
+                } @else if (a.rechargeable !== null) {
+                  <span class="text-sm text-zinc-600">少收 {{ money(a.rechargeable) }}</span>
+                  <button
+                    type="button"
+                    class="min-h-11"
+                    [class]="linkClass"
+                    [attr.data-testid]="'recharge-action-' + a.id"
+                    [disabled]="saving()"
+                    (click)="startRechargeAction(a.id)"
+                  >
+                    補收
+                  </button>
                 } @else if (a.block) {
                   <span class="w-full text-sm text-zinc-600">{{ a.block }}</span>
                 } @else {
@@ -430,6 +444,44 @@
                       (click)="confirmRevoke()"
                     >
                       確定撤回
+                    </button>
+                    <button
+                      type="button"
+                      class="min-h-11"
+                      [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+                      (click)="cancelSide()"
+                    >
+                      返回
+                    </button>
+                  </div>
+                </div>
+              }
+              @if (rechargingAction() === a.id) {
+                <div
+                  class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3"
+                  data-testid="recharge-action-confirm"
+                >
+                  <p class="m-0 text-sm text-zinc-700">
+                    補收退班時少收的：帳單加回 {{ money(a.rechargeable ?? 0) }}。
+                  </p>
+                  <input
+                    type="text"
+                    maxlength="200"
+                    class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900"
+                    aria-label="補收的原因"
+                    placeholder="為什麼補收（必填）"
+                    [ngModel]="sideNote()"
+                    (ngModelChange)="sideNote.set($event)"
+                  />
+                  <div class="flex gap-2">
+                    <button
+                      type="button"
+                      class="min-h-11"
+                      [class]="buttonClass + ' ' + primaryClass"
+                      [disabled]="!sideNote().trim() || saving()"
+                      (click)="confirmRechargeAction()"
+                    >
+                      確定補收
                     </button>
                     <button
                       type="button"

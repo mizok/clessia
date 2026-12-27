@@ -739,7 +739,7 @@ export interface RefundOptions {
   }>;
   readonly actions: ReadonlyArray<{
     readonly id: string;
-    readonly reason: RefundReason | 'transfer';
+    readonly reason: RefundReason | 'transfer' | 'withdrawal_settle';
     readonly amount: number;
     readonly createdAt: string;
     readonly revokedAt: string | null;
@@ -751,6 +751,8 @@ export interface RefundOptions {
     readonly receiptNo: number | null;
     /** 補印用；撤回選「還沒給」收款紀錄刪了＝null（不能再印） */
     readonly paymentId: string | null;
+    /** 退班時少收、列不出堂的：還能整筆補收多少；其他是 null（#3477） */
+    readonly rechargeable: number | null;
   }>;
 }
 
@@ -848,6 +850,11 @@ export async function refundOptions(
   const { rows: acts } = await db.query(
     `select id, reason::text as reason, amount, created_at::text as created_at, revoked_at::text as revoked_at,
             receipt_no, payment_id,
+            -- 退班時少收、列不出堂的：還能整筆補收多少（有每堂紀錄的在上面一堂一堂補，#3477）
+            case when reason = 'withdrawal_settle'
+                  and not exists (select 1 from public.session_waivers w where w.refund_action_id = ra.id)
+                 then (select coalesce(-sum(ii.amount), 0)::int from public.invoice_items ii
+                        where ii.refund_action_id = ra.id) end as rechargeable,
             exists (select 1 from public.payment_records p
                      where p.id = ra.payment_id and p.invoice_id <> ra.invoice_id) as money_on_voided
        from public.refund_actions ra where org_id = $1::uuid and invoice_id = $2::uuid
@@ -857,13 +864,14 @@ export async function refundOptions(
   const actions = [];
   for (const a of acts as Array<{
     id: string;
-    reason: RefundReason;
+    reason: RefundReason | 'transfer' | 'withdrawal_settle';
     amount: number;
     created_at: string;
     revoked_at: string | null;
     money_on_voided: boolean;
     receipt_no: number | null;
     payment_id: string | null;
+    rechargeable: number | null;
   }>) {
     const checked = a.revoked_at
       ? { block: 'already-revoked' as const }
@@ -877,6 +885,7 @@ export async function refundOptions(
       moneyOnVoided: a.money_on_voided,
       receiptNo: a.receipt_no,
       paymentId: a.payment_id,
+      rechargeable: a.rechargeable !== null && a.rechargeable > 0 ? a.rechargeable : null,
       block:
         'block' in checked && checked.block !== 'already-revoked' && checked.block !== 'not-found'
           ? REVOKE_BLOCK_MESSAGE[checked.block]

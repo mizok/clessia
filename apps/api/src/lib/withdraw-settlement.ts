@@ -818,8 +818,11 @@ export type SettleResult =
       readonly due: number;
       readonly refund: number;
       /** 少收讓同一張帳單付清（A 班少收、B 班付清）：B 轉正式、申請完成，路由照收款付清後的同一段發通知 */
-      readonly activated: readonly ActivatedRow[];
-      readonly completed: readonly ChangedRow[];
+      readonly paidOff: ReadonlyArray<{
+        readonly invoiceId: string;
+        readonly activated: readonly ActivatedRow[];
+        readonly completed: readonly ChangedRow[];
+      }>;
     }
   /**
    * `stale`：帳單、出席、餐或還沒開帳的月在視窗開著時變了；`negative`：減完整張帳單會變負數；
@@ -1008,12 +1011,15 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
   if (totals.rows.some((r) => r.total < 0)) throw new SettleAbort('negative');
   // A 班少收讓這張付清（B 班的錢夠了）：做收款付清時同樣的事（同 commitRefundInTx）。
   // 這次新開的單（含 0 元）不做：沒有人付錢，不能讓別的待繳費報名轉正式、發「報名已完成」（計畫席 12-27）
-  const activated: ActivatedRow[] = [];
-  const completed: ChangedRow[] = [];
+  const paidOff: Array<{ invoiceId: string; activated: ActivatedRow[]; completed: ChangedRow[] }> =
+    [];
   for (const r of totals.rows) {
     if ((owedBefore.get(r.id) ?? 0) <= 0 || r.total - r.net > 0) continue;
-    activated.push(...(await activatePendingOnInvoice(db, orgId, r.id, input.today)));
-    completed.push(...(await completeRequestsOnInvoice(db, orgId, r.id)));
+    paidOff.push({
+      invoiceId: r.id,
+      activated: await activatePendingOnInvoice(db, orgId, r.id, input.today),
+      completed: await completeRequestsOnInvoice(db, orgId, r.id),
+    });
     await db.query(
       `update public.payment_reports set status = 'confirmed', resolved_by = $3, resolved_at = now()
         where invoice_id = $1 and org_id = $2 and status = 'pending'`,
@@ -1037,8 +1043,7 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
         .filter((m) => m.invoiceId === null && !input.cancelMeals.includes(m.date))
         .reduce((n, m) => n + m.unitPrice, 0),
     refund: rest.reduce((n, r) => n + Math.max(0, -r), 0),
-    activated,
-    completed,
+    paidOff,
   };
 }
 

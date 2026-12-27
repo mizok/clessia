@@ -57,6 +57,7 @@ const REASON_LABEL: Record<RefundReason, string> = {
   item: '退教材或餐費',
   mistake: '收錯了，全退',
   transfer: '轉班',
+  withdrawal_settle: '退班時的決定',
 };
 
 const money = (n: number) => `${n.toLocaleString('en-US')} 元`;
@@ -413,6 +414,7 @@ export class RefundDialogComponent {
   /** 錢記在作廢的舊單上（重開搬過來的）只剩「給了」一個選項，先選好 */
   protected startRevoke(actionId: string, moneyOnVoided = false): void {
     this.recharging.set(null);
+    this.rechargingAction.set(null);
     this.revoking.set(actionId);
     this.moneyReturned.set(moneyOnVoided ? true : null);
     this.sideNote.set('');
@@ -420,6 +422,7 @@ export class RefundDialogComponent {
 
   protected startRecharge(sessionId: string): void {
     this.revoking.set(null);
+    this.rechargingAction.set(null);
     this.recharging.set(sessionId);
     this.sideNote.set('');
   }
@@ -427,6 +430,7 @@ export class RefundDialogComponent {
   protected cancelSide(): void {
     this.revoking.set(null);
     this.recharging.set(null);
+    this.rechargingAction.set(null);
   }
 
   protected confirmRevoke(): void {
@@ -454,6 +458,24 @@ export class RefundDialogComponent {
         note: this.sideNote().trim(),
       })
       .subscribe(this.sideWrite('已補收這堂'));
+  }
+
+  /** 退班時少收、列不出堂的那筆：整筆補收（#3477） */
+  protected readonly rechargingAction = signal<string | null>(null);
+
+  protected startRechargeAction(actionId: string): void {
+    this.cancelSide();
+    this.sideNote.set('');
+    this.rechargingAction.set(actionId);
+  }
+
+  protected confirmRechargeAction(): void {
+    const actionId = this.rechargingAction();
+    if (!actionId || !this.sideNote().trim()) return;
+    this.saving.set(true);
+    this.service
+      .recharge(this.invoiceId, { actionId, note: this.sideNote().trim() })
+      .subscribe(this.sideWrite('已補收退班時少收的'));
   }
 
   /** 撤回、補收：成功就留在視窗、重讀選項；擋下來把那句話寫在確認列上 */
