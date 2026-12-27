@@ -1910,6 +1910,8 @@ describe('SessionsPage', () => {
           className: '數學 B',
           eventDate: '2026-03-18',
           timeRange: '14:00–16:00',
+          // 少了這個，行政就按不到停權、繳費前那位的「有來」（#3402）
+          canMakeUp: true,
         }),
       }),
     );

@@ -166,7 +166,7 @@ tags: [rules, enrollment-rules]
 
 9. **退班、停權、恢復要「財務管理」權限**（擁有者 2026-12-25 R23、R47，#3300）：都動到該收多少，只看 `manage_finance`（不用 `manage_students`），沒有一律 403
    （`GET`／`POST /:id/withdrawal`，`GET`／`POST /:id/suspension`，以及 `PATCH /:id/status` 改回在學），名單上也看不到。移除照舊只要「學生管理」。
-   退班只有這一條路：班級名單、報名管理、學生頁開同一個視窗（`withdraw-dialog`），`PATCH /:id/status` 不收 `withdrawal`，也不收 `suspended`（第 11 點）。
+   退班只有這一條路：班級名單、報名管理、學生頁開同一個視窗（`withdraw-dialog`），`PATCH /:id/status` 不收 `withdrawal`，也不收 `suspended`（第 11 點）和 `pending_payment`（改回待繳費會讓上過的課全變成繳費前，#3402）。
    `POST /:id/withdrawal` 一次處理，同一筆交易，任何一步不行就整筆不寫：
    - **最後上課日可以選**：最早是最後一次出席那天，最晚今天（今天以後走第 10 點的預定）；預設照第 7 點。之後的缺席、請假清掉。
    - **還沒繳清的帳單**每張選一種收法，見 [[rules/billing-rules]] 第 3 節。

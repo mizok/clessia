@@ -67,6 +67,9 @@ describe('attendance.util', () => {
     it('沒刷卡：全是請假或停課 → 這天不用到；今天 → 還沒到班；過去 → 沒有到班紀錄', () => {
       const off = [blank({ status: 'on_leave' }), blank({ sessionStatus: 'cancelled' })];
       expect(arrivalLine(off, [], DAILY, false)?.text).toBe('這天不用到');
+      expect(arrivalLine([blank({ derived: 'suspended' })], [], DAILY, false)?.text).toBe(
+        '這天不用到',
+      );
       expect(arrivalLine([blank()], [], DAILY, true)).toEqual({
         text: '還沒到班',
         missing: true,
@@ -289,6 +292,16 @@ describe('sessionChipLabel', () => {
           tone: 'strong',
         },
       );
+    });
+
+    it.each([
+      ['suspended', '停權'],
+      ['unpaid', '繳費前'],
+    ] as const)('%s 寫「%s」、不是紅字（#3402）', (derived, text) => {
+      expect(rowStatus(record({ status: null, derived }), at(12))).toEqual({
+        label: text,
+        tone: 'muted',
+      });
     });
 
     it('有紀錄照紀錄：出席／請假／缺席，缺席是紅字', () => {

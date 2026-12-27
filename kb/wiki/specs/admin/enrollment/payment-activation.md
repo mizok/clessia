@@ -83,7 +83,7 @@ COMMIT
 
 ### 2.2 `PATCH /api/enrollments/:id/status`
 
-`pending_payment → active` 回 400 `INVALID_TRANSITION`（#3295）。其他轉換不動。
+`pending_payment → active` 回 400 `INVALID_TRANSITION`（#3295）。不收 `pending_payment`、`suspended`、`withdrawal`（回 400，#3402、#3403、#3300）。
 
 ### 2.3 Migration：只加一個通知種類
 

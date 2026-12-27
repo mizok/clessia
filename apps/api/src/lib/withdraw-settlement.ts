@@ -77,6 +77,8 @@ export interface SettlementPlan {
   /** 已經繳清、但繳的比上過的多：只提醒可以退多少，退不退走退費 */
   readonly refundable: ReadonlyArray<SettlementInvoice & { readonly refund: number }>;
   readonly meals: readonly SettlementMeal[];
+  /** 到今天為止訂過、還沒開進帳單、又不在 `meals` 裡問要不要取消的：照收，算進總額（預定的到那天再算，這裡是 0） */
+  readonly unbilledMeals: { readonly count: number; readonly amount: number };
 }
 
 /** `before-start`：還沒上過課該走移除；`too-early`：早於最後一次出席；`too-late`：晚於班級結束日；`future`：現在就要算帳的只能到今天；
@@ -200,6 +202,10 @@ export async function planSettlement(
     [orgId, invoices.map((i) => i.id)],
   );
   const isOpen = (i: SettlementInvoice) => i.amount + i.othersAmount > i.netPaid;
+  // 那天還沒到：今天的餐照吃，不用問
+  const meals = (await readMeals(db, input, enrollment, lastDay)).filter(
+    (m) => !later || m.date > lastDay,
+  );
   return {
     ok: true,
     plan: {
@@ -220,10 +226,10 @@ export async function planSettlement(
         .filter((i) => !isOpen(i))
         .map((i) => ({ ...i, refund: i.netPaid - i.othersAmount - i.usedAmount }))
         .filter((i) => i.refund > 0),
-      // 那天還沒到：今天的餐照吃，不用問
-      meals: (await readMeals(db, input, enrollment, lastDay)).filter(
-        (m) => !later || m.date > lastDay,
-      ),
+      meals,
+      unbilledMeals: later
+        ? { count: 0, amount: 0 }
+        : await readUnbilledMeals(db, input, enrollment.student_id, meals),
     },
   };
 }
@@ -621,6 +627,22 @@ export async function readMeals(
   }));
 }
 
+async function readUnbilledMeals(
+  db: Queryable,
+  input: Pick<PlanInput, 'orgId' | 'today'>,
+  studentId: string,
+  listed: readonly SettlementMeal[],
+): Promise<SettlementPlan['unbilledMeals']> {
+  const { rows } = await db.query(
+    `select count(*)::int as count, coalesce(sum(unit_price), 0)::int as amount
+       from public.meal_records
+      where org_id = $1::uuid and student_id = $2::uuid and ordered and chargeable
+        and invoice_item_id is null and meal_date <= $3::date and meal_date <> all($4::date[])`,
+    [input.orgId, studentId, input.today, listed.map((m) => m.date)],
+  );
+  return rows[0] as SettlementPlan['unbilledMeals'];
+}
+
 /** 選了之後這班要收多少 */
 export function chargeOf(
   invoice: Pick<SettlementInvoice, 'amount' | 'usedAmount'>,
@@ -800,7 +822,8 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
       // 留著、還沒開進帳單的餐之後會收（視窗的合計同一個算法）
       plan.meals
         .filter((m) => m.invoiceId === null && !input.cancelMeals.includes(m.date))
-        .reduce((n, m) => n + m.unitPrice, 0),
+        .reduce((n, m) => n + m.unitPrice, 0) +
+      plan.unbilledMeals.amount,
     refund:
       rest.reduce((n, r) => n + Math.max(0, -r), 0) +
       plan.refundable.reduce((n, i) => n + i.refund, 0) +

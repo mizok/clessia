@@ -287,10 +287,7 @@ export async function loadLeaveStreaks(
     const mine = enrollmentRows.filter((e) => e.student_id === studentId);
     const sessions: StreakSession[] = held
       .filter((s) =>
-        mine.some(
-          (e) =>
-            e.class_id === s.classId && isEnrolledOn(toEnrollmentRange(e), s.date, s.startTime),
-        ),
+        mine.some((e) => e.class_id === s.classId && isEnrolledOn(toEnrollmentRange(e), s.date, s)),
       )
       .map(({ eventId, ...s }) => ({
         ...s,
