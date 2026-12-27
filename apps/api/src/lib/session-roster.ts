@@ -1,3 +1,4 @@
+import type { Queryable } from './identity-sql';
 import { getCurrentTaipeiDateString, taipeiDateOf } from './taipei-date';
 
 /**
@@ -291,7 +292,7 @@ export const isOnSessionRoster = (
   isOnAttendeeList(session.attendeeIds, studentId) && isEnrolledOn(range, session.date, session);
 
 /**
- * 只看「那天」的（課務通知、聯絡簿、教務日誌）：那天任何一堂有他就算（#3471）。
+ * 只看「那天」的課務通知：那天任何一堂有他就算（#3471）。聯絡簿、教務日誌用 `isListedWithMakeups`。
  * `attendeeLists`＝這班那天**沒停課的每一堂**的 `attendee_ids`；一堂都沒有的照報名日期。
  */
 export const isOnDayRoster = (
@@ -332,7 +333,7 @@ export function countEnrolledOn(
  * `date` 是 `null` 時**不套生效區間**（課堂還沒排定時間的情況）。
  *
  * `slot`：問的是**某一堂課**時一定要帶 —— 退班當天「不上了」的人，剩下那幾堂不算他（#3277）；
- * 停權、恢復、繳費當天也要看那堂幾點下課（#3402）。只問「那天」（考試、聯絡簿）就不帶。
+ * 停權、恢復、繳費當天也要看那堂幾點下課（#3402）。考試、聯絡簿只有日期，走 `isListedOn`，不走這支。
  *
  * **狀態前提（#953，計畫席 11-13 裁「在籍依課堂日期」做滿）**：呼叫端只撈 `ENROLLED_STATUSES`，
  * 再交給生效區間判。退班一定會寫 `effective_to`（唯一入口 `PATCH /enrollments/:id/status`），
@@ -364,6 +365,125 @@ export function coversSession(
   }
   // 結束當天還算在籍
   return range.effectiveTo === null || range.effectiveTo >= date;
+}
+
+/** 某班某天沒停課的課，鍵是 `班 id|日期`；只裝有人在那天停權的（`loadDaySlots`、`toDaySlots`） */
+export type DaySlots = ReadonlyMap<
+  string,
+  ReadonlyArray<SessionSlot & { readonly attendeeIds?: readonly string[] | null }>
+>;
+
+/**
+ * 只有日期、沒有時刻的東西（考試、聯絡簿）那天要不要算他（#3535，計畫席 12-27）——
+ * 應登人數、登分名單、單班成績、成績總覽、考試彙總、聯絡簿的通知與家長端列表都走這一支：
+ * - 停權期間中間的日子不算；恢復那天算（人回來了，要有地方登分、收得到作業）
+ * - 停權那天：當天有課、而且每一堂都在停權之後才下課，才不算；早上上過課的、當天沒課的都算
+ * - 還沒繳費的照算
+ *
+ * 寧可多列：多一位標缺考就好，少一位沒有地方登。`slots` 必填，漏帶就編譯不過。
+ */
+export function isListedOn(
+  range: EnrollmentSpan,
+  classId: string,
+  date: string,
+  slots: DaySlots,
+): boolean {
+  if (!coversSession(range, date)) return false;
+  if (pauseOn(range, date) === null) return true;
+  if (!suspendedFrom(range, date)) return false;
+  const lessons = slots.get(`${classId}|${date}`) ?? [];
+  return lessons.length === 0 || lessons.some((s) => pauseOn(range, date, s) !== 'suspended');
+}
+
+/**
+ * 聯絡簿的 `isListedOn`：再認補課名單（#3471）。那天只有補課、他又不在名單上就不算；
+ * 停權那天也只看他自己的課。`attendeeLists`＝這班那天沒停課的每一堂的名單，一堂都沒有的照報名日期。
+ * 考試不看名單，直接用 `isListedOn`。
+ */
+export function isListedWithMakeups(
+  range: EnrollmentSpan,
+  studentId: string | null | undefined,
+  classId: string,
+  date: string,
+  slots: DaySlots,
+  attendeeLists: ReadonlyArray<readonly string[] | null>,
+): boolean {
+  if (attendeeLists.length > 0 && !attendeeLists.some((ids) => isOnAttendeeList(ids, studentId))) {
+    return false;
+  }
+  const key = `${classId}|${date}`;
+  const own = (slots.get(key) ?? []).filter((s) => isOnAttendeeList(s.attendeeIds, studentId));
+  return isListedOn(range, classId, date, new Map([[key, own]]));
+}
+
+/** 停權是不是從這天開始的 */
+const suspendedFrom = (range: Pick<EnrollmentRange, 'pauses'>, date: string) =>
+  range.pauses.some((p) => p.kind === 'suspended' && p.from && taipeiDateOf(p.from) === date);
+
+/** `isListedOn` 要看哪幾班、哪幾天的課：有人在那天停權的才要。沒有人停權就是 null，不用查 */
+export function daySlotsNeeded(
+  rows: ReadonlyArray<{ class_id: string } & Pick<EnrollmentRangeRow, 'enrollment_pauses'>>,
+): { classIds: string[]; dates: string[] } | null {
+  const starts = rows.flatMap((row) =>
+    (row.enrollment_pauses ?? []).flatMap((p) =>
+      p.kind === 'suspended' && p.started_at
+        ? [{ classId: row.class_id, date: taipeiDateOf(p.started_at) }]
+        : [],
+    ),
+  );
+  if (starts.length === 0) return null;
+  return {
+    classIds: [...new Set(starts.map((s) => s.classId))],
+    dates: [...new Set(starts.map((s) => s.date))],
+  };
+}
+
+export const DAY_SLOT_COLUMNS = 'class_id, session_date, start_time, end_time, attendee_ids';
+
+export function toDaySlots(
+  rows: ReadonlyArray<{
+    class_id: string;
+    session_date: string;
+    start_time: string | null;
+    end_time: string | null;
+    attendee_ids?: string[] | null;
+  }>,
+): DaySlots {
+  const slots = new Map<string, Array<SessionSlot & { attendeeIds: string[] | null }>>();
+  for (const r of rows) {
+    const key = `${r.class_id}|${r.session_date}`;
+    const slot = {
+      startTime: r.start_time,
+      endTime: r.end_time,
+      attendeeIds: r.attendee_ids ?? null,
+    };
+    slots.set(key, [...(slots.get(key) ?? []), slot]);
+  }
+  return slots;
+}
+
+/**
+ * 這些報名要看的課。走 pg：班的清單放進 PostgREST 網址，班一多會 414。
+ * 連線傳函式：沒有人停權就不取
+ */
+export async function loadDaySlots(
+  getDb: () => Queryable | null | undefined,
+  orgId: string,
+  rows: Parameters<typeof daySlotsNeeded>[0],
+): Promise<DaySlots> {
+  const need = daySlotsNeeded(rows);
+  if (!need) return new Map();
+  const db = getDb();
+  if (!db) throw new Error('讀不到停權當天的課（沒有資料庫連線）');
+  const { rows: lessons } = await db.query(
+    `select class_id, session_date::text as session_date,
+            start_time::text as start_time, end_time::text as end_time
+       from public.sessions
+      where org_id = $1::uuid and class_id = any($2::uuid[]) and session_date = any($3::date[])
+        and status <> 'cancelled'`,
+    [orgId, need.classIds, need.dates],
+  );
+  return toDaySlots(lessons as Parameters<typeof toDaySlots>[0]);
 }
 
 /**

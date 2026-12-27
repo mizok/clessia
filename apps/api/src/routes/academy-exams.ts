@@ -9,12 +9,19 @@ import {
   loadAcademyExamCounts,
   type ExamEnrollmentRow,
 } from '../lib/academy-exam-roster';
-import { isEnrolledOn, ENROLLMENT_RANGE_COLUMNS, toEnrollmentRange } from '../lib/session-roster';
+import {
+  isListedOn,
+  loadDaySlots,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+} from '../lib/session-roster';
 import {
   canReadOn,
   loadTeachingScope,
   loadTenure,
+  tenureOn,
   type TeachingTenure,
+  type TenureOnDate,
 } from '../lib/teacher-scope';
 import { splitScoreMutations } from '../lib/score-mutations';
 import { examNotHeldError, writeExamScores } from '../lib/exam-scores-write';
@@ -90,6 +97,11 @@ const AcademyExamClassSchema = z
     className: z.string(),
     campusName: z.string().nullable(),
     courseName: z.string().nullable(),
+    /**
+     * 老師對這班的這場考試（管理員不帶）：`edit` 現任（含班結束後 30 天，#3527）、`read` 前任而考試日在任期內、
+     * `none` 不是他的班。登分頁用它決定列哪些班的學生、能不能送出（後端送出照樣擋）
+     */
+    myAccess: z.enum(['edit', 'read', 'none']).optional(),
   })
   .openapi('AcademyExamClass');
 
@@ -457,6 +469,9 @@ async function examInScope(
   const examDate = (data as { exam_date?: string } | null)?.exam_date ?? null;
   return classIds.some((classId) => canReadOn(scope.tenure, classId, examDate));
 }
+
+const ACCESS = { current: 'edit', past: 'read', none: 'none' } as const;
+const accessOf = (t: TenureOnDate) => ACCESS[t];
 
 /** 某場考試目前的參加班級 */
 async function examClassIds(
@@ -1144,6 +1159,9 @@ app.openapi(getRoute, async (c) => {
       className: classRel?.name ?? '',
       campusName: pickRelationFirst(classRel?.campuses)?.name ?? null,
       courseName: pickRelationFirst(classRel?.courses)?.name ?? null,
+      ...(scope.isAdmin
+        ? {}
+        : { myAccess: accessOf(tenureOn(scope.tenure, row.class_id, examRow.exam_date)) }),
     };
   });
 
@@ -1757,10 +1775,14 @@ app.openapi(listScoresRoute, async (c) => {
   // **考試日在籍，不是「現在在籍」**（issue #424 使用者裁定）。
   // 原本這裡是 `.eq('status', 'active')`，於是考完才轉入的學生會出現在名單上、
   // 永遠顯示「未登錄」而且補不了，而考試日前退班的人則會回溯消失。
-  // 「某天在不在籍」的判斷跟出勤名單共用 `isEnrolledOn`，不在這裡再寫一次日期比較。
-  const enrolledStudents = (
-    (enrollmentRows ?? []) as unknown as Array<ExamEnrollmentRow & { students: unknown }>
-  ).filter((row) => isEnrolledOn(toEnrollmentRange(row), exam.exam_date));
+  // 判斷跟應登人數、聯絡簿共用 `isListedOn`，不在這裡再寫一次日期比較。
+  const candidates = (enrollmentRows ?? []) as unknown as Array<
+    ExamEnrollmentRow & { students: unknown }
+  >;
+  const daySlots = await loadDaySlots(() => getAuth(c).pool, orgId, candidates);
+  const enrolledStudents = candidates.filter((row) =>
+    isListedOn(toEnrollmentRange(row), row.class_id, exam.exam_date, daySlots),
+  );
 
   const { data: scoredRows, error: scoredRowsError } = await supabase
     .from('academy_scores')

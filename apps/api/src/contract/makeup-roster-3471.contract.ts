@@ -20,7 +20,7 @@ import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { withdrawalSessions } from '../lib/withdraw-enrollment';
-import { planSettlement } from '../lib/withdraw-settlement';
+import { canWaive, planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -917,7 +917,7 @@ run('#3471 補課名單：各呼叫端', () => {
     }
   };
 
-  it('退班結算：開帳後被收班取消、重開後補課沒排小明，那堂還是原本要付的（3／4＝2,250）', async () => {
+  it('退班結算：開帳後被收班取消、重開後補課沒排小明，那堂還是原本要付的（3／4）', async () => {
     const month = addDaysToDateString(today, -45).slice(0, 7);
     const at = (d: string) => `${month}-${d}`;
     await inOtherClass(at('01'), async (c) => {
@@ -960,11 +960,43 @@ run('#3471 補課名單：各呼叫端', () => {
           lastDay,
         });
         if (!res.ok) throw new Error(res.reason);
-        const line = res.plan.open[0]!;
-        return [line.usage.used, line.usage.total, line.usedAmount];
+        const line = res.plan.invoices[0]!;
+        return [line.usage.used, line.usage.total, canWaive(line)];
       };
-      expect(await usedOf(ming, at('20'))).toEqual([3, 4, 2250]);
-      expect(await usedOf(hua, at('28'))).toEqual([4, 4, 3000]);
+      // 算成 3／3 的話，就不會問財務要不要少收
+      expect(await usedOf(ming, at('20'))).toEqual([3, 4, true]);
+      expect(await usedOf(hua, at('28'))).toEqual([4, 4, false]);
+    });
+  });
+
+  it('退班當場開單：停課補課沒排小明，他上 2 堂、小華 3 堂；整段只有別人的補課就不列', async () => {
+    const month = addDaysToDateString(today, -45).slice(0, 7);
+    const at = (d: string) => `${month}-${d}`;
+    await inOtherClass(at('01'), async (c) => {
+      const unbilled = async (student: string, lastDay: string) => {
+        const res = await planSettlement(c.db, {
+          orgId: ctx.orgId,
+          enrollmentId: c.enrollment[student]!,
+          today,
+          now: '12:00',
+          lastDay,
+        });
+        if (!res.ok) throw new Error(res.reason);
+        return res.plan.unbilled.map((u) => [u.usage.used, u.usage.total, u.billedSessions]);
+      };
+      const cancelled = await c.session(at('06'), { status: 'cancelled' });
+      await c.session(at('08'), { makeup_for_session_id: cancelled, attendee_ids: [hua] });
+      expect(await unbilled(ming, at('09'))).toEqual([]);
+      expect(await unbilled(hua, at('09'))).toHaveLength(1);
+      await c.session(at('13'));
+      await c.session(at('20'));
+      // 課已經排到月底，後面沒有課；沒標的話系統數不到堂數，回 null
+      await c.db.query('update classes set sessions_through = $2 where id = $1', [
+        c.id,
+        addDaysToDateString(at('28'), 5),
+      ]);
+      expect(await unbilled(hua, at('20'))).toEqual([[3, 3, 3]]);
+      expect(await unbilled(ming, at('20'))).toEqual([[2, 3, 2]]);
     });
   });
 

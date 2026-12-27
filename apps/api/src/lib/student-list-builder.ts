@@ -37,7 +37,7 @@ const ACTIVE_CARD_EMBED = 'active_card:checkin_cards(id)';
 interface StudentFilterable {
   eq(column: string, value: unknown): StudentFilterable;
   in(column: string, values: string[]): StudentFilterable;
-  or(filters: string): StudentFilterable;
+  or(filters: string, options?: { referencedTable?: string }): StudentFilterable;
   is(column: string, value: unknown): StudentFilterable;
   gte(column: string, value: unknown): StudentFilterable;
   lt(column: string, value: unknown): StudentFilterable;
@@ -196,15 +196,39 @@ export async function loadStudentListViaBuilder(
   supabase: SupabaseClient,
   p: StudentListParams,
 ): Promise<StudentListResult> {
-  const { orgId, classIds } = p;
+  const { orgId, studentIds, teacherClasses } = p;
   /**
    * 範圍（#1928）：條件放進 embed 的 `!inner` 在 DB 端篩，**不先撈範圍內學生 id 再 `.in('id', …)`**
-   * （兩三百位就 414，整頁 500）。分校＝任一筆報名的班在範圍內（不分狀態）；老師＝在他任課班有
-   * 在籍（active／pending_payment）的報名 —— 同一個 alias 上的兩個條件落在同一筆報名，同原本。
+   * （兩三百位就 414，整頁 500）。分校＝任一筆報名的班在範圍內（不分狀態）。
+   * 老師＝他名單上的學生（`onTeacherRoster`，#3527）：還在上的班要在籍、待繳費；已結束（30 天內）的班
+   * 另收退班，但他的結束日要空的或不早於班結束日 —— 每班一段 `and(...)`，同一個 alias 落在同一筆報名。
+   * ponytail: 「收班前停權（快照記停權、狀態退班）」這裡沒排除（契約 teacher-roster-after-end-3527 寫死這個差異） —— 這條只在沒有 pool 時走（測試），正式站走 SQL；
+   * 要排除就在 embed 加快照、用 `.eq(快照.status, 'suspended')`＋`.is(快照, null)`（#3525 的寫法）。
+   * 只有 `studentIds`（測試替身把 SQL 參數轉過來）時退回 `.in('id', …)`。
    * 列表、在籍數、章節計數**共用同一份**（#815：算兩次就會分岔一次）
    */
+  const taughtClause = teacherClasses
+    ? [
+        ...(teacherClasses.running.length
+          ? [
+              `and(class_id.in.(${teacherClasses.running.join(',')}),status.in.(active,pending_payment))`,
+            ]
+          : []),
+        ...teacherClasses.ended.map(
+          (e) =>
+            `and(class_id.eq.${e.classId},status.in.(active,pending_payment,withdrawal),or(effective_to.is.null,effective_to.gte.${e.endDate}))`,
+        ),
+      ].join(',') || 'class_id.is.null'
+    : null;
   const scopeEmbed =
-    campusEmbedOf(p) + (classIds ? ', scope_taught:enrollments!inner(class_id, status)' : '');
+    campusEmbedOf(p) +
+    (taughtClause ? ', scope_taught:enrollments!inner(class_id, status, effective_to)' : '');
+  const withTaught = <Q>(q: Q): Q => {
+    const next = q as unknown as StudentFilterable;
+    if (taughtClause)
+      return next.or(taughtClause, { referencedTable: 'scope_taught' }) as unknown as Q;
+    return (studentIds ? next.in('id', [...studentIds]) : next) as unknown as Q;
+  };
 
   const searchClause = p.search ? await searchClauseOf(supabase, p, p.search) : null;
 
@@ -225,11 +249,7 @@ export async function loadStudentListViaBuilder(
   // grade 不在裡面：章節要列出其他年級。兩個 `in('id')` 在 PostgREST 是 AND（交集）
   const withChapterFilters = <Q>(q: Q): Q => {
     let next = q as unknown as StudentFilterable;
-    if (classIds) {
-      next = next
-        .in('scope_taught.class_id', [...classIds])
-        .in('scope_taught.status', ['active', 'pending_payment']);
-    }
+    next = withTaught(next);
     if (searchClause) next = next.or(searchClause);
     next = withCampus(next, p);
     if (p.isActive !== null) next = next.eq('is_active', p.isActive);
@@ -282,11 +302,7 @@ export async function loadStudentListViaBuilder(
     .select(`id${scopeEmbed}`, { count: 'exact', head: true })
     .eq('org_id', orgId)
     .eq('is_active', true);
-  if (classIds) {
-    activeCountQuery = activeCountQuery
-      .in('scope_taught.class_id', [...classIds])
-      .in('scope_taught.status', ['active', 'pending_payment']);
-  }
+  activeCountQuery = withTaught(activeCountQuery);
   activeCountQuery = withCampus(activeCountQuery, p);
 
   // 章節計數：PostgREST 聚合（#1595 P3b-B）；聚合不吃 embed 的過濾（卡片）、範圍在 embed 上時

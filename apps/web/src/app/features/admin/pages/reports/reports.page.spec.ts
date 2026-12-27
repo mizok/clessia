@@ -164,7 +164,7 @@ describe('ReportsPage', () => {
       expect(scope()).toMatch(/ · 全部分校 · 全部課程$/);
 
       TestBed.inject(CampusContextService).select('campus-1');
-      component['courses'].set([{ id: 'course-1', name: '國一數學' } as never]);
+      component['courses'].set([{ id: 'course-1', name: '國一數學', isActive: true } as never]);
       component['onCourseChange']('course-1');
       fixture.detectChanges();
       expect(scope()).not.toContain('全部課程');

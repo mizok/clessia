@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CampusScope } from '../../lib/campus-scope';
 import { studentInScope } from '../../lib/invoice-campus-scope';
 import { findInOrg } from '../../lib/org-scope';
-import { taughtStudentIds } from '../../lib/teacher-scope';
+import { rosterEnrollments } from '../../lib/teacher-scope';
 import { resolveStudentScope } from './teacher-scope';
 
 /**
@@ -37,6 +37,10 @@ export async function outOfCampusScope(
 /**
  * #1098：老師只讀得到自己固定任課班的學生（跟列表同一個範圍，代課不算「我的學生」）。
  * 管理員回 false（不在這裡擋）；不是他的學生 → true（呼叫端回 403）。
+ *
+ * 範圍＝名單（`rosterEnrollments`，#3527）：班結束後 30 天內的照看；中途退班、停權的不給。
+ * 學生詳情、到班格、家長聯絡紀錄走這裡。**聯絡簿、成績不走這裡**（`taughtStudentIds`，任何報名狀態）——
+ * 中途退班的學生，退班前的聯絡簿與成績老師仍可補寫（反方席 12-27）
  */
 export async function teacherCannotRead(
   supabase: SupabaseClient,
@@ -59,6 +63,8 @@ export async function teacherCannotRead(
   });
   return (
     'forbidden' in scope ||
-    !(await taughtStudentIds(supabase, orgId, scope.teacherStaffId!)).includes(id)
+    !(await rosterEnrollments(supabase, orgId, scope.teacherStaffId!)).some(
+      (e) => e.student_id === id,
+    )
   );
 }
