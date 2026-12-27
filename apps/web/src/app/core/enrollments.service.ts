@@ -317,7 +317,7 @@ export interface BatchMatchResponse {
   results: BatchMatchResultItem[];
 }
 
-/** 退班時一張帳單的錢（#3300） */
+/** 退班時一張帳單的錢（#3300；#3477 起少收多少由財務填） */
 export interface WithdrawalPlanInvoice {
   id: string;
   invoiceNo: string | null;
@@ -328,10 +328,23 @@ export interface WithdrawalPlanInvoice {
   usage: { used: number; total: number; unit: 'session' | 'day' };
   /** 這班在這張帳單上的錢 */
   amount: number;
-  usedAmount: number;
   /** 同一張帳單上別班、餐費的錢 */
   othersAmount: number;
   netPaid: number;
+  /** 最多能少收多少：這班在這張帳單剩下的學費 */
+  maxWaive: number;
+  /** 最後上課日之後、這期還有幾堂：少收平均記到這幾堂，所以少收不能比堂數少（每堂至少 1 元） */
+  laterSessions: number;
+}
+
+/** 最後上課日那期（含之前）還沒開學費的（#3478）：財務填多少，送出時當場開單；0 也開（0 元單） */
+export interface WithdrawalUnbilled {
+  periodMonth: string | null;
+  billingPeriodId: string | null;
+  periodName: string | null;
+  usage: { used: number; total: number; unit: 'session' | 'day' };
+  /** 這段到最後上課日要上幾堂（#3501 billed_sessions） */
+  billedSessions: number | null;
 }
 
 export interface WithdrawalPlan {
@@ -347,8 +360,9 @@ export interface WithdrawalPlan {
   upcoming: string[];
   startedToday: boolean;
   pendingReports: { invoiceId: string; amount: number | null; last5: string | null }[];
-  open: WithdrawalPlanInvoice[];
-  refundable: (WithdrawalPlanInvoice & { refund: number })[];
+  /** 這班的帳單，沒繳清、已繳清都列：每張填少收或全部照收 */
+  invoices: WithdrawalPlanInvoice[];
+  unbilled: WithdrawalUnbilled[];
   /** `invoiceId`：已經開進哪一張；還沒開是 null */
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
   /** 吃過、還沒開進帳單的餐：照收，算進總額 */
@@ -369,8 +383,11 @@ export interface WithdrawInput {
   lastDay: string;
   finishToday: boolean;
   reason: string;
-  /** `charge` 是畫面上看到的金額，跟伺服器算的不同就 409 */
-  invoices: { id: string; choice: 'used' | 'full' | 'none'; charge: number }[];
+  /** `waive` null＝全部照收；`total`／`netPaid` 是畫面上看到的，跟伺服器的不同就 409 */
+  invoices: { id: string; waive: number | null; total: number; netPaid: number }[];
+  unbilled: { periodMonth: string | null; billingPeriodId: string | null; amount: number }[];
+  /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
+  keepNote: string | null;
   cancelMeals: string[];
 }
 

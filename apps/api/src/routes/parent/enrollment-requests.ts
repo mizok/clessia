@@ -45,6 +45,8 @@ const EnrollmentRequestSchema = z
     /** 家長送出時選的繳費週期（#1727 Q1 (b)）；沒選 → null，行政核准時再定 */
     billingMode: z.enum(['monthly', 'period', 'session_pack']).nullable(),
     createdAt: z.string().nullable(),
+    /** 連到報名（核准過）：取消的話是報名結束（退班、收班）帶掉的；家長自己只能取消還沒核准的（#3477） */
+    linkedEnrollment: z.boolean(),
     /**
      * 待付款時：核准開的那張帳單（這筆報名最早開立、未作廢的那張）。其他狀態、
      * 或帳單被作廢沒重開 → null（前端退回「請到繳費頁」）
@@ -106,6 +108,7 @@ function toResponse(row: Record<string, unknown>) {
     rejectReason: (row['reject_reason'] as string | null) ?? null,
     billingMode: (row['billing_mode'] as 'monthly' | 'period' | 'session_pack' | null) ?? null,
     createdAt: (row['created_at'] as string | null) ?? null,
+    linkedEnrollment: row['enrollment_id'] != null,
     invoice: null as z.infer<typeof EnrollmentRequestSchema>['invoice'],
     paymentInfo: null as string | null,
   };
