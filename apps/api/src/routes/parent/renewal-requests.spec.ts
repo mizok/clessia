@@ -17,21 +17,37 @@ const OTHERS = '00000000-0000-4000-8000-0000000000e3';
 const ENDED = '00000000-0000-4000-8000-0000000000e4';
 const REQ = '00000000-0000-4000-8000-0000000000f1';
 
+const period = {
+  org_id: ORG,
+  class_id: 'c1',
+  billing_mode: 'period',
+  effective_to: null,
+  fee_templates: { amount: 6000, calendar_id: 'cal' },
+  classes: { name: '國二數學' },
+};
+
+/** 哪些班列得出來對真的 DB 跑：contract/renewal-next-class-3528；這裡守範圍、待繳費與寫入 */
 function seed(requests: Array<Record<string, unknown>> = []) {
   return createMultiOrgDb({
     enrollments: [
-      { id: PERIOD, org_id: ORG, student_id: MY_CHILD, status: 'active', billing_mode: 'period' },
-      { id: MONTHLY, org_id: ORG, student_id: MY_CHILD, status: 'active', billing_mode: 'monthly' },
-      {
-        id: OTHERS,
-        org_id: ORG,
-        student_id: OTHER_CHILD,
-        status: 'active',
-        billing_mode: 'period',
-      },
+      { ...period, id: PERIOD, student_id: MY_CHILD, status: 'active' },
+      { ...period, id: MONTHLY, student_id: MY_CHILD, status: 'active', billing_mode: 'monthly' },
+      { ...period, id: OTHERS, student_id: OTHER_CHILD, status: 'active' },
       // 自己孩子的期繳，但已經不在讀 —— 只有 status 條件擋得住
-      { id: ENDED, org_id: ORG, student_id: MY_CHILD, status: 'withdrawn', billing_mode: 'period' },
+      { ...period, id: ENDED, student_id: MY_CHILD, status: 'withdrawal' },
     ],
+    classes: [{ id: 'c1', org_id: ORG, name: '國二數學', end_date: null }],
+    billing_periods: [
+      {
+        id: 'p1',
+        org_id: ORG,
+        calendar_id: 'cal',
+        name: '下期',
+        start_date: '2999-01-01',
+        end_date: '2999-06-30',
+      },
+    ],
+    invoices: [],
     renewal_requests: requests,
   });
 }
@@ -50,7 +66,11 @@ function appFor(
     set('studentScope', [MY_CHILD]);
     const client = hook ? hooked(db.client, hook) : db.client;
     const childDb = createChildDb(client as never, [MY_CHILD], ORG);
-    set('childDb', { ...childDb, notifyRenewalRequest: notify });
+    set('childDb', {
+      ...childDb,
+      notifyRenewalRequest: notify,
+      classDaysOf: async () => ({ days: new Map(), error: null }),
+    });
     await next();
   });
   app.route('/', renewalRequestsRoute as unknown as Hono);

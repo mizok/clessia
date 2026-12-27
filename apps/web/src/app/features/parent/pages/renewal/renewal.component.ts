@@ -90,19 +90,30 @@ export class RenewalComponent {
   });
   protected readonly items = computed(() => this.preview()?.items ?? []);
   protected readonly pending = computed(() => this.preview()?.pendingRequest ?? null);
-  /** 處理中那筆的班名（狀態條的小字） */
-  protected readonly pendingClass = computed(() => {
-    const p = this.pending();
-    return p
-      ? (this.items().find((i) => i.enrollmentId === p.enrollmentId)?.nextClassName ?? '')
-      : '';
+  /** 能申請異動的：待繳費的不行（API 也擋） */
+  protected readonly changeable = computed(() => this.items().filter((i) => !i.pendingPayment));
+  /** 每列都同一期 → 寫在頁首；不同期制混在一起 → null，改寫在每一列 */
+  protected readonly period = computed(() => {
+    const [first, ...rest] = this.items().map((i) => i.period);
+    return first && rest.every((p) => p.startDate === first.startDate && p.name === first.name)
+      ? first
+      : null;
   });
+  /** 下期帳單都開好了：沒有合計可算，也沒有開單可暫停 */
+  protected readonly allBilled = computed(
+    () => this.items().length > 0 && this.items().every((i) => i.billed),
+  );
+  protected readonly someBilled = computed(() => this.items().some((i) => i.billed));
+  protected readonly billingNote = computed(() =>
+    this.allBilled()
+      ? '下期帳單已經開好了。'
+      : `${this.someBilled() ? '有些課的帳單已經開好了，其他課的' : '下期'}費用將於開學前由補習班開立。`,
+  );
 
   protected openRequest(): void {
     const child = this.childScope.activeChild();
-    const period = this.preview()?.nextPeriod;
-    if (!child || !period) return;
-    this.requestDialog().open({ id: child.id, name: child.name }, this.items(), period.startDate);
+    if (!child) return;
+    this.requestDialog().open({ id: child.id, name: child.name }, this.changeable());
   }
 
   protected onRequestClosed(saved: boolean): void {
@@ -113,7 +124,9 @@ export class RenewalComponent {
     const p = this.pending();
     if (!p) return;
     const data: ConfirmDialogData = {
-      message: '撤回之後，下期會照常開單。要再調整可以重新申請。',
+      message: this.allBilled()
+        ? '撤回之後，補習班就不會處理這筆異動。要再調整可以重新申請。'
+        : '撤回之後，下期會照常開單。要再調整可以重新申請。',
       acceptLabel: '撤回申請',
       rejectLabel: '不撤回',
     };
@@ -142,9 +155,11 @@ export class RenewalComponent {
       });
   }
 
-  /** 任一列待確認 → null（合計改寫「部分金額待補習班確認」） */
+  /** 還沒開單的加起來；任一列待確認 → null（合計改寫「部分金額待補習班確認」） */
   protected readonly total = computed(() => {
-    const amounts = this.items().map((i) => i.estimatedAmount);
+    const amounts = this.items()
+      .filter((i) => !i.billed)
+      .map((i) => i.estimatedAmount);
     return amounts.some((a) => a === null)
       ? null
       : amounts.reduce<number>((sum, a) => sum + (a ?? 0), 0);

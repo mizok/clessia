@@ -16,8 +16,8 @@
     }
   </ng-container>
   <ng-container openSub>
-    @if (items().length && preview()?.nextPeriod; as period) {
-      下期 {{ period.name }} · {{ md(period.startDate) }} – {{ md(period.endDate) }}
+    @if (period(); as p) {
+      下期 {{ p.name }} · {{ md(p.startDate) }} – {{ md(p.endDate) }}
     }
   </ng-container>
 </app-page-open>
@@ -32,7 +32,8 @@
         <p class="m-0 py-6 text-zinc-700" role="alert">讀不到續課資訊，請稍後再試。</p>
       }
       @case ('ready') {
-        @if (items().length) {
+        <!-- 處理中的申請只看有沒有，清單空了也要看得到、撤得回（#3528） -->
+        @if (pending() || items().length) {
           <div
             class="mt-8 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg bg-zinc-100 px-5 py-4 max-wide:mt-6 max-wide:p-4"
             data-testid="renewal-state"
@@ -41,10 +42,15 @@
             @if (pending(); as p) {
               <i class="pi pi-clock flex-none" aria-hidden="true"></i>
               <p class="m-0 flex-[1_1_280px] text-base">
-                你已提交異動申請，管理員處理中，<b>自動開單已暫停</b>。
+                @if (allBilled()) {
+                  你已提交異動申請，管理員處理中。
+                } @else {
+                  你已提交異動申請，管理員處理中，<b>自動開單已暫停</b>。
+                }
                 <small class="mt-1 block text-sm text-zinc-600"
-                  >{{ sentOn(p.createdAt) }} 送出 · {{ pendingClass() }} ·
-                  {{ kindLabels[p.kind] }}：{{ p.detail }}</small
+                  >{{ sentOn(p.createdAt) }} 送出 · {{ p.className }} · {{ kindLabels[p.kind] }}：{{
+                    p.detail
+                  }}</small
                 >
               </p>
               <!-- 撤回：gate Q2 (b)，稿沒畫（R5） -->
@@ -58,18 +64,23 @@
               </button>
             } @else {
               <i class="pi pi-info-circle flex-none" aria-hidden="true"></i>
-              <p class="m-0 flex-[1_1_280px] text-base">下期費用將於開學前由補習班開立。</p>
-              <button
-                type="button"
-                class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
-                data-testid="renewal-change"
-                (click)="openRequest()"
-              >
-                申請異動
-              </button>
+              <p class="m-0 flex-[1_1_280px] text-base">
+                {{ billingNote() }}
+              </p>
+              @if (changeable().length) {
+                <button
+                  type="button"
+                  class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+                  data-testid="renewal-change"
+                  (click)="openRequest()"
+                >
+                  申請異動
+                </button>
+              }
             }
           </div>
-
+        }
+        @if (items().length) {
           <section class="mt-8" aria-labelledby="renewal-h">
             <div
               class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-0 border-b border-solid border-surface-border pb-3"
@@ -95,6 +106,13 @@
                       >升級</span
                     >
                   }
+                  @if (item.pendingPayment) {
+                    <span
+                      class="rounded bg-zinc-100 px-2 text-sm font-semibold text-zinc-700"
+                      data-testid="renewal-unpaid-tag"
+                      >待繳費</span
+                    >
+                  }
                   @if (pending()?.enrollmentId === item.enrollmentId) {
                     <span
                       class="rounded bg-zinc-100 px-2 text-sm font-semibold text-zinc-700"
@@ -108,35 +126,53 @@
                     <s>{{ item.currentClassName }}</s> →
                   }
                   {{ meta(item) }}
-                </p>
-                <p
-                  class="col-start-2 row-span-2 row-start-1 m-0 self-center text-right text-lg font-bold tabular-nums"
-                >
-                  @if (item.estimatedAmount !== null) {
-                    {{ money(item.estimatedAmount) }} 元
-                  } @else {
-                    待確認
+                  @if (!period()) {
+                    <span class="block" data-testid="renewal-row-period"
+                      >{{ item.period.name }} · {{ md(item.period.startDate) }} –
+                      {{ md(item.period.endDate) }}</span
+                    >
                   }
-                  <small class="block text-sm font-medium text-zinc-600">期繳，預計</small>
                 </p>
+                @if (item.billed) {
+                  <a
+                    routerLink="/parent/payments"
+                    class="col-start-2 row-span-2 row-start-1 inline-flex min-h-11 items-center gap-1.5 self-center text-md font-semibold text-zinc-900"
+                    data-testid="renewal-billed"
+                    >已開帳單<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
+                  ></a>
+                } @else {
+                  <p
+                    class="col-start-2 row-span-2 row-start-1 m-0 self-center text-right text-lg font-bold tabular-nums"
+                  >
+                    @if (item.estimatedAmount !== null) {
+                      {{ money(item.estimatedAmount) }} 元
+                    } @else {
+                      待確認
+                    }
+                    <small class="block text-sm font-medium text-zinc-600">期繳，預計</small>
+                  </p>
+                }
               </div>
             }
-            <p
-              class="m-0 flex justify-between gap-4 py-4 text-base font-semibold tabular-nums"
-              data-testid="renewal-sum"
-            >
-              <span>下期合計（預計）</span>
-              @if (total() !== null) {
-                <span>{{ money(total()!) }} 元</span>
-              } @else {
-                <span class="text-right font-medium text-zinc-700">部分金額待補習班確認</span>
-              }
-            </p>
+            @if (!allBilled()) {
+              <p
+                class="m-0 flex justify-between gap-4 py-4 text-base font-semibold tabular-nums"
+                data-testid="renewal-sum"
+              >
+                <span>{{ someBilled() ? '還沒開帳單的合計（預計）' : '下期合計（預計）' }}</span>
+                @if (total() !== null) {
+                  <span>{{ money(total()!) }} 元</span>
+                } @else {
+                  <span class="text-right font-medium text-zinc-700">部分金額待補習班確認</span>
+                }
+              </p>
+            }
           </section>
         } @else {
           <!-- 插圖（#3074）：句子裡有換行，不換成 app-empty-state，圖放在段落上方、整段置中 -->
           <img
             class="mx-auto mb-4 block size-18 wide:size-24"
+            [class.mt-8]="pending()"
             src="/illustrations/empty/parent-no-class-256.png"
             srcset="/illustrations/empty/parent-no-class-512.png 2x"
             alt=""
