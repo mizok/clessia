@@ -355,6 +355,14 @@ run('恢復停權（#3455）', () => {
     expect(
       await q('select amount::int, note from invoice_items where invoice_id = $1', [opened!.id]),
     ).toEqual([{ amount: 2250, note: '停權沒上的 1 堂不收：3,000 × 3 ÷ 4 ＝ 2,250' }]);
+    // 開在那班的分校（#3298）
+    expect(
+      await q(
+        `select i.campus_id = c.campus_id as same from invoices i, enrollments e
+           join classes c on c.id = e.class_id where i.id = $1 and e.id = $2`,
+        [opened!.id, e],
+      ),
+    ).toEqual([{ same: true }]);
     expect(await waivers(e)).toEqual(
       MISSED.map(() => ({ amount: 250, invoice_id: inv, item: -1000 })),
     );
