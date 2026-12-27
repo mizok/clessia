@@ -260,10 +260,6 @@ app.openapi(
         const m = DECISION_MESSAGE[err.detail.code];
         return c.json({ error: m.error, code: err.detail.code }, m.status);
       }
-      // 同一位同一堂已經有列（同時存、或收班取消那堂有沒寫 decided_at 的舊列）：當成別人剛處理過
-      if ((err as { code?: string }).code === '23505') {
-        return c.json({ error: DECISION_MESSAGE.STALE.error, code: 'STALE' }, 409);
-      }
       console.error('[cancelled-unmade] save failed', err);
       return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
     }

@@ -476,12 +476,16 @@ export async function saveDecisionsInTx(
     for (const r of input.rows) {
       for (const sid of r.sessionIds) {
         const p = find(r.enrollmentId, sid)!;
-        await db.query(
-          `insert into public.session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id,
-                                               reason, keep_reason, created_by, decided_at, decided_by)
-           values ($1, $2, $3, 'class_cancel', 0, $4, $5, $5, $6, now(), $6)`,
+        const { rowCount } = await db.query(
+          `insert into public.session_waivers as w (org_id, enrollment_id, session_id, source, amount,
+                                                    invoice_id, reason, keep_reason, created_by,
+                                                    decided_at, decided_by)
+           values ($1, $2, $3, 'class_cancel', 0, $4, $5, $5, $6, now(), $6)
+           ${TAKE_OVER_CLASS_END}`,
           [orgId, r.enrollmentId, sid, p.invoiceId, input.reason, userId],
         );
+        if (!rowCount)
+          throw new DecisionRejected({ code: 'STALE', enrollmentId: r.enrollmentId, sessionId: sid });
       }
     }
   }
@@ -490,6 +494,18 @@ export async function saveDecisionsInTx(
     .length;
   return { left, activated };
 }
+
+/**
+ * 收班時系統寫的 0 元列（沒有 decided_at）還佔著那堂：班重開後在停課名單決定就蓋掉它（寫法同 #3455 的退費）。
+ * 別種已經有的列不蓋：一列都沒寫＝那堂剛被別的不收佔走（真的同時存），呼叫端回 STALE。
+ */
+const TAKE_OVER_CLASS_END = `on conflict (enrollment_id, session_id) where session_id is not null do update
+     set source = excluded.source, amount = excluded.amount, invoice_id = excluded.invoice_id,
+         adjustment_item_id = excluded.adjustment_item_id, refund_action_id = excluded.refund_action_id,
+         reason = excluded.reason, keep_reason = excluded.keep_reason, created_by = excluded.created_by,
+         decided_at = excluded.decided_at, decided_by = excluded.decided_by
+     where w.source = 'class_end' and w.amount = 0 and w.decided_at is null and w.recharged_at is null
+   returning w.id`;
 
 /**
  * 一位學生在一張帳單上退一筆：退費動作（只減帳單、不記退款：錢不會自動退）＋一筆少收負明細＋
@@ -522,11 +538,12 @@ async function writeRefundInTx(
     dates.map(() => 1),
   );
   for (const [i, d] of dates.entries()) {
-    await db.query(
-      `insert into public.session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id,
-                                           adjustment_item_id, refund_action_id, reason, created_by,
-                                           decided_at, decided_by)
-       values ($1, $2, $3, 'class_cancel', $4, $5, $6, $7, $8, $9, now(), $9)`,
+    const { rowCount } = await db.query(
+      `insert into public.session_waivers as w (org_id, enrollment_id, session_id, source, amount,
+                                                invoice_id, adjustment_item_id, refund_action_id, reason,
+                                                created_by, decided_at, decided_by)
+       values ($1, $2, $3, 'class_cancel', $4, $5, $6, $7, $8, $9, now(), $9)
+       ${TAKE_OVER_CLASS_END}`,
       [
         orgId,
         row.enrollmentId,
@@ -539,6 +556,9 @@ async function writeRefundInTx(
         userId,
       ],
     );
+    // 帳單已經減了、這堂卻被別的不收佔走：整筆退回（交易 rollback）
+    if (!rowCount)
+      throw new DecisionRejected({ code: 'STALE', enrollmentId: row.enrollmentId, sessionId: d.id });
   }
   return actionId;
 }
