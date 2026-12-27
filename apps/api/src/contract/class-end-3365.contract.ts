@@ -1470,7 +1470,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     await attended(await enroll(klass, xu, 'active'), xu, 3, -3);
     const hai = await newKid('亥');
     await attended(await enroll(klass, hai, 'active'), hai, 1, -4);
-    // 同分校、沒有 manage_finance 的管理員：收不到財務通知
+    // 同分校、只管課程沒有 manage_finance 的管理員：收不到財務通知
     const { user: plain } = (await auth.api.createUser({
       body: {
         email: `c3365-class-end-${crypto.randomUUID()}@example.com`,
@@ -1480,7 +1480,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     })) as { user: { id: string } };
     users.push(plain.id);
     await q(
-      `insert into user_roles (user_id, role, permissions) values ($1, 'admin', '["all_campuses"]')`,
+      `insert into user_roles (user_id, role, permissions) values ($1, 'admin', '["all_campuses", "manage_courses"]')`,
       [plain.id],
     );
 

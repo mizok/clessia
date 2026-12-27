@@ -158,14 +158,18 @@ async function endedAs(
   today: string,
 ): Promise<'withdrawn' | 'class_ended' | null> {
   const { rows } = await db.query(
-    `select status::text as status, effective_to::text as effective_to from public.enrollments
-      where org_id = $1::uuid and id = $2::uuid`,
+    `select e.status::text as status, e.effective_to::text as effective_to,
+            coalesce(x.status <> 'withdrawal', false) as with_class
+       from public.enrollments e
+       left join public.enrollment_end_snapshots x on x.enrollment_id = e.id
+      where e.org_id = $1::uuid and e.id = $2::uuid`,
     [orgId, enrollmentId],
   );
-  const e = rows[0] as { status: string; effective_to: string | null } | undefined;
+  const e = rows[0] as
+    { status: string; effective_to: string | null; with_class: boolean } | undefined;
   if (!e) return null;
-  if (e.status === 'withdrawal') return 'withdrawn';
-  // ponytail: 「因班級結束而結束」待 #3459 enrollment_end_snapshots；先用結束日已過判斷
+  // 跟著班結束的（收班或到期自動結束）也是退班狀態，看快照分；收班前就辦退班的算退班
+  if (e.status === 'withdrawal') return e.with_class ? 'class_ended' : 'withdrawn';
   return e.effective_to && e.effective_to < today ? 'class_ended' : null;
 }
 

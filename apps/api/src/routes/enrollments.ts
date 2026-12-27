@@ -40,6 +40,7 @@ import {
   getCampusScope,
   type CampusScope,
 } from '../lib/campus-scope';
+import { setEnrollmentEnd } from '../lib/class-end';
 import { logAudit } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -121,6 +122,8 @@ const EnrollmentSchema = z
     statusReason: z.string().nullable(),
     /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
     scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
+    /** 跟著班結束的（收班或上到結束日，#3476）；自己辦退班的是 false */
+    endedWithClass: z.boolean(),
     createdBy: z.string().nullable(),
     createdByName: z.string().nullable(),
     createdAt: z.string(),
@@ -358,6 +361,13 @@ function openWithdrawalPlan(row: any): { lastDay: string; reason: string } | nul
   return open ? { lastDay: open.last_day, reason: open.reason } : null;
 }
 
+/** 退班而且有收班快照；收班前就辦了退班的（快照記的是退班）不算 */
+function endedWithClass(row: any): boolean {
+  // enrollment_id 是 unique，PostgREST 回一個物件；沒有就是 null
+  const snapshot = row.enrollment_end_snapshots as { status: string } | null | undefined;
+  return row.status === 'withdrawal' && !!snapshot && snapshot.status !== 'withdrawal';
+}
+
 export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema> {
   const today = getCurrentTaipeiDateString();
   // 那天有效的時段（#1100 #22：舊段與「下個月起」的新段不能同時列）。還沒開始讀的報名看它開始那天，
@@ -400,6 +410,7 @@ export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema>
     statusChangedAt: row.status_changed_at ?? null,
     statusReason: row.status_reason ?? null,
     scheduledWithdrawal: openWithdrawalPlan(row),
+    endedWithClass: endedWithClass(row),
     createdBy: row.created_by ?? null,
     createdByName: row.creator?.name ?? null,
     createdAt: row.created_at,
@@ -982,7 +993,7 @@ app.openapi(
  * schedules 給 classSchedule（#1314 SD1）
  */
 const ENROLLMENT_ROW =
-  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name), enrollment_withdrawal_plans(last_day, reason, ended_at)' as const;
+  'id, org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from, effective_to, notes, status_changed_at, status_reason, created_by, created_at, updated_at, classes(name, campus_id, campuses(name), courses(id, name), schedules(weekday, start_time, end_time, effective_from, effective_to, staff(display_name))), students(name, grade, schools(id, name, short_name)), creator:ba_user!created_by(name), enrollment_withdrawal_plans(last_day, reason, ended_at), enrollment_end_snapshots(status)' as const;
 
 // PATCH /api/enrollments/:id
 app.openapi(
@@ -1028,6 +1039,11 @@ app.openapi(
     const updates: Record<string, unknown> = {};
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
+
+    // 行政改了結束日，就不再是收班寫的那天：收班快照跟著刪，不然到期會被當成跟著班結束（#3476）
+    if (body.effectiveTo !== undefined) {
+      await setEnrollmentEnd(c.get('auth').pool, { orgId, id, effectiveTo: body.effectiveTo });
+    }
 
     const { data, error } = await supabase
       .from('enrollments')
