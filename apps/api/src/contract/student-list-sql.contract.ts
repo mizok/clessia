@@ -605,7 +605,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     const viaBuilder = await loadStudentListViaBuilder(supabase as never, {
       orgId: ctx.orgId,
       campusIds: null,
-      classIds: null,
+      studentIds: null,
       grade: null,
       isActive: null,
       schoolMismatch: false,

@@ -137,7 +137,7 @@
                 (ngModelChange)="onScoreChange(row, $event)"
                 [min]="0"
                 [max]="exam().totalScore"
-                [disabled]="disabled() || isAbsent(row)"
+                [disabled]="locked(row) || isAbsent(row)"
                 [placeholder]="isAbsent(row) ? '—' : ''"
                 [ariaLabel]="row.studentName + ' 的分數'"
                 inputStyleClass="h-10 w-22 border-zinc-300 px-3 py-0 text-lg font-semibold tabular-nums"
@@ -159,7 +159,7 @@
                 data-part="status-button"
                 aria-haspopup="menu"
                 [attr.aria-label]="row.studentName + ' 的狀態：' + statusLabel(row)"
-                [disabled]="disabled()"
+                [disabled]="locked(row)"
                 (click)="openStatusMenu($event, row, statusMenu)"
               >
                 <span class="leading-normal">{{ statusLabel(row) }}</span>
@@ -176,7 +176,7 @@
                 class="h-10 w-full min-w-30 border-zinc-300 px-3 py-0 text-md"
                 [ngModel]="row.notes"
                 (ngModelChange)="onNotesChange(row, $event)"
-                [disabled]="disabled()"
+                [disabled]="locked(row)"
                 placeholder="備註"
                 [attr.aria-label]="row.studentName + ' 的備註'"
               />
@@ -267,7 +267,7 @@
               (ngModelChange)="onScoreChange(row, $event)"
               [min]="0"
               [max]="exam().totalScore"
-              [disabled]="disabled() || isAbsent(row)"
+              [disabled]="locked(row) || isAbsent(row)"
               styleClass="w-full"
               inputStyleClass="h-11 w-full text-lg font-semibold tabular-nums"
             />
@@ -280,7 +280,7 @@
               (ngModelChange)="onStatusChange(row, $event)"
               optionLabel="label"
               optionValue="value"
-              [disabled]="disabled()"
+              [disabled]="locked(row)"
               [appendTo]="'body'"
               ariaLabelledBy="sheet-status-label"
               styleClass="w-full"
@@ -294,7 +294,7 @@
               class="h-11 w-full"
               [ngModel]="row.notes"
               (ngModelChange)="onNotesChange(row, $event)"
-              [disabled]="disabled()"
+              [disabled]="locked(row)"
               placeholder="輸入備註..."
             />
           </label>
