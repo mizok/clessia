@@ -140,6 +140,8 @@ run('停課沒補課（#3472）', () => {
         'update sessions set class_end_run_id = null where org_id = $1',
         'delete from class_end_runs where org_id = $1',
         'delete from sessions where org_id = $1',
+        'delete from attendance_records where org_id = $1',
+        'delete from events where org_id = $1',
         'delete from enrollments where org_id = $1',
         'delete from notifications where org_id = $1',
         'delete from enrollment_requests where org_id = $1',
@@ -888,6 +890,214 @@ run('停課沒補課（#3472）', () => {
         source: null,
         invoiceIssuedBeforeClassEnd: false,
       });
+    });
+  });
+
+  // scope-contract: GET /api/cancelled-unmade/decided
+  // scope-contract: GET /api/cancelled-unmade/member
+  describe('#3572 已經選過的、點某位的灰框', () => {
+    interface Person {
+      enrollmentId: string;
+      studentName: string;
+      choice: string;
+      reason: string;
+      decidedBy: string | null;
+      decidedOn: string;
+      invoiceId: string | null;
+      actionId: string | null;
+      amount?: number | null;
+      locked: string | null;
+    }
+    const decided = async () => {
+      const res = await app.request('/api/cancelled-unmade/decided', {}, env);
+      return {
+        status: res.status,
+        body: (await res.json()) as { data: Array<{ sessionId: string; people: Person[] }> },
+      };
+    };
+    const setup = async () => {
+      const s = await makeSessions([2, 5]);
+      const a = await student('小明', { paid: 3000 });
+      const b = await student('小華');
+      expect(
+        (
+          await decide({
+            choice: 'refund',
+            reason: '颱風停課，家長要退錢',
+            rows: [
+              {
+                enrollmentId: a.enrollment,
+                invoiceId: a.invoice,
+                sessionIds: [s[2]],
+                amount: 1000,
+                expected: { total: 3000, netPaid: 3000 },
+              },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        (
+          await decide({
+            choice: 'keep',
+            reason: '家長同意看錄影',
+            rows: [{ enrollmentId: b.enrollment, sessionIds: [s[5]] }],
+          })
+        ).status,
+      ).toBe(201);
+      return { s, a, b };
+    };
+
+    it('一堂一列：退錢帶撤回要的帳單與退費那筆、不退帶原因；誰、哪天選的', async () => {
+      const { s, a, b } = await setup();
+      // 別的入口寫的停課列（沒有 decided_at）：不算在這頁選過
+      const c = await student('小強');
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id, created_by)
+         values ($1, $2, $3, 'class_cancel', 0, $4, $5)`,
+        [ctx.orgId, c.enrollment, s[2], c.invoice, ctx.userId],
+      );
+      const { status, body } = await decided();
+      expect(status).toBe(200);
+      expect(body.data.map((d) => d.sessionId)).toEqual([s[2], s[5]]);
+      const actionId = (
+        await q<{ id: string }>('select id from refund_actions where enrollment_id = $1', [
+          a.enrollment,
+        ])
+      )[0]!.id;
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(
+        new Date(),
+      );
+      expect(body.data[0]!.people).toEqual([
+        expect.objectContaining({
+          enrollmentId: a.enrollment,
+          studentName: '小明',
+          choice: 'refund',
+          reason: '颱風停課，家長要退錢',
+          decidedOn: today,
+          invoiceId: a.invoice,
+          actionId,
+          amount: 0,
+          locked: null,
+        }),
+      ]);
+      expect(body.data[0]!.people[0]!.decidedBy).toEqual(expect.any(String));
+      expect(body.data[1]!.people).toEqual([
+        expect.objectContaining({
+          enrollmentId: b.enrollment,
+          choice: 'keep',
+          reason: '家長同意看錄影',
+          invoiceId: null,
+          actionId: null,
+          locked: null,
+        }),
+      ]);
+    });
+
+    it('之後收過錢：退錢那筆標出不能改（R22）', async () => {
+      const { a } = await setup();
+      await q(
+        `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+         values ($1, $2, 'payment', 100, '2026-12-01', 'cash', $3)`,
+        [ctx.orgId, a.invoice, ctx.userId],
+      );
+      const people = (await decided()).body.data.flatMap((d) => d.people);
+      expect(people.find((p) => p.choice === 'refund')!.locked).toBe(
+        '之後已經收過錢，不能撤回；要收回請用補收',
+      );
+      expect(people.find((p) => p.choice === 'keep')!.locked).toBeNull();
+    });
+
+    it('權限與分校：只有課務的看得到、沒有金額；別校看不到；兩個都沒有 403', async () => {
+      await setup();
+      ctx.permissions = ['manage_courses'];
+      const courses = await decided();
+      expect(courses.status).toBe(200);
+      expect(courses.body.data.flatMap((d) => d.people).every((p) => !('amount' in p))).toBe(true);
+      ctx.permissions = [...PERMISSIONS];
+      ctx.campusScope = [fx.other];
+      expect((await decided()).body.data).toEqual([]);
+      ctx.campusScope = [];
+      expect((await decided()).body.data).toEqual([]);
+      ctx.campusScope = null;
+      ctx.permissions = [];
+      expect((await decided()).status).toBe(403);
+    });
+
+    it('改選後回到還沒決定、不在已經選過', async () => {
+      const { s, b } = await setup();
+      const undo = await app.request(
+        '/api/cancelled-unmade/keeps',
+        {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enrollmentId: b.enrollment, sessionIds: [s[5]] }),
+        },
+        env,
+      );
+      expect(undo.status).toBe(200);
+      expect((await decided()).body.data.map((d) => d.sessionId)).toEqual([s[2]]);
+      expect((await list()).body.data.map((r) => [r.studentName, r.sessionId])).toContainEqual([
+        '小華',
+        s[5],
+      ]);
+    });
+
+    const member = async (enrollmentId: string, invoiceId: string) => {
+      const res = await app.request(
+        `/api/cancelled-unmade/member?enrollmentId=${enrollmentId}&invoiceId=${invoiceId}`,
+        {},
+        env,
+      );
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+
+    it('點某位：這期幾堂、上過、請假、缺席、停課沒補哪幾天、還沒上', async () => {
+      const s = await makeSessions([2]);
+      const a = await student('小明', { paid: 3000 });
+      const att: Array<[number, string]> = [
+        [0, 'present'],
+        [1, 'on_leave'],
+        [3, 'absent'],
+      ];
+      for (const [i, status] of att) {
+        const ev = await one(
+          `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+           values ($1, 'session', '國二數學', $2, '10:00', '11:00', $3)`,
+          [ctx.orgId, NOV[i], fx.campus],
+        );
+        await q('update sessions set event_id = $1 where id = $2', [ev, s[i]]);
+        await q(
+          `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, $4)`,
+          [ctx.orgId, ev, a.student, status],
+        );
+      }
+      const { status, body } = await member(a.enrollment, a.invoice!);
+      expect(status).toBe(200);
+      expect(body).toEqual({
+        summary: {
+          sessions: 8,
+          attended: 1,
+          onLeave: 1,
+          absent: 1,
+          cancelled: ['2026-11-06'],
+          future: 0,
+        },
+        unavailable: null,
+      });
+      // 別人的帳單：列不出這期的堂，寫原因不報錯
+      const b = await student('小華');
+      expect((await member(a.enrollment, b.invoice!)).body).toEqual({
+        summary: null,
+        unavailable: 'no-tuition',
+      });
+      ctx.campusScope = [fx.other];
+      expect((await member(a.enrollment, a.invoice!)).status).toBe(404);
+      ctx.campusScope = [];
+      expect((await member(a.enrollment, a.invoice!)).status).toBe(404);
+      ctx.campusScope = null;
+      ctx.permissions = [];
+      expect((await member(a.enrollment, a.invoice!)).status).toBe(403);
     });
   });
 });
