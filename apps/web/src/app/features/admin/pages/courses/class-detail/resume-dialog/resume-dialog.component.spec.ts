@@ -1,4 +1,5 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
@@ -24,6 +25,7 @@ const sent = ({ id, total, paid, dates }: ResumeInvoice, amount: number | null) 
 });
 const PLAN: ResumePlan = {
   invoices: [],
+  unscheduled: [],
   newInvoices: [],
   packRemaining: null,
   full: null,
@@ -75,6 +77,7 @@ describe('ResumeDialogComponent（#3455）', () => {
     TestBed.configureTestingModule({
       imports: [ResumeDialogComponent],
       providers: [
+        provideRouter([]),
         { provide: EnrollmentsService, useValue: { resumePlan, resume } },
         { provide: DynamicDialogRef, useValue: { close } },
         {
@@ -185,8 +188,9 @@ describe('ResumeDialogComponent（#3455）', () => {
   it('補開的帳單、班滿、取消的餐、沒對帳的轉帳都寫出來，補開的金額一起送', async () => {
     await open({
       newInvoices: [
-        { title: '1 月學費', amount: 1500, uncounted: false },
-        { title: '2 月學費', amount: 3000, uncounted: true },
+        { title: '1 月學費', amount: 1500, uncounted: null },
+        { title: '2 月學費', amount: 3000, uncounted: 'none_scheduled' },
+        { title: '3 月學費', amount: 3000, uncounted: 'open_ended' },
       ],
       full: { taken: 10, quota: 10 },
       cancelledMeals: 3,
@@ -194,13 +198,42 @@ describe('ResumeDialogComponent（#3455）', () => {
     });
     expect(text()).toContain('會補開 1 月學費 1,500 元，只收恢復後的課');
     expect(text()).toContain('會補開 2 月學費 3,000 元，這期還沒排課');
+    expect(text()).toContain('會補開 3 月學費 3,000 元，後面的課還沒排，算不出停權幾堂');
     expect(text()).toContain('目前 10／10，仍然可以恢復');
     expect(text()).toContain('取消了 3 天的餐');
     expect(text()).toContain('有轉帳還沒對帳');
     submit().click();
-    expect(resume.mock.calls[0]![1].newInvoicesTotal).toBe(4500);
+    expect(resume.mock.calls[0]![1].newInvoicesTotal).toBe(7500);
     // 有補開就不寫這句：兩句擺在一起互相矛盾
     expect(text()).not.toContain('沒有要少收或退費的課');
+  });
+
+  it('停權期間的課還沒排：寫期別、日期、帳單連結；不寫「沒有要少收」，照樣能恢復', async () => {
+    const lines = () =>
+      [...el().querySelectorAll('[data-testid="resume-unscheduled"]')].map((p) =>
+        p.textContent!.replace(/\s+/g, ' ').trim(),
+      );
+    const unscheduled = [
+      { id: 'i1', title: '12 月學費', dates: ['2026-12-01', '2026-12-08'] },
+      { id: 'i2', title: '1 月學費', dates: [] },
+    ];
+    await open({ unscheduled });
+    expect(lines()).toEqual([
+      '12 月學費：停權期間 12/1、12/8 的課還沒排出來，這裡不能少收。要少收或退費，請到12 月學費的帳單改。',
+      '1 月學費：後面的課還沒排，算不出停權幾堂，這裡不能少收。要少收或退費，請到1 月學費的帳單改。',
+    ]);
+    expect([...el().querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
+      '/admin/payments?invoice=i1',
+      '/admin/payments?invoice=i2',
+    ]);
+    expect(text()).not.toContain('沒有要少收或退費的課');
+    expect(submit().disabled).toBe(false);
+
+    // 部分列得出、部分列不出：兩邊都寫
+    TestBed.resetTestingModule();
+    await open({ invoices: [bill(0)], unscheduled });
+    expect(text()).toContain('停權期間錯過 4 堂');
+    expect(lines()).toHaveLength(2);
   });
 
   it('送出時金額變了：重抓、清掉選擇、寫原因，視窗不關', async () => {

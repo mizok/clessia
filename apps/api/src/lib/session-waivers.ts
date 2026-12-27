@@ -38,7 +38,7 @@ export type SessionState =
 /**
  * 退費勾堂清單那堂旁邊寫什麼（#3455 issuecomment-8107958875，由上往下先符合的先用）：
  * `waived` 已不收 N 元＋補收、`recharged` 已補收、`kept` 之前決定不退、`class_cancel` 到停課名單改、
- * `deducted` 停權，開帳時已扣（`invoice_items.suspended_session_ids`）、`handled` 停權之前處理過、`suspended` 停權沒來
+ * `deducted` 停權，開帳時已扣（`invoice_items.suspended_session_ids`）、`handled` 停權決定過（開帳時扣過或照原價都可能）、`suspended` 停權沒來
  */
 export type SessionMark =
   | 'waived'

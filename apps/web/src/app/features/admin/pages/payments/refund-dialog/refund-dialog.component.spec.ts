@@ -629,7 +629,13 @@ describe('RefundDialogComponent（#3434）', () => {
     const list = m.el.querySelector('[data-testid="refund-sessions"]')!;
     expect(
       [...list.querySelectorAll('[data-testid="refund-mark"]')].map((e) => e.textContent?.trim()),
-    ).toEqual(['已補收', '之前決定不退', '停權，開帳時已扣', '停權，之前處理過', '停權沒來']);
+    ).toEqual([
+      '已補收',
+      '之前決定不退',
+      '停權，開帳時已扣',
+      '停權沒來，先看帳單明細有沒有扣過',
+      '停權沒來',
+    ]);
     const boxes = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(boxes.map((b) => b.disabled)).toEqual([true, true, false, false, false, true]);
     expect(boxes.map((b) => b.checked)).toEqual([false, false, false, false, true, false]);

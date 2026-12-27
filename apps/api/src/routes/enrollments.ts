@@ -1882,9 +1882,20 @@ const ResumePlanSchema = z
         dates: z.array(z.string()),
       }),
     ),
-    /** 停權期間沒開到、恢復時補開的帳單，只收恢復後的課。`uncounted`＝還沒排課，數不出停幾堂 */
+    /** 已經開的帳單裡，停權期間還沒排的課：這裡不能少收，請到帳單改。`dates` 空的＝後面的課還沒排，數不出來 */
+    unscheduled: z.array(
+      z.object({ id: z.string(), title: z.string(), dates: z.array(z.string()) }),
+    ),
+    /**
+     * 停權期間沒開到、恢復時補開的帳單，只收恢復後的課。
+     * `uncounted`＝數不出停幾堂、照原價：`none_scheduled` 這期還沒排課、`open_ended` 後面的課還沒排
+     */
     newInvoices: z.array(
-      z.object({ title: z.string(), amount: z.number(), uncounted: z.boolean() }),
+      z.object({
+        title: z.string(),
+        amount: z.number(),
+        uncounted: z.enum(['none_scheduled', 'open_ended']).nullable(),
+      }),
     ),
     packRemaining: z.number().nullable(),
     full: z.object({ taken: z.number(), quota: z.number() }).nullable(),
@@ -1941,6 +1952,7 @@ app.openapi(
             ...invoice,
             dates: sessions.map((x) => x.date),
           })),
+          unscheduled: plan.unscheduled.map((u) => ({ ...u, dates: [...u.dates] })),
           newInvoices: invoicesToOpen(plan),
           packRemaining: plan.packRemaining,
           full: plan.full,

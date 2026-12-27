@@ -328,11 +328,17 @@ export interface ResumeInvoice {
 
 export interface ResumePlan {
   readonly invoices: readonly ResumeInvoice[];
-  /** 停權期間沒開到、恢復時補開的帳單。`uncounted`＝還沒排課，數不出停幾堂 */
+  /** 已經開的帳單裡，停權期間還沒排的課：到帳單改。`dates` 空的＝後面的課還沒排，數不出來 */
+  readonly unscheduled: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly dates: readonly string[];
+  }[];
+  /** 停權期間沒開到、恢復時補開的帳單。`uncounted`＝數不出停幾堂：這期還沒排課、或後面的課還沒排 */
   readonly newInvoices: readonly {
     readonly title: string;
     readonly amount: number;
-    readonly uncounted: boolean;
+    readonly uncounted: 'none_scheduled' | 'open_ended' | null;
   }[];
   /** 堂數制剩幾堂；不是堂數制為 null */
   readonly packRemaining: number | null;

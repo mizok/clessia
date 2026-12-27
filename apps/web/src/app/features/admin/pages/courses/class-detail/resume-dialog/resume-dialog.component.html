@@ -95,9 +95,21 @@
           <p class="m-0 text-base text-zinc-900">
             還剩 {{ current.packRemaining }} 堂，停權期間沒有扣。
           </p>
-        } @else if (current.newInvoices.length === 0) {
+        } @else if (current.newInvoices.length === 0 && current.unscheduled.length === 0) {
           <p class="m-0 text-base text-zinc-900">沒有要少收或退費的課。</p>
         }
+      }
+
+      @for (item of unscheduled(); track $index) {
+        <p class="m-0 text-base text-zinc-900" data-testid="resume-unscheduled">
+          {{ item.text }}要少收或退費，請<a
+            class="font-semibold text-zinc-900 underline underline-offset-3"
+            routerLink="/admin/payments"
+            [queryParams]="{ invoice: item.id }"
+            target="_blank"
+            >到{{ item.title }}的帳單改</a
+          >。
+        </p>
       }
 
       @if (willRefund()) {
@@ -108,7 +120,8 @@
         <p class="m-0 text-base text-zinc-900">
           會補開 {{ item.title }} {{ money(item.amount) }}，{{
             item.uncounted
-              ? '這期還沒排課，算不出停權幾堂，照原價開；要少收請到帳單改。'
+              ? (item.uncounted === 'open_ended' ? '後面的課還沒排' : '這期還沒排課') +
+                '，算不出停權幾堂，照原價開；要少收請到帳單改。'
               : '只收恢復後的課。'
           }}
         </p>

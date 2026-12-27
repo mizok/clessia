@@ -21,7 +21,7 @@ import {
   type DateRange,
   type ProrationBasis,
 } from './proration';
-import type { SuspendedCount } from './suspension-misses';
+import type { SuspendedCount, Uncounted } from './suspension-misses';
 
 export interface TuitionCandidate {
   enrollmentId: string;
@@ -129,6 +129,7 @@ export function planTuitionItems(
       candidate.classDays,
     );
     const { amount, note } = missed > 0 ? withoutMissed(prorated, payable, missed) : prorated;
+    const flagged = uncounted === null ? null : UNCOUNTED_NOTE[uncounted];
 
     if (amount <= 0) continue;
 
@@ -137,7 +138,7 @@ export function planTuitionItems(
       studentId: candidate.studentId,
       campusId: candidate.campusId,
       amount,
-      note,
+      note: flagged && note ? `${note}；${flagged}` : (flagged ?? note),
       suspendedSessionIds: idsOf(misses),
       billedSessions: billedSessionsOf(candidate.sessions),
       unscheduled:
@@ -147,6 +148,12 @@ export function planTuitionItems(
 
   return planned;
 }
+
+/** 數不出停幾堂、照原價開的：寫在明細上，之後打開帳單還看得到（計畫席 12-27） */
+const UNCOUNTED_NOTE: Record<Uncounted, string> = {
+  none_scheduled: '停權過，這期還沒排課，先照原價',
+  open_ended: '停權過，後面的課還沒排，先照原價',
+};
 
 /** 原本這期要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂；按堂、按天、插班同一條（#3455 定案） */
 function withoutMissed(

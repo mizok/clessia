@@ -30,7 +30,7 @@ describe('planTuitionItems', () => {
   // 原本要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂（#3455 定案）
   describe('停權沒來的堂', () => {
     const plan = (
-      suspended: { payable: number; missed: number; uncounted?: 'whole' | 'part' },
+      suspended: { payable: number; missed: number; uncounted?: 'whole' | 'open_ended' },
       over: Parameters<typeof candidate>[0] = {},
     ) =>
       planTuitionItems(
@@ -67,7 +67,7 @@ describe('planTuitionItems', () => {
       expect(plan({ payable: 8, missed: 8 }, { sessions: { total: 8, payable: 8 } })).toEqual([]);
       expect(plan({ payable: 8, missed: 8 }, { waivedNote: '免收' })).toEqual([]);
       expect(plan({ payable: 0, missed: 0, uncounted: 'whole' })).toEqual([]);
-      expect(plan({ payable: 0, missed: 0, uncounted: 'part' })).toEqual([3000]);
+      expect(plan({ payable: 0, missed: 0, uncounted: 'open_ended' })).toEqual([3000]);
     });
   });
 

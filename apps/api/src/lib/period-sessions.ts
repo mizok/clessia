@@ -398,6 +398,10 @@ export interface BillableCounts {
   readonly openEnded?: boolean;
 }
 
+/** 數得出來的堂；後面的課還沒排的班整期都數不出來 */
+export const countableRows = (billable: BillableSessions | undefined): readonly CountedSession[] =>
+  billable && !billable.openEnded ? billable.rows : [];
+
 export function billableCounts(
   billable: BillableSessions | undefined,
   ...args: Parameters<typeof payableSessions> extends [unknown, ...infer R] ? R : never

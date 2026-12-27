@@ -337,7 +337,8 @@ run('恢復停權（#3455）', () => {
     expect(plan).toEqual({
       invoices: [{ id: inv, title: '第一期學費', total: 3000, paid: 0, max: 3000, dates: MISSED }],
       // 第二期沒開過 → 補開：4 堂錯過 1 堂
-      newInvoices: [{ title: '第二期學費', amount: 2250, uncounted: false }],
+      unscheduled: [],
+      newInvoices: [{ title: '第二期學費', amount: 2250, uncounted: null }],
       packRemaining: null,
       full: null,
       cancelledMeals: 0,
@@ -450,7 +451,7 @@ run('恢復停權（#3455）', () => {
     await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
     expect(await preview(e)).toMatchObject({
       invoices: [],
-      newInvoices: [{ title: '第二期學費', amount: 3000, uncounted: false }],
+      newInvoices: [{ title: '第二期學費', amount: 3000, uncounted: null }],
       cancelledMeals: 0,
     });
     expect(await resume(e, [], 3000, null)).toMatchObject({
@@ -566,7 +567,7 @@ run('恢復停權（#3455）', () => {
       });
     });
 
-    it('決定過、沒有紀錄：停權之前處理過、不勾', async () => {
+    it('決定過、沒有紀錄：寫先看帳單明細、不勾', async () => {
       const { e, inv } = await paused({ discount: 3000 });
       expect((await resume(e, [], 0, null)).status).toBe(200);
       expect(await marks(inv, e)).toEqual({ marked: all('handled'), on: [], locked: [] });
@@ -1108,7 +1109,7 @@ run('恢復停權（#3455）', () => {
         const { e, klass } = await unscheduled();
         await suspend(e, 28);
         expect((await preview(e)).newInvoices).toEqual([
-          { title: '第一期學費', amount: 1500, uncounted: false },
+          { title: '第一期學費', amount: 1500, uncounted: null },
         ]);
         await back(e);
         await alone(klass);
@@ -1147,7 +1148,7 @@ run('恢復停權（#3455）', () => {
         expect(await tuitionOf(e)).toMatchObject({ amount: 1500, ids: [made] });
       });
 
-      it('恢復時補開扣掉了，課後來才產生：恢復視窗不再問；退費清單寫「之前處理過」、不預設勾', async () => {
+      it('恢復時補開扣掉了，課後來才產生：恢復視窗不再問；退費清單標 `handled`、不預設勾', async () => {
         const { e, klass } = await unscheduled();
         await suspend(e, 28);
         expect((await resume(e, [], 1500)).status).toBe(200);
@@ -1162,21 +1163,92 @@ run('恢復停權（#3455）', () => {
         expect((await preview(e)).invoices).toEqual([]);
       });
 
-      it('排過一段、後面沒有固定課表：數不出來，照原價開並提醒', async () => {
-        const { e, klass } = await setup();
-        await q('update classes set sessions_through = null where id = $1', [klass]);
-        await bill(e, fx.p1, { paid: 3000 });
-        await suspend(e, 10);
+      it('排過一段、後面沒有固定課表：數不出來，照原價開並提醒，明細留備註', async () => {
+        const note = '停權過，後面的課還沒排，先照原價';
+        const noted = (e: string) =>
+          q<{ amount: number; note: string }>(
+            `select ii.amount::int as amount, ii.note from invoice_items ii
+              where ii.enrollment_id = $1 and ii.billing_period_id = $2 and ii.type = 'tuition'`,
+            [e, fx.p2],
+          );
+        const openEnded = async () => {
+          const made = await setup();
+          await q('update classes set sessions_through = null where id = $1', [made.klass]);
+          await bill(made.e, fx.p1, { paid: 3000 });
+          await suspend(made.e, 10);
+          return made;
+        };
+        const { e } = await openEnded();
         expect((await preview(e)).newInvoices).toEqual([
-          { title: '第二期學費', amount: 3000, uncounted: true },
+          { title: '第二期學費', amount: 3000, uncounted: 'open_ended' },
         ]);
+        expect((await resume(e, [], 3000)).status).toBe(200);
+        expect(await noted(e)).toEqual([{ amount: 3000, note }]);
+
+        // 整批開帳同一句
+        const other = await openEnded();
+        await back(other.e);
+        await alone(other.klass);
+        expect(
+          (await send('/api/billing-runs/preview', { billingPeriodId: fx.p2 })).body,
+        ).toMatchObject({ suspendedUncounted: [{ uncounted: 'open_ended' }] });
+        await billRun(fx.p2);
+        expect(await noted(other.e)).toEqual([{ amount: 3000, note }]);
       });
 
-      it('停權前就開好帳單的：還沒產生的堂列不出日期，恢復視窗不問這張', async () => {
-        const { e } = await unscheduled();
-        await bill(e, fx.p1, { paid: 3000 });
+      it('停權前就開好帳單的：還沒產生的堂寫期別與日期；後來才產生的不預設勾、下次恢復不再問', async () => {
+        const { e, klass } = await unscheduled();
+        const inv = await bill(e, fx.p1, { paid: 3000 });
         await suspend(e, 28);
-        expect((await preview(e)).invoices).toEqual([]);
+        expect(await preview(e)).toMatchObject({
+          invoices: [],
+          newInvoices: [],
+          unscheduled: [{ id: inv, title: '第一期學費', dates: PLANNED }],
+        });
+        expect((await resume(e)).status).toBe(200);
+        for (const date of PLANNED) await session(klass, date);
+        expect(await marks(inv, e)).toEqual({
+          marked: all('handled', PLANNED),
+          on: [],
+          locked: [],
+        });
+        await suspend(e, 1);
+        expect(await preview(e)).toMatchObject({ invoices: [], unscheduled: [] });
+      });
+
+      it('部分產生、部分還沒：兩邊都列；這班已經沒有學費可以少收的不提醒', async () => {
+        const { e, klass } = await unscheduled();
+        const inv = await bill(e, fx.p1);
+        await session(klass, PLANNED[0]!);
+        await suspend(e, 28);
+        expect(await preview(e)).toMatchObject({
+          invoices: [{ id: inv, dates: [PLANNED[0]] }],
+          unscheduled: [{ id: inv, dates: PLANNED.slice(1) }],
+        });
+        await q(
+          "insert into invoice_items (invoice_id, type, enrollment_id, amount) values ($1, 'adjustment', $2, -3000)",
+          [inv, e],
+        );
+        expect(await preview(e)).toMatchObject({ invoices: [], unscheduled: [] });
+      });
+
+      it('已經開好、後面沒有固定課表：停到還沒排的那段才提醒數不出來', async () => {
+        const { e, klass } = await onlyFirst();
+        await q('update classes set sessions_through = null where id = $1', [klass]);
+        const inv = await bill(e, fx.p1, { paid: 3000 });
+        const mine = async () =>
+          (await preview(e)).unscheduled.filter((u: { id: string }) => u.id === inv);
+        await q('delete from sessions where class_id = $1 and session_date > $2', [klass, d(-20)]);
+        await suspend(e, 26);
+        expect((await preview(e)).invoices).toMatchObject([{ id: inv, dates: MISSED.slice(0, 2) }]);
+        expect(await mine()).toEqual([{ id: inv, title: '第一期學費', dates: [] }]);
+        // 排到的那天以前就恢復的那段不算
+        await q('update enrollment_pauses set ended_at = $2 where enrollment_id = $1', [
+          e,
+          `${d(-21)}T00:00:00+08:00`,
+        ]);
+        await suspend(e, 0);
+        expect(await mine()).toEqual([]);
       });
     });
 
@@ -1211,14 +1283,14 @@ run('恢復停權（#3455）', () => {
       await session(klass, d(-43)); // 這期之前就開課了（#3529）
       await suspend(e, 26);
       expect((await preview(e)).newInvoices).toEqual([
-        { title: '第一期學費', amount: 3000, uncounted: true },
+        { title: '第一期學費', amount: 3000, uncounted: 'none_scheduled' },
       ]);
       await back(e);
       await alone(klass);
       const ask = () => send('/api/billing-runs/preview', { billingPeriodId: fx.p1 });
       expect((await ask()).body).toMatchObject({
         tuitionTotal: 3000,
-        suspendedUncounted: [{ studentName: '王小明' }],
+        suspendedUncounted: [{ studentName: '王小明', uncounted: 'none_scheduled' }],
       });
       await q('update enrollment_pauses set started_at = $2 where enrollment_id = $1', [
         e,
@@ -1301,7 +1373,7 @@ run('恢復停權（#3455）', () => {
       await bill(mate, fx.p3);
       await suspend(e, 10);
       expect((await preview(e)).newInvoices).toEqual([
-        { title: '第三期學費', amount: 3000, uncounted: false },
+        { title: '第三期學費', amount: 3000, uncounted: null },
       ]);
       expect((await resume(e, [], 3000)).status).toBe(200);
       expect((await billsIn(e, fx.p3)).map((i) => i.total)).toEqual([3000]);
@@ -1493,7 +1565,7 @@ run('恢復停權（#3455）', () => {
       const [opened] = await billsIn(e, fx.p1);
       expect(opened!.id).not.toBe(inv!.id);
       expect(await marks(opened!.id, e)).toEqual({
-        // 改高＝沒扣過；那段停權已經決定過，所以是「之前處理過」
+        // 改高＝沒扣過；那段停權已經決定過，所以標 `handled`
         marked: all(kept ? 'deducted' : 'handled'),
         on: [],
         locked: [],

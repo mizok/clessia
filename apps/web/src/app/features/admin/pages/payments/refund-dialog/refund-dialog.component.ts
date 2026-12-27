@@ -46,7 +46,8 @@ const MARK_LABEL: Record<Exclude<RefundSessionMark, 'waived'>, string> = {
   kept: '之前決定不退',
   class_cancel: '停課的堂到停課名單改',
   deducted: '停權，開帳時已扣',
-  handled: '停權，之前處理過',
+  // 可能開帳時扣過、也可能照原價收：不能說「處理過」（計畫席 12-27）
+  handled: '停權沒來，先看帳單明細有沒有扣過',
   suspended: '停權沒來',
 };
 const STATE_LABEL: Record<RefundSessionState, string> = {

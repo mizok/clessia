@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import type { CountedSession } from './period-sessions';
+import type { BillableSessions, CountedSession } from './period-sessions';
 import type { DateRange } from './proration';
 import { pausedOnSessionSql } from './session-roster';
 
@@ -101,14 +101,17 @@ export interface SuspendedCount {
   readonly payable: number;
   /** 其中停權沒來、不收的；開帳時記在 `invoice_items.suspended_session_ids` */
   readonly misses: ReadonlyArray<Pick<SuspensionMiss<string | null>, 'sessionId'>>;
-  /** 這期還沒排課、數不出堂，但停權過：整期都停＝不開；只停一段＝照開，請財務自己看 */
-  readonly uncounted: 'whole' | 'part' | null;
+  /** 數不出堂、但停權過。`whole`＝整期都停，不開 */
+  readonly uncounted: 'whole' | Uncounted | null;
 }
+
+/** 停權過、但數不出停幾堂，照原價開請財務自己看：這期一堂都沒排、或排過一段但後面的課還沒排 */
+export type Uncounted = 'none_scheduled' | 'open_ended';
 
 export interface SuspendedEnrollment {
   readonly enrollmentId: string;
-  /** 這期排了幾堂（0＝還沒排課） */
-  readonly total: number;
+  /** 這班這期的堂（`billableSessions`） */
+  readonly sessions: BillableSessions | undefined;
   /** 其中這位要上的 */
   readonly payable: readonly CountedSession[];
   /** 這位這期從哪天上到哪天 */
@@ -133,23 +136,26 @@ export async function countSuspended(
     orgId,
     list.map((e) => ({ enrollmentId: e.enrollmentId, sessions: e.payable })),
   );
-  const spans = list.some((e) => e.total === 0) ? await suspendedSpans(db, orgId, list) : [];
+  const uncountable = ({ sessions }: SuspendedEnrollment) =>
+    !sessions || sessions.openEnded || sessions.rows.length === 0;
+  const spans = list.some(uncountable) ? await suspendedSpans(db, orgId, list) : [];
   return new Map(
     list.map((e) => {
       const mine = misses.filter((m) => m.enrollmentId === e.enrollmentId && !m.charged);
       const overlap = spans.filter(
         (s) =>
-          e.total === 0 &&
+          uncountable(e) &&
           s.enrollmentId === e.enrollmentId &&
           s.from <= e.active.end &&
           s.to >= e.active.start,
       );
+      const part = e.sessions?.openEnded ? 'open_ended' : 'none_scheduled';
       const whole = overlap.some((s) => s.from <= e.active.start && s.to >= e.active.end);
       return [
         e.enrollmentId,
         {
           payable: e.payable.length,
-          uncounted: whole ? 'whole' : overlap.length > 0 ? 'part' : null,
+          uncounted: whole ? 'whole' : overlap.length > 0 ? part : null,
           misses: mine,
         },
       ];

@@ -1,5 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TextareaModule } from 'primeng/textarea';
@@ -28,6 +29,7 @@ type Choice = 'reduce' | 'keep';
     DialogFrameComponent,
     FormsModule,
     InlineNoticeComponent,
+    RouterLink,
     SkeletonModule,
     TextareaModule,
   ],
@@ -84,6 +86,17 @@ export class ResumeDialogComponent {
                 (amount !== null && paid > 0 ? `，這次退 ${money(refund)}` : ''),
       };
     }),
+  );
+  /** 停權期間還沒排的課，這裡記不了少收，請人到帳單改 */
+  protected readonly unscheduled = computed(() =>
+    (this.plan()?.unscheduled ?? []).map(({ id, title, dates }) => ({
+      id,
+      title,
+      text:
+        dates.length > 0
+          ? `${title}：停權期間 ${dates.map((d) => shortDate(d)).join('、')} 的課還沒排出來，這裡不能少收。`
+          : `${title}：後面的課還沒排，算不出停權幾堂，這裡不能少收。`,
+    })),
   );
   protected readonly willRefund = computed(() => this.rows().some((r) => r.refund > 0));
   protected readonly canSubmit = computed(

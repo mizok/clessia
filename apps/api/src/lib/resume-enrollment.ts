@@ -8,8 +8,8 @@ import type { Queryable } from './identity-sql';
 import {
   billableCounts,
   billableSessions,
+  countableRows,
   payableSessions,
-  periodSessions,
 } from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, type DateRange, type ProrationBasis } from './proration';
@@ -17,7 +17,7 @@ import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { currentEnrollmentSql } from './session-roster';
 import { classFeeLeft, splitAmount } from './session-waivers';
-import { countSuspended, suspensionMisses } from './suspension-misses';
+import { countSuspended, suspensionMisses, type Uncounted } from './suspension-misses';
 import { addDaysToDateString } from './taipei-date';
 import { lockForWithdrawal, readEnrollment } from './withdraw-settlement';
 
@@ -65,9 +65,17 @@ interface NewInvoicePlan {
   readonly billingPeriodId: string | null;
   /** `null`＝這期不開（整期都停權，或續課還在處理） */
   readonly tuition: PlannedTuitionItem | null;
-  /** 這期還沒排課、數不出停幾堂：照原價開，財務自己看 */
-  readonly uncounted: boolean;
+  /** 數不出停幾堂：照原價開，財務自己看 */
+  readonly uncounted: Uncounted | null;
   readonly pauseIds: readonly string[];
+}
+
+/** 已經開的帳單裡，停權期間還沒排的課：記不了「不收」，只提醒財務到帳單改 */
+interface UnscheduledPlan {
+  readonly id: string;
+  readonly title: string;
+  /** 固定課表上的日期；後面沒有固定課表、數不出來時是空的 */
+  readonly dates: readonly string[];
 }
 
 /** 一張帳單最後怎麼處理。存進 `enrollment_pauses.resolution` */
@@ -94,6 +102,7 @@ export interface ResumePlan {
   readonly dueDays: number;
   readonly pauseIds: readonly string[];
   readonly invoices: readonly InvoicePlan[];
+  readonly unscheduled: readonly UnscheduledPlan[];
   readonly newInvoices: readonly NewInvoicePlan[];
   readonly packRemaining: number | null;
   readonly full: { readonly taken: number; readonly quota: number } | null;
@@ -129,14 +138,16 @@ export async function planResume(
   if (enrollment.status !== 'suspended') return { ok: false, reason: 'not-suspended' };
   const head = await readHead(db, input);
   const { rows: pauses } = await db.query(
-    `select id, to_char(started_at at time zone 'Asia/Taipei', 'YYYY-MM-DD') as since
+    `select id, to_char(started_at at time zone 'Asia/Taipei', 'YYYY-MM-DD') as since,
+            to_char(coalesce(ended_at, now()) at time zone 'Asia/Taipei', 'YYYY-MM-DD') as until
        from public.enrollment_pauses
       where org_id = $1::uuid and enrollment_id = $2::uuid and kind = 'suspended' and resolution is null
       order by started_at`,
     [orgId, enrollmentId],
   );
-  const pauseIds = (pauses as Array<{ id: string; since: string }>).map((p) => p.id);
-  const since = (pauses[0] as { since: string } | undefined)?.since ?? today;
+  const spans = pauses as Array<{ id: string; since: string; until: string }>;
+  const pauseIds = spans.map((p) => p.id);
+  const since = spans[0]?.since ?? today;
 
   const inClass = (period: DateRange) => ({ orgId, classIds: [enrollment.class_id], period });
   const terms = (from: string, to: string | null) => ({
@@ -149,11 +160,13 @@ export async function planResume(
 
   // ── 已經開的帳單 ───────────────────────────────────────────
   const invoices: InvoicePlan[] = [];
+  const unscheduled: UnscheduledPlan[] = [];
   const items = await readTuition(db, input);
   for (const invoiceId of new Set(items.map((i) => i.invoice_id))) {
     const mine = items.filter((i) => i.invoice_id === invoiceId);
     const sessions: MissedSession[] = [];
     const titles: string[] = [];
+    const later: UnscheduledPlan[] = [];
     for (const item of mine) {
       const period = periodOf(item);
       // 手動開、沒寫是哪一期的：不知道涵蓋哪幾堂，不猜
@@ -163,29 +176,51 @@ export async function planResume(
         enrollment.billable_from <= period.range.end
           ? enrollment.billable_from
           : enrollment.effective_from;
-      const payable = payableSessions(
-        (await periodSessions(db, inClass(period.range))).get(enrollment.class_id) ?? [],
-        terms(from, item.billed_to ?? enrollment.effective_to),
-        period.range,
-      ).flatMap((s) => (s.payable && s.sessionId ? { ...s, sessionId: s.sessionId } : []));
-      const missed = (
+      const to = item.billed_to ?? enrollment.effective_to;
+      const billable = (await billableSessions(db, inClass(period.range))).get(enrollment.class_id);
+      const payable = payableSessions(billable?.rows ?? [], terms(from, to), period.range).filter(
+        (s) => s.payable,
+      );
+      const asking = (
         await suspensionMisses(db, orgId, [{ enrollmentId, sessions: payable }])
-      ).filter((m) => m.toAsk && !item.deducted?.includes(m.sessionId));
+      ).filter((m) => m.toAsk);
+      const missed = asking.flatMap((m) =>
+        m.sessionId && !item.deducted?.includes(m.sessionId)
+          ? { ...m, sessionId: m.sessionId }
+          : [],
+      );
+      const dates = asking.filter((m) => m.sessionId === null).map((m) => m.date);
+      // 後面的課還沒排（或一堂都沒排）：從排到的那天之後有停到，就說數不出來
+      const last = billable?.rows.at(-1)?.originalDate;
+      const open = [last && addDaysToDateString(last, 1), from, period.range.start];
+      const openFrom = open.reduce<string>((a, b) => (b && b > a ? b : a), '');
+      const openTo = to && to < period.range.end ? to : period.range.end;
+      const uncountable =
+        billable !== undefined &&
+        (billable.openEnded || billable.rows.length === 0) &&
+        spans.some((p) => p.since <= openTo && p.until >= openFrom && openFrom <= openTo);
+      if (dates.length > 0 || uncountable) {
+        later.push({ id: invoiceId, title: period.title, dates: dates.sort() });
+      }
       if (missed.length === 0) continue;
       titles.push(period.title);
       sessions.push(...missed);
     }
+    if (sessions.length === 0 && later.length === 0) continue;
+    // 整張有大折扣時，這班剩的可能比整張還多：帳單總額不能變負
+    const max = Math.max(
+      0,
+      Math.min(mine[0]!.total, await classFeeLeft(db, { orgId, invoiceId, enrollmentId })),
+    );
+    // 這班已經沒有學費可以少收的，不用提醒
+    if (max > 0) unscheduled.push(...later);
     if (sessions.length === 0) continue;
     invoices.push({
       id: invoiceId,
       title: titles.join('、'),
       total: mine[0]!.total,
       paid: mine[0]!.paid,
-      // 整張有大折扣時，這班剩的可能比整張還多：帳單總額不能變負
-      max: Math.max(
-        0,
-        Math.min(mine[0]!.total, await classFeeLeft(db, { orgId, invoiceId, enrollmentId })),
-      ),
+      max,
       sessions: sessions.sort((a, b) => a.date.localeCompare(b.date)),
     });
   }
@@ -203,14 +238,15 @@ export async function planResume(
     const to = enrollment.plan_last_day ?? enrollment.effective_to;
     // 還沒產生的課也算（#3501），同整批開帳
     const billable = (await billableSessions(db, inClass(period.range))).get(enrollment.class_id);
-    const rows = billable && !billable.openEnded ? billable.rows : [];
     const who = terms(enrollment.billable_from, to);
     const suspended = (
       await countSuspended(db, orgId, [
         {
           enrollmentId,
-          total: rows.length,
-          payable: payableSessions(rows, who, period.range).filter((s) => s.payable),
+          sessions: billable,
+          payable: payableSessions(countableRows(billable), who, period.range).filter(
+            (s) => s.payable,
+          ),
           active: {
             start:
               enrollment.billable_from > period.range.start
@@ -244,7 +280,7 @@ export async function planResume(
     newInvoices.push({
       ...period,
       tuition: renewing ? null : (tuition ?? null),
-      uncounted: suspended.uncounted === 'part',
+      uncounted: suspended.uncounted === 'whole' ? null : suspended.uncounted,
       pauseIds: suspended.misses.filter((m) => m.toAsk).map((m) => m.pauseId),
     });
   }
@@ -257,6 +293,7 @@ export async function planResume(
       dueDays: head.invoice_due_days,
       pauseIds,
       invoices,
+      unscheduled,
       newInvoices,
       packRemaining:
         head.billing_mode === 'session_pack' ? await packRemaining(db, input, enrollment) : null,

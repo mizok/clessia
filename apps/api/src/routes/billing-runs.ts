@@ -26,8 +26,13 @@ import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
 import { classDays } from '../lib/class-days';
-import { billableCounts, billableSessions, payableSessions } from '../lib/period-sessions';
-import { countSuspended, everSuspended } from '../lib/suspension-misses';
+import {
+  billableCounts,
+  billableSessions,
+  countableRows,
+  payableSessions,
+} from '../lib/period-sessions';
+import { countSuspended, everSuspended, type Uncounted } from '../lib/suspension-misses';
 import {
   alreadyBilledViaSql,
   billedMealStudentsViaSql,
@@ -369,8 +374,11 @@ interface RunPlan {
   readonly dueDays: number;
   /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
   readonly endingClassOf: ReadonlyMap<string, EndingClass>;
-  /** 停權過、但這期還沒排課數不出幾堂的報名 → 班名：照開，預覽提醒財務自己看（#3455） */
-  readonly suspendedUncounted: ReadonlyMap<string, string>;
+  /** 停權過、但數不出停幾堂的報名：照開，預覽提醒財務自己看（#3455） */
+  readonly suspendedUncounted: ReadonlyMap<
+    string,
+    { readonly className: string; readonly uncounted: Uncounted }
+  >;
   /** 學費用到還沒排的課的報名 → 班（預覽一班一行用，#3501） */
   readonly unscheduledClassOf: ReadonlyMap<
     string,
@@ -519,13 +527,13 @@ async function planRun(
         .map((row) => {
           const terms = termsOf(row);
           const to = terms.effectiveTo ?? range.end;
-          const of = sessionsOf.get(row['class_id'] as string);
-          // 後面的課還沒排的班數不出堂數，跟一堂都沒排一樣
-          const rows = of && !of.openEnded ? of.rows : [];
+          const sessions = sessionsOf.get(row['class_id'] as string);
           return {
             enrollmentId: row['id'] as string,
-            total: rows.length,
-            payable: payableSessions(rows, terms, range).filter((s) => s.payable),
+            sessions,
+            payable: payableSessions(countableRows(sessions), terms, range).filter(
+              (s) => s.payable,
+            ),
             active: {
               start: terms.effectiveFrom > range.start ? terms.effectiveFrom : range.start,
               end: to < range.end ? to : range.end,
@@ -629,12 +637,12 @@ async function planRun(
     dueDays,
     endingClassOf,
     suspendedUncounted: new Map(
-      plannedTuition
-        .filter((t) => suspendedOf.get(t.enrollmentId)?.uncounted === 'part')
-        .map((t) => [
-          t.enrollmentId,
-          (rowById.get(t.enrollmentId)!['classes'] as { name: string }).name,
-        ]),
+      plannedTuition.flatMap(({ enrollmentId }) => {
+        const uncounted = suspendedOf.get(enrollmentId)?.uncounted;
+        if (!uncounted || uncounted === 'whole') return [];
+        const className = (rowById.get(enrollmentId)!['classes'] as { name: string }).name;
+        return [[enrollmentId, { className, uncounted }] as const];
+      }),
     ),
     unscheduledClassOf: new Map(
       plannedTuition
@@ -942,9 +950,13 @@ app.openapi(
                   enrollments: z.number(),
                 }),
               ),
-              /** 停權過、這期還沒排課數不出停幾堂：照原價開，財務自己看要不要少收（#3455） */
+              /** 停權過、數不出停幾堂（`none_scheduled` 這期還沒排課、`open_ended` 後面的課還沒排）：照原價開，財務自己看要不要少收（#3455） */
               suspendedUncounted: z.array(
-                z.object({ studentName: z.string().nullable(), className: z.string() }),
+                z.object({
+                  studentName: z.string().nullable(),
+                  className: z.string(),
+                  uncounted: z.enum(['none_scheduled', 'open_ended']),
+                }),
               ),
               /**
                * 有人的學費是用還沒排的課折算的（#3501）：一班一列，行政可以先排好課再開。
@@ -1133,7 +1145,7 @@ app.openapi(
           endingClasses,
           suspendedUncounted: uncounted.map((t) => ({
             studentName: uncountedNames.get(t.studentId) ?? null,
-            className: plan.suspendedUncounted.get(t.enrollmentId)!,
+            ...plan.suspendedUncounted.get(t.enrollmentId)!,
           })),
           unscheduledClasses: [...unscheduled.values()].sort((a, b) =>
             a.className.localeCompare(b.className),
