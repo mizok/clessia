@@ -390,11 +390,22 @@ run('家長推播矩陣（#3399）', () => {
     expect(await push()).toEqual(EVERYONE);
   });
 
-  it('甲停權：停權日起的聯絡簿連系統裡都不寫給他和他的家長，之前的照發；乙的家長都收', async () => {
+  /** 甲今天零點停權、今天有課：停權當天看當天的課，課都在停權之後才不算他（#3535） */
+  const suspendToday = async () => {
+    await session(today);
     await q(
       "update enrollments set status = 'suspended', status_changed_at = $2 where student_id = $1",
       [fx.kids.甲, today],
     );
+    await q(
+      `update enrollment_pauses set started_at = $2::timestamp at time zone 'Asia/Taipei'
+        where org_id = $1`,
+      [fx.orgId, today],
+    );
+  };
+
+  it('甲停權：停權日起的聯絡簿連系統裡都不寫給他和他的家長，之前的照發；乙的家長都收', async () => {
+    await suspendToday();
     expect(await contactBook()).toBe(1);
     expect(await state()).toEqual(['dad pending']);
     expect(await contactBook(day(-1))).toBe(3);
@@ -408,10 +419,7 @@ run('家長推播矩陣（#3399）', () => {
       link,
     );
     try {
-      await q(
-        "update enrollments set status = 'suspended', status_changed_at = $2 where student_id = $1",
-        [fx.kids.甲, today],
-      );
+      await suspendToday();
       await contactBook();
       const got = await q<{ title: string }>(
         "select payload->>'title' as title from notifications where org_id = $1 and user_id = $2",
