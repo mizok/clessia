@@ -107,7 +107,7 @@ export class RenewalComponent {
   protected readonly billingNote = computed(() =>
     this.allBilled()
       ? '下期帳單已經開好了。'
-      : `${this.someBilled() ? '其他課的' : '下期'}費用將於開學前由補習班開立。`,
+      : `${this.someBilled() ? '有些課的帳單已經開好了，其他課的' : '下期'}費用將於開學前由補習班開立。`,
   );
 
   protected openRequest(): void {

@@ -310,7 +310,9 @@ describe('RenewalComponent', () => {
       '待繳費',
     );
     expect(billed!.textContent).not.toContain('預計');
-    expect(text('[data-testid="renewal-state"] p')).toBe('其他課的費用將於開學前由補習班開立。');
+    expect(text('[data-testid="renewal-state"] p')).toBe(
+      '有些課的帳單已經開好了，其他課的費用將於開學前由補習班開立。',
+    );
     expect(text('[data-testid="renewal-sum"]')).toBe('還沒開帳單的合計（預計）18,100 元');
 
     el().querySelector<HTMLButtonElement>('[data-testid="renewal-change"]')!.click();
