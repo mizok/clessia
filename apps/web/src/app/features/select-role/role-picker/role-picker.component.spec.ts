@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 import { RolePickerComponent } from './role-picker.component';
@@ -14,13 +14,18 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null = null) {
   };
 }
 
-async function setup(roles: UserRole[], activeRole: UserRole | null = null) {
+async function setup(
+  roles: UserRole[],
+  activeRole: UserRole | null = null,
+  data?: { failed: boolean },
+) {
   const close = vi.fn();
   TestBed.configureTestingModule({
     imports: [RolePickerComponent],
     providers: [
       { provide: AuthService, useValue: stubAuth(roles, activeRole) },
       { provide: DynamicDialogRef, useValue: { close } },
+      { provide: DynamicDialogConfig, useValue: { data } },
     ],
   });
   const fixture = TestBed.createComponent(RolePickerComponent);
@@ -42,6 +47,17 @@ describe('RolePickerComponent（彈窗內容）', () => {
       '/illustrations/roles/teacher-256.png',
       '/illustrations/roles/parent-256.png',
     ]);
+  });
+
+  it('剛才選的沒有進去（#3562）：說清楚、請他再選；平常不出現', async () => {
+    const again = await setup(['admin', 'teacher'], null, { failed: true });
+    const alert = (again.fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');
+    expect(alert?.textContent?.trim()).toBe('沒有載入成功，請再選一次');
+
+    TestBed.resetTestingModule();
+    const first = await setup(['admin', 'teacher']);
+    expect(first.fixture.nativeElement.textContent).not.toContain('沒有載入成功');
+    expect(first.fixture.nativeElement.textContent).toContain('這個帳號有多個身分');
   });
 
   it('只列出這個帳號真的有的角色', async () => {
