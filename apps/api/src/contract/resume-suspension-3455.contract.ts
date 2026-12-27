@@ -425,6 +425,21 @@ run('恢復停權（#3455）', () => {
     expect(await pauses(e)).toMatchObject([{ resolution: 'refund' }]);
   });
 
+  it('一張退、一張少收：整段記成退', async () => {
+    const { e } = await setup();
+    const paid = await bill(e, fx.p1, { paid: 3000 });
+    const unpaid = await bill(e, fx.p2);
+    await suspend(e);
+    expect(
+      await resume(e, [
+        [paid, 700],
+        [unpaid, 500],
+      ]),
+    ).toMatchObject({ status: 200, body: { data: { refundable: 700 } } });
+    expect([await total(paid), await total(unpaid)]).toEqual([2300, 2500]);
+    expect(await pauses(e)).toMatchObject([{ resolution: 'refund', ended: true }]);
+  });
+
   it('沒有停權起訖紀錄（觸發器上線前就停權的）：不列堂、不問少收，照樣恢復，沒開的這期收整期', async () => {
     const { e } = await setup();
     const inv = await bill(e, fx.p1);
@@ -1114,6 +1129,20 @@ run('恢復停權（#3455）', () => {
       expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([3000]);
     });
 
+    it('停權那堂有收班時系統寫的 0 元：不是選過照收，整批開帳照扣', async () => {
+      const { e, klass, first } = await onlyFirst();
+      await suspend(e);
+      await back(e);
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount)
+         values ($1, $2, $3, 'class_end', 0)`,
+        [ctx.orgId, e, first[4]],
+      );
+      await alone(klass);
+      await billRun(fx.p1);
+      expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([1500]);
+    });
+
     it('下一期：同班有人開過才一起補開；沒人開過就留給整批開帳', async () => {
       const { e, klass } = await setup();
       for (const n of [35, 45]) await session(klass, d(n));
@@ -1141,6 +1170,50 @@ run('恢復停權（#3455）', () => {
       expect((await resume(e, [], 5250)).status).toBe(200);
       expect((await billsIn(e, fx.p2)).map((i) => i.total)).toEqual([2250]);
       expect((await billsIn(e, fx.p3)).map((i) => i.total)).toEqual([3000]);
+    });
+
+    it('月繳的下個月：同班有人開過才一起補開', async () => {
+      const { e, klass } = await setup({ mode: 'monthly' });
+      const month = (first: string) => `${Number(first.slice(5, 7))} 月學費`;
+      const thisMonth = `${day.slice(0, 7)}-01`;
+      const next = `${addDaysToDateString(thisMonth, 31).slice(0, 7)}-01`;
+      await session(klass, addDaysToDateString(next, 9));
+      await suspend(e, 0);
+      const titles = async () =>
+        (await preview(e)).newInvoices.map((i: { title: string }) => i.title);
+      expect(await titles()).toEqual([month(thisMonth)]);
+
+      const mate = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', $4, $5)`,
+        [
+          ctx.orgId,
+          klass,
+          await one("insert into students (org_id, name, grade) values ($1, '同學', 'J2')", [
+            ctx.orgId,
+          ]),
+          fx.template,
+          d(-42),
+        ],
+      );
+      const inv = await bill(mate, fx.p3);
+      await q(
+        'update invoice_items set billing_period_id = null, period_month = $2 where invoice_id = $1',
+        [inv, next],
+      );
+      expect(await titles()).toEqual([month(thisMonth), month(next)]);
+
+      const sum = (await preview(e)).newInvoices.reduce(
+        (n: number, i: { amount: number }) => n + i.amount,
+        0,
+      );
+      expect((await resume(e, [], sum)).status).toBe(200);
+      expect(
+        await q(
+          `select amount::int from invoice_items where enrollment_id = $1 and period_month = $2`,
+          [e, next],
+        ),
+      ).toEqual([{ amount: 3000 }]);
     });
 
     it('跟整批開帳同時跑：那期只有一張', async () => {
