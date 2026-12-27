@@ -645,6 +645,9 @@ run('按天折算看班的起訖日（#3501）', () => {
         const change = await send('POST', `/api/enrollments/${enrollmentId}/billing/preview`, {
           billingMode: 'period',
           feeTemplateId: fx.term,
+          agreedAmount: null,
+          adjustmentNote: null,
+          sessionCount: null,
         });
         expect(change).toEqual({
           status: 409,
