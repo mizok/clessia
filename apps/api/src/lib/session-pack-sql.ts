@@ -1,6 +1,7 @@
 import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
-import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
+import { leaveCoversSession } from './leave-covers-session';
+import { leftBeforeMakeup, SESSION_START_SQL, studentLeaves } from './makeup-leave';
 import { remainingSessions, type AttendanceStatus } from './session-pack';
 import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
 
@@ -102,7 +103,37 @@ export async function attendanceStatusesViaSql(
   const recorded = (rows as Array<{ status: AttendanceStatus; n: number }>).flatMap((r) =>
     Array<AttendanceStatus>(r.n).fill(r.status),
   );
+  const free = recorded.includes('on_leave') ? await makeupLeaveCount(db, p) : 0;
+  for (let i = 0; i < free; i += 1) recorded.splice(recorded.indexOf('on_leave'), 1);
   return [...recorded, ...(await unrecordedAbsences(db, p))];
+}
+
+/** 補課、上課前就請假的有幾堂：不扣堂，不看班級的請假設定（#3471） */
+async function makeupLeaveCount(db: Queryable, p: PackScope): Promise<number> {
+  const { rows } = await db.query(
+    `select s.id as "sessionId", s.session_date::text as date,
+            to_char(s.start_time, 'HH24:MI') as "startTime", to_char(s.end_time, 'HH24:MI') as "endTime",
+            ${SESSION_START_SQL} as "startsAt"
+       from public.sessions s
+       join public.attendance_records ar on ar.event_id = s.event_id and ar.student_id = $3::uuid
+      where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
+        and s.attendee_ids is not null and ar.status = 'on_leave'
+        and ${IN_SCOPE_SQL}
+        and ${NOT_OWN_TRIAL_SQL}
+        and not ${studentPausedSql('ar.student_id')}`,
+    scopeParams(p),
+  );
+  if (rows.length === 0) return 0;
+  const leaves = await studentLeaves(db, p);
+  return (
+    rows as Array<{
+      sessionId: string;
+      date: string;
+      startTime: string | null;
+      endTime: string | null;
+      startsAt: Date;
+    }>
+  ).filter((s) => leftBeforeMakeup(leaves, s)).length;
 }
 
 /**
@@ -137,20 +168,7 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
     scopeParams(p),
   );
   if (rows.length === 0) return [];
-  // 欄位形狀跟 REST 撈的一樣，才能共用 `toLeaveWindow`
-  const { rows: leaveRows } = await db.query(
-    `select l.start_date::text as start_date, l.end_date::text as end_date,
-            l.start_time::text as start_time, l.end_time::text as end_time,
-            (select coalesce(json_agg(json_build_object('session_id', b.session_id,
-                      'sessions', json_build_object('session_date', bs.session_date))), '[]'::json)
-               from public.leave_request_sessions b
-               join public.sessions bs on bs.id = b.session_id
-              where b.leave_request_id = l.id) as leave_request_sessions
-       from public.leave_requests l
-      where l.org_id = $1::uuid and l.student_id = $2::uuid`,
-    [p.orgId, p.studentId],
-  );
-  const leaves = (leaveRows as Array<Record<string, unknown>>).map(toLeaveWindow);
+  const leaves = await studentLeaves(db, p);
   return (
     rows as Array<{
       sessionId: string;
@@ -159,7 +177,7 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
       endTime: string | null;
     }>
   )
-    .filter((s) => !leaves.some((leave) => leaveCoversSession(leave, s)))
+    .filter((s) => !leaves.some((leave) => leaveCoversSession(leave.window, s)))
     .map(() => 'absent');
 }
 
