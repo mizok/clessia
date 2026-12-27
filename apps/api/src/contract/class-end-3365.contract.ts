@@ -14,6 +14,7 @@ import { remainingSessions } from '../lib/session-pack';
 import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **班級提前結束／停用（R29，#3365）**，對真的本機 PostgREST＋Postgres 跑：預覽的數字＝按下去動到的，
@@ -140,8 +141,8 @@ run('班級提前結束／停用（R29，#3365）', () => {
     );
   const meal = (student: string, date: string, itemId: string | null = null) =>
     one(
-      `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-       values ($1, $2, $3, 80, $4)`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
       [ctx.orgId, student, date, itemId],
     );
   /** 一張單：明細 [enrollmentId|null, type, amount, period_month] ，繳 paid；void 就作廢 */
@@ -151,10 +152,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
     paid: number,
     voided = false,
   ) => {
-    const inv = await one(`insert into invoices (org_id, student_id) values ($1, $2)`, [
-      ctx.orgId,
-      student,
-    ]);
+    const inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, student],
+    );
     const ids: string[] = [];
     for (const [e, type, amount, month] of items) {
       ids.push(
@@ -1432,10 +1433,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
       "insert into billing_periods (org_id, calendar_id, name, start_date, end_date) values ($1, $2, '秋季', $3, $4)",
       [ctx.orgId, cal, plus(-60), plus(5)],
     );
-    const youInv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      you,
-    ]);
+    const youInv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, you],
+    );
     await q(
       `insert into invoice_items (invoice_id, enrollment_id, type, amount, billing_period_id)
        values ($1, $2, 'tuition', 6000, $3)`,
@@ -1567,10 +1568,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
       "insert into billing_periods (org_id, calendar_id, name, start_date, end_date) values ($1, $2, '寒假班', $3, $4)",
       [ctx.orgId, cal, plus(-30), plus(60)],
     );
-    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      zi,
-    ]);
+    const inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, zi],
+    );
     await q(
       `insert into invoice_items (invoice_id, enrollment_id, type, amount, billing_period_id)
        values ($1, $2, 'tuition', 6000, $3)`,

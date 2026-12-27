@@ -283,7 +283,7 @@ export class BillingRunDialogComponent {
   /** 按之前就看到數量：「開 38 張帳單」 */
   protected readonly runLabel = computed(() => {
     const p = this.readyPreview();
-    return p && hasPending(p) ? `開 ${p.students} 張帳單` : '開帳單';
+    return p && hasPending(p) ? `開 ${p.invoices} 張帳單` : '開帳單';
   });
 
   protected readonly otherOpen = signal(false);
