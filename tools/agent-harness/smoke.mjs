@@ -20,7 +20,7 @@
  * 失敗才輸出、才 exit 1 —— 由 workflow 去開 issue。
  */
 
-import { extractScriptUrls, resolveBaseUrl, summarize } from './lib/smoke-probes.mjs';
+import { probeChunks, resolveBaseUrl, summarize } from './lib/smoke-probes.mjs';
 
 const BASE = resolveBaseUrl({ env: process.env.SMOKE_BASE_URL, arg: process.argv[2] });
 const TIMEOUT_MS = 15_000;
@@ -70,23 +70,7 @@ const probes = [
   {
     name: '前端 chunk 取得到',
     catches: '**index.html 上了但 chunk 沒上** —— Pages 真實的失敗模式',
-    async run() {
-      const { res, body } = await get(BASE);
-      if (res.status !== 200) return `根路徑 HTTP ${res.status}`;
-      // 期望值**從剛部署的 index.html 讀出來**，不是維護一份清單。
-      // 今天叫 main-A1B2.js、明天叫別的，這支探測都不用改。
-      const scripts = extractScriptUrls(body, BASE);
-      if (scripts.length === 0) return 'index.html 裡一個 <script src> 都沒有';
-      for (const url of scripts) {
-        const asset = await get(url);
-        if (asset.res.status !== 200) return `${url} → HTTP ${asset.res.status}`;
-        const type = asset.res.headers.get('content-type') ?? '';
-        if (!/javascript|ecmascript/i.test(type)) {
-          return `${url} 的 content-type 是 ${type || '(空)'} —— 多半是 404 被 SPA fallback 接走`;
-        }
-      }
-      return null;
-    },
+    run: () => probeChunks({ get, base: BASE }),
   },
 ];
 
