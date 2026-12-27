@@ -93,6 +93,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
       enrollmentId: 'e-eng',
       className: '國二英文班',
       mode: 'monthly',
+      suspended: false,
       month: '2026-11',
       period: null,
       paid: 2000,
@@ -103,6 +104,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
       enrollmentId: 'e-math',
       className: '國二數學班',
       mode: 'session_pack',
+      suspended: false,
       month: null,
       period: null,
       paid: 6000,
@@ -943,6 +945,29 @@ describe('③G 明細', () => {
     openDialog(rows('paid')[0]);
     const p = txt(el().querySelector('[data-part="detail-payments"]'));
     expect(p).toBe('9/2 · 現金 收據 88 4,800 元 10/20 · 現金退款 −2,400 元');
+  });
+
+  it('退費那筆有號碼：寫「退費證明 N」不寫收據（#3505）', () => {
+    const r = inv({
+      status: 'paid',
+      total: 2400,
+      netPaid: 2400,
+      payments: [
+        pay({ amount: 4800, paidAt: '2026-09-02' }),
+        pay({ id: 'rf', kind: 'refund', amount: 2400, paidAt: '2026-10-20', receiptNo: 89 }),
+      ],
+    });
+    setup({
+      response: res([r], {
+        totalDue: 0,
+        total: 1,
+        nextDue: null,
+        counts: { pending: 0, paid: 1, voided: 0 },
+      }),
+    });
+    openDialog(rows('paid')[0]);
+    const p = txt(el().querySelector('[data-part="detail-payments"]'));
+    expect(p).toBe('9/2 · 現金 收據 88 4,800 元 10/20 · 現金退款 退費證明 89 −2,400 元');
   });
 
   it('看怎麼繳：關對話框、捲到並把焦點落在怎麼繳的 h2', async () => {

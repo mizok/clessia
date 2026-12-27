@@ -9,7 +9,7 @@ import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
-import { attendanceStatusesViaSql } from './session-pack-sql';
+import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import { addDaysToDateString } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
@@ -75,7 +75,6 @@ export interface ClassEndPreview {
     /** 改之前的狀態（結束快照要記原本的狀態） */
     readonly status: string;
     readonly statusChangedAt: string | null;
-    readonly billingMode: string;
   }[];
   readonly meals: readonly {
     /** 批次停用合計時認人用（同一位可能跨兩班、同名的是兩位），不回給單班的預覽 */
@@ -309,8 +308,7 @@ export async function previewClassEnd(
                from target_sessions) as sessions,
             coalesce((select json_agg(json_build_object('enrollmentId', id, 'studentId', student_id, 'name', name,
                                                         'status', status,
-                                                        'statusChangedAt', status_changed_at,
-                                                        'billingMode', billing_mode) order by name)
+                                                        'statusChangedAt', status_changed_at) order by name)
                         from ending), '[]') as ending,
             coalesce((select json_agg(x order by x->>'name') from (
                         select json_build_object('studentId', e.student_id, 'enrollmentId', min(e.id::text), 'name', e.name,
@@ -663,12 +661,11 @@ export async function withPackRemaining(
   input: Pick<ClassEndInput, 'orgId' | 'classId' | 'today'>,
   preview: ClassEndPreview,
 ): Promise<ClassEndPreview> {
-  const packs = preview.ending.filter((e) => e.billingMode === 'session_pack');
-  if (packs.length === 0) return preview;
+  if (preview.ending.length === 0) return preview;
   const { rows } = await db.query(
-    // 改計費方式時收掉的那幾包不算，改成堂數制那天以前的課不扣堂（#3373，同堂數頁）
-    `select e.id, e.student_id, c.leave_deducts_session, e.billing_from::text as since,
-            p.purchased, p.released
+    // 有沒有堂數看包、不看現在的計費方式：排定改走的當下 billing_mode 就換了，包用到那天才收掉（#3503）。
+    // 收掉的那幾包不算；從哪天起扣堂走 `packSince`，挑包的條件同它
+    `select e.id, e.student_id, c.leave_deducts_session, p.purchased, p.released
        from public.enrollments e join public.classes c on c.id = e.class_id
        cross join lateral (
          select coalesce(sum(sp.purchased_count), 0)::int as purchased,
@@ -676,14 +673,13 @@ export async function withPackRemaining(
            from public.session_packs sp
           where sp.enrollment_id = e.id and (sp.closed_on is null or sp.closed_on > $3::date)) p
       where e.org_id = $1::uuid and e.id = any($2::uuid[])`,
-    [input.orgId, packs.map((p) => p.enrollmentId), input.today],
+    [input.orgId, preview.ending.map((p) => p.enrollmentId), input.today],
   );
   const extra: Array<ClassEndPreview['paidAfter'][number]> = [];
   for (const r of rows as Array<{
     id: string;
     student_id: string;
     leave_deducts_session: boolean;
-    since: string | null;
     purchased: number;
     released: number;
   }>) {
@@ -692,7 +688,7 @@ export async function withPackRemaining(
       orgId: input.orgId,
       classId: input.classId,
       studentId: r.student_id,
-      since: r.since,
+      since: await packSince(db, { orgId: input.orgId, enrollmentId: r.id, asOf: input.today }),
     });
     const left = remainingSessions(
       // 跟家長繳費頁同一套：收回的堂數不算剩（#3300 released_count）
@@ -700,7 +696,7 @@ export async function withPackRemaining(
       statuses,
       r.leave_deducts_session,
     );
-    const name = packs.find((p) => p.enrollmentId === r.id)!.name;
+    const name = preview.ending.find((p) => p.enrollmentId === r.id)!.name;
     if (left > 0) extra.push({ enrollmentId: r.id, name, label: `還剩 ${left} 堂`, paid: null });
   }
   if (extra.length === 0) return preview;

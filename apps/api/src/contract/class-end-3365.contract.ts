@@ -181,6 +181,35 @@ run('班級提前結束／停用（R29，#3365）', () => {
       env,
     );
 
+  const invoiceOf = async (itemId: string) =>
+    (
+      await q<{ id: string }>('select invoice_id as id from invoice_items where id = $1', [itemId])
+    )[0]!.id;
+  const send = (path: string, body: object) =>
+    app.request(
+      path,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+  /** 帳單上按「退費」（#3434）：已繳清 `total` 的單少收一筆，回這次退費的 id */
+  const refund = async (invoiceId: string, total: number, fields: object) => {
+    const res = await send(`/api/invoices/${invoiceId}/refunds`, {
+      reason: 'sessions',
+      method: 'cash',
+      note: '契約',
+      expected: { total, netPaid: total },
+      ...fields,
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    return (
+      await q<{ id: string }>('select id from refund_actions where invoice_id = $1', [invoiceId])
+    )[0]!.id;
+  };
+
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
@@ -273,6 +302,8 @@ run('班級提前結束／停用（R29，#3365）', () => {
         [ctx.orgId],
       );
       for (const table of [
+        'session_waivers',
+        'refund_actions',
         'trial_requests',
         'enrollment_requests',
         'public_applications',
@@ -968,8 +999,9 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(await left()).toBe(before);
   });
 
-  // 改過計費方式（#3373）：起算日以前上的那堂不扣，收掉的那包不算 → 4 堂都在；收掉日還沒到的照舊算
-  it('還剩幾堂：改成堂數制以前的課不扣堂，收掉的堂數不算', async () => {
+  // 改過計費方式（#3373）：起算日以前上的那堂不扣，收掉的那包不算；收掉日還沒到的照舊算。
+  // 新的那包買 4 堂、收回過 1 堂（#3300）→ 剩 3 堂
+  it('還剩幾堂：改成堂數制以前的課不扣堂，收掉的包不算；排定改走、還沒到那天的照原本的起算日（#3503）', async () => {
     const klass = await newClass('改計費班', plus(30));
     const event = await one(
       `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
@@ -978,32 +1010,123 @@ run('班級提前結束／停用（R29，#3365）', () => {
     );
     const held = await addSession(klass, plus(-6), '18:00', 'completed');
     await q('update sessions set event_id = $2 where id = $1', [held, event]);
-    for (const [name, closed] of [
-      ['改計費收掉', plus(-3)],
-      ['改計費未到', plus(3)],
-    ] as const) {
-      const kid = await newKid(name);
-      const enr = await enroll(klass, kid, 'active');
-      await q(
-        "update enrollments set billing_mode = 'session_pack', billing_from = $2 where id = $1",
-        [enr, plus(-3)],
-      );
-      await q(
-        'insert into session_packs (org_id, enrollment_id, purchased_count, closed_on) values ($1, $2, 5, $3), ($1, $2, 4, null)',
-        [ctx.orgId, enr, closed],
-      );
+    const attended = async (name: string) => {
+      const student = await newKid(name);
       await q(
         `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
-        [ctx.orgId, event, kid],
+        [ctx.orgId, event, student],
+      );
+      return enroll(klass, student, 'active');
+    };
+    // 三天前改成堂數制：以前收掉的那包（5 堂）不算
+    const switched = await attended('改成堂數制');
+    await q(
+      "update enrollments set billing_mode = 'session_pack', billing_from = $2 where id = $1",
+      [switched, plus(-3)],
+    );
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, closed_on)
+       values ($1, $2, 5, $3), ($1, $2, 4, null)`,
+      [ctx.orgId, switched, plus(-3)],
+    );
+    // 排定三天後改走月繳：計費方式當下就換了，那包還在用，只從它自己的起算日扣（#3503）
+    const leaving = await attended('排定改月繳');
+    await q('update enrollments set billing_from = $2 where id = $1', [leaving, plus(3)]);
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, closed_on, counts_from)
+       values ($1, $2, 6, $3, $4)`,
+      [ctx.orgId, leaving, plus(3), plus(-3)],
+    );
+    const { data } = await preview(klass, `endDate=${plus(10)}`);
+    const left = (data['paidAfter'] as Array<{ name: string; label: string }>).map(
+      (p): [string, string] => [p.name, p.label],
+    );
+    expect(Object.fromEntries(left)).toEqual({
+      改成堂數制: '還剩 4 堂',
+      排定改月繳: '還剩 6 堂',
+    });
+  });
+
+  it('還剩幾堂：退過的堂數要扣掉——買 12、上 3、退 4 → 還剩 5 堂；退費走帳單的退費（#3434）', async () => {
+    const klass = await newClass('退堂班', plus(30));
+    const student = await newKid('退堂');
+    const enrollment = await enroll(klass, student, 'active');
+    await q("update enrollments set billing_mode = 'session_pack' where id = $1", [enrollment]);
+    const [item] = await invoice(student, [[enrollment, 'session_pack', 6000, null]], 6000);
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, invoice_item_id) values ($1, $2, 12, $3)`,
+      [ctx.orgId, enrollment, item],
+    );
+    for (const n of [-6, -5, -4]) {
+      const event = await one(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+         values ($1, 'session', '退堂班', $2, '18:00', '19:00', $3)`,
+        [ctx.orgId, plus(n), fx.campus],
+      );
+      const held = await addSession(klass, plus(n), '18:00', 'completed');
+      await q('update sessions set event_id = $2 where id = $1', [held, event]);
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
+        [ctx.orgId, event, student],
       );
     }
-    const { data } = await preview(klass, `endDate=${plus(10)}`);
-    expect(
-      (data['paidAfter'] as Array<{ name: string; label: string }>).map((p) => [p.name, p.label]),
-    ).toEqual([
-      ['改計費未到', '還剩 9 堂'],
-      ['改計費收掉', '還剩 4 堂'],
+    const labels = async () =>
+      (
+        (await preview(klass, `endDate=${plus(10)}`)).data['paidAfter'] as Array<{ label: string }>
+      ).map((p) => p.label);
+    expect(await labels()).toEqual(['還剩 9 堂']);
+    await refund(await invoiceOf(item!), 6000, { packCount: 4, amount: 2000 });
+    expect(await labels()).toEqual(['還剩 5 堂']);
+  });
+
+  it('撤回退費：之後因收班而結束的可以撤，報名狀態不變；結算過的、自己退班的照擋（#3434）', async () => {
+    const klass = await newClass('撤回班', plus(30));
+    const make = async (name: string) => {
+      const student = await newKid(name);
+      const enrollment = await enroll(klass, student, 'active');
+      const [item] = await invoice(student, [[enrollment, 'tuition', 3000, null]], 3000);
+      const id = await invoiceOf(item!);
+      return { enrollment, id, action: await refund(id, 3000, { amount: 500 }) };
+    };
+    const ended = await make('收班的');
+    const settled = await make('結算過的');
+    const left = await make('自己先退班的');
+    // 辦好退班、最後一天還沒到（R3）：收班也會留快照，記的是退班
+    await q("update enrollments set status = 'withdrawal', effective_to = $2 where id = $1", [
+      left.enrollment,
+      plus(3),
     ]);
+    expect((await post(klass, { deactivate: true })).status).toBe(200);
+    await q('update enrollment_end_snapshots set settled_at = now() where enrollment_id = $1', [
+      settled.enrollment,
+    ]);
+    const enrollmentOf = (id: string) =>
+      q(
+        `select e.status::text as status, e.effective_to::text as effective_to, e.status_reason,
+                x.status::text as snapshot, x.settled_at
+           from enrollments e join enrollment_end_snapshots x on x.enrollment_id = e.id where e.id = $1`,
+        [id],
+      );
+    const before = await enrollmentOf(ended.enrollment);
+    expect(before).toMatchObject([{ status: 'withdrawal', snapshot: 'active' }]);
+
+    const revoke = async (r: { id: string; action: string }) => {
+      const res = await send(`/api/invoices/${r.id}/refunds/${r.action}/revoke`, {
+        moneyReturned: false,
+        note: '選錯了',
+      });
+      const [money] = await q<{ total: number; net: number }>(
+        `select (select sum(amount)::int from invoice_items where invoice_id = $1) as total,
+                (select sum(case when kind = 'refund' then -amount else amount end)::int
+                   from payment_records where invoice_id = $1) as net`,
+        [r.id],
+      );
+      return [res.status, ((await res.json()) as { code?: string }).code, money!.total, money!.net];
+    };
+    expect(await revoke(ended)).toEqual([200, undefined, 3000, 3000]);
+    expect(await enrollmentOf(ended.enrollment)).toEqual(before);
+    expect(await revoke(settled)).toEqual([409, 'WITHDRAWN_SINCE', 2500, 2500]);
+    expect(await revoke(left)).toEqual([409, 'WITHDRAWN_SINCE', 2500, 2500]);
   });
 
   // 預定退班（#3405）：上到結束日之後的跟班一起截、預定關掉（不然那天過了排程又退一次、又叫財務算錢）；上到結束日以前的照舊

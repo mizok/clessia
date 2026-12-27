@@ -6,6 +6,7 @@ import { runDueWithdrawals } from './withdrawal-schedule';
 import { isQuietHour, MUTABLE_KINDS } from './push-policy';
 import { isAllowedPushEndpoint } from './push-endpoint';
 import { enqueueApplicationReminders } from './application-reminders';
+import { enqueueClassEndingNotices } from './class-ending';
 import { enqueueGradePromotionReminders, enqueueStaffDigests } from './staff-digests';
 import { buildPushRequest, vapidAuthorization, type VapidKeys } from './web-push';
 
@@ -406,7 +407,7 @@ async function writeBack(db: PoolClient, outcomes: readonly Outcome[]) {
  * 不能拖垮同一個交易裡家長的繳費提醒。
  */
 async function staffDigests(db: PoolClient, today: string, orgs: Orgs): Promise<number> {
-  // 學年升級前提醒（#1820）、申請提醒（#1821）各自一個 SAVEPOINT：一支壞了不能拖掉別支，反之亦然
+  // 學年升級前提醒（#1820）、申請提醒（#1821）、班級結束提醒（#3362）各自一個 SAVEPOINT：一支壞了不能拖掉別支，反之亦然
   return (
     (await guarded(db, 'staff_digests', () => enqueueStaffDigests(db, today, orgs))) +
     (await guarded(db, 'grade_promotion_reminders', () =>
@@ -415,6 +416,8 @@ async function staffDigests(db: PoolClient, today: string, orgs: Orgs): Promise<
     (await guarded(db, 'application_reminders', () =>
       enqueueApplicationReminders(db, today, orgs),
     )) +
+    // #3362：班級結束前 14 天提醒行政
+    (await guarded(db, 'class_ending', () => enqueueClassEndingNotices(db, today, orgs))) +
     // 預定退班的那天過了（#3405）：轉成退班、通知來算錢
     (await guarded(db, 'due_withdrawals', () => runDueWithdrawals(db, today, orgs)))
   );
