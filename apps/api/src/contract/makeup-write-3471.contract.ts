@@ -10,6 +10,7 @@ import {
   MakeupError,
   type CreateMakeupInput,
 } from '../lib/makeup-session';
+import { packsLeft } from '../lib/session-pack-sql';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 
 /**
@@ -780,6 +781,64 @@ run('#3471 ② 排補課的共用寫入', () => {
         expect([...made.cancelledMeals]).toEqual([[ming, [MAKEUP]]]);
       }));
   });
+
+  it('補課上課前就請假不扣堂；上課後才補的、一般課的照班級設定扣', () =>
+    world(async (w) => {
+      const { hua } = w.student;
+      await w.q('update classes set leave_deducts_session = true where id = $1', [w.classId]);
+      await w.insert('session_packs', {
+        org_id: w.org,
+        enrollment_id: w.enrollment.hua,
+        purchased_count: 10,
+        purchased_at: START,
+      });
+      const onLeave = async (date: string, over: Record<string, unknown>) => {
+        const event = await w.insert('events', {
+          org_id: w.org,
+          event_type: 'session',
+          title: '課',
+          event_date: date,
+          start_time: '18:00',
+          end_time: '19:00',
+        });
+        await w.session(date, { event_id: event, ...over });
+        await w.insert('attendance_records', {
+          org_id: w.org,
+          event_id: event,
+          student_id: hua,
+          status: 'on_leave',
+          recorded_by_role: 'admin',
+        });
+      };
+      const leaveAt = (date: string, createdAt: string) =>
+        w.insert('leave_requests', {
+          org_id: w.org,
+          student_id: hua,
+          start_date: date,
+          end_date: date,
+          reason: '家裡有事',
+          submitted_by: w.user,
+          submitted_by_role: 'admin',
+          created_at: createdAt,
+        });
+      const left = async () =>
+        (await packsLeft(w.db, { orgId: w.org, enrollmentIds: [w.enrollment.hua], today })).get(
+          w.enrollment.hua,
+        );
+      const list = { attendee_ids: [hua] };
+      // 上課前一刻請的：不扣
+      await onLeave(day(-4), list);
+      await leaveAt(day(-4), `${day(-4)}T17:59:00+08:00`);
+      expect(await left()).toBe(10);
+      // 上課那一刻起才請的：扣
+      await onLeave(day(-3), list);
+      await leaveAt(day(-3), `${day(-3)}T18:00:00+08:00`);
+      expect(await left()).toBe(9);
+      // 一般課提早請的：照班級設定扣
+      await onLeave(day(-2), {});
+      await leaveAt(day(-2), `${day(-4)}T10:00:00+08:00`);
+      expect(await left()).toBe(8);
+    }));
 
   it('整批先鎖：同一位老師同一天，第二批等第一批做完', async () => {
     const [a, b] = [await pool!.connect(), await pool!.connect()];

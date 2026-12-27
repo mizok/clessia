@@ -1311,6 +1311,59 @@ run('#3471 補課名單：各呼叫端', () => {
     }
   });
 
+  it('假單事後改到蓋住已經上過的補課 → 409、假單不變；改日期、改時段、改勾選三條路都擋，另外新增一張可以', async () => {
+    const past = addDaysToDateString(today, -9);
+    const before = addDaysToDateString(today, -10);
+    const add = (date: string, start: string, attendees: string[] | null) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, attendee_ids)
+         values ($1, $2, $3, $4::time, $4::time + interval '30 minutes', 'scheduled', 'unassigned', $5)`,
+        [ctx.orgId, classId, date, start, attendees],
+      );
+    const makeup = await add(past, '20:00', [hua]);
+    const other = await add(before, '20:00', null);
+    const made: string[] = [];
+    const create = async (body: Record<string, unknown>) => {
+      const res = await call('admin', '/api/leaves', { studentId: hua, ...body });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const [row] = await q<{ id: string }>(
+        'select id from leave_requests where org_id = $1 and student_id = $2 order by created_at desc limit 1',
+        [ctx.orgId, hua],
+      );
+      made.push(row!.id);
+      return row!.id;
+    };
+    const drop = () => q('delete from leave_requests where id = any($1::uuid[])', [made]);
+    const patch = (id: string, body: unknown) => call('admin', `/api/leaves/${id}`, body, 'PATCH');
+    const rejected = { status: 409, body: { code: 'MAKEUP_ALREADY_STARTED' } };
+    try {
+      const range = await create({ startDate: before, endDate: before });
+      expect(await patch(range, { endDate: past })).toMatchObject(rejected);
+      expect(
+        await q('select end_date::text as d from leave_requests where id = $1', [range]),
+      ).toEqual([{ d: before }]);
+      // 只改事由照舊
+      expect((await patch(range, { reason: '改事由' })).status).toBe(200);
+      // 另外新增一張可以
+      await create({ startDate: past, endDate: past });
+      await drop();
+
+      const hours = await create({
+        startDate: past,
+        endDate: past,
+        startTime: '09:00',
+        endTime: '10:00',
+      });
+      expect(await patch(hours, { endTime: '21:00' })).toMatchObject(rejected);
+      await drop();
+
+      const bound = await create({ startDate: before, endDate: before, sessionIds: [other] });
+      expect(await patch(bound, { sessionIds: [other, makeup] })).toMatchObject(rejected);
+    } finally {
+      await drop();
+    }
+  });
+
   describe('指定既有的課為補課：沒勾到的人收「不用來」', () => {
     let hour = 12;
     /** 停課一堂＋單獨加開一堂（換個時段，不跟別則撞） */
