@@ -866,8 +866,8 @@ run('退班結算（#3300）', () => {
     const [item] = await itemsOf(mealBill);
     const meal = (date: string, over: { price?: number; item?: string; off?: string } = {}) =>
       q(
-        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id, ordered, chargeable)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id, ordered, chargeable)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $4, $5, $6, $7)`,
         [
           ctx.orgId,
           fx.student,
