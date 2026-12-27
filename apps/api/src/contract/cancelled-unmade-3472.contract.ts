@@ -293,13 +293,25 @@ run('停課沒補課（#3472）', () => {
   it('開課日：整期都在開課日以前的堂不列；同一期裡、開課日以前停掉的照列（#3529 第 5 點）', async () => {
     // 第一堂 11/2 停課沒補 → 開課日變 11/4，仍是 11 月這期：照列（d3 的反例）
     const s = await makeSessions([0]);
-    // 班延期：10/28 那堂停掉，整個 10 月都在開課日以前，那期不開帳、沒有錢可退：不列
+    // 班延期：10/28 那堂停掉、班延到 11/4 才開課，整個 10 月都在開課日以前：不列
     const oct = await one(
       `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
        values ($1, $2, '2026-10-28', '10:00', '11:00', 'cancelled', 'unassigned')`,
       [ctx.orgId, fx.klass],
     );
     const a = await student('小明');
+    // 10 月就報名、班延期前就開好 10 月學費：有帳單也不列（整期都在開課日以前，延期另外處理）
+    await q("update enrollments set effective_from = '2026-10-01' where id = $1", [a.enrollment]);
+    const octInv = await one(
+      `insert into invoices (org_id, student_id, issued_at, due_date, created_by, campus_id)
+       values ($1, $2, '2026-10-01', '2026-10-10', $3, $4)`,
+      [ctx.orgId, a.student, ctx.userId, fx.campus],
+    );
+    await q(
+      `insert into invoice_items (invoice_id, type, amount, enrollment_id, period_month)
+       values ($1, 'tuition', 3000, $2, '2026-10-01')`,
+      [octInv, a.enrollment],
+    );
     const { body } = await list();
     expect(body.data.map((r) => [r.studentName, r.sessionId, r.periodLabel])).toEqual([
       ['小明', s[0], '11 月'],
