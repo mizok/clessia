@@ -103,7 +103,7 @@
       @for (item of unscheduled(); track $index) {
         <p class="m-0 text-base text-zinc-900" data-testid="resume-unscheduled">
           {{ item.text }}要少收或退費，請<a
-            class="font-semibold text-zinc-900 underline underline-offset-3"
+            class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-3"
             routerLink="/admin/payments"
             [queryParams]="{ invoice: item.id }"
             target="_blank"
