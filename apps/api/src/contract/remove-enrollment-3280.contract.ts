@@ -440,7 +440,7 @@ run('移除報名（#3280）', () => {
       await meal(d(-3));
       await meal(d(7));
       expect((await preview(e)).meals).toEqual([
-        { date: d(7), unitPrice: 80, today: false, invoiceId: null },
+        { date: d(7), unitPrice: 80, today: false, invoiceId: null, campusNames: [] },
       ]);
       expect(await remove(e)).toMatchObject({ status: 204 });
       expect(await ordered()).toEqual([d(-3)]);
@@ -456,6 +456,34 @@ run('移除報名（#3280）', () => {
       expect(await days()).toEqual([d(9)]);
       await q("update enrollments set status = 'active' where id = $1", [art]);
       expect(await days()).toEqual([d(9)]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await ordered()).toEqual([d(7), d(8)]);
+    });
+
+    it('同一天兩校都有課（#3468）：餐訂在移除那校 → 留著、預覽寫哪校還有課；訂在另一校 → 不列；哪裡都沒課的照舊取消', async () => {
+      const e = await enroll(fx.math);
+      const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+        ctx.orgId,
+      ]);
+      const far = await one(
+        `insert into classes (org_id, campus_id, course_id, name)
+         select org_id, $2, course_id, '別校的班' from classes where id = $1`,
+        [fx.art, campus],
+      );
+      await enroll(far, '2026-01-01', 'active');
+      for (const n of [7, 8, 9]) {
+        await lesson(fx.math, d(n));
+        if (n !== 9) await lesson(far, d(n));
+        await q(
+          `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+           values ($1, $2, $3, $4, 80)`,
+          [ctx.orgId, n === 8 ? campus : fx.campus, fx.student, d(n)],
+        );
+      }
+      expect((await preview(e)).meals).toEqual([
+        { date: d(7), unitPrice: 80, today: false, invoiceId: null, campusNames: ['分校'] },
+        { date: d(9), unitPrice: 80, today: false, invoiceId: null, campusNames: [] },
+      ]);
       expect(await remove(e)).toMatchObject({ status: 204 });
       expect(await ordered()).toEqual([d(7), d(8)]);
     });

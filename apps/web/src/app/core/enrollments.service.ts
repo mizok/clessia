@@ -3,13 +3,15 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
-/** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的由行政決定 */
+/** 移除後那天就沒有課的餐（#3494）：今天的由行政決定；之後的一起取消，別校還有課的留著（#3468） */
 export interface RemovalMeal {
   readonly date: string;
   readonly unitPrice: number;
   readonly today: boolean;
   /** 已經開進哪一張帳單；還沒開是 null */
   readonly invoiceId: string | null;
+  /** 那天還有課的別校 */
+  readonly campusNames: readonly string[];
 }
 
 export type TodayMealChoice = 'cancel' | 'keep';
@@ -78,6 +80,8 @@ export interface Enrollment {
   scheduledWithdrawal?: { lastDay: string; reason: string } | null;
   /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
   statusBeforeClassEnd?: EnrollmentStatus | null;
+  /** 停權過幾次就幾段，舊到新（#3402）。`to`＝恢復那天，null＝沒恢復；沒有財務管理權限的拿不到 */
+  suspensions?: { from: string; to: string | null; reason: string | null }[];
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -346,6 +350,8 @@ export interface WithdrawalPlan {
   refundable: (WithdrawalPlanInvoice & { refund: number })[];
   /** `invoiceId`：已經開進哪一張；還沒開是 null */
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
+  /** 吃過、還沒開進帳單的餐：照收，算進總額 */
+  unbilledMeals: { count: number; amount: number };
 }
 
 /** 停權視窗要的（R48，#3403） */
@@ -353,7 +359,7 @@ export interface SuspensionPlan {
   today: string;
   /** 還有多少沒繳：只提醒 */
   unpaid: number;
-  /** 明天起訂了的餐，那天沒有別的課 */
+  /** 明天起訂了的餐，那天在這間分校沒有別的課 */
   mealsAfter: WithdrawalPlan['meals'];
   mealsToday: WithdrawalPlan['meals'];
 }

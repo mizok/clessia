@@ -84,7 +84,8 @@ export class ArrivalRosterSheetComponent {
     return {
       // 讀出勤紀錄，不拿卡推（#3227）：跟課表卡的「已掃碼到班」同一個數
       arrived: list.filter((s) => s.status === 'present').length,
-      total: list.length,
+      // 停權、繳費前的不算應到；行政補登有來的才算（#3402）
+      total: list.filter((s) => !s.pause || s.status === 'present').length,
       onLeave: list.filter((s) => this.onLeave(s)).length,
     };
   });
@@ -112,8 +113,9 @@ export class ArrivalRosterSheetComponent {
       });
   }
 
-  /** 有假（紀錄上寫了請假，或有假單蓋到這堂）—— 跟點名面板同兩個來源 */
+  /** 有假（紀錄上寫了請假，或有假單蓋到這堂）—— 跟點名面板同兩個來源；停權、繳費前的不看（#3402） */
   protected onLeave(s: RosterStudent): boolean {
+    if (s.pause) return false;
     return s.status === 'on_leave' || (s.hasLeaveRequest && s.status !== 'present');
   }
 
@@ -135,6 +137,7 @@ export class ArrivalRosterSheetComponent {
       !this.input.readOnly &&
       !s.checkedInAt &&
       s.status === null &&
+      !s.pause &&
       !this.onLeave(s)
     );
   }

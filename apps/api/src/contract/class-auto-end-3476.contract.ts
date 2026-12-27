@@ -8,6 +8,9 @@ import { applyClassEnd } from '../lib/class-end';
 import { PERMISSIONS } from '../lib/permissions';
 import { withTx } from '../lib/pg-tx';
 import { runPush } from '../lib/push-run';
+import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
+import { ENROLLED_ON_SESSION_SQL } from '../lib/session-roster';
+import { invoiceSessions } from '../lib/session-waivers';
 import { fetchUpcomingPeriods } from '../lib/staff-digests';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -186,7 +189,9 @@ run('正常上到結束日自動結束（#3476）', () => {
       'payment_records',
       'invoices',
       'meal_records',
+      'attendance_records',
       'sessions',
+      'events',
       'enrollment_withdrawal_plans',
       'enrollment_end_snapshots',
       'class_end_runs',
@@ -226,10 +231,9 @@ run('正常上到結束日自動結束（#3476）', () => {
         was: 'active',
         was_to: null,
       });
-      // 停權的收到停權日前一天
       expect(await state(suspended)).toMatchObject({
         status: 'withdrawal',
-        to: '2026-01-09',
+        to: END,
         was: 'suspended',
       });
       expect(await state(pending)).toMatchObject({
@@ -253,6 +257,92 @@ run('正常上到結束日自動結束（#3476）', () => {
     expect(await state(pending)).toMatchObject({ status: 'withdrawal', to: END, was: 'active' });
     expect(await runsOf(klass)).toHaveLength(1);
   });
+
+  it.each([
+    ['1/10 停權', END, '2026-01-10', '2026-01-20'],
+    ['同一天停權又結束', END, END, null],
+    ['停到跨月', '2026-02-27', '2026-01-10', '2026-02-20'],
+  ])(
+    '停權的寫班的結束日（%s）：停權前上完的照算，之後的不算、先請的假不扣堂，退費清單照列',
+    async (_name, end, stopped, leaveDay) => {
+      const klass = await newClass(`停權 ${_name}`, end);
+      const id = await enroll(klass, 'suspended', { changed: stopped });
+      // 觸發器只有日期可記，改成下午 3 點
+      await q('update enrollment_pauses set started_at = $2 where enrollment_id = $1', [
+        id,
+        `${stopped}T15:00:00+08:00`,
+      ]);
+      const [{ student_id: kid }] = (await q<{ student_id: string }>(
+        'select student_id from enrollments where id = $1',
+        [id],
+      )) as [{ student_id: string }];
+      const lesson = async (date: string, start: string, finish: string) => {
+        const event = await one(
+          `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+           values ($1, 'session', '課', $2, $3, $4, $5)`,
+          [ctx.orgId, date, start, finish, fx.campus],
+        );
+        const session = await one(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+           values ($1, $2, $3, $4, $5, 'completed', 'unassigned', $6)`,
+          [ctx.orgId, klass, date, start, finish, event],
+        );
+        return { event, session };
+      };
+      const morning = await lesson(stopped, '10:00', '12:00');
+      const evening = await lesson(stopped, '19:00', '21:00');
+      const off = leaveDay ? await lesson(leaveDay, '19:00', '21:00') : null;
+      if (off) {
+        await q(
+          `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'on_leave')`,
+          [ctx.orgId, off.event, kid],
+        );
+      }
+      const counted = async () =>
+        (
+          await q<{ id: string }>(
+            `select s.id from sessions s join enrollments e on e.class_id = s.class_id
+              where e.id = $1 and ${ENROLLED_ON_SESSION_SQL}`,
+            [id],
+          )
+        ).map((r) => r.id);
+      const charged = () =>
+        attendanceStatusesViaSql(pool!, {
+          orgId: ctx.orgId,
+          classId: klass,
+          studentId: kid,
+          since: null,
+        });
+      expect(await counted()).toEqual([morning.session]);
+      expect(await charged()).toEqual([]);
+
+      await auto(addDaysToDateString(end, 1));
+      expect(await state(id)).toMatchObject({ status: 'withdrawal', to: end, was: 'suspended' });
+      expect(await counted()).toEqual([morning.session]);
+      expect(await charged()).toEqual([]);
+      expect(
+        await q('select kind, ended_at from enrollment_pauses where enrollment_id = $1', [id]),
+      ).toEqual([{ kind: 'suspended', ended_at: null }]);
+
+      const last = off ?? evening;
+      const inv = await one(
+        'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+        [ctx.orgId, fx.campus, kid],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
+         values ($1, $2, 'tuition', 3000, $3)`,
+        [inv, id, `${(leaveDay ?? stopped).slice(0, 7)}-01`],
+      );
+      const listed = await invoiceSessions(pool!, {
+        orgId: ctx.orgId,
+        invoiceId: inv,
+        enrollmentId: id,
+        now: new Date('2026-03-01T00:00:00Z'),
+      });
+      expect(Array.isArray(listed) && listed.map((s) => s.id)).toContain(last.session);
+    },
+  );
 
   it('自己先結束的：班還在上不動，班結束後跟全班一起改、日期留自己的；預定退班的一直不碰；晚於班結束日的收到班結束日', async () => {
     const klass = await newClass('各種結束日');

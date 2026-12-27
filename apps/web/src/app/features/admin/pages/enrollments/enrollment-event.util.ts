@@ -79,6 +79,12 @@ export function scheduledText(
   return enrollment.status === 'withdrawal' ? '帳還沒算' : `上到 ${shortDate(plan.lastDay)}`;
 }
 
+/** 停權紀錄一行（#3402）：「12/1 停權，12/9 恢復：出國」 */
+export function suspensionText(s: NonNullable<Enrollment['suspensions']>[number]): string {
+  const end = s.to ? `，${shortDate(s.to)} 恢復` : '，還沒恢復';
+  return `${shortDate(s.from)} 停權${end}${s.reason ? `：${s.reason}` : ''}`;
+}
+
 /** 「退班」pill 下的副行：A6 只有一種退班 pill，辦理退班與到期結束（含跟著班結束的，#3476）靠這行分 */
 export function leftNote(
   enrollment: EventFields & Pick<Enrollment, 'statusBeforeClassEnd'>,

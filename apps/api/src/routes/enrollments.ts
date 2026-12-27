@@ -50,7 +50,7 @@ import {
   buildEnrollmentCreateDetails,
 } from '../lib/enrollment-audit';
 import { outOfCampusScope } from './students/read-scope';
-import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiDateOf } from '../lib/taipei-date';
 import { taipeiTimeNow } from '../lib/withdraw-enrollment';
 import {
   planSettlement,
@@ -127,6 +127,12 @@ const EnrollmentSchema = z
     scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
     /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
     statusBeforeClassEnd: EnrollmentStatusSchema.nullable(),
+    /** 停權過幾次就幾段，舊到新（R47，#3402）。`to`＝恢復那天，null＝沒恢復。只有列表給、只給有財務管理權限的人 */
+    suspensions: z
+      .array(
+        z.object({ from: z.string(), to: z.string().nullable(), reason: z.string().nullable() }),
+      )
+      .optional(),
     createdBy: z.string().nullable(),
     createdByName: z.string().nullable(),
     createdAt: z.string(),
@@ -229,8 +235,9 @@ const UpdateEnrollmentSchema = z
 
 const UpdateEnrollmentStatusSchema = z
   .object({
-    /** 退班、停權不走這裡：要一起處理帳單或餐，見 `POST /:id/withdrawal`（#3300）、`POST /:id/suspension`（#3403） */
-    status: EnrollmentStatusSchema.exclude(['withdrawal', 'suspended']),
+    /** 退班、停權不走這裡：要一起處理帳單或餐，見 `POST /:id/withdrawal`（#3300）、`POST /:id/suspension`（#3403）。
+     * 改回待繳費也不收：之前上過的課會全變成繳費前、不扣堂（#3402） */
+    status: EnrollmentStatusSchema.exclude(['withdrawal', 'suspended', 'pending_payment']),
     /** 狀態變更的原因，寫進 `status_reason`（#1314 EN5 起不再覆寫 `notes`） */
     notes: z.string().max(2000).optional(),
   })
@@ -362,6 +369,17 @@ function openWithdrawalPlan(row: any): { lastDay: string; reason: string } | nul
   }>;
   const open = plans.find((p) => p.ended_at === null);
   return open ? { lastDay: open.last_day, reason: open.reason } : null;
+}
+
+function suspensionsOf(row: any): { from: string; to: string | null; reason: string | null }[] {
+  return ((row.enrollment_pauses ?? []) as any[])
+    .filter((p) => p.kind === 'suspended')
+    .map((p) => ({
+      from: taipeiDateOf(p.started_at),
+      to: p.ended_at ? taipeiDateOf(p.ended_at) : null,
+      reason: p.reason ?? null,
+    }))
+    .sort((a, b) => a.from.localeCompare(b.from));
 }
 
 export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema> {
@@ -667,7 +685,11 @@ app.openapi(
     if (error) return c.json({ error: error.message }, 500);
 
     const total = count ?? 0;
-    let rows = (data ?? []).map(toEnrollmentResponse);
+    const finance = canWithdraw(c);
+    let rows = (data ?? []).map((row) => ({
+      ...toEnrollmentResponse(row),
+      ...(finance ? { suspensions: suspensionsOf(row) } : {}),
+    }));
     if (hasInvoice === false && rows.length > 0) {
       const { data: pending, error: pendingError } = await supabase
         .from('renewal_requests')
@@ -1414,10 +1436,12 @@ const WithdrawalPlanSchema = z
     open: z.array(SettlementInvoiceSchema),
     /** 已經繳清、繳的比上過的多：只提醒 */
     refundable: z.array(SettlementInvoiceSchema.extend({ refund: z.number() })),
-    /** 最後上課日之後訂的餐，那天沒有別的課 */
+    /** 最後上課日之後訂的餐，那天在這間分校沒有別的課 */
     meals: z.array(
       z.object({ date: z.string(), unitPrice: z.number(), invoiceId: z.string().nullable() }),
     ),
+    /** 吃過、還沒開進帳單的餐：照收 */
+    unbilledMeals: z.object({ count: z.number(), amount: z.number() }),
   })
   .openapi('WithdrawalPlan');
 
@@ -1497,6 +1521,7 @@ app.openapi(
           open: [...plan.open],
           refundable: [...plan.refundable],
           meals: [...plan.meals],
+          unbilledMeals: plan.unbilledMeals,
         },
       },
       200,
@@ -1712,7 +1737,7 @@ const SuspensionPlanSchema = z
     today: z.string(),
     /** 這筆報名的帳單還有多少沒繳：只提醒，停權不改金額 */
     unpaid: z.number(),
-    /** 明天起訂了的餐，那天沒有別的課 */
+    /** 明天起訂了的餐，那天在這間分校沒有別的課 */
     mealsAfter: z.array(SuspensionMealSchema),
     /** 今天的 */
     mealsToday: z.array(SuspensionMealSchema),
@@ -2481,6 +2506,8 @@ app.openapi(
                     unitPrice: z.number(),
                     today: z.boolean(),
                     invoiceId: z.string().nullable(),
+                    /** 那天還有課的別校：之後的餐留著，不取消（#3468） */
+                    campusNames: z.array(z.string()),
                   }),
                 ),
               }),
@@ -2520,7 +2547,7 @@ app.openapi(
           blocked: blocked && { code: blocked, message: REMOVAL_BLOCK_MESSAGE[blocked] },
           invoices: [...invoices],
           lastClassWithCard,
-          meals: [...meals],
+          meals: meals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
         },
       },
       200,
