@@ -104,15 +104,19 @@ describe('RenewalRequestDialogComponent（#1122）', () => {
     expect(cmp.courseOptions()).toEqual([{ value: 'e1', label: '國二英文 → 國三英文' }]);
     cmp.save();
     pending.next({});
-    expect(add.mock.calls[0][0].summary).toBe(
-      '已送出 國二英文 → 國三英文 的異動申請，林子晴的自動開單先暫停',
-    );
+    expect(add.mock.calls[0][0]).toMatchObject({
+      summary: '已送出 國二英文 → 國三英文 的異動申請',
+      detail: '處理完之前，林子晴所有期繳的課都先不開新帳單。',
+    });
 
     TestBed.resetTestingModule();
     const done = await setup([item('e1', '國二數學 A', { billed: true })]);
     done.cmp.save();
     done.pending.next({});
-    expect(done.add.mock.calls[0][0].summary).toBe('已送出 國二數學 A 的異動申請，請等補習班處理');
+    expect(done.add.mock.calls[0][0]).toMatchObject({
+      summary: '已送出 國二數學 A 的異動申請',
+      detail: '請等補習班處理。',
+    });
   });
 
   it('可選的課不同期：選了才寫哪天起（#3528）', async () => {
