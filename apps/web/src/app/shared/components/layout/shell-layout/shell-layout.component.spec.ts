@@ -4,9 +4,9 @@ import { Component, ElementRef, afterNextRender, inject, signal } from '@angular
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { Router, RouterOutlet, provideRouter } from '@angular/router';
+import { Router, RouterOutlet, provideRouter, type NavigationExtras } from '@angular/router';
 import { By } from '@angular/platform-browser';
-import { TabReuseStrategy } from '@core/tab-reuse.strategy';
+import { LIST_RETURN } from '@core/list-return.service';
 import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
 import { providePrimeNG } from 'primeng/config';
 import { MessageService } from 'primeng/api';
@@ -680,35 +680,28 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const outlet = ctx.fixture.debugElement
         .query(By.directive(RouterOutlet))
         .injector.get(RouterOutlet);
-      const main = ctx.el.querySelector<HTMLElement>('main')!;
       const settle = vi.spyOn(
         ctx.fixture.debugElement
           .query(By.directive(TabSwipeDirective))
           .injector.get(TabSwipeDirective),
         'settle',
       );
-      return { ...ctx, outlet, main, settle, tabs: TestBed.inject(TabReuseStrategy) };
+      return { ...ctx, outlet, settle };
     }
 
-    it('(detach)：記下離開前 main 捲到哪（不是事件當下——那時節點已拿掉、被夾回 0）、呼叫 onTabPause', async () => {
-      const { outlet, main, tabs } = await wired();
+    it('(detach)：呼叫 onTabPause', async () => {
+      const { outlet } = await wired();
       const page = { onTabPause: vi.fn(), onTabResume: vi.fn() };
-      main.scrollTop = 420;
-      main.dispatchEvent(new Event('scroll'));
-      main.scrollTop = 0; // RouterOutlet.detach() 先拿掉節點，main 空了
       outlet.detachEvents.emit(page);
-      expect(tabs.scrollOf(page)).toBe(420);
       expect(page.onTabPause).toHaveBeenCalledTimes(1);
       expect(page.onTabResume).not.toHaveBeenCalled();
     });
 
-    it('(attach)：收掉預覽層、不還原捲動（#3551 取代 #3192）、呼叫 onTabResume 一次', async () => {
-      const { outlet, main, tabs, settle } = await wired();
+    it('(attach)：收掉預覽層、呼叫 onTabResume 一次', async () => {
+      const { outlet, settle } = await wired();
       const page = { onTabResume: vi.fn() };
-      tabs.rememberScroll(page, 260);
       outlet.attachEvents.emit(page);
       expect(settle).toHaveBeenCalledTimes(1);
-      expect(main.scrollTop).toBe(0);
       expect(page.onTabResume).toHaveBeenCalledTimes(1);
     });
 
@@ -726,6 +719,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const router = TestBed.inject(Router);
       router.resetConfig([
         { path: 'admin/dashboard', component: BlankPage },
+        { path: 'admin/students', component: BlankPage },
         { path: 'admin/students/:id', component: BlankPage },
         {
           path: 'admin/settings',
@@ -740,8 +734,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       ]);
       const main = ctx.el.querySelector<HTMLElement>('main')!;
       const header = ctx.el.querySelector<HTMLElement>('header')!;
-      const go = async (url: string) => {
-        await router.navigateByUrl(url);
+      const go = async (url: string, extras?: NavigationExtras) => {
+        await router.navigateByUrl(url, extras);
         ctx.fixture.detectChanges();
         await ctx.fixture.whenStable();
       };
@@ -784,19 +778,28 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(main.scrollTop).toBe(400);
     });
 
-    it('頂欄陰影跟著收掉，不等 scroll 事件；下一次記到的位置也是 0', async () => {
-      const { fixture, header, go, scrollTo } = await routed();
+    it('頂欄陰影跟著收掉，不等 scroll 事件', async () => {
+      const { header, go, scrollTo } = await routed();
       await go('/admin/dashboard');
       scrollTo(400);
       expect(header.hasAttribute('data-scrolled')).toBe(true);
       await go('/admin/students/a');
       expect(header.hasAttribute('data-scrolled')).toBe(false);
-      const outlet = fixture.debugElement
-        .query(By.directive(RouterOutlet))
-        .injector.get(RouterOutlet);
-      const page = {};
-      outlet.detachEvents.emit(page);
-      expect(TestBed.inject(TabReuseStrategy).scrollOf(page)).toBe(0);
+    });
+
+    it('從名單進學生頁、按那頁的返回：接回原位，陰影也在；點選單去就從最上面', async () => {
+      const { main, header, go, scrollTo } = await routed();
+      await go('/admin/students');
+      scrollTo(400);
+      await go('/admin/students/a');
+      expect(main.scrollTop).toBe(0);
+      await go('/admin/students', { info: LIST_RETURN });
+      expect(main.scrollTop).toBe(400);
+      expect(header.hasAttribute('data-scrolled')).toBe(true);
+
+      await go('/admin/students/a');
+      await go('/admin/students');
+      expect(main.scrollTop).toBe(0);
     });
 
     it('連結指定的位置不被蓋掉：新頁畫好後自己捲的留著', async () => {

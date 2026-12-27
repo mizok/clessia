@@ -63,8 +63,6 @@ interface HandleInternal {
 export class TabReuseStrategy extends BaseRouteReuseStrategy {
   private readonly injector = inject(Injector);
   private readonly cache = new Map<string, DetachedRouteHandle>();
-  /** 每個快取 instance 離開時 main 捲到哪（殼在 detach 時記） */
-  private readonly scrolls = new WeakMap<object, number>();
   private scope: string | null = null;
 
   override shouldDetach(route: ActivatedRouteSnapshot): boolean {
@@ -111,14 +109,6 @@ export class TabReuseStrategy extends BaseRouteReuseStrategy {
     const ref = (this.cache.get(this.keyOf(path)) as HandleInternal | undefined)?.componentRef;
     if (!ref) return null;
     return ref.location.nativeElement as HTMLElement;
-  }
-
-  rememberScroll(instance: object, top: number): void {
-    this.scrolls.set(instance, top);
-  }
-
-  scrollOf(instance: object): number {
-    return this.scrolls.get(instance) ?? 0;
   }
 
   /** 全部銷毀（登出、換角色） */

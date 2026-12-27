@@ -1,9 +1,10 @@
+import { ListReturnService } from '@core/list-return.service';
 import { AuthService } from '@core/auth.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
-import { signal } from '@angular/core';
+import { signal, type WritableSignal } from '@angular/core';
 import { NEVER, type Observable, Subject, of, throwError } from 'rxjs';
 import { beforeAll, vi } from 'vitest';
 import { MessageService } from 'primeng/api';
@@ -156,6 +157,33 @@ describe('CoursesPage', () => {
     refDataMock.campusesLoaded.set(true);
     refDataMock.campusesFailed.set(false);
     await mount();
+  });
+
+  const READY = [
+    ['coursesLoaded', true],
+    ['loading', false],
+    ['loadFailed', false],
+    ['classesLoaded', true],
+    ['loadingHistorical', false],
+  ] as const;
+  // #3551：按返回回到名單，資料畫好才捲回離開時的位置
+  it.each([
+    ['coursesLoaded', false],
+    ['loading', true],
+    ['loadFailed', true],
+    ['classesLoaded', false],
+    ['loadingHistorical', true],
+  ] as const)('接回原位：%s 是 %s 時還不捲，等它好了才捲', (flag, notReady) => {
+    const page = component as unknown as Record<string, WritableSignal<boolean>>;
+    for (const [name, value] of READY) page[name].set(value);
+    page[flag].set(notReady);
+    const lists = TestBed.inject(ListReturnService);
+    lists.apply(document.createElement('main'), 400);
+    fixture.detectChanges();
+    expect(lists.pending()).not.toBeNull();
+    page[flag].set(!notReady);
+    fixture.detectChanges();
+    expect(lists.pending()).toBeNull();
   });
 
   // 全站搜尋點課程（易用性第 7 線④）帶 ?search=<課程名> 進來：搜尋框就是那個名字，蓋掉上次留下的字

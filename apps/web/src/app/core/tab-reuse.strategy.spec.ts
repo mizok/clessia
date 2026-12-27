@@ -146,11 +146,4 @@ describe('TabReuseStrategy（#3192 底部列分頁常駐）', () => {
     await go('/a/two');
     expect(strategy.retrieveStoredRouteHandles()).toHaveLength(1);
   });
-
-  it('捲動位置依 instance 記', async () => {
-    const page = (await go('/a/one')) as KeptTab;
-    strategy.rememberScroll(page, 340);
-    await go('/a/two');
-    expect(strategy.scrollOf(page)).toBe(340);
-  });
 });

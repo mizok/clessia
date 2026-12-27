@@ -20,6 +20,7 @@ import {
   ElementRef,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { restoreListScroll } from '@core/list-return.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -581,6 +582,15 @@ export class CoursesPage implements OnInit {
   // ================================================================
 
   constructor() {
+    // 課程與班級都到了才畫得出原本的高度（展開的課程列班級）
+    restoreListScroll(
+      () =>
+        this.coursesLoaded() &&
+        !this.loading() &&
+        !this.loadFailed() &&
+        (this.classesLoaded() || this.classesFailed()) &&
+        !this.loadingHistorical(),
+    );
     this.campusCtx.use();
     // 初次載入由 ngOnInit 的 loadAll 做；這裡只管「之後頂欄換了分校」
     toObservable(this.campusCtx.id)
