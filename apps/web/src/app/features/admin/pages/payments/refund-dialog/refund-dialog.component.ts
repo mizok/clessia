@@ -151,6 +151,11 @@ export class RefundDialogComponent {
   protected readonly pack = computed(
     () => this.options()?.enrollments.find((e) => e.id === this.enrollmentId())?.pack ?? false,
   );
+  /** 已退班、剩 0 堂的堂數制：只填金額（#3477 (c)，退班時沒用完的堂數已經收回） */
+  protected readonly packAmountOnly = computed(
+    () =>
+      this.pack() && this.options()?.packRemaining === 0 && this.options()?.ended === 'withdrawn',
+  );
 
   /** 這張單現在能選的原因：有多繳先退多繳；已退班的也能再退學費（填金額），只是不用開退班視窗 */
   protected readonly choices = computed((): ReadonlyArray<{ value: Choice; label: string }> => {
@@ -226,6 +231,7 @@ export class RefundDialogComponent {
       }
       case 'sessions': {
         if (!amount) return null;
+        if (this.packAmountOnly()) return { reason: 'sessions', enrollmentId, amount };
         if (this.pack()) {
           const n = this.packCount();
           return n ? { reason: 'sessions', enrollmentId, packCount: n, amount } : null;

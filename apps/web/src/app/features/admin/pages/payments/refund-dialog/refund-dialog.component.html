@@ -111,7 +111,11 @@
               最多 {{ money(o.feeLeft ?? 0) }}（這班在這張帳單剩下的學費）。
             </p>
           </section>
-          @if (pack()) {
+          @if (packAmountOnly()) {
+            <p class="m-0 text-sm text-zinc-600" data-testid="refund-pack-amount-only">
+              已經退班、沒有剩下的堂，直接填金額。
+            </p>
+          } @else if (pack()) {
             <section class="flex flex-col gap-1">
               <label class="text-md font-semibold text-zinc-700" for="refund-pack">退幾堂</label>
               <input

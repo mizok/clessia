@@ -782,16 +782,19 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(await plan(fx.invoice, { ...base, amount: 3000 })).toMatchObject({ lowerBy: 3000 });
   });
 
-  it('退過 800 講義的人上到一半退班：可退 1,500（退講義的負明細跟講義一樣不掛班）', async () => {
+  it('退過 800 講義的人上到一半退班：少收上限還是這班的學費 3,000（退講義的負明細跟講義一樣不掛班）', async () => {
     const fx = await setup({ paid: 3800, present: 4, extra: [['misc', 800, '講義']] });
     const misc = await itemOf(fx.invoice, 'misc');
     actionId(await refund(fx.invoice, { reason: 'item', itemId: misc, amount: 800 }));
     expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
-    expect((await settle(fx.enrollment, NOV[3]!)).refundable.map((i) => i.refund)).toEqual([1500]);
-    expect((await settle(fx.enrollment, NOV[6]!)).refundable.map((i) => i.refund)).toEqual([375]);
+    for (const lastDay of [NOV[3]!, NOV[6]!]) {
+      expect((await settle(fx.enrollment, lastDay)).invoices.map((i) => i.maxWaive)).toEqual([
+        3000,
+      ]);
+    }
   });
 
-  it('少收 2,250 之後立刻退班：沒有要再收、也沒有可退（少收的明細不再按比例縮）', async () => {
+  it('少收 2,250 之後立刻退班：少收過的堂不再列，上限只剩 750（少收的明細算進這班的學費）', async () => {
     const fx = await setup({ present: 2 });
     actionId(
       await refund(fx.invoice, {
@@ -802,8 +805,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     );
     expect(await state(fx.invoice)).toEqual({ total: 750, net: 750 });
     const p = await settle(fx.enrollment, NOV[1]!);
-    expect(p.open).toEqual([]);
-    expect(p.refundable).toEqual([]);
+    expect(p.invoices).toMatchObject([{ maxWaive: 750, laterSessions: 0 }]);
   });
 
   it('堂數制填兩格：退幾堂、退多少錢都要；超過剩下的堂數擋；收回堂數、撤回還回去', async () => {

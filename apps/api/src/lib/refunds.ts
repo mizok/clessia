@@ -375,6 +375,14 @@ async function packCandidates(
   return left.filter((p) => p.onThis).reverse();
 }
 
+const isWithdrawn = async (db: Queryable, orgId: string, enrollmentId: string) =>
+  (
+    await db.query(
+      `select 1 from public.enrollments where org_id = $1::uuid and id = $2::uuid and status = 'withdrawal'`,
+      [orgId, enrollmentId],
+    )
+  ).rows.length > 0;
+
 async function planPack(
   db: Queryable,
   input: {
@@ -388,10 +396,26 @@ async function planPack(
   },
 ): Promise<RefundPlan | RefundError> {
   const { orgId, invoiceId, head, enrollmentId, count, amount } = input;
+  const candidates = await packCandidates(db, orgId, invoiceId, enrollmentId, input.today);
+  const remaining = candidates.reduce((n, p) => n + p.left, 0);
+  // 已退班、剩 0 堂的：只填金額就能退（#3477 (c)，退班時沒用完的堂數已經收回了）
+  if (count === 0 && remaining === 0 && (await isWithdrawn(db, orgId, enrollmentId))) {
+    return {
+      reason: 'sessions',
+      enrollmentId,
+      total: head.total,
+      netPaid: head.netPaid,
+      lowerBy: amount,
+      refund: refundOf(head, amount),
+      lines: [{ label: `少收 ${money(amount)} 元`, amount }],
+      waivers: [],
+      lowerItem: null,
+      meals: [],
+    };
+  }
   if (!Number.isInteger(count) || count <= 0) return 'pack-count-required';
   if (amount < count) return 'amount-too-small';
-  const candidates = await packCandidates(db, orgId, invoiceId, enrollmentId, input.today);
-  if (count > candidates.reduce((n, p) => n + p.left, 0)) return 'pack-exceeds';
+  if (count > remaining) return 'pack-exceeds';
   let need = count;
   const takes: Array<{ id: string; take: number }> = [];
   for (const p of candidates) {

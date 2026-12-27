@@ -370,6 +370,8 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
         enrollmentId: enr.辛,
         today: '2026-07-20',
         invoices: [],
+        unbilled: [],
+        keepNote: null,
       }),
     ).toMatchObject({ ok: true, lastDay: '2026-07-20' });
     await withTx(pool!, (db) => runDueWithdrawals(db, '2026-07-21', [ctx.orgId]));
