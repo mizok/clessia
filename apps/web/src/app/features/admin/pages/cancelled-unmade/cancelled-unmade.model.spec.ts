@@ -299,6 +299,81 @@ describe('停課沒補課頁的規則', () => {
     expect(savePlan(groups, state(['曾柏宇'], [['曾柏宇', 1]]), ALL).over).toBe(1);
   });
 
+  // ---- reviewer3 #3573 第一輪突變補的 ----
+  it('沒勾但填過金額的人不存', () => {
+    const plan = savePlan(
+      groups,
+      state(
+        ['曾柏宇'],
+        [
+          ['曾柏宇', 500],
+          ['簡雅婷', 500],
+        ],
+      ),
+      ALL,
+    );
+    expect(plan.rows.map((r) => r.enrollmentId)).toEqual(['曾柏宇']);
+  });
+
+  it('學費不同、或月繳與期繳不同：不併成一組', () => {
+    const one = (enr: string, o: Partial<UnmadeRow> = {}) =>
+      row({ ...S1, enrollmentId: enr, ...o });
+    const tuition = refundGroups([one('a'), one('b')], new Set(['s1']), [
+      money('a'),
+      money('b', { tuition: 2000 }),
+    ]);
+    expect(tuition).toHaveLength(2);
+    const mode = refundGroups([one('a'), one('b', { billingMode: 'period' })], new Set(['s1']), [
+      money('a'),
+      money('b'),
+    ]);
+    expect(mode).toHaveLength(2);
+  });
+
+  it('超過剩下學費的人數算對；送出的應收是應收，不是剩下學費', () => {
+    const plan = savePlan(
+      groups,
+      state(
+        ['方志豪', '曾柏宇'],
+        [
+          ['方志豪', 2700],
+          ['曾柏宇', 500],
+        ],
+      ),
+      ALL,
+    );
+    expect(plan.over).toBe(1);
+    const ok = savePlan(groups, state(['方志豪'], [['方志豪', 300]]), ALL);
+    expect(ok.rows[0]!.expected).toEqual({ total: 3000, netPaid: 1000 });
+  });
+
+  it('同一張帳單兩個班：各配各的學費', () => {
+    const two = [
+      row({ ...S1, enrollmentId: 'a', classId: 'math', invoiceId: 'inv-x' }),
+      row({ ...S1, enrollmentId: 'b', classId: 'eng', className: '國二英文', invoiceId: 'inv-x' }),
+    ];
+    const m = { invoiceId: 'inv-x', left: 1000, total: 3000, netPaid: 3000 };
+    const g = refundGroups(two, new Set(['s1']), [
+      { ...m, enrollmentId: 'a', tuition: 1000 },
+      { ...m, enrollmentId: 'b', tuition: 2000, left: 2000 },
+    ]);
+    const tuitionOf = (enr: string) =>
+      g.flatMap((x) => x.members).find((x) => x.enrollmentId === enr)!.money!.tuition;
+    expect([tuitionOf('a'), tuitionOf('b')]).toEqual([1000, 2000]);
+  });
+
+  it('沒選的那幾堂不出現在退錢頁、不退頁', () => {
+    const only1 = new Set(['s1']);
+    const refundSessions = refundGroups(rows, only1, moneys).flatMap((g) =>
+      g.members.flatMap((x) => x.sessionIds),
+    );
+    expect(new Set(refundSessions)).toEqual(only1);
+    const keepSessions = keepClasses(rows, only1, moneys).flatMap((c) =>
+      c.members.flatMap((x) => x.sessionIds),
+    );
+    expect(new Set(keepSessions)).toEqual(only1);
+  });
+
   it('金額格：空白＝還沒填，0、小數、字＝格式不對', () => {
     expect(parseAmount(' 1,000 ')).toBe(1000);
     expect(parseAmount('')).toBeNull();

@@ -6,7 +6,7 @@ import {
   type UnmadeList,
   type UnmadeRow,
 } from '@core/cancelled-unmade.service';
-import { of, Subject, type Observable } from 'rxjs';
+import { of, Subject, throwError, type Observable } from 'rxjs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { CancelledUnmadePage } from './cancelled-unmade.page';
@@ -51,8 +51,12 @@ const LIST: UnmadeList = {
   ],
 };
 
-function setup(finance: boolean, lists: Array<UnmadeList | Observable<UnmadeList>> = [LIST]) {
-  const decide = vi.fn(() => of({ left: 0 }));
+function setup(
+  finance: boolean,
+  lists: Array<UnmadeList | Observable<UnmadeList>> = [LIST],
+  decideImpl: () => Observable<{ left: number }> = () => of({ left: 0 }),
+) {
+  const decide = vi.fn(decideImpl);
   let n = 0;
   const list = vi.fn(() => {
     const l = lists[Math.min(n++, lists.length - 1)]!;
@@ -84,9 +88,24 @@ function setup(finance: boolean, lists: Array<UnmadeList | Observable<UnmadeList
     i.dispatchEvent(new Event('input'));
     f.detectChanges();
   };
+  /** 某個區塊裡、字以 text 開頭的按鈕 */
+  const inn = (sel: string, text: string) =>
+    [...el.querySelectorAll<HTMLButtonElement>(`${sel} button`)].find((b) =>
+      b.textContent!.trim().startsWith(text),
+    );
+  const box = (sel: string, name: string) =>
+    el.querySelector<HTMLInputElement>(`${sel} input[aria-label="${name}"]`)!;
   /** 點清單那一列（只處理這一堂）→ 選處理方式 */
   const toChoose = () => click(q('[data-testid="unmade-list"] li button:not([role])'));
-  return { f, q, click, button, type, decide, toChoose };
+  /** 退錢頁：整組填 500 */
+  const refundFilled = () => {
+    toChoose();
+    click(q('[data-testid="choose-refund"]'));
+    click(button('填金額'));
+    type('#batch-amount', '500');
+    click(inn('[data-testid="refund-batch"]', '確定'));
+  };
+  return { f, el, q, click, button, inn, box, type, decide, list, toChoose, refundFilled };
 }
 
 describe('CancelledUnmadePage（#3472）', () => {
@@ -222,5 +241,168 @@ describe('CancelledUnmadePage（#3472）', () => {
     after.next({ data: [row({}), two.data[1]!], money: LIST.money! });
     t.f.detectChanges();
     expect(note()).toContain('還有 1 位沒決定');
+  });
+
+  // ---- reviewer3 #3573 第一輪突變補的 ----
+  const ROSTER = '[data-testid="refund-roster"]';
+  const KROSTER = '[data-testid="keep-roster"]';
+  const saveText = (t: ReturnType<typeof setup>) =>
+    t.q('[data-testid="refund-save"]')!.textContent!;
+
+  it('退錢沒寫原因不能存', () => {
+    const t = setup(true);
+    t.refundFilled();
+    const save = t.q('[data-testid="refund-save"]') as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    t.click(save);
+    expect(t.decide).not.toHaveBeenCalled();
+  });
+
+  it('名單按取消：開名單後改的勾選與金額（含裡面的批次）都還原', () => {
+    const t = setup(true);
+    t.refundFilled();
+    t.click(t.inn('[data-testid="refund-group"]', '改'));
+    t.click(t.box(ROSTER, '周子晴'));
+    t.click(t.inn(ROSTER, '批次填金額'));
+    t.type('#batch-amount', '800');
+    t.click(t.inn('[data-testid="refund-batch"]', '寫進名單'));
+    expect(saveText(t)).toContain('共 1 位，少收 800 元');
+    t.click(t.inn(ROSTER, '取消'));
+    expect(saveText(t)).toContain('存好：共 2 位，退 500 元、少收 500 元');
+  });
+
+  it('某位那頁按 Esc 只回名單，名單還開著', () => {
+    const t = setup(true);
+    t.refundFilled();
+    t.click(t.inn('[data-testid="refund-group"]', '改'));
+    t.click(t.inn(ROSTER, '周子晴'));
+    expect(t.q('#member-amount')).not.toBeNull();
+    t.q(ROSTER)!.dispatchEvent(new Event('cancel', { cancelable: true }));
+    t.f.detectChanges();
+    expect(t.q('#member-amount')).toBeNull();
+    expect(t.q(ROSTER)!.hasAttribute('open')).toBe(true);
+    expect(t.inn(ROSTER, '批次填金額')).toBeTruthy();
+  });
+
+  it('某位填超過剩下學費：擋下來、不寫進去', () => {
+    const t = setup(true);
+    t.refundFilled();
+    t.click(t.inn('[data-testid="refund-group"]', '改'));
+    t.click(t.inn(ROSTER, '周子晴'));
+    t.type('#member-amount', '4001');
+    t.click(t.inn(ROSTER, '回名單'));
+    expect(t.q(`${ROSTER} [role="alert"]`)!.textContent).toContain('只剩 4,000 元');
+    expect(t.q('#member-amount')).not.toBeNull();
+  });
+
+  it('名單裡帳單還沒開的人不能勾', () => {
+    const t = setup(true, [
+      {
+        ...LIST,
+        data: [
+          ...LIST.data,
+          row({ enrollmentId: 'e3', studentId: 'st3', studentName: '杜承恩', invoiceId: null }),
+        ],
+      },
+    ]);
+    t.refundFilled();
+    t.click(t.inn('[data-testid="refund-group"]', '改'));
+    expect(t.box(ROSTER, '杜承恩').disabled).toBe(true);
+    expect(t.box(ROSTER, '周子晴').disabled).toBe(false);
+  });
+
+  it('存檔失敗：寫出後端的話，按鈕可以再按', () => {
+    const t = setup(true, [LIST], () =>
+      throwError(() => ({ error: { error: { message: '應收或已繳變了，請重新整理' } } })),
+    );
+    t.refundFilled();
+    t.type('#refund-reason', '颱風停課');
+    t.click(t.q('[data-testid="refund-save"]'));
+    expect(t.q('[data-testid="unmade-refund"] [role="alert"]')).not.toBeNull();
+    expect((t.q('[data-testid="refund-save"]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('讀不到清單要說出來', () => {
+    const t = setup(true, [throwError(() => new Error('boom'))]);
+    expect(t.q('[role="alert"]')!.textContent).toContain('讀不到停課名單');
+  });
+
+  it('存好回清單：勾選清掉；剩幾位只算這次的堂；繼續處理只勾還在清單上的', () => {
+    const three: UnmadeList = {
+      data: [
+        row({}),
+        row({
+          sessionId: 's2',
+          sessionDate: '2026-12-10',
+          date: '2026-12-10',
+          enrollmentId: 'e2',
+          studentId: 'st2',
+          studentName: '曾柏宇',
+          invoiceId: 'i2',
+        }),
+        row({
+          sessionId: 's3',
+          sessionDate: '2026-12-17',
+          date: '2026-12-17',
+          enrollmentId: 'e4',
+          studentId: 'st4',
+          studentName: '方志豪',
+        }),
+      ],
+      money: LIST.money!,
+    };
+    // 存好後 s1 決定完了；s2 還有曾柏宇；s3 不在這次
+    const after: UnmadeList = { data: [three.data[1]!, three.data[2]!], money: LIST.money! };
+    const t = setup(true, [three, after]);
+    t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
+    t.click(t.q('[data-testid="unmade-list"] li:nth-child(2) input[type="checkbox"]'));
+    t.click(t.button('處理勾選的'));
+    t.click(t.q('[data-testid="choose-keep"]'));
+    t.type('#keep-reason', '家長同意看錄影');
+    t.click(t.q('[data-testid="keep-save"]'));
+    const boxes = [
+      ...t.el.querySelectorAll<HTMLInputElement>(
+        '[data-testid="unmade-list"] input[type="checkbox"]',
+      ),
+    ];
+    expect(boxes.every((b) => !b.checked)).toBe(true);
+    expect(t.button('處理勾選的')).toBeUndefined();
+    expect(t.q('[data-testid="unmade-saved"]')!.textContent).toContain('還有 1 位沒決定');
+    t.click(t.button('繼續處理'));
+    t.click(t.q('[data-testid="choose-keep"]'));
+    expect(t.q('[data-testid="unmade-keep"] h2')!.textContent).toContain('1 堂');
+  });
+
+  it('不退：名單按取消還原；一位都沒勾不能確定', () => {
+    const t = setup(true);
+    t.toChoose();
+    t.click(t.q('[data-testid="choose-keep"]'));
+    t.click(t.inn('[data-testid="keep-class"]', '看名單'));
+    t.click(t.box(KROSTER, '周子晴'));
+    t.click(t.inn(KROSTER, '取消'));
+    expect(t.q('[data-testid="keep-save"]')!.textContent).toContain('2 位照收');
+    t.click(t.inn('[data-testid="keep-class"]', '看名單'));
+    t.click(t.inn(KROSTER, '全部取消'));
+    t.click(t.inn(KROSTER, '確定'));
+    expect(t.q(`${KROSTER} [role="alert"]`)!.textContent).toContain('至少要勾一位');
+    expect(t.q(KROSTER)!.hasAttribute('open')).toBe(true);
+  });
+
+  it('不退：篩選外的人不存；存檔失敗要說出來', () => {
+    const t = setup(true, [LIST], () => throwError(() => new Error('boom')));
+    t.toChoose();
+    t.click(t.q('[data-testid="choose-keep"]'));
+    const pay = t.q(
+      '[data-testid="unmade-keep"] select[aria-label="繳費狀況"]',
+    ) as HTMLSelectElement;
+    pay.value = 'paid';
+    pay.dispatchEvent(new Event('change'));
+    t.f.detectChanges();
+    t.type('#keep-reason', '家長同意看錄影');
+    t.click(t.q('[data-testid="keep-save"]'));
+    expect(t.decide).toHaveBeenCalledWith(
+      expect.objectContaining({ rows: [{ enrollmentId: 'e1', sessionIds: ['s1'] }] }),
+    );
+    expect(t.q('[data-testid="unmade-keep"] [role="alert"]')).not.toBeNull();
   });
 });
