@@ -420,22 +420,31 @@ export function notifyRefundRecorded(
   });
 }
 
-/** 撤回後「還要繳」變多才發（#3519）；日期是記退費那天（台北）。去重 `refund_revoked:<退費動作 id>` */
-export function notifyRefundRevoked(
+/**
+ * 撤回或補收後帳單又要繳（#3519 定案）：退過錢的寫「退費已撤回」（記退費那天，台北）；沒退過錢的
+ * （只有少收的撤回、補收）寫「帳單有更正」，不提退費。都不寫金額、都寫孩子名字。
+ * 去重 `refund_revoked:<退費動作 id>`（撤回）／`refund_revoked:<補收明細 id>`（補收）。
+ */
+export function notifyBillOwedAgain(
   supabase: SupabaseClient,
   input: {
     readonly orgId: string;
-    readonly actionId: string;
+    readonly dedupeId: string;
     readonly studentId: string;
-    readonly refundedOn: string;
+    readonly studentName: string;
+    /** 有值＝退過錢的撤回，帶記退費那天 M/D */
+    readonly refundedOn: string | null;
   },
 ): Promise<void> {
+  const tail = '這張帳單還有錢要繳，請看帳單或聯絡分校。';
   return notifyStudentParents(supabase, {
     orgId: input.orgId,
     studentId: input.studentId,
     kind: 'refund_revoked',
-    dedupeKey: `refund_revoked:${input.actionId}`,
-    title: '退費已撤回',
-    body: `${input.refundedOn} 的退費已撤回，這張帳單還有錢要繳，請看帳單或聯絡分校。`,
+    dedupeKey: `refund_revoked:${input.dedupeId}`,
+    title: input.refundedOn ? '退費已撤回' : '帳單有更正',
+    body: input.refundedOn
+      ? `${input.studentName} ${input.refundedOn} 的退費已撤回，${tail}`
+      : `${input.studentName}有一張帳單更正了，還有錢要繳，請看帳單或聯絡分校。`,
   });
 }

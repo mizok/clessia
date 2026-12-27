@@ -16,7 +16,7 @@ import {
   notifyPaymentConfirmed,
   notifyPaymentDismissed,
   notifyRefundRecorded,
-  notifyRefundRevoked,
+  notifyBillOwedAgain,
 } from '../lib/notify-events';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
 import {
@@ -2552,14 +2552,15 @@ app.openapi(
     );
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
     const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
-    // #3519：撤回後這張還要繳的變多才通知（看帳單、不看錢給了沒）
-    if (r.oweMore) {
+    // #3519：欠得更多，而且（這筆退過錢，或撤回前沒欠）才通知
+    if (r.notice) {
       const wu = waitUntilFrom(c);
-      const job = notifyRefundRevoked(supabase, {
+      const job = notifyBillOwedAgain(supabase, {
         orgId,
-        actionId,
+        dedupeId: actionId,
         studentId: invoice.studentId,
-        refundedOn: r.refundedOn,
+        studentName: invoice.studentName ?? '',
+        refundedOn: r.notice === 'refund' ? r.refundedOn : null,
       });
       if (wu) wu(job);
       else await job;
@@ -2672,10 +2673,21 @@ app.openapi(
       waitUntilFrom(c),
     );
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
-    return c.json(
-      { data: toInvoiceResponse(data as unknown as Record<string, unknown>), amount: r.amount },
-      200,
-    );
+    const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
+    // #3519：補收前沒欠、補收後變欠才通知（「帳單有更正」）
+    if (r.notifyItemId) {
+      const wu = waitUntilFrom(c);
+      const job = notifyBillOwedAgain(supabase, {
+        orgId,
+        dedupeId: r.notifyItemId,
+        studentId: invoice.studentId,
+        studentName: invoice.studentName ?? '',
+        refundedOn: null,
+      });
+      if (wu) wu(job);
+      else await job;
+    }
+    return c.json({ data: invoice, amount: r.amount }, 200);
   },
 );
 

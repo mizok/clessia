@@ -217,7 +217,7 @@ describe('PushSettingsComponent', () => {
         '轉帳已收到',
         '轉帳沒有對到',
         '有一筆退費',
-        '退費已撤回',
+        '帳單更正後還要繳錢',
         '班級快結束',
       ]);
       expect(text(el)).not.toContain('站內通知');

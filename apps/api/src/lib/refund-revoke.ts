@@ -117,7 +117,7 @@ export async function revokeRefundInTx(
     today: string;
   },
 ): Promise<
-  | { status: 'done'; oweMore: boolean; refundedOn: string }
+  | { status: 'done'; notice: RevokeNotice; refundedOn: string }
   | { status: 'blocked'; block: RevokeBlock }
 > {
   const { orgId, invoiceId, actionId } = input;
@@ -193,14 +193,22 @@ export async function revokeRefundInTx(
        from public.refund_actions where id = $1`,
     [actionId],
   );
-  return {
-    status: 'done',
-    oweMore: (await owedOn(db, invoiceId)) > owedBefore,
-    refundedOn: day[0]?.d ?? '',
-  };
+  // #3519 定案：欠得更多，而且（這筆退過錢，或撤回前沒欠）才發；本來就欠、這筆又沒退到錢的不發
+  const owedMore = (await owedOn(db, invoiceId)) > owedBefore;
+  const notice: RevokeNotice = !owedMore
+    ? null
+    : a.payment_id
+      ? 'refund'
+      : owedBefore === 0
+        ? 'corrected'
+        : null;
+  return { status: 'done', notice, refundedOn: day[0]?.d ?? '' };
 }
 
-/** 這張還要繳多少（不出負數）：撤回後通知家長看帳單、不看錢給了沒（#3519） */
+/** 撤回後通知家長哪一句：退過錢＝「退費已撤回」、沒退過錢＝「帳單有更正」（#3519） */
+export type RevokeNotice = 'refund' | 'corrected' | null;
+
+/** 這張還要繳多少（不出負數）：撤回、補收後通知家長看帳單、不看錢給了沒（#3519） */
 async function owedOn(db: Queryable, invoiceId: string): Promise<number> {
   const { rows } = (await db.query(
     `select greatest(0,
@@ -232,7 +240,10 @@ export async function rechargeSessionsInTx(
     sessionIds: readonly string[];
     note: string;
   },
-): Promise<{ status: 'done'; amount: number } | { status: 'blocked'; block: RechargeBlock }> {
+): Promise<
+  | { status: 'done'; amount: number; notifyItemId: string | null }
+  | { status: 'blocked'; block: RechargeBlock }
+> {
   const { orgId, invoiceId } = input;
   const inv = await db.query<{ voided_at: string | null }>(
     'select voided_at from public.invoices where id = $1 and org_id = $2 for update',
@@ -264,10 +275,17 @@ export async function rechargeSessionsInTx(
     // 停課退的（x2 #3472）：那期之後又收過款才放行並改停課名單的決定，接線在 #3472 加
     if (w.source === 'class_cancel') return { status: 'blocked', block: 'class-cancel' };
   }
+  const owedBefore = await owedOn(db, invoiceId);
   let amount = 0;
+  const items: string[] = [];
   for (const w of rows) {
     amount += w.amount;
-    await rechargeWaiverInTx(db, { orgId, waiverId: w.id, by: input.userId, note: input.note });
+    items.push(
+      await rechargeWaiverInTx(db, { orgId, waiverId: w.id, by: input.userId, note: input.note }),
+    );
   }
-  return { status: 'done', amount };
+  // #3519：補收前沒欠、補收後變欠才通知家長（一次補幾堂只發一則）；去重用這次的補收明細，
+  // 同一筆退費的幾堂分次補收、付清後再補下一堂還會再發
+  const owed = owedBefore === 0 && (await owedOn(db, invoiceId)) > 0;
+  return { status: 'done', amount, notifyItemId: owed ? items[0]! : null };
 }
