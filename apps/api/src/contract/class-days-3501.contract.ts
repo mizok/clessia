@@ -445,6 +445,9 @@ run('按天折算看班的起訖日（#3501）', () => {
       await q('delete from enrollment_end_snapshots where enrollment_id = $1', [r.id]);
       await bill(r, 3000);
       expect(await settle(r, '01-31')).toMatchObject([{ usedAmount: 3000 }]);
+      expect(await settle(r, '01-20')).toEqual([
+        { used: 20, total: 31, unit: 'day', usedAmount: 1935 },
+      ]);
     });
   });
 
