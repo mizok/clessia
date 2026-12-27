@@ -31,7 +31,9 @@ export function removalMealNotes(meals: readonly RemovalMeal[]): string[] {
     const { invoiceId, campusNames } = group[0]!;
     notes.push(
       `${daysText(group)}的餐留著，${group.length > 1 ? '那幾天' : '那天'}${campusNames.join('、')}還有課。${
-        invoiceId ? '已經開進帳單，要退的話到帳單辦退費。' : '不要的話到「餐費」頁取消。'
+        invoiceId
+          ? '已經開進帳單；到帳單退餐費會把那筆明天起的餐一次全退，不能只退這幾天。'
+          : '不要的話到「餐費」頁取消。'
       }`,
     );
   }
