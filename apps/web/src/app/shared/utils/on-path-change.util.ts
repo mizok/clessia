@@ -1,6 +1,12 @@
-import { inject } from '@angular/core';
+import { DestroyRef, inject, signal, type Signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router } from '@angular/router';
+import {
+  NavigationCancel,
+  NavigationEnd,
+  NavigationError,
+  NavigationStart,
+  Router,
+} from '@angular/router';
 
 const pathOf = (url: string) => url.split(/[?#]/)[0];
 
@@ -22,4 +28,30 @@ export function onPathChange(run: (from: string, to: string) => void): void {
     path = next;
     run(from, next);
   });
+}
+
+/**
+ * 正在換到別頁：導航一開始就 true，換完（或被擋下、出錯）再停 `settleMs` 才 false。
+ * 只改 query 或 # 不算。要在 injection context 呼叫。
+ */
+export function changingPage(settleMs: number): Signal<boolean> {
+  const router = inject(Router);
+  const changing = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  inject(DestroyRef).onDestroy(() => clearTimeout(timer));
+  router.events.pipe(takeUntilDestroyed()).subscribe((e) => {
+    if (e instanceof NavigationStart) {
+      if (pathOf(e.url) === pathOf(router.url)) return;
+      clearTimeout(timer);
+      changing.set(true);
+    } else if (
+      e instanceof NavigationEnd ||
+      e instanceof NavigationCancel ||
+      e instanceof NavigationError
+    ) {
+      clearTimeout(timer);
+      timer = setTimeout(() => changing.set(false), settleMs);
+    }
+  });
+  return changing.asReadonly();
 }
