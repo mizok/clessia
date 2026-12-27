@@ -16,26 +16,14 @@ const TODAY = '2026-10-16';
 const A = 'org-a';
 const B = 'org-b';
 
-/** 一張帳單：學生在 `studentCampus`、明細的班在 `itemCampuses`（null＝餐費，沒有班） */
-const inv = (
-  over: Partial<OverdueCandidate> & {
-    studentCampus?: string;
-    itemCampuses?: Array<string | null>;
-  } = {},
-): OverdueCandidate => {
-  const { studentCampus = 'c1', itemCampuses = ['c1'], ...rest } = over;
-  return {
-    org_id: A,
-    due_date: '2026-10-10',
-    items: [{ amount: 1000 }],
-    payments: [],
-    scope_student: { enrollments: [{ classes: { campus_id: studentCampus } }] },
-    scope_items: itemCampuses.map((c) => ({
-      enrollments: c === null ? null : { classes: { campus_id: c } },
-    })),
-    ...rest,
-  };
-};
+const inv = (over: Partial<OverdueCandidate> = {}): OverdueCandidate => ({
+  org_id: A,
+  campus_id: 'c1',
+  due_date: '2026-10-10',
+  items: [{ amount: 1000 }],
+  payments: [],
+  ...over,
+});
 
 const count = (digests: ReturnType<typeof overdueDigests>, userId: string) => {
   const d = digests.find((x) => x.user_id === userId);
@@ -48,8 +36,7 @@ describe('overdueDigests（逾期張數，照各人的範圍）', () => {
     inv({ payments: [{ kind: 'payment', amount: 500 }] }), // c1 部分繳
     inv({ payments: [{ kind: 'payment', amount: 1000 }] }), // 繳清：不算
     inv({ due_date: TODAY }), // 今天到期：還沒逾期
-    inv({ studentCampus: 'c2', itemCampuses: ['c2', null] }), // c2（含餐費）
-    inv({ studentCampus: 'c1', itemCampuses: ['c1', 'c2'] }), // 跨校：只有兩校都管的人看得到
+    inv({ campus_id: 'c2' }),
     inv({ org_id: B }), // 別的 org
   ];
 
@@ -64,8 +51,9 @@ describe('overdueDigests（逾期張數，照各人的範圍）', () => {
       ],
       TODAY,
     );
-    expect([count(digests, 'all'), count(digests, 'c1'), count(digests, 'c2')]).toEqual([4, 2, 1]);
-    expect(count(digests, 'both')).toBe(4);
+    expect([count(digests, 'all'), count(digests, 'c1'), count(digests, 'c2')]).toEqual([3, 2, 1]);
+    // 各校加起來＝全部
+    expect(count(digests, 'both')).toBe(3);
   });
 
   it('文案與連結；0 張不發', () => {
@@ -100,7 +88,7 @@ describe('overdueDigests（逾期張數，照各人的範圍）', () => {
       ],
       TODAY,
     );
-    expect([count(digests, 'a'), count(digests, 'b')]).toEqual([4, 1]);
+    expect([count(digests, 'a'), count(digests, 'b')]).toEqual([3, 1]);
   });
 });
 

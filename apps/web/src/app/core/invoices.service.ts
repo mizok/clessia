@@ -26,6 +26,36 @@ export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'ad
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
+/** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
+export interface RefundResult {
+  readonly data: Invoice;
+  readonly refund: RefundPlan;
+  readonly actionId: string;
+  readonly paymentId: string | null;
+  readonly receiptNo: number | null;
+}
+
+/** 退費證明（#3505）：全是退費當下存的快照＋收款紀錄 */
+export interface RefundProof {
+  readonly receiptNo: number;
+  readonly lines: readonly string[];
+  readonly handlerName: string;
+  readonly amount: number;
+  readonly method: string;
+  readonly paidAt: string;
+  readonly revokedAt: string | null;
+  readonly invoiceNo: string | null;
+  readonly invoiceVoided: boolean;
+  readonly reissuedAs: string | null;
+  readonly studentName: string;
+  readonly orgName: string;
+  readonly campus: {
+    readonly name: string;
+    readonly address: string | null;
+    readonly phone: string | null;
+  };
+}
+
 /** 管理端家長端同一組字（#2621 C-39，rules/ui-wording「帳單狀態」） */
 export const INVOICE_STATUS_LABELS: Readonly<Record<InvoiceStatus, string>> = {
   unpaid: '待繳',
@@ -195,11 +225,6 @@ export interface Invoice {
    */
   lastContactAt?: string | null;
   /**
-   * #2735 D12：明細有班的分校數，兩間以上＝跨校帳單。列表、依學生分組、單張詳情帶；
-   * 沒帶分校條件時是 null（算不出來）。收款回應沒有這個欄位（undefined）
-   */
-  campusCount?: number | null;
-  /**
    * R5-7：家長「我已轉帳」回報、等櫃檯確認的那一筆（一張同時只有一筆）。列表、依學生分組、單張詳情帶；
    * 只在未繳清的帳單上有。收款回應沒有這個欄位（undefined）。回報不等於收款
    */
@@ -243,8 +268,8 @@ export interface InvoiceQueryParams {
   /** 只吃 uuid；姓名關鍵字用 `search` */
   studentId?: string;
   /**
-   * 只看這間分校的帳單（#1314 DB-campus）。後端跟受限範圍取交集、走帳單的分校判準：
-   * 跨校帳單選哪一校都不見、跨校學生的純餐費單兩校都見 —— 各校加總不等於全部分校
+   * 只看這間分校的帳單（#1314 DB-campus）。後端跟受限範圍取交集；一張帳單只屬於一間分校（#3298），
+   * 各校加總＝全部分校
    */
   campusId?: string;
   /** 學生姓名、任一位家長姓名、或帳單編號（部分比對；#1314 (a)、#1459） */
@@ -332,6 +357,8 @@ export interface CreateInvoiceItemInput {
 
 export interface CreateInvoiceInput {
   studentId: string;
+  /** 算哪間分校（#3298） */
+  campusId?: string;
   issuedAt?: string;
   /** 沒給的話後端用 org 的 `invoice_due_days` 算（預設 14 天） */
   dueDate?: string | null;
@@ -385,13 +412,7 @@ export interface RefundRequest {
  * `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消
  */
 export type RefundSessionState =
-  | 'attended'
-  | 'future'
-  | 'absent'
-  | 'on_leave'
-  | 'open'
-  | 'cancelled'
-  | 'class_ended';
+  'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
 export interface RefundOptions {
   total: number;
@@ -430,6 +451,10 @@ export interface RefundOptions {
     block: string | null;
     /** 退的錢記在作廢的舊單上：撤回只能選「給了，家長要再繳」 */
     moneyOnVoided: boolean;
+    /** 退費證明號碼（退到錢的才有，#3505） */
+    receiptNo: number | null;
+    /** 補印用；撤回選「還沒給」後是 null（不能再印） */
+    paymentId: string | null;
   }>;
 }
 
@@ -591,11 +616,15 @@ export class InvoicesService {
       /** 畫面上看到的應收、已繳：不同就回 409（視窗開著時有人收款或改過帳） */
       expected: { total: number; netPaid: number };
     },
-  ): Observable<{ data: Invoice; refund: RefundPlan }> {
-    return this.http.post<{ data: Invoice; refund: RefundPlan }>(
-      `${this.endpoint}/${id}/refunds`,
-      input,
-    );
+  ): Observable<RefundResult> {
+    return this.http.post<RefundResult>(`${this.endpoint}/${id}/refunds`, input);
+  }
+
+  /** 退費證明要印的內容（退費當下的快照；`id` 是錢所在的舊單或動作搬去的新單都可以，#3505） */
+  refundProof(id: string, paymentId: string): Observable<RefundProof> {
+    return this.http
+      .get<{ data: RefundProof }>(`${this.endpoint}/${id}/refund-proofs/${paymentId}`)
+      .pipe(map((r) => r.data));
   }
 
   /** 撤回最近一筆退費；`moneyReturned`＝錢已經給家長了（退費留著、家長要再繳） */

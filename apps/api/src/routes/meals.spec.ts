@@ -55,11 +55,21 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
             resolve({
               data:
                 table === 'meal_records'
-                  ? settled.map((id) => ({ student_id: id }))
+                  ? settled.map((id) => ({
+                      student_id: id,
+                      ordered: true,
+                      invoice_item_id: 'item',
+                    }))
                   : // #966 B4：寫入前驗學生屬於本 org —— 兩個學生都在
                     table === 'students'
                     ? [{ id: STUDENT_A }, { id: STUDENT_B }]
-                    : [],
+                    : table === 'enrollments'
+                      ? // 當天有課的班：這批算哪間分校看它（#3298）
+                        [STUDENT_A, STUDENT_B].map((student_id) => ({
+                          student_id,
+                          classes: { campus_id: 'c1', sessions: [{ start_time: '18:00' }] },
+                        }))
+                      : [],
               error: null,
             }),
         });
@@ -123,6 +133,18 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
         action: 'meal_record.batch_upsert',
         details: expect.objectContaining({ date: '2026-09-30', updated: 2 }),
       }),
+    ]);
+  });
+
+  // #3459：收班、停課取消的餐記著是哪一批；行政手動改過（含訂回）就清掉，之後重開不會把它當成收班取消的
+  it('手動寫入一律清掉 cancelled_batch_id', async () => {
+    const inserts: Array<{ table: string; rows: unknown }> = [];
+    await batch(inserts, { date: '2026-09-30', rows: [{ studentId: STUDENT_A, ordered: true }] });
+    const upserted = inserts.find((i) => i.table === 'meal_records#upsert')?.rows as Array<
+      Record<string, unknown>
+    >;
+    expect(upserted).toEqual([
+      expect.objectContaining({ ordered: true, cancelled_batch_id: null }),
     ]);
   });
 

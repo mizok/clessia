@@ -42,6 +42,7 @@ const preview = (over: Partial<BillingRunPreview> = {}): BillingRunPreview => ({
   endingClasses: [],
   unscheduledClasses: [],
   skipped: [],
+  invoices: over.students ?? 0,
   ...over,
 });
 const result: BillingRunResult = {

@@ -1323,6 +1323,7 @@ const SUSPEND_FORBIDDEN = {
 const WITHDRAWAL_MESSAGE: Record<SettlementError | 'stale' | 'negative', string> = {
   'not-found': '找不到這筆報名',
   closed: '這筆報名已經退班或作廢了，請重新整理',
+  'class-ended': '這個班已經提前結束了。要少收或退錢，請到這位學生的帳單按「退費」',
   'before-start': '這筆報名還沒上過課，退班日會早於報名日。請改用「移除」',
   'too-early': '最後上課日不能早於最後一次出席的那天',
   'too-late': '最後上課日不能晚於這班的結束日',
