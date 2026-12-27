@@ -1,4 +1,13 @@
-import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { DOCUMENT, Location } from '@angular/common';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -8,6 +17,7 @@ import { FlowFieldComponent } from '@shared/components/flow-field/flow-field.com
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
 import { enterOverlay } from '@shared/utils/overlay-enter.util';
+import { onPathChange } from '@shared/utils/on-path-change.util';
 import { PublicFormsService } from './pages/application-form/public-forms.service';
 import { AuthProvidersService } from '@core/auth-providers.service';
 import { LoginButtonsComponent } from './pages/login/login-buttons.component';
@@ -41,6 +51,7 @@ const FORM_FRAGMENT = 'form';
 export class PublicShellComponent {
   private readonly router = inject(Router);
   private readonly location = inject(Location);
+  private readonly content = viewChild.required<ElementRef<HTMLElement>>('content');
   protected readonly publicRoutes = RoutesCatalog.values.filter((r) => !r.role && r.showInMenu);
   protected readonly formFragment = FORM_FRAGMENT;
   protected readonly loginPath = RoutesCatalog.PUBLIC_LOGIN.absolutePath;
@@ -168,6 +179,7 @@ export class PublicShellComponent {
   protected readonly pushedState = { publicForm: true };
 
   constructor() {
+    onPathChange(() => (this.content().nativeElement.scrollTop = 0));
     const forms = inject(PublicFormsService);
     forms.org().then(
       ({ name }) => this.orgName.set(name),

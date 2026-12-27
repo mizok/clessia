@@ -300,9 +300,8 @@ export class TabSwipeDirective {
       viewTransitionName: 'none',
     });
     const cached = this.tabs.peek(item.route);
-    layer.append(cached?.host ?? skeletonCard(item.label));
+    layer.append(cached ?? skeletonCard(item.label));
     (this.host.parentElement ?? document.body).append(layer);
-    if (cached) layer.scrollTop = cached.scrollTop;
     // 快取頁的停靠列：預覽層還沒 transform 時它還黏在畫面上，這時量、釘在層裡，跟著層一起滑
     this.layerPins = pinDocks(layer, { top: box.top, left: box.left });
     this.layer = layer;

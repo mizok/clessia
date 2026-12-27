@@ -1,4 +1,5 @@
 import { signal } from '@angular/core';
+import { LIST_RETURN } from '@core/list-return.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
@@ -113,6 +114,16 @@ describe('ClassDetailPage', () => {
     component = fixture.componentInstance;
     fixture.detectChanges();
     await fixture.whenStable();
+  });
+
+  // #3551：選單的同一個網址不帶記號，才分得出是返回
+  it('上方的返回連結帶「返回」記號', () => {
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLAnchorElement>('a[href="/admin/courses"]')!
+      .click();
+    expect(nav.mock.calls[0][0].toString()).toBe('/admin/courses');
+    expect(nav.mock.calls[0][1]?.info).toBe(LIST_RETURN);
   });
 
   it('上課時段結束了沒看台灣的今天，不看裝置日期（R34，#3371）', () => {

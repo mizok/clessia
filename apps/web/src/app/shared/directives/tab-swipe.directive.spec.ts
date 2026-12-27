@@ -286,12 +286,22 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
 
     it('鄰居有快取：預覽層放的是那個 instance 的 host element（同一個節點，不複製）', () => {
       const cached = document.createElement('app-students-page');
-      tabs.peek.mockImplementation((path: string) =>
-        path === '/admin/students' ? { host: cached, scrollTop: 120 } : null,
-      );
+      tabs.peek.mockImplementation((path: string) => (path === '/admin/students' ? cached : null));
       ptr('pointerdown', q('row'), 300, 300);
       ptr('pointermove', q('row'), 200, 300);
       expect(layer()!.firstElementChild).toBe(cached);
+      // 從最上面露出來（#3551）
+      expect(layer()!.scrollTop).toBe(0);
+    });
+
+    it('滑一半放回來：原頁捲到的位置不變（#3551）', async () => {
+      main().scrollTop = 400;
+      ptr('pointerdown', q('row'), 300, 300);
+      ptr('pointermove', q('row'), 270, 300);
+      expect(main().scrollTop).toBe(400);
+      ptr('pointerup', q('row'), 270, 300, 'touch', 0);
+      await finish();
+      expect(main().scrollTop).toBe(400);
     });
 
     it('鄰居沒去過：骨架卡（頁名＋三條骨架列）', () => {
@@ -345,7 +355,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
 
     it('commit：滑到底才導航，info 帶方向與 VT skip 記號；導航當下快取 host 仍在預覽層（不先拿出來）', async () => {
       const cached = document.createElement('app-students-page');
-      tabs.peek.mockReturnValue({ host: cached, scrollTop: 0 });
+      tabs.peek.mockReturnValue(cached);
       let inLayerAtNav: boolean | null = null;
       router.navigateByUrl.mockImplementation(() => {
         inLayerAtNav = layer()?.contains(cached) ?? false;
@@ -706,7 +716,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       it('預覽層裡快取頁的：釘在層裡、跟著層滑（畫面 y 不變、x 隨層）；接回後還原', async () => {
         const cached = document.createElement('app-students-page');
         const dock = addDock(cached);
-        tabs.peek.mockReturnValue({ host: cached, scrollTop: 0 });
+        tabs.peek.mockReturnValue(cached);
         const before = {
           attr: dock.getAttribute('style'),
           position: dock.style.position,
@@ -731,9 +741,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       it('預覽層換方向（快取頁被拿出層）：它的停靠列當下就還原', () => {
         const cached = document.createElement('app-students-page');
         const dock = addDock(cached);
-        tabs.peek.mockImplementation((r: string) =>
-          r === '/admin/students' ? { host: cached, scrollTop: 0 } : null,
-        );
+        tabs.peek.mockImplementation((r: string) => (r === '/admin/students' ? cached : null));
         router.url = '/admin/sessions';
         ptr('pointerdown', q('row'), 200, 300);
         ptr('pointermove', q('row'), 260, 300); // 往右：上一頁＝學生

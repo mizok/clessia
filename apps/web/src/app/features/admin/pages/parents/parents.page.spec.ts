@@ -6,10 +6,11 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 
+import { ListReturnService } from '@core/list-return.service';
 import { ParentsService, type ParentListResponse } from '@core/parents.service';
 import { AuthService } from '@core/auth.service';
 
-import { signal } from '@angular/core';
+import { signal, type WritableSignal } from '@angular/core';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
@@ -116,6 +117,27 @@ describe('ParentsPage', () => {
       showInMenu: true,
     });
     fixture.detectChanges();
+  });
+
+  const READY = [
+    ['loading', false],
+    ['loadFailed', false],
+  ] as const;
+  // #3551：按返回回到名單，資料畫好才捲回離開時的位置
+  it.each([
+    ['loading', true],
+    ['loadFailed', true],
+  ] as const)('接回原位：%s 是 %s 時還不捲，等它好了才捲', (flag, notReady) => {
+    const page = component as unknown as Record<string, WritableSignal<boolean>>;
+    for (const [name, value] of READY) page[name].set(value);
+    page[flag].set(notReady);
+    const lists = TestBed.inject(ListReturnService);
+    lists.apply(document.createElement('main'), 400);
+    fixture.detectChanges();
+    expect(lists.pending()).not.toBeNull();
+    page[flag].set(!notReady);
+    fixture.detectChanges();
+    expect(lists.pending()).toBeNull();
   });
 
   // #2920：人員那邊的「也是家長」連過來帶 ?open=<id>：直接打開那一位的詳情，打開後把參數拿掉
