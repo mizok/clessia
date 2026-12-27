@@ -1392,8 +1392,8 @@ app.openapi(
       409: {
         description:
           '停用開班中的班、結束日改早或補填：走 `POST /{id}/end`；結束日剛被別人改過（`CLASS_CHANGED`）（#3522）',
-          content: { 'application/json': { schema: ErrorSchema } },
-        },
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: {
         description: '讀不到上課紀錄',
         content: { 'application/json': { schema: ErrorSchema } },
