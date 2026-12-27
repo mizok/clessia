@@ -98,8 +98,8 @@ function realisticErrors(db: Db, opts: { failCampusRead?: boolean } = {}) {
     if (t !== 'classes') return q;
     const select = (q['select'] as (...a: unknown[]) => Record<string, unknown>).bind(q);
     q['select'] = (cols: string, ...rest: unknown[]) => {
-      // `id, campus_id`：batch-set-active 改走 pool 交易後（#2230 ①），替身 pool 翻成這條 select
-      if (opts.failCampusRead && (cols === 'campus_id' || cols === 'id, campus_id')) {
+      // `id, campus_id, …`：batch-set-active 改走 pool 交易後（#2230 ①），替身 pool 翻成這條 select
+      if (opts.failCampusRead && (cols === 'campus_id' || cols.startsWith('id, campus_id'))) {
         return failing({ data: null, error: { message: 'boom' } }) as Record<string, unknown>;
       }
       const chain = select(cols, ...rest);

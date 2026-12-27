@@ -496,7 +496,7 @@ export class DirectEnrollDialogComponent {
     if (missing.length) return `還沒填：${missing.join('、')}`;
     if (this.fromError()) return '生效起不能晚於班級結束日';
     if (this.to() && this.to() < this.from()) return '生效迄不能早於生效起';
-    return this.result().noPeriod;
+    return this.result().tooEarly ?? this.result().noPeriod;
   });
 
   constructor() {

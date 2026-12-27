@@ -48,8 +48,18 @@ export interface ClassEndInput {
   readonly now: string;
   /** 停用：今天還沒開始的課也取消 */
   readonly deactivate: boolean;
-  /** 一次停用好幾班（#3454）：整批的班、還沒輪到的班。單班不給 */
-  readonly batch?: { readonly ids: readonly string[]; readonly later: readonly string[] };
+  /** 一次結束好幾班（#3454、#3463）：整批的班，各自的結束日。單班不給 */
+  readonly batch?: readonly ClassEndBatchItem[];
+}
+
+interface ClassEndItem {
+  readonly classId: string;
+  readonly endDate: string;
+  readonly deactivate: boolean;
+}
+interface ClassEndBatchItem extends ClassEndItem {
+  /** 還沒輪到 */
+  readonly later: boolean;
 }
 
 export interface ClassEndPreview {
@@ -145,7 +155,7 @@ async function resolveEnd(
 
 const nextDay = (d: string) => addDaysToDateString(d, 1);
 
-/** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用、$7 同一批停的班、$8 其中還沒輪到的 */
+/** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用、$7 同一批的班、$8 每班的日子（`BATCH`） */
 const params = (i: ClassEndInput) => [
   i.orgId,
   i.classId,
@@ -153,18 +163,29 @@ const params = (i: ClassEndInput) => [
   i.today,
   i.now,
   i.deactivate,
-  [...(i.batch?.ids ?? [i.classId])],
-  [...(i.batch?.later ?? [])],
+  (i.batch ?? [i]).map((b) => b.classId),
+  JSON.stringify(
+    (i.batch ?? [{ ...i, later: false }]).map((b) => ({
+      id: b.classId,
+      end_date: b.endDate,
+      // 停用：今天起的試聽都不算；改結束日：那天以前的課照上
+      last_day: b.deactivate ? addDaysToDateString(i.today, -1) : b.endDate,
+      later: b.later,
+    })),
+  ),
 ];
+
+const BATCH = `jsonb_to_recordset($8::jsonb) as b(id uuid, end_date date, last_day date, later boolean)`;
 
 /** 已繳餐費那行的附註（#3468）：人可能還會來吃，財務先確認再退 */
 export const ELSEWHERE_NOTE = '（有幾天別校還有課）';
 
-/** 這班整個不上了：自己的課不算；排在同一批要停的班的試聽也不算，不管輪到了沒 */
+/** 這班整個不上了：自己的課不算；同一批的班在各自結束日之後的試聽也不算，不管輪到了沒 */
 const LEAVING = {
   leaving: 'e.class_id = $2::uuid',
   leavingStillComes: 'false',
-  trialCounts: 's.class_id <> all($7::uuid[])',
+  trialCounts: `not exists (select 1 from ${BATCH}
+         where b.id = s.class_id and s.session_date > b.last_day)`,
 };
 
 /** 「要離開的那校」＝這批裡他報過的班的分校（單班就是那一校）。外層要有 `m`（餐） */
@@ -209,10 +230,11 @@ const BASE = `
        -- 一次停好幾班（#3468）：一份餐只在這位學生輪到的最後一班處理，那時其他班都停了；
        -- 否則同一份會這班問、那班自動取消，已繳的也列兩次，而且隨班的順序變
        and not exists (
-         select 1 from public.enrollments le
-          where le.org_id = $1::uuid and le.class_id = any($8::uuid[]) and le.student_id = m.student_id
+         select 1 from public.enrollments le join ${BATCH} on b.later and b.id = le.class_id
+          where le.org_id = $1::uuid and le.student_id = m.student_id
             and le.status in ('active', 'pending_payment', 'suspended', 'withdrawal')
-            and (le.effective_to is null or le.effective_to > $4::date))
+            -- 看那班自己的結束日：那時已經不在那班名單上的，那班不會處理他的餐
+            and (le.effective_to is null or le.effective_to > b.end_date))
        and not ${hasOtherClassSql({ ...LEAVING, leavingCampuses: LEAVING_CAMPUSES })}
   ),
   -- 只有今天之後的：結束日在過去時，結束日到今天之間已經吃過的餐照收（計畫席 12-26）
@@ -724,7 +746,7 @@ export type BatchClassEndResult =
 
 /** 預覽跑完要丟掉的那一份：靠丟例外讓 `withTx` ROLLBACK */
 class PreviewRollback extends Error {
-  constructor(readonly result: BatchClassEndResult) {
+  constructor(readonly result: unknown) {
     super('class end preview');
   }
 }
@@ -733,67 +755,99 @@ class PreviewRollback extends Error {
 const isLockBusy = (err: unknown): boolean =>
   ['55P03', '40P01'].includes(String((err as { code?: unknown } | null)?.code));
 
+type BatchContext = Omit<ClassEndInput, 'classId' | 'endDate' | 'deactivate' | 'batch'> & {
+  readonly userId: string;
+  readonly batchId: string;
+  readonly actorName: string | null;
+  /** 行政勾了要取消的餐（今天的、別校還有課的）：每班都帶同一份，輪到處理那份的那班才取消 */
+  readonly cancelMealIds?: readonly string[];
+};
+
 /**
- * 一次停用好幾班（#3454）：一個交易，依 id 順序鎖班、逐班跑 `applyClassEnd`，一班失敗整批不動。
- *
- * - **逐班而不是一次算完**：學生同時上這次要停的兩班時，餐等到他的最後一班才處理（`batch.later`），
- *   那時「那天沒有別的課」才成立；要不要問行政也用那時的狀態，不隨班的順序變（#3468）
- * - **預覽（`preview`）＝同一段跑完再 ROLLBACK**：數字就是按下去的結果，不另寫一份條件。鎖等不到就回 busy，
- *   不排在正在執行的人後面。通知與稽核在路由、只有真的執行才發
- * - 範圍在交易裡比（同 `class-batch-active.ts`）：有一班不在本機構整批 not-found，不在分校範圍整批 forbidden
+ * 結束好幾班的那個交易（#3454、#3463）。**預覽（`preview`）＝同一段跑完再 ROLLBACK**：數字就是按下去的結果，
+ * 不另寫一份條件。鎖等不到就回 busy，不排在正在執行的人後面。通知與稽核在路由、只有真的執行才發。
  */
-export async function endClasses(
+export async function runClassEnds<R extends { readonly status: string }>(
   pool: Pool,
-  input: Omit<ClassEndInput, 'classId' | 'endDate' | 'deactivate'> & {
-    readonly classIds: readonly string[];
-    readonly campusScope: readonly string[] | null;
-    readonly userId: string;
-    readonly batchId: string;
-    readonly actorName: string | null;
-    /** 行政勾了要取消的餐（今天的、別校還有課的）：每班都帶同一份，輪到處理那份的那班才取消 */
-    readonly cancelMealIds?: readonly string[];
-  },
-  { preview }: { readonly preview: boolean },
-): Promise<BatchClassEndResult> {
-  const { classIds, campusScope: scope, ...rest } = input;
-  const ids = [...new Set(classIds)];
+  preview: boolean,
+  fn: (db: Queryable) => Promise<R>,
+): Promise<R | { readonly status: 'busy' }> {
   try {
-    return await withTx<BatchClassEndResult>(pool, async (db) => {
+    return await withTx(pool, async (db) => {
       if (preview) await db.query("set local lock_timeout = '2s'");
-      const { rows } = await db.query(
-        `select id, campus_id from public.classes
-          where org_id = $1::uuid and id = any($2::uuid[]) order by id for update`,
-        [input.orgId, ids],
-      );
-      const found = rows as Array<{ id: string; campus_id: string | null }>;
-      if (found.length !== ids.length) return { status: 'not-found' };
-      if (scope && found.some((r) => !r.campus_id || !scope.includes(r.campus_id))) {
-        return { status: 'forbidden' };
-      }
-      const classes: ClassEndDone[] = [];
-      const order = found.map((r) => r.id);
-      for (const [i, classId] of order.entries()) {
-        const done = await applyClassEnd(db, {
-          ...rest,
-          classId,
-          batch: { ids: order, later: order.slice(i + 1) },
-          endDate: input.today,
-          deactivate: true,
-          reason: '班級停用',
-        });
-        // 班剛剛鎖住、停用也不會「太晚」；真的發生要丟例外整批退回，不能 return（會 COMMIT 前面幾班）
-        if (typeof done === 'string') throw new Error(`class ${classId}: ${done}`);
-        classes.push({ classId, ...done });
-      }
-      const result: BatchClassEndResult = { status: 'done', classes };
+      const result = await fn(db);
       if (preview) throw new PreviewRollback(result);
       return result;
     });
   } catch (err) {
-    if (err instanceof PreviewRollback) return err.result;
+    if (err instanceof PreviewRollback) return err.result as R;
     if (isLockBusy(err)) return { status: 'busy' };
     throw err;
   }
+}
+
+/**
+ * 逐班跑 `applyClassEnd`（呼叫端已經照 id 順序鎖好班）。不能一次算完：學生同時上這次的兩班時，餐等到他的最後一班
+ * 才處理（`later`），那時「那天沒有別的課」才成立；要不要問行政也用那時的狀態，不隨班的順序變（#3468）。
+ * **結束日晚的先做**（#3463）：最後處理那份餐的是最早結束的班，兩班結束日之間的餐才收得到。
+ */
+export async function endEach(
+  db: Queryable,
+  ctx: BatchContext,
+  items: readonly (ClassEndItem & { readonly reason: string })[],
+): Promise<ClassEndDone[]> {
+  const order = [...items].sort((a, b) => b.endDate.localeCompare(a.endDate));
+  const classes: ClassEndDone[] = [];
+  for (const [i, item] of order.entries()) {
+    const done = await applyClassEnd(db, {
+      ...ctx,
+      ...item,
+      batch: order.map((x, j) => ({ ...x, later: j > i })),
+    });
+    // 班剛剛鎖住、日期也比過了；真的發生要丟例外整批退回，不能 return（會 COMMIT 前面幾班）
+    if (typeof done === 'string') throw new Error(`class ${item.classId}: ${done}`);
+    classes.push({ classId: item.classId, ...done });
+  }
+  return classes;
+}
+
+/**
+ * 一次停用好幾班（#3454）：一個交易，一班失敗整批不動。範圍在交易裡比（同 `class-batch-active.ts`）：
+ * 有一班不在本機構整批 not-found，不在分校範圍整批 forbidden。
+ */
+export async function endClasses(
+  pool: Pool,
+  input: BatchContext & {
+    readonly classIds: readonly string[];
+    readonly campusScope: readonly string[] | null;
+  },
+  { preview }: { readonly preview: boolean },
+): Promise<BatchClassEndResult> {
+  const { classIds, campusScope: scope, ...ctx } = input;
+  const ids = [...new Set(classIds)];
+  return runClassEnds<BatchClassEndResult>(pool, preview, async (db) => {
+    const { rows } = await db.query(
+      `select id, campus_id from public.classes
+        where org_id = $1::uuid and id = any($2::uuid[]) order by id for update`,
+      [input.orgId, ids],
+    );
+    const found = rows as Array<{ id: string; campus_id: string | null }>;
+    if (found.length !== ids.length) return { status: 'not-found' };
+    if (scope && found.some((r) => !r.campus_id || !scope.includes(r.campus_id))) {
+      return { status: 'forbidden' };
+    }
+    const classes = await endEach(
+      db,
+      ctx,
+      found.map((r) => ({
+        classId: r.id,
+        endDate: input.today,
+        deactivate: true,
+        reason: '班級停用',
+      })),
+    );
+    return { status: 'done', classes };
+  });
 }
 
 /**

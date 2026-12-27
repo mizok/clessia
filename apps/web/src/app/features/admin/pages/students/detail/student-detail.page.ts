@@ -1,5 +1,6 @@
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
+import { LIST_RETURN } from '@core/list-return.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { Component, OnInit, inject, signal, computed, DestroyRef, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -189,6 +190,7 @@ export class StudentDetailPage implements OnInit {
   readonly student = signal<StudentDetail | null>(null);
 
   protected readonly studentsLink = RoutesCatalog.ADMIN_STUDENTS.absolutePath;
+  protected readonly listReturn = LIST_RETURN;
 
   /** 色面上那一行聯絡人：標了主要聯絡人的那位，沒標就第一位 */
   protected readonly primaryParent = computed(() => {
@@ -391,7 +393,7 @@ export class StudentDetailPage implements OnInit {
   }
 
   protected goBack(): void {
-    this.router.navigate([RoutesCatalog.ADMIN_STUDENTS.absolutePath]);
+    this.router.navigate([this.studentsLink], { info: LIST_RETURN });
   }
 
   protected openEditDialog(): void {
