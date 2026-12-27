@@ -188,9 +188,10 @@ export async function invoiceSessions(
     if (waiver && waiver.amount > 0) return 'waived';
     if (waiver?.recharged) return 'recharged';
     if (waiver) return 'kept';
-    if (state === 'cancelled') return 'class_cancel';
     if (state === 'class_ended') return null;
+    // 在停課前面：扣過的堂停課名單不列，不能叫人去那裡改
     if (t.deducted?.includes(id)) return 'deducted';
+    if (state === 'cancelled') return 'class_cancel';
     const miss = misses.get(id);
     if (!miss) return null;
     return miss.toAsk ? 'suspended' : 'handled';

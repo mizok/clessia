@@ -1698,6 +1698,33 @@ run('恢復停權（#3455）', () => {
         );
       });
 
+      it('退費清單那堂寫開帳時已扣、不叫人去停課名單，仍不能勾；改高重開（沒扣）才寫到停課名單改', async () => {
+        const { e, first, student } = await onlyFirst();
+        await cancelSession(first[4]!);
+        await suspend(e);
+        expect((await resume(e, [], 1500)).status).toBe(200);
+        const [inv] = await billsIn(e, fx.p1);
+        expect(await marks(inv!.id, e)).toEqual({
+          marked: all('deducted'),
+          on: [],
+          locked: [MISSED[0]],
+        });
+        await addPending(inv!.id, student);
+        const [item] = await q<{ id: string }>(
+          "select id from invoice_items where invoice_id = $1 and enrollment_id = $2 and type = 'tuition'",
+          [inv!.id, e],
+        );
+        await voidIt(inv!.id, {
+          pending: { kind: 'reopen', amounts: [{ itemId: item!.id, amount: 3000 }] },
+        });
+        const [high] = await billsIn(e, fx.p1);
+        expect(await marks(high!.id, e)).toEqual({
+          marked: { ...all('handled'), [MISSED[0]!]: 'class_cancel' },
+          on: [],
+          locked: [MISSED[0]],
+        });
+      });
+
       it('停權前照原價開的、沒扣過：照列', async () => {
         const { e, klass, first } = await onlyFirst();
         const inv = await bill(e, fx.p1);
