@@ -389,8 +389,9 @@ run('正常上到結束日自動結束（#3476）', () => {
       [ctx.orgId, klass],
     );
     const meal = await one(
-      `insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, '2026-02-03', 80)`,
-      [ctx.orgId, kid],
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+       values ($1, $2, $3, '2026-02-03', 80)`,
+      [ctx.orgId, fx.campus, kid],
     );
     const opts = { today: NEXT, batchSize: 10, push: null, orgIds: [ctx.orgId] };
     await runPush(pool!, { ...opts, sendOnly: true });
@@ -496,8 +497,9 @@ run('正常上到結束日自動結束（#3476）', () => {
     );
     const ended = async (e: string) => {
       const invoice = await one(
-        'insert into invoices (org_id, student_id) select org_id, student_id from enrollments where id = $1',
-        [e],
+        `insert into invoices (org_id, campus_id, student_id)
+         select org_id, $2, student_id from enrollments where id = $1`,
+        [e, fx.campus],
       );
       await q(
         `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
