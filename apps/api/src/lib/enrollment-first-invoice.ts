@@ -68,13 +68,32 @@ export interface NoBillingPeriod {
   readonly calendarName: string | null;
 }
 
+const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
+
+/**
+ * 生效起～生效迄裡沒有課：填錯日期，不是免收，寫了原因也不收（#3531）。沒問題回 null，否則回要給人看的那句。
+ * 直接報名與試算共用。不放 `priceFirstItem`：待繳費改計費方式也用它，排定開課前退班的人改不了。
+ */
+export async function endsTooEarly(
+  db: Pick<PoolClient, 'query'>,
+  input: Pick<FirstInvoiceInput, 'orgId' | 'classId' | 'effectiveFrom' | 'effectiveTo'>,
+): Promise<string | null> {
+  const { orgId, classId, effectiveFrom: from, effectiveTo: to } = input;
+  if (to === null) return null;
+  if (to < from) return '生效迄不能早於生效起';
+  const opensOn = (await classDays(db, { orgId, classIds: [classId] })).get(classId)?.opensOn;
+  return opensOn && to < opensOn
+    ? `生效迄 ${monthDay(to)} 早於開課日 ${monthDay(opensOn)}，這段期間沒有課，請改生效迄`
+    : null;
+}
+
 /** 說得出哪個期制要建包含哪天的期。`then`＝建好之後要做什麼 */
 export function noBillingPeriodMessage(
   r: NoBillingPeriod,
   canOpenPeriods: boolean,
   then = '再報名',
 ): string {
-  const day = `${Number(r.day.slice(5, 7))}/${Number(r.day.slice(8))}`;
+  const day = monthDay(r.day);
   const calendar = r.calendarName ? `「${r.calendarName}」` : '這個方案的期制';
   return `${r.beforeOpening ? `這班 ${day} 開課，` : ''}${calendar}還沒有包含 ${day} 的收費期間。${
     canOpenPeriods ? '請先建立' : '請有財務管理權限的人先建立'
@@ -338,6 +357,7 @@ export type DirectEnrollInvoiceOutcome =
   | { readonly status: 'class-ended'; readonly endDate: string }
   | { readonly status: 'class-inactive' }
   | { readonly status: 'over-quota'; readonly quota: number; readonly currentActive: number }
+  | { readonly status: 'ends-too-early'; readonly message: string }
   | FirstInvoiceOutcome;
 
 /**
@@ -364,6 +384,8 @@ export async function directEnrollWithFirstInvoice(
     if (seats.status === 'over-quota') {
       return { status: 'over-quota', quota: seats.quota, currentActive: seats.currentActive };
     }
+    const message = await endsTooEarly(db, input);
+    if (message) return { status: 'ends-too-early', message };
     return enrollWithFirstInvoice(db, input);
   });
 }

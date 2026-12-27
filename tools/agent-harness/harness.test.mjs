@@ -26,7 +26,7 @@ import { blankComments } from './lib/comments.mjs';
 import { inlineCarriers } from './lib/inline-carriers.mjs';
 import { recordScope, collectedScopes, diffScopes } from './lib/scan-scope.mjs';
 import { preflightVerdict } from './lib/preflight-verdict.mjs';
-import { extractScriptUrls, resolveBaseUrl, summarize } from './lib/smoke-probes.mjs';
+import { extractScriptUrls, probeChunks, resolveBaseUrl, summarize } from './lib/smoke-probes.mjs';
 import { definedClasses, unstyledInteractive } from './lib/orphan-class.mjs';
 import { guardedParamNames, unguardedCampusParams } from './lib/campus-param-guard.mjs';
 import {
@@ -530,6 +530,51 @@ test('smoke：看不懂的 src 會被當成相對路徑，不是被跳過', () =
   assert.equal(urls.length, 2);
   assert.ok(urls.includes('https://x.test/good.js'));
   assert.ok(urls.some((u) => u.startsWith('https://x.test/ht%20tp')));
+});
+
+/** #3515：剛換版時節點可能還給舊首頁，舊 chunk 已經 404。`homes`＝每次抓首頁拿到的（最後一個一直重複） */
+function chunkSite(homes, live, { missing = 404 } = {}) {
+  const log = { homes: 0, waits: [] };
+  const get = async (url) => {
+    const reply = (status, type, body = '') => ({
+      res: { status, headers: new Headers({ 'content-type': type }) },
+      body,
+    });
+    if (url === 'https://x.test') {
+      const js = homes[Math.min(log.homes++, homes.length - 1)];
+      return reply(200, 'text/html', `<script src="/${js}"></script>`);
+    }
+    return url === `https://x.test/${live}`
+      ? reply(200, 'application/javascript')
+      : reply(missing, 'text/html');
+  };
+  const wait = async (ms) => void log.waits.push(ms);
+  return { log, run: () => probeChunks({ get, base: 'https://x.test', wait }) };
+}
+
+test('smoke：首頁與 chunk 一致，一次就過、不等', async () => {
+  const site = chunkSite(['main-new.js'], 'main-new.js');
+  assert.equal(await site.run(), null);
+  assert.deepEqual(site.log, { homes: 1, waits: [] });
+});
+
+test('smoke：先拿到舊首頁（chunk 404），重抓拿到新首頁就過（#3515）', async () => {
+  const site = chunkSite(['main-old.js', 'main-old.js', 'main-new.js'], 'main-new.js');
+  assert.equal(await site.run(), null);
+  assert.deepEqual(site.log, { homes: 3, waits: [10_000, 10_000] });
+});
+
+test('smoke：chunk 真的不在，試到上限仍然紅，寫試了幾次', async () => {
+  const site = chunkSite(['main-new.js'], 'main-gone.js');
+  assert.equal(await site.run(), 'https://x.test/main-new.js → HTTP 404（重抓首頁共試了 12 次）');
+  assert.equal(site.log.homes, 12);
+  assert.equal(site.log.waits.length, 11);
+});
+
+test('smoke：不是 404 的壞法不重試，馬上紅', async () => {
+  const site = chunkSite(['main-new.js'], 'main-gone.js', { missing: 500 });
+  assert.equal(await site.run(), 'https://x.test/main-new.js → HTTP 500');
+  assert.equal(site.log.homes, 1);
 });
 
 test('smoke：全過就是 ok，一支壞掉就整體不 ok', () => {
