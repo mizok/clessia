@@ -99,6 +99,7 @@ Playwright（獨立瀏覽器 context，不碰共用的 Chrome session），admin
 | 空間移動 | `--motion-pane`                    | 320        | 公開頁手機的兩面切換、報名表步驟                                       |
 | 空間移動 | `--motion-drawer-enter`／`-exit`   | 500／200   | 手機 ☰ 側邊選單與它的遮罩（擁有者 12-25；退場 12-27 改快）             |
 | 空間移動 | `--motion-settle-min`／`-max`      | 300／540   | 手機翻頁放手後滑完／彈回：依放手速度算，夾在這之間（擁有者 12-25）     |
+| 空間移動 | `--motion-launch-slide`／`-open`／`-fade` | 420／360／160 | 手機選完身分的 logo 動畫（擁有者 12-27，#3562） |
 | 內容替換 | `--motion-value`                   | 170        | 數字換值                                                               |
 | 內容替換 | `--text-swap-exit`／`-enter`       | 350／650   | 文字替換                                                               |
 | 內容替換 | `--motion-enter`／`-exit`          | 200／140   | 重新讀取時內容變淡（reload-veil）、課表變灰                            |
@@ -305,6 +306,7 @@ A6 已經定好做法（`a6.css:702`，`.dd__v.is-new`）：新值從下方 4px 
   **⚠️ 未證實**：`ViewTransition.types` 能不能在 transition 建立之後才加。規格上是 `ViewTransitionTypeSet`（可以改），實作時要在 Safari 18.2 上實測；不行的話改成在 `<html>` 上暫時掛一個 class，`finished` 之後拿掉。
   **段數以外的方向**（#3189 手機左右滑切底部列分頁）：由發起導航的那方帶在 `router.navigateByUrl(url, { info })`，callback 用 `inject(Router).currentNavigation()?.extras.info` 讀（callback 在注入情境裡跑）。方向跟著那一次導航走，不另設全域旗標——被取消、被搶的導航不會殘留。實作見 `core/route-transition.ts` 的 `SWIPE_DIR_INFO`。
   **pager 與 VT 的分工**（#3192 手機分頁跟手預覽）：手勢期間與放手後的滑動由 directive 自己做（預覽層＋`translate3d` 位移、放手時長依速度，見 [[specs/sitemap/_shared/shell-layout]]「分頁常駐與跟手預覽」），滑到底才導航；那次導航的 `extras.info` 帶 `TAB_PAGER_INFO`，callback 直接 `skipTransition()`——再疊一段 VT 會抖。沒有跟手（減少動態）的那種走原本的方向 VT。
+  **手機選完身分的 logo 動畫**（#3562）同一個做法：蓋板自己淡出露出首頁，導航帶 `ROLE_LAUNCH_INFO` 跳過 VT，見 [[architecture/login-experience]]。
 - 頁內：一支 `shared/` 的小函式 `runViewTransition(update, types)`，負責四件事：不支援就直接 `update()`、「減少動態」就直接 `update()`、`document.hidden` 就直接 `update()`、其餘情況呼叫 `startViewTransition`。
 - **VT 要包在「資料套進 signal」那一刻，不是點擊那一刻。** 換週會打 API，點擊當下 DOM 只變了標頭；資料回來時才是真正的換畫面。包錯地方的話，VT 只做了標頭，內容還是瞬間跳。
 - Angular 21 是 zoneless，update callback 裡要等 Angular 把 DOM 更新完。實測用 `await new Promise(r => setTimeout(r, 0))` 等兩次可行。**正式做法要改用 `ApplicationRef` 等這一輪渲染完成**，不靠 setTimeout 的時間差（實作時查清楚對應的 API）。
