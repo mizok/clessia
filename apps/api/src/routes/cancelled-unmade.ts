@@ -44,6 +44,8 @@ const RowSchema = z.object({
   sessionId: z.string(),
   classId: z.string(),
   className: z.string(),
+  /** 停掉那堂現在的日期；名單照它由舊到新、同一天照班名（5.9） */
+  sessionDate: z.string(),
   date: z.string(),
   startTime: z.string(),
   enrollmentId: z.string(),
@@ -80,14 +82,14 @@ app.openapi(
           'application/json': {
             schema: z.object({
               data: z.array(RowSchema),
-              /** 沒有財務權限＝null */
-              money: z.array(MoneySchema).nullable(),
-              /** 停課退過、多繳還沒退給家長的（「還有 N 位的錢沒退」）；沒有財務權限＝null */
+              /** 沒有財務權限＝不回這個 key（5.12） */
+              money: z.array(MoneySchema).optional(),
+              /** 停課退過、多繳還沒退給家長的（「還有 N 位的錢沒退」）；沒有財務權限＝不回這個 key */
               owed: z
                 .array(
                   z.object({ invoiceId: z.string(), studentName: z.string(), amount: z.number() }),
                 )
-                .nullable(),
+                .optional(),
             }),
           },
         },
@@ -112,7 +114,13 @@ app.openapi(
       className: names.classes.get(r.classId) ?? '',
       studentName: names.students.get(r.studentId) ?? '',
     }));
-    if (!finance) return c.json({ data, money: null, owed: null }, 200);
+    data.sort(
+      (a, b) =>
+        a.sessionDate.localeCompare(b.sessionDate) ||
+        a.className.localeCompare(b.className, 'zh-Hant') ||
+        a.startTime.localeCompare(b.startTime),
+    );
+    if (!finance) return c.json({ data }, 200);
 
     const pairs = [
       ...new Map(
@@ -251,6 +259,10 @@ app.openapi(
       if (err instanceof DecisionRejected) {
         const m = DECISION_MESSAGE[err.detail.code];
         return c.json({ error: m.error, code: err.detail.code }, m.status);
+      }
+      // 同一位同一堂已經有列（同時存、或收班取消那堂有沒寫 decided_at 的舊列）：當成別人剛處理過
+      if ((err as { code?: string }).code === '23505') {
+        return c.json({ error: DECISION_MESSAGE.STALE.error, code: 'STALE' }, 409);
       }
       console.error('[cancelled-unmade] save failed', err);
       return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);

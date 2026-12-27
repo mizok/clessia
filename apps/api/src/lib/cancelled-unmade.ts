@@ -33,6 +33,8 @@ export type UnmadeSource = 'cancel' | 'class_end';
 export interface Undecided {
   readonly sessionId: string;
   readonly classId: string;
+  /** 停掉那堂現在的日期（名單排序用，5.9） */
+  readonly sessionDate: string;
   /** 原本那天（歸期用；調過課的取第一次調課前那天） */
   readonly date: string;
   readonly startTime: string;
@@ -52,6 +54,7 @@ interface Candidate {
   id: string;
   class_id: string;
   original: string;
+  session_date: string;
   start_time: string;
   run_id: string | null;
   reopened: boolean;
@@ -72,22 +75,78 @@ interface EnrollmentRow {
   calendar_id: string | null;
 }
 
+/** 收班重開後沒排回的課，一堂一人一列（5.13；#3469 直接呼叫） */
+export interface ReopenedClassEndSession {
+  readonly enrollmentId: string;
+  readonly sessionId: string;
+  readonly periodKey: string;
+  readonly periodLabel: string;
+  readonly invoiceId: string | null;
+  /** 這堂有 decided_at 的不收列＝決定過（#3404 收班時每堂都記，照收＝金額 0） */
+  readonly decided: boolean;
+  /** 這堂少收的金額（沒有列＝0） */
+  readonly waivedAmount: number;
+  /** 不收列的來源：收班時決定＝class_end；在停課名單存的＝class_cancel；沒有列＝null */
+  readonly source: string | null;
+  /** 帳單在那次收班以前就開好（作廢重開看原本那張，等 #3501）；還沒開帳＝false。不在這裡濾 */
+  readonly invoiceIssuedBeforeClassEnd: boolean;
+}
+
+interface Scanned extends Undecided {
+  readonly waiver: { amount: number; source: string; decided: boolean } | null;
+  readonly invoiceIssuedBeforeClassEnd: boolean;
+}
+
+interface ScanInput {
+  orgId: string;
+  classIds?: readonly string[] | null;
+  campusIds?: readonly string[] | null;
+  sessionIds?: readonly string[] | null;
+}
+
 /**
- * 還沒決定的（一堂一人一列）。`sessionIds` 給了就只看那幾堂；`campusIds` 是分校範圍（null＝全部）。
- * 收班取消的只列那次收班已重開、帳單在收班以前就開好、報名現在還在的（5.13 乙 1、4）。
+ * 還沒決定的（一堂一人一列，照停掉那堂的日期由舊到新；同一天照班名由呼叫端排，5.9）。
+ * `sessionIds` 給了就只看那幾堂；`campusIds` 是分校範圍（null＝全部）。
+ * 停課的：這堂這人沒有任何不收列。收班取消、那次已重開的（5.13）：沒有 decided_at 的列，
+ * 而且帳單在收班以前就開好（收班後才開的帳本來就沒收這堂）。
  */
-export async function undecidedSessions(
+export async function undecidedSessions(db: Queryable, input: ScanInput): Promise<Undecided[]> {
+  const rows = await scanSessions(db, input, 'all');
+  return rows
+    .filter((r) =>
+      r.source === 'cancel' ? !r.waiver : !r.waiver?.decided && r.invoiceIssuedBeforeClassEnd,
+    )
+    .map(({ waiver: _w, invoiceIssuedBeforeClassEnd: _i, ...r }) => r);
+}
+
+/** 5.13：給 #3469 的「之前少收過的人」（取 decided 且金額＞0）與我的名單共用；收班前開帳不先濾 */
+export async function reopenedClassEndSessions(
   db: Queryable,
-  input: {
-    orgId: string;
-    classIds?: readonly string[] | null;
-    campusIds?: readonly string[] | null;
-    sessionIds?: readonly string[] | null;
-  },
-): Promise<Undecided[]> {
+  input: { orgId: string; classIds?: readonly string[] | null },
+): Promise<ReopenedClassEndSession[]> {
+  const rows = await scanSessions(db, input, 'class_end');
+  return rows.map((r) => ({
+    enrollmentId: r.enrollmentId,
+    sessionId: r.sessionId,
+    periodKey: r.periodKey,
+    periodLabel: r.periodLabel,
+    invoiceId: r.invoiceId,
+    decided: r.waiver?.decided ?? false,
+    waivedAmount: r.waiver?.amount ?? 0,
+    source: r.waiver?.source ?? null,
+    invoiceIssuedBeforeClassEnd: r.invoiceIssuedBeforeClassEnd,
+  }));
+}
+
+async function scanSessions(
+  db: Queryable,
+  input: ScanInput,
+  only: 'all' | 'class_end',
+): Promise<Scanned[]> {
   const { orgId } = input;
   const { rows: cand } = await db.query(
     `select s.id, s.class_id, to_char(s.start_time, 'HH24:MI') as start_time,
+            s.session_date::text as session_date,
             coalesce((select sc.original_session_date::text from public.schedule_changes sc
                        where sc.session_id = s.id and sc.change_type = 'reschedule'
                          and sc.original_session_date is not null
@@ -104,11 +163,14 @@ export async function undecidedSessions(
                          where m.makeup_for_session_id = s.id and m.org_id = s.org_id
                            and m.status <> 'cancelled')
         and not exists (select 1 from public.schedule_changes sc
-                         where sc.session_id = s.id and sc.change_type = 'creation')`,
+                         where sc.session_id = s.id and sc.change_type = 'creation')
+      order by s.session_date, s.class_id, s.start_time, s.id`,
     [orgId, input.classIds ?? null, input.campusIds ?? null, input.sessionIds ?? null],
   );
   // 收班取消、還沒重開的歸班結束名單（#3404），不在這裡
-  const sessions = (cand as Candidate[]).filter((s) => !s.run_id || s.reopened);
+  const sessions = (cand as Candidate[]).filter((s) =>
+    only === 'class_end' ? s.run_id && s.reopened : !s.run_id || s.reopened,
+  );
   if (sessions.length === 0) return [];
   const classIds = [...new Set(sessions.map((s) => s.class_id))];
 
@@ -123,7 +185,8 @@ export async function undecidedSessions(
       where e.org_id = $1::uuid and e.class_id = any($2::uuid[]) and e.status <> 'void'
         and e.billing_mode in ('monthly', 'period')
         -- 免收生（談定 0 元）不列
-        and e.agreed_amount is distinct from 0`,
+        and e.agreed_amount is distinct from 0
+      order by e.id`,
     [orgId, classIds],
   );
   const enrollments = ens as EnrollmentRow[];
@@ -148,14 +211,24 @@ export async function undecidedSessions(
   }>;
 
   const { rows: ws } = await db.query(
-    `select enrollment_id, session_id from public.session_waivers
+    `select enrollment_id, session_id, amount, source::text as source, decided_at is not null as decided
+       from public.session_waivers
       where org_id = $1::uuid and enrollment_id = any($2::uuid[]) and session_id = any($3::uuid[])`,
     [orgId, enrollments.map((e) => e.id), sessions.map((s) => s.id)],
   );
-  const decided = new Set(
-    (ws as Array<{ enrollment_id: string; session_id: string }>).map(
-      (w) => `${w.enrollment_id}|${w.session_id}`,
-    ),
+  const waivers = new Map(
+    (
+      ws as Array<{
+        enrollment_id: string;
+        session_id: string;
+        amount: number;
+        source: string;
+        decided: boolean;
+      }>
+    ).map((w) => [
+      `${w.enrollment_id}|${w.session_id}`,
+      { amount: w.amount, source: w.source, decided: w.decided },
+    ]),
   );
 
   const { rows: items } = await db.query(
@@ -181,10 +254,9 @@ export async function undecidedSessions(
     return cache.get(key)!;
   };
 
-  const out: Undecided[] = [];
+  const out: Scanned[] = [];
   for (const s of sessions) {
     for (const e of enrollments.filter((x) => x.class_id === s.class_id)) {
-      if (decided.has(`${e.id}|${s.id}`)) continue;
       // 5.13 乙 4：收班取消的，報名現在還在才列（已退班、沒回來的只在班結束名單）
       if (s.run_id && (e.status === 'withdrawal' || e.status === 'suspended')) continue;
       let period: DateRange;
@@ -229,12 +301,10 @@ export async function undecidedSessions(
         period,
       );
       if (!p?.payable) continue;
-      // 5.13 乙 1：收班取消的，只列收班以前就開好帳的（收班後才開的帳本來就沒收這堂）
-      // ponytail: 作廢重開要看原本那張的開帳時間，等 #3501 存下來後改讀那欄
-      if (s.run_id && (!invoice || invoice.invoice_at >= s.run_at!)) continue;
       out.push({
         sessionId: s.id,
         classId: s.class_id,
+        sessionDate: s.session_date,
         date: s.original,
         startTime: s.start_time,
         enrollmentId: e.id,
@@ -244,6 +314,9 @@ export async function undecidedSessions(
         source: s.run_id ? 'class_end' : 'cancel',
         periodKey,
         periodLabel,
+        waiver: waivers.get(`${e.id}|${s.id}`) ?? null,
+        // ponytail: 作廢重開要看原本那張的開帳時間，等 #3501 存下來後改讀那欄
+        invoiceIssuedBeforeClassEnd: !!s.run_at && !!invoice && invoice.invoice_at < s.run_at,
       });
     }
   }

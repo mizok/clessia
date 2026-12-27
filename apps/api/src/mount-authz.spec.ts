@@ -76,6 +76,8 @@ const EXPECTED: Record<string, Expected> = {
   '/api/parent-requests': { roles: ADMIN, all: 'manage_students' },
   '/api/invoices': { roles: ADMIN, all: 'manage_finance' },
   '/api/session-packs': { roles: ADMIN, all: 'manage_finance' },
+  // #3472：名單課務或財務都能看、決定只有財務 —— 權限在路由內分（契約 cancelled-unmade-3472 守）
+  '/api/cancelled-unmade': { roles: ADMIN },
   '/api/meals': { roles: ADMIN, all: 'manage_finance' },
   '/api/billing-runs': { roles: ADMIN, all: 'manage_finance' },
   // #1732：連續請假可不收費的明細有餐費單價、計費方式，讀也擋

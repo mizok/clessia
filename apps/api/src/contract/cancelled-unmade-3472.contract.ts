@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createChildDb } from '../lib/child-db';
 import { withTx } from '../lib/pg-tx';
 import { PERMISSIONS } from '../lib/permissions';
+import { reopenedClassEndSessions } from '../lib/cancelled-unmade';
 import { revokeRefundInTx } from '../lib/refund-revoke';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -140,6 +141,8 @@ run('停課沒補課（#3472）', () => {
         'delete from class_end_runs where org_id = $1',
         'delete from sessions where org_id = $1',
         'delete from enrollments where org_id = $1',
+        'delete from notifications where org_id = $1',
+        'delete from enrollment_requests where org_id = $1',
         'delete from students where org_id = $1',
       ]) {
         await client.query(sql, [ctx.orgId]);
@@ -188,6 +191,8 @@ run('停課沒補課（#3472）', () => {
       invoice?: boolean;
       paid?: number;
       issuedAt?: string;
+      status?: string;
+      klass?: string;
     } = {},
   ) {
     const { mode = 'monthly', fee = 3000, invoice = true, paid = 0 } = opts;
@@ -197,8 +202,8 @@ run('停課沒補課（#3472）', () => {
     ]);
     const enrollment = await one(
       `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
-       values ($1, $2, $3, 'active', $4, $5, '2026-11-01')`,
-      [ctx.orgId, fx.klass, st, mode, fee],
+       values ($1, $2, $3, $6, $4, $5, '2026-11-01')`,
+      [ctx.orgId, opts.klass ?? fx.klass, st, mode, fee, opts.status ?? 'active'],
     );
     let inv: string | null = null;
     if (invoice) {
@@ -292,8 +297,9 @@ run('停課沒補課（#3472）', () => {
     const { status, body } = await list();
     expect(status).toBe(200);
     expect(body.data).toHaveLength(1);
-    expect(body.money).toBeNull();
-    expect(body.owed).toBeNull();
+    // 5.12：不是值為 null，是根本沒有這兩個 key
+    expect(body).not.toHaveProperty('money');
+    expect(body).not.toHaveProperty('owed');
     const saved = await decide({
       choice: 'keep',
       reason: '家長同意',
@@ -545,6 +551,77 @@ run('停課沒補課（#3472）', () => {
     ).rejects.toThrow(/session_waivers_keep_reason_check/);
   });
 
+  it('排序：照停掉那堂的日期由舊到新，同一天照班名（5.9）', async () => {
+    const s = await makeSessions([5, 2]);
+    const other = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '國一英文')",
+      [ctx.orgId, fx.campus, fx.course],
+    );
+    const o = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '18:00', '19:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, other, NOV[5]],
+    );
+    await student('小明');
+    await student('小華', { klass: other });
+    const { body } = await list();
+    expect(body.data.map((r) => r.sessionId)).toEqual([s[2], o, s[5]]);
+  });
+
+  it('少收到付清：跟收款一樣把待繳費的報名轉正式（D6）', async () => {
+    const s = await makeSessions([2]);
+    const a = await student('小明', { paid: 2500, status: 'pending_payment' });
+    const r = await decide({
+      choice: 'refund',
+      reason: '停課',
+      rows: [
+        {
+          enrollmentId: a.enrollment,
+          invoiceId: a.invoice,
+          sessionIds: [s[2]],
+          amount: 500,
+          expected: { total: 3000, netPaid: 2500 },
+        },
+      ],
+    });
+    expect(r.status).toBe(201);
+    const [e] = await q<{ status: string }>('select status::text from enrollments where id = $1', [
+      a.enrollment,
+    ]);
+    expect(e!.status).toBe('active');
+  });
+
+  it('改選不退的路不能刪到退錢的列（S4）', async () => {
+    const s = await makeSessions([2]);
+    const a = await student('小明');
+    await decide({
+      choice: 'refund',
+      reason: '停課',
+      rows: [
+        {
+          enrollmentId: a.enrollment,
+          invoiceId: a.invoice,
+          sessionIds: [s[2]],
+          amount: 375,
+          expected: { total: 3000, netPaid: 0 },
+        },
+      ],
+    });
+    const res = await app.request(
+      '/api/cancelled-unmade/keeps',
+      {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]] }),
+      },
+      env,
+    );
+    expect(res.status).toBe(404);
+    expect(
+      await q('select amount from session_waivers where enrollment_id = $1', [a.enrollment]),
+    ).toEqual([{ amount: 375 }]);
+  });
+
   describe('收班取消（5.13）', () => {
     const endRun = async (session: string, reopened: boolean, at = '2026-11-20T00:00:00+08:00') => {
       const run = await one(
@@ -589,6 +666,48 @@ run('停課沒補課（#3472）', () => {
       );
       await endRun(s[6]!, true);
       expect((await list()).body.data).toHaveLength(0);
+    });
+    const waive = (enrollment: string, session: string, invoice: string | null, decided: boolean) =>
+      q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id, decided_at)
+         values ($1, $2, $3, 'class_end', 0, $4, case when $5 then now() end)`,
+        [ctx.orgId, enrollment, session, invoice, decided],
+      );
+    it('收班時選過照收（有 decided_at）不列；沒有 decided_at 的列照樣列；別堂決定過這堂仍列', async () => {
+      const s = await makeSessions([5, 6]);
+      const a = await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00' });
+      await endRun(s[5]!, true);
+      await endRun(s[6]!, true);
+      await waive(a.enrollment, s[5]!, a.invoice, true);
+      expect((await list()).body.data.map((r) => r.sessionId)).toEqual([s[6]]);
+      await waive(a.enrollment, s[6]!, a.invoice, false);
+      expect((await list()).body.data.map((r) => r.sessionId)).toEqual([s[6]]);
+    });
+    it('reopenedClassEndSessions：一堂一人一列，收班前開帳不先濾（給 #3469）', async () => {
+      const s = await makeSessions([5, 6]);
+      const a = await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00' });
+      const b = await student('小華', { issuedAt: '2026-11-21T00:00:00+08:00' });
+      await endRun(s[5]!, true);
+      await endRun(s[6]!, false);
+      await waive(a.enrollment, s[5]!, a.invoice, true);
+      const rows = await reopenedClassEndSessions(pool!, { orgId: ctx.orgId });
+      const pick = (e: string) => rows.find((r) => r.enrollmentId === e);
+      expect(rows).toHaveLength(2);
+      expect(pick(a.enrollment)).toMatchObject({
+        sessionId: s[5],
+        invoiceId: a.invoice,
+        decided: true,
+        waivedAmount: 0,
+        source: 'class_end',
+        invoiceIssuedBeforeClassEnd: true,
+      });
+      expect(pick(b.enrollment)).toMatchObject({
+        sessionId: s[5],
+        decided: false,
+        waivedAmount: 0,
+        source: null,
+        invoiceIssuedBeforeClassEnd: false,
+      });
     });
   });
 });
