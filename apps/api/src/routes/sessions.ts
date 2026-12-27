@@ -1,3 +1,4 @@
+import { loadMakeupHolders, MAKEUP_COVERED_DETAIL } from '../lib/makeup-uncancel';
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
 import { completeTakenSessions } from '../lib/session-completion';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
@@ -370,6 +371,7 @@ const BatchSessionConflictSchema = z
       'teacher_not_eligible',
       'no_change',
       'already_held',
+      'makeup_target_already_covered',
     ]),
     detail: z.string(),
     conflictingSessionId: DbUuidSchema.optional(),
@@ -448,7 +450,8 @@ type BatchSessionConflictReason =
   | 'same_teacher'
   | 'teacher_not_eligible'
   | 'no_change'
-  | 'already_held';
+  | 'already_held'
+  | 'makeup_target_already_covered';
 
 interface BatchSessionConflictItem {
   readonly sessionId: string;
@@ -4476,7 +4479,7 @@ app.openapi(batchUncancelRoute, async (c) => {
     supabase
       .from('sessions')
       .select(
-        'id, class_id, session_date, start_time, end_time, status, teacher_id, classes!inner(campus_id)',
+        'id, class_id, session_date, start_time, end_time, status, teacher_id, makeup_for_session_id, classes!inner(campus_id)',
       )
       .eq('org_id', orgId)
       .in('id', part),
@@ -4494,6 +4497,7 @@ app.openapi(batchUncancelRoute, async (c) => {
     end_time: string;
     status: 'scheduled' | 'completed' | 'cancelled';
     teacher_id: string | null;
+    makeup_for_session_id: string | null;
   }>;
   if (
     batchOutOfCampusScope(
@@ -4574,6 +4578,11 @@ app.openapi(batchUncancelRoute, async (c) => {
     end_time: string;
     teacher_id: string | null;
   }>;
+
+  const { holders, error: holdersError } = await loadMakeupHolders(supabase, orgId, targetSessions);
+  if (holdersError) {
+    return c.json({ error: holdersError.message, code: 'DB_ERROR' }, 500);
+  }
 
   const conflicts: BatchSessionConflictItem[] = [];
   const processableIds: string[] = [];
@@ -4692,6 +4701,20 @@ app.openapi(batchUncancelRoute, async (c) => {
       }
     }
 
+    const makeupTarget = target.makeup_for_session_id;
+    const holderId = makeupTarget && holders.get(makeupTarget);
+    if (holderId) {
+      conflicts.push({
+        sessionId: target.id,
+        sessionDate: target.session_date,
+        reason: 'makeup_target_already_covered',
+        detail: MAKEUP_COVERED_DETAIL,
+        conflictingSessionId: holderId,
+      });
+      continue;
+    }
+
+    if (makeupTarget) holders.set(makeupTarget, target.id);
     processableIds.push(target.id);
     plannedReopenSlots.push({
       sessionId: target.id,

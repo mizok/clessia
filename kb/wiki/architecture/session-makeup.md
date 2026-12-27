@@ -3,7 +3,7 @@ title: 補課（課堂標記「補的是哪一堂停課」）
 summary: 停課的課堂可以被另一堂課補回來，一對一。連結存在 sessions.makeup_for_session_id（部分唯一索引只約束「有效的」補課），同時寫一筆 schedule_changes 當歷史。計費完全不需要這個連結——補課那堂本來就會扣、停掉的那堂本來就不扣。
 category: architecture
 status: active
-updated: 2026-11-18
+updated: 2026-12-27
 tags: [architecture, sessions, makeup, billing-adjacent]
 ---
 
@@ -338,9 +338,10 @@ WHERE class_id = <這堂課的班>
 2. C 補 A → 成功
 3. **有人把 B 復課** → 現在兩堂**有效的**補課指向 A → **唯一索引拒絕**（實測第四列）
 
-**這是對的行為，但它會以資料庫錯誤的形式出現**，而 `uncancel` 那條路徑目前不預期
-這種失敗。處置**照決策 5.2 的同一個形狀**：在 batch-uncancel 的 `conflicts` 裡加一種原因，
-**在 update 之前就擋下來**，不要讓它變成 500。
+**這是對的行為，但不能讓它以資料庫錯誤的形式出現。** 兩支批次復課（`/api/sessions`、
+`/api/classes/:id/sessions` 的 `batch-uncancel`）都在 update 之前擋下，那堂列進 `conflicts`
+（`makeup_target_already_covered`），同批其他照復；同一批有兩堂補同一堂時，較早的那堂復課。
+共用 `apps/api/src/lib/makeup-uncancel.ts`。
 
 錯誤訊息一樣要說得出為什麼：
 

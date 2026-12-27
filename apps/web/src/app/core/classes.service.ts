@@ -270,7 +270,8 @@ export type BatchSessionConflictReason =
   | 'status_not_cancellable'
   | 'status_not_reopenable'
   | 'class_conflict'
-  | 'teacher_conflict';
+  | 'teacher_conflict'
+  | 'makeup_target_already_covered';
 
 export interface BatchSessionConflict {
   sessionId: string;
