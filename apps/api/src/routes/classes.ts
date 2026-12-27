@@ -3765,6 +3765,12 @@ const classEndFailed = (c: Context<AppEnv>, error: ClassEndError) =>
     ? c.json({ error: '結束日只能提早，不能晚於原本的結束日', code: 'END_DATE_LATER' }, 400)
     : c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
 
+/** 提前結束／停用沒做成：視窗會直接顯示 `error`，所以給固定字，原文只進 log（#3454） */
+const classEndCrashed = (c: Context<AppEnv>, err: unknown) => {
+  console.error('[class-end] 沒做成:', err);
+  return c.json({ error: '系統出錯，請稍後再試', code: 'DB_ERROR' }, 500);
+};
+
 /** COMMIT 之後算剩堂：班已經結束，算不出來只記 log、照樣通知與寫稽核，不回 500（計畫席 12-26） */
 const packsAfterCommit = (
   pool: Pool,
@@ -3950,7 +3956,7 @@ app.openapi(
       return c.json({ error: '結束日不能早於今天', code: 'END_DATE_IN_PAST' }, 400);
     }
     const pool = getAuth(c).pool;
-    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
     const found = await previewClassEnd(pool, input);
     if (typeof found === 'string') return classEndFailed(c, found);
     const preview = await withPackRemaining(pool, input, found);
@@ -4007,7 +4013,7 @@ app.openapi(
       return c.json({ error: '結束日不能早於今天', code: 'END_DATE_IN_PAST' }, 400);
     }
     const pool = getAuth(c).pool;
-    if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
 
     const reason = input.deactivate ? '班級停用' : `班級提前在 ${md(input.endDate)} 結束`;
     const batchId = crypto.randomUUID();
@@ -4022,7 +4028,7 @@ app.openapi(
         cancelMealIds: body.cancelMealIds ?? [],
       }),
     ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
-    if (done instanceof Error) return c.json({ error: done.message, code: 'DB_ERROR' }, 500);
+    if (done instanceof Error) return classEndCrashed(c, done);
     if (typeof done === 'string') return classEndFailed(c, done);
     const preview = await packsAfterCommit(pool, input, done.preview);
     await announceClassEnd(c, {
@@ -4149,7 +4155,7 @@ for (const preview of [true, false]) {
       const orgId = c.get('orgId');
       const userId = c.get('userId');
       const pool = getAuth(c).pool;
-      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE', code: 'DB_ERROR' }, 500);
+      if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
       const today = getCurrentTaipeiDateString();
       const batchId = crypto.randomUUID();
       const result = await endClasses(
@@ -4167,7 +4173,7 @@ for (const preview of [true, false]) {
         },
         { preview },
       ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
-      if (result instanceof Error) return c.json({ error: result.message, code: 'DB_ERROR' }, 500);
+      if (result instanceof Error) return classEndCrashed(c, result);
       if (result.status !== 'done') {
         if (result.status === 'not-found') {
           return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);

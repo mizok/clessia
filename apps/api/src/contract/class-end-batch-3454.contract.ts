@@ -548,7 +548,10 @@ run('批次停用班級（#3454）', () => {
     const rest = [await klass('好班一'), await klass('好班二'), await klass('好班三')];
     for (const cls of rest) await addSession(cls, plus(5));
     const before = await snapshot();
-    expect((await post('batch-end', [...rest, fx.broken])).status).toBe(500);
+    const res = await post('batch-end', [...rest, fx.broken]);
+    expect(res.status).toBe(500);
+    // 視窗會直接顯示這句：不能帶資料庫的錯誤原文
+    expect(await res.json()).toEqual({ error: '系統出錯，請稍後再試', code: 'DB_ERROR' });
     expect(await snapshot()).toEqual(before);
   });
 
