@@ -524,6 +524,8 @@ app.openapi(
           unit_price: row.unitPrice ?? defaultPrice,
           note: row.note ?? null,
           created_by: userId,
+          // 行政手動改過就不再是「那一批取消的」（#3459：收班、停課取消的餐記 batch，訂回時清掉）
+          cancelled_batch_id: null,
         })),
         { onConflict: 'student_id,meal_date' },
       );

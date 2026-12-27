@@ -359,9 +359,9 @@ async function reopenInvoice(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-          refund_action_id, waiver_role)
+          refund_action_id, waiver_role, proof_action_id)
        select $2, type, enrollment_id, $3, billing_period_id, period_month,
-              case when $4 then $5 else note end, refund_action_id, waiver_role
+              case when $4 then $5 else note end, refund_action_id, waiver_role, proof_action_id
          from public.invoice_items where id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],
     );
