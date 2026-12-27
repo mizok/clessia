@@ -1268,6 +1268,48 @@ run('#3471 補課名單：各呼叫端', () => {
     expect((await row(regular))!.m).toBeNull();
   });
 
+  it('復課一堂已停的補課，原本那堂已有別的補課：兩支批次復課都列為衝突，同一批兩堂只復一堂', async () => {
+    const add = (date: string, status: string, makeupFor: string | null = null) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
+                               makeup_for_session_id, attendee_ids)
+         values ($1, $2, $3, '06:00', '06:30', $4, 'unassigned', $5, $6)`,
+        [ctx.orgId, classId, date, status, makeupFor, makeupFor ? [hua] : null],
+      );
+    const day = (n: number) => addDaysToDateString(today, n);
+    const target = await add(day(-17), 'cancelled');
+    const [first, second] = [
+      await add(day(10), 'cancelled', target),
+      await add(day(11), 'cancelled', target),
+    ];
+    const statusOf = async (id: string) =>
+      (await q<{ s: string }>('select status::text as s from sessions where id = $1', [id]))[0]!.s;
+    const paths = [
+      '/api/sessions/batch-uncancel',
+      `/api/classes/${classId}/sessions/batch-uncancel`,
+    ];
+    for (const path of paths) {
+      const uncancel = (sessionIds: string[]) =>
+        call('admin', path, { sessionIds, dryRun: false }, 'PATCH');
+      expect(await uncancel([first, second]), path).toMatchObject({
+        status: 200,
+        body: {
+          updated: 1,
+          conflicts: [{ sessionId: second, reason: 'makeup_target_already_covered' }],
+        },
+      });
+      expect([await statusOf(first), await statusOf(second)]).toEqual(['scheduled', 'cancelled']);
+      expect(await uncancel([second]), path).toMatchObject({
+        status: 200,
+        body: {
+          updated: 0,
+          conflicts: [{ reason: 'makeup_target_already_covered', conflictingSessionId: first }],
+        },
+      });
+      await q("update sessions set status = 'cancelled' where id = $1", [first]);
+    }
+  });
+
   it('改名單：加進來的收補課（不能來要說）、拿掉的收停課；老師與管理員沒有；空的 400', async () => {
     const date = addDaysToDateString(today, 6);
     const target = await one(
