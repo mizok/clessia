@@ -675,10 +675,8 @@ export interface RefundOptions {
     readonly state: InvoiceSession['state'];
     readonly waivedAmount: number | null;
     readonly pickable: boolean;
-    /** 停課的堂：視窗寫「停課的堂到停課名單改」 */
-    readonly classCancel: boolean;
+    readonly mark: InvoiceSession['mark'];
     readonly defaultOn: boolean;
-    readonly keptBefore: boolean;
   }>;
   /** 列不出這期的堂（沒排課、手動開的帳單…）：不給勾，金額照樣能填 */
   readonly sessionsError: SessionsError | null;
@@ -754,9 +752,8 @@ export async function refundOptions(
         state: s.state,
         waivedAmount: s.waiver ? s.waiver.amount : null,
         pickable: pickable(s),
-        classCancel: s.waiver?.source === 'class_cancel' || s.state === 'cancelled',
-        defaultOn: pickable(s) && s.suspended === 'default_on',
-        keptBefore: s.suspended === 'kept',
+        mark: s.mark,
+        defaultOn: s.defaultOn,
       }));
   }
   if (picked?.pack) {

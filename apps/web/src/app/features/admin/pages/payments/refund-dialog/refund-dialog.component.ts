@@ -16,6 +16,7 @@ import {
   type RefundPlan,
   type RefundReason,
   type RefundRequest,
+  type RefundSessionMark,
   type RefundSessionState,
 } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -37,6 +38,14 @@ const CHOICE_LABEL: Record<Choice, string> = {
   mistake: '收錯了，全退',
 };
 
+/** 「已不收 N 元」帶金額和〔補收〕，在 template 寫 */
+const MARK_LABEL: Record<Exclude<RefundSessionMark, 'waived'>, string> = {
+  recharged: '已補收',
+  kept: '之前決定不退',
+  class_cancel: '停課的堂到停課名單改',
+  handled: '停權，之前處理過',
+  suspended: '停權沒來',
+};
 const STATE_LABEL: Record<RefundSessionState, string> = {
   attended: '出席',
   future: '還沒上',
@@ -121,6 +130,7 @@ export class RefundDialogComponent {
     (value) => ({ value, label: PAYMENT_METHOD_LABELS[value] }),
   );
   protected readonly stateLabel = STATE_LABEL;
+  protected readonly markLabel = MARK_LABEL;
   protected readonly reasonLabel = REASON_LABEL;
   protected readonly money = money;
   protected readonly pillClass =
@@ -220,7 +230,12 @@ export class RefundDialogComponent {
           return n ? { reason: 'sessions', enrollmentId, packCount: n, amount } : null;
         }
         const ids = [...this.picked()];
-        return { reason: 'sessions', enrollmentId, amount, ...(ids.length ? { sessionIds: ids } : {}) };
+        return {
+          reason: 'sessions',
+          enrollmentId,
+          amount,
+          ...(ids.length ? { sessionIds: ids } : {}),
+        };
       }
     }
   });

@@ -436,43 +436,136 @@ run('恢復停權（#3455）', () => {
     expect([await pauses(e), await waivers(e)]).toEqual([[], []]);
   });
 
-  describe('退費勾堂清單標停權沒來的堂', () => {
-    const marks = async (invoice: string) => {
-      const res = await app.request(`/api/invoices/${invoice}/refund-options`, {}, env);
-      const body = (await res.json()) as Record<string, any>;
-      expect(res.status, JSON.stringify(body)).toBe(200);
-      const sessions = body['data'].sessions as any[];
-      const dates = (key: string) => sessions.filter((s) => s[key]).map((s) => s.date);
-      return { on: dates('defaultOn'), kept: dates('keptBefore') };
+  /** 退費視窗的勾堂清單：每堂寫什麼、預設勾哪幾堂、能勾哪幾堂 */
+  const marks = async (invoice: string, e: string) => {
+    const res = await app.request(
+      `/api/invoices/${invoice}/refund-options?enrollmentId=${e}`,
+      {},
+      env,
+    );
+    const body = (await res.json()) as Record<string, any>;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    const all = body['data'].sessions as any[];
+    expect(all.length).toBeGreaterThan(0);
+    const dates = (keep: (s: any) => boolean) => all.filter(keep).map((s) => s.date);
+    return {
+      marked: Object.fromEntries(all.filter((s) => s.mark).map((s) => [s.date, s.mark])),
+      on: dates((s) => s.defaultOn),
+      locked: dates((s) => !s.pickable),
+    };
+  };
+  const all = (mark: string, days = MISSED) => Object.fromEntries(days.map((day) => [day, mark]));
+  const cancelSession = async (id: string) => {
+    await q("update sessions set status = 'cancelled' where id = $1", [id]);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source)
+       values ($1, $2, 'cancellation', 'single')`,
+      [ctx.orgId, id],
+    );
+  };
+
+  describe('退費勾堂清單的停權堂（#3455 issuecomment-8107958875 的表）', () => {
+    /** 第一期開好、停權中 */
+    const paused = async (opts: Parameters<typeof bill>[2] = { paid: 3000 }) => {
+      const made = await onlyFirst();
+      const inv = await bill(made.e, fx.p1, opts);
+      await suspend(made.e);
+      return { ...made, inv };
     };
 
-    it('還沒決定的預設勾；選過不退的不勾、標之前決定不退；停權前上過的都不標', async () => {
-      const { e } = await onlyFirst();
-      const inv = await bill(e, fx.p1, { paid: 3000 });
-      expect(await marks(inv)).toEqual({ on: [], kept: [] });
-      await suspend(e);
-      expect(await marks(inv)).toEqual({ on: MISSED, kept: [] });
-      expect((await resume(e, [[inv, null]])).status).toBe(200);
-      expect(await marks(inv)).toEqual({ on: [], kept: MISSED });
+    it('還沒決定、也沒少收過：停權沒來、預設勾；停權前上過的沒有字', async () => {
+      const { e, inv } = await paused();
+      expect(await marks(inv, e)).toEqual({ marked: all('suspended'), on: MISSED, locked: [] });
     });
 
-    it('退過的、開帳時就扣掉的，都不標', async () => {
+    it('大於 0 的紀錄：已不收、不能勾；停權又停課也一樣', async () => {
+      const { e, inv, first } = await paused();
+      await cancelSession(first[4]!);
+      expect((await resume(e, [[inv, 700]])).status).toBe(200);
+      expect(await marks(inv, e)).toEqual({ marked: all('waived'), on: [], locked: MISSED });
+    });
+
+    it('0 元紀錄：之前決定不退、不能勾；停課的也是', async () => {
+      const { e, inv, first } = await paused();
+      await cancelSession(first[4]!);
+      expect((await resume(e, [[inv, null]])).status).toBe(200);
+      expect(await marks(inv, e)).toEqual({ marked: all('kept'), on: [], locked: MISSED });
+    });
+
+    it('補收過：已補收、不能勾；不是停權的堂也一樣', async () => {
+      const { e, inv, first } = await paused({});
+      expect((await resume(e, [[inv, 700]])).status).toBe(200);
+      const cut = await send(`/api/invoices/${inv}/refunds`, {
+        reason: 'sessions',
+        sessionIds: [first[0]],
+        amount: 100,
+        method: 'cash',
+        note: '契約',
+        expected: { total: 2300, netPaid: 0 },
+      });
+      expect(cut.status, JSON.stringify(cut.body)).toBe(201);
+      const recharged = await send(`/api/invoices/${inv}/recharges`, {
+        enrollmentId: e,
+        sessionIds: [first[0], first[4]],
+        note: '契約',
+      });
+      expect(recharged.status, JSON.stringify(recharged.body)).toBeLessThan(300);
+      const before = d(FIRST[0]!);
+      expect(await marks(inv, e)).toEqual({
+        marked: { ...all('waived'), [before]: 'recharged', [MISSED[0]!]: 'recharged' },
+        on: [],
+        locked: [before, ...MISSED],
+      });
+    });
+
+    it('停課、沒有紀錄：到停課名單改、不能勾', async () => {
+      const { e, inv, first } = await paused();
+      await cancelSession(first[4]!);
+      expect(await marks(inv, e)).toEqual({
+        marked: { ...all('suspended'), [MISSED[0]!]: 'class_cancel' },
+        on: MISSED.slice(1),
+        locked: [MISSED[0]],
+      });
+    });
+
+    it('還停著、還沒下課的堂：不勾、沒有字', async () => {
       const { e } = await setup();
-      const inv = await bill(e, fx.p1, { paid: 3000 });
+      const p2 = await second(e);
       await suspend(e);
-      expect((await resume(e, [[inv, 700]], 2250)).status).toBe(200);
-      const [opened] = await billsIn(e, fx.p2);
-      expect(await marks(inv)).toEqual({ on: [], kept: [] });
-      expect(await marks(opened!.id)).toEqual({ on: [], kept: [] });
+      expect(await marks(p2, e)).toEqual({
+        marked: all('suspended', [d(-1)]),
+        on: [d(-1)],
+        locked: [],
+      });
+    });
+
+    it('決定過、沒有紀錄：停權之前處理過、不勾', async () => {
+      const { e, inv } = await paused({ discount: 3000 });
+      expect((await resume(e, [], 0, null)).status).toBe(200);
+      expect(await marks(inv, e)).toEqual({ marked: all('handled'), on: [], locked: [] });
+    });
+
+    it('少收過但沒勾哪幾堂：停權沒來、不預設勾', async () => {
+      const { e, inv } = await paused({});
+      const cut = await send(`/api/invoices/${inv}/refunds`, {
+        reason: 'sessions',
+        amount: 500,
+        method: 'cash',
+        note: '契約',
+        expected: { total: 3000, netPaid: 0 },
+      });
+      expect(cut.status, JSON.stringify(cut.body)).toBe(201);
+      expect(await marks(inv, e)).toEqual({ marked: all('suspended'), on: [], locked: [] });
     });
 
     it('沒有停權起訖紀錄：不標，也不出錯', async () => {
-      const { e } = await onlyFirst();
-      const inv = await bill(e, fx.p1);
-      await suspend(e);
+      const { e, inv } = await paused();
       await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
-      expect(await marks(inv)).toEqual({ on: [], kept: [] });
+      expect(await marks(inv, e)).toEqual({ marked: {}, on: [], locked: [] });
     });
+
+    // 要用 #3511 的 priced_at 判，等它進 main 再接（計畫席 12-27）
+    it.todo('開帳時已扣（決定過、還沒決定都一樣）：停權開帳時已扣、不勾；開帳後又停權的才預設勾');
   });
 
   describe('擋下來的什麼都不寫', () => {
@@ -842,6 +935,50 @@ run('恢復停權（#3455）', () => {
       await addPending(opened!.id, b.student);
       await voidIt(opened!.id, reopen);
       expect((await billsIn(b.e, fx.p1)).map((i) => i.total)).toEqual([1500 + 1000]);
+    });
+
+    it('停權後手動開 3,000（系統沒扣過）、再作廢重開：停權那幾堂仍預設勾', async () => {
+      const { e, student } = await onlyFirst();
+      await suspend(e);
+      const made = await send('/api/invoices', {
+        studentId: student,
+        items: [{ type: 'tuition', enrollmentId: e, amount: 3000, billingPeriodId: fx.p1 }],
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const [inv] = await billsIn(e, fx.p1);
+      expect(inv!.total).toBe(3000);
+      const still = { marked: all('suspended'), on: MISSED, locked: [] };
+      expect(await marks(inv!.id, e)).toEqual(still);
+      // 四堂的下課都早於原帳單建立時間：只比時間（#3511 重開時拿它補 priced_at）會誤判成開帳時已扣
+      expect(
+        await q(
+          `select count(*)::int as n from sessions s join enrollments e on e.class_id = s.class_id, invoices i
+            where e.id = $1 and i.id = $2 and s.session_date = any($3::date[])
+              and (s.session_date + s.end_time) at time zone 'Asia/Taipei' < i.created_at`,
+          [e, inv!.id, MISSED],
+        ),
+      ).toEqual([{ n: MISSED.length }]);
+
+      await addPending(inv!.id, student);
+      await voidIt(inv!.id, reopen);
+      const [opened] = await billsIn(e, fx.p1);
+      expect(opened!.id).not.toBe(inv!.id);
+      expect(await marks(opened!.id, e)).toEqual(still);
+    });
+
+    it('先開帳、之後停權、再作廢重開：停權那幾堂仍預設勾（重開不算開帳時已扣）', async () => {
+      const { e, student } = await onlyFirst();
+      const inv = await bill(e, fx.p1);
+      await suspend(e);
+      await addPending(inv, student);
+      await voidIt(inv, reopen);
+      const [opened] = await billsIn(e, fx.p1);
+      expect(opened!.id).not.toBe(inv);
+      expect(await marks(opened!.id, e)).toEqual({
+        marked: all('suspended'),
+        on: MISSED,
+        locked: [],
+      });
     });
   });
 

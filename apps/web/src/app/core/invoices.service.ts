@@ -389,6 +389,14 @@ export interface RefundRequest {
 export type RefundSessionState =
   'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
+export type RefundSessionMark =
+  | 'waived'
+  | 'recharged'
+  | 'kept'
+  | 'class_cancel'
+  | 'handled'
+  | 'suspended';
+
 export interface RefundOptions {
   total: number;
   netPaid: number;
@@ -405,10 +413,8 @@ export interface RefundOptions {
     waivedAmount: number | null;
     pickable: boolean;
     defaultOn: boolean;
-    /** 之前決定不退 */
-    keptBefore: boolean;
-    /** 停課的堂：不能勾，到停課名單改 */
-    classCancel: boolean;
+    /** 那堂旁邊寫什麼；文字在退費視窗的 `markLabel` */
+    mark: RefundSessionMark | null;
   }>;
   /** 列不出這期的堂（沒排課、手動開的帳單…）：不給勾，金額照樣能填 */
   sessionsError: string | null;
