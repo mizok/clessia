@@ -1,8 +1,9 @@
 import { signal } from '@angular/core';
+import type { Injector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
@@ -115,6 +116,7 @@ describe('BillingRunDialogComponent', () => {
   let el: HTMLElement;
   let fixture: {
     nativeElement: HTMLElement;
+    debugElement: { injector: Injector };
     detectChanges: () => void;
     whenStable: () => Promise<unknown>;
   };
@@ -526,6 +528,21 @@ describe('BillingRunDialogComponent', () => {
     const note = text('[data-testid="run-period-moves"]');
     expect(note).toContain('數學班 改到 11/5 開課，2 位的學費先前開過了，還掛在舊的那期');
     expect(note).toContain('處理學費改期');
+
+    // 改完要重讀預覽，不然還寫著先不開；沒改就關掉的不重讀
+    const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+    const handle = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[data-testid="run-period-moves"] button')!
+        .click();
+    const before = previewFn.mock.calls.length;
+    open.mockReturnValueOnce({ onClose: of(false) } as never);
+    handle();
+    expect(previewFn).toHaveBeenCalledTimes(before);
+    open.mockReturnValueOnce({ onClose: of(true) } as never);
+    handle();
+    expect(open.mock.lastCall![1]).toMatchObject({ data: { classId: 'k1' } });
+    expect(previewFn).toHaveBeenCalledTimes(before + 1);
   });
 
   it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {
