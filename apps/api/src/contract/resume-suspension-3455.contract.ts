@@ -1642,6 +1642,72 @@ run('恢復停權（#3455）', () => {
       });
     });
 
+    describe('停權期間那堂又停課、沒補課：停課名單問不問退（#3472）', () => {
+      const asked = async (klass: string) => {
+        const { undecidedSessions } = await import('../lib/cancelled-unmade');
+        return (await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] }))
+          .map((u) => ({ e: u.enrollmentId, session: u.sessionId, invoice: u.invoiceId }))
+          .sort((a, b) => a.e.localeCompare(b.e));
+      };
+
+      it('開帳時扣過的不列，同班沒停權的照列；作廢重開後也不列，改高（又收了）就列', async () => {
+        const { e, klass, first, student } = await onlyFirst();
+        const mate = await one(
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id,
+                                    effective_from, created_at)
+           values ($1, $2, $3, 'active', 'period', $4, $5, $6)`,
+          [
+            ctx.orgId,
+            klass,
+            await one("insert into students (org_id, name, grade) values ($1, '同學', 'J2')", [
+              ctx.orgId,
+            ]),
+            fx.template,
+            d(-42),
+            `${d(-50)}T10:00:00+08:00`,
+          ],
+        );
+        const mates = { e: mate, session: first[4]!, invoice: await bill(mate, fx.p1) };
+        await cancelSession(first[4]!);
+        await suspend(e);
+        expect((await resume(e, [], 1500)).status).toBe(200);
+        expect(await asked(klass)).toEqual([mates]);
+
+        const again = async (amount?: number) => {
+          const [now] = await billsIn(e, fx.p1);
+          await addPending(now!.id, student);
+          const items = await q<{ id: string }>(
+            "select id from invoice_items where invoice_id = $1 and enrollment_id = $2 and type = 'tuition'",
+            [now!.id, e],
+          );
+          await voidIt(now!.id, {
+            pending: {
+              kind: 'reopen',
+              ...(amount !== undefined && { amounts: [{ itemId: items[0]!.id, amount }] }),
+            },
+          });
+          const [opened] = await billsIn(e, fx.p1);
+          expect(opened!.id).not.toBe(now!.id);
+          return opened!.id;
+        };
+        await again();
+        expect(await asked(klass)).toEqual([mates]);
+        const high = await again(3000);
+        expect(await asked(klass)).toEqual(
+          [mates, { e, session: first[4]!, invoice: high }].sort((a, b) => a.e.localeCompare(b.e)),
+        );
+      });
+
+      it('停權前照原價開的、沒扣過：照列', async () => {
+        const { e, klass, first } = await onlyFirst();
+        const inv = await bill(e, fx.p1);
+        await cancelSession(first[4]!);
+        await suspend(e);
+        await back(e);
+        expect(await asked(klass)).toEqual([{ e, session: first[4], invoice: inv }]);
+      });
+    });
+
     it('先開帳、之後停權、再作廢重開：停權那幾堂仍預設勾（重開不算開帳時已扣）', async () => {
       const { e, student } = await onlyFirst();
       const inv = await bill(e, fx.p1);
