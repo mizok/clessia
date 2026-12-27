@@ -6,6 +6,7 @@ import {
   isClassEnded,
   isEnrolledOn,
   isEnrolledStatus,
+  isListedWithMakeups,
   isOnDayRoster,
   isOnSessionRoster,
   isPastClassEnd,
@@ -337,5 +338,57 @@ describe('isClassEnded／classEndedError（#3367）', () => {
       error: '這班 2/10 結束，開始日不能晚於 2/10',
       code: 'ENROLLMENT_AFTER_CLASS_END',
     });
+  });
+});
+
+describe('isListedWithMakeups —— 聯絡簿那天算不算他（#3471、#3535）', () => {
+  const D = '2027-01-16';
+  const span = (pausedAt: string | null) => ({
+    effectiveFrom: '2027-01-01',
+    effectiveTo: null,
+    lastDayUntil: null,
+    pauses: pausedAt ? [{ kind: 'suspended' as const, from: pausedAt, to: null }] : [],
+  });
+  const ask = (pausedAt: string | null, lessons: Array<[string, string[] | null]>) =>
+    isListedWithMakeups(
+      span(pausedAt),
+      'ming',
+      'c',
+      D,
+      new Map([
+        [
+          `c|${D}`,
+          lessons.map(([endTime, attendeeIds]) => ({ startTime: null, endTime, attendeeIds })),
+        ],
+      ]),
+      lessons.map(([, ids]) => ids),
+    );
+
+  it('那天只有別人的補課不算；有平常課、有排他、或那天沒課都算', () => {
+    expect(ask(null, [['10:00', ['hua']]])).toBe(false);
+    expect(
+      ask(null, [
+        ['10:00', ['hua']],
+        ['20:00', null],
+      ]),
+    ).toBe(true);
+    expect(ask(null, [['10:00', ['ming']]])).toBe(true);
+    expect(ask(null, [])).toBe(true);
+  });
+
+  it('中午停權：早上那堂是別人的補課不算上過，是他的才算', () => {
+    const noon = `${D}T12:00:00+08:00`;
+    expect(
+      ask(noon, [
+        ['10:00', ['hua']],
+        ['20:00', null],
+      ]),
+    ).toBe(false);
+    expect(
+      ask(noon, [
+        ['10:00', ['ming']],
+        ['20:00', null],
+      ]),
+    ).toBe(true);
   });
 });

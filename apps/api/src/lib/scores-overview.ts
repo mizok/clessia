@@ -6,6 +6,7 @@ import {
 import { buildLatestExams } from './class-latest-exam';
 import { scorePercent } from './score-percent';
 import { isFailingScore } from './score-threshold';
+import type { DaySlots } from './session-roster';
 
 /**
  * 成績總覽（#1314 G5）的聚合。**判準全部借既有的**：分母／待辦（`academy-exam-roster`）、
@@ -50,6 +51,8 @@ export function buildScoresOverview(input: {
   scores: readonly OverviewScore[];
   /** 這些考試綁的班的非作廢報名 */
   enrollments: readonly OverviewEnrollment[];
+  /** 停權當天的課（`loadDaySlots(報名)`） */
+  daySlots: DaySlots;
 }) {
   const { exams, scores, enrollments } = input;
   const examById = new Map(exams.map((e) => [e.id, e]));
@@ -64,6 +67,7 @@ export function buildScoresOverview(input: {
     examClasses,
     enrollments,
     scores: scores.map((s) => ({ exam_id: s.examId, student_id: s.studentId })),
+    daySlots: input.daySlots,
   });
   const recorded = new Map<string, number>();
   for (const s of scores) recorded.set(s.examId, (recorded.get(s.examId) ?? 0) + 1);

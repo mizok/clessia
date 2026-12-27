@@ -400,6 +400,7 @@ describe('RefundDialogComponent（#3434）', () => {
             moneyOnVoided: false,
             receiptNo: null,
             paymentId: null,
+            rechargeable: null,
           },
           {
             id: 'a1',
@@ -411,6 +412,7 @@ describe('RefundDialogComponent（#3434）', () => {
             moneyOnVoided: false,
             receiptNo: null,
             paymentId: null,
+            rechargeable: null,
           },
         ],
       }),
@@ -441,6 +443,84 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.close).toHaveBeenCalledWith({ id: 'inv-1' });
   });
 
+  it('退班時的決定（#3477）：少收、列不出堂的寫少收多少、按補收填原因整筆補回；照收的只寫一句、不能撤也不寫 0 元', async () => {
+    const decision = {
+      reason: 'withdrawal_settle' as const,
+      amount: 0,
+      createdAt: '2026-12-20T03:00:00Z',
+      revokedAt: null,
+      moneyOnVoided: false,
+      receiptNo: null,
+      paymentId: null,
+    };
+    const m = await mount(
+      options({
+        ended: 'withdrawn',
+        actions: [
+          {
+            ...decision,
+            id: 'w1',
+            block: '退班時決定的，要收回請按補收',
+            rechargeable: 1000,
+          },
+          { ...decision, id: 'w2', block: '退班時決定照收', rechargeable: null },
+        ],
+      }),
+    );
+    const list = m.el.querySelector('[data-testid="refund-actions"]')!;
+    expect(list.textContent).toContain('退班時的決定');
+    expect(list.textContent).toContain('少收 1,000 元');
+    expect(list.textContent).toContain('退班時決定照收');
+    // 退班時的決定金額是 0，不寫「0 元」
+    expect(list.textContent).not.toMatch(/(^|[^\d,])0 元/);
+    expect([...list.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
+      '補收',
+    ]);
+    m.button('補收')!.click();
+    await m.settle();
+    expect(m.el.textContent).toContain('補收退班時少收的：帳單加回 1,000 元。');
+    expect(m.button('確定補收')!.disabled).toBe(true);
+    await m.fill('[data-testid="recharge-action-confirm"] input', '算錯了');
+    m.button('確定補收')!.click();
+    expect(m.service.recharge).toHaveBeenCalledWith('inv-1', { actionId: 'w1', note: '算錯了' });
+    expect(m.service.refundOptions).toHaveBeenCalledTimes(2);
+  });
+
+  it('堂數制已退班、剩 0 堂（#3477）：不問退幾堂，只填金額就能退', async () => {
+    const m = await mount(
+      options({
+        ended: 'withdrawn',
+        enrollments: [{ id: 'e1', studentName: '小明', className: '國二數學', pack: true }],
+        sessions: [],
+        packRemaining: 0,
+      }),
+      plan({ lowerBy: 300, refund: 300, lines: [{ label: '少收 300 元', amount: 300 }] }),
+    );
+    await m.pick('為什麼退', '退一部分學費');
+    expect(m.el.querySelector('#refund-pack')).toBeNull();
+    expect(m.el.textContent).toContain('已經退班、沒有剩下的堂，直接填金額。');
+    await m.fill('[data-testid="refund-amount"]', '300');
+    expect(m.service.previewRefund).toHaveBeenLastCalledWith('inv-1', {
+      reason: 'sessions',
+      enrollmentId: 'e1',
+      amount: 300,
+    });
+  });
+
+  it('堂數制已退班但還有剩堂（#3477）：照樣問退幾堂，不出「直接填金額」', async () => {
+    const m = await mount(
+      options({
+        ended: 'withdrawn',
+        enrollments: [{ id: 'e1', studentName: '小明', className: '國二數學', pack: true }],
+        sessions: [],
+        packRemaining: 2,
+      }),
+    );
+    await m.pick('為什麼退', '退一部分學費');
+    expect(m.el.querySelector('#refund-pack')).not.toBeNull();
+    expect(m.el.querySelector('[data-testid="refund-pack-amount-only"]')).toBeNull();
+  });
+
   it('二讀 2：重開搬過來、錢記在作廢舊單上的退費：撤回只剩「給了」、先選好，寫原因就能撤', async () => {
     const m = await mount(
       options({
@@ -455,6 +535,7 @@ describe('RefundDialogComponent（#3434）', () => {
             moneyOnVoided: true,
             receiptNo: null,
             paymentId: null,
+            rechargeable: null,
           },
         ],
       }),
@@ -689,6 +770,7 @@ describe('RefundDialogComponent（#3434）', () => {
             moneyOnVoided: false,
             receiptNo: 12,
             paymentId: 'p2',
+            rechargeable: null,
           },
         ],
       }),
@@ -732,6 +814,7 @@ describe('RefundDialogComponent（#3434）', () => {
             moneyOnVoided: false,
             receiptNo: 12,
             paymentId: 'p2',
+            rechargeable: null,
           },
         ],
       }),

@@ -784,16 +784,19 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(await plan(fx.invoice, { ...base, amount: 3000 })).toMatchObject({ lowerBy: 3000 });
   });
 
-  it('退過 800 講義的人上到一半退班：可退 1,500（退講義的負明細跟講義一樣不掛班）', async () => {
+  it('退過 800 講義的人上到一半退班：少收上限還是這班的學費 3,000（退講義的負明細跟講義一樣不掛班）', async () => {
     const fx = await setup({ paid: 3800, present: 4, extra: [['misc', 800, '講義']] });
     const misc = await itemOf(fx.invoice, 'misc');
     actionId(await refund(fx.invoice, { reason: 'item', itemId: misc, amount: 800 }));
     expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
-    expect((await settle(fx.enrollment, NOV[3]!)).refundable.map((i) => i.refund)).toEqual([1500]);
-    expect((await settle(fx.enrollment, NOV[6]!)).refundable.map((i) => i.refund)).toEqual([375]);
+    for (const lastDay of [NOV[3]!, NOV[6]!]) {
+      expect((await settle(fx.enrollment, lastDay)).invoices.map((i) => i.maxWaive)).toEqual([
+        3000,
+      ]);
+    }
   });
 
-  it('少收 2,250 之後立刻退班：沒有要再收、也沒有可退（少收的明細不再按比例縮）', async () => {
+  it('少收 2,250 之後立刻退班：少收過的堂不再列，上限只剩 750（少收的明細算進這班的學費）', async () => {
     const fx = await setup({ present: 2 });
     actionId(
       await refund(fx.invoice, {
@@ -804,8 +807,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     );
     expect(await state(fx.invoice)).toEqual({ total: 750, net: 750 });
     const p = await settle(fx.enrollment, NOV[1]!);
-    expect(p.open).toEqual([]);
-    expect(p.refundable).toEqual([]);
+    expect(p.invoices).toMatchObject([{ maxWaive: 750, laterSessions: 0 }]);
   });
 
   it('堂數制填兩格：退幾堂、退多少錢都要；超過剩下的堂數擋；收回堂數、撤回還回去', async () => {
@@ -1095,7 +1097,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     });
   });
 
-  it('補收：停課退的、退班不收的不能在這裡補收', async () => {
+  it('補收：停課退的不能在這裡補收；退班時少收的可以（#3477 每一種都要能改回來）', async () => {
     const fx = await setup({ paid: 0, present: 0 });
     const item = await one(
       `insert into invoice_items (invoice_id, enrollment_id, type, amount, note, waiver_role)
@@ -1116,11 +1118,14 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       status: 'blocked',
       block: 'class-cancel',
     });
-    expect(await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!])).toEqual({
-      status: 'blocked',
-      block: 'withdrawn',
-    });
     expect((await state(fx.invoice)).total).toBe(2250);
+    // 補收前本來就欠（沒繳過）：不發「帳單有更正」（#3519）
+    expect(await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!])).toEqual({
+      status: 'done',
+      amount: 375,
+      notifyItemId: null,
+    });
+    expect((await state(fx.invoice)).total).toBe(2625);
   });
 
   it('作廢重開：退過的教材在新單仍不能再退；重開改到 0 元轉正式', async () => {

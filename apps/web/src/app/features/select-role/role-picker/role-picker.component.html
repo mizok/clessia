@@ -11,7 +11,15 @@
     >
       {{ displayName() }}，你好
     </h2>
-    <p class="m-0 text-sm leading-relaxed text-zinc-600">這個帳號有多個身分，請選擇要進入的介面</p>
+    @if (failed) {
+      <p class="m-0 text-sm leading-relaxed text-error-700" role="alert">
+        沒有載入成功，請再選一次
+      </p>
+    } @else {
+      <p class="m-0 text-sm leading-relaxed text-zinc-600">
+        這個帳號有多個身分，請選擇要進入的介面
+      </p>
+    }
   </div>
 
   <div class="flex flex-col gap-2">

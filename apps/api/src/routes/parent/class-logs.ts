@@ -4,9 +4,13 @@ import type { ScopedIds } from '../../lib/child-db';
 import { isChildAllowed, canReadAsFamily } from '../../lib/child-scope';
 import { CLASS_LOG_SELECT, toClassLogResponse } from '../../lib/class-log-query';
 import {
+  DAY_SLOT_COLUMNS,
+  daySlotsNeeded,
+  isListedWithMakeups,
+  toDaySlots,
+  type DaySlots,
   type EnrollmentRange,
   ENROLLMENT_RANGE_COLUMNS,
-  isOnDayRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from '../../lib/session-roster';
@@ -59,7 +63,7 @@ const ErrorSchema = z
 const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * `class_logs` 候選集合的上限。`filterByEnrollment` 的過濾要等資料撈回來**之後**
+ * `class_logs` 候選集合的上限。`isListedWithMakeups` 的過濾要等資料撈回來**之後**
  * 才能判斷，DB 分頁會把「這一頁 20 筆」的 20 筆裡混進之後會被過濾掉的列，
  * 所以撈一個較寬鬆的候選集合、不下 `range()`，過濾後才在記憶體裡切頁
  * （跟 `attendance.ts` / `sessions.ts` 的 `endedOnly` 同一個形狀）。
@@ -136,13 +140,16 @@ function filterByEnrollment(
   rows: readonly Record<string, unknown>[],
   enrollmentRanges: readonly EnrollmentRange[],
   attendeeLists: AttendeeListsByDay,
+  daySlots: DaySlots,
 ): Record<string, unknown>[] {
   return rows.filter((row) => {
     const classId = row['class_id'] as string;
     const logDate = row['log_date'] as string;
     const lists = attendeeLists.get(`${classId}|${logDate}`) ?? [];
     return enrollmentRanges.some(
-      (range) => range.classId === classId && isOnDayRoster(range, range.studentId, logDate, lists),
+      (range) =>
+        range.classId === classId &&
+        isListedWithMakeups(range, range.studentId, classId, logDate, daySlots, lists),
     );
   });
 }
@@ -205,6 +212,24 @@ app.openapi(
       return c.json({ data: [], meta: { total: 0, page, pageSize, recentCount: 0 } }, 200);
     }
 
+    // 停權當天的課（#3535）；沒有人停權就不查
+    const need = daySlotsNeeded(
+      enrollmentRows as unknown as Array<EnrollmentRangeRow & { class_id: string }>,
+    );
+    const lessons = need
+      ? await childDb
+          .fromScopedIds('sessions', 'class_id', classIds)
+          .select(DAY_SLOT_COLUMNS)
+          .in('session_date', need.dates)
+          .neq('status', 'cancelled')
+      : { data: [], error: null };
+    if (lessons.error) {
+      return c.json({ error: '讀取教務日誌失敗', code: 'FETCH_CLASS_LOGS_FAILED' }, 500);
+    }
+    const daySlots = toDaySlots(
+      (lessons.data ?? []) as unknown as Parameters<typeof toDaySlots>[0],
+    );
+
     let candidateQuery = childDb
       .fromScopedIds('class_logs', 'class_id', classIds)
       .select(CLASS_LOG_SELECT)
@@ -232,10 +257,12 @@ app.openapi(
     }
 
     const candidateRows = (data ?? []) as unknown as Record<string, unknown>[];
-    const filteredRows = filterByEnrollment(candidateRows, enrollmentRanges, attendeeLists);
+    const mine = (rows: readonly Record<string, unknown>[]) =>
+      filterByEnrollment(rows, enrollmentRanges, attendeeLists, daySlots);
+    const filteredRows = mine(candidateRows);
 
     const recentRows = (recentData ?? []) as unknown as Record<string, unknown>[];
-    const recentCount = filterByEnrollment(recentRows, enrollmentRanges, attendeeLists).length;
+    const recentCount = mine(recentRows).length;
 
     const { rows, total } = sliceDerivedPage(filteredRows, page, pageSize);
 

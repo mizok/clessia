@@ -1175,6 +1175,13 @@
     /* 手機翻頁放手後滑完／彈回的上下限：時長依放手速度算，夾在這之間（tab-swipe，#3200、#3201） */
     --motion-settle-min: calc(0.3s * var(--motion-scale));
     --motion-settle-max: calc(0.54s * var(--motion-scale));
+    /* 手機選完身分：logo 滑到中間 → 三片打開再合 → 首頁淡入（role-launch.ts，#3562，擁有者 12-27） */
+    --motion-launch-slide: calc(0.42s * var(--motion-scale));
+    --motion-launch-open: calc(0.36s * var(--motion-scale));
+    --motion-launch-fade: calc(0.16s * var(--motion-scale));
+    /* 往下捲的箭頭（#3552）：漂一個來回；出現前先停多久 */
+    --motion-hint-drift: calc(1.6s * var(--motion-scale));
+    --motion-hint-wait: calc(0.3s * var(--motion-scale));
     /* 文字替換（appTextSwap，#1895／#2023）：使用者 10-23 嫌「淡入淡出很不明顯」，調慢、加重。出場仍比進場短 */
     --text-swap-exit: calc(0.35s * var(--motion-scale));
     --text-swap-enter: calc(0.65s * var(--motion-scale));
@@ -2135,4 +2142,102 @@
    （同為未分層，注入的那支排在後面會贏） */
 body > .cdk-overlay-container {
   z-index: 1200;
+}
+
+/* 還能往下捲的箭頭（#3552，擁有者 12-27 選「一直漂，捲到底才消失」）。宿主不佔高度，箭頭往上疊在捲動區下緣；
+   點不到，底下的按鈕照樣能按。 */
+.scroll-hint {
+  position: relative;
+  z-index: 1;
+  display: block;
+  flex: none;
+  height: 0;
+  pointer-events: none;
+}
+.scroll-hint__arrow {
+  position: absolute;
+  /* --scroll-hint-foot：手機整頁表單底部列的高度，元件量的。有它時騎在那列上緣（只壓進 5px，不碰到「還沒填…」）：
+     整顆放在欄位裡會被當成那一格的下拉。沒有就離底 12px */
+  bottom: calc(var(--scroll-hint-foot, 17px) - 5px);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 88%);
+  box-shadow: 0 1px 4px rgb(24 24 27 / 22%);
+  /* 先停一下再淡入：資料到達時內容高度會連變幾次，不要跟著閃 */
+  animation:
+    scroll-hint-in var(--motion-enter) var(--motion-hint-wait) both,
+    scroll-hint-drift var(--motion-hint-drift) ease-in-out infinite;
+}
+.scroll-hint__arrow svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--zinc-600);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@keyframes scroll-hint-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes scroll-hint-drift {
+  50% {
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-hint__arrow {
+    animation: scroll-hint-in 0s var(--motion-hint-wait) both;
+  }
+}
+/* 捲動區最後的記號：1px 高、負 margin 抵掉，可捲的距離不變 */
+.scroll-hint__mark {
+  position: relative;
+  flex: none;
+  height: 1px;
+  margin-top: -1px;
+  pointer-events: none;
+}
+/* ☰ 選單：騎在清單與登出之間的分隔線上。放在清單裡會緊貼某一項的字，被當成那一項的展開鈕 */
+#shell-drawer .scroll-hint__arrow {
+  bottom: -12px;
+}
+/* 手機貼底按鈕列（page-actions）：箭頭讓到它上面；main 底部多留了同樣高的空白，記號跟著往下，
+   最後一列真的露出來才算到底 */
+@media (max-width: 640.02px) {
+  .shell-content:has(.page-actions__dock) + .scroll-hint .scroll-hint__arrow {
+    bottom: calc(var(--tray-height) + 12px);
+  }
+  .shell-content:has(.page-actions__dock) > .scroll-hint__mark {
+    top: var(--tray-clearance);
+  }
+}
+/* 不顯示：頁面有批次列、儲存列（都標了 data-toast-dock）；左右滑的預覽層出現；鍵盤開著；
+   對話框、浮層、選單開著；列印 */
+.shell-content:has([data-toast-dock]:not(.page-actions__dock)) + .scroll-hint,
+.scroll-hint:has(~ [data-part='tab-pager']),
+[data-keyboard-open] .scroll-hint,
+body:has(
+    dialog[open],
+    .p-dialog-mask,
+    .p-select-overlay,
+    .p-multiselect-overlay,
+    .cdk-overlay-pane,
+    [popover]:popover-open:not(.toasts)
+  )
+  .shell-content
+  + .scroll-hint {
+  display: none;
+}
+@media print {
+  .scroll-hint {
+    display: none;
+  }
 }

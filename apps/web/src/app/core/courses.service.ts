@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
+import type { BatchClassEnd } from './classes.service';
 
 export interface Course {
   id: string;
@@ -58,15 +59,37 @@ export interface UpdateCourseInput {
   name?: string;
   subjectId?: string;
   description?: string | null;
-  isActive?: boolean;
+  /** 只能啟用；停用走 `deactivate`（#3463） */
+  isActive?: true;
   gradeLevels?: string[];
-  deactivateMode?: 'keep_sessions' | 'cancel_future_sessions';
 }
 
-export interface UpdateCourseResult {
-  data: Course;
-  cancelledFutureSessions?: number;
+/** 停用課程時，底下開班中的班怎麼辦（#3463） */
+export type CourseDeactivateChoice =
+  /** 班也一起停用；`classIds`＝視窗看到的那幾班（預覽不用帶） */
+  | { readonly mode: 'end_classes'; readonly classIds?: readonly string[] }
+  /** 只是不再開新班：沒有結束日的班各填一天（預覽可以先不填） */
+  | { readonly mode: 'keep_classes'; readonly endDates: readonly ClassEndDate[] };
+
+export interface ClassEndDate {
+  readonly classId: string;
+  readonly endDate: string;
 }
+
+export interface CourseDeactivatePreview extends BatchClassEnd {
+  /** 這門課所有開班中的班 */
+  readonly openClasses: readonly {
+    readonly classId: string;
+    readonly className: string;
+    readonly endDate: string | null;
+    /** 沒有結束日的先帶入：最後一堂已經排的課；沒有就 null */
+    readonly suggestedEndDate: string | null;
+  }[];
+}
+
+/** 篩選下拉裡的課程名：停用的課也列（底下的班可能還在上），標出來（#3463） */
+export const courseFilterLabel = (c: Pick<Course, 'name' | 'isActive'>): string =>
+  c.isActive ? c.name : `${c.name}（停用）`;
 
 @Injectable({
   providedIn: 'root',
@@ -90,8 +113,31 @@ export class CoursesService {
     return this.http.post<{ data: Course }>(this.endpoint, input);
   }
 
-  update(id: string, input: UpdateCourseInput): Observable<UpdateCourseResult> {
-    return this.http.put<UpdateCourseResult>(`${this.endpoint}/${id}`, input);
+  update(id: string, input: UpdateCourseInput): Observable<{ data: Course }> {
+    return this.http.put<{ data: Course }>(`${this.endpoint}/${id}`, input);
+  }
+
+  /** 停用前的預覽：什麼都不寫、不通知 */
+  deactivatePreview(
+    id: string,
+    choice: CourseDeactivateChoice,
+  ): Observable<{ data: CourseDeactivatePreview }> {
+    return this.http.post<{ data: CourseDeactivatePreview }>(
+      `${this.endpoint}/${id}/deactivate-preview`,
+      choice,
+    );
+  }
+
+  /** 停用課程，連底下的班一次處理；一班失敗全部不動 */
+  deactivate(
+    id: string,
+    choice: CourseDeactivateChoice,
+    cancelMealIds: readonly string[] = [],
+  ): Observable<{ data: CourseDeactivatePreview }> {
+    return this.http.post<{ data: CourseDeactivatePreview }>(`${this.endpoint}/${id}/deactivate`, {
+      ...choice,
+      ...(cancelMealIds.length > 0 ? { cancelMealIds } : {}),
+    });
   }
 
   delete(id: string): Observable<{ success: boolean }> {

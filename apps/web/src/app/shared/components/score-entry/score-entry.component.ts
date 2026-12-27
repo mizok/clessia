@@ -14,7 +14,6 @@ import {
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { forkJoin, map, of } from 'rxjs';
 
 import { MessageService } from 'primeng/api';
 
@@ -25,7 +24,7 @@ import { SchoolScoreEditorComponent } from './school-score-editor/school-score-e
 import { AcademyExamsService, type AcademyExamDetail } from '@core/academy-exams.service';
 import { SchoolExamsService, type SchoolExamDetail } from '@core/school-exams.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { GRADE_LEVEL_LABELS, StudentsService, type GradeLevel } from '@core/students.service';
+import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -100,7 +99,6 @@ export class ScoreEntryComponent implements OnInit {
   private readonly refData = inject(ReferenceDataService);
   private readonly messageService = inject(MessageService);
   private readonly classesService = inject(ClassesService);
-  private readonly studentsService = inject(StudentsService);
   private readonly auth = inject(AuthService);
   private readonly clock = inject(SystemClockService);
   private readonly destroyRef = inject(DestroyRef);
@@ -124,8 +122,23 @@ export class ScoreEntryComponent implements OnInit {
   private readonly schoolFilter = signal<{ campusId: string; grade: string | null } | null>(null);
 
   protected readonly academyExam = signal<AcademyExamDetail | null>(null);
-  /** 老師自己任課的班（現任）；管理員是 null＝不收斂 */
-  protected readonly myClassIds = signal<readonly string[] | null>(null);
+  /** 老師看得到的班（考試 API 的 `myAccess`，#3527：過期、已換手的照列）；管理員是 null＝不收斂 */
+  protected readonly myClassIds = computed<readonly string[] | null>(() => {
+    const exam = this.academyExam();
+    if (!this.teacher() || !exam) return null;
+    return exam.classes.filter((c) => c.myAccess !== 'none').map((c) => c.classId);
+  });
+  /** 老師能改的班（`myAccess` 是 edit）；管理員 null＝都能改。混班考試時只能看那班的列鎖住（#3527） */
+  protected readonly editableClassIds = computed<readonly string[] | null>(() => {
+    const exam = this.academyExam();
+    if (!this.teacher() || !exam) return null;
+    return exam.classes.filter((c) => c.myAccess === 'edit').map((c) => c.classId);
+  });
+  /** 老師只能看、不能改（他看得到的班都不是現任）；後端送出也擋 */
+  protected readonly readOnly = computed(() => {
+    const exam = this.academyExam();
+    return this.teacher() && !!exam && !exam.classes.some((c) => c.myAccess === 'edit');
+  });
 
   protected readonly backLink = computed(() =>
     this.teacher()
@@ -344,17 +357,12 @@ export class ScoreEntryComponent implements OnInit {
     this.loading.set(true);
 
     if (this.type() === 'academy') {
-      // 老師：名單要等「我任課的班」一起到，才不會先閃出別班的學生
-      const mine$ = this.teacher()
-        ? this.studentsService
-            .listAllTaughtByMe()
-            .pipe(map((list) => [...new Set(list.flatMap((s) => (s.classes ?? []).map((c) => c.id)))]))
-        : of(null);
-      forkJoin([this.academyExamsService.get(this.examId()), mine$])
+      // 老師看得到哪些班、能不能改由考試 API 一起回（#3527），名單不會先閃出別班的學生
+      this.academyExamsService
+        .get(this.examId())
         .pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
-          next: ([{ data }, mine]) => {
-            this.myClassIds.set(mine);
+          next: ({ data }) => {
             this.academyExam.set(data);
             this.loading.set(false);
             this.loadClassCourse(data);

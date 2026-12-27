@@ -67,10 +67,20 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
   // 1. 冪等在交易裡重做：先鎖住這位學生要開的報名，別的 run 要等這筆交易結束才查得到
   let tuition = [...p.tuition];
   if (tuition.length > 0) {
-    await db.query(
-      'select id from public.enrollments where org_id = $1::uuid and id = any($2::uuid[]) for update',
+    // 鎖的同時重查狀態（#3477 定案 (b)）：等鎖期間自己退班的跳過——退班視窗當場開了那幾個月（或填 0 開 0 元單），
+    // 這裡再開就重複。隨班結束（#3459，有收班快照）的照開：收班不算帳，錢由整批開帳補
+    const { rows: locked } = await db.query(
+      `select e.id, e.status::text as status,
+              exists (select 1 from public.enrollment_end_snapshots x where x.enrollment_id = e.id) as with_class
+         from public.enrollments e where e.org_id = $1::uuid and e.id = any($2::uuid[]) for update of e`,
       [p.orgId, tuition.map((t) => t.enrollmentId)],
     );
+    const withdrawn = new Set(
+      (locked as Array<{ id: string; status: string; with_class: boolean }>)
+        .filter((e) => e.status === 'withdrawal' && !e.with_class)
+        .map((e) => e.id),
+    );
+    tuition = tuition.filter((t) => !withdrawn.has(t.enrollmentId));
     const billed = await alreadyBilledViaSql(db, {
       orgId: p.orgId,
       enrollmentIds: tuition.map((t) => t.enrollmentId),

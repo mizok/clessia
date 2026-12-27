@@ -16,7 +16,8 @@ export async function afterActivated(
   via:
     | { via: 'payment'; paymentId: string }
     | { via: 'zero_invoice' }
-    | { via: 'refund'; actionId: string },
+    | { via: 'refund'; actionId: string }
+    | { via: 'withdrawal'; enrollmentId: string },
 ): Promise<void> {
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');

@@ -17,7 +17,10 @@ export type RevokeBlock =
   | 'withdrawn-since'
   | 'recharged-since'
   /** 退的錢記在作廢的舊單上（重開後搬過來的退費）：沖掉會讓舊單淨額不是 0，只能選「錢已經給了」 */
-  | 'refund-on-voided';
+  | 'refund-on-voided'
+  /** 退班時決定的（#3477）：少收的要收回走補收，照收的沒東西可撤 */
+  | 'withdrawal-waive'
+  | 'withdrawal-keep';
 
 export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, string> = {
   voided: '這張已作廢',
@@ -27,6 +30,8 @@ export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, str
   'withdrawn-since': '已經退班，撤回救不回來；要回來上課請重新加人',
   'recharged-since': '之後補收過其中一堂，不能撤回；要收回請用補收',
   'refund-on-voided': '這筆退的錢記在作廢的舊帳單上，只能選「給了，家長要再繳」',
+  'withdrawal-waive': '退班時決定的，要收回請按補收',
+  'withdrawal-keep': '退班時決定照收',
 };
 
 interface Meal {
@@ -58,9 +63,14 @@ export async function checkRevoke(
   if (inv.rows.length === 0) return { block: 'not-found' };
   const { rows } = await db.query(
     `select a.enrollment_id, a.payment_id, a.invoice_item_id, a.revoked_at, a.created_at::text as created_at,
-            a.meals, a.after_withdrawal,
+            a.meals, a.after_withdrawal, a.reason::text as reason,
+            exists (select 1 from public.invoice_items w
+                     where w.refund_action_id = a.id and w.waiver_role = 'waive') as waived,
+            -- 退班時的決定不算「之後的退費」：它不能撤，算進來同一張別班先前的退費就永遠撤不回（#3477 二讀）；
+            -- 同一筆報名退班前的退費另由 withdrawn-since 擋
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
+                       and b.reason <> 'withdrawal_settle'
                        and b.id <> a.id and b.created_at >= a.created_at) as later
        from public.refund_actions a
       where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid`,
@@ -76,9 +86,13 @@ export async function checkRevoke(
         meals: Meal[];
         after_withdrawal: boolean;
         later: boolean;
+        reason: string;
+        waived: boolean;
       }
     | undefined;
   if (!a) return { block: 'not-found' };
+  if (a.reason === 'withdrawal_settle')
+    return { block: a.waived ? 'withdrawal-waive' : 'withdrawal-keep' };
   if (inv.rows[0]!.voided_at) return { block: 'voided' };
   if (a.revoked_at) return { block: 'already-revoked' };
   if (a.later) return { block: 'not-latest' };
@@ -223,12 +237,12 @@ async function owedOn(db: Queryable, invoiceId: string): Promise<number> {
   return rows[0]?.owed ?? 0;
 }
 
-export type RechargeBlock = 'not-found' | 'voided' | 'nothing' | 'withdrawn' | 'class-cancel';
+export type RechargeBlock = 'not-found' | 'voided' | 'nothing' | 'class-cancel' | 'has-sessions';
 
 export const RECHARGE_BLOCK_MESSAGE: Record<Exclude<RechargeBlock, 'not-found'>, string> = {
   voided: '這張已作廢',
   nothing: '這堂沒有免，不用補收',
-  withdrawn: '已經退班，撤回救不回來；要回來上課請重新加人',
+  'has-sessions': '這筆有記到哪幾堂，請在上面的堂一堂一堂補收',
   'class-cancel': '這堂是停課退的，請到停課名單改',
 };
 
@@ -274,7 +288,6 @@ export async function rechargeSessionsInTx(
     return { status: 'blocked', block: 'not-found' };
   for (const w of rows) {
     if (w.amount <= 0) return { status: 'blocked', block: 'nothing' };
-    if (w.source === 'withdrawal') return { status: 'blocked', block: 'withdrawn' };
     // 停課退的（x2 #3472）：那期之後又收過款才放行並改停課名單的決定，接線在 #3472 加
     if (w.source === 'class_cancel') return { status: 'blocked', block: 'class-cancel' };
   }
@@ -291,4 +304,52 @@ export async function rechargeSessionsInTx(
   // 同一筆退費的幾堂分次補收、付清後再補下一堂還會再發
   const owed = owedBefore === 0 && (await owedOn(db, invoiceId)) > 0;
   return { status: 'done', amount, notifyItemId: owed ? items[0]! : null };
+}
+
+/**
+ * 退班時少收的那筆整筆補收（#3477，討論席 12-27「每一種都要能改回來」）：列不出堂、沒有每堂紀錄的
+ * （堂數制、手動開的帳單只寫了負明細）才走這裡；有每堂紀錄的一堂一堂補（`rechargeSessionsInTx`）。
+ * 補一筆正明細（waiver_role recharge、帶同一筆 refund_action_id），這筆的明細加起來回到 0＝補過了。
+ */
+export async function rechargeActionInTx(
+  db: PoolClient,
+  input: { orgId: string; userId: string; invoiceId: string; actionId: string; note: string },
+): Promise<
+  | { status: 'done'; amount: number; notifyItemId: string | null }
+  | { status: 'blocked'; block: RechargeBlock }
+> {
+  const { orgId, invoiceId, actionId } = input;
+  const inv = await db.query<{ voided_at: string | null }>(
+    'select voided_at from public.invoices where id = $1 and org_id = $2 for update',
+    [invoiceId, orgId],
+  );
+  if (inv.rows.length === 0) return { status: 'blocked', block: 'not-found' };
+  if (inv.rows[0]!.voided_at) return { status: 'blocked', block: 'voided' };
+  const { rows } = await db.query<{
+    enrollment_id: string | null;
+    left: number;
+    sessions: boolean;
+  }>(
+    `select a.enrollment_id,
+            (select coalesce(-sum(ii.amount), 0)::int from public.invoice_items ii
+              where ii.refund_action_id = a.id) as left,
+            exists (select 1 from public.session_waivers w where w.refund_action_id = a.id) as sessions
+       from public.refund_actions a
+      where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid
+        and a.reason = 'withdrawal_settle'`,
+    [orgId, invoiceId, actionId],
+  );
+  const a = rows[0];
+  if (!a) return { status: 'blocked', block: 'not-found' };
+  if (a.sessions) return { status: 'blocked', block: 'has-sessions' };
+  if (a.left <= 0) return { status: 'blocked', block: 'nothing' };
+  const owedBefore = await owedOn(db, invoiceId);
+  const item = await db.query<{ id: string }>(
+    `insert into public.invoice_items (invoice_id, enrollment_id, type, note, amount, waiver_role, refund_action_id)
+     values ($1, $2, 'adjustment', $3, $4, 'recharge', $5) returning id`,
+    [invoiceId, a.enrollment_id, `補收：退班時少收的（${input.note}）`, a.left, actionId],
+  );
+  // #3519：同一堂一堂補收——補收前沒欠、補收後變欠才通知家長「帳單有更正」，去重用這筆補收明細
+  const owed = owedBefore === 0 && (await owedOn(db, invoiceId)) > 0;
+  return { status: 'done', amount: a.left, notifyItemId: owed ? item.rows[0]!.id : null };
 }
