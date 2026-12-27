@@ -48,7 +48,15 @@ interface Range {
 type RangeMode = 'all' | 'last30' | 'custom';
 
 const MODE_LABELS = { daily_checkin: '日到班', per_session: '隨堂' } as const;
-const RESULTS: readonly Result[] = ['came', 'absent', 'untaken', 'on_leave', 'cancelled'];
+const RESULTS: readonly Result[] = [
+  'came',
+  'absent',
+  'untaken',
+  'on_leave',
+  'suspended',
+  'unpaid',
+  'cancelled',
+];
 
 /** 今天有他的課（非停課）的分校；沒有就第一校 */
 function defaultCampus(list: readonly AttendanceCampus[], today: string): AttendanceCampus | null {
@@ -108,6 +116,8 @@ export class StudentAttendanceComponent {
     no_data: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
     unconfirmed: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
     on_leave: 'bg-white text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-400)]',
+    suspended: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
+    unpaid: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
     cancelled: 'border-[1.5px] border-dashed border-zinc-300 text-zinc-600',
     future: 'bg-zinc-100 font-medium text-zinc-700',
   } as const;

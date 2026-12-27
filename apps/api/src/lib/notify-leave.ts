@@ -281,7 +281,7 @@ async function leavesMovedOff(
         student.enrollments.some(
           (e) =>
             e.class_id === s.class_id &&
-            isEnrolledOn(toEnrollmentRange(e), s.session_date, s.start_time),
+            isEnrolledOn(toEnrollmentRange(e), s.session_date, slotOf(s)),
         ) &&
         !covered.some((l) => l.studentId === leave['student_id'] && l.sessionIds.includes(s.id)),
     );
@@ -344,7 +344,7 @@ async function leavesOnSessions(
     for (const leave of student.leave_requests) {
       const window = toLeaveWindow(leave);
       for (const s of upcoming) {
-        if (s.class_id !== row['class_id'] || !isEnrolledOn(range, s.session_date, s.start_time))
+        if (s.class_id !== row['class_id'] || !isEnrolledOn(range, s.session_date, slotOf(s)))
           continue;
         if (!leaveCoversSession(window, slotOf(s))) continue;
         const leaveId = leave['id'] as string;

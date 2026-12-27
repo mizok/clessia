@@ -9,7 +9,7 @@ import { buildAcademyExamExpectedCounts } from './academy-exam-roster';
  * 用被測程式碼自己的算法算期望值，測的只是「兩份抄本一不一致」。
  */
 describe('buildAcademyExamExpectedCounts', () => {
-  const ACTIVE = { status: 'active', status_changed_at: null, last_day_until: null };
+  const ACTIVE = { status: 'active', enrollment_pauses: [], last_day_until: null };
   const exams = [{ id: 'exam-1', examDate: '2026-04-10' }];
   const examClasses = [{ exam_id: 'exam-1', class_id: 'class-1' }];
 
@@ -45,7 +45,9 @@ describe('buildAcademyExamExpectedCounts', () => {
             effective_from: '2026-01-01',
             effective_to: null,
             status: 'suspended',
-            status_changed_at: date,
+            enrollment_pauses: [
+              { kind: 'suspended' as const, started_at: `${date}T02:00:00Z`, ended_at: null },
+            ],
             last_day_until: null,
           },
         ],

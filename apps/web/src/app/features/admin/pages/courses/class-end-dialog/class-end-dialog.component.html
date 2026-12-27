@@ -58,25 +58,32 @@
             </p>
           </section>
 
-          <section class="flex flex-col gap-1" data-testid="end-meals">
-            <h3 class="m-0 text-md font-semibold text-zinc-700">
-              @if (data.meals.length > 0) {
-                取消 {{ sum(data.meals) }} 份 {{ day(data.toDate) }}之後的餐
-              } @else {
-                沒有 {{ day(data.toDate) }}之後的餐
-              }
-            </h3>
-            @if (data.meals.length > 0) {
-              <p class="m-0 text-sm text-zinc-600">
-                @for (m of data.meals; track m.enrollmentId; let last = $last) {
-                  <span class="whitespace-nowrap"
-                    >{{ m.name }} {{ m.count }} 份{{ last ? '' : '、' }}</span
-                  >
+          @if (data.meals.length > 0 || data.elsewhereMeals.length === 0) {
+            <section class="flex flex-col gap-1" data-testid="end-meals">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">
+                @if (data.meals.length > 0) {
+                  取消 {{ sum(data.meals) }} 份 {{ day(data.toDate) }}之後的餐
+                } @else {
+                  沒有 {{ day(data.toDate) }}之後的餐
                 }
-              </p>
-              <p class="m-0 text-sm text-zinc-600">這幾天沒有別的課了，訂了的餐取消。</p>
-            }
-          </section>
+              </h3>
+              @if (data.meals.length > 0) {
+                <p class="m-0 text-sm text-zinc-600">
+                  @for (m of data.meals; track m.enrollmentId; let last = $last) {
+                    <span class="whitespace-nowrap"
+                      >{{ m.name }} {{ m.count }} 份{{ last ? '' : '、' }}</span
+                    >
+                  }
+                </p>
+                <p class="m-0 text-sm text-zinc-600">這幾天沒有別的課了，訂了的餐取消。</p>
+              }
+            </section>
+          }
+
+          <ng-container
+            [ngTemplateOutlet]="elsewhereMealsPick"
+            [ngTemplateOutletContext]="{ $implicit: data.elsewhereMeals }"
+          />
 
           <ng-container
             [ngTemplateOutlet]="todayMealsPick"
@@ -257,27 +264,34 @@
             </p>
           </section>
 
-          <section class="flex flex-col gap-1" data-testid="end-many-meals">
-            <h3 class="m-0 text-md font-semibold text-zinc-700">
-              @if (data.meals.length > 0) {
-                取消 {{ sum(data.meals) }} 份 {{ day(data.endDate) }}之後的餐
-              } @else {
-                沒有要取消的餐
-              }
-            </h3>
-            @if (data.meals.length > 0) {
-              <p class="m-0 text-sm text-zinc-600">
-                @for (m of data.meals; track m.studentId; let last = $last) {
-                  <span class="whitespace-nowrap"
-                    >{{ m.name }} {{ m.count }} 份{{ last ? '' : '、' }}</span
-                  >
+          @if (data.meals.length > 0 || data.elsewhereMeals.length === 0) {
+            <section class="flex flex-col gap-1" data-testid="end-many-meals">
+              <h3 class="m-0 text-md font-semibold text-zinc-700">
+                @if (data.meals.length > 0) {
+                  取消 {{ sum(data.meals) }} 份 {{ day(data.endDate) }}之後的餐
+                } @else {
+                  沒有要取消的餐
                 }
-              </p>
-              <p class="m-0 text-sm text-zinc-600">
-                這些班都停用後，那幾天沒有別的課了，訂了的餐取消。
-              </p>
-            }
-          </section>
+              </h3>
+              @if (data.meals.length > 0) {
+                <p class="m-0 text-sm text-zinc-600">
+                  @for (m of data.meals; track m.studentId; let last = $last) {
+                    <span class="whitespace-nowrap"
+                      >{{ m.name }} {{ m.count }} 份{{ last ? '' : '、' }}</span
+                    >
+                  }
+                </p>
+                <p class="m-0 text-sm text-zinc-600">
+                  這些班都停用後，那幾天沒有別的課了，訂了的餐取消。
+                </p>
+              }
+            </section>
+          }
+
+          <ng-container
+            [ngTemplateOutlet]="elsewhereMealsPick"
+            [ngTemplateOutletContext]="{ $implicit: data.elsewhereMeals }"
+          />
 
           <ng-container
             [ngTemplateOutlet]="todayMealsPick"
@@ -433,6 +447,38 @@
               (change)="toggle(m.mealId)"
             />
             <span class="flex-1">{{ m.name }}</span>
+          </label>
+        }
+      </div>
+    </section>
+  }
+</ng-template>
+
+<!-- 餐訂的那校沒課了、別校還有課：單班與整批共用，預設勾（#3468） -->
+<ng-template #elsewhereMealsPick let-list>
+  @if (list.length > 0) {
+    <section class="flex flex-col gap-1" data-testid="end-elsewhere-meals">
+      <h3 class="m-0 text-md font-semibold text-zinc-700">
+        {{ list.length }} 份餐那天別校還有課，要取消哪幾份？
+      </h3>
+      <p class="m-0 text-sm text-zinc-600">勾了的會取消、不收費。還會來吃的，取消勾選就留著。</p>
+      <div class="flex flex-col">
+        @for (m of list; track m.mealId) {
+          <label
+            class="flex min-h-11 cursor-pointer items-center gap-2 py-1 text-base text-zinc-900"
+          >
+            <input
+              type="checkbox"
+              class="m-0 size-4 shrink-0 accent-zinc-900"
+              [checked]="picked().has(m.mealId)"
+              (change)="toggle(m.mealId)"
+            />
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span>{{ m.name }} {{ day(m.date) }}</span>
+              <span class="text-sm text-zinc-600"
+                >{{ m.campusName }}沒課了，{{ m.campusNames.join('、') }}還有課</span
+              >
+            </span>
           </label>
         }
       </div>

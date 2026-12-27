@@ -387,7 +387,10 @@ app.openapi(
     // 當天還沒人開過課表時它不存在。分校條件跟寫出勤同一組（指名分校，或呼叫者的範圍）。
     const enrolledClassIds = enrolledClassIdsOn(enrollmentRows, body.checkinDate);
     const enrolledFor = (row: Record<string, any>) =>
-      enrolledClassIdsOn(enrollmentRows, body.checkinDate, row['start_time'] as string | null);
+      enrolledClassIdsOn(enrollmentRows, body.checkinDate, {
+        startTime: row['start_time'] as string | null,
+        endTime: row['end_time'] as string | null,
+      });
     const trialIds = new Set(trialSessions.map((t) => t.sessionId));
     const classIds = [...new Set([...enrolledClassIds, ...trialSessions.map((t) => t.classId)])];
     const confirmationScope = body.campusId ? [body.campusId] : getCampusScope(c);

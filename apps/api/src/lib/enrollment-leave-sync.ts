@@ -2,6 +2,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isCancelledSession, toSessionRows, type CancellableSession } from './cancelled-session';
 import { splitReplacedRecords } from './leave-attendance';
+import {
+  ENROLLED_STATUSES,
+  ENROLLED_STATUS_OR,
+  ENROLLMENT_RANGE_COLUMNS,
+  isEnrolledOn,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 /**
  * 報名轉成在籍時，把既有的整天假回補成 `on_leave`（從 `routes/enrollments.ts` 搬來，#1778）。
@@ -19,6 +27,8 @@ interface EnrollmentLeaveRequestRow {
 interface EnrollmentEventRow {
   id: string;
   event_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
   /** 停課的課堂不回補 `on_leave`（#568）—— 規則與退化方向見 `lib/cancelled-session.ts` */
   sessions?: CancellableSession | CancellableSession[] | null;
 }
@@ -110,11 +120,25 @@ export async function syncLeaveAttendanceForEnrollment(params: {
     return;
   }
 
+  // 停權期間、繳費前的堂不補（R47，#3402）：剛恢復、剛繳費時起訖已經寫好，那幾堂不算請假
+  const { data: enrollments, error: enrollmentError } = await supabase
+    .from('enrollments')
+    .select(ENROLLMENT_RANGE_COLUMNS)
+    .eq('org_id', orgId)
+    .eq('student_id', studentId)
+    .eq('class_id', classId)
+    .in('status', ENROLLED_STATUSES)
+    .or(ENROLLED_STATUS_OR);
+  if (enrollmentError || !enrollments) {
+    return;
+  }
+  const ranges = (enrollments as unknown as EnrollmentRangeRow[]).map(toEnrollmentRange);
+
   const { data: events, error: eventError } = await supabase
     .from('events')
     // `status` 是給 `isCancelledSession` 排除停課用的 —— 少撈它不會報錯，
     // 只會讓那道過濾靜靜地什麼都不做。理由見 `lib/cancelled-session.ts`。
-    .select('id, event_date, sessions!inner(class_id, status)')
+    .select('id, event_date, start_time, end_time, sessions!inner(class_id, status)')
     .eq('org_id', orgId)
     .eq('event_type', 'session')
     .eq('sessions.class_id', classId)
@@ -130,7 +154,14 @@ export async function syncLeaveAttendanceForEnrollment(params: {
     studentId,
     recordedBy,
     // `sessions` 要一起傳下去 —— 這裡是最容易把 status 弄丟的地方
-    events: events as EnrollmentEventRow[],
+    events: (events as EnrollmentEventRow[]).filter((ev) =>
+      ranges.some((range) =>
+        isEnrolledOn(range, ev.event_date, {
+          startTime: ev.start_time ?? null,
+          endTime: ev.end_time ?? null,
+        }),
+      ),
+    ),
     leaves: overlappingLeaves,
   });
 

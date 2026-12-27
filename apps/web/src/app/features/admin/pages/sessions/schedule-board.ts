@@ -955,6 +955,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         className: session.className,
         eventDate: session.sessionDate,
         timeRange: `${session.startTime}–${session.endTime}`,
+        canMakeUp: true,
       },
       styleClass: 'session-dialog',
       appendTo: this.overlayContainer ?? 'body',

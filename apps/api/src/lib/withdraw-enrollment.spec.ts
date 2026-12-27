@@ -39,8 +39,7 @@ describe('最後一天算到幾點（#3277）', () => {
     effectiveFrom: '2026-09-01',
     effectiveTo: '2026-12-01',
     lastDayUntil: '17:00:00',
-    status: 'withdrawal',
-    statusChangedAt: '2026-12-01',
+    pauses: [],
   };
   it.each([
     ['2026-12-01', '10:00', true],
@@ -51,7 +50,9 @@ describe('最後一天算到幾點（#3277）', () => {
     ['2026-12-01', undefined, true],
     ['2026-12-02', '10:00', false],
   ])('%s %s → %s', (date, start, expected) => {
-    expect(isEnrolledOn(range, date, start)).toBe(expected);
+    expect(isEnrolledOn(range, date, start ? { startTime: start, endTime: null } : undefined)).toBe(
+      expected,
+    );
   });
 });
 

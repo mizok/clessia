@@ -45,6 +45,7 @@ import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { notifyClassEndOnly, queueScheduleChangeNotice } from '../lib/notify-schedule';
 import {
+  ELSEWHERE_NOTE,
   applyClassEnd,
   endClasses,
   previewClassEnd,
@@ -3706,6 +3707,18 @@ const ClassEndPreviewSchema = z
     meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
     /** 停用時今天訂了的餐：送出時帶 `cancelMealIds` 才取消（#3459） */
     todayMeals: z.array(z.object({ mealId: z.string(), name: z.string() })),
+    /** 之後的餐：這間分校那天沒課了、別校還有課；送出時帶 `cancelMealIds` 才取消（#3468） */
+    elsewhereMeals: z.array(
+      z.object({
+        mealId: z.string(),
+        name: z.string(),
+        date: z.string(),
+        /** 餐訂在哪校 */
+        campusName: z.string(),
+        /** 那天還有課的分校 */
+        campusNames: z.array(z.string()),
+      }),
+    ),
     /** 排在會取消的課上的試聽：只列、不動 */
     trials: z.array(
       z.object({ requestId: z.string(), name: z.string(), dates: z.array(z.string()) }),
@@ -3751,7 +3764,9 @@ const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
 /** 姓名與金額只給看得到錢的人，其他人只有人數（計畫席 12-26 裁 A）。單班與批次共用 */
 const paidAfterPublic = (p: ClassEndPreview, permissions: readonly string[]) => ({
-  paidAfter: hasPermission(permissions, 'manage_finance') ? [...p.paidAfter] : [],
+  paidAfter: hasPermission(permissions, 'manage_finance')
+    ? p.paidAfter.map(({ campusId: _, ...rest }) => rest)
+    : [],
   paidAfterCount: new Set(p.paidAfter.map((x) => x.enrollmentId)).size,
 });
 
@@ -3766,6 +3781,7 @@ const classEndPublic = (p: ClassEndPreview, permissions: readonly string[]) => (
   ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
   meals: p.meals.map(({ enrollmentId, name, count }) => ({ enrollmentId, name, count })),
   todayMeals: [...p.todayMeals],
+  elsewhereMeals: p.elsewhereMeals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
   trials: p.trials.map((t) => ({ ...t, dates: [...t.dates] })),
   requests: hasPermission(permissions, 'manage_students') ? [...p.requests] : [],
   requestCount: p.requests.length,
@@ -3877,34 +3893,52 @@ async function announceClassEnd(
   const owing = classes.filter((x) => x.preview.paidAfter.length > 0);
   if (owing.length > 0) {
     const job = (async () => {
-      // 一間分校查一次收件人，不是一班一次
+      // 一間分校查一次收件人，不是一班一次。收件人看**帳單**的分校（#3468）：批次停用時，本校的餐可能
+      // 列在分校的班底下，要通知的是看得到那張帳單的本校財務；每個人只看到自己分校的那幾位
       const byCampus = new Map<string, string[]>();
-      for (const campusId of new Set(owing.map((x) => x.preview.campusId))) {
+      for (const campusId of new Set(
+        owing.flatMap((x) => [x.preview.campusId, ...x.preview.paidAfter.map((p) => p.campusId)]),
+      )) {
         byCampus.set(
           campusId,
           await adminsForCampuses(supabase, orgId, [campusId], { permission: 'manage_finance' }),
         );
       }
+      const sees = (userId: string, campusId: string) =>
+        (byCampus.get(campusId) ?? []).includes(userId);
       await notify(
         supabase,
         owing.flatMap(({ classId, preview, sessionIds }) => {
-          // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
-          const payerCount = new Set(preview.paidAfter.map((p) => p.enrollmentId)).size;
-          const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
           const unscheduledLine =
             preview.unscheduled.count === 0
               ? ''
               : `${sessionIds.length > 0 ? `取消 ${sessionIds.length} 堂，` : ''}另外 ${preview.unscheduled.count} 堂還沒排、也不上了。`;
-          return (byCampus.get(preview.campusId) ?? []).map((recipient) => ({
-            orgId,
-            userId: recipient,
-            role: 'admin' as const,
-            kind: 'class_ended' as const,
-            dedupeKey: `class_ended:${classId}:${preview.endDate}`,
-            title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
-            body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${unscheduledLine}`,
-            url: `/admin/courses/${preview.courseId}/classes/${classId}`,
-          }));
+          const recipients = new Set(
+            preview.paidAfter.flatMap((p) => byCampus.get(p.campusId) ?? []),
+          );
+          return [...recipients].map((recipient) => {
+            const paid = preview.paidAfter.filter((p) => sees(recipient, p.campusId));
+            // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
+            const payerCount = new Set(paid.map((p) => p.enrollmentId)).size;
+            const payers = [...new Set(paid.map((p) => p.name))];
+            return {
+              orgId,
+              userId: recipient,
+              role: 'admin' as const,
+              kind: 'class_ended' as const,
+              dedupeKey: `class_ended:${classId}:${preview.endDate}`,
+              title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
+              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${
+                paid.some((p) => p.label.endsWith(ELSEWHERE_NOTE))
+                  ? '有餐費那幾天別校還有課，先確認要不要留。'
+                  : ''
+              }${unscheduledLine}`,
+              // 別校的班他打不開，改連帳單
+              url: sees(recipient, preview.campusId)
+                ? `/admin/courses/${preview.courseId}/classes/${classId}`
+                : '/admin/payments',
+            };
+          });
         }),
       );
     })().catch((err: unknown) =>
@@ -3991,8 +4025,8 @@ app.openapi(
           'application/json': {
             schema: ClassEndQuerySchema.extend({
               deactivate: z.boolean().optional(),
-              /** 停用時行政勾了要取消的今天的餐（預覽的 `todayMeals`） */
-              cancelMealIds: z.array(DbUuidSchema).max(500).optional(),
+              /** 行政勾了要取消的餐（預覽的 `todayMeals`、`elsewhereMeals`） */
+              cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
             }),
           },
         },
@@ -4082,8 +4116,9 @@ const BatchClassEndSchema = z
     ),
     /** 整批合計、一位一列：一份餐可能同時跟兩班有關，不分班列 */
     meals: z.array(z.object({ studentId: z.string(), name: z.string(), count: z.number() })),
-    /** 整批的今天的餐：送出時帶 `cancelMealIds` 才取消 */
+    /** 整批的今天的餐、別校還有課的餐：送出時帶 `cancelMealIds` 才取消 */
     todayMeals: ClassEndPreviewSchema.shape.todayMeals,
+    elsewhereMeals: ClassEndPreviewSchema.shape.elsewhereMeals,
   })
   .openapi('BatchClassEnd');
 
@@ -4114,10 +4149,11 @@ const batchClassEndPublic = (
       ...paidAfterPublic(p, permissions),
     })),
     meals: [...meals.values()],
-    // 同一份餐兩班都會列到（兩班今天都沒課了），只留一份
-    todayMeals: [
-      ...new Map(classes.flatMap((x) => x.preview.todayMeals).map((m) => [m.mealId, m])).values(),
-    ],
+    // 一份餐只在一班處理（`ClassEndInput.batch`），不會重複
+    todayMeals: classes.flatMap((x) => x.preview.todayMeals),
+    elsewhereMeals: classes
+      .flatMap((x) => x.preview.elsewhereMeals)
+      .map((m) => ({ ...m, campusNames: [...m.campusNames] })),
   };
 };
 
@@ -4136,8 +4172,8 @@ for (const preview of [true, false]) {
             'application/json': {
               schema: z.object({
                 ids: z.array(DbUuidSchema).min(1).max(BATCH_END_MAX),
-                /** 行政勾了要取消的今天的餐（預覽的 `todayMeals`） */
-                cancelMealIds: z.array(DbUuidSchema).max(500).optional(),
+                /** 行政勾了要取消的餐（預覽的 `todayMeals`、`elsewhereMeals`） */
+                cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
               }),
             },
           },

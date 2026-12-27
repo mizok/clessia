@@ -31,6 +31,7 @@ const PLAN: WithdrawalPlan = {
   open: [],
   refundable: [],
   meals: [],
+  unbilledMeals: { count: 0, amount: 0 },
 };
 
 describe('WithdrawDialogComponent（#3300）', () => {
@@ -97,6 +98,18 @@ describe('WithdrawDialogComponent（#3300）', () => {
     fixture = TestBed.createComponent(WithdrawDialogComponent);
     await settle();
   };
+
+  it('吃過、還沒開帳的餐：寫出幾餐多少錢，算進總額；只有它也要寫總額', async () => {
+    await open({ open: [BILL], unbilledMeals: { count: 10, amount: 800 } });
+    expect(text()).toContain('另有 10 餐 800 元還沒開帳，照收。');
+    expect(total()).toBe('還要收 2,300 元');
+    TestBed.resetTestingModule();
+    await open({ unbilledMeals: { count: 1, amount: 80 } });
+    expect(total()).toBe('還要收 80 元');
+    TestBed.resetTestingModule();
+    await open({ open: [BILL] });
+    expect(text()).not.toContain('還沒開帳');
+  });
 
   it('預設只收已上的；沒寫原因不能送；送出的金額就是畫面上的，成功把合計帶回去', async () => {
     await open({ open: [BILL] });

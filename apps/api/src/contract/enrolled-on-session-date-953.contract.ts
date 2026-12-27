@@ -8,9 +8,9 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 /**
  * **#953：在籍依課堂日期做滿**（計畫席 11-13 裁），對真的本機 PostgREST／Postgres 跑。
  *
- * 在籍＝報名生效區間涵蓋課堂日期＋狀態是 `active`、`withdrawal`，或 `suspended` 而且早於停權日（#3310）。退班不再靠 status 排除（退班一定寫 `effective_to`）。
+ * 在籍＝報名生效區間涵蓋課堂日期＋狀態是 `active`、`withdrawal`、`suspended`，而且那堂不在停著的時間裡（#3310、#3402）。退班不再靠 status 排除（退班一定寫 `effective_to`）。
  * 契約三條：上個月的課在本月退班後人數不變、未來課堂不含退班生、作廢永遠不算。
- * 另外：待繳費（還沒生效）在任何一堂都不出現（計畫席 11-13 裁）。
+ * 停權期間與繳費前（待繳費整段都是）的人：名單照列、標出來，不算人數；只收行政補登的「有來」（擁有者 R47，#3402）。
  * 另外一條：同一天退班又重報同一班（兩筆涵蓋同一天）只算一人、名單一列。
  *
  * fixture：一個班三堂（PAST、MID、FUTURE），六個學生，報名都從 2026-01-01 起
@@ -181,10 +181,13 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
         fx.wdNoEnd,
       ],
     );
-    await q('update enrollments set status_changed_at = $2 where student_id = $1', [
-      fx.suspended,
-      MID,
-    ]);
+    const pausedFrom = (studentId: string, date: string) =>
+      q(
+        `update enrollment_pauses p set started_at = $2::timestamp at time zone 'Asia/Taipei'
+           from enrollments e where e.id = p.enrollment_id and e.student_id = $1`,
+        [studentId, date],
+      );
+    await pausedFrom(fx.suspended, MID);
     // 日到班：記到班（attendance.ts check-in）與到班數（session-arrivals）也走同一個狀態前提
     today = (
       await q<{ d: string }>("select (now() at time zone 'Asia/Taipei')::date::text as d")
@@ -237,6 +240,7 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
        values ($1, $2, $3, 'suspended', 'monthly', 1000, '2026-01-01', $4)`,
       [ctx.orgId, dailyClass!.id, fx.dailySuspended, today],
     );
+    await pausedFrom(fx.dailySuspended, today);
     await q(
       `insert into daily_checkins (org_id, campus_id, student_id, checkin_date)
        select $1, $2, s, $3 from unnest($4::uuid[]) s`,
@@ -290,41 +294,48 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     const res = await app.request(`/api/attendance/roster/${eventOf[date]}`, {}, env);
     expect(res.status).toBe(200);
     const { students } = (await res.json()) as {
-      students: Array<{ studentId: string; suspended: boolean }>;
+      students: Array<{ studentId: string; suspended: boolean; pause: string | null }>;
     };
-    // 只有停權的那位標「停權中」
+    // 停權前的課標「停權中」，停權期間的標停權
     expect(students.filter((s) => s.suspended).map((s) => s.studentId)).toEqual(
-      students.map((s) => s.studentId).filter((id) => id === fx.suspended),
+      students.filter((s) => s.studentId === fx.suspended && !s.pause).map((s) => s.studentId),
     );
-    return students.map((s) => s.studentId);
+    return {
+      ids: students.filter((s) => !s.pause).map((s) => s.studentId),
+      paused: Object.fromEntries(
+        students.filter((s) => s.pause).map((s) => [s.studentId, s.pause]),
+      ),
+    };
   };
 
   it('上個月的課：本月退班、停權的學生照算，重報那天只算一人，作廢不算', async () => {
     expect(await workbenchCount(PAST)).toBe(4);
     expect(await sessionListCount(PAST)).toBe(4);
-    const ids = await roster(PAST);
+    const { ids, paused } = await roster(PAST);
+    expect(paused).toEqual({ [fx.pending]: 'unpaid' });
     expect([...ids].sort()).toEqual([fx.active, fx.withdrawn, fx.rejoined, fx.suspended].sort());
   });
 
-  it('退班日、停權日之後的課（停權當天、未來）：不含這兩位，作廢不算', async () => {
+  it('退班日、停權日之後的課（停權當天、未來）：不算這兩位，停權的照列、標出來；作廢不算', async () => {
     for (const d of [MID, FUTURE]) {
       expect(await workbenchCount(d)).toBe(2);
       expect(await sessionListCount(d)).toBe(2);
-      expect([...(await roster(d))].sort()).toEqual([fx.active, fx.rejoined].sort());
+      const { ids, paused } = await roster(d);
+      expect([...ids].sort()).toEqual([fx.active, fx.rejoined].sort());
+      expect(paused).toEqual({ [fx.pending]: 'unpaid', [fx.suspended]: 'suspended' });
     }
   });
 
-  it('待繳費與沒有結束日的退班在任何一堂都不在名單、不算人數', async () => {
+  it('沒有結束日的退班在任何一堂都不在名單、不算人數', async () => {
     for (const d of [PAST, MID, FUTURE]) {
-      const ids = await roster(d);
-      expect(ids).not.toContain(fx.pending);
-      expect(ids).not.toContain(fx.wdNoEnd);
+      const { ids, paused } = await roster(d);
+      expect([...ids, ...Object.keys(paused)]).not.toContain(fx.wdNoEnd);
     }
     // 人數已在上面兩條釘死（4／2），這裡只確認名單
   });
 
   it('點名寫入跟名單同一條：上個月的課可以替退班生、停權生補登，作廢的報名不行', async () => {
-    const save = (studentId: string, date = PAST) =>
+    const save = (studentId: string, date = PAST, status: string | null = 'present') =>
       app.request(
         '/api/attendance/batch',
         {
@@ -332,7 +343,7 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             eventId: eventOf[date],
-            updates: [{ studentId, status: 'present' }],
+            updates: [{ studentId, status }],
           }),
         },
         env,
@@ -341,13 +352,33 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     expect(voided.status).toBe(400);
     // 確認是被在籍擋下，不是被別的關（例如「未來課堂」）擋下
     expect(((await voided.json()) as { error: string }).error).toBe('部分學生不在此課堂修課名單中');
-    for (const id of [fx.pending, fx.wdNoEnd]) {
-      const res = await save(id);
-      expect({ status: res.status, body: await res.text() }).toMatchObject({ status: 400 });
-    }
-    // 停權的同一條：停權日之前可以補登，停權當天那堂擋
-    expect((await save(fx.suspended, MID)).status).toBe(400);
+    expect((await save(fx.wdNoEnd)).status).toBe(400);
     expect((await save(fx.suspended)).status).toBe(200);
+    // 停權期間、繳費前（#3402）：不收缺席與請假，只收「有來」；按錯了可以清掉
+    const recorded = (studentId: string, date: string) =>
+      q('select status::text from attendance_records where student_id = $1 and event_id = $2', [
+        studentId,
+        eventOf[date],
+      ]);
+    for (const [id, date] of [
+      [fx.suspended, MID],
+      [fx.pending, PAST],
+    ] as const) {
+      for (const status of ['absent', 'on_leave']) {
+        const res = await save(id, date, status);
+        expect({ status: res.status, body: await res.json() }).toMatchObject({
+          status: 400,
+          body: { code: 'PAUSED_PRESENT_ONLY' },
+        });
+      }
+      expect(await recorded(id, date)).toEqual([]);
+      expect((await save(id, date)).status).toBe(200);
+      expect(await recorded(id, date)).toEqual([{ status: 'present' }]);
+      expect((await save(id, date, null)).status).toBe(200);
+      expect(await recorded(id, date)).toEqual([]);
+    }
+    // 其他人的紀錄不能清
+    expect((await save(fx.active, PAST, null)).status).toBe(400);
     // 退班生只能補登退班日（effective_to）之前的課；之後那堂一樣擋
     const after = await save(fx.withdrawn, MID);
     expect(after.status).toBe(400);
@@ -358,16 +389,19 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     });
   });
 
-  it('停權的人（#3310）：學生詳情的到班與請假蓋到的堂，都只有停權日之前那堂', async () => {
+  it('停權的人（#3310）：學生詳情停權那堂寫停權；請假蓋到的堂只有停權日之前那堂', async () => {
     const get = async <T>(path: string) => {
       const res = await app.request(path, {}, env);
       expect({ path, status: res.status }).toEqual({ path, status: 200 });
       return (await res.json()) as T;
     };
-    const { days } = await get<{ days: Array<{ date: string }> }>(
+    const { days } = await get<{ days: Array<{ date: string; state: string }> }>(
       `/api/students/${fx.suspended}/attendance-days?from=${PAST}&to=${MID}`,
     );
-    expect(days.map((d) => d.date)).toEqual([PAST]);
+    expect(days).toMatchObject([
+      { date: PAST, state: 'came' },
+      { date: MID, state: 'suspended' },
+    ]);
 
     const [leave] = await q<{ id: string }>(
       `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
@@ -493,16 +527,20 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
         [fx.dailyEvent],
       );
 
-    it('今日應到＝到班名單上的人', async () => {
+    it('今日應到＝到班名單上沒停著的人', async () => {
       const bench = await read<{ expected: Array<{ studentId: string }> }>(
         `/api/workbench/today?date=${today}`,
       );
-      const roster = await read<{ students: Array<{ studentId: string }> }>(
+      const roster = await read<{ students: Array<{ studentId: string; pause: string | null }> }>(
         `/api/attendance/roster/${fx.dailyEvent}`,
       );
       const ids = (list: Array<{ studentId: string }>) => list.map((s) => s.studentId).sort();
-      expect(ids(bench.expected)).toEqual(ids(roster.students));
-      expect(ids(roster.students)).toEqual([fx.wdTodayIn, fx.wdTodayOut, fx.dailyActive].sort());
+      const due = roster.students.filter((s) => !s.pause);
+      expect(roster.students.filter((s) => s.pause)).toMatchObject([
+        { studentId: fx.dailySuspended, pause: 'suspended' },
+      ]);
+      expect(ids(bench.expected)).toEqual(ids(due));
+      expect(ids(due)).toEqual([fx.wdTodayIn, fx.wdTodayOut, fx.dailyActive].sort());
     });
 
     it('刷卡：結束日還沒過的寫出席；退班無結束日的只記到班、不寫出席', async () => {
