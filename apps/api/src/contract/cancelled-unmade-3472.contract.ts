@@ -687,6 +687,16 @@ run('停課沒補課（#3472）', () => {
       await endRun(s[6]!, true);
       expect((await list()).body.data).toHaveLength(0);
     });
+    it('收班後作廢重開的帳單：照第一張開帳的時間，仍要列（#3404）', async () => {
+      const s = await makeSessions([6]);
+      const a = await student('小明', { issuedAt: '2026-11-21T00:00:00+08:00' });
+      await q(
+        "update invoice_items set priced_at = '2026-11-01T00:00:00+08:00' where invoice_id = $1",
+        [a.invoice],
+      );
+      await endRun(s[6]!, true);
+      expect((await list()).body.data.map((r) => r.sessionId)).toEqual([s[6]]);
+    });
     it('還沒開帳：不列', async () => {
       const s = await makeSessions([6]);
       await student('小明', { invoice: false });

@@ -16,6 +16,8 @@ import {
   billedSessionsOf,
   periodSessions,
   sessionCounts,
+  type PayableEnrollment,
+  type PeriodSession,
 } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
@@ -127,7 +129,7 @@ export interface SettlementPlan {
 export type SettlementError =
   'not-found' | 'closed' | 'class-ended' | 'before-start' | 'too-early' | 'too-late' | 'future';
 
-interface EnrollmentRow {
+export interface EnrollmentRow {
   readonly status: string;
   readonly student_id: string;
   readonly class_id: string;
@@ -322,7 +324,7 @@ export async function readEnrollment(
   return rows[0] as EnrollmentRow | undefined;
 }
 
-interface ItemRow {
+export interface ItemRow {
   readonly id: string;
   readonly invoice_id: string;
   readonly invoice_no: string | null;
@@ -346,13 +348,12 @@ interface ItemRow {
   readonly written: boolean;
 }
 
-async function readInvoices(
+/** 這班有學費或堂數包的帳單，每張的每筆明細（含開立當時的結束日）；班結束後要處理名單（#3404）也讀這份 */
+export async function readInvoiceItems(
   db: Queryable,
-  input: PlanInput,
+  input: Pick<PlanInput, 'orgId' | 'enrollmentId'>,
   enrollment: EnrollmentRow,
-  lastDay: string,
-  lastDayUntil: string | null,
-): Promise<PlannedInvoice[]> {
+): Promise<ItemRow[]> {
   const { orgId, enrollmentId } = input;
   const { rows } = await db.query(
     `select ii.id, i.id as invoice_id, i.invoice_no, ii.enrollment_id, ii.type::text as type,
@@ -387,8 +388,19 @@ async function readInvoices(
       order by coalesce(ii.period_month, bp.start_date, i.issued_at), i.issued_at, i.id, ii.created_at, ii.id`,
     [orgId, enrollmentId, enrollment.class_id, enrollment.created_at, enrollment.class_end],
   );
+  return rows as ItemRow[];
+}
+
+async function readInvoices(
+  db: Queryable,
+  input: PlanInput,
+  enrollment: EnrollmentRow,
+  lastDay: string,
+  lastDayUntil: string | null,
+): Promise<PlannedInvoice[]> {
+  const { orgId, enrollmentId } = input;
   const byInvoice = new Map<string, ItemRow[]>();
-  for (const row of rows as ItemRow[]) {
+  for (const row of await readInvoiceItems(db, input, enrollment)) {
     byInvoice.set(row.invoice_id, [...(byInvoice.get(row.invoice_id) ?? []), row]);
   }
   const consumed = await consumedByItem(db, input, enrollment, lastDay, lastDayUntil);
@@ -487,7 +499,7 @@ async function laterSessionsOf(
  * 「開過」跟整批開帳同一個判準（`alreadyBilledViaSql`）；到最後上課日一堂應上的課都沒有的不列。堂數制沒有期，不列。
  * ponytail: 數堂只看這班的課沒停課，不扣停權、請假；要更細再接 ENROLLED_ON_SESSION_SQL。
  */
-async function readUnbilled(
+export async function readUnbilled(
   db: Queryable,
   input: PlanInput,
   enrollment: EnrollmentRow,
@@ -618,6 +630,58 @@ const DAY_MS = 86_400_000;
 const dayCount = (from: string, to: string) =>
   from > to ? 0 : Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
 
+export interface ItemCover {
+  readonly period: DateRange;
+  /** 起算日 */
+  readonly from: string;
+  /** 開立當時這位上到哪天；null＝讀到期末 */
+  readonly to: string | null;
+  /** 這筆涵蓋的頭尾（也看班的起訖） */
+  readonly range: DateRange;
+}
+
+/** 這筆學費開立當時涵蓋哪一段；手動開、沒有寫是哪一期的回 null */
+export function itemCover(enrollment: EnrollmentRow, item: ItemRow): ItemCover | null {
+  const period: DateRange | null = item.period_month
+    ? monthRange(item.period_month)
+    : item.period_start && item.period_end
+      ? { start: item.period_start, end: item.period_end }
+      : null;
+  if (!period) return null;
+  // 改方式之前開的那張（整期都在起算日以前），照報名日算
+  const from =
+    enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
+  const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
+  // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
+  const start = [from, period.start, enrollment.class_start ?? from].sort().at(-1)!;
+  const range = { start, end: earliest(to, period.end, item.billed_class_end) ?? period.end };
+  return { period, from, to, range };
+}
+
+/** 開立當時的樣子：之後才被收班取消的堂當成還在 */
+export const asBilled = (rows: readonly PeriodSession[], item: ItemRow): PeriodSession[] => {
+  // ponytail: 調過課又被收班取消的，用原本那天判在不在結束日以前（PeriodSession 沒留調到哪天）
+  const issued = Date.parse(item.issued);
+  return rows.map((s) =>
+    s.state === 'class_ended' && s.cancelledAt !== null && Date.parse(s.cancelledAt) >= issued
+      ? { ...s, state: 'held' as const, actualDate: s.originalDate }
+      : s,
+  );
+};
+
+/** 開立當時這位的起訖，給 `payableSessions` 判要付哪幾堂 */
+export const billedWho = (
+  enrollment: EnrollmentRow,
+  item: ItemRow,
+  cover: ItemCover,
+): PayableEnrollment => ({
+  effectiveFrom: cover.from,
+  createdAt: new Date(enrollment.created_at).toISOString(),
+  classEndDate: item.billed_class_end,
+  effectiveTo: cover.to,
+  lastDayUntil: enrollment.last_day_until,
+});
+
 /**
  * 月繳、期繳：明細的金額已經照插班比例算過，所以「用掉的」＝金額 × 到最後上課日要付的堂 ÷ 原本要付的堂。
  * 按堂用「這期的堂」（#3480）：停課留在分母；最後上課日以前停課沒補的，預設不收（擁有者定案⑩）。
@@ -631,23 +695,10 @@ async function tuitionUsage(
   lastDay: string,
   lastDayUntil: string | null,
 ): Promise<Usage> {
-  const period: DateRange | null = item.period_month
-    ? monthRange(item.period_month)
-    : item.period_start && item.period_end
-      ? { start: item.period_start, end: item.period_end }
-      : null;
+  const cover = itemCover(enrollment, item);
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
-  if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
-  // 改方式之前開的那張（整期都在起算日以前），照報名日算
-  const from =
-    enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
-  const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
-  // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
-  const start = [from, period.start, enrollment.class_start ?? from].sort().at(-1)!;
-  const range: DateRange = {
-    start,
-    end: earliest(to, period.end, item.billed_class_end) ?? period.end,
-  };
+  if (!cover) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
+  const { period, from, to, range } = cover;
   const basis: ProrationBasis = enrollment.proration_basis === 'days' ? 'days' : 'sessions';
   // 要付的以報名本來的結束日為上限：已經過了結束日才來辦退班，不能比原本要付的還多（審核席 12-26）
   const served = earliest(to, enrollment.run_end);
@@ -664,21 +715,9 @@ async function tuitionUsage(
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
     };
-    // ponytail: 調過課又被收班取消的，用原本那天判在不在結束日以前（PeriodSession 沒留調到哪天）
-    const issued = Date.parse(item.issued);
-    const billed = rows.map((s) =>
-      s.state === 'class_ended' && s.cancelledAt !== null && Date.parse(s.cancelledAt) >= issued
-        ? { ...s, state: 'held' as const, actualDate: s.originalDate }
-        : s,
-    );
     const full = sessionCounts(
-      billed,
-      {
-        ...who,
-        classEndDate: item.billed_class_end,
-        effectiveTo: to,
-        lastDayUntil: enrollment.last_day_until,
-      },
+      asBilled(rows, item),
+      billedWho(enrollment, item, cover),
       period,
     ).payable;
     if (full > 0) {
