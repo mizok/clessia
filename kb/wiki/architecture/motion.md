@@ -98,6 +98,7 @@ Playwright（獨立瀏覽器 context，不碰共用的 Chrome session），admin
 | 空間移動 | `--motion-pane`                    | 320        | 公開頁手機的兩面切換、報名表步驟                                       |
 | 空間移動 | `--motion-drawer-enter`／`-exit`   | 500／200   | 手機 ☰ 側邊選單與它的遮罩（擁有者 12-25；退場 12-27 改快）             |
 | 空間移動 | `--motion-settle-min`／`-max`      | 300／540   | 手機翻頁放手後滑完／彈回：依放手速度算，夾在這之間（擁有者 12-25）     |
+| 空間移動 | `--motion-launch-slide`／`-open`／`-fade` | 420／360／160 | 手機選完身分的 logo 動畫（擁有者 12-27，#3562） |
 | 內容替換 | `--motion-value`                   | 170        | 數字換值                                                               |
 | 內容替換 | `--text-swap-exit`／`-enter`       | 350／650   | 文字替換                                                               |
 | 內容替換 | `--motion-enter`／`-exit`          | 200／140   | 重新讀取時內容變淡（reload-veil）、課表變灰                            |

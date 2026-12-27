@@ -1,3 +1,5 @@
+import { motionMs } from '@shared/utils/motion.util';
+
 /**
  * 手機選完身分的動畫（#3562，擁有者 12-27 選甲）：logo 滑到畫面中間 → 三片打開再合起來 → 首頁淡入。
  *
@@ -5,9 +7,6 @@
  * 遮罩淡掉時 logo 跟著變亮，不會先跳亮再動。
  * 動畫在選完那一刻一次排好、只動 transform 與透明度：首頁建畫面佔住主執行緒時，不會停在兩段中間。
  */
-const SLIDE_MS = 420;
-const OPEN_MS = 360;
-const FADE_MS = 160;
 /** 選完這麼久首頁還沒到，就在 logo 下面寫「載入中…」 */
 export const LOADING_AFTER_MS = 1500;
 const EASE = 'cubic-bezier(0.3, 0, 0.1, 1)';
@@ -48,11 +47,12 @@ export function startRoleLaunch(brand: HTMLElement, mask: Element | null): RoleL
   brand.style.visibility = 'hidden';
   app?.toggleAttribute('inert', true);
 
+  const slide = motionMs('--motion-launch-slide');
   const dx = from.left + from.width / 2 - (to.left + to.width / 2);
   const dy = from.top + from.height / 2 - (to.top + to.height / 2);
   const played = Promise.all([
     logo.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
-      duration: SLIDE_MS,
+      duration: slide,
       easing: EASE,
       fill: 'backwards',
     }).finished,
@@ -64,7 +64,7 @@ export function startRoleLaunch(brand: HTMLElement, mask: Element | null): RoleL
             { transform: FACES_OUT[i], offset: 0.4, easing: EASE },
             { transform: 'none' },
           ],
-          { duration: OPEN_MS, delay: SLIDE_MS },
+          { duration: motionMs('--motion-launch-open'), delay: slide },
         ).finished,
     ),
   ]);
@@ -78,14 +78,18 @@ export function startRoleLaunch(brand: HTMLElement, mask: Element | null): RoleL
   return {
     async arrived() {
       clearTimeout(loading);
-      await played;
-      await cover.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: FADE_MS,
-        easing: 'ease-out',
-        fill: 'forwards',
-      }).finished;
-      remove();
-      focusHome(doc);
+      try {
+        await played;
+        await cover.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: motionMs('--motion-launch-fade'),
+          easing: 'ease-out',
+          fill: 'forwards',
+        }).finished;
+      } finally {
+        // 動畫被取消時 finished 會 reject：蓋板留著的話整個 app 都點不到
+        remove();
+        focusHome(doc);
+      }
     },
     abort() {
       remove();

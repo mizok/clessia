@@ -173,6 +173,36 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     expect(cover()).toBeNull();
   });
 
+  it('時長跟著 --motion-* 走：放慢一倍，蓋板也多留一倍', async () => {
+    const root = document.documentElement.style;
+    root.setProperty('--motion-launch-slide', 'calc(0.42s * 2)');
+    root.setProperty('--motion-launch-open', 'calc(0.36s * 2)');
+    root.setProperty('--motion-launch-fade', 'calc(0.16s * 2)');
+    try {
+      await setup();
+      choose();
+      await arrive();
+      await tick((PLAY_MS + FADE_MS) * 2 - 1);
+      expect(cover()).toBeTruthy();
+      await tick(2);
+      expect(cover()).toBeNull();
+    } finally {
+      for (const part of ['slide', 'open', 'fade']) root.removeProperty(`--motion-launch-${part}`);
+    }
+  });
+
+  it('動畫被取消：蓋板一樣收掉，首頁點得到', async () => {
+    await setup();
+    Element.prototype.animate = vi.fn(() => ({
+      finished: Promise.reject(new DOMException('cancelled', 'AbortError')),
+    })) as never;
+    const entering = fixture.componentInstance.onRoleChosen('admin').catch(() => undefined);
+    await arrive();
+    await entering;
+    expect(cover()).toBeNull();
+    expect(app.hasAttribute('inert')).toBe(false);
+  });
+
   it('首頁先到、動畫還在播：不會冒出「載入中…」', async () => {
     await setup();
     choose();
