@@ -2196,6 +2196,10 @@ body > .cdk-overlay-container {
   margin-top: -1px;
   pointer-events: none;
 }
+/* ☰ 選單：騎在清單與登出之間的分隔線上。放在清單裡會緊貼某一項的字，被當成那一項的展開鈕 */
+#shell-drawer .scroll-hint__arrow {
+  bottom: -12px;
+}
 /* 手機貼底按鈕列（page-actions）：箭頭讓到它上面；main 底部多留了同樣高的空白，記號跟著往下，
    最後一列真的露出來才算到底 */
 @media (max-width: 640.02px) {
