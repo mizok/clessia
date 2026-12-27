@@ -448,4 +448,25 @@ describe('CancelledUnmadePage（#3472）', () => {
     t.click(t.inn('[data-testid="refund-roster"]', '周子晴'));
     expect(t.q('[data-testid="member-split"]')!.textContent).toContain('＝少收 200 元、退 200 元');
   });
+
+  it('某位那頁填的金額少於停課堂數：擋下來、不寫進去', () => {
+    const t = setup(true, [
+      {
+        data: [row({}), row({ sessionId: 's2', sessionDate: '2026-12-10', date: '2026-12-10' })],
+        money: LIST.money!,
+      },
+    ]);
+    t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
+    t.click(t.q('[data-testid="unmade-list"] li:nth-child(2) input[type="checkbox"]'));
+    t.click(t.button('處理勾選的'));
+    t.click(t.q('[data-testid="choose-refund"]'));
+    t.click(t.q('[data-testid="refund-group"] button'));
+    t.click(t.inn('[data-testid="refund-roster"]', '周子晴'));
+    t.type('#member-amount', '1');
+    t.click(t.inn('[data-testid="refund-roster"]', '回名單'));
+    expect(t.q('[data-testid="refund-roster"] [role="alert"]')!.textContent).toContain(
+      '每堂至少 1 元',
+    );
+    expect(t.q('#member-amount')).not.toBeNull();
+  });
 });

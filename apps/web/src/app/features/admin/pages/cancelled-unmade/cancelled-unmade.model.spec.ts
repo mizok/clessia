@@ -314,6 +314,10 @@ describe('停課沒補課頁的規則', () => {
     expect(exceedText(targets, 1)).toContain('每堂至少 1 元');
     expect(tooSmallText(targets, 2)).toBeNull();
     expect(savePlan(groups, state(['曾柏宇'], [['曾柏宇', 1]]), ALL).over).toBe(1);
+    // 頁面那列也標出來
+    expect(rowSummary(groups[0]!.members, state(everyone, [['曾柏宇', 1]])).overText).toBe(
+      '曾柏宇的金額要改，改好才能存。',
+    );
   });
 
   // ---- reviewer3 #3573 第一輪突變補的 ----
