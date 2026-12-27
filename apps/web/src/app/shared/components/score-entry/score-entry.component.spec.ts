@@ -547,6 +547,7 @@ describe('ScoreEntryComponent', () => {
         classes?: { classId: string; className: string }[];
         /** 他看得到的班 → edit／read；沒列的是 none */
         mine?: Record<string, 'edit' | 'read'>;
+        scores?: readonly object[];
       } = {},
     ) {
       await setup('academy', 'a1', { teacher: true, userId: 'u-teacher' });
@@ -564,7 +565,7 @@ describe('ScoreEntryComponent', () => {
       fixture.detectChanges();
       http
         .expectOne(`${environment.apiUrl}/api/academy-exams/a1/scores`)
-        .flush({ data: crossClassScores });
+        .flush({ data: opts.scores ?? crossClassScores });
       await fixture.whenStable();
       fixture.detectChanges();
     }
@@ -635,6 +636,31 @@ describe('ScoreEntryComponent', () => {
       await teacherReady(null, { mine: { 'cls-1': 'read', 'cls-2': 'edit' } });
       expect(component['academyEditor']()!.disabled()).toBe(false);
       expect(q('read-only-note')).toBeNull();
+    });
+
+    // 主審核席 #3542：一場考試有能改的班也有只能看的班——只能看那班的列鎖住、批次缺考跳過，
+    // 不然送出整批 403、能改那班也存不了。跨到能改班的學生照常能改
+    it('混班：只能看那班的列鎖住，其餘標記缺考只標能改的班', async () => {
+      await teacherReady(null, {
+        mine: { 'cls-1': 'edit', 'cls-2': 'read' },
+        scores: crossClassScores.map((r) => ({ ...r, score: null, status: 'pending' })),
+      });
+      const editor = component['academyEditor']()!;
+      const byName = (n: string) => editor['rows']().find((r) => r.studentName === n)!;
+      expect(editor['locked'](byName('李小華'))).toBe(true);
+      expect(editor['locked'](byName('王小明'))).toBe(false);
+      expect(editor['locked'](byName('陳跨班'))).toBe(false);
+      fixture.detectChanges();
+      expect(
+        el().querySelector('input[aria-label="李小華 的分數"]')?.hasAttribute('disabled'),
+      ).toBe(true);
+      expect(
+        el().querySelector('input[aria-label="王小明 的分數"]')?.hasAttribute('disabled'),
+      ).toBe(false);
+      editor.markRestAbsent();
+      expect(byName('王小明').status).toBe('absent');
+      expect(byName('陳跨班').status).toBe('absent');
+      expect(byName('李小華').status).toBe('pending');
     });
 
     // 審核席 E7：老師沒有班級頁可連——單班考試不查班級（/api/classes 只給管理員），班名不是連結

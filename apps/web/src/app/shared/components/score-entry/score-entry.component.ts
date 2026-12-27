@@ -128,6 +128,12 @@ export class ScoreEntryComponent implements OnInit {
     if (!this.teacher() || !exam) return null;
     return exam.classes.filter((c) => c.myAccess !== 'none').map((c) => c.classId);
   });
+  /** 老師能改的班（`myAccess` 是 edit）；管理員 null＝都能改。混班考試時只能看那班的列鎖住（#3527） */
+  protected readonly editableClassIds = computed<readonly string[] | null>(() => {
+    const exam = this.academyExam();
+    if (!this.teacher() || !exam) return null;
+    return exam.classes.filter((c) => c.myAccess === 'edit').map((c) => c.classId);
+  });
   /** 老師只能看、不能改（他看得到的班都不是現任）；後端送出也擋 */
   protected readonly readOnly = computed(() => {
     const exam = this.academyExam();

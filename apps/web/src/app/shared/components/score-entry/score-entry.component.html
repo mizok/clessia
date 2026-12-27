@@ -236,6 +236,7 @@
           [examId]="examId()"
           [onlyClassIds]="myClassIds()"
           [disabled]="readOnly()"
+          [editableClassIds]="editableClassIds()"
           [linkStudents]="!teacher()"
           (dirtyChange)="onDirtyChange($event)"
           (savingChange)="onSavingChange($event)"

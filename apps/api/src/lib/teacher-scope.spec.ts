@@ -280,6 +280,8 @@ describe('名單判準 onTeacherRoster（#3527）', () => {
       false,
     );
     expect(ended({ status: 'suspended' })).toBe(false);
+    // 收班日訂在未來時停權、之後復學上到最後一天：現在在籍，快照仍記停權——照列
+    expect(ended({ status: 'active', snapshot_status: 'suspended' })).toBe(true);
     expect(ended({ status: 'void' })).toBe(false);
   });
 });

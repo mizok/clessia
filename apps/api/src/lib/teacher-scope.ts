@@ -261,7 +261,7 @@ export const ROSTER_STATUSES = ['active', 'pending_payment', 'withdrawal'] as co
  * 這筆報名列不列在老師的名單上（#3527，反方席 12-27 核）。班是不是這位老師的現任（含班結束後 30 天）由呼叫端先濾。
  * - 班沒結束：在籍、待繳費（原本的條件）
  * - 班已結束：在籍、待繳費、退班，而且他**現在的**結束日是空的、或不早於班**現在的**結束日（上到最後一天）；
- *   收班前是停權的不列。不看快照的結束日：重開沒勾回來的人快照還是「在籍、沒結束日」
+ *   收班前是停權、收班時轉成退班的不列（現在在籍的不看快照）。不看快照的結束日：重開沒勾回來的人快照還是「在籍、沒結束日」
  */
 export function onTeacherRoster(e: RosterEnrollment, today: string): boolean {
   const end = e.class_end_date;
@@ -269,7 +269,9 @@ export function onTeacherRoster(e: RosterEnrollment, today: string): boolean {
   return (
     (ROSTER_STATUSES as readonly string[]).includes(e.status) &&
     (!e.effective_to || e.effective_to >= end) &&
-    e.snapshot_status !== 'suspended'
+    // 快照只拿來分「退班」是怎麼來的：收班前停權→收班時轉退班的不列。現在在籍的不看快照——
+    // 快照記停權、之後復學上到最後一天的人照列（主審核席 #3542）
+    !(e.status === 'withdrawal' && e.snapshot_status === 'suspended')
   );
 }
 
