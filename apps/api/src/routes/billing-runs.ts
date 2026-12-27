@@ -620,14 +620,12 @@ async function planRun(
   };
 }
 
-/** 一班一列；同一位有兩筆時，要處理的優先 */
+/** 一班一列，算幾位（同一位有兩筆只算一次） */
 const movesByClass = (moves: readonly PeriodMove[]) => {
   const byClass = new Map<string, { move: PeriodMove; who: Map<string, PeriodMove['blocked']> }>();
   for (const move of moves) {
     const row = byClass.get(move.classId) ?? { move, who: new Map() };
-    if (!row.who.has(move.enrollmentId) || move.blocked === null) {
-      row.who.set(move.enrollmentId, move.blocked);
-    }
+    row.who.set(move.enrollmentId, move.blocked);
     byClass.set(move.classId, row);
   }
   return [...byClass.values()].map(({ move, who }) => {
