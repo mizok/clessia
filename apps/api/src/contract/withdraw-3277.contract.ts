@@ -633,12 +633,12 @@ run('退班當天（#3277）', () => {
     expect((await scan()).status).toBe(201);
   });
 
-  it('今天才開始、還沒上過就不上了：退班日會早於報名日 → 400，什麼都沒改', async () => {
+  it('今天才開始、早上刷過卡、晚上才上課：打開就選一堂都不上（#3539）；自己填昨天照舊 400', async () => {
     const id = await enroll(fx.math, day);
     await addSession(fx.math, '17:00', '18:00');
     await scan();
-    // 視窗預設今天，不會一開就是錯的
-    expect((await planOf(id)).lastDay).toBe(day);
+    // 有出席，移除會擋，所以這裡要走得掉；日期由伺服器算
+    expect(await planOf(id)).toMatchObject({ noClass: true, lastDay: yesterday });
     expect(await withdraw(id, false, yesterday)).toMatchObject({
       status: 400,
       body: { error: 'before-start' },
