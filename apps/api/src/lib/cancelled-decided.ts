@@ -24,8 +24,14 @@ export interface DecidedPerson {
   /** 退錢才有：撤回要帶的帳單與退費那筆 */
   readonly invoiceId: string | null;
   readonly actionId: string | null;
-  /** 這筆退費退多少（整筆，可能涵蓋好幾堂）；沒有財務權限由路由拿掉 */
+  /**
+   * 退錢：這筆一共少收多少（同一個 refund_action_id 的 `session_waivers` 加總＝撤回會一起拿掉的金額）。
+   * 一筆涵蓋好幾堂時每一列都是同一個總額，畫面照 `actionDates` 寫「連同 1/20、1/22 共少收 1,000 元」，不是每堂各少收。
+   * 不退：null（沒少收，不是「少收 0 元」）。沒有財務權限由路由拿掉。
+   */
   readonly amount: number | null;
+  /** 退錢：這筆涵蓋的堂（日期由舊到新，含這一堂），撤回時一起回到還沒決定；不退：空 */
+  readonly actionDates: readonly string[];
   /** 不能改的那句話（null＝可以改） */
   readonly locked: string | null;
 }
@@ -49,13 +55,18 @@ export async function decidedSessions(
             w.enrollment_id, e.student_id, st.name as student_name, w.amount, w.keep_reason, w.reason, w.invoice_id, w.refund_action_id,
             (select u.name from public.ba_user u where u.id = coalesce(w.decided_by, w.created_by)) as decided_by,
             to_char(w.decided_at at time zone 'Asia/Taipei', 'YYYY-MM-DD') as decided_on,
-            ra.amount as action_amount
+            act.total as action_total, act.dates as action_dates
        from public.session_waivers w
        join public.sessions s on s.id = w.session_id
        join public.classes c on c.id = s.class_id
        join public.enrollments e on e.id = w.enrollment_id
        join public.students st on st.id = e.student_id
-       left join public.refund_actions ra on ra.id = w.refund_action_id
+       left join lateral (
+         select sum(w2.amount)::int as total, array_agg(s2.session_date::text order by s2.session_date, s2.start_time) as dates
+           from public.session_waivers w2
+           join public.sessions s2 on s2.id = w2.session_id
+          where w2.refund_action_id = w.refund_action_id
+       ) act on w.refund_action_id is not null
       where w.org_id = $1::uuid and w.source = 'class_cancel' and w.decided_at is not null
         and ($2::uuid[] is null or c.campus_id = any($2::uuid[]))
       order by s.session_date, c.name, s.start_time, s.id, w.enrollment_id`,
@@ -77,7 +88,8 @@ export async function decidedSessions(
     refund_action_id: string | null;
     decided_by: string | null;
     decided_on: string;
-    action_amount: number | null;
+    action_total: number | null;
+    action_dates: string[] | null;
   }>;
   // 一筆退費常涵蓋好幾堂：同一筆只查一次
   const locks = new Map<string, string | null>();
@@ -123,7 +135,8 @@ export async function decidedSessions(
       decidedOn: r.decided_on,
       invoiceId: refund ? r.invoice_id : null,
       actionId: r.refund_action_id,
-      amount: refund ? r.action_amount : null,
+      amount: refund ? r.action_total : null,
+      actionDates: refund ? (r.action_dates ?? []) : [],
       locked: refund ? (locks.get(r.refund_action_id!) ?? null) : null,
     });
   }

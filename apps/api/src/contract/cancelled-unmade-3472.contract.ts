@@ -897,6 +897,7 @@ run('停課沒補課（#3472）', () => {
   // scope-contract: GET /api/cancelled-unmade/member
   describe('#3572 已經選過的、點某位的灰框', () => {
     interface Person {
+      actionDates: string[];
       enrollmentId: string;
       studentName: string;
       choice: string;
@@ -977,7 +978,8 @@ run('停課沒補課（#3472）', () => {
           decidedOn: today,
           invoiceId: a.invoice,
           actionId,
-          amount: 0,
+          amount: 1000,
+          actionDates: [NOV[2]],
           locked: null,
         }),
       ]);
@@ -989,9 +991,39 @@ run('停課沒補課（#3472）', () => {
           reason: '家長同意看錄影',
           invoiceId: null,
           actionId: null,
+          amount: null,
+          actionDates: [],
           locked: null,
         }),
       ]);
+    });
+
+    it('一筆涵蓋兩堂：兩列都是這筆的總額，帶涵蓋哪幾堂（不是每堂各少收）', async () => {
+      const s = await makeSessions([2, 5]);
+      const a = await student('小明', { paid: 3000 });
+      expect(
+        (
+          await decide({
+            choice: 'refund',
+            reason: '颱風停課，家長要退錢',
+            rows: [
+              {
+                enrollmentId: a.enrollment,
+                invoiceId: a.invoice,
+                sessionIds: [s[2], s[5]],
+                amount: 1001,
+                expected: { total: 3000, netPaid: 3000 },
+              },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      const people = (await decided()).body.data.flatMap((d) => d.people);
+      expect(people).toHaveLength(2);
+      expect(new Set(people.map((p) => p.actionId)).size).toBe(1);
+      for (const p of people) {
+        expect(p).toMatchObject({ amount: 1001, actionDates: [NOV[2], NOV[5]] });
+      }
     });
 
     it('之後收過錢：退錢那筆標出不能改（R22）', async () => {

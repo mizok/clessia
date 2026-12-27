@@ -360,6 +360,7 @@ const DecidedPersonSchema = z.object({
   actionId: z.string().nullable(),
   /** 這筆退費退多少；沒有財務權限不回 */
   amount: z.number().nullable().optional(),
+  actionDates: z.array(z.string()),
   /** 不能改的那句話；null＝可以改（不退：DELETE /keeps 帶 enrollmentId 與這堂） */
   locked: z.string().nullable(),
 });
@@ -406,7 +407,10 @@ app.openapi(
     });
     const data = rows.map((r) => ({
       ...r,
-      people: r.people.map(({ amount, ...rest }) => (finance ? { ...rest, amount } : rest)),
+      people: r.people.map(({ amount, actionDates, ...rest }) => {
+        const p = { ...rest, actionDates: [...actionDates] };
+        return finance ? { ...p, amount } : p;
+      }),
     }));
     return c.json({ data }, 200);
   },
