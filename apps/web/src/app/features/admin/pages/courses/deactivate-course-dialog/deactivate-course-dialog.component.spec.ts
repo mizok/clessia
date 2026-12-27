@@ -1,90 +1,331 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CoursesService } from '@core/courses.service';
-import { DeactivateCourseDialogComponent } from './deactivate-course-dialog.component';
+import { AuthService } from '@core/auth.service';
+import {
+  CoursesService,
+  type CourseDeactivateChoice,
+  type CourseDeactivatePreview,
+} from '@core/courses.service';
+import { SystemClockService } from '@core/system-clock.service';
+import {
+  DeactivateCourseDialogComponent,
+  type DeactivateCourseDialogData,
+} from './deactivate-course-dialog.component';
 
-/** #3060：「⋯ → 停用課程」的對話框（停用模式從編輯表單搬來），跟停用班級同款 */
+/** #3463：停用課程時底下的班怎麼辦 */
 describe('DeactivateCourseDialogComponent', () => {
-  function setup(openCount = 0) {
+  const openClasses: CourseDeactivatePreview['openClasses'] = [
+    { classId: 'a', className: 'A 班', endDate: '2027-01-30', suggestedEndDate: null },
+    { classId: 'b', className: 'B 班', endDate: null, suggestedEndDate: '2027-01-15' },
+    { classId: 'c', className: 'C 班', endDate: null, suggestedEndDate: null },
+  ];
+  const cls = (classId: string, endDate: string, sessionCount: number, endingCount: number) => ({
+    classId,
+    className: `${classId.toUpperCase()} 班`,
+    campusName: '本校',
+    endDate,
+    sessionCount,
+    unscheduledCount: 0,
+    missedDates: [],
+    endingCount,
+    trials: [],
+    requestCount: 0,
+    paidAfter: [],
+    paidAfterCount: 0,
+  });
+  const preview = (over: Partial<CourseDeactivatePreview> = {}): CourseDeactivatePreview => ({
+    endDate: '2027-01-10',
+    classes: [],
+    meals: [],
+    todayMeals: [],
+    elsewhereMeals: [],
+    openClasses,
+    ...over,
+  });
+  const endPreview = preview({
+    classes: [
+      cls('a', '2027-01-10', 4, 3),
+      cls('b', '2027-01-10', 0, 1),
+      cls('c', '2027-01-10', 0, 0),
+    ],
+  });
+  const meal = (mealId: string) => ({
+    mealId,
+    name: '王子睿',
+    date: '2027-01-20',
+    campusName: '本校',
+    campusNames: ['分校'],
+  });
+
+  function setup(
+    over: Partial<DeactivateCourseDialogData> = {},
+    keep: (choice: CourseDeactivateChoice) => Observable<{ data: CourseDeactivatePreview }> = (
+      choice,
+    ) =>
+      of({
+        data: preview({
+          classes:
+            choice.mode === 'keep_classes'
+              ? choice.endDates.map((x) => cls(x.classId, x.endDate, x.classId === 'b' ? 4 : 0, 3))
+              : [],
+        }),
+      }),
+  ) {
     const close = vi.fn();
     const add = vi.fn();
-    const update = vi.fn(() => of({ data: {}, cancelledFutureSessions: 4 }));
+    const deactivatePreview = vi.fn((_: string, choice: CourseDeactivateChoice) => keep(choice));
+    const deactivate = vi.fn((..._: unknown[]): Observable<unknown> => of({ data: preview() }));
+    const data = {
+      course: { id: 'c1', name: '國中數學' },
+      openClasses,
+      end: { data: endPreview },
+      ...over,
+    };
     TestBed.configureTestingModule({
       imports: [DeactivateCourseDialogComponent],
       providers: [
         { provide: DynamicDialogRef, useValue: { close } },
-        {
-          provide: DynamicDialogConfig,
-          useValue: { data: { course: { id: 'c1', name: '國中數學' }, openCount } },
-        },
-        { provide: CoursesService, useValue: { update } },
+        { provide: DynamicDialogConfig, useValue: { data } },
+        { provide: CoursesService, useValue: { deactivatePreview, deactivate } },
+        { provide: AuthService, useValue: { hasPermission: () => true } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => '2027-01-10' } },
         { provide: MessageService, useValue: { add } },
       ],
     });
     const fixture = TestBed.createComponent(DeactivateCourseDialogComponent);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    const radios = () => [...el.querySelectorAll<HTMLInputElement>('input[type=radio]')];
-    const submit = () => {
-      el.querySelector<HTMLButtonElement>('[data-testid="deactivate-submit"]')!.click();
+    const squash = (e: Element | null | undefined) => e?.textContent?.replace(/\s+/g, ' ').trim();
+    const text = (id: string) => squash(el.querySelector(`[data-testid="${id}"]`));
+    const button = () => el.querySelector<HTMLButtonElement>('[data-testid="deactivate-submit"]')!;
+    const radio = (label: string) =>
+      [...el.querySelectorAll('label')]
+        .find((l) => squash(l) === label)
+        ?.querySelector<HTMLInputElement>('input');
+    const pick = (label: string) => {
+      radio(label)!.click();
       fixture.detectChanges();
     };
-    return { el, fixture, close, add, update, radios, submit };
+    const fill = (classId: string, date: string) => {
+      const input = el.querySelector<HTMLInputElement>(`#deactivate-end-${classId}`)!;
+      input.value = date;
+      input.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+    };
+    const submit = () => {
+      el.querySelector<HTMLFormElement>('#deactivate-course-form')!.requestSubmit();
+      fixture.detectChanges();
+    };
+    const title = () => squash(el.querySelector('h2'));
+    const lead = () => squash(el.querySelector('[data-part="dialog-lead"]'));
+    const rows = () =>
+      [...el.querySelectorAll('[data-testid="deactivate-keep-class"]')].map(squash);
+    return {
+      el,
+      fixture,
+      close,
+      add,
+      deactivate,
+      deactivatePreview,
+      text,
+      button,
+      radio,
+      pick,
+      fill,
+      submit,
+      title,
+      lead,
+      rows,
+    };
   }
 
-  it('標題「停用「課名」」；有開班中的班時寫明那些班照常上課', () => {
-    const { el } = setup(2);
-    expect(el.querySelector('h2')?.textContent?.trim()).toBe('停用「國中數學」');
-    expect(el.querySelector('[data-part="dialog-lead"]')?.textContent?.trim()).toBe(
-      '這門課還有 2 個班開班中。停用課程不會停掉這些班：它們照常上課、照常算需介入，只是這門課不能再開新班。',
+  it('沒有開班中的班：只確認，沒有二選一；送出不帶任何班', () => {
+    const t = setup({ openClasses: [], end: { data: preview() } });
+    expect(t.title()).toBe('停用「國中數學」');
+    expect(t.lead()).toBe('停用後課程資料都留著，只是不能再開新班，家長也不能報名。');
+    expect(t.radio('班也一起停用')).toBeUndefined();
+    t.submit();
+    expect(t.deactivate).toHaveBeenCalledWith('c1', { mode: 'keep_classes', endDates: [] }, []);
+    expect(t.close).toHaveBeenCalledWith(true);
+  });
+
+  it('有班：預設班也一起停用，標題與按鈕寫幾個班，列總表；送出帶看到的那幾班', () => {
+    const t = setup({ note: '「國中數學」底下還有班級，不能刪除，可以改成停用。' });
+    expect(t.radio('班也一起停用')!.checked).toBe(true);
+    expect(t.title()).toBe('停用「國中數學」和底下 3 個班');
+    expect(t.lead()).toBe(
+      '「國中數學」底下還有班級，不能刪除，可以改成停用。這門課還有 3 個班在開，停用後這些班怎麼辦？',
+    );
+    expect(t.text('deactivate-end-lead')).toBe(
+      '這 3 個班今天 1/10（日）就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事，並通知取消課的家長。',
+    );
+    expect(t.text('end-many-classes')).toContain('一共取消 4 堂課、結束 4 筆報名');
+    expect(t.button().textContent!.trim()).toBe('停用課程和 3 個班');
+    t.submit();
+    expect(t.deactivate).toHaveBeenCalledWith(
+      'c1',
+      { mode: 'end_classes', classIds: ['a', 'b', 'c'] },
+      [],
+    );
+    expect(t.add).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '已停用「國中數學」和底下 3 個班' }),
     );
   });
 
-  it('兩個選項、預設「僅停用課程」：送出只停用，不停課未來課堂', () => {
-    const { radios, update, close, add, submit } = setup();
-    expect(radios().map((r) => r.parentElement!.textContent!.trim())).toEqual([
-      '僅停用課程',
-      '停用並停課未來課堂',
-    ]);
-    expect(radios()[0]!.checked).toBe(true);
-    submit();
-    expect(update).toHaveBeenCalledWith('c1', { isActive: false, deactivateMode: 'keep_sessions' });
-    expect(add).toHaveBeenCalledWith(expect.objectContaining({ detail: '已停用「國中數學」' }));
-    expect(close).toHaveBeenCalledWith(true);
+  it('只是不再開新班：有結束日的不能改，沒有的帶入最後一堂；沒填完不能送並寫還差幾班', () => {
+    const t = setup();
+    t.pick('只是不再開新班');
+    expect(t.title()).toBe('停用「國中數學」');
+    expect(t.rows()[0]).toBe('A 班上到 2027/1/30（六）');
+    expect(t.el.querySelector('#deactivate-end-a')).toBeNull();
+    expect(t.el.querySelector<HTMLInputElement>('#deactivate-end-b')!.value).toBe('2027-01-15');
+    expect(t.el.querySelector<HTMLInputElement>('#deactivate-end-b')!.min).toBe('2027-01-10');
+    expect(t.rows()[1]).toContain(
+      '上到 1/15（五），之後的 4 堂會取消；3 位學生的報名在 1/15（五）結束，會通知這班的家長',
+    );
+    expect(t.text('deactivate-missing')).toBe('還有 1 個班沒填結束日');
+    // 日期還沒填完，先不下「沒有要取消的餐」這種結論
+    expect(t.el.textContent).not.toContain('沒有要取消的餐');
+    expect(t.button().disabled).toBe(true);
+    t.submit();
+    expect(t.deactivate).not.toHaveBeenCalled();
+
+    t.fill('c', '2027-01-20');
+    expect(t.text('deactivate-missing')).toBeUndefined();
+    expect(t.rows()[2]).toContain('沒有要取消的課；3 位學生的報名在 1/20（三）結束');
+    // 沒有課不上了的班不發通知
+    expect(t.rows()[2]).not.toContain('通知');
+    expect(t.el.textContent).toContain('沒有要取消的餐');
+    expect(t.button().disabled).toBe(false);
+    t.submit();
+    expect(t.deactivate).toHaveBeenCalledWith(
+      'c1',
+      {
+        mode: 'keep_classes',
+        endDates: [
+          { classId: 'b', endDate: '2027-01-15' },
+          { classId: 'c', endDate: '2027-01-20' },
+        ],
+      },
+      [],
+    );
+    expect(t.add).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '已停用「國中數學」，現有的班照常上到各自的結束日' }),
+    );
   });
 
-  it('選「停用並停課未來課堂」：帶 cancel_future_sessions，toast 寫停了幾堂', () => {
-    const { radios, fixture, update, add, submit } = setup();
-    radios()[1]!.click();
-    fixture.detectChanges();
-    submit();
-    expect(update).toHaveBeenCalledWith('c1', {
-      isActive: false,
-      deactivateMode: 'cancel_future_sessions',
+  it('日期清空：影響拿掉、不能送', () => {
+    const t = setup();
+    t.pick('只是不再開新班');
+    t.fill('b', '');
+    expect(t.rows()[1]).not.toContain('會取消');
+    expect(t.text('deactivate-missing')).toBe('還有 2 個班沒填結束日');
+  });
+
+  it('還沒算完又改日期：不同時送第二個，回來再算最後填的那天，中間算的不顯示', () => {
+    const answers: Subject<{ data: CourseDeactivatePreview }>[] = [];
+    const t = setup({}, () => {
+      answers.push(new Subject());
+      return answers.at(-1)!;
     });
-    expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ detail: '「國中數學」已停用，已停課 4 堂未來課堂' }),
-    );
+    const reply = (endDate: string) => {
+      const a = answers.at(-1)!;
+      a.next({ data: preview({ classes: [cls('b', endDate, 4, 3)] }) });
+      a.complete();
+      t.fixture.detectChanges();
+    };
+    t.pick('只是不再開新班');
+    t.fill('b', '2027-01-12');
+    t.fill('b', '2027-01-13');
+    expect(answers).toHaveLength(1);
+    reply('2027-01-15');
+    expect(answers).toHaveLength(2);
+    expect(t.deactivatePreview.mock.calls.at(-1)![1]).toEqual({
+      mode: 'keep_classes',
+      endDates: [{ classId: 'b', endDate: '2027-01-13' }],
+    });
+    expect(t.rows()[1]).not.toContain('會取消');
+    reply('2027-01-13');
+    expect(answers).toHaveLength(2);
+    expect(t.rows()[1]).toContain('上到 1/13（三），之後的 4 堂會取消');
   });
 
-  // #3069 二讀 D6：失敗後對話框要能再按、能關掉
-  it('停用失敗：「停用失敗」toast，送出與取消都能再按、對話框不關', () => {
-    const { el, fixture, update, close, add, submit } = setup();
-    update.mockReturnValueOnce(throwError(() => ({ status: 500 })) as any);
-    submit();
-    fixture.detectChanges();
-    expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'error', summary: '停用失敗' }),
+  it('改日期重算：取消勾選的餐留著不勾，新出現的預設勾', () => {
+    let meals = [meal('m1'), meal('m2')];
+    const t = setup({ openClasses: openClasses.slice(0, 2) }, () =>
+      of({
+        data: preview({
+          openClasses: openClasses.slice(0, 2),
+          classes: [cls('b', '2027-01-15', 4, 3)],
+          elsewhereMeals: meals,
+        }),
+      }),
     );
-    expect(close).not.toHaveBeenCalled();
-    const buttons = [...el.querySelectorAll<HTMLButtonElement>('button')].filter((b) =>
-      ['取消', '停用課程'].includes(b.textContent!.trim()),
+    t.pick('只是不再開新班');
+    const boxes = () => [...t.el.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+    expect(boxes().map((b) => b.checked)).toEqual([true, true]);
+    boxes()[0]!.click();
+    t.fixture.detectChanges();
+    meals = [meal('m1'), meal('m2'), meal('m3')];
+    t.fill('b', '2027-01-12');
+    expect(boxes().map((b) => b.checked)).toEqual([false, true, true]);
+    t.submit();
+    expect(t.deactivate.mock.calls[0]![2]).toEqual(['m2', 'm3']);
+  });
+
+  it('超過 50 班：那個選項寫原因、不能送；改選只是不再開新班就可以', () => {
+    const t = setup(
+      {
+        openClasses: openClasses.slice(0, 1),
+        end: { error: '這門課有 51 個班在開，一次最多停 50 個，請先用批次處理停掉一部分' },
+      },
+      () => of({ data: preview({ openClasses: openClasses.slice(0, 1) }) }),
     );
-    expect(buttons.map((b) => b.textContent!.trim())).toEqual(['取消', '停用課程']);
-    expect(buttons.every((b) => !b.disabled)).toBe(true);
+    expect(t.text('deactivate-end-error')).toContain('一次最多停 50 個');
+    expect(t.button().disabled).toBe(true);
+    t.pick('只是不再開新班');
+    expect(t.button().disabled).toBe(false);
+  });
+
+  it('算不出影響：寫原因、不能送，按再試一次會重算', () => {
+    let fail = true;
+    const t = setup({ openClasses: openClasses.slice(0, 2) }, () =>
+      fail
+        ? throwError(() => ({ error: { error: '有人正在處理這幾班，請稍後再試' } }))
+        : of({ data: preview({ openClasses: openClasses.slice(0, 2) }) }),
+    );
+    t.pick('只是不再開新班');
+    expect(t.text('deactivate-keep-error')).toContain('有人正在處理這幾班');
+    expect(t.button().disabled).toBe(true);
+    fail = false;
+    t.el.querySelector<HTMLButtonElement>('[data-testid="deactivate-keep-error"] button')!.click();
+    t.fixture.detectChanges();
+    expect(t.text('deactivate-keep-error')).toBeUndefined();
+    expect(t.button().disabled).toBe(false);
+  });
+
+  it('送出失敗：視窗不關、寫原因、能再按；剛好多了沒結束日的班就重抓名單', () => {
+    const more = [
+      ...openClasses.slice(0, 1),
+      { classId: 'd', className: 'D 班', endDate: null, suggestedEndDate: null },
+    ];
+    const t = setup({ openClasses: openClasses.slice(0, 1) }, () =>
+      of({ data: preview({ openClasses: more }) }),
+    );
+    t.deactivate.mockReturnValue(
+      throwError(() => ({ error: { error: '有班級沒填結束日', code: 'END_DATE_REQUIRED' } })),
+    );
+    // 名單還沒重抓前（預設選項）先失敗一次
+    t.submit();
+    expect(t.text('deactivate-error')).toBe('沒有停用：有班級沒填結束日');
+    expect(t.close).not.toHaveBeenCalled();
+    expect(t.add).not.toHaveBeenCalled();
+    t.pick('只是不再開新班');
+    expect(t.rows()).toHaveLength(2);
+    expect(t.text('deactivate-missing')).toBe('還有 1 個班沒填結束日');
   });
 });
