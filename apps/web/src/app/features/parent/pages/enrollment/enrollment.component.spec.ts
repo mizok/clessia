@@ -65,6 +65,7 @@ const req = (over: Partial<ParentEnrollmentRequest> = {}): ParentEnrollmentReque
   rejectReason: null,
   billingMode: null,
   createdAt: '2026-10-18T02:00:00Z',
+  linkedEnrollment: false,
   invoice: null,
   paymentInfo: null,
   ...over,
@@ -470,12 +471,25 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       expect(text()).toContain('1 筆在等補習班審核');
     });
 
-    it('已取消的申請：時間軸寫「這筆報名已結束」（退班時一起取消的也是這個狀態，#3477）', async () => {
-      await setup({ requests: [req({ id: 'r-x', status: 'cancelled' })], fragment: 'records' });
-      el().querySelector<HTMLButtonElement>('[data-request="r-x"]')!.click();
-      fixture.detectChanges();
-      expect(text()).toContain('這筆報名已結束');
-      expect(text()).not.toContain('你取消了');
+    it('已取消的申請：連到報名的（退班、收班帶掉的）寫「這筆報名已結束」，家長自己取消的照舊（#3477）', async () => {
+      await setup({
+        requests: [
+          req({ id: 'r-x', status: 'cancelled', linkedEnrollment: true }),
+          req({ id: 'r-y', status: 'cancelled', linkedEnrollment: false }),
+        ],
+        fragment: 'records',
+      });
+      const stepsOf = (id: string) => {
+        el().querySelector<HTMLButtonElement>(`[data-request="${id}"]`)!.click();
+        fixture.detectChanges();
+        return text();
+      };
+      const linked = stepsOf('r-x');
+      expect(linked).toContain('這筆報名已結束');
+      expect(linked).not.toContain('你取消了');
+      const own = stepsOf('r-y');
+      expect(own).toContain('你取消了這筆申請');
+      expect(own).not.toContain('這筆報名已結束');
     });
 
     const INV = {

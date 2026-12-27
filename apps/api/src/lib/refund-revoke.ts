@@ -66,8 +66,11 @@ export async function checkRevoke(
             a.meals, a.after_withdrawal, a.reason::text as reason,
             exists (select 1 from public.invoice_items w
                      where w.refund_action_id = a.id and w.waiver_role = 'waive') as waived,
+            -- 退班時的決定不算「之後的退費」：它不能撤，算進來同一張別班先前的退費就永遠撤不回（#3477 二讀）；
+            -- 同一筆報名退班前的退費另由 withdrawn-since 擋
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
+                       and b.reason <> 'withdrawal_settle'
                        and b.id <> a.id and b.created_at >= a.created_at) as later
        from public.refund_actions a
       where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid`,

@@ -639,22 +639,29 @@ run('退班結算（#3300）', () => {
       { amount: 1001, same_invoice: true, item: -2001, role: 'waive' },
       { amount: 1000, same_invoice: true, item: -2001, role: 'waive' },
     ]);
-    // 退班時的決定不能撤回，要收回就補收；有每堂紀錄的一堂一堂補（退班的不收不再擋補收）
-    expect(
-      (await refundOptions(id, e)).actions.find((a: any) => a.id === action!.id),
-    ).toMatchObject({ block: '退班時決定的，要收回請按補收', rechargeable: null });
+    // 退班時的決定不能撤回，要收回就補收；有每堂紀錄的一堂一堂補（退班的不收不再擋補收）。
+    // 那兩堂在最後上課日之後，退費視窗照樣要列得出來、才有〔補收〕可按（#3477 二讀）
+    const opts = await refundOptions(id, e);
+    expect(opts.actions.find((a: any) => a.id === action!.id)).toMatchObject({
+      block: '退班時決定的，要收回請按補收',
+      rechargeable: null,
+    });
+    const waived = opts.sessions
+      .filter((x: any) => x.waivedAmount !== null)
+      .map((x: any) => ({ date: x.date, waivedAmount: x.waivedAmount }));
+    expect(waived).toEqual([
+      { date: ago(5), waivedAmount: 1000 },
+      { date: ago(-5), waivedAmount: 1001 },
+    ]);
     const revoked = await send(`/api/invoices/${id}/refunds/${action!.id}/revoke`, 'POST', {
       moneyReturned: false,
       note: '按錯',
     });
     expect(revoked.status).toBe(409);
-    const [later] = await q<{ session_id: string }>(
-      'select session_id from session_waivers where enrollment_id = $1 and amount = 1000',
-      [e],
-    );
+    const later = opts.sessions.find((x: any) => x.waivedAmount === 1000);
     const recharged = await send(`/api/invoices/${id}/recharges`, 'POST', {
       enrollmentId: e,
-      sessionIds: [later!.session_id],
+      sessionIds: [later.id],
       note: '那堂其實有來',
     });
     expect(recharged.status).toBe(200);
@@ -834,9 +841,8 @@ run('退班結算（#3300）', () => {
           months.map((m, i) => [m, i === 0 ? 0 : 1000]),
         );
         expect(rows.every((x) => x.campus_id === fx.campus && x.enrollment_id === e)).toBe(true);
-        expect(rows[0]!.note).toBe(
-          `退班：math ${Number(months[0]!.slice(5, 7))} 月（第一個月沒上幾天）`,
-        );
+        // 不收的原因不進明細：明細會印在給家長的繳費通知單上（#3477 二讀）
+        expect(rows[0]!.note).toBe(`退班：math ${Number(months[0]!.slice(5, 7))} 月`);
         for (const m of months) {
           const billed = await alreadyBilledViaSql(pool!, {
             orgId: ctx.orgId,
@@ -863,6 +869,36 @@ run('退班結算（#3300）', () => {
     expect((await quote(e)).data.unbilled).toMatchObject([{ periodMonth: first }]);
   });
 
+  it('同一張帳單 B 班先退過費、A 班再退班：B 那筆照樣撤得回（退班時的決定不算之後的退費，#3477 二讀）', async () => {
+    const a = await term();
+    const b = await enroll(fx.art, ago(60));
+    const id = await termBill(a, 4000, [['tuition', 1200, b]]);
+    await pay(id, 5200);
+    const refunded = await send(`/api/invoices/${id}/refunds`, 'POST', {
+      reason: 'sessions',
+      enrollmentId: b,
+      amount: 200,
+      method: 'cash',
+      note: '美術少上一堂',
+      expected: { total: 5200, netPaid: 5200 },
+    });
+    expect(refunded.status).toBe(201);
+    const [bAction] = await q<{ id: string }>(
+      "select id from refund_actions where invoice_id = $1 and reason = 'sessions'",
+      [id],
+    );
+    expect(await settle(a, { lastDay: ago(10) })).toMatchObject({ status: 200 });
+    expect(
+      (await refundOptions(id, b)).actions.find((x: any) => x.id === bAction!.id).block,
+    ).toBeNull();
+    const revoked = await send(`/api/invoices/${id}/refunds/${bAction!.id}/revoke`, 'POST', {
+      moneyReturned: false,
+      note: '按錯班',
+    });
+    expect(revoked.status).toBe(200);
+    expect(await invoiceOf(id)).toEqual({ voided: false, total: 5200 });
+  });
+
   it('同一張帳單 A 班少收、讓 B 班付清：B 轉正式、申請完成，「報名已完成」只發一次', async () => {
     await withParent(async () => {
       const a = await term();
@@ -885,7 +921,7 @@ run('退班結算（#3300）', () => {
     });
   });
 
-  it('全部照收後想退：走一般退費不被擋；照收不寫每堂紀錄，之後那幾堂照樣能改時段、能勾', async () => {
+  it('全部照收後想退：走一般退費不被擋，只填金額（最後上課日之後的堂不列）；照收不寫每堂紀錄', async () => {
     const e = await term();
     const id = await termBill(e, 4000);
     await pay(id, 4000);
@@ -900,6 +936,7 @@ run('退班結算（#3300）', () => {
       block: '退班時決定照收',
       rechargeable: null,
     });
+    expect(opts.sessions.every((x: any) => x.date <= ago(10))).toBe(true);
     const res = await send(`/api/invoices/${id}/refunds`, 'POST', {
       reason: 'sessions',
       enrollmentId: e,

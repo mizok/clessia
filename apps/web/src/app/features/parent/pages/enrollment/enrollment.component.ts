@@ -352,7 +352,7 @@ export class EnrollmentComponent {
       case 'rejected':
         return [sent, done('未通過審核')];
       case 'cancelled':
-        return [sent, done('這筆報名已結束')];
+        return [sent, done(r.linkedEnrollment ? '這筆報名已結束' : '你取消了這筆申請')];
       case 'waitlist':
         return [
           { text: '登記候補（這班已額滿）', done: true, at: this.md(r.createdAt) },

@@ -1018,7 +1018,7 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
     await recordDecision(db, input, invoice, waive, keepNote);
   }
   await trimPacks(db, input, plan, settled);
-  const opened = await openUnbilled(db, input, plan, keepNote);
+  const opened = await openUnbilled(db, input, plan);
   const mealsCancelled = await cancelMeals(db, input, studentId);
   // 最後才清：堂數用了幾堂是照出勤算的，上面已經只看到最後上課日
   const cleared = await db.query(
@@ -1158,14 +1158,13 @@ async function trimPacks(
 }
 
 /**
- * 還沒開帳的月或期：當場開一張（#3478），0 也開——0 元單的明細寫報名與月份（或期），之後整批開帳認得開過了。
+ * 還沒開帳的月或期：當場開一張（#3478），0 也開——明細只寫班名與月份（或期），之後整批開帳認得開過了；不收的原因只進操作紀錄。
  * 帳單分校＝這班的分校（#3458）。不跑付清後的事：沒人付錢，別的待繳費報名不轉正式、不發「報名已完成」。
  */
 async function openUnbilled(
   db: PoolClient,
   input: SettleInput,
   plan: SettlementPlan,
-  keepNote: string | null,
 ): Promise<OpenedInvoice[]> {
   if (plan.unbilled.length === 0) return [];
   const { orgId, enrollmentId, userId, today } = input;
@@ -1192,8 +1191,8 @@ async function openUnbilled(
         amount,
         u.periodMonth,
         u.billingPeriodId,
-        // 0 元單：原因寫在明細上（同首期單 0 元的寫法）
-        `${WITHDRAW_NOTE}${enrollment.class_name} ${period}${amount === 0 && keepNote ? `（${keepNote}）` : ''}`,
+        // 原因不寫在明細：明細會印在給家長的繳費通知單上，原因只進操作紀錄（keep_note，#3477 二讀）
+        `${WITHDRAW_NOTE}${enrollment.class_name} ${period}`,
       ],
     );
     opened.push({
