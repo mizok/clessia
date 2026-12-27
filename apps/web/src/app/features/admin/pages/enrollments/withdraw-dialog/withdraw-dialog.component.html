@@ -17,6 +17,8 @@
       (lastDayChange)="changeDay($event)"
       [finishToday]="finishToday() ?? current.finishToday"
       (finishTodayChange)="changeFinish($event)"
+      [noClass]="noClass()"
+      (noClassChange)="changeNoClass($event)"
       [(reason)]="reason"
     />
   } @else {
