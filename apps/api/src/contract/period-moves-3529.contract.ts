@@ -486,6 +486,48 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect(detail.body.data).toMatchObject({ periodMoveCount: 2 });
   });
 
+  it('原本那期還有改走的學費：不能刪，寫原因；沒人用到的照樣能刪', async () => {
+    const { klass } = await delayed();
+    await moveAll(klass);
+    const remove = async (id: string) => {
+      const res = await app.request(`/api/billing-periods/${id}`, { method: 'DELETE' }, env);
+      return { status: res.status, body: (await res.json()) as { code?: string; error?: string } };
+    };
+    const blocked = await remove(fx.now);
+    expect(blocked).toMatchObject({ status: 409, body: { code: 'IN_USE' } });
+    expect(blocked.body.error).toContain('1 筆學費原本是這個期間的');
+    expect(await q('select 1 from billing_periods where id = $1', [fx.now])).toHaveLength(1);
+    const unused = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '沒人用', $3, $4)`,
+      [ctx.orgId, fx.calendar, day(200), day(220)],
+    );
+    expect((await remove(unused)).status).toBe(200);
+  });
+
+  it('改回早、原本那期不在了：照列，寫要先建立包含哪天的期間；建好就改得回去', async () => {
+    const { klass, id } = await delayed();
+    await moveAll(klass);
+    // 開課日改到這期以前的空檔：沒有任何一期包含它
+    await q('update enrollments set effective_from = $2 where id = $1', [id, day(-60)]);
+    await delay(klass, day(-30));
+    expect(await moves(klass)).toEqual([
+      expect.objectContaining({ to: null, blocked: 'NO_BILLING_PERIOD', startsOn: day(-30) }),
+    ]);
+    const early = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '前一期', $3, $4)`,
+      [ctx.orgId, fx.calendar, day(-60), day(-21)],
+    );
+    try {
+      await moveAll(klass);
+      expect(await periodsOf(id)).toEqual([['前一期', 6000]]);
+    } finally {
+      await q('delete from invoice_items where billing_period_id = $1', [early]);
+      await q('delete from billing_periods where id = $1', [early]);
+    }
+  });
+
   // scope-contract: GET /api/period-moves
   // scope-contract: POST /api/period-moves
   it('只管別校的、一校都沒有的：名單是空的、送出整批擋下；管這校的看得到也改得了', async () => {
@@ -581,6 +623,26 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     const res = await send(`/api/enrollments/${ids[0]}/withdrawal?lastDay=${today}`);
     const invoices = [...(res.body.data.open ?? []), ...(res.body.data.refundable ?? [])];
     expect(invoices[0].usedAmount).toBeGreaterThan(0);
+  });
+
+  it('已經上過課的班誤改開始日：這期還沒開的帳照開、提醒照來；只有請假、缺席紀錄的不算上過', async () => {
+    const klass = await newClass();
+    const id = await enroll(klass);
+    await attended(klass, id, -10);
+    await delay(klass, OPENS);
+    const pending = async () =>
+      (
+        (await send('/api/billing-periods/upcoming-unbilled')).body.data as Array<{
+          periodId: string;
+          pendingEnrollmentCount: number;
+        }>
+      ).find((p) => p.periodId === fx.now)?.pendingEnrollmentCount;
+    expect(await pending()).toBe(1);
+    await q("update attendance_records set status = 'absent' where org_id = $1", [ctx.orgId]);
+    expect(await pending()).toBeUndefined();
+    await q("update attendance_records set status = 'present' where org_id = $1", [ctx.orgId]);
+    await bill(fx.now);
+    expect(await periodsOf(id)).toEqual([['這期', 6000]]);
   });
 
   it('兩個月都開好、班延到第三個月：只改得了一筆，另一筆寫原因；硬送兩筆整批擋下', async () => {

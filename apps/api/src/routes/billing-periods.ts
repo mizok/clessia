@@ -709,6 +709,22 @@ app.openapi(
       return c.json({ error: '收費期間不存在', code: 'NOT_FOUND' }, 404);
     }
 
+    // 班延期改走的學費記著原本那期，那個欄位沒有外鍵（#3529）：刪掉的話，班又改回早就改不回來
+    const { count: movedAway, error: movedError } = await supabase
+      .from('invoice_items')
+      .select('id', { count: 'exact', head: true })
+      .eq('original_billing_period_id', id);
+    if (movedError) return c.json({ error: movedError.message, code: 'DB_ERROR' }, 500);
+    if (movedAway) {
+      return c.json(
+        {
+          error: `有 ${movedAway} 筆學費原本是這個期間的，因為班延期才改到後面。班改回提早時要用到它，所以不能刪除`,
+          code: 'IN_USE',
+        },
+        409,
+      );
+    }
+
     const { error } = await supabase
       .from('billing_periods')
       .delete()

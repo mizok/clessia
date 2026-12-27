@@ -80,6 +80,8 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
       move({ sharedWith: ['國二英文', '餐費'], suggestedDueDate: '2026-10-10' }),
     ]);
     expect(t.text('move-shared')).toContain('國二英文、餐費');
+    // 原期限早就過了，也要看得到
+    expect(t.el.querySelector<HTMLInputElement>('input#move-due-i1')?.value).toBe('2026-10-10');
     t.click('改期 1 位');
     expect(t.confirm).toHaveBeenCalledWith([
       { itemId: 'i1', billingPeriodId: 'p2', periodMonth: null },

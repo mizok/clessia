@@ -106,30 +106,6 @@ const latest = (...days: Array<string | null>) =>
     .at(-1)!;
 
 /**
- * 這班（`classId` 的 SQL 運算式）在這段日期裡有沒有人來上過課：有就是已經開課了，開始日是改錯的，
- * 不能當成延期（反方席 12-27）。看整班不看這位：他自己整期都缺席時，班也已經開了
- */
-const classHeldSql = (classId: string, start: string, end: string) => `exists (
-  select 1 from public.sessions s
-    join public.attendance_records ar on ar.event_id = s.event_id and ar.org_id = s.org_id
-   where s.class_id = ${classId} and s.status <> 'cancelled' and ar.status = 'present'
-     and s.session_date between ${start} and ${end})`;
-
-/** 這期整期都在開課日以前、也沒有人來上過課：這期的學費一堂都沒用到（退班結算用） */
-export async function classNotHeldIn(
-  db: Queryable,
-  input: { orgId: string; classId: string; period: DateRange },
-): Promise<boolean> {
-  const days = await classDays(db, { orgId: input.orgId, classIds: [input.classId] });
-  if (!notOpenYet(days.get(input.classId) ?? null, input.period)) return false;
-  const { rows } = await db.query(
-    `select ${classHeldSql('$1::uuid', '$2::date', '$3::date')} as held`,
-    [input.classId, input.period.start, input.period.end],
-  );
-  return !(rows[0] as { held: boolean }).held;
-}
-
-/**
  * 要改期的學費。沒作廢、報名還在籍／停權／待繳費，而且：開課日晚於明細那期，或改過期、開課日早於現在掛的那期。
  * 目標跟現在同一期的不列（報名起算日就在這期）；這班的錢全退掉的不列。
  */
@@ -215,7 +191,6 @@ export async function periodMoves(
       where (item.opens_on > item.cur_end or (item.moved and item.opens_on < item.cur_start))
         and item.starts_on not between item.cur_start and item.cur_end
         and not (money.waived > 0 and item.amount <= money.waived)
-        and not ${classHeldSql('item.class_id', 'item.cur_start', 'item.cur_end')}
       order by item.class_name, st.name, item.enrollment_id, (money.paid > 0) desc, item.cur_start, item.id`,
     [orgId, opening.map(([id]) => id), opening.map(([, d]) => d), input.scope],
   );

@@ -70,7 +70,7 @@ export class PeriodMoveDialogComponent {
   private readonly classId =
     inject<DynamicDialogConfig<{ classId: string }>>(DynamicDialogConfig).data!.classId;
 
-  protected readonly today = parseISO(inject(SystemClockService).todayTaipei());
+  private readonly today = parseISO(inject(SystemClockService).todayTaipei());
   protected readonly rows = signal<PeriodMove[] | 'loading' | 'error'>('loading');
   private readonly list = computed(() => {
     const rows = this.rows();
@@ -124,6 +124,12 @@ export class PeriodMoveDialogComponent {
       if (!next.delete(itemId)) next.add(itemId);
       return next;
     });
+  }
+
+  /** 最早選今天；原期限已經過了的照樣顯示，不然日期框會把它清成空的 */
+  protected minDue(m: PeriodMove): Date {
+    const original = m.dueDate ? parseISO(m.dueDate) : this.today;
+    return original < this.today ? original : this.today;
   }
 
   protected setDueDate(itemId: string, date: Date | null): void {

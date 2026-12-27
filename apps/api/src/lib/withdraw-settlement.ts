@@ -2,9 +2,16 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
-import { classNotHeldIn } from './period-moves';
+import { classDays } from './class-days';
 import { periodSessions, sessionCounts } from './period-sessions';
-import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
+import {
+  monthRange,
+  notOpenYet,
+  prorate,
+  sessionsFee,
+  type DateRange,
+  type ProrationBasis,
+} from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
@@ -103,7 +110,6 @@ interface EnrollmentRow {
   /** 被班級提前結束截掉過（有結束快照，#3459） */
   readonly has_end_snapshot: boolean;
   readonly class_end: string | null;
-  readonly class_start: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
   readonly leave_deducts_session: boolean;
@@ -251,7 +257,7 @@ export async function readEnrollment(
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
-            c.start_date::text as class_start, c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
+            c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             x.id is not null as has_end_snapshot,
             (case when x.id is not null then ${SNAPSHOT_ORIGINAL_END}
                   when w.id is null then e.effective_to else w.prior_effective_to end)::text as original_to,
@@ -422,7 +428,11 @@ async function tuitionUsage(
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
   // 班延期、學費還掛在開課以前的那期（#3529）：一堂都沒上到
-  if (await classNotHeldIn(db, { orgId: input.orgId, classId: enrollment.class_id, period })) {
+  const cls =
+    (await classDays(db, { orgId: input.orgId, classIds: [enrollment.class_id] })).get(
+      enrollment.class_id,
+    ) ?? null;
+  if (notOpenYet(cls, period)) {
     return { amount: 0, used: 0, total: 0, unit: 'session' };
   }
   // 改方式之前開的那張（整期都在起算日以前），照報名日算
@@ -430,11 +440,7 @@ async function tuitionUsage(
     enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
   const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
   // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
-  // 班的開始日晚於整期、卻已經上過課＝開始日改錯了（上面 `classNotHeldIn` 沒攔下的），不看它
-  const classStart = enrollment.class_start;
-  const start = [from, period.start, classStart && classStart <= period.end ? classStart : from]
-    .sort()
-    .at(-1)!;
+  const start = [from, period.start, cls?.start ?? from].sort().at(-1)!;
   const range: DateRange = {
     start,
     end: earliest(to, period.end, item.billed_class_end) ?? period.end,
