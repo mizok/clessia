@@ -540,29 +540,27 @@ describe('ScoreEntryComponent', () => {
       { ...mockScores[0], studentId: 'stu-3', studentName: '陳跨班', classIds: ['cls-2', 'cls-1'] },
     ];
 
-    /** 老師：考試詳情＋「我任課的學生」（班從這裡來）一起到，名單才畫 */
+    /** 老師：考試詳情帶每班的 `myAccess`（#3527：看得到哪些班、能不能改），名單照它畫 */
     async function teacherReady(
       createdBy: string | null = null,
       opts: {
         classes?: { classId: string; className: string }[];
-        mine?: { id: string; name: string }[];
+        /** 他看得到的班 → edit／read；沒列的是 none */
+        mine?: Record<string, 'edit' | 'read'>;
       } = {},
     ) {
       await setup('academy', 'a1', { teacher: true, userId: 'u-teacher' });
+      const mine = opts.mine ?? { 'cls-1': 'edit' };
       http.expectOne(`${environment.apiUrl}/api/academy-exams/a1`).flush({
         data: {
           ...mockAcademyDetail,
           createdBy,
-          classes: opts.classes ?? mockAcademyDetail.classes,
+          classes: (opts.classes ?? mockAcademyDetail.classes).map((c) => ({
+            ...c,
+            myAccess: mine[c.classId] ?? 'none',
+          })),
         },
       });
-      const mine = opts.mine ?? [{ id: 'cls-1', name: '數學A班' }];
-      http
-        .expectOne((r) => r.url === `${environment.apiUrl}/api/students`)
-        .flush({
-          data: mine.map((c, i) => ({ id: `stu-m${i}`, name: `學生${i}`, classes: [c] })),
-          meta: { total: mine.length, page: 1, pageSize: 100 },
-        });
       fixture.detectChanges();
       http
         .expectOne(`${environment.apiUrl}/api/academy-exams/a1/scores`)
@@ -612,10 +610,7 @@ describe('ScoreEntryComponent', () => {
           { classId: 'cls-2', className: '數學B班' },
           { classId: 'cls-3', className: '數學C班' },
         ],
-        mine: [
-          { id: 'cls-1', name: '數學A班' },
-          { id: 'cls-3', name: '數學C班' },
-        ],
+        mine: { 'cls-1': 'edit', 'cls-3': 'read' },
       });
       const editor = component['academyEditor']()!;
       expect(editor['classOptions']().map((o) => o.label)).toEqual([
@@ -623,6 +618,23 @@ describe('ScoreEntryComponent', () => {
         '數學A班',
         '數學C班',
       ]);
+    });
+
+    // #3527：班結束超過 30 天（或已換老師）＝只能看：名單照列、欄位鎖住、沒有批次動作
+    it('看得到的班都只能看：名單照列、整張唯讀、寫明不能改、沒有其餘標記缺考與標記完成', async () => {
+      await teacherReady('u-teacher', { mine: { 'cls-1': 'read' } });
+      const editor = component['academyEditor']()!;
+      expect(editor['rows']().map((r) => r.studentName)).toEqual(['王小明', '陳跨班']);
+      expect(editor.disabled()).toBe(true);
+      expect(q('read-only-note')?.textContent).toContain('成績只能看、不能改');
+      expect(q('mark-absent')).toBeNull();
+      expect(q('complete')).toBeNull();
+    });
+
+    it('有一班能改就不是唯讀', async () => {
+      await teacherReady(null, { mine: { 'cls-1': 'read', 'cls-2': 'edit' } });
+      expect(component['academyEditor']()!.disabled()).toBe(false);
+      expect(q('read-only-note')).toBeNull();
     });
 
     // 審核席 E7：老師沒有班級頁可連——單班考試不查班級（/api/classes 只給管理員），班名不是連結

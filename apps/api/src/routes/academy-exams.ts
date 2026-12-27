@@ -14,7 +14,9 @@ import {
   canReadOn,
   loadTeachingScope,
   loadTenure,
+  tenureOn,
   type TeachingTenure,
+  type TenureOnDate,
 } from '../lib/teacher-scope';
 import { splitScoreMutations } from '../lib/score-mutations';
 import { examNotHeldError, writeExamScores } from '../lib/exam-scores-write';
@@ -90,6 +92,11 @@ const AcademyExamClassSchema = z
     className: z.string(),
     campusName: z.string().nullable(),
     courseName: z.string().nullable(),
+    /**
+     * 老師對這班的這場考試（管理員不帶）：`edit` 現任（含班結束後 30 天，#3527）、`read` 前任而考試日在任期內、
+     * `none` 不是他的班。登分頁用它決定列哪些班的學生、能不能送出（後端送出照樣擋）
+     */
+    myAccess: z.enum(['edit', 'read', 'none']).optional(),
   })
   .openapi('AcademyExamClass');
 
@@ -457,6 +464,9 @@ async function examInScope(
   const examDate = (data as { exam_date?: string } | null)?.exam_date ?? null;
   return classIds.some((classId) => canReadOn(scope.tenure, classId, examDate));
 }
+
+const ACCESS = { current: 'edit', past: 'read', none: 'none' } as const;
+const accessOf = (t: TenureOnDate) => ACCESS[t];
 
 /** 某場考試目前的參加班級 */
 async function examClassIds(
@@ -1144,6 +1154,9 @@ app.openapi(getRoute, async (c) => {
       className: classRel?.name ?? '',
       campusName: pickRelationFirst(classRel?.campuses)?.name ?? null,
       courseName: pickRelationFirst(classRel?.courses)?.name ?? null,
+      ...(scope.isAdmin
+        ? {}
+        : { myAccess: accessOf(tenureOn(scope.tenure, row.class_id, examRow.exam_date)) }),
     };
   });
 

@@ -14,6 +14,11 @@ import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
  * - D30：班結束日是 30 天前，時段自己也填了結束日（同一天）—— 時段最後一天不早於班結束日，也給 30 天
  * - D31：班結束日是 31 天前，時段沒填結束日
  * - SWAP：班昨天才結束，但 T 的時段在那之前 10 天就結束（中途換老師）—— 不給 30 天，照前任
+ * - REOPEN：收過一次班、重開後 5 天前又結束；第一次收班沒勾回來的人不列
+ * - RUN：還在上的班；中途退班的學生
+ *
+ * 名單判準（反方席 12-27 核）：看報名**現在的**結束日（不看快照的）、收班前停權的不列。
+ * 學生詳情、到班格、家長聯絡紀錄跟名單同一個條件；聯絡簿、成績照舊（`taughtStudentIds`，中途退班的仍可補寫）。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -72,11 +77,14 @@ run('班結束後老師再看 30 天（#3527）', () => {
   const q = async <T>(text: string, values: unknown[] = []) =>
     (await pool!.query(text, values)).rows as T[];
   const TODAY = getCurrentTaipeiDateString();
-  type Key = 'd30' | 'd31' | 'swap';
+  type Key = 'd30' | 'd31' | 'swap' | 'reopen' | 'run';
+  /** 每班除了上面那位，另外加的人 */
+  type Extra =
+    'd30early' | 'd30susp' | 'd30suspNow' | 'd30pend' | 'd31pend' | 'reopenLeft' | 'runLeft';
   const fx = {
     user: '',
     klass: {} as Record<Key, string>,
-    student: {} as Record<Key, string>,
+    student: {} as Record<Key | Extra, string>,
     exam: {} as Record<Key, string>,
     examDate: {} as Record<Key, string>,
   };
@@ -116,6 +124,8 @@ run('班結束後老師再看 30 天（#3527）', () => {
       ['d30', shift(TODAY, -30), shift(TODAY, -30)],
       ['d31', shift(TODAY, -31), null],
       ['swap', shift(TODAY, -1), shift(TODAY, -11)],
+      ['reopen', shift(TODAY, -5), null],
+      ['run', shift(TODAY, 60), null],
     ];
     for (const [key, endDate, scheduleTo] of cases) {
       fx.klass[key] = await one(
@@ -152,6 +162,42 @@ run('班結束後老師再看 30 天（#3527）', () => {
         [ctx.orgId, fx.student[key], fx.examDate[key], `聯絡簿 ${key}`],
       );
     }
+
+    // 另外的人：[誰, 班, 狀態, 他的結束日, 快照狀態（null＝沒快照）]
+    const D30 = shift(TODAY, -30);
+    const D31 = shift(TODAY, -31);
+    const extras: Array<[Extra, Key, string, string | null, string | null]> = [
+      ['d30early', 'd30', 'withdrawal', shift(D30, -10), 'active'], // 自己先結束
+      ['d30susp', 'd30', 'withdrawal', D30, 'suspended'], // 收班前停權（#3525 自動結束的形狀）
+      ['d30suspNow', 'd30', 'suspended', null, null], // main 上停權的
+      ['d30pend', 'd30', 'pending_payment', D30, 'pending_payment'], // 待繳費，30 天內列
+      ['d31pend', 'd31', 'pending_payment', D31, null], // 待繳費，過了 30 天不列
+      // 第一次收班（40 天前）沒勾回來：快照仍是「在籍、沒結束日」，他現在的結束日停在第一次收班
+      ['reopenLeft', 'reopen', 'withdrawal', shift(TODAY, -40), 'active'],
+      ['runLeft', 'run', 'withdrawal', shift(TODAY, -10), null], // 班還在上、中途退班
+    ];
+    for (const [who, key, status, effectiveTo, snapshot] of extras) {
+      fx.student[who] = await one(
+        "insert into students (org_id, name, grade) values ($1, $2, 'P5')",
+        [ctx.orgId, `學生 ${who}`],
+      );
+      const enrollment = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, effective_to)
+         values ($1, $2, $3, $4, 'monthly', 1000, $5, $6)`,
+        [ctx.orgId, fx.klass[key], fx.student[who], status, START, effectiveTo],
+      );
+      if (snapshot) {
+        const runId = await one(
+          'insert into class_end_runs (org_id, class_id, end_date) values ($1, $2, $3)',
+          [ctx.orgId, fx.klass[key], effectiveTo],
+        );
+        await q(
+          `insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status)
+           values ($1, $2, $3, $4)`,
+          [ctx.orgId, enrollment, runId, snapshot],
+        );
+      }
+    }
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -162,7 +208,10 @@ run('班結束後老師再看 30 天（#3527）', () => {
       'delete from academy_exam_classes where exam_id in (select id from academy_exams where org_id = $1)',
       'delete from academy_exams where org_id = $1',
       'delete from contact_book_entries where org_id = $1',
+      'delete from enrollment_end_snapshots where org_id = $1',
+      'delete from contact_logs where org_id = $1',
       'delete from enrollments where org_id = $1',
+      'delete from class_end_runs where org_id = $1',
       'delete from students where org_id = $1',
       'delete from schedules where class_id in (select id from classes where org_id = $1)',
       'delete from classes where org_id = $1',
@@ -213,5 +262,100 @@ run('班結束後老師再看 30 天（#3527）', () => {
     expect((await call(`/api/students/${fx.student.swap}`)).status).toBe(403);
     expect((await writeScore('swap')).status).toBe(403);
     expect((await call(`/api/academy-exams/${fx.exam.swap}`)).status).toBe(200);
+  });
+
+  const roster = async () =>
+    (await call('/api/students?pageSize=100&withToday=false')).body.data as Array<{
+      id: string;
+      classes?: Array<{ id: string; endedOn?: string }>;
+    }>;
+
+  it('名單：已結束的班帶 endedOn；上到最後一天的退班、待繳費列；自己先結束、停權、過期待繳費、重開沒勾回來不列', async () => {
+    const rows = await roster();
+    const ids = rows.map((r) => r.id);
+    for (const who of ['d30', 'd30pend', 'reopen', 'run'] as const)
+      expect(ids).toContain(fx.student[who]);
+    for (const who of [
+      'd30early',
+      'd30susp',
+      'd30suspNow',
+      'd31pend',
+      'reopenLeft',
+      'runLeft',
+    ] as const) {
+      expect(ids).not.toContain(fx.student[who]);
+    }
+    const d30 = rows.find((r) => r.id === fx.student.d30)!;
+    expect(d30.classes).toEqual([
+      expect.objectContaining({ id: fx.klass.d30, endedOn: shift(TODAY, -30) }),
+    ]);
+    const running = rows.find((r) => r.id === fx.student.run)!;
+    expect(running.classes![0]).not.toHaveProperty('endedOn');
+  });
+
+  it('學生詳情那道門跟名單同一個條件：詳情、到班格、家長聯絡紀錄', async () => {
+    for (const who of ['d30pend', 'reopen'] as const) {
+      expect((await call(`/api/students/${fx.student[who]}`)).status).toBe(200);
+    }
+    for (const who of ['d30early', 'd30susp', 'reopenLeft', 'runLeft'] as const) {
+      const id = fx.student[who];
+      expect((await call(`/api/students/${id}`)).status).toBe(403);
+      expect(
+        (await call(`/api/students/${id}/attendance-days?from=${shift(TODAY, -30)}&to=${TODAY}`))
+          .status,
+      ).toBe(403);
+      expect((await call(`/api/contact-logs?studentId=${id}`)).status).toBe(403);
+    }
+  });
+
+  it('聯絡簿、成績不受詳情那道門影響：班還在上、中途退班的學生，退班前那天仍可補寫', async () => {
+    const day = shift(TODAY, -12);
+    const put = await call('/api/contact-book', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ studentId: fx.student.runLeft, entryDate: day, content: '補寫' }),
+    });
+    expect(put.status).toBe(200);
+    const exam = (
+      await q<{ id: string }>(
+        `insert into academy_exams (org_id, name, exam_date) values ($1, '退班前的考試', $2) returning id`,
+        [ctx.orgId, day],
+      )
+    )[0]!.id;
+    await q('insert into academy_exam_classes (exam_id, class_id) values ($1, $2)', [
+      exam,
+      fx.klass.run,
+    ]);
+    const score = await call(`/api/academy-exams/${exam}/scores`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        scores: [{ studentId: fx.student.runLeft, score: 70, status: 'scored' }],
+      }),
+    });
+    expect(score.status).toBe(200);
+  });
+
+  it('考試詳情每班帶 myAccess：30 天內 edit、過期 read（分數讀得到、送出 403）、中途換手 read', async () => {
+    await q(
+      `insert into academy_scores (exam_id, student_id, score) values ($1, $2, 66)
+       on conflict do nothing`,
+      [fx.exam.d31, fx.student.d31],
+    );
+    const access = async (key: Key) =>
+      (
+        (await call(`/api/academy-exams/${fx.exam[key]}`)).body.data.classes as Array<{
+          classId: string;
+          myAccess?: string;
+        }>
+      ).map((k) => [k.classId, k.myAccess]);
+    expect(await access('d30')).toEqual([[fx.klass.d30, 'edit']]);
+    expect(await access('d31')).toEqual([[fx.klass.d31, 'read']]);
+    expect(await access('swap')).toEqual([[fx.klass.swap, 'read']]);
+
+    const scores = await call(`/api/academy-exams/${fx.exam.d31}/scores`);
+    expect(scores.status).toBe(200);
+    expect(JSON.stringify(scores.body)).toContain(fx.student.d31);
+    expect((await writeScore('d31')).status).toBe(403);
   });
 });

@@ -40,7 +40,15 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
+      providers: [
+        {
+          provide: StudentsService,
+          useValue: {
+            list: listMock,
+            listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
+          },
+        },
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(StudentsPage);
@@ -57,7 +65,15 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
+      providers: [
+        {
+          provide: StudentsService,
+          useValue: {
+            list: listMock,
+            listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
+          },
+        },
+      ],
     }).compileComponents();
 
     const f = TestBed.createComponent(StudentsPage);
@@ -94,7 +110,11 @@ describe('StudentsPage（老師端）', () => {
 
   it('色面沒有說明副行（#3078）', async () => {
     await setup();
-    expect((fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('app-page-open h1 + p')!
+        .textContent!.trim(),
+    ).toBe('');
   });
 
   it('查詢時表明只要自己任課的學生', async () => {
@@ -207,7 +227,15 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
+      providers: [
+        {
+          provide: StudentsService,
+          useValue: {
+            list: listMock,
+            listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
+          },
+        },
+      ],
     }).compileComponents();
 
     const f = TestBed.createComponent(StudentsPage);
@@ -244,7 +272,15 @@ describe('StudentsPage（老師端）', () => {
       });
       await TestBed.configureTestingModule({
         imports: [StudentsPage],
-        providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
+        providers: [
+          {
+            provide: StudentsService,
+            useValue: {
+              list: listMock,
+              listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
+            },
+          },
+        ],
       }).compileComponents();
       fixture = TestBed.createComponent(StudentsPage);
       component = fixture.componentInstance;
@@ -294,7 +330,15 @@ describe('StudentsPage（老師端）', () => {
       );
       await TestBed.configureTestingModule({
         imports: [StudentsPage],
-        providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
+        providers: [
+          {
+            provide: StudentsService,
+            useValue: {
+              list: listMock,
+              listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe,
+            },
+          },
+        ],
       }).compileComponents();
       fixture = TestBed.createComponent(StudentsPage);
       component = fixture.componentInstance;
@@ -315,6 +359,38 @@ describe('StudentsPage（老師端）', () => {
       expect(t).toContain('2 個班');
       expect(t).toContain('共 3 位學生');
       expect(fixture.nativeElement.querySelectorAll('app-page-open h1 br').length).toBe(1);
+    });
+
+    // #3527：班結束後 30 天內還列著，排在最下面、標「已結束（1/30）」；上方「N 個班、M 位」不算
+    it('已結束的班：排最下面、章頭寫結束日與列到哪天、不算進數字句；篩選選項標已結束', async () => {
+      const ended = { id: 'k-old', name: '國二數學', endedOn: '2027-01-30' };
+      await setup([
+        student({ id: 'a', classNames: ['英文班 B'] }),
+        student({ id: 'b', classes: [ended], classNames: ['國二數學'] }),
+        // 同時在還在上的班與已結束的班：算一位、一個班
+        student({
+          id: 'c',
+          classes: [{ id: '英文班 B', name: '英文班 B' }, ended],
+          classNames: ['英文班 B', '國二數學'],
+        }),
+      ]);
+      fixture.detectChanges();
+      const t = fixture.nativeElement.querySelector('app-page-open h1').textContent;
+      expect(t).toContain('1 個班');
+      expect(t).toContain('共 2 位學生');
+
+      const groups = component['groups']();
+      expect(groups.map((g) => g.className)).toEqual(['英文班 B', '國二數學']);
+      expect(groups[1]!.students.map((s) => s.id)).toEqual(['b', 'c']);
+      const heads = fixture.nativeElement.querySelectorAll('[data-part="ended"]');
+      expect(heads.length).toBe(1);
+      expect(heads[0].textContent).toContain('已結束（1/30）');
+      expect(heads[0].textContent).toContain('3/1 後不再列出');
+      expect(component['classOptions']().map((o) => o.label)).toEqual([
+        '全部班級',
+        '英文班 B',
+        '國二數學（已結束）',
+      ]);
     });
 
     it('數字句不隨搜尋／班級篩選變（它是任課總數）', async () => {

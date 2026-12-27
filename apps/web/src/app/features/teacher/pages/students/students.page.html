@@ -88,6 +88,13 @@
             data-testid="chapter-head"
           >
             <h2 class="m-0 text-xl leading-[1.4] font-bold text-zinc-900">{{ group.className }}</h2>
+            @if (group.ended; as ended) {
+              <!-- #3527：班結束後再列 30 天 -->
+              <p class="m-0 mt-1 text-md text-zinc-700" data-part="ended">
+                <span class="font-semibold text-zinc-900">已結束（{{ ended.on }}）</span>
+                · {{ ended.until }} 後不再列出
+              </p>
+            }
             <p class="m-0 mt-3 text-xl font-bold tracking-[-0.02em] tabular-nums">
               {{ group.students.length }}
               <span class="text-md font-medium tracking-normal text-zinc-600">人</span>
