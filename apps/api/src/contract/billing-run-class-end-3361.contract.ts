@@ -370,6 +370,9 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
         enrollmentId: enr.辛,
         today: '2026-07-20',
         invoices: [],
+        // 7 月還沒開帳：退班視窗當場開（這裡填 0，#3477）；之後整批開帳認得開過了，不再收
+        unbilled: [{ periodMonth: '2026-07-01', billingPeriodId: null, amount: 0 }],
+        keepNote: '退班時決定不收',
       }),
     ).toMatchObject({ ok: true, lastDay: '2026-07-20' });
     await withTx(pool!, (db) => runDueWithdrawals(db, '2026-07-21', [ctx.orgId]));
@@ -392,9 +395,11 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
         where i.org_id = $1 and ii.type = 'tuition' and ii.period_month = '2026-07-01'`,
       [ctx.orgId],
     );
+    // 辛的 0 元是退班時當場開的那張（#3477），整批開帳沒有再開；壬預定到期的排程退班不算帳，也沒開
     expect(Object.fromEntries(july.map((j) => [j.name, Number(j.amount)]))).toEqual({
       丁: 3000,
       癸: 2250,
+      辛: 0,
     });
   });
 

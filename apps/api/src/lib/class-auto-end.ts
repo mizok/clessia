@@ -86,7 +86,14 @@ async function endClass(
     ? due[0]!.run_id!
     : await naturalRun(db, orgId, classId, cls[0].end_date!);
   await snapshotEnrollments(db, orgId, runId, ids);
-  await closeEnrollments(db, { orgId, ids, endDate: cls[0].end_date, today, reason: REASON });
+  await closeEnrollments(db, {
+    orgId,
+    ids,
+    endDate: cls[0].end_date,
+    today,
+    reason: REASON,
+    userId: null,
+  });
   return true;
 }
 

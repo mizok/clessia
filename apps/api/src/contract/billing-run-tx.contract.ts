@@ -1,7 +1,9 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { billStudent, NothingToBill } from '../lib/billing-run-write';
 import { createChildDb } from '../lib/child-db';
+import { withTx } from '../lib/pg-tx';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -203,6 +205,68 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     );
     return { dup: Number(row!.dup), tuition: Number(row!.tuition), empty: Number(row!.empty) };
   };
+
+  it('鎖報名時重查狀態（#3477 (b)）：規劃後、寫入前自己退班的不開（退班視窗當場開過），還在讀的照開', async () => {
+    const [x, y] = await q<{ student_id: string; enrollment_id: string; campus_id: string }>(
+      `select s.id as student_id, e.id as enrollment_id, c.campus_id from students s
+         join enrollments e on e.student_id = s.id
+         join classes c on c.id = e.class_id
+        where s.org_id = $1 order by s.id offset 60 limit 2`,
+      [ctx.orgId],
+    );
+    const bill = (who: { student_id: string; enrollment_id: string; campus_id: string }) =>
+      withTx(pool!, (db) =>
+        billStudent(db, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          studentId: who.student_id,
+          campusId: who.campus_id,
+          issuedAt: '2026-06-01',
+          dueDate: '2026-06-10',
+          invoiceNote: '6 月',
+          periodMonth: '2026-06-01',
+          billingPeriodId: null,
+          tuition: [
+            {
+              enrollmentId: who.enrollment_id,
+              studentId: who.student_id,
+              campusId: who.campus_id,
+              amount: 1000,
+              note: null,
+              billedSessions: null,
+            },
+          ],
+          withMeal: false,
+          mealThrough: '2026-06-30',
+        }),
+      );
+    const billed = async (enrollmentId: string) =>
+      (
+        await q(
+          `select 1 from invoice_items where enrollment_id = $1 and period_month = '2026-06-01'`,
+          [enrollmentId],
+        )
+      ).length;
+    await q(
+      `update enrollments set status = 'withdrawal', effective_to = '2026-06-15' where id = $1`,
+      [x!.enrollment_id],
+    );
+    try {
+      await expect(bill(x!)).rejects.toBeInstanceOf(NothingToBill);
+      expect(await billed(x!.enrollment_id)).toBe(0);
+      expect(await bill(y!)).toMatchObject({ tuitionItems: 1 });
+      expect(await billed(y!.enrollment_id)).toBe(1);
+    } finally {
+      await q(`update enrollments set status = 'active', effective_to = null where id = $1`, [
+        x!.enrollment_id,
+      ]);
+      await q(
+        `delete from invoices where org_id = $1 and id in (
+           select invoice_id from invoice_items where period_month = '2026-06-01')`,
+        [ctx.orgId],
+      );
+    }
+  });
 
   it('一位學生寫入失敗 → 只有他沒開（沒有帳單、餐沒蓋章），其他 99 位照開，回應列出他', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);

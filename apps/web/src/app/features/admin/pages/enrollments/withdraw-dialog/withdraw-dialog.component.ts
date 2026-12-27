@@ -55,6 +55,7 @@ export class WithdrawDialogComponent {
       !this.saving() &&
       this.askError() === null &&
       this.reason().trim() !== '' &&
+      this.form()?.ready() === true &&
       !this.unchanged(),
   );
   protected readonly planned = computed(() => this.lastDay() > (this.plan()?.today ?? ''));

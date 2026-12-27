@@ -58,6 +58,7 @@ import {
 import {
   RECHARGE_BLOCK_MESSAGE,
   REVOKE_BLOCK_MESSAGE,
+  rechargeActionInTx,
   rechargeSessionsInTx,
   revokeRefundInTx,
 } from '../lib/refund-revoke';
@@ -2569,17 +2570,24 @@ app.openapi(
     method: 'post',
     path: '/{id}/recharges',
     tags: ['Invoices'],
-    summary: '補收指定堂（那堂改成照收，帳單加回免掉的金額）',
+    summary:
+      '補收指定堂（那堂改成照收，帳單加回免掉的金額）；帶 actionId＝退班時少收、列不出堂的那筆整筆補收（#3477）',
     request: {
       params: z.object({ id: DbUuidSchema }),
       body: {
         content: {
           'application/json': {
-            schema: z.object({
-              enrollmentId: DbUuidSchema,
-              sessionIds: z.array(DbUuidSchema).min(1).max(200),
-              note: z.string().trim().min(1).max(500),
-            }),
+            schema: z.union([
+              z.object({
+                enrollmentId: DbUuidSchema,
+                sessionIds: z.array(DbUuidSchema).min(1).max(200),
+                note: z.string().trim().min(1).max(500),
+              }),
+              z.object({
+                actionId: DbUuidSchema,
+                note: z.string().trim().min(1).max(500),
+              }),
+            ]),
           },
         },
       },
@@ -2608,10 +2616,12 @@ app.openapi(
     }
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    let r: Awaited<ReturnType<typeof rechargeSessionsInTx>>;
+    let r: Awaited<ReturnType<typeof rechargeSessionsInTx | typeof rechargeActionInTx>>;
     try {
       r = await withTx(pool, (db) =>
-        rechargeSessionsInTx(db, { orgId, userId, invoiceId: id, ...body }),
+        'actionId' in body
+          ? rechargeActionInTx(db, { orgId, userId, invoiceId: id, ...body })
+          : rechargeSessionsInTx(db, { orgId, userId, invoiceId: id, ...body }),
       );
     } catch (err) {
       console.error('[invoices] recharge failed', err);
@@ -2619,7 +2629,13 @@ app.openapi(
     }
     if (r.status === 'blocked') {
       if (r.block === 'not-found')
-        return c.json({ error: '找不到這幾堂的不收紀錄', code: 'NOT_FOUND' }, 404);
+        return c.json(
+          {
+            error: 'actionId' in body ? '找不到這筆退班時少收的紀錄' : '找不到這幾堂的不收紀錄',
+            code: 'NOT_FOUND',
+          },
+          404,
+        );
       return c.json(
         { error: RECHARGE_BLOCK_MESSAGE[r.block], code: r.block.toUpperCase().replace(/-/g, '_') },
         409,
@@ -2633,7 +2649,11 @@ app.openapi(
         resourceType: 'invoice',
         resourceId: id,
         action: 'update',
-        details: { recharge: body.sessionIds, amount: r.amount, note: body.note },
+        details: {
+          recharge: 'actionId' in body ? { actionId: body.actionId } : body.sessionIds,
+          amount: r.amount,
+          note: body.note,
+        },
       },
       waitUntilFrom(c),
     );
