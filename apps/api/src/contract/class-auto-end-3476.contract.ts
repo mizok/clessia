@@ -190,6 +190,7 @@ run('正常上到結束日自動結束（#3476）', () => {
       'invoices',
       'meal_records',
       'attendance_records',
+      'daily_checkins',
       'sessions',
       'events',
       'enrollment_withdrawal_plans',
@@ -341,6 +342,58 @@ run('正常上到結束日自動結束（#3476）', () => {
         now: new Date('2026-03-01T00:00:00Z'),
       });
       expect(Array.isArray(listed) && listed.map((s) => s.id)).toContain(last.session);
+    },
+  );
+
+  it.each(['提前結束', '排程到期'] as const)(
+    '下午才停權，早上沒來的那堂照扣，班結束後也一樣；晚上那堂不扣（日到班，%s）',
+    async (via) => {
+      const daily = await one(
+        "insert into campuses (org_id, name, attendance_mode) values ($1, $2, 'daily_checkin')",
+        [ctx.orgId, `日到班校 ${via}`],
+      );
+      const klass = await newClass(`日到班 ${via}`, via === '提前結束' ? '2026-06-30' : END);
+      await q('update classes set campus_id = $2 where id = $1', [klass, daily]);
+      const id = await enroll(klass, 'suspended', { changed: '2026-01-10' });
+      await q(
+        "update enrollment_pauses set started_at = '2026-01-10T14:00:00+08:00' where enrollment_id = $1",
+        [id],
+      );
+      const [{ student_id: kid }] = (await q<{ student_id: string }>(
+        'select student_id from enrollments where id = $1',
+        [id],
+      )) as [{ student_id: string }];
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, '2026-01-10', '10:00', '12:00', 'completed', 'unassigned'),
+                ($1, $2, '2026-01-10', '19:00', '21:00', 'completed', 'unassigned')`,
+        [ctx.orgId, klass],
+      );
+      // 那天分校有人刷卡，沒紀錄的才算沒來
+      const other = await one(
+        "insert into students (org_id, name, grade) values ($1, '別人', 'J2')",
+        [ctx.orgId],
+      );
+      await q(
+        `insert into daily_checkins (org_id, student_id, checkin_date, campus_id, source)
+         values ($1, $2, '2026-01-10', $3, 'scan')`,
+        [ctx.orgId, other, daily],
+      );
+      const charged = () =>
+        attendanceStatusesViaSql(pool!, {
+          orgId: ctx.orgId,
+          classId: klass,
+          studentId: kid,
+          since: null,
+        });
+      expect(await charged()).toEqual(['absent']);
+      if (via === '提前結束') await early(klass, '2026-01-17', '2026-01-17');
+      else await auto();
+      expect(await state(id)).toMatchObject({
+        status: 'withdrawal',
+        to: via === '提前結束' ? '2026-01-17' : END,
+      });
+      expect(await charged()).toEqual(['absent']);
     },
   );
 
