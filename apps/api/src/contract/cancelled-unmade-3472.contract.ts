@@ -1,0 +1,520 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createChildDb } from '../lib/child-db';
+import { withTx } from '../lib/pg-tx';
+import { PERMISSIONS } from '../lib/permissions';
+import { revokeRefundInTx } from '../lib/refund-revoke';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * #3472 停課沒補課：名單、退錢（只減帳單）、不退（照收＋原因）、改選、權限（後端清單 5.11～5.13）。
+ * 對真的 Postgres 跑。月費 3,000、11 月 8 堂；自己建 org、測完刪掉（借一個既有 ba_user，c2）。
+ */
+
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+
+const ctx = {
+  orgId: '',
+  userId: '',
+  campusScope: null as string[] | null,
+  permissions: [...PERMISSIONS] as string[],
+};
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      set('permissions', ctx.permissions);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('campusScope', ctx.campusScope);
+      set('auth', {
+        pool: {
+          query: pool!.query.bind(pool),
+          connect: pool!.connect.bind(pool),
+          end: async () => {},
+        },
+      });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+const NOV = [
+  '2026-11-02',
+  '2026-11-04',
+  '2026-11-06',
+  '2026-11-09',
+  '2026-11-11',
+  '2026-11-13',
+  '2026-11-16',
+  '2026-11-18',
+];
+
+interface ListBody {
+  data: Array<{
+    sessionId: string;
+    enrollmentId: string;
+    studentName: string;
+    invoiceId: string | null;
+    source: string;
+    periodLabel: string;
+  }>;
+  money: Array<{
+    invoiceId: string;
+    enrollmentId: string;
+    left: number;
+    total: number;
+    netPaid: number;
+    tuition: number;
+  }> | null;
+  owed: Array<{ invoiceId: string; amount: number }> | null;
+}
+
+run('停課沒補課（#3472）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const fx = { campus: '', other: '', course: '', klass: '' };
+
+  beforeAll(async () => {
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    ctx.userId = admin!.user_id;
+    ctx.orgId = await one("insert into organizations (name) values ('c3472 停課沒補課')", []);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    fx.campus = await one("insert into campuses (org_id, name) values ($1, '本校')", [ctx.orgId]);
+    fx.other = await one("insert into campuses (org_id, name) values ($1, '分校')", [ctx.orgId]);
+    fx.course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, fx.campus, subject],
+    );
+    fx.klass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '國二數學')",
+      [ctx.orgId, fx.campus, fx.course],
+    );
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  const clear = async () => {
+    const client = await pool!.connect();
+    try {
+      await client.query('begin');
+      await client.query("set local session_replication_role = 'replica'");
+      for (const sql of [
+        'delete from session_waivers where org_id = $1',
+        'delete from refund_actions where org_id = $1',
+        'delete from payment_records where org_id = $1',
+        'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+        'delete from invoices where org_id = $1',
+        'delete from schedule_changes where org_id = $1',
+        'update sessions set class_end_run_id = null where org_id = $1',
+        'delete from class_end_runs where org_id = $1',
+        'delete from sessions where org_id = $1',
+        'delete from enrollments where org_id = $1',
+        'delete from students where org_id = $1',
+      ]) {
+        await client.query(sql, [ctx.orgId]);
+      }
+      await client.query('commit');
+    } finally {
+      client.release();
+    }
+  };
+  beforeEach(async () => {
+    ctx.permissions = [...PERMISSIONS];
+    ctx.campusScope = null;
+    await clear();
+  });
+  afterAll(async () => {
+    if (ctx.orgId) {
+      await clear();
+      for (const t of ['audit_logs', 'classes', 'courses', 'subjects', 'campuses']) {
+        await q(`delete from ${t} where org_id = $1`, [ctx.orgId]);
+      }
+      await q('delete from organizations where id = $1', [ctx.orgId]);
+    }
+    await pool!.end();
+  });
+
+  /** 11 月 8 堂；`cancel` 那幾堂停課 */
+  async function makeSessions(cancel: number[]) {
+    const ids: string[] = [];
+    for (const [i, date] of NOV.entries()) {
+      ids.push(
+        await one(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+           values ($1, $2, $3, '10:00', '11:00', $4, 'unassigned')`,
+          [ctx.orgId, fx.klass, date, cancel.includes(i) ? 'cancelled' : 'scheduled'],
+        ),
+      );
+    }
+    return ids;
+  }
+  /** 一位學生一筆報名；`invoice` 給了就開 11 月學費帳單（`paid` 已繳） */
+  async function student(
+    name: string,
+    opts: {
+      mode?: string;
+      fee?: number | null;
+      invoice?: boolean;
+      paid?: number;
+      issuedAt?: string;
+    } = {},
+  ) {
+    const { mode = 'monthly', fee = 3000, invoice = true, paid = 0 } = opts;
+    const st = await one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [
+      ctx.orgId,
+      name,
+    ]);
+    const enrollment = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', $4, $5, '2026-11-01')`,
+      [ctx.orgId, fx.klass, st, mode, fee],
+    );
+    let inv: string | null = null;
+    if (invoice) {
+      inv = await one(
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, created_at)
+         values ($1, $2, '2026-11-01', '2026-11-10', $3, coalesce($4::timestamptz, now()))`,
+        [ctx.orgId, st, ctx.userId, opts.issuedAt ?? null],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, period_month)
+         values ($1, 'tuition', $3, $2, '2026-11-01')`,
+        [inv, enrollment, fee ?? 0],
+      );
+      if (paid) {
+        await q(
+          `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+           values ($1, $2, 'payment', $3, '2026-11-01', 'cash', $4)`,
+          [ctx.orgId, inv, paid, ctx.userId],
+        );
+      }
+    }
+    return { student: st, enrollment, invoice: inv };
+  }
+
+  const list = async () => {
+    const res = await app.request('/api/cancelled-unmade', {}, env);
+    return { status: res.status, body: (await res.json()) as ListBody };
+  };
+  const decide = async (body: unknown) => {
+    const res = await app.request(
+      '/api/cancelled-unmade/decisions',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as { left?: number; code?: string } };
+  };
+  const total = async (invoice: string) =>
+    (
+      await q<{ total: number; net: number }>(
+        `select (select coalesce(sum(amount), 0)::int from invoice_items where invoice_id = $1) as total,
+                (select coalesce(sum(case when kind = 'refund' then -amount else amount end), 0)::int
+                   from payment_records where invoice_id = $1) as net`,
+        [invoice],
+      )
+    )[0]!;
+
+  it('名單：停課沒補的才列；有補課、買堂數、免收生、別的報名不列', async () => {
+    const s = await makeSessions([2, 5]);
+    const made = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, makeup_for_session_id)
+       values ($1, $2, '2026-11-20', '10:00', '11:00', 'scheduled', 'unassigned', $3)`,
+      [ctx.orgId, fx.klass, s[5]],
+    );
+    expect(made).toBeTruthy();
+    const a = await student('小明');
+    await student('小華', { mode: 'session_pack', fee: null, invoice: false });
+    await student('小美', { fee: 0 });
+    const c = await student('小強', { invoice: false });
+
+    const { status, body } = await list();
+    expect(status).toBe(200);
+    // 第 3 堂停課沒補：小明（有帳單）、小強（帳單還沒開）；第 6 堂有補課不列
+    expect(body.data.map((r) => [r.studentName, r.sessionId, r.invoiceId]).sort()).toEqual(
+      [
+        ['小強', s[2], null],
+        ['小明', s[2], a.invoice],
+      ].sort(),
+    );
+    expect(body.data[0]!.periodLabel).toBe('11 月');
+    expect(body.money).toEqual([
+      {
+        invoiceId: a.invoice,
+        enrollmentId: a.enrollment,
+        tuition: 3000,
+        left: 3000,
+        total: 3000,
+        netPaid: 0,
+      },
+    ]);
+    expect(c.invoice).toBeNull();
+  });
+
+  it('權限：只有課務的看得到名單、沒有任何金額；不能存；兩個都沒有 403', async () => {
+    const s = await makeSessions([2]);
+    const a = await student('小明');
+    ctx.permissions = ['manage_courses'];
+    const { status, body } = await list();
+    expect(status).toBe(200);
+    expect(body.data).toHaveLength(1);
+    expect(body.money).toBeNull();
+    expect(body.owed).toBeNull();
+    const saved = await decide({
+      choice: 'keep',
+      reason: '家長同意',
+      rows: [{ enrollmentId: a.enrollment, sessionIds: [s[2]] }],
+    });
+    expect(saved.status).toBe(403);
+    ctx.permissions = [];
+    expect((await list()).status).toBe(403);
+    ctx.permissions = ['manage_finance'];
+    expect((await list()).status).toBe(200);
+  });
+
+  it('分校範圍外的班不列', async () => {
+    await makeSessions([2]);
+    await student('小明');
+    ctx.campusScope = [fx.other];
+    expect((await list()).body.data).toHaveLength(0);
+    ctx.campusScope = [fx.campus];
+    expect((await list()).body.data).toHaveLength(1);
+  });
+
+  it('退錢：只減帳單（不記退款）、平均記到勾的堂；之後不在名單；多繳的列在還沒退', async () => {
+    const s = await makeSessions([2, 5, 6]);
+    const a = await student('小明', { paid: 3000 });
+    const r = await decide({
+      choice: 'refund',
+      reason: '颱風停課，家長要退錢',
+      rows: [
+        {
+          enrollmentId: a.enrollment,
+          invoiceId: a.invoice,
+          sessionIds: [s[2], s[5], s[6]],
+          amount: 1000,
+          expected: { total: 3000, netPaid: 3000 },
+        },
+      ],
+    });
+    expect(r).toEqual({ status: 201, body: { left: 0 } });
+    expect(await total(a.invoice!)).toEqual({ total: 2000, net: 3000 });
+    const ws = await q<{ amount: number; source: string; decided_by: string | null }>(
+      'select amount, source::text, decided_by from session_waivers where enrollment_id = $1 order by amount desc',
+      [a.enrollment],
+    );
+    expect(ws.map((w) => w.amount)).toEqual([334, 333, 333]);
+    expect(ws.every((w) => w.source === 'class_cancel' && w.decided_by === ctx.userId)).toBe(true);
+    const [act] = await q<{
+      reason: string;
+      amount: number;
+      payment_id: string | null;
+      note: string;
+    }>(
+      'select reason::text, amount, payment_id, note from refund_actions where enrollment_id = $1',
+      [a.enrollment],
+    );
+    expect(act).toEqual({
+      reason: 'sessions',
+      amount: 0,
+      payment_id: null,
+      note: '颱風停課，家長要退錢',
+    });
+    const after = await list();
+    expect(after.body.data).toHaveLength(0);
+    expect(after.body.owed).toEqual([{ invoiceId: a.invoice, studentName: '小明', amount: 1000 }]);
+
+    // 改選：用帳單的撤回（#3434），回到還沒決定
+    const actionId = (
+      await q<{ id: string }>('select id from refund_actions where enrollment_id = $1', [
+        a.enrollment,
+      ])
+    )[0]!.id;
+    const rv = await withTx(pool!, (db) =>
+      revokeRefundInTx(db, {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        invoiceId: a.invoice!,
+        actionId,
+        moneyReturned: false,
+        note: '選錯',
+        today: '2026-11-30',
+      }),
+    );
+    expect(rv).toEqual({ status: 'done' });
+    expect((await list()).body.data).toHaveLength(3);
+  });
+
+  it('退錢擋：金額比堂數少、超過剩下學費、應收已繳變了、別人剛存過、帳單還沒開', async () => {
+    const s = await makeSessions([2, 5]);
+    const a = await student('小明');
+    const c = await student('小強', { invoice: false });
+    const row = (over: Record<string, unknown> = {}) => ({
+      choice: 'refund',
+      reason: '停課',
+      rows: [
+        {
+          enrollmentId: a.enrollment,
+          invoiceId: a.invoice,
+          sessionIds: [s[2], s[5]],
+          amount: 600,
+          expected: { total: 3000, netPaid: 0 },
+          ...over,
+        },
+      ],
+    });
+    expect((await decide(row({ amount: 1 }))).body.code).toBe('AMOUNT_TOO_SMALL');
+    expect((await decide(row({ amount: 3001 }))).body.code).toBe('AMOUNT_EXCEEDS');
+    const changed = await decide(row({ expected: { total: 3000, netPaid: 500 } }));
+    expect(changed).toEqual({
+      status: 409,
+      body: expect.objectContaining({ code: 'MONEY_CHANGED' }),
+    });
+    const none = await decide({
+      ...row(),
+      rows: [{ ...row().rows[0], enrollmentId: c.enrollment }],
+    });
+    expect(none.body.code).toBe('NO_INVOICE');
+    expect((await decide(row())).status).toBe(201);
+    // 同一張單再存：已不是還沒決定
+    const again = await decide(row({ expected: { total: 2400, netPaid: 0 } }));
+    expect(again).toEqual({ status: 409, body: expect.objectContaining({ code: 'STALE' }) });
+    // 整批全不存：前面擋掉的都沒有留下任何列
+    expect(await total(a.invoice!)).toEqual({ total: 2400, net: 0 });
+  });
+
+  it('不退：金額 0＋原因，帳單不動；原因必填；改選拿掉回到還沒決定', async () => {
+    const s = await makeSessions([2]);
+    const a = await student('小明');
+    const c = await student('小強', { invoice: false });
+    const blank = await decide({
+      choice: 'keep',
+      reason: '  ',
+      rows: [{ enrollmentId: a.enrollment, sessionIds: [s[2]] }],
+    });
+    expect(blank.status).toBe(400);
+    const r = await decide({
+      choice: 'keep',
+      reason: '家長同意看錄影',
+      rows: [
+        { enrollmentId: a.enrollment, sessionIds: [s[2]] },
+        { enrollmentId: c.enrollment, sessionIds: [s[2]] },
+      ],
+    });
+    expect(r).toEqual({ status: 201, body: { left: 0 } });
+    const ws = await q<{ amount: number; keep_reason: string; invoice_id: string | null }>(
+      'select amount, keep_reason, invoice_id from session_waivers where org_id = $1 order by invoice_id nulls last',
+      [ctx.orgId],
+    );
+    expect(ws).toEqual([
+      { amount: 0, keep_reason: '家長同意看錄影', invoice_id: a.invoice },
+      { amount: 0, keep_reason: '家長同意看錄影', invoice_id: null },
+    ]);
+    expect(await total(a.invoice!)).toEqual({ total: 3000, net: 0 });
+
+    const undo = await app.request(
+      '/api/cancelled-unmade/keeps',
+      {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]] }),
+      },
+      env,
+    );
+    expect(undo.status).toBe(200);
+    expect((await list()).body.data.map((x) => x.studentName)).toEqual(['小明']);
+  });
+
+  it('DB：不退的原因只能在金額 0 的列、不能空白', async () => {
+    const s = await makeSessions([2]);
+    const a = await student('小明');
+    await expect(
+      q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, keep_reason)
+         values ($1, $2, $3, 'class_cancel', 0, ' ')`,
+        [ctx.orgId, a.enrollment, s[2]],
+      ),
+    ).rejects.toThrow(/session_waivers_keep_reason_check/);
+  });
+
+  describe('收班取消（5.13）', () => {
+    const endRun = async (session: string, reopened: boolean, at = '2026-11-20T00:00:00+08:00') => {
+      const run = await one(
+        `insert into class_end_runs (org_id, class_id, batch_id, end_date, created_at, reopened_at)
+         values ($1, $2, gen_random_uuid(), '2026-11-05', $3::timestamptz, $4::timestamptz)`,
+        [ctx.orgId, fx.klass, at, reopened ? '2026-11-25T00:00:00+08:00' : null],
+      );
+      await q('update sessions set class_end_run_id = $2 where id = $1', [session, run]);
+    };
+
+    it('重開了、帳在收班前開好：列（source class_end）', async () => {
+      const s = await makeSessions([6]);
+      await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00' });
+      await endRun(s[6]!, true);
+      const { body } = await list();
+      expect(body.data.map((r) => [r.sessionId, r.source])).toEqual([[s[6], 'class_end']]);
+    });
+    it('還沒重開：不列（在班結束名單）', async () => {
+      const s = await makeSessions([6]);
+      await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00' });
+      await endRun(s[6]!, false);
+      expect((await list()).body.data).toHaveLength(0);
+    });
+    it('帳在收班後才開：不列（本來就沒收這堂）', async () => {
+      const s = await makeSessions([6]);
+      await student('小明', { issuedAt: '2026-11-21T00:00:00+08:00' });
+      await endRun(s[6]!, true);
+      expect((await list()).body.data).toHaveLength(0);
+    });
+    it('還沒開帳：不列', async () => {
+      const s = await makeSessions([6]);
+      await student('小明', { invoice: false });
+      await endRun(s[6]!, true);
+      expect((await list()).body.data).toHaveLength(0);
+    });
+    it('已退班的：不列（只在班結束名單）', async () => {
+      const s = await makeSessions([6]);
+      const a = await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00' });
+      await q(
+        "update enrollments set status = 'withdrawal', effective_to = '2026-11-30' where id = $1",
+        [a.enrollment],
+      );
+      await endRun(s[6]!, true);
+      expect((await list()).body.data).toHaveLength(0);
+    });
+  });
+});
