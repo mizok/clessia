@@ -306,6 +306,18 @@ function countToday(statuses: Map<string, TodayStatus>) {
 // Routes
 // ============================================================
 
+/** 老師的名單換成班的條件（builder 用，#3527）：班結束日過了的算已結束 */
+function teacherClassesOf(classIds: string[] | null, roster: RosterEnrollment[] | null) {
+  if (classIds === null) return null;
+  const today = getCurrentTaipeiDateString();
+  const endOf = new Map((roster ?? []).map((e) => [e.class_id, e.class_end_date] as const));
+  const ended = classIds.flatMap((classId) => {
+    const endDate = endOf.get(classId);
+    return endDate && endDate < today ? [{ classId, endDate }] : [];
+  });
+  return { running: classIds.filter((id) => !ended.some((e) => e.classId === id)), ended };
+}
+
 const app = new OpenAPIHono<AppEnv>();
 
 // GET /api/students
@@ -545,6 +557,7 @@ app.openapi(
       // chip 是管理端頁的東西：老師不算（也不該讓他看到全機構各校人數）
       ...(scope.teacherStaffId === null ? { chipScope: campusScope ?? null } : {}),
       studentIds: taughtStudentIds,
+      teacherClasses: teacherClassesOf(myClassIds, roster),
       grade: grade ?? null,
       isActive: isActive ?? null,
       schoolMismatch: !!schoolMismatch,

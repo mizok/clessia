@@ -40,8 +40,16 @@ export interface StudentListParams {
    * 也不該讓他看到全機構各校人數）；否則是使用者的分校範圍（`null`＝不受限）
    */
   readonly chipScope?: readonly string[] | null;
-  /** 老師名單上的學生（`onTeacherRoster`，#3527）；管理員 null */
+  /** 老師名單上的學生（`onTeacherRoster`，#3527）；管理員 null。SQL 用這份 */
   readonly studentIds: readonly string[] | null;
+  /**
+   * 同一份名單換成班的條件，給沒有 pool 的 builder（學生 id 進 URL 會 414，#1928）：還在上的班、
+   * 已結束（30 天內）的班與班結束日。不進 SQL 參數；沒有時 builder 退回用 `studentIds`
+   */
+  readonly teacherClasses?: {
+    readonly running: readonly string[];
+    readonly ended: ReadonlyArray<{ readonly classId: string; readonly endDate: string }>;
+  } | null;
   readonly grade: string | null;
   readonly isActive: boolean | null;
   readonly schoolMismatch: boolean;
