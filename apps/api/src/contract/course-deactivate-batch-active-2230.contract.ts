@@ -193,6 +193,7 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
       'delete from schedule_changes where org_id = $1',
       'delete from sessions where org_id = $1',
       'delete from schedules where class_id in (select id from classes where org_id = $1)',
+      'delete from class_end_runs where org_id = $1',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',
       'delete from subjects where org_id = $1',
@@ -227,14 +228,17 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
         )
       ).map((r) => [r.status, Number(r.n)]),
     );
-  const deactivate = { isActive: false, deactivateMode: 'cancel_future_sessions' };
+  const deactivate = (courseId: string, ...classIds: string[]) =>
+    send('admin', 'POST', `/api/courses/${courseId}/deactivate`, { mode: 'end_classes', classIds });
+  const cancelledOf = async (res: Response) =>
+    ((await res.json()) as { data: { classes: Array<{ sessionCount: number }> } }).data.classes.map(
+      (x) => x.sessionCount,
+    );
 
   it(`停用課程：${HUGE} 堂未來課全取消、每堂一筆流水同一批；已完成、過去、別門課不動`, async () => {
-    const res = await send('admin', 'PUT', `/api/courses/${fx.course}`, deactivate);
+    const res = await deactivate(fx.course, fx.bigClass);
     expect(res.status).toBe(200);
-    expect(
-      ((await res.json()) as { cancelledFutureSessions: number }).cancelledFutureSessions,
-    ).toBe(HUGE);
+    expect(await cancelledOf(res)).toEqual([HUGE]);
     expect(await statusCount(fx.bigClass)).toEqual({
       cancelled: HUGE,
       completed: 1,
@@ -275,11 +279,9 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
          returning id`,
         [ctx.orgId, classId, today],
       );
-      const res = await send('admin', 'PUT', `/api/courses/${courseId}`, deactivate);
+      const res = await deactivate(courseId, classId);
       expect(res.status).toBe(200);
-      expect(
-        ((await res.json()) as { cancelledFutureSessions: number }).cancelledFutureSessions,
-      ).toBe(1);
+      expect(await cancelledOf(res)).toEqual([1]);
       const status = async (id: string) =>
         (await q<{ status: string }>('select status from sessions where id = $1', [id]))[0]!.status;
       expect(await status(started!.id)).toBe('scheduled');
@@ -288,7 +290,7 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
   );
 
   it('停用課程：流水寫失敗 → 500，課堂一堂都沒取消（同一筆交易，不靠手動 rollback）', async () => {
-    const res = await send('admin', 'PUT', `/api/courses/${fx.brokenCourse}`, deactivate);
+    const res = await deactivate(fx.brokenCourse, fx.brokenClass);
     expect(res.status).toBe(500);
     expect(await statusCount(fx.brokenClass)).toEqual({ scheduled: 5 });
   });

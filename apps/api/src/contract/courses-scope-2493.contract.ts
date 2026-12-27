@@ -181,8 +181,8 @@ run('#2493 課程單筆讀寫與價目表計數看分校範圍', () => {
 
   it('PUT /courses/:id：受限 C1 改名、停用 C2 課程 → 404、都不變；C1 照常', async () => {
     expect((await call('c1', 'PUT', `/api/courses/${fx.cX}`, { name: '偷改' })).status).toBe(404);
-    const stop = { isActive: false, deactivateMode: 'cancel_future_sessions' };
-    expect((await call('c1', 'PUT', `/api/courses/${fx.cX}`, stop)).status).toBe(404);
+    const stop = { mode: 'end_classes', classIds: [] };
+    expect((await call('c1', 'POST', `/api/courses/${fx.cX}/deactivate`, stop)).status).toBe(404);
     expect(await course(fx.cX)).toEqual({ name: '理化 X', is_active: true });
     expect((await call('c1', 'PUT', `/api/courses/${fx.cA}`, { name: '理化 A1' })).status).toBe(
       200,

@@ -27,8 +27,9 @@ const FUTURE = '2099-01-01';
 
 function seed(aActive = true) {
   return createMultiOrgDb({
+    courses: [{ id: id(401), org_id: ORG_A, is_active: true }], // 恢復開班要看課程開著沒
     classes: [
-      { id: CLASS_A, org_id: ORG_A, name: 'A 班', is_active: aActive },
+      { id: CLASS_A, org_id: ORG_A, course_id: id(401), name: 'A 班', is_active: aActive },
       { id: CLASS_B, org_id: ORG_B, name: 'B 班', is_active: true },
     ],
     schedules: [

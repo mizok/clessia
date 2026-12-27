@@ -34,10 +34,11 @@ import { GlobalSearchComponent } from '@shared/components/layout/global-search/g
 import { UpdateDialogComponent } from '@shared/components/update-dialog/update-dialog.component';
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
+import { ScrollHintComponent } from '@shared/components/scroll-hint/scroll-hint.component';
 import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { motionMs } from '@shared/utils/motion.util';
-import { onPathChange } from '@shared/utils/on-path-change.util';
+import { changingPage, onPathChange } from '@shared/utils/on-path-change.util';
 import { cancelLeave, leaveOverlay } from '@shared/utils/overlay-enter.util';
 import {
   ParentIdentityDialogComponent,
@@ -46,6 +47,9 @@ import {
 
 /** A6 的手機／桌機切換（tailwind.css 的 `--breakpoint-wide`） */
 const WIDE = '(min-width: 861px)';
+
+/** 換完頁停多久才判斷要不要出現往下捲的箭頭：骨架畫面先閃一下很吵 */
+const HINT_SETTLE_MS = 300;
 
 /**
  * 三個角色共用的殼（A6 頂欄，#991 殼切片 S3）：頂欄＋main。桌機導覽在頂欄，其餘項目進「更多」；
@@ -72,6 +76,7 @@ const WIDE = '(min-width: 861px)';
     ValueArriveDirective,
     UpdateDialogComponent,
     UpdatePillComponent,
+    ScrollHintComponent,
     TabSwipeDirective,
   ],
   providers: [DialogService],
@@ -95,6 +100,12 @@ export class ShellLayoutComponent {
   private readonly listReturn = inject(ListReturnService);
   private readonly tabSwipe = viewChild(TabSwipeDirective);
   private readonly content = viewChild.required<ElementRef<HTMLElement>>('content');
+
+  private readonly changingPage = changingPage(HINT_SETTLE_MS);
+  /** 往下捲的箭頭先不出現：換頁還沒停穩，或返回名單、還在等資料捲回原位（#3552） */
+  protected readonly hintPaused = computed(
+    () => this.changingPage() || this.listReturn.pending() !== null,
+  );
 
   private readonly url = toSignal(
     this.router.events.pipe(
