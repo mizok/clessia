@@ -399,6 +399,19 @@ export class BillingRunDialogComponent {
     return `${cls.className} ${Number(m)}/${Number(d)} 結束，${span}只上 ${cls.sessions} 堂（${cls.enrollments} 位）`;
   }
 
+  /** #3501：「國三班 這期 12 堂，其中 8 堂還沒排，照固定課表數（2 位…）」；數不出堂數的寫照天數算 */
+  protected unscheduledLine(
+    cls: BillingRunPreview['unscheduledClasses'][number],
+    choice: Choice,
+  ): string {
+    const month = choice.kind === 'month';
+    const how =
+      cls.unscheduled === null
+        ? `${cls.sessions === 0 ? '這段期間還沒排課' : '後面的課還沒排'}，照天數算`
+        : `${month ? choice.name : '這期'} ${cls.sessions} 堂，其中 ${cls.unscheduled} 堂還沒排，照固定課表數`;
+    return `${cls.className} ${how}（${cls.enrollments} 位不是整${month ? '個月' : '期'}在讀）`;
+  }
+
   protected skippedNames(p: BillingRunPreview): string {
     return p.skipped.map((s) => s.studentName ?? '（讀不到姓名）').join('、');
   }

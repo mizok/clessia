@@ -42,11 +42,11 @@
           區別由 zinc-200 底色（對白亮度差 0.1958）加「缺席」停用承擔；底色加深後副標跟著從 zinc-500 改 zinc-600（對比 6.44）。
           兩種請假（on_leave 紀錄、只有假單）一樣處理（#2735）。
         -->
-          @let onLeave = hasLeave(student);
+          @let off = exempt(student);
           <div
             class="roster-panel__row flex items-center justify-between border-b border-b-zinc-100 px-4 py-3"
-            [class.roster-panel__row--on-leave]="onLeave"
-            [class.bg-zinc-200]="onLeave"
+            [class.roster-panel__row--on-leave]="off"
+            [class.bg-zinc-200]="off"
           >
             <div class="roster-panel__student flex min-w-0 flex-col gap-0.5">
               <span class="roster-panel__identity flex min-w-0 flex-wrap items-center gap-2">
@@ -59,32 +59,35 @@
                 @if (student.suspended) {
                   <app-data-chip data-testid="suspended-chip">停權中</app-data-chip>
                 }
-                @if (onLeave) {
-                  <app-data-chip>{{ came(student) ? '請假 · 有來' : '請假' }}</app-data-chip>
+                @if (off) {
+                  @let why = pauseLabel(student) ?? '請假';
+                  <app-data-chip data-testid="off-chip">{{
+                    came(student) ? why + ' · 有來' : why
+                  }}</app-data-chip>
                 }
               </span>
               <span
                 class="roster-panel__sub text-[0.75rem]"
-                [class.text-zinc-500]="!onLeave"
-                [class.text-zinc-600]="onLeave"
+                [class.text-zinc-500]="!off"
+                [class.text-zinc-600]="off"
               >
                 {{ gradeLabel(student.grade) }}{{ student.school ? ' · ' + student.school : '' }}
               </span>
-              @if (onLeave && !came(student) && student.checkedInAt) {
+              @if (off && !came(student) && student.checkedInAt) {
                 <span class="text-[0.75rem] font-semibold text-zinc-800" data-testid="leave-card"
                   >{{ student.checkedInAt | date: 'HH:mm' : '+0800' }}
                   {{ student.checkInSource === 'manual' ? '有到班' : '有刷卡' }}</span
                 >
               }
-              @if (onLeave && !session.readOnly && !came(student)) {
-                <span class="roster-panel__leave-hint text-[0.75rem] text-zinc-600"
-                  >請假中，不記缺席；人來了按「有來」</span
-                >
+              @if (off && !session.readOnly && !came(student)) {
+                <span class="roster-panel__leave-hint text-[0.75rem] text-zinc-600">{{
+                  exemptHint(student)
+                }}</span>
               }
             </div>
 
             @if (session.readOnly) {
-              @if (!onLeave) {
+              @if (!off) {
                 <app-data-chip>
                   {{
                     getStatus(student.studentId) === 'present'
@@ -95,7 +98,7 @@
                   }}
                 </app-data-chip>
               }
-            } @else if (onLeave) {
+            } @else if (off) {
               <!--
               請假列（#2735）：「缺席」停用 —— 請假的人被記缺席只會是誤操作；
               「有來」是唯一的出口：只把這一堂記成出席，假單不動。整張假撤銷走管理端請假頁。
@@ -107,6 +110,7 @@
                   [outlined]="!came(student)"
                   severity="success"
                   [ariaPressed]="came(student)"
+                  [disabled]="!canCome(student)"
                   (onClick)="toggleCame(student.studentId)"
                 />
                 <p-button
@@ -115,7 +119,7 @@
                   [outlined]="true"
                   severity="danger"
                   [disabled]="true"
-                  ariaLabel="缺席（請假中，不記缺席）"
+                  [ariaLabel]="'缺席（' + (pauseLabel(student) ?? '請假中') + '，不記缺席）'"
                 />
               </div>
             } @else {
@@ -163,17 +167,17 @@
             這堂課沒有學生
           } @else if (pendingCount() > 0) {
             還有 {{ pendingCount() }} 人未標記
-          } @else if (exemptCount() > 0 && markedCount() === 0) {
+          } @else if (exemptText() && markedCount() === 0) {
             <!-- 全班都請假：一個都沒標不是「完成」，他根本沒東西可標 -->
-            {{ exemptCount() }} 人請假，不需標記
-          } @else if (exemptCount() > 0) {
+            {{ exemptText() }}，不需標記
+          } @else if (exemptText()) {
             <!--
             混合情況（標了一部分、也有人請假豁免）——這條原本落進「全部標記
             完成」，因為那個分支只看「有沒有人請假」沒看「還有沒有人被標記」。
             那句話宣稱了一個沒發生的事實：這堂課有人根本沒被標記過，
             只是被豁免了，不等於「全部」都標了。
           -->
-            已標記 {{ markedCount() }} 人・{{ exemptCount() }} 人請假
+            已標記 {{ markedCount() }} 人・{{ exemptText() }}
           } @else {
             全部標記完成
           }

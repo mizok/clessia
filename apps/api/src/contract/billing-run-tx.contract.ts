@@ -233,6 +233,7 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
               campusId: who.campus_id,
               amount: 1000,
               note: null,
+              billedSessions: null,
             },
           ],
           withMeal: false,

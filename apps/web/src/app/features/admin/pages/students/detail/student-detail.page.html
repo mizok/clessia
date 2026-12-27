@@ -190,6 +190,11 @@
                     <span class="text-md text-zinc-600">{{
                       scheduleText(enrollment) || enrollment.courseName
                     }}</span>
+                    @for (s of enrollment.suspensions; track $index) {
+                      <span class="text-md text-zinc-600" data-testid="suspension">{{
+                        suspensionText(s)
+                      }}</span>
+                    }
                   </div>
                   <div class="flex shrink-0 items-center gap-3">
                     <!--

@@ -184,7 +184,9 @@ describe('GET /api/sessions —— 在籍人數依課堂日期（#950）', () =>
       // 4/13 停權：4/6 那堂算、停權當天那堂不算
       {
         status: 'suspended',
-        status_changed_at: '2026-04-13',
+        enrollment_pauses: [
+          { kind: 'suspended', started_at: '2026-04-13T00:00:00+08:00', ended_at: null },
+        ],
         class_id: 'class-1',
         effective_from: '2026-01-01',
         effective_to: null,

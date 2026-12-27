@@ -820,6 +820,37 @@ describe('StudentDetailPage', () => {
       }
     });
 
+    it('停權紀錄（#3402）：停幾次列幾行，寫哪天停、哪天恢復與原因；API 沒給的不列', async () => {
+      await render();
+      const base = { classId: 'c-a', campusId: 'cp-a', campusName: '文山分校' };
+      enrollmentsServiceMock.list.mockReturnValue(
+        of({
+          data: [
+            row({
+              ...base,
+              id: 'e-1',
+              className: '數學',
+              status: 'suspended',
+              suspensions: [
+                { from: '2026-07-01', to: '2026-07-09', reason: '出國' },
+                { from: '2026-08-02', to: null, reason: null },
+              ],
+            }),
+            row({ ...base, id: 'e-2', className: '英文' }),
+          ],
+          meta: { total: 2, page: 1, pageSize: 50, totalPages: 1 },
+        }),
+      );
+      fixture = TestBed.createComponent(StudentDetailPage);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const lines = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="suspension"]'),
+      ].map((el) => el.textContent?.trim());
+      expect(lines).toEqual(['7/1 停權，7/9 恢復：出國', '8/2 停權，還沒恢復']);
+    });
+
     it('預定退班（#3405）：上課中的寫上到哪天；自動退班、帳還沒算的也列出來，算完的不列', async () => {
       permissions = ['manage_students', 'manage_finance'];
       try {

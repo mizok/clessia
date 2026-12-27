@@ -40,6 +40,7 @@ const preview = (over: Partial<BillingRunPreview> = {}): BillingRunPreview => ({
   alreadyBilledStudents: 0,
   invoicesAlreadyOpened: 0,
   endingClasses: [],
+  unscheduledClasses: [],
   skipped: [],
   invoices: over.students ?? 0,
   ...over,
@@ -473,6 +474,91 @@ describe('BillingRunDialogComponent', () => {
   it('沒有當中結束的班：不出現那行提醒', async () => {
     await create({ '2026-11': preview({ students: 3, tuitionEnrollments: 3 }) });
     expect(el.querySelector('[data-testid="run-ending"]')).toBeNull();
+  });
+
+  // #3501（討論席 12-27）：開帳前就看得到哪一班的堂數是照固定課表數的，行政才來得及先排課
+  it('有還沒排的課：一班一行寫幾堂、其中幾堂照固定課表數、幾位，照樣可以開；沒有就不出現', async () => {
+    const cls = {
+      classId: 'k1',
+      className: '國三班',
+      sessions: 12,
+      unscheduled: 8,
+      enrollments: 2,
+    };
+    await create(
+      { 'p-1': preview({ students: 2, tuitionEnrollments: 2, unscheduledClasses: [cls] }) },
+      { mode: 'period', periodId: 'p-1' },
+      result,
+      [period('p-1', '秋季班', '2026-09-07', '2026-11-29')],
+    );
+    const note = text('[data-testid="run-unscheduled"]');
+    expect(note).toContain('國三班 這期 12 堂，其中 8 堂還沒排，照固定課表數（2 位不是整期在讀）');
+    expect(note).toContain('要照實際堂數算的，先排好課再開');
+    expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
+  });
+
+  it('月繳有還沒排的課：寫月份；沒有的不出現那一塊', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        unscheduledClasses: [
+          { classId: 'k1', className: '數學班', sessions: 4, unscheduled: 2, enrollments: 1 },
+        ],
+      }),
+    });
+    expect(text('[data-testid="run-unscheduled"]')).toContain(
+      '數學班 11 月 4 堂，其中 2 堂還沒排，照固定課表數（1 位不是整個月在讀）',
+    );
+  });
+
+  it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {
+    await create(
+      {
+        'p-1': preview({
+          students: 2,
+          tuitionEnrollments: 2,
+          unscheduledClasses: [
+            {
+              classId: 'k1',
+              className: '國三班',
+              sessions: null,
+              unscheduled: null,
+              enrollments: 2,
+            },
+          ],
+        }),
+      },
+      { mode: 'period', periodId: 'p-1' },
+      result,
+      [period('p-1', '秋季班', '2026-09-07', '2026-11-29')],
+    );
+    const note = text('[data-testid="run-unscheduled"]');
+    expect(note).toContain('國三班 後面的課還沒排，照天數算（2 位不是整期在讀）');
+    expect(note).toContain('要照實際堂數算的，先排好課再開');
+    expect(note).not.toContain('null');
+    expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
+  });
+
+  it('這期一堂都沒有的班：寫這段期間還沒排課，照天數算', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        unscheduledClasses: [
+          { classId: 'k1', className: '數學班', sessions: 0, unscheduled: null, enrollments: 1 },
+        ],
+      }),
+    });
+    expect(text('[data-testid="run-unscheduled"]')).toContain(
+      '數學班 這段期間還沒排課，照天數算（1 位不是整個月在讀）',
+    );
+    expect(runButton()?.textContent?.trim()).toBe('開 1 張帳單');
+  });
+
+  it('課都排好了：不出現還沒排的提醒', async () => {
+    await create({ '2026-11': preview({ students: 3, tuitionEnrollments: 3 }) });
+    expect(el.querySelector('[data-testid="run-unscheduled"]')).toBeNull();
   });
 
   it('預覽寫張數、學費、餐費、已開過、略過的人', async () => {

@@ -15,7 +15,6 @@ import { AuthService } from '@core/auth.service';
 import { LoginLinkDialogComponent } from '@shared/components/login-link-dialog/login-link-dialog.component';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
@@ -134,7 +133,6 @@ async function setup(
       },
       // 核准對話框（#1726）開起來會讀這三支；這裡只驗頁面怎麼開、關、toast
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
-      { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
       {
         provide: EnrollmentsService,
         useValue: { prorationPreview: () => of(null), list: () => of({ data: [] }) },

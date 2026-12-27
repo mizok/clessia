@@ -200,6 +200,13 @@
     </p>
   }
 
+  @if (plan().unbilledMeals.count > 0) {
+    <p class="m-0 text-sm text-zinc-600">
+      另有 {{ plan().unbilledMeals.count }} 餐
+      {{ money(plan().unbilledMeals.amount) }}還沒開帳，照收。
+    </p>
+  }
+
   <section class="flex flex-col gap-1">
     <label class="text-md font-semibold text-zinc-700" for="withdraw-reason">{{
       mode() === 'withdraw' ? '退班原因（必填）' : '轉班原因（必填）'

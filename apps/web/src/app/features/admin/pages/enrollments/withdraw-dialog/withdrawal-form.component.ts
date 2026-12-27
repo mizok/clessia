@@ -200,8 +200,9 @@ export class WithdrawalFormComponent {
   /** 還要收或可以退的總額，外框放在底部列；沒有帳單也沒有餐就不寫 */
   readonly totalText = computed(() => {
     if (this.planned()) return null;
-    const { invoices, unbilled, meals } = this.plan();
-    if (![invoices, unbilled, meals].some((list) => list.length > 0)) return null;
+    const { invoices, unbilled, meals, unbilledMeals } = this.plan();
+    const nothing = [invoices, unbilled, meals].every((list) => list.length === 0);
+    if (nothing && unbilledMeals.count === 0) return null;
     const waives = new Map(this.rows().map((r) => [r.invoice.id, r.waive ?? 0]));
     const { due, refund } = settle(
       this.plan(),

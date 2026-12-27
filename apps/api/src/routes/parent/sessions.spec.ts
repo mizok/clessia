@@ -267,6 +267,7 @@ describe('GET /api/me/sessions', () => {
       payment_records: [],
       ...over,
     });
+    const STOPPED = [{ kind: 'suspended', started_at: '2026-09-30T16:00:00Z', ended_at: null }];
     const paymentOf = (body: any) => body.data.map((s: any) => s.pendingPayment);
 
     it('待繳費：課照列，帶最早開、還沒繳清、有這筆報名的那張帳單（作廢、別筆的不算）', async () => {
@@ -299,7 +300,14 @@ describe('GET /api/me/sessions', () => {
 
     it('停權：停權日之前的課照列、當天起不列，回停權提示；停權前的日期窗沒有提示', async () => {
       const app = appWith(
-        seedOf([enrolled({ status: 'suspended', status_changed_at: '2026-10-12' })]),
+        seedOf([
+          enrolled({
+            status: 'suspended',
+            enrollment_pauses: [
+              { kind: 'suspended', started_at: '2026-10-11T16:00:00Z', ended_at: null },
+            ],
+          }),
+        ]),
       );
       const { body } = await get(app);
       expect(body.data.map((s: any) => s.sessionId)).toEqual([id(321)]);
@@ -315,12 +323,25 @@ describe('GET /api/me/sessions', () => {
       const { body } = await get(
         appWith(
           seedOf([
-            enrolled({ status: 'suspended', status_changed_at: '2026-10-01' }),
+            enrolled({ status: 'suspended', enrollment_pauses: STOPPED }),
             enrolled({ id: id(502), status: 'active' }),
           ]),
         ),
       );
       expect(body.data).toHaveLength(2);
+      expect(body.notices).toEqual([]);
+    });
+
+    it('同班停權後重報、還沒繳費：課照列、標待繳費（#3402）', async () => {
+      const { body } = await get(
+        appWith(
+          seedOf([
+            enrolled({ status: 'suspended', enrollment_pauses: STOPPED }),
+            enrolled({ id: id(502), status: 'pending_payment' }),
+          ]),
+        ),
+      );
+      expect(paymentOf(body)).toEqual([{ invoiceId: null }, { invoiceId: null }]);
       expect(body.notices).toEqual([]);
     });
 

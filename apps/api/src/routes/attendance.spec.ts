@@ -1274,6 +1274,8 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
     roles: string[],
     teachesThisClass = true,
     responsible: 'admin' | 'teacher' = 'teacher',
+    enrollmentStatus = 'active',
+    studentId = 'stu-1',
   ) {
     const upserted: Array<Record<string, unknown>> = [];
     // 補登窗是按台北日期算的，所以測試也要用台北的今天
@@ -1328,7 +1330,24 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
             Promise.resolve({
               data:
                 table === 'enrollments'
-                  ? [{ student_id: 'stu-1', effective_from: '2020-01-01', effective_to: null }]
+                  ? [
+                      {
+                        student_id: studentId,
+                        status: enrollmentStatus,
+                        effective_from: '2020-01-01',
+                        effective_to: null,
+                        enrollment_pauses:
+                          enrollmentStatus === 'suspended'
+                            ? [
+                                {
+                                  kind: 'suspended',
+                                  started_at: '2020-01-01T00:00:00Z',
+                                  ended_at: null,
+                                },
+                              ]
+                            : [],
+                      },
+                    ]
                   : table === 'sessions'
                     ? // 這堂課的授課老師。`teachesThisClass` false 時換成別人，
                       // 用來驗「不是自己的課就不能寫」
@@ -1365,8 +1384,14 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
     roles: string[],
     teachesThisClass = true,
     responsible: 'admin' | 'teacher' = 'teacher',
+    enrollmentStatus = 'active',
   ) {
-    const { app, upserted } = createBatchApp(roles, teachesThisClass, responsible);
+    const { app, upserted } = createBatchApp(
+      roles,
+      teachesThisClass,
+      responsible,
+      enrollmentStatus,
+    );
     const response = await app.request(
       '/api/attendance/batch',
       {
@@ -1382,7 +1407,8 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
       // Workers 上一定有；測試要自己給一個
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
-    return { status: response.status, upserted };
+    const { code } = (await response.json()) as { code?: string };
+    return { status: response.status, code, upserted };
   }
 
   it('老師點的名記成 teacher，不是 admin', async () => {
@@ -1424,6 +1450,42 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
   it('行政負責點名的機構，同時有 admin 角色的人照常可寫', async () => {
     expect((await save(['admin', 'teacher'], true, 'admin')).status).toBe(200);
   });
+
+  // 擁有者 R47（#3402）：真的有來上的由行政補登
+  it('繳費前的人：老師標出席 403、不寫進 DB；行政可以', async () => {
+    const teacher = await save(['teacher'], true, 'teacher', 'pending_payment');
+    expect(teacher).toEqual({ status: 403, code: 'PAUSED_ADMIN_ONLY', upserted: [] });
+    const admin = await save(['admin'], true, 'teacher', 'pending_payment');
+    expect(admin.status).toBe(200);
+    expect(admin.upserted).toHaveLength(1);
+  });
+
+  it.each(['suspended', 'pending_payment'])(
+    '單筆點名同一道閘（%s）：老師標出席 403，行政標缺席 400',
+    async (enrollmentStatus) => {
+      const STUDENT = '00000000-0000-4000-8000-000000000002';
+      const post = async (role: string, status: string) => {
+        const { app } = createBatchApp([role], true, 'teacher', enrollmentStatus, STUDENT);
+        const res = await app.request(
+          '/api/attendance',
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              eventId: '00000000-0000-4000-8000-000000000001',
+              studentId: STUDENT,
+              status,
+            }),
+          },
+          undefined,
+          { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
+        );
+        return [res.status, ((await res.json()) as { code?: string }).code];
+      };
+      expect(await post('teacher', 'present')).toEqual([403, 'PAUSED_ADMIN_ONLY']);
+      expect(await post('admin', 'absent')).toEqual([400, 'PAUSED_PRESENT_ONLY']);
+    },
+  );
 
   it('管理員點的名記成 admin', async () => {
     const { upserted } = await save(['admin']);

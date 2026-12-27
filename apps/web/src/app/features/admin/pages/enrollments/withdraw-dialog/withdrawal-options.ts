@@ -41,7 +41,7 @@ export function usageText({
  * 取消的餐只扣在它所在的那張；在別張帳單上的不算進來（畫面另外寫）。
  */
 export function settle(
-  plan: Pick<WithdrawalPlan, 'invoices' | 'meals'>,
+  plan: Pick<WithdrawalPlan, 'invoices' | 'meals' | 'unbilledMeals'>,
   waiveOf: (invoice: WithdrawalPlanInvoice) => number,
   unbilledTotal: number,
   isCancelled: (date: string) => boolean,
@@ -51,11 +51,12 @@ export function settle(
       .filter((meal) => meal.invoiceId === id && isCancelled(meal.date))
       .reduce((sum, meal) => sum + meal.unitPrice, 0);
   // 還沒開進帳單、又不取消的餐，之後會收
+  // 吃過、還沒開進帳單的餐照收（#3521）
   let due =
     unbilledTotal +
     plan.meals
       .filter((meal) => meal.invoiceId === null && !isCancelled(meal.date))
-      .reduce((sum, meal) => sum + meal.unitPrice, 0);
+      .reduce((sum, meal) => sum + meal.unitPrice, plan.unbilledMeals.amount);
   let refund = 0;
   for (const invoice of plan.invoices) {
     const rest =

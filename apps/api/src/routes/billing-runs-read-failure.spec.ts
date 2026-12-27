@@ -177,6 +177,8 @@ describe('POST /api/billing-runs：開帳前的每一段讀取失敗 → 5xx、�
     ['待開餐費的學生', 'select distinct m.student_id'],
     // #2961／#3480：按堂折算撈的這期的堂讀不到＝有人被多收或少收
     ['折算用課堂（這期的堂）', 'makeup_for_session_id is null'],
+    // #3501：按天的頭尾看班，讀不到會整班少收
+    ['班的起訖日', 'as original_end'],
   ] as const)('%s 讀取失敗（SQL）', async (_label, sql) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const fake = tableFake(() => false);
