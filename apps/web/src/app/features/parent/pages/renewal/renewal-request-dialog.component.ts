@@ -34,6 +34,10 @@ export const RENEWAL_KIND_LABELS: Readonly<Record<RenewalRequestKind, string>> =
 const FIELD =
   'w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:text-lg';
 
+/** 升班的寫「舊班 → 新班」：處理中那塊寫的是舊班名，要對得起來 */
+const courseLabel = (i: ParentRenewalItem): string =>
+  i.upgraded ? `${i.currentClassName} → ${i.nextClassName}` : i.nextClassName;
+
 /**
  * 申請續課異動（#1122，A6 p-renewal 的 `A2.form`，全採）：要異動的課（select）→ 異動類型（radio）→
  * 想怎麼改（必填）→ 備註。稿沒有依類型換欄位（A2.form 沒有條件欄位），用一個必填欄、提示依類型寫什麼。
@@ -175,18 +179,25 @@ export class RenewalRequestDialogComponent {
   protected readonly isOpen = signal(false);
   protected readonly loading = signal(false);
   protected readonly error = signal<string | null>(null);
-  protected readonly context = signal('');
+  /** 還沒選課、可選的又不同期時不寫日期 */
+  protected readonly context = computed(() => {
+    const picked = this.items().find((i) => i.enrollmentId === this.enrollmentId());
+    const starts = new Set((picked ? [picked] : this.items()).map((i) => i.period.startDate));
+    if (starts.size !== 1) return this.childName();
+    const [, m, d] = [...starts][0]!.split('-').map(Number);
+    return `${this.childName()} · 下期 ${m}/${d} 起`;
+  });
   private readonly items = signal<readonly ParentRenewalItem[]>([]);
   protected readonly enrollmentId = signal<string | null>(null);
   protected readonly kind = signal<RenewalRequestKind>('transfer');
   protected readonly detail = signal('');
   protected note = '';
   private childId = '';
-  private childName = '';
+  private readonly childName = signal('');
   private saved = false;
 
   protected readonly courseOptions = computed<SelectFieldOption<string>[]>(() =>
-    this.items().map((i) => ({ value: i.enrollmentId, label: i.nextClassName })),
+    this.items().map((i) => ({ value: i.enrollmentId, label: courseLabel(i) })),
   );
   protected readonly missingHint = computed(() => {
     const missing = [
@@ -196,15 +207,9 @@ export class RenewalRequestDialogComponent {
     return missing.length ? `還沒填：${missing.join('、')}` : null;
   });
 
-  open(
-    child: { id: string; name: string },
-    items: readonly ParentRenewalItem[],
-    nextStart: string,
-  ): void {
+  open(child: { id: string; name: string }, items: readonly ParentRenewalItem[]): void {
     this.childId = child.id;
-    this.childName = child.name;
-    const [, m, d] = nextStart.split('-').map(Number);
-    this.context.set(`${child.name} · 下期 ${m}/${d} 起`);
+    this.childName.set(child.name);
     this.items.set(items);
     this.enrollmentId.set(items.length === 1 ? items[0]!.enrollmentId : null);
     this.kind.set('transfer');
@@ -235,7 +240,7 @@ export class RenewalRequestDialogComponent {
   protected save(): void {
     const enrollmentId = this.enrollmentId();
     if (this.loading() || this.missingHint() || !enrollmentId) return;
-    const className = this.items().find((i) => i.enrollmentId === enrollmentId)?.nextClassName;
+    const item = this.items().find((i) => i.enrollmentId === enrollmentId)!;
     this.loading.set(true);
     this.error.set(null);
     this.api
@@ -250,7 +255,10 @@ export class RenewalRequestDialogComponent {
         next: () => {
           this.messages.add({
             severity: 'success',
-            summary: `已送出 ${className ?? ''} 的異動申請，${this.childName}的自動開單先暫停`,
+            // 那一期已經開單的，沒有開單可以暫停
+            summary: `已送出 ${courseLabel(item)} 的異動申請${
+              item.billed ? '，請等補習班處理' : `，${this.childName()}的自動開單先暫停`
+            }`,
           });
           this.saved = true;
           this.loading.set(false);
