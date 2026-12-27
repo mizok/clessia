@@ -249,6 +249,21 @@ run('停權清掉還沒開始的課的出席、同一天恢復照卡補回（#35
     expect(await q('select 1 from daily_checkins where org_id = $1', [ctx.orgId])).toHaveLength(1);
   });
 
+  it('同班同學晚上那堂的出席不動', async () => {
+    const mate = await one("insert into students (org_id, name, grade) values ($1, '乙', 'J1')", [
+      ctx.orgId,
+    ]);
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status)
+       select $1, event_id, $2, 'present' from sessions where id = $3`,
+      [ctx.orgId, mate, lesson['晚']],
+    );
+    await suspendAt('14:00');
+    expect(
+      await q('select status from attendance_records where student_id = $1', [mate]),
+    ).toHaveLength(1);
+  });
+
   it('16:00 恢復：晚上那堂照早上的卡補回出席，扣兩堂', async () => {
     await tapCard('08:00');
     await suspendAt('14:00');
