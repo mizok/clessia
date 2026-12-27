@@ -545,8 +545,8 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [[jiEnr, gengEnr]],
     );
     expect(Object.fromEntries(others.map((r) => [r.id, [r.status, r.effective_to]]))).toEqual({
-      // 停權的收到停權日前一天（計畫席 12-26）
-      [jiEnr]: ['withdrawal', plus(-11)],
+      // 停權的也收到結束日，停著的課由起訖排除（#3476、#3402）
+      [jiEnr]: ['withdrawal', plus(0)],
       [gengEnr]: ['pending_payment', plus(0)],
     });
     const [m] = await q<{ ordered: boolean; batched: boolean }>(
@@ -1137,7 +1137,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     });
   });
 
-  it('停權改退班：收到停權日前一天，日到班的堂數制學生停權那段不補扣（計畫席 12-26）', async () => {
+  it('停權改退班：收到結束日，日到班的堂數制學生停權那段不補扣（#3476、#3402）', async () => {
     const daily = await one(
       "insert into campuses (org_id, name, attendance_mode) values ($1, '日到班校', 'daily_checkin')",
       [ctx.orgId],
@@ -1177,7 +1177,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
       "select status, to_char(effective_to, 'YYYY-MM-DD') as effective_to from enrollments where id = $1",
       [enr],
     );
-    expect(e).toEqual({ status: 'withdrawal', effective_to: plus(-11) });
+    expect(e).toEqual({ status: 'withdrawal', effective_to: plus(0) });
     expect(await left()).toBe(before);
   });
 
@@ -1651,7 +1651,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     await attended(await enroll(klass, xu, 'active'), xu, 3, -3);
     const hai = await newKid('亥');
     await attended(await enroll(klass, hai, 'active'), hai, 1, -4);
-    // 同分校、沒有 manage_finance 的管理員：收不到財務通知
+    // 同分校、只管課程沒有 manage_finance 的管理員：收不到財務通知
     const { user: plain } = (await auth.api.createUser({
       body: {
         email: `c3365-class-end-${crypto.randomUUID()}@example.com`,
@@ -1661,7 +1661,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     })) as { user: { id: string } };
     users.push(plain.id);
     await q(
-      `insert into user_roles (user_id, role, permissions) values ($1, 'admin', '["all_campuses"]')`,
+      `insert into user_roles (user_id, role, permissions) values ($1, 'admin', '["all_campuses", "manage_courses"]')`,
       [plain.id],
     );
 

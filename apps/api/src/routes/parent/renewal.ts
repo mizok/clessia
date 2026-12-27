@@ -1,3 +1,4 @@
+import { orEndedWithClass } from '../../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
@@ -169,15 +170,26 @@ app.openapi(
     const { data: enrollmentRows, error: enrollmentError } = await childDb
       .from('enrollments', 'student_id')
       .select(
-        'id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, fee_templates(amount)',
+        'id, class_id, status, billable_from, effective_to, last_day_until, created_at, agreed_amount, fee_templates(amount), enrollment_end_snapshots(status, effective_to, last_day_until)',
       )
       .eq('student_id', childId)
-      .eq('status', 'active')
+      .eq('enrollment_end_snapshots.status', 'active')
+      .or(orEndedWithClass('active'))
       .eq('billing_mode', 'period');
     if (enrollmentError) return failed();
-    const enrollments = ((enrollmentRows ?? []) as unknown as Row[]).filter(
-      (row) => !row['effective_to'] || row['effective_to'] >= nextPeriod.startDate,
-    );
+    // 跟著班結束的（#3476）：結束日是收班寫的，換回原本的來判斷，兩期之間看到的才跟班結束前一樣
+    const enrollments = ((enrollmentRows ?? []) as unknown as Row[])
+      .map((row) => {
+        const before = row['status'] === 'withdrawal' ? one(row['enrollment_end_snapshots']) : null;
+        return before
+          ? {
+              ...row,
+              effective_to: before['effective_to'],
+              last_day_until: before['last_day_until'],
+            }
+          : row;
+      })
+      .filter((row) => !row['effective_to'] || row['effective_to'] >= nextPeriod.startDate);
     if (enrollments.length === 0) {
       return c.json(
         { data: { nextPeriod, items: [], hasMonthlyEnrollments, pendingRequest } },
@@ -241,6 +253,8 @@ app.openapi(
       const nextClass = embedded && embedded['org_id'] === orgId ? embedded : null;
       const endsBefore = !!current['end_date'] && current['end_date'] < nextPeriod.startDate;
       const upgraded = endsBefore && !!nextClass;
+      // 跟著班結束的，有下一班才列：原班已經收了，不會續原班（#3476，見 #3470）
+      if (enrollment['status'] === 'withdrawal' && !upgraded) return [];
       const target = upgraded ? nextClass : current;
 
       let estimatedAmount: number | null = null;

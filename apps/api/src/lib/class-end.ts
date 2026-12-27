@@ -457,6 +457,90 @@ export async function previewClassEnd(
   };
 }
 
+/** 被班級結束收掉的報名，改之前的原值（#3459）。收班與到期自動結束（`class-auto-end.ts`）共用 */
+export async function snapshotEnrollments(
+  db: Queryable,
+  orgId: string,
+  runId: string,
+  ids: readonly string[],
+): Promise<void> {
+  await db.query(
+    `insert into public.enrollment_end_snapshots
+       (org_id, enrollment_id, run_id, status, effective_to, status_changed_at, status_reason, last_day_until)
+     select e.org_id, e.id, $3::uuid, e.status, e.effective_to, e.status_changed_at, e.status_reason,
+            e.last_day_until
+       from public.enrollments e
+      where e.org_id = $1::uuid and e.id = any($2::uuid[])
+     -- 停權時設了未來的結束日、之後復學的：狀態記最近一次，開帳只挑原本在籍的（#3459）。
+     -- 已經被收班改成退班的不蓋（n1）。原本的結束日與哪次收班只留最初那次
+     on conflict (enrollment_id) do update
+        set status = excluded.status, status_changed_at = excluded.status_changed_at,
+            status_reason = excluded.status_reason
+      where excluded.status <> 'withdrawal'`,
+    [orgId, [...ids], runId],
+  );
+}
+
+/**
+ * 報名收到 `endDate`（自己的結束日更早就留自己的）；那天已經到了的，在籍與停權改退班。
+ * 待繳費、已辦退班的只收日期。收班與到期自動結束共用
+ */
+export async function closeEnrollments(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly ids: readonly string[];
+    readonly endDate: string | null;
+    readonly today: string;
+    readonly reason: string;
+  },
+): Promise<void> {
+  await db.query(
+    `with t as (
+       select id, last_day, last_day <= $4::date and status in ('active', 'suspended') as leaves
+         from (select id, status, least(effective_to, $3::date) as last_day
+                 from public.enrollments where org_id = $1::uuid and id = any($2::uuid[])) x
+     )
+     update public.enrollments e
+        -- 停權的也收到這天：停權那段記在 enrollment_pauses，退班後照樣不算缺席、不扣堂（#3402）
+        set effective_to = t.last_day,
+            -- 退班當天算到幾點（#3292）是舊的那一天的；日子改了就清掉（第三審核席 12-26）
+            last_day_until = case when e.effective_to = t.last_day then e.last_day_until end,
+            status = case when t.leaves then 'withdrawal'::public.enrollment_status else e.status end,
+            status_changed_at = case when t.leaves then $4::date else e.status_changed_at end,
+            status_reason = case when t.leaves then $5::text else e.status_reason end
+       from t
+      where e.org_id = $1::uuid and e.id = t.id`,
+    [input.orgId, [...input.ids], input.endDate, input.today, input.reason],
+  );
+}
+
+/**
+ * 行政改一筆報名的結束日。日子真的變了、人還沒退班的，收班快照同一個交易刪掉（#3476）；
+ * 已經跟著班退班的留著：開帳、結束後名單還要靠它找人
+ */
+export async function setEnrollmentEnd(
+  pool: Pool,
+  input: { readonly orgId: string; readonly id: string; readonly effectiveTo: string | null },
+): Promise<void> {
+  await withTx(pool, async (db) => {
+    const { rows } = await db.query<{ stale: boolean }>(
+      `select status not in ('withdrawal', 'void') and effective_to is distinct from $3::date as stale
+         from public.enrollments where org_id = $1::uuid and id = $2::uuid for update`,
+      [input.orgId, input.id, input.effectiveTo],
+    );
+    if (!rows[0]?.stale) return;
+    await db.query(
+      'update public.enrollments set effective_to = $3::date where org_id = $1::uuid and id = $2::uuid',
+      [input.orgId, input.id, input.effectiveTo],
+    );
+    await db.query(
+      'delete from public.enrollment_end_snapshots where org_id = $1::uuid and enrollment_id = $2::uuid',
+      [input.orgId, input.id],
+    );
+  });
+}
+
 /**
  * 一次做完（呼叫端包 `withTx`）：先算預覽（通知財務要用已繳那份，動了報名就算不到了），再依序寫。
  * 回傳預覽＋取消的課堂 id（呼叫端發停課通知、通知財務、寫稽核）。
@@ -505,22 +589,8 @@ export async function applyClassEnd(
      returning id`,
     [input.orgId, input.classId, input.batchId, resolved.endDate, input.deactivate, input.userId],
   );
-  await db.query(
-    `with ${BASE}
-     insert into public.enrollment_end_snapshots
-       (org_id, enrollment_id, run_id, status, effective_to, status_changed_at, status_reason, last_day_until)
-     select e.org_id, e.id, $9::uuid, e.status, e.effective_to, e.status_changed_at, e.status_reason,
-            e.last_day_until
-       from public.enrollments e
-      where e.org_id = $1::uuid and e.id in (select id from ending)
-     -- 停權時設了未來的結束日、之後復學的：狀態記最近一次，開帳只挑原本在籍的（#3459）。
-     -- 已經被收班改成退班的不蓋（n1）。原本的結束日與哪次收班只留最初那次
-     on conflict (enrollment_id) do update
-        set status = excluded.status, status_changed_at = excluded.status_changed_at,
-            status_reason = excluded.status_reason
-      where excluded.status <> 'withdrawal'`,
-    [...params(resolved), (runRows[0] as { id: string }).id],
-  );
+  const ids = preview.ending.map((e) => e.enrollmentId);
+  await snapshotEnrollments(db, input.orgId, (runRows[0] as { id: string }).id, ids);
 
   // 還沒排的課補建成取消的（#3404）：要在班級與報名改掉之前算。跟這次收班同一個交易，建立時間相同
   const { fill, through } = await unscheduledSessions(db, resolved);
@@ -597,26 +667,13 @@ export async function applyClassEnd(
     [...params(resolved), input.batchId, input.reason, input.actorName],
   );
 
-  await db.query(
-    `with ${BASE}
-     update public.enrollments e
-        -- 停權改退班：收到停權日前一天（不晚於結束日、不早於生效日）。否則停權那段變回在籍，
-        -- 日到班的堂數制學生沒來的課會被當缺席扣堂（計畫席 12-26）。結束日在未來、狀態不變的照收結束日
-        set effective_to = case
-              when $3::date <= $4::date and e.status = 'suspended' and e.status_changed_at is not null
-                then greatest(e.effective_from, least($3::date, e.status_changed_at - 1))
-              else $3::date end,
-            -- 退班當天算到幾點（#3292）是舊的那一天的；日子改了就清掉（第三審核席 12-26）
-            last_day_until = null,
-            status = case when $3::date <= $4::date and e.status in ('active', 'suspended')
-                          then 'withdrawal'::public.enrollment_status else e.status end,
-            status_changed_at = case when $3::date <= $4::date and e.status in ('active', 'suspended')
-                                     then $4::date else e.status_changed_at end,
-            status_reason = case when $3::date <= $4::date and e.status in ('active', 'suspended')
-                                 then $9::text else e.status_reason end
-      where e.org_id = $1::uuid and e.id in (select id from ending)`,
-    [...params(resolved), input.reason],
-  );
+  await closeEnrollments(db, {
+    orgId: input.orgId,
+    ids,
+    endDate: resolved.endDate,
+    today: input.today,
+    reason: input.reason,
+  });
 
   await db.query(
     `update public.classes
@@ -726,7 +783,7 @@ export async function endClasses(
 
 /**
  * 堂數制還有剩堂的列進已繳之後的錢（計畫席 12-26 裁 B）：「還剩 N 堂」，沒有金額。
- * 跟堂數帳同一套算法（`attendanceStatusesViaSql`＋`remainingSessions`）；剩餘不受這次取消的課影響；停權改退班的收到停權日前一天，停權那段也不會變回在籍補扣，所以做完再算跟預覽相同。
+ * 跟堂數帳同一套算法（`attendanceStatusesViaSql`＋`remainingSessions`）；剩餘不受這次取消的課影響；停權改退班的，停權那段照樣不扣（#3402），所以做完再算跟預覽相同。
  */
 export async function withPackRemaining(
   db: Queryable,
