@@ -290,6 +290,24 @@ run('停課沒補課（#3472）', () => {
     expect(c.invoice).toBeNull();
   });
 
+  it('開課日：整期都在開課日以前的堂不列；同一期裡、開課日以前停掉的照列（#3529 第 5 點）', async () => {
+    // 第一堂 11/2 停課沒補 → 開課日變 11/4，仍是 11 月這期：照列（d3 的反例）
+    const s = await makeSessions([0]);
+    // 班延期：10/28 那堂停掉，整個 10 月都在開課日以前，那期不開帳、沒有錢可退：不列
+    const oct = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, '2026-10-28', '10:00', '11:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, fx.klass],
+    );
+    const a = await student('小明');
+    const { body } = await list();
+    expect(body.data.map((r) => [r.studentName, r.sessionId, r.periodLabel])).toEqual([
+      ['小明', s[0], '11 月'],
+    ]);
+    expect(body.data.some((r) => r.sessionId === oct)).toBe(false);
+    expect(body.data[0]!.invoiceId).toBe(a.invoice);
+  });
+
   it('權限：只有課務的看得到名單、沒有任何金額；不能存；兩個都沒有 403', async () => {
     const s = await makeSessions([2]);
     const a = await student('小明');
@@ -439,7 +457,7 @@ run('停課沒補課（#3472）', () => {
         today: '2026-11-30',
       }),
     );
-    expect(rv).toEqual({ status: 'done' });
+    expect(rv).toMatchObject({ status: 'done' });
     expect((await list()).body.data).toHaveLength(3);
   });
 

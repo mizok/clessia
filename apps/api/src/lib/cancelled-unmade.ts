@@ -7,7 +7,8 @@ import {
   periodSessions,
   type PeriodSession,
 } from './period-sessions';
-import { monthRange, type DateRange } from './proration';
+import { classDays } from './class-days';
+import { monthRange, notOpenYet, type DateRange } from './proration';
 import {
   activatePendingOnInvoice,
   completeRequestsOnInvoice,
@@ -109,7 +110,7 @@ interface ScanInput {
  * 沒有 decided_at。補收過的也算（金額已歸 0＝錢收了、那堂沒上，要問；清單 5.4 n1）。
  * 金額大於 0（本來就沒收錢）、別的來源、決定過的＝有人處理過，不列也不蓋。
  */
-const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w.decided_at is null`;
+export const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w.decided_at is null`;
 
 /**
  * 還沒決定的（一堂一人一列，照停掉那堂的日期由舊到新；同一天照班名由呼叫端排，5.9）。
@@ -258,6 +259,8 @@ async function scanSessions(
     invoice_at: string;
   }>;
 
+  const days = await classDays(db, { orgId, classIds });
+
   const cache = new Map<string, Promise<Map<string, PeriodSession[]>>>();
   const rowsOf = (classId: string, period: DateRange) => {
     const key = `${classId}|${period.start}|${period.end}`;
@@ -294,6 +297,9 @@ async function scanSessions(
         periodLabel = bp.name;
         invoice = tuition.find((t) => t.enrollment_id === e.id && t.billing_period_id === bp.id);
       }
+      // 整期都在開課日以前（班延期）：那期不開帳，沒有錢可退，延期改期另外處理（#3529 第 5 點）。
+      // 只看整期：10/1 停課沒補、10/8 才開課，同一期照收，那堂仍要問
+      if (notOpenYet(days.get(s.class_id) ?? null, period)) continue;
       const row = ((await rowsOf(s.class_id, period)).get(s.class_id) ?? []).find(
         (p) => p.sessionId === s.id,
       );
@@ -496,7 +502,11 @@ export async function saveDecisionsInTx(
           [orgId, r.enrollmentId, sid, p.invoiceId, input.reason, userId],
         );
         if (!rowCount)
-          throw new DecisionRejected({ code: 'STALE', enrollmentId: r.enrollmentId, sessionId: sid });
+          throw new DecisionRejected({
+            code: 'STALE',
+            enrollmentId: r.enrollmentId,
+            sessionId: sid,
+          });
       }
     }
   }
@@ -512,7 +522,7 @@ export async function saveDecisionsInTx(
  * 補收過的清掉 recharged_*：留著的話這筆退錢之後撤不回（refund-revoke 看到 recharged_at 就擋）。
  * 曾經補收過仍查得到：帳單上 waiver_role='recharge' 的正明細（備註寫那堂）與補收的稽核紀錄。
  */
-const TAKE_OVER_CLASS_END = `on conflict (enrollment_id, session_id) where session_id is not null do update
+export const TAKE_OVER_CLASS_END = `on conflict (enrollment_id, session_id) where session_id is not null do update
      set source = excluded.source, amount = excluded.amount, invoice_id = excluded.invoice_id,
          adjustment_item_id = excluded.adjustment_item_id, refund_action_id = excluded.refund_action_id,
          reason = excluded.reason, keep_reason = excluded.keep_reason, created_by = excluded.created_by,
@@ -572,7 +582,11 @@ async function writeRefundInTx(
     );
     // 帳單已經減了、這堂卻被別的不收佔走：整筆退回（交易 rollback）
     if (!rowCount)
-      throw new DecisionRejected({ code: 'STALE', enrollmentId: row.enrollmentId, sessionId: d.id });
+      throw new DecisionRejected({
+        code: 'STALE',
+        enrollmentId: row.enrollmentId,
+        sessionId: d.id,
+      });
   }
   return actionId;
 }
