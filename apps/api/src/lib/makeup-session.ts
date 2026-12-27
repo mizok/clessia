@@ -77,7 +77,8 @@ export async function lockForMakeupInTx(
 }
 
 /** 為什麼預設不勾、或要標什麼。`class_end_unbilled` 照樣預設勾 */
-export type MakeupNote = 'refunded' | 'not_enrolled_then' | 'no_sessions_left' | 'class_end_unbilled';
+export type MakeupNote =
+  'refunded' | 'not_enrolled_then' | 'no_sessions_left' | 'class_end_unbilled';
 
 export interface MakeupCandidate {
   readonly studentId: string;
