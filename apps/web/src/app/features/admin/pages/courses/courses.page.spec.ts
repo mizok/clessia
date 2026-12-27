@@ -39,7 +39,13 @@ describe('CoursesPage', () => {
   };
   const classesServiceMock = {
     list: vi.fn((): Observable<unknown> => of({ data: [] })),
-    batchSetActive: vi.fn(() => of({ updated: 0 })),
+    batchActivate: vi.fn(() => of({ updated: 0 })),
+    batchEndPreview: vi.fn((): Observable<unknown> =>
+      of({ data: { endDate: '2026-12-26', classes: [], meals: [] } }),
+    ),
+    endPreview: vi.fn((): Observable<unknown> =>
+      of({ data: { className: '班', endDate: '2026-12-26' } }),
+    ),
     delete: vi.fn(),
     batchDelete: vi.fn(),
   };
@@ -377,51 +383,92 @@ describe('CoursesPage', () => {
     );
   });
 
-  // #3051：啟用／停用直接做，不開確認框；toast「已停用 N 個班」
-  it('批次停用直接做：不開確認框，toast「已停用 1 個班」', () => {
-    const dialogService = fixture.debugElement.injector.get(DialogService);
-    const openSpy = vi.spyOn(dialogService, 'open');
-    const add = TestBed.inject(MessageService).add as ReturnType<typeof vi.fn>;
-    add.mockClear();
-    classesServiceMock.batchSetActive.mockReturnValueOnce(of({ updated: 1 }));
+  // #3454：批次停用跟單班停用同一套 —— 先預覽、開視窗，不直接停
+  describe('批次停用（#3454）', () => {
+    const cls = (id: string, isActive = true) => ({ id, name: `班${id}`, isActive }) as Class;
+    type Page = {
+      classes: { set: (v: Class[]) => void };
+      selectedClassIds: { set: (v: Set<string>) => void; (): Set<string> };
+      batchDeactivate: () => void;
+      batchActivate: () => void;
+    };
+    const page = () => component as unknown as Page;
+    const pick = (list: Class[]) => {
+      page().classes.set(list);
+      page().selectedClassIds.set(new Set(list.map((c) => c.id)));
+    };
+    let open: ReturnType<typeof vi.fn>;
+    const closeWith = (result: unknown) =>
+      (open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(result) } as never) as never);
+    const add = () => TestBed.inject(MessageService).add as ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      classesServiceMock.batchEndPreview.mockClear();
+      classesServiceMock.endPreview.mockClear();
+      classesServiceMock.list.mockClear();
+      add().mockClear();
+    });
 
-    (
-      component as unknown as {
-        classes: { set: (value: Class[]) => void };
-        selectedClassIds: { set: (value: Set<string>) => void };
-        batchDeactivate: () => void;
-      }
-    ).classes.set([
-      {
-        id: 'class-1',
-        campusId: 'campus-1',
-        courseId: 'course-1',
-        name: '數學 A 班',
-        maxStudents: 20,
-        gradeLevels: [],
-        nextClassId: null,
-        isActive: true,
-        usesContactBook: false,
-        orgId: 'org-1',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      } as Class,
-    ]);
-    (
-      component as unknown as {
-        selectedClassIds: { set: (value: Set<string>) => void };
-      }
-    ).selectedClassIds.set(new Set(['class-1']));
+    it('兩班以上：只送開班中的去預覽，開一個視窗；做完重抓、拿掉勾選', () => {
+      closeWith({ mode: 'end' });
+      pick([cls('a'), cls('b'), cls('c', false)]);
+      page().batchDeactivate();
+      expect(classesServiceMock.batchEndPreview.mock.calls).toEqual([[['a', 'b']]]);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open.mock.calls[0]![1].data).toMatchObject({ mode: 'end-many' });
+      expect(classesServiceMock.list).toHaveBeenCalled();
+      expect([...page().selectedClassIds()]).toEqual(['c']);
+    });
 
-    (component as unknown as { batchDeactivate: () => void }).batchDeactivate();
+    it('只有一班：開單班視窗', () => {
+      closeWith({ mode: 'end' });
+      pick([cls('a')]);
+      page().batchDeactivate();
+      expect(classesServiceMock.endPreview).toHaveBeenCalledWith('a', { deactivate: true });
+      expect(classesServiceMock.batchEndPreview).not.toHaveBeenCalled();
+      expect(open.mock.calls[0]![1].data).toMatchObject({ mode: 'end', via: 'deactivate' });
+    });
 
-    expect(openSpy).not.toHaveBeenCalled();
-    expect(classesServiceMock.batchSetActive).toHaveBeenCalledWith(['class-1'], false);
-    expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已停用 1 個班' }));
-    // 做完：那班變停用、勾選清空（#3056 二讀 K7／K8）
-    fixture.detectChanges();
-    expect(component['classes']().find((c) => c.id === 'class-1')!.isActive).toBe(false);
-    expect(component['selectedClassIds']().size).toBe(0);
+    it('取消視窗：不重抓、勾選留著', () => {
+      closeWith(undefined);
+      pick([cls('a'), cls('b')]);
+      page().batchDeactivate();
+      expect(classesServiceMock.list).not.toHaveBeenCalled();
+      expect(page().selectedClassIds().size).toBe(2);
+    });
+
+    it('有人正在處理（409）：不開視窗，寫出原因', () => {
+      closeWith(undefined);
+      classesServiceMock.batchEndPreview.mockReturnValueOnce(
+        throwError(() => ({ error: { error: '有人正在處理這幾班，請稍後再試' } })),
+      );
+      pick([cls('a'), cls('b')]);
+      page().batchDeactivate();
+      expect(open).not.toHaveBeenCalled();
+      expect(add()).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '打不開', detail: '有人正在處理這幾班，請稍後再試' }),
+      );
+    });
+
+    it('超過 50 班：不送，說要分幾次做', () => {
+      pick(Array.from({ length: 51 }, (_, i) => cls(`k${i}`)));
+      page().batchDeactivate();
+      expect(classesServiceMock.batchEndPreview).not.toHaveBeenCalled();
+      expect(add()).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '一次最多停用 50 個班' }),
+      );
+    });
+
+    it('批次啟用照舊直接做，不開視窗', () => {
+      closeWith(undefined);
+      classesServiceMock.batchActivate.mockReturnValueOnce(of({ updated: 1 }));
+      pick([cls('a'), cls('c', false)]);
+      page().batchActivate();
+      expect(classesServiceMock.batchActivate).toHaveBeenCalledWith(['c']);
+      expect(open).not.toHaveBeenCalled();
+      expect(add()).toHaveBeenCalledWith(expect.objectContaining({ summary: '已啟用 1 個班' }));
+    });
   });
 
   it('filters teacher options by the topbar campus（#1138 H2，tabs 拿掉）', () => {
@@ -1528,12 +1575,12 @@ describe('CoursesPage', () => {
 
   // #1652（使用者裁定）：有帳單的班不能刪，給停用入口；用明確的「設為停用」，不是翻轉
   describe('刪除被帳單擋下 → 改為停用（#1652）', () => {
-    const cls = (id: string, isActive = true) =>
+    const cls = (id: string, isActive = true, hasPastSessions = false) =>
       ({
         id,
         name: `班${id}`,
         isActive,
-        hasPastSessions: false,
+        hasPastSessions,
         endDate: null,
       }) as unknown as Class;
     const billed = (classIds: string[]) =>
@@ -1548,6 +1595,7 @@ describe('CoursesPage', () => {
     };
     let page: Page;
     let dialogs: string[];
+    let open: ReturnType<typeof vi.fn>;
     let add: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
@@ -1560,33 +1608,54 @@ describe('CoursesPage', () => {
       };
       add = TestBed.inject(MessageService).add as ReturnType<typeof vi.fn>;
       add.mockClear();
-      classesServiceMock.batchSetActive.mockClear();
+      classesServiceMock.batchEndPreview.mockClear();
+      classesServiceMock.endPreview.mockClear();
+      open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(undefined) } as never) as never;
     });
 
-    it('單筆：409 HAS_INVOICE_ITEMS → 問要不要停用 → 設為停用（false），不是翻轉', () => {
+    it('單筆：409 HAS_INVOICE_ITEMS → 直接開停用視窗，首句寫為什麼不能刪', () => {
       Object.assign(classesServiceMock, { delete: vi.fn(() => billed(['a'])) });
       page.confirmDeleteClass(cls('a'));
-      expect(dialogs.at(-1)).toContain('「班a」已經有帳單，不能刪除。是否改為停用？');
-      expect(classesServiceMock.batchSetActive).toHaveBeenCalledWith(['a'], false);
+      expect(dialogs).toHaveLength(1); // 只有刪除確認那一個，不再多問一次
+      expect(classesServiceMock.endPreview).toHaveBeenCalledWith('a', { deactivate: true });
+      expect(open.mock.calls[0]![1].data).toMatchObject({
+        mode: 'end',
+        note: '「班a」已經有帳單，不能刪除，可以改成停用。',
+      });
+    });
+
+    it('單筆：上過課的班 → 不打刪除，直接開停用視窗', () => {
+      const del = vi.fn();
+      Object.assign(classesServiceMock, { delete: del });
+      page.confirmDeleteClass(cls('a', true, true));
+      expect(del).not.toHaveBeenCalled();
+      expect(open.mock.calls[0]![1].data).toMatchObject({
+        note: '「班a」已經上過課，不能刪除，可以改成停用。',
+      });
     });
 
     it('單筆：班已經停用 → 只說明，不給停用按鈕', () => {
       Object.assign(classesServiceMock, { delete: vi.fn(() => billed(['a'])) });
       page.confirmDeleteClass(cls('a', false));
       expect(dialogs).toHaveLength(1); // 只有刪除確認那一個
-      expect(classesServiceMock.batchSetActive).not.toHaveBeenCalled();
+      expect(classesServiceMock.endPreview).not.toHaveBeenCalled();
       expect(add).toHaveBeenCalledWith(
         expect.objectContaining({ severity: 'error', detail: '「班a」已經有帳單，不能刪除' }),
       );
     });
 
     it('批次：標出被擋的那幾班、說整批沒刪，只停用那幾班', () => {
-      Object.assign(classesServiceMock, { batchDelete: vi.fn(() => billed(['b'])) });
-      page.classes.set([cls('a'), cls('b')]);
-      page.selectedClassIds.set(new Set(['a', 'b']));
+      Object.assign(classesServiceMock, { batchDelete: vi.fn(() => billed(['b', 'c'])) });
+      page.classes.set([cls('a'), cls('b'), cls('c')]);
+      page.selectedClassIds.set(new Set(['a', 'b', 'c']));
       page.batchDelete();
-      expect(dialogs.at(-1)).toContain('「班b」已經有帳單，不能刪除，這次一個都沒有刪');
-      expect(classesServiceMock.batchSetActive).toHaveBeenCalledWith(['b'], false);
+      expect(classesServiceMock.batchEndPreview).toHaveBeenCalledWith(['b', 'c']);
+      expect(open.mock.calls[0]![1].data).toMatchObject({
+        mode: 'end-many',
+        note: '「班b」、「班c」已經有帳單，不能刪除，這次一個都沒有刪，可以改成停用。',
+      });
     });
   });
 
