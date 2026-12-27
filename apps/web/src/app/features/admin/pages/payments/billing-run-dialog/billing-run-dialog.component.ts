@@ -6,7 +6,7 @@ import { addDays, addMonths, format, parseISO } from 'date-fns';
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { BillingPeriodsService, runTitle, type BillingPeriod } from '@core/billing-periods.service';
@@ -22,6 +22,7 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { PeriodMoveDialogComponent } from '../period-move-dialog/period-move-dialog.component';
 
 /**
  * 開帳單（原餐費頁的「月結」，開帳入口搬家 12-07）：先挑「要開哪一筆」→ 看預覽（會開幾張、多少錢、
@@ -182,9 +183,12 @@ const money = (n: number) => n.toLocaleString('en-US');
     SelectModule,
   ],
   templateUrl: './billing-run-dialog.component.html',
+  // 改期視窗從這個對話框裡開（#3529）
+  providers: [DialogService],
 })
 export class BillingRunDialogComponent {
   private readonly service = inject(BillingRunsService);
+  private readonly dialogService = inject(DialogService);
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
   private readonly router = inject(Router);
@@ -410,6 +414,32 @@ export class BillingRunDialogComponent {
         ? `${cls.sessions === 0 ? '這段期間還沒排課' : '後面的課還沒排'}，照天數算`
         : `${month ? choice.name : '這期'} ${cls.sessions} 堂，其中 ${cls.unscheduled} 堂還沒排，照固定課表數`;
     return `${cls.className} ${how}（${cls.enrollments} 位不是整${month ? '個月' : '期'}在讀）`;
+  }
+
+  /** #3529：班延期、學費還掛在原本那期的，這次先不開（開了會收兩次） */
+  protected periodMoveLines(cls: BillingRunPreview['periodMoves'][number]): string[] {
+    const [, m, d] = cls.opensOn.split('-');
+    return [
+      cls.enrollments > 0 &&
+        `${cls.className} 改到 ${Number(m)}/${Number(d)} 開課，${cls.enrollments} 位的學費先前開過了，還掛在舊的那期。先不開，免得收兩次；改到這期之後就不用再開`,
+      cls.billingChanged > 0 &&
+        `${cls.className} 有 ${cls.billingChanged} 位改過計費方式，舊的那期學費要先處理。處理好之前先不開新的學費`,
+      cls.leaving > 0 && `${cls.className} 有 ${cls.leaving} 位開課前就會離開，這次不開學費`,
+    ].filter((line) => line !== false);
+  }
+
+  protected openPeriodMoves(classId: string, choice: Choice): void {
+    this.dialogService
+      .open(PeriodMoveDialogComponent, {
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: 'body',
+        data: { classId },
+      })
+      ?.onClose.subscribe((moved) => {
+        if (moved) this.loadPreview(choice);
+      });
   }
 
   protected skippedNames(p: BillingRunPreview): string {

@@ -13,7 +13,7 @@ export const INVOICE_SELECT =
   'id, org_id, campus_id, campuses(name), invoice_no, student_id, issued_at, due_date, note, created_by, created_at, updated_at,' +
   ' voided_at, voided_by, void_reason,' +
   ' students(name, grade),' +
-  ' invoice_items(id, type, enrollment_id, amount, billing_period_id, period_month, note, created_at, waiver_role, enrollments(status, classes(name)), billing_periods(name)),' +
+  ' invoice_items(id, type, enrollment_id, amount, billing_period_id, period_month, note, created_at, waiver_role, original_period_label, moved_opens_on, enrollments(status, classes(name)), billing_periods(name)),' +
   ' payment_records(id, kind, amount, method, paid_at, proof_path, receipt_no, note, recorded_by, created_at)';
 
 type ItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'adjustment' | 'trial';
@@ -45,6 +45,13 @@ export function toInvoiceResponse(row: Record<string, unknown>) {
     enrollmentStatus: (item['enrollments'] as { status?: EnrollmentStatus } | null)?.status ?? null,
     // 期繳明細的期名（12-11 帳單詳情重排）：說明欄寫期名，不寫期間 id；月繳、餐費等 null
     billingPeriodName: (item['billing_periods'] as { name?: string } | null)?.name ?? null,
+    /** 班延期改過期的學費（#3529）：原本哪期、班哪天開課 */
+    movedFrom: item['original_period_label']
+      ? {
+          label: item['original_period_label'] as string,
+          opensOn: item['moved_opens_on'] as string,
+        }
+      : null,
     // 少收、補收寫的明細（#3434）：作廢重開時照抄、不能改金額，所以重開視窗只列不給改
     waiverRole: (item['waiver_role'] as 'waive' | 'recharge' | null) ?? null,
   }));

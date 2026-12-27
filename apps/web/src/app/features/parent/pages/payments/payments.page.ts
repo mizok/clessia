@@ -1,4 +1,5 @@
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
+import { movedFromText } from '@core/invoices.service';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import {
   Component,
@@ -250,6 +251,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly title = invoiceTitle;
   protected readonly periodLabel = invoicePeriodLabel;
   protected readonly itemPeriod = itemPeriod;
+  protected readonly movedFromText = movedFromText;
   protected readonly paidLine = paidLine;
   protected readonly paidOn = paidOn;
   protected readonly voidedOn = voidedOn;
