@@ -8,7 +8,7 @@ import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-d
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
- * **開課前報進新班，首張帳單歸哪一期、收多少（#3529）**，對真 DB。重現用草稿。
+ * **開課前報進新班，首張帳單歸哪一期、收多少（#3529）**，對真 DB。
  *
  * 現在這期 153 天、剩 12 天；下期 12 天後開始；新班下期才開課。期繳 6,000。
  * 想要的：首張開在下期、整期 6,000，之後開下期的帳不再收。
@@ -239,7 +239,6 @@ run('開課前報進新班的首張帳單（#3529）', () => {
     '%s，折算 %s，班的開始日 %s：首張開在下期、整期，下期不再收',
     async (via, basis, start) => {
       const seen = await walk(via, basis, start);
-      console.log('SEEN', via, basis, start ? '有開始日' : '沒填開始日', JSON.stringify(seen));
       expect([200, 201]).toContain(seen.status);
       expect(seen.first).toMatchObject({ period: '下期', amount: 6000 });
       expect(seen.nextRun).toBe(0);
@@ -282,7 +281,6 @@ run('開課前報進新班的首張帳單（#3529）', () => {
          from invoice_items ii join enrollments e on e.id = ii.enrollment_id where e.class_id = $1`,
         [target],
       );
-      console.log('SEEN 月繳', via, res.status, res.body['code'] ?? '', JSON.stringify(items));
       expect(items).toMatchObject([{ month: first, amount: 3000 }]);
     },
   );
