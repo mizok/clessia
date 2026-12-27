@@ -167,7 +167,7 @@ export interface RefundProof {
     readonly name: string;
     readonly address: string | null;
     readonly phone: string | null;
-  } | null;
+  };
 }
 
 /**
@@ -194,7 +194,7 @@ export async function refundProof(
     reissued_as: string | null;
     student_name: string;
     org_name: string;
-    campus_name: string | null;
+    campus_name: string;
     address: string | null;
     phone: string | null;
   }>(
@@ -210,13 +210,8 @@ export async function refundProof(
        join public.invoices ni on ni.id = ra.invoice_id
        join public.students st on st.id = i.student_id
        join public.organizations o on o.id = ra.org_id
-       -- 用明細那班的分校（同轉帳回報通知 notifyPaymentReported）；invoices.campus_id 是 #3458 才加的，
-       -- main 還沒有——#3458 併進來時再改成先取帳單自己的分校
-       left join public.campuses c on c.id = (
-         select cl.campus_id from public.invoice_items ii
-           join public.enrollments e on e.id = ii.enrollment_id
-           join public.classes cl on cl.id = e.class_id
-          where ii.invoice_id = i.id order by ii.created_at limit 1)
+       -- 印錢所在那張帳單的分校（#3298：一張帳單只屬於一間）
+       join public.campuses c on c.id = i.campus_id
       where ra.payment_id = $1 and ra.org_id = $2 and ra.proof is not null
         and ($3::uuid is null or $3 in (p.invoice_id, ra.invoice_id))`,
     [input.paymentId, input.orgId, input.invoiceId ?? null],
@@ -236,6 +231,6 @@ export async function refundProof(
     reissuedAs: r.reissued_as,
     studentName: r.student_name,
     orgName: r.org_name,
-    campus: r.campus_name ? { name: r.campus_name, address: r.address, phone: r.phone } : null,
+    campus: { name: r.campus_name, address: r.address, phone: r.phone },
   };
 }
