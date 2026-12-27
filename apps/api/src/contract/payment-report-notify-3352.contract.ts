@@ -111,8 +111,9 @@ run('R25 繳費三種通知（#3352）', () => {
     kid: '',
     enrollment: '',
     clerk: '',
-    campus2: '',
+    campus3: '',
     c2Finance: '',
+    c3Finance: '',
     other: '',
   };
   const users: string[] = [];
@@ -127,7 +128,6 @@ run('R25 繳費三種通知（#3352）', () => {
     );
     await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [staff, campus]);
     const campus2 = await one("insert into campuses (org_id, name) values ($1, 'C2')", [ctx.orgId]);
-    fx.campus2 = campus2;
     // 自建管理員：createUser（不給 orgId），user_roles 給 admin＋權限，本機構教職員列指派分校
     const admin = async (name: string, permissions: string[], campusId: string) => {
       const { user } = (await auth.api.createUser({
@@ -148,7 +148,8 @@ run('R25 繳費三種通知（#3352）', () => {
     fx.clerk = await admin('陳櫃檯', ['basic_operations', 'manage_students'], campus);
     fx.c2Finance = await admin('李會計', ['manage_finance'], campus2);
     const campus3 = await one("insert into campuses (org_id, name) values ($1, 'C3')", [ctx.orgId]);
-    await admin('趙會計', ['manage_finance'], campus3);
+    fx.campus3 = campus3;
+    fx.c3Finance = await admin('趙會計', ['manage_finance'], campus3);
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
       ctx.orgId,
     ]);
@@ -332,10 +333,10 @@ run('R25 繳費三種通知（#3352）', () => {
     ]);
   });
 
-  it('① 只有餐費（沒有班）的帳單 → 帳單記在 C2 就只有 C2 的財務管理員收（孩子也報了 C1，不看報名，#3298）', async () => {
+  it('① 只有餐費（沒有班）的帳單 → 只看帳單記的分校（C3）：C3 的財務管理員收、不限分校的總管理者照收；孩子報名的 C2 不收（#3298）', async () => {
     const inv = await one(
       `insert into invoices (org_id, campus_id, student_id) values ($1, $3, $2)`,
-      [ctx.orgId, fx.kid, fx.campus2],
+      [ctx.orgId, fx.kid, fx.campus3],
     );
     await q(
       `insert into invoice_items (invoice_id, type, amount, period_month)
@@ -344,7 +345,8 @@ run('R25 繳費三種通知（#3352）', () => {
     );
     const id = await report(inv, { amount: 800 });
     const got = await notes(`payment_reported:${id}`);
-    expect(got.map((n) => n.user_id)).toEqual([fx.c2Finance]);
+    // fx.admin 是 seed 的總管理者（`*`），在這個機構只指派 C1：收到是因為不限分校，不是因為指派
+    expect(got.map((n) => n.user_id).sort()).toEqual([fx.admin, fx.c3Finance].sort());
   });
 
   it('① 家長端只能替自己的孩子發：回報屬於別的孩子 → 不發、回 false', async () => {
