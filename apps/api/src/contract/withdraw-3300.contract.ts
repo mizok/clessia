@@ -396,6 +396,21 @@ run('退班結算（#3300）', () => {
     }
   });
 
+  it('按天、班在這期中間才開課：從開課那天算起，不是從期的第一天', async () => {
+    const e = await term();
+    const id = await termBill(e, 6100);
+    try {
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+      await q('update classes set start_date = $2 where id = $1', [fx.math, ago(20)]);
+      expect((await quote(e)).data.invoices).toEqual([
+        expect.objectContaining({ id, usage: { used: 21, total: 61, unit: 'day' } }),
+      ]);
+    } finally {
+      await q('update classes set start_date = null where id = $1', [fx.math]);
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    }
+  });
+
   // 審核席 12-26：要付的以報名本來的結束日為上限 —— 過了結束日才辦退班，不能比原本要付的多
   it('報名本來就到某天、過了那天才辦退班：分母到原本的結束日，課都上過、之後沒有堂，不問少收', async () => {
     const e = await term();
