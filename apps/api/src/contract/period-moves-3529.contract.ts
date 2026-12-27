@@ -177,6 +177,27 @@ run('開好帳後班延期：學費改期（#3529）', () => {
       [ctx.orgId, t!.invoice, amount, today, ctx.userId],
     );
   };
+  /** 財務辦退班：看得到「還沒開始上」，6,000 全部少收，錢退得掉 */
+  const leavesUnused = async (id: string) => {
+    const plan = await send(`/api/enrollments/${id}/withdrawal?lastDay=${today}`);
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    const { invoices, unbilled } = plan.body.data;
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0]).toMatchObject({ amount: 6000, netPaid: 6000, maxWaive: 6000 });
+    expect(invoices[0].usage.used).toBe(0);
+    expect(invoices[0].usage.total).toBeGreaterThan(0);
+    expect(unbilled).toEqual([]);
+    const done = await send(`/api/enrollments/${id}/withdrawal`, {
+      lastDay: today,
+      reason: '契約',
+      keepNote: '還沒開課就不來了',
+      invoices: [{ id: invoices[0].id, waive: 6000, total: 6000, netPaid: 6000 }],
+      unbilled: [],
+      cancelMeals: [],
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.data ?? done.body).toMatchObject({ refund: 6000 });
+  };
   const moves = async (klass: string): Promise<Move[]> => {
     const res = await send(`/api/period-moves?classId=${klass}`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -465,15 +486,12 @@ run('開好帳後班延期：學費改期（#3529）', () => {
   });
 
   it.each(['改期前', '改期後'])(
-    '延期後開課前退班，%s：那筆學費一堂都沒上，用掉 0 元',
+    '延期後開課前退班，%s：那筆學費一堂都沒上，財務可以全部不收',
     async (when) => {
       const { klass, id } = await delayed();
       await pay(id, 6000);
       if (when === '改期後') await moveAll(klass);
-      const res = await send(`/api/enrollments/${id}/withdrawal?lastDay=${today}`);
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      const invoices = [...(res.body.data.open ?? []), ...(res.body.data.refundable ?? [])];
-      expect(invoices).toEqual([expect.objectContaining({ usedAmount: 0 })]);
+      await leavesUnused(id);
     },
   );
 
@@ -730,8 +748,7 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect(await moves(klass)).toEqual([]);
     await pay(ids[0]!, 6000);
     const res = await send(`/api/enrollments/${ids[0]}/withdrawal?lastDay=${today}`);
-    const invoices = [...(res.body.data.open ?? []), ...(res.body.data.refundable ?? [])];
-    expect(invoices[0].usedAmount).toBeGreaterThan(0);
+    expect(res.body.data.invoices[0].usage.used).toBeGreaterThan(0);
   });
 
   it('已經上過課的班誤改開始日：這期還沒開的帳照開、提醒照來；只有請假、缺席紀錄的不算上過', async () => {
@@ -1098,14 +1115,12 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect(preview.body.periodMoves).toEqual([]);
   });
 
-  it('班的開始日沒動、第一堂排在下期：開課前退班也是用掉 0 元', async () => {
+  it('班的開始日沒動、第一堂排在下期：開課前退班也能全部不收', async () => {
     const klass = await newClass();
     const id = await enroll(klass);
     await bill(fx.now);
     await lesson(klass, 25);
     await pay(id, 6000);
-    const res = await send(`/api/enrollments/${id}/withdrawal?lastDay=${today}`);
-    const invoices = [...(res.body.data.open ?? []), ...(res.body.data.refundable ?? [])];
-    expect(invoices).toEqual([expect.objectContaining({ usedAmount: 0 })]);
+    await leavesUnused(id);
   });
 });

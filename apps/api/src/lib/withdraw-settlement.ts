@@ -645,13 +645,14 @@ async function tuitionUsage(
       : null;
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
-  // 班延期、學費還掛在開課以前的那期（#3529）：一堂都沒上到
+  // 班延期、學費還掛在開課以前的那期（#3529）：一堂都沒上到。那期的堂都取消了，用整期天數當總數，
+  // 總數是 0 的話 `canWaive` 會當成沒有可少收的、不問財務
   const cls =
     (await classDays(db, { orgId: input.orgId, classIds: [enrollment.class_id] })).get(
       enrollment.class_id,
     ) ?? null;
   if (notOpenYet(cls, period)) {
-    return { amount: 0, used: 0, total: 0, unit: 'session' };
+    return { amount: 0, used: 0, total: dayCount(period.start, period.end), unit: 'day' };
   }
   // 改方式之前開的那張（整期都在起算日以前），照報名日算
   const from =
