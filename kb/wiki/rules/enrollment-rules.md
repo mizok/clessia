@@ -405,6 +405,10 @@ tags: [rules, enrollment-rules]
 
 入口：班級頁與課程列表的「⋯ → 停用班級」、編輯班級把結束日改早（取消視窗＝什麼都不存）。
 
+其他 API 不能停用班（#3522）：`PUT /api/classes/:id` 送 `isActive: false`、`PATCH …/toggle-active` 打在開班中的班，
+都回 409 `CLASS_END_REQUIRED`「要讓班提前結束，請用「提前結束」」，同一次送的其他欄位也不存；恢復開班照舊。
+契約：`contract/class-ended-3367.contract.ts`。
+
 **一次停用好幾班**（#3454）：課程列表批次列的〔停用〕、班級不能刪時改成停用，都開同一個視窗、確認一次。
 `POST /api/classes/batch-end`（一次最多 50 班）一個交易裡逐班做上面同一套，**一班失敗整批不動**；預覽
 `batch-end-preview` 跑同一段再退回，所以數字就是按下去的結果。學生同時上這次要停的兩班時，那天的餐也會取消
