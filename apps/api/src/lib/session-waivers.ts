@@ -26,7 +26,13 @@ export function splitAmount(total: number, weights: readonly number[]): number[]
 
 /** `cancelled` 停課沒補（到停課名單改）、`class_ended` 收班取消；這兩種不能勾 */
 export type SessionState =
-  'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
+  | 'attended'
+  | 'future'
+  | 'absent'
+  | 'on_leave'
+  | 'open'
+  | 'cancelled'
+  | 'class_ended';
 
 export interface InvoiceSession {
   readonly id: string;
