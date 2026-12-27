@@ -57,6 +57,7 @@ import {
   type SettlementError,
 } from '../lib/withdraw-settlement';
 import { planSuspension, suspendEnrollment } from '../lib/suspend-enrollment';
+import { fillActivatedAttendance } from '../lib/uncancel-attendance';
 import {
   cancelScheduledWithdrawal,
   scheduleWithdrawal,
@@ -1821,6 +1822,7 @@ app.openapi(
       orgId,
       enrollmentId: id,
       today,
+      now: taipeiTimeNow(),
       reason,
       cancelMeals,
     });
@@ -1850,6 +1852,7 @@ app.openapi(
             { status: 'suspended', status_changed_at: today, status_reason: reason },
           ),
           mealsCancelled: result.mealsCancelled,
+          attendanceCleared: result.attendanceCleared,
         },
       },
       waitUntilFrom(c),
@@ -2081,6 +2084,15 @@ app.openapi(
         effectiveTo: data.effective_to ?? null,
         recordedBy: c.get('userId'),
       });
+      // 停權時清掉的出席照當天的卡補回來（#3534）。恢復已經成立，補不到只記 log
+      if (existing.status === 'suspended') {
+        await fillActivatedAttendance(supabase, orgId, {
+          studentId: data.student_id,
+          classId: data.class_id,
+        }).catch((err: unknown) =>
+          console.error('[enrollments] 恢復後補刷卡出席失敗（已恢復）:', err),
+        );
+      }
     }
 
     return c.json({ data: toEnrollmentResponse(data), ...(warning ? { warning } : {}) }, 200);
