@@ -161,7 +161,7 @@ describe('DeactivateCourseDialogComponent', () => {
       '「國中數學」底下還有班級，不能刪除，可以改成停用。這門課還有 3 個班在開，停用後這些班怎麼辦？',
     );
     expect(t.text('deactivate-end-lead')).toBe(
-      '這 3 個班今天 1/10（日）就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事，並通知取消課的家長。',
+      '這 3 個班今天 1/10（日）就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事，並通知其中 1 個班的家長；其他班沒有課要取消，有取消餐的才通知那位家長。',
     );
     expect(t.text('end-many-classes')).toContain('一共取消 4 堂課、結束 4 筆報名');
     expect(t.button().textContent!.trim()).toBe('停用課程和 3 個班');
@@ -174,6 +174,38 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.add).toHaveBeenCalledWith(
       expect.objectContaining({ detail: '已停用「國中數學」和底下 3 個班' }),
     );
+  });
+
+  it('都沒有課要取消、只取消餐：一樣寫會通知那位家長；什麼都沒取消就不寫（#3549）', () => {
+    const classes = [cls('b', '2027-01-10', 0, 1)];
+    const meals = [{ studentId: 's1', name: '王子睿', count: 2 }];
+    const t = setup({ end: { data: preview({ classes, meals }) } });
+    expect(t.text('deactivate-end-lead')).toContain(
+      '確認後一次處理下面幾件事，有取消餐的會通知那位家長。',
+    );
+    TestBed.resetTestingModule();
+    const none = setup({ end: { data: preview({ classes }) } });
+    expect(none.text('deactivate-end-lead')).toMatch(/確認後一次處理下面幾件事。$/);
+  });
+
+  it('沒處理的報名申請：停用後不能核准；只是不再開新班的，上到哪天之後才不能（#3549）', () => {
+    const one = { ...cls('b', '2027-01-10', 4, 3), requestCount: 1 };
+    const t = setup({ end: { data: preview({ classes: [one] }) } }, () =>
+      of({
+        data: preview({
+          classes: [{ ...one, endDate: '2027-01-15' }],
+          meals: [{ studentId: 's1', name: '王子睿', count: 2 }],
+          openClasses: openClasses.slice(0, 2),
+        }),
+      }),
+    );
+    const line = '還有 1 筆報名申請沒處理，不用先處理也能停用。';
+    const stay = '不能核准進這個班，申請會留在「公開申請」';
+    expect(t.text('end-many-class')).toContain(`${line}停用後${stay}`);
+    t.pick('只是不再開新班');
+    expect(t.rows()[1]).toContain(`${line}1/15（五）之後${stay}`);
+    // 班一個一個寫會不會通知；餐是整批的，寫在餐那段
+    expect(t.text('end-many-meals')).toContain('訂了的餐取消，並通知那位家長。');
   });
 
   it('只是不再開新班：有結束日的不能改，沒有的帶入最後一堂；沒填完不能送並寫還差幾班', () => {
