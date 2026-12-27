@@ -593,15 +593,24 @@ run('按天折算看班的起訖日（#3501）', () => {
          select org_id, id, 'creation', 'single' from sessions where class_id = $1 and session_date = $2`,
         [extra, d('01-27')],
       );
-      // newClass 的 1/13 是停掉的；補在 2/3
-      const madeUp = await newClass(null, ['02-03', '02-10']);
-      await q(
-        `update sessions set makeup_for_session_id =
-                  (select id from sessions where class_id = $1 and session_date = $2)
-          where class_id = $1 and session_date = $3`,
-        [madeUp, d('01-13'), d('02-03')],
-      );
-      expect(await opening(extra, madeUp)).toEqual([d('02-10'), d('01-13')]);
+      /** `day` 那堂是 `cancelled` 那堂的補課 */
+      const makeUp = async (classId: string, cancelled: string, day: string) => {
+        await q(
+          "update sessions set status = 'cancelled' where class_id = $1 and session_date = $2",
+          [classId, d(cancelled)],
+        );
+        await q(
+          `update sessions set makeup_for_session_id =
+                    (select id from sessions where class_id = $1 and session_date = $2)
+            where class_id = $1 and session_date = $3`,
+          [classId, d(cancelled), d(day)],
+        );
+      };
+      const later = await newClass(null, ['02-03', '02-10']);
+      await makeUp(later, '01-13', '02-03');
+      const ahead = await newClass(null, ['01-27', '02-10', '02-17']);
+      await makeUp(ahead, '02-10', '01-27');
+      expect(await opening(extra, later, ahead)).toEqual([d('02-10'), d('01-13'), d('02-10')]);
     });
 
     it('班 1/6 就開課、2/15 才報名：算在二月，14÷28＝1,500，不寫開課日', async () => {
