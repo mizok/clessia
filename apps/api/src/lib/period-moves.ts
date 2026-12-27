@@ -19,9 +19,9 @@ export type MoveBlock =
   | 'NO_BILLING_PERIOD'
   /** 新那期已經有這班的學費，或同一個人有另一筆也要改到那期 */
   | 'TARGET_BILLED'
-  /** 改過（或已排定改）計費方式 */
+  /** 現在的計費方式跟這筆不同（排定之後才改的，報名上也已經是新的）；改回原本的就能改期 */
   | 'BILLING_CHANGED'
-  /** 開課以前就退班或報名結束 */
+  /** 開課以前就退班或報名結束：不用改，錢走退班結算，所以不算進提示的人數 */
   | 'LEAVES_BEFORE_OPENING';
 
 export interface PeriodRef {
@@ -84,7 +84,6 @@ interface Row {
   first_start: string | null;
   billing_mode: string | null;
   billable_from: string;
-  billing_from: string | null;
   leaves_on: string | null;
   full_amount: number | null;
   outstanding: number;
@@ -125,7 +124,7 @@ export async function periodMoves(
   const { rows } = await db.query(
     `with item as (
        select ii.id, ii.invoice_id, ii.enrollment_id, ii.amount, ii.billing_period_id, ii.period_month,
-              e.class_id, e.student_id, e.billing_mode, e.billable_from, e.billing_from, e.agreed_amount,
+              e.class_id, e.student_id, e.billing_mode, e.billable_from, e.agreed_amount,
               ft.amount as list_amount, coalesce(ft.calendar_id, bp.calendar_id) as calendar_id,
               c.name as class_name, bp.name as period_name, o.opens_on,
               greatest(o.opens_on, e.billable_from) as starts_on,
@@ -150,7 +149,7 @@ export async function periodMoves(
             item.billing_period_id, item.period_month::text as period_month,
             item.period_name as cur_label, item.cur_start::text as cur_start, item.cur_end::text as cur_end,
             item.first_start::text as first_start, item.billing_mode::text as billing_mode,
-            item.billable_from::text as billable_from, item.billing_from::text as billing_from,
+            item.billable_from::text as billable_from,
             item.leaves_on::text as leaves_on,
             coalesce(item.agreed_amount, item.list_amount)::int as full_amount,
             (money.total - money.paid)::int as outstanding, money.paid::int as net_paid,
@@ -212,11 +211,10 @@ export async function periodMoves(
       ? { id: r.other_id, invoiceNo: r.other_no, paid: r.other_paid! }
       : ((to && taken.get(key)) ?? null);
     const blocked: MoveBlock | null =
-      r.billing_mode !== (monthly ? 'monthly' : 'period') ||
-      (r.billing_from !== null && r.billing_from > r.cur_end)
-        ? 'BILLING_CHANGED'
-        : r.leaves_on !== null && r.leaves_on < startsOn
-          ? 'LEAVES_BEFORE_OPENING'
+      r.leaves_on !== null && r.leaves_on < startsOn
+        ? 'LEAVES_BEFORE_OPENING'
+        : r.billing_mode !== (monthly ? 'monthly' : 'period')
+          ? 'BILLING_CHANGED'
           : to === null
             ? 'NO_BILLING_PERIOD'
             : other

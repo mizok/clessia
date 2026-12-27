@@ -149,7 +149,9 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
     expect(all({ blocked: 'TARGET_BILLED', paid: true, otherInvoice: other })).toContain(
       '兩期都收了錢',
     );
-    expect(all({ blocked: 'BILLING_CHANGED' })).toContain('取消排定的改計費');
+    expect(all({ blocked: 'BILLING_CHANGED' })).toContain('把計費方式改回去');
+    expect(all({ blocked: 'BILLING_CHANGED', paid: true })).toContain('全部退掉');
+    expect(all({ blocked: 'BILLING_CHANGED', paid: false })).toContain('作廢帳單');
     expect(all({ blocked: 'LEAVES_BEFORE_OPENING' })).toContain('不用改');
   });
 

@@ -59,7 +59,12 @@ export function blockedReason(m: PeriodMove): { why: string; steps: string[] } {
     case 'BILLING_CHANGED':
       return {
         why: '已經改成別的計費方式',
-        steps: ['先取消排定的改計費，或在帳單按「退費」退掉這一期'],
+        steps: [
+          '還是要用原本的方式：到班級的「學生」把計費方式改回去，再回來改期',
+          m.paid
+            ? `不用了：${open}，按「退費」把這班這一期全部退掉`
+            : `不用了：${[open, ...VOID_STEPS].join('，')}`,
+        ],
       };
     default:
       return { why: '開課前就會離開這班，不用改', steps: ['要退錢的話，在帳單按「退費」'] };

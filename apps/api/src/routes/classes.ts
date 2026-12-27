@@ -142,7 +142,7 @@ const ClassSchema = z
     enrolledCount: z.number().int().optional(),
     /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
     pendingCount: z.number().int().optional(),
-    /** 單筆才有：班延期後，幾位的學費要改期（#3529）。只有人數，名單要財務權限 */
+    /** 單筆才有：班延期後，幾位的學費要處理，不含開課前就離開的（#3529）。只有人數，名單要財務權限 */
     periodMoveCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
@@ -1224,7 +1224,9 @@ app.openapi(
             schedules: schedulesResult.data || [],
             updatedByName,
           }),
-          periodMoveCount: new Set(moves.map((m) => m.enrollmentId)).size,
+          periodMoveCount: new Set(
+            moves.filter((m) => m.blocked !== 'LEAVES_BEFORE_OPENING').map((m) => m.enrollmentId),
+          ).size,
         },
       },
       200,

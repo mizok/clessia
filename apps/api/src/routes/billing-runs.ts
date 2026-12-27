@@ -522,9 +522,13 @@ async function planRun(
   }));
 
   // ── 班延期（#3529）：學費該改到這段、還沒處理的先不開，不然同一筆會收兩次 ──
+  // 只留這次本來會開的人：改成月繳的不寫在期繳那次
+  const billable = new Set(candidates.map((x) => x.enrollmentId));
   const moves = (
     await sqlRead('班延期待改期的學費', periodMoves(db, { orgId, classIds, scope, today }))
-  ).filter((m) => range.start <= m.startsOn && m.startsOn <= range.end);
+  ).filter(
+    (m) => billable.has(m.enrollmentId) && range.start <= m.startsOn && m.startsOn <= range.end,
+  );
   const held = new Set(moves.map((m) => m.enrollmentId));
 
   // ── 冪等：這個週期已經開過帳的報名 ──────────────────────
@@ -616,17 +620,29 @@ async function planRun(
   };
 }
 
+/** 一班一列；同一位有兩筆時，要處理的優先 */
 const movesByClass = (moves: readonly PeriodMove[]) => {
-  const byClass = new Map<
-    string,
-    { classId: string; className: string; opensOn: string; enrollments: Set<string> }
-  >();
-  for (const { classId, className, opensOn, enrollmentId } of moves) {
-    const row = byClass.get(classId) ?? { classId, className, opensOn, enrollments: new Set() };
-    row.enrollments.add(enrollmentId);
-    byClass.set(classId, row);
+  const byClass = new Map<string, { move: PeriodMove; who: Map<string, PeriodMove['blocked']> }>();
+  for (const move of moves) {
+    const row = byClass.get(move.classId) ?? { move, who: new Map() };
+    if (!row.who.has(move.enrollmentId) || move.blocked === null) {
+      row.who.set(move.enrollmentId, move.blocked);
+    }
+    byClass.set(move.classId, row);
   }
-  return [...byClass.values()].map((row) => ({ ...row, enrollments: row.enrollments.size }));
+  return [...byClass.values()].map(({ move, who }) => {
+    const count = (blocked: string) => [...who.values()].filter((b) => b === blocked).length;
+    const billingChanged = count('BILLING_CHANGED');
+    const leaving = count('LEAVES_BEFORE_OPENING');
+    return {
+      classId: move.classId,
+      className: move.className,
+      opensOn: move.opensOn,
+      enrollments: who.size - billingChanged - leaving,
+      billingChanged,
+      leaving,
+    };
+  });
 };
 
 const RunBodySchema = z
@@ -937,13 +953,15 @@ app.openapi(
                   enrollments: z.number(),
                 }),
               ),
-              /** 班延期、學費還沒改到這段的（#3529）：一班一列，這次先不開。`enrollments`＝幾位 */
+              /** 班延期、學費還沒改到這段的（#3529）：一班一列，這次先不開。`enrollments`＝幾位要改期；`billingChanged`＝改過計費方式、要先處理；`leaving`＝開課前就離開、不用處理 */
               periodMoves: z.array(
                 z.object({
                   classId: DbUuidSchema,
                   className: z.string(),
                   opensOn: z.string(),
                   enrollments: z.number(),
+                  billingChanged: z.number(),
+                  leaving: z.number(),
                 }),
               ),
               /** 這次會略過的學生（期 run：續課異動處理中） */

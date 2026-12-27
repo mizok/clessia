@@ -864,6 +864,103 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
   };
 
+  /** 班級「計費設定」改計費方式：先試算、照看到的存 */
+  const changeBilling = async (id: string, mode: 'period' | 'monthly') => {
+    const body = {
+      billingMode: mode,
+      feeTemplateId: mode === 'period' ? fx.fee : fx.monthly,
+      agreedAmount: null,
+      adjustmentNote: null,
+      sessionCount: null,
+    };
+    const seen = await send(`/api/enrollments/${id}/billing/preview`, body);
+    expect(seen.status, JSON.stringify(seen.body)).toBe(200);
+    const { reissue, from } = seen.body.data;
+    const res = await app.request(
+      `/api/enrollments/${id}/billing`,
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...body, expected: { reissue, from } }),
+      },
+      env,
+    );
+    expect(res.status, await res.clone().text()).toBe(200);
+  };
+  const banner = async (klass: string) =>
+    (await send(`/api/classes/${klass}`)).body.data.periodMoveCount;
+  const runLine = async (body: object = { billingPeriodId: fx.next }) => {
+    const res = await send('/api/billing-runs/preview', body);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.periodMoves.map(
+      (m: { enrollments: number; billingChanged: number; leaving: number }) => [
+        m.enrollments,
+        m.billingChanged,
+        m.leaving,
+      ],
+    );
+  };
+
+  it('改過計費方式的：算進橫幅、不能直接改；改回原本的、全額退費、作廢，做完都不再列', async () => {
+    const { klass, ids } = await delayed(3);
+    const [back, refunded, voided] = ids as [string, string, string];
+    await pay(refunded, 6000);
+    for (const id of ids) await changeBilling(id, 'monthly');
+    const rows = await moves(klass);
+    expect(rows.map((m) => m.blocked)).toEqual(Array(3).fill('BILLING_CHANGED'));
+    expect((await confirm(rows)).status).toBe(409);
+    expect(await banner(klass)).toBe(3);
+    // 現在是月繳：開課那個月的帳要寫；期繳那次本來就不開他們，不寫
+    const monthRun = { periodMonth: OPENS.slice(0, 7) };
+    expect(await runLine(monthRun)).toEqual([[0, 3, 0]]);
+    expect(await runLine()).toEqual([]);
+
+    // 改回原本的：可以改期了
+    await changeBilling(back, 'period');
+    const again = (await moves(klass)).filter((m) => !m.blocked);
+    expect(again).toEqual([
+      expect.objectContaining({
+        enrollmentId: back,
+        to: expect.objectContaining({ label: '下期' }),
+      }),
+    ]);
+    expect(await runLine(monthRun)).toEqual([[0, 2, 0]]);
+    expect(await runLine()).toEqual([[1, 0, 0]]);
+    expect((await confirm(again)).status).toBe(200);
+    expect(await banner(klass)).toBe(2);
+
+    const [paid] = await tuition(refunded);
+    const refund = await send(`/api/invoices/${paid!.invoice}/refunds`, {
+      reason: 'sessions',
+      method: 'cash',
+      note: '改月繳',
+      amount: 6000,
+      expected: { total: 6000, netPaid: 6000 },
+    });
+    expect(refund.status, JSON.stringify(refund.body)).toBe(201);
+    expect(await banner(klass)).toBe(1);
+
+    const [open] = await tuition(voided);
+    const res = await send(`/api/invoices/${open!.invoice}/void`, { reason: '改月繳' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await banner(klass)).toBe(0);
+    expect(await moves(klass)).toEqual([]);
+    expect(await runLine(monthRun)).toEqual([]);
+  });
+
+  it('開課前就離開的：不算進橫幅與「先不開」的人數，視窗照列、帳照跳過；同時改過計費方式也一樣', async () => {
+    const { klass, ids } = await delayed(2);
+    await q('update enrollments set effective_to = $2 where id = any($1)', [ids, day(24)]);
+    await q("update enrollments set billing_mode = 'monthly' where id = $1", [ids[1]]);
+    expect((await moves(klass)).map((m) => m.blocked)).toEqual(
+      Array(2).fill('LEAVES_BEFORE_OPENING'),
+    );
+    expect(await banner(klass)).toBe(0);
+    expect(await runLine()).toEqual([[0, 0, 1]]);
+    await bill(fx.next);
+    expect(await periodsOf(ids[0]!)).toEqual([['這期', 6000]]);
+  });
+
   it('停權、待繳費的也列；帳單作廢的不列', async () => {
     const { klass, ids } = await delayed(3);
     await q("update enrollments set status = 'suspended' where id = $1", [ids[0]]);
@@ -881,18 +978,6 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect(await periodsOf(id)).toEqual([['下期', 6000]]);
     await delay(klass, day(5));
     expect(await moves(klass)).toEqual([]);
-  });
-
-  it('計費方式：已經改了、或排定之後改，各自都擋', async () => {
-    const { klass, ids } = await delayed(3);
-    await q("update enrollments set billing_mode = 'monthly' where id = $1", [ids[0]]);
-    await q('update enrollments set billing_from = $2 where id = $1', [ids[1], day(21)]);
-    const rows = await moves(klass);
-    expect(Object.fromEntries(rows.map((m) => [m.enrollmentId, m.blocked]))).toEqual({
-      [ids[0]!]: 'BILLING_CHANGED',
-      [ids[1]!]: 'BILLING_CHANGED',
-      [ids[2]!]: null,
-    });
   });
 
   it('排定退班在開課以前：擋；最後一天剛好是開課日：能改', async () => {

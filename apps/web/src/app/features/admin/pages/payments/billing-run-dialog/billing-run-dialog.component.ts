@@ -417,9 +417,15 @@ export class BillingRunDialogComponent {
   }
 
   /** #3529：班延期、學費還掛在原本那期的，這次先不開（開了會收兩次） */
-  protected periodMoveLine(cls: BillingRunPreview['periodMoves'][number]): string {
+  protected periodMoveLines(cls: BillingRunPreview['periodMoves'][number]): string[] {
     const [, m, d] = cls.opensOn.split('-');
-    return `${cls.className} 改到 ${Number(m)}/${Number(d)} 開課，${cls.enrollments} 位的學費先前開過了，還掛在舊的那期。先不開，免得收兩次；改到這期之後就不用再開`;
+    return [
+      cls.enrollments > 0 &&
+        `${cls.className} 改到 ${Number(m)}/${Number(d)} 開課，${cls.enrollments} 位的學費先前開過了，還掛在舊的那期。先不開，免得收兩次；改到這期之後就不用再開`,
+      cls.billingChanged > 0 &&
+        `${cls.className} 有 ${cls.billingChanged} 位改過計費方式，舊的那期學費要先處理。處理好之前，先不開他們的學費`,
+      cls.leaving > 0 && `${cls.className} 有 ${cls.leaving} 位開課前就會離開，這次不開他們的學費`,
+    ].filter((line) => line !== false);
   }
 
   protected openPeriodMoves(classId: string, choice: Choice): void {

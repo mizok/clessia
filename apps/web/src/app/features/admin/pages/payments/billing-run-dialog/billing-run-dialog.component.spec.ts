@@ -521,7 +521,14 @@ describe('BillingRunDialogComponent', () => {
         students: 1,
         tuitionEnrollments: 1,
         periodMoves: [
-          { classId: 'k1', className: '數學班', opensOn: '2026-11-05', enrollments: 2 },
+          {
+            classId: 'k1',
+            className: '數學班',
+            opensOn: '2026-11-05',
+            enrollments: 2,
+            billingChanged: 0,
+            leaving: 0,
+          },
         ],
       }),
     });
@@ -543,6 +550,28 @@ describe('BillingRunDialogComponent', () => {
     handle();
     expect(open.mock.lastCall![1]).toMatchObject({ data: { classId: 'k1' } });
     expect(previewFn).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it('改過計費方式的寫要先處理、有鈕；開課前就離開的只寫這次不開、沒有鈕（#3529）', async () => {
+    const cls = { classId: 'k1', className: '數學班', opensOn: '2026-11-05', enrollments: 0 };
+    const show = async (billingChanged: number, leaving: number) => {
+      TestBed.resetTestingModule();
+      await create({
+        '2026-11': preview({ students: 1, periodMoves: [{ ...cls, billingChanged, leaving }] }),
+      });
+      const box = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="run-period-moves"]',
+      )!;
+      return {
+        lines: [...box.querySelectorAll('p')].map((p) => p.textContent!.trim()),
+        button: box.querySelector('button') !== null,
+      };
+    };
+    const changed =
+      '數學班 有 1 位改過計費方式，舊的那期學費要先處理。處理好之前，先不開他們的學費';
+    const leaves = '數學班 有 2 位開課前就會離開，這次不開他們的學費';
+    expect(await show(1, 2)).toEqual({ lines: [changed, leaves], button: true });
+    expect(await show(0, 2)).toEqual({ lines: [leaves], button: false });
   });
 
   it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {

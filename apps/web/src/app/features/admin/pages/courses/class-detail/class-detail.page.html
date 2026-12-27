@@ -148,10 +148,10 @@
         <i class="pi pi-calendar shrink-0 text-lg" aria-hidden="true"></i>
         <p class="m-0 min-w-0 flex-1 leading-normal">
           @if (canManageFinance) {
-            這班的開課日改了，有 {{ c.periodMoveCount }} 位已經開好的學費要改到新的那期
+            這班的開課日改了，有 {{ c.periodMoveCount }} 位已經開好的學費要處理
           } @else {
             這班的開課日改了，有
-            {{ c.periodMoveCount }} 位的學費要改期，請有財務管理權限的人處理
+            {{ c.periodMoveCount }} 位已經開好的學費還沒處理，請有財務管理權限的人處理
           }
         </p>
         @if (canManageFinance) {
