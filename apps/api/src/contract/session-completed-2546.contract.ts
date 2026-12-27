@@ -388,8 +388,8 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       ['sessions 批次', () => '/api/sessions/batch-uncancel'],
       ['classes 批次', () => `/api/classes/${fx.klass}/sessions/batch-uncancel`],
     ])('%s：原本那堂已有別的補課，只把這堂列為衝突，同批其他照復', async (_name, path) => {
-      const makeup = async (target: string, state: string) => {
-        const { sessionId } = await mk({ status: state });
+      const makeup = async (target: string, state: string, date?: string) => {
+        const { sessionId } = await mk({ status: state, date });
         await q('update sessions set makeup_for_session_id = $2 where id = $1', [
           sessionId,
           target,
@@ -419,9 +419,10 @@ run('#2546 課堂點名提交與狀態遷移', () => {
       });
       expect([await status(old), await status(plain)]).toEqual(['cancelled', 'scheduled']);
 
-      // 兩堂都停著、一起復：早的那堂復，晚的列為衝突
+      // 兩堂都停著、一起復：早的那堂復，晚的列為衝突。日期晚的先建，才分得出是照日期、不是照建立順序
       const other = (await mk({ status: 'cancelled' })).sessionId;
-      const [first, second] = [await makeup(other, 'cancelled'), await makeup(other, 'cancelled')];
+      const second = await makeup(other, 'cancelled', addDaysToDateString('2027-06-01', seq));
+      const first = await makeup(other, 'cancelled', addDaysToDateString('2027-05-01', seq));
       expect(await uncancel([second, first])).toMatchObject({
         status: 200,
         body: { updated: 1, conflicts: [{ sessionId: second, conflictingSessionId: first }] },
