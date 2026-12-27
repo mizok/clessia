@@ -22,18 +22,36 @@
   }
 
   <section class="flex flex-col gap-1">
-    <label class="text-md font-semibold text-zinc-700" for="withdraw-last-day">最後上課日</label>
-    <input
-      id="withdraw-last-day"
-      type="date"
-      class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-48"
-      aria-describedby="withdraw-last-day-hint"
-      [min]="plan().minDay"
-      [attr.max]="mode() === 'transfer' ? plan().today : plan().maxDay"
-      [ngModel]="lastDay()"
-      (ngModelChange)="lastDay.set($event)"
-      [attr.aria-invalid]="dayError() ? true : null"
-    />
+    @if (plan().startDay) {
+      <div class="mb-1 flex flex-wrap gap-2" role="radiogroup" aria-label="要不要上課">
+        @for (opt of startOptions(); track opt.value) {
+          <label [class]="pillClass">
+            <input
+              type="radio"
+              name="withdraw-no-class"
+              class="m-0 accent-zinc-900"
+              [value]="opt.value"
+              [checked]="noClass() === opt.value"
+              (change)="noClass.set(opt.value)"
+            />{{ opt.label }}
+          </label>
+        }
+      </div>
+    }
+    @if (!noClass()) {
+      <label class="text-md font-semibold text-zinc-700" for="withdraw-last-day">最後上課日</label>
+      <input
+        id="withdraw-last-day"
+        type="date"
+        class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-48"
+        aria-describedby="withdraw-last-day-hint"
+        [min]="plan().minDay"
+        [attr.max]="mode() === 'transfer' ? plan().today : plan().maxDay"
+        [ngModel]="lastDay()"
+        (ngModelChange)="lastDay.set($event)"
+        [attr.aria-invalid]="dayError() ? true : null"
+      />
+    }
     <p
       id="withdraw-last-day-hint"
       class="m-0 text-sm"
