@@ -309,6 +309,7 @@ export function fakeBillingPool(opts: {
             first_original: null,
             cancelled_at: null,
             class_end_date: null,
+            class_end_cancelled: null,
             makeup_id: null,
             makeup_date: null,
             makeup_start: null,

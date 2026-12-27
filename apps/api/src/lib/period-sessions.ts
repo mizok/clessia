@@ -44,10 +44,25 @@ interface Row {
   first_original: string | null;
   cancelled_at: string | null;
   class_end_date: string | null;
+  class_end_cancelled: boolean;
   makeup_id: string | null;
   makeup_date: string | null;
   makeup_start: string | null;
 }
+
+/**
+ * 這堂是哪一次收班取消的（SQL，`s`＝sessions；回 `class_end_runs.id`，不是收班取消＝null）。
+ * 收班時補建的看 `class_end_run_id`（沒有課務異動紀錄；復課時觸發器清掉）；其餘看最近一次停課是不是收班那批，
+ * 不用日期猜（反方席 12-26，原 #3469）。要比班級：批次停用好幾班會共用一個 batch_id（n1、n2 12-26）。n1 #3469、n7 #3471 用同一份
+ */
+export const CLASS_END_RUN_ID_SQL = `case when s.status = 'cancelled' then coalesce(s.class_end_run_id, (
+  select r.id
+    from (select sc.org_id, sc.batch_id from public.schedule_changes sc
+           where sc.session_id = s.id and sc.change_type = 'cancellation'
+           order by sc.created_at desc, sc.id desc limit 1) latest
+    join public.class_end_runs r on r.org_id = latest.org_id and r.class_id = s.class_id
+                                and r.batch_id = latest.batch_id
+   limit 1)) end`;
 
 /** 一班一期一份（多班一次撈，回 classId → 那班的堂，依原本日期排） */
 export async function periodSessions(
@@ -70,8 +85,10 @@ export async function periodSessions(
             case when s.status = 'cancelled' then coalesce(
               (select max(sc.created_at) from public.schedule_changes sc
                 where sc.session_id = s.id and sc.change_type = 'cancellation'),
+              case when s.class_end_run_id is not null then s.created_at end,
               s.updated_at) end as cancelled_at,
             c.end_date::text as class_end_date,
+            (${CLASS_END_RUN_ID_SQL}) is not null as class_end_cancelled,
             m.id as makeup_id, m.session_date::text as makeup_date,
             to_char(m.start_time, 'HH24:MI') as makeup_start
        from public.sessions s
@@ -125,9 +142,8 @@ function toPeriodSession(r: Row, originalDate: string): PeriodSession {
         takenSessionId: r.makeup_id,
       };
     }
-    // 收班先改結束日再取消（#3459），所以結束日之後的停課就是收班取消的。
-    // ponytail: 先用日期判；重開過的班要用 class_end_runs 的 batch_id 精確認（n1 #3469 補）
-    const classEnded = r.class_end_date !== null && originalDate > r.class_end_date;
+    // 收班取消＝那堂最近一次取消是收班那批（不看日期：調過課的兩邊都會猜錯）
+    const classEnded = r.class_end_cancelled;
     return {
       ...base,
       actualDate: null,
@@ -229,9 +245,14 @@ export function payableSessions(
     // （1/27 停課、1/11 補完、1/13 退班 → 上過了要收；補在 2/3、1/31 退班 → 沒上到不收。計畫席 12-26）
     // ponytail: 補課已過還要在名單上才算上到（n6 #3471 補 attendee_ids 條件）
     if (actual < from) return { ...s, payable: false };
-    const madeUp = beforeClassEnd
-      ? s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime)
-      : (to === null || s.originalDate <= to) && !cutOnLastDay(actual, s.startTime);
+    // 補課實際那天在最後上課日以前＝上過了，一律收；讀到班結束的另外照原本那天收（補在結束後也不算沒上到）。
+    // 班結束日提前到補課之後、原本那天之前的，不因此漏收（1/27 停、1/11 補，班改 1/20 結束；計畫席 12-26，reviewer3）
+    const tookMakeup = s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime);
+    const madeUp =
+      tookMakeup ||
+      (!beforeClassEnd &&
+        (to === null || s.originalDate <= to) &&
+        !cutOnLastDay(actual, s.startTime));
     return { ...s, payable: madeUp };
   });
 }
