@@ -5,7 +5,7 @@ import { withTx } from './pg-tx';
 import { closeRequestsOnEnd } from './record-payment';
 import { cancelWaiversOnVoid } from './session-waivers';
 import { addDaysToDateString } from './taipei-date';
-import { cancelMeals, readMeals } from './withdraw-settlement';
+import { cancelMeals, mealsAfterLeaving } from './withdraw-settlement';
 
 /** 擋的原因：收過錢（含已退）／家長回報已轉帳還沒對帳／這次報名來上過課／拿掉這班後帳單會變負數 */
 export type RemovalBlock = 'paid' | 'reported' | 'attended' | 'adjustment';
@@ -19,14 +19,20 @@ export interface RemovalInvoice {
   readonly amount: number;
 }
 
-/** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的由行政決定 */
+/** 移除後那天就沒有課的餐（#3494）：今天的由行政決定；之後的一起取消，別校還有課的留著（#3468） */
 export interface RemovalMeal {
   readonly date: string;
   readonly unitPrice: number;
   readonly today: boolean;
   /** 已經開進哪一張帳單；還沒開是 null */
   readonly invoiceId: string | null;
+  /** 這校沒課了、那天還有課的別校 */
+  readonly campusNames: readonly string[];
 }
+
+/** 這次會不會取消。別校還有課的留著：可能是另外幫他訂的，留錯了還能到餐費頁取消，取消錯了學生沒便當 */
+export const cancelsMeal = (m: RemovalMeal, cancelToday: boolean): boolean =>
+  m.today ? cancelToday : m.campusNames.length === 0;
 
 export interface RemovalPlan {
   readonly blocked: RemovalBlock | null;
@@ -115,7 +121,7 @@ export async function removalMeals(
   const enrollment = rows[0] as { student_id: string } | undefined;
   if (!enrollmentId || !enrollment) return [];
   // 最後上課日當成昨天：今天起這班的課都不算
-  const meals = await readMeals(
+  const meals = await mealsAfterLeaving(
     db,
     { orgId, enrollmentId, today, alsoLeaving },
     enrollment,
@@ -190,7 +196,7 @@ export async function planRemoval(
                      where mine.invoice_id = i.id
                        and (mine.enrollment_id = $2::uuid or mine.id in (select id from off)))
       order by i.issued_at, i.id`,
-    [...ids, meals.filter((m) => cancelTodayMeal || !m.today).map((m) => m.date)],
+    [...ids, meals.filter((m) => cancelsMeal(m, cancelTodayMeal)).map((m) => m.date)],
   );
   const { invoices, negative } = planInvoices(items.rows as ItemRow[], enrollmentId);
   return {
@@ -316,7 +322,9 @@ export async function removeEnrollmentInTx(
     db,
     {
       orgId,
-      cancelMeals: plan.meals.filter((m) => cancelTodayMeal || !m.today).map((m) => m.date),
+      cancelMeals: plan.meals
+        .filter((m) => cancelsMeal(m, cancelTodayMeal ?? false))
+        .map((m) => m.date),
     },
     locked.rows[0]!.student_id,
   );
