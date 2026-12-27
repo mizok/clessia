@@ -416,6 +416,26 @@ run('恢復停權（#3455）', () => {
     expect(await pauses(e)).toMatchObject([{ resolution: 'refund' }]);
   });
 
+  it('沒有停權起訖紀錄（觸發器上線前就停權的）：不列堂、不問少收，照樣恢復，沒開的這期收整期', async () => {
+    const { e } = await setup();
+    const inv = await bill(e, fx.p1);
+    await suspend(e);
+    await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
+    expect(await preview(e)).toMatchObject({
+      invoices: [],
+      newInvoices: [{ title: '第二期學費', amount: 3000, uncounted: false }],
+      cancelledMeals: 0,
+    });
+    expect(await resume(e, [], 3000, null)).toMatchObject({
+      status: 200,
+      body: { data: { refundable: 0 } },
+    });
+    expect(await statusOf(e)).toBe('active');
+    expect(await total(inv)).toBe(3000);
+    expect((await billsIn(e, fx.p2)).map((i) => i.total)).toEqual([3000]);
+    expect([await pauses(e), await waivers(e)]).toEqual([[], []]);
+  });
+
   describe('擋下來的什麼都不寫', () => {
     const ready = async (opts: Parameters<typeof bill>[2] = {}) => {
       const made = await onlyFirst();
