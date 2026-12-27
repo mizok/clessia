@@ -26,6 +26,18 @@ export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'ad
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
+/** 待退清單的一列（#3477 PR2）：沒作廢、已繳比應繳多、還沒退也沒決定不退 */
+export interface OverpaidRow {
+  invoiceId: string;
+  invoiceNo: string | null;
+  studentId: string;
+  studentName: string;
+  classNames: string[];
+  total: number;
+  netPaid: number;
+  overpaid: number;
+}
+
 /** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
 export interface RefundResult {
   readonly data: Invoice;
@@ -400,7 +412,9 @@ export type RefundReason =
   | 'item'
   | 'mistake'
   | 'transfer'
-  | 'withdrawal_settle';
+  | 'withdrawal_settle'
+  /** 決定不退多繳的（#3477 PR2）：amount＝當時多繳的金額，不是退出去的錢 */
+  | 'keep_overpaid';
 
 export interface RefundRequest {
   reason: RefundReason;
@@ -663,6 +677,23 @@ export class InvoicesService {
   }
 
   /** 家長回報已轉帳、等確認的未繳清帳單張數（R5-7 待處理列）：同一支列表，只取 `meta.total` */
+  /** 待退清單；待辦列的數字就是這支的筆數（同一支查詢） */
+  overpaidQueue(campusId?: string): Observable<OverpaidRow[]> {
+    return this.http
+      .get<{ data: OverpaidRow[] }>(`${this.endpoint}/overpaid-queue`, {
+        params: campusId ? { campusId } : {},
+      })
+      .pipe(map((res) => res.data));
+  }
+
+  /** 多繳的決定不退：409 `STALE`＝帳單剛被改過 */
+  keepOverpaid(
+    id: string,
+    input: { note: string; expected: { total: number; netPaid: number } },
+  ): Observable<{ actionId: string }> {
+    return this.http.post<{ actionId: string }>(`${this.endpoint}/${id}/keep-overpaid`, input);
+  }
+
   countReported(campusId?: string): Observable<number> {
     return this.list({ reported: true, campusId, pageSize: 1 }).pipe(map((res) => res.meta.total));
   }
