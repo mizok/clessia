@@ -2,15 +2,17 @@ import { provideRouter } from '@angular/router';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from '@core/auth.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
-import { FeeTemplatesService } from '@core/fee-templates.service';
+import { FeeTemplatesService, type FeeTemplate } from '@core/fee-templates.service';
 import { ParentRequestsService, type ParentRequest } from '@core/parent-requests.service';
 import { SystemClockService } from '@core/system-clock.service';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { ApproveRequestDialogComponent } from './approve-request-dialog.component';
 
 const SRC_TEXT = '依設定：按堂數折算（算不出堂數時按天數）';
@@ -521,6 +523,36 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     c.setMode('session_pack');
     expect(optionIds()).toEqual(['s1']);
     expect(c.templateId()).toBe('s1');
+  });
+
+  // #3533：直接用 p-select 掛在原生 dialog 上，手機的選單會開到畫面外、點不到
+  it('價目表走共用欄位，選單掛在外面給的 dialog 上；選了就回寫', async () => {
+    const { fixture, c, render } = await setup();
+    const dialog = document.createElement('dialog');
+    fixture.componentRef.setInput('appendTo', dialog);
+    c.setMode('monthly');
+    await render();
+    const field = fixture.debugElement.query(By.directive(SelectFieldComponent))
+      .componentInstance as SelectFieldComponent<string>;
+
+    expect(field.label()).toBe('價目表');
+    expect(field.appendTo()).toBe(dialog);
+    const last = field.options().at(-1)!.value;
+    field.value.set(last);
+    expect(c.templateId()).toBe(last);
+  });
+
+  it('選的計費模式沒有啟用中的價目表：欄位下寫出來；有就不寫', async () => {
+    const { c, el, render } = await setup();
+    c.setMode('monthly');
+    await render();
+    expect(el.querySelector('[data-testid="no-templates"]')).toBeNull();
+
+    c.templates.set(c.templates().filter((t: FeeTemplate) => t.billingMode !== 'monthly'));
+    await render();
+    expect(el.querySelector('[data-testid="no-templates"]')?.textContent?.trim()).toBe(
+      '沒有啟用中的月繳價目表',
+    );
   });
 
   it('期繳還沒選方案：不試算、不報期還沒建（期要看方案的期制才知道）', async () => {
