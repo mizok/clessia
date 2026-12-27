@@ -259,6 +259,8 @@ describe('通知偏好', () => {
         { kind: 'enrollment_completed', enabled: true },
         { kind: 'payment_confirmed', enabled: true },
         { kind: 'payment_dismissed', enabled: true },
+        { kind: 'refund_recorded', enabled: true },
+        { kind: 'refund_revoked', enabled: true },
         { kind: 'class_ending', enabled: true },
       ],
     });

@@ -130,7 +130,7 @@
   @if (mealRows().length > 0) {
     <section class="flex flex-col gap-1">
       <h3 class="m-0 text-md font-semibold text-zinc-700">取消這些天的餐</h3>
-      <p class="m-0 text-sm text-zinc-600">這幾天沒有別的課了。不勾的照送照收。</p>
+      <p class="m-0 text-sm text-zinc-600">這幾天在這間分校沒有別的課了。不勾的照送照收。</p>
       <app-meal-cancel-list
         [meals]="mealRows()"
         [today]="plan().today"
@@ -142,6 +142,13 @@
   @if (laterMeals() > 0) {
     <p class="m-0 text-sm text-zinc-600">
       另外有 {{ laterMeals() }} 天的餐已經開進帳單，先不動，算帳時再取消。
+    </p>
+  }
+
+  @if (plan().unbilledMeals.count > 0) {
+    <p class="m-0 text-sm text-zinc-600">
+      另有 {{ plan().unbilledMeals.count }} 餐
+      {{ money(plan().unbilledMeals.amount) }}還沒開帳，照收。
     </p>
   }
 

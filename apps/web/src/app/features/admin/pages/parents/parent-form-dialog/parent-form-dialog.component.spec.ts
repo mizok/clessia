@@ -14,7 +14,6 @@ import { AuthService } from '@core/auth.service';
 import { SchoolsService } from '@core/schools.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { ParentFormDialogComponent } from './parent-form-dialog.component';
 
@@ -54,7 +53,6 @@ describe('ParentFormDialogComponent', () => {
         // 報名類轉入的方案欄（#2899）；方案欄自己的行為在它的 spec
         { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
         { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
-        { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
         { provide: EnrollmentsService, useValue: { prorationPreview: () => of(null) } },
       ],
     }).compileComponents();

@@ -11,6 +11,7 @@ import {
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
   type EnrollmentRangeRow,
+  type SessionSlot,
 } from '../../lib/session-roster';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
@@ -104,9 +105,9 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
       isEnrolledStatus(row['status'], (row['effective_to'] as string | null) ?? null),
     )
     .map((row) => row as unknown as EnrollmentRangeRow & { class_id: string });
-  const enrolledOn = (classId: string, date: string, startTime: string | null) =>
+  const enrolledOn = (classId: string, date: string, slot: SessionSlot) =>
     enrollments.some(
-      (e) => e.class_id === classId && isEnrolledOn(toEnrollmentRange(e), date, startTime),
+      (e) => e.class_id === classId && isEnrolledOn(toEnrollmentRange(e), date, slot),
     );
 
   const sessionResult =
@@ -124,7 +125,10 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
     const date = s['session_date'] as string;
     return (
       !isCancelledSession(s as never) &&
-      enrolledOn(s['class_id'] as string, date, (s['start_time'] as string | null) ?? null) &&
+      enrolledOn(s['class_id'] as string, date, {
+        startTime: (s['start_time'] as string | null) ?? null,
+        endTime: (s['end_time'] as string | null) ?? null,
+      }) &&
       leaveCoversSession(window, {
         sessionId: s['id'] as string,
         date,
@@ -264,6 +268,7 @@ app.openapi(
           id: s['event_id'] as string,
           event_date: s['session_date'] as string,
           start_time: (s['start_time'] as string | null) ?? null,
+          end_time: (s['end_time'] as string | null) ?? null,
           sessions: {
             id: s['id'] as string,
             class_id: s['class_id'] as string,
