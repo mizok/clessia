@@ -661,6 +661,8 @@ describe('ScoreEntryComponent', () => {
       expect(byName('王小明').status).toBe('absent');
       expect(byName('陳跨班').status).toBe('absent');
       expect(byName('李小華').status).toBe('pending');
+      // 送出只會帶能改那班的兩位
+      expect(editor.dirtyCount()).toBe(2);
     });
 
     // 審核席 E7：老師沒有班級頁可連——單班考試不查班級（/api/classes 只給管理員），班名不是連結

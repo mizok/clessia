@@ -148,6 +148,14 @@ export class StudentsPage implements TabLifecycle {
     () => new Set(this.students().flatMap((s) => runningClasses(s).map((k) => k.id))).size,
   );
 
+  /** 已結束、還列著的班數：數字句沒算它們，提示行要說一聲（#3527 看圖驗收） */
+  protected readonly endedClassCount = computed(
+    () =>
+      new Set(
+        this.students().flatMap((s) => (s.classes ?? []).filter((k) => k.endedOn).map((k) => k.id)),
+      ).size,
+  );
+
   protected readonly filtered = computed(
     () => this.search().trim() !== '' || this.classFilter() !== null,
   );

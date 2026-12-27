@@ -68,7 +68,12 @@
           清除篩選
         </button>
       } @else {
-        <span>點名字看家長電話、最近到班與成績</span>
+        <span
+          >點名字看家長電話、最近到班與成績
+          @if (endedClassCount(); as n) {
+            ；已結束的 {{ n }} 個班列在最下面，不算在上面的數字裡
+          }
+        </span>
       }
     </p>
     @if (groups().length === 0) {
@@ -91,8 +96,8 @@
             @if (group.ended; as ended) {
               <!-- #3527：班結束後再列 30 天 -->
               <p class="m-0 mt-1 text-md text-zinc-700" data-part="ended">
-                <span class="font-semibold text-zinc-900">已結束（{{ ended.on }}）</span>
-                · {{ ended.until }} 後不再列出
+                <span class="font-semibold text-zinc-900">{{ ended.on }} 已結束</span>
+                · 名單列到 {{ ended.until }}
               </p>
             }
             <p class="m-0 mt-3 text-xl font-bold tracking-[-0.02em] tabular-nums">

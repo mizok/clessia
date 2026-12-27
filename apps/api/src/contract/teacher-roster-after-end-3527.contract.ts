@@ -85,6 +85,7 @@ run('班結束後老師再看 30 天（#3527）', () => {
     | 'd30susp'
     | 'd30suspNow'
     | 'd30resumed'
+    | 'd30last'
     | 'd30pend'
     | 'd31pend'
     | 'reopenLeft'
@@ -180,6 +181,8 @@ run('班結束後老師再看 30 天（#3527）', () => {
       ['d30suspNow', 'd30', 'suspended', null, null], // main 上停權的
       // 收班日訂在未來時停權（快照記停權），之後復學上到最後一天：現在在籍，照列（主審核席 #3542）
       ['d30resumed', 'd30', 'active', null, 'suspended'],
+      // 收班後最常見的樣子（提早收班、#3525 之後）：退班、上到班最後一天、快照在籍——列，班名帶 endedOn
+      ['d30last', 'd30', 'withdrawal', D30, 'active'],
       ['d30pend', 'd30', 'pending_payment', D30, 'pending_payment'], // 待繳費，30 天內列
       ['d31pend', 'd31', 'pending_payment', D31, null], // 待繳費，過了 30 天不列
       // 第一次收班（40 天前）沒勾回來：快照仍是「在籍、沒結束日」，他現在的結束日停在第一次收班
@@ -283,7 +286,7 @@ run('班結束後老師再看 30 天（#3527）', () => {
   it('名單：已結束的班帶 endedOn；上到最後一天的退班、待繳費列；自己先結束、停權、過期待繳費、重開沒勾回來不列', async () => {
     const rows = await roster();
     const ids = rows.map((r) => r.id);
-    for (const who of ['d30', 'd30pend', 'd30resumed', 'reopen', 'run'] as const)
+    for (const who of ['d30', 'd30pend', 'd30resumed', 'd30last', 'reopen', 'run'] as const)
       expect(ids).toContain(fx.student[who]);
     for (const who of [
       'd30early',
@@ -299,12 +302,16 @@ run('班結束後老師再看 30 天（#3527）', () => {
     expect(d30.classes).toEqual([
       expect.objectContaining({ id: fx.klass.d30, endedOn: shift(TODAY, -30) }),
     ]);
+    const last = rows.find((r) => r.id === fx.student.d30last)!;
+    expect(last.classes).toEqual([
+      expect.objectContaining({ id: fx.klass.d30, endedOn: shift(TODAY, -30) }),
+    ]);
     const running = rows.find((r) => r.id === fx.student.run)!;
     expect(running.classes![0]).not.toHaveProperty('endedOn');
   });
 
   it('學生詳情那道門跟名單同一個條件：詳情、到班格、家長聯絡紀錄', async () => {
-    for (const who of ['d30pend', 'd30resumed', 'reopen'] as const) {
+    for (const who of ['d30pend', 'd30resumed', 'd30last', 'reopen'] as const) {
       expect((await call(`/api/students/${fx.student[who]}`)).status).toBe(200);
     }
     for (const who of ['d30early', 'd30susp', 'reopenLeft', 'runLeft'] as const) {
@@ -402,7 +409,7 @@ run('班結束後老師再看 30 天（#3527）', () => {
     });
     const builderIds = viaBuilder.rows.map((r) => r['id']);
     // 其餘條件兩條路一致：上到最後一天的、待繳費列，自己先結束的、main 上停權的不列
-    for (const who of ['d30', 'd30pend', 'd30resumed'] as const) {
+    for (const who of ['d30', 'd30pend', 'd30resumed', 'd30last'] as const) {
       expect(builderIds).toContain(fx.student[who]);
     }
     for (const who of ['d30early', 'd30suspNow'] as const) {
