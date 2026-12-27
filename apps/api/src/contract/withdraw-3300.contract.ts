@@ -1648,6 +1648,36 @@ run('退班結算（#3300）', () => {
     ).toEqual([{ status: 'present' }]);
   });
 
+  it.each([1, 2])(
+    '收班時系統寫的 0 元還佔著之後 2 堂中的 %i 堂（班又重開）：少收照樣平均記到兩堂',
+    async (held) => {
+      const e = await enroll(fx.math, ago(45), 'active');
+      const id = await termBill(e, 3000);
+      await mark(fx.math, ago(12), 'present');
+      const later = [await mark(fx.math, ago(8), 'absent'), await mark(fx.math, ago(4), 'absent')];
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id)
+         select $1, $2, unnest($3::uuid[]), 'class_end', 0, $4`,
+        [ctx.orgId, e, later.slice(0, held), id],
+      );
+      expect((await quote(e, `?lastDay=${ago(11)}`)).data.invoices).toMatchObject([
+        { id, laterSessions: 2 },
+      ]);
+      expect(await settle(e, { lastDay: ago(11) }, { [id]: 1000 })).toMatchObject({
+        status: 200,
+        data: { due: 2000 },
+      });
+      const rows = await q<{ session_id: string }>(
+        `select session_id, source::text as source, amount from session_waivers where enrollment_id = $1`,
+        [e],
+      );
+      expect(rows).toHaveLength(2);
+      for (const session_id of later) {
+        expect(rows).toContainEqual({ session_id, source: 'withdrawal', amount: 500 });
+      }
+    },
+  );
+
   /** 今天的課跟現在幾點有關，直接給時間叫函式，不看機器的時鐘 */
   const planAt = async (enrollmentId: string, now: string, more: object = {}) => {
     const { planSettlement } = await import('../lib/withdraw-settlement');
