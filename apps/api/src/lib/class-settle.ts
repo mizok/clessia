@@ -165,7 +165,7 @@ function missedOf(
   enrollment: EnrollmentRow,
   item: ItemRow,
   cover: NonNullable<ReturnType<typeof itemCover>>,
-  end: string,
+  { end_date: end, early }: Pick<Candidate, 'end_date' | 'early'>,
 ): { readonly missed: PeriodSession[]; readonly taken: PeriodSession[] } {
   const original = new Map(sessions.map((s) => [s.sessionId, s]));
   const charged = payableSessions(
@@ -185,9 +185,14 @@ function missedOf(
     },
     cover.period,
   );
-  const missed = charged.filter((_, i) => !now[i]!.payable);
+  // 提早收的班，結束日以後又單獨復課的：`payableSessions` 對讀到班結束的人不看日期，這裡要自己看。
+  // 上到原本結束日、只是調到後面的照收，不算
+  const revived = (s: PeriodSession) =>
+    early && s.state !== 'cancelled' && dayOf(s) > end && s.originalDate <= cover.range.end;
+  const gone = charged.map((s, i) => !now[i]!.payable || revived(s));
+  const missed = charged.filter((_, i) => gone[i]);
   // 要付又停課的在停課清單，不是上到
-  const taken = charged.filter((s, i) => now[i]!.payable && s.state !== 'cancelled');
+  const taken = charged.filter((s, i) => !gone[i] && s.state !== 'cancelled');
   return { missed, taken };
 }
 
@@ -318,7 +323,7 @@ async function settleInvoices(
         ) ??
         [];
       counted.set(key, sessions);
-      const found = missedOf(sessions, enrollment, item, cover, row.end_date);
+      const found = missedOf(sessions, enrollment, item, cover, row);
       // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）
       const fresh = (list: readonly PeriodSession[]) =>
         list.filter((s) => !decided.has(s.sessionId) && !seen.has(s.sessionId));
@@ -352,6 +357,20 @@ async function settleInvoices(
     });
   }
   return out;
+}
+
+async function campusesOf(
+  db: Queryable,
+  orgId: string,
+  invoiceIds: readonly string[],
+): Promise<string[]> {
+  if (invoiceIds.length === 0) return [];
+  const { rows } = await db.query(
+    `select distinct campus_id from public.invoices
+      where org_id = $1::uuid and id = any($2::uuid[])`,
+    [orgId, [...invoiceIds]],
+  );
+  return (rows as Array<{ campus_id: string }>).map((r) => r.campus_id);
 }
 
 export async function classSettleList(
@@ -403,9 +422,17 @@ export async function classSettleList(
           ]
         : [],
     );
-    const campuses = [row.campus_id, ...invoices.map((i) => i.campusId)];
-    if (!campuses.some(inScope)) continue;
     const freshMeals = meals.filter((m) => !mealSeen.has(`${row.student_id}|${m.date}`));
+    const campuses = [
+      row.campus_id,
+      ...invoices.map((i) => i.campusId),
+      ...(await campusesOf(
+        db,
+        orgId,
+        freshMeals.map((m) => m.invoiceId),
+      )),
+    ];
+    if (!campuses.some(inScope)) continue;
     for (const m of freshMeals) mealSeen.add(`${row.student_id}|${m.date}`);
     if (!needsDecision && invoices.length === 0 && freshMeals.length === 0) continue;
     out.push({

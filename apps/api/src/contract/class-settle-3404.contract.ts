@@ -510,13 +510,44 @@ run('班結束後要處理的名單（#3404）', () => {
       );
     };
 
-    it('1/28 調到 2/20、班 2/10 提早收：1 月那張的這堂沒上到，要列', async () => {
-      const { klass, ids } = await january('跨月調課');
-      const kid = await enroll(klass);
-      await bill(kid, { paid: 3000 });
-      await move(ids.get('2026-01-28')!, '2026-01-28', '2026-02-20');
-      await endClass(klass, '2026-02-10', '2026-02-10');
-      expect(await missed(klass, kid, '2026-02-11')).toEqual(['2026-01-28']);
+    // 取自 reviewer3 的二讀探針
+    it.each([false, true])(
+      '1/28 調到 2/20、班 2/10 提早收：1 月那張的這堂沒上到，要列（2 月已開帳＝%s）',
+      async (feb) => {
+        const { klass, ids } = await january(`跨月調課 ${feb}`);
+        await session(klass, '2026-02-04');
+        await session(klass, '2026-02-18');
+        const kid = await enroll(klass);
+        await bill(kid, { paid: 3000 });
+        if (feb) await bill(kid, { months: ['2026-02-01'], paid: 3000 });
+        await move(ids.get('2026-01-28')!, '2026-01-28', '2026-02-20');
+        await endClass(klass, '2026-02-10', '2026-02-10');
+        expect(await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] })).toEqual([]);
+        expect(await missed(klass, kid, '2026-02-11')).toEqual(
+          feb ? ['2026-01-28', '2026-02-18'] : ['2026-01-28'],
+        );
+      },
+    );
+
+    it('提早收班、沒延長，1/19 單獨復課：他已經不在那堂，照列；收班後才開的帳沒收那堂，不列', async () => {
+      const { klass, ids } = await january('單獨復課');
+      const before = await enroll(klass);
+      const after = await enroll(klass);
+      await bill(before, { paid: 3000 });
+      await endClass(klass);
+      await bill(after, { paid: 1500, amount: 1500, at: 'now' });
+      const res = await app.request(
+        `/api/classes/${klass}/sessions/batch-uncancel`,
+        {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionIds: [ids.get('2026-01-19')] }),
+        },
+        env,
+      );
+      expect(await res.json()).toMatchObject({ updated: 1 });
+      expect(await missed(klass, before)).toEqual(GONE);
+      expect(await row(klass, after)).toBeUndefined();
     });
 
     it('上到結束日的班，調到結束日以後的課照收：繳清、沒繳都不算沒上到', async () => {
@@ -711,6 +742,32 @@ run('班結束後要處理的名單（#3404）', () => {
       expect(await flag([fx.campus])).toEqual([true]);
       expect(await flag([fx.other])).toEqual([true]);
       expect(await flag([])).toEqual([]);
+    });
+
+    it('只剩餐要退、餐的帳單在分校：兩校都看得到，只看得到一邊的標另一校', async () => {
+      const { klass } = await january('餐在分校');
+      const kid = await enroll(klass);
+      const inv = await one(
+        `insert into invoices (org_id, campus_id, student_id, issued_at)
+         values ($1, $2, $3, '2026-01-01')`,
+        [ctx.orgId, fx.other, kid.student],
+      );
+      const item = await one(
+        "insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 100)",
+        [inv],
+      );
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, campus_id, ordered, chargeable,
+                                   unit_price, invoice_item_id)
+         values ($1, $2, '2026-01-21', $3, true, true, 100, $4)`,
+        [ctx.orgId, kid.student, fx.campus, item],
+      );
+      await endClass(klass);
+      const flag = async (scope: string[]) =>
+        (await list(klass, TODAY, scope)).map((r) => r.otherCampus);
+      expect(await flag([fx.campus, fx.other])).toEqual([false]);
+      expect(await flag([fx.campus])).toEqual([true]);
+      expect(await flag([fx.other])).toEqual([true]);
     });
 
     it('路由：財務看得到、可以只看一班；沒有財務權限 403', async () => {
