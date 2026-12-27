@@ -36,6 +36,7 @@ import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.com
 import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
 import { TabReuseStrategy, type TabLifecycle } from '@core/tab-reuse.strategy';
 import { motionMs } from '@shared/utils/motion.util';
+import { onPathChange } from '@shared/utils/on-path-change.util';
 import { cancelLeave, leaveOverlay } from '@shared/utils/overlay-enter.util';
 import {
   ParentIdentityDialogComponent,
@@ -116,6 +117,7 @@ export class ShellLayoutComponent {
         this.closeDrawer();
       });
     });
+    onPathChange(() => this.scrollToTop());
     // 「更多」要不要列「開始使用」看建置進度：切到管理員、還不知道進度時讀一次（讀失敗就不列，不重試）
     effect(() => {
       if (this.auth.activeRole() !== 'admin' || untracked(this.setup.complete) !== null) return;
@@ -229,7 +231,7 @@ export class ShellLayoutComponent {
 
   /**
    * 底部列分頁常駐（#3192，`TabReuseStrategy`）：頁面被收進快取／接回時，outlet 發 `(detach)`／`(attach)`，一次導航恰一次。
-   * 捲動位置在這裡記與還原（main 是共用的捲動容器）；接回時呼叫頁面的 `onTabResume()` 靜默重抓。
+   * 離開時記下 main 捲到哪（共用的捲動容器）；接回時不還原，換頁一律從最上面（`scrollToTop`）。接回時呼叫頁面的 `onTabResume()` 靜默重抓。
    * 跟手預覽滑完才導航，新頁接進 outlet 的這一拍收掉預覽層（`(activate)` 是沒快取、新建的那種）。
    */
   protected onTabDetach(page: unknown): void {
@@ -240,12 +242,22 @@ export class ShellLayoutComponent {
 
   protected onTabAttach(page: unknown): void {
     this.tabSwipe()?.settle();
-    this.content().nativeElement.scrollTop = this.tabs.scrollOf(page as object);
     (page as Partial<TabLifecycle>).onTabResume?.();
   }
 
   protected onTabActivate(): void {
     this.tabSwipe()?.settle();
+  }
+
+  /**
+   * 換頁從最上面開始（#3551，取代 #3192 的「回到分頁：捲動位置保留」）。陰影與記下的位置一起歸零，
+   * 不等 scroll 事件（晚一拍陰影才消失）。
+   * 「按返回要不要回到原位」等擁有者決定：要的話在這裡改用 `tabs.scrollOf()`
+   */
+  private scrollToTop(): void {
+    this.content().nativeElement.scrollTop = 0;
+    this.scrolled.set(false);
+    this.lastScrollTop = 0;
   }
 
   /** main 最後捲到哪（每次 scroll 記），給 `onTabDetach` 用 */

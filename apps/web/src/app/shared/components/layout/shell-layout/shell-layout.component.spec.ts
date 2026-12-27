@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { signal } from '@angular/core';
+import { Component, ElementRef, afterNextRender, inject, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -29,6 +29,21 @@ class MockResizeObserver {
   observe(): void {}
   unobserve(): void {}
   disconnect(): void {}
+}
+
+@Component({ selector: 'blank-page', template: '' })
+class BlankPage {}
+
+@Component({ selector: 'nested-page', imports: [RouterOutlet], template: '<router-outlet />' })
+class NestedPage {}
+
+/** 帶錨點的頁：畫好之後自己把 main 捲到那一段 */
+@Component({ selector: 'linked-page', template: '' })
+class LinkedPage {
+  constructor() {
+    const host = inject<ElementRef<HTMLElement>>(ElementRef);
+    afterNextRender(() => (host.nativeElement.closest('main')!.scrollTop = 250));
+  }
 }
 
 function stubAuth(roles: UserRole[], activeRole: UserRole | null) {
@@ -687,13 +702,13 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(page.onTabResume).not.toHaveBeenCalled();
     });
 
-    it('(attach)：收掉預覽層、還原捲動、呼叫 onTabResume 一次', async () => {
+    it('(attach)：收掉預覽層、不還原捲動（#3551 取代 #3192）、呼叫 onTabResume 一次', async () => {
       const { outlet, main, tabs, settle } = await wired();
       const page = { onTabResume: vi.fn() };
       tabs.rememberScroll(page, 260);
       outlet.attachEvents.emit(page);
       expect(settle).toHaveBeenCalledTimes(1);
-      expect(main.scrollTop).toBe(260);
+      expect(main.scrollTop).toBe(0);
       expect(page.onTabResume).toHaveBeenCalledTimes(1);
     });
 
@@ -701,6 +716,95 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const { outlet, settle } = await wired();
       outlet.activateEvents.emit({});
       expect(settle).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // #3551：網址路徑變了就從最上面；只改 query、# 不動
+  describe('換頁從最上面開始', () => {
+    async function routed() {
+      const ctx = await setup(['admin'], 'admin');
+      const router = TestBed.inject(Router);
+      router.resetConfig([
+        { path: 'admin/dashboard', component: BlankPage },
+        { path: 'admin/students/:id', component: BlankPage },
+        {
+          path: 'admin/settings',
+          component: NestedPage,
+          children: [
+            { path: 'general', component: BlankPage },
+            { path: 'campuses', component: BlankPage },
+          ],
+        },
+        { path: 'admin/linked', component: LinkedPage },
+        { path: 'admin/blocked', component: BlankPage, canActivate: [() => false] },
+      ]);
+      const main = ctx.el.querySelector<HTMLElement>('main')!;
+      const header = ctx.el.querySelector<HTMLElement>('header')!;
+      const go = async (url: string) => {
+        await router.navigateByUrl(url);
+        ctx.fixture.detectChanges();
+        await ctx.fixture.whenStable();
+      };
+      const scrollTo = (top: number) => {
+        main.scrollTop = top;
+        main.dispatchEvent(new Event('scroll'));
+        ctx.fixture.detectChanges();
+      };
+      return { ...ctx, main, header, go, scrollTo };
+    }
+
+    it.each([
+      ['換到別頁', '/admin/dashboard', '/admin/students/a'],
+      ['同一頁換人（同一個 instance）', '/admin/students/a', '/admin/students/b'],
+      ['系統設定裡互換（內層 outlet）', '/admin/settings/general', '/admin/settings/campuses'],
+    ])('%s：main 回到最上面', async (_, from, to) => {
+      const { main, go, scrollTo } = await routed();
+      await go(from);
+      scrollTo(400);
+      await go(to);
+      expect(main.scrollTop).toBe(0);
+    });
+
+    it.each([
+      ['query', '/admin/students/a?tab=scores'],
+      ['#', '/admin/students/a#changes'],
+    ])('只改 %s：不動', async (_, to) => {
+      const { main, go, scrollTo } = await routed();
+      await go('/admin/students/a');
+      scrollTo(400);
+      await go(to);
+      expect(main.scrollTop).toBe(400);
+    });
+
+    it('導航被擋下：原頁不動', async () => {
+      const { main, go, scrollTo } = await routed();
+      await go('/admin/dashboard');
+      scrollTo(400);
+      await go('/admin/blocked');
+      expect(main.scrollTop).toBe(400);
+    });
+
+    it('頂欄陰影跟著收掉，不等 scroll 事件；下一次記到的位置也是 0', async () => {
+      const { fixture, header, go, scrollTo } = await routed();
+      await go('/admin/dashboard');
+      scrollTo(400);
+      expect(header.hasAttribute('data-scrolled')).toBe(true);
+      await go('/admin/students/a');
+      expect(header.hasAttribute('data-scrolled')).toBe(false);
+      const outlet = fixture.debugElement
+        .query(By.directive(RouterOutlet))
+        .injector.get(RouterOutlet);
+      const page = {};
+      outlet.detachEvents.emit(page);
+      expect(TestBed.inject(TabReuseStrategy).scrollOf(page)).toBe(0);
+    });
+
+    it('連結指定的位置不被蓋掉：新頁畫好後自己捲的留著', async () => {
+      const { main, go, scrollTo } = await routed();
+      await go('/admin/dashboard');
+      scrollTo(400);
+      await go('/admin/linked');
+      expect(main.scrollTop).toBe(250);
     });
   });
 
