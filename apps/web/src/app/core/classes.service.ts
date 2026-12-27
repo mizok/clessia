@@ -345,6 +345,13 @@ export interface ClassEndPreview {
   }[];
   /** 停用時今天訂了的餐：勾了才取消 */
   readonly todayMeals: readonly { readonly mealId: string; readonly name: string }[];
+  /** 之後的餐：這間分校那天沒課了、別校（`campusNames`）還有課；勾了才取消 */
+  readonly elsewhereMeals: readonly {
+    readonly mealId: string;
+    readonly name: string;
+    readonly date: string;
+    readonly campusNames: readonly string[];
+  }[];
   /** 排在會取消的課上的試聽：只列 */
   readonly trials: readonly {
     readonly requestId: string;

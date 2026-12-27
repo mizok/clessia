@@ -759,13 +759,14 @@ run('退班結算（#3300）', () => {
     expect((await packs()).map((x) => x.back)).toEqual([0, 0]);
   });
 
-  it('餐：最後上課日之後、那天沒有別的課才列（別的分校有課也算有課）；取消後開過帳單的一起扣', async () => {
+  it('餐：最後上課日之後、那天在這間分校沒有別的課才列（別校有課：餐訂在這校照列、訂在別校不動，#3468）；取消後開過帳單的一起扣', async () => {
     const e = await term();
     const art = await enroll(fx.art, ago(60), 'active');
     void art;
     const d = (n: number) => addDaysToDateString(day, n);
     await mark(fx.art, d(5), 'on_leave');
-    // 7 天後在別的分校有課：那份餐可能是在那裡吃的
+    // 4、7 天後只在別校有課：4 天後的餐訂在這校（照列），7 天後的訂在別校（不動）。
+    // 9、10 天後的餐記在別校：9 天後這校有美術課，人會來（不動）；10 天後哪一校都沒課（照列）
     const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
       ctx.orgId,
     ]);
@@ -775,15 +776,21 @@ run('退班結算（#3300）', () => {
       [fx.art, campus],
     );
     await enroll(far, ago(60), 'active');
+    await mark(far, d(4), 'on_leave');
     await mark(far, d(7), 'on_leave');
+    await mark(fx.art, d(9), 'on_leave');
     const mealBill = await bill([['meal', 160, null]]);
     const [mealItem] = await itemsOf(mealBill);
     for (const [date, item] of [
       [ago(12), mealItem!.id],
       [ago(3), mealItem!.id],
+      [d(4), null],
       [d(5), null],
       [d(6), null],
       [d(7), null],
+      [d(9), null],
+      [d(10), null],
+      [d(11), null],
     ] as const) {
       await q(
         `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
@@ -791,11 +798,23 @@ run('退班結算（#3300）', () => {
         [ctx.orgId, fx.student, date, item],
       );
     }
-    // 上過課那天、5 天後（美術有課）、7 天後（別校有課）都不列
+    await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = any($3)', [
+      ctx.orgId,
+      campus,
+      [d(7), d(9), d(10)],
+    ]);
+    await q('update meal_records set chargeable = false where org_id = $1 and meal_date = $2', [
+      ctx.orgId,
+      d(11),
+    ]);
+    // 上過課那天、5 天後（美術有課）也不列
     const { data } = await quote(e, `?lastDay=${ago(5)}`);
     expect(data.meals).toEqual([
       { date: ago(3), unitPrice: 80, invoiceId: mealBill },
+      { date: d(4), unitPrice: 80, invoiceId: null },
       { date: d(6), unitPrice: 80, invoiceId: null },
+      { date: d(10), unitPrice: 80, invoiceId: null },
+      { date: d(11), unitPrice: 0, invoiceId: null }, // 不收費的也列（#3468）
     ]);
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3), d(5)] })).toMatchObject({
       status: 409,
@@ -803,7 +822,7 @@ run('退班結算（#3300）', () => {
     });
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
       status: 200,
-      data: { due: 80, refund: 0 }, // 6 天後那餐留著
+      data: { due: 80, refund: 0 }, // 4、6、10、11 天後沒勾，留著
     });
     expect((await invoiceOf(mealBill)).total).toBe(80);
     expect(
@@ -815,9 +834,13 @@ run('退班結算（#3300）', () => {
     ).toEqual([
       { d: ago(12), ordered: true, billed: true },
       { d: ago(3), ordered: false, billed: false },
+      { d: d(4), ordered: true, billed: false },
       { d: d(5), ordered: true, billed: false },
       { d: d(6), ordered: true, billed: false },
       { d: d(7), ordered: true, billed: false },
+      { d: d(9), ordered: true, billed: false },
+      { d: d(10), ordered: true, billed: false },
+      { d: d(11), ordered: true, billed: false },
     ]);
   });
 
@@ -1571,6 +1594,30 @@ run('退班結算（#3300）', () => {
       await enroll(fx.art);
       await mark(fx.art, d(2), 'on_leave');
       for (const n of [1, 2]) await meal(d(n));
+      expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
+    });
+
+    it('同一天兩校都有課（#3468）：餐訂在停權那校 → 列；訂在另一校 → 不列', async () => {
+      const e = await term();
+      const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+        ctx.orgId,
+      ]);
+      const far = await one(
+        `insert into classes (org_id, campus_id, course_id, name)
+         select org_id, $2, course_id, '別校的班' from classes where id = $1`,
+        [fx.art, campus],
+      );
+      await enroll(far, ago(60), 'active');
+      for (const n of [1, 2]) {
+        await mark(fx.math, d(n), 'on_leave');
+        await mark(far, d(n), 'on_leave');
+        await meal(d(n));
+      }
+      await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = $3', [
+        ctx.orgId,
+        campus,
+        d(2),
+      ]);
       expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
     });
 

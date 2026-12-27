@@ -577,11 +577,13 @@ app.openapi(
       (row) => !locked.has(row.studentId) && !otherCampus.has(row.studentId),
     );
 
-    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天最早那堂課的分校
+    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天最早那堂課的分校。
+    // 取消過又要重訂的不沿用（#3468）：可能就是那校沒課了才取消的，重新看當天的課
     const campusOf = new Map<string, string>();
     const undecided: string[] = [];
-    for (const { studentId } of writable) {
-      const kept = existing.get(studentId)?.campus_id;
+    for (const { studentId, ordered } of writable) {
+      const record = existing.get(studentId);
+      const kept = record?.ordered || !ordered ? record?.campus_id : undefined;
       const known =
         campusId ??
         (kept && inCampuses(kept) ? kept : campusIds?.length === 1 ? campusIds[0] : undefined);

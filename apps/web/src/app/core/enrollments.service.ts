@@ -349,7 +349,7 @@ export interface SuspensionPlan {
   today: string;
   /** 還有多少沒繳：只提醒 */
   unpaid: number;
-  /** 明天起訂了的餐，那天沒有別的課 */
+  /** 明天起訂了的餐，那天在這間分校沒有別的課 */
   mealsAfter: WithdrawalPlan['meals'];
   mealsToday: WithdrawalPlan['meals'];
 }

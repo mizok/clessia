@@ -13,10 +13,10 @@ const meals = (days: number, invoiceId: string | null = null) =>
 describe('之後的餐怎麼寫（#3494）', () => {
   it('五天以內逐天列，超過就寫頭尾和共幾天', () => {
     expect(removalMealNotes(meals(5))).toEqual([
-      '之後沒有課的餐一起取消：1/1、1/2、1/3、1/4、1/5（400 元）。',
+      '之後在這間分校沒有課的餐一起取消：1/1、1/2、1/3、1/4、1/5（400 元）。',
     ]);
     expect(removalMealNotes(meals(6))).toEqual([
-      '之後沒有課的餐一起取消：1/1 到 1/6 共 6 天（480 元）。',
+      '之後在這間分校沒有課的餐一起取消：1/1 到 1/6 共 6 天（480 元）。',
     ]);
   });
 

@@ -311,7 +311,7 @@ describe('VoidInvoiceDialog', () => {
       expect(text('void-today-meal')).toBeUndefined();
       pick('remove');
       expect(text('void-today-meal')).toContain('今天的餐（80 元）要不要取消？');
-      expect(text('void-remove-hint')).toContain('之後沒有課的餐一起取消：3/12（80 元）');
+      expect(text('void-remove-hint')).toContain('之後在這間分校沒有課的餐一起取消：3/12（80 元）');
       expect(text('void-remove-hint')).toContain('還剩 80 元照收');
       expect(btn('移除報名').disabled).toBe(true);
       pick('cancel');

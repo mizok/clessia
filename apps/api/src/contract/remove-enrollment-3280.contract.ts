@@ -460,6 +460,31 @@ run('移除報名（#3280）', () => {
       expect(await ordered()).toEqual([d(7), d(8)]);
     });
 
+    it('同一天兩校都有課（#3468）：餐訂在移除那校 → 取消；訂在另一校 → 不動', async () => {
+      const e = await enroll(fx.math);
+      const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+        ctx.orgId,
+      ]);
+      const far = await one(
+        `insert into classes (org_id, campus_id, course_id, name)
+         select org_id, $2, course_id, '別校的班' from classes where id = $1`,
+        [fx.art, campus],
+      );
+      await enroll(far, '2026-01-01', 'active');
+      for (const n of [7, 8]) {
+        await lesson(fx.math, d(n));
+        await lesson(far, d(n));
+        await q(
+          `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+           values ($1, $2, $3, $4, 80)`,
+          [ctx.orgId, n === 7 ? fx.campus : campus, fx.student, d(n)],
+        );
+      }
+      expect((await preview(e)).meals.map((m: { date: string }) => m.date)).toEqual([d(7)]);
+      expect(await remove(e)).toMatchObject({ status: 204 });
+      expect(await ordered()).toEqual([d(8)]);
+    });
+
     it('今天有訂餐：沒選不能移除、什麼都沒動；選不取消就留著，選取消就取消', async () => {
       const e = await enroll(fx.math);
       await meal(day);

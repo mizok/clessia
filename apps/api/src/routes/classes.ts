@@ -3692,6 +3692,15 @@ const ClassEndPreviewSchema = z
     meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
     /** 停用時今天訂了的餐：送出時帶 `cancelMealIds` 才取消（#3459） */
     todayMeals: z.array(z.object({ mealId: z.string(), name: z.string() })),
+    /** 之後的餐：這間分校那天沒課了、別校還有課；送出時帶 `cancelMealIds` 才取消（#3468） */
+    elsewhereMeals: z.array(
+      z.object({
+        mealId: z.string(),
+        name: z.string(),
+        date: z.string(),
+        campusNames: z.array(z.string()),
+      }),
+    ),
     /** 排在會取消的課上的試聽：只列、不動 */
     trials: z.array(
       z.object({ requestId: z.string(), name: z.string(), dates: z.array(z.string()) }),
@@ -3746,6 +3755,7 @@ const classEndPublic = (p: ClassEndPreview, permissions: readonly string[]) => (
   ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
   meals: [...p.meals],
   todayMeals: [...p.todayMeals],
+  elsewhereMeals: p.elsewhereMeals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
   trials: p.trials.map((t) => ({ ...t, dates: [...t.dates] })),
   requests: hasPermission(permissions, 'manage_students') ? [...p.requests] : [],
   requestCount: p.requests.length,
@@ -3809,8 +3819,8 @@ app.openapi(
           'application/json': {
             schema: ClassEndQuerySchema.extend({
               deactivate: z.boolean().optional(),
-              /** 停用時行政勾了要取消的今天的餐（預覽的 `todayMeals`） */
-              cancelMealIds: z.array(DbUuidSchema).max(500).optional(),
+              /** 行政勾了要取消的餐（預覽的 `todayMeals`、`elsewhereMeals`） */
+              cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
             }),
           },
         },

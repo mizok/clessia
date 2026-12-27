@@ -3,7 +3,7 @@ import type { EnrollmentRemoval, RemovalMeal } from '@core/enrollments.service';
 const money = (amount: number) => `${amount.toLocaleString('en-US')} 元`;
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 
-/** 之後那天沒有別的課的餐會一起取消（#3494）；沒有就空的 */
+/** 之後那天在這間分校沒有別的課的餐會一起取消（#3494）；沒有就空的 */
 export function removalMealNotes(meals: readonly RemovalMeal[]): string[] {
   const later = meals.filter((m) => !m.today);
   if (later.length === 0) return [];
@@ -13,7 +13,7 @@ export function removalMealNotes(meals: readonly RemovalMeal[]): string[] {
       : later.map((m) => monthDay(m.date)).join('、');
   const total = later.reduce((sum, m) => sum + m.unitPrice, 0);
   return [
-    `之後沒有課的餐一起取消：${days}（${money(total)}）。${
+    `之後在這間分校沒有課的餐一起取消：${days}（${money(total)}）。${
       later.some((m) => m.invoiceId) ? '已經開進帳單的會扣掉，繳過的到帳單記退費。' : ''
     }`,
   ];

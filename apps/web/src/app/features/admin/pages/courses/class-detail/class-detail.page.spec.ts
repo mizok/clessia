@@ -759,7 +759,7 @@ describe('ClassDetailPage', () => {
         data: { message: string; choice: { label: string; required: boolean } };
       };
       expect(data.message).toContain(
-        '之後沒有課的餐一起取消：1/5、1/7（170 元）。已經開進帳單的會扣掉，繳過的到帳單記退費。',
+        '之後在這間分校沒有課的餐一起取消：1/5、1/7（170 元）。已經開進帳單的會扣掉，繳過的到帳單記退費。',
       );
       expect(data.choice).toMatchObject({ label: '今天的餐（80 元）要不要取消？', required: true });
       expect(enrollmentsServiceMock.delete).toHaveBeenCalledWith('e1', 'keep');
