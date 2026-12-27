@@ -334,9 +334,12 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     await noFinance.render();
     expect(noFinance.el.querySelector('[data-testid="no-period"]')).not.toBeNull();
     expect(noFinance.el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
-    expect(b.el.querySelector('[data-testid="submit"]')!.getAttribute('aria-disabled')).toBe(
-      'true',
-    );
+    // 手機的「下一步」也要灰掉
+    for (const id of ['next', 'submit']) {
+      expect(b.el.querySelector(`[data-testid="${id}"]`)!.getAttribute('aria-disabled')).toBe(
+        'true',
+      );
+    }
     b.click('submit');
     expect(b.parents.approve).not.toHaveBeenCalled();
   });

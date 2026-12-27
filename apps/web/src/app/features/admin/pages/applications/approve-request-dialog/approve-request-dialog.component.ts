@@ -400,7 +400,7 @@ const ERROR_MESSAGES: Record<string, string> = {
             type="submit"
             form="approve-form"
             class="hidden h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:inline-flex"
-            [attr.aria-disabled]="!!stepHint() || result().noPeriod || loading()"
+            [attr.aria-disabled]="!!stepHint() || !!result().noPeriod || loading()"
             data-testid="next"
           >
             下一步
