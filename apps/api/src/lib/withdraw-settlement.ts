@@ -6,7 +6,7 @@ import { periodSessions, sessionCounts } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
-import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import { elsewhereNamesSql, hasOtherClassSql } from './meal-other-class-sql';
 import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
 
 /**
@@ -77,6 +77,8 @@ export interface SettlementPlan {
   /** 已經繳清、但繳的比上過的多：只提醒可以退多少，退不退走退費 */
   readonly refundable: ReadonlyArray<SettlementInvoice & { readonly refund: number }>;
   readonly meals: readonly SettlementMeal[];
+  /** 到今天為止訂過、還沒開進帳單、又不在 `meals` 裡問要不要取消的：照收，算進總額（預定的到那天再算，這裡是 0） */
+  readonly unbilledMeals: { readonly count: number; readonly amount: number };
 }
 
 /** `before-start`：還沒上過課該走移除；`too-early`：早於最後一次出席；`too-late`：晚於班級結束日；`future`：現在就要算帳的只能到今天；
@@ -102,6 +104,7 @@ interface EnrollmentRow {
   /** 被班級提前結束截掉過（有結束快照，#3459） */
   readonly has_end_snapshot: boolean;
   readonly class_end: string | null;
+  readonly class_start: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
   readonly leave_deducts_session: boolean;
@@ -131,7 +134,8 @@ const NOT_TRIAL = `not exists (
    where ts.session_id = s.id and tr.org_id = e.org_id and tr.student_id = e.student_id
      and tr.status in ('scheduled', 'completed'))`;
 
-const ATTENDANCE = `
+/** 這筆報名在這班的出勤（`ar`、課堂 `s`），參數 `$1` 機構、`$2` 報名。停權也用 */
+export const ATTENDANCE = `
   from public.enrollments e
   join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
    and s.session_date >= e.effective_from
@@ -200,6 +204,10 @@ export async function planSettlement(
     [orgId, invoices.map((i) => i.id)],
   );
   const isOpen = (i: SettlementInvoice) => i.amount + i.othersAmount > i.netPaid;
+  // 那天還沒到：今天的餐照吃，不用問
+  const meals = (await readMeals(db, input, enrollment, lastDay)).filter(
+    (m) => !later || m.date > lastDay,
+  );
   return {
     ok: true,
     plan: {
@@ -220,10 +228,10 @@ export async function planSettlement(
         .filter((i) => !isOpen(i))
         .map((i) => ({ ...i, refund: i.netPaid - i.othersAmount - i.usedAmount }))
         .filter((i) => i.refund > 0),
-      // 那天還沒到：今天的餐照吃，不用問
-      meals: (await readMeals(db, input, enrollment, lastDay)).filter(
-        (m) => !later || m.date > lastDay,
-      ),
+      meals,
+      unbilledMeals: later
+        ? { count: 0, amount: 0 }
+        : await readUnbilledMeals(db, input, enrollment.student_id, meals),
     },
   };
 }
@@ -249,12 +257,13 @@ export async function readEnrollment(
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
-            c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
+            c.start_date::text as class_start, c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             x.id is not null as has_end_snapshot,
             (case when x.id is not null then ${SNAPSHOT_ORIGINAL_END}
                   when w.id is null then e.effective_to else w.prior_effective_to end)::text as original_to,
             (select min(r.end_date)::text from public.class_end_runs r
-              where r.org_id = e.org_id and r.class_id = e.class_id and r.created_at >= e.created_at) as run_end,
+              where r.org_id = e.org_id and r.class_id = e.class_id and r.created_at >= e.created_at
+                and r.reopened_at is null) as run_end,
             c.leave_deducts_session, o.proration_basis::text as proration_basis
        from public.enrollments e
        join public.classes c on c.id = e.class_id
@@ -285,7 +294,7 @@ interface ItemRow {
   readonly billed_run_end: string | null;
   /** 開立當時班的結束日：之後才收班的，用那次收班之前的 */
   readonly billed_class_end: string | null;
-  /** 帳單開立時間（ISO） */
+  /** 這筆金額算出來的時間（ISO）；作廢重開的照第一張 */
   readonly issued: string;
   readonly net_paid: number;
   /** 退費、不收、補收寫的明細（#3434） */
@@ -306,22 +315,25 @@ async function readInvoices(
             (ii.waiver_role is not null or ii.refund_action_id is not null) as written,
             bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
             (select w.last_day::text from public.enrollment_withdrawal_plans w
-              where w.enrollment_id = $2::uuid and w.created_at <= i.created_at
-                and (w.ended_at is null or w.ended_at > i.created_at)
+              where w.enrollment_id = $2::uuid and w.created_at <= priced.at
+                and (w.ended_at is null or w.ended_at > priced.at)
               limit 1) as billed_to,
             (select min(r.end_date)::text from public.class_end_runs r
               where r.org_id = $1::uuid and r.class_id = $3::uuid and r.created_at >= $4::timestamptz
-                and r.created_at <= i.created_at) as billed_run_end,
+                and r.created_at <= priced.at
+                and (r.reopened_at is null or r.reopened_at > priced.at)) as billed_run_end,
             (case when next_run.id is null then $5::date else next_run.class_end_date_before end)::text
               as billed_class_end,
-            i.created_at::text as issued,
+            priced.at::text as issued,
             coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
                         from public.payment_records p where p.invoice_id = i.id), 0)::int as net_paid
        from public.invoices i
        join public.invoice_items ii on ii.invoice_id = i.id
        left join public.billing_periods bp on bp.id = ii.billing_period_id
+       -- 金額是什麼時候算的：作廢重開照抄第一張的時間（#3501），不能看重開那天
+       cross join lateral (select coalesce(ii.priced_at, i.created_at) as at) priced
        left join lateral (select r.id, r.class_end_date_before from public.class_end_runs r
-                           where r.org_id = $1::uuid and r.class_id = $3::uuid and r.created_at > i.created_at
+                           where r.org_id = $1::uuid and r.class_id = $3::uuid and r.created_at > priced.at
                            order by r.created_at limit 1) next_run on true
       where i.org_id = $1::uuid and i.voided_at is null
         and exists (select 1 from public.invoice_items mine
@@ -419,9 +431,11 @@ async function tuitionUsage(
   const from =
     enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
   const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
+  // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
+  const start = [from, period.start, enrollment.class_start ?? from].sort().at(-1)!;
   const range: DateRange = {
-    start: from > period.start ? from : period.start,
-    end: to && to < period.end ? to : period.end,
+    start,
+    end: earliest(to, period.end, item.billed_class_end) ?? period.end,
   };
   const basis: ProrationBasis = enrollment.proration_basis === 'days' ? 'days' : 'sessions';
   // 要付的以報名本來的結束日為上限：已經過了結束日才來辦退班，不能比原本要付的還多（審核席 12-26）
@@ -466,7 +480,7 @@ async function tuitionUsage(
     }
     // 這期一堂都沒排（或都不用付）：退回按天，同 `prorate`
   }
-  const { amount } = prorate('days', item.amount, range, { from, to: stopDay });
+  const { amount } = prorate('days', item.amount, range, { from, to: stopDay }, null, null);
   const end = stopDay < range.end ? stopDay : range.end;
   return {
     amount,
@@ -556,9 +570,9 @@ async function consumedByItem(
 /**
  * 最後上課日之後訂了的餐，而且那天沒有別的課（別班在讀、試聽）。今天的一定列出來由行政決定（除非今天上了課）。
  * 別的班還在待繳費也算有課：錢還沒收，但人會來（#3494）。
- * **不分分校**：訂餐沒有記分校，另一校那天有課的話，那份餐可能是在那裡吃的，不能預設取消。
+ * 看哪間分校見 `hasOtherClassSql`（#3468）；`campusNames`＝這校沒課、那天還有課的別校，空的就是哪裡都沒課。不收費的也列，金額 0。
  */
-export async function readMeals(
+export async function mealsAfterLeaving(
   db: Queryable,
   input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'> & {
     /** 同一次一起不來的別班（作廢帳單「他不報了」一次好幾班，#3494） */
@@ -566,30 +580,26 @@ export async function readMeals(
   },
   enrollment: Pick<EnrollmentRow, 'student_id'>,
   lastDay: string,
-): Promise<SettlementMeal[]> {
+): Promise<Array<SettlementMeal & { readonly campusNames: readonly string[] }>> {
+  // 離開的那天起，要離開的報名都不算有課
+  const leaving = {
+    leaving: 'e.id = any($5::uuid[])',
+    leavingStillComes: 'm.meal_date <= $3::date',
+  };
   const { rows } = await db.query(
-    `select m.meal_date::text as date, m.unit_price::int as unit_price,
-            ii.invoice_id
+    `select m.meal_date::text as date,
+            case when m.chargeable then m.unit_price else 0 end::int as unit_price,
+            ii.invoice_id, ${elsewhereNamesSql(leaving)} as campus_names
        from public.meal_records m
        left join public.invoice_items ii on ii.id = m.invoice_item_id
-      where m.org_id = $1::uuid and m.student_id = $2::uuid and m.ordered and m.chargeable
+      where m.org_id = $1::uuid and m.student_id = $2::uuid and m.ordered
         and (m.meal_date > $3::date or m.meal_date = $4::date)
-        and not exists (
-          select 1 from public.sessions s
-            join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
-           where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
-             and e.student_id = m.student_id
-             and case when e.id = any($5::uuid[]) then m.meal_date <= $3::date
-                 when e.status = 'pending_payment' then e.effective_from <= s.session_date
-                   and (e.effective_to is null or e.effective_to >= s.session_date)
-                 else ${ENROLLED_ON_SESSION_SQL} end)
-        and not exists (
-          select 1 from public.sessions s
-            join public.trial_sessions ts on ts.session_id = s.id
-            join public.trial_requests tr on tr.id = ts.trial_request_id
-           where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
-             and tr.org_id = m.org_id and tr.student_id = m.student_id
-             and tr.status in ('scheduled', 'completed'))
+        and not ${hasOtherClassSql({
+          ...leaving,
+          leavingCampuses: `select lc.campus_id from public.enrollments le
+            join public.classes lc on lc.id = le.class_id
+           where le.org_id = $1::uuid and le.id = any($5::uuid[])`,
+        })}
       order by m.meal_date`,
     [
       input.orgId,
@@ -599,13 +609,46 @@ export async function readMeals(
       [input.enrollmentId, ...(input.alsoLeaving ?? [])],
     ],
   );
-  return (rows as Array<{ date: string; unit_price: number; invoice_id: string | null }>).map(
-    (r) => ({
-      date: r.date,
-      unitPrice: r.unit_price,
-      invoiceId: r.invoice_id,
-    }),
+  return (
+    rows as Array<{
+      date: string;
+      unit_price: number;
+      invoice_id: string | null;
+      campus_names: string[];
+    }>
+  ).map((r) => ({
+    date: r.date,
+    unitPrice: r.unit_price,
+    invoiceId: r.invoice_id,
+    campusNames: r.campus_names,
+  }));
+}
+
+/** 退班、停權：逐日列給行政勾，不分別校還有沒有課 */
+export async function readMeals(
+  ...args: Parameters<typeof mealsAfterLeaving>
+): Promise<SettlementMeal[]> {
+  return (await mealsAfterLeaving(...args)).map(({ date, unitPrice, invoiceId }) => ({
+    date,
+    unitPrice,
+    invoiceId,
+  }));
+}
+
+async function readUnbilledMeals(
+  db: Queryable,
+  input: Pick<PlanInput, 'orgId' | 'today'>,
+  studentId: string,
+  listed: readonly SettlementMeal[],
+): Promise<SettlementPlan['unbilledMeals']> {
+  const { rows } = await db.query(
+    `select count(*)::int as count, coalesce(sum(unit_price), 0)::int as amount
+       from public.meal_records
+      where org_id = $1::uuid and student_id = $2::uuid and ordered and chargeable
+        and invoice_item_id is null and meal_date <= $3::date and meal_date <> all($4::date[])`,
+    [input.orgId, studentId, input.today, listed.map((m) => m.date)],
   );
+  return rows[0] as SettlementPlan['unbilledMeals'];
 }
 
 /** 選了之後這班要收多少 */
@@ -787,7 +830,8 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
       // 留著、還沒開進帳單的餐之後會收（視窗的合計同一個算法）
       plan.meals
         .filter((m) => m.invoiceId === null && !input.cancelMeals.includes(m.date))
-        .reduce((n, m) => n + m.unitPrice, 0),
+        .reduce((n, m) => n + m.unitPrice, 0) +
+      plan.unbilledMeals.amount,
     refund:
       rest.reduce((n, r) => n + Math.max(0, -r), 0) +
       plan.refundable.reduce((n, i) => n + i.refund, 0) +

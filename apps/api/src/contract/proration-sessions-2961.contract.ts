@@ -185,10 +185,10 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
 
   it('試算（proration-preview 帶 classId）：A 班 7 堂中付 4 堂 ＝ 1,714', async () => {
     const res = await post('/api/enrollments/proration-preview', {
-      periodMonth: '2026-03',
+      billingMode: 'monthly',
+      feeTemplateId: fx.template,
       effectiveFrom: '2026-03-15',
       classId: fx.classA,
-      agreedAmount: 3000,
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
@@ -287,11 +287,11 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     // 試算：還沒建報名，報名那一刻＝現在與 6/1 較早的＝6/1，5/25 停的那三堂都不付。
     // 讀到班結束（6/26）：d 調到 6/29 照原本那天收 → 6 堂中 g、d、e 三堂＝1,500
     const res = await post('/api/enrollments/proration-preview', {
-      periodMonth: '2026-06',
+      billingMode: 'monthly',
+      feeTemplateId: fx.template,
       effectiveFrom: '2026-06-01',
       effectiveTo: '2026-06-26',
       classId: klass,
-      agreedAmount: 3000,
     });
     expect(res.body).toMatchObject({
       amount: 1500,

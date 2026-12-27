@@ -3,6 +3,7 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -91,6 +92,56 @@ run('批次停用班級（#3454）', () => {
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
   const fx = { campus: '', other: '', course: '', parentUser: '', broken: '', far: '' };
 
+  // 建的帳號（只管一間分校的財務）：收尾刪掉
+  const users: string[] = [];
+  const auth = createAuth(
+    {
+      DATABASE_URL: DB ?? '',
+      BETTER_AUTH_SECRET: 'contract-secret-at-least-32-characters-long',
+      BETTER_AUTH_URL: 'http://localhost:8787',
+      WEB_URL: 'http://localhost:4200',
+      ALLOWED_ORIGINS: '',
+      LINE_CLIENT_ID: '',
+      LINE_CLIENT_SECRET: '',
+    } as never,
+    () => undefined,
+  );
+  const financeOf = async (campus: string) => {
+    const { user } = (await auth.api.createUser({
+      body: {
+        email: `c3454-finance-${crypto.randomUUID()}@example.com`,
+        name: '分校財務',
+        data: { orgId: ctx.orgId },
+      },
+    })) as { user: { id: string } };
+    users.push(user.id);
+    await q(
+      `insert into user_roles (user_id, role, permissions) values ($1, 'admin', '["manage_finance"]')`,
+      [user.id],
+    );
+    const staff = await one(
+      "insert into staff (org_id, user_id, display_name, status) values ($1, $2, '分校財務', 'active')",
+      [ctx.orgId, user.id],
+    );
+    await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [staff, campus]);
+    return user.id;
+  };
+  /** 本校、分校各一班。班照 id 排，指定 id 讓兩種先後都測到 */
+  const homeAndFar = async (homeFirst: boolean, tag: string) => {
+    const ids = [crypto.randomUUID(), crypto.randomUUID()].sort();
+    const [home, far] = homeFirst ? ids : [...ids].reverse();
+    for (const [id, campus, name] of [
+      [home, fx.campus, `本校班${tag}`],
+      [far, fx.other, `分校班${tag}`],
+    ]) {
+      await q(
+        `insert into classes (id, org_id, campus_id, course_id, name, end_date)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [id, ctx.orgId, campus, fx.course, name, plus(90)],
+      );
+    }
+    return { home: home!, far: far! };
+  };
   const klass = (name: string, campus = fx.campus) =>
     one(
       'insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, $4, $5)',
@@ -110,12 +161,12 @@ run('批次停用班級（#3454）', () => {
        values ($1, $2, $3, 'active', 'monthly', 3000, $4)`,
       [ctx.orgId, cls, kid, plus(-60)],
     );
-  const post = (
+  const post = async (
     path: 'batch-end' | 'batch-end-preview',
     ids: string[],
     extra: Record<string, unknown> = {},
-  ) =>
-    app.request(
+  ) => {
+    const res = await app.request(
       `/api/classes/${path}`,
       {
         method: 'POST',
@@ -124,6 +175,18 @@ run('批次停用班級（#3454）', () => {
       },
       env,
     );
+    // 操作紀錄在回應之後才寫：等它落地，否則會掉進下一則測試的前後比對
+    if (path === 'batch-end' && res.status === 200) {
+      await vi.waitFor(async () => {
+        const rows = await q(
+          "select distinct resource_id from audit_logs where org_id = $1 and action = 'end_class' and resource_id = any($2)",
+          [ctx.orgId, ids],
+        );
+        expect(rows).toHaveLength(new Set(ids).size);
+      });
+    }
+    return res;
+  };
   const parentOf = async (kid: string) => {
     const parent =
       (await q<{ id: string }>('select id from parents where org_id = $1', [ctx.orgId]))[0]?.id ??
@@ -205,9 +268,11 @@ run('批次停用班級（#3454）', () => {
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
       'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+      'delete from trial_sessions where trial_request_id in (select id from trial_requests where org_id = $1)',
       'delete from schedules where class_id in (select id from classes where org_id = $1)',
       ...[
         'notifications',
+        'trial_requests',
         'meal_records',
         'payment_records',
         'invoices',
@@ -225,10 +290,15 @@ run('批次停用班級（#3454）', () => {
         'campuses',
         'audit_logs',
       ].map((t) => `delete from ${t} where org_id = $1`),
-      'delete from organizations where id = $1',
     ]) {
       await q(sql, [ctx.orgId]);
     }
+    const authCtx = await auth.$context;
+    for (const userId of users) {
+      await q('delete from user_roles where user_id = $1', [userId]);
+      await authCtx.internalAdapter.deleteUser(userId);
+    }
+    await q('delete from organizations where id = $1', [ctx.orgId]);
   }, 120_000);
 
   it('兩班一起停：跨班的餐也取消；預覽什麼都不寫、不通知；執行的數字＝預覽', async () => {
@@ -513,6 +583,313 @@ run('批次停用班級（#3454）', () => {
     for (const n of notes.filter((x) => /^餐[丙丁]班/.test(x.title))) {
       expect(n.body).toContain('1 份便當');
     }
+  });
+
+  it.each([false, true])(
+    '兩校的班一起停（#3468，先輪到本校＝%s）：哪裡都沒課的自動取消、不問；第三間還有課的才問，沒勾就留著；已繳的只列一次',
+    async (homeFirst) => {
+      const tag = homeFirst ? '先' : '後';
+      const third = await one('insert into campuses (org_id, name) values ($1, $2)', [
+        ctx.orgId,
+        `第三校${tag}`,
+      ]);
+      const { home, far } = await homeAndFar(homeFirst, tag);
+      const stay = await klass(`第三校班${tag}`, third);
+      const kid = await student(`癸${tag}`);
+      for (const cls of [home!, far!, stay]) await enroll(cls, kid);
+      for (const n of [6, 7, 8]) {
+        await addSession(home!, plus(n));
+        await addSession(far!, plus(n));
+        if (n !== 6) await addSession(stay, plus(n));
+      }
+      await addSession(home!, plus(9));
+      await addSession(far!, plus(9));
+      const inv = await one(
+        'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+        [ctx.orgId, fx.campus, kid],
+      );
+      const item = await one(
+        "insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 80)",
+        [inv],
+      );
+      await q(
+        "insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 80, 'cash')",
+        [ctx.orgId, inv],
+      );
+      const meal = (n: number, campus: string, itemId: string | null = null) =>
+        one(
+          `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+           values ($1, $2, $3, $4, 80, $5)`,
+          [ctx.orgId, campus, kid, plus(n), itemId],
+        );
+      const nowhere = await meal(6, fx.campus);
+      const ask = await meal(7, fx.campus);
+      const tick = await meal(8, fx.other);
+      const paid = await meal(9, fx.campus, item);
+
+      const res = await post('batch-end-preview', [home!, far!]);
+      const { data } = (await res.json()) as {
+        data: {
+          meals: unknown;
+          elsewhereMeals: Array<{ mealId: string }>;
+          classes: Array<{ paidAfter: Array<{ label: string; paid: number }> }>;
+        };
+      };
+      expect(data.meals).toEqual([{ studentId: kid, name: `癸${tag}`, count: 1 }]);
+      const row = { name: `癸${tag}`, campusNames: [`第三校${tag}`] };
+      expect(data.elsewhereMeals).toEqual([
+        { ...row, mealId: ask, date: plus(7), campusName: '本校' },
+        { ...row, mealId: tick, date: plus(8), campusName: '分校' },
+      ]);
+      expect(data.classes.flatMap((x) => x.paidAfter)).toMatchObject([
+        { label: `${Number(plus(9).slice(5, 7))} 月餐費`, paid: 80 },
+      ]);
+
+      expect((await post('batch-end', [home!, far!], { cancelMealIds: [tick] })).status).toBe(200);
+      const rows = await q<{ id: string; ordered: boolean }>(
+        'select id, ordered from meal_records where student_id = $1',
+        [kid],
+      );
+      expect(Object.fromEntries(rows.map((r) => [r.id, r.ordered]))).toEqual({
+        [nowhere]: false,
+        [ask]: true,
+        [tick]: false,
+        [paid]: true,
+      });
+    },
+  );
+
+  /** 已繳的餐：帳單與餐都在那校 */
+  const paidMeal = async (kid: string, campus: string, date: string) => {
+    const inv = await one(
+      'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+      [ctx.orgId, campus, kid],
+    );
+    const item = await one(
+      "insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 80)",
+      [inv],
+    );
+    await q(
+      "insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 80, 'cash')",
+      [ctx.orgId, inv],
+    );
+    return one(
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+       values ($1, $2, $3, $4, 80, $5)`,
+      [ctx.orgId, campus, kid, date, item],
+    );
+  };
+
+  it.each([false, true])(
+    '兩校一起停、兩校都有人餐已繳（#3468，先輪到本校＝%s）：各通知帳單那校的財務，只寫自己分校的人',
+    async (homeFirst) => {
+      const tag = homeFirst ? '款先' : '款後';
+      const { home, far } = await homeAndFar(homeFirst, tag);
+      const [homeFinance, farFinance] = [await financeOf(fx.campus), await financeOf(fx.other)];
+      // 兩位都同時上兩班：兩筆都列在最後輪到的那班底下
+      const [ofHome, ofFar] = [await student(`丑${tag}`), await student(`辰${tag}`)];
+      for (const cls of [home, far]) {
+        await enroll(cls, ofHome);
+        await enroll(cls, ofFar);
+        await addSession(cls, plus(6));
+      }
+      await paidMeal(ofHome, fx.campus, plus(6));
+      await paidMeal(ofFar, fx.other, plus(6));
+
+      expect((await post('batch-end', [home, far])).status).toBe(200);
+      const notes = await q<{ user_id: string; title: string; body: string; url: string }>(
+        `select user_id, payload->>'title' as title, payload->>'body' as body, payload->>'url' as url
+           from notifications
+          where org_id = $1 and kind = 'class_ended' and role = 'admin' and user_id = any($2)`,
+        [ctx.orgId, [homeFinance, farFinance]],
+      );
+      const last = homeFirst ? far : home;
+      const page = `/admin/courses/${fx.course}/classes/${last}`;
+      const one = expect.stringContaining('還有 1 位的錢要處理');
+      // 看不到那個班的財務，連到帳單頁
+      expect(Object.fromEntries(notes.map(({ user_id, ...n }) => [user_id, n]))).toEqual({
+        [homeFinance]: {
+          title: one,
+          body: expect.stringMatching(new RegExp(`^丑${tag}已繳`)),
+          url: homeFirst ? '/admin/payments' : page,
+        },
+        [farFinance]: {
+          title: one,
+          body: expect.stringMatching(new RegExp(`^辰${tag}已繳`)),
+          url: homeFirst ? page : '/admin/payments',
+        },
+      });
+      expect(notes).toHaveLength(2);
+    },
+  );
+
+  it('還沒輪到的那班：停權中的等到那班才處理；早就離開的、只是試聽的不等（#3468）', async () => {
+    const { home: first, far: last } = await homeAndFar(true, '等');
+    const [paused, left, trying] = [
+      await student('停等'),
+      await student('離等'),
+      await student('試等'),
+    ];
+    for (const kid of [paused, left, trying]) await enroll(first, kid);
+    await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
+      await enroll(last, paused),
+      plus(-3),
+    ]);
+    await q("update enrollments set status = 'withdrawal', effective_to = $2 where id = $1", [
+      await enroll(last, left),
+      plus(-30),
+    ]);
+    await addSession(first, plus(6));
+    const request = await one(
+      `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+       values ($1, $2, $3, 'scheduled', $4)`,
+      [ctx.orgId, trying, fx.course, fx.parentUser],
+    );
+    await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+      request,
+      await addSession(last, plus(6)),
+    ]);
+    // 已繳的那份：兩班都收得到停權中的這位，只能列一次
+    await paidMeal(paused, fx.campus, plus(6));
+    for (const kid of [left, trying]) {
+      await q(
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+         values ($1, $2, $3, $4, 80)`,
+        [ctx.orgId, fx.campus, kid, plus(6)],
+      );
+    }
+    const { data } = (await (await post('batch-end-preview', [first, last])).json()) as {
+      data: {
+        meals: Array<{ name: string; count: number }>;
+        elsewhereMeals: unknown[];
+        classes: Array<{ paidAfter: Array<{ name: string }> }>;
+      };
+    };
+    expect(data.classes.flatMap((x) => x.paidAfter.map((p) => p.name))).toEqual(['停等']);
+    expect(data.meals.map((m) => [m.name, m.count]).sort()).toEqual(
+      [
+        ['離等', 1],
+        ['試等', 1],
+      ].sort(),
+    );
+    expect(data.elsewhereMeals).toEqual([]);
+  });
+
+  it.each([false, true])(
+    '兩校一起停、今天訂的是本校的餐（#3468，先輪到本校＝%s）：分校上完了照問，本校上完了不問',
+    async (homeFirst) => {
+      const tag = homeFirst ? '今先' : '今後';
+      const { home, far } = await homeAndFar(homeFirst, tag);
+      const other = await homeAndFar(homeFirst, `${tag}二`);
+      const done = async (cls: string) =>
+        q(
+          "update sessions set status = 'completed', start_time = '00:00', end_time = '00:01' where id = $1",
+          [await addSession(cls, plus(0))],
+        );
+      const later = async (cls: string) =>
+        q("update sessions set start_time = '23:58', end_time = '23:59' where id = $1", [
+          await addSession(cls, plus(0)),
+        ]);
+      const today = (kid: string) =>
+        one(
+          `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+           values ($1, $2, $3, $4, 80)`,
+          [ctx.orgId, fx.campus, kid, plus(0)],
+        );
+      const asked = await student(`寅${tag}`);
+      for (const cls of [home, far]) await enroll(cls, asked);
+      await done(far);
+      await later(home);
+      const ask = await today(asked);
+      const ate = await student(`卯${tag}`);
+      for (const cls of [other.home, other.far]) await enroll(cls, ate);
+      await done(other.home);
+      await later(other.far);
+      await today(ate);
+
+      const list = async (ids: string[]) =>
+        (
+          (await (await post('batch-end-preview', ids)).json()) as {
+            data: { todayMeals: Array<{ mealId: string }> };
+          }
+        ).data.todayMeals.map((m) => m.mealId);
+      expect(await list([home, far])).toEqual([ask]);
+      expect(await list([other.home, other.far])).toEqual([]);
+    },
+  );
+
+  /** 兩校一起停、本校今天的課上完了，今天訂的是本校的餐：那份餐，與預覽列出來問的 */
+  const askedToday = async (homeFirst: boolean, name: string) => {
+    const { home, far } = await homeAndFar(homeFirst, `${name}${homeFirst ? '先' : '後'}`);
+    const kid = await student(name);
+    const enr = await enroll(home, kid);
+    if (name === '上完課才繳費') {
+      await q("update enrollments set status = 'pending_payment' where id = $1", [enr]);
+      await q("update enrollments set status = 'active' where id = $1", [enr]);
+    } else {
+      // 起點由觸發器記：三天前，或現在（課已經下課了）
+      await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
+        enr,
+        name === '停權中' ? plus(-3) : plus(0),
+      ]);
+    }
+    await enroll(far, kid);
+    await q("update sessions set start_time = '00:00', end_time = '00:01' where id = $1", [
+      await addSession(home, plus(0)),
+    ]);
+    const m = await one(
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+         values ($1, $2, $3, $4, 80)`,
+      [ctx.orgId, fx.campus, kid, plus(0)],
+    );
+    const { data } = (await (await post('batch-end-preview', [home, far])).json()) as {
+      data: { todayMeals: Array<{ mealId: string }> };
+    };
+    return { meal: m, asked: data.todayMeals.map((x) => x.mealId) };
+  };
+
+  it.each([
+    { homeFirst: true, name: '停權中', listed: true },
+    { homeFirst: false, name: '停權中', listed: true },
+    { homeFirst: false, name: '上完課才停權', listed: false },
+    { homeFirst: true, name: '上完課才繳費', listed: false },
+    { homeFirst: false, name: '上完課才繳費', listed: false },
+  ])(
+    '兩校一起停、本校今天的課上完了，$name（#3468，先輪到本校＝$homeFirst）：今天的餐列出來＝$listed',
+    async ({ homeFirst, name, listed }) => {
+      const { meal, asked } = await askedToday(homeFirst, name);
+      expect(asked).toEqual(listed ? [meal] : []);
+    },
+  );
+
+  // 現在會多列：停用時停權者的結束日收到「停權日前一天」，今天才停權的，今天上完的那堂就不在籍了。
+  // 等 #3525 把停權者結束日改成班結束日後轉綠，那時把 `.fails` 拿掉、併進上面那張表
+  it.fails('兩校一起停、本校今天的課上完了，上完課才停權（先輪到本校）：今天的餐不列', async () => {
+    const { asked } = await askedToday(true, '上完課才停權');
+    expect(asked).toEqual([]);
+  });
+
+  it('只停這校那班、另一班跟他無關（#3468）：別校還有課的餐要問，沒勾就留著', async () => {
+    const [home, unrelated] = [await klass('問餐班'), await klass('無關的班')];
+    const kid = await student('子');
+    await enroll(home, kid);
+    await enroll(fx.far, kid);
+    await addSession(home, plus(6));
+    await addSession(fx.far, plus(6));
+    const m = await one(
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+       values ($1, $2, $3, $4, 80)`,
+      [ctx.orgId, fx.campus, kid, plus(6)],
+    );
+    const res = await post('batch-end-preview', [home, unrelated]);
+    expect(((await res.json()) as { data: Record<string, unknown> }).data).toMatchObject({
+      meals: [],
+      elsewhereMeals: [{ mealId: m, campusName: '本校', campusNames: ['分校'] }],
+    });
+    expect((await post('batch-end', [home, unrelated])).status).toBe(200);
+    expect(await q('select ordered from meal_records where id = $1', [m])).toEqual([
+      { ordered: true },
+    ]);
   });
 
   it('課還沒排完就停：每班寫幾堂還沒排，全班家長收到「上到哪天為止」', async () => {

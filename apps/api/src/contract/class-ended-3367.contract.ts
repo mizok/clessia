@@ -393,6 +393,41 @@ run('已結束的班不能再加學生（#3367）', () => {
         expect(await look(off)).toEqual({ name: '停用的班', is_active: true });
       });
 
+      const plus = (n: number) => addDaysToDateString(today, n);
+      it('走提前結束以後，編輯視窗照新的結束日再存：收，不當成又改早', async () => {
+        const id = await klass(plus(60));
+        expect((await send('POST', `${id}/end`, { endDate: plus(10) })).status).toBe(200);
+        const again = { name: '收完改名', endDate: plus(10) };
+        expect((await send('PUT', id, again)).status).toBe(200);
+        expect((await look(id)).name).toBe('收完改名');
+      });
+
+      it('讀完之後、寫入之前有人改了結束日：409、什麼都不蓋', async () => {
+        const id = await klass(plus(60));
+        const was = await look(id);
+        const other = await pool!.connect();
+        try {
+          await other.query('begin');
+          await other.query('update classes set end_date = $2 where id = $1', [id, plus(5)]);
+          const saving = send('PUT', id, { name: '改名', endDate: plus(90) });
+          await vi.waitFor(async () =>
+            expect(
+              await q(
+                "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+              ),
+            ).not.toHaveLength(0),
+          );
+          await other.query('commit');
+          expect(await saving).toMatchObject({ status: 409, body: { code: 'CLASS_CHANGED' } });
+        } finally {
+          other.release();
+        }
+        expect(await look(id)).toEqual(was);
+        expect(await q('select end_date::text as e from classes where id = $1', [id])).toEqual([
+          { e: plus(5) },
+        ]);
+      });
+
       it('切換：停用的班開得回來；開班中的 → 409、沒停用', async () => {
         const id = await klass(null, fx.campus, false);
         expect((await send('PATCH', `${id}/toggle-active`)).status).toBe(200);

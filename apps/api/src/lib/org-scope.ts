@@ -30,6 +30,7 @@ export type OrgTable =
   | 'contact_book_entries'
   | 'courses'
   | 'daily_checkins'
+  | 'enrollment_pauses'
   | 'enrollment_end_snapshots'
   | 'enrollment_requests'
   | 'enrollment_withdrawal_plans'

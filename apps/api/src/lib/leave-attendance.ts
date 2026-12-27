@@ -30,6 +30,7 @@ export interface LeaveAttendanceEventRow {
   readonly id: string;
   readonly event_date: string;
   readonly start_time: string | null;
+  readonly end_time: string | null;
   readonly sessions: LeaveAttendanceSessionRow | LeaveAttendanceSessionRow[] | null;
 }
 
@@ -83,7 +84,10 @@ export function buildLeaveAttendanceUpserts(input: BuildLeaveAttendanceUpsertsIn
           (sessionRow) =>
             enrollment.class_id === sessionRow.class_id &&
             !isCancelledSession(sessionRow) &&
-            isEnrolledOn(toEnrollmentRange(enrollment), eventRow.event_date, eventRow.start_time),
+            isEnrolledOn(toEnrollmentRange(enrollment), eventRow.event_date, {
+              startTime: eventRow.start_time,
+              endTime: eventRow.end_time,
+            }),
         );
       }),
     )

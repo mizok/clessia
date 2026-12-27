@@ -157,7 +157,7 @@ export async function writeDailyCheckin(
     trialSessionsOfStudentOn(supabase, orgId, studentId, checkinDate),
     supabase
       .from('enrollments')
-      .select('class_id, effective_from, effective_to, last_day_until')
+      .select(`class_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('org_id', orgId)
       .eq('student_id', studentId)
       .eq('status', 'pending_payment'),

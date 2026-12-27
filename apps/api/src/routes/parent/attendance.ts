@@ -514,7 +514,9 @@ const AttendanceDayRowSchema = z
      * `no_data` 同上，但那天整間分校沒有任何人刷卡（#3281，不算缺席）；
      * `unconfirmed` 日到班的試聽堂沒有紀錄（#3230；上完了寫「未確認」）
      */
-    derived: z.enum(['leave', 'no_checkin', 'no_data', 'unconfirmed']).nullable(),
+    derived: z
+      .enum(['leave', 'no_checkin', 'no_data', 'unconfirmed', 'suspended', 'unpaid'])
+      .nullable(),
     /** 孩子的試聽堂：標「試聽」、不計本月缺席（#3230） */
     trial: z.boolean(),
     note: z.string().nullable(),
@@ -669,6 +671,7 @@ app.openapi(
       dateTo: qTo,
       enrollments: enrollments.rows.map((e) => ({
         classId: e['class_id'] as string,
+        status: e['status'] as string,
         ...toEnrollmentRange(e as unknown as EnrollmentRangeRow),
       })),
       sessions: sessionRows.map((s) => {
@@ -719,6 +722,7 @@ app.openapi(
         reason: (l['reason'] as string | null) ?? null,
       })),
       dailyCampusIds: new Set(modes.ids),
+      now: { date: today, time: taipeiTime(new Date().toISOString()) },
     });
 
     let allRows: typeof built;

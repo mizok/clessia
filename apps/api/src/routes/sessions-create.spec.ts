@@ -254,14 +254,18 @@ describe('POST /api/sessions —— 加開單堂（#1109）', () => {
       },
       {
         status: 'suspended',
-        status_changed_at: '2026-10-20',
+        enrollment_pauses: [
+          { kind: 'suspended', started_at: '2026-10-20T00:00:00+08:00', ended_at: null },
+        ],
         class_id: CLASS_ID,
         effective_from: '2026-01-01',
         effective_to: null,
       },
       {
         status: 'suspended',
-        status_changed_at: '2026-10-21',
+        enrollment_pauses: [
+          { kind: 'suspended', started_at: '2026-10-21T00:00:00+08:00', ended_at: null },
+        ],
         class_id: CLASS_ID,
         effective_from: '2026-01-01',
         effective_to: null,

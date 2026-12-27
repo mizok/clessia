@@ -1,4 +1,4 @@
-import { isEnrolledOn, type EnrollmentSpan } from './session-roster';
+import { isEnrolledOn, type EnrollmentSpan, type SessionSlot } from './session-roster';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 
 /**
@@ -42,7 +42,7 @@ export interface StudentDayInput {
   /** 這個學生涵蓋 `date` 的請假單 */
   leaves: LeaveWindow[];
   /** 這些班在 `date` 之後的課堂，依日期、時間遞增（給「那天沒課」時找下一堂） */
-  upcoming: Array<{ classId: string; date: string; startTime: string | null; status: string }>;
+  upcoming: Array<SessionSlot & { classId: string; date: string; status: string }>;
 }
 
 export interface StudentDay {
@@ -74,12 +74,12 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
   const campusNameById = new Map(input.enrollments.map((e) => [e.classId, e.campusName]));
   const classNameById = new Map(input.enrollments.map((e) => [e.classId, e.className]));
   const campusByClass = new Map(input.enrollments.map((e) => [e.classId, e.campusId]));
-  const enrolledOn = (classId: string, date: string, startTime: string | null) =>
-    input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date, startTime));
+  const enrolledOn = (classId: string, date: string, slot: SessionSlot) =>
+    input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date, slot));
 
   const statusByEvent = new Map(input.records.map((r) => [r.eventId, r.status]));
 
-  const enrolled = input.sessions.filter((s) => enrolledOn(s.classId, input.date, s.startTime));
+  const enrolled = input.sessions.filter((s) => enrolledOn(s.classId, input.date, s));
   const enrolledIds = new Set(enrolled.map((s) => s.sessionId));
   const sessions = [
     ...enrolled.map((s) => ({
@@ -118,9 +118,7 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
 
   const next =
     sessions.length === 0
-      ? input.upcoming.find(
-          (u) => u.status !== 'cancelled' && enrolledOn(u.classId, u.date, u.startTime),
-        )
+      ? input.upcoming.find((u) => u.status !== 'cancelled' && enrolledOn(u.classId, u.date, u))
       : undefined;
 
   return {
