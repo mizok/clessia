@@ -50,11 +50,11 @@ import { ClassFormDialogComponent } from './class-form-dialog/class-form-dialog.
 import { ClassRowComponent } from './class-row/class-row.component';
 import { GenerateSessionsDialogComponent } from './generate-sessions-dialog/generate-sessions-dialog.component';
 // SessionListDialogComponent removed — replaced by sessions list view
-import { openClassEnd } from './class-end-dialog/open-class-end';
+import { openClassesDeactivate } from './class-end-dialog/open-class-end';
 import { DeactivateCourseDialogComponent } from './deactivate-course-dialog/deactivate-course-dialog.component';
 
 // Services
-import { ClassesService, Class, Schedule } from '@core/classes.service';
+import { BATCH_END_MAX, ClassesService, Class, Schedule } from '@core/classes.service';
 import { CoursesService, Course } from '@core/courses.service';
 import { EMPTY, Subject as RxSubject, catchError, debounceTime, skip, switchMap } from 'rxjs';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -1132,8 +1132,23 @@ export class CoursesPage implements OnInit {
       .filter((cl) => this.selectedClassIds().has(cl.id) && !cl.isActive)
       .map((cl) => cl.id);
     if (ids.length === 0) return;
-    // #3051：啟用／停用直接做（刪除才確認）
-    this.batchSetActive(ids, true);
+    // #3051：啟用直接做（停用要先看會動到什麼，#3454；刪除才確認）
+    this.classesService.batchActivate(ids).subscribe({
+      next: (res) => {
+        this.classes.update((list) =>
+          list.map((cl) => (ids.includes(cl.id) ? { ...cl, isActive: true } : cl)),
+        );
+        this.selectedClassIds.set(new Set());
+        this.messageService.add({ severity: 'success', summary: `已啟用 ${res.updated} 個班` });
+      },
+      error: (err) => {
+        this.messageService.add({
+          severity: 'error',
+          summary: '啟用失敗',
+          detail: err.error?.error || '請稍後再試',
+        });
+      },
+    });
   }
 
   protected batchDeactivate(): void {
@@ -1141,26 +1156,42 @@ export class CoursesPage implements OnInit {
       .filter((cl) => this.selectedClassIds().has(cl.id) && cl.isActive)
       .map((cl) => cl.id);
     if (ids.length === 0) return;
-    this.batchSetActive(ids, false);
+    this.deactivate(ids);
   }
 
-  private batchSetActive(ids: string[], isActive: boolean): void {
-    const verb = isActive ? '啟用' : '停用';
-    this.classesService.batchSetActive(ids, isActive).subscribe({
-      next: (res) => {
-        this.classes.update((list) =>
-          list.map((cl) => (ids.includes(cl.id) ? { ...cl, isActive } : cl)),
-        );
-        this.selectedClassIds.set(new Set());
-        this.messageService.add({ severity: 'success', summary: `已${verb} ${res.updated} 個班` });
+  /**
+   * 停用＝今天結束（R29，#3365、#3454）：列上選單、批次列、刪除被擋時的改為停用都走這裡，
+   * 先看預覽再一次處理。取消視窗＝什麼都沒動，勾選也留著
+   */
+  private deactivate(ids: readonly string[], note?: string): void {
+    if (ids.length > BATCH_END_MAX) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: `一次最多停用 ${BATCH_END_MAX} 個班`,
+        detail: `現在選了 ${ids.length} 個，請分幾次做`,
+      });
+      return;
+    }
+    openClassesDeactivate(
+      {
+        dialogService: this.dialogService,
+        classesService: this.classesService,
+        appendTo: this.overlayContainer || 'body',
       },
-      error: (err) => {
+      ids,
+      note,
+    ).subscribe({
+      next: (ended) => {
+        if (!ended) return;
+        this.selectedClassIds.update((set) => new Set([...set].filter((id) => !ids.includes(id))));
+        this.loadAll({ rows: true });
+      },
+      error: (err) =>
         this.messageService.add({
           severity: 'error',
-          summary: `${verb}失敗`,
-          detail: err.error?.error || '請稍後再試',
-        });
-      },
+          summary: '打不開',
+          detail: err.error?.error || '讀不到要處理的課與報名，請稍後再試',
+        }),
     });
   }
 
@@ -1612,26 +1643,7 @@ export class CoursesPage implements OnInit {
 
   protected confirmToggleActive(cls: Class): void {
     if (cls.isActive) {
-      // 停用＝今天結束（R29，#3365）：同班級頁，先看預覽再一次處理
-      openClassEnd(
-        {
-          dialogService: this.dialogService,
-          classesService: this.classesService,
-          appendTo: this.overlayContainer || 'body',
-        },
-        cls.id,
-        { deactivate: true },
-      ).subscribe({
-        next: (ended) => {
-          if (ended) this.loadAll({ rows: true });
-        },
-        error: (err) =>
-          this.messageService.add({
-            severity: 'error',
-            summary: '打不開',
-            detail: err.error?.error || '讀不到要處理的課與報名，請稍後再試',
-          }),
-      });
+      this.deactivate([cls.id]);
     } else {
       this.openConfirmDialog(
         '恢復開班',
@@ -1666,34 +1678,7 @@ export class CoursesPage implements OnInit {
 
   protected confirmDeleteClass(cls: Class): void {
     if (cls.hasPastSessions) {
-      this.openConfirmDialog(
-        '無法刪除',
-        {
-          message: `「${cls.name}」已有歷史課堂記錄，無法刪除。是否改為停用？`,
-          acceptLabel: '停用',
-          rejectLabel: '取消',
-          acceptSeverity: 'warn',
-        },
-        () => {
-          this.classesService.toggleActive(cls.id).subscribe({
-            next: () => {
-              this.loadAll({ rows: true });
-              this.messageService.add({
-                severity: 'success',
-                summary: '已停用',
-                detail: `「${cls.name}」已停用`,
-              });
-            },
-            error: (err) => {
-              this.messageService.add({
-                severity: 'error',
-                summary: '停用失敗',
-                detail: err.error?.error || '請稍後再試',
-              });
-            },
-          });
-        },
-      );
+      this.offerDeactivate([cls], `「${cls.name}」已經上過課，不能刪除`);
       return;
     }
 
@@ -1738,8 +1723,8 @@ export class CoursesPage implements OnInit {
   }
 
   /**
-   * 有帳單的班不能刪（#1652，使用者裁定）—— 給停用的入口。用 `batchSetActive(…, false)` 而不是
-   * `toggleActive`：後者是翻轉，對已停用的班會變成「啟用」。全都已停用就只說明、不給按鈕。
+   * 不能刪的班（有帳單 #1652、上過課）改給停用：直接開停用視窗，首句寫為什麼不能刪，不先跳一次確認。
+   * 全都已停用就只說明。
    */
   private offerDeactivate(classes: Class[], reason: string): void {
     const active = classes.filter((cl) => cl.isActive);
@@ -1747,38 +1732,9 @@ export class CoursesPage implements OnInit {
       this.messageService.add({ severity: 'error', summary: '無法刪除', detail: reason });
       return;
     }
-    this.openConfirmDialog(
-      '無法刪除',
-      {
-        message: `${reason}。是否改為停用？`,
-        acceptLabel: '停用',
-        rejectLabel: '取消',
-        acceptSeverity: 'warn',
-      },
-      () => {
-        this.classesService
-          .batchSetActive(
-            active.map((cl) => cl.id),
-            false,
-          )
-          .subscribe({
-            next: () => {
-              this.loadAll({ rows: true });
-              this.messageService.add({
-                severity: 'success',
-                summary: '已停用',
-                detail: active.map((cl) => `「${cl.name}」`).join('、') + '已停用',
-              });
-            },
-            error: (err) => {
-              this.messageService.add({
-                severity: 'error',
-                summary: '停用失敗',
-                detail: err.error?.error || '請稍後再試',
-              });
-            },
-          });
-      },
+    this.deactivate(
+      active.map((cl) => cl.id),
+      `${reason}，可以改成停用。`,
     );
   }
 
