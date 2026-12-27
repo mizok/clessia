@@ -1164,7 +1164,7 @@ run('恢復停權（#3455）', () => {
       });
 
       it('排過一段、後面沒有固定課表：數不出來，照原價開並提醒，明細留備註', async () => {
-        const note = '停權過，後面的課還沒排，先照原價';
+        const note = '停權過，後面的課還沒排，停權沒上的堂先沒扣';
         const noted = (e: string) =>
           q<{ amount: number; note: string }>(
             `select ii.amount::int as amount, ii.note from invoice_items ii

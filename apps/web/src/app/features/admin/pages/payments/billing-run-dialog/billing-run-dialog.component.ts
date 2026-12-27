@@ -408,7 +408,7 @@ export class BillingRunDialogComponent {
         .map((s) => `${s.studentName ?? '（讀不到姓名）'}（${s.className}）`);
       return names.length === 0
         ? []
-        : `${names.join('、')}停權過，但${why[kind]}，算不出停幾堂；照原價開，要少收請開完到帳單改`;
+        : `${names.join('、')}停權過，但${why[kind]}，算不出停幾堂；停權沒上的堂先沒扣，要少收請開完到帳單改`;
     });
   }
 

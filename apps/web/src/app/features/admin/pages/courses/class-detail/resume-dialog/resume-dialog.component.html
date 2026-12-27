@@ -107,7 +107,7 @@
             routerLink="/admin/payments"
             [queryParams]="{ invoice: item.id }"
             target="_blank"
-            >到{{ item.title }}的帳單改</a
+            >到這張帳單改</a
           >。
         </p>
       }
@@ -121,7 +121,7 @@
           會補開 {{ item.title }} {{ money(item.amount) }}，{{
             item.uncounted
               ? (item.uncounted === 'open_ended' ? '後面的課還沒排' : '這期還沒排課') +
-                '，算不出停權幾堂，照原價開；要少收請到帳單改。'
+                '，算不出停權幾堂，停權沒上的堂先沒扣；要少收請到帳單改。'
               : '只收恢復後的課。'
           }}
         </p>

@@ -457,8 +457,12 @@ describe('BillingRunDialogComponent', () => {
       }),
     });
     const line = text('[data-testid="run-suspended"]');
-    expect(line).toContain('王小明（國一數學）停權過，但這期還沒排課，算不出停幾堂；照原價開');
-    expect(line).toContain('李小華（國二英文）停權過，但後面的課還沒排，算不出停幾堂；照原價開');
+    expect(line).toContain(
+      '王小明（國一數學）停權過，但這期還沒排課，算不出停幾堂；停權沒上的堂先沒扣',
+    );
+    expect(line).toContain(
+      '李小華（國二英文）停權過，但後面的課還沒排，算不出停幾堂；停權沒上的堂先沒扣',
+    );
   });
 
   it('期繳：寫「這期只上 N 堂」', async () => {

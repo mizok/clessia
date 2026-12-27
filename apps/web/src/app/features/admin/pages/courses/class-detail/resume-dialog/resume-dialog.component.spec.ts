@@ -198,7 +198,9 @@ describe('ResumeDialogComponent（#3455）', () => {
     });
     expect(text()).toContain('會補開 1 月學費 1,500 元，只收恢復後的課');
     expect(text()).toContain('會補開 2 月學費 3,000 元，這期還沒排課');
-    expect(text()).toContain('會補開 3 月學費 3,000 元，後面的課還沒排，算不出停權幾堂');
+    expect(text()).toContain(
+      '會補開 3 月學費 3,000 元，後面的課還沒排，算不出停權幾堂，停權沒上的堂先沒扣；',
+    );
     expect(text()).toContain('目前 10／10，仍然可以恢復');
     expect(text()).toContain('取消了 3 天的餐');
     expect(text()).toContain('有轉帳還沒對帳');
@@ -219,8 +221,8 @@ describe('ResumeDialogComponent（#3455）', () => {
     ];
     await open({ unscheduled });
     expect(lines()).toEqual([
-      '12 月學費：停權期間 12/1、12/8 的課還沒排出來，這裡不能少收。要少收或退費，請到12 月學費的帳單改。',
-      '1 月學費：後面的課還沒排，算不出停權幾堂，這裡不能少收。要少收或退費，請到1 月學費的帳單改。',
+      '12 月學費：停權期間 12/1、12/8 的課還沒排出來，這裡不能少收。要少收或退費，請到這張帳單改。',
+      '1 月學費：後面的課還沒排，算不出停權幾堂，這裡不能少收。要少收或退費，請到這張帳單改。',
     ]);
     expect([...el().querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
       '/admin/payments?invoice=i1',

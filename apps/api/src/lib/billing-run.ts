@@ -149,10 +149,10 @@ export function planTuitionItems(
   return planned;
 }
 
-/** 數不出停幾堂、照原價開的：寫在明細上，之後打開帳單還看得到（計畫席 12-27） */
+/** 數不出停幾堂、先沒扣的：寫在明細上，之後打開帳單還看得到（計畫席 12-27） */
 const UNCOUNTED_NOTE: Record<Uncounted, string> = {
-  none_scheduled: '停權過，這期還沒排課，先照原價',
-  open_ended: '停權過，後面的課還沒排，先照原價',
+  none_scheduled: '停權過，這期還沒排課，停權沒上的堂先沒扣',
+  open_ended: '停權過，後面的課還沒排，停權沒上的堂先沒扣',
 };
 
 /** 原本這期要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂；按堂、按天、插班同一條（#3455 定案） */

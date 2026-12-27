@@ -71,6 +71,33 @@ describe('planTuitionItems', () => {
     });
   });
 
+  it('數不出停幾堂：備註寫停權的堂先沒扣；照天數折算的接在後面', () => {
+    const noteOf = (
+      uncounted: 'none_scheduled' | 'open_ended',
+      over: Parameters<typeof candidate>[0] = {},
+    ) =>
+      planTuitionItems(
+        [
+          candidate({
+            fullAmount: 3000,
+            suspended: { payable: 0, misses: [], uncounted },
+            ...over,
+          }),
+        ],
+        new Set(),
+        period,
+        'sessions',
+      )[0]!.note;
+    expect(noteOf('open_ended')).toBe('停權過，後面的課還沒排，停權沒上的堂先沒扣');
+    expect(noteOf('none_scheduled')).toBe('停權過，這期還沒排課，停權沒上的堂先沒扣');
+    expect(
+      noteOf('open_ended', {
+        effectiveFrom: period.end,
+        sessions: { total: 0, payable: 0, openEnded: true },
+      }),
+    ).toMatch(/^後面的課還沒排，照天數算：.+；停權過，後面的課還沒排，停權沒上的堂先沒扣$/);
+  });
+
   // R26（擁有者 12-25）：班結束了報名還是 active，只看報名會一直開下去
   describe('班級結束日（R26）', () => {
     it('整期都在結束日之後 → 不開；結束日是前一期最後一天也一樣', () => {
