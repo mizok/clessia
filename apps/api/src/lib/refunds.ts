@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 
+import { TAKE_OVER_CLASS_END } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { writeProofInTx } from './refund-proof';
 import { checkRevoke, REVOKE_BLOCK_MESSAGE } from './refund-revoke';
@@ -614,11 +615,7 @@ export async function commitRefundInTx(
                                              refund_action_id, reason, created_by)
          values ($1, $2, $3, $4, $5, 'refund', $6, $7, $8, $9, $10, $11)
          -- 班重開後，收班時系統寫的 0 元還佔著那堂：蓋掉
-         on conflict (enrollment_id, session_id) where session_id is not null do update
-           set source = excluded.source, amount = excluded.amount, invoice_id = excluded.invoice_id,
-               adjustment_item_id = excluded.adjustment_item_id, refund_action_id = excluded.refund_action_id,
-               reason = excluded.reason, created_by = excluded.created_by
-           where w.source = 'class_end' and w.amount = 0 and w.recharged_at is null`,
+         ${TAKE_OVER_CLASS_END}`,
         [
           orgId,
           plan.enrollmentId,

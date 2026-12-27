@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 
+import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { periodSessions } from './period-sessions';
 import { monthRange, type DateRange } from './proration';
@@ -137,10 +138,10 @@ export async function invoiceSessions(
   );
   const { rows: ws } = await db.query(
     `select id, session_id, amount, source::text as source, recharged_at is not null as recharged
-       from public.session_waivers
+       from public.session_waivers w
       where enrollment_id = $1::uuid and session_id = any($2::uuid[])
-        -- 收班時系統寫的 0 元不是人決定的：當作沒有，照那堂現在的狀況（#3455 issuecomment-8108156851）
-        and not (source = 'class_end' and amount = 0 and recharged_at is null)`,
+        -- 收班時系統寫的 0 元不是人決定的：當作沒有，照那堂現在的狀況；補收過的也是（計畫席 12-27）
+        and not (${OPEN_CLASS_END_ROW})`,
     [enrollmentId, list.map((p) => p.sessionId)],
   );
   const waiverOf = new Map(

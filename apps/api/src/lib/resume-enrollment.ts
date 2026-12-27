@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { planTuitionItems, type PlannedTuitionItem } from './billing-run';
 import { pendingRenewalStudentsViaSql } from './billing-run-sql';
 import { billStudent, NothingToBill } from './billing-run-write';
+import { TAKE_OVER_CLASS_END } from './cancelled-unmade';
 import { classDays } from './class-days';
 import type { Queryable } from './identity-sql';
 import {
@@ -619,12 +620,7 @@ async function writeWaivers(
      select $1::uuid, $2::uuid, r.session_id, 'suspension', r.amount, $5::uuid,
             case when r.amount > 0 then $6::uuid end, $7, $8
        from unnest($3::uuid[], $4::int[]) as r(session_id, amount)
-     on conflict (enrollment_id, session_id) where session_id is not null do update
-       set source = excluded.source, amount = excluded.amount,
-           invoice_id = excluded.invoice_id, adjustment_item_id = excluded.adjustment_item_id,
-           reason = excluded.reason, created_by = excluded.created_by
-       where w.source = 'class_end' and (w.invoice_id is null or w.amount = 0)
-     returning w.id`,
+     ${TAKE_OVER_CLASS_END}`,
     [
       input.orgId,
       input.enrollmentId,

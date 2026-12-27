@@ -630,7 +630,6 @@ run('恢復停權（#3455）', () => {
     it.each([
       ['停權時決定照收', 'suspension', false, 'SESSION_NOT_PICKABLE'],
       ['退費後補收', 'refund', true, 'SESSION_NOT_PICKABLE'],
-      ['收班退的、後來補收', 'class_end', true, 'SESSION_NOT_PICKABLE'],
       ['停課名單寫的', 'class_cancel', false, 'SESSION_CLASS_CANCEL'],
     ] as const)(
       '別種 0 元（%s）退費不能蓋掉：擋下來、什麼都不寫',
@@ -657,6 +656,45 @@ run('恢復停權（#3455）', () => {
         expect(await total(inv)).toBe(3000);
       },
     );
+
+    it('收班退過、後來補收、班又重開：照停權沒來標、可以勾；退了就清掉補收的記號', async () => {
+      const { e, inv, first } = await paused({});
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id, recharged_at, recharged_by)
+         values ($1, $2, $3, 'class_end', 0, $4, now(), $5)`,
+        [ctx.orgId, e, first[4], inv, ctx.userId],
+      );
+      expect(await marks(inv, e)).toEqual({ marked: all('suspended'), on: MISSED, locked: [] });
+      const cut = await send(`/api/invoices/${inv}/refunds`, {
+        reason: 'sessions',
+        sessionIds: [first[4]],
+        amount: 100,
+        method: 'cash',
+        note: '契約',
+        expected: { total: 3000, netPaid: 0 },
+      });
+      expect(cut.status, JSON.stringify(cut.body)).toBe(201);
+      expect(
+        await q(
+          `select source::text, amount, recharged_at, recharged_by from session_waivers where enrollment_id = $1`,
+          [e],
+        ),
+      ).toEqual([{ source: 'refund', amount: 100, recharged_at: null, recharged_by: null }]);
+    });
+
+    it('收班的 0 元、有人決定過照收：之前決定不退、不能勾', async () => {
+      const { e, inv, first } = await paused({});
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id, decided_at)
+         values ($1, $2, $3, 'class_end', 0, $4, now())`,
+        [ctx.orgId, e, first[4], inv],
+      );
+      expect(await marks(inv, e)).toEqual({
+        marked: { ...all('suspended'), [MISSED[0]!]: 'kept' },
+        on: MISSED.slice(1),
+        locked: [MISSED[0]],
+      });
+    });
 
     it.each([
       ['停權時決定照收', 'suspension', 0],
@@ -951,6 +989,34 @@ run('恢復停權（#3455）', () => {
       [ctx.orgId, e, asked, inv],
     );
     expect((await preview(e)).invoices[0].dates).toEqual([MISSED[1], d(-9)]);
+  });
+
+  it('收班留下的列：系統寫的 0 元（含補收過）照問、恢復時蓋掉；決定過的、金額大於 0 的不問也不動', async () => {
+    const { e, first } = await onlyFirst();
+    const inv = await bill(e, fx.p1);
+    await suspend(e);
+    const [system, recharged, decided, waived] = first.slice(4) as string[];
+    await q(
+      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, recharged_at, decided_at)
+       select $1, $2, r.id, 'class_end', r.amount, r.recharged_at, r.decided_at
+         from (values ($3::uuid, 0, null::timestamptz, null::timestamptz), ($4, 0, now(), null),
+                      ($5, 0, null, now()), ($6, 100, null, null)) as r(id, amount, recharged_at, decided_at)`,
+      [ctx.orgId, e, system, recharged, decided, waived],
+    );
+    expect((await preview(e)).invoices[0].dates).toEqual(MISSED.slice(0, 2));
+    expect((await resume(e, [[inv, 500]])).status).toBe(200);
+    expect(
+      await q(
+        `select w.source::text, w.amount, w.recharged_at is not null as recharged from session_waivers w
+           join sessions s on s.id = w.session_id where w.enrollment_id = $1 order by s.session_date`,
+        [e],
+      ),
+    ).toEqual([
+      { source: 'suspension', amount: 250, recharged: false },
+      { source: 'suspension', amount: 250, recharged: false },
+      { source: 'class_end', amount: 0, recharged: false },
+      { source: 'class_end', amount: 100, recharged: false },
+    ]);
   });
 
   it('停權那天、恢復那天早晚各一堂：看下課時刻', async () => {
@@ -1311,18 +1377,22 @@ run('恢復停權（#3455）', () => {
       expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([3000]);
     });
 
-    it('停權那堂有收班時系統寫的 0 元：不是選過照收，整批開帳照扣', async () => {
+    it.each([
+      ['系統寫的', false, false, 1500],
+      ['補收過', true, false, 1500],
+      ['有人決定過照收', false, true, 1875],
+    ])('停權那堂有收班的 0 元（%s）：整批開帳', async (_n, recharged, decided, amount) => {
       const { e, klass, first } = await onlyFirst();
       await suspend(e);
       await back(e);
       await q(
-        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount)
-         values ($1, $2, $3, 'class_end', 0)`,
-        [ctx.orgId, e, first[4]],
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, recharged_at, decided_at)
+         values ($1, $2, $3, 'class_end', 0, case when $4 then now() end, case when $5 then now() end)`,
+        [ctx.orgId, e, first[4], recharged, decided],
       );
       await alone(klass);
       await billRun(fx.p1);
-      expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([1500]);
+      expect((await billsIn(e, fx.p1)).map((i) => i.total)).toEqual([amount]);
     });
 
     it('下一期：同班有人開過才一起補開；沒人開過就留給整批開帳', async () => {

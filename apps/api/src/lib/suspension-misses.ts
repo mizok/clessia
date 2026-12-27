@@ -1,3 +1,4 @@
+import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import type { BillableSessions, CountedSession } from './period-sessions';
 import type { DateRange } from './proration';
@@ -19,7 +20,7 @@ export interface SuspensionMiss<Id extends string | null = string> {
   readonly toAsk: boolean;
   /**
    * 之前選過「不少收」：之後再開帳照收。**唯一讀「不收」紀錄的地方**，只看照不照收（金額 0），不拿金額。
-   * 收班留下的 0 不算，那是系統寫的
+   * 收班時系統寫、還沒人決定的 0 不算（`OPEN_CLASS_END_ROW`）
    */
   readonly charged: boolean;
 }
@@ -49,8 +50,8 @@ export async function suspensionMisses<S extends CountedSession>(
             k.enrollment_id as "enrollmentId", k.session_id as "sessionId",
             s.session_date::text as date, u.id as "pauseId",
             u.resolution is null
-              and (w.id is null or (w.source = 'class_end' and (w.invoice_id is null or w.amount = 0))) as "toAsk",
-            coalesce(w.amount = 0 and w.source <> 'class_end', false) as charged
+              and (w.id is null or (${OPEN_CLASS_END_ROW})) as "toAsk",
+            coalesce(w.amount = 0 and not (${OPEN_CLASS_END_ROW}), false) as charged
        from unnest($2::uuid[], $3::uuid[], $4::uuid[]) as k(enrollment_id, session_id, taken_id)
        join public.enrollments e on e.id = k.enrollment_id and e.org_id = $1::uuid
        join public.sessions s on s.id = k.taken_id and s.org_id = $1::uuid
