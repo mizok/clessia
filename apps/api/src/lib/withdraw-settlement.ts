@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
-import { periodSessions, sessionCounts } from './period-sessions';
+import { forStudent, periodSessions, sessionCounts } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
@@ -456,7 +456,9 @@ async function tuitionUsage(
     };
     // ponytail: 調過課又被收班取消的，用原本那天判在不在結束日以前（PeriodSession 沒留調到哪天）
     const issued = Date.parse(item.issued);
-    const billed = rows.map((s) =>
+    // 先逐人看補課名單再還原（#3471）：收班取消、重開後補課沒排他的，開帳當時也是要付的
+    const own = rows.map((s) => forStudent(s, enrollment.student_id));
+    const billed = own.map((s) =>
       s.state === 'class_ended' && s.cancelledAt !== null && Date.parse(s.cancelledAt) >= issued
         ? { ...s, state: 'held' as const, actualDate: s.originalDate }
         : s,
