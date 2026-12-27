@@ -761,6 +761,95 @@ run('按天折算看班的起訖日（#3501）', () => {
       expect(done.plan.open.map((i) => i.usedAmount)).toEqual([0]);
     });
 
+    /** #3531：期間裡沒有任何課＝日期填錯，不是免收 */
+    describe('生效迄早於開課日、或早於生效起：擋下', () => {
+      let pack = '';
+      beforeAll(async () => {
+        pack = await one(
+          "insert into fee_templates (org_id, name, billing_mode, amount, session_count) values ($1, '堂數', 'session_pack', 3000, 10)",
+          [ctx.orgId],
+        );
+      });
+      const plan = (mode: Mode | 'session_pack') => ({
+        billingMode: mode,
+        feeTemplateId: mode === 'session_pack' ? pack : FEES[mode](),
+      });
+      /** 直接報名：什麼都沒填、寫了 0 元的原因、免收生 */
+      const tries = async (classId: string, mode: Mode | 'session_pack', to: string) => {
+        const sessions = mode === 'session_pack' ? { sessionCount: 10 } : {};
+        const out = [];
+        for (const extra of [
+          { firstInvoice: sessions },
+          { firstInvoice: { ...sessions, amount: 0, amountNote: '沒有課' } },
+          { firstInvoice: sessions, agreedAmount: 0, adjustmentNote: '員工子女' },
+        ]) {
+          out.push(
+            await send('POST', '/api/enrollments', {
+              classId,
+              studentId: await student(),
+              ...plan(mode),
+              effectiveFrom: d('01-20'),
+              effectiveTo: d(to),
+              ...extra,
+            }),
+          );
+        }
+        return out;
+      };
+      const preview = (classId: string, mode: Mode, to: string) =>
+        send('POST', '/api/enrollments/proration-preview', {
+          classId,
+          ...plan(mode),
+          effectiveFrom: d('01-20'),
+          effectiveTo: d(to),
+        });
+      const blocked = (error: string) => ({
+        status: 400,
+        body: { code: 'EFFECTIVE_TO_TOO_EARLY', error },
+      });
+      const NO_LESSON = blocked('生效迄 2/5 早於開課日 2/10，這段期間沒有課，請改生效迄');
+      const BACKWARDS = blocked('生效迄不能早於生效起');
+      const nothingWritten = async (classId: string) => {
+        expect(await q('select id from enrollments where class_id = $1', [classId])).toEqual([]);
+        expect(await q('select id from invoices where org_id = $1', [ctx.orgId])).toEqual([]);
+      };
+
+      it.each(['monthly', 'period', 'session_pack'] as const)(
+        '%s：寫了原因、免收生也擋，什麼都沒寫',
+        async (mode) => {
+          const classId = await newClass('02-10');
+          expect(await tries(classId, mode, '02-05')).toEqual([NO_LESSON, NO_LESSON, NO_LESSON]);
+          expect(await tries(classId, mode, '01-10')).toEqual([BACKWARDS, BACKWARDS, BACKWARDS]);
+          if (mode !== 'session_pack') {
+            expect(await preview(classId, mode, '02-05')).toEqual(NO_LESSON);
+            expect(await preview(classId, mode, '01-10')).toEqual(BACKWARDS);
+          }
+          await nothingWritten(classId);
+        },
+      );
+
+      it('開課那期還沒建，也先說日期不對，不叫人去建期', async () => {
+        const classId = await newClass('03-10', ['03-10']);
+        const text = blocked('生效迄 2/5 早於開課日 3/10，這段期間沒有課，請改生效迄');
+        expect((await tries(classId, 'period', '02-05'))[0]).toEqual(text);
+        expect(await preview(classId, 'period', '02-05')).toEqual(text);
+        await nothingWritten(classId);
+      });
+
+      it('生效迄就是開課日：收得進來，按堂 3 堂上 1 堂＝1,000', async () => {
+        await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+        const classId = await newClass('02-10');
+        expect((await preview(classId, 'monthly', '02-10')).body).toMatchObject({ amount: 1000 });
+        expect((await tries(classId, 'monthly', '02-10'))[0]!.status).toBe(201);
+        expect(await billed(classId)).toContainEqual({ when: d('02-01'), amount: 1000 });
+      });
+
+      it('班已經開課、只報一天（生效迄＝生效起）：不擋', async () => {
+        const classId = await newClass('01-06', ['01-06', '01-20']);
+        expect((await tries(classId, 'monthly', '01-20'))[0]!.status).toBe(201);
+      });
+    });
+
     it('開課日沒填、一堂都沒排：照現況，從報名那天算（一月 12÷31＝1,161）', async () => {
       const classId = await newClass(null, []);
       await enroll(classId, 'period');
