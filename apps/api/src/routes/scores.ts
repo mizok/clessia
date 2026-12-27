@@ -17,7 +17,12 @@ import {
 } from '../lib/campus-scope';
 import { buildScoresOverview, type OverviewEnrollment } from '../lib/scores-overview';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { isEnrolledOn, ENROLLMENT_RANGE_COLUMNS, toEnrollmentRange } from '../lib/session-roster';
+import {
+  isListedOn,
+  loadDaySlots,
+  ENROLLMENT_RANGE_COLUMNS,
+  toEnrollmentRange,
+} from '../lib/session-roster';
 import { classWriteScope, studentWriteScope } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
 import { TAIPEI_TIME_NOTE, toCsv } from '../lib/csv';
@@ -1765,8 +1770,14 @@ app.openapi(classExamStatsRoute, async (c) => {
 
   // 一個學生在這班可能有多筆報名（退了又回來）—— 依學生去重
   const roster = new Map<string, string>();
+  const daySlots = await loadDaySlots(
+    () => getAuth(c).pool,
+    orgId,
+    (enrollments ?? []).map((row) => ({ ...row, class_id: classId })),
+  );
   for (const row of enrollments ?? []) {
-    const onExamDay = isEnrolledOn(toEnrollmentRange(row), examDate);
+    const onExamDay =
+      examDate === null || isListedOn(toEnrollmentRange(row), classId, examDate, daySlots);
     if (!onExamDay && !scoreMap.has(row.student_id)) continue;
     const student = Array.isArray(row.students) ? row.students[0] : row.students;
     roster.set(row.student_id, student?.name ?? '');
@@ -2019,6 +2030,7 @@ app.openapi(examAggregatesRoute, async (c) => {
       ),
       enrollments,
       scores: academyScores.map((s) => ({ exam_id: s.examId, student_id: s.studentId })),
+      daySlots: await loadDaySlots(() => getAuth(c).pool, orgId, enrollments),
     });
 
     const schoolExamsAll = schoolExamRows
@@ -2292,6 +2304,7 @@ app.openapi(overviewRoute, async (c) => {
           status: s['status'] as string,
         })),
         enrollments,
+        daySlots: await loadDaySlots(() => getAuth(c).pool, orgId, enrollments),
       }),
       200,
     );
