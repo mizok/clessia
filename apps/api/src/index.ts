@@ -41,6 +41,7 @@ import cancelledUnmadeRoute from './routes/cancelled-unmade';
 import classSettlementsRoute from './routes/class-settlements';
 import mealsRoute from './routes/meals';
 import billingRunsRoute from './routes/billing-runs';
+import periodMovesRoute from './routes/period-moves';
 import reportsRoute from './routes/reports';
 import leaveStreaksRoute from './routes/leave-streaks';
 import { isPubliclyBlockedAuthPath } from './lib/auth-paths';
@@ -559,6 +560,7 @@ mount('/api/cancelled-unmade', cancelledUnmadeRoute, ADMIN_ONLY);
 mount('/api/class-settlements', classSettlementsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/meals', mealsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/billing-runs', billingRunsRoute, ADMIN_ONLY, { all: 'manage_finance' });
+mount('/api/period-moves', periodMovesRoute, ADMIN_ONLY, { all: 'manage_finance' });
 // #1732 連續請假可不收費的提醒：讀寫都是財務的事（明細有餐費單價、計費方式）
 mount('/api/leave-streaks', leaveStreaksRoute, ADMIN_ONLY, { all: 'manage_finance' });
 

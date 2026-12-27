@@ -171,6 +171,7 @@ const AREAS = [
       'session-packs',
       'meals',
       'billing-runs',
+      'period-moves',
       // #3472 停課沒補課：退錢、不退（畫面待擁有者看完第十九版）
       'cancelled-unmade',
       'class-settlements',

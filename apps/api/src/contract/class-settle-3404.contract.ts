@@ -307,6 +307,28 @@ run('班結束後要處理的名單（#3404）', () => {
       expect(await missed(klass, kid)).toEqual(GONE);
     });
 
+    it('班延到 1/5 開課、學費還掛在 12 月：提早收的寫數不出幾堂；上到原本結束日的不問', async () => {
+      const early = await january('延期提早收');
+      const natural = await january('延期上完', { end: '2026-01-30' });
+      await q("update classes set start_date = '2026-01-05' where id = any($1)", [
+        [early.klass, natural.klass],
+      ]);
+      const paid = await enroll(early.klass);
+      const owing = await enroll(natural.klass);
+      await bill(paid, { months: ['2025-12-01'], paid: 3000 });
+      await bill(owing, { months: ['2025-12-01'] });
+      await endClass(early.klass);
+      await endFinishedClasses(pool!, '2026-01-31', [ctx.orgId]);
+      expect(await row(early.klass, paid)).toMatchObject({
+        needsDecision: true,
+        invoices: [{ uncounted: true, missed: [] }],
+      });
+      expect(await row(natural.klass, owing, '2026-01-31')).toMatchObject({
+        needsDecision: false,
+        invoices: [{ uncounted: false, missed: [] }],
+      });
+    });
+
     it('原本就排到 1/25 結束的班：提早收只列到 1/21；上到 1/25 的不會寫成數不出幾堂', async () => {
       const upTo25 = async (name: string) => {
         const klass = await newClass(name, '2026-01-25');

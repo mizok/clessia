@@ -1,8 +1,10 @@
 import type { CampusScope } from './campus-scope';
 import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
+import { classDays } from './class-days';
 import { packsLeft } from './class-end';
 import type { Queryable } from './identity-sql';
 import { payableSessions, periodSessions, type PeriodSession } from './period-sessions';
+import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { classFeeLeft } from './session-waivers';
@@ -166,7 +168,12 @@ function missedOf(
   item: ItemRow,
   cover: NonNullable<ReturnType<typeof itemCover>>,
   { end_date: end, early }: Pick<Candidate, 'end_date' | 'early'>,
-): { readonly missed: PeriodSession[]; readonly taken: PeriodSession[] } {
+): {
+  readonly missed: PeriodSession[];
+  readonly taken: PeriodSession[];
+  /** 這筆收了幾堂 */
+  readonly charged: number;
+} {
   const original = new Map(sessions.map((s) => [s.sessionId, s]));
   const charged = payableSessions(
     asBilled(sessions, item),
@@ -193,7 +200,7 @@ function missedOf(
   const missed = charged.filter((_, i) => gone[i]);
   // 要付又停課的在停課清單，不是上到
   const taken = charged.filter((s, i) => !gone[i] && s.state !== 'cancelled');
-  return { missed, taken };
+  return { missed, taken, charged: charged.length };
 }
 
 /** 決定過的堂：有不收紀錄、又不是「還沒決定的 0 元列」 */
@@ -276,6 +283,7 @@ async function settleInvoices(
   enrollment: EnrollmentRow,
   /** 同班同期的堂只查一次 */
   counted: Map<string, readonly PeriodSession[]>,
+  cls: ClassDays | null,
 ): Promise<ClassSettleInvoice[]> {
   const { orgId, enrollmentId } = input;
   const byInvoice = new Map<string, ItemRow[]>();
@@ -307,10 +315,11 @@ async function settleInvoices(
     );
     // 剩下的學費是 0（免收生、已經全部少收）：沒有錢可以決定
     for (const item of feeLeft > 0 ? tuition : []) {
-      const cover = itemCover(enrollment, item);
+      const cover = itemCover(enrollment, item, cls?.start ?? null);
+      const cutShort = row.early && Date.parse(item.issued) < Date.parse(row.run_at);
       if (!cover) {
         // 手動開、沒寫哪一期：提早收班以前就開的才問，不知道涵蓋到哪天
-        uncounted ||= row.early && Date.parse(item.issued) < Date.parse(row.run_at);
+        uncounted ||= cutShort;
         continue;
       }
       const beyond = cover.range.end > row.end_date;
@@ -327,6 +336,8 @@ async function settleInvoices(
       // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）
       const fresh = (list: readonly PeriodSession[]) =>
         list.filter((s) => !decided.has(s.sessionId) && !seen.has(s.sessionId));
+      // 班延期、學費還掛在開課前那期（#3529）：那期一堂都沒有。上到原本結束日的，繳一期也上了一期，不問
+      if (cutShort && found.charged === 0 && notOpenYet(cls, cover.period)) uncounted = true;
       const gone = fresh(found.missed);
       const paused =
         row.was === 'suspended'
@@ -386,6 +397,7 @@ export async function classSettleList(
   const found = await candidates(db, input);
   // 還沒過他的結束日、或已經處理過的，只看餐
   const open = found.filter((r) => !r.settled && r.end_date < today);
+  const days = await classDays(db, { orgId, classIds: [...new Set(open.map((r) => r.class_id))] });
   const packs = await packsLeft(db, { orgId, enrollmentIds: open.map((r) => r.id), today });
   const inScope = (campusId: string) => campusIds === null || campusIds.includes(campusId);
   const out: ClassSettleRow[] = [];
@@ -396,7 +408,9 @@ export async function classSettleList(
     const scope = { orgId, enrollmentId: row.id, today };
     const enrollment = (await readEnrollment(db, orgId, row.id))!;
     const settling = !row.settled && row.end_date < today;
-    const all = settling ? await settleInvoices(db, scope, row, enrollment, counted) : [];
+    const all = settling
+      ? await settleInvoices(db, scope, row, enrollment, counted, days.get(row.class_id) ?? null)
+      : [];
     const unbilled = settling ? await attendedUnbilled(db, scope, row, enrollment) : [];
     const packLeft = packs.get(row.id) ?? null;
     const pending = settling && row.status === 'pending_payment';

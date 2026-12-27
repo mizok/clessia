@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { classDays } from './class-days';
 import { alreadyBilledViaSql } from './billing-run-sql';
 import {
   activatePendingOnInvoice,
@@ -19,7 +20,14 @@ import {
   type PayableEnrollment,
   type PeriodSession,
 } from './period-sessions';
-import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
+import {
+  monthRange,
+  notOpenYet,
+  prorate,
+  sessionsFee,
+  type DateRange,
+  type ProrationBasis,
+} from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { elsewhereNamesSql, hasOtherClassSql } from './meal-other-class-sql';
@@ -157,7 +165,6 @@ export interface EnrollmentRow {
   /** 被班級提前結束截掉過（有結束快照，#3459） */
   readonly has_end_snapshot: boolean;
   readonly class_end: string | null;
-  readonly class_start: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
   readonly leave_deducts_session: boolean;
@@ -326,7 +333,7 @@ export async function readEnrollment(
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
-            c.start_date::text as class_start, c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
+            c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             x.id is not null as has_end_snapshot,
             (case when x.id is not null then ${SNAPSHOT_ORIGINAL_END}
                   when w.id is null then e.effective_to else w.prior_effective_to end)::text as original_to,
@@ -665,7 +672,11 @@ export interface ItemCover {
 }
 
 /** 這筆學費開立當時涵蓋哪一段；手動開、沒有寫是哪一期的回 null */
-export function itemCover(enrollment: EnrollmentRow, item: ItemRow): ItemCover | null {
+export function itemCover(
+  enrollment: EnrollmentRow,
+  item: ItemRow,
+  classStart: string | null,
+): ItemCover | null {
   const period: DateRange | null = item.period_month
     ? monthRange(item.period_month)
     : item.period_start && item.period_end
@@ -677,7 +688,7 @@ export function itemCover(enrollment: EnrollmentRow, item: ItemRow): ItemCover |
     enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
   const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
   // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
-  const start = [from, period.start, enrollment.class_start ?? from].sort().at(-1)!;
+  const start = [from, period.start, classStart ?? from].sort().at(-1)!;
   const range = { start, end: earliest(to, period.end, item.billed_class_end) ?? period.end };
   return { period, from, to, range };
 }
@@ -719,10 +730,19 @@ async function tuitionUsage(
   lastDay: string,
   lastDayUntil: string | null,
 ): Promise<Usage> {
-  const cover = itemCover(enrollment, item);
+  const cls =
+    (await classDays(db, { orgId: input.orgId, classIds: [enrollment.class_id] })).get(
+      enrollment.class_id,
+    ) ?? null;
+  const cover = itemCover(enrollment, item, cls?.start ?? null);
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!cover) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
   const { period, from, to, range } = cover;
+  // 班延期、學費還掛在開課以前的那期（#3529）：一堂都沒上到。那期的堂都取消了，用整期天數當總數，
+  // 總數是 0 的話 `canWaive` 會當成沒有可少收的、不問財務
+  if (notOpenYet(cls, period)) {
+    return { amount: 0, used: 0, total: dayCount(period.start, period.end), unit: 'day' };
+  }
   const basis: ProrationBasis = enrollment.proration_basis === 'days' ? 'days' : 'sessions';
   // 要付的以報名本來的結束日為上限：已經過了結束日才來辦退班，不能比原本要付的還多（審核席 12-26）
   const served = earliest(to, enrollment.run_end);
