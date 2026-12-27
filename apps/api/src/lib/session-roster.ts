@@ -44,6 +44,12 @@ export const pausedOnSessionSql = (pauses = 'public.enrollment_pauses') => `exis
      and (p.started_at is null or ${SESSION_END_AT} > p.started_at)
      and (p.ended_at is null or ${SESSION_END_AT} <= p.ended_at))`;
 
+/**
+ * 只看停權的那幾段，當 `pauses` 傳。餐用這個：還沒繳費的人會來吃（出勤、扣堂才把繳費前當沒來），
+ * 繳了費不能反而變成沒課（#3468）
+ */
+export const SUSPENSIONS_SQL = "(select * from public.enrollment_pauses where kind = 'suspended')";
+
 /** 這堂課（`s`）在報名（`e`）的生效區間裡，不管停沒停。JS 版是 `coversSession` */
 const COVERS_SESSION_SQL = `e.effective_from <= s.session_date
   and (e.effective_to is null or e.effective_to > s.session_date
@@ -52,11 +58,12 @@ const COVERS_SESSION_SQL = `e.effective_from <= s.session_date
 
 /**
  * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
- * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。
+ * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。`pauses` 見 `pausedOnSessionSql`。
  */
-export const ENROLLED_ON_SESSION_SQL = `${ENROLLED_STATUS_SQL}
-  and not ${pausedOnSessionSql()}
+export const enrolledOnSessionSql = (pauses?: string) => `${ENROLLED_STATUS_SQL}
+  and not ${pausedOnSessionSql(pauses)}
   and ${COVERS_SESSION_SQL}`;
+export const ENROLLED_ON_SESSION_SQL = enrolledOnSessionSql();
 
 /**
  * 這堂課（`s`）這位學生停著（`rosterStateOf` 是停權或繳費前）：**這種堂只有「出席」算數**（R47，#3402）。
