@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
@@ -166,7 +167,7 @@ const UpdateBillingPeriodSchema = z
   .openapi('UpdateBillingPeriod');
 
 /**
- * 這期會收到的在讀期繳報名數：**方案的期制＝這期的期制**、日期重疊 —— 同期 run 挑報名的條件
+ * 這期會收到的期繳報名數（在讀，或跟著班結束、原本在讀）：**方案的期制＝這期的期制**、日期重疊 —— 同期 run 挑報名的條件
  * （`billing-runs.ts`）。列表的 `overlappingEnrollmentCount` 與「待開單」的 `pending` 是**同一個判準**，
  * 所以只有這一份。head count 讓 DB 數：撈列回來數會被 `max_rows`（1000）靜默截斷（#1341／#1342）。
  */
@@ -178,13 +179,15 @@ function countOverlappingEnrollments(
 ) {
   // 分校條件走 classes 的巢狀欄位，要 inner join（#815：判準問 filtersCampus，不問有沒有傳參數）
   const select: string =
-    'id, fee_templates!inner(calendar_id)' +
+    `id, fee_templates!inner(calendar_id), ${WITH_CLASS_EMBED}` +
     (filtersCampus(scope) ? ', classes!inner(campus_id)' : '');
   const query = supabase
     .from('enrollments')
     .select(select, { count: 'exact', head: true })
     .eq('org_id', orgId)
-    .eq('status', 'active')
+    // 跟著班結束、原本在讀的，這期還沒開就還要開（#3476，同 `billing-runs.ts`）
+    .eq('enrollment_end_snapshots.status', 'active')
+    .or(orEndedWithClass('active'))
     .eq('billing_mode', 'period')
     .eq('fee_templates.calendar_id', period.calendar_id)
     .lte('billable_from', period.end_date)

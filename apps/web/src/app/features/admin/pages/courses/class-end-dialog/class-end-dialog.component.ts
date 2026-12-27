@@ -1,4 +1,3 @@
-import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -11,6 +10,8 @@ import {
   type ClassEndTarget,
 } from '@core/classes.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { day, days, money, sum, tellsParents } from './class-end-format';
+import { ClassEndManyComponent, ClassEndMealPicksComponent } from './class-end-parts.component';
 
 /**
  * 班級提前結束／改回／重開（R29，#3365，擁有者 12-25）。四種情況一個視窗：
@@ -107,21 +108,10 @@ export type ClassEndDialogResult =
   | { readonly mode: 'restore'; readonly reschedule: boolean }
   | { readonly mode: 'reopen'; readonly enrollmentIds: readonly string[] };
 
-const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
-/** `2027-01-18` → `1/18（一）`；年份不同才寫年 */
-function day(date: string, withYear = false): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  const md = `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-  return `${withYear ? `${d.getUTCFullYear()}/` : ''}${md}（${WEEK[d.getUTCDay()]}）`;
-}
-const money = (n: number) => n.toLocaleString('en-US');
-const sum = (list: readonly { readonly count: number }[]) =>
-  list.reduce((acc, m) => acc + m.count, 0);
-
 @Component({
   selector: 'app-class-end-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, NgTemplateOutlet],
+  imports: [DialogFrameComponent, ClassEndManyComponent, ClassEndMealPicksComponent],
   templateUrl: './class-end-dialog.component.html',
 })
 export class ClassEndDialogComponent {
@@ -134,7 +124,7 @@ export class ClassEndDialogComponent {
   protected readonly canHandleApplications = inject(AuthService).hasPermission('manage_students');
 
   protected readonly day = day;
-  protected readonly days = (dates: readonly string[]) => dates.map((d) => day(d)).join('、');
+  protected readonly days = days;
   protected readonly money = money;
   protected readonly sum = sum;
 
@@ -153,18 +143,6 @@ export class ClassEndDialogComponent {
     ),
   );
 
-  /** end-many：整批合計 */
-  protected readonly totals = computed(() => {
-    const list = this.data.mode === 'end-many' ? this.data.classes : [];
-    return {
-      sessions: sum(list.map((x) => ({ count: x.sessionCount }))),
-      ending: sum(list.map((x) => ({ count: x.endingCount }))),
-      paid: sum(list.map((x) => ({ count: x.paidAfterCount }))),
-      missed: list.some((x) => x.missedDates.length > 0),
-      toHandle: list.some((x) => x.trials.length + x.requestCount > 0),
-    };
-  });
-
   protected readonly title = computed(() => {
     const d = this.data;
     if (d.mode === 'end') {
@@ -180,8 +158,7 @@ export class ClassEndDialogComponent {
   private readonly tellsParents =
     this.data.mode === 'end'
       ? this.data.sessions.count + this.data.unscheduled.count > 0
-      : this.data.mode === 'end-many' &&
-        this.data.classes.some((x) => x.sessionCount + x.unscheduledCount > 0);
+      : this.data.mode === 'end-many' && tellsParents(this.data.classes);
 
   protected readonly lead = computed(() => {
     const d = this.data;

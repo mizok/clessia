@@ -15,7 +15,6 @@ import {
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
 import { forkJoin, of, switchMap, catchError } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
@@ -57,6 +56,7 @@ import {
   DialogStepsComponent,
   dialogStepsActive,
 } from '@shared/components/dialog-steps/dialog-steps.component';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { afterClassEnd } from '@shared/utils/schedule-effective.util';
 
 const MODES: BillingMode[] = ['monthly', 'period', 'session_pack'];
@@ -85,7 +85,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   imports: [
     FormsModule,
     InputTextModule,
-    SelectModule,
+    SelectFieldComponent,
     DialogFrameComponent,
     DialogStepsComponent,
     SettingSourceComponent,
@@ -100,7 +100,7 @@ const ERROR_MESSAGES: Record<string, string> = {
         <form
           ngNoForm
           id="approve-form"
-          class="flex flex-col gap-4 py-2"
+          class="flex min-w-0 flex-col gap-4 py-2"
           (submit)="$event.preventDefault(); onSubmit()"
           aria-label="核准報名"
         >
@@ -139,21 +139,24 @@ const ERROR_MESSAGES: Record<string, string> = {
             </fieldset>
 
             <div class="flex min-w-0 flex-col gap-1">
-              <label class="text-md font-semibold text-zinc-700" for="approve-template"
-                >價目表 <span class="text-error-700" aria-hidden="true">*</span></label
-              >
-              <p-select
-                inputId="approve-template"
-                [options]="templateOptions()"
-                optionLabel="label"
-                optionValue="value"
-                [ngModel]="templateId()"
-                (ngModelChange)="templateId.set($event)"
+              <!-- 不直接用 p-select：掛在原生 dialog 上會開到畫面外（#3533，見 select-field 的 alignInContainer） -->
+              <app-select-field
+                label="價目表"
+                labelSize="md"
                 [placeholder]="mode() ? '選價目表' : '先選計費模式'"
-                [emptyMessage]="'沒有啟用中的' + (mode() ? modeLabels[mode()!] : '') + '價目表'"
-                styleClass="w-full"
+                [required]="true"
+                [options]="templateOptions()"
+                [value]="templateId()"
+                (valueChange)="templateId.set($event)"
                 [appendTo]="appendTo()"
               />
+              @if (mode(); as m) {
+                @if (templateOptions().length === 0) {
+                  <p class="m-0 text-sm text-zinc-600" data-testid="no-templates">
+                    沒有啟用中的{{ modeLabels[m] }}價目表
+                  </p>
+                }
+              }
             </div>
 
             <div class="grid grid-cols-1 gap-x-3 gap-y-4 wide:grid-cols-2">

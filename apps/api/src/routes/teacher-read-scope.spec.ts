@@ -34,7 +34,7 @@ function fakeDb() {
               table === 'schedules'
                 ? [{ class_id: 'class-mine' }]
                 : table === 'enrollments'
-                  ? [{ student_id: MINE }]
+                  ? [{ student_id: MINE, class_id: 'class-mine', status: 'active' }]
                   : [],
             error: null,
             count: 0,

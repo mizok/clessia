@@ -96,6 +96,12 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
     let returning = false;
     let countOnly = false;
     const filters: Filter[] = [];
+    /**
+     * 嵌入欄位的 `eq`（`rel.欄`）。平常當 `!inner` 用；`or` 裡問了 `rel.not.is.null` 的是 left embed，
+     * 照 PostgREST 只篩嵌入的列、不篩父列（#3476）
+     */
+    const embedEq: { readonly rel: string; readonly test: Filter }[] = [];
+    const nullChecked = new Set<string>();
     let rowLimit = Infinity;
     let rowOffset = 0;
     const sortBy: { column: string; ascending: boolean }[] = [];
@@ -121,7 +127,8 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
 
     function run(): Result {
       const all = tableOf(table);
-      const matched = all.filter((row) => filters.every((f) => f(row)));
+      const inner = embedEq.filter((e) => !nullChecked.has(e.rel)).map((e) => e.test);
+      const matched = all.filter((row) => [...filters, ...inner].every((f) => f(row)));
 
       if (op === 'insert') {
         const inserted = (Array.isArray(payload) ? payload : [payload as Row]).map((row) => ({
@@ -267,7 +274,9 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
         return proxy;
       },
       eq(column: string, value: unknown) {
-        filters.push((row) => fieldValues(row, column).some((v) => v === value));
+        const test: Filter = (row) => fieldValues(row, column).some((v) => v === value);
+        if (column.includes('.')) embedEq.push({ rel: column.split('.')[0]!, test });
+        else filters.push(test);
         return proxy;
       },
       /** 見 likeFilter */
@@ -341,6 +350,11 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
             return (row: Row) => (row[column as string] ?? null) === null;
           }
           if (op === 'not' && value === 'is.null') {
+            const embed = embedEq.filter((e) => e.rel === column);
+            if (embed.length > 0) {
+              nullChecked.add(column as string);
+              return (row: Row) => row[column as string] != null && embed.every((e) => e.test(row));
+            }
             return (row: Row) => (row[column as string] ?? null) !== null;
           }
           // 陣列欄位（#2496 audit_logs.campus_ids）：`eq.{}` 整個相等、`ov.{a,b}` 有交集

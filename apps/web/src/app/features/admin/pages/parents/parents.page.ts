@@ -36,6 +36,7 @@ import { PagerComponent } from '@shared/components/pager/pager.component';
 // Responsive Table
 
 // Services
+import { restoreListScroll } from '@core/list-return.service';
 import { ParentsService, Parent, ParentStatus, PARENT_STATUS_LABELS } from '@core/parents.service';
 import { AuthService } from '@core/auth.service';
 import { ParentsFilterStateService } from './parents-filter-state.service';
@@ -136,6 +137,7 @@ export class ParentsPage implements OnInit {
   protected readonly campusCtx = inject(CampusContextService);
 
   constructor() {
+    restoreListScroll(() => !this.loading() && !this.loadFailed());
     // 還原上次離開時的篩選（#2396 L4）；頁碼在第一次載入時套（分校 chip 那條會先把頁碼歸 1）
     const fs = inject(ParentsFilterStateService);
     this.searchQuery.set(fs.searchQuery);

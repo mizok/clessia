@@ -256,8 +256,8 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
                       },
                     ],
                     enrollments: [
-                      { student_id: 's1', class_id: 'k-now' },
-                      { student_id: 's2', class_id: 'k-old' },
+                      { student_id: 's1', class_id: 'k-now', status: 'active' },
+                      { student_id: 's2', class_id: 'k-old', status: 'active' },
                     ],
                   },
                 },
@@ -270,7 +270,7 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     expect(status).toBe(200);
     expect(pool.query.mock.calls[0]![1]).toEqual([ORG, 'admin-a']);
     const listParams = pool.query.mock.calls[1]![1] as unknown[];
-    expect(listParams[2]).toEqual(['k-now']);
+    expect(listParams[2]).toEqual(['s1']); // 名單上的學生（#3527），前任班的 s2 不在
     expect(listParams[12]).toBe(false); // 老師不帶電話
     expect(listParams[19]).toBe(false); // 老師不算分校 chip 人數
   });
@@ -315,7 +315,7 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
                       schedules: [
                         { class_id: 'k-now', effective_from: '2026-01-01', effective_to: null },
                       ],
-                      enrollments: [{ student_id: 's-sql', class_id: 'k-now' }],
+                      enrollments: [{ student_id: 's-sql', class_id: 'k-now', status: 'active' }],
                     },
                   },
                 ],

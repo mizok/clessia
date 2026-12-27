@@ -47,7 +47,7 @@ export interface ReminderCandidate {
  * ponytail: 沒有收件人的申請（分校沒有 manage_students 的管理員）不會留下鍵，每輪會被重撈一次 —— 只吃一點 CPU；
  * 升級做法同 staff-digests.ts（organizations 記「今天算過了」的日期欄）
  */
-const CANDIDATES_SQL = `
+export const CANDIDATES_SQL = `
 WITH o AS (
   SELECT id, application_review_days AS review, trial_followup_days AS followup
   FROM organizations
@@ -102,7 +102,11 @@ c AS (
     AND last.d BETWEEN $1::date - $3::int AND $1::date - o.followup
     AND NOT EXISTS (SELECT 1 FROM enrollments e JOIN classes cl ON cl.id = e.class_id
                     WHERE e.org_id = tr.org_id AND e.student_id = tr.student_id AND cl.course_id = tr.course_id
-                      AND e.status IN ('active', 'pending_payment'))
+                      AND (e.status IN ('active', 'pending_payment')
+                           -- 報了名、班已經結束的：跟著班退班，不是沒報名（#3476）
+                           OR (e.status = 'withdrawal' AND EXISTS (
+                                 SELECT 1 FROM enrollment_end_snapshots x
+                                  WHERE x.enrollment_id = e.id AND x.status = 'active'))))
     AND NOT EXISTS (SELECT 1 FROM enrollment_requests r JOIN classes cl ON cl.id = r.class_id
                     WHERE r.org_id = tr.org_id AND r.student_id = tr.student_id AND cl.course_id = tr.course_id
                       AND r.status IN ('pending', 'waitlist', 'awaiting_payment'))

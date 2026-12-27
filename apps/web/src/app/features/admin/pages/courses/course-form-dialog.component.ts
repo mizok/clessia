@@ -19,7 +19,6 @@ import {
   Course,
   CreateCourseInput,
   UpdateCourseInput,
-  type UpdateCourseResult,
 } from '@core/courses.service';
 import { Campus } from '@core/campuses.service';
 import { Subject } from '@core/subjects.service';
@@ -147,7 +146,7 @@ export class CourseFormDialogComponent {
       };
 
       this.coursesService.update(this.course()!.id, input).subscribe({
-        next: (res: UpdateCourseResult) => {
+        next: (res) => {
           this.messageService.add({
             severity: 'success',
             summary: '更新成功',

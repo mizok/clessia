@@ -22,7 +22,7 @@ import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ClassesService } from '@core/classes.service';
-import { CoursesService, type Course } from '@core/courses.service';
+import { CoursesService, courseFilterLabel, type Course } from '@core/courses.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type Session, type SessionQueryParams } from '@core/sessions.service';
@@ -592,7 +592,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   protected openAdvancedFiltersDialog(): void {
     const data: SessionAdvancedFiltersDialogData = {
       campusIds: this.selectedCampusIds(),
-      courses: this.courses(),
+      courses: this.courses().map((c) => ({ ...c, name: courseFilterLabel(c) })),
       classes: this.classes(),
       students: this.students(),
       teachers: this.activeTeachers(),
@@ -1001,7 +1001,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   private loadFilters(): void {
     this.refData.loadCampuses();
     this.refData.loadTeachers();
-    this.coursesService.list({ isActive: true, pageSize: 0 }).subscribe({
+    // 停用的課程也列：底下的班可能還在上，代課老師也要照科目篩（#3463）
+    this.coursesService.list({ pageSize: 0 }).subscribe({
       next: (res) => this.courses.set(res.data),
     });
     this.classesService.list({ isActive: true, pageSize: 0 }).subscribe({

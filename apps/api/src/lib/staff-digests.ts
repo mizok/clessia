@@ -99,20 +99,24 @@ SELECT i.org_id, i.campus_id, i.due_date::text AS due_date,
 FROM invoices i
 WHERE i.org_id = ANY($1) AND i.voided_at IS NULL AND i.due_date < $2::date`;
 
+/** 整批開帳會挑的報名（同 `billing-runs.ts`）：在籍，或跟著班結束、原本在籍的（#3476；有沒有上到這期另看日期） */
+const BILLABLE_SQL = `(e.status = 'active' OR (e.status = 'withdrawal' AND EXISTS (
+           SELECT 1 FROM enrollment_end_snapshots x WHERE x.enrollment_id = e.id AND x.status = 'active')))`;
+
 /**
  * 待開單的期（同 upcoming-unbilled）：開始日 ≤ 今天＋N 天（已開始、已結束的也算，直到開帳跑過；開帳入口搬家④）。
- * 該開的＝在讀的期繳報名、方案的期制＝這期的期制、日期與這期重疊（同期 run）；
+ * 該開的＝在讀（或跟著班結束、原本在讀）的期繳報名、方案的期制＝這期的期制、日期與這期重疊（同期 run）；
  * 跑過＝這期有期 run 開出的單（備註「〔期名〕帳務作業」、未作廢）上的明細 —— 手動開的不算。
  * 不分校的數字（`*_all`）給全分校的人；分校清單（經班）給受限的人在 JS 數 —— 同路由的 inner join
  */
 const UNBILLED_SQL = `
 SELECT bp.id, bp.calendar_id, bp.org_id, bp.name, bp.start_date::text AS start_date, bp.end_date::text AS end_date,
        (SELECT count(*)::int FROM enrollments e
-         WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
+         WHERE e.org_id = bp.org_id AND ${BILLABLE_SQL} AND e.billing_mode = 'period'
            AND e.billable_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
            AND e.fee_template_id IN (SELECT ft.id FROM fee_templates ft WHERE ft.calendar_id = bp.calendar_id)) AS pending_all,
        COALESCE((SELECT array_agg(c.campus_id) FROM enrollments e JOIN classes c ON c.id = e.class_id
-         WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
+         WHERE e.org_id = bp.org_id AND ${BILLABLE_SQL} AND e.billing_mode = 'period'
            AND e.billable_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
            AND e.fee_template_id IN (SELECT ft.id FROM fee_templates ft WHERE ft.calendar_id = bp.calendar_id)), '{}') AS pending_campus_ids,
        (SELECT count(*)::int FROM invoice_items ii
