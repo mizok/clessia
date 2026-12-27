@@ -105,6 +105,8 @@ const REQUIRED: Record<string, string> = {
   '/api/sessions/substituted-away teacherId': '{teacher}',
   '/api/sessions/substituted-away from': '{monthStart}',
   '/api/sessions/substituted-away to': '{today}',
+  '/api/sessions/teacher-availability date': '{today}',
+  '/api/sessions/teacher-availability sessionIds': '{session}',
   '/api/sessions/changes from': '{monthStart}',
   '/api/sessions/changes to': '{today}',
   '/api/attendance/student-day studentId': '{student}',
