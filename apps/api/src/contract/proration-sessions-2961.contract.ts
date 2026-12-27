@@ -7,6 +7,7 @@ import { directEnrollWithFirstInvoice } from '../lib/enrollment-first-invoice';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **按堂折算的課堂條件**（#2961，審核席 #2973 突變 P1／P12／P13／P15；#3480 這期的堂），對真的本機 Postgres 跑。
@@ -418,8 +419,8 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
       [ctx.orgId, klass, pupil, fx.template],
     );
     const invoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-08-20', '2026-09-03', $3)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-08-20', '2026-09-03', $3)`,
       [ctx.orgId, pupil, ctx.userId],
     );
     await q(
