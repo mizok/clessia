@@ -6,6 +6,7 @@ import { closeRequestsOnEnd } from './record-payment';
 import { cancelWaiversOnVoid } from './session-waivers';
 import { addDaysToDateString } from './taipei-date';
 import { cancelMeals, mealsAfterLeaving } from './withdraw-settlement';
+import { ATTENDANCE_OF_ENROLLMENT, paidOrAttended } from './withdraw-enrollment';
 
 /** 擋的原因：收過錢（含已退）／家長回報已轉帳還沒對帳／這次報名來上過課／拿掉這班後帳單會變負數 */
 export type RemovalBlock = 'paid' | 'reported' | 'attended' | 'adjustment';
@@ -91,21 +92,6 @@ export function planInvoices(
   return { invoices, negative };
 }
 
-/** 這次報名期間、這個班的出勤；試聽那堂不算（#3231 同一個判準：試聽是另一件事，留著） */
-const ATTENDANCE_OF_ENROLLMENT = `
-  from public.enrollments e
-  join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
-   and s.session_date >= e.effective_from
-   and (e.effective_to is null or s.session_date <= e.effective_to)
-  join public.attendance_records ar
-    on ar.event_id = s.event_id and ar.student_id = e.student_id and ar.org_id = e.org_id
- where e.org_id = $1::uuid and e.id = $2::uuid
-   and not exists (
-     select 1 from public.trial_sessions ts
-       join public.trial_requests tr on tr.id = ts.trial_request_id
-      where ts.session_id = s.id and tr.org_id = e.org_id and tr.student_id = e.student_id
-        and tr.status in ('scheduled', 'completed'))`;
-
 /** 移除這幾筆報名後，今天起那天就沒有課的餐 */
 export async function removalMeals(
   db: Queryable,
@@ -145,14 +131,10 @@ export async function planRemoval(
   // 一條連線只能一句一句來（交易裡是同一個 client）
   const flags = await db.query(
     `select
-       exists (select 1 from public.payment_records p
-                 join public.invoice_items ii on ii.invoice_id = p.invoice_id
-                where p.org_id = $1::uuid and ii.enrollment_id = $2::uuid) as paid,
        exists (select 1 from public.payment_reports r
                  join public.invoice_items ii on ii.invoice_id = r.invoice_id
                 where r.org_id = $1::uuid and ii.enrollment_id = $2::uuid
                   and r.status = 'pending') as reported,
-       exists (select 1 ${ATTENDANCE_OF_ENROLLMENT} and ar.status = 'present') as attended,
        exists (select 1 from public.checkin_cards k
                  join public.enrollments e on e.student_id = k.student_id and e.org_id = k.org_id
                 where e.org_id = $1::uuid and e.id = $2::uuid and k.revoked_at is null)
@@ -166,12 +148,8 @@ export async function planRemoval(
          as last_class_with_card`,
     ids,
   );
-  const flag = flags.rows[0] as {
-    paid: boolean;
-    reported: boolean;
-    attended: boolean;
-    last_class_with_card: boolean;
-  };
+  const flag = flags.rows[0] as { reported: boolean; last_class_with_card: boolean };
+  const { paid, attended } = await paidOrAttended(db, orgId, enrollmentId);
   const meals = await removalMeals(db, orgId, [enrollmentId], today);
   const items = await db.query(
     `with off as (
@@ -200,11 +178,11 @@ export async function planRemoval(
   );
   const { invoices, negative } = planInvoices(items.rows as ItemRow[], enrollmentId);
   return {
-    blocked: flag.paid
+    blocked: paid
       ? 'paid'
       : flag.reported
         ? 'reported'
-        : flag.attended
+        : attended
           ? 'attended'
           : negative
             ? 'adjustment'
