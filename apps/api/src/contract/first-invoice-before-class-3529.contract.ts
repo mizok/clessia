@@ -239,7 +239,7 @@ run('開課前報進新班的首張帳單（#3529）', () => {
     '%s，折算 %s，班的開始日 %s：首張開在下期、整期，下期不再收',
     async (via, basis, start) => {
       const seen = await walk(via, basis, start);
-      expect([200, 201]).toContain(seen.status);
+      expect([200, 201], seen.code).toContain(seen.status);
       expect(seen.first).toMatchObject({ period: '下期', amount: 6000 });
       expect(seen.nextRun).toBe(0);
     },
@@ -276,6 +276,7 @@ run('開課前報進新班的首張帳單（#3529）', () => {
               ...plan,
               firstInvoice: {},
             });
+      expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
       const items = await q(
         `select ii.period_month::text as month, ii.amount::int as amount, ii.note
          from invoice_items ii join enrollments e on e.id = ii.enrollment_id where e.class_id = $1`,
