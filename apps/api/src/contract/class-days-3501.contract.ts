@@ -310,6 +310,13 @@ run('按天折算看班的起訖日（#3501）', () => {
     expect(await everywhere(reading)).toEqual(all(amount));
   });
 
+  // 收班當下還沒報名的，自己沒有結束日：只能靠班現在的結束日擋
+  it('已設定 1/15 收班、之後才報名 1/8 起：8÷30＝800，不是讀到 1/30 的 23 天 2,300', async () => {
+    const classId = await klass({ end: d('01-30') });
+    await end(classId, '01-15');
+    expect(await everywhere(await read(classId, d('01-08')))).toEqual(all(800));
+  });
+
   it('自己 1/20 結束、班 1/30 結束之後才開帳：一樣 2,000', async () => {
     const classId = await klass({ end: d('01-30') });
     await read(classId, FROM, d('01-20'));
