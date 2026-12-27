@@ -514,13 +514,14 @@
   動作列（#3051 樣式；#3061 按「批次處理」才浮上來，先寫「已選 0 個班」）。
   桌機：畫面底中央的墨色浮條（圓角 6、陰影）。手機：整寬貼底、蓋過底部導覽列，padding 含安全區；
   第一行「已選 N 個班 ＋ 全選 · 取消」，第二行三顆等寬。
+  top layer 疊在一般對話框上面，會擋住長視窗的確認鈕：有對話框開著時先收起來（#3454）。
 -->
 @if (batchMode()) {
   <div
     #batchBar
     popover="manual"
     data-toast-dock
-    class="fixed inset-x-0 top-auto bottom-0 m-0 h-auto max-h-none w-auto max-w-none overflow-visible border-0 bg-zinc-900 px-3 pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom,0px))] text-white wide:pointer-events-none wide:bottom-6 wide:flex wide:justify-center wide:bg-transparent wide:p-0"
+    class="fixed inset-x-0 top-auto bottom-0 m-0 h-auto max-h-none w-auto max-w-none overflow-visible border-0 bg-zinc-900 [body:has(.p-dialog-mask)_&]:hidden px-3 pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom,0px))] text-white wide:pointer-events-none wide:bottom-6 wide:flex wide:justify-center wide:bg-transparent wide:p-0"
   >
     <div
       class="flex flex-col gap-2 wide:pointer-events-auto wide:flex-row wide:items-center wide:gap-1.5 wide:rounded-md wide:bg-zinc-900 wide:py-2 wide:pr-2 wide:pl-4 wide:shadow-[0_12px_30px_rgb(0_0_0/30%)]"

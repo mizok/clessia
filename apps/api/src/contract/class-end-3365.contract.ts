@@ -211,6 +211,18 @@ run('班級提前結束／停用（R29，#3365）', () => {
     )[0]!.id;
   };
 
+  /** 這班的結束稽核。在回應之後寫（沒有 waitUntil 時是背景 promise），等一下 */
+  const endAudits = async (klass: string) => {
+    for (let i = 0; ; i++) {
+      const rows = await q<{ details: Record<string, unknown> }>(
+        "select details from audit_logs where org_id = $1 and action = 'end_class' and resource_id = $2",
+        [ctx.orgId, klass],
+      );
+      if (rows.length > 0 || i === 20) return rows.map((r) => r.details);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
@@ -500,6 +512,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     }
     const res = await post(fx.d, { deactivate: true });
     expect(res.status).toBe(200);
+    expect(await endAudits(fx.d)).toEqual([expect.objectContaining({ deactivate: true })]);
     const statuses = await q<{ id: string; status: string }>(
       'select id, status from sessions where id = any($1)',
       [[started, later]],
@@ -1511,17 +1524,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(notes.map((n) => n.user_id)).not.toContain(plain.id);
     expect(notes[0]!.title).toContain('還有 2 位的錢要處理');
 
-    // 稽核在回應之後寫（沒有 waitUntil 時是背景 promise），等一下
-    let audit: Array<{ details: { endDate: string; paidAfter: number } }> = [];
-    for (let i = 0; i < 20 && audit.length === 0; i++) {
-      audit = await q(
-        "select details from audit_logs where org_id = $1 and action = 'end_class' and resource_id = $2",
-        [ctx.orgId, klass],
-      );
-      if (audit.length === 0) await new Promise((r) => setTimeout(r, 100));
-    }
-    expect(audit).toHaveLength(1);
-    expect(audit[0]!.details).toEqual(expect.objectContaining({ endDate: end, paidAfter: 3 }));
+    // 提前結束不是停用，操作紀錄要分得出來
+    expect(await endAudits(klass)).toEqual([
+      expect.objectContaining({ endDate: end, paidAfter: 3, deactivate: false }),
+    ]);
   });
 
   it('結束日晚於原結束日 → 400，什麼都沒動（R2）', async () => {
