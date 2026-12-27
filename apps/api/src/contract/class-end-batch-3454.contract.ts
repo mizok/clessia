@@ -161,12 +161,12 @@ run('批次停用班級（#3454）', () => {
        values ($1, $2, $3, 'active', 'monthly', 3000, $4)`,
       [ctx.orgId, cls, kid, plus(-60)],
     );
-  const post = (
+  const post = async (
     path: 'batch-end' | 'batch-end-preview',
     ids: string[],
     extra: Record<string, unknown> = {},
-  ) =>
-    app.request(
+  ) => {
+    const res = await app.request(
       `/api/classes/${path}`,
       {
         method: 'POST',
@@ -175,6 +175,18 @@ run('批次停用班級（#3454）', () => {
       },
       env,
     );
+    // 操作紀錄在回應之後才寫：等它落地，否則會掉進下一則測試的前後比對
+    if (path === 'batch-end' && res.status === 200) {
+      await vi.waitFor(async () => {
+        const rows = await q(
+          "select distinct resource_id from audit_logs where org_id = $1 and action = 'end_class' and resource_id = any($2)",
+          [ctx.orgId, ids],
+        );
+        expect(rows).toHaveLength(new Set(ids).size);
+      });
+    }
+    return res;
+  };
   const parentOf = async (kid: string) => {
     const parent =
       (await q<{ id: string }>('select id from parents where org_id = $1', [ctx.orgId]))[0]?.id ??
