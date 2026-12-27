@@ -1,0 +1,268 @@
+import { describe, expect, it } from 'vitest';
+
+import type { UnmadeMoney, UnmadeRow } from '@core/cancelled-unmade.service';
+import {
+  ALL,
+  allPicks,
+  applyAmount,
+  batchTargets,
+  bulkButtons,
+  dayLabel,
+  exceedText,
+  groupTri,
+  keepClasses,
+  keepRows,
+  keepSummary,
+  keepToggle,
+  nextEmptyGroup,
+  overwriteText,
+  parseAmount,
+  refundGroups,
+  rowSummary,
+  savePlan,
+  sessionItems,
+  toggleAll,
+  type RefundState,
+} from './cancelled-unmade.model';
+
+// #3472 停課沒補課頁：前端契約（第二十～二十三版）照條寫的測試
+const row = (o: Partial<UnmadeRow> & Pick<UnmadeRow, 'sessionId' | 'enrollmentId'>): UnmadeRow => ({
+  classId: 'math',
+  className: '國二數學 B 班',
+  sessionDate: '2026-12-03',
+  date: '2026-12-03',
+  startTime: '19:00',
+  studentId: o.enrollmentId,
+  studentName: o.enrollmentId,
+  billingMode: 'monthly',
+  periodKey: '2026-12',
+  periodLabel: '12 月',
+  invoiceId: `inv-${o.enrollmentId}`,
+  source: 'cancel',
+  ...o,
+});
+const money = (enr: string, o: Partial<UnmadeMoney> = {}): UnmadeMoney => ({
+  invoiceId: `inv-${enr}`,
+  enrollmentId: enr,
+  tuition: 3000,
+  left: 3000,
+  total: 3000,
+  netPaid: 3000,
+  ...o,
+});
+
+const S1 = { sessionId: 's1', sessionDate: '2026-12-03' };
+const S2 = { sessionId: 's2', sessionDate: '2026-12-10' };
+const rows: UnmadeRow[] = [
+  row({ ...S1, enrollmentId: '曾柏宇' }),
+  row({ ...S2, enrollmentId: '曾柏宇' }),
+  row({ ...S1, enrollmentId: '簡雅婷' }),
+  row({ ...S2, enrollmentId: '簡雅婷' }),
+  row({ ...S1, enrollmentId: '方志豪' }),
+  row({ ...S2, enrollmentId: '方志豪' }),
+  // 只停到一堂（後來才插班）：另一組
+  row({ ...S2, enrollmentId: '邱詠晴' }),
+  row({ ...S1, enrollmentId: '杜承恩', invoiceId: null }),
+  row({ ...S2, enrollmentId: '杜承恩', invoiceId: null }),
+];
+const moneys = [
+  money('曾柏宇'),
+  money('簡雅婷'),
+  money('方志豪', { left: 2600, netPaid: 1000 }),
+  money('邱詠晴', { netPaid: 0 }),
+];
+const groups = refundGroups(rows, new Set(['s1', 's2']), moneys);
+const state = (checked: string[], amounts: Array<[string, number]> = []): RefundState => ({
+  checked: new Set(checked.map((n) => `${n}|2026-12`)),
+  amounts: new Map(amounts.map(([n, a]) => [`${n}|2026-12`, a])),
+});
+const everyone = ['曾柏宇', '簡雅婷', '方志豪', '邱詠晴'];
+
+describe('停課沒補課頁的規則', () => {
+  it('清單一堂一列，寫幾位；日期寫成 12/3（四）', () => {
+    expect(sessionItems(rows)).toEqual([
+      { sessionId: 's1', className: '國二數學 B 班', sessionDate: '2026-12-03', count: 4 },
+      { sessionId: 's2', className: '國二數學 B 班', sessionDate: '2026-12-10', count: 5 },
+    ]);
+    expect(dayLabel('2026-12-03')).toBe('12/3（四）');
+  });
+
+  it('退錢頁：同班同一批停課的一組，組名寫停幾堂；照第一堂日期排', () => {
+    expect(groups.map((g) => [g.title, g.members.map((m) => m.studentName)])).toEqual([
+      ['國二數學 B 班・停 2 堂', ['曾柏宇', '簡雅婷', '方志豪', '杜承恩']],
+      ['國二數學 B 班・停 1 堂', ['邱詠晴']],
+    ]);
+    expect(groups[0]!.members.map((m) => m.pay)).toEqual(['paid', 'paid', 'partial', 'none']);
+  });
+
+  it('月繳停課跨兩個月：每張帳單自己一組，組名加月份', () => {
+    const g = refundGroups(
+      [
+        row({
+          ...S1,
+          enrollmentId: 'a',
+          periodKey: '2026-11',
+          periodLabel: '11 月',
+          invoiceId: 'nov',
+        }),
+        row({ ...S2, enrollmentId: 'a' }),
+      ],
+      new Set(['s1', 's2']),
+      [],
+    );
+    expect(g.map((x) => x.title)).toEqual([
+      '國二數學 B 班 11 月・停 1 堂',
+      '國二數學 B 班 12 月・停 1 堂',
+    ]);
+  });
+
+  it('整組勾選三態：帳單沒開的不算；半勾按下去＝整組勾起來', () => {
+    const ms = groups[0]!.members;
+    expect(groupTri(ms, state([]).checked)).toBe('false');
+    expect(groupTri(ms, state(['曾柏宇']).checked)).toBe('mixed');
+    expect(groupTri(ms, state(['曾柏宇', '簡雅婷', '方志豪']).checked)).toBe('true');
+    const next = toggleAll(ms, state(['曾柏宇']).checked);
+    expect([...next].sort()).toEqual(['方志豪|2026-12', '曾柏宇|2026-12', '簡雅婷|2026-12'].sort());
+    expect(toggleAll(ms, next).size).toBe(0);
+  });
+
+  it('全選／全部取消：全勾只有全部取消、全沒勾只有全選、可以勾的不到 2 位都不顯示', () => {
+    expect(bulkButtons('true', 3)).toEqual({ all: false, none: true });
+    expect(bulkButtons('false', 3)).toEqual({ all: true, none: false });
+    expect(bulkButtons('mixed', 3)).toEqual({ all: true, none: true });
+    expect(bulkButtons('mixed', 1)).toEqual({ all: false, none: false });
+  });
+
+  it('批次只寫給有勾、帳單開了的；會被改成不同金額的人照金額合併寫出來', () => {
+    const s = state(everyone, [
+      ['簡雅婷', 1000],
+      ['方志豪', 500],
+    ]);
+    const t = batchTargets(groups[0]!.members, s.checked);
+    expect(t.map((m) => m.studentName)).toEqual(['曾柏宇', '簡雅婷', '方志豪']);
+    expect(overwriteText(t, s.amounts, 500)).toBe('會一起改掉：簡雅婷 1,000 元');
+    expect(overwriteText(t, s.amounts, 800)).toBe('會一起改掉：方志豪 500 元、簡雅婷 1,000 元');
+    expect(applyAmount(s.amounts, t, 500).get('曾柏宇|2026-12')).toBe(500);
+  });
+
+  it('超過剩下的學費：寫出是誰、剩多少', () => {
+    const t = batchTargets(groups[0]!.members, state(everyone).checked);
+    expect(exceedText(t, 2000)).toBeNull();
+    expect(exceedText(t, 2700)).toBe(
+      '方志豪只剩 2,600 元。請改小；或先在名單取消勾他，寫完再點他另外填。',
+    );
+  });
+
+  it('頁面那列：取最多人的金額，只寫例外；一樣多寫「金額不一樣」', () => {
+    const ms = groups[0]!.members;
+    expect(rowSummary(ms, state(everyone))).toMatchObject({
+      head: null,
+      count: '4 位，勾 3 位',
+      notes: ['帳單還沒開：杜承恩'],
+    });
+    expect(
+      rowSummary(
+        ms,
+        state(
+          ['曾柏宇', '簡雅婷'],
+          [
+            ['曾柏宇', 500],
+            ['簡雅婷', 1000],
+            ['方志豪', 500],
+          ],
+        ),
+      ),
+    ).toMatchObject({ head: '金額不一樣', notes: ['沒勾：方志豪', '帳單還沒開：杜承恩'] });
+    expect(
+      rowSummary(
+        ms,
+        state(
+          ['曾柏宇', '簡雅婷', '方志豪'],
+          [
+            ['曾柏宇', 500],
+            ['簡雅婷', 1000],
+            ['方志豪', 500],
+          ],
+        ),
+      ),
+    ).toMatchObject({ head: '每位退 500 元', notes: ['簡雅婷 1,000 元', '帳單還沒開：杜承恩'] });
+    expect(rowSummary(ms, state(['曾柏宇', '簡雅婷'], [['曾柏宇', 500]])).notes).toContain(
+      '1 位還沒填',
+    );
+    expect(rowSummary(ms, state(['方志豪'], [['方志豪', 2700]])).overText).toBe(
+      '方志豪的金額要改，改好才能存。',
+    );
+  });
+
+  it('確定，填下一組：往下找、到底從頭；跳過沒人勾的、有人填過的', () => {
+    const three = [...groups, groups[0]!];
+    expect(nextEmptyGroup(three, 0, state(everyone), ALL)).toBe(1);
+    expect(nextEmptyGroup(three, 2, state(everyone), ALL)).toBe(0);
+    expect(nextEmptyGroup(groups, 0, state(everyone, [['邱詠晴', 100]]), ALL)).toBeNull();
+    expect(nextEmptyGroup(groups, 0, state(['曾柏宇']), ALL)).toBeNull();
+  });
+
+  it('存檔只算有勾、有金額、在篩選裡的；繳清的算退、沒繳清的算少收', () => {
+    const plan = savePlan(
+      groups,
+      state(everyone, [
+        ['曾柏宇', 500],
+        ['方志豪', 300],
+        ['邱詠晴', 200],
+      ]),
+      ALL,
+    );
+    expect(plan).toMatchObject({
+      people: 3,
+      refund: 500,
+      less: 500,
+      notFilled: 1,
+      outside: 0,
+      over: 0,
+    });
+    expect(plan.rows[0]).toEqual({
+      enrollmentId: '曾柏宇',
+      invoiceId: 'inv-曾柏宇',
+      sessionIds: ['s1', 's2'],
+      amount: 500,
+      expected: { total: 3000, netPaid: 3000 },
+    });
+    const partial = savePlan(
+      groups,
+      state(everyone, [
+        ['曾柏宇', 500],
+        ['邱詠晴', 200],
+      ]),
+      {
+        ...ALL,
+        pay: 'paid',
+      },
+    );
+    expect(partial).toMatchObject({ people: 1, outside: 1, notFilled: 1 });
+  });
+
+  it('金額格：空白＝還沒填，0、小數、字＝格式不對', () => {
+    expect(parseAmount(' 1,000 ')).toBe(1000);
+    expect(parseAmount('')).toBeNull();
+    expect(parseAmount('0')).toBeNaN();
+    expect(parseAmount('12.5')).toBeNaN();
+  });
+
+  it('不退頁：每班一列；整組勾回來時只選幾堂的照舊、一堂都沒選的才補全部', () => {
+    const classes = keepClasses(rows, new Set(['s1', 's2']), moneys);
+    expect(classes).toHaveLength(1);
+    const c = classes[0]!;
+    const picks = allPicks(classes);
+    picks.set('math|曾柏宇', new Set(['s1']));
+    picks.set('math|簡雅婷', new Set());
+    expect(keepSummary(c, picks)).toBe('5 位，勾 4 位・1 位只照收其中幾堂');
+    const back = keepToggle(classes, picks, true);
+    expect([...back.get('math|曾柏宇')!]).toEqual(['s1']);
+    expect([...back.get('math|簡雅婷')!]).toEqual(['s1', 's2']);
+    expect(keepRows(classes, picks).find((r) => r.enrollmentId === '曾柏宇')).toEqual({
+      enrollmentId: '曾柏宇',
+      sessionIds: ['s1'],
+    });
+    expect(keepRows(classes, keepToggle(classes, picks, false))).toEqual([]);
+  });
+});

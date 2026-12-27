@@ -1,0 +1,535 @@
+import type { RefundDecisionRow, UnmadeMoney, UnmadeRow } from '@core/cancelled-unmade.service';
+
+/**
+ * 停課沒補課頁（#3472）的資料整理與規則，全是純函式。畫面規則出自 #3472 的前端契約
+ * （第二十～二十三版：issuecomment-8112166402、8113472493、8113528046、8114032300、8114167880、8114278298、
+ * 8114311869）。元件只管狀態與畫面，判斷都在這裡，spec 直接打這些函式。
+ */
+
+const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+
+/** '2026-12-03' → '12/3' */
+export const shortDay = (d: string): string => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+
+/** '2026-12-03' → '12/3（四）' */
+export const dayLabel = (d: string): string =>
+  `${shortDay(d)}（${WEEK[new Date(`${d}T00:00:00Z`).getUTCDay()]}）`;
+
+export const yuan = (n: number): string => `${n.toLocaleString('en-US')} 元`;
+
+/** 名字超過 3 位寫「某某等 N 位」 */
+export const namesText = (names: readonly string[]): string =>
+  names.length > 3 ? `${names[0]}等 ${names.length} 位` : names.join('、');
+
+// ============================================================
+// 清單：一堂一列
+// ============================================================
+
+export interface SessionItem {
+  readonly sessionId: string;
+  readonly className: string;
+  readonly sessionDate: string;
+  /** 這堂還沒決定的人數 */
+  readonly count: number;
+}
+
+/** 照 API 的順序（停課日期由舊到新、同一天照班名），一堂一列 */
+export function sessionItems(rows: readonly UnmadeRow[]): SessionItem[] {
+  const map = new Map<string, { item: SessionItem; n: number }>();
+  for (const r of rows) {
+    const hit = map.get(r.sessionId);
+    if (hit) hit.n++;
+    else
+      map.set(r.sessionId, {
+        item: {
+          sessionId: r.sessionId,
+          className: r.className,
+          sessionDate: r.sessionDate,
+          count: 0,
+        },
+        n: 1,
+      });
+  }
+  return [...map.values()].map(({ item, n }) => ({ ...item, count: n }));
+}
+
+// ============================================================
+// 退錢頁
+// ============================================================
+
+export type PayStatus = 'none' | 'paid' | 'partial' | 'unpaid';
+
+/** 一位學生在一張帳單（一期）上的這幾堂 */
+export interface Member {
+  /** enrollmentId|periodKey：跨月時同一位有兩列 */
+  readonly key: string;
+  readonly enrollmentId: string;
+  readonly studentName: string;
+  readonly invoiceId: string | null;
+  readonly billingMode: 'monthly' | 'period';
+  readonly sessionIds: readonly string[];
+  readonly dates: readonly string[];
+  readonly money: UnmadeMoney | null;
+  readonly pay: PayStatus;
+}
+
+/** 同班、同計費、同一期、同學費、同一批停課的人一組（契約第 1 點：組的順序只算一份） */
+export interface RefundGroup {
+  readonly key: string;
+  readonly classId: string;
+  readonly title: string;
+  readonly billingMode: 'monthly' | 'period';
+  readonly tuition: number | null;
+  readonly dates: readonly string[];
+  readonly members: readonly Member[];
+}
+
+export const payStatus = (invoiceId: string | null, m: UnmadeMoney | null): PayStatus => {
+  if (!invoiceId || !m) return 'none';
+  if (m.netPaid >= m.total) return 'paid';
+  return m.netPaid > 0 ? 'partial' : 'unpaid';
+};
+
+export const PAY_LABEL: Record<PayStatus, string> = {
+  none: '帳單還沒開',
+  paid: '已繳',
+  partial: '繳一部分',
+  unpaid: '還沒繳',
+};
+
+/** 繳清的退錢給家長；沒繳清的是少收（帳單減掉） */
+export const refundVerb = (m: Member): '退' | '少收' => (m.pay === 'paid' ? '退' : '少收');
+
+export const modeLabel = (mode: 'monthly' | 'period'): string =>
+  mode === 'monthly' ? '月繳' : '期繳';
+
+export function refundGroups(
+  rows: readonly UnmadeRow[],
+  sessionIds: ReadonlySet<string>,
+  money: readonly UnmadeMoney[],
+): RefundGroup[] {
+  const moneyOf = (inv: string | null, enr: string) =>
+    money.find((x) => x.invoiceId === inv && x.enrollmentId === enr) ?? null;
+  const members = new Map<string, { r: UnmadeRow; rows: UnmadeRow[] }>();
+  for (const r of rows) {
+    if (!sessionIds.has(r.sessionId)) continue;
+    const k = `${r.enrollmentId}|${r.periodKey}`;
+    const hit = members.get(k);
+    if (hit) hit.rows.push(r);
+    else members.set(k, { r, rows: [r] });
+  }
+  const groups = new Map<string, { first: UnmadeRow; periods: Set<string>; members: Member[] }>();
+  // 帳單開了的先分（同學費一組）；帳單還沒開的沒有學費，併進同班同一批的那一組
+  const ordered = [...members].sort(
+    ([, a], [, b]) =>
+      Number(!moneyOf(a.r.invoiceId, a.r.enrollmentId)) -
+      Number(!moneyOf(b.r.invoiceId, b.r.enrollmentId)),
+  );
+  for (const [key, { r, rows: rs }] of ordered) {
+    rs.sort((a, b) => a.sessionDate.localeCompare(b.sessionDate));
+    const m = moneyOf(r.invoiceId, r.enrollmentId);
+    const member: Member = {
+      key,
+      enrollmentId: r.enrollmentId,
+      studentName: r.studentName,
+      invoiceId: r.invoiceId,
+      billingMode: r.billingMode,
+      sessionIds: rs.map((x) => x.sessionId),
+      dates: rs.map((x) => x.sessionDate),
+      money: m,
+      pay: payStatus(r.invoiceId, m),
+    };
+    const base = [r.classId, r.billingMode, r.periodKey, member.sessionIds.join(',')].join('|');
+    const gk = m
+      ? `${base}|${m.tuition}`
+      : ([...groups.keys()].find((k) => k.startsWith(`${base}|`)) ?? `${base}|`);
+    const g = groups.get(gk);
+    if (g) g.members.push(member);
+    else groups.set(gk, { first: rs[0]!, periods: new Set([r.periodKey]), members: [member] });
+  }
+  // 同一班月繳跨兩個月：組名加月份（第十八版補充 2）
+  const periodsOfClass = new Map<string, Set<string>>();
+  for (const { first } of groups.values()) {
+    const s = periodsOfClass.get(first.classId) ?? new Set<string>();
+    s.add(first.periodKey);
+    periodsOfClass.set(first.classId, s);
+  }
+  const out = [...groups.entries()].map(([key, { first, members: ms }]) => {
+    const dates = ms[0]!.dates;
+    const many = (periodsOfClass.get(first.classId)?.size ?? 0) > 1;
+    return {
+      key,
+      classId: first.classId,
+      title: `${first.className}${many ? ` ${first.periodLabel}` : ''}・停 ${dates.length} 堂`,
+      billingMode: first.billingMode,
+      tuition: ms.find((m) => m.money)?.money?.tuition ?? null,
+      dates,
+      members: ms,
+      sort: [
+        dates[0],
+        first.className,
+        first.billingMode === 'monthly' ? 0 : 1,
+        -dates.length,
+      ] as const,
+    };
+  });
+  out.sort(
+    (a, b) =>
+      a.sort[0]!.localeCompare(b.sort[0]!) ||
+      a.sort[1].localeCompare(b.sort[1], 'zh-Hant') ||
+      a.sort[2] - b.sort[2] ||
+      a.sort[3] - b.sort[3],
+  );
+  return out.map(({ sort: _sort, ...g }) => g);
+}
+
+/** 退錢頁的勾選與金額。金額只存在每個人身上，沒有整組金額（v23 契約第 1 點） */
+export interface RefundState {
+  readonly checked: ReadonlySet<string>;
+  readonly amounts: ReadonlyMap<string, number>;
+}
+
+export const canCheck = (m: Member): boolean => m.invoiceId !== null && m.money !== null;
+
+export interface RefundFilter {
+  readonly mode: 'all' | 'monthly' | 'period';
+  readonly pay: 'all' | PayStatus;
+  readonly classId: 'all' | string;
+}
+
+export const ALL: RefundFilter = { mode: 'all', pay: 'all', classId: 'all' };
+
+export const inFilter = (g: RefundGroup, m: Member, f: RefundFilter): boolean =>
+  (f.mode === 'all' || m.billingMode === f.mode) &&
+  (f.pay === 'all' || m.pay === f.pay) &&
+  (f.classId === 'all' || g.classId === f.classId);
+
+/** 一組裡列出來的人（篩選外的不列、不動，契約第 8 點） */
+export const listed = (g: RefundGroup, f: RefundFilter): Member[] =>
+  g.members.filter((m) => inFilter(g, m, f));
+
+export type Tri = 'false' | 'true' | 'mixed';
+
+/** 整組勾選三態：只算那組列出來、可以勾的人 */
+export function groupTri(ms: readonly Member[], checked: ReadonlySet<string>, can = canCheck): Tri {
+  const able = ms.filter(can);
+  const n = able.filter((m) => checked.has(m.key)).length;
+  if (n === 0) return 'false';
+  return n === able.length ? 'true' : 'mixed';
+}
+
+/** 半勾或沒勾時按下去＝整組勾起來；全勾時＝整組取消 */
+export function toggleAll(
+  ms: readonly Member[],
+  checked: ReadonlySet<string>,
+  can = canCheck,
+): Set<string> {
+  const next = new Set(checked);
+  const on = groupTri(ms, checked, can) !== 'true';
+  for (const m of ms.filter(can)) {
+    if (on) next.add(m.key);
+    else next.delete(m.key);
+  }
+  return next;
+}
+
+/** 全選／全部取消顯示哪幾顆（契約補充第 1 點）：可以勾的不到 2 位就都不顯示 */
+export function bulkButtons(tri: Tri, ableCount: number): { all: boolean; none: boolean } {
+  if (ableCount < 2) return { all: false, none: false };
+  return { all: tri !== 'true', none: tri !== 'false' };
+}
+
+/** 批次會寫給誰：列出來、有勾、帳單開了的 */
+export const batchTargets = (ms: readonly Member[], checked: ReadonlySet<string>): Member[] =>
+  ms.filter((m) => canCheck(m) && checked.has(m.key));
+
+/** 「會一起改掉：簡雅婷 1,000 元、其他 5 位 500 元」：只列會被改成不同金額的人，照金額合併 */
+export function overwriteText(
+  targets: readonly Member[],
+  amounts: ReadonlyMap<string, number>,
+  amount: number | null,
+): string | null {
+  const byOld = new Map<number, string[]>();
+  for (const m of targets) {
+    const old = amounts.get(m.key);
+    if (old === undefined || old === amount) continue;
+    byOld.set(old, [...(byOld.get(old) ?? []), m.studentName]);
+  }
+  if (!byOld.size) return null;
+  const parts = [...byOld.entries()]
+    .sort((a, b) => a[1].length - b[1].length || a[0] - b[0])
+    .map(([old, names]) => `${namesText(names)} ${yuan(old)}`);
+  return `會一起改掉：${parts.join('、')}`;
+}
+
+/** 超過剩下的學費：一個都不寫（契約第 5 點） */
+export function exceedText(targets: readonly Member[], amount: number): string | null {
+  const over = targets.filter((m) => m.money && amount > m.money.left);
+  if (!over.length) return null;
+  const who = over.map((m) => `${m.studentName}只剩 ${yuan(m.money!.left)}`).join('、');
+  return `${who}。請改小；或先在名單取消勾他，寫完再點他另外填。`;
+}
+
+export function applyAmount(
+  amounts: ReadonlyMap<string, number>,
+  targets: readonly Member[],
+  amount: number,
+): Map<string, number> {
+  const next = new Map(amounts);
+  for (const m of targets) next.set(m.key, amount);
+  return next;
+}
+
+/** 整組都沒人填過＝「填金額」；有人填過＝「每位退 X 元」＋「改」（契約第 2 點） */
+export const groupFilled = (ms: readonly Member[], amounts: ReadonlyMap<string, number>): boolean =>
+  ms.some((m) => amounts.has(m.key));
+
+export interface RowSummary {
+  /** 「每位退 500 元」；一樣多時「金額不一樣」 */
+  readonly head: string | null;
+  /** 只寫例外：沒勾、跟 X 不同、還沒填、帳單還沒開 */
+  readonly notes: readonly string[];
+  /** 「7 位，勾 6 位」 */
+  readonly count: string;
+  /** 勾的人裡金額超過的：「某某的金額要改，改好才能存。」 */
+  readonly overText: string | null;
+}
+
+export function rowSummary(ms: readonly Member[], s: RefundState): RowSummary {
+  const checkedMs = ms.filter((m) => canCheck(m) && s.checked.has(m.key));
+  const count = `${ms.length} 位，勾 ${checkedMs.length} 位`;
+  const notes: string[] = [];
+  const unopened = ms.filter((m) => !canCheck(m)).map((m) => m.studentName);
+  const over = checkedMs.filter((m) => m.money && (s.amounts.get(m.key) ?? 0) > m.money.left);
+  const overText = over.length
+    ? `${over.map((m) => m.studentName).join('、')}的金額要改，改好才能存。`
+    : null;
+  if (!groupFilled(ms, s.amounts)) {
+    if (unopened.length) notes.push(`帳單還沒開：${namesText(unopened)}`);
+    return { head: null, notes, count, overText };
+  }
+  const tally = new Map<number, number>();
+  for (const m of checkedMs) {
+    const a = s.amounts.get(m.key);
+    if (a !== undefined) tally.set(a, (tally.get(a) ?? 0) + 1);
+  }
+  const ranked = [...tally.entries()].sort((a, b) => b[1] - a[1]);
+  const tie = ranked.length > 1 && ranked[0]![1] === ranked[1]![1];
+  const x = ranked.length && !tie ? ranked[0]![0] : null;
+  const head = ranked.length === 0 ? null : x === null ? '金額不一樣' : `每位退 ${yuan(x)}`;
+  const unchecked = ms
+    .filter((m) => canCheck(m) && !s.checked.has(m.key))
+    .map((m) => m.studentName);
+  if (unchecked.length) notes.push(`沒勾：${namesText(unchecked)}`);
+  if (x !== null) {
+    const diff = checkedMs.filter((m) => s.amounts.has(m.key) && s.amounts.get(m.key) !== x);
+    if (diff.length > 3) notes.push(`${diff[0]!.studentName}等 ${diff.length} 位不同`);
+    else if (diff.length)
+      notes.push(diff.map((m) => `${m.studentName} ${yuan(s.amounts.get(m.key)!)}`).join('、'));
+  }
+  const empty = checkedMs.filter((m) => !s.amounts.has(m.key)).length;
+  if (empty) notes.push(`${empty} 位還沒填`);
+  if (unopened.length) notes.push(`帳單還沒開：${namesText(unopened)}`);
+  return { head, notes, count, overText };
+}
+
+/**
+ * 「確定，填下一組」：從目前這組往下找、到底再從頭；只進有勾的人、而且整組都沒人填過的組（契約第 2 點）。
+ * 找不到＝null（不顯示那顆鈕）
+ */
+export function nextEmptyGroup(
+  groups: readonly RefundGroup[],
+  from: number,
+  s: RefundState,
+  f: RefundFilter,
+): number | null {
+  for (let step = 1; step < groups.length; step++) {
+    const i = (from + step) % groups.length;
+    const ms = listed(groups[i]!, f);
+    if (batchTargets(ms, s.checked).length && !groupFilled(groups[i]!.members, s.amounts)) return i;
+  }
+  return null;
+}
+
+export interface SavePlan {
+  readonly rows: RefundDecisionRow[];
+  readonly people: number;
+  readonly refund: number;
+  readonly less: number;
+  /** 有勾、在篩選裡、還沒填金額 */
+  readonly notFilled: number;
+  /** 有勾、填了金額、但不在篩選裡 */
+  readonly outside: number;
+  /** 有勾的人裡金額超過剩下學費的 */
+  readonly over: number;
+}
+
+/** 存檔只算有勾、有金額、在篩選裡的（契約第 8 點） */
+export function savePlan(
+  groups: readonly RefundGroup[],
+  s: RefundState,
+  f: RefundFilter,
+): SavePlan {
+  const rows: RefundDecisionRow[] = [];
+  const people = new Set<string>();
+  let refund = 0;
+  let less = 0;
+  let notFilled = 0;
+  let outside = 0;
+  let over = 0;
+  for (const g of groups) {
+    for (const m of g.members) {
+      if (!canCheck(m) || !s.checked.has(m.key)) continue;
+      const amount = s.amounts.get(m.key);
+      if (!inFilter(g, m, f)) {
+        if (amount !== undefined) outside++;
+        continue;
+      }
+      if (amount === undefined) {
+        notFilled++;
+        continue;
+      }
+      if (amount > m.money!.left) over++;
+      people.add(m.enrollmentId);
+      if (refundVerb(m) === '退') refund += amount;
+      else less += amount;
+      rows.push({
+        enrollmentId: m.enrollmentId,
+        invoiceId: m.invoiceId!,
+        sessionIds: [...m.sessionIds],
+        amount,
+        expected: { total: m.money!.total, netPaid: m.money!.netPaid },
+      });
+    }
+  }
+  return { rows, people: people.size, refund, less, notFilled, outside, over };
+}
+
+/** 金額格：正整數才算；空白＝還沒填（null）；其他＝格式不對（NaN） */
+export function parseAmount(text: string): number | null {
+  const t = text.trim().replace(/,/g, '');
+  if (!t) return null;
+  return /^\d+$/.test(t) && Number(t) > 0 ? Number(t) : Number.NaN;
+}
+
+// ============================================================
+// 不退頁：每班一列，名單在對話框
+// ============================================================
+
+export interface KeepMember {
+  readonly enrollmentId: string;
+  readonly studentName: string;
+  readonly billingMode: 'monthly' | 'period';
+  readonly pay: PayStatus;
+  readonly sessionIds: readonly string[];
+  readonly dates: readonly string[];
+}
+
+export interface KeepClass {
+  readonly classId: string;
+  readonly className: string;
+  readonly dates: readonly string[];
+  readonly members: readonly KeepMember[];
+}
+
+export function keepClasses(
+  rows: readonly UnmadeRow[],
+  sessionIds: ReadonlySet<string>,
+  money: readonly UnmadeMoney[],
+): KeepClass[] {
+  const classes = new Map<
+    string,
+    { name: string; dates: Set<string>; members: Map<string, UnmadeRow[]> }
+  >();
+  for (const r of rows) {
+    if (!sessionIds.has(r.sessionId)) continue;
+    const c = classes.get(r.classId) ?? { name: r.className, dates: new Set(), members: new Map() };
+    c.dates.add(r.sessionDate);
+    c.members.set(r.enrollmentId, [...(c.members.get(r.enrollmentId) ?? []), r]);
+    classes.set(r.classId, c);
+  }
+  const out = [...classes.entries()].map(([classId, c]) => ({
+    classId,
+    className: c.name,
+    dates: [...c.dates].sort(),
+    members: [...c.members.values()].map((rs) => {
+      rs.sort((a, b) => a.sessionDate.localeCompare(b.sessionDate));
+      const first = rs[0]!;
+      // 跨兩期時看最早那張；只是標示，不影響存什麼
+      const m = money.find(
+        (x) => x.invoiceId === first.invoiceId && x.enrollmentId === first.enrollmentId,
+      );
+      return {
+        enrollmentId: first.enrollmentId,
+        studentName: first.studentName,
+        billingMode: first.billingMode,
+        pay: payStatus(first.invoiceId, m ?? null),
+        sessionIds: rs.map((x) => x.sessionId),
+        dates: rs.map((x) => x.sessionDate),
+      };
+    }),
+  }));
+  out.sort(
+    (a, b) =>
+      a.dates[0]!.localeCompare(b.dates[0]!) || a.className.localeCompare(b.className, 'zh-Hant'),
+  );
+  return out;
+}
+
+/** 不退頁的勾選：每位勾了哪幾堂（空＝沒勾） */
+export type KeepPicks = ReadonlyMap<string, ReadonlySet<string>>;
+
+export const keepKey = (c: KeepClass, m: KeepMember): string => `${c.classId}|${m.enrollmentId}`;
+
+export const allPicks = (classes: readonly KeepClass[]): Map<string, Set<string>> =>
+  new Map(
+    classes.flatMap((c) => c.members.map((m) => [keepKey(c, m), new Set(m.sessionIds)] as const)),
+  );
+
+export function keepTri(c: KeepClass, picks: KeepPicks): Tri {
+  const n = c.members.filter((m) => (picks.get(keepKey(c, m))?.size ?? 0) > 0).length;
+  if (n === 0) return 'false';
+  return n === c.members.length ? 'true' : 'mixed';
+}
+
+/**
+ * 整組／全選勾回來：一堂都沒選的人才把全部堂補回來；只選幾堂的照舊（契約補充二第 2 點）。
+ * 全勾時＝全部取消
+ */
+export function keepToggle(
+  classes: readonly KeepClass[],
+  picks: KeepPicks,
+  on: boolean,
+): Map<string, Set<string>> {
+  const next = new Map([...picks].map(([k, v]) => [k, new Set(v)]));
+  for (const c of classes) {
+    for (const m of c.members) {
+      const k = keepKey(c, m);
+      if (!on) next.set(k, new Set());
+      else if (!next.get(k)?.size) next.set(k, new Set(m.sessionIds));
+    }
+  }
+  return next;
+}
+
+export function keepSummary(c: KeepClass, picks: KeepPicks): string {
+  const checked = c.members.filter((m) => (picks.get(keepKey(c, m))?.size ?? 0) > 0);
+  const partial = checked.filter(
+    (m) => picks.get(keepKey(c, m))!.size < m.sessionIds.length,
+  ).length;
+  return `${c.members.length} 位，勾 ${checked.length} 位${partial ? `・${partial} 位只照收其中幾堂` : ''}`;
+}
+
+export function keepRows(
+  classes: readonly KeepClass[],
+  picks: KeepPicks,
+): Array<{ enrollmentId: string; sessionIds: string[] }> {
+  return classes.flatMap((c) =>
+    c.members.flatMap((m) => {
+      const s = picks.get(keepKey(c, m));
+      return s?.size
+        ? [{ enrollmentId: m.enrollmentId, sessionIds: m.sessionIds.filter((x) => s.has(x)) }]
+        : [];
+    }),
+  );
+}
