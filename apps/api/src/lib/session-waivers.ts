@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import type { Queryable } from './identity-sql';
 import { periodSessions } from './period-sessions';
 import { monthRange, type DateRange } from './proration';
+import { suspensionMisses } from './suspension-misses';
 
 /**
  * 共用的「不收」紀錄（#3434 R22，擁有者 2026-12-26 定案；表見 migration session_waivers_refund_actions）。
@@ -41,7 +42,10 @@ export interface InvoiceSession {
   readonly state: SessionState;
   /** 已經有的「不收」列（金額 0＝問過、決定照收） */
   readonly waiver: { readonly id: string; readonly amount: number; readonly source: string } | null;
-  /** 停權期間（預設勾；選過不退的不預設勾，由 #3477 接上） */
+  /**
+   * 停權沒來的堂：還沒決定＝預設勾；決定過照收（金額 0）＝不預設勾、標「之前決定不退」。
+   * 決定過但沒有「不收」列的多半是開帳時就扣掉了，不標（#3455）
+   */
   readonly suspended: 'none' | 'default_on' | 'kept';
 }
 
@@ -138,26 +142,16 @@ export async function invoiceSessions(
     state: stateOf(p),
     waiver: waiverOf.get(p.sessionId) ?? null,
   }));
-  const suspended = await suspendedSessionsForRefund(db, {
-    orgId,
-    enrollmentId,
-    sessionIds: sessions.map((s) => s.id),
+  const misses = new Map(
+    (await suspensionMisses(db, orgId, [{ enrollmentId, sessions: list }])).map((m) => [
+      m.sessionId,
+      m,
+    ]),
+  );
+  return sessions.map((s) => {
+    const m = misses.get(s.id);
+    return { ...s, suspended: m?.toAsk ? 'default_on' : m?.charged ? 'kept' : 'none' };
   });
-  return sessions.map((s) => ({ ...s, suspended: suspended.get(s.id) ?? 'none' }));
-}
-
-/**
- * 停權的堂在退費勾堂清單的預設：停權中或還沒決定＝預設勾；決定過而且那堂沒免（金額 0 或沒列）＝
- * 不預設勾、標「之前決定不退」。
- *
- * ponytail: 停權起訖與恢復決定在 #3402（enrollment_pauses）才有，main 現在沒有這張表，先回「沒有停權」。
- * 由 #3477 接上（計畫席 12-26：#3402＋本張 → #3477 → #3455）。
- */
-export async function suspendedSessionsForRefund(
-  _db: Queryable,
-  _input: { orgId: string; enrollmentId: string; sessionIds: readonly string[] },
-): Promise<Map<string, 'default_on' | 'kept'>> {
-  return new Map();
 }
 
 /**
