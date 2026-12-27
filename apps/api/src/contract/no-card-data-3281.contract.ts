@@ -828,9 +828,9 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       const page = async () => {
         const res = await get<{
           days: Array<{ date: string }>;
-          summary: { nextSession: { date: string } | null };
+          nextSession: { date: string } | null;
         }>(`/api/students/${fx.kid}/attendance-days?from=${day}&to=${after}`);
-        return [res.days.some((d) => d.date === after), res.summary.nextSession?.date ?? null];
+        return [res.days.some((d) => d.date === after), res.nextSession?.date ?? null];
       };
       expect(await page()).toEqual([true, after]);
       await to('suspended', nextDay);
