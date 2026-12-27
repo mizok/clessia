@@ -140,6 +140,100 @@ describe('ClassFormDialogComponent', () => {
       (component as any).updateScheduleEntry(0, 'teacherId', 't-1');
   });
 
+  describe('送出被擋：捲到出問題的那一欄並放進游標（#3566）', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await new Promise((r) => requestAnimationFrame(r));
+    };
+    const label = (e: Element) =>
+      e.id || e.closest('label')?.textContent?.trim() || e.getAttribute('aria-labelledby');
+    type Form = any;
+    const good = (c: Form) => {
+      c.updateForm('name', '國中數學 A 班');
+      c.updateScheduleEntry(0, 'weekday', 1);
+      c.updateScheduleEntry(0, 'startTime', '09:00');
+      c.updateScheduleEntry(0, 'endTime', '11:00');
+    };
+
+    it.each<[string, (c: Form) => void, string]>([
+      ['沒有名稱', (c) => c.updateForm('name', ' '), 'class-name'],
+      ['人數 0', (c) => c.updateForm('maxStudents', 0), 'class-cap'],
+      ['沒有開始時間', (c) => c.updateScheduleEntry(0, 'startTime', ''), '開始'],
+      ['沒有結束時間', (c) => c.updateScheduleEntry(0, 'endTime', ''), '結束'],
+      ['結束早於開始', (c) => c.updateScheduleEntry(0, 'endTime', '08:00'), '結束'],
+      ['開始日期太早', (c) => c.onStartDateChange('2000-01-01'), 'class-start'],
+      [
+        '結束日期早於開始日期',
+        (c) => {
+          c.onStartDateChange('2999-02-01');
+          c.onEndDateChange('2999-01-01');
+        },
+        'class-end',
+      ],
+    ])('%s', async (_, spoil, field) => {
+      const c = component as Form;
+      good(c);
+      spoil(c);
+      await settle();
+      expect(el().querySelector('[aria-invalid="true"]')).toBeNull();
+      c.save();
+      await settle();
+      const at = document.activeElement!;
+      expect(label(at)).toBe(field);
+      expect(at.getAttribute('aria-invalid')).toBe('true');
+      const why = el().querySelector(`#${at.getAttribute('aria-describedby')}`);
+      expect(why?.textContent?.trim()).toBe(c.formValidationMessage());
+      expect(classesServiceMock.create).not.toHaveBeenCalled();
+    });
+
+    it('沒選星期：游標在星期那個下拉', async () => {
+      const c = component as Form;
+      good(c);
+      c.updateScheduleEntry(0, 'weekday', null);
+      c.save();
+      await settle();
+      const at = document.activeElement!;
+      expect(at.getAttribute('role')).toBe('combobox');
+      expect(el().querySelector(`#${at.getAttribute('aria-labelledby')}`)?.textContent).toContain(
+        '星期',
+      );
+    });
+
+    it('時段重疊：到兩筆裡第一筆可以改的，已存的那筆跳過', async () => {
+      const c = component as Form;
+      good(c);
+      c.addScheduleEntry();
+      c.updateScheduleEntry(1, 'weekday', 1);
+      c.updateScheduleEntry(1, 'startTime', '10:00');
+      c.updateScheduleEntry(1, 'endTime', '12:00');
+      c.scheduleEntries.update((list: Form[]) => [{ ...list[0], id: 'saved' }, list[1]]);
+      await settle();
+      expect(c.formValidationMessage()).toContain('重疊');
+      c.save();
+      await settle();
+      expect(label(document.activeElement!)).toBe('開始');
+      expect((document.activeElement as HTMLInputElement).value).toBe('10:00');
+    });
+
+    it('改好那一欄就不標了；下一個問題要再按送出才標', async () => {
+      const c = component as Form;
+      good(c);
+      c.updateForm('name', '');
+      c.updateForm('maxStudents', 0);
+      c.save();
+      await settle();
+      expect(document.activeElement?.id).toBe('class-name');
+      c.updateForm('name', 'A 班');
+      await settle();
+      expect(el().querySelector('[aria-invalid="true"]')).toBeNull();
+      c.save();
+      await settle();
+      expect(document.activeElement?.id).toBe('class-cap');
+    });
+  });
+
   it('新時段的生效日是台灣的今天，不看裝置日期（R34，#3371）', () => {
     Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
       value: signal('2031-08-01'),

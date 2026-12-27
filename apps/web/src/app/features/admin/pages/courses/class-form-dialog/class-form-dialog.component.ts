@@ -8,6 +8,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { focusFirstError } from '@shared/utils/focus-first-error.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -57,6 +58,16 @@ export interface ScheduleFormEntry {
   classroomId: string | null;
 }
 
+/** 上課時段那一區的 id */
+const SLOTS_ID = 'class-schedules';
+
+/** 擋住送出的問題。`bad`＝框紅的時段；`at`＝出問題的那一欄（欄位 id，時段是 `slot-<第幾筆>-<weekday|start|end>`） */
+interface FormIssue {
+  msg: string;
+  bad: number[];
+  at: string;
+}
+
 @Component({
   selector: 'app-class-form-dialog',
   standalone: true,
@@ -77,6 +88,7 @@ export class ClassFormDialogComponent {
   private readonly viewTransition = injectViewTransition();
   private readonly messageService = inject(MessageService);
   private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly ref = inject(DynamicDialogRef);
   private readonly dialogService = inject(DialogService);
   private readonly config = inject(DynamicDialogConfig);
@@ -414,21 +426,27 @@ export class ClassFormDialogComponent {
    * A6 classDialog 的 check（courses.html）：每次輸入都重算，第一個問題寫在動作列左邊（`.fdlg__why`），
    * 送出鈕只標 aria-disabled、不鎖死。`bad` 是要框紅的時段（A6 `.slot.is-bad`）
    */
-  private readonly issue = computed((): { msg: string; bad: number[] } | null => {
+  private readonly issue = computed((): FormIssue | null => {
     const form = this.formData();
-    if (!form.name.trim()) return { msg: '還沒填：開課班名稱', bad: [] };
-    if (!(form.maxStudents > 0)) return { msg: '人數上限要大於 0', bad: [] };
+    if (!form.name.trim()) return { msg: '還沒填：開課班名稱', bad: [], at: 'class-name' };
+    if (!(form.maxStudents > 0)) return { msg: '人數上限要大於 0', bad: [], at: 'class-cap' };
     const entries = this.scheduleEntries();
     const bad = entries.findIndex(
       (e) => !e.weekday || !e.startTime || !e.endTime || e.endTime <= e.startTime,
     );
     if (bad >= 0) {
-      return { msg: `第 ${bad + 1} 筆時段的結束要晚於開始`, bad: [bad] };
+      const e = entries[bad];
+      const part = !e.weekday ? 'weekday' : !e.startTime ? 'start' : 'end';
+      return {
+        msg: `第 ${bad + 1} 筆時段的結束要晚於開始`,
+        bad: [bad],
+        at: `slot-${bad}-${part}`,
+      };
     }
     // 日期下限（#2110／#2115 二讀）：原本只有 `[min]` 提示、手打或貼上的值擋不住。沒改的原值不擋（歷史班照樣能編輯）
     const start = this.startDate();
     if (start && start !== (this.cls()?.startDate ?? '') && start < this.startDateMin()) {
-      return { msg: `開始日期不能早於 ${this.startDateMin()}`, bad: [] };
+      return { msg: `開始日期不能早於 ${this.startDateMin()}`, bad: [], at: 'class-start' };
     }
     const end = this.endDate();
     if (end && end !== (this.cls()?.endDate ?? '') && end < this.endDateMin()) {
@@ -438,18 +456,28 @@ export class ClassFormDialogComponent {
             ? '結束日期不能早於開始日期'
             : `結束日期不能早於 ${this.endDateMin()}`,
         bad: [],
+        at: 'class-end',
       };
     }
     const overlap = this.findLocalScheduleOverlap(this.entriesWithRange());
     if (overlap) {
+      const bad = [overlap.firstEntryNo - 1, overlap.secondEntryNo - 1];
+      // 已存的時段唯讀，游標放不進去：找第一筆可以改的，都是已存的就捲到時段區
+      const editable = bad.find((n) => !entries[n].id);
       return {
         msg: `時段重疊：第 ${overlap.firstEntryNo} 筆與第 ${overlap.secondEntryNo} 筆在${this.getWeekdayLabel(overlap.weekday)}重疊`,
-        bad: [overlap.firstEntryNo - 1, overlap.secondEntryNo - 1],
+        bad,
+        at: editable === undefined ? SLOTS_ID : `slot-${editable}-start`,
       };
     }
     return null;
   });
   protected readonly formValidationMessage = computed(() => this.issue()?.msg ?? null);
+  /** 按送出被擋的那一欄。改好就不標，下一個問題要再按送出才標——不在使用者還在填的時候標紅 */
+  private readonly blockedAt = signal<string | null>(null);
+  protected readonly badField = computed(() =>
+    this.blockedAt() === this.issue()?.at ? this.blockedAt() : null,
+  );
   protected isBadSlot(index: number): boolean {
     return this.issue()?.bad.includes(index) ?? false;
   }
@@ -487,9 +515,7 @@ export class ClassFormDialogComponent {
     if (this.scheduleEntries().length === 0) this.addScheduleEntry();
     afterNextRender(
       () =>
-        document
-          .getElementById('class-schedules')
-          ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+        document.getElementById(SLOTS_ID)?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
       { injector: this.injector },
     );
   }
@@ -573,7 +599,14 @@ export class ClassFormDialogComponent {
   }
 
   protected save(): void {
-    if (this.issue() || this.loading()) return;
+    if (this.loading()) return;
+    const issue = this.issue();
+    if (issue) {
+      this.deleteBlocked.set(false);
+      this.blockedAt.set(issue.at);
+      focusFirstError(this.host.nativeElement, issue.at === SLOTS_ID ? `#${SLOTS_ID}` : undefined);
+      return;
+    }
     this.submitError.set(null);
     // K4：上次撞課檢查讀不到，這次是「直接儲存」
     if (this.conflictCheckFailed()) {
