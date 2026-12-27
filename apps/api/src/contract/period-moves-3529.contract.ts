@@ -561,6 +561,35 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect((await put({ startDate: OPENS })).status).toBe(200);
   });
 
+  it('只改開始日、改到比結束日還晚：400 不存；日期沒變的照樣能改班名', async () => {
+    const klass = await newClass();
+    const put = async (body: Record<string, unknown>) => {
+      const res = await app.request(
+        `/api/classes/${klass}`,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      );
+      return { status: res.status, body: (await res.json()) as { code?: string } };
+    };
+    const start = async () =>
+      (await q('select start_date::text as start from classes where id = $1', [klass]))[0];
+    expect(await put({ startDate: day(301) })).toMatchObject({
+      status: 400,
+      body: { code: 'INVALID_RANGE' },
+    });
+    expect(await start()).toEqual({ start: day(-20) });
+    // 同一天可以（只上一天的班）
+    expect((await put({ startDate: day(300) })).status).toBe(200);
+
+    await delay(klass, day(310));
+    const same = { startDate: day(310), endDate: day(300) };
+    expect((await put({ name: '只改班名', ...same })).status).toBe(200);
+  });
+
   it('原本那期還有改走的學費：不能刪，寫原因；沒人用到的照樣能刪', async () => {
     const { klass } = await delayed();
     await moveAll(klass);

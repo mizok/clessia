@@ -1447,6 +1447,14 @@ app.openapi(
       }
     }
 
+    // 只改一邊也要比；兩個都沒變的不擋（編輯視窗每次都送）
+    const newStart = body.startDate === undefined ? start : body.startDate;
+    const newEnd = body.endDate === undefined ? endBefore : body.endDate;
+    const datesChanged = newStart !== (start ?? null) || newEnd !== endBefore;
+    if (datesChanged && newStart && newEnd && newEnd < newStart) {
+      return c.json({ error: '結束日期不能早於開始日期', code: 'INVALID_RANGE' }, 400);
+    }
+
     const updateData: Record<string, unknown> = { updated_by: userId };
     if (body.defaultFeeTemplateId !== undefined) {
       updateData['default_fee_template_id'] = body.defaultFeeTemplateId;

@@ -429,14 +429,12 @@ export class ClassFormDialogComponent {
       return { msg: `開始日期不能早於 ${startMin}`, bad: [] };
     }
     const end = this.endDate();
-    if (end && end !== (this.cls()?.endDate ?? '') && end < this.endDateMin()) {
-      return {
-        msg:
-          start && end < start
-            ? '結束日期不能早於開始日期'
-            : `結束日期不能早於 ${this.endDateMin()}`,
-        bad: [],
-      };
+    const endChanged = end !== (this.cls()?.endDate ?? '');
+    if (end && end < start && (endChanged || start !== (this.cls()?.startDate ?? ''))) {
+      return { msg: '結束日期不能早於開始日期', bad: [] };
+    }
+    if (end && endChanged && end < this.endDateMin()) {
+      return { msg: `結束日期不能早於 ${this.endDateMin()}`, bad: [] };
     }
     const overlap = this.findLocalScheduleOverlap(this.entriesWithRange());
     if (overlap) {

@@ -1268,6 +1268,9 @@ describe('ClassFormDialogComponent', () => {
       fixture.detectChanges();
       expect(msg()).toBeNull();
       expect((component as any).gradeLevels()).toEqual(['J1']);
+      // 只改開始日、改到比結束日還晚（#3529）
+      (component as any).onStartDateChange('2025-07-01');
+      expect(msg()).toBe('結束日期不能早於開始日期');
     });
   });
 
