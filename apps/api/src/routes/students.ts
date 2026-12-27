@@ -3,7 +3,12 @@ import { waitUntilFrom } from '../lib/wait-until';
 import { attachParentContacts, type ParentRelationRow } from '../lib/student-parents';
 import { resolveStudentScope } from './students/teacher-scope';
 import { outOfCampusScope, teacherCannotRead } from './students/read-scope';
-import { taughtClassIds, tenureFromSchedules } from '../lib/teacher-scope';
+import {
+  onTeacherRoster,
+  rosterEnrollments,
+  tenureFromSchedules,
+  type RosterEnrollment,
+} from '../lib/teacher-scope';
 import { loadTeacherRosterViaSql } from '../lib/teacher-roster-sql';
 import { loadStudentTodayBase } from '../lib/student-today-sql';
 import type { AppEnv } from '../index';
@@ -102,7 +107,16 @@ const StudentSchema = z
     /** 在籍班級（老師端用來分組；管理端目前不顯示） */
     classNames: z.array(z.string()),
     /** 在籍班級的 id 與名稱（列表才有；老師的學生面板用班 id 查「這班」的考試）。範圍同 classNames */
-    classes: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+    classes: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          /** 老師端：班已結束（結束後 30 天內還看得到，#3527）時的班結束日 */
+          endedOn: z.string().optional(),
+        }),
+      )
+      .optional(),
     hasEnrollments: z.boolean(),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -372,12 +386,12 @@ app.openapi(
 
     // 管理員不受限，所以不必查 staff。非管理員有 pool 時，本人 staff＋任課時段＋在籍報名一支 pg 撈齊（刀 2）
     let ownStaffId: string | null = null;
-    const roster =
+    const teacherRaw =
       pool && !roles.includes('admin')
         ? await loadTeacherRosterViaSql(pool, { orgId, userId: c.get('userId') })
         : null;
-    if (roster) {
-      ownStaffId = roster.staffId;
+    if (teacherRaw) {
+      ownStaffId = teacherRaw.staffId;
     } else if (!roles.includes('admin')) {
       const { data: ownStaff } = await supabase
         .from('staff')
@@ -397,50 +411,23 @@ app.openapi(
     let taughtStudentIds: string[] | null = null;
     /** 老師固定任課的班；管理員是 null。今日到班只算這些班的課（#1100 #51） */
     let myClassIds: string[] | null = null;
+    /** 老師名單上的報名（#3527：班結束後 30 天內的也在）；班名、已結束標示從這份算 */
+    let roster: RosterEnrollment[] | null = null;
     if (scope.teacherStaffId) {
-      // 這裡原本自己組同一支查詢，而且同樣對 `schedules` 下了 `org_id` ——
-      // **那張表沒有這個欄位**（42703）。改成共用 `lib/teacher-scope` 的那一份，
-      // 兩處各修一次的話，下一次只會修好一處。
-      const classIds = roster
-        ? [...tenureFromSchedules(roster.schedules).current]
-        : await taughtClassIds(supabase, orgId, scope.teacherStaffId);
-      myClassIds = classIds;
-
-      if (classIds.length === 0) {
-        taughtStudentIds = [];
-      } else if (roster) {
-        // 報名已在 SQL 篩過狀態；班是不是現任在這裡濾（判準只有 tenureFromSchedules 一份）
-        taughtStudentIds = [
-          ...new Set(
-            roster.enrollments
-              .filter((e) => classIds.includes(e.class_id))
-              .map((e) => e.student_id),
-          ),
-        ];
-      } else {
-        // 只在記憶體裡用（今日到班濾掉別人的學生、沒有學生就提早回空）—— 列表本身的老師範圍在 DB 端篩（#1928，
-        // 範圍經 listParams 的 campusIds／classIds 進 SQL 與 builder），這份清單不進 URL。分頁撈齊，免得 max_rows 1000 靜默截斷
-        const { rows: enrolledRows, error: enrolledError } = await fetchAllPages((from, to) =>
-          supabase
-            .from('enrollments')
-            .select('student_id')
-            .eq('org_id', orgId)
-            .in('class_id', classIds)
-            .in('status', ['active', 'pending_payment'])
-            .order('id')
-            .range(from, to),
+      // 判準只有 lib/teacher-scope 一份：任期 `tenureFromSchedules`、列不列 `onTeacherRoster`。
+      // 有 pool 時原料已在上面那支 pg 撈齊；沒有 pool 走 REST 撈同樣的原料
+      const today = getCurrentTaipeiDateString();
+      if (teacherRaw) {
+        const classIds = [...tenureFromSchedules(teacherRaw.schedules, today).current];
+        myClassIds = classIds;
+        roster = teacherRaw.enrollments.filter(
+          (e) => classIds.includes(e.class_id) && onTeacherRoster(e, today),
         );
-        if (enrolledError) {
-          return c.json(
-            {
-              error: '讀取在籍學生失敗',
-              message: (enrolledError as { message?: string }).message ?? '',
-            },
-            500,
-          );
-        }
-        taughtStudentIds = Array.from(new Set(enrolledRows.map((r) => r['student_id'] as string)));
+      } else {
+        roster = await rosterEnrollments(supabase, orgId, scope.teacherStaffId, today);
+        myClassIds = [...new Set(roster.map((e) => e.class_id))];
       }
+      taughtStudentIds = [...new Set(roster.map((e) => e.student_id))];
     }
 
     // 沒指定分校時也要縮到自己管的那幾間 —— `campusFilterIds` 回 null 才是「不限」
@@ -558,7 +545,7 @@ app.openapi(
       unassigned,
       // chip 是管理端頁的東西：老師不算（也不該讓他看到全機構各校人數）
       ...(scope.teacherStaffId === null ? { chipScope: campusScope ?? null } : {}),
-      classIds: myClassIds,
+      studentIds: taughtStudentIds,
       grade: grade ?? null,
       isActive: isActive ?? null,
       schoolMismatch: !!schoolMismatch,
@@ -604,6 +591,12 @@ app.openapi(
         .sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0));
 
     const today = getCurrentTaipeiDateString();
+    /** 老師名單上、班已結束的報名：`學生:班` → 班結束日（#3527） */
+    const endedRoster = new Map(
+      (roster ?? [])
+        .filter((e) => e.class_end_date !== null && e.class_end_date < today)
+        .map((e) => [`${e.student_id}:${e.class_id}`, e.class_end_date!] as const),
+    );
     const students = rows.map((row) => {
       const relations = relationsOf(row);
       const parentNames = relations.map((r) => r.parents!.name);
@@ -637,18 +630,28 @@ app.openapi(
       const campusNames = Array.from(
         new Set(visibleRows.map((e) => e.classes?.campuses?.name).filter((n): n is string => !!n)),
       );
-      // 只算目前在班的 —— 退班、報名已經結束（#3311）的班名不該出現在班級晶片與老師的分組裡
+      // 只算目前在班的 —— 退班、報名已經結束（#3311）的班名不該出現在班級晶片與老師的分組裡。
+      // 老師另外算班結束後 30 天內、還在他名單上的那班（#3527），帶 `endedOn`
+      const studentId = row['id'] as string;
+      const endedOn = (classId: string) => endedRoster.get(`${studentId}:${classId}`) ?? null;
       const inFlight = visibleRows.filter(
         (e) =>
           !e.status ||
-          isCurrentEnrollment({ status: e.status, effectiveTo: e.effective_to ?? null }, today),
+          isCurrentEnrollment({ status: e.status, effectiveTo: e.effective_to ?? null }, today) ||
+          (!!e.classes && endedOn(e.classes.id) !== null),
       );
       const classes = [
         ...new Map(
           inFlight
             .map((e) => e.classes)
             .filter((k): k is NonNullable<typeof k> => !!k)
-            .map((k) => [k.id, { id: k.id, name: k.name }] as const),
+            .map((k) => {
+              const ended = endedOn(k.id);
+              return [
+                k.id,
+                { id: k.id, name: k.name, ...(ended ? { endedOn: ended } : {}) },
+              ] as const;
+            }),
         ).values(),
       ];
       const classNames = Array.from(new Set(classes.map((k) => k.name)));

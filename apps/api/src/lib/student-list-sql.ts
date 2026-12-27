@@ -7,10 +7,10 @@ import type { Queryable } from './identity-sql';
  * **為什麼**：builder 是列表＋在籍數＋年級章節＋本頁家長電話，受限管理員／老師／卡片篩選時章節是
  * 每級一支 head count —— 一頁約 17 支 REST，Workers 每請求 6 條連線，切成 3 波以上。
  *
- * **授權不在這裡算**：分校範圍（`campusFilterIds`）與老師任課班（`taughtClassIds`）由呼叫端算好當參數。
+ * **授權不在這裡算**：分校範圍（`campusFilterIds`）與老師名單上的學生（`onTeacherRoster`）由呼叫端算好當參數。
  * `null`＝不篩、空陣列＝零筆（fail-closed）。條件照 builder 的 embed：
  * - 分校＝**任一筆報名（不分狀態）**的班在範圍內（enrollment-rules 第 8 節：看得到自家剛退班的）
- * - 老師＝**同一筆**報名在任課班且 active／pending_payment
+ * - 老師＝學生在他的名單上（判準在 `lib/teacher-scope` 的 `onTeacherRoster`，#3527 起含班結束後 30 天）
  * 列表、在籍數、章節共用同一段 where（#815）。根表 `students.org_id = $1`（c1）；報名、卡片、家長、班
  * 經學生的 FK 收，**刻意不另加 org 條件** —— 跟 builder 的 embed 一致，兩條路才逐欄相同。
  * 學制不合的學校照 builder 限本 org（`schools.org_id = $1`）。
@@ -40,8 +40,8 @@ export interface StudentListParams {
    * 也不該讓他看到全機構各校人數）；否則是使用者的分校範圍（`null`＝不受限）
    */
   readonly chipScope?: readonly string[] | null;
-  /** 老師固定任課的班；管理員 null */
-  readonly classIds: readonly string[] | null;
+  /** 老師名單上的學生（`onTeacherRoster`，#3527）；管理員 null */
+  readonly studentIds: readonly string[] | null;
   readonly grade: string | null;
   readonly isActive: boolean | null;
   readonly schoolMismatch: boolean;
@@ -75,7 +75,7 @@ export interface StudentListResult {
 }
 
 /**
- * `$1` org、`$2` 分校、`$3` 任課班、`$4` grade、`$5` isActive、`$6` 學制不合、`$7` 沒有有效卡、
+ * `$1` org、`$2` 分校、`$3` 老師名單上的學生、`$4` grade、`$5` isActive、`$6` 學制不合、`$7` 沒有有效卡、
  * `$8` 今天發的卡、`$9`／`$10` 卡片日界、`$11` limit、`$12` offset、`$13` 帶電話、`$14` 搜尋字、
  * `$15` 搜尋也比家長／學校、`$16` 搜尋也比家長電話、`$17` 今日到班 id、`$18` 未指派、
  * `$19` chip 範圍、`$20` 算不算 chip 人數。
@@ -100,11 +100,7 @@ with base as (
     ) or ($18::boolean and not exists (
       select 1 from public.enrollments e where e.student_id = s.id
     )))
-    and ($3::uuid[] is null or exists (
-      select 1 from public.enrollments e
-      where e.student_id = s.id and e.class_id = any($3::uuid[])
-        and e.status in ('active', 'pending_payment')
-    ))
+    and ($3::uuid[] is null or s.id = any($3::uuid[]))
 ),
 chapter as (
   select b.* from base b
@@ -240,7 +236,7 @@ select json_build_object(
 export const studentListArgs = (p: StudentListParams): unknown[] => [
   p.orgId,
   p.campusIds,
-  p.classIds,
+  p.studentIds,
   p.grade,
   p.isActive,
   p.schoolMismatch,
@@ -264,7 +260,7 @@ export const studentListArgs = (p: StudentListParams): unknown[] => [
 export const studentListParamsFromArgs = (v: readonly unknown[]): StudentListParams => ({
   orgId: v[0] as string,
   campusIds: v[1] as string[] | null,
-  classIds: v[2] as string[] | null,
+  studentIds: v[2] as string[] | null,
   grade: v[3] as string | null,
   isActive: v[4] as boolean | null,
   schoolMismatch: v[5] as boolean,

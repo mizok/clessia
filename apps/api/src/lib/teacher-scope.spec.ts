@@ -3,8 +3,10 @@ import {
   canReadOn,
   loadTeachingScope,
   loadTenure,
+  onTeacherRoster,
   resolveTeachingScope,
   taughtClassIds,
+  tenureFromSchedules,
   tenureOn,
   tenureOrFilter,
 } from './teacher-scope';
@@ -177,6 +179,39 @@ describe('任期（#2049 R2）', () => {
     ).toEqual([]);
   });
 
+  it('班結束後再看 30 天（#3527）：＋30 當天現任、＋31 前任且任期算到＋30；中途換手不給', () => {
+    const END = '2026-09-28'; // ＋30＝10-28＝TODAY
+    const row = (
+      class_id: string,
+      effective_to: string | null,
+      end_date: string | null,
+      effective_from = '2026-01-01',
+    ) => ({ class_id, effective_from, effective_to, classes: { end_date } });
+    const t30 = tenureFromSchedules(
+      [
+        row('open', null, END),
+        row('sameDay', END, END),
+        row('swapped', '2026-09-20', END),
+        row('noEnd', '2026-09-28', null),
+      ],
+      TODAY,
+    );
+    expect([...t30.current].sort()).toEqual(['open', 'sameDay']);
+    expect(t30.past.get('swapped')).toEqual([{ from: '2026-01-01', to: '2026-09-20' }]);
+    expect(t30.past.get('noEnd')).toEqual([{ from: '2026-01-01', to: '2026-09-28' }]);
+
+    const t31 = tenureFromSchedules(
+      [row('open', null, END), row('sameDay', END, END)],
+      '2026-10-29',
+    );
+    expect(t31.current).toEqual([]);
+    expect(t31.past.get('open')).toEqual([{ from: '2026-01-01', to: '2026-10-28' }]);
+    expect(t31.past.get('sameDay')).toEqual([{ from: '2026-01-01', to: '2026-10-28' }]);
+    // 結束後補課那天仍在任期內
+    expect(tenureOn(t31, 'open', '2026-10-05')).toBe('past');
+    expect(tenureOn(t31, 'open', '2026-10-29')).toBe('none');
+  });
+
   const t = {
     current: ['now'],
     past: new Map([['gone', [{ from: '2026-01-01', to: '2026-03-31' }]]]),
@@ -202,5 +237,49 @@ describe('任期（#2049 R2）', () => {
       'class_id.in.(now),and(class_id.eq.gone,log_date.gte.2026-01-01,log_date.lte.2026-03-31)',
     );
     expect(tenureOrFilter('class_id', 'log_date', [], new Map())).toBeNull();
+  });
+});
+
+describe('名單判準 onTeacherRoster（#3527）', () => {
+  const TODAY = '2026-02-10';
+  const e = (o: Partial<Parameters<typeof onTeacherRoster>[0]>) => ({
+    student_id: 's',
+    class_id: 'k',
+    status: 'active',
+    effective_to: null,
+    class_end_date: null,
+    snapshot_status: null,
+    ...o,
+  });
+
+  it('班沒結束（含結束日當天）：只有在籍、待繳費', () => {
+    for (const end of [null, '2026-03-31', TODAY]) {
+      expect(onTeacherRoster(e({ class_end_date: end }), TODAY)).toBe(true);
+      expect(onTeacherRoster(e({ class_end_date: end, status: 'pending_payment' }), TODAY)).toBe(
+        true,
+      );
+      expect(onTeacherRoster(e({ class_end_date: end, status: 'withdrawal' }), TODAY)).toBe(false);
+      expect(onTeacherRoster(e({ class_end_date: end, status: 'suspended' }), TODAY)).toBe(false);
+    }
+  });
+
+  it('班已結束：上到最後一天的在籍、待繳費、退班列；自己先結束的、收班前停權的、作廢不列', () => {
+    const END = '2026-01-30';
+    const ended = (o: Partial<Parameters<typeof onTeacherRoster>[0]>) =>
+      onTeacherRoster(e({ class_end_date: END, ...o }), TODAY);
+    expect(ended({})).toBe(true); // main 上正常結束：狀態仍在籍
+    expect(ended({ status: 'withdrawal', effective_to: END, snapshot_status: 'active' })).toBe(
+      true,
+    );
+    expect(ended({ status: 'pending_payment', effective_to: END })).toBe(true);
+    // 自己先結束（含重開沒勾回來：快照仍是在籍，但他現在的結束日早於班現在的結束日）
+    expect(
+      ended({ status: 'withdrawal', effective_to: '2026-01-15', snapshot_status: 'active' }),
+    ).toBe(false);
+    expect(ended({ status: 'withdrawal', effective_to: END, snapshot_status: 'suspended' })).toBe(
+      false,
+    );
+    expect(ended({ status: 'suspended' })).toBe(false);
+    expect(ended({ status: 'void' })).toBe(false);
   });
 });

@@ -196,15 +196,15 @@ export async function loadStudentListViaBuilder(
   supabase: SupabaseClient,
   p: StudentListParams,
 ): Promise<StudentListResult> {
-  const { orgId, classIds } = p;
+  const { orgId, studentIds } = p;
   /**
-   * 範圍（#1928）：條件放進 embed 的 `!inner` 在 DB 端篩，**不先撈範圍內學生 id 再 `.in('id', …)`**
-   * （兩三百位就 414，整頁 500）。分校＝任一筆報名的班在範圍內（不分狀態）；老師＝在他任課班有
-   * 在籍（active／pending_payment）的報名 —— 同一個 alias 上的兩個條件落在同一筆報名，同原本。
+   * 範圍（#1928）：分校的條件放進 embed 的 `!inner` 在 DB 端篩（任一筆報名的班在範圍內，不分狀態）。
+   * 老師＝他名單上的學生（`onTeacherRoster`，#3527）：判準有日期與快照，embed 條件表達不了，改成 `.in('id', …)`。
+   * ponytail: 這條只在沒有 pool 時走（單元測試的替身），正式站走 SQL 的 `= any($3)`；
+   * 名單幾百位以上會 414（#1928 同一類），要走正式路徑就改成 pg。
    * 列表、在籍數、章節計數**共用同一份**（#815：算兩次就會分岔一次）
    */
-  const scopeEmbed =
-    campusEmbedOf(p) + (classIds ? ', scope_taught:enrollments!inner(class_id, status)' : '');
+  const scopeEmbed = campusEmbedOf(p);
 
   const searchClause = p.search ? await searchClauseOf(supabase, p, p.search) : null;
 
@@ -225,11 +225,7 @@ export async function loadStudentListViaBuilder(
   // grade 不在裡面：章節要列出其他年級。兩個 `in('id')` 在 PostgREST 是 AND（交集）
   const withChapterFilters = <Q>(q: Q): Q => {
     let next = q as unknown as StudentFilterable;
-    if (classIds) {
-      next = next
-        .in('scope_taught.class_id', [...classIds])
-        .in('scope_taught.status', ['active', 'pending_payment']);
-    }
+    if (studentIds) next = next.in('id', [...studentIds]);
     if (searchClause) next = next.or(searchClause);
     next = withCampus(next, p);
     if (p.isActive !== null) next = next.eq('is_active', p.isActive);
@@ -282,11 +278,7 @@ export async function loadStudentListViaBuilder(
     .select(`id${scopeEmbed}`, { count: 'exact', head: true })
     .eq('org_id', orgId)
     .eq('is_active', true);
-  if (classIds) {
-    activeCountQuery = activeCountQuery
-      .in('scope_taught.class_id', [...classIds])
-      .in('scope_taught.status', ['active', 'pending_payment']);
-  }
+  if (studentIds) activeCountQuery = activeCountQuery.in('id', [...studentIds]);
   activeCountQuery = withCampus(activeCountQuery, p);
 
   // 章節計數：PostgREST 聚合（#1595 P3b-B）；聚合不吃 embed 的過濾（卡片）、範圍在 embed 上時
