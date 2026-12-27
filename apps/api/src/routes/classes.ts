@@ -1412,7 +1412,7 @@ app.openapi(
 
     // 班級本身與 body 指名的下一期班級都要屬於本 org（c1，#966 B2）
     const [current, nextClass] = await Promise.all([
-      findInOrg(supabase, 'classes', orgId, id),
+      findInOrg(supabase, 'classes', orgId, id, 'start_date, end_date'),
       body.nextClassId
         ? findInOrg(supabase, 'classes', orgId, body.nextClassId, 'id, campus_id')
         : null,
@@ -1429,6 +1429,18 @@ app.openapi(
     const feeRejection = await rejectDefaultFeeTemplate(c, body.defaultFeeTemplateId);
     if (feeRejection?.status === 403) return c.json(feeRejection.body, 403);
     if (feeRejection?.status === 400) return c.json(feeRejection.body, 400);
+
+    // 結束日改早（或原本沒設、現在設了）只走 `POST /:id/end`：那裡才會取消課、結束報名、留下原本的結束日，
+    // 折算的分母要用（#3501）
+    // 還沒開始的班是在做開班設定，照收；看資料庫現在的開始日（沒填＝已開始），不看這次送來的
+    const { start_date: start, end_date: endBefore = null } = current as {
+      start_date?: string | null;
+      end_date?: string | null;
+    };
+    const started = !start || start <= getCurrentTaipeiDateString();
+    if (started && body.endDate && (endBefore === null || body.endDate < endBefore)) {
+      return c.json({ error: '結束日改早請用「提前結束」', code: 'CLASS_END_REQUIRED' }, 400);
+    }
 
     const updateData: Record<string, unknown> = { updated_by: userId };
     if (body.defaultFeeTemplateId !== undefined) {

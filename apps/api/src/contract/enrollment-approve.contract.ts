@@ -282,7 +282,12 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
       `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, '衝刺', '2026-09-01', '2027-01-31')`,
       [s.orgId, otherCal],
     );
-    expect(await approveEnrollmentRequest(pool, input)).toEqual({ status: 'no-billing-period' });
+    expect(await approveEnrollmentRequest(pool, input)).toEqual({
+      status: 'no-billing-period',
+      day: input.effectiveFrom,
+      beforeOpening: false,
+      calendarName: '學期制',
+    });
 
     const periodId = await one(
       `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, 'x', '2026-09-01', '2027-01-31')`,
@@ -317,7 +322,7 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
         billingMode: 'period',
         feeTemplateId: periodTpl,
       }),
-    ).toEqual({ status: 'no-billing-period' });
+    ).toMatchObject({ status: 'no-billing-period' });
     expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
   });
 

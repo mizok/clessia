@@ -12,7 +12,14 @@
  * 蓋章式的附帶好處是 meal-rules 明講的：**遲補的舊餐記錄下次自動撈進、不會重複收**。
  */
 
-import { prorate, type DateRange, type ProrationBasis } from './proration';
+import { billedSessionsOf, type BillableCounts } from './period-sessions';
+import {
+  notOpenYet,
+  prorate,
+  type ClassDays,
+  type DateRange,
+  type ProrationBasis,
+} from './proration';
 
 export interface TuitionCandidate {
   enrollmentId: string;
@@ -28,10 +35,12 @@ export interface TuitionCandidate {
   waivedNote: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
-  /** 這期的堂的分母、分子（按堂折算用，`lib/period-sessions.ts`；按天時給 null） */
-  sessions: { readonly total: number; readonly payable: number } | null;
+  /** 這期的堂的分母、分子（`lib/period-sessions.ts`）。按天的機構也給：金額不看它，但要記在明細上（#3501） */
+  sessions: BillableCounts | null;
   /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
   classEndDate: string | null;
+  /** 班的起訖，按天折算用（`lib/class-days.ts`） */
+  classDays: ClassDays | null;
 }
 
 /**
@@ -49,6 +58,13 @@ export interface PlannedTuitionItem {
   campusId: string;
   amount: number;
   note: string | null;
+  /** 這位要上幾堂，記在明細上（#3501） */
+  billedSessions: number | null;
+  /**
+   * 金額受還沒排的課影響（預覽提醒用，#3501）：這班這期幾堂、其中幾堂照固定課表數；
+   * `count` null＝照天數算：`total` null 是後面沒有固定課表，0 是這期一堂都沒有。全額的（沒有折算）不受影響，不給
+   */
+  unscheduled?: { readonly total: number | null; readonly count: number | null };
 }
 
 /**
@@ -70,6 +86,8 @@ export function planTuitionItems(
     // R26（擁有者 12-25）：整個月（期繳是整期）都在班級結束日之後 → 不開，免收生也一樣。
     // 報名本身可能還是 active（班結束了沒人去退），只看報名的話會一直開下去
     if (candidate.classEndDate !== null && candidate.classEndDate < period.start) continue;
+    // 開課前先收的新生（#3529）：第一張已經開在開課那期，之前的期都不開，免收生也一樣
+    if (notOpenYet(candidate.classDays, period)) continue;
     if (candidate.waivedNote !== null) {
       // 這期完全沒讀（同 prorate 的 from > to）就不開
       const from = candidate.effectiveFrom > period.start ? candidate.effectiveFrom : period.start;
@@ -84,6 +102,7 @@ export function planTuitionItems(
         campusId: candidate.campusId,
         amount: 0,
         note: candidate.waivedNote,
+        billedSessions: billedSessionsOf(candidate.sessions),
       });
       continue;
     }
@@ -97,6 +116,7 @@ export function planTuitionItems(
       period,
       { from: candidate.effectiveFrom, to: candidate.effectiveTo },
       candidate.sessions,
+      candidate.classDays,
     );
 
     if (amount <= 0) continue;
@@ -107,10 +127,19 @@ export function planTuitionItems(
       campusId: candidate.campusId,
       amount,
       note,
+      billedSessions: billedSessionsOf(candidate.sessions),
+      unscheduled:
+        basis === 'sessions' && note !== null ? unscheduledOf(candidate.sessions) : undefined,
     });
   }
 
   return planned;
+}
+
+function unscheduledOf(sessions: BillableCounts | null): PlannedTuitionItem['unscheduled'] {
+  if (sessions?.openEnded) return { total: null, count: null };
+  if (!sessions || sessions.total === 0) return { total: 0, count: null };
+  return sessions.unscheduled ? { total: sessions.total, count: sessions.unscheduled } : undefined;
 }
 
 /** 一張要開的帳單：一位學生 × 一間分校（#3298，走查六 R24 B） */
