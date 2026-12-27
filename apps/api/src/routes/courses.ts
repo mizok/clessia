@@ -1,8 +1,15 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { waitUntilFrom } from '../lib/wait-until';
-import { queueScheduleChangeNotice } from '../lib/notify-schedule';
-import { cancelCourseFutureSessions } from '../lib/course-cancel-sessions';
+import {
+  BatchClassEndSchema,
+  CLASS_END_MAX,
+  announceClassEnd,
+  batchClassEndPublic,
+  classEndCrashed,
+  withPacks,
+} from '../lib/class-end-announce';
+import { deactivateCourse } from '../lib/course-deactivate';
 import { getAuth } from '../lib/get-auth';
 import type { AppEnv } from '../index';
 import { formatAuditCourseResourceName, logAudit } from '../utils/audit';
@@ -93,9 +100,9 @@ const UpdateCourseSchema = z
     name: z.string().min(1).max(50).optional(),
     subjectId: DbUuidSchema.optional(),
     description: z.string().max(500).nullable().optional(),
-    isActive: z.boolean().optional(),
+    /** 只收啟用；停用走 `/deactivate`（#3463） */
+    isActive: z.literal(true).optional(),
     gradeLevels: z.array(z.string()).min(1).optional(),
-    deactivateMode: z.enum(['keep_sessions', 'cancel_future_sessions']).optional(),
   })
   .openapi('UpdateCourse');
 
@@ -589,10 +596,7 @@ const updateRoute = createRoute({
       description: '成功更新課程',
       content: {
         'application/json': {
-          schema: z.object({
-            data: CourseSchema,
-            cancelledFutureSessions: z.number().optional(),
-          }),
+          schema: z.object({ data: CourseSchema }),
         },
       },
     },
@@ -623,15 +627,9 @@ app.openapi(updateRoute, async (c) => {
   const body = c.req.valid('json');
 
   // 別 org 的 id 跟不存在一樣回 404（c1，#966 B1）
-  const existingCourse = await findInOrg(
-    supabase,
-    'courses',
-    orgId,
-    id,
-    'id, is_active, campus_id',
-  );
+  const existingCourse = await findInOrg(supabase, 'courses', orgId, id, 'id, campus_id');
 
-  // #2493 W2：範圍外分校的課程跟不存在一樣 —— 原本停用別校課程會連帶取消它全部班的未來課堂並通知老師
+  // #2493 W2：範圍外分校的課程跟不存在一樣
   if (
     !existingCourse ||
     !resourceCampusAllowed(getCampusScope(c), existingCourse['campus_id'] as string)
@@ -652,38 +650,6 @@ app.openapi(updateRoute, async (c) => {
   if (body.description !== undefined) updateData['description'] = body.description;
   if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
   if (body.gradeLevels !== undefined) updateData['grade_levels'] = body.gradeLevels;
-  const shouldCancelFutureSessions =
-    body.isActive === false &&
-    (existingCourse['is_active'] as boolean) &&
-    body.deactivateMode === 'cancel_future_sessions';
-
-  let cancelledFutureSessions = 0;
-  if (shouldCancelFutureSessions) {
-    const today = getCurrentTaipeiDateString();
-    // 取消與流水一句 SQL 在 DB 端做完（#2230 ①）：不撈課堂 id 清單、不手動 rollback
-    const batchId = crypto.randomUUID();
-    const sessionIds = await cancelCourseFutureSessions(getAuth(c).pool, {
-      orgId,
-      courseId: id,
-      today,
-      now: taipeiTimeOf(new Date()),
-      batchId,
-      actorName: await loadDisplayName(supabase, orgId, userId),
-    });
-
-    if (sessionIds.length > 0) {
-      // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
-      await queueScheduleChangeNotice(
-        c,
-        sessionIds.map((sessionId) => ({
-          session_id: sessionId,
-          change_type: 'cancellation' as const,
-          batch_id: batchId,
-        })),
-      );
-    }
-    cancelledFutureSessions = sessionIds.length;
-  }
 
   const { data, error } = await inOrg(
     supabase.from('courses').update(updateData).eq('id', id),
@@ -708,22 +674,176 @@ app.openapi(updateRoute, async (c) => {
         campusName: (data.campuses as Record<string, unknown> | null)?.['name'] as string | null,
       }),
       action: 'update',
-      details: {
-        deactivateMode: body.deactivateMode ?? null,
-        cancelledFutureSessions,
-      },
     },
     waitUntilFrom(c),
   );
 
-  return c.json(
-    {
-      data: mapCourse(data as Record<string, unknown>),
-      ...(shouldCancelFutureSessions ? { cancelledFutureSessions } : {}),
-    },
-    200,
-  );
+  return c.json({ data: mapCourse(data as Record<string, unknown>) }, 200);
 });
+
+// ── 停用課程（#3463）：預覽與執行跑同一段 `deactivateCourse`，預覽最後 ROLLBACK ──
+const ClassEndDatesSchema = z
+  .array(z.object({ classId: DbUuidSchema, endDate: z.string().date() }))
+  .max(CLASS_END_MAX);
+const CourseDeactivateBodySchema = z.discriminatedUnion('mode', [
+  z.object({
+    /** 底下開班中的班一起停用 */
+    mode: z.literal('end_classes'),
+    /** 視窗看到的那幾班；送出時對不上就 409（預覽不用帶） */
+    classIds: z.array(DbUuidSchema).max(CLASS_END_MAX).optional(),
+    cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
+  }),
+  z.object({
+    /** 只是不再開新班：沒有結束日的班各填一天（預覽可以先不填） */
+    mode: z.literal('keep_classes'),
+    endDates: ClassEndDatesSchema,
+    cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
+  }),
+]);
+const CourseDeactivateSchema = BatchClassEndSchema.extend({
+  /** 這門課所有開班中的班 */
+  openClasses: z.array(
+    z.object({
+      classId: z.string(),
+      className: z.string(),
+      endDate: z.string().nullable(),
+      suggestedEndDate: z.string().nullable(),
+    }),
+  ),
+}).openapi('CourseDeactivate');
+
+const errorResponse = (description: string) => ({
+  description,
+  content: { 'application/json': { schema: ErrorSchema } },
+});
+
+for (const preview of [true, false]) {
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: preview ? '/{id}/deactivate-preview' : '/{id}/deactivate',
+      tags: ['Courses'],
+      summary: preview
+        ? '停用課程前的預覽：什麼都不寫、不通知（#3463）'
+        : '停用課程：底下的班一起停用，或上到各自的結束日；一個交易，一班失敗全部不動（#3463）',
+      request: {
+        params: z.object({ id: DbUuidSchema }),
+        body: { content: { 'application/json': { schema: CourseDeactivateBodySchema } } },
+      },
+      responses: {
+        200: {
+          description: '成功；預覽與執行回同一種形狀',
+          content: { 'application/json': { schema: z.object({ data: CourseDeactivateSchema }) } },
+        },
+        400: errorResponse('有班沒填結束日，或填的日期不對'),
+        403: errorResponse('底下有班不在分校範圍'),
+        404: errorResponse('課程不存在（含不在分校範圍的）'),
+        409: errorResponse('已經停用、班太多、底下的班有變動、有人正在處理'),
+        500: errorResponse('DB 錯誤'),
+      },
+    }),
+    async (c) => {
+      const supabase = c.get('supabase');
+      const orgId = c.get('orgId');
+      const userId = c.get('userId');
+      const { id } = c.req.valid('param');
+      const { cancelMealIds, ...choice } = c.req.valid('json');
+      const pool = getAuth(c).pool;
+      if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+      const today = getCurrentTaipeiDateString();
+      const batchId = crypto.randomUUID();
+      const result = await deactivateCourse(
+        pool,
+        {
+          orgId,
+          courseId: id,
+          choice,
+          campusScope: getCampusScope(c),
+          today,
+          now: taipeiTimeOf(new Date()),
+          userId,
+          batchId,
+          actorName: await loadDisplayName(supabase, orgId, userId),
+          cancelMealIds: cancelMealIds ?? [],
+        },
+        { preview },
+      ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
+      if (result instanceof Error) return classEndCrashed(c, result);
+      switch (result.status) {
+        case 'not-found':
+          return c.json({ error: '課程不存在', code: 'NOT_FOUND' }, 404);
+        case 'forbidden':
+          return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+        case 'inactive':
+          return c.json({ error: '課程已經停用了', code: 'COURSE_INACTIVE' }, 409);
+        case 'busy':
+          return c.json({ error: '有人正在處理這幾班，請稍後再試', code: 'CLASS_BUSY' }, 409);
+        case 'changed':
+          return c.json({ error: '底下的班有變動，請關掉重開', code: 'CLASSES_CHANGED' }, 409);
+        case 'too-many':
+          return c.json(
+            {
+              error: `這門課有 ${result.count} 個班在開，一次最多停 ${CLASS_END_MAX} 個，請先用批次處理停掉一部分`,
+              code: 'TOO_MANY_CLASSES',
+            },
+            409,
+          );
+        case 'bad-end-date':
+          return c.json(
+            {
+              error: '結束日不能早於今天，也只能填還沒有結束日的班，請關掉重開',
+              code: 'INVALID_END_DATE',
+            },
+            400,
+          );
+        case 'end-date-required':
+          return c.json(
+            {
+              error: '有班還沒填結束日',
+              code: 'END_DATE_REQUIRED',
+              details: { classes: result.classes },
+            },
+            400,
+          );
+      }
+      const classes = await withPacks(pool, { orgId, today }, result.classes, { preview });
+      if (!preview) {
+        await announceClassEnd(c, {
+          orgId,
+          deactivate: choice.mode === 'end_classes',
+          batchId,
+          classes,
+        });
+        logAudit(
+          supabase,
+          {
+            orgId,
+            userId,
+            resourceType: 'course',
+            resourceId: id,
+            resourceName: formatAuditCourseResourceName({
+              courseName: result.courseName,
+              campusName: result.campusName,
+            }),
+            action: 'update',
+            // batchId：重新啟用時靠它找當時一起停用的班（`class_end_runs.batch_id`，#3469）
+            details: { isActive: false, mode: choice.mode, endedClasses: classes.length, batchId },
+          },
+          waitUntilFrom(c),
+        );
+      }
+      return c.json(
+        {
+          data: {
+            ...batchClassEndPublic(today, classes, c.get('permissions') ?? []),
+            openClasses: result.openClasses.map((x) => ({ ...x })),
+          },
+        },
+        200,
+      );
+    },
+  );
+}
 
 // DELETE /api/courses/:id - 刪除課程
 const deleteRoute = createRoute({

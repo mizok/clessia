@@ -1,5 +1,5 @@
 /**
- * #2230 ① 的兩支 pool 寫入（`lib/class-batch-active.ts`、`lib/course-cancel-sessions.ts`）單元測試用替身。
+ * 批次啟用（`lib/class-batch-active.ts`）與按住課程（`lib/course-hold.ts`）單元測試用替身。
  *
  * 同 `rest-backed-leave-pool.ts`：把那幾句 SQL **翻成同一個 supabase 替身上等價的 REST 呼叫**，既有 spec
  * 對範圍（403／404、什麼都沒動）與流水內容的斷言照樣有意義。
@@ -68,37 +68,6 @@ export function restBackedClassWritePool(client: SupabaseLike) {
         ]!('id', ids)['select']!('id'),
       );
       return { rows };
-    }
-    if (sql.includes('with cancelled as')) {
-      const [orgId, courseId, today, batchId, actorName] = params as Array<string | null>;
-      const classIds = (
-        await settle(
-          from('classes')['select']!('id')['eq']!('org_id', orgId)['eq']!('course_id', courseId),
-        )
-      ).map((r) => r['id'] as string);
-      if (classIds.length === 0) return { rows: [] };
-      const sessions = await settle(
-        from('sessions')['select']!('id')['eq']!('org_id', orgId)['in']!('class_id', classIds)[
-          'gte'
-        ]!('session_date', today)['neq']!('status', 'completed'),
-      );
-      const ids = sessions.map((r) => r['id'] as string);
-      if (ids.length === 0) return { rows: [] };
-      await settle(from('sessions')['update']!({ status: 'cancelled' })['in']!('id', ids));
-      await settle(
-        from('schedule_changes')['insert']!(
-          ids.map((id) => ({
-            org_id: orgId,
-            session_id: id,
-            operation_source: 'batch',
-            batch_id: batchId,
-            change_type: 'cancellation',
-            reason: '課程停用',
-            created_by_name: actorName,
-          })),
-        ),
-      );
-      return { rows: ids.map((id) => ({ session_id: id })) };
     }
     throw new Error(`fake pool：認不得的 SQL：${sql.trim().split('\n')[0]}`);
   };
