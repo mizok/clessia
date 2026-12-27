@@ -822,7 +822,7 @@ run('退班結算（#3300）', () => {
     });
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
       status: 200,
-      data: { due: 80, refund: 0 }, // 4、6、10、11 天後沒勾，留著
+      data: { due: 240, refund: 0 }, // 4、6、10 天後沒勾，之後照收；11 天後不收費
     });
     expect((await invoiceOf(mealBill)).total).toBe(80);
     expect(
@@ -1599,7 +1599,7 @@ run('退班結算（#3300）', () => {
 
     it('同一天兩校都有課（#3468）：餐訂在停權那校 → 列；訂在另一校 → 不列', async () => {
       const e = await term();
-      const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+      const campus = await one("insert into campuses (org_id, name) values ($1, '停權分校')", [
         ctx.orgId,
       ]);
       const far = await one(

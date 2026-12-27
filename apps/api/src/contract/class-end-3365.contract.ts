@@ -884,7 +884,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     });
   });
 
-  it('這校沒課、別校還有課的餐（#3468）：列出來不自動取消，勾了的才取消；已開進帳單的不列', async () => {
+  it('這校沒課、別校還有課的餐（#3468）：列出來不自動取消，勾了的才取消；已開進帳單的不列、繳過的列給財務', async () => {
     const klass = await newClass('兩校都上', plus(60));
     const far = await one(
       "insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, '分校的課', $4)",
@@ -900,7 +900,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
       m.push(await meal(student, plus(n)));
     }
     await addSession(far, plus(16));
-    const [item] = await invoice(student, [[null, 'meal', 80, null]], 0);
+    const [item] = await invoice(student, [[null, 'meal', 80, null]], 80);
     const billed = await meal(student, plus(16), item!);
     // STUDENT_CAMPUS_SQL 挑哪一班不保證，明寫這校
     await q('update meal_records set campus_id = $2 where id = any($1)', [
@@ -914,6 +914,10 @@ run('班級提前結束／停用（R29，#3365）', () => {
       { mealId: m[0], name: '寅', date: plus(12), campusNames: ['分校'] },
       { mealId: m[1], name: '寅', date: plus(14), campusNames: ['分校'] },
     ]);
+    // 開過帳又繳了的視窗不能勾，改列進已繳之後的錢，由財務決定（R29）
+    expect(data['paidAfter']).toMatchObject([
+      { name: '寅', label: `${Number(plus(16).slice(5, 7))} 月餐費（有幾天別校還有課）`, paid: 80 },
+    ]);
     const res = await post(klass, { endDate: plus(10), cancelMealIds: [m[0], billed] });
     expect(res.status).toBe(200);
     const rows = await q<{ id: string; ordered: boolean; batched: boolean }>(
@@ -925,6 +929,13 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [m[1]!]: [true, false],
       [billed]: [true, false],
     });
+    const [note] = await q<{ body: string }>(
+      `select payload->>'body' as body from notifications
+        where org_id = $1 and kind = 'class_ended' and payload->>'title' like '兩校都上%'`,
+      [ctx.orgId],
+    );
+    expect(note?.body).toContain('寅已繳結束日之後的學費、餐費或還有剩堂');
+    expect(note?.body).toContain('有餐費那幾天別校還有課，先確認要不要留。');
   });
 
   it('停用：今天在同一校有別班（待繳費）或別班的試聽 → 今天的餐不列；只有這班自己的試聽照列（#3468）', async () => {

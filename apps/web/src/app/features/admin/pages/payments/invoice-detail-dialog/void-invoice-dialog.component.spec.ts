@@ -303,15 +303,15 @@ describe('VoidInvoiceDialog', () => {
         ...PENDING,
         remaining: 80,
         meals: [
-          { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-1' },
-          { date: '2027-03-12', unitPrice: 80, today: false, invoiceId: null },
+          { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-1', campusNames: [] },
+          { date: '2027-03-12', unitPrice: 80, today: false, invoiceId: null, campusNames: [] },
         ],
       });
       type('家長說不報了');
       expect(text('void-today-meal')).toBeUndefined();
       pick('remove');
       expect(text('void-today-meal')).toContain('今天的餐（80 元）要不要取消？');
-      expect(text('void-remove-hint')).toContain('之後在這間分校沒有課的餐一起取消：3/12（80 元）');
+      expect(text('void-remove-hint')).toContain('之後沒有課的餐一起取消：3/12（80 元）');
       expect(text('void-remove-hint')).toContain('還剩 80 元照收');
       expect(btn('移除報名').disabled).toBe(true);
       pick('cancel');
@@ -333,7 +333,9 @@ describe('VoidInvoiceDialog', () => {
         ...PENDING,
         remaining: 80,
         remainingIfTodayCancelled,
-        meals: [{ date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-9' }],
+        meals: [
+          { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-9', campusNames: [] },
+        ],
       });
       type('家長說不報了');
       pick('remove');

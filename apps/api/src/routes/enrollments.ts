@@ -2454,6 +2454,8 @@ app.openapi(
                     unitPrice: z.number(),
                     today: z.boolean(),
                     invoiceId: z.string().nullable(),
+                    /** 那天還有課的別校：之後的餐留著，不取消（#3468） */
+                    campusNames: z.array(z.string()),
                   }),
                 ),
               }),
@@ -2493,7 +2495,7 @@ app.openapi(
           blocked: blocked && { code: blocked, message: REMOVAL_BLOCK_MESSAGE[blocked] },
           invoices: [...invoices],
           lastClassWithCard,
-          meals: [...meals],
+          meals: meals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
         },
       },
       200,

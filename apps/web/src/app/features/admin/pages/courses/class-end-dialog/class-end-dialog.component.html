@@ -83,9 +83,9 @@
           @if (data.elsewhereMeals.length > 0) {
             <section class="flex flex-col gap-1" data-testid="end-elsewhere-meals">
               <h3 class="m-0 text-md font-semibold text-zinc-700">
-                {{ data.elsewhereMeals.length }} 份{{
+                {{ data.elsewhereMeals.length }} 份餐那天{{
                   data.campusName
-                }}的餐，那天在別的分校還有課，要取消哪幾份？
+                }}沒課了，別校還有課，要取消哪幾份？
               </h3>
               <p class="m-0 text-sm text-zinc-600">
                 勾了的會取消、不收費。人還會來{{ data.campusName }}吃的，取消勾選就留著。
@@ -102,9 +102,7 @@
                       (change)="toggle(m.mealId)"
                     />
                     <span class="flex-1">{{ m.name }} {{ day(m.date) }}</span>
-                    <span class="text-sm text-zinc-600"
-                      >{{ data.campusName }}沒課了，{{ m.campusNames.join('、') }}還有課</span
-                    >
+                    <span class="text-sm text-zinc-600">{{ m.campusNames.join('、') }}還有課</span>
                   </label>
                 }
               </div>

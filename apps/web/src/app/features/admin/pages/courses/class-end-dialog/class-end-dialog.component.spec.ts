@@ -212,9 +212,11 @@ describe('ClassEndDialogComponent（提前結束）', () => {
         { mealId: 'm2', name: '李品妍', date: '2027-01-20', campusNames: ['中山校', '大安校'] },
       ],
     });
-    expect(text('end-elsewhere-meals')).toContain('2 份本校的餐，那天在別的分校還有課');
-    expect(text('end-elsewhere-meals')).toMatch(/王子睿 1\/18（一）\s*本校沒課了，中山校還有課/);
-    expect(text('end-elsewhere-meals')).toContain('本校沒課了，中山校、大安校還有課');
+    expect(text('end-elsewhere-meals')).toContain(
+      '2 份餐那天本校沒課了，別校還有課，要取消哪幾份？',
+    );
+    expect(text('end-elsewhere-meals')).toMatch(/王子睿 1\/18（一）\s*中山校還有課/);
+    expect(text('end-elsewhere-meals')).toContain('中山校、大安校還有課');
     // 沒有自動取消的就不寫「沒有…之後的餐」，會跟這一段打架
     expect(el.querySelector('[data-testid="end-meals"]')).toBeNull();
     const boxes = [

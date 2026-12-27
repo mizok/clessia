@@ -96,14 +96,16 @@ describe('POST /api/meals/batch —— 便當算哪間分校（#3298）', () => 
     expect((await save({ meals })).meals).toEqual([[C2, 95]]);
   });
 
-  it('全部分校、取消過、這次也沒訂：沿用原本的分校，當天沒課也存得進去', async () => {
-    const res = await save({
-      meals: [ordered(C1, { ordered: false })],
-      enrollments: [enrolled('e1', C1, '18:00', '2026-09-29')],
-      order: false,
-    });
-    expect(res.status).toBe(200);
-    expect(res.meals).toEqual([[C1, 95]]);
+  it('全部分校、取消過、當天查不到課：重訂或這次也沒訂，都用原本的分校，不擋整批（#3468）', async () => {
+    for (const order of [true, false]) {
+      const res = await save({
+        meals: [ordered(C1, { ordered: false })],
+        enrollments: [enrolled('e2', C2, '18:00', '2026-09-29')],
+        order,
+      });
+      expect(res.status).toBe(200);
+      expect(res.meals).toEqual([[C1, 95]]);
+    }
   });
 
   it('全部分校、當天沒課：400 請先選分校，沒寫', async () => {

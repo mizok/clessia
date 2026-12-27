@@ -744,9 +744,9 @@ describe('ClassDetailPage', () => {
         .mockReturnValue({ onClose: of({ choice: 'keep' }) } as never);
       enrollmentsServiceMock.delete.mockReset().mockReturnValue(NEVER as never);
       const meals = [
-        { date: '2026-12-26', unitPrice: 80, today: true, invoiceId: null },
-        { date: '2027-01-05', unitPrice: 80, today: false, invoiceId: null },
-        { date: '2027-01-07', unitPrice: 90, today: false, invoiceId: 'i1' },
+        { date: '2026-12-26', unitPrice: 80, today: true, invoiceId: null, campusNames: [] },
+        { date: '2027-01-05', unitPrice: 80, today: false, invoiceId: null, campusNames: [] },
+        { date: '2027-01-07', unitPrice: 90, today: false, invoiceId: 'i1', campusNames: [] },
       ];
       enrollmentsServiceMock.removal.mockReturnValueOnce(
         of({ data: { blocked: null, invoices: [], lastClassWithCard: false, meals } }) as never,
@@ -759,7 +759,7 @@ describe('ClassDetailPage', () => {
         data: { message: string; choice: { label: string; required: boolean } };
       };
       expect(data.message).toContain(
-        '之後在這間分校沒有課的餐一起取消：1/5、1/7（170 元）。已經開進帳單的會扣掉，繳過的到帳單記退費。',
+        '之後沒有課的餐一起取消：1/5、1/7（170 元）。已經開進帳單的會扣掉，繳過的到帳單記退費。',
       );
       expect(data.choice).toMatchObject({ label: '今天的餐（80 元）要不要取消？', required: true });
       expect(enrollmentsServiceMock.delete).toHaveBeenCalledWith('e1', 'keep');

@@ -7,7 +7,7 @@ import type { Queryable } from './identity-sql';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
-import { hasOtherClassSql, otherClassCampusesSql } from './meal-other-class-sql';
+import { elsewhereNamesSql, hasOtherClassSql } from './meal-other-class-sql';
 import { addDaysToDateString } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
@@ -135,6 +135,9 @@ const nextDay = (d: string) => addDaysToDateString(d, 1);
 /** $1 org、$2 class、$3 結束日、$4 今天、$5 現在、$6 停用 */
 const params = (i: ClassEndInput) => [i.orgId, i.classId, i.endDate, i.today, i.now, i.deactivate];
 
+/** 已繳餐費那行的附註（#3468）：人可能還會來吃，財務先確認再退 */
+export const ELSEWHERE_NOTE = '（有幾天別校還有課）';
+
 /** 這班整個不上了：自己的課、排在這班的試聽都不算 */
 const LEAVING = {
   leaving: 'e.class_id = $2::uuid',
@@ -170,8 +173,7 @@ const BASE = `
   free_meals as (
     select m.id, m.student_id, m.invoice_item_id, m.unit_price, m.chargeable, m.meal_date,
            -- 這校沒課了、別校還有課的那幾校；空的＝那天哪裡都沒課
-           array(select distinct cp.name from ${otherClassCampusesSql(LEAVING)} oc
-                   join public.campuses cp on cp.id = oc.campus_id order by cp.name) as elsewhere
+           ${elsewhereNamesSql(LEAVING)} as elsewhere
       from public.meal_records m
      where m.org_id = $1::uuid and m.ordered and m.meal_date >= $4::date
        and m.student_id in (select student_id from ending)
@@ -224,7 +226,8 @@ const BASE = `
             or bp.end_date > $3::date)
     union all
     -- 已開進帳單的之後的餐：照單價加總，再以那筆餐費明細的已繳份為上限
-    select e.id, e.name, extract(month from min(m.meal_date))::int || ' 月餐費',
+    select e.id, e.name, extract(month from min(m.meal_date))::int || ' 月餐費'
+             || case when bool_or(cardinality(m.elsewhere) > 0) then '${ELSEWHERE_NOTE}' else '' end,
            least(sum(case when m.chargeable then m.unit_price else 0 end),
                  round(inv.net * ii.amount / inv.charges), inv.net)::int,
            min(m.meal_date)

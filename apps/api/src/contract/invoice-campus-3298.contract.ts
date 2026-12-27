@@ -302,6 +302,25 @@ run('一張帳單只屬於一間分校（#3298）', () => {
         date,
       ]),
     ).toEqual([{ campus_id: fx.c2, ordered: true }]);
+
+    // 當天沒課、另外訂餐的人：查不到課就用原本那份的分校
+    const noClass = '2026-05-07';
+    await q(
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, unit_price)
+       values ($1, $2, $3, $4, false, 80)`,
+      [ctx.orgId, fx.c1, fx.student, noClass],
+    );
+    const again = await call(null, 'POST', '/meals/batch', {
+      date: noClass,
+      rows: [{ studentId: fx.student, ordered: true, unitPrice: 80 }],
+    });
+    expect(again.body['updated']).toBe(1);
+    expect(
+      await q('select campus_id, ordered from meal_records where org_id = $1 and meal_date = $2', [
+        ctx.orgId,
+        noClass,
+      ]),
+    ).toEqual([{ campus_id: fx.c1, ordered: true }]);
   });
 
   it('資料庫不收沒有分校的帳單與便當', async () => {

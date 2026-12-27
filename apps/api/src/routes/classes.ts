@@ -44,6 +44,7 @@ import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { notifyClassEndOnly, queueScheduleChangeNotice } from '../lib/notify-schedule';
 import {
+  ELSEWHERE_NOTE,
   applyClassEnd,
   previewClassEnd,
   withPackRemaining,
@@ -3952,7 +3953,11 @@ app.openapi(
               kind: 'class_ended' as const,
               dedupeKey: `class_ended:${id}:${endDate}`,
               title: `${preview.className} ${md(endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
-              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${unscheduledLine}`,
+              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${
+                preview.paidAfter.some((p) => p.label.endsWith(ELSEWHERE_NOTE))
+                  ? '有餐費那幾天別校還有課，先確認要不要留。'
+                  : ''
+              }${unscheduledLine}`,
               url: `/admin/courses/${preview.courseId}/classes/${id}`,
             })),
           ),

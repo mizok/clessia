@@ -19,7 +19,7 @@ interface OtherClassInput {
  * 那天還有別的課的分校（一欄 `campus_id`，任何一校）。別班還在待繳費、試聽都算有課
  * （錢沒收，但人會來，#3494）；停權不算。
  */
-export function otherClassCampusesSql(p: OtherClassInput): string {
+function otherClassCampusesSql(p: OtherClassInput): string {
   return `(select cl.campus_id from public.sessions s
       join public.classes cl on cl.id = s.class_id
       join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
@@ -50,4 +50,10 @@ export function hasOtherClassSql(
 ): string {
   return `exists (select 1 from ${otherClassCampusesSql(p)} oc
      where oc.campus_id = m.campus_id or m.campus_id not in (${p.leavingCampuses}))`;
+}
+
+/** 那天還有別的課的分校名（陣列，空的＝哪裡都沒課）。跟 `hasOtherClassSql` 用同一組條件 */
+export function elsewhereNamesSql(p: OtherClassInput): string {
+  return `array(select distinct cp.name from ${otherClassCampusesSql(p)} oc
+     join public.campuses cp on cp.id = oc.campus_id order by cp.name)`;
 }
