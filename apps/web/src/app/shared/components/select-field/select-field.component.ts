@@ -57,6 +57,8 @@ export class SelectFieldComponent<T> {
   readonly required = input(false);
   /** 驗證沒過：框換成錯誤色（A6 `.is-bad`） */
   readonly invalid = input(false);
+  /** 錯誤訊息那個元素的 id：驗證沒過時讀屏會跟著念 */
+  readonly errorId = input<string>();
   /** 鎖住不能選（新增考試的類別／科目／分校，編輯時不可改） */
   readonly disabled = input(false);
   /** 沒選時框裡的字（A6 表單的 `ph`，例如「選擇科目」）；compact 時固定寫標籤 */
@@ -74,11 +76,22 @@ export class SelectFieldComponent<T> {
   };
 
   protected readonly pt = computed<SelectPassThrough>(() => {
-    const base = this.basePt() as Record<string, unknown> & { root: { class: string } };
-    if (!this.invalid()) return base as SelectPassThrough;
+    const base = this.basePt() as Record<string, unknown> & {
+      root: { class: string };
+      label: { class: string };
+    };
+    const bad = this.invalid();
     return {
       ...base,
-      root: { class: `${base.root.class} border-error-700! hover:border-error-700!` },
+      root: bad
+        ? { class: `${base.root.class} border-error-700! hover:border-error-700!` }
+        : base.root,
+      // null＝拿掉屬性（PrimeNG 只處理有給的鍵，不給就會留著上次的）
+      label: {
+        ...base.label,
+        'aria-invalid': bad || null,
+        'aria-describedby': (bad && this.errorId()) || null,
+      },
     } as SelectPassThrough;
   });
 
