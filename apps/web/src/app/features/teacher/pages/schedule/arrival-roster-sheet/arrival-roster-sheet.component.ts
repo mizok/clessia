@@ -113,8 +113,9 @@ export class ArrivalRosterSheetComponent {
       });
   }
 
-  /** 有假（紀錄上寫了請假，或有假單蓋到這堂）—— 跟點名面板同兩個來源 */
+  /** 有假（紀錄上寫了請假，或有假單蓋到這堂）—— 跟點名面板同兩個來源；停權、繳費前的不看（#3402） */
   protected onLeave(s: RosterStudent): boolean {
+    if (s.pause) return false;
     return s.status === 'on_leave' || (s.hasLeaveRequest && s.status !== 'present');
   }
 

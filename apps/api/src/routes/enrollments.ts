@@ -229,8 +229,9 @@ const UpdateEnrollmentSchema = z
 
 const UpdateEnrollmentStatusSchema = z
   .object({
-    /** 退班、停權不走這裡：要一起處理帳單或餐，見 `POST /:id/withdrawal`（#3300）、`POST /:id/suspension`（#3403） */
-    status: EnrollmentStatusSchema.exclude(['withdrawal', 'suspended']),
+    /** 退班、停權不走這裡：要一起處理帳單或餐，見 `POST /:id/withdrawal`（#3300）、`POST /:id/suspension`（#3403）。
+     * 改回待繳費也不收：之前上過的課會全變成繳費前、不扣堂（#3402） */
+    status: EnrollmentStatusSchema.exclude(['withdrawal', 'suspended', 'pending_payment']),
     /** 狀態變更的原因，寫進 `status_reason`（#1314 EN5 起不再覆寫 `notes`） */
     notes: z.string().max(2000).optional(),
   })

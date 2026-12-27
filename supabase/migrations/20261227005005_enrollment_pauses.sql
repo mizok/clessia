@@ -57,26 +57,26 @@ DECLARE
     WHEN NEW.status_changed_at < ((now() - interval '5 minutes') AT TIME ZONE 'Asia/Taipei')::date
     THEN NEW.status_changed_at::timestamp AT TIME ZONE 'Asia/Taipei'
     ELSE now() END;
+  -- 還沒結束的那一段是哪一種；沒有是 NULL
+  v_open public.enrollment_pause_kind := (
+    SELECT kind FROM public.enrollment_pauses WHERE enrollment_id = NEW.id AND ended_at IS NULL);
 BEGIN
-  -- 停權中退班、又改回停權（收掉的班重開）：中間沒回來上過課，還是同一段，起點與原因不動
-  IF NEW.status = 'suspended' AND EXISTS (
-    SELECT 1 FROM public.enrollment_pauses WHERE enrollment_id = NEW.id AND ended_at IS NULL
-  ) THEN
-    RETURN NULL;
-  END IF;
-  IF TG_OP = 'UPDATE' AND NEW.status = 'active' THEN
-    -- 不看是從哪個狀態回來的：停權中退班、沒繳就退班的那段還開著，復班也要關
+  IF v_open IS NOT NULL AND (NEW.status = 'active' OR (NEW.status = 'suspended' AND v_open = 'unpaid')) THEN
+    -- 不看是從哪個狀態回來的：停權中退班、沒繳就退班的那段還開著，復班要關；
+    -- 沒繳就退班的那段改成停權也要關，下面另開一段停權
     UPDATE public.enrollment_pauses SET ended_at = GREATEST(started_at, v_at)
      WHERE enrollment_id = NEW.id AND ended_at IS NULL;
   END IF;
   -- 只排除作廢，不逐一列狀態：之後多一種狀態也不會漏記。
-  -- 退班那段沒有結束；這筆已經有一段開著的就不再新增，不能因為記起訖讓退班失敗
-  IF TG_OP = 'UPDATE' AND OLD.status = 'pending_payment' AND NEW.status <> 'void' THEN
+  -- 原本就有一段開著的（退班後又回到待繳費）：退班不再新增，不能因為記起訖讓退班失敗；
+  -- 轉正式、停權那種有結束時刻，照樣記。開著的就是繳費前那段的，上面已經結束它，不重複
+  IF TG_OP = 'UPDATE' AND OLD.status = 'pending_payment' AND NEW.status <> 'void'
+     AND (v_open IS NULL OR (v_open = 'suspended' AND NEW.status <> 'withdrawal')) THEN
     INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, ended_at)
-    VALUES (NEW.org_id, NEW.id, 'unpaid', CASE WHEN NEW.status = 'withdrawal' THEN NULL ELSE v_at END)
-    ON CONFLICT (enrollment_id) WHERE ended_at IS NULL DO NOTHING;
+    VALUES (NEW.org_id, NEW.id, 'unpaid', CASE WHEN NEW.status = 'withdrawal' THEN NULL ELSE v_at END);
   END IF;
-  IF NEW.status = 'suspended' THEN
+  -- 停權中退班、又改回停權（收掉的班重開）：中間沒回來上過課，還是同一段，起點與原因不動
+  IF NEW.status = 'suspended' AND v_open IS DISTINCT FROM 'suspended' THEN
     INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, started_at, reason)
     VALUES (NEW.org_id, NEW.id, 'suspended', v_at, NEW.status_reason);
   END IF;

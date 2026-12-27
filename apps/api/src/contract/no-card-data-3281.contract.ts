@@ -888,6 +888,27 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       ).toEqual([{ kind: 'unpaid', started_at: null, until: `${day} 00:00:00` }]);
     });
 
+    it.each(['active', 'suspended'])(
+      '改狀態的 API 不能把 %s 改回待繳費：400，什麼都沒動',
+      async (was) => {
+        await q('update enrollments set status = $2 where id = $1', [fx.enrollment, was]);
+        ctx.children = null;
+        const res = await app.request(
+          `/api/enrollments/${fx.enrollment}/status`,
+          {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ status: 'pending_payment' }),
+          },
+          env,
+        );
+        expect(res.status).toBe(400);
+        expect(
+          await q('select status::text from enrollments where id = $1', [fx.enrollment]),
+        ).toEqual([{ status: was }]);
+      },
+    );
+
     const step = (status: string, date = day) =>
       q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
         fx.enrollment,
@@ -902,25 +923,47 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
         [fx.enrollment],
       );
 
-    it.each([
+    // 之後重開班照快照還原，會走到「回到待繳費」；直接對觸發器測
+    const HALT = { kind: 'suspended', since: `${day} 00:00:00`, until: null };
+    const NEVER_PAID = { kind: 'unpaid', since: null, until: null };
+    const LATER = `${nextDay} 00:00:00`;
+    it.each<[string, string[], string, unknown[]]>([
+      ['停權→退班→待繳費→退班', ['suspended', 'withdrawal'], 'withdrawal', [HALT]],
+      ['停權→待繳費→退班', ['suspended'], 'withdrawal', [HALT]],
+      ['待繳費→退班→待繳費→退班', ['pending_payment', 'withdrawal'], 'withdrawal', [NEVER_PAID]],
       [
-        '停權中退班',
-        ['suspended', 'withdrawal'],
-        [{ kind: 'suspended', since: `${day} 00:00:00`, until: null }],
-      ],
-      ['停權中', ['suspended'], [{ kind: 'suspended', since: `${day} 00:00:00`, until: null }]],
-      [
-        '沒繳就退班',
+        '待繳費→退班→待繳費→停權',
         ['pending_payment', 'withdrawal'],
-        [{ kind: 'unpaid', since: null, until: null }],
+        'suspended',
+        [
+          { ...NEVER_PAID, until: LATER },
+          { ...HALT, since: LATER },
+        ],
       ],
-    ])('%s、回到待繳費、再退班：退得掉，開著的那段不動也不多一段', async (_n, before, expected) => {
-      for (const s of before) await step(s);
+      [
+        '待繳費→退班→待繳費→繳費',
+        ['pending_payment', 'withdrawal'],
+        'active',
+        [{ ...NEVER_PAID, until: LATER }],
+      ],
+      // 有結束時刻的照樣記，不因為停權那段開著就漏掉
+      [
+        '停權→待繳費→繳費',
+        ['suspended'],
+        'active',
+        [
+          { ...NEVER_PAID, until: LATER },
+          { ...HALT, until: LATER },
+        ],
+      ],
+      ['停權→待繳費→停權', ['suspended'], 'suspended', [{ ...NEVER_PAID, until: LATER }, HALT]],
+    ])('%s：改得掉，起訖不重複、不漏', async (_n, before, last, expected) => {
+      for (const status of before) await step(status);
       await step('pending_payment', nextDay);
-      await step('withdrawal', nextDay);
+      await step(last, nextDay);
       expect(
         await q('select status::text from enrollments where id = $1', [fx.enrollment]),
-      ).toEqual([{ status: 'withdrawal' }]);
+      ).toEqual([{ status: last }]);
       expect(await segments()).toEqual(expected);
     });
 
