@@ -16,6 +16,7 @@ import {
   batchEnrollWithFirstInvoices,
   directEnrollWithFirstInvoice,
   noBillingPeriodMessage,
+  endsTooEarly,
   priceFirstItem,
   type NoBillingPeriod,
 } from '../lib/enrollment-first-invoice';
@@ -813,7 +814,8 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: OverQuotaErrorSchema } },
-        description: '額滿；費用方案不符、金額改了沒寫原因、金額 0 沒寫原因、期限早於開帳日',
+        description:
+          '額滿；生效迄早於生效起或開課日；費用方案不符、金額改了沒寫原因、金額 0 沒寫原因、期限早於開帳日',
       },
       403: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -934,6 +936,8 @@ app.openapi(
           },
           400,
         );
+      case 'ends-too-early':
+        return c.json({ error: r.message, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
       case 'already-enrolled':
         return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
@@ -2176,7 +2180,10 @@ app.openapi(
         content: { 'application/json': { schema: ProrationPreviewResultSchema } },
         description: 'OK',
       },
-      400: { content: { 'application/json': { schema: ErrorSchema } }, description: '方案不能用' },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日',
+      },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: 'NO_BILLING_PERIOD：要用的期還沒建',
@@ -2191,13 +2198,16 @@ app.openapi(
     const body = c.req.valid('json');
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    const priced = await priceFirstItem(pool, {
+    const input = {
       ...body,
       orgId: c.get('orgId'),
       studentId: null,
       agreedAmount: body.agreedAmount ?? null,
       effectiveTo: body.effectiveTo ?? null,
-    });
+    };
+    const tooEarly = await endsTooEarly(pool, input);
+    if (tooEarly) return c.json({ error: tooEarly, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
+    const priced = await priceFirstItem(pool, input);
     if (priced.status !== 'ok') return batchPlanError(c, priced);
     const { fullAmount, amount, note, opensOn } = priced;
     return c.json(
