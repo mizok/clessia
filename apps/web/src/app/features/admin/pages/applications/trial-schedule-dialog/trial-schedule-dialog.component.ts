@@ -51,7 +51,7 @@ const MAX_LISTED = 12;
       <form
         ngNoForm
         id="trial-schedule-form"
-        class="flex flex-col gap-4 py-2"
+        class="flex min-w-0 flex-col gap-4 py-2"
         aria-label="安排試聽"
         (submit)="$event.preventDefault(); submit()"
       >
