@@ -1,13 +1,18 @@
-<app-dialog-frame title="班延期，學費改期" (closed)="close()">
+<app-dialog-frame title="班延期，學費改到新的那期" (closed)="close()">
   <div class="flex flex-col gap-4">
     @if (done(); as moved) {
       <p class="m-0 text-base text-zinc-900" data-testid="move-done">
-        已改 {{ moved.length }} 位，金額都沒有變
+        已改 {{ moved.length }} 位的學費，金額都沒有變
       </p>
+      @if (left().length > 0) {
+        <p class="m-0 text-base text-zinc-900" data-testid="move-left">
+          還有 {{ left().length }} 位沒改：{{ left().join('、') }}
+        </p>
+      }
       @if (donePartial().length > 0) {
         <div class="flex flex-col gap-2 text-base text-zinc-900" data-testid="move-done-partial">
           <p class="m-0">
-            這幾位原本只收一部分，系統沒有補收。要補的話，到「帳單」頁手動開一張，項目選「補收」
+            下面的人是中途加入，原本只收一部分，系統沒有補收。要不要補由你決定；要補就到「帳單」頁按「手動開一張」，項目選「補收」
           </p>
           <ul class="m-0 flex list-none flex-col gap-1 p-0">
             @for (m of donePartial(); track m.itemId) {
@@ -36,11 +41,17 @@
             <p class="m-0 text-base text-zinc-900" data-testid="move-intro">
               {{ first.className }}改到
               {{ monthDay(first.opensOn) }}
-              開課。學費改成新開課那期，金額不變，那期不會再收一次
+              開課。打勾的人，已經開好的學費會改到新的那期，金額不變，也不會再收一次
             </p>
           } @else {
             <p class="m-0 text-base text-zinc-900" data-testid="move-empty">
               這班沒有要改期的學費了
+            </p>
+          }
+          @if (movable().length > 0 && blocked().length > 0) {
+            <p class="m-0 text-base text-zinc-900" data-testid="move-count">
+              可以改的 {{ movable().length }} 位；另外 {{ blocked().length }}
+              位要先處理別的事，列在最下面
             </p>
           }
           @if (movable().length > 0) {
@@ -62,19 +73,24 @@
                         >{{ m.from.label }} → {{ m.to!.label }}</span
                       >
                       <span class="text-base text-zinc-700 tabular-nums"
-                        >{{ m.amount | number }} 元 · {{ m.paid ? '已收款' : '還沒繳' }}</span
+                        >{{ m.amount | number }} 元 · {{ m.paid ? '已收款' : '還沒收款' }}</span
                       >
                     </span>
                   </label>
                   <div class="flex flex-col gap-1.5 pl-7 text-sm text-zinc-700">
                     @if (m.partial; as p) {
                       <p class="m-0" data-testid="move-partial">
-                        原本只收 {{ p.amount | number }} 元（整期 {{ p.fullAmount | number }} 元）
+                        中途加入，原本只收 {{ p.amount | number }} 元（整期
+                        {{ p.fullAmount | number }} 元）。改了也不會自動補收
                       </p>
                     }
                     @if (m.waivedAmount > 0) {
                       <p class="m-0" data-testid="move-waived">
-                        這張已經少收 {{ m.waivedAmount | number }} 元，要不要改期由你決定
+                        這張帳單先前少收了
+                        {{
+                          m.waivedAmount | number
+                        }}
+                        元，所以沒有先打勾。打勾：少收後的學費改到新的那期。不打勾：先不動，新的那期也先不開他的帳單
                       </p>
                     }
                     @if (m.suggestedDueDate) {
@@ -91,7 +107,12 @@
                         />
                         @if (m.sharedWith.length > 0) {
                           <span data-testid="move-shared"
-                            >同一張還有{{ m.sharedWith.join('、') }}，改期限會一起改</span
+                            >這張帳單還有{{ m.sharedWith.join('、') }}，繳費期限是同一個</span
+                          >
+                        }
+                        @if (overdue(m)) {
+                          <span class="font-semibold text-warning-800" data-testid="move-overdue"
+                            >這個期限已經過了，要延後請改日期</span
                           >
                         }
                       </div>
@@ -103,7 +124,7 @@
           }
           @if (blocked().length > 0) {
             <section class="flex flex-col gap-2" data-testid="move-blocked">
-              <h3 class="m-0 text-base font-semibold text-zinc-900">要先處理別的事，才能改期</h3>
+              <h3 class="m-0 text-base font-semibold text-zinc-900">要先處理別的事，才能改</h3>
               <ul class="m-0 flex list-none flex-col gap-3 p-0">
                 @for (m of blocked(); track m.itemId) {
                   <li class="flex flex-col gap-1 text-base text-zinc-900">
@@ -111,7 +132,13 @@
                       ><strong class="font-semibold">{{ m.studentName }}</strong> {{ m.from.label }}
                       {{ m.amount | number }} 元</span
                     >
-                    <span class="text-sm text-zinc-700">{{ blockedReason(m) }}</span>
+                    @let reason = blockedReason(m);
+                    <span>{{ reason.why }}</span>
+                    <ol class="m-0 flex flex-col gap-1 pl-5 text-base text-zinc-900">
+                      @for (step of reason.steps; track step) {
+                        <li>{{ step }}</li>
+                      }
+                    </ol>
                     @if (m.blocked === 'NO_BILLING_PERIOD') {
                       <a
                         class="inline-flex min-h-11 items-center self-start text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
@@ -134,16 +161,14 @@
   </div>
 
   <ng-template #invoiceLink let-m>
+    @let open = invoiceToOpen(m);
     <a
       class="inline-flex min-h-11 items-center self-start text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
-      [href]="
-        '/admin/payments?invoice=' +
-        (m.paid && m.otherInvoice && !m.otherInvoice.paid ? m.otherInvoice.id : m.invoiceId)
-      "
+      [href]="'/admin/payments?invoice=' + open.id"
       target="_blank"
       rel="noopener"
-      [attr.aria-label]="'看' + m.studentName + '的帳單（開新分頁）'"
-      >看帳單</a
+      [attr.aria-label]="'看' + m.studentName + open.label + '的帳單（新分頁）'"
+      >看{{ open.label }}的帳單（新分頁）</a
     >
   </ng-template>
 
@@ -151,9 +176,9 @@
     @if (done() || movable().length === 0) {
       <p-button label="關閉" severity="secondary" (onClick)="close()" />
     } @else {
-      <p-button label="先不改" severity="secondary" [text]="true" (onClick)="close()" />
+      <p-button label="取消" severity="secondary" [text]="true" (onClick)="close()" />
       <p-button
-        [label]="'改期 ' + picked().size + ' 位'"
+        [label]="'改 ' + picked().size + ' 位的學費'"
         [loading]="saving()"
         [disabled]="picked().size === 0"
         (onClick)="submit()"

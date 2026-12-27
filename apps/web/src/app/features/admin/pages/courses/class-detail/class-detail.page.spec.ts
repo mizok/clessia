@@ -890,7 +890,7 @@ describe('ClassDetailPage', () => {
       };
       const finance = await show();
       expect(finance.textContent).toContain('3 位');
-      expect(finance.querySelector('button')?.textContent).toContain('處理改期');
+      expect(finance.querySelector('button')?.textContent).toContain('處理學費改期');
       hasPermission.mockImplementation((x) => x !== 'manage_finance');
       try {
         const other = await show();

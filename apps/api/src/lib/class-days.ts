@@ -8,7 +8,7 @@
  *
  * `opensOn`＝開課日（#3529）：班開始日與最早一堂沒取消的課取晚的，一堂都還沒產生的看固定課表最早的生效日。
  * **有人來上過課，開課日就不晚於最早那次出席**：開始日改錯時，那期的帳照開、
- * 提醒照來（反方席 12-27）。`start` 也一樣，不然按天會折成 0 天。
+ * 提醒照來（反方席 12-27）。存班級時已經擋（`firstAttended`），這是後盾。`start` 也一樣，不然按天會折成 0 天。
  * 哪些堂算、算哪一天，同 `periodSessions`：調過的照原本那天、停課已補的算、純加課與補課不算。
  */
 import type { Queryable } from './identity-sql';
@@ -18,7 +18,7 @@ import type { ClassDays } from './proration';
 export async function classDays(
   db: Queryable,
   input: { readonly orgId: string; readonly classIds: readonly string[] },
-): Promise<Map<string, ClassDays>> {
+): Promise<Map<string, ClassDays & { readonly firstAttended: string | null }>> {
   if (input.classIds.length === 0) return new Map();
   const { rows } = await db.query(
     `select c.id, (case when c.start_date is not null then least(c.start_date, lessons.first_attended) end)::text as start, c.end_date::text as end,
@@ -28,7 +28,8 @@ export async function classDays(
             -- greatest／least 都跳過 null
             least(greatest(c.start_date, coalesce(lessons.first,
               (select min(slot.effective_from) from public.schedules slot
-                where slot.class_id = c.id))), lessons.first_attended)::text as opens_on
+                where slot.class_id = c.id))), lessons.first_attended)::text as opens_on,
+            lessons.first_attended::text as first_attended
        from public.classes c
        cross join lateral (
          select min(x.day) as first, min(x.day) filter (where x.attended) as first_attended
@@ -77,6 +78,7 @@ export async function classDays(
         original_end: string | null;
         closed: ClassDays['closed'];
         opens_on: string | null;
+        first_attended: string | null;
       }>
     ).map((r) => [
       r.id,
@@ -86,6 +88,7 @@ export async function classDays(
         originalEnd: r.original_end,
         closed: r.closed,
         opensOn: r.opens_on,
+        firstAttended: r.first_attended,
       },
     ]),
   );

@@ -148,7 +148,7 @@
         <i class="pi pi-calendar shrink-0 text-lg" aria-hidden="true"></i>
         <p class="m-0 min-w-0 flex-1 leading-normal">
           @if (canManageFinance) {
-            這班的開課日改了，有 {{ c.periodMoveCount }} 位已經開好的學費要改期
+            這班的開課日改了，有 {{ c.periodMoveCount }} 位已經開好的學費要改到新的那期
           } @else {
             這班的開課日改了，有
             {{ c.periodMoveCount }} 位的學費要改期，請有財務管理權限的人處理
@@ -160,7 +160,7 @@
             class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
             (click)="openPeriodMoves(c.id)"
           >
-            處理改期
+            處理學費改期
           </button>
         }
       </div>

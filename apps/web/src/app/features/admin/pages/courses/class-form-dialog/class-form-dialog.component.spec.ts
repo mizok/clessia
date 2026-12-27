@@ -562,6 +562,11 @@ describe('ClassFormDialogComponent', () => {
       expect((component as any).submitError()).toBeNull();
     });
 
+    it('上過課的班開始日改晚：照後端的句子寫，不能只寫沒有送出（#3529）', () => {
+      const error = '這班 9/3 就有人來上課，開始日不能晚於這天。';
+      expect(classSaveErrorText({ status: 400, error: { error } })).toBe(error);
+    });
+
     it('K7／K14 原因句：404＝已經不在了', () => {
       expect(classSaveErrorText({ status: 404 })).toBe('這個班或課程已經不在了，重新整理後再試。');
     });

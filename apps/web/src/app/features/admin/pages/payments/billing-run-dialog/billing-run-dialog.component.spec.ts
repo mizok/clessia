@@ -524,8 +524,8 @@ describe('BillingRunDialogComponent', () => {
       }),
     });
     const note = text('[data-testid="run-period-moves"]');
-    expect(note).toContain('數學班 改到 11/5 開課，2 位的學費已經開過、還沒改期，這次先不開');
-    expect(note).toContain('處理改期');
+    expect(note).toContain('數學班 改到 11/5 開課，2 位的學費先前開過了，還掛在舊的那期');
+    expect(note).toContain('處理學費改期');
   });
 
   it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {

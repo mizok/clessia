@@ -24,6 +24,7 @@ import { buildSessionGenerationPlan } from '../domain/session-assignment/session
 import { deriveAssignmentStatus } from '../domain/session-assignment/session-assignment.rules';
 import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
+import { classDays } from '../lib/class-days';
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
@@ -1379,6 +1380,10 @@ app.openapi(
         description: '不存在',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      500: {
+        description: '讀不到上課紀錄',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
@@ -1418,6 +1423,23 @@ app.openapi(
     const started = !start || start <= getCurrentTaipeiDateString();
     if (started && body.endDate && (endBefore === null || body.endDate < endBefore)) {
       return c.json({ error: '結束日改早請用「提前結束」', code: 'CLASS_END_REQUIRED' }, 400);
+    }
+
+    // 上過課的班，開始日不能晚於最早一次有人出席的那天（#3529）：沿用舊班收新學期會把帳開錯期。
+    // 編輯視窗每次都送開始日，值沒變的不查
+    if (body.startDate && body.startDate !== (start ?? null)) {
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '更新班級失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const first = (await classDays(pool, { orgId, classIds: [id] })).get(id)?.firstAttended;
+      if (first && body.startDate > first) {
+        return c.json(
+          {
+            error: `這班 ${md(first)} 就有人來上課，開始日不能晚於這天。新學期請開新班，再用「從既有班級複製名單」。`,
+            code: 'CLASS_ALREADY_HELD',
+          },
+          400,
+        );
+      }
     }
 
     const updateData: Record<string, unknown> = { updated_by: userId };

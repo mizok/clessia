@@ -24,21 +24,44 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 
 const monthDay = (date: string) => format(parseISO(date), 'M/d');
 
-/** 不能一鍵改的：寫原因與下一步（每一種都要有路，不然那位會一直被開帳跳過） */
-export function blockedReason(m: PeriodMove): string {
+/** 要先處理的那張帳單：新那期另外有一張還沒收錢的就是它，其餘是這張 */
+export function invoiceToOpen(m: PeriodMove): { id: string; label: string } {
+  return m.blocked === 'TARGET_BILLED' && m.paid && m.otherInvoice && !m.otherInvoice.paid
+    ? { id: m.otherInvoice.id, label: m.to!.label }
+    : { id: m.invoiceId, label: m.from.label };
+}
+
+const VOID_STEPS = [
+  '在那張帳單按「作廢帳單」。如果問要不要重開，選不要重開',
+  '同一張上如果還有別班學費或餐費，再手動開一張補回來',
+];
+
+/** 不能直接改的：先寫原因，再一步一步寫怎麼做（每一種都要有路，不然那位會一直被開帳跳過） */
+export function blockedReason(m: PeriodMove): { why: string; steps: string[] } {
+  const open = `按下面的「看${invoiceToOpen(m).label}的帳單」`;
   switch (m.blocked) {
     case 'NO_BILLING_PERIOD':
-      return `還沒有包含 ${monthDay(m.startsOn)} 的收費期間，先建立再回來改`;
+      return {
+        why: `還沒有包含 ${monthDay(m.startsOn)} 的收費期間`,
+        steps: ['先建立那一期', '再回來這裡改'],
+      };
     case 'TARGET_BILLED':
-      if (!m.paid)
-        return `${m.to!.label}另外有一筆學費了。這張還沒繳：開這張帳單按「作廢」，不要選重開；同一張的別班學費、餐費要另外再開`;
-      if (m.otherInvoice && !m.otherInvoice.paid)
-        return `${m.to!.label}另外有一張還沒繳的帳單。先把那張按「作廢」（不要選重開；同一張的別班學費、餐費要另外再開），再回來改`;
-      return `${m.to!.label}的學費也收過了，兩期都收了錢。請在帳單按「退費」退掉其中一期`;
+      if (m.paid && m.otherInvoice?.paid)
+        return {
+          why: `${m.to!.label}的學費也收過了，兩期都收了錢`,
+          steps: [open, '按「退費」，退掉這一期'],
+        };
+      return {
+        why: `${m.to!.label}已經有一筆學費，不能再放第二筆`,
+        steps: m.paid ? [open, ...VOID_STEPS, '再回來這裡改'] : [open, ...VOID_STEPS],
+      };
     case 'BILLING_CHANGED':
-      return '已經改成別的計費方式。先取消排定的改計費，或在帳單按「退費」退掉這一期';
+      return {
+        why: '已經改成別的計費方式',
+        steps: ['先取消排定的改計費，或在帳單按「退費」退掉這一期'],
+      };
     default:
-      return '開課前就會離開這班，不用改期。要退錢就在帳單按「退費」';
+      return { why: '開課前就會離開這班，不用改', steps: ['要退錢的話，在帳單按「退費」'] };
   }
 }
 
@@ -89,6 +112,18 @@ export class PeriodMoveDialogComponent {
   protected readonly monthDay = monthDay;
   protected readonly periodsTabUrl = PERIODS_TAB_URL;
   protected readonly blockedReason = blockedReason;
+  protected readonly invoiceToOpen = invoiceToOpen;
+  /** 改完之後還留在名單上的：沒勾的、要先處理別的事的 */
+  protected readonly left = computed(() => {
+    const moved = new Set((this.done() ?? []).map((m) => m.itemId));
+    return [
+      ...new Set(
+        this.list()
+          .filter((m) => !moved.has(m.itemId))
+          .map((m) => m.studentName),
+      ),
+    ];
+  });
 
   constructor() {
     this.load();
@@ -130,6 +165,11 @@ export class PeriodMoveDialogComponent {
   protected minDue(m: PeriodMove): Date {
     const original = m.dueDate ? parseISO(m.dueDate) : this.today;
     return original < this.today ? original : this.today;
+  }
+
+  protected overdue(m: PeriodMove): boolean {
+    const due = this.dueDates().get(m.itemId);
+    return !!due && due < this.today;
   }
 
   protected setDueDate(itemId: string, date: Date | null): void {

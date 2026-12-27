@@ -11,7 +11,7 @@ import { classDays } from './class-days';
 import type { Queryable } from './identity-sql';
 import { billableCounts, billableSessions, billedSessionsOf } from './period-sessions';
 import { withTx } from './pg-tx';
-import { notOpenYet, type ClassDays, type DateRange } from './proration';
+import { notOpenYet, type ClassDays } from './proration';
 
 /** 不能按確認的原因；畫面要寫下一步，見 `period-move-dialog` */
 export type MoveBlock =

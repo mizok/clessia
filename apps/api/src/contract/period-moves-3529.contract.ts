@@ -486,6 +486,57 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect(detail.body.data).toMatchObject({ periodMoveCount: 2 });
   });
 
+  it('上過課的班開始日改晚：400 不存，寫哪天就有人來；只改班名、延長結束日照存；只有請假缺席的可以改晚', async () => {
+    const klass = await newClass();
+    const id = await enroll(klass);
+    await attended(klass, id, -10);
+    const put = async (body: Record<string, unknown>) => {
+      const res = await app.request(
+        `/api/classes/${klass}`,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      );
+      return { status: res.status, body: (await res.json()) as { code?: string; error?: string } };
+    };
+    const saved = async () =>
+      (
+        await q(
+          'select name, start_date::text as start, end_date::text as end from classes where id = $1',
+          [klass],
+        )
+      )[0];
+    const before = await saved();
+    const held = day(-10);
+
+    const late = await put({ name: '春季', startDate: OPENS });
+    expect(late).toMatchObject({ status: 400, body: { code: 'CLASS_ALREADY_HELD' } });
+    expect(late.body.error).toContain(
+      `這班 ${Number(held.slice(5, 7))}/${Number(held.slice(8))} 就有人來上課，開始日不能晚於這天`,
+    );
+    expect(await saved()).toEqual(before);
+    // 晚一天就擋；剛好那天可以存
+    expect((await put({ startDate: day(-9) })).status).toBe(400);
+    expect((await put({ startDate: held })).status).toBe(200);
+
+    // 編輯視窗每次都送開始日：值沒變就不查，早就填錯的也還能改班名、延長結束日
+    await delay(klass, OPENS);
+    expect((await put({ name: '改名', startDate: OPENS })).status).toBe(200);
+    await q('update classes set end_date = $2 where id = $1', [klass, day(150)]);
+    expect((await put({ startDate: OPENS, endDate: day(170) })).status).toBe(200);
+    expect(await saved()).toEqual({ name: '改名', start: OPENS, end: day(170) });
+
+    // 原本沒填、現在補填的也查
+    await q('update classes set start_date = null where id = $1', [klass]);
+    expect((await put({ startDate: OPENS })).status).toBe(400);
+
+    await q("update attendance_records set status = 'absent' where org_id = $1", [ctx.orgId]);
+    expect((await put({ startDate: OPENS })).status).toBe(200);
+  });
+
   it('原本那期還有改走的學費：不能刪，寫原因；沒人用到的照樣能刪', async () => {
     const { klass } = await delayed();
     await moveAll(klass);
