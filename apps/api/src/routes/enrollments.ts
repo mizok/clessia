@@ -1429,8 +1429,8 @@ const WithdrawalPlanSchema = z
           total: z.number(),
           unit: z.enum(['session', 'day']),
         }),
-        /** 這段到最後上課日要上幾堂；當場開的學費明細記成 billed_sessions（#3501） */
-        billedSessions: z.number(),
+        /** 這段到最後上課日要上幾堂（同整批開帳的算法，數不到 null）；當場開的學費明細記成 billed_sessions（#3501） */
+        billedSessions: z.number().nullable(),
       }),
     ),
     /** 最後上課日之後訂的餐，那天在這間分校沒有別的課 */

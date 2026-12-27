@@ -816,8 +816,10 @@ run('退班結算（#3300）', () => {
         expect(data.unbilled.map((u: any) => [u.periodMonth, u.billingPeriodId])).toEqual(
           months.map((m) => [m, null]),
         );
-        // 每個月排了一堂：這段要上 1 堂（#3501 billed_sessions）
-        expect(data.unbilled.map((u: any) => u.billedSessions)).toEqual(months.map(() => 1));
+        // 每個月排了一堂：過去的月要上 1 堂；這個月後面沒排課、班也沒有固定課表＝數不到（null），
+        // 跟整批開帳同一份算法（#3501 billed_sessions）
+        const sessionsOf = months.map((m) => (m === months.at(-1) ? null : 1));
+        expect(data.unbilled.map((u: any) => u.billedSessions)).toEqual(sessionsOf);
         // 漏填一個月：409，什麼都沒開
         expect(
           await withdraw(e, { lastDay: day, keepNote: '家長要求', unbilled: [] }),
@@ -856,7 +858,9 @@ run('退班結算（#3300）', () => {
         );
         expect(rows.every((x) => x.campus_id === fx.campus && x.enrollment_id === e)).toBe(true);
         // 當場開的學費也記下堂數與開的時間，跟整批開帳一樣（#3501）
-        expect(rows.map((x) => [x.billed_sessions, x.priced])).toEqual(months.map(() => [1, true]));
+        expect(rows.map((x) => [x.billed_sessions, x.priced])).toEqual(
+          sessionsOf.map((n) => [n, true]),
+        );
         // 不收的原因不進明細：明細會印在給家長的繳費通知單上（#3477 二讀）
         expect(rows[0]!.note).toBe(`退班：math ${Number(months[0]!.slice(5, 7))} 月`);
         for (const m of months) {
@@ -1685,6 +1689,63 @@ run('退班結算（#3300）', () => {
         e,
       ]),
     ).toEqual([{ effective_to: day, last_day_until: '14:00:00' }]);
+  });
+
+  // #3501 billed_sessions：退班當場開的學費跟整批開帳同一份算法（主審核席 12-27）
+  const monthOf = (date: string) => `${date.slice(0, 7)}-01`;
+  const unbilledSessions = (plan: any) =>
+    Object.fromEntries(plan.unbilled.map((u: any) => [u.periodMonth, u.billedSessions]));
+  const openedSessions = (e: string) =>
+    q<{ period_month: string; billed_sessions: number | null }>(
+      `select ii.period_month::text as period_month, ii.billed_sessions from invoice_items ii
+        where ii.enrollment_id = $1 and ii.type = 'tuition' order by ii.period_month`,
+      [e],
+    );
+
+  it('billed_sessions：下午退班、選「剩下的不上了」，晚上那堂不算（選上完才算）；當場開的明細記同一個數', async () => {
+    const e = await enroll(fx.math, monthOf(day), 'active', 'monthly');
+    await mark(fx.math, day, 'present', 10);
+    await mark(fx.math, day, 'present', 19);
+    const month = monthOf(day);
+    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [month]: 1 });
+    expect(unbilledSessions(await planAt(e, '12:00', { finishToday: true }))).toEqual({
+      [month]: 2,
+    });
+    const { withdrawWithSettlement } = await import('../lib/withdraw-settlement');
+    expect(
+      await withdrawWithSettlement(pool!, {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        enrollmentId: e,
+        today: day,
+        now: '12:00',
+        lastDay: day,
+        reason: '不上了',
+        invoices: [],
+        unbilled: [{ periodMonth: month, billingPeriodId: null, amount: 1000 }],
+        keepNote: null,
+        cancelMeals: [],
+      }),
+    ).toMatchObject({ ok: true, due: 1000 });
+    expect(await openedSessions(e)).toEqual([{ period_month: month, billed_sessions: 1 }]);
+  });
+
+  it('billed_sessions：調課照整批開帳——上個月底那堂調到這個月，算在上個月', async () => {
+    const month = monthOf(day);
+    const prevEnd = addDaysToDateString(month, -1);
+    const prev = monthOf(prevEnd);
+    const e = await enroll(fx.math, prev, 'active', 'monthly');
+    await mark(fx.math, addDaysToDateString(month, -20), 'present', 10);
+    // 原本上個月最後一天的課，調到今天早上 8 點
+    const moved = await mark(fx.math, day, 'present', 8);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+       values ($1, $2, 'reschedule', 'single', $3)`,
+      [ctx.orgId, moved, prevEnd],
+    );
+    await mark(fx.math, day, 'present', 10);
+    // 直接數課表日期會是上個月 1、這個月 2
+    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [prev]: 2, [month]: 1 });
   });
 
   it('之前已經收回過幾堂：只算還能用的，再收回時加上去', async () => {

@@ -10,7 +10,13 @@ import {
   type ActivatedRow,
   type ChangedRow,
 } from './record-payment';
-import { periodSessions, sessionCounts } from './period-sessions';
+import {
+  billableCounts,
+  billableSessions,
+  billedSessionsOf,
+  periodSessions,
+  sessionCounts,
+} from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
@@ -65,8 +71,12 @@ export interface SettlementUnbilled {
   readonly billingPeriodId: string | null;
   readonly periodName: string | null;
   readonly usage: SettlementInvoice['usage'];
-  /** 這段到最後上課日要上幾堂（沒取消的課）；當場開的學費明細記成 `billed_sessions`（#3501，只給人看） */
-  readonly billedSessions: number;
+  /**
+   * 這段到最後上課日要上幾堂；當場開的學費明細記成 `billed_sessions`（#3501，只給人看）。
+   * 跟整批開帳同一份算法（`billableSessions`／`billableCounts`／`billedSessionsOf`）：最後一天幾點以後不上的不算、
+   * 調課看實際那天；數不到（一堂都沒排）是 null
+   */
+  readonly billedSessions: number | null;
 }
 
 /** 這張還有沒有可以少收的：課都上過、之後也沒有堂的不問、照收（同前端 `canWaive`） */
@@ -529,14 +539,14 @@ async function readUnbilled(
     if (billed.size > 0) continue;
     // 那段一堂應上的課都沒有就不列（#3477 (b)）；按天折算或還沒排課時 tuitionUsage 會改算天數，所以另外數堂
     const { rows: had } = await db.query(
-      `select count(*)::int as n from public.sessions s
+      `select 1 from public.sessions s
         where s.org_id = $1::uuid and s.status <> 'cancelled'
           and s.class_id = (select class_id from public.enrollments where id = $2::uuid)
-          and s.session_date between greatest($3::date, $5::date) and least($4::date, $6::date)`,
+          and s.session_date between greatest($3::date, $5::date) and least($4::date, $6::date)
+        limit 1`,
       [orgId, enrollmentId, c.start, c.end, enrollment.billable_from, lastDay],
     );
-    const billedSessions = (had[0] as { n: number }).n;
-    if (billedSessions === 0) continue;
+    if (had.length === 0) continue;
     const usage = await tuitionUsage(
       db,
       input,
@@ -564,6 +574,25 @@ async function readUnbilled(
     );
     // 到最後上課日一堂應上的都沒有（或按天一天都沒讀）：不列
     if (usage.used === 0) continue;
+    const period = { start: c.start, end: c.end };
+    const billable = await billableSessions(db, {
+      orgId,
+      classIds: [enrollment.class_id],
+      period,
+    });
+    const billedSessions = billedSessionsOf(
+      billableCounts(
+        billable.get(enrollment.class_id),
+        {
+          effectiveFrom: enrollment.billable_from,
+          effectiveTo: lastDay,
+          lastDayUntil,
+          createdAt: new Date(enrollment.created_at).toISOString(),
+          classEndDate: enrollment.class_end,
+        },
+        period,
+      ),
+    );
     out.push({
       periodMonth: c.periodMonth,
       billingPeriodId: c.billingPeriodId,

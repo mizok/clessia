@@ -340,7 +340,7 @@ export interface WithdrawalUnbilled {
   periodName: string | null;
   usage: { used: number; total: number; unit: 'session' | 'day' };
   /** 這段到最後上課日要上幾堂（#3501 billed_sessions） */
-  billedSessions: number;
+  billedSessions: number | null;
 }
 
 export interface WithdrawalPlan {
