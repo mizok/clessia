@@ -988,6 +988,16 @@ run('#3471 補課名單：各呼叫端', () => {
       await c.session(at('08'), { makeup_for_session_id: cancelled, attendee_ids: [hua] });
       expect(await unbilled(ming, at('09'))).toEqual([]);
       expect(await unbilled(hua, at('09'))).toHaveLength(1);
+      // 按天折算的班照天數，擋不到「上了 0 堂」，只靠「那段有沒有他的課」
+      const basis = (to: string) =>
+        c.db.query('update organizations set proration_basis = $2::proration_basis where id = $1', [
+          ctx.orgId,
+          to,
+        ]);
+      await basis('days');
+      expect(await unbilled(ming, at('09'))).toEqual([]);
+      expect(await unbilled(hua, at('09'))).toHaveLength(1);
+      await basis('sessions');
       await c.session(at('13'));
       await c.session(at('20'));
       // 課已經排到月底，後面沒有課；沒標的話系統數不到堂數，回 null
