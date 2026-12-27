@@ -1185,4 +1185,75 @@ run('#3471 補課名單：各呼叫端', () => {
     ]);
     expect(await written()).toBe(1);
   });
+
+  it('指定既有的課為補課：平常課清單是空的、存檔 409；加開的可以；解除後名單留著、平常課也解除得掉', async () => {
+    const add = async (date: string, over: { status?: string; creation?: boolean } = {}) => {
+      const id = await one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '08:00', '09:00', $4, 'unassigned')`,
+        [ctx.orgId, classId, date, over.status ?? 'scheduled'],
+      );
+      if (over.creation) {
+        await q(
+          "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+          [ctx.orgId, id],
+        );
+      }
+      return id;
+    };
+    const target = await add(addDaysToDateString(today, -19), { status: 'cancelled' });
+    const extra = await add(addDaysToDateString(today, 8), { creation: true });
+    const regular = await add(addDaysToDateString(today, 9));
+    const patch = (id: string, body: unknown) =>
+      call('admin', `/api/sessions/${id}/makeup`, body, 'PATCH');
+    const targets = async (id: string) =>
+      (await read('admin', `/api/sessions/${id}/makeup-candidates`))['data'].map(
+        (r: { id: string }) => r.id,
+      );
+    const row = async (id: string) =>
+      (
+        await q<{ m: string | null; a: string[] | null }>(
+          'select makeup_for_session_id as m, attendee_ids as a from sessions where id = $1',
+          [id],
+        )
+      )[0];
+
+    expect(await targets(regular)).toEqual([]);
+    expect(await targets(extra)).toContain(target);
+    const people = await read(
+      'admin',
+      `/api/sessions/${target}/makeup-attendees?sessionId=${extra}`,
+    );
+    const hers = people['data'].find((p: { studentId: string }) => p.studentId === hua);
+    expect(hers).toEqual({
+      studentId: hua,
+      name: expect.any(String),
+      checked: true,
+      attended: false,
+      notes: [],
+      sessionsLeft: null,
+    });
+    expect(
+      await call('admin', `/api/sessions/${target}/makeup-attendees`, undefined, 'GET'),
+    ).toMatchObject({ status: 400, body: { code: 'SLOT_REQUIRED' } });
+
+    const body = { makeupForSessionId: target, attendeeIds: [hua] };
+    expect(await patch(regular, body)).toMatchObject({
+      status: 409,
+      body: { code: 'NOT_SINGLY_ADDED' },
+    });
+    expect(await patch(extra, { makeupForSessionId: target })).toMatchObject({
+      status: 400,
+      body: { code: 'ATTENDEES_REQUIRED' },
+    });
+    expect(await row(extra)).toEqual({ m: null, a: null });
+    expect((await patch(extra, body)).status).toBe(200);
+    expect(await row(extra)).toEqual({ m: target, a: [hua] });
+
+    expect((await patch(extra, { makeupForSessionId: null })).status).toBe(200);
+    expect(await row(extra)).toEqual({ m: null, a: [hua] });
+    await q('update sessions set makeup_for_session_id = $2 where id = $1', [regular, target]);
+    expect((await patch(regular, { makeupForSessionId: null })).status).toBe(200);
+    expect((await row(regular))!.m).toBeNull();
+  });
 });

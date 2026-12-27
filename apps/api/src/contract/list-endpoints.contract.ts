@@ -176,6 +176,7 @@ const PARAMS: Record<string, string> = {
   '/api/classes/{id}/ending-notice id': '{class}',
   '/api/sessions/{id}/changes id': '{session}',
   '/api/sessions/{id}/makeup-candidates id': '{session}',
+  '/api/sessions/{id}/makeup-attendees id': '{session}',
   '/api/students/{id} id': '{student}',
   '/api/students/{id}/attendance-days id': '{student}',
   '/api/leave-streaks/students/{id} id': '{student}',
@@ -219,6 +220,8 @@ const ALWAYS: Record<string, string> = {
   '/api/teacher/session-changes': 'from={changeDate}&to={changeDate}',
   // 提前結束預覽（#3365）：結束日不能早於今天，帶今天；停用那條在 BRANCHES
   '/api/classes/{id}/end-preview': 'endDate={today}',
+  // 補課可以勾誰（#3471）：要給補課那堂；日期三欄也行
+  '/api/sessions/{id}/makeup-attendees': 'sessionId={session}',
 };
 
 /** 不是 admin 身分的收件匣類端點，用這個角色打 */

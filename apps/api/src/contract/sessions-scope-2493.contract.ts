@@ -1,6 +1,7 @@
 // scope-contract: GET /api/sessions
 // scope-contract: GET /api/sessions/changes
 // scope-contract: GET /api/sessions/:id/makeup-candidates
+// scope-contract: GET /api/sessions/:id/makeup-attendees
 // scope-contract: PATCH /api/sessions/:id/makeup
 // scope-contract: POST /api/sessions
 // scope-contract: POST /api/sessions/:id/cancel
@@ -201,6 +202,7 @@ run('#2493 課堂舊端點看分校範圍', () => {
     const ids = [session];
     return [
       ['GET', `/${session}/makeup-candidates`, undefined],
+      ['GET', `/${session}/makeup-attendees?sessionId=${session}`, undefined],
       ['PATCH', `/${session}/makeup`, { makeupForSessionId: null }],
       ['POST', '', { classId: klass, sessionDate: DAY, startTime: '20:00', endTime: '21:00' }],
       ['POST', `/${session}/cancel`, { reason: '停課' }],
