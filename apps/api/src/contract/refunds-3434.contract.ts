@@ -1345,7 +1345,15 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       [ctx.klass, fx.sessions[7]],
     );
     try {
-      await q(`update sessions set status = 'cancelled' where id = $1`, [fx.sessions[7]]);
+      // 收班取消看那次收班的紀錄，不看日期（#3459）
+      const endRun = await one(
+        'insert into class_end_runs (org_id, class_id, end_date) select org_id, id, end_date from classes where id = $1',
+        [ctx.klass],
+      );
+      await q(`update sessions set status = 'cancelled', class_end_run_id = $2 where id = $1`, [
+        fx.sessions[7],
+        endRun,
+      ]);
       const s = (await options(fx.invoice))!.sessions.find((x) => x.id === fx.sessions[7]);
       expect(s).toMatchObject({ state: 'class_ended', pickable: false });
       expect(
