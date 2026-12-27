@@ -207,18 +207,20 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
   };
 
   it('鎖報名時重查狀態（#3477 (b)）：規劃後、寫入前自己退班的不開（退班視窗當場開過），還在讀的照開', async () => {
-    const [x, y] = await q<{ student_id: string; enrollment_id: string }>(
-      `select s.id as student_id, e.id as enrollment_id from students s
+    const [x, y] = await q<{ student_id: string; enrollment_id: string; campus_id: string }>(
+      `select s.id as student_id, e.id as enrollment_id, c.campus_id from students s
          join enrollments e on e.student_id = s.id
+         join classes c on c.id = e.class_id
         where s.org_id = $1 order by s.id offset 60 limit 2`,
       [ctx.orgId],
     );
-    const bill = (who: { student_id: string; enrollment_id: string }) =>
+    const bill = (who: { student_id: string; enrollment_id: string; campus_id: string }) =>
       withTx(pool!, (db) =>
         billStudent(db, {
           orgId: ctx.orgId,
           userId: ctx.userId,
           studentId: who.student_id,
+          campusId: who.campus_id,
           issuedAt: '2026-06-01',
           dueDate: '2026-06-10',
           invoiceNote: '6 月',
@@ -228,6 +230,7 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
             {
               enrollmentId: who.enrollment_id,
               studentId: who.student_id,
+              campusId: who.campus_id,
               amount: 1000,
               note: null,
             },
