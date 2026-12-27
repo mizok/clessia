@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
+import { restBackedClassWritePool } from '../test-utils/rest-backed-class-write-pool';
 import classesRoute from './classes';
 
 /**
@@ -55,6 +56,8 @@ function call(db: Db, method: string, path: string, body: unknown, permissions: 
     set('roles', ['admin']);
     set('permissions', permissions);
     set('campusScope', null);
+    // 開新班要先按住課程（`course-hold.ts`）
+    set('auth', { pool: restBackedClassWritePool(db.client as never) });
     await next();
   });
   app.route('/', classesRoute as unknown as Hono);

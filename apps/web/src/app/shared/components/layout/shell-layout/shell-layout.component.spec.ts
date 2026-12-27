@@ -6,7 +6,7 @@ import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, RouterOutlet, provideRouter, type NavigationExtras } from '@angular/router';
 import { By } from '@angular/platform-browser';
-import { LIST_RETURN } from '@core/list-return.service';
+import { LIST_RETURN, ListReturnService } from '@core/list-return.service';
 import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
 import { providePrimeNG } from 'primeng/config';
 import { MessageService } from 'primeng/api';
@@ -802,12 +802,130 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(main.scrollTop).toBe(0);
     });
 
+    it('外框重建（登出、換身分）：忘掉名單上次的位置', async () => {
+      const { main, go, scrollTo } = await routed();
+      await go('/admin/students');
+      scrollTo(400);
+      await go('/admin/students/a');
+      TestBed.createComponent(ShellLayoutComponent);
+      await go('/admin/students', { info: LIST_RETURN });
+      expect(main.scrollTop).toBe(0);
+    });
+
+    it('從最上面開始的那次沒捲就離開：記的是最上面，不是更早的位置', async () => {
+      const { main, go, scrollTo } = await routed();
+      await go('/admin/students');
+      scrollTo(400);
+      await go('/admin/students/a');
+      await go('/admin/students');
+      await go('/admin/students/a');
+      await go('/admin/students', { info: LIST_RETURN });
+      expect(main.scrollTop).toBe(0);
+    });
+
     it('連結指定的位置不被蓋掉：新頁畫好後自己捲的留著', async () => {
       const { main, go, scrollTo } = await routed();
       await go('/admin/dashboard');
       scrollTo(400);
       await go('/admin/linked');
       expect(main.scrollTop).toBe(250);
+    });
+  });
+
+  // #3552：頁面還能往下捲的箭頭。換頁時先藏，停穩才判斷
+  describe('往下捲的箭頭', () => {
+    const PAGE = 'app-scroll-hint[data-part="page-scroll-hint"]';
+    let seen: Map<Element, (visible: boolean) => void>;
+    beforeEach(() => {
+      seen = new Map();
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          constructor(cb: IntersectionObserverCallback, init: IntersectionObserverInit) {
+            seen.set(init.root as Element, (isIntersecting) =>
+              cb([{ isIntersecting } as IntersectionObserverEntry], this as never),
+            );
+          }
+          observe = vi.fn();
+          disconnect = vi.fn();
+        },
+      );
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    async function withArrow() {
+      const ctx = await setup(['admin'], 'admin');
+      const router = TestBed.inject(Router);
+      let release!: (ok: boolean) => void;
+      router.resetConfig([
+        { path: 'admin/dashboard', component: BlankPage },
+        { path: 'admin/students', component: BlankPage },
+        {
+          path: 'admin/slow',
+          component: BlankPage,
+          canActivate: [() => new Promise<boolean>((r) => (release = r))],
+        },
+      ]);
+      await router.navigateByUrl('/admin/dashboard');
+      await new Promise((r) => setTimeout(r, 320));
+      const main = ctx.el.querySelector<HTMLElement>('main')!;
+      seen.get(main)!(false);
+      ctx.fixture.detectChanges();
+      const arrow = () => {
+        ctx.fixture.detectChanges();
+        return !!ctx.el.querySelector(`${PAGE} .scroll-hint__arrow`);
+      };
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      return { ...ctx, router, main, arrow, wait, release: (ok: boolean) => release(ok) };
+    }
+
+    it('看的是 main 與手機側邊選單會捲的那塊', async () => {
+      const { el, main, arrow } = await withArrow();
+      const drawer = el.querySelector('[data-part="drawer-scroll"]')!;
+      expect([...seen.keys()]).toEqual([main, drawer]);
+      expect(arrow()).toBe(true);
+    });
+
+    it('換到別頁：一開始就藏，換完停 300ms 才出現', async () => {
+      const { router, arrow, wait, release } = await withArrow();
+      const done = router.navigateByUrl('/admin/slow');
+      await wait(0);
+      expect(arrow()).toBe(false);
+      release(true);
+      await done;
+      expect(arrow()).toBe(false);
+      await wait(150);
+      expect(arrow()).toBe(false);
+      await wait(200);
+      expect(arrow()).toBe(true);
+    });
+
+    it('導航被擋下：恢復', async () => {
+      const { router, arrow, wait, release } = await withArrow();
+      const done = router.navigateByUrl('/admin/slow');
+      await wait(0);
+      release(false);
+      await done;
+      await wait(320);
+      expect(arrow()).toBe(true);
+    });
+
+    it('只改篩選（query）：不藏', async () => {
+      const { router, arrow } = await withArrow();
+      await router.navigateByUrl('/admin/dashboard?due=overdue');
+      expect(arrow()).toBe(true);
+    });
+
+    it('返回名單、還在等資料捲回原位：先不出現', async () => {
+      const { main, arrow } = await withArrow();
+      const lists = TestBed.inject(ListReturnService);
+      lists.apply(main, 400);
+      expect(arrow()).toBe(false);
+      lists.finish();
+      expect(arrow()).toBe(true);
     });
   });
 

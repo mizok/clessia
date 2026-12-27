@@ -93,7 +93,7 @@ export function liveSchedules(row: Row, today: string): Row[] {
 export const isEnrollableClass = (row: Row, today: string, publicOnly: boolean): boolean =>
   row['is_active'] === true &&
   (!row['end_date'] || row['end_date'] >= today) &&
-  // 課程停用＝正在收掉（不能再開新班、排未來課），目錄不推它底下的班（#1243）
+  // 課程停用＝正在收掉（不能再開新班，現有的班上到各自結束日），目錄不推它底下的班（#1243）
   one(row['courses'])?.['is_active'] !== false &&
   many(row['schedules']).some((s) => isScheduleCurrentOrUpcoming(scheduleRangeOf(s), today)) &&
   (!publicOnly || row['is_public_enrollment'] === true);

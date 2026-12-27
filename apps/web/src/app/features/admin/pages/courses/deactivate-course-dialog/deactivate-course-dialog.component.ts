@@ -1,67 +1,253 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { catchError, map, of } from 'rxjs';
 
-import { CoursesService, type Course } from '@core/courses.service';
+import {
+  CoursesService,
+  type ClassEndDate,
+  type Course,
+  type CourseDeactivateChoice,
+  type CourseDeactivatePreview,
+} from '@core/courses.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { saveErrorText } from '../course-form-dialog.component';
+import { day, tellsParents } from '../class-end-dialog/class-end-format';
+import {
+  ClassEndLinesComponent,
+  ClassEndManyComponent,
+  ClassEndTotalsComponent,
+} from '../class-end-dialog/class-end-parts.component';
+
+type Loaded = { readonly data: CourseDeactivatePreview } | { readonly error: string };
+
+export interface DeactivateCourseDialogData {
+  readonly course: Course;
+  /** 為什麼開這個視窗（刪除被擋下時），寫在首句前面 */
+  readonly note?: string;
+  readonly openClasses: CourseDeactivatePreview['openClasses'];
+  /** 「班也一起停用」的預覽 */
+  readonly end: Loaded;
+}
+
+type Mode = CourseDeactivateChoice['mode'];
 
 /**
- * 「⋯ → 停用課程」（#3060）：原本在編輯表單裡的「停用模式」搬到這裡，跟停用班級同款（一個「停用方式」radio＋單一送出）。
- * 預設「僅停用課程」：停課未來課堂會連開班中的班一起停，是要主動選的那一個（規格 ③：停用課程不停班）。
+ * 停用課程（#3463，擁有者 12-26）：底下沒有開班中的班就只確認；有的話選那些班怎麼辦——
+ * - 班也一起停用（預設）：跟批次停用班級同一份總表
+ * - 只是不再開新班：每班列上到哪天，沒有結束日的當場填；填了就寫出會動到什麼
  */
 @Component({
   selector: 'app-deactivate-course-dialog',
-  imports: [DialogFrameComponent],
+  imports: [
+    DialogFrameComponent,
+    ClassEndLinesComponent,
+    ClassEndManyComponent,
+    ClassEndTotalsComponent,
+  ],
   templateUrl: './deactivate-course-dialog.component.html',
 })
 export class DeactivateCourseDialogComponent {
   private readonly coursesService = inject(CoursesService);
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
-  private readonly config = inject(DynamicDialogConfig);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly data = inject(DynamicDialogConfig).data as DeactivateCourseDialogData;
 
-  protected readonly course: Course = this.config.data.course;
-  /** 這門課開班中的班數（開窗端算好帶進來） */
-  protected readonly openCount: number = this.config.data.openCount ?? 0;
-  protected readonly loading = signal(false);
+  protected readonly course = this.data.course;
+  protected readonly endData = 'data' in this.data.end ? this.data.end.data : null;
+  protected readonly endError = 'error' in this.data.end ? this.data.end.error : null;
+  protected readonly today = inject(SystemClockService).todayTaipei();
+  protected readonly day = day;
 
   protected readonly modes = [
-    { value: 'keep_sessions', label: '僅停用課程' },
-    { value: 'cancel_future_sessions', label: '停用並停課未來課堂' },
+    { value: 'end_classes', label: '班也一起停用' },
+    { value: 'keep_classes', label: '只是不再開新班' },
   ] as const;
-  protected readonly mode = signal<'keep_sessions' | 'cancel_future_sessions'>('keep_sessions');
+  protected readonly openClasses = signal(this.data.openClasses);
+  protected readonly mode = signal<Mode>(
+    this.data.openClasses.length > 0 ? 'end_classes' : 'keep_classes',
+  );
+
+  /** 沒有結束日的班填的日期；先帶入最後一堂已經排的課 */
+  protected readonly dates = signal<ReadonlyMap<string, string>>(
+    new Map(
+      this.data.openClasses.flatMap((c) =>
+        c.suggestedEndDate ? [[c.classId, c.suggestedEndDate] as const] : [],
+      ),
+    ),
+  );
+  /** 填了日期之後會動到什麼；重算中是 null */
+  private readonly keep = signal<Loaded | null>(null);
+  protected readonly keepData = computed(() => {
+    const k = this.keep();
+    return k && 'data' in k ? k.data : null;
+  });
+  protected readonly keepError = computed(() => {
+    const k = this.keep();
+    return k && 'error' in k ? k.error : null;
+  });
+  protected readonly impacts = computed(
+    () => new Map(this.keepData()?.classes.map((c) => [c.classId, c])),
+  );
+  protected readonly missing = computed(
+    () => this.openClasses().filter((c) => !c.endDate && !this.dates().get(c.classId)).length,
+  );
+
+  /** 要取消的餐：兩個選項各記各的（那天沒課的餐不一樣），預設都勾別校還有課的 */
+  protected readonly endPicked = signal<ReadonlySet<string>>(
+    new Set(this.endData?.elsewhereMeals.map((m) => m.mealId)),
+  );
+  protected readonly keepPicked = signal<ReadonlySet<string>>(new Set());
+  /** 上一次預覽列過的餐：重算時留著行政取消的勾 */
+  private keepListed: ReadonlySet<string> = new Set();
+
+  protected readonly saving = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  protected readonly title = computed(() => {
+    const n = this.openClasses().length;
+    return this.mode() === 'end_classes'
+      ? `停用「${this.course.name}」和底下 ${n} 個班`
+      : `停用「${this.course.name}」`;
+  });
+
+  protected readonly lead = computed(() => {
+    const n = this.openClasses().length;
+    const note = this.data.note ?? '';
+    if (n === 0) return `${note}停用後課程資料都留著，只是不能再開新班，家長也不能報名。`;
+    return `${note}這門課還有 ${n} 個班在開，停用後這些班怎麼辦？`;
+  });
+
+  protected readonly endLead = computed(() => {
+    if (!this.endData) return '';
+    const { classes, endDate } = this.endData;
+    return `這 ${classes.length} 個班今天 ${day(endDate)}就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事${
+      tellsParents(classes) ? '，並通知取消課的家長' : ''
+    }。`;
+  });
+
+  /** 填了日期的班會怎樣；會通知家長的條件跟停用班級的視窗同一個 */
+  protected impactText(c: CourseDeactivatePreview['classes'][number]): string {
+    const until = day(c.endDate);
+    const sessions =
+      c.sessionCount > 0 ? `上到 ${until}，之後的 ${c.sessionCount} 堂會取消` : '沒有要取消的課';
+    return `${sessions}；${c.endingCount} 位學生的報名在 ${until}結束${
+      tellsParents([c]) ? '，會通知這班的家長' : ''
+    }`;
+  }
+
+  protected readonly submitLabel = computed(() => {
+    if (this.saving()) return '停用中…';
+    return this.mode() === 'end_classes'
+      ? `停用課程和 ${this.openClasses().length} 個班`
+      : '停用課程';
+  });
+
+  /** 沒填完、還沒算出會動到什麼，都不能送 */
+  protected readonly blocked = computed(() => {
+    if (this.saving()) return true;
+    if (this.mode() === 'end_classes') return !this.endData;
+    if (this.missing() > 0) return true;
+    return this.endDates().length > 0 && !this.keepData();
+  });
+
+  private readonly endDates = computed<ClassEndDate[]>(() =>
+    this.openClasses()
+      .filter((c) => !c.endDate)
+      .flatMap((c) => {
+        const endDate = this.dates().get(c.classId);
+        return endDate ? [{ classId: c.classId, endDate }] : [];
+      }),
+  );
+
+  private recalculating = false;
+  private stale = false;
+
+  protected choose(mode: Mode): void {
+    this.mode.set(mode);
+    this.error.set(null);
+    if (mode === 'keep_classes' && !this.keep()) this.recompute();
+  }
+
+  protected setDate(classId: string, date: string): void {
+    const next = new Map(this.dates());
+    if (date) next.set(classId, date);
+    else next.delete(classId);
+    this.dates.set(next);
+    this.recompute();
+  }
+
+  /** 一次只算一個：後端要鎖同一門課，還沒算完又送會等不到鎖。算的時候又改了日期，回來再算最後那次 */
+  protected recompute(): void {
+    this.keep.set(null);
+    this.stale = this.recalculating;
+    if (this.stale) return;
+    this.recalculating = true;
+    this.coursesService
+      .deactivatePreview(this.course.id, { mode: 'keep_classes', endDates: this.endDates() })
+      .pipe(
+        map(({ data }): Loaded => ({ data })),
+        catchError((err: { error?: { error?: string } }) =>
+          of<Loaded>({ error: err.error?.error ?? '算不出會動到什麼，請再試一次' }),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((loaded) => {
+        this.recalculating = false;
+        if (this.stale) this.recompute();
+        else this.show(loaded);
+      });
+  }
+
+  private show(loaded: Loaded): void {
+    this.keep.set(loaded);
+    if (!('data' in loaded)) return;
+    this.openClasses.set(loaded.data.openClasses);
+    const ids = loaded.data.elsewhereMeals.map((m) => m.mealId);
+    const before = this.keepPicked();
+    this.keepPicked.set(new Set(ids.filter((id) => !this.keepListed.has(id) || before.has(id))));
+    this.keepListed = new Set(ids);
+  }
 
   protected submit(): void {
-    const mode = this.mode();
-    const name = this.course.name;
-    this.loading.set(true);
+    if (this.blocked()) return;
+    const end = this.mode() === 'end_classes';
+    this.saving.set(true);
+    this.error.set(null);
     this.coursesService
-      .update(this.course.id, { isActive: false, deactivateMode: mode })
+      .deactivate(
+        this.course.id,
+        end
+          ? { mode: 'end_classes', classIds: this.endData?.classes.map((c) => c.classId) ?? [] }
+          : { mode: 'keep_classes', endDates: this.endDates() },
+        [...(end ? this.endPicked() : this.keepPicked())],
+      )
       .subscribe({
-        next: (res) => {
-          const n = res.cancelledFutureSessions ?? 0;
+        next: () => {
           this.messageService.add({
             severity: 'success',
             summary: '已停用',
-            detail:
-              mode === 'keep_sessions'
-                ? `已停用「${name}」`
-                : n > 0
-                  ? `「${name}」已停用，已停課 ${n} 堂未來課堂`
-                  : `「${name}」已停用，沒有要停課的未來課堂`,
+            detail: this.doneText(),
           });
           this.ref.close(true);
         },
-        error: (err) => {
-          this.loading.set(false);
-          this.messageService.add({
-            severity: 'error',
-            summary: '停用失敗',
-            detail: saveErrorText(err),
-          });
+        error: (err: { error?: { error?: string; code?: string } }) => {
+          this.saving.set(false);
+          this.error.set(`沒有停用：${err.error?.error ?? '請稍後再試'}`);
+          // 剛好有人開了沒有結束日的新班：重抓，填好的日期留著
+          if (err.error?.code === 'END_DATE_REQUIRED') this.recompute();
         },
       });
+  }
+
+  private doneText(): string {
+    const name = `「${this.course.name}」`;
+    const n = this.openClasses().length;
+    if (n === 0) return `已停用${name}`;
+    if (this.mode() === 'end_classes') return `已停用${name}和底下 ${n} 個班`;
+    return `已停用${name}，現有的班照常上到各自的結束日`;
   }
 
   protected cancel(): void {
