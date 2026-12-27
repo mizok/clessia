@@ -10,6 +10,7 @@ import { createServiceClientFromEnv } from '../lib/supabase';
 import { withdrawWithSettlement } from '../lib/withdraw-settlement';
 import { runDueWithdrawals, scheduleWithdrawal } from '../lib/withdrawal-schedule';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **R26（擁有者 12-25，#3361）：班級結束日之後的月份不開學費；這期當中結束的照原價、預覽提醒只上幾堂**，
@@ -453,10 +454,10 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
       ],
     );
     if (o.billed) {
-      const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-        ctx.orgId,
-        kid,
-      ]);
+      const inv = await one(
+        `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+        [ctx.orgId, kid],
+      );
       await q(
         `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
          values ($1, $2, 'tuition', 3000, $3)`,

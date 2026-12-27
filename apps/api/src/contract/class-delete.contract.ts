@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deleteClasses } from '../lib/class-delete';
 import { loadClassListStats } from '../lib/class-list-stats';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * #1652：刪班級的交易對**真的** Postgres 跑 —— org 條件、分校範圍、守門、FK 回滾，
@@ -171,10 +172,10 @@ run('刪班級交易對真 Postgres（#1652）', () => {
     const a = await org();
     const clean = await a.klass();
     const billed = await a.klass();
-    const invoiceId = await one(`INSERT INTO invoices (org_id, student_id) VALUES ($1, $2)`, [
-      a.orgId,
-      a.studentId,
-    ]);
+    const invoiceId = await one(
+      `INSERT INTO invoices (org_id, campus_id, student_id) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [a.orgId, a.studentId],
+    );
     await q(
       `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount) VALUES ($1, 'tuition', $2, 100)`,
       [invoiceId, billed.enrollmentId],

@@ -442,14 +442,13 @@ export function createChildDb(
       if (writableIds.length === 0) return false;
       const { data, error } = await supabase
         .from('payment_reports')
-        .select('id, invoice_id, student_id, amount, last5, students(name)')
+        .select('id, invoice_id, amount, last5, students(name)')
         .eq('org_id', orgId)
         .eq('id', reportId)
         .in('student_id', writableIds)
         .maybeSingle();
       const row = data as unknown as {
         invoice_id: string;
-        student_id: string;
         amount: number | string | null;
         last5: string | null;
         students: { name?: string } | null;
@@ -459,7 +458,6 @@ export function createChildDb(
         orgId,
         invoiceId: row.invoice_id,
         reportId,
-        studentId: row.student_id,
         studentName: row.students?.name ?? '',
         amount: row.amount === null ? null : Number(row.amount),
         last5: row.last5,

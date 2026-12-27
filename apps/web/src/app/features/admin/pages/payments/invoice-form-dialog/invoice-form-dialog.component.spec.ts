@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogRef } from 'primeng/dynamicdialog';
 import { describe, expect, it, vi } from 'vitest';
-import { NEVER } from 'rxjs';
+import { NEVER, of } from 'rxjs';
 import { InvoicesService } from '@core/invoices.service';
 import { StudentsService } from '@core/students.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -12,6 +12,7 @@ import { format } from 'date-fns';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { AuthService } from '@core/auth.service';
+import { CampusContextService } from '@core/campus-context.service';
 import { OrgSettingsService, type OrgSettings } from '@core/org-settings.service';
 import { InvoiceFormDialogComponent } from './invoice-form-dialog.component';
 import { accessibleName, studentInput } from '../../../../../../testing/accessible-name';
@@ -38,6 +39,72 @@ function settingsProviders(
 }
 
 describe('InvoiceFormDialogComponent', () => {
+  // #3298：一張帳單只屬於一間分校
+  describe('分校', () => {
+    const C1 = { id: 'c1', name: '文山校' };
+    const C2 = { id: 'c2', name: '景美校' };
+    async function render(campuses: { id: string; name: string }[], top = 'c1') {
+      const create = vi.fn((_body: { campusId?: string }) => of({ data: {} }));
+      const add = vi.fn();
+      await TestBed.configureTestingModule({
+        imports: [InvoiceFormDialogComponent],
+        providers: [
+          { provide: InvoicesService, useValue: { create } },
+          { provide: StudentsService, useValue: { list: vi.fn() } },
+          { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
+          { provide: MessageService, useValue: { add } },
+          { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+          {
+            provide: CampusContextService,
+            useValue: { campuses: signal(campuses), id: signal(top) },
+          },
+          ...settingsProviders(),
+        ],
+      }).compileComponents();
+      const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
+      fixture.detectChanges();
+      const c = fixture.componentInstance as unknown as {
+        student: { set(v: unknown): void };
+        pickedCampusId: { set(v: string): void };
+        updateItem(i: number, field: string, value: unknown): void;
+        save(): void;
+      };
+      const save = (campusNames: string[]) => {
+        c.student.set({ id: 'stu-1', name: '王小明', campusNames });
+        c.updateItem(0, 'kind', 'misc');
+        c.updateItem(0, 'amount', 800);
+        c.save();
+        return create.mock.calls.at(-1)![0].campusId;
+      };
+      const select = () =>
+        (fixture.nativeElement as HTMLElement).querySelector('[data-testid="invoice-campus"]');
+      return { c, save, select, add };
+    }
+
+    it('預設學生唯一上課的那間，不是頂欄；兩校都上或沒報名才看頂欄', async () => {
+      const { save, select } = await render([C1, C2]);
+      expect(select()).not.toBeNull();
+      expect(save(['景美校'])).toBe('c2');
+      expect(save(['文山校', '景美校'])).toBe('c1');
+      expect(save([])).toBe('c1');
+    });
+
+    it('改選了就照選的，成功訊息寫開在哪間', async () => {
+      const { c, save, add } = await render([C1, C2]);
+      c.pickedCampusId.set('c2');
+      expect(save(['文山校'])).toBe('c2');
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '王小明 · 景美校 · 800 元' }),
+      );
+    });
+
+    it('只管一間：沒有下拉，照樣送那間', async () => {
+      const { save, select } = await render([C1]);
+      expect(select()).toBeNull();
+      expect(save(['文山校'])).toBe('c1');
+    });
+  });
+
   describe('期限留白：依設定（#2991 第 10 列）', () => {
     async function render(...args: Parameters<typeof settingsProviders>) {
       await TestBed.configureTestingModule({
