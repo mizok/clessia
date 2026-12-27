@@ -161,7 +161,7 @@ describe('DeactivateCourseDialogComponent', () => {
       '「國中數學」底下還有班級，不能刪除，可以改成停用。這門課還有 3 個班在開，停用後這些班怎麼辦？',
     );
     expect(t.text('deactivate-end-lead')).toBe(
-      '這 3 個班今天 1/10（日）就結束，也不能再開新班。確認後一次處理下面幾件事，並通知取消課的家長。',
+      '這 3 個班今天 1/10（日）就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事，並通知取消課的家長。',
     );
     expect(t.text('end-many-classes')).toContain('一共取消 4 堂課、結束 4 筆報名');
     expect(t.button().textContent!.trim()).toBe('停用課程和 3 個班');
@@ -184,15 +184,22 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.el.querySelector('#deactivate-end-a')).toBeNull();
     expect(t.el.querySelector<HTMLInputElement>('#deactivate-end-b')!.value).toBe('2027-01-15');
     expect(t.el.querySelector<HTMLInputElement>('#deactivate-end-b')!.min).toBe('2027-01-10');
-    expect(t.rows()[1]).toContain('1/15（五）之後的 4 堂會取消、3 位報名到 1/15（五）');
+    expect(t.rows()[1]).toContain(
+      '上到 1/15（五），之後的 4 堂會取消；3 位學生的報名在 1/15（五）結束，會通知這班的家長',
+    );
     expect(t.text('deactivate-missing')).toBe('還有 1 個班沒填結束日');
+    // 日期還沒填完，先不下「沒有要取消的餐」這種結論
+    expect(t.el.textContent).not.toContain('沒有要取消的餐');
     expect(t.button().disabled).toBe(true);
     t.submit();
     expect(t.deactivate).not.toHaveBeenCalled();
 
     t.fill('c', '2027-01-20');
     expect(t.text('deactivate-missing')).toBeUndefined();
-    expect(t.rows()[2]).toContain('沒有要取消的課，3 位報名到 1/20（三）');
+    expect(t.rows()[2]).toContain('沒有要取消的課；3 位學生的報名在 1/20（三）結束');
+    // 沒有課不上了的班不發通知
+    expect(t.rows()[2]).not.toContain('通知');
+    expect(t.el.textContent).toContain('沒有要取消的餐');
     expect(t.button().disabled).toBe(false);
     t.submit();
     expect(t.deactivate).toHaveBeenCalledWith(
