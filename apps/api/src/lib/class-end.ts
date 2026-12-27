@@ -7,6 +7,7 @@ import type {
 } from '../domain/session-assignment/session-assignment.types';
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { closeRequestsOnEnd } from './record-payment';
 import { pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
@@ -515,9 +516,11 @@ export async function closeEnrollments(
     readonly endDate: string | null;
     readonly today: string;
     readonly reason: string;
+    /** 結案續報申請的人；排程到期（`class-auto-end`）是 null */
+    readonly userId: string | null;
   },
 ): Promise<void> {
-  await db.query(
+  const { rows } = await db.query(
     `with t as (
        select id, last_day, last_day <= $4::date and status in ('active', 'suspended') as leaves
          from (select id, status, least(effective_to, $3::date) as last_day
@@ -532,9 +535,20 @@ export async function closeEnrollments(
             status_changed_at = case when t.leaves then $4::date else e.status_changed_at end,
             status_reason = case when t.leaves then $5::text else e.status_reason end
        from t
-      where e.org_id = $1::uuid and e.id = t.id`,
+      where e.org_id = $1::uuid and e.id = t.id
+     returning e.id, t.leaves`,
     [input.orgId, [...input.ids], input.endDate, input.today, input.reason],
   );
+  // 狀態真的改成退班的才取消等繳費的申請；結束日在未來、還在讀的不動（#3477 反方席補充二）。
+  // 收班（applyClassEnd）與排程到期（class-auto-end）都走這裡
+  await closeRequestsOnEnd(db, {
+    orgId: input.orgId,
+    enrollmentIds: (rows as Array<{ id: string; leaves: boolean }>)
+      .filter((r) => r.leaves)
+      .map((r) => r.id),
+    userId: input.userId,
+    note: input.reason,
+  });
 }
 
 /**
@@ -695,6 +709,7 @@ export async function applyClassEnd(
     endDate: resolved.endDate,
     today: input.today,
     reason: input.reason,
+    userId: input.userId,
   });
 
   await db.query(

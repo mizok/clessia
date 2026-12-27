@@ -23,6 +23,8 @@ export interface ParentEnrollmentRequest {
   rejectReason: string | null;
   billingMode: 'monthly' | 'period' | 'session_pack' | null;
   createdAt: string | null;
+  /** 連到報名（核准過）：取消的是報名結束帶掉的，不是家長自己取消（#3477） */
+  linkedEnrollment: boolean;
   /** 待付款時：核准開的那張帳單（#1726）；其他狀態或帳單作廢沒重開 → null */
   invoice: {
     id: string;

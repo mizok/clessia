@@ -117,11 +117,27 @@ run('退班當天（#3277）', () => {
   };
   /** 照視窗的預設退；`finishToday`＝會上完再走 */
   const withdraw = async (id: string, finishToday = false, lastDay?: string) => {
+    const day0 = lastDay ?? (finishToday ? day : (await planOf(id)).lastDay);
+    // 還沒開帳的月跟最後上課日有關：用同一天、同一個「上完／不上了」再問一次
+    const res0 = await app.request(
+      `/api/enrollments/${id}/withdrawal?lastDay=${day0}&finishToday=${finishToday}`,
+      {},
+      env,
+    );
+    // 日期不對時試算回 400、沒有 data：照送，讓伺服器回原本的錯
+    const plan = ((await res0.json()) as { data?: { unbilled: any[] } }).data ?? { unbilled: [] };
     const res = await send(`/api/enrollments/${id}/withdrawal`, 'POST', {
-      lastDay: lastDay ?? (finishToday ? day : (await planOf(id)).lastDay),
+      lastDay: day0,
       finishToday,
       reason: '搬家',
       invoices: [],
+      // 這裡測的是當天的出席，不是錢：還沒開帳的月一律填 0（#3477）
+      unbilled: plan.unbilled.map((u) => ({
+        periodMonth: u.periodMonth,
+        billingPeriodId: u.billingPeriodId,
+        amount: 0,
+      })),
+      keepNote: '測當天出席',
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
