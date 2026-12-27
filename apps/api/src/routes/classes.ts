@@ -1336,6 +1336,12 @@ app.openapi(
   },
 );
 
+/** 停用（＝今天結束）、結束日改早或補填只走 `POST /{id}/end`：那裡才會取消課、結束報名、處理餐、通知家長（R29，#3522） */
+const CLASS_END_REQUIRED = {
+  error: '要讓班提前結束，請用「提前結束」',
+  code: 'CLASS_END_REQUIRED',
+};
+
 // PUT /api/classes/:id
 app.openapi(
   createRoute({
@@ -1364,6 +1370,11 @@ app.openapi(
         description: '不存在',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      409: {
+        description:
+          '停用開班中的班、結束日改早或補填：走 `POST /{id}/end`；結束日剛被別人改過（`CLASS_CHANGED`）（#3522）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
@@ -1375,7 +1386,7 @@ app.openapi(
 
     // 班級本身與 body 指名的下一期班級都要屬於本 org（c1，#966 B2）
     const [current, nextClass] = await Promise.all([
-      findInOrg(supabase, 'classes', orgId, id, 'start_date, end_date'),
+      findInOrg(supabase, 'classes', orgId, id, 'is_active, start_date, end_date'),
       body.nextClassId
         ? findInOrg(supabase, 'classes', orgId, body.nextClassId, 'id, campus_id')
         : null,
@@ -1388,6 +1399,8 @@ app.openapi(
     ) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
+
+    if (body.isActive === false && current['is_active']) return c.json(CLASS_END_REQUIRED, 409);
 
     const feeRejection = await rejectDefaultFeeTemplate(c, body.defaultFeeTemplateId);
     if (feeRejection?.status === 403) return c.json(feeRejection.body, 403);
@@ -1402,7 +1415,7 @@ app.openapi(
     };
     const started = !start || start <= getCurrentTaipeiDateString();
     if (started && body.endDate && (endBefore === null || body.endDate < endBefore)) {
-      return c.json({ error: '結束日改早請用「提前結束」', code: 'CLASS_END_REQUIRED' }, 400);
+      return c.json(CLASS_END_REQUIRED, 409);
     }
 
     const updateData: Record<string, unknown> = { updated_by: userId };
@@ -1413,7 +1426,8 @@ app.openapi(
     if (body.maxStudents !== undefined) updateData['max_students'] = body.maxStudents;
     if (body.nextClassId !== undefined) updateData['next_class_id'] = body.nextClassId;
     if (body.gradeLevels !== undefined) updateData['grade_levels'] = [...new Set(body.gradeLevels)];
-    if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
+    // 這裡只開得了班；送 false 的是本來就停用的班，不用寫
+    if (body.isActive) updateData['is_active'] = true;
     if (body.usesContactBook !== undefined) updateData['uses_contact_book'] = body.usesContactBook;
     if (body.isRecommended !== undefined) updateData['is_recommended'] = body.isRecommended;
     if (body.isPublicEnrollment !== undefined) {
@@ -1423,13 +1437,21 @@ app.openapi(
     if (body.startDate !== undefined) updateData['start_date'] = body.startDate;
     if (body.endDate !== undefined) updateData['end_date'] = body.endDate;
 
-    const { data, error } = await inOrg(
-      supabase.from('classes').update(updateData).eq('id', id),
-      orgId,
-    )
+    let update = inOrg(supabase.from('classes').update(updateData).eq('id', id), orgId);
+    // 讀完到寫入之間有人辦了提前結束：照寫會把結束日蓋回去，所以再比一次
+    if (body.endDate !== undefined) {
+      update = endBefore ? update.eq('end_date', endBefore) : update.is('end_date', null);
+    }
+    const { data, error } = await update
       .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
-      .single();
+      .maybeSingle();
 
+    if (!error && !data && body.endDate !== undefined) {
+      return c.json(
+        { error: '這班的結束日剛剛被改過，請重新整理後再存', code: 'CLASS_CHANGED' },
+        409,
+      );
+    }
     if (error || !data) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
@@ -1457,7 +1479,7 @@ app.openapi(
     method: 'patch',
     path: '/{id}/toggle-active',
     tags: ['Classes'],
-    summary: '切換班級啟用/停用',
+    summary: '恢復開班（停用走 `POST /{id}/end`，#3522）',
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
       200: {
@@ -1466,6 +1488,10 @@ app.openapi(
       },
       404: {
         description: '不存在',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description: '要把開班中的班停用：走 `POST /{id}/end`（#3522）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1482,12 +1508,10 @@ app.openapi(
     if (!current) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
+    if (current['is_active']) return c.json(CLASS_END_REQUIRED, 409);
 
     const { data, error } = await inOrg(
-      supabase
-        .from('classes')
-        .update({ is_active: !current['is_active'], updated_by: userId })
-        .eq('id', id),
+      supabase.from('classes').update({ is_active: true, updated_by: userId }).eq('id', id),
       orgId,
     )
       .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
@@ -1506,7 +1530,7 @@ app.openapi(
         resourceId: id,
         resourceName: classAuditResourceName(data as Record<string, unknown>),
         action: 'toggle_active',
-        details: { isActive: !current['is_active'] },
+        details: { isActive: true },
       },
       waitUntilFrom(c),
     );

@@ -25,10 +25,10 @@ const SCHEDULE_A = id(201);
 const SCHEDULE_B = id(202);
 const FUTURE = '2099-01-01';
 
-function seed() {
+function seed(aActive = true) {
   return createMultiOrgDb({
     classes: [
-      { id: CLASS_A, org_id: ORG_A, name: 'A 班', is_active: true },
+      { id: CLASS_A, org_id: ORG_A, name: 'A 班', is_active: aActive },
       { id: CLASS_B, org_id: ORG_B, name: 'B 班', is_active: true },
     ],
     schedules: [
@@ -97,7 +97,7 @@ const CASES = [
     theirs: ['PATCH', `/${CLASS_B}/toggle-active`],
     mine: ['PATCH', `/${CLASS_A}/toggle-active`, undefined, 200],
     applied: (db: Db) =>
-      db.rows('classes').find((r) => r['id'] === CLASS_A)?.['is_active'] === false,
+      db.rows('classes').find((r) => r['id'] === CLASS_A)?.['is_active'] === true,
   },
   {
     name: 'PATCH /api/classes/batch-set-active',
@@ -151,9 +151,8 @@ describe.each(CASES)('$name', ({ theirs, mine, applied }) => {
   });
 
   it('同 org → 成功，真的寫進去', async () => {
-    const db = seed();
-
     const [method, path, body, status] = mine;
+    const db = seed(!path.endsWith('/toggle-active')); // 只有停用的班能恢復開班（#3522）
     const res = await call(db, method, path, body);
 
     expect(res.status).toBe(status);
