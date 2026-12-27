@@ -133,7 +133,8 @@ const NOT_TRIAL = `not exists (
    where ts.session_id = s.id and tr.org_id = e.org_id and tr.student_id = e.student_id
      and tr.status in ('scheduled', 'completed'))`;
 
-const ATTENDANCE = `
+/** 這筆報名在這班的出勤（`ar`、課堂 `s`），參數 `$1` 機構、`$2` 報名。停權也用 */
+export const ATTENDANCE = `
   from public.enrollments e
   join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
    and s.session_date >= e.effective_from

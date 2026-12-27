@@ -193,6 +193,9 @@ describe('PushSettingsComponent', () => {
           // R25（#3352）
           { kind: 'payment_confirmed', enabled: true },
           { kind: 'payment_dismissed', enabled: true },
+          // #3519
+          { kind: 'refund_recorded', enabled: true },
+          { kind: 'refund_revoked', enabled: true },
           // #3362
           { kind: 'class_ending', enabled: true },
         ],
@@ -213,6 +216,8 @@ describe('PushSettingsComponent', () => {
         '報名完成',
         '轉帳已收到',
         '轉帳沒有對到',
+        '有一筆退費',
+        '帳單更正後還要繳錢',
         '班級快結束',
       ]);
       expect(text(el)).not.toContain('站內通知');
