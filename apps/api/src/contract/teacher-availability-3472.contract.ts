@@ -150,7 +150,7 @@ run('老師與時段（#3472）', () => {
       `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
        values ($1, 3, '17:00', '18:30', $2, '2026-09-01'), ($3, 3, '19:00', '20:30', $2, '2026-09-01'),
               -- 星期五的固定課表：11/18（三）的平常開課時間不能有它
-              ($1, 5, '15:00', '16:30', $2, '2026-09-01')`,
+              ($1, 5, '13:00', '14:30', $2, '2026-09-01')`,
       [fx.klassB, fx.lin, fx.klass],
     );
     app = (await import('../index')).default as never;
