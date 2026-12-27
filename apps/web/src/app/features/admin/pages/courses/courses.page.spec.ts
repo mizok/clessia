@@ -36,6 +36,9 @@ describe('CoursesPage', () => {
     list: vi.fn((): Observable<unknown> => of({ data: [] })),
     delete: vi.fn(),
     update: vi.fn((): Observable<unknown> => of({ data: {} })),
+    deactivatePreview: vi.fn((_id: string, _choice: unknown): Observable<unknown> =>
+      of({ data: { openClasses: [], classes: [], elsewhereMeals: [] } }),
+    ),
   };
   const classesServiceMock = {
     list: vi.fn((): Observable<unknown> => of({ data: [] })),
@@ -1762,6 +1765,25 @@ describe('CoursesPage', () => {
       toastedError();
     });
 
+    it('刪課程被擋（底下有班）：直接開停用課程的視窗、首句寫為什麼；已經停用的只說明（#3463）', () => {
+      const open = accept();
+      const blocked = () =>
+        coursesServiceMock.delete.mockReturnValueOnce(
+          throwError(() => ({ error: { code: 'HAS_CLASSES' } })),
+        );
+      blocked();
+      page().confirmDeleteCourse({ ...course('b'), isActive: true });
+      expect(open.mock.lastCall![0]).toBe(DeactivateCourseDialogComponent);
+      expect((open.mock.lastCall![1] as { data: unknown }).data).toMatchObject({
+        note: '「課b」底下還有班級，不能刪除，可以改成停用。',
+      });
+      open.mockClear();
+      blocked();
+      page().confirmDeleteCourse({ ...course('b'), isActive: false });
+      expect(open).toHaveBeenCalledTimes(1); // 只有刪除確認
+      toastedError();
+    });
+
     it('批次刪班，伺服器還沒回：勾的那幾班不動', () => {
       accept();
       page().classes.set([cls('a'), cls('b'), cls('c')]);
@@ -1974,15 +1996,10 @@ describe('CoursesPage', () => {
         );
       });
 
-      it('K16 課程停用（班級列表的 courseIsActive）：不開產生課堂、說原因', () => {
+      it('K16 課程停用：現有的班照樣開產生課堂（#3463）', () => {
         const open = openSpy();
-        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
-        page()['courses'].set([course('c1', { isActive: true })]);
         page()['openGenerateDialog'](klass('k', 'c1', { courseIsActive: false }));
-        expect(open).not.toHaveBeenCalled();
-        expect(add).toHaveBeenCalledWith(
-          expect.objectContaining({ detail: '課程已停用，無法新增未來課程排程' }),
-        );
+        expect(open).toHaveBeenCalled();
       });
     });
 
@@ -2257,50 +2274,59 @@ describe('CoursesPage', () => {
       expect(labels).not.toContain('新增班');
     });
 
-    // #3060：停用課程只走「⋯」，開停用對話框（停用模式從編輯表單搬來）；啟用直接做
-    it('⋯ 停用課程：開停用對話框、帶開班中的班數，還沒打 API', () => {
-      page()['classes'].set([klass('a', 'c1'), klass('b', 'c1', { isActive: false })]);
+    // #3463：停用先抓預覽再開視窗；視窗自己送出，回 true 才重抓
+    it('⋯ 停用課程：兩個選項的預覽都抓好才開視窗；回 true 重抓列表、關掉不重抓', () => {
+      const closed = new Subject<unknown>();
       const open = vi
         .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
-        .mockReturnValue({ onClose: of(true) } as any);
-      coursesServiceMock.update.mockClear();
+        .mockReturnValue({ onClose: closed } as any);
       page()['toggleCourseActive'](course('c1'));
-      expect(coursesServiceMock.update).not.toHaveBeenCalled();
+      expect(coursesServiceMock.deactivatePreview.mock.calls.slice(-2)).toEqual([
+        ['c1', { mode: 'keep_classes', endDates: [] }],
+        ['c1', { mode: 'end_classes' }],
+      ]);
       expect(open.mock.calls[0][0]).toBe(DeactivateCourseDialogComponent);
-      expect((open.mock.calls[0][1] as any).data).toEqual(
-        expect.objectContaining({ openCount: 1, course: expect.objectContaining({ id: 'c1' }) }),
-      );
-    });
-
-    // #3069 二讀 P1：停用成功（對話框回 true）才重抓列表；關掉／取消不重抓
-    it('停用對話框回 true：重抓課程列表；關掉沒回 true：不重抓', () => {
-      const closed = new Subject<unknown>();
-      vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue({
-        onClose: closed,
-      } as any);
-      page()['toggleCourseActive'](course('c1'));
       coursesServiceMock.list.mockClear();
       closed.next(undefined);
       expect(coursesServiceMock.list).not.toHaveBeenCalled();
-
-      const closed2 = new Subject<unknown>();
-      vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue({
-        onClose: closed2,
-      } as any);
-      page()['toggleCourseActive'](course('c1'));
-      coursesServiceMock.list.mockClear();
-      closed2.next(true);
+      closed.next(true);
       expect(coursesServiceMock.list).toHaveBeenCalled();
+    });
+
+    it('⋯ 停用課程：「班也一起停用」算不出來照樣開窗，原因帶進去；名單讀不到就不開、說原因', () => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(undefined) } as any);
+      const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+      const fail = (error: string) => throwError(() => ({ error: { error } }));
+      coursesServiceMock.deactivatePreview.mockImplementation((_id: string, choice: any) =>
+        choice.mode === 'end_classes' ? fail('太多班') : of({ data: { openClasses: [] } }),
+      );
+      page()['toggleCourseActive'](course('c1'));
+      expect((open.mock.calls[0][1] as any).data.end).toEqual({ error: '太多班' });
+
+      open.mockClear();
+      coursesServiceMock.deactivatePreview.mockImplementation(() => fail('課程已經停用了'));
+      page()['toggleCourseActive'](course('c1'));
+      expect(open).not.toHaveBeenCalled();
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ detail: '課程已經停用了' }));
+      coursesServiceMock.deactivatePreview
+        .mockReset()
+        .mockReturnValue(of({ data: { openClasses: [], classes: [], elsewhereMeals: [] } }));
     });
 
     it('⋯ 啟用課程：不開對話框，直接打 isActive: true', () => {
       const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+      const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
       coursesServiceMock.update.mockClear();
       page()['toggleCourseActive'](course('c2', { isActive: false }));
       expect(open).not.toHaveBeenCalled();
       expect((coursesServiceMock.update.mock.calls as unknown[][]).map((c) => c[1])).toEqual([
         { isActive: true },
       ]);
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '已啟用「c2」。班的結束日與狀態沒有變' }),
+      );
     });
 
     it('D13 已結束的班 ⋯ 只有班級詳情、課堂管理', () => {
@@ -2314,7 +2340,7 @@ describe('CoursesPage', () => {
       ).toEqual(['班級詳情', '課堂管理']);
     });
 
-    it('E 選單 產生課堂不能按的原因：班停用＞沒有時段＞課程停用', () => {
+    it('E 選單 產生課堂不能按的原因：班停用＞沒有時段；課程停用照樣能排（#3463）', () => {
       const reason = (o: Record<string, unknown>) => {
         page()['openActionMenu'](new Event('click'), klass('a', 'c1', o), { toggle: vi.fn() });
         const item = page()['classActionMenuItems']()[3];
@@ -2323,7 +2349,28 @@ describe('CoursesPage', () => {
       expect(reason({})).toBeNull();
       expect(reason({ isActive: false })).toBe('班級沒有開班，不能產生');
       expect(reason({ scheduleCount: 0 })).toBe('還沒有上課時段，不能產生');
-      expect(reason({ courseIsActive: false })).toBe('課程已停用，不能產生');
+      expect(reason({ courseIsActive: false })).toBeNull();
+    });
+
+    it('E 選單 課程停用著：停用的班不能恢復開班、寫原因；開著的班照樣能停用（#3463）', () => {
+      const item = (o: Record<string, unknown>) => {
+        page()['openActionMenu'](new Event('click'), klass('a', 'c1', o), { toggle: vi.fn() });
+        return page()
+          ['classActionMenuItems']()
+          .find((i: any) => /恢復開班|停用班級/.test(i.label ?? ''));
+      };
+      expect(item({ isActive: false, courseIsActive: false })).toMatchObject({
+        label: '課程已停用，先啟用課程才能恢復開班',
+        disabled: true,
+      });
+      expect(item({ isActive: false, courseIsActive: true })).toMatchObject({
+        label: '恢復開班',
+        disabled: false,
+      });
+      expect(item({ isActive: true, courseIsActive: false })).toMatchObject({
+        label: '停用班級',
+        disabled: false,
+      });
     });
 
     it('F1a 新增課程：對話框拿到頂欄那一間（不是清單第一間）', () => {

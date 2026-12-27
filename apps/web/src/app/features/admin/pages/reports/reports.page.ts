@@ -35,7 +35,7 @@ import {
   type RevenueGroupBy,
 } from '@core/reports.service';
 import { CampusContextService } from '@core/campus-context.service';
-import { CoursesService, type Course } from '@core/courses.service';
+import { CoursesService, courseFilterLabel, type Course } from '@core/courses.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { AuthService } from '@core/auth.service';
 
@@ -137,7 +137,7 @@ export class ReportsPage implements OnInit {
 
   protected readonly courseOptions = computed(() => [
     { label: '全部課程', value: null },
-    ...this.courses().map((course) => ({ label: course.name, value: course.id })),
+    ...this.courses().map((course) => ({ label: courseFilterLabel(course), value: course.id })),
   ]);
 
   /** 分組是不是切在「月份」—— 月份那欄的標題與格式不一樣 */
@@ -227,7 +227,8 @@ export class ReportsPage implements OnInit {
 
   private loadCourses(): void {
     // 篩選用的選項，一次撈完不分頁；失敗就只是少一個下拉，不擋報表
-    this.coursesService.list({ isActive: true, pageSize: 200 }).subscribe({
+    // 停用的課程也列：底下的班可能還在上、帳還在（#3463）
+    this.coursesService.list({ pageSize: 0 }).subscribe({
       next: (res) => this.courses.set(res.data),
       error: () => this.courses.set([]),
     });

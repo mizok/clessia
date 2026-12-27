@@ -26,6 +26,33 @@ export function restBackedClassWritePool(client: SupabaseLike) {
   const query = async (sql: string, params: unknown[] = []): Promise<{ rows: unknown[] }> => {
     if (/^\s*(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [] };
 
+    // 按住課程（#3463，`course-hold.ts`、`class-batch-active.ts`）：班 → 課程 → 課程狀態
+    if (sql.includes('from public.courses')) {
+      const [orgId, target] = params as [string, string | string[]];
+      let ids = [target].flat();
+      if (sql.includes('select course_id from public.classes')) {
+        const classes = await settle(
+          from('classes')['select']!('course_id, is_active')['eq']!('org_id', orgId)['in']!(
+            'id',
+            ids,
+          ),
+        );
+        ids = classes
+          .filter((r) => !sql.includes('not is_active') || !r['is_active'])
+          .map((r) => r['course_id'] as string);
+      }
+      const rows = await settle(
+        from('courses')['select']!('id, is_active')['eq']!('org_id', orgId)['in']!('id', ids),
+      );
+      return { rows };
+    }
+    if (sql.includes('select is_active, end_date::text')) {
+      const [orgId, id] = params as [string, string];
+      const rows = await settle(
+        from('classes')['select']!('is_active, end_date')['eq']!('org_id', orgId)['eq']!('id', id),
+      );
+      return { rows };
+    }
     if (sql.includes('select id, campus_id from public.classes')) {
       const [orgId, ids] = params as [string, string[]];
       const rows = await settle(
