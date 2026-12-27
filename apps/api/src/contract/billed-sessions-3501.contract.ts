@@ -152,10 +152,10 @@ run('開帳時記下堂數與時間（#3501）', () => {
     );
   const preview = async (classId: string, from: string) => {
     const res = await post('/api/enrollments/proration-preview', {
-      billingPeriodId: fx.period,
+      billingMode: 'period',
+      feeTemplateId: fx.term,
       effectiveFrom: from,
       classId,
-      agreedAmount: 15000,
     });
     return { amount: res.body['amount'], note: res.body['note'] };
   };

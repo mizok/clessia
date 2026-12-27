@@ -13,7 +13,13 @@
  */
 
 import { billedSessionsOf, type BillableCounts } from './period-sessions';
-import { prorate, type ClassDays, type DateRange, type ProrationBasis } from './proration';
+import {
+  notOpenYet,
+  prorate,
+  type ClassDays,
+  type DateRange,
+  type ProrationBasis,
+} from './proration';
 
 export interface TuitionCandidate {
   enrollmentId: string;
@@ -80,6 +86,8 @@ export function planTuitionItems(
     // R26（擁有者 12-25）：整個月（期繳是整期）都在班級結束日之後 → 不開，免收生也一樣。
     // 報名本身可能還是 active（班結束了沒人去退），只看報名的話會一直開下去
     if (candidate.classEndDate !== null && candidate.classEndDate < period.start) continue;
+    // 開課前先收的新生（#3529）：第一張已經開在開課那期，之前的期都不開，免收生也一樣
+    if (notOpenYet(candidate.classDays, period)) continue;
     if (candidate.waivedNote !== null) {
       // 這期完全沒讀（同 prorate 的 from > to）就不開
       const from = candidate.effectiveFrom > period.start ? candidate.effectiveFrom : period.start;

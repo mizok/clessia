@@ -2,7 +2,10 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { changeBilling } from '../lib/change-billing';
+import { classDays } from '../lib/class-days';
 import { applyClassEnd } from '../lib/class-end';
+import { approveEnrollmentRequest } from '../lib/enrollment-approve';
 import { directEnrollWithFirstInvoice } from '../lib/enrollment-first-invoice';
 import { PERMISSIONS } from '../lib/permissions';
 import { withTx } from '../lib/pg-tx';
@@ -172,11 +175,11 @@ run('按天折算看班的起訖日（#3501）', () => {
     const { from, to } = row!;
     const run = await batch();
     const preview = await send('POST', '/api/enrollments/proration-preview', {
-      billingPeriodId: fx.period,
+      billingMode: 'period',
+      feeTemplateId: fx.term,
       effectiveFrom: from,
       ...(to ? { effectiveTo: to } : {}),
       classId: reading.classId,
-      agreedAmount: 3000,
     });
     ctx.child = reading.studentId;
     const renewal = await send('GET', `/api/me/renewal-preview?childId=${reading.studentId}`);
@@ -365,13 +368,7 @@ run('按天折算看班的起訖日（#3501）', () => {
       d('02-28'),
     ]);
     try {
-      const feb = await send('POST', '/api/enrollments/proration-preview', {
-        billingPeriodId: fx.period,
-        effectiveFrom: FROM,
-        classId,
-        agreedAmount: 3000,
-      });
-      expect(feb.body['amount']).toBe(2036);
+      expect(await batch()).toBe(2036);
     } finally {
       await q('update billing_periods set start_date = $2, end_date = $3 where id = $1', [
         fx.period,
@@ -403,6 +400,323 @@ run('按天折算看班的起訖日（#3501）', () => {
     } finally {
       await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     }
+  });
+
+  /** 開課前先收新生（#3529）：1/20 報名、第一堂 2/10，每堂週三 */
+  describe('報名早於開課：第一張算在開課那期', () => {
+    const more = { feb: '', monthly: '' };
+    beforeAll(async () => {
+      more.feb = await one(
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+         values ($1, $2, '二月', $3, $4)`,
+        [ctx.orgId, fx.calendar, d('02-01'), d('02-28')],
+      );
+      more.monthly = await one(
+        "insert into fee_templates (org_id, name, billing_mode, amount) values ($1, '月繳', 'monthly', 3000)",
+        [ctx.orgId],
+      );
+    });
+    afterAll(async () => {
+      await clear();
+      await q('delete from billing_periods where id = $1', [more.feb]);
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    });
+    beforeEach(() =>
+      q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]),
+    );
+
+    type Mode = 'monthly' | 'period';
+    const FEES = { monthly: () => more.monthly, period: () => fx.term };
+    /** 開課日沒填時，1/13 停掉的那堂不算第一堂 */
+    const newClass = async (start: string | null, days = ['02-10', '02-17', '02-24']) => {
+      const id = await klass(start ? { start: d(start) } : {});
+      await q('delete from sessions where class_id = $1', [id]);
+      const rows = [
+        ...(days.length ? [['01-13', 'cancelled']] : []),
+        ...days.map((x) => [x, 'scheduled']),
+      ];
+      for (const [day, status] of rows) {
+        await q(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+           values ($1, $2, $3, '18:00', '20:00', $4, 'unassigned')`,
+          [ctx.orgId, id, d(day!), status],
+        );
+      }
+      return id;
+    };
+    const enroll = async (
+      classId: string,
+      mode: Mode,
+      extra: { agreedAmount?: number; adjustmentNote?: string } = {},
+    ) => {
+      const done = await directEnrollWithFirstInvoice(pool!, {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        studentId: await student(),
+        classId,
+        scope: null,
+        billingMode: mode,
+        feeTemplateId: FEES[mode](),
+        agreedAmount: extra.agreedAmount ?? null,
+        adjustmentNote: extra.adjustmentNote ?? null,
+        effectiveFrom: d('01-20'),
+        effectiveTo: null,
+        amount: null,
+        amountNote: null,
+        issuedAt: d('01-20'),
+        dueDate: null,
+        sessionCount: null,
+        notes: null,
+        canSetPrice: true,
+      });
+      if (done.status !== 'done') throw new Error(done.status);
+      return done;
+    };
+    /** 這班開出來的學費：哪一期（月）、多少 */
+    const billed = (classId: string) =>
+      q<{ when: string; amount: number }>(
+        `select coalesce(p.name, ii.period_month::text) as when, ii.amount::int as amount
+           from invoice_items ii
+           join invoices i on i.id = ii.invoice_id and i.voided_at is null
+           join enrollments e on e.id = ii.enrollment_id
+           left join billing_periods p on p.id = ii.billing_period_id
+          where e.class_id = $1 order by 1`,
+        [classId],
+      );
+    const FEB = { monthly: d('02-01'), period: '二月' };
+    const RUNS = (mode: Mode) =>
+      mode === 'period'
+        ? [{ billingPeriodId: fx.period }, { billingPeriodId: more.feb }]
+        : [{ periodMonth: d('01') }, { periodMonth: d('02') }];
+    /** 整批開帳預覽，先一月、再二月 */
+    const runs = async (mode: Mode) => {
+      const totals: Array<{ students: number; amount: number }> = [];
+      // 月繳還沒到那個月不能開：把時鐘撥到二月
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${d('02-15')}T04:00:00Z`) });
+      try {
+        for (const body of RUNS(mode)) {
+          const res = await send('POST', '/api/billing-runs/preview', body);
+          expect(res.status, JSON.stringify(res.body)).toBe(200);
+          totals.push({
+            students: res.body['tuitionEnrollments'] as number,
+            amount: res.body['tuitionTotal'] as number,
+          });
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+      return totals;
+    };
+    const NONE = { students: 0, amount: 0 };
+
+    /** 四種「2/10 才開課」 */
+    const OPENINGS = {
+      '開課日填 2/10': () => newClass('02-10'),
+      '開課日沒填、第一堂 2/10': () => newClass(null),
+      '開課日填 1/30、第一堂 2/10': () => newClass('01-30'),
+      '開課日沒填、課還沒產生、固定課表 2/10 起': async () => {
+        const id = await newClass(null, []);
+        for (const weekday of [2, 4]) {
+          await q(
+            `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+             values ($1, $2, '18:00', '20:00', $3)`,
+            [id, weekday, d('02-10')],
+          );
+        }
+        return id;
+      },
+    };
+    const CASES = (['days', 'sessions'] as const).flatMap((basis) =>
+      (Object.keys(OPENINGS) as Array<keyof typeof OPENINGS>).flatMap((opening) =>
+        (['period', 'monthly'] as const).map((mode) => [basis, opening, mode] as const),
+      ),
+    );
+
+    it.each(CASES)(
+      '折算 %s、%s、%s：第一張二月 3,000，一月二月都不再開；沒開過第一張的也只有二月 3,000',
+      async (basis, opening, mode) => {
+        await q('update organizations set proration_basis = $2 where id = $1', [ctx.orgId, basis]);
+        const classId = await OPENINGS[opening]();
+        const preview = await send('POST', '/api/enrollments/proration-preview', {
+          billingMode: mode,
+          effectiveFrom: d('01-20'),
+          classId,
+          feeTemplateId: FEES[mode](),
+        });
+        expect(preview.body).toEqual({
+          fullAmount: 3000,
+          amount: 3000,
+          note: null,
+          periodLabel: mode === 'monthly' ? '2 月' : '二月',
+          opensOn: d('02-10'),
+        });
+        await enroll(classId, mode);
+        expect(await billed(classId)).toEqual([{ when: FEB[mode], amount: 3000 }]);
+        await q("update enrollments set status = 'active' where class_id = $1", [classId]);
+        expect(await runs(mode)).toEqual([NONE, NONE]);
+
+        await q('delete from invoices where org_id = $1', [ctx.orgId]);
+        expect(await runs(mode)).toEqual([NONE, { students: 1, amount: 3000 }]);
+      },
+    );
+
+    const opening = async (...classIds: string[]) => {
+      const days = await classDays(pool!, { orgId: ctx.orgId, classIds });
+      return classIds.map((id) => days.get(id)?.opensOn);
+    };
+    it('一次查多班；第一堂取消，開課日往後移到下一堂；已開課很久的班取消後面的不變', async () => {
+      const soon = await newClass('02-01');
+      const old = await newClass('01-06', ['01-06', '02-10', '02-17']);
+      const none = await newClass(null, []);
+      expect(await opening(soon, old, none)).toEqual([d('02-10'), d('01-06'), null]);
+      await q(
+        "update sessions set status = 'cancelled' where class_id = any($1::uuid[]) and session_date = $2",
+        [[soon, old], d('02-10')],
+      );
+      expect(await opening(soon, old, none)).toEqual([d('02-17'), d('01-06'), null]);
+    });
+
+    it('第一堂 1/27 調到 2/3：照原本那天歸期，開課日是 1/27', async () => {
+      const classId = await newClass(null, ['02-03', '02-10']);
+      await q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+         select org_id, id, 'reschedule', 'single', $2 from sessions where class_id = $1 and session_date = $3`,
+        [classId, d('01-27'), d('02-03')],
+      );
+      expect(await opening(classId)).toEqual([d('01-27')]);
+    });
+
+    it('開課那期還沒建：擋下，報名與帳單都沒寫；不往後面的期挑', async () => {
+      const classId = await newClass('03-10', ['03-10']);
+      await one(
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date) values ($1, $2, '四月', $3, $4)`,
+        [ctx.orgId, fx.calendar, d('04-01'), d('04-30')],
+      );
+      try {
+        const res = await send('POST', '/api/enrollments', {
+          classId,
+          studentId: await student(),
+          billingMode: 'period',
+          feeTemplateId: fx.term,
+          effectiveFrom: d('01-20'),
+          firstInvoice: {},
+        });
+        expect(res).toEqual({
+          status: 409,
+          body: {
+            code: 'NO_BILLING_PERIOD',
+            error: '這班 3/10 開課，「單月」還沒有包含 3/10 的收費期間。請先建立，再報名',
+          },
+        });
+        expect(await q('select id from enrollments where class_id = $1', [classId])).toEqual([]);
+        expect(await q('select id from invoices where org_id = $1', [ctx.orgId])).toEqual([]);
+      } finally {
+        await q("delete from billing_periods where org_id = $1 and name = '四月'", [ctx.orgId]);
+      }
+    });
+
+    it.each(['period', 'monthly'] as const)(
+      '批次報名、核准申請，%s：一樣是二月 3,000',
+      async (mode) => {
+        const classId = await newClass(null);
+        const many = await send('POST', '/api/enrollments/batch', {
+          classId,
+          studentIds: [await student(), await student()],
+          effectiveFrom: d('01-20'),
+          billingMode: mode,
+          feeTemplateId: FEES[mode](),
+        });
+        expect(many.status, JSON.stringify(many.body)).toBe(200);
+        const requestId = await one(
+          `insert into enrollment_requests (org_id, student_id, class_id, status, requested_by)
+         values ($1, $2, $3, 'pending', $4)`,
+          [ctx.orgId, await student(), classId, ctx.userId],
+        );
+        const approved = await approveEnrollmentRequest(pool!, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          requestId,
+          scope: null,
+          billingMode: mode,
+          feeTemplateId: FEES[mode](),
+          agreedAmount: null,
+          adjustmentNote: null,
+          effectiveFrom: d('01-20'),
+          amount: null,
+          amountNote: null,
+          issuedAt: d('01-20'),
+          dueDate: null,
+          sessionCount: null,
+          canSetPrice: true,
+        });
+        expect(approved).toMatchObject({ status: 'done', amount: 3000 });
+        expect(await billed(classId)).toEqual(
+          Array.from({ length: 3 }, () => ({ when: FEB[mode], amount: 3000 })),
+        );
+        await q('delete from enrollment_requests where org_id = $1', [ctx.orgId]);
+      },
+    );
+
+    it('待繳費改計費方式：月繳換期繳、再換回來，重開的都在二月', async () => {
+      const classId = await newClass(null);
+      const { enrollmentId } = await enroll(classId, 'monthly');
+      for (const mode of ['period', 'monthly'] as const) {
+        const input = {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          enrollmentId,
+          today: d('01-20'),
+          billingMode: mode,
+          feeTemplateId: FEES[mode](),
+          agreedAmount: null,
+          adjustmentNote: null,
+          sessionCount: null,
+        };
+        const plan = await changeBilling(pool!, input);
+        if (!plan.ok) throw new Error(JSON.stringify(plan.reason));
+        const res = await changeBilling(pool!, input, plan.plan);
+        expect(res).toMatchObject({ ok: true });
+        expect(await billed(classId)).toEqual([{ when: FEB[mode], amount: 3000 }]);
+      }
+    });
+
+    it.each(['02-10', null])(
+      '免收生（開課日 %s）：0 元單開在二月，一月不再開一張 0 元',
+      async (start) => {
+        const classId = await newClass(start);
+        await enroll(classId, 'period', { agreedAmount: 0, adjustmentNote: '員工子女' });
+        expect(await billed(classId)).toEqual([{ when: '二月', amount: 0 }]);
+        expect(await runs('period')).toEqual([NONE, NONE]);
+      },
+    );
+
+    it('開課前就退班：一堂都沒上，整筆不用付', async () => {
+      const classId = await newClass(null);
+      const { enrollmentId } = await enroll(classId, 'period');
+      await q("update enrollments set status = 'active' where id = $1", [enrollmentId]);
+      const done = await planSettlement(pool!, {
+        orgId: ctx.orgId,
+        enrollmentId,
+        today: d('01-25'),
+        now: '23:00',
+        lastDay: d('01-25'),
+      });
+      if (!done.ok) throw new Error(done.reason);
+      expect(done.plan.open.map((i) => i.usedAmount)).toEqual([0]);
+    });
+
+    it('開課日沒填、一堂都沒排：照現況，從報名那天算（一月 12÷31＝1,161）', async () => {
+      const classId = await newClass(null, []);
+      await enroll(classId, 'period');
+      expect(await billed(classId)).toEqual([{ when: '一月', amount: 1161 }]);
+      await q("update enrollments set status = 'active' where class_id = $1", [classId]);
+      expect(await runs('period')).toEqual([NONE, { students: 1, amount: 3000 }]);
+    });
+
+    it('開課日沒填、第一堂在這期裡：分母照舊是整期，不從第一堂算起（1/15 加入＝17÷31）', async () => {
+      const classId = await newClass(null, ['01-20', '01-27']);
+      expect(await everywhere(await read(classId, d('01-15')))).toEqual(all(1645));
+    });
   });
 
   describe('退班結算：天數照開帳當時的班', () => {

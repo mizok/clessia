@@ -5,6 +5,9 @@
  * 沒取消課的（原本沒設、補填結束日）本來就排到那天，不算收班。跟按堂同一個道理：收班取消的堂留在分母。
  * `closed`＝收掉又重開、中間停的那段（收班隔天～重開前一天），不收（擁有者 12-26）。`planned`＝那段裡沒有一次收班取消過課，
  * 本來就排到那天：結束日所在的那一期照原價（計畫席 12-27），怎麼算見 `prorateByDays`。
+ *
+ * `opensOn`＝開課日（#3529）：班開始日與最早一堂沒取消的課取晚的，一堂都還沒產生的看固定課表最早的生效日。
+ * 哪些堂算、算哪一天，同 `periodSessions`：調過的照原本那天、停課已補的算、純加課與補課不算。
  */
 import type { Queryable } from './identity-sql';
 import { CLASS_END_RUN_ID_SQL } from './period-sessions';
@@ -19,7 +22,22 @@ export async function classDays(
     `select c.id, c.start_date::text as start, c.end_date::text as end,
             (case when c.end_date is null or runs.open then null
                   else greatest(c.end_date, runs.latest) end)::text as original_end,
-            coalesce(gaps.closed, '[]'::json) as closed
+            coalesce(gaps.closed, '[]'::json) as closed,
+            greatest(c.start_date, coalesce(
+              (select min(coalesce(
+                        (select sc.original_session_date from public.schedule_changes sc
+                          where sc.session_id = s.id and sc.change_type = 'reschedule'
+                            and sc.original_session_date is not null
+                          order by sc.created_at, sc.id limit 1), s.session_date))
+                 from public.sessions s
+                where s.class_id = c.id and s.makeup_for_session_id is null
+                  and (s.status <> 'cancelled'
+                       or exists (select 1 from public.sessions m
+                                   where m.makeup_for_session_id = s.id and m.status <> 'cancelled'))
+                  and not exists (select 1 from public.schedule_changes sc
+                                   where sc.session_id = s.id and sc.change_type = 'creation')),
+              (select min(slot.effective_from) from public.schedules slot
+                where slot.class_id = c.id)))::text as opens_on
        from public.classes c
        cross join lateral (
          -- 收兩次再重開的會重疊，先合併才不會扣兩次
@@ -51,10 +69,17 @@ export async function classDays(
         end: string | null;
         original_end: string | null;
         closed: ClassDays['closed'];
+        opens_on: string | null;
       }>
     ).map((r) => [
       r.id,
-      { start: r.start, end: r.end, originalEnd: r.original_end, closed: r.closed },
+      {
+        start: r.start,
+        end: r.end,
+        originalEnd: r.original_end,
+        closed: r.closed,
+        opensOn: r.opens_on,
+      },
     ]),
   );
 }

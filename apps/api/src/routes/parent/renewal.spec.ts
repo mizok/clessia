@@ -332,7 +332,13 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
       enrollments: [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })],
       classes: CLASSES,
       classDays: {
-        stay: { start: null, end: '2027-04-30', originalEnd: '2027-04-30', closed: [] },
+        stay: {
+          start: null,
+          end: '2027-04-30',
+          originalEnd: '2027-04-30',
+          closed: [],
+          opensOn: null,
+        },
       },
     };
     const ok = await request(fakeChildDb(fixture));

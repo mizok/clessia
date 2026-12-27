@@ -243,16 +243,15 @@ export interface CreateEnrollmentResponse {
   invoice: FirstInvoiceResult;
 }
 
+/** 第一張帳單的試算；算在哪一期由伺服器決定（開課前先收的新生算在開課那期，#3529） */
 export interface ProrationPreviewInput {
-  /** 月繳給 `2026-03`；期繳給 `billingPeriodId`。**二擇一** */
-  periodMonth?: string;
-  billingPeriodId?: string;
+  /** 堂數制不折算，不用試算 */
+  billingMode: 'monthly' | 'period';
   effectiveFrom: string;
   effectiveTo?: string | null;
-  /** 哪一班 —— 機構按堂折算（預設）時照這班的課表算（#2961）；沒給只能按天 */
-  classId?: string;
-  /** 兩者擇一，`agreedAmount` 優先（議價是常態，價目表只是定價） */
-  feeTemplateId?: string;
+  classId: string;
+  feeTemplateId: string;
+  /** 談定金額；給了就蓋過方案的定價 */
   agreedAmount?: number;
 }
 
@@ -266,8 +265,10 @@ export interface ProrationPreview {
    * 而規則 2 說金額永遠可以人工覆寫。整期都在讀時是 `null`（沒有東西要解釋）。
    */
   note: string | null;
-  periodStart: string;
-  periodEnd: string;
+  /** 算在哪一期：月繳「2 月」、期繳是期的名稱 */
+  periodLabel: string;
+  /** 報名比開課早時的開課日；其餘 null */
+  opensOn: string | null;
 }
 
 export interface CopyFromClassInput extends BatchPlan {
@@ -511,8 +512,8 @@ export class EnrollmentsService {
   }
 
   /**
-   * 期中插班的比例試算（不寫入）。**算法跟月結批次共用同一份**，
-   * 所以畫面上的預覽跟隔天出來的帳單對得起來。
+   * 第一張帳單的試算（不寫入），跟真的開單走同一支。要用的期還沒建回 409 `NO_BILLING_PERIOD`，
+   * 句子寫好要建哪一期。
    */
   prorationPreview(input: ProrationPreviewInput): Observable<ProrationPreview> {
     return this.http.post<ProrationPreview>(`${this.base}/proration-preview`, input);

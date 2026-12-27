@@ -33,6 +33,16 @@ export interface ClassDays {
   readonly originalEnd: string | null;
   /** 收掉又重開、中間停的那幾段，不收、不重疊。`planned`＝本來就排到那天，不是臨時收掉 */
   readonly closed: readonly (DateRange & { readonly planned: boolean })[];
+  /**
+   * 開課日：班開始日與第一堂取晚的，都沒有＝null（#3529）。只拿來挑第一張帳單歸哪一期、判斷這期開不開，
+   * 分母不看它
+   */
+  readonly opensOn: string | null;
+}
+
+/** 整期都在開課日以前：不開（跟 R26「整期都在班結束日之後不開」對稱） */
+export function notOpenYet(cls: ClassDays | null, period: DateRange): boolean {
+  return !!cls?.opensOn && cls.opensOn > period.end;
 }
 
 /**
@@ -136,6 +146,7 @@ export function prorate(
   /** 班的起訖，按天（與退回按天）用。沒有班的才給 null */
   cls: ClassDays | null,
 ): { amount: number; note: string | null } {
+  if (notOpenYet(cls, period)) return { amount: 0, note: null };
   if (basis === 'days') return prorateByDays(fullAmount, period, active, cls);
 
   if (!sessions || sessions.total === 0) {

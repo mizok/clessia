@@ -177,6 +177,7 @@ describe('prorate', () => {
         end: null,
         originalEnd: null,
         closed: [],
+        opensOn: null,
         ...cls,
       });
     const d = (n: number) => `2027-01-${String(n).padStart(2, '0')}`;
@@ -205,6 +206,8 @@ describe('prorate', () => {
         null,
         3000,
       ],
+      ['整期都在開課日以前（#3529）', { opensOn: '2027-02-01' }, undefined, null, 0],
+      ['開課日在這期裡：分母照舊', { opensOn: d(31) }, undefined, null, 3000],
       ['收班之後才加入', { end: d(15), originalEnd: d(30) }, d(16), null, 0],
       [
         '這期全在停的那段裡',
@@ -237,6 +240,7 @@ describe('prorate', () => {
             end: d(30),
             originalEnd: d(30),
             closed: [],
+            opensOn: null,
           },
         ),
       ).toEqual({

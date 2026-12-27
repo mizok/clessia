@@ -5,7 +5,7 @@ import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
-import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
+import { DbUuidSchema } from '../lib/validation';
 import {
   checkEnrollmentPreconditions,
   endedError,
@@ -15,6 +15,9 @@ import {
 import {
   batchEnrollWithFirstInvoices,
   directEnrollWithFirstInvoice,
+  noBillingPeriodMessage,
+  priceFirstItem,
+  type NoBillingPeriod,
 } from '../lib/enrollment-first-invoice';
 import { hasPermission } from '../lib/permissions';
 import { afterActivated } from '../lib/after-activated';
@@ -32,9 +35,6 @@ import {
   sortColumn,
   studentNamePattern,
 } from './enrollments/list-query';
-import { classDays } from '../lib/class-days';
-import { monthRange, prorate, type ClassDays, type ProrationBasis } from '../lib/proration';
-import { billableCounts, billableSessions, type BillableCounts } from '../lib/period-sessions';
 import {
   applyCampusFilter,
   filtersCampus,
@@ -457,22 +457,26 @@ const ScheduleConflictErrorSchema = ErrorSchema.extend({
   warnings: z.array(ScheduleConflictWarningSchema).optional(),
 });
 
+/** 期還沒建 → 回應：寫得出要建哪個期制、包含哪天的期；建期要財務權限 */
+export function noBillingPeriodError(c: Context<AppEnv>, r: NoBillingPeriod) {
+  const canOpen = hasPermission(c.get('permissions') ?? [], 'manage_finance');
+  return c.json({ error: noBillingPeriodMessage(r, canOpen), code: 'NO_BILLING_PERIOD' }, 409);
+}
+
 /** 批次／複製名單的方案不符（整批沒寫）→ 回應。文案說得出下一步 */
 export function batchPlanError(
   c: Context<AppEnv>,
-  status: 'invalid-fee-template' | 'no-billing-period' | 'zero-amount-note-required',
+  outcome:
+    NoBillingPeriod | { readonly status: 'invalid-fee-template' | 'zero-amount-note-required' },
 ) {
-  switch (status) {
+  switch (outcome.status) {
     case 'invalid-fee-template':
       return c.json(
         { error: '費用方案不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
         400,
       );
     case 'no-billing-period':
-      return c.json(
-        { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
-        409,
-      );
+      return noBillingPeriodError(c, outcome);
     case 'zero-amount-note-required':
       // 0 元要寫原因，批次沒有原因欄（個別議價事後走帳單調整）
       return c.json(
@@ -894,10 +898,7 @@ app.openapi(
       case 'already-enrolled':
         return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
-        return c.json(
-          { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
-          409,
-        );
+        return noBillingPeriodError(c, r);
       case 'invalid-fee-template':
         return c.json(
           { error: '費用方案不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
@@ -1108,10 +1109,6 @@ const BILLING_CHANGE_ERROR: Record<BillingChangeError, { status: 400 | 404 | 409
     'not-found': { status: 404, error: '找不到這筆報名' },
     closed: { status: 409, error: '這筆報名已經退班或作廢，不能改計費方式' },
     'invalid-fee-template': { status: 400, error: '這個方案不能用，請重新選一個' },
-    'no-billing-period': {
-      status: 400,
-      error: '這個方案沒有涵蓋報名開始日的繳費期間，請先到繳費期間新增',
-    },
     'session-count-required': { status: 400, error: '請填買幾堂' },
     'note-required': { status: 400, error: '金額跟定價不同，或算出來是 0 元，請寫原因' },
     'many-invoices': {
@@ -1178,6 +1175,11 @@ async function runBillingChange(
       expected,
     );
     if (!result.ok) {
+      if (typeof result.reason === 'object') {
+        // 走到這裡已經有財務權限
+        const error = noBillingPeriodMessage(result.reason, true, '再存一次');
+        return { status: 409, body: { error, code: result.reason.status } } as const;
+      }
       const { status, error } = BILLING_CHANGE_ERROR[result.reason];
       return { status, body: { error, code: result.reason } } as const;
     }
@@ -2065,38 +2067,18 @@ app.openapi(
 
 // POST /api/enrollments/proration-preview
 //
-// 期中插班／退班的比例試算。**金額一律由伺服器算**（計畫席 2026-09-03 裁定）——
-// 前端各算一次的話，哪一天兩邊不一樣沒有人會知道，而不一樣的是錢。
-// 跟營收報表同一條鐵律：**數字只有一個來源**。
-//
-// 這支**不寫任何東西**，也不要求報名已經存在 —— 行政在建立報名的當下就要看到
-// 「這個月只讀半個月，第一張帳單是多少」。
-//
-// 算法本身跟月結批次共用 `lib/proration.ts` 的 `prorate`（依機構折算依據分派）：試算跟真的開帳
-// 用不同實作的話，畫面上的預覽跟隔天出來的帳單會對不起來。
+// 第一張帳單的試算，不寫任何東西，也不要求報名已經存在。算在哪個月（哪一期）、收多少，都跟真的開單走
+// 同一支 `priceFirstItem`：畫面自己挑期的話，開課前先收的新生會試算到還沒開課的那期（#3529）。
 const ProrationPreviewSchema = z
   .object({
-    /**
-     * 月繳：`2026-03`。**跟 `billingPeriodId` 二擇一。**
-     *
-     * 第一版只吃 `billingPeriodId`，於是**月繳生根本叫不動這支** —— 而月繳是最常見、
-     * 也最需要期中試算的族群（`billing_periods` 是期繳專用的表）。
-     * 二擇一的形狀跟 `POST /api/billing-runs` 對齊：同一個概念在兩支端點上
-     * 長不一樣的話，呼叫端遲早會把其中一支用錯。
-     */
-    periodMonth: YearMonthSchema.optional(),
-    billingPeriodId: DbUuidSchema.optional(),
+    /** 堂數制不折算，不用試算 */
+    billingMode: z.enum(['monthly', 'period']),
     effectiveFrom: z.string().date(),
     effectiveTo: z.string().date().nullable().optional(),
-    /** 按堂折算（#2961）要知道是哪一班的課表；不給就只能按天（試算會跟開帳對不上，前端一律帶） */
-    classId: DbUuidSchema.optional(),
-    // 兩者擇一；**agreedAmount 優先**，跟月結批次同一個優先序
-    //（議價是常態，價目表只是定價 —— billing-rules 規則 2）
-    feeTemplateId: DbUuidSchema.optional(),
+    classId: DbUuidSchema,
+    feeTemplateId: DbUuidSchema,
+    /** 談定金額；給了就蓋過方案的定價（billing-rules 規則 2） */
     agreedAmount: z.number().int().min(0).optional(),
-  })
-  .refine((v) => Boolean(v.periodMonth) !== Boolean(v.billingPeriodId), {
-    message: 'periodMonth 與 billingPeriodId 二擇一',
   })
   .openapi('ProrationPreview');
 
@@ -2111,8 +2093,10 @@ const ProrationPreviewResultSchema = z
      * 而規則 2 說金額永遠可以人工覆寫。整期都在讀時是 null（沒有東西要解釋）。
      */
     note: z.string().nullable(),
-    periodStart: z.string(),
-    periodEnd: z.string(),
+    /** 算在哪一期：月繳「2 月」、期繳是期的名稱 */
+    periodLabel: z.string(),
+    /** 報名比開課早時的開課日；其餘 null */
+    opensOn: z.string().nullable(),
   })
   .openapi('ProrationPreviewResult');
 
@@ -2121,115 +2105,40 @@ app.openapi(
     method: 'post',
     path: '/proration-preview',
     tags: ['Enrollments'],
-    summary: '期中插班／退班的比例試算（不寫入）',
+    summary: '第一張帳單的試算（不寫入）',
     request: { body: { content: { 'application/json': { schema: ProrationPreviewSchema } } } },
     responses: {
       200: {
         content: { 'application/json': { schema: ProrationPreviewResultSchema } },
         description: 'OK',
       },
-      400: { content: { 'application/json': { schema: ErrorSchema } }, description: '參數錯誤' },
-      404: {
+      400: { content: { 'application/json': { schema: ErrorSchema } }, description: '方案不能用' },
+      409: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '找不到計費期間或價目表',
+        description: 'NO_BILLING_PERIOD：要用的期還沒建',
       },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '讀取課表失敗',
+        description: '沒有資料庫連線',
       },
     },
   }),
   async (c) => {
-    const supabase = c.get('supabase');
-    const orgId = c.get('orgId');
     const body = c.req.valid('json');
-
-    if (body.agreedAmount === undefined && !body.feeTemplateId) {
-      return c.json({ error: '要有 agreedAmount 或 feeTemplateId 才算得出來' }, 400);
-    }
-
-    // 期間的來源二選一 —— 月繳走 monthRange（跟月結批次同一支，
-    // 兩邊各留一份的話「二月有幾天」遲早會在其中一份算錯，而且是錢）
-    let periodStart: string;
-    let periodEnd: string;
-
-    if (body.periodMonth) {
-      const range = monthRange(body.periodMonth);
-      periodStart = range.start;
-      periodEnd = range.end;
-    } else {
-      const { data: period } = await supabase
-        .from('billing_periods')
-        .select('start_date, end_date')
-        .eq('id', body.billingPeriodId as string)
-        .eq('org_id', orgId)
-        .maybeSingle();
-
-      if (!period) return c.json({ error: '找不到計費期間' }, 404);
-
-      periodStart = (period as { start_date: string }).start_date;
-      periodEnd = (period as { end_date: string }).end_date;
-    }
-
-    let fullAmount = body.agreedAmount ?? 0;
-    if (body.agreedAmount === undefined && body.feeTemplateId) {
-      const { data: template } = await supabase
-        .from('fee_templates')
-        .select('amount')
-        .eq('id', body.feeTemplateId)
-        .eq('org_id', orgId)
-        .maybeSingle();
-
-      if (!template) return c.json({ error: '找不到價目表' }, 404);
-      fullAmount = Number((template as { amount?: number }).amount ?? 0);
-    }
-
-    const { data: org } = await supabase
-      .from('organizations')
-      .select('proration_basis')
-      .eq('id', orgId)
-      .maybeSingle();
-    const basis: ProrationBasis =
-      (org as { proration_basis?: string } | null)?.proration_basis === 'days' || !body.classId
-        ? 'days'
-        : 'sessions';
-    // 這期的堂（#3480）：跟真的開首張帳單同一套
-    let sessions: BillableCounts | null = null;
-    let cls: ClassDays | null = null;
     const pool = getAuth(c).pool;
-    if (body.classId) {
-      if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-      cls = (await classDays(pool, { orgId, classIds: [body.classId] })).get(body.classId) ?? null;
-    }
-    if (basis === 'sessions' && pool) {
-      const classId = body.classId as string;
-      const period = { start: periodStart, end: periodEnd };
-      const billable = (await billableSessions(pool, { orgId, classIds: [classId], period })).get(
-        classId,
-      );
-      sessions = billableCounts(
-        billable,
-        {
-          effectiveFrom: body.effectiveFrom,
-          effectiveTo: body.effectiveTo ?? null,
-          lastDayUntil: null,
-          createdAt: new Date().toISOString(),
-          classEndDate: cls?.end ?? null,
-        },
-        period,
-      );
-    }
-
-    const { amount, note } = prorate(
-      basis,
-      fullAmount,
-      { start: periodStart, end: periodEnd },
-      { from: body.effectiveFrom, to: body.effectiveTo ?? null },
-      sessions,
-      cls,
+    if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const priced = await priceFirstItem(pool, {
+      ...body,
+      orgId: c.get('orgId'),
+      agreedAmount: body.agreedAmount ?? null,
+      effectiveTo: body.effectiveTo ?? null,
+    });
+    if (priced.status !== 'ok') return batchPlanError(c, priced);
+    const { fullAmount, amount, note, opensOn } = priced;
+    return c.json(
+      { fullAmount, amount, note, opensOn, periodLabel: priced.periodLabel ?? '' },
+      200,
     );
-
-    return c.json({ fullAmount, amount, note, periodStart, periodEnd }, 200);
   },
 );
 
@@ -2362,7 +2271,7 @@ app.openapi(
       case 'invalid-fee-template':
       case 'no-billing-period':
       case 'zero-amount-note-required':
-        return batchPlanError(c, outcome.status);
+        return batchPlanError(c, outcome);
     }
 
     const enrolledBy = new Map(outcome.enrolled.map((r) => [r.studentId, r]));
@@ -2730,7 +2639,7 @@ app.openapi(
       case 'invalid-fee-template':
       case 'no-billing-period':
       case 'zero-amount-note-required':
-        return batchPlanError(c, outcome.status);
+        return batchPlanError(c, outcome);
     }
     // 跟 plan 之間有人搶先報進來的，ON CONFLICT 跳過 —— 算進 skipped
     const copiedIds = outcome.enrolled.map((r) => r.studentId);
