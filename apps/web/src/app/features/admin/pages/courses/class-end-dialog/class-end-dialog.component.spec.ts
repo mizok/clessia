@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { defer, of, Subject, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from '@core/auth.service';
@@ -329,6 +329,27 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(rows[1]).not.toContain('已繳');
     expect(text('end-many-paid')).toContain('2 筆報名有已繳的錢或剩堂，不會自動退');
     expect(text('end-many-meals')).toContain('取消 3 份 1/15（五）之後的餐');
+  });
+
+  // 按鈕只標 aria-disabled、按得下去，擋重複送出只靠 send() 開頭那句
+  it('送出還沒回來前再按：只送一次；失敗之後可以再送', () => {
+    for (const [data, method] of [
+      [base, 'end'],
+      [many, 'batchEnd'],
+    ] as const) {
+      TestBed.resetTestingModule();
+      const { submit, ...calls } = setup(data);
+      const pending = [new Subject<{ data: object }>(), new Subject<{ data: object }>()];
+      // 有人訂閱才會真的發出請求，所以數訂閱、不數方法被叫幾次
+      let sent = 0;
+      calls[method].mockReturnValue(defer(() => pending[sent++]!));
+      submit();
+      submit();
+      expect(sent).toBe(1);
+      pending[0]!.error({ error: { error: '有人正在處理' } });
+      submit();
+      expect(sent).toBe(2);
+    }
   });
 
   it('多班：送出全部班級 id，成功提示後關窗；失敗留在視窗寫原因', () => {
