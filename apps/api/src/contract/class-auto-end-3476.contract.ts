@@ -845,6 +845,15 @@ run('正常上到結束日自動結束（#3476）', () => {
     // 沒說要含的照舊只給在籍
     const plain = await call(`/api/enrollments?classId=${klass}&hasInvoice=false&status=active`);
     expect(plain.body['data']).toEqual([]);
+    // 只篩退班：結束前的狀態照樣帶著（報名進出靠它寫「到期結束」）
+    const left = await call(`/api/enrollments?classId=${klass}&status=withdrawal`);
+    const was = new Map(
+      (left.body['data'] as { id: string; statusBeforeClassEnd: string | null }[]).map((r) => [
+        r.id,
+        r.statusBeforeClassEnd,
+      ]),
+    );
+    expect([was.get(never), was.get(suspended)]).toEqual(['active', 'suspended']);
   });
 
   it('開帳後「沒設計費方式」的檢查：排程前後都報', async () => {
