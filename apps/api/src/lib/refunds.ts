@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
+import { writeProofInTx } from './refund-proof';
 import { checkRevoke, REVOKE_BLOCK_MESSAGE } from './refund-revoke';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
@@ -229,7 +230,8 @@ export async function planRefund(
       if (overpaid > 0) return 'overpaid-only';
       if (!enrollmentId) return 'pick-enrollment';
       const amount = request.amount;
-      if (amount === undefined || !Number.isInteger(amount) || amount <= 0) return 'amount-required';
+      if (amount === undefined || !Number.isInteger(amount) || amount <= 0)
+        return 'amount-required';
       const pack = await hasPack(db, invoiceId, enrollmentId);
       if (amount > (await classFeeLeft(db, { orgId, invoiceId, enrollmentId })))
         return 'amount-exceeds';
@@ -273,14 +275,21 @@ async function planSessions(
     const byId = new Map(sessions.map((s) => [s.id, s]));
     for (const id of picked) {
       const s = byId.get(id);
-      if (s?.waiver?.source === 'class_cancel' || s?.state === 'cancelled' || s?.state === 'class_ended')
+      if (
+        s?.waiver?.source === 'class_cancel' ||
+        s?.state === 'cancelled' ||
+        s?.state === 'class_ended'
+      )
         return 'session-class-cancel';
       if (!s || !pickable(s)) return 'session-not-pickable';
     }
     chosen = sessions.filter((s) => picked.has(s.id));
   }
   if (amount < chosen.length) return 'amount-too-small';
-  const shares = splitAmount(amount, chosen.map(() => 1));
+  const shares = splitAmount(
+    amount,
+    chosen.map(() => 1),
+  );
   const waivers: WaiverWrite[] = chosen.map((s, i) => ({
     sessionId: s.id,
     packId: null,
@@ -392,7 +401,10 @@ async function planPack(
     takes.push({ id: p.id, take });
   }
   // 金額照各包退的堂數拆，零頭放最後一包（計畫席 12-27）
-  const shares = splitAmount(amount, takes.map((t) => t.take));
+  const shares = splitAmount(
+    amount,
+    takes.map((t) => t.take),
+  );
   return {
     reason: 'sessions',
     enrollmentId,
@@ -502,6 +514,8 @@ export type CommitRefundResult =
   | {
       readonly status: 'done';
       readonly actionId: string;
+      /** 退到錢的那筆收款紀錄（印退費證明用）；只減帳單的是 null */
+      readonly paymentId: string | null;
       readonly plan: RefundPlan;
       /** 少收到付清（或 0 元）：同收款付清，報名轉正式、申請完成（#3434 二讀 1） */
       readonly activated: readonly ActivatedRow[];
@@ -643,9 +657,41 @@ export async function commitRefundInTx(
       JSON.stringify(plan.meals),
     ]);
   }
+  if (paymentId) {
+    let own: { label: string; value: number } | null = null;
+    if (plan.lowerItem) {
+      const { rows } = await db.query<{ note: string | null }>(
+        'select note from public.invoice_items where id = $1',
+        [plan.lowerItem.id],
+      );
+      own = {
+        label: `${rows[0]?.note ?? '雜項'}：${money(plan.lowerItem.amount)} 元`,
+        value: plan.lowerItem.amount,
+      };
+    } else if (plan.meals.length > 0) {
+      const dates = plan.meals
+        .map((m) => `${+m.date.slice(5, 7)}/${+m.date.slice(8, 10)}`)
+        .join('、');
+      own = {
+        label: `餐費 ${dates}（${plan.meals.length} 餐）：${money(plan.lowerBy)} 元`,
+        value: plan.lowerBy,
+      };
+    }
+    await writeProofInTx(db, {
+      orgId,
+      invoiceId,
+      actionId,
+      paymentId,
+      userId,
+      reason: plan.reason,
+      refund: plan.refund,
+      due: plan.total - plan.lowerBy,
+      own,
+    });
+  }
   // 少收到付清：沒有錢可收了，做收款付清時同樣的事（record-payment）——報名轉正式、申請完成、家長回報結案
   const paidOff = plan.lowerBy > 0 && plan.netPaid - plan.refund >= plan.total - plan.lowerBy;
-  if (!paidOff) return { status: 'done', actionId, plan, activated: [], completed: [] };
+  if (!paidOff) return { status: 'done', actionId, paymentId, plan, activated: [], completed: [] };
   const activated = await activatePendingOnInvoice(db, orgId, invoiceId, input.today);
   const completed = await completeRequestsOnInvoice(db, orgId, invoiceId);
   await db.query(
@@ -653,7 +699,7 @@ export async function commitRefundInTx(
       where invoice_id = $1 and org_id = $2 and status = 'pending'`,
     [invoiceId, orgId, userId],
   );
-  return { status: 'done', actionId, plan, activated, completed };
+  return { status: 'done', actionId, paymentId, plan, activated, completed };
 }
 
 export interface RefundOptions {
@@ -701,6 +747,10 @@ export interface RefundOptions {
     readonly block: string | null;
     /** 退的錢記在作廢的舊單上（重開搬過來的）：撤回只能選「給了，家長要再繳」 */
     readonly moneyOnVoided: boolean;
+    /** 退費證明號碼（退到錢的才有；撤回選「還沒給」後仍顯示「第 N 號，已撤回」，#3505） */
+    readonly receiptNo: number | null;
+    /** 補印用；撤回選「還沒給」收款紀錄刪了＝null（不能再印） */
+    readonly paymentId: string | null;
   }>;
 }
 
@@ -797,6 +847,7 @@ export async function refundOptions(
 
   const { rows: acts } = await db.query(
     `select id, reason::text as reason, amount, created_at::text as created_at, revoked_at::text as revoked_at,
+            receipt_no, payment_id,
             exists (select 1 from public.payment_records p
                      where p.id = ra.payment_id and p.invoice_id <> ra.invoice_id) as money_on_voided
        from public.refund_actions ra where org_id = $1::uuid and invoice_id = $2::uuid
@@ -811,6 +862,8 @@ export async function refundOptions(
     created_at: string;
     revoked_at: string | null;
     money_on_voided: boolean;
+    receipt_no: number | null;
+    payment_id: string | null;
   }>) {
     const checked = a.revoked_at
       ? { block: 'already-revoked' as const }
@@ -822,6 +875,8 @@ export async function refundOptions(
       createdAt: a.created_at,
       revokedAt: a.revoked_at,
       moneyOnVoided: a.money_on_voided,
+      receiptNo: a.receipt_no,
+      paymentId: a.payment_id,
       block:
         'block' in checked && checked.block !== 'already-revoked' && checked.block !== 'not-found'
           ? REVOKE_BLOCK_MESSAGE[checked.block]

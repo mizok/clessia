@@ -180,6 +180,13 @@ export async function revokeRefundInTx(
       where id = $1`,
     [actionId, input.userId, input.note, input.moneyReturned],
   );
+  // 錢沒給＝那張退費證明作廢：它印過的少收清掉記號，下次退費再列（#3505）
+  if (!input.moneyReturned && a.payment_id) {
+    await db.query(
+      'update public.invoice_items set proof_action_id = null where proof_action_id = $1',
+      [actionId],
+    );
+  }
   return { status: 'done' };
 }
 

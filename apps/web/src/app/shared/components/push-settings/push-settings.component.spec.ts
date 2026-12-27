@@ -190,6 +190,9 @@ describe('PushSettingsComponent', () => {
           { kind: 'invoice_due', enabled: true },
           { kind: 'enrollment_approved', enabled: true },
           { kind: 'enrollment_completed', enabled: false },
+          // R25（#3352）
+          { kind: 'payment_confirmed', enabled: true },
+          { kind: 'payment_dismissed', enabled: true },
           // #3362
           { kind: 'class_ending', enabled: true },
         ],
@@ -208,6 +211,8 @@ describe('PushSettingsComponent', () => {
         '帳單即將到期',
         '報名核准',
         '報名完成',
+        '轉帳已收到',
+        '轉帳沒有對到',
         '班級快結束',
       ]);
       expect(text(el)).not.toContain('站內通知');
