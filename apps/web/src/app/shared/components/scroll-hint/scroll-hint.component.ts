@@ -3,6 +3,7 @@ import {
   DestroyRef,
   afterNextRender,
   computed,
+  effect,
   inject,
   input,
   signal,
@@ -10,6 +11,8 @@ import {
 
 /** 離底不到這麼多就算到底，只差一點點不用提示 */
 const NEAR_END_PX = 24;
+/** 手機整頁表單黏在底部的「取消／建立」那列：箭頭要在它上面 */
+const FORM_FOOT = '.form-page .form-dialog__footer';
 
 /**
  * 「還能往下捲」的箭頭（#3552，擁有者 12-27 選「一直輕輕漂，捲到底才消失」）。只是提示，不能按。
@@ -28,7 +31,11 @@ const NEAR_END_PX = 24;
       </span>
     }
   `,
-  host: { class: 'scroll-hint', 'aria-hidden': 'true' },
+  host: {
+    class: 'scroll-hint',
+    'aria-hidden': 'true',
+    '[style.--scroll-hint-foot]': 'footHeight()',
+  },
 })
 export class ScrollHintComponent {
   /** 會捲的那個元素 */
@@ -39,7 +46,22 @@ export class ScrollHintComponent {
   private readonly more = signal(false);
   protected readonly shown = computed(() => this.more() && !this.paused());
 
+  protected readonly footHeight = signal<string | null>(null);
+
   constructor() {
+    // 箭頭出現時才找底部列、量高度（班級表單「還差什麼」會讓它變兩行）；收起就停量。
+    // 表單等資料才出現也沒關係：內容變長，箭頭才會出現
+    effect((onCleanup) => {
+      if (!this.shown()) return;
+      const foot = this.of().querySelector<HTMLElement>(FORM_FOOT);
+      if (!foot || !globalThis.ResizeObserver) return;
+      const observer = new ResizeObserver(() => this.footHeight.set(`${foot.offsetHeight}px`));
+      observer.observe(foot);
+      onCleanup(() => {
+        observer.disconnect();
+        this.footHeight.set(null);
+      });
+    });
     const destroyRef = inject(DestroyRef);
     afterNextRender(() => {
       if (!globalThis.IntersectionObserver) return;

@@ -23,11 +23,17 @@ class FakeIntersectionObserver {
 
 @Component({
   imports: [ScrollHintComponent],
-  template: `<div #box data-testid="box"><p>內容</p></div>
+  template: `<div #box data-testid="box">
+      <p>內容</p>
+      @if (form()) {
+        <div class="form-page"><div class="form-dialog__footer">取消 建立</div></div>
+      }
+    </div>
     <app-scroll-hint [of]="box" [paused]="paused()" />`,
 })
 class Host {
   readonly paused = signal(false);
+  readonly form = signal(false);
 }
 
 describe('還能往下捲的箭頭（#3552）', () => {
@@ -90,6 +96,49 @@ describe('還能往下捲的箭頭（#3552）', () => {
     fixture.destroy();
     expect(disconnect).toHaveBeenCalled();
     expect(mark.isConnected).toBe(false);
+  });
+
+  describe('手機整頁表單的底部列', () => {
+    let resized: () => void;
+    const unwatch = vi.fn();
+    let height = 60;
+    beforeEach(() => {
+      unwatch.mockClear();
+      height = 60;
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(cb: () => void) {
+            resized = cb;
+          }
+          observe = vi.fn(() => resized());
+          disconnect = unwatch;
+        },
+      );
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('底部列晚出現也抓得到；變高時箭頭跟著往上；收起就停量、清掉', async () => {
+      const { fixture, el, see, settle } = await setup();
+      const foot = () =>
+        el
+          .querySelector<HTMLElement>('app-scroll-hint')!
+          .style.getPropertyValue('--scroll-hint-foot');
+      await see(true);
+      expect(foot()).toBe('');
+      fixture.componentInstance.form.set(true);
+      await settle();
+      await see(false);
+      expect(foot()).toBe('60px');
+      height = 84;
+      resized();
+      await settle();
+      expect(foot()).toBe('84px');
+      await see(true);
+      expect(unwatch).toHaveBeenCalled();
+      expect(foot()).toBe('');
+    });
   });
 
   it('沒有 IntersectionObserver 的環境：不出現、不報錯', async () => {
