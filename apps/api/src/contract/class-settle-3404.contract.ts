@@ -760,6 +760,33 @@ run('班結束後要處理的名單（#3404）', () => {
     });
   });
 
+  describe('二讀探針二（reviewer3）', () => {
+    it.each(['cancelled', 'scheduled'])(
+      'Q1 班延到 1/5、12 月那期還有一堂（%s）、提早收：12 月學費要問，停課清單沒列',
+      async (status) => {
+        const { klass } = await january(`Q1 ${status}`);
+        await session(klass, '2025-12-31', status);
+        await q("update classes set start_date = '2026-01-05' where id = $1", [klass]);
+        const kid = await enroll(klass);
+        await bill(kid, { months: ['2025-12-01'], paid: 3000 });
+        await endClass(klass);
+        const stop = await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] });
+        expect(stop.filter((s) => s.enrollmentId === kid.id)).toEqual([]);
+        expect(await row(klass, kid)).toMatchObject({ needsDecision: true });
+      },
+    );
+
+    it('Q2 班延到 1/5、12 月與 1 月都收了、上到原本結束日：多收的那期要問', async () => {
+      const { klass } = await january('Q2', { end: '2026-01-30' });
+      await q("update classes set start_date = '2026-01-05' where id = $1", [klass]);
+      const kid = await enroll(klass);
+      await bill(kid, { months: ['2025-12-01'], paid: 3000 });
+      await bill(kid, { paid: 3000 });
+      await endFinishedClasses(pool!, '2026-01-31', [ctx.orgId]);
+      expect(await row(klass, kid, '2026-02-02')).toMatchObject({ needsDecision: true });
+    });
+  });
+
   describe('權限與分校', () => {
     it('班在本校、帳單在分校：兩校都看得到，只看得到一邊的標另一校；都沒有的看不到', async () => {
       const { klass } = await january('跨校');
