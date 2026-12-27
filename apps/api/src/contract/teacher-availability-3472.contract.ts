@@ -148,7 +148,9 @@ run('老師與時段（#3472）', () => {
     await q(
       // effective_from 預設是今天，要往前設
       `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
-       values ($1, 3, '17:00', '18:30', $2, '2026-09-01'), ($3, 3, '19:00', '20:30', $2, '2026-09-01')`,
+       values ($1, 3, '17:00', '18:30', $2, '2026-09-01'), ($3, 3, '19:00', '20:30', $2, '2026-09-01'),
+              -- 星期五的固定課表：11/18（三）的平常開課時間不能有它
+              ($1, 5, '15:00', '16:30', $2, '2026-09-01')`,
       [fx.klassB, fx.lin, fx.klass],
     );
     app = (await import('../index')).default as never;
@@ -261,6 +263,21 @@ run('老師與時段（#3472）', () => {
       sessionId: null,
     });
     expect(JSON.stringify(body)).not.toContain('國二數學');
+  });
+
+  it('一堂看得到、一堂在範圍外，混著查也是 404（不能只回看得到的那堂）', async () => {
+    const away = await session(fx.xdClass, '2026-11-11', '19:00', '20:00', fx.wang, 'cancelled');
+    expect((await get([fx.target, away])).status).toBe(200);
+    ctx.campusScope = [fx.home];
+    expect((await get([fx.target, away])).status).toBe(404);
+  });
+
+  it('停課的課不算老師有課', async () => {
+    await session(fx.klassB, '2026-11-18', '21:00', '22:00', fx.wang, 'cancelled');
+    const body = (await (await get()).json()) as Body;
+    expect(body.teacherBusy.filter((b) => b.teacherId === fx.wang).map((b) => b.start)).toEqual([
+      '19:00',
+    ]);
   });
 
   it('看不到那堂停課的分校、空範圍＝404', async () => {
