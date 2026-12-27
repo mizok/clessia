@@ -4,6 +4,7 @@ import type {
   SessionGenerationSchedule,
 } from '../domain/session-assignment/session-assignment.types';
 import type { Queryable } from './identity-sql';
+import { closeRequestsOnEnd } from './record-payment';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
@@ -518,7 +519,7 @@ export async function applyClassEnd(
     [...params(resolved), input.batchId, input.reason, input.actorName],
   );
 
-  await db.query(
+  const { rows: ended } = await db.query(
     `with ${BASE}
      update public.enrollments e
         -- 停權改退班：收到停權日前一天（不晚於結束日、不早於生效日）。否則停權那段變回在籍，
@@ -535,9 +536,19 @@ export async function applyClassEnd(
                                      then $4::date else e.status_changed_at end,
             status_reason = case when $3::date <= $4::date and e.status in ('active', 'suspended')
                                  then $7::text else e.status_reason end
-      where e.org_id = $1::uuid and e.id in (select id from ending)`,
+      where e.org_id = $1::uuid and e.id in (select id from ending)
+     returning e.id, e.status::text as status`,
     [...params(resolved), input.reason],
   );
+  // 狀態真的改成退班的才取消等繳費的申請；結束日在未來、還在讀的不動（#3477 反方席補充二）
+  await closeRequestsOnEnd(db, {
+    orgId: input.orgId,
+    enrollmentIds: (ended as Array<{ id: string; status: string }>)
+      .filter((e) => e.status === 'withdrawal')
+      .map((e) => e.id),
+    userId: input.userId,
+    note: input.reason,
+  });
 
   await db.query(
     `update public.classes

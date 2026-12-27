@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 
+import type { Queryable } from './identity-sql';
 import { deriveInvoiceStatus, invoiceTotals, type PaymentRow } from './invoice-status';
 import { withTx } from './pg-tx';
 
@@ -186,7 +187,7 @@ export async function recordPaymentInTx(
  * 退班類只取消 `awaiting_payment`（已完成的不動）；移除報名連審核中、候補、已完成的一起取消。
  */
 export async function closeRequestsOnEnd(
-  db: Pick<PoolClient, 'query'>,
+  db: Queryable,
   input: {
     readonly orgId: string;
     readonly enrollmentIds: readonly string[];
@@ -197,12 +198,12 @@ export async function closeRequestsOnEnd(
 ): Promise<number> {
   if (input.enrollmentIds.length === 0) return 0;
   const ids = [input.orgId, input.enrollmentIds];
-  const requests = await db.query(
+  const requests = (await db.query(
     `update public.enrollment_requests set status = 'cancelled'
       where org_id = $1::uuid and enrollment_id = any($2::uuid[])
         and status::text = any($3::text[])`,
     [...ids, input.statuses ?? ['awaiting_payment']],
-  );
+  )) as { rowCount?: number | null };
   // 續報申請掛在這筆報名上，報名結束了就沒有人會去處理它
   await db.query(
     `update public.renewal_requests
