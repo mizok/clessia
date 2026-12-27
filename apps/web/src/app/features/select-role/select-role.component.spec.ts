@@ -154,7 +154,7 @@ describe('SelectRoleComponent（薄殼 + 動態載入的彈窗）', () => {
   it('彈窗回傳角色後，導向交給 AuthService —— 邏輯只有一份', async () => {
     const { fixture, auth } = await setup();
 
-    fixture.componentInstance.onRoleChosen('teacher');
+    void fixture.componentInstance.onRoleChosen('teacher');
 
     expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher', null);
   });

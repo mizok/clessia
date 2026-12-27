@@ -3,7 +3,7 @@ title: 全站動態規則（設計稿：換頁方向、頁內切換、列表補�
 summary: 設計稿（#1635，未批准）。2026-10-16 在本機實跑盤點：頁內的狀態變化（換週、換日、日／週、篩選切換、tab）全部是瞬間替換；換頁只有內容區淡入淡出，而且沒有處理「減少動態」。提案：換頁依網址深度給方向（往深從右進、返回從左、同層從右 12px 淡入（#1849 使用者 10-22 改））；低頻的模式切換用同文件 view transition；連點型控制項（換週箭頭）不能用 VT —— 實測 VT 動畫期間的第二下點擊會被吞掉（規格：期間點擊一律打到 document element），改成內容層的 animate.enter；新增／刪除列照 A6 的 row-new，補位只在刪除時用 VT。曲線沿用 #1634 的 --arrive／--leave，不另訂。
 category: architecture
 status: draft
-updated: 2026-12-25
+updated: 2026-12-27
 tags: [architecture, motion, view-transition, a6, accessibility, performance]
 ---
 
@@ -304,6 +304,7 @@ A6 已經定好做法（`a6.css:702`，`.dd__v.is-new`）：新值從下方 4px 
   **⚠️ 未證實**：`ViewTransition.types` 能不能在 transition 建立之後才加。規格上是 `ViewTransitionTypeSet`（可以改），實作時要在 Safari 18.2 上實測；不行的話改成在 `<html>` 上暫時掛一個 class，`finished` 之後拿掉。
   **段數以外的方向**（#3189 手機左右滑切底部列分頁）：由發起導航的那方帶在 `router.navigateByUrl(url, { info })`，callback 用 `inject(Router).currentNavigation()?.extras.info` 讀（callback 在注入情境裡跑）。方向跟著那一次導航走，不另設全域旗標——被取消、被搶的導航不會殘留。實作見 `core/route-transition.ts` 的 `SWIPE_DIR_INFO`。
   **pager 與 VT 的分工**（#3192 手機分頁跟手預覽）：手勢期間與放手後的滑動由 directive 自己做（預覽層＋`translate3d` 位移、放手時長依速度，見 [[specs/sitemap/_shared/shell-layout]]「分頁常駐與跟手預覽」），滑到底才導航；那次導航的 `extras.info` 帶 `TAB_PAGER_INFO`，callback 直接 `skipTransition()`——再疊一段 VT 會抖。沒有跟手（減少動態）的那種走原本的方向 VT。
+  **手機選完身分的 logo 動畫**（#3562）同一個做法：蓋板自己淡出露出首頁，導航帶 `ROLE_LAUNCH_INFO` 跳過 VT，見 [[architecture/login-experience]]。
 - 頁內：一支 `shared/` 的小函式 `runViewTransition(update, types)`，負責四件事：不支援就直接 `update()`、「減少動態」就直接 `update()`、`document.hidden` 就直接 `update()`、其餘情況呼叫 `startViewTransition`。
 - **VT 要包在「資料套進 signal」那一刻，不是點擊那一刻。** 換週會打 API，點擊當下 DOM 只變了標頭；資料回來時才是真正的換畫面。包錯地方的話，VT 只做了標頭，內容還是瞬間跳。
 - Angular 21 是 zoneless，update callback 裡要等 Angular 把 DOM 更新完。實測用 `await new Promise(r => setTimeout(r, 0))` 等兩次可行。**正式做法要改用 `ApplicationRef` 等這一輪渲染完成**，不靠 setTimeout 的時間差（實作時查清楚對應的 API）。
