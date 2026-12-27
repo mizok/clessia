@@ -471,10 +471,9 @@ describe('ClassFormDialogComponent', () => {
         (component as any).endDate.set('2099-03-31');
         (component as any).save();
         (conflictClose$ as Subject<unknown>).next({ mode: 'end' });
-        expect(classesServiceMock.update).toHaveBeenCalledWith(
-          'class-1',
-          expect.objectContaining({ endDate: '2099-03-31' }),
-        );
+        // 結束日提前結束已經寫了，不再送
+        expect(classesServiceMock.update).toHaveBeenCalledTimes(1);
+        expect((classesServiceMock.update as any).mock.calls[0][1]).not.toHaveProperty('endDate');
         expect((classesServiceMock as any).endPreview).toHaveBeenCalledTimes(1);
       });
 
@@ -501,6 +500,21 @@ describe('ClassFormDialogComponent', () => {
           endDate: '2099-03-31',
         });
         expect(classesServiceMock.update).not.toHaveBeenCalled();
+      });
+
+      it('沒改結束日：不送結束日，別人剛改過時不會蓋回去（#3522）', () => {
+        (component as any).save();
+        expect(classesServiceMock.update).toHaveBeenCalledTimes(1);
+        expect((classesServiceMock.update as any).mock.calls[0][1]).not.toHaveProperty('endDate');
+      });
+
+      it('清空結束日：送 null', () => {
+        (component as any).endDate.set('');
+        (component as any).save();
+        expect(classesServiceMock.update).toHaveBeenCalledWith(
+          'class-1',
+          expect.objectContaining({ endDate: null }),
+        );
       });
 
       it('結束日往後延：不開視窗，直接存', () => {
