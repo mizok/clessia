@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isCancelledSession, toSessionRows, type CancellableSession } from './cancelled-session';
 import { splitReplacedRecords } from './leave-attendance';
+import { LEAVE_WINDOW_COLUMNS, leaveCoversSession, toLeaveWindow } from './leave-covers-session';
 import {
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
@@ -12,7 +13,7 @@ import {
 } from './session-roster';
 
 /**
- * 報名轉成在籍時，把既有的整天假回補成 `on_leave`（從 `routes/enrollments.ts` 搬來，#1778）。
+ * 報名轉成在籍時，把既有的假回補成 `on_leave`（從 `routes/enrollments.ts` 搬來，#1778）。
  * 轉在籍有兩條路 —— 報名建立／編輯／手動改狀態（`routes/enrollments.ts`）與第一筆收款
  * （`routes/invoices.ts`，`lib/record-payment.ts`）—— 兩條的副作用要一樣，所以放 lib 共用。
  */
@@ -42,6 +43,8 @@ interface EnrollmentEventRow {
  * 觸發路徑跟 `routes/leaves.ts` 不同（那邊是建立請假，這邊是建立報名），
  * 但寫出來的是同一種語意矛盾的紀錄。規則與「沒帶 status 就照舊寫」的理由
  * 都在 `lib/cancelled-session.ts`。
+ *
+ * **單日假有寫時段的，只補時段蓋到的堂**（#3537）：判斷跟建立請假、點名名單共用 `leaveCoversSession`。
  */
 export function buildEnrollmentLeaveAttendanceUpserts(input: {
   orgId: string;
@@ -50,15 +53,21 @@ export function buildEnrollmentLeaveAttendanceUpserts(input: {
   events: ReadonlyArray<EnrollmentEventRow>;
   leaves: ReadonlyArray<EnrollmentLeaveRequestRow>;
 }) {
+  // 綁定堂次的假綁的是具體那幾堂，不回補
+  const windows = input.leaves
+    .map((leaveRow) => toLeaveWindow({ ...leaveRow }))
+    .filter((leave) => leave.boundSessions.length === 0);
   return input.events
     .filter(
       (eventRow) =>
         !toSessionRows(eventRow.sessions).some(isCancelledSession) &&
-        input.leaves.some(
-          (leaveRow) =>
-            (leaveRow.leave_request_sessions ?? []).length === 0 &&
-            leaveRow.start_date <= eventRow.event_date &&
-            leaveRow.end_date >= eventRow.event_date,
+        windows.some((leave) =>
+          leaveCoversSession(leave, {
+            sessionId: null,
+            date: eventRow.event_date,
+            startTime: eventRow.start_time ?? null,
+            endTime: eventRow.end_time ?? null,
+          }),
         ),
     )
     .map((eventRow) => ({
@@ -84,7 +93,7 @@ export async function syncLeaveAttendanceForEnrollment(params: {
 
   let leaveQuery = supabase
     .from('leave_requests')
-    .select('start_date, end_date, leave_request_sessions(session_id)')
+    .select(LEAVE_WINDOW_COLUMNS)
     .eq('org_id', orgId)
     .eq('student_id', studentId)
     .gte('end_date', effectiveFrom);
