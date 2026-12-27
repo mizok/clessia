@@ -69,10 +69,12 @@ BEGIN
     UPDATE public.enrollment_pauses SET ended_at = GREATEST(started_at, v_at)
      WHERE enrollment_id = NEW.id AND ended_at IS NULL;
   END IF;
-  -- 只排除作廢，不逐一列狀態：之後多一種狀態也不會漏記
+  -- 只排除作廢，不逐一列狀態：之後多一種狀態也不會漏記。
+  -- 退班那段沒有結束；這筆已經有一段開著的就不再新增，不能因為記起訖讓退班失敗
   IF TG_OP = 'UPDATE' AND OLD.status = 'pending_payment' AND NEW.status <> 'void' THEN
     INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, ended_at)
-    VALUES (NEW.org_id, NEW.id, 'unpaid', CASE WHEN NEW.status = 'withdrawal' THEN NULL ELSE v_at END);
+    VALUES (NEW.org_id, NEW.id, 'unpaid', CASE WHEN NEW.status = 'withdrawal' THEN NULL ELSE v_at END)
+    ON CONFLICT (enrollment_id) WHERE ended_at IS NULL DO NOTHING;
   END IF;
   IF NEW.status = 'suspended' THEN
     INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, started_at, reason)

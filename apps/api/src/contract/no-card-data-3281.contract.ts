@@ -887,6 +887,53 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
         ),
       ).toEqual([{ kind: 'unpaid', started_at: null, until: `${day} 00:00:00` }]);
     });
+
+    const step = (status: string, date = day) =>
+      q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
+        fx.enrollment,
+        status,
+        date,
+      ]);
+    const segments = () =>
+      q(
+        `select kind::text, (started_at at time zone 'Asia/Taipei')::text as since,
+                (ended_at at time zone 'Asia/Taipei')::text as until
+           from enrollment_pauses where enrollment_id = $1 order by started_at nulls first`,
+        [fx.enrollment],
+      );
+
+    it.each([
+      [
+        '停權中退班',
+        ['suspended', 'withdrawal'],
+        [{ kind: 'suspended', since: `${day} 00:00:00`, until: null }],
+      ],
+      ['停權中', ['suspended'], [{ kind: 'suspended', since: `${day} 00:00:00`, until: null }]],
+      [
+        '沒繳就退班',
+        ['pending_payment', 'withdrawal'],
+        [{ kind: 'unpaid', since: null, until: null }],
+      ],
+    ])('%s、回到待繳費、再退班：退得掉，開著的那段不動也不多一段', async (_n, before, expected) => {
+      for (const s of before) await step(s);
+      await step('pending_payment', nextDay);
+      await step('withdrawal', nextDay);
+      expect(
+        await q('select status::text from enrollments where id = $1', [fx.enrollment]),
+      ).toEqual([{ status: 'withdrawal' }]);
+      expect(await segments()).toEqual(expected);
+    });
+
+    it('沒繳就退班、復班、再停權：繳費前到復班那刻，中間在讀，停權從停權那刻開始', async () => {
+      await step('pending_payment', dayBefore);
+      await step('withdrawal', dayBefore);
+      await step('active', day);
+      await step('suspended', nextDay);
+      expect(await segments()).toEqual([
+        { kind: 'unpaid', since: null, until: `${day} 00:00:00` },
+        { kind: 'suspended', since: `${nextDay} 00:00:00`, until: null },
+      ]);
+    });
   });
 
   it('請假、停課、還沒報名、還沒上的課、隨堂分校都不扣', async () => {
