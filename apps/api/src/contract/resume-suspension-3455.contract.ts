@@ -591,6 +591,37 @@ run('恢復停權（#3455）', () => {
       });
     });
 
+    it.each([
+      ['停權時決定照收', 'suspension', false, 'SESSION_NOT_PICKABLE'],
+      ['退費後補收', 'refund', true, 'SESSION_NOT_PICKABLE'],
+      ['收班退的、後來補收', 'class_end', true, 'SESSION_NOT_PICKABLE'],
+      ['停課名單寫的', 'class_cancel', false, 'SESSION_CLASS_CANCEL'],
+    ] as const)(
+      '別種 0 元（%s）退費不能蓋掉：擋下來、什麼都不寫',
+      async (_n, source, again, code) => {
+        const { e, inv, first } = await paused({});
+        await q(
+          `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id, recharged_at)
+         values ($1, $2, $3, $4::waiver_source, 0, $5, case when $6 then now() end)`,
+          [ctx.orgId, e, first[4], source, inv, again],
+        );
+        const row = () => q('select * from session_waivers where enrollment_id = $1', [e]);
+        const before = await row();
+        expect(
+          await send(`/api/invoices/${inv}/refunds`, {
+            reason: 'sessions',
+            sessionIds: [first[4]],
+            amount: 100,
+            method: 'cash',
+            note: '契約',
+            expected: { total: 3000, netPaid: 0 },
+          }),
+        ).toMatchObject({ status: 409, body: { code } });
+        expect(await row()).toEqual(before);
+        expect(await total(inv)).toBe(3000);
+      },
+    );
+
     it('沒有停權起訖紀錄：不標，也不出錯', async () => {
       const { e, inv } = await paused();
       await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
