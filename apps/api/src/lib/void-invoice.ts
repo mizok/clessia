@@ -370,7 +370,7 @@ async function reopenInvoice(
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
           refund_action_id, waiver_role, proof_action_id, suspended_session_ids)
        select $2, type, enrollment_id, $3, billing_period_id, period_month,
-              case when $4 then $5 else note end, refund_action_id, waiver_role,
+              case when $4 then $5 else note end, refund_action_id, waiver_role, proof_action_id,
               -- 金額改高＝停權那幾堂的錢又收了，當作沒扣（#3455）
               case when $3::numeric <= amount then suspended_session_ids end
          from public.invoice_items where id = $1 returning id`,

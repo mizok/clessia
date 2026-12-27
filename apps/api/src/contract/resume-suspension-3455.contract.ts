@@ -575,7 +575,15 @@ run('恢復停權（#3455）', () => {
         [ctx.orgId, e, [first[0], first[4]], inv],
       );
       // 班還結束著：那堂是「收班取消」，不能勾、不另外寫字
-      await q("update sessions set status = 'cancelled' where id = $1", [first[4]]);
+      const ending = await one(
+        `insert into class_end_runs (org_id, class_id, end_date, created_by)
+         values ($1, $2, $3, $4)`,
+        [ctx.orgId, klass, d(-25), ctx.userId],
+      );
+      await q("update sessions set status = 'cancelled', class_end_run_id = $2 where id = $1", [
+        first[4],
+        ending,
+      ]);
       await q('update classes set end_date = $2 where id = $1', [klass, d(-25)]);
       const ended = await marks(inv, e);
       expect(ended.marked[MISSED[0]!]).toBeUndefined();
