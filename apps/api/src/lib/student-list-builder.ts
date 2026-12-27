@@ -202,7 +202,7 @@ export async function loadStudentListViaBuilder(
    * （兩三百位就 414，整頁 500）。分校＝任一筆報名的班在範圍內（不分狀態）。
    * 老師＝他名單上的學生（`onTeacherRoster`，#3527）：還在上的班要在籍、待繳費；已結束（30 天內）的班
    * 另收退班，但他的結束日要空的或不早於班結束日 —— 每班一段 `and(...)`，同一個 alias 落在同一筆報名。
-   * ponytail: 「收班前停權（快照記停權、狀態退班）」這裡沒排除 —— 這條只在沒有 pool 時走（測試），正式站走 SQL；
+   * ponytail: 「收班前停權（快照記停權、狀態退班）」這裡沒排除（契約 teacher-roster-after-end-3527 寫死這個差異） —— 這條只在沒有 pool 時走（測試），正式站走 SQL；
    * 要排除就在 embed 加快照、用 `.eq(快照.status, 'suspended')`＋`.is(快照, null)`（#3525 的寫法）。
    * 只有 `studentIds`（測試替身把 SQL 參數轉過來）時退回 `.in('id', …)`。
    * 列表、在籍數、章節計數**共用同一份**（#815：算兩次就會分岔一次）

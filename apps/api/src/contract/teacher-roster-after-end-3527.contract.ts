@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { loadStudentListViaBuilder } from '../lib/student-list-builder';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
@@ -357,5 +358,46 @@ run('班結束後老師再看 30 天（#3527）', () => {
     expect(scores.status).toBe(200);
     expect(JSON.stringify(scores.body)).toContain(fx.student.d31);
     expect((await writeScore('d31')).status).toBe(403);
+  });
+
+  // 寫死已知差異（計畫席 12-27）：沒有 pool 的 builder 用班的條件篩，看不到快照，「收班前停權、狀態退班、
+  // 上到最後一天」那位會多列；正式站走的 SQL（上面幾則）不列。要補見 student-list-builder.ts 的 ponytail
+  it('已知差異：builder（沒有 pool）會多列「快照記停權」那位，SQL 路不列', async () => {
+    const supabase = createServiceClientFromEnv({
+      SUPABASE_URL: URL!,
+      SUPABASE_SECRET_KEY: KEY!,
+    } as never);
+    const viaBuilder = await loadStudentListViaBuilder(supabase as never, {
+      orgId: ctx.orgId,
+      campusIds: null,
+      unassigned: false,
+      studentIds: null,
+      teacherClasses: {
+        running: [],
+        ended: [{ classId: fx.klass.d30, endDate: shift(TODAY, -30) }],
+      },
+      grade: null,
+      isActive: null,
+      schoolMismatch: false,
+      withoutCard: false,
+      cardIssuedToday: false,
+      cardDayStart: `${TODAY}T00:00:00+08:00`,
+      cardDayEnd: `${shift(TODAY, 1)}T00:00:00+08:00`,
+      limit: 100,
+      offset: 0,
+      withPhone: false,
+      search: null,
+      searchRelated: false,
+      searchPhone: false,
+      todayIds: null,
+    });
+    const builderIds = viaBuilder.rows.map((r) => r['id']);
+    // 其餘條件兩條路一致：上到最後一天的、待繳費列，自己先結束的、main 上停權的不列
+    for (const who of ['d30', 'd30pend'] as const) expect(builderIds).toContain(fx.student[who]);
+    for (const who of ['d30early', 'd30suspNow'] as const) {
+      expect(builderIds).not.toContain(fx.student[who]);
+    }
+    expect(builderIds).toContain(fx.student.d30susp);
+    expect((await roster()).map((r) => r.id)).not.toContain(fx.student.d30susp);
   });
 });
