@@ -85,9 +85,18 @@ function fakePool(pending: Row[], fail?: RegExp, digests = 0) {
     },
     release: vi.fn(),
   };
-  const pool = { connect: async () => client } as unknown as Pool;
+  // 班級到期自動結束（#3476）在交易外先查有沒有到期的班，不走 client，另外記
+  const pooled: typeof sent = [];
+  const pool = {
+    connect: async () => client,
+    query: async (sql: string, params?: unknown[]) => {
+      pooled.push({ sql, params });
+      if (fail?.test(sql)) throw new Error('壞了');
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
   const find = (re: RegExp) => sent.filter((q) => re.test(q.sql));
-  return { pool, sent, find };
+  return { pool, sent, pooled, find };
 }
 
 async function run(
@@ -383,6 +392,27 @@ describe('runPush —— 預定退班（#3405）', () => {
     expect(order).toContain('RELEASE SAVEPOINT staff_digests');
     expect(result).toMatchObject({ attempted: 1, delivered: 1 });
     log.mockRestore();
+  });
+});
+
+describe('runPush —— 班級到期自動結束（#3476）', () => {
+  it('每輪帶今天與 org 範圍查一次；查壞了推播照送；只送出的那條不查', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { result, pooled } = await run(
+      [sub('d1', 's1')],
+      () => 201,
+      10,
+      /select distinct c\.org_id/,
+      {
+        orgIds: ['o1'],
+      },
+    );
+    expect(pooled.map((q) => q.params)).toEqual([['2026-10-16', ['o1']]]);
+    expect(result).toMatchObject({ attempted: 1, delivered: 1 });
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+    const only = await run([sub('d1', 's1')], () => 201, 10, undefined, { sendOnly: true });
+    expect(only.pooled).toEqual([]);
   });
 });
 

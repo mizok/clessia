@@ -38,7 +38,16 @@ function fakeChildDb(fixture: {
     const filters: Array<[string, unknown]> = [];
     const excluded: Array<[string, unknown]> = [];
     const q: any = {
-      eq: (column: string, value: unknown) => (filters.push([column, value]), q),
+      // 嵌入的列（收班快照）另外篩，不影響報名列；跟著班結束的由契約守（class-auto-end-3476）
+      eq: (column: string, value: unknown) => (
+        column.includes('.') || filters.push([column, value]),
+        q
+      ),
+      or: (expression: string) => {
+        expect(expression).toContain('status.in.(active)');
+        filters.push(['status', 'active']);
+        return q;
+      },
       gt: () => q,
       order: () => q,
       limit: () => q,

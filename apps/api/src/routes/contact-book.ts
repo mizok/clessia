@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
@@ -488,10 +489,12 @@ app.openapi(
     let candidateQuery = supabase
       .from('enrollments')
       .select(
-        'student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id)',
+        `student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id), ${WITH_CLASS_EMBED}`,
       )
       .eq('org_id', orgId)
-      .in('status', ['active', 'pending_payment'])
+      // 跟著班結束的照在籍算：最後一堂沒寫的，隔天還是要寫（#3476）
+      .eq('enrollment_end_snapshots.status', 'active')
+      .or(orEndedWithClass('active', 'pending_payment'))
       .eq('classes.uses_contact_book', true);
     // 分校範圍看「這筆報名的班」在哪個分校（#2180 二讀），跟列表的班名（#2080-1 classNamesOf）同一個判準。
     // 不能用 SCOPE_FILTER（學生任一報名在範圍內）：候選是一筆一筆報名，那樣跨校學生在別校那班的
@@ -671,10 +674,12 @@ app.openapi(
     let candidateQuery = supabase
       .from('enrollments')
       .select(
-        'student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id)',
+        `student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id), ${WITH_CLASS_EMBED}`,
       )
       .eq('org_id', orgId)
-      .in('status', ['active', 'pending_payment'])
+      // 跟著班結束的照在籍算：最後一堂沒寫的，隔天還是要寫（#3476）
+      .eq('enrollment_end_snapshots.status', 'active')
+      .or(orEndedWithClass('active', 'pending_payment'))
       .eq('classes.uses_contact_book', true);
     // 分校範圍看「這筆報名的班」在哪個分校（#2180 二讀），跟列表的班名（#2080-1 classNamesOf）同一個判準。
     // 不能用 SCOPE_FILTER（學生任一報名在範圍內）：候選是一筆一筆報名，那樣跨校學生在別校那班的
@@ -840,10 +845,14 @@ app.openapi(
         .maybeSingle(),
       supabase
         .from('enrollments')
-        .select('student_id, class_id, students(name), classes!inner(name, uses_contact_book)')
+        .select(
+          `student_id, class_id, students(name), classes!inner(name, uses_contact_book), ${WITH_CLASS_EMBED}`,
+        )
         .eq('org_id', orgId)
         .eq('class_id', classId)
-        .in('status', ['active', 'pending_payment'])
+        // 跟著班結束的照在籍算：最後一堂沒寫的，隔天還是要寫（#3476）
+        .eq('enrollment_end_snapshots.status', 'active')
+        .or(orEndedWithClass('active', 'pending_payment'))
         .eq('classes.uses_contact_book', true),
       supabase
         .from('contact_book_entries')
