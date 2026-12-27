@@ -275,11 +275,8 @@ export class ClassFormDialogComponent {
       error: () => this.scheduledDays.set(null),
     });
   }
-  /** 原開始日期在過去：允許保留但不能選更早；否則限今天（字串比較，`yyyy-MM-dd` 可直接比） */
-  protected readonly startDateMin = computed(() => {
-    const original = this.cls()?.startDate;
-    return this.isEditing() && original && original < this.today ? original : this.today;
-  });
+  /** 新增限今天起。編輯不限：上過課的班，開始日只能填在最早那次出席以前（#3529，後端擋） */
+  protected readonly startDateMin = computed(() => (this.isEditing() ? null : this.today));
   /** 編輯：max(今天, 開始日)；新增：只限不早於開始日 */
   protected readonly endDateMin = computed(() => {
     const start = this.startDate();
@@ -427,8 +424,9 @@ export class ClassFormDialogComponent {
     }
     // 日期下限（#2110／#2115 二讀）：原本只有 `[min]` 提示、手打或貼上的值擋不住。沒改的原值不擋（歷史班照樣能編輯）
     const start = this.startDate();
-    if (start && start !== (this.cls()?.startDate ?? '') && start < this.startDateMin()) {
-      return { msg: `開始日期不能早於 ${this.startDateMin()}`, bad: [] };
+    const startMin = this.startDateMin();
+    if (start && startMin && start < startMin) {
+      return { msg: `開始日期不能早於 ${startMin}`, bad: [] };
     }
     const end = this.endDate();
     if (end && end !== (this.cls()?.endDate ?? '') && end < this.endDateMin()) {

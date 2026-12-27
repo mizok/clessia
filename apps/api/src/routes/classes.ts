@@ -1431,10 +1431,15 @@ app.openapi(
       const pool = getAuth(c).pool;
       if (!pool) return c.json({ error: '更新班級失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
       const first = (await classDays(pool, { orgId, classIds: [id] })).get(id)?.firstAttended;
-      if (first && body.startDate > first) {
+      if (first && body.startDate > first.day) {
+        // 調過或補過的課，點名紀錄在另一天：兩個日期都寫，行政才對得上
+        const held =
+          first.heldOn === first.day
+            ? `這班 ${md(first.day)} 就有人來上課，開始日不能晚於這天`
+            : `這班 ${md(first.day)} 的課（改到 ${md(first.heldOn)} 上）已經有人來上，開始日不能晚於 ${md(first.day)}`;
         return c.json(
           {
-            error: `這班 ${md(first)} 就有人來上課，開始日不能晚於這天。新學期請開新班，再用「從既有班級複製名單」。`,
+            error: `${held}。新學期請開新班，再用「從既有班級複製名單」。`,
             code: 'CLASS_ALREADY_HELD',
           },
           400,

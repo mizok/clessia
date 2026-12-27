@@ -32,8 +32,9 @@ export function invoiceToOpen(m: PeriodMove): { id: string; label: string } {
 }
 
 const VOID_STEPS = [
-  '在那張帳單按「作廢帳單」。如果問要不要重開，選不要重開',
-  '同一張上如果還有別班學費或餐費，再手動開一張補回來',
+  '先記下那張帳單上還有沒有別班學費或餐費',
+  '按「作廢帳單」。如果問要不要重開，選不要重開',
+  '剛才記下的，再手動開一張補回來',
 ];
 
 /** 不能直接改的：先寫原因，再一步一步寫怎麼做（每一種都要有路，不然那位會一直被開帳跳過） */
@@ -43,7 +44,7 @@ export function blockedReason(m: PeriodMove): { why: string; steps: string[] } {
     case 'NO_BILLING_PERIOD':
       return {
         why: `還沒有包含 ${monthDay(m.startsOn)} 的收費期間`,
-        steps: ['先建立那一期', '再回來這裡改'],
+        steps: ['先建立那一期', '回到這個畫面，重新打開再改'],
       };
     case 'TARGET_BILLED':
       if (m.paid && m.otherInvoice?.paid)
@@ -53,7 +54,7 @@ export function blockedReason(m: PeriodMove): { why: string; steps: string[] } {
         };
       return {
         why: `${m.to!.label}已經有一筆學費，不能再放第二筆`,
-        steps: m.paid ? [open, ...VOID_STEPS, '再回來這裡改'] : [open, ...VOID_STEPS],
+        steps: m.paid ? [open, ...VOID_STEPS, '回到這個畫面，重新打開再改'] : [open, ...VOID_STEPS],
       };
     case 'BILLING_CHANGED':
       return {

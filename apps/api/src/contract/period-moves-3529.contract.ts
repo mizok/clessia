@@ -529,6 +529,30 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect((await put({ startDate: OPENS, endDate: day(170) })).status).toBe(200);
     expect(await saved()).toEqual({ name: '改名', start: OPENS, end: day(170) });
 
+    // 調過課：點名在新的那天，擋的是原本那天，兩個都寫
+    const [s] = (await q('select id from sessions where class_id = $1', [klass])) as [
+      { id: string },
+    ];
+    await q('update sessions set session_date = $2 where id = $1', [s.id, day(-7)]);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, original_session_date, new_session_date)
+       values ($1, $2, 'reschedule', $3, $4)`,
+      [ctx.orgId, s.id, held, day(-7)],
+    );
+    // 改日期會清掉點名，在新的那天重點
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       select $1, s.event_id, e.student_id, 'present', 'admin' from sessions s, enrollments e
+        where s.id = $2 and e.id = $3`,
+      [ctx.orgId, s.id, id],
+    );
+    const short = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+    const moved = await put({ startDate: day(-8) });
+    expect(moved.status).toBe(400);
+    expect(moved.body.error).toContain(
+      `這班 ${short(held)} 的課（改到 ${short(day(-7))} 上）已經有人來上，開始日不能晚於 ${short(held)}`,
+    );
+
     // 原本沒填、現在補填的也查
     await q('update classes set start_date = null where id = $1', [klass]);
     expect((await put({ startDate: OPENS })).status).toBe(400);

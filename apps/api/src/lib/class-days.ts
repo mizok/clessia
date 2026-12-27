@@ -18,7 +18,7 @@ import type { ClassDays } from './proration';
 export async function classDays(
   db: Queryable,
   input: { readonly orgId: string; readonly classIds: readonly string[] },
-): Promise<Map<string, ClassDays & { readonly firstAttended: string | null }>> {
+): Promise<Map<string, ClassDays & { readonly firstAttended: FirstAttended | null }>> {
   if (input.classIds.length === 0) return new Map();
   const { rows } = await db.query(
     `select c.id, (case when c.start_date is not null then least(c.start_date, lessons.first_attended) end)::text as start, c.end_date::text as end,
@@ -29,20 +29,25 @@ export async function classDays(
             least(greatest(c.start_date, coalesce(lessons.first,
               (select min(slot.effective_from) from public.schedules slot
                 where slot.class_id = c.id))), lessons.first_attended)::text as opens_on,
-            lessons.first_attended::text as first_attended
+            lessons.first_attended::text as first_attended,
+            lessons.first_held::text as first_held
        from public.classes c
        cross join lateral (
-         select min(x.day) as first, min(x.day) filter (where x.attended) as first_attended
+         select min(x.day) as first, min(x.day) filter (where x.attended) as first_attended,
+                (array_agg(x.held order by x.day) filter (where x.attended))[1] as first_held
            from (select coalesce(
                           (select sc.original_session_date from public.schedule_changes sc
                             where sc.session_id = s.id and sc.change_type = 'reschedule'
                               and sc.original_session_date is not null
                             order by sc.created_at, sc.id limit 1), s.session_date) as day,
-                        exists (select 1 from public.attendance_records ar
-                                 where ar.org_id = c.org_id and ar.status = 'present'
-                                   and ar.event_id in (s.event_id, m.event_id)) as attended
+                        a.held is not null as attended, a.held
                    from public.sessions s
                    left join public.sessions m on m.makeup_for_session_id = s.id and m.status <> 'cancelled'
+                   cross join lateral (
+                     select min(case ar.event_id when s.event_id then s.session_date else m.session_date end) as held
+                       from public.attendance_records ar
+                      where ar.org_id = c.org_id and ar.status = 'present'
+                        and ar.event_id in (s.event_id, m.event_id)) a
                   where s.class_id = c.id and s.makeup_for_session_id is null
                     and (s.status <> 'cancelled' or m.id is not null)
                     and not exists (select 1 from public.schedule_changes sc
@@ -79,6 +84,7 @@ export async function classDays(
         closed: ClassDays['closed'];
         opens_on: string | null;
         first_attended: string | null;
+        first_held: string | null;
       }>
     ).map((r) => [
       r.id,
@@ -88,8 +94,16 @@ export async function classDays(
         originalEnd: r.original_end,
         closed: r.closed,
         opensOn: r.opens_on,
-        firstAttended: r.first_attended,
+        firstAttended: r.first_attended
+          ? { day: r.first_attended, heldOn: r.first_held ?? r.first_attended }
+          : null,
       },
     ]),
   );
+}
+
+/** 最早一次有人出席的課：`day` 原本排的那天（算帳看它），`heldOn` 實際上課、點名的那天（調課、補課會不同） */
+export interface FirstAttended {
+  readonly day: string;
+  readonly heldOn: string;
 }

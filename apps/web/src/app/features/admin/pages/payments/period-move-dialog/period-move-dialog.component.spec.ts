@@ -145,7 +145,7 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
     // 這張還沒收錢：作廢這張就好，不必再回來改
     const mine = all({ blocked: 'TARGET_BILLED', otherInvoice: other });
     expect(mine).toContain('看 10–12 月的帳單');
-    expect(mine).not.toContain('再回來');
+    expect(mine).not.toContain('重新打開');
     expect(all({ blocked: 'TARGET_BILLED', paid: true, otherInvoice: other })).toContain(
       '兩期都收了錢',
     );
