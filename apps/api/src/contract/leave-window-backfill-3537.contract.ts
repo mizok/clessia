@@ -72,20 +72,26 @@ run('補寫既有的假只補時段蓋到的堂（#3537）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (text: string, values: unknown[]) =>
     (await q<{ id: string }>(`${text} returning id`, values))[0]!.id;
-  const fx = { campus: '', klass: '', kid: '', plan: '' };
+  const fx = { campus: '', klass: '', other: '', kid: '', plan: '' };
   /** 名稱 → 事件 id */
   const lesson: Record<string, string> = {};
 
-  const addLesson = async (name: string, date: string, start: string, end: string) => {
+  const addLesson = async (
+    name: string,
+    date: string,
+    start: string,
+    end: string,
+    klass = fx.klass,
+  ) => {
     lesson[name] = await one(
       `insert into events (org_id, event_type, title, campus_id, event_date, start_time, end_time)
        values ($1, 'session', '課', $2, $3, $4, $5)`,
       [ctx.orgId, fx.campus, date, start, end],
     );
-    await one(
+    return one(
       `insert into sessions (org_id, class_id, event_id, session_date, start_time, end_time, status, assignment_status)
        values ($1, $2, $3, $4, $5, $6, 'scheduled', 'unassigned')`,
-      [ctx.orgId, fx.klass, lesson[name], date, start, end],
+      [ctx.orgId, klass, lesson[name], date, start, end],
     );
   };
   const addDay = async (date: string) => {
@@ -144,10 +150,15 @@ run('補寫既有的假只補時段蓋到的堂（#3537）', () => {
       "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
       [org, fx.campus, subject],
     );
-    fx.klass = await one(
-      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '班')",
-      [org, fx.campus, course],
-    );
+    for (const [key, name] of [
+      ['klass', '班'],
+      ['other', '別班'],
+    ] as const) {
+      fx[key] = await one(
+        'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
+        [org, fx.campus, course, name],
+      );
+    }
     fx.plan = await one(
       "insert into fee_templates (org_id, name, billing_mode, amount) values ($1, '月繳', 'monthly', 3000)",
       [org],
@@ -169,6 +180,7 @@ run('補寫既有的假只補時段蓋到的堂（#3537）', () => {
     for (const table of [
       'payment_records',
       'attendance_records',
+      'daily_checkins',
       'leave_requests',
       'sessions',
       'events',
@@ -182,7 +194,10 @@ run('補寫既有的假只補時段蓋到的堂（#3537）', () => {
     }
     for (const k of Object.keys(lesson)) delete lesson[k];
   };
-  afterEach(clear);
+  afterEach(async () => {
+    vi.useRealTimers();
+    await clear();
+  });
 
   afterAll(async () => {
     if (!ctx.orgId) return;
@@ -253,6 +268,51 @@ run('補寫既有的假只補時段蓋到的堂（#3537）', () => {
     expect(await records()).toEqual({ 早: 'on_leave', 中午: 'on_leave', 晚: 'present' });
     const packs = await send('GET', `/api/session-packs?enrollmentId=${enrollment}`);
     expect(packs['summary'].deducted).toBe(1);
+  });
+
+  it('勾了別班某一堂的假：同一天這班的堂都不寫', async () => {
+    await addDay(NEXT);
+    const bound = await addLesson('別班晚', NEXT, '18:30', '20:00', fx.other);
+    const enrollment = await enroll('active');
+    const leave = await addLeave(NEXT, null, null);
+    await q(
+      'insert into leave_request_sessions (org_id, leave_request_id, session_id) values ($1, $2, $3)',
+      [ctx.orgId, leave, bound],
+    );
+    await send('PATCH', `/api/enrollments/${enrollment}`, { notes: '改備註' });
+    expect(await records()).toEqual({});
+  });
+
+  it('早上請假、14:00 停權、16:00 恢復：晚上照卡補有來，不寫請假', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const clock = (time: string) => {
+      const at = `${PAST}T${time}:00+08:00`;
+      vi.setSystemTime(at);
+      return at;
+    };
+    await addLesson('早', PAST, '09:00', '11:00');
+    await addLesson('晚', PAST, '19:00', '21:00');
+    const enrollment = await enroll('active');
+    await addLeave(PAST, '08:00', '12:00');
+
+    // 資料庫的時刻記現在，改成要的那一刻
+    const tapped = clock('13:00');
+    await send('POST', '/api/daily-checkins', {
+      studentId: fx.kid,
+      campusId: fx.campus,
+      checkinDate: PAST,
+    });
+    await q('update daily_checkins set checked_in_at = $2 where org_id = $1', [ctx.orgId, tapped]);
+    const suspended = clock('14:00');
+    await send('POST', `/api/enrollments/${enrollment}/suspension`, { reason: '出國' });
+    await q('update enrollment_pauses set started_at = $2 where enrollment_id = $1', [
+      enrollment,
+      suspended,
+    ]);
+    expect((await records())['晚']).toBeUndefined();
+    clock('16:00');
+    await send('PATCH', `/api/enrollments/${enrollment}/status`, { status: 'active' });
+    expect(await records()).toEqual({ 早: 'on_leave', 晚: 'present' });
   });
 
   it('對照：沒寫時段的假照舊蓋整天', async () => {
