@@ -1604,7 +1604,7 @@ run('退班結算（#3300）', () => {
       ]);
       const far = await one(
         `insert into classes (org_id, campus_id, course_id, name)
-         select org_id, $2, course_id, '別校的班' from classes where id = $1`,
+         select org_id, $2, course_id, '停權分校的班' from classes where id = $1`,
         [fx.art, campus],
       );
       await enroll(far, ago(60), 'active');
