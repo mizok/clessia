@@ -20,8 +20,10 @@ import {
   type EnrollmentRangeRow,
 } from '../../lib/session-roster';
 import { isSubstituteSession } from '../../lib/session-substitute';
-import { taipeiDateOf } from '../../lib/taipei-date';
+import { sessionEnded } from '../../lib/parent-attendance-days';
+import { getCurrentTaipeiDateString, taipeiDateOf } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
+import { taipeiTimeNow } from '../../lib/withdraw-enrollment';
 
 /**
  * 家長端讀取「孩子的課堂」—— 課表、首頁今日課、出勤頁共用。
@@ -389,6 +391,8 @@ app.openapi(
       examNames.set(key, [...(examNames.get(key) ?? []), row.name]);
     }
 
+    const today = getCurrentTaipeiDateString();
+    const nowHhmm = taipeiTimeNow();
     const data = sessions.map((s) => {
       const classRow = one(s['classes']);
       const schedule = one(s['schedules']);
@@ -405,9 +409,16 @@ app.openapi(
       const unpaid = covering.every((e) => e.status === 'pending_payment')
         ? covering[0]
         : undefined;
+      // 繳費前的堂只有出席算數，跟出缺席頁一致（#3402）
+      const slot = { startTime: s['start_time'] as string, endTime: s['end_time'] as string };
+      const paused = covering.length > 0 && covering.every((e) => pauseOn(e, date, slot) !== null);
+      const recorded = attendanceByEvent.get(s['event_id']);
       const attendanceStatus =
-        attendanceByEvent.get(s['event_id']) ??
+        (paused && recorded !== 'present' ? undefined : recorded) ??
         (!trial &&
+        !(
+          paused && sessionEnded({ eventDate: date, endTime: hhmm(s['end_time']) }, today, nowHhmm)
+        ) &&
         s['status'] !== 'cancelled' &&
         leaves.some((l) =>
           leaveCoversSession(l, {

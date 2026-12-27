@@ -292,6 +292,8 @@ export class AttendanceRosterPanelComponent implements OnInit {
     // 不送的話，全班只剩請假者時 updates 是空的、根本不打 API，紀錄停在出席而畫面說「請假」（#2751 審核席）。
     const updates = roster.students
       .map((s) => {
+        // 老師動不了停著的人：行政補登過「有來」的也不送，一送整張就被退回（#3402）
+        if (!this.canCome(s)) return null;
         const status = this.getStatus(s.studentId);
         if (status) return { studentId: s.studentId, status };
         const revert = this.exempt(s) && this.initialStatus.get(s.studentId) === 'present';
@@ -308,7 +310,7 @@ export class AttendanceRosterPanelComponent implements OnInit {
       this.saving.set(false);
       this.notice.set({
         severity: 'info',
-        detail: `${this.exemptText()}，沒有出缺席需要記錄。`,
+        detail: [this.exemptText(), '沒有出缺席需要記錄。'].filter(Boolean).join('，'),
       });
       return;
     }
@@ -317,7 +319,10 @@ export class AttendanceRosterPanelComponent implements OnInit {
       next: (res) => {
         this.saving.set(false);
         const onLeaveCount = this.exempted().filter((s) => !s.pause).length;
-        const presentCount = updates.filter((u) => u.status === 'present').length;
+        // 行政補登過的老師沒送，但一樣算到
+        const presentCount = roster.students.filter(
+          (s) => this.getStatus(s.studentId) === 'present',
+        ).length;
         const absentCount = updates.filter((u) => u.status === 'absent').length;
         this.ref.close({
           eventId: this.session.eventId,

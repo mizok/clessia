@@ -1373,7 +1373,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     await addSession(w, plus(18));
     // V 班：停權中，plus(22) 有課 → 不算在籍
     const v = await newClass('V 班', plus(90));
-    const vEnr = await enroll(v, wei, 'suspended', plus(-1));
+    await enroll(v, wei, 'suspended', plus(-1));
     await addSession(v, plus(22));
     const m18 = await meal(wei, plus(18));
     const m22 = await meal(wei, plus(22));

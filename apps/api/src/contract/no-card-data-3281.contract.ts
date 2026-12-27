@@ -635,6 +635,250 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
     });
   });
 
+  describe('停之前就寫好的缺席、請假：停著的堂只有出席算數（#3402）', () => {
+    const to = (status: string, date = day) =>
+      q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
+        fx.enrollment,
+        status,
+        date,
+      ]);
+    const markOn = (id: string, status: string) =>
+      q(
+        `insert into attendance_records (org_id, event_id, student_id, status)
+         select $1, event_id, $2, $3::attendance_status from sessions where id = $4
+         on conflict (event_id, student_id) do update set status = excluded.status`,
+        [ctx.orgId, fx.kid, status, id],
+      );
+    const leaveOn = (from: string, until: string) =>
+      q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by_role, submitted_by)
+         values ($1, $2, $3, $4, 'admin', $5)`,
+        [ctx.orgId, fx.kid, from, until, ctx.userId],
+      );
+    /** 每個地方怎麼說 `day` 這兩堂（早、晚） */
+    const says = async (ids: readonly string[]) => {
+      const inOrder = <T>(rows: T[], id: (r: T) => string, value: (r: T) => unknown) =>
+        ids.map((x) => rows.filter((r) => id(r) === x).map(value)[0] ?? null);
+      const pack = await get<{ summary: { deducted: number } }>(
+        `/api/session-packs?enrollmentId=${fx.enrollment}`,
+      );
+      const page = await get<{ days: Array<{ state: string }>; summary: { due: number } }>(
+        `/api/students/${fx.kid}/attendance-days?from=${day}&to=${day}`,
+      );
+      const list = await get<{
+        data: Array<{ sessionId: string; absentCount: number; onLeaveCount: number }>;
+      }>(`/api/attendance/sessions?dateFrom=${day}&dateTo=${day}`);
+      type Days = { sessionId: string; status: string | null; derived: string | null };
+      const parent = await get<{ data: Days[]; meta: { monthlyAbsentCount: number } }>(
+        `/api/me/attendance/days?childId=${fx.kid}&dateFrom=${day}&dateTo=${day}`,
+        [fx.kid],
+      );
+      const calendar = await get<{
+        data: Array<{ sessionId: string; attendanceStatus: string | null }>;
+      }>(`/api/me/sessions?childId=${fx.kid}&dateFrom=${day}&dateTo=${day}`, [fx.kid]);
+      return {
+        deducted: pack.summary.deducted,
+        page: page.days[0]?.state ?? null,
+        due: page.summary.due,
+        list: inOrder(
+          list.data,
+          (r) => r.sessionId,
+          (r) => `缺${r.absentCount}假${r.onLeaveCount}`,
+        ),
+        parent: inOrder(
+          parent.data,
+          (r) => r.sessionId,
+          (r) => r.status ?? r.derived,
+        ),
+        calendar: inOrder(
+          calendar.data,
+          (r) => r.sessionId,
+          (r) => r.attendanceStatus,
+        ),
+      };
+    };
+    const NOTHING = { deducted: 0, due: 0, list: ['缺0假0', '缺0假0'] };
+
+    it.each([
+      ['停權', 'suspended'],
+      ['繳費前', 'unpaid'],
+    ])('%s：缺席、請假各一堂都不扣、不算缺席；補登成出席才扣', async (_n, kind) => {
+      await q('update classes set leave_deducts_session = true where id = $1', [fx.klass]);
+      try {
+        const early = await addSession(day, 'scheduled', '09:00', '10:30');
+        const ids = [early, sessionId];
+        await markOn(early, 'absent');
+        await markOn(sessionId, 'on_leave');
+        await leaveOn(day, day);
+        expect(await says(ids)).toEqual({
+          deducted: 2,
+          page: 'on_leave',
+          due: 1,
+          list: ['缺1假0', '缺0假1'],
+          parent: ['absent', 'on_leave'],
+          calendar: ['absent', 'on_leave'],
+        });
+        if (kind === 'suspended') await to('suspended', dayBefore);
+        else {
+          await to('pending_payment');
+          // 還沒繳：先看一次，繳了之後要一樣
+          expect(await says(ids)).toMatchObject({ ...NOTHING, page: 'unpaid' });
+          await to('active', nextDay);
+        }
+        // 家長課表不列停權的堂；繳費前的照列，但不寫缺席、請假
+        const paused = { ...NOTHING, page: kind, parent: [kind, kind], calendar: [null, null] };
+        expect(await says(ids)).toEqual(paused);
+        await markOn(early, 'present');
+        expect(await says(ids)).toMatchObject({
+          deducted: 1,
+          page: 'came',
+          parent: ['present', kind],
+        });
+      } finally {
+        await q('update classes set leave_deducts_session = false where id = $1', [fx.klass]);
+      }
+    });
+
+    it('同一天退班又重報、來試聽停著的那堂：不算停著，缺席照算', async () => {
+      await markOn(sessionId, 'absent');
+      await to('suspended', dayBefore);
+      const deducted = async () => (await says([sessionId])).list;
+      expect(await deducted()).toEqual(['缺0假0']);
+      const again = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', $4)`,
+        [ctx.orgId, fx.klass, fx.kid, day],
+      ).catch(() => null);
+      if (again) {
+        expect(await deducted()).toEqual(['缺1假0']);
+        await q('delete from enrollments where id = $1', [again]);
+      }
+      const trial = await one(
+        `insert into trial_requests (org_id, student_id, course_id, class_id, status, requested_by)
+         values ($1, $2, $3, $4, 'scheduled', $5)`,
+        [ctx.orgId, fx.kid, fx.course, fx.klass, ctx.userId],
+      );
+      await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+        trial,
+        sessionId,
+      ]);
+      // 試聽的點名不進課堂列表的人數，家長端照紀錄寫
+      expect((await says([sessionId])).parent).toEqual(['absent']);
+    });
+
+    it('課上到一半點了缺席、之後才停權：不再列進作業台「點名缺席」', async () => {
+      const today = getCurrentTaipeiDateString();
+      const now = await addSession(today, 'scheduled', '00:00', '23:59');
+      await markOn(now, 'absent');
+      const absent = async () =>
+        (await get<{ absent: Array<{ studentId: string }> }>('/api/workbench/today')).absent.map(
+          (a) => a.studentId,
+        );
+      expect(await absent()).toEqual([fx.kid]);
+      await to('suspended', today);
+      expect(await absent()).toEqual([]);
+    });
+
+    it('恢復時補寫既有的整天假：停著的那堂不補，之後的照補', async () => {
+      const after = addDaysToDateString(getCurrentTaipeiDateString(), 5);
+      const later = await addSession(after);
+      await to('suspended', dayBefore);
+      await leaveOn(day, after);
+      ctx.children = null;
+      const res = await app.request(
+        `/api/enrollments/${fx.enrollment}/status`,
+        {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ status: 'active' }),
+        },
+        env,
+      );
+      expect(res.status).toBe(200);
+      expect(
+        await q(
+          `select s.id from attendance_records ar join sessions s on s.event_id = ar.event_id
+            where ar.org_id = $1 and ar.student_id = $2 and ar.status = 'on_leave'`,
+          [ctx.orgId, fx.kid],
+        ),
+      ).toEqual([{ id: later }]);
+    });
+  });
+
+  // 待繳費離開的每一種去向（enrollment_status 全部的值）：要不要記繳費前
+  describe('離開待繳費：每一種去向記不記繳費前（#3402）', () => {
+    const UNPAID = { kind: 'unpaid', open: false };
+    it.each<[string, string, Array<{ kind: string; open: boolean }>, string | null]>([
+      ['轉正式：記，到繳費那刻', 'active', [UNPAID], 'unpaid'],
+      [
+        '停權：記，另開一段停權',
+        'suspended',
+        [UNPAID, { kind: 'suspended', open: true }],
+        'unpaid',
+      ],
+      ['一直沒繳就退班：記，沒有結束', 'withdrawal', [{ kind: 'unpaid', open: true }], 'unpaid'],
+      ['作廢（含移除報名）：不記，整筆不算', 'void', [], null],
+    ])('%s', async (_n, status, expected, says) => {
+      await card(fx.campus);
+      await addSession(day, 'scheduled', '09:00', '10:30');
+      await q("update enrollments set status = 'pending_payment' where id = $1", [fx.enrollment]);
+      // 退班：最後上課日就是 `day`、那天辦的，早上晚上兩堂都在報名期間裡
+      await q(
+        `update enrollments set status = $2, status_changed_at = $3::date,
+                effective_to = case when $2::text in ('withdrawal', 'void') then $4::date end
+          where id = $1`,
+        [fx.enrollment, status, status === 'withdrawal' ? day : nextDay, day],
+      );
+      expect(
+        await q(
+          `select kind::text, ended_at is null as open from enrollment_pauses
+            where enrollment_id = $1 order by created_at, kind desc`,
+          [fx.enrollment],
+        ),
+      ).toEqual(expected);
+      const pack = await get<{ summary: { deducted: number } }>(
+        `/api/session-packs?enrollmentId=${fx.enrollment}`,
+      );
+      const page = await get<{ days: Array<{ state: string }> }>(
+        `/api/students/${fx.kid}/attendance-days?from=${day}&to=${day}`,
+      );
+      const parent = await get<{ data: Array<{ derived: string | null }> }>(
+        `/api/me/attendance/days?childId=${fx.kid}&dateFrom=${day}&dateTo=${day}`,
+        [fx.kid],
+      );
+      expect(pack.summary.deducted).toBe(0);
+      expect(page.days.map((d) => d.state)).toEqual(says ? [says] : []);
+      expect(parent.data.map((r) => r.derived)).toEqual(says ? [says, says] : []);
+    });
+
+    it('狀態就這幾種：之後多一種，這裡要跟著補一列', async () => {
+      expect(
+        (await q<{ s: string }>('select unnest(enum_range(null::enrollment_status))::text as s'))
+          .map((r) => r.s)
+          .sort(),
+      ).toEqual(['active', 'pending_payment', 'suspended', 'void', 'withdrawal']);
+    });
+
+    it('一直沒繳就退班、之後復班：那段在復班那刻結束', async () => {
+      await q("update enrollments set status = 'pending_payment' where id = $1", [fx.enrollment]);
+      await q("update enrollments set status = 'withdrawal', effective_to = $2 where id = $1", [
+        fx.enrollment,
+        day,
+      ]);
+      await q(
+        "update enrollments set status = 'active', status_changed_at = $2, effective_to = null where id = $1",
+        [fx.enrollment, day],
+      );
+      expect(
+        await q(
+          `select kind::text, started_at, (ended_at at time zone 'Asia/Taipei')::text as until
+             from enrollment_pauses where enrollment_id = $1`,
+          [fx.enrollment],
+        ),
+      ).toEqual([{ kind: 'unpaid', started_at: null, until: `${day} 00:00:00` }]);
+    });
+  });
+
   it('請假、停課、還沒報名、還沒上的課、隨堂分校都不扣', async () => {
     await card(fx.campus);
     // 還沒上的那堂也放一張卡：要由「還沒上完」擋下，不是因為那天沒有卡

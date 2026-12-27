@@ -44,16 +44,40 @@ export const pausedOnSessionSql = (pauses = 'public.enrollment_pauses') => `exis
      and (p.started_at is null or ${SESSION_END_AT} > p.started_at)
      and (p.ended_at is null or ${SESSION_END_AT} <= p.ended_at))`;
 
+/** 這堂課（`s`）在報名（`e`）的生效區間裡，不管停沒停。JS 版是 `coversSession` */
+const COVERS_SESSION_SQL = `e.effective_from <= s.session_date
+  and (e.effective_to is null or e.effective_to > s.session_date
+       or (e.effective_to = s.session_date
+           and (e.last_day_until is null or s.start_time is null or s.start_time < e.last_day_until)))`;
+
 /**
  * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
  * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。
  */
 export const ENROLLED_ON_SESSION_SQL = `${ENROLLED_STATUS_SQL}
   and not ${pausedOnSessionSql()}
-  and e.effective_from <= s.session_date
-  and (e.effective_to is null or e.effective_to > s.session_date
-       or (e.effective_to = s.session_date
-           and (e.last_day_until is null or s.start_time is null or s.start_time < e.last_day_until)))`;
+  and ${COVERS_SESSION_SQL}`;
+
+/**
+ * 這堂課（`s`）這位學生停著（`rosterStateOf` 是停權或繳費前）：**這種堂只有「出席」算數**（R47，#3402）。
+ * 停之前就寫好的缺席、請假（課上到一半停權、先請了下週的假）不刪，讀的時候不算。`studentId` 是 SQL 運算式。
+ * 有另一筆報名正常在籍、或來試聽這堂的，不算停著
+ */
+export const studentPausedSql = (studentId: string) => `(exists (
+  select 1 from public.enrollments e
+   where e.class_id = s.class_id and e.student_id = ${studentId} and ${COVERS_SESSION_SQL}
+     and (e.status = 'pending_payment' or (${ENROLLED_STATUS_SQL} and ${pausedOnSessionSql()})))
+  and not exists (
+  select 1 from public.enrollments e
+   where e.class_id = s.class_id and e.student_id = ${studentId} and ${ENROLLED_ON_SESSION_SQL})
+  and not exists (
+  select 1 from public.trial_sessions pt join public.trial_requests pr on pr.id = pt.trial_request_id
+   where pt.session_id = s.id and pr.student_id = ${studentId} and pr.status in ('scheduled', 'completed')))`;
+
+/** 出勤紀錄（`ar`，機構 `$1`）算不算數：停著的堂只算出席。沒有 join 課堂的查詢用 */
+export const COUNTED_RECORD_SQL = `(ar.status = 'present' or not exists (
+  select 1 from public.sessions s
+   where s.event_id = ar.event_id and s.org_id = $1::uuid and ${studentPausedSql('ar.student_id')}))`;
 
 /** 同一份規則的 JS 版：已經撈回來的列用（家長端請假，`childDb.pluck` 不帶狀態條件） */
 export function isEnrolledStatus(status: unknown, effectiveTo: string | null): boolean {
@@ -148,7 +172,7 @@ export interface EnrollmentPause {
   readonly kind: PauseKind;
   /** null＝從報名開始就算（繳費前） */
   readonly from: string | null;
-  /** null＝還停著；沒恢復就退班的也是 */
+  /** null＝還停著；沒恢復就退班、沒繳就退班的也是 */
   readonly to: string | null;
 }
 

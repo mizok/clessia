@@ -11,7 +11,7 @@ import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
  * 家長出缺席「列出還沒點名的堂」（#1810，設計見 kb/wiki/specs/parent/attendance.md 同名一節）。
  *
  * 路由把資料庫的列整理成下面這幾種平的輸入，組列的規則全在這裡 —— 兩條不變式
- * （窗內每筆出勤紀錄恰好出現一次、每一列都落在窗內）由這支的 spec 釘住。
+ * （窗內每筆出勤紀錄恰好出現一次，停著的缺席、請假除外；每一列都落在窗內）由這支的 spec 釘住。
  */
 
 export interface DaysEnrollment extends EnrollmentSpan {
@@ -134,7 +134,6 @@ export function buildAttendanceDays(input: {
     if (!inWindow(s.date)) continue;
     // 一筆紀錄只給第一堂：`sessions.event_id` 沒有唯一約束，萬一兩堂掛同一個 event，不讓同一筆紀錄出現兩次
     const hit = s.eventId ? recordByEvent.get(s.eventId) : undefined;
-    const record = hit && !used.has(hit.id) ? hit : undefined;
     const state = rosterStateOf(
       input.enrollments.filter((e) => e.classId === s.classId && onRoster(e)),
       s.date,
@@ -145,7 +144,11 @@ export function buildAttendanceDays(input: {
       input.now.date,
       input.now.time,
     );
-    const pause = state && over && !input.trialSessionIds.has(s.sessionId) ? state : null;
+    const paused = state && !input.trialSessionIds.has(s.sessionId) ? state : null;
+    const pause = over ? paused : null;
+    // 停著的堂只有出席算數（同 `studentPausedSql`）：停之前寫好的缺席、請假當作沒有，也不在下面併回
+    if (paused && hit && hit.status !== 'present') used.add(hit.id);
+    const record = hit && !used.has(hit.id) ? hit : undefined;
     const enrolled = state === null || pause !== null;
     const trial = !enrolled && input.trialSessionIds.has(s.sessionId);
     // 不在籍、不是試聽又沒紀錄 → 不列；不在籍但有紀錄 → 照列（判準錯了也只多列、不吃紀錄）
