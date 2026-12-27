@@ -43,6 +43,9 @@ export interface Undecided {
   readonly invoiceId: string | null;
   /** 停課（cancel）或收班取消、那次收班已重開（class_end，5.13） */
   readonly source: UnmadeSource;
+  /** 這堂歸哪一期：月繳＝`YYYY-MM`，期繳＝那期的 id；label 給人看（「12 月」或期名） */
+  readonly periodKey: string;
+  readonly periodLabel: string;
 }
 
 interface Candidate {
@@ -131,7 +134,7 @@ export async function undecidedSessions(
   ];
   const { rows: bps } = calendars.length
     ? await db.query(
-        `select id, calendar_id, start_date::text as start_date, end_date::text as end_date
+        `select id, calendar_id, name, start_date::text as start_date, end_date::text as end_date
            from public.billing_periods where org_id = $1::uuid and calendar_id = any($2::uuid[])`,
         [orgId, calendars],
       )
@@ -139,6 +142,7 @@ export async function undecidedSessions(
   const periods = bps as Array<{
     id: string;
     calendar_id: string;
+    name: string;
     start_date: string;
     end_date: string;
   }>;
@@ -184,9 +188,13 @@ export async function undecidedSessions(
       // 5.13 乙 4：收班取消的，報名現在還在才列（已退班、沒回來的只在班結束名單）
       if (s.run_id && (e.status === 'withdrawal' || e.status === 'suspended')) continue;
       let period: DateRange;
+      let periodKey: string;
+      let periodLabel: string;
       let invoice: (typeof tuition)[number] | undefined;
       if (e.billing_mode === 'monthly') {
         period = monthRange(s.original);
+        periodKey = s.original.slice(0, 7);
+        periodLabel = `${Number(s.original.slice(5, 7))} 月`;
         invoice = tuition.find(
           (t) => t.enrollment_id === e.id && t.period_month?.slice(0, 7) === s.original.slice(0, 7),
         );
@@ -199,6 +207,8 @@ export async function undecidedSessions(
         );
         if (!bp) continue;
         period = { start: bp.start_date, end: bp.end_date };
+        periodKey = bp.id;
+        periodLabel = bp.name;
         invoice = tuition.find((t) => t.enrollment_id === e.id && t.billing_period_id === bp.id);
       }
       const row = ((await rowsOf(s.class_id, period)).get(s.class_id) ?? []).find(
@@ -232,6 +242,8 @@ export async function undecidedSessions(
         billingMode: e.billing_mode,
         invoiceId: invoice?.invoice_id ?? null,
         source: s.run_id ? 'class_end' : 'cancel',
+        periodKey,
+        periodLabel,
       });
     }
   }
