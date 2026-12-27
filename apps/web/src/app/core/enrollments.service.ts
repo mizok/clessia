@@ -78,6 +78,8 @@ export interface Enrollment {
   statusReason?: string | null;
   /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
   scheduledWithdrawal?: { lastDay: string; reason: string } | null;
+  /** 停權過幾次就幾段，舊到新（#3402）。`to`＝恢復那天，null＝沒恢復；沒有財務管理權限的拿不到 */
+  suspensions?: { from: string; to: string | null; reason: string | null }[];
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -344,6 +346,8 @@ export interface WithdrawalPlan {
   refundable: (WithdrawalPlanInvoice & { refund: number })[];
   /** `invoiceId`：已經開進哪一張；還沒開是 null */
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
+  /** 吃過、還沒開進帳單的餐：照收，算進總額 */
+  unbilledMeals: { count: number; amount: number };
 }
 
 /** 停權視窗要的（R48，#3403） */

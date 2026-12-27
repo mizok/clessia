@@ -127,11 +127,17 @@ run('班級提前結束／停用（R29，#3365）', () => {
       data: ((await res.json()) as { data: Record<string, unknown> }).data,
     };
   };
-  const enroll = (klass: string, student: string, status: string) =>
+  /** `changedAt`：停權日要在插入時就給，停權起訖由觸發器當下記（#3402），事後改這欄不會跟著動 */
+  const enroll = (
+    klass: string,
+    student: string,
+    status: string,
+    changedAt: string | null = null,
+  ) =>
     one(
-      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
-       values ($1, $2, $3, $4, 'monthly', 3000, $5)`,
-      [ctx.orgId, klass, student, status, plus(-60)],
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, status_changed_at)
+       values ($1, $2, $3, $4, 'monthly', 3000, $5, $6)`,
+      [ctx.orgId, klass, student, status, plus(-60), changedAt],
     );
   const meal = (student: string, date: string, itemId: string | null = null) =>
     one(
@@ -503,8 +509,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     const later = await addSession(fx.d, plus(0), '23:59');
     // 己：停權（停權日在前）、庚：待繳費 → 整班結束也通知家長（計畫席 12-26）；庚只收日期、之後的餐取消
     const ji = await newKid('己');
-    const jiEnr = await enroll(fx.d, ji, 'suspended');
-    await q('update enrollments set status_changed_at = $2 where id = $1', [jiEnr, plus(-10)]);
+    const jiEnr = await enroll(fx.d, ji, 'suspended', plus(-10));
     const geng = await newKid('庚');
     const gengEnr = await enroll(fx.d, geng, 'pending_payment');
     const gengMeal = await meal(geng, plus(3));
@@ -955,8 +960,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     const klass = await newClass('停權今天班', plus(90));
     await addSession(klass, plus(0), '00:00');
     const paused = await newKid('停今');
-    const pausedEnr = await enroll(klass, paused, 'suspended');
-    await q('update enrollments set status_changed_at = $2 where id = $1', [pausedEnr, plus(-3)]);
+    await enroll(klass, paused, 'suspended', plus(-3));
     const present = await newKid('在今');
     await enroll(klass, present, 'active');
     const mealId = await meal(paused, plus(0));
@@ -1135,11 +1139,8 @@ run('班級提前結束／停用（R29，#3365）', () => {
       [ctx.orgId, daily, fx.course, '日到班班', plus(30)],
     );
     const kid = await newKid('寅');
-    const enr = await enroll(klass, kid, 'suspended');
-    await q(
-      "update enrollments set billing_mode = 'session_pack', status_changed_at = $2 where id = $1",
-      [enr, plus(-10)],
-    );
+    const enr = await enroll(klass, kid, 'suspended', plus(-10));
+    await q("update enrollments set billing_mode = 'session_pack' where id = $1", [enr]);
     await q(
       'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, 10)',
       [ctx.orgId, enr],
@@ -1544,8 +1545,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
     await addSession(w, plus(18));
     // V 班：停權中，plus(22) 有課 → 不算在籍
     const v = await newClass('V 班', plus(90));
-    const vEnr = await enroll(v, wei, 'suspended');
-    await q('update enrollments set status_changed_at = $2 where id = $1', [vEnr, plus(-1)]);
+    await enroll(v, wei, 'suspended', plus(-1));
     await addSession(v, plus(22));
     const m18 = await meal(wei, plus(18));
     const m22 = await meal(wei, plus(22));

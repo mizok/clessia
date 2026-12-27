@@ -233,7 +233,10 @@ export async function summariseSessionsWithArrived(
     const classId = session.class_id ?? null;
     const eventId = session.event_id ?? eventRow?.id ?? null;
     const sessionDate = eventRow?.event_date ?? session.session_date ?? null;
-    const startsAt = (eventRow?.start_time ?? session.start_time ?? null) as string | null;
+    const slot = {
+      startTime: (eventRow?.start_time ?? session.start_time ?? null) as string | null,
+      endTime: (eventRow?.end_time ?? session.end_time ?? null) as string | null,
+    };
 
     // 沒有出勤記錄的課堂不會出現在 tally 裡 —— 那是「還沒點名」，不是「全缺席」
     const counts = (eventId ? tally.get(eventId) : undefined) ?? {
@@ -251,12 +254,11 @@ export async function summariseSessionsWithArrived(
       const window = {
         sessionId: session.id as string,
         date: sessionDate ?? '',
-        startTime: eventRow?.start_time ?? session.start_time ?? null,
-        endTime: eventRow?.end_time ?? session.end_time ?? null,
+        ...slot,
       };
       for (const range of enrollmentRanges) {
         const { studentId } = range;
-        if (!studentId || range.classId !== classId || !isEnrolledOn(range, sessionDate, startsAt))
+        if (!studentId || range.classId !== classId || !isEnrolledOn(range, sessionDate, slot))
           continue;
         const mark = eventId ? markOf.get(`${eventId}|${studentId}`) : undefined;
         if (mark === 'present') {
@@ -295,9 +297,7 @@ export async function summariseSessionsWithArrived(
       eventDate: sessionDate ?? '',
       startTime: (eventRow?.start_time ?? session.start_time)?.slice(0, 5) ?? null,
       endTime: (eventRow?.end_time ?? session.end_time)?.slice(0, 5) ?? null,
-      enrolledCount: classId
-        ? countEnrolledOn(enrollmentRanges, classId, sessionDate, startsAt)
-        : 0,
+      enrolledCount: classId ? countEnrolledOn(enrollmentRanges, classId, sessionDate, slot) : 0,
       trialCount: trialCounts.get(session.id as string) ?? 0,
       presentCount: counts.presentCount,
       onLeaveCount: counts.onLeaveCount,
