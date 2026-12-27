@@ -618,7 +618,9 @@
                   {{ monthDay(p.paidAt) }} · {{ paymentMethodLabels[p.method]
                   }}{{ p.kind === 'refund' ? '退款' : '' }}
                   @if (p.receiptNo !== null) {
-                    <small class="ml-1 text-sm text-zinc-600">收據 {{ p.receiptNo }}</small>
+                    <small class="ml-1 text-sm text-zinc-600"
+                      >{{ p.kind === 'refund' ? '退費證明' : '收據' }} {{ p.receiptNo }}</small
+                    >
                   }
                 </span>
                 <span class="whitespace-nowrap tabular-nums"

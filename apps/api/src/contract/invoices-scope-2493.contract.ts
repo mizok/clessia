@@ -10,6 +10,12 @@
 // scope-contract: POST /api/invoices/:id/void
 // scope-contract: GET /api/invoices/:id/void-preview
 // scope-contract: POST /api/invoices/payments/batch
+// scope-contract: GET /api/invoices/:id/refund-options
+// scope-contract: POST /api/invoices/:id/refunds/preview
+// scope-contract: POST /api/invoices/:id/refunds
+// scope-contract: POST /api/invoices/:id/refunds/:actionId/revoke
+// scope-contract: POST /api/invoices/:id/recharges
+// scope-contract: GET /api/invoices/:id/refund-proofs/:paymentId
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -213,6 +219,15 @@ run('#2493 帳單舊端點看分校範圍', () => {
     ['POST', `/${fx.inv}/void`, { reason: '契約作廢' }],
     // #2651 N-9：一次收多張，任一張在範圍外整批 404
     ['POST', '/payments/batch', { invoiceIds: [fx.inv], amount: 100, method: 'cash' }],
+    // #3434：退費先問原因的試算、送出、撤回、補收，範圍外一樣 404、什麼都沒寫
+    ['POST', `/${fx.inv}/refunds/preview`, { reason: 'mistake' }],
+    [
+      'POST',
+      `/${fx.inv}/refunds`,
+      { reason: 'mistake', method: 'cash', expected: { total: 0, netPaid: 0 } },
+    ],
+    ['POST', `/${fx.inv}/refunds/${itemId}/revoke`, { moneyReturned: false, note: '契約' }],
+    ['POST', `/${fx.inv}/recharges`, { enrollmentId: itemId, sessionIds: [itemId], note: '契約' }],
   ];
 
   it('GET /、GET /summary：受限 C1 看不到二校生的帳單、彙總沒算它，看得到一校生的；不受限都有', async () => {
@@ -257,6 +272,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
     const ask = await call('c1', 'GET', `/${fx.inv}/void-preview`);
     expect(ask.status).toBe(404);
     expect(JSON.stringify(await ask.json())).not.toContain('二校生');
+    // 退費視窗的選項會回學生名與班名（#3434）
+    const options = await call('c1', 'GET', `/${fx.inv}/refund-options`);
+    expect(options.status).toBe(404);
+    expect(JSON.stringify(await options.json())).not.toContain('二校生');
     for (const [method, path, body] of WRITES(fx.item)) {
       expect(`${method} ${path} → ${(await call('c1', method, path, body)).status}`).toBe(
         `${method} ${path} → 404`,
@@ -273,6 +292,41 @@ run('#2493 帳單舊端點看分校範圍', () => {
     expect(created.status).toBe(404);
     expect(await created.json()).toMatchObject({ code: 'STUDENT_NOT_FOUND' });
     expect(await invoiceCount()).toBe(count);
+  });
+
+  it('退費證明（#3505）：二校生的退費證明受限 C1 → 404、不透露學生名；不受限讀得到', async () => {
+    // 直接寫一筆 1 元退費＋帶快照的退費動作（印證明只讀快照），測完刪掉
+    const pay = await one(
+      `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+       values ($1, $2, 'refund', 1, '2026-11-30', 'cash', $3)`,
+      [ctx.orgId, fx.inv, ctx.userId],
+    );
+    const act = await one(
+      `insert into refund_actions (org_id, invoice_id, reason, payment_id, amount, created_by, receipt_no, proof)
+       values ($1, $2, 'overpaid', $3, 1, $4,
+               (select receipt_no from payment_records where id = $3), $5::jsonb)`,
+      [
+        ctx.orgId,
+        fx.inv,
+        pay,
+        ctx.userId,
+        JSON.stringify({ lines: ['多繳 1 元退回'], handlerName: '契約' }),
+      ],
+    );
+    try {
+      const path = `/${fx.inv}/refund-proofs/${pay}`;
+      const hidden = await call('c1', 'GET', path);
+      expect(hidden.status).toBe(404);
+      expect(JSON.stringify(await hidden.json())).not.toContain('二校生');
+      const seen = await call('all', 'GET', path);
+      expect(seen.status).toBe(200);
+      expect(((await seen.json()) as { data: { studentName: string } }).data.studentName).toBe(
+        '二校生',
+      );
+    } finally {
+      await q('delete from refund_actions where id = $1 and org_id = $2', [act, ctx.orgId]);
+      await q('delete from payment_records where id = $1 and org_id = $2', [pay, ctx.orgId]);
+    }
   });
 
   it('不受限：單筆讀、開單、加明細、收款、刪明細、作廢照常', async () => {

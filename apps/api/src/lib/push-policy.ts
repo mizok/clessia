@@ -16,6 +16,9 @@ export const PUSH_MATRIX = {
   invoice_overdue: { mutable: true, roles: ['parent'] },
   enrollment_approved: { mutable: true, roles: ['parent'] },
   enrollment_completed: { mutable: true, roles: ['parent'] },
+  /** R25（#3352）：櫃檯確認收到轉帳、標沒收到 */
+  payment_confirmed: { mutable: true, roles: ['parent'] },
+  payment_dismissed: { mutable: true, roles: ['parent'] },
   /** 班級快結束，行政按「通知家長」才發（#3362）；是告知不是停課，家長可以關 */
   class_ending: { mutable: true, roles: ['parent'] },
 } as const satisfies Record<
