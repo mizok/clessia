@@ -5,7 +5,6 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
 import { BillingCalendarsService } from '@core/billing-calendars.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
@@ -29,12 +28,12 @@ function setup() {
         useValue: {
           copyFromClass,
           list: () => of({ data: [] }),
-          prorationPreview: () => of({ fullAmount: 3000, amount: 3000, note: null }),
+          prorationPreview: () =>
+            of({ fullAmount: 3000, amount: 3000, note: null, periodLabel: '3 月', opensOn: null }),
         },
       },
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
-      { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
       { provide: DynamicDialogRef, useValue: { close } },
       { provide: DynamicDialogConfig, useValue: { data: { classId: 'class-target' } } },
     ],

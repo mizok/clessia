@@ -175,6 +175,7 @@ describe('POST /api/billing-runs/preview', () => {
       invoicesAlreadyOpened: 1, // 手動的、作廢的不算
       endingClasses: [], // 替身的班沒有結束日（R26）
       suspendedUncounted: [],
+      unscheduledClasses: [],
       skipped: [],
     });
   });

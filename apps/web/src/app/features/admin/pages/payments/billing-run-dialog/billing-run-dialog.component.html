@@ -212,6 +212,14 @@
               }}停權過，但還沒排課，算不出停幾堂；照原價開，要少收請開完到帳單改
             </p>
           }
+          @if (p.unscheduledClasses.length > 0) {
+            <div class="flex flex-col gap-1 text-sm text-zinc-700" data-testid="run-unscheduled">
+              @for (cls of p.unscheduledClasses; track cls.classId) {
+                <p class="m-0">{{ unscheduledLine(cls, choice) }}</p>
+              }
+              <p class="m-0">要照實際堂數算的，先排好課再開</p>
+            </div>
+          }
           @if (p.skipped.length > 0) {
             <p class="m-0 text-sm text-zinc-700">
               {{ p.skipped.length }} 位續課異動處理中，這次先不開：{{ skippedNames(p) }}

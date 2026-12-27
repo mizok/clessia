@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import type { PeriodSession } from './period-sessions';
+import type { CountedSession } from './period-sessions';
 import type { DateRange } from './proration';
 import { pausedOnSessionSql } from './session-roster';
 
@@ -8,10 +8,10 @@ import { pausedOnSessionSql } from './session-roster';
  * 整批開帳與恢復時補開都用這支，兩邊同一個數字。
  */
 
-export interface SuspensionMiss {
+export interface SuspensionMiss<Id extends string | null = string> {
   readonly enrollmentId: string;
-  /** 停掉那堂；「不收」紀錄寫這個 */
-  readonly sessionId: string;
+  /** 停掉那堂；「不收」紀錄寫這個。還沒產生的課是 null */
+  readonly sessionId: Id;
   /** 實際上課那天 */
   readonly date: string;
   readonly pauseId: string;
@@ -24,16 +24,26 @@ export interface SuspensionMiss {
   readonly charged: boolean;
 }
 
+/** 只看 `u` 這一段；還停著的算到現在 */
+const THIS_PAUSE =
+  '(select u.enrollment_id, u.started_at, coalesce(u.ended_at, now()) as ended_at)';
+
 /** 看**下課時刻**（同點名、扣堂）：有補課的看補課那堂。真的有來的不算，請假的算。還停著的那段算到現在 */
-export async function suspensionMisses(
+export async function suspensionMisses<S extends CountedSession>(
   db: Queryable,
   orgId: string,
-  list: ReadonlyArray<{ enrollmentId: string; sessions: readonly PeriodSession[] }>,
-): Promise<SuspensionMiss[]> {
-  const keys = list.flatMap(({ enrollmentId, sessions }) =>
+  list: ReadonlyArray<{ enrollmentId: string; sessions: readonly S[] }>,
+): Promise<Array<SuspensionMiss<S['sessionId']>>> {
+  const all = list.flatMap(({ enrollmentId, sessions }) =>
     sessions.map((s) => ({ enrollmentId, s })),
   );
-  if (keys.length === 0) return [];
+  const keys = all.filter((k) => k.s.sessionId !== null);
+  const planned = await plannedMisses(
+    db,
+    orgId,
+    all.filter((k) => k.s.sessionId === null),
+  );
+  if (keys.length === 0) return planned as Array<SuspensionMiss<S['sessionId']>>;
   const { rows } = await db.query(
     `select distinct on (k.enrollment_id, k.session_id)
             k.enrollment_id as "enrollmentId", k.session_id as "sessionId",
@@ -46,7 +56,7 @@ export async function suspensionMisses(
        join public.sessions s on s.id = k.taken_id and s.org_id = $1::uuid
        join public.enrollment_pauses u on u.enrollment_id = e.id and u.kind = 'suspended'
        left join public.session_waivers w on w.enrollment_id = e.id and w.session_id = k.session_id
-      where ${pausedOnSessionSql('(select u.enrollment_id, u.started_at, coalesce(u.ended_at, now()) as ended_at)')}
+      where ${pausedOnSessionSql(THIS_PAUSE)}
         and (s.status = 'cancelled' or not exists (
               select 1 from public.attendance_records ar
                where ar.event_id = s.event_id and ar.student_id = e.student_id
@@ -59,14 +69,38 @@ export async function suspensionMisses(
       keys.map((k) => k.s.takenSessionId ?? k.s.sessionId),
     ],
   );
-  return rows as SuspensionMiss[];
+  return [...rows, ...planned] as Array<SuspensionMiss<S['sessionId']>>;
+}
+
+/** 固定課表上有、還沒產生的課（#3501）：沒有出席也沒有「不收」紀錄，只看課表上的時間在不在停權裡 */
+async function plannedMisses(
+  db: Queryable,
+  orgId: string,
+  keys: ReadonlyArray<{ readonly enrollmentId: string; readonly s: CountedSession }>,
+): Promise<Array<SuspensionMiss<null>>> {
+  if (keys.length === 0) return [];
+  const { rows } = await db.query(
+    `select e.id as "enrollmentId", null as "sessionId", s.session_date::text as date,
+            u.id as "pauseId", u.resolution is null as "toAsk", false as charged
+       from unnest($2::uuid[], $3::date[], $4::time[]) as s(enrollment_id, session_date, end_time)
+       join public.enrollments e on e.id = s.enrollment_id and e.org_id = $1::uuid
+       join public.enrollment_pauses u on u.enrollment_id = e.id and u.kind = 'suspended'
+      where ${pausedOnSessionSql(THIS_PAUSE)}`,
+    [
+      orgId,
+      keys.map((k) => k.enrollmentId),
+      keys.map((k) => k.s.originalDate),
+      keys.map((k) => k.s.endTime ?? null),
+    ],
+  );
+  return rows as Array<SuspensionMiss<null>>;
 }
 
 /** 給 `planTuitionItems`：這期要上幾堂、其中停權沒來哪幾堂 */
 export interface SuspendedCount {
   readonly payable: number;
   /** 其中停權沒來、不收的；開帳時記在 `invoice_items.suspended_session_ids` */
-  readonly misses: ReadonlyArray<Pick<SuspensionMiss, 'sessionId'>>;
+  readonly misses: ReadonlyArray<Pick<SuspensionMiss<string | null>, 'sessionId'>>;
   /** 這期還沒排課、數不出堂，但停權過：整期都停＝不開；只停一段＝照開，請財務自己看 */
   readonly uncounted: 'whole' | 'part' | null;
 }
@@ -76,7 +110,7 @@ export interface SuspendedEnrollment {
   /** 這期排了幾堂（0＝還沒排課） */
   readonly total: number;
   /** 其中這位要上的 */
-  readonly payable: readonly PeriodSession[];
+  readonly payable: readonly CountedSession[];
   /** 這位這期從哪天上到哪天 */
   readonly active: DateRange;
 }
@@ -86,7 +120,12 @@ export async function countSuspended(
   orgId: string,
   list: readonly SuspendedEnrollment[],
 ): Promise<
-  Map<string, Omit<SuspendedCount, 'misses'> & { readonly misses: readonly SuspensionMiss[] }>
+  Map<
+    string,
+    Omit<SuspendedCount, 'misses'> & {
+      readonly misses: ReadonlyArray<SuspensionMiss<string | null>>;
+    }
+  >
 > {
   if (list.length === 0) return new Map();
   const misses = await suspensionMisses(
@@ -118,7 +157,7 @@ export async function countSuspended(
   );
 }
 
-/** 停權的起訖日（台北）；還停著的沒有結束 */
+/** 停權的起訖日（台北）；還停著的算到今天：下一期不能當成整期都停 */
 async function suspendedSpans(
   db: Queryable,
   orgId: string,
@@ -127,7 +166,7 @@ async function suspendedSpans(
   const { rows } = await db.query(
     `select enrollment_id as "enrollmentId",
             coalesce(to_char(started_at at time zone 'Asia/Taipei', 'YYYY-MM-DD'), '0001-01-01') as "from",
-            coalesce(to_char(ended_at at time zone 'Asia/Taipei', 'YYYY-MM-DD'), '9999-12-31') as "to"
+            to_char(coalesce(ended_at, now()) at time zone 'Asia/Taipei', 'YYYY-MM-DD') as "to"
        from public.enrollment_pauses
       where org_id = $1::uuid and enrollment_id = any($2::uuid[]) and kind = 'suspended'`,
     [orgId, list.map((e) => e.enrollmentId)],

@@ -3,8 +3,14 @@ import type { Pool, PoolClient } from 'pg';
 import { planTuitionItems, type PlannedTuitionItem } from './billing-run';
 import { pendingRenewalStudentsViaSql } from './billing-run-sql';
 import { billStudent, NothingToBill } from './billing-run-write';
+import { classDays } from './class-days';
 import type { Queryable } from './identity-sql';
-import { payableSessions, periodSessions } from './period-sessions';
+import {
+  billableCounts,
+  billableSessions,
+  payableSessions,
+  periodSessions,
+} from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
@@ -132,30 +138,14 @@ export async function planResume(
   const pauseIds = (pauses as Array<{ id: string; since: string }>).map((p) => p.id);
   const since = (pauses[0] as { since: string } | undefined)?.since ?? today;
 
-  /** 這期排了幾堂、這位要付哪幾堂 */
-  const inPeriod = async (
-    range: DateRange,
-    from: string,
-    to: string | null,
-    until: string | null,
-  ) => {
-    const all =
-      (await periodSessions(db, { orgId, classIds: [enrollment.class_id], period: range })).get(
-        enrollment.class_id,
-      ) ?? [];
-    const payable = payableSessions(
-      all,
-      {
-        effectiveFrom: from,
-        effectiveTo: to,
-        lastDayUntil: until,
-        createdAt: new Date(enrollment.created_at).toISOString(),
-        classEndDate: enrollment.class_end,
-      },
-      range,
-    ).filter((s) => s.payable);
-    return { total: all.length, payable };
-  };
+  const inClass = (period: DateRange) => ({ orgId, classIds: [enrollment.class_id], period });
+  const terms = (from: string, to: string | null) => ({
+    effectiveFrom: from,
+    effectiveTo: to,
+    lastDayUntil: enrollment.last_day_until,
+    createdAt: new Date(enrollment.created_at).toISOString(),
+    classEndDate: enrollment.class_end,
+  });
 
   // ── 已經開的帳單 ───────────────────────────────────────────
   const invoices: InvoicePlan[] = [];
@@ -173,14 +163,13 @@ export async function planResume(
         enrollment.billable_from <= period.range.end
           ? enrollment.billable_from
           : enrollment.effective_from;
-      const found = await inPeriod(
+      const payable = payableSessions(
+        (await periodSessions(db, inClass(period.range))).get(enrollment.class_id) ?? [],
+        terms(from, item.billed_to ?? enrollment.effective_to),
         period.range,
-        from,
-        item.billed_to ?? enrollment.effective_to,
-        enrollment.last_day_until,
-      );
+      ).flatMap((s) => (s.payable && s.sessionId ? { ...s, sessionId: s.sessionId } : []));
       const missed = (
-        await suspensionMisses(db, orgId, [{ enrollmentId, sessions: found.payable }])
+        await suspensionMisses(db, orgId, [{ enrollmentId, sessions: payable }])
       ).filter((m) => m.toAsk && !item.deducted?.includes(m.sessionId));
       if (missed.length === 0) continue;
       titles.push(period.title);
@@ -203,24 +192,25 @@ export async function planResume(
 
   // ── 停權時跳過、沒開到的 ──────────────────────────────────
   const newInvoices: NewInvoicePlan[] = [];
+  const days =
+    (await classDays(db, { orgId, classIds: [enrollment.class_id] })).get(enrollment.class_id) ??
+    null;
   const renewing =
     head.billing_mode === 'period' &&
     (await pendingRenewalStudentsViaSql(db, orgId, [enrollment.student_id])).size > 0;
   for (const period of await unbilledPeriods(db, input, head, items, since)) {
     // 還沒過的預定退班算到那天，同整批開帳
     const to = enrollment.plan_last_day ?? enrollment.effective_to;
-    const found = await inPeriod(
-      period.range,
-      enrollment.billable_from,
-      to,
-      enrollment.last_day_until,
-    );
+    // 還沒產生的課也算（#3501），同整批開帳
+    const billable = (await billableSessions(db, inClass(period.range))).get(enrollment.class_id);
+    const rows = billable && !billable.openEnded ? billable.rows : [];
+    const who = terms(enrollment.billable_from, to);
     const suspended = (
       await countSuspended(db, orgId, [
         {
           enrollmentId,
-          total: found.total,
-          payable: found.payable,
+          total: rows.length,
+          payable: payableSessions(rows, who, period.range).filter((s) => s.payable),
           active: {
             start:
               enrollment.billable_from > period.range.start
@@ -241,9 +231,10 @@ export async function planResume(
           waivedNote: head.agreed_amount === 0 ? head.adjustment_note?.trim() || '免收' : null,
           effectiveFrom: enrollment.billable_from,
           effectiveTo: to,
-          sessions: { total: found.total, payable: found.payable.length },
+          sessions: billableCounts(billable, who, period.range),
           suspended,
           classEndDate: enrollment.class_end,
+          classDays: days,
         },
       ],
       new Set(),

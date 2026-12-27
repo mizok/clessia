@@ -146,13 +146,23 @@ export function fakeBillingPool(opts: {
       return { rows: [{ id }] };
     }
     if (sql.includes("'tuition', t.enrollment_id")) {
-      const [invoiceId, enrollmentIds, amounts, billingPeriodId, periodMonth, notes, suspended] = params as [
+      const [
+        invoiceId,
+        enrollmentIds,
+        amounts,
+        billingPeriodId,
+        periodMonth,
+        notes,
+        sessions,
+        suspended,
+      ] = params as [
         string,
         string[],
         number[],
         string | null,
         string | null,
         Array<string | null>,
+        Array<number | null>,
         Array<string | null>,
       ];
       await run(
@@ -167,6 +177,7 @@ export function fakeBillingPool(opts: {
             period_month: periodMonth,
             note: notes[i],
             suspended_session_ids: suspended[i],
+            billed_sessions: sessions[i],
           })),
         ),
       );
@@ -284,6 +295,10 @@ export function fakeBillingPool(opts: {
       };
     }
     if (sql.includes('select id, name from public.students')) return { rows: [] };
+    // 班的起訖日（lib/class-days.ts，#3501）：由契約驗，這裡一律當沒設＝整期
+    if (sql.includes('as original_end')) return { rows: [] };
+    // 還沒產生的課（`billableSessions` 補的，#3501）：由契約驗，這裡一律沒有
+    if (sql.includes('join public.schedules slot')) return { rows: [] };
     // 這期的堂（lib/period-sessions.ts，#3480）：照 REST fixture 的 sessions 排；沒有調課、補課紀錄
     if (sql.includes('from public.sessions s') && sql.includes('makeup_for_session_id is null')) {
       const [, classIds, start, end] = params as [string, string[], string, string];

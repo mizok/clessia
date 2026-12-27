@@ -145,8 +145,10 @@ run('恢復停權（#3455）', () => {
   /** 一班一位學生：兩期的課排好、報名在開課前 */
   const setup = async ({ mode = 'period', campus = fx.campus } = {}) => {
     const klass = await one(
-      'insert into classes (org_id, campus_id, course_id, name, max_students) values ($1, $2, $3, $4, 20)',
-      [ctx.orgId, campus, fx.course, `班${Math.random()}`],
+      // 課已經排到第三期以後：沒有的課就是沒課，不照固定課表補（#3501）
+      `insert into classes (org_id, campus_id, course_id, name, max_students, sessions_through)
+       values ($1, $2, $3, $4, 20, $5)`,
+      [ctx.orgId, campus, fx.course, `班${Math.random()}`, d(90)],
     );
     const first: string[] = [];
     for (const n of FIRST) first.push(await session(klass, d(n)));
@@ -299,6 +301,7 @@ run('恢復停權（#3455）', () => {
       'delete from fee_templates where org_id = $1',
       'delete from billing_periods where org_id = $1',
       'delete from billing_calendars where org_id = $1',
+      'delete from schedules where class_id in (select id from classes where org_id = $1)',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',
       'delete from subjects where org_id = $1',
@@ -759,6 +762,7 @@ run('恢復停權（#3455）', () => {
           [gone],
         );
         await q('delete from sessions where id = any($1::uuid[])', [gone]);
+        await session(klass, d(-43)); // 這期之前就開課了（#3529）
         await suspend(e);
         await back(e);
         await alone(klass);
@@ -1071,6 +1075,126 @@ run('恢復停權（#3455）', () => {
       }
     });
 
+    describe('課還沒產生、照固定課表數的堂（#3501）', () => {
+      const PLANNED = [-27, -20, -13, -6].map(d);
+      /** 第一期只產生前 4 堂，後 4 堂只在每週的固定課表上：共 8 堂 */
+      const unscheduled = async () => {
+        const made = await onlyFirst();
+        await q(
+          `with gone as (delete from sessions where class_id = $1 and session_date >= $2 returning event_id)
+           delete from attendance_records where event_id in (select event_id from gone)`,
+          [made.klass, d(-28)],
+        );
+        await q(
+          `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+           values ($1, extract(isodow from $2::date), '10:00', '11:00', $3)`,
+          [made.klass, PLANNED[0], d(-42)],
+        );
+        await q('update classes set sessions_through = null where id = $1', [made.klass]);
+        return made;
+      };
+      const tuitionOf = async (e: string) =>
+        (
+          await q(
+            `select ii.amount::int as amount, ii.billed_sessions as sessions, ii.note,
+                    ii.suspended_session_ids as ids
+               from invoice_items ii join invoices i on i.id = ii.invoice_id and i.voided_at is null
+              where ii.enrollment_id = $1 and ii.billing_period_id = $2 and ii.type = 'tuition'`,
+            [e, fx.p1],
+          )
+        )[0];
+
+      it('分母照 8 堂，停權期間那 4 堂從分子扣：恢復補開與整批開帳都是 1,500', async () => {
+        const { e, klass } = await unscheduled();
+        await suspend(e, 28);
+        expect((await preview(e)).newInvoices).toEqual([
+          { title: '第一期學費', amount: 1500, uncounted: false },
+        ]);
+        await back(e);
+        await alone(klass);
+        expect(
+          (await send('/api/billing-runs/preview', { billingPeriodId: fx.p1 })).body,
+        ).toMatchObject({ tuitionTotal: 1500, suspendedUncounted: [] });
+        await billRun(fx.p1);
+        expect(await tuitionOf(e)).toEqual({
+          amount: 1500,
+          sessions: 8,
+          note: '停權沒上的 4 堂不收：3,000 × 4 ÷ 8 ＝ 1,500',
+          ids: null,
+        });
+      });
+
+      it('看課表上的下課時刻：課上到一半停權要扣、上到一半恢復不扣', async () => {
+        const { e, klass } = await unscheduled();
+        await suspend(e, 28);
+        await back(e);
+        await q(
+          'update enrollment_pauses set started_at = $2, ended_at = $3 where enrollment_id = $1',
+          [e, `${PLANNED[0]}T10:30:00+08:00`, `${PLANNED[3]}T10:30:00+08:00`],
+        );
+        await alone(klass);
+        await billRun(fx.p1);
+        expect(await tuitionOf(e)).toMatchObject({ amount: 1875 });
+      });
+
+      it('有些已經產生、有些還沒：兩種都扣，只記得住已經產生的', async () => {
+        const { e, klass } = await unscheduled();
+        const made = await session(klass, PLANNED[0]!);
+        await suspend(e, 28);
+        await back(e);
+        await alone(klass);
+        await billRun(fx.p1);
+        expect(await tuitionOf(e)).toMatchObject({ amount: 1500, ids: [made] });
+      });
+
+      it('恢復時補開扣掉了，課後來才產生：恢復視窗不再問；退費清單寫「之前處理過」、不預設勾', async () => {
+        const { e, klass } = await unscheduled();
+        await suspend(e, 28);
+        expect((await resume(e, [], 1500)).status).toBe(200);
+        const [inv] = await billsIn(e, fx.p1);
+        for (const date of PLANNED) await session(klass, date);
+        expect(await marks(inv!.id, e)).toEqual({
+          marked: all('handled', PLANNED),
+          on: [],
+          locked: [],
+        });
+        await suspend(e, 1);
+        expect((await preview(e)).invoices).toEqual([]);
+      });
+
+      it('排過一段、後面沒有固定課表：數不出來，照原價開並提醒；下一期一堂都沒排照樣開整期', async () => {
+        const { e, klass } = await setup();
+        await q('update classes set sessions_through = null where id = $1', [klass]);
+        await bill(e, fx.p1, { paid: 3000 });
+        const mate = await one(
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
+           values ($1, $2, $3, 'active', 'period', $4, $5)`,
+          [
+            ctx.orgId,
+            klass,
+            await one("insert into students (org_id, name, grade) values ($1, '同學', 'J2')", [
+              ctx.orgId,
+            ]),
+            fx.template,
+            d(-42),
+          ],
+        );
+        await bill(mate, fx.p3);
+        await suspend(e, 10);
+        expect((await preview(e)).newInvoices).toEqual([
+          { title: '第二期學費', amount: 3000, uncounted: true },
+          { title: '第三期學費', amount: 3000, uncounted: false },
+        ]);
+      });
+
+      it('停權前就開好帳單的：還沒產生的堂列不出日期，恢復視窗不問這張', async () => {
+        const { e } = await unscheduled();
+        await bill(e, fx.p1, { paid: 3000 });
+        await suspend(e, 28);
+        expect((await preview(e)).invoices).toEqual([]);
+      });
+    });
+
     it('整期都停權：不開；之後再跑那期整批開帳也不開', async () => {
       const { e, klass, student } = await onlyFirst();
       await q(
@@ -1099,6 +1223,7 @@ run('恢復停權（#3455）', () => {
         [klass, d(-3)],
       );
       await q('delete from sessions where class_id = $1 and session_date < $2', [klass, d(-3)]);
+      await session(klass, d(-43)); // 這期之前就開課了（#3529）
       await suspend(e, 26);
       expect((await preview(e)).newInvoices).toEqual([
         { title: '第一期學費', amount: 3000, uncounted: true },

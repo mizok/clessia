@@ -102,10 +102,11 @@ run('一張帳單只屬於一間分校（#3298）', () => {
          values ($1, $2, $3, 'active', 'monthly', $4, '2026-01-01')`,
         [ctx.orgId, klass, fx.student, amount],
       );
-      // 5/4 兩校都有課，C2 比較早
+      // 1/5 開課（開課前的月份不開學費，#3529）；5/4 兩校都有課，C2 比較早
       await q(
         `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
-         values ($1, $2, '2026-05-04', $3, '20:00', 'scheduled', 'unassigned')`,
+         select $1, $2, d::date, $3, '20:00', 'scheduled', 'unassigned'
+           from unnest(array['2026-01-05', '2026-05-04']) d`,
         [ctx.orgId, klass, start],
       );
       await q(

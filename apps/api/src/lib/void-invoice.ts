@@ -296,6 +296,7 @@ export interface ReplacedItem {
   readonly periodMonth: string | null;
   readonly billingPeriodId: string | null;
   readonly note: string | null;
+  readonly billedSessions: number | null;
   readonly sessionCount: number | null;
 }
 
@@ -368,12 +369,18 @@ async function reopenInvoice(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-          refund_action_id, waiver_role, proof_action_id, suspended_session_ids)
-       select $2, type, enrollment_id, $3, billing_period_id, period_month,
-              case when $4 then $5 else note end, refund_action_id, waiver_role, proof_action_id,
+          billed_sessions, priced_at, refund_action_id, waiver_role, proof_action_id,
+          suspended_session_ids)
+       select $2, ii.type, ii.enrollment_id, $3, ii.billing_period_id, ii.period_month,
+              case when $4 then $5 else ii.note end,
+              -- 堂數與開帳時間照抄第一張，改過金額也一樣（#3501）
+              ii.billed_sessions,
+              case when ii.type = 'tuition' then coalesce(ii.priced_at, i.created_at) end,
+              ii.refund_action_id, ii.waiver_role, ii.proof_action_id,
               -- 金額改高＝停權那幾堂的錢又收了，當作沒扣（#3455）
-              case when $3::numeric <= amount then suspended_session_ids end
-         from public.invoice_items where id = $1 returning id`,
+              case when $3::numeric <= ii.amount then ii.suspended_session_ids end
+         from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
+        where ii.id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],
     );
     // 不收紀錄跟著明細搬到新單（金額不動）
@@ -429,10 +436,22 @@ async function insertReplaced(
 ) {
   const { rows } = await db.query<{ id: string; enrollment_id: string }>(
     `insert into public.invoice_items
-       (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note)
-     select $2, $3, enrollment_id, $4, $5, $6, $7 from public.invoice_items where id = $1
+       (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
+        billed_sessions, priced_at)
+     select $2, $3::public.invoice_item_type, enrollment_id, $4, $5, $6, $7, $8,
+            case when $3::public.invoice_item_type = 'tuition' then now() end
+       from public.invoice_items where id = $1
      returning id, enrollment_id`,
-    [item.itemId, newId, item.type, item.amount, item.billingPeriodId, item.periodMonth, item.note],
+    [
+      item.itemId,
+      newId,
+      item.type,
+      item.amount,
+      item.billingPeriodId,
+      item.periodMonth,
+      item.note,
+      item.billedSessions,
+    ],
   );
   await db.query('delete from public.session_packs where invoice_item_id = $1 and org_id = $2', [
     item.itemId,

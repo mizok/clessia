@@ -69,6 +69,15 @@ export interface BillingRunPreview {
   }>;
   /** 停權過、這期還沒排課數不出停幾堂：照原價開，財務自己看要不要少收（#3455） */
   suspendedUncounted: Array<{ studentName: string | null; className: string }>;
+  /** 有人的學費是用還沒排的課折算的（#3501）：這班這期 `sessions` 堂、其中 `unscheduled` 堂照固定課表數，影響幾筆報名；
+   * `unscheduled` null＝照天數算：`sessions` null 是後面沒有固定課表，0 是這期一堂都沒有 */
+  unscheduledClasses: Array<{
+    classId: string;
+    className: string;
+    sessions: number | null;
+    unscheduled: number | null;
+    enrollments: number;
+  }>;
   skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;
 }
 

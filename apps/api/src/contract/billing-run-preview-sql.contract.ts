@@ -276,6 +276,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       invoicesAlreadyOpened: 1, // 作廢的那張不算
       endingClasses: [], // 班沒有結束日（R26）
       suspendedUncounted: [],
+      unscheduledClasses: [],
       skipped: [],
     });
   });
