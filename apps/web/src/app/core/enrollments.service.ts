@@ -349,6 +349,10 @@ export interface WithdrawalUnbilled {
 
 export interface WithdrawalPlan {
   lastDay: string;
+  /** 還沒上過課、可以選「一堂都不上」的人的開始日；其他人是 null（#3539） */
+  startDay: string | null;
+  /** 這份試算是一堂都不上：`lastDay` 是昨天 */
+  noClass: boolean;
   minDay: string;
   /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
   maxDay: string | null;
@@ -380,7 +384,9 @@ export interface SuspensionPlan {
 }
 
 export interface WithdrawInput {
-  lastDay: string;
+  /** 一堂都不上的不送日期，送 `noClass`：伺服器在送出當下算（過了午夜才按也對，#3539） */
+  lastDay?: string;
+  noClass?: true;
   finishToday: boolean;
   reason: string;
   /** `waive` null＝全部照收；`total`／`netPaid` 是畫面上看到的，跟伺服器的不同就 409 */
@@ -483,10 +489,11 @@ export class EnrollmentsService {
   /** 退班視窗要的帳單、餐、能選的日期；改日期就帶 `lastDay` 再問一次（#3300） */
   withdrawalPlan(
     id: string,
-    pick: { lastDay?: string; finishToday?: boolean } = {},
+    pick: { lastDay?: string; noClass?: boolean; finishToday?: boolean } = {},
   ): Observable<{ data: WithdrawalPlan }> {
     const params: Record<string, string> = {};
     if (pick.lastDay) params['lastDay'] = pick.lastDay;
+    if (pick.noClass) params['noClass'] = 'true';
     if (pick.finishToday !== undefined) params['finishToday'] = String(pick.finishToday);
     return this.http.get<{ data: WithdrawalPlan }>(`${this.base}/${id}/withdrawal`, { params });
   }
