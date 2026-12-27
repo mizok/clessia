@@ -2159,7 +2159,10 @@ body > .cdk-overlay-container {
   border-radius: 50%;
   background: rgb(255 255 255 / 88%);
   box-shadow: 0 1px 4px rgb(24 24 27 / 22%);
-  animation: scroll-hint-drift 1.6s ease-in-out infinite;
+  /* 先停 0.3 秒再淡入：資料到達時內容高度會連變幾次，不要跟著閃 */
+  animation:
+    scroll-hint-in 0.2s 0.3s both,
+    scroll-hint-drift 1.6s ease-in-out infinite;
 }
 .scroll-hint__arrow svg {
   width: 14px;
@@ -2170,6 +2173,11 @@ body > .cdk-overlay-container {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+@keyframes scroll-hint-in {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes scroll-hint-drift {
   50% {
     transform: translateY(4px);
@@ -2177,7 +2185,7 @@ body > .cdk-overlay-container {
 }
 @media (prefers-reduced-motion: reduce) {
   .scroll-hint__arrow {
-    animation: none;
+    animation: scroll-hint-in 0s 0.3s both;
   }
 }
 /* 捲動區最後的記號：1px 高、負 margin 抵掉，可捲的距離不變 */
