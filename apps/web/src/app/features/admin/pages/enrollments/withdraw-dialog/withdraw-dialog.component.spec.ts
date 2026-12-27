@@ -194,6 +194,17 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(total()).toContain('這裡不會直接退錢');
   });
 
+  it('同一張有別的項目、少收了也退不到錢：寫已繳的先算到別的項目、這次可以退 0 元（#3477）', async () => {
+    await open({ invoices: [{ ...BILL, othersAmount: 1200, netPaid: 1200 }] });
+    el().querySelector('[role="radiogroup"]')!.querySelectorAll('input')[0]!.click();
+    await settle();
+    expect(el().querySelector('[data-testid="paid-to-others-i1"]')).toBeNull();
+    await fill('[data-testid="waive-i1"]', '1000');
+    expect(el().querySelector('[data-testid="paid-to-others-i1"]')?.textContent?.trim()).toBe(
+      '已繳 1,200 元先算到同一張的別的項目，這次可以退 0 元。',
+    );
+  });
+
   it('還沒開帳的月份：上過幾堂、填要收多少（0 也開單，要寫不收的原因）', async () => {
     const NOV = {
       periodMonth: '2026-11-01',

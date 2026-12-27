@@ -135,6 +135,14 @@ export class WithdrawalFormComponent {
         usage: usageText(invoice),
         paidText: invoice.netPaid > 0 ? `已繳 ${this.money(invoice.netPaid)}` : '還沒繳',
         refund: invoice.netPaid - invoice.othersAmount - (invoice.amount - (waive ?? 0)),
+        // 少收了卻退不到錢：已繳的先抵同一張的別的項目（A 班少收、錢算到 B 班，#3477）
+        paidToOthers:
+          (waive ?? 0) > 0 &&
+          invoice.othersAmount > 0 &&
+          invoice.netPaid > 0 &&
+          invoice.netPaid - invoice.othersAmount - (invoice.amount - (waive ?? 0)) <= 0
+            ? Math.min(invoice.netPaid, invoice.othersAmount)
+            : 0,
         hint:
           invoice.laterSessions > 0
             ? `最多 ${this.money(invoice.maxWaive)}；之後還有 ${invoice.laterSessions} 堂，少收會平均記到這幾堂`
