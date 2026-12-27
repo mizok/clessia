@@ -538,6 +538,9 @@
                 @if (itemPeriod(item); as p) {
                   <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>
                 }
+                @if (item.movedFrom; as moved) {
+                  <small class="block text-sm text-zinc-600">{{ movedFromText(moved) }}</small>
+                }
               </span>
               <span class="whitespace-nowrap tabular-nums">{{ signed(item.amount) }} 元</span>
             </div>
