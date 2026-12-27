@@ -93,7 +93,7 @@ export interface ReopenedClassEndSession {
 }
 
 interface Scanned extends Undecided {
-  readonly waiver: { amount: number; source: string; decided: boolean } | null;
+  readonly waiver: { amount: number; source: string; decided: boolean; open: boolean } | null;
   readonly invoiceIssuedBeforeClassEnd: boolean;
 }
 
@@ -105,16 +105,25 @@ interface ScanInput {
 }
 
 /**
+ * 收班取消、已重開那堂「還沒決定」的列（名單與存檔共用，`w`＝session_waivers）：收班時系統寫的 0 元、
+ * 沒有 decided_at。補收過的也算（金額已歸 0＝錢收了、那堂沒上，要問；清單 5.4 n1）。
+ * 金額大於 0（本來就沒收錢）、別的來源、決定過的＝有人處理過，不列也不蓋。
+ */
+const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w.decided_at is null`;
+
+/**
  * 還沒決定的（一堂一人一列，照停掉那堂的日期由舊到新；同一天照班名由呼叫端排，5.9）。
  * `sessionIds` 給了就只看那幾堂；`campusIds` 是分校範圍（null＝全部）。
- * 停課的：這堂這人沒有任何不收列。收班取消、那次已重開的（5.13）：沒有 decided_at 的列，
+ * 停課的：這堂這人沒有任何不收列。收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，
  * 而且帳單在收班以前就開好（收班後才開的帳本來就沒收這堂）。
  */
 export async function undecidedSessions(db: Queryable, input: ScanInput): Promise<Undecided[]> {
   const rows = await scanSessions(db, input, 'all');
   return rows
     .filter((r) =>
-      r.source === 'cancel' ? !r.waiver : !r.waiver?.decided && r.invoiceIssuedBeforeClassEnd,
+      r.source === 'cancel'
+        ? !r.waiver
+        : (!r.waiver || r.waiver.open) && r.invoiceIssuedBeforeClassEnd,
     )
     .map(({ waiver: _w, invoiceIssuedBeforeClassEnd: _i, ...r }) => r);
 }
@@ -211,8 +220,9 @@ async function scanSessions(
   }>;
 
   const { rows: ws } = await db.query(
-    `select enrollment_id, session_id, amount, source::text as source, decided_at is not null as decided
-       from public.session_waivers
+    `select enrollment_id, session_id, amount, source::text as source, decided_at is not null as decided,
+            (${OPEN_CLASS_END_ROW}) as open
+       from public.session_waivers w
       where org_id = $1::uuid and enrollment_id = any($2::uuid[]) and session_id = any($3::uuid[])`,
     [orgId, enrollments.map((e) => e.id), sessions.map((s) => s.id)],
   );
@@ -224,10 +234,11 @@ async function scanSessions(
         amount: number;
         source: string;
         decided: boolean;
+        open: boolean;
       }>
     ).map((w) => [
       `${w.enrollment_id}|${w.session_id}`,
-      { amount: w.amount, source: w.source, decided: w.decided },
+      { amount: w.amount, source: w.source, decided: w.decided, open: w.open },
     ]),
   );
 
@@ -496,15 +507,18 @@ export async function saveDecisionsInTx(
 }
 
 /**
- * 收班時系統寫的 0 元列（沒有 decided_at）還佔著那堂：班重開後在停課名單決定就蓋掉它（寫法同 #3455 的退費）。
+ * 收班時系統寫的列（`OPEN_CLASS_END_ROW`）還佔著那堂：班重開後在停課名單決定就蓋掉它（寫法同 #3455 的退費）。
  * 別種已經有的列不蓋：一列都沒寫＝那堂剛被別的不收佔走（真的同時存），呼叫端回 STALE。
+ * 補收過的清掉 recharged_*：留著的話這筆退錢之後撤不回（refund-revoke 看到 recharged_at 就擋）。
+ * 曾經補收過仍查得到：帳單上 waiver_role='recharge' 的正明細（備註寫那堂）與補收的稽核紀錄。
  */
 const TAKE_OVER_CLASS_END = `on conflict (enrollment_id, session_id) where session_id is not null do update
      set source = excluded.source, amount = excluded.amount, invoice_id = excluded.invoice_id,
          adjustment_item_id = excluded.adjustment_item_id, refund_action_id = excluded.refund_action_id,
          reason = excluded.reason, keep_reason = excluded.keep_reason, created_by = excluded.created_by,
-         decided_at = excluded.decided_at, decided_by = excluded.decided_by
-     where w.source = 'class_end' and w.amount = 0 and w.decided_at is null and w.recharged_at is null
+         decided_at = excluded.decided_at, decided_by = excluded.decided_by,
+         recharged_at = null, recharged_by = null
+     where ${OPEN_CLASS_END_ROW}
    returning w.id`;
 
 /**

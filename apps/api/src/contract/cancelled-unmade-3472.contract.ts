@@ -319,7 +319,11 @@ run('停課沒補課（#3472）', () => {
     const s = await makeSessions([2, 5]);
     const a = await student('小明', { paid: 3000 });
     const keep = (sessionIds: string[]) =>
-      decide({ choice: 'keep', reason: '家長同意', rows: [{ enrollmentId: a.enrollment, sessionIds }] });
+      decide({
+        choice: 'keep',
+        reason: '家長同意',
+        rows: [{ enrollmentId: a.enrollment, sessionIds }],
+      });
     const unkeep = (sessionIds: string[]) =>
       app.request(
         '/api/cancelled-unmade/keeps',
@@ -349,7 +353,9 @@ run('停課沒補課（#3472）', () => {
         })
       ).status,
     ).toBe(201);
-    await q('delete from session_waivers where session_id = $1 and keep_reason is not null', [s[2]]);
+    await q('delete from session_waivers where session_id = $1 and keep_reason is not null', [
+      s[2],
+    ]);
 
     ctx.campusScope = [fx.other];
     const other = await list();
@@ -718,40 +724,114 @@ run('停課沒補課（#3472）', () => {
           [a.enrollment],
         ),
       ).toEqual([
-        { session_id: s[5], source: 'class_cancel', amount: 0, keep_reason: '家長同意看錄影', decided: true },
+        {
+          session_id: s[5],
+          source: 'class_cancel',
+          amount: 0,
+          keep_reason: '家長同意看錄影',
+          decided: true,
+        },
         { session_id: s[6], source: 'class_cancel', amount: 375, keep_reason: null, decided: true },
       ]);
       expect((await list()).body.data).toHaveLength(0);
     });
-    it('佔著那堂的不是收班的 0 元列：不蓋，回 409 STALE、帳單不動', async () => {
-      const s = await makeSessions([6]);
+    it('名單與存檔同一個判斷：別來源、大於 0、決定過的列各自就不列，存檔也進不去', async () => {
+      const s = await makeSessions([4, 5, 6]);
       const a = await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00' });
-      await endRun(s[6]!, true);
-      await q(
-        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount)
-         values ($1, $2, $3, 'refund', 100)`,
-        [ctx.orgId, a.enrollment, s[6]],
+      for (const x of [4, 5, 6]) await endRun(s[x]!, true);
+      const raw = (session: string, source: string, amount: number, decided: boolean) =>
+        q(
+          `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, decided_at)
+           values ($1, $2, $3, $4::waiver_source, $5, case when $6 then now() end)`,
+          [ctx.orgId, a.enrollment, session, source, amount, decided],
+        );
+      await raw(s[4]!, 'refund', 0, false); // 只有「來源」不成立
+      await raw(s[5]!, 'class_end', 100, false); // 只有「0 元」不成立
+      await raw(s[6]!, 'class_end', 0, true); // 只有「沒 decided_at」不成立
+      expect((await list()).body.data).toHaveLength(0);
+      const before = await q(
+        'select session_id, source::text, amount from session_waivers where org_id = $1 order by session_id',
+        [ctx.orgId],
       );
-      const r = await decide({
+      const keep = await decide({
+        choice: 'keep',
+        reason: '家長同意',
+        rows: [{ enrollmentId: a.enrollment, sessionIds: [s[4]] }],
+      });
+      expect(keep).toEqual({ status: 409, body: expect.objectContaining({ code: 'STALE' }) });
+      const refund = await decide({
         choice: 'refund',
         reason: '停課',
         rows: [
           {
             enrollmentId: a.enrollment,
             invoiceId: a.invoice,
-            sessionIds: [s[6]],
+            sessionIds: [s[5]],
             amount: 375,
             expected: { total: 3000, netPaid: 0 },
           },
         ],
       });
-      expect(r).toEqual({ status: 409, body: expect.objectContaining({ code: 'STALE' }) });
-      expect(await total(a.invoice!)).toEqual({ total: 3000, net: 0 });
+      expect(refund).toEqual({ status: 409, body: expect.objectContaining({ code: 'STALE' }) });
       expect(
-        await q('select source::text, amount from session_waivers where enrollment_id = $1', [
-          a.enrollment,
-        ]),
-      ).toEqual([{ source: 'refund', amount: 100 }]);
+        await q(
+          'select session_id, source::text, amount from session_waivers where org_id = $1 order by session_id',
+          [ctx.orgId],
+        ),
+      ).toEqual(before);
+      expect(await total(a.invoice!)).toEqual({ total: 3000, net: 0 });
+    });
+    it('補收過的（金額已歸 0）：列出來，存退錢、不退都蓋掉並清掉補收時間', async () => {
+      const s = await makeSessions([5, 6]);
+      const a = await student('小明', { issuedAt: '2026-11-01T00:00:00+08:00', paid: 3000 });
+      await endRun(s[5]!, true);
+      await endRun(s[6]!, true);
+      for (const x of [5, 6]) {
+        await q(
+          `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id,
+                                        recharged_at, recharged_by)
+           values ($1, $2, $3, 'class_end', 0, $4, now(), $5)`,
+          [ctx.orgId, a.enrollment, s[x], a.invoice, ctx.userId],
+        );
+      }
+      expect((await list()).body.data.map((r) => r.sessionId)).toEqual([s[5], s[6]]);
+      expect(
+        (
+          await decide({
+            choice: 'keep',
+            reason: '家長同意看錄影',
+            rows: [{ enrollmentId: a.enrollment, sessionIds: [s[5]] }],
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        (
+          await decide({
+            choice: 'refund',
+            reason: '停課',
+            rows: [
+              {
+                enrollmentId: a.enrollment,
+                invoiceId: a.invoice,
+                sessionIds: [s[6]],
+                amount: 375,
+                expected: { total: 3000, netPaid: 3000 },
+              },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        await q(
+          `select source::text, amount, recharged_at is null as cleared, decided_at is not null as decided
+             from session_waivers where enrollment_id = $1 order by amount`,
+          [a.enrollment],
+        ),
+      ).toEqual([
+        { source: 'class_cancel', amount: 0, cleared: true, decided: true },
+        { source: 'class_cancel', amount: 375, cleared: true, decided: true },
+      ]);
+      expect((await list()).body.data).toHaveLength(0);
     });
     it('reopenedClassEndSessions：一堂一人一列，收班前開帳不先濾（給 #3469）', async () => {
       const s = await makeSessions([5, 6]);
