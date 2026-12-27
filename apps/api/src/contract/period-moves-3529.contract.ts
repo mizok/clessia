@@ -700,8 +700,8 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     ).toEqual([{ label: '這期', opens: OPENS }]);
   });
 
-  /** 這班第 n 天上過一堂，`kid` 那筆報名的學生有到 */
-  const attended = async (klass: string, enrollment: string, n: number) => {
+  /** 這班第 n 天排了一堂 */
+  const lesson = async (klass: string, n: number) => {
     const event = await one(
       `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
        values ($1, 'session', '課', $2, '18:00', '20:00', $3)`,
@@ -712,6 +712,11 @@ run('開好帳後班延期：學費改期（#3529）', () => {
        values ($1, $2, $3, '18:00', '20:00', 'scheduled', 'unassigned', $4)`,
       [ctx.orgId, klass, day(n), event],
     );
+    return event;
+  };
+  /** 這班第 n 天上過一堂，`enrollment` 那位有到 */
+  const attended = async (klass: string, enrollment: string, n: number) => {
+    const event = await lesson(klass, n);
     await q(
       `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
        select $1, $2, student_id, 'present', 'admin' from enrollments where id = $3`,
@@ -750,10 +755,6 @@ run('開好帳後班延期：學費改期（#3529）', () => {
   });
 
   it('兩個月都開好、班延到第三個月：只改得了一筆，另一筆寫原因；硬送兩筆整批擋下', async () => {
-    const month = (n: number) => {
-      const [y, m] = today.split('-').map(Number) as [number, number];
-      return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
-    };
     const klass = await newClass(`${month(0)}-01`);
     const id = await enroll(klass, `${month(0)}-01`, 'monthly');
     for (const n of [0, 1]) {
@@ -856,5 +857,170 @@ run('開好帳後班延期：學費改期（#3529）', () => {
       [ids[1]!]: 'LEAVES_BEFORE_OPENING',
     });
     expect((await confirm(rows)).status).toBe(409);
+  });
+
+  const month = (n: number) => {
+    const [y, m] = today.split('-').map(Number) as [number, number];
+    return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+  };
+
+  it('停權、待繳費的也列；帳單作廢的不列', async () => {
+    const { klass, ids } = await delayed(3);
+    await q("update enrollments set status = 'suspended' where id = $1", [ids[0]]);
+    await q("update enrollments set status = 'pending_payment' where id = $1", [ids[1]]);
+    const [t] = await tuition(ids[2]!);
+    const voided = await send(`/api/invoices/${t!.invoice}/void`, { reason: '開錯' });
+    expect(voided.status, JSON.stringify(voided.body)).toBe(200);
+    expect((await moves(klass)).map((m) => m.enrollmentId).sort()).toEqual([ids[0], ids[1]].sort());
+  });
+
+  it('沒改過期的，班提早開課：不往回改（早的那期照常另外開）', async () => {
+    const klass = await newClass(day(21));
+    const id = await enroll(klass);
+    await bill(fx.next);
+    expect(await periodsOf(id)).toEqual([['下期', 6000]]);
+    await delay(klass, day(5));
+    expect(await moves(klass)).toEqual([]);
+  });
+
+  it('計費方式：已經改了、或排定之後改，各自都擋', async () => {
+    const { klass, ids } = await delayed(3);
+    await q("update enrollments set billing_mode = 'monthly' where id = $1", [ids[0]]);
+    await q('update enrollments set billing_from = $2 where id = $1', [ids[1], day(21)]);
+    const rows = await moves(klass);
+    expect(Object.fromEntries(rows.map((m) => [m.enrollmentId, m.blocked]))).toEqual({
+      [ids[0]!]: 'BILLING_CHANGED',
+      [ids[1]!]: 'BILLING_CHANGED',
+      [ids[2]!]: null,
+    });
+  });
+
+  it('排定退班在開課以前：擋；最後一天剛好是開課日：能改', async () => {
+    const { klass, ids } = await delayed(2);
+    await q(
+      `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason)
+       values ($1, $2, $3, '搬家')`,
+      [ctx.orgId, ids[0], day(24)],
+    );
+    await q('update enrollments set effective_to = $2 where id = $1', [ids[1], OPENS]);
+    const rows = await moves(klass);
+    expect(Object.fromEntries(rows.map((m) => [m.enrollmentId, m.blocked]))).toEqual({
+      [ids[0]!]: 'LEAVES_BEFORE_OPENING',
+      [ids[1]!]: null,
+    });
+  });
+
+  it('期限預設：不會比原本早，也不會是過去的日子', async () => {
+    const { klass, id } = await delayed();
+    const due = async (to: string) =>
+      q('update invoices set due_date = $2 where id = $1', [(await tuition(id))[0]!.invoice, to]);
+    await due(day(40));
+    expect((await moves(klass))[0]!.suggestedDueDate).toBe(day(40));
+    await moveAll(klass);
+    await due(day(-10));
+    await delay(klass, day(-5));
+    expect((await moves(klass))[0]!.suggestedDueDate).toBe(today);
+  });
+
+  it('看完名單、按確認之前班又延到更後面：目標不是看到的那期，409 不改（期繳、月繳）', async () => {
+    const { klass, id } = await delayed();
+    const monthlyClass = await newClass(`${month(0)}-01`);
+    const monthlyId = await enroll(monthlyClass, `${month(0)}-01`, 'monthly');
+    expect((await send('/api/billing-runs', { periodMonth: month(0) })).status).toBe(200);
+    await delay(monthlyClass, `${month(1)}-05`);
+    const later = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '再下期', $3, $4)`,
+      [ctx.orgId, fx.calendar, day(71), day(120)],
+    );
+    try {
+      const [seen, seenMonthly] = [await moves(klass), await moves(monthlyClass)];
+      await delay(klass, day(80));
+      await delay(monthlyClass, `${month(2)}-05`);
+      expect((await moves(klass))[0]).toMatchObject({ blocked: null, to: { label: '再下期' } });
+      expect((await moves(monthlyClass))[0]).toMatchObject({
+        blocked: null,
+        to: { periodMonth: `${month(2)}-01` },
+      });
+      expect((await confirm(seen)).status).toBe(409);
+      expect((await confirm(seenMonthly)).status).toBe(409);
+      expect(await periodsOf(id)).toEqual([['這期', 6000]]);
+      expect(await periodsOf(monthlyId)).toEqual([[month(0), 3000]]);
+    } finally {
+      await q('delete from billing_periods where id = $1', [later]);
+    }
+  });
+
+  it('堂數照新那期重數', async () => {
+    const { klass, id } = await delayed();
+    // 下期到第 70 天：第 26、33…68 天，每週一堂
+    await q(
+      `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+       values ($1, extract(isodow from $2::date), '18:00', '20:00', $2)`,
+      [klass, day(26)],
+    );
+    await moveAll(klass);
+    expect(
+      await q('select billed_sessions as n from invoice_items where enrollment_id = $1', [id]),
+    ).toEqual([{ n: 7 }]);
+  });
+
+  it('月繳延兩次：原本那個月仍記第一次的', async () => {
+    const klass = await newClass(`${month(0)}-01`);
+    const id = await enroll(klass, `${month(0)}-01`, 'monthly');
+    expect((await send('/api/billing-runs', { periodMonth: month(0) })).status).toBe(200);
+    for (const n of [1, 2]) {
+      await delay(klass, `${month(n)}-05`);
+      await moveAll(klass);
+    }
+    expect(await periodsOf(id)).toEqual([[month(2), 3000]]);
+    expect(
+      await q(
+        'select original_period_month::text as month, original_period_label as label from invoice_items where enrollment_id = $1',
+        [id],
+      ),
+    ).toEqual([{ month: `${month(0)}-01`, label: `${Number(month(0).slice(5))} 月` }]);
+  });
+
+  it('「還沒開單」提醒：作廢掉的算還沒開；只扣看得到的分校', async () => {
+    const pending = async () =>
+      (
+        (await send('/api/billing-periods/upcoming-unbilled')).body.data as Array<{
+          periodId: string;
+          pendingEnrollmentCount: number;
+        }>
+      ).find((p) => p.periodId === fx.next)?.pendingEnrollmentCount;
+    const mine = await enroll(await newClass(day(21)), day(21));
+    await bill(fx.next);
+    const [t] = await tuition(mine);
+    expect((await send(`/api/invoices/${t!.invoice}/void`, { reason: '開錯' })).status).toBe(200);
+    expect(await pending()).toBe(1);
+
+    const elsewhere = await one("insert into campuses (org_id, name) values ($1, '別校')", [
+      ctx.orgId,
+    ]);
+    const { klass } = await delayed();
+    await moveAll(klass);
+    await q('update classes set campus_id = $2 where id = $1', [klass, elsewhere]);
+    ctx.campuses = [fx.campus];
+    expect(await pending()).toBe(1);
+  });
+
+  it('要改到下期的，開這期的帳不受影響：預覽不寫先不開', async () => {
+    await delayed();
+    const preview = await send('/api/billing-runs/preview', { billingPeriodId: fx.now });
+    expect(preview.status).toBe(200);
+    expect(preview.body.periodMoves).toEqual([]);
+  });
+
+  it('班的開始日沒動、第一堂排在下期：開課前退班也是用掉 0 元', async () => {
+    const klass = await newClass();
+    const id = await enroll(klass);
+    await bill(fx.now);
+    await lesson(klass, 25);
+    await pay(id, 6000);
+    const res = await send(`/api/enrollments/${id}/withdrawal?lastDay=${today}`);
+    const invoices = [...(res.body.data.open ?? []), ...(res.body.data.refundable ?? [])];
+    expect(invoices).toEqual([expect.objectContaining({ usedAmount: 0 })]);
   });
 });
