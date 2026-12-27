@@ -1467,18 +1467,22 @@ app.openapi(
     // 課程停用著：不能恢復開班、結束日不能清空，已經結束的班不能改晚（等於又開班；還在上的可以延，#3463）
     const reopens = body.isActive === true;
     const { endDate } = body;
-    const pool = getAuth(c).pool;
     const updated =
       reopens || endDate !== undefined
-        ? await holdCourse(pool, orgId, { classId: id }, async ({ courseActive, cls }) => {
-            if (!courseActive && reopens && !cls?.isActive) return 'reopen' as const;
-            if (!courseActive && cls?.endDate) {
-              if (endDate === null) return 'clear' as const;
-              const ended = cls.endDate < getCurrentTaipeiDateString();
-              if (ended && endDate && endDate > cls.endDate) return { ended: cls.endDate };
-            }
-            return update();
-          })
+        ? await holdCourse(
+            getAuth(c).pool,
+            orgId,
+            { classId: id },
+            async ({ courseActive, cls }) => {
+              if (!courseActive && reopens && !cls?.isActive) return 'reopen' as const;
+              if (!courseActive && cls?.endDate) {
+                if (endDate === null) return 'clear' as const;
+                const ended = cls.endDate < getCurrentTaipeiDateString();
+                if (ended && endDate && endDate > cls.endDate) return { ended: cls.endDate };
+              }
+              return update();
+            },
+          )
         : await update();
     if (updated === 'reopen') return c.json(COURSE_INACTIVE_FOR_REOPEN, 409);
     if (updated === 'clear') {
