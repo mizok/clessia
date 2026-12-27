@@ -1807,7 +1807,16 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
   it.each([
     [{ status: 'not-found' }, 404, 'CLASS_NOT_FOUND'],
     [{ status: 'over-quota', quota: 1, currentActive: 1, adding: 1 }, 400, 'OVER_QUOTA'],
-    [{ status: 'no-billing-period' }, 409, 'NO_BILLING_PERIOD'],
+    [
+      {
+        status: 'no-billing-period',
+        day: '2026-10-05',
+        beforeOpening: true,
+        calendarName: '學期制',
+      },
+      409,
+      'NO_BILLING_PERIOD',
+    ],
   ])('報名試跑不成（%o）→ %i，在建任何帳號之前、試跑整個回滾', async (outcome, code, errCode) => {
     enrollState.outcome = outcome;
     const { status, body, writes } = await importOne(['campus-1']);

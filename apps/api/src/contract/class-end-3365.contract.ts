@@ -956,6 +956,38 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(note?.body).toContain('有餐費那幾天別校還有課，先確認要不要留。');
   });
 
+  it('停用：這班今天的課已經開始，停權中的人不會來 → 他今天的餐照列、勾了送出真的取消；在籍的、剛繳費的不列，送了 id 也不動（#3468）', async () => {
+    const klass = await newClass('停權今天班', plus(90));
+    await q("update sessions set end_time = '00:01' where id = $1", [
+      await addSession(klass, plus(0), '00:00'),
+    ]);
+    const paused = await newKid('停今');
+    await enroll(klass, paused, 'suspended', plus(-3));
+    const present = await newKid('在今');
+    await enroll(klass, present, 'active');
+    const mealId = await meal(paused, plus(0));
+    const eaten = await meal(present, plus(0));
+    // 上完課才繳費：那堂記成「繳費前」，但人來了
+    const paid = await newKid('繳今');
+    const paidEnr = await enroll(klass, paid, 'pending_payment');
+    await q("update enrollments set status = 'active' where id = $1", [paidEnr]);
+    const paidMeal = await meal(paid, plus(0));
+    expect((await preview(klass, 'deactivate=true')).data['todayMeals']).toEqual([
+      { mealId, name: '停今' },
+    ]);
+    const res = await post(klass, { deactivate: true, cancelMealIds: [mealId, eaten, paidMeal] });
+    expect(res.status).toBe(200);
+    const rows = await q<{ id: string; ordered: boolean }>(
+      'select id, ordered from meal_records where id = any($1)',
+      [[mealId, eaten, paidMeal]],
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.ordered]))).toEqual({
+      [mealId]: false,
+      [eaten]: true,
+      [paidMeal]: true,
+    });
+  });
+
   it('停用：今天在同一校有別班（待繳費）或別班的試聽 → 今天的餐不列；只有這班自己的試聽照列（#3468）', async () => {
     const klass = await newClass('今天看別的課', plus(30));
     const own = await addSession(klass, plus(0), '23:59');

@@ -275,9 +275,9 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
       ['2026-05-26', 'cancelled'],
     ] as const) {
       await q(
-        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
-         values ($1, $2, $3, '18:00', '19:00', $4, 'unassigned')`,
-        [ctx.orgId, klass, date, status],
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, class_end_run_id)
+         values ($1, $2, $3, '18:00', '19:00', $4, 'unassigned', $5)`,
+        [ctx.orgId, klass, date, status, status === 'cancelled' ? run : null],
       );
     }
     await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
@@ -541,9 +541,9 @@ run('R26：班級結束日與整批開帳（#3361）', () => {
 
     await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     try {
-      // 丁 3,000＋沒排完 1,452＋排完了 22/31＝2,129；留給 #3501（按天：後面沒少上課就不降，應 3,000）
+      // 丁 3,000＋沒排完 1,452＋排完了 3,000（後面沒少上課＝本來就排到那天，#3501）
       const days = await call('/preview', { periodMonth: '2027-01' });
-      expect(days.body['tuitionTotal']).toBe(3000 + 1452 + 2129);
+      expect(days.body['tuitionTotal']).toBe(3000 + 1452 + 3000);
     } finally {
       await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
     }
