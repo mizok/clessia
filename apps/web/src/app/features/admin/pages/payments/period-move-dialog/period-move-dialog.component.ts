@@ -37,37 +37,43 @@ const VOID_STEPS = [
   '剛才記下的，再手動開一張補回來',
 ];
 
-/** 不能直接改的：先寫原因，再一步一步寫怎麼做（每一種都要有路，不然那位會一直被開帳跳過） */
-export function blockedReason(m: PeriodMove): { why: string; steps: string[] } {
+/**
+ * 不能直接改的：先寫原因，再一步一步寫怎麼做（每一種都要有路，不然那位會一直被開帳跳過）。
+ * 兩段＝二選一。開課前就離開的不在這裡：不用改，視窗另外列。
+ */
+export function blockedReason(m: PeriodMove): { why: string; steps: string[] }[] {
   const open = `按下面的「看 ${invoiceToOpen(m).label}的帳單」`;
+  const back = '回到這個畫面，重新打開再改';
   switch (m.blocked) {
     case 'NO_BILLING_PERIOD':
-      return {
-        why: `還沒有包含 ${monthDay(m.startsOn)} 的收費期間`,
-        steps: ['先建立那一期', '回到這個畫面，重新打開再改'],
-      };
+      return [
+        { why: `還沒有包含 ${monthDay(m.startsOn)} 的收費期間`, steps: ['先建立那一期', back] },
+      ];
     case 'TARGET_BILLED':
       if (m.paid && m.otherInvoice?.paid)
-        return {
-          why: `${m.to!.label}的學費也收過了，兩期都收了錢`,
-          steps: [open, '按「退費」，退掉這一期'],
-        };
-      return {
-        why: `${m.to!.label}已經有一筆學費，不能再放第二筆`,
-        steps: m.paid ? [open, ...VOID_STEPS, '回到這個畫面，重新打開再改'] : [open, ...VOID_STEPS],
-      };
-    case 'BILLING_CHANGED':
-      return {
-        why: '已經改成別的計費方式',
-        steps: [
-          '還是要用原本的方式：到班級的「學生」把計費方式改回去，再回來改期',
-          m.paid
-            ? `不用了：${open}，按「退費」把這班這一期全部退掉`
-            : `不用了：${[open, ...VOID_STEPS].join('，')}`,
-        ],
-      };
+        return [
+          {
+            why: `${m.to!.label}的學費也收過了，兩期都收了錢`,
+            steps: [open, '按「退費」，退掉這一期'],
+          },
+        ];
+      return [
+        {
+          why: `${m.to!.label}已經有一筆學費，不能再放第二筆`,
+          steps: [open, ...VOID_STEPS, ...(m.paid ? [back] : [])],
+        },
+      ];
     default:
-      return { why: '開課前就會離開這班，不用改', steps: ['要退錢的話，在帳單按「退費」'] };
+      return [
+        {
+          why: '已經改成別的計費方式，下面兩種選一種做。要用原本的方式：',
+          steps: ['到班級的「學生名單」，按他右邊的「⋯」→「計費設定」，改回原本的', back],
+        },
+        {
+          why: '要用新的方式，這一期不收了：',
+          steps: m.paid ? [open, '按「退費」，把這班這一期全部退掉'] : [open, ...VOID_STEPS],
+        },
+      ];
   }
 }
 
@@ -106,7 +112,13 @@ export class PeriodMoveDialogComponent {
     return typeof rows === 'string' ? [] : rows;
   });
   protected readonly movable = computed(() => this.list().filter((m) => !m.blocked));
-  protected readonly blocked = computed(() => this.list().filter((m) => m.blocked));
+  protected readonly blocked = computed(() =>
+    this.list().filter((m) => m.blocked && m.blocked !== 'LEAVES_BEFORE_OPENING'),
+  );
+  /** 開課前就會離開：不用改，也不算「沒改」 */
+  protected readonly leaving = computed(() =>
+    this.list().filter((m) => m.blocked === 'LEAVES_BEFORE_OPENING'),
+  );
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly dueDates = signal<ReadonlyMap<string, Date>>(new Map());
   protected readonly saving = signal(false);
@@ -124,7 +136,7 @@ export class PeriodMoveDialogComponent {
     const moved = new Set((this.done() ?? []).map((m) => m.itemId));
     return [
       ...new Set(
-        this.list()
+        [...this.movable(), ...this.blocked()]
           .filter((m) => !moved.has(m.itemId))
           .map((m) => m.studentName),
       ),

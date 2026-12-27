@@ -130,13 +130,14 @@
                       ><strong class="font-semibold">{{ m.studentName }}</strong> {{ m.from.label }}
                       {{ m.amount | number }} 元</span
                     >
-                    @let reason = blockedReason(m);
-                    <span>{{ reason.why }}</span>
-                    <ol class="m-0 flex flex-col gap-1 pl-5 text-base text-zinc-900">
-                      @for (step of reason.steps; track step) {
-                        <li>{{ step }}</li>
-                      }
-                    </ol>
+                    @for (way of blockedReason(m); track way.why) {
+                      <span>{{ way.why }}</span>
+                      <ol class="m-0 flex flex-col gap-1 pl-5 text-base text-zinc-900">
+                        @for (step of way.steps; track step) {
+                          <li>{{ step }}</li>
+                        }
+                      </ol>
+                    }
                     @if (m.blocked === 'NO_BILLING_PERIOD') {
                       <a
                         class="inline-flex min-h-11 items-center self-start text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
@@ -148,6 +149,23 @@
                     } @else {
                       <ng-container *ngTemplateOutlet="invoiceLink; context: { $implicit: m }" />
                     }
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+          @if (leaving().length > 0) {
+            <section class="flex flex-col gap-2" data-testid="move-leaving">
+              <h3 class="m-0 text-base font-semibold text-zinc-900">開課前就會離開這班，不用改</h3>
+              <p class="m-0 text-base text-zinc-900">要退錢的話，打開他的帳單按「退費」</p>
+              <ul class="m-0 flex list-none flex-col gap-3 p-0">
+                @for (m of leaving(); track m.itemId) {
+                  <li class="flex flex-col gap-1 text-base text-zinc-900">
+                    <span
+                      ><strong class="font-semibold">{{ m.studentName }}</strong> {{ m.from.label }}
+                      {{ m.amount | number }} 元</span
+                    >
+                    <ng-container *ngTemplateOutlet="invoiceLink; context: { $implicit: m }" />
                   </li>
                 }
               </ul>

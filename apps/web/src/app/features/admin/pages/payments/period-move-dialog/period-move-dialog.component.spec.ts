@@ -138,8 +138,8 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
   it('每一種不能改的都寫得出下一步', () => {
     const other = { id: 'x', invoiceNo: null, paid: true };
     const all = (over: Partial<PeriodMove>) => {
-      const { why, steps } = blockedReason(move(over));
-      return [why, ...steps].join('｜');
+      const ways = blockedReason(move(over));
+      return ways.flatMap(({ why, steps }) => [why, ...steps]).join('｜');
     };
     expect(all({ blocked: 'NO_BILLING_PERIOD', to: null })).toContain('1/5');
     // 這張還沒收錢：作廢這張就好，不必再回來改
@@ -149,10 +149,24 @@ describe('PeriodMoveDialogComponent（#3529）', () => {
     expect(all({ blocked: 'TARGET_BILLED', paid: true, otherInvoice: other })).toContain(
       '兩期都收了錢',
     );
-    expect(all({ blocked: 'BILLING_CHANGED' })).toContain('把計費方式改回去');
+    expect(all({ blocked: 'BILLING_CHANGED' })).toContain('「計費設定」，改回原本的');
     expect(all({ blocked: 'BILLING_CHANGED', paid: true })).toContain('全部退掉');
     expect(all({ blocked: 'BILLING_CHANGED', paid: false })).toContain('作廢帳單');
-    expect(all({ blocked: 'LEAVES_BEFORE_OPENING' })).toContain('不用改');
+    // 二選一：分兩段，不是要照順序都做
+    expect(blockedReason(move({ blocked: 'BILLING_CHANGED' }))).toHaveLength(2);
+  });
+
+  it('開課前就離開的：另外列、寫不用改，不放在「要先處理」、改完也不算沒改', async () => {
+    const t = await open([
+      move(),
+      move({ itemId: 'i2', studentName: '小華', blocked: 'LEAVES_BEFORE_OPENING' }),
+    ]);
+    expect(t.text('move-blocked')).toBe('');
+    expect(t.text('move-count')).toBe('');
+    expect(t.text('move-leaving')).toContain('不用改');
+    expect(t.text('move-leaving')).toContain('小華');
+    t.click('改 1 位的學費');
+    expect(t.text('move-left')).toBe('');
   });
 
   it('改完寫還有誰沒改；期限已經過的講出來', async () => {
