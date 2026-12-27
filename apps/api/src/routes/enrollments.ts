@@ -1519,7 +1519,8 @@ app.openapi(
                 .array(
                   z.object({
                     id: DbUuidSchema,
-                    waive: z.number().int().positive().nullable(),
+                    // 上限同 parent-requests 的金額欄（超過 int4 會在寫入時 500）
+                    waive: z.number().int().positive().max(1_000_000).nullable(),
                     total: z.number().int(),
                     netPaid: z.number().int(),
                   }),
@@ -1531,7 +1532,7 @@ app.openapi(
                   z.object({
                     periodMonth: z.string().date().nullable(),
                     billingPeriodId: DbUuidSchema.nullable(),
-                    amount: z.number().int().nonnegative(),
+                    amount: z.number().int().nonnegative().max(1_000_000),
                   }),
                 )
                 .max(24)

@@ -927,15 +927,23 @@ run('退班結算（#3300）', () => {
     ]);
     expect(await settle(e, { lastDay: day })).toMatchObject({ status: 200 });
     expect((await refundOptions(id, e)).packRemaining).toBe(0);
-    const res = await send(`/api/invoices/${id}/refunds`, 'POST', {
-      reason: 'sessions',
-      enrollmentId: e,
-      amount: 300,
-      method: 'cash',
-      note: '最後一堂沒教完',
-      expected: { total: 1500, netPaid: 1500 },
+    const refund = (amount: number) =>
+      send(`/api/invoices/${id}/refunds`, 'POST', {
+        reason: 'sessions',
+        enrollmentId: e,
+        amount,
+        method: 'cash',
+        note: '最後一堂沒教完',
+        expected: { total: 1500, netPaid: 1500 },
+      });
+    // 上限照舊是這班在這張剩下的學費（1,500），退的錢不超過已繳
+    const over = await refund(1501);
+    expect(over.status).toBe(409);
+    expect((await over.json()) as object).toMatchObject({
+      error: '超過上限（這班在這張帳單剩下的學費，或那一項的錢）',
     });
-    expect(res.status).toBe(201);
+    expect(await invoiceOf(id)).toEqual({ voided: false, total: 1500 });
+    expect((await refund(300)).status).toBe(201);
     expect(await invoiceOf(id)).toEqual({ voided: false, total: 1200 });
   });
 
@@ -970,6 +978,20 @@ run('退班結算（#3300）', () => {
     // 之後還有 2 堂：每堂至少 1 元
     expect(await go(1)).toMatchObject({ status: 400, error: 'amount-invalid' });
     expect(await go(4001)).toMatchObject({ status: 400, error: 'amount-invalid' });
+    // 超過金額欄上限（int4 寫不進去）：驗證就擋，不到 DB
+    expect((await go(2_147_483_648)).status).toBe(400);
+    expect(
+      (
+        await withdraw(e, {
+          lastDay: ago(10),
+          keepNote: '家長要求',
+          invoices: [{ id, waive: null, total: 4000, netPaid: 0 }],
+          unbilled: [
+            { periodMonth: `${day.slice(0, 7)}-01`, billingPeriodId: null, amount: 2_147_483_648 },
+          ],
+        })
+      ).status,
+    ).toBe(400);
     expect(await statusOf('enrollments', e)).toBe('active');
     expect((await invoiceOf(id)).total).toBe(4000);
     expect(await go(2)).toMatchObject({ status: 200 });
