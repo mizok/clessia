@@ -55,7 +55,14 @@ export type SessionsError = 'no-tuition' | 'multi-period' | 'no-period' | 'no-se
  */
 export async function invoiceSessions(
   db: Queryable,
-  input: { orgId: string; invoiceId: string; enrollmentId: string; now: Date },
+  input: {
+    orgId: string;
+    invoiceId: string;
+    enrollmentId: string;
+    now: Date;
+    /** 退班試算用原本的結束日（預定退班期間報名的結束日是預定那天，之後的堂要列出來，#3477） */
+    effectiveTo?: string | null;
+  },
 ): Promise<InvoiceSession[] | SessionsError> {
   const { orgId, invoiceId, enrollmentId } = input;
   const { rows: items } = await db.query(
@@ -93,6 +100,7 @@ export async function invoiceSessions(
     | { class_id: string; student_id: string; effective_from: string; effective_to: string | null }
     | undefined;
   if (!e) return 'no-sessions';
+  if (input.effectiveTo !== undefined) e.effective_to = input.effectiveTo;
   // 這期的堂用 #3480 的同一份（停課的也在，財務看得到）；只留報名期間內的（看實際那天，停課看原本那天）
   const list = ((await periodSessions(db, { orgId, classIds: [e.class_id], period })).get(
     e.class_id,
