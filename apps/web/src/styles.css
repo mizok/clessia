@@ -2197,9 +2197,11 @@ body > .cdk-overlay-container {
     animation: scroll-hint-in 0s var(--motion-hint-wait) both;
   }
 }
-/* 捲動區最後的記號：1px 高、負 margin 抵掉，可捲的距離不變 */
+/* 捲動區最後的記號：1px 高、負 margin 抵掉，可捲的距離不變。
+   --scroll-hint-tail：頁尾留白，元件量的；往上移這麼多，留白才不算「還有內容」（#3584） */
 .scroll-hint__mark {
   position: relative;
+  top: calc(-1 * var(--scroll-hint-tail, 0px));
   flex: none;
   height: 1px;
   margin-top: -1px;
