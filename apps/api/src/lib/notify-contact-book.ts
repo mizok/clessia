@@ -5,8 +5,11 @@ import type { AppEnv } from '../index';
 import { fetchAllPages } from './fetch-all-pages';
 import { shortDate } from './notify-schedule';
 import {
+  DAY_SLOT_COLUMNS,
   ENROLLMENT_RANGE_COLUMNS,
-  isEnrolledOn,
+  daySlotsNeeded,
+  isListedOn,
+  toDaySlots,
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from './session-roster';
@@ -14,7 +17,7 @@ import {
 /**
  * 聯絡簿（教務日誌，一班一天）**第一次發布** → 家長與學生本人的站內通知（#2862，計畫席 12-08）。
  *
- * - 收件人：那天在籍（`isEnrolledOn`、不算 void、停權日起不算）的每位學生 ——
+ * - 收件人：那天算在班（`isListedOn`、不算 void；停權當天看當天的課，#3535）的每位學生 ——
  *   他的 active 家長各一則（**一位孩子一則**，去重鍵＝班＋日期＋學生），有帳號且啟用的學生本人一則
  * - 文案「〔班名〕12/8 的聯絡簿已發布」；家長那則標題前面加孩子名（#2924 P2：兩個孩子時收合就看得出是誰的）、點進去切到那個孩子
  * - 內文放**作業安排**（#3309 G3-1，原本是標題再寫一次）：教學紀錄是內部的、家長和學生看不到，不能放
@@ -68,6 +71,19 @@ export async function notifyContactBookPublished(
       }[];
     } | null;
   };
+  const enrollments = data as unknown as Row[];
+  let daySlots = toDaySlots([]);
+  if (daySlotsNeeded(enrollments.map((e) => ({ ...e, class_id: classId })))?.dates.includes(date)) {
+    const lessons = await supabase
+      .from('sessions')
+      .select(DAY_SLOT_COLUMNS)
+      .eq('org_id', orgId)
+      .eq('class_id', classId)
+      .eq('session_date', date)
+      .neq('status', 'cancelled');
+    if (lessons.error) throw new Error(lessons.error.message);
+    daySlots = toDaySlots(lessons.data);
+  }
   const title = `${input.className} ${shortDate(date)} 的聯絡簿已發布`;
   const body = contactBookBody(input.homework);
   const detail = `/parent/schedule?date=${date}&classId=${classId}`;
@@ -88,9 +104,9 @@ export async function notifyContactBookPublished(
       dedupe_key: key,
       payload: { title, body, url },
     });
-  for (const e of data as unknown as Row[]) {
+  for (const e of enrollments) {
     const st = e.students;
-    if (!st || !isEnrolledOn(toEnrollmentRange(e), date)) {
+    if (!st || !isListedOn(toEnrollmentRange(e), classId, date, daySlots)) {
       continue;
     }
     if (st.user_id && st.is_active && st.account_active && st.user_id !== input.actorUserId) {

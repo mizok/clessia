@@ -1,8 +1,10 @@
 import type { Queryable } from './identity-sql';
 import {
   ENROLLMENT_PAUSES_SQL,
-  isEnrolledOn,
+  isListedOn,
+  loadDaySlots,
   toEnrollmentRange,
+  type DaySlots,
   type EnrollmentRangeRow,
 } from './session-roster';
 
@@ -27,7 +29,7 @@ import {
  * 欠準致命** —— 一個補不滿的 N/M 會訓練使用者忽略這個訊號，然後真正沒登完的那場
  * 也一起被忽略。
  *
- * 「在籍」的判斷走 `lib/session-roster.ts` 的 `isEnrolledOn`，**跟出勤名單同一份規則**。
+ * 「在籍」的判斷走 `lib/session-roster.ts` 的 `isListedOn`（聯絡簿也走它；停權當天看當天的課，#3535）。
  * 這裡不重寫日期比較 —— 考試名單原本自己寫了一次 `status='active'`，而那跟出勤用的
  * 「某天在籍」**語意本來就不同**，所以不是重複而是其中一份是錯的。
  */
@@ -43,6 +45,8 @@ export interface ExamExpectedCountInput {
   /** 這些班級的報名。呼叫端要先排除 `void`（見 `loadAcademyExamExpectedCounts`） */
   readonly enrollments: ReadonlyArray<ExamEnrollmentRow>;
   readonly scores: ReadonlyArray<{ readonly exam_id: string; readonly student_id: string }>;
+  /** 停權當天的課（`loadDaySlots(報名)`） */
+  readonly daySlots: DaySlots;
 }
 
 /**
@@ -80,7 +84,7 @@ export function buildAcademyExamExpectedCounts(input: ExamExpectedCountInput): M
 
     for (const classId of classesByExam.get(exam.id) ?? []) {
       for (const row of enrollmentsByClass.get(classId) ?? []) {
-        if (isEnrolledOn(toEnrollmentRange(row), exam.examDate)) {
+        if (isListedOn(toEnrollmentRange(row), classId, exam.examDate, input.daySlots)) {
           students.add(row.student_id);
         }
       }
@@ -114,7 +118,7 @@ export interface AcademyExamCounts {
  * 考試×班與報名的錯誤還被吞掉 —— N 少算、M 變 0，待辦數字靜默錯。
  *
  * `exams` 是呼叫端已經照分校／老師範圍授權過的集合，這裡只拿它當參數，`org_id` 只是防呆、
- * **不寫分校條件**。分母口徑仍由 `buildAcademyExamExpectedCounts`＋`isEnrolledOn` 一份規則決定
+ * **不寫分校條件**。分母口徑仍由 `buildAcademyExamExpectedCounts`＋`isListedOn` 一份規則決定
  * （不在 SQL 重寫「考試日在籍」）；SQL 只回原料。三支同一輪平行發。失敗丟例外（路由回 500）。
  */
 export async function loadAcademyExamCounts(
@@ -145,8 +149,8 @@ export async function loadAcademyExamCounts(
     db.query(
       // **排除 `void`，保留 `withdrawal`**：作廢的報名是「這筆不算數」，
       // 退班的是「他真的來過然後走了」——後者在考試日還在籍就該算進分母。
-      // 待繳費的也在這個班上，由日期區間決定；考試那天停權中的不算（#3310、#3402，`isEnrolledOn`）。
-      // 日期轉 text：pg 預設把 date 解成 JS Date，`isEnrolledOn` 比的是 'YYYY-MM-DD' 字串
+      // 待繳費的也在這個班上，由日期區間決定；考試那天停權中的不算（#3310、#3402、#3535，`isListedOn`）。
+      // 日期轉 text：pg 預設把 date 解成 JS Date，`isListedOn` 比的是 'YYYY-MM-DD' 字串
       `select e.class_id, e.student_id,
               e.effective_from::text as effective_from, e.effective_to::text as effective_to,
               e.status, null as last_day_until, ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses
@@ -160,6 +164,7 @@ export async function loadAcademyExamCounts(
 
   const examClasses = links.rows as Array<{ exam_id: string; class_id: string }>;
   const scoreRows = scores.rows as Array<{ exam_id: string; student_id: string }>;
+  const enrollmentRows = enrollments.rows as ExamEnrollmentRow[];
   const recorded = new Map<string, number>();
   for (const row of scoreRows) recorded.set(row.exam_id, (recorded.get(row.exam_id) ?? 0) + 1);
   const classesByExam = new Map<string, string[]>();
@@ -171,8 +176,9 @@ export async function loadAcademyExamCounts(
     expected: buildAcademyExamExpectedCounts({
       exams,
       examClasses,
-      enrollments: enrollments.rows as ExamEnrollmentRow[],
+      enrollments: enrollmentRows,
       scores: scoreRows,
+      daySlots: await loadDaySlots(() => db, orgId, enrollmentRows),
     }),
     recorded,
     classesByExam,
