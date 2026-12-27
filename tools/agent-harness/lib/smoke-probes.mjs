@@ -1,5 +1,5 @@
 /**
- * 線上 smoke 探測的**判斷邏輯**。純函式，不碰網路 —— 網路那半在 `../smoke.mjs`。
+ * 線上 smoke 探測的**判斷邏輯**。自己不碰網路 —— 真的去抓的那半在 `../smoke.mjs`。
  *
  * ## 設計的核心：期望值從部署產物推導，不維護清單
  *
@@ -54,6 +54,51 @@ export function extractScriptUrls(html, baseUrl) {
     }
   }
   return [...urls];
+}
+
+/**
+ * 首頁引用的 chunk 都抓得到嗎。回 null＝正常，否則是原因。
+ *
+ * 期望值**從剛部署的 index.html 讀出來**，不是維護一份清單。
+ *
+ * chunk 404 時重抓首頁再試（#3515）：剛換版時各節點不同步，可能還給舊首頁，而它引用的檔已經被新版換掉。
+ * 上限跟 `deploy.yml` 等新首頁那步一樣是 2 分鐘；chunk 真的沒上的話，每次都 404，照樣紅。
+ *
+ * @param {{
+ *   get: (url: string) => Promise<{ res: { status: number, headers: Headers }, body: string }>,
+ *   base: string,
+ *   wait?: (ms: number) => Promise<unknown>,
+ * }} input
+ * @returns {Promise<string | null>}
+ */
+export async function probeChunks({
+  get,
+  base,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
+  const TRIES = 12;
+  for (let n = 1; ; n++) {
+    const { res, body } = await get(base);
+    if (res.status !== 200) return `根路徑 HTTP ${res.status}`;
+    const scripts = extractScriptUrls(body, base);
+    if (scripts.length === 0) return 'index.html 裡一個 <script src> 都沒有';
+    let missing = null;
+    for (const url of scripts) {
+      const asset = await get(url);
+      if (asset.res.status === 404) {
+        missing = url;
+        break;
+      }
+      if (asset.res.status !== 200) return `${url} → HTTP ${asset.res.status}`;
+      const type = asset.res.headers.get('content-type') ?? '';
+      if (!/javascript|ecmascript/i.test(type)) {
+        return `${url} 的 content-type 是 ${type || '(空)'} —— 多半是 404 被 SPA fallback 接走`;
+      }
+    }
+    if (!missing) return null;
+    if (n === TRIES) return `${missing} → HTTP 404（重抓首頁共試了 ${TRIES} 次）`;
+    await wait(10_000);
+  }
 }
 
 /**
