@@ -1,0 +1,85 @@
+/**
+ * 班從哪天上到哪天：按天折算的頭尾（#3501，#3476 定案）。
+ *
+ * `originalEnd`（分母的尾端）＝現在的結束日，跟「真的有取消課的收班」之前的結束日，取最晚的；有一個沒設就是沒有尾端。
+ * 沒取消課的（原本沒設、補填結束日）本來就排到那天，不算收班。跟按堂同一個道理：收班取消的堂留在分母。
+ * `closed`＝收掉又重開、中間停的那段（收班隔天～重開前一天），不收（擁有者 12-26）。`planned`＝那段裡沒有一次收班取消過課，
+ * 本來就排到那天：結束日所在的那一期照原價（計畫席 12-27），怎麼算見 `prorateByDays`。
+ *
+ * `opensOn`＝開課日（#3529）：班開始日與最早一堂沒取消的課取晚的，一堂都還沒產生的看固定課表最早的生效日。
+ * 哪些堂算、算哪一天，同 `periodSessions`：調過的照原本那天、停課已補的算、純加課與補課不算。
+ */
+import type { Queryable } from './identity-sql';
+import { CLASS_END_RUN_ID_SQL } from './period-sessions';
+import type { ClassDays } from './proration';
+
+export async function classDays(
+  db: Queryable,
+  input: { readonly orgId: string; readonly classIds: readonly string[] },
+): Promise<Map<string, ClassDays>> {
+  if (input.classIds.length === 0) return new Map();
+  const { rows } = await db.query(
+    `select c.id, c.start_date::text as start, c.end_date::text as end,
+            (case when c.end_date is null or runs.open then null
+                  else greatest(c.end_date, runs.latest) end)::text as original_end,
+            coalesce(gaps.closed, '[]'::json) as closed,
+            greatest(c.start_date, coalesce(
+              (select min(coalesce(
+                        (select sc.original_session_date from public.schedule_changes sc
+                          where sc.session_id = s.id and sc.change_type = 'reschedule'
+                            and sc.original_session_date is not null
+                          order by sc.created_at, sc.id limit 1), s.session_date))
+                 from public.sessions s
+                where s.class_id = c.id and s.makeup_for_session_id is null
+                  and (s.status <> 'cancelled'
+                       or exists (select 1 from public.sessions m
+                                   where m.makeup_for_session_id = s.id and m.status <> 'cancelled'))
+                  and not exists (select 1 from public.schedule_changes sc
+                                   where sc.session_id = s.id and sc.change_type = 'creation')),
+              (select min(slot.effective_from) from public.schedules slot
+                where slot.class_id = c.id)))::text as opens_on
+       from public.classes c
+       cross join lateral (
+         -- 收兩次再重開的會重疊，先合併才不會扣兩次
+         select coalesce(bool_or(x.before is null) filter (where x.cut), false) as open,
+                max(x.before) filter (where x.cut) as latest,
+                coalesce(range_agg(x.gap) filter (where x.cut), '{}') as cut_gaps,
+                range_agg(x.gap) as all_gaps
+           from (select r.class_end_date_before as before,
+                        r.id in (select ${CLASS_END_RUN_ID_SQL} from public.sessions s
+                                  where s.class_id = c.id and s.status = 'cancelled') as cut,
+                        case when d.reopened > r.end_date
+                             then daterange(r.end_date + 1, d.reopened) end as gap
+                   from public.class_end_runs r
+                   cross join lateral (
+                     select (r.reopened_at at time zone 'Asia/Taipei')::date as reopened) d
+                  where r.org_id = c.org_id and r.class_id = c.id) x) runs
+       cross join lateral (
+         select json_agg(json_build_object('start', lower(g.r), 'end', upper(g.r) - 1,
+                                           'planned', not g.r && runs.cut_gaps)) as closed
+           from (select unnest(runs.all_gaps) as r) g) gaps
+      where c.org_id = $1::uuid and c.id = any($2::uuid[])`,
+    [input.orgId, [...input.classIds]],
+  );
+  return new Map(
+    (
+      rows as Array<{
+        id: string;
+        start: string | null;
+        end: string | null;
+        original_end: string | null;
+        closed: ClassDays['closed'];
+        opens_on: string | null;
+      }>
+    ).map((r) => [
+      r.id,
+      {
+        start: r.start,
+        end: r.end,
+        originalEnd: r.original_end,
+        closed: r.closed,
+        opensOn: r.opens_on,
+      },
+    ]),
+  );
+}

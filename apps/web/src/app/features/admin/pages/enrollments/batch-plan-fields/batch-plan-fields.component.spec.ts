@@ -2,11 +2,10 @@ import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 
@@ -28,27 +27,27 @@ const TEMPLATES = [
     amount: 6000,
   },
 ];
-const PERIODS = [
-  { id: 'bp-a', calendarId: 'cal-a', startDate: '2027-02-01', endDate: '2027-06-30' },
-];
+const NO_PERIOD = '「學期制」還沒有包含 8/1 的收費期間。請先建立，再報名';
 
 /** 擁有者 12-07 ②：批次／匯入／複製名單整批一個方案，照方案價 */
 function setup(effectiveFrom = '2027-03-15', count = 3, permissions: readonly string[] = []) {
-  const prorationPreview = vi.fn((_p: unknown) =>
-    of({
-      fullAmount: 3000,
-      amount: 1700,
-      note: '依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700',
-      periodStart: '',
-      periodEnd: '',
-    }),
+  // 後端的樣子：期只建到 6/30，之後的期繳回 409 帶句子
+  const prorationPreview = vi.fn((p: { billingMode: string; effectiveFrom: string }) =>
+    p.billingMode === 'period' && p.effectiveFrom > '2027-06-30'
+      ? throwError(() => ({ error: { code: 'NO_BILLING_PERIOD', error: NO_PERIOD } }))
+      : of({
+          fullAmount: 3000,
+          amount: 1700,
+          note: '依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700' as string | null,
+          periodLabel: '3 月',
+          opensOn: null as string | null,
+        }),
   );
   TestBed.configureTestingModule({
     imports: [BatchPlanFieldsComponent],
     providers: [
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: TEMPLATES }) } },
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
-      { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
       { provide: EnrollmentsService, useValue: { prorationPreview } },
       {
         provide: AuthService,
@@ -72,12 +71,14 @@ function setup(effectiveFrom = '2027-03-15', count = 3, permissions: readonly st
   const fixture = TestBed.createComponent(BatchPlanFieldsComponent);
   fixture.componentRef.setInput('effectiveFrom', effectiveFrom);
   fixture.componentRef.setInput('count', count);
+  fixture.componentRef.setInput('classId', 'cls-9');
   fixture.detectChanges();
   const cmp = fixture.componentInstance as any;
   const el = fixture.nativeElement as HTMLElement;
   const pick = (mode: string, id: string) => {
     cmp.onMode(mode);
     cmp.feeTemplateId.set(id);
+    fixture.detectChanges();
     fixture.detectChanges();
   };
   const text = (id: string) => el.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
@@ -91,37 +92,35 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(text('batch-plan-missing')).toBe('還沒填：費用方案');
   });
 
-  it('月繳：plan 帶模式與方案；首期用生效起當月試算，寫每人與合計', () => {
+  it('月繳：plan 帶模式與方案；照這班試算，寫每人與合計', () => {
     const { cmp, pick, text, prorationPreview } = setup();
     pick('monthly', 'ft-m');
     expect(cmp.plan()).toEqual({ billingMode: 'monthly', feeTemplateId: 'ft-m' });
     expect(prorationPreview).toHaveBeenLastCalledWith({
-      periodMonth: '2027-03',
+      billingMode: 'monthly',
       effectiveFrom: '2027-03-15',
-      effectiveTo: null,
+      classId: 'cls-9',
       feeTemplateId: 'ft-m',
     });
     expect(text('batch-plan-first')).toBe(
-      '每人第一張帳單 NT$1,700（依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700），3 人共 NT$5,100',
+      '每人第一張帳單 NT$1,700（3 月，依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700），3 人共 NT$5,100',
     );
     expect(text('batch-plan-missing')).toBeUndefined();
   });
 
-  // #2961：知道報進哪一班就帶 classId，伺服器照該班課表按堂試算
-  it('有 classId → 試算帶 classId', () => {
-    const { fixture, pick, prorationPreview } = setup();
-    fixture.componentRef.setInput('classId', 'cls-9');
+  it('還沒選班：不試算（算在哪一期要看班哪天開課）', () => {
+    const { fixture, pick, text, prorationPreview } = setup();
+    fixture.componentRef.setInput('classId', null);
     pick('monthly', 'ft-m');
-    expect(prorationPreview).toHaveBeenLastCalledWith(
-      expect.objectContaining({ classId: 'cls-9', periodMonth: '2027-03' }),
-    );
+    expect(prorationPreview).not.toHaveBeenCalled();
+    expect(text('batch-plan-first')).toBeUndefined();
   });
 
   it('一個人不寫合計', () => {
     const { pick, text } = setup('2027-03-15', 1);
     pick('monthly', 'ft-m');
     expect(text('batch-plan-first')).toBe(
-      '每人第一張帳單 NT$1,700（依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700）',
+      '每人第一張帳單 NT$1,700（3 月，依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700）',
     );
   });
 
@@ -172,13 +171,11 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     );
   });
 
-  it('期繳：方案期制裡沒有涵蓋生效起的期 → 不算填齊，說去哪裡新增', () => {
+  it('期繳：要的那期還沒建 → 不算填齊，照後端寫要建哪一期', () => {
     const { cmp, pick, text } = setup('2027-08-01');
     pick('period', 'ft-p');
     expect(cmp.plan()).toBeNull();
-    expect(text('batch-plan-missing')).toBe(
-      '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增',
-    );
+    expect(text('batch-plan-missing')).toBe(NO_PERIOD);
   });
 
   // 易用性第 2 線②：只有「沒涵蓋的期」這句後面、而且有財務權限才給連結
@@ -197,11 +194,21 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(link(b.el)).toBeNull();
   });
 
-  it('期繳：有涵蓋的期就用那期試算', () => {
-    const { cmp, pick, prorationPreview } = setup();
+  // 開課前先收新生（#3529）：哪一期由後端挑，畫面寫出來
+  it('報名比開課早：寫出算在哪一期、哪天開課', () => {
+    const { cmp, pick, text, prorationPreview } = setup();
+    prorationPreview.mockReturnValue(
+      of({
+        fullAmount: 6000,
+        amount: 6000,
+        note: null,
+        periodLabel: '10–12 月',
+        opensOn: '2027-10-05',
+      }),
+    );
     pick('period', 'ft-p');
-    expect(prorationPreview).toHaveBeenLastCalledWith(
-      expect.objectContaining({ billingPeriodId: 'bp-a', feeTemplateId: 'ft-p' }),
+    expect(text('batch-plan-first')).toBe(
+      '每人第一張帳單 NT$6,000（10–12 月，10/5 開課），3 人共 NT$18,000',
     );
     expect(cmp.plan()).toEqual({ billingMode: 'period', feeTemplateId: 'ft-p' });
   });
@@ -210,7 +217,7 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
   it('首期 0 元：不算填齊，叫人逐筆報名寫原因', () => {
     const { cmp, pick, text, prorationPreview } = setup();
     prorationPreview.mockReturnValue(
-      of({ fullAmount: 0, amount: 0, note: null, periodStart: '', periodEnd: '' }) as never,
+      of({ fullAmount: 0, amount: 0, note: null, periodLabel: '3 月', opensOn: null }),
     );
     pick('monthly', 'ft-0');
     expect(cmp.plan()).toBeNull();
