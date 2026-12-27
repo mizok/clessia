@@ -639,6 +639,54 @@ run('恢復停權（#3455）', () => {
       },
     );
 
+    it.each([
+      ['停權時決定照收', 'suspension', 0],
+      ['收班記的、金額大於 0', 'class_end', 100],
+    ] as const)(
+      '勾完、還沒寫之前那堂被別人先記了（%s）：整筆退回，不蓋掉',
+      async (_n, source, amount) => {
+        const { e, inv, first } = await paused({});
+        const row = () =>
+          q('select source::text, amount from session_waivers where enrollment_id = $1', [e]);
+        const other = await pool!.connect();
+        try {
+          await other.query('BEGIN');
+          const { rows } = await other.query('select pg_backend_pid() as pid');
+          await other.query(
+            `insert into session_waivers (org_id, enrollment_id, session_id, source, amount)
+             values ($1, $2, $3, $4::waiver_source, $5)`,
+            [ctx.orgId, e, first[4], source, amount],
+          );
+          const refund = send(`/api/invoices/${inv}/refunds`, {
+            reason: 'sessions',
+            sessionIds: [first[4]],
+            amount: 100,
+            method: 'cash',
+            note: '契約',
+            expected: { total: 3000, netPaid: 0 },
+          });
+          // 退費已經算完、正在等這條連線放鎖，才提交
+          await vi.waitFor(
+            async () =>
+              expect(
+                await q(
+                  'select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+                  [rows[0].pid],
+                ),
+              ).toHaveLength(1),
+            { timeout: 10_000, interval: 50 },
+          );
+          await other.query('COMMIT');
+          expect((await refund).status).toBe(500);
+        } finally {
+          await other.query('ROLLBACK');
+          other.release();
+        }
+        expect(await row()).toEqual([{ source, amount }]);
+        expect(await total(inv)).toBe(3000);
+      },
+    );
+
     it('沒有停權起訖紀錄：不標，也不出錯', async () => {
       const { e, inv } = await paused();
       await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
@@ -902,6 +950,56 @@ run('恢復停權（#3455）', () => {
     await back(e);
     await suspend(e, 0);
     expect((await preview(e)).invoices[0].dates).toEqual([d(-24), d(-20), d(-16)]);
+  });
+
+  it('課上到一半停權、恢復：看下課時刻，停權那堂要列、恢復那堂不列', async () => {
+    const { e, klass } = await onlyFirst();
+    const afternoon = (n: number) => session(klass, d(n), 'scheduled', undefined, '14:00', '16:00');
+    await afternoon(-24);
+    await afternoon(-16);
+    await bill(e, fx.p1);
+    await suspend(e, 24);
+    await q(
+      `update enrollment_pauses set started_at = $2::timestamptz, ended_at = $3::timestamptz
+        where enrollment_id = $1`,
+      [e, `${d(-24)}T15:00:00+08:00`, `${d(-16)}T15:00:00+08:00`],
+    );
+    await back(e);
+    await suspend(e, 0);
+    expect((await preview(e)).invoices[0].dates).toEqual([d(-24), d(-20), d(-16)]);
+  });
+
+  it('繳費前沒來的堂不算停權錯過', async () => {
+    const { e, first } = await onlyFirst();
+    await bill(e, fx.p1);
+    await q(
+      'delete from attendance_records where event_id = (select event_id from sessions where id = $1)',
+      [first[0]],
+    );
+    await q(
+      "insert into enrollment_pauses (org_id, enrollment_id, kind, ended_at) values ($1, $2, 'unpaid', $3)",
+      [ctx.orgId, e, `${d(-40)}T00:00:00+08:00`],
+    );
+    await suspend(e);
+    expect((await preview(e)).invoices[0].dates).toEqual(MISSED);
+  });
+
+  it('兩班同一張、整張有大折扣：最多少收到帳單 0 元', async () => {
+    const { e } = await onlyFirst();
+    const sibling = await setup();
+    const inv = await bill(e, fx.p1);
+    await q(
+      `insert into invoice_items (invoice_id, type, enrollment_id, amount)
+       values ($1, 'tuition', $2, 1000), ($1, 'adjustment', null, -3500)`,
+      [inv, sibling.e],
+    );
+    await suspend(e);
+    expect((await preview(e)).invoices).toMatchObject([{ total: 500, max: 500 }]);
+    expect(await resume(e, [[inv, 501]])).toMatchObject({
+      status: 400,
+      body: { code: 'RESUME_TOO_MUCH' },
+    });
+    expect(await total(inv)).toBe(500);
   });
 
   it('兩段都還沒決定：一次列出、一次寫完；決定過的那段之後不再列', async () => {
