@@ -20,7 +20,6 @@ import {
   UuidListQuerySchema,
 } from '../lib/validation';
 import { campusSelection, getCampusScope } from '../lib/campus-scope';
-import { fetchAllPages } from '../lib/fetch-all-pages';
 import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
