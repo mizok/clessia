@@ -1015,6 +1015,10 @@ app.openapi(
         description: '帶了不收的欄位（開始日不能改，#3313；計費走 PUT /{id}/billing，#3373）',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
+      500: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: 'Server Error',
+      },
     },
   }),
   async (c) => {
@@ -1042,7 +1046,9 @@ app.openapi(
 
     // 行政改了結束日，就不再是收班寫的那天：收班快照跟著刪，不然到期會被當成跟著班結束（#3476）
     if (body.effectiveTo !== undefined) {
-      await setEnrollmentEnd(c.get('auth').pool, { orgId, id, effectiveTo: body.effectiveTo });
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
+      await setEnrollmentEnd(pool, { orgId, id, effectiveTo: body.effectiveTo });
     }
 
     const { data, error } = await supabase
