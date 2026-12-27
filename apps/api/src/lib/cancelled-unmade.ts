@@ -594,3 +594,32 @@ async function writeRefundInTx(
   }
   return actionId;
 }
+
+/**
+ * 拿掉「不退（照收）」的決定，這幾堂回到還沒決定。改選（`DELETE /keeps`）與排了補課（#3471）共用；
+ * 回真的拿掉的那幾列，稽核由呼叫端在 commit 之後寫。`campusIds`＝null 或沒給不限分校
+ */
+export async function clearKeepsInTx(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly sessionIds: readonly string[];
+    readonly enrollmentIds: readonly string[];
+    readonly campusIds?: readonly string[] | null;
+  },
+): Promise<Array<{ enrollmentId: string; sessionId: string }>> {
+  const { rows } = await db.query(
+    `delete from public.session_waivers w
+      using public.enrollments e, public.classes cl
+      where w.org_id = $1 and w.enrollment_id = any($2::uuid[]) and w.session_id = any($3::uuid[])
+        and w.source = 'class_cancel' and w.keep_reason is not null
+        and e.id = w.enrollment_id and cl.id = e.class_id
+        and ($4::uuid[] is null or cl.campus_id = any($4::uuid[]))
+      returning w.enrollment_id, w.session_id`,
+    [input.orgId, input.enrollmentIds, input.sessionIds, input.campusIds ?? null],
+  );
+  return (rows as Array<{ enrollment_id: string; session_id: string }>).map((r) => ({
+    enrollmentId: r.enrollment_id,
+    sessionId: r.session_id,
+  }));
+}

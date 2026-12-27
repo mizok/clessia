@@ -1,7 +1,7 @@
 import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
-import type { AttendanceStatus } from './session-pack';
+import { remainingSessions, type AttendanceStatus } from './session-pack';
 import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
 
 /**
@@ -161,4 +161,52 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
   )
     .filter((s) => !leaves.some((leave) => leaveCoversSession(leave, s)))
     .map(() => 'absent');
+}
+
+/**
+ * 這幾筆報名今天還剩幾堂（收班的「還剩 N 堂」、排補課的名單共用）；沒有還在用的包就不在回傳裡。
+ * 有沒有堂數看包、不看現在的計費方式：排定改走的當下 billing_mode 就換了，包用到那天才收掉（#3503）。
+ * 收掉的那幾包不算；從哪天起扣堂走 `packSince`，挑包的條件同它。收回的堂數不算剩（#3300 released_count）
+ */
+export async function packsLeft(
+  db: Queryable,
+  p: { readonly orgId: string; readonly enrollmentIds: readonly string[]; readonly today: string },
+): Promise<Map<string, number>> {
+  const { rows } = await db.query(
+    `select e.id, e.class_id, e.student_id, c.leave_deducts_session, p.purchased, p.released
+       from public.enrollments e join public.classes c on c.id = e.class_id
+       cross join lateral (
+         select coalesce(sum(sp.purchased_count), 0)::int as purchased,
+                coalesce(sum(sp.released_count), 0)::int as released
+           from public.session_packs sp
+          where sp.enrollment_id = e.id and (sp.closed_on is null or sp.closed_on > $3::date)) p
+      where e.org_id = $1::uuid and e.id = any($2::uuid[])`,
+    [p.orgId, [...p.enrollmentIds], p.today],
+  );
+  const out = new Map<string, number>();
+  for (const r of rows as Array<{
+    id: string;
+    class_id: string;
+    student_id: string;
+    leave_deducts_session: boolean;
+    purchased: number;
+    released: number;
+  }>) {
+    if (r.purchased <= 0) continue;
+    const statuses = await attendanceStatusesViaSql(db, {
+      orgId: p.orgId,
+      classId: r.class_id,
+      studentId: r.student_id,
+      since: await packSince(db, { orgId: p.orgId, enrollmentId: r.id, asOf: p.today }),
+    });
+    out.set(
+      r.id,
+      remainingSessions(
+        [{ purchasedCount: r.purchased, releasedCount: r.released }],
+        statuses,
+        r.leave_deducts_session,
+      ),
+    );
+  }
+  return out;
 }
