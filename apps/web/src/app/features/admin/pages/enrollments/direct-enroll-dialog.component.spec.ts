@@ -468,7 +468,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     });
 
     it('生效迄早於開課日（#3531）：照伺服器那句寫在底部、不送、不給開期連結；改了日期就好', async () => {
-      const { cmp, create, fill, fixture, el, hint, prorationPreview } = setup();
+      const { cmp, create, fill, fixture, el, hint, prorationPreview } = setup(['manage_finance']);
       const error = '生效迄 3/20 早於開課日 4/10，這段期間沒有課，請改生效迄';
       prorationPreview.mockReturnValue(
         throwError(() => ({
