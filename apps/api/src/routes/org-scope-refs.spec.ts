@@ -22,6 +22,7 @@ const STUDENT_A = id(101);
 const STUDENT_B = id(102);
 const ENROLLMENT_A = id(201);
 const ENROLLMENT_B = id(202);
+const CAMPUS_A = id(401);
 const DATE = '2026-09-30';
 
 function seed() {
@@ -35,7 +36,13 @@ function seed() {
       { id: STUDENT_B, org_id: ORG_B, name: '乙' },
     ],
     enrollments: [
-      { id: ENROLLMENT_A, org_id: ORG_A, student_id: STUDENT_A },
+      {
+        id: ENROLLMENT_A,
+        org_id: ORG_A,
+        student_id: STUDENT_A,
+        status: 'active',
+        classes: { campus_id: CAMPUS_A, sessions: [{ session_date: DATE, start_time: '18:00' }] },
+      },
       { id: ENROLLMENT_B, org_id: ORG_B, student_id: STUDENT_B },
     ],
     // B 那天已結算的一列 —— 被覆寫的話帳單金額就對不上了

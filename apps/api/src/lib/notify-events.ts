@@ -278,8 +278,8 @@ const yuan = (n: number) => `${n.toLocaleString('zh-TW')} 元`;
 
 /**
  * R25 ①（擁有者 12-25，#3352）：家長按「我已轉帳」→ 這張帳單所在分校有 `manage_finance` 的管理員
- * （含不限分校的總管理者，收件人以 user_roles 為準）。分校＝有班的明細落在哪幾校；只有餐費等沒班的明細時，
- * 用學生報名的分校 —— 跟受限管理員看得到這張帳單的判準同一條（`invoice-campus-scope.ts`）。
+ * （含不限分校的總管理者，收件人以 user_roles 為準）。分校只看 `invoices.campus_id`（#3298）——
+ * 跟受限管理員看得到這張帳單的判準同一條（`invoice-campus-scope.ts`），收到通知的人一定打得開。
  * 教職員只進通知中心（`notify()`）。去重 `payment_reported:<回報 id>`。
  */
 export async function notifyPaymentReported(
@@ -288,35 +288,21 @@ export async function notifyPaymentReported(
     readonly orgId: string;
     readonly invoiceId: string;
     readonly reportId: string;
-    readonly studentId: string;
     readonly studentName: string;
     readonly amount: number | null;
     readonly last5: string | null;
   },
 ): Promise<void> {
   try {
-    const campusOf = (rows: unknown[] | null) =>
-      ((rows ?? []) as Array<{ enrollments: { classes: { campus_id: string } | null } | null }>)
-        .map((r) => r.enrollments?.classes?.campus_id)
-        .filter((id): id is string => !!id);
-    const items = await supabase
-      .from('invoice_items')
-      .select('enrollments(classes(campus_id))')
-      .eq('invoice_id', input.invoiceId);
-    if (items.error) throw new Error(items.error.message);
-    let campusIds = campusOf(items.data);
-    if (campusIds.length === 0) {
-      const own = await supabase
-        .from('enrollments')
-        .select('classes(campus_id)')
-        .eq('org_id', input.orgId)
-        .eq('student_id', input.studentId);
-      if (own.error) throw new Error(own.error.message);
-      campusIds = campusOf((own.data ?? []).map((e) => ({ enrollments: e })));
-    }
-    if (campusIds.length === 0) return;
+    const { data, error } = await supabase
+      .from('invoices')
+      .select('campus_id')
+      .eq('org_id', input.orgId)
+      .eq('id', input.invoiceId)
+      .single();
+    if (error) throw new Error(error.message);
 
-    const admins = await adminsForCampuses(supabase, input.orgId, [...new Set(campusIds)], {
+    const admins = await adminsForCampuses(supabase, input.orgId, [data.campus_id as string], {
       permission: 'manage_finance',
     });
     const parts = [

@@ -57,6 +57,7 @@ import {
   mealRangeCsv,
   monthDay,
   draftToBatchRows,
+  isEditable,
   mealTables,
   mealDayChapters,
   monthLabel,
@@ -359,6 +360,11 @@ export class MealsComponent {
   protected readonly unhandled = computed(() => unhandledCount(this.rows()));
   protected readonly showSaveBar = computed(() => this.changed() > 0 || this.unhandled() > 0);
   protected readonly settledCount = computed(() => this.rows().filter((r) => r.settled).length);
+  /** 別校已經訂了的人：看得到、不算這校的份數 */
+  protected readonly otherCampusCount = computed(
+    () => this.rows().filter((r) => r.otherCampusName !== null).length,
+  );
+  protected readonly editableCount = computed(() => this.rows().filter(isEditable).length);
   /** 儲存列大字：還有沒存過的人就講「N 位還沒確認」，不然講改了幾位 */
   protected readonly saveLead = computed(() =>
     this.unhandled() > 0 ? `${this.unhandled()} 位還沒確認` : `改了 ${this.changed()} 位`,
@@ -967,7 +973,7 @@ export class MealsComponent {
       .map((o) => ({ label: o.label, command: () => this.switchMode(o.value) }));
     const ready = !this.loading() && !this.failed() && this.rows().length > 0;
     const acts: MenuItem[] = [];
-    if (this.mode() === 'day' && ready && this.settledCount() < this.rows().length) {
+    if (this.mode() === 'day' && ready && this.editableCount() > 0) {
       acts.push(
         { label: '全部訂', command: () => this.setAllOrdered(true) },
         { label: '全部不訂', command: () => this.setAllOrdered(false) },
@@ -1048,10 +1054,10 @@ export class MealsComponent {
     );
   }
 
-  /** 全部訂／全部不訂（＝每列都按了那段）。已結算的不動 —— 它們鎖住了 */
+  /** 全部訂／全部不訂（＝每列都按了那段）。改不了的（已開帳單、別校訂的）不動 */
   protected setAllOrdered(ordered: boolean): void {
     this.rows.update((list) =>
-      list.map((row) => (row.settled ? row : { ...row, ordered, confirmed: true })),
+      list.map((row) => (isEditable(row) ? { ...row, ordered, confirmed: true } : row)),
     );
   }
 
@@ -1062,7 +1068,7 @@ export class MealsComponent {
       this.messageService.add({
         severity: 'warn',
         summary: '沒有可以寫入的列',
-        detail: '這天的名單全部已開帳單，或名單是空的',
+        detail: '這天的名單都已開帳單或在別的分校訂了，或名單是空的',
       });
       return;
     }
@@ -1077,20 +1083,27 @@ export class MealsComponent {
     }
 
     this.saving.set(true);
-    this.service.batch(this.dateString, batchRows).subscribe({
+    this.service.batch(this.dateString, batchRows, this.campusCtx.id() ?? undefined).subscribe({
       next: (res) => {
         this.saving.set(false);
 
         // 被鎖住而沒寫進去的要講出來 —— 不然行政以為改成功了
-        if (res.lockedStudentIds.length > 0) {
-          const names = this.rows()
-            .filter((row) => res.lockedStudentIds.includes(row.studentId))
+        const namesOf = (ids: readonly string[]) =>
+          this.rows()
+            .filter((row) => ids.includes(row.studentId))
             .map((row) => row.studentName)
             .join('、');
+        const missed = [
+          res.lockedStudentIds.length > 0 &&
+            `${namesOf(res.lockedStudentIds)} 已經開進帳單，要改得走帳單作廢或下期調整`,
+          res.otherCampusStudentIds.length > 0 &&
+            `${namesOf(res.otherCampusStudentIds)} 已經在別的分校訂了`,
+        ].filter(Boolean);
+        if (missed.length > 0) {
           this.messageService.add({
             severity: 'warn',
-            summary: `已寫入 ${res.updated} 筆，${res.lockedStudentIds.length} 筆沒改到`,
-            detail: `${names} 已經開進帳單，要改得走帳單作廢或下期調整`,
+            summary: `已寫入 ${res.updated} 筆，${res.lockedStudentIds.length + res.otherCampusStudentIds.length} 筆沒改到`,
+            detail: missed.join('；'),
             life: 8000,
           });
         } else {

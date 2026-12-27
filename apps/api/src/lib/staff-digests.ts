@@ -14,7 +14,7 @@ import { hasPermission } from './permissions';
  * 今天已經排入過的 org 在第一句就跳過（計畫席 10-16：免費方案一次 Cron 只有 10ms CPU）。
  *
  * **判準不在 SQL 另寫一套**：SQL 只撈候選列，撈回來的形狀跟 PostgREST 的
- * `INVOICE_SCOPE_EMBED` 一樣，範圍、狀態、權限都交給既有的 `invoiceInScope`、
+ * 帳單列表一樣（`campus_id`），範圍、狀態、權限都交給既有的 `invoiceInScope`、
  * `deriveInvoiceStatus`、`resolveCampusScope`、`hasPermission`。待開單的判準同
  * `GET /api/billing-periods/upcoming-unbilled`。兩者對真 DB 的一致性由 `contract/staff-digests.contract.ts` 對照。
  *
@@ -39,8 +39,7 @@ export interface OverdueCandidate {
   due_date: string;
   items: Array<{ amount: number | string }>;
   payments: Array<{ kind: PaymentRow['kind']; amount: number | string }>;
-  scope_student: unknown;
-  scope_items: unknown;
+  campus_id: string;
 }
 
 export interface UpcomingPeriod {
@@ -88,24 +87,12 @@ WHERE NOT EXISTS (SELECT 1 FROM staff st WHERE st.user_id = m.user_id AND st.org
 
 /**
  * 逾期候選：未作廢、過了到期日（`isOverdueOn`）。未繳清在 JS 判（`deriveInvoiceStatus`）。
- * `scope_student`／`scope_items` 的形狀同 `INVOICE_SCOPE_EMBED`（沒有報名的明細，enrollments 是 null）
  */
 const OVERDUE_SQL = `
-SELECT i.org_id, i.due_date::text AS due_date,
+SELECT i.org_id, i.campus_id, i.due_date::text AS due_date,
        COALESCE((SELECT json_agg(json_build_object('amount', ii.amount)) FROM invoice_items ii WHERE ii.invoice_id = i.id), '[]') AS items,
        COALESCE((SELECT json_agg(json_build_object('kind', pr.kind, 'amount', pr.amount))
-                   FROM payment_records pr WHERE pr.invoice_id = i.id AND pr.org_id = i.org_id), '[]') AS payments,
-       json_build_object('enrollments', COALESCE((
-         SELECT json_agg(json_build_object('classes', json_build_object('campus_id', c.campus_id)))
-         FROM enrollments e JOIN classes c ON c.id = e.class_id WHERE e.student_id = i.student_id), '[]')) AS scope_student,
-       COALESCE((
-         SELECT json_agg(json_build_object('enrollments',
-                  CASE WHEN e.id IS NULL THEN NULL
-                       ELSE json_build_object('classes', json_build_object('campus_id', c.campus_id)) END))
-         FROM invoice_items ii
-         LEFT JOIN enrollments e ON e.id = ii.enrollment_id
-         LEFT JOIN classes c ON c.id = e.class_id
-         WHERE ii.invoice_id = i.id), '[]') AS scope_items
+                   FROM payment_records pr WHERE pr.invoice_id = i.id AND pr.org_id = i.org_id), '[]') AS payments
 FROM invoices i
 WHERE i.org_id = ANY($1) AND i.voided_at IS NULL AND i.due_date < $2::date`;
 
@@ -234,7 +221,7 @@ export function unbilledDigests(
   });
 }
 
-/** 逾期候選（未作廢、過了到期日），形狀同 `INVOICE_SCOPE_EMBED` */
+/** 逾期候選（未作廢、過了到期日） */
 export async function fetchOverdueCandidates(
   db: PoolClient,
   orgIds: readonly string[],
