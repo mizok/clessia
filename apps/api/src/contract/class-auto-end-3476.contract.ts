@@ -754,11 +754,10 @@ run('正常上到結束日自動結束（#3476）', () => {
     expect(await beforeAndAfter('sessions', true)).toEqual([3000, 3000]);
   });
 
-  // 照天數的分母由 #3511 截到班結束日；在那之前排程後是 2,903。#3511 進 main 後 it.fails 會變紅，改回 it
-  it.fails('開帳金額：排程前後一樣，照原價 3,000（按天）', async () => {
+  it('開帳金額：排程前後一樣，照原價 3,000（按天）', async () => {
     expect(await beforeAndAfter('days', true)).toEqual([3000, 3000]);
   });
-  it.fails('開帳金額：排程前後一樣，照原價 3,000（按堂、沒排課也沒課表，退回照天數）', async () => {
+  it('開帳金額：排程前後一樣，照原價 3,000（按堂、沒排課也沒課表，退回照天數）', async () => {
     expect(await beforeAndAfter('sessions', false)).toEqual([3000, 3000]);
   });
 

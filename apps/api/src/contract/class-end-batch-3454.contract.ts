@@ -851,6 +851,7 @@ run('批次停用班級（#3454）', () => {
   it.each([
     { homeFirst: true, name: '停權中', listed: true },
     { homeFirst: false, name: '停權中', listed: true },
+    { homeFirst: true, name: '上完課才停權', listed: false },
     { homeFirst: false, name: '上完課才停權', listed: false },
     { homeFirst: true, name: '上完課才繳費', listed: false },
     { homeFirst: false, name: '上完課才繳費', listed: false },
@@ -861,13 +862,6 @@ run('批次停用班級（#3454）', () => {
       expect(asked).toEqual(listed ? [meal] : []);
     },
   );
-
-  // 現在會多列：停用時停權者的結束日收到「停權日前一天」，今天才停權的，今天上完的那堂就不在籍了。
-  // 等 #3525 把停權者結束日改成班結束日後轉綠，那時把 `.fails` 拿掉、併進上面那張表
-  it.fails('兩校一起停、本校今天的課上完了，上完課才停權（先輪到本校）：今天的餐不列', async () => {
-    const { asked } = await askedToday(true, '上完課才停權');
-    expect(asked).toEqual([]);
-  });
 
   it('只停這校那班、另一班跟他無關（#3468）：別校還有課的餐要問，沒勾就留著', async () => {
     const [home, unrelated] = [await klass('問餐班'), await klass('無關的班')];
