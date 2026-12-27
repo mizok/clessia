@@ -58,6 +58,7 @@ describe('AttendanceRosterPanelComponent', () => {
 
   let panelDate: string;
   let panelReadOnly: boolean;
+  let panelCanMakeUp: boolean;
 
   async function render(students: unknown[] = DEFAULT_STUDENTS) {
     rosterStudents = students;
@@ -71,6 +72,7 @@ describe('AttendanceRosterPanelComponent', () => {
   beforeEach(async () => {
     panelDate = taipeiDateString(Date.now());
     panelReadOnly = false;
+    panelCanMakeUp = false;
     rosterStudents = DEFAULT_STUDENTS;
     attendanceServiceMock.roster.mockClear();
     attendanceServiceMock.batchUpdate.mockClear();
@@ -91,6 +93,7 @@ describe('AttendanceRosterPanelComponent', () => {
                 className: '數學班 A',
                 eventDate: panelDate,
                 readOnly: panelReadOnly,
+                canMakeUp: panelCanMakeUp,
               };
             },
           },
@@ -408,7 +411,7 @@ describe('AttendanceRosterPanelComponent', () => {
       expect(attendanceServiceMock.batchUpdate).not.toHaveBeenCalled();
       expect(c.notice()?.severity).toBe('info');
       // 中性的說法 —— 全班請假時老師沒有東西可標，不該讀成「你漏做了」
-      expect(c.notice()?.detail).toContain('都在請假中');
+      expect(c.notice()?.detail).toMatch(/^\d+ 人請假，沒有出缺席需要記錄。$/);
     });
 
     // 標完最後一人時這一格如果消失，footer 縮 25px、儲存鈕往上跳 —— 正好是手指要按的時候
@@ -453,9 +456,9 @@ describe('AttendanceRosterPanelComponent', () => {
 
     it('請假的人算進「不需標記」的計數裡', async () => {
       await render(LEAVE_NOT_SYNCED);
-      const c = component as never as { exemptCount(): number };
+      const c = component as never as { exemptText(): string };
 
-      expect(c.exemptCount()).toBe(1);
+      expect(c.exemptText()).toBe('1 人請假');
     });
 
     it('兩種請假的 chip 文案一樣 —— 差別不是老師該學的實作細節', async () => {
@@ -555,6 +558,97 @@ describe('AttendanceRosterPanelComponent', () => {
       btn(rowOf(ON_LEAVE.studentName), '有來')!.click();
       fixture.detectChanges();
       expect(note(ON_LEAVE.studentName)).toBeNull();
+    });
+
+    describe('停權期間、繳費前（R47，#3402）', () => {
+      const SUSPENDED = { ...NORMAL, studentId: 'p1', studentName: '停一', pause: 'suspended' };
+      const UNPAID = { ...NORMAL, studentId: 'p2', studentName: '還沒繳', pause: 'unpaid' };
+      const progress = () =>
+        (fixture.nativeElement as HTMLElement)
+          .querySelector('.roster-panel__progress')!
+          .textContent!.trim();
+
+      it('照列、標哪一種，不算在籍、不算未標記，「全部出席」跳過', async () => {
+        await render([NORMAL, SUSPENDED, UNPAID]);
+        const el = fixture.nativeElement as HTMLElement;
+        const chips = [...el.querySelectorAll('[data-testid="off-chip"]')];
+        expect(chips.map((c) => c.textContent!.trim())).toEqual(['停權', '繳費前']);
+        expect(el.querySelector('[data-testid="roster-headcount"]')!.textContent!.trim()).toBe(
+          '在籍 1 · 停權 1 · 繳費前 1',
+        );
+        expect(progress()).toBe('還有 1 人未標記');
+        panel().markAllPresent();
+        fixture.detectChanges();
+        expect(progress()).toBe('已標記 1 人・1 人停權、1 人繳費前');
+        panel().save();
+        expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+          eventId: 'event-1',
+          updates: [{ studentId: 'n1', status: 'present' }],
+        });
+      });
+
+      it('老師不能標，寫請行政補登；行政可以按「有來」，沒有缺席可按', async () => {
+        await render([SUSPENDED]);
+        expect(btn(rowOf('停一'), '有來')!.disabled).toBe(true);
+        expect(rowOf('停一').textContent).toContain('停權，不算缺席；有來上的請行政補登');
+        panelCanMakeUp = true;
+        await render([SUSPENDED]);
+        expect(btn(rowOf('停一'), '缺席')!.disabled).toBe(true);
+        btn(rowOf('停一'), '有來')!.click();
+        fixture.detectChanges();
+        expect(rowOf('停一').querySelector('.data-chip')!.textContent!.trim()).toBe('停權 · 有來');
+        panel().save();
+        expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+          eventId: 'event-1',
+          updates: [{ studentId: 'p1', status: 'present' }],
+        });
+      });
+
+      it('補登過又取消：送 null 清掉那筆，不變成請假', async () => {
+        panelCanMakeUp = true;
+        await render([{ ...UNPAID, status: 'present' }]);
+        btn(rowOf('還沒繳'), '有來')!.click();
+        fixture.detectChanges();
+        panel().save();
+        expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+          eventId: 'event-1',
+          updates: [{ studentId: 'p2', status: null }],
+        });
+      });
+
+      it('老師：行政補登過「有來」的不送，只送正常的人；回報的出席人數仍算他', async () => {
+        await render([NORMAL, { ...SUSPENDED, status: 'present' }]);
+        panel().markAllPresent();
+        panel().save();
+        expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+          eventId: 'event-1',
+          updates: [{ studentId: 'n1', status: 'present' }],
+        });
+        expect(dialogRefMock.close).toHaveBeenCalledWith(
+          expect.objectContaining({ presentCount: 2, absentCount: 0 }),
+        );
+      });
+
+      it('存檔回報的請假人數不含停權、繳費前的人', async () => {
+        await render([NORMAL, ON_LEAVE, SUSPENDED, { ...UNPAID, hasLeaveRequest: true }]);
+        panel().markAllPresent();
+        panel().save();
+        expect(dialogRefMock.close).toHaveBeenCalledWith(
+          expect.objectContaining({ presentCount: 1, onLeaveCount: 1 }),
+        );
+      });
+
+      it('老師：名單只剩補登過的人，不打 API、說沒有要記錄的，不當成存好了', async () => {
+        await render([{ ...SUSPENDED, status: 'present' }]);
+        panel().save();
+        fixture.detectChanges();
+        expect(attendanceServiceMock.batchUpdate).not.toHaveBeenCalled();
+        expect(dialogRefMock.close).not.toHaveBeenCalled();
+        expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+          '沒有出缺席需要記錄。',
+        );
+        expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('，沒有出缺席');
+      });
     });
 
     it('一般學生的缺席照常可按', async () => {

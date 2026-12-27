@@ -211,6 +211,7 @@ async function loadLiveSessions(
 const rosterOf = (s: LiveSession) => ({
   date: s.session_date,
   startTime: s.start_time,
+  endTime: s.end_time,
   attendeeIds: s.attendee_ids,
 });
 

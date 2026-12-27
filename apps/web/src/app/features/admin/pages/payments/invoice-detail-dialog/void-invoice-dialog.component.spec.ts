@@ -303,8 +303,8 @@ describe('VoidInvoiceDialog', () => {
         ...PENDING,
         remaining: 80,
         meals: [
-          { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-1' },
-          { date: '2027-03-12', unitPrice: 80, today: false, invoiceId: null },
+          { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-1', campusNames: [] },
+          { date: '2027-03-12', unitPrice: 80, today: false, invoiceId: null, campusNames: [] },
         ],
       });
       type('家長說不報了');
@@ -333,7 +333,9 @@ describe('VoidInvoiceDialog', () => {
         ...PENDING,
         remaining: 80,
         remainingIfTodayCancelled,
-        meals: [{ date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-9' }],
+        meals: [
+          { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: 'inv-9', campusNames: [] },
+        ],
       });
       type('家長說不報了');
       pick('remove');

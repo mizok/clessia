@@ -21,6 +21,8 @@ export interface Session {
   hasChanges: boolean;
   /** 最新一筆異動摘要（#1194）；`null` = 沒有異動。`hasChanges` 等於它不是 null */
   latestChange?: SessionLatestChange | null;
+  /** 收班時補建、本來還沒排的課（#3404）：標「收班時還沒排」，不寫停課 */
+  unscheduledAtClassEnd?: boolean;
   /** 這堂課補的是哪一堂停課；`null` = 一般課堂 */
   makeupFor?: SessionMakeupLink | null;
   /** 這堂停課被哪一堂**有效的**補課補了；`null` = 還沒被補 */

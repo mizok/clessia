@@ -147,12 +147,19 @@ run('#3310 停權當天起不算在籍：各呼叫端', () => {
       ]);
     const student = (name: string) =>
       one("insert into students (org_id, name, grade) values ($1, $2, 'J1')", [org, name]);
-    const suspend = (cls: string, studentId: string, since: string) =>
-      q(
+    // 停權從 `since` 零點起算；平常由觸發器記辦理的當下，這裡要指定日子（含明天），改寫起點
+    const suspend = async (cls: string, studentId: string, since: string) => {
+      const id = await one(
         `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, status_changed_at)
          values ($1, $2, $3, 'suspended', 'monthly', 1000, $4, $5)`,
         [org, cls, studentId, addDaysToDateString(today, -60), since],
       );
+      await q(
+        `update enrollment_pauses set started_at = $2::timestamp at time zone 'Asia/Taipei'
+          where enrollment_id = $1`,
+        [id, since],
+      );
+    };
     const session = async (cls: string, campusId: string, date: string) => {
       const event = await one(
         `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)

@@ -71,6 +71,13 @@ const KIND_LABELS: Record<string, string> = {
   class_ending: '班級結束',
   // #3276：日到班分校當天到班（與取消的更正），只發給家長
   arrival_notice: '到班',
+  // R25（#3352）：家長回報轉帳（管理員）、櫃檯確認收到／沒收到（家長）
+  payment_reported: '繳費',
+  payment_confirmed: '繳費',
+  payment_dismissed: '繳費',
+  // #3519：退到錢（家長）；撤回或補收後又要繳，沒退過錢的家長也會收到，所以歸繳費
+  refund_recorded: '退費',
+  refund_revoked: '繳費',
 };
 
 const SOURCE_NAMES: Record<Source, string> = { announcement: '公告', notification: '通知' };

@@ -1,9 +1,10 @@
 import { isCancelledSession, toSessionRows } from './cancelled-session';
 import {
-  isEnrolledOn,
+  coversSession,
   isOnSessionRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
+  type SessionSlot,
 } from './session-roster';
 
 /**
@@ -38,7 +39,9 @@ export interface EnrolledEventSession {
 export interface EnrolledEventInput {
   id: string;
   /** 那堂幾點開始：退班當天「不上了」的人，剩下那幾堂不算他（#3277） */
-  start_time?: string | null;
+  start_time: string | null;
+  /** 停權、恢復、繳費當天看下課時刻（#3402） */
+  end_time: string | null;
   /** PostgREST 的巢狀關聯可能回物件也可能回陣列 */
   sessions?: EnrolledEventSession | EnrolledEventSession[] | null;
 }
@@ -47,14 +50,17 @@ export interface ClassEnrollmentRow extends EnrollmentRangeRow {
   readonly class_id: string;
 }
 
-/** 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）：只用來決定要讀哪幾班的課，某一堂有沒有他看 `isInSession` */
+/**
+ * 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）：只用來圈要讀哪幾班的課，停沒停看那堂幾點下課，
+ * 這時還不知道、不先排除；某一堂有沒有他看 `isInSession`
+ */
 export function enrolledClassIdsOn(
   enrollments: ReadonlyArray<ClassEnrollmentRow>,
   date: string,
 ): Set<string> {
   return new Set(
     enrollments
-      .filter((enrollment) => isEnrolledOn(toEnrollmentRange(enrollment), date))
+      .filter((enrollment) => coversSession(toEnrollmentRange(enrollment), date))
       .map((enrollment) => enrollment.class_id),
   );
 }
@@ -65,14 +71,14 @@ export function isInSession(
   studentId: string,
   session: EnrolledEventSession,
   date: string,
-  startTime: string | null | undefined,
+  slot: SessionSlot,
 ): boolean {
   return enrollments.some(
     (enrollment) =>
       enrollment.class_id === session.class_id &&
       isOnSessionRoster(toEnrollmentRange(enrollment), studentId, {
+        ...slot,
         date,
-        startTime,
         attendeeIds: session.attendee_ids,
       }),
   );
@@ -86,6 +92,7 @@ export function enrolledEventIds(
 ): string[] {
   return events
     .filter((event) => {
+      const slot = { startTime: event.start_time ?? null, endTime: event.end_time ?? null };
       const sessionRows = toSessionRows(event.sessions);
 
       // 沒有 session 的 event（目前 `event_type` 只有 `session` / `mock_exam`）
@@ -101,8 +108,7 @@ export function enrolledEventIds(
       // `lib/attendance-session-events.ts` 的 `compensateUnclaimedEvents` 檔頭。
       return sessionRows.some(
         (session) =>
-          isInSession(enrollments, studentId, session, date, event.start_time) &&
-          !isCancelledSession(session),
+          isInSession(enrollments, studentId, session, date, slot) && !isCancelledSession(session),
       );
     })
     .map((event) => event.id);

@@ -111,6 +111,7 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
         isOnSessionRoster(toEnrollmentRange(e), studentId, {
           date: s['session_date'] as string,
           startTime: (s['start_time'] as string | null) ?? null,
+          endTime: (s['end_time'] as string | null) ?? null,
           attendeeIds: s['attendee_ids'] as string[] | null,
         }),
     );
@@ -270,6 +271,7 @@ app.openapi(
           id: s['event_id'] as string,
           event_date: s['session_date'] as string,
           start_time: (s['start_time'] as string | null) ?? null,
+          end_time: (s['end_time'] as string | null) ?? null,
           sessions: {
             id: s['id'] as string,
             class_id: s['class_id'] as string,

@@ -33,9 +33,7 @@ const invoice = (n: number, issuedAt: string, over: Record<string, unknown> = {}
   students: { name: '甲' },
   invoice_items: [{ id: id(n * 10), type: 'tuition', enrollment_id: null, amount: '1000' }],
   payment_records: [],
-  // 分校範圍的 alias embed（multi-org-db 不解析 select，直接帶）
-  scope_student: { enrollments: [{ classes: { campus_id: CA } }] },
-  scope_items: [{ enrollments: null }],
+  campus_id: CA,
   ...over,
 });
 
@@ -50,9 +48,7 @@ function seed() {
       invoice(4, '2026-10-15', { due_date: '2026-10-10' }), // 逾期
       invoice(5, '2026-11-01'), // 下個月 1 號：不進
       invoice(6, '2026-10-05', { org_id: OTHER }), // 別 org
-      invoice(7, '2026-10-06', {
-        scope_student: { enrollments: [{ classes: { campus_id: CB } }] },
-      }), // 只在 B 校的學生
+      invoice(7, '2026-10-06', { campus_id: CB }), // B 校的單
       invoice(8, '2026-12-31'), // 十二月底：12 月進
       invoice(9, '2027-01-01'), // 隔年 1 號：12 月不進
     ],

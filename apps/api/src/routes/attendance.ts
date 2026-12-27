@@ -23,12 +23,16 @@ import { requireRoles } from '../middleware/auth';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import {
   isOnAttendeeList,
-  isOnSessionRoster,
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
   ENROLLMENT_RANGE_COLUMNS,
+  rosterStateOf,
   toEnrollmentRange,
   type EnrollmentRangeRow,
+  type EnrollmentSpan,
+  type PauseKind,
+  type RosterSession,
+  type SessionSlot,
 } from '../lib/session-roster';
 import { trialSessionsOfStudentOn, trialStudentsOfSession } from '../lib/trial-roster';
 import { formatAuditSessionResourceName, logAudit } from '../utils/audit';
@@ -73,6 +77,42 @@ import type {
 
 /** R3 A（#3229）：停課堂一律不收出勤寫入，恢復上課後才點（rules/session-status-rules.md） */
 const SESSION_CANCELLED = { error: '這堂課已停課，恢復上課後才能點名', code: 'SESSION_CANCELLED' };
+
+/** 停權、繳費前的課（擁有者 R47，#3402）：真的有來上的由行政補登，沒有缺席、請假可言。null＝清掉補登 */
+function pauseRefusal(pause: PauseKind, roles: readonly string[], status: string | null) {
+  const label = pause === 'suspended' ? '停權期間' : '繳費前';
+  if (!roles.includes('admin')) {
+    const error = `${label}的課，有來上的請行政補登`;
+    return { http: 403 as const, body: { error, code: 'PAUSED_ADMIN_ONLY' } };
+  }
+  if (status === null || status === 'present') return null;
+  const error = `${label}的課不算缺席也不算請假，只能補登「有來」`;
+  return { http: 400 as const, body: { error, code: 'PAUSED_PRESENT_ONLY' } };
+}
+
+const hasStatus = <T extends { status: string | null }>(
+  u: T,
+): u is T & { status: NonNullable<T['status']> } => u.status !== null;
+
+/** 一班的報名 → 這堂名單上每個人的情況（不在名單的沒有鍵） */
+function rosterStatesOf(
+  rows: readonly RosterEnrollmentRow[],
+  session: RosterSession & { readonly date: string },
+) {
+  const byStudent = new Map<string, EnrollmentSpan[]>();
+  for (const row of rows) {
+    byStudent.set(row.student_id, [
+      ...(byStudent.get(row.student_id) ?? []),
+      toEnrollmentRange(row),
+    ]);
+  }
+  const states = new Map<string, PauseKind | null>();
+  for (const [id, ranges] of byStudent) {
+    const state = rosterStateOf(ranges, id, session);
+    if (state !== undefined) states.set(id, state);
+  }
+  return states;
+}
 
 const AttendanceStatusSchema = z
   .enum(['present', 'absent', 'on_leave'])
@@ -256,6 +296,8 @@ const RosterStudentSchema = z
     trial: z.boolean(),
     /** 現在停權中（#3310）：這堂在停權日之前，名單照列、標「停權中」 */
     suspended: z.boolean(),
+    /** 這堂在停權期間、或在繳費前（R47，#3402）：不算應到與缺席、不扣堂，只能由行政補登「有來」 */
+    pause: z.enum(['suspended', 'unpaid']).nullable(),
   })
   .openapi('RosterStudent');
 
@@ -282,8 +324,9 @@ const BatchAttendanceUpdateSchema = z
            * （P0-2：全班點完名，請假的學生完全不在到／請／缺任何一欄）。
            * 允許送 on_leave 之後，老師端才有辦法明確記下「這個人請假」而不是
            * 讓那一格永遠是 pending。
+           * null＝清掉停權期間或繳費前補登錯的那筆（#3402），其他人不收
            */
-          status: z.enum(['present', 'absent', 'on_leave']),
+          status: z.enum(['present', 'absent', 'on_leave']).nullable(),
         }),
       )
       .min(1),
@@ -315,7 +358,7 @@ interface AttendanceAuditResourceNameInput {
 
 interface AttendanceBatchAuditUpdate {
   readonly studentId: string;
-  readonly status: 'present' | 'absent' | 'on_leave';
+  readonly status: 'present' | 'absent' | 'on_leave' | null;
 }
 
 export function buildAttendanceAuditResourceName(
@@ -489,7 +532,8 @@ app.openapi(
 
 // POST /api/attendance
 /**
- * 這位學生在不在這堂的名單上——跟名單 GET 同一條：在籍（`isEnrolledOn`），不在籍再看試聽生（④）。
+ * 這位學生在不在這堂的名單上——跟名單 GET 同一條（`rosterStateOf`），不在籍再看試聽生（④）。
+ * `pause`：停權或繳費前（#3402），只收行政補登的「有來」。
  * 單筆點名與人工標到班共用（#3225：單筆點名原本只驗「這堂是不是他的課」，studentId 照收）。
  * 讀失敗回 error，不能當成「不在名單」。
  */
@@ -500,8 +544,8 @@ async function onRoster(
     { id?: string | null; class_id?: string | null; attendee_ids: string[] | null } | undefined,
   studentId: string,
   eventDate: string,
-  startTime: string | null | undefined,
-): Promise<{ onRoster: boolean; error: { message: string } | null }> {
+  slot: SessionSlot,
+): Promise<{ onRoster: boolean; pause: PauseKind | null; error: { message: string } | null }> {
   const classId = session?.class_id;
   const { data, error } = classId
     ? await supabase
@@ -510,21 +554,22 @@ async function onRoster(
         .eq('org_id', orgId)
         .eq('class_id', classId)
         .eq('student_id', studentId)
-        .in('status', ENROLLED_STATUSES)
+        .neq('status', 'void')
         .or(ENROLLED_STATUS_OR)
     : { data: [], error: null };
-  if (error) return { onRoster: false, error };
-  const enrolled = ((data ?? []) as unknown as EnrollmentRangeRow[]).some((row) =>
-    isOnSessionRoster(toEnrollmentRange(row), studentId, {
-      date: eventDate,
-      startTime,
-      attendeeIds: session?.attendee_ids,
-    }),
+  const pause = null;
+  if (error) return { onRoster: false, pause, error };
+  const state = rosterStateOf(
+    ((data ?? []) as unknown as EnrollmentRangeRow[]).map(toEnrollmentRange),
+    studentId,
+    { ...slot, date: eventDate, attendeeIds: session?.attendee_ids },
   );
-  if (enrolled) return { onRoster: true, error: null };
+  if (state === null) return { onRoster: true, pause, error: null };
   const trial = await trialStudentsOfSession(supabase, orgId, session?.id);
-  if (trial.error) return { onRoster: false, error: trial.error };
-  return { onRoster: trial.data.some((t) => t.studentId === studentId), error: null };
+  if (trial.error) return { onRoster: false, pause, error: trial.error };
+  if (trial.data.some((t) => t.studentId === studentId))
+    return { onRoster: true, pause, error: null };
+  return { onRoster: state !== undefined, pause: state ?? null, error: null };
 }
 
 app.openapi(
@@ -555,12 +600,15 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('event_date, start_time, campus_id, sessions(id, class_id, status, attendee_ids)')
+      .select(
+        'event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)',
+      )
       .eq('id', body.eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<{
       event_date: string;
       start_time: string | null;
+      end_time: string | null;
       campus_id: string | null;
       sessions:
         | { id: string; class_id: string | null; status: string; attendee_ids: string[] | null }
@@ -603,12 +651,14 @@ app.openapi(
       toSessionRows(ev.sessions)[0],
       body.studentId,
       ev.event_date,
-      ev.start_time,
+      { startTime: ev.start_time, endTime: ev.end_time },
     );
     if (roster.error) return c.json({ error: '讀取名單失敗', message: roster.error.message }, 500);
     if (!roster.onRoster) {
       return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
     }
+    const refused = roster.pause && pauseRefusal(roster.pause, roles, body.status);
+    if (refused) return c.json(refused.body, refused.http);
 
     if (ev.event_date > getCurrentTaipeiDateString()) {
       return c.json({ error: '未來課堂尚未開放點名', message: undefined }, 500);
@@ -787,23 +837,23 @@ app.openapi(
     const rosterSession = {
       date: eventDate,
       startTime: ev.start_time,
+      endTime: ev.end_time,
       attendeeIds: ev.sessions?.[0]?.attendee_ids,
     };
     const { data: validEnrollments } = await supabase
       .from('enrollments')
       .select(`student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
       .eq('class_id', classId)
-      // 跟名單 GET 同一個前提（#953，session-roster.ts 的 ENROLLED_STATUSES）：退班靠 effective_to 收尾、
-      // 停權靠停權日（`isEnrolledOn`）。退班沒有結束日＝資料不一致，fail-closed 不放
-      .in('status', ENROLLED_STATUSES)
+      // 跟名單 GET 同一個前提（`rosterStateOf`）：退班靠 effective_to 收尾。退班沒有結束日＝資料不一致，fail-closed 不放
+      .neq('status', 'void')
       .lte('effective_from', eventDate)
       .or(`and(status.neq.withdrawal,effective_to.is.null),effective_to.gte.${eventDate}`);
 
-    const validIds = new Set(
-      ((validEnrollments ?? []) as unknown as RosterEnrollmentRow[])
-        .filter((e) => isOnSessionRoster(toEnrollmentRange(e), e.student_id, rosterSession))
-        .map((e) => e.student_id),
+    const states = rosterStatesOf(
+      (validEnrollments ?? []) as unknown as RosterEnrollmentRow[],
+      rosterSession,
     );
+    const validIds = new Set([...states].filter(([, pause]) => !pause).map(([id]) => id));
     // 試聽生（④）：名單上有、可以點出席／缺席；不能請假（裁定 2），也不在下面補寫請假的範圍
     const trialResult = await trialStudentsOfSession(supabase, orgId, ev.sessions?.[0]?.id);
     if (trialResult.error) {
@@ -812,8 +862,17 @@ app.openapi(
     const trialIds = new Set(
       trialResult.data.map((t) => t.studentId).filter((id) => !validIds.has(id)),
     );
+    const pauseOf = (id: string) => (trialIds.has(id) ? null : states.get(id));
+    for (const u of updates) {
+      const pause = pauseOf(u.studentId);
+      const refused = pause && pauseRefusal(pause, roles, u.status);
+      if (refused) return c.json(refused.body, refused.http);
+      if (u.status === null && !pause) {
+        return c.json({ error: '只有停權或繳費前的課能清掉紀錄', code: 'STATUS_REQUIRED' }, 400);
+      }
+    }
     const invalidIds = updates.filter(
-      (u) => !validIds.has(u.studentId) && !trialIds.has(u.studentId),
+      (u) => !states.has(u.studentId) && !trialIds.has(u.studentId),
     );
     if (invalidIds.length > 0) {
       return c.json({ error: '部分學生不在此課堂修課名單中' }, 400);
@@ -897,8 +956,20 @@ app.openapi(
       if (error) return c.json({ error: '儲存出勤失敗', message: error.message }, 500);
     }
 
+    // 停權、繳費前按錯「有來」的：清掉紀錄，那堂就不算、不扣堂（#3402）
+    const cleared = updates.filter((u) => u.status === null).map((u) => u.studentId);
+    if (cleared.length > 0) {
+      const { error } = await supabase
+        .from('attendance_records')
+        .delete()
+        .eq('org_id', orgId)
+        .eq('event_id', eventId)
+        .in('student_id', cleared);
+      if (error) return c.json({ error: '儲存出勤失敗', message: error.message }, 500);
+    }
+
     const records = [
-      ...updates.map((u) => ({
+      ...updates.filter(hasStatus).map((u) => ({
         org_id: orgId,
         event_id: eventId,
         student_id: u.studentId,
@@ -1463,7 +1534,7 @@ app.openapi(
         .gte('end_date', date),
       supabase
         .from('sessions')
-        .select('class_id, session_date, start_time, status, attendee_ids')
+        .select('class_id, session_date, start_time, end_time, status, attendee_ids')
         .eq('org_id', orgId)
         .in('class_id', classIds)
         .gt('session_date', date)
@@ -1504,6 +1575,7 @@ app.openapi(
         classId: row['class_id'] as string,
         date: row['session_date'] as string,
         startTime: (row['start_time'] as string | null) ?? null,
+        endTime: (row['end_time'] as string | null) ?? null,
         status: row['status'] as string,
       })),
     });
@@ -1578,22 +1650,16 @@ app.openapi(
         `student_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name, grade, schools(id, name, short_name))`,
       )
       .eq('class_id', classId)
-      .in('status', ENROLLED_STATUSES)
+      .neq('status', 'void')
       .or(ENROLLED_STATUS_OR);
-    // 同一天退班又重報同一班會有兩筆涵蓋這一天 —— 名單一人一列
-    const enrollments = [
-      ...new Map(
-        ((classEnrollments ?? []) as unknown as RosterEnrollmentRow[])
-          .filter((row) =>
-            isOnSessionRoster(toEnrollmentRange(row), row.student_id, {
-              date: eventDate,
-              startTime: ev.start_time,
-              attendeeIds: ev.sessions?.[0]?.attendee_ids,
-            }),
-          )
-          .map((row) => [row.student_id, row]),
-      ).values(),
-    ];
+    const rosterRows = (classEnrollments ?? []) as unknown as RosterEnrollmentRow[];
+    // 停權、繳費前的照列、標出來（#3402）；補課只列名單上的（#3471）
+    const states = rosterStatesOf(rosterRows, {
+      date: eventDate,
+      startTime: ev.start_time,
+      endTime: ev.end_time,
+      attendeeIds: ev.sessions?.[0]?.attendee_ids,
+    });
 
     // 試聽生（④）：掛在這堂的試聽；已經在籍的照在籍算，不重複
     const trialResult = await trialStudentsOfSession(
@@ -1604,6 +1670,19 @@ app.openapi(
     if (trialResult.error) {
       return c.json({ error: '讀取名單失敗', message: trialResult.error.message }, 500);
     }
+    // 停著的時候來試聽這堂的，照試聽
+    const trialIds = new Set(trialResult.data.map((t) => t.studentId));
+    // 同一天退班又重報同一班會有兩筆涵蓋這一天 —— 名單一人一列
+    const enrollments = [
+      ...new Map(
+        rosterRows
+          .filter(({ student_id: id }) => {
+            const state = states.get(id);
+            return state === null || (state !== undefined && !trialIds.has(id));
+          })
+          .map((row) => [row.student_id, row]),
+      ).values(),
+    ];
     const enrolledIds = new Set(enrollments.map((e) => e.student_id));
     const trialStudents = trialResult.data.filter((t) => !enrolledIds.has(t.studentId));
 
@@ -1709,6 +1788,7 @@ app.openapi(
 
     const students = (enrollments ?? []).map((e) => {
       const rec = recordMap.get(e.student_id);
+      const pause = states.get(e.student_id) ?? null;
       return {
         studentId: e.student_id,
         studentName: e.students?.name ?? '',
@@ -1716,13 +1796,14 @@ app.openapi(
         school: e.students?.schools?.short_name ?? e.students?.schools?.name ?? null,
         recordId: rec?.id ?? null,
         status: rec?.status ?? null,
-        hasLeaveRequest: leaveEndByStudent.has(e.student_id),
+        hasLeaveRequest: !pause && leaveEndByStudent.has(e.student_id),
         leaveStartDate: leaveStartByStudent.get(e.student_id) ?? null,
         leaveEndDate: leaveEndByStudent.get(e.student_id) ?? null,
         checkedInAt: checkedInAtByStudent.get(e.student_id)?.at ?? null,
         checkInSource: checkedInAtByStudent.get(e.student_id)?.source ?? null,
         trial: false,
-        suspended: e.status === 'suspended',
+        suspended: !pause && e.status === 'suspended',
+        pause,
       };
     });
     for (const t of trialStudents) {
@@ -1741,6 +1822,7 @@ app.openapi(
         checkInSource: checkedInAtByStudent.get(t.studentId)?.source ?? null,
         trial: true,
         suspended: false,
+        pause: null,
       });
     }
 
@@ -1813,7 +1895,9 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, start_time, campus_id, sessions(id, class_id, status, attendee_ids)')
+      .select(
+        'id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)',
+      )
       .eq('id', eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<EventForCheckin>;
@@ -1843,18 +1927,18 @@ app.openapi(
       return c.json({ error: '這堂課的分校是隨堂點名，請用點名', code: 'NOT_DAILY_CHECKIN' }, 409);
     }
 
-    // 在籍：跟名單同一條（`isEnrolledOn`，試聽生也算）—— 名單上沒有的人，這裡也記不了
+    // 在籍：跟名單同一條（試聽生也算）—— 名單上沒有的人，這裡也記不了；停權、繳費前的由行政在點名補登（#3402）
     const roster = await onRoster(
       supabase,
       orgId,
       toSessionRows(ev.sessions)[0],
       studentId,
       eventDate,
-      ev.start_time,
+      { startTime: ev.start_time, endTime: ev.end_time },
     );
     // 讀失敗不是「不在籍」—— 回 404 會讓老師以為這個學生不在這班
     if (roster.error) return c.json({ error: '讀取名單失敗', message: roster.error.message }, 500);
-    if (!roster.onRoster) {
+    if (!roster.onRoster || roster.pause) {
       return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
     }
 

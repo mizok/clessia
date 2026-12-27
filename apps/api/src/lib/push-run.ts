@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 
 import { deriveInvoiceStatus, isOpenInvoice, type PaymentRow } from './invoice-status';
+import { endFinishedClasses } from './class-auto-end';
 import { withTx } from './pg-tx';
 import { runDueWithdrawals } from './withdrawal-schedule';
 import { isQuietHour, MUTABLE_KINDS } from './push-policy';
@@ -439,6 +440,18 @@ async function guarded(db: PoolClient, name: string, fn: () => Promise<number>):
   }
 }
 
+/** 找到期的班那一句失敗也不能擋住送出（單班失敗在 `endFinishedClasses` 裡處理） */
+async function autoEndClasses(pool: Pool, today: string, orgs: Orgs): Promise<void> {
+  try {
+    await endFinishedClasses(pool, today, orgs);
+  } catch (err) {
+    console.error(
+      '[notify] 班級到期自動結束失敗（推播照常）:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
 /**
  * 三段，**對外 fetch 期間沒有任何交易開著**（計畫席 10-16：推播服務慢的話不能拖住交易與鎖；
  * 正式 DB 的 postgres 角色有沒有 idle_in_transaction／statement_timeout 沒有實查，這個形狀不依賴它）：
@@ -474,6 +487,8 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
     return { enqueued, digests, jobs, skipped: skippedUpfront + skipped, purged: rowCount ?? 0 };
   });
   const { enqueued, digests, jobs, skipped, purged } = first;
+  // 班上到結束日的學生自動算結束（#3476）：在預定退班之後；一班一筆交易，不跟上面那筆一起鎖
+  if (!opts.sendOnly) await autoEndClasses(pool, opts.today, orgs);
   if (jobs.length === 0) {
     return {
       enqueued,

@@ -168,7 +168,7 @@
         } @else if (readyPreview(); as p) {
           @if (p.students > 0) {
             <p class="m-0 flex items-baseline justify-between gap-3 text-base text-zinc-900">
-              <strong>會開 {{ p.students }} 張帳單給 {{ p.students }} 位學生</strong>
+              <strong>會開 {{ p.invoices }} 張帳單給 {{ p.students }} 位學生</strong>
               <strong class="tabular-nums">{{ money(p.tuitionTotal + p.mealTotal) }} 元</strong>
             </p>
             @if (p.tuitionEnrollments > 0) {
@@ -203,6 +203,14 @@
                 <p class="m-0">{{ endingLine(cls, choice) }}</p>
               }
               <p class="m-0">照原價開；要少收的，開完到帳單加一筆「折扣」</p>
+            </div>
+          }
+          @if (p.unscheduledClasses.length > 0) {
+            <div class="flex flex-col gap-1 text-sm text-zinc-700" data-testid="run-unscheduled">
+              @for (cls of p.unscheduledClasses; track cls.classId) {
+                <p class="m-0">{{ unscheduledLine(cls, choice) }}</p>
+              }
+              <p class="m-0">要照實際堂數算的，先排好課再開</p>
             </div>
           }
           @if (p.skipped.length > 0) {

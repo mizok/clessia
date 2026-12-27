@@ -44,7 +44,16 @@ const batchInvoice = vi.hoisted(() => ({
   calls: [] as Array<Record<string, unknown>>,
   outcome: null as null | Record<string, unknown>,
 }));
-vi.mock('../lib/enrollment-first-invoice', () => ({
+const priced = vi.hoisted(() => ({
+  calls: [] as Array<Record<string, unknown>>,
+  outcome: null as null | Record<string, unknown>,
+}));
+vi.mock('../lib/enrollment-first-invoice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/enrollment-first-invoice')>()),
+  priceFirstItem: (_pool: unknown, input: Record<string, unknown>) => {
+    priced.calls.push(input);
+    return Promise.resolve(priced.outcome);
+  },
   directEnrollWithFirstInvoice: (_pool: unknown, input: Record<string, unknown>) => {
     firstInvoice.calls.push(input);
     return Promise.resolve(firstInvoice.outcome);
@@ -1254,7 +1263,16 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     [{ status: 'not-found' }, 404, 'CLASS_NOT_FOUND'],
     [{ status: 'over-quota', quota: 1, currentActive: 1 }, 400, 'OVER_QUOTA'],
     [{ status: 'already-enrolled' }, 409, 'ALREADY_ENROLLED'],
-    [{ status: 'no-billing-period' }, 409, 'NO_BILLING_PERIOD'],
+    [
+      {
+        status: 'no-billing-period',
+        day: '2026-10-05',
+        beforeOpening: true,
+        calendarName: '學期制',
+      },
+      409,
+      'NO_BILLING_PERIOD',
+    ],
     [{ status: 'invalid-fee-template' }, 400, 'INVALID_FEE_TEMPLATE'],
     [{ status: 'amount-note-required', suggested: 1000 }, 400, 'AMOUNT_NOTE_REQUIRED'],
     [{ status: 'zero-amount-note-required' }, 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
@@ -1521,8 +1539,7 @@ describe('POST /api/enrollments/batch route integration', () => {
           classId: 'class-1',
           effectiveFrom: wrongEffectiveFrom,
           effectiveTo: null,
-          status: 'active',
-          statusChangedAt: null,
+          pauses: [],
         },
       ];
       const enrollmentWithCorrectDate = [
@@ -1530,8 +1547,7 @@ describe('POST /api/enrollments/batch route integration', () => {
           classId: 'class-1',
           effectiveFrom: correctEffectiveFrom,
           effectiveTo: null,
-          status: 'active',
-          statusChangedAt: null,
+          pauses: [],
         },
       ];
 
@@ -1539,6 +1555,8 @@ describe('POST /api/enrollments/batch route integration', () => {
       expect(
         countEnrolledOn(enrollmentWithWrongDate, 'class-1', {
           date: dayBeforeJoining,
+          startTime: null,
+          endTime: null,
           attendeeIds: null,
         }),
       ).toBeGreaterThan(0);
@@ -1546,6 +1564,8 @@ describe('POST /api/enrollments/batch route integration', () => {
       expect(
         countEnrolledOn(enrollmentWithCorrectDate, 'class-1', {
           date: dayBeforeJoining,
+          startTime: null,
+          endTime: null,
           attendeeIds: null,
         }),
       ).toBe(0);
@@ -1625,6 +1645,31 @@ describe('leave backfill helper logic', () => {
     });
 
     expect(rows?.map((row) => row.event_id)).toEqual(['event-2']);
+  });
+
+  it('單日假有寫時段：只補時段蓋到的堂；跨日的當整天、課沒有時刻的照補（#3537）', () => {
+    const backfilled = (endDate: string) =>
+      buildEnrollmentLeaveAttendanceUpserts({
+        orgId: 'org-1',
+        studentId: 'student-1',
+        recordedBy: 'user-1',
+        events: [
+          { id: '早', event_date: '2026-04-02', start_time: '09:00:00', end_time: '11:00:00' },
+          { id: '晚', event_date: '2026-04-02', start_time: '19:00:00', end_time: '21:00:00' },
+          { id: '沒時刻', event_date: '2026-04-02', start_time: null, end_time: null },
+        ],
+        leaves: [
+          {
+            start_date: '2026-04-02',
+            end_date: endDate,
+            start_time: '08:00:00',
+            end_time: '12:00:00',
+          },
+        ],
+      }).map((row) => row.event_id);
+
+    expect(backfilled('2026-04-02')).toEqual(['早', '沒時刻']);
+    expect(backfilled('2026-04-03')).toEqual(['早', '晚', '沒時刻']);
   });
 
   it('停課的課堂不回填 on_leave（#568）', () => {
@@ -1883,21 +1928,24 @@ describe('B3 —— 報名的計費 API', () => {
           ? null
           : {
               query: async (sql: string) => ({
-                rows: sql.includes('from public.sessions s')
-                  ? (fixture.sessions ?? []).map((d, i) => ({
-                      id: `s${i}`,
-                      class_id: '22222222-2222-4222-8222-222222222222',
-                      session_date: d,
-                      start_time: '18:00',
-                      status: 'scheduled',
-                      first_original: null,
-                      cancelled_at: null,
-                      class_end_date: null,
-                      makeup_id: null,
-                      makeup_date: null,
-                      makeup_start: null,
-                    }))
-                  : [{ end_date: null }],
+                // 還沒產生的課（#3501）由契約驗，這裡一律沒有
+                rows: sql.includes('join public.schedules slot')
+                  ? []
+                  : sql.includes('from public.sessions s')
+                    ? (fixture.sessions ?? []).map((d, i) => ({
+                        id: `s${i}`,
+                        class_id: '22222222-2222-4222-8222-222222222222',
+                        session_date: d,
+                        start_time: '18:00',
+                        status: 'scheduled',
+                        first_original: null,
+                        cancelled_at: null,
+                        class_end_date: null,
+                        makeup_id: null,
+                        makeup_date: null,
+                        makeup_start: null,
+                      }))
+                    : [{ end_date: null }],
               }),
             },
       });
@@ -2137,7 +2185,12 @@ describe('B3 —— 報名的計費 API', () => {
       ['no-billing-period', 409, 'NO_BILLING_PERIOD'],
       ['zero-amount-note-required', 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
     ])('交易回 %s（整批沒寫）→ %i %s，不記稽核', async (status, http, code) => {
-      batchInvoice.outcome = { status };
+      batchInvoice.outcome = {
+        status,
+        day: '2026-10-05',
+        beforeOpening: true,
+        calendarName: '學期制',
+      };
       const { app, auditRows } = createApp();
       const res = await post(app, { ...body, ...PLAN });
       expect(res.status).toBe(http);
@@ -2147,160 +2200,101 @@ describe('B3 —— 報名的計費 API', () => {
     });
   });
 
+  // 挑哪一期、算多少在 `priceFirstItem`（contract/class-days-3501 對真 DB 跑）；這裡只看端點接得對不對
   describe('POST /api/enrollments/proration-preview', () => {
-    async function preview(app: ReturnType<typeof createApp>['app'], body: unknown) {
+    const body = {
+      billingMode: 'period',
+      effectiveFrom: '2026-08-20',
+      classId: '11111111-1111-4111-8111-111111111111',
+      feeTemplateId: '22222222-2222-4222-8222-222222222222',
+    };
+    const noPeriod = {
+      status: 'no-billing-period',
+      day: '2026-10-05',
+      beforeOpening: true,
+      calendarName: '國中部學期制',
+    };
+    async function preview(app: ReturnType<typeof createApp>['app'], input: unknown) {
       const response = await app.request('/api/enrollments/proration-preview', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(input),
       });
       return { status: response.status, body: await response.json().catch(() => null) };
     }
-
-    it('期中插班算出剩餘比例，並回算式說明', async () => {
-      const { app } = createApp({ period: { start_date: '2026-04-01', end_date: '2026-04-30' } });
-
-      const { status, body } = await preview(app, {
-        billingPeriodId: '11111111-1111-4111-8111-111111111111',
-        effectiveFrom: '2026-04-16',
-        agreedAmount: 3000,
-      });
-
-      expect(status).toBe(200);
-      // 4/16–4/30 含頭含尾是 15 天，整期 30 天 → 一半
-      expect(body).toMatchObject({ fullAmount: 3000, amount: 1500 });
-      // 只給數字沒有人敢改它 —— 而規則 2 說金額永遠可以人工覆寫
-      expect((body as { note: string }).note).toBe(
-        '依剩餘天數折算：30 天中讀 15 天，3,000 × 15 ÷ 30 ＝ 1,500',
-      );
-    });
-
-    // #2961：機構按堂折算 → 依該班課表；沒帶 classId 只能按天
-    it('按堂：帶 classId 依該班課表折算；沒帶 classId 按天', async () => {
-      const sessions = ['2026-04-02', '2026-04-09', '2026-04-16', '2026-04-23', '2026-04-30'];
-      const { app } = createApp({ basis: 'sessions', sessions });
-      const base = {
-        billingPeriodId: '11111111-1111-4111-8111-111111111111',
-        effectiveFrom: '2026-04-16',
-        agreedAmount: 3000,
+    beforeEach(() => {
+      priced.calls.length = 0;
+      priced.outcome = {
+        status: 'ok',
+        listPrice: 6000,
+        fullAmount: 6000,
+        amount: 6000,
+        note: null,
+        periodLabel: '10–12 月',
+        opensOn: '2026-10-05',
       };
-      const bySessions = await preview(app, {
-        ...base,
-        classId: '22222222-2222-4222-8222-222222222222',
-      });
-      expect(bySessions.body).toMatchObject({
-        amount: 1800,
-        note: '依剩餘堂數折算：4 月 5 堂中上 3 堂，3,000 × 3 ÷ 5 ＝ 1,800',
-      });
-      expect((await preview(app, base)).body).toMatchObject({ amount: 1500 });
     });
 
-    it('按堂但請求沒有 pg pool → 500，不硬算', async () => {
-      const { app } = createApp({ basis: 'sessions', sessions: ['2026-04-02'], noPool: true });
-      const { status, body } = await preview(app, {
-        billingPeriodId: '11111111-1111-4111-8111-111111111111',
-        effectiveFrom: '2026-04-16',
-        agreedAmount: 3000,
-        classId: '22222222-2222-4222-8222-222222222222',
-      });
-      expect(status).toBe(500);
-      expect(body).toMatchObject({ code: 'DB_POOL_UNAVAILABLE' });
-    });
-
-    it('整期都在讀就是原價，沒有算式要解釋', async () => {
+    it('跟開單同一支算：回金額、算在哪一期、開課日；沒給的談定金額與結束日是 null', async () => {
       const { app } = createApp();
-
-      const { body } = await preview(app, {
-        billingPeriodId: '11111111-1111-4111-8111-111111111111',
-        effectiveFrom: '2026-03-01',
-        agreedAmount: 3000,
+      expect(await preview(app, body)).toEqual({
+        status: 200,
+        body: {
+          fullAmount: 6000,
+          amount: 6000,
+          note: null,
+          periodLabel: '10–12 月',
+          opensOn: '2026-10-05',
+        },
       });
-
-      expect(body).toMatchObject({ amount: 3000, note: null });
+      expect(priced.calls).toEqual([
+        { ...body, orgId: 'org-1', studentId: null, agreedAmount: null, effectiveTo: null },
+      ]);
     });
 
-    it('agreedAmount 蓋過價目表 —— 議價是常態', async () => {
-      const { app } = createApp({ template: { amount: 9999 } });
-
-      const { body } = await preview(app, {
-        billingPeriodId: '11111111-1111-4111-8111-111111111111',
-        effectiveFrom: '2026-03-01',
-        feeTemplateId: '22222222-2222-4222-8222-222222222222',
-        agreedAmount: 3000,
+    it.each([
+      [['manage_finance'], '請先建立，再報名'],
+      [[], '請有財務管理權限的人先建立，再報名'],
+    ])('期還沒建、權限 %j → 409，寫開課日與要建哪個期制的期', async (permissions, then) => {
+      priced.outcome = noPeriod;
+      const { app } = createApp({ permissions });
+      expect(await preview(app, body)).toEqual({
+        status: 409,
+        body: {
+          code: 'NO_BILLING_PERIOD',
+          error: `這班 10/5 開課，「國中部學期制」還沒有包含 10/5 的收費期間。${then}`,
+        },
       });
-
-      expect(body).toMatchObject({ fullAmount: 3000 });
     });
 
-    it('月繳用 periodMonth —— 不必先有 billing_periods 那一列', async () => {
-      // 第一版只吃 billingPeriodId，於是月繳生（最常見、最需要試算的族群）
-      // 根本叫不動這支 —— billing_periods 是期繳專用的表
+    it('班已經開課：只寫要包含哪天，不寫開課日', async () => {
+      priced.outcome = { ...noPeriod, day: '2026-08-20', beforeOpening: false };
+      const { app } = createApp({ permissions: ['manage_finance'] });
+      expect((await preview(app, body)).body).toMatchObject({
+        error: '「國中部學期制」還沒有包含 8/20 的收費期間。請先建立，再報名',
+      });
+    });
+
+    it('沒給班或方案、堂數制 → 400', async () => {
       const { app } = createApp();
-
-      const { status, body } = await preview(app, {
-        periodMonth: '2026-02',
-        effectiveFrom: '2026-02-15',
-        agreedAmount: 2800,
-      });
-
-      expect(status).toBe(200);
-      // 平年二月 28 天，2/15–2/28 含頭含尾是 14 天 → 剛好一半
-      expect(body).toMatchObject({
-        periodStart: '2026-02-01',
-        periodEnd: '2026-02-28',
-        amount: 1400,
-      });
+      const statuses = [];
+      for (const bad of [
+        { ...body, classId: undefined },
+        { ...body, feeTemplateId: undefined },
+        { ...body, billingMode: 'session_pack' },
+      ]) {
+        statuses.push((await preview(app, bad)).status);
+      }
+      expect(statuses).toEqual([400, 400, 400]);
+      expect(priced.calls).toEqual([]);
     });
 
-    it.each(['2026-02-01', '2026-13', '2026-2', '二月'])(
-      'periodMonth 只收 YYYY-MM：%s → 400 指出欄位（#3366）',
-      async (periodMonth) => {
-        const { app } = createApp();
-
-        const { status, body } = await preview(app, {
-          periodMonth,
-          effectiveFrom: '2026-02-15',
-          agreedAmount: 2800,
-        });
-
-        expect(status).toBe(400);
-        expect(JSON.stringify(body)).toContain('periodMonth');
-      },
-    );
-
-    it('兩個期間來源都給 → 400，不要猜他想用哪一個', async () => {
-      const { app } = createApp();
-
-      const { status } = await preview(app, {
-        periodMonth: '2026-02',
-        billingPeriodId: '11111111-1111-4111-8111-111111111111',
-        effectiveFrom: '2026-02-15',
-        agreedAmount: 2800,
+    it('請求沒有 pg pool → 500', async () => {
+      const { app } = createApp({ noPool: true });
+      expect(await preview(app, body)).toMatchObject({
+        status: 500,
+        body: { code: 'DB_POOL_UNAVAILABLE' },
       });
-
-      expect(status).toBe(400);
-    });
-
-    it('兩個期間來源都沒給 → 400', async () => {
-      const { app } = createApp();
-
-      const { status } = await preview(app, {
-        effectiveFrom: '2026-02-15',
-        agreedAmount: 2800,
-      });
-
-      expect(status).toBe(400);
-    });
-
-    it('兩個都沒給就算不出來 → 400，不要回一個 0 讓人以為是免費', async () => {
-      const { app } = createApp();
-
-      const { status } = await preview(app, {
-        billingPeriodId: '11111111-1111-4111-8111-111111111111',
-        effectiveFrom: '2026-04-16',
-      });
-
-      expect(status).toBe(400);
     });
   });
   /**

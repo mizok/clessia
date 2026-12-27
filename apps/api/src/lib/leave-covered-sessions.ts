@@ -1,6 +1,13 @@
 import { isCancelledSession } from './cancelled-session';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
-import { ENROLLED_STATUS_SQL, isEnrolledOn, ON_ATTENDEE_LIST_SQL } from './session-roster';
+import {
+  ENROLLED_STATUS_SQL,
+  ENROLLMENT_PAUSES_SQL,
+  isEnrolledOn,
+  ON_ATTENDEE_LIST_SQL,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 /**
  * 請假列表每張假「蓋到哪幾堂」（#1314 LV2，使用者 11-05 裁定：只填日期區間的假也列）。
@@ -21,11 +28,11 @@ with page as (
   where lr.org_id = $1 and lr.id = any($2::uuid[])
 ), cand as (
   select p.id as leave_id, b.session_id, true as bound, null::date as eff_from, null::date as eff_to, null::time as until,
-         null::text as status, null::date as changed
+         null::json as pauses
   from page p
   join public.leave_request_sessions b on b.leave_request_id = p.id and b.org_id = $1
   union all
-  select p.id, s.id, false, e.effective_from, e.effective_to, e.last_day_until, e.status::text, e.status_changed_at
+  select p.id, s.id, false, e.effective_from, e.effective_to, e.last_day_until, ${ENROLLMENT_PAUSES_SQL}
   from page p
   join public.enrollments e on e.org_id = $1 and e.student_id = p.student_id and ${ENROLLED_STATUS_SQL}
   join public.sessions s on s.org_id = $1 and s.class_id = e.class_id
@@ -40,7 +47,7 @@ select c.leave_id, c.bound, s.id as session_id, s.status,
   to_char(c.eff_from, 'YYYY-MM-DD') as effective_from,
   to_char(c.eff_to, 'YYYY-MM-DD') as effective_to,
   to_char(c.until, 'HH24:MI:SS') as last_day_until,
-  c.status as enrollment_status, to_char(c.changed, 'YYYY-MM-DD') as status_changed_at
+  c.pauses as enrollment_pauses
 from cand c
 join public.sessions s on s.id = c.session_id and s.org_id = $1
 join public.classes cl on cl.id = s.class_id and cl.org_id = $1
@@ -59,9 +66,8 @@ export interface CoveredSessionCandidate {
   effective_from: string | null;
   effective_to: string | null;
   last_day_until: string | null;
-  /** 報名的狀態（`status` 是課堂的）；綁定型沒有 */
-  enrollment_status: string | null;
-  status_changed_at: string | null;
+  /** 綁定型沒有 */
+  enrollment_pauses: EnrollmentRangeRow['enrollment_pauses'] | null;
 }
 
 export interface CoveredSession {
@@ -84,15 +90,16 @@ export function coveredSessionsOf(
     if (
       !row.bound &&
       !isEnrolledOn(
-        {
-          effectiveFrom: row.effective_from ?? '',
-          effectiveTo: row.effective_to,
-          lastDayUntil: row.last_day_until,
-          status: row.enrollment_status ?? '',
-          statusChangedAt: row.status_changed_at,
-        },
+        toEnrollmentRange({
+          // 候選只撈在籍的狀態；停著的時間看 enrollment_pauses
+          status: 'active',
+          effective_from: row.effective_from ?? '',
+          effective_to: row.effective_to,
+          last_day_until: row.last_day_until,
+          enrollment_pauses: row.enrollment_pauses ?? [],
+        }),
         row.session_date,
-        row.start_time,
+        { startTime: row.start_time, endTime: row.end_time },
       )
     )
       continue;

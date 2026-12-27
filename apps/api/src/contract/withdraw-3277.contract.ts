@@ -7,6 +7,7 @@ import { normalizeCardCode } from '../lib/checkin-cards';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 退班的生效日、當天出席與機台拒刷（擁有者 2026-12-24 R15，#3277），對真的本機 PostgREST＋Postgres 跑。
@@ -449,8 +450,9 @@ run('退班當天（#3277）', () => {
     for (const [start, end] of [
       ['09:00', '10:00'],
       ['11:00', '13:00'],
-      ['14:30', '15:01'],
-      ['17:00', '18:00'],
+      // 繳費時刻由資料庫記真實時間，釘不住：還沒下課的兩堂都到深夜，幾點跑都一樣（#3402）
+      ['14:30', '23:59'],
+      ['17:00', '23:59'],
     ] as const) {
       await addSession(fx.math, start, end);
     }
@@ -497,10 +499,10 @@ run('退班當天（#3277）', () => {
     expect(await of(other)).toHaveLength(4);
     await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
 
-    const invoice = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.student,
-    ]);
+    const invoice = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.student],
+    );
     await q(
       "insert into invoice_items (invoice_id, type, enrollment_id, amount) values ($1, 'tuition', $2, 1000)",
       [invoice, id],
@@ -557,7 +559,12 @@ run('退班當天（#3277）', () => {
   });
 
   it('停權、同一分校還有別班在讀：照刷，只有停權那班不算出席（R38）', async () => {
-    await enroll(fx.math, '2026-01-01', 'suspended');
+    const stopped = await enroll(fx.math, '2026-01-01', 'suspended');
+    // 昨天就停了：停權看時刻，「現在」才停的話傍晚跑這則，17 點那堂會算停權前上完的（#3402）
+    await q(
+      `update enrollment_pauses set started_at = now() - interval '1 day' where enrollment_id = $1`,
+      [stopped],
+    );
     await enroll(fx.art);
     await addSession(fx.math, '17:00', '18:00');
     await addSession(fx.art, '19:00', '20:00');
@@ -635,8 +642,8 @@ run('退班當天（#3277）', () => {
   it('待繳費：不能手動轉正式；收第一筆定金（還沒繳清）就轉，帳單明細跟著回報狀態（#3295）', async () => {
     const id = await enroll(fx.math, '2026-01-01', 'pending_payment');
     const invoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, $3, $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
       [ctx.orgId, fx.student, day, ctx.userId],
     );
     await q(

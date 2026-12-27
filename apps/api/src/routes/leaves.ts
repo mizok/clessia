@@ -267,7 +267,7 @@ async function resolveBoundSessions(
   const ids = [...new Set(sessionIds)];
   const { data } = await supabase
     .from('sessions')
-    .select('id, session_date, start_time, class_id, status, attendee_ids')
+    .select('id, session_date, start_time, end_time, class_id, status, attendee_ids')
     .eq('org_id', orgId)
     .in('id', ids);
   const byId = new Map(((data ?? []) as SessionForBinding[]).map((r) => [r['id'], r]));
@@ -293,6 +293,7 @@ async function resolveBoundSessions(
         isOnSessionRoster(toEnrollmentRange(e), studentId, {
           date,
           startTime: row['start_time'],
+          endTime: row['end_time'],
           attendeeIds: row['attendee_ids'],
         }),
     );

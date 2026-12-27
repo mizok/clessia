@@ -53,6 +53,7 @@ export type SessionForBinding = {
   id: string;
   session_date: string;
   start_time: string | null;
+  end_time: string | null;
   class_id: string;
   status: string;
   attendee_ids: string[] | null;

@@ -257,6 +257,10 @@ describe('通知偏好', () => {
         { kind: 'invoice_overdue', enabled: true },
         { kind: 'enrollment_approved', enabled: true },
         { kind: 'enrollment_completed', enabled: true },
+        { kind: 'payment_confirmed', enabled: true },
+        { kind: 'payment_dismissed', enabled: true },
+        { kind: 'refund_recorded', enabled: true },
+        { kind: 'refund_revoked', enabled: true },
         { kind: 'class_ending', enabled: true },
       ],
     });

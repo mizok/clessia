@@ -3,7 +3,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import {
   isEnrolledOn,
-  isOnSessionRoster,
+  isOnDayRoster,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -358,10 +358,9 @@ app.openapi(
           if (r.class_id !== s['class_id']) return false;
           const range = toEnrollmentRange(r);
           return (
-            isOnSessionRoster(range, r.childId, {
-              date: s['session_date'] as string,
-              attendeeIds: s['attendee_ids'] as string[] | null,
-            }) ||
+            isOnDayRoster(range, r.childId, s['session_date'] as string, [
+              s['attendee_ids'] as string[] | null,
+            ]) ||
             (was !== null && isEnrolledOn(range, was))
           );
         });

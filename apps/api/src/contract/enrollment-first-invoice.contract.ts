@@ -539,7 +539,7 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
           feeTemplateId: s.period,
           effectiveFrom: '2027-03-01',
         }),
-      ).toEqual({ status: 'no-billing-period' });
+      ).toMatchObject({ status: 'no-billing-period', day: '2027-03-01', beforeOpening: false });
       expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
     });
 

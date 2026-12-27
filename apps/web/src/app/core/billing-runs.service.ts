@@ -47,8 +47,10 @@ export interface BillingRunResult {
 
 /** 開帳預覽（`POST /billing-runs/preview`）：跟真的開帳同一套挑選邏輯，不寫入 */
 export interface BillingRunPreview {
-  /** 會開幾張＝幾位學生（一生一張） */
+  /** 幾位學生 */
   students: number;
+  /** 會開幾張：一位學生 × 一間分校一張（#3298） */
+  invoices: number;
   tuitionEnrollments: number;
   tuitionTotal: number;
   mealRecords: number;
@@ -63,6 +65,15 @@ export interface BillingRunPreview {
     className: string;
     endDate: string;
     sessions: number;
+    enrollments: number;
+  }>;
+  /** 有人的學費是用還沒排的課折算的（#3501）：這班這期 `sessions` 堂、其中 `unscheduled` 堂照固定課表數，影響幾筆報名；
+   * `unscheduled` null＝照天數算：`sessions` null 是後面沒有固定課表，0 是這期一堂都沒有 */
+  unscheduledClasses: Array<{
+    classId: string;
+    className: string;
+    sessions: number | null;
+    unscheduled: number | null;
     enrollments: number;
   }>;
   skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;

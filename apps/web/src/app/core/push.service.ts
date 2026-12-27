@@ -39,6 +39,10 @@ export type NotificationKind =
   | 'invoice_overdue'
   | 'enrollment_approved'
   | 'enrollment_completed'
+  | 'payment_confirmed'
+  | 'payment_dismissed'
+  | 'refund_recorded'
+  | 'refund_revoked'
   | 'class_ending';
 export type PreferenceRole = 'parent' | 'student';
 

@@ -386,6 +386,11 @@ app.openapi(
     // 確認資訊（#1127）。課堂讀 `sessions` 不讀 `events`：events 是讀取時才補建的，
     // 當天還沒人開過課表時它不存在。分校條件跟寫出勤同一組（指名分校，或呼叫者的範圍）。
     const enrolledClassIds = enrolledClassIdsOn(enrollmentRows, body.checkinDate);
+    const inSession = (row: Record<string, any>) =>
+      isInSession(enrollmentRows, body.studentId, row, body.checkinDate, {
+        startTime: row['start_time'] as string | null,
+        endTime: row['end_time'] as string | null,
+      });
     const trialIds = new Set(trialSessions.map((t) => t.sessionId));
     const classIds = [...new Set([...enrolledClassIds, ...trialSessions.map((t) => t.classId)])];
     const confirmationScope = body.campusId ? [body.campusId] : getCampusScope(c);
@@ -413,8 +418,7 @@ app.openapi(
       (row) =>
         !isCancelledSession(row) &&
         // 只試聽的班，同一天的別堂不是他的課；退班當天「不上了」的，只列他上過的那幾堂；補課只列名單上的人
-        (isInSession(enrollmentRows, body.studentId, row, body.checkinDate, row['start_time']) ||
-          trialIds.has(row['id'] as string)),
+        (inSession(row) || trialIds.has(row['id'] as string)),
     );
     // 寫完之後讀回實際紀錄 —— 畫面講「已記出席／請假」要講真的，不是猜這次寫了什麼
     const sessionEventIds = liveSessions
@@ -449,7 +453,7 @@ app.openapi(
           endTime,
           // 試聽不能請假（specs/admin/enrollment/trials.md 顯示第 2 點）
           onLeave:
-            isInSession(enrollmentRows, body.studentId, row, body.checkinDate, startTime) &&
+            inSession(row) &&
             coveredByLeave({ sessionId, date: body.checkinDate, startTime, endTime }),
           attendance: ((eventId && statusByEvent.get(eventId)) || null) as
             'present' | 'absent' | 'on_leave' | null,

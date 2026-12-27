@@ -237,6 +237,7 @@ export async function summariseSessionsWithArrived(
     const rosterSession = {
       date: sessionDate as string | null,
       startTime: (eventRow?.start_time ?? session.start_time ?? null) as string | null,
+      endTime: (eventRow?.end_time ?? session.end_time ?? null) as string | null,
       attendeeIds: session.attendee_ids as string[] | null,
     };
 
@@ -256,8 +257,8 @@ export async function summariseSessionsWithArrived(
       const window = {
         sessionId: session.id as string,
         date: sessionDate ?? '',
-        startTime: eventRow?.start_time ?? session.start_time ?? null,
-        endTime: eventRow?.end_time ?? session.end_time ?? null,
+        startTime: rosterSession.startTime,
+        endTime: rosterSession.endTime,
       };
       for (const range of enrollmentRanges) {
         const { studentId } = range;

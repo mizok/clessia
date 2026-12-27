@@ -14,7 +14,7 @@ import { hasPermission } from './permissions';
  * 今天已經排入過的 org 在第一句就跳過（計畫席 10-16：免費方案一次 Cron 只有 10ms CPU）。
  *
  * **判準不在 SQL 另寫一套**：SQL 只撈候選列，撈回來的形狀跟 PostgREST 的
- * `INVOICE_SCOPE_EMBED` 一樣，範圍、狀態、權限都交給既有的 `invoiceInScope`、
+ * 帳單列表一樣（`campus_id`），範圍、狀態、權限都交給既有的 `invoiceInScope`、
  * `deriveInvoiceStatus`、`resolveCampusScope`、`hasPermission`。待開單的判準同
  * `GET /api/billing-periods/upcoming-unbilled`。兩者對真 DB 的一致性由 `contract/staff-digests.contract.ts` 對照。
  *
@@ -39,8 +39,7 @@ export interface OverdueCandidate {
   due_date: string;
   items: Array<{ amount: number | string }>;
   payments: Array<{ kind: PaymentRow['kind']; amount: number | string }>;
-  scope_student: unknown;
-  scope_items: unknown;
+  campus_id: string;
 }
 
 export interface UpcomingPeriod {
@@ -88,41 +87,33 @@ WHERE NOT EXISTS (SELECT 1 FROM staff st WHERE st.user_id = m.user_id AND st.org
 
 /**
  * 逾期候選：未作廢、過了到期日（`isOverdueOn`）。未繳清在 JS 判（`deriveInvoiceStatus`）。
- * `scope_student`／`scope_items` 的形狀同 `INVOICE_SCOPE_EMBED`（沒有報名的明細，enrollments 是 null）
  */
 const OVERDUE_SQL = `
-SELECT i.org_id, i.due_date::text AS due_date,
+SELECT i.org_id, i.campus_id, i.due_date::text AS due_date,
        COALESCE((SELECT json_agg(json_build_object('amount', ii.amount)) FROM invoice_items ii WHERE ii.invoice_id = i.id), '[]') AS items,
        COALESCE((SELECT json_agg(json_build_object('kind', pr.kind, 'amount', pr.amount))
-                   FROM payment_records pr WHERE pr.invoice_id = i.id AND pr.org_id = i.org_id), '[]') AS payments,
-       json_build_object('enrollments', COALESCE((
-         SELECT json_agg(json_build_object('classes', json_build_object('campus_id', c.campus_id)))
-         FROM enrollments e JOIN classes c ON c.id = e.class_id WHERE e.student_id = i.student_id), '[]')) AS scope_student,
-       COALESCE((
-         SELECT json_agg(json_build_object('enrollments',
-                  CASE WHEN e.id IS NULL THEN NULL
-                       ELSE json_build_object('classes', json_build_object('campus_id', c.campus_id)) END))
-         FROM invoice_items ii
-         LEFT JOIN enrollments e ON e.id = ii.enrollment_id
-         LEFT JOIN classes c ON c.id = e.class_id
-         WHERE ii.invoice_id = i.id), '[]') AS scope_items
+                   FROM payment_records pr WHERE pr.invoice_id = i.id AND pr.org_id = i.org_id), '[]') AS payments
 FROM invoices i
 WHERE i.org_id = ANY($1) AND i.voided_at IS NULL AND i.due_date < $2::date`;
 
+/** 整批開帳會挑的報名（同 `billing-runs.ts`）：在籍，或跟著班結束、原本在籍的（#3476；有沒有上到這期另看日期） */
+const BILLABLE_SQL = `(e.status = 'active' OR (e.status = 'withdrawal' AND EXISTS (
+           SELECT 1 FROM enrollment_end_snapshots x WHERE x.enrollment_id = e.id AND x.status = 'active')))`;
+
 /**
  * 待開單的期（同 upcoming-unbilled）：開始日 ≤ 今天＋N 天（已開始、已結束的也算，直到開帳跑過；開帳入口搬家④）。
- * 該開的＝在讀的期繳報名、方案的期制＝這期的期制、日期與這期重疊（同期 run）；
+ * 該開的＝在讀（或跟著班結束、原本在讀）的期繳報名、方案的期制＝這期的期制、日期與這期重疊（同期 run）；
  * 跑過＝這期有期 run 開出的單（備註「〔期名〕帳務作業」、未作廢）上的明細 —— 手動開的不算。
  * 不分校的數字（`*_all`）給全分校的人；分校清單（經班）給受限的人在 JS 數 —— 同路由的 inner join
  */
 const UNBILLED_SQL = `
 SELECT bp.org_id, bp.name, bp.start_date::text AS start_date, bp.end_date::text AS end_date,
        (SELECT count(*)::int FROM enrollments e
-         WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
+         WHERE e.org_id = bp.org_id AND ${BILLABLE_SQL} AND e.billing_mode = 'period'
            AND e.billable_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
            AND e.fee_template_id IN (SELECT ft.id FROM fee_templates ft WHERE ft.calendar_id = bp.calendar_id)) AS pending_all,
        COALESCE((SELECT array_agg(c.campus_id) FROM enrollments e JOIN classes c ON c.id = e.class_id
-         WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
+         WHERE e.org_id = bp.org_id AND ${BILLABLE_SQL} AND e.billing_mode = 'period'
            AND e.billable_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
            AND e.fee_template_id IN (SELECT ft.id FROM fee_templates ft WHERE ft.calendar_id = bp.calendar_id)), '{}') AS pending_campus_ids,
        (SELECT count(*)::int FROM invoice_items ii
@@ -234,7 +225,7 @@ export function unbilledDigests(
   });
 }
 
-/** 逾期候選（未作廢、過了到期日），形狀同 `INVOICE_SCOPE_EMBED` */
+/** 逾期候選（未作廢、過了到期日） */
 export async function fetchOverdueCandidates(
   db: PoolClient,
   orgIds: readonly string[],

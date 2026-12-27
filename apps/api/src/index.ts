@@ -37,6 +37,7 @@ import publicTrialApplicationsRoute from './routes/public/trial-applications';
 import { publicOrgMiddleware } from './lib/public-org';
 import invoicesRoute from './routes/invoices';
 import sessionPacksRoute from './routes/session-packs';
+import cancelledUnmadeRoute from './routes/cancelled-unmade';
 import mealsRoute from './routes/meals';
 import billingRunsRoute from './routes/billing-runs';
 import reportsRoute from './routes/reports';
@@ -551,6 +552,8 @@ mount('/api/public-applications', publicApplicationsRoute, ADMIN_ONLY, { all: 'm
 mount('/api/parent-requests', parentRequestsRoute, ADMIN_ONLY, { all: 'manage_students' });
 mount('/api/invoices', invoicesRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/session-packs', sessionPacksRoute, ADMIN_ONLY, { all: 'manage_finance' });
+// #3472 停課沒補課：名單課務或財務都能看（沒有財務權限不回金額）、決定只有財務 —— 權限在路由內分
+mount('/api/cancelled-unmade', cancelledUnmadeRoute, ADMIN_ONLY);
 mount('/api/meals', mealsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/billing-runs', billingRunsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 // #1732 連續請假可不收費的提醒：讀寫都是財務的事（明細有餐費單價、計費方式）

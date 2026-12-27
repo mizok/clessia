@@ -11,6 +11,7 @@ import {
   type ChangedRow,
 } from './record-payment';
 import {
+  cancelsMeal,
   planRemoval,
   removalMeals,
   removeEnrollmentInTx,
@@ -112,8 +113,8 @@ export async function previewVoid(
   return {
     pending,
     removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
-    remaining: await remainingWithout(meals.filter((m) => !m.today)),
-    remainingIfTodayCancelled: await remainingWithout(meals),
+    remaining: await remainingWithout(meals.filter((m) => cancelsMeal(m, false))),
+    remainingIfTodayCancelled: await remainingWithout(meals.filter((m) => cancelsMeal(m, true))),
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
     waived: await waivedOnInvoice(db, { orgId, invoiceIds: [invoiceId] }),
     meals,
@@ -287,6 +288,7 @@ export interface ReplacedItem {
   readonly periodMonth: string | null;
   readonly billingPeriodId: string | null;
   readonly note: string | null;
+  readonly billedSessions: number | null;
   readonly sessionCount: number | null;
 }
 
@@ -342,8 +344,8 @@ async function reopenInvoice(
   const dueDate = newDueDate ?? oldDueDate;
   if (dueDate !== oldDueDate && dueDate! < today) return 'bad-due-date' as const;
   const { rows: created } = await db.query<{ id: string }>(
-    `insert into public.invoices (org_id, student_id, issued_at, due_date, note, created_by)
-     select org_id, student_id, $2::date, $3::date, note, $4 from public.invoices where id = $1
+    `insert into public.invoices (org_id, campus_id, student_id, issued_at, due_date, note, created_by)
+     select org_id, campus_id, student_id, $2::date, $3::date, note, $4 from public.invoices where id = $1
      returning id`,
     [invoiceId, today, dueDate, userId],
   );
@@ -359,10 +361,15 @@ async function reopenInvoice(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-          refund_action_id, waiver_role)
-       select $2, type, enrollment_id, $3, billing_period_id, period_month,
-              case when $4 then $5 else note end, refund_action_id, waiver_role
-         from public.invoice_items where id = $1 returning id`,
+          billed_sessions, priced_at, refund_action_id, waiver_role, proof_action_id)
+       select $2, ii.type, ii.enrollment_id, $3, ii.billing_period_id, ii.period_month,
+              case when $4 then $5 else ii.note end,
+              -- 堂數與開帳時間照抄第一張，改過金額也一樣（#3501）
+              ii.billed_sessions,
+              case when ii.type = 'tuition' then coalesce(ii.priced_at, i.created_at) end,
+              ii.refund_action_id, ii.waiver_role, ii.proof_action_id
+         from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
+        where ii.id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],
     );
     // 不收紀錄跟著明細搬到新單（金額不動）
@@ -386,11 +393,10 @@ async function reopenInvoice(
   );
   // 退費動作跟著少收明細搬過去，新單才撤得回來（#3434 二讀 2）；退的錢（payment_id）留在舊單，
   // 撤回時只能選「錢已經給了」（refund-revoke 的 refund-on-voided）
-  await db.query('update public.refund_actions set invoice_id = $2 where invoice_id = $1 and org_id = $3', [
-    invoiceId,
-    newId,
-    orgId,
-  ]);
+  await db.query(
+    'update public.refund_actions set invoice_id = $2 where invoice_id = $1 and org_id = $3',
+    [invoiceId, newId, orgId],
+  );
   // 0 元的不收列沒掛明細，直接搬
   await db.query(
     `update public.session_waivers set invoice_id = $2
@@ -419,10 +425,22 @@ async function insertReplaced(
 ) {
   const { rows } = await db.query<{ id: string; enrollment_id: string }>(
     `insert into public.invoice_items
-       (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note)
-     select $2, $3, enrollment_id, $4, $5, $6, $7 from public.invoice_items where id = $1
+       (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
+        billed_sessions, priced_at)
+     select $2, $3::public.invoice_item_type, enrollment_id, $4, $5, $6, $7, $8,
+            case when $3::public.invoice_item_type = 'tuition' then now() end
+       from public.invoice_items where id = $1
      returning id, enrollment_id`,
-    [item.itemId, newId, item.type, item.amount, item.billingPeriodId, item.periodMonth, item.note],
+    [
+      item.itemId,
+      newId,
+      item.type,
+      item.amount,
+      item.billingPeriodId,
+      item.periodMonth,
+      item.note,
+      item.billedSessions,
+    ],
   );
   await db.query('delete from public.session_packs where invoice_item_id = $1 and org_id = $2', [
     item.itemId,

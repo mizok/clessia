@@ -43,13 +43,15 @@
                 {{ s.checkedInAt | date: 'HH:mm' : '+0800' }}{{ arrivalLabel(s) }}
                 @if (onLeave(s)) {
                   · 請假
-                } @else if (s.status === 'absent') {
+                } @else if (s.status === 'absent' && !s.pause) {
                   · 缺席
                 }
               } @else if (onLeave(s)) {
                 請假
               } @else if (s.status === 'present') {
                 出席
+              } @else if (s.pause) {
+                {{ s.pause === 'suspended' ? '停權' : '繳費前' }}
               } @else if (s.status === 'absent') {
                 缺席
               } @else if (input.isToday) {

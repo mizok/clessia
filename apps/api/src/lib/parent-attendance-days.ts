@@ -1,4 +1,9 @@
-import { isEnrolledStatus, isOnSessionRoster } from './session-roster';
+import {
+  isEnrolledStatus,
+  rosterStateOf,
+  type EnrollmentSpan,
+  type PauseKind,
+} from './session-roster';
 import type { HasCards } from './card-days';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 
@@ -6,20 +11,12 @@ import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
  * 家長出缺席「列出還沒點名的堂」（#1810，設計見 kb/wiki/specs/parent/attendance.md 同名一節）。
  *
  * 路由把資料庫的列整理成下面這幾種平的輸入，組列的規則全在這裡 —— 兩條不變式
- * （窗內每筆出勤紀錄恰好出現一次、每一列都落在窗內）由這支的 spec 釘住。
+ * （窗內每筆出勤紀錄恰好出現一次，停著的缺席、請假除外；每一列都落在窗內）由這支的 spec 釘住。
  */
 
-export interface DaysEnrollment {
+export interface DaysEnrollment extends EnrollmentSpan {
   classId: string;
-  /** 對補課名單用（#3471）；沒給一律當作不在名單上 */
-  studentId?: string;
   status: string;
-  effectiveFrom: string;
-  effectiveTo: string | null;
-  /** 退班當天「不上了」：那天只算這個時刻之前開始的課（#3277） */
-  lastDayUntil?: string | null;
-  /** 狀態最後一次改變的台北日期（停權用它界定從哪天起不收） */
-  statusChangedAt: string | null;
 }
 
 export interface DaysSession {
@@ -83,9 +80,10 @@ export interface AttendanceDayRow {
    * 不看卡（#3227，擁有者 R1）：晚到的人有卡，但刷卡前就下課的那堂沒上到。
    * `no_data`＝同上，但那天整間分校一張卡都沒有（#3281，`markNoCardData`）：不知道他有沒有來，不算缺席。
    * 隨堂分校沒點名照舊 null（§6：老師沒點名不寫成缺席）。
-   * 有紀錄時一律 null。時間到了沒（上完才算沒到）由呼叫端判
+   * `suspended`／`unpaid`＝停權期間、繳費前（R47，#3402）：只列上完的，不算缺席、不扣堂。
+   * 有紀錄時一律 null。其他的時間到了沒（上完才算沒到）由呼叫端判
    */
-  derived: 'leave' | 'no_checkin' | 'no_data' | 'unconfirmed' | null;
+  derived: 'leave' | 'no_checkin' | 'no_data' | 'unconfirmed' | PauseKind | null;
   /** 這堂是孩子的試聽（沒在籍；在籍又試聽同一堂照在籍算） */
   trial: boolean;
   note: string | null;
@@ -95,24 +93,15 @@ export interface AttendanceDayRow {
   classroomName: string | null;
 }
 
-/** 這筆報名在不在這堂的名單上（裁定 1）：跟點名名單同一條；待繳費、作廢一律不算 */
-export function onRosterOf(
-  e: DaysEnrollment,
-  s: Pick<DaysSession, 'date' | 'startTime' | 'attendeeIds'>,
-): boolean {
-  return (
-    isEnrolledStatus(e.status, e.effectiveTo) &&
-    isOnSessionRoster(e, e.studentId, {
-      date: s.date,
-      startTime: s.startTime,
-      attendeeIds: s.attendeeIds,
-    })
-  );
-}
+/** 這筆報名看不看（裁定 1）：跟點名名單同一條。待繳費的整段都是繳費前（`toEnrollmentRange`） */
+const onRoster = (e: DaysEnrollment) =>
+  e.status === 'pending_payment' || isEnrolledStatus(e.status, e.effectiveTo);
 
 export function buildAttendanceDays(input: {
   dateFrom: string;
   dateTo: string;
+  /** 這些報名是誰的（對補課名單用，#3471） */
+  studentId: string;
   enrollments: readonly DaysEnrollment[];
   sessions: readonly DaysSession[];
   /** `sessions` 裡哪幾堂是試聽（#3230） */
@@ -121,6 +110,8 @@ export function buildAttendanceDays(input: {
   leaves: readonly DaysLeave[];
   /** 生效模式是日到班的分校 */
   dailyCampusIds: ReadonlySet<string>;
+  /** 現在（台北）：停權、繳費前的堂上完才列 */
+  now: { date: string; time: string };
 }): AttendanceDayRow[] {
   const inWindow = (d: string) => d >= input.dateFrom && d <= input.dateTo;
   const recordByEvent = new Map(input.records.map((r) => [r.eventId, r]));
@@ -147,8 +138,22 @@ export function buildAttendanceDays(input: {
     if (!inWindow(s.date)) continue;
     // 一筆紀錄只給第一堂：`sessions.event_id` 沒有唯一約束，萬一兩堂掛同一個 event，不讓同一筆紀錄出現兩次
     const hit = s.eventId ? recordByEvent.get(s.eventId) : undefined;
+    const state = rosterStateOf(
+      input.enrollments.filter((e) => e.classId === s.classId && onRoster(e)),
+      input.studentId,
+      { ...s, attendeeIds: s.attendeeIds },
+    );
+    const over = sessionEnded(
+      { eventDate: s.date, endTime: s.endTime },
+      input.now.date,
+      input.now.time,
+    );
+    const paused = state && !input.trialSessionIds.has(s.sessionId) ? state : null;
+    const pause = over ? paused : null;
+    // 停著的堂只有出席算數（同 `studentPausedSql`）：停之前寫好的缺席、請假當作沒有，也不在下面併回
+    if (paused && hit && hit.status !== 'present') used.add(hit.id);
     const record = hit && !used.has(hit.id) ? hit : undefined;
-    const enrolled = input.enrollments.some((e) => e.classId === s.classId && onRosterOf(e, s));
+    const enrolled = state === null || pause !== null;
     const trial = !enrolled && input.trialSessionIds.has(s.sessionId);
     // 不在籍、不是試聽又沒紀錄 → 不列；不在籍但有紀錄 → 照列（判準錯了也只多列、不吃紀錄）
     if (!enrolled && !trial && !record) continue;
@@ -164,6 +169,8 @@ export function buildAttendanceDays(input: {
     let leave: DaysLeave | null = null;
     if (record) {
       if (record.status === 'on_leave') leave = leaveFor(window);
+    } else if (pause && s.status !== 'cancelled') {
+      derived = pause;
     } else if (s.status !== 'cancelled') {
       // 試聽不能請假，不看假單
       leave = trial ? null : leaveFor(window);

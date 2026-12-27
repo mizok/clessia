@@ -2,16 +2,18 @@ import { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ensureAttendanceSessionEvents } from '../lib/attendance-session-events';
+import { undecidedSessions } from '../lib/cancelled-unmade';
 import { createChildDb } from '../lib/child-db';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { loadLeaveStreaks } from '../lib/leave-streak';
+import { hasOtherClassSql } from '../lib/meal-other-class-sql';
 import { notifyContactBookPublished } from '../lib/notify-contact-book';
 import { notifyLeavesOnSessions } from '../lib/notify-leave';
 import { notifyScheduleChange } from '../lib/notify-schedule';
 import { payableSessions, periodSessions } from '../lib/period-sessions';
 import { PERMISSIONS } from '../lib/permissions';
 import { backfillMovedSessions } from '../lib/session-move-attendance';
-import { ENROLLED_ON_SESSION_SQL } from '../lib/session-roster';
+import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from '../lib/session-roster';
 import { invoiceSessions } from '../lib/session-waivers';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -98,6 +100,7 @@ run('#3471 補課名單：各呼叫端', () => {
     Slot
   >;
   let classId = '';
+  let campusId = '';
   let hua = '';
   let ming = '';
   const enrollmentOf: Record<string, string> = {};
@@ -156,6 +159,7 @@ run('#3471 補課名單：各呼叫端', () => {
         mode,
       ]);
     const campus = await campusOf('A 校', 'per_session');
+    campusId = campus;
     const daily = await campusOf('B 校', 'daily_checkin');
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [org]);
     const course = await one(
@@ -279,7 +283,54 @@ run('#3471 補課名單：各呼叫端', () => {
     await q('delete from organizations where id = $1', [ctx.orgId]);
   }, 60_000);
 
+  /** 停課那堂改成收班取消、班已重開 */
+  const byClassEnd = async (check: () => Promise<void>) => {
+    const ending = await one(
+      `insert into class_end_runs (org_id, class_id, end_date, created_by, reopened_at)
+       values ($1, $2, $3, $4, now())`,
+      [ctx.orgId, classId, REGULAR, ctx.userId],
+    );
+    await q('update sessions set class_end_run_id = $2 where id = $1', [slot.cancelled.id, ending]);
+    try {
+      await check();
+    } finally {
+      await q('update sessions set class_end_run_id = null where id = $1', [slot.cancelled.id]);
+      await q('delete from class_end_runs where id = $1', [ending]);
+    }
+  };
+  /** 小明在這班停權（一直沒恢復） */
+  const paused = async (check: () => Promise<void>) => {
+    const e = enrollmentOf[`${ming}|${classId}`]!;
+    await q("update enrollments set status = 'suspended' where id = $1", [e]);
+    await q('update enrollment_pauses set started_at = $2 where enrollment_id = $1', [
+      e,
+      `${addDaysToDateString(REGULAR, -1)}T00:00:00+08:00`,
+    ]);
+    try {
+      await check();
+    } finally {
+      await q("update enrollments set status = 'active' where id = $1", [e]);
+      await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
+    }
+  };
+
   // ---- 點名、出勤 ----
+
+  it('停權中的小明：平常課照列、標停權；沒排他的補課不列，SQL 也不當成停著', async () => {
+    const roster = async (s: Slot) =>
+      JSON.stringify(await read('admin', `/api/attendance/roster/${s.event}`)).includes(ming);
+    const stopped = async (s: Slot) =>
+      (
+        await q<{ paused: boolean }>(
+          `select ${studentPausedSql('$2::uuid')} as paused from sessions s where s.id = $1`,
+          [s.id, ming],
+        )
+      )[0]!.paused;
+    await paused(async () => {
+      expect([await roster(slot.plain), await roster(slot.extra)]).toEqual([true, false]);
+      expect([await stopped(slot.plain), await stopped(slot.extra)]).toEqual([true, false]);
+    });
+  });
 
   it('點名名單：補課只有小華，平常課兩位都在', async () => {
     const roster = async (s: Slot) => {
@@ -711,24 +762,25 @@ run('#3471 補課名單：各呼叫端', () => {
       );
     };
     expect(await charged()).toEqual([true, true]);
-    // 原本那天在班結束日之後＝收班取消的
+    // 認收班那次取消，不看日期：班的結束日早於那堂、但不是收班取消的，照收
     await q('update classes set end_date = $2 where id = $1', [
       classId,
       addDaysToDateString(REGULAR, -1),
     ]);
     try {
-      expect(await charged()).toEqual([true, false]);
+      expect(await charged()).toEqual([true, true]);
     } finally {
       await q('update classes set end_date = null where id = $1', [classId]);
     }
+    await byClassEnd(async () => expect(await charged()).toEqual([true, false]));
   });
 
   it('退費勾堂：補課沒排小明，他那堂是停課沒補；小華看到補課那天', async () => {
     const lineOf = async (studentId: string) => {
       const invoiceId = await one(
-        `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-         values ($1, $2, $3, $3, $4)`,
-        [ctx.orgId, studentId, today, ctx.userId],
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, campus_id)
+         values ($1, $2, $3, $3, $4, $5)`,
+        [ctx.orgId, studentId, today, ctx.userId, campusId],
       );
       const enrollmentId = enrollmentOf[`${studentId}|${classId}`]!;
       await q(
@@ -752,5 +804,53 @@ run('#3471 補課名單：各呼叫端', () => {
     };
     expect(await lineOf(hua)).toEqual({ date: MAKEUP, cancelled: false });
     expect(await lineOf(ming)).toEqual({ date: REGULAR, cancelled: true });
+  });
+
+  it('停課名單逐人看：只有沒排到補課的小明要問；沒有名單＝全班補到、都不問', async () => {
+    const asked = async () =>
+      (await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [classId] }))
+        .filter((u) => u.sessionId === slot.cancelled.id)
+        .map((u) => u.studentId);
+    const list = (ids: string[] | null) =>
+      q('update sessions set attendee_ids = $2 where id = $1', [slot.makeup.id, ids]);
+    try {
+      expect(await asked()).toEqual([ming]);
+      await list([]);
+      expect((await asked()).sort()).toEqual([hua, ming].sort());
+      await list(null);
+      expect(await asked()).toEqual([]);
+    } finally {
+      await list([hua]);
+    }
+  });
+
+  it('那天還有沒有別的課（要不要取消餐）：沒排他的補課不算，待繳費的也一樣', async () => {
+    const has = async (studentId: string, date: string) =>
+      (
+        await q<{ has: boolean }>(
+          `select ${hasOtherClassSql({
+            leaving: 'false',
+            leavingStillComes: 'false',
+            leavingCampuses: 'select $4::uuid',
+          })} as has
+             from (select $1::uuid as org_id, $2::uuid as student_id, $3::date as meal_date,
+                          $4::uuid as campus_id) m`,
+          [ctx.orgId, studentId, date, campusId],
+        )
+      )[0]!.has;
+    const both = async () => [
+      await has(hua, MAKEUP),
+      await has(ming, MAKEUP),
+      await has(ming, BOTH),
+    ];
+    expect(await both()).toEqual([true, false, true]);
+    const e = enrollmentOf[`${ming}|${classId}`]!;
+    await q("update enrollments set status = 'pending_payment' where id = $1", [e]);
+    try {
+      expect(await both()).toEqual([true, false, true]);
+    } finally {
+      await q("update enrollments set status = 'active' where id = $1", [e]);
+      await q('delete from enrollment_pauses where enrollment_id = $1', [e]);
+    }
   });
 });

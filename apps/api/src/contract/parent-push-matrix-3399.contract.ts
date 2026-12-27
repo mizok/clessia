@@ -168,6 +168,7 @@ run('家長推播矩陣（#3399）', () => {
       "update enrollments set status = 'active', status_changed_at = null where org_id = $1",
       [fx.orgId],
     );
+    await q('delete from enrollment_pauses where org_id = $1', [fx.orgId]);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -376,6 +377,12 @@ run('家長推播矩陣（#3399）', () => {
     await q(
       "update enrollments set status = 'suspended', status_changed_at = $2 where student_id = $1",
       [fx.kids.甲, day(2)],
+    );
+    // 停權一定是當下辦的；這裡要「之前的照發」，把起點往後挪
+    await q(
+      `update enrollment_pauses set started_at = $2::timestamp at time zone 'Asia/Taipei'
+        where org_id = $1`,
+      [fx.orgId, day(2)],
     );
     await notice(await session(day(2)));
     expect(await push()).toEqual(['dad']);

@@ -1,8 +1,9 @@
+import { orEndedWithClass } from '../../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { prorate } from '../../lib/proration';
-import { sessionCounts, type PeriodSession } from '../../lib/period-sessions';
+import { billableCounts, type BillableSessions } from '../../lib/period-sessions';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
@@ -169,15 +170,26 @@ app.openapi(
     const { data: enrollmentRows, error: enrollmentError } = await childDb
       .from('enrollments', 'student_id')
       .select(
-        'id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, fee_templates(amount)',
+        'id, class_id, status, billable_from, effective_to, last_day_until, created_at, agreed_amount, fee_templates(amount), enrollment_end_snapshots(status, effective_to, last_day_until)',
       )
       .eq('student_id', childId)
-      .eq('status', 'active')
+      .eq('enrollment_end_snapshots.status', 'active')
+      .or(orEndedWithClass('active'))
       .eq('billing_mode', 'period');
     if (enrollmentError) return failed();
-    const enrollments = ((enrollmentRows ?? []) as unknown as Row[]).filter(
-      (row) => !row['effective_to'] || row['effective_to'] >= nextPeriod.startDate,
-    );
+    // 跟著班結束的（#3476）：結束日是收班寫的，換回原本的來判斷，兩期之間看到的才跟班結束前一樣
+    const enrollments = ((enrollmentRows ?? []) as unknown as Row[])
+      .map((row) => {
+        const before = row['status'] === 'withdrawal' ? one(row['enrollment_end_snapshots']) : null;
+        return before
+          ? {
+              ...row,
+              effective_to: before['effective_to'],
+              last_day_until: before['last_day_until'],
+            }
+          : row;
+      })
+      .filter((row) => !row['effective_to'] || row['effective_to'] >= nextPeriod.startDate);
     if (enrollments.length === 0) {
       return c.json(
         { data: { nextPeriod, items: [], hasMonthlyEnrollments, pendingRequest } },
@@ -197,11 +209,16 @@ app.openapi(
       ((classRows ?? []) as unknown as Row[]).map((row) => [row['id'] as string, row]),
     );
 
-    // 折算依據（#2961）：按堂時用下期的「這期的堂」（#3480；下期還沒排課＝空，prorate 退回按天）
+    // 折算依據（#2961）：按堂時用下期的「這期的堂」（#3480；還沒排的照固定課表數，沒有課表才按天，#3501）
     const { basis, error: basisError } = await childDb.orgProrationBasis();
     if (basisError) return failed();
     const nextRange = { start: nextPeriod.startDate, end: nextPeriod.endDate };
-    let sessionsOf = new Map<string, PeriodSession[]>();
+    // 按天的頭尾看班的起訖日，跟開帳同一份
+    const { days: daysOf, error: daysError } = await childDb.classDaysOf(
+      enrollments.map((row) => row['class_id'] as string),
+    );
+    if (daysError) return failed();
+    let sessionsOf = new Map<string, BillableSessions>();
     if (basis === 'sessions') {
       const { sessions, error } = await childDb.periodSessionsOf(
         enrollments.map((row) => row['class_id'] as string),
@@ -236,6 +253,8 @@ app.openapi(
       const nextClass = embedded && embedded['org_id'] === orgId ? embedded : null;
       const endsBefore = !!current['end_date'] && current['end_date'] < nextPeriod.startDate;
       const upgraded = endsBefore && !!nextClass;
+      // 跟著班結束的，有下一班才列：原班已經收了，不會續原班（#3476，見 #3470）
+      if (enrollment['status'] === 'withdrawal' && !upgraded) return [];
       const target = upgraded ? nextClass : current;
 
       let estimatedAmount: number | null = null;
@@ -260,8 +279,8 @@ app.openapi(
             to: (enrollment['effective_to'] as string | null) ?? null,
           },
           basis === 'sessions'
-            ? sessionCounts(
-                sessionsOf.get(enrollment['class_id'] as string) ?? [],
+            ? billableCounts(
+                sessionsOf.get(enrollment['class_id'] as string),
                 {
                   studentId: childId,
                   effectiveFrom: enrollment['billable_from'] as string,
@@ -273,6 +292,7 @@ app.openapi(
                 nextRange,
               )
             : null,
+          daysOf.get(enrollment['class_id'] as string) ?? null,
         );
         if (amount > 0) {
           estimatedAmount = amount;
