@@ -361,7 +361,7 @@ describe('StudentsPage（老師端）', () => {
       expect(fixture.nativeElement.querySelectorAll('app-page-open h1 br').length).toBe(1);
     });
 
-    // #3527：班結束後 30 天內還列著，排在最下面、標「1/30 已結束 · 名單列到 3/1」；上方「N 個班、M 位」不算。
+    // #3527：班結束後 30 天內還列著，排在最下面、標「1/30 已結束 · 3/1 前還能聯絡家長、補登成績」；上方「N 個班、M 位」不算。
     // 已結束的班故意取名排在前面（A 班 < B 班），才測得到「排最下面」不是照名稱排出來的
     it('已結束的班：排最下面、章頭寫結束日與列到哪天、不算進數字句；篩選選項標已結束', async () => {
       const ended = { id: 'k-old', name: 'A 班', endedOn: '2027-01-30' };
@@ -386,7 +386,7 @@ describe('StudentsPage（老師端）', () => {
       const heads = fixture.nativeElement.querySelectorAll('[data-part="ended"]');
       expect(heads.length).toBe(1);
       expect(heads[0].textContent).toContain('1/30 已結束');
-      expect(heads[0].textContent).toContain('名單列到 3/1');
+      expect(heads[0].textContent).toContain('3/1 前還能聯絡家長、補登成績，之後不再列在這裡');
       // 數字句沒算已結束的班，下面要說一聲（看圖驗收：不說會以為數字算錯）
       expect(fixture.nativeElement.textContent).toContain(
         '已結束的 1 個班列在最下面，不算在上面的數字裡',
