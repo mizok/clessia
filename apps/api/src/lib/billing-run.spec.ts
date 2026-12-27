@@ -6,6 +6,7 @@ import {
   detectMealItemAnomalies,
   planBills,
   planTuitionItems,
+  type TuitionCandidate,
 } from './billing-run';
 import { sessionCounts } from './period-sessions';
 
@@ -21,6 +22,7 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
   effectiveTo: null,
   sessions: null as { total: number; payable: number } | null,
   classEndDate: null as string | null,
+  classDays: null,
   ...over,
 });
 
@@ -86,7 +88,42 @@ describe('planTuitionItems', () => {
     expect(planned[0]).toMatchObject({
       amount: 1500,
       note: '依剩餘堂數折算：3 月 4 堂中上 2 堂，3,000 × 2 ÷ 4 ＝ 1,500',
+      billedSessions: 2,
     });
+  });
+
+  // #3501：金額真的用到還沒排的課才標；整期全額、照天數的不標（預覽只提醒受影響的）
+  it('按堂折算用到還沒排的課：標出這班幾堂、其中幾堂；全額或按天的不標', () => {
+    const sessions = { total: 12, payable: 8, unscheduled: 8 };
+    const plan = (over: Partial<TuitionCandidate>, basis: 'sessions' | 'days') =>
+      planTuitionItems(
+        [candidate({ fullAmount: 15000, effectiveFrom: '2026-03-15', sessions, ...over })],
+        new Set(),
+        period,
+        basis,
+      )[0];
+    expect(plan({}, 'sessions')).toMatchObject({
+      amount: 10000,
+      unscheduled: { total: 12, count: 8 },
+    });
+    expect(
+      plan({ sessions: { ...sessions, payable: 12 } }, 'sessions')?.unscheduled,
+    ).toBeUndefined();
+    expect(plan({}, 'days')?.unscheduled).toBeUndefined();
+    // 這期一堂都沒有、照天數的：也標，0 堂
+    const nothing = { total: 0, payable: 0 };
+    expect(plan({ sessions: nothing }, 'sessions')?.unscheduled).toEqual({ total: 0, count: null });
+    expect(plan({ sessions: nothing }, 'days')?.unscheduled).toBeUndefined();
+    // 後面沒有固定課表、照天數的：也標，堂數是 null；按天的機構本來就照天數，不標
+    const openEnded = { total: 0, payable: 0, unscheduled: 0, openEnded: true };
+    expect(plan({ sessions: openEnded }, 'sessions')?.unscheduled).toEqual({
+      total: null,
+      count: null,
+    });
+    expect(plan({ sessions: openEnded }, 'days')?.unscheduled).toBeUndefined();
+    expect(
+      plan({ sessions: openEnded, effectiveFrom: '2026-03-01' }, 'sessions')?.unscheduled,
+    ).toBeUndefined();
   });
 
   it('沒開過的報名會被排進來', () => {
@@ -177,8 +214,22 @@ describe('planTuitionItems', () => {
         period,
       ),
     ).toEqual([
-      { enrollmentId: 'e1', studentId: 's1', campusId: 'c1', amount: 0, note: '老闆親戚，免學費' },
-      { enrollmentId: 'e2', studentId: 's1', campusId: 'c1', amount: 0, note: '清寒' },
+      {
+        enrollmentId: 'e1',
+        studentId: 's1',
+        campusId: 'c1',
+        amount: 0,
+        note: '老闆親戚，免學費',
+        billedSessions: null,
+      },
+      {
+        enrollmentId: 'e2',
+        studentId: 's1',
+        campusId: 'c1',
+        amount: 0,
+        note: '清寒',
+        billedSessions: null,
+      },
     ]);
   });
 
@@ -203,6 +254,7 @@ describe('planBills（一張帳單只屬於一間分校，#3298）', () => {
     campusId,
     amount: 100,
     note: null,
+    billedSessions: null,
   });
 
   it('同校兩班併成一張；跨校每校各一張；餐費進訂餐的那一校', () => {
