@@ -509,6 +509,28 @@ run('停課沒補課（#3472）', () => {
     );
     expect(undo.status).toBe(200);
     expect((await list()).body.data.map((x) => x.studentName)).toEqual(['小明']);
+
+    // 不退 → 改選 → 退錢：新寫一列（不是原地改 0 元列），原因留在退費動作、這列 keep_reason 是 null
+    const refund = await decide({
+      choice: 'refund',
+      reason: '家長改要退錢',
+      rows: [
+        {
+          enrollmentId: a.enrollment,
+          invoiceId: a.invoice,
+          sessionIds: [s[2]],
+          amount: 375,
+          expected: { total: 3000, netPaid: 0 },
+        },
+      ],
+    });
+    expect(refund.status).toBe(201);
+    expect(
+      await q<{ amount: number; keep_reason: string | null }>(
+        'select amount, keep_reason from session_waivers where enrollment_id = $1',
+        [a.enrollment],
+      ),
+    ).toEqual([{ amount: 375, keep_reason: null }]);
   });
 
   it('DB：不退的原因只能在金額 0 的列、不能空白', async () => {
