@@ -45,7 +45,7 @@
                 @if (allBilled()) {
                   你已提交異動申請，管理員處理中。
                 } @else {
-                  你已提交異動申請，管理員處理中，<b>自動開單已暫停</b>。
+                  你已提交異動申請，管理員處理中。<b>{{ pausedNote(childName()!) }}</b>
                 }
                 <small class="mt-1 block text-sm text-zinc-600"
                   >{{ sentOn(p.createdAt) }} 送出 · {{ p.className }} · {{ kindLabels[p.kind] }}：{{
@@ -99,7 +99,7 @@
                 data-testid="renewal-row"
               >
                 <p class="m-0 flex flex-wrap items-center gap-2 text-lg font-semibold">
-                  {{ item.nextClassName }}
+                  <span>{{ courseLabel(item) }}</span>
                   @if (item.upgraded) {
                     <span
                       class="rounded px-2 text-sm font-semibold text-zinc-800 shadow-[inset_0_0_0_1px_var(--zinc-400)]"
@@ -122,9 +122,6 @@
                   }
                 </p>
                 <p class="m-0 text-md text-zinc-600 tabular-nums">
-                  @if (item.upgraded) {
-                    <s>{{ item.currentClassName }}</s> →
-                  }
                   {{ meta(item) }}
                   @if (!period()) {
                     <span class="block" data-testid="renewal-row-period"
