@@ -9,6 +9,7 @@ import { cancelWaiversOnVoid, splitAmount } from '../lib/session-waivers';
 import { previewVoid, voidInvoice } from '../lib/void-invoice';
 import { planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * #3434 R22：退費先問原因、少收多少由財務填（擁有者 12-27），系統只做減法；共用「不收」紀錄。
@@ -70,8 +71,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       [ctx.orgId, ctx.klass, ctx.student, status, fee, opts.effectiveTo ?? null],
     );
     const invoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-11-01', '2026-11-10', $3)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-11-01', '2026-11-10', $3)`,
       [ctx.orgId, ctx.student, ctx.userId],
     );
     await q(
@@ -130,8 +131,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       [ctx.orgId, ctx.klass, ctx.student, opts.status ?? 'active'],
     );
     const invoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-11-01', '2026-11-10', $3)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-11-01', '2026-11-10', $3)`,
       [ctx.orgId, ctx.student, ctx.userId],
     );
     const packs: string[] = [];
@@ -708,8 +709,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     );
     for (const date of ['2026-11-25', TODAY, '2026-12-02']) {
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
-         values ($1, $2, $3, true, true, 100, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, true, 100, $4)`,
         [ctx.orgId, ctx.student, date, meal],
       );
     }
@@ -746,16 +747,16 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     );
     for (const date of ['2026-12-02', '2026-12-04']) {
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
-         values ($1, $2, $3, true, true, 100, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, true, 100, $4)`,
         [ctx.orgId, ctx.student, date, meal],
       );
     }
     const m = actionId(await refund(fx.invoice, { reason: 'item', itemId: meal }));
     expect(await state(fx.invoice)).toEqual({ total: 3000, net: 3000 });
     const other = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-11-30', '2026-12-10', $3)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-11-30', '2026-12-10', $3)`,
       [ctx.orgId, ctx.student, ctx.userId],
     );
     const otherMeal = await one(
@@ -855,8 +856,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     await q(`update session_packs set closed_on = '2026-11-07' where id = $1`, [fx.packs[0]]);
     await q(`update enrollments set billing_from = '2026-11-07' where id = $1`, [fx.enrollment]);
     const fresh = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-11-07', '2026-11-17', $3)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-11-07', '2026-11-17', $3)`,
       [ctx.orgId, ctx.student, ctx.userId],
     );
     const item = await one(
@@ -1256,8 +1257,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     );
     for (const date of [TODAY, '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']) {
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
-         values ($1, $2, $3, true, true, 100, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, true, 100, $4)`,
         [ctx.orgId, ctx.student, date, meal],
       );
     }
@@ -1567,8 +1568,8 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       );
       for (const date of ['2026-12-28', '2026-12-29']) {
         await q(
-          `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
-           values ($1, $2, $3, true, true, 100, $4)`,
+          `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id)
+           values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, true, true, 100, $4)`,
           [ctx.orgId, ctx.student, date, meal],
         );
       }
@@ -1681,6 +1682,11 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     it('作廢重開：舊的少收照抄印過的記號，重開後再退不重印；從作廢的舊單用收款紀錄補印得到', async () => {
       // ponytail: 同二讀 2，用直接寫入的收款造出「待繳費又退過錢」
       const fx = await setup({ paid: 3000, present: 0, status: 'pending_payment' });
+      // 帳單的分校跟班不同校：證明印帳單自己的分校（#3298）
+      const branch = await one("insert into campuses (org_id, name) values ($1, '帳單的分校')", [
+        ctx.orgId,
+      ]);
+      await q('update invoices set campus_id = $2 where id = $1', [fx.invoice, branch]);
       await classCancel(fx, [3], 375);
       const a = actionId(await refund(fx.invoice, { reason: 'overpaid' }));
       const back = actionId(await refund(fx.invoice, { reason: 'mistake' }));
@@ -1696,10 +1702,10 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
         refundProof(pool!, { orgId: ctx.orgId, paymentId: old.payment_id!, invoiceId });
       expect(await of(next.id)).not.toBeNull();
       expect(await of(fx.invoice)).not.toBeNull();
-      const other = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-        ctx.orgId,
-        ctx.student,
-      ]);
+      const other = await one(
+        `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+        [ctx.orgId, ctx.student],
+      );
       expect(await of(other)).toBeNull();
       const proof = await of(fx.invoice);
       expect(proof).toMatchObject({
@@ -1715,7 +1721,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
         )[0]!.invoice_no,
         studentName: '小明',
         orgName: 'c3434 退費先問原因',
-        campus: { name: '本校' },
+        campus: { name: '帳單的分校' },
         revokedAt: null,
       });
       expect(a).toBeTruthy();

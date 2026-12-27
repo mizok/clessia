@@ -7,6 +7,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **R25（擁有者 12-25，#3352）：繳費相關只發三種通知**，走真的路由與 PostgREST（保留類：收件人＝權限）。
@@ -110,7 +111,9 @@ run('R25 繳費三種通知（#3352）', () => {
     kid: '',
     enrollment: '',
     clerk: '',
+    campus3: '',
     c2Finance: '',
+    c3Finance: '',
     other: '',
   };
   const users: string[] = [];
@@ -145,7 +148,8 @@ run('R25 繳費三種通知（#3352）', () => {
     fx.clerk = await admin('陳櫃檯', ['basic_operations', 'manage_students'], campus);
     fx.c2Finance = await admin('李會計', ['manage_finance'], campus2);
     const campus3 = await one("insert into campuses (org_id, name) values ($1, 'C3')", [ctx.orgId]);
-    await admin('趙會計', ['manage_finance'], campus3);
+    fx.campus3 = campus3;
+    fx.c3Finance = await admin('趙會計', ['manage_finance'], campus3);
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
       ctx.orgId,
     ]);
@@ -178,7 +182,7 @@ run('R25 繳費三種通知（#3352）', () => {
        values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, klass2, fx.kid],
     );
-    // 不是這位家長的孩子（child-db 窄能力的範圍）；只報 C3——只有餐費的帳單備援要撈「這位孩子」的報名，不是全機構
+    // 不是這位家長的孩子（child-db 窄能力的範圍）
     fx.other = await one("insert into students (org_id, name, grade) values ($1, '張小明', 'J2')", [
       ctx.orgId,
     ]);
@@ -264,10 +268,10 @@ run('R25 繳費三種通知（#3352）', () => {
     }
   };
   const invoice = async () => {
-    const id = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.kid,
-    ]);
+    const id = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.kid],
+    );
     await q(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
        values ($1, 'tuition', $2, 1000, '2026-01-01')`,
@@ -329,11 +333,11 @@ run('R25 繳費三種通知（#3352）', () => {
     ]);
   });
 
-  it('① 只有餐費（沒有班）的帳單 → 照孩子報名的分校找財務管理員（C1、C2 都收；沒權限的、只有別的學生報名的 C3 不收）', async () => {
-    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.kid,
-    ]);
+  it('① 只有餐費（沒有班）的帳單 → 只看帳單記的分校（C3）：C3 的財務管理員收、不限分校的總管理者照收；孩子報名的 C2 不收（#3298）', async () => {
+    const inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, $3, $2)`,
+      [ctx.orgId, fx.kid, fx.campus3],
+    );
     await q(
       `insert into invoice_items (invoice_id, type, amount, period_month)
        values ($1, 'meal', 800, '2026-01-01')`,
@@ -341,14 +345,15 @@ run('R25 繳費三種通知（#3352）', () => {
     );
     const id = await report(inv, { amount: 800 });
     const got = await notes(`payment_reported:${id}`);
-    expect(got.map((n) => n.user_id).sort()).toEqual([fx.admin, fx.c2Finance].sort());
+    // fx.admin 是 seed 的總管理者（`*`），在這個機構只指派 C1：收到是因為不限分校，不是因為指派
+    expect(got.map((n) => n.user_id).sort()).toEqual([fx.admin, fx.c3Finance].sort());
   });
 
   it('① 家長端只能替自己的孩子發：回報屬於別的孩子 → 不發、回 false', async () => {
-    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.other,
-    ]);
+    const inv = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.other],
+    );
     const id = await one(
       `insert into payment_reports (org_id, invoice_id, student_id, amount) values ($1, $2, $3, 500)`,
       [ctx.orgId, inv, fx.other],
@@ -443,10 +448,10 @@ run('R25 繳費三種通知（#3352）', () => {
       ).status,
     ).toBe(201);
     expect(await count()).toBe(before);
-    const bare = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.kid,
-    ]);
+    const bare = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.kid],
+    );
     expect(
       (await call('admin', 'POST', `/api/invoices/${bare}/void`, { reason: '開錯' })).status,
     ).toBe(200);
