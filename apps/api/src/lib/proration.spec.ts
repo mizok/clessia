@@ -233,3 +233,11 @@ describe('prorate', () => {
     });
   });
 });
+
+describe('sessionsFee', () => {
+  it('學費 × 堂數 ÷ 分母，四捨五入；分母 0 → 0', () => {
+    expect(sessionsFee(3000, 1, 8)).toBe(375);
+    expect(sessionsFee(3000, 3, 8)).toBe(1125);
+    expect(sessionsFee(3000, 1, 0)).toBe(0);
+  });
+});
