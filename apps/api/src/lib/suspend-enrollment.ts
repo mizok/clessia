@@ -25,7 +25,7 @@ export interface SuspensionPlan {
   readonly today: string;
   /** 這筆報名的帳單還有多少沒繳（整張算） */
   readonly unpaid: number;
-  /** 明天起訂了的餐，那天沒有別的課 */
+  /** 明天起訂了的餐，那天在這間分校沒有別的課 */
   readonly mealsAfter: readonly SettlementMeal[];
   /** 今天的：多半已經訂了，預設照收 */
   readonly mealsToday: readonly SettlementMeal[];

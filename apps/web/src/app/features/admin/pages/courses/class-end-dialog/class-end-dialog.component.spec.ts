@@ -28,6 +28,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     ],
     meals: [{ enrollmentId: 'e1', name: '王子睿', count: 3 }],
     todayMeals: [],
+    elsewhereMeals: [],
     trials: [],
     requests: [],
     requestCount: 0,
@@ -86,9 +87,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     // 堂數制剩堂只寫堂數，沒有金額（計畫席 12-26 裁 B）
     expect(text('end-paid-after')).toContain('李品妍還剩 9 堂');
     expect(text('end-paid-after')).not.toContain('還剩 9 堂・');
-    // 餐不分分校
     expect(text('end-meals')).toContain('這幾天沒有別的課了');
-    expect(text('end-meals')).not.toContain('本校');
     expect(text('end-paid-after')).toContain('通知本校有財務權限的人和總管理者');
   });
 
@@ -209,6 +208,41 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(end).toHaveBeenCalledWith('k1', { deactivate: true });
   });
 
+  it('這校沒課、別校還有課的餐：列姓名日期、預設都勾；取消勾選的不送出去，留著（#3468）', () => {
+    const { el, submit, end, text } = setup({
+      ...base,
+      meals: [],
+      elsewhereMeals: [
+        {
+          mealId: 'm1',
+          name: '王子睿',
+          date: '2027-01-18',
+          campusName: '本校',
+          campusNames: ['中山校'],
+        },
+        {
+          mealId: 'm2',
+          name: '李品妍',
+          date: '2027-01-20',
+          campusName: '本校',
+          campusNames: ['中山校', '大安校'],
+        },
+      ],
+    });
+    expect(text('end-elsewhere-meals')).toContain('2 份餐那天別校還有課，要取消哪幾份？');
+    expect(text('end-elsewhere-meals')).toMatch(/王子睿 1\/18（一）\s*本校沒課了，中山校還有課/);
+    expect(text('end-elsewhere-meals')).toContain('本校沒課了，中山校、大安校還有課');
+    // 沒有自動取消的就不寫「沒有…之後的餐」，會跟這一段打架
+    expect(el.querySelector('[data-testid="end-meals"]')).toBeNull();
+    const boxes = [
+      ...el.querySelectorAll<HTMLInputElement>('[data-testid="end-elsewhere-meals"] input'),
+    ];
+    expect(boxes.map((b) => b.checked)).toEqual([true, true]);
+    boxes[0]!.click();
+    submit();
+    expect(end).toHaveBeenCalledWith('k1', { endDate: '2027-01-15', cancelMealIds: ['m2'] });
+  });
+
   it('試聽、還沒處理的申請：列名字，寫明不會自動處理、去哪裡處理（#3459）', () => {
     const { text } = setup({
       ...base,
@@ -312,6 +346,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     ],
     meals: [{ studentId: 's1', name: '王子睿', count: 3 }],
     todayMeals: [],
+    elsewhereMeals: [],
   };
 
   it('多班：合計、每班一段、已繳的錢寫在那一班底下，餐只寫合計', () => {
@@ -423,6 +458,40 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     boxes[1]!.click();
     submit();
     expect(batchEnd).toHaveBeenCalledWith(['k1', 'k2'], ['m2']);
+  });
+
+  it('多班：別校還有課的餐預設都勾，跟今天的餐一起送；取消勾選的留著（#3468）', () => {
+    const { el, text, batchEnd, submit } = setup({
+      ...many,
+      meals: [],
+      todayMeals: [{ mealId: 't1', name: '王子睿' }],
+      elsewhereMeals: [
+        {
+          mealId: 'm1',
+          name: '王子睿',
+          date: '2027-01-18',
+          campusName: '本校',
+          campusNames: ['中山校'],
+        },
+        {
+          mealId: 'm2',
+          name: '李品妍',
+          date: '2027-01-20',
+          campusName: '大安校',
+          campusNames: ['中山校'],
+        },
+      ],
+    });
+    expect(text('end-elsewhere-meals')).toMatch(/李品妍 1\/20（三）\s*大安校沒課了，中山校還有課/);
+    expect(text('end-many-meals')).toBeUndefined();
+    const boxes = [
+      ...el.querySelectorAll<HTMLInputElement>('[data-testid="end-elsewhere-meals"] input'),
+    ];
+    expect(boxes.map((x) => x.checked)).toEqual([true, true]);
+    boxes[0]!.click();
+    el.querySelector<HTMLInputElement>('[data-testid="end-today-meals"] input')!.click();
+    submit();
+    expect(batchEnd).toHaveBeenCalledWith(['k1', 'k2'], ['m2', 't1']);
   });
 
   it('多班：沒有 manage_finance 的人只看到幾位有已繳的錢，沒有姓名與金額', () => {

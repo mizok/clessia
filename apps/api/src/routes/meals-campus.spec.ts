@@ -39,6 +39,7 @@ async function save(p: {
   meals?: Array<Record<string, unknown>>;
   campusId?: string;
   scope?: string[] | null;
+  order?: boolean;
 }) {
   const enrollments = p.enrollments ?? [enrolled('e1', C1, '18:00'), enrolled('e2', C2, '14:00')];
   const db = createMultiOrgDb({
@@ -65,7 +66,7 @@ async function save(p: {
     body: JSON.stringify({
       date: DATE,
       ...(p.campusId ? { campusId: p.campusId } : {}),
-      rows: [{ studentId: S, ordered: true, unitPrice: 95 }],
+      rows: [{ studentId: S, ordered: p.order ?? true, unitPrice: 95 }],
     }),
   });
   return {
@@ -88,6 +89,23 @@ describe('POST /api/meals/batch —— 便當算哪間分校（#3298）', () => 
 
   it('全部分校、已經訂過：保留原本的分校，不跟著課表跑掉', async () => {
     expect((await save({ meals: [ordered(C1)] })).meals).toEqual([[C1, 95]]);
+  });
+
+  it('全部分校、取消過又重訂（#3468）：不沿用取消那份的分校，重新看當天的課', async () => {
+    const meals = [ordered(C1, { ordered: false })];
+    expect((await save({ meals })).meals).toEqual([[C2, 95]]);
+  });
+
+  it('全部分校、取消過、當天查不到課：重訂或這次也沒訂，都用原本的分校，不擋整批（#3468）', async () => {
+    for (const order of [true, false]) {
+      const res = await save({
+        meals: [ordered(C1, { ordered: false })],
+        enrollments: [enrolled('e2', C2, '18:00', '2026-09-29')],
+        order,
+      });
+      expect(res.status).toBe(200);
+      expect(res.meals).toEqual([[C1, 95]]);
+    }
   });
 
   it('全部分校、當天沒課：400 請先選分校，沒寫', async () => {

@@ -371,17 +371,20 @@ run('班級提前結束／停用（R29，#3365）', () => {
 
     const kept = await meal(kid['甲']!, plus(12)); // 那天 B 班有課：不動
     const cut = await meal(kid['甲']!, plus(20)); // 取消
-    // 別校那天有課（訂餐沒記分校，可能在那裡吃）：不取消（#3429 同一條）
+    // 那天只在別校有課（#3468）：餐訂在別校不動，訂在這校的不自動取消，列給行政勾
     const elsewhere = await one(
       "insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, '分校英文班', $4)",
       [ctx.orgId, fx.other, fx.course, plus(90)],
     );
     await enroll(elsewhere, kid['甲']!, 'active');
     await addSession(elsewhere, plus(25));
+    await addSession(elsewhere, plus(26));
     const keptElsewhere = await meal(kid['甲']!, plus(25));
-    // 別班的在籍跟點名名單同一份：待繳費不算有課 → 取消；預定退班、還沒到最後上課日算有課 → 不動
+    await q('update meal_records set campus_id = $2 where id = $1', [keptElsewhere, fx.other]);
+    const heldHere = await meal(kid['甲']!, plus(26));
+    // 別班待繳費（錢沒收，但人會來，#3468）、預定退班還沒到最後上課日：都算有課 → 不動
     await enroll(fx.b, kid['乙']!, 'pending_payment');
-    const cutPending = await meal(kid['乙']!, plus(12));
+    const keptPending = await meal(kid['乙']!, plus(12));
     const leaving = await enroll(fx.b, kid['丙']!, 'withdrawal');
     await q('update enrollments set effective_to = $2 where id = $1', [leaving, plus(30)]);
     const keptLeaving = await meal(kid['丙']!, plus(12));
@@ -413,9 +416,9 @@ run('班級提前結束／停用（R29，#3365）', () => {
       '乙',
       '甲',
     ]);
-    expect(data['meals']).toEqual([
-      { enrollmentId: enr['乙'], name: '乙', count: 1 },
-      { enrollmentId: enr['甲'], name: '甲', count: 1 },
+    expect(data['meals']).toEqual([{ enrollmentId: enr['甲'], name: '甲', count: 1 }]);
+    expect(data['elsewhereMeals']).toEqual([
+      { mealId: heldHere, name: '甲', date: plus(26), campusName: '本校', campusNames: ['分校'] },
     ]);
     expect(
       (data['paidAfter'] as Array<{ name: string; label: string; paid: number }>).map((p) => [
@@ -463,14 +466,15 @@ run('班級提前結束／停用（R29，#3365）', () => {
     });
     const meals = await q<{ id: string; ordered: boolean }>(
       'select id, ordered from meal_records where id = any($1)',
-      [[kept, cut, billedMeal, keptElsewhere, cutPending, keptLeaving]],
+      [[kept, cut, billedMeal, keptElsewhere, heldHere, keptPending, keptLeaving]],
     );
     expect(Object.fromEntries(meals.map((m) => [m.id, m.ordered]))).toEqual({
       [kept]: true,
       [cut]: false,
       [billedMeal]: true,
       [keptElsewhere]: true,
-      [cutPending]: false,
+      [heldHere]: true, // 沒勾就留著
+      [keptPending]: true,
       [keptLeaving]: true,
     });
     const [cls] = await q<{ end_date: string; is_active: boolean }>(
@@ -843,6 +847,136 @@ run('班級提前結束／停用（R29，#3365）', () => {
       m,
     ]);
     expect(row!.ordered).toBe(true);
+  });
+
+  it('那天有沒有別的課（#3468）：別班試聽算、停權不算、要結束那班自己的試聽不算；餐記在別校但人還會來這校的不動', async () => {
+    const klass = await newClass('看別的課', plus(60));
+    const own = await addSession(klass, plus(12));
+    const other = await addSession(fx.b, plus(12), '20:00');
+    const setup = async (name: string) => {
+      const student = await newKid(name);
+      await enroll(klass, student, 'active');
+      return { student, meal: await meal(student, plus(12)) };
+    };
+    const trial = async (student: string, session: string) => {
+      const id = await one(
+        `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+         values ($1, $2, $3, 'scheduled', $4)`,
+        [ctx.orgId, student, fx.course, fx.parentUser],
+      );
+      await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+        id,
+        session,
+      ]);
+    };
+    const trying = await setup('午甲');
+    await trial(trying.student, other);
+    const sameClass = await setup('午乙');
+    await trial(sameClass.student, own);
+    const paused = await setup('午丙');
+    await enroll(fx.b, paused.student, 'suspended');
+    const wrongCampus = await setup('午丁');
+    await enroll(fx.b, wrongCampus.student, 'active');
+    const nowhere = await setup('午戊'); // 餐記在別校，那天哪裡都沒課：照舊取消
+    await q('update meal_records set campus_id = $2 where id = any($1)', [
+      [wrongCampus.meal, nowhere.meal],
+      fx.other,
+    ]);
+
+    expect((await post(klass, { endDate: plus(10) })).status).toBe(200);
+    const rows = await q<{ id: string; ordered: boolean }>(
+      'select id, ordered from meal_records where id = any($1)',
+      [[trying.meal, sameClass.meal, paused.meal, wrongCampus.meal, nowhere.meal]],
+    );
+    expect(Object.fromEntries(rows.map((m) => [m.id, m.ordered]))).toEqual({
+      [trying.meal]: true,
+      [sameClass.meal]: false,
+      [paused.meal]: false,
+      [wrongCampus.meal]: true,
+      [nowhere.meal]: false,
+    });
+  });
+
+  it('這校沒課、別校還有課的餐（#3468）：列出來不自動取消，勾了的才取消；已開進帳單的不列、繳過的列給財務', async () => {
+    const klass = await newClass('兩校都上', plus(60));
+    const far = await one(
+      "insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, '分校的課', $4)",
+      [ctx.orgId, fx.other, fx.course, plus(90)],
+    );
+    const student = await newKid('寅');
+    await enroll(klass, student, 'active');
+    await enroll(far, student, 'active');
+    const m: string[] = [];
+    for (const n of [12, 14]) {
+      await addSession(klass, plus(n));
+      await addSession(far, plus(n), '20:00');
+      m.push(await meal(student, plus(n)));
+    }
+    await addSession(far, plus(16));
+    const [item] = await invoice(student, [[null, 'meal', 80, null]], 80);
+    const billed = await meal(student, plus(16), item!);
+    // STUDENT_CAMPUS_SQL 挑哪一班不保證，明寫這校
+    await q('update meal_records set campus_id = $2 where id = any($1)', [
+      [...m, billed],
+      fx.campus,
+    ]);
+
+    const { data } = await preview(klass, `endDate=${plus(10)}`);
+    expect(data['meals']).toEqual([]);
+    expect(data['elsewhereMeals']).toEqual([
+      { mealId: m[0], name: '寅', date: plus(12), campusName: '本校', campusNames: ['分校'] },
+      { mealId: m[1], name: '寅', date: plus(14), campusName: '本校', campusNames: ['分校'] },
+    ]);
+    // 開過帳又繳了的視窗不能勾，改列進已繳之後的錢，由財務決定（R29）
+    expect(data['paidAfter']).toMatchObject([
+      { name: '寅', label: `${Number(plus(16).slice(5, 7))} 月餐費（有幾天別校還有課）`, paid: 80 },
+    ]);
+    const res = await post(klass, { endDate: plus(10), cancelMealIds: [m[0], billed] });
+    expect(res.status).toBe(200);
+    const rows = await q<{ id: string; ordered: boolean; batched: boolean }>(
+      'select id, ordered, cancelled_batch_id is not null as batched from meal_records where id = any($1)',
+      [[...m, billed]],
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.id, [r.ordered, r.batched]]))).toEqual({
+      [m[0]!]: [false, true],
+      [m[1]!]: [true, false],
+      [billed]: [true, false],
+    });
+    const [note] = await q<{ body: string }>(
+      `select payload->>'body' as body from notifications
+        where org_id = $1 and kind = 'class_ended' and payload->>'title' like '兩校都上%'`,
+      [ctx.orgId],
+    );
+    expect(note?.body).toContain('寅已繳結束日之後的學費、餐費或還有剩堂');
+    expect(note?.body).toContain('有餐費那幾天別校還有課，先確認要不要留。');
+  });
+
+  it('停用：今天在同一校有別班（待繳費）或別班的試聽 → 今天的餐不列；只有這班自己的試聽照列（#3468）', async () => {
+    const klass = await newClass('今天看別的課', plus(30));
+    const own = await addSession(klass, plus(0), '23:59');
+    const busy = await newClass('今天的別班', plus(30));
+    const other = await addSession(busy, plus(0), '09:00');
+    const kids: Record<string, string> = {};
+    for (const name of ['卯甲', '卯乙', '卯丙']) {
+      const s = await newKid(name);
+      await enroll(klass, s, 'active');
+      kids[name] = await meal(s, plus(0));
+      if (name === '卯甲') await enroll(busy, s, 'pending_payment');
+      else {
+        const id = await one(
+          `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+           values ($1, $2, $3, 'scheduled', $4)`,
+          [ctx.orgId, s, fx.course, fx.parentUser],
+        );
+        await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+          id,
+          name === '卯乙' ? other : own,
+        ]);
+      }
+    }
+    expect((await preview(klass, 'deactivate=true')).data['todayMeals']).toEqual([
+      { mealId: kids['卯丙'], name: '卯丙' },
+    ]);
   });
 
   it('試聽與還沒處理的申請：只列、不動；結束日以前的試聽、已處理的申請、別班的不列；沒有 manage_students 只看筆數（#3459）', async () => {

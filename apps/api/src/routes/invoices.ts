@@ -1984,6 +1984,8 @@ app.openapi(
                     unitPrice: z.number(),
                     today: z.boolean(),
                     invoiceId: z.string().nullable(),
+                    /** 那天還有課的別校：之後的餐留著，不取消（#3468） */
+                    campusNames: z.array(z.string()),
                   }),
                 ),
               }),
@@ -2013,7 +2015,7 @@ app.openapi(
         data: {
           ...preview,
           pending: [...preview.pending],
-          meals: [...preview.meals],
+          meals: preview.meals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
           removalBlocked: removalBlocked && REMOVAL_BLOCK_MESSAGE[removalBlocked],
         },
       },
