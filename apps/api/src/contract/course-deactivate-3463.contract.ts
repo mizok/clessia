@@ -268,9 +268,13 @@ run('停用課程（#3463）', () => {
     const c = await course('班有變動的課');
     const a = await klass(c, '看過的班', null);
     const b = await klass(c, '剛開的班', null);
-    const res = await deactivate(c, { mode: 'end_classes', classIds: [a] });
-    expect(res.status).toBe(409);
-    expect(await code(res)).toBe('CLASSES_CHANGED');
+    const gone = await klass(c, '剛結束的班', plus(-1));
+    // 多一班、少一班、換掉一班（數目一樣）
+    for (const classIds of [[a], [a, b, gone], [a, gone]]) {
+      const res = await deactivate(c, { mode: 'end_classes', classIds });
+      expect(res.status).toBe(409);
+      expect(await code(res)).toBe('CLASSES_CHANGED');
+    }
     expect(await isActive('courses', c)).toBe(true);
     expect(await endOf(a)).toBeNull();
     expect(await endOf(b)).toBeNull();
