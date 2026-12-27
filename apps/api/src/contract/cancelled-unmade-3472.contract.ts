@@ -306,13 +306,65 @@ run('停課沒補課（#3472）', () => {
     expect((await list()).status).toBe(200);
   });
 
-  it('分校範圍外的班不列', async () => {
-    await makeSessions([2]);
-    await student('小明');
+  // scope-contract: GET /api/cancelled-unmade
+  // scope-contract: POST /api/cancelled-unmade/decisions
+  // scope-contract: DELETE /api/cancelled-unmade/keeps
+  it('分校範圍：別校的班看不到、存不進、改不了；空範圍 0 列', async () => {
+    const s = await makeSessions([2, 5]);
+    const a = await student('小明', { paid: 3000 });
+    const keep = (sessionIds: string[]) =>
+      decide({ choice: 'keep', reason: '家長同意', rows: [{ enrollmentId: a.enrollment, sessionIds }] });
+    const unkeep = (sessionIds: string[]) =>
+      app.request(
+        '/api/cancelled-unmade/keeps',
+        {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds }),
+        },
+        env,
+      );
+    // 本校先存一堂不退、退一堂（還沒退的錢會列在 owed）
+    expect((await keep([s[2]!])).status).toBe(201);
+    expect(
+      (
+        await decide({
+          choice: 'refund',
+          reason: '停課',
+          rows: [
+            {
+              enrollmentId: a.enrollment,
+              invoiceId: a.invoice,
+              sessionIds: [s[5]],
+              amount: 375,
+              expected: { total: 3000, netPaid: 3000 },
+            },
+          ],
+        })
+      ).status,
+    ).toBe(201);
+    await q('delete from session_waivers where session_id = $1 and keep_reason is not null', [s[2]]);
+
     ctx.campusScope = [fx.other];
-    expect((await list()).body.data).toHaveLength(0);
+    const other = await list();
+    expect(other.body.data).toHaveLength(0);
+    expect(other.body.owed).toEqual([]);
+    expect((await keep([s[2]!])).body.code).toBe('STALE');
+    expect((await keep([s[2]!])).status).toBe(409);
+
+    ctx.campusScope = [];
+    const empty = await list();
+    expect(empty.body.data).toHaveLength(0);
+    expect(empty.body.owed).toEqual([]);
+
     ctx.campusScope = [fx.campus];
     expect((await list()).body.data).toHaveLength(1);
+    expect((await list()).body.owed).toHaveLength(1);
+    expect((await keep([s[2]!])).status).toBe(201);
+    ctx.campusScope = [fx.other];
+    expect((await unkeep([s[2]!])).status).toBe(404);
+    ctx.campusScope = [fx.campus];
+    expect((await unkeep([s[2]!])).status).toBe(200);
   });
 
   it('退錢：只減帳單（不記退款）、平均記到勾的堂；之後不在名單；多繳的列在還沒退', async () => {
