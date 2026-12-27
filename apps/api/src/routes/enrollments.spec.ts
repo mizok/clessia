@@ -1617,6 +1617,31 @@ describe('leave backfill helper logic', () => {
     expect(rows?.map((row) => row.event_id)).toEqual(['event-2']);
   });
 
+  it('單日假有寫時段：只補時段蓋到的堂；跨日的當整天、課沒有時刻的照補（#3537）', () => {
+    const backfilled = (endDate: string) =>
+      buildEnrollmentLeaveAttendanceUpserts({
+        orgId: 'org-1',
+        studentId: 'student-1',
+        recordedBy: 'user-1',
+        events: [
+          { id: '早', event_date: '2026-04-02', start_time: '09:00:00', end_time: '11:00:00' },
+          { id: '晚', event_date: '2026-04-02', start_time: '19:00:00', end_time: '21:00:00' },
+          { id: '沒時刻', event_date: '2026-04-02', start_time: null, end_time: null },
+        ],
+        leaves: [
+          {
+            start_date: '2026-04-02',
+            end_date: endDate,
+            start_time: '08:00:00',
+            end_time: '12:00:00',
+          },
+        ],
+      }).map((row) => row.event_id);
+
+    expect(backfilled('2026-04-02')).toEqual(['早', '沒時刻']);
+    expect(backfilled('2026-04-03')).toEqual(['早', '晚', '沒時刻']);
+  });
+
   it('停課的課堂不回填 on_leave（#568）', () => {
     expect(buildEnrollmentLeaveAttendanceUpserts).toBeTypeOf('function');
 

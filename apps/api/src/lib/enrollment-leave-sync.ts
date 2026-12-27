@@ -20,6 +20,8 @@ import {
 interface EnrollmentLeaveRequestRow {
   start_date: string;
   end_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
   /** 綁定堂次（#1114）。有綁定的假不回補 —— 它綁的是具體那幾堂，新報名班的堂不在意圖內 */
   leave_request_sessions?: ReadonlyArray<{ session_id: string }> | null;
 }
