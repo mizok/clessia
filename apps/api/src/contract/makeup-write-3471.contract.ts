@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   createMakeupSessionInTx,
   designateMakeupInTx,
+  replaceAttendeesInTx,
   lockForMakeupInTx,
   makeupCandidates,
   MakeupError,
@@ -352,6 +353,7 @@ run('#3471 ② 排補課的共用寫入', () => {
         sessionId,
         cancelledSessionId: target,
         attendeeIds,
+        userId: w.user,
         actorName: '行政',
       });
     const who = async (w: World, sessionId: string, date: string) => {
@@ -480,6 +482,223 @@ run('#3471 ② 排補課的共用寫入', () => {
           小明: [false, false],
           小新: [false, false],
         });
+      }));
+  });
+
+  describe('改補課名單', () => {
+    /** 一堂補課（帶點名事件），名單先是 `list` */
+    const makeupOn = async (w: World, date: string, list: string[]) => {
+      const event = await w.insert('events', {
+        org_id: w.org,
+        event_type: 'session',
+        title: '課',
+        event_date: date,
+        start_time: '18:00',
+        end_time: '19:00',
+      });
+      const id = await w.session(date, {
+        event_id: event,
+        makeup_for_session_id: w.cancelled,
+        attendee_ids: list,
+      });
+      const mark = (student: string, status: string) =>
+        w.insert('attendance_records', {
+          org_id: w.org,
+          event_id: event,
+          student_id: student,
+          status,
+          recorded_by_role: 'admin',
+        });
+      const records = () =>
+        w.q<{ student_id: string; status: string }>(
+          'select student_id, status::text as status from attendance_records where event_id = $1',
+          [event],
+        );
+      return { id, mark, records };
+    };
+    const replace = (w: World, sessionId: string, attendeeIds: string[]) =>
+      replaceAttendeesInTx(w.db, { orgId: w.org, sessionId, attendeeIds, userId: w.user });
+    const leave = (w: World, student: string, date: string) =>
+      w.insert('leave_requests', {
+        org_id: w.org,
+        student_id: student,
+        start_date: date,
+        end_date: date,
+        reason: '家裡有事',
+        submitted_by: w.user,
+        submitted_by_role: 'admin',
+      });
+
+    it('加進來的有請假就記上，拿掉的清掉請假與缺席；沒動到的人不變', () =>
+      world(async (w) => {
+        const { hua, ming, xin } = w.student;
+        const m = await makeupOn(w, MAKEUP, [hua, ming]);
+        await m.mark(hua, 'on_leave');
+        await m.mark(ming, 'absent');
+        await leave(w, xin, MAKEUP);
+        await leave(w, ming, MAKEUP);
+        const made = await replace(w, m.id, [ming, xin]);
+        expect([made.added, made.removed]).toEqual([[xin], [hua]]);
+        expect(made.addedEnrollments).toEqual([w.enrollment.xin]);
+        expect(made.removedEnrollments).toEqual([w.enrollment.hua]);
+        const left = await m.records();
+        expect(left).toHaveLength(2);
+        expect(left).toContainEqual({ student_id: ming, status: 'absent' });
+        expect(left).toContainEqual({ student_id: xin, status: 'on_leave' });
+      }));
+
+    it('拿掉的人那天沒別的課，還沒開帳的餐一起取消；有別的課、已開帳、今天的不動', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const [cls] = await w.q<{ campus_id: string; course_id: string }>(
+          'select campus_id, course_id from classes where id = $1',
+          [w.classId],
+        );
+        const meal = (student: string, date: string, over: Record<string, unknown> = {}) =>
+          w.insert('meal_records', {
+            org_id: w.org,
+            student_id: student,
+            campus_id: cls!.campus_id,
+            meal_date: date,
+            ordered: true,
+            unit_price: 80,
+            ...over,
+          });
+        const ordered = async (id: string) =>
+          (
+            await w.q<{ ordered: boolean }>('select ordered from meal_records where id = $1', [id])
+          )[0]!.ordered;
+
+        const future = await makeupOn(w, MAKEUP, [hua, ming]);
+        const mine = await meal(hua, MAKEUP);
+        const kept = await meal(ming, MAKEUP);
+        const made = await replace(w, future.id, [ming]);
+        expect([...made.cancelledMeals]).toEqual([[hua, [MAKEUP]]]);
+        expect([await ordered(mine), await ordered(kept)]).toEqual([false, true]);
+
+        // 那天別班還有課：小明不動
+        const other = await w.insert('classes', { org_id: w.org, name: '別班', ...cls });
+        await w.insert('enrollments', {
+          org_id: w.org,
+          class_id: other,
+          student_id: ming,
+          status: 'active',
+          billing_mode: 'monthly',
+          agreed_amount: 3000,
+          effective_from: START,
+        });
+        await w.session(MAKEUP, { class_id: other, start_time: '10:00', end_time: '11:00' });
+        expect([...(await replace(w, future.id, [hua])).cancelledMeals]).toEqual([]);
+        expect(await ordered(kept)).toBe(true);
+
+        await w.q('update sessions set makeup_for_session_id = null where id = $1', [future.id]);
+        const now = await makeupOn(w, today, [hua, ming]);
+        const todays = await meal(hua, today);
+        expect([...(await replace(w, now.id, [ming])).cancelledMeals]).toEqual([]);
+        expect(await ordered(todays)).toBe(true);
+      }));
+
+    it('已經開帳的餐不動', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const m = await makeupOn(w, MAKEUP, [hua, ming]);
+        const [cls] = await w.q<{ campus_id: string }>(
+          'select campus_id from classes where id = $1',
+          [w.classId],
+        );
+        const invoice = await w.insert('invoices', {
+          org_id: w.org,
+          student_id: hua,
+          campus_id: cls!.campus_id,
+          issued_at: today,
+          due_date: today,
+          created_by: w.user,
+        });
+        const item = await w.insert('invoice_items', {
+          invoice_id: invoice,
+          type: 'meal',
+          amount: 80,
+        });
+        const id = await w.insert('meal_records', {
+          org_id: w.org,
+          student_id: hua,
+          campus_id: cls!.campus_id,
+          meal_date: MAKEUP,
+          ordered: true,
+          unit_price: 80,
+          invoice_item_id: item,
+        });
+        expect([...(await replace(w, m.id, [ming])).cancelledMeals]).toEqual([]);
+        expect(await w.q('select ordered from meal_records where id = $1', [id])).toEqual([
+          { ordered: true },
+        ]);
+      }));
+
+    it('上完了仍可加人，「不退」拿掉；已出席的不能拿掉、不能到 0 位', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const m = await makeupOn(w, day(-2), [hua]);
+        await m.mark(hua, 'present');
+        await w.insert('session_waivers', {
+          org_id: w.org,
+          enrollment_id: w.enrollment.ming,
+          session_id: w.cancelled,
+          source: 'class_cancel',
+          amount: 0,
+          keep_reason: '不補不退',
+          decided_at: new Date(),
+        });
+        expect(await codeOf(replace(w, m.id, [ming]))).toBe('ATTENDEE_ALREADY_CAME');
+        expect(await codeOf(replace(w, m.id, []))).toBe('ATTENDEES_REQUIRED');
+        expect((await replace(w, m.id, [hua, ming])).clearedKeeps).toEqual([
+          { enrollmentId: w.enrollment.ming, sessionId: w.cancelled },
+        ]);
+      }));
+
+    it('沒有名單的課、停課的、別人機構的不能改；解除連結後留著名單的可以改', () =>
+      world(async (w) => {
+        const { hua, ming, left } = w.student;
+        const plain = await w.session(day(6));
+        expect(await codeOf(replace(w, plain, [hua]))).toBe('NO_ATTENDEE_LIST');
+        expect(await codeOf(replace(w, w.org, [hua]))).toBe('SESSION_NOT_FOUND');
+        const m = await makeupOn(w, MAKEUP, [hua]);
+        expect(await codeOf(replace(w, m.id, [left]))).toBe('ATTENDEE_NOT_ELIGIBLE');
+        await w.q('update sessions set makeup_for_session_id = null where id = $1', [m.id]);
+        expect(await codeOf(replace(w, m.id, [hua, ming]))).toBe('OK');
+        await w.q("update sessions set status = 'cancelled' where id = $1", [m.id]);
+        expect(await codeOf(replace(w, m.id, [hua]))).toBe('SESSION_CANCELLED');
+      }));
+
+    it('指定時沒勾的人，那天的餐也一起取消', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const id = await w.session(MAKEUP);
+        await w.insert('schedule_changes', {
+          org_id: w.org,
+          session_id: id,
+          change_type: 'creation',
+        });
+        const [cls] = await w.q<{ campus_id: string }>(
+          'select campus_id from classes where id = $1',
+          [w.classId],
+        );
+        await w.insert('meal_records', {
+          org_id: w.org,
+          student_id: ming,
+          campus_id: cls!.campus_id,
+          meal_date: MAKEUP,
+          ordered: true,
+          unit_price: 80,
+        });
+        const made = await designateMakeupInTx(w.db, {
+          orgId: w.org,
+          sessionId: id,
+          cancelledSessionId: w.cancelled,
+          attendeeIds: [hua],
+          userId: w.user,
+          actorName: null,
+        });
+        expect([...made.cancelledMeals]).toEqual([[ming, [MAKEUP]]]);
       }));
   });
 

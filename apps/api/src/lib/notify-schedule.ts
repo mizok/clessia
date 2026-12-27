@@ -618,6 +618,11 @@ async function notifyParents(
       }
     }
     counts.set(classId, children.size + studentUsers.size);
+    // 補課還沒上完的，請家長不能來要說（擁有者 12-26）；家長與學生本人才有這句
+    const ask =
+      changeType === 'makeup' && g.slots.some((s) => !hasSessionEndedByNow(s, now))
+        ? '，不能來請告訴我們'
+        : '';
     const first = shortDate([...g.dates].sort()[0]!);
     const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
     for (const [userId, kids] of children) {
@@ -630,7 +635,7 @@ async function notifyParents(
         dedupe_key: `schedule_change:parent:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}${mealLine(kids, cancelledMeals?.get(classId))}`,
+          body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}${ask}${mealLine(kids, cancelledMeals?.get(classId))}`,
           // 只有一個孩子就帶他：點進去先切到這個孩子（#2497）；兩個以上不知道該切誰，維持目前選的
           url:
             kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
@@ -650,7 +655,7 @@ async function notifyParents(
         dedupe_key: `schedule_change:student:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: `${g.name} ${first}${count} ${label}`,
+          body: `${g.name} ${first}${count} ${label}${ask}`,
           url: '/parent/schedule',
           sessionIds: g.sessionIds,
           ...(push.night ? { nightPush: true } : {}),
@@ -668,6 +673,42 @@ async function notifyParents(
     .select('id');
   if (writeError) throw new Error(writeError.message);
   return { counts, sent: (inserted ?? []).length };
+}
+
+/**
+ * 改補課名單（#3471）：新加的收「補課」、拿掉的收「停課」；老師與管理員不發（課沒變）。
+ * 沒有對應的課務異動，所以每次存檔自己一把鍵、不能重發；發不出去就丟例外，由路由告訴行政。
+ */
+export async function notifyRosterChange(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actorUserId: string;
+    readonly sessionId: string;
+    /** 報名 id */
+    readonly added: ReadonlySet<string>;
+    readonly removed: ReadonlySet<string>;
+    /** 拿掉的人一起取消的餐：學生 id → 日期 */
+    readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
+  },
+): Promise<void> {
+  const byClass = await groupByClass(supabase, input.orgId, [{ session_id: input.sessionId }]);
+  const [classId] = byClass.keys();
+  if (!classId) return;
+  const send = (kind: 'makeup' | 'cancellation', recipients: ReadonlySet<string>) =>
+    notifyParents(
+      supabase,
+      input.orgId,
+      input.actorUserId,
+      crypto.randomUUID(),
+      kind,
+      byClass,
+      [],
+      recipients,
+      kind === 'cancellation' ? new Map([[classId, input.cancelledMeals]]) : undefined,
+    );
+  if (input.added.size > 0) await send('makeup', input.added);
+  if (input.removed.size > 0) await send('cancellation', input.removed);
 }
 
 /**

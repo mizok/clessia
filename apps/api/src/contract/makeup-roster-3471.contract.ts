@@ -1240,6 +1240,7 @@ run('#3471 補課名單：各呼叫端', () => {
       name: expect.any(String),
       checked: true,
       attended: false,
+      onLeave: false,
       notes: [],
       sessionsLeft: null,
     });
@@ -1265,5 +1266,52 @@ run('#3471 補課名單：各呼叫端', () => {
     await q('update sessions set makeup_for_session_id = $2 where id = $1', [regular, target]);
     expect((await patch(regular, { makeupForSessionId: null })).status).toBe(200);
     expect((await row(regular))!.m).toBeNull();
+  });
+
+  it('改名單：加進來的收補課（不能來要說）、拿掉的收停課；老師與管理員沒有；空的 400', async () => {
+    const date = addDaysToDateString(today, 6);
+    const target = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '07:00', '08:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, classId, addDaysToDateString(today, -18)],
+    );
+    const id = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
+                             makeup_for_session_id, attendee_ids)
+       values ($1, $2, $3, '07:00', '08:00', 'scheduled', 'unassigned', $4, $5)`,
+      [ctx.orgId, classId, date, target, [hua]],
+    );
+    const path = `/api/sessions/${id}/attendees`;
+    const checked = async () =>
+      (await read('admin', path))['data']
+        .filter((p: { checked: boolean }) => p.checked)
+        .map((p: { studentId: string }) => p.studentId);
+    const put = (attendeeIds: string[]) => call('admin', path, { attendeeIds }, 'PUT');
+    const seen = async () =>
+      q<{ role: string; title: string; body: string }>(
+        `select role::text as role, payload->>'title' as title, payload->>'body' as body
+           from notifications where org_id = $1 and payload->'sessionIds' ? $2`,
+        [ctx.orgId, id],
+      );
+    expect(await checked()).toEqual([hua]);
+    expect((await put([])).status).toBe(400);
+    expect(await put([ming])).toMatchObject({
+      status: 200,
+      body: { data: { added: 1, removed: 1, notified: true } },
+    });
+    expect(await checked()).toEqual([ming]);
+    const notes = await seen();
+    const [, m, d] = date.split('-').map(Number);
+    const makeup = notes.filter((n) => n.title.endsWith('補課'));
+    const off = notes.filter((n) => n.title.endsWith('停課'));
+    expect(makeup.length).toBeGreaterThan(0);
+    expect(off.length).toBeGreaterThan(0);
+    expect(notes).toHaveLength(makeup.length + off.length);
+    for (const n of makeup) expect(n.body).toMatch(new RegExp(`${m}/${d} 補課，不能來請告訴我們$`));
+    for (const n of off) expect(n.body).toMatch(new RegExp(`${m}/${d} 停課$`));
+    expect(notes.every((n) => ['parent', 'student'].includes(n.role))).toBe(true);
+    // 沒改到人就不再發
+    expect(await put([ming])).toMatchObject({ body: { data: { added: 0, removed: 0 } } });
+    expect(await seen()).toHaveLength(notes.length);
   });
 });

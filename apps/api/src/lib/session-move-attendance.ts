@@ -134,7 +134,13 @@ export function clearedAttendanceDetails(
  */
 export async function recalcLeaveAttendance(
   db: Queryable,
-  p: { orgId: string; recordedBy: string; before: readonly SessionSlot[] },
+  p: {
+    orgId: string;
+    recordedBy: string;
+    before: readonly SessionSlot[];
+    /** 剛加進補課名單的人（#3471）：只算他們，而且當作原本沒蓋到 */
+    added?: readonly string[];
+  },
 ): Promise<void> {
   if (p.before.length === 0) return;
   const { rows } = await db.query(
@@ -159,8 +165,9 @@ export async function recalcLeaveAttendance(
         and l.start_date <= s.session_date and l.end_date >= s.session_date
        left join public.attendance_records r
          on r.event_id = s.event_id and r.student_id = e.student_id
-      where s.org_id = $1::uuid and s.id = any($2::uuid[]) and s.event_id is not null`,
-    [p.orgId, p.before.map((s) => s.id)],
+      where s.org_id = $1::uuid and s.id = any($2::uuid[]) and s.event_id is not null
+        and ($3::uuid[] is null or e.student_id = any($3::uuid[]))`,
+    [p.orgId, p.before.map((s) => s.id), p.added ?? null],
   );
 
   const before = new Map(p.before.map((s) => [s.id, s]));
@@ -181,7 +188,7 @@ export async function recalcLeaveAttendance(
     const covers = (startTime: string | null, endTime: string | null) =>
       leaves.some((leave) => leaveCoversSession(leave, { sessionId, date, startTime, endTime }));
     const now = covers(row['session_start'] ?? null, row['session_end'] ?? null);
-    const was = old.sessionDate === date && covers(old.startTime, old.endTime);
+    const was = !p.added && old.sessionDate === date && covers(old.startTime, old.endTime);
     if (now === was) continue;
 
     const studentId = row['student_id'] as string;

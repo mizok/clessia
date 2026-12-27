@@ -785,6 +785,32 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       });
     });
 
+    // 擁有者 12-26：補課還沒上完，請家長不能來要說（#3471）
+    it.each([
+      ['還沒上的補課', 'makeup', '2026-10-19T04:00:00Z', true],
+      ['上完才連結的補課', 'makeup', '2026-10-28T04:00:00Z', false],
+      ['停課', 'cancellation', '2026-10-19T04:00:00Z', false],
+    ] as const)(
+      '%s：家長與學生那句「不能來請告訴我們」，老師沒有',
+      async (_n, change_type, now, has) => {
+        vi.setSystemTime(new Date(now));
+        const db = seedWithStudents();
+        await notifyScheduleChange(db.client as SupabaseClient, {
+          orgId: A,
+          actorUserId: 'u-admin',
+          rows: [{ session_id: 'ses-1', change_type }],
+        });
+        const bodies = (role: string) =>
+          db
+            .rows('notifications')
+            .filter((n) => n['role'] === role)
+            .map((n) => (n['payload'] as { body: string }).body.endsWith('，不能來請告訴我們'));
+        expect(new Set([...bodies('parent'), ...bodies('student')])).toEqual(new Set([has]));
+        expect(bodies('student')).toHaveLength(1);
+        expect(new Set(bodies('teacher'))).toEqual(new Set([false]));
+      },
+    );
+
     it('動手的人就是學生本人 → 他不收（同家長、老師）', async () => {
       const db = seedWithStudents();
       await run(db, 'u-st');
