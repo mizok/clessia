@@ -665,9 +665,18 @@ describe('ClassFormDialogComponent', () => {
       fillNew();
       (component as any).save();
       expect((component as any).submitError()).toBe('你沒有這個分校的權限。');
+      // 沒存成要跟一般說明長得不一樣
+      fixture.detectChanges();
+      const why = (fixture.nativeElement as HTMLElement).querySelector('.form-dialog__why')!;
+      expect(why.classList).toContain('text-error-700');
       (classesServiceMock.create as any).mockReturnValue(NEVER);
       (component as any).save();
       expect((component as any).submitError()).toBeNull();
+    });
+
+    it('上過課的班開始日改晚：照後端的句子寫，不能只寫沒有送出（#3529）', () => {
+      const error = '這班 9/3 就有人來上課，開始日不能晚於這天。';
+      expect(classSaveErrorText({ status: 400, error: { error } })).toBe(error);
     });
 
     it('K7／K14 原因句：404＝已經不在了', () => {
@@ -1321,6 +1330,35 @@ describe('ClassFormDialogComponent', () => {
       expect(classesServiceMock.create).not.toHaveBeenCalled();
     });
 
+    it('編輯不限開始日：原本空白的班補填過去的日期，送得出去（#3529）', () => {
+      const min = () =>
+        (fixture.nativeElement as HTMLElement).querySelector('#class-start')!.getAttribute('min');
+      expect(min()).toMatch(/^\d{4}-/);
+      TestBed.inject(DynamicDialogConfig).data.cls = {
+        id: 'class-1',
+        name: '舊班',
+        maxStudents: 20,
+        nextClassId: null,
+        isActive: true,
+        startDate: null,
+        endDate: null,
+        gradeLevels: ['J1'],
+        schedules: [],
+      };
+      (classesServiceMock.update as any).mockReturnValue(NEVER);
+      fixture = TestBed.createComponent(ClassFormDialogComponent);
+      component = fixture.componentInstance;
+      (component as any).onStartDateChange('2020-09-01');
+      fixture.detectChanges();
+      expect(min()).toBeNull();
+      expect(msg()).toBeNull();
+      (component as any).save();
+      expect(classesServiceMock.update).toHaveBeenCalledWith(
+        'class-1',
+        expect.objectContaining({ startDate: '2020-09-01' }),
+      );
+    });
+
     it('編輯已結束的班：沒改的過去日期不擋', () => {
       TestBed.inject(DynamicDialogConfig).data.cls = {
         id: 'class-1',
@@ -1338,6 +1376,11 @@ describe('ClassFormDialogComponent', () => {
       fixture.detectChanges();
       expect(msg()).toBeNull();
       expect((component as any).gradeLevels()).toEqual(['J1']);
+      // 只改開始日、改到比結束日還晚（#3529）
+      (component as any).onStartDateChange('2025-07-01');
+      expect(msg()).toBe('結束日期不能早於開始日期');
+      (component as any).save();
+      expect((component as any).badField()).toBe('class-end');
     });
   });
 

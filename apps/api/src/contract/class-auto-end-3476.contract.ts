@@ -184,6 +184,7 @@ run('正常上到結束日自動結束（#3476）', () => {
     );
     for (const table of [
       'renewal_requests',
+      'enrollment_requests',
       'trial_requests',
       'notifications',
       'payment_records',
@@ -396,6 +397,33 @@ run('正常上到結束日自動結束（#3476）', () => {
       expect(await charged()).toEqual(['absent']);
     },
   );
+
+  it('等繳費的申請：隔天真的改成退班的才取消；待繳費只收結束日的不動（#3477，同收班走 closeEnrollments）', async () => {
+    const klass = await newClass('申請到期班');
+    const active = await enroll(klass, 'active');
+    const pending = await enroll(klass, 'pending_payment');
+    const req = (enrollment: string) =>
+      one(
+        `insert into enrollment_requests (org_id, student_id, class_id, status, enrollment_id, requested_by)
+         select org_id, student_id, class_id, 'awaiting_payment', id, $2 from enrollments where id = $1`,
+        [enrollment, ctx.userId],
+      );
+    const a = await req(active);
+    const p = await req(pending);
+    const statuses = async () =>
+      (
+        await q<{ status: string }>(
+          'select status::text from enrollment_requests where id = any($1) order by id = $2 desc',
+          [[a, p], a],
+        )
+      ).map((r) => r.status);
+    await auto(END);
+    expect(await statuses()).toEqual(['awaiting_payment', 'awaiting_payment']);
+    await auto();
+    expect(await state(active)).toMatchObject({ status: 'withdrawal', to: END });
+    expect(await state(pending)).toMatchObject({ status: 'pending_payment', to: END });
+    expect(await statuses()).toEqual(['cancelled', 'awaiting_payment']);
+  });
 
   it('自己先結束的：班還在上不動，班結束後跟全班一起改、日期留自己的；預定退班的一直不碰；晚於班結束日的收到班結束日', async () => {
     const klass = await newClass('各種結束日');
@@ -875,13 +903,24 @@ run('正常上到結束日自動結束（#3476）', () => {
        values ($1, $2, '下期', $3, $4)`,
       [ctx.orgId, cal, day(10), day(100)],
     );
+    // 沒掛期制的方案整批開帳不收，續課頁也不列（#3528）
+    const fee = await one(
+      `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id)
+       values ($1, '續課方案', 'period', 6000, $2)`,
+      [ctx.orgId, cal],
+    );
+    const byPeriod = (klass: string) =>
+      q(
+        "update enrollments set billing_mode = 'period', fee_template_id = $2 where class_id = $1",
+        [klass, fee],
+      );
     const next = await newClass('下一班', day(100));
     const klass = await newClass('這一班', day(-1));
     await q('update classes set next_class_id = $2 where id = $1', [klass, next]);
     const stays = await enroll(klass, 'active');
     const early = await enroll(klass, 'active', { to: day(-5) });
     const paused = await enroll(klass, 'suspended', { changed: day(-10) });
-    await q("update enrollments set billing_mode = 'period' where class_id = $1", [klass]);
+    await byPeriod(klass);
 
     const seen = async (id: string) => {
       const childId = await studentOf(id);
@@ -915,10 +954,10 @@ run('正常上到結束日自動結束（#3476）', () => {
     expect(await state(paused)).toMatchObject({ status: 'withdrawal', was: 'suspended' });
     expect([await seen(stays), await seen(early), await seen(paused)]).toEqual(before);
 
-    // 沒有下一班的：班收掉以後不會續原班（#3470 那半管還沒收的）
+    // 沒有下一班的：班收掉以後不會續原班（#3470）
     const alone = await newClass('沒有下一班', day(-1));
     const last = await enroll(alone, 'active');
-    await q("update enrollments set billing_mode = 'period' where class_id = $1", [alone]);
+    await byPeriod(alone);
     await auto(now);
     expect((await seen(last)).items).toEqual([]);
   });

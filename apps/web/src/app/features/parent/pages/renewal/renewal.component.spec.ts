@@ -41,6 +41,9 @@ const item = (over: Partial<ParentRenewalItem> = {}): ParentRenewalItem => ({
   teacherNames: ['游佩珊'],
   estimatedAmount: 18100,
   estimateSource: 'enrollment',
+  period: PERIOD,
+  billed: false,
+  pendingPayment: false,
   ...over,
 });
 
@@ -61,7 +64,6 @@ describe('RenewalComponent', () => {
           ? throwError(() => new Error('boom'))
           : of({
               data: {
-                nextPeriod: PERIOD,
                 items: [],
                 hasMonthlyEnrollments: false,
                 pendingRequest: null,
@@ -139,6 +141,7 @@ describe('RenewalComponent', () => {
   const PENDING: ParentRenewalRequest = {
     id: 'rr-1',
     enrollmentId: 'e2',
+    className: '國二英文 B',
     kind: 'transfer',
     detail: '想改到週六的班',
     note: null,
@@ -239,7 +242,7 @@ describe('RenewalComponent', () => {
   it('沒有續課：有月繳的孩子說「上到班級結束日、有事找櫃台」（不只說沒有 #2498；不說不需要續課 #3362），沒有的不說', async () => {
     await setup({
       'kid-1': { hasMonthlyEnrollments: true },
-      'kid-2': { nextPeriod: null, hasMonthlyEnrollments: false },
+      'kid-2': { hasMonthlyEnrollments: false },
     });
     expect(text('h1')).toBe('林子晴目前沒有即將到來的續課。');
     expect(text('[data-testid="renewal-empty"]')).toBe(
@@ -284,5 +287,83 @@ describe('RenewalComponent', () => {
     await setup({ 'kid-1': 'error' });
     expect(el().textContent).toContain('讀不到續課資訊');
     expect(el().querySelector('[data-testid="renewal-empty"]')).toBeNull();
+  });
+
+  // ── #3528、#3470 ──────────────────────────────────────────
+
+  it('已開帳單：連到繳費頁、不給預估、不進合計；待繳費加標、不能申請異動', async () => {
+    await setup({
+      'kid-1': {
+        items: [
+          item(),
+          item({ enrollmentId: 'e2', billed: true, pendingPayment: true, estimatedAmount: null }),
+        ],
+      },
+    });
+    const [plain, billed] = [...el().querySelectorAll('[data-testid="renewal-row"]')];
+    expect(plain!.querySelector('[data-testid="renewal-billed"]')).toBeNull();
+    expect(plain!.querySelector('[data-testid="renewal-unpaid-tag"]')).toBeNull();
+    const link = billed!.querySelector('[data-testid="renewal-billed"]')!;
+    expect(link.textContent!.trim()).toBe('已開帳單');
+    expect(link.getAttribute('href')).toBe('/parent/payments');
+    expect(billed!.querySelector('[data-testid="renewal-unpaid-tag"]')!.textContent!.trim()).toBe(
+      '待繳費',
+    );
+    expect(billed!.textContent).not.toContain('預計');
+    expect(text('[data-testid="renewal-state"] p')).toBe(
+      '有些課的帳單已經開好了，其他課的費用將於開學前由補習班開立。',
+    );
+    expect(text('[data-testid="renewal-sum"]')).toBe('還沒開帳單的合計（預計）18,100 元');
+
+    el().querySelector<HTMLButtonElement>('[data-testid="renewal-change"]')!.click();
+    fixture.detectChanges();
+    const dialog = (fixture.componentInstance as any).requestDialog();
+    expect(dialog.courseOptions().map((o: { value: string }) => o.value)).toEqual(['e1']);
+  });
+
+  it('全部已開單：不畫合計，狀態列寫已經開好；處理中不說開單暫停', async () => {
+    const items = [item({ billed: true, estimatedAmount: null })];
+    await setup({ 'kid-1': { items }, 'kid-2': { items, pendingRequest: PENDING } });
+    expect(text('[data-testid="renewal-state"] p')).toBe('下期帳單已經開好了。');
+    expect(el().querySelector('[data-testid="renewal-sum"]')).toBeNull();
+    activeId.set('kid-2');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(text('[data-testid="renewal-state"]')).toContain('管理員處理中。');
+    expect(text('[data-testid="renewal-state"]')).not.toContain('暫停');
+  });
+
+  it('全部都待繳費：沒有可以異動的課，不畫〔申請異動〕', async () => {
+    await setup({ 'kid-1': { items: [item({ pendingPayment: true })] } });
+    expect(text('[data-testid="renewal-state"]')).toBe('下期費用將於開學前由補習班開立。');
+    expect(el().querySelector('[data-testid="renewal-change"]')).toBeNull();
+  });
+
+  it('清單是空的，處理中的申請照樣看得到、撤得回', async () => {
+    await setup({ 'kid-1': { items: [], pendingRequest: PENDING } });
+    expect(text('[data-testid="renewal-state"]')).toContain('國二英文 B');
+    expect(el().querySelector('[data-testid="renewal-withdraw"]')).not.toBeNull();
+    expect(text('[data-testid="renewal-empty"]')).toContain('目前沒有即將到來的續課');
+  });
+
+  it('不同期：頁首不寫期名，改寫在每一列；同一期只寫頁首', async () => {
+    const sprint = { name: '衝刺', startDate: '2027-01-15', endDate: '2027-02-28' };
+    await setup({
+      'kid-1': { items: [item(), item({ enrollmentId: 'e2', period: sprint })] },
+      'kid-2': { items: [item(), item({ enrollmentId: 'e2' })] },
+    });
+    const periods = () =>
+      [...el().querySelectorAll('[data-testid="renewal-row-period"]')].map((p) =>
+        p.textContent!.replace(/\s+/g, ' ').trim(),
+      );
+    expect(periods()).toEqual(['2027 上學期 · 2/1 – 7/31', '衝刺 · 1/15 – 2/28']);
+    expect(el().textContent).not.toContain('下期 2027');
+    activeId.set('kid-2');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(periods()).toEqual([]);
+    expect(el().textContent).toContain('下期 2027 上學期 · 2/1 – 7/31');
   });
 });

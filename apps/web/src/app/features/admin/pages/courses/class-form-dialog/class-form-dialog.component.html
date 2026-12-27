@@ -344,7 +344,7 @@
           [attr.aria-invalid]="badField() === 'class-start' || null"
           [attr.aria-describedby]="badField() === 'class-start' ? 'class-why' : null"
           class="aria-invalid:border-error-700 h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
-          [min]="startDateMin()"
+          [attr.min]="startDateMin()"
           [ngModel]="startDate()"
           (ngModelChange)="onStartDateChange($event ?? '')"
           [disabled]="loading()"
@@ -383,7 +383,14 @@
 
   <!-- A6 `.fdlg__foot`：必填沒填不鎖死送出鈕，左邊寫還差什麼 -->
   <ng-container dialogFoot>
-    <p id="class-why" class="form-dialog__why" aria-live="polite">{{ whyText() }}</p>
+    <p
+      id="class-why"
+      class="form-dialog__why"
+      [class.text-error-700]="!!submitError()"
+      aria-live="polite"
+    >
+      {{ whyText() }}
+    </p>
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"

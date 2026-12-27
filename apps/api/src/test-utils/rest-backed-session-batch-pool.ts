@@ -59,6 +59,8 @@ export function restBackedSessionBatchPool(supabase: SupabaseLike): RestBackedSe
     }
     // 請假重算（#3238）：替身裡沒有請假；語意由 `contract/session-move-attendance-3238.contract.ts` 守
     if (text.startsWith('select s.id as session_id, s.event_id')) return { rows: [] };
+    // 班的起訖日（lib/class-days.ts）：沒設＝沒有要改期的學費（#3529），由契約 period-moves-3529 守
+    if (text.includes('as original_end')) return { rows: [] };
     throw new Error(`rest-backed session batch pool 認不得這句：${text.split('\n')[0]}`);
   };
   return {

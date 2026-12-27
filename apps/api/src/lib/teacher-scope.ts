@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { fetchAllPages } from './fetch-all-pages';
 import { isScheduleCurrentOrUpcoming, scheduleRangeOf } from './schedule-effective';
-import { getCurrentTaipeiDateString } from './taipei-date';
+import { addDaysToDateString, getCurrentTaipeiDateString } from './taipei-date';
 
 /**
  * 聯絡簿與教務日誌共用的範圍規則：管理員不受限，老師只能碰自己固定任課的班。
@@ -100,6 +101,10 @@ export interface Term {
  *
  * 星期不細分（一班兩個時段分屬兩位老師，兩人都是現任）。前任只會從「`split` 從某天起換老師」
  * 或「`effective_to` 設成過去」來 —— PUT 原地改 `teacher_id` 不留舊列，前任本來就全失。
+ *
+ * **班結束後再看 30 天**（#3527，擁有者 12-27 甲）：教到班結束（時段沒填結束日、或不早於班結束日）的，
+ * 那些時段當成到「班結束日＋30」為止 —— 30 天內照現任，之後變前任、任期也算到那天（結束後補課的紀錄看得到）。
+ * 中途換手（時段比班早結束）不給。
  */
 export interface TeachingTenure {
   /** 現任或將任的班 */
@@ -121,15 +126,18 @@ export async function loadTenure(
   // `column schedules.org_id does not exist`）。org 的界線走 `classes`。
   const result = await supabase
     .from('schedules')
-    .select('class_id, effective_from, effective_to, classes!inner(org_id)')
+    .select('class_id, effective_from, effective_to, classes!inner(org_id, end_date)')
     .eq('classes.org_id', orgId)
     .eq('teacher_id', teacherStaffId);
 
   return tenureFromSchedules(unwrap<Record<string, unknown>>(result, '查詢任課班級'), today);
 }
 
+/** 班結束後老師還看得到幾天（#3527） */
+export const AFTER_CLASS_END_DAYS = 30;
+
 /**
- * 判準本體：把這位老師的時段列（`class_id`、`effective_from`、`effective_to`）分成現任／前任。
+ * 判準本體：把這位老師的時段列（`class_id`、`effective_from`、`effective_to`、`classes.end_date`）分成現任／前任。
  * REST（`loadTenure`）與 pg（`lib/teacher-roster-sql.ts`）兩條路都只撈原料、都走這一份（#1928 乙′）
  */
 export function tenureFromSchedules(
@@ -144,7 +152,13 @@ export function tenureFromSchedules(
   const current: string[] = [];
   const past = new Map<string, Term[]>();
   for (const [classId, rows] of byClass) {
-    const ranges = rows.map(scheduleRangeOf);
+    const classEnd = (rows[0]!['classes'] as { end_date?: string | null } | null)?.end_date;
+    const ranges = rows.map((row) => {
+      const r = scheduleRangeOf(row);
+      return classEnd && (r.effectiveTo === null || r.effectiveTo >= classEnd)
+        ? { ...r, effectiveTo: addDaysToDateString(classEnd, AFTER_CLASS_END_DAYS) }
+        : r;
+    });
     if (ranges.some((r) => isScheduleCurrentOrUpcoming(r, today))) current.push(classId);
     // 不是現任 ⇒ 每一列都已結束，`effectiveTo` 一定有值
     else
@@ -227,6 +241,76 @@ export async function taughtStudentIds(
 ): Promise<string[]> {
   const classIds = await taughtClassIds(supabase, orgId, teacherStaffId);
   return [...new Set((await enrolledStudents(supabase, orgId, classIds)).map((r) => r.student_id))];
+}
+
+/** 老師名單判準要的報名原料（#3527）。REST（`rosterEnrollments`）與 pg（`TEACHER_ROSTER_SQL`）撈成同一個形狀 */
+export interface RosterEnrollment {
+  readonly student_id: string;
+  readonly class_id: string;
+  readonly status: string;
+  readonly effective_to: string | null;
+  readonly class_end_date: string | null;
+  /** 收班快照記的狀態；沒有快照是 null */
+  readonly snapshot_status: string | null;
+}
+
+/** 撈原料時先篩的狀態（判準再細分） */
+export const ROSTER_STATUSES = ['active', 'pending_payment', 'withdrawal'] as const;
+
+/**
+ * 這筆報名列不列在老師的名單上（#3527，反方席 12-27 核）。班是不是這位老師的現任（含班結束後 30 天）由呼叫端先濾。
+ * - 班沒結束：在籍、待繳費（原本的條件）
+ * - 班已結束：在籍、待繳費、退班，而且他**現在的**結束日是空的、或不早於班**現在的**結束日（上到最後一天）；
+ *   收班前是停權、收班時轉成退班的不列（現在在籍的不看快照）。不看快照的結束日：重開沒勾回來的人快照還是「在籍、沒結束日」
+ */
+export function onTeacherRoster(e: RosterEnrollment, today: string): boolean {
+  const end = e.class_end_date;
+  if (!end || end >= today) return e.status === 'active' || e.status === 'pending_payment';
+  return (
+    (ROSTER_STATUSES as readonly string[]).includes(e.status) &&
+    (!e.effective_to || e.effective_to >= end) &&
+    // 快照只拿來分「退班」是怎麼來的：收班前停權→收班時轉退班的不列。現在在籍的不看快照——
+    // 快照記停權、之後復學上到最後一天的人照列（主審核席 #3542）
+    !(e.status === 'withdrawal' && e.snapshot_status === 'suspended')
+  );
+}
+
+/** 這位老師名單上的報名（現任班 × `onTeacherRoster`）。學生詳情那道門與沒有 pool 的名冊用 */
+export async function rosterEnrollments(
+  supabase: SupabaseClient,
+  orgId: string,
+  teacherStaffId: string,
+  today: string = getCurrentTaipeiDateString(),
+): Promise<RosterEnrollment[]> {
+  const classIds = [...(await loadTenure(supabase, orgId, teacherStaffId, today)).current];
+  if (classIds.length === 0) return [];
+  const { rows, error } = await fetchAllPages((from, to) =>
+    supabase
+      .from('enrollments')
+      .select(
+        'id, student_id, class_id, status, effective_to, classes(end_date), enrollment_end_snapshots(status)',
+      )
+      .eq('org_id', orgId)
+      .in('class_id', classIds)
+      .in('status', [...ROSTER_STATUSES])
+      .order('id')
+      .range(from, to),
+  );
+  if (error)
+    throw new Error(
+      `[teacher-scope] 查詢名單報名失敗：${(error as { message?: string }).message ?? ''}`,
+    );
+  return rows
+    .map((r) => ({
+      student_id: r['student_id'] as string,
+      class_id: r['class_id'] as string,
+      status: r['status'] as string,
+      effective_to: (r['effective_to'] as string | null) ?? null,
+      class_end_date: (r['classes'] as { end_date: string | null } | null)?.end_date ?? null,
+      // enrollment_id 是 unique，PostgREST 回一個物件
+      snapshot_status: (r['enrollment_end_snapshots'] as { status: string } | null)?.status ?? null,
+    }))
+    .filter((e) => onTeacherRoster(e, today));
 }
 
 /**

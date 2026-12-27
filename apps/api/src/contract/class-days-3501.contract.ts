@@ -746,7 +746,8 @@ run('按天折算看班的起訖日（#3501）', () => {
       },
     );
 
-    it('開課前就退班：一堂都沒上，整筆不用付', async () => {
+    // #3477：退班不再由系統算該收多少，只列上了幾堂／幾天給財務看
+    it('開課前就退班：一堂都沒上', async () => {
       const classId = await newClass(null);
       const { enrollmentId } = await enroll(classId, 'period');
       await q("update enrollments set status = 'active' where id = $1", [enrollmentId]);
@@ -758,7 +759,7 @@ run('按天折算看班的起訖日（#3501）', () => {
         lastDay: d('01-25'),
       });
       if (!done.ok) throw new Error(done.reason);
-      expect(done.plan.open.map((i) => i.usedAmount)).toEqual([0]);
+      expect(done.plan.invoices.map((i) => i.usage.used)).toEqual([0]);
     });
 
     /** #3531：期間裡沒有任何課＝日期填錯，不是免收 */
@@ -887,11 +888,15 @@ run('按天折算看班的起訖日（#3501）', () => {
         lastDay: d(day),
       });
       if (!done.ok) return done.reason;
-      return done.plan.open.map((i) => ({ ...i.usage, usedAmount: i.usedAmount }));
+      return done.plan.invoices.map((i) => ({
+        used: i.usage.used,
+        total: i.usage.total,
+        unit: i.usage.unit,
+      }));
     };
-    const fifteen = (total: number) => [{ used: 15, total, unit: 'day', usedAmount: 1500 }];
+    const fifteen = (total: number) => [{ used: 15, total, unit: 'day' }];
 
-    it('原 1/30、1/15 收班當天退班：先開帳 3,000、收班後才開 1,500，都是 1,500', async () => {
+    it('原 1/30、1/15 收班當天退班：先開帳 3,000 的 30 天讀 15、收班後才開 1,500 的 15 天讀 15', async () => {
       const classId = await klass({ end: d('01-30') });
       const before = await read(classId);
       await bill(before, 3000);
@@ -902,7 +907,7 @@ run('按天折算看班的起訖日（#3501）', () => {
       expect(await settle(after, '01-15')).toEqual(fifteen(15));
     });
 
-    it('先開帳、作廢後在收班後重開：看第一張算金額的時間，不看重開那天', async () => {
+    it('先開帳、作廢後在收班後重開：天數看第一張算金額的時間，不看重開那天', async () => {
       const classId = await klass({ end: d('01-30') });
       const r = await read(classId);
       const [{ now }] = (await q<{ now: string }>('select now()::text as now')) as [
@@ -916,12 +921,10 @@ run('按天折算看班的起訖日（#3501）', () => {
     it('班 1/15 開始、1/20 退班：17 天中讀 6 天', async () => {
       const r = await read(await klass({ start: d('01-15') }));
       await bill(r, 3000);
-      expect(await settle(r, '01-20')).toEqual([
-        { used: 6, total: 17, unit: 'day', usedAmount: 1059 },
-      ]);
+      expect(await settle(r, '01-20')).toEqual([{ used: 6, total: 17, unit: 'day' }]);
     });
 
-    it('收掉又重開、之後才開的帳單：不再看已重開的那次收班，上到 1/31 就是全額', async () => {
+    it('收掉又重開、之後才開的帳單：不再看已重開的那次收班，上到 1/31 就是整期', async () => {
       const classId = await klass();
       const r = await read(classId);
       await end(classId, '01-15');
@@ -935,10 +938,8 @@ run('按天折算看班的起訖日（#3501）', () => {
       ]);
       await q('delete from enrollment_end_snapshots where enrollment_id = $1', [r.id]);
       await bill(r, 3000);
-      expect(await settle(r, '01-31')).toMatchObject([{ usedAmount: 3000 }]);
-      expect(await settle(r, '01-20')).toEqual([
-        { used: 20, total: 31, unit: 'day', usedAmount: 1935 },
-      ]);
+      expect(await settle(r, '01-31')).toEqual([{ used: 31, total: 31, unit: 'day' }]);
+      expect(await settle(r, '01-20')).toEqual([{ used: 20, total: 31, unit: 'day' }]);
     });
   });
 

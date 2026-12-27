@@ -41,6 +41,8 @@ export class WithdrawDialogComponent {
   protected readonly lastDay = signal('');
   /** 沒選過就照伺服器的預設 */
   protected readonly finishToday = signal<boolean | undefined>(undefined);
+  /** 一堂都不上（#3539）：能不能選、預設選不選都照伺服器回的 */
+  protected readonly noClass = signal(false);
   protected readonly reason = signal('');
   /** 試算中：金額還是上一個日期的，先不能送 */
   protected readonly asking = signal(true);
@@ -55,6 +57,7 @@ export class WithdrawDialogComponent {
       !this.saving() &&
       this.askError() === null &&
       this.reason().trim() !== '' &&
+      this.form()?.ready() === true &&
       !this.unchanged(),
   );
   protected readonly planned = computed(() => this.lastDay() > (this.plan()?.today ?? ''));
@@ -83,10 +86,12 @@ export class WithdrawDialogComponent {
       .pipe(
         switchMap(() =>
           this.service
-            .withdrawalPlan(this.target.id, {
-              lastDay: this.lastDay() || undefined,
-              finishToday: this.finishToday(),
-            })
+            .withdrawalPlan(
+              this.target.id,
+              this.noClass()
+                ? { noClass: true }
+                : { lastDay: this.lastDay() || undefined, finishToday: this.finishToday() },
+            )
             .pipe(
               catchError((err: unknown) => {
                 this.asking.set(false);
@@ -100,6 +105,7 @@ export class WithdrawDialogComponent {
       .subscribe(({ data }) => {
         this.plan.set(data);
         this.lastDay.set(data.lastDay);
+        this.noClass.set(data.noClass);
         if (data.scheduled && !this.reason()) this.reason.set(data.scheduled.reason);
         this.asking.set(false);
       });
@@ -124,13 +130,21 @@ export class WithdrawDialogComponent {
     this.ask();
   }
 
+  protected changeNoClass(noClass: boolean): void {
+    this.noClass.set(noClass);
+    const { today, startDay } = this.plan()!;
+    // 選一堂都不上：真正的日期等伺服器回，先不留剛才選的未來日期
+    this.changeDay(noClass ? today : (startDay ?? today));
+  }
+
   protected submit(): void {
     const form = this.form();
     if (!form || !this.canSubmit()) return;
     this.saving.set(true);
     this.saveError.set(null);
     const payload = form.payload();
-    const { lastDay, reason, cancelMeals } = payload;
+    const { reason, cancelMeals } = payload;
+    const lastDay = this.lastDay();
     if (this.planned()) {
       this.send(
         this.service.scheduleWithdrawal(this.target.id, { lastDay, reason, cancelMeals }),
