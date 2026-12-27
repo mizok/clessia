@@ -480,6 +480,58 @@ run('班結束後要處理的名單（#3404）', () => {
       expect(await split()).toEqual({ back: all('停'), gone: all('結') });
     });
 
+    it('上到結束日、之後才延長，他繳清了沒回來：結束日前停課沒補的那堂，延長前後都恰好一邊列', async () => {
+      const { klass, ids } = await january('上完才延長', {
+        end: '2026-01-30',
+        cancelled: ['2026-01-07'],
+      });
+      const kid = await enroll(klass);
+      await bill(kid, { paid: 3000 });
+      await endFinishedClasses(pool!, '2026-01-31', [ctx.orgId]);
+      const who = async () => [
+        ...(await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] }))
+          .filter((s) => s.enrollmentId === kid.id && s.sessionId === ids.get('2026-01-07'))
+          .map(() => '停'),
+        ...((await missed(klass, kid, '2026-02-02')) ?? []).map((d) => `結 ${d}`),
+      ];
+      expect(await who()).toEqual(['停']);
+      await reopen(klass, []);
+      expect(await who()).toEqual(['結 2026-01-07']);
+    });
+
+    /** 調課：這堂搬到 `to`，留原本那天的異動紀錄 */
+    const move = async (id: string, from: string, to: string) => {
+      await q('update sessions set session_date = $2 where id = $1', [id, to]);
+      await q(
+        `insert into schedule_changes (org_id, session_id, operation_source, change_type,
+                                       original_session_date, new_session_date, created_at)
+         values ($1, $2, 'single', 'reschedule', $3, $4, '2026-01-02')`,
+        [ctx.orgId, id, from, to],
+      );
+    };
+
+    it('1/28 調到 2/20、班 2/10 提早收：1 月那張的這堂沒上到，要列', async () => {
+      const { klass, ids } = await january('跨月調課');
+      const kid = await enroll(klass);
+      await bill(kid, { paid: 3000 });
+      await move(ids.get('2026-01-28')!, '2026-01-28', '2026-02-20');
+      await endClass(klass, '2026-02-10', '2026-02-10');
+      expect(await missed(klass, kid, '2026-02-11')).toEqual(['2026-01-28']);
+    });
+
+    it('上到結束日的班，調到結束日以後的課照收：繳清、沒繳都不算沒上到', async () => {
+      const { klass, ids } = await january('調到結束後', { end: '2026-01-30' });
+      const paid = await enroll(klass);
+      const owing = await enroll(klass);
+      await bill(paid, { paid: 3000 });
+      await bill(owing);
+      await move(ids.get('2026-01-28')!, '2026-01-28', '2026-02-03');
+      await endFinishedClasses(pool!, '2026-01-31', [ctx.orgId]);
+      expect(await list(klass, '2026-02-05')).toMatchObject([
+        { enrollmentId: owing.id, needsDecision: false, invoices: [{ missed: [] }] },
+      ]);
+    });
+
     it('班重開、延長，他沒回來：之後照常上的課也列、一直在名單上；回來的人不在', async () => {
       const { klass } = await january('沒回來');
       const back = await enroll(klass);

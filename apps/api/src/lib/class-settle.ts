@@ -105,6 +105,7 @@ interface Candidate {
 
 /**
  * 可能要處理的人。上完也繳清的 `settled_at` 永遠是空的，先在這裡篩掉，不然每次都重算所有結束過的班。
+ * 提早收、或結束日後來改過（重開）的班不能看帳單是哪個月就篩掉：1 月的課可能調到 2 月才被取消。
  */
 async function candidates(
   db: Queryable,
@@ -138,12 +139,10 @@ async function candidates(
             or exists (
               select 1 from public.invoice_items ii
                 join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
-                left join public.billing_periods bp on bp.id = ii.billing_period_id
                where ii.enrollment_id = e.id and ii.type in ('tuition', 'session_pack')
-                 and (r.class_end_date_before is distinct from r.end_date
-                        and ii.type = 'tuition'
-                        and coalesce((ii.period_month + interval '1 month - 1 day')::date, bp.end_date,
-                                     'infinity'::date) > e.effective_to
+                 and (ii.type = 'tuition'
+                        and (r.class_end_date_before is distinct from r.end_date
+                             or c.end_date is distinct from e.effective_to)
                       or (select coalesce(sum(t.amount), 0) from public.invoice_items t
                            where t.invoice_id = i.id)
                          > (select coalesce(sum(case when p.kind = 'refund' then -p.amount else p.amount end), 0)
@@ -158,7 +157,8 @@ const dayOf = (s: PeriodSession) => s.actualDate ?? s.originalDate;
 
 /**
  * 這筆學費收了錢、他沒上到、該在這張名單處理的堂（設計第 1 節）。
- * 收了哪幾堂＝照開帳當時的狀態判要付的；停課沒補而停課清單會列的不算，兩張清單才不會問兩次。
+ * ＝開帳當時要付、現在不用付的。停課沒補而現在還要付的，由停課清單（`cancelled-unmade.ts`）列：
+ * 兩張用同一個 `payableSessions`，才不會問兩次或都不問。
  */
 function missedOf(
   sessions: readonly PeriodSession[],
@@ -173,34 +173,21 @@ function missedOf(
     billedWho(enrollment, item, cover),
     cover.period,
   ).flatMap((s) => (s.payable && s.sessionId ? [original.get(s.sessionId)!] : []));
-  const missed: PeriodSession[] = [];
-  const taken: PeriodSession[] = [];
-  for (const s of charged) {
-    const day = dayOf(s);
-    const until = enrollment.last_day_until;
-    const after = day > end || (day === end && !!until && !!s.startTime && s.startTime >= until);
-    if (s.state === 'class_ended' || after) {
-      missed.push(s);
-      continue;
-    }
-    if (s.state !== 'cancelled') {
-      taken.push(s);
-      continue;
-    }
-    // 結束日以前停課沒補：停課清單（`cancelled-unmade.ts`）用現在的結束日判要不要列，它不列的才歸這裡
-    const [asListed] = payableSessions(
-      [s],
-      {
-        effectiveFrom: enrollment.effective_from,
-        effectiveTo: end,
-        lastDayUntil: until,
-        createdAt: new Date(enrollment.created_at).toISOString(),
-        classEndDate: enrollment.class_end,
-      },
-      cover.period,
-    );
-    if (!asListed?.payable) missed.push(s);
-  }
+  // 現在還要不要付：同一套規則、用他現在的結束日與課現在的狀態
+  const now = payableSessions(
+    charged,
+    {
+      effectiveFrom: enrollment.effective_from,
+      effectiveTo: end,
+      lastDayUntil: enrollment.last_day_until,
+      createdAt: new Date(enrollment.created_at).toISOString(),
+      classEndDate: enrollment.class_end,
+    },
+    cover.period,
+  );
+  const missed = charged.filter((_, i) => !now[i]!.payable);
+  // 要付又停課的在停課清單，不是上到
+  const taken = charged.filter((s, i) => now[i]!.payable && s.state !== 'cancelled');
   return { missed, taken };
 }
 
@@ -282,6 +269,8 @@ async function settleInvoices(
   input: { orgId: string; enrollmentId: string },
   row: Candidate,
   enrollment: EnrollmentRow,
+  /** 同班同期的堂只查一次 */
+  counted: Map<string, readonly PeriodSession[]>,
 ): Promise<ClassSettleInvoice[]> {
   const { orgId, enrollmentId } = input;
   const byInvoice = new Map<string, ItemRow[]>();
@@ -319,14 +308,16 @@ async function settleInvoices(
         uncounted ||= row.early && Date.parse(item.issued) < Date.parse(row.run_at);
         continue;
       }
-      // 整筆都在他結束日以前的不必數堂；停權的要找停權期間的，班重開的要找停課沒補的
       const beyond = cover.range.end > row.end_date;
-      const reopened = enrollment.class_end === null || enrollment.class_end > row.end_date;
-      if (cover.range.end < row.end_date && row.was !== 'suspended' && !reopened) continue;
+      const { start, end } = cover.period;
+      const key = `${row.class_id}|${start}|${end}`;
       const sessions =
+        counted.get(key) ??
         (await periodSessions(db, { orgId, classIds: [row.class_id], period: cover.period })).get(
           row.class_id,
-        ) ?? [];
+        ) ??
+        [];
+      counted.set(key, sessions);
       const found = missedOf(sessions, enrollment, item, cover, row.end_date);
       // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）
       const fresh = (list: readonly PeriodSession[]) =>
@@ -381,11 +372,12 @@ export async function classSettleList(
   const out: ClassSettleRow[] = [];
   // 兩班同時結束的學生，同一份餐只列一次
   const mealSeen = new Set<string>();
+  const counted = new Map<string, readonly PeriodSession[]>();
   for (const row of found) {
     const scope = { orgId, enrollmentId: row.id, today };
     const enrollment = (await readEnrollment(db, orgId, row.id))!;
     const settling = !row.settled && row.end_date < today;
-    const all = settling ? await settleInvoices(db, scope, row, enrollment) : [];
+    const all = settling ? await settleInvoices(db, scope, row, enrollment, counted) : [];
     const unbilled = settling ? await attendedUnbilled(db, scope, row, enrollment) : [];
     const packLeft = packs.get(row.id) ?? null;
     const pending = settling && row.status === 'pending_payment';
