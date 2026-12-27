@@ -15,6 +15,7 @@ import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import billingPeriodsRoute from '../routes/billing-periods';
 import invoicesRoute from '../routes/invoices';
 import { SEED_ADMIN_USER } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * #1693 管理員每日摘要對真 DB：SQL 撈回來的候選，經既有 JS 判準算出的張數，要跟**儀表板兩支真路由**
@@ -110,10 +111,10 @@ run('管理員每日摘要對真 DB（#1693）', () => {
     for (let j = 0; j < 200; j++) {
       const [student, ...enrs] = enrollmentsOf[j % 100]!;
       const invoice = await one(
-        `INSERT INTO invoices (org_id, student_id, due_date) VALUES ($1, $2, $3)`,
+        `INSERT INTO invoices (org_id, campus_id, student_id, due_date) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
         [orgId, student, addDays(today, (j % 10) - 6)],
       );
-      for (const e of j % 11 === 0 ? enrs : enrs.slice(0, 1)) {
+      for (const e of enrs.slice(0, 1)) {
         await q(
           `INSERT INTO invoice_items (invoice_id, type, amount, enrollment_id) VALUES ($1, 'tuition', 1000, $2)`,
           [invoice, e],
@@ -174,7 +175,7 @@ run('管理員每日摘要對真 DB（#1693）', () => {
     );
     // 「近期」開過一張、又作廢了（分校 3 的學生）：作廢的不算開過，「近期」仍然待開
     const voided = await one(
-      `INSERT INTO invoices (org_id, student_id, due_date) VALUES ($1, $2, $3)`,
+      `INSERT INTO invoices (org_id, campus_id, student_id, due_date) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2, $3)`,
       [orgId, enrollmentsOf[3]![0], addDays(today, 30)],
     );
     await q(
@@ -188,7 +189,7 @@ run('管理員每日摘要對真 DB（#1693）', () => {
     // #2888 二讀 S1／S2：「近期」另有一張**手動開**的單（分校 1 的學生）—— 不是期 run 開的，「近期」仍然待開
     // （不分校的 billed_all 與分校清單 billed_campus_ids 兩條路都要認備註）
     const manual = await one(
-      `INSERT INTO invoices (org_id, student_id, due_date, note) VALUES ($1, $2, $3, '補開學費')`,
+      `INSERT INTO invoices (org_id, campus_id, student_id, due_date, note) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, '補開學費')`,
       [orgId, enrollmentsOf[1]![0], addDays(today, 30)],
     );
     await q(
@@ -217,7 +218,7 @@ run('管理員每日摘要對真 DB（#1693）', () => {
     }
     // 期 run 開出的單（備註「〔期名〕帳務作業」）才算跑過 —— 手動開的不算（④）
     const inv = await one(
-      `INSERT INTO invoices (org_id, student_id, due_date, note) VALUES ($1, $2, $3, '〔下一期〕帳務作業')`,
+      `INSERT INTO invoices (org_id, campus_id, student_id, due_date, note) VALUES ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, '〔下一期〕帳務作業')`,
       [orgId, enrollmentsOf[0]![0], addDays(today, 30)],
     );
     await q(

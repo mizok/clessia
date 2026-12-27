@@ -761,13 +761,13 @@ describe('ReportsPage', () => {
 
   describe('明標的模糊桶', () => {
     // 這幾個桶是刻意的：不藏、不合併、不重新命名
-    it('認得跨分校與未分類，一般分校名不是', async () => {
+    it('認得跨課程與未分類，一般名稱不是', async () => {
       reports.revenue.mockReturnValue(
         of(
           response({
             groups: [
               { key: '中山校', ...figures() },
-              { key: '（跨分校）', ...figures() },
+              { key: '（跨課程）', ...figures() },
               { key: '（未分類）', ...figures() },
             ],
           }),
@@ -782,24 +782,6 @@ describe('ReportsPage', () => {
       expect(component['isAmbiguous'](unclassified)).toBe(true);
     });
 
-    // 理由跟著目前的分組走（#3218）：依分校看時，沒有課的帳單已歸到學生報名的分校，剩下的才是（未分類）
-    it('「（未分類）」的理由：依分校寫「學生也沒有報名任何班」，依課程不寫', async () => {
-      reports.revenue.mockReturnValue(
-        of(response({ groups: [{ key: '（未分類）', ...figures() }] })),
-      );
-      const reasonBy = async (by: 'campus' | 'course') => {
-        component['groupBy'].set(by);
-        component['load']();
-        await fixture.whenStable();
-        fixture.detectChanges();
-        return fixture.nativeElement
-          .querySelector('[data-testid="group-reason"]')
-          .textContent.trim() as string;
-      };
-      expect(await reasonBy('campus')).toBe('帳單上沒有任何課，學生也沒有報名任何班。');
-      expect(await reasonBy('course')).not.toContain('學生也沒有報名任何班');
-    });
-
     // #1029：說明不能只放 tooltip（手機 hover 不到）；A6：直接寫在那一列名稱底下，一般列不佔位
     it('模糊桶那一列底下有可見說明；一般列沒有；不再有 tooltip 與獨立說明段', async () => {
       const reasons = () =>
@@ -812,7 +794,6 @@ describe('ReportsPage', () => {
           response({
             groups: [
               { key: '中山校', ...figures() },
-              { key: '（跨分校）', ...figures() },
               { key: '（跨課程）', ...figures() },
               { key: '（未分類）', ...figures() },
             ],
@@ -830,23 +811,22 @@ describe('ReportsPage', () => {
         false,
         true,
         true,
-        true,
       ]);
-      expect(reasons()).toHaveLength(3);
+      expect(reasons()).toHaveLength(2);
       expect(reasons()[0]).toContain('小計才加得回總計');
-      expect(reasons()[2]).toContain('沒有任何課');
+      expect(reasons()[1]).toContain('沒有任何課');
       expect(fixture.nativeElement.querySelector('.reports__groups-note')).toBeNull();
       expect(fixture.nativeElement.querySelector('[data-testid="group-table"] i.pi')).toBeNull();
     });
 
     it('模糊桶照原樣顯示，不改名', async () => {
       reports.revenue.mockReturnValue(
-        of(response({ groups: [{ key: '（跨分校）', ...figures() }] })),
+        of(response({ groups: [{ key: '（跨課程）', ...figures() }] })),
       );
       component['load']();
       await fixture.whenStable();
 
-      expect(component['labelOf'](component['groups']()[0])).toBe('（跨分校）');
+      expect(component['labelOf'](component['groups']()[0])).toBe('（跨課程）');
     });
 
     it('月份分組把鍵轉成人看的樣子', async () => {

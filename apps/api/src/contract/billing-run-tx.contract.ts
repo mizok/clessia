@@ -5,6 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL, studentCampusSql } from '../test-utils/student-campus-sql';
 
 /**
  * **帳務作業每位學生一筆交易**（#1943），對真的本機 Postgres 跑。
@@ -123,8 +124,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     );
     // 3 月、4 月各 3 天餐
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, s.id, m + d, true, true, 65
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${studentCampusSql('$1', 's.id')}, s.id, m + d, true, true, 65
          from students s
          cross join unnest(array[date '2026-03-02', date '2026-04-01']) m
          cross join generate_series(0, 2) d
@@ -252,8 +253,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
       [ctx.orgId],
     );
     const [held] = await q<{ id: string }>(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-05-01', '2026-05-15', $3) returning id`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-05-01', '2026-05-15', $3) returning id`,
       [ctx.orgId, target!.student_id, ctx.userId],
     );
     const other = await pool!.connect();
@@ -298,13 +299,13 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
       [ctx.orgId],
     );
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, $2, date '2026-06-02' + d, true, true, 65 from generate_series(0, 2) d`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${STUDENT_CAMPUS_SQL}, $2, date '2026-06-02' + d, true, true, 65 from generate_series(0, 2) d`,
       [ctx.orgId, target!.student_id],
     );
     const [held] = await q<{ id: string }>(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-06-01', '2026-06-15', $3) returning id`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-06-01', '2026-06-15', $3) returning id`,
       [ctx.orgId, target!.student_id, ctx.userId],
     );
     const other = await pool!.connect();
@@ -360,8 +361,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     );
     const student = target!.student_id;
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, $2, d::date, true, true, 65
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${STUDENT_CAMPUS_SQL}, $2, d::date, true, true, 65
          from unnest($3::text[]) d`,
       [ctx.orgId, student, ['2026-07-23', '2026-07-24', '2026-07-28', '2026-08-05', '2026-08-06']],
     );
@@ -405,8 +406,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
 
       // 過了月底再開 8 月：剩一天的只寫那天；9 月的餐不進 8 月
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-         values ($1, $2, '2026-09-01', true, true, 65)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-09-01', true, true, 65)`,
         [ctx.orgId, student],
       );
       vi.setSystemTime(new Date('2026-09-02T04:00:00Z'));
@@ -428,8 +429,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     );
     const student = target!.student_id;
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, $2, d::date, true, true, 65 from unnest($3::text[]) d`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${STUDENT_CAMPUS_SQL}, $2, d::date, true, true, 65 from unnest($3::text[]) d`,
       [ctx.orgId, student, ['2026-10-20', '2026-10-28', '2026-10-30']],
     );
     const invoices = (month: string) =>
