@@ -776,9 +776,11 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       const now = await addSession(today, 'scheduled', '00:00', '23:59');
       await markOn(now, 'absent');
       const absent = async () =>
-        (await get<{ absent: Array<{ studentId: string }> }>('/api/workbench/today')).absent.map(
-          (a) => a.studentId,
-        );
+        (
+          await get<{ absent: Array<{ studentId: string }> }>(
+            `/api/workbench/today?campusId=${fx.campus}`,
+          )
+        ).absent.map((a) => a.studentId);
       expect(await absent()).toEqual([fx.kid]);
       await to('suspended', today);
       expect(await absent()).toEqual([]);
