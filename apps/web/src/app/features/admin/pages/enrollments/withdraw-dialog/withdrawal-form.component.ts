@@ -72,7 +72,7 @@ export class WithdrawalFormComponent {
   protected readonly dayHint = computed(() => {
     const { today, upcoming, startDay } = this.plan();
     if (this.noClass() && startDay) {
-      return `${startDay === today ? '今天' : shortDate(startDay)} 才開始上課，還沒上過。`;
+      return `${startDay === today ? '今天' : `${shortDate(startDay)} `}才開始上課，還沒上過。`;
     }
     if (this.planned()) {
       const next = new Date(Date.parse(this.lastDay()) + 86_400_000).toISOString().slice(0, 10);

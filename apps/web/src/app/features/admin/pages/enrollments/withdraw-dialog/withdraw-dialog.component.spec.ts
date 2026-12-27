@@ -398,6 +398,11 @@ describe('WithdrawDialogComponent（#3300）', () => {
       expect(sent).not.toHaveProperty('lastDay');
     });
 
+    it('今天才開始的寫「今天」，不寫日期', async () => {
+      await open({ ...NOT_STARTED, startDay: PLAN.today, minDay: PLAN.today });
+      expect(text()).toContain('今天才開始上課，還沒上過。');
+    });
+
     it('改選上到某一天：從開始日問起、出現日期欄；改回來再問一次一堂都不上', async () => {
       await open(NOT_STARTED);
       plan.mockReturnValueOnce(
