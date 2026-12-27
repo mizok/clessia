@@ -744,9 +744,9 @@ describe('ClassDetailPage', () => {
         .mockReturnValue({ onClose: of({ choice: 'keep' }) } as never);
       enrollmentsServiceMock.delete.mockReset().mockReturnValue(NEVER as never);
       const meals = [
-        { date: '2026-12-26', unitPrice: 80, today: true, invoiceId: null },
-        { date: '2027-01-05', unitPrice: 80, today: false, invoiceId: null },
-        { date: '2027-01-07', unitPrice: 90, today: false, invoiceId: 'i1' },
+        { date: '2026-12-26', unitPrice: 80, today: true, invoiceId: null, campusNames: [] },
+        { date: '2027-01-05', unitPrice: 80, today: false, invoiceId: null, campusNames: [] },
+        { date: '2027-01-07', unitPrice: 90, today: false, invoiceId: 'i1', campusNames: [] },
       ];
       enrollmentsServiceMock.removal.mockReturnValueOnce(
         of({ data: { blocked: null, invoices: [], lastClassWithCard: false, meals } }) as never,

@@ -1539,8 +1539,7 @@ describe('POST /api/enrollments/batch route integration', () => {
           classId: 'class-1',
           effectiveFrom: wrongEffectiveFrom,
           effectiveTo: null,
-          status: 'active',
-          statusChangedAt: null,
+          pauses: [],
         },
       ];
       const enrollmentWithCorrectDate = [
@@ -1548,8 +1547,7 @@ describe('POST /api/enrollments/batch route integration', () => {
           classId: 'class-1',
           effectiveFrom: correctEffectiveFrom,
           effectiveTo: null,
-          status: 'active',
-          statusChangedAt: null,
+          pauses: [],
         },
       ];
 

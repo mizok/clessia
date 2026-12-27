@@ -21,8 +21,7 @@ const base: StudentDayInput = {
       campusName: null,
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
-      status: 'active',
-      statusChangedAt: null,
+      pauses: [],
     },
     {
       classId: 'eng',
@@ -31,8 +30,7 @@ const base: StudentDayInput = {
       campusName: null,
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
-      status: 'active',
-      statusChangedAt: null,
+      pauses: [],
     },
   ],
   sessions: [
@@ -86,8 +84,7 @@ describe('buildStudentDay', () => {
           campusName: null,
           effectiveFrom: '2026-10-02',
           effectiveTo: null,
-          status: 'active',
-          statusChangedAt: null,
+          pauses: [],
         },
         {
           classId: 'eng',
@@ -96,8 +93,7 @@ describe('buildStudentDay', () => {
           campusName: null,
           effectiveFrom: '2026-09-01',
           effectiveTo: '2026-09-30',
-          status: 'active',
-          statusChangedAt: null,
+          pauses: [],
         },
       ],
     });
@@ -159,9 +155,27 @@ describe('buildStudentDay', () => {
       const day = buildStudentDay({
         ...noClassToday,
         upcoming: [
-          { classId: 'eng', date: '2026-10-02', startTime: '16:00:00', status: 'cancelled' },
-          { classId: 'math', date: '2026-10-03', startTime: '14:00:00', status: 'scheduled' },
-          { classId: 'eng', date: '2026-10-04', startTime: '16:00:00', status: 'scheduled' },
+          {
+            classId: 'eng',
+            date: '2026-10-02',
+            startTime: '16:00:00',
+            endTime: null,
+            status: 'cancelled',
+          },
+          {
+            classId: 'math',
+            date: '2026-10-03',
+            startTime: '14:00:00',
+            endTime: null,
+            status: 'scheduled',
+          },
+          {
+            classId: 'eng',
+            date: '2026-10-04',
+            startTime: '16:00:00',
+            endTime: null,
+            status: 'scheduled',
+          },
         ],
       });
 
@@ -183,12 +197,17 @@ describe('buildStudentDay', () => {
             campusName: null,
             effectiveFrom: '2026-09-01',
             effectiveTo: '2026-10-02',
-            status: 'active',
-            statusChangedAt: null,
+            pauses: [],
           },
         ],
         upcoming: [
-          { classId: 'math', date: '2026-10-03', startTime: '14:00:00', status: 'scheduled' },
+          {
+            classId: 'math',
+            date: '2026-10-03',
+            startTime: '14:00:00',
+            endTime: null,
+            status: 'scheduled',
+          },
         ],
       });
 
@@ -199,7 +218,13 @@ describe('buildStudentDay', () => {
       const day = buildStudentDay({
         ...base,
         upcoming: [
-          { classId: 'math', date: '2026-10-03', startTime: '14:00:00', status: 'scheduled' },
+          {
+            classId: 'math',
+            date: '2026-10-03',
+            startTime: '14:00:00',
+            endTime: null,
+            status: 'scheduled',
+          },
         ],
       });
 

@@ -101,6 +101,9 @@ export type AttendanceState =
   | 'no_data'
   | 'unconfirmed'
   | 'on_leave'
+  /** 停權期間、繳費前（#3402）：不算該到、不算沒到 */
+  | 'suspended'
+  | 'unpaid'
   | 'cancelled'
   | 'future';
 
