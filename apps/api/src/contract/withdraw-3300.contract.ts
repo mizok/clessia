@@ -303,6 +303,7 @@ run('退班結算（#3300）', () => {
       'staff',
       'students',
       'classes',
+      'fee_templates',
       'billing_periods',
       'billing_calendars',
       'courses',
@@ -666,6 +667,14 @@ run('退班結算（#3300）', () => {
     });
     expect(recharged.status).toBe(200);
     expect((await invoiceOf(id)).total).toBe(2999);
+    // 記了堂的不能再整筆補收（不然同一筆補兩次）
+    const whole = await send(`/api/invoices/${id}/recharges`, 'POST', {
+      actionId: action!.id,
+      note: '整筆補',
+    });
+    expect(whole.status).toBe(409);
+    expect(await whole.json()).toMatchObject({ code: 'HAS_SESSIONS' });
+    expect((await invoiceOf(id)).total).toBe(2999);
     expect(
       await q(
         `select status::text, effective_to::text, last_day_until, status_reason from enrollments where id = $1`,
@@ -861,6 +870,156 @@ run('退班結算（#3300）', () => {
     }
   });
 
+  it('還沒開帳：只有停課的堂不列（按天也一樣）；已經開過帳的月不列', async () => {
+    const first = `${day.slice(0, 7)}-01`;
+    const e = await enroll(fx.math, first, 'active', 'monthly');
+    const look = async () => (await quote(e, `?lastDay=${day}`)).data;
+    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    try {
+      const s = await mark(fx.math, first, 'present');
+      await q("update sessions set status = 'cancelled' where id = $1", [s]);
+      expect((await look()).unbilled).toEqual([]);
+      await q("update sessions set status = 'scheduled' where id = $1", [s]);
+      expect((await look()).unbilled).toMatchObject([{ periodMonth: first }]);
+      const id = await bill([['tuition', 3000, e]]);
+      await q('update invoice_items set period_month = $2 where invoice_id = $1', [id, first]);
+      const data = await look();
+      expect(data.unbilled).toEqual([]);
+      expect(data.invoices.map((i: any) => i.id)).toEqual([id]);
+    } finally {
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    }
+  });
+
+  it('期繳還沒開帳的那期：列出期名，財務填多少就開在那一期', async () => {
+    const [cal] = await q<{ id: string }>('select id from billing_calendars where org_id = $1', [
+      ctx.orgId,
+    ]);
+    const tpl = await one(
+      `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id) values ($1, '期繳', 'period', 3000, $2)`,
+      [ctx.orgId, cal!.id],
+    );
+    const e = await term();
+    await q('update enrollments set fee_template_id = $2 where id = $1', [e, tpl]);
+    expect((await quote(e, `?lastDay=${ago(10)}`)).data.unbilled).toMatchObject([
+      { periodMonth: null, billingPeriodId: period, periodName: '這一期' },
+    ]);
+    expect(
+      await withdraw(e, {
+        lastDay: ago(10),
+        keepNote: '家長要求',
+        unbilled: [{ periodMonth: null, billingPeriodId: period, amount: 1500 }],
+      }),
+    ).toMatchObject({ status: 200, data: { due: 1500 } });
+    expect(
+      await q(
+        `select ii.amount::int as amount, ii.billing_period_id, ii.note
+           from invoice_items ii join invoices i on i.id = ii.invoice_id
+          where i.org_id = $1 and ii.type = 'tuition'`,
+        [ctx.orgId],
+      ),
+    ).toEqual([{ amount: 1500, billing_period_id: period, note: '退班：math 這一期' }]);
+  });
+
+  it('最後上課日之後有一堂停課：少收不記到那堂', async () => {
+    const e = await term();
+    const off = await mark(fx.math, ago(3), 'absent');
+    await q("update sessions set status = 'cancelled' where id = $1", [off]);
+    const id = await termBill(e, 4000);
+    expect((await quote(e, `?lastDay=${ago(10)}`)).data.invoices).toMatchObject([
+      { id, laterSessions: 2 },
+    ]);
+    expect(await settle(e, { lastDay: ago(10) }, { [id]: 2000 })).toMatchObject({ status: 200 });
+    const ws = await q<{ session_id: string }>(
+      'select session_id from session_waivers where enrollment_id = $1',
+      [e],
+    );
+    expect(ws).toHaveLength(2);
+    expect(ws.map((w) => w.session_id)).not.toContain(off);
+  });
+
+  it('課都上過、沒得少收的那張：硬送少收擋 400，什麼都沒寫', async () => {
+    const e = await enroll(fx.math, ago(60), 'active');
+    await mark(fx.math, ago(20), 'present');
+    await mark(fx.math, ago(10), 'present');
+    const id = await termBill(e, 4000);
+    expect((await quote(e, `?lastDay=${ago(5)}`)).data.invoices).toMatchObject([
+      { id, laterSessions: 0, usage: { used: 2, total: 2 } },
+    ]);
+    expect(
+      await withdraw(e, {
+        lastDay: ago(5),
+        keepNote: '家長要求',
+        invoices: [{ id, waive: 100, total: 4000, netPaid: 0 }],
+      }),
+    ).toMatchObject({ status: 400, error: 'amount-invalid' });
+    expect(await statusOf('enrollments', e)).toBe('active');
+    expect((await invoiceOf(id)).total).toBe(4000);
+  });
+
+  it('整筆補收：拿一般退費的 id 找不到（404）；帳單作廢後不能補（409）', async () => {
+    const e = await term();
+    const id = await bill([['session_pack', 3000, e]]);
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id)
+       values ($1, $2, 6, $3, $4)`,
+      [ctx.orgId, e, ago(30), (await itemsOf(id))[0]!.id],
+    );
+    expect(await settle(e, { lastDay: day }, { [id]: 1000 })).toMatchObject({ status: 200 });
+    const action = await settleAction(id);
+    expect((await refundOptions(id, e)).actions.find((a: any) => a.id === action)).toMatchObject({
+      rechargeable: 1000,
+    });
+    const plain = await send(`/api/invoices/${id}/refunds`, 'POST', {
+      reason: 'sessions',
+      enrollmentId: e,
+      amount: 100,
+      method: 'cash',
+      note: '少收一點',
+      expected: { total: 2000, netPaid: 0 },
+    });
+    expect(plain.status).toBe(201);
+    const { actionId: other } = (await plain.json()) as { actionId: string };
+    const recharge = (actionId: string) =>
+      send(`/api/invoices/${id}/recharges`, 'POST', { actionId, note: '算錯了' });
+    expect((await recharge(other)).status).toBe(404);
+    await q("update invoices set voided_at = now(), void_reason = '契約：作廢' where id = $1", [
+      id,
+    ]);
+    const voided = await recharge(action);
+    expect(voided.status).toBe(409);
+    expect(await voided.json()).toMatchObject({ code: 'VOIDED' });
+  });
+
+  it('堂數制還有剩堂：在讀、或已退班沒收回的，只填金額都擋（要填退幾堂）', async () => {
+    const e = await term();
+    const id = await bill([['session_pack', 3000, e]]);
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id)
+       values ($1, $2, 6, $3, $4)`,
+      [ctx.orgId, e, ago(30), (await itemsOf(id))[0]!.id],
+    );
+    const amountOnly = () =>
+      send(`/api/invoices/${id}/refunds`, 'POST', {
+        reason: 'sessions',
+        enrollmentId: e,
+        amount: 100,
+        method: 'cash',
+        note: '只填金額',
+        expected: { total: 3000, netPaid: 0 },
+      });
+    for (const when of ['在讀', '已退班']) {
+      if (when === '已退班') {
+        expect(await settle(e, { lastDay: day })).toMatchObject({ status: 200 });
+        expect((await refundOptions(id, e)).packRemaining).toBeGreaterThan(0);
+      }
+      const res = await amountOnly();
+      expect(res.status, when).toBe(400);
+      expect(await res.json()).toMatchObject({ error: '堂數制要填退幾堂' });
+    }
+    expect((await invoiceOf(id)).total).toBe(3000);
+  });
+
   it('還沒開帳、那個月一堂課都沒有：不列', async () => {
     const first = `${day.slice(0, 7)}-01`;
     const e = await enroll(fx.math, first, 'active', 'monthly');
@@ -910,6 +1069,10 @@ run('退班結算（#3300）', () => {
       );
       const id = await termBill(a, 4000, [['tuition', 1200, b]]);
       await pay(id, 4000);
+      const report = await one(
+        `insert into payment_reports (org_id, invoice_id, student_id, last5, amount) values ($1, $2, $3, '12345', 1200)`,
+        [ctx.orgId, id, fx.student],
+      );
       expect(await settle(a, { lastDay: ago(10) }, { [id]: 1200 })).toMatchObject({
         status: 200,
         data: { due: 0, refund: 0 },
@@ -918,6 +1081,14 @@ run('退班結算（#3300）', () => {
       expect(await statusOf('enrollments', b)).toBe('active');
       expect(await statusOf('enrollment_requests', rb)).toBe('completed');
       await vi.waitFor(async () => expect(await completedNotes(rb)).toHaveLength(1));
+      // 待對帳的轉帳回報：不用再收了所以結案（confirmed），但錢沒進來，不發「確認收到」
+      expect(await statusOf('payment_reports', report)).toBe('confirmed');
+      expect(
+        await q(`select 1 from notifications where org_id = $1 and dedupe_key = $2`, [
+          ctx.orgId,
+          `payment_confirmed:${report}`,
+        ]),
+      ).toEqual([]);
     });
   });
 

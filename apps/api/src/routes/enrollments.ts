@@ -1519,7 +1519,7 @@ app.openapi(
                 .array(
                   z.object({
                     id: DbUuidSchema,
-                    // 上限同 parent-requests 的金額欄（超過 int4 會在寫入時 500）
+                    // 上限同 parent-requests 的金額欄
                     waive: z.number().int().positive().max(1_000_000).nullable(),
                     total: z.number().int(),
                     netPaid: z.number().int(),

@@ -507,6 +507,20 @@ describe('RefundDialogComponent（#3434）', () => {
     });
   });
 
+  it('堂數制已退班但還有剩堂（#3477）：照樣問退幾堂，不出「直接填金額」', async () => {
+    const m = await mount(
+      options({
+        ended: 'withdrawn',
+        enrollments: [{ id: 'e1', studentName: '小明', className: '國二數學', pack: true }],
+        sessions: [],
+        packRemaining: 2,
+      }),
+    );
+    await m.pick('為什麼退', '退一部分學費');
+    expect(m.el.querySelector('#refund-pack')).not.toBeNull();
+    expect(m.el.querySelector('[data-testid="refund-pack-amount-only"]')).toBeNull();
+  });
+
   it('二讀 2：重開搬過來、錢記在作廢舊單上的退費：撤回只剩「給了」、先選好，寫原因就能撤', async () => {
     const m = await mount(
       options({

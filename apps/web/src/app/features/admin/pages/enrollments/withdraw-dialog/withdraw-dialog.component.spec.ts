@@ -130,6 +130,32 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(close).toHaveBeenCalledWith({ kind: 'withdrawn', due: 1500, refund: 0 });
   });
 
+  it('帳單一打開兩個選項都沒選（不預選）；原因都寫了也要選了才能送（擁有者 12-27）', async () => {
+    await open({ invoices: [BILL] });
+    const options = [...el().querySelectorAll<HTMLInputElement>('[role="radiogroup"] input')];
+    expect(options).toHaveLength(2);
+    expect(options.some((o) => o.checked)).toBe(false);
+    expect(el().querySelector<HTMLInputElement>('[data-testid="waive-i1"]')).toBeNull();
+    await fill('#withdraw-reason', '搬家');
+    await fill('#withdraw-keep-note', '家長說照收');
+    expect(submit().disabled).toBe(true);
+    radio('全部照收').click();
+    await settle();
+    expect(submit().disabled).toBe(false);
+  });
+
+  it('同一張還有別班的錢：送出的應繳含別班的（跟伺服器比的是整張）', async () => {
+    await open({ invoices: [{ ...BILL, othersAmount: 1200, netPaid: 1000 }] });
+    await fill('#withdraw-reason', '搬家');
+    radio('全部照收').click();
+    await settle();
+    await fill('#withdraw-keep-note', '家長說照收');
+    submit().click();
+    expect(withdraw.mock.calls[0]![1]).toMatchObject({
+      invoices: [{ id: 'i1', waive: null, total: 5200, netPaid: 1000 }],
+    });
+  });
+
   it('少收的金額：整數、不超過這班剩下的學費、不少於之後的堂數；不對就寫原因、不能送', async () => {
     await open({ invoices: [BILL] });
     await fill('#withdraw-reason', '搬家');
