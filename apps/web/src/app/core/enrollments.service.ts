@@ -194,6 +194,8 @@ export interface EnrollmentQueryParams extends EnrollmentFilterParams {
   hasInvoice?: boolean;
   /** 只留結束日還沒過的（#3311，結束當天還算）：班級名單用；報名到期不改 status */
   current?: boolean;
+  /** 配 `status`：跟著班結束的照結束前的狀態算（#3476），「還沒開單」用 */
+  includeEnded?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -378,6 +380,7 @@ export class EnrollmentsService {
     // 寫成 `if (params.hasInvoice)` 會把它靜靜地漏掉，然後撈回全部報名
     if (params.hasInvoice !== undefined) query.set('hasInvoice', String(params.hasInvoice));
     if (params.current) query.set('current', 'true');
+    if (params.includeEnded) query.set('includeEnded', 'true');
     if (params.page) query.set('page', String(params.page));
     if (params.pageSize) query.set('pageSize', String(params.pageSize));
     return this.http.get<EnrollmentListResponse>(`${this.base}?${query}`);

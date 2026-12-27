@@ -1,3 +1,4 @@
+import { statusBeforeClassEnd, WITH_CLASS_EMBED } from '../../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
@@ -236,14 +237,18 @@ async function readCampuses(childDb: ChildDb, childId: string) {
   const [enrollments, campuses, org] = await Promise.all([
     childDb
       .from('enrollments', 'student_id')
-      .pluck('id, status, classes(campus_id)', 'id', childId),
+      .pluck(`id, status, classes(campus_id), ${WITH_CLASS_EMBED}`, 'id', childId),
     // 一個機構幾間而已，整批撈來對
     childDb.orgRef('campuses').select('id, name, payment_info, phone, business_hours'),
     childDb.orgPaymentInfo(),
   ]);
   const enrolledIds = new Set(
     enrollments.rows
-      .filter((r) => ENROLLED_STATUSES.has(r['status'] as string))
+      // 跟著班結束的照結束前的狀態算：帳還沒繳清，要找得到分校電話（#3476）
+      .filter((r) => {
+        const row = r as unknown as Parameters<typeof statusBeforeClassEnd>[0];
+        return ENROLLED_STATUSES.has(statusBeforeClassEnd(row) ?? row.status);
+      })
       .map((r) => (r['classes'] as { campus_id?: string } | null)?.campus_id),
   );
   const all = (campuses.data ?? []) as unknown as CampusRow[];

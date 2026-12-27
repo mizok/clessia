@@ -75,7 +75,18 @@ function tableFake(fail: (table: string, ops: string[]) => boolean) {
     from(table: string) {
       const ops: string[] = [];
       const query: Record<string, unknown> = {};
-      for (const method of ['select', 'eq', 'is', 'in', 'gte', 'lte', 'neq', 'order', 'range']) {
+      for (const method of [
+        'select',
+        'eq',
+        'or',
+        'is',
+        'in',
+        'gte',
+        'lte',
+        'neq',
+        'order',
+        'range',
+      ]) {
         query[method] = () => {
           ops.push(method);
           return query;
@@ -304,7 +315,18 @@ describe('repair 的比例防呆（#1934）：對不上的太多就不修', () =
       from(table: string) {
         const ops: string[] = [];
         const query: Record<string, unknown> = {};
-        for (const method of ['select', 'eq', 'is', 'in', 'gte', 'lte', 'neq', 'order', 'range']) {
+        for (const method of [
+          'select',
+          'eq',
+          'or',
+          'is',
+          'in',
+          'gte',
+          'lte',
+          'neq',
+          'order',
+          'range',
+        ]) {
           query[method] = () => {
             ops.push(method);
             return query;

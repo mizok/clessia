@@ -75,6 +75,7 @@ import {
   CLASS_INACTIVE_ERROR,
   classEndedError,
   currentEnrollmentOr,
+  orEndedWithClass,
   statusBeforeClassEnd,
   WITH_CLASS_EMBED,
 } from '../lib/session-roster';
@@ -572,6 +573,11 @@ app.openapi(
           .enum(['true', 'false'])
           .optional()
           .transform((value) => value === 'true'),
+        /** 配 `status`：跟著班結束的照結束前的狀態算（#3476）。「還沒開單」用，班結束了學費還是要開 */
+        includeEnded: z
+          .enum(['true', 'false'])
+          .optional()
+          .transform((value) => value === 'true'),
         page: z.coerce.number().int().min(1).default(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).default(20).optional(),
       }),
@@ -601,6 +607,7 @@ app.openapi(
       sort,
       hasInvoice,
       current,
+      includeEnded,
       page = 1,
       pageSize = 20,
     } = c.req.valid('query');
@@ -635,9 +642,12 @@ app.openapi(
       classId,
       studentId,
       studentName,
-      status,
+      status: includeEnded ? undefined : status,
       feeTemplateId,
     });
+    if (includeEnded && status) {
+      query = query.eq('enrollment_end_snapshots.status', status).or(orEndedWithClass(status));
+    }
 
     // `true` 的過濾由 select 裡的 `!inner` 完成；`false` 要再下這一條
     // 兩個方向都先把作廢單的明細篩掉（#898）—— 作廢 = 收費項回到未開帳

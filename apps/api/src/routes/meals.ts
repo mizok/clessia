@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
 import { mealDateTooFarError } from '../lib/date-limits';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -328,10 +329,12 @@ app.openapi(
       let query = supabase
         .from('enrollments')
         .select(
-          'id, student_id, students(name, meal_default), classes!inner(name, campus_id, sessions!inner(session_date))',
+          `id, student_id, students(name, meal_default), classes!inner(name, campus_id, sessions!inner(session_date)), ${WITH_CLASS_EMBED}`,
         )
         .eq('org_id', orgId)
-        .eq('status', 'active')
+        // 跟著班結束的照在籍算：最後一天的餐，隔天還要能補改（#3476）
+        .eq('enrollment_end_snapshots.status', 'active')
+        .or(orEndedWithClass('active'))
         .eq('classes.sessions.session_date', from);
       if (campusIds) query = query.in('classes.campus_id', campusIds);
       return query.order('id').range(rangeFrom, rangeTo);
@@ -593,10 +596,11 @@ app.openapi(
         let query = supabase
           .from('enrollments')
           .select(
-            'id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time))',
+            `id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time)), ${WITH_CLASS_EMBED}`,
           )
           .eq('org_id', orgId)
-          .eq('status', 'active')
+          .eq('enrollment_end_snapshots.status', 'active')
+          .or(orEndedWithClass('active'))
           .eq('classes.sessions.session_date', date);
         if (campusIds) query = query.in('classes.campus_id', campusIds);
         return query.order('id').range(from, to);

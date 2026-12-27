@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { CANDIDATES_SQL, LOOKBACK_DAYS } from '../lib/application-reminders';
 import { createChildDb } from '../lib/child-db';
 import { endFinishedClasses } from '../lib/class-auto-end';
 import { applyClassEnd } from '../lib/class-end';
@@ -180,6 +181,7 @@ run('正常上到結束日自動結束（#3476）', () => {
     );
     for (const table of [
       'renewal_requests',
+      'trial_requests',
       'notifications',
       'payment_records',
       'invoices',
@@ -722,7 +724,7 @@ run('正常上到結束日自動結束（#3476）', () => {
     expect(await all()).toEqual(before);
   });
 
-  it('家長續課頁：兩期之間，排程前後看到的一樣、異動申請照送；自己提早結束的前後都不列', async () => {
+  it('家長續課頁：兩期之間，排程前後看到的一樣、異動申請照送；自己提早結束的、停權的前後都不列', async () => {
     const cal = await one("insert into billing_calendars (org_id, name) values ($1, '續課')", [
       ctx.orgId,
     ]);
@@ -736,6 +738,7 @@ run('正常上到結束日自動結束（#3476）', () => {
     await q('update classes set next_class_id = $2 where id = $1', [klass, next]);
     const stays = await enroll(klass, 'active');
     const early = await enroll(klass, 'active', { to: day(-5) });
+    const paused = await enroll(klass, 'suspended', { changed: day(-10) });
     await q("update enrollments set billing_mode = 'period' where class_id = $1", [klass]);
 
     const seen = async (id: string) => {
@@ -758,15 +761,24 @@ run('正常上到結束日自動結束（#3476）', () => {
         ctx.children = null;
       }
     };
-    const before = [await seen(stays), await seen(early)];
+    const before = [await seen(stays), await seen(early), await seen(paused)];
     expect(before[0]).toMatchObject({
       items: [{ currentClassName: '這一班', nextClassName: '下一班', upgraded: true }],
       sent: 201,
     });
     expect(before[1]).toMatchObject({ items: [] });
+    expect(before[2]).toEqual({ items: [], sent: 404 });
     await auto(now);
     expect(await state(stays)).toMatchObject({ status: 'withdrawal' });
-    expect([await seen(stays), await seen(early)]).toEqual(before);
+    expect(await state(paused)).toMatchObject({ status: 'withdrawal', was: 'suspended' });
+    expect([await seen(stays), await seen(early), await seen(paused)]).toEqual(before);
+
+    // 沒有下一班的：班收掉以後不會續原班（#3470 那半管還沒收的）
+    const alone = await newClass('沒有下一班', day(-1));
+    const last = await enroll(alone, 'active');
+    await q("update enrollments set billing_mode = 'period' where class_id = $1", [alone]);
+    await auto(now);
+    expect((await seen(last)).items).toEqual([]);
   });
 
   it('聯絡簿還沒寫：最後一堂沒寫的，排程後照樣在名單、每日人數與提醒裡', async () => {
@@ -797,6 +809,151 @@ run('正常上到結束日自動結束（#3476）', () => {
     };
     const before = await look();
     expect(before).toEqual([[await studentOf(stays)], [1], 'NO_TEACHER']);
+    await auto(now);
+    expect(await look()).toEqual(before);
+  });
+
+  it('帳單頁「還沒開單」：從沒開過單的，排程前後都在；開過的、自己退班的、停權跟著結束的不在', async () => {
+    const klass = await newClass('還沒開單班', day(-1));
+    const never = await enroll(klass, 'active');
+    const billed = await enroll(klass, 'active');
+    const suspended = await enroll(klass, 'suspended', { changed: day(-10) });
+    await enroll(klass, 'withdrawal', { to: day(-20), changed: day(-20) });
+    const inv = await one(
+      'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+      [ctx.orgId, fx.campus, await studentOf(billed)],
+    );
+    await one(
+      "insert into invoice_items (invoice_id, enrollment_id, type, amount) values ($1, $2, 'tuition', 3000)",
+      [inv, billed],
+    );
+    const look = async () => {
+      const res = await call(
+        `/api/enrollments?classId=${klass}&hasInvoice=false&status=active&includeEnded=true`,
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return [
+        (res.body['data'] as { id: string }[]).map((r) => r.id),
+        (res.body['meta'] as { total: number }).total,
+      ];
+    };
+    const before = await look();
+    expect(before).toEqual([[never], 1]);
+    await auto(now);
+    expect(await state(suspended)).toMatchObject({ status: 'withdrawal', was: 'suspended' });
+    expect(await look()).toEqual(before);
+    // 沒說要含的照舊只給在籍
+    const plain = await call(`/api/enrollments?classId=${klass}&hasInvoice=false&status=active`);
+    expect(plain.body['data']).toEqual([]);
+  });
+
+  it('開帳後「沒設計費方式」的檢查：排程前後都報', async () => {
+    const klass = await newClass('沒設計費班', day(-1));
+    const kids = [await enroll(klass, 'active'), await enroll(klass, 'suspended')];
+    await q('update enrollments set billing_mode = null where class_id = $1', [klass]);
+    const look = async () => {
+      const res = await call('/api/billing-runs/anomalies');
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const found = res.body['enrollmentsWithoutBillingMode'] as { id: string }[];
+      return kids.map((id) => found.some((f) => f.id === id));
+    };
+    expect(await look()).toEqual([true, false]);
+    await auto(now);
+    expect(await look()).toEqual([true, false]);
+  });
+
+  it('訂餐：隔天補改最後一天的餐，候選名單照舊，不選分校也存得進去', async () => {
+    const klass = await newClass('訂餐班', day(-1));
+    await q(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '18:00', '19:00', 'completed', 'unassigned')`,
+      [ctx.orgId, klass, day(-1)],
+    );
+    const kid = await studentOf(await enroll(klass, 'active'));
+    const suspended = await studentOf(await enroll(klass, 'suspended', { changed: day(-10) }));
+    const look = async () => {
+      const list = await call(`/api/meals?date=${day(-1)}`);
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      const saved = await call('/api/meals/batch', {
+        date: day(-1),
+        rows: [{ studentId: kid, ordered: true, unitPrice: 80 }],
+      });
+      await q('delete from meal_records where student_id = $1', [kid]);
+      const ids = (list.body['data'] as { studentId: string }[]).map((r) => r.studentId);
+      return [ids.includes(kid), ids.includes(suspended), saved.status, saved.body['code']];
+    };
+    const before = await look();
+    expect(before).toEqual([true, false, 200, undefined]);
+    await auto(now);
+    expect(await look()).toEqual(before);
+  });
+
+  it('家長帳單頁：分校電話排程前後一樣；自己退班的沒有', async () => {
+    await q("update campuses set phone = '02-2345-6789' where id = $1", [fx.campus]);
+    const klass = await newClass('電話班', day(-1));
+    const kids = [
+      await studentOf(await enroll(klass, 'active')),
+      await studentOf(await enroll(klass, 'withdrawal', { to: day(-20), changed: day(-20) })),
+    ];
+    const look = async () => {
+      ctx.role = 'parent';
+      ctx.children = kids;
+      try {
+        const out: unknown[] = [];
+        for (const childId of kids) {
+          const res = await call(`/api/me/billing?childId=${childId}`);
+          expect(res.status, JSON.stringify(res.body)).toBe(200);
+          const { contacts } = res.body['meta'] as { contacts: { phone: string }[] };
+          out.push(contacts.map((x) => x.phone));
+        }
+        return out;
+      } finally {
+        ctx.role = 'admin';
+        ctx.children = null;
+      }
+    };
+    const before = await look();
+    expect(before).toEqual([['02-2345-6789'], []]);
+    await auto(now);
+    expect(await look()).toEqual(before);
+  });
+
+  it('試聽後沒報名的提醒：報了名、班已經結束的不提醒；報了又自己退班的照舊提醒', async () => {
+    await q(
+      'update organizations set application_review_days = 0, trial_followup_days = 2 where id = $1',
+      [ctx.orgId],
+    );
+    const klass = await newClass('試聽後報名班', day(-1));
+    const stays = await enroll(klass, 'active');
+    const left = await enroll(klass, 'withdrawal', { to: day(-5), changed: day(-5) });
+    const session = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '18:00', '19:00', 'completed', 'unassigned')`,
+      [ctx.orgId, klass, day(-10)],
+    );
+    const trials: string[] = [];
+    for (const e of [stays, left]) {
+      const trial = await one(
+        `insert into trial_requests (org_id, student_id, course_id, class_id, requested_by, status)
+         values ($1, $2, $3, $4, $5, 'completed')`,
+        [ctx.orgId, await studentOf(e), fx.course, klass, ctx.userId],
+      );
+      await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+        trial,
+        session,
+      ]);
+      trials.push(trial);
+    }
+    const look = async () => {
+      const { rows } = await pool!.query<{ dedupe_key: string }>(CANDIDATES_SQL, [
+        now,
+        [ctx.orgId],
+        LOOKBACK_DAYS,
+      ]);
+      return trials.map((t) => rows.some((r) => r.dedupe_key.endsWith(t)));
+    };
+    const before = await look();
+    expect(before).toEqual([false, true]);
     await auto(now);
     expect(await look()).toEqual(before);
   });

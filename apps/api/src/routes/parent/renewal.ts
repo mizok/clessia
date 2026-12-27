@@ -248,6 +248,8 @@ app.openapi(
       const nextClass = embedded && embedded['org_id'] === orgId ? embedded : null;
       const endsBefore = !!current['end_date'] && current['end_date'] < nextPeriod.startDate;
       const upgraded = endsBefore && !!nextClass;
+      // 跟著班結束的，有下一班才列：原班已經收了，不會續原班（#3476，見 #3470）
+      if (enrollment['status'] === 'withdrawal' && !upgraded) return [];
       const target = upgraded ? nextClass : current;
 
       let estimatedAmount: number | null = null;

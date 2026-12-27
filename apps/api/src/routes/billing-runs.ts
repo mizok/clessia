@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
 import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -302,7 +303,7 @@ export function repairLooksWrong(anomalies: number, scanned: number): boolean {
  * 跟 `scanMealAnomalies` 並列：兩者都是**少收、不會重複收、而且查得到**。
  * 差別是餐費那支查「開了但金額不對」，這支查「**根本沒被開過，而且不會被開**」。
  *
- * 範圍跟 run 挑報名的條件對齊（`status = 'active'`）—— 掃一個 run 不會碰的母體沒有意義。
+ * 範圍跟 run 挑報名的條件對齊（在籍，或跟著班結束、原本在籍的，#3476）—— 掃一個 run 不會碰的母體沒有意義。
  *
  * ⚠️ **不進 `/repair`**：餐費異常修得動（把金額改回蓋章總額，冪等），
  * 而「該用哪一種計費模式」是**人的決定**，沒有正確答案可以自動填。
@@ -313,13 +314,15 @@ async function scanEnrollmentsWithoutBillingMode(
   scope: CampusScope,
 ): Promise<EnrollmentBillingModeCheck[]> {
   const select: string =
-    'id, student_id, class_id, billing_mode' + (scope === null ? '' : ', classes!inner(campus_id)');
+    `id, student_id, class_id, billing_mode, ${WITH_CLASS_EMBED}` +
+    (scope === null ? '' : ', classes!inner(campus_id)');
   const data = await mustReadAll('沒有計費模式的報名', (from, to) => {
     let query = supabase
       .from('enrollments')
       .select(select)
       .eq('org_id', orgId)
-      .eq('status', 'active')
+      .eq('enrollment_end_snapshots.status', 'active')
+      .or(orEndedWithClass('active'))
       .is('billing_mode', null);
     if (scope !== null) query = query.in('classes.campus_id', [...scope]);
     return query.order('id').range(from, to);
