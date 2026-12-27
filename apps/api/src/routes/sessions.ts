@@ -47,6 +47,8 @@ import {
   makeupCandidates,
   replaceAttendeesInTx,
   type MakeupCandidate,
+  type ReplacedRoster,
+  type RosterSideEffects,
   lockForMakeupInTx,
   MakeupError,
   type CreatedMakeup,
@@ -208,6 +210,8 @@ const MakeupAttendeeSchema = z
     ),
     /** 堂數制還剩幾堂；不是堂數制＝null */
     sessionsLeft: z.number().int().nullable(),
+    /** 不勾他時那天的餐：會取消／今天的照收／已開進帳單；沒有餐、那天還有別的課＝null */
+    meal: z.enum(['cancel', 'today', 'billed']).nullable(),
   })
   .openapi('MakeupAttendee');
 
@@ -2133,9 +2137,24 @@ const setSessionMakeupRoute = createRoute({
     },
   },
   responses: {
-    200: { description: '已更新' },
+    200: {
+      description: '已更新',
+      content: {
+        'application/json': {
+          schema: z.object({
+            ok: z.boolean(),
+            /** 沒勾到的人有沒有收到「不用來」；false＝名單存了、通知沒發出去。解除連結不發，沒有這欄 */
+            notified: z.boolean().optional(),
+          }),
+        },
+      },
+    },
     400: {
       description: '沒有勾學生，或名單裡有人那天不在這班',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
+    403: {
+      description: '沒有這個分校的權限',
       content: { 'application/json': { schema: ErrorSchema } },
     },
     404: { description: '課堂不存在', content: { 'application/json': { schema: ErrorSchema } } },
@@ -2147,6 +2166,27 @@ const setSessionMakeupRoute = createRoute({
     500: { description: '操作失敗', content: { 'application/json': { schema: ErrorSchema } } },
   },
 });
+
+/** 補課名單變了的通知；發不出去回 false，名單已經存了，由畫面告訴行政 */
+async function noticeRoster(
+  c: Context<AppEnv>,
+  made: Pick<ReplacedRoster, 'sessionId' | 'addedEnrollments'> & RosterSideEffects,
+): Promise<boolean> {
+  try {
+    await notifyRosterChange(c.get('supabase'), {
+      orgId: c.get('orgId'),
+      actorUserId: c.get('userId'),
+      sessionId: made.sessionId,
+      added: new Set(made.addedEnrollments),
+      removed: new Set(made.removedEnrollments),
+      cancelledMeals: made.cancelledMeals,
+    });
+    return true;
+  } catch (err) {
+    console.error('[sessions/roster notify]', err);
+    return false;
+  }
+}
 
 app.openapi(setSessionMakeupRoute, async (c) => {
   const supabase = c.get('supabase');
@@ -2218,8 +2258,9 @@ app.openapi(setSessionMakeupRoute, async (c) => {
   const pool = getAuth(c).pool;
   if (!pool) return c.json({ error: '設定補課失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
   const actorName = await loadDisplayName(supabase, orgId, userId);
+  let made: Awaited<ReturnType<typeof designateMakeupInTx>>;
   try {
-    const made = await withTx(pool, (db) =>
+    made = await withTx(pool, (db) =>
       designateMakeupInTx(db, {
         orgId,
         sessionId: id,
@@ -2240,8 +2281,10 @@ app.openapi(setSessionMakeupRoute, async (c) => {
 
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
   await queueScheduleChangeNotice(c, [{ session_id: id, change_type: 'makeup' }]);
+  // 加開時全班都收過通知，沒勾到的要告訴他不用來
+  const notified = await noticeRoster(c, { ...made, addedEnrollments: [] });
 
-  return c.json({ ok: true }, 200);
+  return c.json({ ok: true, notified }, 200);
 });
 
 // ============================================================
@@ -2629,20 +2672,7 @@ app.openapi(
         { id, class_id: made.classId, session_date: made.date },
       ]);
     }
-    let notified = true;
-    try {
-      await notifyRosterChange(supabase, {
-        orgId,
-        actorUserId: userId,
-        sessionId: id,
-        added: new Set(made.addedEnrollments),
-        removed: new Set(made.removedEnrollments),
-        cancelledMeals: made.cancelledMeals,
-      });
-    } catch (err) {
-      console.error('[sessions/attendees notify]', err);
-      notified = false;
-    }
+    const notified = await noticeRoster(c, made);
     return c.json(
       { data: { added: made.added.length, removed: made.removed.length, notified } },
       200,

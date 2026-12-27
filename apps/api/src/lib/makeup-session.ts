@@ -109,7 +109,17 @@ export interface MakeupCandidate {
   readonly onLeave: boolean;
   /** 堂數制還剩幾堂；不是堂數制＝null */
   readonly sessionsLeft: number | null;
+  /** 不勾他時那天的餐：`cancel` 會取消、`today` 今天的照收、`billed` 已開進帳單；沒有餐、那天還有別的課＝null */
+  readonly meal: 'cancel' | 'today' | 'billed' | null;
 }
+
+/** 離開 `sessionParam` 那堂之後，那天還有沒有別的課。`m`＝餐、`xc`＝那堂的班 */
+const staysForMealSql = (sessionParam: string) =>
+  hasOtherClassSql({
+    leaving: `s.id = ${sessionParam}::uuid`,
+    leavingStillComes: 'false',
+    leavingCampuses: 'select xc.campus_id',
+  });
 
 /**
  * 每一堂停課可以勾誰來補（補課那堂在這班上的人）。順序同 `items`。
@@ -148,7 +158,15 @@ export async function makeupCandidates(
                  join public.attendance_records ar on ar.event_id = d.event_id
                 where d.id = $6::uuid and d.org_id = t.org_id and ar.student_id = st.id) as att,
               exists (select 1 from public.sessions s
-                       where s.id = $6::uuid and s.org_id = t.org_id and ${SESSION_ENDED_SQL}) as ended
+                       where s.id = $6::uuid and s.org_id = t.org_id and ${SESSION_ENDED_SQL}) as ended,
+              (select case when m.invoice_item_id is not null then 'billed'
+                           when m.meal_date > $7::date then 'cancel' else 'today' end
+                 from public.sessions x
+                 join public.classes xc on xc.id = x.class_id
+                 join public.meal_records m on m.org_id = x.org_id and m.meal_date = x.session_date
+                where x.id = $6::uuid and x.org_id = t.org_id and m.student_id = st.id and m.ordered
+                  and m.meal_date >= $7::date and not ${staysForMealSql('$6')}
+                order by 1 limit 1) as meal
          from public.sessions t
          cross join lateral (select t.class_id, $3::date as session_date, $4::time as start_time,
                                     $5::time as end_time, null::uuid[] as attendee_ids) s
@@ -163,6 +181,7 @@ export async function makeupCandidates(
         item.startTime,
         item.endTime,
         item.sessionId ?? null,
+        getCurrentTaipeiDateString(),
       ],
     );
     const people = rows as Array<{
@@ -175,6 +194,7 @@ export async function makeupCandidates(
       class_end_unbilled: boolean;
       att: string | null;
       ended: boolean;
+      meal: MakeupCandidate['meal'];
     }>;
     // ponytail: 有堂數的人逐位查出勤；整批清單慢了再改成一次查多人
     const lefts = await packsLeft(db, {
@@ -199,6 +219,7 @@ export async function makeupCandidates(
           onLeave: p.att === 'on_leave',
           notes: p.class_end_unbilled ? [...off, 'class_end_unbilled'] : off,
           sessionsLeft: left,
+          meal: p.meal,
         };
       }),
     );
@@ -414,10 +435,11 @@ export async function designateMakeupInTx(
     throw fail('ATTENDEE_ALREADY_CAME');
   }
 
+  const roster = rosterDiff(session.attendee_ids ?? [...eligible], attendeeIds, eligible);
   await db.query(
     `update public.sessions set makeup_for_session_id = $3, attendee_ids = $4::uuid[]
       where org_id = $1::uuid and id = $2::uuid`,
-    [orgId, sessionId, cancelledSessionId, attendeeIds],
+    [orgId, sessionId, cancelledSessionId, roster.attendeeIds],
   );
   await db.query(
     `insert into public.schedule_changes (org_id, session_id, change_type, reason, created_by_name)
@@ -433,19 +455,32 @@ export async function designateMakeupInTx(
     orgId,
     sessionId,
     userId: input.userId,
-    ...rosterDiff(session.attendee_ids ?? candidates!.map((x) => x.studentId), attendeeIds),
+    added: roster.added,
+    removed: roster.removed,
   });
-  return { sessionId, clearedKeeps, ...effects };
+  const removedEnrollments = await enrollmentsOf(db, orgId, session.class_id, roster.removed);
+  return { sessionId, clearedKeeps, removedEnrollments, ...effects };
 }
 
 export interface RosterSideEffects {
   /** 拿掉的人那天沒有別的課，一起取消的餐：學生 id → 日期（已開帳、今天的不動） */
   readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
+  /** 拿掉的人在這班的報名（發「不用來」用） */
+  readonly removedEnrollments: readonly string[];
 }
 
-const rosterDiff = (before: readonly string[], after: readonly string[]) => ({
-  added: after.filter((id) => !before.includes(id)),
-  removed: before.filter((id) => !after.includes(id)),
+/**
+ * 名單怎麼變。名單存好後才退班、停權的人已經不能勾，沒送來不算拿掉：不通知、不動餐，名單留著他（#3471）——
+ * 他本來就不在那堂的範圍內（在籍另外判），停權恢復了就照舊要來。
+ */
+const rosterDiff = (
+  before: readonly string[],
+  picked: readonly string[],
+  eligible: ReadonlySet<string>,
+) => ({
+  added: picked.filter((id) => !before.includes(id)),
+  removed: before.filter((id) => eligible.has(id) && !picked.includes(id)),
+  attendeeIds: [...picked, ...before.filter((id) => !eligible.has(id))],
 });
 
 /** 名單寫好之後：拿掉的人清掉那堂的請假、缺席與那天的餐；加進來的人有請假就記上 */
@@ -458,7 +493,7 @@ async function applyRosterChange(
     readonly added: readonly string[];
     readonly removed: readonly string[];
   },
-): Promise<RosterSideEffects> {
+): Promise<Pick<RosterSideEffects, 'cancelledMeals'>> {
   const { orgId, sessionId, removed, added } = p;
   const cancelledMeals = new Map<string, string[]>();
   if (removed.length > 0) {
@@ -475,11 +510,7 @@ async function applyRosterChange(
         where x.org_id = $1::uuid and x.id = $2::uuid and m.org_id = x.org_id
           and m.meal_date = x.session_date and m.meal_date > $4::date
           and m.student_id = any($3::uuid[]) and m.ordered and m.invoice_item_id is null
-          and not ${hasOtherClassSql({
-            leaving: 's.id = $2::uuid',
-            leavingStillComes: 'false',
-            leavingCampuses: 'select xc.campus_id',
-          })}
+          and not ${staysForMealSql('$2')}
        returning m.student_id, m.meal_date::text as date`,
       [orgId, sessionId, removed, getCurrentTaipeiDateString()],
     );
@@ -505,9 +536,8 @@ export interface ReplacedRoster extends RosterSideEffects {
   /** student id */
   readonly added: readonly string[];
   readonly removed: readonly string[];
-  /** 加進、拿掉的人在這班的報名（發通知用） */
+  /** 加進來的人在這班的報名（發通知用） */
   readonly addedEnrollments: readonly string[];
-  readonly removedEnrollments: readonly string[];
   readonly clearedKeeps: CreatedMakeup['clearedKeeps'];
 }
 
@@ -558,10 +588,10 @@ export async function replaceAttendeesInTx(
   if (candidates!.some((x) => x.attended && !attendeeIds.includes(x.studentId))) {
     throw fail('ATTENDEE_ALREADY_CAME');
   }
-  const { added, removed } = rosterDiff(session.attendee_ids, attendeeIds);
+  const { added, removed, ...roster } = rosterDiff(session.attendee_ids, attendeeIds, eligible);
   await db.query(
     'update public.sessions set attendee_ids = $3::uuid[] where org_id = $1::uuid and id = $2::uuid',
-    [orgId, sessionId, attendeeIds],
+    [orgId, sessionId, roster.attendeeIds],
   );
   const effects = await applyRosterChange(db, {
     orgId,

@@ -1243,6 +1243,7 @@ run('#3471 補課名單：各呼叫端', () => {
       onLeave: false,
       notes: [],
       sessionsLeft: null,
+      meal: null,
     });
     expect(
       await call('admin', `/api/sessions/${target}/makeup-attendees`, undefined, 'GET'),
@@ -1310,7 +1311,96 @@ run('#3471 補課名單：各呼叫端', () => {
     }
   });
 
-  it('改名單：加進來的收補課（不能來要說）、拿掉的收停課；老師與管理員沒有；空的 400', async () => {
+  describe('指定既有的課為補課：沒勾到的人收「不用來」', () => {
+    let hour = 12;
+    /** 停課一堂＋單獨加開一堂（換個時段，不跟別則撞） */
+    const setup = async (n: number) => {
+      hour += 1;
+      const add = (date: string, status: string) =>
+        one(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+           values ($1, $2, $3, $4, $5, $6, 'unassigned')`,
+          [ctx.orgId, classId, date, `${hour}:00`, `${hour}:30`, status],
+        );
+      const target = await add(addDaysToDateString(today, -20), 'cancelled');
+      const date = addDaysToDateString(today, n);
+      const id = await add(date, 'scheduled');
+      await q(
+        "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+        [ctx.orgId, id],
+      );
+      const [, m, d] = date.split('-').map(Number);
+      return { id, target, date, short: `${m}/${d}` };
+    };
+    const designate = (s: { id: string; target: string }) =>
+      call(
+        'admin',
+        `/api/sessions/${s.id}/makeup`,
+        { makeupForSessionId: s.target, attendeeIds: [hua] },
+        'PATCH',
+      );
+    const notesOf = (sessionId: string) =>
+      q<{ user_id: string; role: string; title: string; body: string }>(
+        `select user_id, role::text as role, payload->>'title' as title, payload->>'body' as body
+           from notifications where org_id = $1 and payload->'sessionIds' ? $2 order by payload->>'title'`,
+        [ctx.orgId, sessionId],
+      );
+
+    it('有勾的只收補課；沒勾的收不用來；同一位家長兩個孩子各收一則、名字對', async () => {
+      const relation = [ming, hua].map((id) => parentOf[id]!);
+      await q(
+        `insert into parent_student_relations (parent_id, student_id)
+         select id, $2 from parents where org_id = $1 and user_id = $3`,
+        [ctx.orgId, hua, relation[0]],
+      );
+      try {
+        const s = await setup(31);
+        expect(await designate(s)).toMatchObject({
+          status: 200,
+          body: { ok: true, notified: true },
+        });
+        await vi.waitFor(async () => expect(await notesOf(s.id)).toHaveLength(3));
+        const notes = await notesOf(s.id);
+        expect(notes.filter((n) => n.user_id === parentOf[hua]).map((n) => n.title)).toEqual([
+          `補課班 ${s.short} 補課`,
+        ]);
+        const both = notes.filter((n) => n.user_id === parentOf[ming]);
+        expect(both.map((n) => [n.title, n.body])).toEqual(
+          expect.arrayContaining([
+            [`補課班 ${s.short} 不用來`, `小明 ${s.short} 這堂補課不用來`],
+            [`補課班 ${s.short} 補課`, `小華 補課班 ${s.short} 補課，不能來請告訴我們`],
+          ]),
+        );
+      } finally {
+        await q(
+          `delete from parent_student_relations r using parents p
+            where p.id = r.parent_id and p.org_id = $1 and p.user_id = $3 and r.student_id = $2`,
+          [ctx.orgId, hua, relation[0]],
+        );
+      }
+    });
+
+    it('有訂餐的多一句餐已取消；已經上完的不發', async () => {
+      const s = await setup(32);
+      await q(
+        `insert into meal_records (org_id, student_id, campus_id, meal_date, ordered, unit_price)
+         values ($1, $2, $3, $4, true, 80)`,
+        [ctx.orgId, ming, campusId, s.date],
+      );
+      expect((await designate(s)).status).toBe(200);
+      const off = (await notesOf(s.id)).filter((n) => n.title.endsWith('不用來'));
+      expect(off.map((n) => n.body)).toEqual([
+        `小明 ${s.short} 這堂補課不用來。訂的 1 份便當（${s.short}）已取消，不會收費`,
+      ]);
+
+      const past = await setup(-1);
+      expect((await designate(past)).status).toBe(200);
+      await vi.waitFor(async () => expect((await notesOf(past.id)).length).toBeGreaterThan(0));
+      expect((await notesOf(past.id)).filter((n) => n.title.endsWith('不用來'))).toEqual([]);
+    });
+  });
+
+  it('改名單：加進來的收補課（不能來要說）、拿掉的收不用來；老師與管理員沒有；空的 400', async () => {
     const date = addDaysToDateString(today, 6);
     const target = await one(
       `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
@@ -1345,12 +1435,13 @@ run('#3471 補課名單：各呼叫端', () => {
     const notes = await seen();
     const [, m, d] = date.split('-').map(Number);
     const makeup = notes.filter((n) => n.title.endsWith('補課'));
-    const off = notes.filter((n) => n.title.endsWith('停課'));
+    const off = notes.filter((n) => n.title.endsWith('不用來'));
     expect(makeup.length).toBeGreaterThan(0);
     expect(off.length).toBeGreaterThan(0);
     expect(notes).toHaveLength(makeup.length + off.length);
     for (const n of makeup) expect(n.body).toMatch(new RegExp(`${m}/${d} 補課，不能來請告訴我們$`));
-    for (const n of off) expect(n.body).toMatch(new RegExp(`${m}/${d} 停課$`));
+    for (const n of off) expect(n.body).toMatch(new RegExp(`${m}/${d} 這堂補課不用來$`));
+    expect(notes.filter((n) => `${n.title}${n.body}`.includes('停課'))).toEqual([]);
     expect(notes.every((n) => ['parent', 'student'].includes(n.role))).toBe(true);
     // 沒改到人就不再發
     expect(await put([ming])).toMatchObject({ body: { data: { added: 0, removed: 0 } } });

@@ -37,7 +37,8 @@ import { hasSessionEndedByNow } from './session-end-time';
  *   （#2759，畫面寫「已通知 N 位家長」或「通知沒發出去」＋〔重發〕）；老師、管理員失敗只記 log
  */
 
-export type ScheduleNoticeKind = ChangeType | 'assign_teacher';
+/** `makeup_removed`＝補課不用他來（#3471）：課照上，不能寫停課 */
+export type ScheduleNoticeKind = ChangeType | 'assign_teacher' | 'makeup_removed';
 
 export interface ScheduleChangeNoticeRow {
   readonly session_id: string;
@@ -58,6 +59,7 @@ const LABEL: Record<ScheduleNoticeKind, string> = {
   makeup: '補課',
   creation: '加開課堂',
   assign_teacher: '換老師',
+  makeup_removed: '不用來',
 };
 
 /** `2026-10-20` → `10/20` */
@@ -625,6 +627,8 @@ async function notifyParents(
         : '';
     const first = shortDate([...g.dates].sort()[0]!);
     const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
+    const off = changeType === 'makeup_removed';
+    const what = off ? `${first} 這堂補課不用來` : `${g.name} ${first}${count} ${label}${ask}`;
     for (const [userId, kids] of children) {
       const names = [...kids.values()];
       rows.push({
@@ -635,7 +639,7 @@ async function notifyParents(
         dedupe_key: `schedule_change:parent:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}${ask}${mealLine(kids, cancelledMeals?.get(classId))}`,
+          body: `${names.sort().join('、')} ${what}${mealLine(kids, cancelledMeals?.get(classId), !off)}`,
           // 只有一個孩子就帶他：點進去先切到這個孩子（#2497）；兩個以上不知道該切誰，維持目前選的
           url:
             kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
@@ -655,7 +659,7 @@ async function notifyParents(
         dedupe_key: `schedule_change:student:${eventKey}:${classId}`,
         payload: {
           title: scheduleChangeTitle(g, label),
-          body: `${g.name} ${first}${count} ${label}${ask}`,
+          body: what,
           url: '/parent/schedule',
           sessionIds: g.sessionIds,
           ...(push.night ? { nightPush: true } : {}),
@@ -676,7 +680,8 @@ async function notifyParents(
 }
 
 /**
- * 改補課名單（#3471）：新加的收「補課」、拿掉的收「停課」；老師與管理員不發（課沒變）。
+ * 補課名單變了（#3471）：新加的收「補課」、拿掉的收「不用來」；老師與管理員不發（課沒變）。
+ * 已經上完的不發「不用來」。
  * 沒有對應的課務異動，所以每次存檔自己一把鍵、不能重發；發不出去就丟例外，由路由告訴行政。
  */
 export async function notifyRosterChange(
@@ -695,7 +700,7 @@ export async function notifyRosterChange(
   const byClass = await groupByClass(supabase, input.orgId, [{ session_id: input.sessionId }]);
   const [classId] = byClass.keys();
   if (!classId) return;
-  const send = (kind: 'makeup' | 'cancellation', recipients: ReadonlySet<string>) =>
+  const send = (kind: 'makeup' | 'makeup_removed', recipients: ReadonlySet<string>) =>
     notifyParents(
       supabase,
       input.orgId,
@@ -705,20 +710,22 @@ export async function notifyRosterChange(
       byClass,
       [],
       recipients,
-      kind === 'cancellation' ? new Map([[classId, input.cancelledMeals]]) : undefined,
+      kind === 'makeup_removed' ? new Map([[classId, input.cancelledMeals]]) : undefined,
     );
   if (input.added.size > 0) await send('makeup', input.added);
-  if (input.removed.size > 0) await send('cancellation', input.removed);
+  const ahead = byClass.get(classId)!.slots.some((s) => !hasSessionEndedByNow(s, new Date()));
+  if (input.removed.size > 0 && ahead) await send('makeup_removed', input.removed);
 }
 
 /**
  * 取消的餐那句（#3459）：「之後訂的 2 份便當（2/2、2/3）已取消，不會收費」；兩個孩子以上前面帶名字。
- * 停用時連今天的一起取消，就不寫「之後」。
+ * 停用時連今天的一起取消，就不寫「之後」；補課不用來只有那一天，也不寫（`mayBeLater`）。
  * 只取消餐、沒有課被取消時，班級頁另外發一則（`notifyClassEndOnly`），用同一句
  */
 export function mealSentence(
   kids: ReadonlyMap<string, string>,
   meals: ReadonlyMap<string, readonly string[]>,
+  mayBeLater = true,
 ): string {
   const lines = [...kids]
     .filter(([id]) => (meals.get(id)?.length ?? 0) > 0)
@@ -726,7 +733,7 @@ export function mealSentence(
     .map(([id, name]) => {
       const dates = meals.get(id)!;
       const who = kids.size > 1 ? name : '';
-      const later = dates.includes(getCurrentTaipeiDateString()) ? '' : '之後';
+      const later = mayBeLater && !dates.includes(getCurrentTaipeiDateString()) ? '之後' : '';
       return `${who}${later}訂的 ${dates.length} 份便當（${dates.map(shortDate).join('、')}）已取消，不會收費`;
     });
   return lines.join('；');
@@ -735,8 +742,9 @@ export function mealSentence(
 const mealLine = (
   kids: ReadonlyMap<string, string>,
   meals: ReadonlyMap<string, readonly string[]> | undefined,
+  mayBeLater: boolean,
 ) => {
-  const line = meals ? mealSentence(kids, meals) : '';
+  const line = meals ? mealSentence(kids, meals, mayBeLater) : '';
   return line ? `。${line}` : '';
 };
 
