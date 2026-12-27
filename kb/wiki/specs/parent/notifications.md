@@ -3,7 +3,7 @@ title: 通知中心（家長）
 summary: 查看課務異動、聯絡簿、到班等通知；通知設定分站內與推播兩段。
 category: spec
 status: active
-updated: 2026-12-26
+updated: 2026-12-27
 tags: [specs, parent, notifications]
 ---
 
@@ -66,6 +66,7 @@ tags: [specs, parent, notifications]
 | 帳單即將到期、逾期                   | 跳       | 可以   | 沒有         |
 | 報名核准、報名完成                   | 跳       | 可以   | 沒有         |
 | 轉帳已收到、轉帳沒有對到（R25）      | 跳       | 可以   | 沒有         |
+| 有一筆退費、退費已撤回（#3519）      | 跳       | 可以   | 沒有         |
 | 班級快結束（櫃台按通知才發，#3362）  | 跳       | 可以   | 沒有         |
 | 換老師、代課                         | 不跳     | –      | 不跳         |
 

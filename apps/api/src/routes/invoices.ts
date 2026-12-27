@@ -12,7 +12,12 @@ import {
   type ConfirmedReport,
   type RecordPaymentOutcome,
 } from '../lib/record-payment';
-import { notifyPaymentConfirmed, notifyPaymentDismissed } from '../lib/notify-events';
+import {
+  notifyPaymentConfirmed,
+  notifyPaymentDismissed,
+  notifyRefundRecorded,
+  notifyRefundRevoked,
+} from '../lib/notify-events';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
 import {
   InvoiceMealRecordSchema,
@@ -2441,6 +2446,19 @@ app.openapi(
     const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
     const receiptNo =
       invoice.payments.find((p: { id: string }) => p.id === r.paymentId)?.receiptNo ?? null;
+    // #3519（擁有者 12-27 改 R25）：退到錢才通知家長；只有少收不發
+    if (r.paymentId) {
+      const wu = waitUntilFrom(c);
+      const job = notifyRefundRecorded(supabase, {
+        orgId,
+        actionId: r.actionId,
+        studentId: invoice.studentId,
+        studentName: invoice.studentName ?? '',
+        unpaid: r.plan.reason === 'mistake' && invoice.total > invoice.netPaid,
+      });
+      if (wu) wu(job);
+      else await job;
+    }
     return c.json(
       {
         data: invoice,
@@ -2534,6 +2552,18 @@ app.openapi(
     );
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
     const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
+    // #3519：撤回後這張還要繳的變多才通知（看帳單、不看錢給了沒）
+    if (r.oweMore) {
+      const wu = waitUntilFrom(c);
+      const job = notifyRefundRevoked(supabase, {
+        orgId,
+        actionId,
+        studentId: invoice.studentId,
+        refundedOn: r.refundedOn,
+      });
+      if (wu) wu(job);
+      else await job;
+    }
     return c.json({ data: invoice }, 200);
   },
 );

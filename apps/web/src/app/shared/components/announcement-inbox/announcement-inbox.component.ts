@@ -75,6 +75,9 @@ const KIND_LABELS: Record<string, string> = {
   payment_reported: '繳費',
   payment_confirmed: '繳費',
   payment_dismissed: '繳費',
+  // #3519：退到錢、撤回後又要繳（家長）
+  refund_recorded: '退費',
+  refund_revoked: '退費',
 };
 
 const SOURCE_NAMES: Record<Source, string> = { announcement: '公告', notification: '通知' };

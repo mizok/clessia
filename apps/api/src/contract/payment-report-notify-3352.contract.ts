@@ -422,26 +422,10 @@ run('R25 繳費三種通知（#3352）', () => {
     });
   });
 
-  it('現場繳費（沒有回報）、退費、作廢：都不發通知', async () => {
+  it('現場繳費（沒有回報）、作廢：都不發通知', async () => {
     const before = await count();
     const inv = await invoice();
-    // 多收 500 再退 500：退完仍繳清，不碰 #3297 的「退完還欠要選去向」
     await pay(inv, { amount: 1500 });
-    expect(await count()).toBe(before);
-    // 退費走先問原因那支（#3434）：退多繳的，先試算、送出帶看到的應收已繳
-    const seen = (await (
-      await call('admin', 'POST', `/api/invoices/${inv}/refunds/preview`, { reason: 'overpaid' })
-    ).json()) as { data: { total: number; netPaid: number; refund: number } };
-    expect(seen.data.refund).toBe(500);
-    expect(
-      (
-        await call('admin', 'POST', `/api/invoices/${inv}/refunds`, {
-          reason: 'overpaid',
-          method: 'cash',
-          expected: { total: seen.data.total, netPaid: seen.data.netPaid },
-        })
-      ).status,
-    ).toBe(201);
     expect(await count()).toBe(before);
     const bare = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
       ctx.orgId,
@@ -453,22 +437,54 @@ run('R25 繳費三種通知（#3352）', () => {
     expect(await count()).toBe(before);
   });
 
-  it('退費證明（#3505）：退到錢回號碼、證明讀得到；撤回選「還沒給」後證明 404；退費與撤回都不發通知（R25）', async () => {
-    const before = await count();
-    const inv = await invoice();
-    await call('admin', 'POST', `/api/invoices/${inv}/payments`, { method: 'cash', amount: 1500 });
-    const after = await count();
+  /** 退費走先問原因那支（#3434）：先試算、送出帶看到的應收已繳 */
+  const refundVia = async (inv: string, body: Record<string, unknown>) => {
     const seen = (await (
-      await call('admin', 'POST', `/api/invoices/${inv}/refunds/preview`, { reason: 'overpaid' })
+      await call('admin', 'POST', `/api/invoices/${inv}/refunds/preview`, body)
     ).json()) as { data: { total: number; netPaid: number } };
     const res = await call('admin', 'POST', `/api/invoices/${inv}/refunds`, {
-      reason: 'overpaid',
+      ...body,
       method: 'cash',
       expected: { total: seen.data.total, netPaid: seen.data.netPaid },
     });
     expect(res.status).toBe(201);
-    const r = (await res.json()) as { actionId: string; paymentId: string; receiptNo: number };
+    return (await res.json()) as {
+      actionId: string;
+      paymentId: string | null;
+      receiptNo: number | null;
+    };
+  };
+  const revokeVia = async (inv: string, actionId: string, moneyReturned: boolean) =>
+    expect(
+      (
+        await call('admin', 'POST', `/api/invoices/${inv}/refunds/${actionId}/revoke`, {
+          moneyReturned,
+          note: '選錯了',
+        })
+      ).status,
+    ).toBe(200);
+  const refundDay = async (actionId: string) =>
+    (
+      await q<{ md: string }>(
+        `select to_char(created_at at time zone 'Asia/Taipei', 'FMMM/FMDD') as md from refund_actions where id = $1`,
+        [actionId],
+      )
+    )[0]!.md;
+
+  it('退到錢（#3519）→ 家長「有一筆退費」不寫金額；證明讀得到；退多繳撤回（給了、還沒給）帳單不變，都不發撤回通知', async () => {
+    const inv = await invoice();
+    await pay(inv, { amount: 1500 });
+    const r = await refundVia(inv, { reason: 'overpaid' });
     expect(r.receiptNo).toEqual(expect.any(Number));
+    const got = await notes(`refund_recorded:${r.actionId}`);
+    expect(got.map((n) => [n.user_id, n.role, n.kind, n.push_status])).toEqual([
+      [fx.parent, 'parent', 'refund_recorded', 'pending'],
+    ]);
+    expect(got[0]!.payload).toEqual({
+      title: '有一筆退費',
+      body: '林小華有一筆退費，請點開看金額；沒收到或金額不對，請聯絡分校。',
+      url: `/parent/payments?child=${fx.kid}`,
+    });
     const proof = await call('admin', 'GET', `/api/invoices/${inv}/refund-proofs/${r.paymentId}`);
     expect(proof.status).toBe(200);
     expect(((await proof.json()) as { data: unknown }).data).toMatchObject({
@@ -477,18 +493,63 @@ run('R25 繳費三種通知（#3352）', () => {
       // 收款紀錄的金額恆正（kind 決定方向）：證明印正數
       amount: 500,
     });
-    expect(
-      (
-        await call('admin', 'POST', `/api/invoices/${inv}/refunds/${r.actionId}/revoke`, {
-          moneyReturned: false,
-          note: '選錯了',
-        })
-      ).status,
-    ).toBe(200);
+    const before = await count();
+    await revokeVia(inv, r.actionId, false);
     expect(
       (await call('admin', 'GET', `/api/invoices/${inv}/refund-proofs/${r.paymentId}`)).status,
     ).toBe(404);
-    expect(await count()).toBe(after);
-    expect(after).toBe(before);
+
+    const inv2 = await invoice();
+    await pay(inv2, { amount: 1500 });
+    const r2 = await refundVia(inv2, { reason: 'overpaid' });
+    const mid = await count();
+    await revokeVia(inv2, r2.actionId, true);
+    expect(await count()).toBe(mid);
+    expect(mid).toBe(before + 1); // 只多 inv2 那則退費通知
+    expect(await notes(`refund_revoked:${r.actionId}`)).toEqual([]);
+    expect(await notes(`refund_revoked:${r2.actionId}`)).toEqual([]);
+  });
+
+  it('收錯了全退（#3519）→ 加「這張帳單還沒繳清」', async () => {
+    const inv = await invoice();
+    await pay(inv, { amount: 1000 });
+    const r = await refundVia(inv, { reason: 'mistake', note: '收到別人的' });
+    const [n] = await notes(`refund_recorded:${r.actionId}`);
+    expect(n!.payload.body).toBe(
+      '林小華有一筆退費，請點開看金額；沒收到或金額不對，請聯絡分校。這張帳單還沒繳清。',
+    );
+  });
+
+  it('只有少收、沒退到錢（#3519）→ 不發；撤回後還要繳變多 →「M/D 的退費已撤回，還有錢要繳」', async () => {
+    const inv = await invoice();
+    const before = await count();
+    const r = await refundVia(inv, { reason: 'sessions', amount: 300, note: '請假' });
+    expect(r.paymentId).toBeNull();
+    expect(await count()).toBe(before);
+    await revokeVia(inv, r.actionId, false);
+    const got = await notes(`refund_revoked:${r.actionId}`);
+    expect(got.map((n) => [n.user_id, n.role, n.kind])).toEqual([
+      [fx.parent, 'parent', 'refund_revoked'],
+    ]);
+    expect(got[0]!.payload).toEqual({
+      title: '退費已撤回',
+      body: `${await refundDay(r.actionId)} 的退費已撤回，這張帳單還有錢要繳，請看帳單或聯絡分校。`,
+      url: `/parent/payments?child=${fx.kid}`,
+    });
+    expect(await count()).toBe(before + 1);
+  });
+
+  it('少收退了錢、撤回選「給了」（#3519）→ 退費一則、撤回一則，都不寫金額', async () => {
+    const inv = await invoice();
+    await pay(inv, { amount: 1000 });
+    const r = await refundVia(inv, { reason: 'sessions', amount: 300, note: '請假' });
+    expect(r.paymentId).toEqual(expect.any(String));
+    expect(await notes(`refund_recorded:${r.actionId}`)).toHaveLength(1);
+    await revokeVia(inv, r.actionId, true);
+    const [n] = await notes(`refund_revoked:${r.actionId}`);
+    expect(n!.payload.body).toBe(
+      `${await refundDay(r.actionId)} 的退費已撤回，這張帳單還有錢要繳，請看帳單或聯絡分校。`,
+    );
+    expect(n!.payload.body).not.toContain('300');
   });
 });

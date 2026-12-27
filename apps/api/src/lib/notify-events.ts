@@ -244,7 +244,7 @@ async function notifyStudentParents(
   input: {
     readonly orgId: string;
     readonly studentId: string;
-    readonly kind: 'payment_confirmed' | 'payment_dismissed';
+    readonly kind: 'payment_confirmed' | 'payment_dismissed' | 'refund_recorded' | 'refund_revoked';
     readonly dedupeKey: string;
     readonly title: string;
     readonly body: string;
@@ -391,5 +391,51 @@ export function notifyPaymentDismissed(
     dedupeKey: `payment_dismissed:${input.reportId}`,
     title: '櫃檯沒有對到轉帳',
     body: `櫃檯沒有對到 ${input.studentName} ${day} 回報的${what}轉帳，確認後可以再回報一次`,
+  });
+}
+
+/**
+ * 退到錢（擁有者 12-27，#3519 改 R25）：不寫金額，請家長點開看。收錯了全退、帳單又沒繳清的加一句。
+ * 只有少收（沒退到錢）不發，由呼叫端擋。去重 `refund_recorded:<退費動作 id>`。
+ */
+export function notifyRefundRecorded(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actionId: string;
+    readonly studentId: string;
+    readonly studentName: string;
+    readonly unpaid: boolean;
+  },
+): Promise<void> {
+  return notifyStudentParents(supabase, {
+    orgId: input.orgId,
+    studentId: input.studentId,
+    kind: 'refund_recorded',
+    dedupeKey: `refund_recorded:${input.actionId}`,
+    title: '有一筆退費',
+    body:
+      `${input.studentName}有一筆退費，請點開看金額；沒收到或金額不對，請聯絡分校。` +
+      (input.unpaid ? '這張帳單還沒繳清。' : ''),
+  });
+}
+
+/** 撤回後「還要繳」變多才發（#3519）；日期是記退費那天（台北）。去重 `refund_revoked:<退費動作 id>` */
+export function notifyRefundRevoked(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actionId: string;
+    readonly studentId: string;
+    readonly refundedOn: string;
+  },
+): Promise<void> {
+  return notifyStudentParents(supabase, {
+    orgId: input.orgId,
+    studentId: input.studentId,
+    kind: 'refund_revoked',
+    dedupeKey: `refund_revoked:${input.actionId}`,
+    title: '退費已撤回',
+    body: `${input.refundedOn} 的退費已撤回，這張帳單還有錢要繳，請看帳單或聯絡分校。`,
   });
 }

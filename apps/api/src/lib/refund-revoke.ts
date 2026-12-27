@@ -116,11 +116,15 @@ export async function revokeRefundInTx(
     note: string;
     today: string;
   },
-): Promise<{ status: 'done' } | { status: 'blocked'; block: RevokeBlock }> {
+): Promise<
+  | { status: 'done'; oweMore: boolean; refundedOn: string }
+  | { status: 'blocked'; block: RevokeBlock }
+> {
   const { orgId, invoiceId, actionId } = input;
   const checked = await checkRevoke(db, { orgId, invoiceId, actionId, lock: true });
   if ('block' in checked) return { status: 'blocked', block: checked.block };
   const a = checked.action;
+  const owedBefore = await owedOn(db, invoiceId);
   if (!input.moneyReturned && a.payment_id) {
     const { rows: own } = await db.query(
       'select 1 from public.payment_records where id = $1 and invoice_id = $2',
@@ -184,7 +188,28 @@ export async function revokeRefundInTx(
       [actionId],
     );
   }
-  return { status: 'done' };
+  const { rows: day } = await db.query<{ d: string }>(
+    `select to_char(created_at at time zone 'Asia/Taipei', 'FMMM/FMDD') as d
+       from public.refund_actions where id = $1`,
+    [actionId],
+  );
+  return {
+    status: 'done',
+    oweMore: (await owedOn(db, invoiceId)) > owedBefore,
+    refundedOn: day[0]?.d ?? '',
+  };
+}
+
+/** 這張還要繳多少（不出負數）：撤回後通知家長看帳單、不看錢給了沒（#3519） */
+async function owedOn(db: Queryable, invoiceId: string): Promise<number> {
+  const { rows } = (await db.query(
+    `select greatest(0,
+              (select coalesce(sum(amount), 0) from public.invoice_items where invoice_id = $1)
+            - (select coalesce(sum(case when kind = 'refund' then -amount else amount end), 0)
+                 from public.payment_records where invoice_id = $1))::int as owed`,
+    [invoiceId],
+  )) as { rows: Array<{ owed: number }> };
+  return rows[0]?.owed ?? 0;
 }
 
 export type RechargeBlock = 'not-found' | 'voided' | 'nothing' | 'withdrawn' | 'class-cancel';
