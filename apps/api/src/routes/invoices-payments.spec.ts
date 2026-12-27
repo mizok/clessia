@@ -38,12 +38,12 @@ const ROW = {
 const REQ = { id: 'req-1', studentId: 'stu-1', studentName: '小明', className: '數學A' };
 
 /**
- * 回補請假出勤（`lib/enrollment-leave-sync.ts`）讀寫的三張表：讀的那兩張給固定資料，
+ * 回補請假出勤（`lib/enrollment-leave-sync.ts`）讀寫的四張表：讀的那三張給固定資料，
  * 寫的那張收下 upsert 的列。查詢鏈的每一步都回自己，`await` 時給 `result`。
  */
 function chain(result: unknown, onUpsert?: (rows: unknown) => void): unknown {
   const self: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'neq', 'gte', 'lte', 'in']) self[m] = () => self;
+  for (const m of ['select', 'eq', 'neq', 'gte', 'lte', 'in', 'or']) self[m] = () => self;
   self['upsert'] = (rows: unknown) => {
     onUpsert?.(rows);
     return Promise.resolve({ error: null });
@@ -54,6 +54,9 @@ function chain(result: unknown, onUpsert?: (rows: unknown) => void): unknown {
 
 /** 學生 10/25 請了一整天假（沒綁堂次），這班 10/25 有一堂沒停課 */
 const LEAVE_FIXTURES: Record<string, unknown> = {
+  enrollments: [
+    { status: 'active', effective_from: '2026-10-01', effective_to: null, enrollment_pauses: [] },
+  ],
   leave_requests: [
     { start_date: '2026-10-25', end_date: '2026-10-25', leave_request_sessions: [] },
   ],

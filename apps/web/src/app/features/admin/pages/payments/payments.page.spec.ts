@@ -1690,7 +1690,11 @@ describe('PaymentsPage', () => {
       await pick('c1');
       expect(lastCall(invoices.list)).toMatchObject({ campusId: 'c1', page: 1 });
       expect(invoices.summary).toHaveBeenLastCalledWith({ campusId: 'c1' });
-      expect(lastCall(enrollments.list)).toMatchObject({ campusId: 'c1', hasInvoice: false });
+      expect(lastCall(enrollments.list)).toMatchObject({
+        campusId: 'c1',
+        hasInvoice: false,
+        includeEnded: true,
+      });
       expect(component['pageIndex']()).toBe(1);
     });
 

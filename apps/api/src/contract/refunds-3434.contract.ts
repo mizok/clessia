@@ -541,9 +541,11 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       }),
     );
     expect(await state(fx.invoice)).toEqual({ total: 1500, net: 0 });
+    // 本來就欠（沒繳過）：補收不通知家長（#3519）
     expect(await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!])).toEqual({
       status: 'done',
       amount: 375,
+      notifyItemId: null,
     });
     expect((await state(fx.invoice)).total).toBe(1875);
     expect(await revoke(fx.invoice, a)).toEqual({ status: 'blocked', block: 'recharged-since' });
@@ -1117,9 +1119,11 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
       block: 'class-cancel',
     });
     expect((await state(fx.invoice)).total).toBe(2250);
+    // 補收前本來就欠（沒繳過）：不發「帳單有更正」（#3519）
     expect(await recharge(fx.invoice, fx.enrollment, [fx.sessions[7]!])).toEqual({
       status: 'done',
       amount: 375,
+      notifyItemId: null,
     });
     expect((await state(fx.invoice)).total).toBe(2625);
   });

@@ -4,6 +4,7 @@ import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
 import { addDaysToDateString } from './taipei-date';
 import {
+  ATTENDANCE,
   cancelMeals,
   lockForWithdrawal,
   readEnrollment,
@@ -12,7 +13,7 @@ import {
 } from './withdraw-settlement';
 
 /**
- * 停權（擁有者 R47、R48，#3403）：改狀態跟取消之後的餐同一筆交易。學費帳單不動，只提醒還有多少沒繳（R23）。
+ * 停權（擁有者 R47、R48，#3403）：改狀態、取消之後的餐、清掉還沒開始的課的出席（#3534）同一筆交易。學費帳單不動，只提醒還有多少沒繳（R23）。
  * 恢復之後**不會**把取消的餐訂回來。
  */
 interface SuspendKey {
@@ -25,7 +26,7 @@ export interface SuspensionPlan {
   readonly today: string;
   /** 這筆報名的帳單還有多少沒繳（整張算） */
   readonly unpaid: number;
-  /** 明天起訂了的餐，那天沒有別的課 */
+  /** 明天起訂了的餐，那天在這間分校沒有別的課 */
   readonly mealsAfter: readonly SettlementMeal[];
   /** 今天的：多半已經訂了，預設照收 */
   readonly mealsToday: readonly SettlementMeal[];
@@ -74,8 +75,16 @@ class NegativeInvoice extends Error {}
 
 export async function suspendEnrollment(
   pool: Pool,
-  input: SuspendKey & { readonly reason: string; readonly cancelMeals: readonly string[] },
-): Promise<{ readonly ok: true; readonly mealsCancelled: number } | Failed> {
+  input: SuspendKey & {
+    readonly reason: string;
+    readonly cancelMeals: readonly string[];
+    /** 台北現在 `HH:MM` */
+    readonly now: string;
+  },
+): Promise<
+  | { readonly ok: true; readonly mealsCancelled: number; readonly attendanceCleared: number }
+  | Failed
+> {
   try {
     return await withTx(pool, async (db) => {
       await lockForWithdrawal(db, input);
@@ -97,7 +106,16 @@ export async function suspendEnrollment(
         [picked.flatMap((m) => m.invoiceId ?? [])],
       );
       if (rows.length > 0) throw new NegativeInvoice();
-      return { ok: true, mealsCancelled };
+      // 早上刷過卡的，當天還沒上的課也寫了出席；停著的堂認出席（`studentPausedSql`），不清會多扣一堂。
+      // 已經開始的留著：他真的有來。同一天恢復時照卡補回（`fillActivatedAttendance`）
+      const cleared = await db.query(
+        `delete from public.attendance_records
+          where org_id = $1::uuid and id in (
+            select ar.id ${ATTENDANCE} and ar.status = 'present'
+               and (s.session_date > $3::date or (s.session_date = $3::date and s.start_time > $4::time)))`,
+        [input.orgId, input.enrollmentId, input.today, input.now],
+      );
+      return { ok: true, mealsCancelled, attendanceCleared: cleared.rowCount ?? 0 };
     });
   } catch (err) {
     if (err instanceof NegativeInvoice) return { ok: false, reason: 'negative' };

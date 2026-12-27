@@ -45,6 +45,7 @@ import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { notifyClassEndOnly, queueScheduleChangeNotice } from '../lib/notify-schedule';
 import {
+  ELSEWHERE_NOTE,
   applyClassEnd,
   endClasses,
   previewClassEnd,
@@ -1335,6 +1336,12 @@ app.openapi(
   },
 );
 
+/** 停用（＝今天結束）、結束日改早或補填只走 `POST /{id}/end`：那裡才會取消課、結束報名、處理餐、通知家長（R29，#3522） */
+const CLASS_END_REQUIRED = {
+  error: '要讓班提前結束，請用「提前結束」',
+  code: 'CLASS_END_REQUIRED',
+};
+
 // PUT /api/classes/:id
 app.openapi(
   createRoute({
@@ -1363,6 +1370,11 @@ app.openapi(
         description: '不存在',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      409: {
+        description:
+          '停用開班中的班、結束日改早或補填：走 `POST /{id}/end`；結束日剛被別人改過（`CLASS_CHANGED`）（#3522）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
@@ -1374,7 +1386,7 @@ app.openapi(
 
     // 班級本身與 body 指名的下一期班級都要屬於本 org（c1，#966 B2）
     const [current, nextClass] = await Promise.all([
-      findInOrg(supabase, 'classes', orgId, id),
+      findInOrg(supabase, 'classes', orgId, id, 'is_active, start_date, end_date'),
       body.nextClassId
         ? findInOrg(supabase, 'classes', orgId, body.nextClassId, 'id, campus_id')
         : null,
@@ -1388,9 +1400,23 @@ app.openapi(
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
 
+    if (body.isActive === false && current['is_active']) return c.json(CLASS_END_REQUIRED, 409);
+
     const feeRejection = await rejectDefaultFeeTemplate(c, body.defaultFeeTemplateId);
     if (feeRejection?.status === 403) return c.json(feeRejection.body, 403);
     if (feeRejection?.status === 400) return c.json(feeRejection.body, 400);
+
+    // 結束日改早（或原本沒設、現在設了）只走 `POST /:id/end`：那裡才會取消課、結束報名、留下原本的結束日，
+    // 折算的分母要用（#3501）
+    // 還沒開始的班是在做開班設定，照收；看資料庫現在的開始日（沒填＝已開始），不看這次送來的
+    const { start_date: start, end_date: endBefore = null } = current as {
+      start_date?: string | null;
+      end_date?: string | null;
+    };
+    const started = !start || start <= getCurrentTaipeiDateString();
+    if (started && body.endDate && (endBefore === null || body.endDate < endBefore)) {
+      return c.json(CLASS_END_REQUIRED, 409);
+    }
 
     const updateData: Record<string, unknown> = { updated_by: userId };
     if (body.defaultFeeTemplateId !== undefined) {
@@ -1400,7 +1426,8 @@ app.openapi(
     if (body.maxStudents !== undefined) updateData['max_students'] = body.maxStudents;
     if (body.nextClassId !== undefined) updateData['next_class_id'] = body.nextClassId;
     if (body.gradeLevels !== undefined) updateData['grade_levels'] = [...new Set(body.gradeLevels)];
-    if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
+    // 這裡只開得了班；送 false 的是本來就停用的班，不用寫
+    if (body.isActive) updateData['is_active'] = true;
     if (body.usesContactBook !== undefined) updateData['uses_contact_book'] = body.usesContactBook;
     if (body.isRecommended !== undefined) updateData['is_recommended'] = body.isRecommended;
     if (body.isPublicEnrollment !== undefined) {
@@ -1410,13 +1437,21 @@ app.openapi(
     if (body.startDate !== undefined) updateData['start_date'] = body.startDate;
     if (body.endDate !== undefined) updateData['end_date'] = body.endDate;
 
-    const { data, error } = await inOrg(
-      supabase.from('classes').update(updateData).eq('id', id),
-      orgId,
-    )
+    let update = inOrg(supabase.from('classes').update(updateData).eq('id', id), orgId);
+    // 讀完到寫入之間有人辦了提前結束：照寫會把結束日蓋回去，所以再比一次
+    if (body.endDate !== undefined) {
+      update = endBefore ? update.eq('end_date', endBefore) : update.is('end_date', null);
+    }
+    const { data, error } = await update
       .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
-      .single();
+      .maybeSingle();
 
+    if (!error && !data && body.endDate !== undefined) {
+      return c.json(
+        { error: '這班的結束日剛剛被改過，請重新整理後再存', code: 'CLASS_CHANGED' },
+        409,
+      );
+    }
     if (error || !data) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
@@ -1444,7 +1479,7 @@ app.openapi(
     method: 'patch',
     path: '/{id}/toggle-active',
     tags: ['Classes'],
-    summary: '切換班級啟用/停用',
+    summary: '恢復開班（停用走 `POST /{id}/end`，#3522）',
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
       200: {
@@ -1453,6 +1488,10 @@ app.openapi(
       },
       404: {
         description: '不存在',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description: '要把開班中的班停用：走 `POST /{id}/end`（#3522）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1469,12 +1508,10 @@ app.openapi(
     if (!current) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
+    if (current['is_active']) return c.json(CLASS_END_REQUIRED, 409);
 
     const { data, error } = await inOrg(
-      supabase
-        .from('classes')
-        .update({ is_active: !current['is_active'], updated_by: userId })
-        .eq('id', id),
+      supabase.from('classes').update({ is_active: true, updated_by: userId }).eq('id', id),
       orgId,
     )
       .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
@@ -1493,7 +1530,7 @@ app.openapi(
         resourceId: id,
         resourceName: classAuditResourceName(data as Record<string, unknown>),
         action: 'toggle_active',
-        details: { isActive: !current['is_active'] },
+        details: { isActive: true },
       },
       waitUntilFrom(c),
     );
@@ -3694,6 +3731,18 @@ const ClassEndPreviewSchema = z
     meals: z.array(z.object({ enrollmentId: z.string(), name: z.string(), count: z.number() })),
     /** 停用時今天訂了的餐：送出時帶 `cancelMealIds` 才取消（#3459） */
     todayMeals: z.array(z.object({ mealId: z.string(), name: z.string() })),
+    /** 之後的餐：這間分校那天沒課了、別校還有課；送出時帶 `cancelMealIds` 才取消（#3468） */
+    elsewhereMeals: z.array(
+      z.object({
+        mealId: z.string(),
+        name: z.string(),
+        date: z.string(),
+        /** 餐訂在哪校 */
+        campusName: z.string(),
+        /** 那天還有課的分校 */
+        campusNames: z.array(z.string()),
+      }),
+    ),
     /** 排在會取消的課上的試聽：只列、不動 */
     trials: z.array(
       z.object({ requestId: z.string(), name: z.string(), dates: z.array(z.string()) }),
@@ -3739,7 +3788,9 @@ const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
 /** 姓名與金額只給看得到錢的人，其他人只有人數（計畫席 12-26 裁 A）。單班與批次共用 */
 const paidAfterPublic = (p: ClassEndPreview, permissions: readonly string[]) => ({
-  paidAfter: hasPermission(permissions, 'manage_finance') ? [...p.paidAfter] : [],
+  paidAfter: hasPermission(permissions, 'manage_finance')
+    ? p.paidAfter.map(({ campusId: _, ...rest }) => rest)
+    : [],
   paidAfterCount: new Set(p.paidAfter.map((x) => x.enrollmentId)).size,
 });
 
@@ -3754,6 +3805,7 @@ const classEndPublic = (p: ClassEndPreview, permissions: readonly string[]) => (
   ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
   meals: p.meals.map(({ enrollmentId, name, count }) => ({ enrollmentId, name, count })),
   todayMeals: [...p.todayMeals],
+  elsewhereMeals: p.elsewhereMeals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
   trials: p.trials.map((t) => ({ ...t, dates: [...t.dates] })),
   requests: hasPermission(permissions, 'manage_students') ? [...p.requests] : [],
   requestCount: p.requests.length,
@@ -3865,34 +3917,52 @@ async function announceClassEnd(
   const owing = classes.filter((x) => x.preview.paidAfter.length > 0);
   if (owing.length > 0) {
     const job = (async () => {
-      // 一間分校查一次收件人，不是一班一次
+      // 一間分校查一次收件人，不是一班一次。收件人看**帳單**的分校（#3468）：批次停用時，本校的餐可能
+      // 列在分校的班底下，要通知的是看得到那張帳單的本校財務；每個人只看到自己分校的那幾位
       const byCampus = new Map<string, string[]>();
-      for (const campusId of new Set(owing.map((x) => x.preview.campusId))) {
+      for (const campusId of new Set(
+        owing.flatMap((x) => [x.preview.campusId, ...x.preview.paidAfter.map((p) => p.campusId)]),
+      )) {
         byCampus.set(
           campusId,
           await adminsForCampuses(supabase, orgId, [campusId], { permission: 'manage_finance' }),
         );
       }
+      const sees = (userId: string, campusId: string) =>
+        (byCampus.get(campusId) ?? []).includes(userId);
       await notify(
         supabase,
         owing.flatMap(({ classId, preview, sessionIds }) => {
-          // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
-          const payerCount = new Set(preview.paidAfter.map((p) => p.enrollmentId)).size;
-          const payers = [...new Set(preview.paidAfter.map((p) => p.name))];
           const unscheduledLine =
             preview.unscheduled.count === 0
               ? ''
               : `${sessionIds.length > 0 ? `取消 ${sessionIds.length} 堂，` : ''}另外 ${preview.unscheduled.count} 堂還沒排、也不上了。`;
-          return (byCampus.get(preview.campusId) ?? []).map((recipient) => ({
-            orgId,
-            userId: recipient,
-            role: 'admin' as const,
-            kind: 'class_ended' as const,
-            dedupeKey: `class_ended:${classId}:${preview.endDate}`,
-            title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
-            body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${unscheduledLine}`,
-            url: `/admin/courses/${preview.courseId}/classes/${classId}`,
-          }));
+          const recipients = new Set(
+            preview.paidAfter.flatMap((p) => byCampus.get(p.campusId) ?? []),
+          );
+          return [...recipients].map((recipient) => {
+            const paid = preview.paidAfter.filter((p) => sees(recipient, p.campusId));
+            // 人數用報名算（同名的兩位學生要算兩位，跟畫面的 paidAfterCount 一致）；名字照列
+            const payerCount = new Set(paid.map((p) => p.enrollmentId)).size;
+            const payers = [...new Set(paid.map((p) => p.name))];
+            return {
+              orgId,
+              userId: recipient,
+              role: 'admin' as const,
+              kind: 'class_ended' as const,
+              dedupeKey: `class_ended:${classId}:${preview.endDate}`,
+              title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
+              body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${
+                paid.some((p) => p.label.endsWith(ELSEWHERE_NOTE))
+                  ? '有餐費那幾天別校還有課，先確認要不要留。'
+                  : ''
+              }${unscheduledLine}`,
+              // 別校的班他打不開，改連帳單
+              url: sees(recipient, preview.campusId)
+                ? `/admin/courses/${preview.courseId}/classes/${classId}`
+                : '/admin/payments',
+            };
+          });
         }),
       );
     })().catch((err: unknown) =>
@@ -3979,8 +4049,8 @@ app.openapi(
           'application/json': {
             schema: ClassEndQuerySchema.extend({
               deactivate: z.boolean().optional(),
-              /** 停用時行政勾了要取消的今天的餐（預覽的 `todayMeals`） */
-              cancelMealIds: z.array(DbUuidSchema).max(500).optional(),
+              /** 行政勾了要取消的餐（預覽的 `todayMeals`、`elsewhereMeals`） */
+              cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
             }),
           },
         },
@@ -4070,8 +4140,9 @@ const BatchClassEndSchema = z
     ),
     /** 整批合計、一位一列：一份餐可能同時跟兩班有關，不分班列 */
     meals: z.array(z.object({ studentId: z.string(), name: z.string(), count: z.number() })),
-    /** 整批的今天的餐：送出時帶 `cancelMealIds` 才取消 */
+    /** 整批的今天的餐、別校還有課的餐：送出時帶 `cancelMealIds` 才取消 */
     todayMeals: ClassEndPreviewSchema.shape.todayMeals,
+    elsewhereMeals: ClassEndPreviewSchema.shape.elsewhereMeals,
   })
   .openapi('BatchClassEnd');
 
@@ -4102,10 +4173,11 @@ const batchClassEndPublic = (
       ...paidAfterPublic(p, permissions),
     })),
     meals: [...meals.values()],
-    // 同一份餐兩班都會列到（兩班今天都沒課了），只留一份
-    todayMeals: [
-      ...new Map(classes.flatMap((x) => x.preview.todayMeals).map((m) => [m.mealId, m])).values(),
-    ],
+    // 一份餐只在一班處理（`ClassEndInput.batch`），不會重複
+    todayMeals: classes.flatMap((x) => x.preview.todayMeals),
+    elsewhereMeals: classes
+      .flatMap((x) => x.preview.elsewhereMeals)
+      .map((m) => ({ ...m, campusNames: [...m.campusNames] })),
   };
 };
 
@@ -4124,8 +4196,8 @@ for (const preview of [true, false]) {
             'application/json': {
               schema: z.object({
                 ids: z.array(DbUuidSchema).min(1).max(BATCH_END_MAX),
-                /** 行政勾了要取消的今天的餐（預覽的 `todayMeals`） */
-                cancelMealIds: z.array(DbUuidSchema).max(500).optional(),
+                /** 行政勾了要取消的餐（預覽的 `todayMeals`、`elsewhereMeals`） */
+                cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
               }),
             },
           },

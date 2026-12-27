@@ -1,4 +1,5 @@
 import { dueBeforeIssueError } from '../lib/date-limits';
+import { noBillingPeriodError } from './enrollments';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
@@ -679,10 +680,7 @@ app.openapi(
       case 'already-enrolled':
         return c.json({ error: '孩子已經在這班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
-        return c.json(
-          { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
-          409,
-        );
+        return noBillingPeriodError(c, r);
       case 'invalid-fee-template':
         return c.json(
           { error: '價目表不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },

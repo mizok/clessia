@@ -816,6 +816,10 @@ run('退班結算（#3300）', () => {
         expect(data.unbilled.map((u: any) => [u.periodMonth, u.billingPeriodId])).toEqual(
           months.map((m) => [m, null]),
         );
+        // 每個月排了一堂：過去的月要上 1 堂；這個月後面沒排課、班也沒有固定課表＝數不到（null），
+        // 跟整批開帳同一份算法（#3501 billed_sessions）
+        const sessionsOf = months.map((m) => (m === months.at(-1) ? null : 1));
+        expect(data.unbilled.map((u: any) => u.billedSessions)).toEqual(sessionsOf);
         // 漏填一個月：409，什麼都沒開
         expect(
           await withdraw(e, { lastDay: day, keepNote: '家長要求', unbilled: [] }),
@@ -839,9 +843,12 @@ run('退班結算（#3300）', () => {
           period_month: string;
           note: string;
           enrollment_id: string;
+          billed_sessions: number | null;
+          priced: boolean;
         }>(
           `select i.campus_id, ii.amount::int as amount, ii.period_month::text as period_month,
-                  ii.note, ii.enrollment_id
+                  ii.note, ii.enrollment_id, ii.billed_sessions,
+                  ii.priced_at is not null as priced
              from invoices i join invoice_items ii on ii.invoice_id = i.id
             where i.org_id = $1 and ii.type = 'tuition' order by ii.period_month`,
           [ctx.orgId],
@@ -850,6 +857,10 @@ run('退班結算（#3300）', () => {
           months.map((m, i) => [m, i === 0 ? 0 : 1000]),
         );
         expect(rows.every((x) => x.campus_id === fx.campus && x.enrollment_id === e)).toBe(true);
+        // 當場開的學費也記下堂數與開的時間，跟整批開帳一樣（#3501）
+        expect(rows.map((x) => [x.billed_sessions, x.priced])).toEqual(
+          sessionsOf.map((n) => [n, true]),
+        );
         // 不收的原因不進明細：明細會印在給家長的繳費通知單上（#3477 二讀）
         expect(rows[0]!.note).toBe(`退班：math ${Number(months[0]!.slice(5, 7))} 月`);
         for (const m of months) {
@@ -989,6 +1000,32 @@ run('退班結算（#3300）', () => {
     const voided = await recharge(action);
     expect(voided.status).toBe(409);
     expect(await voided.json()).toMatchObject({ code: 'VOIDED' });
+  });
+
+  it('整筆補收：補收前本來就欠（沒繳過），不發「帳單有更正」（#3519）', async () => {
+    await withParent(async () => {
+      const e = await term();
+      const id = await bill([['session_pack', 3000, e]]);
+      await q(
+        `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id)
+         values ($1, $2, 6, $3, $4)`,
+        [ctx.orgId, e, ago(30), (await itemsOf(id))[0]!.id],
+      );
+      expect(await settle(e, { lastDay: day }, { [id]: 1000 })).toMatchObject({ status: 200 });
+      const action = await settleAction(id);
+      const recharged = await send(`/api/invoices/${id}/recharges`, 'POST', {
+        actionId: action,
+        note: '算錯了',
+      });
+      expect(recharged.status).toBe(200);
+      expect((await invoiceOf(id)).total).toBe(3000);
+      expect(
+        await q(
+          `select 1 from notifications where org_id = $1 and dedupe_key like 'refund_revoked:%'`,
+          [ctx.orgId],
+        ),
+      ).toEqual([]);
+    });
   });
 
   it('堂數制在讀、堂數剛好用完：只填金額也擋（只有已退班的才能只填金額）', async () => {
@@ -1388,13 +1425,14 @@ run('退班結算（#3300）', () => {
     expect((await packs()).map((x) => x.back)).toEqual([0, 0]);
   });
 
-  it('餐：最後上課日之後、那天沒有別的課才列（別的分校有課也算有課）；取消後開過帳單的一起扣', async () => {
+  it('餐：最後上課日之後、那天在這間分校沒有別的課才列（別校有課：餐訂在這校照列、訂在別校不動，#3468）；取消後開過帳單的一起扣', async () => {
     const e = await term();
     const art = await enroll(fx.art, ago(60), 'active');
     void art;
     const d = (n: number) => addDaysToDateString(day, n);
     await mark(fx.art, d(5), 'on_leave');
-    // 7 天後在別的分校有課：那份餐可能是在那裡吃的
+    // 4、7 天後只在別校有課：4 天後的餐訂在這校（照列），7 天後的訂在別校（不動）。
+    // 9、10 天後的餐記在別校：9 天後這校有美術課，人會來（不動）；10 天後哪一校都沒課（照列）
     const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
       ctx.orgId,
     ]);
@@ -1404,15 +1442,21 @@ run('退班結算（#3300）', () => {
       [fx.art, campus],
     );
     await enroll(far, ago(60), 'active');
+    await mark(far, d(4), 'on_leave');
     await mark(far, d(7), 'on_leave');
+    await mark(fx.art, d(9), 'on_leave');
     const mealBill = await bill([['meal', 160, null]]);
     const [mealItem] = await itemsOf(mealBill);
     for (const [date, item] of [
       [ago(12), mealItem!.id],
       [ago(3), mealItem!.id],
+      [d(4), null],
       [d(5), null],
       [d(6), null],
       [d(7), null],
+      [d(9), null],
+      [d(10), null],
+      [d(11), null],
     ] as const) {
       await q(
         `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
@@ -1420,11 +1464,23 @@ run('退班結算（#3300）', () => {
         [ctx.orgId, fx.student, date, item],
       );
     }
-    // 上過課那天、5 天後（美術有課）、7 天後（別校有課）都不列
+    await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = any($3)', [
+      ctx.orgId,
+      campus,
+      [d(7), d(9), d(10)],
+    ]);
+    await q('update meal_records set chargeable = false where org_id = $1 and meal_date = $2', [
+      ctx.orgId,
+      d(11),
+    ]);
+    // 上過課那天、5 天後（美術有課）也不列
     const { data } = await quote(e, `?lastDay=${ago(5)}`);
     expect(data.meals).toEqual([
       { date: ago(3), unitPrice: 80, invoiceId: mealBill },
+      { date: d(4), unitPrice: 80, invoiceId: null },
       { date: d(6), unitPrice: 80, invoiceId: null },
+      { date: d(10), unitPrice: 80, invoiceId: null },
+      { date: d(11), unitPrice: 0, invoiceId: null }, // 不收費的也列（#3468）
     ]);
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3), d(5)] })).toMatchObject({
       status: 409,
@@ -1432,7 +1488,7 @@ run('退班結算（#3300）', () => {
     });
     expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
       status: 200,
-      data: { due: 80, refund: 0 }, // 6 天後那餐留著
+      data: { due: 240, refund: 0 }, // 4、6、10 天後沒勾，之後照收；11 天後不收費
     });
     expect((await invoiceOf(mealBill)).total).toBe(80);
     expect(
@@ -1444,9 +1500,13 @@ run('退班結算（#3300）', () => {
     ).toEqual([
       { d: ago(12), ordered: true, billed: true },
       { d: ago(3), ordered: false, billed: false },
+      { d: d(4), ordered: true, billed: false },
       { d: d(5), ordered: true, billed: false },
       { d: d(6), ordered: true, billed: false },
       { d: d(7), ordered: true, billed: false },
+      { d: d(9), ordered: true, billed: false },
+      { d: d(10), ordered: true, billed: false },
+      { d: d(11), ordered: true, billed: false },
     ]);
   });
 
@@ -1486,6 +1546,52 @@ run('退班結算（#3300）', () => {
     }
     const { data } = await quote(e, `?lastDay=${day}`);
     expect(data.meals.map((m: { date: string }) => m.date)).toEqual([d(8), d(9), d(10)]);
+  });
+
+  it('吃過、還沒開帳的餐：不問要不要取消，照收、算進總額；開過帳的、沒訂的、不收費的不算（#3402）', async () => {
+    const e = await term();
+    const mealBill = await bill([['meal', 80, null]]);
+    await pay(mealBill, 80);
+    const [item] = await itemsOf(mealBill);
+    const meal = (date: string, over: { price?: number; item?: string; off?: string } = {}) =>
+      q(
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id, ordered, chargeable)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $4, $5, $6, $7)`,
+        [
+          ctx.orgId,
+          fx.student,
+          date,
+          over.price ?? 80,
+          over.item ?? null,
+          over.off !== 'ordered',
+          over.off !== 'chargeable',
+        ],
+      );
+    await meal(ago(8));
+    await meal(ago(7), { price: 90 });
+    await meal(ago(6), { item: item!.id });
+    await meal(ago(9), { off: 'ordered' });
+    await meal(ago(11), { off: 'chargeable' });
+    await meal(day);
+    await meal(addDaysToDateString(day, 1));
+    const { data } = await quote(e, `?lastDay=${ago(5)}`);
+    expect(data.meals.map((m: { date: string }) => m.date)).toEqual([
+      day,
+      addDaysToDateString(day, 1),
+    ]);
+    expect(data.unbilledMeals).toEqual({ count: 2, amount: 170 });
+    // 預定退班（那天還沒到）：吃過沒開帳的餐到那天再算，這裡是 0
+    const later = await quote(e, `?lastDay=${addDaysToDateString(day, 3)}`);
+    expect(later.status).toBe(200);
+    expect(later.data.unbilledMeals).toEqual({ count: 0, amount: 0 });
+    // 170 ＋ 今天留著的 80；明天那餐取消
+    expect(
+      await withdraw(e, {
+        lastDay: ago(5),
+        invoices: [],
+        cancelMeals: [addDaysToDateString(day, 1)],
+      }),
+    ).toMatchObject({ status: 200, data: { due: 250, refund: 0 } });
   });
 
   it('別班還在待繳費、那天有課：不列那份餐；待繳費的起訖之外照列（#3494）', async () => {
@@ -1613,6 +1719,63 @@ run('退班結算（#3300）', () => {
         e,
       ]),
     ).toEqual([{ effective_to: day, last_day_until: '14:00:00' }]);
+  });
+
+  // #3501 billed_sessions：退班當場開的學費跟整批開帳同一份算法（主審核席 12-27）
+  const monthOf = (date: string) => `${date.slice(0, 7)}-01`;
+  const unbilledSessions = (plan: any) =>
+    Object.fromEntries(plan.unbilled.map((u: any) => [u.periodMonth, u.billedSessions]));
+  const openedSessions = (e: string) =>
+    q<{ period_month: string; billed_sessions: number | null }>(
+      `select ii.period_month::text as period_month, ii.billed_sessions from invoice_items ii
+        where ii.enrollment_id = $1 and ii.type = 'tuition' order by ii.period_month`,
+      [e],
+    );
+
+  it('billed_sessions：下午退班、選「剩下的不上了」，晚上那堂不算（選上完才算）；當場開的明細記同一個數', async () => {
+    const e = await enroll(fx.math, monthOf(day), 'active', 'monthly');
+    await mark(fx.math, day, 'present', 10);
+    await mark(fx.math, day, 'present', 19);
+    const month = monthOf(day);
+    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [month]: 1 });
+    expect(unbilledSessions(await planAt(e, '12:00', { finishToday: true }))).toEqual({
+      [month]: 2,
+    });
+    const { withdrawWithSettlement } = await import('../lib/withdraw-settlement');
+    expect(
+      await withdrawWithSettlement(pool!, {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        enrollmentId: e,
+        today: day,
+        now: '12:00',
+        lastDay: day,
+        reason: '不上了',
+        invoices: [],
+        unbilled: [{ periodMonth: month, billingPeriodId: null, amount: 1000 }],
+        keepNote: null,
+        cancelMeals: [],
+      }),
+    ).toMatchObject({ ok: true, due: 1000 });
+    expect(await openedSessions(e)).toEqual([{ period_month: month, billed_sessions: 1 }]);
+  });
+
+  it('billed_sessions：調課照整批開帳——上個月底那堂調到這個月，算在上個月', async () => {
+    const month = monthOf(day);
+    const prevEnd = addDaysToDateString(month, -1);
+    const prev = monthOf(prevEnd);
+    const e = await enroll(fx.math, prev, 'active', 'monthly');
+    await mark(fx.math, addDaysToDateString(month, -20), 'present', 10);
+    // 原本上個月最後一天的課，調到今天早上 8 點
+    const moved = await mark(fx.math, day, 'present', 8);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+       values ($1, $2, 'reschedule', 'single', $3)`,
+      [ctx.orgId, moved, prevEnd],
+    );
+    await mark(fx.math, day, 'present', 10);
+    // 直接數課表日期會是上個月 1、這個月 2
+    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [prev]: 2, [month]: 1 });
   });
 
   it('之前已經收回過幾堂：只算還能用的，再收回時加上去', async () => {
@@ -2075,11 +2238,25 @@ run('退班結算（#3300）', () => {
         ).toMatchObject({ rechargeable: 1000 });
         const recharge = () =>
           send(`/api/invoices/${id}/recharges`, 'POST', { actionId: action, note: '算錯了' });
-        const first = await recharge();
-        expect(first.status).toBe(200);
-        expect(await first.json()).toMatchObject({ amount: 1000 });
-        expect((await invoiceOf(id)).total).toBe(5000);
-        expect((await recharge()).status).toBe(409);
+        await withParent(async () => {
+          // 先繳清少收後的 4,000：補收前沒欠、補收後欠 1,000 → 通知家長「帳單有更正」（#3519，同一堂一堂補收）
+          await pay(id, 4000);
+          const first = await recharge();
+          expect(first.status).toBe(200);
+          expect(await first.json()).toMatchObject({ amount: 1000 });
+          expect((await invoiceOf(id)).total).toBe(5000);
+          const [item] = await q<{ id: string }>(
+            `select id from invoice_items where refund_action_id = $1 and waiver_role = 'recharge'`,
+            [action],
+          );
+          const got = await q<{ payload: { title: string; body: string } }>(
+            'select payload from notifications where org_id = $1 and dedupe_key = $2',
+            [ctx.orgId, `refund_revoked:${item!.id}`],
+          );
+          expect(got.map((n) => n.payload.title)).toEqual(['帳單有更正']);
+          expect(got[0]!.payload.body).not.toMatch(/退費|1,?000/);
+          expect((await recharge()).status).toBe(409);
+        });
         expect(
           (await refundOptions(id, e)).actions.find((a: any) => a.id === action),
         ).toMatchObject({ rechargeable: null, block: '退班時決定的，要收回請按補收' });
@@ -2231,6 +2408,30 @@ run('退班結算（#3300）', () => {
       expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
     });
 
+    it('同一天兩校都有課（#3468）：餐訂在停權那校 → 列；訂在另一校 → 不列', async () => {
+      const e = await term();
+      const campus = await one("insert into campuses (org_id, name) values ($1, '停權分校')", [
+        ctx.orgId,
+      ]);
+      const far = await one(
+        `insert into classes (org_id, campus_id, course_id, name)
+         select org_id, $2, course_id, '停權分校的班' from classes where id = $1`,
+        [fx.art, campus],
+      );
+      await enroll(far, ago(60), 'active');
+      for (const n of [1, 2]) {
+        await mark(fx.math, d(n), 'on_leave');
+        await mark(far, d(n), 'on_leave');
+        await meal(d(n));
+      }
+      await q('update meal_records set campus_id = $2 where org_id = $1 and meal_date = $3', [
+        ctx.orgId,
+        campus,
+        d(2),
+      ]);
+      expect((await ask(e)).data.mealsAfter.map((m: any) => m.date)).toEqual([d(1)]);
+    });
+
     it('停權只取消勾的：開過帳的一起扣、學費不動；恢復不訂回來', async () => {
       const e = await term();
       const tuition = await termBill(e, 4000);
@@ -2257,6 +2458,59 @@ run('退班結算（#3300）', () => {
       const back = await send(`/api/enrollments/${e}/status`, 'PATCH', { status: 'active' });
       expect(back.status).toBe(200);
       expect(await ordered()).toEqual([day, d(3)]);
+    });
+
+    it('停幾次記幾段：起訖與原因；退班沒恢復的留著；待繳費轉正式記繳費前（#3402）', async () => {
+      const pauses = (id: string) =>
+        q(
+          `select kind::text, reason, started_at is null as whole,
+                  started_at > now() - interval '1 minute' as just_started,
+                  ended_at > now() - interval '1 minute' as just_ended
+             from enrollment_pauses where enrollment_id = $1 order by created_at, id`,
+          [id],
+        );
+      const resume = (id: string) =>
+        send(`/api/enrollments/${id}/status`, 'PATCH', { status: 'active' });
+      const e = await term();
+      expect((await suspend(e, { reason: '出國' })).status).toBe(200);
+      const open = { kind: 'suspended', whole: false, just_started: true, just_ended: null };
+      expect(await pauses(e)).toEqual([{ ...open, reason: '出國' }]);
+      expect((await resume(e)).status).toBe(200);
+      expect(await pauses(e)).toEqual([{ ...open, reason: '出國', just_ended: true }]);
+      // 重複恢復不多寫、也不改到舊的那段
+      await resume(e);
+      expect((await suspend(e, { reason: '開刀' })).status).toBe(200);
+      const both = [
+        { ...open, reason: '出國', just_ended: true },
+        { ...open, reason: '開刀' },
+      ];
+      expect(await pauses(e)).toEqual(both);
+      expect(await withdraw(e, { lastDay: day })).toMatchObject({ status: 200 });
+      expect(await pauses(e)).toEqual(both);
+
+      const waiting = await enroll(fx.art);
+      expect(await pauses(waiting)).toEqual([]);
+      await q("update enrollments set status = 'active', status_changed_at = $2 where id = $1", [
+        waiting,
+        day,
+      ]);
+      expect(await pauses(waiting)).toEqual([
+        { kind: 'unpaid', reason: null, whole: true, just_started: null, just_ended: true },
+      ]);
+      await expect(
+        q(
+          `insert into enrollment_pauses (org_id, enrollment_id, kind, started_at)
+           values ($1, $2, 'suspended', now())`,
+          [ctx.orgId, e],
+        ),
+      ).rejects.toThrow('enrollment_pauses_one_open');
+      // 還停著的沒有得決定，恢復了才有（#3455）
+      await expect(
+        q(
+          "update enrollment_pauses set resolution = 'refund' where enrollment_id = $1 and ended_at is null",
+          [e],
+        ),
+      ).rejects.toThrow('enrollment_pauses_resolution');
     });
 
     it('擋下來的什麼都沒寫：沒列出來的餐、重複停權、待繳費、減成負數、沒寫原因', async () => {

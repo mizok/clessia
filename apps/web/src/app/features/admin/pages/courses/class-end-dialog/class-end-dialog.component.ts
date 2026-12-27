@@ -63,12 +63,14 @@ export type ClassEndDialogData =
       readonly missedDates: ClassEndPreview['missedDates'];
       readonly ending: readonly ClassEndStudent[];
       /**
-       * 結束日之後訂了的餐（照 R23：這幾天沒有別的課才取消，不分分校）。
+       * 結束日之後訂了的餐（照 R23：這幾天哪裡都沒有課才自動取消；別校還有課的在 `elsewhereMeals`）。
        * 已繳的餐費不在這裡，跟學費一起列在 `paidAfter`
        */
       readonly meals: readonly (ClassEndStudent & { readonly count: number })[];
       /** 停用時今天訂了的餐：預設不勾，勾了才取消（#3459） */
       readonly todayMeals: ClassEndPreview['todayMeals'];
+      /** 之後的餐，這校沒課了、別校還有課：預設勾選取消，取消勾選就留著（#3468） */
+      readonly elsewhereMeals: ClassEndPreview['elsewhereMeals'];
       /** 只列、不動：排在會取消的課上的試聽、想報這班還沒處理的申請（沒有 manage_students 只看筆數） */
       readonly trials: ClassEndPreview['trials'];
       readonly requests: ClassEndPreview['requests'];
@@ -142,8 +144,14 @@ export class ClassEndDialogComponent {
 
   /** restore：取消的課要不要排回來（預設排回來：改回去通常就是要照原本上） */
   protected readonly reschedule = signal(true);
-  /** reopen：勾了誰（預設都不勾，擁有者 12-25）；end：勾了今天哪幾份餐 */
-  protected readonly picked = signal<ReadonlySet<string>>(new Set());
+  /** reopen：勾了誰（預設都不勾，擁有者 12-25）；end：勾了要取消哪幾份餐 */
+  protected readonly picked = signal<ReadonlySet<string>>(
+    new Set(
+      this.data.mode === 'end' || this.data.mode === 'end-many'
+        ? this.data.elsewhereMeals.map((m) => m.mealId)
+        : [],
+    ),
+  );
 
   /** end-many：整批合計 */
   protected readonly totals = computed(() => {

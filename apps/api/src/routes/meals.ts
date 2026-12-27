@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
 import { mealDateTooFarError } from '../lib/date-limits';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -328,10 +329,12 @@ app.openapi(
       let query = supabase
         .from('enrollments')
         .select(
-          'id, student_id, students(name, meal_default), classes!inner(name, campus_id, sessions!inner(session_date))',
+          `id, student_id, students(name, meal_default), classes!inner(name, campus_id, sessions!inner(session_date)), ${WITH_CLASS_EMBED}`,
         )
         .eq('org_id', orgId)
-        .eq('status', 'active')
+        // 跟著班結束的照在籍算：最後一天的餐，隔天還要能補改（#3476）
+        .eq('enrollment_end_snapshots.status', 'active')
+        .or(orEndedWithClass('active'))
         .eq('classes.sessions.session_date', from);
       if (campusIds) query = query.in('classes.campus_id', campusIds);
       return query.order('id').range(rangeFrom, rangeTo);
@@ -577,11 +580,13 @@ app.openapi(
       (row) => !locked.has(row.studentId) && !otherCampus.has(row.studentId),
     );
 
-    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天最早那堂課的分校
+    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天最早那堂課的分校。
+    // 取消過又要重訂的不沿用（#3468）：可能就是那校沒課了才取消的，重新看當天的課；當天沒課才用原本的
     const campusOf = new Map<string, string>();
     const undecided: string[] = [];
     for (const { studentId } of writable) {
-      const kept = existing.get(studentId)?.campus_id;
+      const record = existing.get(studentId);
+      const kept = record?.ordered ? record.campus_id : undefined;
       const known =
         campusId ??
         (kept && inCampuses(kept) ? kept : campusIds?.length === 1 ? campusIds[0] : undefined);
@@ -593,10 +598,11 @@ app.openapi(
         let query = supabase
           .from('enrollments')
           .select(
-            'id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time))',
+            `id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time)), ${WITH_CLASS_EMBED}`,
           )
           .eq('org_id', orgId)
-          .eq('status', 'active')
+          .eq('enrollment_end_snapshots.status', 'active')
+          .or(orEndedWithClass('active'))
           .eq('classes.sessions.session_date', date);
         if (campusIds) query = query.in('classes.campus_id', campusIds);
         return query.order('id').range(from, to);
@@ -604,7 +610,9 @@ app.openapi(
       if (error) return c.json({ error: '讀取當天課表失敗', code: 'DB_ERROR' }, 500);
       const earliest = earliestCampus(classRows as unknown as DayClassRow[]);
       for (const studentId of undecided) {
-        const found = earliest.get(studentId);
+        const before = existing.get(studentId)?.campus_id;
+        const found =
+          earliest.get(studentId) ?? (before && inCampuses(before) ? before : undefined);
         if (!found) {
           return c.json(
             {

@@ -96,7 +96,7 @@ describe('UninvoicedDialogComponent', () => {
     await setup([enrollment()]);
 
     expect(enrollmentsServiceMock.list).toHaveBeenCalledWith(
-      expect.objectContaining({ hasInvoice: false, status: 'active' }),
+      expect.objectContaining({ hasInvoice: false, status: 'active', includeEnded: true }),
     );
   });
 

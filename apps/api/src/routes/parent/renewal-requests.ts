@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
@@ -96,10 +97,12 @@ app.openapi(
     const [enrollment, open] = await Promise.all([
       childDb
         .from('enrollments', 'student_id')
-        .select('id')
+        .select(`id, ${WITH_CLASS_EMBED}`)
         .eq('id', body.enrollmentId)
         .eq('student_id', body.childId)
-        .eq('status', 'active')
+        // 兩期之間：這期的班已經結束，續課照樣能申請異動（#3476，同續課預覽）
+        .eq('enrollment_end_snapshots.status', 'active')
+        .or(orEndedWithClass('active'))
         .eq('billing_mode', 'period')
         .limit(1),
       childDb

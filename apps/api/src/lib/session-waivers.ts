@@ -35,7 +35,7 @@ export interface InvoiceSession {
   readonly state: SessionState;
   /** 已經有的「不收」列（金額 0＝問過、決定照收） */
   readonly waiver: { readonly id: string; readonly amount: number; readonly source: string } | null;
-  /** 停權期間（預設勾；選過不退的不預設勾，由 #3477 接上） */
+  /** 停權期間（預設勾；選過不退的不預設勾，由 #3455 接上） */
   readonly suspended: 'none' | 'default_on' | 'kept';
 }
 
@@ -157,7 +157,7 @@ export async function invoiceSessions(
  * 不預設勾、標「之前決定不退」。
  *
  * ponytail: 停權起訖與恢復決定在 #3402（enrollment_pauses）才有，main 現在沒有這張表，先回「沒有停權」。
- * 由 #3477 接上（計畫席 12-26：#3402＋本張 → #3477 → #3455）。
+ * 由 #3455 接上（計畫席 12-27 定案；#3477 不接這支）。
  */
 export async function suspendedSessionsForRefund(
   _db: Queryable,

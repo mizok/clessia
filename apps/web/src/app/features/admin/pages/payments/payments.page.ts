@@ -1166,7 +1166,13 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       .pipe(
         switchMap(() =>
           this.enrollmentsService
-            .list({ hasInvoice: false, status: 'active', campusId: this.campusId(), pageSize: 100 })
+            .list({
+              hasInvoice: false,
+              status: 'active',
+              includeEnded: true,
+              campusId: this.campusId(),
+              pageSize: 100,
+            })
             .pipe(
               map((res) => ({
                 n: res.meta.total as number | 'error',

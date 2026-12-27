@@ -339,7 +339,7 @@ GET /api/courses?page=1&pageSize=20&isActive=true
 | 端點                                      | 實際                                                            |
 | ----------------------------------------- | --------------------------------------------------------------- |
 | `POST /api/classes/check-conflicts`       | 只 `select` `classes` / `schedules`，回 `{ conflicts }`         |
-| `POST /api/enrollments/proration-preview` | 只 `select` `billing_periods` / `fee_templates`，回算出來的金額 |
+| `POST /api/enrollments/proration-preview` | 不寫入；跟開第一張帳單同一支算，回金額、算在哪一期、開課日；期還沒建回 409 |
 | `POST /api/enrollments/batch-match`       | 零寫入呼叫                                                      |
 
 **所以待按清單上這一區的 24 顆要扣掉 3 顆。**

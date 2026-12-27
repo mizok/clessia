@@ -104,6 +104,21 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
     ]);
   });
 
+  it('跟著班結束、原本在讀的照數；停權跟著結束的、自己退班的不數（#3476）', async () => {
+    const left = { status: 'withdrawal', effective_to: '2026-10-20' };
+    const { body } = await get({
+      billing_periods: [period('p1', '2026-10-15', '2027-01-31')],
+      enrollments: [
+        enrollment(),
+        enrollment({ ...left, enrollment_end_snapshots: { status: 'active' } }),
+        enrollment({ ...left, enrollment_end_snapshots: { status: 'suspended' } }),
+        enrollment(left),
+      ],
+      invoice_items: [],
+    });
+    expect(body.data.map((d) => d['pendingEnrollmentCount'])).toEqual([2]);
+  });
+
   // 開帳入口搬家④（計畫席 12-08）：已開始、已結束的期，開帳沒跑過就一直提醒；15 天後才開始的不列
   it('已開始、已結束還沒跑的也列（stage）；15 天後才開始的不列', async () => {
     const { body } = await get({

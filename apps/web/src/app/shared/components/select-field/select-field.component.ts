@@ -183,9 +183,11 @@ const PT: SelectPassThrough = {
   listContainer: {
     class: 'max-[860px]:rounded-lg max-[860px]:bg-white max-[860px]:px-1.5 max-[860px]:py-1',
   },
+  // 手機面板跟畫面同寬，長選項折行（#3547：方案名太長，後面的價格被切掉）；桌機的面板會自己變寬，不用折
   option: {
     class:
       'min-h-9 gap-2 rounded-sm px-2 text-md text-zinc-900 max-[860px]:min-h-12 max-[860px]:text-base ' +
+      'max-[860px]:whitespace-normal ' +
       'data-[p-focused=true]:bg-zinc-100 data-[p-selected=true]:bg-transparent data-[p-selected=true]:font-semibold',
   },
 };

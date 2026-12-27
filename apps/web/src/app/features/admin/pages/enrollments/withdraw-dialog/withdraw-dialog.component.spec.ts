@@ -32,6 +32,7 @@ const PLAN: WithdrawalPlan = {
   invoices: [],
   unbilled: [],
   meals: [],
+  unbilledMeals: { count: 0, amount: 0 },
 };
 
 describe('WithdrawDialogComponent（#3300）', () => {
@@ -100,6 +101,20 @@ describe('WithdrawDialogComponent（#3300）', () => {
   };
 
   const note = () => el().querySelector('label[for="withdraw-keep-note"]')?.textContent?.trim();
+
+  it('吃過、還沒開帳的餐：寫出幾餐多少錢，算進總額；只有它也要寫總額（#3521）', async () => {
+    await open({ invoices: [BILL], unbilledMeals: { count: 10, amount: 800 } });
+    expect(text()).toContain('另有 10 餐 800 元還沒開帳，照收。');
+    const before = total();
+    TestBed.resetTestingModule();
+    await open({ invoices: [BILL] });
+    expect(text()).not.toContain('還沒開帳');
+    const without = total();
+    expect(Number(before!.replace(/\D/g, '')) - Number(without!.replace(/\D/g, ''))).toBe(800);
+    TestBed.resetTestingModule();
+    await open({ unbilledMeals: { count: 1, amount: 80 } });
+    expect(total()).toBe('還要收 80 元');
+  });
 
   it('每張帳單要選少收或全部照收才能送；少收自己填，要寫原因（家長看不到）；送出的就是畫面上的（#3477）', async () => {
     await open({ invoices: [BILL] });
@@ -237,6 +252,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
       billingPeriodId: null,
       periodName: null,
       usage: { used: 4, total: 8, unit: 'session' as const },
+      billedSessions: 4,
     };
     await open({ unbilled: [NOV] });
     expect(text()).toContain('11 月學費（還沒開帳）');

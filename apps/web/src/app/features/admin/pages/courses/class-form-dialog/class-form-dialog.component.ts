@@ -684,7 +684,8 @@ export class ClassFormDialogComponent {
         nextClassId: form.nextClassId,
         gradeLevels: this.customGrades() ? this.gradeLevels() : [],
         startDate: this.startDate() || null,
-        endDate: this.endDate() || null,
+        // 沒改（或提前結束已經處理到這天）就不送：別人剛改過時不會蓋回去（#3522）
+        ...(next !== current ? { endDate: next } : {}),
         isRecommended: this.isRecommended(),
         isPublicEnrollment: this.isPublicEnrollment(),
         isTrialOpen: this.isTrialOpen(),
