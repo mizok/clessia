@@ -44,6 +44,7 @@ const VOID_STEPS = [
 export function blockedReason(m: PeriodMove): { why: string; steps: string[] }[] {
   const open = `按下面的「看 ${invoiceToOpen(m).label}的帳單」`;
   const back = '回到這個畫面，重新打開再改';
+  const mode = m.from.periodMonth ? '月繳' : '期繳';
   switch (m.blocked) {
     case 'NO_BILLING_PERIOD':
       return [
@@ -66,8 +67,8 @@ export function blockedReason(m: PeriodMove): { why: string; steps: string[] }[]
     default:
       return [
         {
-          why: '已經改成別的計費方式，下面兩種選一種做。要用原本的方式：',
-          steps: ['到班級的「學生名單」，按他右邊的「⋯」→「計費設定」，改回原本的', back],
+          why: `這筆是${mode}的學費，他現在改成別的計費方式了。下面兩種選一種做。要用原本的${mode}：`,
+          steps: [`到班級的「學生名單」，按他右邊的「⋯」→「計費設定」，改回${mode}`, back],
         },
         {
           why: '要用新的方式，這一期不收了：',

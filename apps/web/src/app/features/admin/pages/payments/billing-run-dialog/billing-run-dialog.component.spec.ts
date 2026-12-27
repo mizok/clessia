@@ -567,9 +567,8 @@ describe('BillingRunDialogComponent', () => {
         button: box.querySelector('button') !== null,
       };
     };
-    const changed =
-      '數學班 有 1 位改過計費方式，舊的那期學費要先處理。處理好之前，先不開他們的學費';
-    const leaves = '數學班 有 2 位開課前就會離開，這次不開他們的學費';
+    const changed = '數學班 有 1 位改過計費方式，舊的那期學費要先處理。處理好之前先不開新的學費';
+    const leaves = '數學班 有 2 位開課前就會離開，這次不開學費';
     expect(await show(1, 2)).toEqual({ lines: [changed, leaves], button: true });
     expect(await show(0, 2)).toEqual({ lines: [leaves], button: false });
   });
