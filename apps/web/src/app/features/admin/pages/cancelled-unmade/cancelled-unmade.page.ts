@@ -1,0 +1,130 @@
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { AuthService } from '@core/auth.service';
+import { CancelledUnmadeService, type UnmadeList } from '@core/cancelled-unmade.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { extractErrorMessage } from '@shared/utils/api-error.util';
+
+import { dayLabel, sessionItems } from './cancelled-unmade.model';
+import { UnmadeKeepComponent } from './unmade-keep.component';
+import { UnmadeRefundComponent } from './unmade-refund.component';
+
+/** 存好之後清單上方那塊：「✓ 存好了：…／還有 N 位沒決定〔繼續處理〕／錢不會自動退〔去帳單記退費〕」 */
+export interface SavedNote {
+  readonly text: string;
+  /** 這次處理的那幾堂；存好後還在清單上的＝「繼續處理」要再勾回來的 */
+  readonly sessionIds: readonly string[];
+  /** 退錢（有已繳的）才提醒錢不會自動退 */
+  readonly refunded: boolean;
+}
+
+type Step = 'list' | 'choose' | 'refund' | 'keep';
+
+/**
+ * 停課沒補課（#3472）：停了課、沒排補課的那幾堂，月繳／期繳的學生要決定退錢或不退。
+ *
+ * 一頁四步：清單 → 選處理方式 → 退錢／不退 → 存好回清單。畫面照第二十四版定稿（清單與選處理方式看 v19、
+ * 退錢與不退看 v23）。**還沒有的**（等 #3572／#3471，見 PR 描述）：已經選過的清單與改選、買堂數的班、
+ * 點某位的出缺席、補課請假；「安排補課」照樣列出但不能按（計畫席 12-27）。
+ *
+ * 權限照 #3524：課程管理看得到清單、看不到金額；退錢／不退只有財務（manage_finance）。
+ * ponytail: 步驟只放在元件狀態，不進網址；重新整理回到清單。要能分享某一步的網址再改 query。
+ */
+@Component({
+  selector: 'app-cancelled-unmade-page',
+  imports: [RouterLink, UnmadeRefundComponent, UnmadeKeepComponent],
+  templateUrl: './cancelled-unmade.page.html',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'block min-h-full bg-zinc-100' },
+})
+export class CancelledUnmadePage {
+  private readonly api = inject(CancelledUnmadeService);
+  private readonly auth = inject(AuthService);
+
+  protected readonly paymentsPath = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
+  protected readonly dayLabel = dayLabel;
+  protected readonly finance = computed(() => this.auth.hasPermission('manage_finance'));
+
+  protected readonly data = signal<UnmadeList | null>(null);
+  protected readonly error = signal<string | null>(null);
+  protected readonly step = signal<Step>('list');
+  protected readonly picked = signal<ReadonlySet<string>>(new Set());
+  protected readonly saved = signal<SavedNote | null>(null);
+
+  protected readonly items = computed(() => sessionItems(this.data()?.data ?? []));
+  protected readonly owed = computed(() => this.data()?.owed?.length ?? 0);
+  protected readonly pickedItems = computed(() =>
+    this.items().filter((i) => this.picked().has(i.sessionId)),
+  );
+  protected readonly allPicked = computed(
+    () => this.items().length > 0 && this.items().every((i) => this.picked().has(i.sessionId)),
+  );
+  /** 「還有 N 位沒決定」：這次處理的那幾堂存好後還剩的人 */
+  protected readonly leftAfterSave = computed(() => {
+    const s = this.saved();
+    if (!s) return 0;
+    const ids = new Set(s.sessionIds);
+    return (this.data()?.data ?? []).filter((r) => ids.has(r.sessionId)).length;
+  });
+
+  constructor() {
+    this.load();
+  }
+
+  private load(): void {
+    this.api.list().subscribe({
+      next: (d) => {
+        this.data.set(d);
+        this.error.set(null);
+      },
+      error: (e: unknown) => this.error.set(extractErrorMessage(e, '讀不到停課名單，請重新整理')),
+    });
+  }
+
+  protected toggle(id: string): void {
+    const next = new Set(this.picked());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    this.picked.set(next);
+  }
+
+  protected toggleAllPicked(): void {
+    this.picked.set(this.allPicked() ? new Set() : new Set(this.items().map((i) => i.sessionId)));
+  }
+
+  /** 點某一堂（不是勾選框）＝只處理這一堂（v19-19） */
+  protected openOne(id: string): void {
+    this.picked.set(new Set([id]));
+    this.go('choose');
+  }
+
+  protected go(step: Step): void {
+    this.step.set(step);
+    if (step === 'list') this.saved.set(null);
+  }
+
+  protected clearPicked(): void {
+    this.picked.set(new Set());
+  }
+
+  protected backToList(): void {
+    this.picked.set(new Set());
+    this.go('list');
+  }
+
+  protected onSaved(note: SavedNote): void {
+    this.picked.set(new Set());
+    this.step.set('list');
+    this.saved.set(note);
+    this.load();
+  }
+
+  /** 繼續處理：把剛才那幾堂還剩人的勾回來，直接到選處理方式 */
+  protected continueSaved(): void {
+    const s = this.saved();
+    if (!s) return;
+    const still = new Set(this.items().map((i) => i.sessionId));
+    this.picked.set(new Set(s.sessionIds.filter((id) => still.has(id))));
+    this.go('choose');
+  }
+}

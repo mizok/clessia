@@ -512,12 +512,18 @@ export function keepToggle(
   return next;
 }
 
-export function keepSummary(c: KeepClass, picks: KeepPicks): string {
-  const checked = c.members.filter((m) => (picks.get(keepKey(c, m))?.size ?? 0) > 0);
-  const partial = checked.filter(
-    (m) => picks.get(keepKey(c, m))!.size < m.sessionIds.length,
-  ).length;
-  return `${c.members.length} 位，勾 ${checked.length} 位${partial ? `・${partial} 位只照收其中幾堂` : ''}`;
+/** 不退頁那列：「10 位，勾 9 位」＋只寫例外（v23 稿 80：「沒勾：周子晴」「曾柏宇 只照收 2 堂」） */
+export function keepSummary(c: KeepClass, picks: KeepPicks): { count: string; notes: string[] } {
+  const size = (m: KeepMember) => picks.get(keepKey(c, m))?.size ?? 0;
+  const checked = c.members.filter((m) => size(m) > 0);
+  const notes: string[] = [];
+  const unchecked = c.members.filter((m) => size(m) === 0).map((m) => m.studentName);
+  if (unchecked.length && checked.length) notes.push(`沒勾：${namesText(unchecked)}`);
+  const partial = checked.filter((m) => size(m) < m.sessionIds.length);
+  if (partial.length > 3)
+    notes.push(`${partial[0]!.studentName}等 ${partial.length} 位只照收其中幾堂`);
+  else for (const m of partial) notes.push(`${m.studentName} 只照收 ${size(m)} 堂`);
+  return { count: `${c.members.length} 位，勾 ${checked.length} 位`, notes };
 }
 
 export function keepRows(

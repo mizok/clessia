@@ -255,7 +255,10 @@ describe('停課沒補課頁的規則', () => {
     const picks = allPicks(classes);
     picks.set('math|曾柏宇', new Set(['s1']));
     picks.set('math|簡雅婷', new Set());
-    expect(keepSummary(c, picks)).toBe('5 位，勾 4 位・1 位只照收其中幾堂');
+    expect(keepSummary(c, picks)).toEqual({
+      count: '5 位，勾 4 位',
+      notes: ['沒勾：簡雅婷', '曾柏宇 只照收 1 堂'],
+    });
     const back = keepToggle(classes, picks, true);
     expect([...back.get('math|曾柏宇')!]).toEqual(['s1']);
     expect([...back.get('math|簡雅婷')!]).toEqual(['s1', 's2']);
