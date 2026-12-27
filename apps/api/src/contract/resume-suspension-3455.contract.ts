@@ -1650,7 +1650,7 @@ run('恢復停權（#3455）', () => {
           .sort((a, b) => a.e.localeCompare(b.e));
       };
 
-      it('開帳時扣過的不列，同班沒停權的照列；作廢重開後也不列，改高（又收了）就列', async () => {
+      it('開帳時扣過的不列，停權前停課的、同班沒停權的照列；作廢重開後也不列，改高（又收了）就列', async () => {
         const { e, klass, first, student } = await onlyFirst();
         const mate = await one(
           `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id,
@@ -1667,11 +1667,23 @@ run('恢復停權（#3455）', () => {
             `${d(-50)}T10:00:00+08:00`,
           ],
         );
-        const mates = { e: mate, session: first[4]!, invoice: await bill(mate, fx.p1) };
+        const mateInv = await bill(mate, fx.p1);
+        // 停權前停課的那堂沒扣過：就算同一張扣過別堂，也照列
+        await cancelSession(first[0]!);
         await cancelSession(first[4]!);
         await suspend(e);
         expect((await resume(e, [], 1500)).status).toBe(200);
-        expect(await asked(klass)).toEqual([mates]);
+        const listed = async (mine: string[]) => {
+          const [now] = await billsIn(e, fx.p1);
+          const rows = await asked(klass);
+          expect(rows.filter((x) => x.e === e)).toEqual(
+            mine.map((session) => ({ e, session, invoice: now!.id })),
+          );
+          expect(rows.filter((x) => x.e === mate)).toEqual(
+            [first[0]!, first[4]!].map((session) => ({ e: mate, session, invoice: mateInv })),
+          );
+        };
+        await listed([first[0]!]);
 
         const again = async (amount?: number) => {
           const [now] = await billsIn(e, fx.p1);
@@ -1688,14 +1700,11 @@ run('恢復停權（#3455）', () => {
           });
           const [opened] = await billsIn(e, fx.p1);
           expect(opened!.id).not.toBe(now!.id);
-          return opened!.id;
         };
         await again();
-        expect(await asked(klass)).toEqual([mates]);
-        const high = await again(3000);
-        expect(await asked(klass)).toEqual(
-          [mates, { e, session: first[4]!, invoice: high }].sort((a, b) => a.e.localeCompare(b.e)),
-        );
+        await listed([first[0]!]);
+        await again(3000);
+        await listed([first[0]!, first[4]!]);
       });
 
       it('退費清單那堂寫開帳時已扣、不叫人去停課名單，仍不能勾；改高重開（沒扣）才寫到停課名單改', async () => {
