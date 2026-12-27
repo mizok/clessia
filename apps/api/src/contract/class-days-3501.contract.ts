@@ -586,6 +586,35 @@ run('按天折算看班的起訖日（#3501）', () => {
       expect(await opening(classId)).toEqual([d('01-27')]);
     });
 
+    it('開課前加開一堂不算開課；第一堂停課、已經補課，仍照停掉那天', async () => {
+      const extra = await newClass(null, ['01-27', '02-10']);
+      await q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source)
+         select org_id, id, 'creation', 'single' from sessions where class_id = $1 and session_date = $2`,
+        [extra, d('01-27')],
+      );
+      // newClass 的 1/13 是停掉的；補在 2/3
+      const madeUp = await newClass(null, ['02-03', '02-10']);
+      await q(
+        `update sessions set makeup_for_session_id =
+                  (select id from sessions where class_id = $1 and session_date = $2)
+          where class_id = $1 and session_date = $3`,
+        [madeUp, d('01-13'), d('02-03')],
+      );
+      expect(await opening(extra, madeUp)).toEqual([d('02-10'), d('01-13')]);
+    });
+
+    it('班 1/6 就開課、2/15 才報名：算在二月，14÷28＝1,500，不寫開課日', async () => {
+      const classId = await newClass('01-06', ['01-06', '02-10', '02-17']);
+      const preview = await send('POST', '/api/enrollments/proration-preview', {
+        billingMode: 'monthly',
+        effectiveFrom: d('02-15'),
+        classId,
+        feeTemplateId: more.monthly,
+      });
+      expect(preview.body).toMatchObject({ amount: 1500, periodLabel: '2 月', opensOn: null });
+    });
+
     it('開課那期還沒建：擋下，報名與帳單都沒寫；不往後面的期挑', async () => {
       const classId = await newClass('03-10', ['03-10']);
       await one(
@@ -610,6 +639,21 @@ run('按天折算看班的起訖日（#3501）', () => {
         });
         expect(await q('select id from enrollments where class_id = $1', [classId])).toEqual([]);
         expect(await q('select id from invoices where org_id = $1', [ctx.orgId])).toEqual([]);
+
+        // 待繳費的月繳改成期繳：一樣擋，原本那張不動
+        const { enrollmentId } = await enroll(classId, 'monthly');
+        const change = await send('POST', `/api/enrollments/${enrollmentId}/billing/preview`, {
+          billingMode: 'period',
+          feeTemplateId: fx.term,
+        });
+        expect(change).toEqual({
+          status: 409,
+          body: {
+            code: 'no-billing-period',
+            error: '這班 3/10 開課，「單月」還沒有包含 3/10 的收費期間。請先建立，再存一次',
+          },
+        });
+        expect(await billed(classId)).toEqual([{ when: d('03-01'), amount: 3000 }]);
       } finally {
         await q("delete from billing_periods where org_id = $1 and name = '四月'", [ctx.orgId]);
       }
