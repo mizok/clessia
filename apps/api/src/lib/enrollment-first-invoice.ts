@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { insertEnrollments, lockClassSeats } from './class-seats';
+import { classDays } from './class-days';
 import { billableCounts, billableSessions, billedSessionsOf } from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
@@ -121,10 +122,7 @@ export async function priceFirstItem(
   );
   const basis: ProrationBasis = orgRows[0]?.proration_basis === 'days' ? 'days' : 'sessions';
   const prorateFor = async (range: DateRange) => {
-    const { rows: cls } = await db.query<{ end_date: string | null }>(
-      'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
-      [input.classId, orgId],
-    );
+    const cls = (await classDays(db, { orgId, classIds: [input.classId] })).get(input.classId);
     const billable = await billableSessions(db, {
       orgId,
       classIds: [input.classId],
@@ -137,12 +135,12 @@ export async function priceFirstItem(
         effectiveTo: input.effectiveTo,
         lastDayUntil: null,
         createdAt: input.createdAt ?? new Date().toISOString(),
-        classEndDate: cls[0]?.end_date ?? null,
+        classEndDate: cls?.end ?? null,
       },
       range,
     );
     return {
-      ...prorate(basis, fullAmount, range, active, counts),
+      ...prorate(basis, fullAmount, range, active, counts, cls ?? null),
       billedSessions: billedSessionsOf(counts),
     };
   };

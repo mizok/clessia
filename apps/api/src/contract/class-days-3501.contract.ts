@@ -1,0 +1,463 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createChildDb } from '../lib/child-db';
+import { applyClassEnd } from '../lib/class-end';
+import { directEnrollWithFirstInvoice } from '../lib/enrollment-first-invoice';
+import { PERMISSIONS } from '../lib/permissions';
+import { withTx } from '../lib/pg-tx';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { planSettlement } from '../lib/withdraw-settlement';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
+
+/**
+ * 按天折算的頭尾看班（#3501，#3476 定案），對真的本機 Postgres 跑。
+ *
+ * 分母＝期初／班開始日取晚的 → 期末／班「原本的結束日」取早的；讀的天數再限到班現在的結束日。
+ * 原本的結束日＝真的有取消課的收班之前的結束日與現在的結束日，取最晚的。收掉又重開，停的那段不收。
+ * 期＝明年 1 月、期繳 3,000；班的課在 1/6、13、20、27、30。收班走真的 `applyClassEnd`。
+ */
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+/** `child` 有值＝以這個孩子的家長身分打 */
+const ctx = { orgId: '', userId: '', child: null as string | null };
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      const scope = ctx.child ? [ctx.child] : null;
+      set('roles', [ctx.child ? 'parent' : 'admin']);
+      set('permissions', [...PERMISSIONS]);
+      set('activeRole', ctx.child ? 'parent' : 'admin');
+      set('studentScope', scope);
+      set('childDb', createChildDb(supabase as never, scope, ctx.orgId, pool!));
+      set('campusScope', null);
+      set('auth', {
+        pool: {
+          query: pool!.query.bind(pool),
+          connect: pool!.connect.bind(pool),
+          end: async () => {},
+        },
+      });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+/** 明年：班還沒結束，才能真的報名、收班 */
+const Y = new Date().getUTCFullYear() + 1;
+const d = (day: string) => `${Y}-${day}`;
+const JAN = { start: d('01-01'), end: d('01-31') };
+const FROM = d('01-01');
+
+run('按天折算看班的起訖日（#3501）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const fx = { course: '', campus: '', period: '', calendar: '', term: '' };
+
+  const send = async (method: string, path: string, body?: unknown) => {
+    const res = await app.request(
+      path,
+      {
+        method,
+        headers: { 'content-type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const student = () =>
+    one("insert into students (org_id, name, grade) values ($1, '小明', 'J2')", [ctx.orgId]);
+  const klass = async (dates: { start?: string; end?: string } = {}) => {
+    const id = await one(
+      `insert into classes (org_id, campus_id, course_id, name, start_date, end_date)
+       values ($1, $2, $3, '班' || gen_random_uuid(), $4, $5)`,
+      [ctx.orgId, fx.campus, fx.course, dates.start ?? null, dates.end ?? null],
+    );
+    for (const day of ['01-06', '01-13', '01-20', '01-27', '01-30'].map(d)) {
+      if (day < (dates.start ?? '')) continue;
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '20:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, id, day],
+      );
+    }
+    return id;
+  };
+  const read = async (classId: string, from = FROM, to: string | null = null) => {
+    const studentId = await student();
+    const id = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from, effective_to)
+       values ($1, $2, $3, 'active', 'period', $4, $5, $6)`,
+      [ctx.orgId, classId, studentId, fx.term, from, to],
+    );
+    return { id, studentId, classId };
+  };
+  type Reading = Awaited<ReturnType<typeof read>>;
+  const end = async (classId: string, day: string) => {
+    const done = await withTx(pool!, (db) =>
+      applyClassEnd(db, {
+        orgId: ctx.orgId,
+        classId,
+        userId: ctx.userId,
+        today: d('01-02'),
+        now: '12:00:00',
+        endDate: d(day),
+        deactivate: false,
+        reason: '收班',
+        batchId: crypto.randomUUID(),
+        actorName: null,
+      }),
+    );
+    if (typeof done === 'string') throw new Error(done);
+  };
+  /** 重開（#3469 還沒進來，照它要寫的兩欄）：那天起的課恢復到新的結束日，報名接回去 */
+  const reopen = async (classId: string, day: string, to: string | null) => {
+    await q(
+      'update class_end_runs set reopened_at = $2, reopened_to = $3 where class_id = $1 and reopened_at is null',
+      [classId, `${d(day)}T10:00:00+08:00`, to],
+    );
+    await q('update classes set end_date = $2 where id = $1', [classId, to]);
+    await q(
+      `update sessions set status = 'scheduled'
+        where class_id = $1 and session_date >= $2 and ($3::date is null or session_date <= $3::date)`,
+      [classId, d(day), to],
+    );
+    await q("update enrollments set status = 'active', effective_to = $2 where class_id = $1", [
+      classId,
+      to,
+    ]);
+  };
+
+  const batch = async () => {
+    const res = await send('POST', '/api/billing-runs/preview', { billingPeriodId: fx.period });
+    expect(res.status).toBe(200);
+    return res.body['tuitionTotal'] as number;
+  };
+  /** 整批開帳、報名試算、報名第一張、家長續課預估，照同一段起訖各算一次 */
+  const everywhere = async (reading: Reading) => {
+    const [row] = await q<{ from: string; to: string | null }>(
+      'select effective_from::text as "from", effective_to::text as "to" from enrollments where id = $1',
+      [reading.id],
+    );
+    const { from, to } = row!;
+    const run = await batch();
+    const preview = await send('POST', '/api/enrollments/proration-preview', {
+      billingPeriodId: fx.period,
+      effectiveFrom: from,
+      ...(to ? { effectiveTo: to } : {}),
+      classId: reading.classId,
+      agreedAmount: 3000,
+    });
+    ctx.child = reading.studentId;
+    const renewal = await send('GET', `/api/me/renewal-preview?childId=${reading.studentId}`);
+    ctx.child = null;
+    const first = await directEnrollWithFirstInvoice(pool!, {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      studentId: await student(),
+      classId: reading.classId,
+      scope: null,
+      billingMode: 'period',
+      feeTemplateId: fx.term,
+      agreedAmount: null,
+      adjustmentNote: null,
+      effectiveFrom: from,
+      effectiveTo: to,
+      amount: null,
+      amountNote: null,
+      issuedAt: from,
+      dueDate: null,
+      sessionCount: null,
+      notes: null,
+      canSetPrice: true,
+    });
+    return {
+      整批開帳: run,
+      試算: preview.body['amount'],
+      第一張: first.status === 'done' ? first.amount : first.status,
+      續課預估: renewal.body['data']?.items[0]?.estimatedAmount,
+    };
+  };
+  const all = (amount: number) => ({
+    整批開帳: amount,
+    試算: amount,
+    第一張: amount,
+    續課預估: amount,
+  });
+
+  beforeAll(async () => {
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    ctx.userId = admin!.user_id;
+    ctx.orgId = await one(
+      "insert into organizations (name, proration_basis) values ('#3501 契約：按天看班', 'days')",
+      [],
+    );
+    fx.campus = await one("insert into campuses (org_id, name) values ($1, '本校')", [ctx.orgId]);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    fx.course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, fx.campus, subject],
+    );
+    fx.calendar = await one("insert into billing_calendars (org_id, name) values ($1, '單月')", [
+      ctx.orgId,
+    ]);
+    fx.period = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '一月', $3, $4)`,
+      [ctx.orgId, fx.calendar, JAN.start, JAN.end],
+    );
+    fx.term = await one(
+      `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id) values ($1, '期繳', 'period', 3000, $2)`,
+      [ctx.orgId, fx.calendar],
+    );
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  const clear = async () => {
+    for (const table of [
+      'invoices',
+      'enrollment_end_snapshots',
+      'class_end_runs',
+      'enrollments',
+      'schedule_changes',
+      'sessions',
+      'classes',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+  };
+  beforeEach(async () => {
+    ctx.child = null;
+    await clear();
+  });
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    await clear();
+    for (const table of [
+      'audit_logs',
+      'notifications',
+      'students',
+      'fee_templates',
+      'billing_periods',
+      'billing_calendars',
+      'courses',
+      'subjects',
+      'campuses',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+    await q('delete from organizations where id = $1', [ctx.orgId]);
+  }, 120_000);
+
+  it.each<[string, { start?: string; end?: string }, string, string | null, number]>([
+    ['班到 1/30、整月都在 → 3,000（不是 30÷31＝2,903）', { end: '01-30' }, '01-01', null, 3000],
+    ['同上，報名的結束日也寫 1/30 → 3,000', { end: '01-30' }, '01-01', '01-30', 3000],
+    ['自己 1/20 結束 → 20÷30＝2,000', { end: '01-30' }, '01-01', '01-20', 2000],
+    ['1/15 加入 → 16÷30＝1,600', { end: '01-30' }, '01-15', null, 1600],
+    ['班 1/15 開始、那天加入 → 3,000', { start: '01-15' }, '01-15', null, 3000],
+    ['班 1/15 開始、1/20 加入 → 12÷17＝2,118', { start: '01-15' }, '01-20', null, 2118],
+  ])('沒收班，%s', async (_name, dates, from, to, amount) => {
+    const classId = await klass({
+      ...(dates.start ? { start: d(dates.start) } : {}),
+      ...(dates.end ? { end: d(dates.end) } : {}),
+    });
+    expect(await everywhere(await read(classId, d(from), to && d(to)))).toEqual(all(amount));
+  });
+
+  it.each<[string, string | null, string[], string, number]>([
+    ['原 1/30、1/15 收 → 15÷30＝1,500', '01-30', ['01-15'], '01-01', 1500],
+    ['原 1/30、1/15 收、1/8 加入 → 8÷30＝800', '01-30', ['01-15'], '01-08', 800],
+    ['原本沒設、1/25 收 → 25÷31＝2,419', null, ['01-25'], '01-01', 2419],
+    ['原 3/31、先收到 1/25 再收到 1/15 → 15÷31＝1,452', '03-31', ['01-25', '01-15'], '01-01', 1452],
+    // 沒取消課＝本來就排到那天；分母不排除這種會變 30÷31＝2,903
+    ['原本沒設、補填 1/30、沒有課被取消 → 3,000', null, ['01-30'], '01-01', 3000],
+  ])('收班，%s', async (_name, original, ends, from, amount) => {
+    const classId = await klass(original ? { end: d(original) } : {});
+    const reading = await read(classId, d(from));
+    for (const day of ends) await end(classId, day);
+    expect(await everywhere(reading)).toEqual(all(amount));
+  });
+
+  it('自己 1/20 結束、班 1/30 結束之後才開帳：一樣 2,000', async () => {
+    const classId = await klass({ end: d('01-30') });
+    await read(classId, FROM, d('01-20'));
+    expect(await batch()).toBe(2000);
+    await end(classId, '01-28');
+    expect(await batch()).toBe(2000);
+  });
+
+  it('收掉又重開，停的那段不收：原 1/30 重開到 1/28＝19÷30；原本沒設＝22÷31；收兩次只扣一次', async () => {
+    const a = await klass({ end: d('01-30') });
+    const first = await read(a);
+    await end(a, '01-15');
+    await reopen(a, '01-25', d('01-28'));
+    expect(await everywhere(first)).toEqual(all(1900));
+
+    await clear();
+    const b = await klass();
+    const second = await read(b);
+    await end(b, '01-15');
+    await reopen(b, '01-25', null);
+    expect(await everywhere(second)).toEqual(all(2129));
+
+    // 先收到 1/18、再收到 1/15：停的是 1/16–1/24 這 9 天，不是 9＋6 天
+    await clear();
+    const c = await klass();
+    const third = await read(c);
+    await end(c, '01-18');
+    await end(c, '01-15');
+    await reopen(c, '01-25', null);
+    expect(await everywhere(third)).toEqual(all(2129));
+  });
+
+  it('只往後延（1/30 → 3/31）：分母照現在的，1 月全收、1/15 加入＝17÷31', async () => {
+    const classId = await klass({ end: d('03-31') });
+    await q(
+      `insert into class_end_runs (org_id, class_id, class_end_date_before, end_date, reopened_at, reopened_to)
+       values ($1, $2, $3, $3, $4, $5)`,
+      [ctx.orgId, classId, d('01-30'), `${d('01-10')}T10:00:00+08:00`, d('03-31')],
+    );
+    await read(classId);
+    expect(await batch()).toBe(3000);
+    await read(classId, d('01-15'));
+    expect(await batch()).toBe(3000 + 1645);
+  });
+
+  it('按堂的機構、還沒排課退回按天：同一套頭尾', async () => {
+    await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    try {
+      const classId = await klass({ end: d('01-30') });
+      await q('delete from sessions where class_id = $1', [classId]);
+      expect(await everywhere(await read(classId, d('01-15')))).toEqual(all(1600));
+    } finally {
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    }
+  });
+
+  describe('退班結算：天數照開帳當時的班', () => {
+    const bill = async (r: Reading, amount: number, pricedAt: string | null = null) => {
+      const id = await one(
+        `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
+        [ctx.orgId, r.studentId, FROM, ctx.userId],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, billing_period_id, priced_at)
+         values ($1, 'tuition', $2, $3, $4, $5)`,
+        [id, amount, r.id, fx.period, pricedAt],
+      );
+      return id;
+    };
+    const settle = async (r: Reading, day: string) => {
+      const done = await planSettlement(pool!, {
+        orgId: ctx.orgId,
+        enrollmentId: r.id,
+        today: d(day),
+        now: '23:00',
+        lastDay: d(day),
+      });
+      if (!done.ok) return done.reason;
+      return done.plan.open.map((i) => ({ ...i.usage, usedAmount: i.usedAmount }));
+    };
+    const fifteen = (total: number) => [{ used: 15, total, unit: 'day', usedAmount: 1500 }];
+
+    it('原 1/30、1/15 收班當天退班：先開帳 3,000、收班後才開 1,500，都是 1,500', async () => {
+      const classId = await klass({ end: d('01-30') });
+      const before = await read(classId);
+      await bill(before, 3000);
+      const after = await read(classId);
+      await end(classId, '01-15');
+      await bill(after, 1500);
+      expect(await settle(before, '01-15')).toEqual(fifteen(30));
+      expect(await settle(after, '01-15')).toEqual(fifteen(15));
+    });
+
+    it('先開帳、作廢後在收班後重開：看第一張算金額的時間，不看重開那天', async () => {
+      const classId = await klass({ end: d('01-30') });
+      const r = await read(classId);
+      const [{ now }] = (await q<{ now: string }>('select now()::text as now')) as [
+        { now: string },
+      ];
+      await end(classId, '01-15');
+      await bill(r, 3000, now);
+      expect(await settle(r, '01-15')).toEqual(fifteen(30));
+    });
+
+    it('班 1/15 開始、1/20 退班：17 天中讀 6 天', async () => {
+      const r = await read(await klass({ start: d('01-15') }));
+      await bill(r, 3000);
+      expect(await settle(r, '01-20')).toEqual([
+        { used: 6, total: 17, unit: 'day', usedAmount: 1059 },
+      ]);
+    });
+
+    it('收掉又重開、之後才開的帳單：不再看已重開的那次收班，上到 1/31 就是全額', async () => {
+      const classId = await klass();
+      const r = await read(classId);
+      await end(classId, '01-15');
+      await reopen(classId, '01-17', null);
+      await q(
+        "update class_end_runs set created_at = now() - interval '2 days', reopened_at = now() - interval '1 day' where class_id = $1",
+        [classId],
+      );
+      await q("update enrollments set created_at = now() - interval '3 days' where id = $1", [
+        r.id,
+      ]);
+      await q('delete from enrollment_end_snapshots where enrollment_id = $1', [r.id]);
+      await bill(r, 3000);
+      expect(await settle(r, '01-31')).toMatchObject([{ usedAmount: 3000 }]);
+    });
+  });
+
+  it('PUT /classes/:id 不收改早的結束日（含原本沒設、現在設）；一樣、往後延、清空照收', async () => {
+    const classId = await klass({ end: d('01-30') });
+    const put = (id: string, endDate: string | null) =>
+      send('PUT', `/api/classes/${id}`, { name: '改名', endDate });
+    const endOf = async (id: string) =>
+      (
+        await q<{ e: string | null }>('select end_date::text as e from classes where id = $1', [id])
+      )[0]!.e;
+    expect(await put(classId, d('01-20'))).toMatchObject({
+      status: 400,
+      body: { code: 'CLASS_END_REQUIRED' },
+    });
+    expect(await endOf(classId)).toBe(d('01-30'));
+    for (const next of [d('01-30'), d('03-31'), null]) {
+      expect((await put(classId, next)).status).toBe(200);
+      expect(await endOf(classId)).toBe(next);
+    }
+    expect((await put(classId, d('03-31'))).status).toBe(400);
+  });
+});

@@ -201,6 +201,11 @@ app.openapi(
     const { basis, error: basisError } = await childDb.orgProrationBasis();
     if (basisError) return failed();
     const nextRange = { start: nextPeriod.startDate, end: nextPeriod.endDate };
+    // 按天的頭尾看班的起訖日，跟開帳同一份
+    const { days: daysOf, error: daysError } = await childDb.classDaysOf(
+      enrollments.map((row) => row['class_id'] as string),
+    );
+    if (daysError) return failed();
     let sessionsOf = new Map<string, BillableSessions>();
     if (basis === 'sessions') {
       const { sessions, error } = await childDb.periodSessionsOf(
@@ -272,6 +277,7 @@ app.openapi(
                 nextRange,
               )
             : null,
+          daysOf.get(enrollment['class_id'] as string) ?? null,
         );
         if (amount > 0) {
           estimatedAmount = amount;

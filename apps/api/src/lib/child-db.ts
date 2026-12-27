@@ -16,8 +16,9 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
+import { classDays } from './class-days';
 import { billableSessions, type BillableSessions } from './period-sessions';
-import type { DateRange } from './proration';
+import type { ClassDays, DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
 import { notifyNewApplication, notifyPaymentReported, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
@@ -594,6 +595,19 @@ export function createChildDb(
         .maybeSingle();
       const v = (data as { proration_basis?: string } | null)?.proration_basis;
       return { basis: v === 'days' ? 'days' : 'sessions', error };
+    },
+
+    /** 這些班的起訖日，續課預估按天折算用（#3501，跟期 run 同一套）。classIds 同 `periodSessionsOf` */
+    async classDaysOf(
+      classIds: readonly string[],
+    ): Promise<{ days: Map<string, ClassDays>; error: unknown }> {
+      if (!pool)
+        return { days: new Map(), error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
+      try {
+        return { days: await classDays(pool, { orgId, classIds }), error: null };
+      } catch (error) {
+        return { days: new Map(), error };
+      }
     },
 
     /**

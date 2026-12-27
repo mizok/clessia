@@ -1,0 +1,55 @@
+/**
+ * 班從哪天上到哪天：按天折算的頭尾（#3501，#3476 定案）。
+ *
+ * `originalEnd`（分母的尾端）＝現在的結束日，跟「真的有取消課的收班」之前的結束日，取最晚的；有一個沒設就是沒有尾端。
+ * 沒取消課的（原本沒設、補填結束日）本來就排到那天，不算收班。跟按堂同一個道理：收班取消的堂留在分母。
+ * `closed`＝收掉又重開、中間停的那段（收班隔天～重開前一天）：留在分母、不收（擁有者 12-26）。
+ */
+import type { Queryable } from './identity-sql';
+import { CLASS_END_RUN_ID_SQL } from './period-sessions';
+import type { ClassDays } from './proration';
+
+export async function classDays(
+  db: Queryable,
+  input: { readonly orgId: string; readonly classIds: readonly string[] },
+): Promise<Map<string, ClassDays>> {
+  if (input.classIds.length === 0) return new Map();
+  const { rows } = await db.query(
+    `select c.id, c.start_date::text as start, c.end_date::text as end,
+            (case when c.end_date is null or cut.open then null
+                  else greatest(c.end_date, cut.latest) end)::text as original_end,
+            coalesce(gap.closed, '[]'::json) as closed
+       from public.classes c
+       cross join lateral (
+         select coalesce(bool_or(r.class_end_date_before is null), false) as open,
+                max(r.class_end_date_before) as latest
+           from public.class_end_runs r
+          where r.org_id = c.org_id and r.class_id = c.id
+            and r.id in (select ${CLASS_END_RUN_ID_SQL} from public.sessions s
+                          where s.class_id = c.id and s.status = 'cancelled')) cut
+       cross join lateral (
+         -- 收兩次再重開的會重疊，先合併才不會扣兩次
+         select json_agg(json_build_object('start', lower(g), 'end', upper(g) - 1)) as closed
+           from (select unnest(range_agg(daterange(r.end_date + 1, d.reopened))) as g
+                   from public.class_end_runs r
+                   cross join lateral (
+                     select (r.reopened_at at time zone 'Asia/Taipei')::date as reopened) d
+                  where r.org_id = c.org_id and r.class_id = c.id and d.reopened > r.end_date) x) gap
+      where c.org_id = $1::uuid and c.id = any($2::uuid[])`,
+    [input.orgId, [...input.classIds]],
+  );
+  return new Map(
+    (
+      rows as Array<{
+        id: string;
+        start: string | null;
+        end: string | null;
+        original_end: string | null;
+        closed: ClassDays['closed'];
+      }>
+    ).map((r) => [
+      r.id,
+      { start: r.start, end: r.end, originalEnd: r.original_end, closed: r.closed },
+    ]),
+  );
+}

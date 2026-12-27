@@ -22,6 +22,7 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
   effectiveTo: null,
   sessions: null as { total: number; payable: number } | null,
   classEndDate: null as string | null,
+  classDays: null,
   ...over,
 });
 

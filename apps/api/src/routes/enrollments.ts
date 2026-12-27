@@ -32,7 +32,8 @@ import {
   sortColumn,
   studentNamePattern,
 } from './enrollments/list-query';
-import { monthRange, prorate, type ProrationBasis } from '../lib/proration';
+import { classDays } from '../lib/class-days';
+import { monthRange, prorate, type ClassDays, type ProrationBasis } from '../lib/proration';
 import { billableCounts, billableSessions, type BillableCounts } from '../lib/period-sessions';
 import {
   applyCampusFilter,
@@ -2194,15 +2195,15 @@ app.openapi(
         : 'sessions';
     // 這期的堂（#3480）：跟真的開首張帳單同一套
     let sessions: BillableCounts | null = null;
-    if (basis === 'sessions') {
+    let cls: ClassDays | null = null;
+    const pool = getAuth(c).pool;
+    if (body.classId) {
+      if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      cls = (await classDays(pool, { orgId, classIds: [body.classId] })).get(body.classId) ?? null;
+    }
+    if (basis === 'sessions' && pool) {
       const classId = body.classId as string;
       const period = { start: periodStart, end: periodEnd };
-      const pool = getAuth(c).pool;
-      if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-      const { rows: cls } = await pool.query<{ end_date: string | null }>(
-        'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
-        [classId, orgId],
-      );
       const billable = (await billableSessions(pool, { orgId, classIds: [classId], period })).get(
         classId,
       );
@@ -2213,7 +2214,7 @@ app.openapi(
           effectiveTo: body.effectiveTo ?? null,
           lastDayUntil: null,
           createdAt: new Date().toISOString(),
-          classEndDate: cls[0]?.end_date ?? null,
+          classEndDate: cls?.end ?? null,
         },
         period,
       );
@@ -2225,6 +2226,7 @@ app.openapi(
       { start: periodStart, end: periodEnd },
       { from: body.effectiveFrom, to: body.effectiveTo ?? null },
       sessions,
+      cls,
     );
 
     return c.json({ fullAmount, amount, note, periodStart, periodEnd }, 200);

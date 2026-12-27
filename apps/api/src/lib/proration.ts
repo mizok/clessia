@@ -24,6 +24,17 @@ export interface ActiveRange {
   to: string | null;
 }
 
+/** 班從哪天上到哪天（`lib/class-days.ts`）；null＝沒設 */
+export interface ClassDays {
+  readonly start: string | null;
+  /** 現在的結束日：讀的天數只到這天 */
+  readonly end: string | null;
+  /** 收班之前的結束日：分母算到這天 */
+  readonly originalEnd: string | null;
+  /** 收掉又重開、中間停的那幾段：留在分母、不收。不重疊 */
+  readonly closed: readonly DateRange[];
+}
+
 /**
  * 某個月的第一天到最後一天。`'2026-03'` 與 `'2026-03-01'` 都收。
  *
@@ -49,6 +60,11 @@ function days(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1;
 }
 
+const latest = (day: string, ...others: Array<string | null | undefined>): string =>
+  others.reduce<string>((a, b) => (b && b > a ? b : a), day);
+const earliest = (day: string, ...others: Array<string | null | undefined>): string =>
+  others.reduce<string>((a, b) => (b && b < a ? b : a), day);
+
 /** 區間內、落在 [from, to] 裡的天數（區間可多段，不重疊） */
 function daysWithin(ranges: readonly DateRange[], from: string, to: string): number {
   return ranges.reduce((n, r) => {
@@ -62,19 +78,21 @@ export function prorateByDays(
   fullAmount: number,
   period: DateRange,
   active: ActiveRange,
-  /** 不收的日期區間：留在分母、不算讀（同月收掉又重開，擁有者定案⑫第 3 題） */
-  notCharged: readonly DateRange[] = [],
+  /** 班的起訖。分母＝這期裡班本來有上的天數，不是整個月（#3501）；null＝不看班 */
+  cls: ClassDays | null = null,
 ): { amount: number; note: string | null } {
-  const totalDays = days(period.start, period.end);
-  const from = active.from > period.start ? active.from : period.start;
-  const to = active.to && active.to < period.end ? active.to : period.end;
+  const first = latest(period.start, cls?.start);
+  const last = earliest(period.end, cls?.originalEnd);
+  const totalDays = days(first, last);
+  const from = latest(first, active.from);
+  const to = earliest(last, active.to, cls?.end);
 
   if (from > to) {
     // 這一期完全沒讀。呼叫端看到 0 該整筆跳過，不要開一列 0 元的學費
     return { amount: 0, note: null };
   }
 
-  const activeDays = days(from, to) - daysWithin(notCharged, from, to);
+  const activeDays = days(from, to) - daysWithin(cls?.closed ?? [], from, to);
   if (activeDays >= totalDays) {
     return { amount: fullAmount, note: null };
   }
@@ -111,14 +129,15 @@ export function prorate(
   fullAmount: number,
   period: DateRange,
   active: ActiveRange,
-  sessions: BillableCounts | null = null,
-  notCharged: readonly DateRange[] = [],
+  sessions: BillableCounts | null,
+  /** 班的起訖，按天（與退回按天）用。沒有班的才給 null */
+  cls: ClassDays | null,
 ): { amount: number; note: string | null } {
-  if (basis === 'days') return prorateByDays(fullAmount, period, active, notCharged);
+  if (basis === 'days') return prorateByDays(fullAmount, period, active, cls);
 
   if (!sessions || sessions.total === 0) {
     // 課表還沒排出來：退回按天，不擋開單
-    const byDays = prorateByDays(fullAmount, period, active, notCharged);
+    const byDays = prorateByDays(fullAmount, period, active, cls);
     if (!byDays.note) return byDays;
     return {
       ...byDays,

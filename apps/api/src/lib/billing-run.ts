@@ -13,7 +13,7 @@
  */
 
 import { billedSessionsOf, type BillableCounts } from './period-sessions';
-import { prorate, type DateRange, type ProrationBasis } from './proration';
+import { prorate, type ClassDays, type DateRange, type ProrationBasis } from './proration';
 
 export interface TuitionCandidate {
   enrollmentId: string;
@@ -33,6 +33,8 @@ export interface TuitionCandidate {
   sessions: BillableCounts | null;
   /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
   classEndDate: string | null;
+  /** 班的起訖，按天折算用（`lib/class-days.ts`） */
+  classDays: ClassDays | null;
 }
 
 /**
@@ -106,6 +108,7 @@ export function planTuitionItems(
       period,
       { from: candidate.effectiveFrom, to: candidate.effectiveTo },
       candidate.sessions,
+      candidate.classDays,
     );
 
     if (amount <= 0) continue;

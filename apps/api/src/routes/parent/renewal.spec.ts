@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/taipei-date', () => ({ getCurrentTaipeiDateString: () => '2026-10-04' }));
 
+import type { ClassDays } from '../../lib/proration';
 import type { PeriodSession } from '../../lib/period-sessions';
 import renewalRoute, { CLASS_SELECT } from './renewal';
 
@@ -29,6 +30,9 @@ function fakeChildDb(fixture: {
   basisError?: boolean;
   /** 讀這期的堂失敗 */
   sessionsError?: boolean;
+  classDays?: Record<string, ClassDays>;
+  /** 讀班的起訖日失敗 */
+  classDaysError?: boolean;
 }) {
   const chain = (rows: Row[]) => {
     const filters: Array<[string, unknown]> = [];
@@ -108,6 +112,11 @@ function fakeChildDb(fixture: {
       const sessions = new Map([...out].map(([id, rows]) => [id, { rows, openEnded: false }]));
       return { sessions, error: fixture.sessionsError ? new Error('boom') : null };
     },
+    // 班的起訖（#3501，SQL）；算法在 lib/proration.spec，取哪個結束日在 contract/class-days-3501
+    classDaysOf: async () => ({
+      days: new Map(Object.entries(fixture.classDays ?? {})),
+      error: fixture.classDaysError ? new Error('boom') : null,
+    }),
     orgProrationBasis: async () => ({
       basis: fixture.basis ?? 'days',
       error: fixture.basisError ? { message: 'boom' } : null,
@@ -314,6 +323,25 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     expect(await amountOf(sessions)).toBe(6582);
     // 2/1–4/30 共 89 天，整期 181 天：18,100 × 89 ÷ 181 ＝ 8,900
     expect(await amountOf([])).toBe(8900);
+  });
+
+  // #3501：按天的頭尾看班的起訖日
+  it('按天：班的起訖日帶進折算；讀不到 → 500，不出預估', async () => {
+    const fixture = {
+      periods: [PERIOD],
+      enrollments: [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })],
+      classes: CLASSES,
+      classDays: {
+        stay: { start: null, end: '2027-04-30', originalEnd: '2027-04-30', closed: [] },
+      },
+    };
+    const ok = await request(fakeChildDb(fixture));
+    // 班本來就只到 4/30，讀到那天就是全額（不看班＝8,900）
+    expect(((await ok.json()) as { data: { items: Row[] } }).data.items[0]['estimatedAmount']).toBe(
+      18100,
+    );
+    const bad = await request(fakeChildDb({ ...fixture, classDaysError: true }));
+    expect(bad.status).toBe(500);
   });
 
   // 讀不到折算依據不能照按天（或按堂）硬算一個數字給家長

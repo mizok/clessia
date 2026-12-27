@@ -25,6 +25,7 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
+import { classDays } from '../lib/class-days';
 import { billableCounts, billableSessions } from '../lib/period-sessions';
 import {
   alreadyBilledViaSql,
@@ -484,6 +485,7 @@ async function planRun(
     '折算用課堂',
     billableSessions(db, { orgId, classIds, period: range }),
   );
+  const daysOf = await sqlRead('班的起訖日', classDays(db, { orgId, classIds }));
 
   const candidates: TuitionCandidate[] = enrollmentRows.filter(inThisCalendar).map((row) => ({
     enrollmentId: row['id'] as string,
@@ -508,6 +510,7 @@ async function planRun(
     effectiveFrom: row['billable_from'] as string,
     effectiveTo: (row['effective_to'] as string | null) ?? null,
     classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
+    classDays: daysOf.get(row['class_id'] as string) ?? null,
     // 談定 0 元（不是 null）＝免收生，照開 0 元明細；原因寫在明細上
     waivedNote:
       row['agreed_amount'] != null && Number(row['agreed_amount']) === 0
