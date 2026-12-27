@@ -76,8 +76,8 @@ export interface Enrollment {
   statusReason?: string | null;
   /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
   scheduledWithdrawal?: { lastDay: string; reason: string } | null;
-  /** 跟著班結束的（收班或上到結束日，#3476）；自己辦退班的是 false */
-  endedWithClass?: boolean;
+  /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
+  statusBeforeClassEnd?: EnrollmentStatus | null;
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;

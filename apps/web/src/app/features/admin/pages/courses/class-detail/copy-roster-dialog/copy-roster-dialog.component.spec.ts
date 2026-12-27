@@ -71,6 +71,19 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     expect(copyFromClass).not.toHaveBeenCalled();
   });
 
+  it('來源班已經結束：跟著班結束的照結束前的狀態算人數，自己退班的不算（#3476）', () => {
+    const { cmp } = setup();
+    cmp.sourceEnrollments.set([
+      { id: 'e1', status: 'withdrawal', statusBeforeClassEnd: 'active' },
+      { id: 'e2', status: 'withdrawal', statusBeforeClassEnd: 'suspended' },
+      { id: 'e3', status: 'withdrawal', statusBeforeClassEnd: null },
+      { id: 'e4', status: 'pending_payment', statusBeforeClassEnd: null },
+    ]);
+    expect(cmp.filteredCount()).toBe(2);
+    cmp.selectedStatuses.set(['withdrawal']);
+    expect(cmp.filteredCount()).toBe(1);
+  });
+
   it('送出帶方案；結果頁寫開了幾張、合計多少', () => {
     const { cmp, fixture, el, copyFromClass, close } = setup();
     cmp.plan.set({ ...PLAN });

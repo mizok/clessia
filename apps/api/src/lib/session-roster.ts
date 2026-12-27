@@ -265,3 +265,22 @@ export function tallyAttendanceCounts(
 
   return tally;
 }
+
+/**
+ * 跟著班結束、原本在籍的，照在籍算（#3476）：狀態是退班，但收班快照記的是在籍。REST 三段一起用：
+ * select 加 `WITH_CLASS_EMBED`、`.eq('enrollment_end_snapshots.status', 'active')`（只篩嵌入的列）、
+ * `.or(orEndedWithClass(…))`。SQL 版是 `staff-digests.ts` 的 `BILLABLE_SQL`
+ */
+export const WITH_CLASS_EMBED = 'enrollment_end_snapshots(status)';
+export const orEndedWithClass = (...statuses: string[]): string =>
+  `status.in.(${statuses.join(',')}),and(status.eq.withdrawal,enrollment_end_snapshots.not.is.null)`;
+
+/** 跟著班結束的人，班結束前的狀態；自己退班的、還沒結束的是 null。列要帶 `WITH_CLASS_EMBED` */
+export function statusBeforeClassEnd<S extends string>(row: {
+  readonly status: S;
+  readonly enrollment_end_snapshots?: { readonly status: S } | null;
+}): S | null {
+  // enrollment_id 是 unique，PostgREST 回一個物件；收班前就辦了退班的，快照記的是退班
+  const before = row.enrollment_end_snapshots?.status;
+  return row.status === 'withdrawal' && before && before !== 'withdrawal' ? before : null;
+}

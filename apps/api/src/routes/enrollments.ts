@@ -75,6 +75,8 @@ import {
   CLASS_INACTIVE_ERROR,
   classEndedError,
   currentEnrollmentOr,
+  statusBeforeClassEnd,
+  WITH_CLASS_EMBED,
 } from '../lib/session-roster';
 
 // ============================================================
@@ -122,8 +124,8 @@ const EnrollmentSchema = z
     statusReason: z.string().nullable(),
     /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
     scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
-    /** 跟著班結束的（收班或上到結束日，#3476）；自己辦退班的是 false */
-    endedWithClass: z.boolean(),
+    /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
+    statusBeforeClassEnd: EnrollmentStatusSchema.nullable(),
     createdBy: z.string().nullable(),
     createdByName: z.string().nullable(),
     createdAt: z.string(),
@@ -361,13 +363,6 @@ function openWithdrawalPlan(row: any): { lastDay: string; reason: string } | nul
   return open ? { lastDay: open.last_day, reason: open.reason } : null;
 }
 
-/** 退班而且有收班快照；收班前就辦了退班的（快照記的是退班）不算 */
-function endedWithClass(row: any): boolean {
-  // enrollment_id 是 unique，PostgREST 回一個物件；沒有就是 null
-  const snapshot = row.enrollment_end_snapshots as { status: string } | null | undefined;
-  return row.status === 'withdrawal' && !!snapshot && snapshot.status !== 'withdrawal';
-}
-
 export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema> {
   const today = getCurrentTaipeiDateString();
   // 那天有效的時段（#1100 #22：舊段與「下個月起」的新段不能同時列）。還沒開始讀的報名看它開始那天，
@@ -410,7 +405,7 @@ export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema>
     statusChangedAt: row.status_changed_at ?? null,
     statusReason: row.status_reason ?? null,
     scheduledWithdrawal: openWithdrawalPlan(row),
-    endedWithClass: endedWithClass(row),
+    statusBeforeClassEnd: statusBeforeClassEnd(row),
     createdBy: row.created_by ?? null,
     createdByName: row.creator?.name ?? null,
     createdAt: row.created_at,
@@ -2686,14 +2681,19 @@ app.openapi(
 
     const { data: sourceEnrollments, error: sourceEnrollmentsError } = await supabase
       .from('enrollments')
-      .select('student_id')
+      .select(`student_id, status, ${WITH_CLASS_EMBED}`)
       .eq('class_id', sourceClassId)
       .eq('org_id', orgId)
-      .in('status', statuses);
+      .in('status', [...new Set([...statuses, 'withdrawal'])]);
 
     if (sourceEnrollmentsError) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
 
-    const sourceRows = (sourceEnrollments ?? []) as Array<CopyFromClassStudentRow>;
+    // 跟著班結束的照結束前的狀態算（#3476）：上學期的班結束後才複製名單，不然全是退班
+    const sourceRows = (
+      (sourceEnrollments ?? []) as unknown as Array<
+        CopyFromClassStudentRow & Parameters<typeof statusBeforeClassEnd>[0]
+      >
+    ).filter((row) => (statuses as string[]).includes(statusBeforeClassEnd(row) ?? row.status));
     if (sourceRows.length === 0) {
       return c.json({ copied: 0, skipped: 0, invoicedTotal: 0 }, 200);
     }

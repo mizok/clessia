@@ -9,6 +9,7 @@ import { withTx } from '../lib/pg-tx';
 import { runPush } from '../lib/push-run';
 import { fetchUpcomingPeriods } from '../lib/staff-digests';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -28,7 +29,12 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+const ctx: { orgId: string; userId: string; role: string; children: string[] | null } = {
+  orgId: '',
+  userId: '',
+  role: 'admin',
+  children: null,
+};
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -44,11 +50,11 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('supabase', supabase);
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
-      set('roles', ['admin']);
+      set('roles', [ctx.role]);
       set('permissions', [...PERMISSIONS]);
-      set('activeRole', 'admin');
-      set('studentScope', null);
-      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('activeRole', ctx.role);
+      set('studentScope', ctx.children);
+      set('childDb', createChildDb(supabase as never, ctx.children, ctx.orgId, pool as never));
       set('campusScope', null);
       set('auth', {
         pool: {
@@ -173,6 +179,7 @@ run('正常上到結束日自動結束（#3476）', () => {
       [ctx.orgId],
     );
     for (const table of [
+      'renewal_requests',
       'notifications',
       'payment_records',
       'invoices',
@@ -477,10 +484,12 @@ run('正常上到結束日自動結束（#3476）', () => {
     await auto();
     const res = await app.request(`/api/enrollments?classId=${klass}&pageSize=50`, {}, env);
     expect(res.status, await res.clone().text()).toBe(200);
-    const { data } = (await res.json()) as { data: Array<{ id: string; endedWithClass: boolean }> };
-    expect(Object.fromEntries(data.map((r) => [r.id, r.endedWithClass]))).toEqual({
-      [withClass]: true,
-      [self]: false,
+    const { data } = (await res.json()) as {
+      data: Array<{ id: string; statusBeforeClassEnd: string | null }>;
+    };
+    expect(Object.fromEntries(data.map((r) => [r.id, r.statusBeforeClassEnd]))).toEqual({
+      [withClass]: 'active',
+      [self]: null,
     });
   });
 
@@ -618,5 +627,177 @@ run('正常上到結束日自動結束（#3476）', () => {
     expect(before).toBeGreaterThan(0);
     await auto();
     expect(await january()).toBe(before);
+  });
+
+  it('收班紀錄：提早收到同一天的沿用那筆；那次收班已經重開過的，另補一筆', async () => {
+    const own = { to: '2026-01-20' };
+    const kept = await newClass('沿用收班紀錄', '2026-06-30');
+    await enroll(kept, 'active');
+    const keptOwn = await enroll(kept, 'active', own);
+    await early(kept, '2026-01-10', END);
+    await auto();
+    expect(await state(keptOwn)).toMatchObject({ status: 'withdrawal', was: 'active' });
+    expect(await runsOf(kept)).toHaveLength(1);
+
+    const reopened = await newClass('重開過的收班紀錄', '2026-06-30');
+    await enroll(reopened, 'active');
+    await enroll(reopened, 'active', own);
+    await early(reopened, '2026-01-10', END);
+    await q(
+      "update class_end_runs set reopened_at = now(), reopened_to = '2026-06-30' where class_id = $1",
+      [reopened],
+    );
+    await auto();
+    expect(await runsOf(reopened)).toMatchObject([
+      { before: '2026-06-30', end: END },
+      { batch_id: null, before: END, end: END },
+    ]);
+  });
+
+  it('只處理指定的機構', async () => {
+    const klass = await newClass('別的機構跑時不動');
+    const e = await enroll(klass, 'active');
+    expect(await endFinishedClasses(pool!, NEXT, [crypto.randomUUID()])).toBe(0);
+    expect(await state(e)).toMatchObject({ status: 'active', was: null });
+  });
+
+  // ── 隔天不該變樣的畫面（二讀 12-27）：這些路由自己看今天，日期照真的今天算 ──
+  const now = getCurrentTaipeiDateString();
+  const day = (n: number) => addDaysToDateString(now, n);
+  const call = async (path: string, body?: object) => {
+    const res = await app.request(
+      path,
+      body && {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const studentOf = async (id: string) =>
+    (await q<{ id: string }>('select student_id as id from enrollments where id = $1', [id]))[0]!
+      .id;
+
+  it('從舊班複製名單：昨天結束的班，排程前後各狀態帶到的人一樣；自己退班的不混進來', async () => {
+    const klass = await newClass('複製來源', day(-1));
+    const kids = {
+      active: await enroll(klass, 'active'),
+      pending: await enroll(klass, 'pending_payment'),
+      suspended: await enroll(klass, 'suspended', { changed: day(-10) }),
+      left: await enroll(klass, 'withdrawal', { to: day(-20), changed: day(-20) }),
+    };
+    const names = new Map<string, string>();
+    for (const [name, id] of Object.entries(kids)) names.set(await studentOf(id), name);
+    const fee = await one(
+      "insert into fee_templates (org_id, name, billing_mode, amount) values ($1, '月繳', 'monthly', 3000)",
+      [ctx.orgId],
+    );
+    const copy = async (statuses: string[]) => {
+      const target = await newClass(`複製目標 ${crypto.randomUUID()}`, day(90));
+      const res = await call('/api/enrollments/copy-from-class', {
+        sourceClassId: klass,
+        targetClassId: target,
+        statuses,
+        billingMode: 'monthly',
+        feeTemplateId: fee,
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const rows = await q<{ id: string }>(
+        'select student_id as id from enrollments where class_id = $1',
+        [target],
+      );
+      return rows.map((x) => names.get(x.id)).sort();
+    };
+    const all = async () => [
+      await copy(['active', 'pending_payment']),
+      await copy(['suspended']),
+      await copy(['withdrawal']),
+    ];
+    const before = await all();
+    expect(before).toEqual([['active', 'pending'], ['suspended'], ['left']]);
+    await auto(now);
+    expect(await state(kids.active)).toMatchObject({ status: 'withdrawal' });
+    expect(await all()).toEqual(before);
+  });
+
+  it('家長續課頁：兩期之間，排程前後看到的一樣、異動申請照送；自己提早結束的前後都不列', async () => {
+    const cal = await one("insert into billing_calendars (org_id, name) values ($1, '續課')", [
+      ctx.orgId,
+    ]);
+    await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '下期', $3, $4)`,
+      [ctx.orgId, cal, day(10), day(100)],
+    );
+    const next = await newClass('下一班', day(100));
+    const klass = await newClass('這一班', day(-1));
+    await q('update classes set next_class_id = $2 where id = $1', [klass, next]);
+    const stays = await enroll(klass, 'active');
+    const early = await enroll(klass, 'active', { to: day(-5) });
+    await q("update enrollments set billing_mode = 'period' where class_id = $1", [klass]);
+
+    const seen = async (id: string) => {
+      const childId = await studentOf(id);
+      ctx.role = 'parent';
+      ctx.children = [childId];
+      try {
+        const page = await call(`/api/me/renewal-preview?childId=${childId}`);
+        expect(page.status, JSON.stringify(page.body)).toBe(200);
+        const sent = await call('/api/me/renewal-requests', {
+          childId,
+          enrollmentId: id,
+          kind: 'stop',
+          detail: '契約',
+        });
+        await q('delete from renewal_requests where student_id = $1', [childId]);
+        return { items: (page.body['data'] as { items: unknown[] }).items, sent: sent.status };
+      } finally {
+        ctx.role = 'admin';
+        ctx.children = null;
+      }
+    };
+    const before = [await seen(stays), await seen(early)];
+    expect(before[0]).toMatchObject({
+      items: [{ currentClassName: '這一班', nextClassName: '下一班', upgraded: true }],
+      sent: 201,
+    });
+    expect(before[1]).toMatchObject({ items: [] });
+    await auto(now);
+    expect(await state(stays)).toMatchObject({ status: 'withdrawal' });
+    expect([await seen(stays), await seen(early)]).toEqual(before);
+  });
+
+  it('聯絡簿還沒寫：最後一堂沒寫的，排程後照樣在名單、每日人數與提醒裡', async () => {
+    const klass = await newClass('聯絡簿班', day(-1));
+    await q('update classes set uses_contact_book = true where id = $1', [klass]);
+    await q(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '18:00', '19:00', 'completed', 'unassigned')`,
+      [ctx.orgId, klass, day(-1)],
+    );
+    const stays = await enroll(klass, 'active');
+    await enroll(klass, 'withdrawal', { to: day(-20), changed: day(-20) });
+    const look = async () => {
+      const list = await call(`/api/contact-book/missing?date=${day(-1)}`);
+      const days = await call(
+        `/api/contact-book/missing/summary?dateFrom=${day(-1)}&dateTo=${day(-1)}`,
+      );
+      // 這堂沒有老師：名單有人回 NO_TEACHER，沒人才回 NOTHING_MISSING
+      const remind = await call('/api/contact-book/remind', {
+        classId: klass,
+        date: day(-1),
+      });
+      return [
+        (list.body['data'] as { studentId: string }[]).map((r) => r.studentId),
+        (days.body['data'] as { missingCount: number }[]).map((d) => d.missingCount),
+        remind.body['code'],
+      ];
+    };
+    const before = await look();
+    expect(before).toEqual([[await studentOf(stays)], [1], 'NO_TEACHER']);
+    await auto(now);
+    expect(await look()).toEqual(before);
   });
 });

@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
@@ -177,7 +178,7 @@ function countOverlappingEnrollments(
 ) {
   // 分校條件走 classes 的巢狀欄位，要 inner join（#815：判準問 filtersCampus，不問有沒有傳參數）
   const select: string =
-    'id, fee_templates!inner(calendar_id), enrollment_end_snapshots(status)' +
+    `id, fee_templates!inner(calendar_id), ${WITH_CLASS_EMBED}` +
     (filtersCampus(scope) ? ', classes!inner(campus_id)' : '');
   const query = supabase
     .from('enrollments')
@@ -185,7 +186,7 @@ function countOverlappingEnrollments(
     .eq('org_id', orgId)
     // 跟著班結束、原本在讀的，這期還沒開就還要開（#3476，同 `billing-runs.ts`）
     .eq('enrollment_end_snapshots.status', 'active')
-    .or('status.eq.active,and(status.eq.withdrawal,enrollment_end_snapshots.not.is.null)')
+    .or(orEndedWithClass('active'))
     .eq('billing_mode', 'period')
     .eq('fee_templates.calendar_id', period.calendar_id)
     .lte('billable_from', period.end_date)

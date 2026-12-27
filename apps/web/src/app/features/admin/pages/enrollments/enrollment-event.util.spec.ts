@@ -151,7 +151,7 @@ describe('leftNote', () => {
         status: 'withdrawal',
         effectiveFrom: '2026-08-01',
         effectiveTo: '2026-09-01',
-        endedWithClass: true,
+        statusBeforeClassEnd: 'active',
       }),
     ).toBe('到期結束');
   });
