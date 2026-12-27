@@ -646,6 +646,59 @@ run('班結束後要處理的名單（#3404）', () => {
     });
   });
 
+  describe('二讀探針（reviewer3）', () => {
+    const both = async (klass: string, kid: { id: string }, today: string) => ({
+      stop: (await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] })).filter(
+        (s) => s.enrollmentId === kid.id,
+      ).length,
+      mine: (await missed(klass, kid, today)) ?? [],
+    });
+    const move = async (id: string, from: string, to: string) => {
+      await q('update sessions set session_date = $2 where id = $1', [id, to]);
+      await q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+         values ($1, $2, 'reschedule', 'single', $3)`,
+        [ctx.orgId, id, from],
+      );
+    };
+
+    it('P1 自然結束、重開沒回來：1/7 停課那堂要有一邊列', async () => {
+      const { klass } = await january('P1', { end: '2026-01-28', cancelled: ['2026-01-07'] });
+      const kid = await enroll(klass);
+      await bill(kid, { paid: 3000 });
+      await endFinishedClasses(pool!, '2026-01-31', [ctx.orgId]);
+      expect(await both(klass, kid, '2026-01-31')).toEqual({ stop: 1, mine: [] });
+      await reopen(klass, []);
+      expect(await both(klass, kid, '2026-01-31')).toEqual({ stop: 0, mine: ['2026-01-07'] });
+    });
+
+    it.each([false, true])('P2 1/28 調到 2/20、班 2/10 提早收（2 月已開帳＝%s）', async (feb) => {
+      const { klass, ids } = await january(`P2 ${feb}`);
+      await session(klass, '2026-02-04');
+      await session(klass, '2026-02-18');
+      await move(ids.get('2026-01-28')!, '2026-01-28', '2026-02-20');
+      const kid = await enroll(klass);
+      await bill(kid, { paid: 3000 });
+      if (feb) await bill(kid, { months: ['2026-02-01'], paid: 3000 });
+      await endClass(klass, '2026-02-10', '2026-02-10');
+      const got = await both(klass, kid, '2026-02-12');
+      expect(got.stop).toBe(0);
+      expect(got.mine).toEqual(feb ? ['2026-01-28', '2026-02-18'] : ['2026-01-28']);
+    });
+
+    it('P3 1/28 調到 2/3、班 1/31 自然結束：繳清與沒繳判得一樣', async () => {
+      const { klass, ids } = await january('P3', { end: '2026-01-31' });
+      await move(ids.get('2026-01-28')!, '2026-01-28', '2026-02-03');
+      const paid = await enroll(klass);
+      const owing = await enroll(klass);
+      await bill(paid, { paid: 3000 });
+      await bill(owing);
+      await endFinishedClasses(pool!, '2026-02-01', [ctx.orgId]);
+      const of = async (k: { id: string }) => (await missed(klass, k, '2026-02-01')) ?? [];
+      expect({ paid: await of(paid), owing: await of(owing) }).toEqual({ paid: [], owing: [] });
+    });
+  });
+
   describe('權限與分校', () => {
     it('班在本校、帳單在分校：兩校都看得到，只看得到一邊的標另一校；都沒有的看不到', async () => {
       const { klass } = await january('跨校');
