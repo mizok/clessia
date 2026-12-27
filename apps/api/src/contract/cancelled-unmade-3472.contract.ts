@@ -203,9 +203,9 @@ run('停課沒補課（#3472）', () => {
     let inv: string | null = null;
     if (invoice) {
       inv = await one(
-        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, created_at)
-         values ($1, $2, '2026-11-01', '2026-11-10', $3, coalesce($4::timestamptz, now()))`,
-        [ctx.orgId, st, ctx.userId, opts.issuedAt ?? null],
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, created_at, campus_id)
+         values ($1, $2, '2026-11-01', '2026-11-10', $3, coalesce($4::timestamptz, now()), $5)`,
+        [ctx.orgId, st, ctx.userId, opts.issuedAt ?? null, fx.campus],
       );
       await q(
         `insert into invoice_items (invoice_id, type, amount, enrollment_id, period_month)

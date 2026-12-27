@@ -371,12 +371,10 @@ async function owedRefunds(
                 coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
                             from public.payment_records p where p.invoice_id = i.id), 0) as net_paid) x
       where i.org_id = $1 and i.voided_at is null and x.net_paid > x.total
-        -- 分校範圍看停課那班（同名單）
+        -- 分校範圍只看帳單自己的分校（#3458）
+        and ($2::uuid[] is null or i.campus_id = any($2::uuid[]))
         and exists (select 1 from public.session_waivers w
-                      join public.enrollments e on e.id = w.enrollment_id
-                      join public.classes cl on cl.id = e.class_id
-                     where w.invoice_id = i.id and w.source = 'class_cancel' and w.amount > 0
-                       and ($2::uuid[] is null or cl.campus_id = any($2::uuid[])))
+                     where w.invoice_id = i.id and w.source = 'class_cancel' and w.amount > 0)
       order by st.name, i.id`,
     [orgId, campusIds],
   );
