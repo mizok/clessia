@@ -135,7 +135,7 @@ run('#3535 停權當天的考試名單與聯絡簿', () => {
     for (const [start, end, status] of lessons) {
       await q(
         `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
-         values ($1, $2, $3, $4, $5, $6::session_status, 'unassigned')`,
+         values ($1, $2, $3, $4, $5, $6, 'unassigned')`,
         [ctx.orgId, klass, DAY, start, end, status],
       );
     }
@@ -159,13 +159,13 @@ run('#3535 停權當天的考試名單與聯絡簿', () => {
     const range = `dateFrom=${DAY}&dateTo=${DAY}&campusId=${f.campus}`;
     return {
       考試列表: inList(
-        (await call('admin', `/api/academy-exams?campusId=${f.campus}`))['data'],
+        (await call('admin', `/api/academy-exams?campus_id=${f.campus}`))['data'],
         'id',
       ),
       登分名單: (await call('admin', `/api/academy-exams/${f.exam}/scores`))['data'].length,
-      單班成績: (await call('admin', `/api/scores/class/${f.klass}/exam/${f.exam}`))['summary'][
-        'expectedCount'
-      ],
+      單班成績: (await call('admin', `/api/scores/class/${f.klass}/exam/${f.exam}`))['data'][
+        'summary'
+      ]['expectedCount'],
       考試彙總: inList((await call('admin', `/api/scores/exams?${range}`))['data'], 'examId'),
       總覽待登: (await call('admin', `/api/scores/overview?campusId=${f.campus}`))['exams'][
         'pendingCount'
