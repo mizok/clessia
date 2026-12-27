@@ -226,7 +226,8 @@ export async function teacherDay(
            -- 固定課表還沒產生成課堂的那天（課已經排到 sessions_through；那天以前沒有＝刻意不上）
            select sc.teacher_id, ${HM('sc.start_time')}, ${HM('sc.end_time')}, c.campus_id, c.name, null
              from public.schedules sc join public.classes c on c.id = sc.class_id
-            where ${UNGENERATED}
+            -- schedules.teacher_id 可以是空的（還沒排老師）：不屬於任何人
+            where ${UNGENERATED} and sc.teacher_id is not null
          ) x join public.campuses cp on cp.id = x.campus_id
         order by 2`,
       base,

@@ -271,6 +271,12 @@ run('老師與時段（#3472）', () => {
   });
 
   it('固定課表還沒產生成課堂的那天也算有課（課只排到 11/10）', async () => {
+    // B 班另有一段還沒排老師的固定課表：不能變成 teacherId 是 null 的一列
+    await q(
+      `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
+       values ($1, 3, '15:00', '16:00', null, '2026-09-01')`,
+      [fx.klassB],
+    );
     const body = (await (await get()).json()) as Body;
     expect(body.teacherBusy).toContainEqual(
       expect.objectContaining({
@@ -282,6 +288,8 @@ run('老師與時段（#3472）', () => {
     );
     // A 班課排到 12/31：11/18 沒有產生的課＝刻意不上，不算
     expect(body.teacherBusy.filter((b) => b.teacherId === fx.lin)).toHaveLength(1);
+    expect(body.teacherBusy.every((b) => typeof b.teacherId === 'string')).toBe(true);
+    await q("delete from schedules where class_id = $1 and start_time = '15:00'", [fx.klassB]);
   });
 
   it('停用的老師不列；原本那位就算停用也列（畫面寫「林老師已停用」）', async () => {
