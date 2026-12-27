@@ -68,12 +68,7 @@
           清除篩選
         </button>
       } @else {
-        <span
-          >點名字看家長電話、最近到班與成績
-          @if (endedClassCount(); as n) {
-            ；已結束的 {{ n }} 個班列在最下面，不算在上面的數字裡
-          }
-        </span>
+        <span>點名字看家長電話、最近到班與成績{{ endedNote() }}</span>
       }
     </p>
     @if (groups().length === 0) {

@@ -156,6 +156,12 @@ export class StudentsPage implements TabLifecycle {
       ).size,
   );
 
+  /** 提示行後半（不放模板：@if 換行會在「；」前多一個空格） */
+  protected readonly endedNote = computed(() => {
+    const n = this.endedClassCount();
+    return n ? `；已結束的 ${n} 個班列在最下面，不算在上面的數字裡` : '';
+  });
+
   protected readonly filtered = computed(
     () => this.search().trim() !== '' || this.classFilter() !== null,
   );
