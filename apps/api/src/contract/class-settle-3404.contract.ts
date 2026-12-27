@@ -277,11 +277,14 @@ run('班結束後要處理的名單（#3404）', () => {
 
   describe('收了錢沒上到的課', () => {
     it('提早收班：繳清與沒繳都列，寫出沒上到的四堂；結束日當天還不列', async () => {
-      const { klass } = await january('提早收');
+      const { klass, ids } = await january('提早收');
       const paid = await enroll(klass);
       const unpaid = await enroll(klass);
       await bill(paid, { paid: 3000 });
       await bill(unpaid);
+      // 12 月上過、沒開帳：在籍的由整批開帳開，不在這裡列
+      ids.set('2025-12-31', await session(klass, '2025-12-31'));
+      await present(ids, unpaid, ['2025-12-31']);
       await endClass(klass);
       expect(await list(klass, END)).toEqual([]);
       expect(await missed(klass, paid)).toEqual(GONE);
@@ -291,6 +294,7 @@ run('班結束後要處理的名單（#3404）', () => {
         pending: false,
         suspended: false,
         packLeft: null,
+        unbilled: [],
         invoices: [{ total: 3000, netPaid: 0, feeLeft: 3000, waived: 0, missed: GONE }],
       });
     });
@@ -329,7 +333,8 @@ run('班結束後要處理的名單（#3404）', () => {
       const done = await enroll(klass);
       const left = await enroll(klass, { status: 'withdrawal', to: '2026-01-10' });
       await bill(done, { paid: 3000 });
-      await bill(left, { paid: 3000 });
+      // 沒繳的才分得出來：不擋退班的話會列成只差繳費
+      await bill(left);
       await endClass(klass);
       await q('update enrollment_end_snapshots set settled_at = now() where enrollment_id = $1', [
         done.id,
@@ -721,7 +726,11 @@ run('班結束後要處理的名單（#3404）', () => {
       await q('update enrollment_end_snapshots set settled_at = now() where enrollment_id = $1', [
         kid.id,
       ]);
-      expect(await dates('2026-01-19')).toEqual(['2026-01-21']);
+      expect(await row(klass, kid, '2026-01-19')).toMatchObject({
+        needsDecision: false,
+        invoices: [],
+        meals: [{ date: '2026-01-21' }],
+      });
       await q('update meal_records set ordered = false, invoice_item_id = null where id = $1', [
         meals[2],
       ]);
