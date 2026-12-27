@@ -818,30 +818,56 @@ run('批次停用班級（#3454）', () => {
     },
   );
 
-  it.each([false, true])(
-    '停權中的班今天已開始、別班照上（#3468，先輪到停權那班＝%s）：今天的餐照列',
-    async (homeFirst) => {
-      const { home, far } = await homeAndFar(homeFirst, homeFirst ? '停先' : '停後');
-      const kid = await student('停今');
+  /** 兩校一起停、本校今天的課上完了，今天訂的是本校的餐：那份餐，與預覽列出來問的 */
+  const askedToday = async (homeFirst: boolean, name: string) => {
+    const { home, far } = await homeAndFar(homeFirst, `${name}${homeFirst ? '先' : '後'}`);
+    const kid = await student(name);
+    const enr = await enroll(home, kid);
+    if (name === '上完課才繳費') {
+      await q("update enrollments set status = 'pending_payment' where id = $1", [enr]);
+      await q("update enrollments set status = 'active' where id = $1", [enr]);
+    } else {
+      // 起點由觸發器記：三天前，或現在（課已經下課了）
       await q("update enrollments set status = 'suspended', status_changed_at = $2 where id = $1", [
-        await enroll(home, kid),
-        plus(-3),
+        enr,
+        name === '停權中' ? plus(-3) : plus(0),
       ]);
-      await enroll(far, kid);
-      await q("update sessions set start_time = '00:00', end_time = '00:01' where id = $1", [
-        await addSession(home, plus(0)),
-      ]);
-      const m = await one(
-        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+    }
+    await enroll(far, kid);
+    await q("update sessions set start_time = '00:00', end_time = '00:01' where id = $1", [
+      await addSession(home, plus(0)),
+    ]);
+    const m = await one(
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
          values ($1, $2, $3, $4, 80)`,
-        [ctx.orgId, fx.campus, kid, plus(0)],
-      );
-      const { data } = (await (await post('batch-end-preview', [home, far])).json()) as {
-        data: { todayMeals: Array<{ mealId: string }> };
-      };
-      expect(data.todayMeals.map((x) => x.mealId)).toEqual([m]);
+      [ctx.orgId, fx.campus, kid, plus(0)],
+    );
+    const { data } = (await (await post('batch-end-preview', [home, far])).json()) as {
+      data: { todayMeals: Array<{ mealId: string }> };
+    };
+    return { meal: m, asked: data.todayMeals.map((x) => x.mealId) };
+  };
+
+  it.each([
+    { homeFirst: true, name: '停權中', listed: true },
+    { homeFirst: false, name: '停權中', listed: true },
+    { homeFirst: false, name: '上完課才停權', listed: false },
+    { homeFirst: true, name: '上完課才繳費', listed: false },
+    { homeFirst: false, name: '上完課才繳費', listed: false },
+  ])(
+    '兩校一起停、本校今天的課上完了，$name（#3468，先輪到本校＝$homeFirst）：今天的餐列出來＝$listed',
+    async ({ homeFirst, name, listed }) => {
+      const { meal, asked } = await askedToday(homeFirst, name);
+      expect(asked).toEqual(listed ? [meal] : []);
     },
   );
+
+  // 現在會多列：停用時停權者的結束日收到「停權日前一天」，今天才停權的，今天上完的那堂就不在籍了。
+  // 等 #3525 把停權者結束日改成班結束日後轉綠，那時把 `.fails` 拿掉、併進上面那張表
+  it.fails('兩校一起停、本校今天的課上完了，上完課才停權（先輪到本校）：今天的餐不列', async () => {
+    const { asked } = await askedToday(true, '上完課才停權');
+    expect(asked).toEqual([]);
+  });
 
   it('只停這校那班、另一班跟他無關（#3468）：別校還有課的餐要問，沒勾就留著', async () => {
     const [home, unrelated] = [await klass('問餐班'), await klass('無關的班')];

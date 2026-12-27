@@ -7,7 +7,7 @@ import type {
 } from '../domain/session-assignment/session-assignment.types';
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
-import { pausedOnSessionSql } from './session-roster';
+import { pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
@@ -241,7 +241,7 @@ const BASE = `
             and not exists (
               select 1 from public.enrollments e
                where e.id in (select id from ending) and e.student_id = m.student_id
-                 and ${pausedOnSessionSql("(select * from public.enrollment_pauses where kind = 'suspended')")}))
+                 and ${pausedOnSessionSql(SUSPENSIONS_SQL)}))
   ),
   inv as (
     select i.id, i.campus_id,
