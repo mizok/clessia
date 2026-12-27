@@ -1162,28 +1162,13 @@ run('恢復停權（#3455）', () => {
         expect((await preview(e)).invoices).toEqual([]);
       });
 
-      it('排過一段、後面沒有固定課表：數不出來，照原價開並提醒；下一期一堂都沒排照樣開整期', async () => {
+      it('排過一段、後面沒有固定課表：數不出來，照原價開並提醒', async () => {
         const { e, klass } = await setup();
         await q('update classes set sessions_through = null where id = $1', [klass]);
         await bill(e, fx.p1, { paid: 3000 });
-        const mate = await one(
-          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
-           values ($1, $2, $3, 'active', 'period', $4, $5)`,
-          [
-            ctx.orgId,
-            klass,
-            await one("insert into students (org_id, name, grade) values ($1, '同學', 'J2')", [
-              ctx.orgId,
-            ]),
-            fx.template,
-            d(-42),
-          ],
-        );
-        await bill(mate, fx.p3);
         await suspend(e, 10);
         expect((await preview(e)).newInvoices).toEqual([
           { title: '第二期學費', amount: 3000, uncounted: true },
-          { title: '第三期學費', amount: 3000, uncounted: false },
         ]);
       });
 
@@ -1294,6 +1279,31 @@ run('恢復停權（#3455）', () => {
       ]);
       expect((await resume(e, [], 5250)).status).toBe(200);
       expect((await billsIn(e, fx.p2)).map((i) => i.total)).toEqual([2250]);
+      expect((await billsIn(e, fx.p3)).map((i) => i.total)).toEqual([3000]);
+    });
+
+    it('下一期一堂都還沒排：不當成整期都停，照開整期', async () => {
+      const { e, klass } = await onlyFirst();
+      await bill(e, fx.p1, { paid: 3000 });
+      const mate = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
+         values ($1, $2, $3, 'active', 'period', $4, $5)`,
+        [
+          ctx.orgId,
+          klass,
+          await one("insert into students (org_id, name, grade) values ($1, '同學', 'J2')", [
+            ctx.orgId,
+          ]),
+          fx.template,
+          d(-42),
+        ],
+      );
+      await bill(mate, fx.p3);
+      await suspend(e, 10);
+      expect((await preview(e)).newInvoices).toEqual([
+        { title: '第三期學費', amount: 3000, uncounted: false },
+      ]);
+      expect((await resume(e, [], 3000)).status).toBe(200);
       expect((await billsIn(e, fx.p3)).map((i) => i.total)).toEqual([3000]);
     });
 
