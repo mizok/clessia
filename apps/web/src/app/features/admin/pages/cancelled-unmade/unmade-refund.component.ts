@@ -34,7 +34,7 @@ import {
   PAY_LABEL,
   parseAmount,
   refundGroups,
-  moneySplit,
+  splitFor,
   splitText,
   totalText,
   rowSummary,
@@ -164,7 +164,9 @@ export class UnmadeRefundComponent {
   /** 點某位那頁：照現在格子裡的數字即時寫「少收 500 元、退 500 元」 */
   protected memberSplit(m: Member): string {
     const v = parseAmount(this.memberText());
-    return v === null || Number.isNaN(v) || !m.money ? '' : splitText(moneySplit(m.money, v));
+    if (v === null || Number.isNaN(v)) return '';
+    const x = splitFor(this.groups(), this.state(), this.filter(), m.key, v);
+    return x ? splitText(x) : '';
   }
   protected hasChecked(g: RefundGroup): boolean {
     return batchTargets(this.list(g), this.state().checked).length > 0;
@@ -270,7 +272,8 @@ export class UnmadeRefundComponent {
     if (!this.state().checked.has(m.key))
       return a === undefined ? '不退' : `不退（填過 ${yuan(a)}）`;
     if (a === undefined) return '還沒填';
-    return splitText(this.plan().split.get(m.key) ?? moneySplit(m.money!, a));
+    const x = splitFor(this.groups(), this.state(), this.filter(), m.key, a);
+    return x ? splitText(x) : `${yuan(a)}`;
   }
 
   protected openMember(m: Member): void {

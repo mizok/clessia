@@ -455,6 +455,22 @@ export function savePlan(
   return { rows, people: people.size, refund, less, notFilled, outside, over, split };
 }
 
+/**
+ * 某位填 amount 時的少收／退：把他當成有勾、金額代進去，整份重跑 `savePlan` 取他那份。
+ * 名單那列、某位那頁、頁尾都走 `savePlan`，同一張帳單別班先抵掉的才會算進來（reviewer3 #3573 第二輪）。
+ */
+export function splitFor(
+  groups: readonly RefundGroup[],
+  s: RefundState,
+  f: RefundFilter,
+  key: string,
+  amount: number,
+): MoneySplit | null {
+  const checked = new Set(s.checked).add(key);
+  const amounts = new Map(s.amounts).set(key, amount);
+  return savePlan(groups, { checked, amounts }, f).split.get(key) ?? null;
+}
+
 /** 金額格：正整數才算；空白＝還沒填（null）；其他＝格式不對（NaN） */
 export function parseAmount(text: string): number | null {
   const t = text.trim().replace(/,/g, '');

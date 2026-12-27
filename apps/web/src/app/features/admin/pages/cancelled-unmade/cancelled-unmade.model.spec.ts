@@ -22,6 +22,7 @@ import {
   rowSummary,
   savePlan,
   sessionItems,
+  splitFor,
   splitText,
   tooSmallText,
   totalText,
@@ -289,6 +290,22 @@ describe('停課沒補課頁的規則', () => {
     );
     expect(plan).toMatchObject({ less: 500, refund: 200 });
     expect(totalText(plan.refund, plan.less)).toBe('退 200 元、少收 500 元');
+    // 點進某位（格子裡的數字代進去）：跟頁尾同一份；兩位合起來退 200，不是各抵一次欠的
+    const s2 = state(
+      ['a', 'b'],
+      [
+        ['a', 300],
+        ['b', 400],
+      ],
+    );
+    expect(splitFor(g, s2, ALL, 'a|2026-12', 300)).toEqual(plan.split.get('a|2026-12'));
+    expect(splitFor(g, s2, ALL, 'b|2026-12', 400)).toEqual(plan.split.get('b|2026-12'));
+    expect(plan.split.get('a|2026-12')!.refund + plan.split.get('b|2026-12')!.refund).toBe(200);
+    // 還沒勾、還沒填的那位：當成有勾重算
+    const onlyA = state(['a'], [['a', 300]]);
+    const b = splitFor(g, onlyA, ALL, 'b|2026-12', 400)!;
+    expect(b.less + b.refund).toBe(400);
+    expect(savePlan(g, s2, ALL).refund).toBe(200);
   });
   it('每堂至少 1 元：寫出是誰、停幾堂；存檔也擋', () => {
     const [g] = groups;

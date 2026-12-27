@@ -405,4 +405,47 @@ describe('CancelledUnmadePage（#3472）', () => {
     );
     expect(t.q('[data-testid="unmade-keep"] [role="alert"]')).not.toBeNull();
   });
+
+  it('同一張帳單兩個班：點進某位那頁的拆法跟名單那列、頁尾一樣（別班先抵掉的有算）', () => {
+    const m = { invoiceId: 'ix', tuition: 1500, left: 1500, total: 3000, netPaid: 2500 };
+    const t = setup(true, [
+      {
+        data: [
+          row({ enrollmentId: 'a', studentName: '周子晴', invoiceId: 'ix' }),
+          row({
+            sessionId: 's2',
+            sessionDate: '2026-12-04',
+            date: '2026-12-04',
+            classId: 'c2',
+            className: '國二英文',
+            enrollmentId: 'b',
+            studentName: '周子晴',
+            invoiceId: 'ix',
+          }),
+        ],
+        money: [
+          { ...m, enrollmentId: 'a' },
+          { ...m, enrollmentId: 'b' },
+        ],
+      },
+    ]);
+    t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
+    t.click(t.q('[data-testid="unmade-list"] li:nth-child(2) input[type="checkbox"]'));
+    t.click(t.button('處理勾選的'));
+    t.click(t.q('[data-testid="choose-refund"]'));
+    const groups = () => [...t.el.querySelectorAll<HTMLElement>('[data-testid="refund-group"]')];
+    const eng = () => groups().find((g) => g.textContent!.includes('國二英文'))!;
+    const math = groups().find((g) => g.textContent!.includes('國二數學'))!;
+    t.click([...math.querySelectorAll('button')].find((b) => b.textContent!.includes('填金額')));
+    t.type('#batch-amount', '300');
+    t.click(t.inn('[data-testid="refund-batch"]', '確定'));
+    t.click([...eng().querySelectorAll('button')].find((b) => b.textContent!.includes('填金額')));
+    t.type('#batch-amount', '400');
+    t.click(t.inn('[data-testid="refund-batch"]', '確定'));
+    expect(t.q('[data-testid="refund-save"]')!.textContent).toContain('退 200 元、少收 500 元');
+    t.click([...eng().querySelectorAll('button')].find((b) => b.textContent!.trim() === '改'));
+    expect(t.q('[data-testid="refund-roster"]')!.textContent).toContain('少收 200 元、退 200 元');
+    t.click(t.inn('[data-testid="refund-roster"]', '周子晴'));
+    expect(t.q('[data-testid="member-split"]')!.textContent).toContain('＝少收 200 元、退 200 元');
+  });
 });
