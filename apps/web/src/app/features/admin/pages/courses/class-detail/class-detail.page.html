@@ -138,6 +138,34 @@
       </div>
     }
   </div>
+  <!-- #3529：帳開好之後班延期，學費要改到新開課那期。沒有財務管理權限的只看到人數 -->
+  @if (c.periodMoveCount) {
+    <div class="page-wrap pt-4 pb-1">
+      <div
+        class="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-solid border-accent-200 bg-accent-50 px-4 py-3 text-sm text-zinc-900"
+        data-testid="period-moves"
+      >
+        <i class="pi pi-calendar shrink-0 text-lg" aria-hidden="true"></i>
+        <p class="m-0 min-w-0 flex-1 leading-normal">
+          @if (canManageFinance) {
+            這班的開課日改了，有 {{ c.periodMoveCount }} 位已經開好的學費要改期
+          } @else {
+            這班的開課日改了，有
+            {{ c.periodMoveCount }} 位的學費要改期，請有財務管理權限的人處理
+          }
+        </p>
+        @if (canManageFinance) {
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+            (click)="openPeriodMoves(c.id)"
+          >
+            處理改期
+          </button>
+        }
+      </div>
+    </div>
+  }
   <!-- A6 `.tbar`＋`.tabs`／`.tlink`（同餐費頁）：分頁是 nav 裡的按鈕、aria-current 標目前那頁 -->
   <div class="bg-zinc-100">
     <div class="page-wrap flex min-h-16 flex-wrap items-center gap-x-3 gap-y-3 py-3 wide:gap-x-4">

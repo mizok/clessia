@@ -62,6 +62,7 @@ import { openClassEnd } from '../class-end-dialog/open-class-end';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
+import { PeriodMoveDialogComponent } from '../../payments/period-move-dialog/period-move-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
 import {
   SuspendDialogComponent,
@@ -241,6 +242,24 @@ export class ClassDetailPage implements OnInit {
       { label: '課堂管理', icon: 'pi pi-list', command: () => this.openSessions() },
     ];
   });
+
+  protected readonly canManageFinance = this.auth.hasPermission('manage_finance');
+
+  /** 班延期後學費改期（#3529）；改完重讀，人數跟著變 */
+  protected openPeriodMoves(classId: string): void {
+    this.dialogService
+      .open(PeriodMoveDialogComponent, {
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: this.overlayContainer || 'body',
+        data: { classId },
+      })
+      ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((moved) => {
+        if (moved) this.loadClass();
+      });
+  }
 
   /** 編輯班級：表單要課程、老師、分校、其他班（下一階班級）—— 點了才抓，不拖慢進頁 */
   protected openEditClass(): void {

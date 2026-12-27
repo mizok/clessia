@@ -1,0 +1,163 @@
+<app-dialog-frame title="班延期，學費改期" (closed)="close()">
+  <div class="flex flex-col gap-4">
+    @if (done(); as moved) {
+      <p class="m-0 text-base text-zinc-900" data-testid="move-done">
+        已改 {{ moved.length }} 位，金額都沒有變
+      </p>
+      @if (donePartial().length > 0) {
+        <div class="flex flex-col gap-2 text-base text-zinc-900" data-testid="move-done-partial">
+          <p class="m-0">
+            這幾位原本只收一部分，系統沒有補收。要補的話，到「帳單」頁手動開一張，項目選「補收」
+          </p>
+          <ul class="m-0 flex list-none flex-col gap-1 p-0">
+            @for (m of donePartial(); track m.itemId) {
+              <li>
+                {{ m.studentName }}：原本只收 {{ m.partial!.amount | number }} 元（整期
+                {{ m.partial!.fullAmount | number }} 元）
+                <ng-container *ngTemplateOutlet="invoiceLink; context: { $implicit: m }" />
+              </li>
+            }
+          </ul>
+        </div>
+      }
+    } @else {
+      @if (failure(); as message) {
+        <app-inline-notice severity="error" [detail]="message" [dismissible]="false" />
+      }
+      @switch (rows()) {
+        @case ('loading') {
+          <app-skeleton label="讀取要改期的學費" [lines]="2" [count]="3" />
+        }
+        @case ('error') {
+          <app-load-failed description="沒有讀到要改期的名單，可能是連線問題" (retry)="load()" />
+        }
+        @default {
+          @if (movable()[0] ?? blocked()[0]; as first) {
+            <p class="m-0 text-base text-zinc-900" data-testid="move-intro">
+              {{ first.className }}改到
+              {{ monthDay(first.opensOn) }}
+              開課。學費改成新開課那期，金額不變，那期不會再收一次
+            </p>
+          } @else {
+            <p class="m-0 text-base text-zinc-900" data-testid="move-empty">
+              這班沒有要改期的學費了
+            </p>
+          }
+          @if (movable().length > 0) {
+            <ul class="m-0 flex list-none flex-col p-0" data-testid="move-list">
+              @for (m of movable(); track m.itemId) {
+                <li class="flex flex-col gap-2 border-0 border-t border-solid border-zinc-200 py-3">
+                  <label class="flex min-h-11 cursor-pointer items-center gap-3 wide:min-h-0">
+                    <input
+                      type="checkbox"
+                      class="m-0 size-4 shrink-0 accent-zinc-900"
+                      [checked]="picked().has(m.itemId)"
+                      (change)="toggle(m.itemId)"
+                    />
+                    <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
+                      <strong class="text-base font-semibold text-zinc-900">{{
+                        m.studentName
+                      }}</strong>
+                      <span class="text-base text-zinc-900"
+                        >{{ m.from.label }} → {{ m.to!.label }}</span
+                      >
+                      <span class="text-base text-zinc-700 tabular-nums"
+                        >{{ m.amount | number }} 元 · {{ m.paid ? '已收款' : '還沒繳' }}</span
+                      >
+                    </span>
+                  </label>
+                  <div class="flex flex-col gap-1.5 pl-7 text-sm text-zinc-700">
+                    @if (m.partial; as p) {
+                      <p class="m-0" data-testid="move-partial">
+                        原本只收 {{ p.amount | number }} 元（整期 {{ p.fullAmount | number }} 元）
+                      </p>
+                    }
+                    @if (m.waivedAmount > 0) {
+                      <p class="m-0" data-testid="move-waived">
+                        這張已經少收 {{ m.waivedAmount | number }} 元，要不要改期由你決定
+                      </p>
+                    }
+                    @if (m.suggestedDueDate) {
+                      <div class="flex flex-wrap items-center gap-2">
+                        <label [for]="'move-due-' + m.itemId">繳費期限</label>
+                        <p-datepicker
+                          [inputId]="'move-due-' + m.itemId"
+                          dateFormat="yy-mm-dd"
+                          appendTo="body"
+                          [showIcon]="true"
+                          [minDate]="today"
+                          [ngModel]="dueDates().get(m.itemId)"
+                          (ngModelChange)="setDueDate(m.itemId, $event)"
+                        />
+                        @if (m.sharedWith.length > 0) {
+                          <span data-testid="move-shared"
+                            >同一張還有{{ m.sharedWith.join('、') }}，改期限會一起改</span
+                          >
+                        }
+                      </div>
+                    }
+                  </div>
+                </li>
+              }
+            </ul>
+          }
+          @if (blocked().length > 0) {
+            <section class="flex flex-col gap-2" data-testid="move-blocked">
+              <h3 class="m-0 text-base font-semibold text-zinc-900">要先處理別的事，才能改期</h3>
+              <ul class="m-0 flex list-none flex-col gap-3 p-0">
+                @for (m of blocked(); track m.itemId) {
+                  <li class="flex flex-col gap-1 text-base text-zinc-900">
+                    <span
+                      ><strong class="font-semibold">{{ m.studentName }}</strong> {{ m.from.label }}
+                      {{ m.amount | number }} 元</span
+                    >
+                    <span class="text-sm text-zinc-700">{{ blockedReason(m) }}</span>
+                    @if (m.blocked === 'NO_BILLING_PERIOD') {
+                      <a
+                        class="inline-flex min-h-11 items-center self-start text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
+                        [href]="periodsTabUrl"
+                        target="_blank"
+                        rel="noopener"
+                        >開收費期間（新分頁）</a
+                      >
+                    } @else {
+                      <ng-container *ngTemplateOutlet="invoiceLink; context: { $implicit: m }" />
+                    }
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+        }
+      }
+    }
+  </div>
+
+  <ng-template #invoiceLink let-m>
+    <a
+      class="inline-flex min-h-11 items-center self-start text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
+      [href]="
+        '/admin/payments?invoice=' +
+        (m.paid && m.otherInvoice && !m.otherInvoice.paid ? m.otherInvoice.id : m.invoiceId)
+      "
+      target="_blank"
+      rel="noopener"
+      [attr.aria-label]="'看' + m.studentName + '的帳單（開新分頁）'"
+      >看帳單</a
+    >
+  </ng-template>
+
+  <ng-container dialogFoot>
+    @if (done() || movable().length === 0) {
+      <p-button label="關閉" severity="secondary" (onClick)="close()" />
+    } @else {
+      <p-button label="先不改" severity="secondary" [text]="true" (onClick)="close()" />
+      <p-button
+        [label]="'改期 ' + picked().size + ' 位'"
+        [loading]="saving()"
+        [disabled]="picked().size === 0"
+        (onClick)="submit()"
+      />
+    }
+  </ng-container>
+</app-dialog-frame>

@@ -213,6 +213,23 @@
               <p class="m-0">要照實際堂數算的，先排好課再開</p>
             </div>
           }
+          @if (p.periodMoves.length > 0) {
+            <div class="flex flex-col gap-1 text-sm text-zinc-700" data-testid="run-period-moves">
+              @for (cls of p.periodMoves; track cls.classId) {
+                <p class="m-0">
+                  <span>{{ periodMoveLine(cls) }}</span>
+                  <button
+                    type="button"
+                    class="ml-1 inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
+                    [attr.aria-label]="'處理' + cls.className + '的改期'"
+                    (click)="openPeriodMoves(cls.classId, choice)"
+                  >
+                    處理改期
+                  </button>
+                </p>
+              }
+            </div>
+          }
           @if (p.skipped.length > 0) {
             <p class="m-0 text-sm text-zinc-700">
               {{ p.skipped.length }} 位續課異動處理中，這次先不開：{{ skippedNames(p) }}

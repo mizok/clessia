@@ -878,6 +878,29 @@ describe('ClassDetailPage', () => {
       return data;
     };
 
+    it('班延期、學費要改期（#3529）：財務有鈕，沒有權限的只看到人數', async () => {
+      const show = async () => {
+        const data = { ...(classDataOf() as object), periodMoveCount: 3 };
+        classesServiceMock.get.mockImplementationOnce(() => of({ data }) as never);
+        const f = TestBed.createComponent(ClassDetailPage);
+        f.detectChanges();
+        await f.whenStable();
+        f.detectChanges();
+        return (f.nativeElement as HTMLElement).querySelector('[data-testid="period-moves"]')!;
+      };
+      const finance = await show();
+      expect(finance.textContent).toContain('3 位');
+      expect(finance.querySelector('button')?.textContent).toContain('處理改期');
+      hasPermission.mockImplementation((x) => x !== 'manage_finance');
+      try {
+        const other = await show();
+        expect(other.textContent).toContain('請有財務管理權限的人處理');
+        expect(other.querySelector('button')).toBeNull();
+      } finally {
+        hasPermission.mockImplementation(() => true);
+      }
+    });
+
     it('14 天內：寫哪天結束、幾位在班，兩顆鈕；第 15 天、已結束的不拿也不出', async () => {
       const t = await setup('2027-01-08');
       expect(t.text('class-ending-line')).toBe('這班 1/8 結束，還有 12 位在班');

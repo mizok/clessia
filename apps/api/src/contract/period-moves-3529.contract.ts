@@ -34,12 +34,14 @@ const ctx: {
   userId: string;
   role: string;
   children: string[] | null;
+  campuses: string[] | null;
   without: string;
 } = {
   orgId: '',
   userId: '',
   role: 'admin',
   children: null,
+  campuses: null,
   without: '',
 };
 
@@ -65,7 +67,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', ctx.role);
       set('studentScope', ctx.children);
       set('childDb', createChildDb(supabase as never, ctx.children, ctx.orgId, pool as never));
-      set('campusScope', null);
+      set('campusScope', ctx.campuses);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -247,6 +249,7 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     });
   beforeEach(async () => {
     ctx.without = '';
+    ctx.campuses = null;
     await clearBills();
     await q("update enrollments set status = 'void' where org_id = $1", [ctx.orgId]);
   });
@@ -481,6 +484,23 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect((await send('/api/period-moves', { items: [] })).status).toBe(403);
     const detail = await send(`/api/classes/${klass}`);
     expect(detail.body.data).toMatchObject({ periodMoveCount: 2 });
+  });
+
+  // scope-contract: GET /api/period-moves
+  // scope-contract: POST /api/period-moves
+  it('只管別校的、一校都沒有的：名單是空的、送出整批擋下；管這校的看得到也改得了', async () => {
+    const { klass, id } = await delayed();
+    const rows = await moves(klass);
+    expect(rows).toHaveLength(1);
+    for (const campuses of [['00000000-0000-4000-8000-0000000000aa'], []]) {
+      ctx.campuses = campuses;
+      expect(await moves(klass)).toEqual([]);
+      expect((await confirm(rows)).status).toBe(409);
+    }
+    expect(await periodsOf(id)).toEqual([['這期', 6000]]);
+    ctx.campuses = [fx.campus];
+    await moveAll(klass);
+    expect(await periodsOf(id)).toEqual([['下期', 6000]]);
   });
 
   it('兩個人同時按確認：一個成功、一個 409，只改一次', async () => {

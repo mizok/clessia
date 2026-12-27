@@ -41,6 +41,7 @@ const preview = (over: Partial<BillingRunPreview> = {}): BillingRunPreview => ({
   invoicesAlreadyOpened: 0,
   endingClasses: [],
   unscheduledClasses: [],
+  periodMoves: [],
   skipped: [],
   invoices: over.students ?? 0,
   ...over,
@@ -510,6 +511,21 @@ describe('BillingRunDialogComponent', () => {
     expect(text('[data-testid="run-unscheduled"]')).toContain(
       '數學班 11 月 4 堂，其中 2 堂還沒排，照固定課表數（1 位不是整個月在讀）',
     );
+  });
+
+  it('班延期、學費還沒改期的（#3529）：一班一行寫這次先不開，旁邊可以處理', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        periodMoves: [
+          { classId: 'k1', className: '數學班', opensOn: '2026-11-05', enrollments: 2 },
+        ],
+      }),
+    });
+    const note = text('[data-testid="run-period-moves"]');
+    expect(note).toContain('數學班 改到 11/5 開課，2 位的學費已經開過、還沒改期，這次先不開');
+    expect(note).toContain('處理改期');
   });
 
   it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {

@@ -1,0 +1,169 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { format, parseISO } from 'date-fns';
+import { ButtonModule } from 'primeng/button';
+import { DatePickerModule } from 'primeng/datepicker';
+import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+
+import { PERIODS_TAB_URL } from '@core/billing-periods.service';
+import { PeriodMovesService, type PeriodMove } from '@core/period-moves.service';
+import { SystemClockService } from '@core/system-clock.service';
+import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+
+const monthDay = (date: string) => format(parseISO(date), 'M/d');
+
+/** 不能一鍵改的：寫原因與下一步（每一種都要有路，不然那位會一直被開帳跳過） */
+export function blockedReason(m: PeriodMove): string {
+  switch (m.blocked) {
+    case 'NO_BILLING_PERIOD':
+      return `還沒有包含 ${monthDay(m.startsOn)} 的收費期間，先建立再回來改`;
+    case 'TARGET_BILLED':
+      if (!m.paid)
+        return `${m.to!.label}另外有一筆學費了。這張還沒繳：開這張帳單按「作廢」，不要選重開；同一張的別班學費、餐費要另外再開`;
+      if (m.otherInvoice && !m.otherInvoice.paid)
+        return `${m.to!.label}另外有一張還沒繳的帳單。先把那張按「作廢」（不要選重開；同一張的別班學費、餐費要另外再開），再回來改`;
+      return `${m.to!.label}的學費也收過了，兩期都收了錢。請在帳單按「退費」退掉其中一期`;
+    case 'BILLING_CHANGED':
+      return '已經改成別的計費方式。先取消排定的改計費，或在帳單按「退費」退掉這一期';
+    default:
+      return '開課前就會離開這班，不用改期。要退錢就在帳單按「退費」';
+  }
+}
+
+/**
+ * 班延期後把學費改到新開課那期（#3529，擁有者 12-27 選甲）：先列名單、勾了才改，金額不變、不再另收。
+ * 班級頁與開帳視窗共用。關閉時回 `true`＝有改過，開啟的那頁要重讀。
+ */
+@Component({
+  selector: 'app-period-move-dialog',
+  standalone: true,
+  imports: [
+    DecimalPipe,
+    NgTemplateOutlet,
+    FormsModule,
+    ButtonModule,
+    DatePickerModule,
+    DialogFrameComponent,
+    InlineNoticeComponent,
+    LoadFailedComponent,
+    SkeletonComponent,
+  ],
+  templateUrl: './period-move-dialog.component.html',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class PeriodMoveDialogComponent {
+  private readonly service = inject(PeriodMovesService);
+  private readonly ref = inject(DynamicDialogRef);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly classId =
+    inject<DynamicDialogConfig<{ classId: string }>>(DynamicDialogConfig).data!.classId;
+
+  protected readonly today = parseISO(inject(SystemClockService).todayTaipei());
+  protected readonly rows = signal<PeriodMove[] | 'loading' | 'error'>('loading');
+  private readonly list = computed(() => {
+    const rows = this.rows();
+    return typeof rows === 'string' ? [] : rows;
+  });
+  protected readonly movable = computed(() => this.list().filter((m) => !m.blocked));
+  protected readonly blocked = computed(() => this.list().filter((m) => m.blocked));
+  protected readonly picked = signal<ReadonlySet<string>>(new Set());
+  protected readonly dueDates = signal<ReadonlyMap<string, Date>>(new Map());
+  protected readonly saving = signal(false);
+  protected readonly failure = signal<string | null>(null);
+  /** 改完的那幾位；null＝還沒改 */
+  protected readonly done = signal<readonly PeriodMove[] | null>(null);
+  protected readonly donePartial = computed(() => (this.done() ?? []).filter((m) => m.partial));
+
+  protected readonly monthDay = monthDay;
+  protected readonly periodsTabUrl = PERIODS_TAB_URL;
+  protected readonly blockedReason = blockedReason;
+
+  constructor() {
+    this.load();
+  }
+
+  protected load(): void {
+    this.rows.set('loading');
+    this.service
+      .list(this.classId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => {
+          this.rows.set(data);
+          // 已經少收過的不預先勾，由財務決定（反方席 12-27）
+          this.picked.set(
+            new Set(data.filter((m) => !m.blocked && m.waivedAmount === 0).map((m) => m.itemId)),
+          );
+          this.dueDates.set(
+            new Map(
+              data.flatMap((m) =>
+                m.suggestedDueDate ? [[m.itemId, parseISO(m.suggestedDueDate)] as const] : [],
+              ),
+            ),
+          );
+        },
+        error: () => this.rows.set('error'),
+      });
+  }
+
+  protected toggle(itemId: string): void {
+    this.picked.update((set) => {
+      const next = new Set(set);
+      if (!next.delete(itemId)) next.add(itemId);
+      return next;
+    });
+  }
+
+  protected setDueDate(itemId: string, date: Date | null): void {
+    if (date) this.dueDates.update((map) => new Map(map).set(itemId, date));
+  }
+
+  protected submit(): void {
+    const moves = this.movable().filter((m) => this.picked().has(m.itemId));
+    if (moves.length === 0 || this.saving()) return;
+    this.saving.set(true);
+    this.failure.set(null);
+    this.service
+      .confirm(
+        moves.map((m) => {
+          const due = this.dueDates().get(m.itemId);
+          const dueDate = due ? format(due, 'yyyy-MM-dd') : null;
+          return {
+            itemId: m.itemId,
+            billingPeriodId: m.to!.billingPeriodId,
+            periodMonth: m.to!.periodMonth,
+            // 沒動期限的不送：混別班、早就逾期的照原本
+            ...(dueDate && dueDate !== m.dueDate ? { dueDate } : {}),
+          };
+        }),
+      )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.saving.set(false);
+          this.done.set(moves);
+        },
+        error: (err: { status?: number; error?: { error?: string } }) => {
+          this.saving.set(false);
+          this.failure.set(err.error?.error ?? '沒有改成功，可能是連線問題，請再按一次');
+          if (err.status === 409) this.load();
+        },
+      });
+  }
+
+  protected close(): void {
+    this.ref.close(this.done() !== null);
+  }
+}

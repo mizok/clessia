@@ -131,19 +131,28 @@ export function invoiceItemLabel(item: {
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
 
+/** 班延期改過期的學費（#3529）：「原 10–12 月，班改到 1/5 開課」；後台與家長同一句 */
+export function movedFromText(moved: { label: string; opensOn: string }): string {
+  const [, month, day] = moved.opensOn.split('-').map(Number);
+  return `原 ${moved.label}，班改到 ${month}/${day} 開課`;
+}
+
 /**
  * 明細的「說明」：班名 · 備註或月份（#2924 A16：同一張兩班學費「學費 4,800 · 2026-11-01」一模一樣，靠班名分）。
  * 詳情的明細表與收費單同一個寫法；都沒有回 null
  */
 export function invoiceItemDescription(
-  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth' | 'billingPeriodName'>,
+  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth' | 'billingPeriodName' | 'movedFrom'>,
 ): string | null {
   // 12-11 重排：期繳寫期名、月繳寫「10 月」（不寫 2026-10-01）；堂數包等沒有期別的照舊
   const when =
     item.billingPeriodName ??
     (item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月` : null);
+  const note = item.note?.replace(WITHDRAW_NOTE, '');
+  // 改過期的（#3529）：原本的備註是舊那期的算式，照留；前面先寫現在是哪期、為什麼
+  const describe = item.movedFrom ? [when, movedFromText(item.movedFrom), note] : [note ?? when];
   // 「退班」寫在類型那格了，說明不再重複
-  const parts = [item.className, item.note?.replace(WITHDRAW_NOTE, '') ?? when].filter(Boolean);
+  const parts = [item.className, ...describe].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -173,6 +182,8 @@ export interface InvoiceItem {
   enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
+  /** 班延期改過期的學費（#3529）：原本哪期、班哪天開課 */
+  movedFrom?: { label: string; opensOn: string } | null;
   /** 少收、補收寫的明細：作廢重開時照抄、不能手改（#3434） */
   waiverRole?: 'waive' | 'recharge' | null;
 }
