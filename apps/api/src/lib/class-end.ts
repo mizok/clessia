@@ -7,6 +7,7 @@ import type {
 } from '../domain/session-assignment/session-assignment.types';
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { SUSPENDED_ON_SESSION_SQL } from './session-roster';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { remainingSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
@@ -235,7 +236,12 @@ const BASE = `
          select 1 from public.sessions s, cls
           where s.org_id = $1::uuid and s.class_id = $2::uuid and s.session_date = $4::date
             and (cls.campus_id = m.campus_id or m.campus_id not in (${LEAVING_CAMPUSES}))
-            and s.status <> 'cancelled' and s.id not in (select id from target_sessions))
+            and s.status <> 'cancelled' and s.id not in (select id from target_sessions)
+            -- 停權中的那堂不會來，不算有課
+            and not exists (
+              select 1 from public.enrollments e
+               where e.id in (select id from ending) and e.student_id = m.student_id
+                 and ${SUSPENDED_ON_SESSION_SQL}))
   ),
   inv as (
     select i.id, i.campus_id,

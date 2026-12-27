@@ -32,7 +32,7 @@ export const ENROLLED_STATUS_SQL =
  * 那堂課（`s`）在不在這筆報名（`e`）的停權期間；JS 版是 `isSuspendedOn`，**停權的日期只在這兩處判**
  *（#3402 改成看停權起訖時只改這裡）。停權當天就不算在籍；沒有停權日的當作一直停權，不猜
  */
-const SUSPENDED_ON_SESSION_SQL =
+export const SUSPENDED_ON_SESSION_SQL =
   "(e.status = 'suspended' and (e.status_changed_at is null or e.status_changed_at <= s.session_date))";
 
 /**

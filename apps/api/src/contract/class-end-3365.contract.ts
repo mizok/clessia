@@ -951,6 +951,21 @@ run('班級提前結束／停用（R29，#3365）', () => {
     expect(note?.body).toContain('有餐費那幾天別校還有課，先確認要不要留。');
   });
 
+  it('停用：這班今天的課已經開始，停權中的人不會來 → 他今天的餐照列，在籍的不列（#3468）', async () => {
+    const klass = await newClass('停權今天班', plus(90));
+    await addSession(klass, plus(0), '00:00');
+    const paused = await newKid('停今');
+    const pausedEnr = await enroll(klass, paused, 'suspended');
+    await q('update enrollments set status_changed_at = $2 where id = $1', [pausedEnr, plus(-3)]);
+    const present = await newKid('在今');
+    await enroll(klass, present, 'active');
+    const mealId = await meal(paused, plus(0));
+    await meal(present, plus(0));
+    expect((await preview(klass, 'deactivate=true')).data['todayMeals']).toEqual([
+      { mealId, name: '停今' },
+    ]);
+  });
+
   it('停用：今天在同一校有別班（待繳費）或別班的試聽 → 今天的餐不列；只有這班自己的試聽照列（#3468）', async () => {
     const klass = await newClass('今天看別的課', plus(30));
     const own = await addSession(klass, plus(0), '23:59');
