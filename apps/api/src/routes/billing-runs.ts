@@ -15,6 +15,7 @@ import {
   type MealItemAnomaly,
   type TuitionCandidate,
 } from '../lib/billing-run';
+import { openedInPeriod, periodMoves, type PeriodMove } from '../lib/period-moves';
 import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
 import { invoiceInScope } from '../lib/invoice-campus-scope';
@@ -366,6 +367,8 @@ interface RunPlan {
   /** 範圍內、這個週期至少有一筆學費已經開過的學生（預覽的「已開過」用） */
   readonly tuitionBilledStudents: Set<string>;
   readonly dueDays: number;
+  /** 班延期、學費還沒改到這段的（#3529）：這次先不開 */
+  readonly periodMoves: readonly PeriodMove[];
   /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
   readonly endingClassOf: ReadonlyMap<string, EndingClass>;
   /** 學費用到還沒排的課的報名 → 班（預覽一班一行用，#3501） */
@@ -518,6 +521,12 @@ async function planRun(
         : null,
   }));
 
+  // ── 班延期（#3529）：學費該改到這段、還沒處理的先不開，不然同一筆會收兩次 ──
+  const moves = (
+    await sqlRead('班延期待改期的學費', periodMoves(db, { orgId, classIds, scope, today }))
+  ).filter((m) => range.start <= m.startsOn && m.startsOn <= range.end);
+  const held = new Set(moves.map((m) => m.enrollmentId));
+
   // ── 冪等：這個週期已經開過帳的報名 ──────────────────────
   // ⚠️ 這支少看到一筆就是重複開帳（invoice_items 沒有 UNIQUE 擋）。所以：id 不放網址（414）、
   // 列不能被 1000 截斷、讀不到就中止。作廢單上的學費列不算開過（#898 裁決 B）
@@ -530,7 +539,12 @@ async function planRun(
     );
   }
 
-  const plannedTuition = planTuitionItems(candidates, alreadyBilled, range, basis);
+  const plannedTuition = planTuitionItems(
+    candidates.filter((x) => !held.has(x.enrollmentId)),
+    alreadyBilled,
+    range,
+    basis,
+  );
   const tuitionBilledStudents = new Set(
     candidates.filter((x) => alreadyBilled.has(x.enrollmentId)).map((x) => x.studentId),
   );
@@ -588,6 +602,7 @@ async function planRun(
     mealThrough,
     tuitionBilledStudents,
     dueDays,
+    periodMoves: moves,
     endingClassOf,
     unscheduledClassOf: new Map(
       plannedTuition
@@ -600,6 +615,19 @@ async function planRun(
     ),
   };
 }
+
+const movesByClass = (moves: readonly PeriodMove[]) => {
+  const byClass = new Map<
+    string,
+    { classId: string; className: string; opensOn: string; enrollments: Set<string> }
+  >();
+  for (const { classId, className, opensOn, enrollmentId } of moves) {
+    const row = byClass.get(classId) ?? { classId, className, opensOn, enrollments: new Set() };
+    row.enrollments.add(enrollmentId);
+    byClass.set(classId, row);
+  }
+  return [...byClass.values()].map((row) => ({ ...row, enrollments: row.enrollments.size }));
+};
 
 const RunBodySchema = z
   .object({
@@ -909,6 +937,15 @@ app.openapi(
                   enrollments: z.number(),
                 }),
               ),
+              /** 班延期、學費還沒改到這段的（#3529）：一班一列，這次先不開。`enrollments`＝幾位 */
+              periodMoves: z.array(
+                z.object({
+                  classId: DbUuidSchema,
+                  className: z.string(),
+                  opensOn: z.string(),
+                  enrollments: z.number(),
+                }),
+              ),
               /** 這次會略過的學生（期 run：續課異動處理中） */
               skipped: z.array(
                 z.object({
@@ -995,7 +1032,9 @@ app.openapi(
       const opened = await mustReadAll('這一筆開過的帳單', (from, to) => {
         const select: string =
           'id, campus_id' +
-          (plan.isMonthRun ? '' : ', run_items:invoice_items!inner(billing_period_id)');
+          (plan.isMonthRun
+            ? ''
+            : ', run_items:invoice_items!inner(billing_period_id, original_billing_period_id)');
         const query = supabase
           .from('invoices')
           .select(select)
@@ -1006,7 +1045,9 @@ app.openapi(
             ? query.eq('note', plan.runNote)
             : query
                 .like('note', PERIOD_RUN_NOTE_LIKE)
-                .eq('run_items.billing_period_id', plan.billingPeriodId as string)
+                .or(openedInPeriod(plan.billingPeriodId as string), {
+                  referencedTable: 'run_items',
+                })
         )
           .order('id')
           .range(from, to);
@@ -1072,6 +1113,7 @@ app.openapi(
           unscheduledClasses: [...unscheduled.values()].sort((a, b) =>
             a.className.localeCompare(b.className),
           ),
+          periodMoves: movesByClass(plan.periodMoves),
           skipped,
         },
         200,

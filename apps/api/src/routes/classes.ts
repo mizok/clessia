@@ -1,4 +1,5 @@
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
+import { periodMoves } from '../lib/period-moves';
 import { completeTakenSessions } from '../lib/session-completion';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -139,6 +140,8 @@ const ClassSchema = z
     enrolledCount: z.number().int().optional(),
     /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
     pendingCount: z.number().int().optional(),
+    /** 單筆才有：班延期後，幾位的學費要改期（#3529）。只有人數，名單要財務權限 */
+    periodMoveCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
       .object({
@@ -1202,12 +1205,25 @@ app.openapi(
       ? await loadDisplayName(supabase, orgId, updatedByUserId)
       : null;
 
+    const pool = c.get('auth')?.pool;
+    const moves = pool
+      ? await periodMoves(pool, {
+          orgId,
+          classIds: [id],
+          scope: getCampusScope(c),
+          today: getCurrentTaipeiDateString(),
+        })
+      : [];
+
     return c.json(
       {
-        data: mapClass(classResult.data as Record<string, unknown>, {
-          schedules: schedulesResult.data || [],
-          updatedByName,
-        }),
+        data: {
+          ...mapClass(classResult.data as Record<string, unknown>, {
+            schedules: schedulesResult.data || [],
+            updatedByName,
+          }),
+          periodMoveCount: new Set(moves.map((m) => m.enrollmentId)).size,
+        },
       },
       200,
     );

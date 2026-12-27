@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { classNotHeldIn } from './period-moves';
 import { periodSessions, sessionCounts } from './period-sessions';
 import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
 import { countDeductedSessions } from './session-pack';
@@ -420,12 +421,20 @@ async function tuitionUsage(
       : null;
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
+  // 班延期、學費還掛在開課以前的那期（#3529）：一堂都沒上到
+  if (await classNotHeldIn(db, { orgId: input.orgId, classId: enrollment.class_id, period })) {
+    return { amount: 0, used: 0, total: 0, unit: 'session' };
+  }
   // 改方式之前開的那張（整期都在起算日以前），照報名日算
   const from =
     enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
   const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
   // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
-  const start = [from, period.start, enrollment.class_start ?? from].sort().at(-1)!;
+  // 班的開始日晚於整期、卻已經上過課＝開始日改錯了（上面 `classNotHeldIn` 沒攔下的），不看它
+  const classStart = enrollment.class_start;
+  const start = [from, period.start, classStart && classStart <= period.end ? classStart : from]
+    .sort()
+    .at(-1)!;
   const range: DateRange = {
     start,
     end: earliest(to, period.end, item.billed_class_end) ?? period.end,

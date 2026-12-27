@@ -50,6 +50,8 @@ async function get(
     ctx.set('roles', ['admin']);
     ctx.set('permissions', opts.permissions ?? ['manage_finance']);
     ctx.set('campusScope', opts.campusScope ?? null);
+    // 要扣掉的人（這期已有學費、還沒開課）由契約 period-moves-3529 驗
+    ctx.set('auth', { pool: { query: async () => ({ rows: [] }) } });
     await next();
   });
   app.route('/api/billing-periods', billingPeriodsApp);

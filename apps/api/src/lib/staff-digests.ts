@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import { resolveCampusScope, type CampusScope } from './campus-scope';
+import { settledForPeriod } from './period-moves';
 import { PERIOD_RUN_NOTE_LIKE } from './billing-run-note';
 import { invoiceInScope } from './invoice-campus-scope';
 import { isOverdueOn } from './invoice-overdue';
@@ -43,6 +44,8 @@ export interface OverdueCandidate {
 }
 
 export interface UpcomingPeriod {
+  id: string;
+  calendar_id: string;
   org_id: string;
   name: string;
   start_date: string;
@@ -103,7 +106,7 @@ WHERE i.org_id = ANY($1) AND i.voided_at IS NULL AND i.due_date < $2::date`;
  * 不分校的數字（`*_all`）給全分校的人；分校清單（經班）給受限的人在 JS 數 —— 同路由的 inner join
  */
 const UNBILLED_SQL = `
-SELECT bp.org_id, bp.name, bp.start_date::text AS start_date, bp.end_date::text AS end_date,
+SELECT bp.id, bp.calendar_id, bp.org_id, bp.name, bp.start_date::text AS start_date, bp.end_date::text AS end_date,
        (SELECT count(*)::int FROM enrollments e
          WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
            AND e.billable_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
@@ -115,12 +118,12 @@ SELECT bp.org_id, bp.name, bp.start_date::text AS start_date, bp.end_date::text 
        (SELECT count(*)::int FROM invoice_items ii
           JOIN invoices i ON i.id = ii.invoice_id AND i.org_id = bp.org_id AND i.voided_at IS NULL
            AND i.note LIKE '${PERIOD_RUN_NOTE_LIKE}'
-         WHERE ii.billing_period_id = bp.id) AS billed_all,
+         WHERE coalesce(ii.original_billing_period_id, ii.billing_period_id) = bp.id) AS billed_all,
        COALESCE((SELECT array_agg(c.campus_id) FROM invoice_items ii
           JOIN invoices i ON i.id = ii.invoice_id AND i.org_id = bp.org_id AND i.voided_at IS NULL
            AND i.note LIKE '${PERIOD_RUN_NOTE_LIKE}'
           JOIN enrollments e ON e.id = ii.enrollment_id JOIN classes c ON c.id = e.class_id
-         WHERE ii.billing_period_id = bp.id), '{}') AS billed_campus_ids
+         WHERE coalesce(ii.original_billing_period_id, ii.billing_period_id) = bp.id), '{}') AS billed_campus_ids
 FROM billing_periods bp
 JOIN organizations o ON o.id = bp.org_id
 WHERE bp.org_id = ANY($1)
@@ -236,7 +239,23 @@ export async function fetchUpcomingPeriods(
   orgIds: readonly string[],
   today: string,
 ): Promise<UpcomingPeriod[]> {
-  return (await db.query<UpcomingPeriod>(UNBILLED_SQL, [orgIds, today])).rows;
+  const { rows } = await db.query<UpcomingPeriod>(UNBILLED_SQL, [orgIds, today]);
+  for (const p of rows) {
+    // 都跑過了就不會提醒，不必再查（同 upcoming-unbilled）
+    if (p.pending_campus_ids.every((id) => p.billed_campus_ids.includes(id))) continue;
+    const settled = await settledForPeriod(db, p.org_id, {
+      id: p.id,
+      calendarId: p.calendar_id,
+      start: p.start_date,
+      end: p.end_date,
+    });
+    p.pending_all -= settled.length;
+    for (const id of settled) {
+      const at = p.pending_campus_ids.indexOf(id);
+      if (at >= 0) p.pending_campus_ids.splice(at, 1);
+    }
+  }
+  return rows;
 }
 
 /** 排入今天的兩則摘要，回寫進去的筆數。`today` 是台北日期（`getCurrentTaipeiDateString`） */

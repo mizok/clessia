@@ -360,13 +360,17 @@ async function reopenInvoice(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-          billed_sessions, priced_at, refund_action_id, waiver_role, proof_action_id)
+          billed_sessions, priced_at, refund_action_id, waiver_role, proof_action_id,
+          original_billing_period_id, original_period_month, original_period_label, moved_opens_on)
        select $2, ii.type, ii.enrollment_id, $3, ii.billing_period_id, ii.period_month,
               case when $4 then $5 else ii.note end,
               -- 堂數與開帳時間照抄第一張，改過金額也一樣（#3501）
               ii.billed_sessions,
               case when ii.type = 'tuition' then coalesce(ii.priced_at, i.created_at) end,
-              ii.refund_action_id, ii.waiver_role, ii.proof_action_id
+              ii.refund_action_id, ii.waiver_role, ii.proof_action_id,
+              -- 改過期的照抄（#3529）
+              ii.original_billing_period_id, ii.original_period_month,
+              ii.original_period_label, ii.moved_opens_on
          from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
         where ii.id = $1 returning id`,
       [item.id, newId, amount, amount !== item.amount, reason],

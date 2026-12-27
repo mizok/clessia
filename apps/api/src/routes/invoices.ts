@@ -96,6 +96,8 @@ const InvoiceItemSchema = z
       .nullable(),
     /** 期繳明細的收費期間名；月繳、餐費等是 null */
     billingPeriodName: z.string().nullable(),
+    /** 班延期改過期的學費（#3529）：「原 10–12 月，班延到 1/5 開課」；沒改過是 null */
+    movedFrom: z.object({ label: z.string(), opensOn: z.string() }).nullable(),
     /** 少收、補收寫的明細；作廢重開時照抄，不能手改（#3434） */
     waiverRole: z.enum(['waive', 'recharge']).nullable(),
   })

@@ -171,6 +171,7 @@ const AREAS = [
       'session-packs',
       'meals',
       'billing-runs',
+      'period-moves',
     ],
     specs: [],
   },
