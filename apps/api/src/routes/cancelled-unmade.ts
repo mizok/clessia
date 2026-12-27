@@ -55,6 +55,9 @@ const RowSchema = z.object({
   billingMode: z.enum(['monthly', 'period']),
   periodKey: z.string(),
   periodLabel: z.string(),
+  /** 排到補課、上課前就請假的（#3471）：補課那堂與請假的時間；其他人 null */
+  makeupSessionId: z.string().nullable(),
+  makeupLeaveAt: z.string().nullable(),
   invoiceId: z.string().nullable(),
   source: z.enum(['cancel', 'class_end']),
 });
@@ -327,7 +330,8 @@ app.openapi(
       enrollmentIds: [body.enrollmentId],
       campusIds,
     });
-    if (removed.length === 0) return c.json({ error: '找不到這幾堂不退的紀錄', code: 'NOT_FOUND' }, 404);
+    if (removed.length === 0)
+      return c.json({ error: '找不到這幾堂不退的紀錄', code: 'NOT_FOUND' }, 404);
     logAudit(
       c.get('supabase'),
       {

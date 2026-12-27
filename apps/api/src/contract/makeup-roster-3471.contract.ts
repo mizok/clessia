@@ -459,6 +459,28 @@ run('#3471 補課名單：各呼叫端', () => {
     const ids = (id: string) => (sessionsByStudent.get(id) ?? []).map((s) => s.sessionId).sort();
     expect(ids(hua)).toEqual([slot.makeup.id, slot.plain.id, slot.extra.id].sort());
     expect(ids(ming)).toEqual([slot.plain.id]);
+
+    // 「已扣 N 堂，可補回」：上課前就請的補課沒扣，不算；上課後才請的照算
+    const deducted = async () => {
+      const detail = await read('admin', `/api/leave-streaks/students/${hua}`);
+      return detail['data'][0].enrollments
+        .filter((e: { classId: string }) => e.classId === classId)
+        .map((e: Record<string, unknown>) => [e['leaveDeductsSession'], e['sessionCount']]);
+    };
+    await q('update classes set leave_deducts_session = true where id = $1', [classId]);
+    try {
+      expect(await deducted()).toEqual([[true, 3]]);
+      await q('update leave_requests set created_at = $2 where org_id = $1', [
+        ctx.orgId,
+        `${REGULAR}T00:00:00+08:00`,
+      ]);
+      expect(await deducted()).toEqual([[true, 1]]);
+      await q("update sessions set status = 'cancelled' where id = $1", [slot.plain.id]);
+      expect(await deducted()).toEqual([[false, 0]]);
+    } finally {
+      await q("update sessions set status = 'scheduled' where id = $1", [slot.plain.id]);
+      await q('update classes set leave_deducts_session = false where id = $1', [classId]);
+    }
   });
 
   it('報名轉在籍回補請假：不替小明寫補課那堂', async () => {

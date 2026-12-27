@@ -1,6 +1,7 @@
 import { Pool, type PoolClient } from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { saveDecisionsInTx, undecidedSessions } from '../lib/cancelled-unmade';
 import {
   createMakeupSessionInTx,
   designateMakeupInTx,
@@ -12,6 +13,7 @@ import {
 } from '../lib/makeup-session';
 import { packsLeft } from '../lib/session-pack-sql';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { planSettlement } from '../lib/withdraw-settlement';
 
 /**
  * **#3471 ② 排一堂補課的共用寫入**（`lib/makeup-session.ts`）：單堂加補課與整批安排（#3472）都走它。
@@ -839,6 +841,186 @@ run('#3471 ② 排補課的共用寫入', () => {
       await leaveAt(day(-2), `${day(-4)}T10:00:00+08:00`);
       expect(await left()).toBe(8);
     }));
+
+  describe('排到補課、上課前就請假', () => {
+    const leaveOf = (w: World, student: string, date: string, createdAt: string) =>
+      w.insert('leave_requests', {
+        org_id: w.org,
+        student_id: student,
+        start_date: date,
+        end_date: date,
+        reason: '家裡有事',
+        submitted_by: w.user,
+        submitted_by_role: 'admin',
+        created_at: createdAt,
+      });
+    const asked = async (w: World) =>
+      (await undecidedSessions(w.db, { orgId: w.org, sessionIds: [w.cancelled] })).map((u) => [
+        u.studentId,
+        u.makeupSessionId,
+      ]);
+    const keep = (w: World, enrollmentId: string) =>
+      saveDecisionsInTx(w.db, {
+        orgId: w.org,
+        userId: w.user,
+        reason: '家長同意照收',
+        today,
+        choice: 'keep',
+        rows: [{ enrollmentId, sessionIds: [w.cancelled] }],
+      });
+    const HOUR = 3_600_000;
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+    it('回到停課名單；決定不退就不再問，之後另外請的再問一次；刪掉假單、人有來就不問', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const event = await w.insert('events', {
+          org_id: w.org,
+          event_type: 'session',
+          title: '課',
+          event_date: MAKEUP,
+          start_time: '18:00',
+          end_time: '19:00',
+        });
+        const makeup = await w.session(MAKEUP, {
+          makeup_for_session_id: w.cancelled,
+          attendee_ids: [hua, ming],
+          event_id: event,
+        });
+        expect(await asked(w)).toEqual([]);
+        await leaveOf(w, hua, MAKEUP, at(-3 * HOUR));
+        expect(await asked(w)).toEqual([[hua, makeup]]);
+
+        await keep(w, w.enrollment.hua);
+        await w.q('update session_waivers set decided_at = $2 where session_id = $1', [
+          w.cancelled,
+          at(-2 * HOUR),
+        ]);
+        expect(await asked(w)).toEqual([]);
+        await w.q('delete from leave_requests where org_id = $1', [w.org]);
+        expect(await asked(w)).toEqual([]);
+        await leaveOf(w, hua, MAKEUP, at(-HOUR));
+        expect(await asked(w)).toEqual([[hua, makeup]]);
+        // 再決定一次：舊的那列換成新的
+        await keep(w, w.enrollment.hua);
+        expect(
+          await w.q('select enrollment_id as e from session_waivers where session_id = $1', [
+            w.cancelled,
+          ]),
+        ).toEqual([{ e: w.enrollment.hua }]);
+        expect(await asked(w)).toEqual([]);
+
+        await leaveOf(w, ming, MAKEUP, at(-HOUR));
+        expect(await asked(w)).toEqual([[ming, makeup]]);
+        await w.insert('attendance_records', {
+          org_id: w.org,
+          event_id: event,
+          student_id: ming,
+          status: 'present',
+          recorded_by_role: 'admin',
+        });
+        expect(await asked(w)).toEqual([]);
+      }));
+
+    it('上課後才請的不問；退過錢的不再問', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const date = day(-2);
+        const makeup = await w.session(date, {
+          makeup_for_session_id: w.cancelled,
+          attendee_ids: [hua, ming],
+        });
+        await leaveOf(w, hua, date, `${date}T18:00:00+08:00`);
+        expect(await asked(w)).toEqual([]);
+        await leaveOf(w, ming, date, `${date}T17:59:00+08:00`);
+        expect(await asked(w)).toEqual([[ming, makeup]]);
+        await w.insert('session_waivers', {
+          org_id: w.org,
+          enrollment_id: w.enrollment.ming,
+          session_id: w.cancelled,
+          source: 'class_cancel',
+          amount: 750,
+          decided_at: `${day(-5)}T10:00:00+08:00`,
+        });
+        expect(await asked(w)).toEqual([]);
+      }));
+
+    it('補課又停課：排進補課時拿掉的「不退」不會回來，重新問；沒排到、決定過的照舊', () =>
+      world(async (w) => {
+        const { hua, ming } = w.student;
+        const people = async () => (await asked(w)).map(([id]) => id).sort();
+        expect(await people()).toEqual([hua, ming].sort());
+        await keep(w, w.enrollment.hua);
+        await keep(w, w.enrollment.ming);
+        expect(await people()).toEqual([]);
+        const { sessionId } = await w.create({ attendeeIds: [hua] });
+        expect(await people()).toEqual([]);
+        await w.q("update sessions set status = 'cancelled' where id = $1", [sessionId]);
+        expect(await people()).toEqual([hua]);
+      }));
+
+    it('期中退班：上課前請假的那堂不算有上；沒請假、上課後才請的照算', () =>
+      world(async (w) => {
+        const [cls] = await w.q<{ campus_id: string; course_id: string }>(
+          'select campus_id, course_id from classes where id = $1',
+          [w.classId],
+        );
+        const classId = await w.insert('classes', { org_id: w.org, name: '十月班', ...cls });
+        const enrollmentId = await w.insert('enrollments', {
+          org_id: w.org,
+          class_id: classId,
+          student_id: w.student.hua,
+          status: 'active',
+          billing_mode: 'monthly',
+          agreed_amount: 3000,
+          effective_from: '2026-10-01',
+          created_at: '2026-10-01T00:00:00+08:00',
+        });
+        const invoice = await w.insert('invoices', {
+          org_id: w.org,
+          student_id: w.student.hua,
+          campus_id: cls!.campus_id,
+          issued_at: '2026-10-01',
+          due_date: '2026-10-10',
+          created_by: w.user,
+          created_at: '2026-10-01T09:00:00+08:00',
+        });
+        await w.insert('invoice_items', {
+          invoice_id: invoice,
+          enrollment_id: enrollmentId,
+          type: 'tuition',
+          amount: 3000,
+          period_month: '2026-10-01',
+        });
+        const add = (date: string, over: Record<string, unknown> = {}) =>
+          w.session(date, { class_id: classId, ...over });
+        await add('2026-10-06');
+        const stopped = await add('2026-10-13', { status: 'cancelled' });
+        await add('2026-10-20');
+        await add('2026-10-27');
+        await add('2026-10-18', {
+          makeup_for_session_id: stopped,
+          attendee_ids: [w.student.hua],
+        });
+        const usage = async () => {
+          const res = await planSettlement(w.db, {
+            orgId: w.org,
+            enrollmentId,
+            today: '2026-10-20',
+            now: '23:00',
+            lastDay: '2026-10-20',
+          });
+          if (!res.ok) throw new Error(res.reason);
+          return res.plan.invoices.map((i) => [i.usage.used, i.usage.total]);
+        };
+        expect(await usage()).toEqual([[3, 4]]);
+        const late = await leaveOf(w, w.student.hua, '2026-10-18', '2026-10-19T10:00:00+08:00');
+        expect(await usage()).toEqual([[3, 4]]);
+        await w.q('delete from leave_requests where id = $1', [late]);
+        await leaveOf(w, w.student.hua, '2026-10-18', '2026-10-15T10:00:00+08:00');
+        expect(await usage()).toEqual([[2, 4]]);
+      }));
+  });
 
   it('整批先鎖：同一位老師同一天，第二批等第一批做完', async () => {
     const [a, b] = [await pool!.connect(), await pool!.connect()];

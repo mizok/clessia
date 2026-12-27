@@ -1385,12 +1385,13 @@ app.openapi(
 
     const pool = c.get('auth')?.pool;
     const timeChanged = body.startTime !== undefined || body.endTime !== undefined;
-    if (
-      pool &&
-      (rangeChanged || timeChanged) &&
-      (await coversPastMakeup(pool, { orgId, studentId, previous: prevWindow, next: nextWindow }))
-    ) {
-      return c.json(PAST_MAKEUP, 409);
+    if (rangeChanged || timeChanged) {
+      if (!pool) {
+        console.error('[leaves] 沒有 pg pool，不改請假區間');
+        return c.json(POOL_UNAVAILABLE, 500);
+      }
+      const leave = { orgId, studentId, previous: prevWindow, next: nextWindow };
+      if (await coversPastMakeup(pool, leave)) return c.json(PAST_MAKEUP, 409);
     }
 
     // 只同步真的變動的那幾段。整段撤銷再整段寫回去的話，沒有變的日子會先被刪掉
@@ -1404,11 +1405,7 @@ app.openapi(
     let syncedCount = 0;
     const addedSessionIds: string[] = [];
     const released = { sessionIds: [] as string[], upcomingSessionIds: [] as string[] };
-    if (rangeChanged) {
-      if (!pool) {
-        console.error('[leaves] 沒有 pg pool，不改請假區間');
-        return c.json(POOL_UNAVAILABLE, 500);
-      }
+    if (rangeChanged && pool) {
       // 出勤要撤／要蓋的：交易外算（只讀），寫在下面那筆交易裡（#2237）
       const revertPlans: LeaveRevertPlan[] = [];
       for (const range of removed) {
