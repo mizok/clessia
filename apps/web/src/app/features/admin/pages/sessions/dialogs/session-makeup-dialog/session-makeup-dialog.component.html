@@ -7,7 +7,7 @@
         id="makeupTarget"
         [options]="options()"
         [ngModel]="selectedId()"
-        (ngModelChange)="selectedId.set($event)"
+        (ngModelChange)="select($event)"
         optionLabel="label"
         optionValue="value"
         placeholder="選擇一堂停課"
@@ -28,6 +28,9 @@
         </p>
       }
     </div>
+    @if (roster.summary(); as text) {
+      <p class="session-op-form__hint" role="status" data-testid="makeup-roster">{{ text }}</p>
+    }
 
     <!--
     這個系統**不能新增單堂課**，所以整段用詞是「指定既有課堂」（#592）。
@@ -61,7 +64,7 @@
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-accent-vivid bg-accent-vivid text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2"
       data-testid="op-submit"
-      [disabled]="!selectedId() || submitting()"
+      [disabled]="!selectedId() || roster.attendeeIds().length === 0 || submitting()"
       (click)="submit()"
     >
       {{ submitting() ? '處理中…' : '確認指定' }}
