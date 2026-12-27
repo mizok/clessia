@@ -2152,8 +2152,9 @@ body > .cdk-overlay-container {
 }
 .scroll-hint__arrow {
   position: absolute;
-  /* --scroll-hint-foot：手機整頁表單底部列的高度，元件量的 */
-  bottom: calc(var(--scroll-hint-foot, 0px) + 12px);
+  /* --scroll-hint-foot：手機整頁表單底部列的高度，元件量的。有它時騎在那列上緣（只壓進 5px，不碰到「還沒填…」）：
+     整顆放在欄位裡會被當成那一格的下拉。沒有就離底 12px */
+  bottom: calc(var(--scroll-hint-foot, 17px) - 5px);
   left: 50%;
   display: grid;
   place-items: center;
