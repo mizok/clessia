@@ -39,6 +39,8 @@ export class WithdrawalFormComponent {
   readonly dayError = input<string | null>(null);
   readonly lastDay = model.required<string>();
   readonly finishToday = model(false);
+  /** 一堂都不上（#3539）：不選日期。只有 `plan().startDay` 有值的人才有這題 */
+  readonly noClass = model(false);
   /** 選了未來的日期（#3405）：只定日子、取消還沒開帳的餐，錢等那天過了再算 */
   readonly planned = computed(() => this.lastDay() > this.plan().today);
   readonly reason = model('');
@@ -58,12 +60,20 @@ export class WithdrawalFormComponent {
     { value: true, label: '會上完再走' },
   ];
 
+  protected readonly startOptions = computed(() => [
+    { value: true, label: `一堂都不上，現在${this.mode() === 'withdraw' ? '退班' : '轉班'}` },
+    { value: false, label: '上到某一天' },
+  ]);
+
   protected readonly askToday = computed(() => {
     const { today, startedToday, upcoming } = this.plan();
     return this.lastDay() === today && startedToday && upcoming.length > 0;
   });
   protected readonly dayHint = computed(() => {
-    const { today, upcoming } = this.plan();
+    const { today, upcoming, startDay } = this.plan();
+    if (this.noClass() && startDay) {
+      return `${startDay === today ? '今天' : shortDate(startDay)} 才開始上課，還沒上過。`;
+    }
     if (this.planned()) {
       const next = new Date(Date.parse(this.lastDay()) + 86_400_000).toISOString().slice(0, 10);
       return `上到 ${shortDate(this.lastDay())}，這之前照常上課。帳單先不動，${shortDate(next)} 自動退班，再通知有財務管理權限的人來算帳。`;
@@ -218,7 +228,7 @@ export class WithdrawalFormComponent {
   });
   /** 送給伺服器的那一包；`charge` 是畫面上看到的金額，不一樣伺服器會擋 */
   readonly payload = computed<WithdrawInput>(() => ({
-    lastDay: this.lastDay(),
+    ...(this.noClass() ? { noClass: true as const } : { lastDay: this.lastDay() }),
     finishToday: this.askToday() && this.finishToday(),
     reason: this.reason().trim(),
     invoices: this.rows().map(({ invoice, waive }) => ({

@@ -20,6 +20,8 @@ const BILL = {
 };
 const PLAN: WithdrawalPlan = {
   lastDay: '2026-12-25',
+  startDay: null,
+  noClass: false,
   minDay: '2026-12-10',
   maxDay: null,
   scheduled: null,
@@ -366,6 +368,73 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(total()).toBe('還要收 3,000 元');
     expect(close).not.toHaveBeenCalled();
     expect(submit().disabled).toBe(false);
+  });
+
+  describe('繳過錢、還沒開始上（#3539）', () => {
+    const NOT_STARTED = {
+      startDay: '2027-01-10',
+      noClass: true,
+      lastDay: '2026-12-24',
+      minDay: '2027-01-10',
+      invoices: [
+        { ...BILL, netPaid: 4000, usage: { used: 0, total: 8, unit: 'session' as const } },
+      ],
+    };
+
+    it('預選一堂都不上：不出現日期欄，送旗標不送日期', async () => {
+      await open(NOT_STARTED);
+      expect(radio('一堂都不上，現在退班').checked).toBe(true);
+      expect(el().querySelector('#withdraw-last-day')).toBeNull();
+      expect(text()).toContain('1/10 才開始上課，還沒上過。');
+      await fill('#withdraw-reason', '搬家');
+      radio('少收').click();
+      await settle();
+      await fill('[data-testid="waive-i1"]', '4000');
+      await fill('#withdraw-keep-note', '還沒開始上');
+      expect(total()).toContain('可以退 4,000 元');
+      submit().click();
+      const sent = withdraw.mock.calls[0]![1];
+      expect(sent).toMatchObject({ noClass: true, invoices: [{ id: 'i1', waive: 4000 }] });
+      expect(sent).not.toHaveProperty('lastDay');
+    });
+
+    it('改選上到某一天：從開始日問起、出現日期欄；改回來再問一次一堂都不上', async () => {
+      await open(NOT_STARTED);
+      plan.mockReturnValueOnce(
+        of({ data: { ...PLAN, ...NOT_STARTED, noClass: false, lastDay: '2027-01-10' } }),
+      );
+      radio('上到某一天').click();
+      await settle();
+      expect(plan.mock.lastCall).toEqual(['e1', { lastDay: '2027-01-10', finishToday: undefined }]);
+      expect(el().querySelector<HTMLInputElement>('#withdraw-last-day')!.value).toBe('2027-01-10');
+      radio('一堂都不上').click();
+      await settle();
+      expect(plan.mock.lastCall).toEqual(['e1', { noClass: true }]);
+      expect(el().querySelector('#withdraw-last-day')).toBeNull();
+    });
+
+    it('送出時課已經開始（409）：換成一般退班，出現日期欄、不再問這題', async () => {
+      await open(NOT_STARTED);
+      await fill('#withdraw-reason', '搬家');
+      radio('全部照收').click();
+      await settle();
+      await fill('#withdraw-keep-note', '家長說照收');
+      withdraw.mockReturnValueOnce(
+        throwError(() => ({ status: 409, error: { message: '剛剛有變動' } })),
+      );
+      plan.mockReturnValueOnce(of({ data: PLAN }));
+      submit().click();
+      await settle();
+      expect(text()).toContain('剛剛有變動');
+      expect(text()).not.toContain('一堂都不上');
+      expect(el().querySelector<HTMLInputElement>('#withdraw-last-day')!.value).toBe('2026-12-25');
+    });
+  });
+
+  it('其他人不問一堂都不上', async () => {
+    await open();
+    expect(text()).not.toContain('一堂都不上');
+    expect(el().querySelector('#withdraw-last-day')).not.toBeNull();
   });
 
   it('一開始就退不了（還沒上過課）：只寫原因，沒有退班鈕', async () => {

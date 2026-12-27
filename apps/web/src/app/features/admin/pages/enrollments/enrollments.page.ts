@@ -292,9 +292,13 @@ export class EnrollmentsPage {
   protected readonly rows = computed<EnrollmentRow[]>(() =>
     this.enrollments().map((enrollment) => {
       const event = toEnrollmentEvent(enrollment, this.today(), this.event());
-      const span = enrollment.effectiveTo
-        ? `${monthDay(enrollment.effectiveFrom)}–${monthDay(enrollment.effectiveTo)}`
-        : `${monthDay(enrollment.effectiveFrom)} 起`;
+      const { effectiveFrom: from, effectiveTo: to } = enrollment;
+      // 結束日早於開始日＝還沒開始就走了（#3539）
+      const span = !to
+        ? `${monthDay(from)} 起`
+        : to < from
+          ? `原定 ${monthDay(from)} 開始，沒上過課`
+          : `${monthDay(from)}–${monthDay(to)}`;
       const mode = enrollment.billingMode ? BILLING_MODE_LABELS[enrollment.billingMode] : null;
       const joined = event.kind === 'joined';
       return {
