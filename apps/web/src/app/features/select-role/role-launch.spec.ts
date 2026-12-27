@@ -11,16 +11,53 @@ import { SelectRoleComponent } from './select-role.component';
 
 /**
  * 手機選完身分的 logo 動畫（#3562）。從「選了身分」走到底，看得到的結果：蓋板在不在、首頁點不點得到、
- * 失敗後有沒有東西可按。jsdom 沒有 Web Animations，替身照時長結束；位移是不是連續的由瀏覽器逐格量。
+ * 失敗後有沒有東西可按。jsdom 沒有 Web Animations，替身照時長結束；擦字的樣子、長名字截在哪由瀏覽器逐格量。
  */
-const PLAY_MS = 420 + 360;
+const PLAY_MS = 1200;
 const FADE_MS = 160;
 
 interface Options {
   narrow?: boolean;
   reduced?: boolean;
   roles?: UserRole[];
+  name?: string | null;
 }
+
+/** Web Animations 的替身：照 delay＋duration×輪數結束；一直循環的要等 `updateTiming` 改了輪數才會結束 */
+class FakeAnimation {
+  static live = new Set<FakeAnimation>();
+  private readonly start = Date.now();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private done!: () => void;
+  readonly finished = new Promise<void>((resolve) => (this.done = resolve));
+  readonly effect = {
+    updateTiming: ({ iterations = 1 }: OptionalEffectTiming) => this.run(iterations),
+  };
+  constructor(
+    readonly keyframes: Keyframe[],
+    readonly timing: KeyframeAnimationOptions,
+  ) {
+    FakeAnimation.live.add(this);
+    this.run(timing.iterations ?? 1);
+  }
+  get currentTime() {
+    return Date.now() - this.start;
+  }
+  private run(iterations: number) {
+    clearTimeout(this.timer);
+    if (iterations === Infinity) return;
+    const end = Number(this.timing.delay ?? 0) + Number(this.timing.duration) * iterations;
+    this.timer = setTimeout(() => {
+      FakeAnimation.live.delete(this);
+      this.done();
+    }, end - this.currentTime);
+  }
+  cancel() {
+    clearTimeout(this.timer);
+    FakeAnimation.live.delete(this);
+  }
+}
+const looping = () => [...FakeAnimation.live].filter((a) => a.timing.iterations === Infinity);
 
 describe('手機選完身分的 logo 動畫（#3562）', () => {
   let nav: { resolve(ok: boolean): void; reject(err: unknown): void };
@@ -46,6 +83,7 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     narrow = true,
     reduced = false,
     roles = ['admin', 'parent'],
+    name = '王主任',
   }: Options = {}) {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === NARROW_QUERY ? narrow : query.includes('reduced-motion') && reduced,
@@ -72,7 +110,9 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
             ...auth,
             roles: signal(roles),
             activeRole: signal(null),
-            profile: signal({ id: 'u1', display_name: '王主任', branch_id: null }),
+            profile: signal(
+              name === null ? null : { id: 'u1', display_name: name, branch_id: null },
+            ),
             user: signal({ id: 'u1', email: 'a@example.com' }),
           },
         },
@@ -103,11 +143,10 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     home.className = 'shell-content';
     app.append(home);
     document.body.append(app);
-    Element.prototype.animate = vi.fn((_: unknown, o: KeyframeAnimationOptions) => ({
-      finished: new Promise<void>((done) =>
-        setTimeout(done, Number(o.duration) + Number(o.delay ?? 0)),
-      ),
-    })) as never;
+    FakeAnimation.live.clear();
+    Element.prototype.animate = vi.fn(
+      (k: Keyframe[], o: KeyframeAnimationOptions) => new FakeAnimation(k, o),
+    ) as never;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -161,6 +200,56 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     expect(home.hasAttribute('tabindex')).toBe(false);
   });
 
+  it.each([
+    ['王小明', '你好！王小明'],
+    ['  王小明 ', '你好！王小明'],
+    ['', '你好！'],
+    ['   ', '你好！'],
+    [null, '你好！'],
+    ['<b>王</b>', '你好！<b>王</b>'],
+  ])('招呼：名字 %j 寫「%s」，沒有名字也不寫 email', async (name, text) => {
+    await setup({ name });
+    choose();
+    expect(cover()?.querySelector('[data-testid="role-launch-hello"]')?.textContent).toBe(text);
+    expect(cover()?.textContent).not.toContain('a@example.com');
+    expect(cover()?.querySelector('b')).toBeNull();
+  });
+
+  // 三片全亮是 1,020ms；之後每停 600ms 再做一輪 720ms
+  it.each([
+    ['停著時到', 1500, 0],
+    ['第二輪做到一半時到', 1900, 1020 + 1320 - 1900],
+    ['第二輪做完、又停著時到', 2400, 0],
+    ['第三輪做到一半時到', 3500, 1020 + 2640 - 3500],
+  ])('首頁慢，%s：等三片都亮回來才淡出', async (_, at, wait) => {
+    await setup();
+    choose();
+    await tick(at);
+    await arrive();
+    await tick(wait + FADE_MS - 1);
+    expect(cover()).toBeTruthy();
+    await tick(2);
+    expect(cover()).toBeNull();
+    expect(looping()).toHaveLength(0);
+  });
+
+  it('首頁一直沒到，最後載入失敗：不管做到第幾輪都馬上收掉，重開彈窗可以再選', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await setup();
+    choose();
+    await tick(9000);
+    expect(cover()?.querySelector('[role="status"]')?.textContent).toBe('載入中…');
+    expect(looping().length).toBeGreaterThan(0);
+    nav.reject(new Error('boom'));
+    await tick(0);
+    expect(cover()).toBeNull();
+    expect(looping()).toHaveLength(0);
+    expect(app.hasAttribute('inert')).toBe(false);
+    expect(brand().style.visibility).toBe('');
+    expect(brand().textContent?.trim()).toBe('Clessia');
+    await reopened();
+  });
+
   it('首頁慢：logo 停在中間，1.5 秒才寫「載入中…」；到了就淡出', async () => {
     await setup();
     choose();
@@ -175,8 +264,7 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
 
   it('時長跟著 --motion-* 走：放慢一倍，蓋板也多留一倍', async () => {
     const root = document.documentElement.style;
-    root.setProperty('--motion-launch-slide', 'calc(0.42s * 2)');
-    root.setProperty('--motion-launch-open', 'calc(0.36s * 2)');
+    root.setProperty('--motion-launch', 'calc(1.2s * 2)');
     root.setProperty('--motion-launch-fade', 'calc(0.16s * 2)');
     try {
       await setup();
@@ -187,15 +275,19 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
       await tick(2);
       expect(cover()).toBeNull();
     } finally {
-      for (const part of ['slide', 'open', 'fade']) root.removeProperty(`--motion-launch-${part}`);
+      root.removeProperty('--motion-launch');
+      root.removeProperty('--motion-launch-fade');
     }
   });
 
   it('動畫被取消：蓋板一樣收掉，首頁點得到', async () => {
     await setup();
-    Element.prototype.animate = vi.fn(() => ({
-      finished: Promise.reject(new DOMException('cancelled', 'AbortError')),
-    })) as never;
+    Element.prototype.animate = vi.fn(() => {
+      const finished = Promise.reject(new DOMException('cancelled', 'AbortError'));
+      // 瀏覽器會把被取消的 finished 標成已處理，沒人等也不報錯
+      finished.catch(() => undefined);
+      return { finished, cancel: vi.fn() };
+    }) as never;
     const entering = fixture.componentInstance.onRoleChosen('admin').catch(() => undefined);
     await arrive();
     await entering;

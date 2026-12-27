@@ -9,8 +9,6 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null = null) {
   return {
     roles: signal<UserRole[]>(roles),
     activeRole: signal<UserRole | null>(activeRole),
-    profile: signal({ id: 'u1', display_name: '王主任', branch_id: null }),
-    user: signal({ id: 'u1', email: 'a@example.com' }),
   };
 }
 
@@ -47,6 +45,14 @@ describe('RolePickerComponent（彈窗內容）', () => {
       '/illustrations/roles/teacher-256.png',
       '/illustrations/roles/parent-256.png',
     ]);
+  });
+
+  it('標題與彈窗名稱是「選擇身分」，只寫一次；問候留給選完的動畫（#3586）', async () => {
+    const { fixture } = await setup(['admin', 'teacher']);
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('#role-picker-title')?.textContent?.trim()).toBe('選擇身分');
+    expect(host.textContent!.split('選擇身分')).toHaveLength(2);
+    expect(host.textContent).not.toContain('你好');
   });
 
   it('剛才選的沒有進去（#3562）：說清楚、請他再選；平常不出現', async () => {
