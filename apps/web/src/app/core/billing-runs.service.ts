@@ -76,6 +76,18 @@ export interface BillingRunPreview {
     unscheduled: number | null;
     enrollments: number;
   }>;
+  /** 班延期、學費還沒改到這段的（#3529）：這次先不開，一班一列 */
+  periodMoves: Array<{
+    classId: string;
+    className: string;
+    opensOn: string;
+    /** 幾位要改期 */
+    enrollments: number;
+    /** 改過計費方式：不能直接改期，要先處理 */
+    billingChanged: number;
+    /** 開課前就離開：不用處理，只寫這次不開 */
+    leaving: number;
+  }>;
   skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;
 }
 
