@@ -74,8 +74,8 @@ export function overRefunded(invoice: Invoice): number {
 }
 
 /**
- * 收據號取**最近一次收款**的。`receipt_no` 由 DB trigger 在收款時取號，
- * 退費沒有號碼 —— 拿退費那筆去印會印出一張不存在的收款憑證。
+ * 收據號取**最近一次收款**的。`receipt_no` 由 DB trigger 取號，收款與退費共用同一個流水號；
+ * 退費那筆的號碼是**退費證明**的（#3505），拿去印收據會印出一張不存在的收款憑證，所以濾掉。
  */
 export function receiptNoOf(invoice: Invoice): number | null {
   const receipts = invoice.payments
@@ -254,7 +254,12 @@ export function voidedToast(result: {
         : `帳單拿掉這班，還有 ${money(result.data.total)}`,
     };
   }
-  return { severity: 'success', summary: '帳單已作廢', detail: '要重新收費請另開一張新帳單' };
+  // 手動開沒寫月份時整批開帳認不出來，會再開一張（#3434 反方席條件）
+  return {
+    severity: 'success',
+    summary: '帳單已作廢',
+    detail: '學費要重開，請到「開帳」選那個月，不要手動開',
+  };
 }
 
 /**

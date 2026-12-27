@@ -1,6 +1,7 @@
 // scope-contract: GET /api/classes
 // scope-contract: GET /api/classes/:id
 // scope-contract: GET /api/classes/:id/school-calendar
+// scope-contract: GET /api/classes/:id/ending-notice
 // scope-contract: GET /api/classes/:id/sessions/preview
 // scope-contract: DELETE /api/classes/:id
 // scope-contract: DELETE /api/classes/:id/schedules/:sid
@@ -12,6 +13,7 @@
 // scope-contract: PATCH /api/classes/:id/sessions/batch-uncancel
 // scope-contract: PATCH /api/classes/:id/sessions/batch-update-time
 // scope-contract: POST /api/classes/:id/cancel-future-sessions
+// scope-contract: POST /api/classes/:id/notify-ending-parents
 // scope-contract: POST /api/classes/:id/schedules
 // scope-contract: POST /api/classes/:id/schedules/:sid/split
 // scope-contract: POST /api/classes/:id/sessions/generate
@@ -28,7 +30,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **#2493 上半：班級 18 支舊端點的分校範圍契約認領**（保留類：授權範圍），對真的本機 PostgREST＋Postgres 跑。
  * 盤點時範圍已 OK，這裡把它釘住。
  *
- * 路徑帶班級 id 的 14 支都走同一支 `classScopeGuard`（`classes.ts`）：範圍外讀 404、寫 403。
+ * 路徑帶班級 id 的端點（含 #3362 兩支）都走同一支 `classScopeGuard`（`classes.ts`）：範圍外讀 404、寫 403。
  * 每一支各打一次，最後確認 C2 的班、時段、課堂一筆都沒動；同樣的請求在範圍內（C1 打 C1）與不受限
  * （打 C2）都**過得了範圍那一關**（不是 403／404 —— body 故意不帶，停在驗證的 400 或照常 200），
  * 防過度擋。讀取三支另外斷言不受限真的 200。
@@ -179,7 +181,7 @@ run('#2493 班級舊端點看分校範圍', () => {
     );
 
   const RANGE = '?from=2026-01-01&to=2026-01-31';
-  /** 帶班級 id 的 14 支：[方法, id 之後的路徑]；`:sid` 換成那個班自己的時段 */
+  /** 帶班級 id 的端點：[方法, id 之後的路徑]；`:sid` 換成那個班自己的時段 */
   const BY_ID: Array<[string, string]> = [
     ['GET', ''],
     ['GET', `/school-calendar${RANGE}`],
@@ -195,6 +197,9 @@ run('#2493 班級舊端點看分校範圍', () => {
     ['POST', '/schedules/:sid/split'],
     ['POST', '/sessions/generate'],
     ['PUT', '/schedules/:sid'],
+    // #3362：班級快結束的提示與通知家長。這裡的班沒有結束日：範圍內 GET 回 200（data null）、POST 回 422，都不發通知
+    ['GET', '/ending-notice'],
+    ['POST', '/notify-ending-parents'],
     // 放最後：防過度擋那條會真的刪掉時段
     ['DELETE', '/schedules/:sid'],
   ];
@@ -208,7 +213,7 @@ run('#2493 班級舊端點看分校範圍', () => {
         ? { endTime: '19:30' }
         : {};
 
-  it('帶 id 的 14 支：受限 C1 打 C2 → 讀 404、寫 403；空範圍同；C2 的班一筆都沒動', async () => {
+  it('帶 id 的每一支：受限 C1 打 C2 → 讀 404、寫 403；空範圍同；C2 的班一筆都沒動', async () => {
     const before = await snapshot();
     for (const scope of ['c1', 'none'] as const) {
       for (const [method, rest] of BY_ID) {
@@ -221,7 +226,7 @@ run('#2493 班級舊端點看分校範圍', () => {
     expect(await snapshot()).toBe(before);
   });
 
-  it('帶 id 的 14 支：C1 打 C1、不受限打 C2 都過得了範圍那一關（防過度擋）', async () => {
+  it('帶 id 的每一支：C1 打 C1、不受限打 C2 都過得了範圍那一關（防過度擋）', async () => {
     // 讀取三支先斷言真的 200（迴圈裡的「停用」會把 C2 班關掉，之後 preview 回 409）
     expect((await call('all', 'GET', `/${fx.class2}`)).status).toBe(200);
     expect((await call('all', 'GET', `/${fx.class2}/school-calendar${RANGE}`)).status).toBe(200);

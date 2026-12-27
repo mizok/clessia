@@ -212,6 +212,8 @@ const SessionListItemSchema = z
      * 停掉的補課不算 —— 排除條件跟部分唯一索引的述詞一致，見 `mapSessionMakeup`。
      */
     madeUpBy: SessionMakeupLinkSchema.nullable(),
+    /** 收班時補建、本來還沒排的課（#3404）：標「收班時還沒排」，不算停課 */
+    unscheduledAtClassEnd: z.boolean(),
 
     // ── 出勤摘要 ──────────────────────────────────────────────────────────
     //
@@ -548,6 +550,7 @@ function mapSession(
     attendanceOnLeaveCount: attendanceCounts?.onLeaveCount ?? 0,
     attendanceAbsentCount: attendanceCounts?.absentCount ?? 0,
     ...mapSessionMakeup(row),
+    unscheduledAtClassEnd: Boolean(row['class_end_run_id']),
   };
 }
 
@@ -635,7 +638,7 @@ export function mapSessionMakeup(row: Record<string, unknown>): {
 export function sessionListSelect(requireEvent: boolean): string {
   return `
       id, session_date, start_time, end_time, status, assignment_status,
-      class_id, teacher_id, event_id,
+      class_id, teacher_id, event_id, class_end_run_id,
       classes!inner (
         name,
         courses!inner ( id, name ),
@@ -1058,8 +1061,11 @@ app.openapi(listSessionsRoute, async (c) => {
     ? endedOnly
       ? filteredSessions({ count: 'exact' })
           .in('status', ['cancelled'])
+          .is('class_end_run_id', null)
           .limit(SESSIONS_ENDED_ONLY_CANDIDATE_LIMIT)
-      : filteredSessions({ count: 'exact', head: true }).in('status', ['cancelled'])
+      : filteredSessions({ count: 'exact', head: true })
+          .in('status', ['cancelled'])
+          .is('class_end_run_id', null)
     : null;
 
   // 本月未指派 / 今日未點名 — 受 campus filter 影響，但不受其他 filter 影響

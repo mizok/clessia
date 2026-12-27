@@ -38,7 +38,10 @@ export type NotificationKind =
   | 'invoice_due'
   | 'invoice_overdue'
   | 'enrollment_approved'
-  | 'enrollment_completed';
+  | 'enrollment_completed'
+  | 'payment_confirmed'
+  | 'payment_dismissed'
+  | 'class_ending';
 export type PreferenceRole = 'parent' | 'student';
 
 export interface PushDevice {

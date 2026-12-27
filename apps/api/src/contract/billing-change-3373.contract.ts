@@ -282,6 +282,7 @@ run('改計費方式（#3373）', () => {
 
   const clear = async () => {
     for (const table of [
+      'session_waivers',
       'meal_records',
       'attendance_records',
       'payment_reports',
@@ -439,6 +440,62 @@ run('改計費方式（#3373）', () => {
       expect((await preview(e, draft('period'))).body.code).toBe('many-invoices');
       expect(await rowOf(e)).toMatchObject({ mode: 'monthly' });
       expect(await open()).toHaveLength(2);
+    });
+
+    it('已少收 500：改成學費 300 的方案擋 409（帳單上還有講義、合計夠也擋），什麼都沒寫（#3434）', async () => {
+      const e = await enroll('monthly', 'pending_payment');
+      const first = await bill([
+        { amount: 3000, enrollment: e, month: '2026-02-01' },
+        { type: 'misc', amount: 1000 },
+      ]);
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, waiver_role)
+         values ($1, 'adjustment', -500, $2, 'waive')`,
+        [first.id, e],
+      );
+      const before = await open();
+      const cheap = draft('monthly', { agreedAmount: 300, adjustmentNote: '議價' });
+      expect(await preview(e, cheap)).toMatchObject({
+        status: 409,
+        body: { code: 'negative-total' },
+      });
+      expect(
+        await send(`/api/enrollments/${e}/billing`, 'PUT', {
+          ...cheap,
+          expected: { reissue: null, from: null },
+        }),
+      ).toMatchObject({ status: 409, body: { code: 'negative-total' } });
+      expect(await rowOf(e)).toMatchObject({ mode: 'monthly' });
+      expect(
+        (
+          await q<{ agreed_amount: number | null }>(
+            'select agreed_amount from enrollments where id = $1',
+            [e],
+          )
+        )[0],
+      ).toEqual({ agreed_amount: null });
+      expect(await open()).toEqual(before);
+    });
+  });
+
+  describe('待繳費的堂數包退過堂（#3434 二讀）', () => {
+    it('再改方案（仍是堂數制或改月繳）都擋 409：換掉那包會把退掉的堂數還回來', async () => {
+      const e = await enroll('session_pack', 'pending_payment');
+      const first = await bill([{ type: 'session_pack', amount: 4000, enrollment: e }]);
+      const p = await pack(e, 8, first.items[0]!);
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_pack_id, pack_count, source, amount)
+         values ($1, $2, $3, 2, 'refund', 0)`,
+        [ctx.orgId, e, p],
+      );
+      const before = await open();
+      for (const body of [draft('session_pack', { sessionCount: 10 }), draft('monthly')]) {
+        expect(await preview(e, body)).toMatchObject({
+          status: 409,
+          body: { code: 'pack-refunded' },
+        });
+      }
+      expect(await open()).toEqual(before);
     });
   });
 
@@ -666,6 +723,71 @@ run('改計費方式（#3373）', () => {
         usage: { used: 2, total: 10, unit: 'session' },
         usedAmount: 1000,
       });
+    });
+
+    /** 4 月月繳上了 2 堂，5 月起堂數制買 10 堂 5,000、上 1 堂 */
+    const monthlyThenPack = async () => {
+      const e = await enroll('monthly');
+      await bill([{ amount: 3000, enrollment: e, month: '2026-04-01' }]);
+      await attend('2026-04-07', '2026-04-14');
+      expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-05-01');
+      const paper = await bill([{ type: 'session_pack', amount: 5000, enrollment: e }]);
+      await pack(e, 10, paper.items[0]);
+      await attend('2026-05-05');
+      at('2026-05-06');
+      return { e, invoice: paper.id };
+    };
+
+    it('又排定改回月繳：到那天以前剩幾堂不變，家長端一樣（#3503）', async () => {
+      const { e } = await monthlyThenPack();
+      const seen = async () => ({
+        staff: (await balance(e)).remaining,
+        parent: (await lineOf())['remaining'],
+      });
+      expect(await seen()).toEqual({ staff: 9, parent: 9 });
+      expect((await change(e, draft('monthly'))).body.plan).toMatchObject({
+        from: '2026-06-01',
+        sessionsLeft: 9,
+      });
+      expect(await seen()).toEqual({ staff: 9, parent: 9 });
+      // 改回來就是沒改過
+      expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-05-01');
+      expect(await seen()).toEqual({ staff: 9, parent: 9 });
+    });
+
+    it('又排定改回月繳，這時退班：堂數包只收這包用掉的（#3503）', async () => {
+      const { e, invoice } = await monthlyThenPack();
+      await change(e, draft('monthly'));
+      const { open: bills } = await quote(e, '2026-05-06');
+      expect(bills.find((i) => i.id === invoice)).toMatchObject({
+        usage: { used: 1, total: 10, unit: 'session' },
+        usedAmount: 500,
+      });
+    });
+
+    it('換過一輪、退班日填在舊包還在用的那段：舊包照用掉的算（#3503）', async () => {
+      const { e, invoice } = await packed();
+      await change(e, draft('monthly'));
+      at('2026-05-20');
+      expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-05-01');
+      await pack(e, 10);
+      const { open: bills } = await quote(e, '2026-04-28');
+      expect(bills.find((i) => i.id === invoice)).toMatchObject({
+        usage: { used: 3, total: 10, unit: 'session' },
+        usedAmount: 1500,
+      });
+    });
+
+    it('沒開過帳就換了一輪，再排定改走又改回來：第一輪的課不扣新的那包（#3503）', async () => {
+      const { e } = await packed();
+      await change(e, draft('monthly'));
+      at('2026-05-20');
+      await change(e, draft('session_pack'));
+      await pack(e, 10);
+      await attend('2026-05-19');
+      await change(e, draft('monthly'));
+      await change(e, draft('session_pack'));
+      expect(await balance(e)).toMatchObject({ purchased: 10, deducted: 1, remaining: 9 });
     });
 
     it('收回過的堂數不算剩下的', async () => {

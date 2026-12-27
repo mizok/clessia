@@ -163,8 +163,6 @@ describe('POST /api/billing-runs：開帳前的每一段讀取失敗 → 5xx、�
       (t: string, o: string[]) => t === 'enrollments' && !o.includes('is') && !o.includes('in'),
     ],
     ['折算依據與帳單期限（organizations）', (t: string) => t === 'organizations'],
-    // #2961：按堂折算撈的課堂少一頁＝有人被多收或少收
-    ['折算用課堂（sessions）', (t: string) => t === 'sessions'],
   ] as const)('月 run：%s 讀取失敗（REST）', async (_label, fail) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const fake = tableFake(fail);
@@ -177,6 +175,8 @@ describe('POST /api/billing-runs：開帳前的每一段讀取失敗 → 5xx、�
   it.each([
     ['學費冪等（已開帳的報名）', 'select distinct ii.enrollment_id'],
     ['待開餐費的學生', 'select distinct m.student_id'],
+    // #2961／#3480：按堂折算撈的這期的堂讀不到＝有人被多收或少收
+    ['折算用課堂（這期的堂）', 'makeup_for_session_id is null'],
   ] as const)('%s 讀取失敗（SQL）', async (_label, sql) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const fake = tableFake(() => false);

@@ -102,6 +102,8 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
         [orgs],
       );
       for (const t of [
+        'session_waivers',
+        'enrollments',
         'schedule_changes',
         'leave_request_sessions',
         'leave_requests',
@@ -218,6 +220,41 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
     ]);
   });
 
+  it('重排之後記下課已經排到哪一天（原本最後一堂 2/4），不往回蓋；試算不寫（#3404）', async () => {
+    const through = async (classId: string) =>
+      (
+        await q<{ d: string | null }>(
+          'SELECT sessions_through::text AS d FROM classes WHERE id = $1',
+          [classId],
+        )
+      )[0]!.d;
+    const p = await org();
+    for (const d of ['2030-01-21', '2030-02-04']) await p.session(d);
+    await splitSchedule(pool, input(p, { dryRun: true }));
+    expect(await through(p.classId)).toBeNull();
+    await splitSchedule(pool, input(p));
+    expect(await through(p.classId)).toBe('2030-02-04');
+
+    const later = await org();
+    await later.session('2030-01-21');
+    await q("UPDATE classes SET sessions_through = '2030-03-31' WHERE id = $1", [later.classId]);
+    await splitSchedule(pool, input(later));
+    expect(await through(later.classId)).toBe('2030-03-31');
+
+    // 時段只到 1/31、最後一堂調到 2/3：課表涵蓋到 1/31
+    const moved = await org();
+    await q("UPDATE schedules SET effective_to = '2030-01-31' WHERE id = $1", [moved.scheduleId]);
+    await moved.session('2030-01-21');
+    const last = await moved.session('2030-02-03');
+    await q(
+      `INSERT INTO schedule_changes (org_id, session_id, change_type, original_session_date)
+       VALUES ($1, $2, 'reschedule', '2030-01-28')`,
+      [moved.orgId, last],
+    );
+    await splitSchedule(pool, input(moved));
+    expect(await through(moved.classId)).toBe('2030-01-31');
+  });
+
   // 審核席二讀：每個保留理由各一堂，拿掉任何一個判斷都要紅。
   // **leave 最要緊**：刪了課堂，`leave_request_sessions` 會跟著 CASCADE 消失 —— 請假綁定不見，
   // 那張假就從「請這幾堂」變成整天的語意
@@ -249,6 +286,19 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
       [p.orgId, p.classId, madeUp],
     );
 
+    // 有人這堂不收（#3434）：刪了課堂就跟帳單上減的錢對不上
+    const waived = await p.session('2030-02-11');
+    const enrollmentId = await one(
+      `INSERT INTO enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+       VALUES ($1, $2, $3, 'active', 'monthly', '2030-01-01')`,
+      [p.orgId, p.classId, studentId],
+    );
+    await q(
+      `INSERT INTO session_waivers (org_id, enrollment_id, session_id, source, amount)
+       VALUES ($1, $2, $3, 'refund', 375)`,
+      [p.orgId, enrollmentId, waived],
+    );
+
     const r = await splitSchedule(pool, input(p));
     expect(r).toMatchObject({ status: 'done', removedCount: 0, createdCount: 0 });
     if (r.status !== 'done') return;
@@ -256,11 +306,12 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
       [cancelled, ['status']],
       [onLeave, ['leave']],
       [madeUp, ['makeup']],
+      [waived, ['waiver']],
     ]);
     const alive = await q<{ id: string }>(`SELECT id FROM sessions WHERE id = ANY($1::uuid[])`, [
-      [cancelled, onLeave, madeUp],
+      [cancelled, onLeave, madeUp, waived],
     ]);
-    expect(alive).toHaveLength(3);
+    expect(alive).toHaveLength(4);
     expect(
       await q(
         `SELECT 1 FROM leave_request_sessions WHERE leave_request_id = $1 AND session_id = $2`,

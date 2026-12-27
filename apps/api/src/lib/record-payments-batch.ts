@@ -1,7 +1,12 @@
 import type { Pool } from 'pg';
 
 import { withTx } from './pg-tx';
-import { recordPaymentInTx, type ActivatedRow, type ChangedRow } from './record-payment';
+import {
+  recordPaymentInTx,
+  type ActivatedRow,
+  type ChangedRow,
+  type ConfirmedReport,
+} from './record-payment';
 
 /**
  * 同一位學生的幾張帳單一次收（#2651 N-9）：家長在櫃台一次繳清好幾期，行政記一次。
@@ -33,6 +38,8 @@ export interface Allocation {
   /** 這一筆收款轉正式的報名、完成的申請（交易外的稽核與通知要逐張帶 paymentId） */
   readonly activated: readonly ActivatedRow[];
   readonly completed: readonly ChangedRow[];
+  /** 繳清結掉的家長回報（R25，#3352），交易外通知家長 */
+  readonly confirmedReport: ConfirmedReport | null;
 }
 
 export type BatchPaymentOutcome =
@@ -137,6 +144,7 @@ export async function recordPaymentsBatch(
         paymentId: r.paymentId,
         activated: r.activated,
         completed: r.completed,
+        confirmedReport: r.confirmedReport,
       });
     }
     return { status: 'done', allocations };
