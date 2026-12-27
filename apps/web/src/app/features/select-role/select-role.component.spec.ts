@@ -25,7 +25,8 @@ function stubAuth(roles: UserRole[]) {
     activeRole: signal<UserRole | null>(null),
     profile: signal({ id: 'u1', display_name: '王主任', branch_id: null }),
     user: signal({ id: 'u1', email: 'a@example.com' }),
-    navigateToRoleShell: vi.fn(),
+    // 預設還在路上：回 undefined 會被當成沒有進去、重開彈窗（#3562）
+    navigateToRoleShell: vi.fn(() => new Promise<boolean>(() => undefined)),
   };
 }
 
@@ -79,6 +80,10 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3000) {
 function pickerEl(): HTMLElement | null {
   return document.body.querySelector('.role-picker');
 }
+
+// 手機的動畫在 role-launch.spec.ts；這裡一律當桌機（jsdom 沒有 matchMedia）
+beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false })));
+afterEach(() => vi.unstubAllGlobals());
 
 describe('SelectRoleComponent（薄殼 + 動態載入的彈窗）', () => {
   afterEach(() => {

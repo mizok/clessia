@@ -1,5 +1,5 @@
 import { Component, ElementRef, afterNextRender, computed, inject } from '@angular/core';
-import { DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 import { enterOverlay } from '@shared/utils/overlay-enter.util';
@@ -38,6 +38,10 @@ const ROLE_OPTIONS: RoleOption[] = [
 export class RolePickerComponent {
   private readonly auth = inject(AuthService);
   private readonly ref = inject(DynamicDialogRef);
+  /** 剛才選的沒有進去，這個彈窗是重開的（#3562） */
+  protected readonly failed =
+    inject<DynamicDialogConfig<{ failed?: boolean }>>(DynamicDialogConfig, { optional: true })?.data
+      ?.failed ?? false;
 
   protected readonly displayName = computed(
     () => this.auth.profile()?.display_name || this.auth.user()?.email || '',
