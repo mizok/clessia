@@ -104,7 +104,9 @@ export class SelectRoleComponent {
     if (!matchMedia(NARROW_QUERY).matches) return null;
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
     const mask = this.document.querySelector('.p-dialog-mask:has(.role-picker-dialog)');
-    return startRoleLaunch(this.brand().nativeElement, mask);
+    // 沒有名字就只寫「你好！」，不拿 email 頂替（#3586）
+    const name = this.auth.profile()?.display_name?.trim() ?? '';
+    return startRoleLaunch(this.brand().nativeElement, mask, name);
   }
 
   /** `failed`＝剛才選的沒有進去，重開讓他再選（單一身分也開，不然沒東西可按） */
