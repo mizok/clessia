@@ -360,6 +360,26 @@ run('開帳時記下堂數與時間（#3501）', () => {
     expect((await preview(c, '2026-10-01')).amount).toBe(10909);
   });
 
+  it('真的走「產生課堂」並排除放假日，再整批開帳：9/28 不補回來，11 堂中 8 堂；沒排除就是 12 堂', async () => {
+    for (const [excludeDates, amount] of [
+      [['2026-09-28'], 10909],
+      [[], 10000],
+    ] as const) {
+      await clear();
+      const c = await klass([]);
+      const made = await post(`/api/classes/${c}/sessions/generate`, {
+        from: '2026-09-07',
+        to: '2026-09-30',
+        excludeDates,
+        includeUnassigned: true,
+      });
+      expect(made.status).toBe(200);
+      const e = await reading(c, '2026-10-01');
+      expect((await post('/api/billing-runs', { billingPeriodId: fx.period })).status).toBe(200);
+      expect(await billed(e)).toEqual([{ amount, sessions: 8, fresh: true }]);
+    }
+  });
+
   it('邊界 4：班級結束日之後不算 —— 10/31 結束，8 堂中 4 堂', async () => {
     expect((await preview(await klass(SEP, '2026-10-31'), '2026-10-01')).amount).toBe(7500);
   });
