@@ -17,11 +17,8 @@ import { createMultiOrgDb, withMaxRows } from '../test-utils/multi-org-db';
 import invoicesRoute from './invoices';
 
 /**
- * 帳單的分校範圍（#1381）。判準在 `lib/invoice-campus-scope.ts`：學生在範圍內
- * ＋有班的明細全在範圍內；沒有班的明細（餐費）不讓整張失格。範圍外一律 404。
- *
- * `multi-org-db` 不解析 select，所以帳單列直接帶 `INVOICE_SCOPE_EMBED` 的 alias 欄位
- * （`scope_student`／`scope_items`）—— select 字串本身由本機實打驗（見 PR）。
+ * 帳單的分校範圍（#1381、#3298）：一張帳單只屬於一間分校，看帳單自己的 `campus_id`，
+ * 不看學生在哪幾校上課。範圍外一律 404。
  */
 
 const ORG = '00000000-0000-0000-0000-00000000000a';
@@ -37,13 +34,28 @@ const EB2 = id(203); // SB 在 B 校的報名
 
 const enrollmentsOf = { [SA]: [EA, EB], [SB]: [EB2] } as const;
 const campusOfEnrollment: Record<string, string> = { [EA]: CA, [EB]: CB, [EB2]: CB };
+const nameOf: Record<string, string> = { [CA]: 'A 校', [CB]: 'B 校' };
 const classOf = (e: string | null) =>
-  e ? { classes: { campus_id: campusOfEnrollment[e] } } : null;
+  e
+    ? {
+        classes: {
+          campus_id: campusOfEnrollment[e],
+          campuses: { name: nameOf[campusOfEnrollment[e]!] },
+        },
+      }
+    : null;
 
 /** 一張帳單：明細只給報名 id（null = 餐費） */
-function invoice(n: number, student: string, itemEnrollments: Array<string | null>) {
+function invoice(
+  n: number,
+  student: string,
+  campusId: string,
+  itemEnrollments: Array<string | null>,
+) {
   return {
     id: id(n),
+    campus_id: campusId,
+    campuses: { name: nameOf[campusId] },
     org_id: ORG,
     student_id: student,
     issued_at: '2026-10-01',
@@ -60,26 +72,22 @@ function invoice(n: number, student: string, itemEnrollments: Array<string | nul
       amount: '1000',
     })),
     payment_records: [],
-    scope_student: {
-      enrollments: enrollmentsOf[student as keyof typeof enrollmentsOf].map(classOf),
-    },
-    scope_items: itemEnrollments.map((e) => ({ enrollments: classOf(e) })),
   };
 }
 
 const VISIBLE = id(1); // A 學生、A 班
-const CROSS = id(2); // A 學生、A 班＋B 班 —— 跨校
+const SA_AT_B = id(2); // 同一位學生在 B 校的單
 const MEAL_A = id(3); // A 學生、只有餐費
 const MEAL_B = id(4); // B 學生、只有餐費
 const OTHER = id(5); // B 學生、B 班
 
 function seed(extraInvoices: Array<ReturnType<typeof invoice>> = []) {
   const invoices = [
-    invoice(1, SA, [EA]),
-    invoice(2, SA, [EA, EB]),
-    invoice(3, SA, [null]),
-    invoice(4, SB, [null]),
-    invoice(5, SB, [EB2]),
+    invoice(1, SA, CA, [EA]),
+    invoice(2, SA, CB, [EB]),
+    invoice(3, SA, CA, [null]),
+    invoice(4, SB, CB, [null]),
+    invoice(5, SB, CB, [EB2]),
     ...extraInvoices,
   ];
   return createMultiOrgDb({
@@ -97,6 +105,7 @@ function seed(extraInvoices: Array<ReturnType<typeof invoice>> = []) {
       { id: SB, org_id: ORG, name: '乙', enrollments: enrollmentsOf[SB].map(classOf) },
     ],
     enrollments: [EA, EB, EB2].map((e) => ({ id: e, org_id: ORG, ...classOf(e) })),
+    campuses: [CA, CB].map((c) => ({ id: c, org_id: ORG, name: nameOf[c] })),
     organizations: [{ id: ORG, invoice_due_days: 14 }],
   });
 }
@@ -131,7 +140,7 @@ async function call(
 }
 
 describe('帳單的分校範圍（#1381）—— 讀', () => {
-  it('列表：受限者只見 A 學生且明細都在 A 的單；餐費不讓整張失格；跨校單不見', async () => {
+  it('列表：受限 A 只見 A 校的單；同一位學生在 B 校的單不見', async () => {
     const { status, body } = await call(seed(), 'GET', '/');
     expect(status).toBe(200);
     expect(body.data.map((r: { id: string }) => r.id).sort()).toEqual([VISIBLE, MEAL_A]);
@@ -156,7 +165,7 @@ describe('帳單的分校範圍（#1381）—— 讀', () => {
 
   // 陷阱：PostgREST 撈列只回前 1000 列、不報錯 —— 受限者走推導路徑，要撈到底
   it('列表：範圍內帳單破千，1001 張都在 total 裡', async () => {
-    const more = Array.from({ length: 999 }, (_, i) => invoice(10_000 + i, SA, [EA]));
+    const more = Array.from({ length: 999 }, (_, i) => invoice(10_000 + i, SA, CA, [EA]));
     const { body } = await call(seed(more), 'GET', '/', { maxRows: 1000 });
     expect(body.meta.total).toBe(1001);
   });
@@ -177,35 +186,29 @@ describe('帳單的分校範圍（#1381）—— 讀', () => {
     expect(open.body.outstanding).toBe(2000);
   });
 
-  it('單筆：範圍內 200、範圍外（含跨校）404', async () => {
+  it('單筆：範圍內 200、範圍外（含同一位學生在 B 校的）404', async () => {
     const db = seed();
     expect((await call(db, 'GET', `/${VISIBLE}`)).status).toBe(200);
     expect((await call(db, 'GET', `/${MEAL_A}`)).status).toBe(200);
-    for (const target of [CROSS, MEAL_B, OTHER]) {
+    for (const target of [SA_AT_B, MEAL_B, OTHER]) {
       expect((await call(db, 'GET', `/${target}`)).body).toMatchObject({ code: 'NOT_FOUND' });
     }
   });
 });
 
-/**
- * #1314 DB-campus、#2691：`campusId` 是顯示篩選，授權仍走 `invoiceInScope`（受限範圍）。
- * 跨校單（CROSS）在它沾到的每一校都列（取代 10-10 的「選哪一校都不見」）；受限者仍看不到它。
- */
+/** `campusId` 是顯示篩選：一張單只在自己那一校列，各校加總＝全部分校（#3298） */
 describe('帳單列表／彙總的 campusId（#1314 DB-campus）', () => {
   const ids = (body: { data: Array<{ id: string }> }) => body.data.map((r) => r.id).sort();
 
-  it('不受限選 A：受限 A 看到的那批＋跨校單（受限 A 自己仍看不到跨校單）', async () => {
-    const picked = await call(seed(), 'GET', `/?campusId=${CA}`, { scope: null });
+  it('不受限選 A 跟受限 A 看到同一批；選 A＋選 B＝全部，沒有重複', async () => {
+    const all = await call(seed(), 'GET', '/', { scope: null });
+    const a = await call(seed(), 'GET', `/?campusId=${CA}`, { scope: null });
+    const b = await call(seed(), 'GET', `/?campusId=${CB}`, { scope: null });
     const restricted = await call(seed(), 'GET', '/', { scope: [CA] });
-    expect(ids(picked.body)).toEqual([VISIBLE, MEAL_A, CROSS].sort());
-    expect(ids(restricted.body)).toEqual([VISIBLE, MEAL_A].sort());
-  });
-
-  // 跨校單（CROSS）在 A、B 兩校都列；跨校學生只有餐費的單（MEAL_A）兩校也都列
-  // —— 所以各校加總可能大於全部分校
-  it('不受限選 B：B 校學生的單＋跨校學生的餐費單＋跨校單', async () => {
-    const { body } = await call(seed(), 'GET', `/?campusId=${CB}`, { scope: null });
-    expect(ids(body)).toEqual([MEAL_A, MEAL_B, OTHER, CROSS].sort());
+    expect(ids(a.body)).toEqual([VISIBLE, MEAL_A]);
+    expect(ids(restricted.body)).toEqual(ids(a.body));
+    expect(ids(b.body)).toEqual([SA_AT_B, MEAL_B, OTHER]);
+    expect([...ids(a.body), ...ids(b.body)].sort()).toEqual(ids(all.body));
   });
 
   it('不帶 campusId：照舊看得到全部', async () => {
@@ -220,9 +223,12 @@ describe('帳單列表／彙總的 campusId（#1314 DB-campus）', () => {
     expect(summary.body.byStatus.unpaid).toEqual({ count: 0, outstanding: 0 });
   });
 
-  it('彙總選 A：受限 A 的那批＋跨校單', async () => {
-    const { body } = await call(seed(), 'GET', `/summary?campusId=${CA}`, { scope: null });
-    expect(body.byStatus.unpaid).toEqual({ count: 3, outstanding: 4000 });
+  it('彙總：選 A＋選 B＝全部', async () => {
+    const unpaid = async (query: string) =>
+      (await call(seed(), 'GET', `/summary${query}`, { scope: null })).body.byStatus.unpaid;
+    expect(await unpaid(`?campusId=${CA}`)).toEqual({ count: 2, outstanding: 2000 });
+    expect(await unpaid(`?campusId=${CB}`)).toEqual({ count: 3, outstanding: 3000 });
+    expect(await unpaid('')).toEqual({ count: 5, outstanding: 5000 });
   });
 });
 
@@ -336,5 +342,55 @@ describe('加明細指名的報名／計費期要屬於本 org（#1409）', () =
     });
     expect(res.status).toBe(201);
     expect(db.rows('invoice_items')).toHaveLength(before + 1);
+  });
+});
+
+describe('一張帳單只放同一間分校的項目（#3298）', () => {
+  const tuition = (enrollmentId: string) => ({ type: 'tuition', enrollmentId, amount: 1000 });
+  const open = (body: unknown, scope: string[] | null = null) => {
+    const db = seed();
+    return call(db, 'POST', '/', { body, scope }).then((res) => ({
+      ...res,
+      opened: db.rows('invoices').slice(5),
+    }));
+  };
+
+  it('開單的明細跨兩校 → 400，沒開出來；訊息講得出是哪一校', async () => {
+    const res = await open({ studentId: SA, items: [tuition(EA), tuition(EB)] });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVOICE_CROSS_CAMPUS');
+    expect(res.body.error).toContain('B 校');
+    expect(res.opened).toEqual([]);
+  });
+
+  it('開單：帳單記明細那班的分校', async () => {
+    const res = await open({ studentId: SA, items: [tuition(EB)] });
+    expect(res.status).toBe(201);
+    expect(res.opened).toEqual([expect.objectContaining({ student_id: SA, campus_id: CB })]);
+  });
+
+  it('沒有班的單：兩校都上課的學生要選分校，選了就記那一校；只管一校的人不用選', async () => {
+    const misc = { studentId: SA, items: [{ type: 'adjustment', amount: 100 }] };
+    const undecided = await open(misc);
+    expect(undecided.body.code).toBe('CAMPUS_REQUIRED');
+    expect(undecided.opened).toEqual([]);
+    expect((await open({ ...misc, campusId: CB })).opened[0]?.['campus_id']).toBe(CB);
+    expect((await open(misc, [CA])).opened[0]?.['campus_id']).toBe(CA);
+  });
+
+  it('受限 A 指名 B 校開單 → 404，沒開出來', async () => {
+    const res = await open({ studentId: SA, campusId: CB }, [CA]);
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('CAMPUS_NOT_FOUND');
+    expect(res.opened).toEqual([]);
+  });
+
+  it('加別校的班到 A 校的單 → 400，沒加進去（不受限的人也一樣）', async () => {
+    const db = seed();
+    const before = db.rows('invoice_items').length;
+    const res = await call(db, 'POST', `/${VISIBLE}/items`, { body: tuition(EB), scope: null });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVOICE_CROSS_CAMPUS');
+    expect(db.rows('invoice_items')).toHaveLength(before);
   });
 });

@@ -35,6 +35,7 @@ const enrollment = (
 const meal = (id: string, student: string, date: string, stamped: string | null = null) => ({
   id,
   org_id: ORG,
+  campus_id: 'campus-1',
   student_id: student,
   meal_date: date,
   ordered: true,
@@ -83,6 +84,7 @@ function seed() {
     invoices: [
       {
         id: 'inv-1',
+        campus_id: 'campus-1',
         org_id: ORG,
         student_id: 's-billed',
         note: '2026-03 帳務作業',
@@ -164,6 +166,7 @@ describe('POST /api/billing-runs/preview', () => {
     expect(res.status).toBe(200);
     expect(body).toEqual({
       students: 2, // s-new（學費＋餐費）、s-meal（只有餐費）
+      invoices: 2,
       tuitionEnrollments: 1,
       tuitionTotal: 3000,
       mealRecords: 3,

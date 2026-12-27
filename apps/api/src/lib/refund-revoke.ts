@@ -87,11 +87,14 @@ export async function checkRevoke(
   }
   if (a.enrollment_id && !a.after_withdrawal) {
     // 退費之後才退班的才擋（退費當下就已退班的，例如退班後退多繳，撤回不影響退班）。
-    // ponytail: 預定退班（#3430）與「因收班而結束、結算還沒處理」的例外（#3459 classEndSettled）
-    // 進 main 後補進這裡；現在只認辦過退班
+    // 因收班而結束、還沒結算的不算退過班（#3459）：錢沒算過，撤了不會跟結算打架；報名狀態不動。
+    // 收班前就辦了退班的（快照記的是退班）照擋；自己退班會刪快照，也照擋。
     const { rows: e } = (await db.query(
-      `select status = 'withdrawal' as withdrawn
-         from public.enrollments where id = $1 and org_id = $2${lock}`,
+      `select e.status = 'withdrawal' and not exists (
+                select 1 from public.enrollment_end_snapshots x
+                 where x.org_id = e.org_id and x.enrollment_id = e.id
+                   and x.status <> 'withdrawal' and x.settled_at is null) as withdrawn
+         from public.enrollments e where e.id = $1 and e.org_id = $2${lock}`,
       [a.enrollment_id, orgId],
     )) as { rows: Array<{ withdrawn: boolean }> };
     if (e[0]?.withdrawn) return { block: 'withdrawn-since' };
@@ -177,6 +180,13 @@ export async function revokeRefundInTx(
       where id = $1`,
     [actionId, input.userId, input.note, input.moneyReturned],
   );
+  // 錢沒給＝那張退費證明作廢：它印過的少收清掉記號，下次退費再列（#3505）
+  if (!input.moneyReturned && a.payment_id) {
+    await db.query(
+      'update public.invoice_items set proof_action_id = null where proof_action_id = $1',
+      [actionId],
+    );
+  }
   return { status: 'done' };
 }
 

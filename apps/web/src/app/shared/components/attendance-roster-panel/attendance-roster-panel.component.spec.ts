@@ -615,6 +615,40 @@ describe('AttendanceRosterPanelComponent', () => {
           updates: [{ studentId: 'p2', status: null }],
         });
       });
+
+      it('老師：行政補登過「有來」的不送，只送正常的人；回報的出席人數仍算他', async () => {
+        await render([NORMAL, { ...SUSPENDED, status: 'present' }]);
+        panel().markAllPresent();
+        panel().save();
+        expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+          eventId: 'event-1',
+          updates: [{ studentId: 'n1', status: 'present' }],
+        });
+        expect(dialogRefMock.close).toHaveBeenCalledWith(
+          expect.objectContaining({ presentCount: 2, absentCount: 0 }),
+        );
+      });
+
+      it('存檔回報的請假人數不含停權、繳費前的人', async () => {
+        await render([NORMAL, ON_LEAVE, SUSPENDED, { ...UNPAID, hasLeaveRequest: true }]);
+        panel().markAllPresent();
+        panel().save();
+        expect(dialogRefMock.close).toHaveBeenCalledWith(
+          expect.objectContaining({ presentCount: 1, onLeaveCount: 1 }),
+        );
+      });
+
+      it('老師：名單只剩補登過的人，不打 API、說沒有要記錄的，不當成存好了', async () => {
+        await render([{ ...SUSPENDED, status: 'present' }]);
+        panel().save();
+        fixture.detectChanges();
+        expect(attendanceServiceMock.batchUpdate).not.toHaveBeenCalled();
+        expect(dialogRefMock.close).not.toHaveBeenCalled();
+        expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+          '沒有出缺席需要記錄。',
+        );
+        expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('，沒有出缺席');
+      });
     });
 
     it('一般學生的缺席照常可按', async () => {

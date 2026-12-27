@@ -151,6 +151,7 @@ describe('billStudent —— 擋點在「已開過濾」之後（C5）', () => {
     orgId: ORG,
     userId: 'u1',
     studentId: 's-paused',
+    campusId: 'c1',
     issuedAt: '2026-01-20',
     dueDate: '2026-02-03',
     invoiceNote: '〔春〕帳務作業',
@@ -160,6 +161,7 @@ describe('billStudent —— 擋點在「已開過濾」之後（C5）', () => {
       {
         enrollmentId: 'e1-s-paused-period',
         studentId: 's-paused',
+        campusId: 'c1',
         amount: 3000,
         note: null,
         suspendedSessionIds: null,

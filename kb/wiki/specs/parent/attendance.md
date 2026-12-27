@@ -196,6 +196,7 @@ tags: [specs, parent, attendance]
 
 不收的堂若**有出勤紀錄**，照 §1-3 併回 —— 判準錯了也只會多列，不會吃掉紀錄。
 停權期間、繳費前的堂上完才列，不算缺席；判準是下課時刻落在哪一段（[[rules/attendance-rules]] §8）。
+停之前就寫好的缺席、請假也照寫「停權」「繳費前」，只有出席照紀錄寫。
 
 ### 4. 每一堂顯示什麼（前端判，`now` 來自 `SystemClockService` → `taipeiWallClock`）
 

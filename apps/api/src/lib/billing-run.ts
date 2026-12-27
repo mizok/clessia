@@ -18,6 +18,8 @@ import type { SuspendedCount } from './suspension-misses';
 export interface TuitionCandidate {
   enrollmentId: string;
   studentId: string;
+  /** 班所在分校 */
+  campusId: string;
   /** `agreed_amount` 優先，沒有才用價目表的定價 */
   fullAmount: number;
   /**
@@ -46,6 +48,8 @@ export function classEndsWithin(classEndDate: string | null, period: DateRange):
 export interface PlannedTuitionItem {
   enrollmentId: string;
   studentId: string;
+  /** 班所在分校：一張帳單只屬於一間（#3298） */
+  campusId: string;
   amount: number;
   note: string | null;
   /** 因為停權真的扣掉的堂；沒扣是 null */
@@ -85,6 +89,7 @@ export function planTuitionItems(
       planned.push({
         enrollmentId: candidate.enrollmentId,
         studentId: candidate.studentId,
+        campusId: candidate.campusId,
         amount: 0,
         note: candidate.waivedNote,
         suspendedSessionIds: null,
@@ -109,6 +114,7 @@ export function planTuitionItems(
     planned.push({
       enrollmentId: candidate.enrollmentId,
       studentId: candidate.studentId,
+      campusId: candidate.campusId,
       amount,
       note,
       suspendedSessionIds: missed > 0 ? misses.map((m) => m.sessionId) : null,
@@ -129,22 +135,33 @@ function withoutMissed(
   return { amount, note: full.note ? `${full.note}；${formula}` : formula };
 }
 
+/** 一張要開的帳單：一位學生 × 一間分校（#3298，走查六 R24 B） */
+export interface PlannedBill {
+  readonly studentId: string;
+  readonly campusId: string;
+  readonly tuition: PlannedTuitionItem[];
+  /** 這位學生在這間分校有待開餐費 */
+  readonly withMeal: boolean;
+}
+
 /**
- * 一生一週期一張帳單 —— 收費袋是一個小孩一袋（規則 6），多子女合繳也是拆開記（規則 4）。
- *
- * 沒有明細的學生根本不會出現在結果裡，所以**不會開出空帳單**（空帳單在
- * `deriveInvoiceStatus` 裡是「未繳」，會污染逾期清單）。
+ * 學費與待開餐費 → 要開哪幾張帳單。跨校學生每校各一張；沒有任何明細的組合根本不在回傳裡，
+ * 所以**不會開出空帳單**。
  */
-export function groupByStudent<T extends { studentId: string }>(items: T[]): Map<string, T[]> {
-  const grouped = new Map<string, T[]>();
-
-  for (const item of items) {
-    const existing = grouped.get(item.studentId);
-    if (existing) existing.push(item);
-    else grouped.set(item.studentId, [item]);
-  }
-
-  return grouped;
+export function planBills(
+  tuition: readonly PlannedTuitionItem[],
+  meals: ReadonlyArray<{ readonly studentId: string; readonly campusId: string }>,
+): PlannedBill[] {
+  const bills = new Map<string, { -readonly [K in keyof PlannedBill]: PlannedBill[K] }>();
+  const billOf = ({ studentId, campusId }: { studentId: string; campusId: string }) => {
+    const key = `${studentId}|${campusId}`;
+    const bill = bills.get(key) ?? { studentId, campusId, tuition: [], withMeal: false };
+    bills.set(key, bill);
+    return bill;
+  };
+  for (const item of tuition) billOf(item).tuition.push(item);
+  for (const meal of meals) billOf(meal).withMeal = true;
+  return [...bills.values()];
 }
 
 export interface MealItemCheck {

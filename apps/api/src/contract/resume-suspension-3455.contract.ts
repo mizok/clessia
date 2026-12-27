@@ -180,8 +180,9 @@ run('恢復停權（#3455）', () => {
     { amount = 3000, paid = 0, discount = 0 } = {},
   ) => {
     const id = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       select $1, student_id, $3, $3, $4 from enrollments where id = $2`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       select $1, c.campus_id, e.student_id, $3, $3, $4
+         from enrollments e join classes c on c.id = e.class_id where e.id = $2`,
       [ctx.orgId, e, d(-42), ctx.userId],
     );
     await q(

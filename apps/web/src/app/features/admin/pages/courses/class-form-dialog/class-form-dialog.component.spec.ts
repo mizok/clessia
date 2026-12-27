@@ -12,6 +12,7 @@ import {
   classSaveErrorText,
   slotPeriodLabel,
 } from './class-form-dialog.component';
+import { ClassEndDialogComponent } from '../class-end-dialog/class-end-dialog.component';
 import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { ClassesService } from '@core/classes.service';
 import { AuthService } from '@core/auth.service';
@@ -429,6 +430,88 @@ describe('ClassFormDialogComponent', () => {
       expect((classesServiceMock.checkScheduleConflicts as any).mock.calls[0][0]).toEqual([
         expect.objectContaining({ effectiveFrom: '2099-02-01', effectiveTo: '2099-06-30' }),
       ]);
+    });
+
+    // R29（#3365）：結束日改早要先過提前結束視窗（取消之後的課、結束報名）；取消視窗＝什麼都不存
+    describe('結束日改早（R29，#3365）', () => {
+      const preview = {
+        className: '舊班',
+        campusName: '本校',
+        fromDate: '2099-06-30',
+        endDate: '2099-03-31',
+        sessions: { count: 3, first: '2099-04-06', last: '2099-04-20' },
+        ending: [],
+        meals: [],
+        paidAfter: [],
+        paidAfterCount: 0,
+      };
+      beforeEach(() => {
+        (classesServiceMock as any).endPreview = vi.fn(() => of({ data: preview }));
+        recreate({ cls: { ...existing, startDate: '2020-01-01', endDate: '2099-06-30' } });
+      });
+
+      it('先開提前結束視窗；按取消不存', () => {
+        (component as any).endDate.set('2099-03-31');
+        (component as any).save();
+        expect((classesServiceMock as any).endPreview).toHaveBeenCalledWith('class-1', {
+          endDate: '2099-03-31',
+        });
+        expect(dialogServiceMock.open).toHaveBeenCalledWith(
+          ClassEndDialogComponent,
+          expect.objectContaining({
+            data: expect.objectContaining({ mode: 'end', via: 'shorten', toDate: '2099-03-31' }),
+          }),
+        );
+        conflictClose$.next(undefined);
+        expect(classesServiceMock.update).not.toHaveBeenCalled();
+        expect(dialogRefMock.close).not.toHaveBeenCalled();
+      });
+
+      it('處理完才存其餘欄位，不再開第二次', () => {
+        (component as any).endDate.set('2099-03-31');
+        (component as any).save();
+        (conflictClose$ as Subject<unknown>).next({ mode: 'end' });
+        expect(classesServiceMock.update).toHaveBeenCalledWith(
+          'class-1',
+          expect.objectContaining({ endDate: '2099-03-31' }),
+        );
+        expect((classesServiceMock as any).endPreview).toHaveBeenCalledTimes(1);
+      });
+
+      it('處理完但其餘欄位存失敗，再改得更早：要再開一次視窗（R6）', () => {
+        (classesServiceMock.update as any).mockReturnValueOnce(
+          throwError(() => ({ error: { error: '存不進去' } })),
+        );
+        (component as any).endDate.set('2099-03-31');
+        (component as any).save();
+        (conflictClose$ as Subject<unknown>).next({ mode: 'end' });
+        (component as any).endDate.set('2099-03-15');
+        (component as any).save();
+        expect((classesServiceMock as any).endPreview).toHaveBeenLastCalledWith('class-1', {
+          endDate: '2099-03-15',
+        });
+        expect((classesServiceMock as any).endPreview).toHaveBeenCalledTimes(2);
+      });
+
+      it('原本沒設結束日、第一次設：也先開提前結束視窗', () => {
+        recreate({ cls: { ...existing, startDate: '2020-01-01', endDate: null } });
+        (component as any).endDate.set('2099-03-31');
+        (component as any).save();
+        expect((classesServiceMock as any).endPreview).toHaveBeenCalledWith('class-1', {
+          endDate: '2099-03-31',
+        });
+        expect(classesServiceMock.update).not.toHaveBeenCalled();
+      });
+
+      it('結束日往後延：不開視窗，直接存', () => {
+        (component as any).endDate.set('2099-12-31');
+        (component as any).save();
+        expect((classesServiceMock as any).endPreview).not.toHaveBeenCalled();
+        expect(classesServiceMock.update).toHaveBeenCalledWith(
+          'class-1',
+          expect.objectContaining({ endDate: '2099-12-31' }),
+        );
+      });
     });
 
     it('K17 本地重疊看班期：新時段跟一段在班期開始前就結束的舊時段同時間，不算重疊', () => {
@@ -1090,7 +1173,13 @@ describe('ClassFormDialogComponent', () => {
     };
     const change = edit(['2099-03-31', '2099-01-31']);
     expect(enrollmentsMock.list).not.toHaveBeenCalled();
-    expect(change('2099-02-28')).toContain('這班有 2 位預定退班（最晚上到 3/31），日期不會跟著改');
+    expect(change('2099-04-30')).toContain('這班有 2 位預定退班（最晚上到 3/31），日期不會跟著改');
+    // 預定上到新結束日之後的會被提前結束截掉（#3459），不算在「不會跟著改」裡
+    const both = change('2099-02-28');
+    expect(both).toContain('這班有 1 位預定退班（最晚上到 1/31）');
+    expect(both).toContain('另有 1 位會改成上到新的結束日');
+    expect(change('2099-04-30')).not.toContain('另有');
+    expect(change('2099-01-15')).toContain('這班有 2 位預定退班會改成上到新的結束日');
     expect(change('2099-06-30')).not.toContain('預定退班');
     expect(change('2099-05-31')).toContain('預定退班');
     expect(enrollmentsMock.list).toHaveBeenCalledTimes(1);

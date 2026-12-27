@@ -29,6 +29,8 @@ export interface MealDraftRow {
   recordId: string | null;
   /** 已結算 —— 鎖住不給改（規則 2） */
   settled: boolean;
+  /** 別校已經訂了：這校只能看、不算這校的份數（#3298） */
+  otherCampusName: string | null;
   /** 這天有請假（ME1）：只是提示。後端回 `null`（不知道）當作沒有，不畫提示 */
   onLeave: boolean;
   /**
@@ -52,13 +54,14 @@ export function rosterToDraft(rows: MealRosterRow[], defaultUnitPrice: number): 
     chapter: [...row.classNames].sort((a, b) => a.localeCompare(b, 'zh-Hant'))[0] ?? '',
     mealDate: row.mealDate,
     // 還沒處理過的落在學生的 opt-in 上 —— 那正是候選名單的意義
-    ordered: row.ordered ?? row.mealDefault,
+    ordered: row.otherCampusName === null && (row.ordered ?? row.mealDefault),
     chargeable: row.chargeable ?? true,
     unitPrice: row.unitPrice ?? defaultUnitPrice,
     // 空字串而不是 null —— textarea/input 綁 null 會變成字面上的 "null"
     note: row.note ?? '',
     recordId: row.recordId,
     settled: row.settled,
+    otherCampusName: row.otherCampusName,
     onLeave: row.onLeave === true,
     confirmed: row.recordId !== null,
   }));
@@ -85,25 +88,27 @@ export function draftTotals(rows: MealDraftRow[]): {
   };
 }
 
+/** 這校還能改的列：沒開帳單、也不是別校訂的 */
+export const isEditable = (row: MealDraftRow): boolean =>
+  !row.settled && row.otherCampusName === null;
+
 /**
  * 送出用的 rows。
  *
  * **沒訂的也要送** —— 明確記一筆 `ordered: false` 比「沒有那一列」好查，
  * 「那天到底是沒訂還是沒人處理」是行政真的會問的問題。
  *
- * 已結算的先濾掉：後端本來就會擋並回 `lockedStudentIds`，前端不送省一趟無效寫入。
+ * 改不了的先濾掉：後端本來就會擋並回報，前端不送省一趟無效寫入。
  */
 export function draftToBatchRows(rows: MealDraftRow[]): MealBatchRow[] {
-  return rows
-    .filter((row) => !row.settled)
-    .map((row) => ({
-      studentId: row.studentId,
-      ordered: row.ordered,
-      chargeable: row.chargeable,
-      unitPrice: row.unitPrice,
-      // **清空要送 null**：送 undefined 後端會當成「沒給」而保留原值，備註就清不掉
-      note: row.note.trim() || null,
-    }));
+  return rows.filter(isEditable).map((row) => ({
+    studentId: row.studentId,
+    ordered: row.ordered,
+    chargeable: row.chargeable,
+    unitPrice: row.unitPrice,
+    // **清空要送 null**：送 undefined 後端會當成「沒給」而保留原值，備註就清不掉
+    note: row.note.trim() || null,
+  }));
 }
 
 /** 當日名單依班級分章（A6 `.chap`）。章依班名排序，沒班級的放最後；章內維持 API 的姓名順序 */
@@ -172,12 +177,13 @@ export function draftSnapshot(rows: MealDraftRow[]): ReadonlyMap<string, string>
  * 改了又改回原值＝沒改；已結算的列鎖住、改不了，不算。
  */
 export function changedCount(rows: MealDraftRow[], baseline: ReadonlyMap<string, string>): number {
-  return rows.filter((row) => !row.settled && baseline.get(row.studentId) !== draftKey(row)).length;
+  return rows.filter((row) => isEditable(row) && baseline.get(row.studentId) !== draftKey(row))
+    .length;
 }
 
 /** 還沒存過的（`recordId === null`）且沒被鎖住的列數 —— 「N 位還沒確認」 */
 export function unhandledCount(rows: MealDraftRow[]): number {
-  return rows.filter((row) => !row.settled && row.recordId === null).length;
+  return rows.filter((row) => isEditable(row) && row.recordId === null).length;
 }
 
 /** 區間依日期分章（A6 `.chap`）。維持後端的新到舊（分頁也是照這個順序切的） */

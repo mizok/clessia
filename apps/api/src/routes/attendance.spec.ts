@@ -1275,6 +1275,7 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
     teachesThisClass = true,
     responsible: 'admin' | 'teacher' = 'teacher',
     enrollmentStatus = 'active',
+    studentId = 'stu-1',
   ) {
     const upserted: Array<Record<string, unknown>> = [];
     // 補登窗是按台北日期算的，所以測試也要用台北的今天
@@ -1331,10 +1332,20 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
                 table === 'enrollments'
                   ? [
                       {
-                        student_id: 'stu-1',
+                        student_id: studentId,
                         status: enrollmentStatus,
                         effective_from: '2020-01-01',
                         effective_to: null,
+                        enrollment_pauses:
+                          enrollmentStatus === 'suspended'
+                            ? [
+                                {
+                                  kind: 'suspended',
+                                  started_at: '2020-01-01T00:00:00Z',
+                                  ended_at: null,
+                                },
+                              ]
+                            : [],
                       },
                     ]
                   : table === 'sessions'
@@ -1448,6 +1459,33 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
     expect(admin.status).toBe(200);
     expect(admin.upserted).toHaveLength(1);
   });
+
+  it.each(['suspended', 'pending_payment'])(
+    '單筆點名同一道閘（%s）：老師標出席 403，行政標缺席 400',
+    async (enrollmentStatus) => {
+      const STUDENT = '00000000-0000-4000-8000-000000000002';
+      const post = async (role: string, status: string) => {
+        const { app } = createBatchApp([role], true, 'teacher', enrollmentStatus, STUDENT);
+        const res = await app.request(
+          '/api/attendance',
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              eventId: '00000000-0000-4000-8000-000000000001',
+              studentId: STUDENT,
+              status,
+            }),
+          },
+          undefined,
+          { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
+        );
+        return [res.status, ((await res.json()) as { code?: string }).code];
+      };
+      expect(await post('teacher', 'present')).toEqual([403, 'PAUSED_ADMIN_ONLY']);
+      expect(await post('admin', 'absent')).toEqual([400, 'PAUSED_PRESENT_ONLY']);
+    },
+  );
 
   it('管理員點的名記成 admin', async () => {
     const { upserted } = await save(['admin']);

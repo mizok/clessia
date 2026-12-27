@@ -3,8 +3,9 @@
 --
 -- enrollment_pauses：一段一列，停權幾次就幾列。
 --   suspended＝停權：started_at 起，恢復時寫 ended_at；一直沒恢復（含直接退班）就留空，那之後都算停著。
---   unpaid＝繳費前：started_at 留空（從報名開始就算），ended_at 是離開待繳費的時刻。還在待繳費的沒有這列，看報名狀態。
--- 一堂課在不在裡面看**下課時刻**：started_at < 下課 <= ended_at。
+--   unpaid＝繳費前：started_at 留空（從報名開始就算），ended_at 是離開待繳費的時刻；一直沒繳就退班的留空。
+--     還在待繳費的沒有這列，看報名狀態。待繳費離開的去向：轉正式、停權、退班都記；作廢（含移除報名）不記，整筆不算數。
+-- 一堂課在不在裡面看**下課時刻**：started_at < 下課 <= ended_at，留空的那頭不設限。
 --
 -- 用觸發器而不是在各支路由補一句：改報名狀態的寫入分散在停權、恢復、退班、自動退班、收款與 0 元單轉正式，
 -- 觸發器跟著那句 UPDATE 在同一筆交易，漏不掉下一個新增的寫入點。誰辦的在 audit_logs，這裡不重複記。
@@ -31,8 +32,7 @@ CREATE TABLE public.enrollment_pauses (
   resolution    public.enrollment_pause_resolution NULL,
   resolution_note text NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT enrollment_pauses_bounds CHECK (
-    CASE kind WHEN 'suspended' THEN started_at IS NOT NULL ELSE ended_at IS NOT NULL END),
+  CONSTRAINT enrollment_pauses_bounds CHECK (kind = 'unpaid' OR started_at IS NOT NULL),
   CONSTRAINT enrollment_pauses_order CHECK (ended_at >= started_at),
   -- 恢復了的停權才有得決定
   CONSTRAINT enrollment_pauses_resolution CHECK (
@@ -57,23 +57,26 @@ DECLARE
     WHEN NEW.status_changed_at < ((now() - interval '5 minutes') AT TIME ZONE 'Asia/Taipei')::date
     THEN NEW.status_changed_at::timestamp AT TIME ZONE 'Asia/Taipei'
     ELSE now() END;
+  -- 還沒結束的那一段是哪一種；沒有是 NULL
+  v_open public.enrollment_pause_kind := (
+    SELECT kind FROM public.enrollment_pauses WHERE enrollment_id = NEW.id AND ended_at IS NULL);
 BEGIN
-  -- 停權中退班、又改回停權（收掉的班重開）：中間沒回來上過課，還是同一段，起點與原因不動
-  IF NEW.status = 'suspended' AND EXISTS (
-    SELECT 1 FROM public.enrollment_pauses WHERE enrollment_id = NEW.id AND ended_at IS NULL
-  ) THEN
-    RETURN NULL;
-  END IF;
-  IF TG_OP = 'UPDATE' AND NEW.status = 'active' THEN
-    -- 不看是從哪個狀態回來的：停權中退班的那段還開著，復班也要關
+  IF v_open IS NOT NULL AND (NEW.status = 'active' OR (NEW.status = 'suspended' AND v_open = 'unpaid')) THEN
+    -- 不看是從哪個狀態回來的：停權中退班、沒繳就退班的那段還開著，復班要關；
+    -- 沒繳就退班的那段改成停權也要關，下面另開一段停權
     UPDATE public.enrollment_pauses SET ended_at = GREATEST(started_at, v_at)
      WHERE enrollment_id = NEW.id AND ended_at IS NULL;
   END IF;
-  IF TG_OP = 'UPDATE' AND OLD.status = 'pending_payment' AND NEW.status IN ('active', 'suspended') THEN
+  -- 只排除作廢，不逐一列狀態：之後多一種狀態也不會漏記。
+  -- 原本就有一段開著的（退班後又回到待繳費）：退班不再新增，不能因為記起訖讓退班失敗；
+  -- 轉正式、停權那種有結束時刻，照樣記。開著的就是繳費前那段的，上面已經結束它，不重複
+  IF TG_OP = 'UPDATE' AND OLD.status = 'pending_payment' AND NEW.status <> 'void'
+     AND (v_open IS NULL OR (v_open = 'suspended' AND NEW.status <> 'withdrawal')) THEN
     INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, ended_at)
-    VALUES (NEW.org_id, NEW.id, 'unpaid', v_at);
+    VALUES (NEW.org_id, NEW.id, 'unpaid', CASE WHEN NEW.status = 'withdrawal' THEN NULL ELSE v_at END);
   END IF;
-  IF NEW.status = 'suspended' THEN
+  -- 停權中退班、又改回停權（收掉的班重開）：中間沒回來上過課，還是同一段，起點與原因不動
+  IF NEW.status = 'suspended' AND v_open IS DISTINCT FROM 'suspended' THEN
     INSERT INTO public.enrollment_pauses (org_id, enrollment_id, kind, started_at, reason)
     VALUES (NEW.org_id, NEW.id, 'suspended', v_at, NEW.status_reason);
   END IF;

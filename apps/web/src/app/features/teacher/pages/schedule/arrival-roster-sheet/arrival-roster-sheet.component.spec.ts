@@ -168,6 +168,26 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     expect(notes()).toEqual(['出席']);
   });
 
+  it('停之前就寫好的請假、缺席：寫停權、繳費前，不算請假；刷了卡的只寫時間（#3402）', async () => {
+    await render({}, [
+      student('s1', '王小明', { status: 'present' }),
+      student('s2', '李小華', { pause: 'suspended', status: 'on_leave' }),
+      student('s3', '陳小美', { pause: 'unpaid', hasLeaveRequest: true }),
+      student('s4', '林小安', {
+        pause: 'suspended',
+        status: 'absent',
+        checkedInAt: '2027-03-05T08:12:00Z',
+        checkInSource: 'scan',
+      }),
+    ]);
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map(
+      (el) => el.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(rows).toEqual(['出席', '停權', '繳費前', '16:12 掃碼到']);
+    expect(text()).toContain('到 1／1');
+    expect(text()).not.toContain('請假');
+  });
+
   it('過去的課、試聽生沒有紀錄 → 寫「未確認」，在籍的照舊（#3230）', async () => {
     await render({ isToday: false }, [
       student('s1', '王小明'),

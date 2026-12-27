@@ -1,5 +1,16 @@
 <app-dialog-frame title="退費" (closed)="close()">
-  @if (options(); as o) {
+  <app-refund-proof-print />
+  @if (done(); as d) {
+    <div class="flex flex-col gap-2" data-testid="refund-done" role="status">
+      <p class="m-0 text-base text-zinc-900">已退 {{ money(d.amount) }}。</p>
+      @if (d.receiptNo !== null) {
+        <p class="m-0 text-base text-zinc-900">退費證明 第 {{ d.receiptNo }} 號</p>
+      }
+      <p class="m-0 text-sm text-zinc-600">
+        現金退費請印出來給家長簽收；轉帳退費印出來給家長留存。之後也可以從帳單明細補印。
+      </p>
+    </div>
+  } @else if (options(); as o) {
     <div class="flex flex-col gap-5">
       <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">
         {{ subject() }}・應繳 {{ money(o.total) }}・已收 {{ money(o.netPaid) }}
@@ -81,23 +92,25 @@
             <p class="m-0 text-sm text-zinc-700" data-testid="refund-attendance">{{ facts }}</p>
           }
           <section class="flex flex-col gap-1">
-              <label class="text-md font-semibold text-zinc-700" for="refund-amount">{{
-                amountLabel()
-              }}</label>
-              <input
-                id="refund-amount"
-                type="number"
-                min="1"
-                [max]="o.feeLeft ?? 0"
-                inputmode="numeric"
-                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
-                aria-describedby="refund-amount-hint"
-                data-testid="refund-amount"
-                [ngModel]="amount()"
-                (ngModelChange)="setAmount($event)"
-              />
-              <p id="refund-amount-hint" class="m-0 text-sm text-zinc-600">最多 {{ money(o.feeLeft ?? 0) }}（這班在這張帳單剩下的學費）。</p>
-            </section>
+            <label class="text-md font-semibold text-zinc-700" for="refund-amount">{{
+              amountLabel()
+            }}</label>
+            <input
+              id="refund-amount"
+              type="number"
+              min="1"
+              [max]="o.feeLeft ?? 0"
+              inputmode="numeric"
+              class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
+              aria-describedby="refund-amount-hint"
+              data-testid="refund-amount"
+              [ngModel]="amount()"
+              (ngModelChange)="setAmount($event)"
+            />
+            <p id="refund-amount-hint" class="m-0 text-sm text-zinc-600">
+              最多 {{ money(o.feeLeft ?? 0) }}（這班在這張帳單剩下的學費）。
+            </p>
+          </section>
           @if (pack()) {
             <section class="flex flex-col gap-1">
               <label class="text-md font-semibold text-zinc-700" for="refund-pack">退幾堂</label>
@@ -251,7 +264,9 @@
                 [ngModel]="amount()"
                 (ngModelChange)="setAmount($event)"
               />
-              <p id="refund-item-amount-hint" class="m-0 text-sm text-zinc-600">最多 {{ money(selected.amount) }}（這一項的錢）。</p>
+              <p id="refund-item-amount-hint" class="m-0 text-sm text-zinc-600">
+                最多 {{ money(selected.amount) }}（這一項的錢）。
+              </p>
             </section>
           }
         }
@@ -327,6 +342,20 @@
                   >{{ a.createdAt.slice(0, 10) }} {{ reasonLabel[a.reason] }}</span
                 >
                 <span class="tabular-nums">{{ money(a.amount) }}</span>
+                @if (a.receiptNo !== null) {
+                  <span class="text-sm text-zinc-600">退費證明 第 {{ a.receiptNo }} 號</span>
+                }
+                @if (a.paymentId !== null && a.receiptNo !== null) {
+                  <button
+                    type="button"
+                    class="min-h-11"
+                    [class]="linkClass"
+                    [attr.data-testid]="'reprint-' + a.id"
+                    (click)="printProof(a.paymentId, true)"
+                  >
+                    補印
+                  </button>
+                }
                 @if (a.revokedAt) {
                   <span class="text-sm text-zinc-600">已撤回</span>
                 } @else if (a.block) {
@@ -349,6 +378,11 @@
                   data-testid="revoke-confirm"
                 >
                   <p class="m-0 text-sm font-semibold text-zinc-700">錢退給家長了嗎？</p>
+                  @if (a.receiptNo !== null && moneyReturned() === false) {
+                    <p class="m-0 text-sm text-zinc-600" data-testid="revoke-proof-hint">
+                      如果印過第 {{ a.receiptNo }} 號退費證明，請收回作廢。
+                    </p>
+                  }
                   @if (a.moneyOnVoided) {
                     <p class="m-0 text-sm text-zinc-600" data-testid="revoke-money-on-voided">
                       這筆退的錢記在作廢的舊帳單上，撤回後帳單回升、家長要再繳。
@@ -356,15 +390,15 @@
                   }
                   <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="錢退給家長了嗎">
                     @if (!a.moneyOnVoided) {
-                    <label [class]="pillClass">
-                      <input
-                        type="radio"
-                        name="refund-returned"
-                        class="m-0 accent-zinc-900"
-                        [checked]="moneyReturned() === false"
-                        (change)="moneyReturned.set(false)"
-                      />還沒給，這筆退費一起刪掉
-                    </label>
+                      <label [class]="pillClass">
+                        <input
+                          type="radio"
+                          name="refund-returned"
+                          class="m-0 accent-zinc-900"
+                          [checked]="moneyReturned() === false"
+                          (change)="moneyReturned.set(false)"
+                        />還沒給，這筆退費一起刪掉
+                      </label>
                     }
                     <label [class]="pillClass">
                       <input
@@ -420,7 +454,7 @@
     }
   }
   <ng-container dialogFoot>
-    @if (totalText(); as total) {
+    @if (!done() && totalText(); as total) {
       <p
         class="form-dialog__why m-0 mr-auto text-base font-semibold text-zinc-900"
         data-testid="refund-total"
@@ -435,9 +469,19 @@
       [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
       (click)="close()"
     >
-      {{ request() ? '取消' : '關閉' }}
+      {{ request() && !done() ? '取消' : '關閉' }}
     </button>
-    @if (request()) {
+    @if (done(); as d) {
+      <button
+        type="button"
+        class="min-h-11"
+        [class]="buttonClass + ' ' + primaryClass"
+        data-testid="print-refund-proof"
+        (click)="printProof(d.paymentId, false)"
+      >
+        列印退費證明
+      </button>
+    } @else if (request()) {
       <button
         type="button"
         class="min-h-11"

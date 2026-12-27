@@ -127,6 +127,29 @@ describe('哪些堂列、停著的怎麼寫（裁定 1；R47，#3402）', () => 
   });
 });
 
+describe('停之前就寫好的紀錄（#3402）', () => {
+  it('停權期間的缺席、請假寫停權，不算本月缺席；還沒上完的不列；停權前的照紀錄', () => {
+    const rows = buildAttendanceDays({
+      ...base,
+      dateTo: '2026-10-25',
+      enrollments: [SUSPENDED],
+      sessions: ['17', '19', '20', '24'].map((d) => session(d, `2026-10-${d}`)),
+      records: [
+        record('r1', 'ev-17', '2026-10-17', { status: 'absent' }),
+        record('r2', 'ev-19', '2026-10-19', { status: 'absent' }),
+        record('r3', 'ev-20', '2026-10-20', { status: 'on_leave' }),
+        record('r4', 'ev-24', '2026-10-24', { status: 'on_leave' }),
+      ],
+    });
+    expect(rows.map((r) => [r.sessionId, r.status, r.derived])).toEqual([
+      ['20', null, 'suspended'],
+      ['19', null, 'suspended'],
+      ['17', 'absent', null],
+    ]);
+    expect(monthlyAbsent(rows, '2026-10-01', '2026-10-22', '20:00')).toBe(1);
+  });
+});
+
 describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
   it('沒點名的堂也列出來，status 是 null（不是缺席）', () => {
     const rows = buildAttendanceDays({ ...base, sessions: [session('s1', '2026-10-20')] });

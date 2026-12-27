@@ -236,6 +236,7 @@ export async function planResume(
         {
           enrollmentId,
           studentId: enrollment.student_id,
+          campusId: head.campus_id,
           fullAmount: head.amount,
           waivedNote: head.agreed_amount === 0 ? head.adjustment_note?.trim() || '免收' : null,
           effectiveFrom: enrollment.billable_from,
@@ -279,6 +280,8 @@ export async function planResume(
 }
 
 interface Head {
+  /** 班的分校：補開的帳單開在那間（#3298） */
+  readonly campus_id: string;
   readonly billing_mode: string | null;
   readonly calendar_id: string | null;
   readonly amount: number;
@@ -294,7 +297,7 @@ interface Head {
 
 async function readHead(db: Queryable, input: ResumeKey): Promise<Head> {
   const { rows } = await db.query(
-    `select e.billing_mode::text as billing_mode, ft.calendar_id, e.adjustment_note,
+    `select c.campus_id, e.billing_mode::text as billing_mode, ft.calendar_id, e.adjustment_note,
             e.agreed_amount::float8 as agreed_amount,
             coalesce(e.agreed_amount, ft.amount, 0)::float8 as amount, c.max_students,
             (select count(*) from public.enrollments o
@@ -624,6 +627,7 @@ async function openInvoice(
       orgId: input.orgId,
       userId: input.userId,
       studentId: plan.studentId,
+      campusId: tuition.campusId,
       issuedAt: input.today,
       dueDate: addDaysToDateString(input.today, plan.dueDays),
       invoiceNote: NEW_INVOICE_NOTE,
