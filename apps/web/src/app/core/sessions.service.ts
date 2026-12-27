@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
+import type { BusyEntry, TeacherFacts } from '@clessia/schedule-rules';
 import { environment } from '@env/environment';
 
 export interface Session {
@@ -207,6 +208,28 @@ export interface SubstitutedAwayEntry {
 
 // ── Batch operation types ──────────────────────────────────────
 
+/** 老師與時段（#3472 安排補課）：判斷在 `@clessia/schedule-rules`，這裡只有事實 */
+export interface TeacherAvailability {
+  targets: Array<{
+    sessionId: string;
+    classId: string;
+    className: string;
+    campusId: string;
+    campusName: string;
+    subjectId: string;
+    subjectName: string;
+    sessionDate: string;
+    startTime: string;
+    endTime: string;
+    teacherId: string | null;
+  }>;
+  slotTimes: Array<{ campusId: string; times: string[] }>;
+  teachers: TeacherFacts[];
+  teacherBusy: Array<BusyEntry & { teacherId: string }>;
+  studentBusy: Array<BusyEntry & { studentId: string }>;
+  classBusy: Array<{ classId: string; start: string; end: string; status: string }>;
+}
+
 export interface BatchAssignInput {
   readonly sessionIds: string[];
   readonly teacherId: string;
@@ -365,6 +388,16 @@ export class SessionsService {
   }): Observable<{ data: SubstitutedAwayEntry[] }> {
     return this.http.get<{ data: SubstitutedAwayEntry[] }>(`${this.endpoint}/substituted-away`, {
       params: { teacherId: params.teacherId, from: params.from, to: params.to },
+    });
+  }
+
+  /** 要排的幾堂在 `date` 那天：誰可以排、誰哪些時段有課（#3472） */
+  teacherAvailability(
+    date: string,
+    sessionIds: readonly string[],
+  ): Observable<TeacherAvailability> {
+    return this.http.get<TeacherAvailability>(`${this.endpoint}/teacher-availability`, {
+      params: { date, sessionIds: sessionIds.join(',') },
     });
   }
 
