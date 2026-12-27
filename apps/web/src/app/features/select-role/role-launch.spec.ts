@@ -203,12 +203,14 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     expect(app.hasAttribute('inert')).toBe(false);
   });
 
-  it('首頁先到、動畫還在播：不會冒出「載入中…」', async () => {
+  it('首頁在 1.45 秒到：淡出途中跨過 1.5 秒，也不會閃出「載入中…」', async () => {
     await setup();
     choose();
+    await tick(1450);
     await arrive();
-    await tick(PLAY_MS + FADE_MS + 2000);
-    expect(document.body.textContent).not.toContain('載入中');
+    await tick(100);
+    expect(cover()).toBeTruthy();
+    expect(cover()?.querySelector('[role="status"]')?.textContent).toBe('');
   });
 
   it('首頁比彈窗淡出還早到：彈窗留著自己淡完，不跟著這一頁被切掉', async () => {
