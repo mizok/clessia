@@ -19,7 +19,7 @@ export interface OverpaidDialogResult {
 
 /**
  * 待退清單（#3477 PR2）：沒作廢、已繳比應繳多的帳單。〔退費〕開退費視窗（原因預選「退多繳的」），
- * 〔不退〕在列內寫原因（家長看不到）。退完或決定不退就從清單拿掉；多繳金額變了會再出現（後端判）。
+ * 〔決定不退〕在列內寫原因（家長看不到）。退完或決定不退就從清單拿掉；多繳金額變了會再出現（後端判）。
  * 跟帳單頁待辦列的數字是同一支查詢（`overpaidQueue`）、同一個分校範圍。
  */
 @Component({
@@ -46,7 +46,7 @@ export class OverpaidDialogComponent {
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
   protected readonly rows = signal<OverpaidRow[]>([]);
-  /** 正在寫「不退」原因的那張 */
+  /** 正在寫「決定不退」原因的那張 */
   protected readonly keeping = signal<string | null>(null);
   protected readonly note = signal('');
   protected readonly saving = signal(false);

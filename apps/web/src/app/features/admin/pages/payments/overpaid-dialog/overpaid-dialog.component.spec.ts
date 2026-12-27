@@ -61,7 +61,15 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     await settle();
   }
 
-  it('每列：學生、帳單上的班與帳單編號、可退多少，〔退費〕〔不退〕；讀的是頂欄這間分校', async () => {
+  it('說明句：退或決定不退就拿掉、不退的錢留在這張帳單上（不暗示會抵下期）', async () => {
+    await open([ROW]);
+    expect(text()).toContain(
+      '家長繳的比應繳多。退給家長，或決定不退並寫原因，就會從這裡拿掉。不退的錢留在這張帳單上。',
+    );
+    expect(text()).not.toContain('抵');
+  });
+
+  it('每列：學生、帳單上的班與帳單編號、可退多少，〔退費〕〔決定不退〕；讀的是頂欄這間分校', async () => {
     await open([ROW]);
     expect(service.overpaidQueue).toHaveBeenCalledWith('campus-1');
     const row = el().querySelector('[data-invoice="i1"]')!;
@@ -69,7 +77,7 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     expect(row.textContent!.replace(/\s+/g, ' ')).toContain('國二數學、美術 · INV-2612-001');
     expect(row.textContent!.replace(/\s+/g, ' ')).toContain('可退 400 元');
     expect(button('退費', row)).toBeDefined();
-    expect(button('不退', row)).toBeDefined();
+    expect(button('決定不退', row)).toBeDefined();
   });
 
   it('〔退費〕開退費視窗（這張帳單）；退了就重讀清單，關窗回報動過', async () => {
@@ -87,9 +95,9 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     expect(ref.close).toHaveBeenCalledWith({ changed: true });
   });
 
-  it('〔不退〕：列內寫原因（家長看不到），沒寫不能按；送出帶畫面上的應繳已繳，成功就重讀', async () => {
+  it('〔決定不退〕：列內寫原因（家長看不到），沒寫不能按；送出帶畫面上的應繳已繳，成功就重讀', async () => {
     await open([ROW]);
-    button('不退')!.click();
+    button('決定不退')!.click();
     await settle();
     expect(text()).toContain('為什麼不退（必填，家長看不到）');
     const confirm = button('確定不退')!;
@@ -114,7 +122,7 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
 
   it('不退被擋（帳單剛被改過）：寫伺服器那句、重讀換成現在的數字', async () => {
     await open([ROW]);
-    button('不退')!.click();
+    button('決定不退')!.click();
     await settle();
     const input = el().querySelector<HTMLInputElement>('#keep-note-i1')!;
     input.value = '留著';

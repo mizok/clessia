@@ -10,7 +10,7 @@
     <p class="px-4 py-8 text-center text-sm text-zinc-500">沒有多繳要退的帳單。</p>
   } @else {
     <p class="m-0 text-sm text-zinc-600">
-      家長繳的比應繳多。退給家長，或決定不退並寫原因，就會從這裡拿掉。
+      家長繳的比應繳多。退給家長，或決定不退並寫原因，就會從這裡拿掉。不退的錢留在這張帳單上。
     </p>
     @if (error()) {
       <p class="m-0 text-sm text-red-700" role="alert" data-testid="overpaid-error">
@@ -42,7 +42,7 @@
               (onClick)="refund(row)"
             />
             <p-button
-              label="不退"
+              label="決定不退"
               size="small"
               [text]="true"
               severity="secondary"
