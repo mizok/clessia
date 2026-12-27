@@ -104,6 +104,11 @@ export class RenewalComponent {
     () => this.items().length > 0 && this.items().every((i) => i.billed),
   );
   protected readonly someBilled = computed(() => this.items().some((i) => i.billed));
+  protected readonly billingNote = computed(() =>
+    this.allBilled()
+      ? '下期帳單已經開好了。'
+      : `${this.someBilled() ? '其他課的' : '下期'}費用將於開學前由補習班開立。`,
+  );
 
   protected openRequest(): void {
     const child = this.childScope.activeChild();
