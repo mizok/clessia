@@ -3,20 +3,41 @@ import type { EnrollmentRemoval, RemovalMeal } from '@core/enrollments.service';
 const money = (amount: number) => `${amount.toLocaleString('en-US')} 元`;
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 
-/** 之後那天沒有別的課的餐會一起取消（#3494）；沒有就空的 */
+const daysText = (meals: readonly RemovalMeal[]) =>
+  meals.length > 5
+    ? `${monthDay(meals[0]!.date)} 到 ${monthDay(meals.at(-1)!.date)} 共 ${meals.length} 天`
+    : meals.map((m) => monthDay(m.date)).join('、');
+
+/** 之後的餐：哪裡都沒課的一起取消（#3494）；別校還有課的留著，寫明哪天、哪校、要取消去哪裡（#3468）。沒有就空的 */
 export function removalMealNotes(meals: readonly RemovalMeal[]): string[] {
   const later = meals.filter((m) => !m.today);
-  if (later.length === 0) return [];
-  const days =
-    later.length > 5
-      ? `${monthDay(later[0]!.date)} 到 ${monthDay(later.at(-1)!.date)} 共 ${later.length} 天`
-      : later.map((m) => monthDay(m.date)).join('、');
-  const total = later.reduce((sum, m) => sum + m.unitPrice, 0);
-  return [
-    `之後沒有課的餐一起取消：${days}（${money(total)}）。${
-      later.some((m) => m.invoiceId) ? '已經開進帳單的會扣掉，繳過的到帳單記退費。' : ''
-    }`,
-  ];
+  const off = later.filter((m) => m.campusNames.length === 0);
+  const notes: string[] = [];
+  if (off.length > 0) {
+    const total = off.reduce((sum, m) => sum + m.unitPrice, 0);
+    notes.push(
+      `之後沒有課的餐一起取消：${daysText(off)}（${money(total)}）。${
+        off.some((m) => m.invoiceId) ? '已經開進帳單的會扣掉，繳過的到帳單記退費。' : ''
+      }`,
+    );
+  }
+  // 同樣幾校、同樣有沒有開帳的寫成一句
+  const kept = new Map<string, RemovalMeal[]>();
+  for (const m of later.filter((x) => x.campusNames.length > 0)) {
+    const key = `${m.invoiceId !== null}|${m.campusNames.join('、')}`;
+    kept.set(key, [...(kept.get(key) ?? []), m]);
+  }
+  for (const group of kept.values()) {
+    const { invoiceId, campusNames } = group[0]!;
+    notes.push(
+      `${daysText(group)}的餐留著，${group.length > 1 ? '那幾天' : '那天'}${campusNames.join('、')}還有課。${
+        invoiceId
+          ? '已經開進帳單；到帳單退餐費會把那筆明天起的餐一次全退，不能只退這幾天。'
+          : '不要的話到「餐費」頁取消。'
+      }`,
+    );
+  }
+  return notes;
 }
 
 /** 今天有訂餐才問（#3494）：餐可能已經做了，不猜 */

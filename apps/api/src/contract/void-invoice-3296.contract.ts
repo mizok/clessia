@@ -613,6 +613,74 @@ run('作廢帳單（#898、#3296）', () => {
     ).toEqual([]);
   });
 
+  it('他不報了、一次離開兩校的班（#3468）：兩校的餐都看；那天只在另一校有課的留著、照收，哪裡都沒課的取消', async () => {
+    const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+      ctx.orgId,
+    ]);
+    const farClass = (name: string) =>
+      one(
+        `insert into classes (org_id, campus_id, course_id, name)
+         select org_id, $2, course_id, $3 from classes where id = $1`,
+        [fx.math, campus, name],
+      );
+    const far = await farClass('分校要離開的班');
+    const farStay = await farClass('分校留著的班');
+    const math = await enroll(fx.math);
+    const farE = await enroll(far);
+    await enroll(fx.art, '2026-01-01', 'active');
+    await enroll(farStay, '2026-01-01', 'active');
+    const id = await bill([
+      ['tuition', 3000, math],
+      ['tuition', 2000, farE],
+      ['meal', 160, null],
+    ]);
+    const mealItem = (await itemsOf(id)).find((i) => i.type === 'meal')!.id;
+    // [幾天後, 餐在哪校, 那天留著的班]：前兩份那校沒課、另一校還有課；中間兩份那校還有課；後兩份哪裡都沒課
+    const plan: Array<[number, string, string | null]> = [
+      [7, campus, fx.art],
+      [8, fx.campus, farStay],
+      [9, campus, farStay],
+      [10, fx.campus, fx.art],
+      [11, campus, null],
+      [12, fx.campus, null],
+    ];
+    for (const [n, where, klass] of plan) {
+      const date = addDaysToDateString(day, n);
+      if (klass)
+        await q(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+           values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned')`,
+          [ctx.orgId, klass, date],
+        );
+      // 7、11 天後的已經開進這張：留著的照收，取消的扣掉
+      await q(
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, $4, 80, $5)`,
+        [ctx.orgId, where, fx.student, date, n === 7 || n === 11 ? mealItem : null],
+      );
+    }
+    const at = (n: number) => addDaysToDateString(day, n);
+    expect(await preview(id)).toMatchObject({
+      remaining: 80,
+      meals: [
+        { date: at(7), campusNames: ['本校'] },
+        { date: at(8), campusNames: ['分校'] },
+        { date: at(11), campusNames: [] },
+        { date: at(12), campusNames: [] },
+      ],
+    });
+    expect(await voidIt(id, { kind: 'remove' })).toMatchObject({ status: 200 });
+    expect(await invoiceOf(id)).toMatchObject({ voided: false, total: 80 });
+    expect(
+      (
+        await q<{ d: string }>(
+          'select meal_date::text as d from meal_records where org_id = $1 and ordered order by 1',
+          [ctx.orgId],
+        )
+      ).map((r) => r.d),
+    ).toEqual([at(7), at(8), at(9), at(10)]);
+  });
+
   it.each<[string, Array<[string, number]>, string[], number | null, number | null]>([
     ['之後的餐全取消：整張作廢', [['meal', 80]], ['later'], null, null],
     ['別班的 0 元學費還在：不是整張作廢', [['tuition', 0]], [], 0, 0],

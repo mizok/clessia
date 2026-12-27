@@ -11,6 +11,7 @@ import {
   type ChangedRow,
 } from './record-payment';
 import {
+  cancelsMeal,
   planRemoval,
   removalMeals,
   removeEnrollmentInTx,
@@ -119,8 +120,8 @@ export async function previewVoid(
   return {
     pending,
     removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
-    remaining: await remainingWithout(meals.filter((m) => !m.today)),
-    remainingIfTodayCancelled: await remainingWithout(meals),
+    remaining: await remainingWithout(meals.filter((m) => cancelsMeal(m, false))),
+    remainingIfTodayCancelled: await remainingWithout(meals.filter((m) => cancelsMeal(m, true))),
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
     waived: await waivedOnInvoice(db, { orgId, invoiceIds: [invoiceId] }),
     suspendedDeducted: deducted as VoidPreview['suspendedDeducted'],

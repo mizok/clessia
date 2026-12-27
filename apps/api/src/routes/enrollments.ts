@@ -1412,7 +1412,7 @@ const WithdrawalPlanSchema = z
     open: z.array(SettlementInvoiceSchema),
     /** 已經繳清、繳的比上過的多：只提醒 */
     refundable: z.array(SettlementInvoiceSchema.extend({ refund: z.number() })),
-    /** 最後上課日之後訂的餐，那天沒有別的課 */
+    /** 最後上課日之後訂的餐，那天在這間分校沒有別的課 */
     meals: z.array(
       z.object({ date: z.string(), unitPrice: z.number(), invoiceId: z.string().nullable() }),
     ),
@@ -1713,7 +1713,7 @@ const SuspensionPlanSchema = z
     today: z.string(),
     /** 這筆報名的帳單還有多少沒繳：只提醒，停權不改金額 */
     unpaid: z.number(),
-    /** 明天起訂了的餐，那天沒有別的課 */
+    /** 明天起訂了的餐，那天在這間分校沒有別的課 */
     mealsAfter: z.array(SuspensionMealSchema),
     /** 今天的 */
     mealsToday: z.array(SuspensionMealSchema),
@@ -2622,6 +2622,8 @@ app.openapi(
                     unitPrice: z.number(),
                     today: z.boolean(),
                     invoiceId: z.string().nullable(),
+                    /** 那天還有課的別校：之後的餐留著，不取消（#3468） */
+                    campusNames: z.array(z.string()),
                   }),
                 ),
               }),
@@ -2661,7 +2663,7 @@ app.openapi(
           blocked: blocked && { code: blocked, message: REMOVAL_BLOCK_MESSAGE[blocked] },
           invoices: [...invoices],
           lastClassWithCard,
-          meals: [...meals],
+          meals: meals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
         },
       },
       200,

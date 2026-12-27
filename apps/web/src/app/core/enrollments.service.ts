@@ -3,13 +3,15 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
-/** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的由行政決定 */
+/** 移除後那天就沒有課的餐（#3494）：今天的由行政決定；之後的一起取消，別校還有課的留著（#3468） */
 export interface RemovalMeal {
   readonly date: string;
   readonly unitPrice: number;
   readonly today: boolean;
   /** 已經開進哪一張帳單；還沒開是 null */
   readonly invoiceId: string | null;
+  /** 那天還有課的別校 */
+  readonly campusNames: readonly string[];
 }
 
 export type TodayMealChoice = 'cancel' | 'keep';
@@ -392,7 +394,7 @@ export interface SuspensionPlan {
   today: string;
   /** 還有多少沒繳：只提醒 */
   unpaid: number;
-  /** 明天起訂了的餐，那天沒有別的課 */
+  /** 明天起訂了的餐，那天在這間分校沒有別的課 */
   mealsAfter: WithdrawalPlan['meals'];
   mealsToday: WithdrawalPlan['meals'];
 }
