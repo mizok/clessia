@@ -67,6 +67,43 @@ describe('buildAcademyExamExpectedCounts', () => {
     expect(expectedWhenSuspendedOn('2026-04-10')).toBe(1);
   });
 
+  it('停權當天只看這班的課，同一天別班的課不算（#3535）', () => {
+    const lesson = (class_id: string, start_time: string, end_time: string) => ({
+      class_id,
+      session_date: '2026-04-10',
+      start_time,
+      end_time,
+    });
+    const expectedWith = (...lessons: ReturnType<typeof lesson>[]) =>
+      buildAcademyExamExpectedCounts({
+        exams,
+        examClasses,
+        enrollments: [
+          {
+            class_id: 'class-1',
+            student_id: 'stu-1',
+            effective_from: '2026-01-01',
+            effective_to: null,
+            status: 'suspended',
+            // 台北 14:00 停權
+            enrollment_pauses: [
+              { kind: 'suspended' as const, started_at: '2026-04-10T06:00:00Z', ended_at: null },
+            ],
+            last_day_until: null,
+          },
+        ],
+        scores: [],
+        daySlots: toDaySlots(lessons),
+      }).get('exam-1');
+
+    // 這班只有晚上的課：別班早上有課也不算他
+    expect(
+      expectedWith(lesson('class-1', '19:00', '21:00'), lesson('class-2', '09:00', '11:00')),
+    ).toBe(0);
+    // 這班當天沒課：別班晚上有課也照算他
+    expect(expectedWith(lesson('class-2', '19:00', '21:00'))).toBe(1);
+  });
+
   it('考試日之前就退班 → 不算，即使他曾經在這個班', () => {
     const counts = buildAcademyExamExpectedCounts({
       daySlots,
