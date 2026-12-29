@@ -211,6 +211,16 @@ describe('WithdrawDialogComponent（#3300）', () => {
         },
         { ...BILL, id: 'z1', amount: 0, maxWaive: 0, laterSessions: 0 },
         { ...BILL, id: 'd1', usage: { used: 8, total: 8, unit: 'session' }, laterSessions: 0 },
+        // 手動開、學費也已經 0 元：沒有錢可退，不叫他去退費
+        {
+          ...BILL,
+          id: 'm0',
+          periodMonth: null,
+          amount: 0,
+          maxWaive: 0,
+          usage: { used: 0, total: 0, unit: 'session' },
+          laterSessions: 0,
+        },
       ],
     });
     const of = (id: string) => el().querySelector(`[data-invoice="${id}"]`)!.textContent!;
@@ -218,6 +228,8 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(of('m1')).not.toContain('課都上過了');
     expect(of('z1')).toContain('這班的學費已經是 0 元。');
     expect(of('d1')).toContain('課都上過了，照收。');
+    expect(of('m0')).toContain('這班的學費已經是 0 元。');
+    expect(of('m0')).not.toContain('退費');
     expect(el().querySelectorAll('[role="radiogroup"]')).toHaveLength(0);
   });
 
@@ -395,6 +407,55 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(total()).toBe('還要收 1,660 元');
     submit().click();
     expect(withdraw.mock.calls[0]![1]).toMatchObject({ cancelMeals: ['2026-12-28', '2026-12-29'] });
+  });
+
+  describe('「（含取消的餐）」只在可以退的那張真的有取消的餐才寫（#3603 二讀）', () => {
+    const pick = (id: string, label: string) =>
+      [...el().querySelectorAll(`[data-invoice="${id}"] label`)]
+        .find((l) => l.textContent!.includes(label))!
+        .querySelector('input')!
+        .click();
+    const MEAL = (invoiceId: string) => [{ date: '2026-12-28', unitPrice: 80, invoiceId }];
+
+    it('餐在可以退的那張：寫', async () => {
+      await open({ invoices: [{ ...BILL, othersAmount: 80, netPaid: 4080 }], meals: MEAL('i1') });
+      await fill('#withdraw-reason', '搬家');
+      pick('i1', '退錢');
+      await settle();
+      await fill('[data-testid="waive-i1"]', '1000');
+      await fill('#withdraw-keep-note', '家長要退');
+      // 4,000−1,000＋80−80（取消）−4,080
+      expect(total()).toContain('可以退 1,080 元（含取消的餐）');
+    });
+
+    it('餐開在別張帳單：不寫', async () => {
+      await open({ invoices: [{ ...BILL, netPaid: 4000 }], meals: MEAL('i9') });
+      await fill('#withdraw-reason', '搬家');
+      pick('i1', '退錢');
+      await settle();
+      await fill('[data-testid="waive-i1"]', '1000');
+      await fill('#withdraw-keep-note', '家長要退');
+      expect(total()).toContain('可以退 1,000 元');
+      expect(total()).not.toContain('含取消的餐');
+    });
+
+    it('餐在減完還欠錢的那張、可以退的是另一張：不寫', async () => {
+      await open({
+        invoices: [
+          { ...BILL, othersAmount: 80 },
+          { ...BILL, id: 'i2', invoiceNo: 'INV-2', periodMonth: '2026-11-01', netPaid: 4000 },
+        ],
+        meals: MEAL('i1'),
+      });
+      await fill('#withdraw-reason', '搬家');
+      pick('i1', '全部照收');
+      pick('i2', '退錢');
+      await settle();
+      await fill('[data-testid="waive-i2"]', '500');
+      await fill('#withdraw-keep-note', '11 月退一點');
+      expect(total()).toContain('還要收 4,000 元，可以退 500 元');
+      expect(total()).not.toContain('含取消的餐');
+    });
   });
 
   it('改日期重問伺服器，算好之前不能送；日期不行寫原因、不能送', async () => {

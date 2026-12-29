@@ -179,10 +179,10 @@ export class WithdrawalFormComponent {
         ].join(''),
         // 第 4 點：不問的那幾種各寫各的
         keptText:
-          invoice.usage.total === 0
-            ? '看不出上了幾堂，這裡先照收。要退，退班後到帳單按「退費」。'
-            : invoice.amount <= 0
-              ? '這班的學費已經是 0 元。'
+          invoice.amount <= 0
+            ? '這班的學費已經是 0 元。'
+            : invoice.usage.total === 0
+              ? '看不出上了幾堂，這裡先照收。要退，退班後到帳單按「退費」。'
               : '課都上過了，照收。',
       };
     }),
@@ -269,17 +269,16 @@ export class WithdrawalFormComponent {
     const nothing = [invoices, unbilled, meals].every((list) => list.length === 0);
     if (nothing && unbilledMeals.count === 0) return null;
     const waives = new Map(this.rows().map((r) => [r.invoice.id, r.waive ?? 0]));
-    const { due, refund } = settle(
+    const { due, refund, mealsInRefund } = settle(
       this.plan(),
       (invoice) => waives.get(invoice.id) ?? 0,
       this.unbilledRows().reduce((n, u) => n + (u.amount ?? 0), 0),
       (date) => this.isCancelled(date),
     );
-    // 「錢不會自動退…」只在這裡寫一次；有取消開進帳單的餐，可以退的含它（第 8 點）
-    const mealsIn = meals.some((meal) => meal.invoiceId !== null && this.isCancelled(meal.date));
+    // 「錢不會自動退…」只在這裡寫一次；可以退的那張有取消的餐才寫含它（第 8 點）
     const parts = [
       due > 0 ? `還要收 ${this.money(due)}` : '',
-      refund > 0 ? `可以退 ${this.money(refund)}${mealsIn ? '（含取消的餐）' : ''}` : '',
+      refund > 0 ? `可以退 ${this.money(refund)}${mealsInRefund ? '（含取消的餐）' : ''}` : '',
     ].filter(Boolean);
     if (parts.length === 0) return '沒有要再收或要退的錢';
     return refund > 0 ? `${parts.join('，')}。${this.refundNext()}` : parts.join('，');

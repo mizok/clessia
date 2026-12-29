@@ -1240,7 +1240,7 @@ async function recordDecision(
   const { rows: it } = await db.query<{ id: string }>(
     `insert into public.invoice_items (invoice_id, type, enrollment_id, amount, note, waiver_role, refund_action_id)
      values ($1, 'adjustment', $2, $3, $4, 'waive', $5) returning id`,
-    [invoice.id, enrollmentId, -waive, `${WITHDRAW_NOTE}減收`, actionId],
+    [invoice.id, enrollmentId, -waive, `${WITHDRAW_NOTE}帳單減少`, actionId],
   );
   const shares = splitAmount(
     waive,

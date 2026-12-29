@@ -39,13 +39,14 @@ export function usageText({
  * 退班之後的合計，算法同伺服器（`withdraw-settlement.ts`）。一張多繳不拿去抵另一張：兩邊分開加。
  * `waiveOf` 回這張少收多少（全部照收＝0）；還沒開帳的月照填的金額算進還要收。
  * 取消的餐只扣在它所在的那張；在別張帳單上的不算進來（畫面另外寫）。
+ * `mealsInRefund`：可以退的那幾張裡真的有取消的餐，畫面才寫「（含取消的餐）」（#3603 二讀）。
  */
 export function settle(
   plan: Pick<WithdrawalPlan, 'invoices' | 'meals' | 'unbilledMeals'>,
   waiveOf: (invoice: WithdrawalPlanInvoice) => number,
   unbilledTotal: number,
   isCancelled: (date: string) => boolean,
-): { readonly due: number; readonly refund: number } {
+): { readonly due: number; readonly refund: number; readonly mealsInRefund: boolean } {
   const mealsOff = (id: string) =>
     plan.meals
       .filter((meal) => meal.invoiceId === id && isCancelled(meal.date))
@@ -58,17 +59,15 @@ export function settle(
       .filter((meal) => meal.invoiceId === null && !isCancelled(meal.date))
       .reduce((sum, meal) => sum + meal.unitPrice, plan.unbilledMeals.amount);
   let refund = 0;
+  let mealsInRefund = false;
   for (const invoice of plan.invoices) {
-    const rest =
-      invoice.amount -
-      waiveOf(invoice) +
-      invoice.othersAmount -
-      mealsOff(invoice.id) -
-      invoice.netPaid;
+    const meals = mealsOff(invoice.id);
+    const rest = invoice.amount - waiveOf(invoice) + invoice.othersAmount - meals - invoice.netPaid;
     if (rest > 0) due += rest;
     else refund -= rest;
+    if (rest < 0 && meals > 0) mealsInRefund = true;
   }
-  return { due, refund };
+  return { due, refund, mealsInRefund };
 }
 
 /** 整張帳單（含別班、餐）繳了多少：沒繳、繳清、繳一部分（#3578 第 1 點，同停課頁） */

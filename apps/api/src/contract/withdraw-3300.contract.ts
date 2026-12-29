@@ -632,7 +632,7 @@ run('退班結算（#3300）', () => {
     });
     expect((await itemsOf(id)).map((i) => [i.type, i.amount, i.enrollment_id, i.note])).toEqual([
       ['tuition', 4000, e, null],
-      ['adjustment', -2001, e, '退班：減收'],
+      ['adjustment', -2001, e, '退班：帳單減少'],
     ]);
     const [action] = await q<{ id: string }>(
       `select id from refund_actions
