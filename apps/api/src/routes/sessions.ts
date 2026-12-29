@@ -85,7 +85,6 @@ import {
 } from '../lib/session-list-sql';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
 import { findInOrg } from '../lib/org-scope';
-import { getAuth } from '../lib/get-auth';
 import { teacherDay } from '../lib/teacher-eligibility';
 import {
   applyAttendanceTakenFilter,
