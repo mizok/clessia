@@ -85,6 +85,8 @@ import {
 } from '../lib/session-list-sql';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
 import { findInOrg } from '../lib/org-scope';
+import { getAuth } from '../lib/get-auth';
+import { teacherDay } from '../lib/teacher-eligibility';
 import {
   applyAttendanceTakenFilter,
   ensureAttendanceSessionEvents,
@@ -1742,6 +1744,104 @@ const SubstitutedAwayEntrySchema = z
     changedAt: z.string(),
   })
   .openapi('SubstitutedAwayEntry');
+
+// ============================================================
+// GET /api/sessions/teacher-availability —— 老師與時段（#3472 安排補課；#3556 代課視窗用單堂）
+// ============================================================
+// 給日期和要排的幾堂，一次回：誰可以被排、每個人那天哪些時段有課、這幾班那天的其他堂、分校平常開課的時間。
+// 能不能來的判斷在 `@clessia/schedule-rules`（前端即時算、存檔重驗同一份），這支只給事實。
+// 看不到的分校只回校名與時間，不回班名、課堂 id。
+const BusySchema = z.object({
+  start: z.string(),
+  end: z.string(),
+  campusId: z.string(),
+  campusName: z.string(),
+  className: z.string().nullable(),
+  sessionId: z.string().nullable(),
+});
+const TeacherAvailabilitySchema = z
+  .object({
+    targets: z.array(
+      z.object({
+        sessionId: z.string(),
+        classId: z.string(),
+        className: z.string(),
+        campusId: z.string(),
+        campusName: z.string(),
+        subjectId: z.string(),
+        subjectName: z.string(),
+        sessionDate: z.string(),
+        startTime: z.string(),
+        endTime: z.string(),
+        teacherId: z.string().nullable(),
+      }),
+    ),
+    slotTimes: z.array(z.object({ campusId: z.string(), times: z.array(z.string()) })),
+    teachers: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        status: z.enum(['active', 'inactive', 'archived']),
+        isTeacher: z.boolean(),
+        campusIds: z.array(z.string()),
+        subjectIds: z.array(z.string()),
+      }),
+    ),
+    teacherBusy: z.array(BusySchema.extend({ teacherId: z.string() })),
+    studentBusy: z.array(BusySchema.extend({ studentId: z.string() })),
+    classBusy: z.array(
+      z.object({ classId: z.string(), start: z.string(), end: z.string(), status: z.string() }),
+    ),
+  })
+  .openapi('TeacherAvailability');
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/teacher-availability',
+    tags: ['Sessions'],
+    summary: '老師與時段：要排的幾堂那天誰可以排、誰哪些時段有課',
+    request: {
+      query: z.object({
+        date: DateSchema,
+        sessionIds: z.string().openapi({ description: '要排的課堂 id（逗號分隔，最多 50 堂）' }),
+      }),
+    },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: TeacherAvailabilitySchema } },
+      },
+      400: { description: '參數錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      404: {
+        description: '有課堂不存在或不在你的分校範圍',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { date, sessionIds } = c.req.valid('query');
+    const ids = sessionIds
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (!ids.length || ids.length > 50 || !ids.every((x) => DbUuidSchema.safeParse(x).success)) {
+      return c.json({ error: '課堂 id 格式不對', code: 'INVALID_SESSION_IDS' }, 400);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '查詢失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const day = await teacherDay(pool, {
+      orgId: c.get('orgId'),
+      date,
+      sessionIds: ids,
+      campusIds: getCampusScope(c),
+    });
+    if (!day) return c.json({ error: '找不到課堂', code: 'SESSION_NOT_FOUND' }, 404);
+    // lib 回 readonly 陣列，zod 推出來的是可變的；內容一樣
+    return c.json(day as z.infer<typeof TeacherAvailabilitySchema>, 200);
+  },
+);
 
 const getSubstitutedAwayRoute = createRoute({
   method: 'get',

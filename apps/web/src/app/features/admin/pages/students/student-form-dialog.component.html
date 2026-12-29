@@ -13,11 +13,15 @@
       (ngModelChange)="updateForm('name', $event)"
       placeholder="請輸入學生姓名"
       [disabled]="loading()"
+      [attr.aria-invalid]="!!errors()['name'] || null"
+      [attr.aria-describedby]="errors()['name'] ? 'student-form-dialog-1-error' : null"
       [class.p-invalid]="!!errors()['name']"
       class="w-full"
     />
     @if (errors()['name']; as msg) {
-      <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
+      <span id="student-form-dialog-1-error" class="mt-1 block text-xs text-error-600">{{
+        msg
+      }}</span>
     }
   </div>
 
@@ -62,11 +66,14 @@
         optionValue="value"
         placeholder="選擇年級"
         [disabled]="loading()"
+        [pt]="gradePt()"
         [class.p-invalid]="!!errors()['grade']"
         styleClass="w-full"
       />
       @if (errors()['grade']; as msg) {
-        <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
+        <span id="student-form-dialog-3-error" class="mt-1 block text-xs text-error-600">{{
+          msg
+        }}</span>
       }
     </div>
     <div class="form-dialog__field">
@@ -86,6 +93,7 @@
           [showClear]="true"
           placeholder="選擇或搜尋學校"
           [disabled]="loading()"
+          [pt]="schoolPt()"
           [class.p-invalid]="!!errors()['schoolId']"
           [appendTo]="'body'"
           styleClass="w-full"
@@ -101,7 +109,9 @@
         />
       </div>
       @if (errors()['schoolId']; as msg) {
-        <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
+        <span id="student-form-dialog-4-error" class="mt-1 block text-xs text-error-600">{{
+          msg
+        }}</span>
       }
       @if (creatingSchool()) {
         <div class="mt-2 flex items-center gap-2">

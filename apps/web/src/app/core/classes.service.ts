@@ -73,6 +73,8 @@ export interface Class {
   /** 開放試聽（擁有者 12-08）：公開與家長端都看它；DB 預設 true */
   isTrialOpen?: boolean;
   scheduleCount?: number;
+  /** 單筆才有：班延期後，幾位的學費要改期（#3529） */
+  periodMoveCount?: number;
   scheduleTeacherIds?: string[];
   hasUpcomingSessions?: boolean;
   // 由 API 判（lib/class-past-sessions.ts，#2544）：點名制看 completed、日到班看日期且沒停課

@@ -1,5 +1,6 @@
 import { loadMakeupHolders, MAKEUP_COVERED_DETAIL } from '../lib/makeup-uncancel';
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
+import { periodMoves } from '../lib/period-moves';
 import { completeTakenSessions } from '../lib/session-completion';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -23,6 +24,7 @@ import { buildSessionGenerationPlan } from '../domain/session-assignment/session
 import { deriveAssignmentStatus } from '../domain/session-assignment/session-assignment.rules';
 import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
+import { classDays } from '../lib/class-days';
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
@@ -150,6 +152,8 @@ const ClassSchema = z
     enrolledCount: z.number().int().optional(),
     /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
     pendingCount: z.number().int().optional(),
+    /** 單筆才有：班延期後，幾位的學費要處理，不含開課前就離開的（#3529）。只有人數，名單要財務權限 */
+    periodMoveCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
       .object({
@@ -1190,12 +1194,27 @@ app.openapi(
       ? await loadDisplayName(supabase, orgId, updatedByUserId)
       : null;
 
+    const pool = c.get('auth')?.pool;
+    const moves = pool
+      ? await periodMoves(pool, {
+          orgId,
+          classIds: [id],
+          scope: getCampusScope(c),
+          today: getCurrentTaipeiDateString(),
+        })
+      : [];
+
     return c.json(
       {
-        data: mapClass(classResult.data as Record<string, unknown>, {
-          schedules: schedulesResult.data || [],
-          updatedByName,
-        }),
+        data: {
+          ...mapClass(classResult.data as Record<string, unknown>, {
+            schedules: schedulesResult.data || [],
+            updatedByName,
+          }),
+          periodMoveCount: new Set(
+            moves.filter((m) => m.blocked !== 'LEAVES_BEFORE_OPENING').map((m) => m.enrollmentId),
+          ).size,
+        },
       },
       200,
     );
@@ -1373,6 +1392,10 @@ app.openapi(
           '停用開班中的班、結束日改早或補填：走 `POST /{id}/end`；結束日剛被別人改過（`CLASS_CHANGED`）（#3522）；課程已停用，不能恢復開班、已結束的班不能改晚結束日（#3463）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      500: {
+        description: '讀不到上課紀錄',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
@@ -1414,6 +1437,36 @@ app.openapi(
     const started = !start || start <= getCurrentTaipeiDateString();
     if (started && body.endDate && (endBefore === null || body.endDate < endBefore)) {
       return c.json(CLASS_END_REQUIRED, 409);
+    }
+
+    // 上過課的班，開始日不能晚於最早一次有人出席的那天（#3529）：沿用舊班收新學期會把帳開錯期。
+    // 編輯視窗每次都送開始日，值沒變的不查
+    if (body.startDate && body.startDate !== (start ?? null)) {
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '更新班級失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const first = (await classDays(pool, { orgId, classIds: [id] })).get(id)?.firstAttended;
+      if (first && body.startDate > first.day) {
+        // 調過或補過的課，點名紀錄在另一天：兩個日期都寫，行政才對得上
+        const held =
+          first.heldOn === first.day
+            ? `這班 ${md(first.day)} 就有人來上課，開始日不能晚於這天`
+            : `這班 ${md(first.day)} 的課（改到 ${md(first.heldOn)} 上）已經有人來上，開始日不能晚於 ${md(first.day)}`;
+        return c.json(
+          {
+            error: `${held}。新學期請開新班，再用「從既有班級複製名單」。`,
+            code: 'CLASS_ALREADY_HELD',
+          },
+          400,
+        );
+      }
+    }
+
+    // 只改一邊也要比；兩個都沒變的不擋（編輯視窗每次都送）
+    const newStart = body.startDate === undefined ? start : body.startDate;
+    const newEnd = body.endDate === undefined ? endBefore : body.endDate;
+    const datesChanged = newStart !== (start ?? null) || newEnd !== endBefore;
+    if (datesChanged && newStart && newEnd && newEnd < newStart) {
+      return c.json({ error: '結束日期不能早於開始日期', code: 'INVALID_RANGE' }, 400);
     }
 
     const updateData: Record<string, unknown> = { updated_by: userId };

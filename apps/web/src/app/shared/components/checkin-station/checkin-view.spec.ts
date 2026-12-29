@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { describe, expect, it } from 'vitest';
 
 import type { DailyCheckinConfirmation } from '@core/daily-checkins.service';
-import { checkinFailure, checkinView } from './checkin-view';
+import { checkinFailure, checkinPopup, checkinView, failureAction } from './checkin-view';
 
 type Session = DailyCheckinConfirmation['todaySessions'][number];
 const s = (id: string, start: string, over: Partial<Session> = {}): Session => ({
@@ -169,5 +169,66 @@ describe('checkinFailure', () => {
   it('403：不能在這裡打卡；401：機台已登出', () => {
     expect(checkinFailure(err(403)).title).toContain('不能在這裡打卡');
     expect(checkinFailure(err(401)).title).toBe('機台已登出');
+  });
+});
+
+/** #3591 大視窗：名字／狀態／要做的事；要做事的留 5 秒，其他 2 秒 */
+describe('checkinPopup（#3591）', () => {
+  it('到了：綠色、2 秒、只寫第一堂；清單小字是第一堂', () => {
+    const p = checkinPopup(base({ todaySessions: [s('a', '17:00:00'), s('b', '19:00:00')] }));
+    expect(p).toMatchObject({
+      name: '盧睿哲',
+      title: '到了',
+      tone: 'ok',
+      action: null,
+      seconds: 2,
+      firstClass: '17:40 到班・第一堂 17:00 班a',
+      listLabel: '17:00 班a',
+    });
+  });
+
+  it('待繳費：放大「上課前請到櫃檯辦理手續」、5 秒；清單不寫辦手續', () => {
+    const p = checkinPopup(base({ seeCounter: true }));
+    expect(p).toMatchObject({
+      action: '上課前請到櫃檯辦理手續',
+      seconds: 5,
+      listLabel: '17:00 班a',
+    });
+  });
+
+  it('全部請假：灰色「今天請假」，不寫「到了」；放大銷假、5 秒', () => {
+    const p = checkinPopup(base({ todaySessions: [s('a', '17:00:00', { onLeave: true })] }));
+    expect(p).toMatchObject({
+      title: '今天請假',
+      tone: 'muted',
+      action: '要來上課的話，請找櫃台銷假',
+      seconds: 5,
+      listLabel: '請假',
+    });
+  });
+
+  it('已經打過卡：不寫「到了」、灰色、2 秒', () => {
+    const p = checkinPopup(base({ alreadyCheckedIn: true }));
+    expect(p).toMatchObject({ title: '今天 17:40 已經打過卡了', tone: 'muted', seconds: 2 });
+  });
+
+  it('今天沒有課：放大找櫃台、5 秒；老師先記過的那句併在小字', () => {
+    const p = checkinPopup(base({ todaySessions: [], upgradedFromManual: true }));
+    expect(p).toMatchObject({
+      action: '來補課或自習的話，請找櫃台',
+      seconds: 5,
+      listLabel: '今天沒有課',
+    });
+    expect(p.detail).toMatch(/^老師先幫你記了到班，已改為刷卡紀錄。今天沒有你的課/);
+  });
+
+  it('失敗：卡的問題「請找櫃台」、沒網路「請再刷一次」；日期不對與登出一直留著', () => {
+    const http = (status: number, code?: string) =>
+      new HttpErrorResponse({ status, error: code ? { code } : null });
+    expect(failureAction(checkinFailure(http(404)))).toBe('請找櫃台');
+    expect(failureAction(checkinFailure(http(0)))).toBe('請再刷一次');
+    expect(checkinFailure(http(403, 'KIOSK_DATE_MISMATCH')).stay).toBe(true);
+    expect(checkinFailure(http(401)).stay).toBe(true);
+    expect(checkinFailure(http(404)).stay).toBeUndefined();
   });
 });

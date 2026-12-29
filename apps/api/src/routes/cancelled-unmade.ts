@@ -13,6 +13,7 @@ import {
   type DecisionError,
   type DecisionResult,
 } from '../lib/cancelled-unmade';
+import { decidedSessions, memberSummary } from '../lib/cancelled-decided';
 import { getAuth } from '../lib/get-auth';
 import { hasPermission } from '../lib/permissions';
 import { withTx } from '../lib/pg-tx';
@@ -345,6 +346,138 @@ app.openapi(
       waitUntilFrom(c),
     );
     return c.json({ removed: removed.length }, 200);
+  },
+);
+
+const DecidedPersonSchema = z.object({
+  enrollmentId: z.string(),
+  studentId: z.string(),
+  studentName: z.string(),
+  choice: z.enum(['refund', 'keep']),
+  reason: z.string(),
+  decidedBy: z.string().nullable(),
+  decidedOn: z.string(),
+  /** 退錢：改選要撤的那筆（POST /api/invoices/{invoiceId}/refunds/{actionId}/revoke） */
+  invoiceId: z.string().nullable(),
+  actionId: z.string().nullable(),
+  /** 這筆退費退多少；沒有財務權限不回 */
+  amount: z.number().nullable().optional(),
+  actionDates: z.array(z.string()),
+  /** 不能改的那句話；null＝可以改（不退：DELETE /keeps 帶 enrollmentId 與這堂） */
+  locked: z.string().nullable(),
+});
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/decided',
+    tags: ['CancelledUnmade'],
+    summary: '已經選過的（一堂一列，每位帶改選要撤的那筆；有財務權限才回金額）',
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.array(
+                z.object({
+                  sessionId: z.string(),
+                  classId: z.string(),
+                  className: z.string(),
+                  sessionDate: z.string(),
+                  startTime: z.string(),
+                  people: z.array(DecidedPersonSchema),
+                }),
+              ),
+            }),
+          },
+        },
+      },
+      403: { description: '沒有權限', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const p = perms(c);
+    const finance = hasPermission(p, 'manage_finance');
+    if (!finance && !hasPermission(p, 'manage_courses')) return c.json(FORBIDDEN, 403);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '查詢失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const rows = await decidedSessions(pool, {
+      orgId: c.get('orgId'),
+      campusIds: getCampusScope(c),
+    });
+    const data = rows.map((r) => ({
+      ...r,
+      people: r.people.map(({ amount, actionDates, ...rest }) => {
+        const p = { ...rest, actionDates: [...actionDates] };
+        return finance ? { ...p, amount } : p;
+      }),
+    }));
+    return c.json({ data }, 200);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/member',
+    tags: ['CancelledUnmade'],
+    summary: '點某位的灰框：這期幾堂、上過、請假、缺席、停課沒補哪幾天、還沒上',
+    request: { query: z.object({ enrollmentId: DbUuidSchema, invoiceId: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              summary: z
+                .object({
+                  sessions: z.number(),
+                  attended: z.number(),
+                  onLeave: z.number(),
+                  absent: z.number(),
+                  cancelled: z.array(z.string()),
+                  future: z.number(),
+                })
+                .nullable(),
+              /** 列不出這期的堂（同退費視窗 sessionsError）：灰框只寫帳單上有的 */
+              unavailable: z
+                .enum(['no-tuition', 'multi-period', 'no-period', 'no-sessions'])
+                .nullable(),
+            }),
+          },
+        },
+      },
+      403: { description: '沒有權限', content: { 'application/json': { schema: ErrorSchema } } },
+      404: { description: '找不到', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const p = perms(c);
+    if (!hasPermission(p, 'manage_finance') && !hasPermission(p, 'manage_courses'))
+      return c.json(FORBIDDEN, 403);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '查詢失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const orgId = c.get('orgId');
+    const { enrollmentId, invoiceId } = c.req.valid('query');
+    const campusIds = getCampusScope(c);
+    const { rows: seen } = await pool.query(
+      `select 1 from public.enrollments e join public.classes cl on cl.id = e.class_id
+        where e.org_id = $1 and e.id = $2 and ($3::uuid[] is null or cl.campus_id = any($3::uuid[]))`,
+      [orgId, enrollmentId, campusIds],
+    );
+    if (!seen.length) return c.json({ error: '找不到這位學生', code: 'NOT_FOUND' }, 404);
+    const r = await memberSummary(pool, {
+      orgId,
+      invoiceId,
+      enrollmentId,
+      now: new Date(),
+      today: getCurrentTaipeiDateString(),
+    });
+    if (typeof r === 'string') return c.json({ summary: null, unavailable: r }, 200);
+    return c.json({ summary: { ...r, cancelled: [...r.cancelled] }, unavailable: null }, 200);
   },
 );
 
