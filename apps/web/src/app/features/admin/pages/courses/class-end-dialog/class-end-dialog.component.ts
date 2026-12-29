@@ -10,7 +10,7 @@ import {
   type ClassEndTarget,
 } from '@core/classes.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { day, days, money, sum, tellsParents } from './class-end-format';
+import { day, days, money, sum, toldParents, willTellParents } from './class-end-format';
 import { ClassEndManyComponent, ClassEndMealPicksComponent } from './class-end-parts.component';
 
 /**
@@ -156,9 +156,7 @@ export class ClassEndDialogComponent {
   });
 
   private readonly tellsParents =
-    this.data.mode === 'end'
-      ? this.data.sessions.count + this.data.unscheduled.count > 0
-      : this.data.mode === 'end-many' && tellsParents(this.data.classes);
+    this.data.mode === 'end' && this.data.sessions.count + this.data.unscheduled.count > 0;
 
   protected readonly lead = computed(() => {
     const d = this.data;
@@ -185,7 +183,7 @@ export class ClassEndDialogComponent {
           : ended > 0
             ? `停用後還在上的 ${n - ended} 個班今天 ${day(d.endDate)}就結束，另外 ${ended} 個早就結束了。`
             : `停用後這 ${n} 個班今天 ${day(d.endDate)}就結束。`;
-      return `${d.note ?? ''}${what}確認後一次處理下面幾件事${this.tellsParents ? '，並通知取消課的家長' : ''}。`;
+      return `${d.note ?? ''}${what}確認後一次處理下面幾件事${willTellParents(d)}。`;
     }
     if (d.mode === 'restore') {
       return `原本 ${day(d.fromDate)}結束，還沒到。改回${until(d.toDate)}。`;
@@ -229,7 +227,7 @@ export class ClassEndDialogComponent {
         d.className,
         d.via === 'deactivate' ? { deactivate: true } : { endDate: d.toDate },
       );
-    else if (d.mode === 'end-many') this.endMany(d.classes.map((x) => x.classId));
+    else if (d.mode === 'end-many') this.endMany(d);
     else if (d.mode === 'restore') {
       this.ref.close({
         mode: 'restore',
@@ -254,10 +252,11 @@ export class ClassEndDialogComponent {
     });
   }
 
-  private endMany(ids: readonly string[]): void {
+  private endMany(d: BatchClassEnd): void {
+    const ids = d.classes.map((x) => x.classId);
     this.send(this.classesService.batchEnd(ids, [...this.picked()]), {
       summary: `已停用 ${ids.length} 個班`,
-      detail: this.tellsParents ? '都處理完了，已通知取消課的家長' : '都處理完了',
+      detail: `都處理完了${toldParents(d, this.picked())}`,
     });
   }
 
