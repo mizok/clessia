@@ -102,10 +102,17 @@ export class ClassEndMealPicksComponent {
       </span>
     }
     @if (c.requestCount > 0) {
-      <span class="text-sm text-zinc-900">還有 {{ c.requestCount }} 筆報名申請沒處理</span>
+      <span class="text-sm text-zinc-900"
+        >還有 {{ c.requestCount }} 筆報名申請沒處理，不用先處理也能停用。{{
+          keep() ? day(c.endDate) + '之後' : '停用後'
+        }}不能核准進這個班，申請會留在「公開申請」</span
+      >
     }
     @if (c.paidAfterCount > 0 && c.paidAfter.length === 0) {
-      <span class="text-sm text-zinc-900">{{ c.paidAfterCount }} 位有已繳的錢</span>
+      <span class="text-sm text-zinc-900">{{ c.paidAfterCount }} 位有已繳的錢或剩堂</span>
+    }
+    @if (c.paidAfter.length > 0) {
+      <span class="text-sm text-zinc-600">有已繳的錢或剩堂的學生</span>
     }
     @for (row of c.paidAfter; track $index) {
       <div class="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
@@ -119,6 +126,9 @@ export class ClassEndMealPicksComponent {
 })
 export class ClassEndLinesComponent {
   readonly cls = input.required<BatchClassEnd['classes'][number]>();
+  /** 班照常上到結束日（同 `ClassEndTotalsComponent`）：那天之前還能核准報名申請 */
+  readonly keep = input(false);
+  protected readonly day = day;
   protected readonly days = days;
   protected readonly money = money;
 }
@@ -172,7 +182,9 @@ export class ClassEndLinesComponent {
             }
           </p>
           <p class="m-0 text-sm text-zinc-600">
-            {{ keep() ? '班結束後' : '這些班都停用後' }}，那幾天沒有別的課了，訂了的餐取消。
+            {{ keep() ? '班結束後' : '這些班都停用後' }}，那幾天沒有別的課了，訂了的餐取消{{
+              keep() ? '，並通知那位家長' : ''
+            }}。
           </p>
         }
       </section>
