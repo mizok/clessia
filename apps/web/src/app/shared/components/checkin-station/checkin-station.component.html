@@ -46,7 +46,21 @@
         (click)="flipCamera()"
         data-testid="checkin-flip"
       >
-        <i class="pi pi-sync" aria-hidden="true"></i>
+        <!-- 相機加兩個箭頭（圖稿 #3591）；PrimeIcons 只有繞圈箭頭，看起來像「重新整理」 -->
+        <svg
+          class="size-5.5 shrink-0"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4 7h3l2-3h6l2 3h3v12H4z" />
+          <path d="M9 13a3 3 0 0 0 5.2 2" />
+          <path d="M15 12a3 3 0 0 0-5.2-2" />
+        </svg>
         @if (camera() === 'manual') {
           <span>{{ facing() === 'user' ? '換成後鏡頭' : '換成前鏡頭' }}</span>
         }
@@ -96,12 +110,14 @@
     }
   </div>
 
-  <!-- 剛剛到的＋大視窗 -->
+  <!-- 剛剛到的＋大視窗。紅條的高度從這區讓出來：門口平板沒人會捲，卡號欄不能被擠出畫面 -->
   <section
-    class="relative min-h-80 overflow-hidden [grid-area:zone] md:min-h-104"
+    class="relative min-h-80 overflow-hidden [grid-area:zone]"
+    [class]="missed().length ? 'md:min-h-82' : 'md:min-h-104'"
     aria-label="剛剛到的"
   >
-    <div [class.opacity-25]="shown()">
+    <!-- 視窗在時整個藏起來、位置保留：淡掉的話視窗四周會露出被切半的字，像畫壞（#3602 討論席） -->
+    <div [class.invisible]="shown()">
       <h2 class="text-base font-semibold text-zinc-600">剛剛到的</h2>
       @if (recent().length === 0) {
         <p class="mt-2 text-base text-zinc-500">還沒有人刷卡。</p>
