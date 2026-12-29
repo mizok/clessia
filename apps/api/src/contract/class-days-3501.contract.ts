@@ -910,14 +910,19 @@ run('按天折算看班的起訖日（#3501）', () => {
       const copy = async (classId: string, mode: Mode) => {
         const source = await newClass('01-06', ['01-06']);
         await read(source);
-        return send('POST', '/api/enrollments/copy-from-class', {
-          targetClassId: classId,
-          sourceClassId: source,
-          statuses: ['active'],
-          effectiveFrom: LATE,
-          billingMode: mode,
-          feeTemplateId: FEES[mode](),
-        });
+        // 複製名單沒有生效日可填，一律從今天起
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${LATE}T04:00:00Z`) });
+        try {
+          return await send('POST', '/api/enrollments/copy-from-class', {
+            targetClassId: classId,
+            sourceClassId: source,
+            statuses: ['active'],
+            billingMode: mode,
+            feeTemplateId: FEES[mode](),
+          });
+        } finally {
+          vi.useRealTimers();
+        }
       };
       const approve = async (classId: string, mode: Mode) => {
         const requestId = await one(
