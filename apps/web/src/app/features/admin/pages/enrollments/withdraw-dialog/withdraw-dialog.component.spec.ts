@@ -458,6 +458,84 @@ describe('WithdrawDialogComponent（#3300）', () => {
     });
   });
 
+  describe('#3603 突變補的測試', () => {
+    const pick = (id: string, label: string) =>
+      [...el().querySelectorAll(`[data-invoice="${id}"] label`)]
+        .find((l) => l.textContent!.includes(label))!
+        .querySelector('input')!
+        .click();
+    const row = (id: string) => el().querySelector(`[data-invoice="${id}"]`)!.textContent!;
+    const NOV = {
+      periodMonth: '2026-11-01',
+      billingPeriodId: null,
+      periodName: null,
+      usage: { used: 4, total: 8, unit: 'session' as const },
+      billedSessions: 4,
+    };
+    const NOV_BILL = { ...BILL, id: 'i2', invoiceNo: 'INV-2', periodMonth: '2026-11-01' };
+
+    it('W12 少收 X、退 Y 拿整張比：學費 4,000＋別班 1,200、已繳 4,500，填 1,000 → 少收 700 元、退 300 元', async () => {
+      await open({ invoices: [{ ...BILL, othersAmount: 1200, netPaid: 4500 }] });
+      pick('i1', '退錢或少收');
+      await settle();
+      await fill('[data-testid="waive-i1"]', '1000');
+      expect(el().querySelector('[data-testid="split-i1"]')?.textContent?.trim()).toBe(
+        '少收 700 元、退 300 元',
+      );
+    });
+
+    it('W10 繳清與否看整張：學費 4,000＋別班 1,200、已繳 4,000 → 退錢或少收，不是退錢', async () => {
+      await open({ invoices: [{ ...BILL, othersAmount: 1200, netPaid: 4000 }] });
+      expect(row('i1')).toContain('退錢或少收');
+      expect(row('i1')).toContain('還沒繳的先少收，超過的才退');
+    });
+
+    it('W19 一毛沒繳：選項是少收／全部照收，沒有「不退」', async () => {
+      await open({ invoices: [BILL] });
+      expect(row('i1')).toContain('全部照收');
+      expect(row('i1')).not.toContain('不退');
+      expect(row('i1')).not.toContain('退錢');
+    });
+
+    it('W2 兩張只選一張：沒有原因欄，底部寫還沒選另一張', async () => {
+      await open({ invoices: [BILL, NOV_BILL] });
+      await fill('#withdraw-reason', '搬家');
+      pick('i1', '全部照收');
+      await settle();
+      expect(note()).toBeUndefined();
+      expect(total()).toBe('還沒選：11 月學費要不要少收');
+      expect(submit().disabled).toBe(true);
+    });
+
+    it('W3、W8 帳單選好、沒開帳的月空著：沒有原因欄，底部寫還沒填要收多少', async () => {
+      await open({ invoices: [BILL], unbilled: [NOV] });
+      await fill('#withdraw-reason', '搬家');
+      pick('i1', '全部照收');
+      await settle();
+      expect(note()).toBeUndefined();
+      expect(total()).toMatch(/^還沒填：11 月學費.*要收多少$/);
+      expect(submit().disabled).toBe(true);
+    });
+
+    it('W14 一張照收＋沒開帳的月填 0：帳單這樣處理的原因', async () => {
+      await open({ invoices: [BILL], unbilled: [NOV] });
+      await fill('#withdraw-reason', '搬家');
+      pick('i1', '全部照收');
+      await settle();
+      await fill('[data-testid="unbilled-2026-11-01"]', '0');
+      expect(note()).toBe('帳單這樣處理的原因（必填）');
+    });
+
+    it('W15 只有一張課都上過的：沒有原因欄，寫了退班原因就能送', async () => {
+      await open({
+        invoices: [{ ...BILL, usage: { used: 8, total: 8, unit: 'session' }, laterSessions: 0 }],
+      });
+      await fill('#withdraw-reason', '搬家');
+      expect(note()).toBeUndefined();
+      expect(submit().disabled).toBe(false);
+    });
+  });
+
   it('改日期重問伺服器，算好之前不能送；日期不行寫原因、不能送', async () => {
     await open({ invoices: [BILL] });
     await fill('#withdraw-reason', '搬家');
@@ -469,6 +547,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await fill('#withdraw-last-day', '2026-12-12');
     expect(plan).toHaveBeenLastCalledWith('e1', { lastDay: '2026-12-12', finishToday: undefined });
     expect(submit().disabled).toBe(true);
+    expect(total()).toBe('重新計算中…');
     answer.next({
       data: { ...PLAN, lastDay: '2026-12-12', invoices: [{ ...BILL, netPaid: 3500 }] },
     });
@@ -657,6 +736,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
       expect(el().querySelector<HTMLTextAreaElement>('#withdraw-reason')!.value).toBe('搬家');
       expect(boxes()).toEqual([false]);
       expect(button('改日期')!.disabled).toBe(true);
+      expect(total()).toBe('日期沒有改');
       plan.mockReturnValueOnce(
         of({ data: { ...PLAN, ...LATER, lastDay: '2027-02-28', scheduled: SCHEDULED } }),
       );

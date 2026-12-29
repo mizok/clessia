@@ -1012,8 +1012,10 @@ run('退班結算（#3300）', () => {
     );
     expect(await settle(e, { lastDay: day }, { [id]: 1000 })).toMatchObject({ status: 200 });
     const action = await settleAction(id);
+    // 堂數制沒有每堂紀錄、還沒補收：看明細加總，不是已加回（#3603 突變 A4）
     expect((await refundOptions(id, e)).actions.find((a: any) => a.id === action)).toMatchObject({
       rechargeable: 1000,
+      block: '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
     });
     const plain = await send(`/api/invoices/${id}/refunds`, 'POST', {
       reason: 'sessions',
