@@ -23,6 +23,32 @@ export interface CheckinFailure {
   retry: boolean;
   /** `unreadable`＝這張卡讀不到學生：機台畫那張大圖（#2701）；其他失敗維持警示圖示 */
   kind?: 'unreadable';
+  /** 機台本身的問題（日期不對、已登出）：後面每個人都會失敗，視窗一直留到修好（#3591） */
+  stay?: boolean;
+}
+
+/**
+ * 刷到之後的大視窗（#3591）：字照 `checkinView`，只拆成「名字／狀態／要做的事」三層，站遠也看得到。
+ * 要學生去做事的（`action`）留 5 秒，其他 2 秒。
+ */
+export interface CheckinPopup {
+  name: string;
+  title: string;
+  /** ok＝綠色「到了」；muted＝灰色（請假、已經打過卡） */
+  tone: 'ok' | 'muted';
+  /** 要學生去做的那一句，放大 */
+  action: string | null;
+  detail: string | null;
+  /** 今天的課只寫第一堂，小字 */
+  firstClass: string | null;
+  seconds: 2 | 5;
+  /** 「剛剛到的」那一列名字底下的小字。待繳費只寫第一堂，不寫「辦手續」（大家都看得到） */
+  listLabel: string;
+}
+
+/** 失敗也走大視窗：卡的問題「請找櫃台」，沒網路「請再刷一次」 */
+export function failureAction(f: CheckinFailure): string {
+  return f.retry ? '請再刷一次' : '請找櫃台';
 }
 
 const hhmm = (time: string) => time.slice(0, 5);
@@ -141,6 +167,63 @@ function baseView(r: DailyCheckinConfirmation): CheckinView {
   };
 }
 
+export function checkinPopup(r: DailyCheckinConfirmation): CheckinPopup {
+  const name = r.student.name;
+  const at = taipeiClock(r.checkedInAt);
+  const sessions = r.todaySessions;
+  const first = sessions[0];
+  const firstClass = first ? `${hhmm(first.startTime)} ${first.className}` : null;
+  const upgraded = r.upgradedFromManual ? '老師先幫你記了到班，已改為刷卡紀錄。' : '';
+  const pop = (p: Partial<CheckinPopup>): CheckinPopup => {
+    const action = p.action ?? null;
+    return {
+      name,
+      title: '到了',
+      tone: 'ok',
+      firstClass: firstClass && `${at} 到班・第一堂 ${firstClass}`,
+      listLabel: firstClass ?? '',
+      ...p,
+      action,
+      detail: [upgraded, p.detail].filter(Boolean).join('') || null,
+      seconds: action ? 5 : 2,
+    };
+  };
+  if (r.seeCounter) return pop({ action: '上課前請到櫃檯辦理手續' });
+  if (r.alreadyCheckedIn) {
+    return pop({
+      title: `今天 ${at} 已經打過卡了`,
+      tone: 'muted',
+      detail: '不用再打。',
+      firstClass: null,
+      listLabel: '已經打過卡了',
+    });
+  }
+  if (sessions.length === 0) {
+    return pop({
+      action: '來補課或自習的話，請找櫃台',
+      detail: '今天沒有你的課。到班時間記下來了，但不會記任何一堂出席。',
+      firstClass: `${at} 到班`,
+      listLabel: '今天沒有課',
+    });
+  }
+  if (sessions.every((s) => s.onLeave)) {
+    return pop({
+      title: '今天請假',
+      tone: 'muted',
+      action: '要來上課的話，請找櫃台銷假',
+      detail: '到班時間記下來了，請假的課不會改成出席。',
+      firstClass: `${at} 到班`,
+      listLabel: '請假',
+    });
+  }
+  if (r.attendanceMode === 'per_session') {
+    return pop({ detail: '到班時間記下來了，出席由老師上課時點名。' });
+  }
+  return sessions.some((s) => s.onLeave)
+    ? pop({ action: '請假的課不會改成出席；要來上課的話，請找櫃台銷假' })
+    : pop({});
+}
+
 export function checkinFailure(err: unknown): CheckinFailure {
   const status = err instanceof HttpErrorResponse ? err.status : -1;
   if (status === 0) {
@@ -197,6 +280,7 @@ export function checkinFailure(err: unknown): CheckinFailure {
       title: '這台裝置的日期不對',
       note: '請通知櫃台調整裝置時間。櫃台可以先幫你登記到班。',
       retry: false,
+      stay: true,
     };
   }
   if (status === 403) {
@@ -207,7 +291,7 @@ export function checkinFailure(err: unknown): CheckinFailure {
     };
   }
   if (status === 401) {
-    return { title: '機台已登出', note: '請通知櫃台重新登入這台機台。', retry: false };
+    return { title: '機台已登出', note: '請通知櫃台重新登入這台機台。', retry: false, stay: true };
   }
   return {
     title: '這次沒有記到',
