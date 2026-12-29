@@ -1383,15 +1383,15 @@ type WithdrawalFailure =
 const WITHDRAWAL_MESSAGE: Record<WithdrawalFailure, string> = {
   'not-found': '找不到這筆報名',
   closed: '這筆報名已經退班或作廢了，請重新整理',
-  'class-ended': '這個班已經提前結束了。要少收或退錢，請到這位學生的帳單按「退費」',
+  'class-ended': '這個班已經提前結束了。要退錢或少收，請到這位學生的帳單按「退費」',
   'before-start': '最後上課日不能早於報名開始日。還沒上過課、也沒繳過錢的，請改用「移除」',
   'too-early': '最後上課日不能早於最後一次出席的那天',
   'too-late': '最後上課日不能晚於這班的結束日',
   future: '最後上課日不能晚於今天',
   stale: '帳單、出席或訂餐剛剛有變動，請看過新的金額再按一次',
   negative: '減掉之後帳單會變成負數，請先到帳單改折扣的金額',
-  'amount-invalid': '少收或還沒開帳的金額不對，請重新填',
-  'note-required': '請寫照收或少收的原因（家長看不到）',
+  'amount-invalid': '退錢、少收或還沒開帳的金額不對，請重新填',
+  'note-required': '請寫帳單這樣處理的原因（家長看不到）',
 };
 
 const SCHEDULE_MESSAGE = {

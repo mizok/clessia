@@ -2698,7 +2698,7 @@ app.openapi(
     path: '/{id}/recharges',
     tags: ['Invoices'],
     summary:
-      '補收指定堂（那堂改成照收，帳單加回免掉的金額）；帶 actionId＝退班時少收、列不出堂的那筆整筆補收（#3477）',
+      '補收指定堂（那堂改成照收，帳單加回免掉的金額）；帶 actionId＝退班時減了帳單、列不出堂的那筆整筆補收（#3477）',
     request: {
       params: z.object({ id: DbUuidSchema }),
       body: {
@@ -2758,7 +2758,7 @@ app.openapi(
       if (r.block === 'not-found')
         return c.json(
           {
-            error: 'actionId' in body ? '找不到這筆退班時少收的紀錄' : '找不到這幾堂的不收紀錄',
+            error: 'actionId' in body ? '找不到這筆退班時減帳單的紀錄' : '找不到這幾堂的不收紀錄',
             code: 'NOT_FOUND',
           },
           404,
