@@ -8,7 +8,7 @@
       <input
         pInputText
         id="school-name"
-        class="h-11 w-full"
+        class="h-11 w-full border-zinc-300 shadow-none wide:text-base"
         [ngModel]="name()"
         (ngModelChange)="name.set($event)"
         placeholder="例：台北市立明湖國中"
@@ -24,7 +24,7 @@
         <input
           pInputText
           id="school-short"
-          class="h-11 w-full"
+          class="h-11 w-full border-zinc-300 shadow-none wide:text-base"
           [ngModel]="shortName()"
           (ngModelChange)="shortName.set($event)"
           placeholder="例：明湖國中"
