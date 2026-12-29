@@ -18,7 +18,7 @@
   <div class="flex flex-col gap-4 [grid-area:cam]">
     <!-- 相機（#1127）。<video> 一直在 DOM 裡：串流要接在已經存在的元素上 -->
     <div
-      class="relative grid aspect-video place-items-center lg:landscape:aspect-4/3 overflow-hidden rounded-lg bg-zinc-900 text-white"
+      class="relative grid aspect-16/9 place-items-center lg:landscape:aspect-4/3 overflow-hidden rounded-lg bg-zinc-900 text-white"
       [class.hidden]="cameraState() !== 'scanning' && cameraState() !== 'starting'"
       data-testid="checkin-camera"
     >
@@ -97,7 +97,10 @@
   </div>
 
   <!-- 剛剛到的＋大視窗 -->
-  <section class="relative min-h-80 overflow-hidden [grid-area:zone]" aria-label="剛剛到的">
+  <section
+    class="relative min-h-80 overflow-hidden [grid-area:zone] md:min-h-104"
+    aria-label="剛剛到的"
+  >
     <div [class.opacity-25]="shown()">
       <h2 class="text-base font-semibold text-zinc-600">剛剛到的</h2>
       @if (recent().length === 0) {
@@ -175,15 +178,19 @@
               decoding="async"
               data-testid="checkin-illustration"
             />
-          } @else {
+          } @else if (p.tone === 'ok') {
             <span
-              class="grid size-16 place-items-center rounded-full text-3xl md:size-24 md:text-5xl"
-              [class]="
-                p.tone === 'ok' ? 'bg-success-100 text-success-600' : 'bg-zinc-100 text-zinc-600'
-              "
+              class="grid size-16 place-items-center rounded-full bg-success-100 text-success-600 md:size-24"
               aria-hidden="true"
             >
-              <i class="pi" [class]="p.tone === 'ok' ? 'pi pi-check' : 'pi pi-minus'"></i>
+              <i class="pi pi-check text-[32px] md:text-[48px]"></i>
+            </span>
+          } @else {
+            <span
+              class="grid size-16 place-items-center rounded-full bg-zinc-100 text-zinc-600 md:size-24"
+              aria-hidden="true"
+            >
+              <i class="pi pi-minus text-[32px] md:text-[48px]"></i>
             </span>
           }
           <p
@@ -227,7 +234,7 @@
             />
           } @else {
             <span
-              class="grid size-16 place-items-center rounded-full bg-error-100 text-3xl font-bold text-error-700 md:size-24 md:text-5xl"
+              class="grid size-16 place-items-center rounded-full bg-error-100 text-[32px] font-bold text-error-700 md:size-24 md:text-[48px]"
               aria-hidden="true"
               >!</span
             >
