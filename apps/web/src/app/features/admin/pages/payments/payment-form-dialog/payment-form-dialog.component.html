@@ -37,6 +37,7 @@
           [maxFractionDigits]="0"
           [ngModel]="form().amount"
           (ngModelChange)="update('amount', $event)"
+          inputStyleClass="h-11"
         />
         <span class="text-xs text-zinc-500">
           可以少於應繳 —— 部分收款是常態，帳單會自動變成「部分繳」。
@@ -52,6 +53,7 @@
           [options]="methodOptions"
           [ngModel]="form().method"
           (ngModelChange)="update('method', $event)"
+          styleClass="h-11"
         />
       </div>
 
@@ -64,6 +66,7 @@
           [maxDate]="today"
           [ngModel]="form().paidAt"
           (ngModelChange)="update('paidAt', $event)"
+          inputStyleClass="h-11"
         />
       </div>
 
@@ -77,6 +80,7 @@
           [placeholder]="form().method === 'transfer' ? '如：轉帳末五碼 12345' : '如：定金'"
           [ngModel]="form().note"
           (ngModelChange)="update('note', $event)"
+          class="h-11"
         />
       </div>
 
