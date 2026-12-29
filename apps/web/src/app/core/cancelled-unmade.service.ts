@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 import { environment } from '@env/environment';
@@ -56,6 +56,51 @@ export type DecisionBody =
   | { choice: 'refund'; reason: string; rows: RefundDecisionRow[] }
   | { choice: 'keep'; reason: string; rows: Array<{ enrollmentId: string; sessionIds: string[] }> };
 
+/** 點某位的灰框（`GET /api/cancelled-unmade/member`，#3572 第 2 項） */
+export interface MemberSummary {
+  summary: {
+    /** 這期排了幾堂 */
+    sessions: number;
+    attended: number;
+    onLeave: number;
+    absent: number;
+    /** 停課沒補的那幾天（YYYY-MM-DD） */
+    cancelled: string[];
+    future: number;
+  } | null;
+  /** 列不出這期的堂：灰框只寫帳單上有的 */
+  unavailable: 'no-tuition' | 'multi-period' | 'no-period' | 'no-sessions' | null;
+}
+
+/** 已經選過的一位（`GET /api/cancelled-unmade/decided`，#3572 第 1 項） */
+export interface DecidedPerson {
+  enrollmentId: string;
+  studentId: string;
+  studentName: string;
+  choice: 'refund' | 'keep';
+  reason: string;
+  decidedBy: string | null;
+  decidedOn: string;
+  /** 退錢：改選要撤的那筆 */
+  invoiceId: string | null;
+  actionId: string | null;
+  /** 這筆退費退多少；沒有財務權限沒有這個 key */
+  amount?: number | null;
+  /** 這筆退費涵蓋的那幾堂（「連同 1/20、1/22 共少收 1,000 元」） */
+  actionDates: string[];
+  /** 不能改的那句話；null＝可以改 */
+  locked: string | null;
+}
+
+export interface DecidedSession {
+  sessionId: string;
+  classId: string;
+  className: string;
+  sessionDate: string;
+  startTime: string;
+  people: DecidedPerson[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class CancelledUnmadeService {
   private readonly http = inject(HttpClient);
@@ -63,6 +108,16 @@ export class CancelledUnmadeService {
 
   list(): Observable<UnmadeList> {
     return this.http.get<UnmadeList>(this.endpoint);
+  }
+
+  member(enrollmentId: string, invoiceId: string): Observable<MemberSummary> {
+    const params = new HttpParams().set('enrollmentId', enrollmentId).set('invoiceId', invoiceId);
+    return this.http.get<MemberSummary>(`${this.endpoint}/member`, { params });
+  }
+
+  /** 已經選過的清單：畫面在後續那張（打開路由與選單）接上 */
+  decided(): Observable<{ data: DecidedSession[] }> {
+    return this.http.get<{ data: DecidedSession[] }>(`${this.endpoint}/decided`);
   }
 
   /** 整批全存或全不存；回這幾堂還剩幾位沒決定 */

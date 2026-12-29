@@ -14,6 +14,7 @@ import {
   keepRows,
   keepSummary,
   keepToggle,
+  memberLines,
   moneySplit,
   nextEmptyGroup,
   overwriteText,
@@ -421,5 +422,29 @@ describe('停課沒補課頁的規則', () => {
       sessionIds: ['s1'],
     });
     expect(keepRows(classes, keepToggle(classes, picks, false))).toEqual([]);
+  });
+});
+
+describe('memberLines（#3572 第 2 項）', () => {
+  const base = {
+    sessions: 12,
+    attended: 6,
+    onLeave: 1,
+    absent: 0,
+    cancelled: [] as string[],
+    future: 5,
+  };
+  it('列不出這期的堂＝不寫', () => {
+    expect(memberLines({ summary: null, unavailable: 'multi-period' })).toEqual([]);
+    expect(memberLines(null)).toEqual([]);
+  });
+  it('停課沒補寫出哪幾天；沒有就只寫還沒上', () => {
+    expect(
+      memberLines({
+        summary: { ...base, cancelled: ['2027-01-20', '2027-01-22'] },
+        unavailable: null,
+      }),
+    ).toEqual(['這期 12 堂：上過 6、請假 1、缺席 0', '停課沒補 2 堂（1/20、1/22）；還沒上 5 堂']);
+    expect(memberLines({ summary: base, unavailable: null })[1]).toBe('還沒上 5 堂');
   });
 });

@@ -1,4 +1,10 @@
-import type { RefundDecisionRow, UnmadeMoney, UnmadeRow } from '@core/cancelled-unmade.service';
+import { moneySplit, type MoneySplit } from '@clessia/refund-rules';
+import type {
+  MemberSummary,
+  RefundDecisionRow,
+  UnmadeMoney,
+  UnmadeRow,
+} from '@core/cancelled-unmade.service';
 
 /**
  * 停課沒補課頁（#3472）的資料整理與規則，全是純函式。畫面規則出自 #3472 的前端契約
@@ -97,26 +103,23 @@ export const PAY_LABEL: Record<PayStatus, string> = {
   unpaid: '還沒繳',
 };
 
-/** 填的金額拆成少收（還沒繳的先抵）和退（超過欠的才退給家長） */
-export interface MoneySplit {
-  readonly less: number;
-  readonly refund: number;
-}
+/** 填的金額拆成少收（還沒繳的先抵）和退：跟後端退費同一份（#3572 第 3 項，錢的算法兩份遲早漂） */
+export { moneySplit, type MoneySplit };
 
 /**
- * 未繳的先抵、超過的才是退（#3472 規則；討論席 12-27 對過 v24 稿 `money()`）。
- * 同一張帳單勾好幾列時整張一起算：`before`＝這張帳單排在前面那幾列已經減掉的。
- * 跟後端 `refunds.ts` 的 `refundOf`（`max(0, 已繳 − (應收 − 減掉的))`）同一條式子；
- * 後端決定那支 API 不回拆法，存之前就要顯示，所以前端照算。
+ * 點某位的灰框：這期幾堂、上過／請假／缺席；停課沒補哪幾天、還沒上（#3572 第 2 項）。
+ * 列不出這期的堂（`unavailable`）就不寫，灰框只留帳單上有的。
  */
-export function moneySplit(
-  m: { readonly total: number; readonly netPaid: number },
-  amount: number,
-  before = 0,
-): MoneySplit {
-  const refundOf = (lowerBy: number) => Math.max(0, m.netPaid - (m.total - lowerBy));
-  const refund = refundOf(before + amount) - refundOf(before);
-  return { less: amount - refund, refund };
+export function memberLines(r: MemberSummary | null): string[] {
+  const s = r?.summary;
+  if (!s) return [];
+  const cancelled = s.cancelled.length
+    ? `停課沒補 ${s.cancelled.length} 堂（${s.cancelled.map(shortDay).join('、')}）`
+    : '';
+  return [
+    `這期 ${s.sessions} 堂：上過 ${s.attended}、請假 ${s.onLeave}、缺席 ${s.absent}`,
+    [cancelled, `還沒上 ${s.future} 堂`].filter(Boolean).join('；'),
+  ];
 }
 
 /** 「少收 500 元、退 500 元」：只有一種就只寫一種 */

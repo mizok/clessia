@@ -28,6 +28,7 @@ import {
   exceedText,
   groupTri,
   listed,
+  memberLines,
   modeLabel,
   nextEmptyGroup,
   overwriteText,
@@ -200,6 +201,8 @@ export class UnmadeRefundComponent {
   protected readonly member = signal<Member | null>(null);
   protected readonly memberText = signal('');
   protected readonly memberError = signal<string | null>(null);
+  /** 灰框的堂數與出缺席：點進去才問；讀不到就只寫帳單上有的 */
+  protected readonly memberFacts = signal<string[]>([]);
   protected readonly rosterError = signal<string | null>(null);
   private rosterSnapshot: RefundState | null = null;
   private rosterScroll = 0;
@@ -283,6 +286,15 @@ export class UnmadeRefundComponent {
     this.memberText.set(a === undefined ? '' : String(a));
     this.memberError.set(null);
     this.member.set(m);
+    this.memberFacts.set([]);
+    if (!m.invoiceId) return;
+    this.api.member(m.enrollmentId, m.invoiceId).subscribe({
+      // 回來前已經回名單或換了另一位：不寫進別人的灰框
+      next: (r) => {
+        if (this.member()?.key === m.key) this.memberFacts.set(memberLines(r));
+      },
+      error: () => undefined,
+    });
   }
   /** 回名單：格式不對或超過剩下學費就擋；金額有改才自動勾上（契約第 6 點） */
   protected leaveMember(): void {

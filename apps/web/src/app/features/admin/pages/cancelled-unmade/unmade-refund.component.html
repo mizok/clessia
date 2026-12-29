@@ -221,6 +221,9 @@
             @if (m.money; as mo) {
               <p class="m-0">這期 {{ yuan(mo.tuition) }}；已繳 {{ yuan(mo.netPaid) }}</p>
             }
+            @for (line of memberFacts(); track $index) {
+              <p class="m-0" data-testid="member-facts">{{ line }}</p>
+            }
             <p class="m-0">這次處理：{{ m.dates.map(shortDay).join('、') }}</p>
           </div>
           <label class="flex items-center gap-3 text-base" for="member-amount">

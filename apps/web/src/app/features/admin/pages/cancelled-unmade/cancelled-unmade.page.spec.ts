@@ -57,6 +57,19 @@ function setup(
   decideImpl: () => Observable<{ left: number }> = () => of({ left: 0 }),
 ) {
   const decide = vi.fn(decideImpl);
+  const member = vi.fn(() =>
+    of({
+      summary: {
+        sessions: 8,
+        attended: 5,
+        onLeave: 1,
+        absent: 0,
+        cancelled: ['2026-12-03'],
+        future: 1,
+      },
+      unavailable: null,
+    }),
+  );
   let n = 0;
   const list = vi.fn(() => {
     const l = lists[Math.min(n++, lists.length - 1)]!;
@@ -66,7 +79,7 @@ function setup(
     imports: [CancelledUnmadePage],
     providers: [
       provideRouter([]),
-      { provide: CancelledUnmadeService, useValue: { list, decide } },
+      { provide: CancelledUnmadeService, useValue: { list, decide, member } },
       { provide: AuthService, useValue: { hasPermission: () => finance } },
     ],
   });
@@ -105,7 +118,7 @@ function setup(
     type('#batch-amount', '500');
     click(inn('[data-testid="refund-batch"]', '確定'));
   };
-  return { f, el, q, click, button, inn, box, type, decide, list, toChoose, refundFilled };
+  return { f, el, q, click, button, inn, box, type, decide, list, member, toChoose, refundFilled };
 }
 
 describe('CancelledUnmadePage（#3472）', () => {
@@ -269,6 +282,21 @@ describe('CancelledUnmadePage（#3472）', () => {
     expect(saveText(t)).toContain('共 1 位，少收 800 元');
     t.click(t.inn(ROSTER, '取消'));
     expect(saveText(t)).toContain('存好：共 2 位，退 500 元、少收 500 元');
+  });
+
+  it('點某位：灰框帶這位這張帳單的堂數與出缺席（GET /member，#3572 第 2 項）', () => {
+    const t = setup(true);
+    t.refundFilled();
+    t.click(t.inn('[data-testid="refund-group"]', '改'));
+    t.click(t.inn(ROSTER, '周子晴'));
+    expect(t.member).toHaveBeenCalledWith('e1', 'i1');
+    const facts = [...t.el.querySelectorAll('[data-testid="member-facts"]')].map((e) =>
+      e.textContent!.trim(),
+    );
+    expect(facts).toEqual([
+      '這期 8 堂：上過 5、請假 1、缺席 0',
+      '停課沒補 1 堂（12/3）；還沒上 1 堂',
+    ]);
   });
 
   it('某位那頁按 Esc 只回名單，名單還開著', () => {
