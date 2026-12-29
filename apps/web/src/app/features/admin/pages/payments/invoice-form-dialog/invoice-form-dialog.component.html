@@ -17,7 +17,7 @@
         <label class="text-sm font-medium text-zinc-600" for="invoice-form-campus">分校 *</label>
         <p-select
           inputId="invoice-form-campus"
-          styleClass="w-full"
+          styleClass="h-11 w-full"
           [options]="campuses()"
           optionLabel="name"
           optionValue="id"
@@ -39,6 +39,7 @@
           [maxDate]="today"
           [ngModel]="issuedAt()"
           (ngModelChange)="issuedAt.set($event)"
+          inputStyleClass="h-11"
         />
       </div>
 
@@ -53,6 +54,7 @@
           [minDate]="issuedAt()"
           [ngModel]="dueDate()"
           (ngModelChange)="dueDate.set($event)"
+          inputStyleClass="h-11"
         />
         @if (!dueDate()) {
           <p class="m-0 text-zinc-600">
@@ -74,7 +76,7 @@
           data-testid="invoice-item-row"
         >
           <p-select
-            styleClass="w-full min-w-0"
+            styleClass="h-11 w-full min-w-0"
             [options]="itemTypeOptions"
             optionLabel="label"
             optionValue="value"
@@ -86,7 +88,7 @@
           />
           <p-inputnumber
             styleClass="w-full min-w-0"
-            inputStyleClass="w-full min-w-0"
+            inputStyleClass="h-11 w-full min-w-0"
             mode="currency"
             currency="TWD"
             locale="zh-TW"
@@ -101,7 +103,7 @@
             pInputText
             maxlength="200"
             placeholder="說明（選填）"
-            class="col-span-3 row-start-2 min-w-0 wide:col-span-1 wide:row-start-auto"
+            class="h-11 col-span-3 row-start-2 min-w-0 wide:col-span-1 wide:row-start-auto"
             [ngModel]="item.note"
             (ngModelChange)="updateItem($index, 'note', $event)"
             [attr.aria-label]="'第 ' + ($index + 1) + ' 筆明細的說明'"
@@ -146,6 +148,7 @@
         placeholder="如：9 月補開"
         [ngModel]="note()"
         (ngModelChange)="note.set($event)"
+        class="h-11"
       />
     </div>
   </div>
