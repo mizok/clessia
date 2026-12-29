@@ -66,11 +66,11 @@ export async function checkRevoke(
             a.meals, a.after_withdrawal, a.reason::text as reason,
             exists (select 1 from public.invoice_items w
                      where w.refund_action_id = a.id and w.waiver_role = 'waive') as waived,
-            -- 退班時的決定不算「之後的退費」：它不能撤，算進來同一張別班先前的退費就永遠撤不回（#3477 二讀）；
-            -- 同一筆報名退班前的退費另由 withdrawn-since 擋
+            -- 退班時的決定、決定不退多繳的（#3477 PR2）不算「之後的退費」：都沒動到錢，算進來先前的退費就撤不回
+            -- （#3477 二讀）；同一筆報名退班前的退費另由 withdrawn-since 擋
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
-                       and b.reason <> 'withdrawal_settle'
+                       and b.reason not in ('withdrawal_settle', 'keep_overpaid')
                        and b.id <> a.id and b.created_at >= a.created_at) as later
        from public.refund_actions a
       where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid`,
@@ -95,6 +95,8 @@ export async function checkRevoke(
     return { block: a.waived ? 'withdrawal-waive' : 'withdrawal-keep' };
   if (inv.rows[0]!.voided_at) return { block: 'voided' };
   if (a.revoked_at) return { block: 'already-revoked' };
+  // 決定不退（#3477 PR2）：沒有錢、明細、每堂紀錄，撤回只是回到待退清單；不看之後的退費、收款、退班
+  if (a.reason === 'keep_overpaid') return { action: a };
   if (a.later) return { block: 'not-latest' };
   if (await paidSince(db, { orgId, invoiceId, since: a.created_at })) {
     return { block: 'paid-since' };
