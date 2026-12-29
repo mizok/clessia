@@ -113,7 +113,7 @@
   <!-- 剛剛到的＋大視窗。紅條的高度從這區讓出來：門口平板沒人會捲，卡號欄不能被擠出畫面 -->
   <section
     class="relative min-h-80 overflow-hidden [grid-area:zone]"
-    [class]="missed().length ? 'md:min-h-82' : 'md:min-h-104'"
+    [class]="missed().length ? 'md:h-82 lg:landscape:h-auto' : 'md:h-104 lg:landscape:h-auto'"
     aria-label="剛剛到的"
   >
     <!-- 視窗在時整個藏起來、位置保留：淡掉的話視窗四周會露出被切半的字，像畫壞（#3602 討論席） -->
@@ -187,7 +187,7 @@
         @if (s.popup; as p) {
           @if (p.tone === 'ok' && !p.action) {
             <img
-              class="size-28 md:size-40"
+              class="size-28 min-h-14 shrink object-contain md:size-40"
               src="/illustrations/kiosk/checkin-success-256.png"
               srcset="/illustrations/kiosk/checkin-success-512.png 2x"
               alt=""
@@ -241,7 +241,7 @@
         } @else if (s.failure; as f) {
           @if (f.kind === 'unreadable') {
             <img
-              class="size-28 md:size-40"
+              class="size-28 min-h-14 shrink object-contain md:size-40"
               src="/illustrations/kiosk/card-unreadable-256.png"
               srcset="/illustrations/kiosk/card-unreadable-512.png 2x"
               alt=""
