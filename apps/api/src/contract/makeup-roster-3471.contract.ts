@@ -680,6 +680,24 @@ run('#3471 補課名單：各呼叫端', () => {
     ]);
   });
 
+  it('訂餐候選：同一天原本那堂停了、補課沒排小明，不列小明；整天都停課的照舊兩位都列', async () => {
+    const who = async (date: string) => {
+      const text = JSON.stringify((await read('admin', `/api/meals?date=${date}`))['data']);
+      return [hua, ming].filter((id) => text.includes(id));
+    };
+    const stopped = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '10:00', '11:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, classId, MAKEUP],
+    );
+    try {
+      expect(await who(MAKEUP)).toEqual([hua]);
+      expect(await who(REGULAR)).toEqual([hua, ming]);
+    } finally {
+      await q('delete from sessions where id = $1', [stopped]);
+    }
+  });
+
   // ---- 刷卡之後才有的課 ----
 
   it('復課、調課、剛建事件的補出席：補課都只補小華', async () => {
