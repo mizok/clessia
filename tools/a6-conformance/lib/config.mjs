@@ -1142,7 +1142,22 @@ export const PAGES = {
     a6: 'pub-select-role.html',
     app: '/select-role',
     state: path.join(cache, 'state-multi.json'),
-    deviations: PUBLIC_BRAND_DEVIATIONS,
+    deviations: [
+      ...[
+        { status: '缺', whole: true, a6: '>landmark:dialog\\[\\{名\\}，你好\\]$' },
+        { status: '多', whole: true, app: '>landmark:dialog\\[選擇身分\\]$' },
+        {
+          // 連帶：標題上面的小標籤拿掉，下一行跟著上移
+          status: '位置',
+          a6: '>landmark:dialog\\[\\{名\\}，你好\\]>text:p\\[這個帳號有多個身分[^\\]]*\\]$',
+        },
+      ].map((d) => ({
+        ...d,
+        reason: '標題改「選擇身分」、拿掉同字的小標籤；名字改在選完的 logo 動畫裡叫',
+        source: `${rule('R5')}「選身分彈窗標題改「選擇身分」」2026-12-27；#3586`,
+      })),
+      ...PUBLIC_BRAND_DEVIATIONS,
+    ],
   },
   // 公開表單（#1665 PR-4）：未登入也進得來，用訪客登入態（跟登入頁同一份）。偏離是 10-16 第一次 diff 跑出來的 key
   trial: {

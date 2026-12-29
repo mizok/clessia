@@ -11,6 +11,8 @@ export const MOTION_BASE_MS = {
   '--motion-pane': 320,
   '--motion-settle-min': 300,
   '--motion-settle-max': 540,
+  '--motion-launch': 1200,
+  '--motion-launch-fade': 160,
   '--text-swap-exit': 350,
   '--text-swap-enter': 650,
 } as const;

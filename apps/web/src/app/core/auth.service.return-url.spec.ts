@@ -103,7 +103,7 @@ describe('AuthService：登入後回原頁（#2735 H）', () => {
       const { service, byUrl, navigate } = nav();
       await service.navigateToRoleShell('parent', '/parent/payments');
 
-      expect(byUrl).toHaveBeenCalledWith('/parent/payments');
+      expect(byUrl).toHaveBeenCalledWith('/parent/payments', {});
       expect(navigate).not.toHaveBeenCalled();
       expect(service.activeRole()).toBe('parent');
     });
@@ -113,14 +113,25 @@ describe('AuthService：登入後回原頁（#2735 H）', () => {
       await service.navigateToRoleShell('admin', '/parent/payments');
 
       expect(byUrl).not.toHaveBeenCalled();
-      expect(navigate).toHaveBeenCalledWith(['/admin']);
+      expect(navigate).toHaveBeenCalledWith(['/admin'], {});
     });
 
     it('沒有 returnUrl：照舊進 shell', async () => {
       const { service, navigate } = nav();
       await service.navigateToRoleShell('teacher');
 
-      expect(navigate).toHaveBeenCalledWith(['/teacher']);
+      expect(navigate).toHaveBeenCalledWith(['/teacher'], {});
+    });
+
+    // #3562：選身分頁播動畫時帶記號跳過換頁轉場；沒帶的呼叫端（上面三則）照舊
+    it('帶了導航的 info：兩條路都原樣交給 router', async () => {
+      const { service, byUrl, navigate } = nav();
+      const extras = { info: { roleLaunch: true } };
+      await service.navigateToRoleShell('parent', '/parent/payments', extras);
+      await service.navigateToRoleShell('teacher', null, extras);
+
+      expect(byUrl).toHaveBeenCalledWith('/parent/payments', extras);
+      expect(navigate).toHaveBeenCalledWith(['/teacher'], extras);
     });
   });
 });

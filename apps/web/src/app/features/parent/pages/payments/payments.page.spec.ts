@@ -601,6 +601,19 @@ describe('③B 待繳列', () => {
     expect(txt(rows('pending')[0])).toContain('2026 年 9–1 月期學費');
   });
 
+  it('班延期改過期的學費（#3529）：寫原本哪期、班改到哪天開課', () => {
+    const moved = { label: '10–12 月', opensOn: '2027-01-05' };
+    setup({
+      response: res([
+        inv({
+          items: [item({ periodMonth: null, billingPeriodName: '1–3 月', movedFrom: moved })],
+        }),
+      ]),
+    });
+    openDialog(rows('pending')[0]);
+    expect(txt(el().querySelector('[data-part="detail-items"]'))).toContain('原 10–12 月，班改到 1/5 開課');
+  });
+
   it('區塊順序：待繳 → 怎麼繳 → 其他孩子 → 已繳清（②）', () => {
     setup({
       kids: KIDS.three,

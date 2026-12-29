@@ -94,6 +94,8 @@ describe('overdueDigests（逾期張數，照各人的範圍）', () => {
 
 describe('unbilledDigests（待開單，同 upcoming-unbilled）', () => {
   const period = (over: Partial<UpcomingPeriod>): UpcomingPeriod => ({
+    id: 'p',
+    calendar_id: 'cal',
     org_id: A,
     name: '十一月',
     start_date: '2026-10-19',

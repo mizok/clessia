@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
-/** `GET /api/me/renewal-preview`（#1121）：下一期會續的期繳課與預估金額 */
+/** `GET /api/me/renewal-preview`（#1121）：下一期會續的期繳課、預估金額或已開帳單 */
 export interface ParentRenewalItem {
   enrollmentId: string;
   courseName: string | null;
@@ -17,6 +17,12 @@ export interface ParentRenewalItem {
   /** 算不出來 → null（前端寫「待確認」） */
   estimatedAmount: number | null;
   estimateSource: 'enrollment' | 'next_class_default' | null;
+  /** 這列是哪一期（同一個孩子的班可能用不同期制） */
+  period: { name: string; startDate: string; endDate: string };
+  /** 那一期的學費已經開單：不給預估，看帳單 */
+  billed: boolean;
+  /** 報名還沒繳費；不能申請異動 */
+  pendingPayment: boolean;
 }
 
 export type RenewalRequestKind = 'transfer' | 'stop' | 'billing_mode';
@@ -25,6 +31,8 @@ export type RenewalRequestKind = 'transfer' | 'stop' | 'billing_mode';
 export interface ParentRenewalRequest {
   id: string;
   enrollmentId: string;
+  /** 申請那門課現在的班名 */
+  className: string;
   kind: RenewalRequestKind;
   detail: string;
   note: string | null;
@@ -42,7 +50,6 @@ export interface CreateRenewalRequestInput {
 }
 
 export interface ParentRenewalPreview {
-  nextPeriod: { name: string; startDate: string; endDate: string } | null;
   items: ParentRenewalItem[];
   /** 有在讀的月繳報名（月繳不列在預覽裡） */
   hasMonthlyEnrollments: boolean;
