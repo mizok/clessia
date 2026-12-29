@@ -358,6 +358,8 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     );
     expect(rows).toHaveLength(2);
     expect(rows[0]).toContain('取消 4 堂・2 位學生');
+    expect(rows[0]).toContain('有已繳的錢或剩堂的學生');
+    expect(rows[1]).not.toContain('剩堂');
     expect(rows[0]).toContain('2 月學費・已繳 1,500 元');
     expect(rows[0]).toContain('還剩 9 堂');
     expect(rows[0]).not.toContain('還剩 9 堂・');
@@ -424,16 +426,20 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(rows[1]).not.toContain('另外 5 堂');
     expect(rows[1]).toContain('1/12（二）照上課時段有課，但還沒排');
     expect(rows[1]).toContain('陳小安 1/20（三）');
-    expect(rows[1]).toContain('還有 2 筆報名申請沒處理');
+    expect(rows[1]).toContain(
+      '還有 2 筆報名申請沒處理，不用先處理也能停用。停用後不能核准進這個班，申請會留在「公開申請」',
+    );
     expect(text('end-many-missed')).toContain('產生課堂');
     expect(text('end-many-to-handle')).toBe(
       '試聽不會自動改期、申請不會自動取消，請到「公開申請」處理。',
     );
     // 沒有課要取消、但有還沒排的課不上了：家長一樣會收到通知
-    expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain('並通知');
+    expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain(
+      '並通知其中 1 個班的家長',
+    );
     submit();
     expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ detail: '都處理完了，已通知取消課的家長' }),
+      expect.objectContaining({ detail: '都處理完了，已通知 1 個班的家長' }),
     );
 
     TestBed.resetTestingModule();
@@ -499,7 +505,8 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       ...many,
       classes: many.classes.map((c) => ({ ...c, paidAfter: [] })),
     });
-    expect(text('end-many-class')).toContain('2 位有已繳的錢');
+    expect(text('end-many-class')).toContain('2 位有已繳的錢或剩堂');
+    expect(text('end-many-classes')).not.toContain('剩堂的學生');
     expect(text('end-many-classes')).not.toContain('王子睿');
     expect(text('end-many-classes')).not.toContain('元');
   });
@@ -510,7 +517,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     const some = setup({ ...many, classes: [a, past] });
     const lead = (el: Element) => el.querySelector('[data-part="dialog-lead"]')!.textContent;
     expect(lead(some.el)).toBe(
-      '停用後還在上的 1 個班今天 1/15（五）就結束，另外 1 個早就結束了。確認後一次處理下面幾件事，並通知取消課的家長。',
+      '停用後還在上的 1 個班今天 1/15（五）就結束，另外 1 個早就結束了。確認後一次處理下面幾件事，並通知這些班的家長。',
     );
     const rows = [...some.el.querySelectorAll('[data-testid="end-many-class"]')];
     expect(rows[0]!.textContent).not.toContain('結束日不動');
@@ -520,10 +527,61 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     const all = setup({
       ...many,
       classes: [a, b].map((x) => ({ ...x, endDate: '2026-11-26', sessionCount: 0 })),
+      meals: [],
     });
     expect(lead(all.el)).toBe('這 2 個班都已經結束，停用後不再開。確認後一次處理下面幾件事。');
     all.submit();
     expect(all.add).toHaveBeenCalledWith(expect.objectContaining({ detail: '都處理完了' }));
+  });
+
+  // 班數跟 announceClassEnd 整班通知的條件同一個：有課取消，或還沒排的課不上了（#3549）
+  it('多班：通知家長寫幾個班——三種班各一個，只數會通知整班的兩個', () => {
+    const [a, b] = many.classes as [(typeof many.classes)[0], (typeof many.classes)[0]];
+    const t = setup({
+      ...many,
+      classes: [
+        a,
+        { ...b, sessionCount: 0, unscheduledCount: 5 },
+        { ...b, classId: 'k3', sessionCount: 0, unscheduledCount: 0 },
+      ],
+    });
+    expect(t.el.querySelector('[data-part="dialog-lead"]')!.textContent).toBe(
+      '停用後這 3 個班今天 1/15（五）就結束。確認後一次處理下面幾件事，並通知其中 2 個班的家長；其他班沒有課要取消，有取消餐的才通知那位家長。',
+    );
+    t.submit();
+    expect(t.add).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '都處理完了，已通知 2 個班的家長' }),
+    );
+  });
+
+  it('多班：都沒有課要取消、只取消餐，也寫會通知（#3549）；勾選的餐一個都沒取消，完成後不說通知了', () => {
+    const quiet = many.classes.map((c) => ({ ...c, sessionCount: 0 }));
+    const lead = (el: Element) => el.querySelector('[data-part="dialog-lead"]')!.textContent;
+    const auto = setup({ ...many, classes: quiet });
+    expect(lead(auto.el)).toBe(
+      '停用後這 2 個班今天 1/15（五）就結束。確認後一次處理下面幾件事，有取消餐的會通知那位家長。',
+    );
+    auto.submit();
+    expect(auto.add).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '都處理完了，已通知取消餐的家長' }),
+    );
+
+    for (const pick of [false, true]) {
+      TestBed.resetTestingModule();
+      const t = setup({
+        ...many,
+        classes: quiet,
+        meals: [],
+        todayMeals: [{ mealId: 't1', name: '王子睿' }],
+      });
+      expect(lead(t.el)).toContain('有取消餐的會通知那位家長');
+      if (pick)
+        t.el.querySelector<HTMLInputElement>('[data-testid="end-today-meals"] input')!.click();
+      t.submit();
+      expect(t.add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: pick ? '都處理完了，已通知取消餐的家長' : '都處理完了' }),
+      );
+    }
   });
 
   it('多班：沒有人繳之後的錢、沒有餐，寫「沒有」；刪除被擋時首句先寫為什麼不能刪', () => {
