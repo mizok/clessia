@@ -41,6 +41,8 @@ export class WithdrawDialogComponent {
   protected readonly lastDay = signal('');
   /** 沒選過就照伺服器的預設 */
   protected readonly finishToday = signal<boolean | undefined>(undefined);
+  /** 一堂都不上（#3539）：能不能選、預設選不選都照伺服器回的 */
+  protected readonly noClass = signal(false);
   protected readonly reason = signal('');
   /** 試算中：金額還是上一個日期的，先不能送 */
   protected readonly asking = signal(true);
@@ -68,6 +70,16 @@ export class WithdrawDialogComponent {
   private readonly unchanged = computed(
     () => this.planned() && this.plan()?.scheduled?.lastDay === this.lastDay(),
   );
+  /**
+   * 底部那一行（#3578 第 7 點）：試算中、預定沒改日期、還差什麼（一次一個）、都好了才寫總額，同一個位置不同時出現。
+   * 收 `form` 當參數：外層剛建好時內層的輸入還沒設，不能在 computed 裡先讀
+   */
+  protected footText(form: WithdrawalFormComponent): string | null {
+    if (this.asking()) return '重新計算中…';
+    if (this.saving()) return null;
+    if (this.unchanged()) return '日期沒有改';
+    return form.blocker() ?? form.totalText();
+  }
   protected readonly submitLabel = computed(() => {
     if (this.planned()) return this.pending() ? '改日期' : '預定退班';
     return this.plan()?.scheduled?.due ? '算完了' : '退班';
@@ -84,10 +96,12 @@ export class WithdrawDialogComponent {
       .pipe(
         switchMap(() =>
           this.service
-            .withdrawalPlan(this.target.id, {
-              lastDay: this.lastDay() || undefined,
-              finishToday: this.finishToday(),
-            })
+            .withdrawalPlan(
+              this.target.id,
+              this.noClass()
+                ? { noClass: true }
+                : { lastDay: this.lastDay() || undefined, finishToday: this.finishToday() },
+            )
             .pipe(
               catchError((err: unknown) => {
                 this.asking.set(false);
@@ -101,6 +115,7 @@ export class WithdrawDialogComponent {
       .subscribe(({ data }) => {
         this.plan.set(data);
         this.lastDay.set(data.lastDay);
+        this.noClass.set(data.noClass);
         if (data.scheduled && !this.reason()) this.reason.set(data.scheduled.reason);
         this.asking.set(false);
       });
@@ -125,13 +140,21 @@ export class WithdrawDialogComponent {
     this.ask();
   }
 
+  protected changeNoClass(noClass: boolean): void {
+    this.noClass.set(noClass);
+    const { today, startDay } = this.plan()!;
+    // 選一堂都不上：真正的日期等伺服器回，先不留剛才選的未來日期
+    this.changeDay(noClass ? today : (startDay ?? today));
+  }
+
   protected submit(): void {
     const form = this.form();
     if (!form || !this.canSubmit()) return;
     this.saving.set(true);
     this.saveError.set(null);
     const payload = form.payload();
-    const { lastDay, reason, cancelMeals } = payload;
+    const { reason, cancelMeals } = payload;
+    const lastDay = this.lastDay();
     if (this.planned()) {
       this.send(
         this.service.scheduleWithdrawal(this.target.id, { lastDay, reason, cancelMeals }),

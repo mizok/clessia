@@ -1,4 +1,6 @@
+import { loadMakeupHolders, MAKEUP_COVERED_DETAIL } from '../lib/makeup-uncancel';
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
+import { periodMoves } from '../lib/period-moves';
 import { completeTakenSessions } from '../lib/session-completion';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -22,6 +24,7 @@ import { buildSessionGenerationPlan } from '../domain/session-assignment/session
 import { deriveAssignmentStatus } from '../domain/session-assignment/session-assignment.rules';
 import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
+import { classDays } from '../lib/class-days';
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
@@ -149,6 +152,8 @@ const ClassSchema = z
     enrolledCount: z.number().int().optional(),
     /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
     pendingCount: z.number().int().optional(),
+    /** 單筆才有：班延期後，幾位的學費要處理，不含開課前就離開的（#3529）。只有人數，名單要財務權限 */
+    periodMoveCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
       .object({
@@ -628,42 +633,6 @@ export function applyClassDetailScheduleScope<
   T extends { eq: (column: string, value: unknown) => T },
 >(query: T, classId: string): T {
   return query.eq('class_id', classId);
-}
-
-/**
- * 決策 5.5 的 uncancel 守衛（#499）：**哪些「要復課的補課」的目標已經被別人補走了。**
- *
- * 停課的補課要復課時，如果它補的那一堂**已經另外有一堂有效的補課**，復課會撞上
- * 部分唯一索引（`sessions_makeup_for_unique`）而變成 update 時的 500。
- * 這一道把它變成一筆看得懂的 `conflicts`。
- *
- * **排除條件跟索引述詞逐字一致** —— `WHERE makeup_for_session_id IS NOT NULL
- * AND status <> 'cancelled'`：**停掉的補課不佔位子**（索引也不擋），
- * 所以這裡擋了就是誤擋。
- *
- * 回傳 `要復課的 session id → 佔住目標的那堂 session id`，
- * 後者要放進 `conflictingSessionId` 讓使用者知道去解除哪一個連結。
- */
-export function findCoveredMakeupTargets(
-  targets: ReadonlyArray<{ id: string; makeup_for_session_id: string | null }>,
-  siblings: ReadonlyArray<{ id: string; makeup_for_session_id: string | null; status: string }>,
-): Map<string, string> {
-  const covered = new Map<string, string>();
-
-  for (const target of targets) {
-    if (!target.makeup_for_session_id) continue;
-
-    const holder = siblings.find(
-      (sibling) =>
-        sibling.makeup_for_session_id === target.makeup_for_session_id &&
-        sibling.id !== target.id &&
-        sibling.status !== 'cancelled',
-    );
-
-    if (holder) covered.set(target.id, holder.id);
-  }
-
-  return covered;
 }
 
 type BatchSessionConflictReason =
@@ -1225,12 +1194,27 @@ app.openapi(
       ? await loadDisplayName(supabase, orgId, updatedByUserId)
       : null;
 
+    const pool = c.get('auth')?.pool;
+    const moves = pool
+      ? await periodMoves(pool, {
+          orgId,
+          classIds: [id],
+          scope: getCampusScope(c),
+          today: getCurrentTaipeiDateString(),
+        })
+      : [];
+
     return c.json(
       {
-        data: mapClass(classResult.data as Record<string, unknown>, {
-          schedules: schedulesResult.data || [],
-          updatedByName,
-        }),
+        data: {
+          ...mapClass(classResult.data as Record<string, unknown>, {
+            schedules: schedulesResult.data || [],
+            updatedByName,
+          }),
+          periodMoveCount: new Set(
+            moves.filter((m) => m.blocked !== 'LEAVES_BEFORE_OPENING').map((m) => m.enrollmentId),
+          ).size,
+        },
       },
       200,
     );
@@ -1408,6 +1392,10 @@ app.openapi(
           '停用開班中的班、結束日改早或補填：走 `POST /{id}/end`；結束日剛被別人改過（`CLASS_CHANGED`）（#3522）；課程已停用，不能恢復開班、已結束的班不能改晚結束日（#3463）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      500: {
+        description: '讀不到上課紀錄',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
@@ -1449,6 +1437,36 @@ app.openapi(
     const started = !start || start <= getCurrentTaipeiDateString();
     if (started && body.endDate && (endBefore === null || body.endDate < endBefore)) {
       return c.json(CLASS_END_REQUIRED, 409);
+    }
+
+    // 上過課的班，開始日不能晚於最早一次有人出席的那天（#3529）：沿用舊班收新學期會把帳開錯期。
+    // 編輯視窗每次都送開始日，值沒變的不查
+    if (body.startDate && body.startDate !== (start ?? null)) {
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '更新班級失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const first = (await classDays(pool, { orgId, classIds: [id] })).get(id)?.firstAttended;
+      if (first && body.startDate > first.day) {
+        // 調過或補過的課，點名紀錄在另一天：兩個日期都寫，行政才對得上
+        const held =
+          first.heldOn === first.day
+            ? `這班 ${md(first.day)} 就有人來上課，開始日不能晚於這天`
+            : `這班 ${md(first.day)} 的課（改到 ${md(first.heldOn)} 上）已經有人來上，開始日不能晚於 ${md(first.day)}`;
+        return c.json(
+          {
+            error: `${held}。新學期請開新班，再用「從既有班級複製名單」。`,
+            code: 'CLASS_ALREADY_HELD',
+          },
+          400,
+        );
+      }
+    }
+
+    // 只改一邊也要比；兩個都沒變的不擋（編輯視窗每次都送）
+    const newStart = body.startDate === undefined ? start : body.startDate;
+    const newEnd = body.endDate === undefined ? endBefore : body.endDate;
+    const datesChanged = newStart !== (start ?? null) || newEnd !== endBefore;
+    if (datesChanged && newStart && newEnd && newEnd < newStart) {
+      return c.json({ error: '結束日期不能早於開始日期', code: 'INVALID_RANGE' }, 400);
     }
 
     const updateData: Record<string, unknown> = { updated_by: userId };
@@ -3508,10 +3526,14 @@ app.openapi(
 
     const { data: sessionRows, error: sessionRowsError } = await supabase
       .from('sessions')
-      .select('id, class_id, session_date, start_time, end_time, status, teacher_id')
+      .select(
+        'id, class_id, session_date, start_time, end_time, status, teacher_id, makeup_for_session_id',
+      )
       .eq('org_id', orgId)
       .eq('class_id', id)
-      .in('id', uniqueSessionIds);
+      .in('id', uniqueSessionIds)
+      .order('session_date')
+      .order('start_time');
 
     if (sessionRowsError) {
       return c.json({ error: sessionRowsError.message, code: 'DB_ERROR' }, 500);
@@ -3593,37 +3615,14 @@ app.openapi(
       teacher_id: string | null;
     }>;
 
-    // 決策 5.5：要復課的補課，它補的那一堂是不是已經被另一堂有效的補課佔住了。
-    // 撈「補同一個目標的其他課堂」—— **不限本班**，因為唯一索引是全表的。
-    const makeupTargetIds = [
-      ...new Set(
-        targetSessions
-          .map((session) => session.makeup_for_session_id)
-          .filter((targetId): targetId is string => !!targetId),
-      ),
-    ];
-
-    const makeupSiblingsResult =
-      makeupTargetIds.length === 0
-        ? { data: [], error: null }
-        : await supabase
-            .from('sessions')
-            .select('id, makeup_for_session_id, status')
-            .eq('org_id', orgId)
-            .in('makeup_for_session_id', makeupTargetIds);
-
-    if (makeupSiblingsResult.error) {
-      return c.json({ error: makeupSiblingsResult.error.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const coveredMakeupTargets = findCoveredMakeupTargets(
+    const { holders, error: holdersError } = await loadMakeupHolders(
+      supabase,
+      orgId,
       targetSessions,
-      (makeupSiblingsResult.data ?? []) as Array<{
-        id: string;
-        makeup_for_session_id: string | null;
-        status: string;
-      }>,
     );
+    if (holdersError) {
+      return c.json({ error: holdersError.message, code: 'DB_ERROR' }, 500);
+    }
 
     const conflicts: BatchSessionConflictItem[] = [];
     const processableIds: string[] = [];
@@ -3690,18 +3689,20 @@ app.openapi(
       }
 
       // 決策 5.5 —— 擋在 push 之前，不要讓它變成 update 撞唯一索引的 500
-      const holderId = coveredMakeupTargets.get(target.id);
+      const makeupTarget = target.makeup_for_session_id;
+      const holderId = makeupTarget && holders.get(makeupTarget);
       if (holderId) {
         conflicts.push({
           sessionId: target.id,
           sessionDate: target.session_date,
           reason: 'makeup_target_already_covered',
-          detail: '這堂補課的目標已經另外有補課了，要復課請先解除那一個連結',
+          detail: MAKEUP_COVERED_DETAIL,
           conflictingSessionId: holderId,
         });
         continue;
       }
 
+      if (makeupTarget) holders.set(makeupTarget, target.id);
       processableIds.push(target.id);
     }
 

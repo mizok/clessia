@@ -87,12 +87,11 @@ updated: 2026-12-27
 
 內容（`role-picker.component.html`）：
 
-- 眉標 `選擇身分`
-- 標題 `{{ displayName() }}，你好`
+- 標題 `選擇身分`，也是彈窗的可及名稱（#3586，擁有者 12-27；原本是「{名}，你好」加同字眉標。名字改在手機選完的動畫裡叫）
 - 副標 `這個帳號有多個身分，請選擇要進入的介面`
 - 一排角色按鈕，每個是：圖示 + 角色名 + 一行說明 + 右側 `pi-chevron-right`；
   目前的 `activeRole()` 那一顆帶 `--active`
-- 按下去 → 關窗 → `auth.navigateToRoleShell(role)`；手機另外播 logo 動畫（#3562，見 [[architecture/login-experience]]），首頁超過 1.5 秒沒到時 logo 下面寫 `載入中…`
+- 按下去 → 關窗 → `auth.navigateToRoleShell(role)`；手機另外播 logo 動畫、寫「你好！名字」（#3562、#3586，見 [[architecture/login-experience]]），首頁超過 1.5 秒沒到時 logo 下面寫 `載入中…`
 - 沒有進去時彈窗重開，副標換成紅字 `沒有載入成功，請再選一次`（手機、桌機都有；#3562）
 
 ## 驗證紀錄

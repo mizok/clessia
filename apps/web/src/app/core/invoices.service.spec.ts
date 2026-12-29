@@ -33,6 +33,16 @@ describe('invoiceItemLabel', () => {
         billingPeriodName: null,
       }),
     ).toBe('數學 · 只收已上的，4 堂中上 2 堂');
+    // 班延期改過期的（#3529）：現在哪期、原本哪期都寫，開帳時的算式留著
+    expect(
+      invoiceItemDescription({
+        className: '數學',
+        note: '按 6/12 堂',
+        periodMonth: null,
+        billingPeriodName: '1–3 月',
+        movedFrom: { label: '10–12 月', opensOn: '2027-01-05' },
+      }),
+    ).toBe('數學 · 1–3 月 · 原 10–12 月，班改到 1/5 開課 · 按 6/12 堂');
     expect(invoiceItemLabel({ type: 'misc', amount: 800 })).toBe('雜項');
     expect(invoiceItemLabel({ type: 'tuition', amount: 3000 })).toBe('學費');
   });

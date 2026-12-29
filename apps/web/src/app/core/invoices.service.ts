@@ -26,6 +26,18 @@ export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'ad
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
+/** 待退清單的一列（#3477 PR2）：沒作廢、已繳比應繳多、還沒退也沒決定不退 */
+export interface OverpaidRow {
+  invoiceId: string;
+  invoiceNo: string | null;
+  studentId: string;
+  studentName: string;
+  classNames: string[];
+  total: number;
+  netPaid: number;
+  overpaid: number;
+}
+
 /** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
 export interface RefundResult {
   readonly data: Invoice;
@@ -131,19 +143,28 @@ export function invoiceItemLabel(item: {
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
 
+/** 班延期改過期的學費（#3529）：「原 10–12 月，班改到 1/5 開課」；後台與家長同一句 */
+export function movedFromText(moved: { label: string; opensOn: string }): string {
+  const [, month, day] = moved.opensOn.split('-').map(Number);
+  return `原 ${moved.label}，班改到 ${month}/${day} 開課`;
+}
+
 /**
  * 明細的「說明」：班名 · 備註或月份（#2924 A16：同一張兩班學費「學費 4,800 · 2026-11-01」一模一樣，靠班名分）。
  * 詳情的明細表與收費單同一個寫法；都沒有回 null
  */
 export function invoiceItemDescription(
-  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth' | 'billingPeriodName'>,
+  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth' | 'billingPeriodName' | 'movedFrom'>,
 ): string | null {
   // 12-11 重排：期繳寫期名、月繳寫「10 月」（不寫 2026-10-01）；堂數包等沒有期別的照舊
   const when =
     item.billingPeriodName ??
     (item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月` : null);
+  const note = item.note?.replace(WITHDRAW_NOTE, '');
+  // 改過期的（#3529）：原本的備註是舊那期的算式，照留；前面先寫現在是哪期、為什麼
+  const describe = item.movedFrom ? [when, movedFromText(item.movedFrom), note] : [note ?? when];
   // 「退班」寫在類型那格了，說明不再重複
-  const parts = [item.className, item.note?.replace(WITHDRAW_NOTE, '') ?? when].filter(Boolean);
+  const parts = [item.className, ...describe].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -173,6 +194,8 @@ export interface InvoiceItem {
   enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
+  /** 班延期改過期的學費（#3529）：原本哪期、班哪天開課 */
+  movedFrom?: { label: string; opensOn: string } | null;
   /** 少收、補收寫的明細：作廢重開時照抄、不能手改（#3434） */
   waiverRole?: 'waive' | 'recharge' | null;
 }
@@ -400,7 +423,9 @@ export type RefundReason =
   | 'item'
   | 'mistake'
   | 'transfer'
-  | 'withdrawal_settle';
+  | 'withdrawal_settle'
+  /** 決定不退多繳的（#3477 PR2）：amount＝當時多繳的金額，不是退出去的錢 */
+  | 'keep_overpaid';
 
 export interface RefundRequest {
   reason: RefundReason;
@@ -660,6 +685,23 @@ export class InvoicesService {
 
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {
     return this.http.post<RecordPaymentsBatchResult>(`${this.endpoint}/payments/batch`, input);
+  }
+
+  /** 待退清單；待辦列的數字就是這支的筆數（同一支查詢） */
+  overpaidQueue(campusId?: string): Observable<OverpaidRow[]> {
+    return this.http
+      .get<{ data: OverpaidRow[] }>(`${this.endpoint}/overpaid-queue`, {
+        params: campusId ? { campusId } : {},
+      })
+      .pipe(map((res) => res.data));
+  }
+
+  /** 多繳的決定不退：409 `STALE`＝帳單剛被改過 */
+  keepOverpaid(
+    id: string,
+    input: { note: string; expected: { total: number; netPaid: number } },
+  ): Observable<{ actionId: string }> {
+    return this.http.post<{ actionId: string }>(`${this.endpoint}/${id}/keep-overpaid`, input);
   }
 
   /** 家長回報已轉帳、等確認的未繳清帳單張數（R5-7 待處理列）：同一支列表，只取 `meta.total` */

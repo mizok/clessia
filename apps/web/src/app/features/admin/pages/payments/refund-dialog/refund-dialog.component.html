@@ -367,7 +367,7 @@
                 @if (a.revokedAt) {
                   <span class="text-sm text-zinc-600">已撤回</span>
                 } @else if (a.rechargeable !== null) {
-                  <span class="text-sm text-zinc-600">少收 {{ money(a.rechargeable) }}</span>
+                  <span class="text-sm text-zinc-600">帳單減了 {{ money(a.rechargeable) }}</span>
                   <button
                     type="button"
                     class="min-h-11"
@@ -386,7 +386,7 @@
                     class="min-h-11"
                     [class]="linkClass"
                     [disabled]="saving()"
-                    (click)="startRevoke(a.id, a.moneyOnVoided)"
+                    (click)="startRevoke(a.id, a.moneyOnVoided, a.reason === 'keep_overpaid')"
                   >
                     撤回
                   </button>
@@ -397,39 +397,45 @@
                   class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3"
                   data-testid="revoke-confirm"
                 >
-                  <p class="m-0 text-sm font-semibold text-zinc-700">錢退給家長了嗎？</p>
-                  @if (a.receiptNo !== null && moneyReturned() === false) {
-                    <p class="m-0 text-sm text-zinc-600" data-testid="revoke-proof-hint">
-                      如果印過第 {{ a.receiptNo }} 號退費證明，請收回作廢。
+                  @if (a.reason === 'keep_overpaid') {
+                    <p class="m-0 text-sm text-zinc-700" data-testid="revoke-keep-hint">
+                      撤回後這張回到待退清單，要再決定退或不退。
                     </p>
-                  }
-                  @if (a.moneyOnVoided) {
-                    <p class="m-0 text-sm text-zinc-600" data-testid="revoke-money-on-voided">
-                      這筆退的錢記在作廢的舊帳單上，撤回後帳單回升、家長要再繳。
-                    </p>
-                  }
-                  <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="錢退給家長了嗎">
-                    @if (!a.moneyOnVoided) {
+                  } @else {
+                    <p class="m-0 text-sm font-semibold text-zinc-700">錢退給家長了嗎？</p>
+                    @if (a.receiptNo !== null && moneyReturned() === false) {
+                      <p class="m-0 text-sm text-zinc-600" data-testid="revoke-proof-hint">
+                        如果印過第 {{ a.receiptNo }} 號退費證明，請收回作廢。
+                      </p>
+                    }
+                    @if (a.moneyOnVoided) {
+                      <p class="m-0 text-sm text-zinc-600" data-testid="revoke-money-on-voided">
+                        這筆退的錢記在作廢的舊帳單上，撤回後帳單回升、家長要再繳。
+                      </p>
+                    }
+                    <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="錢退給家長了嗎">
+                      @if (!a.moneyOnVoided) {
+                        <label [class]="pillClass">
+                          <input
+                            type="radio"
+                            name="refund-returned"
+                            class="m-0 accent-zinc-900"
+                            [checked]="moneyReturned() === false"
+                            (change)="moneyReturned.set(false)"
+                          />還沒給，這筆退費一起刪掉
+                        </label>
+                      }
                       <label [class]="pillClass">
                         <input
                           type="radio"
                           name="refund-returned"
                           class="m-0 accent-zinc-900"
-                          [checked]="moneyReturned() === false"
-                          (change)="moneyReturned.set(false)"
-                        />還沒給，這筆退費一起刪掉
+                          [checked]="moneyReturned() === true"
+                          (change)="moneyReturned.set(true)"
+                        />給了，家長要再繳
                       </label>
-                    }
-                    <label [class]="pillClass">
-                      <input
-                        type="radio"
-                        name="refund-returned"
-                        class="m-0 accent-zinc-900"
-                        [checked]="moneyReturned() === true"
-                        (change)="moneyReturned.set(true)"
-                      />給了，家長要再繳
-                    </label>
-                  </div>
+                    </div>
+                  }
                   <input
                     type="text"
                     maxlength="200"
@@ -466,7 +472,7 @@
                   data-testid="recharge-action-confirm"
                 >
                   <p class="m-0 text-sm text-zinc-700">
-                    補收退班時少收的：帳單加回 {{ money(a.rechargeable ?? 0) }}。
+                    把退班時減掉的 {{ money(a.rechargeable ?? 0) }}加回帳單。
                   </p>
                   <input
                     type="text"

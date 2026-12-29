@@ -3,6 +3,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
+import { openedInPeriod, settledForPeriod } from '../lib/period-moves';
 import { DbUuidSchema } from '../lib/validation';
 import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -212,7 +213,7 @@ function countRunItems(
   const query = supabase
     .from('invoice_items')
     .select(select, { count: 'exact', head: true })
-    .eq('billing_period_id', periodId)
+    .or(openedInPeriod(periodId))
     .eq('invoices.org_id', orgId)
     .is('invoices.voided_at', null)
     .like('invoices.note', PERIOD_RUN_NOTE_LIKE);
@@ -414,11 +415,28 @@ app.openapi(
     );
     if (counts.some(([pending, billed]) => pending.error || billed.error)) return failed();
 
+    // 沒跑過、還有人的才往下查（多半是零或一期）
+    const pool = c.get('auth')?.pool;
+    if (!pool) return failed();
+    const settled = await Promise.all(
+      periods.map(async (period, i) => {
+        const [pendingResult, billedResult] = counts[i]!;
+        if ((billedResult.count ?? 0) > 0 || !pendingResult.count) return 0;
+        const campuses = await settledForPeriod(pool, orgId, {
+          id: period.id,
+          calendarId: period.calendar_id,
+          start: period.start_date,
+          end: period.end_date,
+        });
+        return campuses.filter((id) => scope === null || scope.includes(id)).length;
+      }),
+    );
+
     const data = periods.flatMap((period, i) => {
       const [pendingResult, billedResult] = counts[i]!;
       if ((billedResult.count ?? 0) > 0) return [];
-      const pending = pendingResult.count ?? 0;
-      if (pending === 0) return [];
+      const pending = (pendingResult.count ?? 0) - settled[i]!;
+      if (pending <= 0) return [];
       return [
         {
           periodId: period.id,
@@ -692,6 +710,22 @@ app.openapi(
 
     if (!existing) {
       return c.json({ error: '收費期間不存在', code: 'NOT_FOUND' }, 404);
+    }
+
+    // 班延期改走的學費記著原本那期，那個欄位沒有外鍵（#3529）：刪掉的話，班又改回早就改不回來
+    const { count: movedAway, error: movedError } = await supabase
+      .from('invoice_items')
+      .select('id', { count: 'exact', head: true })
+      .eq('original_billing_period_id', id);
+    if (movedError) return c.json({ error: movedError.message, code: 'DB_ERROR' }, 500);
+    if (movedAway) {
+      return c.json(
+        {
+          error: `有 ${movedAway} 筆學費原本是這個期間的，因為班延期才改到後面。班改回提早時要用到它，所以不能刪除`,
+          code: 'IN_USE',
+        },
+        409,
+      );
     }
 
     const { error } = await supabase
