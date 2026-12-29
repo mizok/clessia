@@ -13,7 +13,7 @@
       @let pickable = picking() || selectedIds().has(s.id);
       @let action = blockAction(s);
       <div
-        class="group/li relative grid items-start border-b border-surface-border"
+        class="group/li relative grid border-b border-surface-border"
         [attr.data-session-card]="s.id"
         [class]="
           picking()
@@ -21,6 +21,8 @@
             : 'grid-cols-[minmax(0,1fr)_auto] wide:grid-cols-[auto_minmax(0,1fr)_auto]'
         "
         [class.py-2]="compact()"
+        [class.items-start]="compact()"
+        [class.items-center]="!compact()"
         [class.bg-zinc-100]="selectedIds().has(s.id)"
       >
         <label
@@ -115,7 +117,7 @@
             @if (action) {
               <button
                 type="button"
-                class="inline-flex min-h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-sm font-semibold whitespace-nowrap text-zinc-900 underline underline-offset-4 hover:bg-zinc-200"
+                class="hover-pad inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-3 text-sm font-semibold whitespace-nowrap text-zinc-900 underline underline-offset-4 hover:no-underline hover:before:bg-zinc-200"
                 data-testid="block-action"
                 [attr.aria-label]="action.label + '：' + s.className + ' ' + s.startTime"
                 (click)="act.emit({ key: action.key, session: s })"
@@ -125,7 +127,7 @@
             }
             <button
               type="button"
-              class="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-900 hover:bg-zinc-200"
+              class="hover-pad inline-flex size-11 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:before:bg-zinc-200"
               [attr.aria-label]="s.className + ' 的操作'"
               [attr.data-session-menu]="s.id"
               (click)="menu.emit({ event: $event, session: s })"

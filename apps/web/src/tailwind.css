@@ -219,3 +219,25 @@
   height: var(--tbar-control);
   width: var(--tbar-control);
 }
+/*
+ * 滑鼠移上去的底色比可按範圍小一圈（#3597）：按鈕照樣 44／40，底色四邊內縮 4px（36／32），不貼到邊線與隔壁。
+ * 底色寫在 before 上：`hover-pad hover:before:bg-zinc-200`，目前頁的常駐底色同理。鍵盤焦點框畫在同一圈，不會被外框切掉。
+ * 有底色的按鈕 hover 不加底線。
+ */
+@utility hover-pad {
+  position: relative;
+  isolation: isolate;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    z-index: -1;
+    border-radius: 6px;
+  }
+  &:focus-visible {
+    outline: none;
+  }
+  &:focus-visible::before {
+    outline: 2px solid currentColor;
+  }
+}

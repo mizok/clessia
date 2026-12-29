@@ -129,6 +129,17 @@ describe('ScheduleListComponent —— 手機長按（#1174 G3）', () => {
         expect(act).toHaveBeenCalledWith(expect.objectContaining({ key }));
       }
     });
+    it('按鈕高 44、底色畫小一圈，hover 不加底線；整列上下置中（#3597）', () => {
+      const { btn } = mount({ eventId: 'e1' });
+      expect(btn!.className).toContain('min-h-11');
+      expect(btn!.className).toContain('hover:no-underline');
+      const row = btn!.closest('[data-session-card]')!;
+      expect(row.classList).toContain('items-center');
+      for (const b of [btn!, row.querySelector('[data-session-menu]')!]) {
+        expect(b.classList).toContain('hover-pad');
+        expect(b.className).not.toMatch(/(^| )hover:bg-/);
+      }
+    });
     it('沒有該做的事（點過名、有老師）：不露', () => {
       expect(mount({ eventId: 'e1', attendanceTakenAt: '2026-10-07T09:00:00Z' }).btn).toBeNull();
     });

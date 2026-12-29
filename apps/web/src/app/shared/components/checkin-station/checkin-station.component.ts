@@ -13,30 +13,68 @@ import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
 
-import { DailyCheckinsService, type DailyCheckinConfirmation } from '@core/daily-checkins.service';
+import { DailyCheckinsService } from '@core/daily-checkins.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { AppVersionService } from '@core/app-version.service';
-import { checkinFailure, checkinView, type CheckinFailure } from './checkin-view';
+import {
+  checkinFailure,
+  checkinPopup,
+  failureAction,
+  taipeiClock,
+  type CheckinFailure,
+  type CheckinPopup,
+} from './checkin-view';
 import { QR_DECODER_FACTORY, cameraErrorState, type QrDecoder } from './qr-camera';
 
-/** 結果畫面停多久自動回到掃描（設計稿 b6：櫃台前常常排隊） */
-export const RESULT_SECONDS = 8;
+/** 失敗的大視窗留多久（成功 2 秒、要做事的 5 秒在 `checkinPopup`） */
+export const FAILURE_SECONDS = 5;
+
+/** 同一張卡：離開鏡頭這麼久再出現才算新的一次（#3591）。每張卡各記各的，兩張同時在鏡頭前不會一直跳 */
+export const SAME_CARD_MS = 3000;
+
+/** 「剛剛到的」列幾位 */
+export const RECENT_COUNT = 5;
 
 /** 每 250ms 解一次，不是每個 frame —— 平板整天開著，省電省熱 */
 const SCAN_INTERVAL_MS = 250;
 
+/** 這台裝置選的鏡頭（門口立架用前鏡頭、拿在手上用後鏡頭） */
+const FACING_KEY = 'clessia.checkin.facing';
+
 type CameraState = 'off' | 'starting' | 'scanning' | 'denied' | 'unavailable';
+type Facing = 'user' | 'environment';
+
+/** 刷過的每一張：送出當下就列（還不知道是誰），送到了才填名字 */
+export interface CheckinEntry {
+  seq: number;
+  code: string;
+  state: 'pending' | 'ok' | 'muted' | 'error';
+  /** 送到前、或卡有問題時寫「卡號 …末四碼」 */
+  name: string;
+  label: string;
+  at: string;
+}
+
+interface Shown {
+  seq: number;
+  popup: CheckinPopup | null;
+  failure: CheckinFailure | null;
+}
+
+const tail = (code: string) => `卡號 …${code.slice(-4)}`;
 
 /**
- * 到班打卡站（#1127）。分校門口的機台（`/kiosk/checkin`）與行政人員（`/admin/checkin`）共用。
+ * 到班打卡站（#1127、#3591）。分校門口的機台（`/kiosk/checkin`）與行政人員（`/admin/checkin`）共用。
  *
  * 分校：機台不送（後端取帳號綁的那一個）；行政的掃碼站帶頂欄目前分校（#3212）。
  * 日期一律台北今天（機台不補登，後端也擋）。
  *
- * 輸入是**卡號**（新卡 `CK1-` 代碼，或過渡期的舊卡＝學生 id），三種來源走同一個 `submit`：掃碼槍（鍵盤輸入＋Enter）、手打、相機掃到的 QR。
- * 相機（#1127）：機台 `camera="auto"` 一進頁就開；管理端預設不開、給一顆按鈕（計畫席裁）。
- * 解碼器選型在 `qr-camera.ts`（原生 `BarcodeDetector` 優先、iPad 退 `jsqr`）。
- * 結果與失敗的文案在 `checkin-view.ts`（設計稿 b6 的 ok／again／noclass／leave／per-session／invalid／offline）。
+ * 輸入是**卡號**，三種來源走同一個 `submit`：掃碼槍（鍵盤輸入＋Enter）、手打、相機掃到的 QR。
+ *
+ * **連續刷不擋**（#3591，一大群人排隊）：每刷一張立刻列進「剛剛到的」（卡號、記錄中），不等前一筆回來；
+ * 送到了才跳大視窗。只有比畫面上那位**晚刷**的結果才換掉視窗，早刷的只更新清單。
+ * 沒網路、伺服器錯的進紅條（不佔五位、之後同一張刷成功自動拿掉）；日期不對、已登出的視窗一直留著。
+ * 解碼器選型在 `qr-camera.ts`；要講的話在 `checkin-view.ts`。
  */
 @Component({
   selector: 'app-checkin-station',
@@ -56,40 +94,60 @@ export class CheckinStationComponent {
   /** 行政掃碼站的目前分校；機台不給 */
   readonly campusId = input<string | null>(null);
   protected readonly cameraState = signal<CameraState>('off');
+  protected readonly facing = signal<Facing>(readFacing());
   private stream: MediaStream | null = null;
   private decoder: QrDecoder | null = null;
   private scanTimer: ReturnType<typeof setInterval> | null = null;
   private decoding = false;
-  /** 同一張卡停在鏡頭前：回到掃描後 8 秒內不重送（後端重掃不覆寫，這是避免畫面閃兩次） */
-  private lastScan = { code: '', at: 0 };
+  /** 每張卡最後一次在鏡頭裡看到的時間 */
+  private readonly seen = new Map<string, number>();
   /** 頁面隱藏時關了鏡頭，回來要再開 */
   private resumeOnVisible = false;
 
   protected readonly code = signal('');
-  protected readonly submitting = signal(false);
-  private readonly result = signal<DailyCheckinConfirmation | null>(null);
-  protected readonly view = computed(() => {
-    const r = this.result();
-    return r ? checkinView(r) : null;
+  /** 自動放游標時不叫出螢幕鍵盤（iPad 會蓋掉半個畫面）；學生自己點欄位才出來 */
+  protected readonly typing = signal(false);
+  private seq = 0;
+  protected readonly entries = signal<CheckinEntry[]>([]);
+  /** 沒網路、伺服器錯沒記到的卡（不進五位） */
+  protected readonly missed = signal<string[]>([]);
+  protected readonly recent = computed(() => this.entries().slice(0, RECENT_COUNT));
+  protected readonly missedText = computed(() => {
+    const m = this.missed();
+    return m.length
+      ? `${m.length} 張沒記到：${m.map((c) => `…${c.slice(-4)}`).join('、')}，請再刷一次`
+      : '';
   });
-  protected readonly failure = signal<CheckinFailure | null>(null);
-  protected readonly secondsLeft = signal(0);
-  /** 離線重試用：同一張卡再送一次 */
-  private lastCode = '';
-  private timer: ReturnType<typeof setInterval> | null = null;
+  protected readonly shown = signal<Shown | null>(null);
+  /** 用陣列給 @for：每次換人是新的節點，進場動態與倒數條才會重跑 */
+  protected readonly shownList = computed(() => {
+    const s = this.shown();
+    return s ? [s] : [];
+  });
+  private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  protected readonly failureAction = failureAction;
+
+  /** iPhone／iPad 要先有人碰過畫面才放得出聲音 */
+  private audio: AudioContext | null = null;
+  protected readonly muted = signal(false);
 
   constructor() {
     const onVisibility = () => this.onVisibilityChange();
+    const onTouch = () => this.unlockAudio();
     document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('pointerdown', onTouch);
     inject(DestroyRef).onDestroy(() => {
-      this.stopTimer();
+      this.stopHide();
       this.stopCamera();
+      void this.audio?.close();
       document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('pointerdown', onTouch);
     });
+    this.initAudio();
     // `<video>` 要在 DOM 裡才接得上串流
     afterNextRender(() => {
-      // 掃碼器直接打進來：一進畫面游標就在卡號欄（原本是 `autofocus` 屬性，a11y lint 不收）
-      this.codeInput()?.nativeElement.focus();
+      // 掃碼器直接打進來：一進畫面游標就在卡號欄。不在之後的結果搶焦點（大視窗沒有可聚焦的東西）
+      this.codeInput()?.nativeElement.focus({ preventScroll: true });
       if (this.camera() === 'auto') void this.startCamera();
     });
   }
@@ -104,7 +162,7 @@ export class CheckinStationComponent {
     this.cameraState.set('starting');
     try {
       this.stream = await media.getUserMedia({
-        video: { facingMode: 'environment' },
+        video: { facingMode: this.facing() },
         audio: false,
       });
       const video = this.video()!.nativeElement;
@@ -124,28 +182,35 @@ export class CheckinStationComponent {
     }
   }
 
-  /** 解一格。結果／失敗畫面還在、或上一格還沒解完時不解 */
+  /** 換前／後鏡頭，這台記住 */
+  protected async flipCamera(): Promise<void> {
+    const next: Facing = this.facing() === 'user' ? 'environment' : 'user';
+    this.facing.set(next);
+    try {
+      localStorage.setItem(FACING_KEY, next);
+    } catch {
+      // 無痕模式等存不了：這次照樣換，下次回預設
+    }
+    this.stopCamera();
+    await this.startCamera();
+  }
+
+  /** 解一格。大視窗在、前一筆還在送都照樣解（#3591）；只有上一格還沒解完時不解 */
   protected async scanOnce(): Promise<void> {
     const video = this.video()?.nativeElement;
-    if (
-      this.cameraState() !== 'scanning' ||
-      !this.decoder ||
-      !video ||
-      this.decoding ||
-      this.submitting() ||
-      this.result() ||
-      this.failure()
-    ) {
-      return;
-    }
+    if (this.cameraState() !== 'scanning' || !this.decoder || !video || this.decoding) return;
     this.decoding = true;
     try {
       const code = (await this.decoder(video))?.trim();
       if (!code) return;
-      if (code === this.lastScan.code && Date.now() - this.lastScan.at < RESULT_SECONDS * 1000) {
-        return;
+      const now = Date.now();
+      const last = this.seen.get(code);
+      this.seen.set(code, now);
+      // 拿著不動＝每一格都看到它，一直刷新時間，所以只算一次
+      if (last !== undefined && now - last < SAME_CARD_MS) return;
+      if (this.seen.size > 50) {
+        for (const [k, at] of this.seen) if (now - at >= SAME_CARD_MS) this.seen.delete(k);
       }
-      this.lastScan = { code, at: Date.now() };
       this.submit(code);
     } finally {
       this.decoding = false;
@@ -174,67 +239,138 @@ export class CheckinStationComponent {
     }
   }
 
+  /** 送出不鎖：前一筆還沒回來照樣收下一張，欄位清空給掃碼槍繼續打 */
   protected submit(code = this.code()): void {
     const raw = code.trim();
-    if (!raw || this.submitting()) return;
-    // 一律當到班卡代碼送（#2053）。舊卡的 QR 是學生 id，後端認得出來並回 LEGACY_CARD（請找櫃台發新卡）——
-    // 舊卡判斷只在 API 一處，這裡不分流
-    const card = { cardCode: raw };
-
-    this.lastCode = raw;
-    this.stopTimer();
-    this.submitting.set(true);
-    this.failure.set(null);
-    this.result.set(null);
-    // 掃碼站：明確帶 scan（#1100 #52）；機台帳號後端不看這個參數，一律 scan
+    if (!raw) return;
+    const seq = ++this.seq;
+    this.code.set('');
+    this.entries.update((list) =>
+      [
+        {
+          seq,
+          code: raw,
+          state: 'pending' as const,
+          name: tail(raw),
+          label: '記錄中…',
+          at: taipeiClock(new Date().toISOString()),
+        },
+        ...list,
+      ].slice(0, RECENT_COUNT * 4),
+    );
+    // 一律當到班卡代碼送（#2053）；舊卡判斷只在 API 一處。掃碼站明確帶 scan（#1100 #52）
     this.checkins
       .checkIn({
-        ...card,
+        cardCode: raw,
         checkinDate: this.clock.todayTaipei(),
         source: 'scan',
         campusId: this.campusId() ?? undefined,
       })
       .subscribe({
         next: (confirmation) => {
-          this.result.set(confirmation);
-          this.code.set('');
-          this.submitting.set(false);
-          this.startTimer();
+          const popup = checkinPopup(confirmation);
+          this.patch(seq, {
+            state: popup.tone,
+            name: popup.name,
+            label: popup.listLabel,
+            at: taipeiClock(confirmation.checkedInAt),
+          });
+          this.missed.update((m) => m.filter((c) => c !== raw));
+          this.show({ seq, popup, failure: null }, popup.seconds);
+          this.beep(true);
         },
         error: (err: unknown) => {
-          this.failure.set(checkinFailure(err));
-          this.code.set('');
-          this.submitting.set(false);
-          this.startTimer();
+          const failure = checkinFailure(err);
+          if (failure.retry) {
+            // 沒網路、伺服器錯：不佔五位，進紅條等再刷
+            this.entries.update((list) => list.filter((e) => e.seq !== seq));
+            this.missed.update((m) => [raw, ...m.filter((c) => c !== raw)]);
+          } else {
+            this.patch(seq, { state: 'error', label: failure.title });
+          }
+          this.show({ seq, popup: null, failure }, failure.stay ? null : FAILURE_SECONDS);
+          this.beep(false);
         },
       });
   }
 
-  protected retry(): void {
-    this.submit(this.lastCode);
+  protected clearMissed(): void {
+    this.missed.set([]);
   }
 
-  /** 「下一位」或倒數結束：清掉結果、游標回到卡號欄（掃碼器直接打進來） */
-  protected next(): void {
-    this.stopTimer();
-    this.result.set(null);
-    this.failure.set(null);
-    // 「8 秒內同一張卡不重送」從回到掃描這一刻起算 —— 結果畫面本身就停了 8 秒
-    if (this.lastScan.code) this.lastScan.at = Date.now();
-    this.codeInput()?.nativeElement.focus();
+  private patch(seq: number, change: Partial<CheckinEntry>): void {
+    this.entries.update((list) => list.map((e) => (e.seq === seq ? { ...e, ...change } : e)));
   }
 
-  private startTimer(): void {
-    this.secondsLeft.set(RESULT_SECONDS);
-    this.timer = setInterval(() => {
-      const left = this.secondsLeft() - 1;
-      this.secondsLeft.set(left);
-      if (left <= 0) this.next();
-    }, 1000);
+  /**
+   * 換大視窗：比畫面上那位早刷、晚回來的不換（只更新清單）。
+   * 例外是一直留著的（日期不對、已登出）：之後任何一筆回來都代表修好了，照換。
+   */
+  private show(next: Shown, seconds: number | null): void {
+    const cur = this.shown();
+    if (cur && cur.seq > next.seq && !cur.failure?.stay) return;
+    this.stopHide();
+    this.shown.set(next);
+    if (seconds !== null) {
+      this.hideTimer = setTimeout(() => {
+        if (this.shown()?.seq === next.seq) this.shown.set(null);
+      }, seconds * 1000);
+    }
   }
 
-  private stopTimer(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+  private stopHide(): void {
+    if (this.hideTimer) clearTimeout(this.hideTimer);
+    this.hideTimer = null;
+  }
+
+  protected seconds(s: Shown): number {
+    return s.popup ? s.popup.seconds : FAILURE_SECONDS;
+  }
+
+  private initAudio(): void {
+    const Ctx = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
+    if (!Ctx) return;
+    try {
+      this.audio = new Ctx();
+      this.muted.set(this.audio.state !== 'running');
+    } catch {
+      this.audio = null;
+    }
+  }
+
+  private unlockAudio(): void {
+    if (!this.audio || this.audio.state === 'running') return;
+    void this.audio.resume().then(() => this.muted.set(this.audio?.state !== 'running'));
+  }
+
+  /** 成功一聲短的、失敗兩聲低的。合成的，不另載音檔 */
+  private beep(ok: boolean): void {
+    const ctx = this.audio;
+    if (!ctx || ctx.state !== 'running') return;
+    const tones = ok
+      ? [[880, 0]]
+      : [
+          [220, 0],
+          [220, 0.22],
+        ];
+    for (const [freq, delay] of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = ctx.currentTime + delay!;
+      osc.frequency.value = freq!;
+      gain.gain.setValueAtTime(0.2, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.2);
+    }
+  }
+}
+
+function readFacing(): Facing {
+  try {
+    return localStorage.getItem(FACING_KEY) === 'user' ? 'user' : 'environment';
+  } catch {
+    return 'environment';
   }
 }

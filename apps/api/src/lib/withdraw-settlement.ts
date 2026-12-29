@@ -618,6 +618,9 @@ export async function readUnbilled(
     // 到最後上課日一堂應上的都沒有（或按天一天都沒讀）：不列
     if (usage.used === 0) continue;
     const period = { start: c.start, end: c.end };
+    // 上限同上了幾堂（tuitionUsage）：報名自己的結束日已經過了、又選更晚的最後上課日，只數到原本的結束日
+    const served = earliest(enrollment.original_to, enrollment.run_end);
+    const capped = served !== null && served < lastDay;
     const billable = await billableSessions(db, {
       orgId,
       classIds: [enrollment.class_id],
@@ -628,8 +631,8 @@ export async function readUnbilled(
         billable.get(enrollment.class_id),
         {
           effectiveFrom: enrollment.billable_from,
-          effectiveTo: lastDay,
-          lastDayUntil,
+          effectiveTo: capped ? served : lastDay,
+          lastDayUntil: capped ? enrollment.last_day_until : lastDayUntil,
           createdAt: new Date(enrollment.created_at).toISOString(),
           classEndDate: enrollment.class_end,
         },
@@ -1280,7 +1283,7 @@ async function recordDecision(
   const { rows: it } = await db.query<{ id: string }>(
     `insert into public.invoice_items (invoice_id, type, enrollment_id, amount, note, waiver_role, refund_action_id)
      values ($1, 'adjustment', $2, $3, $4, 'waive', $5) returning id`,
-    [invoice.id, enrollmentId, -waive, `${WITHDRAW_NOTE}少收`, actionId],
+    [invoice.id, enrollmentId, -waive, `${WITHDRAW_NOTE}帳單減少`, actionId],
   );
   const shares = splitAmount(
     waive,

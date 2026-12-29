@@ -1,0 +1,238 @@
+<!--
+  停課沒補課（#3472）。清單與選處理方式照 v19 稿；退錢、不退在子元件（v23 稿）。
+-->
+@switch (step()) {
+  @case ('list') {
+    <div
+      class="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 py-6 max-wide:px-0 max-wide:py-0 max-wide:gap-3"
+    >
+      @if (saved(); as s) {
+        <section
+          class="flex flex-col gap-3 rounded-lg border border-solid border-emerald-200 bg-emerald-50 p-4 text-base text-emerald-800"
+          role="status"
+          data-testid="unmade-saved"
+        >
+          <p class="m-0">✓ 存好了：{{ s.text }}</p>
+          @if (leftAfterSave() > 0) {
+            <p class="m-0 flex flex-wrap items-center gap-3">
+              還有 {{ leftAfterSave() }} 位沒決定
+              <button
+                class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-zinc-900 px-5 text-base font-bold text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                type="button"
+                (click)="continueSaved()"
+              >
+                繼續處理
+              </button>
+            </p>
+          }
+          @if (s.refunded) {
+            <p class="m-0 hidden flex-wrap items-center gap-3 font-bold max-wide:flex">
+              錢不會自動退，請用電腦到帳單記退費
+            </p>
+            <p class="m-0 flex flex-wrap items-center gap-3 font-bold max-wide:hidden">
+              錢不會自動退
+              <a
+                class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-bold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                [routerLink]="paymentsPath"
+                >去帳單記退費</a
+              >
+            </p>
+          }
+        </section>
+      }
+      @if (finance() && owed() > 0) {
+        <a
+          class="flex min-h-14 items-center justify-between rounded-lg border border-solid border-orange-300 bg-orange-50 px-5 text-base text-zinc-900 no-underline"
+          [routerLink]="paymentsPath"
+          data-testid="unmade-owed"
+        >
+          還有 {{ owed() }} 位的錢沒退
+          <i class="pi pi-angle-right" aria-hidden="true"></i>
+        </a>
+      }
+
+      <main
+        class="rounded-lg border border-solid border-zinc-200 bg-white p-6 max-wide:rounded-none max-wide:border-x-0 max-wide:p-4"
+      >
+        <div class="flex items-start justify-between gap-4">
+          <h2 class="m-0 text-2xl font-bold text-zinc-900">
+            @if (items().length) {
+              停課沒補課，還有 {{ items().length }} 堂要決定
+            } @else {
+              停課沒補課
+            }
+          </h2>
+          @if (items().length > 1) {
+            <button
+              class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+              type="button"
+              (click)="toggleAllPicked()"
+            >
+              {{ allPicked() ? '全部取消' : '全選' }}
+            </button>
+          }
+        </div>
+        <p class="mt-3 mb-0 text-base text-zinc-700">
+          法規：颱風等天災停課，10 天內要補課（家長同意）或按比例退費。<a
+            class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-4"
+            href="https://law.moj.gov.tw/LawClass/LawAll.aspx?PCode=H0080087"
+            target="_blank"
+            rel="noopener"
+            aria-label="看條文（短期補習班設立及管理準則第 25 條）"
+            >看條文</a
+          >
+        </p>
+
+        @if (error(); as e) {
+          <p class="mt-6 mb-0 text-base text-red-700" role="alert">{{ e }}</p>
+        } @else if (!data()) {
+          <p class="mt-6 mb-0 text-base text-zinc-600">讀取中…</p>
+        } @else if (!items().length) {
+          <p class="mt-6 mb-0 text-base text-zinc-600" data-testid="unmade-empty">
+            沒有要決定的停課。
+          </p>
+        } @else {
+          <ul
+            class="m-0 mt-4 list-none border-t border-solid border-zinc-200 p-0"
+            data-testid="unmade-list"
+          >
+            @for (it of items(); track it.sessionId) {
+              <li class="flex min-h-16 items-stretch border-b border-solid border-zinc-200">
+                <label
+                  class="flex w-16 shrink-0 cursor-pointer items-center justify-center border-r border-solid border-zinc-200 max-wide:w-12"
+                >
+                  <input
+                    class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                    type="checkbox"
+                    [checked]="picked().has(it.sessionId)"
+                    [attr.aria-label]="it.className + ' ' + dayLabel(it.sessionDate)"
+                    (change)="toggle(it.sessionId)"
+                  />
+                </label>
+                <button
+                  type="button"
+                  class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-6 gap-y-1 border-0 bg-transparent px-3 py-3 text-left text-base text-zinc-900 hover:bg-zinc-50"
+                  (click)="openOne(it.sessionId)"
+                >
+                  <span class="w-32 shrink-0 tabular-nums text-zinc-700">{{
+                    dayLabel(it.sessionDate)
+                  }}</span>
+                  <span class="font-bold">{{ it.className }}</span>
+                  <span class="text-zinc-600">{{ it.count }} 位</span>
+                  <i class="pi pi-angle-right ml-auto text-zinc-400" aria-hidden="true"></i>
+                </button>
+              </li>
+            }
+          </ul>
+          @if (picked().size) {
+            <div
+              class="sticky bottom-0 -mx-6 mt-0 flex items-center gap-6 border-t border-solid border-zinc-200 bg-white px-6 py-4 max-wide:-mx-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
+            >
+              <button
+                class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-(--accent-vivid) px-5 text-base font-bold text-zinc-900 hover:bg-(--accent-vivid-2) disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                type="button"
+                (click)="go('choose')"
+              >
+                處理勾選的 {{ picked().size }} 堂
+              </button>
+              <button
+                class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                type="button"
+                (click)="clearPicked()"
+              >
+                清除勾選
+              </button>
+            </div>
+          }
+        }
+      </main>
+    </div>
+  }
+
+  @case ('choose') {
+    <header
+      class="flex min-h-14 items-center gap-8 border-b border-solid border-zinc-200 bg-white px-4"
+    >
+      <div class="mx-auto flex w-full max-w-[1120px] items-center gap-8">
+        <button
+          class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+          type="button"
+          (click)="backToList()"
+        >
+          ← 回清單
+        </button>
+        <span class="text-lg font-bold text-zinc-900">停課沒補課</span>
+      </div>
+    </header>
+    <div
+      class="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 py-6 max-wide:px-0 max-wide:py-0 max-wide:gap-3"
+    >
+      <main
+        class="rounded-lg border border-solid border-zinc-200 bg-white p-6 max-wide:rounded-none max-wide:border-x-0 max-wide:p-4"
+        data-testid="unmade-choose"
+      >
+        <h2 class="m-0 text-2xl font-bold text-zinc-900">勾了 {{ pickedItems().length }} 堂</h2>
+        <ul class="m-0 mt-4 list-none p-0 text-base leading-relaxed text-zinc-700">
+          @for (it of pickedItems(); track it.sessionId) {
+            <li>{{ it.className }}・{{ dayLabel(it.sessionDate) }}</li>
+          }
+        </ul>
+        <h3 class="mt-8 mb-4 text-xl font-bold text-zinc-900">要怎麼處理？</h3>
+        <div class="flex flex-col gap-4">
+          <!-- 安排補課要等 #3471 ①②（名單存 sessions.attendee_ids）：照樣列出、不能按（計畫席 12-27） -->
+          <button
+            type="button"
+            class="flex min-h-11 cursor-not-allowed flex-col gap-2 rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-6 text-left"
+            disabled
+            data-testid="choose-makeup"
+          >
+            <span class="text-xl font-bold text-zinc-500">安排補課</span>
+            <span class="text-base text-zinc-600">還沒開放，請先到課表加開補課</span>
+          </button>
+          @if (finance()) {
+            <button
+              type="button"
+              class="flex min-h-11 cursor-pointer flex-col gap-2 rounded-lg border border-solid border-zinc-300 bg-white p-6 text-left hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+              data-testid="choose-refund"
+              (click)="go('refund')"
+            >
+              <span class="text-xl font-bold text-zinc-900">退錢</span>
+              <span class="text-base text-zinc-700">還沒繳的少收，已繳的退；金額自己填</span>
+            </button>
+            <button
+              type="button"
+              class="flex min-h-11 cursor-pointer flex-col gap-2 rounded-lg border border-solid border-zinc-300 bg-white p-6 text-left hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+              data-testid="choose-keep"
+              (click)="go('keep')"
+            >
+              <span class="text-xl font-bold text-zinc-900">不退，照收</span>
+              <span class="text-base text-zinc-700">要家長同意才能選；下一步可以挑學生</span>
+            </button>
+          } @else {
+            <p class="m-0 text-base text-zinc-600">退錢、不退要有財務管理權限的人來選。</p>
+          }
+        </div>
+      </main>
+    </div>
+  }
+
+  @case ('refund') {
+    <app-unmade-refund
+      [rows]="data()?.data ?? []"
+      [money]="data()?.money ?? []"
+      [sessionIds]="picked()"
+      (back)="go('choose')"
+      (saved)="onSaved($event)"
+    />
+  }
+
+  @case ('keep') {
+    <app-unmade-keep
+      [rows]="data()?.data ?? []"
+      [money]="data()?.money ?? []"
+      [sessionIds]="picked()"
+      (back)="go('choose')"
+      (saved)="onSaved($event)"
+    />
+  }
+}

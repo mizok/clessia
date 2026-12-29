@@ -158,7 +158,7 @@ describe('RenewalComponent', () => {
       },
     });
     expect(text('[data-testid="renewal-state"]')).toBe(
-      '你已提交異動申請，管理員處理中，自動開單已暫停。 11/13 送出 · 國二英文 B · 轉班：想改到週六的班 撤回申請',
+      '你已提交異動申請，管理員處理中。處理完之前，林子晴所有期繳的課都先不開新帳單。11/13 送出 · 國二英文 B · 轉班：想改到週六的班 撤回申請',
     );
     const tagged = [...el().querySelectorAll('[data-testid="renewal-row"]')].map(
       (r) => !!r.querySelector('[data-testid="renewal-pending-tag"]'),
@@ -212,7 +212,7 @@ describe('RenewalComponent', () => {
     expect(api.preview).toHaveBeenCalledTimes(2);
   });
 
-  it('升班：新班名＋「升級」，舊班名劃掉', async () => {
+  it('升班：標題寫「舊班 → 新班」＋「升級」，時段自己一行（#3567）', async () => {
     await setup({
       'kid-1': {
         items: [
@@ -221,9 +221,11 @@ describe('RenewalComponent', () => {
       },
     });
     const row = el().querySelector('[data-testid="renewal-row"]')!;
-    expect(row.querySelector('p')!.textContent).toContain('國三數學 A');
-    expect(row.querySelector('p')!.textContent).toContain('升級');
-    expect(row.querySelector('s')!.textContent).toBe('國二數學 A');
+    const lines = [...row.querySelectorAll('p')].map((p) =>
+      p.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(lines[0]).toBe('國二數學 A → 國三數學 A升級');
+    expect(lines[1]).toBe('每週三 19:00–21:00 · 游佩珊 老師');
   });
 
   it('任一列待確認：那列寫「待確認」，合計不給數字', async () => {
@@ -331,7 +333,7 @@ describe('RenewalComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(text('[data-testid="renewal-state"]')).toContain('管理員處理中。');
-    expect(text('[data-testid="renewal-state"]')).not.toContain('暫停');
+    expect(text('[data-testid="renewal-state"]')).not.toContain('先不開');
   });
 
   it('全部都待繳費：沒有可以異動的課，不畫〔申請異動〕', async () => {

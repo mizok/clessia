@@ -39,13 +39,14 @@ export function usageText({
  * 退班之後的合計，算法同伺服器（`withdraw-settlement.ts`）。一張多繳不拿去抵另一張：兩邊分開加。
  * `waiveOf` 回這張少收多少（全部照收＝0）；還沒開帳的月照填的金額算進還要收。
  * 取消的餐只扣在它所在的那張；在別張帳單上的不算進來（畫面另外寫）。
+ * `mealsInRefund`：可以退的那幾張裡真的有取消的餐，畫面才寫「（含取消的餐）」（#3603 二讀）。
  */
 export function settle(
   plan: Pick<WithdrawalPlan, 'invoices' | 'meals' | 'unbilledMeals'>,
   waiveOf: (invoice: WithdrawalPlanInvoice) => number,
   unbilledTotal: number,
   isCancelled: (date: string) => boolean,
-): { readonly due: number; readonly refund: number } {
+): { readonly due: number; readonly refund: number; readonly mealsInRefund: boolean } {
   const mealsOff = (id: string) =>
     plan.meals
       .filter((meal) => meal.invoiceId === id && isCancelled(meal.date))
@@ -58,32 +59,63 @@ export function settle(
       .filter((meal) => meal.invoiceId === null && !isCancelled(meal.date))
       .reduce((sum, meal) => sum + meal.unitPrice, plan.unbilledMeals.amount);
   let refund = 0;
+  let mealsInRefund = false;
   for (const invoice of plan.invoices) {
-    const rest =
-      invoice.amount -
-      waiveOf(invoice) +
-      invoice.othersAmount -
-      mealsOff(invoice.id) -
-      invoice.netPaid;
+    const meals = mealsOff(invoice.id);
+    const rest = invoice.amount - waiveOf(invoice) + invoice.othersAmount - meals - invoice.netPaid;
     if (rest > 0) due += rest;
     else refund -= rest;
+    if (rest < 0 && meals > 0) mealsInRefund = true;
   }
-  return { due, refund };
+  return { due, refund, mealsInRefund };
 }
 
+/** 整張帳單（含別班、餐）繳了多少：沒繳、繳清、繳一部分（#3578 第 1 點，同停課頁） */
+export type PaidState = 'none' | 'full' | 'part';
+
+export function paidState(
+  invoice: Pick<WithdrawalPlanInvoice, 'amount' | 'othersAmount' | 'netPaid'>,
+): PaidState {
+  if (invoice.netPaid <= 0) return 'none';
+  return invoice.netPaid >= invoice.amount + invoice.othersAmount ? 'full' : 'part';
+}
+
+/** 第一個選項的名字；原因欄標題也用它（「退錢的原因」） */
+export const WAIVE_OPTION: Readonly<Record<PaidState, string>> = {
+  none: '少收',
+  full: '退錢',
+  part: '退錢或少收',
+};
+
+/** 金額欄、上限、還差什麼用的動詞（「退多少」「最多可以退」「要不要退」） */
+export const WAIVE_VERB: Readonly<Record<PaidState, string>> = {
+  none: '少收',
+  full: '退',
+  part: '退或少收',
+};
+
 /**
- * 照收／少收原因那一格的標題（#3477 (d)）：填了少收、沒開帳的月填 0、或全部照收而還有課沒上，有一種就要寫；
- * 都沒有回 null＝不問。照收而還有課沒上的優先寫明幾堂。
+ * 原因那一格的標題（#3578 第 2 點）。還沒選（`waive` undefined）或還沒開帳的月還沒填：null＝還不出原因欄。
+ * 要問的：選了退或少收、全部照收而還有課沒上、還沒開帳的月填 0；都沒有回 null。
+ * 只有一種選法寫那一種，混在一起（或還有沒開帳的月填 0）寫「帳單這樣處理的原因」，只有沒開帳的月填 0 寫「不收的原因」。
  */
 export function keepNoteLabel(
-  picks: ReadonlyArray<{ readonly invoice: WithdrawalPlanInvoice; readonly waive: number | null }>,
+  picks: ReadonlyArray<{
+    readonly invoice: WithdrawalPlanInvoice;
+    readonly waive: number | null | undefined;
+  }>,
   unbilled: ReadonlyArray<{ readonly row: WithdrawalUnbilled; readonly amount: number | null }>,
 ): string | null {
-  const kept = picks.filter((p) => p.waive === null && canWaive(p.invoice));
-  const left = kept.reduce((n, p) => n + p.invoice.laterSessions, 0);
-  if (left > 0) return `還有 ${left} 堂沒上，照收的原因`;
-  if (kept.length > 0) return '照收的原因';
-  if (picks.some((p) => (p.waive ?? 0) > 0)) return '少收的原因';
-  if (unbilled.some((u) => u.amount === 0)) return '不收的原因';
-  return null;
+  if (picks.some((p) => p.waive === undefined) || unbilled.some((u) => u.amount === null)) {
+    return null;
+  }
+  const kinds = new Set<string>();
+  for (const { invoice, waive } of picks) {
+    if (waive === null && canWaive(invoice)) kinds.add('照收');
+    else if ((waive ?? 0) > 0) kinds.add(WAIVE_OPTION[paidState(invoice)]);
+  }
+  const zero = unbilled.some((u) => u.amount === 0);
+  if (kinds.size === 0) return zero ? '不收的原因' : null;
+  if (kinds.size === 1 && !zero) return `${[...kinds][0]}的原因`;
+  return '帳單這樣處理的原因';
 }
