@@ -78,7 +78,7 @@
                   [disabled]="!!data?.disabled || isAbsent(row)"
                   [placeholder]="isAbsent(row) ? '—' : ''"
                   styleClass="w-full"
-                  inputStyleClass="text-right tabular-nums"
+                  inputStyleClass="h-10 text-right tabular-nums"
                 />
                 @if (isFailing(row.score)) {
                   <i
@@ -97,7 +97,7 @@
                   [disabled]="!!data?.disabled"
                   size="small"
                   [appendTo]="'body'"
-                  styleClass="w-full"
+                  styleClass="h-10 w-full"
                 />
               </td>
               <td class="min-w-0 border-b border-zinc-100 px-4 py-3 align-middle">
@@ -108,7 +108,7 @@
                   (ngModelChange)="onNotesChange(row, $event)"
                   [disabled]="!!data?.disabled"
                   placeholder="備註"
-                  class="w-full text-sm"
+                  class="h-10 w-full text-sm"
                 />
               </td>
             </tr>
@@ -213,6 +213,7 @@
           [max]="100"
           [disabled]="!!data?.disabled || isAbsent(row)"
           styleClass="w-full"
+          inputStyleClass="h-11"
         />
       </div>
       <div class="flex flex-col gap-2">
@@ -230,7 +231,7 @@
           optionValue="value"
           [disabled]="!!data?.disabled"
           [appendTo]="'body'"
-          styleClass="w-full"
+          styleClass="h-11 w-full"
         />
       </div>
       <div class="flex flex-col gap-2">
@@ -247,7 +248,7 @@
           (ngModelChange)="onNotesChange(row, $event)"
           [disabled]="!!data?.disabled"
           placeholder="輸入備註..."
-          class="w-full"
+          class="h-11 w-full"
         />
       </div>
     </div>
