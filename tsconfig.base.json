@@ -18,6 +18,7 @@
     "paths": {
       "@clessia/shared-types": ["packages/shared-types/src/index.ts"],
       "@clessia/validators": ["packages/validators/src/index.ts"],
+      "@clessia/refund-rules": ["packages/refund-rules/src/index.ts"],
       "@clessia/schedule-rules": ["packages/schedule-rules/src/index.ts"]
     }
   }
