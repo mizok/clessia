@@ -1,12 +1,17 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DailyCheckinsService, type DailyCheckinConfirmation } from '@core/daily-checkins.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { AppVersionService } from '@core/app-version.service';
-import { CheckinStationComponent, RESULT_SECONDS } from './checkin-station.component';
+import {
+  CheckinStationComponent,
+  FAILURE_SECONDS,
+  RECENT_COUNT,
+  SAME_CARD_MS,
+} from './checkin-station.component';
 
 import { QR_DECODER_FACTORY } from './qr-camera';
 
@@ -70,124 +75,184 @@ async function setup(checkIn: ReturnType<typeof vi.fn>, opts: { camera?: 'auto' 
 
 afterEach(() => vi.useRealTimers());
 
-describe('CheckinStationComponent（#1127）', () => {
-  it('送卡號（去空白）＋台北今天、不送分校；顯示結果並清空欄位', async () => {
-    const checkIn = vi.fn(() => of(confirmation));
-    const { q, type } = await setup(checkIn);
+describe('CheckinStationComponent（#1127、#3591）', () => {
+  const names = (q: (id: string) => HTMLElement | null, el: HTMLElement) =>
+    [...el.querySelectorAll('[data-testid="checkin-recent-name"]')].map((n) =>
+      n.textContent?.trim(),
+    );
+  const http = (status: number, code?: string) =>
+    throwError(() => new HttpErrorResponse({ status, error: code ? { code } : null }));
+  const who = (name: string, over: Partial<DailyCheckinConfirmation> = {}) =>
+    ({ ...confirmation, student: { name }, ...over }) as DailyCheckinConfirmation;
+
+  it('送卡號（去空白）＋台北今天、不送分校；送出當下先列卡號記錄中，送到了才跳名字', async () => {
+    const reply = new Subject<DailyCheckinConfirmation>();
+    const checkIn = vi.fn(() => reply);
+    const { el, q, type, fixture } = await setup(checkIn);
 
     await type('  stu-1 ');
 
-    // 掃碼站一律帶 source: 'scan'（#1100 #52）
+    // 掃碼站一律帶 source: 'scan'（#1100 #52）；掃到什麼都送 cardCode（#2053）
     expect(checkIn).toHaveBeenCalledWith({
       cardCode: 'stu-1',
       checkinDate: '2026-10-03',
       source: 'scan',
     });
-    expect(q('checkin-headline')?.textContent?.trim()).toBe('王小明，17:40 到班');
-    expect(q('checkin-session')?.textContent).toContain('已記出席');
-    // #2701：成功是大圖
+    expect(names(q, el)).toEqual(['卡號 …tu-1']);
+    expect(q('checkin-recent-label')?.textContent).toContain('記錄中');
+    expect(q('checkin-result')).toBeNull(); // 還不知道是誰，不跳
+    expect((q('checkin-code') as HTMLInputElement).value).toBe('');
+
+    reply.next(confirmation);
+    fixture.detectChanges();
+    expect(q('checkin-headline')?.textContent?.trim()).toBe('王小明');
+    expect(q('checkin-title')?.textContent?.trim()).toBe('到了');
     expect(q('checkin-result')?.querySelector('img')?.getAttribute('src')).toContain(
       'checkin-success',
     );
-    expect((q('checkin-code') as HTMLInputElement).value).toBe('');
+    expect(names(q, el)).toEqual(['王小明']);
+    expect(q('checkin-recent-label')?.textContent).toContain('17:00 國小五年級英文班');
   });
 
-  it('掃到什麼都送 cardCode、不送 studentId —— 舊卡（UUID）由後端回 LEGACY_CARD（#2053）', async () => {
-    const checkIn = vi.fn(() => of(confirmation));
-    const { type } = await setup(checkIn);
+  it('連續刷不擋：API 慢時連刷 3 張都送出；晚刷的先回來就顯示它，早刷的晚回來只更新清單', async () => {
+    const replies = [
+      new Subject<DailyCheckinConfirmation>(),
+      new Subject<DailyCheckinConfirmation>(),
+      new Subject<DailyCheckinConfirmation>(),
+    ];
+    let i = 0;
+    const checkIn = vi.fn(() => replies[i++]!);
+    const { el, q, type, fixture } = await setup(checkIn);
 
-    await type(' ck1-0123-4567-89ab-cdef ');
+    await type('card-aaaa');
+    expect((q('checkin-code') as HTMLInputElement).disabled).toBe(false); // 前一筆還在送也不鎖
+    await type('card-bbbb');
+    await type('card-cccc');
+    expect(checkIn).toHaveBeenCalledTimes(3);
+    expect(names(q, el)).toEqual(['卡號 …cccc', '卡號 …bbbb', '卡號 …aaaa']);
 
-    expect(checkIn).toHaveBeenCalledWith({
-      cardCode: 'ck1-0123-4567-89ab-cdef',
-      checkinDate: '2026-10-03',
-      source: 'scan',
+    replies[2]!.next(who('丙'));
+    fixture.detectChanges();
+    expect(q('checkin-headline')?.textContent?.trim()).toBe('丙');
+    replies[0]!.next(who('甲'));
+    replies[1]!.next(who('乙'));
+    fixture.detectChanges();
+    expect(q('checkin-headline')?.textContent?.trim()).toBe('丙');
+    expect(names(q, el)).toEqual(['丙', '乙', '甲']);
+  });
+
+  it('10 張不同的卡每秒一張：10 筆都送出、畫面跟著換；清單只列最近五位', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const checkIn = vi.fn(() => of(who(`學生${++n}`)));
+    const { el, q, type, fixture } = await setup(checkIn);
+    for (let k = 1; k <= 10; k++) {
+      await type(`card-${k}`);
+      expect(q('checkin-headline')?.textContent?.trim()).toBe(`學生${k}`);
+      vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+    }
+    expect(checkIn).toHaveBeenCalledTimes(10);
+    expect(names(q, el)).toEqual(['學生10', '學生9', '學生8', '學生7', '學生6']);
+    expect(names(q, el)).toHaveLength(RECENT_COUNT);
+  });
+
+  it('自己消失：到了 2 秒；要做事的（請假）5 秒', async () => {
+    vi.useFakeTimers();
+    const onLeave = who('林小華', {
+      todaySessions: [{ ...confirmation.todaySessions[0]!, onLeave: true, attendance: null }],
     });
-  });
-
-  it('請假：結果畫面不出成功圖，維持請假圖示（#2701）', async () => {
-    const onLeave = {
-      ...confirmation,
-      todaySessions: [{ ...confirmation.todaySessions[0], onLeave: true, attendance: null }],
-    } as unknown as DailyCheckinConfirmation;
-    const { q, type } = await setup(vi.fn(() => of(onLeave)));
+    const checkIn = vi.fn().mockReturnValueOnce(of(confirmation)).mockReturnValueOnce(of(onLeave));
+    const { q, type, fixture } = await setup(checkIn);
+    const after = (ms: number) => {
+      vi.advanceTimersByTime(ms);
+      fixture.detectChanges();
+    };
 
     await type('stu-1');
+    after(1999);
+    expect(q('checkin-result')).not.toBeNull();
+    after(1);
+    expect(q('checkin-result')).toBeNull();
 
-    expect(q('checkin-summary')?.textContent).toContain('請假');
-    expect(q('checkin-result')?.querySelector('img')).toBeNull();
-    expect(q('checkin-result')?.querySelector('.pi-calendar-minus')).not.toBeNull();
+    await type('stu-2');
+    expect(q('checkin-title')?.textContent?.trim()).toBe('今天請假');
+    expect(q('checkin-action')?.textContent).toContain('請找櫃台銷假');
+    expect(q('checkin-result')?.querySelector('img')).toBeNull(); // 請假不出成功圖
+    after(4999);
+    expect(q('checkin-result')).not.toBeNull();
+    after(1);
+    expect(q('checkin-result')).toBeNull();
   });
 
-  it('有結果（成功或失敗）時結果卡視覺置頂：order-first，不必捲過鏡頭與表單（#2709）', async () => {
+  it('卡有問題：清單記一列（卡號＋原因）、大視窗「請找櫃台」＋讀不到卡的圖，5 秒消失', async () => {
+    vi.useFakeTimers();
+    const { el, q, type, fixture } = await setup(vi.fn(() => http(404)));
+    await type('nobody-99');
+    expect(q('checkin-failure')?.textContent).toContain('這張卡讀不到學生');
+    expect(q('checkin-action')?.textContent?.trim()).toBe('請找櫃台');
+    expect(q('checkin-failure-illustration')?.getAttribute('src')).toContain('card-unreadable');
+    expect(names(q, el)).toEqual(['卡號 …y-99']);
+    expect(q('checkin-missed')).toBeNull(); // 再刷也沒用的不進紅條
+    vi.advanceTimersByTime(FAILURE_SECONDS * 1000);
+    fixture.detectChanges();
+    expect(q('checkin-result')).toBeNull();
+  });
+
+  it('沒網路：不佔五位、進紅條「請再刷一次」；同一張後來刷成功自動拿掉；「知道了」收掉', async () => {
+    const checkIn = vi
+      .fn()
+      .mockReturnValueOnce(http(0))
+      .mockReturnValueOnce(http(500))
+      .mockReturnValueOnce(of(confirmation));
+    const { el, q, type, click } = await setup(checkIn);
+
+    await type('card-4821');
+    await type('card-3307');
+    expect(q('checkin-action')?.textContent?.trim()).toBe('請再刷一次');
+    expect(names(q, el)).toEqual([]);
+    expect(q('checkin-missed')?.textContent).toContain('2 張沒記到：…3307、…4821，請再刷一次');
+
+    await type('card-4821');
+    expect(q('checkin-missed')?.textContent).toContain('1 張沒記到：…3307');
+
+    click('checkin-missed-clear');
+    expect(q('checkin-missed')).toBeNull();
+  });
+
+  it('連續失敗：卡有問題和沒網路接連發生，兩筆都留得住、視窗是最後那張', async () => {
+    const checkIn = vi.fn().mockReturnValueOnce(http(404)).mockReturnValueOnce(http(0));
+    const { el, q, type } = await setup(checkIn);
+    await type('bad-1111');
+    await type('off-2222');
+    expect(names(q, el)).toEqual(['卡號 …1111']);
+    expect(q('checkin-missed')?.textContent).toContain('…2222');
+    expect(q('checkin-failure')?.textContent).toContain('這次沒有記到');
+  });
+
+  it('日期不對：視窗一直留著（後面每個人都會失敗）；之後有一筆成功才換掉', async () => {
+    vi.useFakeTimers();
+    const checkIn = vi
+      .fn()
+      .mockReturnValueOnce(http(403, 'KIOSK_DATE_MISMATCH'))
+      .mockReturnValueOnce(of(confirmation));
+    const { q, type, fixture } = await setup(checkIn);
+    await type('stu-1');
+    vi.advanceTimersByTime(60_000);
+    fixture.detectChanges();
+    expect(q('checkin-failure')?.textContent).toContain('這台裝置的日期不對');
+    await type('stu-1');
+    expect(q('checkin-headline')?.textContent?.trim()).toBe('王小明');
+  });
+
+  it('減少動態：大視窗不縮放、倒數條不動', async () => {
     const { q, type } = await setup(vi.fn(() => of(confirmation)));
     await type('stu-1');
-    expect(q('checkin-result')?.className).toContain('order-first');
-  });
-
-  it('失敗卡也視覺置頂：order-first（#2709）', async () => {
-    const { q, type } = await setup(
-      vi.fn(() => throwError(() => new HttpErrorResponse({ status: 404 }))),
-    );
-    await type('stu-1');
-    expect(q('checkin-failure')?.className).toContain('order-first');
-  });
-
-  it(`${RESULT_SECONDS} 秒後自動回到掃描；「下一位」立刻回去`, async () => {
-    vi.useFakeTimers();
-    const { q, type, click, fixture } = await setup(vi.fn(() => of(confirmation)));
-
-    await type('stu-1');
-    vi.advanceTimersByTime((RESULT_SECONDS - 1) * 1000);
-    fixture.detectChanges();
-    expect(q('checkin-result')).not.toBeNull();
-    vi.advanceTimersByTime(1000);
-    fixture.detectChanges();
-    expect(q('checkin-result')).toBeNull();
-
-    await type('stu-1');
-    click('checkin-next');
-    expect(q('checkin-result')).toBeNull();
-  });
-
-  it('離線：「這次沒有記到」，再掃一次會用同一張卡重送', async () => {
-    const checkIn = vi
-      .fn()
-      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 })))
-      .mockReturnValueOnce(of(confirmation));
-    const { q, type, click } = await setup(checkIn);
-
-    await type('stu-1');
-    expect(q('checkin-failure-title')?.textContent?.trim()).toBe('這次沒有記到');
-    // 離線維持警示圖示、沒有大圖（#2701）
-    expect(q('checkin-failure')?.querySelector('img')).toBeNull();
-
-    click('checkin-retry');
-    expect(checkIn).toHaveBeenLastCalledWith({
-      cardCode: 'stu-1',
-      checkinDate: '2026-10-03',
-      source: 'scan',
-    });
-    expect(q('checkin-failure')).toBeNull();
-    expect(q('checkin-result')).not.toBeNull();
-  });
-
-  it('讀不到的卡：不顯示上一位的結果', async () => {
-    const checkIn = vi
-      .fn()
-      .mockReturnValueOnce(of(confirmation))
-      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 404 })));
-    const { q, type } = await setup(checkIn);
-
-    await type('stu-1');
-    await type('nobody');
-
-    expect(q('checkin-result')).toBeNull();
-    expect(q('checkin-failure-title')?.textContent).toContain('這張卡讀不到學生');
-    // #2701：讀不到卡有大圖
-    expect(q('checkin-failure')?.querySelector('img')?.getAttribute('src')).toContain(
-      'card-unreadable',
-    );
+    const box = q('checkin-result')!;
+    expect(box.className).toContain('motion-reduce:transition-none');
+    const bar = box.querySelector('[aria-hidden="true"] > div') as HTMLElement;
+    expect(bar.className).toContain('motion-reduce:w-full');
+    expect(bar.className).toContain('motion-reduce:transition-none');
   });
 
   it('空白不送', async () => {
@@ -310,36 +375,63 @@ describe('CheckinStationComponent —— 相機', () => {
     expect(el.textContent).toContain('這台裝置沒有可用的相機');
   });
 
-  it('掃到就走同一條打卡路；結果畫面期間不再解碼；回來後同一張卡 8 秒內不重送', async () => {
+  it('掃到就打卡；大視窗在時照樣解碼；同一張拿著不動只算一次，離開 3 秒再出現才算新的一次', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     const checkIn = vi.fn().mockReturnValue(of(confirmation));
-    const { fixture, click } = await setup(checkIn, { camera: 'auto' });
+    const { fixture } = await setup(checkIn, { camera: 'auto' });
     await settle(fixture);
-    const scan = async () => {
+    // 只用手動解碼：背景每 250ms 那一下在假時鐘裡會搶走排好的解碼結果
+    clearInterval((fixture.componentInstance as any).scanTimer);
+    const scan = async (code: string | null) => {
+      decoderMock.mockResolvedValueOnce(code);
       await (fixture.componentInstance as any).scanOnce();
       fixture.detectChanges();
     };
 
-    decoderMock.mockResolvedValue('stu-1');
-    await scan();
-    // 掃碼站一律帶 source: 'scan'（#1100 #52）
+    await scan('stu-1');
     expect(checkIn).toHaveBeenCalledWith({
       cardCode: 'stu-1',
       checkinDate: '2026-10-03',
       source: 'scan',
     });
-
-    decoderMock.mockClear();
-    await scan();
-    expect(decoderMock).not.toHaveBeenCalled(); // 結果畫面還在
-
-    click('checkin-next');
-    await scan();
-    expect(checkIn).toHaveBeenCalledTimes(1); // 卡還停在鏡頭前
-
-    vi.advanceTimersByTime(RESULT_SECONDS * 1000 + 1);
-    await scan();
+    // 拿著不動：每一格都看到，一直算同一次（大視窗在也照樣解碼）
+    for (let k = 0; k < 20; k++) {
+      vi.advanceTimersByTime(250);
+      await scan('stu-1');
+    }
+    expect(checkIn).toHaveBeenCalledTimes(1);
+    // 換一張馬上認得
+    await scan('stu-2');
     expect(checkIn).toHaveBeenCalledTimes(2);
+    // 兩張同時在鏡頭前交替被解到：不一直跳
+    for (let k = 0; k < 8; k++) {
+      vi.advanceTimersByTime(250);
+      await scan(k % 2 ? 'stu-1' : 'stu-2');
+    }
+    expect(checkIn).toHaveBeenCalledTimes(2);
+    // 拿開 3 秒後再出現：A→B→A 也記得到
+    vi.advanceTimersByTime(SAME_CARD_MS);
+    await scan('stu-1');
+    expect(checkIn).toHaveBeenCalledTimes(3);
+  });
+
+  it('換鏡頭：按了改用前鏡頭、畫面像鏡子、這台記住', async () => {
+    localStorage.removeItem('clessia.checkin.facing');
+    const { el, q, fixture } = await setup(vi.fn(), { camera: 'auto' });
+    await settle(fixture);
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      video: { facingMode: 'environment' },
+      audio: false,
+    });
+    expect(q('checkin-flip')?.getAttribute('aria-label')).toBe('換成前鏡頭');
+
+    q('checkin-flip')!.click();
+    await settle(fixture);
+    expect(getUserMedia).toHaveBeenLastCalledWith({ video: { facingMode: 'user' }, audio: false });
+    expect(el.querySelector('video')?.className).toContain('-scale-x-100');
+    expect(localStorage.getItem('clessia.checkin.facing')).toBe('user');
+    expect(q('checkin-flip')?.getAttribute('aria-label')).toBe('換成後鏡頭');
+    localStorage.removeItem('clessia.checkin.facing');
   });
 
   it('頁面隱藏（平板休眠）關鏡頭，回來再開；元件銷毀也關', async () => {
