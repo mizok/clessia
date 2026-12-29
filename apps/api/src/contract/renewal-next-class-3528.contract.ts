@@ -615,6 +615,44 @@ run('家長續課頁：舊班與下一班（#3528、#3470）', () => {
     );
   });
 
+  it('按堂計價、同一個孩子兩個期制：各用自己那期的堂數折算', async () => {
+    const lessons = (klass: string, days: number[]) =>
+      q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         select $1, $2, d, '18:00', '19:00', 'scheduled', 'unassigned' from unnest($3::date[]) d`,
+        [ctx.orgId, klass, days.map(day)],
+      );
+    const kid = await newKid();
+    // 班到最後一堂那天結束：後面沒有「還沒排的課」，堂數才數得出來
+    const long = await newClass('學期班', { end: day(45) });
+    const short = await newClass('衝刺班', { end: day(30) });
+    // 學期下（10～100 天後）4 堂讀 2 堂；衝刺一（3～40 天後）4 堂讀 3 堂
+    await lessons(long, [12, 20, 30, 45]);
+    await lessons(short, [5, 10, 15, 30]);
+    await enroll(kid, long, { to: day(25) });
+    await enroll(kid, short, { fee: sprint.fee, to: day(20) });
+    await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    try {
+      const { items } = await preview(kid);
+      expect(new Map(items.map((i) => [i.nextClassName, i.estimatedAmount]))).toEqual(
+        new Map([
+          ['學期班', 3000],
+          ['衝刺班', 4500],
+        ]),
+      );
+    } finally {
+      await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    }
+  });
+
+  it('班收掉後又延後結束日、沒把他勾回來：不列，也不能送異動申請', async () => {
+    const { a, kid, old } = await ended();
+    expect(await rows(kid)).toEqual(['A→B']);
+    await q('update classes set end_date = $2 where id = $1', [a, day(5)]);
+    expect(await rows(kid)).toEqual([]);
+    expect((await ask(kid, old)).status).toBe(404);
+  });
+
   it('B 的參考價是月繳、別的期制、或已停用：待確認', async () => {
     const retired = await one(
       `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id, is_active)

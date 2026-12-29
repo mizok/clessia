@@ -348,6 +348,7 @@ BEGIN
     (v_org, '國一月繳',         'monthly',      4200,  true,  NULL,       NULL),
     (v_org, '國小月繳',         'monthly',      3600,  true,  NULL,       NULL),
     (v_org, '國二英文期繳',     'period',       18000, true,  v_cal_term, NULL),
+    (v_org, '國三英文期繳',     'period',       19500, true,  v_cal_term, NULL),
     (v_org, '國三會考衝刺期繳', 'period',       15000, true,  v_cal_exam, NULL),
     (v_org, '國三數學 12 堂',   'session_pack', 6000,  true,  NULL,       12),
     (v_org, '舊版國中月繳',     'monthly',      4500,  false, NULL,       NULL);
@@ -478,6 +479,25 @@ BEGIN
       v_d := v_d + 7;
     END LOOP;
   END LOOP;
+
+  -- 國二英文 B 班的下一班（#3564）：下期開課、還沒有人報名，家長續課頁才列得出「升級」
+  INSERT INTO public.classes (id, org_id, campus_id, course_id, name, max_students, grade_levels, is_active,
+                              start_date, end_date, default_fee_template_id)
+  SELECT '62000000-0000-0000-0000-000000000015', v_org, cl.campus_id, cl.course_id, '國三英文 B 班', 20,
+         ARRAY['J3'], true, v_term_end + 1, v_term_end + 112,
+         (SELECT id FROM public.fee_templates WHERE org_id = v_org AND name = '國三英文期繳')
+    FROM public.classes cl WHERE cl.id = v_cls[2]
+  RETURNING id INTO v_id;
+  UPDATE public.classes SET next_class_id = v_id WHERE id = v_cls[2];
+  INSERT INTO public.schedules (class_id, weekday, start_time, end_time, teacher_id, classroom_id, effective_from)
+  SELECT v_id, v_dow, '19:00', '20:30', v_t[2], cr.id, v_term_end + 1
+    FROM public.classrooms cr WHERE cr.campus_id = v_wenshan AND cr.name = 'B 教室'
+  RETURNING id INTO v_sched;
+  INSERT INTO public.sessions (org_id, class_id, schedule_id, session_date, start_time, end_time,
+                               teacher_id, status, assignment_status, created_by)
+  SELECT v_org, v_id, v_sched, d::date, '19:00', '20:30', v_t[2], 'scheduled', 'assigned', v_admin
+    FROM generate_series(v_term_end + 1, v_term_end + 112, interval '1 day') d
+   WHERE extract(isodow FROM d) = v_dow;
 
   -- ==========================================================================
   -- 7. 報名
