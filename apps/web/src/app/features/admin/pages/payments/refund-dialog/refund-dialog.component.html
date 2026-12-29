@@ -367,7 +367,7 @@
                 @if (a.revokedAt) {
                   <span class="text-sm text-zinc-600">已撤回</span>
                 } @else if (a.rechargeable !== null) {
-                  <span class="text-sm text-zinc-600">少收 {{ money(a.rechargeable) }}</span>
+                  <span class="text-sm text-zinc-600">帳單減了 {{ money(a.rechargeable) }}</span>
                   <button
                     type="button"
                     class="min-h-11"
@@ -466,7 +466,7 @@
                   data-testid="recharge-action-confirm"
                 >
                   <p class="m-0 text-sm text-zinc-700">
-                    補收退班時少收的：帳單加回 {{ money(a.rechargeable ?? 0) }}。
+                    把退班時減掉的 {{ money(a.rechargeable ?? 0) }}加回帳單。
                   </p>
                   <input
                     type="text"

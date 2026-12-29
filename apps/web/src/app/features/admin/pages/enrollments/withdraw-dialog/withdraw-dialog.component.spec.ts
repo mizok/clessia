@@ -105,16 +105,26 @@ describe('WithdrawDialogComponent（#3300）', () => {
   const note = () => el().querySelector('label[for="withdraw-keep-note"]')?.textContent?.trim();
 
   it('吃過、還沒開帳的餐：寫出幾餐多少錢，算進總額；只有它也要寫總額（#3521）', async () => {
+    // 每張都選好、原因寫了才出總額（#3578 第 2、7 點）
+    const keepAll = async () => {
+      await fill('#withdraw-reason', '搬家');
+      radio('全部照收').click();
+      await settle();
+      await fill('#withdraw-keep-note', '家長說照收');
+    };
     await open({ invoices: [BILL], unbilledMeals: { count: 10, amount: 800 } });
     expect(text()).toContain('另有 10 餐 800 元還沒開帳，照收。');
+    await keepAll();
     const before = total();
     TestBed.resetTestingModule();
     await open({ invoices: [BILL] });
     expect(text()).not.toContain('還沒開帳');
+    await keepAll();
     const without = total();
     expect(Number(before!.replace(/\D/g, '')) - Number(without!.replace(/\D/g, ''))).toBe(800);
     TestBed.resetTestingModule();
     await open({ unbilledMeals: { count: 1, amount: 80 } });
+    await fill('#withdraw-reason', '搬家');
     expect(total()).toBe('還要收 80 元');
   });
 
@@ -129,11 +139,13 @@ describe('WithdrawDialogComponent（#3300）', () => {
     radio('少收').click();
     await settle();
     await fill('[data-testid="waive-i1"]', '2500');
-    expect(total()).toBe('還要收 1,500 元');
     expect(note()).toBe('少收的原因（必填）');
     expect(text()).toContain('家長看不到');
     expect(submit().disabled).toBe(true);
+    // 還差什麼寫在總額那個位置，原因寫了才換成總額（#3578 第 7 點）
+    expect(total()).toBe('還沒填：少收的原因');
     await fill('#withdraw-keep-note', '只上了三堂');
+    expect(total()).toBe('還要收 1,500 元');
     submit().click();
     expect(withdraw).toHaveBeenCalledWith('e1', {
       lastDay: '2026-12-25',
@@ -153,12 +165,81 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(options).toHaveLength(2);
     expect(options.some((o) => o.checked)).toBe(false);
     expect(el().querySelector<HTMLInputElement>('[data-testid="waive-i1"]')).toBeNull();
+    // 還沒選就是還沒選：沒有原因欄、不寫總額，底部寫還差哪張（#3578 第 2 點）
+    expect(total()).toBe('還沒填：為什麼退班');
     await fill('#withdraw-reason', '搬家');
-    await fill('#withdraw-keep-note', '家長說照收');
+    expect(el().querySelector('#withdraw-keep-note')).toBeNull();
+    expect(total()).toBe('還沒選：12 月學費要不要少收');
+    expect(text()).not.toContain('照收的原因');
+    expect(text()).not.toContain('沒有要再收或要退的錢');
     expect(submit().disabled).toBe(true);
     radio('全部照收').click();
     await settle();
+    expect(note()).toBe('照收的原因（必填）');
+    await fill('#withdraw-keep-note', '家長說照收');
     expect(submit().disabled).toBe(false);
+  });
+
+  it('繳了一部分：選項寫「退錢或少收」加小字、金額欄「退或少收多少」；上限分兩句、不寫平均記到各堂（#3578 第 1、3 點）', async () => {
+    await open({ invoices: [{ ...BILL, netPaid: 1000 }] });
+    const row = el().querySelector('[data-invoice="i1"]')!;
+    expect(row.textContent).toContain('退錢或少收');
+    expect(row.textContent).toContain('還沒繳的先少收，超過的才退');
+    expect(row.textContent).toContain('不退，全部照收');
+    radio('退錢或少收').click();
+    await settle();
+    expect(el().querySelector('label[for="waive-i1"]')!.textContent?.trim()).toBe(
+      '退或少收多少（元）',
+    );
+    expect(row.textContent).toContain('這張的學費最多可以退或少收 4,000 元。退班後還有 5 堂沒上。');
+    expect(row.textContent).not.toContain('平均');
+    await fill('#withdraw-reason', '搬家');
+    expect(total()).toBe('還沒填：12 月學費退或少收多少');
+    await fill('[data-testid="waive-i1"]', '3500');
+    expect(note()).toBe('退錢或少收的原因（必填）');
+  });
+
+  it('看不出堂數的（手動開）先照收、叫他退班後到帳單退；學費已經 0 元的照寫；真的上完才寫課都上過了（#3578 第 4 點）', async () => {
+    await open({
+      invoices: [
+        {
+          ...BILL,
+          id: 'm1',
+          periodMonth: null,
+          usage: { used: 0, total: 0, unit: 'session' },
+          laterSessions: 0,
+        },
+        { ...BILL, id: 'z1', amount: 0, maxWaive: 0, laterSessions: 0 },
+        { ...BILL, id: 'd1', usage: { used: 8, total: 8, unit: 'session' }, laterSessions: 0 },
+      ],
+    });
+    const of = (id: string) => el().querySelector(`[data-invoice="${id}"]`)!.textContent!;
+    expect(of('m1')).toContain('看不出上了幾堂，這裡先照收。要退，退班後到帳單按「退費」。');
+    expect(of('m1')).not.toContain('課都上過了');
+    expect(of('z1')).toContain('這班的學費已經是 0 元。');
+    expect(of('d1')).toContain('課都上過了，照收。');
+    expect(el().querySelectorAll('[role="radiogroup"]')).toHaveLength(0);
+  });
+
+  it('堂數制選退：寫剩下的堂會一起收回（#3578 第 5 點）', async () => {
+    await open({
+      invoices: [{ ...BILL, type: 'session_pack', netPaid: 4000, laterSessions: 0 }],
+    });
+    radio('退錢').click();
+    await settle();
+    expect(el().querySelector('[data-invoice="i1"]')!.textContent).toContain(
+      '這張的堂數最多可以退 4,000 元。剩下的 5 堂會一起收回。',
+    );
+  });
+
+  it('最後上課日是過去：錢算到這天（含當天）；兩格原因下面都寫家長看不到，為什麼退班在最上面（#3578 第 6、8 點）', async () => {
+    await open({ lastDay: '2026-12-20', invoices: [BILL] });
+    expect(text()).toContain('錢算到這天（含當天），之後的缺席會清掉。');
+    const labels = [...el().querySelectorAll('label')].map((l) => l.textContent!.trim());
+    expect(labels.indexOf('為什麼退班（必填）')).toBeLessThan(labels.indexOf('最後上課日'));
+    radio('全部照收').click();
+    await settle();
+    expect(text().split('家長看不到')).toHaveLength(3);
   });
 
   it('同一張還有別班的錢：送出的應繳含別班的（跟伺服器比的是整張）', async () => {
@@ -178,7 +259,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await fill('#withdraw-reason', '搬家');
     radio('少收').click();
     await settle();
-    await fill('#withdraw-keep-note', '只上了三堂');
+    expect(total()).toBe('還沒填：12 月學費少收多少');
     for (const [typed, message] of [
       ['3', '之後還有 5 堂，每堂至少 1 元，最少 5 元'],
       ['4001', '最多 4,000 元'],
@@ -187,9 +268,11 @@ describe('WithdrawDialogComponent（#3300）', () => {
     ]) {
       await fill('[data-testid="waive-i1"]', typed!);
       expect(text()).toContain(message);
+      expect(total()).toBe(`12 月學費：${message}`);
       expect(submit().disabled).toBe(true);
     }
     await fill('[data-testid="waive-i1"]', '5');
+    await fill('#withdraw-keep-note', '只上了三堂');
     expect(submit().disabled).toBe(false);
   });
 
@@ -205,7 +288,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await fill('#withdraw-reason', '搬家');
     radio('全部照收').click();
     await settle();
-    expect(note()).toBe('還有 5 堂沒上，照收的原因（必填）');
+    expect(note()).toBe('照收的原因（必填）');
     expect(submit().disabled).toBe(true);
     await fill('#withdraw-keep-note', '家長說照收');
     submit().click();
@@ -233,8 +316,14 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await settle();
     await fill('[data-testid="waive-i2"]', '2500');
     expect(text()).toContain('已經繳的比要收的多 2,500 元，可以退');
+    // 一張照收、一張退：原因標題寫「帳單這樣處理的原因」（#3578 第 2 點）
+    expect(note()).toBe('帳單這樣處理的原因（必填）');
+    await fill('#withdraw-reason', '搬家');
+    await fill('#withdraw-keep-note', '家長說照收');
     expect(total()).toContain('還要收 4,200 元，可以退 2,500 元');
-    expect(total()).toContain('這裡不會直接退錢');
+    // 「錢不會自動退」只在底部寫一次（#3578 第 8 點）
+    expect(total()).toContain('錢不會自動退，要還給家長後到帳單記退費。');
+    expect(text().split('錢不會自動退')).toHaveLength(2);
   });
 
   it('同一張有別的項目、少收了也退不到錢：寫已繳的先算到別的項目、這次可以退 0 元（#3477）', async () => {
@@ -293,10 +382,10 @@ describe('WithdrawDialogComponent（#3300）', () => {
     radio('少收').click();
     await settle();
     await fill('[data-testid="waive-i1"]', '2500');
-    // 1,500＋160−80（取消）＋80（今天那餐）
-    expect(total()).toBe('還要收 1,660 元');
     await fill('#withdraw-keep-note', '只上了三堂');
     await fill('#withdraw-reason', '搬家');
+    // 1,500＋160−80（取消）＋80（今天那餐）
+    expect(total()).toBe('還要收 1,660 元');
     submit().click();
     expect(withdraw.mock.calls[0]![1]).toMatchObject({ cancelMeals: ['2026-12-28', '2026-12-29'] });
   });
@@ -387,9 +476,13 @@ describe('WithdrawDialogComponent（#3300）', () => {
       expect(el().querySelector('#withdraw-last-day')).toBeNull();
       expect(text()).toContain('1/10 才開始上課，還沒上過。');
       await fill('#withdraw-reason', '搬家');
-      radio('少收').click();
+      // 整張繳清：選項寫「退錢／不退，全部照收」、金額欄寫「退多少」（#3578 第 1 點）
+      expect(radio('不退，全部照收')).toBeTruthy();
+      radio('退錢').click();
       await settle();
+      expect(el().querySelector('label[for="waive-i1"]')!.textContent?.trim()).toBe('退多少（元）');
       await fill('[data-testid="waive-i1"]', '4000');
+      expect(note()).toBe('退錢的原因（必填）');
       await fill('#withdraw-keep-note', '還沒開始上');
       expect(total()).toContain('可以退 4,000 元');
       submit().click();
@@ -469,12 +562,13 @@ describe('WithdrawDialogComponent（#3300）', () => {
       plan.mockReturnValueOnce(of({ data: { ...PLAN, ...LATER, meals: MEALS } }));
       await fill('#withdraw-last-day', '2027-01-31');
       expect(el().querySelector('#withdraw-last-day')!.getAttribute('max')).toBe('2027-06-30');
-      expect(text()).toContain('上到 1/31，這之前照常上課。帳單先不動，2/1 自動退班');
+      expect(text()).toContain('最後一天是 1/31，當天有課照上。帳單先不動，2/1 自動退班');
       expect(text()).toContain('另外有 1 天的餐已經開進帳單，先不動');
       expect(boxes()).toEqual([true]);
-      expect(total()).toBeUndefined();
       expect(button('取消預定')).toBeUndefined();
       await fill('#withdraw-reason', '搬家');
+      // 不寫合計
+      expect(total()).toBeUndefined();
       button('預定退班')!.click();
       expect(withdraw).not.toHaveBeenCalled();
       expect(schedule).toHaveBeenCalledWith('e1', {

@@ -617,7 +617,7 @@ run('退班結算（#3300）', () => {
     });
     expect((await itemsOf(id)).map((i) => [i.type, i.amount, i.enrollment_id, i.note])).toEqual([
       ['tuition', 4000, e, null],
-      ['adjustment', -2001, e, '退班：少收'],
+      ['adjustment', -2001, e, '退班：減收'],
     ]);
     const [action] = await q<{ id: string }>(
       `select id from refund_actions
@@ -644,7 +644,7 @@ run('退班結算（#3300）', () => {
     // 那兩堂在最後上課日之後，退費視窗照樣要列得出來、才有〔補收〕可按（#3477 二讀）
     const opts = await refundOptions(id, e);
     expect(opts.actions.find((a: any) => a.id === action!.id)).toMatchObject({
-      block: '退班時決定的，要收回請按補收',
+      block: '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
       rechargeable: null,
     });
     const waived = opts.sessions
@@ -675,6 +675,25 @@ run('退班結算（#3300）', () => {
     expect(whole.status).toBe(409);
     expect(await whole.json()).toMatchObject({ code: 'HAS_SESSIONS' });
     expect((await invoiceOf(id)).total).toBe(2999);
+    // 還有一堂沒補：照舊叫他到上面的堂補收；每堂都補完才寫已加回、沒有鈕（#3578 第 8 點）
+    const blockOf = async () =>
+      (await refundOptions(id, e)).actions.find((a: any) => a.id === action!.id);
+    expect(await blockOf()).toMatchObject({
+      block: '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
+      rechargeable: null,
+    });
+    const rest = opts.sessions.find((x: any) => x.waivedAmount === 1001);
+    expect(
+      (
+        await send(`/api/invoices/${id}/recharges`, 'POST', {
+          enrollmentId: e,
+          sessionIds: [rest.id],
+          note: '那堂也算',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await invoiceOf(id)).total).toBe(4000);
+    expect(await blockOf()).toMatchObject({ block: '已加回帳單', rechargeable: null });
     expect(
       await q(
         `select status::text, effective_to::text, last_day_until, status_reason from enrollments where id = $1`,
@@ -2261,7 +2280,7 @@ run('退班結算（#3300）', () => {
         });
         expect(
           (await refundOptions(id, e)).actions.find((a: any) => a.id === action),
-        ).toMatchObject({ rechargeable: null, block: '退班時決定的，要收回請按補收' });
+        ).toMatchObject({ rechargeable: null, block: '已加回帳單' });
       } finally {
         await q('update classes set end_date = null where id = $1', [fx.math]);
       }
