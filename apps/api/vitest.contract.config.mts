@@ -14,6 +14,9 @@ export default defineConfig({
   // 前後端共用的純函式（tsconfig 的 paths 別名 vitest 不讀，要在這裡對一份）
   resolve: {
     alias: {
+      '@clessia/refund-rules': fileURLToPath(
+        new URL('../../packages/refund-rules/src/index.ts', import.meta.url),
+      ),
       '@clessia/schedule-rules': fileURLToPath(
         new URL('../../packages/schedule-rules/src/index.ts', import.meta.url),
       ),
