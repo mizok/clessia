@@ -1,10 +1,12 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { of } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { vi } from 'vitest';
 
 import { SchoolsService, type School } from '@core/schools.service';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { SchoolFormDialogComponent } from './school-form-dialog.component';
 
 /** #1314 SE4：表單的學制與狀態 */
@@ -12,6 +14,7 @@ describe('SchoolFormDialogComponent', () => {
   const create = vi.fn(() => of({ data: {} }));
   const update = vi.fn(() => of({ success: true }));
   let el: HTMLElement;
+  let pick: (level: string | null) => void;
 
   async function render(editing: School | null) {
     create.mockClear();
@@ -27,7 +30,13 @@ describe('SchoolFormDialogComponent', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(SchoolFormDialogComponent);
     fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
     el = fixture.nativeElement as HTMLElement;
+    pick = (level) =>
+      fixture.debugElement
+        .query(By.directive(SelectFieldComponent))
+        .componentInstance.value.set(level);
     return fixture.componentInstance as unknown as {
       name: { set(v: string): void };
       level: { (): string | null; set(v: string | null): void };
@@ -95,5 +104,32 @@ describe('SchoolFormDialogComponent', () => {
     c.level.set('senior');
     c.submit();
     expect(update).toHaveBeenCalledWith('s1', expect.objectContaining({ level: 'senior' }));
+  });
+
+  // #3595：簡稱與學制同一列，原本 38 與 42px。jsdom 量不到高度，釘三格都用 44px 那一套
+  it('全名、簡稱、學制三格同高（44px）；學制用共用下拉、讀屏念得到名稱', async () => {
+    await render(null);
+    for (const id of ['school-name', 'school-short']) {
+      expect(el.querySelector(`#${id}`)!.classList).toContain('h-11');
+    }
+    const select = el.querySelector('app-select-field .p-select')!;
+    expect(select.classList).toContain('h-11');
+    const name = select.querySelector('[role=combobox]')!.getAttribute('aria-labelledby')!;
+    expect(el.querySelector(`#${name}`)?.textContent?.trim()).toBe('學制');
+    expect(select.textContent).toContain('國中');
+  });
+
+  it('從下拉改學制：送出新的值；選「未分類」送 null', async () => {
+    const c = await render(null);
+    c.name.set('明湖國中');
+    pick('senior');
+    c.submit();
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'senior' }));
+    TestBed.resetTestingModule();
+    const d = await render(null);
+    d.name.set('明湖國中');
+    pick(null);
+    d.submit();
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ level: null }));
   });
 });
