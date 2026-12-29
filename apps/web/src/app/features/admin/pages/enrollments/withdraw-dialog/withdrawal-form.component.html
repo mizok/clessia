@@ -174,17 +174,9 @@
               同一張還有別的項目 {{ money(row.invoice.othersAmount) }}，照收。
             </p>
           }
-          @if (row.paidToOthers > 0) {
-            <p
-              class="m-0 text-sm text-zinc-700"
-              [attr.data-testid]="'paid-to-others-' + row.invoice.id"
-            >
-              已繳 {{ money(row.paidToOthers) }}先算到同一張的別的項目，這次可以退 0 元。
-            </p>
-          }
-          @if (row.refund > 0) {
-            <p class="m-0 text-sm text-zinc-700">
-              已經繳的比要收的多 {{ money(row.refund) }}，可以退。
+          @if (row.splitText; as split) {
+            <p class="m-0 text-sm text-zinc-700" [attr.data-testid]="'split-' + row.invoice.id">
+              {{ split }}
             </p>
           }
         </div>

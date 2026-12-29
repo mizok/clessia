@@ -1,5 +1,6 @@
 import { Component, computed, input, model, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { moneySplit } from '@clessia/refund-rules';
 import { InputTextModule } from 'primeng/inputtext';
 import { TextareaModule } from 'primeng/textarea';
 
@@ -157,15 +158,9 @@ export class WithdrawalFormComponent {
         title: invoiceTitle(invoice),
         usage: usageText(invoice),
         paidText: invoice.netPaid > 0 ? `已繳 ${this.money(invoice.netPaid)}` : '還沒繳',
-        refund: invoice.netPaid - invoice.othersAmount - (invoice.amount - (waive ?? 0)),
-        // 少收了卻退不到錢：已繳的先抵同一張的別的項目（A 班少收、錢算到 B 班，#3477）
-        paidToOthers:
-          (waive ?? 0) > 0 &&
-          invoice.othersAmount > 0 &&
-          invoice.netPaid > 0 &&
-          invoice.netPaid - invoice.othersAmount - (invoice.amount - (waive ?? 0)) <= 0
-            ? Math.min(invoice.netPaid, invoice.othersAmount)
-            : 0,
+        // 填完寫「少收 500 元、退 500 元」：拿整張（含別班、餐）比，還沒繳的先少收、超過的才退（#3578 第 1 點；
+        // 同停課頁，算法在 packages/refund-rules，前後端共用）
+        splitText: waive ? this.splitText(invoice, waive) : null,
         paid,
         verb,
         option: WAIVE_OPTION[paid],
@@ -326,6 +321,19 @@ export class WithdrawalFormComponent {
   protected toggleMeal(date: string): void {
     const cancelled = !this.isCancelled(date);
     this.mealPicks.update((prev) => ({ ...prev, [date]: cancelled }));
+  }
+
+  private splitText(invoice: WithdrawalPlan['invoices'][number], waive: number): string {
+    const { less, refund } = moneySplit(
+      { total: invoice.amount + invoice.othersAmount, netPaid: invoice.netPaid },
+      waive,
+    );
+    return [
+      less > 0 ? `少收 ${this.money(less)}` : '',
+      refund > 0 ? `退 ${this.money(refund)}` : '',
+    ]
+      .filter(Boolean)
+      .join('、');
   }
 
   protected money(amount: number): string {

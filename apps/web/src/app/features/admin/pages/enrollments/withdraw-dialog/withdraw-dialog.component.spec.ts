@@ -315,7 +315,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     second!.querySelectorAll('input')[0]!.click();
     await settle();
     await fill('[data-testid="waive-i2"]', '2500');
-    expect(text()).toContain('已經繳的比要收的多 2,500 元，可以退');
+    expect(el().querySelector('[data-testid="split-i2"]')?.textContent?.trim()).toBe('退 2,500 元');
     // 一張照收、一張退：原因標題寫「帳單這樣處理的原因」（#3578 第 2 點）
     expect(note()).toBe('帳單這樣處理的原因（必填）');
     await fill('#withdraw-reason', '搬家');
@@ -326,15 +326,22 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(text().split('錢不會自動退')).toHaveLength(2);
   });
 
-  it('同一張有別的項目、少收了也退不到錢：寫已繳的先算到別的項目、這次可以退 0 元（#3477）', async () => {
+  it('填完寫「少收 X 元、退 Y 元」：拿整張（含別班）比，還沒繳的先少收、超過的才退（#3578 第 1 點）', async () => {
+    const split = () => el().querySelector('[data-testid="split-i1"]')?.textContent?.trim();
+    // 整張 5,200（含別班 1,200）、已繳 1,200：少收 1,000 退不到錢
     await open({ invoices: [{ ...BILL, othersAmount: 1200, netPaid: 1200 }] });
     el().querySelector('[role="radiogroup"]')!.querySelectorAll('input')[0]!.click();
     await settle();
-    expect(el().querySelector('[data-testid="paid-to-others-i1"]')).toBeNull();
+    expect(split()).toBeUndefined();
     await fill('[data-testid="waive-i1"]', '1000');
-    expect(el().querySelector('[data-testid="paid-to-others-i1"]')?.textContent?.trim()).toBe(
-      '已繳 1,200 元先算到同一張的別的項目，這次可以退 0 元。',
-    );
+    expect(split()).toBe('少收 1,000 元');
+    // 整張 4,000、已繳 3,000：填 1,500 → 先少收還欠的 1,000，其餘 500 退
+    TestBed.resetTestingModule();
+    await open({ invoices: [{ ...BILL, netPaid: 3000 }] });
+    radio('退錢或少收').click();
+    await settle();
+    await fill('[data-testid="waive-i1"]', '1500');
+    expect(split()).toBe('少收 1,000 元、退 500 元');
   });
 
   it('還沒開帳的月份：上過幾堂、填要收多少（0 也開單，要寫不收的原因）', async () => {
