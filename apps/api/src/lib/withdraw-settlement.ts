@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { classDays } from './class-days';
 import { alreadyBilledViaSql } from './billing-run-sql';
 import {
   activatePendingOnInvoice,
@@ -17,12 +18,25 @@ import {
   periodSessions,
   sessionCounts,
 } from './period-sessions';
-import { monthRange, prorate, sessionsFee, type DateRange, type ProrationBasis } from './proration';
+import {
+  monthRange,
+  notOpenYet,
+  prorate,
+  sessionsFee,
+  type DateRange,
+  type ProrationBasis,
+} from './proration';
 import { countDeductedSessions } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { elsewhereNamesSql, hasOtherClassSql } from './meal-other-class-sql';
 import { classFeeLeft, invoiceSessions, splitAmount } from './session-waivers';
-import { planWithdrawal, upcomingSessions, withdrawalSessions } from './withdraw-enrollment';
+import { addDaysToDateString } from './taipei-date';
+import {
+  paidOrAttended,
+  planWithdrawal,
+  upcomingSessions,
+  withdrawalSessions,
+} from './withdraw-enrollment';
 
 /**
  * 退班一次處理最後上課日、這班的帳單、還沒開帳的月、之後的餐（擁有者 2026-12-25 R23，#3300；#3477 改寫）。
@@ -94,6 +108,10 @@ export interface SettlementMeal {
 export interface SettlementPlan {
   readonly lastDay: string;
   readonly minDay: string;
+  /** 還沒上過課、可以選「一堂都不上」的人的開始日；其他人是 null（#3539） */
+  readonly startDay: string | null;
+  /** 這份試算是一堂都不上：`lastDay` 是昨天，早於開始日 */
+  readonly noClass: boolean;
   /** 最晚能選哪天：班級結束日；沒有結束日是 null。晚於今天＝預定（`withdrawal-schedule.ts`），錢等那天過了再算 */
   readonly maxDay: string | null;
   readonly today: string;
@@ -145,7 +163,6 @@ interface EnrollmentRow {
   /** 被班級提前結束截掉過（有結束快照，#3459） */
   readonly has_end_snapshot: boolean;
   readonly class_end: string | null;
-  readonly class_start: string | null;
   readonly plan_last_day: string | null;
   readonly plan_reason: string | null;
   readonly leave_deducts_session: boolean;
@@ -165,6 +182,8 @@ interface PlanInput {
   readonly now: string;
   /** 不給＝照今天的課預設（R15） */
   readonly lastDay?: string;
+  /** 一堂都不上（#3539）：最後上課日由這裡算成昨天，不看 `lastDay`；不能選的人照一般退班算 */
+  readonly noClass?: boolean;
   /** 最後上課日是今天、而且今天已經上過一堂時才有意義：剩下的會不會上完 */
   readonly finishToday?: boolean;
 }
@@ -223,19 +242,29 @@ export async function planSettlement(
   );
   const lastPresent = (present.rows[0] as { d: string | null }).d;
   const minDay = lastPresent ?? enrollment.effective_from;
+  // 還沒上過課，移除又因為收過錢或有出席而擋的：給他「一堂都不上」（#3539）。
+  // 寫昨天、不寫開始日前一天：未來的日子會變成預定退班，卡也還刷得過
+  const { effective_from: startDay } = enrollment;
+  const notStarted =
+    lastPresent === null && (startDay > today || (startDay === today && !startedToday));
+  const canSkip =
+    notStarted &&
+    Object.values(await paidOrAttended(db, orgId, enrollmentId)).some((blocked) => blocked);
+  const noClass = canSkip && (input.noClass || (input.lastDay === undefined && !planned));
   // 今天才開始的人，「不上了」會早於報名日：預設就今天（還沒上過、也不會來的走移除）
-  const lastDay =
-    input.lastDay ??
-    planned ??
-    (byDefault.effectiveTo < enrollment.effective_from ? today : byDefault.effectiveTo);
-  if (lastDay < enrollment.effective_from) return { ok: false, reason: 'before-start' };
+  const lastDay = noClass
+    ? addDaysToDateString(today, -1)
+    : (input.lastDay ??
+      planned ??
+      (byDefault.effectiveTo < enrollment.effective_from ? today : byDefault.effectiveTo));
+  if (!noClass && lastDay < enrollment.effective_from) return { ok: false, reason: 'before-start' };
   // 班已經結束的照樣可以選到今天
   const end = [enrollment.class_end, enrollment.effective_to].filter((d) => d !== null).sort()[0];
   const maxDay = due || (end && end < today) ? today : (end ?? null);
   if (maxDay && lastDay > maxDay) return { ok: false, reason: due ? 'future' : 'too-late' };
-  if (lastDay < minDay) return { ok: false, reason: 'too-early' };
+  if (!noClass && lastDay < minDay) return { ok: false, reason: 'too-early' };
   // 預定上到今天的，今天的課會上完
-  const finishToday = input.finishToday ?? planned === today;
+  const finishToday = !noClass && (input.finishToday ?? planned === today);
   const lastDayUntil =
     lastDay === today && startedToday && upcoming.length > 0 && !finishToday
       ? upcoming[0]!.startTime
@@ -258,6 +287,8 @@ export async function planSettlement(
     ok: true,
     plan: {
       lastDay,
+      startDay: canSkip ? startDay : null,
+      noClass,
       minDay,
       maxDay,
       today,
@@ -300,7 +331,7 @@ export async function readEnrollment(
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             e.effective_from::text as effective_from, e.billable_from::text as billable_from,
             (case when w.id is null then e.effective_to else w.prior_effective_to end)::text as effective_to,
-            c.start_date::text as class_start, c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
+            c.end_date::text as class_end, w.last_day::text as plan_last_day, w.reason as plan_reason,
             x.id is not null as has_end_snapshot,
             (case when x.id is not null then ${SNAPSHOT_ORIGINAL_END}
                   when w.id is null then e.effective_to else w.prior_effective_to end)::text as original_to,
@@ -638,12 +669,21 @@ async function tuitionUsage(
       : null;
   // 手動開、沒有寫是哪一期的學費：不知道涵蓋到哪天，不猜，算全部都要收
   if (!period) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
+  // 班延期、學費還掛在開課以前的那期（#3529）：一堂都沒上到。那期的堂都取消了，用整期天數當總數，
+  // 總數是 0 的話 `canWaive` 會當成沒有可少收的、不問財務
+  const cls =
+    (await classDays(db, { orgId: input.orgId, classIds: [enrollment.class_id] })).get(
+      enrollment.class_id,
+    ) ?? null;
+  if (notOpenYet(cls, period)) {
+    return { amount: 0, used: 0, total: dayCount(period.start, period.end), unit: 'day' };
+  }
   // 改方式之前開的那張（整期都在起算日以前），照報名日算
   const from =
     enrollment.billable_from <= period.end ? enrollment.billable_from : enrollment.effective_from;
   const to = item.billed_to ?? earliest(enrollment.original_to, item.billed_run_end);
   // 頭尾也看班：開帳當時的結束日，不是收班前的（收班後才開的那張已經只算到收班那天，再除一次會扣兩次）
-  const start = [from, period.start, enrollment.class_start ?? from].sort().at(-1)!;
+  const start = [from, period.start, cls?.start ?? from].sort().at(-1)!;
   const range: DateRange = {
     start,
     end: earliest(to, period.end, item.billed_class_end) ?? period.end,
@@ -864,7 +904,6 @@ async function readUnbilledMeals(
 
 export interface SettleInput extends PlanInput {
   readonly userId: string;
-  readonly lastDay: string;
   readonly reason: string;
   /**
    * 這班的每張帳單都要有（#3477 (a)）：`waive` 少收多少、null＝全部照收；`total`／`netPaid` 是行政在畫面上看到的，
@@ -1033,14 +1072,19 @@ function checkInput(
 
 /** 本體，跑在呼叫端給的交易裡（轉班 #3299 要跟新班的報名同一筆） */
 export async function settleInTx(db: PoolClient, input: SettleInput): Promise<SettleResult> {
-  const { orgId, enrollmentId, lastDay } = input;
+  const { orgId, enrollmentId } = input;
   const ids = [orgId, enrollmentId];
   await lockForWithdrawal(db, input);
-  if (lastDay > input.today) return { ok: false, reason: 'future' };
+  if (!input.noClass && input.lastDay && input.lastDay > input.today) {
+    return { ok: false, reason: 'future' };
+  }
   // 鎖住之後重算：比的是這一份，送來的數字只拿來對（不信前端）
   const planned = await planSettlement(db, input);
   if (!planned.ok) return planned;
   const { plan } = planned;
+  const { lastDay } = plan;
+  // 視窗開著時上了課，或款項刪掉改走移除：讓他看過新的再按
+  if (input.noClass && !plan.noClass) return { ok: false, reason: 'stale' };
   const bad = checkInput(plan, input);
   if (bad) return { ok: false, reason: bad };
   const waiveOf = new Map(input.invoices.map((i) => [i.id, i.waive]));

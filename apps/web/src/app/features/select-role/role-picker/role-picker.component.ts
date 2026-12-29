@@ -43,16 +43,13 @@ export class RolePickerComponent {
     inject<DynamicDialogConfig<{ failed?: boolean }>>(DynamicDialogConfig, { optional: true })?.data
       ?.failed ?? false;
 
-  protected readonly displayName = computed(
-    () => this.auth.profile()?.display_name || this.auth.user()?.email || '',
-  );
   readonly roleOptions = computed(() =>
     ROLE_OPTIONS.filter((opt) => this.auth.roles().includes(opt.role)),
   );
   protected readonly activeRole = this.auth.activeRole;
 
   constructor() {
-    // 彈窗的可及名稱＝「{名}，你好」。PrimeNG 只在有 header 時自己掛 aria-labelledby，
+    // 彈窗的可及名稱＝標題「選擇身分」。PrimeNG 只在有 header 時自己掛 aria-labelledby，
     // 這個彈窗刻意沒有 header（showHeader: false），所以由內容補上（#1636）
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     afterNextRender(() => {

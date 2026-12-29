@@ -239,6 +239,8 @@ describe('GET /api/me/billing', () => {
         'billingPeriodName',
         'className',
         'id',
+        // 班延期改過期的（#3529）
+        'movedFrom',
         'isWithdrawal',
         'periodMonth',
         'type',

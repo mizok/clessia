@@ -3,7 +3,7 @@ title: 補課（課堂標記「補的是哪一堂停課」）
 summary: 停課的課堂可以被另一堂課補回來，一對一。連結存在 sessions.makeup_for_session_id（部分唯一索引只約束「有效的」補課），同時寫一筆 schedule_changes 當歷史。計費完全不需要這個連結——補課那堂本來就會扣、停掉的那堂本來就不扣。
 category: architecture
 status: active
-updated: 2026-11-18
+updated: 2026-12-27
 tags: [architecture, sessions, makeup, billing-adjacent]
 ---
 
@@ -349,6 +349,26 @@ WHERE class_id = <這堂課的班>
 > **判準（值得記在這一族之外）：一個約束加上「排除某狀態」的述詞之後，
 > 那個狀態的每一條回頭路都變成新的失敗點。** 部分索引的成本不在建立它，
 > 在於**把述詞裡那個狀態的所有轉出路徑找出來**。
+
+## 老師與時段：誰能來補、哪個時間撞課（#3472，2026-12-27）
+
+安排補課的對話框（v24 稿）要即時告訴行政「這個時間誰可以」「哪幾位學生撞課」。拆成兩半：
+
+- **事實**：`GET /api/sessions/teacher-availability?date=&sessionIds=`（`lib/teacher-eligibility.ts` 的 `teacherDay`）。
+  一次回要排的幾堂、在職任課老師（加上原本那位，不管在不在職）、老師和學生那天的課、那幾班那天的其他堂（含停課）、
+  分校平常開課的時間。
+- **判斷**：`packages/schedule-rules`（`@clessia/schedule-rules`）的純函式。**前端換時間即時算、後端存檔重驗都呼叫這一份**——
+  抄兩份就會變成畫面說可以、存檔說不行。單堂加補課（#3471 ②）也呼叫它。
+
+非顯而易見的三點：
+
+1. **「有課」不只看 sessions。** 固定課表還沒產生成課堂的日子也算（`classes.sessions_through` 之後、星期幾對得上）。
+   `sessions_through` 以前沒有的課＝刻意不上（例如排除的假日），**不算**。學生那邊同樣算。
+2. **看不到的分校只回校名與時間。** `className`、`sessionId` 是 null，畫面寫「19:00 在新店校有課」。契約守。
+3. **原本的老師只看在不在職**；換人才驗任課角色、科目、分校，原因要寫去人員管理改哪一欄（同 `checkTeacherEligibility`）。
+   字寫「沒課」不寫「有空」：系統不知道老師的上班時間。
+
+`schedules.effective_from` 預設是今天——寫契約時要往前設，不然固定課表在過去的日子都不生效。
 
 ## 影響的既有元件
 

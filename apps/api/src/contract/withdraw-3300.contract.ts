@@ -1286,6 +1286,8 @@ run('退班結算（#3300）', () => {
       d.setUTCMonth(d.getUTCMonth() + n);
       return d.toISOString().slice(0, 10);
     };
+    // 上個月有來上過課；沒人上過、班又還沒開課的那期是 0（#3529）
+    await mark(fx.math, `${month(-1).slice(0, 7)}-28`, 'present');
     // 兩個月前還沒報名滿整月也沒關係：分母只算這筆報名在的那幾天
     const old = await bill([['tuition', 3000, e]]);
     const next = await bill([['tuition', 3000, e]]);
