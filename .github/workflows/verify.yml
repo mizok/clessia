@@ -105,8 +105,12 @@ jobs:
       # ── ESLint（#2542）：只開會抓真 bug 的規則，存量記在各 project 的 eslint-suppressions.json。
       #    新違規、或修掉了卻沒 --prune-suppressions，這步都會紅；帳只減不增由 harness A31 守。
       #    用 run-many 而不是 affected：跟上面 typecheck 一致，也不必在 CI 準備 nx 的 base SHA（全庫約 1 分鐘）
+      #    heap 加大（#3600）：帶型別的規則要載入整包型別，2026-12 起 api、web 各自都撞到 node 預設的 2GB。
+      #    一次只跑一個：runner 記憶體有限，兩個各 4GB 同時跑可能換成機器記憶體不夠
       - name: lint
-        run: npx nx run-many -t lint
+        run: npx nx run-many -t lint --parallel=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       # `--output-style=stream` 不是為了好看，是**為了讓 web 的測試結果存在**。
       #
