@@ -86,6 +86,10 @@ import { BatchPaymentDialogComponent } from './batch-payment-dialog/batch-paymen
 import { InvoiceFormDialogComponent } from './invoice-form-dialog/invoice-form-dialog.component';
 import { UninvoicedDialogComponent } from './uninvoiced-dialog/uninvoiced-dialog.component';
 import {
+  OverpaidDialogComponent,
+  type OverpaidDialogResult,
+} from './overpaid-dialog/overpaid-dialog.component';
+import {
   BillingRunDialogComponent,
   byDue,
   hasPending,
@@ -466,6 +470,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     return typeof n === 'number' ? n : 0;
   });
   private readonly reportedRequests = new Subject<void>();
+  /** 多繳待退（#3477 PR2）：跟點開的清單同一支查詢，數字＝筆數；跟著彙總一起重讀 */
+  protected readonly overpaidCount = signal<number | null>(null);
+  protected readonly overpaidShown = computed(() => this.overpaidCount() ?? 0);
+  private readonly overpaidRequests = new Subject<void>();
 
   /** 工具列的欄位（#3082，app-filter-bar）：只有一組單選；搜尋不算 */
   protected readonly filterFields = computed<FilterBarField[]>(() => [
@@ -734,6 +742,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.monthEstimate.set(null);
     this.uninvoicedCount.set(null);
     this.reportedCount.set(null);
+    this.overpaidCount.set(null);
     this.overdueTally.set(null);
     this.groups.set([]);
     this.totalRecords.set(0);
@@ -839,6 +848,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.lastReadAt = Date.now();
     this.summaryRequests.next();
     this.reportedRequests.next();
+    this.overpaidRequests.next();
   }
 
   private patchChapter(key: ChapterKey, patch: Partial<ChapterState>): void {
@@ -950,6 +960,21 @@ export class PaymentsPage implements OnInit, TabLifecycle {
 
   private loadUninvoicedCount(): void {
     this.uninvoicedRequests.next();
+  }
+
+  protected openOverpaid(): void {
+    this.dialogService
+      .open(OverpaidDialogComponent, {
+        width: 'var(--dlg-w-lg)',
+        modal: true,
+        showHeader: false,
+        appendTo: this.overlayContainer || 'body',
+      })
+      ?.onClose.subscribe((result: OverpaidDialogResult | undefined) => {
+        // 退了或決定不退：帳單列表、彙總與這個數字都變了
+        if (result?.changed) this.refreshAll();
+        this.overpaidRequests.next();
+      });
   }
 
   protected openUninvoiced(): void {
@@ -1177,6 +1202,18 @@ export class PaymentsPage implements OnInit, TabLifecycle {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((n) => this.reportedCount.set(n));
+
+    this.overpaidRequests
+      .pipe(
+        switchMap(() =>
+          this.service.overpaidQueue(this.campusId()).pipe(
+            map((rows) => rows.length),
+            catchError(() => of(null)),
+          ),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((n) => this.overpaidCount.set(n));
 
     for (const key of CHAPTER_KEYS) {
       this.chapterRequests[key]
