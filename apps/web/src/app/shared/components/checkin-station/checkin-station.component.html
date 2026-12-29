@@ -1,200 +1,312 @@
-<div class="mx-auto flex w-full max-w-[30rem] flex-col gap-5">
-  <!-- 相機（#1127）。<video> 一直在 DOM 裡：串流要接在已經存在的元素上 -->
-  <div
-    class="relative grid aspect-square place-items-center overflow-hidden rounded-lg bg-zinc-900 text-white"
-    [class.hidden]="cameraState() !== 'scanning' && cameraState() !== 'starting'"
-    data-testid="checkin-camera"
-  >
-    <!-- playsinline：iPad Safari 少了它會跳全螢幕播放器 -->
-    <video #video class="absolute inset-0 size-full object-cover" playsinline muted></video>
-    <!-- 取景框（設計稿 b6）：只是提示，整個畫面都會解 -->
-    <div
-      class="relative aspect-square w-3/5 rounded-lg border-4 border-white/80"
-      aria-hidden="true"
-    ></div>
-    <p class="absolute inset-x-0 bottom-0 bg-zinc-900/70 py-3 text-center text-md">
-      {{ cameraState() === 'starting' ? '正在開啟鏡頭…' : '把 QR Code 放進框內' }}
+<!--
+  #3591 版面：直放＝鏡頭／剛剛到的／紅條／卡號欄由上而下；平板橫放＝左鏡頭＋卡號欄、右剛剛到的＋紅條。
+  大視窗蓋在「剛剛到的」那一區，不蓋鏡頭（每秒一個人時視窗幾乎一直在，蓋住鏡頭就沒人對得準框）。
+-->
+<div
+  class="mx-auto grid w-full max-w-3xl gap-4 [grid-template-areas:'mute'_'cam'_'zone'_'miss'_'form'] lg:landscape:max-w-6xl lg:landscape:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:landscape:[grid-template-areas:'mute_mute'_'cam_zone'_'form_miss']"
+>
+  @if (muted()) {
+    <!-- 不擋刷卡：鏡頭照樣掃，只是沒有聲音；點畫面任何地方就解鎖 -->
+    <p
+      class="flex items-center gap-2 border-b border-accent-400 bg-accent-50 px-4 py-3 text-base text-zinc-900 [grid-area:mute]"
+      data-testid="checkin-muted"
+    >
+      <i class="pi pi-volume-off text-accent-600" aria-hidden="true"></i>沒有聲音？點一下畫面
     </p>
-  </div>
-
-  @switch (cameraState()) {
-    @case ('denied') {
-      <section
-        class="rounded-lg border border-zinc-200 bg-surface-card px-5 py-5"
-        role="alert"
-        data-testid="checkin-camera-denied"
-      >
-        <!-- 不只靠顏色：圖示＋粗體標題 -->
-        <p class="flex items-center gap-2 text-lg font-semibold text-error-700">
-          <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>鏡頭沒有開
-        </p>
-        <p class="mt-2 text-base text-zinc-700">到瀏覽器的網站設定把相機改成「允許」，再按重試。</p>
-        <p-button
-          label="重試"
-          icon="pi pi-camera"
-          styleClass="mt-4 h-11 px-6"
-          (onClick)="startCamera()"
-          data-testid="checkin-camera-retry"
-        />
-      </section>
-    }
-    @case ('unavailable') {
-      <p class="rounded-lg bg-zinc-100 px-4 py-3 text-base text-zinc-700" role="status">
-        這台裝置沒有可用的相機 —— 請接掃碼槍，或用下面的卡號欄。
-      </p>
-    }
-    @case ('off') {
-      @if (camera() === 'manual') {
-        <p-button
-          label="開啟相機"
-          icon="pi pi-camera"
-          [outlined]="true"
-          styleClass="h-11 w-full"
-          (onClick)="startCamera()"
-          data-testid="checkin-camera-open"
-        />
-      }
-    }
   }
 
-  <form class="flex flex-col gap-3" (ngSubmit)="submit()">
-    <label for="checkin-code" class="text-sm font-medium text-zinc-700">卡號</label>
-    <!-- 掃碼器是鍵盤輸入＋Enter，所以欄位一直保持焦點、送出後清空 -->
-    <input
-      #codeInput
-      id="checkin-code"
-      pInputText
-      name="code"
-      autocomplete="off"
-      class="w-full text-lg"
-      placeholder="掃描學生卡，或輸入卡號"
-      [ngModel]="code()"
-      (ngModelChange)="code.set($event)"
-      [disabled]="submitting()"
-      data-testid="checkin-code"
-    />
-    <p-button
-      type="submit"
-      label="打卡"
-      icon="pi pi-check"
-      styleClass="w-full"
-      [loading]="submitting()"
-      [disabled]="!code().trim()"
-      data-testid="checkin-submit"
-    />
-    <p class="text-center text-md text-zinc-600">沒帶卡？請找櫃台登記到班。</p>
-  </form>
-
-  @if (view(); as v) {
-    <section
-      class="order-first rounded-lg border border-zinc-200 bg-surface-card px-5 py-6"
-      aria-live="polite"
-      data-testid="checkin-result"
+  <div class="flex flex-col gap-4 [grid-area:cam]">
+    <!-- 相機（#1127）。<video> 一直在 DOM 裡：串流要接在已經存在的元素上 -->
+    <div
+      class="relative grid aspect-4/3 place-items-center overflow-hidden rounded-lg bg-zinc-900 text-white"
+      [class.hidden]="cameraState() !== 'scanning' && cameraState() !== 'starting'"
+      data-testid="checkin-camera"
     >
-      @if (v.tone === 'ok') {
-        <!-- #2701：成功是一張大圖（桌機 160／手機 120），取代圓底打勾；請假維持圖示 -->
-        <img
-          class="size-30 wide:size-40"
-          src="/illustrations/kiosk/checkin-success-256.png"
-          srcset="/illustrations/kiosk/checkin-success-512.png 2x"
-          alt=""
-          decoding="async"
-          data-testid="checkin-illustration"
-        />
-      } @else {
-        <span
-          class="grid size-12 place-items-center rounded-full bg-zinc-100 text-zinc-600"
-          aria-hidden="true"
-        >
-          <i class="pi pi-calendar-minus text-xl"></i>
-        </span>
-      }
-      <p
-        class="mt-4 text-2xl leading-tight font-bold text-zinc-900 lg:text-3xl"
-        data-testid="checkin-headline"
+      <!-- playsinline：iPad Safari 少了它會跳全螢幕播放器。前鏡頭像鏡子：只翻畫面，拿去解碼的影像不翻 -->
+      <video
+        #video
+        class="absolute inset-0 size-full object-cover"
+        [class.-scale-x-100]="facing() === 'user'"
+        playsinline
+        muted
+      ></video>
+      <!-- 取景框（設計稿 b6）：只是提示，整個畫面都會解。下緣留給提示字，不被蓋到 -->
+      <div
+        class="relative mb-12 aspect-square h-3/5 rounded-lg border-4 border-white/80"
+        aria-hidden="true"
+      ></div>
+      <p class="absolute inset-x-0 bottom-0 bg-zinc-900/70 py-3 text-center text-md">
+        {{ cameraState() === 'starting' ? '正在開啟鏡頭…' : '把 QR Code 放進框內' }}
+      </p>
+      <!-- 門口機台只放圖示（學生會亂按）；管理端寫字 -->
+      <button
+        type="button"
+        class="absolute top-3 right-3 flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md border border-white/35 bg-zinc-900/70 px-3 text-md text-white"
+        [attr.aria-label]="facing() === 'user' ? '換成後鏡頭' : '換成前鏡頭'"
+        (click)="flipCamera()"
+        data-testid="checkin-flip"
       >
-        {{ v.headline }}
-      </p>
-      <p class="mt-2 text-lg text-zinc-800" data-testid="checkin-summary">{{ v.summary }}</p>
+        <i class="pi pi-sync" aria-hidden="true"></i>
+        @if (camera() === 'manual') {
+          <span>{{ facing() === 'user' ? '換成後鏡頭' : '換成前鏡頭' }}</span>
+        }
+      </button>
+    </div>
 
-      @if (v.rows.length > 0) {
-        <ul class="mt-5 border-t border-zinc-200">
-          @for (row of v.rows; track row.sessionId) {
-            <li
-              class="grid grid-cols-[1fr_auto] items-baseline gap-x-3 border-b border-zinc-200 py-3 text-base sm:grid-cols-[6rem_1fr_auto]"
-              data-testid="checkin-session"
-            >
-              <span class="col-span-2 tabular-nums text-zinc-700 sm:col-span-1">{{
-                row.time
-              }}</span>
-              <span class="font-semibold">{{ row.className }}</span>
-              <span class="text-md font-semibold whitespace-nowrap">{{ row.label }}</span>
-            </li>
-          }
-        </ul>
-      }
-      @if (v.note; as note) {
-        <p class="mt-4 text-base leading-relaxed text-zinc-700">{{ note }}</p>
-      }
-
-      <div class="mt-6 flex flex-wrap items-center gap-3">
-        <p-button
-          label="下一位"
-          styleClass="h-11 px-6"
-          (onClick)="next()"
-          data-testid="checkin-next"
-        />
-        <span class="text-md tabular-nums text-zinc-600">{{ secondsLeft() }} 秒後回到掃描</span>
-      </div>
-    </section>
-  }
-
-  @if (failure(); as f) {
-    <section
-      class="order-first rounded-lg border border-zinc-200 bg-surface-card px-5 py-6"
-      role="alert"
-      data-testid="checkin-failure"
-    >
-      @if (f.kind === 'unreadable') {
-        <img
-          class="size-30 wide:size-40"
-          src="/illustrations/kiosk/card-unreadable-256.png"
-          srcset="/illustrations/kiosk/card-unreadable-512.png 2x"
-          alt=""
-          decoding="async"
-          data-testid="checkin-illustration"
-        />
-      } @else {
-        <span
-          class="grid size-12 place-items-center rounded-full bg-zinc-100 text-error-700"
-          aria-hidden="true"
+    @switch (cameraState()) {
+      @case ('denied') {
+        <section
+          class="rounded-lg border border-zinc-200 bg-surface-card px-5 py-5"
+          role="alert"
+          data-testid="checkin-camera-denied"
         >
-          <i class="pi pi-exclamation-triangle text-xl"></i>
-        </span>
-      }
-      <!-- 不只靠顏色：圖示＋粗體標題 -->
-      <p class="mt-4 text-lg font-semibold text-error-700" data-testid="checkin-failure-title">
-        {{ f.title }}
-      </p>
-      <p class="mt-2 text-base leading-relaxed text-zinc-700">{{ f.note }}</p>
-      <div class="mt-6 flex flex-wrap items-center gap-3">
-        @if (f.retry) {
+          <!-- 不只靠顏色：圖示＋粗體標題 -->
+          <p class="flex items-center gap-2 text-lg font-semibold text-error-700">
+            <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>鏡頭沒有開
+          </p>
+          <p class="mt-2 text-base text-zinc-700">
+            到瀏覽器的網站設定把相機改成「允許」，再按重試。
+          </p>
           <p-button
-            label="再掃一次"
-            styleClass="h-11 px-6"
-            (onClick)="retry()"
-            data-testid="checkin-retry"
+            label="重試"
+            icon="pi pi-camera"
+            styleClass="mt-4 h-11 px-6"
+            (onClick)="startCamera()"
+            data-testid="checkin-camera-retry"
           />
-        } @else {
+        </section>
+      }
+      @case ('unavailable') {
+        <p class="rounded-lg bg-zinc-100 px-4 py-3 text-base text-zinc-700" role="status">
+          這台裝置沒有可用的相機 —— 請接掃碼槍，或用下面的卡號欄。
+        </p>
+      }
+      @case ('off') {
+        @if (camera() === 'manual') {
           <p-button
-            label="下一位"
-            styleClass="h-11 px-6"
-            (onClick)="next()"
-            data-testid="checkin-next"
+            label="開啟相機"
+            icon="pi pi-camera"
+            [outlined]="true"
+            styleClass="h-11 w-full"
+            (onClick)="startCamera()"
+            data-testid="checkin-camera-open"
           />
         }
-        <span class="text-md tabular-nums text-zinc-600">{{ secondsLeft() }} 秒後回到掃描</span>
+      }
+    }
+  </div>
+
+  <!-- 剛剛到的＋大視窗 -->
+  <section class="relative min-h-88 overflow-hidden [grid-area:zone]" aria-label="剛剛到的">
+    <div [class.opacity-25]="shown()">
+      <h2 class="text-base font-semibold text-zinc-600">剛剛到的</h2>
+      @if (recent().length === 0) {
+        <p class="mt-2 text-base text-zinc-500">還沒有人刷卡。</p>
+      }
+      <ul>
+        @for (e of recent(); track e.seq) {
+          <li
+            class="grid grid-cols-[1.75rem_1fr_auto] items-center gap-x-3 border-b border-zinc-200 py-2.5"
+            data-testid="checkin-recent"
+          >
+            <span
+              class="grid size-7 place-items-center rounded-full text-sm font-bold"
+              [class]="
+                e.state === 'ok'
+                  ? 'bg-success-100 text-success-600'
+                  : e.state === 'error'
+                    ? 'bg-error-100 text-error-700'
+                    : e.state === 'muted'
+                      ? 'bg-zinc-100 text-zinc-600'
+                      : 'border-3 border-zinc-300 border-t-accent-500 motion-safe:animate-spin'
+              "
+              aria-hidden="true"
+            >
+              @switch (e.state) {
+                @case ('ok') {
+                  <i class="pi pi-check text-xs"></i>
+                }
+                @case ('error') {
+                  !
+                }
+                @case ('muted') {
+                  <i class="pi pi-minus text-xs"></i>
+                }
+              }
+            </span>
+            <span
+              class="truncate text-lg font-semibold"
+              [class.text-zinc-600]="e.state === 'pending'"
+              data-testid="checkin-recent-name"
+              >{{ e.name }}</span
+            >
+            <span class="text-md text-zinc-600 tabular-nums">{{ e.at }}</span>
+            <span
+              class="col-start-2 col-end-4 text-md text-zinc-600"
+              data-testid="checkin-recent-label"
+              >{{ e.label }}</span
+            >
+          </li>
+        }
+      </ul>
+    </div>
+
+    <!--
+      大視窗：現有對話框的樣子（白底、無框線、陰影、圓角 12），字放大給站遠的人看。
+      不搶焦點（沒有可聚焦的東西），送到了才宣告；自己消失，不用按。
+    -->
+    @for (s of shownList(); track s.seq) {
+      <div
+        class="absolute inset-2 flex flex-col items-center justify-center overflow-hidden rounded-xl bg-white px-6 pt-5 pb-7 text-center shadow-[0_12px_40px_rgb(26_22_20/22%),0_2px_6px_rgb(26_22_20/8%)] transition duration-(--motion-enter) ease-(--arrive) starting:scale-97 starting:opacity-0 motion-reduce:transition-none"
+        [class.ring-4]="s.failure?.stay"
+        [class.ring-error-700]="s.failure?.stay"
+        role="status"
+        aria-live="polite"
+        data-testid="checkin-result"
+      >
+        @if (s.popup; as p) {
+          @if (p.tone === 'ok' && !p.action) {
+            <img
+              class="size-28 md:size-40"
+              src="/illustrations/kiosk/checkin-success-256.png"
+              srcset="/illustrations/kiosk/checkin-success-512.png 2x"
+              alt=""
+              decoding="async"
+              data-testid="checkin-illustration"
+            />
+          } @else {
+            <span
+              class="grid size-16 place-items-center rounded-full text-3xl md:size-24 md:text-5xl"
+              [class]="
+                p.tone === 'ok' ? 'bg-success-100 text-success-600' : 'bg-zinc-100 text-zinc-600'
+              "
+              aria-hidden="true"
+            >
+              <i class="pi" [class]="p.tone === 'ok' ? 'pi pi-check' : 'pi pi-minus'"></i>
+            </span>
+          }
+          <p
+            class="mt-2 text-5xl leading-tight font-bold text-zinc-900 md:text-7xl"
+            data-testid="checkin-headline"
+          >
+            {{ p.name }}
+          </p>
+          <p
+            class="mt-1 text-2xl font-bold md:text-4xl"
+            [class]="p.tone === 'ok' ? 'text-success-600' : 'text-zinc-700'"
+            data-testid="checkin-title"
+          >
+            {{ p.title }}
+          </p>
+          @if (p.action) {
+            <p
+              class="mt-3 text-xl leading-snug font-bold text-zinc-900 md:text-3xl"
+              data-testid="checkin-action"
+            >
+              {{ p.action }}
+            </p>
+          }
+          @if (p.detail) {
+            <p class="mt-2 text-base text-zinc-700 md:text-xl" data-testid="checkin-summary">
+              {{ p.detail }}
+            </p>
+          }
+          @if (p.firstClass) {
+            <p class="mt-2 text-md text-zinc-600 tabular-nums md:text-lg">{{ p.firstClass }}</p>
+          }
+        } @else if (s.failure; as f) {
+          @if (f.kind === 'unreadable') {
+            <img
+              class="size-28 md:size-40"
+              src="/illustrations/kiosk/card-unreadable-256.png"
+              srcset="/illustrations/kiosk/card-unreadable-512.png 2x"
+              alt=""
+              decoding="async"
+              data-testid="checkin-failure-illustration"
+            />
+          } @else {
+            <span
+              class="grid size-16 place-items-center rounded-full bg-error-100 text-3xl font-bold text-error-700 md:size-24 md:text-5xl"
+              aria-hidden="true"
+              >!</span
+            >
+          }
+          <p
+            class="mt-3 text-2xl font-bold text-error-700 md:text-4xl"
+            data-testid="checkin-failure"
+          >
+            {{ f.title }}
+          </p>
+          @if (!f.stay) {
+            <p
+              class="mt-2 text-xl font-bold text-zinc-900 md:text-3xl"
+              data-testid="checkin-action"
+            >
+              {{ failureAction(f) }}
+            </p>
+          }
+          <p class="mt-2 text-base text-zinc-700 md:text-xl">{{ f.note }}</p>
+        }
+        @if (!s.failure?.stay) {
+          <!-- 倒數條：進場從滿跑到空；減少動態時不動 -->
+          <div class="absolute inset-x-0 bottom-0 h-1.5 bg-zinc-200" aria-hidden="true">
+            <div
+              class="h-full w-0 transition-[width] ease-linear starting:w-full motion-reduce:w-full motion-reduce:transition-none"
+              [class]="s.failure ? 'bg-error-700' : 'bg-accent-400'"
+              [style.transition-duration.ms]="seconds(s) * 1000"
+            ></div>
+          </div>
+        }
       </div>
-    </section>
+    }
+  </section>
+
+  @if (missedText()) {
+    <!-- 沒網路、伺服器錯：不佔五位、不被大視窗蓋；同一張後來刷成功自動拿掉。單邊線不加圓角 -->
+    <div
+      class="flex items-center gap-3 border-t-3 border-error-700 bg-error-100 px-4 py-3 text-base font-semibold text-error-700 [grid-area:miss]"
+      role="alert"
+      data-testid="checkin-missed"
+    >
+      <span class="flex-1">{{ missedText() }}</span>
+      <p-button
+        label="知道了"
+        severity="secondary"
+        [outlined]="true"
+        styleClass="h-11 bg-white"
+        (onClick)="clearMissed()"
+        data-testid="checkin-missed-clear"
+      />
+    </div>
   }
+
+  <form class="flex flex-col gap-2 [grid-area:form]" (ngSubmit)="submit()">
+    <label for="checkin-code" class="text-sm font-medium text-zinc-700">卡號</label>
+    <!-- 掃碼器是鍵盤輸入＋Enter：欄位一直能打、送出後清空，前一筆還在送也不鎖（連刷不漏字） -->
+    <div class="flex gap-2">
+      <input
+        #codeInput
+        id="checkin-code"
+        pInputText
+        name="code"
+        autocomplete="off"
+        [attr.inputmode]="typing() ? null : 'none'"
+        (pointerdown)="typing.set(true)"
+        class="min-h-11 w-full text-lg"
+        placeholder="掃描學生卡，或輸入卡號"
+        [ngModel]="code()"
+        (ngModelChange)="code.set($event)"
+        data-testid="checkin-code"
+      />
+      <p-button
+        type="submit"
+        label="打卡"
+        icon="pi pi-check"
+        styleClass="h-11"
+        [disabled]="!code().trim()"
+        data-testid="checkin-submit"
+      />
+    </div>
+    <p class="text-center text-md text-zinc-600">沒帶卡？請找櫃台登記到班。</p>
+  </form>
 </div>
