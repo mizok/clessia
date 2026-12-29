@@ -216,6 +216,24 @@
     </section>
   }
 
+  @if (keepNoteTitle(); as title) {
+    <section class="flex flex-col gap-1">
+      <label class="text-md font-semibold text-zinc-700" for="withdraw-keep-note"
+        >{{ title }}（必填）</label
+      >
+      <textarea
+        id="withdraw-keep-note"
+        pTextarea
+        rows="2"
+        maxlength="500"
+        class="w-full"
+        [ngModel]="keepNote()"
+        (ngModelChange)="keepNote.set($event)"
+      ></textarea>
+      <span class="text-sm text-zinc-600">家長看不到。</span>
+    </section>
+  }
+
   @if (mealRows().length > 0) {
     <section class="flex flex-col gap-1">
       <h3 class="m-0 text-md font-semibold text-zinc-700">取消這些天的餐</h3>
@@ -239,23 +257,5 @@
       另有 {{ plan().unbilledMeals.count }} 餐
       {{ money(plan().unbilledMeals.amount) }}還沒開帳，照收。
     </p>
-  }
-
-  @if (keepNoteTitle(); as title) {
-    <section class="flex flex-col gap-1">
-      <label class="text-md font-semibold text-zinc-700" for="withdraw-keep-note"
-        >{{ title }}（必填）</label
-      >
-      <textarea
-        id="withdraw-keep-note"
-        pTextarea
-        rows="2"
-        maxlength="500"
-        class="w-full"
-        [ngModel]="keepNote()"
-        (ngModelChange)="keepNote.set($event)"
-      ></textarea>
-      <span class="text-sm text-zinc-600">家長看不到。</span>
-    </section>
   }
 </div>
