@@ -10,7 +10,7 @@ import { loadLeaveStreaks } from '../lib/leave-streak';
 import { hasOtherClassSql } from '../lib/meal-other-class-sql';
 import { notifyContactBookPublished } from '../lib/notify-contact-book';
 import { notifyLeavesOnSessions } from '../lib/notify-leave';
-import { notifyScheduleChange } from '../lib/notify-schedule';
+import { notifyRosterChange, notifyScheduleChange } from '../lib/notify-schedule';
 import { payableSessions, periodSessions } from '../lib/period-sessions';
 import { PERMISSIONS } from '../lib/permissions';
 import { backfillMovedSessions } from '../lib/session-move-attendance';
@@ -22,6 +22,12 @@ import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { withdrawalSessions } from '../lib/withdraw-enrollment';
 import { canWaive, planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+// 只為了讓「通知發不出去」能發生；平常走真的那支
+vi.mock('../lib/notify-schedule', async (original) => {
+  const real = await original<typeof import('../lib/notify-schedule')>();
+  return { ...real, notifyRosterChange: vi.fn(real.notifyRosterChange) };
+});
 
 /**
  * **#3471 補課名單（`sessions.attendee_ids`）—— 每個呼叫端各守一則**，對真的本機 DB 跑。
@@ -1190,6 +1196,19 @@ run('#3471 補課名單：各呼叫端', () => {
     // 停課那堂是別班的：分校是用這班驗的，不能靠它繞過去
     expect(await codeOf({ makeupForSessionId: elsewhere })).toEqual([409, 'DIFFERENT_CLASS']);
     expect((await post({ makeupForSessionId: undefined })).status).toBe(400);
+    // 老師那個時段在別班有課
+    const teacherId = await one(
+      `insert into staff (org_id, user_id, display_name) values ($1, $2, '老師')`,
+      [ctx.orgId, ctx.userId],
+    );
+    const busy = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, teacher_id)
+       values ($1, $2, $3, '10:30', '11:30', 'scheduled', 'assigned', $4)`,
+      [ctx.orgId, dailyClass!.class_id, date, teacherId],
+    );
+    expect(await codeOf({ teacherId })).toEqual([409, 'TEACHER_CONFLICT']);
+    await q('delete from sessions where id = $1', [busy]);
+    await q('delete from staff where id = $1', [teacherId]);
     expect(await written()).toBe(0);
 
     const res = await post();
@@ -1281,7 +1300,26 @@ run('#3471 補課名單：各呼叫端', () => {
       body: { code: 'ATTENDEES_REQUIRED' },
     });
     expect(await row(extra)).toEqual({ m: null, a: null });
+    const [mine] = await q<{ id: string }>(
+      'select id from enrollments where class_id = $1 and student_id = $2',
+      [classId, hua],
+    );
+    await q(
+      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, keep_reason, decided_at)
+       values ($1, $2, $3, 'class_cancel', 0, '不補不退', now())`,
+      [ctx.orgId, mine!.id, target],
+    );
     expect((await patch(extra, body)).status).toBe(200);
+    // 之前記的「不退」拿掉了，要查得到是哪一次
+    await vi.waitFor(async () =>
+      expect(
+        await q(
+          `select resource_id as e, details->>'makeupSessionId' as m from audit_logs
+            where org_id = $1 and action = 'cancelled_unmade_keep_undo'`,
+          [ctx.orgId],
+        ),
+      ).toEqual([{ e: mine!.id, m: extra }]),
+    );
     expect(await row(extra)).toEqual({ m: target, a: [hua] });
 
     expect((await patch(extra, { makeupForSessionId: null })).status).toBe(200);
@@ -1381,6 +1419,27 @@ run('#3471 補課名單：各呼叫端', () => {
 
       const bound = await create({ startDate: before, endDate: before, sessionIds: [other] });
       expect(await patch(bound, { sessionIds: [other, makeup] })).toMatchObject(rejected);
+      await drop();
+
+      // 不擋的：原本就蓋到那堂、那堂停掉了、還沒開始上
+      const covered = await create({ startDate: past, endDate: past });
+      expect((await patch(covered, { endDate: addDaysToDateString(today, -8) })).status).toBe(200);
+      await drop();
+      const early = addDaysToDateString(today, -15);
+      const off = addDaysToDateString(today, -14);
+      await add(early, '20:00', null);
+      await q("update sessions set status = 'cancelled' where id = $1", [
+        await add(off, '20:00', [hua]),
+      ]);
+      const stopped = await create({ startDate: early, endDate: early });
+      expect((await patch(stopped, { endDate: off })).status).toBe(200);
+      await drop();
+      const soon = addDaysToDateString(today, 20);
+      const next = addDaysToDateString(today, 21);
+      await add(soon, '20:00', [hua]);
+      await add(next, '20:00', [hua]);
+      const ahead = await create({ startDate: soon, endDate: soon });
+      expect((await patch(ahead, { endDate: next })).status).toBe(200);
     } finally {
       await drop();
     }
@@ -1518,6 +1577,16 @@ run('#3471 補課名單：各呼叫端', () => {
     for (const n of off) expect(n.body).toMatch(new RegExp(`${m}/${d} 這堂補課不用來$`));
     expect(notes.filter((n) => `${n.title}${n.body}`.includes('停課'))).toEqual([]);
     expect(notes.every((n) => ['parent', 'student'].includes(n.role))).toBe(true);
+    // 通知發不出去：名單照存，要說沒發出去
+    vi.mocked(notifyRosterChange).mockRejectedValueOnce(new Error('x'));
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await put([hua, ming])).toMatchObject({
+      status: 200,
+      body: { data: { added: 1, notified: false } },
+    });
+    quiet.mockRestore();
+    expect(await checked()).toHaveLength(2);
+    await q('update sessions set attendee_ids = $2 where id = $1', [id, [ming]]);
     // 沒改到人就不再發
     expect(await put([ming])).toMatchObject({ body: { data: { added: 0, removed: 0 } } });
     expect(await seen()).toHaveLength(notes.length);

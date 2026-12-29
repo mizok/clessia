@@ -229,6 +229,11 @@ run('#3471 ② 排補課的共用寫入', () => {
         小華: [true, []],
         小明: [false, ['refunded']],
       });
+      // 收班時沒收、帳單還沒調整的：標出來、照勾
+      await w.q("update session_waivers set source = 'class_end' where enrollment_id = $1", [
+        w.enrollment.ming,
+      ]);
+      expect((await w.candidates())['小明']).toEqual([true, ['class_end_unbilled']]);
     }));
 
   it('堂數制：還有剩的照勾，用完或還沒登記的預設不勾、仍列出', () =>
@@ -474,6 +479,10 @@ run('#3471 ② 排補課的共用寫入', () => {
         });
         expect(await codeOf(designate(w, id, [w.student.ming]))).toBe('ATTENDEE_ALREADY_CAME');
         expect(await codeOf(designate(w, id, [w.student.hua]))).toBe('OK');
+        // 清的只有「不退」，退過的錢還在
+        expect(
+          await w.q('select amount from session_waivers where org_id = $1', [w.org]),
+        ).toHaveLength(2);
       }));
 
     it('還沒上的：照加補課的預設，停課後才報名的不勾', () =>
@@ -540,6 +549,19 @@ run('#3471 ② 排補課的共用寫入', () => {
         await m.mark(ming, 'absent');
         await leave(w, xin, MAKEUP);
         await leave(w, ming, MAKEUP);
+        const [people] = await makeupCandidates(w.db, {
+          orgId: w.org,
+          items: [
+            {
+              cancelledSessionId: w.cancelled,
+              date: MAKEUP,
+              startTime: '18:00',
+              endTime: '19:00',
+              sessionId: m.id,
+            },
+          ],
+        });
+        expect(people!.filter((p) => p.onLeave).map((p) => p.studentId)).toEqual([hua]);
         const made = await replace(w, m.id, [ming, xin]);
         expect([made.added, made.removed]).toEqual([[xin], [hua]]);
         expect(made.addedEnrollments).toEqual([w.enrollment.xin]);
@@ -956,7 +978,9 @@ run('#3471 ② 排補課的共用寫入', () => {
         const { sessionId } = await w.create({ attendeeIds: [hua] });
         expect(await people()).toEqual([]);
         await w.q("update sessions set status = 'cancelled' where id = $1", [sessionId]);
-        expect(await people()).toEqual([hua]);
+        // 對停掉的那堂請過假也一樣：是補課停了，不是他請假
+        await leaveOf(w, hua, MAKEUP, at(-HOUR));
+        expect(await asked(w)).toEqual([[hua, null]]);
       }));
 
     it('期中退班：上課前請假的那堂不算有上；沒請假、上課後才請的照算', () =>

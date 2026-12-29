@@ -1539,7 +1539,7 @@ async function createMakeup(
       return { error: { error: err.message, code: err.code }, status: 409 };
     }
     console.error('[sessions/create makeup]', err);
-    return { error: { error: '建立失敗', code: 'DB_ERROR' }, status: 500 };
+    return { status: 500, error: { error: '建立失敗', code: 'DB_ERROR' } };
   }
 }
 

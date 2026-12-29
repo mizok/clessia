@@ -104,6 +104,19 @@ describe('SessionMakeupDialogComponent', () => {
     expect(button.disabled).toBe(false);
   });
 
+  it('沒有學生可以排：說明原因、不能送', () => {
+    const f = create();
+    rosterSpy.mockReturnValue(of({ data: [] }));
+    const c = f.componentInstance as unknown as { select: (v: string) => void; submit: () => void };
+    c.select('c1');
+    f.detectChanges();
+    const el = f.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('這堂補課沒有學生可以排。');
+    expect(el.querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!.disabled).toBe(true);
+    c.submit();
+    expect(setSpy).not.toHaveBeenCalled();
+  });
+
   it('名單存了、通知沒發出去：請他自己告訴沒排到的', () => {
     const f = create();
     setSpy.mockReturnValue(of({ notified: false }));

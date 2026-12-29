@@ -188,7 +188,7 @@ export async function recalcLeaveAttendance(
     const covers = (startTime: string | null, endTime: string | null) =>
       leaves.some((leave) => leaveCoversSession(leave, { sessionId, date, startTime, endTime }));
     const now = covers(row['session_start'] ?? null, row['session_end'] ?? null);
-    const was = !p.added && old.sessionDate === date && covers(old.startTime, old.endTime);
+    const was = old.sessionDate === date && covers(old.startTime, old.endTime);
     if (now === was) continue;
 
     const studentId = row['student_id'] as string;
