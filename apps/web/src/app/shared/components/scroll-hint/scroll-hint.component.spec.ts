@@ -25,6 +25,9 @@ class FakeIntersectionObserver {
   imports: [ScrollHintComponent],
   template: `<div #box data-testid="box">
       <p>內容</p>
+      @if (tail(); as t) {
+        <div class="page-wrap" [style.padding-bottom]="t">頁面</div>
+      }
       @if (form()) {
         <div class="form-page"><div class="form-dialog__footer">取消 建立</div></div>
       }
@@ -34,6 +37,7 @@ class FakeIntersectionObserver {
 class Host {
   readonly paused = signal(false);
   readonly form = signal(false);
+  readonly tail = signal('');
 }
 
 describe('還能往下捲的箭頭（#3552）', () => {
@@ -60,11 +64,11 @@ describe('還能往下捲的箭頭（#3552）', () => {
     return { fixture, el, settle, see, arrow };
   }
 
-  it('記號放在捲動區最後，看的是那個捲動區；離底 24px 就算到底', async () => {
+  it('記號放在捲動區最後，看的是那個捲動區；離底 36px 就算到底', async () => {
     const { el } = await setup();
     const box = el.querySelector('[data-testid="box"]')!;
     expect(box.lastElementChild).toBe(observed);
-    expect(options).toEqual({ root: box, rootMargin: '0px 0px 24px 0px' });
+    expect(options).toEqual({ root: box, rootMargin: '0px 0px 36px 0px' });
   });
 
   it('還沒量到之前不出現；最後那格沒露出來才出現，捲到底、內容變短就消失，變長又出現', async () => {
@@ -96,6 +100,74 @@ describe('還能往下捲的箭頭（#3552）', () => {
     fixture.destroy();
     expect(disconnect).toHaveBeenCalled();
     expect(mark.isConnected).toBe(false);
+  });
+
+  // #3584：頁尾留白不算「還有內容」，不然最後一顆按鈕全露出了箭頭還壓在上面
+  describe('扣掉頁尾留白', () => {
+    async function withTail(tail: string) {
+      const ctx = await setup();
+      const host = ctx.fixture.componentInstance;
+      host.tail.set(tail);
+      await ctx.settle();
+      const shift = () => (observed as HTMLElement).style.getPropertyValue('--scroll-hint-tail');
+      return { ...ctx, host, shift };
+    }
+
+    it('還能往下捲時，記號往上移 page-wrap 算出來的下方留白', async () => {
+      const { see, shift, arrow } = await withTail('48px');
+      expect(shift()).toBe('');
+      await see(false);
+      expect(shift()).toBe('48px');
+      expect(arrow()).not.toBeNull();
+      // 移上去之後看得到了：剩下的只是留白
+      await see(true);
+      expect(arrow()).toBeNull();
+      expect(shift()).toBe('48px');
+    });
+
+    it('換頁（暫停）就歸零，停穩後用新頁的留白', async () => {
+      const { see, shift, host, settle } = await withTail('48px');
+      await see(false);
+      host.paused.set(true);
+      await settle();
+      expect(shift()).toBe('');
+      host.tail.set('112px');
+      await settle();
+      host.paused.set(false);
+      await settle();
+      expect(shift()).toBe('112px');
+    });
+
+    it('暫停中（換頁、等資料捲回原位）不量也不出現，恢復後才量', async () => {
+      const { see, shift, host, settle, arrow } = await withTail('48px');
+      host.paused.set(true);
+      await settle();
+      await see(true);
+      await see(false);
+      expect(shift()).toBe('');
+      expect(arrow()).toBeNull();
+      host.paused.set(false);
+      await settle();
+      expect(shift()).toBe('48px');
+      expect(arrow()).not.toBeNull();
+    });
+
+    it('沒有 page-wrap、page-wrap 下面還有內容、手機整頁表單：不移', async () => {
+      const none = await withTail('');
+      await none.see(false);
+      expect(none.shift()).toBe('0px');
+
+      const more = await withTail('48px');
+      vi.spyOn(observed!, 'getBoundingClientRect').mockReturnValue({ top: 300 } as DOMRect);
+      await more.see(false);
+      expect(more.shift()).toBe('0px');
+
+      const form = await withTail('48px');
+      form.host.form.set(true);
+      await form.settle();
+      await form.see(false);
+      expect(form.shift()).toBe('0px');
+    });
   });
 
   describe('手機整頁表單的底部列', () => {
