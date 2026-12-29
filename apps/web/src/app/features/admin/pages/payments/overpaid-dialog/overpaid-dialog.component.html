@@ -1,0 +1,92 @@
+<!-- 共用殼（#2290）：✕＝關閉（回報有沒有動過） -->
+<app-dialog-frame title="多繳待退" (closed)="close()">
+  @if (loading()) {
+    <div class="px-4 py-8 text-center text-sm text-zinc-500">
+      <p-progressSpinner strokeWidth="4" />
+    </div>
+  } @else if (failed()) {
+    <app-load-failed compact description="沒有讀到多繳的帳單，可能是連線問題" (retry)="load()" />
+  } @else if (rows().length === 0) {
+    <p class="px-4 py-8 text-center text-sm text-zinc-500">沒有多繳要退的帳單。</p>
+  } @else {
+    <p class="m-0 text-sm text-zinc-600">
+      家長繳的比應繳多。退給家長，或決定不退並寫原因，就會從這裡拿掉。不退的錢留在這張帳單上。
+    </p>
+    @if (error()) {
+      <p class="m-0 text-sm text-red-700" role="alert" data-testid="overpaid-error">
+        還沒記下來：{{ error() }}
+      </p>
+    }
+    <div class="flex max-h-90 flex-col overflow-y-auto rounded-md border border-zinc-200">
+      @for (row of rows(); track row.invoiceId) {
+        <div
+          class="flex flex-col gap-2 px-3 py-2 not-first:border-t not-first:border-zinc-100"
+          [attr.data-invoice]="row.invoiceId"
+        >
+          <div class="flex min-h-11 flex-wrap items-center gap-3">
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="text-sm font-medium text-zinc-800">{{ row.studentName }}</span>
+              <span class="text-xxs text-zinc-500"
+                >{{ row.classNames.join('、') || '沒有班級' }}
+                @if (row.invoiceNo) {
+                  · {{ row.invoiceNo }}
+                }
+              </span>
+            </span>
+            <span class="text-sm text-zinc-700 tabular-nums">可退 {{ money(row.overpaid) }}</span>
+            <p-button
+              label="退費"
+              size="small"
+              [text]="true"
+              [disabled]="saving()"
+              (onClick)="refund(row)"
+            />
+            <p-button
+              label="決定不退"
+              size="small"
+              [text]="true"
+              severity="secondary"
+              [disabled]="saving()"
+              (onClick)="startKeep(row)"
+            />
+          </div>
+          @if (keeping() === row.invoiceId) {
+            <div class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3" data-testid="keep-confirm">
+              <label class="text-sm text-zinc-700" [for]="'keep-note-' + row.invoiceId"
+                >為什麼不退（必填，家長看不到）</label
+              >
+              <input
+                type="text"
+                maxlength="200"
+                class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900"
+                [id]="'keep-note-' + row.invoiceId"
+                placeholder="例：家長說不用退"
+                [ngModel]="note()"
+                (ngModelChange)="note.set($event)"
+              />
+              <div class="flex gap-2">
+                <p-button
+                  label="確定不退"
+                  size="small"
+                  [disabled]="!note().trim() || saving()"
+                  [loading]="saving()"
+                  (onClick)="confirmKeep(row)"
+                />
+                <p-button
+                  label="返回"
+                  size="small"
+                  [text]="true"
+                  severity="secondary"
+                  (onClick)="keeping.set(null)"
+                />
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
+  <ng-container dialogFoot>
+    <p-button label="關閉" [text]="true" severity="secondary" (onClick)="close()" />
+  </ng-container>
+</app-dialog-frame>
