@@ -329,6 +329,47 @@ run('班結束後要處理的名單（#3404）', () => {
       });
     });
 
+    it('班延到 1/5、上到原本結束日、都繳清：開課那期也收了，多收的 12 月要問；沒多收的不問', async () => {
+      const { klass } = await january('延期多收', { end: '2026-02-27' });
+      await session(klass, '2026-02-04');
+      await q("update classes set start_date = '2026-01-05' where id = $1", [klass]);
+      const paid = async (...months: string[]) => {
+        const kid = await enroll(klass);
+        for (const m of months) await bill(kid, { months: [m], paid: 3000 });
+        return kid;
+      };
+      const twice = await paid('2025-12-01', '2026-01-01');
+      const early = await paid('2025-11-01', '2025-12-01');
+      // 1 月沒另外開：12 月那筆抵 1 月
+      await paid('2025-12-01', '2026-02-01');
+      await paid('2025-12-01');
+      await endFinishedClasses(pool!, '2026-02-28', [ctx.orgId]);
+      const rows = await list(klass, '2026-02-28');
+      expect(rows.map((r) => r.enrollmentId).sort()).toEqual([twice.id, early.id].sort());
+      expect(rows.find((r) => r.enrollmentId === twice.id)).toMatchObject({
+        needsDecision: true,
+        invoices: [{ months: ['2025-12-01'], uncounted: true }],
+      });
+    });
+
+    // 取自 reviewer3 的二讀探針
+    it.each(['cancelled', 'scheduled'])(
+      '班延到 1/5、12 月那期還留著一堂（%s）、提早收：12 月的學費要問，停課清單不列',
+      async (status) => {
+        const { klass } = await january(`延期留一堂 ${status}`);
+        await session(klass, '2025-12-31', status);
+        await q("update classes set start_date = '2026-01-05' where id = $1", [klass]);
+        const kid = await enroll(klass);
+        await bill(kid, { months: ['2025-12-01'], paid: 3000 });
+        await endClass(klass);
+        expect(await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] })).toEqual([]);
+        expect(await row(klass, kid)).toMatchObject({
+          needsDecision: true,
+          invoices: [{ uncounted: true }],
+        });
+      },
+    );
+
     it('原本就排到 1/25 結束的班：提早收只列到 1/21；上到 1/25 的不會寫成數不出幾堂', async () => {
       const upTo25 = async (name: string) => {
         const klass = await newClass(name, '2026-01-25');
@@ -354,9 +395,12 @@ run('班結束後要處理的名單（#3404）', () => {
       const { klass } = await january('處理過');
       const done = await enroll(klass);
       const left = await enroll(klass, { status: 'withdrawal', to: '2026-01-10' });
+      // 已辦退班、最後一天還沒到就收班：這種才有收班快照
+      const leaving = await enroll(klass, { status: 'withdrawal', to: '2026-01-26' });
       await bill(done, { paid: 3000 });
       // 沒繳的才分得出來：不擋退班的話會列成只差繳費
       await bill(left);
+      await bill(leaving);
       await endClass(klass);
       await q('update enrollment_end_snapshots set settled_at = now() where enrollment_id = $1', [
         done.id,
@@ -568,11 +612,15 @@ run('班結束後要處理的名單（#3404）', () => {
         {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sessionIds: [ids.get('2026-01-19')] }),
+          body: JSON.stringify({ sessionIds: [ids.get('2026-01-19')], dryRun: false }),
         },
         env,
       );
-      expect(await res.json()).toMatchObject({ updated: 1 });
+      expect(res.status).toBe(200);
+      // 看資料庫，不看 updated：這支預設只試跑，試跑也回 1
+      expect(await q('select status from sessions where id = $1', [ids.get('2026-01-19')])).toEqual(
+        [{ status: 'scheduled' }],
+      );
       expect(await missed(klass, before)).toEqual(GONE);
       expect(await row(klass, after)).toBeUndefined();
     });

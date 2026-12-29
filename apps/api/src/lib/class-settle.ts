@@ -108,11 +108,14 @@ interface Candidate {
 /**
  * 可能要處理的人。上完也繳清的 `settled_at` 永遠是空的，先在這裡篩掉，不然每次都重算所有結束過的班。
  * 提早收、或結束日後來改過（重開）的班不能看帳單是哪個月就篩掉：1 月的課可能調到 2 月才被取消。
+ * 學費還掛在開課前那期的也要進來看（#3529）。
  */
 async function candidates(
   db: Queryable,
   input: { orgId: string; classId?: string | null; today: string },
+  days: ReadonlyMap<string, ClassDays>,
 ): Promise<Candidate[]> {
+  const opening = [...days].flatMap(([id, d]) => (d.opensOn ? [[id, d.opensOn] as const] : []));
   const { rows } = await db.query(
     `select e.id, e.student_id, st.name as student_name, e.class_id, c.name as class_name, c.course_id,
             c.campus_id, e.status::text as status, x.status::text as was, e.effective_to::text as end_date,
@@ -141,16 +144,26 @@ async function candidates(
             or exists (
               select 1 from public.invoice_items ii
                 join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
+                left join public.billing_periods bp on bp.id = ii.billing_period_id
                where ii.enrollment_id = e.id and ii.type in ('tuition', 'session_pack')
                  and (ii.type = 'tuition'
                         and (r.class_end_date_before is distinct from r.end_date
-                             or c.end_date is distinct from e.effective_to)
+                             or c.end_date is distinct from e.effective_to
+                             or exists (select 1 from unnest($4::uuid[], $5::date[]) as o(class_id, opens_on)
+                                         where o.class_id = c.id and o.opens_on > coalesce(
+                                           (ii.period_month + interval '1 month - 1 day')::date, bp.end_date)))
                       or (select coalesce(sum(t.amount), 0) from public.invoice_items t
                            where t.invoice_id = i.id)
                          > (select coalesce(sum(case when p.kind = 'refund' then -p.amount else p.amount end), 0)
                               from public.payment_records p where p.invoice_id = i.id))))))
       order by e.effective_to, c.name, c.id, st.name, e.id`,
-    [input.orgId, input.classId ?? null, input.today],
+    [
+      input.orgId,
+      input.classId ?? null,
+      input.today,
+      opening.map(([id]) => id),
+      opening.map(([, day]) => day),
+    ],
   );
   return rows as Candidate[];
 }
@@ -171,8 +184,6 @@ function missedOf(
 ): {
   readonly missed: PeriodSession[];
   readonly taken: PeriodSession[];
-  /** 這筆收了幾堂 */
-  readonly charged: number;
 } {
   const original = new Map(sessions.map((s) => [s.sessionId, s]));
   const charged = payableSessions(
@@ -198,9 +209,8 @@ function missedOf(
     early && s.state !== 'cancelled' && dayOf(s) > end && s.originalDate <= cover.range.end;
   const gone = charged.map((s, i) => !now[i]!.payable || revived(s));
   const missed = charged.filter((_, i) => gone[i]);
-  // 要付又停課的在停課清單，不是上到
-  const taken = charged.filter((s, i) => !gone[i] && s.state !== 'cancelled');
-  return { missed, taken, charged: charged.length };
+  const taken = charged.filter((_, i) => !gone[i]);
+  return { missed, taken };
 }
 
 /** 決定過的堂：有不收紀錄、又不是「還沒決定的 0 元列」 */
@@ -303,6 +313,17 @@ async function settleInvoices(
     (heads as Array<{ id: string; campus_id: string; waived: number }>).map((h) => [h.id, h]),
   );
   const decided = await decidedSessions(db, orgId, enrollmentId);
+  const periods = [...byInvoice.values()].flat().flatMap((i) => {
+    const mine = i.type === 'tuition' && i.enrollment_id === enrollmentId && !i.written;
+    const cover = mine ? itemCover(enrollment, i, cls?.start ?? null) : null;
+    return cover ? [cover.period] : [];
+  });
+  const starts = [cls?.opensOn ?? '', enrollment.billable_from].sort().at(-1)!;
+  // 開課前的那幾筆，頂多一筆抵得到開課那期；開課那期自己也收了，就一筆都抵不到
+  const overbilled =
+    periods.filter((p) => notOpenYet(cls, p)).length +
+      Number(periods.some((p) => p.start <= starts && starts <= p.end)) >
+    1;
   const seen = new Set<string>();
   const out: ClassSettleInvoice[] = [];
   for (const [id, items] of byInvoice) {
@@ -336,8 +357,9 @@ async function settleInvoices(
       // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）
       const fresh = (list: readonly PeriodSession[]) =>
         list.filter((s) => !decided.has(s.sessionId) && !seen.has(s.sessionId));
-      // 班延期、學費還掛在開課前那期（#3529）：那期一堂都沒有。上到原本結束日的，繳一期也上了一期，不問
-      if (cutShort && found.charged === 0 && notOpenYet(cls, cover.period)) uncounted = true;
+      // 班延期、學費還掛在開課前那期（#3529）：那期沒有人上過（有出席的話開課日會往前算），留著幾堂都要問。
+      // 上到原本結束日的，繳一期也上了一期就不問；開課那期另外又收了一筆的是多收，要問（計畫席 12-30）
+      if (notOpenYet(cls, cover.period) && (cutShort || overbilled)) uncounted = true;
       const gone = fresh(found.missed);
       const paused =
         row.was === 'suspended'
@@ -394,10 +416,20 @@ export async function classSettleList(
   },
 ): Promise<ClassSettleRow[]> {
   const { orgId, today, campusIds } = input;
-  const found = await candidates(db, input);
+  const { rows: ended } = await db.query(
+    `select distinct e.class_id from public.enrollment_end_snapshots x
+       join public.enrollments e on e.id = x.enrollment_id
+      where x.org_id = $1::uuid and x.settled_at is null and e.effective_to < $2::date
+        and ($3::uuid is null or e.class_id = $3::uuid)`,
+    [orgId, today, input.classId ?? null],
+  );
+  const days = await classDays(db, {
+    orgId,
+    classIds: (ended as Array<{ class_id: string }>).map((r) => r.class_id),
+  });
+  const found = await candidates(db, input, days);
   // 還沒過他的結束日、或已經處理過的，只看餐
   const open = found.filter((r) => !r.settled && r.end_date < today);
-  const days = await classDays(db, { orgId, classIds: [...new Set(open.map((r) => r.class_id))] });
   const packs = await packsLeft(db, { orgId, enrollmentIds: open.map((r) => r.id), today });
   const inScope = (campusId: string) => campusIds === null || campusIds.includes(campusId);
   const out: ClassSettleRow[] = [];
