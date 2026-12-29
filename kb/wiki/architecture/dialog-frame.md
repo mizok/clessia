@@ -3,7 +3,7 @@ title: 對話框與貼底面板的共用規則（app-dialog-frame）
 summary: 全站對話框收斂成共用殼 app-dialog-frame（h2＋關閉、不放副標、內距、sticky 底部、手機貼底抽屜的底部留白）；寬三種 --dlg-w-sm/md/lg、左右內距 --dlg-pad-x（24／手機 16）、貼底底部留白 --sheet-foot-gap＋safe-area 只墊一次；進退場時長走 --motion-* token，減少動態時只淡入淡出。手機操作量分級（L1～L4：選填收合、抽屜內分步 app-dialog-steps、整頁），送出鈕一律在 sticky 底部列。#2290 第 3 步分批遷移中。
 category: architecture
 status: developing
-updated: 2026-12-25
+updated: 2026-12-27
 tags: [architecture, dialog, a6, motion, accessibility]
 ---
 
@@ -81,6 +81,8 @@ tags: [architecture, dialog, a6, motion, accessibility]
 - 換步後焦點移到新一步的第一個欄位；上一步回來保留已填的值
 - Esc／✕ 照舊關整個對話框（不是上一步）
 - 編輯、或有預帶的步驟（例：預帶學生），從下一步開始，沒有「上一步」回到預帶那步
+
+**送出被擋時捲到第一個錯的欄位**（#3566）：送出鈕固定在底部，出錯的欄位常在畫面外，只寫原因不夠。表單在送出被擋時呼叫 `focusFirstError`（`shared/utils/focus-first-error.util.ts`），它捲到第一個 `aria-invalid="true"` 的欄位並放進游標；標記在外框上的表單（公開報名表）給自己的選擇器。欄位要做的：有錯時掛 `aria-invalid` 與指向錯誤訊息的 `aria-describedby`；`app-select-field` 給 `invalid`／`errorId`，直接用 `p-select` 的放 `pt.label`（裡面那層才拿得到游標）。**按了送出才標**，不在還在填的時候標紅。目前用的：學生、開課班、公開報名表。
 
 **L4 整頁怎麼寫**（#2396 issuecomment-6764246224，開課班 gate 過；學生表單沿用）：
 

@@ -443,7 +443,7 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.close).toHaveBeenCalledWith({ id: 'inv-1' });
   });
 
-  it('退班時的決定（#3477）：少收、列不出堂的寫少收多少、按補收填原因整筆補回；照收的只寫一句、不能撤也不寫 0 元', async () => {
+  it('退班時的決定（#3477、#3578 第 8 點）：列不出堂的寫「帳單減了」、按補收整筆加回；列得出堂的叫他到上面的堂補收、加回了寫已加回，都沒有鈕；照收的只寫一句、不寫 0 元', async () => {
     const decision = {
       reason: 'withdrawal_settle' as const,
       amount: 0,
@@ -460,17 +460,28 @@ describe('RefundDialogComponent（#3434）', () => {
           {
             ...decision,
             id: 'w1',
-            block: '退班時決定的，要收回請按補收',
+            block: '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
             rechargeable: 1000,
           },
           { ...decision, id: 'w2', block: '退班時決定照收', rechargeable: null },
+          {
+            ...decision,
+            id: 'w3',
+            block: '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
+            rechargeable: null,
+          },
+          { ...decision, id: 'w4', block: '已加回帳單', rechargeable: null },
         ],
       }),
     );
     const list = m.el.querySelector('[data-testid="refund-actions"]')!;
     expect(list.textContent).toContain('退班時的決定');
-    expect(list.textContent).toContain('少收 1,000 元');
+    expect(list.textContent).toContain('帳單減了 1,000 元');
     expect(list.textContent).toContain('退班時決定照收');
+    expect(list.textContent).toContain('要加回，請在上面的堂按〔補收〕');
+    expect(list.textContent).toContain('已加回帳單');
+    // 不寫少收或退錢：只記了帳單減多少，推不準當時是少收還是退（討論席 12-27）
+    expect(list.textContent).not.toContain('少收');
     // 退班時的決定金額是 0，不寫「0 元」
     expect(list.textContent).not.toMatch(/(^|[^\d,])0 元/);
     expect([...list.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
@@ -478,7 +489,7 @@ describe('RefundDialogComponent（#3434）', () => {
     ]);
     m.button('補收')!.click();
     await m.settle();
-    expect(m.el.textContent).toContain('補收退班時少收的：帳單加回 1,000 元。');
+    expect(m.el.textContent).toContain('把退班時減掉的 1,000 元加回帳單。');
     expect(m.button('確定補收')!.disabled).toBe(true);
     await m.fill('[data-testid="recharge-action-confirm"] input', '算錯了');
     m.button('確定補收')!.click();
@@ -554,6 +565,45 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.service.revokeRefund).toHaveBeenCalledWith('inv-1', 'a9', {
       moneyReturned: true,
       note: '選錯了',
+    });
+  });
+
+  it('決定不退多繳的（#3477 PR2）：列「決定不退多繳的 500 元」，撤回不問錢給了沒、寫原因就撤（回到待退清單）', async () => {
+    const m = await mount(
+      options({
+        actions: [
+          {
+            id: 'k1',
+            reason: 'keep_overpaid',
+            amount: 500,
+            createdAt: '2026-12-27T03:00:00Z',
+            revokedAt: null,
+            block: null,
+            moneyOnVoided: false,
+            receiptNo: null,
+            paymentId: null,
+            rechargeable: null,
+          },
+        ],
+      }),
+    );
+    const list = m.el.querySelector('[data-testid="refund-actions"]')!;
+    expect(list.textContent!.replace(/\s+/g, '')).toContain('決定不退多繳的500元');
+    m.button('撤回')!.click();
+    await m.settle();
+    expect(m.radios('錢退給家長了嗎')).toEqual([]);
+    expect(m.el.querySelector('[data-testid="revoke-keep-hint"]')?.textContent?.trim()).toBe(
+      '撤回後這張回到待退清單，要再決定退或不退。',
+    );
+    expect(m.button('確定撤回')!.disabled).toBe(true);
+    const why = m.el.querySelector<HTMLInputElement>('[aria-label="撤回的原因"]')!;
+    why.value = '家長改口要退';
+    why.dispatchEvent(new Event('input'));
+    await m.settle();
+    m.button('確定撤回')!.click();
+    expect(m.service.revokeRefund).toHaveBeenCalledWith('inv-1', 'k1', {
+      moneyReturned: false,
+      note: '家長改口要退',
     });
   });
 

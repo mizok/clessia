@@ -22,6 +22,8 @@ import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switch
 import {
   RENEWAL_KIND_LABELS,
   RenewalRequestDialogComponent,
+  courseLabel,
+  pausedNote,
 } from './renewal-request-dialog.component';
 
 /**
@@ -170,6 +172,9 @@ export class RenewalComponent {
       .map((s) => `每週${WEEKDAY[s.weekday] ?? ''} ${s.startTime}–${s.endTime}`)
       .join('、');
   }
+
+  protected readonly courseLabel = courseLabel;
+  protected readonly pausedNote = pausedNote;
 
   protected meta(item: ParentRenewalItem): string {
     const teachers = item.teacherNames.length ? `${item.teacherNames.join('、')} 老師` : '';

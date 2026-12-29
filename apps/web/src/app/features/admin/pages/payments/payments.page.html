@@ -313,6 +313,18 @@
       家長回報 <strong [appValueArrive]="reportedShown()">{{ reportedShown() }}</strong> 筆待確認
     </app-todo-banner>
   </div>
+  <!-- #3477 PR2 待退清單：數字＝點開看到的筆數（同一支 overpaidQueue） -->
+  <div appHeightFollow appHeightFollowGrow>
+    <app-todo-banner
+      class="block has-[.todo-banner]:pt-4"
+      data-testid="overpaid-banner"
+      icon="pi-replay"
+      [count]="overpaidShown()"
+      (action)="openOverpaid()"
+    >
+      <strong [appValueArrive]="overpaidShown()">{{ overpaidShown() }}</strong> 張多繳待退
+    </app-todo-banner>
+  </div>
 
   <app-reload-veil [loading]="loading()">
     <app-skeleton reloadSkeleton label="帳單載入中" chapter [lines]="1" [count]="6" />
