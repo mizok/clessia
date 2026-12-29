@@ -4,6 +4,7 @@
     <div class="flex flex-col gap-2">
       <label class="text-sm font-medium text-zinc-600" for="invoice-form-student">學生 *</label>
       <app-student-autocomplete
+        class="[&_input]:h-11"
         inputId="invoice-form-student"
         [value]="student()"
         (valueChange)="student.set($event)"
