@@ -430,8 +430,8 @@ export const openedInPeriod = (periodId: string) =>
   `original_billing_period_id.eq.${periodId},and(original_billing_period_id.is.null,billing_period_id.eq.${periodId})`;
 
 /**
- * 這期開帳時不會再開的在讀期繳報名，回各自的分校（一位一筆）：已經有這期學費的（含改期過來的），
- * 跟班在這期還沒開課的。「還沒開單」提醒從待開人數扣掉，不然全班改期之後提醒關不掉（反方席 12-27）。
+ * 這期開帳時不會再開的在讀期繳報名，回各自的分校（一位一筆）：已經有這期學費的（含改期過來的）、
+ * 班在這期還沒開課的、按堂折算這期一堂都不用付的（月底才報名，第一張開在下一期，#3531；免收生照開 0 元，不扣）。「還沒開單」提醒從待開人數扣掉，不然全班改期之後提醒關不掉（反方席 12-27）。
  */
 export async function settledForPeriod(
   db: Queryable,
@@ -439,21 +439,58 @@ export async function settledForPeriod(
   period: { id: string; calendarId: string; start: string; end: string },
 ): Promise<string[]> {
   const { rows } = await db.query(
-    `select e.class_id, c.campus_id,
+    `select e.class_id, c.campus_id, o.proration_basis = 'sessions' as by_session,
+            e.agreed_amount is not distinct from 0 as free, e.billable_from::text as billable_from,
+            e.effective_to::text as effective_to, e.last_day_until::text as last_day_until,
+            e.created_at, c.end_date::text as class_end,
             exists (select 1 from public.invoice_items ii
                       join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
                      where ii.enrollment_id = e.id and ii.type = 'tuition'
                        and ii.billing_period_id = $2::uuid) as billed
        from public.enrollments e
+       join public.organizations o on o.id = e.org_id
        join public.classes c on c.id = e.class_id
        join public.fee_templates ft on ft.id = e.fee_template_id and ft.calendar_id = $3::uuid
       where e.org_id = $1::uuid and e.status = 'active' and e.billing_mode = 'period'
         and e.billable_from <= $5::date and (e.effective_to is null or e.effective_to >= $4::date)`,
     [orgId, period.id, period.calendarId, period.start, period.end],
   );
-  const all = rows as Array<{ class_id: string; campus_id: string; billed: boolean }>;
+  const all = rows as Array<{
+    class_id: string;
+    campus_id: string;
+    by_session: boolean;
+    free: boolean;
+    billable_from: string;
+    effective_to: string | null;
+    last_day_until: string | null;
+    created_at: Date;
+    class_end: string | null;
+    billed: boolean;
+  }>;
   const days = await classDays(db, { orgId, classIds: [...new Set(all.map((r) => r.class_id))] });
-  return all
-    .filter((r) => r.billed || notOpenYet(days.get(r.class_id) ?? null, period))
-    .map((r) => r.campus_id);
+  const settled = (r: (typeof all)[number]) =>
+    r.billed || notOpenYet(days.get(r.class_id) ?? null, period);
+  const open = all.filter((r) => r.by_session && !r.free && !settled(r));
+  const sessions = await billableSessions(db, {
+    orgId,
+    classIds: [...new Set(open.map((r) => r.class_id))],
+    period,
+  });
+  const noneToPay = new Set(
+    open.filter((r) => {
+      const counts = billableCounts(
+        sessions.get(r.class_id),
+        {
+          effectiveFrom: r.billable_from,
+          effectiveTo: r.effective_to,
+          lastDayUntil: r.last_day_until,
+          createdAt: r.created_at.toISOString(),
+          classEndDate: r.class_end,
+        },
+        period,
+      );
+      return counts.total > 0 && counts.payable === 0;
+    }),
+  );
+  return all.filter((r) => settled(r) || noneToPay.has(r)).map((r) => r.campus_id);
 }

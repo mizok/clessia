@@ -18,7 +18,10 @@ import {
   noBillingPeriodMessage,
   endsTooEarly,
   priceFirstItem,
+  zeroAmountMessage,
   type NoBillingPeriod,
+  type NoLessonsLeft,
+  type ZeroAmount,
 } from '../lib/enrollment-first-invoice';
 import { hasPermission } from '../lib/permissions';
 import { afterActivated } from '../lib/after-activated';
@@ -494,7 +497,7 @@ export function noBillingPeriodError(c: Context<AppEnv>, r: NoBillingPeriod) {
 export function batchPlanError(
   c: Context<AppEnv>,
   outcome:
-    NoBillingPeriod | { readonly status: 'invalid-fee-template' | 'zero-amount-note-required' },
+    NoBillingPeriod | ZeroAmount | NoLessonsLeft | { readonly status: 'invalid-fee-template' },
 ) {
   switch (outcome.status) {
     case 'invalid-fee-template':
@@ -504,11 +507,17 @@ export function batchPlanError(
       );
     case 'no-billing-period':
       return noBillingPeriodError(c, outcome);
+    case 'no-lessons-left':
+      return c.json({ error: outcome.message, code: 'NO_LESSONS_LEFT' }, 400);
     case 'zero-amount-note-required':
       // 0 元要寫原因，批次沒有原因欄（個別議價事後走帳單調整）
       return c.json(
         {
-          error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
+          error: zeroAmountMessage(
+            outcome,
+            '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
+            '要逐筆報名寫原因',
+          ),
           code: 'ZERO_AMOUNT_NOTE_REQUIRED',
         },
         400,
@@ -938,6 +947,8 @@ app.openapi(
         );
       case 'ends-too-early':
         return c.json({ error: r.message, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
+      case 'no-lessons-left':
+        return c.json({ error: r.message, code: 'NO_LESSONS_LEFT' }, 400);
       case 'already-enrolled':
         return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
@@ -958,7 +969,10 @@ app.openapi(
         );
       case 'zero-amount-note-required':
         return c.json(
-          { error: '0 元要寫原因（為什麼不收）', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+          {
+            error: zeroAmountMessage(r, '0 元要寫原因（為什麼不收）', '要寫原因（為什麼不收）'),
+            code: 'ZERO_AMOUNT_NOTE_REQUIRED',
+          },
           400,
         );
       case 'finance-required':
@@ -2226,6 +2240,8 @@ const ProrationPreviewResultSchema = z
     periodLabel: z.string(),
     /** 報名比開課早時的開課日；其餘 null */
     opensOn: z.string().nullable(),
+    /** 報名那期已經沒有他要付的課、算在下一堂課那期（#3531）：那堂哪天上；其餘 null */
+    nextLessonOn: z.string().nullable(),
   })
   .openapi('ProrationPreviewResult');
 
@@ -2243,7 +2259,8 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日',
+        description:
+          '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日；NO_LESSONS_LEFT：班結束或生效迄以前都沒有課',
       },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -2269,9 +2286,12 @@ app.openapi(
     if (tooEarly) return c.json({ error: tooEarly, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
     const priced = await priceFirstItem(pool, input);
     if (priced.status !== 'ok') return batchPlanError(c, priced);
-    const { fullAmount, amount, note, opensOn } = priced;
+    if (priced.noLessons?.never) {
+      return batchPlanError(c, { status: 'no-lessons-left', message: priced.noLessons.text });
+    }
+    const { fullAmount, amount, note, opensOn, nextLessonOn } = priced;
     return c.json(
-      { fullAmount, amount, note, opensOn, periodLabel: priced.periodLabel ?? '' },
+      { fullAmount, amount, note, opensOn, nextLessonOn, periodLabel: priced.periodLabel ?? '' },
       200,
     );
   },
@@ -2406,6 +2426,7 @@ app.openapi(
       case 'invalid-fee-template':
       case 'no-billing-period':
       case 'zero-amount-note-required':
+      case 'no-lessons-left':
         return batchPlanError(c, outcome);
     }
 
@@ -2781,6 +2802,7 @@ app.openapi(
       case 'invalid-fee-template':
       case 'no-billing-period':
       case 'zero-amount-note-required':
+      case 'no-lessons-left':
         return batchPlanError(c, outcome);
     }
     // 跟 plan 之間有人搶先報進來的，ON CONFLICT 跳過 —— 算進 skipped

@@ -1817,6 +1817,7 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
       409,
       'NO_BILLING_PERIOD',
     ],
+    [{ status: 'no-lessons-left', message: '沒有課了' }, 400, 'NO_LESSONS_LEFT'],
   ])('報名試跑不成（%o）→ %i，在建任何帳號之前、試跑整個回滾', async (outcome, code, errCode) => {
     enrollState.outcome = outcome;
     const { status, body, writes } = await importOne(['campus-1']);

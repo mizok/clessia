@@ -69,8 +69,10 @@ export interface NoBillingPeriod {
   readonly status: 'no-billing-period';
   /** 要被包含的那天 */
   readonly day: string;
-  /** 為什麼是那天：報名比開課早，或這期已經沒課；null＝就是報名那天 */
-  readonly because: { readonly opensOn: string } | { readonly nextLessonOn: string } | null;
+  /** 那天是開課日（報名比開課早） */
+  readonly beforeOpening: boolean;
+  /** 報名那期已經沒課，算在下一堂課那期（#3531）：那堂哪天上 */
+  readonly nextLessonOn?: string;
   readonly calendarName: string | null;
 }
 
@@ -93,6 +95,10 @@ export async function endsTooEarly(
     : null;
 }
 
+/** 0 元沒寫原因。往後一期都沒課的說查過哪段（#3531），其餘由入口自己說 */
+export const zeroAmountMessage = (r: ZeroAmount, otherwise: string, then: string): string =>
+  r.noLessons ? `${r.noLessons}，算出來是 0 元，${then}` : otherwise;
+
 /** 說得出哪個期制要建包含哪天的期。`then`＝建好之後要做什麼 */
 export function noBillingPeriodMessage(
   r: NoBillingPeriod,
@@ -101,11 +107,11 @@ export function noBillingPeriodMessage(
 ): string {
   const day = monthDay(r.day);
   const calendar = r.calendarName ? `「${r.calendarName}」` : '這個方案的期制';
-  const because = !r.because
-    ? ''
-    : 'opensOn' in r.because
-      ? `這班 ${monthDay(r.because.opensOn)} 開課，`
-      : `下一堂課在 ${monthDay(r.because.nextLessonOn)}，`;
+  const because = r.nextLessonOn
+    ? `下一堂課在 ${monthDay(r.nextLessonOn)}，`
+    : r.beforeOpening
+      ? `這班 ${day} 開課，`
+      : '';
   return `${because}${calendar}還沒有包含 ${day} 的收費期間。${
     canOpenPeriods ? '請先建立' : '請有財務管理權限的人先建立'
   }，${then}`;
@@ -113,7 +119,8 @@ export function noBillingPeriodMessage(
 
 export interface ZeroAmount {
   readonly status: 'zero-amount-note-required';
-  readonly noLessons: string | null;
+  /** 往後一期都沒有課才算到 0：查過的範圍，給人看 */
+  readonly noLessons?: string;
 }
 
 /** 班結束日（生效迄）以前都沒有他要上的課：寫了原因也不收（#3531） */
@@ -250,16 +257,17 @@ export async function priceFirstItem(
         }
       : null;
   };
-  const noPeriod = (day: string, because: NoBillingPeriod['because']) =>
+  const noPeriod = (day: string, nextLessonOn?: string) =>
     ({
       status: 'no-billing-period',
       day,
-      because,
+      beforeOpening: day === opensOn,
+      nextLessonOn,
       calendarName: tpl.calendar_name,
     }) as const;
 
   let period = await periodOn(firstDay);
-  if (!period) return noPeriod(firstDay, opensOn ? { opensOn } : null);
+  if (!period) return noPeriod(firstDay);
   let counts = billableCounts(await sessionsIn(period.range), enrollment, period.range);
   let nextLessonOn: string | null = null;
   let noLessons: NoLessons | null = null;
@@ -284,7 +292,7 @@ export async function priceFirstItem(
       // 歸期看原本那天（同「這期的堂」），給人看的是真的上課那天。免收生不往後挑：0 元單照舊開在報名那期
       nextLessonOn = next.actualDate ?? next.originalDate;
       period = await periodOn(next.originalDate);
-      if (!period) return noPeriod(next.originalDate, { nextLessonOn });
+      if (!period) return noPeriod(next.originalDate, nextLessonOn);
       counts = billableCounts(await sessionsIn(period.range), enrollment, period.range);
     }
   }
@@ -347,7 +355,7 @@ export async function enrollWithFirstInvoice(
   }
   const reason = input.amountNote?.trim() || input.adjustmentNote?.trim() || null;
   if (amount === 0 && !reason) {
-    return { status: 'zero-amount-note-required', noLessons: noLessons?.text ?? null };
+    return { status: 'zero-amount-note-required', noLessons: noLessons?.text };
   }
   const enrollmentStatus = amount === 0 ? 'active' : 'pending_payment';
 

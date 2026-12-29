@@ -225,9 +225,12 @@ export class BatchPlanFieldsComponent {
       this.mode() === 'session_pack' && !(Number.isInteger(sessions) && sessions! >= 1) && '堂數',
     ].filter(Boolean);
     if (lacking.length) return `還沒填：${lacking.join('、')}`;
-    const { noPeriod } = this.result();
-    if (noPeriod) return noPeriod;
+    const { noPeriod, noLessons, preview } = this.result();
+    if (noPeriod ?? noLessons) return noPeriod ?? noLessons;
     // 0 元要寫原因，批次沒有原因欄（API 也擋）
+    if (preview?.amount === 0 && preview.fullAmount > 0 && preview.note) {
+      return `${preview.note}，算出來是 0 元，要逐筆報名寫原因`;
+    }
     if (this.perHead()?.amount === 0) return '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因';
     return null;
   });
