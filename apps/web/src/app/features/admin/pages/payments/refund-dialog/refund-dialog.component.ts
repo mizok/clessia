@@ -483,7 +483,7 @@ export class RefundDialogComponent {
     this.saving.set(true);
     this.service
       .recharge(this.invoiceId, { actionId, note: this.sideNote().trim() })
-      .subscribe(this.sideWrite('已補收退班時少收的'));
+      .subscribe(this.sideWrite('已加回帳單'));
   }
 
   /** 撤回、補收：成功就留在視窗、重讀選項；擋下來把那句話寫在確認列上 */
