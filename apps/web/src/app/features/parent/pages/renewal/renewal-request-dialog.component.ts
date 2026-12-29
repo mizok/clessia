@@ -35,8 +35,12 @@ const FIELD =
   'w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:text-lg';
 
 /** 升班的寫「舊班 → 新班」：處理中那塊寫的是舊班名，要對得起來 */
-const courseLabel = (i: ParentRenewalItem): string =>
+export const courseLabel = (i: ParentRenewalItem): string =>
   i.upgraded ? `${i.currentClassName} → ${i.nextClassName}` : i.nextClassName;
+
+/** 申請處理完之前擋的是這個孩子**全部**的期繳學費，不是申請的那一門；月繳照開（#3567） */
+export const pausedNote = (child: string): string =>
+  `處理完之前，${child}所有期繳的課都先不開新帳單。`;
 
 /**
  * 申請續課異動（#1122，A6 p-renewal 的 `A2.form`，全採）：要異動的課（select）→ 異動類型（radio）→
@@ -256,9 +260,8 @@ export class RenewalRequestDialogComponent {
           this.messages.add({
             severity: 'success',
             // 那一期已經開單的，沒有開單可以暫停
-            summary: `已送出 ${courseLabel(item)} 的異動申請${
-              item.billed ? '，請等補習班處理' : `，${this.childName()}的自動開單先暫停`
-            }`,
+            summary: `已送出 ${courseLabel(item)} 的異動申請`,
+            detail: item.billed ? '請等補習班處理。' : pausedNote(this.childName()),
           });
           this.saved = true;
           this.loading.set(false);

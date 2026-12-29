@@ -129,6 +129,7 @@ describe('PaymentsPage', () => {
     removeItem: vi.fn(),
     recordPayment: vi.fn(),
     countReported: vi.fn((_campusId?: string) => of(0)),
+    overpaidQueue: vi.fn((_campusId?: string) => of([] as unknown[])),
   };
 
   const enrollments = {
@@ -173,6 +174,7 @@ describe('PaymentsPage', () => {
     invoices.summary.mockReset().mockReturnValue(of(summary()));
     invoices.listByStudent.mockClear();
     invoices.countReported.mockReset().mockReturnValue(of(0));
+    invoices.overpaidQueue.mockReset().mockReturnValue(of([]));
     billingRuns.preview.mockReset().mockReturnValue(of({ students: 0 } as never));
     billingPeriods.upcomingUnbilled.mockReset().mockReturnValue(of({ data: [] }));
     billingPeriods.list.mockReset().mockReturnValue(of({ data: [] }));
@@ -2768,6 +2770,58 @@ describe('PaymentsPage', () => {
 
   // 手機減法 D（#3156 盤點表，擁有者 12-21 照表）：≤640 砍開帳單；手動開一張、匯出、操作紀錄折進 ⋯。桌機不變
   // jsdom 沒有 media query：手機看得到＝沒有 max-[640.02px]:hidden，桌機看得到＝沒有 min-[640.02px]:hidden／max-wide:hidden
+  describe('#3477 PR2 多繳待退', () => {
+    const banner = () =>
+      (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="overpaid-banner"] button',
+      );
+    const ROW = {
+      invoiceId: 'i1',
+      invoiceNo: 'INV-1',
+      studentId: 's1',
+      studentName: '小明',
+      classNames: ['國二數學'],
+      total: 1000,
+      netPaid: 1500,
+      overpaid: 500,
+    };
+    async function rerun() {
+      component['loadSummary']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
+    it('待辦列「N 張多繳待退」：數字＝清單那支回的筆數（帶分校）；0 筆或讀不到不畫；點了開清單，動過就重讀', async () => {
+      invoices.overpaidQueue.mockReturnValue(of([ROW, { ...ROW, invoiceId: 'i2' }]));
+      await rerun();
+      expect(banner()?.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 張多繳待退');
+      const dialogService = (component as unknown as { dialogService: { open: unknown } })
+        .dialogService as { open: (c: unknown, cfg: unknown) => unknown };
+      const originalOpen = dialogService.open.bind(dialogService);
+      const opened: unknown[] = [];
+      dialogService.open = (c: unknown) => {
+        opened.push(c);
+        return { onClose: of({ changed: true }) };
+      };
+      invoices.overpaidQueue.mockReturnValue(of([ROW]));
+      (banner() as HTMLButtonElement).click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect((opened[0] as { name: string }).name).toContain('OverpaidDialogComponent');
+      expect(banner()?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 張多繳待退');
+      dialogService.open = originalOpen;
+
+      invoices.overpaidQueue.mockReturnValue(of([]));
+      await rerun();
+      expect(banner()).toBeNull();
+      invoices.overpaidQueue.mockReturnValue(throwError(() => new Error('x')));
+      await rerun();
+      expect(banner()).toBeNull();
+    });
+  });
+
   describe('手機減法（#3156）', () => {
     const host = () => fixture.nativeElement as HTMLElement;
     const classes = (e: Element) => e.className.split(/\s+/);

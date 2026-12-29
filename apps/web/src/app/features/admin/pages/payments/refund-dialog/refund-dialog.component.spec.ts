@@ -568,6 +568,45 @@ describe('RefundDialogComponent（#3434）', () => {
     });
   });
 
+  it('決定不退多繳的（#3477 PR2）：列「決定不退多繳的 500 元」，撤回不問錢給了沒、寫原因就撤（回到待退清單）', async () => {
+    const m = await mount(
+      options({
+        actions: [
+          {
+            id: 'k1',
+            reason: 'keep_overpaid',
+            amount: 500,
+            createdAt: '2026-12-27T03:00:00Z',
+            revokedAt: null,
+            block: null,
+            moneyOnVoided: false,
+            receiptNo: null,
+            paymentId: null,
+            rechargeable: null,
+          },
+        ],
+      }),
+    );
+    const list = m.el.querySelector('[data-testid="refund-actions"]')!;
+    expect(list.textContent!.replace(/\s+/g, '')).toContain('決定不退多繳的500元');
+    m.button('撤回')!.click();
+    await m.settle();
+    expect(m.radios('錢退給家長了嗎')).toEqual([]);
+    expect(m.el.querySelector('[data-testid="revoke-keep-hint"]')?.textContent?.trim()).toBe(
+      '撤回後這張回到待退清單，要再決定退或不退。',
+    );
+    expect(m.button('確定撤回')!.disabled).toBe(true);
+    const why = m.el.querySelector<HTMLInputElement>('[aria-label="撤回的原因"]')!;
+    why.value = '家長改口要退';
+    why.dispatchEvent(new Event('input'));
+    await m.settle();
+    m.button('確定撤回')!.click();
+    expect(m.service.revokeRefund).toHaveBeenCalledWith('inv-1', 'k1', {
+      moneyReturned: false,
+      note: '家長改口要退',
+    });
+  });
+
   it('送出被 409 擋：重讀選項、被擋的原因留在畫面上', async () => {
     const refund = vi.fn().mockReturnValue(
       throwError(() => ({
