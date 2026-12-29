@@ -259,4 +259,48 @@ describe('StudentFormDialogComponent', () => {
       expect(submitButton().disabled).toBe(true);
     });
   });
+
+  describe('送出被擋：捲到第一個錯的欄位並放進游標（#3566）', () => {
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    async function press(filled: Record<string, unknown>) {
+      await setup({ student: null });
+      fixture = TestBed.createComponent(StudentFormDialogComponent);
+      fixture.detectChanges();
+      const c = fixture.componentInstance as any;
+      for (const [k, v] of Object.entries(filled)) c.updateForm(k, v);
+      c.save();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await frame();
+      return fixture.nativeElement as HTMLElement;
+    }
+    const ok = { name: '小明', grade: 'P1', schoolId: 'school-1' };
+
+    it.each([
+      ['都沒填 → 最上面的姓名', {}, 'student-form-dialog-1', '姓名'],
+      ['只缺年級', { ...ok, grade: null }, 'student-form-dialog-3', '年級'],
+      ['只缺學校', { ...ok, schoolId: '' }, 'student-form-dialog-4', '學校'],
+    ])('%s：游標在那一欄，念得到錯誤訊息', async (_, filled, id, word) => {
+      const el = await press(filled);
+      const field = document.activeElement!;
+      expect(field.id).toBe(id);
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      const msg = el.querySelector(`#${field.getAttribute('aria-describedby')}`);
+      expect(msg?.textContent).toContain(word);
+    });
+
+    it('改好那一欄：不再標錯', async () => {
+      const el = await press({ ...ok, grade: null });
+      (fixture.componentInstance as any).updateForm('grade', 'P2');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(el.querySelector('[aria-invalid="true"]')).toBeNull();
+    });
+
+    it('都填對：送出，不動游標', async () => {
+      await press(ok);
+      expect(studentsServiceMock.create).toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
 });
