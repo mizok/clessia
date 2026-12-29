@@ -1,13 +1,14 @@
 <!-- 共用殼（#2290）：標題照 A6 settings.html schoolForm（編輯寫「編輯學校：簡稱」） -->
 <app-dialog-frame [title]="title()" (closed)="close()">
   <div class="flex flex-col gap-4">
-    <div class="form-dialog__field">
-      <label class="form-dialog__label" for="school-name"
-        >學校全名<span class="form-dialog__required">*</span></label
+    <div class="min-w-0">
+      <label class="mb-1 block text-md font-semibold text-zinc-700" for="school-name"
+        >學校全名 <span class="text-error-700" aria-hidden="true">*</span></label
       >
       <input
         pInputText
         id="school-name"
+        class="h-11 w-full"
         [ngModel]="name()"
         (ngModelChange)="name.set($event)"
         placeholder="例：台北市立明湖國中"
@@ -16,32 +17,24 @@
 
     <!-- A6：簡稱與學制同一列（各半寬），手機疊成兩列 -->
     <div class="grid gap-4 wide:grid-cols-2">
-      <div class="form-dialog__field">
-        <label class="form-dialog__label" for="school-short">簡稱（選填）</label>
+      <div class="min-w-0">
+        <label class="mb-1 block text-md font-semibold text-zinc-700" for="school-short"
+          >簡稱（選填）</label
+        >
         <input
           pInputText
           id="school-short"
+          class="h-11 w-full"
           [ngModel]="shortName()"
           (ngModelChange)="shortName.set($event)"
           placeholder="例：明湖國中"
         />
       </div>
-      <div class="form-dialog__field">
-        <label class="form-dialog__label" for="school-level">學制</label>
-        <p-select
-          inputId="school-level"
-          [options]="levelOptions"
-          optionLabel="label"
-          optionValue="value"
-          [ngModel]="level()"
-          (ngModelChange)="level.set($event)"
-          appendTo="body"
-        />
-      </div>
+      <app-select-field label="學制" labelSize="md" [options]="levelOptions" [(value)]="level" />
     </div>
 
-    <fieldset class="form-dialog__field m-0 border-0 p-0">
-      <legend class="form-dialog__label">狀態</legend>
+    <fieldset class="m-0 border-0 p-0">
+      <legend class="mb-1 block text-md font-semibold text-zinc-700">狀態</legend>
       <div class="flex gap-6">
         <label for="school-form-dialog-1" class="flex min-h-11 items-center gap-2">
           <p-radiobutton
