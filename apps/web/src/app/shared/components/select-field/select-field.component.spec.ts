@@ -162,6 +162,28 @@ describe('SelectFieldComponent', () => {
     ).not.toContain('border-error-700');
   });
 
+  // 錯誤訊息那行可能一直在畫面上（開課班的「還沒填…」）：沒錯時還連著，讀屏會多念一句
+  it('錯誤訊息只在驗證沒過時連到下拉；沒錯、改好了、沒給 errorId 都不連（#3566）', async () => {
+    const { fixture } = await setup(opts(3));
+    const set = (key: string, value: unknown) => {
+      fixture.componentRef.setInput(key, value);
+      fixture.detectChanges();
+    };
+    const attrs = () => {
+      const box = (fixture.nativeElement as HTMLElement).querySelector('[role=combobox]')!;
+      return [box.getAttribute('aria-invalid'), box.getAttribute('aria-describedby')];
+    };
+    set('errorId', 'why');
+    expect(attrs()).toEqual([null, null]);
+    set('invalid', true);
+    expect(attrs()).toEqual(['true', 'why']);
+    set('invalid', false);
+    expect(attrs()).toEqual([null, null]);
+    set('errorId', undefined);
+    set('invalid', true);
+    expect(attrs()).toEqual(['true', null]);
+  });
+
   it('labelSize md、required、invalid：字級 md、星號 aria-hidden、框換錯誤色', async () => {
     const { fixture } = await setup(opts(3));
     fixture.componentRef.setInput('labelSize', 'md');
