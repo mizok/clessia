@@ -708,6 +708,37 @@ run('不收的堂後來記成有來（#3475）', () => {
     },
   ];
 
+  it('換補到開帳時因停權沒收的那堂：給財務的通知寫沒收過錢，不寫成退過（#3471）', async () => {
+    const [right, wrong] = [
+      await session(day(-13), { status: 'cancelled' }),
+      await session(day(-12), { status: 'cancelled' }),
+    ];
+    const held = await session(day(-3));
+    await q(
+      "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+      [ctx.orgId, held.id],
+    );
+    await mark(held.event, 'present');
+    await billedWithout([right.id]);
+    for (const target of [wrong, right]) {
+      expect(
+        await call('PATCH', `/api/sessions/${held.id}/makeup`, {
+          makeupForSessionId: target.id,
+          attendeeIds: [fx.kid],
+        }),
+      ).toMatchObject({ financeNotified: true });
+    }
+    const [from, to] = [label(wrong.date), label(right.date)];
+    expect(await notes()).toEqual([
+      {
+        to: 'C1 財務',
+        title: `${from} 停課請選「不退」`,
+        body: `小明 · 國二數學 · ${to} 那堂沒收過錢。補課換過去後，${from} 會回到停課清單，那堂請選「不退」，不然等於兩堂都沒收`,
+        url: '/admin/cancelled-unmade',
+      },
+    ]);
+  });
+
   it('開帳時因停權沒收的堂，補登有來：寫停權沒收，不寫成退過；同一張其他堂不通知；重存不重發', async () => {
     const [s, billed] = [await session(day(-3)), await session(day(-4))];
     const invoice = await billedWithout([s.id]);

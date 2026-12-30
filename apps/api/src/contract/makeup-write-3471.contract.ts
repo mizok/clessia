@@ -673,6 +673,17 @@ run('#3471 ② 排補課的共用寫入', () => {
           expect(s.twice).toEqual([{ studentId: hua, name: '小華', refunded: false }]);
         }));
 
+      it('換過去那堂是班級結束時沒收的：也要提醒，寫沒收過錢', () =>
+        world(async (w) => {
+          const { hua } = w.student;
+          const s = await swapped(w, [hua], [hua], (other) =>
+            waive(w, other, { source: 'class_end' }),
+          );
+          expect(s.picked).toEqual([hua]);
+          expect(await asked(w, w.cancelled)).toContain(hua);
+          expect(s.twice).toEqual([{ studentId: hua, name: '小華', refunded: false }]);
+        }));
+
       it('原本那堂退過錢：換了兩堂都不再問，只退過一堂，不用提醒', () =>
         world(async (w) => {
           const { hua } = w.student;
