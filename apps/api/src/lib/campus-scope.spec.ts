@@ -322,6 +322,9 @@ describe('staffCampusUnassigned —— 人員還沒指派分校（#3651）', () 
     ['只管部分分校的管理員', ['admin'], ['manage_staff'], true],
     ['純老師（resolveCampusScope 也回 null，不能拿它判）', ['teacher'], [], true],
     ['掃碼機台', ['kiosk'], [], true],
+    // 不是管理員就照算：角色被拿光、只剩家長角色的人 resolveCampusScope 也回 null（#3669 突變 S2）
+    ['角色被拿光', [], ['*'], true],
+    ['只剩家長角色', ['parent'], [], true],
   ])('%s', (_name, roles, permissions, expected) => {
     expect(staffCampusUnassigned({ ...no, roles, permissions })).toBe(expected);
   });
