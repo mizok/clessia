@@ -457,9 +457,15 @@ async function settleInvoices(
         cancelledSessionIds: sessions.flatMap((s) => (s.state === 'made_up' ? [s.sessionId] : [])),
       });
       const split = missedOf(sessions, enrollment, item, cover, row, leaves);
-      // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）
+      // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）。
+      // 開這筆時已因停權扣掉的（#3455）沒收過錢，不問；找完才拿掉，不然全扣過的會變成數不出幾堂
       const fresh = (list: readonly PeriodSession[]) =>
-        list.filter((s) => !decided.has(s.sessionId) && !seen.has(s.sessionId));
+        list.filter(
+          (s) =>
+            !decided.has(s.sessionId) &&
+            !seen.has(s.sessionId) &&
+            !item.deducted?.includes(s.sessionId),
+        );
       // 班延期、學費還掛在開課前那期（#3529）：那期沒有人上過（有出席的話開課日會往前算），留著幾堂都要問。
       // 上到原本結束日的，繳一期也上了一期就不問；開課那期另外又收了一筆的是多收，要問（計畫席 12-30）
       if (notOpenYet(cls, cover.period) && (cutShort || overbilled)) uncounted = true;
