@@ -2681,6 +2681,64 @@ describe('SessionsPage', () => {
         expect(lines()).toEqual(['符合篩選、還沒點名的 2 堂課。', null]);
       });
 
+      /** 開篩選視窗，回它拿到的資料 */
+      const dialogData = () => {
+        const c = component as unknown as {
+          dialogService: { open: (...a: unknown[]) => unknown };
+          openAdvancedFiltersDialog: () => void;
+        };
+        const open = vi
+          .spyOn(c.dialogService, 'open')
+          .mockReturnValue({ onClose: of(undefined) } as never);
+        c.openAdvancedFiltersDialog();
+        return (open.mock.lastCall?.[1] as { data: { canClear: boolean; pendingOnly: boolean } })
+          .data;
+      };
+
+      it('只有未點名這一個條件：頁面有「清除篩選」、視窗也清得掉', () => {
+        r().onFilterPendingAttendance();
+        // 只留未點名：連結順帶帶來的狀態不算在內，免得是它撐住這兩個斷言
+        (
+          component as unknown as { selectedStatuses: { set: (v: string[]) => void } }
+        ).selectedStatuses.set(['scheduled', 'completed', 'cancelled']);
+        fixture.detectChanges();
+        expect(root().textContent).toContain('清除篩選');
+        expect(dialogData()).toMatchObject({ canClear: true, pendingOnly: true });
+      });
+
+      it('只有日期條件：視窗沒有東西可清', () => {
+        results('2026-12-24', '2026-12-24');
+        expect(dialogData()).toMatchObject({ canClear: false, pendingOnly: false });
+      });
+
+      it('只看一天：清單不再寫日期標題；多天每天一個', () => {
+        const rows = ['2026-12-24', '2026-12-25'].map((date, i) => ({
+          id: `s${i}`,
+          sessionDate: date,
+          startTime: '17:00:00',
+          endTime: '18:00:00',
+          status: 'scheduled',
+          className: '國二數學',
+          classId: 'c1',
+          assignmentStatus: 'assigned',
+        }));
+        const list = (component as unknown as { sessions: { set: (v: unknown[]) => void } })
+          .sessions;
+        const headings = () =>
+          [...root().querySelectorAll('h2')]
+            .map((h) => h.textContent!.replace(/\s+/g, ' ').trim())
+            .filter((t) => /^\d+\/\d+ 週/.test(t));
+        results('2026-12-24', '2026-12-24');
+        list.set(rows.slice(0, 1));
+        fixture.detectChanges();
+        expect(root().textContent).toContain('國二數學');
+        expect(headings()).toEqual([]);
+        results('2026-12-24', '2026-12-25');
+        list.set(rows);
+        fixture.detectChanges();
+        expect(headings()).toEqual(['12/24 週四', '12/25 週五']);
+      });
+
       describe('未點名帶來的條件算進篩選數、在視窗裡清得掉', () => {
         const filterText = () =>
           root()
