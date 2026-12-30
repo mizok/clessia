@@ -2417,10 +2417,14 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         await fixture.whenStable();
         return main.scrollTop;
       };
+      Object.defineProperty(main, 'clientHeight', { value: 700 });
       main.scrollTop = 120;
       expect(await goAnd('roster')).toBe(120);
+      expect(q('phone-panel')!.style.minHeight).toBe('');
       main.scrollTop = 900;
       expect(await goAnd('missing')).toBe(300);
+      // 黏住時換頁：短的頁也撐滿，分頁列才留在原位
+      expect(q('phone-panel')!.style.minHeight).toBe('700px');
       expect(await goAnd('roster')).toBe(900);
       component.onTabPause();
       main.scrollTop = 0;

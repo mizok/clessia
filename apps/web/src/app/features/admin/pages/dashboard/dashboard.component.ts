@@ -1201,9 +1201,13 @@ export class DashboardComponent implements TabLifecycle {
     return (tabs.find((t) => t.key === key) ?? tabs[0])?.key ?? null;
   });
 
+  /** 只給布林：`phoneTabs` 含「剛多」的數字，記看過的那支 effect 直接讀它會自己觸發自己 */
+  private readonly onFirstTab = computed(() => this.phoneTab() === this.phoneTabs()[0]?.key);
+
   private readonly phoneTabList = viewChild<ElementRef<HTMLElement>>('phoneTabList');
   /** 每一頁離開時捲到哪；離開儀表板就忘掉（換頁一律從頂端開始，#3551） */
   private readonly tabTops = new Map<PhoneTabKey, number>();
+  protected readonly panelMin = signal<number | null>(null);
 
   protected pickPhoneTab(key: PhoneTabKey): void {
     const from = this.phoneTab();
@@ -1214,13 +1218,13 @@ export class DashboardComponent implements TabLifecycle {
     this.tabTops.set(from, top);
     this.pickedPhoneTab.set({ key, date: this.today() });
     if (!list || !main) return;
+    // 分頁列黏住時的捲動位置：外框（不黏）的頂端對到捲動區頂端
+    const stick =
+      top + list.parentElement!.getBoundingClientRect().top - main.getBoundingClientRect().top;
+    // 黏住時換到內容短的頁：撐滿捲動區，不然頁面彈回頂端、剛點的分頁從手指下跑掉
+    this.panelMin.set(top >= stick ? main.clientHeight - list.offsetHeight : null);
     afterNextRender(
       () => {
-        // 分頁列黏住時的捲動位置：外框（不黏）的頂端對到捲動區頂端
-        const stick =
-          main.scrollTop +
-          list.parentElement!.getBoundingClientRect().top -
-          main.getBoundingClientRect().top;
         const saved = this.tabTops.get(key) ?? 0;
         // 沒看過的頁：分頁列已黏在頂端就從那一頁的開頭看起，還沒黏住就不動
         main.scrollTop = Math.max(saved > stick ? saved : 0, Math.min(top, stick));
@@ -1302,7 +1306,7 @@ export class DashboardComponent implements TabLifecycle {
     effect(() => {
       const ids = this.toCallIds();
       if (this.board() === null) return;
-      const watching = this.isWide() || this.phoneTab() === this.phoneTabs()[0]?.key;
+      const watching = this.isWide() || this.onFirstTab();
       if (watching || untracked(this.seenIds) === null) this.seenIds.set(new Set(ids));
     });
     const mq = globalThis.matchMedia?.(WIDE_QUERY);
@@ -1503,6 +1507,7 @@ export class DashboardComponent implements TabLifecycle {
   onTabPause(): void {
     this.tabActive = false;
     this.tabTops.clear();
+    this.panelMin.set(null);
     this.campus.pause();
   }
 

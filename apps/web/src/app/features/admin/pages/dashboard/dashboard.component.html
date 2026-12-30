@@ -480,7 +480,7 @@
               <button
                 type="button"
                 role="tab"
-                class="-mb-px inline-flex min-h-12 min-w-18 flex-[1_1_auto] cursor-pointer flex-wrap items-center justify-center gap-x-1.5 border-0 border-b-3 border-solid bg-transparent px-1.5 text-base focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500"
+                class="-mb-px inline-flex min-h-[48px] min-w-[72px] flex-[1_1_auto] cursor-pointer flex-wrap items-center justify-center gap-x-1.5 border-0 border-b-3 border-solid bg-transparent px-1.5 text-base focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500"
                 [class]="
                   tab.key === phoneTab()
                     ? 'border-accent-600 font-bold text-accent-600'
@@ -507,6 +507,7 @@
                     <span class="font-semibold tabular-nums">{{ tab.count }}</span>
                   }
                 </span>
+                &ngsp;
                 @if (tab.isNew; as text) {
                   <span
                     class="rounded-sm bg-error-700 px-1.5 py-px text-xs font-bold text-white"
@@ -527,6 +528,7 @@
         id="dashboard-tab-panel"
         role="tabpanel"
         class="flex flex-col pt-4"
+        [style.min-height.px]="panelMin()"
         [attr.aria-labelledby]="'dashboard-tab-' + phoneTab()"
         data-testid="phone-panel"
       >
