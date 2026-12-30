@@ -275,13 +275,15 @@
     </div>
   </div>
   @if (hasActiveFilters() || hiddenCancelledCount() > 0) {
+    <!-- 手機的「清除篩選」在篩選視窗裡（擁有者 12-30，#3598）：這排只剩停課那句，沒有就不佔位 -->
     <div
-      class="page-wrap flex flex-col gap-3 py-3 md:flex-row md:items-end md:gap-4"
+      class="page-wrap flex flex-col gap-3 py-3 max-wide:pt-0 max-wide:pb-1 md:flex-row md:items-end md:gap-4"
+      [class.max-wide:hidden]="hiddenCancelledCount() === 0"
       role="search"
       aria-label="篩選課堂"
     >
       <app-session-filters
-        class="min-w-0 md:flex-1"
+        class="min-w-0 max-wide:hidden md:flex-1"
         [hasActiveFilters]="hasActiveFilters()"
         (clearFilters)="clearFilters()"
       />

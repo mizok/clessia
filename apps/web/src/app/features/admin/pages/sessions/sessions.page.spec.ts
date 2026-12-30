@@ -15,7 +15,7 @@ import { ClassesService } from '@core/classes.service';
 import { CoursesService } from '@core/courses.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { SessionsService, type Session } from '@core/sessions.service';
+import { SessionsService, type Session, type SessionQueryParams } from '@core/sessions.service';
 import type { Staff } from '@core/staff.service';
 import { StudentsService } from '@core/students.service';
 
@@ -2679,6 +2679,72 @@ describe('SessionsPage', () => {
         expect(root().textContent).toContain('清除篩選');
         r().selectedTeacherIds.set(['t1']);
         expect(lines()).toEqual(['符合篩選、還沒點名的 2 堂課。', null]);
+      });
+
+      describe('未點名帶來的條件算進篩選數、在視窗裡清得掉', () => {
+        const filterText = () =>
+          root()
+            .querySelector('[data-testid="toolbar-filter"]')
+            ?.textContent?.replace(/\s+/g, ' ')
+            .trim();
+        /** 從未點名進來＋選了一位老師，開篩選視窗、以 `result` 關窗 */
+        const closeWith = (result: unknown) => {
+          results('2026-12-01', '2026-12-30');
+          r().onFilterPendingAttendance();
+          r().selectedTeacherIds.set(['t1']);
+          fixture.detectChanges();
+          expect(filterText()).toBe('篩選 · 2');
+          const c = component as unknown as {
+            dialogService: { open: (...a: unknown[]) => unknown };
+            openAdvancedFiltersDialog: () => void;
+          };
+          const open = vi
+            .spyOn(c.dialogService, 'open')
+            .mockReturnValue({ onClose: of(result) } as never);
+          const before = chip();
+          c.openAdvancedFiltersDialog();
+          fixture.detectChanges();
+          expect(open).toHaveBeenCalledWith(
+            SessionAdvancedFiltersDialogComponent,
+            expect.objectContaining({
+              data: expect.objectContaining({ pendingOnly: true, canClear: true }),
+            }),
+          );
+          return before;
+        };
+        const lastQuery = () =>
+          (
+            sessionsServiceMock.list.mock.lastCall as unknown as [SessionQueryParams] | undefined
+          )?.[0];
+
+        it('清除篩選：條件全清、日期不動、重讀', () => {
+          const before = closeWith('clear');
+          expect(before).toBeTruthy();
+          expect(chip()).toBe(before);
+          expect(filterText()).toBe('篩選');
+          expect((component as unknown as { mode: () => string }).mode()).toBe('results');
+          expect(lastQuery()).toMatchObject({ attendanceTaken: undefined, endedOnly: false });
+          expect(lastQuery()?.teacherIds ?? []).toEqual([]);
+        });
+
+        it.each([
+          [false, '篩選 · 1', undefined],
+          [true, '篩選 · 2', false],
+        ])('套用時「只看還沒點名的課」勾著＝%s → %s', (pendingOnly, text, attendanceTaken) => {
+          const today = format(new Date(), 'yyyy-MM-dd');
+          closeWith({
+            from: today,
+            to: today,
+            courseIds: [],
+            classIds: [],
+            studentIds: [],
+            teacherIds: ['t1'],
+            statuses: ['scheduled', 'completed', 'cancelled'],
+            pendingOnly,
+          });
+          expect(filterText()).toBe(text);
+          expect(lastQuery()).toMatchObject({ attendanceTaken, endedOnly: pendingOnly });
+        });
       });
 
       it('「回到課表」在工具列，按了回到單日、日期鈕收掉', () => {

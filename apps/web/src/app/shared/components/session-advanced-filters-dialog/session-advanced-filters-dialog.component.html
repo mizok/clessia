@@ -1,4 +1,18 @@
 <app-dialog-frame title="篩選" (closed)="close()">
+  @if (data.pendingOnly) {
+    <label
+      class="mb-3 flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900"
+      data-testid="pending-only"
+    >
+      <input
+        type="checkbox"
+        class="size-[18px] shrink-0 accent-zinc-900"
+        [checked]="pendingOnly()"
+        (change)="pendingOnly.set($any($event.target).checked)"
+      />
+      只看還沒點名的課
+    </label>
+  }
   <app-session-conditions
     [fields]="fields"
     [campusIds]="data.campusIds"
@@ -10,13 +24,16 @@
     [(value)]="value"
   />
   <ng-container dialogFoot>
-    <button
-      type="button"
-      class="mr-auto inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-3 wide:min-h-0"
-      (click)="clearAll()"
-    >
-      清除全部
-    </button>
+    <!-- 只清條件、日期不動，按了就關窗（擁有者 12-30，#3598） -->
+    @if (data.canClear) {
+      <button
+        type="button"
+        class="mr-auto inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-3 wide:min-h-0"
+        (click)="clearFilters()"
+      >
+        清除篩選
+      </button>
+    }
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 wide:h-9"

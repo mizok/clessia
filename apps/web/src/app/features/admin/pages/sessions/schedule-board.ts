@@ -31,6 +31,7 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
 import {
+  CLEAR_SESSION_FILTERS,
   SessionAdvancedFiltersDialogComponent,
   type SessionAdvancedFiltersDialogData,
   type SessionAdvancedFiltersDialogResult,
@@ -252,6 +253,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     if (this.selectedStudentIds().length > 0) count++;
     // 判準是「有沒有在濾」而不是「跟預設一不一樣」——見 shared/utils/session-status.ts（#640）
     if (statusesAreFiltering(this.selectedStatuses())) count++;
+    // 儀表板未點名帶來的條件（#3598）：不算進去就看不出有在篩
+    if (this.attendanceTakenFilter() !== undefined || this.endedOnlyFilter()) count++;
     return count;
   });
 
@@ -263,7 +266,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       this.selectedStudentIds().length > 0 ||
       // **刻意是「跟預設一不一樣」**：這個 signal 控的是「清除篩選」，清除的目標就是回到預設
       !this.isDefaultStatuses() ||
-      // 儀表板未點名帶來的條件（#3598）：篩選視窗裡看不到，要有「清除篩選」
+      // 儀表板未點名帶來的條件（#3598）
       this.attendanceTakenFilter() !== undefined ||
       this.endedOnlyFilter(),
   );
@@ -608,6 +611,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         teacherIds: this.selectedTeacherIds(),
         statuses: this.selectedStatuses(),
       },
+      pendingOnly: this.attendanceTakenFilter() === false,
+      canClear: this.hasActiveFilters(),
     };
     const ref = this.dialogService.open(SessionAdvancedFiltersDialogComponent, {
       width: 'var(--dlg-w-md)',
@@ -620,8 +625,14 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       data,
     });
 
-    ref?.onClose.subscribe((result?: SessionAdvancedFiltersDialogResult) => {
+    type Closed = SessionAdvancedFiltersDialogResult | typeof CLEAR_SESSION_FILTERS;
+    ref?.onClose.subscribe((result?: Closed) => {
       if (!result) return;
+      if (result === CLEAR_SESSION_FILTERS) return this.clearFilters();
+      if (!result.pendingOnly) {
+        this.attendanceTakenFilter.set(undefined);
+        this.endedOnlyFilter.set(false);
+      }
       this.selectedCourseIds.set(result.courseIds);
       this.selectedTeacherIds.set(result.teacherIds);
       this.selectedClassIds.set(result.classIds);

@@ -190,7 +190,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
           this.selectedClassIds().length +
           this.selectedStudentIds().length >
         0;
-      // 儀表板未點名帶來的條件不算進「篩選 · N」，標題要說
+      // 儀表板未點名帶來的條件，標題直接說
       if (this.attendanceTakenFilter() === false)
         return `${picked ? '符合篩選、' : ''}還沒點名的 ${n}`;
       const range = this.rangeLabel();
