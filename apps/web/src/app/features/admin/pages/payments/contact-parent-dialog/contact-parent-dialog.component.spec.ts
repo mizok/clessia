@@ -168,9 +168,9 @@ describe('ContactParentDialog（#3596）', () => {
     );
     expect(m.body()!.value).toContain('本期帳單尚有 NT$9,600 未繳');
     expect(m.body()!.value).not.toContain('4,800');
-    expect(
-      decodeURIComponent(m.el.querySelector('a[href^="mailto:"]')!.getAttribute('href')!),
-    ).toContain('尚有 NT$9,600 未繳');
+    // 只比主旨：內文也有同一句
+    const mail = new URL(m.el.querySelector('a[href^="mailto:"]')!.getAttribute('href')!);
+    expect(mail.searchParams.get('subject')).toBe('【繳費提醒】王小明 尚有 NT$9,600 未繳');
   });
 
   it('全部都回報過：沒有簡訊框、傳簡訊與 Email，叫人先確認；電話與記下已聯絡還在', async () => {

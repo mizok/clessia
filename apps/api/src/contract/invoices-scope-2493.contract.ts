@@ -297,9 +297,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
 
   // #3596：聯絡家長小視窗用 studentId 查這位學生全部沒繳的，再逐校讀一張拿家長與匯款資訊
   it('兩校各欠一張的學生：受限 C1 帶 studentId 只拿得到 C1 那張；C2 那張單筆讀 404、不透露學生與帳戶', async () => {
-    const both = await one("insert into students (org_id, name) values ($1, '兩校生')", [
-      ctx.orgId,
-    ]);
+    const both = await one(
+      "insert into students (org_id, name, grade) values ($1, '兩校生', 'J2')",
+      [ctx.orgId],
+    );
     const bill = async (campus: string) => {
       const id = await one(
         "insert into invoices (org_id, campus_id, student_id, due_date) values ($1, $2, $3, '2026-01-10')",
