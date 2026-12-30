@@ -546,6 +546,22 @@ run('作廢帳單（#898、#3296）', () => {
     expect(reported.removalBlocked).toContain('家長回報已轉帳');
   });
 
+  it('收過又全退、家長又回報轉帳還沒對帳：先對帳，不給退班；對完帳才改辦退班（#3488）', async () => {
+    const math = await enroll(fx.math);
+    const id = await bill([['tuition', 3000, math]]);
+    await pay(id, 500);
+    await pay(id, 500, 'refund');
+    const report = await one(
+      `insert into payment_reports (org_id, invoice_id, student_id, last5) values ($1, $2, $3, '12345')`,
+      [ctx.orgId, id, fx.student],
+    );
+    const waiting = await preview(id);
+    expect(waiting.withdrawFirst).toBeNull();
+    expect(waiting.removalBlocked).toContain('家長回報已轉帳');
+    await q('delete from payment_reports where id = $1', [report]);
+    expect((await preview(id)).withdrawFirst).toMatchObject({ id: math, reason: 'paid' });
+  });
+
   /** 別人的交易先做 `sql` 但還沒寫完，這時按作廢；要等對方寫完再判斷 */
   const voidDuring = async (sql: string, values: unknown[], id: string) => {
     const other = await pool!.connect();

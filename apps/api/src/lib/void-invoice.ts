@@ -88,11 +88,8 @@ export async function previewVoid(
   // ponytail: 好幾班時逐班問，折扣可能讓「逐班」擋、「一起」其實可以；擋了就先到帳單改調整金額
   const plans: RemovalPlan[] = [];
   for (const e of pending) plans.push(await planRemoval(db, orgId, e.id, today));
-  // 還沒對帳的轉帳先處理，再來才是退班；退班一次辦一筆，辦完那筆就不在這張單的待繳費裡
-  const at = (...why: RemovalBlock[]) =>
-    plans.findIndex((p) => p.blocked !== null && why.includes(p.blocked));
-  const reported = at('reported') >= 0;
-  const first = at('attended', 'paid');
+  // 退班一次辦一筆，辦完那筆就不在這張單的待繳費裡。這張有還沒對帳的回報時每筆都是 `reported`，不會走到退班
+  const first = plans.findIndex((p) => p.blocked === 'attended' || p.blocked === 'paid');
   const why = plans[first]?.blocked;
   // 幾班一起算：分開問的話，另一班那天的課會讓餐看起來還要留
   const meals = await removalMeals(
@@ -121,11 +118,9 @@ export async function previewVoid(
   };
   return {
     pending,
-    removalBlocked: (reported ? 'reported' : why) ?? plans.find((p) => p.blocked)?.blocked ?? null,
+    removalBlocked: why ?? plans.find((p) => p.blocked)?.blocked ?? null,
     withdrawFirst:
-      !reported && (why === 'attended' || why === 'paid')
-        ? { ...pending[first]!, reason: why }
-        : null,
+      why === 'attended' || why === 'paid' ? { ...pending[first]!, reason: why } : null,
     remaining: await remainingWithout(meals.filter((m) => cancelsMeal(m, false))),
     remainingIfTodayCancelled: await remainingWithout(meals.filter((m) => cancelsMeal(m, true))),
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
