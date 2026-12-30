@@ -14,6 +14,7 @@ const NOTE: Record<MakeupNote, string> = {
 @Component({
   selector: 'app-makeup-roster-list',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'flex min-w-0 flex-col gap-3' },
   template: `
     @if (roster().problem(); as text) {
       <p class="session-op-form__hint" role="alert" data-testid="roster-problem">{{ text }}</p>
