@@ -55,6 +55,7 @@ import {
   type ClassEndPreview,
 } from '../lib/class-end';
 import { withTx } from '../lib/pg-tx';
+import { generationExisting } from '../lib/generation-existing';
 import { batchActivateClasses } from '../lib/class-batch-active';
 import {
   BatchClassEndSchema,
@@ -301,6 +302,8 @@ const SessionPreviewSchema = z
     canCreate: z.boolean(),
     willBeUnassigned: z.boolean(),
     skipReason: z.enum(['exists', 'no_teacher']).nullable(),
+    /** 這格原本的課已經調到哪天（#3625）；沒調過＝null */
+    movedTo: z.string().nullable(),
   })
   .openapi('SessionPreview');
 
@@ -2276,19 +2279,10 @@ app.openapi(
       return c.json({ data: [] }, 200);
     }
 
-    const { data: existingSessions } = await supabase
-      .from('sessions')
-      .select('session_date, start_time')
-      .eq('class_id', id)
-      .gte('session_date', from)
-      .lte('session_date', to);
-
-    const existingSet = new Set(
-      (existingSessions || []).map(
-        (s: { session_date: string; start_time: string }) =>
-          `${s.session_date}|${normalizeTime(s.start_time)}`,
-      ),
-    );
+    // 調過課、改過時間的課也算已經有課（#3625）；預覽與建立共用同一段
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取課堂失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const existing = await generationExisting(pool, { orgId, classId: id, from, to });
 
     const plan = buildSessionGenerationPlan({
       orgId: c.get('orgId'),
@@ -2306,11 +2300,19 @@ app.openapi(
         effectiveFrom: schedule.effective_from as string,
         effectiveTo: (schedule.effective_to as string | null) ?? null,
       })),
-      existingKeys: existingSet,
+      existingKeys: existing.keys,
       excludeDates: excludeSet,
     });
 
-    return c.json({ data: plan.preview }, 200);
+    return c.json(
+      {
+        data: plan.preview.map((p) => ({
+          ...p,
+          movedTo: existing.movedTo.get(`${p.sessionDate}|${p.startTime}`) ?? null,
+        })),
+      },
+      200,
+    );
   },
 );
 
@@ -2553,19 +2555,10 @@ app.openapi(
       );
     }
 
-    const { data: existingSessions } = await supabase
-      .from('sessions')
-      .select('session_date, start_time')
-      .eq('class_id', id)
-      .gte('session_date', from)
-      .lte('session_date', to);
-
-    const existingSet = new Set(
-      (existingSessions || []).map(
-        (s: { session_date: string; start_time: string }) =>
-          `${s.session_date}|${normalizeTime(s.start_time)}`,
-      ),
-    );
+    // 調過課、改過時間的課也算已經有課（#3625）；預覽與建立共用同一段
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取課堂失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const existing = await generationExisting(pool, { orgId, classId: id, from, to });
 
     const plan = buildSessionGenerationPlan({
       orgId,
@@ -2583,7 +2576,7 @@ app.openapi(
         effectiveFrom: schedule.effective_from as string,
         effectiveTo: (schedule.effective_to as string | null) ?? null,
       })),
-      existingKeys: existingSet,
+      existingKeys: existing.keys,
       excludeDates: excludeSet,
     });
 
