@@ -51,6 +51,8 @@ export interface ParentInvoice {
   payments: ParentPaymentRecord[];
   /** 最新一筆「我已轉帳」回報（R5-7）：pending 等櫃檯確認、dismissed 櫃檯沒對到；沒回報過或已確認 → null */
   report: ParentPaymentReport | null;
+  /** 多繳是退班造成的（#3512）：哪幾班、財務決定不退了沒；其他 → null */
+  withdrawal: { classNames: string[]; kept: boolean } | null;
   createdAt: string;
 }
 
@@ -76,8 +78,10 @@ export interface ParentInvoiceListResponse {
     pageSize: number;
     /** 這個孩子全部未繳清帳單的 (total − netPaid) 加總，不分頁截斷 */
     totalDue: number;
-    /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢不算 */
+    /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢、退班造成的（#3512）不算 */
     overpaid: number;
+    /** 退了、帳還沒結完的班（#3512）；財務決定不退的不算 */
+    settlingClasses: string[];
     /** 全量張數（#2446），不受分頁截斷 */
     counts: { pending: number; paid: number; voided: number };
     /** 待繳裡最早、已過的期限；沒有 → null */
