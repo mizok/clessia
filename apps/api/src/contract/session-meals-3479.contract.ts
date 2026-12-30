@@ -1,0 +1,442 @@
+import { randomUUID } from 'node:crypto';
+import { Pool, type PoolClient } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  MealsChangedError,
+  planSessionMeals,
+  writeSessionMeals,
+  type SessionDayChange,
+  type SessionMealChoice,
+  type SessionMealPlan,
+} from '../lib/session-meals';
+import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * **停課、調課、恢復上課那天的餐（#3479）**：對真 DB 驗「列哪些人」與寫入。情境編號同單上的契約清單。
+ * 路由（整筆退回的預覽、通知、權限）等 #3655、#3677 進 main 後接上再加。
+ */
+
+const DB = process.env['DATABASE_URL'];
+if (!DB && process.env['CONTRACT_REQUIRED']) {
+  throw new Error('[contract] CONTRACT_REQUIRED 但沒有 DATABASE_URL');
+}
+const run = DB ? describe : describe.skip;
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+run('停課、調課、恢復上課那天的餐（#3479）', () => {
+  const ctx = { orgId: '', userId: '' };
+  const fx = { a: '', b: '', course: '', english: '', math: '', science: '' };
+  const today = getCurrentTaipeiDateString();
+  const day = (n: number) => addDaysToDateString(today, n);
+  const D7 = day(7);
+  const NONE: SessionMealChoice = { cancel: [], keep: [], restore: [], drop: [] };
+
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+
+  const klass = (campus: string, name: string) =>
+    one('insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)', [
+      ctx.orgId,
+      campus,
+      fx.course,
+      name,
+    ]);
+  const student = (name: string) =>
+    one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [ctx.orgId, name]);
+  const enroll = (
+    studentId: string,
+    classId: string,
+    p: { status?: string; to?: string | null } = {},
+  ) =>
+    one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount,
+                                effective_from, effective_to)
+       values ($1, $2, $3, $4, 'monthly', 3000, $5, $6)`,
+      [ctx.orgId, classId, studentId, p.status ?? 'active', day(-60), p.to ?? null],
+    );
+  /** 在這幾班上課的學生 */
+  const kid = async (name: string, ...classes: string[]) => {
+    const id = await student(name);
+    for (const c of classes) await enroll(id, c);
+    return id;
+  };
+  const session = (classId: string, date: string, start = '18:00', attendees?: string[]) =>
+    one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, attendee_ids)
+       values ($1, $2, $3, $4::time, $4::time + interval '2 hours', 'scheduled', 'unassigned', $5)`,
+      [ctx.orgId, classId, date, start, attendees ?? null],
+    );
+  const meal = (studentId: string, date = D7, campus = fx.a) =>
+    one(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+       values ($1, $2, $3, true, $4, 80)`,
+      [ctx.orgId, studentId, date, campus],
+    );
+  const mealOf = async (id: string) =>
+    (
+      await q<{ ordered: boolean; batch: string | null; campus: string; price: number }>(
+        `select ordered, cancelled_batch_id as batch, campus_id as campus, unit_price::int as price
+           from meal_records where id = $1`,
+        [id],
+      )
+    )[0]!;
+
+  type Op = { cancel?: string[]; restore?: string[]; move?: Record<string, string> };
+  /** 先改課再問，跟路由同一個順序；`choose` 沒給＝只預覽（退回） */
+  const change = async (
+    op: Op,
+    choose?: (
+      plan: SessionMealPlan,
+      db: PoolClient,
+    ) => SessionMealChoice | Promise<SessionMealChoice>,
+    batchId: string = randomUUID(),
+  ): Promise<{ plan: SessionMealPlan; batchId: string }> => {
+    const db = await pool!.connect();
+    try {
+      await db.query('begin');
+      const ids = [...(op.cancel ?? []), ...(op.restore ?? []), ...Object.keys(op.move ?? {})];
+      const { rows } = await db.query<{ id: string; date: string; start: string; end: string }>(
+        `select id, session_date::text as date, start_time::text as start, end_time::text as "end"
+           from sessions where id = any($1)`,
+        [ids],
+      );
+      const slot = new Map(rows.map(({ id, ...s }) => [id, s]));
+      const changes: SessionDayChange[] = [
+        ...(op.cancel ?? []).map((id) => ({ sessionId: id, from: slot.get(id)!, to: null })),
+        ...(op.restore ?? []).map((id) => ({ sessionId: id, from: null, to: slot.get(id)! })),
+        ...Object.entries(op.move ?? {}).map(([id, date]) => ({
+          sessionId: id,
+          from: slot.get(id)!,
+          to: { ...slot.get(id)!, date },
+        })),
+      ];
+      await db.query("update sessions set status = 'cancelled' where id = any($1)", [
+        op.cancel ?? [],
+      ]);
+      await db.query("update sessions set status = 'scheduled' where id = any($1)", [
+        op.restore ?? [],
+      ]);
+      for (const [id, date] of Object.entries(op.move ?? {})) {
+        await db.query('update sessions set session_date = $2 where id = $1', [id, date]);
+      }
+      const plan = await planSessionMeals(db, { orgId: ctx.orgId, today, changes });
+      if (choose) {
+        const choice = await choose(plan, db);
+        await writeSessionMeals(db, { orgId: ctx.orgId, batchId, plan, choice });
+      }
+      await db.query(choose ? 'commit' : 'rollback');
+      return { plan, batchId };
+    } catch (err) {
+      await db.query('rollback');
+      throw err;
+    } finally {
+      db.release();
+    }
+  };
+  const cancelAll = (plan: SessionMealPlan) => ({
+    ...NONE,
+    cancel: plan.cancellable.map((m) => m.mealId),
+  });
+  const restoreAll = (plan: SessionMealPlan) => ({
+    ...NONE,
+    restore: plan.restorable.map((m) => m.mealId),
+  });
+  const names = (meals: readonly { studentName: string }[]) =>
+    meals.map((m) => m.studentName).sort();
+
+  const PER_TEST = [
+    'meal_records',
+    'invoices',
+    'leave_requests',
+    'trial_requests',
+    'sessions',
+    'enrollments',
+    'students',
+    'classes',
+  ];
+  const wipe = async () => {
+    for (const table of PER_TEST) await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+  };
+
+  beforeAll(async () => {
+    ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
+    ctx.orgId = await one(
+      "insert into organizations (name) values ('#3479 契約：停課那天的餐')",
+      [],
+    );
+    fx.a = await one("insert into campuses (org_id, name) values ($1, 'A 校')", [ctx.orgId]);
+    fx.b = await one("insert into campuses (org_id, name) values ($1, 'B 校')", [ctx.orgId]);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '英文')", [
+      ctx.orgId,
+    ]);
+    fx.course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '國三英文', $3)",
+      [ctx.orgId, fx.a, subject],
+    );
+  });
+  beforeEach(async () => {
+    await wipe();
+    fx.english = await klass(fx.a, '英文');
+    fx.math = await klass(fx.a, '數學');
+    fx.science = await klass(fx.b, '自然');
+  });
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    await wipe();
+    for (const table of ['courses', 'subjects', 'campuses', 'audit_logs']) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+    await q('delete from organizations where id = $1', [ctx.orgId]);
+  });
+
+  it('1、15 停之後的課：三位都列；選兩位取消、一位保留，照選的寫。只預覽什麼都沒變', async () => {
+    const s = await session(fx.english, D7);
+    const ids: string[] = [];
+    for (const name of ['小明', '小美', '小強']) ids.push(await meal(await kid(name, fx.english)));
+
+    const { plan: seen } = await change({ cancel: [s] });
+    expect(names(seen.cancellable)).toEqual(['小強', '小明', '小美'].sort());
+    expect(seen.cancellable.every((m) => !m.today && m.elsewhere.length === 0)).toBe(true);
+    expect((await q('select status from sessions where id = $1', [s]))[0]).toEqual({
+      status: 'scheduled',
+    });
+    expect((await mealOf(ids[0]!)).ordered).toBe(true);
+
+    const { batchId } = await change({ cancel: [s] }, () => ({
+      ...NONE,
+      cancel: ids.slice(0, 2),
+      keep: ids.slice(2),
+    }));
+    expect(await mealOf(ids[0]!)).toMatchObject({ ordered: false, batch: batchId });
+    expect(await mealOf(ids[1]!)).toMatchObject({ ordered: false, batch: batchId });
+    expect(await mealOf(ids[2]!)).toMatchObject({ ordered: true, batch: null });
+  });
+
+  it('2、3 今天的列出並標今天；過去的不列', async () => {
+    const [now, past] = [await session(fx.english, today), await session(fx.english, day(-7))];
+    const m = await kid('小明', fx.english);
+    await meal(m, today);
+    await meal(m, day(-7));
+    const { plan } = await change({ cancel: [now, past] });
+    expect(plan.cancellable.map((x) => [x.date, x.today])).toEqual([[today, true]]);
+  });
+
+  it('4 那天還有別的課：同分校的不列、只剩別校的列出並帶校名；餐訂在別校的，哪一校有課都不列', async () => {
+    const s = await session(fx.english, D7);
+    await session(fx.math, D7, '15:00');
+    await session(fx.science, D7, '15:00');
+    await meal(await kid('小明', fx.english));
+    await meal(await kid('小華', fx.english, fx.math));
+    await meal(await kid('小美', fx.english, fx.science));
+    await meal(await kid('小芳', fx.english, fx.math), D7, fx.b);
+    await meal(await kid('小文', fx.english), D7, fx.b);
+    const { plan } = await change({ cancel: [s] });
+    expect(new Map(plan.cancellable.map((m) => [m.studentName, m.elsewhere]))).toEqual(
+      new Map([
+        ['小明', []],
+        ['小美', ['B 校']],
+        ['小文', []],
+      ]),
+    );
+  });
+
+  it('5、22 已開進帳單的另外列、不能取消；硬送就整筆退回', async () => {
+    const s = await session(fx.english, D7);
+    const mine = await meal(await kid('小明', fx.english));
+    const an = await kid('小安', fx.english);
+    const billed = await meal(an);
+    const invoice = await one(
+      `insert into invoices (org_id, campus_id, student_id, invoice_no, issued_at, due_date)
+       values ($1, $2, $3, '3479-1', $4, $4)`,
+      [ctx.orgId, fx.a, an, today],
+    );
+    const item = await one(
+      "insert into invoice_items (invoice_id, type, amount, note) values ($1, 'meal', 80, '餐費')",
+      [invoice],
+    );
+    await q('update meal_records set invoice_item_id = $2 where id = $1', [billed, item]);
+
+    const { plan } = await change({ cancel: [s] });
+    expect([names(plan.cancellable), names(plan.billed)]).toEqual([['小明'], ['小安']]);
+    await expect(
+      change({ cancel: [s] }, () => ({ ...NONE, cancel: [mine, billed] })),
+    ).rejects.toBeInstanceOf(MealsChangedError);
+    expect(await mealOf(mine)).toMatchObject({ ordered: true, batch: null });
+    expect((await q('select status from sessions where id = $1', [s]))[0]).toEqual({
+      status: 'scheduled',
+    });
+  });
+
+  it('6 待繳費、試聽的列（試聽另外標）；停權中、已退班、補課沒排他的不列', async () => {
+    const s = await session(fx.english, D7);
+    await meal(await kid('在籍', fx.english));
+    const pending = await student('待繳費');
+    await enroll(pending, fx.english, { status: 'pending_payment' });
+    await meal(pending);
+    const trial = await student('試聽');
+    const request = await one(
+      `insert into trial_requests (org_id, student_id, course_id, class_id, status, requested_by)
+       values ($1, $2, $3, $4, 'scheduled', $5)`,
+      [ctx.orgId, trial, fx.course, fx.english, ctx.userId],
+    );
+    await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+      request,
+      s,
+    ]);
+    await meal(trial);
+    const paused = await student('停權');
+    const e = await enroll(paused, fx.english);
+    await q("update enrollments set status = 'suspended' where id = $1", [e]);
+    await meal(paused);
+    const left = await student('退班');
+    await enroll(left, fx.english, { status: 'withdrawal', to: day(3) });
+    await meal(left);
+
+    const { plan } = await change({ cancel: [s] });
+    expect(new Map(plan.cancellable.map((m) => [m.studentName, m.trialOnly]))).toEqual(
+      new Map([
+        ['在籍', false],
+        ['待繳費', false],
+        ['試聽', true],
+      ]),
+    );
+
+    const [listed, other] = [await kid('有排', fx.math), await kid('沒排', fx.math)];
+    await meal(listed);
+    await meal(other);
+    const makeup = await session(fx.math, D7, '10:00', [listed]);
+    expect(names((await change({ cancel: [makeup] })).plan.cancellable)).toEqual(['有排']);
+  });
+
+  it('7 一次停掉同一位的兩班：餐只列一次、只算在一班', async () => {
+    const both = [await session(fx.english, D7), await session(fx.math, D7, '15:00')];
+    const id = await meal(await kid('小華', fx.english, fx.math));
+    const { plan, batchId } = await change({ cancel: both }, cancelAll);
+    expect(plan.cancellable.map((m) => m.mealId)).toEqual([id]);
+    expect(await mealOf(id)).toMatchObject({ ordered: false, batch: batchId });
+  });
+
+  it('8 分兩次停、只恢復先停的那班：一樣問訂回', async () => {
+    const [english, math] = [await session(fx.english, D7), await session(fx.math, D7, '15:00')];
+    const id = await meal(await kid('小華', fx.english, fx.math));
+    expect((await change({ cancel: [math] }, cancelAll)).plan.cancellable).toEqual([]);
+    expect((await change({ cancel: [english] }, cancelAll)).plan.cancellable).toHaveLength(1);
+    const { plan } = await change({ restore: [math] }, restoreAll);
+    expect(plan.restorable.map((m) => m.mealId)).toEqual([id]);
+    expect(await mealOf(id)).toEqual({ ordered: true, batch: null, campus: fx.a, price: 80 });
+  });
+
+  it('9、10 調到別天問原本那天；日期沒變不問；調回來問訂回', async () => {
+    const s = await session(fx.english, D7);
+    const id = await meal(await kid('小明', fx.english));
+    expect((await change({ move: { [s]: D7 } })).plan).toEqual({
+      cancellable: [],
+      billed: [],
+      restorable: [],
+    });
+    const { plan } = await change({ move: { [s]: day(14) } }, cancelAll);
+    expect(plan.cancellable.map((m) => m.date)).toEqual([D7]);
+    expect((await mealOf(id)).ordered).toBe(false);
+    const back = await change({ move: { [s]: D7 } }, restoreAll);
+    expect(back.plan.restorable.map((m) => m.mealId)).toEqual([id]);
+    expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null });
+  });
+
+  it('9c 整批往後一天、別班的課補進來的那天不列', async () => {
+    const [english, math] = [await session(fx.english, day(6)), await session(fx.math, D7)];
+    const hua = await kid('小華', fx.english, fx.math);
+    await meal(hua, day(6));
+    await meal(hua, D7);
+    const { plan } = await change({ move: { [math]: day(8), [english]: D7 } });
+    expect(plan.cancellable.map((m) => m.date)).toEqual([day(6)]);
+  });
+
+  it('11、20 訂回與不要：都不再留批號，不要的之後恢復別的課也不問；行政自己取消的不問', async () => {
+    const both = [await session(fx.english, D7), await session(fx.math, D7, '15:00')];
+    const ming = await meal(await kid('小明', fx.english, fx.math));
+    const hua = await meal(await kid('小華', fx.english, fx.math));
+    const own = await meal(await kid('自己取消', fx.english, fx.math));
+    await q('update meal_records set ordered = false where id = $1', [own]);
+    await change({ cancel: both }, cancelAll);
+
+    const { plan } = await change({ restore: [both[1]!] }, () => ({
+      ...NONE,
+      restore: [ming],
+      drop: [hua],
+    }));
+    expect(names(plan.restorable)).toEqual(['小華', '小明'].sort());
+    expect(await mealOf(ming)).toMatchObject({ ordered: true, batch: null, price: 80 });
+    expect(await mealOf(hua)).toMatchObject({ ordered: false, batch: null });
+    expect((await change({ restore: [both[0]!] })).plan.restorable).toEqual([]);
+  });
+
+  it('12 只恢復有名單的補課：只問名單上的人', async () => {
+    const [ming, mei] = [await kid('小明', fx.english), await kid('小美', fx.english)];
+    await meal(ming);
+    await meal(mei);
+    const [usual, makeup] = [
+      await session(fx.english, D7),
+      await session(fx.english, D7, '15:00', [ming]),
+    ];
+    expect((await change({ cancel: [usual, makeup] }, cancelAll)).plan.cancellable).toHaveLength(2);
+    expect(names((await change({ restore: [makeup] })).plan.restorable)).toEqual(['小明']);
+  });
+
+  it.each([
+    ['自然（B 校）', 'science', 'b'],
+    ['英文（A 校）', 'english', 'a'],
+  ] as const)('13 訂回算哪間分校：只恢復%s', async (_label, back, campus) => {
+    const s = {
+      english: await session(fx.english, D7),
+      science: await session(fx.science, D7, '15:00'),
+    };
+    const id = await meal(await kid('小美', fx.english, fx.science));
+    await change({ cancel: [s.english] }, cancelAll);
+    await change({ cancel: [s.science] }, cancelAll);
+    await change({ restore: [s[back]] }, restoreAll);
+    expect(await mealOf(id)).toMatchObject({ ordered: true, campus: fx[campus] });
+  });
+
+  it('14 列出來之後有變：少選一份、或剛開進帳單，都整筆退回', async () => {
+    const s = await session(fx.english, D7);
+    const id = await meal(await kid('小明', fx.english));
+    await expect(change({ cancel: [s] }, () => NONE)).rejects.toBeInstanceOf(MealsChangedError);
+    await expect(
+      change({ cancel: [s] }, async (plan, db) => {
+        await db.query('update meal_records set ordered = false where id = $1', [id]);
+        return cancelAll(plan);
+      }),
+    ).rejects.toBeInstanceOf(MealsChangedError);
+    expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null });
+  });
+
+  it('21 那天請假的列出並標請假；別天請假的不標', async () => {
+    const s = await session(fx.english, D7);
+    const [ming, mei] = [await kid('小明', fx.english), await kid('小美', fx.english)];
+    await meal(ming);
+    await meal(mei);
+    await change({ cancel: [s] }, cancelAll);
+    for (const [who, date] of [
+      [ming, D7],
+      [mei, day(8)],
+    ]) {
+      await one(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+         values ($1, $2, $3, $3, $4, 'admin')`,
+        [ctx.orgId, who, date, ctx.userId],
+      );
+    }
+    const { plan } = await change({ restore: [s] });
+    expect(new Map(plan.restorable.map((m) => [m.studentName, m.onLeave]))).toEqual(
+      new Map([
+        ['小明', true],
+        ['小美', false],
+      ]),
+    );
+  });
+});
