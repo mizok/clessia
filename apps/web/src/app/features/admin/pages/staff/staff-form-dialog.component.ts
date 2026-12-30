@@ -119,6 +119,14 @@ export class StaffFormDialogComponent {
   protected readonly isAdminRole = computed(() => this.formData().roles.includes('admin'));
   protected readonly isTeacherRole = computed(() => this.formData().roles.includes('teacher'));
   /**
+   * 服務分校可以不選（#3651，反方席 12-30）：本來就沒分校、列上是灰字「全部分校」的人（看得到全部分校的管理員）。
+   * 不然擁有者改個電話也存不了，隨便選一間又清不掉。在視窗裡勾了老師就恢復必填（排課要老師有分校）。
+   */
+  protected readonly campusOptional = computed(() => {
+    const st = this.staff();
+    return !!st && st.campusIds.length === 0 && !st.campusUnassigned && !this.isTeacherRole();
+  });
+  /**
    * 角色勾選框為什麼不能改（#1314 ST3／ST8，判準同 API `checkSelfAssignment`、`manage_roles`）。
    * 只管編輯 —— 新增本來就要 `manage_roles`（API 擋），沒有的人存檔會收到那句錯誤。
    */
@@ -169,7 +177,7 @@ export class StaffFormDialogComponent {
       !this.isEditing() && !f.email.trim() && 'Email',
       !this.isEditing() && !f.phone.trim() && '電話',
       f.roles.length === 0 && '角色',
-      f.campusIds.length === 0 && '服務分校',
+      f.campusIds.length === 0 && !this.campusOptional() && '服務分校',
       f.roles.includes('teacher') && f.subjectIds.length === 0 && '教學科目',
     ].filter(Boolean);
     return missing.length ? `還沒填：${missing.join('、')}` : null;
@@ -201,7 +209,9 @@ export class StaffFormDialogComponent {
     // A6 staff.html：電話必填（`req: true`）—— 只在新增時。既有人員多半沒填（建立流程原本選填，
     // seed 99／99 位都沒有），編輯時也擋的話，改個名字就存不了；編輯時改成欄位下的提示
     if (!this.isEditing() && !form.phone.trim()) found['phone'] = '請填寫電話';
-    if (form.campusIds.length === 0) found['campusIds'] = '請選擇服務分校';
+    if (form.campusIds.length === 0 && !this.campusOptional()) {
+      found['campusIds'] = '請選擇服務分校';
+    }
     if (form.roles.length === 0) found['roles'] = '請選擇角色';
     // **這個條件本來就跟角色綁**（#663 的 ② 查證後不是「沒有綁」）——
     // 不教書的人根本看不到這個欄位，因為整個區塊在 `@if (isTeacherRole())` 裡。
@@ -255,8 +265,11 @@ export class StaffFormDialogComponent {
       const before = this.staff()!.roles;
       const rolesChanged =
         before.length !== form.roles.length || form.roles.some((r) => !before.includes(r));
+      // 可不選又沒選：不送 campusIds（API 不動他的分校，#3651）
+      const { campusIds, ...rest } = commonInput;
       const input: UpdateStaffInput = {
-        ...commonInput,
+        ...rest,
+        ...(campusIds.length > 0 || !this.campusOptional() ? { campusIds } : {}),
         ...(rolesChanged && { roles: form.roles }),
       };
 
