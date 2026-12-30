@@ -113,6 +113,7 @@
         }
       }
     }
+    <p class="m-0 text-sm text-zinc-700" data-testid="deactivate-undo">{{ undo() }}</p>
     @if (error(); as e) {
       <p class="m-0 text-sm text-error-700" role="alert" data-testid="deactivate-error">{{ e }}</p>
     }
@@ -125,7 +126,7 @@
       [disabled]="saving()"
       (click)="cancel()"
     >
-      取消
+      先不停用
     </button>
     <button
       type="submit"
