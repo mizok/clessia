@@ -1748,6 +1748,23 @@ run('班結束後要處理的名單（#3404）', () => {
       far = await staffOf(fx.other);
       await staffOf(fx.campus, 'manage_courses');
     }, 60_000);
+    /** 已開帳、還訂著的餐（1/21） */
+    const mealLater = async ({ student }: { student: string }) => {
+      const inv = await one(
+        `insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, $2, $3, '2026-01-01')`,
+        [ctx.orgId, fx.campus, student],
+      );
+      const item = await one(
+        "insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 100)",
+        [inv],
+      );
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, campus_id, ordered, chargeable,
+                                   unit_price, invoice_item_id)
+         values ($1, $2, '2026-01-21', $3, true, true, 100, $4)`,
+        [ctx.orgId, student, fx.campus, item],
+      );
+    };
 
     it('有人要決定才發：只發給看得到的財務，只差繳費的不算；重跑不重複', async () => {
       const { klass, ids } = await january('通知');
@@ -1761,7 +1778,8 @@ run('班結束後要處理的名單（#3404）', () => {
       await bill(await enroll(full.klass), { amount: 3000 });
       await endFinishedClasses(pool!, NEXT, [ctx.orgId]);
       expect(ids.size).toBe(8);
-      // 結束日當天還不發
+      // 結束日當天還不發：名單上已經有餐要退也一樣
+      await mealLater(gone);
       await fire(END);
       expect(await notes(klass)).toEqual([]);
       await fire();
@@ -1786,8 +1804,11 @@ run('班結束後要處理的名單（#3404）', () => {
       const kid = await enroll(klass, { status: 'pending_payment' });
       await bill(kid);
       const done = await january('都處理完');
-      await bill(await enroll(done.klass));
+      const handled = await enroll(done.klass);
+      await bill(handled);
       await endClass(done.klass);
+      // 決定過的人還訂著餐：他處理時就看得到，不再通知
+      await mealLater(handled);
       await q(
         'update enrollment_end_snapshots set settled_at = now() where run_id in (select id from class_end_runs where class_id = $1)',
         [done.klass],
