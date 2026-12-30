@@ -20,6 +20,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **收班取消的課恢復上課時，收班留下的 0 元紀錄要拿掉（#3469 第 1 張）**，對真的本機 PostgREST＋Postgres 跑。
  * 班每週一、三，1/15 提早收掉，1/19、21、26、28 沒上到；月費 3,000 已繳清。這裡都看 1/19 那堂。
  * 整班重開（#3469 第 2 張）還沒做，`reopen` 照它的做法直接寫。
+ * 後半（第 1b 張）：班沒收，1/19 一般停課選「不退」之後又恢復上課。
  */
 const URL = process.env['SUPABASE_URL'];
 const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
@@ -94,7 +95,40 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
   }
 
   /** 一班、一位繳清的學生，1/15 收掉。`slot`＝只排到 1/14、有固定課表（每週一）：1/19、1/26 由收班補建 */
-  const ended = async (name: string, slot = false): Promise<Fixture & { slot: string | null }> => {
+  const ended = async (name: string, slot = false) => {
+    const f = await january(name, slot);
+    await withTx(pool!, (db) =>
+      applyClassEnd(db, {
+        orgId: ctx.orgId,
+        classId: f.klass,
+        endDate: '2026-01-15',
+        today: '2026-01-15',
+        now: '21:00',
+        deactivate: false,
+        userId: ctx.userId,
+        reason: '班級提前結束',
+        batchId: crypto.randomUUID(),
+        actorName: null,
+      }),
+    );
+    return { ...f, lost: await lostOf(f.klass) };
+  };
+  const lostOf = async (klass: string) =>
+    (
+      await q<{ id: string }>(
+        "select id from sessions where class_id = $1 and session_date = '2026-01-19'",
+        [klass],
+      )
+    )[0]!.id;
+  /** 班沒收、1/19 一般停課 */
+  const stopped = async (name: string, slot = false) => {
+    const f = await january(name, slot, true);
+    const g = { ...f, lost: await lostOf(f.klass) };
+    await cancel(g);
+    return g;
+  };
+  /** 一班、一位繳清的學生。`slot`＝有固定課表（每週一），預設只排到 1/14；`full`＝排到月底 */
+  const january = async (name: string, slot: boolean, full = false) => {
     const klass = await one(
       `insert into classes (org_id, campus_id, course_id, name, start_date, end_date)
        values ($1, $2, $3, $4, '2025-09-01', '2026-06-30')`,
@@ -107,7 +141,8 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
           [klass],
         )
       : null;
-    for (const day of slot ? ['2026-01-05', '2026-01-12'] : JAN) {
+    const mondays = ['2026-01-05', '2026-01-12', ...(full ? ['2026-01-19', '2026-01-26'] : [])];
+    for (const day of slot ? mondays : JAN) {
       const event = await one(
         `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
          values ($1, 'session', '課', $2, '18:00', '20:00', $3)`,
@@ -120,6 +155,10 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
         [ctx.orgId, klass, slotId, day, event],
       );
     }
+    return { klass, slot: slotId, ...(await enroll(klass)) };
+  };
+  /** 一位學生報名這班、一月學費 3,000 已繳清 */
+  const enroll = async (klass: string) => {
     const student = await one(
       "insert into students (org_id, name, grade) values ($1, '學生', 'J2')",
       [ctx.orgId],
@@ -144,25 +183,7 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
        values ($1, $2, 'payment', 3000, '2026-01-02', 'cash', $3)`,
       [ctx.orgId, inv, ctx.userId],
     );
-    await withTx(pool!, (db) =>
-      applyClassEnd(db, {
-        orgId: ctx.orgId,
-        classId: klass,
-        endDate: '2026-01-15',
-        today: '2026-01-15',
-        now: '21:00',
-        deactivate: false,
-        userId: ctx.userId,
-        reason: '班級提前結束',
-        batchId: crypto.randomUUID(),
-        actorName: null,
-      }),
-    );
-    const [lost] = await q<{ id: string }>(
-      "select id from sessions where class_id = $1 and session_date = '2026-01-19'",
-      [klass],
-    );
-    return { klass, kid, inv, lost: lost!.id, slot: slotId };
+    return { kid, inv };
   };
   /** 財務在班結束名單決定：`waive` 少收多少，null＝照收 */
   const decide = async (f: Fixture, waive: number | null) => {
@@ -275,12 +296,52 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
     (await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [f.klass] })).filter(
       (s) => s.sessionId === f.lost,
     );
-  const audits = (f: Fixture) =>
+  const audits = (f: Fixture, action = 'class_end_keep_undo') =>
     q<{ user_id: string; details: Record<string, unknown> }>(
       `select user_id, details from audit_logs
-        where org_id = $1 and action = 'class_end_keep_undo' and resource_id = $2`,
-      [ctx.orgId, f.kid],
+        where org_id = $1 and action = $3 and resource_id = $2`,
+      [ctx.orgId, f.kid, action],
     );
+  /** 停課清單的決定：`amount`＝退多少（只減帳單），沒給＝不退 */
+  const settle = (f: Fixture, amount?: number) =>
+    withTx(pool!, async (db) => {
+      const row = { enrollmentId: f.kid, sessionIds: [f.lost] };
+      const base = {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        userName: null,
+        reason: '說好照收',
+        today: TODAY,
+      };
+      return amount === undefined
+        ? saveDecisionsInTx(db, { ...base, choice: 'keep', rows: [row] })
+        : saveDecisionsInTx(db, {
+            ...base,
+            choice: 'refund',
+            rows: [{ ...row, invoiceId: f.inv, amount, expected: await money(f) }],
+          });
+    });
+  /** 恢復上課改了課、還沒存完的時候做 `act`：要等它做完才往下 */
+  const whileUncancelling = async <T>(f: Fixture, act: () => Promise<T>) => {
+    const client = await pool!.connect();
+    try {
+      await client.query('begin');
+      await client.query("update sessions set status = 'scheduled' where id = $1", [f.lost]);
+      let settled = false;
+      const pending = act().then(
+        (value) => ({ value, error: null }),
+        (error: unknown) => ({ value: null, error }),
+      );
+      void pending.then(() => (settled = true));
+      await new Promise((r) => setTimeout(r, 500));
+      expect(settled).toBe(false);
+      await client.query('commit');
+      return await pending;
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+  };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -514,5 +575,98 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
       client.release();
     }
     expect(await rowOf(f)).toMatchObject({ amount: 0, decided: false, recharged: true });
+  });
+
+  it.each<Route>(['課表', '班級頁'])(
+    '一般停課選不退 → %s恢復上課：全班那堂的不退都刪掉、留操作紀錄，那堂能退；別堂的不動',
+    async (route) => {
+      const f = await stopped(`不退 ${route}`);
+      const other = { ...f, ...(await enroll(f.klass)) };
+      const [next] = await q<{ id: string }>(
+        "select id from sessions where class_id = $1 and session_date = '2026-01-21'",
+        [f.klass],
+      );
+      const later = { ...f, lost: next!.id };
+      await cancel(later);
+      for (const x of [f, other, later]) await settle(x);
+      expect(await rowOf(f)).toMatchObject({ source: 'class_cancel', amount: 0, decided: true });
+      await uncancel(f, route);
+      expect(await rowOf(f)).toBeUndefined();
+      expect(await rowOf(other)).toBeUndefined();
+      expect(await rowOf(later)).toMatchObject({ source: 'class_cancel', decided: true });
+      expect(await audits(f, 'cancelled_unmade_keep_undo')).toMatchObject([
+        {
+          user_id: ctx.userId,
+          details: { sessionIds: [f.lost], keepReason: '說好照收', note: '那堂恢復上課' },
+        },
+      ]);
+      expect(await refund(f)).toMatchObject({ status: 'done' });
+      expect(await money(f)).toEqual({ total: 2800, netPaid: 2800 });
+    },
+  );
+
+  it.each([undefined, 200])(
+    '不退 → 恢復上課 → 又停課：停課清單再問一次，選得進去（退 %s）',
+    async (amount) => {
+      const f = await stopped(`不退又停課 ${amount}`);
+      await settle(f);
+      expect(await asked(f)).toEqual([]);
+      await uncancel(f);
+      await cancel(f);
+      expect(await asked(f)).toMatchObject([{ enrollmentId: f.kid }]);
+      await settle(f, amount);
+      expect(await rowOf(f)).toMatchObject({ source: 'class_cancel', amount: amount ?? 0 });
+      expect(await money(f)).toMatchObject({ total: 3000 - (amount ?? 0) });
+    },
+  );
+
+  it('不退 → 恢復上課 → 改固定時段：停過課所以還是留著，但原因沒有「有人不收」', async () => {
+    const f = await stopped('不退改時段', true);
+    await settle(f);
+    await uncancel(f);
+    const done = await splitSchedule(pool!, {
+      orgId: ctx.orgId,
+      classId: f.klass,
+      scheduleId: f.slot!,
+      scope: null,
+      fromDate: '2026-01-16',
+      weekday: 2,
+      startTime: '18:00',
+      endTime: '20:00',
+      teacherId: null,
+      classroomId: null,
+      createdBy: ctx.userId,
+      dryRun: true,
+    });
+    expect(done).toMatchObject({
+      status: 'done',
+      kept: [{ sessionDate: '2026-01-19', reasons: ['schedule_change'] }],
+    });
+  });
+
+  it('停課退過 200 → 恢復上課：紀錄與帳單都不動', async () => {
+    const f = await stopped('停課退過');
+    await settle(f, 200);
+    await uncancel(f);
+    expect(await rowOf(f)).toMatchObject({ source: 'class_cancel', amount: 200, decided: true });
+    expect(await money(f)).toMatchObject({ total: 2800 });
+    expect(await audits(f, 'cancelled_unmade_keep_undo')).toEqual([]);
+  });
+
+  it('恢復上課還沒存完就選不退：等它做完，說資料變了、什麼都沒寫', async () => {
+    const f = await stopped('同時選不退');
+    const { error } = await whileUncancelling(f, () => settle(f));
+    expect(error).toMatchObject({ detail: { code: 'STALE' } });
+    expect(await rowOf(f)).toBeUndefined();
+  });
+
+  it('單堂恢復上課還沒存完就在班結束名單選照收：等它做完，那堂不留紀錄、其他三堂照記', async () => {
+    const f = await ended('同時照收');
+    const { error } = await whileUncancelling(f, () => decide(f, null));
+    expect(error).toBeNull();
+    expect(await rowOf(f)).toBeUndefined();
+    expect(
+      await q('select count(*)::int as n from session_waivers where enrollment_id = $1', [f.kid]),
+    ).toEqual([{ n: 3 }]);
   });
 });
