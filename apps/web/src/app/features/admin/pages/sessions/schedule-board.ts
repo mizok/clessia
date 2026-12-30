@@ -26,7 +26,6 @@ import { CoursesService, courseFilterLabel, type Course } from '@core/courses.se
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type Session, type SessionQueryParams } from '@core/sessions.service';
-import type { Staff } from '@core/staff.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
@@ -744,11 +743,10 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   }
 
   protected openAssignSingle(session: Session): void {
-    const eligibleTeachers = this.getEligibleTeachersForSession(session);
     const ref = this.dialogService.open(SessionAssignDialogComponent, {
       width: 'var(--dlg-w-md)',
       showHeader: false,
-      data: { session, ...(eligibleTeachers.length > 0 ? { teachers: eligibleTeachers } : {}) },
+      data: { session },
       appendTo: this.overlayContainer ?? 'body',
     });
     ref?.onClose.subscribe((result) => {
@@ -987,15 +985,6 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     const current = [...this.selectedStatuses()].sort().join(',');
     const def = [...ALL_SESSION_STATUSES].sort().join(',');
     return current === def;
-  }
-
-  private getEligibleTeachersForSession(session: Session): Staff[] {
-    const campusTeachers = this.activeTeachers().filter((t) =>
-      t.campusIds.includes(session.campusId),
-    );
-    const course = this.courses().find((c) => c.id === session.courseId);
-    if (!course) return campusTeachers;
-    return campusTeachers.filter((t) => t.subjectIds.includes(course.subjectId));
   }
 
   private loadFilters(): void {
