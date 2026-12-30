@@ -148,6 +148,19 @@ describe('VoidInvoiceDialog', () => {
     expect(voidInvoice).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['在讀', 'active', true],
+    ['停權', 'suspended', true],
+    ['已退班', 'withdrawal', false],
+    ['沒連到報名', null, false],
+  ])(
+    '已收淨額 > 0、%s：還在讀的才說改辦退班不用先退款（#3488）',
+    (_label, enrollmentStatus, says) => {
+      const { text } = mount(1000, [{ ...ITEMS[0], enrollmentStatus }]);
+      expect(text('void-blocked')?.includes('他不報了的話請改辦退班，不用先退款。')).toBe(says);
+    },
+  );
+
   it('淨額 < 0：寫「退款比收款多」，確認鈕停用', () => {
     const { el, btn } = mount(-500);
     expect(el.querySelector('[data-testid="void-blocked"]')!.textContent).toContain(
