@@ -37,13 +37,19 @@ export function normalizeRefundTerms(value: string | null, today: string): strin
 
 export interface ReceiptRefundTerms {
   readonly text: string;
-  /** 第一筆收款的日期（YYYY-MM-DD）；還沒收款是 null */
+  /** 最近一輪第一筆收款的日期（YYYY-MM-DD）；還沒收款是 null */
   readonly paidAt: string | null;
 }
 
 /**
- * 收據要印哪一版：這張帳單**第一筆收款**那一刻適用的（分次繳中間改規定，尾款那張不換）。
+ * 收據要印哪一版：這張帳單**最近一輪收款的第一筆**那一刻適用的（討論席 12-31 定案）。
  * 那一刻＝登打時間與收款日結束取早的：同一天先收後改印舊的；補登以前的收款照收款日。
+ *
+ * 一輪從「淨額是 0 時收的那筆」開始：分次繳、退一部分都不換；退光再收才換。退光還沒再收印上一輪的，
+ * 補印才會跟家長手上那張一樣。最後以「收錯了」退光的那輪不算，除非沒有別輪可用；
+ * 只退掉多收的一部分、或之後才因別的原因退光，都是真的收過，照算。
+ * 順序寫死：那一刻、登打時間、收款先於退費（同一時刻不當成退光再收；
+ * `order by kind` 靠 `payment_kind` 的宣告順序 payment、refund）、id。
  */
 export async function refundTermsForInvoice(
   db: Pick<PoolClient, 'query'>,
@@ -51,13 +57,29 @@ export async function refundTermsForInvoice(
   builtin = BUILTIN_REFUND_TERMS,
 ): Promise<ReceiptRefundTerms> {
   const { rows } = await db.query<{ paid_at: string | null; day: string; terms: string | null }>(
-    `with first as (
-       select p.paid_at,
+    `with entry as (
+       select p.id, p.kind, p.paid_at, p.created_at,
+              case p.kind when 'payment' then p.amount else -p.amount end as signed,
               least(p.created_at,
-                    (p.paid_at + 1)::timestamp at time zone 'Asia/Taipei' - interval '1 microsecond') as at
+                    (p.paid_at + 1)::timestamp at time zone 'Asia/Taipei' - interval '1 microsecond') as at,
+              exists (select 1 from public.refund_actions a
+                       where a.payment_id = p.id and a.reason = 'mistake'
+                         and a.revoked_at is null) as mistake
          from public.payment_records p
-        where p.invoice_id = $1 and p.org_id = $2 and p.kind = 'payment'
-        order by at, p.id limit 1),
+        where p.invoice_id = $1 and p.org_id = $2),
+     running as (
+       select *, kind = 'payment' and sum(signed) over ord - signed <= 0 as opens
+         from entry window ord as (order by at, created_at, kind, id)),
+     numbered as (
+       select *, count(*) filter (where opens) over (order by at, created_at, kind, id) as round
+         from running),
+     first as (
+       select min(paid_at) filter (where opens) as paid_at, min(at) filter (where opens) as at
+         from numbered where round > 0
+        group by round
+        order by sum(signed) <= 0
+                   and (array_agg(mistake order by at desc, created_at desc, kind desc, id desc))[1],
+                 round desc limit 1),
      moment as (select coalesce((select at from first), now()) as at)
      select (select paid_at::text from first) as paid_at,
             (m.at at time zone 'Asia/Taipei')::date::text as day,

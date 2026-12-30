@@ -126,6 +126,28 @@ describe('收據（#3506）', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  // 討論席 12-31：開好帳之後班延期、學費已改到新那期（#3529）
+  it('改過期的：說明跟帳單詳情同一句，寫原本那期與班改到哪天開課', async () => {
+    const { cmp, fixture, win, flush } = await setup(
+      of({ ...INFO, periods: [{ itemId: 't', from: '2026-11-03', to: '2026-11-30' }] }),
+    );
+    const moved = {
+      ...INVOICE.items[0]!,
+      periodMonth: '2026-11-01',
+      movedFrom: { label: '10 月', opensOn: '2026-11-03' },
+    };
+    fixture.componentRef.setInput('invoice', { ...INVOICE, items: [moved] });
+    fixture.detectChanges();
+    cmp.print();
+    await flush();
+    const cell = (win as ReturnType<typeof fakeWindow>).document.querySelector(
+      'tbody tr td:nth-child(2)',
+    );
+    expect(cell!.textContent!.trim()).toBe(
+      '國二數學 · 11 月 · 原 10 月，班改到 11/3 開課（11/3–11/30）',
+    );
+  });
+
   it('收款備註是內部的，不印', async () => {
     const { cmp, text, flush } = await setup();
     cmp.print();
