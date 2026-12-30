@@ -16,6 +16,8 @@ import {
   input,
   signal,
   viewChild,
+  effect,
+  untracked,
 } from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
@@ -193,7 +195,21 @@ export class FeeTemplatesComponent implements OnInit {
   readonly page = input.required<RouteObj>();
   /** `?tab=periods` 直連收費期間分頁（報名、建期的提示連這裡）；其他值或沒帶＝價目表 */
   readonly tab = input<string | undefined>();
-  protected readonly activeTab = computed(() => (this.tab() === 'periods' ? 'periods' : 'prices'));
+  /**
+   * 畫面上的分頁。網址換好（`tab` 進來）那一刻才切，包在頁內淡入淡出裡（#3665）——
+   * 點擊當下就起的話，會被這次導覽自己的 VT 截掉。上一頁／下一頁也走這裡；剛進頁直接是對的那一頁
+   */
+  protected readonly activeTab = signal<'prices' | 'periods' | undefined>(undefined);
+  private readonly tabInUrl = computed(() => (this.tab() === 'periods' ? 'periods' : 'prices'));
+  private readonly syncTab = effect(() => {
+    const next = this.tabInUrl();
+    untracked(() => {
+      if (this.activeTab() === undefined) this.activeTab.set(next);
+      // 上一段還在播時這次會排隊：輪到時讀當下的網址，不用先算好的（連切幾次會停在跟網址不同的分頁）
+      else if (this.activeTab() !== next)
+        this.viewTransition(() => this.activeTab.set(this.tabInUrl()));
+    });
+  });
   private readonly router = inject(Router);
 
   protected selectTab(value: string | number | undefined): void {
