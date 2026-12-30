@@ -364,7 +364,9 @@ export interface DesignateMakeupInput {
 export async function designateMakeupInTx(
   db: Queryable,
   input: DesignateMakeupInput,
-): Promise<Omit<CreatedMakeup, 'classId'> & RosterSideEffects> {
+): Promise<
+  CreatedMakeup & RosterSideEffects & { readonly date: string; readonly added: readonly string[] }
+> {
   const { orgId, sessionId, cancelledSessionId } = input;
   const fail = (code: MakeupErrorCode, message?: string) =>
     new MakeupError(code, cancelledSessionId, message);
@@ -459,7 +461,15 @@ export async function designateMakeupInTx(
     removed: roster.removed,
   });
   const removedEnrollments = await enrollmentsOf(db, orgId, session.class_id, roster.removed);
-  return { sessionId, clearedKeeps, removedEnrollments, ...effects };
+  return {
+    sessionId,
+    classId: session.class_id,
+    date: session.date,
+    added: roster.added,
+    clearedKeeps,
+    removedEnrollments,
+    ...effects,
+  };
 }
 
 export interface RosterSideEffects {

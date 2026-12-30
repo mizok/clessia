@@ -103,27 +103,27 @@ export async function attendanceStatusesViaSql(
   const recorded = (rows as Array<{ status: AttendanceStatus; n: number }>).flatMap((r) =>
     Array<AttendanceStatus>(r.n).fill(r.status),
   );
-  const free = recorded.includes('on_leave') ? await makeupLeaveCount(db, p) : 0;
-  for (let i = 0; i < free; i += 1) recorded.splice(recorded.indexOf('on_leave'), 1);
+  const free = recorded.some((status) => status !== 'present') ? await freeMakeups(db, p) : [];
+  for (const status of free) recorded.splice(recorded.indexOf(status), 1);
   return [...recorded, ...(await unrecordedAbsences(db, p))];
 }
 
-/** 補課、上課前就請假的有幾堂：不扣堂，不看班級的請假設定（#3471） */
-async function makeupLeaveCount(db: Queryable, p: PackScope): Promise<number> {
+/** 補課、上課前就請假、也沒有來的（老師點成缺席也一樣）：不扣堂，不看班級的請假設定（#3471）。回那幾堂記的狀態 */
+async function freeMakeups(db: Queryable, p: PackScope): Promise<AttendanceStatus[]> {
   const { rows } = await db.query(
     `select s.id as "sessionId", s.session_date::text as date,
             to_char(s.start_time, 'HH24:MI') as "startTime", to_char(s.end_time, 'HH24:MI') as "endTime",
-            ${SESSION_START_SQL} as "startsAt"
+            ${SESSION_START_SQL} as "startsAt", ar.status
        from public.sessions s
        join public.attendance_records ar on ar.event_id = s.event_id and ar.student_id = $3::uuid
       where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
-        and s.attendee_ids is not null and ar.status = 'on_leave'
+        and s.attendee_ids is not null and ar.status <> 'present'
         and ${IN_SCOPE_SQL}
         and ${NOT_OWN_TRIAL_SQL}
         and not ${studentPausedSql('ar.student_id')}`,
     scopeParams(p),
   );
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) return [];
   const leaves = await studentLeaves(db, p);
   return (
     rows as Array<{
@@ -132,8 +132,11 @@ async function makeupLeaveCount(db: Queryable, p: PackScope): Promise<number> {
       startTime: string | null;
       endTime: string | null;
       startsAt: Date;
+      status: AttendanceStatus;
     }>
-  ).filter((s) => leftBeforeMakeup(leaves, s)).length;
+  )
+    .filter((s) => leftBeforeMakeup(leaves, s))
+    .map((s) => s.status);
 }
 
 /**

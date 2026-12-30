@@ -757,6 +757,55 @@ run('#3471 補課名單：各呼叫端', () => {
     slot.todayMakeup = { id, event: event.event_id };
   });
 
+  it('指定既有的課為補課：這次多勾到的人當天刷過卡，補上出席', async () => {
+    await call('admin', '/api/daily-checkins', { studentId: ming, checkinDate: today });
+    const dailyClass = (
+      await q<{ class_id: string }>('select class_id from sessions where id = $1', [
+        slot.todayMakeup.id,
+      ])
+    )[0]!.class_id;
+    const add = (date: string, status: string, attendees: string[] | null) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status,
+                               assignment_status, attendee_ids)
+         values ($1, $2, $3, '23:50', '23:55', $4, 'unassigned', $5)`,
+        [ctx.orgId, dailyClass, date, status, attendees],
+      );
+    const target = await add(addDaysToDateString(today, -22), 'cancelled', null);
+    // 之前指定過又解除：名單還留著小華
+    const id = await add(today, 'scheduled', [hua]);
+    await q(
+      "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+      [ctx.orgId, id],
+    );
+    const came = async () =>
+      (
+        await q<{ student_id: string }>(
+          `select r.student_id from attendance_records r join sessions s on s.event_id = r.event_id
+            where s.id = $1 and r.status = 'present'`,
+          [id],
+        )
+      ).map((r) => r.student_id);
+    try {
+      expect(await came()).toEqual([]);
+      const res = await call(
+        'admin',
+        `/api/sessions/${id}/makeup`,
+        { makeupForSessionId: target, attendeeIds: [hua, ming] },
+        'PATCH',
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(await came()).toContain(ming);
+    } finally {
+      await q(
+        'delete from attendance_records where event_id = (select event_id from sessions where id = $1)',
+        [id],
+      );
+      await q('delete from sessions where id = $1', [id]);
+      await q('delete from sessions where id = $1', [target]);
+    }
+  });
+
   // ---- SQL 版 ----
 
   it('SQL 版名單（到班率、堂數、調課重算、訂餐都用它）與 JS 同一份；空的名單沒人', async () => {

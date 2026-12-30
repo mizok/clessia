@@ -2378,6 +2378,12 @@ app.openapi(setSessionMakeupRoute, async (c) => {
     return c.json({ error: '設定補課失敗', code: 'DB_ERROR' }, 500);
   }
 
+  // 多勾到的人今天或之前刷過卡就補出席；自己記 log，不擋（名單已經存了）
+  if (made.added.length > 0) {
+    await fillUncancelledAttendance(supabase, orgId, [
+      { id, class_id: made.classId, session_date: made.date },
+    ]);
+  }
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
   await queueScheduleChangeNotice(c, [{ session_id: id, change_type: 'makeup' }]);
   // 加開時全班都收過通知，沒勾到的要告訴他不用來

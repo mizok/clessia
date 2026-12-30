@@ -816,7 +816,7 @@ run('#3471 ② 排補課的共用寫入', () => {
         purchased_count: 10,
         purchased_at: START,
       });
-      const onLeave = async (date: string, over: Record<string, unknown>) => {
+      const onLeave = async (date: string, over: Record<string, unknown>, status = 'on_leave') => {
         const event = await w.insert('events', {
           org_id: w.org,
           event_type: 'session',
@@ -830,7 +830,7 @@ run('#3471 ② 排補課的共用寫入', () => {
           org_id: w.org,
           event_id: event,
           student_id: hua,
-          status: 'on_leave',
+          status,
           recorded_by_role: 'admin',
         });
       };
@@ -862,6 +862,17 @@ run('#3471 ② 排補課的共用寫入', () => {
       await onLeave(day(-2), {});
       await leaveAt(day(-2), `${day(-4)}T10:00:00+08:00`);
       expect(await left()).toBe(8);
+      // 補課上課前就請了、老師點成缺席：一樣不扣；沒請假的缺席、有來的照扣
+      await onLeave(day(-5), list, 'absent');
+      expect(await left()).toBe(7);
+      await leaveAt(day(-5), `${day(-6)}T10:00:00+08:00`);
+      expect(await left()).toBe(8);
+      await onLeave(day(-6), list, 'present');
+      await leaveAt(day(-6), `${day(-7)}T10:00:00+08:00`);
+      expect(await left()).toBe(7);
+      // 拿掉的是缺席那筆、不是別堂的請假：請假不扣的班只剩有來的那堂扣
+      await w.q('update classes set leave_deducts_session = false where id = $1', [w.classId]);
+      expect(await left()).toBe(9);
     }));
 
   describe('排到補課、上課前就請假', () => {
