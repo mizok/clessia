@@ -63,7 +63,7 @@
                     [attr.for]="'deactivate-end-' + c.classId"
                     >{{ c.className }}</label
                   >
-                  <div class="flex flex-wrap items-center gap-2 text-sm text-zinc-700">
+                  <div class="flex flex-col items-start gap-1 text-sm text-zinc-700">
                     <span [id]="'deactivate-end-hint-' + c.classId">{{ endDateHint(c) }}</span>
                     <input
                       type="date"
