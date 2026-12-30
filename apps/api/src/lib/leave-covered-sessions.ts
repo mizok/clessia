@@ -4,6 +4,7 @@ import {
   ENROLLED_STATUS_SQL,
   ENROLLMENT_PAUSES_SQL,
   isEnrolledOn,
+  ON_ATTENDEE_LIST_SQL,
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from './session-roster';
@@ -35,7 +36,7 @@ with page as (
   from page p
   join public.enrollments e on e.org_id = $1 and e.student_id = p.student_id and ${ENROLLED_STATUS_SQL}
   join public.sessions s on s.org_id = $1 and s.class_id = e.class_id
-    and s.session_date between p.start_date and p.end_date
+    and s.session_date between p.start_date and p.end_date and ${ON_ATTENDEE_LIST_SQL}
   where not exists (select 1 from public.leave_request_sessions b where b.leave_request_id = p.id)
 )
 select c.leave_id, c.bound, s.id as session_id, s.status,

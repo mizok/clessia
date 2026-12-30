@@ -14,7 +14,7 @@ import { inChunks } from './in-chunks';
 import { queueLeavesOnSessions } from './notify-leave';
 import {
   ENROLLMENT_RANGE_COLUMNS,
-  isEnrolledOn,
+  isOnDayRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from './session-roster';
@@ -71,6 +71,8 @@ export interface ScheduleChangeClassGroup {
   readonly sessionIds: string[];
   /** 每一堂現在的時段，順序同 `sessionIds` */
   readonly slots: SessionSlot[];
+  /** 每一堂的補課名單（#3471），順序同 `sessionIds`；一般課堂是 null */
+  readonly attendeeLists: Array<readonly string[] | null>;
   readonly extraStaffIds: string[];
 }
 
@@ -94,7 +96,9 @@ export async function groupByClass(
     Array.from({ length: Math.ceil(ids.length / ID_CHUNK) }, (_, i) =>
       supabase
         .from('sessions')
-        .select('id, class_id, session_date, start_time, end_time, classes(name, campus_id)')
+        .select(
+          'id, class_id, session_date, start_time, end_time, attendee_ids, classes(name, campus_id)',
+        )
         .eq('org_id', orgId)
         .in('id', ids.slice(i * ID_CHUNK, (i + 1) * ID_CHUNK)),
     ),
@@ -111,6 +115,7 @@ export async function groupByClass(
     session_date: string;
     start_time: string | null;
     end_time: string | null;
+    attendee_ids: string[] | null;
     classes:
       | { name: string; campus_id: string | null }
       | Array<{ name: string; campus_id: string | null }>
@@ -123,10 +128,12 @@ export async function groupByClass(
       dates: [],
       sessionIds: [],
       slots: [],
+      attendeeLists: [],
       extraStaffIds: [],
     };
     g.dates.push(s.session_date);
     g.sessionIds.push(s.id);
+    g.attendeeLists.push(s.attendee_ids);
     g.slots.push({
       date: s.session_date,
       startTime: hhmm(s.start_time),
@@ -589,14 +596,15 @@ async function notifyParents(
     const studentUsers = new Set<string>();
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
+      const st = e.students;
       if (recipients) {
         if (!recipients.has(e.id)) continue;
       } else {
         const range = toEnrollmentRange(e);
-        // 停權日（含）起的課不通知（#3399）：`isEnrolledOn` 一起判
-        if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
+        // 停權日（含）起的課不通知（#3399）、補課只通知名單上的（#3471）：`isOnDayRoster` 一起判
+        if (!g.dates.some((d, i) => isOnDayRoster(range, st.id, d, [g.attendeeLists[i] ?? null])))
+          continue;
       }
-      const st = e.students;
       if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
         studentUsers.add(st.user_id);
       }

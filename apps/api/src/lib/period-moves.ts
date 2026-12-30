@@ -399,10 +399,12 @@ async function sessionsInTarget(
     effective_to: string | null;
     last_day_until: string | null;
     created_at: Date;
+    student_id: string;
   }>(
     `select coalesce($2::date, bp.start_date)::text as start,
             coalesce(($2::date + interval '1 month - 1 day')::date, bp.end_date)::text as end,
-            e.effective_to::text as effective_to, e.last_day_until::text as last_day_until, e.created_at
+            e.effective_to::text as effective_to, e.last_day_until::text as last_day_until, e.created_at,
+            e.student_id
        from public.enrollments e left join public.billing_periods bp on bp.id = $3::uuid
       where e.id = $1::uuid`,
     [move.enrollmentId, move.to.periodMonth, move.to.billingPeriodId],
@@ -414,6 +416,7 @@ async function sessionsInTarget(
     billableCounts(
       sessions.get(move.classId),
       {
+        studentId: e.student_id,
         effectiveFrom: move.startsOn,
         effectiveTo: e.effective_to,
         lastDayUntil: e.last_day_until,

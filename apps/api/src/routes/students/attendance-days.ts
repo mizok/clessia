@@ -250,12 +250,17 @@ app.openapi(
     ).filter(
       (e) => mine === null || mine.current.includes(e.class_id) || mine.past.has(e.class_id),
     );
-    const stateIn = (classId: string, date: string, slot: SessionSlot) =>
+    const stateIn = (
+      classId: string,
+      date: string,
+      slot: SessionSlot,
+      attendeeIds: string[] | null,
+    ) =>
       mine === null || canReadOn(mine, classId, date)
         ? rosterStateOf(
             enrollments.filter((e) => e.class_id === classId).map(toEnrollmentRange),
-            date,
-            slot,
+            id,
+            { ...slot, date, attendeeIds },
           )
         : undefined;
     const trials = await trialSessionsOfStudentOn(supabase, orgId, id, from, to);
@@ -272,7 +277,7 @@ app.openapi(
         : await supabase
             .from('sessions')
             .select(
-              'id, event_id, class_id, session_date, start_time, end_time, status, events!event_id(start_time, end_time, campus_id), classes!inner(name, campus_id)',
+              'id, event_id, class_id, session_date, start_time, end_time, status, attendee_ids, events!event_id(start_time, end_time, campus_id), classes!inner(name, campus_id)',
             )
             .eq('org_id', orgId)
             .in('class_id', classIds)
@@ -303,7 +308,12 @@ app.openapi(
         const end = (event?.['end_time'] ?? row['end_time']) as string | null;
         const classId = row['class_id'] as string;
         const date = row['session_date'] as string;
-        const state = stateIn(classId, date, { startTime: start, endTime: end });
+        const state = stateIn(
+          classId,
+          date,
+          { startTime: start, endTime: end },
+          row['attendee_ids'] as string[] | null,
+        );
         const over = ended({ date, endTime: end?.slice(0, 5) ?? null });
         // 還停著的，接下來的課不排給他；還沒繳費的照排（繳了就要來上）
         if (state === 'suspended' && !over && !trialIds.has(row['id'] as string)) return [];

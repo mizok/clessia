@@ -498,6 +498,7 @@ async function planRun(
     sessions: billableCounts(
       sessionsOf.get(row['class_id'] as string),
       {
+        studentId: row['student_id'] as string,
         effectiveFrom: row['billable_from'] as string,
         effectiveTo: (row['effective_to'] as string | null) ?? null,
         lastDayUntil: (row['last_day_until'] as string | null) ?? null,

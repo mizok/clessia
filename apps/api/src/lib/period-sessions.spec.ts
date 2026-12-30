@@ -28,6 +28,8 @@ const s = (
   state: 'held',
   cancelledAt: null,
   takenSessionId: sessionId,
+  attendeeIds: null,
+  classEndCancelled: false,
   ...over,
 });
 const cancelled = (id: string, date: string, cancelledAt: string): PeriodSession =>
@@ -40,6 +42,7 @@ const cancelled = (id: string, date: string, cancelledAt: string): PeriodSession
   });
 
 const who = (over: Partial<PayableEnrollment> = {}): PayableEnrollment => ({
+  studentId: 'ming',
   effectiveFrom: '2026-09-01',
   effectiveTo: null,
   lastDayUntil: null,
@@ -302,6 +305,53 @@ describe('payableSessions：停課已補', () => {
     ).payable;
     // 第一筆：1/6、1/13、補課 1/11；第二筆：只有 1/20
     expect([first, again]).toEqual([3, 1]);
+  });
+});
+
+describe('payableSessions：補課有名單（#3471）', () => {
+  const jan4 = ['06', '13', '20', '27'].map((d, i) => s(`j${i}`, `2027-01-${d}`));
+  /** 1/13 停課、1/16 補，只勾小華 */
+  const rows = (over: Partial<PeriodSession> = {}) => [
+    jan4[0]!,
+    s('j1', '2027-01-13', {
+      state: 'made_up',
+      actualDate: '2027-01-16',
+      takenSessionId: 'mk',
+      cancelledAt: '2027-01-12T02:00:00.000Z',
+      attendeeIds: ['hua'],
+      ...over,
+    }),
+    jan4[2]!,
+    jan4[3]!,
+  ];
+  const hua = (over: Partial<PayableEnrollment> = {}) => who({ studentId: 'hua', ...over });
+
+  it('上到 1/20：勾了 3／4＝2,250；沒勾當停課沒補，預設 2／4＝1,500；改成照收 2,250', () => {
+    const until = { effectiveTo: '2027-01-20' };
+    expect(fee(rows(), hua(until))).toBe(2250);
+    expect(fee(rows(), who(until))).toBe(1500);
+    expect(fee(rows(), who(until), { cancelledBeforeLastDay: 'charge' })).toBe(2250);
+  });
+
+  it('整期讀完的，勾或沒勾都是 3,000', () => {
+    expect(fee(rows(), hua())).toBe(3000);
+    expect(fee(rows(), who())).toBe(3000);
+  });
+
+  it('原本是收班取消的：排進補課的收，沒排的不收', () => {
+    const reopened = rows({ classEndCancelled: true });
+    expect(fee(reopened, hua())).toBe(3000);
+    expect(fee(reopened, who())).toBe(2250);
+  });
+
+  it('補課沒有名單（全班都來）照舊；空的名單是誰都沒補到', () => {
+    const until = { effectiveTo: '2027-01-20' };
+    expect(fee(rows({ attendeeIds: null }), who(until))).toBe(2250);
+    expect(fee(rows({ attendeeIds: [] }), hua(until))).toBe(1500);
+  });
+
+  it('回傳的 state 仍是全班的', () => {
+    expect(payableSessions(rows(), who(), jan)[1]).toMatchObject({ state: 'made_up' });
   });
 });
 

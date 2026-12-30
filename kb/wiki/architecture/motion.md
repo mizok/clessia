@@ -3,7 +3,7 @@ title: 全站動態規則（設計稿：換頁方向、頁內切換、列表補�
 summary: 設計稿（#1635，未批准）。2026-10-16 在本機實跑盤點：頁內的狀態變化（換週、換日、日／週、篩選切換、tab）全部是瞬間替換；換頁只有內容區淡入淡出，而且沒有處理「減少動態」。提案：換頁依網址深度給方向（往深從右進、返回從左、同層從右 12px 淡入（#1849 使用者 10-22 改））；低頻的模式切換用同文件 view transition；連點型控制項（換週箭頭）不能用 VT —— 實測 VT 動畫期間的第二下點擊會被吞掉（規格：期間點擊一律打到 document element），改成內容層的 animate.enter；新增／刪除列照 A6 的 row-new，補位只在刪除時用 VT。曲線沿用 #1634 的 --arrive／--leave，不另訂。
 category: architecture
 status: draft
-updated: 2026-12-27
+updated: 2026-12-30
 tags: [architecture, motion, view-transition, a6, accessibility, performance]
 ---
 
@@ -85,25 +85,25 @@ Playwright（獨立瀏覽器 context，不碰共用的 Chrome session），admin
 
 **擁有者 12-25 定案：全站維持現速（倍率 1），只單獨放慢兩個動作** —— 手機 ☰ 側邊選單的開合、左右滑翻頁放手後的吸附。
 
-| 類別     | token                              | 基準（ms） | 用在哪                                                                 |
-| -------- | ---------------------------------- | ---------- | ---------------------------------------------------------------------- |
-| 空間移動 | `--motion-enter`／`-exit`          | 200／140   | 對話框、浮層、側面板、`details`、toast、頁內切換、補位、換週、選中底線 |
-| 空間移動 | `--motion-sheet-enter`／`-exit`    | 240／160   | 貼底抽屜                                                               |
-| 空間移動 | `--motion-route-enter`／`-exit`    | 280／200   | 換頁：往深一層／返回                                                   |
-| 空間移動 | `--motion-lateral-enter`／`-exit`  | 460／400   | 換頁：同層                                                             |
-| 空間移動 | `--motion-list-enter`              | 240        | 新增的列（刪除用 `--motion-exit`）                                     |
-| 空間移動 | `--motion-height-max`              | 500        | `appHeightFollow` 的上限：1250px 用滿，下限 `--motion-enter`           |
-| 空間移動 | `--motion-short`                   | 150        | 電話請假翻頁、批次勾選縮排、週列彈回                                   |
-| 空間移動 | `--motion-expand`                  | 300        | 共用收合                                                               |
-| 空間移動 | `--motion-expand-row`              | 250        | 課程列展開                                                             |
-| 空間移動 | `--motion-pane`                    | 320        | 公開頁手機的兩面切換、報名表步驟                                       |
-| 空間移動 | `--motion-drawer-enter`／`-exit`   | 500／200   | 手機 ☰ 側邊選單與它的遮罩（擁有者 12-25；退場 12-27 改快）             |
-| 空間移動 | `--motion-settle-min`／`-max`      | 300／540   | 手機翻頁放手後滑完／彈回：依放手速度算，夾在這之間（擁有者 12-25）     |
-| 空間移動 | `--motion-launch`／`-fade` | 1200／160 | 手機選完身分的 logo 動畫與「你好！名字」，整段一個值（擁有者 12-27，#3562、#3586） |
-| 內容替換 | `--motion-value`                   | 170        | 數字換值                                                               |
-| 內容替換 | `--text-swap-exit`／`-enter`       | 350／650   | 文字替換                                                               |
-| 內容替換 | `--motion-enter`／`-exit`          | 200／140   | 重新讀取時內容變淡（reload-veil）、課表變灰                            |
-| 狀態回饋 | `--transition-fast`、Tailwind 預設 | ≤ 150      | hover、按下、焦點、小箭頭旋轉、開關方塊。**不乘倍率**                  |
+| 類別     | token                              | 基準（ms） | 用在哪                                                                                                                       |
+| -------- | ---------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 空間移動 | `--motion-enter`／`-exit`          | 200／140   | 對話框、浮層、側面板、`details`、toast、頁內切換、補位、換週、選中底線                                                       |
+| 空間移動 | `--motion-sheet-enter`／`-exit`    | 240／160   | 貼底抽屜                                                                                                                     |
+| 空間移動 | `--motion-route-enter`／`-exit`    | 280／200   | 換頁：往深一層／返回                                                                                                         |
+| 空間移動 | `--motion-lateral-enter`／`-exit`  | 460／400   | 換頁：同層                                                                                                                   |
+| 空間移動 | `--motion-list-enter`              | 240        | 新增的列（刪除用 `--motion-exit`）                                                                                           |
+| 空間移動 | `--motion-height-max`              | 500        | `appHeightFollow` 的上限：1250px 用滿，下限 `--motion-enter`                                                                 |
+| 空間移動 | `--motion-short`                   | 150        | 電話請假翻頁、批次勾選縮排、週列彈回                                                                                         |
+| 空間移動 | `--motion-expand`                  | 300        | 共用收合                                                                                                                     |
+| 空間移動 | `--motion-expand-row`              | 250        | 課程列展開                                                                                                                   |
+| 空間移動 | `--motion-pane`                    | 320        | 公開頁手機的兩面切換、報名表步驟                                                                                             |
+| 空間移動 | `--motion-drawer-enter`／`-exit`   | 500／200   | 手機 ☰ 側邊選單與它的遮罩（擁有者 12-25；退場 12-27 改快）                                                                  |
+| 空間移動 | `--motion-settle-min`／`-max`      | 300／540   | 手機翻頁放手後滑完／彈回：依放手速度算，夾在這之間（擁有者 12-25）                                                           |
+| 空間移動 | `--motion-launch`／`-fade`         | 1800／160  | 手機選完身分的 logo 動畫與「你好！名字」，整段一個值（擁有者 12-27，#3562、#3586；12-30 看過 1.2／1.8／2.4 秒選 1.8，#3612） |
+| 內容替換 | `--motion-value`                   | 170        | 數字換值                                                                                                                     |
+| 內容替換 | `--text-swap-exit`／`-enter`       | 350／650   | 文字替換                                                                                                                     |
+| 內容替換 | `--motion-enter`／`-exit`          | 200／140   | 重新讀取時內容變淡（reload-veil）、課表變灰                                                                                  |
+| 狀態回饋 | `--transition-fast`、Tailwind 預設 | ≤ 150      | hover、按下、焦點、小箭頭旋轉、開關方塊。**不乘倍率**                                                                        |
 
 - **也不乘的**：骨架掃光、轉圈、流場、課堂閃框、toast 停留秒數、開機畫面（`index.html`，那時 `styles.css` 還沒到）。
 - **TS 用 `motionMs('--motion-…')`**（`shared/utils/motion.util.ts`），不要寫死數字。計時器也一樣：彈出物退場最多等它自己過渡時長的兩倍、

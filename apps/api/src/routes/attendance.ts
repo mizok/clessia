@@ -22,6 +22,7 @@ import { buildStudentDay } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import {
+  isOnAttendeeList,
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
   ENROLLMENT_RANGE_COLUMNS,
@@ -30,6 +31,7 @@ import {
   type EnrollmentRangeRow,
   type EnrollmentSpan,
   type PauseKind,
+  type RosterSession,
   type SessionSlot,
 } from '../lib/session-roster';
 import { trialSessionsOfStudentOn, trialStudentsOfSession } from '../lib/trial-roster';
@@ -93,7 +95,10 @@ const hasStatus = <T extends { status: string | null }>(
 ): u is T & { status: NonNullable<T['status']> } => u.status !== null;
 
 /** 一班的報名 → 這堂名單上每個人的情況（不在名單的沒有鍵） */
-function rosterStatesOf(rows: readonly RosterEnrollmentRow[], date: string, slot: SessionSlot) {
+function rosterStatesOf(
+  rows: readonly RosterEnrollmentRow[],
+  session: RosterSession & { readonly date: string },
+) {
   const byStudent = new Map<string, EnrollmentSpan[]>();
   for (const row of rows) {
     byStudent.set(row.student_id, [
@@ -103,7 +108,7 @@ function rosterStatesOf(rows: readonly RosterEnrollmentRow[], date: string, slot
   }
   const states = new Map<string, PauseKind | null>();
   for (const [id, ranges] of byStudent) {
-    const state = rosterStateOf(ranges, date, slot);
+    const state = rosterStateOf(ranges, id, session);
     if (state !== undefined) states.set(id, state);
   }
   return states;
@@ -535,7 +540,8 @@ app.openapi(
 async function onRoster(
   supabase: Parameters<typeof trialStudentsOfSession>[0],
   orgId: string,
-  session: { id?: string | null; class_id?: string | null } | undefined,
+  session:
+    { id?: string | null; class_id?: string | null; attendee_ids: string[] | null } | undefined,
   studentId: string,
   eventDate: string,
   slot: SessionSlot,
@@ -555,8 +561,8 @@ async function onRoster(
   if (error) return { onRoster: false, pause, error };
   const state = rosterStateOf(
     ((data ?? []) as unknown as EnrollmentRangeRow[]).map(toEnrollmentRange),
-    eventDate,
-    slot,
+    studentId,
+    { ...slot, date: eventDate, attendeeIds: session?.attendee_ids },
   );
   if (state === null) return { onRoster: true, pause, error: null };
   const trial = await trialStudentsOfSession(supabase, orgId, session?.id);
@@ -594,7 +600,9 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('event_date, start_time, end_time, campus_id, sessions(id, class_id, status)')
+      .select(
+        'event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)',
+      )
       .eq('id', body.eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<{
@@ -603,8 +611,13 @@ app.openapi(
       end_time: string | null;
       campus_id: string | null;
       sessions:
-        | { id: string; class_id: string | null; status: string }
-        | Array<{ id: string; class_id: string | null; status: string }>
+        | { id: string; class_id: string | null; status: string; attendee_ids: string[] | null }
+        | Array<{
+            id: string;
+            class_id: string | null;
+            status: string;
+            attendee_ids: string[] | null;
+          }>
         | null;
     }>;
 
@@ -761,7 +774,7 @@ app.openapi(
     const { data: ev } = (await supabase
       .from('events')
       .select(
-        'id, attendance_taken_at, event_date, start_time, end_time, campus_id, sessions(id, status, class_id, classes(name, courses(name)))',
+        'id, attendance_taken_at, event_date, start_time, end_time, campus_id, sessions(id, status, class_id, attendee_ids, classes(name, courses(name)))',
       )
       .eq('id', eventId)
       .eq('org_id', orgId)
@@ -821,6 +834,12 @@ app.openapi(
       );
     }
 
+    const rosterSession = {
+      date: eventDate,
+      startTime: ev.start_time,
+      endTime: ev.end_time,
+      attendeeIds: ev.sessions?.[0]?.attendee_ids,
+    };
     const { data: validEnrollments } = await supabase
       .from('enrollments')
       .select(`student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
@@ -832,8 +851,7 @@ app.openapi(
 
     const states = rosterStatesOf(
       (validEnrollments ?? []) as unknown as RosterEnrollmentRow[],
-      eventDate,
-      { startTime: ev.start_time, endTime: ev.end_time },
+      rosterSession,
     );
     const validIds = new Set([...states].filter(([, pause]) => !pause).map(([id]) => id));
     // 試聽生（④）：名單上有、可以點出席／缺席；不能請假（裁定 2），也不在下面補寫請假的範圍
@@ -1497,7 +1515,7 @@ app.openapi(
     const [sessionsResult, recordsResult, leavesResult, upcomingResult] = await Promise.all([
       supabase
         .from('sessions')
-        .select('id, event_id, class_id, start_time, end_time, status')
+        .select('id, event_id, class_id, start_time, end_time, status, attendee_ids')
         .eq('org_id', orgId)
         .in('class_id', classIds)
         .eq('session_date', date),
@@ -1516,7 +1534,7 @@ app.openapi(
         .gte('end_date', date),
       supabase
         .from('sessions')
-        .select('class_id, session_date, start_time, end_time, status')
+        .select('class_id, session_date, start_time, end_time, status, attendee_ids')
         .eq('org_id', orgId)
         .in('class_id', classIds)
         .gt('session_date', date)
@@ -1529,7 +1547,12 @@ app.openapi(
     );
     if (failed?.error) return c.json({ error: failed.error.message }, 500);
 
-    const sessions = ((sessionsResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+    // 補課沒排他的不是他的課（#3471）
+    const mine = (rows: unknown) =>
+      ((rows ?? []) as Array<Record<string, unknown>>).filter((row) =>
+        isOnAttendeeList(row['attendee_ids'] as string[] | null, studentId),
+      );
+    const sessions = mine(sessionsResult.data).map((row) => ({
       sessionId: row['id'] as string,
       eventId: (row['event_id'] as string | null) ?? null,
       classId: row['class_id'] as string,
@@ -1548,7 +1571,7 @@ app.openapi(
         status: row['status'] as string,
       })),
       leaves: ((leavesResult.data ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow),
-      upcoming: ((upcomingResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+      upcoming: mine(upcomingResult.data).map((row) => ({
         classId: row['class_id'] as string,
         date: row['session_date'] as string,
         startTime: (row['start_time'] as string | null) ?? null,
@@ -1587,7 +1610,7 @@ app.openapi(
     const { data: ev, error: evError } = (await supabase
       .from('events')
       .select(
-        'id, event_date, start_time, end_time, attendance_taken_at, campus_id, sessions(id, class_id)',
+        'id, event_date, start_time, end_time, attendance_taken_at, campus_id, sessions(id, class_id, attendee_ids)',
       )
       .eq('id', eventId)
       .eq('org_id', orgId)
@@ -1630,10 +1653,12 @@ app.openapi(
       .neq('status', 'void')
       .or(ENROLLED_STATUS_OR);
     const rosterRows = (classEnrollments ?? []) as unknown as RosterEnrollmentRow[];
-    // 停權、繳費前的照列、標出來（#3402）
-    const states = rosterStatesOf(rosterRows, eventDate, {
+    // 停權、繳費前的照列、標出來（#3402）；補課只列名單上的（#3471）
+    const states = rosterStatesOf(rosterRows, {
+      date: eventDate,
       startTime: ev.start_time,
       endTime: ev.end_time,
+      attendeeIds: ev.sessions?.[0]?.attendee_ids,
     });
 
     // 試聽生（④）：掛在這堂的試聽；已經在籍的照在籍算，不重複
@@ -1870,7 +1895,9 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status)')
+      .select(
+        'id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)',
+      )
       .eq('id', eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<EventForCheckin>;

@@ -14,29 +14,52 @@ const enrollment = (classId: string, from = '2020-01-01', to: string | null = nu
 });
 
 describe('enrolledEventIds', () => {
+  it('補課只寫名單上的人（#3471）；同一天的平常課照寫', () => {
+    const events = [
+      { id: 'ev-regular', ...TIME, sessions: [{ class_id: 'class-1', attendee_ids: null }] },
+      { id: 'ev-makeup', ...TIME, sessions: [{ class_id: 'class-1', attendee_ids: ['hua'] }] },
+    ];
+    const ids = (studentId: string) =>
+      enrolledEventIds(events, [enrollment('class-1')], '2026-04-06', studentId);
+    expect(ids('hua')).toEqual(['ev-regular', 'ev-makeup']);
+    expect(ids('ming')).toEqual(['ev-regular']);
+  });
+
   it('只留下學生有報名的班的課堂', () => {
     const events = [
       { id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] },
       { id: 'ev-2', ...TIME, sessions: [{ class_id: 'class-2' }] },
     ];
 
-    expect(enrolledEventIds(events, [enrollment('class-1')], '2026-04-06')).toEqual(['ev-1']);
+    expect(enrolledEventIds(events, [enrollment('class-1')], '2026-04-06', 'stu-1')).toEqual([
+      'ev-1',
+    ]);
   });
 
   it('在籍區間沒蓋到那一天就不算', () => {
     const events = [{ id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] }];
 
     // 還沒開始
-    expect(enrolledEventIds(events, [enrollment('class-1', '2026-05-01')], '2026-04-06')).toEqual(
-      [],
-    );
+    expect(
+      enrolledEventIds(events, [enrollment('class-1', '2026-05-01')], '2026-04-06', 'stu-1'),
+    ).toEqual([]);
     // 已經結束
     expect(
-      enrolledEventIds(events, [enrollment('class-1', '2020-01-01', '2026-04-05')], '2026-04-06'),
+      enrolledEventIds(
+        events,
+        [enrollment('class-1', '2020-01-01', '2026-04-05')],
+        '2026-04-06',
+        'stu-1',
+      ),
     ).toEqual([]);
     // 剛好是最後一天 —— 邊界含在內
     expect(
-      enrolledEventIds(events, [enrollment('class-1', '2020-01-01', '2026-04-06')], '2026-04-06'),
+      enrolledEventIds(
+        events,
+        [enrollment('class-1', '2020-01-01', '2026-04-06')],
+        '2026-04-06',
+        'stu-1',
+      ),
     ).toEqual(['ev-1']);
   });
 
@@ -48,6 +71,7 @@ describe('enrolledEventIds', () => {
         [{ id: 'ev-1', ...TIME, sessions: null }],
         [enrollment('class-1')],
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual([]);
   });
@@ -66,6 +90,7 @@ describe('enrolledEventIds', () => {
         [{ id: 'ev-1', ...TIME, sessions: [] }],
         [enrollment('class-1')],
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual([]);
   });
@@ -76,6 +101,7 @@ describe('enrolledEventIds', () => {
         [{ id: 'ev-1', ...TIME, sessions: { class_id: 'class-1' } }],
         [enrollment('class-1')],
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-1']);
   });
@@ -86,6 +112,7 @@ describe('enrolledEventIds', () => {
         [{ id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] }],
         [],
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual([]);
   });
@@ -108,6 +135,7 @@ describe('enrolledEventIds —— 停課的課堂', () => {
         [{ id: 'ev-cancelled', ...TIME, sessions: [{ class_id: 'class-1', status: 'cancelled' }] }],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual([]);
   });
@@ -121,6 +149,7 @@ describe('enrolledEventIds —— 停課的課堂', () => {
         ],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-ok']);
   });
@@ -133,6 +162,7 @@ describe('enrolledEventIds —— 停課的課堂', () => {
         [{ id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] }],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-1']);
   });
@@ -154,6 +184,7 @@ describe('enrolledEventIds —— 停課的課堂', () => {
         ],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-1']);
   });
