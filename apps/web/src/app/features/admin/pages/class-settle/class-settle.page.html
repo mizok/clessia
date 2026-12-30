@@ -64,12 +64,18 @@
                   <div class="flex flex-wrap gap-3">
                     @if (it.canDecide) {
                       @if (it.row.pending) {
-                        <button type="button" [class]="plainButton" (click)="cancel(it.row)">
+                        <button
+                          type="button"
+                          class="min-h-11"
+                          [class]="plainButton"
+                          (click)="cancel(it.row)"
+                        >
                           取消報名
                         </button>
                       }
                       <button
                         type="button"
+                        class="min-h-11"
                         [class]="mainButton"
                         [attr.aria-label]="'決定 ' + it.row.studentName"
                         (click)="decide(it.row.enrollmentId)"
@@ -78,6 +84,7 @@
                       </button>
                     } @else if (it.owing) {
                       <a
+                        class="min-h-11"
                         [class]="plainButton"
                         [routerLink]="paymentsPath"
                         [queryParams]="{ invoice: it.owing }"
@@ -93,6 +100,7 @@
                   >
                     <p class="m-0 min-w-0 flex-1 basis-80 text-base text-zinc-700">{{ m.text }}</p>
                     <a
+                      class="min-h-11"
                       [class]="plainButton"
                       [routerLink]="paymentsPath"
                       [queryParams]="{ invoice: m.invoiceId }"
@@ -130,7 +138,12 @@
               <span class="text-zinc-700 max-wide:order-3 max-wide:col-span-2">{{
                 settledText(s)
               }}</span>
-              <button type="button" [class]="plainButton" (click)="decide(s.enrollmentId)">
+              <button
+                type="button"
+                class="min-h-11"
+                [class]="plainButton"
+                (click)="decide(s.enrollmentId)"
+              >
                 改決定
               </button>
             </li>

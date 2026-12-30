@@ -170,6 +170,7 @@
     }
     <button
       type="button"
+      class="min-h-11"
       [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
       (click)="ref.close()"
     >
@@ -178,6 +179,7 @@
     @if (form()) {
       <button
         type="button"
+        class="min-h-11"
         [class]="
           buttonClass +
           ' border-accent-vivid bg-accent-vivid hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55'

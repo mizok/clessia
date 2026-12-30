@@ -232,7 +232,14 @@ const AREAS = [
     // 否則「已掛載 API」會膨脹成「這頁碰過幾張表」，失去「這區接通了沒有」的意義。
     name: '繳費',
     // admin/cancelled-unmade（#3472）：停課沒補課，月繳／期繳的學生退錢或不退 → @core/cancelled-unmade.service
-    pages: ['admin/payments', 'admin/fee-templates', 'parent/payments', 'admin/cancelled-unmade'],
+    // admin/class-settle（#3404）：班結束後少收或照收 → @core/class-settlements.service
+    pages: [
+      'admin/payments',
+      'admin/fee-templates',
+      'parent/payments',
+      'admin/cancelled-unmade',
+      'admin/class-settle',
+    ],
     // leave-streaks（#1732）：連續請假可不收費的提醒，帳單頁與學生檔案帳單章讀它（設計稿在這區）
     routes: [
       'fee-templates',
@@ -241,9 +248,11 @@ const AREAS = [
       'invoices',
       'leave-streaks',
       'cancelled-unmade',
+      'class-settlements',
     ],
     specs: [
       'admin/finance/payments.md',
+      'admin/finance/class-end.md',
       'admin/finance/fee-templates.md',
       'admin/finance/leave-streak-waiver.md',
       'parent/payments.md',
