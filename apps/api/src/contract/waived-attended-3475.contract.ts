@@ -99,7 +99,7 @@ run('不收的堂後來記成有來（#3475）', () => {
   beforeAll(async () => {
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     ctx.orgId = await one(
-      "insert into organizations (name) values ('#3475 契約：不收的堂有來')",
+      "insert into organizations (name, attendance_responsible) values ('#3475 契約：不收的堂有來', 'teacher')",
       [],
     );
     const campus = (name: string) =>
