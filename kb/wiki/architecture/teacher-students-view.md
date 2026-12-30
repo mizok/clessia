@@ -3,7 +3,7 @@ title: 老師端學生名單的設計
 summary: 老師看自己任課班級的學生。同時處理 teacher/attendance 空殼——點名的家是課表，不是另一個選單項目。
 category: architecture
 status: active
-updated: 2026-12-27
+updated: 2026-12-30
 tags: [architecture, teacher-students-view]
 ---
 
