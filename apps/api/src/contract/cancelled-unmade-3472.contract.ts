@@ -807,6 +807,15 @@ run('停課沒補課（#3472）', () => {
       ]),
     ).toHaveLength(1);
 
+    // 稽核寫不進去（jsonb 不收 \u0000）就整筆不刪：刪列與稽核同一筆交易
+    expect((await unkeep('選錯\u0000了')).status).toBe(500);
+    expect(
+      await q('select keep_reason from session_waivers where org_id = $1 and enrollment_id = $2', [
+        ctx.orgId,
+        a.enrollment,
+      ]),
+    ).toEqual([{ keep_reason: '家長同意看錄影' }]);
+
     const undo = await unkeep('家長改要退錢');
     expect(undo.status).toBe(200);
     // 稽核：這次的原因、原本的不退原因、原本誰哪天選的（列刪了只剩這裡記得）

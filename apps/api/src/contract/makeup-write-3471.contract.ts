@@ -264,6 +264,8 @@ run('#3471 ② 排補課的共用寫入', () => {
           amount: 0,
           keep_reason: '不補不退',
           decided_at: new Date(),
+          // 沒有 decided_by 的列：稽核沿用建立的人（#3624）
+          created_by: w.user,
         });
       }
       const made = await w.create();
@@ -285,7 +287,7 @@ run('#3471 ② 排補課的共用寫入', () => {
             sessionIds: [w.cancelled],
             note: '排到補課',
             keepReason: '不補不退',
-            decidedBy: null,
+            decidedBy: w.user,
             makeupSessionId: made.sessionId,
           },
         },
@@ -968,6 +970,23 @@ run('#3471 ② 排補課的共用寫入', () => {
             w.cancelled,
           ]),
         ).toEqual([{ e: w.enrollment.hua }]);
+        // 舊的那列拿掉也留稽核（#3624）：系統句、原本的原因
+        expect(
+          await w.q<{ details: Record<string, unknown> }>(
+            `select details from audit_logs
+              where org_id = $1 and action = 'cancelled_unmade_keep_undo'`,
+            [w.org],
+          ),
+        ).toEqual([
+          {
+            details: expect.objectContaining({
+              sessionIds: [w.cancelled],
+              note: '補課請假，重新決定',
+              keepReason: '家長同意照收',
+              decidedBy: w.user,
+            }),
+          },
+        ]);
         expect(await asked(w)).toEqual([]);
 
         await leaveOf(w, ming, MAKEUP, at(-HOUR));
