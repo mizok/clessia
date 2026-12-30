@@ -36,6 +36,8 @@ export interface OverpaidRow {
   total: number;
   netPaid: number;
   overpaid: number;
+  /** 退班造成的：決定不退之後家長會在帳單看到 `WITHDRAW_KEPT_TEXT`（#3512） */
+  fromWithdrawal: boolean;
 }
 
 /** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
@@ -98,6 +100,8 @@ export interface VoidPreview {
   readonly lastClassWithCard: boolean;
   /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
   readonly waived: number;
+  /** 開帳時扣過停權的學費明細各扣幾堂 */
+  readonly suspendedDeducted: ReadonlyArray<{ readonly itemId: string; readonly count: number }>;
   /** 選「他不報了」之後那天就沒有課的餐（#3494） */
   readonly meals: readonly RemovalMeal[];
 }
@@ -132,16 +136,21 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<
 /** 退班時調整的明細，伺服器寫的備註開頭（`withdraw-settlement.ts`） */
 const WITHDRAW_NOTE = '退班：';
 
-/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300） */
+/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300），不收的堂寫「沒上的課」（#3455） */
 export function invoiceItemLabel(item: {
   type: InvoiceItemType;
   amount: number;
   note?: string | null;
+  waiverRole?: InvoiceItem['waiverRole'];
 }): string {
+  if (item.waiverRole === 'waive') return '沒上的課';
   if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
+
+/** 退班多繳、決定不退之後，家長帳單裡的那句（擁有者 12-30 定）；財務按〔決定不退〕時的預告同一句（#3512） */
+export const WITHDRAW_KEPT_TEXT = '退班已結算，不另外退費。有問題請洽櫃檯。';
 
 /** 班延期改過期的學費（#3529）：「原 10–12 月，班改到 1/5 開課」；後台與家長同一句 */
 export function movedFromText(moved: { label: string; opensOn: string }): string {
@@ -446,6 +455,9 @@ export interface RefundRequest {
 export type RefundSessionState =
   'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
+export type RefundSessionMark =
+  'waived' | 'recharged' | 'kept' | 'class_cancel' | 'deducted' | 'handled' | 'suspended';
+
 export interface RefundOptions {
   total: number;
   netPaid: number;
@@ -462,10 +474,8 @@ export interface RefundOptions {
     waivedAmount: number | null;
     pickable: boolean;
     defaultOn: boolean;
-    /** 之前決定不退 */
-    keptBefore: boolean;
-    /** 停課的堂：不能勾，到停課名單改 */
-    classCancel: boolean;
+    /** 那堂旁邊寫什麼；文字在退費視窗的 `markLabel` */
+    mark: RefundSessionMark | null;
   }>;
   /** 列不出這期的堂（沒排課、手動開的帳單…）：不給勾，金額照樣能填 */
   sessionsError: string | null;

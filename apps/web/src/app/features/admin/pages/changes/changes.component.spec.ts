@@ -311,6 +311,70 @@ describe('ChangesComponent', () => {
     ).toBe('');
   });
 
+  // #3598：跟其他清單頁同一條共用篩選列
+  describe('工具列（#3598）', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const count = () =>
+      el()
+        .querySelector('[data-testid="filtered-count"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+
+    it('月份、類型都從篩選列換，帶對參數重查', async () => {
+      await setup();
+      listChangesMock.mockClear();
+      component['onFilterChange']({ key: 'month', value: '2026-07' });
+      expect(listChangesMock.mock.calls.at(-1)![0]).toMatchObject({
+        from: '2026-07-01',
+        to: '2026-07-31',
+      });
+      component['onFilterChange']({ key: 'type', value: 'substitute' });
+      expect(listChangesMock.mock.calls.at(-1)![0].changeType).toBe('substitute');
+    });
+
+    it('手機：月份小鈕一直在、寫得出是哪個月；選了類型就多一顆', async () => {
+      await setup();
+      const chip = (key: string) => el().querySelector(`[data-testid="filter-chip-${key}"]`);
+      expect(chip('month')?.textContent).toContain('2026 年 8 月');
+      expect(chip('type')).toBeNull();
+      component['onFilterChange']({ key: 'type', value: 'cancellation' });
+      fixture.detectChanges();
+      expect(chip('type')?.textContent).toContain('停課');
+    });
+
+    it('沒篩選時不寫幾則（標題已經寫了）；有篩選才寫符合幾則', async () => {
+      await setup();
+      expect(count()).toBeUndefined();
+      component['onFilterChange']({ key: 'type', value: 'cancellation' });
+      fixture.detectChanges();
+      expect(count()).toBe('符合篩選的 1 則 · 清除篩選');
+      component['resetFilters']();
+      fixture.detectChanges();
+      expect(count()).toBeUndefined();
+    });
+
+    it('「到課表」：桌機在工具列、手機在 ⋯', async () => {
+      await setup();
+      expect(el().querySelector('[data-testid="to-schedule"]')?.getAttribute('href')).toBe(
+        '/admin/sessions',
+      );
+      expect(el().querySelector('[data-testid="changes-page-menu-mobile"]')).not.toBeNull();
+      expect(component['mobileMenuItems'].map((i) => i.label)).toEqual(['到課表']);
+    });
+
+    it('連著換兩個條件：舊的回應晚到也不蓋掉新的', async () => {
+      await setup();
+      const old = new Subject<unknown>();
+      const latest = new Subject<unknown>();
+      listChangesMock.mockReturnValueOnce(old).mockReturnValueOnce(latest);
+      component['onFilterChange']({ key: 'month', value: '2026-07' });
+      component['onFilterChange']({ key: 'type', value: 'substitute' });
+      latest.next({ data: [entry({ id: 'new' })], meta: META });
+      old.next({ data: [entry({ id: 'old' })], meta: META });
+      expect(component['entries']().map((e) => e.id)).toEqual(['new']);
+    });
+  });
+
   it('「全部」類型不送 changeType 參數', async () => {
     await setup();
     listChangesMock.mockClear();

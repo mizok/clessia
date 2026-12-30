@@ -9,12 +9,15 @@
 // scope-contract: POST /api/enrollments/batch-match
 // scope-contract: GET /api/enrollments/:id/suspension
 // scope-contract: POST /api/enrollments/:id/suspension
+// scope-contract: POST /api/enrollments/:id/resume
+// scope-contract: POST /api/enrollments/:id/resume/preview
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { resumeDefault } from '../test-utils/resume-default';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -138,6 +141,8 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     if (!ctx.orgId) return;
     for (const sql of [
       'delete from daily_checkins where org_id = $1',
+      'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+      'delete from invoices where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
       'delete from schools where org_id = $1',
@@ -231,10 +236,20 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
 
     // 恢復也看範圍
     await pool!.query("update enrollments set status = 'suspended' where id = $1", [fx.eX]);
-    const back = { status: 'active' };
-    expect((await call('c1', 'PATCH', `/${fx.eX}/status`, back)).status).toBe(404);
+    const back = { invoices: [], newInvoicesTotal: 0 };
+    for (const who of ['c1', 'none'] as const) {
+      expect((await call(who, 'POST', `/${fx.eX}/resume/preview`, {})).status).toBe(404);
+      expect((await call(who, 'POST', `/${fx.eX}/resume`, back)).status).toBe(404);
+      // 標失效同一條
+      const voided = { status: 'void', notes: '契約' };
+      expect((await call(who, 'PATCH', `/${fx.eX}/status`, voided)).status).toBe(404);
+    }
     expect((await row(fx.eX))!.status).toBe('suspended');
-    expect((await call('c1', 'PATCH', `/${fx.eA}/status`, back)).status).toBe(200);
+    const own = await resumeDefault(
+      (path, body) => call('c1', 'POST', path.replace('/api/enrollments', ''), body),
+      fx.eA,
+    );
+    expect(own.status).toBe(200);
     expect((await row(fx.eA))!.status).toBe('active');
     await pool!.query("update enrollments set status = 'active' where id = $1", [fx.eX]);
   });

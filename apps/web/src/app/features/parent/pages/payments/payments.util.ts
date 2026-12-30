@@ -33,13 +33,15 @@ export const INVOICE_ITEM_TYPE_LABELS: Record<
   trial: '試聽',
 };
 
-/** 明細類型的字（同管理端 `invoiceItemLabel`）：調整負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300） */
+/** 明細類型的字（同管理端 `invoiceItemLabel`）：調整負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300），不收的堂寫「沒上的課」（#3455） */
 export function itemTypeLabel(item: {
   type: ParentInvoiceItemType;
   amount: number;
   isWithdrawal?: boolean;
+  isWaived?: boolean;
 }): string {
   if (item.isWithdrawal) return '退班';
+  if (item.isWaived) return '沒上的課';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
@@ -131,10 +133,16 @@ export function dueTag(
   return partial ? { tone: 'inactive', label: '部分繳' } : null;
 }
 
+/** 退了、帳還沒結完（#3512）：「國二數學已退班，結算中」 */
+const settlingText = (classNames: readonly string[]) => `${classNames.join('、')}已退班，結算中`;
+
 /** ③G 對話框的狀態行：同列上的標籤；待繳沒標籤時「待繳」 */
 export function statusText(invoice: ParentInvoice, today: string): string {
   switch (invoice.status) {
     case 'paid':
+      // 退班造成的多繳不寫金額、不叫家長去問（#3512）
+      if (invoice.withdrawal)
+        return invoice.withdrawal.kept ? '已繳清' : settlingText(invoice.withdrawal.classNames);
       return invoice.netPaid > invoice.total
         ? `已繳清 · 多繳 ${money(invoice.netPaid - invoice.total)} 元`
         : '已繳清';
@@ -218,12 +226,18 @@ export function bandText(name: string, meta: Meta | null, family: FamilyView, to
       sub: dueLine(meta, meta.counts.pending, today),
       stats: true,
     };
-  if (meta.total > 0)
+  if (meta.total > 0) {
+    const settling = meta.settlingClasses.length ? `${settlingText(meta.settlingClasses)}。` : '';
+    const over =
+      meta.overpaid > 0
+        ? `${settling && '另外'}多繳了 ${money(meta.overpaid)} 元，請問櫃檯怎麼處理。`
+        : '';
     return {
       title: [`${name} 的帳單`, '都繳清了。'],
-      sub: meta.overpaid > 0 ? `多繳了 ${money(meta.overpaid)} 元，請問櫃檯怎麼處理。` : '',
+      sub: settling + over,
       stats: true,
     };
+  }
   const sub = !family.settled
     ? null
     : family.anyDue

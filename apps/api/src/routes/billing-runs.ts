@@ -28,7 +28,13 @@ import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
 import type { Queryable } from '../lib/identity-sql';
 import { classDays } from '../lib/class-days';
-import { billableCounts, billableSessions } from '../lib/period-sessions';
+import {
+  billableCounts,
+  billableSessions,
+  countableRows,
+  payableSessions,
+} from '../lib/period-sessions';
+import { countSuspended, everSuspended, type Uncounted } from '../lib/suspension-misses';
 import {
   alreadyBilledViaSql,
   billedMealStudentsViaSql,
@@ -374,6 +380,11 @@ interface RunPlan {
   readonly periodMoves: readonly PeriodMove[];
   /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
   readonly endingClassOf: ReadonlyMap<string, EndingClass>;
+  /** 停權過、但數不出停幾堂的報名：照開，預覽提醒財務自己看（#3455） */
+  readonly suspendedUncounted: ReadonlyMap<
+    string,
+    { readonly className: string; readonly uncounted: Uncounted }
+  >;
   /** 學費用到還沒排的課的報名 → 班（預覽一班一行用，#3501） */
   readonly unscheduledClassOf: ReadonlyMap<
     string,
@@ -493,20 +504,56 @@ async function planRun(
   );
   const daysOf = await sqlRead('班的起訖日', classDays(db, { orgId, classIds }));
 
-  const candidates: TuitionCandidate[] = enrollmentRows.filter(inThisCalendar).map((row) => ({
-    enrollmentId: row['id'] as string,
-    sessions: billableCounts(
-      sessionsOf.get(row['class_id'] as string),
-      {
-        studentId: row['student_id'] as string,
-        effectiveFrom: row['billable_from'] as string,
-        effectiveTo: (row['effective_to'] as string | null) ?? null,
-        lastDayUntil: (row['last_day_until'] as string | null) ?? null,
-        createdAt: row['created_at'] as string,
-        classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
-      },
-      range,
+  /** 算這筆報名要付哪幾堂用的 */
+  const termsOf = (row: Record<string, unknown>) => ({
+    studentId: row['student_id'] as string,
+    effectiveFrom: row['billable_from'] as string,
+    effectiveTo: (row['effective_to'] as string | null) ?? null,
+    lastDayUntil: (row['last_day_until'] as string | null) ?? null,
+    createdAt: row['created_at'] as string,
+    classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
+  });
+
+  // ── 停權期間沒來的堂不收（#3455）：跟恢復時補開同一支 ──
+  const inScope = enrollmentRows.filter(inThisCalendar);
+  const pausedIds = await sqlRead(
+    '停權過的報名',
+    everSuspended(
+      db,
+      orgId,
+      inScope.map((row) => row['id'] as string),
     ),
+  );
+  const suspendedOf = await sqlRead(
+    '停權沒上的堂',
+    countSuspended(
+      db,
+      orgId,
+      inScope
+        .filter((row) => pausedIds.has(row['id'] as string))
+        .map((row) => {
+          const terms = termsOf(row);
+          const to = terms.effectiveTo ?? range.end;
+          const sessions = sessionsOf.get(row['class_id'] as string);
+          return {
+            enrollmentId: row['id'] as string,
+            sessions,
+            payable: payableSessions(countableRows(sessions), terms, range).filter(
+              (s) => s.payable,
+            ),
+            active: {
+              start: terms.effectiveFrom > range.start ? terms.effectiveFrom : range.start,
+              end: to < range.end ? to : range.end,
+            },
+          };
+        }),
+    ),
+  );
+
+  const candidates: TuitionCandidate[] = inScope.map((row) => ({
+    suspended: suspendedOf.get(row['id'] as string),
+    enrollmentId: row['id'] as string,
+    sessions: billableCounts(sessionsOf.get(row['class_id'] as string), termsOf(row), range),
     studentId: row['student_id'] as string,
     campusId: (row['classes'] as { campus_id: string }).campus_id,
     // agreed_amount 優先 —— 議價是常態，價目表只是定價（規則 2）
@@ -612,6 +659,14 @@ async function planRun(
     dueDays,
     periodMoves: moves,
     endingClassOf,
+    suspendedUncounted: new Map(
+      plannedTuition.flatMap(({ enrollmentId }) => {
+        const uncounted = suspendedOf.get(enrollmentId)?.uncounted;
+        if (!uncounted || uncounted === 'whole') return [];
+        const className = (rowById.get(enrollmentId)!['classes'] as { name: string }).name;
+        return [[enrollmentId, { className, uncounted }] as const];
+      }),
+    ),
     unscheduledClassOf: new Map(
       plannedTuition
         .filter((t) => t.unscheduled)
@@ -941,6 +996,14 @@ app.openapi(
                   enrollments: z.number(),
                 }),
               ),
+              /** 停權過、數不出停幾堂（`none_scheduled` 這期還沒排課、`open_ended` 後面的課還沒排）：照原價開，財務自己看要不要少收（#3455） */
+              suspendedUncounted: z.array(
+                z.object({
+                  studentName: z.string().nullable(),
+                  className: z.string(),
+                  uncounted: z.enum(['none_scheduled', 'open_ended']),
+                }),
+              ),
               /**
                * 有人的學費是用還沒排的課折算的（#3501）：一班一列，行政可以先排好課再開。
                * `sessions`＝這班這期幾堂，`unscheduled`＝其中幾堂還沒排、照固定課表數；
@@ -1087,6 +1150,17 @@ app.openapi(
         reason: 'RENEWAL_PENDING' as const,
       }));
 
+      const uncounted = tuition.filter((t) => plan.suspendedUncounted.has(t.enrollmentId));
+      const uncountedNames = new Map(
+        (
+          await namesOf(
+            db,
+            orgId,
+            uncounted.map(({ studentId }) => ({ studentId, code: 'SUSPENDED' })),
+          )
+        ).map((s) => [s.studentId, s.studentName]),
+      );
+
       const ending = new Map<string, EndingClass & { enrollments: number }>();
       for (const t of tuition) {
         const cls = plan.endingClassOf.get(t.enrollmentId);
@@ -1130,6 +1204,10 @@ app.openapi(
           alreadyBilledStudents: billed.size,
           invoicesAlreadyOpened,
           endingClasses,
+          suspendedUncounted: uncounted.map((t) => ({
+            studentName: uncountedNames.get(t.studentId) ?? null,
+            ...plan.suspendedUncounted.get(t.enrollmentId)!,
+          })),
           unscheduledClasses: [...unscheduled.values()].sort((a, b) =>
             a.className.localeCompare(b.className),
           ),

@@ -15,6 +15,7 @@ const NOTHING: VoidPreview = {
   remainingIfTodayCancelled: null,
   lastClassWithCard: false,
   waived: 0,
+  suspendedDeducted: [],
   meals: [],
 };
 const PENDING: VoidPreview = {
@@ -435,6 +436,16 @@ describe('VoidInvoiceDialog', () => {
     expect(remove.text('void-waived')).toBe('之前少收的 750 元也會取消，重開帳單後要再填。');
     TestBed.resetTestingModule();
     expect(mount(0, ITEMS).text('void-waived')).toBeUndefined();
+  });
+
+  it('重開：開帳時扣過停權的學費下面寫扣幾堂、改高就當作沒扣；沒扣過的不寫', () => {
+    const m = mount(0, ITEMS, undefined, {
+      ...PENDING,
+      suspendedDeducted: [{ itemId: 'i1', count: 4 }],
+    });
+    expect(m.text('reopen-suspended')).toBe('開帳時已扣停權 4 堂；金額改高就當作沒扣。');
+    TestBed.resetTestingModule();
+    expect(mount(0, ITEMS, undefined, PENDING).text('reopen-suspended')).toBeUndefined();
   });
 
   it('單純作廢：月繳寫「要到開帳選那個月重開」，已退班的寫「作廢後不會再開」', () => {

@@ -403,6 +403,19 @@ export class BillingRunDialogComponent {
     return `${cls.className} ${Number(m)}/${Number(d)} 結束，${span}只上 ${cls.sessions} 堂（${cls.enrollments} 位）`;
   }
 
+  /** 停權過、數不出停幾堂的（#3455）：這期還沒排課、後面的課還沒排各一行 */
+  protected uncountedLines(p: BillingRunPreview): string[] {
+    const why = { none_scheduled: '這期還沒排課', open_ended: '後面的課還沒排' } as const;
+    return (['none_scheduled', 'open_ended'] as const).flatMap((kind) => {
+      const names = p.suspendedUncounted
+        .filter((s) => s.uncounted === kind)
+        .map((s) => `${s.studentName ?? '（讀不到姓名）'}（${s.className}）`);
+      return names.length === 0
+        ? []
+        : `${names.join('、')}停權過，但${why[kind]}，算不出停幾堂；停權沒上的堂先沒扣，要少收請開完到帳單改`;
+    });
+  }
+
   /** #3501：「國三班 這期 12 堂，其中 8 堂還沒排，照固定課表數（2 位…）」；數不出堂數的寫照天數算 */
   protected unscheduledLine(
     cls: BillingRunPreview['unscheduledClasses'][number],

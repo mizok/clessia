@@ -205,6 +205,13 @@
               <p class="m-0">照原價開；要少收的，開完到帳單加一筆「折扣」</p>
             </div>
           }
+          @if (p.suspendedUncounted.length > 0) {
+            <div class="flex flex-col gap-1 text-sm text-zinc-700" data-testid="run-suspended">
+              @for (line of uncountedLines(p); track line) {
+                <p class="m-0">{{ line }}</p>
+              }
+            </div>
+          }
           @if (p.unscheduledClasses.length > 0) {
             <div class="flex flex-col gap-1 text-sm text-zinc-700" data-testid="run-unscheduled">
               @for (cls of p.unscheduledClasses; track cls.classId) {
