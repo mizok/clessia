@@ -244,7 +244,7 @@ describe('onRouteViewTransition', () => {
       expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
     });
 
-    // #3664：從通知點進來，首頁會在蓋板還在時自己再導一次（拿掉 ?child=），那次沒有帶記號
+    // #3664：蓋板還在時又被導到別的路徑（週檢視導回課表、帳號被停用、按上一頁），那次沒有帶記號
     it('選完身分的蓋板還蓋著（app-root 是 inert）：沒帶記號也跳過、不寫方向', () => {
       stubReducedMotion(false);
       const app = document.body.appendChild(document.createElement('app-root'));
