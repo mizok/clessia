@@ -19,6 +19,7 @@ import { isCardBlockedOn } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { loadAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { findWaivedAttended } from '../lib/waived-attended';
 import { normalizeCardCode } from '../lib/checkin-cards';
 
 const DailyCheckinSchema = z
@@ -57,6 +58,8 @@ const CheckinConfirmationSchema = DailyCheckinSchema.extend({
       attendance: z.enum(['present', 'absent', 'on_leave']).nullable(),
     }),
   ),
+  /** 記成有來、但已經不收的堂（#3475）：只給行政選人登記，掃碼（學生看得到畫面）不帶 */
+  waivedSessionIds: z.array(DbUuidSchema).optional(),
 }).openapi('DailyCheckinConfirmation');
 
 const CreateDailyCheckinSchema = z
@@ -326,6 +329,20 @@ app.openapi(
     }
 
     // 1–2. 打卡紀錄＋日到班的課堂出勤（共用 lib：老師「他到了」也走它，#1314 TS3）
+    // 行政的「這堂已經不收」只提示這次才記成有來的（#3475）：先記下本來就是出席的。
+    // 不能看打卡那步寫了幾筆：當天才建 event 的課，出席是建 event 時先補的
+    const tellsWaived = body.source !== 'scan' && !isKioskOnly(c.get('roles'));
+    const { data: before } = tellsWaived
+      ? await supabase
+          .from('attendance_records')
+          .select('event_id, events!inner(event_date)')
+          .eq('org_id', orgId)
+          .eq('student_id', body.studentId)
+          .eq('status', 'present')
+          .eq('events.event_date', body.checkinDate)
+      : { data: [] };
+    const presentBefore = new Set((before ?? []).map((r) => r.event_id as string));
+
     const written = await writeDailyCheckin(supabase, {
       orgId,
       userId,
@@ -478,8 +495,25 @@ app.openapi(
           ? 'daily_checkin'
           : 'per_session';
 
+    // 通知在寫出勤那裡發過了；這裡只給行政的提示。讀不到就不提示，卡與出勤已經寫好
+    const waived = tellsWaived
+      ? await findWaivedAttended(
+          supabase,
+          orgId,
+          sessionEventIds
+            .filter((eventId) => !presentBefore.has(eventId))
+            .map((eventId) => ({ eventId, studentId: body.studentId! })),
+        ).catch((err: unknown) => {
+          console.error('[daily-checkins] 讀不收的堂失敗:', err);
+          return [];
+        })
+      : [];
+
     return c.json(
       {
+        ...(waived.length > 0 && {
+          waivedSessionIds: [...new Set(waived.map((w) => w.sessionId))],
+        }),
         student: { name: ((student as { name?: string } | null)?.name as string) ?? '' },
         alreadyCheckedIn,
         upgradedFromManual,

@@ -40,6 +40,8 @@ export interface DailyCheckinConfirmation extends DailyCheckin {
     /** 寫完之後這堂實際的出勤紀錄；null＝還沒有 */
     attendance: 'present' | 'absent' | 'on_leave' | null;
   }>;
+  /** 記成有來、但已經不收的堂（#3475）；只有行政選人登記才有，掃碼沒有 */
+  waivedSessionIds?: string[];
 }
 
 @Injectable({ providedIn: 'root' })

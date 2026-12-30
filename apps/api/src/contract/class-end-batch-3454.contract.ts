@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
+import { classEndedKey } from '../lib/class-settle-notice';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
@@ -697,26 +698,40 @@ run('批次停用班級（#3454）', () => {
       await paidMeal(ofFar, fx.other, plus(6));
 
       expect((await post('batch-end', [home, far])).status).toBe(200);
-      const notes = await q<{ user_id: string; title: string; body: string; url: string }>(
-        `select user_id, payload->>'title' as title, payload->>'body' as body, payload->>'url' as url
+      const notes = await q<{
+        user_id: string;
+        key: string;
+        title: string;
+        body: string;
+        url: string;
+      }>(
+        `select user_id, dedupe_key as key, payload->>'title' as title, payload->>'body' as body,
+                payload->>'url' as url
            from notifications
           where org_id = $1 and kind = 'class_ended' and role = 'admin' and user_id = any($2)`,
         [ctx.orgId, [homeFinance, farFinance]],
       );
       const last = homeFirst ? far : home;
-      const page = `/admin/courses/${fx.course}/classes/${last}`;
-      const one = expect.stringContaining('還有 1 位的錢要處理');
-      // 看不到那個班的財務，連到帳單頁
+      const page = `/admin/payments/class-end?classId=${last}`;
+      // 跟隔天那則同一把鍵：收班當下收到的人，隔天不再收（#3404）
+      const [ended] = await q<{ id: string }>('select id from class_end_runs where class_id = $1', [
+        last,
+      ]);
+      const key = classEndedKey(ended!.id);
+      const title = expect.stringContaining('還有 1 位的錢要處理');
+      // 班與帳單不同校，兩校的財務都在班結束名單看得到（#3404）
       expect(Object.fromEntries(notes.map(({ user_id, ...n }) => [user_id, n]))).toEqual({
         [homeFinance]: {
-          title: one,
+          key,
+          title,
           body: expect.stringMatching(new RegExp(`^丑${tag}已繳`)),
-          url: homeFirst ? '/admin/payments' : page,
+          url: page,
         },
         [farFinance]: {
-          title: one,
+          key,
+          title,
           body: expect.stringMatching(new RegExp(`^辰${tag}已繳`)),
-          url: homeFirst ? page : '/admin/payments',
+          url: page,
         },
       });
       expect(notes).toHaveLength(2);

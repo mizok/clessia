@@ -27,13 +27,21 @@ const CAMPUS: Campus = {
 function setup(
   permissions: string[],
   campus: Campus | null = CAMPUS,
-  locked: boolean | 'error' = false,
+  scheduled: { mode: string; from: string } | null = null,
 ) {
-  const get = vi.fn((_id: string) =>
-    locked === 'error'
-      ? throwError(() => new Error('x'))
-      : of({ data: { ...CAMPUS, attendanceModeLocked: locked } }),
+  const attendanceMode = vi.fn((_id: string) =>
+    of({
+      data: {
+        mode: scheduled ? 'per_session' : 'daily_checkin',
+        scheduled,
+        locked: false,
+        nextMonth: '2027-01-01',
+        withoutCard: 0,
+        remainingToday: 0,
+      },
+    }),
   );
+  const cancelAttendanceModeChange = vi.fn(() => of({}));
   const update = vi.fn((_id: string, _input: unknown) => of({ data: CAMPUS }));
   const create = vi.fn((_input: unknown) => of({ data: CAMPUS }));
   const add = vi.fn();
@@ -54,7 +62,8 @@ function setup(
       {
         provide: CampusesService,
         useValue: {
-          get,
+          attendanceMode,
+          cancelAttendanceModeChange,
           update,
           create,
           photoEndpoint: (id: string) => `/api/campuses/${id}/photo`,
@@ -83,7 +92,7 @@ function setup(
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   };
-  return { el, fixture, cmp, get, update, create, add, closed, save, type };
+  return { el, fixture, cmp, attendanceMode, update, create, add, closed, save, type };
 }
 
 /**
@@ -154,11 +163,36 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     expect(dialog.getAttribute('aria-labelledby')).toBe(h2.id);
   });
 
-  it('有 manage_org_settings：出現必選的「點名方式」，只有兩個選項（沒有沿用機構預設）；送分校目前值', () => {
-    const { el, cmp, update, save } = setup(['manage_org_settings']);
-    expect(el.textContent).toContain('點名方式');
+  it('編輯：點名方式是另一個動作，不在表單裡；存表單不帶它（#3493）', () => {
+    const { el, attendanceMode, update, save, type } = setup(['manage_org_settings']);
+    expect(attendanceMode).toHaveBeenCalledWith('cp-1');
+    expect(el.querySelector('[data-part="mode-now"]')!.textContent).toContain('日到班');
+    expect(el.querySelector('app-select-field')).toBeNull();
+    type('campus-phone', '02-1234-5678');
+    save();
+    expect(update.mock.calls[0]?.[1]).toMatchObject({ phone: '02-1234-5678' });
+    expect(update.mock.calls[0]?.[1]).not.toHaveProperty('attendanceMode');
+  });
+
+  it('改過點名方式再按取消：帶回那間分校，列表會重讀；沒改就帶 null', () => {
+    const first = setup(['manage_org_settings']);
+    first.cmp.close();
+    expect(first.closed).toHaveBeenCalledWith(null);
+    TestBed.resetTestingModule();
+    const { el, cmp, fixture, closed } = setup(['manage_org_settings'], CAMPUS, {
+      mode: 'daily_checkin',
+      from: '2027-01-01',
+    });
+    [...el.querySelectorAll('button')].find((b) => b.textContent!.includes('取消預約'))!.click();
+    fixture.detectChanges();
+    cmp.close();
+    expect(closed).toHaveBeenCalledWith(CAMPUS);
+  });
+
+  it('新增：點名方式只有兩個選項、各寫選了會怎樣；清不掉；不查現況', () => {
+    const { el, cmp, attendanceMode, create, save, type } = setup(['manage_org_settings'], null);
+    expect(attendanceMode).not.toHaveBeenCalled();
     expect(el.textContent).not.toContain('沿用');
-    // 兩個選項各寫選了會怎樣（#2991）
     const help = el.querySelector('[data-part="mode-help"]')!.textContent!;
     expect(help).toContain('日到班：學生在門口刷一次卡，當天所有的課都算到');
     expect(help).toContain('隨堂點名：每堂課逐一點名');
@@ -166,70 +200,11 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
       '日到班',
       '隨堂點名',
     ]);
-
-    save();
-    expect(update.mock.calls[0]?.[1]).toMatchObject({ attendanceMode: 'daily_checkin' });
-
-    cmp.attendanceMode.set('per_session');
-    cmp.loading.set(false);
-    save();
-    expect(update.mock.calls[1]?.[1]).toMatchObject({ attendanceMode: 'per_session' });
-  });
-
-  // R9 B（#3246）
-  const modeTrigger = (el: HTMLElement) =>
-    el.querySelector('app-select-field')!.querySelector<HTMLElement>('[role="combobox"]')!;
-  const isDisabled = (t: HTMLElement) =>
-    t.getAttribute('aria-disabled') === 'true' || t.hasAttribute('disabled');
-
-  it('這個月已有出勤：點名方式灰掉、寫什麼時候能切；其他欄位照存、帶的是原值', () => {
-    const { el, get, update, save, type } = setup(['manage_org_settings'], CAMPUS, true);
-    expect(get).toHaveBeenCalledWith('cp-1');
-    expect(isDisabled(modeTrigger(el))).toBe(true);
-    expect(el.textContent).toContain('這個月已有出勤紀錄，下個月 1 日起才能切換');
-    type('campus-phone', '02-1234-5678');
-    save();
-    expect(update.mock.calls[0]?.[1]).toMatchObject({
-      phone: '02-1234-5678',
-      attendanceMode: 'daily_checkin',
-    });
-  });
-
-  it.each([
-    ['沒有出勤', false],
-    ['讀不到（存的時候 API 會再擋）', 'error'],
-  ] as const)('%s：可以切，不寫那句', (_label, locked) => {
-    const { el } = setup(['manage_org_settings'], CAMPUS, locked);
-    expect(isDisabled(modeTrigger(el))).toBe(false);
-    expect(el.textContent).not.toContain('下個月 1 日起才能切換');
-  });
-
-  it('新增、或沒有權限：不查，新增可以選', () => {
-    const { el, get } = setup(['manage_org_settings'], null, true);
-    expect(get).not.toHaveBeenCalled();
-    expect(isDisabled(modeTrigger(el))).toBe(false);
-    TestBed.resetTestingModule();
-    expect(setup([], CAMPUS, true).get).not.toHaveBeenCalled();
-  });
-
-  it('點名方式清不掉：選單送 null 時維持原值，不會送出 null', () => {
-    const { cmp, update, save } = setup(['manage_org_settings']);
+    (cmp as any).setMode('per_session');
     (cmp as any).setMode(null);
+    type('campus-name', '新分校');
     save();
-    expect(update.mock.calls[0]?.[1]).toMatchObject({ attendanceMode: 'daily_checkin' });
-  });
-
-  it('編輯：點名方式帶分校目前的值 —— 只改電話就存，不會悄悄改成預設', () => {
-    const { update, save, type } = setup(['manage_org_settings'], {
-      ...CAMPUS,
-      attendanceMode: 'per_session',
-    });
-    type('campus-phone', '02-1234-5678');
-    save();
-    expect(update.mock.calls[0]?.[1]).toMatchObject({
-      phone: '02-1234-5678',
-      attendanceMode: 'per_session',
-    });
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ attendanceMode: 'per_session' });
   });
 
   it('#2677 營業時間：帶目前的值、改了就存（去空白）、清空存 null；不需要額外權限', async () => {

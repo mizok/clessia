@@ -219,6 +219,13 @@ export const ADMIN_ROUTES: Routes = [
     data: { page: RoutesCatalog.ADMIN_ENROLLMENTS },
   },
   {
+    path: RoutesCatalog.ADMIN_CLASS_SETTLE.relativePath,
+    loadComponent: () =>
+      import('@features/admin/pages/class-settle/class-settle.page').then((m) => m.ClassSettlePage),
+    data: { page: RoutesCatalog.ADMIN_CLASS_SETTLE },
+    canActivate: [permissionGuard('manage_finance')],
+  },
+  {
     path: RoutesCatalog.ADMIN_PAYMENTS.relativePath,
     loadComponent: () =>
       import('@features/admin/pages/payments/payments.page').then((m) => m.PaymentsPage),

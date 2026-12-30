@@ -6,6 +6,7 @@ import {
   type AttendanceRoster,
   type RosterStudent,
 } from '@core/attendance.service';
+import { MessageService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { ProgressSpinnerModule } from 'primeng/progressspinner';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -20,6 +21,7 @@ import {
 } from '@shared/components/inline-notice/inline-notice.component';
 import { DataChipComponent } from '@shared/components/status/data-chip/data-chip.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { waivedHint } from '@shared/utils/waived-hint.util';
 
 export interface RosterPanelSession {
   eventId: string;
@@ -65,6 +67,7 @@ export class AttendanceRosterPanelComponent implements OnInit {
   private readonly config = inject(DynamicDialogConfig);
   private readonly ref = inject(DynamicDialogRef);
   private readonly dialogService = inject(DialogService);
+  private readonly messageService = inject(MessageService);
   /** 開啟時載入的初始狀態快照，用來判斷有沒有還沒存檔的改動 */
   private initialStatus = new Map<string, 'present' | 'absent'>();
 
@@ -331,6 +334,14 @@ export class AttendanceRosterPanelComponent implements OnInit {
           absentCount,
           onLeaveCount,
         });
+        // 收不收不是老師處理的，只有行政開的才寫（#3475）
+        if (this.session.canMakeUp && res.waivedNames?.length) {
+          this.messageService.add({
+            severity: 'warn',
+            summary: '這堂已經不收',
+            detail: waivedHint(res.waivedNames),
+          });
+        }
       },
       error: (err) => {
         this.saving.set(false);

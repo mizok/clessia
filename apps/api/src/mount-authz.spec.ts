@@ -259,6 +259,18 @@ describe('mount() 的授權（#1730）', () => {
     }
   });
 
+  it('班結束名單的決定與取消報名只看 manage_finance；移除報名照舊看 manage_students（#3404）', async () => {
+    for (const sub of ['/e-1', '/e-1/cancel']) {
+      const status = (perm: string) =>
+        probe('/api/class-settlements', 'POST', ['admin'], [perm], sub);
+      expect(await status('manage_finance'), sub).not.toBe(403);
+      expect(await status('manage_students'), sub).toBe(403);
+    }
+    expect(await probe('/api/enrollments', 'DELETE', ['admin'], ['manage_finance'], '/e-1')).toBe(
+      403,
+    );
+  });
+
   it('退班、停權、恢復只看 manage_finance；/status（標失效）與其他寫入看 manage_students（#3300、#3455）', async () => {
     const status = (method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', sub: string, perm: string) =>
       probe('/api/enrollments', method, ['admin'], [perm], sub);

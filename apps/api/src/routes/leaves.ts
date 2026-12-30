@@ -16,6 +16,7 @@ import { studentWriteScope } from '../lib/campus-write-guard';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { withTx } from '../lib/pg-tx';
 import { planAttendanceFromCards, type CheckinAttendanceRow } from '../lib/checkin-attendance';
+import { noticeWaivedAttended } from '../lib/waived-attended';
 import {
   bindSessions,
   deleteLeave,
@@ -403,12 +404,19 @@ async function planLeaveAttendance(
 /** 撤假要動的 `on_leave`。三種結果：還原原值、有到班卡的寫出席、其他刪掉 */
 interface LeaveRevertPlan {
   readonly recordIds: string[];
+  /** 上面那幾筆的 event：撤完可能變成出席（#3475） */
+  readonly eventIds: string[];
   /** 請假前有紀錄、會還原的筆數 */
   readonly restoreCount: number;
   /** 沒有原值、但當天有到班卡：刪掉之後照卡寫回去（#3256） */
   readonly fromCards: CheckinAttendanceRow[];
 }
-const NOTHING_TO_REVERT: LeaveRevertPlan = { recordIds: [], restoreCount: 0, fromCards: [] };
+const NOTHING_TO_REVERT: LeaveRevertPlan = {
+  recordIds: [],
+  eventIds: [],
+  restoreCount: 0,
+  fromCards: [],
+};
 
 /**
  * 算出 `[from, to]` 內這張假蓋到、要撤的 `on_leave` 紀錄。**只讀**：寫入在請假那筆交易裡由
@@ -476,6 +484,7 @@ async function planLeaveRevert(
   }
   return {
     recordIds: rows.map((r) => r['id'] as string),
+    eventIds: rows.map((r) => r['events'].id),
     restoreCount: rows.length - cleared.length,
     // 同一天可以有兩張卡蓋到同一堂（不限分校的卡＋本校的卡）：一堂一筆
     fromCards: [...new Map(fromCards.map((row) => [row.event_id, row])).values()],
@@ -570,6 +579,22 @@ async function queueLeaveNotice(
     releasedSessionIds: released.sessionIds,
     upcomingSessionIds: released.upcomingSessionIds,
   }).then(() => notifyLeaveForTeachers(c.get('supabase'), { ...base, sessionIds }));
+  const wu = waitUntilFrom(c);
+  if (wu) wu(job);
+  else await job;
+}
+
+/** 撤假後還原或照卡補成出席的堂，是不收的就通知財務（#3475）；COMMIT 之後呼叫，背景跑 */
+async function queueWaivedNotice(
+  c: Context<AppEnv>,
+  studentId: string,
+  eventIds: readonly string[],
+): Promise<void> {
+  const job = noticeWaivedAttended(
+    c.get('supabase'),
+    c.get('orgId'),
+    eventIds.map((eventId) => ({ eventId, studentId })),
+  );
   const wu = waitUntilFrom(c);
   if (wu) wu(job);
   else await job;
@@ -783,6 +808,7 @@ async function updateBoundSessions(
         return date < prevWindow.startDate || date > prevWindow.endDate;
       });
   await queueLeaveNotice(c, id, input.studentName, newlyCovered, released);
+  await queueWaivedNotice(c, studentId, revertPlan.eventIds);
   // 只有變長才可能接出新的段；改短不重發（設計稿 §3）
   if (!prevBound || added.length > 0) await queueLeaveStreakCheck(c, studentId, nextWindow);
 
@@ -1403,6 +1429,7 @@ app.openapi(
     let updated: LeaveWithEmbeds | null;
     let revertedCount = 0;
     let syncedCount = 0;
+    const revertedEventIds: string[] = [];
     const addedSessionIds: string[] = [];
     const released = { sessionIds: [] as string[], upcomingSessionIds: [] as string[] };
     if (rangeChanged && pool) {
@@ -1421,6 +1448,7 @@ app.openapi(
           }),
         );
       }
+      revertedEventIds.push(...revertPlans.flatMap((p) => p.eventIds));
       for (const range of removed) {
         const dropped = await planLeaveAttendance({
           supabase,
@@ -1509,6 +1537,7 @@ app.openapi(
 
     if (rangeChanged) {
       await queueLeaveNotice(c, id, studentName, addedSessionIds, released);
+      await queueWaivedNotice(c, studentId, revertedEventIds);
       // 只有變長才可能接出新的段；改短不重發（設計稿 §3）
       if (added.length > 0) await queueLeaveStreakCheck(c, studentId, nextWindow);
       // 改短可能拆掉標過已處理的段（R11）：看原本那整段
@@ -1783,6 +1812,7 @@ app.openapi(
     }
 
     await queueLeaveNotice(c, id, leave.students?.name ?? '', [], released);
+    await queueWaivedNotice(c, studentId, revertPlan.eventIds);
     // R11：刪完看有沒有拆掉標過已處理的段（看原本整張假的日期）
     const brokenStreaks = await checkBrokenStreaks(c, studentId, window);
 
