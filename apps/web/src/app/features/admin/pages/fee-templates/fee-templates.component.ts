@@ -200,11 +200,14 @@ export class FeeTemplatesComponent implements OnInit {
    * 點擊當下就起的話，會被這次導覽自己的 VT 截掉。上一頁／下一頁也走這裡；剛進頁直接是對的那一頁
    */
   protected readonly activeTab = signal<'prices' | 'periods' | undefined>(undefined);
+  private readonly tabInUrl = computed(() => (this.tab() === 'periods' ? 'periods' : 'prices'));
   private readonly syncTab = effect(() => {
-    const next = this.tab() === 'periods' ? 'periods' : 'prices';
+    const next = this.tabInUrl();
     untracked(() => {
       if (this.activeTab() === undefined) this.activeTab.set(next);
-      else if (this.activeTab() !== next) this.viewTransition(() => this.activeTab.set(next));
+      // 上一段還在播時這次會排隊：輪到時讀當下的網址，不用先算好的（連切幾次會停在跟網址不同的分頁）
+      else if (this.activeTab() !== next)
+        this.viewTransition(() => this.activeTab.set(this.tabInUrl()));
     });
   });
   private readonly router = inject(Router);

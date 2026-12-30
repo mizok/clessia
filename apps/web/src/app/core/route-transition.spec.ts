@@ -133,6 +133,14 @@ describe('onRouteViewTransition', () => {
     }
   });
 
+  it('換另一位學生（/students/1 → /students/2，段數一樣）：照常走換頁', () => {
+    stubReducedMotion(false);
+    const t = info(snap(['admin'], ['students'], ['1']), snap(['admin'], ['students'], ['2']));
+    run(t.info);
+    expect(t.transition.skipTransition).not.toHaveBeenCalled();
+    expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('lateral');
+  });
+
   it('路徑不同、query 一樣：照常走換頁', () => {
     stubReducedMotion(false);
     expect(samePage(null, snap(['admin']))).toBe(false);

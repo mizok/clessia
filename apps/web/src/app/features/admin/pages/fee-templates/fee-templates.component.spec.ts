@@ -858,6 +858,40 @@ describe('FeeTemplatesComponent', () => {
       }
     });
 
+    it('上一段沒播完就連切：最後畫面跟網址一致', async () => {
+      const vt = stubViewTransition();
+      let finish = () => {};
+      vt.start.mockImplementation((update) => {
+        queueMicrotask(update); // 瀏覽器也是稍後才呼叫
+        return { finished: new Promise<void>((r) => (finish = r)) } as unknown as ViewTransition;
+      });
+      const settle = async () => {
+        finish();
+        await new Promise((r) => setTimeout(r));
+        fixture.detectChanges();
+      };
+      const to = async (tab: string | undefined) => {
+        fixture.componentRef.setInput('tab', tab);
+        await fixture.whenStable();
+      };
+      try {
+        await to('periods'); // 開始播
+        await to(undefined); // 排隊
+        await to('periods'); // 又切回來
+        const started = vt.start.mock.calls.length;
+        await settle();
+        expect(vt.start.mock.calls.length).toBe(started + 1); // 排隊的那次真的輪到了
+        await settle();
+        const shown = host().querySelector<HTMLElement>('section[aria-labelledby="h-bp"]')!;
+        expect(shown.hidden).toBe(false);
+        expect(
+          host().querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim(),
+        ).toBe('收費期間');
+      } finally {
+        vt.restore();
+      }
+    });
+
     it('每個分頁的 aria-controls 都指到頁面上真的有的面板（axe aria-valid-attr-value）', () => {
       fixture.detectChanges();
       const tabs = [...host().querySelectorAll<HTMLElement>('[role="tab"]')];
