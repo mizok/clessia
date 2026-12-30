@@ -13,7 +13,7 @@ import { SelectRoleComponent } from './select-role.component';
  * 手機選完身分的 logo 動畫（#3562）。從「選了身分」走到底，看得到的結果：蓋板在不在、首頁點不點得到、
  * 失敗後有沒有東西可按。jsdom 沒有 Web Animations，替身照時長結束；擦字的樣子、長名字截在哪由瀏覽器逐格量。
  */
-const PLAY_MS = 1200;
+const PLAY_MS = 1800;
 const FADE_MS = 160;
 
 interface Options {
@@ -215,12 +215,12 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     expect(cover()?.querySelector('b')).toBeNull();
   });
 
-  // 三片全亮是 1,020ms；之後每停 600ms 再做一輪 720ms
+  // 整段 1.8 秒（#3612）：三片全亮是 1,530ms；之後每停 900ms 再做一輪 1,080ms
   it.each([
-    ['停著時到', 1500, 0],
-    ['第二輪做到一半時到', 1900, 1020 + 1320 - 1900],
-    ['第二輪做完、又停著時到', 2400, 0],
-    ['第三輪做到一半時到', 3500, 1020 + 2640 - 3500],
+    ['停著時到', 2250, 0],
+    ['第二輪做到一半時到', 2850, 1530 + 1980 - 2850],
+    ['第二輪做完、又停著時到', 3600, 0],
+    ['第三輪做到一半時到', 5250, 1530 + 3960 - 5250],
   ])('首頁慢，%s：等三片都亮回來才淡出', async (_, at, wait) => {
     await setup();
     choose();
@@ -250,10 +250,12 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     await reopened();
   });
 
-  it('首頁慢：logo 停在中間，1.5 秒才寫「載入中…」；到了就淡出', async () => {
+  it('首頁慢：logo 停在中間，2.3 秒才寫「載入中…」（整段播完、淡出之後）；到了就淡出', async () => {
     await setup();
     choose();
-    await tick(1499);
+    await tick(PLAY_MS + FADE_MS);
+    expect(cover()?.querySelector('[role="status"]')?.textContent).toBe('');
+    await tick(2299 - PLAY_MS - FADE_MS);
     expect(cover()?.querySelector('[role="status"]')?.textContent).toBe('');
     await tick(1);
     expect(cover()?.querySelector('[role="status"]')?.textContent).toBe('載入中…');
@@ -264,7 +266,7 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
 
   it('時長跟著 --motion-* 走：放慢一倍，蓋板也多留一倍', async () => {
     const root = document.documentElement.style;
-    root.setProperty('--motion-launch', 'calc(1.2s * 2)');
+    root.setProperty('--motion-launch', 'calc(1.8s * 2)');
     root.setProperty('--motion-launch-fade', 'calc(0.16s * 2)');
     try {
       await setup();
@@ -295,10 +297,10 @@ describe('手機選完身分的 logo 動畫（#3562）', () => {
     expect(app.hasAttribute('inert')).toBe(false);
   });
 
-  it('首頁在 1.45 秒到：淡出途中跨過 1.5 秒，也不會閃出「載入中…」', async () => {
+  it('首頁在 2.25 秒到：淡出途中跨過 2.3 秒，也不會閃出「載入中…」', async () => {
     await setup();
     choose();
-    await tick(1450);
+    await tick(2250);
     await arrive();
     await tick(100);
     expect(cover()).toBeTruthy();
