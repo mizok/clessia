@@ -1163,6 +1163,33 @@ run('按天折算看班的起訖日（#3501）', () => {
         }
       });
 
+      it('待繳費、班後來收到 1/31：改計費方式不擋，0 元要寫原因', async () => {
+        const classId = await newClass('01-06', LESSONS);
+        const { enrollmentId } = await enroll(classId, 'monthly', { from: LATE });
+        await end(classId, '01-31');
+        const input = {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          enrollmentId,
+          today: LATE,
+          billingMode: 'period' as const,
+          feeTemplateId: FEES.period(),
+          agreedAmount: null,
+          adjustmentNote: null,
+          sessionCount: null,
+        };
+        expect(await changeBilling(pool!, input)).toMatchObject({
+          ok: false,
+          reason: 'note-required',
+        });
+        const noted = { ...input, adjustmentNote: '沒上到課' };
+        const plan = await changeBilling(pool!, noted);
+        if (!plan.ok) throw new Error(JSON.stringify(plan.reason));
+        expect(await changeBilling(pool!, noted, plan.plan)).toMatchObject({ ok: true });
+        expect(await billed(classId)).toEqual([{ when: '一月', amount: 0 }]);
+        expect(await statuses(classId)).toEqual(['active']);
+      });
+
       it('報名後 1/27 那堂改到 1/30：他上得到，一月整批開帳補開 750', async () => {
         const classId = await newClass('01-06', LESSONS);
         await enroll(classId, 'monthly', { from: LATE });
