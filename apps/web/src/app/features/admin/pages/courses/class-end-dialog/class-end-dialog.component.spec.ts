@@ -546,12 +546,25 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       ],
     });
     expect(t.el.querySelector('[data-part="dialog-lead"]')!.textContent).toBe(
-      '停用後這 3 個班今天 1/15（五）就結束。確認後一次處理下面幾件事，並通知其中 2 個班的家長；其他班沒有課要取消，有取消餐的才通知那位家長。',
+      '停用後這 3 個班今天 1/15（五）就結束。確認後一次處理下面幾件事，並通知其中 2 個班的家長（下面有標）；其他班沒有課要取消，有取消餐的才通知那位家長。',
     );
+    // 是哪兩班：標在那一班底下（#3576）
+    const told = (el: Element) =>
+      [...el.querySelectorAll('[data-testid="end-many-class"]')].map((r) =>
+        r.textContent!.includes('會通知這班的家長'),
+      );
+    expect(told(t.el)).toEqual([true, true, false]);
     t.submit();
     expect(t.add).toHaveBeenCalledWith(
       expect.objectContaining({ detail: '都處理完了，已通知 2 個班的家長' }),
     );
+
+    // 每班都會通知，首句說完了，不逐班標
+    TestBed.resetTestingModule();
+    expect(told(setup({ ...many, classes: [a, { ...b, sessionCount: 3 }] }).el)).toEqual([
+      false,
+      false,
+    ]);
   });
 
   it('多班：都沒有課要取消、只取消餐，也寫會通知（#3549）；勾選的餐一個都沒取消，完成後不說通知了', () => {
