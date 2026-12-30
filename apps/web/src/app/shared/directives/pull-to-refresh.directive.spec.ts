@@ -21,6 +21,7 @@ const live = {
     <div data-scroller style="overflow-y: auto">
       <section [appPullToRefresh]="live"><p>色面</p></section>
       <p data-body>頁面本體</p>
+      <dialog open><p data-panel>面板內容</p></dialog>
     </div>
   `,
 })
@@ -46,12 +47,12 @@ describe('PullToRefreshDirective（手機下拉重新整理）', () => {
     });
     // 從頁面本體（不是色面）拉：手勢聽的是捲動容器
     const body = el.querySelector('[data-body]')!;
-    const touch = (type: string, clientY?: number) => {
+    const touch = (type: string, clientY?: number, on: Element = body) => {
       const e = new Event(type, { bubbles: true });
       Object.defineProperty(e, 'touches', {
         value: clientY === undefined ? [] : [{ clientY }],
       });
-      body.dispatchEvent(e);
+      on.dispatchEvent(e);
     };
     /** 手指往下拉 `fingerPx` 後放手 */
     const pull = (fingerPx: number) => {
@@ -69,6 +70,16 @@ describe('PullToRefreshDirective（手機下拉重新整理）', () => {
     expect(el.querySelector('[data-pull]')).toBeNull();
     pull(400);
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('在彈出的面板（dialog）裡往下拉 → 是捲面板，不重整底下的頁（#3670）；面板外照舊', async () => {
+    const { el, touch, pull } = await setup(0);
+    touch('touchstart', 100, el.querySelector('[data-panel]')!);
+    touch('touchmove', 100 + PULL_THRESHOLD_PX * 3);
+    touch('touchend');
+    expect(refresh).not.toHaveBeenCalled();
+    pull(PULL_THRESHOLD_PX * 3);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('在頂端但沒拉過閾值就放手 → 指示跟著拉距走、不觸發', async () => {

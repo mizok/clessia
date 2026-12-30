@@ -1260,6 +1260,8 @@ export class DashboardComponent implements TabLifecycle {
   private panelTop = 0;
   private pageTop = 0;
   private panelClosing = false;
+  /** 接回常駐頁、正在重開：這時的 close 事件是自己關的，不算使用者關掉 */
+  private reopening = false;
   private backToList = false;
 
   /** 名冊正在確認「取消到班」時停在按下去那一刻：自動更新不能把那一列拿走、換成別人（#3670） */
@@ -1318,17 +1320,21 @@ export class DashboardComponent implements TabLifecycle {
     afterNextRender(() => (d.scrollTop = top), { injector: this.injector });
   }
 
+  private dropPanel(): void {
+    this.shownPanel.set(null);
+    this.confirmingArrival.set(null);
+    this.panelTop = 0;
+  }
+
   /** dialog 真的關了（退場滑完）：清內容，儀表板停回原本捲到的地方，焦點回剛才點的入口 */
   protected panelClosed(): void {
-    // 接回常駐頁時關掉又馬上重開：事件晚到，不算關
-    if (this.panelDialog().nativeElement.open) return;
+    // 接回常駐頁時自己關掉再重開：事件早到（還沒重開）或晚到（已經重開）都不算關
+    if (this.reopening || this.panelDialog().nativeElement.open) return;
     const key = this.shownPanel();
     if (key === null) return;
     // 瀏覽器自己關的（連按兩次 Esc 攔不住）：網址還帶著，補拿掉
     if (this.panelKey() !== null) this.closePanel();
-    this.shownPanel.set(null);
-    this.confirmingArrival.set(null);
-    this.panelTop = 0;
+    this.dropPanel();
     const main = this.scroller();
     if (main) main.scrollTop = this.pageTop;
     if (this.backToList) this.phoneList()?.nativeElement.scrollIntoView?.({ block: 'start' });
@@ -1413,7 +1419,11 @@ export class DashboardComponent implements TabLifecycle {
       const key = this.panelKey();
       this.reattached();
       untracked(() => {
+        const reopening = this.reopening;
+        this.reopening = false;
         if (key) this.showPanel(key);
+        // 回來時網址已經沒有面板（按底部列回來）：直接收掉，不用滑出去給人看
+        else if (reopening) this.dropPanel();
         else leaveOverlay(this.panelDialog().nativeElement);
       });
     });
@@ -1622,7 +1632,10 @@ export class DashboardComponent implements TabLifecycle {
     this.tabActive = true;
     this.campus.resume();
     const d = this.panelDialog().nativeElement;
-    if (d.open) d.close();
+    if (d.open) {
+      this.reopening = true;
+      d.close();
+    }
     this.reattached.update((n) => n + 1);
     this.pageRefresh.update((n) => n + 1);
   }

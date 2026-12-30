@@ -120,6 +120,14 @@ describe('TabReuseStrategy（#3192 底部列分頁常駐）', () => {
     expect(destroyed).toContain(`kept#${first.id}`);
   });
 
+  it('?panel=（頁面自己開著的面板）不算深連結：接回同一個 instance；混著別的參數照舊重建（#3670）', async () => {
+    const first = (await go('/a/one')) as KeptTab;
+    await go('/a/two');
+    expect(await go('/a/one?panel=roster')).toBe(first);
+    await go('/a/two');
+    expect(await go('/a/one?panel=roster&q=overdue')).not.toBe(first);
+  });
+
   it('key 含角色：換角色後快取全部銷毀', async () => {
     const first = (await go('/a/one')) as KeptTab;
     await go('/a/two');
