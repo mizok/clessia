@@ -2,7 +2,7 @@ import { Component, computed, inject, input, model } from '@angular/core';
 
 import { AuthService } from '@core/auth.service';
 import type { BatchClassEnd, ClassEndPreview } from '@core/classes.service';
-import { day, days, money, sum } from './class-end-format';
+import { day, days, money, sum, tellsParents, tellsSome } from './class-end-format';
 
 /** 提前結束／停用幾個班的那份內容，拆成小塊：停用幾個班（#3454）與停用課程（#3463）共用 */
 
@@ -243,6 +243,9 @@ export class ClassEndTotalsComponent {
                 >{{ day(c.endDate, true) }}已經結束，結束日不動</span
               >
             }
+            @if (marked() && tellsParents([c])) {
+              <span class="text-sm text-zinc-900">會通知這班的家長</span>
+            }
             <app-class-end-lines [cls]="c" />
           </li>
         }
@@ -255,6 +258,9 @@ export class ClassEndManyComponent {
   readonly data = input.required<BatchClassEnd>();
   readonly picked = model.required<ReadonlySet<string>>();
   protected readonly day = day;
+  protected readonly tellsParents = tellsParents;
+  /** 每班都會通知時首句就說完了，不逐班標 */
+  protected readonly marked = computed(() => tellsSome(this.data()));
   protected readonly sessions = computed(() =>
     this.data().classes.reduce((n, x) => n + x.sessionCount, 0),
   );
