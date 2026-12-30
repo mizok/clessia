@@ -537,6 +537,16 @@ describe('改選每位寫什麼（討論席 12-30）', () => {
     expect(r!.payMore).toBeNull();
     expect(reviseSummary([r!])).toBe('撤回 1 位，1 位的待退會變少或消失');
   });
+  it('鎖住的退錢：只寫退錢與誰哪天選的，不寫還沒退錢、撤回後、待退，也不算要再繳', () => {
+    const [r] = reviseRows(
+      s([p({ amount: 900, locked: '之後還有別的退費，只能先撤回最近那筆' })]),
+      new Map([['i1', 300]]),
+    );
+    expect(r!.lines).toEqual(['退錢', '陳會計 12/5 選的']);
+    expect(r!.payMore).toBeNull();
+    expect(r!.owedChanges).toBe(false);
+    expect(r!.lock).toBe('之後還有別的退費，只能先撤回最近那筆');
+  });
   it('不退的寫原因；整堂都不能改：原因一樣寫出來、不一樣請看名字下面', () => {
     const keep = reviseRows(s([p({ choice: 'keep', reason: '家長同意看錄影' })]), new Map());
     expect(keep[0]!.lines[0]).toBe('不退：家長同意看錄影');

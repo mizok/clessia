@@ -1,5 +1,7 @@
 <!-- 不退，照收（#3472，v23 稿 80～82） -->
-<header class="flex min-h-14 items-center border-0 border-b border-solid border-zinc-200 bg-white px-4">
+<header
+  class="flex min-h-14 items-center border-0 border-b border-solid border-zinc-200 bg-white px-4"
+>
   <div class="mx-auto flex w-full max-w-[1120px] items-center gap-8">
     <button
       class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
@@ -231,7 +233,9 @@
         >
           @for (m of c.members; track m.enrollmentId) {
             @let n = picked(c, m).size;
-            <li class="flex min-h-14 items-center gap-3 border-0 border-b border-solid border-zinc-200">
+            <li
+              class="flex min-h-14 items-center gap-3 border-0 border-b border-solid border-zinc-200"
+            >
               <input
                 class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
                 type="checkbox"

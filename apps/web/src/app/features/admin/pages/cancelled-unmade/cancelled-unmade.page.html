@@ -97,7 +97,9 @@
             data-testid="unmade-list"
           >
             @for (it of items(); track it.sessionId) {
-              <li class="flex min-h-16 items-stretch border-0 border-b border-solid border-zinc-200">
+              <li
+                class="flex min-h-16 items-stretch border-0 border-b border-solid border-zinc-200"
+              >
                 <label
                   class="flex w-16 shrink-0 cursor-pointer items-center justify-center border-0 border-r border-solid border-zinc-200 max-wide:w-12"
                 >
@@ -146,7 +148,7 @@
           }
         }
         @if (decided().length) {
-          <!-- 已經選過的（v19-01b）：收在要決定的下面，預設收起；改選等討論席定了再接 -->
+          <!-- 已經選過的（v19-01b）：收在要決定的下面，預設收起 -->
           <details
             class="group mt-6 border-0 border-t border-solid border-zinc-300"
             data-testid="unmade-decided"

@@ -162,7 +162,10 @@ export function reviseRows(s: DecidedSession, owed: ReadonlyMap<string, number>)
     const lines: string[] = [];
     let payMore: number | null = null;
     let owedChanges = false;
-    if (p.choice === 'refund') {
+    if (p.choice === 'refund' && p.locked) {
+      // 鎖住的可能是之後真的退過錢才鎖的：不寫「還沒退錢」、撤回後、待退，以免財務再退一次
+      lines.push('退錢');
+    } else if (p.choice === 'refund') {
       const n = p.amount ?? 0;
       lines.push(`退錢：只改了帳單，還沒退錢給家長。撤回後帳單加回 ${yuan(n)}`);
       const others = p.actionDates.filter((d) => d !== s.sessionDate);
