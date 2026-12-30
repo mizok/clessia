@@ -410,13 +410,19 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
     const c = await klass(['2026-12-03']);
     await q("update sessions set status = 'cancelled' where id = $1", [c.sessions[0]]);
     const e = await enroll(c.id);
-    await q("update enrollments set effective_from = '2026-11-01' where id = $1", [e.id]);
+    // 免收生：停課名單不列（不然被 undecided 擋、餐單本來就空，這則就空轉）
+    await q(
+      "update enrollments set effective_from = '2026-11-01', agreed_amount = 0 where id = $1",
+      [e.id],
+    );
     await q(
       `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
        values ($1, $2, '2026-12-03', true, $3, 80)`,
       [ctx.orgId, e.studentId, fx.campus],
     );
-    expect((await check(c.sessions[0]!)).fix.meals).toEqual([]);
+    const past = await check(c.sessions[0]!);
+    expect(past.blocks).toEqual([]);
+    expect(past.fix.meals).toEqual([]);
   });
 
   it('那天別班是補課、名單沒有他：不算有課，餐要列（共用 hasOtherClassSql，reviewer3 二讀 4）', async () => {
