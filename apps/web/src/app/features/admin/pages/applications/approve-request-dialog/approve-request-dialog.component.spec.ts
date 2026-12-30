@@ -300,6 +300,23 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     );
   });
 
+  it('班結束以前沒有課了（#3531）：照後端那句寫、送不出去、不給開期連結', async () => {
+    const { c, el, enrollments, parents, render } = await setup(req({ billingMode: 'period' }));
+    enrollments.prorationPreview.mockReturnValue(
+      throwError(() => ({
+        error: { code: 'NO_LESSONS_LEFT', error: '這班 1/31 結束，1/28 以後沒有課了' },
+      })) as never,
+    );
+    c.effectiveFrom.set('2027-01-28');
+    await render();
+    expect(el.querySelector('[data-testid="no-period"]')!.textContent!.trim()).toBe(
+      '這班 1/31 結束，1/28 以後沒有課了',
+    );
+    expect(el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
+    c.submit();
+    expect(parents.approve).not.toHaveBeenCalled();
+  });
+
   it('期繳：寫出算在哪一期、哪天開課；要的那期還沒建 → 照後端寫要建哪一期、送出無效', async () => {
     const a = await setup(req({ billingMode: 'period' }));
     a.enrollments.prorationPreview.mockReturnValue(

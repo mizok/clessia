@@ -1276,6 +1276,7 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     [{ status: 'invalid-fee-template' }, 400, 'INVALID_FEE_TEMPLATE'],
     [{ status: 'amount-note-required', suggested: 1000 }, 400, 'AMOUNT_NOTE_REQUIRED'],
     [{ status: 'zero-amount-note-required' }, 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
+    [{ status: 'no-lessons-left', message: '沒有課了' }, 400, 'NO_LESSONS_LEFT'],
   ])('交易回 %o → %i %s', async (outcome, status, code) => {
     firstInvoice.outcome = outcome;
     const res = await post(appWith(), body);
@@ -2232,6 +2233,8 @@ describe('B3 —— 報名的計費 API', () => {
         note: null,
         periodLabel: '10–12 月',
         opensOn: '2026-10-05',
+        nextLessonOn: null,
+        noLessons: null,
       };
     });
 
@@ -2245,6 +2248,7 @@ describe('B3 —— 報名的計費 API', () => {
           note: null,
           periodLabel: '10–12 月',
           opensOn: '2026-10-05',
+          nextLessonOn: null,
         },
       });
       expect(priced.calls).toEqual([

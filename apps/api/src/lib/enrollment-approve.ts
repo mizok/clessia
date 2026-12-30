@@ -2,7 +2,12 @@ import type { Pool } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { lockClassSeats } from './class-seats';
-import { enrollWithFirstInvoice, type NoBillingPeriod } from './enrollment-first-invoice';
+import {
+  enrollWithFirstInvoice,
+  type NoBillingPeriod,
+  type NoLessonsLeft,
+  type ZeroAmount,
+} from './enrollment-first-invoice';
 import { withTx } from './pg-tx';
 
 /**
@@ -54,7 +59,8 @@ export type ApproveOutcome =
   | { readonly status: 'invalid-fee-template' }
   | NoBillingPeriod
   | { readonly status: 'amount-note-required'; readonly suggested: number }
-  | { readonly status: 'zero-amount-note-required' }
+  | ZeroAmount
+  | NoLessonsLeft
   | { readonly status: 'finance-required' }
   | {
       readonly status: 'done';
