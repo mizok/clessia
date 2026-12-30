@@ -57,6 +57,7 @@ import {
 } from '../lib/makeup-session';
 import { getAuth } from '../lib/get-auth';
 import { withTx } from '../lib/pg-tx';
+import { checkSessionDelete, deleteSession } from '../lib/session-delete';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { hasSessionEndedByNow } from '../lib/session-end-time';
 import { sliceDerivedPage } from '../lib/derived-page';
@@ -5445,5 +5446,136 @@ function getCurrentTaipeiMonthRange(): { monthStart: string; monthEnd: string } 
   const monthEnd = `${yearStr}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
   return { monthStart, monthEnd };
 }
+
+// ---- 刪除一堂（排錯了，#3481）：不通知任何人、不重算帳單；擋的請改用停課 ----
+
+const DeleteBlockSchema = z.enum([
+  'started',
+  'taken',
+  'attendance',
+  'leave',
+  'checkin',
+  'trial',
+  'makeup',
+  'waiver',
+  'notified',
+  'class_end',
+  'class_log',
+]);
+
+const SessionDeleteCheckSchema = z.object({
+  sessionId: z.string(),
+  classId: z.string(),
+  className: z.string(),
+  courseName: z.string().nullable(),
+  sessionDate: z.string(),
+  startTime: z.string(),
+  endTime: z.string(),
+  cancelled: z.boolean(),
+  /** 空的＝可以刪；有值＝每種擋的原因（畫面照這個寫為什麼不能刪） */
+  blocks: z.array(DeleteBlockSchema),
+  /** 這堂那個月（期繳看那一期）已經開帳幾位：帳單不會變 */
+  billedCount: z.number(),
+  /** 那天有訂餐的學生：餐不跟著刪，行政自己決定要不要取消 */
+  mealStudents: z.array(z.object({ studentId: z.string(), name: z.string() })),
+  /** 停課的那堂，名單上還沒決定退不退的人數：刪掉後就不會再列出來 */
+  undecided: z.number(),
+});
+
+const sessionDeleteErrors = {
+  403: {
+    description: '沒有這個分校的權限',
+    content: { 'application/json': { schema: ErrorSchema } },
+  },
+  404: { description: '課堂不存在', content: { 'application/json': { schema: ErrorSchema } } },
+  500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+};
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/delete-check',
+    tags: ['Sessions'],
+    summary: '刪除一堂之前先看：能不能刪、為什麼不能、開帳幾位、那天訂餐的人',
+    request: { params: SessionIdParamsSchema },
+    responses: {
+      200: {
+        description: '檢查結果',
+        content: { 'application/json': { schema: SessionDeleteCheckSchema } },
+      },
+      ...sessionDeleteErrors,
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const orgId = c.get('orgId');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const scope = await sessionWriteScope(c, id);
+    if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+    if (scope === 'out-of-scope')
+      return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+    const check = await checkSessionDelete(pool, {
+      orgId,
+      sessionId: id,
+      scope: getCampusScope(c),
+    });
+    if (!check) return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+    return c.json(
+      { ...check, blocks: [...check.blocks], mealStudents: [...check.mealStudents] },
+      200,
+    );
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: 'delete',
+    path: '/{id}',
+    tags: ['Sessions'],
+    summary: '刪除一堂（排錯了）：不通知、不重算帳單，之後產生課堂不再排這天',
+    request: { params: SessionIdParamsSchema },
+    responses: {
+      200: {
+        description: '刪掉了',
+        content: { 'application/json': { schema: SuccessResponseSchema } },
+      },
+      409: {
+        description: '這堂不能刪（點過名、有人請假、通知過家長…），請改用停課',
+        content: {
+          'application/json': {
+            schema: ErrorSchema.extend({ blocks: z.array(DeleteBlockSchema) }),
+          },
+        },
+      },
+      ...sessionDeleteErrors,
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '刪除失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const scope = await sessionWriteScope(c, id);
+    if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+    if (scope === 'out-of-scope')
+      return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+    const out = await deleteSession(pool, {
+      orgId,
+      sessionId: id,
+      scope: getCampusScope(c),
+      userId,
+      userName: await loadDisplayName(c.get('supabase'), orgId, userId),
+    });
+    if (out.status === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+    if (out.status === 'blocked')
+      return c.json(
+        { error: '這堂不能刪，請改用停課', code: 'DELETE_BLOCKED', blocks: [...out.blocks] },
+        409,
+      );
+    return c.json({ success: true }, 200);
+  },
+);
 
 export default app;

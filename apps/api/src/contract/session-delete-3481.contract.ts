@@ -27,7 +27,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+const ctx = { orgId: '', userId: '', campusScope: null as string[] | null };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -48,7 +48,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -483,5 +483,41 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       );
       expect(await blocksOf(c.sessions[0]!)).toEqual(['class_log']);
     });
+  });
+
+  // scope-contract: GET /api/sessions/:id/delete-check
+  // scope-contract: DELETE /api/sessions/:id
+  it('路由：先看能不能刪、刪掉；擋的回 409 帶原因；別校看不到也刪不了', async () => {
+    const c = await klass();
+    await withEvent(c.sessions[0]!, true);
+
+    const ok = await send('GET', `/api/sessions/${c.sessions[1]}/delete-check`);
+    expect(ok).toMatchObject({
+      status: 200,
+      body: { blocks: [], billedCount: 0, mealStudents: [], undecided: 0, startTime: '19:00' },
+    });
+    const blocked = await send('DELETE', `/api/sessions/${c.sessions[0]}`);
+    expect(blocked).toMatchObject({
+      status: 409,
+      body: { code: 'DELETE_BLOCKED', blocks: ['taken'] },
+    });
+
+    const other = await one("insert into campuses (org_id, name) values ($1, '分校')", [ctx.orgId]);
+    ctx.campusScope = [other];
+    try {
+      expect((await send('GET', `/api/sessions/${c.sessions[1]}/delete-check`)).status).toBe(403);
+      expect((await send('DELETE', `/api/sessions/${c.sessions[1]}`)).status).toBe(403);
+      expect(await slots(c.id)).toHaveLength(4);
+    } finally {
+      ctx.campusScope = null;
+      await q('delete from campuses where id = $1', [other]);
+    }
+
+    expect(await send('DELETE', `/api/sessions/${c.sessions[1]}`)).toMatchObject({
+      status: 200,
+      body: { success: true },
+    });
+    expect(await slots(c.id)).not.toContain('2027-03-11 19:00');
+    expect((await send('DELETE', `/api/sessions/${c.sessions[1]}`)).status).toBe(404);
   });
 });
