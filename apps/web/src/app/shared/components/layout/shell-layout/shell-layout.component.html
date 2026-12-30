@@ -86,7 +86,7 @@
         @if (nav.notificationsRoute(); as bellRoute) {
           <a
             data-part="bell"
-            class="hover-pad inline-grid size-11 shrink-0 place-items-center wide:size-10 text-zinc-300 no-underline hover:before:bg-zinc-800 hover:text-white aria-[current=page]:before:bg-zinc-800 aria-[current=page]:text-white"
+            class="hover-pad inline-grid size-11 shrink-0 place-items-center wide:-ml-1 wide:size-10 text-zinc-300 no-underline hover:before:bg-zinc-800 hover:text-white aria-[current=page]:before:bg-zinc-800 aria-[current=page]:text-white"
             [routerLink]="bellRoute"
             routerLinkActive
             ariaCurrentWhenActive="page"
@@ -105,11 +105,11 @@
           </a>
         }
         <!-- 帳戶鈕、鈴鐺：手機 44（R3 觸控下限）、桌機 40（A6 `.acct` height 40，深色帶上下各 8px，#1850） -->
-        <!-- 帳戶跟鈴鐺之間手機多留 4px（#1850）：兩個都是 44px 的深色方塊（鈴鐺在通知頁常駐、hover 時都有），
-             8px 的 gap 看起來貼在一起；桌機 gap 16px 不用補 -->
+        <!-- 底色比按鈕小一圈（hover-pad），所以間距看「看得到的邊」：搜尋、分校、鈴鐺底色、帳戶底色之間手機都是 12、桌機都是 16，
+             用負 margin 扣掉各自內縮的 4px（#3597） -->
         @if (auth.activeRole(); as role) {
           <button
-            class="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md wide:min-h-10 border-0 bg-transparent px-1.5 text-md text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white -mr-1.5 shrink-0 max-wide:ml-1"
+            class="hover-pad inline-flex min-h-11 cursor-pointer items-center gap-2 wide:min-h-10 border-0 bg-transparent px-1.5 text-md text-zinc-300 hover:before:bg-zinc-800 hover:text-white aria-expanded:before:bg-zinc-800 aria-expanded:text-white -mr-1.5 -ml-1 shrink-0 wide:-ml-2"
             type="button"
             popovertarget="shell-account"
             [attr.aria-expanded]="accountOpen()"
