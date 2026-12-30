@@ -40,9 +40,7 @@ tags: [specs, admin, academic, calendar]
 - `GET /api/sessions/:id/changes` — 查詢單一課堂異動紀錄
 - `POST /api/sessions/:id/cancel` — 停課
 - `POST /api/sessions/:id/substitute` — 代課
-  - 視窗的老師名單用 `GET /api/sessions/teacher-availability`（跟安排補課同一支，單堂、排在原本那天，#3556）：符合分校與科目的在職老師。
-    那個時段有課的鎖住、排在後面，寫「17:00–18:30 有課」，別校的加校名；**看不到的分校**只寫「這個時段在別的分校有課」。
-    固定課表還沒產生成課堂的也算有課。這堂的老師已經停用：列出來、鎖住，寫「已停用」
+  - 視窗的老師名單用 `GET /api/sessions/teacher-availability`（跟安排補課同一支，#3556），畫面見 [[specs/sitemap/admin/sessions]]
 - `POST /api/sessions/:id/reschedule` — 調課
 - 批次端點的預覽（`dryRun: true`）不寫入，`updated` 回「會影響幾堂」，跟實際執行同一個數字（#3214）
 - `PATCH /api/sessions/batch-substitute` — 批次代課（#1110）：逐堂寫 `substitute` 異動（原老師、`operation_source=batch`），
