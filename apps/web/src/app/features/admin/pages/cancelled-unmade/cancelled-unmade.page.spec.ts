@@ -385,7 +385,7 @@ describe('CancelledUnmadePage（#3472）', () => {
       open(t);
       const text = t.q(DLG)!.textContent!;
       expect(text).toContain('只改了帳單，還沒退錢給家長。撤回後帳單加回 1,000 元');
-      expect(text).toContain('這筆也涵蓋 12/9，會一起回到要決定');
+      expect(text).toContain('這筆退錢也包含 12/9 那堂，撤回後一起回到上面「要決定」');
       expect(text).toContain('會從待退清單消失（現在 600 元）');
       expect(text).toContain('撤回後還要繳 400 元');
       expect(t.q('[data-testid="revise-lock"]')!.textContent).toContain('之後已經收過錢');

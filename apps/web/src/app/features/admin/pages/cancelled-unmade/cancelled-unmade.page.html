@@ -93,13 +93,13 @@
           </p>
         } @else {
           <ul
-            class="m-0 mt-4 list-none border-t border-solid border-zinc-200 p-0"
+            class="m-0 mt-4 list-none border-0 border-t border-solid border-zinc-200 p-0"
             data-testid="unmade-list"
           >
             @for (it of items(); track it.sessionId) {
-              <li class="flex min-h-16 items-stretch border-b border-solid border-zinc-200">
+              <li class="flex min-h-16 items-stretch border-0 border-b border-solid border-zinc-200">
                 <label
-                  class="flex w-16 shrink-0 cursor-pointer items-center justify-center border-r border-solid border-zinc-200 max-wide:w-12"
+                  class="flex w-16 shrink-0 cursor-pointer items-center justify-center border-0 border-r border-solid border-zinc-200 max-wide:w-12"
                 >
                   <input
                     class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
@@ -126,7 +126,7 @@
           </ul>
           @if (picked().size) {
             <div
-              class="sticky bottom-0 -mx-6 mt-0 flex items-center gap-6 border-t border-solid border-zinc-200 bg-white px-6 py-4 max-wide:-mx-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
+              class="sticky bottom-0 -mx-6 mt-0 flex items-center gap-6 border-0 border-t border-solid border-zinc-200 bg-white px-6 py-4 max-wide:-mx-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
             >
               <button
                 class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-(--accent-vivid) px-5 text-base font-bold text-zinc-900 hover:bg-(--accent-vivid-2) disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
@@ -148,7 +148,7 @@
         @if (decided().length) {
           <!-- 已經選過的（v19-01b）：收在要決定的下面，預設收起；改選等討論席定了再接 -->
           <details
-            class="group mt-6 border-t border-solid border-zinc-300"
+            class="group mt-6 border-0 border-t border-solid border-zinc-300"
             data-testid="unmade-decided"
           >
             <summary
@@ -163,7 +163,7 @@
             <ul class="m-0 list-none p-0">
               @for (s of decided(); track s.sessionId) {
                 <li
-                  class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-x-6 gap-y-1 border-t border-solid border-zinc-200 py-3 text-base max-wide:grid-cols-[minmax(0,1fr)_auto]"
+                  class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-x-6 gap-y-1 border-0 border-t border-solid border-zinc-200 py-3 text-base max-wide:grid-cols-[minmax(0,1fr)_auto]"
                 >
                   <span class="font-bold text-zinc-900"
                     >{{ s.className }}・{{ dayLabel(s.sessionDate) }}</span
@@ -195,7 +195,7 @@
 
   @case ('choose') {
     <header
-      class="flex min-h-14 items-center gap-8 border-b border-solid border-zinc-200 bg-white px-4"
+      class="flex min-h-14 items-center gap-8 border-0 border-b border-solid border-zinc-200 bg-white px-4"
     >
       <div class="mx-auto flex w-full max-w-[1120px] items-center gap-8">
         <button
@@ -296,13 +296,13 @@
           改選：{{ s.className }}・{{ dayLabel(s.sessionDate) }}
         </h2>
         <p class="m-0 text-base text-zinc-600">
-          勾要改的人，撤回後回到上面「要決定」，再照平常的步驟選一次。
+          改選要先撤回原本的選擇：勾要改的人，撤回後他們回到這頁上面「要決定」的清單，再照平常的步驟重選。
         </p>
         <ul class="m-0 list-none p-0" data-testid="revise-people">
           @for (r of reviseList(); track r.person.enrollmentId) {
             @let id = r.person.enrollmentId;
             @let done = reviseResults().get(id);
-            <li class="flex gap-3 border-t border-solid border-zinc-200 py-3">
+            <li class="flex gap-3 border-0 border-t border-solid border-zinc-200 py-3">
               @if (!r.lock && done !== null) {
                 <input
                   class="mt-1 size-5 shrink-0 cursor-pointer accent-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
@@ -367,7 +367,7 @@
         }
       </div>
       <div
-        class="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-solid border-zinc-200 px-6 py-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
+        class="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-0 border-t border-solid border-zinc-200 px-6 py-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
       >
         <p class="m-0 mr-auto text-base text-zinc-700" data-testid="revise-summary">
           @if (reviseLocked(); as why) {

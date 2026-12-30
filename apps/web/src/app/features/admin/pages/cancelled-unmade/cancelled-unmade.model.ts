@@ -167,7 +167,9 @@ export function reviseRows(s: DecidedSession, owed: ReadonlyMap<string, number>)
       lines.push(`退錢：只改了帳單，還沒退錢給家長。撤回後帳單加回 ${yuan(n)}`);
       const others = p.actionDates.filter((d) => d !== s.sessionDate);
       if (others.length)
-        lines.push(`這筆也涵蓋 ${others.map(shortDay).join('、')}，會一起回到要決定`);
+        lines.push(
+          `這筆退錢也包含 ${others.map(shortDay).join('、')} 那堂，撤回後一起回到上面「要決定」`,
+        );
       const m = p.invoiceId ? owed.get(p.invoiceId) : undefined;
       if (m) {
         owedChanges = true;
