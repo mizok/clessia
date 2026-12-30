@@ -112,7 +112,7 @@
           </span>
         </div>
 
-        <!-- 一律開單（擁有者 12-07 ②）：整批一個方案、照方案價，同交易每人開第一張 -->
+        <!-- 一律開單（擁有者 12-07 ②）：整批一個方案（照方案價或整批不收費），同交易每人開第一張 -->
         <div class="rounded-md border border-zinc-200 bg-zinc-50 p-3">
           <app-batch-plan-fields
             idPrefix="roster-import-plan"
@@ -212,9 +212,7 @@
         <p class="m-0 text-lg font-semibold text-zinc-900">已匯入 {{ enrolledCount() }} 人</p>
         @if (enrolledCount() > 0) {
           <p class="m-0 text-sm text-zinc-700" data-testid="roster-import-invoiced">
-            開了 {{ enrolledCount() }} 張帳單，合計 NT${{
-              invoicedTotal().toLocaleString()
-            }}，收到錢才正式
+            {{ invoicedText(enrolledCount(), invoicedTotal()) }}
           </p>
         }
         @if (skippedCount() > 0) {
