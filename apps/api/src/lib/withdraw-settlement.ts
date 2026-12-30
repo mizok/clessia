@@ -1016,6 +1016,11 @@ export interface SettleInput extends PlanInput {
   /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開（#3477 (d)） */
   readonly keepNote: string | null;
   readonly cancelMeals: readonly string[];
+  /**
+   * 轉班（#3299）共用這一段：只換明細開頭的字（「轉班：」）。退費動作照寫 `withdrawal_settle`——撤回、補收、
+   * 待退清單都只認它；轉班靠 `enrollments.transferred_from_enrollment_id` 分
+   */
+  readonly kind?: 'withdraw' | 'transfer';
 }
 
 export interface SettledInvoice {
@@ -1231,7 +1236,7 @@ export async function settleInTx(db: PoolClient, input: SettleInput): Promise<Se
     await recordDecision(db, input, invoice, waive, keepNote);
   }
   await trimPacks(db, input, plan, settled);
-  const opened = await openUnbilled(db, input, plan);
+  const opened = await openUnbilled(db, input, plan, noteOf(input));
   const mealsCancelled = await cancelMeals(db, input, studentId);
   // 最後才清：堂數用了幾堂是照出勤算的，上面已經只看到最後上課日
   const cleared = await db.query(
@@ -1329,6 +1334,10 @@ export async function owedByInvoice(
 
 /** 退班減的那筆，備註開頭都是這個；家長端與帳單頁靠它把「折扣」寫成「退班」（web `invoiceItemLabel`） */
 export const WITHDRAW_NOTE = '退班：';
+/** 轉班（#3299）減的那筆；家長端與帳單頁寫「轉班」 */
+export const TRANSFER_NOTE = '轉班：';
+const noteOf = (input: Pick<SettleInput, 'kind'>) =>
+  input.kind === 'transfer' ? TRANSFER_NOTE : WITHDRAW_NOTE;
 
 /** 一張帳單的決定：一筆 `refund_actions`（金額 0），少收的再一筆負明細。退班、班結束（#3404）共用 */
 export async function writeAction(
@@ -1374,7 +1383,7 @@ async function recordDecision(
   const { actionId, itemId } = await writeAction(db, input, {
     invoiceId: invoice.id,
     reason: 'withdrawal_settle',
-    prefix: WITHDRAW_NOTE,
+    prefix: noteOf(input),
     waive,
     note: keepNote,
   });

@@ -40,19 +40,21 @@ export const standingKeepSql = (invoice: string, overpaid: string) =>
  * 這張多繳是哪幾班退班來的（#3512）：退班減過、沒加回、減了之後這張還沒退過錢的班名；空的＝不是退班造成的。
  * 認明細連到的退費動作，不比對備註（手打的折扣也可能寫「退班：」）。之後退過錢就不算：退完了、別班又多繳，
  * 不能再說這班結算中。作廢重開時退費動作跟著搬、退的錢留在舊單，所以兩邊都看。
- * 轉班共用退班結算時（#3299）要在這裡分開，轉班不能寫「已退班」。`$1` 是 org_id
+ * 轉班共用退班結算（#3299）：退費原因一樣是 withdrawal_settle，靠新報名指回舊報名分；`transferOnly` 只算轉班的。
+ * 轉班折抵（class_transfer）不算「之後退過錢」：抵完還多的那段一樣是轉班結算中。`$1` 是 org_id
  */
-const settlingClassesSql = (invoice: string) =>
+const settlingClassesSql = (invoice: string, transferOnly = false) =>
   `array(select distinct c.name
            from public.invoice_items w
            join public.refund_actions a on a.id = w.refund_action_id and a.org_id = $1::uuid
            join public.enrollments e on e.id = a.enrollment_id
            join public.classes c on c.id = e.class_id
           where w.invoice_id = ${invoice} and w.amount < 0 and a.reason = 'withdrawal_settle'
+            ${transferOnly ? 'and exists (select 1 from public.enrollments t where t.transferred_from_enrollment_id = e.id)' : ''}
             and not (${RECHARGED_SQL})
             and not exists (select 1 from public.payment_records p
                              where p.invoice_id = w.invoice_id and p.kind = 'refund'
-                               and p.created_at > a.created_at)
+                               and p.method <> 'class_transfer' and p.created_at > a.created_at)
             and not exists (select 1 from public.refund_actions r
                              where r.invoice_id = w.invoice_id and r.payment_id is not null
                                and r.created_at > a.created_at)
@@ -63,6 +65,8 @@ export interface WithdrawSettling {
   readonly classNames: readonly string[];
   /** 財務決定不退，而且還算數 */
   readonly kept: boolean;
+  /** 其中有轉班來的（#3299）：家長端寫「轉班」 */
+  readonly transfer: boolean;
 }
 
 /** 家長端（#3512）：這個孩子的多繳帳單裡，退班造成的那幾張。不是退班來的不在結果裡 */
@@ -80,14 +84,15 @@ export async function withdrawSettling(
         where i.org_id = $1::uuid and i.student_id = $2::uuid and i.id = any($3::uuid[]) and i.voided_at is null
      )
      select t.id, ${settlingClassesSql('t.id')} as class_names,
+            cardinality(${settlingClassesSql('t.id', true)}) > 0 as transfer,
             ${standingKeepSql('t.id', 't.overpaid')} as kept
        from t where t.overpaid > 0`,
     [input.orgId, input.studentId, input.invoiceIds],
   );
   return new Map(
-    (rows as Array<{ id: string; class_names: string[]; kept: boolean }>)
+    (rows as Array<{ id: string; class_names: string[]; kept: boolean; transfer: boolean }>)
       .filter((r) => r.class_names.length > 0)
-      .map((r) => [r.id, { classNames: r.class_names, kept: r.kept }]),
+      .map((r) => [r.id, { classNames: r.class_names, kept: r.kept, transfer: r.transfer }]),
   );
 }
 
@@ -100,8 +105,10 @@ export interface OverpaidRow {
   readonly total: number;
   readonly netPaid: number;
   readonly overpaid: number;
-  /** 退班造成的：決定不退之後，家長會在帳單看到一句（#3512） */
+  /** 退班造成的：決定不退之後，家長會在帳單看到一句（#3512）；轉班也算 */
   readonly fromWithdrawal: boolean;
+  /** 轉班造成的（#3299）：寫「轉班」 */
+  readonly fromTransfer: boolean;
 }
 
 export async function overpaidQueue(
@@ -123,7 +130,8 @@ export async function overpaidQueue(
                     join public.enrollments e on e.id = ii.enrollment_id
                     join public.classes c on c.id = e.class_id
                    where ii.invoice_id = t.id order by c.name) as class_names,
-            cardinality(${settlingClassesSql('t.id')}) > 0 as from_withdrawal
+            cardinality(${settlingClassesSql('t.id')}) > 0 as from_withdrawal,
+            cardinality(${settlingClassesSql('t.id', true)}) > 0 as from_transfer
        from t join public.students s on s.id = t.student_id
       where t.net_paid > t.total
         and not ${standingKeepSql('t.id', 't.net_paid - t.total')}
@@ -140,6 +148,7 @@ export async function overpaidQueue(
       net_paid: number;
       class_names: string[];
       from_withdrawal: boolean;
+      from_transfer: boolean;
     }>
   ).map((r) => ({
     invoiceId: r.id,
@@ -151,6 +160,7 @@ export async function overpaidQueue(
     netPaid: r.net_paid,
     overpaid: r.net_paid - r.total,
     fromWithdrawal: r.from_withdrawal,
+    fromTransfer: r.from_transfer,
   }));
 }
 

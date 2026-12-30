@@ -75,17 +75,22 @@ async function settleLine(
   db: Pick<PoolClient, 'query'>,
   input: { invoiceId: string; paymentId: string; refund: number; due: number; adjusted: boolean },
 ): Promise<string> {
-  const { rows } = await db.query<{ paid: number; before: number }>(
+  // 轉班折抵（class_transfer）沒有退出現金：不算「之前退過」，另寫「其中 N 元已轉到新班」（#3299）
+  const { rows } = await db.query<{ paid: number; before: number; moved: number }>(
     `select coalesce(sum(amount) filter (where kind = 'payment'), 0)::int as paid,
-            coalesce(sum(amount) filter (where kind = 'refund' and id <> $2), 0)::int as before
+            coalesce(sum(amount) filter (where kind = 'refund' and id <> $2 and method <> 'class_transfer'), 0)::int as before,
+            coalesce(sum(amount) filter (where kind = 'refund' and method = 'class_transfer'), 0)::int as moved
        from public.payment_records where invoice_id = $1`,
     [input.invoiceId, input.paymentId],
   );
-  const { paid, before } = rows[0] ?? { paid: 0, before: 0 };
+  const { paid, before, moved } = rows[0] ?? { paid: 0, before: 0, moved: 0 };
   const due = `${input.adjusted ? '調整後應繳' : '應繳'} ${money(input.due)}`;
+  const head = `這張帳單已繳 ${money(paid)}${moved > 0 ? `，其中 ${money(moved)}已轉到新班` : ''}`;
   return before > 0
-    ? `這張帳單已繳 ${money(paid)}，之前退過 ${money(before)}，${due}，這次退回 ${money(input.refund)}`
-    : `這張帳單已繳 ${money(paid)}，${due}，退回 ${money(input.refund)}`;
+    ? `${head}，之前退過 ${money(before)}，${due}，這次退回 ${money(input.refund)}`
+    : moved > 0
+      ? `${head}，${due}，這次退回 ${money(input.refund)}`
+      : `${head}，${due}，退回 ${money(input.refund)}`;
 }
 
 /** 在 commitRefundInTx 寫完明細之後呼叫；只在退到錢（有收款紀錄）時呼叫 */

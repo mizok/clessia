@@ -63,6 +63,8 @@ export interface FirstInvoiceInput {
    * 談定金額只能留白或等於方案金額、不能覆寫首期金額 —— 照方案價開單
    */
   readonly canSetPrice: boolean;
+  /** 轉班（#3299）：新班直接是正式學生，不看金額（R21）；只有轉班傳 */
+  readonly activate?: boolean;
 }
 
 /** 方案的期制裡沒有包含那天的期：擋下，不往後挑（可能只是中間那期還沒建，#3529） */
@@ -402,7 +404,7 @@ export async function enrollWithFirstInvoice(
   if (amount === 0 && !reason) {
     return { status: 'zero-amount-note-required', noLessons: noLessons?.text };
   }
-  const enrollmentStatus = amount === 0 ? 'active' : 'pending_payment';
+  const enrollmentStatus = input.activate || amount === 0 ? 'active' : 'pending_payment';
 
   const inserted = await insertEnrollments(db, {
     orgId,
