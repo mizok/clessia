@@ -126,10 +126,9 @@ run('復課回補出勤（#3229）', () => {
       [ctx.orgId, studentId, `${day}T${at}:00+08:00`],
     );
   };
-  const routes = ['/api/sessions/batch-uncancel', '/api/classes/:class/sessions/batch-uncancel'];
-  const uncancel = async (path: string, sessionIds: string[], klass = fx.dailyClass) => {
+  const uncancel = async (sessionIds: string[]) => {
     const res = await app.request(
-      path.replace(':class', klass),
+      '/api/sessions/batch-uncancel',
       {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
@@ -240,23 +239,20 @@ run('復課回補出勤（#3229）', () => {
     await q('delete from organizations where id = $1', [ctx.orgId]);
   }, 120_000);
 
-  it.each(routes)(
-    '%s：停課中刷卡 → 復課 → 有卡的 present、扣堂一次；沒卡的沒有紀錄',
-    async (path) => {
-      const session = await addSession(fx.dailyClass, '09:00', '10:00');
-      await scan(fx.carded);
-      expect(await records()).toEqual([]);
+  it('停課中刷卡 → 復課 → 有卡的 present、扣堂一次；沒卡的沒有紀錄', async () => {
+    const session = await addSession(fx.dailyClass, '09:00', '10:00');
+    await scan(fx.carded);
+    expect(await records()).toEqual([]);
 
-      expect(await uncancel(path, [session])).toBeUndefined();
-      expect(await records()).toEqual(['09:00 有卡 present']);
-      expect(await attended(fx.carded)).toEqual(['present']);
-      expect(await attended(fx.other)).toEqual([]);
+    expect(await uncancel([session])).toBeUndefined();
+    expect(await records()).toEqual(['09:00 有卡 present']);
+    expect(await attended(fx.carded)).toEqual(['present']);
+    expect(await attended(fx.other)).toEqual([]);
 
-      // 復課後再刷一次卡，還是一筆
-      await postScan(fx.carded);
-      expect(await attended(fx.carded)).toEqual(['present']);
-    },
-  );
+    // 復課後再刷一次卡，還是一筆
+    await postScan(fx.carded);
+    expect(await attended(fx.carded)).toEqual(['present']);
+  });
 
   it('停課前就有 event 的堂也補；已有的紀錄不覆蓋、被假單蓋到的寫請假', async () => {
     const at = async (start: string, end: string) => {
@@ -284,7 +280,7 @@ run('復課回補出勤（#3229）', () => {
     );
     await scan(fx.carded);
 
-    await uncancel(routes[0]!, [plain.id, marked.id, leave.id]);
+    await uncancel([plain.id, marked.id, leave.id]);
     expect(await records()).toEqual([
       '09:00 有卡 present',
       '10:00 有卡 absent',
@@ -303,14 +299,14 @@ run('復課回補出勤（#3229）', () => {
         [ctx.orgId, fx.carded, row!.d, fx.daily, at],
       );
     await card(`${row!.d}T08:30:00+08:00`);
-    await uncancel(routes[0]!, [past, today]);
+    await uncancel([past, today]);
     expect(await records()).toEqual(['09:00 有卡 present']);
 
     // 今天晚上才補登昨天的到班：卡上是補登的時刻，昨天早上的課照樣補
     await clear();
     const again = await addSession(fx.dailyClass, '09:00', '10:00', row!.d);
     await card(`${day}T20:00:00+08:00`);
-    await uncancel(routes[0]!, [again]);
+    await uncancel([again]);
     expect(await records()).toEqual(['09:00 有卡 present']);
   });
 
@@ -318,7 +314,7 @@ run('復課回補出勤（#3229）', () => {
     const over = await addSession(fx.dailyClass, '09:00', '10:00');
     const next = await addSession(fx.dailyClass, '10:00', '11:00');
     await scan(fx.carded, undefined, '10:00');
-    await uncancel(routes[0]!, [over, next]);
+    await uncancel([over, next]);
     expect(await records()).toEqual(['10:00 有卡 present']);
   });
 
@@ -344,7 +340,7 @@ run('復課回補出勤（#3229）', () => {
          values ($1, $2, $3, $4, $5)`,
         [ctx.orgId, guest, day, fx.daily, `${day}T10:00:00+08:00`],
       );
-      await uncancel(routes[0]!, [over, next]);
+      await uncancel([over, next]);
       expect(await records()).toEqual(['10:00 試聽生 present']);
     } finally {
       await clear();
@@ -382,7 +378,7 @@ run('復課回補出勤（#3229）', () => {
     ]);
     await q("update sessions set status = 'cancelled' where id = any($1::uuid[])", [both]);
 
-    await uncancel(routes[0]!, [...both, cancelled]);
+    await uncancel([...both, cancelled]);
     expect(await records()).toEqual(['09:00 有卡 present', '11:00 有卡 present']);
   });
 
@@ -390,7 +386,7 @@ run('復課回補出勤（#3229）', () => {
     const per = await addSession(fx.perClass, '13:00', '14:00');
     const daily = await addSession(fx.dailyClass, '09:00', '10:00');
     await scan(fx.carded, fx.per);
-    await uncancel(routes[0]!, [per, daily]);
+    await uncancel([per, daily]);
     expect(await records()).toEqual([]);
   });
 
@@ -398,32 +394,25 @@ run('復課回補出勤（#3229）', () => {
     ['寫出勤', { table: 'attendance_records', method: 'upsert' }, 2],
     ['讀報名與打卡', { table: 'enrollments', method: 'select', arg: 'daily_checkins!inner' }, null],
     ['補 event', { table: 'events', method: 'insert' }, null],
-  ])(
-    '回補時%s失敗 → 課照樣恢復，兩支都回失敗幾位（不知道是誰回 null）',
-    async (_l, fault, failed) => {
-      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      try {
-        for (const path of routes) {
-          await clear();
-          // 同一個學生兩堂都沒補到，算一位
-          const sessions = [
-            await addSession(fx.dailyClass, '09:00', '10:00'),
-            await addSession(fx.dailyClass, '10:00', '11:00'),
-          ];
-          await scan(fx.carded);
-          await scan(fx.other);
-          ctx.fault = fault;
-          expect(await uncancel(path, sessions)).toBe(failed);
-          expect(log).toHaveBeenCalled();
-          expect(
-            await q("select id from sessions where org_id = $1 and status = 'scheduled'", [
-              ctx.orgId,
-            ]),
-          ).toHaveLength(2);
-        }
-      } finally {
-        log.mockRestore();
-      }
-    },
-  );
+  ])('回補時%s失敗 → 課照樣恢復，回失敗幾位（不知道是誰回 null）', async (_l, fault, failed) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await clear();
+      // 同一個學生兩堂都沒補到，算一位
+      const sessions = [
+        await addSession(fx.dailyClass, '09:00', '10:00'),
+        await addSession(fx.dailyClass, '10:00', '11:00'),
+      ];
+      await scan(fx.carded);
+      await scan(fx.other);
+      ctx.fault = fault;
+      expect(await uncancel(sessions)).toBe(failed);
+      expect(log).toHaveBeenCalled();
+      expect(
+        await q("select id from sessions where org_id = $1 and status = 'scheduled'", [ctx.orgId]),
+      ).toHaveLength(2);
+    } finally {
+      log.mockRestore();
+    }
+  });
 });

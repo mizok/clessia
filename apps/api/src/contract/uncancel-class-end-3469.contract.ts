@@ -200,12 +200,9 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
         note: '補收',
       }),
     );
-  type Route = '課表' | '班級頁';
-  const uncancel = async (f: Fixture, route: Route = '課表') => {
+  const uncancel = async (f: Fixture) => {
     const res = await app.request(
-      route === '課表'
-        ? '/api/sessions/batch-uncancel'
-        : `/api/classes/${f.klass}/sessions/batch-uncancel`,
+      '/api/sessions/batch-uncancel',
       {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
@@ -347,36 +344,33 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
     }
   }, 120_000);
 
-  it.each<Route>(['課表', '班級頁'])(
-    '照收 → %s恢復上課：紀錄刪掉、留操作紀錄，那堂能退；別堂的不動',
-    async (route) => {
-      const f = await ended(`照收 ${route}`);
-      await decide(f, null);
-      expect(await rowOf(f)).toMatchObject({ amount: 0, decided: true, recharged: false });
-      await reopen(f);
-      await uncancel(f, route);
-      expect(await rowOf(f)).toBeUndefined();
-      expect(await audits(f)).toMatchObject([
-        {
-          user_id: ctx.userId,
-          details: {
-            sessionIds: [f.lost],
-            keepReason: '說好的',
-            decidedBy: ctx.userId,
-            recharged: false,
-          },
+  it('照收 → 恢復上課：紀錄刪掉、留操作紀錄，那堂能退；別堂的不動', async () => {
+    const f = await ended('照收');
+    await decide(f, null);
+    expect(await rowOf(f)).toMatchObject({ amount: 0, decided: true, recharged: false });
+    await reopen(f);
+    await uncancel(f);
+    expect(await rowOf(f)).toBeUndefined();
+    expect(await audits(f)).toMatchObject([
+      {
+        user_id: ctx.userId,
+        details: {
+          sessionIds: [f.lost],
+          keepReason: '說好的',
+          decidedBy: ctx.userId,
+          recharged: false,
         },
-      ]);
-      const [left] = await q(
-        'select count(*)::int as n from session_waivers where enrollment_id = $1',
-        [f.kid],
-      );
-      expect(left).toEqual({ n: 3 });
-      expect(await refund(f)).toMatchObject({ status: 'done' });
-      expect(await money(f)).toEqual({ total: 2800, netPaid: 2800 });
-      expect(await rowOf(f)).toMatchObject({ source: 'refund', amount: 200 });
-    },
-  );
+      },
+    ]);
+    const [left] = await q(
+      'select count(*)::int as n from session_waivers where enrollment_id = $1',
+      [f.kid],
+    );
+    expect(left).toEqual({ n: 3 });
+    expect(await refund(f)).toMatchObject({ status: 'done' });
+    expect(await money(f)).toEqual({ total: 2800, netPaid: 2800 });
+    expect(await rowOf(f)).toMatchObject({ source: 'refund', amount: 200 });
+  });
 
   it('少收 1,000 → 補收那堂 250 → 恢復上課：紀錄留著、決定清空，再退 200 帳單合計對', async () => {
     const f = await ended('少收後補收');
@@ -432,7 +426,7 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
     const f = await ended('改時段', true);
     await decide(f, null);
     await reopen(f);
-    await uncancel(f, '班級頁');
+    await uncancel(f);
     const done = await splitSchedule(pool!, {
       orgId: ctx.orgId,
       classId: f.klass,

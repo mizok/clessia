@@ -690,7 +690,7 @@ run('班結束後要處理的名單（#3404）', () => {
       await endClass(klass);
       await bill(after, { paid: 1500, amount: 1500, at: 'now' });
       const res = await app.request(
-        `/api/classes/${klass}/sessions/batch-uncancel`,
+        '/api/sessions/batch-uncancel',
         {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
