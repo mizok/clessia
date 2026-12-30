@@ -19,13 +19,8 @@ import type { Queryable } from './identity-sql';
 
 export interface StaffListParams {
   readonly orgId: string;
-  /** `campusSelection(scope, query.campusIds, query.includeUnassigned).campusIds` */
+  /** `campusSelection(scope, query.campusIds, false).campusIds`（「未指派」篩選 #3651 拿掉了） */
   readonly campusIds: readonly string[] | null;
-  /**
-   * 「未指派」chip：連「沒有任何服務分校」的人一起列（擁有者帳號是 bootstrap-org 建的、`staff_campuses` 沒列）。
-   * 判準在 `campusSelection`（只給不受分校限制的人）；這裡只照做。
-   */
-  readonly includeUnassigned: boolean;
   /** 沒有就 null（空字串也算沒有，同 builder 的 `if (query.search)`） */
   readonly search: string | null;
   readonly role: string | null;
@@ -60,7 +55,9 @@ export interface StaffListSqlResult {
   readonly summaryRows: Array<{ user_id: string; status: string; emailVerified: boolean | null }>;
   readonly summaryRoleRows: Array<{ user_id: string; role: string; permissions: unknown }>;
   /** 分校 chip 人數的原料：本機構、不含封存的每一位與他的分校（不套任何篩選；範圍由 `campusChipCounts` 套） */
-  readonly chipRows: Array<{ id: string; campusIds: string[] }>;
+  readonly chipRows: Array<{ id: string; user_id: string; campusIds: string[] }>;
+  /** chipRows 那些人的角色與權限：「未指派」要用（#3651，判準在 `staffCampusUnassigned`） */
+  readonly chipRoleRows: Array<{ user_id: string; role: string; permissions: unknown }>;
   /**
    * 這一頁的人裡「也是家長」的（#2920）：同 org、同 user_id 的家長列。**只給 id**，
    * 呼叫者看不看得到那位家長不在 SQL 算（`resolveScopedParentIds` 是唯一判準，#815）
@@ -69,7 +66,7 @@ export interface StaffListSqlResult {
 }
 
 /**
- * `$1` org、`$2` 分校、`$3` search、`$4` role、`$5` subjectId、`$6` status、`$7` limit（null＝不分頁）、`$8` offset、`$9` includeUnassigned。
+ * `$1` org、`$2` 分校、`$3` search、`$4` role、`$5` subjectId、`$6` status、`$7` limit（null＝不分頁）、`$8` offset。
  *
  * - search 照 PostgREST 的 `ilike`：`*` 也是萬用字元；`ba_user` 比 email／phone（同 builder 的兩段查詢）
  * - 分校篩選照 builder 的 `staff_campuses … campuses!inner`：分校列要存在
@@ -84,10 +81,7 @@ with base as (
       or s.id in (
         select sc.staff_id from public.staff_campuses sc
         join public.campuses cp on cp.id = sc.campus_id
-        where sc.campus_id = any($2::uuid[]))
-      or ($9::boolean and not exists (
-        select 1 from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
-        where sc.staff_id = s.id)))
+        where sc.campus_id = any($2::uuid[])))
     and ($4::text is null or s.user_id in (select ur.user_id from public.user_roles ur where ur.role::text = $4::text))
     and ($5::uuid is null or s.id in (select ss.staff_id from public.staff_subjects ss where ss.subject_id = $5::uuid))
     and ($3::text is null
@@ -109,11 +103,7 @@ select json_build_object(
   'emptyByFilter',
     ($2::uuid[] is not null and not exists (
       select 1 from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
-      where sc.campus_id = any($2::uuid[]))
-      and not ($9::boolean and exists (
-        select 1 from public.staff u0 where u0.org_id = $1::uuid and not exists (
-          select 1 from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
-          where sc.staff_id = u0.id))))
+      where sc.campus_id = any($2::uuid[])))
     or ($4::text is not null and not exists (
       select 1 from public.user_roles ur where ur.role::text = $4::text))
     or ($5::uuid is not null and not exists (
@@ -157,11 +147,17 @@ select json_build_object(
     from public.user_roles ur where ur.user_id in (select user_id from base)
   ), '[]'::json),
   'chipRows', coalesce((
-    select json_agg(json_build_object('id', s.id, 'campusIds', coalesce((
+    select json_agg(json_build_object('id', s.id, 'user_id', s.user_id, 'campusIds', coalesce((
       select json_agg(sc.campus_id order by sc.campus_id)
       from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
       where sc.staff_id = s.id), '[]'::json)) order by s.id)
     from public.staff s where s.org_id = $1::uuid and s.status <> 'archived'
+  ), '[]'::json),
+  'chipRoleRows', coalesce((
+    select json_agg(json_build_object('user_id', ur.user_id, 'role', ur.role, 'permissions', ur.permissions)
+      order by ur.user_id, ur.role)
+    from public.user_roles ur
+    where ur.user_id in (select s.user_id from public.staff s where s.org_id = $1::uuid and s.status <> 'archived')
   ), '[]'::json),
   'parentRows', coalesce((
     select json_agg(json_build_object('id', pa.id, 'user_id', pa.user_id) order by pa.user_id)
@@ -191,7 +187,6 @@ export async function loadStaffListViaSql(
       p.status,
       p.limit,
       p.offset,
-      p.includeUnassigned,
     ]);
     const r = (rows[0] as { result?: unknown } | undefined)?.result as
       Record<string, unknown> | undefined;
@@ -208,6 +203,7 @@ export async function loadStaffListViaSql(
       isArrayOf(r['summaryRows'], 'user_id') &&
       isArrayOf(r['summaryRoleRows'], 'user_id') &&
       isArrayOf(r['chipRows'], 'id') &&
+      isArrayOf(r['chipRoleRows'], 'user_id') &&
       isArrayOf(r['parentRows'], 'user_id');
     // **失敗不退回 builder**（#2230 ③，計畫席裁定 c）：builder 那條在多分校＋角色篩選時 414、
     // 關聯查詢吞錯（分校／科目／角色欄空白）。同 workbench #2227「沒有池就回 500，不退回」

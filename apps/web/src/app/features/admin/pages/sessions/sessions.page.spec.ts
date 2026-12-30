@@ -338,6 +338,7 @@ describe('SessionsPage', () => {
         roles: ['teacher'],
         permissions: [],
         isOwner: false,
+        campusUnassigned: false,
       },
       {
         id: 'teacher-b',
@@ -357,6 +358,7 @@ describe('SessionsPage', () => {
         roles: ['teacher'],
         permissions: [],
         isOwner: false,
+        campusUnassigned: false,
       },
     ]);
 

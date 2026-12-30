@@ -1168,7 +1168,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
 
   it('停權改退班：收到結束日，日到班的堂數制學生停權那段不補扣（#3476、#3402）', async () => {
     const daily = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '日到班校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '日到班校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     const klass = await one(

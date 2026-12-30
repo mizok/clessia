@@ -193,24 +193,27 @@ describe('POST /api/me/trial-requests', () => {
   });
 
   // 規格：「排除孩子已報名的課程」
-  it('已經在籍的課：409 ALREADY_ENROLLED，整批不寫', async () => {
-    const db = seed({
-      enrollments: [
-        {
-          org_id: ORG,
-          student_id: MY_CHILD,
-          class_id: 'c1',
-          status: 'active',
-          classes: { course_id: MATH },
-        },
-      ],
-    });
-    const { status, body, rows } = await submit({ classIds: [C(1), C(2)] }, db);
+  it.each(['active', 'pending_payment', 'suspended'])(
+    '已經報名的課（%s）：409 ALREADY_ENROLLED，整批不寫',
+    async (enrolled) => {
+      const db = seed({
+        enrollments: [
+          {
+            org_id: ORG,
+            student_id: MY_CHILD,
+            class_id: 'c1',
+            status: enrolled,
+            classes: { course_id: MATH },
+          },
+        ],
+      });
+      const { status, body, rows } = await submit({ classIds: [C(1), C(2)] }, db);
 
-    expect(status).toBe(409);
-    expect(body.code).toBe('ALREADY_ENROLLED');
-    expect(rows).toHaveLength(0);
-  });
+      expect(status).toBe(409);
+      expect(body.code).toBe('ALREADY_ENROLLED');
+      expect(rows).toHaveLength(0);
+    },
+  );
 
   it('同門課已有進行中的試聽（另一個班也算）：409 DUPLICATE_REQUEST', async () => {
     const db = seed({

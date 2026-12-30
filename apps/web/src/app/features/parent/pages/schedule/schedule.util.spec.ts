@@ -21,6 +21,7 @@ function session(over: Partial<ParentSession> = {}): ParentSession {
     className: '國三數學 B 班',
     courseName: '國中數學',
     campusId: null,
+    dailyCheckin: false,
     campusName: '文山旗艦校',
     usesContactBook: false,
     campusPhone: null,

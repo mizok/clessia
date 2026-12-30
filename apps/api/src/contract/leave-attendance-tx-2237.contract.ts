@@ -493,14 +493,14 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     await removeLeave();
     expect(await record(fx.pastEvent)).toBeNull();
 
-    await q("update campuses set attendance_mode = 'per_session' where org_id = $1", [ctx.orgId]);
+    await q("update campuses set card_periods = '{}' where org_id = $1", [ctx.orgId]);
     try {
       id = await leaveThenCard();
       expect(await impactOf(id)).toEqual({ clearCount: 1, restoreCount: 0, presentCount: 0 });
       await removeLeave();
       expect(await record(fx.pastEvent)).toBeNull();
     } finally {
-      await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [
+      await q("update campuses set card_periods = '{(2000-01-01 00:00+08,)}' where org_id = $1", [
         ctx.orgId,
       ]);
     }

@@ -43,6 +43,7 @@ const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => 
   className: '國三數學',
   courseName: null,
   campusId: 'daily-1',
+  dailyCheckin: true,
   campusName: '文山旗艦校',
   usesContactBook: false,
   campusPhone: '02-2930-1234',
@@ -73,11 +74,16 @@ const present = { status: 'present' as const, checkedInAt: null };
 const absent = { status: 'absent' as const, checkedInAt: null };
 const cancelled = { changes: [change({ reason: '颱風停課' })] };
 
-const DAILY = new Set(['daily-1']);
-const arr = (time?: string): TodayArrival => ({ time, dailyCampusIds: DAILY });
+const arr = (time?: string): TodayArrival => ({ time });
 /** 逐堂點名分校的堂 */
 const per = (over: Partial<ParentSession> = {}) =>
-  ses(TODAY, { campusId: 'per-1', campusName: '景美分校', campusPhone: '02-8663-0000', ...over });
+  ses(TODAY, {
+    campusId: 'per-1',
+    dailyCheckin: false,
+    campusName: '景美分校',
+    campusPhone: '02-8663-0000',
+    ...over,
+  });
 
 const status = (
   sessions: ParentSession[] | null,
@@ -340,7 +346,7 @@ describe('dashboard.util', () => {
   });
 
   it('補登的卡（time null）算到班、寫「補登到班」不寫時刻（#3213）', () => {
-    const arrival = { time: null, dailyCampusIds: new Set<string>() };
+    const arrival = { time: null };
     expect(status([], arrival, '18:00')[0]).toBe('今天沒有課 · 補登到班。');
   });
 
@@ -348,7 +354,6 @@ describe('dashboard.util', () => {
     const arrival = (recordedByRole: 'admin' | 'teacher'): TodayArrival => ({
       time: null,
       recordedByRole,
-      dailyCampusIds: new Set(['daily-1']),
     });
     expect(status([ses(TODAY)], arrival('teacher'), '18:00')[0]).toBe('老師確認到班了。');
     expect(status([ses(TODAY)], arrival('admin'), '18:00')[0]).toBe('補登到班了。');

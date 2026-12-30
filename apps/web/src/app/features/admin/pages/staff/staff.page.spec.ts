@@ -319,6 +319,7 @@ describe('StaffPage', () => {
       roles: ['teacher'],
       permissions: [],
       isOwner: false,
+      campusUnassigned: false,
       ...over,
     });
 
@@ -357,23 +358,33 @@ describe('StaffPage', () => {
 
     afterEach(() => staffServiceMock.list.mockReturnValue(of(buildStaffResponse())));
 
-    // 擁有者帳號沒有服務分校：分校視角下仍列出，並標「未指派分校」讓人知道為什麼
-    it('沒有任何服務分校的人標「未指派分校」，有分校的不標', () => {
+    // #3651：紅字只看 API 算好的 campusUnassigned；看得到全部分校的人沒分校寫灰字「全部分校」，有分校的列分校名
+    it('未指派分校紅字照 campusUnassigned；看得到全部分校、沒分校的寫灰字「全部分校」；有分校的都不標', () => {
       show(
-        [person('擁有者', { campusIds: [] }), person('有分校的老師', { campusIds: ['campus-1'] })],
-        { teacher: 2 },
+        [
+          person('沒分校的老師', { campusIds: [], campusUnassigned: true }),
+          person('擁有者', { roles: ['admin'], campusIds: [], campusUnassigned: false }),
+          person('有分校的老師', { campusIds: ['campus-1'] }),
+        ],
+        { teacher: 2, admin: 1 },
       );
-      const tagged = Array.from(
+      const rows = Array.from(
         (fixture.nativeElement as HTMLElement).querySelectorAll('[data-staff]'),
-      )
-        .filter((row) => row.querySelector('[data-testid="staff-unassigned-campus"]'))
-        .map((row) => row.getAttribute('data-staff'));
-      expect(tagged).toEqual(['擁有者']);
+      );
+      const with_ = (sel: string) =>
+        rows.filter((row) => row.querySelector(sel)).map((row) => row.getAttribute('data-staff'));
+      expect(with_('[data-testid="staff-unassigned-campus"]')).toEqual(['沒分校的老師']);
+      expect(with_('[data-testid="staff-all-campuses"]')).toEqual(['擁有者']);
       expect(
         (fixture.nativeElement as HTMLElement).querySelector(
           '[data-testid="staff-unassigned-campus"]',
         )?.textContent,
       ).toContain('未指派分校');
+      expect(
+        (fixture.nativeElement as HTMLElement)
+          .querySelector('[data-testid="staff-all-campuses"]')
+          ?.textContent?.trim(),
+      ).toBe('全部分校');
     });
 
     // #3651 手機（jsdom 量不到排版，守的是手機那幾個 class）：沒科目不寫「—」、狀態跟電話隔 8px、
@@ -650,6 +661,7 @@ describe('StaffPage', () => {
         roles: ['admin'],
         permissions: ['*'],
         isOwner: true,
+        campusUnassigned: false,
       } as unknown as Staff;
       const items = menuFor(owner) as Array<{ label?: string; disabled?: boolean }>;
       const labels = items.map((i) => i.label);
@@ -913,6 +925,7 @@ describe('StaffPage', () => {
       roles: ['teacher'],
       permissions: [],
       isOwner: false,
+      campusUnassigned: false,
       ...over,
     });
     const lastList = () =>
@@ -1267,6 +1280,7 @@ describe('StaffPage', () => {
                 roles: ['teacher'],
                 permissions: [],
                 isOwner: false,
+                campusUnassigned: false,
               },
             ],
           }),

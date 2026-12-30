@@ -1,3 +1,4 @@
+import type { AttendanceModes } from './attendance-mode';
 import {
   isVisibleToParent,
   rosterStateOf,
@@ -68,6 +69,8 @@ export interface AttendanceDayRow {
   endTime: string | null;
   campusId: string | null;
   campusName: string | null;
+  /** 刷卡的課（看這堂的下課時刻，#3493） */
+  dailyCheckin: boolean;
   className: string | null;
   sessionStatus: 'scheduled' | 'completed' | 'cancelled' | null;
   /** 出勤紀錄上寫的；`null`＝沒有紀錄（永遠不等於缺席，rules §6） */
@@ -107,8 +110,8 @@ export function buildAttendanceDays(input: {
   trialSessionIds: ReadonlySet<string>;
   records: readonly DaysRecord[];
   leaves: readonly DaysLeave[];
-  /** 生效模式是日到班的分校 */
-  dailyCampusIds: ReadonlySet<string>;
+  /** 每堂課照哪一種點名方式 */
+  modes: Pick<AttendanceModes, 'ofSession'>;
   /** 現在（台北）：停權、繳費前的堂上完才列 */
   now: { date: string; time: string };
 }): AttendanceDayRow[] {
@@ -130,6 +133,9 @@ export function buildAttendanceDays(input: {
       leaveReason: byParent ? (leave?.reason ?? null) : null,
     };
   };
+
+  const isDaily = (campusId: string | null, date: string, endTime: string | null) =>
+    input.modes.ofSession(campusId, { date, endTime }) === 'daily_checkin';
 
   const rows: AttendanceDayRow[] = [];
 
@@ -164,6 +170,7 @@ export function buildAttendanceDays(input: {
       startTime: s.startTime,
       endTime: s.endTime,
     };
+    const dailyCheckin = isDaily(s.campusId, s.date, s.endTime);
     let derived: AttendanceDayRow['derived'] = null;
     let leave: DaysLeave | null = null;
     if (record) {
@@ -175,7 +182,7 @@ export function buildAttendanceDays(input: {
       leave = trial ? null : leaveFor(window);
       if (leave) {
         derived = 'leave';
-      } else if (s.campusId && input.dailyCampusIds.has(s.campusId)) {
+      } else if (dailyCheckin) {
         derived = trial ? 'unconfirmed' : 'no_checkin';
       }
     }
@@ -189,6 +196,7 @@ export function buildAttendanceDays(input: {
       endTime: s.endTime,
       campusId: s.campusId,
       campusName: s.campusName,
+      dailyCheckin,
       className: s.className,
       sessionStatus: s.status,
       status: record?.status ?? null,
@@ -223,6 +231,7 @@ export function buildAttendanceDays(input: {
       endTime: r.endTime,
       campusId: r.campusId,
       campusName: r.campusName,
+      dailyCheckin: isDaily(r.campusId, r.date, r.endTime),
       className: r.className,
       sessionStatus: r.sessionStatus,
       status: r.status,

@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
+import { modeNow, parseCardPeriods } from '../lib/attendance-mode';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
@@ -243,7 +245,7 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
     address: null,
     phone: null,
     is_active: true,
-    attendance_mode: 'daily_checkin',
+    card_periods: cardPeriodsOf('daily_checkin'),
     created_at: '2026-01-01',
     updated_at: '2026-01-01',
   });
@@ -251,9 +253,14 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
   async function put(
     id: string,
     body: unknown,
-    who: { permissions?: string[]; campusScope?: readonly string[] | null } = {},
+    who: {
+      permissions?: string[];
+      campusScope?: readonly string[] | null;
+      periods?: string;
+    } = {},
   ) {
-    const db = createMultiOrgDb({ campuses: [row(MINE), row(THEIRS)] });
+    const mine = who.periods ? { ...row(MINE), card_periods: who.periods } : row(MINE);
+    const db = createMultiOrgDb({ campuses: [mine, row(THEIRS)] });
     const app = new Hono();
     app.use('*', async (c, next) => {
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
@@ -272,8 +279,10 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
       headers: { 'content-type': 'application/json' },
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const stored = db.rows('campuses').find((r) => r['id'] === id)?.['attendance_mode'];
-    return { status: res.status, body: (await res.json()) as any, stored };
+    const raw = db.rows('campuses').find((r) => r['id'] === id)!['card_periods'] as string;
+    const stored = modeNow(parseCardPeriods(raw));
+    const audit = db.rows('audit_logs');
+    return { status: res.status, body: (await res.json()) as any, stored, raw, audit };
   }
 
   it('有 manage_org_settings：寫得進去，回應帶 attendanceMode', async () => {
@@ -282,6 +291,21 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
     expect(status).toBe(200);
     expect(stored).toBe('per_session');
     expect(body.data.attendanceMode).toBe('per_session');
+  });
+
+  // #3493：以前切換過的時段是舊課的依據，表單每次存都帶點名方式，沒換就不能洗掉
+  it('切換過的分校存別的欄位（帶同一個點名方式）：時段原樣留著，稽核不寫時段', async () => {
+    const periods =
+      '{("2026-03-01 00:00:00+08","2026-06-01 00:00:00+08"],("2026-09-01 00:00:00+08",)}';
+    const { status, raw, audit } = await put(
+      MINE,
+      { attendanceMode: 'daily_checkin', phone: '02-1234-5678' },
+      { periods },
+    );
+    expect(status).toBe(200);
+    expect(raw).toBe(periods);
+    expect(JSON.stringify(audit)).toContain('phone');
+    expect(JSON.stringify(audit)).not.toContain('card_periods');
   });
 
   it('null 不收（沒有「跟機構走」了）：400，原值不動', async () => {
@@ -341,7 +365,9 @@ describe('分校切換點名方式：本月已有出勤就擋（#3246）', () =>
 
   async function call(records: Array<Record<string, unknown>>, body?: unknown, broken = false) {
     const db = createMultiOrgDb({
-      campuses: [{ id: ID, org_id: ORG, name: '中正', attendance_mode: 'daily_checkin' }],
+      campuses: [
+        { id: ID, org_id: ORG, name: '中正', card_periods: cardPeriodsOf('daily_checkin') },
+      ],
       attendance_records: records,
       daily_checkins: [],
     });
@@ -384,7 +410,7 @@ describe('分校切換點名方式：本月已有出勤就擋（#3246）', () =>
     return {
       status: res.status,
       body: (await res.json()) as any,
-      stored: db.rows('campuses')[0]!['attendance_mode'],
+      stored: modeNow(parseCardPeriods(db.rows('campuses')[0]!['card_periods'] as string)),
     };
   }
 
@@ -432,7 +458,7 @@ describe('PUT /api/campuses/:id —— 帳戶資訊（#1073）', () => {
           address: null,
           phone: null,
           is_active: true,
-          attendance_mode: 'daily_checkin',
+          card_periods: cardPeriodsOf('daily_checkin'),
           payment_info: null,
           created_at: '2026-01-01',
           updated_at: '2026-01-01',
@@ -609,7 +635,7 @@ describe('POST /api/campuses —— 出勤模式與帳戶（#1314 SE3）', () =>
       ['manage_org_settings', 'manage_finance'],
     );
     expect(status).toBe(201);
-    expect(rows[0]).toMatchObject({ attendance_mode: 'per_session', payment_info: '新店專戶' });
+    expect(rows[0]).toMatchObject({ card_periods: '{}', payment_info: '新店專戶' });
 
     const blank = await post({ name: '木柵', paymentInfo: '  ' }, ['manage_finance']);
     expect(blank.rows[0]?.['payment_info']).toBeNull();

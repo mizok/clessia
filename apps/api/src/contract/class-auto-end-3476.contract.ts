@@ -349,7 +349,7 @@ run('正常上到結束日自動結束（#3476）', () => {
     '下午才停權，早上沒來的那堂照扣，班結束後也一樣；晚上那堂不扣（日到班，%s）',
     async (via) => {
       const daily = await one(
-        "insert into campuses (org_id, name, attendance_mode) values ($1, $2, 'daily_checkin')",
+        "insert into campuses (org_id, name, card_periods) values ($1, $2, '{(2000-01-01 00:00+08,)}')",
         [ctx.orgId, `日到班校 ${via}`],
       );
       const klass = await newClass(`日到班 ${via}`, via === '提前結束' ? '2026-06-30' : END);

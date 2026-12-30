@@ -55,10 +55,9 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     /** 隨堂點名的分校一間、一個班（#3241） */
     const perSessionClass = async () =>
       klass(
-        await one(
-          `INSERT INTO campuses (org_id, name, attendance_mode) VALUES ($1, 'y', 'per_session')`,
-          [orgId],
-        ),
+        await one(`INSERT INTO campuses (org_id, name, card_periods) VALUES ($1, 'y', '{}')`, [
+          orgId,
+        ]),
       );
     const student = async (name = 'x', cls: string | null = classId) => {
       const id = await one(`INSERT INTO students (org_id, name, grade) VALUES ($1, $2, 'J1')`, [
@@ -175,7 +174,7 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     expect(await printCards(pool, scoped, [mixed], false)).toMatchObject({ ok: true });
 
     // 發過卡後分校改成隨堂：卡要收得回來
-    await q(`UPDATE campuses SET attendance_mode = 'per_session' WHERE id = $1`, [a.campusId]);
+    await q(`UPDATE campuses SET card_periods = '{}' WHERE id = $1`, [a.campusId]);
     expect(await printCards(pool, a.actor, [mixed], true)).toMatchObject(blocked);
     expect(await revokeCard(pool, a.actor, mixed, '收回')).toMatchObject({ ok: true });
   });

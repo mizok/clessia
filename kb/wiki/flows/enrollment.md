@@ -68,7 +68,7 @@ tags: [flows, enrollment]
 - 系統動作：
   1. 更新繳費單狀態（部分繳費或已繳清；由收款推導）。
   2. Enrollment 由 `pending_payment` 轉 `active`：**第一筆收款**（含定金）就轉，同一張單上的報名一起轉（#1778）。
-  3. 已繳清時 Enrollment Request 轉 `completed`，通知家長「報名已完成」（站內＋推播）。
+  3. 已繳清時 Enrollment Request 轉 `completed`，通知家長「報名已完成」（站內＋推播）；班已經結束才繳清的不發（#3404）。
      1–3 在記收款的同一個交易裡；退費、作廢不倒轉。
   4. 發送帳號通知（如有 Email）。
 

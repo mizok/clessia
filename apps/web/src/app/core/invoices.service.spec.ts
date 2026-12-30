@@ -60,4 +60,17 @@ describe('invoiceItemLabel', () => {
     expect(invoiceItemLabel({ type: 'misc', amount: 800 })).toBe('雜項');
     expect(invoiceItemLabel({ type: 'tuition', amount: 3000 })).toBe('學費');
   });
+
+  it('班結束後減的寫「班結束」（#3404）', () => {
+    const note = '班結束：帳單減少';
+    expect(invoiceItemLabel({ type: 'adjustment', amount: -1000, note })).toBe('班結束');
+    expect(
+      invoiceItemDescription({
+        className: '數學',
+        note,
+        periodMonth: null,
+        billingPeriodName: null,
+      }),
+    ).toBe('數學 · 帳單減少');
+  });
 });
