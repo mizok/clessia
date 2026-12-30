@@ -119,6 +119,22 @@ describe('RenewalRequestDialogComponent（#1122）', () => {
     });
   });
 
+  it('送出前就寫會暫停開帳（#3583）：選了還沒開單的課才寫，跟送出後同一句；已開單、還沒選課不寫', async () => {
+    const hint = (el: HTMLElement) =>
+      el.querySelector('[data-testid="renewal-paused-hint"]')?.textContent?.trim() ?? null;
+    const { el, cmp, fixture } = await setup([
+      item('e1', '國二數學 A'),
+      item('e2', '國二英文 B', { billed: true }),
+    ]);
+    expect(hint(el)).toBeNull();
+    cmp.enrollmentId.set('e1');
+    fixture.detectChanges();
+    expect(hint(el)).toBe('送出後，處理完之前，林子晴所有期繳的課都先不開新帳單。');
+    cmp.enrollmentId.set('e2');
+    fixture.detectChanges();
+    expect(hint(el)).toBeNull();
+  });
+
   it('可選的課不同期：選了才寫哪天起（#3528）', async () => {
     const sprint = { name: '衝刺', startDate: '2027-01-15', endDate: '2027-02-28' };
     const { cmp } = await setup([
