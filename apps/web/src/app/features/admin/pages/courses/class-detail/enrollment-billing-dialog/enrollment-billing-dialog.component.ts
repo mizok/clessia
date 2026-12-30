@@ -32,6 +32,7 @@ import {
   type SessionPack,
   type SessionPackSummary,
 } from '@core/session-packs.service';
+import { openArrivalsReminder } from '../../../payments/unpaid-arrivals/arrivals-reminder-dialog.component';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 
@@ -353,6 +354,7 @@ export class EnrollmentBillingDialogComponent {
               : '計費設定已更新'
           }`,
         });
+        openArrivalsReminder(this.dialogService, res.arrivalsToMark);
         this.ref.close(res.data);
       },
       error: (err) => {

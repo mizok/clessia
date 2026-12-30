@@ -414,11 +414,12 @@ export class UnmadeRefundComponent {
     this.saving.set(true);
     this.error.set(null);
     this.api.decide({ choice: 'refund', reason: this.reason().trim(), rows: p.rows }).subscribe({
-      next: () => {
+      next: ({ arrivalsToMark }) => {
         this.saved.emit({
           text: `共 ${p.people} 位，${totalText(p.refund, p.less)}`,
           sessionIds: [...this.sessionIds()],
           refunded: p.refund > 0,
+          arrivalsToMark,
         });
       },
       error: (e: unknown) => {

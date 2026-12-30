@@ -41,12 +41,53 @@ export interface OverpaidRow {
 }
 
 /** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
+/** 一堂課（#3490） */
+export interface ArrivalSession {
+  readonly sessionId: string;
+  readonly date: string;
+  readonly startTime: string | null;
+}
+
+/** 一筆報名繳費前後的堂，後端算好分成四份（#3490，規則見 `kb/wiki/rules/attendance-rules.md`） */
+export interface UnpaidArrivals {
+  readonly enrollmentId: string;
+  readonly classId: string;
+  readonly studentName: string;
+  readonly className: string;
+  readonly toConfirm: readonly ArrivalSession[];
+  readonly present: readonly ArrivalSession[];
+  readonly absent: readonly ArrivalSession[];
+  readonly unmarked: readonly ArrivalSession[];
+}
+
+export type ArrivalsPreviewInput =
+  | {
+      readonly kind: 'payment';
+      readonly invoiceIds: readonly string[];
+      readonly amount: number;
+      readonly paidAt: string;
+    }
+  | {
+      readonly kind: 'reopen';
+      readonly invoiceId: string;
+      readonly amounts: ReadonlyArray<{ readonly itemId: string; readonly amount: number }>;
+    };
+
+/** 畫面上看到的與勾的；跟伺服器重算的不同回 409 `ARRIVALS_STALE` */
+export interface ArrivalsInput {
+  readonly toConfirm: readonly string[];
+  readonly present: readonly string[];
+  readonly ticked: readonly string[];
+}
+
 export interface RefundResult {
   readonly data: Invoice;
   readonly refund: RefundPlan;
   readonly actionId: string;
   readonly paymentId: string | null;
   readonly receiptNo: number | null;
+  /** 繳費前有刷卡、要行政自己點「有來」的堂；null＝讀不到（#3490） */
+  readonly arrivalsToMark: UnpaidArrivals[] | null;
 }
 
 /** 退費證明（#3505）：全是退費當下存的快照＋收款紀錄 */
@@ -120,6 +161,7 @@ export type VoidPendingChoice =
       readonly amounts: ReadonlyArray<{ readonly itemId: string; readonly amount: number }>;
       /** 改過才帶；沒帶＝沿用原本的繳費期限 */
       readonly dueDate?: string;
+      readonly arrivals?: ArrivalsInput;
     }
   | { readonly kind: 'remove'; readonly todayMeal?: TodayMealChoice };
 
@@ -434,6 +476,7 @@ export interface RecordPaymentInput {
   note?: string;
   /** 帶入的家長回報（R5-7）：收款成功時同一交易標成已確認 */
   paymentReportId?: string;
+  arrivals?: ArrivalsInput;
 }
 
 /** 退費先問原因（#3434 R22）。`withdrawn`／`class_ended` 是已退班、已結束的多繳，由系統帶 */
@@ -536,6 +579,7 @@ export interface RecordPaymentsBatchInput {
   method: PaymentMethod;
   paidAt?: string;
   note?: string;
+  arrivals?: ArrivalsInput;
 }
 
 export interface RecordPaymentsBatchResult {
@@ -706,6 +750,13 @@ export class InvoicesService {
       | { actionId: string; note: string },
   ): Observable<{ data: Invoice }> {
     return this.http.post<{ data: Invoice }>(`${this.endpoint}/${id}/recharges`, input);
+  }
+
+  /** 收款、作廢重開之前：會轉正式的報名，繳費前有刷卡來上課的是哪幾堂（#3490） */
+  previewArrivals(input: ArrivalsPreviewInput): Observable<UnpaidArrivals[]> {
+    return this.http
+      .post<{ data: UnpaidArrivals[] }>(`${this.endpoint}/payments/arrivals-preview`, input)
+      .pipe(map((res) => res.data));
   }
 
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {

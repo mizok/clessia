@@ -1,6 +1,7 @@
 import type { DialogService } from 'primeng/dynamicdialog';
-import { EMPTY, filter, map, type Observable } from 'rxjs';
+import { EMPTY, filter, map, tap, type Observable } from 'rxjs';
 
+import { openArrivalsReminder } from '../../payments/unpaid-arrivals/arrivals-reminder-dialog.component';
 import { shortDate } from '@shared/utils/schedule-effective.util';
 import {
   WithdrawDialogComponent,
@@ -51,6 +52,10 @@ export function openWithdrawal(
   });
   return (ref?.onClose ?? EMPTY).pipe(
     filter((result: WithdrawResult | undefined) => result !== undefined),
+    tap((result) => {
+      if (result.kind === 'withdrawn')
+        openArrivalsReminder(deps.dialogs, result.arrivalsToMark, deps.container);
+    }),
     map((result) => ({
       severity: 'success' as const,
       summary: SUMMARY[result.kind],

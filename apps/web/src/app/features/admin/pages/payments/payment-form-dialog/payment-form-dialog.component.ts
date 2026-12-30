@@ -31,6 +31,7 @@ import {
   InvoicesService,
   PAYMENT_METHOD_LABELS,
   type Invoice,
+  type ArrivalsPreviewInput,
   type PaymentMethod,
   type RecordPaymentResult,
 } from '@core/invoices.service';
@@ -39,11 +40,14 @@ import {
   invoicePeriodLabel,
   outstanding,
   paymentWriteFailedToast,
+  hasPendingEnrollment,
+  isArrivalsStale,
   pendingClassesNote,
   paidBeforeIssueMessage,
 } from '../payments.util';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
+import { UnpaidArrivalsPickerComponent } from '../unpaid-arrivals/unpaid-arrivals-picker.component';
 import { ParentReportBlockComponent } from '../parent-report-block/parent-report-block.component';
 
 /**
@@ -90,6 +94,7 @@ export function paymentFollowUps(
     DialogFrameComponent,
     ReceiptPrintComponent,
     ParentReportBlockComponent,
+    UnpaidArrivalsPickerComponent,
   ],
   templateUrl: './payment-form-dialog.component.html',
 })
@@ -149,6 +154,19 @@ export class PaymentFormDialogComponent {
     note: '',
   };
   protected readonly form = signal(this.initialForm);
+
+  protected readonly arrivals = viewChild(UnpaidArrivalsPickerComponent);
+  /** 單張收多少都會轉正式，金額不影響清單：給 1 就不會每改一個數字重問一次 */
+  protected readonly arrivalsRequest = computed<ArrivalsPreviewInput | null>(() =>
+    hasPendingEnrollment(this.invoice())
+      ? {
+          kind: 'payment',
+          invoiceIds: [this.invoice().id],
+          amount: 1,
+          paidAt: format(this.form().paidAt, 'yyyy-MM-dd'),
+        }
+      : null,
+  );
 
   /** R5-7：家長回報已轉帳、等確認的那一筆 */
   protected readonly report = signal(this.invoice().parentReport ?? null);
@@ -215,6 +233,7 @@ export class PaymentFormDialogComponent {
         paidAt,
         note: note || undefined,
         paymentReportId: this.reportApplied() ? this.report()?.id : undefined,
+        arrivals: this.arrivals()?.value(),
       })
       .subscribe({
         next: (res) => {
@@ -232,7 +251,8 @@ export class PaymentFormDialogComponent {
           this.saving.set(false);
         },
         error: (err) => {
-          this.messageService.add(paymentWriteFailedToast(err));
+          if (isArrivalsStale(err)) this.arrivals()?.reload(true);
+          else this.messageService.add(paymentWriteFailedToast(err));
           this.saving.set(false);
         },
       });
