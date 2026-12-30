@@ -1798,7 +1798,9 @@ run('班結束後要處理的名單（#3404）', () => {
           [split.id, true],
         ]),
       );
-      expect(await at(fx.other)).toEqual(new Map());
+      // 他管不到的分校：全站共用的檢查先擋
+      const denied = await app.request(`/api/class-settlements?campusId=${fx.other}`, {}, env);
+      expect(denied.status).toBe(403);
       ctx.campusScope = null;
     });
   });
