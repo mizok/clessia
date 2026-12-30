@@ -33,7 +33,7 @@ const money = (n: number) => n.toLocaleString('en-US');
 
 /**
  * 刪除一堂（排錯了，#3481；擁有者 12-30 定案）：先問伺服器能不能刪、要更正什麼。
- * 能刪：會通知家長「課表更正」；照堂數折算的人列出少收（系統建議，財務可〔改〕）；那天有訂餐、沒有別的課的孩子逐人選取消或保留。
+ * 能刪：會通知家長「課表更正」；照堂數折算的人列出少收（系統算的，財務只能〔改〕多）；改過金額的送出前再確認一次（送出後不能收回）；那天有訂餐、沒有別的課的孩子逐人選取消或保留。
  * 有人要少收時，沒有財務管理權限不能刪；已開帳的餐沒財務權限只能保留。
  * 不能刪：列原因，請改用停課。送出時才被擋、或名單變了，照樣列原因或重新載入。
  */
@@ -58,6 +58,8 @@ export class SessionDeleteDialogComponent {
   protected readonly amounts = signal<Record<string, number>>({});
   /** 正在〔改〕的那位 */
   protected readonly editing = signal<string | null>(null);
+  /** 改過金額、按了送出：先寫系統算多少、改成多少、送出後不能收回，再按一次才送 */
+  protected readonly confirming = signal(false);
   /** 餐：學生 id → 取消或保留；沒有預設，要選完才能送 */
   protected readonly mealChoice = signal<Record<string, 'cancel' | 'keep'>>({});
 
@@ -81,13 +83,20 @@ export class SessionDeleteDialogComponent {
   });
   protected readonly rows = computed(() => this.check()?.fix.rows ?? []);
   protected readonly meals = computed(() => this.check()?.fix.meals ?? []);
+  protected readonly manual = computed(() => this.check()?.fix.manual ?? 0);
   /** 有人要少收卻沒有財務權限：不給刪 */
   protected readonly financeBlocked = computed(() => this.rows().length > 0 && !this.canFinance);
   protected readonly amountOf = (r: SessionFixRow) => this.amounts()[r.enrollmentId] ?? r.suggested;
+  /** 只能改多、不能改少：系統算的到剩的學費之間（擁有者 12-30） */
   protected readonly badAmount = (r: SessionFixRow) => {
     const n = this.amountOf(r);
-    return !Number.isInteger(n) || n < 1 || n > r.left;
+    return !Number.isInteger(n) || n < r.suggested || n > r.left;
   };
+  /** 系統算的已經是剩的學費：不能再改 */
+  protected readonly editable = (r: SessionFixRow) => this.canFinance && r.suggested < r.left;
+  protected readonly changed = computed(() =>
+    this.rows().filter((r) => this.amountOf(r) !== r.suggested),
+  );
   protected readonly corrects = computed(
     () =>
       this.rows().length > 0 ||
@@ -115,6 +124,7 @@ export class SessionDeleteDialogComponent {
         this.amounts.set({});
         this.editing.set(null);
         this.mealChoice.set({});
+        this.confirming.set(false);
       },
       error: (err: unknown) => this.loadError.set(extractErrorMessage(err, '讀不到這堂課')),
     });
@@ -126,6 +136,7 @@ export class SessionDeleteDialogComponent {
 
   protected setAmount(r: SessionFixRow, value: string): void {
     this.amounts.update((a) => ({ ...a, [r.enrollmentId]: Number(value) }));
+    this.confirming.set(false);
   }
 
   protected chooseMeal(studentId: string, choice: 'cancel' | 'keep'): void {
@@ -136,6 +147,10 @@ export class SessionDeleteDialogComponent {
     const s = this.session();
     const c = this.check();
     if (!s || !c || !this.ready() || this.submitting()) return;
+    if (this.changed().length > 0 && !this.confirming()) {
+      this.confirming.set(true);
+      return;
+    }
     this.submitting.set(true);
     this.submitError.set(null);
     this.sessionsService

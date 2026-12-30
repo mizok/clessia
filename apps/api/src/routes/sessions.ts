@@ -5481,7 +5481,7 @@ const SessionDeleteCheckSchema = z.object({
   /** 停課的那堂，名單上還沒決定退不退的人數：有就擋（`undecided`） */
   undecided: z.number(),
   fix: z.object({
-    /** 照堂數折算、要當場少收的人（系統建議，財務可改：1 ～ left） */
+    /** 照堂數折算、要當場少收的人（系統算的，財務只能改多：suggested ～ left） */
     rows: z.array(
       z.object({
         enrollmentId: z.string(),
@@ -5506,6 +5506,8 @@ const SessionDeleteCheckSchema = z.object({
         invoiceId: z.string().nullable(),
       }),
     ),
+    /** 那期學費手動開的（沒記堂數）張數：系統算不出少收，請自己看；不擋 */
+    manual: z.number().int(),
   }),
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: z.boolean(),
@@ -5567,7 +5569,7 @@ app.openapi(
       {
         ...check,
         blocks: [...check.blocks],
-        fix: { rows: [...check.fix.rows], meals: [...check.fix.meals] },
+        fix: { rows: [...check.fix.rows], meals: [...check.fix.meals], manual: check.fix.manual },
       },
       200,
     );
@@ -5591,8 +5593,10 @@ app.openapi(
         content: { 'application/json': { schema: SuccessResponseSchema } },
       },
       400: {
-        description: '少收的金額不對（最少 1 元、最多這班在這張還剩的學費）',
-        content: { 'application/json': { schema: ErrorSchema.extend({ left: z.number() }) } },
+        description: '少收的金額不對（最少系統算的、最多這班在這張還剩的學費）',
+        content: {
+          'application/json': { schema: ErrorSchema.extend({ min: z.number(), left: z.number() }) },
+        },
       },
       409: {
         description:
@@ -5645,7 +5649,12 @@ app.openapi(
         );
       if (p.code === 'AMOUNT')
         return c.json(
-          { error: `少收的金額要在 1 到 ${p.left} 元之間`, code: 'FIX_AMOUNT', left: p.left },
+          {
+            error: `少收的金額要在 ${p.min} 到 ${p.left} 元之間（只能比系統算的多）`,
+            code: 'FIX_AMOUNT',
+            min: p.min,
+            left: p.left,
+          },
           400,
         );
       return c.json({ error: '名單或帳單剛被改過，請重新看一次', code: 'FIX_STALE' }, 409);

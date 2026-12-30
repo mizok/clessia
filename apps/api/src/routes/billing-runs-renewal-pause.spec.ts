@@ -166,6 +166,7 @@ describe('billStudent —— 擋點在「已開過濾」之後（C5）', () => {
         note: null,
         suspendedSessionIds: null,
         billedSessions: null,
+        billedTotalSessions: null,
       },
     ],
     withMeal: false,

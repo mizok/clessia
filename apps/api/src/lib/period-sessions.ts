@@ -442,6 +442,14 @@ export const billedSessionsOf = (
   counts: { readonly total: number; readonly payable: number } | null,
 ): number | null => (counts && counts.total > 0 ? counts.payable : null);
 
+/**
+ * 開帳當時這期整班排了幾堂（`invoice_items.billed_total_sessions`，#3481）：`billedSessionsOf` 的分母。
+ * 只有刪課的課表更正拿來算少收的比例；數不到時跟 `billed_sessions` 一起留空
+ */
+export const billedTotalOf = (
+  counts: { readonly total: number; readonly payable: number } | null,
+): number | null => (counts && counts.total > 0 ? counts.total : null);
+
 /** 分母、分子 */
 export function sessionCounts(
   rows: readonly CountedSession[],

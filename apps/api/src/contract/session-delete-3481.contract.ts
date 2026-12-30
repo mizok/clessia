@@ -594,6 +594,8 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         from?: string;
         amount?: number;
         agreed?: number;
+        /** 開帳當時：他要上幾堂、總堂數 */
+        billed?: [number, number];
       } = {},
     ) => {
       const c = await klass(NINE);
@@ -626,9 +628,9 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         [ctx.orgId, studentId, fx.campus],
       );
       await q(
-        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, billed_sessions)
-         values ($1, 'tuition', $2, $3, '2027-03-01', 4)`,
-        [invoice, enrollment, opts.amount ?? 1333],
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, billed_sessions, billed_total_sessions)
+         values ($1, 'tuition', $2, $3, '2027-03-01', $4, $5)`,
+        [invoice, enrollment, opts.amount ?? 1333, ...(opts.billed ?? [4, 9])],
       );
       if (opts.paid)
         await q(
@@ -718,20 +720,20 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
 
     it('通知：家長那則寫少收、繳清的寫會退給您；學生本人那則只有課表更正、沒有金額', async () => {
       const m = await midway({ paid: 1333 });
-      expect(await take(at(m, '2027-03-23'), 200)).toMatchObject({ status: 'done' });
+      expect(await take(at(m, '2027-03-23'), 300)).toMatchObject({ status: 'done' });
       const head =
         '3/23（二）沒有課。之前課表多排了這一堂，已經更正，其他課照常。造成不便，不好意思。';
       const [parent] = await notices('parent');
       expect(parent!.title).toMatch(/課表更正$/);
       expect(parent!.body).toMatch(/^陳小華 國二班.* 3\/23（二）沒有課。/);
-      expect(parent!.body.endsWith(`${head}這個月學費少收 200 元。已繳的會退給您。`)).toBe(true);
+      expect(parent!.body.endsWith(`${head}這個月學費少收 300 元。已繳的會退給您。`)).toBe(true);
       const [kid] = await notices('student');
       expect(kid!.body.endsWith(head)).toBe(true);
       expect(kid!.body).not.toMatch(/元/);
       // 待退清單那列標課表更正
       const queue = await overpaidQueue(pool!, { orgId: ctx.orgId, campusIds: null });
       expect(queue.find((r) => r.invoiceId === m.invoice)).toMatchObject({
-        overpaid: 200,
+        overpaid: 300,
         fromScheduleFix: true,
       });
     });
@@ -745,7 +747,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
     });
 
     it('停課了、停課名單上還有人沒決定退不退：擋（undecided）；決定過的另由 waiver 擋', async () => {
-      const m = await midway({ from: '2027-01-01', amount: 3000 });
+      const m = await midway({ from: '2027-01-01', amount: 3000, billed: [9, 9] });
       await q("update sessions set status = 'cancelled' where id = $1", [at(m, '2027-03-02')]);
       // 整月的停課沒補會進停課名單（undecided 擋）：先決定照收，才看得到「不發通知」
       await q(
@@ -777,7 +779,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
     });
 
     it('已開帳的餐：沒財務權限不能取消；有就取消、餐費明細跟著減，通知寫餐費少收', async () => {
-      const m = await midway({ from: '2027-01-01', amount: 3000 });
+      const m = await midway({ from: '2027-01-01', amount: 3000, billed: [9, 9] });
       const mealItem = await one(
         `insert into invoice_items (invoice_id, type, amount, note) values ($1, 'meal', 80, '餐費')`,
         [m.invoice],
@@ -829,12 +831,13 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(await slots(m.id)).toHaveLength(9);
     });
 
-    it('〔改〕的金額：0 元、超過這班剩的學費都不收', async () => {
+    it('〔改〕的金額只能改多：比系統算的少（207）、超過這班剩的學費都不收', async () => {
       const m = await midway();
-      expect(await take(at(m, '2027-03-23'), 0)).toMatchObject({
+      expect(await take(at(m, '2027-03-23'), 207)).toMatchObject({
         status: 'rejected',
-        problem: { code: 'AMOUNT', left: 1333 },
+        problem: { code: 'AMOUNT', min: 208, left: 1333 },
       });
+      expect(await total(m.invoice)).toBe(1333);
       expect(await take(at(m, '2027-03-23'), 1334)).toMatchObject({
         status: 'rejected',
         problem: { code: 'AMOUNT' },
@@ -849,7 +852,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       ).toEqual([{ s: 'active' }]);
     });
 
-    it('撤回少收（現成的撤回）：帳單回到原本的金額', async () => {
+    it('課表更正的少收不能撤回（擁有者 12-30）：擋，帳單不變', async () => {
       const m = await midway();
       await take(at(m, '2027-03-23'));
       const [action] = await q<{ id: string }>(
@@ -867,12 +870,139 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
           today: '2026-12-30',
         }),
       );
-      expect(out.status).toBe('done');
-      expect(await total(m.invoice)).toBe(1333);
+      expect(out).toEqual({ status: 'blocked', block: 'schedule-fix' });
+      expect(await total(m.invoice)).toBe(1125);
+    });
+
+    const suggestedAt = async (sessionId: string) =>
+      (await check(sessionId)).fix.rows.map((r) => r.suggested);
+
+    it('刪 → 加回來 → 再刪同一堂：第二次不再少收', async () => {
+      const m = await midway();
+      await take(at(m, '2027-03-23'));
+      const back = await one(
+        `insert into sessions (org_id, class_id, schedule_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '2027-03-23', '19:00', '21:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, m.id, m.slot],
+      );
+      expect(await suggestedAt(back)).toEqual([]);
+    });
+
+    it('上一次財務改多（208 改 300）再刪下一堂：476 − 300 ＝ 176', async () => {
+      const m = await midway();
+      await take(at(m, '2027-03-23'), 300);
+      expect((await check(at(m, '2027-03-25'))).fix.rows[0]).toMatchObject({
+        before: 1033,
+        after: 857,
+        suggested: 176,
+      });
+    });
+
+    it('開帳後方案漲價或議定改過：照那筆學費按比例，還是 208', async () => {
+      const m = await midway();
+      await q('update enrollments set agreed_amount = 3300 where id = $1', [m.enrollment]);
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+      await q('update enrollments set agreed_amount = 2700 where id = $1', [m.enrollment]);
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+    });
+
+    it('開帳時手改成 1,000：1,000 ×（1 − 3/8 ÷ 4/9）＝ 156', async () => {
+      const m = await midway({ amount: 1000 });
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([156]);
+    });
+
+    it('整月的人，遇到方案降價：不列', async () => {
+      const m = await midway({ from: '2027-01-01', amount: 3000, billed: [9, 9] });
+      await q('update enrollments set agreed_amount = 2700 where id = $1', [m.enrollment]);
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([]);
+    });
+
+    it('整月 8 堂扣停權 2 堂、收 2,250：少收 107', async () => {
+      const m = await midway({ from: '2027-01-01', amount: 2250, billed: [8, 8] });
+      await q('delete from sessions where id = $1', [at(m, '2027-03-30')]);
+      await q(
+        "update invoice_items set suspended_session_ids = $2 where invoice_id = $1 and type = 'tuition'",
+        [m.invoice, [at(m, '2027-03-02'), at(m, '2027-03-04')]],
+      );
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([107]);
+    });
+
+    it('開帳後才預定退班（3/25 最後一天）：照開帳當時的起訖，不多算', async () => {
+      const m = await midway();
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, prior_effective_to)
+         values ($1, $2, '2027-03-25', '搬家', null)`,
+        [ctx.orgId, m.enrollment],
+      );
+      await q("update enrollments set effective_to = '2027-03-25' where id = $1", [m.enrollment]);
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+    });
+
+    it('停課退過一筆：課表更正不被吃掉（已更正的只算 schedule_fix）', async () => {
+      const m = await midway({ paid: 1333 });
+      const action = await one(
+        `insert into refund_actions (org_id, invoice_id, enrollment_id, reason, amount, note, created_by)
+         values ($1, $2, $3, 'sessions', 0, '停課不收', $4)`,
+        [ctx.orgId, m.invoice, m.enrollment, ctx.userId],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, enrollment_id, type, amount, note, waiver_role, refund_action_id)
+         values ($1, $2, 'adjustment', -300, '少收', 'waive', $3)`,
+        [m.invoice, m.enrollment, action],
+      );
+      expect((await check(at(m, '2027-03-23'))).fix.rows[0]).toMatchObject({
+        before: 1333,
+        after: 1125,
+        suggested: 208,
+        left: 1033,
+      });
+    });
+
+    it('開帳時多數一堂（放假，5/10 收 1,500）：不超過只刪這一堂的差額 208', async () => {
+      const m = await midway({ amount: 1500, billed: [5, 10] });
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+    });
+
+    it('(a) 開帳後加開 3/31，再刪 3/23：刪後 4/9＝開帳時 4/9，不列', async () => {
+      const m = await midway();
+      await q(
+        `insert into sessions (org_id, class_id, schedule_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '2027-03-31', '19:00', '21:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, m.id, m.slot],
+      );
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([]);
+    });
+
+    it('(b) 改時段讓 3/25 先沒了，再刪 3/23：總數 476、單堂差額 268 → 268', async () => {
+      const m = await midway();
+      await q('delete from sessions where id = $1', [at(m, '2027-03-25')]);
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([268]);
+    });
+
+    it('(c) 班結束日提前、3/30 變收班，再刪 3/23：收班的堂照算成他的 → 208（跟班結束名單不重複）', async () => {
+      const m = await midway();
+      const run = await one(
+        `insert into class_end_runs (org_id, class_id, end_date) values ($1, $2, '2027-03-28')`,
+        [ctx.orgId, m.id],
+      );
+      await q("update sessions set status = 'cancelled', class_end_run_id = $2 where id = $1", [
+        at(m, '2027-03-30'),
+        run,
+      ]);
+      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+    });
+
+    it('那期學費是手動開的（沒記堂數）：不列、數給視窗', async () => {
+      const m = await midway();
+      await q(
+        'update invoice_items set billed_sessions = null, billed_total_sessions = null where invoice_id = $1',
+        [m.invoice],
+      );
+      expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({ rows: [], manual: 1 });
     });
 
     it('不列：繳整月的、免收的、刪在他加入前的、作廢帳單上的', async () => {
-      const whole = await midway({ from: '2027-01-01', amount: 3000 });
+      const whole = await midway({ from: '2027-01-01', amount: 3000, billed: [9, 9] });
       expect((await check(at(whole, '2027-03-23'))).fix.rows).toEqual([]);
       await clear();
       const free = await midway({ agreed: 0, amount: 0 });
@@ -898,7 +1028,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       status: 200,
       body: {
         blocks: [],
-        fix: { rows: [], meals: [] },
+        fix: { rows: [], meals: [], manual: 0 },
         undecided: 0,
         notifies: true,
         startTime: '19:00',

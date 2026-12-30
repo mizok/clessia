@@ -151,7 +151,7 @@ export type SessionDeleteBlock =
   | 'class_log'
   | 'undecided';
 
-/** 照堂數折算、刪了要當場少收的人（擁有者 12-30）：系統建議，財務可改（1 ～ left） */
+/** 照堂數折算、刪了要當場少收的人（擁有者 12-30）：系統算的，財務只能改多（suggested ～ left），少收後不能收回 */
 export interface SessionFixRow {
   enrollmentId: string;
   studentId: string;
@@ -190,7 +190,8 @@ export interface SessionDeleteCheck {
   cancelled: boolean;
   blocks: SessionDeleteBlock[];
   undecided: number;
-  fix: { rows: SessionFixRow[]; meals: SessionFixMeal[] };
+  /** manual：那期學費手動開的張數（系統算不出少收，請自己看） */
+  fix: { rows: SessionFixRow[]; meals: SessionFixMeal[]; manual: number };
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: boolean;
 }

@@ -50,18 +50,18 @@
                 class="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 text-md text-zinc-800"
               >
                 <span class="tabular-nums" data-testid="del-fix-row">
-                  {{ r.studentName }} {{ money(r.before) }} → {{ money(r.after) }}，{{
-                    r.term ? '這期' : '這個月'
-                  }}少收 {{ money(amountOf(r)) }} 元
+                  {{ r.studentName }} {{ money(r.before) }} →
+                  {{ money(r.before - amountOf(r)) }}，{{ r.term ? '這期' : '這個月' }}少收
+                  {{ money(amountOf(r)) }} 元
                 </span>
-                @if (canFinance) {
+                @if (editable(r)) {
                   @if (editing() === r.enrollmentId) {
                     <label class="flex items-center gap-1 text-sm text-zinc-700">
                       少收
                       <input
                         type="number"
                         inputmode="numeric"
-                        min="1"
+                        [min]="r.suggested"
                         class="h-11 w-28 rounded-md border border-solid border-zinc-300 bg-white px-2 text-base text-zinc-900 wide:h-9"
                         [max]="r.left"
                         [value]="amountOf(r)"
@@ -82,20 +82,28 @@
                   }
                   @if (badAmount(r)) {
                     <span class="w-full text-sm text-error-700" role="alert"
-                      >要在 1 到 {{ money(r.left) }} 元之間</span
+                      >只能改多：要在 {{ money(r.suggested) }} 到 {{ money(r.left) }} 元之間</span
                     >
                   }
                 }
               </li>
             }
           </ul>
-          <p class="m-0 text-sm text-zinc-600">已繳的會列進待退清單，由財務退給家長。</p>
+          <p class="m-0 text-sm text-zinc-600">
+            已繳的會列進待退清單，由財務退給家長。少收之後不能收回。
+          </p>
           @if (financeBlocked()) {
             <p class="m-0 text-md font-semibold text-error-700" data-testid="del-finance">
               請有財務管理權限的人來刪。
             </p>
           }
         </section>
+      }
+
+      @if (manual() > 0) {
+        <p class="m-0 text-md text-zinc-700" data-testid="del-manual">
+          另有 {{ manual() }} 張手動開的帳單，系統算不出來，請自己看。
+        </p>
       }
 
       @if (meals().length > 0) {
@@ -138,6 +146,17 @@
         </section>
       }
     }
+    @if (confirming()) {
+      <div class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3" data-testid="del-confirm">
+        @for (r of changed(); track r.enrollmentId) {
+          <p class="m-0 text-md text-zinc-900">
+            {{ r.studentName }}：系統算 {{ money(r.suggested) }} 元，改成
+            {{ money(amountOf(r)) }} 元。
+          </p>
+        }
+        <p class="m-0 text-md font-semibold text-zinc-900">送出後不能收回，確定嗎？</p>
+      </div>
+    }
     @if (submitError(); as e) {
       <p class="m-0 text-md text-error-700" role="alert">{{ e }}</p>
     }
@@ -161,7 +180,15 @@
         [disabled]="submitting() || !ready()"
         (click)="submit()"
       >
-        {{ submitting() ? '刪除中…' : corrects() ? '刪除並更正' : '刪除這堂' }}
+        {{
+          submitting()
+            ? '刪除中…'
+            : confirming()
+              ? '確定，刪除並更正'
+              : corrects()
+                ? '刪除並更正'
+                : '刪除這堂'
+        }}
       </button>
     }
   </ng-container>

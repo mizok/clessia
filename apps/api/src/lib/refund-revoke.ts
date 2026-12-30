@@ -21,7 +21,9 @@ export type RevokeBlock =
   /** 退班時決定的（#3477）：減了帳單的要加回走補收，照收的沒東西可撤；全部加回了寫已加回（#3578 第 8 點） */
   | 'withdrawal-waive'
   | 'withdrawal-recharged'
-  | 'withdrawal-keep';
+  | 'withdrawal-keep'
+  /** 刪課的課表更正少收（#3481，擁有者 12-30）：已經通知家長，不能收回 */
+  | 'schedule-fix';
 
 export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, string> = {
   voided: '這張已作廢',
@@ -34,6 +36,7 @@ export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, str
   'withdrawal-waive': '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
   'withdrawal-recharged': '已加回帳單',
   'withdrawal-keep': '退班時決定照收',
+  'schedule-fix': '課表更正的少收已經通知家長，不能收回',
 };
 
 interface Meal {
@@ -109,10 +112,8 @@ export async function checkRevoke(
   }
   if (inv.rows[0]!.voided_at) return { block: 'voided' };
   if (a.revoked_at) return { block: 'already-revoked' };
-  if (a.reason === 'schedule_fix') {
-    const block = scheduleFixRevokeBlock(a);
-    if (block) return { block };
-  }
+  // 課表更正的少收（含只有取消餐的那筆）不能撤回：家長已經收到「少收」，課之後加回來也由補習班吸收（擁有者 12-30）
+  if (a.reason === 'schedule_fix') return { block: 'schedule-fix' };
   // 決定不退（#3477 PR2）：沒有錢、明細、每堂紀錄，撤回只是回到待退清單；不看之後的退費、收款、退班
   if (a.reason === 'keep_overpaid') return { action: a };
   if (a.later) return { block: 'not-latest' };
@@ -140,15 +141,6 @@ export async function checkRevoke(
   );
   if (recharged.length > 0) return { block: 'recharged-since' };
   return { action: a };
-}
-
-/**
- * 刪課的課表更正少收（#3481）能不能撤回：現在一律可以（照 revokeRefundInTx，要財務權限、留稽核）。
- * ponytail: 擁有者還在定（12-30 討論席問中：不擋／只限那天的課加回來了）。要擋就在這裡回一個 RevokeBlock；
- * 「改少收的金額」另開入口，同一筆退費動作的負明細改金額即可（`writeLowerInTx` 寫的形狀）
- */
-function scheduleFixRevokeBlock(_a: { readonly reason: string }): RevokeBlock | null {
-  return null;
 }
 
 export async function revokeRefundInTx(
@@ -248,7 +240,6 @@ export async function revokeRefundInTx(
       : owedBefore === 0
         ? 'corrected'
         : null;
-  // ponytail: 課表更正（schedule_fix）撤回後要不要發家長通知，擁有者定案後在這裡發（a.reason 判斷）
   return { status: 'done', notice, refundedOn: day[0]?.d ?? '' };
 }
 

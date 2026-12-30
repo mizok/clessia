@@ -297,6 +297,7 @@ export interface ReplacedItem {
   readonly billingPeriodId: string | null;
   readonly note: string | null;
   readonly billedSessions: number | null;
+  readonly billedTotalSessions: number | null;
   readonly sessionCount: number | null;
 }
 
@@ -369,13 +370,13 @@ async function reopenInvoice(
       // 金額改過：原本的備註是舊金額的算法（「按 8/12 堂」），換成這次的原因
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-          billed_sessions, priced_at, refund_action_id, waiver_role, proof_action_id,
+          billed_sessions, billed_total_sessions, priced_at, refund_action_id, waiver_role, proof_action_id,
           suspended_session_ids,
           original_billing_period_id, original_period_month, original_period_label, moved_opens_on)
        select $2, ii.type, ii.enrollment_id, $3, ii.billing_period_id, ii.period_month,
               case when $4 then $5 else ii.note end,
               -- 堂數與開帳時間照抄第一張，改過金額也一樣（#3501）
-              ii.billed_sessions,
+              ii.billed_sessions, ii.billed_total_sessions,
               case when ii.type = 'tuition' then coalesce(ii.priced_at, i.created_at) end,
               ii.refund_action_id, ii.waiver_role, ii.proof_action_id,
               -- 金額改高＝停權那幾堂的錢又收了，當作沒扣（#3455）
@@ -441,8 +442,8 @@ async function insertReplaced(
   const { rows } = await db.query<{ id: string; enrollment_id: string }>(
     `insert into public.invoice_items
        (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
-        billed_sessions, priced_at)
-     select $2, $3::public.invoice_item_type, enrollment_id, $4, $5, $6, $7, $8,
+        billed_sessions, billed_total_sessions, priced_at)
+     select $2, $3::public.invoice_item_type, enrollment_id, $4, $5, $6, $7, $8, $9,
             case when $3::public.invoice_item_type = 'tuition' then now() end
        from public.invoice_items where id = $1
      returning id, enrollment_id`,
@@ -455,6 +456,7 @@ async function insertReplaced(
       item.periodMonth,
       item.note,
       item.billedSessions,
+      item.billedTotalSessions,
     ],
   );
   await db.query('delete from public.session_packs where invoice_item_id = $1 and org_id = $2', [

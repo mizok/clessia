@@ -7,6 +7,7 @@ import {
   billableCounts,
   billableSessions,
   billedSessionsOf,
+  billedTotalOf,
   payableSessions,
   unscheduledFrom,
   type PayableEnrollment,
@@ -217,6 +218,7 @@ export async function priceFirstItem(
       periodMonth: null,
       billingPeriodId: null,
       billedSessions: null,
+      billedTotalSessions: null,
     } as const;
   }
 
@@ -318,6 +320,7 @@ export async function priceFirstItem(
     amount,
     note: noLessons?.text ?? note,
     billedSessions: billedSessionsOf(counts),
+    billedTotalSessions: billedTotalOf(counts),
   } as const;
 }
 
@@ -418,8 +421,8 @@ export async function enrollWithFirstInvoice(
 
   const { rows: items } = await db.query<{ id: string }>(
     `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount, period_month, billing_period_id, note,
-                                billed_sessions, priced_at)
-     VALUES ($1, $2::invoice_item_type, $3, $4, $5, $6, $7, $8, CASE WHEN $2::invoice_item_type = 'tuition' THEN now() END) RETURNING id`,
+                                billed_sessions, billed_total_sessions, priced_at)
+     VALUES ($1, $2::invoice_item_type, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $2::invoice_item_type = 'tuition' THEN now() END) RETURNING id`,
     [
       invoice.id,
       input.billingMode === 'session_pack' ? 'session_pack' : 'tuition',
@@ -430,6 +433,7 @@ export async function enrollWithFirstInvoice(
       // 0 元單：原因寫在明細上（帳本看得到為什麼不收）
       input.amountNote?.trim() || (amount === 0 ? reason : null) || suggestedNote,
       priced.billedSessions,
+      priced.billedTotalSessions,
     ],
   );
 

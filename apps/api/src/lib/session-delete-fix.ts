@@ -3,17 +3,24 @@ import type { PoolClient } from 'pg';
 import { invoiceMoney, writeLowerInTx, type InvoiceMoney } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { pushFor } from './notify-schedule';
+import { classDays } from './class-days';
 import { billableSessions, forStudent, payableSessions, sessionCounts } from './period-sessions';
-import { monthRange, sessionsFee, type DateRange } from './proration';
+import { monthRange, type DateRange } from './proration';
 import { activatePendingOnInvoice, completeRequestsOnInvoice } from './record-payment';
 import { ENROLLMENT_PAUSES_SQL, isOnDayRoster, toEnrollmentRange } from './session-roster';
 import { classFeeLeft } from './session-waivers';
-import { cancelMeals } from './withdraw-settlement';
+import {
+  billedWho,
+  cancelMeals,
+  itemCover,
+  readEnrollment,
+  readInvoiceItems,
+} from './withdraw-settlement';
 
 /**
  * 刪課的課表更正（#3481，擁有者 12-30 定案、反方席 10 點）：照堂數折算的人當場少收、那天的餐、通知家長。
- * 少收多少由系統先算、財務可改（〔改〕）—— 停課、退班那些仍是財務自己填（12-27），這是唯一的例外：
- * 帳單上本來就印著折算的算式，刪掉一堂有固定答案。
+ * 少收多少由系統先算、財務只能改多（〔改〕，下限＝系統算的）—— 停課、退班那些仍是財務自己填（12-27），這是唯一的例外：
+ * 帳單上本來就印著折算的算式，刪掉一堂有固定答案。少收之後不能撤回（已經通知家長，`checkRevoke` 擋）。
  */
 
 export interface FixRow {
@@ -23,12 +30,12 @@ export interface FixRow {
   readonly invoiceId: string;
   /** 月繳寫「這個月」、期繳寫「這期」（第 10 點） */
   readonly term: boolean;
-  /** 照算式：刪之前、刪之後這人這期的學費 */
+  /** 畫面上的「before → after」：那筆學費減掉之前課表更正過的，再減這次的 */
   readonly before: number;
   readonly after: number;
-  /** 系統建議少收：`before − after`，不超過 `left` */
+  /** 系統算的少收（不超過 `left`）；也是〔改〕的下限——只能改多、不能改少（擁有者 12-30） */
   readonly suggested: number;
-  /** 這張帳單上這班還剩的學費（〔改〕的上限，第 3 點） */
+  /** 這張帳單上這班還剩的學費（〔改〕的上限）；`suggested` 等於它時不能改 */
   readonly left: number;
   readonly expected: InvoiceMoney;
 }
@@ -46,6 +53,8 @@ export interface FixMeal {
 export interface FixPlan {
   readonly rows: readonly FixRow[];
   readonly meals: readonly FixMeal[];
+  /** 那期學費是手動開的（沒記堂數）張數：系統算不出來，視窗請行政自己看；不擋刪除 */
+  readonly manual: number;
 }
 
 interface FixSession {
@@ -56,122 +65,147 @@ interface FixSession {
 
 interface EnrollmentRow {
   id: string;
-  student_id: string;
   student_name: string;
   billing_mode: 'monthly' | 'period';
-  effective_from: string;
-  effective_to: string | null;
-  last_day_until: string | null;
-  created_at: string;
-  class_end: string | null;
-  full_amount: number | null;
   calendar_id: string | null;
 }
 
+/** 那期那筆學費（沒作廢）：開帳當時的堂數、總堂數、停權扣掉的堂、之前課表更正少收過多少 */
+interface TuitionItem {
+  id: string;
+  invoice_id: string;
+  amount: number;
+  billed_sessions: number | null;
+  billed_total_sessions: number | null;
+  deducted: string[] | null;
+  fixed: number;
+}
+
 /**
- * 誰算「照堂數折算的人」：機構按堂折算、月繳或期繳、不是免收、那期的學費開在沒作廢的帳單上且記了堂數
- * （照天數開的 `billed_sessions` 是 null）、那堂算在他要上的堂裡（同停課名單：`billableSessions` → `payableSessions`）、
- * 開帳時沒因停權扣掉那堂、算出來真的少收、這張還有學費可以減。
+ * 誰算「照堂數折算的人」：機構按堂折算、月繳或期繳、不是免收、那期的學費開在沒作廢的帳單上且記了開帳當時的
+ * 堂數與總堂數（照天數、手動開的沒有 → 不算，`manual` 數給視窗）、那堂算在他要上的堂裡、開帳時沒因停權扣掉那堂。
  *
- * 少收＝`sessionsFee(全額, P, T) − sessionsFee(全額, P−1, T−1)`，每次照現在的課表重算：同月刪第二堂接著上次的算（第 1 點）。
- * 繳整月的分子分母一起減 1，算出來是 0，自然不列。
- * ponytail: 停權扣過堂的用「P 減扣掉的堂數」一次算，開帳是先折算再扣（兩次四捨五入），差 1 元由財務〔改〕
+ * 按比例算（討論席與反方席 12-30 定案，#3481 issuecomment-8215614834）：比例＝他的堂數 ÷ 總堂數。
+ * - 該少收總數＝那筆學費 ×（1 − 刪後比例 ÷ 開帳時比例）
+ * - 這次＝該少收總數 − 這張這班已經課表更正過的（沒撤回的 `schedule_fix`；停課、退費的不算進來）
+ * - 上限：只刪這一堂的差額＝那筆學費 ÷ 開帳時比例 ×（刪前比例 − 刪後比例），以及 `classFeeLeft`
+ * 拿那筆學費本身乘比例：方案金額、議定金額、手改過的金額都不影響。刪 → 加回來 → 再刪同一堂算出 0。
+ * 開帳後課表別的變動（加開、改時段）由「只刪這一堂的差額」那道上限擋，不會一起算進來。
+ *
+ * 他的堂數：開帳時、刪前、刪後都扣那筆明細的停權堂（`suspended_session_ids`），起訖用開帳當時的
+ * （`itemCover`／`billedWho`，開帳後才預定退班的不算）。**收班、停課的堂在課表更正的比例裡都照算，
+ * 退不退各走各的名單**（班結束名單、停課名單）：收班的堂若不算，刪前比例會變小、多少收（#3481 issuecomment-8215702868 的 (c)）。
  */
 const rowsOf = async <T>(db: Queryable, sql: string, values: unknown[]): Promise<T[]> =>
   (await db.query(sql, values)).rows as T[];
 
 export async function planFix(db: Queryable, orgId: string, s: FixSession): Promise<FixPlan> {
-  return { rows: await planRows(db, orgId, s), meals: await planMeals(db, orgId, s) };
+  const { rows, manual } = await planRows(db, orgId, s);
+  return { rows, meals: await planMeals(db, orgId, s), manual };
 }
 
-async function planRows(db: Queryable, orgId: string, s: FixSession): Promise<FixRow[]> {
+async function planRows(
+  db: Queryable,
+  orgId: string,
+  s: FixSession,
+): Promise<{ rows: FixRow[]; manual: number }> {
   const org = await rowsOf<{ basis: string }>(
     db,
     'select proration_basis::text as basis from public.organizations where id = $1::uuid',
     [orgId],
   );
-  if (org[0]?.basis !== 'sessions') return [];
+  if (org[0]?.basis !== 'sessions') return { rows: [], manual: 0 };
   const ens = await rowsOf<EnrollmentRow>(
     db,
-    `select e.id, e.student_id, st.name as student_name, e.billing_mode::text as billing_mode,
-            e.effective_from::text as effective_from, e.effective_to::text as effective_to,
-            to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
-            c.end_date::text as class_end, coalesce(e.agreed_amount, ft.amount)::int as full_amount,
-            ft.calendar_id
+    `select e.id, st.name as student_name, e.billing_mode::text as billing_mode, ft.calendar_id
        from public.enrollments e
        join public.students st on st.id = e.student_id
-       join public.classes c on c.id = e.class_id
        left join public.fee_templates ft on ft.id = e.fee_template_id
       where e.org_id = $1::uuid and e.class_id = $2::uuid and e.status <> 'void'
         and e.billing_mode in ('monthly', 'period') and e.agreed_amount is distinct from 0
       order by e.id`,
     [orgId, s.classId],
   );
+  const classStart =
+    (await classDays(db, { orgId, classIds: [s.classId] })).get(s.classId)?.start ?? null;
   const out: FixRow[] = [];
+  const manual = new Set<string>();
+  // ponytail: 一位一位查（班上幾十人），慢了再合成一條 SQL
   for (const e of ens) {
-    if (!e.full_amount || e.full_amount <= 0) continue;
     const found = await tuitionOf(db, orgId, e, s.sessionDate);
     if (!found) continue;
     const { period, item } = found;
+    if (item.billed_sessions === null || item.billed_total_sessions === null) {
+      manual.add(item.invoice_id);
+      continue;
+    }
+    if (item.amount <= 0 || item.billed_total_sessions <= 0) continue;
     if (item.deducted?.includes(s.id)) continue;
+    const enrollment = await readEnrollment(db, orgId, e.id);
+    const billed = enrollment
+      ? (await readInvoiceItems(db, { orgId, enrollmentId: e.id }, enrollment)).find(
+          (r) => r.id === item.id,
+        )
+      : undefined;
+    const cover = enrollment && billed ? itemCover(enrollment, billed, classStart) : null;
+    if (!enrollment || !billed || !cover) continue;
     const billable = (await billableSessions(db, { orgId, classIds: [s.classId], period })).get(
       s.classId,
     );
     if (!billable || billable.openEnded) continue;
-    const rows = billable.rows.map((r) => forStudent(r, e.student_id));
-    const enrollment = {
-      studentId: e.student_id,
-      effectiveFrom: e.effective_from,
-      effectiveTo: e.effective_to,
-      lastDayUntil: e.last_day_until,
-      createdAt: new Date(e.created_at).toISOString(),
-      classEndDate: e.class_end,
-    };
-    const own = payableSessions(rows, enrollment, period).find((r) => r.sessionId === s.id);
+    const who = billedWho(enrollment, billed, cover);
+    // 收班的堂照算成他的堂（同停課的堂）：退不退由班結束名單處理，這裡不碰
+    const rows = billable.rows
+      .map((r) => forStudent(r, enrollment.student_id))
+      .map((r) =>
+        r.state === 'class_ended'
+          ? { ...r, state: 'held' as const, actualDate: r.originalDate }
+          : r,
+      );
+    const own = payableSessions(rows, who, period).find((r) => r.sessionId === s.id);
     if (!own?.payable) continue;
-    const missed = rows.filter((r) => r.sessionId && item.deducted?.includes(r.sessionId)).length;
-    const fee = (c: { total: number; payable: number }) =>
-      c.payable - missed >= c.total
-        ? e.full_amount!
-        : sessionsFee(e.full_amount!, c.payable - missed, c.total);
-    const before = fee(sessionCounts(rows, enrollment, period));
-    const after = fee(
-      sessionCounts(
-        rows.filter((r) => r.sessionId !== s.id),
-        enrollment,
-        period,
-      ),
-    );
-    if (before - after <= 0) continue;
-    const left = await classFeeLeft(db, { orgId, invoiceId: item.invoiceId, enrollmentId: e.id });
-    if (left <= 0) continue;
-    const money = (await invoiceMoney(db, orgId, [item.invoiceId])).get(item.invoiceId)!;
+    const suspended = (list: typeof rows) =>
+      list.filter((r) => r.sessionId && item.deducted?.includes(r.sessionId)).length;
+    const ratio = (list: typeof rows) => {
+      const c = sessionCounts(list, who, period);
+      return c.total > 0 ? (c.payable - suspended(list)) / c.total : 0;
+    };
+    const atBilling =
+      (item.billed_sessions - (item.deducted?.length ?? 0)) / item.billed_total_sessions;
+    if (atBilling <= 0) continue;
+    const kept = rows.filter((r) => r.sessionId !== s.id);
+    const beforeRatio = ratio(rows);
+    const afterRatio = ratio(kept);
+    const owed = item.amount * (1 - afterRatio / atBilling) - item.fixed;
+    const thisOne = (item.amount / atBilling) * (beforeRatio - afterRatio);
+    const left = await classFeeLeft(db, { orgId, invoiceId: item.invoice_id, enrollmentId: e.id });
+    const suggested = Math.round(Math.min(owed, thisOne, left));
+    if (suggested <= 0) continue;
+    const money = (await invoiceMoney(db, orgId, [item.invoice_id])).get(item.invoice_id)!;
+    const before = item.amount - item.fixed;
     out.push({
       enrollmentId: e.id,
-      studentId: e.student_id,
+      studentId: enrollment.student_id,
       studentName: e.student_name,
-      invoiceId: item.invoiceId,
+      invoiceId: item.invoice_id,
       term: e.billing_mode === 'period',
       before,
-      after,
-      suggested: Math.min(before - after, left),
+      after: before - suggested,
+      suggested,
       left,
       expected: money,
     });
   }
-  return out;
+  return { rows: out, manual: manual.size };
 }
 
-/** 那天那期的學費明細（沒作廢、記了堂數）；月繳看那個月、期繳看那堂落在的那期 */
+/** 那天那期的學費明細（沒作廢）；月繳看那個月、期繳看那堂落在的那期 */
 async function tuitionOf(
   db: Queryable,
   orgId: string,
   e: EnrollmentRow,
   date: string,
-): Promise<{
-  period: DateRange;
-  item: { invoiceId: string; deducted: readonly string[] | null };
-} | null> {
+): Promise<{ period: DateRange; item: TuitionItem } | null> {
   let period: DateRange = monthRange(date);
   let bpId: string | null = null;
   if (e.billing_mode === 'period') {
@@ -186,19 +220,22 @@ async function tuitionOf(
     period = { start: rows[0].start_date, end: rows[0].end_date };
     bpId = rows[0].id;
   }
-  const rows = await rowsOf<{ invoice_id: string; deducted: string[] | null }>(
+  const rows = await rowsOf<TuitionItem>(
     db,
-    `select ii.invoice_id, ii.suspended_session_ids as deducted
+    `select ii.id, ii.invoice_id, ii.amount::int as amount, ii.billed_sessions, ii.billed_total_sessions,
+            ii.suspended_session_ids as deducted,
+            coalesce((select sum(-fx.amount) from public.invoice_items fx
+                        join public.refund_actions a on a.id = fx.refund_action_id
+                       where fx.invoice_id = ii.invoice_id and fx.enrollment_id = ii.enrollment_id
+                         and a.reason = 'schedule_fix' and a.revoked_at is null), 0)::int as fixed
        from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
       where i.org_id = $1::uuid and i.voided_at is null and ii.type = 'tuition'
-        and ii.enrollment_id = $2::uuid and ii.billed_sessions is not null
+        and ii.enrollment_id = $2::uuid
         and (case when $3::uuid is null then ii.period_month = $4::date else ii.billing_period_id = $3::uuid end)
       order by i.created_at limit 1`,
     [orgId, e.id, bpId, period.start],
   );
-  return rows[0]
-    ? { period, item: { invoiceId: rows[0].invoice_id, deducted: rows[0].deducted } }
-    : null;
+  return rows[0] ? { period, item: rows[0] } : null;
 }
 
 /** 那天這班有訂餐、而且那天沒有別的課的孩子（有別的課的餐照舊、不列） */
@@ -254,7 +291,12 @@ export interface FixDecision {
 export type FixProblem =
   /** 名單變了（有人加進來、餐被改了…）或應收、已繳變了：重新載入（第 4 點） */
   | { readonly code: 'STALE' }
-  | { readonly code: 'AMOUNT'; readonly enrollmentId: string; readonly left: number }
+  | {
+      readonly code: 'AMOUNT';
+      readonly enrollmentId: string;
+      readonly min: number;
+      readonly left: number;
+    }
   /** 要少收、或取消已開帳的餐，卻沒有財務權限（第 5 點） */
   | { readonly code: 'FINANCE_REQUIRED' };
 
@@ -281,8 +323,9 @@ export function checkDecision(
     const p = plan.rows.find((x) => x.enrollmentId === r.enrollmentId)!;
     if (p.expected.total !== r.expected.total || p.expected.netPaid !== r.expected.netPaid)
       return { code: 'STALE' };
-    if (!Number.isInteger(r.amount) || r.amount < 1 || r.amount > p.left)
-      return { code: 'AMOUNT', enrollmentId: r.enrollmentId, left: p.left };
+    // 只能改多、不能改少：下限＝系統算的（擁有者 12-30），上限＝這班在這張剩的學費
+    if (!Number.isInteger(r.amount) || r.amount < p.suggested || r.amount > p.left)
+      return { code: 'AMOUNT', enrollmentId: r.enrollmentId, min: p.suggested, left: p.left };
   }
   const touchesBill =
     plan.rows.length > 0 ||

@@ -313,6 +313,7 @@ async function planReissue(
       billingPeriodId: priced.billingPeriodId,
       note: itemNote,
       billedSessions: priced.billedSessions,
+      billedTotalSessions: priced.billedTotalSessions,
       sessionCount,
     },
     summary: {

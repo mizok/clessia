@@ -44,7 +44,7 @@ describe('checkDecision：送來的決定對不對得上', () => {
     expected: { total: 1333, netPaid: 0 },
   };
   const meal = { studentId: 's2', name: '小明', invoiced: true, price: 80, invoiceId: 'i2' };
-  const plan: FixPlan = { rows: [row], meals: [meal] };
+  const plan: FixPlan = { rows: [row], meals: [meal], manual: 0 };
   const ok = {
     rows: [{ enrollmentId: 'e1', amount: 208, expected: row.expected }],
     meals: [{ studentId: 's2', cancel: false }],
@@ -65,13 +65,16 @@ describe('checkDecision：送來的決定對不對得上', () => {
     ).toEqual({ code: 'STALE' });
   });
 
-  it('金額 1 ～ 剩的學費', () => {
-    for (const amount of [0, 501, 1.5])
+  it('金額只能改多：系統算的 ～ 剩的學費（擁有者 12-30）', () => {
+    for (const amount of [207, 0, 501, 208.5])
       expect(checkDecision(plan, { ...ok, rows: [{ ...ok.rows[0]!, amount }] }, true)).toEqual({
         code: 'AMOUNT',
         enrollmentId: 'e1',
+        min: 208,
         left: 500,
       });
+    for (const amount of [208, 300, 500])
+      expect(checkDecision(plan, { ...ok, rows: [{ ...ok.rows[0]!, amount }] }, true)).toBeNull();
   });
 
   it('要少收、或取消已開帳的餐：沒財務權限擋；只取消還沒開帳的餐不擋', () => {
@@ -79,6 +82,7 @@ describe('checkDecision：送來的決定對不對得上', () => {
     const mealsOnly: FixPlan = {
       rows: [],
       meals: [meal, { ...meal, studentId: 's3', invoiced: false }],
+      manual: 0,
     };
     expect(
       checkDecision(

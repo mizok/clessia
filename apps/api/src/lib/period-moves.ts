@@ -9,7 +9,12 @@ import type { Pool, PoolClient } from 'pg';
 import type { CampusScope } from './campus-scope';
 import { classDays } from './class-days';
 import type { Queryable } from './identity-sql';
-import { billableCounts, billableSessions, billedSessionsOf } from './period-sessions';
+import {
+  billableCounts,
+  billableSessions,
+  billedSessionsOf,
+  billedTotalOf,
+} from './period-sessions';
 import { withTx } from './pg-tx';
 import { notOpenYet, type ClassDays } from './proration';
 
@@ -332,10 +337,12 @@ async function writeMove(
   move: PeriodMove & { readonly to: PeriodRef; readonly newDueDate?: string | null },
   cls: ClassDays,
 ): Promise<void> {
-  // 原本那期只記第一次的；改回原本那期就整組清空
+  // 原本那期只記第一次的；改回原本那期就整組清空。堂數與總堂數照新那期一起重數（#3481）
+  const counts = await sessionsInTarget(db, input.orgId, move, cls);
   await db.query(
     `update public.invoice_items ii
         set billing_period_id = $2::uuid, period_month = $3::date, billed_sessions = $4,
+            billed_total_sessions = $7,
             original_billing_period_id = case when x.back then null else x.period_id end,
             original_period_month = case when x.back then null else x.month end,
             original_period_label = case when x.back then null else coalesce(ii.original_period_label, $5) end,
@@ -349,9 +356,10 @@ async function writeMove(
       move.itemId,
       move.to.billingPeriodId,
       move.to.periodMonth,
-      await sessionsInTarget(db, input.orgId, move, cls),
+      billedSessionsOf(counts),
       move.from.label,
       move.opensOn,
+      billedTotalOf(counts),
     ],
   );
   const newDueDate =
@@ -386,13 +394,13 @@ async function writeMove(
   );
 }
 
-/** 新那期他要上幾堂（只給人看，同開帳寫的 `billed_sessions`） */
+/** 新那期他要上幾堂、整班幾堂（同開帳寫的 `billed_sessions`／`billed_total_sessions`） */
 async function sessionsInTarget(
   db: PoolClient,
   orgId: string,
   move: PeriodMove & { readonly to: PeriodRef },
   cls: ClassDays,
-): Promise<number | null> {
+): Promise<ReturnType<typeof billableCounts>> {
   const { rows } = await db.query<{
     start: string;
     end: string;
@@ -412,19 +420,17 @@ async function sessionsInTarget(
   const e = rows[0]!;
   const range = { start: e.start, end: e.end };
   const sessions = await billableSessions(db, { orgId, classIds: [move.classId], period: range });
-  return billedSessionsOf(
-    billableCounts(
-      sessions.get(move.classId),
-      {
-        studentId: e.student_id,
-        effectiveFrom: move.startsOn,
-        effectiveTo: e.effective_to,
-        lastDayUntil: e.last_day_until,
-        createdAt: e.created_at.toISOString(),
-        classEndDate: cls.end,
-      },
-      range,
-    ),
+  return billableCounts(
+    sessions.get(move.classId),
+    {
+      studentId: e.student_id,
+      effectiveFrom: move.startsOn,
+      effectiveTo: e.effective_to,
+      lastDayUntil: e.last_day_until,
+      createdAt: e.created_at.toISOString(),
+      classEndDate: cls.end,
+    },
+    range,
   );
 }
 

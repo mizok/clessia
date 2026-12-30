@@ -11,7 +11,7 @@
 --
 -- 誰、何時刪的也記在 audit_logs（同一筆交易、刪課之前寫，受限的管理員才查得到分校）。
 --
--- 加表＋一個 enum 值；api 讀新表 → 套完才部署。RLS 啟用、不加 policy（fail-closed 後盾）。產品未上線，不 backfill。
+-- 加表＋一個 enum 值＋invoice_items 一個可空欄位；api 讀新表 → 套完才部署。RLS 啟用、不加 policy（fail-closed 後盾）。產品未上線，不 backfill。
 -- ============================================================
 CREATE TABLE public.session_skips (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -26,6 +26,18 @@ CREATE TABLE public.session_skips (
 );
 
 ALTER TABLE public.session_skips ENABLE ROW LEVEL SECURITY;
+
+-- 課表更正的少收按比例算（討論席與反方席 12-30 定案）：要開帳當時的「他的堂數 ÷ 總堂數」。
+-- billed_sessions 已經有分子，這裡補分母。寫 billed_sessions 的地方一起寫（整批開帳、恢復補開、首期、
+-- 改計費方式、退班當場開；作廢重開照抄；改期兩個一起重數）。只加可空欄位，不補舊資料（還沒上線）。
+ALTER TABLE public.invoice_items
+  ADD COLUMN billed_total_sessions integer;
+
+COMMENT ON COLUMN public.invoice_items.billed_sessions IS
+  '開帳當時這位學生在這張帳單上要上幾堂（不是整班的堂數）。只有月繳、期繳的學費有；數不到、堂數制、餐費、調整是 null。'
+  '刪課的課表更正拿它和 billed_total_sessions 算少收的比例；停課、退班的少收仍由財務填，不拿它算';
+COMMENT ON COLUMN public.invoice_items.billed_total_sessions IS
+  '開帳當時這期（這個月）整班排了幾堂，billed_sessions 的分母。只有課表更正拿來算；billed_sessions 是 null 時也是 null';
 
 -- 刪課的課表更正（擁有者 12-30 定案）：照堂數折算的人當場少收，記成一筆退費動作。
 -- 待退清單標「課表更正，已通知家長會退」、退費紀錄分得出來，靠這個原因（不靠 note 文字）。

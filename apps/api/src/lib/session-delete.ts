@@ -179,7 +179,7 @@ async function inspect(
     undecided,
     fix:
       blocks.length > 0
-        ? { rows: [], meals: [] }
+        ? { rows: [], meals: [], manual: 0 }
         : await planFix(db, input.orgId, {
             id: r.id,
             classId: r.class_id,
@@ -255,7 +255,6 @@ export async function deleteSession(
       plan: r.fix,
       decision: input.decision,
     });
-    // ponytail: 撤回少收後要不要通知家長（討論席問擁有者中）——要的話從 revokeRefundInTx 的 schedule_fix 分支發
     const notified = r.notifies
       ? await writeFixNoticesInTx(db, {
           orgId: input.orgId,
