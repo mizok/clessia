@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { restBackedSummaryPool } from '../test-utils/rest-backed-summary-pool';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { classifyToday, type DailyAttendance } from '../lib/today-attendance';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
@@ -158,8 +159,8 @@ function seed(mode: 'daily_checkin' | 'per_session' = 'daily_checkin') {
     organizations: [{ id: ORG }],
     // 點名方式只有分校一層（12-05）
     campuses: [
-      { id: 'campus-1', org_id: ORG, attendance_mode: mode },
-      { id: 'campus-2', org_id: ORG, attendance_mode: mode },
+      { id: 'campus-1', org_id: ORG, card_periods: cardPeriodsOf(mode) },
+      { id: 'campus-2', org_id: ORG, card_periods: cardPeriodsOf(mode) },
     ],
     students: [
       student('s-arrived'),

@@ -181,11 +181,14 @@
                       @let quiet = parent.status !== 'active';
                       <span
                         data-part="name"
-                        class="flex items-center gap-2 text-lg leading-normal underline-offset-4 group-hover/name:underline"
+                        class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-lg leading-normal underline-offset-4 group-hover/name:underline"
                         [class]="
                           quiet ? 'font-medium text-zinc-600' : 'font-semibold text-zinc-900'
                         "
-                        >{{ parent.name }}
+                        ><!-- #3653：放不下時狀態小標換到姓名下面，不壓姓名 --><span
+                          class="min-w-0 wrap-anywhere"
+                          >{{ parent.name }}</span
+                        >
                         @if (parent.status === 'archived') {
                           <span
                             data-part="status-flag"

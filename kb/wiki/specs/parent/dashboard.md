@@ -161,7 +161,7 @@ tags: [specs, parent, dashboard]
 - 全家摘要還在讀：小標與名字先出現，今天／帳單位置是骨架；不先寫結論。
 - 某個孩子失敗：那一列照樣出現，寫「課表沒讀到」／「帳單沒讀到」（兩支都失敗就兩段都寫）—— 不再像現況那樣略過（略過＝被讀成沒事）。
 - 資料：`FamilyDueService` 的失敗要有旗標，**失敗的孩子不進 `dues()`**（切換鈕徽章照舊只吃成功的；`complete` 與繳費頁全家合計已由繳費頁重做刪掉，計畫席 12-04 裁 Q1），另開 `failedIds` signal 給首頁畫「沒讀到」。
-- 到班時間另走一條（`FamilyDueService.loadArrivals()`／`arrivals()`）：只有首頁 D 要時才打、**跳過目前孩子**、不放進 `summarize()`（那是開 app 選預設孩子、最多等 1500 ms 的路徑）。**今天沒有要上的課的孩子不打**；有課的孩子打一次，因為日到班還是逐堂點名要從這支的 `dailyCheckinCampusIds` 才知道（逐堂點名的結果仍看課表回應裡的 `attendance.status`）。換日時清掉重打。
+- 到班時間另走一條（`FamilyDueService.loadArrivals()`／`arrivals()`）：只有首頁 D 要時才打、**跳過目前孩子**、不放進 `summarize()`（那是開 app 選預設孩子、最多等 1500 ms 的路徑）。**今天沒有要上的課的孩子不打**；有課的孩子打一次，因為刷卡的課要從這支拿到班時間（是不是刷卡的課看課表回應的 `dailyCheckin`，逐堂點名的結果看 `attendance.status`）。換日時清掉重打。
 
 ### E. 最新聯絡簿
 
@@ -214,7 +214,7 @@ tags: [specs, parent, dashboard]
 | 今天有哪些課、幾點、停課、代課、調課、請假、考試名稱、教室、老師 | `GET /api/me/sessions?childId&dateFrom=今天&dateTo=今天+14` · `date`、`startTime`、`endTime`、`status`、`changes[]`、`isSubstitute`、`teacherName`、`attendance.status`、`examNames`；停課經 `sessionPhase()` | —                                                                        |
 | 下一堂                                                           | 同上：今天之後（含今天還沒開始的）第一堂沒停課的                                                                                                                                                              | —                                                                        |
 | 到班時間（目前孩子）                                             | `GET /api/me/attendance/checkins?childId&dateFrom=今天&dateTo=今天` · `data[今天].time`                                                                                                                       | `sessions[].attendance.checkedInAt`（同一張表的第二個出口，首頁不讀）    |
-| 分校是不是日到班                                                 | 同上 · `dailyCheckinCampusIds` 對 `sessions[].campusId`                                                                                                                                                       | —                                                                        |
+| 這堂是不是刷卡的課                                               | `GET /api/me/sessions` · `sessions[].dailyCheckin`                                                                                                                                                            | —                                                                        |
 | 逐堂點名結果                                                     | `sessions[].attendance.status`（present／absent）                                                                                                                                                             | —                                                                        |
 | 色面與課堂詳情的分校電話                                         | `sessions[].campusPhone`、`campusName`（那堂課的分校）                                                                                                                                                        | —                                                                        |
 | 待繳金額（目前孩子）                                             | 首頁自己那支 `GET /api/me/billing?childId&pageSize=50` · `meta.totalDue`。**這頁上目前孩子的金額只畫這一個**（D 跳過目前孩子；`FamilyDueService` 裡目前孩子那份不在這頁出現）                                 | 前端加總 `data[]`；`FamilyDueService` 的目前孩子那份                     |
@@ -229,7 +229,7 @@ tags: [specs, parent, dashboard]
 | 推薦、是否報名                                                   | `GET /api/me/catalog?childId` · `enrolled`、`matchesGrade`、`slots`、`remainingSeats`、`fee`                                                                                                                  | —                                                                        |
 | 「現在」「今天」                                                 | `SystemClockService.nowEpochMs()`（以 `/api/system-time` 對時），每分鐘重算，台北時區                                                                                                                         | 現況進頁取一次；瀏覽器本地時區                                           |
 
-> ponytail：其他孩子的「今天」每個孩子最多 3 支（帳單、課表、日到班的到班）。孩子多到慢時，最小的升級是 sessions 回應多帶當天打卡與 `dailyCheckinCampusIds`（那支本來就查了 `daily_checkins`），連首頁自己的到班那支都省掉；三孩以內不值得。
+> ponytail：其他孩子的「今天」每個孩子最多 3 支（帳單、課表、日到班的到班）。孩子多到慢時，最小的升級是 sessions 回應多帶當天打卡（那支本來就查了 `daily_checkins`），連首頁自己的到班那支都省掉；三孩以內不值得。
 
 ## ⑤ 版面（文字版）
 

@@ -147,6 +147,7 @@ describe('POST /api/parent-requests/trial/{id}/schedule', () => {
     ['not-schedulable', 409, 'NOT_SCHEDULABLE', '這筆試聽已經完成或取消，不能再安排'],
     ['class-mismatch', 400, 'CLASS_MISMATCH', '這個班不是這門課的班，請重新選班'],
     ['session-mismatch', 400, 'SESSION_MISMATCH', '有堂不在這個班、已經取消或已經過了，請重新勾選'],
+    ['already-in-class', 409, 'ALREADY_IN_CLASS', '他已經在這班，不用再試聽'],
     ['paid', 409, 'TRIAL_INVOICE_PAID', '這張試聽單收過錢，先到帳單處理退款再改安排'],
   ])('交易回 %s → %i %s，講人話，不記稽核', async (status, code, errCode, message) => {
     h.schedule.mockResolvedValueOnce({ status });

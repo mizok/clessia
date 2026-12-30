@@ -2,6 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 
 import type { AppEnv } from '../index';
+import { parseCardPeriods, periodsUseCards } from '../lib/attendance-mode';
 import { getCampusScope } from '../lib/campus-scope';
 import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { studentWriteScope } from '../lib/campus-write-guard';
@@ -99,7 +100,7 @@ app.openapi(
         .eq('student_id', studentId),
       supabase
         .from('enrollments')
-        .select('status, classes!inner(campuses!inner(attendance_mode))')
+        .select('status, classes!inner(campuses!inner(card_periods))')
         .eq('org_id', orgId)
         .eq('student_id', studentId),
       supabase
@@ -113,11 +114,11 @@ app.openapi(
     if (failed) return c.json({ error: '讀取到班卡失敗', message: failed.message }, 500);
     const enrollments = (enrolled.data ?? []) as unknown as Array<{
       status: string;
-      classes: { campuses: { attendance_mode: string } };
+      classes: { campuses: { card_periods: string } };
     }>;
-    const modes = enrollments
+    const usesCards = enrollments
       .filter((e) => CARD_ENROLLED_STATUSES.includes(e.status))
-      .map((e) => e.classes.campuses.attendance_mode);
+      .map((e) => periodsUseCards(parseCardPeriods(e.classes.campuses.card_periods)));
     const trialOnly = enrollments.length === 0 && (trials.data ?? []).length > 0;
     const rows = (data ?? []) as Array<{
       code: string;
@@ -129,7 +130,7 @@ app.openapi(
       {
         active: active ? { last4: active.code.slice(-4), issuedAt: active.issued_at } : null,
         hasAnyCard: rows.length > 0,
-        cardBlockedReason: cardBlockedReason(modes, trialOnly),
+        cardBlockedReason: cardBlockedReason(usesCards, trialOnly),
       },
       200,
     );

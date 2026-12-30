@@ -69,6 +69,7 @@ function record(overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
     endTime: '10:00',
     campusId: 'daily',
     campusName: '台北校',
+    dailyCheckin: true,
     className: '數學班',
     sessionStatus: 'scheduled',
     status: 'present',
@@ -83,12 +84,11 @@ function record(overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
   };
 }
 
-/** 打卡 API 的替身：`cards` 由 `data` 推（卡都在第一個日到班分校），`campuses` 是那幾間日到班分校（#2863） */
-const ck = (data: Array<{ date: string; time: string }>, dailyCheckinCampusIds: string[]) => ({
+/** 打卡 API 的替身：`cards` 由 `data` 推（卡都在第一間），`campuses` 是那幾間日到班分校（#2863） */
+const ck = (data: Array<{ date: string; time: string }>, campusIds: string[]) => ({
   data,
-  dailyCheckinCampusIds,
-  cards: data.map((k) => ({ ...k, campusId: dailyCheckinCampusIds[0] ?? null, campusName: null })),
-  campuses: dailyCheckinCampusIds.map((id) => ({ id, name: id, mode: 'daily_checkin' as const })),
+  cards: data.map((k) => ({ ...k, campusId: campusIds[0] ?? null, campusName: null })),
+  campuses: campusIds.map((id) => ({ id, name: id, mode: 'daily_checkin' as const })),
   attendanceResponsible: 'admin' as const,
 });
 
@@ -454,7 +454,7 @@ describe('AttendancePage', () => {
 
     it('隨堂點名分校的課沒有到班行；到班時間讀失敗也照樣列出紀錄', () => {
       createComponent({
-        data: [record({ eventDate: daysAgoIso(1), campusId: 'per-session' })],
+        data: [record({ eventDate: daysAgoIso(1), campusId: 'per-session', dailyCheckin: false })],
         meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
       });
       activeChildId.set('child-1');
@@ -474,7 +474,7 @@ describe('AttendancePage', () => {
       checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
       todayMock.mockReturnValue(
         of({
-          data: [{ campusId: 'daily', startTime: '17:00', status: 'scheduled', attendance: null }],
+          data: [{ dailyCheckin: true, startTime: '17:00', status: 'scheduled', attendance: null }],
         }),
       );
       activeChildId.set('child-1');
@@ -520,7 +520,7 @@ describe('AttendancePage', () => {
       checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
       todayMock.mockReturnValue(
         of({
-          data: [{ campusId: 'daily', startTime: '17:00', status: 'scheduled', attendance: null }],
+          data: [{ dailyCheckin: true, startTime: '17:00', status: 'scheduled', attendance: null }],
         }),
       );
       activeChildId.set('child-1');
@@ -535,7 +535,9 @@ describe('AttendancePage', () => {
       checkinsMock.mockReturnValue(of(ck([], [])));
       todayMock.mockReturnValue(
         of({
-          data: [{ campusId: 'x', startTime: '17:00', status: 'scheduled', attendance: null }],
+          data: [
+            { dailyCheckin: false, startTime: '17:00', status: 'scheduled', attendance: null },
+          ],
         }),
       );
       activeChildId.set('child-1');
@@ -732,7 +734,7 @@ describe('AttendancePage', () => {
         of({
           data: [
             {
-              campusId: 'daily',
+              dailyCheckin: true,
               startTime: '17:00',
               status: 'scheduled',
               attendance: null,

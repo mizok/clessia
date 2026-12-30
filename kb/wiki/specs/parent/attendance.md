@@ -73,11 +73,10 @@ tags: [specs, parent, attendance]
 
 ### 1. 哪些日子有「到班行」
 
-到班是**分校層級**的出勤模式（`campuses.attendance_mode`，只有分校一層、12-05 拿掉機構預設；#1112／#1132）。
-判斷一律走 `lib/attendance-mode.ts` 的 `resolveAttendanceMode`，不自己讀 `organizations`。
+到班是**分校層級**的出勤模式（只有分校一層、12-05 拿掉機構預設；#1112／#1132），一堂課照它的下課時刻判斷（#3493）。
+判斷一律走 `lib/attendance-mode.ts` ，由後端逐堂算好給前端（每列 `dailyCheckin`）。
 
-- 某一天**有任何一堂**的分校生效模式是 `daily_checkin` → 這天顯示到班行；
-  全部在 `per_session` 分校 → 不顯示（隨堂點名的分校沒有到班卡）。
+- 某一天**有任何一堂**是刷卡的課 → 這天顯示到班行；全部是隨堂點名的課 → 不顯示（隨堂點名不看到班卡）。
 - 到班行的四種字（照 A6）：
   | 情況                             | 字                       |
   | -------------------------------- | ------------------------ |
@@ -94,11 +93,10 @@ tags: [specs, parent, attendance]
 - **新增** `GET /api/me/attendance/checkins?childId&dateFrom&dateTo`（唯讀）：
   - 走 `childDb.from('daily_checkins', 'student_id')`，再疊 `.eq('student_id', childId)`
     （同一個家長的另一個孩子不能混進來，同 `/api/me/attendance`）；先過 `isChildAllowed`。
-  - 回 `{ data: [{ date: 'YYYY-MM-DD', time: 'HH:mm' }], dailyCheckinCampusIds: string[] }`。
-    `time` 是 `checked_in_at` 換成台北時間；`dailyCheckinCampusIds` 是這個孩子有報名的班級所在分校裡，
-    生效模式是 `daily_checkin` 的那些。
+  - 回 `{ data: [{ date: 'YYYY-MM-DD', time: 'HH:mm' }] }`。
+    `time` 是 `checked_in_at` 換成台北時間。
   - **不回** `checked_in_by`、`created_at`、列 id —— 家長要的只有「幾點到」。#2863 起多回 `cards`（每張卡帶分校）與 `campuses`（孩子報過名的分校與模式），跨校的孩子要知道是哪一校，見「跨校的孩子」。
-- **既有** `GET /api/me/attendance` 每筆紀錄加 `campusId`（課堂的分校），前端拿它對 `dailyCheckinCampusIds`。
+- **既有** `GET /api/me/attendance` 每筆紀錄加 `campusId`（課堂的分校）與 `dailyCheckin`（這堂是不是刷卡的課，#3493）。
 
 ### 3. 版型（照 A6）
 

@@ -552,9 +552,21 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(rows[0].getAttribute('href')).toContain('dateFrom=2026-12-02&dateTo=2026-12-02');
     });
 
-    it('C1：日到班分校不打；沒有財務權限 → 整個待處理區塊不畫（連小標）', async () => {
+    it('C1：現在是刷卡的分校：切換前留下沒點的課照列；讀不到也說（#3493）', async () => {
+      await setup({ untaken: 2 });
+      expect(qa('todo-row')).toHaveLength(1);
+      expect(qa('todo-row')[0].textContent).toContain('未點名的課');
+      expect(qa('todo-row')[0].textContent).toContain('2');
+    });
+
+    it('C1：現在是刷卡的分校讀不到未點名數 → 列照畫，不當成沒有', async () => {
+      await setup({ untaken: 'fail' });
+      expect(text('todo-failed')).toContain('沒有讀到「未點名的課」的數字');
+    });
+
+    it('C1：現在是刷卡、沒有沒點的課，也沒有財務權限 → 整個待處理區塊不畫（連小標）', async () => {
       await setup();
-      expect(calls('untaken')).toHaveLength(0);
+      expect(calls('untaken')).toHaveLength(1);
       expect(q('todo')).toBeNull();
       expect(page_()).not.toContain('待處理');
     });

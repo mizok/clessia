@@ -142,7 +142,7 @@ run('補寫既有的假只補時段蓋到的堂（#3537）', () => {
     ctx.orgId = await one("insert into organizations (name) values ('#3537 契約：補假看時段')", []);
     const org = ctx.orgId;
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [org],
     );
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [org]);

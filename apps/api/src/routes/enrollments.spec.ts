@@ -2249,6 +2249,7 @@ describe('B3 —— 報名的計費 API', () => {
           periodLabel: '10–12 月',
           opensOn: '2026-10-05',
           nextLessonOn: null,
+          trialCount: 0,
         },
       });
       expect(priced.calls).toEqual([

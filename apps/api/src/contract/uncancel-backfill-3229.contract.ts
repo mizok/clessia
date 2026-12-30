@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
@@ -177,8 +178,8 @@ run('復課回補出勤（#3229）', () => {
       ['per', 'perClass', 'per_session'],
     ] as const) {
       fx[campusKey] = await one(
-        'insert into campuses (org_id, name, attendance_mode) values ($1, $2, $3)',
-        [ctx.orgId, campusKey, mode],
+        'insert into campuses (org_id, name, card_periods) values ($1, $2, $3)',
+        [ctx.orgId, campusKey, cardPeriodsOf(mode)],
       );
       const course = await one(
         "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",

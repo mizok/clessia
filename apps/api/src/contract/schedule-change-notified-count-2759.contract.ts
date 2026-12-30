@@ -93,7 +93,7 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
     );
     ctx.orgId = org!.id;
     const [campus, campusB] = await q<{ id: string }>(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session'), ($1, 'B 校', 'per_session') returning id",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}'), ($1, 'B 校', '{}') returning id",
       [ctx.orgId],
     );
     fx.campusA = campus!.id;

@@ -168,7 +168,6 @@ describe('GET /api/me/attendance', () => {
       status: 'absent',
       className: '數學 A',
       note: '請假原因',
-      // #1075：前端拿它對 dailyCheckinCampusIds，決定那天畫不畫到班行
       campusId: 'campus-1',
     });
     // 月度統計走獨立查詢，不是從當頁筆數算出來的；缺席與請假分開回

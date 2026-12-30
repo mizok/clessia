@@ -6,6 +6,7 @@
 // scope-contract: PATCH /api/students/:id/account
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
@@ -224,8 +225,8 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
   // #3241：判準看學生全部在籍班級，不依操作者的分校範圍濾 —— C1 改隨堂時，只管 C1 的主任看到的跨校生仍要卡（C2 是日到班）
   it('不用到班卡：C1 改隨堂 → 只在 C1 的標原因，跨校、沒報名的不標；名冊與到班卡 API 一致', async () => {
     const c1 = (ctx as unknown as { c1: string }).c1;
-    const setMode = (mode: string) =>
-      q('update campuses set attendance_mode = $2 where id = $1', [c1, mode]);
+    const setMode = (mode: 'per_session' | 'daily_checkin') =>
+      q('update campuses set card_periods = $2 where id = $1', [c1, cardPeriodsOf(mode)]);
     await setMode('per_session');
     try {
       const reasons = async (scope: Scope) => {

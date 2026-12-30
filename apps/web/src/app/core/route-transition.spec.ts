@@ -106,7 +106,7 @@ describe('onRouteViewTransition', () => {
   });
 
   // #2292：開「全部異動」面板只加 #changes —— 換頁 VT 會把面板凍成快照、內容再淡進來
-  it('只改 hash（路徑、query 都一樣）：跳過 transition、不寫方向', () => {
+  it('只改 hash（路徑一樣）：跳過 transition、不寫方向', () => {
     stubReducedMotion(false);
     const from = snap(['admin'], ['sessions']);
     const to = snap(['admin'], ['sessions']);
@@ -116,12 +116,33 @@ describe('onRouteViewTransition', () => {
     expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
   });
 
-  it('同路徑但 query 不同、或路徑不同：照常走換頁（只有 hash 才跳過）', () => {
+  // #3665：儀表板點逾期進帳單頁（?due=overdue），再點底部「帳單」—— 同一頁的新舊畫面疊成雙影
+  it('同路徑、只有 query 不同（多了、少了、換值）：跳過 transition、不寫方向', () => {
     stubReducedMotion(false);
-    expect(samePage(snap(['admin'], ['sessions']), snap(['admin'], ['students']))).toBe(false);
-    const a = { ...snap(['admin'], ['sessions']), queryParams: { week: '1' } };
-    const b = { ...snap(['admin'], ['sessions']), queryParams: { week: '2' } };
-    expect(samePage(a as never, b as never)).toBe(false);
+    const at = (queryParams: object) =>
+      ({ ...snap(['admin'], ['payments']), queryParams }) as unknown as ActivatedRouteSnapshot;
+    for (const [from, to] of [
+      [{ due: 'overdue' }, {}],
+      [{}, { due: 'overdue' }],
+      [{ from: '2026-12-21' }, { from: '2026-12-28' }],
+    ]) {
+      const t = info(at(from), at(to));
+      run(t.info);
+      expect(t.transition.skipTransition).toHaveBeenCalled();
+      expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
+    }
+  });
+
+  it('換另一位學生（/students/1 → /students/2，段數一樣）：照常走換頁', () => {
+    stubReducedMotion(false);
+    const t = info(snap(['admin'], ['students'], ['1']), snap(['admin'], ['students'], ['2']));
+    run(t.info);
+    expect(t.transition.skipTransition).not.toHaveBeenCalled();
+    expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('lateral');
+  });
+
+  it('路徑不同、query 一樣：照常走換頁', () => {
+    stubReducedMotion(false);
     expect(samePage(null, snap(['admin']))).toBe(false);
     const t = info(snap(['admin'], ['sessions']), snap(['admin'], ['students']));
     run(t.info);

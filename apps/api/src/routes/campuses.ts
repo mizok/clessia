@@ -2,7 +2,12 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
-import { attendanceModeLocked } from '../lib/attendance-mode';
+import {
+  attendanceModeLocked,
+  modeNow,
+  parseCardPeriods,
+  wholeCardPeriods,
+} from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { logAudit } from '../utils/audit';
 import { auditDeleteSnapshot, auditFieldDiff } from '../lib/audit-diff';
@@ -148,6 +153,10 @@ function normalizeBusinessHours(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
+/** 分校現在的點名方式（#3493）：欄位記的是哪幾段時間刷卡 */
+const modeOfRow = (row: Record<string, unknown>) =>
+  modeNow(parseCardPeriods(row['card_periods'] as string));
+
 function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
   return {
     id: row['id'] as string,
@@ -157,7 +166,7 @@ function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
     phone: row['phone'] as string | null,
     businessHours: normalizeBusinessHours(row['business_hours']),
     isActive: row['is_active'] as boolean,
-    attendanceMode: row['attendance_mode'] as 'per_session' | 'daily_checkin',
+    attendanceMode: modeOfRow(row),
     paymentInfo: normalizePaymentInfo(row['payment_info']),
     photoUrl: mediaUrl(supabaseUrl, row['photo_path']),
     createdAt: row['created_at'] as string,
@@ -480,7 +489,7 @@ app.openapi(createCampusRoute, async (c) => {
     if (!hasPermission(permissions, 'manage_org_settings')) {
       return c.json({ error: '沒有權限設定分校的出勤模式', code: 'FORBIDDEN' }, 403);
     }
-    insertData['attendance_mode'] = body.attendanceMode;
+    insertData['card_periods'] = wholeCardPeriods(body.attendanceMode);
   }
   if (body.paymentInfo !== undefined) {
     if (!hasPermission(permissions, 'manage_finance')) {
@@ -516,7 +525,7 @@ app.openapi(createCampusRoute, async (c) => {
         phone: data.phone,
         business_hours: data.business_hours,
         is_active: data.is_active,
-        attendance_mode: data.attendance_mode,
+        attendance_mode: modeOfRow(data),
         payment_info: data.payment_info,
       }),
     },
@@ -610,7 +619,6 @@ app.openapi(updateRoute, async (c) => {
     ) {
       return c.json({ error: '沒有權限修改這個分校的出勤模式', code: 'FORBIDDEN' }, 403);
     }
-    updateData['attendance_mode'] = body.attendanceMode;
   }
 
   // #1073：帳戶資訊跟機構預設（`PATCH /api/org/settings`）同一個門檻 —— 改帳號等於改家長匯款的去向
@@ -630,7 +638,11 @@ app.openapi(updateRoute, async (c) => {
   }
 
   // 真的換了才查：表單每次存都會帶目前的值，只改電話不能被擋
-  if (body.attendanceMode !== undefined && body.attendanceMode !== before['attendance_mode']) {
+  const beforeMode = modeOfRow(before);
+  // 沒換就寫回原本的時間段：改寫成「一直都是」會把以前切換過的時段洗掉
+  if (body.attendanceMode === beforeMode) updateData['card_periods'] = before['card_periods'];
+  if (body.attendanceMode !== undefined && body.attendanceMode !== beforeMode) {
+    updateData['card_periods'] = wholeCardPeriods(body.attendanceMode);
     const lock = await attendanceModeLocked(supabase, orgId, id, getCurrentTaipeiDateString());
     if (lock.error) {
       console.error('[campuses] 點名方式能不能切換讀取失敗：', lock.error.message);
@@ -658,6 +670,9 @@ app.openapi(updateRoute, async (c) => {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
   }
 
+  const { card_periods: periods, ...rest } = updateData;
+  const auditedUpdate =
+    periods === undefined ? rest : { ...rest, attendance_mode: body.attendanceMode };
   logAudit(
     supabase,
     {
@@ -667,7 +682,8 @@ app.openapi(updateRoute, async (c) => {
       resourceId: id,
       resourceName: data.name as string,
       action: 'update',
-      details: auditFieldDiff(before, updateData),
+      // 稽核照舊寫「隨堂／刷卡」，不寫時間段
+      details: auditFieldDiff({ ...before, attendance_mode: beforeMode }, auditedUpdate),
     },
     waitUntilFrom(c),
   );

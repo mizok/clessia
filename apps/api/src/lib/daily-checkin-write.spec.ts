@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { modesWithDaily } from '../test-utils/card-periods';
 
 import { removeDailyCheckin, writeDailyCheckin } from './daily-checkin-write';
 
@@ -87,7 +88,7 @@ const input = (source: 'scan' | 'manual') => ({
   campusId: undefined,
   checkinDate: '2026-12-03',
   campusScope: null,
-  modeOf: () => 'per_session' as const,
+  modes: modesWithDaily(),
   source,
 });
 
@@ -190,7 +191,7 @@ describe('writeDailyCheckin —— 哪幾堂算他有來', () => {
     });
     const out = await writeDailyCheckin(supabase, {
       ...input('manual'),
-      modeOf: () => 'daily_checkin',
+      modes: { ofSession: () => 'daily_checkin' as const },
       sessionIds: over.sessionIds,
     });
     expect(out.error).toBeNull();
@@ -247,7 +248,7 @@ describe('writeDailyCheckin —— 逐堂看分校的點名方式', () => {
     });
     const out = await writeDailyCheckin(supabase, {
       ...input('scan'),
-      modeOf: (campusId) => (campusId === 'c-daily' ? 'daily_checkin' : 'per_session'),
+      modes: modesWithDaily('c-daily'),
     });
     expect(out.error === null && out.eventIds).toEqual(['e-daily']);
     const written = upserts.find((u) => u.table === 'attendance_records')?.rows as Array<{

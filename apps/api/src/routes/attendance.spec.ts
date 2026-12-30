@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 import {
   buildAttendanceSessionListMeta,
   buildAttendanceAuditBatchDetails,
@@ -781,7 +782,7 @@ function createMockSupabase(data: MockSupabaseData) {
       // 出勤模式與到班打卡（#1314 TS3）：這組測試的主題不是它們 —— 機構設成隨堂，
       // 列表就不多查打卡；分校與打卡都是空的
       if (table === 'organizations') {
-        return plainRows([{ attendance_mode: 'per_session' }]);
+        return plainRows([{ card_periods: cardPeriodsOf('per_session') }]);
       }
       if (table === 'campuses' || table === 'daily_checkins') {
         return plainRows([]);
@@ -2144,6 +2145,7 @@ describe('GET /api/attendance/sessions?attendanceTaken', () => {
           },
           or: () => query,
           order: () => query,
+          limit: () => query,
           range: () => query,
           maybeSingle: () => Promise.resolve({ data: null, error: null }),
           insert: () => Promise.resolve({ error: null }),

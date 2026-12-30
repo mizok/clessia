@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import workbenchApp from './workbench';
 import { restBackedSummaryPool } from '../test-utils/rest-backed-summary-pool';
@@ -13,7 +14,7 @@ function createWorkbenchApp(fixture: {
   /** 分校的點名方式（只有分校一層，12-05）。不給 `campuses` 時＝唯一一間分校的值 */
   mode: 'per_session' | 'daily_checkin';
   /** 多校時逐間的點名方式；不給＝一間 `campus-1`，值是 `mode` */
-  campuses?: Array<{ id: string; attendance_mode: 'per_session' | 'daily_checkin' }>;
+  campuses?: Array<{ id: string; card_periods: string }>;
   sessions?: Array<Record<string, unknown>>;
   enrollments?: Array<Record<string, unknown>>;
   checkins?: Array<Record<string, unknown>>;
@@ -55,13 +56,15 @@ function createWorkbenchApp(fixture: {
         range: () => query,
         maybeSingle: () =>
           Promise.resolve({
-            data: table === 'campuses' ? { attendance_mode: fixture.mode } : null,
+            data: table === 'campuses' ? { card_periods: cardPeriodsOf(fixture.mode) } : null,
             error: null,
           }),
         then: (onfulfilled?: ((value: { data: unknown[]; error: null }) => unknown) | null) => {
           const data =
             table === 'campuses'
-              ? (fixture.campuses ?? [{ id: 'campus-1', attendance_mode: fixture.mode }])
+              ? (fixture.campuses ?? [
+                  { id: 'campus-1', card_periods: cardPeriodsOf(fixture.mode) },
+                ])
               : table === 'sessions'
                 ? (fixture.sessions ?? [])
                 : table === 'enrollments'
@@ -438,8 +441,8 @@ describe('GET /api/workbench/today', () => {
       mode: 'per_session',
       sessions: [sessionRow()],
       campuses: [
-        { id: CAMPUS, attendance_mode: 'daily_checkin' },
-        { id: OTHER, attendance_mode: 'per_session' },
+        { id: CAMPUS, card_periods: cardPeriodsOf('daily_checkin') },
+        { id: OTHER, card_periods: cardPeriodsOf('per_session') },
       ],
     });
 
@@ -455,8 +458,8 @@ describe('GET /api/workbench/today', () => {
     const { body } = await today({
       mode: 'daily_checkin',
       campuses: [
-        { id: CAMPUS, attendance_mode: 'per_session' },
-        { id: OTHER, attendance_mode: 'per_session' },
+        { id: CAMPUS, card_periods: cardPeriodsOf('per_session') },
+        { id: OTHER, card_periods: cardPeriodsOf('per_session') },
       ],
     });
 

@@ -233,6 +233,8 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       effectiveFrom: '2026-11-11',
       feeTemplateId: 'm1',
       classId: 'cls-1',
+      // 他在這班試聽的那堂不收（#3489）
+      studentId: 'stu-1',
     });
     expect(c.finalAmount()).toBe(2000);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 2000 元');
@@ -338,6 +340,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       effectiveFrom: '2026-11-12',
       feeTemplateId: 'p1',
       classId: 'cls-1',
+      studentId: 'stu-1',
     });
 
     TestBed.resetTestingModule();
@@ -509,6 +512,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       feeTemplateId: 'm1',
       agreedAmount: 2700,
       classId: 'cls-1',
+      studentId: 'stu-1',
     });
     expect(c.finalAmount()).toBe(1800);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 1800 元');

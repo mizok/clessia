@@ -247,12 +247,12 @@ app.openapi(
 
     const [courses, enrolled, open] = await Promise.all([
       childDb.orgRef('courses').select(COURSE_SELECT).in('id', courseIds),
-      // 規格「排除孩子已報名的課程」：在籍＋待繳費的班所屬的課
+      // 規格「排除孩子已報名的課程」：在籍、待繳費、停權（#3641）的班所屬的課
       childDb
         .from('enrollments', 'student_id')
         .select('classes(course_id)')
         .eq('student_id', body.studentId)
-        .in('status', ['active', 'pending_payment']),
+        .in('status', ['active', 'pending_payment', 'suspended']),
       childDb
         .from('trial_requests', 'student_id')
         .select('id', { count: 'exact', head: true })
