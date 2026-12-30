@@ -56,6 +56,9 @@
         />
       </div>
     </div>
+    @if (roster.summary(); as text) {
+      <p class="session-op-form__hint" role="status" data-testid="makeup-roster">{{ text }}</p>
+    }
     @if (cancelled.teacherId) {
       <label class="flex min-h-11 items-center gap-2 text-base text-zinc-800">
         <input type="checkbox" formControlName="keepTeacher" class="size-4" />
@@ -86,7 +89,7 @@
       form="session-add-makeup-form"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-accent-vivid bg-accent-vivid text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2"
       data-testid="op-submit"
-      [disabled]="form.invalid || isSubmitting()"
+      [disabled]="form.invalid || noRoster() || isSubmitting()"
     >
       {{ isSubmitting() ? '處理中…' : '加開補課' }}
     </button>
