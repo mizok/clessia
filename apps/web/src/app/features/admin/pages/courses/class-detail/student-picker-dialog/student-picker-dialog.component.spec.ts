@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
@@ -8,6 +9,7 @@ import { StudentPickerDialogComponent } from './student-picker-dialog.component'
 import { StudentsService } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
+import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 
 describe('StudentPickerDialogComponent', () => {
@@ -279,6 +281,13 @@ describe('StudentPickerDialogComponent', () => {
       c['confirm']();
       expect(enrollmentsServiceMock.batchCreate).not.toHaveBeenCalled();
       expect(c['confirmError']()).toBe('還沒填：費用方案');
+    });
+
+    it('選到的學生帶去試算（#3489）', () => {
+      pick('student-1', 'student-2');
+      fixture.detectChanges();
+      const fields = fixture.debugElement.query(By.directive(BatchPlanFieldsComponent));
+      expect(fields.componentInstance.studentIds()).toEqual(['student-1', 'student-2']);
     });
 
     it('送出帶方案與生效起（今天），沒有談定金額', () => {

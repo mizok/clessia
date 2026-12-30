@@ -181,9 +181,11 @@ export async function planResume(
           : enrollment.effective_from;
       const to = item.billed_to ?? enrollment.effective_to;
       const billable = (await billableSessions(db, inClass(period.range))).get(enrollment.class_id);
-      const payable = payableSessions(billable?.rows ?? [], terms(from, to), period.range).filter(
-        (s) => s.payable,
-      );
+      const payable = payableSessions(
+        billable?.rows ?? [],
+        { ...terms(from, to), billedAt: item.priced },
+        period.range,
+      ).filter((s) => s.payable);
       const asking = (
         await suspensionMisses(db, orgId, [{ enrollmentId, sessions: payable }])
       ).filter((m) => m.toAsk);
@@ -376,6 +378,8 @@ interface TuitionRow {
   readonly billed_to: string | null;
   /** 開帳時已經因為停權扣掉的堂 */
   readonly deducted: readonly string[] | null;
+  /** 學費算出來的那一刻（ISO）：之後才排的試聽，那堂收過學費（#3489） */
+  readonly priced: string;
   readonly total: number;
   readonly paid: number;
 }
@@ -406,7 +410,7 @@ async function readTuition(db: Queryable, input: ResumeKey): Promise<TuitionRow[
                        where ii.invoice_id = i.id and ii.enrollment_id = $2::uuid and ii.type = 'tuition'))
      select b.id as invoice_id, b.total, b.paid,
             ii.period_month::text as period_month, ii.billing_period_id,
-            ii.suspended_session_ids as deducted,
+            ii.suspended_session_ids as deducted, coalesce(ii.priced_at, b.created_at)::text as priced,
             bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
             (select w.last_day::text from public.enrollment_withdrawal_plans w
               where w.enrollment_id = $2::uuid and w.created_at <= b.created_at

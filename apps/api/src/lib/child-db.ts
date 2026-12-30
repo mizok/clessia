@@ -635,7 +635,7 @@ export function createChildDb(
 
     /**
      * 這些班在 `period` 的「這期的堂」（#3480，續課預估跟期 run 同一套）。classIds 要是呼叫端用
-     * `orgRef('classes')` 撈過的（同機構）；只回課堂日期時間與狀態，不帶學生。沒有 pool 或讀不到回 `error`
+     * `orgRef('classes')` 撈過的（同機構）；裡面帶著試聽學生的 id（#3489），只拿來算金額，不要回給家長。沒有 pool 或讀不到回 `error`
      */
     async periodSessionsOf(
       classIds: readonly string[],
