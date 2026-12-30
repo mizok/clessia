@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import type { UnmadeMoney, UnmadeRow } from '@core/cancelled-unmade.service';
+import type {
+  DecidedPerson,
+  DecidedSession,
+  UnmadeMoney,
+  UnmadeRow,
+} from '@core/cancelled-unmade.service';
 import {
   ALL,
   allPicks,
@@ -14,8 +19,12 @@ import {
   keepRows,
   keepSummary,
   keepToggle,
+  allLockedText,
+  decidedLine,
   memberLines,
   moneySplit,
+  reviseRows,
+  reviseSummary,
   nextEmptyGroup,
   overwriteText,
   parseAmount,
@@ -446,5 +455,119 @@ describe('memberLines（#3572 第 2 項）', () => {
       }),
     ).toEqual(['這期 12 堂：上過 6、請假 1、缺席 0', '停課沒補 2 堂（1/20、1/22）；還沒上 5 堂']);
     expect(memberLines({ summary: base, unavailable: null })[1]).toBe('還沒上 5 堂');
+  });
+});
+
+describe('decidedLine（v19-01b）', () => {
+  const p = (x: Partial<DecidedPerson>): DecidedPerson => ({
+    enrollmentId: 'e',
+    studentId: 's',
+    studentName: '某',
+    choice: 'keep',
+    reason: '家長同意看錄影',
+    decidedBy: '林主任',
+    decidedOn: '2026-12-04',
+    invoiceId: null,
+    actionId: null,
+    actionDates: [],
+    locked: null,
+    ...x,
+  });
+  const s = (people: DecidedPerson[]): DecidedSession => ({
+    sessionId: 'x',
+    classId: 'c',
+    className: '國三英文 A 班',
+    sessionDate: '2026-12-02',
+    startTime: '19:00',
+    people,
+  });
+  it('退、不退各寫幾位；同一種選法原因與誰都一樣才寫括號', () => {
+    expect(
+      decidedLine(
+        s([
+          p({ choice: 'refund', reason: '按比例退', decidedBy: '陳會計', decidedOn: '2026-12-05' }),
+          p({ choice: 'refund', reason: '全額退', decidedBy: '陳會計', decidedOn: '2026-12-05' }),
+          p({}),
+        ]),
+      ),
+    ).toBe('退 2 位、不退 1 位（家長同意看錄影，林主任 12/4 選的）');
+  });
+  it('沒有選的人的名字時只寫日期', () => {
+    expect(decidedLine(s([p({ decidedBy: null })]))).toBe('不退 1 位（家長同意看錄影，12/4 選的）');
+  });
+});
+
+describe('改選每位寫什麼（討論席 12-30）', () => {
+  const p = (x: Partial<DecidedPerson>): DecidedPerson => ({
+    enrollmentId: 'e',
+    studentId: 's',
+    studentName: '某',
+    choice: 'refund',
+    reason: '颱風停課',
+    decidedBy: '陳會計',
+    decidedOn: '2026-12-05',
+    invoiceId: 'i1',
+    actionId: 'a1',
+    amount: 500,
+    actionDates: ['2026-12-02'],
+    locked: null,
+    ...x,
+  });
+  const s = (people: DecidedPerson[]): DecidedSession => ({
+    sessionId: 'x',
+    classId: 'c',
+    className: '國三英文 A 班',
+    sessionDate: '2026-12-02',
+    startTime: '19:00',
+    people,
+  });
+  it('待退比加回的多：寫會變成 K 元，不寫還要繳；不在待退清單就不寫待退', () => {
+    const [r] = reviseRows(s([p({})]), new Map([['i1', 800]]));
+    expect(r!.lines).toEqual([
+      '退錢：只改了帳單，還沒退錢給家長。撤回後帳單加回 500 元',
+      '待退清單上他的 800 元會變成 300 元',
+      '陳會計 12/5 選的',
+    ]);
+    expect(r!.payMore).toBeNull();
+    expect(reviseRows(s([p({})]), new Map())[0]!.owedChanges).toBe(false);
+  });
+  it('待退剛好等於加回：消失、不用再繳', () => {
+    const [r] = reviseRows(s([p({})]), new Map([['i1', 500]]));
+    expect(r!.lines[1]).toBe('會從待退清單消失（現在 500 元）');
+    expect(r!.payMore).toBeNull();
+    expect(reviseSummary([r!])).toBe('撤回 1 位，1 位的待退會變少或消失');
+  });
+  it('兩位都要再繳：後果寫加總', () => {
+    const rows = reviseRows(
+      s([
+        p({ invoiceId: 'i1', amount: 700 }),
+        p({ enrollmentId: 'e2', invoiceId: 'i2', amount: 300 }),
+      ]),
+      new Map([
+        ['i1', 300],
+        ['i2', 200],
+      ]),
+    );
+    expect(rows.map((r) => r.payMore)).toEqual([400, 100]);
+    expect(reviseSummary(rows)).toBe('撤回 2 位，其中 2 位家長要再繳 500 元');
+  });
+  it('鎖住的退錢：只寫退錢與誰哪天選的，不寫還沒退錢、撤回後、待退，也不算要再繳', () => {
+    const [r] = reviseRows(
+      s([p({ amount: 900, locked: '之後還有別的退費，只能先撤回最近那筆' })]),
+      new Map([['i1', 300]]),
+    );
+    expect(r!.lines).toEqual(['退錢', '陳會計 12/5 選的']);
+    expect(r!.payMore).toBeNull();
+    expect(r!.owedChanges).toBe(false);
+    expect(r!.lock).toBe('之後還有別的退費，只能先撤回最近那筆');
+  });
+  it('不退的寫原因；整堂都不能改：原因一樣寫出來、不一樣請看名字下面', () => {
+    const keep = reviseRows(s([p({ choice: 'keep', reason: '家長同意看錄影' })]), new Map());
+    expect(keep[0]!.lines[0]).toBe('不退：家長同意看錄影');
+    expect(allLockedText(keep)).toBeNull();
+    const a = reviseRows(s([p({ locked: '甲' }), p({ locked: '甲' })]), new Map());
+    expect(allLockedText(a)).toBe('這堂都不能改：甲');
+    const b = reviseRows(s([p({ locked: '甲' }), p({ locked: '乙' })]), new Map());
+    expect(allLockedText(b)).toBe('這堂都不能改，原因寫在每位名字下面');
   });
 });

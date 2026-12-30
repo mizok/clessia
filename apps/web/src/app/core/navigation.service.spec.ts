@@ -4,7 +4,9 @@ import { signal } from '@angular/core';
 import { AuthService, type UserRole } from './auth.service';
 import { SetupProgressService } from './setup-progress.service';
 import { NavigationService } from './navigation.service';
-import { RoutesCatalog } from './smart-enums/routes-catalog';
+import { NavigationGroup } from './smart-enums/navigation-group';
+import { RouteObj, RoutesCatalog } from './smart-enums/routes-catalog';
+import { UserType } from './smart-enums/user-type';
 
 /**
  * 選單過濾的第二個維度：角色之外還有細部權限。
@@ -54,11 +56,39 @@ describe('NavigationService —— 細部權限過濾', () => {
   it.each(permissioned.map((r) => [r.label, r.permission!] as const))(
     '有 %s 需要的 %s 權限就看得到',
     (label, permission) => {
-      const nav = setup([permission]);
+      // 要好幾個權限的項目任一個就看得到：給第一個就夠
+      const nav = setup([[permission].flat()[0]!]);
 
       expect(nav.navItems().map((i) => i.label)).toContain(label);
     },
   );
+
+  /** #3472：停課頁課程或財務任一個就看得到；正式的那項還沒打開，借一個暫時的項目測 */
+  describe('一項要好幾個權限（任一個就看得到）', () => {
+    const temp = new RouteObj(
+      'temp-any',
+      '/admin/temp-any',
+      '暫時的兩種權限項目',
+      UserType.ADMIN,
+      'pi-list',
+      true,
+      NavigationGroup.ADMIN_ACADEMICS,
+      ['manage_courses', 'manage_finance'],
+    );
+    beforeEach(() => RoutesCatalog.values.push(temp));
+    afterEach(() => RoutesCatalog.values.splice(RoutesCatalog.values.indexOf(temp), 1));
+    const labels = (perms: string[]) =>
+      setup(perms)
+        .navItems()
+        .map((i) => i.label);
+
+    it.each([['manage_courses'], ['manage_finance']])('只有 %s 就看得到', (p) => {
+      expect(labels([p])).toContain(temp.label);
+    });
+    it('兩個都沒有看不到', () => {
+      expect(labels(['manage_staff'])).not.toContain(temp.label);
+    });
+  });
 
   it('沒有 permission 欄位的項目不受影響 —— 零權限也看得到', () => {
     const nav = setup([]);
