@@ -104,6 +104,7 @@ const PAID_INVOICE = {
 function fakeChildDb(pageInvoices: unknown[], allInvoices: unknown[]) {
   return {
     orgPaymentInfo: async () => ({ paymentInfo: null, error: null }),
+    withdrawSettling: async () => ({ rows: new Map(), error: null }),
     // #1314 PP1：本學期查 billing_periods —— 這組測試不看它，回沒有學期
     orgRef: () => ({ select: () => chainable(() => ({ data: [], error: null })) }),
     from: () => ({
