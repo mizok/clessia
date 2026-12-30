@@ -150,6 +150,11 @@ import {
           {{ text }}
         </p>
       }
+      @if (result().preview?.trialCount) {
+        <p class="m-0 text-md text-zinc-700" data-testid="batch-plan-trial">
+          有試聽過這班的人，試聽那堂不收，實際金額會比較少，以帳單為準。
+        </p>
+      }
       @if (prorationSource(); as source) {
         <p class="m-0 text-zinc-600" data-testid="proration-source">
           <app-setting-source [value]="source" setting="finance" />
@@ -188,6 +193,8 @@ export class BatchPlanFieldsComponent {
   readonly count = input(1);
   /** 報進哪一班：按堂折算（#2961）照這班課表試算；還沒選班就按天 */
   readonly classId = input<string | null>(null);
+  /** 選到的人：有人試聽過這班就提醒金額會不一樣（#3489） */
+  readonly studentIds = input<readonly string[]>([]);
   /** 只報一位（新增家長時順便報名）：不說「這批」 */
   readonly single = input(false);
   readonly idPrefix = input('batch-plan');
@@ -244,11 +251,13 @@ export class BatchPlanFieldsComponent {
     const classId = this.classId();
     if (!billingMode || billingMode === 'session_pack') return null;
     if (!feeTemplateId || !effectiveFrom || !classId) return null;
+    const studentIds = this.studentIds();
     return {
       billingMode,
       feeTemplateId,
       effectiveFrom,
       classId,
+      ...(studentIds.length > 0 ? { studentIds } : {}),
       ...(this.free() ? { agreedAmount: 0 } : {}),
     };
   });

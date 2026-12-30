@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import attendanceRoute from './attendance';
 import { annotateArrivals, checkinCoversSession } from '../lib/session-arrivals';
@@ -188,7 +189,7 @@ async function call(
 function happy(over: Partial<Rows> = {}): Rows {
   return {
     organizations: [{ attendance_responsible: 'teacher' }],
-    campuses: [{ id: A, attendance_mode: 'daily_checkin' }],
+    campuses: [{ id: A, card_periods: cardPeriodsOf('daily_checkin') }],
     staff: [{ id: ME }],
     sessions: [{ teacher_id: ME, schedules: { teacher_id: ME } }],
     events: [{ id: EVENT, event_date: TODAY, campus_id: A, sessions: [{ class_id: CLASS }] }],
@@ -345,7 +346,9 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
   });
 
   it('分校是隨堂點名 → 409 NOT_DAILY_CHECKIN（記到班不會變成出席，老師會以為記了）', async () => {
-    const r = await checkIn(happy({ campuses: [{ id: A, attendance_mode: 'per_session' }] }));
+    const r = await checkIn(
+      happy({ campuses: [{ id: A, card_periods: cardPeriodsOf('per_session') }] }),
+    );
     expect(r.status).toBe(409);
     expect(r.json?.code).toBe('NOT_DAILY_CHECKIN');
     expect(r.writes).toHaveLength(0);
@@ -626,23 +629,29 @@ describe('GET /roster/{eventId} —— 分校範圍與到班時間', () => {
 
 // 「到了幾位」怎麼數（在籍、紀錄出席、去重）在 lib/session-summary.spec.ts 與契約 953；這裡只管模式
 describe('annotateArrivals —— 課堂列表的模式與到班數', () => {
-  const session = (campusId: string | null) => ({ campusId, arrivedCount: 3 });
+  const session = (campusId: string | null) => ({
+    campusId,
+    eventDate: '2026-12-01',
+    endTime: '20:00',
+    arrivedCount: 3,
+  });
 
   it('日到班：到班數＝紀錄出席的人數；隨堂：null；回應不帶 arrivedCount', async () => {
     const db = fakeDb({
       campuses: [
-        { id: A, attendance_mode: 'daily_checkin' },
-        { id: B, attendance_mode: 'per_session' },
+        { id: A, card_periods: cardPeriodsOf('daily_checkin') },
+        { id: B, card_periods: cardPeriodsOf('per_session') },
       ],
     });
     const r = await annotateArrivals(db as never, ORG, [session(A), session(B)]);
     expect(r.error).toBeNull();
-    expect(r.data?.[0]).toEqual({
+    expect(r.data?.[0]).toMatchObject({
       campusId: A,
       attendanceMode: 'daily_checkin',
       checkedInCount: 3,
     });
-    expect(r.data?.[1]).toEqual({
+    expect(r.data?.[0]).not.toHaveProperty('arrivedCount');
+    expect(r.data?.[1]).toMatchObject({
       campusId: B,
       attendanceMode: 'per_session',
       checkedInCount: null,
@@ -679,7 +688,7 @@ describe('讀寫失敗不能看起來正常', () => {
       method: 'GET',
       path: `/roster/${EVENT}`,
       roles: ['admin'],
-      failingSingle: ['campuses'],
+      failing: ['campuses'],
     });
     expect(r.status).toBe(500);
   });
@@ -863,7 +872,7 @@ describe('DELETE /roster/{eventId}/check-in/{studentId} —— 復原「他到�
   it('分校是隨堂點名 → 409 NOT_DAILY_CHECKIN', async () => {
     const r = await undo(
       happy({
-        campuses: [{ id: A, attendance_mode: 'per_session' }],
+        campuses: [{ id: A, card_periods: cardPeriodsOf('per_session') }],
         daily_checkins: [mine()],
       }),
     );

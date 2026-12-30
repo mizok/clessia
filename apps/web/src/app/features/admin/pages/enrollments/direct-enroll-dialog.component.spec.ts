@@ -460,6 +460,8 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         effectiveTo: '2027-06-30',
         // 按堂折算（#2961）照這班的課表試算
         classId: 'class-1',
+        // 他在這班試聽的那堂不收（#3489）
+        studentId: 'stu-1',
         feeTemplateId: 'ft-m',
       });
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
@@ -605,6 +607,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         effectiveFrom: '2027-03-15',
         effectiveTo: null,
         classId: 'class-1',
+        studentId: 'stu-1',
         feeTemplateId: 'ft-p',
       });
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(

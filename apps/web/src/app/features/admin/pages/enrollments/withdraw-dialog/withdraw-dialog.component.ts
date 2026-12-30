@@ -43,7 +43,11 @@ const messageOf = (err: unknown): string | null =>
 export class WithdrawDialogComponent {
   protected readonly ref = inject<DynamicDialogRef<WithdrawDialogComponent>>(DynamicDialogRef);
   private readonly service = inject(EnrollmentsService);
-  protected readonly target = inject(DynamicDialogConfig).data.enrollment as WithdrawTarget;
+  private readonly data = inject(DynamicDialogConfig).data as {
+    readonly enrollment: WithdrawTarget;
+    readonly reason?: string;
+  };
+  protected readonly target = this.data.enrollment;
 
   protected readonly form = viewChild(WithdrawalFormComponent);
   protected readonly subject = `${this.target.studentName}・${this.target.className}`;
@@ -53,7 +57,7 @@ export class WithdrawDialogComponent {
   protected readonly finishToday = signal<boolean | undefined>(undefined);
   /** 一堂都不上（#3539）：能不能選、預設選不選都照伺服器回的 */
   protected readonly noClass = signal(false);
-  protected readonly reason = signal('');
+  protected readonly reason = signal(this.data.reason ?? '');
   /** 試算中：金額還是上一個日期的，先不能送 */
   protected readonly asking = signal(true);
   protected readonly saving = signal(false);

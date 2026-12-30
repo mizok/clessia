@@ -1,3 +1,4 @@
+import { loadAttendanceModes } from '../lib/attendance-mode';
 import { loadMakeupHolders, MAKEUP_COVERED_DETAIL } from '../lib/makeup-uncancel';
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
 import { completeTakenSessions } from '../lib/session-completion';
@@ -51,7 +52,6 @@ import {
   type RosterSideEffects,
   lockForMakeupInTx,
   MakeupError,
-  type CreatedMakeup,
   type CreateMakeupInput,
   type MakeupErrorCode,
 } from '../lib/makeup-session';
@@ -685,7 +685,7 @@ export function sessionListSelect(requireEvent: boolean): string {
       id, session_date, start_time, end_time, status, assignment_status,
       class_id, teacher_id, event_id, class_end_run_id, attendee_ids,
       classes!inner (
-        name,
+        name, campus_id,
         courses!inner ( id, name ),
         campuses!inner ( id, name )
       ),
@@ -1086,6 +1086,12 @@ app.openapi(listSessionsRoute, async (c) => {
     return applyAttendanceTakenFilter(query, attendanceTaken);
   };
 
+  // 兩個 DB 濾不掉的推導條件：「上完了沒」（`endedOnly`），與「沒點名」只算隨堂點名的課
+  // （看這堂的下課時刻，#3493）—— 刷卡的課沒有點名這個動作。有任一個就撈候選、應用層過濾再切頁
+  const untakenOnly = attendanceTaken === false;
+  const derived = endedOnly || untakenOnly;
+  const modesPromise = loadAttendanceModes(supabase, orgId, effectiveCampusFilter ?? undefined);
+
   // Pagination
   const resolvedPage = page ?? 1;
   const resolvedPageSize = pageSize ?? 50;
@@ -1093,17 +1099,16 @@ app.openapi(listSessionsRoute, async (c) => {
 
   let mainQuery = filteredSessions({ count: 'exact' });
   if (statusList.length > 0) mainQuery = mainQuery.in('status', statusList);
-  // `endedOnly` 是推導條件（「上完了沒」DB 濾不掉），跟 attendance.ts 同一個
-  // 形狀：不走 DB `.range()`，改撈候選集合、應用層過濾、`sliceDerivedPage` 切頁。
-  mainQuery = endedOnly
+  // 跟 attendance.ts 同一個形狀：不走 DB `.range()`，改撈候選集合、應用層過濾、`sliceDerivedPage` 切頁
+  mainQuery = derived
     ? mainQuery.limit(SESSIONS_ENDED_ONLY_CANDIDATE_LIMIT)
     : mainQuery.range(offset, offset + resolvedPageSize - 1);
 
   // 被狀態篩選藏起來的停課數（#640 → #950 從前端第 4 段請求搬進 meta）。
-  // 狀態沒指定時停課本來就看得到，不發這支。`endedOnly` 時撈候選列套同一個推導。
+  // 狀態沒指定時停課本來就看得到，不發這支。有推導條件時撈候選列套同一個推導。
   const hidesCancelled = statusList.length > 0 && !statusList.includes('cancelled');
   const cancelledQuery = hidesCancelled
-    ? endedOnly
+    ? derived
       ? filteredSessions({ count: 'exact' })
           .in('status', ['cancelled'])
           .is('class_end_run_id', null)
@@ -1130,7 +1135,7 @@ app.openapi(listSessionsRoute, async (c) => {
     monthUnassignedQuery = monthUnassignedQuery.in('classes.campus_id', effectiveCampusIds);
   }
 
-  // 今日未點名＝今天、沒點名、**已經上完**（R5-3）—— 跟儀表板未點名卡（#2736）與 `endedOnly`
+  // 今日未點名＝今天、隨堂點名的課、沒點名、**已經上完**（R5-3）—— 跟儀表板未點名卡（#2736）與 `endedOnly`
   // 同一支 `hasSessionEndedByNow()`。「上完了沒」DB 濾不掉，撈今天的列回來數（一個分校一天幾十堂）
   const today = getCurrentTaipeiDateString();
   let todayPendingQuery = supabase
@@ -1152,26 +1157,40 @@ app.openapi(listSessionsRoute, async (c) => {
     { count: monthUnassignedCount },
     { data: todayPendingRows },
     cancelledResult,
+    { modes, error: modeError },
   ] = await Promise.all([
     mainQuery,
     monthUnassignedQuery,
     todayPendingQuery,
     cancelledQuery ?? Promise.resolve(null),
+    modesPromise,
   ]);
   if (error) {
     return c.json({ error: error.message, code: 'DB_ERROR' }, 500);
   }
+  if (modeError) {
+    return c.json({ error: '讀取出勤模式失敗', code: 'DB_ERROR' }, 500);
+  }
+  const hasEnded = (row: Record<string, unknown>) =>
+    hasSessionEndedByNow({
+      date: row['session_date'] as string,
+      startTime: toHHmm(row['start_time'] as string | null) ?? '',
+      endTime: toHHmm(row['end_time'] as string | null) ?? '',
+    });
+  const isPerSession = (row: Record<string, unknown>) =>
+    modes.ofSession((row['classes'] as { campus_id?: string } | null)?.campus_id, {
+      date: row['session_date'] as string,
+      endTime: (row['end_time'] as string | null) ?? null,
+    }) === 'per_session';
+  const matchesDerived = (row: Record<string, unknown>) =>
+    (!endedOnly || hasEnded(row)) && (!untakenOnly || isPerSession(row));
 
   // 算不出來就給 0 —— 一個猜的數字比沒有數字糟（沿用前端原本的處理）
   const hiddenCancelledCount = !cancelledResult
     ? 0
-    : endedOnly
-      ? ((cancelledResult.data ?? []) as unknown as Record<string, unknown>[]).filter((row) =>
-          hasSessionEndedByNow({
-            date: row['session_date'] as string,
-            startTime: toHHmm(row['start_time'] as string | null) ?? '',
-            endTime: toHHmm(row['end_time'] as string | null) ?? '',
-          }),
+    : derived
+      ? ((cancelledResult.data ?? []) as unknown as Record<string, unknown>[]).filter(
+          matchesDerived,
         ).length
       : (cancelledResult.count ?? 0);
 
@@ -1288,25 +1307,14 @@ app.openapi(listSessionsRoute, async (c) => {
     monthUnassignedCount: monthUnassignedCount ?? 0,
     todayPendingAttendanceCount: (
       (todayPendingRows ?? []) as unknown as Record<string, unknown>[]
-    ).filter((row) =>
-      hasSessionEndedByNow({
-        date: row['session_date'] as string,
-        startTime: toHHmm(row['start_time'] as string | null),
-        endTime: toHHmm(row['end_time'] as string | null),
-      }),
-    ).length,
+    ).filter((row) => hasEnded(row) && isPerSession(row)).length,
     hiddenCancelledCount,
   };
 
-  if (endedOnly) {
-    const ended = mappedRows.filter((session) =>
-      hasSessionEndedByNow({
-        date: session.sessionDate,
-        startTime: session.startTime,
-        endTime: session.endTime,
-      }),
-    );
-    const { rows: pageRows, total } = sliceDerivedPage(ended, resolvedPage, resolvedPageSize);
+  if (derived) {
+    // `mappedRows` 跟 `rows` 同一個順序
+    const matched = mappedRows.filter((_, i) => matchesDerived(rows[i]!));
+    const { rows: pageRows, total } = sliceDerivedPage(matched, resolvedPage, resolvedPageSize);
 
     return c.json(
       {
@@ -1469,27 +1477,6 @@ class MakeupRejected extends Error {
   }
 }
 
-/** 排到補課的人，之前記的「不退」拿掉了：commit 之後各記一筆 */
-function auditClearedKeeps(
-  c: Context<AppEnv>,
-  made: Pick<CreatedMakeup, 'sessionId' | 'clearedKeeps'>,
-): void {
-  for (const keep of made.clearedKeeps) {
-    logAudit(
-      c.get('supabase'),
-      {
-        orgId: c.get('orgId'),
-        userId: c.get('userId'),
-        resourceType: 'enrollment',
-        resourceId: keep.enrollmentId,
-        action: 'cancelled_unmade_keep_undo',
-        details: { sessionIds: [keep.sessionId], makeupSessionId: made.sessionId },
-      },
-      waitUntilFrom(c),
-    );
-  }
-}
-
 /** 單堂加補課（#3471）：課、連結、名單、流水同一筆交易，不成立就什麼都不寫。分校與老師存不存在由路由先驗 */
 async function createMakeup(
   c: Context<AppEnv>,
@@ -1527,7 +1514,6 @@ async function createMakeup(
       }
       return out;
     });
-    auditClearedKeeps(c, made);
     return { sessionId: made.sessionId };
   } catch (err) {
     if (err instanceof MakeupError) {
@@ -2369,7 +2355,6 @@ app.openapi(setSessionMakeupRoute, async (c) => {
         actorName,
       }),
     );
-    auditClearedKeeps(c, made);
   } catch (err) {
     if (err instanceof MakeupError) {
       return c.json({ error: err.message, code: err.code }, MAKEUP_STATUS[err.code] ?? 409);
@@ -2739,6 +2724,7 @@ app.openapi(
     const userId = c.get('userId');
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '名單沒有存成功', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const actorName = await loadDisplayName(supabase, orgId, userId);
     let made: Awaited<ReturnType<typeof replaceAttendeesInTx>>;
     try {
       const scope = await sessionWriteScope(c, id);
@@ -2747,7 +2733,7 @@ app.openapi(
         return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
       }
       made = await withTx(pool, (db) =>
-        replaceAttendeesInTx(db, { orgId, sessionId: id, attendeeIds, userId }),
+        replaceAttendeesInTx(db, { orgId, sessionId: id, attendeeIds, userId, actorName }),
       );
     } catch (err) {
       if (err instanceof MakeupError) {
@@ -2756,7 +2742,6 @@ app.openapi(
       console.error('[sessions/attendees write]', err);
       return c.json({ error: '名單沒有存成功', code: 'DB_ERROR' }, 500);
     }
-    auditClearedKeeps(c, made);
     if (made.added.length + made.removed.length > 0) {
       logAudit(
         supabase,

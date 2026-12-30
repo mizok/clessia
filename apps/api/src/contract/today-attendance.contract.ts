@@ -31,7 +31,10 @@ const DATE = '2026-06-01';
 
 interface Seeded {
   orgId: string;
+  campus: string;
+  course: string;
   todayClass: string;
+  otherClass: string;
   eventId: string;
   leaverId: string;
 }
@@ -126,7 +129,7 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
         [orgId, studentId, DATE, adminId],
       );
     }
-    return { orgId, todayClass, eventId, leaverId };
+    return { orgId, campus, course, todayClass, otherClass, eventId, leaverId };
   }
 
   const load = (s: Seeded) =>
@@ -190,6 +193,67 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
     expect(res.arrived).toHaveLength(1100);
     expect(res.onLeave.map((l) => l.studentId)).toEqual([big.leaverId]);
   });
+
+  it('當天切換過的分校：只收刷卡的課——隨堂那堂的在籍、試聽、出席都不算（#3493）', async () => {
+    const s = await seed(2, 2, 1);
+    const since = (time: string) =>
+      q('update campuses set card_periods = $2 where id = $1', [
+        s.campus,
+        `{("${DATE} ${time}+08",)}`,
+      ]);
+    // 第二堂 18:00–19:00：沒課的人與生0001 都在籍，沒有人到
+    const event = await one(
+      `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       values ($1, 'session', '晚上那堂', $2, '18:00', '19:00', $3) returning id`,
+      [s.orgId, DATE, s.campus],
+    );
+    await q(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+       values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned', $4)`,
+      [s.orgId, s.otherClass, DATE, event],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, effective_from)
+       select $1, $2, id, 'active', '2026-01-01' from students where org_id = $1 and name = '生0001'`,
+      [s.orgId, s.otherClass],
+    );
+    // 下午那堂的試聽生
+    const guest = await one(
+      "insert into students (org_id, name, grade) values ($1, '試聽的人', 'J1') returning id",
+      [s.orgId],
+    );
+    const trial = await one(
+      `insert into trial_requests (org_id, student_id, course_id, class_id, status, requested_by)
+       values ($1, $2, $3, $4, 'scheduled', $5) returning id`,
+      [s.orgId, guest, s.course, s.todayClass, adminId],
+    );
+    await q(
+      `insert into trial_sessions (trial_request_id, session_id)
+       select $1, id from sessions where event_id = $2`,
+      [trial, s.eventId],
+    );
+    const names = async () => {
+      const res = await load(s);
+      const nameOf = new Map(res.expected.map((e) => [e.studentId, e.studentName]));
+      return {
+        expected: res.expected.map((e) => e.studentName).sort(),
+        arrived: res.arrived.map((r) => nameOf.get(r.studentId)),
+      };
+    };
+    try {
+      await since('16:59');
+      expect(await names()).toEqual({
+        expected: ['沒課的人', '生0001', '生0002', '試聽的人'].sort(),
+        arrived: ['生0001'],
+      });
+      // 剛好在切換那刻下課＝照切換前
+      await since('17:00');
+      expect(await names()).toEqual({ expected: ['沒課的人', '生0001'].sort(), arrived: [] });
+    } finally {
+      await q('delete from trial_requests where org_id = $1', [s.orgId]);
+    }
+  });
+
   // 一人一校一天一筆（12-06）：同一天三張卡 —— 別校最早（不算）、不限分校 09:00、本校 10:00。
   // 只算蓋得到這堂的卡、一人一列、取最早那張（NULL 09:00）。
   // id 刻意讓「最早那張」排最小：SQL 若改依 id 倒序就會挑到 10:00 那張（審核席 C3）；

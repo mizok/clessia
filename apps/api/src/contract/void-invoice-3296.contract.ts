@@ -162,7 +162,7 @@ run('作廢帳單（#898、#3296）', () => {
       ctx.orgId,
     ]);
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     fx.course = await one(
@@ -278,6 +278,7 @@ run('作廢帳單（#898、#3296）', () => {
     expect(await preview(first)).toEqual({
       pending: [{ id: e, className: 'math', studentName: '小明' }],
       removalBlocked: null,
+      withdrawFirst: null,
       remaining: null,
       remainingIfTodayCancelled: null,
       lastClassWithCard: false,
@@ -500,6 +501,13 @@ run('作廢帳單（#898、#3296）', () => {
     ]);
     await mark(fx.math, past, 'present');
     expect((await preview(id)).removalBlocked).toContain('上過課');
+    // 要先辦退班的是上過課的那班，不是排第一的 art（#3488）
+    expect((await preview(id)).withdrawFirst).toEqual({
+      id: math,
+      className: 'math',
+      studentName: '小明',
+      reason: 'attended',
+    });
     expect(await voidIt(id, { kind: 'remove' })).toMatchObject({
       status: 409,
       code: 'REMOVAL_BLOCKED',
@@ -507,6 +515,52 @@ run('作廢帳單（#898、#3296）', () => {
     // art 排在 math 前面先移除，之後 math 被擋 → 要一起退回
     expect(await statusOf('enrollments', art)).toBe('pending_payment');
     expect(await invoiceOf(id)).toEqual({ voided: false, total: 4200 });
+  });
+
+  it('收過又全退的：先辦退班；家長回報還沒對帳的先對帳，不給退班；只上過試聽的照舊移除（#3488）', async () => {
+    const math = await enroll(fx.math);
+    const id = await bill([['tuition', 3000, math]]);
+    const session = await mark(fx.math, past, 'present');
+    const trial = await one(
+      `insert into trial_requests (org_id, student_id, course_id, class_id, status, requested_by)
+       values ($1, $2, $3, $4, 'completed', $5)`,
+      [ctx.orgId, fx.student, fx.course, fx.math, ctx.userId],
+    );
+    await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+      trial,
+      session,
+    ]);
+    expect(await preview(id)).toMatchObject({ removalBlocked: null, withdrawFirst: null });
+
+    await pay(id, 500);
+    await pay(id, 500, 'refund');
+    expect((await preview(id)).withdrawFirst).toMatchObject({ id: math, reason: 'paid' });
+
+    await q('delete from trial_requests where id = $1', [trial]);
+    await q('delete from payment_records where invoice_id = $1', [id]);
+    await q(
+      `insert into payment_reports (org_id, invoice_id, student_id, last5) values ($1, $2, $3, '12345')`,
+      [ctx.orgId, id, fx.student],
+    );
+    const reported = await preview(id);
+    expect(reported.withdrawFirst).toBeNull();
+    expect(reported.removalBlocked).toContain('家長回報已轉帳');
+  });
+
+  it('收過又全退、家長又回報轉帳還沒對帳：先對帳，不給退班；對完帳才改辦退班（#3488）', async () => {
+    const math = await enroll(fx.math);
+    const id = await bill([['tuition', 3000, math]]);
+    await pay(id, 500);
+    await pay(id, 500, 'refund');
+    const report = await one(
+      `insert into payment_reports (org_id, invoice_id, student_id, last5) values ($1, $2, $3, '12345')`,
+      [ctx.orgId, id, fx.student],
+    );
+    const waiting = await preview(id);
+    expect(waiting.withdrawFirst).toBeNull();
+    expect(waiting.removalBlocked).toContain('家長回報已轉帳');
+    await q('delete from payment_reports where id = $1', [report]);
+    expect((await preview(id)).withdrawFirst).toMatchObject({ id: math, reason: 'paid' });
   });
 
   /** 別人的交易先做 `sql` 但還沒寫完，這時按作廢；要等對方寫完再判斷 */

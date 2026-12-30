@@ -1,16 +1,6 @@
-import {
-  Component,
-  afterNextRender,
-  computed,
-  inject,
-  signal,
-  viewChild,
-  ElementRef,
-} from '@angular/core';
+import { Component, computed, inject, signal, viewChild, ElementRef } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DecimalPipe, formatDate } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { TextareaModule } from 'primeng/textarea';
 
 import { ButtonModule } from 'primeng/button';
 import { MessageService } from 'primeng/api';
@@ -19,7 +9,6 @@ import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.com
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService } from '@core/auth.service';
-import { ContactLogsService, type ContactChannel } from '@core/contact-logs.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
 import {
@@ -29,14 +18,13 @@ import {
   InvoicesService,
   PAYMENT_METHOD_LABELS,
   type Invoice,
-  type InvoiceParentContact,
-  type InvoicePaymentInfo,
 } from '@core/invoices.service';
-import { RouterLink } from '@angular/router';
-import { TooltipModule } from 'primeng/tooltip';
-import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { shortDate } from '@shared/utils/schedule-effective.util';
-import { contactMessage, contactSubject, mailtoHref, smsHref, telHref } from '../contact-links';
+import {
+  ContactParentDialogComponent,
+  type ContactParentDialogData,
+  type ContactParentDialogResult,
+} from '../contact-parent-dialog/contact-parent-dialog.component';
 
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 
@@ -45,10 +33,13 @@ import {
   RefundDialogComponent,
   type RefundDialogResult,
 } from '../refund-dialog/refund-dialog.component';
+import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
+import type { WithdrawTarget } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
 import {
   daysOverdue,
   isOverdue,
+  lastContactText,
   outstanding,
   overRefunded,
   receiptNoOf,
@@ -77,8 +68,7 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
  * **作廢是頁內 inline 面板不是第三層 dialog**：為它開一個疊在 dialog 上的 dialog 不划算，
  * 而且 modal 疊 modal 的焦點管理是額外的坑。
  *
- * **催繳紀錄拿掉了（#1625）**：只記「有沒有用某種軟體催過」沒有意義，改成這裡直接聯絡家長 ——
- * 撥號、簡訊、email 都預先帶好內文。家長個資只在單張 GET 回（授權跟著帳單走），列表不帶。
+ * **聯絡家長在小視窗**（#3596，`contact-parent-dialog`）：這裡只寫上次什麼時候聯絡、放一顆鈕。
  *
  * 明細目前**唯讀** —— `POST/DELETE /{id}/items` 端點存在，但這一輪的工單沒有涵蓋
  * 「事後改明細」，沒有需求就不做按鈕。
@@ -95,13 +85,9 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     RtRowDirective,
     StatusDotComponent,
     DecimalPipe,
-    FormsModule,
-    TextareaModule,
     ButtonModule,
     InlineNoticeComponent,
     ParentReportBlockComponent,
-    RouterLink,
-    TooltipModule,
     PopupMenuComponent,
   ],
   templateUrl: './invoice-detail-dialog.component.html',
@@ -187,23 +173,12 @@ export class InvoiceDetailDialogComponent {
    */
   protected readonly mealSheet = signal<MealSheet | 'loading' | 'failed' | null>(null);
 
-  // ── 聯絡家長（#1625）──────────────────────────────────────────────
-  // 列表帶進來的帳單沒有家長個資，開啟時打一次單張 GET
-  protected readonly parents = signal<InvoiceParentContact[]>([]);
-  private readonly paymentInfo = signal<InvoicePaymentInfo[]>([]);
-  /**
-   * 簡訊內文的匯款那段從哪來（#2991 第 14 列；12-11 重排收成「聯絡家長」旁的小 i）：分校的收款帳戶，沒填沿用機構的。
-   * 只給改得動的人（admin＋manage_finance，門檻同 setting-source 的 payment-info）；i 本身連到分校分頁
-   */
-  protected readonly paymentInfoHint = computed(() =>
-    this.paymentInfo().length > 0
-      ? '簡訊內文的匯款資訊來自分校設定，點這裡改'
-      : '還沒填匯款資訊，簡訊不會帶；點這裡去填',
+  // ── 聯絡家長（#3596）：這裡只留一行，電話與簡訊在小視窗 ─────────────
+  // 收款、退費回來的帳單不帶 lastContactAt，所以開窗時記一份；沒帶（undefined）就不寫，不說「還沒聯絡過」
+  private readonly lastContactAt = signal<string | null | undefined>(this.invoice().lastContactAt);
+  protected readonly lastContact = computed(() =>
+    lastContactText(this.lastContactAt(), this.today()),
   );
-  protected readonly canEditPaymentInfo = computed(
-    () => this.auth.activeRole() === 'admin' && this.auth.hasPermission('manage_finance'),
-  );
-  protected readonly campusesPath = RoutesCatalog.ADMIN_CAMPUSES.absolutePath;
   /** 「9/30」；逾期另由模板接「（逾期 N 天）」 */
   protected readonly dueShort = computed(() => {
     const due = this.invoice().dueDate;
@@ -213,70 +188,6 @@ export class InvoiceDetailDialogComponent {
   protected readonly canRecordPayment = computed(() =>
     ['unpaid', 'partial'].includes(this.invoice().status),
   );
-  protected readonly contactsLoading = signal(true);
-  protected readonly contactsFailed = signal(false);
-
-  /** 行政在簡訊內文框裡改過的字；沒改（null）就用預帶的 */
-  protected readonly messageDraft = signal<string | null>(null);
-  private readonly generatedMessage = computed(() =>
-    contactMessage({
-      studentName: this.invoice().studentName ?? '貴子弟',
-      outstanding: this.outstandingAmount(),
-      dueDate: this.invoice().dueDate,
-      paymentInfo: this.paymentInfo(),
-    }),
-  );
-  /** 簡訊連結、email 內文、複製鈕都用這一份（改過的優先） */
-  protected readonly message = computed(() => this.messageDraft() ?? this.generatedMessage());
-  protected readonly telHref = telHref;
-  protected readonly smsHrefOf = (phone: string) => smsHref(phone, this.message());
-  protected readonly mailtoHrefOf = (email: string) =>
-    mailtoHref(
-      email,
-      contactSubject(this.invoice().studentName ?? '貴子弟', this.outstandingAmount()),
-      this.message(),
-    );
-
-  // ── 記下已聯絡（#2651 N-10）──────────────────────────────────────────
-  // 撥號／簡訊只是連結，撥出去不等於聯絡到（沒接、轉語音）—— 聯絡到了才按「記下已聯絡」（同儀表板 #2621 C-04）。
-  // 管道跟著最後點的連結：電話記 phone，簡訊／email 記 other（contact_channel 沒有這兩種）
-  private readonly contactLogs = inject(ContactLogsService);
-  private readonly contactSection = viewChild<ElementRef<HTMLElement>>('contactSection');
-  private lastChannel: ContactChannel = 'phone';
-  protected readonly recording = signal(false);
-  protected readonly recordedAt = signal<string | null>(null);
-  protected readonly recordFailed = signal(false);
-
-  protected pickChannel(channel: ContactChannel): void {
-    this.lastChannel = channel;
-  }
-
-  protected recordContact(): void {
-    if (this.recording()) return;
-    this.recording.set(true);
-    this.recordFailed.set(false);
-    this.contactLogs
-      .create({ studentId: this.invoice().studentId, channel: this.lastChannel })
-      .subscribe({
-        next: ({ data }) => {
-          this.recordedAt.set(
-            new Intl.DateTimeFormat('zh-TW', {
-              timeZone: 'Asia/Taipei',
-              hour: '2-digit',
-              minute: '2-digit',
-              hourCycle: 'h23',
-            }).format(new Date(data.createdAt)),
-          );
-          // 列表就地換成「今天聯絡過」（#3219）；帳單本身沒變，關窗不必整頁重抓
-          this.config.data.onContacted?.(this.invoice().studentId, data.createdAt);
-          this.recording.set(false);
-        },
-        error: () => {
-          this.recordFailed.set(true);
-          this.recording.set(false);
-        },
-      });
-  }
 
   // ── 列印 ──────────────────────────────────────────────────────────────
   private readonly invoicePrintArea =
@@ -284,31 +195,11 @@ export class InvoiceDetailDialogComponent {
   private readonly receiptPrint = viewChild.required(ReceiptPrintComponent);
 
   constructor() {
-    this.loadContacts();
     this.loadMealSheet();
-    // 從列上「聯絡家長」進來（#2651 N-10）：焦點直接落在聯絡區，瀏覽器會把它捲進視野
-    if (this.config.data.focusContacts) {
-      afterNextRender(() => this.contactSection()?.nativeElement.focus());
-    }
   }
 
   private get overlayContainer(): HTMLElement | null {
     return this.overlayContainerService.getContainer();
-  }
-
-  private loadContacts(): void {
-    this.service.get(this.invoice().id).subscribe({
-      next: (res) => {
-        this.parents.set(res.data.parents);
-        this.paymentInfo.set(res.data.paymentInfo);
-        this.contactsLoading.set(false);
-      },
-      // 聯絡方式讀不到不該讓整張帳單看不了 —— 這一塊自己失敗就好
-      error: () => {
-        this.contactsFailed.set(true);
-        this.contactsLoading.set(false);
-      },
-    });
   }
 
   private loadMealSheet(): void {
@@ -320,16 +211,33 @@ export class InvoiceDetailDialogComponent {
     });
   }
 
-  /** 桌機撥不出去（#1625）：一鍵複製號碼或整段內文 */
-  protected copy(text: string, what: string): void {
-    navigator.clipboard?.writeText(text).then(
-      () => this.messageService.add({ severity: 'success', summary: `已複製${what}` }),
-      () => this.messageService.add({ severity: 'error', summary: '複製失敗', detail: text }),
-    );
-  }
-
-  protected copyMessage(): void {
-    this.copy(this.message(), '簡訊內文');
+  /** 小視窗疊在詳情上：自己查這位學生全部沒繳的，不只這一張 */
+  protected openContactDialog(): void {
+    const trigger = document.activeElement as HTMLElement | null;
+    const { studentId, studentName } = this.invoice();
+    const data: ContactParentDialogData = {
+      studentId,
+      studentName,
+      fromDetail: true,
+      onContacted: (id, at) => {
+        this.lastContactAt.set(at);
+        // 列表就地換成「今天聯絡過」（#3219）；帳單本身沒變，關窗不必整頁重抓
+        this.config.data.onContacted?.(id, at);
+      },
+    };
+    this.dialogService
+      .open(ContactParentDialogComponent, {
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: this.overlayContainer || 'body',
+        data,
+      })
+      ?.onClose.subscribe((result: ContactParentDialogResult) => {
+        if (result === 'leave') this.close();
+        // 同作廢確認（#2924 A18）：焦點還給原來那顆鈕，詳情的 Esc 才收得到
+        else if (trigger?.isConnected) trigger.focus();
+      });
   }
 
   protected openPaymentDialog(): void {
@@ -372,6 +280,22 @@ export class InvoiceDetailDialogComponent {
       });
   }
 
+  /** 他不報了、但上過課或收過錢：照退班辦，帳單留著收上過的（#3488）。關掉不辦就什麼都沒動 */
+  private withdrawInstead(enrollment: WithdrawTarget): void {
+    openWithdrawal(
+      {
+        dialogs: this.dialogService,
+        container: this.overlayContainer,
+        reason: '他不報了',
+      },
+      enrollment,
+    ).subscribe((toast) => {
+      this.messageService.add(toast);
+      this.dirty.set(true);
+      this.service.get(this.invoice().id).subscribe(({ data }) => this.invoice.set(data));
+    });
+  }
+
   /** R5-7 標成沒收到：塊拿掉，關窗時讓列表重讀（列上那行、待處理數都變了） */
   protected reportDismissed(): void {
     this.invoice.update((inv) => ({ ...inv, parentReport: null }));
@@ -393,6 +317,12 @@ export class InvoiceDetailDialogComponent {
     ref?.onClose.subscribe((result: VoidDialogResult | undefined) => {
       if (!result) {
         if (trigger?.isConnected) trigger.focus();
+        return;
+      }
+      if ('withdraw' in result) {
+        // 先還焦點：退班視窗關掉後才回得來（A18）
+        if (trigger?.isConnected) trigger.focus();
+        this.withdrawInstead(result.withdraw);
         return;
       }
       // 重開了就換成新的那一張：接下來要收款、傳給家長的是它

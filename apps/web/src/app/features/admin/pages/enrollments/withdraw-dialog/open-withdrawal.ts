@@ -36,6 +36,8 @@ export function openWithdrawal(
   deps: {
     readonly dialogs: DialogService;
     readonly container: HTMLElement | null;
+    /** 先填好的退班原因，可以改 */
+    readonly reason?: string;
   },
   enrollment: WithdrawTarget,
 ): Observable<{ severity: 'success'; summary: string; detail: string }> {
@@ -45,7 +47,7 @@ export function openWithdrawal(
     showHeader: false,
     modal: true,
     appendTo: deps.container || 'body',
-    data: { enrollment },
+    data: { enrollment, reason: deps.reason },
   });
   return (ref?.onClose ?? EMPTY).pipe(
     filter((result: WithdrawResult | undefined) => result !== undefined),

@@ -239,7 +239,7 @@ run('改計費方式（#3373）', () => {
       );
     };
     const subject = await add('subjects', { name: '數學' });
-    fx.campus = await add('campuses', { name: '本校', attendance_mode: 'per_session' });
+    fx.campus = await add('campuses', { name: '本校', card_periods: '{}' });
     const course = await add('courses', {
       campus_id: fx.campus,
       name: '數學',

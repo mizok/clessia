@@ -176,7 +176,7 @@ run('退班當天（#3277）', () => {
       ctx.orgId,
     ]);
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     fx.course = await one(
@@ -424,7 +424,7 @@ run('退班當天（#3277）', () => {
 
   it('這個分校退班、別的分校還在讀：在這裡刷被擋，在別的分校刷照收', async () => {
     const other = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '別校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '別校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     const klass = await one(
@@ -562,7 +562,7 @@ run('退班當天（#3277）', () => {
 
   it('待繳費在別的分校：這一校不提示（#3376）', async () => {
     const campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '分校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '分校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     const far = await one(

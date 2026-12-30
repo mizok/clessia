@@ -72,7 +72,12 @@ interface Opts {
   settingsFail?: boolean;
   date?: string;
   /** 還沒登完的考試（academy-exams 列表 todo） */
-  exams?: { id: string; name: string; examDate: string; classes: { id: string }[] }[];
+  exams?: {
+    id: string;
+    name: string;
+    examDate: string;
+    classes: { id: string; myAccess: 'edit' | 'read' | 'none' }[];
+  }[];
   logs?: {
     classId: string;
     logDate: string;
@@ -312,13 +317,40 @@ describe('SchedulePage', () => {
       await setup({
         sessions: [s({ eventDate: '2027-03-04' })],
         date: '2027-03-04',
-        exams: [{ id: 'x4', name: '第四次小考', examDate: '2027-03-04', classes: [{ id: 'c1' }] }],
+        exams: [
+          {
+            id: 'x4',
+            name: '第四次小考',
+            examDate: '2027-03-04',
+            classes: [{ id: 'c1', myAccess: 'edit' }],
+          },
+        ],
       });
       const link = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>(
         '[data-part="exam-todo"]',
       );
       expect(link?.getAttribute('href')).toBe('/teacher/grades/x4');
       expect(link?.textContent).toContain('第四次小考成績未登錄');
+    });
+
+    // #3545：點過去也登不了，提醒會永遠掛著。看的是這張卡的班，別班能改不算
+    it('這班的成績只能看：卡上不寫「成績未登錄」', async () => {
+      await setup({
+        sessions: [s({ eventDate: '2027-03-04' })],
+        date: '2027-03-04',
+        exams: [
+          {
+            id: 'x4',
+            name: '第四次小考',
+            examDate: '2027-03-04',
+            classes: [
+              { id: 'c1', myAccess: 'read' },
+              { id: 'c2', myAccess: 'edit' },
+            ],
+          },
+        ],
+      });
+      expect(text()).not.toContain('成績未登錄');
     });
 
     // #2924 第五輪 T1：發布後卡片寫「已發布 · 通知了 N 位」，重整後也看得到（讀 class_logs.notified_count）

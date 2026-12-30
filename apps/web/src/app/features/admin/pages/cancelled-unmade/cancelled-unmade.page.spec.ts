@@ -422,7 +422,11 @@ describe('CancelledUnmadePage（#3472）', () => {
         moneyReturned: false,
         note: '選錯了',
       });
-      expect(t.unkeep).toHaveBeenCalledWith({ enrollmentId: 'e9', sessionIds: ['s9'] });
+      expect(t.unkeep).toHaveBeenCalledWith({
+        enrollmentId: 'e9',
+        sessionIds: ['s9'],
+        note: '選錯了',
+      });
       expect(t.q(DLG)!.hasAttribute('open')).toBe(false);
       expect(t.decided).toHaveBeenCalledTimes(2);
     });
@@ -459,7 +463,11 @@ describe('CancelledUnmadePage（#3472）', () => {
       t.type('#revise-reason', '選錯了');
       t.click(t.q('[data-testid="revise-submit"]'));
       await flush(t);
-      expect(t.unkeep).toHaveBeenCalledWith({ enrollmentId: 'e9', sessionIds: ['s9'] });
+      expect(t.unkeep).toHaveBeenCalledWith({
+        enrollmentId: 'e9',
+        sessionIds: ['s9'],
+        note: '選錯了',
+      });
       expect(t.q('[data-testid="revise-failed"]')!.textContent).toContain('撤不了');
       expect(t.q('[data-testid="revise-done"]')).not.toBeNull();
       expect(t.q(DLG)!.hasAttribute('open')).toBe(true);

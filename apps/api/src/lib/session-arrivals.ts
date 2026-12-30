@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { resolveAttendanceModes, type AttendanceMode } from './attendance-mode';
+import { loadAttendanceModes, type AttendanceMode } from './attendance-mode';
 
 /**
  * 一筆到班打卡算不算到「這一堂」：打卡沒帶分校、或帶的就是這堂課的分校。
@@ -18,6 +18,8 @@ export function checkinCoversSession(
 
 interface ArrivalSession {
   campusId: string | null;
+  eventDate: string;
+  endTime: string | null;
   /** 在籍、這堂紀錄是出席的人數（`summariseSessionsWithArrived`） */
   arrivedCount: number;
 }
@@ -44,12 +46,12 @@ export async function annotateArrivals<T extends ArrivalSession>(
   const campusIds = [
     ...new Set(sessions.map((s) => s.campusId).filter((id): id is string => !!id)),
   ];
-  const modes = await resolveAttendanceModes(supabase, orgId, campusIds);
-  if (modes.error) return { data: null, error: modes.error };
+  const { modes, error } = await loadAttendanceModes(supabase, orgId, campusIds);
+  if (error) return { data: null, error };
 
   return {
     data: sessions.map(({ arrivedCount, ...s }) => {
-      const attendanceMode = modes.modeOf(s.campusId);
+      const attendanceMode = modes.ofSession(s.campusId, { date: s.eventDate, endTime: s.endTime });
       return {
         ...s,
         attendanceMode,

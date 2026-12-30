@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
 import type { AttendanceStatus } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
-import { resolveAttendanceMode } from './attendance-mode';
+import { loadAttendanceModes } from './attendance-mode';
 import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
 import {
@@ -635,7 +635,7 @@ export function createChildDb(
 
     /**
      * 這些班在 `period` 的「這期的堂」（#3480，續課預估跟期 run 同一套）。classIds 要是呼叫端用
-     * `orgRef('classes')` 撈過的（同機構）；只回課堂日期時間與狀態，不帶學生。沒有 pool 或讀不到回 `error`
+     * `orgRef('classes')` 撈過的（同機構）；裡面帶著試聽學生的 id（#3489），只拿來算金額，不要回給家長。沒有 pool 或讀不到回 `error`
      */
     async periodSessionsOf(
       classIds: readonly string[],
@@ -690,19 +690,12 @@ export function createChildDb(
     },
 
     /**
-     * 這些分校裡，生效出勤模式是日到班的那些（#1075，家長到班頁決定要不要畫到班行）。
-     * 判斷走 `resolveAttendanceMode`（只看分校）—— 家長端 route 碰不到原始
-     * `supabase`，所以在這裡呼叫。**只回 id**，不把分校或機構的其他設定開給家長。
+     * 這些分校的點名方式（#1075、#3493）：每堂課看 `ofSession`，分校現在看 `now`。
+     * 家長端 route 碰不到原始 `supabase`，所以在這裡呼叫。路由只回「是不是刷卡」，
+     * 不把分校的時間段或其他設定開給家長。
      */
-    async dailyCheckinCampusIds(
-      campusIds: readonly string[],
-    ): Promise<{ ids: string[]; error: { message: string } | null }> {
-      const modes = await Promise.all(
-        campusIds.map((id) => resolveAttendanceMode(supabase, orgId, id)),
-      );
-      const failed = modes.find((m) => m.error);
-      if (failed) return { ids: [], error: failed.error };
-      return { ids: campusIds.filter((_, i) => modes[i]!.mode === 'daily_checkin'), error: null };
+    attendanceModes(campusIds: readonly string[]) {
+      return loadAttendanceModes(supabase, orgId, campusIds);
     },
 
     /**

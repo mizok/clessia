@@ -111,7 +111,7 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
       )
     )[0]!.id;
     const [campus] = await q<{ id: string }>(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session') returning id",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}') returning id",
       [ctx.orgId],
     );
     const [subject] = await q<{ id: string }>(
@@ -193,7 +193,7 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
       await q<{ d: string }>("select (now() at time zone 'Asia/Taipei')::date::text as d")
     )[0]!.d;
     const [daily] = await q<{ id: string }>(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'B 校', 'daily_checkin') returning id",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'B 校', '{(2000-01-01 00:00+08,)}') returning id",
       [ctx.orgId],
     );
     const [dailyClass] = await q<{ id: string }>(

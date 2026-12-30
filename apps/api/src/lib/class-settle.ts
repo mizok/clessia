@@ -14,6 +14,7 @@ import {
   billedWho,
   itemCover,
   mealsAfterLeaving,
+  NOT_TRIAL,
   readEnrollment,
   readInvoiceItems,
   packConsumption,
@@ -244,6 +245,7 @@ function missedOf(
       lastDayUntil: enrollment.last_day_until,
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
+      billedAt: item.issued,
     },
     cover.period,
   );
@@ -354,7 +356,7 @@ async function attendedUnbilled(
       `select 1 from public.sessions s
          join public.enrollments e on e.id = $2::uuid and e.class_id = s.class_id
          left join public.billing_periods bp on bp.id = $4::uuid
-        where s.org_id = $1::uuid and s.status <> 'cancelled'
+        where s.org_id = $1::uuid and s.status <> 'cancelled' and ${NOT_TRIAL}
           and s.session_date between greatest(e.effective_from, coalesce($3::date, bp.start_date))
               and least(e.effective_to, coalesce(($3::date + interval '1 month - 1 day')::date, bp.end_date))
           and (exists (select 1 from public.attendance_records ar
