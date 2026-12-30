@@ -5,7 +5,7 @@
  *
  * | | 老師的權限 |
  * | --- | --- |
- * | `academy_exams`（校內考） | **自己建的**可改／刪／關閉；別人建的只能登錄成績 |
+ * | `academy_exams`（校內考） | **自己建的**、而且現在還教其中一班，可改／刪／關閉／重開；別人建的只能登錄成績 |
  * | `school_exams`（學校段考） | 考試本體**唯讀** —— 它是機構層目錄不是老師的東西；成績照樣登錄 |
  *
  * 為什麼別人建的不能動：一場考試可以跨班（`academy_exam_classes`），刪除會 CASCADE
@@ -21,6 +21,7 @@ export interface AcademyExamScopeInput {
   readonly createdBy: string | null;
 }
 
+/** 只判「誰建的」；還要看現在有沒有在教（#3543），那半在 `routes/academy-exams.ts` 的 `examManageDenied` */
 export function canManageAcademyExam(input: AcademyExamScopeInput): boolean {
   if (input.roles.includes('admin')) return true;
   // fail-closed：createdBy 是 null 時老師動不了。不確定的時候放行正是授權的洞長出來的地方

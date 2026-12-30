@@ -3,7 +3,7 @@ title: 老師端學生名單的設計
 summary: 老師看自己任課班級的學生。同時處理 teacher/attendance 空殼——點名的家是課表，不是另一個選單項目。
 category: architecture
 status: active
-updated: 2026-12-27
+updated: 2026-12-30
 tags: [architecture, teacher-students-view]
 ---
 
@@ -86,6 +86,8 @@ Teacher attendance content coming soon...
 - 有日期的列表用 `tenureOrFilter` 組 PostgREST `.or()`（`count` 才會對）；單筆有日期的用 `canReadOn`。
 - PUT 原地改 `teacher_id` 不留舊列，舊老師本來就全失；要留任期紀錄，換老師走 `split`（#22 寫入面 web 會提示）。
 - 契約 `contract/teacher-tenure.contract.ts` 守：現任看得到換手前後的每一筆；前任只看得到任期內那筆，而且寫入一律 403。
+- **自己建的考試也一樣**（#3543）：改內容、標記完成、重開、刪除要「自己建的」**而且**現在還教其中一班（跟登成績同一個判準，
+  `routes/academy-exams.ts` 的 `examManageDenied`）；過期後只能看，要改找管理員。
 
 ## 班結束後再看 30 天（#3527，擁有者 12-27 甲）
 

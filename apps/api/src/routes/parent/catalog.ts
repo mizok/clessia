@@ -85,7 +85,9 @@ app.openapi(
       childDb
         .from('enrollments', 'student_id')
         .select('class_id, effective_from, effective_to')
-        .eq('student_id', childId),
+        .eq('student_id', childId)
+        // 作廢＝當作沒報過，可以再報（#3571）
+        .neq('status', 'void'),
     ]);
     if (classResult.error || studentResult.error || enrollmentResult.error) return failed();
 

@@ -278,6 +278,7 @@ export class StudentPickerDialogComponent implements OnInit {
               : code === 'CLASS_ENDED' ||
                   code === 'CLASS_INACTIVE' ||
                   code === 'NO_BILLING_PERIOD' ||
+                  code === 'NO_LESSONS_LEFT' ||
                   code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
                   code === 'INVALID_FEE_TEMPLATE'
                 ? (err.error.error as string)

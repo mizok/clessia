@@ -162,6 +162,14 @@ M4 詞彙統一（#425）查證結論——停用（可逆）與封存（不可�
 
 Tags: `architecture`, `lifecycle`
 
+## [[architecture/ci|CI 與小改動快速通道]]
+
+verify 每次 push 跑哪些檢查；只改字、顏色、間距、動畫秒數的 PR 走 quick/ 分支跳過 a11y，main 上怎麼判斷、哪些情況照跑；a11y 照寬度拆兩份平行，每天排程補掃、紅了開 issue。
+
+Tags: `architecture`, `ci`, `a11y`, `workflow`
+
+Links to: [[architecture/deploying]]
+
 ## [[architecture/deploying|部署]]
 
 三個元件（Supabase / Workers / Pages）、哪些步驟只有人能做、以及為什麼 API 必須能在 Node 底下跑。

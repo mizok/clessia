@@ -1,0 +1,132 @@
+# axe 無障礙掃描＋鍵盤走查（易用性第 6 線）：serious／critical 比 baseline 多就紅。
+#
+# 起真的 supabase＋API＋web，用 login-link 換三個角色的登入態，掃登入頁、管理端儀表板／學生／帳單／課表、
+# 老師課表、家長首頁、公開試聽頁。工具與頁面清單：tools/a11y-scan/。
+#
+# 兩個地方呼叫同一份（#3626）：
+# - verify.yml 的 `a11y`：每次 push。沒動到畫面相關的檔、或快速通道（tools/ci/quick-lane.sh）時 `run: 'false'`——
+#   **只跳步驟、不跳 job**，job 照樣 success，migrate／deploy 接 verify 的條件不受影響。
+# - a11y-daily.yml：每天對 main 跑全套，紅了開 a11y-failure issue。
+# 照寬度拆兩份平行（頁面與 baseline 不變）：1280＋鍵盤走查一份、390 一份。流程：kb/wiki/architecture/ci.md。
+name: a11y
+
+on:
+  workflow_call:
+    inputs:
+      run:
+        description: "'false' 就只印理由、不掃"
+        type: string
+        default: 'true'
+      why:
+        description: 不掃的理由（印在 log）
+        type: string
+        default: ''
+
+env:
+  # 跟 verify／migrate 同一個數字（harness 的 supabase-cli-pin 三邊都對）
+  SUPABASE_CLI_VERSION: 2.119.0
+
+jobs:
+  scan:
+    name: ${{ matrix.name }}
+    # 釘 24.04：ubuntu-latest 已是 26.04，playwright 1.60 的 chromium --with-deps 在上面裝不起來
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 寬版＋鍵盤, widths: '1280', keyboard: true }
+          - { name: 手機寬, widths: '390', keyboard: false }
+    steps:
+      - name: 不掃的理由
+        if: inputs.run == 'false'
+        env:
+          WHY: ${{ inputs.why }}
+        run: echo "$WHY"
+
+      - uses: actions/checkout@v4
+        if: inputs.run != 'false'
+
+      - uses: actions/setup-node@v4
+        if: inputs.run != 'false'
+        with:
+          node-version: 22
+          cache: npm
+
+      - if: inputs.run != 'false'
+        run: npm ci
+
+      - if: inputs.run != 'false'
+        run: npm ci
+        working-directory: apps/api
+
+      # 掃描工具獨立安裝（同 a6-conformance），不進 root 依賴樹
+      - if: inputs.run != 'false'
+        run: npm ci
+        working-directory: tools/a11y-scan
+
+      - if: inputs.run != 'false'
+        run: npx playwright install --with-deps chromium
+        working-directory: tools/a11y-scan
+
+      - uses: supabase/setup-cli@v1
+        if: inputs.run != 'false'
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+
+      # 第一次 start 會套 migration 與 sql_paths 的兩支 seed（demo 帳號 admin／teacher0001／parent03 都在裡面）
+      - name: supabase start（精簡）
+        if: inputs.run != 'false'
+        run: tools/ci/supabase-up.sh start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      - name: 起 API 與 web
+        if: inputs.run != 'false'
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|DB_URL)=')"
+          cat > apps/api/.dev.vars <<VARS
+          ENVIRONMENT=development
+          SUPABASE_URL=$API_URL
+          SUPABASE_SECRET_KEY=$SERVICE_ROLE_KEY
+          DATABASE_URL=$DB_URL
+          BETTER_AUTH_SECRET=ci-secret-ci-secret-ci-secret-ci-secret
+          BETTER_AUTH_URL=http://localhost:8787
+          WEB_URL=http://localhost:4200
+          ALLOWED_ORIGINS=
+          PLACEHOLDER_EMAIL_DOMAIN=phone.internal
+          PUBLIC_ORG_SLUG=demo
+          VARS
+          # API 走 Node 入口（server.ts，c12 自架路徑），不經 wrangler／workerd（#3008）：
+          # wrangler dev 4.127.1 在並發請求中途 ProxyController 收到空的 ✘ [ERROR] 後整個退出，鍵盤走查拿 ECONNREFUSED。
+          # 這個 job 驗的是畫面，不是 Workers runtime；Node 入口讀 process.env，所以上面這份 .dev.vars 要 source 進來
+          # （wrangler.toml [vars] 的 PUBLIC_ORG_SLUG 在 Node 這邊沒人給，補在上面）
+          (set -a; . apps/api/.dev.vars; set +a; PORT=8787 nohup node --import tsx apps/api/src/server.ts > api.log 2>&1 &)
+          nohup npx nx serve web --port 4200 > web.log 2>&1 &
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/me || true)
+            web=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4200/login || true)
+            [ "$code" != "000" ] && [ "$web" = "200" ] && break
+            sleep 5
+          done
+          echo "api=$code web=$web"
+          [ "$web" = "200" ] || { tail -30 web.log; exit 1; }
+
+      - name: axe 掃描
+        if: inputs.run != 'false'
+        run: |
+          mk() { ( set -a; . apps/api/.dev.vars; set +a; WEB_URL=http://localhost:4200 LOGIN_EMAIL="$1" npx tsx apps/api/src/scripts/login-link.ts | grep -o 'http://localhost:4200/join?t=[A-Za-z0-9]*' ); }
+          export A11Y_LINKS="{\"admin\":\"$(mk admin@demo.clessia.app)\",\"teacher\":\"$(mk teacher0001@demo.clessia.app)\",\"parent\":\"$(mk parent03@demo.clessia.app)\"}"
+          A11Y_WIDTHS='${{ matrix.widths }}' node tools/a11y-scan/scan.mjs --check
+
+      # 鍵盤走查：主選單／分校／帳戶／鈴鐺／對話框只用鍵盤開關、焦點回到觸發鈕。登入連結一次有效，重產
+      - name: 鍵盤走查
+        if: inputs.run != 'false' && matrix.keyboard
+        run: |
+          mk() { ( set -a; . apps/api/.dev.vars; set +a; WEB_URL=http://localhost:4200 LOGIN_EMAIL="$1" npx tsx apps/api/src/scripts/login-link.ts | grep -o 'http://localhost:4200/join?t=[A-Za-z0-9]*' ); }
+          export A11Y_LINKS="{\"admin\":\"$(mk admin@demo.clessia.app)\",\"teacher\":\"$(mk teacher0001@demo.clessia.app)\",\"parent\":\"$(mk parent03@demo.clessia.app)\"}"
+          node tools/a11y-scan/keyboard.mjs
+
+      - name: 失敗時留 log
+        if: failure() && inputs.run != 'false'
+        run: |
+          tail -n 40 api.log || true
+          tail -n 40 web.log || true

@@ -15,7 +15,7 @@ import {
   coversSession,
   ENROLLMENT_RANGE_COLUMNS,
   isOnAttendeeList,
-  isEnrolledStatus,
+  isVisibleToParent,
   pauseOn,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -249,7 +249,7 @@ app.openapi(
         className: (one(row['classes'])?.['name'] as string | undefined) ?? null,
         ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
       }))
-      .filter((e) => e.status === 'pending_payment' || isEnrolledStatus(e.status, e.effectiveTo));
+      .filter((e) => isVisibleToParent(e.status, e.effectiveTo));
 
     // 停權期間落在這段日期的班；同班另有一筆有效報名（重報）就不是停權
     const notices = enrollments

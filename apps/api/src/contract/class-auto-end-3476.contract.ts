@@ -147,7 +147,7 @@ run('正常上到結束日自動結束（#3476）', () => {
       }),
     );
 
-  const patch = async (id: string, body: object) => {
+  const patch = async (id: string, body: object, status = 200) => {
     const res = await app.request(
       `/api/enrollments/${id}`,
       {
@@ -157,9 +157,8 @@ run('正常上到結束日自動結束（#3476）', () => {
       },
       env,
     );
-    expect(res.status, await res.clone().text()).toBe(200);
+    expect(res.status, await res.clone().text()).toBe(status);
   };
-  const setEnd = (id: string, effectiveTo: string | null) => patch(id, { effectiveTo });
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -506,7 +505,7 @@ run('正常上到結束日自動結束（#3476）', () => {
     expect(await runsOf(klass)).toHaveLength(2);
   });
 
-  it('重開後快照已刪的（勾回來）：自己又填跟收班同一天、或填 2/15 → 班還在上，不動', async () => {
+  it('重開後快照已刪的（勾回來）：自己的結束日跟收班同一天、或是 2/15 → 班還在上，不動', async () => {
     const klass = await newClass('勾回來班', '2026-06-30');
     const same = await enroll(klass, 'active');
     const other = await enroll(klass, 'active');
@@ -514,31 +513,30 @@ run('正常上到結束日自動結束（#3476）', () => {
     await q("update classes set end_date = '2026-03-31' where id = $1", [klass]);
     // 勾回來時由重開（#3469）刪快照、還原結束日
     await q('delete from enrollment_end_snapshots where enrollment_id = any($1)', [[same, other]]);
-    await q('update enrollments set effective_to = null where id = any($1)', [[same, other]]);
-    await setEnd(same, END);
-    await setEnd(other, '2026-02-15');
+    await q('update enrollments set effective_to = $2 where id = $1', [same, END]);
+    await q("update enrollments set effective_to = '2026-02-15' where id = $1", [other]);
     await auto('2026-02-16');
     expect(await state(same)).toMatchObject({ status: 'active', to: END, was: null });
     expect(await state(other)).toMatchObject({ status: 'active', to: '2026-02-15', was: null });
     expect(await runsOf(klass)).toHaveLength(1);
   });
 
-  it('行政改結束日：還在班上的刪快照，到期不動；填同一天、只改備註、已經跟著班退班的留著', async () => {
-    const klass = await newClass('改結束日班', '2026-06-30');
-    const moved = await enroll(klass, 'active');
-    const kept = await enroll(klass, 'active');
+  it('改報名不收結束日（#3559）：帶了 400、什麼都不改；只改備註照收，快照留著、到期照改退班', async () => {
+    const klass = await newClass('不收結束日班', '2026-06-30');
+    const kid = await enroll(klass, 'active');
     await early(klass, '2026-01-10', END);
     await q("update classes set end_date = '2026-03-31' where id = $1", [klass]);
-    await setEnd(moved, '2026-02-15');
-    expect(await state(moved)).toMatchObject({ to: '2026-02-15', was: null });
-    await setEnd(kept, END);
-    await patch(kept, { notes: '聊過了' });
-    expect(await state(kept)).toMatchObject({ to: END, was: 'active' });
+    for (const effectiveTo of ['2026-02-15', '2020-01-01', null]) {
+      await patch(kid, { effectiveTo, notes: '不該寫進去' }, 400);
+    }
+    const notes = async () => (await q('select notes from enrollments where id = $1', [kid]))[0];
+    expect(await notes()).toEqual({ notes: null });
+    expect(await state(kid)).toMatchObject({ to: END, was: 'active' });
+    await patch(kid, { notes: '聊過了' });
+    expect(await notes()).toEqual({ notes: '聊過了' });
+    expect(await state(kid)).toMatchObject({ to: END, was: 'active' });
     await auto('2026-02-16');
-    expect(await state(moved)).toMatchObject({ status: 'active' });
-    expect(await state(kept)).toMatchObject({ status: 'withdrawal', to: END });
-    await setEnd(kept, '2026-01-29');
-    expect(await state(kept)).toMatchObject({ to: '2026-01-29', was: 'active' });
+    expect(await state(kid)).toMatchObject({ status: 'withdrawal', to: END });
   });
 
   it('提早收兩次的（先 1/25、再 1/15），重開到 3/31 沒勾回來：下次排程改退班', async () => {

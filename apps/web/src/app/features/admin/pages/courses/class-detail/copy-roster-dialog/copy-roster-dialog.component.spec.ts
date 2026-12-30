@@ -108,6 +108,7 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     'CLASS_ENDED',
     'CLASS_INACTIVE',
     'NO_BILLING_PERIOD',
+    'NO_LESSONS_LEFT',
     'ZERO_AMOUNT_NOTE_REQUIRED',
     'INVALID_FEE_TEMPLATE',
   ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在第 2 步', (code) => {

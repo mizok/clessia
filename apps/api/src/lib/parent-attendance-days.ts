@@ -1,6 +1,6 @@
 import type { AttendanceModes } from './attendance-mode';
 import {
-  isEnrolledStatus,
+  isVisibleToParent,
   rosterStateOf,
   type EnrollmentSpan,
   type PauseKind,
@@ -97,8 +97,7 @@ export interface AttendanceDayRow {
 }
 
 /** 這筆報名看不看（裁定 1）：跟點名名單同一條。待繳費的整段都是繳費前（`toEnrollmentRange`） */
-const onRoster = (e: DaysEnrollment) =>
-  e.status === 'pending_payment' || isEnrolledStatus(e.status, e.effectiveTo);
+const onRoster = (e: DaysEnrollment) => isVisibleToParent(e.status, e.effectiveTo);
 
 export function buildAttendanceDays(input: {
   dateFrom: string;

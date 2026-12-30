@@ -6,7 +6,11 @@ import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { waitUntilFrom } from '../lib/wait-until';
-import { queueScheduleChangeNotice, retryParentNotice } from '../lib/notify-schedule';
+import {
+  notifyRosterChange,
+  queueScheduleChangeNotice,
+  retryParentNotice,
+} from '../lib/notify-schedule';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
 import { buildSubstitutedAwayEntries, type SubstitutedAwayRow } from './sessions/substituted-away';
@@ -38,6 +42,22 @@ import {
   toSlot,
 } from '../lib/session-move-attendance';
 import type { Context } from 'hono';
+import {
+  createMakeupSessionInTx,
+  designateMakeupInTx,
+  makeupCandidates,
+  replaceAttendeesInTx,
+  type MakeupCandidate,
+  type ReplacedRoster,
+  type RosterSideEffects,
+  lockForMakeupInTx,
+  MakeupError,
+  type CreatedMakeup,
+  type CreateMakeupInput,
+  type MakeupErrorCode,
+} from '../lib/makeup-session';
+import { getAuth } from '../lib/get-auth';
+import { withTx } from '../lib/pg-tx';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { hasSessionEndedByNow } from '../lib/session-end-time';
 import { sliceDerivedPage } from '../lib/derived-page';
@@ -66,7 +86,6 @@ import {
 } from '../lib/session-list-sql';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
 import { findInOrg } from '../lib/org-scope';
-import { getAuth } from '../lib/get-auth';
 import { teacherDay } from '../lib/teacher-eligibility';
 import {
   applyAttendanceTakenFilter,
@@ -176,6 +195,27 @@ const MakeupCandidateSchema = z
 const MakeupCandidateListResponseSchema = z
   .object({ data: z.array(MakeupCandidateSchema) })
   .openapi('MakeupCandidateListResponse');
+
+/** 不回金額：排課的人看不到錢，只知道退過了 */
+const MakeupAttendeeSchema = z
+  .object({
+    studentId: DbUuidSchema,
+    name: z.string(),
+    /** 預設勾不勾 */
+    checked: z.boolean(),
+    /** 那堂已經出席，不能取消勾 */
+    attended: z.boolean(),
+    /** 那堂請假了 */
+    onLeave: z.boolean(),
+    notes: z.array(
+      z.enum(['refunded', 'not_enrolled_then', 'no_sessions_left', 'class_end_unbilled']),
+    ),
+    /** 堂數制還剩幾堂；不是堂數制＝null */
+    sessionsLeft: z.number().int().nullable(),
+    /** 不勾他時那天的餐：會取消／今天的照收／已開進帳單；沒有餐、那天還有別的課＝null */
+    meal: z.enum(['cancel', 'today', 'billed']).nullable(),
+  })
+  .openapi('MakeupAttendee');
 
 const SessionListItemSchema = z
   .object({
@@ -1330,8 +1370,188 @@ const CreateSessionBodySchema = z
     /** 不帶或 null = 未指派 */
     teacherId: DbUuidSchema.nullable().optional(),
     reason: z.string().max(500).optional(),
+    /** 補哪一堂停課（#3471）。帶了就要帶 `attendeeIds`；不帶＝單純加開 */
+    makeupForSessionId: DbUuidSchema.optional(),
+    /** 補課名單（student id） */
+    attendeeIds: z.array(DbUuidSchema).max(500).optional(),
+  })
+  .refine((b) => !!b.makeupForSessionId || !b.attendeeIds, {
+    message: '只有補課可以帶名單',
+    path: ['attendeeIds'],
   })
   .openapi('CreateSessionBody');
+
+/** 剛加開的那堂：寫稽核，回列表的形狀（單純加開與補課共用） */
+async function createdSessionRow(
+  c: Context<AppEnv>,
+  body: z.infer<typeof CreateSessionBodySchema>,
+  sessionId: string,
+) {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const userId = c.get('userId');
+  const teacherId = body.teacherId ?? null;
+  const startTime = normalizeTime(body.startTime);
+  const endTime = normalizeTime(body.endTime);
+
+  // 讀回列表的形狀（新課堂沒有 event、沒有點名，只差在籍人數要查）
+  const [{ data: row }, { data: enrollmentRows }] = await Promise.all([
+    supabase
+      .from('sessions')
+      .select(sessionListSelect(false))
+      .eq('org_id', orgId)
+      .eq('id', sessionId)
+      .single(),
+    supabase
+      .from('enrollments')
+      .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
+      .eq('class_id', body.classId)
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR)
+      .eq('org_id', orgId),
+  ]);
+  const enrollmentRanges: EnrollmentRange[] = (
+    (enrollmentRows ?? []) as Array<Record<string, unknown>>
+  ).map((r) => ({
+    classId: r['class_id'] as string,
+    studentId: r['student_id'] as string,
+    ...toEnrollmentRange(r as unknown as EnrollmentRangeRow),
+  }));
+
+  const classRow = normalizeRelationRow(
+    (row as unknown as Record<string, unknown> | null)?.['classes'],
+  );
+  logAudit(
+    supabase,
+    {
+      orgId,
+      userId,
+      resourceType: 'session',
+      resourceId: sessionId,
+      action: 'create_session',
+      resourceName: (classRow?.['name'] as string | undefined) ?? 'session',
+      details: {
+        classId: body.classId,
+        sessionDate: body.sessionDate,
+        startTime,
+        endTime,
+        teacherId,
+        ...(body.makeupForSessionId && {
+          makeupForSessionId: body.makeupForSessionId,
+          attendeeIds: body.attendeeIds,
+        }),
+      },
+    },
+    waitUntilFrom(c),
+  );
+
+  return mapSession(
+    row as unknown as Record<string, unknown>,
+    {
+      type: 'creation',
+      reason: body.reason ?? null,
+      originalTeacherName: null,
+      originalDate: null,
+      originalStartTime: null,
+      originalEndTime: null,
+      createdAt: new Date().toISOString(),
+    },
+    new Map(),
+    enrollmentRanges,
+  );
+}
+
+const MAKEUP_STATUS: Partial<Record<MakeupErrorCode, 400 | 404>> = {
+  TARGET_NOT_FOUND: 404,
+  INVALID_TIME_RANGE: 400,
+  ATTENDEES_REQUIRED: 400,
+  ATTENDEE_NOT_ELIGIBLE: 400,
+  SESSION_NOT_FOUND: 404,
+};
+
+class MakeupRejected extends Error {
+  constructor(
+    readonly code: 'DIFFERENT_CLASS' | 'TEACHER_CONFLICT',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** 排到補課的人，之前記的「不退」拿掉了：commit 之後各記一筆 */
+function auditClearedKeeps(
+  c: Context<AppEnv>,
+  made: Pick<CreatedMakeup, 'sessionId' | 'clearedKeeps'>,
+): void {
+  for (const keep of made.clearedKeeps) {
+    logAudit(
+      c.get('supabase'),
+      {
+        orgId: c.get('orgId'),
+        userId: c.get('userId'),
+        resourceType: 'enrollment',
+        resourceId: keep.enrollmentId,
+        action: 'cancelled_unmade_keep_undo',
+        details: { sessionIds: [keep.sessionId], makeupSessionId: made.sessionId },
+      },
+      waitUntilFrom(c),
+    );
+  }
+}
+
+/** 單堂加補課（#3471）：課、連結、名單、流水同一筆交易，不成立就什麼都不寫。分校與老師存不存在由路由先驗 */
+async function createMakeup(
+  c: Context<AppEnv>,
+  { classId, ...input }: CreateMakeupInput & { readonly classId: string },
+): Promise<
+  { sessionId: string } | { error: { error: string; code: string }; status: 400 | 404 | 409 | 500 }
+> {
+  const pool = getAuth(c).pool;
+  if (!pool) return { error: { error: '建立失敗', code: 'DB_POOL_UNAVAILABLE' }, status: 500 };
+  try {
+    const made = await withTx(pool, async (db) => {
+      await lockForMakeupInTx(db, input.orgId, [input]);
+      if (input.teacherId) {
+        const { rowCount } = await db.query(
+          `select 1 from public.sessions
+            where org_id = $1::uuid and teacher_id = $2::uuid and session_date = $3::date
+              and status = any($4::text[]) and start_time < $6::time and end_time > $5::time limit 1`,
+          [
+            input.orgId,
+            input.teacherId,
+            input.date,
+            [...OCCUPYING_SESSION_STATUSES],
+            input.startTime,
+            input.endTime,
+          ],
+        );
+        if (rowCount) {
+          throw new MakeupRejected('TEACHER_CONFLICT', '老師於此時段已有其他課堂');
+        }
+      }
+      const out = await createMakeupSessionInTx(db, input);
+      // 分校是用 body 的班驗的，停課那堂不是這班就等於繞過分校範圍
+      if (out.classId !== classId) {
+        throw new MakeupRejected('DIFFERENT_CLASS', '只能補同一個班的課堂');
+      }
+      return out;
+    });
+    auditClearedKeeps(c, made);
+    return { sessionId: made.sessionId };
+  } catch (err) {
+    if (err instanceof MakeupError) {
+      return {
+        error: { error: err.message, code: err.code },
+        status: MAKEUP_STATUS[err.code] ?? 409,
+      };
+    }
+    if (err instanceof MakeupRejected) {
+      return { error: { error: err.message, code: err.code }, status: 409 };
+    }
+    console.error('[sessions/create makeup]', err);
+    return { status: 500, error: { error: '建立失敗', code: 'DB_ERROR' } };
+  }
+}
 
 const createSessionRoute = createRoute({
   method: 'post',
@@ -1387,6 +1607,27 @@ app.openapi(createSessionRoute, async (c) => {
   }
   if (toMinutes(startTime) >= toMinutes(endTime)) {
     return c.json({ error: '開始時間需早於結束時間', code: 'INVALID_TIME_RANGE' }, 400);
+  }
+
+  if (body.makeupForSessionId) {
+    const made = await createMakeup(c, {
+      classId: body.classId,
+      orgId,
+      cancelledSessionId: body.makeupForSessionId,
+      date: body.sessionDate,
+      startTime,
+      endTime,
+      teacherId,
+      attendeeIds: body.attendeeIds ?? [],
+      reason: body.reason ?? null,
+      userId,
+      actorName: await loadDisplayName(supabase, orgId, userId),
+      batchId: null,
+    });
+    if ('error' in made) return c.json(made.error, made.status);
+    // 通知只發「補課」一則；流水有加開、補課兩筆
+    await queueScheduleChangeNotice(c, [{ session_id: made.sessionId, change_type: 'makeup' }]);
+    return c.json({ data: await createdSessionRow(c, body, made.sessionId) }, 201);
   }
 
   const cls = await findInOrg(supabase, 'classes', orgId, body.classId, 'id, is_active');
@@ -1489,72 +1730,7 @@ app.openapi(createSessionRoute, async (c) => {
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
   await queueScheduleChangeNotice(c, [{ session_id: sessionId, change_type: 'creation' }]);
 
-  // 讀回列表的形狀（新課堂沒有 event、沒有點名，只差在籍人數要查）
-  const [{ data: row }, { data: enrollmentRows }] = await Promise.all([
-    supabase
-      .from('sessions')
-      .select(sessionListSelect(false))
-      .eq('org_id', orgId)
-      .eq('id', sessionId)
-      .single(),
-    supabase
-      .from('enrollments')
-      .select(`class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
-      .eq('class_id', body.classId)
-      .in('status', ENROLLED_STATUSES)
-      .or(ENROLLED_STATUS_OR)
-      .eq('org_id', orgId),
-  ]);
-  const enrollmentRanges: EnrollmentRange[] = (
-    (enrollmentRows ?? []) as Array<Record<string, unknown>>
-  ).map((r) => ({
-    classId: r['class_id'] as string,
-    studentId: r['student_id'] as string,
-    ...toEnrollmentRange(r as unknown as EnrollmentRangeRow),
-  }));
-
-  const classRow = normalizeRelationRow(
-    (row as unknown as Record<string, unknown> | null)?.['classes'],
-  );
-  logAudit(
-    supabase,
-    {
-      orgId,
-      userId,
-      resourceType: 'session',
-      resourceId: sessionId,
-      action: 'create_session',
-      resourceName: (classRow?.['name'] as string | undefined) ?? 'session',
-      details: {
-        classId: body.classId,
-        sessionDate: body.sessionDate,
-        startTime,
-        endTime,
-        teacherId,
-      },
-    },
-    waitUntilFrom(c),
-  );
-
-  return c.json(
-    {
-      data: mapSession(
-        row as unknown as Record<string, unknown>,
-        {
-          type: 'creation',
-          reason: body.reason ?? null,
-          originalTeacherName: null,
-          originalDate: null,
-          originalStartTime: null,
-          originalEndTime: null,
-          createdAt: new Date().toISOString(),
-        },
-        new Map(),
-        enrollmentRanges,
-      ),
-    },
-    201,
-  );
+  return c.json({ data: await createdSessionRow(c, body, sessionId) }, 201);
 });
 
 const SubstitutedAwayQuerySchema = z.object({
@@ -2046,34 +2222,8 @@ app.openapi(getSessionChangesRoute, async (c) => {
 // PATCH /api/sessions/:id/makeup —— 設定/清除「這堂補的是哪一堂停課」
 // ============================================================
 //
-// ⚠️⚠️ **這不是一個 transaction。** PostgREST 走 HTTP，下面的 `.update()` 與
-// `.insert()` 是**兩次獨立請求**，中間可能失敗。這個 repo 刻意不引入 RPC：
-// 一支 plpgsql 函式跑在 service role 底下，等於把一段授權邏輯搬到 middleware
-// 之下，而憲法 c1 是「授權只發生在 Hono middleware 層」——**那不是加一支函式，
-// 是在既有授權模型上開一個新的層**（計畫席 2026-09-06 裁定）。
-//
-// **順序是設計的一部分，不是實作細節**：
-//
-//   ① 先寫 FK  → ② 再寫流水 → 流水失敗就把 FK 補償回 null
-//
-// 反過來（先流水後 FK）的失敗態是「流水有、FK 沒有」——**而那跟「有人設過後來
-// 解除了」這個合法狀態一模一樣**，沒有人分得出來。
-//
-// > **兩個非原子的寫入，順序決定了失敗態能不能被發現。**
-//
-// **補償也失敗時才會落到「FK 有、流水沒有」**，而那個狀態是**查得出來的**：
-//
-// ```sql
-// SELECT s.id, s.makeup_for_session_id FROM sessions s
-// WHERE s.makeup_for_session_id IS NOT NULL
-//   AND NOT EXISTS (SELECT 1 FROM schedule_changes sc
-//                   WHERE sc.session_id = s.id AND sc.change_type = 'makeup');
-// ```
-//
-// **重新評估 RPC 的觸發條件**：當**第二個**地方也需要跨語句原子性時 ——
-// 觸發點是「你正要第二次寫補償邏輯」，那是一定會撞到的時刻。
-//
-// 設計全文見 kb/wiki/architecture/session-makeup.md。
+// 指定：只有單獨加開的課可以（#3471），要帶名單；連結、名單、流水同一筆交易（`lib/makeup-session.ts`）。
+// 解除：平常課以前連過的也能解除；名單留著，流水不動。設計見 kb/wiki/architecture/session-makeup.md。
 const setSessionMakeupRoute = createRoute({
   method: 'patch',
   path: '/{id}/makeup',
@@ -2087,28 +2237,71 @@ const setSessionMakeupRoute = createRoute({
           schema: z.object({
             /** `null` = 清除連結。清除**不寫流水** —— 舊的那筆就是它的歷史 */
             makeupForSessionId: DbUuidSchema.nullable(),
+            /** 要來補課的學生；指定時必填，至少一位 */
+            attendeeIds: z.array(DbUuidSchema).optional(),
           }),
         },
       },
     },
   },
   responses: {
-    200: { description: '已更新' },
+    200: {
+      description: '已更新',
+      content: {
+        'application/json': {
+          schema: z.object({
+            ok: z.boolean(),
+            /** 沒勾到的人有沒有收到「不用來」；false＝名單存了、通知沒發出去。解除連結不發，沒有這欄 */
+            notified: z.boolean().optional(),
+          }),
+        },
+      },
+    },
+    400: {
+      description: '沒有勾學生，或名單裡有人那天不在這班',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
+    403: {
+      description: '沒有這個分校的權限',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
     404: { description: '課堂不存在', content: { 'application/json': { schema: ErrorSchema } } },
     409: {
-      description: '不是同一個班、目標不是停課、或那堂停課已經有補課了',
+      description:
+        '平常排定的課、不是同一個班、目標不是停課、那堂停課已經有補課、或取消勾了已出席的人',
       content: { 'application/json': { schema: ErrorSchema } },
     },
     500: { description: '操作失敗', content: { 'application/json': { schema: ErrorSchema } } },
   },
 });
 
+/** 補課名單變了的通知；發不出去回 false，名單已經存了，由畫面告訴行政 */
+async function noticeRoster(
+  c: Context<AppEnv>,
+  made: Pick<ReplacedRoster, 'sessionId' | 'addedEnrollments'> & RosterSideEffects,
+): Promise<boolean> {
+  try {
+    await notifyRosterChange(c.get('supabase'), {
+      orgId: c.get('orgId'),
+      actorUserId: c.get('userId'),
+      sessionId: made.sessionId,
+      added: new Set(made.addedEnrollments),
+      removed: new Set(made.removedEnrollments),
+      cancelledMeals: made.cancelledMeals,
+    });
+    return true;
+  } catch (err) {
+    console.error('[sessions/roster notify]', err);
+    return false;
+  }
+}
+
 app.openapi(setSessionMakeupRoute, async (c) => {
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');
   const userId = c.get('userId');
   const { id } = c.req.valid('param');
-  const { makeupForSessionId } = c.req.valid('json');
+  const { makeupForSessionId, attendeeIds } = c.req.valid('json');
 
   // **分校範圍要自己驗（#561）。** 全域的 `campusRequestGuard` 只看 query string，
   // 而這支端點的標的來自 **path 與 body** —— A21 gate 也只看 query 參數，
@@ -2170,59 +2363,42 @@ app.openapi(setSessionMakeupRoute, async (c) => {
   if (!isCampusAllowed(campusScope, sessionCampusId(target as Record<string, unknown>))) {
     return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
   }
-  // 同班限制守在這裡而不是 DB：CHECK 跨不了列，而 trigger 是這個 repo 沒有的東西
-  //（設計文件決策 1）。代價是直接下 SQL 繞得過 —— 接受，因為那些路徑本來就
-  // 繞得過所有 API 層規則，而後果是「畫面顯示一個跨班的補課連結」，看得見。
-  if ((target as { class_id: string }).class_id !== (session as { class_id: string }).class_id) {
-    return c.json({ error: '只能補同一個班的課堂', code: 'DIFFERENT_CLASS' }, 409);
-  }
-  if ((target as { status: string }).status !== 'cancelled') {
-    return c.json({ error: '只能補已停課的課堂', code: 'TARGET_NOT_CANCELLED' }, 409);
-  }
-
-  // ① 先寫 FK。**唯一索引擋下的 1:1 違規也在這裡回 409** ——
-  // 那是資料庫守的，不是應用層重新實作一次（設計文件決策 1）。
-  const { error: linkError } = await supabase
-    .from('sessions')
-    .update({ makeup_for_session_id: makeupForSessionId })
-    .eq('id', id)
-    .eq('org_id', orgId);
-
-  if (linkError) {
-    return c.json({ error: '那堂停課已經有補課了', code: 'MAKEUP_TARGET_ALREADY_COVERED' }, 409);
-  }
-
+  const pool = getAuth(c).pool;
+  if (!pool) return c.json({ error: '設定補課失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
   const actorName = await loadDisplayName(supabase, orgId, userId);
-
-  // ② 再寫流水
-  const { error: logError } = await supabase.from('schedule_changes').insert({
-    org_id: orgId,
-    session_id: id,
-    change_type: 'makeup',
-    reason: `補 ${(target as { session_date: string }).session_date} 停課`,
-    created_by_name: actorName,
-  });
-
-  if (logError) {
-    // **補償**：把 FK 清回去。補償成功 = 資料回到乾淨狀態（什麼都沒發生）。
-    const { error: revertError } = await supabase
-      .from('sessions')
-      .update({ makeup_for_session_id: null })
-      .eq('id', id)
-      .eq('org_id', orgId);
-
-    console.error(
-      '[sessions/makeup] 流水寫入失敗' +
-        (revertError ? '，而且補償也失敗 —— FK 有、流水沒有，用檔頭那支 SQL 查' : '，已補償'),
+  let made: Awaited<ReturnType<typeof designateMakeupInTx>>;
+  try {
+    made = await withTx(pool, (db) =>
+      designateMakeupInTx(db, {
+        orgId,
+        sessionId: id,
+        cancelledSessionId: makeupForSessionId,
+        attendeeIds: attendeeIds ?? [],
+        userId,
+        actorName,
+      }),
     );
-
-    return c.json({ error: '設定補課失敗', code: 'MAKEUP_LOG_FAILED' }, 500);
+    auditClearedKeeps(c, made);
+  } catch (err) {
+    if (err instanceof MakeupError) {
+      return c.json({ error: err.message, code: err.code }, MAKEUP_STATUS[err.code] ?? 409);
+    }
+    console.error('[sessions/makeup]', err);
+    return c.json({ error: '設定補課失敗', code: 'DB_ERROR' }, 500);
   }
 
+  // 多勾到的人今天或之前刷過卡就補出席；自己記 log，不擋（名單已經存了）
+  if (made.added.length > 0) {
+    await fillUncancelledAttendance(supabase, orgId, [
+      { id, class_id: made.classId, session_date: made.date },
+    ]);
+  }
   // #1693：通知任課老師（業務與流水都寫成功之後；背景跑、失敗只記 log）
   await queueScheduleChangeNotice(c, [{ session_id: id, change_type: 'makeup' }]);
+  // 加開時全班都收過通知，沒勾到的要告訴他不用來
+  const notified = await noticeRoster(c, { ...made, addedEnrollments: [] });
 
-  return c.json({ ok: true }, 200);
+  return c.json({ ok: true, notified }, 200);
 });
 
 // ============================================================
@@ -2231,10 +2407,7 @@ app.openapi(setSessionMakeupRoute, async (c) => {
 //
 // 使用者 2026-09-07 裁定：**隱藏已經被補過的**（不是灰掉，是不出現）。
 //
-// **語意是「指定」不是「安排」**（issue #592）：這個系統做不出額外的單堂課
-// （沒有 `POST /sessions`，唯一建立路徑是照班級 `schedules` 批次產生），
-// 所以補課只能是「把一堂**已排定**的課指定成某堂停課的補課」。
-// 端點名與錯誤訊息都要對得上這一點，不要讓行政期待它能生課。
+// 只有單獨加開的課能指定（#3471）；平常排定的課回空清單。
 //
 // **不分頁，回全部 + 一個上限**（design-web 2026-09-07 的構圖）：
 // 消費端是 `p-select` 下拉，而下拉本來就翻不了頁。
@@ -2286,6 +2459,16 @@ app.openapi(listMakeupCandidatesRoute, async (c) => {
     return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
   }
 
+  const { data: added, error: addedError } = await supabase
+    .from('schedule_changes')
+    .select('id')
+    .eq('org_id', orgId)
+    .eq('session_id', id)
+    .eq('change_type', 'creation')
+    .limit(1);
+  if (addedError) return c.json({ error: addedError.message, code: 'DB_ERROR' }, 500);
+  if ((added ?? []).length === 0) return c.json({ data: [] }, 200);
+
   // 反向 embed 帶回「誰補了這堂」——「已經被補過」的判定交給
   // `filterMakeupCandidates`（重用 `mapSessionMakeup`），**不在這裡再寫一次條件**。
   // ⚠️ `made_up_by` 不能加 `!inner`：那會把「沒有補課的停課」整批篩掉 ——
@@ -2311,6 +2494,305 @@ app.openapi(listMakeupCandidatesRoute, async (c) => {
     200,
   );
 });
+
+// ============================================================
+// GET /api/sessions/:id/makeup-attendees —— 這堂停課要補，可以勾誰（#3471）
+// ============================================================
+const toMakeupAttendee = ({ enrollmentId: _, notes, ...rest }: MakeupCandidate) => ({
+  ...rest,
+  notes: [...notes],
+});
+
+const makeupAttendeesRoute = createRoute({
+  method: 'get',
+  path: '/{id}/makeup-attendees',
+  tags: ['Sessions'],
+  summary: '這堂停課的補課可以勾哪些學生、預設勾誰',
+  request: {
+    /** 停課的那堂 */
+    params: z.object({ id: DbUuidSchema }),
+    query: z.object({
+      /** 拿已經加開的這堂來補；不帶就是新加一堂，要帶日期與時間 */
+      sessionId: DbUuidSchema.optional(),
+      date: DateSchema.optional(),
+      startTime: TimeSchema.optional(),
+      endTime: TimeSchema.optional(),
+    }),
+  },
+  responses: {
+    200: {
+      description: '補課那堂在這班上的學生',
+      content: {
+        'application/json': {
+          schema: z.object({ data: z.array(MakeupAttendeeSchema) }),
+        },
+      },
+    },
+    400: {
+      description: '沒帶加開的課，也沒帶日期與時間',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
+    403: {
+      description: '沒有這個分校的權限',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
+    404: { description: '課堂不存在', content: { 'application/json': { schema: ErrorSchema } } },
+    500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+  },
+});
+
+app.openapi(makeupAttendeesRoute, async (c) => {
+  const orgId = c.get('orgId');
+  const { id } = c.req.valid('param');
+  const query = c.req.valid('query');
+  const pool = getAuth(c).pool;
+  if (!pool) return c.json({ error: '讀不到名單', code: 'DB_POOL_UNAVAILABLE' }, 500);
+  try {
+    const { rows } = await pool.query<{
+      id: string;
+      class_id: string;
+      campus_id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+    }>(
+      `select s.id, s.class_id, c.campus_id, s.session_date::text as date,
+              to_char(s.start_time, 'HH24:MI') as start_time, to_char(s.end_time, 'HH24:MI') as end_time
+         from public.sessions s join public.classes c on c.id = s.class_id
+        where s.org_id = $1::uuid and s.id = any($2::uuid[])`,
+      [orgId, [id, ...(query.sessionId ? [query.sessionId] : [])]],
+    );
+    const target = rows.find((r) => r.id === id);
+    if (!target) return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+    if (!isCampusAllowed(getCampusScope(c), target.campus_id)) {
+      return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+    }
+    let slot: { date: string; startTime: string; endTime: string; sessionId?: string };
+    if (query.sessionId) {
+      const session = rows.find((r) => r.id === query.sessionId);
+      if (!session || session.class_id !== target.class_id) {
+        return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+      }
+      slot = {
+        date: session.date,
+        startTime: session.start_time,
+        endTime: session.end_time,
+        sessionId: session.id,
+      };
+    } else if (query.date && query.startTime && query.endTime) {
+      slot = { date: query.date, startTime: query.startTime, endTime: query.endTime };
+    } else {
+      return c.json({ error: '請先選補課的日期和時間', code: 'SLOT_REQUIRED' }, 400);
+    }
+    const [people] = await makeupCandidates(pool, {
+      orgId,
+      items: [{ cancelledSessionId: id, ...slot }],
+    });
+    return c.json(
+      {
+        data: people!.map(toMakeupAttendee),
+      },
+      200,
+    );
+  } catch (err) {
+    console.error('[sessions/makeup-attendees]', err);
+    return c.json({ error: '讀不到名單', code: 'DB_ERROR' }, 500);
+  }
+});
+
+// ============================================================
+// GET／PUT /api/sessions/:id/attendees —— 補課名單（#3471）
+// ============================================================
+const AttendeesResponseSchema = z.object({ data: z.array(MakeupAttendeeSchema) });
+
+/** 路由共用：這堂在不在本機構、在不在他管的分校 */
+async function sessionWriteScope(
+  c: Context<AppEnv>,
+  id: string,
+): Promise<'ok' | 'not-found' | 'out-of-scope'> {
+  const { data, error } = await c
+    .get('supabase')
+    .from('sessions')
+    .select('id, classes!inner(campus_id)')
+    .eq('id', id)
+    .eq('org_id', c.get('orgId'))
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return 'not-found';
+  return isCampusAllowed(getCampusScope(c), sessionCampusId(data as Record<string, unknown>))
+    ? 'ok'
+    : 'out-of-scope';
+}
+
+const attendeesErrors = {
+  403: {
+    description: '沒有這個分校的權限',
+    content: { 'application/json': { schema: ErrorSchema } },
+  },
+  404: { description: '課堂不存在', content: { 'application/json': { schema: ErrorSchema } } },
+  409: {
+    description: '沒有補課名單、已停課、或拿掉了已出席的人',
+    content: { 'application/json': { schema: ErrorSchema } },
+  },
+  500: { description: '操作失敗', content: { 'application/json': { schema: ErrorSchema } } },
+};
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/attendees',
+    tags: ['Sessions'],
+    summary: '改補課名單用：可以勾的學生，勾著的是現在名單上的',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '名單',
+        content: { 'application/json': { schema: AttendeesResponseSchema } },
+      },
+      ...attendeesErrors,
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const orgId = c.get('orgId');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀不到名單', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    try {
+      const scope = await sessionWriteScope(c, id);
+      if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+      if (scope === 'out-of-scope') {
+        return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+      }
+      const { rows } = await pool.query<{
+        attendee_ids: string[] | null;
+        target: string;
+        date: string;
+        start_time: string;
+        end_time: string;
+      }>(
+        `select attendee_ids, coalesce(makeup_for_session_id, id) as target, session_date::text as date,
+                to_char(start_time, 'HH24:MI') as start_time, to_char(end_time, 'HH24:MI') as end_time
+           from public.sessions where org_id = $1::uuid and id = $2::uuid`,
+        [orgId, id],
+      );
+      const session = rows[0];
+      // 一般課沒有補課名單
+      if (!session?.attendee_ids) return c.json({ data: [] }, 200);
+      const [people] = await makeupCandidates(pool, {
+        orgId,
+        items: [
+          {
+            cancelledSessionId: session.target,
+            date: session.date,
+            startTime: session.start_time,
+            endTime: session.end_time,
+            sessionId: id,
+          },
+        ],
+      });
+      const onList = new Set(session.attendee_ids);
+      return c.json(
+        {
+          data: people!.map((p) => ({ ...toMakeupAttendee(p), checked: onList.has(p.studentId) })),
+        },
+        200,
+      );
+    } catch (err) {
+      console.error('[sessions/attendees read]', err);
+      return c.json({ error: '讀不到名單', code: 'DB_ERROR' }, 500);
+    }
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: 'put',
+    path: '/{id}/attendees',
+    tags: ['Sessions'],
+    summary: '改補課名單，傳整份',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': { schema: z.object({ attendeeIds: z.array(DbUuidSchema) }) },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: '已存。`notified` false＝名單已改，通知沒發出去',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                added: z.number().int(),
+                removed: z.number().int(),
+                notified: z.boolean(),
+              }),
+            }),
+          },
+        },
+      },
+      400: {
+        description: '一位都沒勾，或有人那天不在這班',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      ...attendeesErrors,
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { attendeeIds } = c.req.valid('json');
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '名單沒有存成功', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    let made: Awaited<ReturnType<typeof replaceAttendeesInTx>>;
+    try {
+      const scope = await sessionWriteScope(c, id);
+      if (scope === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+      if (scope === 'out-of-scope') {
+        return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+      }
+      made = await withTx(pool, (db) =>
+        replaceAttendeesInTx(db, { orgId, sessionId: id, attendeeIds, userId }),
+      );
+    } catch (err) {
+      if (err instanceof MakeupError) {
+        return c.json({ error: err.message, code: err.code }, MAKEUP_STATUS[err.code] ?? 409);
+      }
+      console.error('[sessions/attendees write]', err);
+      return c.json({ error: '名單沒有存成功', code: 'DB_ERROR' }, 500);
+    }
+    auditClearedKeeps(c, made);
+    if (made.added.length + made.removed.length > 0) {
+      logAudit(
+        supabase,
+        {
+          orgId,
+          userId,
+          resourceType: 'session',
+          resourceId: id,
+          action: 'update_makeup_attendees',
+          details: { added: [...made.added], removed: [...made.removed] },
+        },
+        waitUntilFrom(c),
+      );
+    }
+    // 今天或之前刷過卡的人補出席；自己記 log，不擋（名單已經存了）
+    if (made.added.length > 0) {
+      await fillUncancelledAttendance(supabase, orgId, [
+        { id, class_id: made.classId, session_date: made.date },
+      ]);
+    }
+    const notified = await noticeRoster(c, made);
+    return c.json(
+      { data: { added: made.added.length, removed: made.removed.length, notified } },
+      200,
+    );
+  },
+);
 
 const cancelSessionRoute = createRoute({
   method: 'post',

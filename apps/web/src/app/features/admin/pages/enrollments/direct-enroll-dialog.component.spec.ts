@@ -467,40 +467,47 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       );
     });
 
-    it('生效迄早於開課日（#3531）：照伺服器那句寫在底部、不送、不給開期連結；改了日期就好', async () => {
-      const { cmp, create, fill, fixture, el, hint, prorationPreview } = setup(['manage_finance']);
-      const error = '生效迄 3/20 早於開課日 4/10，這段期間沒有課，請改生效迄';
-      prorationPreview.mockReturnValue(
-        throwError(() => ({
-          status: 400,
-          error: { code: 'EFFECTIVE_TO_TOO_EARLY', error },
-        })) as never,
-      );
-      fill();
-      cmp.to.set('2027-03-20');
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
-      expect(hint()).toBe(error);
-      expect(el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
-      cmp.save();
-      expect(create).not.toHaveBeenCalled();
+    it.each([
+      ['EFFECTIVE_TO_TOO_EARLY', '生效迄 3/20 早於開課日 4/10，這段期間沒有課，請改生效迄'],
+      ['NO_LESSONS_LEFT', '生效迄 3/20 以前沒有課，請改生效迄'],
+    ])(
+      '日期裡沒有課（#3531）%s：照伺服器那句寫在底部、不送、不給開期連結；改了日期就好',
+      async (code, error) => {
+        const { cmp, create, fill, fixture, el, hint, prorationPreview } = setup([
+          'manage_finance',
+        ]);
+        prorationPreview.mockReturnValue(
+          throwError(() => ({
+            status: 400,
+            error: { code, error },
+          })) as never,
+        );
+        fill();
+        cmp.to.set('2027-03-20');
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(hint()).toBe(error);
+        expect(el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
+        cmp.save();
+        expect(create).not.toHaveBeenCalled();
 
-      prorationPreview.mockReturnValue(
-        of({
-          fullAmount: 3100,
-          amount: 3100,
-          note: null,
-          periodLabel: '4 月',
-          opensOn: null,
-        }) as never,
-      );
-      cmp.to.set('2027-04-30');
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
-      expect(hint()).toBe('');
-    });
+        prorationPreview.mockReturnValue(
+          of({
+            fullAmount: 3100,
+            amount: 3100,
+            note: null,
+            periodLabel: '4 月',
+            opensOn: null,
+          }) as never,
+        );
+        cmp.to.set('2027-04-30');
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(hint()).toBe('');
+      },
+    );
 
     it('有沒有財務權限都印同一條算式（易用性第 2 線：算式是實況，不分權限改寫）', async () => {
       const { fill, fixture, el } = setup(['manage_finance']);

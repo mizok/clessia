@@ -1,5 +1,7 @@
 import { moneySplit, type MoneySplit } from '@clessia/refund-rules';
 import type {
+  DecidedPerson,
+  DecidedSession,
   MemberSummary,
   RefundDecisionRow,
   UnmadeMoney,
@@ -120,6 +122,98 @@ export function memberLines(r: MemberSummary | null): string[] {
     `這期 ${s.sessions} 堂：上過 ${s.attended}、請假 ${s.onLeave}、缺席 ${s.absent}`,
     [cancelled, `還沒上 ${s.future} 堂`].filter(Boolean).join('；'),
   ];
+}
+
+/**
+ * 已經選過的一堂那句話（v19-01b）：「退 3 位、不退 8 位（家長同意看錄影，林主任 12/4 選的）」。
+ * 同一種選法的人原因、誰、哪天都一樣才寫括號；不一樣的點改選看每一位（#3472 ①）。
+ */
+export function decidedLine(s: DecidedSession): string {
+  const part = (choice: 'refund' | 'keep', word: string) => {
+    const ps = s.people.filter((p) => p.choice === choice);
+    if (!ps.length) return '';
+    const who = new Set(ps.map((p) => `${p.reason}|${p.decidedBy ?? ''}|${p.decidedOn}`));
+    const p = ps[0]!;
+    const by = `${p.decidedBy ?? ''} ${shortDay(p.decidedOn)} 選的`.trim();
+    return `${word} ${ps.length} 位${who.size === 1 ? `（${p.reason}，${by}）` : ''}`;
+  };
+  return [part('refund', '退'), part('keep', '不退')].filter(Boolean).join('、');
+}
+
+/** 改選對話框的一位（#3472 定案：先撤回、回到上面重選） */
+export interface ReviseRow {
+  readonly person: DecidedPerson;
+  /** 能勾＝能撤回；不能的寫 lock（甲：寫在名字下面） */
+  readonly lock: string | null;
+  readonly lines: readonly string[];
+  /** 撤回後家長要再繳多少：只有待退清單上的錢不夠抵時算得出，其他 null（不另開端點，討論席 12-30） */
+  readonly payMore: number | null;
+  /** 待退清單上他的錢會變少或消失 */
+  readonly owedChanges: boolean;
+}
+
+/**
+ * 每位寫什麼（討論席 12-30 定案）。停課頁的「退錢」只減帳單、不記實際退款（`writeRefundInTx`
+ * payment_id null），所以不問錢給了沒：一律寫「只改了帳單」，撤回時傳 moneyReturned=false。
+ * `owed`：待退清單（`GET /invoices/overpaid-queue`）每張帳單多繳多少。
+ */
+export function reviseRows(s: DecidedSession, owed: ReadonlyMap<string, number>): ReviseRow[] {
+  return s.people.map((p) => {
+    const lines: string[] = [];
+    let payMore: number | null = null;
+    let owedChanges = false;
+    if (p.choice === 'refund' && p.locked) {
+      // 鎖住的可能是之後真的退過錢才鎖的：不寫「還沒退錢」、撤回後、待退，以免財務再退一次
+      lines.push('退錢');
+    } else if (p.choice === 'refund') {
+      const n = p.amount ?? 0;
+      lines.push(`退錢：只改了帳單，還沒退錢給家長。撤回後帳單加回 ${yuan(n)}`);
+      const others = p.actionDates.filter((d) => d !== s.sessionDate);
+      if (others.length)
+        lines.push(
+          `這筆退錢也包含 ${others.map(shortDay).join('、')} 那堂，撤回後一起回到上面「要決定」`,
+        );
+      const m = p.invoiceId ? owed.get(p.invoiceId) : undefined;
+      if (m) {
+        owedChanges = true;
+        if (m > n) lines.push(`待退清單上他的 ${yuan(m)}會變成 ${yuan(m - n)}`);
+        else {
+          lines.push(`會從待退清單消失（現在 ${yuan(m)}）`);
+          if (n > m) {
+            payMore = n - m;
+            lines.push(`撤回後還要繳 ${yuan(payMore)}`);
+          }
+        }
+      }
+    } else {
+      lines.push(`不退：${p.reason}`);
+    }
+    lines.push(`${p.decidedBy ?? ''} ${shortDay(p.decidedOn)} 選的`.trim());
+    return { person: p, lock: p.locked, lines, payMore, owedChanges };
+  });
+}
+
+/** 按鈕旁的後果：「撤回 3 位，其中 1 位家長要再繳 500 元」 */
+export function reviseSummary(rows: readonly ReviseRow[]): string {
+  if (!rows.length) return '';
+  const pay = rows.filter((r) => r.payMore);
+  const owedOnly = rows.filter((r) => r.owedChanges && !r.payMore);
+  return [
+    `撤回 ${rows.length} 位`,
+    pay.length
+      ? `其中 ${pay.length} 位家長要再繳 ${yuan(pay.reduce((n, r) => n + r.payMore!, 0))}`
+      : '',
+    owedOnly.length ? `${owedOnly.length} 位的待退會變少或消失` : '',
+  ]
+    .filter(Boolean)
+    .join('，');
+}
+
+/** 整堂都不能改時，鈕旁那句（甲）：原因都一樣就寫出來，不一樣就請看名字下面 */
+export function allLockedText(rows: readonly ReviseRow[]): string | null {
+  if (!rows.length || rows.some((r) => !r.lock)) return null;
+  const why = new Set(rows.map((r) => r.lock));
+  return why.size === 1 ? `這堂都不能改：${rows[0]!.lock}` : '這堂都不能改，原因寫在每位名字下面';
 }
 
 /** 「少收 500 元、退 500 元」：只有一種就只寫一種 */

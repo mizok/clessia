@@ -9,16 +9,16 @@ import { motionMs } from '@shared/utils/motion.util';
  * 動畫在選完那一刻一次排好：首頁建畫面佔住主執行緒時，不會停在兩段中間。
  * 除了擦字的 mask，都只動 transform 與透明度。
  */
-/** 選完這麼久首頁還沒到，就在 logo 下面寫「載入中…」 */
-export const LOADING_AFTER_MS = 1500;
+/** 選完這麼久首頁還沒到，就在 logo 下面寫「載入中…」：整段 1.8 秒播完、淡出後還沒進去才寫（#3612） */
+export const LOADING_AFTER_MS = 2300;
 const SLIDE_EASE = 'cubic-bezier(0.3, 0, 0.1, 1)';
 const LEAVE_EASE = 'cubic-bezier(0.4, 0, 0.8, 0.6)';
 const ARRIVE_EASE = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
 /** 左、右、底三片縮放的中心，各在自己身上（順序同 `BrandMarkComponent` 的 polygon） */
 const FACE_ORIGINS = ['25% 36%', '75% 36%', '50% 80%'];
 /**
- * 整段的時間表（毫秒，從選完那一刻算）。整段共 `TOTAL`，對到 `--motion-launch`，
- * 放慢時每一格一起放慢、先後不變。
+ * 整段的時間表（毫秒，從選完那一刻算）。整段共 `TOTAL`，對到 `--motion-launch`（現在 1.8 秒，#3612），
+ * 放慢時每一格一起放慢、先後不變：這裡的數字是比例，不是實際毫秒。
  */
 const TOTAL = 1200;
 const FACES_START = 300;

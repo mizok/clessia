@@ -653,15 +653,11 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     ref?.onClose.subscribe((result?: AddMakeupResult) => {
       if (!result) return;
       const day = format(parseISO(result.date), 'M/d');
-      this.messageService.add(
-        result.linked
-          ? { severity: 'success', summary: '已加開補課', detail: `${day} 補這堂停課` }
-          : {
-              severity: 'warn',
-              summary: `已加開 ${day} 的課，但沒標成補課`,
-              detail: `到 ${day} 那堂的 ⋯ 選「指定為補課」補上。`,
-            },
-      );
+      this.messageService.add({
+        severity: 'success',
+        summary: '已加開補課',
+        detail: `${day} 補這堂停課`,
+      });
       this.showDay(parseISO(result.date));
     });
   }
