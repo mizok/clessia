@@ -500,6 +500,19 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     }
   });
 
+  it('沒試聽過的人不變：1/28 報名、1 月只剩 1/24 停課補在 1/31 那堂，退班照天數列 1 月', async () => {
+    const math = await klass();
+    await q('delete from sessions where id = $1', [math.at['01-31']]);
+    await cancel(math, '01-24', '01-31');
+    const kid = await student();
+    const e = await enroll(kid, math.id, '01-28');
+    expect(e.period).toBe('二月');
+    await attend(kid, math, '02-10');
+    expect((await leave(e.enrollmentId, '02-10')).unbilled).toMatchObject([
+      { periodName: '一月', usage: { used: 4, total: 4, unit: 'day' } },
+    ]);
+  });
+
   it('停課沒補的名單：開帳前就排的試聽沒收學費，不列；開帳後才排的收過了，照列', async () => {
     const math = await klass();
     const [before, after] = [await student(), await student()];
