@@ -171,6 +171,28 @@ describe('ClassDetailPage', () => {
     expect(generate()).not.toBeNull();
   });
 
+  it('結束的班帶去看班結束後要處理的錢（帶這一班）；沒有財務管理的不給連結（#3404）', () => {
+    Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+      value: signal('2027-02-11'),
+    });
+    const link = () => {
+      const f = TestBed.createComponent(ClassDetailPage);
+      f.detectChanges();
+      (f.componentInstance as any).cls.update((c: object) => ({ ...c, endDate: '2027-02-10' }));
+      f.detectChanges();
+      const ended = (f.nativeElement as HTMLElement).querySelector('[data-testid="class-ended"]')!;
+      return ended.querySelector('a');
+    };
+    expect(link()?.textContent?.trim()).toBe('看班結束後要處理的錢');
+    expect(link()?.getAttribute('href')).toBe(`/admin/payments/class-end?classId=${seedClassId}`);
+    hasPermission.mockImplementation((p) => p !== 'manage_finance');
+    try {
+      expect(link()).toBeNull();
+    } finally {
+      hasPermission.mockImplementation(() => true);
+    }
+  });
+
   describe('工具列（A6 class.html .tbar__act）：產生課堂＋⋮', () => {
     it('⋮ 有編輯班級、停用班級、課堂管理（同課程列表班級 ⋮ 的動作，換位置）', () => {
       const items = (component as any).classMenuItems() as Array<{ label: string }>;

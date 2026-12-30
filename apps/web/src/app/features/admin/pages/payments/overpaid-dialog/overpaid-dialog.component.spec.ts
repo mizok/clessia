@@ -1,9 +1,11 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
 import { DialogService, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { CampusContextService } from '@core/campus-context.service';
+import { ClassSettlementsService } from '@core/class-settlements.service';
 import { InvoicesService, type OverpaidRow } from '@core/invoices.service';
 
 import { RefundDialogComponent } from '../refund-dialog/refund-dialog.component';
@@ -39,7 +41,7 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     fixture.detectChanges();
   };
 
-  async function open(rows: OverpaidRow[] | 'error') {
+  async function open(rows: OverpaidRow[] | 'error', undecided: string[] = []) {
     service.overpaidQueue
       .mockReset()
       .mockReturnValue(rows === 'error' ? throwError(() => new Error('x')) : of(rows));
@@ -49,7 +51,12 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     await TestBed.configureTestingModule({
       imports: [OverpaidDialogComponent],
       providers: [
+        provideRouter([]),
         { provide: InvoicesService, useValue: service },
+        {
+          provide: ClassSettlementsService,
+          useValue: { undecidedInvoices: () => of(new Set(undecided)) },
+        },
         { provide: DynamicDialogRef, useValue: ref },
         { provide: CampusContextService, useValue: { id: () => 'campus-1' } },
       ],
@@ -169,5 +176,20 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     TestBed.resetTestingModule();
     await open('error');
     expect(text()).toContain('沒有讀到多繳的帳單');
+  });
+
+  it('班結束、少收或照收還沒決定的那張：寫一句、帶去名單並關窗；別張不寫（#3404）', async () => {
+    await open([ROW, { ...ROW, invoiceId: 'i2' }], ['i2']);
+    const note = (id: string) =>
+      el().querySelector(`[data-invoice="${id}"] [data-testid="overpaid-class-end"]`);
+    expect(note('i1')).toBeNull();
+    expect(note('i2')?.textContent?.replace(/\s+/g, ' ')).toContain(
+      '這班結束了，少收或照收還沒決定，決定後可能還要再退。',
+    );
+    const link = note('i2')!.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe('/admin/payments/class-end');
+    vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    link.click();
+    expect(ref.close).toHaveBeenCalledWith({ changed: false });
   });
 });

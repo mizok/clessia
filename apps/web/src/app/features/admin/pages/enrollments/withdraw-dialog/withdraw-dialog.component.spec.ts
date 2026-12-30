@@ -1,4 +1,5 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, Subject, throwError } from 'rxjs';
 
@@ -67,12 +68,12 @@ describe('WithdrawDialogComponent（#3300）', () => {
     input.dispatchEvent(new Event('input'));
     await settle();
   };
-  const open = async (over: Partial<WithdrawalPlan> = {}, failed?: string) => {
+  const open = async (over: Partial<WithdrawalPlan> = {}, failed?: string, code?: string) => {
     plan
       .mockReset()
       .mockReturnValue(
         failed
-          ? throwError(() => ({ error: { message: failed } }))
+          ? throwError(() => ({ error: { error: code, message: failed } }))
           : of({ data: { ...PLAN, ...over } }),
       );
     withdraw.mockReset().mockReturnValue(of({ data: { lastDay: '', due: 1500, refund: 0 } }));
@@ -82,6 +83,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     TestBed.configureTestingModule({
       imports: [WithdrawDialogComponent],
       providers: [
+        provideRouter([]),
         {
           provide: EnrollmentsService,
           useValue: {
@@ -783,5 +785,20 @@ describe('WithdrawDialogComponent（#3300）', () => {
       );
       expect(close).toHaveBeenCalledWith({ kind: 'withdrawn', due: 1500, refund: 0 });
     });
+  });
+
+  it('跟著班結束的：寫原因、帶去班結束名單並關窗；別的錯不給連結（#3404）', async () => {
+    const link = () => el().querySelector<HTMLAnchorElement>('a');
+    await open({}, '這位學生的報名已經跟著班結束', 'class-ended');
+    expect(text()).toContain('這位學生的報名已經跟著班結束');
+    expect(link()?.textContent?.trim()).toBe('看班結束後要處理的人');
+    expect(link()?.getAttribute('href')).toBe('/admin/payments/class-end');
+    vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    link()!.click();
+    expect(close).toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    await open({}, '這位學生已經退班', 'not-active');
+    expect(text()).toContain('這位學生已經退班');
+    expect(link()).toBeNull();
   });
 });
