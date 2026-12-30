@@ -3,7 +3,7 @@ title: 課堂行事曆（Admin Calendar）
 summary: 統一行事曆介面，管理員可瀏覽課堂並直接處理停課、代課、調課。
 category: spec
 status: active
-updated: 2026-10-04
+updated: 2026-12-30
 tags: [specs, admin, academic, calendar]
 ---
 
@@ -40,6 +40,7 @@ tags: [specs, admin, academic, calendar]
 - `GET /api/sessions/:id/changes` — 查詢單一課堂異動紀錄
 - `POST /api/sessions/:id/cancel` — 停課
 - `POST /api/sessions/:id/substitute` — 代課
+  - 視窗的老師名單用 `GET /api/sessions/teacher-availability`（跟安排補課同一支，#3556），畫面見 [[specs/sitemap/admin/sessions]]
 - `POST /api/sessions/:id/reschedule` — 調課
 - 批次端點的預覽（`dryRun: true`）不寫入，`updated` 回「會影響幾堂」，跟實際執行同一個數字（#3214）
 - `PATCH /api/sessions/batch-substitute` — 批次代課（#1110）：逐堂寫 `substitute` 異動（原老師、`operation_source=batch`），

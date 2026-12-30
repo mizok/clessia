@@ -141,6 +141,8 @@ export async function periodSessions(
 /** 開帳數堂用的一堂：還沒產生的課沒有 id */
 export type CountedSession = Omit<PeriodSession, 'sessionId'> & {
   readonly sessionId: string | null;
+  /** 還沒產生的課才給：停權看下課時刻（#3455） */
+  readonly endTime?: string;
 };
 
 /** 開帳用的一班一期（`billableSessions`） */
@@ -217,6 +219,7 @@ export async function billableSessions(
       originalDate: p.sessionDate,
       actualDate: p.sessionDate,
       startTime: p.startTime.slice(0, 5),
+      endTime: p.endTime,
       state: 'held',
       cancelledAt: null,
       takenSessionId: null,
@@ -456,6 +459,10 @@ export interface BillableCounts {
   /** 排過一段、後面沒有固定課表，數不出來 */
   readonly openEnded?: boolean;
 }
+
+/** 數得出來的堂；後面的課還沒排的班整期都數不出來 */
+export const countableRows = (billable: BillableSessions | undefined): readonly CountedSession[] =>
+  billable && !billable.openEnded ? billable.rows : [];
 
 export function billableCounts(
   billable: BillableSessions | undefined,

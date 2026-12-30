@@ -370,6 +370,21 @@ run('班結束後老師再看 30 天（#3527）', () => {
     expect(await access('d31')).toEqual([[fx.klass.d31, 'read']]);
     expect(await access('swap')).toEqual([[fx.klass.swap, 'read']]);
 
+    // #3545：列表帶同一個值，「只能看」列表與點進去才寫得一樣；管理員不帶（詳情也不帶）
+    const listed = (await call('/api/academy-exams?pageSize=200')).body.data as Array<{
+      id: string;
+      classes: Array<{ id: string; myAccess?: string }>;
+    }>;
+    for (const [key, want] of [
+      ['d30', 'edit'],
+      ['d31', 'read'],
+      ['swap', 'read'],
+    ] as const) {
+      expect(listed.find((e) => e.id === fx.exam[key])?.classes, key).toEqual([
+        expect.objectContaining({ id: fx.klass[key], myAccess: want }),
+      ]);
+    }
+
     const scores = await call(`/api/academy-exams/${fx.exam.d31}/scores`);
     expect(scores.status).toBe(200);
     expect(JSON.stringify(scores.body)).toContain(fx.student.d31);

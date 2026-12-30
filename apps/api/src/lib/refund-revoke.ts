@@ -51,6 +51,13 @@ export interface RevokeTarget {
   readonly meals: readonly Meal[];
 }
 
+/** 退費動作 `a` 減的錢加回了沒；家長端「結算中」（`overpaid-queue`）也用這句 */
+export const RECHARGED_SQL = `case when exists (select 1 from public.session_waivers sw where sw.refund_action_id = a.id)
+                 then not exists (select 1 from public.session_waivers sw
+                                   where sw.refund_action_id = a.id and sw.recharged_at is null)
+                 else coalesce((select sum(ri.amount) from public.invoice_items ri
+                                 where ri.refund_action_id = a.id), 0) >= 0 end`;
+
 /** 撤回前的檢查；退費視窗列〔撤回〕時用同一支（lock=false），真的撤回時在交易裡鎖住再判一次 */
 export async function checkRevoke(
   db: Queryable,
@@ -69,11 +76,7 @@ export async function checkRevoke(
             exists (select 1 from public.invoice_items w
                      where w.refund_action_id = a.id and w.waiver_role = 'waive') as waived,
             -- 減了之後加回了沒（#3578 第 8 點）：列得出堂的看每堂都補收了沒，列不出堂的看明細加總回到 0
-            case when exists (select 1 from public.session_waivers sw where sw.refund_action_id = a.id)
-                 then not exists (select 1 from public.session_waivers sw
-                                   where sw.refund_action_id = a.id and sw.recharged_at is null)
-                 else coalesce((select sum(ii.amount) from public.invoice_items ii
-                                 where ii.refund_action_id = a.id), 0) >= 0 end as recharged,
+            ${RECHARGED_SQL} as recharged,
             -- 退班時的決定、決定不退多繳的（#3477 PR2）不算「之後的退費」：都沒動到錢，算進來先前的退費就撤不回
             -- （#3477 二讀）；同一筆報名退班前的退費另由 withdrawn-since 擋
             exists (select 1 from public.refund_actions b

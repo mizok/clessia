@@ -742,6 +742,94 @@ run('正常上到結束日自動結束（#3476）', () => {
     expect(await counts()).toEqual([1, 1, 1]);
   });
 
+  // 方案 0 元、沒談定金額的人，開帳不會開（`billing-run.ts`）→ 提醒也不能算他，不然關不掉（#3613）
+  describe('待開單提醒：方案 0 元、沒談定金額的不算', () => {
+    const setup = async () => {
+      // 別則留下的期與報名不進這次的數
+      await q("update enrollments set status = 'void' where org_id = $1", [ctx.orgId]);
+      await q('delete from billing_periods where org_id = $1', [ctx.orgId]);
+      const cal = await one('insert into billing_calendars (org_id, name) values ($1, $2)', [
+        ctx.orgId,
+        `公益 ${crypto.randomUUID()}`,
+      ]);
+      const plan = (name: string, amount: number) =>
+        one(
+          `insert into fee_templates (org_id, name, billing_mode, amount, calendar_id)
+           values ($1, $2, 'period', $3, $4)`,
+          [ctx.orgId, `${name} ${cal}`, amount, cal],
+        );
+      const zero = await plan('公益班', 0);
+      const normal = await plan('一般', 15000);
+      const period = await one(
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+         values ($1, $2, '冬季', '2026-01-01', '2026-03-31')`,
+        [ctx.orgId, cal],
+      );
+      const klass = await newClass(`公益班 ${cal}`);
+      const kid = async (plan: string, agreed: number | null) => {
+        const id = await enroll(klass, 'active');
+        await q(
+          "update enrollments set billing_mode = 'period', fee_template_id = $2, agreed_amount = $3 where id = $1",
+          [id, plan, agreed],
+        );
+        return id;
+      };
+      return { zero, normal, period, kid };
+    };
+    /** 列表的人數、每日通知的人數（全分校、逐分校）；0＝不列、不通知 */
+    const pending = async () => {
+      const res = await app.request('/api/billing-periods/upcoming-unbilled', {}, env);
+      expect(res.status, await res.clone().text()).toBe(200);
+      const { data } = (await res.json()) as { data: Array<{ pendingEnrollmentCount: number }> };
+      const db = await pool!.connect();
+      try {
+        const [p] = await fetchUpcomingPeriods(db, [ctx.orgId], NEXT);
+        return [data[0]?.pendingEnrollmentCount ?? 0, p!.pending_all, p!.pending_campus_ids.length];
+      } finally {
+        db.release();
+      }
+    };
+
+    it('只有這種人：不列、不通知；另有一般生只算一般生；免收生（談定 0）、談定 500 的照算。班結束前後一樣', async () => {
+      const { zero, kid } = await setup();
+      await kid(zero, null);
+      await kid(zero, null);
+      expect(await pending()).toEqual([0, 0, 0]);
+      await auto();
+      expect(await pending()).toEqual([0, 0, 0]);
+
+      const more = await setup();
+      await more.kid(more.zero, null);
+      await more.kid(more.normal, null);
+      await more.kid(more.normal, 0);
+      await more.kid(more.zero, 500);
+      expect(await pending()).toEqual([3, 3, 3]);
+      await auto();
+      expect(await pending()).toEqual([3, 3, 3]);
+    });
+
+    it('跟著班結束、報名時已經開過這期學費的：開帳不會再開，提醒也不算', async () => {
+      const { normal, period, kid } = await setup();
+      const id = await kid(normal, null);
+      const [e] = await q<{ student_id: string }>(
+        'select student_id from enrollments where id = $1',
+        [id],
+      );
+      const invoice = await one(
+        'insert into invoices (org_id, student_id, campus_id) values ($1, $2, $3)',
+        [ctx.orgId, e!.student_id, fx.campus],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, enrollment_id, type, amount, billing_period_id)
+         values ($1, $2, 'tuition', 15000, $3)`,
+        [invoice, id, period],
+      );
+      expect(await pending()).toEqual([0, 0, 0]);
+      await auto();
+      expect(await pending()).toEqual([0, 0, 0]);
+    });
+  });
+
   /** 1 月開帳會開多少（預覽，整個機構） */
   const january = async () => {
     const res = await app.request(

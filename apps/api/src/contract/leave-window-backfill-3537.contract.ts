@@ -311,7 +311,11 @@ run('補寫既有的假只補時段蓋到的堂（#3537）', () => {
     ]);
     expect((await records())['晚']).toBeUndefined();
     clock('16:00');
-    await send('PATCH', `/api/enrollments/${enrollment}/status`, { status: 'active' });
+    await send('POST', `/api/enrollments/${enrollment}/resume`, {
+      invoices: [],
+      newInvoicesTotal: 0,
+      note: null,
+    });
     expect(await records()).toEqual({ 早: 'on_leave', 晚: 'present' });
   });
 
