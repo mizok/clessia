@@ -15,7 +15,9 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { WithdrawalFormComponent } from './withdrawal-form.component';
 
-export type WithdrawTarget = Pick<Enrollment, 'id' | 'studentName' | 'className'>;
+/** `classId`：班已經結束時連到那一班的名單；退費視窗開的沒有 */
+export type WithdrawTarget = Pick<Enrollment, 'id' | 'studentName' | 'className'> &
+  Partial<Pick<Enrollment, 'classId'>>;
 export type WithdrawResult =
   | { readonly kind: 'withdrawn'; readonly due: number; readonly refund: number }
   /** `shortBilledTo`：預定期間開過只算到這天的學費，差的要補收 */
@@ -41,7 +43,7 @@ const messageOf = (err: unknown): string | null =>
 export class WithdrawDialogComponent {
   protected readonly ref = inject<DynamicDialogRef<WithdrawDialogComponent>>(DynamicDialogRef);
   private readonly service = inject(EnrollmentsService);
-  private readonly target = inject(DynamicDialogConfig).data.enrollment as WithdrawTarget;
+  protected readonly target = inject(DynamicDialogConfig).data.enrollment as WithdrawTarget;
 
   protected readonly form = viewChild(WithdrawalFormComponent);
   protected readonly subject = `${this.target.studentName}・${this.target.className}`;

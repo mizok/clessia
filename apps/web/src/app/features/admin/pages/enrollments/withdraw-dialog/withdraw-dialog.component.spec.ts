@@ -96,7 +96,11 @@ describe('WithdrawDialogComponent（#3300）', () => {
         { provide: DynamicDialogRef, useValue: { close } },
         {
           provide: DynamicDialogConfig,
-          useValue: { data: { enrollment: { id: 'e1', studentName: '小華', className: '數學' } } },
+          useValue: {
+            data: {
+              enrollment: { id: 'e1', studentName: '小華', className: '數學', classId: 'c1' },
+            },
+          },
         },
       ],
     });
@@ -792,7 +796,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await open({}, '這位學生的報名已經跟著班結束', 'class-ended');
     expect(text()).toContain('這位學生的報名已經跟著班結束');
     expect(link()?.textContent?.trim()).toBe('看班結束後要處理的人');
-    expect(link()?.getAttribute('href')).toBe('/admin/payments/class-end');
+    expect(link()?.getAttribute('href')).toBe('/admin/payments/class-end?classId=c1');
     vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     link()!.click();
     expect(close).toHaveBeenCalled();

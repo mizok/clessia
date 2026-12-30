@@ -62,7 +62,7 @@ export class OverpaidDialogComponent {
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
   /** 班結束了、應繳還沒決定的帳單（#3404）：現在退的只是原本多繳的那筆。讀不到就不寫 */
-  protected readonly undecided = signal<ReadonlySet<string>>(new Set());
+  protected readonly undecided = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly classSettlePath = RoutesCatalog.ADMIN_CLASS_SETTLE.absolutePath;
   private changed = false;
 

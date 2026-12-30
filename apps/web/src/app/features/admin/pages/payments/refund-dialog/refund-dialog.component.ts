@@ -134,8 +134,8 @@ export class RefundDialogComponent {
     readonly receiptNo: number | null;
     readonly paymentId: string;
   } | null>(null);
-  /** 班結束了、這張少收或照收還沒決定（#3404）：提醒到名單處理，不擋。讀不到就不寫 */
-  protected readonly undecided = signal(false);
+  /** 班結束了、這張少收或照收還沒決定的是哪一班（#3404）：提醒到名單處理，不擋。讀不到就不寫 */
+  protected readonly undecided = signal<string | null>(null);
   protected readonly classSettlePath = RoutesCatalog.ADMIN_CLASS_SETTLE.absolutePath;
   private readonly proofPrint = viewChild.required(RefundProofPrintComponent);
   protected readonly saveError = signal<string | null>(null);
@@ -310,7 +310,7 @@ export class RefundDialogComponent {
     inject(ClassSettlementsService)
       .undecidedInvoices()
       .pipe(takeUntilDestroyed())
-      .subscribe((ids) => this.undecided.set(ids.has(this.invoiceId)));
+      .subscribe((ids) => this.undecided.set(ids.get(this.invoiceId) ?? null));
     this.ask$
       .pipe(
         // ponytail: 不 debounce，switchMap 取消上一個；打字太頻繁再加

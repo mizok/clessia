@@ -31,18 +31,21 @@ export async function enqueueClassSettleNotices(
     class_name: string;
     end_date: string;
   }>(
-    `select distinct on (r.class_id) r.id, r.org_id, r.class_id, c.name as class_name, r.end_date::text as end_date
-       from public.class_end_runs r
+    // 先取每班最近一次收班再比日期：同一班收兩次時快照只記最初那次，所以有沒有人沒處理要看整個班
+    `select r.id, r.org_id, r.class_id, c.name as class_name, r.end_date::text as end_date
+       from (select distinct on (class_id) id, org_id, class_id, end_date
+               from public.class_end_runs
+              where $2::uuid[] is null or org_id = any($2)
+              order by class_id, created_at desc, id desc) r
        join public.classes c on c.id = r.class_id
       where r.end_date between $1::date - ${NOTICE_DAYS} and $1::date - 1
-        and ($2::uuid[] is null or r.org_id = any($2))
         and exists (select 1 from public.enrollment_end_snapshots x
-                     where x.run_id = r.id and x.settled_at is null and x.status <> 'withdrawal')
+                      join public.enrollments e on e.id = x.enrollment_id
+                     where e.class_id = r.class_id and x.settled_at is null and x.status <> 'withdrawal')
         -- 隔天那則發過了；收班當下發的不算，沒收到的人要補
         and not exists (select 1 from public.notifications n
                          where n.org_id = r.org_id and n.dedupe_key = 'class_ended:' || r.id
-                           and (n.created_at at time zone 'Asia/Taipei')::date > r.end_date)
-      order by r.class_id, r.created_at desc, r.id desc`,
+                           and (n.created_at at time zone 'Asia/Taipei')::date > r.end_date)`,
     [today, orgs],
   );
   if (runs.length === 0) return 0;

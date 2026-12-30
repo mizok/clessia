@@ -123,13 +123,18 @@ export class ClassSettlementsService {
       .pipe(map((r) => r.data));
   }
 
-  /** 還沒決定少收或照收的帳單：待退清單、退費視窗用來提醒。只是提醒，讀不到就當沒有 */
-  undecidedInvoices(): Observable<ReadonlySet<string>> {
+  /** 還沒決定少收或照收的帳單 → 哪一班（連到名單時帶上，不受頂欄分校影響）：待退清單、退費視窗用來提醒。只是提醒，讀不到就當沒有 */
+  undecidedInvoices(): Observable<ReadonlyMap<string, string>> {
     return this.list().pipe(
       map(
-        (rows) => new Set(rows.flatMap((r) => r.invoices.flatMap((i) => (i.asked ? [i.id] : [])))),
+        (rows) =>
+          new Map(
+            rows.flatMap((r) =>
+              r.invoices.flatMap((i) => (i.asked ? [[i.id, r.classId] as const] : [])),
+            ),
+          ),
       ),
-      catchError(() => of(new Set<string>())),
+      catchError(() => of(new Map<string, string>())),
     );
   }
 

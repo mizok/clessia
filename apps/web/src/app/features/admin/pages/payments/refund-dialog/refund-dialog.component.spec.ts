@@ -133,7 +133,9 @@ describe('RefundDialogComponent（#3434）', () => {
         { provide: InvoicesService, useValue: service },
         {
           provide: ClassSettlementsService,
-          useValue: { undecidedInvoices: () => of(new Set(over.undecided)) },
+          useValue: {
+            undecidedInvoices: () => of(new Map(over.undecided?.map((id) => [id, 'c1']))),
+          },
         },
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-11-30' } },
         { provide: MessageService, useValue: { add } },
@@ -997,7 +999,7 @@ describe('RefundDialogComponent（#3434）', () => {
     );
     expect(m.radios('為什麼退').length).toBeGreaterThan(0);
     const link = note(m.el)!.querySelector('a')!;
-    expect(link.getAttribute('href')).toBe('/admin/payments/class-end');
+    expect(link.getAttribute('href')).toBe('/admin/payments/class-end?classId=c1');
     vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     link.click();
     expect(m.close).toHaveBeenCalled();

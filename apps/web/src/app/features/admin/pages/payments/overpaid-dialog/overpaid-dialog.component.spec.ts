@@ -55,7 +55,7 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
         { provide: InvoicesService, useValue: service },
         {
           provide: ClassSettlementsService,
-          useValue: { undecidedInvoices: () => of(new Set(undecided)) },
+          useValue: { undecidedInvoices: () => of(new Map(undecided.map((id) => [id, 'c1']))) },
         },
         { provide: DynamicDialogRef, useValue: ref },
         { provide: CampusContextService, useValue: { id: () => 'campus-1' } },
@@ -187,7 +187,7 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
       '這班結束了，少收或照收還沒決定，決定後可能還要再退。',
     );
     const link = note('i2')!.querySelector('a')!;
-    expect(link.getAttribute('href')).toBe('/admin/payments/class-end');
+    expect(link.getAttribute('href')).toBe('/admin/payments/class-end?classId=c1');
     vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     link.click();
     expect(ref.close).toHaveBeenCalledWith({ changed: false });

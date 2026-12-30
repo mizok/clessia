@@ -1840,6 +1840,19 @@ run('班結束後要處理的名單（#3404）', () => {
       expect(await notes(klass)).toHaveLength(4);
     });
 
+    it('先收到 1/20、再提早收到 1/15：1/16 發一則寫 1/15，1/21 不再發', async () => {
+      const { klass } = await january('收兩次');
+      await bill(await enroll(klass, { status: 'pending_payment' }));
+      await endClass(klass, '2026-01-20', '2026-01-10');
+      await endClass(klass, END, '2026-01-12');
+      await fire();
+      expect((await notes(klass)).map((n) => [n.user_id, n.title])).toEqual([
+        [home, '收兩次 1/15 結束，還有 1 位的錢要處理'],
+      ]);
+      await fire('2026-01-21');
+      expect(await notes(klass)).toHaveLength(1);
+    });
+
     it('名單選了分校：班或帳單在那校的才列；有別校帳單照樣標', async () => {
       const { klass } = await january('選分校');
       const mine = await enroll(klass);

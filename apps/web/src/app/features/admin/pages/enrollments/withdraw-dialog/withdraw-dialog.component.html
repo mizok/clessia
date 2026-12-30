@@ -29,6 +29,7 @@
         <a
           class="inline-flex min-h-11 items-center text-base font-semibold text-zinc-900 underline underline-offset-4"
           [routerLink]="classSettlePath"
+          [queryParams]="{ classId: target.classId }"
           (click)="ref.close()"
           >看班結束後要處理的人</a
         >
