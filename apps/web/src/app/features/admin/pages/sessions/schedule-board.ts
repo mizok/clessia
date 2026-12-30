@@ -387,8 +387,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         command: () => this.openAssignSingle(s),
       });
     }
-    // 上完的補課仍可加人（#3471），所以已經是補課的不看上完沒
-    if (s.status === 'scheduled' || (s.status === 'completed' && s.makeupFor)) {
+    // 上完的也能指定、能加人（#3471）。平常排定的課不能當補課，由視窗裡說
+    if (s.status === 'scheduled' || s.status === 'completed') {
       // **這是「指定」不是「新增」**（#592）：把這堂已排定的課，指定成某堂停課的補課。
       // 停課的那一堂是**被補的一方**，所以它不出現這個選項。
       edits.push({

@@ -302,7 +302,29 @@ describe('SessionMakeupDialogComponent', () => {
       ]);
     });
 
-    // 點選單的「指定為補課」看的是還沒點名，不看時間過了沒
+    // 餐不會取消的要知道是誰，才去退得到（反方席 12-27 第 5 點）
+    it('餐照收、已開進帳單的，四位以上也把名字全列出來', () => {
+      const kids = [...'甲乙丙丁戊己庚辛'].map((name, i) =>
+        kid(name, name, { meal: i < 4 ? 'today' : 'billed' }),
+      );
+      const people = [...kids, kid('z', '壬')] as MakeupAttendee[];
+      const shown = (at: string) => {
+        const f = create({ session: linked }, people, at);
+        for (const { name } of kids) box(f, name).click();
+        f.detectChanges();
+        return lines(f);
+      };
+      expect(shown('2026-09-20T12:00:00+08:00')).toEqual([
+        '甲、乙等 8 位的家長會收到「不用來」的通知。',
+        '甲、乙、丙、丁今天的餐照收。',
+        '戊、己、庚、辛今天的餐已經開進帳單，照收。',
+      ]);
+      expect(shown('2026-09-18T12:00:00+08:00')).toContain(
+        '戊、己、庚、辛 9/20 的餐已經開進帳單，不會取消；要退請到帳單按「退費」。',
+      );
+    });
+
+    // 上完了還沒點名的，選單一樣給得到這個視窗
     it('上完、還不是補課：照樣能第一次指定；已經是補課的不能換', () => {
       const select = (f: { nativeElement: unknown }) =>
         (f.nativeElement as HTMLElement).querySelector('p-select')!;

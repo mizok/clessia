@@ -1616,12 +1616,12 @@ describe('SessionsPage', () => {
     expect(menuFor(withLink).map((i) => i.label)).not.toContain('指定為補課');
   });
 
-  it('上完的補課仍能改名單；上完的一般課沒有這個入口', () => {
+  it('上完的課也有入口：補課能改名單，還不是補課的能指定', () => {
     const link = { id: 'x', sessionDate: '2026-09-04', status: 'cancelled' as const };
     const labels = (over: Parameters<typeof makeSession>[0]) =>
       menuFor(makeSession({ status: 'completed', ...over })).map((i) => i.label);
     expect(labels({ makeupFor: link })).toContain('改補課');
-    expect(labels({ makeupFor: null })).not.toContain('指定為補課');
+    expect(labels({ makeupFor: null })).toContain('指定為補課');
   });
 
   /**

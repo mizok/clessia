@@ -114,9 +114,9 @@ export interface RosterChange {
   readonly ended: boolean;
 }
 
-const who = (people: readonly MakeupAttendee[]) => {
+const who = (people: readonly MakeupAttendee[], all: boolean) => {
   const names = people.map((p) => p.name);
-  return names.length > 3
+  return !all && names.length > 3
     ? `${names.slice(0, 2).join('、')}等 ${names.length} 位`
     : names.join('、');
 };
@@ -127,8 +127,9 @@ export function rosterEffects(c: RosterChange): string[] {
   const off = c.people.filter((p) => !c.isOn(p));
   const wasOn = (p: MakeupAttendee) => c.before === null || c.before.has(p.studentId);
   const lines: string[] = [];
-  const say = (people: readonly MakeupAttendee[], text: string) => {
-    if (people.length > 0) lines.push(`${who(people)}${text}`);
+  /** `all`＝名字全列：餐不會取消的，行政要知道去退誰的 */
+  const say = (people: readonly MakeupAttendee[], text: string, all = false) => {
+    if (people.length > 0) lines.push(`${who(people, all)}${text}`);
   };
 
   if (c.kind === 'edit') {
@@ -150,6 +151,7 @@ export function rosterEffects(c: RosterChange): string[] {
     say(
       removed.filter((p) => p.meal === 'today'),
       '今天的餐照收。',
+      true,
     );
     // 帳單的退餐費只能退明天以後的
     say(
@@ -157,6 +159,7 @@ export function rosterEffects(c: RosterChange): string[] {
       c.date > c.today
         ? ` ${day} 的餐已經開進帳單，不會取消；要退請到帳單按「退費」。`
         : '今天的餐已經開進帳單，照收。',
+      true,
     );
   }
   say(
