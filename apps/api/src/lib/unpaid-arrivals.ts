@@ -74,6 +74,7 @@ interface Row {
   effective_to: string | null;
   last_day_until: string | null;
   session_id: string;
+  event_id: string | null;
   session_date: string;
   start_time: string | null;
   end_time: string | null;
@@ -84,10 +85,16 @@ interface Row {
   leaves: Record<string, unknown>[];
 }
 
+interface Writer {
+  readonly studentId: string;
+  readonly eventId: string | null;
+  readonly cardBy: string | null;
+}
+
 interface Listed {
   readonly arrivals: Arrivals[];
   /** 會寫進出勤的堂：學生，與卡是誰刷的（`present` 那份記系統用） */
-  readonly writers: ReadonlyMap<string, { studentId: string; cardBy: string | null }>;
+  readonly writers: ReadonlyMap<string, Writer>;
 }
 
 /**
@@ -98,14 +105,14 @@ async function listArrivals(
   db: Queryable,
   input: { orgId: string; enrollmentIds: readonly string[]; paidAt: string },
 ): Promise<Listed> {
-  const writers = new Map<string, { studentId: string; cardBy: string | null }>();
+  const writers = new Map<string, Writer>();
   if (input.enrollmentIds.length === 0) return { arrivals: [], writers };
   const { rows } = await db.query(
     `select e.id as enrollment_id, e.student_id, st.name as student_name,
             e.class_id, c.name as class_name, c.campus_id,
             e.effective_from::text as effective_from, e.effective_to::text as effective_to,
             e.last_day_until::text as last_day_until,
-            s.id as session_id, s.session_date::text as session_date,
+            s.id as session_id, s.event_id, s.session_date::text as session_date,
             s.start_time::text as start_time, s.end_time::text as end_time, s.attendee_ids,
             ${DAILY_SESSION_SQL} as daily, ${CARD_ON_DAY_SQL} as card_day,
             (select coalesce(json_agg(k), '[]'::json) from public.daily_checkins k
@@ -205,7 +212,11 @@ async function listArrivals(
     });
     if (came) {
       (afterPaid ? list.present : list.toConfirm).push(session);
-      writers.set(row.session_id, { studentId: row.student_id, cardBy: came.recorded_by });
+      writers.set(row.session_id, {
+        studentId: row.student_id,
+        eventId: row.event_id,
+        cardBy: came.recorded_by,
+      });
     } else if (afterPaid && row.card_day) list.absent.push(session);
   }
   return {
@@ -232,7 +243,7 @@ export interface TickedArrival {
   readonly enrollmentId: string;
   readonly studentName: string;
   readonly className: string;
-  readonly sessionId: string;
+  readonly eventId: string;
   readonly date: string;
 }
 
@@ -308,7 +319,8 @@ export async function settleArrivalsInTx(
         enrollmentId: a.enrollmentId,
         studentName: a.studentName,
         className: a.className,
-        sessionId: s.sessionId,
+        // 走到這裡都寫進去了，一定有出勤事件
+        eventId: writers.get(s.sessionId)!.eventId!,
         date: s.date,
       })),
   );
