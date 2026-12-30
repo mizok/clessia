@@ -2410,6 +2410,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       await open({ ...daily, now: taipei('13:00'), arrived: [], onLeave: [] });
       expect(entries()).toHaveLength(3);
       expect(q('missing-title')).toBeNull();
+      expect(text('roster-line')).toContain('現在沒有人沒到');
       expect(text('roster-line')).toContain('另外 6 位的課還沒開始，開始後還沒掃碼的會出現在這裡');
     });
 

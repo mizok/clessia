@@ -1170,10 +1170,13 @@ export class DashboardComponent implements TabLifecycle {
   });
   protected readonly phoneRosterLine = computed(() => {
     const line = this.rosterLine();
+    if (!line) return null;
     const n = this.notYetCount();
-    return line && n > 0
-      ? { ...line, sub: `另外 ${n} 位的課還沒開始，開始後還沒掃碼的會出現在這裡` }
-      : line;
+    return {
+      // 跟上面那行「沒到的 N 位」用同一個詞
+      title: line.title.replace('現在沒有該到沒到的人', '現在沒有人沒到'),
+      sub: n > 0 ? `另外 ${n} 位的課還沒開始，開始後還沒掃碼的會出現在這裡` : line.sub,
+    };
   });
   protected readonly emptyRosterText = computed(() =>
     this.rosterPeople().length === 0 ? '今天沒有該到的學生' : '名單上的學生今天都請假了',
