@@ -140,6 +140,15 @@ describe('ScheduleListComponent —— 手機長按（#1174 G3）', () => {
         expect(b.className).not.toMatch(/(^| )hover:bg-/);
       }
     });
+    it('週視圖窄欄也一樣：〔點名〕「⋯」底色畫小一圈（#3597）', () => {
+      const { btn } = mount({ eventId: 'e1' }, true);
+      expect(btn!.className).toContain('min-h-11');
+      const row = btn!.closest('[data-session-card]')!;
+      for (const b of [btn!, row.querySelector('[data-session-menu]')!]) {
+        expect(b.classList).toContain('hover-pad');
+        expect(b.className).not.toMatch(/(^| )hover:bg-/);
+      }
+    });
     it('沒有該做的事（點過名、有老師）：不露', () => {
       expect(mount({ eventId: 'e1', attendanceTakenAt: '2026-10-07T09:00:00Z' }).btn).toBeNull();
     });

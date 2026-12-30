@@ -1455,6 +1455,9 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const c = account.className.split(/\s+/);
       for (const n of ['min-h-11', 'wide:min-h-10', 'px-1.5', '-mr-1.5']) expect(c, n).toContain(n);
       expect(c).not.toContain('wide:-mr-1.5');
+      // 灰底畫小一圈（#3597）：滑過與打開時都不塗滿整顆
+      expect(c).toContain('hover-pad');
+      expect(account.className).not.toMatch(/(^| )(hover|aria-expanded):bg-/);
     });
 
     it('管理員：沒有未讀時沒有角標，aria-label 跟老師家長同一套', async () => {
