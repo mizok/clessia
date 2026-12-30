@@ -340,12 +340,14 @@ app.openapi(
                   ((e['effective_to'] as string | null) ?? '9999-12-31') >= streak.firstDay,
               ) ?? null;
             const cls = enrollment?.['classes'] as Row | null | undefined;
+            // 補課請假不扣堂（#3471）：全是補課的就照「請假不扣堂」講
+            const free = sessions.filter((s) => s.classId === classId && s.makeupLeave).length;
             return {
               classId,
               className: sessions.find((s) => s.classId === classId)!.className,
               billingMode: (enrollment?.['billing_mode'] as string | null | undefined) ?? null,
-              leaveDeductsSession: Boolean(cls?.['leave_deducts_session']),
-              sessionCount,
+              leaveDeductsSession: Boolean(cls?.['leave_deducts_session']) && sessionCount > free,
+              sessionCount: sessionCount - free,
             };
           }),
           review: toReview(streak, names),

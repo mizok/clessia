@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMultiOrgDb, withMaxRows } from '../test-utils/multi-org-db';
-import { notifyScheduleChange, retryParentNotice } from './notify-schedule';
+import { notifyRosterChange, notifyScheduleChange, retryParentNotice } from './notify-schedule';
 
 /**
  * #1693 課務異動 → 任課老師。替身真的套條件（`createMultiOrgDb`）：拿掉 org 條件或分組，
@@ -749,7 +749,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
           ]),
         ),
         enrollments: [
-          stu('k1', '有帳號', { user_id: 'u-st' }),
+          stu('k1', '有帳號', { user_id: 'u-st' }, { id: 'e-st' }),
           // 同一位學生兩筆報名（同班）→ 只一則
           stu('k1', '有帳號', { user_id: 'u-st' }),
           stu('k1', '沒帳號', { user_id: null }),
@@ -783,6 +783,65 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
         },
         push_status: 'pending',
       });
+    });
+
+    // 擁有者 12-26：補課還沒上完，請家長不能來要說（#3471）
+    it.each([
+      ['還沒上的補課', 'makeup', '2026-10-19T04:00:00Z', true],
+      ['上完才連結的補課', 'makeup', '2026-10-28T04:00:00Z', false],
+      ['停課', 'cancellation', '2026-10-19T04:00:00Z', false],
+    ] as const)(
+      '%s：家長與學生那句「不能來請告訴我們」，老師沒有',
+      async (_n, change_type, now, has) => {
+        vi.setSystemTime(new Date(now));
+        const db = seedWithStudents();
+        await notifyScheduleChange(db.client as SupabaseClient, {
+          orgId: A,
+          actorUserId: 'u-admin',
+          rows: [{ session_id: 'ses-1', change_type }],
+        });
+        const bodies = (role: string) =>
+          db
+            .rows('notifications')
+            .filter((n) => n['role'] === role)
+            .map((n) => (n['payload'] as { body: string }).body.endsWith('，不能來請告訴我們'));
+        expect(new Set([...bodies('parent'), ...bodies('student')])).toEqual(new Set([has]));
+        expect(bodies('student')).toHaveLength(1);
+        expect(new Set(bodies('teacher'))).toEqual(new Set([false]));
+      },
+    );
+
+    // #3471：補課不用他來。課照上，不能寫停課；上完了不發
+    it.each([
+      ['還沒上', '2026-10-19T04:00:00Z', 1],
+      ['已經上完', '2026-10-28T04:00:00Z', 0],
+    ] as const)('補課不用來（%s）：家長寫孩子名與取消的餐，學生本人不寫餐', async (_n, now, n) => {
+      vi.setSystemTime(new Date(now));
+      const db = seedWithStudents();
+      await notifyRosterChange(db.client as SupabaseClient, {
+        orgId: A,
+        actorUserId: 'u-admin',
+        sessionId: 'ses-1',
+        added: new Set(),
+        removed: new Set(['e-st']),
+        cancelledMeals: new Map([['st-有帳號', ['2026-10-27']]]),
+      });
+      const bodies = (role: string) =>
+        db
+          .rows('notifications')
+          .filter((r) => r['role'] === role)
+          .map((r) => r['payload'] as { title: string; body: string });
+      const title = '數學 A 班 10/27 不用來';
+      expect(bodies('parent')).toMatchObject(
+        Array(n).fill({
+          title,
+          body: '有帳號 10/27 這堂補課不用來。訂的 1 份便當（10/27）已取消，不會收費',
+        }),
+      );
+      expect(bodies('student')).toMatchObject(
+        Array(n).fill({ title, body: '10/27 這堂補課不用來' }),
+      );
+      expect(db.rows('notifications')).toHaveLength(n * 2);
     });
 
     it('動手的人就是學生本人 → 他不收（同家長、老師）', async () => {

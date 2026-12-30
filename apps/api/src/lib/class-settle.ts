@@ -1,11 +1,11 @@
 import type { CampusScope } from './campus-scope';
 import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import { classDays } from './class-days';
-import { packsLeft } from './class-end';
 import type { Queryable } from './identity-sql';
 import { forStudent, payableSessions, periodSessions, type PeriodSession } from './period-sessions';
 import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
+import { packsLeft } from './session-pack-sql';
 import { ON_ATTENDEE_LIST_SQL, pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { classFeeLeft } from './session-waivers';
 import {
@@ -360,9 +360,15 @@ async function settleInvoices(
         [];
       counted.set(key, sessions);
       const found = missedOf(sessions, enrollment, item, cover, row);
-      // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）
+      // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）。
+      // 開這筆時已因停權扣掉的（#3455）沒收過錢，不問；找完才拿掉，不然全扣過的會變成數不出幾堂
       const fresh = (list: readonly PeriodSession[]) =>
-        list.filter((s) => !decided.has(s.sessionId) && !seen.has(s.sessionId));
+        list.filter(
+          (s) =>
+            !decided.has(s.sessionId) &&
+            !seen.has(s.sessionId) &&
+            !item.deducted?.includes(s.sessionId),
+        );
       // 班延期、學費還掛在開課前那期（#3529）：那期沒有人上過（有出席的話開課日會往前算），留著幾堂都要問。
       // 上到原本結束日的，繳一期也上了一期就不問；開課那期另外又收了一筆的是多收，要問（計畫席 12-30）
       if (notOpenYet(cls, cover.period) && (cutShort || overbilled)) uncounted = true;
@@ -450,7 +456,8 @@ export async function classSettleList(
       ? await settleInvoices(db, scope, row, enrollment, counted, days.get(row.class_id) ?? null)
       : [];
     const unbilled = settling ? await attendedUnbilled(db, scope, row, enrollment) : [];
-    const packLeft = packs.get(row.id) ?? null;
+    const left = packs.get(row.id) ?? 0;
+    const packLeft = left > 0 ? left : null;
     const pending = settling && row.status === 'pending_payment';
     const toDecide = (i: ClassSettleInvoice) =>
       i.missed.length > 0 || i.suspended.length > 0 || i.uncounted;

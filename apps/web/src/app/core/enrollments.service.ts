@@ -222,13 +222,15 @@ export interface FirstInvoiceResult {
 
 /**
  * 批次報名／複製名單的計費（擁有者 12-07 ②）：**整批一個方案**、照方案價，同交易每人開第一張。
- * 沒有談定金額 —— 個別議價事後走帳單調整。
+ * 帶 `freeReason`＝整批不收費（#3592，要 manage_finance）：每位談定金額 0，之後每期也是。
  */
 export interface BatchPlan {
   billingMode: BillingMode;
   feeTemplateId: string;
   /** 堂數制必填 */
   sessionCount?: number;
+  /** 整批不收費的原因；堂數制不能帶 */
+  freeReason?: string;
 }
 
 export interface BatchCreateInput extends BatchPlan {
@@ -317,6 +319,51 @@ export interface BatchMatchResultItem {
 
 export interface BatchMatchResponse {
   results: BatchMatchResultItem[];
+}
+
+/** 恢復停權時一張帳單怎麼處理（#3455）：還沒繳的減不減、已經繳的退不退 */
+export interface ResumeInvoice {
+  readonly id: string;
+  /** 例：1 月學費 */
+  readonly title: string;
+  readonly total: number;
+  readonly paid: number;
+  /** 最多少收多少＝這班在這張帳單剩下的學費 */
+  readonly max: number;
+  /** 停權期間錯過的課，由早到晚 */
+  readonly dates: readonly string[];
+}
+
+export interface ResumePlan {
+  readonly invoices: readonly ResumeInvoice[];
+  /** 已經開的帳單裡，停權期間還沒排的課：到帳單改。`dates` 空的＝後面的課還沒排，數不出來 */
+  readonly unscheduled: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly dates: readonly string[];
+  }[];
+  /** 停權期間沒開到、恢復時補開的帳單。`uncounted`＝數不出停幾堂：這期還沒排課、或後面的課還沒排 */
+  readonly newInvoices: readonly {
+    readonly title: string;
+    readonly amount: number;
+    readonly uncounted: 'none_scheduled' | 'open_ended' | null;
+  }[];
+  /** 堂數制剩幾堂；不是堂數制為 null */
+  readonly packRemaining: number | null;
+  /** 班已滿時的人數；沒滿為 null */
+  readonly full: { readonly taken: number; readonly quota: number } | null;
+  /** 停權時取消掉的餐，恢復不會訂回 */
+  readonly cancelledMeals: number;
+  readonly pendingReports: number;
+}
+
+export interface ResumeInput {
+  /** `amount`＝少收（退）多少，`null`＝全部照收；其餘是畫面上看到的，跟現在不同就回 409 */
+  readonly invoices: readonly (Pick<ResumeInvoice, 'id' | 'total' | 'paid' | 'dates'> & {
+    readonly amount: number | null;
+  })[];
+  readonly newInvoicesTotal: number;
+  readonly note: string | null;
 }
 
 /** 退班時一張帳單的錢（#3300；#3477 起少收多少由財務填） */
@@ -462,17 +509,6 @@ export class EnrollmentsService {
     );
   }
 
-  updateStatus(
-    id: string,
-    status: EnrollmentStatus,
-    notes?: string,
-  ): Observable<{ data: Enrollment }> {
-    return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}/status`, {
-      status,
-      notes,
-    });
-  }
-
   suspensionPlan(id: string): Observable<{ data: SuspensionPlan }> {
     return this.http.get<{ data: SuspensionPlan }>(`${this.base}/${id}/suspension`);
   }
@@ -554,5 +590,14 @@ export class EnrollmentsService {
    */
   prorationPreview(input: ProrationPreviewInput): Observable<ProrationPreview> {
     return this.http.post<ProrationPreview>(`${this.base}/proration-preview`, input);
+  }
+
+  /** 恢復停權前先看：錯過哪些堂、每張帳單怎麼選、會補開什麼（不寫入） */
+  resumePlan(id: string): Observable<{ data: ResumePlan }> {
+    return this.http.post<{ data: ResumePlan }>(`${this.base}/${id}/resume/preview`, {});
+  }
+
+  resume(id: string, input: ResumeInput): Observable<{ data: { refundable: number } }> {
+    return this.http.post<{ data: { refundable: number } }>(`${this.base}/${id}/resume`, input);
   }
 }

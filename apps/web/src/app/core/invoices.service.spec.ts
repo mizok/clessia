@@ -22,6 +22,12 @@ describe('invoiceItemLabel', () => {
   it('調整負數＝折扣、正數＝補收；其餘照類型', () => {
     expect(invoiceItemLabel({ type: 'adjustment', amount: -300 })).toBe('折扣');
     expect(invoiceItemLabel({ type: 'adjustment', amount: 300 })).toBe('補收');
+    expect(invoiceItemLabel({ type: 'adjustment', amount: -300, waiverRole: 'waive' })).toBe(
+      '沒上的課',
+    );
+    expect(invoiceItemLabel({ type: 'adjustment', amount: 300, waiverRole: 'recharge' })).toBe(
+      '補收',
+    );
     // 退班減的那筆不是折扣（#3300）
     const note = '退班：只收已上的，4 堂中上 2 堂';
     expect(invoiceItemLabel({ type: 'adjustment', amount: -300, note })).toBe('退班');

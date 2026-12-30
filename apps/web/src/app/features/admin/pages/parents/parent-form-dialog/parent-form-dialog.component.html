@@ -141,6 +141,7 @@
               }
               <app-batch-plan-fields
                 idPrefix="parent-plan"
+                [single]="true"
                 [effectiveFrom]="today"
                 [classId]="enrollTarget?.classId ?? null"
                 [(plan)]="plan"
