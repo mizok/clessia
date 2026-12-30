@@ -1,0 +1,68 @@
+<!-- #3481 刪除一堂（排錯了）：先看能不能刪，再確認 -->
+<app-dialog-frame title="刪除這堂" (closed)="close()">
+  @if (loadError(); as e) {
+    <p class="m-0 text-md text-error-700" role="alert" data-testid="del-error">{{ e }}</p>
+  } @else if (check(); as c) {
+    <p class="m-0 text-md text-zinc-900" data-testid="del-lead">
+      {{ c.className }} {{ when() }}{{ c.cancelled ? '（已停課）' : '' }}
+    </p>
+    @if (reasons().length > 0) {
+      <div class="flex flex-col gap-2" data-testid="del-blocked">
+        <p class="m-0 text-md font-semibold text-zinc-900">這堂不能刪：</p>
+        <ul class="m-0 flex list-disc flex-col gap-1 pl-5 text-md text-zinc-700">
+          @for (r of reasons(); track r) {
+            <li>{{ r }}</li>
+          }
+        </ul>
+        <p class="m-0 text-md text-zinc-700">這堂不上了，請改用「停課」。</p>
+      </div>
+    } @else {
+      <ul
+        class="m-0 flex list-disc flex-col gap-1 pl-5 text-md text-zinc-700"
+        data-testid="del-notes"
+      >
+        @if (c.cancelled) {
+          <li>家長已經收過停課通知，刪掉不會再通知。</li>
+          @if (c.undecided > 0) {
+            <li>還有 {{ c.undecided }} 位沒決定退不退，刪掉後就不會再列出來。</li>
+          }
+        } @else {
+          <li>刪掉不會通知家長和學生。</li>
+        }
+        @if (c.billedCount > 0) {
+          <li>這個月已經開帳 {{ c.billedCount }} 位，帳單不會變。</li>
+        }
+        @if (mealNames()) {
+          <li>這天有訂餐：{{ mealNames() }}。餐不會跟著取消，要取消請到餐費。</li>
+        }
+        <li>要加回來，到「產生課堂」勾那一天。</li>
+      </ul>
+    }
+    @if (submitError(); as e) {
+      <p class="m-0 text-md text-error-700" role="alert">{{ e }}</p>
+    }
+  } @else {
+    <p class="m-0 text-md text-zinc-500" aria-live="polite">檢查中…</p>
+  }
+
+  <ng-container dialogFoot>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+      (click)="close()"
+    >
+      {{ check() && reasons().length === 0 ? '不刪' : '關閉' }}
+    </button>
+    @if (check() && reasons().length === 0) {
+      <button
+        type="button"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-error-700 bg-error-700 text-white"
+        data-testid="del-submit"
+        [disabled]="submitting()"
+        (click)="submit()"
+      >
+        {{ submitting() ? '刪除中…' : '刪除這堂' }}
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

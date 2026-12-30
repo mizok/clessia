@@ -90,6 +90,8 @@ describe('GenerateSessionsDialogComponent', () => {
     weekday: 1,
     exists,
     movedTo: null as string | null,
+    skipReason: null as 'exists' | 'deleted' | 'no_teacher' | null,
+    deletedStartTime: null as string | null,
   });
   const el = () => fixture.nativeElement as HTMLElement;
   const setDate = (id: string, v: string) => {
@@ -172,8 +174,49 @@ describe('GenerateSessionsDialogComponent', () => {
       '2026-03-16',
       '2026-03-31',
       ['2026-03-16'],
+      [],
     );
     expect(dialogRefMock.close).toHaveBeenCalledWith('refresh');
+  });
+
+  it('這天刪過課（#3481）：列出來寫刪過幾點、預設不勾；勾回來才帶 restoreDates，不算排除', () => {
+    const gone = { skipReason: 'deleted' as const, deletedStartTime: '18:00' };
+    toPreview([
+      sess('2026-03-16', '18:00'),
+      { ...sess('2026-03-23', '18:00'), ...gone },
+      { ...sess('2026-03-30', '18:00'), ...gone },
+    ]);
+    const rows = [...el().querySelectorAll('[data-testid="gen-preview"] label')].map((l) =>
+      l.textContent!.trim(),
+    );
+    expect(rows[1]).toBe('3/23（一） 18:00–19:00 · 張老師 · 這天刪過 18:00 的課');
+    const boxes = el().querySelectorAll<HTMLInputElement>('[data-testid="gen-preview"] input');
+    expect([...boxes].map((b) => b.checked)).toEqual([true, false, false]);
+    expect(el().querySelector('[data-testid="gen-sum"]')!.textContent).toContain(
+      '將產生 1 堂（排除 2 堂）。',
+    );
+
+    boxes[1]!.click();
+    boxes[0]!.click();
+    fixture.detectChanges();
+    classesServiceMock.generateSessions.mockReturnValueOnce(
+      of({
+        createdAssigned: 1,
+        createdUnassigned: 0,
+        skippedExisting: 0,
+        skippedNoTeacher: 0,
+        skippedDeleted: 1,
+        totalPlanned: 1,
+      }) as never,
+    );
+    next();
+    expect(classesServiceMock.generateSessions).toHaveBeenCalledWith(
+      'class-1',
+      '2026-03-16',
+      '2026-03-31',
+      ['2026-03-16'],
+      ['2026-03-23'],
+    );
   });
 
   it('K13 有還沒排老師的堂：留在結果頁，「前往排老師」帶篩選跳課表（舊有新無，R2）', () => {

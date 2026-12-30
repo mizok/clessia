@@ -46,10 +46,11 @@ import {
   type ConfirmDialogData,
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { EMPTY_CONDITIONS } from '@shared/components/session-conditions/session-conditions.component';
-import { hasSessionEnded } from '@shared/utils/session-time.util';
+import { hasSessionEnded, hasSessionStarted } from '@shared/utils/session-time.util';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
 
 import { SessionCancelDialogComponent } from './dialogs/session-cancel-dialog/session-cancel-dialog.component';
+import { SessionDeleteDialogComponent } from './dialogs/session-delete-dialog/session-delete-dialog.component';
 import { SessionDetailDialogComponent } from './dialogs/session-detail-dialog/session-detail-dialog.component';
 import { SessionRescheduleDialogComponent } from './dialogs/session-reschedule-dialog/session-reschedule-dialog.component';
 import {
@@ -423,6 +424,22 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         },
       );
     }
+    // #3481：排錯了就刪（不通知、帳單不變）；開始上課後只能停課。能不能刪由伺服器在視窗裡說
+    if (
+      s.status === 'cancelled' ||
+      (s.status === 'scheduled' &&
+        !hasSessionStarted(
+          { date: s.sessionDate, startTime: s.startTime, endTime: s.endTime },
+          this.taipeiNow(),
+        ))
+    ) {
+      items.push({
+        label: '刪除這堂',
+        icon: 'pi pi-trash',
+        danger: true,
+        command: () => this.openDeleteDialog(s),
+      });
+    }
     return items;
   });
 
@@ -698,6 +715,21 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
           life: 6000,
         });
       }
+    });
+  }
+
+  /** #3481 刪除一堂（排錯了）：視窗先問伺服器能不能刪 */
+  protected openDeleteDialog(session: Session): void {
+    const ref = this.dialogService.open(SessionDeleteDialogComponent, {
+      width: 'var(--dlg-w-md)',
+      showHeader: false,
+      data: { session },
+      appendTo: this.overlayContainer ?? 'body',
+    });
+    ref?.onClose.subscribe((result?: { result: string }) => {
+      if (result?.result !== 'refresh') return;
+      this.loadSessions();
+      this.messageService.add({ severity: 'success', summary: '已刪除這堂。' });
     });
   }
 

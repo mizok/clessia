@@ -112,14 +112,24 @@ export class GenerateSessionsDialogComponent {
       .map(([date, list]) => {
         const times = list.map((s) => `${s.startTime.slice(0, 5)}–${s.endTime.slice(0, 5)}`);
         const teachers = [...new Set(list.map((s) => s.teacherName).filter(Boolean))];
+        const deleted = list.find((s) => s.deletedStartTime)?.deletedStartTime;
         return {
           date,
-          label: `${md(date)}（${WD[list[0]!.weekday] ?? ''}） ${times.join('、')}${teachers.length ? ` · ${teachers.join('、')}` : ''}`,
+          label: `${md(date)}（${WD[list[0]!.weekday] ?? ''}） ${times.join('、')}${teachers.length ? ` · ${teachers.join('、')}` : ''}${deleted ? ` · 這天刪過 ${deleted} 的課` : ''}`,
           sessions: list.length,
           marks: marksOn(date, this.calendar()),
         };
       });
   });
+  /** 這天刪過課的日子（#3481）：伺服器預設不排，勾回來的帶 restoreDates */
+  private readonly deletedDates = computed(
+    () =>
+      new Set(
+        this.previewSessions()
+          .filter((s) => s.skipReason === 'deleted')
+          .map((s) => s.sessionDate),
+      ),
+  );
   protected readonly includedCount = computed(() =>
     this.days()
       .filter((d) => !this.excluded().has(d.date))
@@ -208,7 +218,8 @@ export class GenerateSessionsDialogComponent {
           this.reason.set('這段期間的課堂都已經存在，不會重複建立');
           return;
         }
-        this.excluded.set(new Set());
+        // 刪過課的日子預設不勾（#3481）：要排回來的人自己勾
+        this.excluded.set(new Set(this.deletedDates()));
         this.step.set('preview');
       },
       error: (err) => {
@@ -223,8 +234,15 @@ export class GenerateSessionsDialogComponent {
     if (!c || this.includedCount() === 0) return;
     this.loading.set(true);
     const firstDay = this.days().find((d) => !this.excluded().has(d.date))?.date;
+    const deleted = this.deletedDates();
     this.classesService
-      .generateSessions(c.id, this.generateFrom(), this.generateTo(), [...this.excluded()])
+      .generateSessions(
+        c.id,
+        this.generateFrom(),
+        this.generateTo(),
+        [...this.excluded()].filter((d) => !deleted.has(d)),
+        [...deleted].filter((d) => !this.excluded().has(d)),
+      )
       .subscribe({
         next: (res) => {
           this.loading.set(false);

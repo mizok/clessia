@@ -123,6 +123,33 @@ export interface SessionMakeupLink {
  * 刻意沒有 `className`（候選依定義全同一個班）、沒有 `weekday`（前端有
  * `getDayLabel()`）、也沒有任何計數。
  */
+/** 刪除一堂被擋的原因（#3481，API `DeleteBlock`） */
+export type SessionDeleteBlock =
+  | 'started'
+  | 'taken'
+  | 'attendance'
+  | 'leave'
+  | 'checkin'
+  | 'trial'
+  | 'makeup'
+  | 'waiver'
+  | 'notified'
+  | 'class_end'
+  | 'class_log';
+
+export interface SessionDeleteCheck {
+  sessionId: string;
+  className: string;
+  sessionDate: string;
+  startTime: string;
+  endTime: string;
+  cancelled: boolean;
+  blocks: SessionDeleteBlock[];
+  billedCount: number;
+  mealStudents: { studentId: string; name: string }[];
+  undecided: number;
+}
+
 export interface MakeupCandidate {
   id: string;
   sessionDate: string;
@@ -458,6 +485,16 @@ export class SessionsService {
 
   cancel(sessionId: string, reason?: string): Observable<{ success: boolean }> {
     return this.http.post<{ success: boolean }>(`${this.endpoint}/${sessionId}/cancel`, { reason });
+  }
+
+  /** 刪除一堂之前先看（#3481）：能不能刪、為什麼不能、開帳幾位、那天訂餐的人 */
+  deleteCheck(sessionId: string): Observable<SessionDeleteCheck> {
+    return this.http.get<SessionDeleteCheck>(`${this.endpoint}/${sessionId}/delete-check`);
+  }
+
+  /** 刪除一堂（排錯了，#3481）：不通知、帳單不變；擋的回 409 帶 `blocks` */
+  deleteSession(sessionId: string): Observable<{ success: boolean }> {
+    return this.http.delete<{ success: boolean }>(`${this.endpoint}/${sessionId}`);
   }
 
   /** 這堂課可以補哪幾堂停課（同班、尚未被補過）。**不分頁** —— 消費端是下拉 */
