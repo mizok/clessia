@@ -1,0 +1,280 @@
+<!-- 聯絡家長小視窗（#3596）：先講欠多少，再給電話；簡訊內容可改 -->
+<app-dialog-frame
+  [title]="'聯絡 ' + (data.studentName ?? '未知學生') + ' 的家長'"
+  (closed)="close()"
+>
+  @if (state() === 'loading') {
+    <div class="px-4 py-8 text-center" role="status" aria-label="讀取中">
+      <p-progressSpinner strokeWidth="4" />
+    </div>
+  } @else if (state() === 'failed') {
+    <app-load-failed
+      compact
+      description="沒有讀到這位學生的欠款與家長電話，可能是連線問題"
+      (retry)="load()"
+    />
+  } @else if (dues().length === 0) {
+    <p class="m-0 py-8 text-center text-base text-zinc-600" data-testid="no-dues">
+      這位學生現在沒有還沒繳的帳單。
+    </p>
+  } @else {
+    <div class="flex flex-col gap-4">
+      @if (dues().length === 1) {
+        @let only = dues()[0];
+        <dl
+          class="m-0 grid grid-cols-[auto_1fr] items-baseline gap-x-6 gap-y-1 rounded-lg bg-zinc-50 px-4 py-3.5"
+          data-testid="contact-dues"
+        >
+          <dt class="text-sm text-zinc-600">還沒繳</dt>
+          <dd class="m-0 text-2xl font-bold text-zinc-900 tabular-nums">
+            NT$ {{ total() | number }}
+          </dd>
+          <dt class="text-sm text-zinc-600">{{ periodOf(only) }}</dt>
+          <dd
+            class="m-0 text-sm font-semibold"
+            [class]="isLate(only) ? 'text-warning-800' : 'text-zinc-700'"
+          >
+            {{ dueText(only) }}
+          </dd>
+          @if (only.parentReport || only.status === 'partial') {
+            <dd class="col-span-2 m-0 flex flex-col gap-1">
+              <ng-container
+                [ngTemplateOutlet]="notes"
+                [ngTemplateOutletContext]="{ $implicit: only }"
+              />
+            </dd>
+          }
+        </dl>
+      } @else {
+        <div
+          class="flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-lg bg-zinc-50 px-4 py-3.5"
+          data-testid="contact-dues"
+        >
+          <span class="text-sm text-zinc-600">{{ dues().length }} 張帳單還沒繳</span>
+          <strong class="text-2xl font-bold text-zinc-900 tabular-nums"
+            >NT$ {{ total() | number }}</strong
+          >
+        </div>
+        <ul class="m-0 -mt-1 flex list-none flex-col border-t border-zinc-200 p-0">
+          @for (invoice of dues(); track invoice.id) {
+            <li
+              class="flex min-h-11 items-center gap-3 border-b border-zinc-200 py-1"
+              data-testid="contact-due"
+            >
+              <div class="flex min-w-0 flex-1 flex-col">
+                <div class="flex flex-wrap items-center gap-x-3">
+                  @if (data.fromDetail) {
+                    <span class="py-2 text-base font-semibold text-zinc-900">{{
+                      periodOf(invoice)
+                    }}</span>
+                  } @else {
+                    <button
+                      type="button"
+                      class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-left text-base font-semibold text-zinc-900 underline underline-offset-4 wide:min-h-9"
+                      [attr.aria-label]="'看 ' + periodOf(invoice) + ' 的帳單詳情'"
+                      (click)="openInvoice(invoice)"
+                    >
+                      {{ periodOf(invoice) }}
+                    </button>
+                  }
+                  <span
+                    class="text-sm font-semibold"
+                    [class]="isLate(invoice) ? 'text-warning-800' : 'text-zinc-600'"
+                    >{{ dueText(invoice) }}</span
+                  >
+                </div>
+                <ng-container
+                  [ngTemplateOutlet]="notes"
+                  [ngTemplateOutletContext]="{ $implicit: invoice }"
+                />
+              </div>
+              <span class="text-base font-semibold text-zinc-900 tabular-nums">{{
+                outstanding(invoice) | number
+              }}</span>
+            </li>
+          }
+        </ul>
+      }
+
+      @if (parents().length === 0) {
+        <p class="m-0 rounded-md bg-zinc-50 p-3 text-sm text-zinc-600">這位學生還沒有登記家長。</p>
+      } @else {
+        <p class="m-0 text-base text-zinc-700" aria-live="polite" data-testid="contact-status">
+          @if (recordedAt(); as at) {
+            <strong class="text-success-600">已記下 {{ at }} 聯絡</strong>
+          } @else if (recordFailed()) {
+            <span class="text-red-700">沒能記下這次聯絡，請再試一次。</span>
+          } @else {
+            {{
+              lastContact() ? lastContact() + '。' : ''
+            }}聯絡完按〔記下已聯絡〕留紀錄，不會通知家長。
+          }
+        </p>
+        <ul class="m-0 flex list-none flex-col gap-2 p-0">
+          @for (p of parents(); track p.id) {
+            <li
+              class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-zinc-200 px-3 py-2"
+              data-testid="parent-contact"
+            >
+              <div class="flex min-w-0 flex-col gap-0.5">
+                <div class="flex flex-wrap items-baseline gap-x-2">
+                  <span class="text-base font-semibold text-zinc-900">{{ p.name }}</span>
+                  @if (p.relation) {
+                    <span class="text-sm text-zinc-600">{{ p.relation }}</span>
+                  }
+                  @if (p.isPrimary) {
+                    <span
+                      class="rounded-sm bg-zinc-100 px-1.5 py-px text-xs font-semibold text-zinc-800"
+                      >主要聯絡人</span
+                    >
+                  }
+                </div>
+                <div class="flex flex-wrap items-center gap-x-2 text-sm text-zinc-600">
+                  @if (p.phone; as phone) {
+                    <span class="tabular-nums">{{ phone }}</span>
+                    <!-- 桌機撥不出去（#1625）：號碼一鍵複製 -->
+                    <button
+                      type="button"
+                      class="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-zinc-600 hover:bg-zinc-100 wide:size-7"
+                      [attr.aria-label]="'複製' + p.name + '的電話'"
+                      title="複製電話"
+                      (click)="copy(phone, '電話')"
+                    >
+                      <i class="pi pi-clone text-xs" aria-hidden="true"></i>
+                    </button>
+                  } @else {
+                    <span>沒有留電話</span>
+                  }
+                  @if (!p.email) {
+                    <span>· 沒有留 email</span>
+                  }
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                @if (p.phone; as phone) {
+                  <a
+                    class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
+                    [href]="telHref(phone)"
+                    (click)="pickChannel('phone')"
+                    [attr.aria-label]="'撥給' + p.name + ' ' + phone"
+                    ><i class="pi pi-phone text-xs" aria-hidden="true"></i>撥號</a
+                  >
+                  @if (toRemind().length > 0) {
+                    <a
+                      class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
+                      [href]="smsHrefOf(phone)"
+                      (click)="pickChannel('other')"
+                      [attr.aria-label]="'傳簡訊給' + p.name"
+                      ><i class="pi pi-comment text-xs" aria-hidden="true"></i>傳簡訊</a
+                    >
+                  }
+                }
+                @if (toRemind().length > 0 && p.email; as email) {
+                  <a
+                    class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
+                    [href]="mailtoHrefOf(email)"
+                    (click)="pickChannel('other')"
+                    [attr.aria-label]="'寄 email 給' + p.name"
+                    [attr.title]="email"
+                    ><i class="pi pi-envelope text-xs" aria-hidden="true"></i>Email</a
+                  >
+                }
+              </div>
+            </li>
+          }
+        </ul>
+      }
+
+      @if (toRemind().length === 0) {
+        <p class="m-0 rounded-md bg-zinc-50 p-3 text-base text-zinc-700" data-testid="all-reported">
+          家長回報已轉帳，請先確認。確認前不用傳簡訊催繳。
+        </p>
+      } @else {
+        <div class="flex flex-col gap-2">
+          <div class="flex min-h-8 items-center gap-1">
+            <label for="contact-sms-body" class="text-sm font-semibold text-zinc-700"
+              >簡訊內容（可以改）</label
+            >
+            @if (canEditPaymentInfo()) {
+              <a
+                class="inline-flex size-11 items-center justify-center rounded-full text-zinc-500 no-underline hover:text-zinc-800 wide:size-6"
+                data-testid="payment-info-source"
+                [routerLink]="campusesPath"
+                [pTooltip]="paymentInfoHint()"
+                tooltipEvent="both"
+                tooltipPosition="top"
+                [attr.aria-label]="paymentInfoHint()"
+                (click)="close('leave')"
+                ><i class="pi pi-info-circle text-sm" aria-hidden="true"></i
+              ></a>
+            }
+          </div>
+          <div class="relative">
+            <textarea
+              id="contact-sms-body"
+              pTextarea
+              class="min-h-[6rem] w-full [field-sizing:content] pr-20 text-sm"
+              rows="4"
+              data-testid="sms-body"
+              [ngModel]="message()"
+              (ngModelChange)="messageDraft.set($event)"
+            ></textarea>
+            <!-- 複製鈕黏在它複製的框右上角 -->
+            <button
+              type="button"
+              class="absolute top-1.5 right-1.5 inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 text-sm font-semibold text-zinc-900 hover:border-zinc-400 wide:h-8"
+              data-testid="copy-sms-body"
+              aria-label="複製簡訊內文"
+              (click)="copy(message(), '簡訊內文')"
+            >
+              <i class="pi pi-copy text-xs" aria-hidden="true"></i>複製
+            </button>
+          </div>
+          <p class="m-0 text-sm text-zinc-600">
+            〔傳簡訊〕〔Email〕會先打開你的簡訊或信箱，還要自己按傳送。
+          </p>
+        </div>
+      }
+    </div>
+  }
+
+  <ng-container dialogFoot>
+    @if (!data.fromDetail && state() === 'ready' && dues().length === 1) {
+      <button
+        type="button"
+        class="mr-auto inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
+        data-testid="contact-open-detail"
+        (click)="openInvoice(dues()[0])"
+      >
+        看帳單詳情
+      </button>
+    }
+    <!-- 同一顆換字，記下之後焦點不會掉 -->
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500"
+      data-testid="contact-main"
+      (click)="canRecord() ? recordContact() : close()"
+    >
+      @if (canRecord()) {
+        <i class="pi pi-check text-sm" aria-hidden="true"></i>記下已聯絡
+      } @else {
+        關閉
+      }
+    </button>
+  </ng-container>
+</app-dialog-frame>
+
+<!-- 這張收過一部分、或家長回報過已轉帳：金額為什麼跟帳單不一樣、為什麼簡訊沒催它 -->
+<ng-template #notes let-invoice>
+  @if (invoice.status === 'partial') {
+    <span class="text-sm text-zinc-600 tabular-nums"
+      >已收 {{ invoice.netPaid | number }} / {{ invoice.total | number }}</span
+    >
+  }
+  @if (invoice.parentReport; as report) {
+    <span class="text-sm text-zinc-700 tabular-nums" data-testid="due-reported"
+      >{{ parentReportLine(report) }}，簡訊不催這張</span
+    >
+  }
+</ng-template>

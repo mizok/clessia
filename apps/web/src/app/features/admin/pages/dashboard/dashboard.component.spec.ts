@@ -2137,4 +2137,311 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(pill.classList).not.toContain('hidden');
     });
   });
+
+  // 手機分頁（擁有者 12-30）：主段、名冊、請假、異動一排帶數字的分頁；桌機不變
+  describe('手機分頁（#3599）', () => {
+    beforeEach(() =>
+      vi.stubGlobal('matchMedia', () => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    afterEach(() => vi.unstubAllGlobals());
+
+    const tabs = () => [
+      ...el().querySelectorAll<HTMLButtonElement>('[data-testid="phone-tabs"] [role="tab"]'),
+    ];
+    const labels = () => tabs().map((t) => t.textContent!.replace(/\s+/g, ' ').trim());
+    const selected = () =>
+      tabs()
+        .filter((t) => t.getAttribute('aria-selected') === 'true')
+        .map((t) => t.dataset['tab']);
+    const go = (key: string) => {
+      tabs()
+        .find((t) => t.dataset['tab'] === key)!
+        .click();
+      fixture.detectChanges();
+    };
+    const groups = () =>
+      qa('session-group').map((g) => [
+        g.getAttribute('aria-label'),
+        [...g.querySelectorAll('[data-testid="call-name"], [data-testid="absent-name"]')].map((n) =>
+          n.textContent?.trim(),
+        ),
+      ]);
+    /** 換一份 workbench 再安靜重讀（同 30 秒那條） */
+    const reread = (patch: Partial<WorkbenchToday> | 'fail') => {
+      if (patch === 'fail') workbenchMock.mockReturnValue(throwError(() => new Error('boom')));
+      else {
+        const now = (component as unknown as { board: () => WorkbenchToday }).board();
+        workbenchMock.mockReturnValue(of({ ...now, ...patch }));
+      }
+      component.onTabResume();
+      fixture.detectChanges();
+      fixture.detectChanges();
+    };
+    const at = (startTime: string, className: string) => ({
+      firstSession: { startTime, className },
+    });
+    const daily: Options = {
+      now: taipei('16:00'),
+      expected: [
+        missing('a', '甲', at('15:30', '英文')),
+        missing('b', '乙', at('14:00', '數學')),
+        missing('c', '丙', at('14:00', '數學')),
+        missing('d', '丁', at('19:00', '自然')),
+        missing('e', '戊', at('19:00', '自然')),
+        missing('f', '己', at('14:00', '數學')),
+      ],
+      arrived: [{ studentId: 'c', checkedInAt: `${TODAY}T06:00:00Z`, checkinId: 'k1' }],
+      onLeave: [{ studentId: 'f', checkedInAt: null }] as unknown as WorkbenchToday['onLeave'],
+      leaves: [leave()],
+      leavesTotal: 3,
+    };
+    const absentee = (id: string, name: string, ...list: [string, string][]) => ({
+      studentId: id,
+      studentName: name,
+      grade: 'J2',
+      sessions: list.map(([startTime, className]) => ({
+        sessionId: startTime,
+        startTime,
+        className,
+      })),
+      primaryParent: { name: '陳媽媽', relation: '母親', phone: '0933111222' },
+      lastContact: null,
+    });
+    const perSession: Options = {
+      mode: 'per_session',
+      now: taipei('18:00'),
+      sessions: [
+        session({ sessionId: '1', startTime: '13:00', endTime: '14:00', takenAt: 'x' }),
+        session({ sessionId: '2', startTime: '14:00', endTime: '15:00' }),
+        session({ sessionId: '3', startTime: '20:00', endTime: '21:00' }),
+      ],
+      absent: [
+        absentee('y', '小乙', ['14:00', '乙班'], ['13:00', '甲班']),
+        absentee('x', '小甲', ['14:00', '乙班']),
+      ],
+    };
+
+    it('桌機：沒有分頁，照舊是主段＋摺疊列', async () => {
+      vi.stubGlobal('matchMedia', () => ({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      await setup(daily);
+      expect(tabs()).toHaveLength(0);
+      expect(q('coll-roster')).not.toBeNull();
+    });
+
+    it('日到班：四頁帶數字，0 照留；名冊寫總人數；預設第一頁，摺疊列不再出現', async () => {
+      await setup(daily);
+      expect(labels()).toEqual(['沒到 2', '名冊 6', '請假 3', '異動 0']);
+      expect(selected()).toEqual(['missing']);
+      expect(q('coll-leaves')).toBeNull();
+      expect(el().querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
+    });
+
+    it('沒到：照課堂分組全列（沒有第二層分頁），補一句還有幾位的課沒開始', async () => {
+      await setup(daily);
+      expect(groups()).toEqual([
+        ['14:00 數學', ['乙']],
+        ['15:30 英文', ['甲']],
+      ]);
+      expect(q('missing-tab')).toBeNull();
+      expect(text('missing-lead')).toBe(
+        '上課了還沒掃碼的學生，先打給家長。 另外 2 位的課還沒開始。',
+      );
+    });
+
+    it('處理過的留在原處，「沒到」只數還沒處理的', async () => {
+      await setup(daily);
+      checkInMock.mockReturnValue(
+        of({ id: 'k2', studentId: 'b', checkedInAt: `${TODAY}T08:00:00Z`, todaySessions: [] }),
+      );
+      openMore(0);
+      menuItem('櫃台代刷到班')!.click();
+      fixture.detectChanges();
+      expect(labels()[0]).toBe('沒到 1');
+      expect(groups()[0]).toEqual(['14:00 數學', ['乙']]);
+    });
+
+    it('都到了：分頁還在，沒到 0；副行說另外幾位的課還沒開始', async () => {
+      await setup({ ...daily, now: taipei('13:00'), arrived: [], onLeave: [] });
+      expect(labels()[0]).toBe('沒到 0');
+      expect(text('roster-line-sub')).toBe('另外 6 位的課還沒開始，開始後還沒掃碼的會出現在這裡');
+    });
+
+    it('名冊：最上面寫該到與請假幾位；請假、異動各自一頁', async () => {
+      await setup({ ...daily, changes: [change()], changeTypeRows: { substitute: 2 } });
+      go('roster');
+      expect(selected()).toEqual(['roster']);
+      expect(text('roster-lead')).toBe('該到 5 位，請假 1 位');
+      expect(qa('roster-person')).toHaveLength(6);
+      expect(qa('call-row')).toHaveLength(0);
+      go('leaves');
+      expect(qa('leave-item')).toHaveLength(1);
+      expect(labels()[3]).toBe('異動 2');
+      go('changes');
+      expect(qa('change-item')).toHaveLength(1);
+    });
+
+    it('異動 0：點進去說今天沒有', async () => {
+      await setup(daily);
+      go('changes');
+      expect(text('phone-panel')).toContain('今天沒有課務異動');
+    });
+
+    it('隨堂點名：三頁，課表寫今天幾堂沒點名；缺兩堂的人只列一次、放較早那堂並寫另一堂', async () => {
+      await setup(perSession);
+      expect(labels()).toEqual(['課表 3 · 今天 1 堂沒點名', '請假 0', '異動 0']);
+      expect(groups()).toEqual([
+        ['13:00 甲班', ['小乙']],
+        ['14:00 乙班', ['小甲']],
+      ]);
+      expect(qa('absent-also').map((n) => n.textContent?.trim())).toEqual([
+        '另一堂也缺席：14:00 乙班',
+      ]);
+      expect(q('absent-tab')).toBeNull();
+      expect(text('absent-title')).toBe('點名缺席的 2 位，打給家長');
+      expect(qa('spine-row')).toHaveLength(3);
+    });
+
+    it('在看別頁時多一位沒到：寫「剛多 1 位」，點進去看過就沒有；第一次讀到的不算', async () => {
+      await setup(daily);
+      go('leaves');
+      expect(q('tab-new')).toBeNull();
+      reread({ arrived: [] });
+      expect(labels()[0]).toBe('沒到 3 剛多 1 位');
+      go('missing');
+      expect(q('tab-new')).toBeNull();
+      go('roster');
+      expect(q('tab-new')).toBeNull();
+    });
+
+    it('正在看沒到時多一位：不用提醒，換頁後也不會冒出來', async () => {
+      await setup(daily);
+      reread({ arrived: [] });
+      expect(q('tab-new')).toBeNull();
+      go('leaves');
+      expect(q('tab-new')).toBeNull();
+    });
+
+    it('隨堂點名看請假時多一位缺席：課表那頁寫「剛多 1 位缺席」', async () => {
+      await setup(perSession);
+      go('leaves');
+      reread({ absent: [...perSession.absent!, absentee('z', '小丙', ['14:00', '乙班'])] });
+      expect(labels()[0]).toBe('課表 3 剛多 1 位缺席');
+    });
+
+    it('讀不到：數字寫「－」，點進去可以重試；別頁照常', async () => {
+      await setup({ ...daily, leaves: 'fail', changes: 'fail' });
+      expect(labels().slice(2)).toEqual(['請假 －沒有讀到', '異動 －沒有讀到']);
+      go('leaves');
+      expect(text('phone-panel')).toContain('沒有讀到今天的請假');
+      go('missing');
+      reread('fail');
+      expect(labels().slice(0, 2)).toEqual(['沒到 －沒有讀到', '名冊 －沒有讀到']);
+      expect(text('phone-panel')).toContain('沒有讀到今天的課');
+      workbenchMock.mockReturnValue(of({ ...emptyBoard, expected: daily.expected! }));
+      [...q('phone-panel')!.querySelectorAll('button')]
+        .find((b) => b.textContent!.includes('重試'))!
+        .click();
+      fixture.detectChanges();
+      expect(labels()[1]).toBe('名冊 6');
+    });
+    const emptyBoard: WorkbenchToday = {
+      date: TODAY,
+      mode: 'daily_checkin',
+      sessions: [session({ startTime: '14:00', endTime: '15:30' })],
+      rosters: [],
+      expected: [],
+      absent: [],
+      arrived: [],
+      onLeave: [],
+      noCardDays: [],
+    } as unknown as WorkbenchToday;
+
+    it('第一次就讀不到（不知道是哪種點名）、沒課、整天停課：不放分頁，照現在的畫面', async () => {
+      await setup({ workbench: 'fail' });
+      expect(tabs()).toHaveLength(0);
+      expect(q('main-failed')).not.toBeNull();
+      expect(q('coll-leaves')).not.toBeNull();
+      TestBed.resetTestingModule();
+      await setup({ sessions: [] });
+      expect(tabs()).toHaveLength(0);
+      expect(q('quiet-day')).not.toBeNull();
+      expect(q('coll-leaves')).not.toBeNull();
+      TestBed.resetTestingModule();
+      await setup({ sessions: [session({ status: 'cancelled' })] });
+      expect(tabs()).toHaveLength(0);
+      expect(q('cancelled-today')).not.toBeNull();
+    });
+
+    it('還在讀：只有骨架，不先畫摺疊列再換成分頁', async () => {
+      await setup({ workbench: 'pending' });
+      expect(tabs()).toHaveLength(0);
+      expect(q('coll-leaves')).toBeNull();
+    });
+
+    it('離開再回來停在原本那頁；隔天回第一頁', async () => {
+      await setup(daily);
+      go('leaves');
+      component.onTabPause();
+      component.onTabResume();
+      fixture.detectChanges();
+      expect(selected()).toEqual(['leaves']);
+      tick(taipei('09:00', '2026-12-04'));
+      expect(selected()).toEqual(['missing']);
+    });
+
+    it('左右、Home、End 換頁，焦點跟著走；只有選中的進 Tab 順序', async () => {
+      await setup(daily);
+      document.body.append(el());
+      const press = (key: string) => {
+        (tabs().find((t) => t.tabIndex === 0) as HTMLElement).dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        );
+        fixture.detectChanges();
+        return selected()[0];
+      };
+      expect(press('ArrowLeft')).toBe('changes');
+      expect(press('ArrowRight')).toBe('missing');
+      expect(press('End')).toBe('changes');
+      expect((document.activeElement as HTMLElement).dataset['tab']).toBe('changes');
+      expect(press('Home')).toBe('missing');
+      expect(tabs().map((t) => t.tabIndex)).toEqual([0, -1, -1, -1]);
+    });
+
+    it('捲動：第一次看的頁從開頭看起、切回來回到原本捲到的地方；分頁列還沒黏住就不動', async () => {
+      await setup(daily);
+      // 分頁列黏住＝捲過 300；jsdom 沒有版面，捲動區與外框的位置用算的
+      const main = document.createElement('main');
+      document.body.append(main);
+      main.append(el());
+      const outer = q('phone-tabs')!;
+      main.getBoundingClientRect = () => ({ top: 48 }) as DOMRect;
+      outer.getBoundingClientRect = () => ({ top: 48 + 300 - main.scrollTop }) as DOMRect;
+      const goAnd = async (key: string) => {
+        go(key);
+        await fixture.whenStable();
+        return main.scrollTop;
+      };
+      Object.defineProperty(main, 'clientHeight', { value: 700 });
+      main.scrollTop = 120;
+      expect(await goAnd('roster')).toBe(120);
+      expect(q('phone-panel')!.style.minHeight).toBe('');
+      main.scrollTop = 900;
+      expect(await goAnd('missing')).toBe(300);
+      // 黏住時換頁：短的頁也撐滿，分頁列才留在原位
+      expect(q('phone-panel')!.style.minHeight).toBe('700px');
+      expect(await goAnd('roster')).toBe(900);
+      component.onTabPause();
+      main.scrollTop = 0;
+      expect(await goAnd('missing')).toBe(0);
+      main.remove();
+    });
+  });
 });

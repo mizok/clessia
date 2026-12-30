@@ -289,163 +289,28 @@
       @if (isVoided()) {
         <!-- #2924 A7：作廢的單不催繳 —— 不出簡訊框、不給記已聯絡 -->
         <p class="m-0 text-sm text-zinc-600" data-testid="voided-no-contact">已作廢，不需催繳</p>
-      } @else {
-        <!-- ── 聯絡家長（#1625）：取代原本的「記一次催繳」──────────────────── -->
-        <!-- #2651 N-10：列上「聯絡家長」打開時焦點落在這裡（tabindex -1 只給程式 focus，不進 Tab 順序） -->
-        <section
-          #contactSection
-          tabindex="-1"
-          class="flex scroll-mt-4 flex-col gap-3 outline-none"
-          aria-labelledby="invoice-contact-title"
-        >
+      } @else if (canRecordPayment()) {
+        <!-- 聯絡家長（#3596）：電話、簡訊、記下已聯絡都在小視窗，這裡一行＋一顆鈕；已繳清、多退不放 -->
+        <section class="flex flex-col gap-3" aria-labelledby="invoice-contact-title">
           <h3
             id="invoice-contact-title"
-            class="m-0 flex items-center gap-1.5 border-b border-zinc-200 pb-1.5 text-sm font-semibold text-zinc-700"
+            class="m-0 border-b border-zinc-200 pb-1.5 text-sm font-semibold text-zinc-700"
           >
             聯絡家長
-            <!-- 「依設定：匯款資訊」收成小 i（12-11 重排）：只給改得動的人，點了去分校設定（同原本的「改設定」） -->
-            @if (!contactsLoading() && !contactsFailed() && canEditPaymentInfo()) {
-              <a
-                class="inline-flex size-11 items-center justify-center rounded-full text-zinc-500 no-underline hover:text-zinc-800 wide:size-6"
-                data-testid="payment-info-source"
-                [routerLink]="campusesPath"
-                [pTooltip]="paymentInfoHint()"
-                tooltipEvent="both"
-                tooltipPosition="top"
-                [attr.aria-label]="paymentInfoHint()"
-                (click)="close()"
-                ><i class="pi pi-info-circle text-sm" aria-hidden="true"></i
-              ></a>
-            }
           </h3>
-          <!-- 簡訊內文先看得到、可改（內文不靠家長，所以家長清單讀不到也照樣顯示）；簡訊連結、email、複製都用這裡現在的字 -->
-          <div class="relative">
-            <!-- 段標已經是「聯絡家長」，不再疊第二層標題；標籤留給讀螢幕 -->
-            <label class="sr-only" for="invoice-sms-body">簡訊內文</label>
-            <textarea
-              id="invoice-sms-body"
-              pTextarea
-              class="w-full [field-sizing:content] max-h-[7.5rem] min-h-[4.75rem] pr-20 text-sm"
-              rows="3"
-              data-testid="sms-body"
-              [ngModel]="message()"
-              (ngModelChange)="messageDraft.set($event)"
-            ></textarea>
-            <!-- 複製鈕黏在它複製的框右上角 -->
+          <div class="flex min-h-11 items-center gap-3 rounded-md bg-zinc-50 px-3 py-2">
+            <span class="text-base text-zinc-700" data-testid="invoice-last-contact">{{
+              lastContact()
+            }}</span>
             <button
               type="button"
-              class="absolute top-1.5 right-1.5 inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 text-sm font-semibold text-zinc-900 hover:border-zinc-400 wide:h-8"
-              data-testid="copy-sms-body"
-              aria-label="複製簡訊內文"
-              (click)="copyMessage()"
+              class="ml-auto inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 wide:h-9 wide:text-sm"
+              data-testid="invoice-contact"
+              (click)="openContactDialog()"
             >
-              <i class="pi pi-copy text-xs" aria-hidden="true"></i>複製
+              <i class="pi pi-phone text-sm" aria-hidden="true"></i>聯絡家長
             </button>
           </div>
-          @if (contactsLoading()) {
-            <p class="m-0 text-sm text-zinc-600">讀取家長聯絡方式…</p>
-          } @else if (contactsFailed()) {
-            <p class="m-0 rounded-md bg-zinc-50 p-3 text-sm text-zinc-600">
-              家長聯絡方式讀不到，請重新打開這張帳單。
-            </p>
-          } @else if (parents().length === 0) {
-            <p class="m-0 rounded-md bg-zinc-50 p-3 text-sm text-zinc-600">
-              這位學生還沒有登記家長。
-            </p>
-          } @else {
-            <!-- 一列一人（12-11 重排）：名字、關係、號碼在左；撥號／傳簡訊／Email／記下已聯絡在右 -->
-            <ul class="m-0 flex list-none flex-col gap-2 p-0">
-              @for (p of parents(); track p.id) {
-                <li
-                  class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-zinc-200 px-3 py-2"
-                  data-testid="parent-contact"
-                >
-                  <div class="flex min-w-0 flex-col gap-0.5">
-                    <div class="flex flex-wrap items-baseline gap-x-2">
-                      <span class="text-base font-semibold text-zinc-900">{{ p.name }}</span>
-                      @if (p.relation) {
-                        <span class="text-sm text-zinc-600">{{ p.relation }}</span>
-                      }
-                      @if (p.isPrimary) {
-                        <span
-                          class="rounded-sm bg-zinc-100 px-1.5 py-px text-xs font-semibold text-zinc-800"
-                          >主要聯絡人</span
-                        >
-                      }
-                    </div>
-                    <div class="flex flex-wrap items-center gap-x-2 text-sm text-zinc-600">
-                      @if (p.phone; as phone) {
-                        <span class="tabular-nums">{{ phone }}</span>
-                        <!-- 桌機撥不出去（#1625）：號碼一鍵複製 -->
-                        <button
-                          type="button"
-                          class="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-zinc-600 hover:bg-zinc-100 wide:size-7"
-                          [attr.aria-label]="'複製' + p.name + '的電話'"
-                          title="複製電話"
-                          (click)="copy(phone, '電話')"
-                        >
-                          <i class="pi pi-clone text-xs" aria-hidden="true"></i>
-                        </button>
-                      } @else {
-                        <span>沒有留電話</span>
-                      }
-                      @if (!p.email) {
-                        <span>· 沒有留 email</span>
-                      }
-                    </div>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    @if (p.phone; as phone) {
-                      <a
-                        class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
-                        [href]="telHref(phone)"
-                        (click)="pickChannel('phone')"
-                        [attr.aria-label]="'撥給' + p.name + ' ' + phone"
-                        ><i class="pi pi-phone text-xs" aria-hidden="true"></i>撥號</a
-                      >
-                      <a
-                        class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
-                        [href]="smsHrefOf(phone)"
-                        (click)="pickChannel('other')"
-                        [attr.aria-label]="'傳簡訊給' + p.name"
-                        ><i class="pi pi-comment text-xs" aria-hidden="true"></i>傳簡訊</a
-                      >
-                    }
-                    @if (p.email; as email) {
-                      <a
-                        class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
-                        [href]="mailtoHrefOf(email)"
-                        (click)="pickChannel('other')"
-                        [attr.aria-label]="'寄 email 給' + p.name"
-                        [attr.title]="email"
-                        ><i class="pi pi-envelope text-xs" aria-hidden="true"></i>Email</a
-                      >
-                    }
-                    <!-- 計畫席 12-11：記下已聯絡放家長那列動作的最後一顆（紀錄記在學生身上，哪一列按都同一筆） -->
-                    <button
-                      type="button"
-                      class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:border-zinc-400 disabled:cursor-wait disabled:opacity-60 wide:h-8"
-                      data-testid="record-contact"
-                      [disabled]="recording()"
-                      [attr.aria-label]="'記下已聯絡' + p.name"
-                      (click)="recordContact()"
-                    >
-                      <i class="pi pi-check text-xs" aria-hidden="true"></i>記下已聯絡
-                    </button>
-                  </div>
-                </li>
-              }
-            </ul>
-            <p class="m-0 text-sm text-zinc-600" aria-live="polite">
-              @if (recordedAt(); as at) {
-                <span data-testid="contact-recorded">已記下 {{ at }} 聯絡</span>
-              } @else if (recordFailed()) {
-                沒能記下這次聯絡，請再試一次。
-              } @else {
-                聯絡到了再按「記下已聯絡」
-              }
-            </p>
-          }
         </section>
       }
     </div>
