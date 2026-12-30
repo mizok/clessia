@@ -1,3 +1,4 @@
+import { waivedHint } from '@shared/utils/waived-hint.util';
 import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import {
   ChangeDetectionStrategy,
@@ -18,6 +19,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { NgTemplateOutlet } from '@angular/common';
+import { MessageService } from 'primeng/api';
 import { RouterLink } from '@angular/router';
 import { format } from 'date-fns';
 import { EMPTY, catchError, filter, of, switchMap, tap, type Observable } from 'rxjs';
@@ -199,6 +201,7 @@ export class DashboardComponent implements TabLifecycle {
   private readonly invoicesService = inject(InvoicesService);
   private readonly sessionsService = inject(SessionsService);
   private readonly workbenchService = inject(WorkbenchService);
+  private readonly messageService = inject(MessageService);
   private readonly dailyCheckinsService = inject(DailyCheckinsService);
   private readonly contactLogsService = inject(ContactLogsService);
   private readonly orgSettings = inject(OrgSettingsService);
@@ -644,6 +647,16 @@ export class DashboardComponent implements TabLifecycle {
           );
           this.boardBusy.set(null);
           this.announcement.set(`${student.studentName} ${at} 櫃台代刷到班`);
+          const waived = (checkin.todaySessions ?? []).filter((s) =>
+            checkin.waivedSessionIds?.includes(s.sessionId),
+          );
+          if (waived.length > 0) {
+            this.messageService.add({
+              severity: 'warn',
+              summary: '這堂已經不收',
+              detail: waivedHint(waived.map((s) => `${student.studentName} ${s.className}`)),
+            });
+          }
         },
         error: () => {
           this.boardBusy.set(null);

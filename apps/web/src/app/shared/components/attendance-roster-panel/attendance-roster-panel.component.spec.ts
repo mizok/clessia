@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
+import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AttendanceRosterPanelComponent } from './attendance-roster-panel.component';
@@ -82,6 +83,7 @@ describe('AttendanceRosterPanelComponent', () => {
       imports: [AttendanceRosterPanelComponent],
       providers: [
         { provide: AttendanceService, useValue: attendanceServiceMock },
+        MessageService,
         {
           provide: DynamicDialogConfig,
           // data 用 getter 延遲讀 —— 寫成字面值的話，測試在 body 裡改 panelDate

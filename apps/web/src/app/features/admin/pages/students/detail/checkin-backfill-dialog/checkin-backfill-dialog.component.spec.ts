@@ -230,6 +230,22 @@ describe('補登到班（#3283）', () => {
     expect(hint()).toBe('至少勾一堂');
   });
 
+  it('勾的課裡有已經不收的（#3475）：關窗帶那堂的班名；沒勾的那堂不帶', async () => {
+    checkIn = vi.fn(() =>
+      of({
+        todaySessions: [
+          { sessionId: 'a-1', className: '國二數學 A 班' },
+          { sessionId: 'z-9', className: '別班' },
+        ],
+        waivedSessionIds: ['a-1', 'z-9'],
+      }),
+    );
+    await render();
+    await setDate('2026-12-21');
+    await submit();
+    expect(close).toHaveBeenCalledWith({ date: '2026-12-21', waived: ['國二數學 A 班'] });
+  });
+
   it('送出中再送一次：只送一次（二讀 W8）', async () => {
     const pending = new Subject<unknown>();
     checkIn = vi.fn(() => pending);

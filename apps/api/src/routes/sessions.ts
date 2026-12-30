@@ -31,6 +31,7 @@ import { planBatchUpdateTime } from '../domain/session-assignment/batch-update-t
 import { toWeekdayFromString } from '../domain/session-assignment/time-utils';
 import { inChunks } from '../lib/in-chunks';
 import { writeSessionBatch } from '../lib/session-batch-write';
+import { noticeWaivedAttended } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
   clearedAttendanceDetails,
@@ -938,7 +939,8 @@ async function runSessionBatchWrite(
   const pool = c.get('auth')?.pool;
   if (!pool) return c.json({ error: '資料庫連線不可用', code: 'POOL_UNAVAILABLE' }, 500);
   try {
-    await writeSessionBatch(pool, orgId, write);
+    const reverted = await writeSessionBatch(pool, orgId, write);
+    await noticeWaivedAttended(c.get('supabase'), orgId, reverted);
     return null;
   } catch (err) {
     console.error(

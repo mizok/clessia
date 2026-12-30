@@ -782,6 +782,27 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('announcer')).toBe('甲 15:02 櫃台代刷到班');
     });
 
+    it('代刷的課已經不收（#3475）：跳一句提示寫誰、哪一班；沒有就不跳', async () => {
+      await setup({ expected: [missing('a', '甲'), missing('b', '乙')] });
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      const session = { sessionId: 's1', className: '國二數學', attendance: 'present' };
+      checkInMock.mockReturnValueOnce(
+        of({
+          id: 'k1',
+          studentId: 'a',
+          checkedInAt: `${TODAY}T07:02:00Z`,
+          todaySessions: [session],
+          waivedSessionIds: ['s1'],
+        }),
+      );
+      openMore();
+      menuItem('櫃台代刷到班')!.click();
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '甲 國二數學這堂已經不收，帳單沒有加錢' }),
+      );
+    });
+
     // 擁有者 12-24（#3227）：刷卡只算還沒下課的課，有課下課了就要行政說他上了哪幾堂
     describe('代刷時今天已有課下課', () => {
       const lesson = (id: string, startTime: string, endTime: string, over = {}) => ({

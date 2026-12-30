@@ -19,6 +19,7 @@ import { isCardBlockedOn } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { resolveAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { findWaivedAttended } from '../lib/waived-attended';
 import { normalizeCardCode } from '../lib/checkin-cards';
 
 const DailyCheckinSchema = z
@@ -57,6 +58,8 @@ const CheckinConfirmationSchema = DailyCheckinSchema.extend({
       attendance: z.enum(['present', 'absent', 'on_leave']).nullable(),
     }),
   ),
+  /** 記成有來、但已經不收的堂（#3475）：只給行政選人登記，掃碼（學生看得到畫面）不帶 */
+  waivedSessionIds: z.array(DbUuidSchema).optional(),
 }).openapi('DailyCheckinConfirmation');
 
 const CreateDailyCheckinSchema = z
@@ -471,8 +474,24 @@ app.openapi(
         ? 'daily_checkin'
         : 'per_session';
 
+    // 通知在寫出勤那裡發過了；這裡只給行政的提示。讀不到就不提示，卡與出勤已經寫好
+    const waived =
+      body.source === 'scan' || isKioskOnly(c.get('roles'))
+        ? []
+        : await findWaivedAttended(
+            supabase,
+            orgId,
+            sessionEventIds.map((eventId) => ({ eventId, studentId: body.studentId })),
+          ).catch((err: unknown) => {
+            console.error('[daily-checkins] 讀不收的堂失敗:', err);
+            return [];
+          });
+
     return c.json(
       {
+        ...(waived.length > 0 && {
+          waivedSessionIds: [...new Set(waived.map((w) => w.sessionId))],
+        }),
         student: { name: ((student as { name?: string } | null)?.name as string) ?? '' },
         alreadyCheckedIn,
         upgradedFromManual,
