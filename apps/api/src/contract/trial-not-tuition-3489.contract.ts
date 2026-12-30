@@ -509,7 +509,7 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     expect(e.period).toBe('二月');
     await attend(kid, math, '02-10');
     expect((await leave(e.enrollmentId, '02-10')).unbilled).toMatchObject([
-      // 分母同整批開帳：整個 1 月（#3580）
+      // 還沒開帳的分母同按天折算：班這期本來有上的天數（#3580）。整批開帳按堂算，這個月收 0 元、不開
       { periodName: '一月', usage: { used: 4, total: 31, unit: 'day' } },
     ]);
   });

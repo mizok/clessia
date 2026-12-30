@@ -98,7 +98,10 @@ export interface PlannedInvoice extends SettlementInvoice {
 
 /** 最後上課日那期（含之前）這筆報名還沒開學費的（#3478）：財務填多少，送出時當場開單；0 也開 */
 export interface SettlementUnbilled extends SettlementPeriod {
-  /** 跟整批開帳同一組數字（#3580）：`total` 是整班這期的堂，插班、還沒產生的課都算；後面的課數不出來是 0 */
+  /**
+   * 分母同開帳折算（#3580）：`total` 是整班這期的堂，插班、還沒產生的課都算，後面的課數不出來是 0；
+   * 按天是班這期本來有上的天數。已開帳的（`SettlementInvoice`）不同：錢開帳時折過，分母只算他那段
+   */
   readonly usage: SettlementUsage;
   /**
    * 這段到最後上課日要上幾堂；當場開的學費明細記成 `billed_sessions`（#3501，只給人看）。

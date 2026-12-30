@@ -1111,6 +1111,18 @@ run('恢復停權（#3455）', () => {
       });
     });
 
+    it('按天、插班：已開帳的分母只算他那段（錢折過了），還沒開帳的是班這期本來有上的天數', async () => {
+      await byDays(async () => {
+        const { e } = await setup();
+        await q('update enrollments set effective_from = $2 where id = $1', [e, d(-30)]);
+        expect((await quote(e)).unbilled[0].usage).toEqual(usage(28, 40, 0, 0, 'day'));
+        await bill(e, fx.p1);
+        const after = await quote(e);
+        expect(after.unbilled).toEqual([]);
+        expect(after.invoices[0].usage).toEqual(usage(28, 28, 0, 0, 'day'));
+      });
+    });
+
     it('按天計價加停權：天數跟整批開帳同一組，另外寫停權沒來幾堂', async () => {
       await byDays(async () => {
         const { e } = await setup();
