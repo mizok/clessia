@@ -71,6 +71,11 @@ export interface Staff {
    * 狀態誰都不能改；畫面上那列標「機構擁有者」、編輯鎖住、批次操作排除他
    */
   isOwner: boolean;
+  /**
+   * 還沒指派分校（#3651，API `lib/campus-scope.ts` 的 `staffCampusUnassigned`）：沒分校、又不是看得到全部分校的管理員。
+   * 沒分校而這個是 false ＝ 看得到全部分校（列上灰字「全部分校」、編輯時服務分校可不選）。畫面只看它，不自己判權限
+   */
+  campusUnassigned: boolean;
   /** 同一個帳號也是家長（#2920）：那位家長的 id；不是就 null */
   parentId?: string | null;
   /** 看得到那位家長那頁才連（受限管理員看不到就只標字） */
@@ -119,8 +124,6 @@ export interface StaffQueryParams {
   role?: StaffRole;
   /** 分校 chip（多選）；後端跟範圍取交集 */
   campusIds?: readonly string[];
-  /** 「未指派」chip：連沒有服務分校的人一起列（只對不受分校限制的人生效） */
-  includeUnassigned?: boolean;
   subjectId?: string;
   status?: StaffStatus;
 }
@@ -230,10 +233,6 @@ export class StaffService {
 
     if (params.campusIds?.length) {
       query['campusIds'] = params.campusIds.join(',');
-    }
-
-    if (params.includeUnassigned) {
-      query['includeUnassigned'] = true;
     }
 
     if (params.subjectId !== undefined) {

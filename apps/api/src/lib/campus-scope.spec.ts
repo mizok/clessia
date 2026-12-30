@@ -11,6 +11,7 @@ import {
   grantsWiderThanScope,
   isCampusAllowed,
   resolveCampusScope,
+  staffCampusUnassigned,
   type CampusScope,
 } from './campus-scope';
 
@@ -311,7 +312,44 @@ describe('campusSelection —— 人的頁面的分校 chip（多選＋未指派
   });
 });
 
+describe('staffCampusUnassigned —— 人員還沒指派分校（#3651）', () => {
+  const no = { campusIds: [] as string[] };
+  it.each([
+    ['擁有者（admin＋*），不是老師', ['admin'], ['*'], false],
+    ['有所有分校權限的管理員，不是老師', ['admin'], ['all_campuses'], false],
+    ['擁有者兼老師：老師要有分校，照算', ['admin', 'teacher'], ['*'], true],
+    ['有所有分校權限的管理員兼老師', ['admin', 'teacher'], ['all_campuses'], true],
+    ['只管部分分校的管理員', ['admin'], ['manage_staff'], true],
+    ['純老師（resolveCampusScope 也回 null，不能拿它判）', ['teacher'], [], true],
+    ['掃碼機台', ['kiosk'], [], true],
+    // 不是管理員就照算：角色被拿光、只剩家長角色的人 resolveCampusScope 也回 null（#3669 突變 S2）
+    ['角色被拿光', [], ['*'], true],
+    ['只剩家長角色', ['parent'], [], true],
+  ])('%s', (_name, roles, permissions, expected) => {
+    expect(staffCampusUnassigned({ ...no, roles, permissions })).toBe(expected);
+  });
+
+  it('有分校列的人一律不算，誰都一樣', () => {
+    for (const roles of [['teacher'], ['admin'], ['kiosk']]) {
+      expect(staffCampusUnassigned({ roles, permissions: [], campusIds: ['c1'] })).toBe(false);
+    }
+  });
+});
+
 describe('campusChipCounts —— chip 上的人數', () => {
+  it('列給了 unassigned=false（看得到全部分校的人員）：算進全部、不算未指派；不濾人，有分校的照算各校（#3651）', () => {
+    expect(
+      campusChipCounts(
+        [
+          { campusIds: [], unassigned: false },
+          { campusIds: [], unassigned: true },
+          { campusIds: ['c1'], unassigned: false },
+        ],
+        null,
+      ),
+    ).toEqual({ total: 3, unassigned: 1, byCampus: { c1: 1 } });
+  });
+
   const rows = [
     { campusIds: ['a'] },
     { campusIds: ['a', 'b'] },

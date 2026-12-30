@@ -102,8 +102,8 @@
                   <span>{{ courseLabel(item) }}</span>
                   @if (item.upgraded) {
                     <span
-                      class="rounded px-2 text-sm font-semibold text-zinc-800 shadow-[inset_0_0_0_1px_var(--zinc-400)]"
-                      >升級</span
+                      class="rounded px-2 text-sm font-semibold whitespace-nowrap text-zinc-800 shadow-[inset_0_0_0_1px_var(--zinc-400)]"
+                      >補習班排的升班</span
                     >
                   }
                   @if (item.pendingPayment) {
@@ -115,9 +115,9 @@
                   }
                   @if (pending()?.enrollmentId === item.enrollmentId) {
                     <span
-                      class="rounded bg-zinc-100 px-2 text-sm font-semibold text-zinc-700"
+                      class="rounded bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-700"
                       data-testid="renewal-pending-tag"
-                      >異動處理中</span
+                      >你申請的{{ kindLabels[pending()!.kind] }}處理中</span
                     >
                   }
                 </p>
