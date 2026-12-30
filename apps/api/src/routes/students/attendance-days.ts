@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../../index';
-import { resolveAttendanceModes } from '../../lib/attendance-mode';
+import { loadAttendanceModes } from '../../lib/attendance-mode';
 import { getCampusScope } from '../../lib/campus-scope';
 import { loadCardDays, type HasCards } from '../../lib/card-days';
 import {
@@ -340,8 +340,8 @@ app.openapi(
     const campusIds = [...new Set(sessions.flatMap((s) => (s.campusId ? [s.campusId] : [])))];
     const eventIds = sessions.flatMap((s) => (s.eventId ? [s.eventId] : []));
 
-    const [modes, campusRows, records, leaves] = await Promise.all([
-      resolveAttendanceModes(supabase, orgId, campusIds),
+    const [modeResult, campusRows, records, leaves] = await Promise.all([
+      loadAttendanceModes(supabase, orgId, campusIds),
       campusIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from('campuses').select('id, name').eq('org_id', orgId).in('id', campusIds),
@@ -361,9 +361,9 @@ app.openapi(
         .lte('start_date', to)
         .gte('end_date', from),
     ]);
-    const queryError = [modes, campusRows, records, leaves].find((r) => r.error)?.error;
+    const queryError = [modeResult, campusRows, records, leaves].find((r) => r.error)?.error;
     if (queryError) return fail(queryError.message);
-    const modeOf = modes.modeOf!;
+    const modes = modeResult.modes!;
     // 每一堂到了沒讀出勤紀錄，不拿卡推（#3227，擁有者 R1）：人改過的以人為準
     const recordOf = new Map(
       ((records.data ?? []) as Array<{ event_id: string; status: string }>).map((row) => [
@@ -388,7 +388,8 @@ app.openapi(
           }),
         ));
 
-    const isDaily = (s: DaySession) => modeOf(s.campusId) === 'daily_checkin';
+    // 看這堂課的下課時刻，不看分校現在是哪一種：切換過的分校，以前的課照當時的方式（#3493）
+    const isDaily = (s: DaySession) => modes.ofSession(s.campusId, s) === 'daily_checkin';
     let hasCards: HasCards;
     try {
       hasCards = await loadCardDays(
@@ -456,8 +457,7 @@ app.openapi(
         return {
           date,
           state: stateOf(date, ds),
-          dailyCheckin:
-            held.length > 0 && held.every((s) => modeOf(s.campusId) === 'daily_checkin'),
+          dailyCheckin: held.length > 0 && held.every(isDaily),
           trial: (held.length > 0 ? held : ds).every((s) => s.trial),
           sessions: ds.map((s) => ({
             sessionId: s.sessionId,
@@ -499,7 +499,7 @@ app.openapi(
       .map((campusId) => {
         const mine = sessions.filter((s) => s.campusId === campusId);
         const head = { campusId, name: nameOf.get(campusId) ?? '' };
-        if (modeOf(campusId) === 'daily_checkin') {
+        if (modes.now(campusId) === 'daily_checkin') {
           const campusDays = buildDays(mine);
           return {
             ...head,

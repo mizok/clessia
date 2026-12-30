@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
@@ -79,11 +80,11 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
         "insert into organizations (name) values ('#2735 契約：今天有課的母體') returning id",
       )
     )[0]!.id;
-    const campus = async (name: string, mode: string) =>
+    const campus = async (name: string, mode: 'per_session' | 'daily_checkin') =>
       (
         await q<{ id: string }>(
-          'insert into campuses (org_id, name, attendance_mode) values ($1, $2, $3) returning id',
-          [ctx.orgId, name, mode],
+          'insert into campuses (org_id, name, card_periods) values ($1, $2, $3) returning id',
+          [ctx.orgId, name, cardPeriodsOf(mode)],
         )
       )[0]!.id;
     fx.campusA = await campus('A 校（日到班）', 'daily_checkin');

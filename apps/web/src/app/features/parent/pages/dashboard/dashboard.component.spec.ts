@@ -32,6 +32,7 @@ const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => 
   className: '國三數學',
   courseName: null,
   campusId: 'campus-1',
+  dailyCheckin: true,
   campusName: '中正校',
   usesContactBook: false,
   campusPhone: null,
@@ -157,7 +158,6 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
                 ? throwError(() => new Error('boom'))
                 : of({
                     data: opts.checkin ? [{ date: TODAY, time: opts.checkin }] : [],
-                    dailyCheckinCampusIds: ['campus-1'],
                   }),
           },
         },

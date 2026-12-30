@@ -32,12 +32,11 @@ export interface ChildDue {
   readonly todayStart?: string | null;
 }
 
-/** 一個孩子今天的到班紀錄（`/api/me/attendance/checkins`）：打卡時間＋哪些分校是日到班 */
+/** 一個孩子今天的到班紀錄（`/api/me/attendance/checkins`）：打卡時間 */
 export interface TodayArrival {
   /** `undefined`＝今天沒有卡；`null`＝人工標記（沒有到班時刻） */
   readonly time: string | null | undefined;
   readonly recordedByRole?: ManualRole;
-  readonly dailyCampusIds: ReadonlySet<string>;
 }
 
 /**
@@ -136,7 +135,6 @@ export class FamilyDueService {
           map((r): TodayArrival | null => ({
             time: r.data.find((c) => c.date === today)?.time,
             recordedByRole: r.data.find((c) => c.date === today)?.recordedByRole,
-            dailyCampusIds: new Set(r.dailyCheckinCampusIds),
           })),
           catchError(() => of(null)),
         )

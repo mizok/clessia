@@ -1,4 +1,4 @@
-import { resolveScopeMode, type AttendanceMode } from './attendance-mode';
+import { dayModeSql, resolveScopeMode, type AttendanceMode } from './attendance-mode';
 import type { Queryable } from './identity-sql';
 
 /**
@@ -15,9 +15,9 @@ import type { Queryable } from './identity-sql';
  */
 export const STUDENT_TODAY_SQL = `
 select json_build_object(
-  'campusMode', (select ca.attendance_mode from public.campuses ca where ca.id = $5::uuid and ca.org_id = $1::uuid),
+  'campusMode', (select ${dayModeSql('$2::date')} from public.campuses ca where ca.id = $5::uuid and ca.org_id = $1::uuid),
   'campuses', coalesce((
-    select json_agg(json_build_object('id', ca.id, 'mode', ca.attendance_mode))
+    select json_agg(json_build_object('id', ca.id, 'mode', ${dayModeSql('$2::date')}))
     from public.campuses ca
     where ca.org_id = $1::uuid and ($3::uuid[] is null or ca.id = any($3::uuid[]))
   ), '[]'::json),

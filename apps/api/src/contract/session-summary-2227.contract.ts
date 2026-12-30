@@ -99,7 +99,7 @@ run('#2227 課堂摘要的計數在 DB 端數（GET /workbench/today、/attendan
     )[0]!.id;
     [fx.campusA, fx.campusB] = (
       await q<{ id: string }>(
-        "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session'), ($1, 'B 校', 'per_session') returning id",
+        "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}'), ($1, 'B 校', '{}') returning id",
         [ctx.orgId],
       )
     ).map((r) => r.id) as [string, string];
