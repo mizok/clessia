@@ -386,3 +386,40 @@ export function sessionTabs(
     .sort((a, b) => a.startTime.localeCompare(b.startTime))
     .map(({ key, label, count }) => ({ key, label, count }));
 }
+
+export interface SessionGroup<R> {
+  key: string;
+  /** 「HH:mm 班名」 */
+  label: string;
+  /** `also`：這個人同一天還有別堂（「16:00 國一數學 B 班」），沒有是空字串 */
+  items: { row: R; also: string }[];
+}
+
+/**
+ * 手機照課堂分組全列（#3599），依開始時間排。一人好幾堂**只列一次**，放最早那堂、其餘寫在 `also` ——
+ * 列出來的人數才對得上分頁的數字。
+ */
+export function sessionGroups<
+  R extends {
+    sessions: readonly { key: string; startTime: string | null; className: string }[];
+  },
+>(rows: readonly R[]): SessionGroup<R>[] {
+  const label = (s: { startTime: string | null; className: string }) =>
+    `${s.startTime ?? ''} ${s.className}`.trim();
+  const groups = new Map<string, SessionGroup<R> & { startTime: string }>();
+  for (const row of rows) {
+    const [first, ...rest] = [...row.sessions].sort((a, b) =>
+      (a.startTime ?? '').localeCompare(b.startTime ?? ''),
+    );
+    const key = first?.key ?? '';
+    const group = groups.get(key) ?? {
+      key,
+      label: first ? label(first) : '未排定',
+      startTime: first?.startTime ?? '99',
+      items: [],
+    };
+    group.items.push({ row, also: rest.map(label).join('、') });
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => a.startTime.localeCompare(b.startTime));
+}
