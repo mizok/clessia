@@ -158,9 +158,33 @@ run('#2543 考試 close／reopen 與學生名單', () => {
         [org, status, createdBy],
       );
     fx.aeMine = await academy(fx.adminId, 'active');
-    fx.aeOthers = await academy(fx.adminId, 'active');
+    fx.aeOthers = await academy(null, 'active');
     fx.aeClosed = await academy(fx.adminId, 'closed');
     fx.aeForeign = await academy(null, 'active', fx.otherOrg);
+    // 這位老師現在教這兩場的班（#3543：動考試本體還要看現在有沒有在教）—— 下面那則只差在誰建的
+    const staff = await one(
+      "insert into staff (org_id, user_id, display_name) values ($1, $2, '老師')",
+      [ctx.orgId, fx.adminId],
+    );
+    const campus = await one("insert into campuses (org_id, name) values ($1, 'c')", [ctx.orgId]);
+    const course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '國文', $3)",
+      [ctx.orgId, campus, fx.subject],
+    );
+    const klass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '在教的班')",
+      [ctx.orgId, campus, course],
+    );
+    await q(
+      `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
+       values ($1, 1, '18:00', '19:00', $2, '2026-01-01')`,
+      [klass, staff],
+    );
+    await q('insert into academy_exam_classes (exam_id, class_id) values ($1, $3), ($2, $3)', [
+      fx.aeMine,
+      fx.aeOthers,
+      klass,
+    ]);
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -170,6 +194,10 @@ run('#2543 考試 close／reopen 與學生名單', () => {
         'delete from school_scores where school_exam_id in (select id from school_exams where org_id = $1)',
         'delete from school_exams where org_id = $1',
         'delete from academy_exams where org_id = $1',
+        'delete from classes where org_id = $1',
+        'delete from courses where org_id = $1',
+        'delete from staff where org_id = $1',
+        'delete from campuses where org_id = $1',
         'delete from students where org_id = $1',
         'delete from schools where org_id = $1',
         'delete from subjects where org_id = $1',
@@ -216,16 +244,15 @@ run('#2543 考試 close／reopen 與學生名單', () => {
     });
 
     it('老師只能動自己建的：別人建的 → 403 NOT_EXAM_OWNER、狀態不動；自己建的 → 200', async () => {
-      const stranger = '00000000-0000-0000-0000-00000000dead';
       const denied = await call(
         ['teacher'],
-        stranger,
+        fx.adminId,
         'PATCH',
-        `/api/academy-exams/${fx.aeMine}/close`,
+        `/api/academy-exams/${fx.aeOthers}/close`,
       );
       expect(denied.status).toBe(403);
       expect(await code(denied)).toBe('NOT_EXAM_OWNER');
-      expect(await statusOf('academy_exams', fx.aeMine)).toBe('active');
+      expect(await statusOf('academy_exams', fx.aeOthers)).toBe('active');
 
       const own = await call(
         ['teacher'],
