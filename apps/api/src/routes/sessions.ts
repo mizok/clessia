@@ -5368,6 +5368,7 @@ app.openapi(batchUncancelRoute, async (c) => {
           },
         ],
         changes: changeRows,
+        uncancelledBy: { userId, userName: actorName },
       },
       'batch-uncancel',
     );
