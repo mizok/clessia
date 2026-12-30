@@ -46,8 +46,12 @@ export function todayMealQuestion(meals: readonly RemovalMeal[]): string | null 
   return today ? `今天的餐（${money(today.unitPrice)}）要不要取消？` : null;
 }
 
-/** 移除確認框的內容：會動到的每張帳單都寫出金額，最後一班且有卡再多提醒一行（擁有者 R18，#3280） */
-export function removalMessage(studentName: string, removal: EnrollmentRemoval): string {
+/** 移除確認框的內容：會動到的每張帳單都寫出金額，最後一班且有卡再多提醒一行（擁有者 R18，#3280）；`question` 換第一句（班結束的取消報名 #3404） */
+export function removalMessage(
+  studentName: string,
+  removal: EnrollmentRemoval,
+  question = `確定要移除「${studentName}」？移除後無法復原（操作紀錄會保留）。`,
+): string {
   const invoices = removal.invoices.map(({ invoiceNo, action, amount }) => {
     const name = `帳單${invoiceNo ? ` ${invoiceNo}` : ''}`;
     return action === 'void'
@@ -55,7 +59,7 @@ export function removalMessage(studentName: string, removal: EnrollmentRemoval):
       : `${name} 會拿掉這班的 ${money(amount)}，其他項目照收。`;
   });
   return [
-    `確定要移除「${studentName}」？移除後無法復原（操作紀錄會保留）。`,
+    question,
     ...invoices,
     ...removalMealNotes(removal.meals),
     ...(removal.lastClassWithCard

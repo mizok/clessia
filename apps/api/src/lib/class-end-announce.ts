@@ -12,6 +12,7 @@ import {
 } from './class-end';
 import { adminsForCampuses, notify } from './notify';
 import { notifyClassEndOnly, queueScheduleChangeNotice } from './notify-schedule';
+import { classEndedKey, classSettleUrl } from './class-settle-notice';
 import { hasPermission } from './permissions';
 import { waitUntilFrom } from './wait-until';
 
@@ -203,7 +204,7 @@ export async function announceClassEnd(
         (byCampus.get(campusId) ?? []).includes(userId);
       await notify(
         supabase,
-        owing.flatMap(({ classId, preview, sessionIds }) => {
+        owing.flatMap(({ classId, runId, preview, sessionIds }) => {
           const unscheduledLine =
             preview.unscheduled.count === 0
               ? ''
@@ -221,17 +222,14 @@ export async function announceClassEnd(
               userId: recipient,
               role: 'admin' as const,
               kind: 'class_ended' as const,
-              dedupeKey: `class_ended:${classId}:${preview.endDate}`,
+              dedupeKey: classEndedKey(runId),
               title: `${preview.className} ${md(preview.endDate)} 結束，還有 ${payerCount} 位的錢要處理`,
               body: `${payers.join('、')}已繳結束日之後的學費、餐費或還有剩堂，不會自動退，請決定退費或轉班。${
                 paid.some((p) => p.label.endsWith(ELSEWHERE_NOTE))
                   ? '有餐費那幾天別校還有課，先確認要不要留。'
                   : ''
               }${unscheduledLine}`,
-              // 別校的班他打不開，改連帳單
-              url: sees(recipient, preview.campusId)
-                ? `/admin/courses/${preview.courseId}/classes/${classId}`
-                : '/admin/payments',
+              url: classSettleUrl(classId),
             };
           });
         }),

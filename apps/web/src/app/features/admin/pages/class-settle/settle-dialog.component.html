@@ -1,0 +1,192 @@
+<app-dialog-frame [title]="title()" (closed)="ref.close()">
+  @if (form()) {
+    <div class="flex flex-col gap-5">
+      <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">{{ subject() }}</p>
+
+      @if (saveError(); as message) {
+        <app-inline-notice
+          severity="error"
+          summary="沒有存成"
+          [detail]="message"
+          [dismissible]="false"
+        />
+      }
+
+      @for (m of meals(); track m.invoiceId) {
+        <div
+          class="flex flex-col items-start gap-2 rounded-md border border-solid border-warning-200 bg-warning-50 p-3"
+          data-testid="settle-meals"
+        >
+          <p class="m-0 text-base font-semibold text-zinc-900">先退餐費，再決定</p>
+          <p class="m-0 text-sm text-zinc-700">
+            {{ m.text }}。少收之後如果變成多繳，要等多繳的退完才能退餐費，明天的餐可能來不及取消。
+          </p>
+          <a
+            class="inline-flex min-h-11 items-center text-base font-semibold text-zinc-900 underline underline-offset-4"
+            [routerLink]="paymentsPath"
+            [queryParams]="{ invoice: m.invoiceId }"
+            (click)="ref.close()"
+            >打開帳單退餐費</a
+          >
+        </div>
+      }
+
+      @for (row of rows(); track row.invoice.id) {
+        <section
+          class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3"
+          [attr.data-invoice]="row.invoice.id"
+        >
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <h3 class="m-0 text-base font-semibold text-zinc-900">{{ row.title }}</h3>
+            <span class="text-sm text-zinc-600">{{ row.paid }}</span>
+          </div>
+          @if (row.why) {
+            <p class="m-0 text-sm text-zinc-700">{{ row.why }}</p>
+          }
+          @if (row.invoice.asked) {
+            <div
+              class="grid gap-2 wide:grid-flow-col wide:auto-cols-fr"
+              role="radiogroup"
+              [attr.aria-label]="row.title + '怎麼收'"
+            >
+              <label [class]="pillClass">
+                <input
+                  type="radio"
+                  class="m-0 accent-zinc-900"
+                  value="waive"
+                  [name]="'settle-' + row.invoice.id"
+                  [checked]="row.mode === 'waive'"
+                  (change)="choose(row.invoice.id, 'waive')"
+                />{{ row.waiveLabel }}
+              </label>
+              <label [class]="pillClass">
+                <input
+                  type="radio"
+                  class="m-0 accent-zinc-900"
+                  value="full"
+                  [name]="'settle-' + row.invoice.id"
+                  [checked]="row.mode === 'full'"
+                  (change)="choose(row.invoice.id, 'full')"
+                />{{ row.fullLabel }}
+              </label>
+            </div>
+            @if (row.mode === 'waive') {
+              <div class="flex flex-col gap-1">
+                <label
+                  class="text-sm font-semibold text-zinc-700"
+                  [for]="'settle-amount-' + row.invoice.id"
+                  >{{ row.verb }}多少（元）</label
+                >
+                <input
+                  pInputText
+                  inputmode="numeric"
+                  class="w-40"
+                  [id]="'settle-amount-' + row.invoice.id"
+                  [attr.data-testid]="'settle-amount-' + row.invoice.id"
+                  [attr.aria-describedby]="'settle-hint-' + row.invoice.id"
+                  [attr.aria-invalid]="row.error ? true : null"
+                  [ngModel]="row.text"
+                  (ngModelChange)="typeAmount(row.invoice.id, $event)"
+                />
+                <span
+                  class="text-sm"
+                  [id]="'settle-hint-' + row.invoice.id"
+                  [class]="row.error ? 'text-red-700' : 'text-zinc-600'"
+                  >{{ row.error ?? row.hint }}</span
+                >
+              </div>
+            }
+            @if (row.result; as result) {
+              <p class="m-0 text-sm font-semibold text-zinc-900" data-testid="settle-result">
+                {{ result }}
+              </p>
+            }
+          } @else {
+            <p class="m-0 text-sm text-zinc-600">課都上完了，照收。</p>
+          }
+        </section>
+      }
+
+      @if (unbilled().length > 0) {
+        <section class="flex flex-col gap-2">
+          <h3 class="m-0 text-md font-semibold text-zinc-700">上過課，還沒開帳</h3>
+          <p class="m-0 text-sm text-zinc-600">填要收多少，存好會開一張帳單；填 0 開 0 元帳單。</p>
+          @for (u of unbilled(); track u.key) {
+            <div class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3">
+              <label
+                class="text-base font-semibold text-zinc-900"
+                [for]="'settle-unbilled-' + u.key"
+                >{{ u.title }}收多少（元）</label
+              >
+              <input
+                pInputText
+                inputmode="numeric"
+                class="w-40"
+                [id]="'settle-unbilled-' + u.key"
+                [attr.data-testid]="'settle-unbilled-' + u.key"
+                [ngModel]="u.text"
+                (ngModelChange)="typeUnbilled(u.key, $event)"
+              />
+              @if (u.error) {
+                <span class="text-sm text-red-700">{{ u.error }}</span>
+              }
+            </div>
+          }
+        </section>
+      }
+
+      @if (askNote()) {
+        <section class="flex flex-col gap-1">
+          <label class="text-md font-semibold text-zinc-700" for="settle-note">原因（必填）</label>
+          <textarea
+            id="settle-note"
+            pTextarea
+            rows="2"
+            maxlength="500"
+            class="w-full"
+            aria-describedby="settle-note-hint"
+            [ngModel]="note()"
+            (ngModelChange)="note.set($event)"
+          ></textarea>
+          <span id="settle-note-hint" class="text-sm text-zinc-600">家長看不到。</span>
+        </section>
+      }
+    </div>
+  } @else if (loadError(); as message) {
+    <p class="m-0 text-base text-zinc-900" role="alert">{{ message }}</p>
+  } @else {
+    <p class="m-0 text-base text-zinc-600">讀取中…</p>
+  }
+
+  <ng-container dialogFoot>
+    @if (form()) {
+      <p
+        class="form-dialog__why m-0 mr-auto text-base font-semibold text-zinc-900"
+        data-testid="settle-foot"
+        aria-live="polite"
+      >
+        {{ foot() }}
+      </p>
+    }
+    <button
+      type="button"
+      [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+      (click)="ref.close()"
+    >
+      {{ form() ? '取消' : '關閉' }}
+    </button>
+    @if (form()) {
+      <button
+        type="button"
+        [class]="
+          buttonClass +
+          ' border-accent-vivid bg-accent-vivid hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55'
+        "
+        [disabled]="blocker() !== null || saving()"
+        (click)="submit()"
+      >
+        {{ saving() ? '處理中…' : '存好' }}
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

@@ -313,6 +313,19 @@
       家長回報 <strong [appValueArrive]="reportedShown()">{{ reportedShown() }}</strong> 筆待確認
     </app-todo-banner>
   </div>
+  <!-- #3404：課沒上完、堂數沒用完、一直沒繳的，班結束後要決定少收或照收 -->
+  <div appHeightFollow appHeightFollowGrow>
+    <app-todo-banner
+      class="block has-[.todo-banner]:pt-4"
+      data-testid="class-settle-banner"
+      icon="pi-flag"
+      [count]="classSettleCount()"
+      (action)="openClassSettle()"
+    >
+      有 <strong [appValueArrive]="classSettleCount()">{{ classSettleCount() }}</strong>
+      個班結束後要處理
+    </app-todo-banner>
+  </div>
   <!-- #3477 PR2 待退清單：數字＝點開看到的筆數（同一支 overpaidQueue） -->
   <div appHeightFollow appHeightFollowGrow>
     <app-todo-banner

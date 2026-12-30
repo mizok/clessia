@@ -50,6 +50,17 @@
               (onClick)="startKeep(row)"
             />
           </div>
+          @if (undecided().has(row.invoiceId)) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="overpaid-class-end">
+              這班結束了，少收或照收還沒決定，決定後可能還要再退。
+              <a
+                class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-4"
+                [routerLink]="classSettlePath"
+                (click)="close()"
+                >去決定</a
+              >
+            </p>
+          }
           @if (keeping() === row.invoiceId) {
             <div class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3" data-testid="keep-confirm">
               <label class="text-sm text-zinc-700" [for]="'keep-note-' + row.invoiceId"

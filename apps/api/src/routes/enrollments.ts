@@ -1389,7 +1389,7 @@ type WithdrawalFailure =
 const WITHDRAWAL_MESSAGE: Record<WithdrawalFailure, string> = {
   'not-found': '找不到這筆報名',
   closed: '這筆報名已經退班或作廢了，請重新整理',
-  'class-ended': '這個班已經提前結束了。要退錢或少收，請到這位學生的帳單按「退費」',
+  'class-ended': '這個班已經結束了。要退錢或少收，請到「班結束後要處理」決定',
   'before-start': '最後上課日不能早於報名開始日。還沒上過課、也沒繳過錢的，請改用「移除」',
   'too-early': '最後上課日不能早於最後一次出席的那天',
   'too-late': '最後上課日不能晚於這班的結束日',

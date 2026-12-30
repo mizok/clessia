@@ -704,19 +704,19 @@ run('批次停用班級（#3454）', () => {
         [ctx.orgId, [homeFinance, farFinance]],
       );
       const last = homeFirst ? far : home;
-      const page = `/admin/courses/${fx.course}/classes/${last}`;
+      const page = `/admin/payments/class-end?classId=${last}`;
       const one = expect.stringContaining('還有 1 位的錢要處理');
-      // 看不到那個班的財務，連到帳單頁
+      // 班與帳單不同校，兩校的財務都在班結束名單看得到（#3404）
       expect(Object.fromEntries(notes.map(({ user_id, ...n }) => [user_id, n]))).toEqual({
         [homeFinance]: {
           title: one,
           body: expect.stringMatching(new RegExp(`^丑${tag}已繳`)),
-          url: homeFirst ? '/admin/payments' : page,
+          url: page,
         },
         [farFinance]: {
           title: one,
           body: expect.stringMatching(new RegExp(`^辰${tag}已繳`)),
-          url: homeFirst ? page : '/admin/payments',
+          url: page,
         },
       });
       expect(notes).toHaveLength(2);
