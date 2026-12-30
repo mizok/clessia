@@ -465,7 +465,7 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     const math = await klass();
     const kid = await student();
     await trial(kid, math, ['01-27'], 'completed');
-    const e = await enrollOnly(kid, math.id, '01-27', 'pending_payment');
+    await enrollOnly(kid, math.id, '01-27', 'pending_payment');
     await attend(kid, math, '01-27');
     await attend(kid, math, '01-31', 'absent');
     await attend(kid, math, '02-03');
@@ -484,7 +484,6 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
       }),
     );
     if (typeof ended === 'string') throw new Error(ended);
-    await q("update enrollments set status = 'withdrawal' where id = $1", [e]);
     const list = await classSettleList(pool!, {
       orgId: ctx.orgId,
       campusIds: null,

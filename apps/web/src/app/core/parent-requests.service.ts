@@ -160,7 +160,10 @@ export class ParentRequestsService {
     id: string,
     status: Exclude<TrialRequestStatus, 'scheduled'>,
   ): Observable<{ data: ParentRequest; enrolled: boolean }> {
-    return this.http.patch<{ data: ParentRequest; enrolled: boolean }>(`${this.endpoint}/trial/${id}`, { status });
+    return this.http.patch<{ data: ParentRequest; enrolled: boolean }>(
+      `${this.endpoint}/trial/${id}`,
+      { status },
+    );
   }
 
   /** 安排試聽＝一個交易掛班、勾堂、開試聽單、申請轉已排定 */

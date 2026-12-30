@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
@@ -8,6 +9,7 @@ import { StudentPickerDialogComponent } from './student-picker-dialog.component'
 import { StudentsService } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
+import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 
 describe('StudentPickerDialogComponent', () => {

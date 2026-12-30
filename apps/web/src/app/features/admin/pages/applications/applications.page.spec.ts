@@ -730,28 +730,31 @@ describe('ApplicationsPage：家長 App 的申請（#1707）', () => {
     });
 
     // #3489：帳單沒收試聽那堂，拿掉試聽系統不自動改帳
-    it.each([true, false])('試聽取消、退回、改安排：已報名那班＝%s，才提示去看帳單', async (enrolled) => {
-      const trial = req({ id: 't1', kind: 'trial', status: 'scheduled', trial: plan });
-      const { fixture, parents } = await setup([trial]);
-      const p = page(fixture);
-      const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
-      const told = () =>
-        toast.mock.calls.filter(([m]) => m.summary === '他已報名這班，學費要不要改請到帳單處理')
-          .length;
-      parents.setTrialStatus.mockReturnValueOnce(of({ data: trial, enrolled }));
-      p.setTrialStatus(trial, 'cancelled');
-      expect(told()).toBe(enrolled ? 1 : 0);
-      p.onScheduleClosed({
-        className: '國二數學 A',
-        sessions: [],
-        invoiceId: 'inv-1',
-        invoiceNo: null,
-        amount: 0,
-        dueDate: '2026-11-18',
-        enrolled,
-      });
-      expect(told()).toBe(enrolled ? 2 : 0);
-    });
+    it.each([true, false])(
+      '試聽取消、退回、改安排：已報名那班＝%s，才提示去看帳單',
+      async (enrolled) => {
+        const trial = req({ id: 't1', kind: 'trial', status: 'scheduled', trial: plan });
+        const { fixture, parents } = await setup([trial]);
+        const p = page(fixture);
+        const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
+        const told = () =>
+          toast.mock.calls.filter(([m]) => m.summary === '他已報名這班，學費要不要改請到帳單處理')
+            .length;
+        parents.setTrialStatus.mockReturnValueOnce(of({ data: trial, enrolled }));
+        p.setTrialStatus(trial, 'cancelled');
+        expect(told()).toBe(enrolled ? 1 : 0);
+        p.onScheduleClosed({
+          className: '國二數學 A',
+          sessions: [],
+          invoiceId: 'inv-1',
+          invoiceNo: null,
+          amount: 0,
+          dueDate: '2026-11-18',
+          enrolled,
+        });
+        expect(told()).toBe(enrolled ? 2 : 0);
+      },
+    );
 
     it('取消試聽撞 409（試聽單收過錢）：照伺服器的話說，狀態彈回', async () => {
       const trial = req({ id: 't1', kind: 'trial', status: 'scheduled', trial: plan });
