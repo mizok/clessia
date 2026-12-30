@@ -448,6 +448,17 @@ export class RoutesCatalog {
     NavigationGroup.ADMIN_FINANCE,
     'manage_finance',
   );
+  /** 班結束後要處理（#3404）：從收費頁待辦、通知、班級頁進來，不放選單 */
+  public static readonly ADMIN_CLASS_SETTLE = this.register(
+    'payments/class-end',
+    '/admin/payments/class-end',
+    '班結束後要處理',
+    UserType.ADMIN,
+    'pi-flag',
+    false,
+    NavigationGroup.ADMIN_FINANCE,
+    'manage_finance',
+  );
   public static readonly ADMIN_REPORTS = this.register(
     'reports',
     '/admin/reports',
