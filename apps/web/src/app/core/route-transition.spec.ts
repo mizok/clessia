@@ -223,6 +223,18 @@ describe('onRouteViewTransition', () => {
       expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
     });
 
+    // #3664：從通知點進來，首頁會在蓋板還在時自己再導一次（拿掉 ?child=），那次沒有帶記號
+    it('選完身分的蓋板還蓋著（app-root 是 inert）：沒帶記號也跳過、不寫方向', () => {
+      stubReducedMotion(false);
+      const app = document.body.appendChild(document.createElement('app-root'));
+      app.toggleAttribute('inert', true);
+      const t = info(snap(['parent'], ['dashboard']), snap(['parent'], ['schedule']));
+      run(t.info);
+      app.remove();
+      expect(t.transition.skipTransition).toHaveBeenCalled();
+      expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
+    });
+
     it('減少動態：帶了方向也跳過、不寫', () => {
       stubReducedMotion(true);
       const t = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
