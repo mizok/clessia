@@ -9,6 +9,9 @@ import { adminsForCampuses, notify } from './notify';
  * 「變成」出席由寫入的那一處判斷，只把這次才變的（或可能才變的）傳進來：上過的課也能退費，
  * 本來就是出席的重存一次不算。這裡再讀一次紀錄，現在真的是出席的才算。
  * 算不收的只有 `session_waivers` 金額大於 0、有記到哪一堂的；0 元是問過照收，補收過的也會改成 0。
+ *
+ * 開帳時因停權就沒收的堂也通知（計畫席 12-30），文字分開寫：那不是退過費，是沒收過。
+ * 記在沒作廢帳單的 `invoice_items.suspended_session_ids`（#3455）；同一堂又退過費的只發不收那則。
  */
 export interface AttendanceMark {
   readonly eventId: string;
@@ -16,7 +19,9 @@ export interface AttendanceMark {
 }
 
 export interface WaivedAttended extends AttendanceMark {
-  readonly waiverId: string;
+  readonly dedupeKey: string;
+  /** 開帳時因停權沒收；否則是退費、停課等「不收」 */
+  readonly suspended: boolean;
   /** 實際上課的那堂（補課就是補課那堂） */
   readonly sessionId: string;
   readonly studentName: string;
@@ -49,6 +54,14 @@ interface WaiverRow {
   enrollments: { student_id: string; effective_from: string; effective_to: string | null };
 }
 
+interface DeductedRow {
+  invoice_id: string;
+  enrollment_id: string;
+  suspended_session_ids: string[];
+  invoices: { campus_id: string };
+  enrollments: WaiverRow['enrollments'];
+}
+
 export async function findWaivedAttended(
   supabase: SupabaseClient,
   orgId: string,
@@ -56,7 +69,6 @@ export async function findWaivedAttended(
 ): Promise<WaivedAttended[]> {
   if (marks.length === 0) return [];
   const wanted = new Set(marks.map((m) => `${m.eventId}|${m.studentId}`));
-  const studentIds = new Set(marks.map((m) => m.studentId));
 
   const present = await inChunks<PresentRow>(
     [...new Set(marks.map((m) => m.eventId))],
@@ -96,37 +108,69 @@ export async function findWaivedAttended(
   );
   if (waivers.error) throw new Error(waivers.error.message);
 
-  return waivers.data
-    .filter((w) => studentIds.has(w.enrollments.student_id))
-    .flatMap((w) =>
-      came
-        .filter(
-          ({ session: s, student_id }) =>
-            student_id === w.enrollments.student_id &&
-            (w.session_id === s.id || w.session_id === s.makeup_for_session_id) &&
-            // 退班少收之後重報同一班：上課算在新報名，舊報名的不收不相干
-            w.enrollments.effective_from <= s.session_date &&
-            (w.enrollments.effective_to === null || s.session_date <= w.enrollments.effective_to),
+  // 從學生找：開帳時扣過停權的明細很少，掃碼這條路不必掃整張明細表
+  const deducted = await inChunks<DeductedRow>(
+    [...new Set(came.map((r) => r.student_id))],
+    (part) =>
+      supabase
+        .from('invoice_items')
+        .select(
+          'invoice_id, enrollment_id, suspended_session_ids, invoices!inner(campus_id), enrollments!inner(student_id, effective_from, effective_to)',
         )
-        .map((r) => ({
-          waiverId: w.id,
-          eventId: r.event_id,
-          sessionId: r.session.id,
-          studentId: r.student_id,
-          studentName: r.students.name,
-          className: r.session.classes.name,
-          date: r.session.session_date,
-          campusId: w.invoices?.campus_id ?? r.session.classes.campus_id,
-          invoiceId: w.invoice_id,
+        .eq('type', 'tuition')
+        .not('suspended_session_ids', 'is', null)
+        .eq('invoices.org_id', orgId)
+        .is('invoices.voided_at', null)
+        .in('enrollments.student_id', part) as never,
+  );
+  if (deducted.error) throw new Error(deducted.error.message);
+
+  return came.flatMap((r) => {
+    const s = r.session;
+    const isThis = (id: string) => id === s.id || id === s.makeup_for_session_id;
+    // 退班少收之後重報同一班：上課算在新報名，舊報名的不收不相干
+    const covers = (e: WaiverRow['enrollments']) =>
+      e.student_id === r.student_id &&
+      e.effective_from <= s.session_date &&
+      (e.effective_to === null || s.session_date <= e.effective_to);
+    const base = {
+      eventId: r.event_id,
+      sessionId: s.id,
+      studentId: r.student_id,
+      studentName: r.students.name,
+      className: s.classes.name,
+      date: s.session_date,
+    };
+    const waived = waivers.data
+      .filter((w) => isThis(w.session_id) && covers(w.enrollments))
+      .map((w) => ({
+        ...base,
+        dedupeKey: `waived_attended:${w.id}`,
+        suspended: false,
+        campusId: w.invoices?.campus_id ?? s.classes.campus_id,
+        invoiceId: w.invoice_id,
+      }));
+    if (waived.length > 0) return waived;
+    return deducted.data
+      .filter((d) => covers(d.enrollments))
+      .flatMap((d) =>
+        d.suspended_session_ids.filter(isThis).map((id) => ({
+          ...base,
+          // 帳單作廢重開會換明細，所以不用明細 id
+          dedupeKey: `suspended_attended:${d.enrollment_id}:${id}`,
+          suspended: true,
+          campusId: d.invoices.campus_id,
+          invoiceId: d.invoice_id,
         })),
-    );
+      );
+  });
 }
 
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 
 /**
  * 寫入成功之後呼叫。**不丟例外**：出勤已經存好，通知失敗只記 log。回傳找到的，給行政的提示用。
- * 同一列不收只通知一次（去重 `waived_attended:<不收 id>`）：改回缺席再改成有來不會再發。
+ * 同一堂不收只通知一次（`dedupeKey`）：改回缺席再改成有來不會再發。
  */
 export async function noticeWaivedAttended(
   supabase: SupabaseClient,
@@ -149,9 +193,9 @@ export async function noticeWaivedAttended(
               userId,
               role: 'admin' as const,
               kind: 'waived_session_attended' as const,
-              dedupeKey: `waived_attended:${f.waiverId}`,
-              title: '不收的堂，後來記成有來',
-              body: `${f.studentName} · ${f.className} ${monthDay(f.date)} · 這堂之前已經不收，帳單沒有加錢。要不要收由你決定`,
+              dedupeKey: f.dedupeKey,
+              title: f.suspended ? '停權沒收的堂，後來記成有來' : '不收的堂，後來記成有來',
+              body: `${f.studentName} · ${f.className} ${monthDay(f.date)} · ${f.suspended ? '這堂因為停權，開帳單時就沒收' : '這堂之前已經不收'}，帳單沒有加錢。要不要收由你決定`,
               url: f.invoiceId
                 ? `/admin/payments?invoice=${f.invoiceId}`
                 : `/admin/students/${f.studentId}`,

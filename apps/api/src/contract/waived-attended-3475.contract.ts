@@ -564,6 +564,67 @@ run('不收的堂後來記成有來（#3475）', () => {
     ]);
   });
 
+  /** 開帳時因停權沒收這幾堂：開在 C2 的帳單 */
+  const billedWithout = async (sessionIds: string[], voided = false) => {
+    const invoice = await one(
+      `insert into invoices (org_id, campus_id, student_id, voided_at, void_reason)
+       values ($1, $2, $3, $4, $5)`,
+      [ctx.orgId, fx.c2, fx.kid, voided ? new Date().toISOString() : null, voided ? '開錯' : null],
+    );
+    await q(
+      `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, suspended_session_ids)
+       values ($1, 'tuition', $2, 2625, $3, $4)`,
+      [invoice, fx.enrollment, `${today.slice(0, 7)}-01`, sessionIds],
+    );
+    return invoice;
+  };
+  const suspended = (date: string, invoice: string) => [
+    {
+      to: 'C2 財務',
+      title: '停權沒收的堂，後來記成有來',
+      body: `小明 · 國二數學 ${label(date)} · 這堂因為停權，開帳單時就沒收，帳單沒有加錢。要不要收由你決定`,
+      url: `/admin/payments?invoice=${invoice}`,
+    },
+  ];
+
+  it('開帳時因停權沒收的堂，補登有來：寫停權沒收，不寫成退過；同一張其他堂不通知；重存不重發', async () => {
+    const [s, billed] = [await session(day(-3)), await session(day(-4))];
+    const invoice = await billedWithout([s.id]);
+    expect(await batch(billed.event, 'present')).not.toHaveProperty('waivedNames');
+    expect(await notes()).toEqual([]);
+    expect((await batch(s.event, 'present'))['waivedNames']).toEqual(['小明']);
+    await batch(s.event, 'absent');
+    await batch(s.event, 'present');
+    expect(await notes()).toEqual(suspended(s.date, invoice));
+  });
+
+  it('停權沒收的堂後來停課、補課他有來：通知，日期寫補課那天', async () => {
+    const off = await session(day(-6), { status: 'cancelled' });
+    const invoice = await billedWithout([off.id]);
+    const makeup = await session(day(-2), { of: off.id, only: [fx.kid] });
+    await batch(makeup.event, 'present');
+    expect(await notes()).toEqual(suspended(makeup.date, invoice));
+  });
+
+  it('停權沒收的帳單作廢了：不通知；重開的那張有扣才通知，連到重開的', async () => {
+    const s = await session(day(-3));
+    await billedWithout([s.id], true);
+    expect(await batch(s.event, 'present')).not.toHaveProperty('waivedNames');
+    expect(await notes()).toEqual([]);
+    await batch(s.event, 'absent');
+    const reopened = await billedWithout([s.id]);
+    await batch(s.event, 'present');
+    expect(await notes()).toEqual(suspended(s.date, reopened));
+  });
+
+  it('同一堂停權沒收、又退過費：只發不收那一則', async () => {
+    const s = await session(day(-3));
+    await billedWithout([s.id]);
+    const invoice = await waive(s.id);
+    await batch(s.event, 'present');
+    expect(await notes()).toEqual(expected(s.date, invoice));
+  });
+
   it('通知壞掉：點名照樣存好', async () => {
     const s = await session(day(-3));
     await waive(s.id);
