@@ -630,10 +630,13 @@ describe('ScoreEntryComponent', () => {
       expect(q('read-only-note')?.textContent).toContain('成績只能看、不能改');
       expect(q('mark-absent')).toBeNull();
       expect(q('complete')).toBeNull();
+      // #3545：旁邊寫不能改，標籤就不寫「進行中」
+      expect(q('exam-status')?.textContent?.trim()).toBe('只能看');
     });
 
     it('有一班能改就不是唯讀', async () => {
       await teacherReady(null, { mine: { 'cls-1': 'read', 'cls-2': 'edit' } });
+      expect(q('exam-status')?.textContent?.trim()).toBe('進行中');
       expect(component['academyEditor']()!.disabled()).toBe(false);
       expect(q('read-only-note')).toBeNull();
     });
