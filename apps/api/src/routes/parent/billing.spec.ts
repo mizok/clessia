@@ -431,6 +431,21 @@ describe('GET /api/me/billing', () => {
     const body = (await res.json()) as { meta: Record<string, unknown> };
     expect(body.meta).toMatchObject({ totalDue: 600, overpaid: 300 });
   });
+
+  it('多繳的退班結算讀不到（#3512）→ 500，不當成一般多繳', async () => {
+    const rows = [
+      {
+        ...PAID_INVOICE,
+        payment_records: [{ ...PAID_INVOICE.payment_records[0], amount: '800' }],
+      },
+    ];
+    const childDb = {
+      ...fakeChildDb(rows, rows),
+      withdrawSettling: async () => ({ rows: new Map(), error: new Error('讀不到') }),
+    };
+    const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
+    expect(res.status).toBe(500);
+  });
 });
 
 /**
