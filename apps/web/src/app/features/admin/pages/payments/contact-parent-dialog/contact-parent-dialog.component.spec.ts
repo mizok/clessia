@@ -183,14 +183,37 @@ describe('ContactParentDialog（#3596）', () => {
     expect(m.main().textContent).toContain('記下已聯絡');
   });
 
-  it('兩間分校的帳單：匯款資訊兩間都帶、標分校；同一個帳戶只寫一次', async () => {
+  describe('要催的帳單分屬兩間分校（#3644 二讀）', () => {
     const other = { ...SEP, campusId: 'c2', campusName: '二校' };
-    let m = mount([AUG, other], { info: (id) => (id === 'aug' ? 'A 帳戶' : 'B 帳戶') });
-    await m.settle();
-    expect(m.body()!.value).toContain('匯款資訊：\n總校：A 帳戶\n二校：B 帳戶');
-    m = mount([AUG, other]);
-    await m.settle();
-    expect(m.body()!.value).toMatch(/\n匯款資訊：帳戶 012$/);
+    const head = '王小明 家長您好：目前有 2 張帳單還沒繳，共 NT$14,400：';
+    const marked = '總校 8 月學費 4,800（期限 8/15）、二校 9 月學費 9,600（期限 9/15）。';
+
+    it('一間有帳戶、一間沒填：逐張寫分校，沒填的那間寫「請洽櫃檯」', async () => {
+      const m = mount([AUG, other], { info: (id) => (id === 'aug' ? 'A 帳戶' : null) });
+      await m.settle();
+      expect(m.body()!.value).toBe(`${head}${marked}\n匯款資訊：\n總校：A 帳戶\n二校：請洽櫃檯`);
+    });
+
+    it('兩間帳戶不同：逐張寫分校，兩個帳戶都標分校', async () => {
+      const m = mount([AUG, other], { info: (id) => (id === 'aug' ? 'A 帳戶' : 'B 帳戶') });
+      await m.settle();
+      expect(m.body()!.value).toBe(`${head}${marked}\n匯款資訊：\n總校：A 帳戶\n二校：B 帳戶`);
+    });
+
+    it('兩間帳戶一樣：只寫一次，都不標分校；兩間都沒填就不寫匯款資訊', async () => {
+      const plain = '8 月學費 4,800（期限 8/15）、9 月學費 9,600（期限 9/15）。';
+      let m = mount([AUG, other]);
+      await m.settle();
+      expect(m.body()!.value).toBe(`${head}${plain}\n匯款資訊：帳戶 012`);
+      m = mount([AUG, other], { info: () => null });
+      await m.settle();
+      expect(m.body()!.value).toBe(`${head}${plain}`);
+    });
+  });
+
+  it('匯款資訊每間分校只讀一張', async () => {
+    const other = { ...SEP, campusId: 'c2', campusName: '二校' };
+    let m: ReturnType<typeof mount>;
     // 回報過的那張在別校：簡訊沒催它，也不帶那間的帳戶
     m = mount([{ ...AUG, parentReport: REPORT }, other], {
       info: (id) => (id === 'aug' ? 'A 帳戶' : 'B 帳戶'),

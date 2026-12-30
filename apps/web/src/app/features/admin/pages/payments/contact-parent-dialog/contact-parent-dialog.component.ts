@@ -81,6 +81,8 @@ export class ContactParentDialogComponent {
   protected readonly dues = signal<readonly Invoice[]>([]);
   protected readonly parents = signal<readonly InvoiceParentContact[]>([]);
   private readonly paymentInfo = signal<readonly InvoicePaymentInfo[]>([]);
+  /** 各分校帳戶不一樣：簡訊逐張前面寫分校名 */
+  private readonly byCampus = signal(false);
   private readonly lastContactAt = signal<string | null | undefined>(undefined);
 
   protected readonly total = computed(() => sumOutstanding(this.dues()));
@@ -110,7 +112,7 @@ export class ContactParentDialogComponent {
       contactMessage({
         studentName: this.nameInMessage,
         dues: this.toRemind().map((i) => ({
-          label: this.periodOf(i),
+          label: `${this.byCampus() ? `${i.campusName ?? ''} ` : ''}${this.periodOf(i)}`,
           outstanding: outstanding(i),
           dueDate: i.dueDate,
         })),
@@ -174,7 +176,9 @@ export class ContactParentDialogComponent {
           this.dues.set(dues);
           this.lastContactAt.set(dues[0]?.lastContactAt);
           this.parents.set(loaded[0]?.parents ?? []);
-          this.paymentInfo.set(mergePaymentInfo(loaded));
+          const { info, byCampus } = campusPaymentInfo(loaded);
+          this.paymentInfo.set(info);
+          this.byCampus.set(byCampus);
           this.state.set('ready');
         },
         error: () => this.state.set('failed'),
@@ -247,14 +251,23 @@ const sumOutstanding = (invoices: readonly Invoice[]) =>
 const byDueDate = (a: Invoice, b: Invoice) =>
   (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999');
 
-/** 幾間分校的匯款資訊：同一段只寫一次，真的不同才標分校 */
-function mergePaymentInfo(details: readonly InvoiceDetail[]): InvoicePaymentInfo[] {
-  const names = new Map<string, string[]>();
-  for (const d of details)
-    for (const { text } of d.paymentInfo)
-      names.set(text, [...(names.get(text) ?? []), ...(d.campusName ? [d.campusName] : [])]);
-  return [...names].map(([text, campuses]) => ({
-    campusName: names.size > 1 ? campuses.join('、') || null : null,
-    text,
-  }));
+/**
+ * 要催的帳單各分校的匯款資訊。每間都一樣（或只有一間）就寫一次、不標分校；
+ * 不一樣就逐間寫、簡訊的每一張也標分校 —— 有一間沒填也算不一樣，不然家長會把那間的錢匯到別間（#3644 二讀）
+ */
+function campusPaymentInfo(details: readonly InvoiceDetail[]): {
+  info: InvoicePaymentInfo[];
+  byCampus: boolean;
+} {
+  const texts = details.map((d) => d.paymentInfo[0]?.text ?? null);
+  if (new Set(texts).size > 1) {
+    return {
+      byCampus: true,
+      info: details.map((d, i) => ({
+        campusName: d.campusName ?? '',
+        text: texts[i] ?? '請洽櫃檯',
+      })),
+    };
+  }
+  return { byCampus: false, info: texts[0] ? [{ campusName: null, text: texts[0] }] : [] };
 }
