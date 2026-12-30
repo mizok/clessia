@@ -1512,10 +1512,12 @@ run('恢復停權（#3455）', () => {
       expect(await preview(e)).toMatchObject({ invoices: [], newInvoices: [] });
       expect((await resume(e, [], 0, null)).status).toBe(200);
       expect(await billsIn(e, fx.p2)).toEqual([]);
-      const { body } = await send(`/api/period-moves?classId=${klass}`);
-      const [move] = body['data'] as Array<{ itemId: string }>;
+      const [item] = await q<{ id: string }>(
+        "select id from invoice_items where enrollment_id = $1 and type = 'tuition'",
+        [e],
+      );
       const moved = await send('/api/period-moves', {
-        items: [{ itemId: move!.itemId, billingPeriodId: fx.p2, periodMonth: null }],
+        items: [{ itemId: item!.id, billingPeriodId: fx.p2, periodMonth: null }],
       });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       expect((await billsIn(e, fx.p2)).map((i) => i.total)).toEqual([3000]);
