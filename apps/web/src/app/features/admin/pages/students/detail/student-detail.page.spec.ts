@@ -693,6 +693,19 @@ describe('StudentDetailPage', () => {
           detail: '出勤測試學生01 12/22 的到班已補登',
         });
       });
+
+      it('補登的課裡有已經不收的（#3475）：提示寫出是哪一班', async () => {
+        permissions = ['basic_operations'];
+        dialogOpen.mockReturnValue({
+          onClose: of({ date: '2026-12-22', waived: ['國二數學 A 班'] }),
+        });
+        await renderWithEnrollment();
+        fixture.componentInstance['openBackfillDialog']();
+        expect(fixture.componentInstance['notice']()).toMatchObject({
+          severity: 'warning',
+          detail: '出勤測試學生01 12/22 的到班已補登。國二數學 A 班這堂已經不收，帳單沒有加錢',
+        });
+      });
     });
 
     it('沒有待收款 → 主要行動是「登記請假」、沒有次要', async () => {

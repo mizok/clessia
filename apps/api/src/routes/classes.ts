@@ -29,6 +29,7 @@ import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
 import { writeSessionBatch } from '../lib/session-batch-write';
+import { noticeWaivedAttended, type AttendanceMark } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
   isSessionHeld,
@@ -3222,9 +3223,10 @@ app.openapi(
       const slots = targetSessions
         .filter((session) => processableIds.includes(session.id))
         .map(toSlot);
+      let reverted: AttendanceMark[];
       try {
         // 改時間、請假重算、流水同一筆交易（#3238）
-        await writeSessionBatch(getAuth(c).pool, orgId, {
+        reverted = await writeSessionBatch(getAuth(c).pool, orgId, {
           updates: [
             { ids: processableIds, set: { start_time: newStartTime, end_time: newEndTime } },
           ],
@@ -3257,6 +3259,7 @@ app.openapi(
         }
         return c.json({ error: '寫入失敗，課堂沒有更動', code: 'WRITE_FAILED' }, 500);
       }
+      await noticeWaivedAttended(supabase, orgId, reverted);
       await backfillMovedSessions(
         supabase,
         orgId,

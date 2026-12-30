@@ -13,7 +13,10 @@ export type AttendanceMode = 'per_session' | 'daily_checkin';
  */
 export const DAILY_SESSION_SQL = `ca.card_periods @> ((s.session_date + coalesce(s.end_time, time '24:00')) at time zone 'Asia/Taipei')`;
 export const DAILY_NOW_SQL = `ca.card_periods @> now()`;
-/** 一整天只能講一種時（作業台、學生名冊）：看那天結束時。`date` 是 SQL 片段 */
+/**
+ * 一整天只能講一種時（作業台、學生名冊）：看那天結束時。`date` 是 SQL 片段。
+ * 約 1/1 切換：12/31 的 24:00 剛好是切換那刻，左開右閉算舊的；1/1 整天算新的。
+ */
 export const dayModeSql = (date: string): string =>
   `case when ca.card_periods @> ((${date} + time '24:00') at time zone 'Asia/Taipei')
         then 'daily_checkin' else 'per_session' end`;
@@ -41,7 +44,10 @@ export function parseCardPeriods(text: string): CardPeriod[] {
     from: at(m[1]!),
     to: m[2] ? at(m[2]) : null,
   }));
-  if (periods.length === 0 && text !== '{}') throw new Error(`看不懂的刷卡時間段：${text}`);
+  // 有一段認不得就整個不收：悄悄少一段，那段時間的課會全部變成隨堂
+  if (periods.length !== (text.match(/[[(]/g)?.length ?? 0) || !/^\{.*\}$/.test(text)) {
+    throw new Error(`看不懂的刷卡時間段：${text}`);
+  }
   return periods;
 }
 
@@ -100,49 +106,6 @@ export async function loadAttendanceModes(
   const rows = (data ?? []) as Array<{ id: string; card_periods: string }>;
   return {
     modes: attendanceModes(new Map(rows.map((r) => [r.id, parseCardPeriods(r.card_periods)]))),
-    error: null,
-  };
-}
-
-/**
- * 這間分校這個月能不能切換點名方式（R9 B，擁有者 2026-12-24 裁定，#3246）：這個月（台北，到今天為止）
- * 已經點過名或刷過卡就鎖住，下個月 1 日起才能切 —— 否則同一個月前後兩種算法。
- *
- * - 不限分校（NULL）的卡蓋到每一間分校（`checkinCoversSession`），一樣算。
- * - `on_leave` 不算：請假會先替之後的堂寫好紀錄，算進來的話 1 號一到又被鎖住，跟畫面說的對不上。
- *
- * 讀失敗回 `error`，呼叫端不要當成「可以切」。
- */
-export async function attendanceModeLocked(
-  supabase: SupabaseClient,
-  orgId: string,
-  campusId: string,
-  today: string,
-): Promise<{ locked: boolean; error: null } | { locked: null; error: { message: string } }> {
-  const monthStart = `${today.slice(0, 7)}-01`;
-  const [records, checkins] = await Promise.all([
-    supabase
-      .from('attendance_records')
-      .select('id, events!inner(campus_id, event_date)')
-      .eq('org_id', orgId)
-      .in('status', ['present', 'absent'])
-      .eq('events.campus_id', campusId)
-      .gte('events.event_date', monthStart)
-      .lte('events.event_date', today)
-      .limit(1),
-    supabase
-      .from('daily_checkins')
-      .select('id')
-      .eq('org_id', orgId)
-      .or(`campus_id.eq.${campusId},campus_id.is.null`)
-      .gte('checkin_date', monthStart)
-      .lte('checkin_date', today)
-      .limit(1),
-  ]);
-  const error = records.error ?? checkins.error;
-  if (error) return { locked: null, error: { message: error.message } };
-  return {
-    locked: (records.data ?? []).length > 0 || (checkins.data ?? []).length > 0,
     error: null,
   };
 }

@@ -75,6 +75,8 @@ const KIND_LABELS: Record<string, string> = {
   payment_reported: '繳費',
   payment_confirmed: '繳費',
   payment_dismissed: '繳費',
+  // #3475：不收的堂後來記成有來（管理員）
+  waived_session_attended: '繳費',
   // #3519：退到錢（家長）；撤回或補收後又要繳，沒退過錢的家長也會收到，所以歸繳費
   refund_recorded: '退費',
   refund_revoked: '繳費',
