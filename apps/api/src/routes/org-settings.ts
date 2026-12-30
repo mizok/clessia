@@ -1,9 +1,12 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import type { AppEnv } from '../index';
+import { taipeiDateOf } from '../lib/taipei-date';
 import { writeRequiresAdmin } from '../middleware/auth';
 import { hasPermission } from '../lib/permissions';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
+import { REFUND_TERMS_MAX, builtinRefundTerms, normalizeRefundTerms } from '../lib/refund-terms';
 import { PAYMENT_INFO_MAX, normalizePaymentInfo } from '../lib/payment-info';
 
 const AttendanceResponsibleSchema = z.enum(['admin', 'teacher']).openapi('AttendanceResponsible');
@@ -63,6 +66,10 @@ const OrgSettingsSchema = z
     invoiceReminderOffsets: z.array(z.number().int()).optional(),
     /** 不同期制的期可否重疊（易用性第 2 線④）；false＝建期／改日期撞到別期制的期回 400 */
     allowCrossCalendarOverlap: z.boolean().optional(),
+    /** 收據上的退費規定（#3506）；null＝沒填，印標準文字。每改一次留一版（`refund_terms_versions`） */
+    refundTerms: z.string().nullable().optional(),
+    /** 沒填時印的標準文字，給設定頁看 */
+    refundTermsDefault: z.string().optional(),
   })
   .openapi('OrgSettings');
 
@@ -89,6 +96,8 @@ const UpdateOrgSettingsSchema = z
     /** 存的時候排序；空陣列 = 不推任何繳費提醒 */
     invoiceReminderOffsets: InvoiceReminderOffsetsSchema.optional(),
     allowCrossCalendarOverlap: z.boolean().optional(),
+    /** 空白＝改回標準文字 */
+    refundTerms: z.string().max(REFUND_TERMS_MAX).nullable().optional(),
   })
   .strict()
   .openapi('UpdateOrgSettings');
@@ -113,6 +122,7 @@ export const FINANCE_SETTING_KEYS = [
   'paymentInfo',
   'invoiceReminderOffsets',
   'allowCrossCalendarOverlap',
+  'refundTerms',
 ] as const;
 
 export function toOrgSettingsResponse(row: Record<string, unknown>, includeFinance = true) {
@@ -149,6 +159,33 @@ export function touchesFinanceSettings(body: Record<string, unknown>): boolean {
 }
 
 const app = new OpenAPIHono<AppEnv>();
+
+/** 現在的退費規定＝最新一版；一列都沒有＝沒填 */
+async function currentRefundTerms(
+  supabase: AppEnv['Variables']['supabase'],
+  orgId: string,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('refund_terms_versions')
+    .select('terms')
+    .eq('org_id', orgId)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return (data?.[0]?.['terms'] as string | null | undefined) ?? null;
+}
+
+/** 回應：有財務權限的再帶退費規定（讀不到就整支失敗，不能當成沒填） */
+async function settingsResponse(c: Context<AppEnv>, row: Record<string, unknown>) {
+  const finance = hasPermission(c.get('permissions') ?? [], 'manage_finance');
+  const base = toOrgSettingsResponse(row, finance);
+  if (!finance) return base;
+  return {
+    ...base,
+    refundTerms: await currentRefundTerms(c.get('supabase'), c.get('orgId')),
+    refundTermsDefault: builtinRefundTerms(taipeiDateOf(new Date())),
+  };
+}
 
 // 讀是全域的（老師要知道自己的點名時窗），
 // 但**改組織設定只有管理員、而且要有 manage_org_settings**。
@@ -187,10 +224,7 @@ app.openapi(
       return c.json({ error: '讀取組織設定失敗' }, 500);
     }
 
-    return c.json(
-      toOrgSettingsResponse(data, hasPermission(c.get('permissions') ?? [], 'manage_finance')),
-      200,
-    );
+    return c.json(await settingsResponse(c, data), 200);
   },
 );
 
@@ -229,6 +263,7 @@ app.openapi(
     }
 
     const updates: Record<string, unknown> = {};
+    let refundTermsChange: Record<string, unknown> = {};
     if (body.attendanceResponsible !== undefined)
       updates['attendance_responsible'] = body.attendanceResponsible;
     if (body.attendanceRetroactiveDays !== undefined)
@@ -256,17 +291,31 @@ app.openapi(
       updates['invoice_reminder_offsets'] = [...body.invoiceReminderOffsets].sort((a, b) => a - b);
     }
 
-    const { data, error } = await supabase
-      .from('organizations')
-      .update(updates)
-      .eq('id', orgId)
-      .select(SELECT_FIELDS)
-      .single();
+    // 退費規定存成新的一版，不改舊的（補印要印收款當時那版，#3506）；沒變就不加
+    if (body.refundTerms !== undefined) {
+      const terms = normalizeRefundTerms(body.refundTerms, taipeiDateOf(new Date()));
+      if (terms !== (await currentRefundTerms(supabase, orgId))) {
+        const { error } = await supabase
+          .from('refund_terms_versions')
+          .insert({ org_id: orgId, terms, created_by: userId });
+        if (error) return c.json({ error: '儲存退費規定失敗' }, 500);
+        refundTermsChange = { refund_terms: terms };
+      }
+    }
+
+    // 只改退費規定時 organizations 沒有欄位要寫
+    const org = supabase.from('organizations');
+    const { data, error } = await (
+      Object.keys(updates).length > 0
+        ? org.update(updates).eq('id', orgId).select(SELECT_FIELDS)
+        : org.select(SELECT_FIELDS).eq('id', orgId)
+    ).single();
 
     if (error || !data) {
       return c.json({ error: '更新組織設定失敗' }, 500);
     }
 
+    const changed = { ...updates, ...refundTermsChange };
     /**
      * **#828：組織設定改了要留痕跡**（當初起因是機構層的點名方式，12-05 已移到分校）。
      *
@@ -284,15 +333,12 @@ app.openapi(
         resourceId: orgId,
         resourceName: null,
         action: 'update',
-        details: { fields: Object.keys(updates), values: updates },
+        details: { fields: Object.keys(changed), values: changed },
       },
       waitUntilFrom(c),
     );
 
-    return c.json(
-      toOrgSettingsResponse(data, hasPermission(c.get('permissions') ?? [], 'manage_finance')),
-      200,
-    );
+    return c.json(await settingsResponse(c, data), 200);
   },
 );
 

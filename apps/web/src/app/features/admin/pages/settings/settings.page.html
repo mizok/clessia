@@ -371,6 +371,59 @@
               </div>
             </div>
           }
+
+          @if (settings()?.refundTerms !== undefined) {
+            <div class="mt-6 max-w-[640px]" data-part="refund-terms">
+              <h3
+                id="settings-refund-terms-title"
+                class="m-0 mb-1 text-sm font-semibold text-zinc-700"
+              >
+                收據上的退費規定
+              </h3>
+              <p
+                id="settings-refund-terms-help"
+                class="m-0 mb-4 text-sm leading-relaxed text-zinc-500"
+              >
+                印在每張收據最下面。留白就印教育部準則的標準文字。所在縣市有自己的規定，請改成縣市的；寫得比準則或縣市規定差，退費時還是要照規定退。
+              </p>
+              <textarea
+                pTextarea
+                class="settings-page__textarea w-full resize-y"
+                rows="8"
+                maxlength="2000"
+                aria-labelledby="settings-refund-terms-title"
+                aria-describedby="settings-refund-terms-help"
+                [(ngModel)]="refundTermsValue"
+              ></textarea>
+              @if (!refundTermsValue.trim()) {
+                <div
+                  class="mt-2 text-sm leading-relaxed text-zinc-600"
+                  data-part="refund-terms-default"
+                >
+                  <p class="m-0 font-semibold">留白會印這段標準文字：</p>
+                  <p class="m-0 whitespace-pre-line">{{ settings()?.refundTermsDefault }}</p>
+                  <p-button
+                    styleClass="mt-1"
+                    label="帶入標準文字來改"
+                    severity="secondary"
+                    [text]="true"
+                    (onClick)="refundTermsValue = settings()?.refundTermsDefault ?? ''"
+                  />
+                </div>
+              }
+              <p class="mt-3 mb-0 text-sm leading-relaxed text-zinc-500">
+                改了之後，新收的錢印新規定；以前的收據補印，還是印收款當時的。已經簽約的學生，退費仍照簽約時的規定。
+              </p>
+              <div class="mt-3 flex">
+                <p-button
+                  label="儲存"
+                  icon="pi pi-check"
+                  [loading]="savingRefundTerms()"
+                  (onClick)="saveRefundTerms()"
+                />
+              </div>
+            </div>
+          }
         </div>
       </details>
     }

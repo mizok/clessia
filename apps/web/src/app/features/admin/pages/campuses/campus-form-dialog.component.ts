@@ -144,6 +144,40 @@ import { leaveOverlay } from '@shared/utils/overlay-enter.util';
                 [(ngModel)]="address"
               />
             </div>
+            <!-- #3506：收據要載明的，照立案證書抄 -->
+            <div class="col-span-full min-w-0">
+              <label class="mb-1 block text-md font-semibold text-zinc-700" for="campus-legal-name"
+                >立案名稱</label
+              >
+              <input
+                id="campus-legal-name"
+                type="text"
+                maxlength="100"
+                autocomplete="off"
+                placeholder="立案證書上的全名"
+                aria-describedby="campus-legal-help"
+                class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] tabular-nums hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+                [(ngModel)]="legalName"
+              />
+            </div>
+            <div class="col-span-full min-w-0">
+              <label class="mb-1 block text-md font-semibold text-zinc-700" for="campus-license-no"
+                >立案證號</label
+              >
+              <input
+                id="campus-license-no"
+                type="text"
+                maxlength="100"
+                autocomplete="off"
+                placeholder="立案證書上的號碼"
+                aria-describedby="campus-legal-help"
+                class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] tabular-nums hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+                [(ngModel)]="licenseNo"
+              />
+              <p id="campus-legal-help" class="m-0 mt-1 text-sm text-zinc-600">
+                這兩格照立案證書抄，會跟地址一起印在收據和退費證明上。立案名稱留白就印補習班名稱。
+              </p>
+            </div>
             <div class="col-span-full min-w-0">
               <label class="mb-1 block text-md font-semibold text-zinc-700" for="campus-hours"
                 >營業時間</label
@@ -284,6 +318,8 @@ export class CampusFormDialogComponent {
   protected phone = '';
   protected businessHours = '';
   protected address = '';
+  protected legalName = '';
+  protected licenseNo = '';
   protected paymentInfo = '';
   private saved: Campus | null = null;
   /** 換過照片或點名方式：這兩個不等表單送出，就算按取消也要讓列表重讀 */
@@ -304,6 +340,8 @@ export class CampusFormDialogComponent {
     this.phone = campus?.phone ?? '';
     this.businessHours = campus?.businessHours ?? '';
     this.address = campus?.address ?? '';
+    this.legalName = campus?.legalName ?? '';
+    this.licenseNo = campus?.licenseNo ?? '';
     this.paymentInfo = campus?.paymentInfo ?? '';
     this.isActive.set(campus?.isActive ?? true);
     this.attendanceMode.set('daily_checkin');
@@ -353,6 +391,8 @@ export class CampusFormDialogComponent {
       name,
       address: this.address.trim() || null,
       phone: this.phone.trim() || null,
+      legalName: this.legalName.trim() || null,
+      licenseNo: this.licenseNo.trim() || null,
       businessHours: this.businessHours.trim() || null,
       isActive: this.isActive(),
     };

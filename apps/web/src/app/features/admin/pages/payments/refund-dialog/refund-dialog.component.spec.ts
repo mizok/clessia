@@ -79,8 +79,14 @@ const PROOF = {
   invoiceVoided: false,
   reissuedAs: null,
   studentName: '小明',
-  orgName: '晨曦文理',
-  campus: { name: '本校', address: '中正路 1 號', phone: '02-1234' },
+  header: {
+    name: '晨曦文理',
+    campusName: '本校',
+    address: '中正路 1 號',
+    phone: '02-1234',
+    licenseNo: '示範字第 0001 號',
+    legalNameMissing: false,
+  },
 };
 
 /** 列印視窗的替身：記下搬進去的內容、print 有沒有被叫 */

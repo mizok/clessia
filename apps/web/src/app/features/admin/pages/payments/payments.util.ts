@@ -4,6 +4,8 @@ import {
   isOpenInvoice,
   type Invoice,
   type InvoiceParentReport,
+  type PrintHeader,
+  type ReceiptInfo,
 } from '@core/invoices.service';
 import { taipeiDateString } from '@core/system-clock.service';
 
@@ -293,4 +295,32 @@ export function paidBeforeIssueMessage(
   const from = paidAt.slice(0, 4) === issuedAt.slice(0, 4) ? 1 : 0;
   const day = (d: string) => d.split('-').map(Number).slice(from).join('/');
   return `收款日 ${day(paidAt)} 早於開立日 ${day(issuedAt)}，確定？`;
+}
+
+/** 'YYYY-MM-DD' → 'M/D' */
+const shortDay = (d: string) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+
+type Period = ReceiptInfo['periods'][number];
+
+/** 收據一筆明細的修業期間：「10/5–10/31」，沒有結束日寫「10/5 起」 */
+export function periodText(p: Pick<Period, 'from' | 'to'>): string {
+  return p.to ? `${shortDay(p.from)}–${shortDay(p.to)}` : `${shortDay(p.from)} 起`;
+}
+
+/** 整張收據的修業期間：最早到最晚；有一筆沒有結束日就只寫「起」；沒有學費回 null（不印那行） */
+export function periodSpan(periods: readonly Period[]): string | null {
+  if (periods.length === 0) return null;
+  const from = periods.map((p) => p.from).sort()[0]!;
+  const ends = periods.map((p) => p.to);
+  if (ends.includes(null)) return `${from} 起`;
+  return `${from} 至 ${(ends as string[]).sort().at(-1)}`;
+}
+
+/** 收據抬頭少了什麼（法規要載明的）；印得出來，只提示去補 */
+export function headerMissing(h: PrintHeader): string[] {
+  return [
+    ...(h.legalNameMissing ? ['立案名稱'] : []),
+    ...(h.address ? [] : ['地址']),
+    ...(h.licenseNo ? [] : ['立案證號']),
+  ];
 }

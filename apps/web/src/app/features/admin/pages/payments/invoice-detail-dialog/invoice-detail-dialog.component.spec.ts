@@ -311,12 +311,26 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
   });
 
   // #2419 二讀 V2／V3／V5：兩種列印各自印對的那一份（收費單、收據不互換）
-  it('列印收費單印收費單、列印收據印收據', () => {
+  it('列印收費單印收費單、列印收據印收據', async () => {
     const { item } = mount({
       payments: [payment] as never,
       netPaid: 1000,
       status: 'partial',
     });
+    // 收據先開視窗、向伺服器讀到抬頭才搬過去（#3506）
+    (TestBed.inject(InvoicesService) as unknown as Record<string, unknown>)['receipt'] = () =>
+      of({
+        header: {
+          name: '示範',
+          campusName: '本校',
+          address: '1 號',
+          phone: null,
+          licenseNo: '1',
+          legalNameMissing: false,
+        },
+        periods: [],
+        refundTerms: { text: '規定', paidAt: '2026-10-05' },
+      });
     // 列印視窗換成空白文件：看搬過去的是哪一份
     const docs: Document[] = [];
     const open = vi.spyOn(window, 'open').mockImplementation(() => {
@@ -327,7 +341,9 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     item('列印收費單')!.click();
     item('列印收據')!.click();
     expect(open).toHaveBeenCalledTimes(2);
-    expect(docs.map((d) => d.querySelector('h1')?.textContent)).toEqual(['繳費通知單', '收據']);
+    await vi.waitFor(() =>
+      expect(docs.map((d) => d.querySelector('h1')?.textContent)).toEqual(['繳費通知單', '收據']),
+    );
     open.mockRestore();
   });
 
@@ -782,9 +798,12 @@ describe('InvoiceDetailDialog 明細類型的字', () => {
       td.textContent?.trim(),
     );
     expect(cells).toEqual(['雜項', '折扣', '補收']);
-    const printed = [...el.querySelectorAll('.print-doc__table tbody tr td:first-child')].map(
-      (td) => td.textContent?.trim(),
-    );
-    expect(printed).toEqual(['雜項', '折扣', '補收']);
+    // 收據也列明細（#3506）：三處同一個字
+    const printed = (inReceipt: boolean) =>
+      [...el.querySelectorAll('.print-doc__table tbody tr td:first-child')]
+        .filter((td) => !!td.closest('app-receipt-print') === inReceipt)
+        .map((td) => td.textContent?.trim());
+    expect(printed(false)).toEqual(['雜項', '折扣', '補收']);
+    expect(printed(true)).toEqual(['雜項', '折扣', '補收']);
   });
 });

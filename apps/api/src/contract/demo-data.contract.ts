@@ -105,6 +105,15 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
     ).toBe(1);
   });
 
+  it('兩個營業中的分校都填了立案名稱與證號（#3506，收據印得出完整抬頭）', async () => {
+    expect(
+      await n(
+        `select count(*) n from campuses where org_id = $1 and is_active and legal_name is not null and license_no is not null`,
+        [ORG],
+      ),
+    ).toBe(2);
+  });
+
   it('兩個營業中的分校都填了營業時間（#2677）', async () => {
     expect(
       await n(

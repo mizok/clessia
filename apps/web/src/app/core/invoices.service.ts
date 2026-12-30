@@ -49,6 +49,29 @@ export interface RefundResult {
   readonly receiptNo: number | null;
 }
 
+/** 收據與退費證明共用的抬頭（#3506）：分校現在的設定，沒填立案名稱時 `name` 是機構名稱 */
+export interface PrintHeader {
+  readonly name: string;
+  readonly campusName: string;
+  readonly address: string | null;
+  readonly phone: string | null;
+  readonly licenseNo: string | null;
+  readonly legalNameMissing: boolean;
+}
+
+/** 收據上帳單本身沒有的部分（#3506） */
+export interface ReceiptInfo {
+  readonly header: PrintHeader;
+  /** 學費與堂數包每筆的修業期間；`to` null＝沒有結束日 */
+  readonly periods: ReadonlyArray<{
+    readonly itemId: string;
+    readonly from: string;
+    readonly to: string | null;
+  }>;
+  /** 第一筆收款當時適用的退費規定；`paidAt` 是那筆的收款日 */
+  readonly refundTerms: { readonly text: string; readonly paidAt: string | null };
+}
+
 /** 退費證明（#3505）：全是退費當下存的快照＋收款紀錄 */
 export interface RefundProof {
   readonly receiptNo: number;
@@ -62,12 +85,7 @@ export interface RefundProof {
   readonly invoiceVoided: boolean;
   readonly reissuedAs: string | null;
   readonly studentName: string;
-  readonly orgName: string;
-  readonly campus: {
-    readonly name: string;
-    readonly address: string | null;
-    readonly phone: string | null;
-  };
+  readonly header: PrintHeader;
 }
 
 /** 管理端家長端同一組字（#2621 C-39，rules/ui-wording「帳單狀態」） */
@@ -677,6 +695,13 @@ export class InvoicesService {
     },
   ): Observable<RefundResult> {
     return this.http.post<RefundResult>(`${this.endpoint}/${id}/refunds`, input);
+  }
+
+  /** 收據要印的抬頭與修業期間（#3506） */
+  receipt(id: string): Observable<ReceiptInfo> {
+    return this.http
+      .get<{ data: ReceiptInfo }>(`${this.endpoint}/${id}/receipt`)
+      .pipe(map((r) => r.data));
   }
 
   /** 退費證明要印的內容（退費當下的快照；`id` 是錢所在的舊單或動作搬去的新單都可以，#3505） */

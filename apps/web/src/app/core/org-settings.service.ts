@@ -56,6 +56,10 @@ export interface OrgSettings {
   invoiceReminderOffsets?: number[];
   /** 不同期制的期可否重疊（易用性第 2 線④，預設 false）。財務設定 */
   allowCrossCalendarOverlap?: boolean;
+  /** 收據上的退費規定（#3506）；null＝沒填，印 `refundTermsDefault`。財務設定 */
+  refundTerms?: string | null;
+  /** 沒填時印的標準文字 */
+  refundTermsDefault?: string;
 }
 
 export interface UpdateOrgSettingsInput {
@@ -77,6 +81,8 @@ export interface UpdateOrgSettingsInput {
   invoiceReminderOffsets?: number[];
   /** 不同期制的期可否重疊（易用性第 2 線④，預設 false）。財務設定 */
   allowCrossCalendarOverlap?: boolean;
+  /** 空白＝改回標準文字，最多 2,000 字。要 `manage_finance` */
+  refundTerms?: string | null;
 }
 
 @Injectable({ providedIn: 'root' })

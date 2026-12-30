@@ -16,6 +16,7 @@
 // scope-contract: POST /api/invoices/:id/refunds/:actionId/revoke
 // scope-contract: POST /api/invoices/:id/recharges
 // scope-contract: GET /api/invoices/:id/refund-proofs/:paymentId
+// scope-contract: GET /api/invoices/:id/receipt
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -375,6 +376,18 @@ run('#2493 帳單舊端點看分校範圍', () => {
       await q('delete from refund_actions where id = $1 and org_id = $2', [act, ctx.orgId]);
       await q('delete from payment_records where id = $1 and org_id = $2', [pay, ctx.orgId]);
     }
+  });
+
+  it('受限 C1：讀 C2 那張的收據抬頭與修業期間 404；不受限讀得到（#3506）', async () => {
+    const path = `/${fx.inv}/receipt`;
+    const hidden = await call('c1', 'GET', path);
+    expect(hidden.status).toBe(404);
+    expect(await hidden.json()).not.toHaveProperty('data');
+    const seen = await call('all', 'GET', path);
+    expect(seen.status).toBe(200);
+    const { data } = (await seen.json()) as { data: { header: object; periods: unknown[] } };
+    expect(data.header).toHaveProperty('campusName');
+    expect(data.periods).toHaveLength(1);
   });
 
   it('不受限：單筆讀、開單、加明細、收款、刪明細、作廢照常', async () => {

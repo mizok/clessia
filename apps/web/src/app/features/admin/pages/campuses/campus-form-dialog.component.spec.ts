@@ -15,6 +15,8 @@ const CAMPUS: Campus = {
   name: '中正',
   address: null,
   phone: null,
+  legalName: null,
+  licenseNo: null,
   businessHours: null,
   isActive: true,
   paymentInfo: '中正專戶',
@@ -163,6 +165,17 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     expect(dialog.getAttribute('aria-labelledby')).toBe(h2.id);
   });
 
+  it('立案名稱與證號（#3506）：帶出現在的值、去空白存回去，不看細部權限', () => {
+    const { el, update, save, type } = setup([], { ...CAMPUS, licenseNo: '示範字第 0001 號' });
+    expect(el.querySelector<HTMLInputElement>('#campus-legal-name')).not.toBeNull();
+    type('campus-legal-name', ' 私立示範短期補習班 ');
+    save();
+    expect(update.mock.calls[0]?.[1]).toMatchObject({
+      legalName: '私立示範短期補習班',
+      licenseNo: '示範字第 0001 號',
+    });
+  });
+
   it('編輯：點名方式是另一個動作，不在表單裡；存表單不帶它（#3493）', () => {
     const { el, attendanceMode, update, save, type } = setup(['manage_org_settings']);
     expect(attendanceMode).toHaveBeenCalledWith('cp-1');
@@ -256,6 +269,8 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
       name: '新分校',
       address: null,
       phone: null,
+      legalName: null,
+      licenseNo: null,
       businessHours: null,
       isActive: true,
       attendanceMode: 'daily_checkin',

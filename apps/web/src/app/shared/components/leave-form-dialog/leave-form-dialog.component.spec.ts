@@ -50,6 +50,8 @@ describe('LeaveFormDialogComponent', () => {
         name: '示範分校',
         address: null,
         phone: null,
+        legalName: null,
+        licenseNo: null,
         businessHours: null,
         isActive: true,
         paymentInfo: null,

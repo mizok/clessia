@@ -112,6 +112,10 @@ export class SettingsPage implements OnInit {
   protected paymentInfoValue = '';
   protected readonly savingPaymentInfo = signal(false);
 
+  /** 收據上的退費規定（#3506）。只在回應帶了這個 key（有財務權限）時畫；留白＝印標準文字 */
+  protected refundTermsValue = '';
+  protected readonly savingRefundTerms = signal(false);
+
   /** #1305：待開單提醒天數。同帳戶資訊：只在回應帶了這個 key（有財務權限）時畫 */
   protected billingReminderDaysValue = 14;
 
@@ -137,6 +141,7 @@ export class SettingsPage implements OnInit {
         s.leaveWaiverDays,
         s.invoiceReminderOffsets,
         s.paymentInfo,
+        s.refundTerms,
         s.allowCrossCalendarOverlap,
       ].some((v) => v !== undefined)
     );
@@ -202,6 +207,7 @@ export class SettingsPage implements OnInit {
         this.attendanceResponsibleValue = s.attendanceResponsible;
         this.attendanceRetroactiveDaysValue = s.attendanceRetroactiveDays;
         this.paymentInfoValue = s.paymentInfo ?? '';
+        this.refundTermsValue = s.refundTerms ?? '';
         this.billingReminderDaysValue = s.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = s.leaveWaiverDays ?? 3;
         this.prorationBasisValue = s.prorationBasis ?? 'sessions';
@@ -404,6 +410,31 @@ export class SettingsPage implements OnInit {
   }
 
   /** #1073：家長待付款頁看到的帳戶資訊（機構預設；分校可在分校設定覆寫）。清空＝未設定 */
+  protected saveRefundTerms(): void {
+    this.savingRefundTerms.set(true);
+    this.orgSettingsService.updateSettings({ refundTerms: this.refundTermsValue }).subscribe({
+      next: (s) => {
+        this.settings.set(s);
+        this.refundTermsValue = s.refundTerms ?? '';
+        this.savingRefundTerms.set(false);
+        this.messageService.add({
+          severity: 'success',
+          summary: '已儲存',
+          detail: '之後收的錢，收據印新的規定。班內的公告也要一起換',
+          life: 8000,
+        });
+      },
+      error: () => {
+        this.savingRefundTerms.set(false);
+        this.messageService.add({
+          severity: 'error',
+          summary: '錯誤',
+          detail: '儲存失敗，請稍後再試',
+        });
+      },
+    });
+  }
+
   protected savePaymentInfo(): void {
     this.savingPaymentInfo.set(true);
     this.orgSettingsService.updateSettings({ paymentInfo: this.paymentInfoValue }).subscribe({

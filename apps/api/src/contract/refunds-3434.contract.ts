@@ -1750,8 +1750,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
           ])
         )[0]!.invoice_no,
         studentName: '小明',
-        orgName: 'c3434 退費先問原因',
-        campus: { name: '帳單的分校' },
+        header: { name: 'c3434 退費先問原因', campusName: '帳單的分校', legalNameMissing: true },
         revokedAt: null,
       });
       expect(a).toBeTruthy();

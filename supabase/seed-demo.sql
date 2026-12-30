@@ -104,6 +104,7 @@ BEGIN
   DELETE FROM public.announcements       WHERE org_id = v_org;
   DELETE FROM public.grade_promotions    WHERE org_id = v_org;
   DELETE FROM public.campuses            WHERE org_id = v_org;  -- 教室、人員分校
+  DELETE FROM public.refund_terms_versions WHERE org_id = v_org;  -- 收據印標準文字
   -- 人員只留展示要用的：六位老師、離職老師、掃碼機台、櫃台。
   -- 管理員的 user_roles 一列都不動（seed.sql 的權限矩陣；哨兵數 13 列、admin10 空權限）。
   -- 多出來的老師拿掉 staff 與 teacher 角色；契約測試借的 teacher0001／0002 在保留名單裡。
@@ -133,13 +134,13 @@ BEGIN
          payment_info = '現金請到櫃台繳；匯款請寫學生姓名，帳戶見各分校。'
    WHERE id = v_org;
 
-  INSERT INTO public.campuses (org_id, name, address, phone, business_hours, card_periods, payment_info)
-  VALUES (v_org, '文山旗艦校', '台北市文山區羅斯福路六段 142 號 3 樓', '02-2930-5678',
+  INSERT INTO public.campuses (org_id, name, legal_name, license_no, address, phone, business_hours, card_periods, payment_info)
+  VALUES (v_org, '文山旗艦校', '私立晨曦文理短期補習班', '示範字第 0001 號', '台北市文山區羅斯福路六段 142 號 3 樓', '02-2930-5678',
           '週一至週五 14:00–21:00、週六 9:00–17:00', '{("2000-01-01 00:00+08",)}',
           '台灣銀行 景美分行（004）帳號 0123-4567-8901，戶名 晨曦文理補習班')
   RETURNING id INTO v_wenshan;
-  INSERT INTO public.campuses (org_id, name, address, phone, business_hours, card_periods, payment_info)
-  VALUES (v_org, '景美分校', '台北市文山區景興路 88 號 2 樓', '02-2931-2468',
+  INSERT INTO public.campuses (org_id, name, legal_name, license_no, address, phone, business_hours, card_periods, payment_info)
+  VALUES (v_org, '景美分校', '私立晨曦文理短期補習班景美分班', '示範字第 0002 號', '台北市文山區景興路 88 號 2 樓', '02-2931-2468',
           '週一至週五 15:00–21:30', '{}',
           '第一銀行 景美分行（007）帳號 2345-6789-0123，戶名 晨曦文理補習班景美分校')
   RETURNING id INTO v_jingmei;

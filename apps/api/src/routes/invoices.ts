@@ -47,6 +47,7 @@ import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice'
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
 import { keepOverpaidInTx, type KeepOverpaidResult, overpaidQueue } from '../lib/overpaid-queue';
 import { withTx } from '../lib/pg-tx';
+import { receiptInfo } from '../lib/receipt';
 import { refundProof } from '../lib/refund-proof';
 import {
   commitRefundInTx,
@@ -2315,6 +2316,23 @@ const refundErrorResponse = (c: Context<AppEnv>, e: RefundError) =>
     REFUND_ERROR[e].status,
   );
 
+/** 收據與退費證明共用的抬頭（`lib/print-header.ts`，#3506） */
+const PrintHeaderSchema = z.object({
+  name: z.string(),
+  campusName: z.string(),
+  address: z.string().nullable(),
+  phone: z.string().nullable(),
+  licenseNo: z.string().nullable(),
+  legalNameMissing: z.boolean(),
+});
+
+const ReceiptInfoSchema = z.object({
+  header: PrintHeaderSchema,
+  periods: z.array(z.object({ itemId: z.string(), from: z.string(), to: z.string().nullable() })),
+  /** 第一筆收款當時適用的退費規定（`lib/refund-terms.ts`） */
+  refundTerms: z.object({ text: z.string(), paidAt: z.string().nullable() }),
+});
+
 const RefundProofSchema = z.object({
   receiptNo: z.number(),
   lines: z.array(z.string()),
@@ -2327,12 +2345,7 @@ const RefundProofSchema = z.object({
   invoiceVoided: z.boolean(),
   reissuedAs: z.string().nullable(),
   studentName: z.string(),
-  orgName: z.string(),
-  campus: z.object({
-    name: z.string(),
-    address: z.string().nullable(),
-    phone: z.string().nullable(),
-  }),
+  header: PrintHeaderSchema,
 });
 
 const RefundPlanSchema = z.object({
@@ -2671,6 +2684,38 @@ app.openapi(
       else await job;
     }
     return c.json({ data: invoice }, 200);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/receipt',
+    tags: ['Invoices'],
+    summary: '收據要印的抬頭、每筆明細的修業期間、退費規定（#3506）',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: z.object({ data: ReceiptInfoSchema }) } },
+      },
+      404: {
+        description: '不存在或已作廢',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    if (!(await findScopedInvoice(c, id, 'id'))) {
+      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const info = await receiptInfo(pool, { orgId: c.get('orgId'), invoiceId: id });
+    if (!info) return c.json({ error: '這張帳單已作廢，不能印收據', code: 'NOT_FOUND' }, 404);
+    return c.json({ data: { ...info, periods: [...info.periods] } }, 200);
   },
 );
 

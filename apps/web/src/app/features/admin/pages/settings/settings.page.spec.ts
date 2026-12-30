@@ -452,6 +452,38 @@ describe('SettingsPage', () => {
     expect(bodyText()).not.toContain('家長付款帳戶資訊');
   });
 
+  it('退費規定（#3506）：留白時看得到現在印的標準文字、可以帶進來改；儲存只送 refundTerms', async () => {
+    orgSettingsServiceMock.getSettings.mockReturnValue(
+      of({ ...DAILY_CHECKIN, refundTerms: null, refundTermsDefault: '1. 標準文字' }),
+    );
+    orgSettingsServiceMock.updateSettings.mockReturnValue(
+      of({ ...DAILY_CHECKIN, refundTerms: '自己的規定', refundTermsDefault: '1. 標準文字' }),
+    );
+    await setup();
+    const el = fixture.nativeElement as HTMLElement;
+    const part = () => el.querySelector('[data-part="refund-terms"]')!;
+    expect(part().querySelector('[data-part="refund-terms-default"]')?.textContent).toContain(
+      '1. 標準文字',
+    );
+    [...part().querySelectorAll('button')]
+      .find((b) => b.textContent?.includes('帶入標準文字'))!
+      .click();
+    fixture.detectChanges();
+    expect(component['refundTermsValue']).toBe('1. 標準文字');
+    expect(part().querySelector('[data-part="refund-terms-default"]')).toBeNull();
+
+    component['refundTermsValue'] = '自己的規定';
+    [...part().querySelectorAll('button')].find((b) => b.textContent?.includes('儲存'))!.click();
+    expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({
+      refundTerms: '自己的規定',
+    });
+  });
+
+  it('回應裡沒有 refundTerms（沒有財務權限）→ 不畫退費規定', async () => {
+    await setup();
+    expect(bodyText()).not.toContain('退費規定');
+  });
+
   /** #1305：待開單提醒天數 —— 財務設定，同帳戶資訊：沒有這個 key 就整段不畫 */
   it('有 billingReminderDays 這個 key → 顯示，儲存只送 billingReminderDays（沒讀到的欄不寫回）', async () => {
     orgSettingsServiceMock.getSettings.mockReturnValue(

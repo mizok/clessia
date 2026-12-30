@@ -499,6 +499,8 @@ describe('分校營業時間（#2677）', () => {
           name: '中正',
           address: null,
           phone: null,
+          legal_name: null,
+          license_no: null,
           business_hours: null,
           is_active: true,
           created_at: '2026-01-01',
@@ -546,6 +548,29 @@ describe('分校營業時間（#2677）', () => {
       expect(status).toBe(400);
       expect(rows[0]?.['business_hours']).toBeNull();
     }
+  });
+
+  it('立案名稱與證號（#3506）：去空白存、回應帶得到；清空存 null；新增也收', async () => {
+    const put = await send('PUT', {
+      legalName: ' 私立示範短期補習班 ',
+      licenseNo: '示範字第 1 號',
+    });
+    expect(put.status).toBe(200);
+    expect(put.rows[0]).toMatchObject({
+      legal_name: '私立示範短期補習班',
+      license_no: '示範字第 1 號',
+    });
+    expect(put.body.data).toMatchObject({
+      legalName: '私立示範短期補習班',
+      licenseNo: '示範字第 1 號',
+    });
+    const cleared = await send('PUT', { legalName: '  ', licenseNo: '' });
+    expect(cleared.rows[0]).toMatchObject({ legal_name: null, license_no: null });
+    const post = await send('POST', { name: '新店', licenseNo: '示範字第 2 號' });
+    expect(post.rows.find((r) => r['name'] === '新店')).toMatchObject({
+      legal_name: null,
+      license_no: '示範字第 2 號',
+    });
   });
 
   it('新增：帶營業時間存進去、稽核留痕；不帶則 null', async () => {

@@ -229,8 +229,8 @@ export class BatchPaymentDialogComponent {
 
   /** 每張一個視窗 —— 同一個點擊裡開（晚一個 tick 會被擋）；被擋一次就停 */
   protected printReceipts(): void {
-    for (const r of this.receipts()) {
-      if (!r.print()) {
+    for (const [i, r] of this.receipts().entries()) {
+      if (!r.print(i === 0)) {
         this.messageService.add(PRINT_BLOCKED_TOAST);
         return;
       }
