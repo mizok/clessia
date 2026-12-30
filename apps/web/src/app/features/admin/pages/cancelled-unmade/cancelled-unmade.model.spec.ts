@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import type { UnmadeMoney, UnmadeRow } from '@core/cancelled-unmade.service';
+import type {
+  DecidedPerson,
+  DecidedSession,
+  UnmadeMoney,
+  UnmadeRow,
+} from '@core/cancelled-unmade.service';
 import {
   ALL,
   allPicks,
@@ -14,6 +19,7 @@ import {
   keepRows,
   keepSummary,
   keepToggle,
+  decidedLine,
   memberLines,
   moneySplit,
   nextEmptyGroup,
@@ -446,5 +452,44 @@ describe('memberLines（#3572 第 2 項）', () => {
       }),
     ).toEqual(['這期 12 堂：上過 6、請假 1、缺席 0', '停課沒補 2 堂（1/20、1/22）；還沒上 5 堂']);
     expect(memberLines({ summary: base, unavailable: null })[1]).toBe('還沒上 5 堂');
+  });
+});
+
+describe('decidedLine（v19-01b）', () => {
+  const p = (x: Partial<DecidedPerson>): DecidedPerson => ({
+    enrollmentId: 'e',
+    studentId: 's',
+    studentName: '某',
+    choice: 'keep',
+    reason: '家長同意看錄影',
+    decidedBy: '林主任',
+    decidedOn: '2026-12-04',
+    invoiceId: null,
+    actionId: null,
+    actionDates: [],
+    locked: null,
+    ...x,
+  });
+  const s = (people: DecidedPerson[]): DecidedSession => ({
+    sessionId: 'x',
+    classId: 'c',
+    className: '國三英文 A 班',
+    sessionDate: '2026-12-02',
+    startTime: '19:00',
+    people,
+  });
+  it('退、不退各寫幾位；同一種選法原因與誰都一樣才寫括號', () => {
+    expect(
+      decidedLine(
+        s([
+          p({ choice: 'refund', reason: '按比例退', decidedBy: '陳會計', decidedOn: '2026-12-05' }),
+          p({ choice: 'refund', reason: '全額退', decidedBy: '陳會計', decidedOn: '2026-12-05' }),
+          p({}),
+        ]),
+      ),
+    ).toBe('退 2 位、不退 1 位（家長同意看錄影，林主任 12/4 選的）');
+  });
+  it('沒有選的人的名字時只寫日期', () => {
+    expect(decidedLine(s([p({ decidedBy: null })]))).toBe('不退 1 位（家長同意看錄影，12/4 選的）');
   });
 });

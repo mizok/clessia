@@ -145,6 +145,37 @@
             </div>
           }
         }
+        @if (decided().length) {
+          <!-- 已經選過的（v19-01b）：收在要決定的下面，預設收起；改選等討論席定了再接 -->
+          <details
+            class="group mt-6 border-t border-solid border-zinc-300"
+            data-testid="unmade-decided"
+          >
+            <summary
+              class="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-base text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 [&::-webkit-details-marker]:hidden"
+            >
+              已經選過的 {{ decided().length }} 堂
+              <i
+                class="pi pi-angle-down text-zinc-500 group-open:rotate-180"
+                aria-hidden="true"
+              ></i>
+            </summary>
+            <ul class="m-0 list-none p-0">
+              @for (s of decided(); track s.sessionId) {
+                <li
+                  class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] items-center gap-x-6 gap-y-1 border-t border-solid border-zinc-200 py-3 text-base max-wide:grid-cols-1"
+                >
+                  <span class="font-bold text-zinc-900"
+                    >{{ s.className }}・{{ dayLabel(s.sessionDate) }}</span
+                  >
+                  <span class="text-zinc-700" data-testid="unmade-decided-line">{{
+                    decidedLine(s)
+                  }}</span>
+                </li>
+              }
+            </ul>
+          </details>
+        }
       </main>
     </div>
   }

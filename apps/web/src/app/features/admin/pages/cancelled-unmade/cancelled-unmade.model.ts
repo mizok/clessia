@@ -1,5 +1,6 @@
 import { moneySplit, type MoneySplit } from '@clessia/refund-rules';
 import type {
+  DecidedSession,
   MemberSummary,
   RefundDecisionRow,
   UnmadeMoney,
@@ -120,6 +121,22 @@ export function memberLines(r: MemberSummary | null): string[] {
     `這期 ${s.sessions} 堂：上過 ${s.attended}、請假 ${s.onLeave}、缺席 ${s.absent}`,
     [cancelled, `還沒上 ${s.future} 堂`].filter(Boolean).join('；'),
   ];
+}
+
+/**
+ * 已經選過的一堂那句話（v19-01b）：「退 3 位、不退 8 位（家長同意看錄影，林主任 12/4 選的）」。
+ * 同一種選法的人原因、誰、哪天都一樣才寫括號；不一樣的點改選看每一位（#3472 ①）。
+ */
+export function decidedLine(s: DecidedSession): string {
+  const part = (choice: 'refund' | 'keep', word: string) => {
+    const ps = s.people.filter((p) => p.choice === choice);
+    if (!ps.length) return '';
+    const who = new Set(ps.map((p) => `${p.reason}|${p.decidedBy ?? ''}|${p.decidedOn}`));
+    const p = ps[0]!;
+    const by = `${p.decidedBy ?? ''} ${shortDay(p.decidedOn)} 選的`.trim();
+    return `${word} ${ps.length} 位${who.size === 1 ? `（${p.reason}，${by}）` : ''}`;
+  };
+  return [part('refund', '退'), part('keep', '不退')].filter(Boolean).join('、');
 }
 
 /** 「少收 500 元、退 500 元」：只有一種就只寫一種 */

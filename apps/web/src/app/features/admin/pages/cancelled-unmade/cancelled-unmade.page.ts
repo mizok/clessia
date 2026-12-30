@@ -1,11 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '@core/auth.service';
-import { CancelledUnmadeService, type UnmadeList } from '@core/cancelled-unmade.service';
+import {
+  CancelledUnmadeService,
+  type DecidedSession,
+  type UnmadeList,
+} from '@core/cancelled-unmade.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
 
-import { dayLabel, sessionItems } from './cancelled-unmade.model';
+import { dayLabel, decidedLine, sessionItems } from './cancelled-unmade.model';
 import { UnmadeKeepComponent } from './unmade-keep.component';
 import { UnmadeRefundComponent } from './unmade-refund.component';
 
@@ -43,10 +47,13 @@ export class CancelledUnmadePage {
 
   protected readonly paymentsPath = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
   protected readonly dayLabel = dayLabel;
+  protected readonly decidedLine = decidedLine;
   protected readonly finance = computed(() => this.auth.hasPermission('manage_finance'));
 
   protected readonly data = signal<UnmadeList | null>(null);
   protected readonly error = signal<string | null>(null);
+  /** 已經選過的（v19-01b）；讀不到就不顯示這區，不擋上面要決定的 */
+  protected readonly decided = signal<readonly DecidedSession[]>([]);
   protected readonly step = signal<Step>('list');
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly saved = signal<SavedNote | null>(null);
@@ -83,6 +90,10 @@ export class CancelledUnmadePage {
         this.fresh.set(true);
       },
       error: (e: unknown) => this.error.set(extractErrorMessage(e, '讀不到停課名單，請重新整理')),
+    });
+    this.api.decided().subscribe({
+      next: (d) => this.decided.set(d.data),
+      error: () => undefined,
     });
   }
 

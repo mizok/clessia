@@ -3,6 +3,8 @@ import { provideRouter } from '@angular/router';
 import { AuthService } from '@core/auth.service';
 import {
   CancelledUnmadeService,
+  type DecidedPerson,
+  type DecidedSession,
   type UnmadeList,
   type UnmadeRow,
 } from '@core/cancelled-unmade.service';
@@ -40,6 +42,31 @@ const row = (p: Partial<UnmadeRow>): UnmadeRow => ({
   ...p,
 });
 
+const person = (p: Partial<DecidedPerson>): DecidedPerson => ({
+  enrollmentId: 'e9',
+  studentId: 'st9',
+  studentName: '林小華',
+  choice: 'keep',
+  reason: '家長同意看錄影',
+  decidedBy: '林主任',
+  decidedOn: '2026-12-04',
+  invoiceId: null,
+  actionId: null,
+  actionDates: [],
+  locked: null,
+  ...p,
+});
+const DECIDED: DecidedSession[] = [
+  {
+    sessionId: 's9',
+    classId: 'c9',
+    className: '國三英文 A 班',
+    sessionDate: '2026-12-02',
+    startTime: '19:00',
+    people: [person({}), person({ enrollmentId: 'e8', studentName: '王大同' })],
+  },
+];
+
 const LIST: UnmadeList = {
   data: [
     row({}),
@@ -57,6 +84,7 @@ function setup(
   decideImpl: () => Observable<{ left: number }> = () => of({ left: 0 }),
 ) {
   const decide = vi.fn(decideImpl);
+  const decided = vi.fn(() => of({ data: DECIDED }));
   const member = vi.fn((): Observable<unknown> =>
     of({
       summary: {
@@ -79,7 +107,7 @@ function setup(
     imports: [CancelledUnmadePage],
     providers: [
       provideRouter([]),
-      { provide: CancelledUnmadeService, useValue: { list, decide, member } },
+      { provide: CancelledUnmadeService, useValue: { list, decide, member, decided } },
       { provide: AuthService, useValue: { hasPermission: () => finance } },
     ],
   });
@@ -282,6 +310,17 @@ describe('CancelledUnmadePage（#3472）', () => {
     expect(saveText(t)).toContain('共 1 位，少收 800 元');
     t.click(t.inn(ROSTER, '取消'));
     expect(saveText(t)).toContain('存好：共 2 位，退 500 元、少收 500 元');
+  });
+
+  it('已經選過的：收在要決定的下面，一堂一列、一句話（v19-01b）', () => {
+    const t = setup(true);
+    const box = t.q('[data-testid="unmade-decided"]')!;
+    expect(box.querySelector('summary')!.textContent!.trim()).toBe('已經選過的 1 堂');
+    expect(box.hasAttribute('open')).toBe(false);
+    expect(box.textContent).toContain('國三英文 A 班・12/2（三）');
+    expect(box.querySelector('[data-testid="unmade-decided-line"]')!.textContent!.trim()).toBe(
+      '不退 2 位（家長同意看錄影，林主任 12/4 選的）',
+    );
   });
 
   it('點某位：灰框帶這位這張帳單的堂數與出缺席（GET /member，#3572 第 2 項）', () => {
