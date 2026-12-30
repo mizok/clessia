@@ -120,6 +120,22 @@ describe('ScheduleChangesDrawerComponent', () => {
     }
   });
 
+  // 沒選過分校又直接帶 #changes 進來：先取到全機構，分校定了要換成那一間，不然數字跟頁面對不上
+  it('開著時分校變了就重抓那一間；關著不抓', async () => {
+    await setup(true);
+    listChanges.mockClear();
+    TestBed.inject(CampusContextService).select('campus-1');
+    fixture.detectChanges();
+    expect(listChanges).toHaveBeenCalledTimes(1);
+    expect(listChanges.mock.lastCall![0].campusId).toBe('campus-1');
+
+    fixture.componentRef.setInput('open', false);
+    fixture.detectChanges();
+    TestBed.inject(CampusContextService).select('campus-2');
+    fixture.detectChanges();
+    expect(listChanges).toHaveBeenCalledTimes(1);
+  });
+
   it('搜尋老師或班級會帶 q 重新取數；清空就不帶', async () => {
     await setup(true);
     const c = fixture.componentInstance as unknown as { onQueryChange: (v: string) => void };
