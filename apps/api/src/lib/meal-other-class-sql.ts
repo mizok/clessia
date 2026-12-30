@@ -1,4 +1,4 @@
-import { enrolledOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
+import { enrolledOnSessionSql, ON_ATTENDEE_LIST_SQL, SUSPENSIONS_SQL } from './session-roster';
 
 /**
  * 那天的餐要不要取消，都看這一份（R23、R48，#3468）：退班、停權、移除報名（`readMeals`）與班級提前結束
@@ -17,14 +17,14 @@ interface OtherClassInput {
 
 /**
  * 那天還有別的課的分校（一欄 `campus_id`，任何一校）。別班還在待繳費、試聽都算有課
- * （錢沒收，但人會來，#3494），後來繳了費也一樣；停權不算。
+ * （錢沒收，但人會來，#3494），後來繳了費也一樣；停權不算、補課沒排他的也不算（#3471）。
  */
 function otherClassCampusesSql(p: OtherClassInput): string {
   return `(select cl.campus_id from public.sessions s
       join public.classes cl on cl.id = s.class_id
       join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
      where s.org_id = m.org_id and s.session_date = m.meal_date and s.status <> 'cancelled'
-       and e.student_id = m.student_id
+       and e.student_id = m.student_id and ${ON_ATTENDEE_LIST_SQL}
        and case when ${p.leaving} then ${p.leavingStillComes}
            when e.status = 'pending_payment' then e.effective_from <= s.session_date
              and (e.effective_to is null or e.effective_to >= s.session_date)

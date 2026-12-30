@@ -399,10 +399,12 @@ async function sessionsInTarget(
     effective_to: string | null;
     last_day_until: string | null;
     created_at: Date;
+    student_id: string;
   }>(
     `select coalesce($2::date, bp.start_date)::text as start,
             coalesce(($2::date + interval '1 month - 1 day')::date, bp.end_date)::text as end,
-            e.effective_to::text as effective_to, e.last_day_until::text as last_day_until, e.created_at
+            e.effective_to::text as effective_to, e.last_day_until::text as last_day_until, e.created_at,
+            e.student_id
        from public.enrollments e left join public.billing_periods bp on bp.id = $3::uuid
       where e.id = $1::uuid`,
     [move.enrollmentId, move.to.periodMonth, move.to.billingPeriodId],
@@ -414,6 +416,7 @@ async function sessionsInTarget(
     billableCounts(
       sessions.get(move.classId),
       {
+        studentId: e.student_id,
         effectiveFrom: move.startsOn,
         effectiveTo: e.effective_to,
         lastDayUntil: e.last_day_until,
@@ -439,7 +442,7 @@ export async function settledForPeriod(
   period: { id: string; calendarId: string; start: string; end: string },
 ): Promise<string[]> {
   const { rows } = await db.query(
-    `select e.class_id, c.campus_id, o.proration_basis = 'sessions' as by_session,
+    `select e.class_id, e.student_id, c.campus_id, o.proration_basis = 'sessions' as by_session,
             e.agreed_amount is not distinct from 0 as free, e.billable_from::text as billable_from,
             e.effective_to::text as effective_to, e.last_day_until::text as last_day_until,
             e.created_at, c.end_date::text as class_end,
@@ -457,6 +460,7 @@ export async function settledForPeriod(
   );
   const all = rows as Array<{
     class_id: string;
+    student_id: string;
     campus_id: string;
     by_session: boolean;
     free: boolean;
@@ -481,6 +485,7 @@ export async function settledForPeriod(
       const counts = billableCounts(
         sessions.get(r.class_id),
         {
+          studentId: r.student_id,
           effectiveFrom: r.billable_from,
           effectiveTo: r.effective_to,
           lastDayUntil: r.last_day_until,

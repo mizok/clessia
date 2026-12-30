@@ -1553,11 +1553,23 @@ describe('POST /api/enrollments/batch route integration', () => {
       ];
 
       // 錯的日期會讓孩子「看起來」在他加入前一天就已經在籍 —— 過度曝光
-      expect(countEnrolledOn(enrollmentWithWrongDate, 'class-1', dayBeforeJoining)).toBeGreaterThan(
-        0,
-      );
+      expect(
+        countEnrolledOn(enrollmentWithWrongDate, 'class-1', {
+          date: dayBeforeJoining,
+          startTime: null,
+          endTime: null,
+          attendeeIds: null,
+        }),
+      ).toBeGreaterThan(0);
       // 對的日期正確地把加入前一天排除在在籍範圍之外
-      expect(countEnrolledOn(enrollmentWithCorrectDate, 'class-1', dayBeforeJoining)).toBe(0);
+      expect(
+        countEnrolledOn(enrollmentWithCorrectDate, 'class-1', {
+          date: dayBeforeJoining,
+          startTime: null,
+          endTime: null,
+          attendeeIds: null,
+        }),
+      ).toBe(0);
     });
   });
 });
@@ -2240,7 +2252,7 @@ describe('B3 —— 報名的計費 API', () => {
         },
       });
       expect(priced.calls).toEqual([
-        { ...body, orgId: 'org-1', agreedAmount: null, effectiveTo: null },
+        { ...body, orgId: 'org-1', studentId: null, agreedAmount: null, effectiveTo: null },
       ]);
     });
 

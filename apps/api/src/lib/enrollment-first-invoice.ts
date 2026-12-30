@@ -8,6 +8,7 @@ import {
   billableSessions,
   billedSessionsOf,
   payableSessions,
+  unscheduledFrom,
   type PayableEnrollment,
 } from './period-sessions';
 import { withTx } from './pg-tx';
@@ -123,7 +124,7 @@ export interface ZeroAmount {
   readonly noLessons?: string;
 }
 
-/** 班結束日（生效迄）以前都沒有他要上的課：寫了原因也不收（#3531） */
+/** 課都排完了，班結束日（生效迄）以前沒有他要上的課：寫了原因也不收（#3531） */
 export interface NoLessonsLeft {
   readonly status: 'no-lessons-left';
   readonly message: string;
@@ -172,6 +173,8 @@ export async function priceFirstItem(
     | 'effectiveFrom'
     | 'effectiveTo'
   > & {
+    /** 對補課名單用（#3471）；試算還沒有學生給 null＝不在任何名單上 */
+    readonly studentId: string | null;
     readonly currentTemplateId?: string | null;
     /** 已經建好的報名給它的 `created_at`；不給＝現在正要寫進去 */
     readonly createdAt?: string;
@@ -219,6 +222,7 @@ export async function priceFirstItem(
 
   const firstDay = opensOn ?? input.effectiveFrom;
   const enrollment: PayableEnrollment = {
+    studentId: input.studentId,
     effectiveFrom: input.effectiveFrom,
     effectiveTo: input.effectiveTo,
     lastDayUntil: null,
@@ -287,7 +291,14 @@ export async function priceFirstItem(
       (s) => s.payable,
     );
     if (!next) {
-      noLessons = whyNoLessons(firstDay, ahead.end, input.effectiveTo, cls?.end ?? null);
+      const classEnd = cls?.end ?? null;
+      const unscheduled = await unscheduledFrom(db, {
+        orgId,
+        classId: input.classId,
+        from: firstDay,
+        to: classEnd ?? ahead.end,
+      });
+      noLessons = whyNoLessons(firstDay, ahead.end, input.effectiveTo, classEnd, unscheduled);
     } else if (fullAmount > 0) {
       // 歸期看原本那天（同「這期的堂」），給人看的是真的上課那天。免收生不往後挑：0 元單照舊開在報名那期
       nextLessonOn = next.actualDate ?? next.originalDate;
@@ -313,7 +324,7 @@ export async function priceFirstItem(
 /** 報名後查不到他要付的課 */
 interface NoLessons {
   readonly text: string;
-  /** 班結束日或生效迄以前都沒有課：日期填錯，寫了原因也不收。false＝只是往後一期還沒有課 */
+  /** 課都排完了，班結束日或生效迄以前還是沒有課：寫了原因也不收。false＝往後一期沒有課，或還沒排課 */
   readonly never: boolean;
 }
 
@@ -322,7 +333,14 @@ function whyNoLessons(
   until: string,
   effectiveTo: string | null,
   classEnd: string | null,
+  unscheduled: string | null,
 ): NoLessons {
+  // 課還沒排不等於沒有課：不擋，之後排了課由整批開帳收（計畫席 12-30）
+  const last = [effectiveTo, classEnd, until].filter((x) => x !== null).sort()[0]!;
+  if (unscheduled && unscheduled <= last) {
+    const since = unscheduled > from ? unscheduled : from;
+    return { text: `${monthDay(since)} 到 ${monthDay(last)} 還沒有排課`, never: false };
+  }
   if (effectiveTo && effectiveTo <= until && (!classEnd || effectiveTo < classEnd)) {
     return { text: `生效迄 ${monthDay(effectiveTo)} 以前沒有課，請改生效迄`, never: true };
   }

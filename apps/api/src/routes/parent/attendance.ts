@@ -540,7 +540,7 @@ const DaysResponseSchema = z
   .openapi('ParentAttendanceDaysResponse');
 
 const DAYS_SESSION_SELECT = `
-  id, org_id, event_id, session_date, start_time, end_time, status, class_id,
+  id, org_id, event_id, session_date, start_time, end_time, status, class_id, attendee_ids,
   teacher:staff!teacher_id(display_name, org_id),
   schedules!schedule_id(classrooms(name)),
   classes!inner(name, campus_id, campuses(name))
@@ -669,6 +669,7 @@ app.openapi(
     const built = buildAttendanceDays({
       dateFrom: qFrom,
       dateTo: qTo,
+      studentId: childId,
       enrollments: enrollments.rows.map((e) => ({
         classId: e['class_id'] as string,
         status: e['status'] as string,
@@ -685,6 +686,7 @@ app.openapi(
           startTime: hhmm(s['start_time']),
           endTime: hhmm(s['end_time']),
           status: s['status'] as 'scheduled' | 'completed' | 'cancelled',
+          attendeeIds: s['attendee_ids'] as string[] | null,
           className: (klass?.['name'] as string | undefined) ?? null,
           campusId: (klass?.['campus_id'] as string | null | undefined) ?? null,
           campusName: (one(klass?.['campuses'])?.['name'] as string | undefined) ?? null,

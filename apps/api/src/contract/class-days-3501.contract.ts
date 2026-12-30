@@ -1120,10 +1120,10 @@ run('按天折算看班的起訖日（#3501）', () => {
       });
 
       it.each(['monthly', 'period'] as const)(
-        '%s、班沒有結束日、往後一期都沒課：0 元要寫原因，句子寫查過的範圍',
+        '%s、班沒有結束日、往後都還沒排課：0 元要寫原因，句子寫還沒排的那段',
         async (mode) => {
           const classId = await newClass('01-06', JANUARY);
-          const range = `1/28 到 2/${FEB_END} 沒有課`;
+          const range = `1/28 到 2/${FEB_END} 還沒有排課`;
           expect((await preview(classId, mode)).body).toMatchObject({
             amount: 0,
             note: range,
@@ -1152,6 +1152,82 @@ run('按天折算看班的起訖日（#3501）', () => {
           ]);
         },
       );
+
+      const scheduledTo = (classId: string, day: string) =>
+        q('update classes set sessions_through = $2 where id = $1', [classId, d(day)]);
+      it.each([
+        ['monthly', null, null],
+        ['period', null, null],
+        // 時段也只到 1/31：從 2/1 起才是還沒排
+        ['monthly', '01-31', null],
+        ['period', null, '02-15'],
+        ['monthly', '01-31', '02-05'],
+      ] as const)(
+        '%s、班 2/28 結束、課只排到 1/27（時段到 %s）、生效迄 %s：不擋，0 元要寫原因；二月還是沒排，照天數收',
+        async (mode, slotTo, to) => {
+          const classId = await newClass('01-06', JANUARY);
+          await endClass(classId, '02-28');
+          if (slotTo) await slot(classId, d('01-06'), d('01-06'), d(slotTo));
+          const until = to ? `2/${Number(to.slice(3))}` : '2/28';
+          const range = `${slotTo ? '2/1' : '1/28'} 到 ${until} 還沒有排課`;
+          const dates = to ? { effectiveTo: d(to) } : {};
+          expect((await preview(classId, mode, dates)).body).toMatchObject({
+            amount: 0,
+            note: range,
+            periodLabel: mode === 'monthly' ? '1 月' : '一月',
+          });
+          expect(await direct(classId, mode, dates)).toEqual({
+            status: 400,
+            body: {
+              code: 'ZERO_AMOUNT_NOTE_REQUIRED',
+              error: `${range}，算出來是 0 元，要寫原因（為什麼不收）`,
+            },
+          });
+          await nothingWritten(classId);
+          const noted = { ...dates, firstInvoice: { amountNote: '二月再收' } };
+          expect((await direct(classId, mode, noted)).status).toBe(201);
+          expect(await statuses(classId)).toEqual(['active']);
+          // 3,000 × 天數 ÷ 28
+          const february = to === '02-15' ? 1607 : to === '02-05' ? 536 : 3000;
+          expect(await runs(mode)).toEqual([NONE, { students: 1, amount: february }]);
+        },
+      );
+
+      it('課已經排到 2/28、二月真的沒課：擋；班沒有結束日就寫「沒有課」', async () => {
+        const classId = await newClass('01-06', JANUARY);
+        await scheduledTo(classId, `02-${FEB_END}`);
+        expect((await preview(classId, 'monthly')).body).toMatchObject({
+          amount: 0,
+          note: `1/28 到 2/${FEB_END} 沒有課`,
+        });
+        await endClass(classId, '02-28');
+        const blocked = lastLesson('這班 2/28 結束，1/28 以後沒有課了');
+        expect(await preview(classId, 'monthly')).toEqual(blocked);
+        expect(await direct(classId, 'monthly')).toEqual(blocked);
+        await nothingWritten(classId);
+      });
+
+      it('最後一堂 1/27：班 2/2 結束（差 6 天）算排完、擋；2/3 結束（差 7 天）算還沒排、不擋', async () => {
+        const classId = await newClass('01-06', JANUARY);
+        await endClass(classId, '02-02');
+        expect(await preview(classId, 'monthly')).toEqual(
+          lastLesson('這班 2/2 結束，1/28 以後沒有課了'),
+        );
+        await endClass(classId, '02-03');
+        expect((await preview(classId, 'monthly')).body).toMatchObject({
+          amount: 0,
+          note: '1/28 到 2/3 還沒有排課',
+        });
+      });
+
+      it('課排到 1/31、生效迄 1/31：那段排完了沒有課，照舊擋', async () => {
+        const classId = await newClass('01-06', JANUARY);
+        await endClass(classId, '02-28');
+        await scheduledTo(classId, '01-31');
+        expect(await preview(classId, 'monthly', { effectiveTo: d('01-31') })).toEqual(
+          lastLesson('生效迄 1/31 以前沒有課，請改生效迄'),
+        );
+      });
 
       it('待繳費改計費方式：月繳換期繳、再換回來，都在二月', async () => {
         const classId = await newClass('01-06', LESSONS);

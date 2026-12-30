@@ -13,7 +13,7 @@ import {
   ENROLLED_STATUS_OR,
   ENROLLED_STATUSES,
   ENROLLMENT_RANGE_COLUMNS,
-  isEnrolledOn,
+  isOnSessionRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from './session-roster';
@@ -124,7 +124,7 @@ async function sendLeaveNotices(
  * - **落進假期**（建假當下沒有這堂，`notifyLeaveForTeachers` 發不到）→ 補發請假通知
  * - **搬出假期** → 「不請假了，會來上課」，原通知標「已取消」，跟刪假、縮短同一支（`releaseLeaveNotices`）。
  *   「原本被蓋到」看的是發過、還沒釋出的請假通知：沒被通知過請假的老師，也不必告訴他取消
- * - 哪張假蓋到哪一堂用跟點名名單同一份判準（`leaveCoversSession`、`isEnrolledOn`）；停課的、已上完的不發
+ * - 哪張假蓋到哪一堂用跟點名名單同一份判準（`leaveCoversSession`、`isOnSessionRoster`）；停課的、已上完的不發
  * - 在假期內搬來搬去、同一次重送都是 0 則
  * - 不丟例外：課堂已經寫入，失敗只記 `[notify]` log
  */
@@ -177,6 +177,8 @@ interface LiveSession {
   readonly start_time: string;
   readonly end_time: string;
   readonly status: string;
+  /** 補課名單（#3471） */
+  readonly attendee_ids: readonly string[] | null;
   readonly ended: boolean;
 }
 
@@ -189,7 +191,7 @@ async function loadLiveSessions(
   const { data, error } = await inChunks<Omit<LiveSession, 'ended'>>(sessionIds, (part) =>
     supabase
       .from('sessions')
-      .select('id, class_id, session_date, start_time, end_time, status')
+      .select('id, class_id, session_date, start_time, end_time, status, attendee_ids')
       .eq('org_id', orgId)
       .in('id', part),
   );
@@ -205,6 +207,13 @@ async function loadLiveSessions(
       }),
     }));
 }
+
+const rosterOf = (s: LiveSession) => ({
+  date: s.session_date,
+  startTime: s.start_time,
+  endTime: s.end_time,
+  attendeeIds: s.attendee_ids,
+});
 
 const slotOf = (s: LiveSession) => ({
   sessionId: s.id,
@@ -281,7 +290,7 @@ async function leavesMovedOff(
         student.enrollments.some(
           (e) =>
             e.class_id === s.class_id &&
-            isEnrolledOn(toEnrollmentRange(e), s.session_date, slotOf(s)),
+            isOnSessionRoster(toEnrollmentRange(e), leave['student_id'] as string, rosterOf(s)),
         ) &&
         !covered.some((l) => l.studentId === leave['student_id'] && l.sessionIds.includes(s.id)),
     );
@@ -344,7 +353,10 @@ async function leavesOnSessions(
     for (const leave of student.leave_requests) {
       const window = toLeaveWindow(leave);
       for (const s of upcoming) {
-        if (s.class_id !== row['class_id'] || !isEnrolledOn(range, s.session_date, slotOf(s)))
+        if (
+          s.class_id !== row['class_id'] ||
+          !isOnSessionRoster(range, row['student_id'] as string, rosterOf(s))
+        )
           continue;
         if (!leaveCoversSession(window, slotOf(s))) continue;
         const leaveId = leave['id'] as string;

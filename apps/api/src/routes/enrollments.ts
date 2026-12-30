@@ -2260,7 +2260,7 @@ app.openapi(
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
         description:
-          '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日；NO_LESSONS_LEFT：班結束或生效迄以前都沒有課',
+          '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日；NO_LESSONS_LEFT：課都排完了，班結束或生效迄以前沒有課',
       },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -2279,6 +2279,7 @@ app.openapi(
     const input = {
       ...body,
       orgId: c.get('orgId'),
+      studentId: null,
       agreedAmount: body.agreedAmount ?? null,
       effectiveTo: body.effectiveTo ?? null,
     };

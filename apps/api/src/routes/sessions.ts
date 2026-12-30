@@ -545,9 +545,11 @@ function mapSession(
     latestChange,
     attendanceTakenAt: (eventRow?.['attendance_taken_at'] as string | null) ?? null,
     eventId: eventId ?? null,
-    attendanceEnrolledCount: countEnrolledOn(enrollmentRanges, classId, sessionDate, {
+    attendanceEnrolledCount: countEnrolledOn(enrollmentRanges, classId, {
+      date: sessionDate,
       startTime: row['start_time'] as string,
       endTime: row['end_time'] as string,
+      attendeeIds: row['attendee_ids'] as string[] | null,
     }),
     attendancePresentCount: attendanceCounts?.presentCount ?? 0,
     attendanceOnLeaveCount: attendanceCounts?.onLeaveCount ?? 0,
@@ -641,7 +643,7 @@ export function mapSessionMakeup(row: Record<string, unknown>): {
 export function sessionListSelect(requireEvent: boolean): string {
   return `
       id, session_date, start_time, end_time, status, assignment_status,
-      class_id, teacher_id, event_id, class_end_run_id,
+      class_id, teacher_id, event_id, class_end_run_id, attendee_ids,
       classes!inner (
         name,
         courses!inner ( id, name ),
