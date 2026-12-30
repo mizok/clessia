@@ -270,6 +270,26 @@ run('#3471 ② 排補課的共用寫入', () => {
       expect(made.clearedKeeps).toEqual([
         { enrollmentId: w.enrollment.hua, sessionId: w.cancelled },
       ]);
+      // 稽核在同一筆交易、只有一筆（#3624：不再在 commit 後另記）：系統句＋哪一堂補課＋原本的不退原因
+      expect(
+        await w.q(
+          `select resource_id, user_name, details - 'decidedAt' as details from audit_logs
+            where org_id = $1 and action = 'cancelled_unmade_keep_undo'`,
+          [w.org],
+        ),
+      ).toEqual([
+        {
+          resource_id: w.enrollment.hua,
+          user_name: '行政',
+          details: {
+            sessionIds: [w.cancelled],
+            note: '排到補課',
+            keepReason: '不補不退',
+            decidedBy: null,
+            makeupSessionId: made.sessionId,
+          },
+        },
+      ]);
       const left = await w.q<{ enrollment_id: string }>(
         'select enrollment_id from session_waivers where org_id = $1',
         [w.org],
@@ -529,7 +549,13 @@ run('#3471 ② 排補課的共用寫入', () => {
       return { id, mark, records };
     };
     const replace = (w: World, sessionId: string, attendeeIds: string[]) =>
-      replaceAttendeesInTx(w.db, { orgId: w.org, sessionId, attendeeIds, userId: w.user });
+      replaceAttendeesInTx(w.db, {
+        orgId: w.org,
+        sessionId,
+        attendeeIds,
+        userId: w.user,
+        actorName: '行政',
+      });
     const leave = (w: World, student: string, date: string) =>
       w.insert('leave_requests', {
         org_id: w.org,
@@ -896,6 +922,7 @@ run('#3471 ② 排補課的共用寫入', () => {
       saveDecisionsInTx(w.db, {
         orgId: w.org,
         userId: w.user,
+        userName: '行政',
         reason: '家長同意照收',
         today,
         choice: 'keep',
