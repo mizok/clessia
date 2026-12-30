@@ -23,17 +23,32 @@ export function mailtoHref(email: string, subject: string, body: string): string
 
 export interface ContactMessageInput {
   studentName: string;
-  outstanding: number;
-  dueDate: string | null;
+  /** 要催的每一張；至少一張 */
+  dues: readonly { label: string; outstanding: number; dueDate: string | null }[];
   paymentInfo: readonly InvoicePaymentInfo[];
 }
 
-/** 簡訊／email 預先帶好的內文：學生、未收金額、期限、匯款帳戶（沒有的段落省略） */
+const money = (n: number) => n.toLocaleString('en-US');
+const monthDay = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+
+/**
+ * 簡訊／email 預先帶好的內文：學生、還欠多少、期限、匯款帳戶（沒有的段落省略）。
+ * 兩張以上先寫張數與總數，再逐張寫金額與期限（#3596）
+ */
 export function contactMessage(input: ContactMessageInput): string {
-  const due = input.dueDate
-    ? `，繳費期限 ${Number(input.dueDate.slice(5, 7))}/${Number(input.dueDate.slice(8, 10))}`
-    : '';
-  const head = `${input.studentName} 家長您好：本期帳單尚有 NT$${input.outstanding.toLocaleString('en-US')} 未繳${due}。`;
+  const { dues } = input;
+  const [first] = dues;
+  const owed =
+    dues.length === 1
+      ? `本期帳單尚有 NT$${money(first.outstanding)} 未繳${first.dueDate ? `，繳費期限 ${monthDay(first.dueDate)}` : ''}`
+      : `目前有 ${dues.length} 張帳單還沒繳，共 NT$${money(dues.reduce((n, d) => n + d.outstanding, 0))}：` +
+        dues
+          .map(
+            (d) =>
+              `${d.label} ${money(d.outstanding)}${d.dueDate ? `（期限 ${monthDay(d.dueDate)}）` : ''}`,
+          )
+          .join('、');
+  const head = `${input.studentName} 家長您好：${owed}。`;
   const info = input.paymentInfo;
   if (info.length === 0) return head;
   if (info.length === 1) return `${head}\n匯款資訊：${info[0].text}`;
@@ -41,5 +56,5 @@ export function contactMessage(input: ContactMessageInput): string {
 }
 
 export function contactSubject(studentName: string, outstanding: number): string {
-  return `【繳費提醒】${studentName} 尚有 NT$${outstanding.toLocaleString('en-US')} 未繳`;
+  return `【繳費提醒】${studentName} 尚有 NT$${money(outstanding)} 未繳`;
 }

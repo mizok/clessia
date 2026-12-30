@@ -227,6 +227,9 @@ export interface PaymentRecord {
 export interface Invoice {
   id: string;
   orgId: string;
+  /** 這張帳單屬於哪間分校（一張只屬於一間，#3298） */
+  campusId?: string;
+  campusName?: string | null;
   studentId: string;
   /** INV-YYMM-NNN（#1459）。null 只會是回填前的舊單 */
   invoiceNo: string | null;
