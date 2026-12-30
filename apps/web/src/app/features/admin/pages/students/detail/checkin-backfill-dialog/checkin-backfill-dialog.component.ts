@@ -24,6 +24,8 @@ export interface CheckinBackfillData {
 /** 補登成功：關窗回這個，學生頁寫提示、重讀到班格 */
 export interface CheckinBackfillResult {
   readonly date: string;
+  /** 補登的課裡已經不收的（#3475），班名 */
+  readonly waived?: readonly string[];
 }
 
 interface CampusGroup {
@@ -132,12 +134,13 @@ export class CheckinBackfillDialogComponent {
     this.saving.set(true);
     this.errorMessage.set(null);
     const date = this.date();
+    const waived: string[] = [];
     try {
       // 一校一張卡；同一張卡重送是冪等的（卡不重建、已有的出勤不覆蓋），中途失敗再按一次就好
       for (const g of this.groups()) {
         const sessionIds = g.sessions.map((s) => s.sessionId).filter((id) => this.picked().has(id));
         if (sessionIds.length === 0) continue;
-        await firstValueFrom(
+        const res = await firstValueFrom(
           this.checkins.checkIn({
             studentId: this.student.id,
             campusId: g.campusId,
@@ -146,8 +149,19 @@ export class CheckinBackfillDialogComponent {
             sessionIds,
           }),
         );
+        waived.push(
+          ...(res.todaySessions ?? [])
+            .filter(
+              (s) =>
+                sessionIds.includes(s.sessionId) && res.waivedSessionIds?.includes(s.sessionId),
+            )
+            .map((s) => s.className),
+        );
       }
-      this.ref?.close({ date } satisfies CheckinBackfillResult);
+      this.ref?.close({
+        date,
+        ...(waived.length > 0 && { waived }),
+      } satisfies CheckinBackfillResult);
     } catch (err) {
       const code = err instanceof HttpErrorResponse ? err.error?.code : null;
       this.errorMessage.set(

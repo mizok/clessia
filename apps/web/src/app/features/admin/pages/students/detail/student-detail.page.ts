@@ -1,3 +1,4 @@
+import { waivedHint } from '@shared/utils/waived-hint.util';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { LIST_RETURN } from '@core/list-return.service';
@@ -770,10 +771,11 @@ export class StudentDetailPage implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((result: CheckinBackfillResult | null) => {
         if (!result) return;
+        const done = `${s.name} ${monthDay(result.date)} 的到班已補登`;
         this.notice.set({
-          severity: 'success',
+          severity: result.waived?.length ? 'warning' : 'success',
           summary: '已補登到班',
-          detail: `${s.name} ${monthDay(result.date)} 的到班已補登`,
+          detail: result.waived?.length ? `${done}。${waivedHint(result.waived)}` : done,
         });
         this.loadEnrollments(s.id, { rows: true });
       });
