@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  type ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '@core/auth.service';
 import {
@@ -6,10 +15,20 @@ import {
   type DecidedSession,
   type UnmadeList,
 } from '@core/cancelled-unmade.service';
+import { InvoicesService } from '@core/invoices.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
 
-import { dayLabel, decidedLine, sessionItems } from './cancelled-unmade.model';
+import { firstValueFrom } from 'rxjs';
+
+import {
+  allLockedText,
+  dayLabel,
+  decidedLine,
+  reviseRows,
+  reviseSummary,
+  sessionItems,
+} from './cancelled-unmade.model';
 import { UnmadeKeepComponent } from './unmade-keep.component';
 import { UnmadeRefundComponent } from './unmade-refund.component';
 
@@ -36,7 +55,7 @@ type Step = 'list' | 'choose' | 'refund' | 'keep';
  */
 @Component({
   selector: 'app-cancelled-unmade-page',
-  imports: [RouterLink, UnmadeRefundComponent, UnmadeKeepComponent],
+  imports: [FormsModule, RouterLink, UnmadeRefundComponent, UnmadeKeepComponent],
   templateUrl: './cancelled-unmade.page.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block min-h-full bg-zinc-100' },
@@ -44,6 +63,7 @@ type Step = 'list' | 'choose' | 'refund' | 'keep';
 export class CancelledUnmadePage {
   private readonly api = inject(CancelledUnmadeService);
   private readonly auth = inject(AuthService);
+  private readonly invoices = inject(InvoicesService);
 
   protected readonly paymentsPath = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
   protected readonly dayLabel = dayLabel;
@@ -54,6 +74,35 @@ export class CancelledUnmadePage {
   protected readonly error = signal<string | null>(null);
   /** 已經選過的（v19-01b）；讀不到就不顯示這區，不擋上面要決定的 */
   protected readonly decided = signal<readonly DecidedSession[]>([]);
+
+  // ============================================================
+  // 改選（#3472 定案 A：先撤回、回到上面重選；只有財務能撤）
+  // ============================================================
+  private readonly reviseDlg = viewChild<ElementRef<HTMLDialogElement>>('revise');
+  protected readonly revising = signal<DecidedSession | null>(null);
+  /** 待退清單每張帳單多繳多少：寫「待退會變成 K 元」用（讀既有的清單，不另開端點） */
+  private readonly overpaid = signal<ReadonlyMap<string, number>>(new Map());
+  protected readonly revisePicked = signal<ReadonlySet<string>>(new Set());
+  protected readonly reviseReason = signal('');
+  protected readonly reviseSending = signal(false);
+  /** 送過的每位：撤回了，或沒撤回加原因（一位一位送，有人失敗不能整批當成功） */
+  protected readonly reviseResults = signal<ReadonlyMap<string, string | null>>(new Map());
+  protected readonly reviseList = computed(() => {
+    const s = this.revising();
+    return s ? reviseRows(s, this.overpaid()) : [];
+  });
+  protected readonly reviseChosen = computed(() =>
+    this.reviseList().filter(
+      (r) =>
+        this.revisePicked().has(r.person.enrollmentId) &&
+        !this.reviseResults().has(r.person.enrollmentId),
+    ),
+  );
+  protected readonly reviseText = computed(() => reviseSummary(this.reviseChosen()));
+  protected readonly reviseLocked = computed(() => allLockedText(this.reviseList()));
+  protected readonly reviseFailed = computed(() =>
+    [...this.reviseResults().values()].some((v) => v !== null),
+  );
   protected readonly step = signal<Step>('list');
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly saved = signal<SavedNote | null>(null);
@@ -95,6 +144,65 @@ export class CancelledUnmadePage {
       next: (d) => this.decided.set(d.data),
       error: () => undefined,
     });
+  }
+
+  protected openRevise(s: DecidedSession): void {
+    this.revising.set(s);
+    this.revisePicked.set(new Set());
+    this.reviseReason.set('');
+    this.reviseResults.set(new Map());
+    this.reviseDlg()?.nativeElement.showModal();
+    this.invoices.overpaidQueue().subscribe({
+      next: (rows) => this.overpaid.set(new Map(rows.map((r) => [r.invoiceId, r.overpaid]))),
+      // 讀不到待退清單：照樣能撤，只是不寫待退會怎樣
+      error: () => this.overpaid.set(new Map()),
+    });
+  }
+
+  protected togglePerson(id: string): void {
+    const next = new Set(this.revisePicked());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    this.revisePicked.set(next);
+  }
+
+  /** 一位一位撤：退錢走帳單的撤回（錢沒給，停課退錢本來就沒記退款），不退走 DELETE /keeps */
+  protected async submitRevise(): Promise<void> {
+    const s = this.revising();
+    const note = this.reviseReason().trim();
+    if (!s || !note || !this.reviseChosen().length || this.reviseSending()) return;
+    this.reviseSending.set(true);
+    for (const { person: p } of this.reviseChosen()) {
+      let result: string | null = null;
+      try {
+        if (p.choice === 'refund' && p.invoiceId && p.actionId)
+          await firstValueFrom(
+            this.invoices.revokeRefund(p.invoiceId, p.actionId, { moneyReturned: false, note }),
+          );
+        else
+          await firstValueFrom(
+            this.api.unkeep({ enrollmentId: p.enrollmentId, sessionIds: [s.sessionId] }),
+          );
+      } catch (e: unknown) {
+        result = extractErrorMessage(e, '撤回失敗') || '撤回失敗';
+      }
+      this.reviseResults.set(new Map([...this.reviseResults(), [p.enrollmentId, result]]));
+    }
+    this.reviseSending.set(false);
+    if (!this.reviseFailed()) this.closeRevise();
+  }
+
+  /** 關掉就重讀：撤回成功的人回到上面「要決定」 */
+  protected closeRevise(): void {
+    const changed = this.reviseResults().size > 0;
+    this.reviseDlg()?.nativeElement.close();
+    this.revising.set(null);
+    if (changed) this.load();
+  }
+
+  protected onReviseCancel(e: Event): void {
+    e.preventDefault();
+    if (!this.reviseSending()) this.closeRevise();
   }
 
   protected toggle(id: string): void {

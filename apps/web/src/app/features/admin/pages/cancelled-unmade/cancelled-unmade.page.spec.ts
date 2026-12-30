@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { AuthService } from '@core/auth.service';
+import { InvoicesService } from '@core/invoices.service';
 import {
   CancelledUnmadeService,
   type DecidedPerson,
@@ -63,7 +64,26 @@ const DECIDED: DecidedSession[] = [
     className: '國三英文 A 班',
     sessionDate: '2026-12-02',
     startTime: '19:00',
-    people: [person({}), person({ enrollmentId: 'e8', studentName: '王大同' })],
+    people: [
+      person({
+        enrollmentId: 'e7',
+        studentName: '周子晴',
+        choice: 'refund',
+        reason: '颱風停課',
+        decidedBy: '陳會計',
+        decidedOn: '2026-12-05',
+        invoiceId: 'i7',
+        actionId: 'a7',
+        amount: 1000,
+        actionDates: ['2026-12-02', '2026-12-09'],
+      }),
+      person({}),
+      person({
+        enrollmentId: 'e8',
+        studentName: '王大同',
+        locked: '之後已經收過錢，不能撤回；要收回請用補收',
+      }),
+    ],
   },
 ];
 
@@ -85,6 +105,9 @@ function setup(
 ) {
   const decide = vi.fn(decideImpl);
   const decided = vi.fn(() => of({ data: DECIDED }));
+  const unkeep = vi.fn((): Observable<unknown> => of({ removed: 1 }));
+  const revokeRefund = vi.fn((): Observable<unknown> => of({ data: {} }));
+  const overpaidQueue = vi.fn(() => of([{ invoiceId: 'i7', overpaid: 600 }]));
   const member = vi.fn((): Observable<unknown> =>
     of({
       summary: {
@@ -107,8 +130,9 @@ function setup(
     imports: [CancelledUnmadePage],
     providers: [
       provideRouter([]),
-      { provide: CancelledUnmadeService, useValue: { list, decide, member, decided } },
+      { provide: CancelledUnmadeService, useValue: { list, decide, member, decided, unkeep } },
       { provide: AuthService, useValue: { hasPermission: () => finance } },
+      { provide: InvoicesService, useValue: { revokeRefund, overpaidQueue } },
     ],
   });
   const f = TestBed.createComponent(CancelledUnmadePage);
@@ -146,7 +170,24 @@ function setup(
     type('#batch-amount', '500');
     click(inn('[data-testid="refund-batch"]', '確定'));
   };
-  return { f, el, q, click, button, inn, box, type, decide, list, member, toChoose, refundFilled };
+  return {
+    f,
+    el,
+    q,
+    click,
+    button,
+    inn,
+    box,
+    type,
+    decide,
+    list,
+    member,
+    decided,
+    unkeep,
+    revokeRefund,
+    toChoose,
+    refundFilled,
+  };
 }
 
 describe('CancelledUnmadePage（#3472）', () => {
@@ -319,8 +360,89 @@ describe('CancelledUnmadePage（#3472）', () => {
     expect(box.hasAttribute('open')).toBe(false);
     expect(box.textContent).toContain('國三英文 A 班・12/2（三）');
     expect(box.querySelector('[data-testid="unmade-decided-line"]')!.textContent!.trim()).toBe(
-      '不退 2 位（家長同意看錄影，林主任 12/4 選的）',
+      '退 1 位（颱風停課，陳會計 12/5 選的）、不退 2 位（家長同意看錄影，林主任 12/4 選的）',
     );
+  });
+
+  describe('改選（#3472 定案 A：先撤回、回到上面重選）', () => {
+    const DLG = '[data-testid="revise-dialog"]';
+    const open = (t: ReturnType<typeof setup>) => t.click(t.q('[data-testid="unmade-revise"]'));
+    const pick = (t: ReturnType<typeof setup>, id: string) => t.click(t.q(`#revise-${id}`));
+    // 一位一位 await：替身是同步的 of／throwError，等一個 macrotask 整個迴圈就跑完
+    const flush = async (t: ReturnType<typeof setup>) => {
+      await new Promise((r) => setTimeout(r));
+      t.f.detectChanges();
+    };
+
+    it('只有課程管理的人看得到清單，沒有〔改選〕', () => {
+      const t = setup(false);
+      expect(t.q('[data-testid="unmade-decided"]')).not.toBeNull();
+      expect(t.q('[data-testid="unmade-revise"]')).toBeNull();
+    });
+
+    it('每位寫只改了帳單、帳單加回、待退清單會怎樣；不能改的原因寫在名字下面、沒有勾選框', () => {
+      const t = setup(true);
+      open(t);
+      const text = t.q(DLG)!.textContent!;
+      expect(text).toContain('只改了帳單，還沒退錢給家長。撤回後帳單加回 1,000 元');
+      expect(text).toContain('這筆也涵蓋 12/9，會一起回到要決定');
+      expect(text).toContain('會從待退清單消失（現在 600 元）');
+      expect(text).toContain('撤回後還要繳 400 元');
+      expect(t.q('[data-testid="revise-lock"]')!.textContent).toContain('之後已經收過錢');
+      expect(t.q('#revise-e8')).toBeNull();
+      expect(t.q('[data-testid="revise-summary"]')!.textContent!.trim()).toBe('先勾要改的人。');
+    });
+
+    it('勾人、寫原因：鈕旁寫後果；退錢傳 moneyReturned=false、不退走 /keeps；全成功就關掉重讀', async () => {
+      const t = setup(true);
+      open(t);
+      pick(t, 'e7');
+      pick(t, 'e9');
+      expect((t.q('[data-testid="revise-submit"]') as HTMLButtonElement).disabled).toBe(true);
+      t.type('#revise-reason', '選錯了');
+      expect(t.q('[data-testid="revise-summary"]')!.textContent!.trim()).toBe(
+        '撤回 2 位，其中 1 位家長要再繳 400 元',
+      );
+      t.click(t.q('[data-testid="revise-submit"]'));
+      await flush(t);
+      expect(t.revokeRefund).toHaveBeenCalledWith('i7', 'a7', {
+        moneyReturned: false,
+        note: '選錯了',
+      });
+      expect(t.unkeep).toHaveBeenCalledWith({ enrollmentId: 'e9', sessionIds: ['s9'] });
+      expect(t.q(DLG)!.hasAttribute('open')).toBe(false);
+      expect(t.decided).toHaveBeenCalledTimes(2);
+    });
+
+    it('一位一位送：有人失敗留在對話框，寫明誰撤回了、誰沒有和原因', async () => {
+      const t = setup(true);
+      t.unkeep.mockImplementationOnce(() =>
+        throwError(() => ({ error: { error: '找不到這幾堂不退的紀錄' } })),
+      );
+      open(t);
+      pick(t, 'e7');
+      pick(t, 'e9');
+      t.type('#revise-reason', '選錯了');
+      t.click(t.q('[data-testid="revise-submit"]'));
+      await flush(t);
+      expect(t.q(DLG)!.hasAttribute('open')).toBe(true);
+      expect(t.q('[data-testid="revise-done"]')!.textContent).toContain('撤回了');
+      expect(t.q('[data-testid="revise-failed"]')!.textContent).toContain('沒撤回');
+      expect(t.q('[data-testid="revise-summary"]')!.textContent).toContain('有人沒撤回');
+    });
+
+    it('整堂都不能改：鈕旁寫原因，沒有撤回鈕', () => {
+      const t = setup(true);
+      const s = DECIDED[0]!;
+      t.decided.mockReturnValue(of({ data: [{ ...s, people: [s.people[2]!] }] }));
+      t.f.componentInstance['load']();
+      t.f.detectChanges();
+      open(t);
+      expect(t.q('[data-testid="revise-summary"]')!.textContent!.trim()).toBe(
+        '這堂都不能改：之後已經收過錢，不能撤回；要收回請用補收',
+      );
+      expect(t.q('[data-testid="revise-submit"]')).toBeNull();
+    });
   });
 
   it('點某位：灰框帶這位這張帳單的堂數與出缺席（GET /member，#3572 第 2 項）', () => {

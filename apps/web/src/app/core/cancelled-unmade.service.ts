@@ -120,6 +120,11 @@ export class CancelledUnmadeService {
     return this.http.get<{ data: DecidedSession[] }>(`${this.endpoint}/decided`);
   }
 
+  /** 改選：拿掉不退，這幾堂回到還沒決定（財務才能撤） */
+  unkeep(body: { enrollmentId: string; sessionIds: string[] }): Observable<{ removed: number }> {
+    return this.http.delete<{ removed: number }>(`${this.endpoint}/keeps`, { body });
+  }
+
   /** 整批全存或全不存；回這幾堂還剩幾位沒決定 */
   decide(body: DecisionBody): Observable<{ left: number }> {
     return this.http.post<{ left: number }>(`${this.endpoint}/decisions`, body);

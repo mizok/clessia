@@ -19,9 +19,12 @@ import {
   keepRows,
   keepSummary,
   keepToggle,
+  allLockedText,
   decidedLine,
   memberLines,
   moneySplit,
+  reviseRows,
+  reviseSummary,
   nextEmptyGroup,
   overwriteText,
   parseAmount,
@@ -491,5 +494,56 @@ describe('decidedLine（v19-01b）', () => {
   });
   it('沒有選的人的名字時只寫日期', () => {
     expect(decidedLine(s([p({ decidedBy: null })]))).toBe('不退 1 位（家長同意看錄影，12/4 選的）');
+  });
+});
+
+describe('改選每位寫什麼（討論席 12-30）', () => {
+  const p = (x: Partial<DecidedPerson>): DecidedPerson => ({
+    enrollmentId: 'e',
+    studentId: 's',
+    studentName: '某',
+    choice: 'refund',
+    reason: '颱風停課',
+    decidedBy: '陳會計',
+    decidedOn: '2026-12-05',
+    invoiceId: 'i1',
+    actionId: 'a1',
+    amount: 500,
+    actionDates: ['2026-12-02'],
+    locked: null,
+    ...x,
+  });
+  const s = (people: DecidedPerson[]): DecidedSession => ({
+    sessionId: 'x',
+    classId: 'c',
+    className: '國三英文 A 班',
+    sessionDate: '2026-12-02',
+    startTime: '19:00',
+    people,
+  });
+  it('待退比加回的多：寫會變成 K 元，不寫還要繳；不在待退清單就不寫待退', () => {
+    const [r] = reviseRows(s([p({})]), new Map([['i1', 800]]));
+    expect(r!.lines).toEqual([
+      '退錢：只改了帳單，還沒退錢給家長。撤回後帳單加回 500 元',
+      '待退清單上他的 800 元會變成 300 元',
+      '陳會計 12/5 選的',
+    ]);
+    expect(r!.payMore).toBeNull();
+    expect(reviseRows(s([p({})]), new Map())[0]!.owedChanges).toBe(false);
+  });
+  it('待退剛好等於加回：消失、不用再繳', () => {
+    const [r] = reviseRows(s([p({})]), new Map([['i1', 500]]));
+    expect(r!.lines[1]).toBe('會從待退清單消失（現在 500 元）');
+    expect(r!.payMore).toBeNull();
+    expect(reviseSummary([r!])).toBe('撤回 1 位，1 位的待退會變少或消失');
+  });
+  it('不退的寫原因；整堂都不能改：原因一樣寫出來、不一樣請看名字下面', () => {
+    const keep = reviseRows(s([p({ choice: 'keep', reason: '家長同意看錄影' })]), new Map());
+    expect(keep[0]!.lines[0]).toBe('不退：家長同意看錄影');
+    expect(allLockedText(keep)).toBeNull();
+    const a = reviseRows(s([p({ locked: '甲' }), p({ locked: '甲' })]), new Map());
+    expect(allLockedText(a)).toBe('這堂都不能改：甲');
+    const b = reviseRows(s([p({ locked: '甲' }), p({ locked: '乙' })]), new Map());
+    expect(allLockedText(b)).toBe('這堂都不能改，原因寫在每位名字下面');
   });
 });

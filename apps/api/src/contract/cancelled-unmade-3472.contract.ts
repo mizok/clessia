@@ -425,6 +425,14 @@ run('停課沒補課（#3472）', () => {
   it('退錢：只減帳單（不記退款）、平均記到勾的堂；之後不在名單；多繳的列在還沒退', async () => {
     const s = await makeSessions([2, 5, 6]);
     const a = await student('小明', { paid: 3000 });
+    const payments = async () =>
+      (
+        await q<{ id: string; kind: string; amount: number }>(
+          'select id, kind, amount::int as amount from payment_records where invoice_id = $1 order by id',
+          [a.invoice],
+        )
+      ).map((p) => `${p.id}|${p.kind}|${p.amount}`);
+    const before = await payments();
     const r = await decide({
       choice: 'refund',
       reason: '颱風停課，家長要退錢',
@@ -484,6 +492,10 @@ run('停課沒補課（#3472）', () => {
     );
     expect(rv).toMatchObject({ status: 'done' });
     expect((await list()).body.data).toHaveLength(3);
+    // 停課退錢只減帳單：撤回（錢沒給）後帳單加回原樣，收款紀錄沒有多也沒有少（討論席 12-30）
+    expect(await total(a.invoice!)).toEqual({ total: 3000, net: 3000 });
+    expect(await payments()).toEqual(before);
+    expect((await list()).body.owed ?? []).toEqual([]);
   });
 
   it('退錢擋：金額比堂數少、超過剩下學費、應收已繳變了、別人剛存過、帳單還沒開', async () => {
