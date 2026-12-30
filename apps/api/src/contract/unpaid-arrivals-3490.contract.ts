@@ -478,6 +478,23 @@ run('繳費前刷卡來上課（#3490）', () => {
     expect(await records()).toEqual([]);
   });
 
+  it('自動算有來的那份也比：看清單之後他又刷了一天，409，什麼都沒寫；重看再收才算', async () => {
+    await session(ago(3));
+    await session(ago(2));
+    await card(ago(3));
+    const invoice = await bill([await enroll()]);
+    const before = await previewPay([invoice], ago(5));
+    expect([dates(before[0]!.toConfirm), dates(before[0]!.present)]).toEqual([[], [ago(3)]]);
+    await card(ago(2));
+    const r = await pay(invoice, seen(before), ago(5));
+    expect([r.status, r.body.code]).toEqual([409, 'ARRIVALS_STALE']);
+    expect([await count('payment_records'), await records()]).toEqual([0, []]);
+    expect((await pay(invoice, seen(await previewPay([invoice], ago(5))), ago(5))).status).toBe(
+      201,
+    );
+    expect(await records()).toEqual([`${ago(3)} present system`, `${ago(2)} present system`]);
+  });
+
   it('同時有人補登同一堂：等他寫完，收款整筆退回', async () => {
     const s = await session(ago(3));
     await card(ago(3));
