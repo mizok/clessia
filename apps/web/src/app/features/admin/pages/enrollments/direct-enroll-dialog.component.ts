@@ -15,7 +15,7 @@ import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MessageService } from 'primeng/api';
-import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
+import { catchError, concat, first, forkJoin, map, of, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import { OrgSettingsService } from '@core/org-settings.service';
@@ -24,17 +24,13 @@ import {
   prorationSourceValue,
 } from '@shared/components/setting-source/setting-source.component';
 import { ClassesService } from '@core/classes.service';
-import {
-  BillingPeriodsService,
-  PERIODS_TAB_URL,
-  type BillingPeriod,
-} from '@core/billing-periods.service';
+import { PERIODS_TAB_URL } from '@core/billing-periods.service';
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
 import {
   EnrollmentsService,
   type Enrollment,
-  type ProrationPreview,
+  type ProrationPreviewInput,
   type ScheduleConflictWarning,
 } from '@core/enrollments.service';
 import {
@@ -53,9 +49,12 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import {
-  coveringPeriod,
+  NO_PREVIEW,
   feeTemplateOptions,
-  lastFittingTemplate,
+  firstInvoiceDetail,
+  firstInvoicePreview,
+  fittingTemplates,
+  type FirstInvoicePreview,
 } from './fee-template-options.util';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 import { afterClassEnd } from '@shared/utils/schedule-effective.util';
@@ -325,7 +324,9 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
               data-testid="direct-enroll-hint"
             >
               {{ error() ?? missingHint() }}
-              @if (!error() && missingHint() === noPeriodHint && canSetPrice) {
+              @if (
+                !error() && missingHint() && missingHint() === result().noPeriod && canSetPrice
+              ) {
                 <a
                   class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
                   [href]="periodsTabUrl"
@@ -364,7 +365,6 @@ export class DirectEnrollDialogComponent {
   private readonly classesService = inject(ClassesService);
   private readonly studentsService = inject(StudentsService);
   private readonly feeTemplatesService = inject(FeeTemplatesService);
-  private readonly billingPeriodsService = inject(BillingPeriodsService);
   private readonly billingCalendarsService = inject(BillingCalendarsService);
   private readonly messageService = inject(MessageService);
   private readonly today = inject(SystemClockService).todayTaipei;
@@ -400,7 +400,6 @@ export class DirectEnrollDialogComponent {
   /** 409 撞課回來的衝突；有值時送出鈕變「仍要報名」（skipConflictCheck，同學生頁加入班級） */
   protected readonly conflicts = signal<readonly ScheduleConflictWarning[]>([]);
   private readonly templates = signal<readonly FeeTemplate[]>([]);
-  private readonly periods = signal<readonly BillingPeriod[]>([]);
   /** 議價／免費要 manage_finance（API 在交易裡比對方案金額也擋，403） */
   protected readonly canSetPrice = inject(AuthService).hasPermission('manage_finance');
   /** 談定金額；null＝照方案。0＝免收（要寫原因） */
@@ -412,7 +411,7 @@ export class DirectEnrollDialogComponent {
     () => this.templates().find((t) => t.id === this.feeTemplateId())?.sessionCount ?? null,
   );
   /** 伺服器試算（月繳、期繳）；參數不齊、堂數制回 null */
-  private readonly preview = signal<ProrationPreview | null>(null);
+  protected readonly result = signal<FirstInvoicePreview>(NO_PREVIEW);
   private saved: Enrollment | null = null;
 
   /**
@@ -442,32 +441,22 @@ export class DirectEnrollDialogComponent {
     return s && typeof s === 'object' ? s : null;
   });
 
-  /** 期繳的首期 = 方案期制裡涵蓋生效起的那期（同 API `enrollment-first-invoice`） */
-  private readonly coveringPeriod = computed(() =>
-    coveringPeriod(
-      this.periods(),
-      this.templates().find((t) => t.id === this.feeTemplateId()),
-      this.from(),
-    ),
-  );
-
-  private readonly previewParams = computed(() => {
+  private readonly previewParams = computed((): ProrationPreviewInput | null => {
+    const billingMode = this.mode();
     const feeTemplateId = this.feeTemplateId();
     const effectiveFrom = this.from();
-    if (!feeTemplateId || !effectiveFrom) return null;
-    const agreed = this.agreed();
     const classId = this.classId();
-    const range = {
+    if (!billingMode || billingMode === 'session_pack') return null;
+    if (!feeTemplateId || !effectiveFrom || !classId) return null;
+    const agreed = this.agreed();
+    return {
+      billingMode,
+      feeTemplateId,
       effectiveFrom,
       effectiveTo: this.to() || null,
-      ...(classId ? { classId } : {}),
-      feeTemplateId,
+      classId,
       ...(agreed !== null ? { agreedAmount: agreed } : {}),
     };
-    if (this.mode() === 'monthly') return { periodMonth: effectiveFrom.slice(0, 7), ...range };
-    const period = this.coveringPeriod();
-    if (this.mode() === 'period' && period) return { billingPeriodId: period.id, ...range };
-    return null;
   });
 
   /** 唯讀的首期試算；金額只由伺服器算（堂數制不按比例＝方案金額） */
@@ -478,9 +467,8 @@ export class DirectEnrollDialogComponent {
       const t = this.templates().find((x) => x.id === this.feeTemplateId());
       return t ? `第一張帳單 NT$${t.amount.toLocaleString()}（堂數制不按比例）` : null;
     }
-    const p = this.preview();
-    if (!p) return null;
-    return `第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
+    const p = this.result().preview;
+    return p && `第一張帳單 NT$${p.amount.toLocaleString()}（${firstInvoiceDetail(p)}）`;
   });
 
   private readonly orgSettings = inject(OrgSettingsService);
@@ -489,13 +477,11 @@ export class DirectEnrollDialogComponent {
     this.feeTemplateId() &&
     this.agreed() !== 0 &&
     this.mode() !== 'session_pack' &&
-    this.preview()?.note
+    this.result().preview?.note
       ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis)
       : null,
   );
 
-  protected readonly noPeriodHint =
-    '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
   protected readonly periodsTabUrl = PERIODS_TAB_URL;
   protected readonly missingHint = computed(() => {
     const sessions = this.sessionCount();
@@ -510,10 +496,7 @@ export class DirectEnrollDialogComponent {
     if (missing.length) return `還沒填：${missing.join('、')}`;
     if (this.fromError()) return '生效起不能晚於班級結束日';
     if (this.to() && this.to() < this.from()) return '生效迄不能早於生效起';
-    if (this.mode() === 'period' && !this.coveringPeriod()) {
-      return this.noPeriodHint;
-    }
-    return null;
+    return this.result().noLessons ?? this.result().noPeriod;
   });
 
   constructor() {
@@ -523,11 +506,11 @@ export class DirectEnrollDialogComponent {
       .pipe(
         switchMap((params) =>
           params
-            ? this.enrollmentsService.prorationPreview(params).pipe(catchError(() => of(null)))
-            : of(null),
+            ? firstInvoicePreview(this.enrollmentsService.prorationPreview(params))
+            : of(NO_PREVIEW),
         ),
       )
-      .subscribe((p) => this.preview.set(p));
+      .subscribe((r) => this.result.set(r));
   }
 
   /**
@@ -571,10 +554,6 @@ export class DirectEnrollDialogComponent {
       next: (res) => this.calendars.set(res.data),
       error: () => this.calendars.set([]),
     });
-    this.billingPeriodsService.list().subscribe({
-      next: (res) => this.periods.set(res.data),
-      error: () => this.periods.set([]),
-    });
     this.isOpen.set(true);
     afterNextRender(() => this.dialog().nativeElement.showModal(), { injector: this.injector });
   }
@@ -617,24 +596,40 @@ export class DirectEnrollDialogComponent {
           const withPlan = res.data.filter((e) => e.feeTemplateId);
           const ids = [...new Set([classId, ...withPlan.map((e) => e.classId)])];
           return forkJoin(ids.map((id) => this.classesService.get(id))).pipe(
-            map((classes) => ({
-              enrollments: withPlan,
-              grades: new Map(classes.map(({ data }) => [data.id, data.gradeLevels ?? []])),
-            })),
+            map((classes) =>
+              fittingTemplates(
+                withPlan,
+                this.templates(),
+                new Map(classes.map(({ data }) => [data.id, data.gradeLevels ?? []])),
+                classId,
+              ),
+            ),
           );
         }),
+        // 期繳的要那一期建好了才預選（選了也送不出）；由新到舊，合得上就停
+        switchMap((fitting) =>
+          concat(
+            ...fitting.map((t) =>
+              t.billingMode === 'period'
+                ? this.enrollmentsService
+                    .prorationPreview({
+                      billingMode: 'period',
+                      feeTemplateId: t.id,
+                      effectiveFrom: this.from(),
+                      classId,
+                    })
+                    .pipe(
+                      map(() => t),
+                      catchError(() => of(null)),
+                    )
+                : of(t),
+            ),
+          ).pipe(first((t) => t !== null, null)),
+        ),
       )
       .subscribe({
-        next: ({ enrollments, grades }) => {
+        next: (last) => {
           if (!stillSame()) return;
-          const last = lastFittingTemplate(
-            enrollments,
-            this.templates(),
-            grades,
-            classId,
-            this.periods(),
-            this.from(),
-          );
           if (!last) return;
           this.mode.set(last.billingMode);
           this.feeTemplateId.set(last.id);
@@ -735,7 +730,6 @@ export class DirectEnrollDialogComponent {
             OVER_QUOTA: '這個班已經額滿',
             ALREADY_ENROLLED: `${student.name} 已經在這個班`,
             FINANCE_REQUIRED: '議價、免費需要財務權限',
-            NO_BILLING_PERIOD: '沒有涵蓋生效起的繳費期，先到繳費期設定新增',
             INVALID_FEE_TEMPLATE: '費用方案已停用或計費模式不符，換一個方案',
             ZERO_AMOUNT_NOTE_REQUIRED: '0 元要寫原因（為什麼不收）',
           };

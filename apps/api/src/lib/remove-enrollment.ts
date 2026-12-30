@@ -2,9 +2,11 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
+import { closeRequestsOnEnd } from './record-payment';
 import { cancelWaiversOnVoid } from './session-waivers';
 import { addDaysToDateString } from './taipei-date';
-import { cancelMeals, readMeals } from './withdraw-settlement';
+import { cancelMeals, mealsAfterLeaving } from './withdraw-settlement';
+import { ATTENDANCE_OF_ENROLLMENT, paidOrAttended } from './withdraw-enrollment';
 
 /** 擋的原因：收過錢（含已退）／家長回報已轉帳還沒對帳／這次報名來上過課／拿掉這班後帳單會變負數 */
 export type RemovalBlock = 'paid' | 'reported' | 'attended' | 'adjustment';
@@ -18,14 +20,20 @@ export interface RemovalInvoice {
   readonly amount: number;
 }
 
-/** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的由行政決定 */
+/** 移除後那天就沒有課的餐（#3494）：今天的由行政決定；之後的一起取消，別校還有課的留著（#3468） */
 export interface RemovalMeal {
   readonly date: string;
   readonly unitPrice: number;
   readonly today: boolean;
   /** 已經開進哪一張帳單；還沒開是 null */
   readonly invoiceId: string | null;
+  /** 這校沒課了、那天還有課的別校 */
+  readonly campusNames: readonly string[];
 }
+
+/** 這次會不會取消。別校還有課的留著：可能是另外幫他訂的，留錯了還能到餐費頁取消，取消錯了學生沒便當 */
+export const cancelsMeal = (m: RemovalMeal, cancelToday: boolean): boolean =>
+  m.today ? cancelToday : m.campusNames.length === 0;
 
 export interface RemovalPlan {
   readonly blocked: RemovalBlock | null;
@@ -84,21 +92,6 @@ export function planInvoices(
   return { invoices, negative };
 }
 
-/** 這次報名期間、這個班的出勤；試聽那堂不算（#3231 同一個判準：試聽是另一件事，留著） */
-const ATTENDANCE_OF_ENROLLMENT = `
-  from public.enrollments e
-  join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
-   and s.session_date >= e.effective_from
-   and (e.effective_to is null or s.session_date <= e.effective_to)
-  join public.attendance_records ar
-    on ar.event_id = s.event_id and ar.student_id = e.student_id and ar.org_id = e.org_id
- where e.org_id = $1::uuid and e.id = $2::uuid
-   and not exists (
-     select 1 from public.trial_sessions ts
-       join public.trial_requests tr on tr.id = ts.trial_request_id
-      where ts.session_id = s.id and tr.org_id = e.org_id and tr.student_id = e.student_id
-        and tr.status in ('scheduled', 'completed'))`;
-
 /** 移除這幾筆報名後，今天起那天就沒有課的餐 */
 export async function removalMeals(
   db: Queryable,
@@ -114,7 +107,7 @@ export async function removalMeals(
   const enrollment = rows[0] as { student_id: string } | undefined;
   if (!enrollmentId || !enrollment) return [];
   // 最後上課日當成昨天：今天起這班的課都不算
-  const meals = await readMeals(
+  const meals = await mealsAfterLeaving(
     db,
     { orgId, enrollmentId, today, alsoLeaving },
     enrollment,
@@ -138,14 +131,10 @@ export async function planRemoval(
   // 一條連線只能一句一句來（交易裡是同一個 client）
   const flags = await db.query(
     `select
-       exists (select 1 from public.payment_records p
-                 join public.invoice_items ii on ii.invoice_id = p.invoice_id
-                where p.org_id = $1::uuid and ii.enrollment_id = $2::uuid) as paid,
        exists (select 1 from public.payment_reports r
                  join public.invoice_items ii on ii.invoice_id = r.invoice_id
                 where r.org_id = $1::uuid and ii.enrollment_id = $2::uuid
                   and r.status = 'pending') as reported,
-       exists (select 1 ${ATTENDANCE_OF_ENROLLMENT} and ar.status = 'present') as attended,
        exists (select 1 from public.checkin_cards k
                  join public.enrollments e on e.student_id = k.student_id and e.org_id = k.org_id
                 where e.org_id = $1::uuid and e.id = $2::uuid and k.revoked_at is null)
@@ -159,12 +148,8 @@ export async function planRemoval(
          as last_class_with_card`,
     ids,
   );
-  const flag = flags.rows[0] as {
-    paid: boolean;
-    reported: boolean;
-    attended: boolean;
-    last_class_with_card: boolean;
-  };
+  const flag = flags.rows[0] as { reported: boolean; last_class_with_card: boolean };
+  const { paid, attended } = await paidOrAttended(db, orgId, enrollmentId);
   const meals = await removalMeals(db, orgId, [enrollmentId], today);
   const items = await db.query(
     `with off as (
@@ -189,15 +174,15 @@ export async function planRemoval(
                      where mine.invoice_id = i.id
                        and (mine.enrollment_id = $2::uuid or mine.id in (select id from off)))
       order by i.issued_at, i.id`,
-    [...ids, meals.filter((m) => cancelTodayMeal || !m.today).map((m) => m.date)],
+    [...ids, meals.filter((m) => cancelsMeal(m, cancelTodayMeal)).map((m) => m.date)],
   );
   const { invoices, negative } = planInvoices(items.rows as ItemRow[], enrollmentId);
   return {
-    blocked: flag.paid
+    blocked: paid
       ? 'paid'
       : flag.reported
         ? 'reported'
-        : flag.attended
+        : attended
           ? 'attended'
           : negative
             ? 'adjustment'
@@ -315,7 +300,9 @@ export async function removeEnrollmentInTx(
     db,
     {
       orgId,
-      cancelMeals: plan.meals.filter((m) => cancelTodayMeal || !m.today).map((m) => m.date),
+      cancelMeals: plan.meals
+        .filter((m) => cancelsMeal(m, cancelTodayMeal ?? false))
+        .map((m) => m.date),
     },
     locked.rows[0]!.student_id,
   );
@@ -337,19 +324,13 @@ export async function removeEnrollmentInTx(
         where org_id = $1::uuid and id in (select ar.id ${ATTENDANCE_OF_ENROLLMENT})`,
     ids,
   );
-  const requests = await db.query(
-    `update public.enrollment_requests set status = 'cancelled'
-        where org_id = $1::uuid and enrollment_id = $2::uuid
-          and status in ('pending', 'waitlist', 'awaiting_payment', 'completed')`,
-    ids,
-  );
-  // 續報申請掛在這筆報名上，報名沒了就沒有人會去處理它
-  await db.query(
-    `update public.renewal_requests
-          set status = 'resolved', resolved_by = $3, resolved_at = now(), resolution_note = $4
-        where org_id = $1::uuid and enrollment_id = $2::uuid and status = 'pending'`,
-    [...ids, userId, reason],
-  );
+  const requestsCancelled = await closeRequestsOnEnd(db, {
+    orgId,
+    enrollmentIds: [enrollmentId],
+    userId,
+    note: reason,
+    statuses: ['pending', 'waitlist', 'awaiting_payment', 'completed'],
+  });
   await db.query(
     `update public.enrollments
           set status = 'void', status_changed_at = $3::date, status_reason = $4
@@ -361,7 +342,7 @@ export async function removeEnrollmentInTx(
     invoices: plan.invoices,
     attendanceCleared: attendance.rowCount ?? 0,
     packsRemoved: packs.rowCount ?? 0,
-    requestsCancelled: requests.rowCount ?? 0,
+    requestsCancelled,
     mealsCancelled,
   };
 }

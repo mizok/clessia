@@ -107,6 +107,11 @@ export class AcademyScoreEditorComponent implements OnInit {
    * 看不到也存不了（API 寫入只收任課班的學生，混進一位就整批 403），所以名單、班級篩選、合計都收在這裡
    */
   readonly onlyClassIds = input<readonly string[] | null>(null);
+  /**
+   * 能改的班（老師端，#3527）；null＝都能改。一場考試同時有能改、只能看的班時，只能看那班的學生列鎖住，
+   * 「其餘標記缺考」也跳過他們 —— 不然送出整批 403，能改那班也存不了
+   */
+  readonly editableClassIds = input<readonly string[] | null>(null);
   /** 學生名連到管理端學生頁；老師端沒有那頁，false 時是純文字 */
   readonly linkStudents = input(true);
 
@@ -253,7 +258,9 @@ export class AcademyScoreEditorComponent implements OnInit {
 
   private toScoreRows(scores: AcademyScore[]): ScoreRow[] {
     const only = this.onlyClassIds();
-    const visible = only ? scores.filter((s) => s.classIds.some((id) => only.includes(id))) : scores;
+    const visible = only
+      ? scores.filter((s) => s.classIds.some((id) => only.includes(id)))
+      : scores;
     return visible.map((s) => ({
       studentId: s.studentId,
       studentName: s.studentName,
@@ -458,10 +465,18 @@ export class AcademyScoreEditorComponent implements OnInit {
    * 已登分的不該被蓋掉（A6 把「全部」改成「其餘」就是為了這件事）。算畫面上看得到的列，
    * 篩選班級後只動那班。存檔走既有的 status:'absent'＋score:null，不需新欄位。
    */
+  /** 這列不能改：整張鎖住，或他只在只能看的班（#3527） */
+  protected locked(row: ScoreRow): boolean {
+    const editable = this.editableClassIds();
+    return (
+      this.disabled() || (editable !== null && !row.classIds.some((id) => editable.includes(id)))
+    );
+  }
+
   markRestAbsent(): void {
-    // 補考列（makeup、還沒分數）是「等他補考」不是「沒來」—— 不能被改成缺考
+    // 補考列（makeup、還沒分數）是「等他補考」不是「沒來」—— 不能被改成缺考；只能看的列不動（#3527）
     const targets = this.filteredRows().filter(
-      (r) => this.isUnrecorded(r) && r.status !== 'makeup',
+      (r) => this.isUnrecorded(r) && r.status !== 'makeup' && !this.locked(r),
     );
     if (targets.length === 0) {
       this.messageService.add({ severity: 'info', summary: '每位都已經有分數或標了缺考' });

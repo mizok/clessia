@@ -21,6 +21,7 @@ import {
   type InvoiceItemType,
 } from '@core/invoices.service';
 import { StudentsService, type Student } from '@core/students.service';
+import { CampusContextService } from '@core/campus-context.service';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import {
   SettingSourceComponent,
@@ -98,6 +99,7 @@ export class InvoiceFormDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly clock = inject(SystemClockService);
   private readonly orgSettings = inject(OrgSettingsService);
+  private readonly campusCtx = inject(CampusContextService);
 
   protected readonly saving = signal(false);
 
@@ -136,6 +138,23 @@ export class InvoiceFormDialogComponent {
     const value = this.student();
     return typeof value === 'string' || value === null ? null : value;
   });
+
+  /**
+   * 算哪間分校（#3298）：沒改過就是學生唯一上課的那間，兩校都上或沒報名的看頂欄。
+   * 只有一間分校可選時不出下拉，照樣送。
+   */
+  protected readonly campuses = this.campusCtx.campuses;
+  protected readonly pickedCampusId = signal<string | null>(null);
+  protected readonly campusId = computed(() => {
+    const picked = this.pickedCampusId();
+    if (picked) return picked;
+    const names = this.selectedStudent()?.campusNames ?? [];
+    const own = this.campuses().filter((c) => names.includes(c.name));
+    return own.length === 1 && names.length === 1 ? own[0]!.id : this.campusCtx.id();
+  });
+  private readonly campusName = computed(
+    () => this.campuses().find((c) => c.id === this.campusId())?.name,
+  );
 
   protected onStudentQuery(query: string): void {
     if (!query.trim()) {
@@ -216,6 +235,7 @@ export class InvoiceFormDialogComponent {
     this.service
       .create({
         studentId: student.id,
+        campusId: this.campusId() ?? undefined,
         issuedAt: format(this.issuedAt(), 'yyyy-MM-dd'),
         // 不給 dueDate 後端才會套 org 設定；給 null 是「這張沒有到期日」
         ...(dueDate ? { dueDate: format(dueDate, 'yyyy-MM-dd') } : {}),
@@ -227,7 +247,14 @@ export class InvoiceFormDialogComponent {
           this.messageService.add({
             severity: 'success',
             summary: '已開立帳單',
-            detail: `${student.name} · ${this.total().toLocaleString('zh-TW')} 元`,
+            // 開在別校時，頂欄這校的清單看不到它，所以寫出來
+            detail: [
+              student.name,
+              this.campuses().length > 1 ? this.campusName() : undefined,
+              `${this.total().toLocaleString('zh-TW')} 元`,
+            ]
+              .filter(Boolean)
+              .join(' · '),
           });
           this.ref.close(res.data);
         },

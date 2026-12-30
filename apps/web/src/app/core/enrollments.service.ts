@@ -3,13 +3,15 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
-/** 移除後那天就沒有課的餐（#3494）：之後的一起取消，今天的由行政決定 */
+/** 移除後那天就沒有課的餐（#3494）：今天的由行政決定；之後的一起取消，別校還有課的留著（#3468） */
 export interface RemovalMeal {
   readonly date: string;
   readonly unitPrice: number;
   readonly today: boolean;
   /** 已經開進哪一張帳單；還沒開是 null */
   readonly invoiceId: string | null;
+  /** 那天還有課的別校 */
+  readonly campusNames: readonly string[];
 }
 
 export type TodayMealChoice = 'cancel' | 'keep';
@@ -76,6 +78,10 @@ export interface Enrollment {
   statusReason?: string | null;
   /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
   scheduledWithdrawal?: { lastDay: string; reason: string } | null;
+  /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
+  statusBeforeClassEnd?: EnrollmentStatus | null;
+  /** 停權過幾次就幾段，舊到新（#3402）。`to`＝恢復那天，null＝沒恢復；沒有財務管理權限的拿不到 */
+  suspensions?: { from: string; to: string | null; reason: string | null }[];
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -192,6 +198,8 @@ export interface EnrollmentQueryParams extends EnrollmentFilterParams {
   hasInvoice?: boolean;
   /** 只留結束日還沒過的（#3311，結束當天還算）：班級名單用；報名到期不改 status */
   current?: boolean;
+  /** 配 `status`：跟著班結束的照結束前的狀態算（#3476），「還沒開單」用 */
+  includeEnded?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -243,16 +251,15 @@ export interface CreateEnrollmentResponse {
   invoice: FirstInvoiceResult;
 }
 
+/** 第一張帳單的試算；算在哪一期由伺服器決定（開課前先收的新生算在開課那期，#3529） */
 export interface ProrationPreviewInput {
-  /** 月繳給 `2026-03`；期繳給 `billingPeriodId`。**二擇一** */
-  periodMonth?: string;
-  billingPeriodId?: string;
+  /** 堂數制不折算，不用試算 */
+  billingMode: 'monthly' | 'period';
   effectiveFrom: string;
   effectiveTo?: string | null;
-  /** 哪一班 —— 機構按堂折算（預設）時照這班的課表算（#2961）；沒給只能按天 */
-  classId?: string;
-  /** 兩者擇一，`agreedAmount` 優先（議價是常態，價目表只是定價） */
-  feeTemplateId?: string;
+  classId: string;
+  feeTemplateId: string;
+  /** 談定金額；給了就蓋過方案的定價 */
   agreedAmount?: number;
 }
 
@@ -266,8 +273,12 @@ export interface ProrationPreview {
    * 而規則 2 說金額永遠可以人工覆寫。整期都在讀時是 `null`（沒有東西要解釋）。
    */
   note: string | null;
-  periodStart: string;
-  periodEnd: string;
+  /** 算在哪一期：月繳「2 月」、期繳是期的名稱 */
+  periodLabel: string;
+  /** 報名比開課早時的開課日；其餘 null */
+  opensOn: string | null;
+  /** 報名那期已經沒課、算在下一堂課那期時，那堂哪天上；其餘 null（#3531） */
+  nextLessonOn: string | null;
 }
 
 export interface CopyFromClassInput extends BatchPlan {
@@ -308,7 +319,7 @@ export interface BatchMatchResponse {
   results: BatchMatchResultItem[];
 }
 
-/** 退班時一張帳單的錢（#3300） */
+/** 退班時一張帳單的錢（#3300；#3477 起少收多少由財務填） */
 export interface WithdrawalPlanInvoice {
   id: string;
   invoiceNo: string | null;
@@ -319,14 +330,31 @@ export interface WithdrawalPlanInvoice {
   usage: { used: number; total: number; unit: 'session' | 'day' };
   /** 這班在這張帳單上的錢 */
   amount: number;
-  usedAmount: number;
   /** 同一張帳單上別班、餐費的錢 */
   othersAmount: number;
   netPaid: number;
+  /** 最多能少收多少：這班在這張帳單剩下的學費 */
+  maxWaive: number;
+  /** 最後上課日之後、這期還有幾堂：少收平均記到這幾堂，所以少收不能比堂數少（每堂至少 1 元） */
+  laterSessions: number;
+}
+
+/** 最後上課日那期（含之前）還沒開學費的（#3478）：財務填多少，送出時當場開單；0 也開（0 元單） */
+export interface WithdrawalUnbilled {
+  periodMonth: string | null;
+  billingPeriodId: string | null;
+  periodName: string | null;
+  usage: { used: number; total: number; unit: 'session' | 'day' };
+  /** 這段到最後上課日要上幾堂（#3501 billed_sessions） */
+  billedSessions: number | null;
 }
 
 export interface WithdrawalPlan {
   lastDay: string;
+  /** 還沒上過課、可以選「一堂都不上」的人的開始日；其他人是 null（#3539） */
+  startDay: string | null;
+  /** 這份試算是一堂都不上：`lastDay` 是昨天 */
+  noClass: boolean;
   minDay: string;
   /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
   maxDay: string | null;
@@ -338,10 +366,13 @@ export interface WithdrawalPlan {
   upcoming: string[];
   startedToday: boolean;
   pendingReports: { invoiceId: string; amount: number | null; last5: string | null }[];
-  open: WithdrawalPlanInvoice[];
-  refundable: (WithdrawalPlanInvoice & { refund: number })[];
+  /** 這班的帳單，沒繳清、已繳清都列：每張填少收或全部照收 */
+  invoices: WithdrawalPlanInvoice[];
+  unbilled: WithdrawalUnbilled[];
   /** `invoiceId`：已經開進哪一張；還沒開是 null */
   meals: { date: string; unitPrice: number; invoiceId: string | null }[];
+  /** 吃過、還沒開進帳單的餐：照收，算進總額 */
+  unbilledMeals: { count: number; amount: number };
 }
 
 /** 停權視窗要的（R48，#3403） */
@@ -349,17 +380,22 @@ export interface SuspensionPlan {
   today: string;
   /** 還有多少沒繳：只提醒 */
   unpaid: number;
-  /** 明天起訂了的餐，那天沒有別的課 */
+  /** 明天起訂了的餐，那天在這間分校沒有別的課 */
   mealsAfter: WithdrawalPlan['meals'];
   mealsToday: WithdrawalPlan['meals'];
 }
 
 export interface WithdrawInput {
-  lastDay: string;
+  /** 一堂都不上的不送日期，送 `noClass`：伺服器在送出當下算（過了午夜才按也對，#3539） */
+  lastDay?: string;
+  noClass?: true;
   finishToday: boolean;
   reason: string;
-  /** `charge` 是畫面上看到的金額，跟伺服器算的不同就 409 */
-  invoices: { id: string; choice: 'used' | 'full' | 'none'; charge: number }[];
+  /** `waive` null＝全部照收；`total`／`netPaid` 是畫面上看到的，跟伺服器的不同就 409 */
+  invoices: { id: string; waive: number | null; total: number; netPaid: number }[];
+  unbilled: { periodMonth: string | null; billingPeriodId: string | null; amount: number }[];
+  /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
+  keepNote: string | null;
   cancelMeals: string[];
 }
 
@@ -376,6 +412,7 @@ export class EnrollmentsService {
     // 寫成 `if (params.hasInvoice)` 會把它靜靜地漏掉，然後撈回全部報名
     if (params.hasInvoice !== undefined) query.set('hasInvoice', String(params.hasInvoice));
     if (params.current) query.set('current', 'true');
+    if (params.includeEnded) query.set('includeEnded', 'true');
     if (params.page) query.set('page', String(params.page));
     if (params.pageSize) query.set('pageSize', String(params.pageSize));
     return this.http.get<EnrollmentListResponse>(`${this.base}?${query}`);
@@ -454,10 +491,11 @@ export class EnrollmentsService {
   /** 退班視窗要的帳單、餐、能選的日期；改日期就帶 `lastDay` 再問一次（#3300） */
   withdrawalPlan(
     id: string,
-    pick: { lastDay?: string; finishToday?: boolean } = {},
+    pick: { lastDay?: string; noClass?: boolean; finishToday?: boolean } = {},
   ): Observable<{ data: WithdrawalPlan }> {
     const params: Record<string, string> = {};
     if (pick.lastDay) params['lastDay'] = pick.lastDay;
+    if (pick.noClass) params['noClass'] = 'true';
     if (pick.finishToday !== undefined) params['finishToday'] = String(pick.finishToday);
     return this.http.get<{ data: WithdrawalPlan }>(`${this.base}/${id}/withdrawal`, { params });
   }
@@ -511,8 +549,8 @@ export class EnrollmentsService {
   }
 
   /**
-   * 期中插班的比例試算（不寫入）。**算法跟月結批次共用同一份**，
-   * 所以畫面上的預覽跟隔天出來的帳單對得起來。
+   * 第一張帳單的試算（不寫入），跟真的開單走同一支。要用的期還沒建回 409 `NO_BILLING_PERIOD`，
+   * 句子寫好要建哪一期。
    */
   prorationPreview(input: ProrationPreviewInput): Observable<ProrationPreview> {
     return this.http.post<ProrationPreview>(`${this.base}/proration-preview`, input);

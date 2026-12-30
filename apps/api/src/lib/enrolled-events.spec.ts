@@ -2,39 +2,64 @@ import { describe, expect, it } from 'vitest';
 
 import { enrolledEventIds } from './enrolled-events';
 
+const TIME = { start_time: '19:00', end_time: '21:00' };
+
 const enrollment = (classId: string, from = '2020-01-01', to: string | null = null) => ({
   class_id: classId,
   effective_from: from,
   effective_to: to,
   status: 'active',
-  status_changed_at: null,
+  enrollment_pauses: [],
   last_day_until: null,
 });
 
 describe('enrolledEventIds', () => {
+  it('補課只寫名單上的人（#3471）；同一天的平常課照寫', () => {
+    const events = [
+      { id: 'ev-regular', ...TIME, sessions: [{ class_id: 'class-1', attendee_ids: null }] },
+      { id: 'ev-makeup', ...TIME, sessions: [{ class_id: 'class-1', attendee_ids: ['hua'] }] },
+    ];
+    const ids = (studentId: string) =>
+      enrolledEventIds(events, [enrollment('class-1')], '2026-04-06', studentId);
+    expect(ids('hua')).toEqual(['ev-regular', 'ev-makeup']);
+    expect(ids('ming')).toEqual(['ev-regular']);
+  });
+
   it('只留下學生有報名的班的課堂', () => {
     const events = [
-      { id: 'ev-1', sessions: [{ class_id: 'class-1' }] },
-      { id: 'ev-2', sessions: [{ class_id: 'class-2' }] },
+      { id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] },
+      { id: 'ev-2', ...TIME, sessions: [{ class_id: 'class-2' }] },
     ];
 
-    expect(enrolledEventIds(events, [enrollment('class-1')], '2026-04-06')).toEqual(['ev-1']);
+    expect(enrolledEventIds(events, [enrollment('class-1')], '2026-04-06', 'stu-1')).toEqual([
+      'ev-1',
+    ]);
   });
 
   it('在籍區間沒蓋到那一天就不算', () => {
-    const events = [{ id: 'ev-1', sessions: [{ class_id: 'class-1' }] }];
+    const events = [{ id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] }];
 
     // 還沒開始
-    expect(enrolledEventIds(events, [enrollment('class-1', '2026-05-01')], '2026-04-06')).toEqual(
-      [],
-    );
+    expect(
+      enrolledEventIds(events, [enrollment('class-1', '2026-05-01')], '2026-04-06', 'stu-1'),
+    ).toEqual([]);
     // 已經結束
     expect(
-      enrolledEventIds(events, [enrollment('class-1', '2020-01-01', '2026-04-05')], '2026-04-06'),
+      enrolledEventIds(
+        events,
+        [enrollment('class-1', '2020-01-01', '2026-04-05')],
+        '2026-04-06',
+        'stu-1',
+      ),
     ).toEqual([]);
     // 剛好是最後一天 —— 邊界含在內
     expect(
-      enrolledEventIds(events, [enrollment('class-1', '2020-01-01', '2026-04-06')], '2026-04-06'),
+      enrolledEventIds(
+        events,
+        [enrollment('class-1', '2020-01-01', '2026-04-06')],
+        '2026-04-06',
+        'stu-1',
+      ),
     ).toEqual(['ev-1']);
   });
 
@@ -42,7 +67,12 @@ describe('enrolledEventIds', () => {
     // 沒有 session 的 event（`event_type = 'mock_exam'`，或 #582 那種孤兒）
     // 也住在同一張表，掃碼不該替它們寫出勤
     expect(
-      enrolledEventIds([{ id: 'ev-1', sessions: null }], [enrollment('class-1')], '2026-04-06'),
+      enrolledEventIds(
+        [{ id: 'ev-1', ...TIME, sessions: null }],
+        [enrollment('class-1')],
+        '2026-04-06',
+        'stu-1',
+      ),
     ).toEqual([]);
   });
 
@@ -56,23 +86,34 @@ describe('enrolledEventIds', () => {
   // 但**只測 `null` 的話，測的是我自己餵的那個值，不是系統會產生的那個值**。
   it('沒有 session 的 event —— 空陣列才是 PostgREST 真正回的形狀（#582）', () => {
     expect(
-      enrolledEventIds([{ id: 'ev-1', sessions: [] }], [enrollment('class-1')], '2026-04-06'),
+      enrolledEventIds(
+        [{ id: 'ev-1', ...TIME, sessions: [] }],
+        [enrollment('class-1')],
+        '2026-04-06',
+        'stu-1',
+      ),
     ).toEqual([]);
   });
 
   it('關聯回單一物件時也要處理', () => {
     expect(
       enrolledEventIds(
-        [{ id: 'ev-1', sessions: { class_id: 'class-1' } }],
+        [{ id: 'ev-1', ...TIME, sessions: { class_id: 'class-1' } }],
         [enrollment('class-1')],
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-1']);
   });
 
   it('一個都沒報名 → 空陣列（到班紀錄本身另外處理）', () => {
     expect(
-      enrolledEventIds([{ id: 'ev-1', sessions: [{ class_id: 'class-1' }] }], [], '2026-04-06'),
+      enrolledEventIds(
+        [{ id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] }],
+        [],
+        '2026-04-06',
+        'stu-1',
+      ),
     ).toEqual([]);
   });
 });
@@ -91,9 +132,10 @@ describe('enrolledEventIds —— 停課的課堂', () => {
   it('⚠️ 停課的課堂不寫出勤 —— 否則那堂課會扣掉一堂已付費的堂數', () => {
     expect(
       enrolledEventIds(
-        [{ id: 'ev-cancelled', sessions: [{ class_id: 'class-1', status: 'cancelled' }] }],
+        [{ id: 'ev-cancelled', ...TIME, sessions: [{ class_id: 'class-1', status: 'cancelled' }] }],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual([]);
   });
@@ -102,11 +144,12 @@ describe('enrolledEventIds —— 停課的課堂', () => {
     expect(
       enrolledEventIds(
         [
-          { id: 'ev-ok', sessions: [{ class_id: 'class-1', status: 'scheduled' }] },
-          { id: 'ev-cancelled', sessions: [{ class_id: 'class-1', status: 'cancelled' }] },
+          { id: 'ev-ok', ...TIME, sessions: [{ class_id: 'class-1', status: 'scheduled' }] },
+          { id: 'ev-cancelled', ...TIME, sessions: [{ class_id: 'class-1', status: 'cancelled' }] },
         ],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-ok']);
   });
@@ -116,9 +159,10 @@ describe('enrolledEventIds —— 停課的課堂', () => {
     // 反過來設計的話，一次漏 select 會讓整批到班紀錄靜靜消失，而且沒有訊號。
     expect(
       enrolledEventIds(
-        [{ id: 'ev-1', sessions: [{ class_id: 'class-1' }] }],
+        [{ id: 'ev-1', ...TIME, sessions: [{ class_id: 'class-1' }] }],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-1']);
   });
@@ -131,6 +175,7 @@ describe('enrolledEventIds —— 停課的課堂', () => {
         [
           {
             id: 'ev-1',
+            ...TIME,
             sessions: [
               { class_id: 'class-1', status: 'cancelled' },
               { class_id: 'class-1', status: 'scheduled' },
@@ -139,6 +184,7 @@ describe('enrolledEventIds —— 停課的課堂', () => {
         ],
         enrolled,
         '2026-04-06',
+        'stu-1',
       ),
     ).toEqual(['ev-1']);
   });

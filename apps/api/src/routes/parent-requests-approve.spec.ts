@@ -274,9 +274,19 @@ describe('POST /api/parent-requests/enrollment/{id}/approve（#1726）', () => {
     [{ status: 'not-approvable', current: 'awaiting_payment' }, 409, 'NOT_APPROVABLE'],
     [{ status: 'class-full' }, 409, 'CLASS_FULL'],
     [{ status: 'already-enrolled' }, 409, 'ALREADY_ENROLLED'],
-    [{ status: 'no-billing-period' }, 409, 'NO_BILLING_PERIOD'],
+    [
+      {
+        status: 'no-billing-period',
+        day: '2026-10-05',
+        beforeOpening: true,
+        calendarName: '學期制',
+      },
+      409,
+      'NO_BILLING_PERIOD',
+    ],
     [{ status: 'invalid-fee-template' }, 400, 'INVALID_FEE_TEMPLATE'],
     [{ status: 'zero-amount-note-required' }, 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
+    [{ status: 'no-lessons-left', message: '沒有課了' }, 400, 'NO_LESSONS_LEFT'],
   ])('交易結果 %o → %i %s', async (outcome, http, code) => {
     h.approve.mockResolvedValue(outcome);
     const { status, body } = await json(call().res);

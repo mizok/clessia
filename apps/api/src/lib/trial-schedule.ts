@@ -219,9 +219,11 @@ export async function scheduleTrial(
     );
     const dueDate = addDays(input.today, Number(orgs[0]?.invoice_due_days ?? 14));
     const { rows: invs } = await db.query<{ id: string; invoice_no: string | null }>(
-      `INSERT INTO invoices (org_id, student_id, issued_at, due_date, created_by)
-       VALUES ($1, $2, $3, $4, $5) RETURNING id, invoice_no`,
-      [orgId, req.student_id, input.today, dueDate, input.userId],
+      // 試聽單的分校＝試聽那班的分校（#3298）
+      `INSERT INTO invoices (org_id, student_id, issued_at, due_date, created_by, campus_id)
+       VALUES ($1, $2, $3, $4, $5, (SELECT campus_id FROM classes WHERE id = $6 AND org_id = $1))
+       RETURNING id, invoice_no`,
+      [orgId, req.student_id, input.today, dueDate, input.userId, input.classId],
     );
     const invoice = invs[0]!;
     await db.query(

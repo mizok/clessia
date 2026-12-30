@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 作廢帳單（#898）＋待繳費的報名當下二選一（擁有者 2026-12-24 R20，#3296），對真的本機 PostgREST＋Postgres 跑：
@@ -90,8 +91,8 @@ run('作廢帳單（#898、#3296）', () => {
   /** 一張帳單；明細 `[類型, 金額, 報名]` */
   const bill = async (items: Array<[string, number, string | null]>) => {
     const id = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, $3, $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
       [ctx.orgId, fx.student, day, ctx.userId],
     );
     for (const [type, amount, enrollment] of items) {
@@ -256,8 +257,8 @@ run('作廢帳單（#898、#3296）', () => {
     ]);
     const mealItem = (await itemsOf(id)).find((i) => i.type === 'meal')!.id;
     const meal = await one(
-      `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-       values ($1, $2, $3, 80, $4)`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
       [ctx.orgId, fx.student, day, mealItem],
     );
     expect(await preview(id)).toMatchObject({ pending: [] });
@@ -313,10 +314,15 @@ run('作廢帳單（#898、#3296）', () => {
       [ctx.orgId, math, packItem!.id],
     );
     const meal = await one(
-      `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-       values ($1, $2, $3, 80, $4)`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
       [ctx.orgId, fx.student, day, mealItem!.id],
     );
+    // 原單的分校跟報名的班不同校：新單照原單，不重算（#3298）
+    const other = await one("insert into campuses (org_id, name) values ($1, '原單的分校')", [
+      ctx.orgId,
+    ]);
+    await q('update invoices set campus_id = $2 where id = $1', [old, other]);
     const report = await one(
       `insert into payment_reports (org_id, invoice_id, student_id, last5) values ($1, $2, $3, '12345')`,
       [ctx.orgId, old, fx.student],
@@ -331,6 +337,9 @@ run('作廢帳單（#898、#3296）', () => {
       data: { id: old, status: 'void' },
       reopened: { status: 'unpaid', total: 6800, note: '分兩次繳', issuedAt: day },
     });
+    expect(await q('select campus_id from invoices where id = $1', [res.reopened.id])).toEqual([
+      { campus_id: other },
+    ]);
     // 原本逾期就還是逾期
     expect(res.reopened.dueDate).toBe(past);
     const fresh = await itemsOf(res.reopened.id);
@@ -573,8 +582,8 @@ run('作廢帳單（#898、#3296）', () => {
     }
     for (const date of [day, later]) {
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-         values ($1, $2, $3, 80, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80, $4)`,
         [ctx.orgId, fx.student, date, mealItem],
       );
     }
@@ -601,6 +610,74 @@ run('作廢帳單（#898、#3296）', () => {
     expect(
       await q('select 1 from meal_records where org_id = $1 and ordered', [ctx.orgId]),
     ).toEqual([]);
+  });
+
+  it('他不報了、一次離開兩校的班（#3468）：兩校的餐都看；那天只在另一校有課的留著、照收，哪裡都沒課的取消', async () => {
+    const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+      ctx.orgId,
+    ]);
+    const farClass = (name: string) =>
+      one(
+        `insert into classes (org_id, campus_id, course_id, name)
+         select org_id, $2, course_id, $3 from classes where id = $1`,
+        [fx.math, campus, name],
+      );
+    const far = await farClass('分校要離開的班');
+    const farStay = await farClass('分校留著的班');
+    const math = await enroll(fx.math);
+    const farE = await enroll(far);
+    await enroll(fx.art, '2026-01-01', 'active');
+    await enroll(farStay, '2026-01-01', 'active');
+    const id = await bill([
+      ['tuition', 3000, math],
+      ['tuition', 2000, farE],
+      ['meal', 160, null],
+    ]);
+    const mealItem = (await itemsOf(id)).find((i) => i.type === 'meal')!.id;
+    // [幾天後, 餐在哪校, 那天留著的班]：前兩份那校沒課、另一校還有課；中間兩份那校還有課；後兩份哪裡都沒課
+    const plan: Array<[number, string, string | null]> = [
+      [7, campus, fx.art],
+      [8, fx.campus, farStay],
+      [9, campus, farStay],
+      [10, fx.campus, fx.art],
+      [11, campus, null],
+      [12, fx.campus, null],
+    ];
+    for (const [n, where, klass] of plan) {
+      const date = addDaysToDateString(day, n);
+      if (klass)
+        await q(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+           values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned')`,
+          [ctx.orgId, klass, date],
+        );
+      // 7、11 天後的已經開進這張：留著的照收，取消的扣掉
+      await q(
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, $4, 80, $5)`,
+        [ctx.orgId, where, fx.student, date, n === 7 || n === 11 ? mealItem : null],
+      );
+    }
+    const at = (n: number) => addDaysToDateString(day, n);
+    expect(await preview(id)).toMatchObject({
+      remaining: 80,
+      meals: [
+        { date: at(7), campusNames: ['本校'] },
+        { date: at(8), campusNames: ['分校'] },
+        { date: at(11), campusNames: [] },
+        { date: at(12), campusNames: [] },
+      ],
+    });
+    expect(await voidIt(id, { kind: 'remove' })).toMatchObject({ status: 200 });
+    expect(await invoiceOf(id)).toMatchObject({ voided: false, total: 80 });
+    expect(
+      (
+        await q<{ d: string }>(
+          'select meal_date::text as d from meal_records where org_id = $1 and ordered order by 1',
+          [ctx.orgId],
+        )
+      ).map((r) => r.d),
+    ).toEqual([at(7), at(8), at(9), at(10)]);
   });
 
   it.each<[string, Array<[string, number]>, string[], number | null, number | null]>([
@@ -642,8 +719,8 @@ run('作廢帳單（#898、#3296）', () => {
     const mealItem = (await itemsOf(id)).find((i) => i.type === 'meal')?.id ?? null;
     for (const m of meals) {
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
-         values ($1, $2, $3, $4, $5)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $4, $5)`,
         [
           ctx.orgId,
           fx.student,

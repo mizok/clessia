@@ -4,8 +4,9 @@ import {
   classEndsWithin,
   detectEnrollmentsWithoutBillingMode,
   detectMealItemAnomalies,
-  groupByStudent,
+  planBills,
   planTuitionItems,
+  type TuitionCandidate,
 } from './billing-run';
 import { sessionCounts } from './period-sessions';
 
@@ -14,12 +15,14 @@ const period = { start: '2026-03-01', end: '2026-03-31' };
 const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]> = {}) => ({
   enrollmentId: 'e1',
   studentId: 's1',
+  campusId: 'c1',
   fullAmount: 4500,
   waivedNote: null,
   effectiveFrom: '2026-01-01',
   effectiveTo: null,
   sessions: null as { total: number; payable: number } | null,
   classEndDate: null as string | null,
+  classDays: null,
   ...over,
 });
 
@@ -85,7 +88,42 @@ describe('planTuitionItems', () => {
     expect(planned[0]).toMatchObject({
       amount: 1500,
       note: '依剩餘堂數折算：3 月 4 堂中上 2 堂，3,000 × 2 ÷ 4 ＝ 1,500',
+      billedSessions: 2,
     });
+  });
+
+  // #3501：金額真的用到還沒排的課才標；整期全額、照天數的不標（預覽只提醒受影響的）
+  it('按堂折算用到還沒排的課：標出這班幾堂、其中幾堂；全額或按天的不標', () => {
+    const sessions = { total: 12, payable: 8, unscheduled: 8 };
+    const plan = (over: Partial<TuitionCandidate>, basis: 'sessions' | 'days') =>
+      planTuitionItems(
+        [candidate({ fullAmount: 15000, effectiveFrom: '2026-03-15', sessions, ...over })],
+        new Set(),
+        period,
+        basis,
+      )[0];
+    expect(plan({}, 'sessions')).toMatchObject({
+      amount: 10000,
+      unscheduled: { total: 12, count: 8 },
+    });
+    expect(
+      plan({ sessions: { ...sessions, payable: 12 } }, 'sessions')?.unscheduled,
+    ).toBeUndefined();
+    expect(plan({}, 'days')?.unscheduled).toBeUndefined();
+    // 這期一堂都沒有、照天數的：也標，0 堂
+    const nothing = { total: 0, payable: 0 };
+    expect(plan({ sessions: nothing }, 'sessions')?.unscheduled).toEqual({ total: 0, count: null });
+    expect(plan({ sessions: nothing }, 'days')?.unscheduled).toBeUndefined();
+    // 後面沒有固定課表、照天數的：也標，堂數是 null；按天的機構本來就照天數，不標
+    const openEnded = { total: 0, payable: 0, unscheduled: 0, openEnded: true };
+    expect(plan({ sessions: openEnded }, 'sessions')?.unscheduled).toEqual({
+      total: null,
+      count: null,
+    });
+    expect(plan({ sessions: openEnded }, 'days')?.unscheduled).toBeUndefined();
+    expect(
+      plan({ sessions: openEnded, effectiveFrom: '2026-03-01' }, 'sessions')?.unscheduled,
+    ).toBeUndefined();
   });
 
   it('沒開過的報名會被排進來', () => {
@@ -133,10 +171,13 @@ describe('planTuitionItems', () => {
       state: i === 1 ? ('moved' as const) : ('held' as const),
       cancelledAt: null,
       takenSessionId: `m${i}`,
+      attendeeIds: null,
+      classEndCancelled: false,
     }));
     const sessions = sessionCounts(
       rows,
       {
+        studentId: 's1',
         effectiveFrom: '2026-04-01',
         effectiveTo: null,
         lastDayUntil: null,
@@ -176,8 +217,22 @@ describe('planTuitionItems', () => {
         period,
       ),
     ).toEqual([
-      { enrollmentId: 'e1', studentId: 's1', amount: 0, note: '老闆親戚，免學費' },
-      { enrollmentId: 'e2', studentId: 's1', amount: 0, note: '清寒' },
+      {
+        enrollmentId: 'e1',
+        studentId: 's1',
+        campusId: 'c1',
+        amount: 0,
+        note: '老闆親戚，免學費',
+        billedSessions: null,
+      },
+      {
+        enrollmentId: 'e2',
+        studentId: 's1',
+        campusId: 'c1',
+        amount: 0,
+        note: '清寒',
+        billedSessions: null,
+      },
     ]);
   });
 
@@ -195,21 +250,34 @@ describe('planTuitionItems', () => {
   });
 });
 
-describe('groupByStudent', () => {
-  // 一生一週期一張帳單：收費袋是一個小孩一袋，多子女合繳也是拆開記（規則 4、6）
-  it('同一個學生的多筆明細併成一張', () => {
-    const grouped = groupByStudent([
-      { studentId: 's1', amount: 100 },
-      { studentId: 's2', amount: 200 },
-      { studentId: 's1', amount: 300 },
-    ]);
-
-    expect(grouped.size).toBe(2);
-    expect(grouped.get('s1')).toHaveLength(2);
+describe('planBills（一張帳單只屬於一間分校，#3298）', () => {
+  const item = (studentId: string, campusId: string, enrollmentId: string) => ({
+    enrollmentId,
+    studentId,
+    campusId,
+    amount: 100,
+    note: null,
+    billedSessions: null,
   });
 
-  it('沒有明細就沒有那個學生 —— 不會開出空帳單', () => {
-    expect(groupByStudent([]).size).toBe(0);
+  it('同校兩班併成一張；跨校每校各一張；餐費進訂餐的那一校', () => {
+    const bills = planBills(
+      [item('s1', 'c1', 'e1'), item('s1', 'c1', 'e2'), item('s1', 'c2', 'e3')],
+      [{ studentId: 's1', campusId: 'c2' }],
+    );
+    expect(
+      bills.map((b) => [b.studentId, b.campusId, b.tuition.map((t) => t.enrollmentId), b.withMeal]),
+    ).toEqual([
+      ['s1', 'c1', ['e1', 'e2'], false],
+      ['s1', 'c2', ['e3'], true],
+    ]);
+  });
+
+  it('只有餐費也開一張；什麼都沒有就不開', () => {
+    expect(planBills([], [{ studentId: 's1', campusId: 'c1' }])).toEqual([
+      { studentId: 's1', campusId: 'c1', tuition: [], withMeal: true },
+    ]);
+    expect(planBills([], [])).toEqual([]);
   });
 });
 

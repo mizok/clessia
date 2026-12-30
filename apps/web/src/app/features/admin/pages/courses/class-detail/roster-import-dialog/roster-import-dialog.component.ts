@@ -421,6 +421,7 @@ export class RosterImportDialogComponent {
       code === 'CLASS_INACTIVE' ||
       code === 'ENROLLMENT_AFTER_CLASS_END' ||
       code === 'NO_BILLING_PERIOD' ||
+      code === 'NO_LESSONS_LEFT' ||
       code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
       code === 'INVALID_FEE_TEMPLATE'
     ) {

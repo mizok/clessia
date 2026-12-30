@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/taipei-date', () => ({ getCurrentTaipeiDateString: () => '2026-10-04' }));
 
+import type { ClassDays } from '../../lib/proration';
 import type { PeriodSession } from '../../lib/period-sessions';
-import renewalRoute, { CLASS_SELECT } from './renewal';
+import { CLASS_SELECT } from '../../lib/renewal-items';
+import renewalRoute from './renewal';
 
 const CHILD = '00000000-0000-0000-0000-000000000001';
 const SIBLING = '00000000-0000-0000-0000-000000000002';
@@ -14,8 +16,8 @@ type Row = Record<string, unknown>;
 
 /**
  * 替身**真的實作 `eq`**（孩子、狀態、計費模式）—— 守的是「兄弟姊妹不混進來」與「只列期繳」，
- * 替身不篩的話拿掉那幾個 eq 照樣綠（charter 1307 §一）。`gt`／`order`／`limit`／`in` 記下來不執行，
- * 期與班由 fixture 直接給。
+ * 替身不篩的話拿掉那幾個 eq 照樣綠（charter 1307 §一）。其他條件不執行，期與班由 fixture 直接給。
+ * 哪些班列、列到什麼時候對真的 DB 跑：contract/renewal-next-class-3528。
  */
 function fakeChildDb(fixture: {
   periods: Row[];
@@ -29,26 +31,21 @@ function fakeChildDb(fixture: {
   basisError?: boolean;
   /** 讀這期的堂失敗 */
   sessionsError?: boolean;
+  classDays?: Record<string, ClassDays>;
+  /** 讀班的起訖日失敗 */
+  classDaysError?: boolean;
 }) {
   const chain = (rows: Row[]) => {
     const filters: Array<[string, unknown]> = [];
-    const excluded: Array<[string, unknown]> = [];
     const q: any = {
       eq: (column: string, value: unknown) => (filters.push([column, value]), q),
-      gt: () => q,
       order: () => q,
       limit: () => q,
       in: () => q,
-      gte: () => q,
-      lte: () => q,
-      neq: (column: string, value: unknown) => (excluded.push([column, value]), q),
+      is: () => q,
       then: (onfulfilled: (value: unknown) => unknown) =>
         Promise.resolve({
-          data: rows.filter(
-            (row) =>
-              filters.every(([col, val]) => row[col] === val) &&
-              excluded.every(([col, val]) => row[col] !== val),
-          ),
+          data: rows.filter((row) => filters.every(([col, val]) => row[col] === val)),
           error: null,
         }).then(onfulfilled),
     };
@@ -102,11 +99,19 @@ function fakeChildDb(fixture: {
               state: off ? 'cancelled' : actual === date ? 'held' : 'moved',
               cancelledAt: (r['cancelled_at'] as string | undefined) ?? null,
               takenSessionId: off ? null : `s${i}`,
+              attendeeIds: null,
+              classEndCancelled: false,
             },
           ]);
         });
-      return { sessions: out, error: fixture.sessionsError ? new Error('boom') : null };
+      const sessions = new Map([...out].map(([id, rows]) => [id, { rows, openEnded: false }]));
+      return { sessions, error: fixture.sessionsError ? new Error('boom') : null };
     },
+    // 班的起訖（#3501，SQL）；算法在 lib/proration.spec，取哪個結束日在 contract/class-days-3501
+    classDaysOf: async () => ({
+      days: new Map(Object.entries(fixture.classDays ?? {})),
+      error: fixture.classDaysError ? new Error('boom') : null,
+    }),
     orgProrationBasis: async () => ({
       basis: fixture.basis ?? 'days',
       error: fixture.basisError ? { message: 'boom' } : null,
@@ -128,7 +133,13 @@ function appWith(roles: string[], scope: string[], db: unknown) {
   return app;
 }
 
-const PERIOD = { name: '2027 上學期', start_date: '2027-02-01', end_date: '2027-07-31' };
+const PERIOD = {
+  id: 'p1',
+  calendar_id: 'cal',
+  name: '2027 上學期',
+  start_date: '2027-02-01',
+  end_date: '2027-07-31',
+};
 
 const enrollment = (id: string, classId: string, over: Row = {}) => ({
   id,
@@ -139,7 +150,7 @@ const enrollment = (id: string, classId: string, over: Row = {}) => ({
   billable_from: '2026-09-01',
   effective_to: null,
   agreed_amount: null,
-  fee_templates: { amount: 18100 },
+  fee_templates: { amount: 18100, calendar_id: 'cal' },
   ...over,
 });
 
@@ -175,7 +186,13 @@ const CLASSES = [
       org_id: 'org-1',
       name: '國三英文',
       schedules: [slot(5)],
-      fee_template: { amount: 24000, is_active: true },
+      fee_template: {
+        amount: 24000,
+        is_active: true,
+        billing_mode: 'period',
+        calendar_id: 'cal',
+      },
+      is_active: true,
     },
   },
   {
@@ -184,7 +201,14 @@ const CLASSES = [
     end_date: '2027-01-20',
     courses: { name: '理化' },
     schedules: [],
-    next_class: { id: 'n2', org_id: 'org-1', name: '國三理化', schedules: [], fee_template: null },
+    next_class: {
+      id: 'n2',
+      org_id: 'org-1',
+      is_active: true,
+      name: '國三理化',
+      schedules: [],
+      fee_template: null,
+    },
   },
 ];
 
@@ -202,10 +226,10 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     expect(((await stranger.json()) as { code: string }).code).toBe('CHILD_OUT_OF_SCOPE');
   });
 
-  it('沒有下一期 → nextPeriod null、items 空', async () => {
+  it('沒有下一期 → items 空', async () => {
     const res = await request(fakeChildDb({ periods: [], enrollments: [], classes: [] }));
     expect(await res.json()).toEqual({
-      data: { nextPeriod: null, items: [], hasMonthlyEnrollments: false, pendingRequest: null },
+      data: { items: [], hasMonthlyEnrollments: false, pendingRequest: null },
     });
   });
 
@@ -221,12 +245,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
         classes: CLASSES,
       }),
     );
-    const body = (await res.json()) as { data: { nextPeriod: unknown; items: Row[] } };
-    expect(body.data.nextPeriod).toEqual({
-      name: '2027 上學期',
-      startDate: '2027-02-01',
-      endDate: '2027-07-31',
-    });
+    const body = (await res.json()) as { data: { items: Row[] } };
     expect(body.data.items).toEqual([
       {
         enrollmentId: 'e-agreed',
@@ -239,6 +258,9 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
         teacherNames: [],
         estimatedAmount: 15000,
         estimateSource: 'enrollment',
+        period: { name: '2027 上學期', startDate: '2027-02-01', endDate: '2027-07-31' },
+        billed: false,
+        pendingPayment: false,
       },
     ]);
   });
@@ -313,6 +335,31 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     expect(await amountOf(sessions)).toBe(6582);
     // 2/1–4/30 共 89 天，整期 181 天：18,100 × 89 ÷ 181 ＝ 8,900
     expect(await amountOf([])).toBe(8900);
+  });
+
+  // #3501：按天的頭尾看班的起訖日
+  it('按天：班的起訖日帶進折算；讀不到 → 500，不出預估', async () => {
+    const fixture = {
+      periods: [PERIOD],
+      enrollments: [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })],
+      classes: CLASSES,
+      classDays: {
+        stay: {
+          start: null,
+          end: '2027-04-30',
+          originalEnd: '2027-04-30',
+          closed: [],
+          opensOn: null,
+        },
+      },
+    };
+    const ok = await request(fakeChildDb(fixture));
+    // 班本來就只到 4/30，讀到那天就是全額（不看班＝8,900）
+    expect(((await ok.json()) as { data: { items: Row[] } }).data.items[0]['estimatedAmount']).toBe(
+      18100,
+    );
+    const bad = await request(fakeChildDb({ ...fixture, classDaysError: true }));
+    expect(bad.status).toBe(500);
   });
 
   // 讀不到折算依據不能照按天（或按堂）硬算一個數字給家長
@@ -454,7 +501,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     });
   });
 
-  it('下一班是別的機構的班 → 當作沒有下一班（不把別機構的班名、時段、參考價給家長）', async () => {
+  it('下一班是別的機構的班 → 當作沒有下一班，不列（#3470；不把別機構的班名、時段、參考價給家長）', async () => {
     const res = await request(
       fakeChildDb({
         periods: [PERIOD],
@@ -469,6 +516,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
             next_class: {
               id: 'other-org-class',
               org_id: 'org-2',
+              is_active: true,
               name: '別家的國三數學',
               schedules: [slot(6)],
               fee_template: { amount: 99999, is_active: true },
@@ -477,9 +525,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
         ],
       }),
     );
-    const item = ((await res.json()) as { data: { items: Row[] } }).data.items[0];
-    expect(item).toMatchObject({ nextClassName: '國二數學 B', upgraded: false });
-    expect(JSON.stringify(item)).not.toContain('別家');
+    expect(((await res.json()) as { data: { items: Row[] } }).data.items).toEqual([]);
   });
 
   it('只列這個孩子、在讀、期繳的報名（兄弟姊妹、月繳、已結束的報名都不出現）', async () => {
@@ -499,12 +545,15 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     expect(items.map((i) => i['enrollmentId'])).toEqual(['mine']);
     // allowlist：沒有議定價、範本、備註這些內部欄位
     expect(Object.keys(items[0]).sort()).toEqual([
+      'billed',
       'courseName',
       'currentClassName',
       'enrollmentId',
       'estimateSource',
       'estimatedAmount',
       'nextClassName',
+      'pendingPayment',
+      'period',
       'schedules',
       'teacherNames',
       'upgraded',
@@ -565,6 +614,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
             next_class: {
               id: 'n',
               org_id: 'org-1',
+              is_active: true,
               name: '國三英文',
               schedules: [{ ...slot(5), teacher: teacher('江承睿') }],
               fee_template: null,
@@ -626,6 +676,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
       kind: 'stop',
       detail: '下期不續',
       note: null,
+      enrollments: { classes: { name: '國二數學 A' } },
       created_at: '2026-11-13T02:00:00Z',
     });
     const res = await request(
@@ -640,6 +691,7 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     expect(body.data.pendingRequest).toEqual({
       id: `r-${CHILD}-pending`,
       enrollmentId: 'e1',
+      className: '國二數學 A',
       kind: 'stop',
       detail: '下期不續',
       note: null,

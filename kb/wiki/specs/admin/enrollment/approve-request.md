@@ -53,7 +53,7 @@ sources: [https://github.com/mizok/clessia/issues/1726]
 - 衝堂：跟直接報名同一個檢查，有衝堂列出來，勾「仍要報名」才送（`skipConflictCheck`）。
 - 送出後卡片移到「進行中」，toast「已核准，帳單 INV-xxxx 已開」＋連到帳單詳情。
 
-首期的「期」：月繳 = 生效起那個月（`period_month` = 該月 1 號）；期繳 = **方案期制裡**涵蓋生效起的 `billing_periods`（別的期制的期不算，[[rules/billing-rules]] 規則 1「期制」；沒有 → 對話框寫「這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立」，送出鈕停用）。
+首期的「期」由後端挑：看生效起與開課日較晚的那天（[[rules/billing-rules]] 規則 3「開課前先收新生」），月繳 = 那個月（`period_month` = 該月 1 號），期繳 = **方案期制裡**包含那天的 `billing_periods`。試算旁寫出是哪一期、哪天開課。期還沒建 → 對話框照後端寫要建哪個期制、包含哪天的期，送出鈕停用。
 
 ## 2. 後端：`POST /api/parent-requests/enrollment/:id/approve`
 
@@ -66,7 +66,7 @@ sources: [https://github.com/mizok/clessia/issues/1726]
    ⚠️ 直接報名（`POST /api/enrollments`、`/batch`、`/copy-from-class`）現在先讀後寫、**不拿這把鎖**（§0），
    所以核准與直接報名仍可能同時擠進最後一位。要真的擋住，那幾條也得在交易裡鎖同一列班再數 —— 見 Q9、拆單 1b。
 3. 重數佔名額；`count >= max_students` → 409 `CLASS_FULL`（候補也一樣，見 Q3）。
-4. 驗價目表屬於本 org、啟用中、模式相符；期繳驗 `billing_period_id` 屬於本 org 且涵蓋生效起。
+4. 驗價目表屬於本 org、啟用中、模式相符；期繳要有包含生效起（或較晚的開課日）的期。
 5. `INSERT enrollments (status='pending_payment', billing_mode, fee_template_id, agreed_amount, adjustment_note, effective_from)`；
    23505（`enrollments_active_class_student_unique`）→ 409 `ALREADY_ENROLLED`。
 6. `INSERT invoices (student_id, issued_at, due_date, note)`（`assign_invoice_no` trigger 在交易內照常編號）。

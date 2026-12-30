@@ -1784,11 +1784,8 @@ describe('SessionsPage', () => {
       ).not.toContain('加開補課');
     });
 
-    it.each([
-      [true, 'success', '已加開補課', '10/9 補這堂停課'],
-      [false, 'warn', '已加開 10/9 的課，但沒標成補課', '到 10/9 那堂的 ⋯ 選「指定為補課」補上。'],
-    ])('點了開加開對話框；回 linked: %s → %s 提示', (linked, severity, summary, detail) => {
-      const spy = openSpy({ date: '2026-10-09', linked });
+    it('點了開加開對話框；加開完提示補在哪天', () => {
+      const spy = openSpy({ date: '2026-10-09' });
       const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
       const session = makeSession({ status: 'cancelled' });
       menuFor(session).find((i) => i.label === '加開補課')!.command!();
@@ -1796,7 +1793,13 @@ describe('SessionsPage', () => {
         SessionAddMakeupDialogComponent,
         expect.objectContaining({ data: expect.objectContaining({ session }) }),
       );
-      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity, summary, detail }));
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'success',
+          summary: '已加開補課',
+          detail: '10/9 補這堂停課',
+        }),
+      );
     });
   });
 
@@ -1910,6 +1913,8 @@ describe('SessionsPage', () => {
           className: '數學 B',
           eventDate: '2026-03-18',
           timeRange: '14:00–16:00',
+          // 少了這個，行政就按不到停權、繳費前那位的「有來」（#3402）
+          canMakeUp: true,
         }),
       }),
     );

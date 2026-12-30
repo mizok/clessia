@@ -22,7 +22,7 @@ import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ClassesService } from '@core/classes.service';
-import { CoursesService, type Course } from '@core/courses.service';
+import { CoursesService, courseFilterLabel, type Course } from '@core/courses.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type Session, type SessionQueryParams } from '@core/sessions.service';
@@ -592,7 +592,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   protected openAdvancedFiltersDialog(): void {
     const data: SessionAdvancedFiltersDialogData = {
       campusIds: this.selectedCampusIds(),
-      courses: this.courses(),
+      courses: this.courses().map((c) => ({ ...c, name: courseFilterLabel(c) })),
       classes: this.classes(),
       students: this.students(),
       teachers: this.activeTeachers(),
@@ -653,15 +653,11 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     ref?.onClose.subscribe((result?: AddMakeupResult) => {
       if (!result) return;
       const day = format(parseISO(result.date), 'M/d');
-      this.messageService.add(
-        result.linked
-          ? { severity: 'success', summary: '已加開補課', detail: `${day} 補這堂停課` }
-          : {
-              severity: 'warn',
-              summary: `已加開 ${day} 的課，但沒標成補課`,
-              detail: `到 ${day} 那堂的 ⋯ 選「指定為補課」補上。`,
-            },
-      );
+      this.messageService.add({
+        severity: 'success',
+        summary: '已加開補課',
+        detail: `${day} 補這堂停課`,
+      });
       this.showDay(parseISO(result.date));
     });
   }
@@ -955,6 +951,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         className: session.className,
         eventDate: session.sessionDate,
         timeRange: `${session.startTime}–${session.endTime}`,
+        canMakeUp: true,
       },
       styleClass: 'session-dialog',
       appendTo: this.overlayContainer ?? 'body',
@@ -1000,7 +997,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   private loadFilters(): void {
     this.refData.loadCampuses();
     this.refData.loadTeachers();
-    this.coursesService.list({ isActive: true, pageSize: 0 }).subscribe({
+    // 停用的課程也列：底下的班可能還在上，代課老師也要照科目篩（#3463）
+    this.coursesService.list({ pageSize: 0 }).subscribe({
       next: (res) => this.courses.set(res.data),
     });
     this.classesService.list({ isActive: true, pageSize: 0 }).subscribe({

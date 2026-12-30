@@ -8,6 +8,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { focusFirstError } from '@shared/utils/focus-first-error.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -30,6 +31,7 @@ import { CampusesService } from '@core/campuses.service';
 import { Staff } from '@core/staff.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { openClassEnd } from '../class-end-dialog/open-class-end';
 import { ConflictWarningDialogComponent } from './conflict-warning-dialog/conflict-warning-dialog.component';
 import {
   ScheduleSplitDialogComponent,
@@ -56,6 +58,16 @@ export interface ScheduleFormEntry {
   classroomId: string | null;
 }
 
+/** 上課時段那一區的 id */
+const SLOTS_ID = 'class-schedules';
+
+/** 擋住送出的問題。`bad`＝框紅的時段；`at`＝出問題的那一欄（欄位 id，時段是 `slot-<第幾筆>-<weekday|start|end>`） */
+interface FormIssue {
+  msg: string;
+  bad: number[];
+  at: string;
+}
+
 @Component({
   selector: 'app-class-form-dialog',
   standalone: true,
@@ -76,6 +88,7 @@ export class ClassFormDialogComponent {
   private readonly viewTransition = injectViewTransition();
   private readonly messageService = inject(MessageService);
   private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly ref = inject(DynamicDialogRef);
   private readonly dialogService = inject(DialogService);
   private readonly config = inject(DynamicDialogConfig);
@@ -240,13 +253,25 @@ export class ClassFormDialogComponent {
   protected readonly startDate = signal<string>(this.cls()?.startDate ?? '');
   protected readonly endDate = signal<string>(this.cls()?.endDate ?? '');
   private readonly today = inject(SystemClockService).todayTaipei();
+  /**
+   * 提前結束視窗已經處理到哪一天（伺服器上的結束日已是它）。再存其餘欄位時不再開；
+   * 存失敗後又把結束日改得更早，就比它早 → 再開一次（R6）
+   */
+  private endedThrough: string | null = null;
+
   /** 這班預定退班的人上到哪天（#3405）：改結束日期時才問 */
   private readonly scheduledDays = signal<readonly string[] | null>(null);
   protected readonly scheduledNotice = computed(() => {
-    const days = this.scheduledDays() ?? [];
-    if (days.length === 0 || this.endDate() === (this.cls()?.endDate ?? '')) return null;
+    // 預定上到新結束日之後的人，提前結束會把他截到結束日、預定一起關掉（#3459）：分開講
+    const end = this.endDate();
+    const all = this.scheduledDays() ?? [];
+    if (all.length === 0 || end === (this.cls()?.endDate ?? '')) return null;
+    const days = all.filter((d) => !end || d <= end);
+    const cut = all.length - days.length;
+    if (days.length === 0) return `這班有 ${cut} 位預定退班會改成上到新的結束日。`;
     const last = [...days].sort().at(-1)!;
-    return `這班有 ${days.length} 位預定退班（最晚上到 ${shortDate(last)}），日期不會跟著改。要改，到班級名單按「退班」。`;
+    const tail = cut > 0 ? `另有 ${cut} 位會改成上到新的結束日。` : '';
+    return `這班有 ${days.length} 位預定退班（最晚上到 ${shortDate(last)}），日期不會跟著改。要改，到班級名單按「退班」。${tail}`;
   });
   protected onEndDateChange(date: string): void {
     this.endDate.set(date);
@@ -262,11 +287,8 @@ export class ClassFormDialogComponent {
       error: () => this.scheduledDays.set(null),
     });
   }
-  /** 原開始日期在過去：允許保留但不能選更早；否則限今天（字串比較，`yyyy-MM-dd` 可直接比） */
-  protected readonly startDateMin = computed(() => {
-    const original = this.cls()?.startDate;
-    return this.isEditing() && original && original < this.today ? original : this.today;
-  });
+  /** 新增限今天起。編輯不限：上過課的班，開始日只能填在最早那次出席以前（#3529，後端擋） */
+  protected readonly startDateMin = computed(() => (this.isEditing() ? null : this.today));
   /** 編輯：max(今天, 開始日)；新增：只限不早於開始日 */
   protected readonly endDateMin = computed(() => {
     const start = this.startDate();
@@ -401,42 +423,56 @@ export class ClassFormDialogComponent {
    * A6 classDialog 的 check（courses.html）：每次輸入都重算，第一個問題寫在動作列左邊（`.fdlg__why`），
    * 送出鈕只標 aria-disabled、不鎖死。`bad` 是要框紅的時段（A6 `.slot.is-bad`）
    */
-  private readonly issue = computed((): { msg: string; bad: number[] } | null => {
+  private readonly issue = computed((): FormIssue | null => {
     const form = this.formData();
-    if (!form.name.trim()) return { msg: '還沒填：開課班名稱', bad: [] };
-    if (!(form.maxStudents > 0)) return { msg: '人數上限要大於 0', bad: [] };
+    if (!form.name.trim()) return { msg: '還沒填：開課班名稱', bad: [], at: 'class-name' };
+    if (!(form.maxStudents > 0)) return { msg: '人數上限要大於 0', bad: [], at: 'class-cap' };
     const entries = this.scheduleEntries();
     const bad = entries.findIndex(
       (e) => !e.weekday || !e.startTime || !e.endTime || e.endTime <= e.startTime,
     );
     if (bad >= 0) {
-      return { msg: `第 ${bad + 1} 筆時段的結束要晚於開始`, bad: [bad] };
+      const e = entries[bad];
+      const part = !e.weekday ? 'weekday' : !e.startTime ? 'start' : 'end';
+      return {
+        msg: `第 ${bad + 1} 筆時段的結束要晚於開始`,
+        bad: [bad],
+        at: `slot-${bad}-${part}`,
+      };
     }
     // 日期下限（#2110／#2115 二讀）：原本只有 `[min]` 提示、手打或貼上的值擋不住。沒改的原值不擋（歷史班照樣能編輯）
     const start = this.startDate();
-    if (start && start !== (this.cls()?.startDate ?? '') && start < this.startDateMin()) {
-      return { msg: `開始日期不能早於 ${this.startDateMin()}`, bad: [] };
+    const startMin = this.startDateMin();
+    if (start && startMin && start < startMin) {
+      return { msg: `開始日期不能早於 ${startMin}`, bad: [], at: 'class-start' };
     }
     const end = this.endDate();
-    if (end && end !== (this.cls()?.endDate ?? '') && end < this.endDateMin()) {
-      return {
-        msg:
-          start && end < start
-            ? '結束日期不能早於開始日期'
-            : `結束日期不能早於 ${this.endDateMin()}`,
-        bad: [],
-      };
+    const endChanged = end !== (this.cls()?.endDate ?? '');
+    if (end && end < start && (endChanged || start !== (this.cls()?.startDate ?? ''))) {
+      return { msg: '結束日期不能早於開始日期', bad: [], at: 'class-end' };
+    }
+    if (end && endChanged && end < this.endDateMin()) {
+      return { msg: `結束日期不能早於 ${this.endDateMin()}`, bad: [], at: 'class-end' };
     }
     const overlap = this.findLocalScheduleOverlap(this.entriesWithRange());
     if (overlap) {
+      const bad = [overlap.firstEntryNo - 1, overlap.secondEntryNo - 1];
+      // 已存的時段唯讀，游標放不進去：找第一筆可以改的，都是已存的就捲到時段區
+      const editable = bad.find((n) => !entries[n].id);
       return {
         msg: `時段重疊：第 ${overlap.firstEntryNo} 筆與第 ${overlap.secondEntryNo} 筆在${this.getWeekdayLabel(overlap.weekday)}重疊`,
-        bad: [overlap.firstEntryNo - 1, overlap.secondEntryNo - 1],
+        bad,
+        at: editable === undefined ? SLOTS_ID : `slot-${editable}-start`,
       };
     }
     return null;
   });
   protected readonly formValidationMessage = computed(() => this.issue()?.msg ?? null);
+  /** 按送出被擋的那一欄。改好就不標，下一個問題要再按送出才標——不在使用者還在填的時候標紅 */
+  private readonly blockedAt = signal<string | null>(null);
+  protected readonly badField = computed(() =>
+    this.blockedAt() === this.issue()?.at ? this.blockedAt() : null,
+  );
   protected isBadSlot(index: number): boolean {
     return this.issue()?.bad.includes(index) ?? false;
   }
@@ -474,9 +510,7 @@ export class ClassFormDialogComponent {
     if (this.scheduleEntries().length === 0) this.addScheduleEntry();
     afterNextRender(
       () =>
-        document
-          .getElementById('class-schedules')
-          ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+        document.getElementById(SLOTS_ID)?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
       { injector: this.injector },
     );
   }
@@ -560,7 +594,14 @@ export class ClassFormDialogComponent {
   }
 
   protected save(): void {
-    if (this.issue() || this.loading()) return;
+    if (this.loading()) return;
+    const issue = this.issue();
+    if (issue) {
+      this.deleteBlocked.set(false);
+      this.blockedAt.set(issue.at);
+      focusFirstError(this.host.nativeElement, issue.at === SLOTS_ID ? `#${SLOTS_ID}` : undefined);
+      return;
+    }
     this.submitError.set(null);
     // K4：上次撞課檢查讀不到，這次是「直接儲存」
     if (this.conflictCheckFailed()) {
@@ -636,6 +677,31 @@ export class ClassFormDialogComponent {
   }
 
   private doSave(): void {
+    // 結束日改早（或原本沒設、現在設了）：先走提前結束視窗，一次取消之後的課、結束報名（R29，#3365）。
+    // 視窗取消＝什麼都不存；處理完再存其餘欄位（結束日已經是新值，照送不會再動）
+    const current = this.endedThrough ?? this.cls()?.endDate ?? null;
+    const next = this.endDate() || null;
+    if (this.isEditing() && next && (current === null || next < current)) {
+      this.loading.set(true);
+      openClassEnd(
+        { dialogService: this.dialogService, classesService: this.classesService },
+        this.cls()!.id,
+        { endDate: next },
+      ).subscribe({
+        next: (ended) => {
+          this.loading.set(false);
+          if (!ended) return;
+          this.endedThrough = next;
+          this.doSave();
+        },
+        error: (err) => {
+          this.loading.set(false);
+          this.submitError.set(err.error?.error || '讀不到要處理的課與報名，請稍後再試');
+        },
+      });
+      return;
+    }
+
     this.loading.set(true);
     const form = this.formData();
 
@@ -646,7 +712,8 @@ export class ClassFormDialogComponent {
         nextClassId: form.nextClassId,
         gradeLevels: this.customGrades() ? this.gradeLevels() : [],
         startDate: this.startDate() || null,
-        endDate: this.endDate() || null,
+        // 沒改（或提前結束已經處理到這天）就不送：別人剛改過時不會蓋回去（#3522）
+        ...(next !== current ? { endDate: next } : {}),
         isRecommended: this.isRecommended(),
         isPublicEnrollment: this.isPublicEnrollment(),
         isTrialOpen: this.isTrialOpen(),

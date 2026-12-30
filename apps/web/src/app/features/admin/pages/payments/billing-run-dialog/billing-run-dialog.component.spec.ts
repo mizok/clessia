@@ -1,8 +1,9 @@
 import { signal } from '@angular/core';
+import type { Injector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
@@ -40,7 +41,10 @@ const preview = (over: Partial<BillingRunPreview> = {}): BillingRunPreview => ({
   alreadyBilledStudents: 0,
   invoicesAlreadyOpened: 0,
   endingClasses: [],
+  unscheduledClasses: [],
+  periodMoves: [],
   skipped: [],
+  invoices: over.students ?? 0,
   ...over,
 });
 const result: BillingRunResult = {
@@ -112,6 +116,7 @@ describe('BillingRunDialogComponent', () => {
   let el: HTMLElement;
   let fixture: {
     nativeElement: HTMLElement;
+    debugElement: { injector: Injector };
     detectChanges: () => void;
     whenStable: () => Promise<unknown>;
   };
@@ -472,6 +477,149 @@ describe('BillingRunDialogComponent', () => {
   it('沒有當中結束的班：不出現那行提醒', async () => {
     await create({ '2026-11': preview({ students: 3, tuitionEnrollments: 3 }) });
     expect(el.querySelector('[data-testid="run-ending"]')).toBeNull();
+  });
+
+  // #3501（討論席 12-27）：開帳前就看得到哪一班的堂數是照固定課表數的，行政才來得及先排課
+  it('有還沒排的課：一班一行寫幾堂、其中幾堂照固定課表數、幾位，照樣可以開；沒有就不出現', async () => {
+    const cls = {
+      classId: 'k1',
+      className: '國三班',
+      sessions: 12,
+      unscheduled: 8,
+      enrollments: 2,
+    };
+    await create(
+      { 'p-1': preview({ students: 2, tuitionEnrollments: 2, unscheduledClasses: [cls] }) },
+      { mode: 'period', periodId: 'p-1' },
+      result,
+      [period('p-1', '秋季班', '2026-09-07', '2026-11-29')],
+    );
+    const note = text('[data-testid="run-unscheduled"]');
+    expect(note).toContain('國三班 這期 12 堂，其中 8 堂還沒排，照固定課表數（2 位不是整期在讀）');
+    expect(note).toContain('要照實際堂數算的，先排好課再開');
+    expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
+  });
+
+  it('月繳有還沒排的課：寫月份；沒有的不出現那一塊', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        unscheduledClasses: [
+          { classId: 'k1', className: '數學班', sessions: 4, unscheduled: 2, enrollments: 1 },
+        ],
+      }),
+    });
+    expect(text('[data-testid="run-unscheduled"]')).toContain(
+      '數學班 11 月 4 堂，其中 2 堂還沒排，照固定課表數（1 位不是整個月在讀）',
+    );
+  });
+
+  it('班延期、學費還沒改期的（#3529）：一班一行寫這次先不開，旁邊可以處理', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        periodMoves: [
+          {
+            classId: 'k1',
+            className: '數學班',
+            opensOn: '2026-11-05',
+            enrollments: 2,
+            billingChanged: 0,
+            leaving: 0,
+          },
+        ],
+      }),
+    });
+    const note = text('[data-testid="run-period-moves"]');
+    expect(note).toContain('數學班 改到 11/5 開課，2 位的學費先前開過了，還掛在舊的那期');
+    expect(note).toContain('處理學費改期');
+
+    // 改完要重讀預覽，不然還寫著先不開；沒改就關掉的不重讀
+    const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+    const handle = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[data-testid="run-period-moves"] button')!
+        .click();
+    const before = previewFn.mock.calls.length;
+    open.mockReturnValueOnce({ onClose: of(false) } as never);
+    handle();
+    expect(previewFn).toHaveBeenCalledTimes(before);
+    open.mockReturnValueOnce({ onClose: of(true) } as never);
+    handle();
+    expect(open.mock.lastCall![1]).toMatchObject({ data: { classId: 'k1' } });
+    expect(previewFn).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it('改過計費方式的寫要先處理、有鈕；開課前就離開的只寫這次不開、沒有鈕（#3529）', async () => {
+    const cls = { classId: 'k1', className: '數學班', opensOn: '2026-11-05', enrollments: 0 };
+    const show = async (billingChanged: number, leaving: number) => {
+      TestBed.resetTestingModule();
+      await create({
+        '2026-11': preview({ students: 1, periodMoves: [{ ...cls, billingChanged, leaving }] }),
+      });
+      const box = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="run-period-moves"]',
+      )!;
+      return {
+        lines: [...box.querySelectorAll('p')].map((p) => p.textContent!.trim()),
+        button: box.querySelector('button') !== null,
+      };
+    };
+    const changed = '數學班 有 1 位改過計費方式，舊的那期學費要先處理。處理好之前先不開新的學費';
+    const leaves = '數學班 有 2 位開課前就會離開，這次不開學費';
+    expect(await show(1, 2)).toEqual({ lines: [changed, leaves], button: true });
+    expect(await show(0, 2)).toEqual({ lines: [leaves], button: false });
+  });
+
+  it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {
+    await create(
+      {
+        'p-1': preview({
+          students: 2,
+          tuitionEnrollments: 2,
+          unscheduledClasses: [
+            {
+              classId: 'k1',
+              className: '國三班',
+              sessions: null,
+              unscheduled: null,
+              enrollments: 2,
+            },
+          ],
+        }),
+      },
+      { mode: 'period', periodId: 'p-1' },
+      result,
+      [period('p-1', '秋季班', '2026-09-07', '2026-11-29')],
+    );
+    const note = text('[data-testid="run-unscheduled"]');
+    expect(note).toContain('國三班 後面的課還沒排，照天數算（2 位不是整期在讀）');
+    expect(note).toContain('要照實際堂數算的，先排好課再開');
+    expect(note).not.toContain('null');
+    expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
+  });
+
+  it('這期一堂都沒有的班：寫這段期間還沒排課，照天數算', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        unscheduledClasses: [
+          { classId: 'k1', className: '數學班', sessions: 0, unscheduled: null, enrollments: 1 },
+        ],
+      }),
+    });
+    expect(text('[data-testid="run-unscheduled"]')).toContain(
+      '數學班 這段期間還沒排課，照天數算（1 位不是整個月在讀）',
+    );
+    expect(runButton()?.textContent?.trim()).toBe('開 1 張帳單');
+  });
+
+  it('課都排好了：不出現還沒排的提醒', async () => {
+    await create({ '2026-11': preview({ students: 3, tuitionEnrollments: 3 }) });
+    expect(el.querySelector('[data-testid="run-unscheduled"]')).toBeNull();
   });
 
   it('預覽寫張數、學費、餐費、已開過、略過的人', async () => {

@@ -13,11 +13,15 @@
       (ngModelChange)="updateForm('name', $event)"
       placeholder="請輸入學生姓名"
       [disabled]="loading()"
+      [attr.aria-invalid]="!!errors()['name'] || null"
+      [attr.aria-describedby]="errors()['name'] ? 'student-form-dialog-1-error' : null"
       [class.p-invalid]="!!errors()['name']"
-      class="w-full"
+      class="h-11 w-full"
     />
     @if (errors()['name']; as msg) {
-      <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
+      <span id="student-form-dialog-1-error" class="mt-1 block text-xs text-error-600">{{
+        msg
+      }}</span>
     }
   </div>
 
@@ -36,6 +40,7 @@
         [disabled]="loading()"
         [fluid]="true"
         [appendTo]="'body'"
+        inputStyleClass="h-11"
       >
         <ng-template pTemplate="item" let-parent>
           <div class="flex flex-col gap-1">
@@ -62,11 +67,14 @@
         optionValue="value"
         placeholder="選擇年級"
         [disabled]="loading()"
+        [pt]="gradePt()"
         [class.p-invalid]="!!errors()['grade']"
-        styleClass="w-full"
+        styleClass="h-11 w-full"
       />
       @if (errors()['grade']; as msg) {
-        <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
+        <span id="student-form-dialog-3-error" class="mt-1 block text-xs text-error-600">{{
+          msg
+        }}</span>
       }
     </div>
     <div class="form-dialog__field">
@@ -86,9 +94,10 @@
           [showClear]="true"
           placeholder="選擇或搜尋學校"
           [disabled]="loading()"
+          [pt]="schoolPt()"
           [class.p-invalid]="!!errors()['schoolId']"
           [appendTo]="'body'"
-          styleClass="w-full"
+          styleClass="h-11 w-full"
         />
         <p-button
           icon="pi pi-plus"
@@ -101,16 +110,19 @@
         />
       </div>
       @if (errors()['schoolId']; as msg) {
-        <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
+        <span id="student-form-dialog-4-error" class="mt-1 block text-xs text-error-600">{{
+          msg
+        }}</span>
       }
       @if (creatingSchool()) {
-        <div class="mt-2 flex items-center gap-2">
+        <!-- 輸入框自成一行，〔建立〕〔取消〕排下一行；同一行會被擠成直排（#3595） -->
+        <div class="mt-2 flex items-center gap-2 flex-wrap">
           <input
             pInputText
             [ngModel]="newSchoolName()"
             (ngModelChange)="newSchoolName.set($event)"
             placeholder="輸入新學校全名"
-            class="w-full"
+            class="h-11 w-full"
           />
           <p-button
             label="建立"
@@ -143,6 +155,7 @@
         [showIcon]="true"
         [disabled]="loading()"
         styleClass="w-full"
+        inputStyleClass="h-11"
       />
     </div>
     <div class="form-dialog__field">
@@ -157,7 +170,7 @@
         placeholder="選擇性別"
         [showClear]="true"
         [disabled]="loading()"
-        styleClass="w-full"
+        styleClass="h-11 w-full"
       />
     </div>
   </div>
@@ -174,7 +187,7 @@
         (ngModelChange)="updateForm('phone', $event)"
         placeholder="0912-345-678"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
     <div class="form-dialog__field">
@@ -187,7 +200,7 @@
         (ngModelChange)="updateForm('email', $event)"
         placeholder="student@example.com"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
   </div>
@@ -203,7 +216,7 @@
       (ngModelChange)="updateForm('address', $event)"
       placeholder="完整居住地址"
       [disabled]="loading()"
-      class="w-full"
+      class="h-11 w-full"
     />
   </div>
 
@@ -219,7 +232,7 @@
         (ngModelChange)="updateForm('emergencyContactName', $event)"
         placeholder="緊急聯絡人"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
     <div class="form-dialog__field">
@@ -232,7 +245,7 @@
         (ngModelChange)="updateForm('emergencyContactPhone', $event)"
         placeholder="緊急聯絡電話"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
   </div>

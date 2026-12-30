@@ -56,6 +56,8 @@ export function restBackedLeavePool(client: SupabaseLike): RestBackedLeavePool {
     }
     // ponytail: 列表蓋到的堂（LV2）的候選翻成 REST 不划算，替身回空；真查詢由 leaves-covered-sessions-lv2.contract 守
     if (sql.includes('with page as (')) return { rows: [] };
+    // 改假單蓋到已經上過的補課（#3471）：替身裡沒有補課；真查詢由 makeup-roster-3471.contract 守
+    if (sql.includes('any(s.attendee_ids)')) return { rows: [] };
     if (sql.includes('insert into public.leave_requests')) {
       const [orgId, studentId, startDate, endDate, startTime, endTime, reason, userId, role] =
         params;

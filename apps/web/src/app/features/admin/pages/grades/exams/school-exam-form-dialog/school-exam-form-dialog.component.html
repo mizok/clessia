@@ -55,7 +55,7 @@
           [filter]="true"
           filterBy="name,shortName"
           [appendTo]="'body'"
-          class="w-full"
+          class="h-11 w-full"
         />
       </div>
 
@@ -72,6 +72,7 @@
           [showButtons]="true"
           [useGrouping]="false"
           styleClass="w-full"
+          inputStyleClass="h-11"
         />
         <span class="mt-1 block text-xs text-zinc-500">以民國年表示，例如 114</span>
       </div>
@@ -88,7 +89,7 @@
           optionLabel="label"
           optionValue="value"
           [appendTo]="'body'"
-          class="w-full"
+          class="h-11 w-full"
         />
       </div>
 
@@ -104,7 +105,7 @@
           optionLabel="label"
           optionValue="value"
           [appendTo]="'body'"
-          class="w-full"
+          class="h-11 w-full"
         />
       </div>
 
@@ -119,7 +120,7 @@
             optionValue="value"
             placeholder="選擇科目（預設全科）"
             [appendTo]="'body'"
-            class="w-full"
+            class="h-11 w-full"
           />
         </div>
       }
@@ -133,7 +134,7 @@
           type="text"
           formControlName="name"
           [placeholder]="namePlaceholder()"
-          class="w-full"
+          class="h-11 w-full"
         />
         @if (showNameRequiredError()) {
           <span class="mt-1 block text-xs text-error-600">「其他」類型需填寫考試名稱</span>
@@ -151,6 +152,7 @@
           [appendTo]="'body'"
           [showIcon]="true"
           styleClass="w-full"
+          inputStyleClass="h-11"
         />
         <span class="mt-1 block text-xs text-zinc-500">若日期尚未確定可稍後再補</span>
       </div>

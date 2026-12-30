@@ -15,7 +15,6 @@ import {
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
 import { forkJoin, of, switchMap, catchError } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
@@ -25,20 +24,19 @@ import {
   dueSourceValue,
   prorationSourceValue,
 } from '@shared/components/setting-source/setting-source.component';
-import {
-  BillingPeriodsService,
-  PERIODS_TAB_URL,
-  type BillingPeriod,
-} from '@core/billing-periods.service';
+import { PERIODS_TAB_URL } from '@core/billing-periods.service';
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 import {
-  coveringPeriod,
+  NO_PREVIEW,
   feeTemplateOptions,
+  firstInvoiceDetail,
+  firstInvoicePreview,
   lastUsedTemplate,
+  type FirstInvoicePreview,
 } from '../../enrollments/fee-template-options.util';
 import {
   EnrollmentsService,
-  type ProrationPreview,
+  type ProrationPreviewInput,
   type ScheduleConflictWarning,
 } from '@core/enrollments.service';
 import {
@@ -58,6 +56,7 @@ import {
   DialogStepsComponent,
   dialogStepsActive,
 } from '@shared/components/dialog-steps/dialog-steps.component';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { afterClassEnd } from '@shared/utils/schedule-effective.util';
 
 const MODES: BillingMode[] = ['monthly', 'period', 'session_pack'];
@@ -67,7 +66,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   CLASS_FULL: '這班已額滿；要多收請先調高班級人數上限',
   NOT_APPROVABLE: '這筆申請已經不是待審核（可能已被處理），請重新整理',
   ALREADY_ENROLLED: '孩子已經在這班了',
-  NO_BILLING_PERIOD: '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
   INVALID_FEE_TEMPLATE: '這張價目表已停用或計費模式不符，請重新選',
   ZERO_AMOUNT_NOTE_REQUIRED: '0 元要寫原因（為什麼不收）',
   DUE_BEFORE_ISSUE: '繳費期限不能早於今天',
@@ -87,7 +85,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   imports: [
     FormsModule,
     InputTextModule,
-    SelectModule,
+    SelectFieldComponent,
     DialogFrameComponent,
     DialogStepsComponent,
     SettingSourceComponent,
@@ -102,7 +100,7 @@ const ERROR_MESSAGES: Record<string, string> = {
         <form
           ngNoForm
           id="approve-form"
-          class="flex flex-col gap-4 py-2"
+          class="flex min-w-0 flex-col gap-4 py-2"
           (submit)="$event.preventDefault(); onSubmit()"
           aria-label="核准報名"
         >
@@ -141,21 +139,24 @@ const ERROR_MESSAGES: Record<string, string> = {
             </fieldset>
 
             <div class="flex min-w-0 flex-col gap-1">
-              <label class="text-md font-semibold text-zinc-700" for="approve-template"
-                >價目表 <span class="text-error-700" aria-hidden="true">*</span></label
-              >
-              <p-select
-                inputId="approve-template"
-                [options]="templateOptions()"
-                optionLabel="label"
-                optionValue="value"
-                [ngModel]="templateId()"
-                (ngModelChange)="templateId.set($event)"
+              <!-- 不直接用 p-select：掛在原生 dialog 上會開到畫面外（#3533，見 select-field 的 alignInContainer） -->
+              <app-select-field
+                label="價目表"
+                labelSize="md"
                 [placeholder]="mode() ? '選價目表' : '先選計費模式'"
-                [emptyMessage]="'沒有啟用中的' + (mode() ? modeLabels[mode()!] : '') + '價目表'"
-                styleClass="w-full"
+                [required]="true"
+                [options]="templateOptions()"
+                [value]="templateId()"
+                (valueChange)="templateId.set($event)"
                 [appendTo]="appendTo()"
               />
+              @if (mode(); as m) {
+                @if (templateOptions().length === 0) {
+                  <p class="m-0 text-sm text-zinc-600" data-testid="no-templates">
+                    沒有啟用中的{{ modeLabels[m] }}價目表
+                  </p>
+                }
+              }
             </div>
 
             <div class="grid grid-cols-1 gap-x-3 gap-y-4 wide:grid-cols-2">
@@ -246,10 +247,10 @@ const ERROR_MESSAGES: Record<string, string> = {
               }
             </div>
 
-            @if (noPeriod()) {
+            @if (cannotBill(); as text) {
               <p class="m-0 text-md text-error-700" role="alert" data-testid="no-period">
-                這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立
-                @if (canSetPrice) {
+                {{ text }}
+                @if (canSetPrice && result().noPeriod) {
                   <a
                     class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
                     [href]="periodsTabUrl"
@@ -284,8 +285,8 @@ const ERROR_MESSAGES: Record<string, string> = {
                 @if (suggested() !== null) {
                   <p class="m-0 text-sm text-zinc-600" data-testid="suggested">
                     試算 {{ suggested() }} 元
-                    @if (preview()?.note; as note) {
-                      · {{ note }}
+                    @if (detail(); as text) {
+                      · {{ text }}
                     }
                   </p>
                 }
@@ -402,7 +403,7 @@ const ERROR_MESSAGES: Record<string, string> = {
             type="submit"
             form="approve-form"
             class="hidden h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:inline-flex"
-            [attr.aria-disabled]="!!stepHint() || noPeriod() || loading()"
+            [attr.aria-disabled]="!!stepHint() || !!cannotBill() || loading()"
             data-testid="next"
           >
             下一步
@@ -438,7 +439,6 @@ const ERROR_MESSAGES: Record<string, string> = {
 export class ApproveRequestDialogComponent implements OnInit {
   private readonly parentRequests = inject(ParentRequestsService);
   private readonly feeTemplates = inject(FeeTemplatesService);
-  private readonly billingPeriods = inject(BillingPeriodsService);
   private readonly billingCalendars = inject(BillingCalendarsService);
   private readonly enrollments = inject(EnrollmentsService);
   private readonly clock = inject(SystemClockService);
@@ -466,7 +466,6 @@ export class ApproveRequestDialogComponent implements OnInit {
 
   protected readonly loading = signal(true);
   protected readonly templates = signal<FeeTemplate[]>([]);
-  protected readonly periods = signal<BillingPeriod[]>([]);
   private readonly calendars = signal<BillingCalendar[]>([]);
   /** 這位學生上次用的方案（還在用的），預選用 */
   private readonly lastTemplate = signal<FeeTemplate | null>(null);
@@ -509,26 +508,13 @@ export class ApproveRequestDialogComponent implements OnInit {
     return parentMode && this.mode() && parentMode !== this.mode() ? parentMode : null;
   });
 
-  /** 期繳的首期 = 方案期制裡涵蓋生效起的那期（同 API `enrollment-first-invoice`） */
-  private readonly coveringPeriod = computed(() =>
-    coveringPeriod(
-      this.periods(),
-      this.templates().find((t) => t.id === this.templateId()),
-      this.effectiveFrom(),
-    ),
-  );
-
-  /** 選了期繳方案、有生效起，方案的期制裡卻沒有涵蓋那天的期 */
-  protected readonly noPeriod = computed(
-    () =>
-      this.mode() === 'period' &&
-      !!this.templateId() &&
-      !!this.effectiveFrom() &&
-      !this.coveringPeriod(),
-  );
-
-  /** 伺服器試算（月繳、期繳）；參數不齊或堂數制回 null */
-  protected readonly preview = signal<ProrationPreview | null>(null);
+  /** 伺服器試算（月繳、期繳）；參數不齊或堂數制是空的 */
+  protected readonly result = signal<FirstInvoicePreview>(NO_PREVIEW);
+  /** 算在哪一期、哪天開課、怎麼折算 */
+  protected readonly detail = computed(() => {
+    const p = this.result().preview;
+    return p && firstInvoiceDetail(p);
+  });
   private readonly orgSettings = inject(OrgSettingsService);
   /** 折算試算旁的「依設定：按堂數折算」（#2991 第 12 列）；沒有折算（整期、堂數制、0 元）時 null */
   /** 繳費期限留白時的「依設定：開立日起 N 天」（#2991 第 10 列，計畫席 12-11 併入本單） */
@@ -536,27 +522,25 @@ export class ApproveRequestDialogComponent implements OnInit {
     dueSourceValue(this.orgSettings.settings()?.invoiceDueDays),
   );
   protected readonly prorationSource = computed(() =>
-    this.preview()?.note ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis) : null,
+    this.result().preview?.note
+      ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis)
+      : null,
   );
-  private readonly previewParams = computed(() => {
-    const mode = this.mode();
+  private readonly previewParams = computed((): ProrationPreviewInput | null => {
+    const billingMode = this.mode();
     const feeTemplateId = this.templateId();
     const effectiveFrom = this.effectiveFrom();
-    if (!feeTemplateId || !effectiveFrom) return null;
+    if (!billingMode || billingMode === 'session_pack') return null;
+    const { classId } = this.request();
+    if (!feeTemplateId || !effectiveFrom || !classId) return null;
     const agreed = this.agreedAmount();
-    const classId = this.request().classId;
-    const amountPart = {
-      ...(agreed !== null ? { agreedAmount: agreed } : { feeTemplateId }),
-      ...(classId ? { classId } : {}),
+    return {
+      billingMode,
+      feeTemplateId,
+      effectiveFrom,
+      classId,
+      ...(agreed !== null ? { agreedAmount: agreed } : {}),
     };
-    if (mode === 'monthly') {
-      return { periodMonth: effectiveFrom.slice(0, 7), effectiveFrom, ...amountPart };
-    }
-    const period = this.coveringPeriod();
-    if (mode === 'period' && period) {
-      return { billingPeriodId: period.id, effectiveFrom, ...amountPart };
-    }
-    return null;
   });
 
   protected readonly suggested = computed<number | null>(() => {
@@ -564,7 +548,7 @@ export class ApproveRequestDialogComponent implements OnInit {
       const template = this.templates().find((t) => t.id === this.templateId());
       return this.agreedAmount() ?? template?.amount ?? null;
     }
-    return this.preview()?.amount ?? null;
+    return this.result().preview?.amount ?? null;
   });
 
   protected readonly finalAmount = computed(() => this.amountInput() ?? this.suggested());
@@ -601,8 +585,11 @@ export class ApproveRequestDialogComponent implements OnInit {
     return this.fromError() ? '生效起不能晚於班級結束日' : '';
   });
 
+  /** 開不出第一張：要的那期還沒建，或日期裡沒有課（伺服器那句） */
+  protected readonly cannotBill = computed(() => this.result().noPeriod ?? this.result().noLessons);
+
   protected readonly canSubmit = computed(
-    () => !this.loading() && !this.missingHint() && !this.noPeriod(),
+    () => !this.loading() && !this.missingHint() && !this.cannotBill(),
   );
 
   constructor() {
@@ -611,12 +598,10 @@ export class ApproveRequestDialogComponent implements OnInit {
     toObservable(this.previewParams)
       .pipe(
         switchMap((params) =>
-          params
-            ? this.enrollments.prorationPreview(params).pipe(catchError(() => of(null)))
-            : of(null),
+          params ? firstInvoicePreview(this.enrollments.prorationPreview(params)) : of(NO_PREVIEW),
         ),
       )
-      .subscribe((p) => this.preview.set(p));
+      .subscribe((r) => this.result.set(r));
 
     // 撞課清單只對「當時送出的那組值」成立：任何欄位一改就收掉，主按鈕回到「核准」，
     // 免得「仍要核准」帶 skipConflictCheck 送出沒檢查過的新日期（審核席 #1775）
@@ -644,16 +629,14 @@ export class ApproveRequestDialogComponent implements OnInit {
     this.effectiveFrom.set(r.preferredStartDate ?? this.today());
     forkJoin([
       this.feeTemplates.list({ isActive: true }),
-      this.billingPeriods.list(),
       this.billingCalendars.list(),
       // 學生上次的方案（預選）；讀不到不擋核准
       this.enrollments
         .list({ studentId: r.student.id, pageSize: 20 })
         .pipe(catchError(() => of({ data: [] }))),
     ]).subscribe({
-      next: ([templates, periods, calendars, history]) => {
+      next: ([templates, calendars, history]) => {
         this.templates.set(templates.data);
-        this.periods.set(periods.data);
         this.calendars.set(calendars.data);
         this.lastTemplate.set(lastUsedTemplate(history.data, templates.data));
         // 預設：家長選的 → 上次的方案的模式 → 班級預設範本的模式 → 不預選
@@ -692,7 +675,7 @@ export class ApproveRequestDialogComponent implements OnInit {
   }
 
   protected next(): void {
-    if (this.loading() || this.stepHint() || this.noPeriod()) return;
+    if (this.loading() || this.stepHint() || this.cannotBill()) return;
     this.step.set(2);
     afterNextRender(() => document.getElementById('approve-amount')?.focus(), {
       injector: this.injector,
@@ -754,6 +737,8 @@ export class ApproveRequestDialogComponent implements OnInit {
           // 結束日（#3367、#3392）、停用（#3487）擋下的照伺服器那句說
           (code === 'CLASS_ENDED' ||
           code === 'CLASS_INACTIVE' ||
+          code === 'NO_BILLING_PERIOD' ||
+          code === 'NO_LESSONS_LEFT' ||
           code === 'ENROLLMENT_AFTER_CLASS_END'
             ? err.error?.error
             : code && ERROR_MESSAGES[code]) ??

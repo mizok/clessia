@@ -7,7 +7,6 @@ import { vi } from 'vitest';
 import { MessageService } from 'primeng/api';
 
 import { AuthService } from '@core/auth.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService } from '@core/enrollments.service';
@@ -43,11 +42,21 @@ const CALENDARS = [
   { id: 'cal-term', name: '國中部學期制', isActive: true },
   { id: 'cal-exam', name: '會考衝刺制', isActive: true },
 ];
-const PERIODS = [
-  { id: 'bp-1', calendarId: 'cal-term', startDate: '2027-02-01', endDate: '2027-06-30' },
-  // 別的期制、日期涵蓋 8 月：學期制方案不能用它當首期
-  { id: 'bp-x', calendarId: 'cal-exam', startDate: '2027-07-01', endDate: '2027-09-30' },
-];
+/** 後端的樣子：學期制只建到 6/30、衝刺制 7/1 才開始；沒有包含那天的期 → 409 帶句子 */
+const NO_PERIOD = '「國中部學期制」還沒有包含 8/1 的收費期間。請先建立，再報名';
+const serverPreview = (input: { feeTemplateId: string; effectiveFrom: string }) => {
+  const summer = input.effectiveFrom >= '2027-07-01';
+  if (input.feeTemplateId === (summer ? 'ft-p' : 'ft-x')) {
+    return throwError(() => ({ error: { code: 'NO_BILLING_PERIOD', error: NO_PERIOD } }));
+  }
+  return of({
+    fullAmount: 3100,
+    amount: 1700,
+    note: '依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700' as string | null,
+    periodLabel: '3 月',
+    opensOn: null as string | null,
+  });
+};
 
 /** 預設沒有財務權限（櫃台：照方案價開單）；議價／免費的測試帶 manage_finance */
 function setup(
@@ -60,13 +69,7 @@ function setup(
       invoice: { id: 'inv-1', invoiceNo: 'INV-1', amount: 1700, dueDate: '2027-03-29' },
     }),
   );
-  const prorationPreview = vi.fn((_input: unknown) =>
-    of({
-      fullAmount: 3100,
-      amount: 1700,
-      note: '依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700',
-    }),
-  );
+  const prorationPreview = vi.fn(serverPreview);
   const add = vi.fn();
   const proto = HTMLDialogElement.prototype as any;
   proto.showModal = function (this: HTMLDialogElement) {
@@ -95,7 +98,6 @@ function setup(
           get: (id: string) => of({ data: { id, gradeLevels: CLASS_GRADES[id] ?? [] } }),
         },
       },
-      { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       {
         provide: AuthService,
@@ -290,7 +292,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     expect([picked.cmp.mode(), picked.cmp.feeTemplateId()]).toEqual(['monthly', 'ft-m']);
   });
 
-  // #2924 A14：上次方案只在合得上時預選 —— 年級有交集、期繳方案的期制涵蓋生效起
+  // #2924 A14：上次方案只在合得上時預選 —— 年級有交集、期繳的那一期已經建好
   describe('預選上次方案只拿合得上的（#2924 A14）', () => {
     it('上次那班是國一、這次報國二：跳過那筆，往前找國二的', () => {
       const { cmp } = setup(
@@ -314,11 +316,22 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       expect(hint()).toContain('費用方案');
     });
 
-    it('期繳方案的期制沒有涵蓋生效起的期（寒假過了）：不預選', () => {
-      const { cmp } = setup([], [{ feeTemplateId: 'ft-x' }]);
+    it('期繳要的那期沒建（寒假過了）：跳過，往前找；問的是這次的班與生效起', () => {
+      const { cmp, prorationPreview } = setup([], [{ feeTemplateId: 'ft-x' }]);
       cmp.onStudent(STUDENT);
       cmp.onClass('class-1');
       expect(cmp.feeTemplateId()).toBeNull();
+      expect(prorationPreview).toHaveBeenCalledWith({
+        billingMode: 'period',
+        feeTemplateId: 'ft-x',
+        effectiveFrom: '2027-03-15',
+        classId: 'class-1',
+      });
+      TestBed.resetTestingModule();
+      const both = setup([], [{ feeTemplateId: 'ft-x' }, { feeTemplateId: 'ft-m' }]);
+      both.cmp.onStudent(STUDENT);
+      both.cmp.onClass('class-1');
+      expect(both.cmp.feeTemplateId()).toBe('ft-m');
     });
 
     it('預選後換到年級合不上的班：清掉預選；自己挑的方案換班不動', () => {
@@ -442,7 +455,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(prorationPreview).toHaveBeenLastCalledWith({
-        periodMonth: '2027-03',
+        billingMode: 'monthly',
         effectiveFrom: '2027-03-15',
         effectiveTo: '2027-06-30',
         // 按堂折算（#2961）照這班的課表試算
@@ -450,9 +463,51 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         feeTemplateId: 'ft-m',
       });
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
-        '第一張帳單 NT$1,700（依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700）',
+        '第一張帳單 NT$1,700（3 月，依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700）',
       );
     });
+
+    it.each([
+      ['EFFECTIVE_TO_TOO_EARLY', '生效迄 3/20 早於開課日 4/10，這段期間沒有課，請改生效迄'],
+      ['NO_LESSONS_LEFT', '生效迄 3/20 以前沒有課，請改生效迄'],
+    ])(
+      '日期裡沒有課（#3531）%s：照伺服器那句寫在底部、不送、不給開期連結；改了日期就好',
+      async (code, error) => {
+        const { cmp, create, fill, fixture, el, hint, prorationPreview } = setup([
+          'manage_finance',
+        ]);
+        prorationPreview.mockReturnValue(
+          throwError(() => ({
+            status: 400,
+            error: { code, error },
+          })) as never,
+        );
+        fill();
+        cmp.to.set('2027-03-20');
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(hint()).toBe(error);
+        expect(el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
+        cmp.save();
+        expect(create).not.toHaveBeenCalled();
+
+        prorationPreview.mockReturnValue(
+          of({
+            fullAmount: 3100,
+            amount: 3100,
+            note: null,
+            periodLabel: '4 月',
+            opensOn: null,
+          }) as never,
+        );
+        cmp.to.set('2027-04-30');
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(hint()).toBe('');
+      },
+    );
 
     it('有沒有財務權限都印同一條算式（易用性第 2 線：算式是實況，不分權限改寫）', async () => {
       const { fill, fixture, el } = setup(['manage_finance']);
@@ -461,7 +516,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
-        '第一張帳單 NT$1,700（依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700）',
+        '第一張帳單 NT$1,700（3 月，依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700）',
       );
     });
 
@@ -527,28 +582,45 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       );
     });
 
-    it('期繳：首期用方案期制裡涵蓋生效起的那期試算', async () => {
-      const { cmp, fill, fixture, prorationPreview } = setup();
+    // 開課前先收新生（#3529）：哪一期由後端挑，畫面寫出來
+    it('報名比開課早：寫出算在哪一期、哪天開課；整期不折算', async () => {
+      const { cmp, fill, fixture, el, prorationPreview } = setup();
+      prorationPreview.mockReturnValue(
+        of({
+          fullAmount: 6000,
+          amount: 6000,
+          note: null,
+          periodLabel: '10–12 月',
+          opensOn: '2027-10-05',
+        }),
+      );
       fill();
       cmp.onMode('period');
-      cmp.feeTemplateId.set('ft-x');
-      cmp.from.set('2027-08-01');
+      cmp.feeTemplateId.set('ft-p');
       fixture.detectChanges();
       await fixture.whenStable();
-      expect(prorationPreview).toHaveBeenLastCalledWith(
-        expect.objectContaining({ billingPeriodId: 'bp-x', feeTemplateId: 'ft-x' }),
+      fixture.detectChanges();
+      expect(prorationPreview).toHaveBeenLastCalledWith({
+        billingMode: 'period',
+        effectiveFrom: '2027-03-15',
+        effectiveTo: null,
+        classId: 'class-1',
+        feeTemplateId: 'ft-p',
+      });
+      expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
+        '第一張帳單 NT$6,000（10–12 月，10/5 開課）',
       );
     });
 
-    it('期繳：生效起沒有涵蓋的繳費期 → 不送，寫原因', () => {
+    it('期繳：要的那期還沒建 → 不送，照後端寫要建哪一期', () => {
       const { cmp, fill, fixture, hint, create } = setup();
       fill();
       cmp.onMode('period');
       cmp.feeTemplateId.set('ft-p');
       cmp.from.set('2027-08-01');
       fixture.detectChanges();
-      // 衝刺制的期涵蓋 8/1，但方案在學期制：不算
-      expect(hint()).toBe('這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增');
+      fixture.detectChanges();
+      expect(hint()).toBe(NO_PERIOD);
       cmp.save();
       expect(create).not.toHaveBeenCalled();
     });
@@ -563,6 +635,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         s.cmp.onMode('period');
         s.cmp.feeTemplateId.set('ft-p');
         s.cmp.from.set('2027-08-01');
+        s.fixture.detectChanges();
         s.fixture.detectChanges();
         return s;
       };

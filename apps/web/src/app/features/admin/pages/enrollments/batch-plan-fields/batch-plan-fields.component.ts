@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { catchError, of, switchMap } from 'rxjs';
+import { of, switchMap } from 'rxjs';
 
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 import { AuthService } from '@core/auth.service';
@@ -19,15 +19,11 @@ import {
   SettingSourceComponent,
   prorationSourceValue,
 } from '@shared/components/setting-source/setting-source.component';
-import {
-  BillingPeriodsService,
-  PERIODS_TAB_URL,
-  type BillingPeriod,
-} from '@core/billing-periods.service';
+import { PERIODS_TAB_URL } from '@core/billing-periods.service';
 import {
   EnrollmentsService,
   type BatchPlan,
-  type ProrationPreview,
+  type ProrationPreviewInput,
 } from '@core/enrollments.service';
 import {
   BILLING_MODE_LABELS,
@@ -37,7 +33,13 @@ import {
 } from '@core/fee-templates.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 
-import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util';
+import {
+  NO_PREVIEW,
+  feeTemplateOptions,
+  firstInvoiceDetail,
+  firstInvoicePreview,
+  type FirstInvoicePreview,
+} from '../fee-template-options.util';
 
 /**
  * 批次報名、Excel 匯入、複製名單共用的「整批一個方案」（擁有者 12-07 ②）：計費模式＋方案（必填）＋
@@ -121,7 +123,7 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
       @if (missing(); as text) {
         <p class="m-0 text-md text-zinc-700" data-testid="batch-plan-missing" aria-live="polite">
           {{ text }}
-          @if (text === noPeriodHint && canOpenPeriods) {
+          @if (text === result().noPeriod && canOpenPeriods) {
             <a
               class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
               [href]="periodsTabUrl"
@@ -139,8 +141,6 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
 })
 export class BatchPlanFieldsComponent {
   private readonly enrollmentsService = inject(EnrollmentsService);
-  protected readonly noPeriodHint =
-    '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
   protected readonly periodsTabUrl = PERIODS_TAB_URL;
   protected readonly canOpenPeriods = inject(AuthService).hasPermission('manage_finance');
 
@@ -167,8 +167,7 @@ export class BatchPlanFieldsComponent {
 
   private readonly templates = signal<readonly FeeTemplate[]>([]);
   private readonly calendars = signal<readonly BillingCalendar[]>([]);
-  private readonly periods = signal<readonly BillingPeriod[]>([]);
-  private readonly preview = signal<ProrationPreview | null>(null);
+  protected readonly result = signal<FirstInvoicePreview>(NO_PREVIEW);
 
   protected readonly templateOptions = computed(() =>
     feeTemplateOptions(
@@ -181,39 +180,30 @@ export class BatchPlanFieldsComponent {
   private readonly template = computed(() =>
     this.templates().find((t) => t.id === this.feeTemplateId()),
   );
-  private readonly covering = computed(() =>
-    coveringPeriod(this.periods(), this.template(), this.effectiveFrom()),
-  );
 
-  private readonly previewParams = computed(() => {
+  private readonly previewParams = computed((): ProrationPreviewInput | null => {
+    const billingMode = this.mode();
     const feeTemplateId = this.feeTemplateId();
     const effectiveFrom = this.effectiveFrom();
-    if (!feeTemplateId || !effectiveFrom) return null;
     const classId = this.classId();
-    const range = {
-      effectiveFrom,
-      effectiveTo: null,
-      ...(classId ? { classId } : {}),
-      feeTemplateId,
-    };
-    if (this.mode() === 'monthly') return { periodMonth: effectiveFrom.slice(0, 7), ...range };
-    const period = this.covering();
-    if (this.mode() === 'period' && period) return { billingPeriodId: period.id, ...range };
-    return null;
+    if (!billingMode || billingMode === 'session_pack') return null;
+    if (!feeTemplateId || !effectiveFrom || !classId) return null;
+    return { billingMode, feeTemplateId, effectiveFrom, classId };
   });
 
   /** 每人首期（同一天生效、同一個方案，每人一樣） */
   private readonly perHead = computed(() => {
     const t = this.template();
     if (!t) return null;
-    if (this.mode() === 'session_pack') return { amount: t.amount, note: '堂數制不按比例' };
-    return this.preview();
+    if (this.mode() === 'session_pack') return { amount: t.amount, detail: '堂數制不按比例' };
+    const p = this.result().preview;
+    return p && { amount: p.amount, detail: firstInvoiceDetail(p) };
   });
 
   private readonly orgSettings = inject(OrgSettingsService);
   /** 折算試算旁的「依設定：按堂數折算」（#2991 第 12 列）；沒有折算（整期、堂數制、0 元）時 null */
   protected readonly prorationSource = computed(() =>
-    this.mode() !== 'session_pack' && this.perHead()?.note
+    this.mode() !== 'session_pack' && this.result().preview?.note
       ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis)
       : null,
   );
@@ -221,7 +211,7 @@ export class BatchPlanFieldsComponent {
   protected readonly firstText = computed(() => {
     const p = this.perHead();
     if (!p) return null;
-    const each = `每人第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
+    const each = `每人第一張帳單 NT$${p.amount.toLocaleString()}（${p.detail}）`;
     return this.count() > 1
       ? `${each}，${this.count()} 人共 NT$${(p.amount * this.count()).toLocaleString()}`
       : each;
@@ -235,10 +225,12 @@ export class BatchPlanFieldsComponent {
       this.mode() === 'session_pack' && !(Number.isInteger(sessions) && sessions! >= 1) && '堂數',
     ].filter(Boolean);
     if (lacking.length) return `還沒填：${lacking.join('、')}`;
-    if (this.mode() === 'period' && !this.covering()) {
-      return this.noPeriodHint;
-    }
+    const { noPeriod, noLessons, preview } = this.result();
+    if (noPeriod ?? noLessons) return noPeriod ?? noLessons;
     // 0 元要寫原因，批次沒有原因欄（API 也擋）
+    if (preview?.amount === 0 && preview.fullAmount > 0 && preview.note) {
+      return `${preview.note}，算出來是 0 元，要逐筆報名寫原因`;
+    }
     if (this.perHead()?.amount === 0) return '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因';
     return null;
   });
@@ -252,18 +244,15 @@ export class BatchPlanFieldsComponent {
     inject(BillingCalendarsService)
       .list()
       .subscribe({ next: (res) => this.calendars.set(res.data), error: () => undefined });
-    inject(BillingPeriodsService)
-      .list()
-      .subscribe({ next: (res) => this.periods.set(res.data), error: () => undefined });
     toObservable(this.previewParams)
       .pipe(
         switchMap((params) =>
           params
-            ? this.enrollmentsService.prorationPreview(params).pipe(catchError(() => of(null)))
-            : of(null),
+            ? firstInvoicePreview(this.enrollmentsService.prorationPreview(params))
+            : of(NO_PREVIEW),
         ),
       )
-      .subscribe((p) => this.preview.set(p));
+      .subscribe((r) => this.result.set(r));
     effect(() => {
       const id = this.feeTemplateId();
       const mode = this.mode();

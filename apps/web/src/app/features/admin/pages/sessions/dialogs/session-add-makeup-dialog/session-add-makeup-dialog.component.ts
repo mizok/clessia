@@ -1,23 +1,22 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DatePickerModule } from 'primeng/datepicker';
 import { TextareaModule } from 'primeng/textarea';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { format, parse, parseISO } from 'date-fns';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, merge } from 'rxjs';
 
 import { type Session, SessionsService } from '@core/sessions.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
+import { makeupRoster } from '../makeup-roster';
 
-/**
- * 關窗時回給課表的結果。`linked: false`＝課加開了、但沒連上補課（第二支失敗），課表要提醒去補指定。
- */
+/** 關窗時回給課表的結果 */
 export interface AddMakeupResult {
   date: string;
-  linked: boolean;
 }
 
 const md = (iso: string) => format(parse(iso, 'yyyy-MM-dd', new Date()), 'M/d');
@@ -25,9 +24,8 @@ const md = (iso: string) => format(parse(iso, 'yyyy-MM-dd', new Date()), 'M/d');
 /**
  * 停課那堂「加開一堂補課」（#1314 S7，A6 schedule 單堂 ⋯；設計經計畫席 11-13 gate）。
  *
- * 兩支 API、不是交易：先 `POST /sessions` 加開，成功再 `PATCH /{新 id}/makeup` 指定補這堂。
- * 第一支失敗＝什麼都沒建，錯誤留在對話框；第二支失敗＝課已加開，不自動刪（使用者可能已看到它），
- * 關窗回 `linked: false` 由課表說明怎麼補指定。
+ * 一支 `POST /sessions` 把課、連結、名單一次寫完（#3471）：失敗＝什麼都沒建，錯誤留在對話框。
+ * 名單送後端預設排的那些人，視窗只寫幾位。
  */
 @Component({
   selector: 'app-session-add-makeup-dialog',
@@ -63,6 +61,35 @@ export class SessionAddMakeupDialogComponent {
     keepTeacher: [this.cancelled.teacherId !== null],
     reason: [`補 ${md(this.cancelled.sessionDate)} 停課`],
   });
+  protected readonly roster = makeupRoster();
+  /** 時間填好了、名單還沒讀到或沒有人可以排。結束早於開始時不關，按了會說原因 */
+  protected noRoster(): boolean {
+    return this.slot() !== null && this.roster.attendeeIds().length === 0;
+  }
+
+  constructor() {
+    merge(
+      this.form.controls.date.valueChanges,
+      this.form.controls.start.valueChanges,
+      this.form.controls.end.valueChanges,
+    )
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.loadRoster());
+  }
+
+  /** 表單上的日期與時間；還沒填好、結束早於開始＝null */
+  private slot(): { date: string; startTime: string; endTime: string } | null {
+    const { date, start, end } = this.form.getRawValue();
+    if (!date || !start || !end) return null;
+    const startTime = format(start, 'HH:mm');
+    const endTime = format(end, 'HH:mm');
+    return startTime < endTime ? { date: format(date, 'yyyy-MM-dd'), startTime, endTime } : null;
+  }
+
+  private loadRoster(): void {
+    const query = this.slot();
+    this.roster.load(query && { cancelledId: this.cancelled.id, query });
+  }
 
   protected closeDialog(): void {
     this.ref.close();
@@ -77,40 +104,35 @@ export class SessionAddMakeupDialogComponent {
       return;
     }
     const v = this.form.getRawValue();
-    const startTime = format(v.start!, 'HH:mm');
-    const endTime = format(v.end!, 'HH:mm');
-    if (startTime >= endTime) {
+    const slot = this.slot();
+    if (!slot) {
       this.submitError.set('開始時間需早於結束時間');
       return;
     }
-    const sessionDate = format(v.date!, 'yyyy-MM-dd');
+    // 名單還沒讀到、或沒有人可以排：原因寫在視窗那一行，送出鈕也是關的
+    const attendeeIds = this.roster.attendeeIds();
+    if (attendeeIds.length === 0) return;
     this.isSubmitting.set(true);
 
-    let created: Session;
     try {
-      created = (
-        await firstValueFrom(
-          this.sessions.create({
-            classId: this.cancelled.classId,
-            sessionDate,
-            startTime,
-            endTime,
-            teacherId: v.keepTeacher ? this.cancelled.teacherId : null,
-            reason: v.reason?.trim() || undefined,
-          }),
-        )
-      ).data;
+      await firstValueFrom(
+        this.sessions.create({
+          classId: this.cancelled.classId,
+          sessionDate: slot.date,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          teacherId: v.keepTeacher ? this.cancelled.teacherId : null,
+          reason: v.reason?.trim() || undefined,
+          makeupForSessionId: this.cancelled.id,
+          attendeeIds,
+        }),
+      );
+      this.ref.close({ date: slot.date } satisfies AddMakeupResult);
     } catch (err) {
       this.submitError.set(operationErrorMessage(err, '加開補課'));
       this.isSubmitting.set(false);
-      return;
-    }
-
-    try {
-      await firstValueFrom(this.sessions.setMakeup(created.id, this.cancelled.id));
-      this.ref.close({ date: sessionDate, linked: true } satisfies AddMakeupResult);
-    } catch {
-      this.ref.close({ date: sessionDate, linked: false } satisfies AddMakeupResult);
+      // 名單可能在這段時間變了（有人退班、退費），重讀才不會一直送同一份
+      this.loadRoster();
     }
   }
 }

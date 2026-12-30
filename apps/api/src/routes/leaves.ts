@@ -1,3 +1,4 @@
+import { coversPastMakeup, PAST_MAKEUP } from '../lib/makeup-leave';
 import { hasSessionEndedByNow } from '../lib/session-end-time';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
@@ -36,7 +37,7 @@ import {
 import {
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
-  isEnrolledOn,
+  isOnSessionRoster,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
 } from '../lib/session-roster';
@@ -267,7 +268,7 @@ async function resolveBoundSessions(
   const ids = [...new Set(sessionIds)];
   const { data } = await supabase
     .from('sessions')
-    .select('id, session_date, start_time, class_id, status')
+    .select('id, session_date, start_time, end_time, class_id, status, attendee_ids')
     .eq('org_id', orgId)
     .in('id', ids);
   const byId = new Map(((data ?? []) as SessionForBinding[]).map((r) => [r['id'], r]));
@@ -290,7 +291,12 @@ async function resolveBoundSessions(
     const enrolled = ranges.some(
       (e) =>
         e.class_id === row['class_id'] &&
-        isEnrolledOn(toEnrollmentRange(e), date, row['start_time']),
+        isOnSessionRoster(toEnrollmentRange(e), studentId, {
+          date,
+          startTime: row['start_time'],
+          endTime: row['end_time'],
+          attendeeIds: row['attendee_ids'],
+        }),
     );
     if (!enrolled) return { ok: false, sessionId, message: '學生那天不在這個班' };
     sessions.push({ sessionId, date });
@@ -337,7 +343,7 @@ async function planLeaveAttendance(
     // `status` 是給 `isCancelledSession` 排除停課用的 —— 少撈它不會報錯，
     // 只會讓那道過濾靜靜地什麼都不做。理由見 `lib/cancelled-session.ts`。
     .select(
-      `id, event_date, start_time, end_time, sessions!inner(id, class_id, status, classes!inner(enrollments!inner(class_id, ${ENROLLMENT_RANGE_COLUMNS})))`,
+      `id, event_date, start_time, end_time, sessions!inner(id, class_id, status, attendee_ids, classes!inner(enrollments!inner(class_id, ${ENROLLMENT_RANGE_COLUMNS})))`,
     )
     .eq('org_id', orgId)
     .eq('event_type', 'session')
@@ -429,7 +435,7 @@ async function planLeaveRevert(
   const { data: rawRecords, error: readError } = await supabase
     .from('attendance_records')
     .select(
-      'id, replaced_status, events!inner(id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status))',
+      'id, replaced_status, events!inner(id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids))',
     )
     .eq('org_id', orgId)
     .eq('student_id', studentId)
@@ -664,6 +670,10 @@ async function updateBoundSessions(
   if (!pool) {
     console.error('[leaves] 沒有 pg pool，不改綁定');
     return c.json(POOL_UNAVAILABLE, 500);
+  }
+
+  if (await coversPastMakeup(pool, { orgId, studentId, previous: prevWindow, next: nextWindow })) {
+    return c.json(PAST_MAKEUP, 409);
   }
 
   // 出勤要撤哪幾筆、要蓋哪幾堂：交易外算（只讀），寫在下面那筆交易裡（#2237）
@@ -1264,7 +1274,7 @@ app.openapi(
       },
       400: { description: '參數錯誤' },
       404: { description: '找不到請假紀錄' },
-      409: { description: '請假時間重疊' },
+      409: { description: '請假時間重疊、或多蓋到一堂已經上過的補課' },
       500: { description: '伺服器錯誤' },
     },
   }),
@@ -1373,6 +1383,17 @@ app.openapi(
       boundSessions: [],
     };
 
+    const pool = c.get('auth')?.pool;
+    const timeChanged = body.startTime !== undefined || body.endTime !== undefined;
+    if (rangeChanged || timeChanged) {
+      if (!pool) {
+        console.error('[leaves] 沒有 pg pool，不改請假區間');
+        return c.json(POOL_UNAVAILABLE, 500);
+      }
+      const leave = { orgId, studentId, previous: prevWindow, next: nextWindow };
+      if (await coversPastMakeup(pool, leave)) return c.json(PAST_MAKEUP, 409);
+    }
+
     // 只同步真的變動的那幾段。整段撤銷再整段寫回去的話，沒有變的日子會先被刪掉
     // `on_leave` 再補回來 —— 而「刪」只碰得到還沒點名的、「補」卻會覆蓋已點名的，
     // 同一天的紀錄會在一次編輯裡莫名換一個作者
@@ -1384,12 +1405,7 @@ app.openapi(
     let syncedCount = 0;
     const addedSessionIds: string[] = [];
     const released = { sessionIds: [] as string[], upcomingSessionIds: [] as string[] };
-    if (rangeChanged) {
-      const pool = c.get('auth')?.pool;
-      if (!pool) {
-        console.error('[leaves] 沒有 pg pool，不改請假區間');
-        return c.json(POOL_UNAVAILABLE, 500);
-      }
+    if (rangeChanged && pool) {
       // 出勤要撤／要蓋的：交易外算（只讀），寫在下面那筆交易裡（#2237）
       const revertPlans: LeaveRevertPlan[] = [];
       for (const range of removed) {

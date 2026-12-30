@@ -68,7 +68,7 @@
           清除篩選
         </button>
       } @else {
-        <span>點名字看家長電話、最近到班與成績</span>
+        <span>點名字看家長電話、最近到班與成績{{ endedNote() }}</span>
       }
     </p>
     @if (groups().length === 0) {
@@ -88,6 +88,13 @@
             data-testid="chapter-head"
           >
             <h2 class="m-0 text-xl leading-[1.4] font-bold text-zinc-900">{{ group.className }}</h2>
+            @if (group.ended; as ended) {
+              <!-- #3527：班結束後再列 30 天 -->
+              <p class="m-0 mt-1 text-md text-zinc-700" data-part="ended">
+                <span class="font-semibold text-zinc-900">{{ ended.on }} 已結束</span>
+                · {{ ended.until }} 前還能聯絡家長、補登成績，之後不再列在這裡
+              </p>
+            }
             <p class="m-0 mt-3 text-xl font-bold tracking-[-0.02em] tabular-nums">
               {{ group.students.length }}
               <span class="text-md font-medium tracking-normal text-zinc-600">人</span>

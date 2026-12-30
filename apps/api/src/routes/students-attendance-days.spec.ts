@@ -42,6 +42,16 @@ const session = (
 /** 多一筆出勤紀錄：[課堂 id, 狀態] */
 type ExtraRecord = [string, 'present' | 'absent' | 'on_leave'];
 
+/**
+ * 老師教英文班（c-sess）時，那班 3/8 結束、小明上到最後一天（退班日＝班結束日），還在結束後 30 天內 ——
+ * 名單照列（#3527）。班還在上時中途退班的另見「中途退班」那則
+ */
+const SESS_ENDED = '2026-03-08';
+
+let sessStillRunning = false;
+const sessEnded = (teacherClassId: string | null) =>
+  teacherClassId === 'c-sess' && !sessStillRunning ? SESS_ENDED : null;
+
 function seed(
   teacherClassId: string | null = null,
   extraRecords: ExtraRecord[] = [],
@@ -60,7 +70,13 @@ function seed(
       })),
     staff: [{ id: 'staff-t', user_id: 'u-teacher', org_id: ORG }],
     schedules: teacherClassId
-      ? [{ class_id: teacherClassId, teacher_id: 'staff-t', classes: { org_id: ORG } }]
+      ? [
+          {
+            class_id: teacherClassId,
+            teacher_id: 'staff-t',
+            classes: { org_id: ORG, end_date: sessEnded(teacherClassId) },
+          },
+        ]
       : [],
     students: [
       {
@@ -89,6 +105,7 @@ function seed(
         status: 'withdrawal',
         effective_from: '2026-03-01',
         effective_to: '2026-03-08',
+        ...(sessEnded(teacherClassId) ? { classes: { end_date: SESS_ENDED } } : {}),
       },
       // 作廢的報名不算
       {
@@ -442,6 +459,20 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     // 03-05 出席、03-06 缺席都是英文班（c-sess）的 —— 老師不教那班，統計裡也不能有
     expect(body.summary).toEqual({ due: 2, came: 1, absentDates: [] });
     expect(JSON.stringify(body)).not.toContain('英文');
+  });
+
+  it('中途退班（班還在上）：老師打不開這位學生的到班格（#3527，跟名單同一個條件）', async () => {
+    sessStillRunning = true;
+    try {
+      const res = await request(
+        `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+        null,
+        'c-sess',
+      );
+      expect(res.status).toBe(403);
+    } finally {
+      sessStillRunning = false;
+    }
   });
 
   it('老師教的是逐堂那班：只看到那班的日子', async () => {

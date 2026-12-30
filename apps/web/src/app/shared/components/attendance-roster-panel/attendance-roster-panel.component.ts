@@ -39,7 +39,11 @@ export interface RosterPanelSession {
    * **這是畫面上的唯讀，不是授權** —— API 的寫入端點在那種機構對老師一律 403。
    */
   readOnly?: boolean;
+  /** 行政：停權期間、繳費前的人真的有來，可以補登「有來」（R47，#3402；老師的 API 一律擋） */
+  canMakeUp?: boolean;
 }
+
+const PAUSE_LABELS = { suspended: '停權', unpaid: '繳費前' } as const;
 
 @Component({
   selector: 'app-attendance-roster-panel',
@@ -95,10 +99,10 @@ export class AttendanceRosterPanelComponent implements OnInit {
       next: (data) => {
         this.roster.set(data);
         // 只帶出**已經有紀錄**的狀態；沒紀錄的留白，不要幫他決定
-        // 請假列只帶「有來」（present）：舊的 absent 不帶，請假的人不顯示成選中缺席（#2735）
+        // 請假、停著的列只帶「有來」（present）：舊的 absent 不帶，請假的人不顯示成選中缺席（#2735）
         const map = new Map<string, 'present' | 'absent'>();
         for (const s of data.students) {
-          if (s.status === 'present' || (s.status === 'absent' && !this.hasLeave(s))) {
+          if (s.status === 'present' || (s.status === 'absent' && !this.exempt(s))) {
             map.set(s.studentId, s.status);
           }
         }
@@ -128,12 +132,35 @@ export class AttendanceRosterPanelComponent implements OnInit {
     return student.status === 'on_leave' || student.hasLeaveRequest;
   }
 
-  /** 請假的人按了「有來」 */
-  protected came(student: RosterStudent): boolean {
-    return this.hasLeave(student) && this.getStatus(student.studentId) === 'present';
+  /** 這堂在停權期間、或在繳費前：寫哪一種（#3402） */
+  protected pauseLabel(student: RosterStudent): string | null {
+    return student.pause ? PAUSE_LABELS[student.pause] : null;
   }
 
-  /** 「有來」是開關：再按一次回到請假（不送，後端照舊補 on_leave） */
+  /** 不必標記的列：請假、停著。只有「有來」，沒有「缺席」 */
+  protected exempt(student: RosterStudent): boolean {
+    return this.hasLeave(student) || !!student.pause;
+  }
+
+  protected exemptHint(student: RosterStudent): string {
+    const pause = this.pauseLabel(student);
+    if (!pause) return '請假中，不記缺席；人來了按「有來」';
+    return this.session.canMakeUp
+      ? `${pause}，不算缺席；真的有來上課才按「有來」`
+      : `${pause}，不算缺席；有來上的請行政補登`;
+  }
+
+  /** 按得了「有來」：請假的誰點名都行，停著的只有行政 */
+  protected canCome(student: RosterStudent): boolean {
+    return !student.pause || !!this.session.canMakeUp;
+  }
+
+  /** 請假、停著的人按了「有來」 */
+  protected came(student: RosterStudent): boolean {
+    return this.exempt(student) && this.getStatus(student.studentId) === 'present';
+  }
+
+  /** 「有來」是開關：再按一次回到請假（不送，後端照舊補 on_leave）或停著（送 null 清掉紀錄） */
   protected toggleCame(studentId: string): void {
     const map = new Map(this.localStatus());
     if (map.get(studentId) === 'present') map.delete(studentId);
@@ -157,8 +184,8 @@ export class AttendanceRosterPanelComponent implements OnInit {
     if (!roster) return;
     const map = new Map(this.localStatus());
     for (const s of roster.students) {
-      // 有請假的一律跳過（含紀錄還沒套用的）—— 一鍵到課不該覆蓋掉請假
-      if (!this.hasLeave(s)) map.set(s.studentId, 'present');
+      // 有請假的一律跳過（含紀錄還沒套用的）—— 一鍵到課不該覆蓋掉請假；停著的也不是「全部」的一員
+      if (!this.exempt(s)) map.set(s.studentId, 'present');
     }
     this.localStatus.set(map);
   }
@@ -188,7 +215,7 @@ export class AttendanceRosterPanelComponent implements OnInit {
     const roster = this.roster();
     if (!roster) return 0;
     const marked = this.localStatus();
-    return roster.students.filter((s) => !this.hasLeave(s) && !marked.has(s.studentId)).length;
+    return roster.students.filter((s) => !this.exempt(s) && !marked.has(s.studentId)).length;
   });
 
   /**
@@ -198,17 +225,32 @@ export class AttendanceRosterPanelComponent implements OnInit {
    * 跟「都在請假中」這兩句，而兩句都是空話：他沒有標完任何東西，也沒有人請假。
    */
   protected readonly rosterEmpty = computed(() => (this.roster()?.students.length ?? 0) === 0);
-  /** 名單頭（④，計畫席 12-08）：有試聽生才寫「在籍 12 · 試聽 1」—— 試聽不算在籍 */
+  /** 名單頭（④，計畫席 12-08）：有試聽生才寫「在籍 12 · 試聽 1」—— 試聽不算在籍；停權、繳費前同理（#3402） */
   protected readonly headcount = computed(() => {
     const students = this.roster()?.students ?? [];
     const trial = students.filter((s) => s.trial).length;
-    return trial > 0 ? `在籍 ${students.length - trial} · 試聽 ${trial}` : null;
+    const off = (['suspended', 'unpaid'] as const).map((pause) => ({
+      label: PAUSE_LABELS[pause],
+      n: students.filter((s) => s.pause === pause).length,
+    }));
+    const others = [{ label: '試聽', n: trial }, ...off].filter((x) => x.n > 0);
+    if (others.length === 0) return null;
+    const enrolled = students.length - others.reduce((sum, x) => sum + x.n, 0);
+    return [{ label: '在籍', n: enrolled }, ...others].map((x) => `${x.label} ${x.n}`).join(' · ');
   });
 
-  /** 因為請假而不需要標記的人數 —— 講出來，讓豁免的結果在按鈕旁邊而不是只躺在列表裡 */
-  protected readonly exemptCount = computed(
-    () => this.roster()?.students.filter((s) => this.hasLeave(s) && !this.came(s)).length ?? 0,
+  private readonly exempted = computed(
+    () => this.roster()?.students.filter((s) => this.exempt(s) && !this.came(s)) ?? [],
   );
+  /** 不需要標記的人，「2 人請假、1 人停權」—— 講出來，讓豁免的結果在按鈕旁邊而不是只躺在列表裡 */
+  protected readonly exemptText = computed(() => {
+    const count = new Map<string, number>();
+    for (const s of this.exempted()) {
+      const label = this.pauseLabel(s) ?? '請假';
+      count.set(label, (count.get(label) ?? 0) + 1);
+    }
+    return [...count].map(([label, n]) => `${n} 人${label}`).join('、');
+  });
 
   protected setStatus(studentId: string, status: 'present' | 'absent'): void {
     const map = new Map(this.localStatus());
@@ -250,10 +292,15 @@ export class AttendanceRosterPanelComponent implements OnInit {
     // 不送的話，全班只剩請假者時 updates 是空的、根本不打 API，紀錄停在出席而畫面說「請假」（#2751 審核席）。
     const updates = roster.students
       .map((s) => {
+        // 老師動不了停著的人：行政補登過「有來」的也不送，一送整張就被退回（#3402）
+        if (!this.canCome(s)) return null;
         const status = this.getStatus(s.studentId);
         if (status) return { studentId: s.studentId, status };
-        const revert = this.hasLeave(s) && this.initialStatus.get(s.studentId) === 'present';
-        return revert ? { studentId: s.studentId, status: 'on_leave' as const } : null;
+        const revert = this.exempt(s) && this.initialStatus.get(s.studentId) === 'present';
+        // 停著的沒有請假可回，清掉那筆紀錄（#3402）
+        return revert
+          ? { studentId: s.studentId, status: s.pause ? null : ('on_leave' as const) }
+          : null;
       })
       .filter((u) => u !== null);
 
@@ -263,7 +310,7 @@ export class AttendanceRosterPanelComponent implements OnInit {
       this.saving.set(false);
       this.notice.set({
         severity: 'info',
-        detail: '這堂課的學生都在請假中，沒有出缺席需要記錄。',
+        detail: [this.exemptText(), '沒有出缺席需要記錄。'].filter(Boolean).join('，'),
       });
       return;
     }
@@ -271,8 +318,11 @@ export class AttendanceRosterPanelComponent implements OnInit {
     this.attendanceService.batchUpdate({ eventId: this.session.eventId, updates }).subscribe({
       next: (res) => {
         this.saving.set(false);
-        const onLeaveCount = this.exemptCount();
-        const presentCount = updates.filter((u) => u.status === 'present').length;
+        const onLeaveCount = this.exempted().filter((s) => !s.pause).length;
+        // 行政補登過的老師沒送，但一樣算到
+        const presentCount = roster.students.filter(
+          (s) => this.getStatus(s.studentId) === 'present',
+        ).length;
         const absentCount = updates.filter((u) => u.status === 'absent').length;
         this.ref.close({
           eventId: this.session.eventId,

@@ -55,7 +55,12 @@ import {
   isClassEnded,
   isCurrentEnrollment,
 } from '../lib/session-roster';
-import { BatchPlanFields, batchPlanError, requireBatchSessionCount } from './enrollments';
+import {
+  BatchPlanFields,
+  batchPlanError,
+  noBillingPeriodError,
+  requireBatchSessionCount,
+} from './enrollments';
 import {
   decideExistingAccount,
   findExistingAccounts,
@@ -584,19 +589,13 @@ function enrollFailureResponse(
         400,
       );
     case 'no-billing-period':
-      return c.json(
-        { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
-        409,
-      );
+      return noBillingPeriodError(c, outcome);
+    case 'zero-amount-note-required':
+    case 'no-lessons-left':
+      return batchPlanError(c, outcome);
     default:
-      // 照方案價時只剩 0 元沒原因（amount-note／finance 不會發生）
-      return c.json(
-        {
-          error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
-          code: 'ZERO_AMOUNT_NOTE_REQUIRED',
-        },
-        400,
-      );
+      // 照方案價、剛建的學生不會發生（已在班上、改金額要原因、要財務權限）
+      throw new Error(`enroll new student: ${outcome.status}`);
   }
 }
 
@@ -2031,7 +2030,7 @@ function batchEnrollFailureResponse(c: Context<AppEnv>, outcome: BatchEnrollFail
         400,
       );
     default:
-      return batchPlanError(c, outcome.status);
+      return batchPlanError(c, outcome);
   }
 }
 

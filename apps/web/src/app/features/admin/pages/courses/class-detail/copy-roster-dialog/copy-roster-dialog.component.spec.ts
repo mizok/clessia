@@ -5,7 +5,6 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
 import { BillingCalendarsService } from '@core/billing-calendars.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
@@ -29,12 +28,12 @@ function setup() {
         useValue: {
           copyFromClass,
           list: () => of({ data: [] }),
-          prorationPreview: () => of({ fullAmount: 3000, amount: 3000, note: null }),
+          prorationPreview: () =>
+            of({ fullAmount: 3000, amount: 3000, note: null, periodLabel: '3 月', opensOn: null }),
         },
       },
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
-      { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
       { provide: DynamicDialogRef, useValue: { close } },
       { provide: DynamicDialogConfig, useValue: { data: { classId: 'class-target' } } },
     ],
@@ -71,6 +70,19 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     expect(copyFromClass).not.toHaveBeenCalled();
   });
 
+  it('來源班已經結束：跟著班結束的照結束前的狀態算人數，自己退班的不算（#3476）', () => {
+    const { cmp } = setup();
+    cmp.sourceEnrollments.set([
+      { id: 'e1', status: 'withdrawal', statusBeforeClassEnd: 'active' },
+      { id: 'e2', status: 'withdrawal', statusBeforeClassEnd: 'suspended' },
+      { id: 'e3', status: 'withdrawal', statusBeforeClassEnd: null },
+      { id: 'e4', status: 'pending_payment', statusBeforeClassEnd: null },
+    ]);
+    expect(cmp.filteredCount()).toBe(2);
+    cmp.selectedStatuses.set(['withdrawal']);
+    expect(cmp.filteredCount()).toBe(1);
+  });
+
   it('送出帶方案；結果頁寫開了幾張、合計多少', () => {
     const { cmp, fixture, el, copyFromClass, close } = setup();
     cmp.plan.set({ ...PLAN });
@@ -96,6 +108,7 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     'CLASS_ENDED',
     'CLASS_INACTIVE',
     'NO_BILLING_PERIOD',
+    'NO_LESSONS_LEFT',
     'ZERO_AMOUNT_NOTE_REQUIRED',
     'INVALID_FEE_TEMPLATE',
   ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在第 2 步', (code) => {

@@ -22,8 +22,11 @@ export class RouteObj {
      * 兩者是否同步由 `app.routes.spec.ts` 斷言。
      *
      * 前端這層**不是安全邊界** —— 真正的把關在 Hono middleware 的 `requirePermission`。
+     *
+     * 給陣列＝**任一個就看得到、進得來**（`anyPermission`）：停課沒補課頁課程管理與財務管理都要進來，
+     * 各自能做什麼再由頁面與 API 分（#3472，擁有者 12-27）。
      */
-    public readonly permission?: string,
+    public readonly permission?: PagePermission,
     /**
      * 這條路由**誰進得來** —— 只對 `role` 是 `undefined` 的公開殼子路由有意義（#693）。
      *
@@ -52,6 +55,9 @@ export class RouteObj {
  * - `authenticated` —— **未登入進不去**（`/link-line`、`/select-role`）
  */
 export type RouteAccess = 'public' | 'guest-only' | 'authenticated';
+
+/** 頁面要的細部權限：一個，或幾個裡任一個（見 `RouteObj.permission`） */
+export type PagePermission = string | readonly string[];
 
 export class RoutesCatalog {
   public static readonly values: RouteObj[] = [];
@@ -202,6 +208,21 @@ export class RoutesCatalog {
     'pi-list',
     true,
     NavigationGroup.ADMIN_ACADEMICS,
+  );
+  /**
+   * 停課沒補課（#3472）：課程管理（排補課、看不到金額）與財務管理（退錢或不退）都進得來（擁有者 12-27）。
+   * 放「課務管理」：只有課程管理的人進不了帳單頁。**先不打開**（討論席 12-30，等買堂數 #3589）：
+   * 打開時 showInMenu 改 true、拿掉 admin.routes 那條的 canMatch。
+   */
+  public static readonly ADMIN_CANCELLED_UNMADE = this.register(
+    'cancelled-unmade',
+    '/admin/cancelled-unmade',
+    '停課沒補課',
+    UserType.ADMIN,
+    'pi-calendar-times',
+    false,
+    NavigationGroup.ADMIN_ACADEMICS,
+    ['manage_courses', 'manage_finance'],
   );
   /** 週總覽（12-05：從課表的日／週切換獨立成頁；桌機限定，手機導回課表） */
   public static readonly ADMIN_SESSIONS_WEEK = this.register(
@@ -782,7 +803,7 @@ export class RoutesCatalog {
     icon: string,
     showInMenu: boolean = true,
     group?: NavigationGroup,
-    permission?: string,
+    permission?: PagePermission,
     access: RouteAccess = 'public',
   ): RouteObj {
     const route = new RouteObj(

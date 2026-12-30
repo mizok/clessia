@@ -843,6 +843,7 @@ export class DashboardComponent implements TabLifecycle {
         eventDate: target.eventDate,
         timeRange:
           target.startTime && target.endTime ? `${target.startTime}–${target.endTime}` : undefined,
+        canMakeUp: true,
       },
       styleClass: 'session-dialog',
     });

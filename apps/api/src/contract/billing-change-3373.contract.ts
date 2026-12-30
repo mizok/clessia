@@ -7,6 +7,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 改計費方式（擁有者 2026-12-25 R36，#3373），對真的本機 PostgREST＋Postgres 跑。
@@ -137,8 +138,8 @@ run('改計費方式（#3373）', () => {
   type Item = { type?: string; amount: number; enrollment?: string; month?: string; term?: string };
   const bill = async (items: Item[], due = '2026-04-10') => {
     const id = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-04-01', $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-04-01', $3, $4)`,
       [ctx.orgId, fx.student, due, ctx.userId],
     );
     const ids = [];
@@ -333,8 +334,8 @@ run('改計費方式（#3373）', () => {
         { type: 'meal', amount: 80 },
       ]);
       const meal = await one(
-        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id, created_by)
-         values ($1, $2, '2026-04-02', 80, $3, $4)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price, invoice_item_id, created_by)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-04-02', 80, $3, $4)`,
         [ctx.orgId, fx.student, old.items[2], ctx.userId],
       );
       const report = await one(
@@ -660,7 +661,7 @@ run('改計費方式（#3373）', () => {
     const quote = async (id: string, lastDay: string) => {
       const r = await send(`/api/enrollments/${id}/withdrawal?lastDay=${lastDay}`, 'GET');
       expect(r.status).toBe(200);
-      return r.body.data as { open: any[]; refundable: any[] };
+      return r.body.data as { invoices: any[] };
     };
     /** 買 10 堂 5,000、上了 3 堂 */
     const packed = async () => {
@@ -671,39 +672,38 @@ run('改計費方式（#3373）', () => {
       return { e, invoice: paper.id };
     };
 
-    it('新方式的學費從起算日折，不從報名日；改之前開的那張照報名日', async () => {
+    it('新方式的學費從起算日數，不從報名日；改之前開的那張照報名日', async () => {
       const e = await enroll('monthly');
       const april = await bill([{ amount: 3000, enrollment: e, month: '2026-04-01' }]);
       expect((await change(e, draft('period'))).body.plan.from).toBe('2026-05-01');
       // 5/1～8/31 共 123 天
       const term = await bill([{ amount: 12300, enrollment: e, term: fx.term }]);
       at('2026-05-16');
-      const { open: bills } = await quote(e, '2026-05-16');
+      const { invoices: bills } = await quote(e, '2026-05-16');
       expect(bills.find((i) => i.id === term.id)).toMatchObject({
         usage: { used: 16, total: 123, unit: 'day' },
-        usedAmount: 1600,
       });
       expect(bills.find((i) => i.id === april.id)).toMatchObject({
         usage: { used: 30, total: 30, unit: 'day' },
-        usedAmount: 3000,
       });
     });
 
-    it('堂數改月繳：收掉以前退的照堂數折；收掉以後不再折、也不提醒退', async () => {
+    it('堂數改月繳：收掉以前照堂數算上了幾堂；已繳清的照樣列出來', async () => {
       const { e, invoice } = await packed();
       expect((await change(e, draft('monthly'))).body.plan.from).toBe('2026-05-01');
       at('2026-04-20');
-      expect((await quote(e, '2026-04-20')).open).toMatchObject([
-        { usage: { used: 3, total: 10, unit: 'session' }, usedAmount: 1500 },
+      expect((await quote(e, '2026-04-20')).invoices).toMatchObject([
+        { usage: { used: 3, total: 10, unit: 'session' }, maxWaive: 5000, laterSessions: 0 },
       ]);
       at('2026-05-16');
-      expect((await quote(e, '2026-05-16')).open).toMatchObject([{ usedAmount: 5000 }]);
+      expect((await quote(e, '2026-05-16')).invoices).toMatchObject([{ laterSessions: 0 }]);
       await q(
         `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
          values ($1, $2, 'payment', 5000, '2026-04-02', 'cash', $3)`,
         [ctx.orgId, invoice, ctx.userId],
       );
-      expect(await quote(e, '2026-05-16')).toMatchObject({ open: [], refundable: [] });
+      // 已繳清的也列（少收或照收由財務填，#3477）
+      expect((await quote(e, '2026-05-16')).invoices).toMatchObject([{ netPaid: 5000 }]);
     });
 
     it('改月繳還沒開過帳又改回堂數：以前抵過的堂不再扣，退班只算新的那包', async () => {
@@ -717,10 +717,9 @@ run('改計費方式（#3373）', () => {
       await attend('2026-05-21', '2026-05-25');
       at('2026-05-26');
       expect(await balance(e)).toMatchObject({ purchased: 10, deducted: 2, remaining: 8 });
-      const { open: bills } = await quote(e, '2026-05-26');
+      const { invoices: bills } = await quote(e, '2026-05-26');
       expect(bills.find((i) => i.id === second.id)).toMatchObject({
         usage: { used: 2, total: 10, unit: 'session' },
-        usedAmount: 1000,
       });
     });
 
@@ -757,10 +756,9 @@ run('改計費方式（#3373）', () => {
     it('又排定改回月繳，這時退班：堂數包只收這包用掉的（#3503）', async () => {
       const { e, invoice } = await monthlyThenPack();
       await change(e, draft('monthly'));
-      const { open: bills } = await quote(e, '2026-05-06');
+      const { invoices: bills } = await quote(e, '2026-05-06');
       expect(bills.find((i) => i.id === invoice)).toMatchObject({
         usage: { used: 1, total: 10, unit: 'session' },
-        usedAmount: 500,
       });
     });
 
@@ -770,10 +768,9 @@ run('改計費方式（#3373）', () => {
       at('2026-05-20');
       expect((await change(e, draft('session_pack'))).body.plan.from).toBe('2026-05-01');
       await pack(e, 10);
-      const { open: bills } = await quote(e, '2026-04-28');
+      const { invoices: bills } = await quote(e, '2026-04-28');
       expect(bills.find((i) => i.id === invoice)).toMatchObject({
         usage: { used: 3, total: 10, unit: 'session' },
-        usedAmount: 1500,
       });
     });
 

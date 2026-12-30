@@ -2,7 +2,15 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { insertEnrollments, lockClassSeats } from './class-seats';
-import { periodSessions, sessionCounts } from './period-sessions';
+import { classDays } from './class-days';
+import {
+  billableCounts,
+  billableSessions,
+  billedSessionsOf,
+  payableSessions,
+  unscheduledFrom,
+  type PayableEnrollment,
+} from './period-sessions';
 import { withTx } from './pg-tx';
 import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 
@@ -14,7 +22,8 @@ import { monthRange, prorate, type DateRange, type ProrationBasis } from './pror
  * 必須在呼叫端的 `withTx` 裡、**鎖班與範圍／名額檢查之後**呼叫。驗證全排在第一個 INSERT 之前，
  * 不符就回 outcome、什麼都沒寫；寫入後丟例外由 `withTx` 整筆回滾。
  *
- * 首期：月繳 = 生效起那個月；期繳 = 涵蓋生效起的繳費期；堂數制不按比例。
+ * 首期看「報名開始日與開課日取晚的」那天（開課前先收新生的，算在開課那期，#3529）：月繳 = 那個月；
+ * 期繳 = 涵蓋那天的繳費期；堂數制不按比例。按堂的機構，那期已經沒有他要付的課，就算在下一堂課那期（#3531）。
  * 金額 = `agreedAmount ?? 價目表` 依生效起～生效迄比例試算（同 `proration-preview`、月結 run）；
  * 行政可改，改了要寫原因（billing-rules 規則 2、enrollment-rules 5.3）。
  *
@@ -56,13 +65,79 @@ export interface FirstInvoiceInput {
   readonly canSetPrice: boolean;
 }
 
+/** 方案的期制裡沒有包含那天的期：擋下，不往後挑（可能只是中間那期還沒建，#3529） */
+export interface NoBillingPeriod {
+  readonly status: 'no-billing-period';
+  /** 要被包含的那天 */
+  readonly day: string;
+  /** 那天是開課日（報名比開課早） */
+  readonly beforeOpening: boolean;
+  /** 報名那期已經沒課，算在下一堂課那期（#3531）：那堂哪天上 */
+  readonly nextLessonOn?: string;
+  readonly calendarName: string | null;
+}
+
+const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
+
+/**
+ * 生效起～生效迄裡沒有課：填錯日期，不是免收，寫了原因也不收（#3531）。沒問題回 null，否則回要給人看的那句。
+ * 直接報名與試算共用。不放 `priceFirstItem`：待繳費改計費方式也用它，排定開課前退班的人改不了。
+ */
+export async function endsTooEarly(
+  db: Pick<PoolClient, 'query'>,
+  input: Pick<FirstInvoiceInput, 'orgId' | 'classId' | 'effectiveFrom' | 'effectiveTo'>,
+): Promise<string | null> {
+  const { orgId, classId, effectiveFrom: from, effectiveTo: to } = input;
+  if (to === null) return null;
+  if (to < from) return '生效迄不能早於生效起';
+  const opensOn = (await classDays(db, { orgId, classIds: [classId] })).get(classId)?.opensOn;
+  return opensOn && to < opensOn
+    ? `生效迄 ${monthDay(to)} 早於開課日 ${monthDay(opensOn)}，這段期間沒有課，請改生效迄`
+    : null;
+}
+
+/** 0 元沒寫原因。往後一期都沒課的說查過哪段（#3531），其餘由入口自己說 */
+export const zeroAmountMessage = (r: ZeroAmount, otherwise: string, then: string): string =>
+  r.noLessons ? `${r.noLessons}，算出來是 0 元，${then}` : otherwise;
+
+/** 說得出哪個期制要建包含哪天的期。`then`＝建好之後要做什麼 */
+export function noBillingPeriodMessage(
+  r: NoBillingPeriod,
+  canOpenPeriods: boolean,
+  then = '再報名',
+): string {
+  const day = monthDay(r.day);
+  const calendar = r.calendarName ? `「${r.calendarName}」` : '這個方案的期制';
+  const because = r.nextLessonOn
+    ? `下一堂課在 ${monthDay(r.nextLessonOn)}，`
+    : r.beforeOpening
+      ? `這班 ${day} 開課，`
+      : '';
+  return `${because}${calendar}還沒有包含 ${day} 的收費期間。${
+    canOpenPeriods ? '請先建立' : '請有財務管理權限的人先建立'
+  }，${then}`;
+}
+
+export interface ZeroAmount {
+  readonly status: 'zero-amount-note-required';
+  /** 往後一期都沒有課才算到 0：查過的範圍，給人看 */
+  readonly noLessons?: string;
+}
+
+/** 課都排完了，班結束日（生效迄）以前沒有他要上的課：寫了原因也不收（#3531） */
+export interface NoLessonsLeft {
+  readonly status: 'no-lessons-left';
+  readonly message: string;
+}
+
 export type FirstInvoiceOutcome =
   | { readonly status: 'already-enrolled' }
   | { readonly status: 'invalid-fee-template' }
-  | { readonly status: 'no-billing-period' }
+  | NoBillingPeriod
   | { readonly status: 'amount-note-required'; readonly suggested: number }
-  /** 金額 0 卻沒寫原因 */
-  | { readonly status: 'zero-amount-note-required' }
+  /** 金額 0 卻沒寫原因；`noLessons`＝因為往後一期都沒有課 */
+  | ZeroAmount
+  | NoLessonsLeft
   /** 沒有財務權限卻議價（談定 ≠ 方案，含 0）或改首期金額 */
   | { readonly status: 'finance-required' }
   | {
@@ -83,11 +158,11 @@ function addDays(date: string, n: number): string {
 }
 
 /**
- * 第一期收多少、算在哪個月（哪一期）。報名開第一張與待繳費改計費方式重開（`change-billing.ts`）共用。
+ * 第一期收多少、算在哪個月（哪一期）。報名開第一張、報名試算、待繳費改計費方式重開（`change-billing.ts`）共用。
  * `currentTemplateId`：停用的方案不能新選，但本來就用它的照算。
  */
 export async function priceFirstItem(
-  db: PoolClient,
+  db: Pick<PoolClient, 'query'>,
   input: Pick<
     FirstInvoiceInput,
     | 'orgId'
@@ -98,15 +173,22 @@ export async function priceFirstItem(
     | 'effectiveFrom'
     | 'effectiveTo'
   > & {
+    /** 對補課名單用（#3471）；試算還沒有學生給 null＝不在任何名單上 */
+    readonly studentId: string | null;
     readonly currentTemplateId?: string | null;
     /** 已經建好的報名給它的 `created_at`；不給＝現在正要寫進去 */
     readonly createdAt?: string;
   },
 ) {
   const { orgId } = input;
-  const { rows: tpls } = await db.query<{ amount: string; calendar_id: string | null }>(
-    `SELECT amount, calendar_id FROM fee_templates
-      WHERE id = $1 AND org_id = $2 AND (is_active OR id = $4) AND billing_mode::text = $3`,
+  const { rows: tpls } = await db.query<{
+    amount: string;
+    calendar_id: string | null;
+    calendar_name: string | null;
+  }>(
+    `SELECT t.amount, t.calendar_id, cal.name AS calendar_name
+       FROM fee_templates t LEFT JOIN billing_calendars cal ON cal.id = t.calendar_id
+      WHERE t.id = $1 AND t.org_id = $2 AND (t.is_active OR t.id = $4) AND t.billing_mode::text = $3`,
     [input.feeTemplateId, orgId, input.billingMode, input.currentTemplateId ?? null],
   );
   const tpl = tpls[0];
@@ -120,65 +202,154 @@ export async function priceFirstItem(
     [orgId],
   );
   const basis: ProrationBasis = orgRows[0]?.proration_basis === 'days' ? 'days' : 'sessions';
-  const prorateFor = async (range: DateRange) => {
-    if (basis === 'days') return prorate(basis, fullAmount, range, active);
-    const { rows: cls } = await db.query<{ end_date: string | null }>(
-      'SELECT end_date::text AS end_date FROM classes WHERE id = $1 AND org_id = $2',
-      [input.classId, orgId],
-    );
-    const list =
-      (await periodSessions(db, { orgId, classIds: [input.classId], period: range })).get(
-        input.classId,
-      ) ?? [];
-    const counts = sessionCounts(
-      list,
-      {
-        effectiveFrom: input.effectiveFrom,
-        effectiveTo: input.effectiveTo,
-        lastDayUntil: null,
-        createdAt: input.createdAt ?? new Date().toISOString(),
-        classEndDate: cls[0]?.end_date ?? null,
-      },
-      range,
-    );
-    return prorate(basis, fullAmount, range, active, counts);
-  };
+  const cls = (await classDays(db, { orgId, classIds: [input.classId] })).get(input.classId);
+  const opensOn = cls?.opensOn && cls.opensOn > input.effectiveFrom ? cls.opensOn : null;
+  const base = { status: 'ok', listPrice: Number(tpl.amount), fullAmount } as const;
+  if (input.billingMode === 'session_pack') {
+    return {
+      ...base,
+      periodLabel: null,
+      opensOn,
+      nextLessonOn: null,
+      noLessons: null,
+      amount: fullAmount,
+      note: null,
+      periodMonth: null,
+      billingPeriodId: null,
+      billedSessions: null,
+    } as const;
+  }
 
-  let periodMonth: string | null = null;
-  let billingPeriodId: string | null = null;
-  let suggested = fullAmount;
-  let suggestedNote: string | null = null;
-  if (input.billingMode === 'monthly') {
-    periodMonth = `${input.effectiveFrom.slice(0, 7)}-01`;
-    ({ amount: suggested, note: suggestedNote } = await prorateFor(monthRange(periodMonth)));
-  } else if (input.billingMode === 'period') {
-    // 方案的期制裡、涵蓋開始日的那一期（同期制的期不重疊，所以最多一期；billing-rules 規則 1）
-    const { rows: periods } = await db.query<{
-      id: string;
-      start_date: string;
-      end_date: string;
-    }>(
-      `SELECT id, start_date::text, end_date::text FROM billing_periods
+  const firstDay = opensOn ?? input.effectiveFrom;
+  const enrollment: PayableEnrollment = {
+    studentId: input.studentId,
+    effectiveFrom: input.effectiveFrom,
+    effectiveTo: input.effectiveTo,
+    lastDayUntil: null,
+    createdAt: input.createdAt ?? new Date().toISOString(),
+    classEndDate: cls?.end ?? null,
+  };
+  const sessionsIn = async (range: DateRange) =>
+    (await billableSessions(db, { orgId, classIds: [input.classId], period: range })).get(
+      input.classId,
+    );
+  /** 包含那天的那個月（那一期）；期還沒建＝null */
+  const periodOn = async (day: string) => {
+    if (input.billingMode === 'monthly') {
+      const range = monthRange(day);
+      return {
+        range,
+        periodMonth: range.start,
+        billingPeriodId: null,
+        periodLabel: `${Number(day.slice(5, 7))} 月`,
+      };
+    }
+    // 方案的期制裡、涵蓋那天的那一期（同期制的期不重疊，所以最多一期；billing-rules 規則 1）
+    const { rows } = await db.query<{ id: string; name: string; start: string; end: string }>(
+      `SELECT id, name, start_date::text AS start, end_date::text AS end FROM billing_periods
         WHERE org_id = $1 AND calendar_id = $3 AND start_date <= $2::date AND end_date >= $2::date
         ORDER BY start_date DESC LIMIT 1`,
-      [orgId, input.effectiveFrom, tpl.calendar_id],
+      [orgId, day, tpl.calendar_id],
     );
-    const period = periods[0];
-    if (!period) return { status: 'no-billing-period' } as const;
-    billingPeriodId = period.id;
-    ({ amount: suggested, note: suggestedNote } = await prorateFor({
-      start: period.start_date,
-      end: period.end_date,
-    }));
+    const p = rows[0];
+    return p
+      ? {
+          range: { start: p.start, end: p.end },
+          periodMonth: null,
+          billingPeriodId: p.id,
+          periodLabel: p.name,
+        }
+      : null;
+  };
+  const noPeriod = (day: string, nextLessonOn?: string) =>
+    ({
+      status: 'no-billing-period',
+      day,
+      beforeOpening: day === opensOn,
+      nextLessonOn,
+      calendarName: tpl.calendar_name,
+    }) as const;
+
+  let period = await periodOn(firstDay);
+  if (!period) return noPeriod(firstDay);
+  let counts = billableCounts(await sessionsIn(period.range), enrollment, period.range);
+  let nextLessonOn: string | null = null;
+  let noLessons: NoLessons | null = null;
+  // 這期有課、但他一堂都不用付（月底才報名，按堂）：往後找他要付的第一堂，算在那堂的那期（#3531）
+  if (basis === 'sessions' && counts.total > 0 && counts.payable === 0) {
+    // 只往後看一期；下一期還沒建的看一個月
+    const { rows } = await db.query<{ start: string; end: string }>(
+      `SELECT (x.day + 1)::text AS start,
+              greatest(x.month, (SELECT max(p.end_date) FROM billing_periods p
+                WHERE p.org_id = $1 AND p.calendar_id = $3::uuid
+                  AND p.start_date > x.day AND p.start_date <= x.month))::text AS end
+         FROM (SELECT $2::date AS day, ($2::date + 1 + interval '1 month - 1 day')::date AS month) x`,
+      [orgId, period.range.end, input.billingMode === 'period' ? tpl.calendar_id : null],
+    );
+    const ahead = rows[0]!;
+    const next = payableSessions((await sessionsIn(ahead))?.rows ?? [], enrollment, ahead).find(
+      (s) => s.payable,
+    );
+    if (!next) {
+      const classEnd = cls?.end ?? null;
+      const unscheduled = await unscheduledFrom(db, {
+        orgId,
+        classId: input.classId,
+        from: firstDay,
+        to: classEnd ?? ahead.end,
+      });
+      noLessons = whyNoLessons(firstDay, ahead.end, input.effectiveTo, classEnd, unscheduled);
+    } else if (fullAmount > 0) {
+      // 歸期看原本那天（同「這期的堂」），給人看的是真的上課那天。免收生不往後挑：0 元單照舊開在報名那期
+      nextLessonOn = next.actualDate ?? next.originalDate;
+      period = await periodOn(next.originalDate);
+      if (!period) return noPeriod(next.originalDate, nextLessonOn);
+      counts = billableCounts(await sessionsIn(period.range), enrollment, period.range);
+    }
   }
+  const { range, ...where } = period;
+  const { amount, note } = prorate(basis, fullAmount, range, active, counts, cls ?? null);
   return {
-    status: 'ok',
-    listPrice: Number(tpl.amount),
-    amount: suggested,
-    note: suggestedNote,
-    periodMonth,
-    billingPeriodId,
+    ...base,
+    ...where,
+    opensOn: nextLessonOn ? null : opensOn,
+    nextLessonOn,
+    noLessons,
+    amount,
+    note: noLessons?.text ?? note,
+    billedSessions: billedSessionsOf(counts),
   } as const;
+}
+
+/** 報名後查不到他要付的課 */
+interface NoLessons {
+  readonly text: string;
+  /** 課都排完了，班結束日或生效迄以前還是沒有課：寫了原因也不收。false＝往後一期沒有課，或還沒排課 */
+  readonly never: boolean;
+}
+
+function whyNoLessons(
+  from: string,
+  until: string,
+  effectiveTo: string | null,
+  classEnd: string | null,
+  unscheduled: string | null,
+): NoLessons {
+  // 課還沒排不等於沒有課：不擋，之後排了課由整批開帳收（計畫席 12-30）
+  const last = [effectiveTo, classEnd, until].filter((x) => x !== null).sort()[0]!;
+  if (unscheduled && unscheduled <= last) {
+    const since = unscheduled > from ? unscheduled : from;
+    return { text: `${monthDay(since)} 到 ${monthDay(last)} 還沒有排課`, never: false };
+  }
+  if (effectiveTo && effectiveTo <= until && (!classEnd || effectiveTo < classEnd)) {
+    return { text: `生效迄 ${monthDay(effectiveTo)} 以前沒有課，請改生效迄`, never: true };
+  }
+  return classEnd && classEnd <= until
+    ? {
+        text: `這班 ${monthDay(classEnd)} 結束，${monthDay(from)} 以後沒有課了`,
+        never: true,
+      }
+    : { text: `${monthDay(from)} 到 ${monthDay(until)} 沒有課`, never: false };
 }
 
 export async function enrollWithFirstInvoice(
@@ -187,7 +358,9 @@ export async function enrollWithFirstInvoice(
 ): Promise<FirstInvoiceOutcome> {
   const { orgId } = input;
   const priced = await priceFirstItem(db, input);
-  if (priced.status !== 'ok') return { status: priced.status };
+  if (priced.status !== 'ok') return priced;
+  const { noLessons } = priced;
+  if (noLessons?.never) return { status: 'no-lessons-left', message: noLessons.text };
   const negotiated = input.agreedAmount !== null && input.agreedAmount !== priced.listPrice;
   if (!input.canSetPrice && (negotiated || input.amount !== null)) {
     return { status: 'finance-required' };
@@ -199,7 +372,9 @@ export async function enrollWithFirstInvoice(
     return { status: 'amount-note-required', suggested };
   }
   const reason = input.amountNote?.trim() || input.adjustmentNote?.trim() || null;
-  if (amount === 0 && !reason) return { status: 'zero-amount-note-required' };
+  if (amount === 0 && !reason) {
+    return { status: 'zero-amount-note-required', noLessons: noLessons?.text };
+  }
   const enrollmentStatus = amount === 0 ? 'active' : 'pending_payment';
 
   const inserted = await insertEnrollments(db, {
@@ -233,15 +408,18 @@ export async function enrollWithFirstInvoice(
   }
 
   const { rows: invs } = await db.query<{ id: string; invoice_no: string | null }>(
-    `INSERT INTO invoices (org_id, student_id, issued_at, due_date, created_by)
-     VALUES ($1, $2, $3, $4, $5) RETURNING id, invoice_no`,
-    [orgId, input.studentId, input.issuedAt, dueDate, input.userId],
+    // 帳單的分校＝這班的分校（#3298）
+    `INSERT INTO invoices (org_id, student_id, issued_at, due_date, created_by, campus_id)
+     VALUES ($1, $2, $3, $4, $5, (SELECT campus_id FROM classes WHERE id = $6 AND org_id = $1))
+     RETURNING id, invoice_no`,
+    [orgId, input.studentId, input.issuedAt, dueDate, input.userId, input.classId],
   );
   const invoice = invs[0]!;
 
   const { rows: items } = await db.query<{ id: string }>(
-    `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount, period_month, billing_period_id, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    `INSERT INTO invoice_items (invoice_id, type, enrollment_id, amount, period_month, billing_period_id, note,
+                                billed_sessions, priced_at)
+     VALUES ($1, $2::invoice_item_type, $3, $4, $5, $6, $7, $8, CASE WHEN $2::invoice_item_type = 'tuition' THEN now() END) RETURNING id`,
     [
       invoice.id,
       input.billingMode === 'session_pack' ? 'session_pack' : 'tuition',
@@ -251,6 +429,7 @@ export async function enrollWithFirstInvoice(
       billingPeriodId,
       // 0 元單：原因寫在明細上（帳本看得到為什麼不收）
       input.amountNote?.trim() || (amount === 0 ? reason : null) || suggestedNote,
+      priced.billedSessions,
     ],
   );
 
@@ -278,6 +457,7 @@ export type DirectEnrollInvoiceOutcome =
   | { readonly status: 'class-ended'; readonly endDate: string }
   | { readonly status: 'class-inactive' }
   | { readonly status: 'over-quota'; readonly quota: number; readonly currentActive: number }
+  | { readonly status: 'ends-too-early'; readonly message: string }
   | FirstInvoiceOutcome;
 
 /**
@@ -304,6 +484,8 @@ export async function directEnrollWithFirstInvoice(
     if (seats.status === 'over-quota') {
       return { status: 'over-quota', quota: seats.quota, currentActive: seats.currentActive };
     }
+    const message = await endsTooEarly(db, input);
+    if (message) return { status: 'ends-too-early', message };
     return enrollWithFirstInvoice(db, input);
   });
 }
@@ -342,9 +524,10 @@ export type BatchFirstInvoiceOutcome =
       readonly adding: number;
     }
   | { readonly status: 'invalid-fee-template' }
-  | { readonly status: 'no-billing-period' }
-  /** 方案 0 元（或比例算到 0）：0 元要寫原因，批次沒有原因欄 → 逐筆報名 */
-  | { readonly status: 'zero-amount-note-required' }
+  | NoBillingPeriod
+  /** 方案 0 元（或往後一期都沒有課）：0 元要寫原因，批次沒有原因欄 → 逐筆報名 */
+  | ZeroAmount
+  | NoLessonsLeft
   /** `enrolled` 照送進來的順序；已在班上的不在裡面 */
   | { readonly status: 'done'; readonly enrolled: readonly BatchFirstInvoiceRow[] };
 
@@ -425,11 +608,11 @@ export async function batchEnrollInTx(
     });
     if (r.status === 'already-enrolled') continue;
     if (r.status !== 'done') {
-      if (r.status === 'invalid-fee-template' || r.status === 'no-billing-period') {
-        return { status: r.status };
+      // 照方案價時不會發生
+      if (r.status === 'amount-note-required' || r.status === 'finance-required') {
+        throw new Error(`batch enroll: ${r.status}`);
       }
-      // 照方案價時 amount-note-required／finance-required 不會發生；剩下的就是 0 元沒原因
-      return { status: 'zero-amount-note-required' };
+      return r;
     }
     const { enrollmentId, invoiceId, invoiceNo, amount, dueDate } = r;
     enrolled.push({ studentId, enrollmentId, invoiceId, invoiceNo, amount, dueDate });

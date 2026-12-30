@@ -1,4 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { anyPermission } from './permission.guard';
 import { AuthService, type UserRole } from './auth.service';
 import { SetupProgressService } from './setup-progress.service';
 import { NavigationGroup } from './smart-enums/navigation-group';
@@ -125,7 +126,7 @@ export class NavigationService {
         .filter((path) => !hidden.has(path))
         // 細部權限：沒有的話連入口都不顯示。這不是安全邊界（那在 Hono middleware），
         // 只是不要讓人點到必然 403 的按鈕。路由上還有 permissionGuard 擋直接打網址。
-        .filter((path) => !path.permission || this.auth.hasPermission(path.permission))
+        .filter((path) => anyPermission(path.permission, (p) => this.auth.hasPermission(p)))
         .map((path) => ({
           label: path.label,
           icon: path.icon,

@@ -1,0 +1,57 @@
+# 每天對 main 跑一次 a11y 全套（#3626）。
+#
+# 快速通道的 PR（quick/ 分支）在 verify 裡不跑 a11y，這支是補上的網：不看 quick、兩份都掃。
+# 掃描本體跟 verify 呼叫的是同一份 a11y.yml。
+#
+# 紅了開 a11y-failure issue，照 smoke.yml 的做法（理由見那支檔頭：issue 會累積、看得見，不押在有人看 email）：
+# 已經有 open 的就不重開；恢復時只關 bot 開的那張。
+#
+# 怎麼確認排程真的在跑：gh run list --workflow a11y-daily.yml --limit 5，要看到 event=schedule。
+name: a11y-daily
+
+on:
+  schedule:
+    # 台北 05:17（UTC 21:17）。避開整點：GitHub 整點排程常延遲或被丟掉
+    - cron: '17 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  a11y:
+    uses: ./.github/workflows/a11y.yml
+
+  notify:
+    needs: a11y
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - if: needs.a11y.result == 'failure'
+        run: |
+          set -euo pipefail
+          existing=$(gh issue list --label a11y-failure --state open --json number --jq 'length')
+          if [ "$existing" != "0" ]; then
+            echo "已經有 open 的 a11y-failure issue，不重複開"
+            exit 0
+          fi
+          gh label create a11y-failure --color D93F0B --description '每天的 a11y 掃描失敗(自動開立)' 2>/dev/null || true
+          gh issue create \
+            --label a11y-failure \
+            --title "每天的 a11y 掃描失敗" \
+            --body "$(printf '對 main %s 跑的 a11y（axe＋鍵盤走查）紅了。快速通道的 PR 不在 verify 跑 a11y，這是它們唯一會被掃到的地方。\n\nrun: %s/%s/actions/runs/%s\n' \
+              "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
+
+      - if: needs.a11y.result == 'success'
+        run: |
+          set -euo pipefail
+          gh issue list --label a11y-failure --state open \
+            --json number,author --jq '.[] | select(.author.login == "github-actions") | .number' \
+          | while read -r n; do
+              [ -z "$n" ] && continue
+              gh issue close "$n" --comment "a11y 已恢復（run ${GITHUB_RUN_ID}）"
+            done

@@ -50,6 +50,8 @@ async function get(
     ctx.set('roles', ['admin']);
     ctx.set('permissions', opts.permissions ?? ['manage_finance']);
     ctx.set('campusScope', opts.campusScope ?? null);
+    // 要扣掉的人（這期已有學費、還沒開課）由契約 period-moves-3529 驗
+    ctx.set('auth', { pool: { query: async () => ({ rows: [] }) } });
     await next();
   });
   app.route('/api/billing-periods', billingPeriodsApp);
@@ -102,6 +104,21 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
         pendingEnrollmentCount: 2,
       },
     ]);
+  });
+
+  it('跟著班結束、原本在讀的照數；停權跟著結束的、自己退班的不數（#3476）', async () => {
+    const left = { status: 'withdrawal', effective_to: '2026-10-20' };
+    const { body } = await get({
+      billing_periods: [period('p1', '2026-10-15', '2027-01-31')],
+      enrollments: [
+        enrollment(),
+        enrollment({ ...left, enrollment_end_snapshots: { status: 'active' } }),
+        enrollment({ ...left, enrollment_end_snapshots: { status: 'suspended' } }),
+        enrollment(left),
+      ],
+      invoice_items: [],
+    });
+    expect(body.data.map((d) => d['pendingEnrollmentCount'])).toEqual([2]);
   });
 
   // 開帳入口搬家④（計畫席 12-08）：已開始、已結束的期，開帳沒跑過就一直提醒；15 天後才開始的不列

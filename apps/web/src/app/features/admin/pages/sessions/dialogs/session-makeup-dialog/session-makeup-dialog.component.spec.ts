@@ -17,13 +17,24 @@ describe('SessionMakeupDialogComponent', () => {
 
   let listSpy: ReturnType<typeof vi.fn>;
   let setSpy: ReturnType<typeof vi.fn>;
+  let clearSpy: ReturnType<typeof vi.fn>;
+  let rosterSpy: ReturnType<typeof vi.fn>;
   let close: ReturnType<typeof vi.fn>;
   let add: ReturnType<typeof vi.fn>;
 
   function create(data: { session: Session } = { session }) {
     TestBed.resetTestingModule();
     listSpy = vi.fn().mockReturnValue(of({ data: candidates }));
-    setSpy = vi.fn().mockReturnValue(of(undefined));
+    setSpy = vi.fn().mockReturnValue(of({ notified: true }));
+    clearSpy = vi.fn().mockReturnValue(of({}));
+    rosterSpy = vi.fn().mockReturnValue(
+      of({
+        data: [
+          { studentId: 'hua', name: '小華', checked: true },
+          { studentId: 'ming', name: '小明', checked: false },
+        ],
+      }),
+    );
     close = vi.fn();
     add = vi.fn();
     TestBed.configureTestingModule({
@@ -34,7 +45,12 @@ describe('SessionMakeupDialogComponent', () => {
         { provide: MessageService, useValue: { add } },
         {
           provide: SessionsService,
-          useValue: { listMakeupCandidates: listSpy, setMakeup: setSpy },
+          useValue: {
+            listMakeupCandidates: listSpy,
+            listMakeupAttendees: rosterSpy,
+            setMakeup: setSpy,
+            clearMakeup: clearSpy,
+          },
         },
       ],
     });
@@ -61,14 +77,75 @@ describe('SessionMakeupDialogComponent', () => {
   it('指定成功後回報 refresh', () => {
     const f = create();
     const c = f.componentInstance as unknown as {
-      selectedId: { set: (v: string) => void };
+      select: (v: string) => void;
       submit: () => void;
     };
-    c.selectedId.set('c1');
+    c.select('c1');
     c.submit();
 
-    expect(setSpy).toHaveBeenCalledWith('s1', 'c1');
+    expect(rosterSpy).toHaveBeenCalledWith('c1', { sessionId: 's1' });
+    expect(setSpy).toHaveBeenCalledWith('s1', 'c1', ['hua']);
     expect(close).toHaveBeenCalledWith('refresh');
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+
+  // #3471：沒排到的會收到「不用來」，送出前要看得到幾位
+  it('選了停課寫會排幾位、幾位不用來；還沒選不寫、不能送', () => {
+    const f = create();
+    const el = f.nativeElement as HTMLElement;
+    const button = el.querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!;
+    expect(el.querySelector('[data-testid="makeup-roster"]')).toBeNull();
+    expect(button.disabled).toBe(true);
+    (f.componentInstance as unknown as { select: (v: string) => void }).select('c1');
+    f.detectChanges();
+    expect(el.querySelector('[data-testid="makeup-roster"]')?.textContent?.trim()).toBe(
+      '這堂補課會排 1 位，另外 1 位不用來。',
+    );
+    expect(button.disabled).toBe(false);
+  });
+
+  it('沒有學生可以排：說明原因、不能送', () => {
+    const f = create();
+    rosterSpy.mockReturnValue(of({ data: [] }));
+    const c = f.componentInstance as unknown as { select: (v: string) => void; submit: () => void };
+    c.select('c1');
+    f.detectChanges();
+    const el = f.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('這堂補課沒有學生可以排。');
+    expect(el.querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!.disabled).toBe(true);
+    c.submit();
+    expect(setSpy).not.toHaveBeenCalled();
+  });
+
+  it('名單存了、通知沒發出去：請他自己告訴沒排到的', () => {
+    const f = create();
+    setSpy.mockReturnValue(of({ notified: false }));
+    const c = f.componentInstance as unknown as { select: (v: string) => void; submit: () => void };
+    c.select('c1');
+    c.submit();
+    expect(add).toHaveBeenLastCalledWith(
+      expect.objectContaining({ severity: 'warn', summary: '通知沒有發出去' }),
+    );
+    expect(close).toHaveBeenCalledWith('refresh');
+  });
+
+  it('別的 409（例如平常排定的課）：照後端的原因說，不說成已經有補課', () => {
+    const f = create();
+    setSpy.mockReturnValue(
+      throwError(() => ({ status: 409, error: { error: '後端的原因', code: 'OTHER' } })),
+    );
+    const c = f.componentInstance as unknown as { select: (v: string) => void; submit: () => void };
+    c.select('c1');
+    c.submit();
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ detail: '後端的原因' }));
+    expect(rosterSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('解除連結不帶名單', () => {
+    const f = create({ session: { id: 's1', makeupFor: { id: 'c1' } } as unknown as Session });
+    (f.componentInstance as unknown as { clearLink: () => void }).clearLink();
+    expect(clearSpy).toHaveBeenCalledWith('s1');
+    expect(setSpy).not.toHaveBeenCalled();
   });
 
   /**
@@ -87,10 +164,10 @@ describe('SessionMakeupDialogComponent', () => {
       throwError(() => ({ status: 409, error: { code: 'MAKEUP_TARGET_ALREADY_COVERED' } })),
     );
     const c = f.componentInstance as unknown as {
-      selectedId: { set: (v: string | null) => void; (): string | null };
+      select: (v: string) => void;
       submit: () => void;
     };
-    c.selectedId.set('c1');
+    c.select('c1');
     c.submit();
 
     const toast = add.mock.calls.map((call) => call[0])[0] as { severity: string; summary: string };
@@ -106,10 +183,10 @@ describe('SessionMakeupDialogComponent', () => {
     const f = create();
     setSpy.mockReturnValue(throwError(() => ({ status: 500, error: { error: '設定補課失敗' } })));
     const c = f.componentInstance as unknown as {
-      selectedId: { set: (v: string) => void };
+      select: (v: string) => void;
       submit: () => void;
     };
-    c.selectedId.set('c1');
+    c.select('c1');
     c.submit();
 
     expect((add.mock.calls[0][0] as { severity: string }).severity).toBe('error');

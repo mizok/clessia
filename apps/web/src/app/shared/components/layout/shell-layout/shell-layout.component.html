@@ -86,7 +86,7 @@
         @if (nav.notificationsRoute(); as bellRoute) {
           <a
             data-part="bell"
-            class="relative inline-grid size-11 shrink-0 place-items-center rounded-md wide:size-10 text-zinc-300 no-underline hover:bg-zinc-800 hover:text-white aria-[current=page]:bg-zinc-800 aria-[current=page]:text-white"
+            class="hover-pad inline-grid size-11 shrink-0 place-items-center wide:size-10 text-zinc-300 no-underline hover:before:bg-zinc-800 hover:text-white aria-[current=page]:before:bg-zinc-800 aria-[current=page]:text-white"
             [routerLink]="bellRoute"
             routerLinkActive
             ariaCurrentWhenActive="page"
@@ -164,6 +164,7 @@
         (detach)="onTabDetach($event)"
       />
     </main>
+    <app-scroll-hint data-part="page-scroll-hint" [of]="content" [paused]="hintPaused()" />
   </div>
 
   <!-- 手機底部分頁列（擁有者 12-12 定案 D）：☰ 固定最左，後面是 nav.bottomItems（每角色一套，權限過濾在服務裡）。
@@ -260,7 +261,11 @@
       <i class="pi pi-times relative text-sm" aria-hidden="true"></i>
     </button>
   </div>
-  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1 pr-3 pb-2 pl-2.5">
+  <div
+    #drawerScroll
+    data-part="drawer-scroll"
+    class="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1 pr-3 pb-2 pl-2.5"
+  >
     <!-- 最近去過：灰膠囊、最多三顆，群條是灰的 -->
     @if (nav.recent().length > 0) {
       <section aria-labelledby="drawer-recent-title">
@@ -321,6 +326,7 @@
       </section>
     }
   </div>
+  <app-scroll-hint [of]="drawerScroll" />
   @if (auth.activeRole()) {
     <div
       class="flex shrink-0 items-center justify-end gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-3.5 text-base text-zinc-500"

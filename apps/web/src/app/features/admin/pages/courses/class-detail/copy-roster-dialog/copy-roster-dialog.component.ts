@@ -124,7 +124,10 @@ export class CopyRosterDialogComponent implements OnInit {
 
   protected readonly filteredCount = computed(() => {
     const statuses = this.selectedStatuses();
-    return this.sourceEnrollments().filter((e) => statuses.includes(e.status)).length;
+    // 跟著班結束的照結束前的狀態算（#3476，API 同）
+    return this.sourceEnrollments().filter((e) =>
+      statuses.includes(e.statusBeforeClassEnd ?? e.status),
+    ).length;
   });
 
   protected readonly copyResult = signal<CopyFromClassResult | null>(null);
@@ -263,6 +266,7 @@ export class CopyRosterDialogComponent implements OnInit {
             code === 'CLASS_ENDED' ||
             code === 'CLASS_INACTIVE' ||
             code === 'NO_BILLING_PERIOD' ||
+            code === 'NO_LESSONS_LEFT' ||
             code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
             code === 'INVALID_FEE_TEMPLATE'
           ) {

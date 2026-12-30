@@ -59,6 +59,7 @@ const inv = (over: Partial<Inv> = {}): Inv => ({
   total: 4800,
   netPaid: 2000,
   voidedAt: null,
+  campusName: '文山旗艦校',
   items: [item()],
   payments: [pay()],
   createdAt: '2026-11-01T00:00:00.000Z',
@@ -348,6 +349,22 @@ describe('從課表「待繳費」進來（?invoice=，#3375）', () => {
 });
 
 describe('③A 色面', () => {
+  // #3298：帳單各屬一間分校、帳戶不同 —— 分屬兩間才寫分校名
+  it('帳單分屬兩間分校：每列寫分校名；同一間不寫', () => {
+    const campuses = (data: Inv[]) => {
+      TestBed.resetTestingModule();
+      setup({ response: res(data) });
+      return [...el().querySelectorAll('[data-testid="row-campus"]')].map((e) =>
+        e.textContent!.trim(),
+      );
+    };
+    expect(campuses([inv(), inv({ id: 'b' })])).toEqual([]);
+    expect(campuses([inv(), inv({ id: 'b', campusName: '景美分校' })])).toEqual([
+      expect.stringContaining('文山旗艦校'),
+      expect.stringContaining('景美分校'),
+    ]);
+  });
+
   it('A2（P1）：h1 還要繳多少、副行「3 天後到期 · 11/13（五）」、數字列只有待繳；已繳照報名分行不加總（R40）', () => {
     setup();
     expect(h1()).toBe('張宇軒還要繳2,800元。');
@@ -582,6 +599,19 @@ describe('③B 待繳列', () => {
       ]),
     });
     expect(txt(rows('pending')[0])).toContain('2026 年 9–1 月期學費');
+  });
+
+  it('班延期改過期的學費（#3529）：寫原本哪期、班改到哪天開課', () => {
+    const moved = { label: '10–12 月', opensOn: '2027-01-05' };
+    setup({
+      response: res([
+        inv({
+          items: [item({ periodMonth: null, billingPeriodName: '1–3 月', movedFrom: moved })],
+        }),
+      ]),
+    });
+    openDialog(rows('pending')[0]);
+    expect(txt(el().querySelector('[data-part="detail-items"]'))).toContain('原 10–12 月，班改到 1/5 開課');
   });
 
   it('區塊順序：待繳 → 怎麼繳 → 其他孩子 → 已繳清（②）', () => {
@@ -945,6 +975,29 @@ describe('③G 明細', () => {
     openDialog(rows('paid')[0]);
     const p = txt(el().querySelector('[data-part="detail-payments"]'));
     expect(p).toBe('9/2 · 現金 收據 88 4,800 元 10/20 · 現金退款 −2,400 元');
+  });
+
+  it('退費那筆有號碼：寫「退費證明 N」不寫收據（#3505）', () => {
+    const r = inv({
+      status: 'paid',
+      total: 2400,
+      netPaid: 2400,
+      payments: [
+        pay({ amount: 4800, paidAt: '2026-09-02' }),
+        pay({ id: 'rf', kind: 'refund', amount: 2400, paidAt: '2026-10-20', receiptNo: 89 }),
+      ],
+    });
+    setup({
+      response: res([r], {
+        totalDue: 0,
+        total: 1,
+        nextDue: null,
+        counts: { pending: 0, paid: 1, voided: 0 },
+      }),
+    });
+    openDialog(rows('paid')[0]);
+    const p = txt(el().querySelector('[data-part="detail-payments"]'));
+    expect(p).toBe('9/2 · 現金 收據 88 4,800 元 10/20 · 現金退款 退費證明 89 −2,400 元');
   });
 
   it('看怎麼繳：關對話框、捲到並把焦點落在怎麼繳的 h2', async () => {

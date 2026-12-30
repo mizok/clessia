@@ -9,7 +9,6 @@ import { StudentsService } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 
 describe('StudentPickerDialogComponent', () => {
   let fixture: ComponentFixture<StudentPickerDialogComponent>;
@@ -81,7 +80,9 @@ describe('StudentPickerDialogComponent', () => {
         ],
       }),
     ),
-    prorationPreview: vi.fn(() => of({ fullAmount: 4500, amount: 4500, note: null })),
+    prorationPreview: vi.fn(() =>
+      of({ fullAmount: 4500, amount: 4500, note: null, periodLabel: '3 月', opensOn: null }),
+    ),
   };
   /** 一律開單（12-07 ②）：整批一個方案 */
   const PLAN = { billingMode: 'monthly', feeTemplateId: 'ft-1' } as const;
@@ -139,7 +140,6 @@ describe('StudentPickerDialogComponent', () => {
         { provide: EnrollmentsService, useValue: enrollmentsServiceMock },
         { provide: FeeTemplatesService, useValue: feeTemplatesServiceMock },
         { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
-        { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
         { provide: DynamicDialogRef, useValue: dialogRefMock },
         {
           provide: DynamicDialogConfig,
@@ -329,6 +329,7 @@ describe('StudentPickerDialogComponent', () => {
       'CLASS_ENDED',
       'CLASS_INACTIVE',
       'NO_BILLING_PERIOD',
+      'NO_LESSONS_LEFT',
       'ZERO_AMOUNT_NOTE_REQUIRED',
       'INVALID_FEE_TEMPLATE',
     ])('伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認頁', (code) => {
