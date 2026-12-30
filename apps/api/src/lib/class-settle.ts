@@ -264,7 +264,7 @@ async function attendedUnbilled(
   enrollment: EnrollmentRow,
 ): Promise<ClassSettleRow['unbilled']> {
   if (row.free || (row.status !== 'pending_payment' && row.was === 'active')) return [];
-  const periods = await readUnbilled(
+  const { unbilled: periods } = await readUnbilled(
     db,
     { ...input, now: '23:59' },
     enrollment,

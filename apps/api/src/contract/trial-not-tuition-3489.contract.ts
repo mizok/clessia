@@ -509,7 +509,8 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     expect(e.period).toBe('二月');
     await attend(kid, math, '02-10');
     expect((await leave(e.enrollmentId, '02-10')).unbilled).toMatchObject([
-      { periodName: '一月', usage: { used: 4, total: 4, unit: 'day' } },
+      // 分母同整批開帳：整個 1 月（#3580）
+      { periodName: '一月', usage: { used: 4, total: 31, unit: 'day' } },
     ]);
   });
 

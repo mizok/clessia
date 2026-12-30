@@ -4,12 +4,12 @@ import type {
   WithdrawalUnbilled,
 } from '@core/enrollments.service';
 
-/** 這張還有沒有可以少收的：課都上過、之後也沒有堂的，不問、照收（#3477 (d)） */
+/** 這張還有沒有可以少收的：課都上過、之後也沒有堂、停權沒來的都處理過，不問、照收（#3477 (d)、#3580） */
 export function canWaive(
   invoice: Pick<WithdrawalPlanInvoice, 'usage' | 'laterSessions' | 'maxWaive'>,
 ): boolean {
-  const { used, total } = invoice.usage;
-  return invoice.maxWaive > 0 && (invoice.laterSessions > 0 || used < total);
+  const { used, total, suspended } = invoice.usage;
+  return invoice.maxWaive > 0 && (invoice.laterSessions > 0 || suspended > 0 || used < total);
 }
 
 /** 「12 月學費」「秋季班學費」「堂數」；手動開、看不出哪一期的附上帳單編號 */
@@ -23,13 +23,27 @@ export function invoiceTitle(
   return ['學費', invoice.invoiceNo ?? null].filter(Boolean).join(' ');
 }
 
+/** 停權沒來的堂分開寫（#3580）：只把數字變小的話，看不出另外幾堂是缺席還是停權 */
 export function usageText({
   type,
   usage,
 }: Pick<WithdrawalPlanInvoice, 'usage'> & Partial<Pick<WithdrawalPlanInvoice, 'type'>>): string {
-  const { used, total, unit } = usage;
-  if (total === 0) return type === 'session_pack' ? '看不出用了幾堂' : '看不出上了幾堂';
+  const { used, total, unit, suspended, handled } = usage;
+  const missed = [
+    suspended > 0 ? `停權沒來 ${suspended} 堂` : '',
+    handled > 0 ? `停權沒來 ${handled} 堂（之前處理過）` : '',
+  ].filter(Boolean);
+  if (total === 0) {
+    if (type === 'session_pack') return '看不出用了幾堂';
+    if (used === 0) return '看不出上了幾堂';
+    return [`上了 ${used} 堂`, ...missed, '後面的課還沒排，看不出共幾堂'].join('，');
+  }
   if (type === 'session_pack') return `用掉 ${used} 堂、剩 ${total - used} 堂`;
+  if (missed.length > 0) {
+    return unit === 'day'
+      ? `讀了 ${used}／${total} 天，其中${missed.join('、')}`
+      : [`上了 ${used - handled} 堂`, ...missed, `這期共 ${total} 堂`].join('，');
+  }
   if (used === 0) return '還沒開始上';
   if (used >= total) return '課都上過了';
   return unit === 'day' ? `讀了 ${used}／${total} 天` : `上了 ${used}／${total} 堂`;

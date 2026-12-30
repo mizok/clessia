@@ -1434,14 +1434,24 @@ const withdrawalError = (reason: WithdrawalFailure) => ({
   message: WITHDRAWAL_MESSAGE[reason],
 });
 
+/** 上了幾堂；按天折算或還沒排課時是天數。`total` 0＝看不出共幾堂 */
+const WithdrawalUsageSchema = z.object({
+  used: z.number(),
+  total: z.number(),
+  unit: z.enum(['session', 'day']),
+  /** 停權沒來、還沒決定過的堂（#3580），不算在 `used` 裡 */
+  suspended: z.number(),
+  /** 停權沒來、之前處理過的堂：算在 `used` 裡，不再問 */
+  handled: z.number(),
+});
+
 const SettlementInvoiceSchema = z.object({
   id: z.string(),
   invoiceNo: z.string().nullable(),
   type: z.enum(['tuition', 'session_pack']),
   periodName: z.string().nullable(),
   periodMonth: z.string().nullable(),
-  /** 上了幾堂；按天折算或還沒排課時是天數。`total` 0＝看不出涵蓋哪一段，全部都要收 */
-  usage: z.object({ used: z.number(), total: z.number(), unit: z.enum(['session', 'day']) }),
+  usage: WithdrawalUsageSchema,
   /** 這班在這張帳單上的錢 */
   amount: z.number(),
   /** 同一張帳單上別班、餐費的錢 */
@@ -1489,13 +1499,17 @@ const WithdrawalPlanSchema = z
         periodMonth: z.string().nullable(),
         billingPeriodId: z.string().nullable(),
         periodName: z.string().nullable(),
-        usage: z.object({
-          used: z.number(),
-          total: z.number(),
-          unit: z.enum(['session', 'day']),
-        }),
+        usage: WithdrawalUsageSchema,
         /** 這段到最後上課日要上幾堂（同整批開帳的算法，數不到 null）；當場開的學費明細記成 billed_sessions（#3501） */
         billedSessions: z.number().nullable(),
+      }),
+    ),
+    /** 還沒開帳、整段都在停權的月或期：不用開單 */
+    pausedPeriods: z.array(
+      z.object({
+        periodMonth: z.string().nullable(),
+        billingPeriodId: z.string().nullable(),
+        periodName: z.string().nullable(),
       }),
     ),
     /** 最後上課日之後訂的餐，那天在這間分校沒有別的課 */
@@ -1582,9 +1596,10 @@ app.openapi(
           ...plan,
           upcoming: [...plan.upcoming],
           pendingReports: [...plan.pendingReports],
-          // 最後上課日之後那幾堂的 id 是伺服器自己用的，不給
+          // 最後上課日之後、停權沒來那幾堂的 id 是伺服器自己用的，不給
           invoices: plan.invoices.map(({ later: _later, ...invoice }) => invoice),
-          unbilled: [...plan.unbilled],
+          unbilled: plan.unbilled.map(({ suspendedSessionIds: _ids, ...row }) => row),
+          pausedPeriods: [...plan.pausedPeriods],
           meals: [...plan.meals],
           unbilledMeals: plan.unbilledMeals,
         },

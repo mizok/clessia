@@ -5,13 +5,14 @@ import { of, Subject, throwError } from 'rxjs';
 import { EnrollmentsService, type WithdrawalPlan } from '@core/enrollments.service';
 import { WithdrawDialogComponent } from './withdraw-dialog.component';
 
+const NO_PAUSE = { suspended: 0, handled: 0 };
 const BILL = {
   id: 'i1',
   invoiceNo: 'INV-1',
   type: 'tuition' as const,
   periodName: null,
   periodMonth: '2026-12-01',
-  usage: { used: 3, total: 8, unit: 'session' as const },
+  usage: { used: 3, total: 8, unit: 'session' as const, ...NO_PAUSE },
   amount: 4000,
   othersAmount: 0,
   netPaid: 0,
@@ -33,6 +34,7 @@ const PLAN: WithdrawalPlan = {
   pendingReports: [],
   invoices: [],
   unbilled: [],
+  pausedPeriods: [],
   meals: [],
   unbilledMeals: { count: 0, amount: 0 },
 };
@@ -216,11 +218,16 @@ describe('WithdrawDialogComponent（#3300）', () => {
           ...BILL,
           id: 'm1',
           periodMonth: null,
-          usage: { used: 0, total: 0, unit: 'session' },
+          usage: { used: 0, total: 0, unit: 'session', ...NO_PAUSE },
           laterSessions: 0,
         },
         { ...BILL, id: 'z1', amount: 0, maxWaive: 0, laterSessions: 0 },
-        { ...BILL, id: 'd1', usage: { used: 8, total: 8, unit: 'session' }, laterSessions: 0 },
+        {
+          ...BILL,
+          id: 'd1',
+          usage: { used: 8, total: 8, unit: 'session', ...NO_PAUSE },
+          laterSessions: 0,
+        },
         // 手動開、學費也已經 0 元：沒有錢可退，不叫他去退費
         {
           ...BILL,
@@ -228,7 +235,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
           periodMonth: null,
           amount: 0,
           maxWaive: 0,
-          usage: { used: 0, total: 0, unit: 'session' },
+          usage: { used: 0, total: 0, unit: 'session', ...NO_PAUSE },
           laterSessions: 0,
         },
       ],
@@ -241,6 +248,68 @@ describe('WithdrawDialogComponent（#3300）', () => {
     expect(of('m0')).toContain('這班的學費已經是 0 元。');
     expect(of('m0')).not.toContain('退費');
     expect(el().querySelectorAll('[role="radiogroup"]')).toHaveLength(0);
+  });
+
+  describe('停權沒來的堂分開寫（#3580）', () => {
+    const bill = (usage: Partial<typeof BILL.usage>, more: Partial<typeof BILL> = {}) => ({
+      ...BILL,
+      laterSessions: 0,
+      ...more,
+      usage: { ...BILL.usage, total: 8, ...usage },
+    });
+    const shown = () => el().querySelector('[data-invoice="i1"]')!.textContent!;
+
+    it('先開帳後停權：寫三個數字，可以選少收', async () => {
+      await open({ invoices: [bill({ used: 4, suspended: 4 })] });
+      expect(shown()).toContain('上了 4 堂，停權沒來 4 堂，這期共 8 堂');
+      radio('少收').click();
+      await settle();
+      await fill('[data-testid="waive-i1"]', '1');
+      expect(shown()).toContain('少收 1 元');
+    });
+
+    it('按天：天數讀滿了，有停權沒來的一樣可以選', async () => {
+      const usage = { used: 31, total: 31, unit: 'day' as never, suspended: 4 };
+      await open({ invoices: [bill(usage)] });
+      expect(shown()).toContain('讀了 31／31 天，其中停權沒來 4 堂');
+      expect(el().querySelectorAll('[role="radiogroup"]')).toHaveLength(1);
+    });
+
+    it('之前處理過的：寫出來、不再問，也不寫課都上過了', async () => {
+      await open({ invoices: [bill({ used: 8, handled: 4 })] });
+      expect(shown()).toContain('上了 4 堂，停權沒來 4 堂（之前處理過），這期共 8 堂');
+      expect(shown()).toContain('停權的課之前處理過了，這裡照收。');
+      expect(shown()).not.toContain('課都上過了');
+      expect(el().querySelectorAll('[role="radiogroup"]')).toHaveLength(0);
+    });
+
+    it('還沒開帳：同樣分開寫；後面的課還沒排寫看不出共幾堂；整段停權的寫一行', async () => {
+      const period = { billingPeriodId: null, periodName: null, billedSessions: 6 };
+      await open({
+        unbilled: [
+          { ...period, periodMonth: '2026-11-01', usage: bill({ used: 2, suspended: 4 }).usage },
+          {
+            ...period,
+            periodMonth: '2026-12-01',
+            usage: bill({ used: 4, total: 0, suspended: 3 }).usage,
+          },
+        ],
+        pausedPeriods: [
+          { periodMonth: '2027-01-01', billingPeriodId: null, periodName: null },
+          { periodMonth: null, billingPeriodId: 'p', periodName: '寒假班' },
+        ],
+      });
+      expect(text()).toContain('上了 2 堂，停權沒來 4 堂，這期共 8 堂');
+      expect(text()).toContain('上了 4 堂，停權沒來 3 堂，後面的課還沒排，看不出共幾堂');
+      expect(el().querySelector('[data-testid="withdraw-paused"]')!.textContent).toBe(
+        '1 月、寒假班都在停權，不用開帳單。',
+      );
+    });
+
+    it('沒有整段停權的：那一行不出現', async () => {
+      await open({ invoices: [BILL] });
+      expect(el().querySelector('[data-testid="withdraw-paused"]')).toBeNull();
+    });
   });
 
   it('堂數制選退：寫剩下的堂會一起收回（#3578 第 5 點）', async () => {
@@ -302,7 +371,12 @@ describe('WithdrawDialogComponent（#3300）', () => {
     await open({
       invoices: [
         BILL,
-        { ...BILL, id: 'i2', usage: { used: 8, total: 8, unit: 'session' }, laterSessions: 0 },
+        {
+          ...BILL,
+          id: 'i2',
+          usage: { used: 8, total: 8, unit: 'session', ...NO_PAUSE },
+          laterSessions: 0,
+        },
       ],
     });
     expect(el().querySelectorAll('[role="radiogroup"]')).toHaveLength(1);
@@ -371,7 +445,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
       periodMonth: '2026-11-01',
       billingPeriodId: null,
       periodName: null,
-      usage: { used: 4, total: 8, unit: 'session' as const },
+      usage: { used: 4, total: 8, unit: 'session' as const, ...NO_PAUSE },
       billedSessions: 4,
     };
     await open({ unbilled: [NOV] });
@@ -479,7 +553,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
       periodMonth: '2026-11-01',
       billingPeriodId: null,
       periodName: null,
-      usage: { used: 4, total: 8, unit: 'session' as const },
+      usage: { used: 4, total: 8, unit: 'session' as const, ...NO_PAUSE },
       billedSessions: 4,
     };
     const NOV_BILL = { ...BILL, id: 'i2', invoiceNo: 'INV-2', periodMonth: '2026-11-01' };
@@ -538,7 +612,9 @@ describe('WithdrawDialogComponent（#3300）', () => {
 
     it('W15 只有一張課都上過的：沒有原因欄，寫了退班原因就能送', async () => {
       await open({
-        invoices: [{ ...BILL, usage: { used: 8, total: 8, unit: 'session' }, laterSessions: 0 }],
+        invoices: [
+          { ...BILL, usage: { used: 8, total: 8, unit: 'session', ...NO_PAUSE }, laterSessions: 0 },
+        ],
       });
       await fill('#withdraw-reason', '搬家');
       expect(note()).toBeUndefined();
@@ -623,7 +699,11 @@ describe('WithdrawDialogComponent（#3300）', () => {
       lastDay: '2026-12-24',
       minDay: '2027-01-10',
       invoices: [
-        { ...BILL, netPaid: 4000, usage: { used: 0, total: 8, unit: 'session' as const } },
+        {
+          ...BILL,
+          netPaid: 4000,
+          usage: { used: 0, total: 8, unit: 'session' as const, ...NO_PAUSE },
+        },
       ],
     };
 

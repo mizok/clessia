@@ -216,6 +216,10 @@
     </section>
   }
 
+  @if (pausedText(); as paused) {
+    <p class="m-0 text-sm text-zinc-600" data-testid="withdraw-paused">{{ paused }}</p>
+  }
+
   @if (keepNoteTitle(); as title) {
     <section class="flex flex-col gap-1">
       <label class="text-md font-semibold text-zinc-700" for="withdraw-keep-note"

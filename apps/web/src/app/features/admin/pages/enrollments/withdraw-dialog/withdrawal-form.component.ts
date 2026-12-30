@@ -183,7 +183,9 @@ export class WithdrawalFormComponent {
             ? '這班的學費已經是 0 元。'
             : invoice.usage.total === 0
               ? '看不出上了幾堂，這裡先照收。要退，退班後到帳單按「退費」。'
-              : '課都上過了，照收。',
+              : invoice.usage.handled > 0
+                ? '停權的課之前處理過了，這裡照收。'
+                : '課都上過了，照收。',
       };
     }),
   );
@@ -203,6 +205,13 @@ export class WithdrawalFormComponent {
       };
     }),
   );
+  /** 整段都在停權的：寫一行，財務才不會以為漏了（#3580） */
+  protected readonly pausedText = computed(() => {
+    const names = this.plan().pausedPeriods.map((p) =>
+      p.periodMonth ? `${Number(p.periodMonth.slice(5, 7))} 月` : (p.periodName ?? ''),
+    );
+    return names.length > 0 ? `${names.join('、')}都在停權，不用開帳單。` : null;
+  });
   /** 照收／少收原因那一格：null＝不用問 */
   protected readonly keepNoteTitle = computed(() =>
     keepNoteLabel(
