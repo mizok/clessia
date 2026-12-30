@@ -693,7 +693,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(await take(at(m, '2027-03-25'))).toMatchObject({ status: 'done' });
       expect(await total(m.invoice)).toBe(857);
       const items = await q<{ note: string; amount: number; waiver_role: string | null }>(
-        `select note, amount, waiver_role::text as waiver_role from invoice_items
+        `select note, amount::int as amount, waiver_role::text as waiver_role from invoice_items
           where invoice_id = $1 and type = 'adjustment' order by amount`,
         [m.invoice],
       );
@@ -992,13 +992,29 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
     });
 
-    it('那期學費是手動開的（沒記堂數）：不列、數給視窗', async () => {
+    it('同一期行政手動再加一筆學費（系統 1,333＋手動 500）：不算，視窗列名字', async () => {
+      const m = await midway();
+      await q(
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+         values ($1, 'tuition', $2, 500, '2027-03-01')`,
+        [m.invoice, m.enrollment],
+      );
+      expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
+        rows: [],
+        manual: ['陳小華'],
+      });
+    });
+
+    it('那期學費是手動開的（沒記堂數）：不列、視窗列名字', async () => {
       const m = await midway();
       await q(
         'update invoice_items set billed_sessions = null, billed_total_sessions = null where invoice_id = $1',
         [m.invoice],
       );
-      expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({ rows: [], manual: 1 });
+      expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
+        rows: [],
+        manual: ['陳小華'],
+      });
     });
 
     it('不列：繳整月的、免收的、刪在他加入前的、作廢帳單上的', async () => {
@@ -1028,7 +1044,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       status: 200,
       body: {
         blocks: [],
-        fix: { rows: [], meals: [], manual: 0 },
+        fix: { rows: [], meals: [], manual: [] },
         undecided: 0,
         notifies: true,
         startTime: '19:00',

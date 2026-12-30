@@ -53,8 +53,11 @@ export interface FixMeal {
 export interface FixPlan {
   readonly rows: readonly FixRow[];
   readonly meals: readonly FixMeal[];
-  /** 那期學費是手動開的（沒記堂數）張數：系統算不出來，視窗請行政自己看；不擋刪除 */
-  readonly manual: number;
+  /**
+   * 那期學費系統算不出來的學生名字（手動開、沒記堂數；或同一期有兩筆以上沒作廢的學費，例如行政手動再加一筆）：
+   * 視窗寫名字、請自己看；不擋刪除
+   */
+  readonly manual: readonly string[];
 }
 
 interface FixSession {
@@ -83,7 +86,7 @@ interface TuitionItem {
 
 /**
  * 誰算「照堂數折算的人」：機構按堂折算、月繳或期繳、不是免收、那期的學費開在沒作廢的帳單上且記了開帳當時的
- * 堂數與總堂數（照天數、手動開的沒有 → 不算，`manual` 數給視窗）、那堂算在他要上的堂裡、開帳時沒因停權扣掉那堂。
+ * 堂數與總堂數（照天數、手動開的沒有；同一期兩筆以上也不算 → `manual` 列名字給視窗）、那堂算在他要上的堂裡、開帳時沒因停權扣掉那堂。
  *
  * 按比例算（討論席與反方席 12-30 定案，#3481 issuecomment-8215614834）：比例＝他的堂數 ÷ 總堂數。
  * - 該少收總數＝那筆學費 ×（1 − 刪後比例 ÷ 開帳時比例）
@@ -108,13 +111,13 @@ async function planRows(
   db: Queryable,
   orgId: string,
   s: FixSession,
-): Promise<{ rows: FixRow[]; manual: number }> {
+): Promise<{ rows: FixRow[]; manual: string[] }> {
   const org = await rowsOf<{ basis: string }>(
     db,
     'select proration_basis::text as basis from public.organizations where id = $1::uuid',
     [orgId],
   );
-  if (org[0]?.basis !== 'sessions') return { rows: [], manual: 0 };
+  if (org[0]?.basis !== 'sessions') return { rows: [], manual: [] };
   const ens = await rowsOf<EnrollmentRow>(
     db,
     `select e.id, st.name as student_name, e.billing_mode::text as billing_mode, ft.calendar_id
@@ -129,14 +132,16 @@ async function planRows(
   const classStart =
     (await classDays(db, { orgId, classIds: [s.classId] })).get(s.classId)?.start ?? null;
   const out: FixRow[] = [];
-  const manual = new Set<string>();
+  const manual: string[] = [];
   // ponytail: 一位一位查（班上幾十人），慢了再合成一條 SQL
   for (const e of ens) {
     const found = await tuitionOf(db, orgId, e, s.sessionDate);
     if (!found) continue;
-    const { period, item } = found;
-    if (item.billed_sessions === null || item.billed_total_sessions === null) {
-      manual.add(item.invoice_id);
+    const { period, items } = found;
+    const item = items[0]!;
+    // 同一期兩筆以上（行政手動再加一筆）或沒記堂數：系統算不出來，列名字請自己看（計畫席 12-30，reviewer2 ②）
+    if (items.length > 1 || item.billed_sessions === null || item.billed_total_sessions === null) {
+      manual.push(e.student_name);
       continue;
     }
     if (item.amount <= 0 || item.billed_total_sessions <= 0) continue;
@@ -170,6 +175,7 @@ async function planRows(
       const c = sessionCounts(list, who, period);
       return c.total > 0 ? (c.payable - suspended(list)) / c.total : 0;
     };
+    // billed_sessions 含停權堂（billing-runs.ts 的 billableCounts），金額由 withoutMissed 另扣，所以這裡減一次才對得上金額
     const atBilling =
       (item.billed_sessions - (item.deducted?.length ?? 0)) / item.billed_total_sessions;
     if (atBilling <= 0) continue;
@@ -196,16 +202,16 @@ async function planRows(
       expected: money,
     });
   }
-  return { rows: out, manual: manual.size };
+  return { rows: out, manual };
 }
 
-/** 那天那期的學費明細（沒作廢）；月繳看那個月、期繳看那堂落在的那期 */
+/** 那天那期的學費明細（沒作廢的全部，最早的在前）；月繳看那個月、期繳看那堂落在的那期 */
 async function tuitionOf(
   db: Queryable,
   orgId: string,
   e: EnrollmentRow,
   date: string,
-): Promise<{ period: DateRange; item: TuitionItem } | null> {
+): Promise<{ period: DateRange; items: TuitionItem[] } | null> {
   let period: DateRange = monthRange(date);
   let bpId: string | null = null;
   if (e.billing_mode === 'period') {
@@ -232,10 +238,10 @@ async function tuitionOf(
       where i.org_id = $1::uuid and i.voided_at is null and ii.type = 'tuition'
         and ii.enrollment_id = $2::uuid
         and (case when $3::uuid is null then ii.period_month = $4::date else ii.billing_period_id = $3::uuid end)
-      order by i.created_at limit 1`,
+      order by i.created_at, ii.created_at`,
     [orgId, e.id, bpId, period.start],
   );
-  return rows[0] ? { period, item: rows[0] } : null;
+  return rows.length > 0 ? { period, items: rows } : null;
 }
 
 /** 那天這班有訂餐、而且那天沒有別的課的孩子（有別的課的餐照舊、不列） */

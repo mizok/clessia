@@ -179,7 +179,7 @@ async function inspect(
     undecided,
     fix:
       blocks.length > 0
-        ? { rows: [], meals: [], manual: 0 }
+        ? { rows: [], meals: [], manual: [] }
         : await planFix(db, input.orgId, {
             id: r.id,
             classId: r.class_id,

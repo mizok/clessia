@@ -5483,7 +5483,7 @@ const SessionDeleteCheckSchema = z.object({
       }),
     ),
     /** 那期學費手動開的（沒記堂數）張數：系統算不出少收，請自己看；不擋 */
-    manual: z.number().int(),
+    manual: z.array(z.string()),
   }),
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: z.boolean(),
@@ -5545,7 +5545,7 @@ app.openapi(
       {
         ...check,
         blocks: [...check.blocks],
-        fix: { rows: [...check.fix.rows], meals: [...check.fix.meals], manual: check.fix.manual },
+        fix: { rows: [...check.fix.rows], meals: [...check.fix.meals], manual: [...check.fix.manual] },
       },
       200,
     );

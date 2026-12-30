@@ -83,7 +83,7 @@ export class SessionDeleteDialogComponent {
   });
   protected readonly rows = computed(() => this.check()?.fix.rows ?? []);
   protected readonly meals = computed(() => this.check()?.fix.meals ?? []);
-  protected readonly manual = computed(() => this.check()?.fix.manual ?? 0);
+  protected readonly manual = computed(() => this.check()?.fix.manual ?? []);
   /** 有人要少收卻沒有財務權限：不給刪 */
   protected readonly financeBlocked = computed(() => this.rows().length > 0 && !this.canFinance);
   protected readonly amountOf = (r: SessionFixRow) => this.amounts()[r.enrollmentId] ?? r.suggested;

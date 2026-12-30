@@ -100,9 +100,9 @@
         </section>
       }
 
-      @if (manual() > 0) {
+      @if (manual().length > 0) {
         <p class="m-0 text-md text-zinc-700" data-testid="del-manual">
-          另有 {{ manual() }} 張手動開的帳單，系統算不出來，請自己看。
+          {{ manual().join('、') }}的帳單是手動開的，系統算不出來，請自己看。
         </p>
       }
 
@@ -120,6 +120,7 @@
               <label class="flex min-h-11 cursor-pointer items-center gap-1 text-md text-zinc-800">
                 <input
                   type="radio"
+                  class="m-0 accent-zinc-900"
                   value="cancel"
                   [name]="'meal-' + m.studentId"
                   [checked]="mealChoice()[m.studentId] === 'cancel'"
@@ -131,6 +132,7 @@
               <label class="flex min-h-11 cursor-pointer items-center gap-1 text-md text-zinc-800">
                 <input
                   type="radio"
+                  class="m-0 accent-zinc-900"
                   value="keep"
                   [name]="'meal-' + m.studentId"
                   [checked]="mealChoice()[m.studentId] === 'keep'"
