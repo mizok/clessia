@@ -255,8 +255,9 @@ describe('GlobalSearchComponent', () => {
     );
   });
 
-  /** #1314 殼層：A6 `.top__search` 高 34、input 預設 padding 1px 2px；手機鈕 44px 方形、padding 6、無 hover 底 */
-  it('A6 幾何：桌機框 34px、input 1px 2px；手機鈕 44px（A27）、方角、padding 6', () => {
+  /** #1314 殼層：A6 `.top__search` 高 34、input 預設 padding 1px 2px；手機鈕 44px、padding 6。
+   *  手機鈕本身透明；滑過的灰底由 hover-pad 畫在 before 上，小圓角跟頂欄其他鈕同一個值（#3597，原本方角、無 hover 底） */
+  it('A6 幾何：桌機框 34px、input 1px 2px；手機鈕 44px（A27）、padding 6、滑過有小圓角灰底', () => {
     const cls = (e: Element | null) => (e as HTMLElement).className.split(/\s+/);
     const label = head().closest('label')!;
     expect(cls(label)).toContain('h-[34px]');
@@ -265,9 +266,10 @@ describe('GlobalSearchComponent', () => {
     expect(cls(head())).toContain('px-0.5');
     expect(cls(head())).toContain('py-px');
     const btn = el.querySelector('button[aria-label="全站搜尋"]')!;
-    for (const c of ['size-11', 'rounded-none', 'p-1.5', 'wide:hidden'])
+    for (const c of ['size-11', 'p-1.5', 'wide:hidden', 'hover-pad', 'hover:before:bg-zinc-800'])
       expect(cls(btn)).toContain(c);
-    expect(cls(btn).some((c) => c.includes('hover:bg'))).toBe(false);
+    // 底色只畫在 before；直接上在鈕上會多一塊方底
+    expect(cls(btn).some((c) => c.startsWith('hover:bg'))).toBe(false);
   });
 
   /** #1889：手機開鍵盤後整頁可滑 —— 面板高度跟可視區（扣 --keyboard-inset），只有結果列表自己捲 */
