@@ -3119,6 +3119,18 @@ describe('PaymentsPage', () => {
           expect(uninvoicedBanner()).toBeUndefined();
         });
 
+        // #3665：先畫出來、本月開帳晚到又收掉，手機上（月待辦不顯示）就是閃一下不見
+        it('全是月繳：本月開帳還沒回來先不畫；回來了、讀不到才決定。有期繳的不用等', () => {
+          component['summary'].set(null);
+          withUninvoiced(['monthly', 'monthly']);
+          expect(uninvoicedBanner()).toBeUndefined();
+          withMonth('fail');
+          expect(uninvoicedBanner()?.textContent).toContain('2');
+          component['summary'].set(null);
+          withUninvoiced(['monthly', 'period']);
+          expect(uninvoicedBanner()?.textContent).toContain('2');
+        });
+
         it('未開單超過拿回來的筆數（> 100 筆沒看全）→ 不合併，兩條都留', () => {
           enrollments.list.mockImplementation((() =>
             of({ data: [{ billingMode: 'monthly' }], meta: { total: 101 } })) as never);

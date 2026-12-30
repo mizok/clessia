@@ -452,6 +452,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly uninvoicedCount = signal<number | 'error' | null>(null);
   protected readonly uninvoicedShown = computed(() => {
     const n = this.uninvoicedCount();
+    // 全是月繳的可能會併進「本月開帳」：那份還沒回來（跟彙總同一拍）就先不畫，不然畫了又收掉（#3665）
+    if (this.uninvoicedAllMonthly() && this.summary() === null) return 0;
     return typeof n === 'number' && !this.uninvoicedInMonthRun() ? n : 0;
   });
   /** 未開單報名是不是全是月繳（只看前 100 筆；超過 100 筆當不是，兩條都留） */

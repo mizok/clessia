@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, Injector, computed, inject, signal } from '@angular/core';
+import { Injectable, Injector, computed, effect, inject, signal } from '@angular/core';
 import { Router, type NavigationExtras } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '@env/environment';
@@ -30,6 +30,18 @@ export const ROLE_HOME: Readonly<Record<UserRole, string>> = {
  * 字面值的話，改名時漏改一處是不會報錯的那種漂移。
  */
 export const ACTIVE_ROLE_STORAGE_KEY = 'clessia:active-role';
+
+/** 這台裝置記得的預設分校，**一個帳號一格**：換人登入不會用到上一個人的（#3665） */
+const defaultCampusKey = (userId: string) => `clessia.defaultCampus.${userId}`;
+
+function storeDefaultCampus(userId: string, campusId: string | null): void {
+  try {
+    if (campusId) localStorage.setItem(defaultCampusKey(userId), campusId);
+    else localStorage.removeItem(defaultCampusKey(userId));
+  } catch {
+    // 存不了就是下次打開照舊等個人設定
+  }
+}
 
 /** index.html 先發的 `/api/me` 等這麼久還沒回就放棄、改走 HttpClient（不能卡住開站） */
 export const EARLY_ME_TIMEOUT_MS = 10_000;
@@ -111,6 +123,12 @@ export class AuthService {
   readonly ready: Promise<void>;
 
   constructor() {
+    // 個人設定讀到或存好時記一份在這台裝置（在這裡改了預設，下次打開就直接對）。讀失敗是 null，不動記著的
+    effect(() => {
+      const settings = this.userSettings.settings();
+      const userId = this._user()?.id;
+      if (settings && userId) storeDefaultCampus(userId, settings.defaultCampusId ?? null);
+    });
     this.ready = this.init();
   }
 
@@ -185,7 +203,7 @@ export class AuthService {
       this._permissions.set(me.permissions);
       this._orgName.set(me.orgName ?? null);
       this.campusCtx.setAssigned(me.assignedCampusIds ?? []);
-      this.applyDefaultCampus(me.roles);
+      this.applyDefaultCampus(me.roles, me.userId);
 
       if (me.roles.length === 1) {
         this._activeRole.set(me.roles[0]);
@@ -217,12 +235,27 @@ export class AuthService {
     }
   }
 
-  /** 個人設定的預設分校（管理員）優先於上次選的；沒設就照舊（計畫席 12-12） */
-  private applyDefaultCampus(roles: readonly UserRole[]) {
+  /**
+   * 個人設定的預設分校（管理員）優先於上次選的；沒設就照舊（計畫席 12-12）。
+   *
+   * 個人設定是另外讀的，頁面不等它：只靠它的話，會先抓上次那間、畫出它的待辦提示，再整塊清掉換成預設那間（#3665）。
+   * 所以先用這台裝置記得的，讀回來再核對。第一次用、剛在別台改過預設，還是會換一次
+   */
+  private applyDefaultCampus(roles: readonly UserRole[], userId: string) {
     if (this.campusDefaultApplied || !roles.includes('admin')) return;
     this.campusDefaultApplied = true;
+    let remembered: string | null = null;
+    try {
+      remembered = localStorage.getItem(defaultCampusKey(userId));
+    } catch {
+      // 讀不到就等個人設定
+    }
+    if (remembered) this.campusCtx.prefer(remembered);
     this.userSettings.get().subscribe((s) => {
+      if (s.defaultCampusId === remembered) return;
       if (s.defaultCampusId) this.campusCtx.select(s.defaultCampusId);
+      // 讀到了、在別台把預設拿掉了：回到上次看的。讀失敗不算
+      else if (remembered && this.userSettings.settings()) this.campusCtx.prefer(null);
     });
   }
 
@@ -500,6 +533,9 @@ export class AuthService {
 
   /** 登出與被停用共用：清掉這台裝置記得的身分（不碰伺服器） */
   private clearLocalSession(): void {
+    const userId = this._user()?.id;
+    if (userId) storeDefaultCampus(userId, null);
+    this.campusCtx.prefer(null);
     this._user.set(null);
     this._profile.set(null);
     this._roles.set([]);
