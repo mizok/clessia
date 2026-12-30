@@ -774,6 +774,43 @@ run('班結束後要處理的名單（#3404）', () => {
       expect(await stopped(klass)).toEqual([]);
     });
 
+    describe('開帳時已經因停權扣掉的堂（#3455）：沒收過錢，不問', () => {
+      const deduct = (inv: string, ids: Map<string, string>, days: string[]) =>
+        q('update invoice_items set suspended_session_ids = $2::uuid[] where invoice_id = $1', [
+          inv,
+          days.map((d) => ids.get(d)),
+        ]);
+
+      it('之後收班把那幾堂也取消：只列沒扣過的；全扣過的不列，也不寫數不出幾堂；沒扣過的照列', async () => {
+        const { klass, ids } = await january('扣過停權再收班');
+        const some = await enroll(klass);
+        const all = await enroll(klass);
+        const none = await enroll(klass);
+        await deduct(await bill(some, { paid: 1500, amount: 1500 }), ids, GONE.slice(0, 2));
+        await deduct(await bill(all, { paid: 1500, amount: 1500 }), ids, GONE);
+        await bill(none, { paid: 3000 });
+        await endClass(klass);
+        expect(await missed(klass, some)).toEqual(GONE.slice(2));
+        expect(await row(klass, all)).toBeUndefined();
+        expect(await missed(klass, none)).toEqual(GONE);
+      });
+
+      it('扣過的那堂補在他又停權之後：不列成停權沒來；沒扣過的照列', async () => {
+        const { klass, ids } = await january('扣過停權又停權', { cancelled: ['2026-01-07'] });
+        const over = { status: 'suspended', changed: '2026-01-08' };
+        const cut = await enroll(klass, over);
+        const full = await enroll(klass, over);
+        await deduct(await bill(cut, { paid: 2625, amount: 2625 }), ids, ['2026-01-07']);
+        await bill(full, { paid: 3000 });
+        await session(klass, '2026-01-09', 'scheduled', ids.get('2026-01-07'));
+        await endClass(klass);
+        const paused = async (kid: { id: string }) =>
+          (await row(klass, kid))!.invoices.flatMap((i) => i.suspended);
+        expect(await paused(cut)).toEqual(['2026-01-12', '2026-01-14']);
+        expect(await paused(full)).toEqual(['2026-01-09', '2026-01-12', '2026-01-14']);
+      });
+    });
+
     it('停權前只有補給別人的課（#3471）：不算上過，不列還沒開帳', async () => {
       const cancelled = ['2026-01-05', '2026-01-07'];
       const { klass, ids } = await january('停權前補給別人', { cancelled });
