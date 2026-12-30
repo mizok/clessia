@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // 測試一律在 UTC 跑，跟 CI 一致（#1558）。本機時區＝台北時，拿掉 '+0800'／'Asia/Taipei' 這類突變
@@ -10,6 +11,17 @@ process.env['TZ'] ??= 'UTC';
 // apps/api 的 spec 全部用假的 Supabase builder，不需要 Workers runtime 也不需要資料庫，
 // 所以 node 環境就夠。specs 明確 import { describe, expect, it }，不需要 globals。
 export default defineConfig({
+  // 前後端共用的純函式（tsconfig 的 paths 別名 vitest 不讀，要在這裡對一份）
+  resolve: {
+    alias: {
+      '@clessia/refund-rules': fileURLToPath(
+        new URL('../../packages/refund-rules/src/index.ts', import.meta.url),
+      ),
+      '@clessia/schedule-rules': fileURLToPath(
+        new URL('../../packages/schedule-rules/src/index.ts', import.meta.url),
+      ),
+    },
+  },
   test: {
     environment: 'node',
     include: ['src/**/*.spec.ts'],

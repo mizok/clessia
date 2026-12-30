@@ -72,8 +72,8 @@ describe('PATCH /api/enrollments/:id/status —— 狀態日期與原因（#1314
     expect(row(db)).toMatchObject({ status: 'pending_payment', status_changed_at: null });
   });
 
-  it.each(['suspended', 'withdrawal'])(
-    '不收 %s：各有自己的端點（#3300、#3403）',
+  it.each(['suspended', 'withdrawal', 'pending_payment'])(
+    '不收 %s：停權、退班各有自己的端點（#3300、#3403），不能改回待繳費（#3402）',
     async (status) => {
       const db = seed();
       expect((await patch(db, { status, notes: '家長出國' })).status).toBe(400);

@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 
+import type { Queryable } from './identity-sql';
 import { deriveInvoiceStatus, invoiceTotals, type PaymentRow } from './invoice-status';
 import { withTx } from './pg-tx';
 
@@ -181,6 +182,38 @@ export async function recordPaymentInTx(
   };
 }
 
+/**
+ * 報名結束（退班視窗、預定退班到期、收班、移除報名）：連到它的申請改 `cancelled`、還沒處理的續報結掉，不發通知（#3477）。
+ * 退班類只取消 `awaiting_payment`（已完成的不動）；移除報名連審核中、候補、已完成的一起取消。
+ */
+export async function closeRequestsOnEnd(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly enrollmentIds: readonly string[];
+    readonly userId: string | null;
+    readonly note: string;
+    readonly statuses?: readonly string[];
+  },
+): Promise<number> {
+  if (input.enrollmentIds.length === 0) return 0;
+  const ids = [input.orgId, input.enrollmentIds];
+  const requests = (await db.query(
+    `update public.enrollment_requests set status = 'cancelled'
+      where org_id = $1::uuid and enrollment_id = any($2::uuid[])
+        and status::text = any($3::text[])`,
+    [...ids, input.statuses ?? ['awaiting_payment']],
+  )) as { rowCount?: number | null };
+  // 續報申請掛在這筆報名上，報名結束了就沒有人會去處理它
+  await db.query(
+    `update public.renewal_requests
+        set status = 'resolved', resolved_by = $3, resolved_at = now(), resolution_note = left($4, 200)
+      where org_id = $1::uuid and enrollment_id = any($2::uuid[]) and status = 'pending'`,
+    [...ids, input.userId, input.note],
+  );
+  return requests.rowCount ?? 0;
+}
+
 /** 這張帳單明細上還在待繳費的報名 → 正式 */
 export async function activatePendingOnInvoice(
   db: PoolClient,
@@ -217,6 +250,8 @@ export async function completeRequestsOnInvoice(
          UPDATE enrollment_requests SET status = 'completed'
           WHERE org_id = $2 AND status = 'awaiting_payment'
             AND enrollment_id IN (${INVOICE_ENROLLMENTS})
+            -- 報名已經結束的不標完成、不發「報名已完成」（#3477；結束時本該已取消，這裡是保險）
+            AND enrollment_id NOT IN (SELECT id FROM enrollments WHERE status IN ('withdrawal', 'void'))
           RETURNING id, student_id, class_id)
        SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name
          FROM done d JOIN students s ON s.id = d.student_id LEFT JOIN classes c ON c.id = d.class_id`,

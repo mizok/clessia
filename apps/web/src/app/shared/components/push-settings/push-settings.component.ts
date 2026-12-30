@@ -22,6 +22,8 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   enrollment_completed: '報名完成',
   payment_confirmed: '轉帳已收到',
   payment_dismissed: '轉帳沒有對到',
+  refund_recorded: '有一筆退費',
+  refund_revoked: '帳單更正後還要繳錢',
   class_ending: '班級快結束',
 };
 

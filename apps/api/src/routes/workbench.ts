@@ -6,6 +6,7 @@ import type { AppEnv } from '../index';
 import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { loadNoCardDays } from '../lib/card-days';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { COUNTED_RECORD_SQL } from '../lib/session-roster';
 import { summariseSessions } from '../lib/session-summary';
 import { loadDailyAttendance } from '../lib/today-attendance';
 import { loadWorkbenchTodayBase } from '../lib/workbench-today-sql';
@@ -100,7 +101,7 @@ export async function lastContactByStudent(
 
 /**
  * 今天這幾堂**點名標缺席**的學生（#2758，逐堂點名分校的「點名缺席，打給家長」）。
- * 只看 `absent`：沒有紀錄是「還沒點名」，不是缺席（`attendance-rules.md` §6）。
+ * 只看 `absent`：沒有紀錄是「還沒點名」，不是缺席（`attendance-rules.md` §6）。停權期間、繳費前的不用打（#3402）。
  * event id 是呼叫端已授權（分校範圍）的課堂事件；學生限本 org。失敗丟例外（路由回 500）。
  */
 async function absentByEvent(
@@ -115,7 +116,8 @@ async function absentByEvent(
        join public.students st on st.id = ar.student_id and st.org_id = $1::uuid
       where ar.org_id = $1::uuid
         and ar.event_id = any($2::uuid[])
-        and ar.status = 'absent'`,
+        and ar.status = 'absent'
+        and ${COUNTED_RECORD_SQL}`,
     [orgId, eventIds],
   );
   return rows as Array<{

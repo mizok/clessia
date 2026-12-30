@@ -1,9 +1,10 @@
 import { DAILY_SESSION_SQL } from './attendance-mode';
 import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
-import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
-import type { AttendanceStatus } from './session-pack';
-import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import { leaveCoversSession } from './leave-covers-session';
+import { leftBeforeMakeup, SESSION_START_SQL, studentLeaves } from './makeup-leave';
+import { remainingSessions, type AttendanceStatus } from './session-pack';
+import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
 
 /**
  * `s` 這堂不是這個學生（`$3`，機構 `$1`）的試聽（R35，#3231）：以試聽身分上的堂（`trial_sessions`，
@@ -75,7 +76,7 @@ const scopeParams = (p: PackScope) => [
  * 依狀態數好回傳。**扣不扣的規則不在這裡**：呼叫端照舊交給 `countDeductedSessions`。
  *
  * 用 `event_id in (子查詢)` 而不是 join：跟原本的 `.in()` 同一個語意（同一個 event 被兩堂課指到也只算一次）。
- * 試聽的堂不算（`NOT_OWN_TRIAL_SQL`）。日到班沒來的堂沒有紀錄，由 `unrecordedAbsences` 補進來（#3281）——
+ * 試聽的堂不算（`NOT_OWN_TRIAL_SQL`）；停權期間、繳費前的堂只算出席（`studentPausedSql`，#3402）。日到班沒來的堂沒有紀錄，由 `unrecordedAbsences` 補進來（#3281）——
  * 收在這裡，行政、家長端、退班結算、改計費四處算剩幾堂才會是同一個數字。
  *
  * 失敗一律丟例外，呼叫端回 500。
@@ -95,14 +96,48 @@ export async function attendanceStatusesViaSql(
              and s.status <> 'cancelled'
              and s.event_id is not null
              and ${IN_SCOPE_SQL}
-             and ${NOT_OWN_TRIAL_SQL})
+             and ${NOT_OWN_TRIAL_SQL}
+             and (ar.status = 'present' or not ${studentPausedSql('ar.student_id')}))
       group by ar.status`,
     scopeParams(p),
   );
   const recorded = (rows as Array<{ status: AttendanceStatus; n: number }>).flatMap((r) =>
     Array<AttendanceStatus>(r.n).fill(r.status),
   );
+  const free = recorded.some((status) => status !== 'present') ? await freeMakeups(db, p) : [];
+  for (const status of free) recorded.splice(recorded.indexOf(status), 1);
   return [...recorded, ...(await unrecordedAbsences(db, p))];
+}
+
+/** 補課、上課前就請假、也沒有來的（老師點成缺席也一樣）：不扣堂，不看班級的請假設定（#3471）。回那幾堂記的狀態 */
+async function freeMakeups(db: Queryable, p: PackScope): Promise<AttendanceStatus[]> {
+  const { rows } = await db.query(
+    `select s.id as "sessionId", s.session_date::text as date,
+            to_char(s.start_time, 'HH24:MI') as "startTime", to_char(s.end_time, 'HH24:MI') as "endTime",
+            ${SESSION_START_SQL} as "startsAt", ar.status
+       from public.sessions s
+       join public.attendance_records ar on ar.event_id = s.event_id and ar.student_id = $3::uuid
+      where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
+        and s.attendee_ids is not null and ar.status <> 'present'
+        and ${IN_SCOPE_SQL}
+        and ${NOT_OWN_TRIAL_SQL}
+        and not ${studentPausedSql('ar.student_id')}`,
+    scopeParams(p),
+  );
+  if (rows.length === 0) return [];
+  const leaves = await studentLeaves(db, p);
+  return (
+    rows as Array<{
+      sessionId: string;
+      date: string;
+      startTime: string | null;
+      endTime: string | null;
+      startsAt: Date;
+      status: AttendanceStatus;
+    }>
+  )
+    .filter((s) => leftBeforeMakeup(leaves, s))
+    .map((s) => s.status);
 }
 
 /**
@@ -137,20 +172,7 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
     scopeParams(p),
   );
   if (rows.length === 0) return [];
-  // 欄位形狀跟 REST 撈的一樣，才能共用 `toLeaveWindow`
-  const { rows: leaveRows } = await db.query(
-    `select l.start_date::text as start_date, l.end_date::text as end_date,
-            l.start_time::text as start_time, l.end_time::text as end_time,
-            (select coalesce(json_agg(json_build_object('session_id', b.session_id,
-                      'sessions', json_build_object('session_date', bs.session_date))), '[]'::json)
-               from public.leave_request_sessions b
-               join public.sessions bs on bs.id = b.session_id
-              where b.leave_request_id = l.id) as leave_request_sessions
-       from public.leave_requests l
-      where l.org_id = $1::uuid and l.student_id = $2::uuid`,
-    [p.orgId, p.studentId],
-  );
-  const leaves = (leaveRows as Array<Record<string, unknown>>).map(toLeaveWindow);
+  const leaves = await studentLeaves(db, p);
   return (
     rows as Array<{
       sessionId: string;
@@ -159,6 +181,54 @@ async function unrecordedAbsences(db: Queryable, p: PackScope): Promise<Attendan
       endTime: string | null;
     }>
   )
-    .filter((s) => !leaves.some((leave) => leaveCoversSession(leave, s)))
+    .filter((s) => !leaves.some((leave) => leaveCoversSession(leave.window, s)))
     .map(() => 'absent');
+}
+
+/**
+ * 這幾筆報名今天還剩幾堂（收班的「還剩 N 堂」、排補課的名單共用）；沒有還在用的包就不在回傳裡。
+ * 有沒有堂數看包、不看現在的計費方式：排定改走的當下 billing_mode 就換了，包用到那天才收掉（#3503）。
+ * 收掉的那幾包不算；從哪天起扣堂走 `packSince`，挑包的條件同它。收回的堂數不算剩（#3300 released_count）
+ */
+export async function packsLeft(
+  db: Queryable,
+  p: { readonly orgId: string; readonly enrollmentIds: readonly string[]; readonly today: string },
+): Promise<Map<string, number>> {
+  const { rows } = await db.query(
+    `select e.id, e.class_id, e.student_id, c.leave_deducts_session, p.purchased, p.released
+       from public.enrollments e join public.classes c on c.id = e.class_id
+       cross join lateral (
+         select coalesce(sum(sp.purchased_count), 0)::int as purchased,
+                coalesce(sum(sp.released_count), 0)::int as released
+           from public.session_packs sp
+          where sp.enrollment_id = e.id and (sp.closed_on is null or sp.closed_on > $3::date)) p
+      where e.org_id = $1::uuid and e.id = any($2::uuid[])`,
+    [p.orgId, [...p.enrollmentIds], p.today],
+  );
+  const out = new Map<string, number>();
+  for (const r of rows as Array<{
+    id: string;
+    class_id: string;
+    student_id: string;
+    leave_deducts_session: boolean;
+    purchased: number;
+    released: number;
+  }>) {
+    if (r.purchased <= 0) continue;
+    const statuses = await attendanceStatusesViaSql(db, {
+      orgId: p.orgId,
+      classId: r.class_id,
+      studentId: r.student_id,
+      since: await packSince(db, { orgId: p.orgId, enrollmentId: r.id, asOf: p.today }),
+    });
+    out.set(
+      r.id,
+      remainingSessions(
+        [{ purchasedCount: r.purchased, releasedCount: r.released }],
+        statuses,
+        r.leave_deducts_session,
+      ),
+    );
+  }
+  return out;
 }

@@ -1,6 +1,7 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
+import type { BusyEntry, TeacherFacts } from '@clessia/schedule-rules';
 import { environment } from '@env/environment';
 
 export interface Session {
@@ -21,6 +22,8 @@ export interface Session {
   hasChanges: boolean;
   /** 最新一筆異動摘要（#1194）；`null` = 沒有異動。`hasChanges` 等於它不是 null */
   latestChange?: SessionLatestChange | null;
+  /** 收班時補建、本來還沒排的課（#3404）：標「收班時還沒排」，不寫停課 */
+  unscheduledAtClassEnd?: boolean;
   /** 這堂課補的是哪一堂停課；`null` = 一般課堂 */
   makeupFor?: SessionMakeupLink | null;
   /** 這堂停課被哪一堂**有效的**補課補了；`null` = 還沒被補 */
@@ -109,6 +112,19 @@ export interface SessionMakeupLink {
   sessionDate: string;
   status: 'scheduled' | 'completed' | 'cancelled';
 }
+
+/** 這堂補課可以排的學生（`GET /api/sessions/{停課那堂}/makeup-attendees`，#3471）；誰預設排由後端判 */
+export interface MakeupAttendee {
+  studentId: string;
+  name: string;
+  /** 預設排不排 */
+  checked: boolean;
+}
+
+/** 拿已經加開的那堂來補，或新加一堂的時間 */
+export type MakeupAttendeesQuery =
+  | { sessionId: string; date?: never; startTime?: never; endTime?: never }
+  | { sessionId?: never; date: string; startTime: string; endTime: string };
 
 /**
  * 可補的停課課堂（`GET /api/sessions/{id}/makeup-candidates`）。
@@ -204,6 +220,28 @@ export interface SubstitutedAwayEntry {
 }
 
 // ── Batch operation types ──────────────────────────────────────
+
+/** 老師與時段（#3472 安排補課）：判斷在 `@clessia/schedule-rules`，這裡只有事實 */
+export interface TeacherAvailability {
+  targets: Array<{
+    sessionId: string;
+    classId: string;
+    className: string;
+    campusId: string;
+    campusName: string;
+    subjectId: string;
+    subjectName: string;
+    sessionDate: string;
+    startTime: string;
+    endTime: string;
+    teacherId: string | null;
+  }>;
+  slotTimes: Array<{ campusId: string; times: string[] }>;
+  teachers: TeacherFacts[];
+  teacherBusy: Array<BusyEntry & { teacherId: string }>;
+  studentBusy: Array<BusyEntry & { studentId: string }>;
+  classBusy: Array<{ classId: string; start: string; end: string; status: string }>;
+}
 
 export interface BatchAssignInput {
   readonly sessionIds: string[];
@@ -366,6 +404,16 @@ export class SessionsService {
     });
   }
 
+  /** 要排的幾堂在 `date` 那天：誰可以排、誰哪些時段有課（#3472） */
+  teacherAvailability(
+    date: string,
+    sessionIds: readonly string[],
+  ): Observable<TeacherAvailability> {
+    return this.http.get<TeacherAvailability>(`${this.endpoint}/teacher-availability`, {
+      params: { date, sessionIds: sessionIds.join(',') },
+    });
+  }
+
   /** 跨課堂的課務異動紀錄。依 created_at 由新到舊 —— 這是 log，關心「最近發生什麼」。 */
   listChanges(params: ChangeLogParams): Observable<{
     data: ChangeLogEntry[];
@@ -432,14 +480,29 @@ export class SessionsService {
     );
   }
 
+  /** `cancelledId` 這堂停課要補，可以排哪些學生、預設排誰（#3471） */
+  listMakeupAttendees(
+    cancelledId: string,
+    query: MakeupAttendeesQuery,
+  ): Observable<{ data: MakeupAttendee[] }> {
+    let params = new HttpParams();
+    if (query.sessionId !== undefined) {
+      params = params.set('sessionId', query.sessionId);
+    } else {
+      params = params.set('date', query.date);
+      params = params.set('startTime', query.startTime);
+      params = params.set('endTime', query.endTime);
+    }
+    return this.http.get<{ data: MakeupAttendee[] }>(
+      `${this.endpoint}/${cancelledId}/makeup-attendees`,
+      { params },
+    );
+  }
+
   /**
-   * 設定或清除「這堂課補的是哪一堂停課」。`null` = 清除連結。
-   *
-   * **409 `MAKEUP_TARGET_ALREADY_COVERED` 是正常回應之一，不是意外** ——
-   * 1:1 由 DB 的 partial unique index 強制，而清單是「取的那一刻」的快照。
-   * 兩個人同時對同一堂停課指定補課時，後送出的那個會拿到它。
+   * 加開單堂（`POST /api/sessions`，#1109）：回列表形狀。409 `CLASS_CONFLICT`＝同班同時段已有課。
+   * 帶 `makeupForSessionId`＝補那堂停課，課、連結、名單一次寫完（#3471）。
    */
-  /** 加開單堂（`POST /api/sessions`，#1109）：回列表形狀。409 `CLASS_CONFLICT`＝同班同時段已有課 */
   create(body: {
     classId: string;
     sessionDate: string;
@@ -447,12 +510,35 @@ export class SessionsService {
     endTime: string;
     teacherId?: string | null;
     reason?: string;
+    makeupForSessionId?: string;
+    attendeeIds?: string[];
   }): Observable<{ data: Session }> {
     return this.http.post<{ data: Session }>(this.endpoint, body);
   }
 
-  setMakeup(sessionId: string, makeupForSessionId: string | null): Observable<void> {
-    return this.http.patch<void>(`${this.endpoint}/${sessionId}/makeup`, { makeupForSessionId });
+  /**
+   * 設定「這堂課補的是哪一堂停課」與補課名單。
+   *
+   * **409 `MAKEUP_TARGET_ALREADY_COVERED` 是正常回應之一，不是意外** ——
+   * 1:1 由 DB 的 partial unique index 強制，而清單是「取的那一刻」的快照。
+   * 兩個人同時對同一堂停課指定補課時，後送出的那個會拿到它。
+   *
+   * `notified: false`＝名單存了，但沒排到的學生沒收到「不用來」。
+   */
+  setMakeup(
+    sessionId: string,
+    makeupForSessionId: string,
+    attendeeIds: string[],
+  ): Observable<{ notified?: boolean }> {
+    return this.http.patch<{ notified?: boolean }>(`${this.endpoint}/${sessionId}/makeup`, {
+      makeupForSessionId,
+      attendeeIds,
+    });
+  }
+
+  /** 解除補課連結，名單留著 */
+  clearMakeup(sessionId: string): Observable<unknown> {
+    return this.http.patch(`${this.endpoint}/${sessionId}/makeup`, { makeupForSessionId: null });
   }
 
   substitute(

@@ -196,7 +196,9 @@ describe('app routes —— 帶 permission 的路由必須掛對 guard', () => {
       .filter((r) => r.path === target)
       .flatMap(({ route }) => route.canActivate ?? []);
 
-    expect(guards.map((g) => (g as { permission?: string }).permission)).toContain(permission);
+    expect(guards.map((g) => (g as { permission?: unknown }).permission)).toContainEqual(
+      permission,
+    );
   });
 });
 

@@ -1,0 +1,59 @@
+<div #area class="print-doc">
+  @if (proof(); as p) {
+    <div class="print-doc__header">
+      <strong>{{ p.orgName }}</strong>
+      @if (p.campus; as c) {
+        <div>
+          {{ c.name }}{{ c.address ? '　' + c.address : '' }}{{ c.phone ? '　' + c.phone : '' }}
+        </div>
+      }
+    </div>
+    <h1 class="print-doc__title">退費證明 第 {{ p.receiptNo }} 號</h1>
+    <p class="print-doc__subtitle">
+      @if (reprint()) {
+        補印　{{ today() }}
+      }
+    </p>
+
+    <dl class="print-doc__meta">
+      <dt>學生</dt>
+      <dd>{{ p.studentName }}</dd>
+      <dt>帳單</dt>
+      <dd>
+        {{ p.invoiceNo ?? '—' }}
+        @if (p.invoiceVoided) {
+          （已作廢{{ p.reissuedAs ? '，重開為 ' + p.reissuedAs : '' }}）
+        }
+      </dd>
+      <dt>退費日期</dt>
+      <dd>{{ p.paidAt }}</dd>
+      <dt>方式</dt>
+      <dd>{{ method(p.method) }}</dd>
+    </dl>
+
+    <p class="print-doc__section">退費原因</p>
+    <ul class="print-doc__lines">
+      @for (line of p.lines; track $index) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+
+    <p class="print-doc__total">退費金額 {{ p.amount | number }} 元</p>
+    @if (p.invoiceVoided) {
+      <p class="print-doc__note">這張帳單已作廢。</p>
+    }
+    @if (p.revokedAt) {
+      <p class="print-doc__note">這筆退費 {{ md(p.revokedAt) }} 已撤回。</p>
+    }
+    <p class="print-doc__note">經手人：{{ p.handlerName }}</p>
+
+    @if (p.method === 'cash') {
+      <p class="print-doc__note">本人已收到上列退費。</p>
+      <div class="print-doc__sign">
+        <span>家長（法定代理人）簽收：＿＿＿＿＿＿＿＿</span>
+        <span>與學生關係：＿＿＿＿</span>
+        <span>日期：＿＿＿＿＿＿</span>
+      </div>
+    }
+  }
+</div>

@@ -1,10 +1,13 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { billStudent, NothingToBill } from '../lib/billing-run-write';
 import { createChildDb } from '../lib/child-db';
+import { withTx } from '../lib/pg-tx';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL, studentCampusSql } from '../test-utils/student-campus-sql';
 
 /**
  * **帳務作業每位學生一筆交易**（#1943），對真的本機 Postgres 跑。
@@ -123,8 +126,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     );
     // 3 月、4 月各 3 天餐
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, s.id, m + d, true, true, 65
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${studentCampusSql('$1', 's.id')}, s.id, m + d, true, true, 65
          from students s
          cross join unnest(array[date '2026-03-02', date '2026-04-01']) m
          cross join generate_series(0, 2) d
@@ -203,6 +206,68 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     return { dup: Number(row!.dup), tuition: Number(row!.tuition), empty: Number(row!.empty) };
   };
 
+  it('鎖報名時重查狀態（#3477 (b)）：規劃後、寫入前自己退班的不開（退班視窗當場開過），還在讀的照開', async () => {
+    const [x, y] = await q<{ student_id: string; enrollment_id: string; campus_id: string }>(
+      `select s.id as student_id, e.id as enrollment_id, c.campus_id from students s
+         join enrollments e on e.student_id = s.id
+         join classes c on c.id = e.class_id
+        where s.org_id = $1 order by s.id offset 60 limit 2`,
+      [ctx.orgId],
+    );
+    const bill = (who: { student_id: string; enrollment_id: string; campus_id: string }) =>
+      withTx(pool!, (db) =>
+        billStudent(db, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          studentId: who.student_id,
+          campusId: who.campus_id,
+          issuedAt: '2026-06-01',
+          dueDate: '2026-06-10',
+          invoiceNote: '6 月',
+          periodMonth: '2026-06-01',
+          billingPeriodId: null,
+          tuition: [
+            {
+              enrollmentId: who.enrollment_id,
+              studentId: who.student_id,
+              campusId: who.campus_id,
+              amount: 1000,
+              note: null,
+              billedSessions: null,
+            },
+          ],
+          withMeal: false,
+          mealThrough: '2026-06-30',
+        }),
+      );
+    const billed = async (enrollmentId: string) =>
+      (
+        await q(
+          `select 1 from invoice_items where enrollment_id = $1 and period_month = '2026-06-01'`,
+          [enrollmentId],
+        )
+      ).length;
+    await q(
+      `update enrollments set status = 'withdrawal', effective_to = '2026-06-15' where id = $1`,
+      [x!.enrollment_id],
+    );
+    try {
+      await expect(bill(x!)).rejects.toBeInstanceOf(NothingToBill);
+      expect(await billed(x!.enrollment_id)).toBe(0);
+      expect(await bill(y!)).toMatchObject({ tuitionItems: 1 });
+      expect(await billed(y!.enrollment_id)).toBe(1);
+    } finally {
+      await q(`update enrollments set status = 'active', effective_to = null where id = $1`, [
+        x!.enrollment_id,
+      ]);
+      await q(
+        `delete from invoices where org_id = $1 and id in (
+           select invoice_id from invoice_items where period_month = '2026-06-01')`,
+        [ctx.orgId],
+      );
+    }
+  });
+
   it('一位學生寫入失敗 → 只有他沒開（沒有帳單、餐沒蓋章），其他 99 位照開，回應列出他', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const first = await runMonth('2026-03');
@@ -252,8 +317,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
       [ctx.orgId],
     );
     const [held] = await q<{ id: string }>(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-05-01', '2026-05-15', $3) returning id`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-05-01', '2026-05-15', $3) returning id`,
       [ctx.orgId, target!.student_id, ctx.userId],
     );
     const other = await pool!.connect();
@@ -298,13 +363,13 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
       [ctx.orgId],
     );
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, $2, date '2026-06-02' + d, true, true, 65 from generate_series(0, 2) d`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${STUDENT_CAMPUS_SQL}, $2, date '2026-06-02' + d, true, true, 65 from generate_series(0, 2) d`,
       [ctx.orgId, target!.student_id],
     );
     const [held] = await q<{ id: string }>(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-06-01', '2026-06-15', $3) returning id`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-06-01', '2026-06-15', $3) returning id`,
       [ctx.orgId, target!.student_id, ctx.userId],
     );
     const other = await pool!.connect();
@@ -360,8 +425,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     );
     const student = target!.student_id;
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, $2, d::date, true, true, 65
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${STUDENT_CAMPUS_SQL}, $2, d::date, true, true, 65
          from unnest($3::text[]) d`,
       [ctx.orgId, student, ['2026-07-23', '2026-07-24', '2026-07-28', '2026-08-05', '2026-08-06']],
     );
@@ -405,8 +470,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
 
       // 過了月底再開 8 月：剩一天的只寫那天；9 月的餐不進 8 月
       await q(
-        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-         values ($1, $2, '2026-09-01', true, true, 65)`,
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+         values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-09-01', true, true, 65)`,
         [ctx.orgId, student],
       );
       vi.setSystemTime(new Date('2026-09-02T04:00:00Z'));
@@ -428,8 +493,8 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
     );
     const student = target!.student_id;
     await q(
-      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
-       select $1, $2, d::date, true, true, 65 from unnest($3::text[]) d`,
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, ${STUDENT_CAMPUS_SQL}, $2, d::date, true, true, 65 from unnest($3::text[]) d`,
       [ctx.orgId, student, ['2026-10-20', '2026-10-28', '2026-10-30']],
     );
     const invoices = (month: string) =>

@@ -111,6 +111,8 @@ export class UninvoicedDialogComponent {
         .list({
           hasInvoice: false,
           status: 'active',
+          // 班已經結束的也要開（#3476）
+          includeEnded: true,
           campusId: this.campusCtx.id() ?? undefined,
           pageSize: 100,
         })

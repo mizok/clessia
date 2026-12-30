@@ -7,6 +7,7 @@ import { normalizeCardCode } from '../lib/checkin-cards';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 退班的生效日、當天出席與機台拒刷（擁有者 2026-12-24 R15，#3277），對真的本機 PostgREST＋Postgres 跑。
@@ -116,11 +117,27 @@ run('退班當天（#3277）', () => {
   };
   /** 照視窗的預設退；`finishToday`＝會上完再走 */
   const withdraw = async (id: string, finishToday = false, lastDay?: string) => {
+    const day0 = lastDay ?? (finishToday ? day : (await planOf(id)).lastDay);
+    // 還沒開帳的月跟最後上課日有關：用同一天、同一個「上完／不上了」再問一次
+    const res0 = await app.request(
+      `/api/enrollments/${id}/withdrawal?lastDay=${day0}&finishToday=${finishToday}`,
+      {},
+      env,
+    );
+    // 日期不對時試算回 400、沒有 data：照送，讓伺服器回原本的錯
+    const plan = ((await res0.json()) as { data?: { unbilled: any[] } }).data ?? { unbilled: [] };
     const res = await send(`/api/enrollments/${id}/withdrawal`, 'POST', {
-      lastDay: lastDay ?? (finishToday ? day : (await planOf(id)).lastDay),
+      lastDay: day0,
       finishToday,
       reason: '搬家',
       invoices: [],
+      // 這裡測的是當天的出席，不是錢：還沒開帳的月一律填 0（#3477）
+      unbilled: plan.unbilled.map((u) => ({
+        periodMonth: u.periodMonth,
+        billingPeriodId: u.billingPeriodId,
+        amount: 0,
+      })),
+      keepNote: '測當天出席',
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
@@ -449,8 +466,9 @@ run('退班當天（#3277）', () => {
     for (const [start, end] of [
       ['09:00', '10:00'],
       ['11:00', '13:00'],
-      ['14:30', '15:01'],
-      ['17:00', '18:00'],
+      // 繳費時刻由資料庫記真實時間，釘不住：還沒下課的兩堂都到深夜，幾點跑都一樣（#3402）
+      ['14:30', '23:59'],
+      ['17:00', '23:59'],
     ] as const) {
       await addSession(fx.math, start, end);
     }
@@ -497,10 +515,10 @@ run('退班當天（#3277）', () => {
     expect(await of(other)).toHaveLength(4);
     await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
 
-    const invoice = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
-      ctx.orgId,
-      fx.student,
-    ]);
+    const invoice = await one(
+      `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+      [ctx.orgId, fx.student],
+    );
     await q(
       "insert into invoice_items (invoice_id, type, enrollment_id, amount) values ($1, 'tuition', $2, 1000)",
       [invoice, id],
@@ -557,7 +575,12 @@ run('退班當天（#3277）', () => {
   });
 
   it('停權、同一分校還有別班在讀：照刷，只有停權那班不算出席（R38）', async () => {
-    await enroll(fx.math, '2026-01-01', 'suspended');
+    const stopped = await enroll(fx.math, '2026-01-01', 'suspended');
+    // 昨天就停了：停權看時刻，「現在」才停的話傍晚跑這則，17 點那堂會算停權前上完的（#3402）
+    await q(
+      `update enrollment_pauses set started_at = now() - interval '1 day' where enrollment_id = $1`,
+      [stopped],
+    );
     await enroll(fx.art);
     await addSession(fx.math, '17:00', '18:00');
     await addSession(fx.art, '19:00', '20:00');
@@ -610,12 +633,12 @@ run('退班當天（#3277）', () => {
     expect((await scan()).status).toBe(201);
   });
 
-  it('今天才開始、還沒上過就不上了：退班日會早於報名日 → 400，什麼都沒改', async () => {
+  it('今天才開始、早上刷過卡、晚上才上課：打開就選一堂都不上（#3539）；自己填昨天照舊 400', async () => {
     const id = await enroll(fx.math, day);
     await addSession(fx.math, '17:00', '18:00');
     await scan();
-    // 視窗預設今天，不會一開就是錯的
-    expect((await planOf(id)).lastDay).toBe(day);
+    // 有出席，移除會擋，所以這裡要走得掉；日期由伺服器算
+    expect(await planOf(id)).toMatchObject({ noClass: true, lastDay: yesterday });
     expect(await withdraw(id, false, yesterday)).toMatchObject({
       status: 400,
       body: { error: 'before-start' },
@@ -635,8 +658,8 @@ run('退班當天（#3277）', () => {
   it('待繳費：不能手動轉正式；收第一筆定金（還沒繳清）就轉，帳單明細跟著回報狀態（#3295）', async () => {
     const id = await enroll(fx.math, '2026-01-01', 'pending_payment');
     const invoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, $3, $3, $4)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, $3, $4)`,
       [ctx.orgId, fx.student, day, ctx.userId],
     );
     await q(

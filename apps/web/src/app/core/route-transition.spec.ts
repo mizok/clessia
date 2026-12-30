@@ -5,6 +5,7 @@ import type { ActivatedRouteSnapshot, ViewTransitionInfo } from '@angular/router
 import {
   NARROW_OWN_TRANSITION,
   NARROW_QUERY,
+  ROLE_LAUNCH_INFO,
   ROUTE_DIR_ATTR,
   SWIPE_DIR_INFO,
   TAB_PAGER_INFO,
@@ -210,6 +211,14 @@ describe('onRouteViewTransition', () => {
       stubReducedMotion(false);
       const t = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
       run(t.info, { [SWIPE_DIR_INFO]: 'next', [TAB_PAGER_INFO]: true });
+      expect(t.transition.skipTransition).toHaveBeenCalled();
+      expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
+    });
+
+    it('info 帶 ROLE_LAUNCH_INFO（選完身分的蓋板在播，#3562）：跳過、不寫方向', () => {
+      stubReducedMotion(false);
+      const t = info(snap(['select-role']), snap(['admin'], ['dashboard']));
+      run(t.info, { [ROLE_LAUNCH_INFO]: true });
       expect(t.transition.skipTransition).toHaveBeenCalled();
       expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
     });

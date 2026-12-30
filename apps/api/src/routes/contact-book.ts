@@ -1,3 +1,4 @@
+import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
@@ -488,10 +489,12 @@ app.openapi(
     let candidateQuery = supabase
       .from('enrollments')
       .select(
-        'student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id)',
+        `student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id), ${WITH_CLASS_EMBED}`,
       )
       .eq('org_id', orgId)
-      .in('status', ['active', 'pending_payment'])
+      // 跟著班結束的照在籍算：最後一堂沒寫的，隔天還是要寫（#3476）
+      .eq('enrollment_end_snapshots.status', 'active')
+      .or(orEndedWithClass('active', 'pending_payment'))
       .eq('classes.uses_contact_book', true);
     // 分校範圍看「這筆報名的班」在哪個分校（#2180 二讀），跟列表的班名（#2080-1 classNamesOf）同一個判準。
     // 不能用 SCOPE_FILTER（學生任一報名在範圍內）：候選是一筆一筆報名，那樣跨校學生在別校那班的
@@ -504,7 +507,7 @@ app.openapi(
     // 缺漏只配對「這班那天有一堂」，堂已經只剩他的了。管理員不限
     let sessionQuery = supabase
       .from('sessions')
-      .select('class_id, status, teacher_id')
+      .select('class_id, status, teacher_id, attendee_ids')
       .eq('org_id', orgId)
       .eq('session_date', date);
     if (scope.teacherStaffId) sessionQuery = sessionQuery.eq('teacher_id', scope.teacherStaffId);
@@ -548,6 +551,7 @@ app.openapi(
         classId: row['class_id'] as string,
         status: row['status'] as string,
         teacherId: (row['teacher_id'] as string | null) ?? null,
+        attendeeIds: (row['attendee_ids'] as string[] | null) ?? null,
       }),
     );
 
@@ -671,10 +675,12 @@ app.openapi(
     let candidateQuery = supabase
       .from('enrollments')
       .select(
-        'student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id)',
+        `student_id, class_id, students(name), classes!inner(name, uses_contact_book, campus_id), ${WITH_CLASS_EMBED}`,
       )
       .eq('org_id', orgId)
-      .in('status', ['active', 'pending_payment'])
+      // 跟著班結束的照在籍算：最後一堂沒寫的，隔天還是要寫（#3476）
+      .eq('enrollment_end_snapshots.status', 'active')
+      .or(orEndedWithClass('active', 'pending_payment'))
       .eq('classes.uses_contact_book', true);
     // 分校範圍看「這筆報名的班」在哪個分校（#2180 二讀），跟列表的班名（#2080-1 classNamesOf）同一個判準。
     // 不能用 SCOPE_FILTER（學生任一報名在範圍內）：候選是一筆一筆報名，那樣跨校學生在別校那班的
@@ -684,7 +690,7 @@ app.openapi(
     // 實際上課老師（同 `/missing`，R5-1）
     let sessionQuery = supabase
       .from('sessions')
-      .select('class_id, status, session_date, end_time')
+      .select('class_id, status, session_date, end_time, attendee_ids')
       .eq('org_id', orgId)
       .gte('session_date', dateFrom)
       .lte('session_date', dateTo);
@@ -740,7 +746,11 @@ app.openapi(
       const date = row['session_date'] as string;
       if (!ended(date, (row['end_time'] as string | null | undefined) ?? null)) continue;
       const bucket = sessionsByDate.get(date) ?? [];
-      bucket.push({ classId: row['class_id'] as string, status: row['status'] as string });
+      bucket.push({
+        classId: row['class_id'] as string,
+        status: row['status'] as string,
+        attendeeIds: (row['attendee_ids'] as string[] | null) ?? null,
+      });
       sessionsByDate.set(date, bucket);
     }
 
@@ -840,10 +850,14 @@ app.openapi(
         .maybeSingle(),
       supabase
         .from('enrollments')
-        .select('student_id, class_id, students(name), classes!inner(name, uses_contact_book)')
+        .select(
+          `student_id, class_id, students(name), classes!inner(name, uses_contact_book), ${WITH_CLASS_EMBED}`,
+        )
         .eq('org_id', orgId)
         .eq('class_id', classId)
-        .in('status', ['active', 'pending_payment'])
+        // 跟著班結束的照在籍算：最後一堂沒寫的，隔天還是要寫（#3476）
+        .eq('enrollment_end_snapshots.status', 'active')
+        .or(orEndedWithClass('active', 'pending_payment'))
         .eq('classes.uses_contact_book', true),
       supabase
         .from('contact_book_entries')
@@ -852,7 +866,7 @@ app.openapi(
         .eq('entry_date', date),
       supabase
         .from('sessions')
-        .select('class_id, status, teacher_id, end_time')
+        .select('class_id, status, teacher_id, end_time, attendee_ids')
         .eq('org_id', orgId)
         .eq('class_id', classId)
         .eq('session_date', date),
@@ -888,6 +902,7 @@ app.openapi(
       classId: row['class_id'] as string,
       status: row['status'] as string,
       teacherId: (row['teacher_id'] as string | null) ?? null,
+      attendeeIds: (row['attendee_ids'] as string[] | null) ?? null,
     }));
     const missing = missingContactBookStudents(candidates, written, sessions);
     if (missing.length === 0) {

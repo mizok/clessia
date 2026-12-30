@@ -3,7 +3,7 @@ title: 到班掃碼機台：登入後的掃碼頁＋機台身分（kiosk 角色�
 summary: 使用者裁 #1127：掃碼頁搬到登入後、不做免登入端點。機台身分用新角色 kiosk（user_roles 列舉加值），不用「零權限 admin」—— ADMIN_ONLY 的掛載多半只擋寫，零權限 admin 讀得到學生／家長名冊，機台放在門口等於公開名冊。kiosk 綁單一分校（staff_campuses），只掛得進 POST /api/daily-checkins 與掃碼頁要的那幾支窄讀；分校強制取帳號的、不吃 body。帳號由有 manage_staff 的管理員在人員頁建立，用既有的一次性登入連結 QR 在平板上登入。行政人員也可從管理端開同一頁。公開入口拿掉、/qr-checkin 轉登入。
 category: architecture
 status: draft
-updated: 2026-12-24
+updated: 2026-12-29
 tags: [architecture, attendance, authorization, kiosk, migration]
 ---
 
@@ -100,13 +100,24 @@ tags: [architecture, attendance, authorization, kiosk, migration]
 - **為什麼是 `jsqr`**：既有的 `angularx-qrcode`／`qrcode` 只產生不解碼；`jsqr` 零依賴、純 JS、不碰網路（離線可解）。
   `barcode-detector` polyfill 要 3.8 MB 的 zxing-wasm，且 wasm 預設從 CDN 抓（離線與自架 c12 都有問題）。比較表在 #1127 留言。
 - **迴圈**：每 250ms 解一格（不是每個 frame —— 平板整天開著）；掃到走既有的 `submit`（跟掃碼槍、手打同一條路）；
-  結果畫面期間不解；回到掃描後 8 秒內同一張卡不重送；`visibilitychange` 隱藏時關鏡頭、回來再開。
+  大視窗在、前一筆還在送都照樣解（#3591）；同一張卡**每張各記最後看到的時間**，離開鏡頭 3 秒內再看到不算新的一次（拿著不動、兩張同時在鏡頭前都不會一直跳）；`visibilitychange` 隱藏時關鏡頭、回來再開。
+- **前後鏡頭**（#3591）：門口立架用前鏡頭（螢幕朝學生）、拿在手上用後鏡頭；切換存在這台的 localStorage。前鏡頭只翻 `<video>` 畫面（像鏡子），解碼讀的影像不翻。
 - **狀態**：掃描中／鏡頭被拒（`NotAllowedError`，步驟說明＋重新要求權限）／沒有相機（`NotFoundError`、非 HTTPS 沒有 `mediaDevices`）。
   離線沿用打卡失敗的 `offline` 結果。卡號欄一直都在（掃碼槍、沒相機的退路）。
 - **開不開**：機台 `<app-checkin-station camera="auto">` 一進頁就開；管理端預設 `manual`，給「開啟相機」鈕（計畫席裁：桌機一進頁就跳權限詢問很擾人）。
 - **測試的坑**：Angular 的 unit-test builder 會把本地模組打包進 spec，`vi.mock('./qr-camera')` **換不到**（實測拿到的是真的解碼器）；
   解碼器因此走 DI token `QR_DECODER_FACTORY`。外部套件（`jsqr`）的 `vi.mock` 換得到。
 - **iPad Safari 真機**要人工驗（jsdom 沒有鏡頭）；`qr-roundtrip.spec.ts` 守的是「`qrcode` 產生 → `jsqr` 讀回」格式對得上。
+
+## 連續刷：一大群人排隊（#3591，擁有者 2026-12-29 定案）
+
+- **送出不鎖**：每刷一張立刻列進「剛剛到的」（`卡號 …末四碼`、記錄中），不等前一筆回來；卡號欄一直能打（掃碼槍連刷不漏字）。
+  卡上只有卡號，名字要 API 回來才知道，所以**送到了才跳大視窗**——先跳名字的話，沒記到時就說錯話。
+- **回來的順序可能顛倒**：只有比畫面上那位**晚刷**的結果才換掉視窗；早刷的晚回來只更新清單那一列。
+- **大視窗蓋在清單區、不蓋鏡頭**：每秒一個人時視窗幾乎一直在，蓋住鏡頭就沒人對得準框。到了 2 秒、要學生去做事的（請假、辦手續、今天沒課、卡有問題、沒網路）5 秒、日期不對與已登出不消失（後面每個人都會失敗）。
+- **沒記到的不會靜靜消失**：只有沒網路、伺服器錯（`retry`）進紅條，不佔五位；同一張後來刷成功自動拿掉，櫃台按「知道了」收掉。卡讀不到、作廢這類再刷也沒用，照一般一列。
+- **聲音**：WebAudio 合成（成功一聲、失敗兩聲），不另載音檔。iPhone／iPad 要有人碰過畫面才出聲：`AudioContext` 沒在跑時上面出一條「沒有聲音？點一下畫面」，不擋刷卡。
+- **游標**：自動放進卡號欄時 `inputmode="none"`（iPad 螢幕鍵盤不會跳出來蓋掉半個畫面），學生自己點欄位才叫出鍵盤。
 
 ## 到班卡（已實作，#1127 B）
 

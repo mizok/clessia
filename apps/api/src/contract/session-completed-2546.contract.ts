@@ -405,6 +405,53 @@ run('#2546 課堂點名提交與狀態遷移', () => {
   );
 
   describe('復課', () => {
+    // 補課停掉後另排了一堂，再把停掉的那堂復課：兩堂補同一堂停課，撞 sessions_makeup_for_unique
+    it.each([
+      ['sessions 批次', () => '/api/sessions/batch-uncancel'],
+      ['classes 批次', () => `/api/classes/${fx.klass}/sessions/batch-uncancel`],
+    ])('%s：原本那堂已有別的補課，只把這堂列為衝突，同批其他照復', async (_name, path) => {
+      const makeup = async (target: string, state: string, date?: string) => {
+        const { sessionId } = await mk({ status: state, date });
+        await q('update sessions set makeup_for_session_id = $2 where id = $1', [
+          sessionId,
+          target,
+        ]);
+        return sessionId;
+      };
+      const uncancel = async (sessionIds: string[]) => {
+        const res = await call('PATCH', path(), { sessionIds, dryRun: false });
+        return { status: res.status, body: await res.json() };
+      };
+      const target = (await mk({ status: 'cancelled' })).sessionId;
+      const old = await makeup(target, 'cancelled');
+      const holder = await makeup(target, 'scheduled');
+      const plain = (await mk({ status: 'cancelled' })).sessionId;
+      expect(await uncancel([old, plain])).toMatchObject({
+        status: 200,
+        body: {
+          updated: 1,
+          conflicts: [
+            {
+              sessionId: old,
+              reason: 'makeup_target_already_covered',
+              conflictingSessionId: holder,
+            },
+          ],
+        },
+      });
+      expect([await status(old), await status(plain)]).toEqual(['cancelled', 'scheduled']);
+
+      // 兩堂都停著、一起復：早的那堂復，晚的列為衝突。日期晚的先建，才分得出是照日期、不是照建立順序
+      const other = (await mk({ status: 'cancelled' })).sessionId;
+      const second = await makeup(other, 'cancelled', addDaysToDateString('2027-06-01', seq));
+      const first = await makeup(other, 'cancelled', addDaysToDateString('2027-05-01', seq));
+      expect(await uncancel([second, first])).toMatchObject({
+        status: 200,
+        body: { updated: 1, conflicts: [{ sessionId: second, conflictingSessionId: first }] },
+      });
+      expect([await status(first), await status(second)]).toEqual(['scheduled', 'cancelled']);
+    });
+
     it('已點名的 cancelled 堂 → completed；沒點名 → scheduled；沒有 event → scheduled（sessions 批次）', async () => {
       const taken = await mk({ status: 'cancelled', takenAt: true });
       const plain = await mk({ status: 'cancelled' });

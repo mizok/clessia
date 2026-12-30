@@ -9,8 +9,11 @@ import {
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import {
+  SelectFieldComponent,
+  type SelectFieldOption,
+} from '@shared/components/select-field/select-field.component';
 import { RadioButtonModule } from 'primeng/radiobutton';
-import { SelectModule } from 'primeng/select';
 import { InputTextModule } from 'primeng/inputtext';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -29,7 +32,13 @@ export interface SchoolFormDialogData {
 @Component({
   selector: 'app-school-form-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, FormsModule, InputTextModule, RadioButtonModule, SelectModule],
+  imports: [
+    DialogFrameComponent,
+    FormsModule,
+    InputTextModule,
+    RadioButtonModule,
+    SelectFieldComponent,
+  ],
   templateUrl: './school-form-dialog.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -45,7 +54,7 @@ export class SchoolFormDialogComponent {
   protected readonly isActive = signal(true);
   /** 新增預設國中（A6）；既有學校 null＝未分類，選單照實顯示，不替它猜 */
   protected readonly level = signal<SchoolLevel | null>('junior');
-  protected readonly levelOptions: Array<{ label: string; value: SchoolLevel | null }> = [
+  protected readonly levelOptions: SelectFieldOption<SchoolLevel | null>[] = [
     { label: '國小', value: 'elementary' },
     { label: '國中', value: 'junior' },
     { label: '高中', value: 'senior' },

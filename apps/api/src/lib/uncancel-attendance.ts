@@ -48,7 +48,7 @@ export async function fillUncancelledAttendance(
       supabase
         .from('sessions')
         .select(
-          'id, class_id, status, session_date, start_time, end_time, events!event_id(id, campus_id)',
+          'id, class_id, status, attendee_ids, session_date, start_time, end_time, events!event_id(id, campus_id)',
         )
         .eq('org_id', orgId)
         .in('id', part)
@@ -83,8 +83,8 @@ export async function fillUncancelledAttendance(
 }
 
 /**
- * 待繳費的人刷過卡、當天繳費轉正式：**繳費這一刻還沒下課**的課照卡補出席（擁有者 R38，#3376）。
- * 繳費前已經上完的課、之前幾天的都不補。失敗丟出來，由呼叫端記 log（收款已經成立）。
+ * 刷過卡的人當天繳費轉正式、或停權當天恢復（#3534）：**這一刻還沒下課**的課照卡補出席（擁有者 R38，#3376）。
+ * 之前已經上完的課、之前幾天的都不補。失敗丟出來，由呼叫端記 log（收款、恢復已經成立）。
  */
 export async function fillActivatedAttendance(
   supabase: SupabaseClient,

@@ -1,0 +1,300 @@
+<!-- 不退，照收（#3472，v23 稿 80～82） -->
+<header
+  class="flex min-h-14 items-center border-0 border-b border-solid border-zinc-200 bg-white px-4"
+>
+  <div class="mx-auto flex w-full max-w-[1120px] items-center gap-8">
+    <button
+      class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+      type="button"
+      (click)="back.emit()"
+    >
+      ← 上一步
+    </button>
+    <span class="text-lg font-bold text-zinc-900">停課沒補課</span>
+  </div>
+</header>
+
+<div
+  class="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 py-6 max-wide:px-0 max-wide:py-0 max-wide:gap-3"
+>
+  <main
+    class="rounded-lg border border-solid border-zinc-200 bg-white p-6 max-wide:rounded-none max-wide:border-x-0 max-wide:p-4"
+    data-testid="unmade-keep"
+  >
+    <h2 class="m-0 text-2xl font-bold text-zinc-900">不退，照收：{{ sessionCount() }} 堂</h2>
+
+    <div class="mt-5 flex flex-wrap items-center gap-3">
+      <select
+        class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+        aria-label="繳費方式"
+        [ngModel]="mode()"
+        (ngModelChange)="mode.set($event)"
+      >
+        <option value="all">繳費方式：全部</option>
+        <option value="monthly">月繳</option>
+        <option value="period">期繳</option>
+      </select>
+      <select
+        class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+        aria-label="繳費狀況"
+        [ngModel]="pay()"
+        (ngModelChange)="pay.set($event)"
+      >
+        <option value="all">繳費狀況：全部</option>
+        <option value="paid">已繳</option>
+        <option value="partial">繳一部分</option>
+        <option value="unpaid">還沒繳</option>
+        <option value="none">帳單還沒開</option>
+      </select>
+      @if (classes().length > 1) {
+        <select
+          class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+          aria-label="班級"
+          [ngModel]="classId()"
+          (ngModelChange)="classId.set($event)"
+        >
+          <option value="all">班級：全部</option>
+          @for (c of classes(); track c.classId) {
+            <option [value]="c.classId">{{ c.className }}</option>
+          }
+        </select>
+      }
+      <span class="ml-auto flex gap-6">
+        @if (bulk().all) {
+          <button
+            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            type="button"
+            (click)="bulkSet(true)"
+          >
+            全選
+          </button>
+        }
+        @if (bulk().none) {
+          <button
+            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            type="button"
+            (click)="bulkSet(false)"
+          >
+            全部取消
+          </button>
+        }
+      </span>
+    </div>
+
+    <ul class="m-0 mt-2 list-none p-0">
+      @for (c of shown(); track c.classId) {
+        @let t = tri(c);
+        @let sum = summary(c);
+        <li
+          class="flex items-center gap-4 border-0 border-b border-solid border-zinc-200 py-5"
+          data-testid="keep-class"
+        >
+          <input
+            type="checkbox"
+            class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            [checked]="t === 'true'"
+            [indeterminate]="t === 'mixed'"
+            [attr.aria-label]="'整班勾選：' + c.className"
+            (change)="toggleClass(c)"
+          />
+          <div class="flex min-w-0 flex-1 flex-col gap-1 text-base">
+            <span class="font-bold text-zinc-900">{{ c.className }}</span>
+            <span class="text-zinc-600">停 {{ c.dates.map(shortDay).join('、') }}</span>
+            <span class="text-zinc-600">{{ sum.count }}</span>
+            @for (n of sum.notes; track n) {
+              <span class="text-zinc-600">{{ n }}</span>
+            }
+          </div>
+          <button
+            class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-bold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            type="button"
+            (click)="openRoster(c)"
+          >
+            看名單
+          </button>
+        </li>
+      } @empty {
+        <li class="py-6 text-base text-zinc-600">篩選後沒有人。</li>
+      }
+    </ul>
+
+    <label class="mt-6 flex flex-wrap items-baseline gap-3" for="keep-reason">
+      <span class="text-base font-bold text-zinc-900">不退的原因</span>
+      <span class="text-sm text-red-700">必填・要家長同意，沒同意的請取消勾選</span>
+    </label>
+    <textarea
+      id="keep-reason"
+      class="min-h-24 w-full rounded-md border border-solid border-zinc-300 bg-white p-3 text-base text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 mt-2"
+      maxlength="500"
+      placeholder="例如：家長同意看錄影"
+      [ngModel]="reason()"
+      (ngModelChange)="reason.set($event)"
+    ></textarea>
+
+    <div
+      class="sticky bottom-0 -mx-6 mt-6 flex flex-col gap-3 border-0 border-t border-solid border-zinc-200 bg-white px-6 py-4 max-wide:-mx-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
+    >
+      <div class="flex flex-wrap items-center gap-4">
+        <button
+          class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-(--accent-vivid) px-5 text-base font-bold text-zinc-900 hover:bg-(--accent-vivid-2) disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+          type="button"
+          [disabled]="!!why() || saving()"
+          data-testid="keep-save"
+          (click)="save()"
+        >
+          存好：{{ people() }} 位照收，不退
+        </button>
+        @if (why(); as w) {
+          <span class="text-base text-zinc-700">{{ w }}</span>
+        }
+      </div>
+      @if (outside()) {
+        <p class="m-0 text-base text-zinc-700">
+          另外 {{ outside() }} 位勾了但不在篩選裡，這次不存。
+        </p>
+      }
+      @if (error(); as e) {
+        <p class="m-0 text-base text-red-700" role="alert">{{ e }}</p>
+      }
+    </div>
+  </main>
+</div>
+
+<!-- 名單對話框：手機從下面滑上來；點灰背景不關，Esc 只關最上層 -->
+<dialog
+  #roster
+  class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] w-[min(760px,calc(100%-32px))] rounded-xl border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-[var(--keyboard-inset,0px)] max-wide:m-0 max-wide:max-h-[calc(var(--window-height,100%)-var(--keyboard-inset,0px)-var(--space-6)-var(--top-chrome))] max-wide:w-full max-wide:max-w-none max-wide:rounded-b-none"
+  aria-labelledby="keep-roster-title"
+  data-testid="keep-roster"
+  (cancel)="onDialogCancel($event)"
+>
+  @if (openClass(); as c) {
+    <div class="flex max-h-[inherit] flex-col">
+      @if (openMember(); as m) {
+        <div class="flex flex-col gap-2 px-6 pt-6 max-wide:px-4">
+          <button
+            type="button"
+            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 self-start"
+            (click)="openMember.set(null)"
+          >
+            ← 回名單
+          </button>
+          <h2 id="keep-roster-title" class="m-0 text-2xl font-bold">{{ m.studentName }}</h2>
+          <p class="m-0 text-base text-zinc-600">{{ c.className }}</p>
+          <p class="m-0 text-base text-zinc-900">勾的堂照收；沒勾的那堂還沒決定，會留在清單。</p>
+        </div>
+        <ul
+          class="m-0 flex min-h-0 flex-1 list-none flex-col gap-2 overflow-auto border-0 border-t border-solid border-zinc-200 px-6 py-4 max-wide:px-4"
+        >
+          @for (id of m.sessionIds; track id; let i = $index) {
+            <li>
+              <label class="flex min-h-11 cursor-pointer items-center gap-3 text-base">
+                <input
+                  class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                  type="checkbox"
+                  [checked]="picked(c, m).has(id)"
+                  (change)="toggleSession(c, m, id)"
+                />
+                {{ dayLabel(m.dates[i]!) }} 那堂
+              </label>
+            </li>
+          }
+        </ul>
+        <div
+          class="flex justify-end border-0 border-t border-solid border-zinc-200 px-6 py-4 max-wide:px-4 max-wide:pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]"
+        >
+          <button
+            class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-zinc-900 px-5 text-base font-bold text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            type="button"
+            (click)="openMember.set(null)"
+          >
+            回名單
+          </button>
+        </div>
+      } @else {
+        <div class="flex flex-col gap-2 px-6 pt-6 max-wide:px-4">
+          <h2 id="keep-roster-title" class="m-0 text-2xl font-bold">{{ c.className }}</h2>
+          <p class="m-0 text-base text-zinc-600">停 {{ c.dates.map(shortDay).join('、') }}</p>
+          <div class="flex items-center justify-between">
+            <p class="m-0 text-base text-zinc-700">上過不只一堂的，點姓名可以只照收其中幾堂</p>
+            @if (c.members.length > 1) {
+              <button
+                class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                type="button"
+                (click)="toggleClass(c)"
+              >
+                {{ tri(c) === 'true' ? '全部取消' : '全選' }}
+              </button>
+            }
+          </div>
+        </div>
+        <ul
+          class="m-0 min-h-0 flex-1 list-none overflow-auto border-0 border-t border-solid border-zinc-200 px-6 max-wide:px-4"
+        >
+          @for (m of c.members; track m.enrollmentId) {
+            @let n = picked(c, m).size;
+            <li
+              class="flex min-h-14 items-center gap-3 border-0 border-b border-solid border-zinc-200"
+            >
+              <input
+                class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                type="checkbox"
+                [checked]="n > 0"
+                [attr.aria-label]="m.studentName"
+                (change)="toggleMember(c, m)"
+              />
+              @if (m.sessionIds.length > 1) {
+                <button
+                  type="button"
+                  class="flex min-h-11 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-base text-zinc-900"
+                  (click)="openMember.set(m)"
+                >
+                  {{ m.studentName }}
+                  @if (m.pay !== 'paid') {
+                    <span class="rounded-sm bg-zinc-100 px-2 text-sm text-zinc-700">{{
+                      payLabel[m.pay]
+                    }}</span>
+                  }
+                  @if (n > 0 && n < m.sessionIds.length) {
+                    <span class="text-sm text-zinc-600">只照收 {{ n }} 堂</span>
+                  }
+                  <i class="pi pi-angle-right ml-auto text-zinc-400" aria-hidden="true"></i>
+                </button>
+              } @else {
+                <span class="flex flex-1 items-center gap-3 text-base">
+                  {{ m.studentName }}
+                  @if (m.pay !== 'paid') {
+                    <span class="rounded-sm bg-zinc-100 px-2 text-sm text-zinc-700">{{
+                      payLabel[m.pay]
+                    }}</span>
+                  }
+                </span>
+              }
+            </li>
+          }
+        </ul>
+        <div
+          class="flex flex-wrap items-center justify-end gap-3 border-0 border-t border-solid border-zinc-200 px-6 py-4 max-wide:px-4 max-wide:pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]"
+        >
+          @if (dialogError(); as e) {
+            <p class="m-0 mr-auto text-base text-red-700" role="alert">{{ e }}</p>
+          }
+          <button
+            class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-bold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            type="button"
+            (click)="cancelRoster()"
+          >
+            取消
+          </button>
+          <button
+            class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-zinc-900 px-5 text-base font-bold text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            type="button"
+            (click)="confirmRoster()"
+          >
+            確定
+          </button>
+        </div>
+      }
+    </div>
+  }
+</dialog>

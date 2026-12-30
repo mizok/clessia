@@ -149,7 +149,7 @@ app.openapi(
           orgId,
           campusIds: [id],
           unassigned: false,
-          classIds: null,
+          studentIds: null,
           grade: null,
           isActive: true,
           schoolMismatch: false,

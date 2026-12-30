@@ -4,6 +4,7 @@ import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.direc
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
+import { DialogService } from 'primeng/dynamicdialog';
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
@@ -1473,6 +1474,28 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       );
       expect(text('row-label')).toContain('已點名');
       expect(calls('untaken')).toHaveLength(2);
+    });
+
+    it('點名視窗帶「行政可補登」：停權、繳費前的人才按得到「有來」（#3402）', async () => {
+      await setup({ mode: 'per_session', sessions: [day[1]!] });
+      const open = vi.spyOn(DialogService.prototype, 'open').mockReturnValue(null);
+      const target = {
+        eventId: 'e1',
+        className: '數學',
+        eventDate: TODAY,
+        startTime: '18:00',
+        endTime: '19:30',
+      };
+      await (
+        component as never as { openRosterDialog: (t: typeof target) => Promise<void> }
+      ).openRosterDialog(target);
+      expect(open).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.objectContaining({
+          data: expect.objectContaining({ eventId: 'e1', canMakeUp: true }),
+        }),
+      );
+      open.mockRestore();
     });
 
     it('T10：eventId 為 null → 先打會補建的讀取拿 eventId 再開', async () => {

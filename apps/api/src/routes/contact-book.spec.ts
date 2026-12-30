@@ -165,6 +165,7 @@ function createSummaryApp(fixture: SummaryFixture | 'no-db') {
     const query = {
       select: () => query,
       eq: () => query,
+      or: () => query,
       in: () => query,
       gte: () => query,
       lte: () => query,

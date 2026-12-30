@@ -46,6 +46,7 @@ import {
 } from '@shared/components/filter-bar/filter-bar.component';
 import { MessageService } from 'primeng/api';
 import { injectOpenParentImport } from '../parents/parent-import-dialog/open-parent-import';
+import { restoreListScroll } from '@core/list-return.service';
 import { AuthService } from '@core/auth.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { OrgSettingsService } from '@core/org-settings.service';
@@ -592,6 +593,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
   private readonly campus: CampusUse;
 
   constructor() {
+    restoreListScroll(() => !this.loading() && !this.loadFailed());
     // 分校跟頂欄走（#3108）：初次載入由 ngOnInit 做；這裡只管之後在頂欄換分校
     this.campus = this.campusCtx.use({ allowAll: true });
     // 讀 campus.id 不讀 campusCtx.id：常駐離開期間停在原值，不在背後重查（#3196）

@@ -33,6 +33,8 @@ function invoice(n: number, student: string, campus: string) {
   return {
     id: id(n),
     org_id: ORG,
+    campus_id: campus,
+    campuses: { name: campus === CA ? '總校' : '二校' },
     invoice_no: `INV-${n}`,
     student_id: student,
     issued_at: '2026-10-01',
@@ -46,8 +48,6 @@ function invoice(n: number, student: string, campus: string) {
       { id: id(n * 10), type: 'tuition', enrollment_id: id(900 + n), amount: '4500' },
     ],
     payment_records: [],
-    scope_student: { enrollments: [cls(campus)] },
-    scope_items: [{ enrollments: cls(campus) }],
   };
 }
 
@@ -160,9 +160,9 @@ describe('單張帳單帶家長聯絡方式（#1625）', () => {
     ]);
   });
 
-  it('單張也帶 campusCount（明細有班的校數，#2735 D12）', async () => {
+  it('單張帶帳單的分校（#3298）', async () => {
     const { body } = await call(`/${IN_A}`);
-    expect(body.data.campusCount).toBe(1);
+    expect(body.data).toMatchObject({ campusId: CA, campusName: '總校' });
   });
 
   it('匯款資料：分校覆寫優先', async () => {

@@ -19,6 +19,8 @@ export interface ParentInvoiceItem {
   className: string | null;
   /** 期繳明細的收費期間名（家長繳費重做 Q3）；月繳、餐費 → null */
   billingPeriodName: string | null;
+  /** 班延期改過期的學費（#3529）：原本哪期、班哪天開課 */
+  movedFrom?: { label: string; opensOn: string } | null;
   /** 退班時減的那筆（#3300） */
   isWithdrawal?: boolean;
 }
@@ -41,6 +43,8 @@ export interface ParentInvoice {
   status: ParentInvoiceStatus;
   /** 只給時間 —— 作廢理由與經手人是行政內部，後端不外流 */
   voidedAt: string | null;
+  /** 這張帳單屬於哪間分校（#3298） */
+  campusName: string | null;
   total: number;
   netPaid: number;
   items: ParentInvoiceItem[];

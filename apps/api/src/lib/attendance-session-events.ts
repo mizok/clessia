@@ -190,6 +190,7 @@ export async function ensureAttendanceSessionEvents(input: {
       end_time,
       status,
       class_id,
+      attendee_ids,
       classes!inner(name, course_id, campus_id, courses(name))
     `,
     )
@@ -310,6 +311,7 @@ export async function ensureAttendanceSessionEvents(input: {
         id: string;
         class_id: string;
         status: string;
+        attendee_ids: string[] | null;
       };
       return lost.has(event.id) ? [] : [{ ...event, sessions: session }];
     }),

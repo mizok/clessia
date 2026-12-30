@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { LIST_RETURN } from '@core/list-return.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { Subject, BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
@@ -186,6 +187,22 @@ describe('StudentDetailPage', () => {
     fixture = TestBed.createComponent(StudentDetailPage);
     fixture.detectChanges();
     await fixture.whenStable();
+  });
+
+  // #3551：選單的同一個網址不帶記號，才分得出是返回
+  it('上方的返回連結帶「返回」記號', () => {
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLAnchorElement>('a[href="/admin/students"]')!
+      .click();
+    expect(nav.mock.calls[0][0].toString()).toBe('/admin/students');
+    expect(nav.mock.calls[0][1]?.info).toBe(LIST_RETURN);
+  });
+
+  it('找不到學生時的「返回列表」也帶記號', () => {
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    (fixture.componentInstance as unknown as { goBack: () => void }).goBack();
+    expect(nav).toHaveBeenCalledWith(['/admin/students'], { info: LIST_RETURN });
   });
 
   // #1705：學生檔案的摺疊列（含帳單章）同一組，一次只開一個 —— 帳單章是另一個元件，名字要自己對上
@@ -818,6 +835,37 @@ describe('StudentDetailPage', () => {
       } finally {
         permissions = ['manage_students'];
       }
+    });
+
+    it('停權紀錄（#3402）：停幾次列幾行，寫哪天停、哪天恢復與原因；API 沒給的不列', async () => {
+      await render();
+      const base = { classId: 'c-a', campusId: 'cp-a', campusName: '文山分校' };
+      enrollmentsServiceMock.list.mockReturnValue(
+        of({
+          data: [
+            row({
+              ...base,
+              id: 'e-1',
+              className: '數學',
+              status: 'suspended',
+              suspensions: [
+                { from: '2026-07-01', to: '2026-07-09', reason: '出國' },
+                { from: '2026-08-02', to: null, reason: null },
+              ],
+            }),
+            row({ ...base, id: 'e-2', className: '英文' }),
+          ],
+          meta: { total: 2, page: 1, pageSize: 50, totalPages: 1 },
+        }),
+      );
+      fixture = TestBed.createComponent(StudentDetailPage);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const lines = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="suspension"]'),
+      ].map((el) => el.textContent?.trim());
+      expect(lines).toEqual(['7/1 停權，7/9 恢復：出國', '8/2 停權，還沒恢復']);
     });
 
     it('預定退班（#3405）：上課中的寫上到哪天；自動退班、帳還沒算的也列出來，算完的不列', async () => {

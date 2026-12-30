@@ -21,8 +21,6 @@ import { TRIAL_ROSTER_STATUSES } from './trial-roster';
 
 export interface CheckinEvent extends EnrolledEventInput {
   campus_id?: string | null;
-  start_time?: string | null;
-  end_time?: string | null;
 }
 
 /** 一張到班卡，與判斷「它蓋到哪幾堂」要的原料 */
@@ -123,7 +121,9 @@ function checkinAttendanceRows(input: CheckinAttendanceInput): CheckinAttendance
 
   return input.cards.flatMap((card) => {
     const covered = daily.filter((e) => checkinCoversSession(card.campusId, e.campus_id ?? null));
-    const enrolled = new Set(enrolledEventIds(covered, card.enrollments, input.date));
+    const enrolled = new Set(
+      enrolledEventIds(covered, card.enrollments, input.date, card.studentId),
+    );
     const eventIds = new Set([...enrolled, ...trialEventIds(covered, card.trialSessionIds)]);
     return [...eventIds].flatMap((eventId): CheckinAttendanceRow[] => {
       const event = eventById.get(eventId);

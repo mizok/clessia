@@ -16,8 +16,9 @@ import {
 import type { LeaveWindow } from './leave-covers-session';
 import { notifyLeaveStreaks } from './leave-streak';
 import { withTx } from './pg-tx';
-import { periodSessions, type PeriodSession } from './period-sessions';
-import type { DateRange } from './proration';
+import { classDays } from './class-days';
+import { billableSessions, type BillableSessions } from './period-sessions';
+import type { ClassDays, DateRange } from './proration';
 import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
 import { notifyNewApplication, notifyPaymentReported, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
@@ -442,14 +443,13 @@ export function createChildDb(
       if (writableIds.length === 0) return false;
       const { data, error } = await supabase
         .from('payment_reports')
-        .select('id, invoice_id, student_id, amount, last5, students(name)')
+        .select('id, invoice_id, amount, last5, students(name)')
         .eq('org_id', orgId)
         .eq('id', reportId)
         .in('student_id', writableIds)
         .maybeSingle();
       const row = data as unknown as {
         invoice_id: string;
-        student_id: string;
         amount: number | string | null;
         last5: string | null;
         students: { name?: string } | null;
@@ -459,7 +459,6 @@ export function createChildDb(
         orgId,
         invoiceId: row.invoice_id,
         reportId,
-        studentId: row.student_id,
         studentName: row.students?.name ?? '',
         amount: row.amount === null ? null : Number(row.amount),
         last5: row.last5,
@@ -598,6 +597,19 @@ export function createChildDb(
       return { basis: v === 'days' ? 'days' : 'sessions', error };
     },
 
+    /** 這些班的起訖日，續課預估按天折算用（#3501，跟期 run 同一套）。classIds 同 `periodSessionsOf` */
+    async classDaysOf(
+      classIds: readonly string[],
+    ): Promise<{ days: Map<string, ClassDays>; error: unknown }> {
+      if (!pool)
+        return { days: new Map(), error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）') };
+      try {
+        return { days: await classDays(pool, { orgId, classIds }), error: null };
+      } catch (error) {
+        return { days: new Map(), error };
+      }
+    },
+
     /**
      * 這些班在 `period` 的「這期的堂」（#3480，續課預估跟期 run 同一套）。classIds 要是呼叫端用
      * `orgRef('classes')` 撈過的（同機構）；只回課堂日期時間與狀態，不帶學生。沒有 pool 或讀不到回 `error`
@@ -605,14 +617,14 @@ export function createChildDb(
     async periodSessionsOf(
       classIds: readonly string[],
       period: DateRange,
-    ): Promise<{ sessions: Map<string, PeriodSession[]>; error: unknown }> {
+    ): Promise<{ sessions: Map<string, BillableSessions>; error: unknown }> {
       if (!pool)
         return {
           sessions: new Map(),
           error: new Error('childDb 沒有 pg pool（建 childDb 時沒傳）'),
         };
       try {
-        return { sessions: await periodSessions(pool, { orgId, classIds, period }), error: null };
+        return { sessions: await billableSessions(pool, { orgId, classIds, period }), error: null };
       } catch (error) {
         return { sessions: new Map(), error };
       }
