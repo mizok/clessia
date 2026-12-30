@@ -27,6 +27,77 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
 });
 
 describe('planTuitionItems', () => {
+  // 原本要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂（#3455 定案）
+  describe('停權沒來的堂', () => {
+    const plan = (
+      suspended: { payable: number; missed: number; uncounted?: 'whole' | 'open_ended' },
+      over: Parameters<typeof candidate>[0] = {},
+    ) =>
+      planTuitionItems(
+        [
+          candidate({
+            fullAmount: 3000,
+            suspended: {
+              uncounted: null,
+              ...suspended,
+              misses: Array.from({ length: suspended.missed }, (_, i) => ({ sessionId: `s${i}` })),
+            },
+            ...over,
+          }),
+        ],
+        new Set(),
+        period,
+        'sessions',
+      ).map((t) => {
+        // 記下的堂跟算式的堂數一致；沒扣是 null
+        expect(t.suspendedSessionIds?.length ?? 0).toBe(suspended.missed);
+        return t.amount;
+      });
+
+    it('8 堂停 4：1,500；插班後 5 堂停 2：1,125；沒停到的照原價', () => {
+      const full = { total: 8, payable: 8 };
+      expect(plan({ payable: 8, missed: 4 }, { sessions: full })).toEqual([1500]);
+      expect(plan({ payable: 5, missed: 2 }, { sessions: { total: 8, payable: 5 } })).toEqual([
+        1125,
+      ]);
+      expect(plan({ payable: 8, missed: 0 }, { sessions: full })).toEqual([3000]);
+    });
+
+    it('一堂都不剩、還沒排課但整期都停：不開，免收生也一樣；只停一段照原價', () => {
+      expect(plan({ payable: 8, missed: 8 }, { sessions: { total: 8, payable: 8 } })).toEqual([]);
+      expect(plan({ payable: 8, missed: 8 }, { waivedNote: '免收' })).toEqual([]);
+      expect(plan({ payable: 0, missed: 0, uncounted: 'whole' })).toEqual([]);
+      expect(plan({ payable: 0, missed: 0, uncounted: 'open_ended' })).toEqual([3000]);
+    });
+  });
+
+  it('數不出停幾堂：備註寫停權的堂先沒扣；照天數折算的接在後面', () => {
+    const noteOf = (
+      uncounted: 'none_scheduled' | 'open_ended',
+      over: Parameters<typeof candidate>[0] = {},
+    ) =>
+      planTuitionItems(
+        [
+          candidate({
+            fullAmount: 3000,
+            suspended: { payable: 0, misses: [], uncounted },
+            ...over,
+          }),
+        ],
+        new Set(),
+        period,
+        'sessions',
+      )[0]!.note;
+    expect(noteOf('open_ended')).toBe('停權過，後面的課還沒排，停權沒上的堂先沒扣');
+    expect(noteOf('none_scheduled')).toBe('停權過，這期還沒排課，停權沒上的堂先沒扣');
+    expect(
+      noteOf('open_ended', {
+        effectiveFrom: period.end,
+        sessions: { total: 0, payable: 0, openEnded: true },
+      }),
+    ).toMatch(/^後面的課還沒排，照天數算：.+；停權過，後面的課還沒排，停權沒上的堂先沒扣$/);
+  });
+
   // R26（擁有者 12-25）：班結束了報名還是 active，只看報名會一直開下去
   describe('班級結束日（R26）', () => {
     it('整期都在結束日之後 → 不開；結束日是前一期最後一天也一樣', () => {
@@ -225,6 +296,7 @@ describe('planTuitionItems', () => {
         amount: 0,
         note: '老闆親戚，免學費',
         billedSessions: null,
+        suspendedSessionIds: null,
       },
       {
         enrollmentId: 'e2',
@@ -233,6 +305,7 @@ describe('planTuitionItems', () => {
         amount: 0,
         note: '清寒',
         billedSessions: null,
+        suspendedSessionIds: null,
       },
     ]);
   });
@@ -258,6 +331,7 @@ describe('planBills（一張帳單只屬於一間分校，#3298）', () => {
     campusId,
     amount: 100,
     note: null,
+    suspendedSessionIds: null,
     billedSessions: null,
   });
 

@@ -1,8 +1,10 @@
 import type { PoolClient } from 'pg';
 
+import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { forStudent, isOwnTrial, periodSessions } from './period-sessions';
 import { monthRange, type DateRange } from './proration';
+import { suspensionMisses } from './suspension-misses';
 
 /**
  * 共用的「不收」紀錄（#3434 R22，擁有者 2026-12-26 定案；表見 migration session_waivers_refund_actions）。
@@ -28,15 +30,35 @@ export function splitAmount(total: number, weights: readonly number[]): number[]
 export type SessionState =
   'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
+/**
+ * 退費勾堂清單那堂旁邊寫什麼（#3455 issuecomment-8107958875，由上往下先符合的先用）：
+ * `waived` 已不收 N 元＋補收、`recharged` 已補收、`kept` 之前決定不退、`class_cancel` 到停課名單改、
+ * `deducted` 停權，開帳時已扣（`invoice_items.suspended_session_ids`）、`handled` 停權決定過（開帳時扣過或照原價都可能）、`suspended` 停權沒來
+ */
+export type SessionMark =
+  | 'waived'
+  | 'recharged'
+  | 'kept'
+  | 'class_cancel'
+  | 'deducted'
+  | 'handled'
+  | 'suspended';
+
 export interface InvoiceSession {
   readonly id: string;
   readonly date: string;
   readonly startTime: string;
   readonly state: SessionState;
   /** 已經有的「不收」列（金額 0＝問過、決定照收） */
-  readonly waiver: { readonly id: string; readonly amount: number; readonly source: string } | null;
-  /** 停權期間（預設勾；選過不退的不預設勾，由 #3455 接上） */
-  readonly suspended: 'none' | 'default_on' | 'kept';
+  readonly waiver: {
+    readonly id: string;
+    readonly amount: number;
+    readonly source: string;
+    readonly recharged: boolean;
+  } | null;
+  readonly mark: SessionMark | null;
+  /** 退費視窗預設勾 */
+  readonly defaultOn: boolean;
 }
 
 /** 列不出這期的堂：退費勾堂清單不給勾，金額照樣能填（擁有者 12-27） */
@@ -60,7 +82,7 @@ export async function invoiceSessions(
 ): Promise<InvoiceSession[] | SessionsError> {
   const { orgId, invoiceId, enrollmentId } = input;
   const { rows: items } = await db.query(
-    `select ii.period_month::text as period_month,
+    `select ii.suspended_session_ids as deducted, ii.period_month::text as period_month,
             bp.start_date::text as period_start, bp.end_date::text as period_end,
             coalesce(ii.priced_at, i.created_at)::text as priced
        from public.invoice_items ii
@@ -71,6 +93,7 @@ export async function invoiceSessions(
     [orgId, invoiceId, enrollmentId],
   );
   const tuition = items as Array<{
+    deducted: string[] | null;
     period_month: string | null;
     period_start: string | null;
     period_end: string | null;
@@ -104,15 +127,23 @@ export async function invoiceSessions(
     (await periodSessions(db, { orgId, classIds: [e.class_id], period })).get(e.class_id) ?? []
   ).map((p) => forStudent(p, e.student_id));
   const { rows: ws } = await db.query(
-    `select id, session_id, amount, source::text as source from public.session_waivers
-      where enrollment_id = $1::uuid and session_id = any($2::uuid[])`,
+    `select id, session_id, amount, source::text as source, recharged_at is not null as recharged
+       from public.session_waivers w
+      where enrollment_id = $1::uuid and session_id = any($2::uuid[])
+        -- 收班時系統寫的 0 元不是人決定的：當作沒有，照那堂現在的狀況；補收過的也是（計畫席 12-27）
+        and not (${OPEN_CLASS_END_ROW})`,
     [enrollmentId, all.map((p) => p.sessionId)],
   );
   const waiverOf = new Map(
-    (ws as Array<{ id: string; session_id: string; amount: number; source: string }>).map((w) => [
-      w.session_id,
-      { id: w.id, amount: w.amount, source: w.source },
-    ]),
+    (
+      ws as Array<{
+        id: string;
+        session_id: string;
+        amount: number;
+        source: string;
+        recharged: boolean;
+      }>
+    ).map(({ session_id, ...w }) => [session_id, w]),
   );
   const list = all.filter((p) => {
     const day = p.actualDate ?? p.originalDate;
@@ -150,26 +181,37 @@ export async function invoiceSessions(
     state: stateOf(p),
     waiver: waiverOf.get(p.sessionId) ?? null,
   }));
-  const suspended = await suspendedSessionsForRefund(db, {
-    orgId,
-    enrollmentId,
-    sessionIds: sessions.map((s) => s.id),
+  const misses = new Map(
+    (await suspensionMisses(db, orgId, [{ enrollmentId, sessions: list }])).map((m) => [
+      m.sessionId,
+      m,
+    ]),
+  );
+  const { rows: cut } = await db.query(
+    `select coalesce(sum(amount), 0)::int as n from public.invoice_items
+      where invoice_id = $1::uuid and enrollment_id = $2::uuid and waiver_role is not null`,
+    [invoiceId, enrollmentId],
+  );
+  // 補收、撤回後加回來的不算「已經有少收」
+  const reduced = (cut[0] as { n: number }).n < 0;
+  const markOf = ({ id, state, waiver }: (typeof sessions)[number]): SessionMark | null => {
+    // 停課名單自己寫的列照舊
+    if (waiver?.source === 'class_cancel') return 'class_cancel';
+    if (waiver && waiver.amount > 0) return 'waived';
+    if (waiver?.recharged) return 'recharged';
+    if (waiver) return 'kept';
+    if (state === 'class_ended') return null;
+    // 在停課前面：扣過的堂停課名單不列，不能叫人去那裡改
+    if (t.deducted?.includes(id)) return 'deducted';
+    if (state === 'cancelled') return 'class_cancel';
+    const miss = misses.get(id);
+    if (!miss) return null;
+    return miss.toAsk ? 'suspended' : 'handled';
+  };
+  return sessions.map((s) => {
+    const mark = markOf(s);
+    return { ...s, mark, defaultOn: mark === 'suspended' && !reduced };
   });
-  return sessions.map((s) => ({ ...s, suspended: suspended.get(s.id) ?? 'none' }));
-}
-
-/**
- * 停權的堂在退費勾堂清單的預設：停權中或還沒決定＝預設勾；決定過而且那堂沒免（金額 0 或沒列）＝
- * 不預設勾、標「之前決定不退」。
- *
- * ponytail: 停權起訖與恢復決定在 #3402（enrollment_pauses）才有，main 現在沒有這張表，先回「沒有停權」。
- * 由 #3455 接上（計畫席 12-27 定案；#3477 不接這支）。
- */
-export async function suspendedSessionsForRefund(
-  _db: Queryable,
-  _input: { orgId: string; enrollmentId: string; sessionIds: readonly string[] },
-): Promise<Map<string, 'default_on' | 'kept'>> {
-  return new Map();
 }
 
 /**

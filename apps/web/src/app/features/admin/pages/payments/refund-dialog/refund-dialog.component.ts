@@ -16,6 +16,7 @@ import {
   type RefundPlan,
   type RefundReason,
   type RefundRequest,
+  type RefundSessionMark,
   type RefundSessionState,
 } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -39,6 +40,16 @@ const CHOICE_LABEL: Record<Choice, string> = {
   mistake: '收錯了，全退',
 };
 
+/** 「已不收 N 元」帶金額和〔補收〕，在 template 寫 */
+const MARK_LABEL: Record<Exclude<RefundSessionMark, 'waived'>, string> = {
+  recharged: '已補收',
+  kept: '之前決定不退',
+  class_cancel: '停課的堂到停課名單改',
+  deducted: '停權，開帳時已扣',
+  // 可能開帳時扣過、也可能照原價收：不能說「處理過」（計畫席 12-27）
+  handled: '停權沒來，先看帳單明細有沒有扣過',
+  suspended: '停權沒來',
+};
 const STATE_LABEL: Record<RefundSessionState, string> = {
   attended: '出席',
   future: '還沒上',
@@ -133,6 +144,7 @@ export class RefundDialogComponent {
     (value) => ({ value, label: PAYMENT_METHOD_LABELS[value] }),
   );
   protected readonly stateLabel = STATE_LABEL;
+  protected readonly markLabel = MARK_LABEL;
   protected readonly reasonLabel = REASON_LABEL;
   protected readonly money = money;
   protected readonly pillClass =
@@ -193,7 +205,7 @@ export class RefundDialogComponent {
     return o && o.netPaid >= o.total ? '退多少' : '少收多少';
   });
 
-  /** 上課狀況：只列事實，不列一堂多少錢（擁有者 12-27）。#3455 在後面接停權堂數 */
+  /** 上課狀況：只列事實，不列一堂多少錢（擁有者 12-27） */
   protected readonly attendanceText = computed(() => {
     const sessions = this.options()?.sessions ?? [];
     if (sessions.length === 0) return null;
@@ -203,7 +215,8 @@ export class RefundDialogComponent {
     )
       .filter((state) => count(state) > 0)
       .map((state) => `${STATE_LABEL[state]} ${count(state)} 堂`);
-    return `這期排了 ${sessions.length} 堂：${parts.join('、')}`;
+    const deducted = sessions.filter((s) => s.mark === 'deducted').length;
+    return `這期排了 ${sessions.length} 堂：${parts.join('、')}${deducted ? `；開帳時已扣停權 ${deducted} 堂` : ''}`;
   });
 
   protected readonly selectedItem = computed(
@@ -217,6 +230,8 @@ export class RefundDialogComponent {
     const o = this.options();
     const choice = this.choice();
     if (!o || !choice || choice === 'withdraw') return null;
+    // 一張好幾班要先選班，不然伺服器只會回「請先選退哪一班」（#3540：沒選班就出紅字、主鈕寫減帳單）
+    if (o.enrollments.length > 1 && !this.enrollmentId()) return null;
     const enrollmentId = this.enrollmentId() ?? undefined;
     const amount = this.amount();
     switch (choice) {
@@ -246,6 +261,13 @@ export class RefundDialogComponent {
         };
       }
     }
+  });
+
+  /** 主鈕照會做的事寫；試算還沒回來時先照有沒有繳過錢猜（沒繳過不可能退錢），不要一律寫減帳單（#3540） */
+  protected readonly submitLabel = computed(() => {
+    const p = this.plan();
+    const refund = p ? p.refund > 0 : (this.options()?.netPaid ?? 0) > 0;
+    return refund ? '退費' : '減帳單';
   });
 
   /** 少收、退教材餐費、收錯了要寫原因；退多繳的不問（同 API NOTE_REQUIRED） */

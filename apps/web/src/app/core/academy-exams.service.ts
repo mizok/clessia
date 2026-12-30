@@ -96,7 +96,13 @@ export interface AcademyExamListParams {
 
 /** `GET /academy-exams` 列表專用（#1339）：參加班級（班名排序），`classCount` 就是它的長度；`courseId` 給列上連班級頁（#1314 G1b） */
 export interface AcademyExamListItem extends AcademyExam {
-  classes: { id: string; name: string; courseId: string }[];
+  /** `myAccess` 同詳情（`AcademyExamDetailClass`）：老師才有，列表用它寫「只能看」（#3545） */
+  classes: {
+    id: string;
+    name: string;
+    courseId: string;
+    myAccess?: AcademyExamDetailClass['myAccess'];
+  }[];
 }
 
 export interface AcademyExamListResponse {

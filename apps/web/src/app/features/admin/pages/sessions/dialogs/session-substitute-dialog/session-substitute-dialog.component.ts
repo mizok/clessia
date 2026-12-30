@@ -1,12 +1,18 @@
-import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  OnInit,
+  signal,
+} from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { TextareaModule } from 'primeng/textarea';
 import { SelectModule } from 'primeng/select';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
 import { Session, SessionsService } from '@core/sessions.service';
-import { StaffService } from '@core/staff.service';
-import { CoursesService } from '@core/courses.service';
+import { type BusyEntry, firstClash } from '@clessia/schedule-rules';
 import { forkJoin } from 'rxjs';
 import { format, startOfWeek, endOfWeek } from 'date-fns';
 
@@ -14,35 +20,21 @@ interface TeacherOption {
   readonly id: string;
   readonly displayName: string;
   readonly weeklySessionCount: number;
-  /** 這個時段已有課（同 API 的 TEACHER_CONFLICT 口徑）：鎖住、排最後，標籤寫撞到哪一堂 */
+  /** 這個時段已有課或已停用：鎖住、排最後，`lockedLabel` 寫原因 */
   readonly disabled: boolean;
-  readonly busyLabel: string | null;
+  readonly lockedLabel: string | null;
+  /** 只有這堂原本的老師停用了才會列出來 */
+  readonly inactive: boolean;
 }
 
-/** 跟 API 同一份（`lib/session-occupancy.ts` OCCUPYING_SESSION_STATUSES）：停課不佔老師 */
-const OCCUPYING = new Set(['scheduled', 'completed']);
-/** 同課表頁的 FETCH_LIMIT：一週／一天的課不會超過這個數 */
+/** 同課表頁的 FETCH_LIMIT：一週的課不會超過這個數 */
 const FETCH_LIMIT = 500;
 
-/**
- * 代課老師在 `target` 這堂的時段撞到哪一堂（#2735 F）。口徑同 API substitute 的 409：
- * 同一天、佔用中的課、不是這堂自己、時間重疊（接續不算），**不分分校**。
- */
-export function conflictingSession(
-  teacherId: string,
-  target: Pick<Session, 'id' | 'sessionDate' | 'startTime' | 'endTime'>,
-  sameDay: readonly Session[],
-): Session | undefined {
-  return sameDay.find(
-    (p) =>
-      p.teacherId === teacherId &&
-      p.id !== target.id &&
-      p.sessionDate === target.sessionDate &&
-      OCCUPYING.has(p.status) &&
-      p.startTime.slice(0, 5) < target.endTime.slice(0, 5) &&
-      target.startTime.slice(0, 5) < p.endTime.slice(0, 5),
-  );
-}
+/** 撞到哪一段課：別校有課帶校名，主任要知道去哪一校調那堂。看不到的分校只說有課，不露細節（#3556） */
+const busyLabel = (b: BusyEntry, campusId: string): string =>
+  b.className === null
+    ? '這個時段在別的分校有課'
+    : `${b.campusId === campusId ? '' : b.campusName + ' '}${b.start}–${b.end} 有課`;
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
@@ -56,8 +48,6 @@ export class SessionSubstituteDialogComponent implements OnInit {
   private readonly config = inject(DynamicDialogConfig);
   private readonly ref = inject(DynamicDialogRef);
   private readonly sessionsService = inject(SessionsService);
-  private readonly staffService = inject(StaffService);
-  private readonly coursesService = inject(CoursesService);
   private readonly messageService = inject(MessageService);
   private readonly fb = inject(FormBuilder);
 
@@ -65,8 +55,10 @@ export class SessionSubstituteDialogComponent implements OnInit {
   readonly teacherOptions = signal<TeacherOption[]>([]);
   readonly loadingTeachers = signal(false);
   readonly isSubmitting = signal(false);
+  /** 符合分校與科目的（不含停用的原老師） */
+  protected readonly eligible = computed(() => this.teacherOptions().filter((t) => !t.inactive));
   protected readonly allBusy = computed(
-    () => this.teacherOptions().length > 0 && this.teacherOptions().every((t) => t.disabled),
+    () => this.eligible().length > 0 && this.eligible().every((t) => t.disabled),
   );
 
   readonly form = this.fb.group({
@@ -93,48 +85,42 @@ export class SessionSubstituteDialogComponent implements OnInit {
     const weekEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
 
     forkJoin({
-      teachersRes: this.staffService.list({ role: 'teacher', campusIds: [s.campusId] }),
-      courseRes: this.coursesService.get(s.courseId),
+      // 誰可以排、誰那天哪些時段有課：跟安排補課同一支。停用的不列、別校的課也算有課（#3556）
+      day: this.sessionsService.teacherAvailability(s.sessionDate, [s.id]),
       weekSessions: this.sessionsService.list({
         from: format(weekStart, 'yyyy-MM-dd'),
         to: format(weekEnd, 'yyyy-MM-dd'),
         campusIds: [s.campusId],
         pageSize: FETCH_LIMIT,
       }),
-      // 撞堂不分分校（API 也不分）：當天整個機構的課另拉一次
-      daySessions: this.sessionsService.list({
-        from: s.sessionDate,
-        to: s.sessionDate,
-        statuses: [...OCCUPYING],
-        pageSize: FETCH_LIMIT,
-      }),
     }).subscribe({
-      next: ({ teachersRes, courseRes, weekSessions, daySessions }) => {
-        const subjectId = courseRes.data.subjectId;
+      next: ({ day, weekSessions }) => {
+        const target = day.targets[0]!;
         const countMap = new Map<string, number>();
         weekSessions.data.forEach((session) => {
           if (session.teacherId && session.status === 'scheduled') {
             countMap.set(session.teacherId, (countMap.get(session.teacherId) ?? 0) + 1);
           }
         });
-        const available = teachersRes.data
-          .filter(
-            (t) =>
-              t.id !== s.teacherId &&
-              t.campusIds.includes(s.campusId) &&
-              t.subjectIds.includes(subjectId),
+        const available = day.teachers
+          .filter((t) =>
+            t.id === target.teacherId
+              ? t.status !== 'active'
+              : t.campusIds.includes(target.campusId) && t.subjectIds.includes(target.subjectId),
           )
           .map((t): TeacherOption => {
-            const busy = conflictingSession(t.id, s, daySessions.data);
+            const inactive = t.status !== 'active';
+            const clash = firstClash(
+              day.teacherBusy.filter((b) => b.teacherId === t.id),
+              { start: target.startTime, end: target.endTime },
+            );
             return {
               id: t.id,
-              displayName: t.displayName,
+              displayName: t.name,
               weeklySessionCount: countMap.get(t.id) ?? 0,
-              disabled: !!busy,
-              // 別校有課帶校名：主任要知道去哪一校調那堂
-              busyLabel: busy
-                ? `${busy.campusId === s.campusId ? '' : busy.campusName + ' '}${busy.startTime.slice(0, 5)}–${busy.endTime.slice(0, 5)} 有課`
-                : null,
+              disabled: inactive || !!clash,
+              lockedLabel: inactive ? '已停用' : clash && busyLabel(clash, target.campusId),
+              inactive,
             };
           })
           .sort(

@@ -25,8 +25,7 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       waivedAmount: null,
       pickable: true,
       defaultOn: false,
-      keptBefore: false,
-      classCancel: false,
+      mark: null,
     },
     {
       id: 's2',
@@ -36,8 +35,7 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       waivedAmount: null,
       pickable: true,
       defaultOn: false,
-      keptBefore: false,
-      classCancel: false,
+      mark: null,
     },
     {
       id: 's3',
@@ -47,8 +45,7 @@ const options = (o: Partial<RefundOptions> = {}): RefundOptions => ({
       waivedAmount: 375,
       pickable: false,
       defaultOn: false,
-      keptBefore: false,
-      classCancel: false,
+      mark: 'waived',
     },
   ],
   sessionsError: null,
@@ -337,8 +334,7 @@ describe('RefundDialogComponent（#3434）', () => {
       waivedAmount,
       pickable: false,
       defaultOn: false,
-      keptBefore: false,
-      classCancel: true,
+      mark: 'class_cancel' as const,
     });
     const m = await mount(
       options({
@@ -355,9 +351,7 @@ describe('RefundDialogComponent（#3434）', () => {
     const boxes = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(boxes.map((b) => b.disabled)).toEqual([false, true, true, true]);
     expect(
-      [...list.querySelectorAll('[data-testid="refund-class-cancel"]')].map((e) =>
-        e.textContent?.trim(),
-      ),
+      [...list.querySelectorAll('[data-testid="refund-mark"]')].map((e) => e.textContent?.trim()),
     ).toEqual(['停課的堂到停課名單改', '停課的堂到停課名單改', '停課的堂到停課名單改']);
     // 還沒進停課名單的停課也列出來（#3480 這期的堂），上課狀況照數
     expect(m.el.querySelector('[data-testid="refund-attendance"]')?.textContent?.trim()).toBe(
@@ -744,6 +738,43 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.close).toHaveBeenCalledWith('reload');
   });
 
+  it('每堂旁邊寫清楚：已補收、之前決定不退、開帳時已扣、停權處理過、停權沒來；停權又停課、已少收的仍可補收', async () => {
+    const row = (id: string, more: Partial<RefundOptions['sessions'][number]>) => ({
+      ...options().sessions[1]!,
+      id,
+      ...more,
+    });
+    const m = await mount(
+      options({
+        sessions: [
+          row('a', { mark: 'recharged', waivedAmount: 0, pickable: false }),
+          row('b', { mark: 'kept', waivedAmount: 0, pickable: false }),
+          row('f', { mark: 'deducted' }),
+          row('c', { mark: 'handled' }),
+          row('d', { mark: 'suspended', defaultOn: true }),
+          row('e', { mark: 'waived', waivedAmount: 175, pickable: false, state: 'cancelled' }),
+        ],
+      }),
+    );
+    await m.pick('為什麼退', '有幾堂不收');
+    const list = m.el.querySelector('[data-testid="refund-sessions"]')!;
+    expect(
+      [...list.querySelectorAll('[data-testid="refund-mark"]')].map((e) => e.textContent?.trim()),
+    ).toEqual([
+      '已補收',
+      '之前決定不退',
+      '停權，開帳時已扣',
+      '停權沒來，先看帳單明細有沒有扣過',
+      '停權沒來',
+    ]);
+    const boxes = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(boxes.map((b) => b.disabled)).toEqual([true, true, false, false, false, true]);
+    expect(boxes.map((b) => b.checked)).toEqual([false, false, false, false, true, false]);
+    expect(m.el.textContent).toContain('；開帳時已扣停權 1 堂');
+    expect(list.textContent).toContain('已不收 175 元');
+    expect(m.button('補收')).toBeTruthy();
+  });
+
   it('停權期間的堂預設勾好，填了金額就帶著試算', async () => {
     const o = options();
     const m = await mount(
@@ -755,6 +786,58 @@ describe('RefundDialogComponent（#3434）', () => {
       'inv-1',
       expect.objectContaining({ reason: 'sessions', sessionIds: ['s2'] }),
     );
+  });
+
+  it('一張兩班、還沒選班（#3540）：不先試算、沒有紅字，寫提示先選班、沒有主鈕；選了班才試算', async () => {
+    const two = options({
+      overpaid: 500,
+      enrollments: [
+        { id: 'e1', studentName: '小明', className: '國二數學', pack: false },
+        { id: 'e2', studentName: '小明', className: '國二英文', pack: false },
+      ],
+      enrollmentId: null,
+    });
+    const m = await mount(two, plan({ reason: 'overpaid', lowerBy: 0, refund: 500 }));
+    // 伺服器沒有班會回 pick-enrollment；畫面不該先去問
+    m.service.previewRefund.mockReturnValue(
+      throwError(() => ({ error: { error: '這張帳單有好幾班，請先選退哪一班' } })),
+    );
+    await m.settle();
+    expect(m.service.previewRefund).not.toHaveBeenCalled();
+    expect(m.el.querySelector('[role="alert"]')).toBeNull();
+    expect(m.el.querySelector('[data-testid="refund-pick-hint"]')?.textContent?.trim()).toBe(
+      '這張帳單有兩班以上，先選退哪一班。',
+    );
+    expect([m.button('退費'), m.button('減帳單')]).toEqual([undefined, undefined]);
+    expect(m.total()).toBeUndefined();
+
+    m.service.refundOptions.mockImplementation(() =>
+      of({ data: structuredClone({ ...two, enrollmentId: 'e2' }) }),
+    );
+    m.service.previewRefund.mockReturnValue(
+      of({ data: plan({ reason: 'overpaid', enrollmentId: 'e2', lowerBy: 0, refund: 500 }) }),
+    );
+    await m.pick('退哪一班', '國二英文');
+    expect(m.el.querySelector('[data-testid="refund-pick-hint"]')).toBeNull();
+    expect(m.service.previewRefund).toHaveBeenLastCalledWith(
+      'inv-1',
+      expect.objectContaining({ enrollmentId: 'e2' }),
+    );
+    expect(m.button('退費')).toBeTruthy();
+  });
+
+  it('主鈕照當下會做的事寫（#3540）：試算還沒回來時，沒繳過錢寫減帳單、繳過錢寫退費', async () => {
+    for (const [netPaid, label] of [
+      [0, '減帳單'],
+      [3000, '退費'],
+    ] as const) {
+      const m = await mount(options({ netPaid }));
+      m.service.previewRefund.mockReturnValue(NEVER);
+      await m.pick('為什麼退', '有幾堂不收');
+      await m.fill('[data-testid="refund-amount"]', '500');
+      expect(m.button(label)?.disabled).toBe(true);
+      TestBed.resetTestingModule();
+    }
   });
 
   it('一張兩班：選班後照那班重讀選項', async () => {

@@ -548,6 +548,7 @@ describe('ScoreEntryComponent', () => {
         /** 他看得到的班 → edit／read；沒列的是 none */
         mine?: Record<string, 'edit' | 'read'>;
         scores?: readonly object[];
+        status?: 'active' | 'closed';
       } = {},
     ) {
       await setup('academy', 'a1', { teacher: true, userId: 'u-teacher' });
@@ -556,6 +557,7 @@ describe('ScoreEntryComponent', () => {
         data: {
           ...mockAcademyDetail,
           createdBy,
+          status: opts.status ?? mockAcademyDetail.status,
           classes: (opts.classes ?? mockAcademyDetail.classes).map((c) => ({
             ...c,
             myAccess: mine[c.classId] ?? 'none',
@@ -630,10 +632,19 @@ describe('ScoreEntryComponent', () => {
       expect(q('read-only-note')?.textContent).toContain('成績只能看、不能改');
       expect(q('mark-absent')).toBeNull();
       expect(q('complete')).toBeNull();
+      // #3545：旁邊寫不能改，標籤就不寫「進行中」
+      expect(q('exam-status')?.textContent?.trim()).toBe('只能看');
+    });
+
+    it('都只能看、考試也已完成：標籤照寫「已完成」（#3545）', async () => {
+      await teacherReady(null, { mine: { 'cls-1': 'read' }, status: 'closed' });
+      expect(q('read-only-note')).not.toBeNull();
+      expect(q('exam-status')?.textContent?.trim()).toBe('已完成');
     });
 
     it('有一班能改就不是唯讀', async () => {
       await teacherReady(null, { mine: { 'cls-1': 'read', 'cls-2': 'edit' } });
+      expect(q('exam-status')?.textContent?.trim()).toBe('進行中');
       expect(component['academyEditor']()!.disabled()).toBe(false);
       expect(q('read-only-note')).toBeNull();
     });
