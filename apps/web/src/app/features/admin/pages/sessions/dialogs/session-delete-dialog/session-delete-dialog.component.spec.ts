@@ -52,8 +52,9 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     const t = setup();
     expect(t.text('[data-testid="del-lead"]')).toBe('國二數學 3/11 19:00–21:00');
     expect(t.items('[data-testid="del-notes"]')).toEqual([
+      '這堂會從課表拿掉，像沒排過一樣。',
       '刪掉不會通知家長和學生。',
-      '要加回來，到「產生課堂」勾那一天。',
+      '要加回來，到這個班的「產生課堂」勾那一天。',
     ]);
     t.el.querySelector<HTMLButtonElement>('[data-testid="del-submit"]')!.click();
     expect(t.deleteSession).toHaveBeenCalledWith('s1');
@@ -72,11 +73,12 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     });
     expect(t.text('[data-testid="del-lead"]')).toContain('（已停課）');
     expect(t.items('[data-testid="del-notes"]')).toEqual([
+      '這堂會從課表拿掉，像沒排過一樣。',
       '家長已經收過停課通知，刪掉不會再通知。',
       '還有 2 位沒決定退不退，刪掉後就不會再列出來。',
-      '這個月已經開帳 3 位，帳單不會變。',
-      '這天有訂餐：小明、小華。餐不會跟著取消，要取消請到餐費。',
-      '要加回來，到「產生課堂」勾那一天。',
+      '這個月已經開帳 3 位，帳單金額照舊，不會跟著改。',
+      '這天有訂餐：小明、小華。訂餐不會跟著取消，要取消請到「餐費」頁。',
+      '要加回來，到這個班的「產生課堂」勾那一天。',
     ]);
   });
 

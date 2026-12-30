@@ -14,13 +14,16 @@
             <li>{{ r }}</li>
           }
         </ul>
-        <p class="m-0 text-md text-zinc-700">這堂不上了，請改用「停課」。</p>
+        <p class="m-0 text-md text-zinc-700">
+          這些情況表示家長已經知道這堂、或已經留下紀錄，刪掉會對不上。這堂不上了，請改用「停課」。
+        </p>
       </div>
     } @else {
       <ul
         class="m-0 flex list-disc flex-col gap-1 pl-5 text-md text-zinc-700"
         data-testid="del-notes"
       >
+        <li>這堂會從課表拿掉，像沒排過一樣。</li>
         @if (c.cancelled) {
           <li>家長已經收過停課通知，刪掉不會再通知。</li>
           @if (c.undecided > 0) {
@@ -30,12 +33,12 @@
           <li>刪掉不會通知家長和學生。</li>
         }
         @if (c.billedCount > 0) {
-          <li>這個月已經開帳 {{ c.billedCount }} 位，帳單不會變。</li>
+          <li>這個月已經開帳 {{ c.billedCount }} 位，帳單金額照舊，不會跟著改。</li>
         }
         @if (mealNames()) {
-          <li>這天有訂餐：{{ mealNames() }}。餐不會跟著取消，要取消請到餐費。</li>
+          <li>這天有訂餐：{{ mealNames() }}。訂餐不會跟著取消，要取消請到「餐費」頁。</li>
         }
-        <li>要加回來，到「產生課堂」勾那一天。</li>
+        <li>要加回來，到這個班的「產生課堂」勾那一天。</li>
       </ul>
     }
     @if (submitError(); as e) {
