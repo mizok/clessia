@@ -1,0 +1,155 @@
+<div
+  class="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 py-6 max-wide:gap-3 max-wide:px-0 max-wide:py-0"
+>
+  <main
+    class="rounded-lg border border-solid border-zinc-200 bg-white p-6 max-wide:rounded-none max-wide:border-x-0 max-wide:p-4"
+  >
+    <h2 class="m-0 text-2xl font-bold text-zinc-900">
+      @if (count() > 0) {
+        班結束後，還有 {{ count() }} 位要處理
+      } @else {
+        {{ page().label }}
+      }
+    </h2>
+    <p class="mt-3 mb-0 text-base text-zinc-700">
+      班結束了，課沒上完、堂數沒用完或一直沒繳錢的人，在這裡決定少收或照收。決定完移到最下面的「已處理」，還可以改。
+    </p>
+    @if (classId()) {
+      <p class="mt-1 mb-0 text-base text-zinc-700">
+        現在只看一個班。<a
+          class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-4"
+          [routerLink]="pagePath"
+          >看全部的班</a
+        >
+      </p>
+    }
+
+    @if (failed()) {
+      <app-load-failed compact description="沒有讀到名單，可能是連線問題" (retry)="retry()" />
+    } @else if (rows() === null) {
+      <p class="mt-6 mb-0 text-base text-zinc-600">讀取中…</p>
+    } @else if (groups().length === 0) {
+      <p class="mt-6 mb-0 text-base text-zinc-600" data-testid="settle-empty">
+        沒有要處理的人。班結束的隔天起，要處理的人會列在這裡。
+      </p>
+    } @else {
+      @for (g of groups(); track g.classId) {
+        <section class="mt-6" [attr.data-class]="g.classId">
+          <h3
+            class="m-0 border-0 border-b border-solid border-zinc-900 pb-2 text-xl font-bold text-zinc-900"
+          >
+            {{ g.className }}
+          </h3>
+          <ul class="m-0 list-none p-0">
+            @for (it of g.rows; track it.row.enrollmentId) {
+              <li
+                class="flex flex-col gap-3 border-0 border-b border-solid border-zinc-200 py-4"
+                [attr.data-enrollment]="it.row.enrollmentId"
+              >
+                <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+                  <div class="min-w-0 flex-1 basis-80">
+                    <p class="m-0 text-base text-zinc-900">
+                      <span class="font-bold">{{ it.row.studentName }}</span>
+                      <span class="ml-3 text-sm text-zinc-600">{{ it.when }}</span>
+                    </p>
+                    @for (line of it.lines; track $index) {
+                      <p class="mt-1 mb-0 text-base text-zinc-700">{{ line }}</p>
+                    }
+                    @if (it.row.otherCampus) {
+                      <p class="mt-1 mb-0 text-base font-semibold text-zinc-900">
+                        有另一校的帳單，請總管理者處理
+                      </p>
+                    }
+                  </div>
+                  <div class="flex flex-wrap gap-3">
+                    @if (it.canDecide) {
+                      @if (it.canCancel) {
+                        <button
+                          type="button"
+                          class="min-h-11"
+                          [class]="plainButton"
+                          (click)="cancel(it.row)"
+                        >
+                          取消報名
+                        </button>
+                      }
+                      <button
+                        type="button"
+                        class="min-h-11"
+                        [class]="mainButton"
+                        [attr.aria-label]="'決定 ' + it.row.studentName"
+                        (click)="decide(it.row.enrollmentId)"
+                      >
+                        決定
+                      </button>
+                    } @else if (it.owing) {
+                      <a
+                        class="min-h-11"
+                        [class]="plainButton"
+                        [routerLink]="paymentsPath"
+                        [queryParams]="{ invoice: it.owing }"
+                        >看帳單</a
+                      >
+                    }
+                  </div>
+                </div>
+                @for (m of it.meals; track m.invoiceId) {
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-md bg-zinc-50 px-3 py-2"
+                    data-testid="settle-row-meals"
+                  >
+                    <p class="m-0 min-w-0 flex-1 basis-80 text-base text-zinc-700">{{ m.text }}</p>
+                    <a
+                      class="min-h-11"
+                      [class]="plainButton"
+                      [routerLink]="paymentsPath"
+                      [queryParams]="{ invoice: m.invoiceId }"
+                      >打開帳單退餐費</a
+                    >
+                  </div>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    }
+
+    @if (settled().length > 0) {
+      <details
+        class="group mt-6 border-0 border-t border-solid border-zinc-300"
+        data-testid="settle-done"
+      >
+        <summary
+          class="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-base text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 [&::-webkit-details-marker]:hidden"
+        >
+          已處理的 {{ settled().length }} 位
+          <i class="pi pi-angle-down text-zinc-500 group-open:rotate-180" aria-hidden="true"></i>
+        </summary>
+        <ul class="m-0 list-none p-0">
+          @for (s of settled(); track s.enrollmentId) {
+            <li
+              class="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 border-0 border-t border-solid border-zinc-200 py-3 text-base max-wide:grid-cols-[minmax(0,1fr)_auto]"
+            >
+              <span class="font-bold text-zinc-900"
+                >{{ s.studentName }}・{{ s.className }}
+                <span class="font-normal text-zinc-600">{{ monthDay(s.endDate) }} 上完</span></span
+              >
+              <span class="text-zinc-700 max-wide:order-3 max-wide:col-span-2">{{
+                settledText(s)
+              }}</span>
+              <button
+                type="button"
+                class="min-h-11"
+                [class]="plainButton"
+                (click)="decide(s.enrollmentId)"
+              >
+                改決定
+              </button>
+            </li>
+          }
+        </ul>
+      </details>
+    }
+  </main>
+</div>

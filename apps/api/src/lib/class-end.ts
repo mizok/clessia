@@ -569,6 +569,7 @@ export async function applyClassEnd(
 ): Promise<
   | {
       readonly preview: ClassEndPreview;
+      readonly runId: string;
       readonly sessionIds: string[];
       /** 這次取消的餐：學生 id → 日期（通知家長用） */
       readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
@@ -600,8 +601,9 @@ export async function applyClassEnd(
      returning id`,
     [input.orgId, input.classId, input.batchId, resolved.endDate, input.deactivate, input.userId],
   );
+  const runId = (runRows[0] as { id: string }).id;
   const ids = preview.ending.map((e) => e.enrollmentId);
-  await snapshotEnrollments(db, input.orgId, (runRows[0] as { id: string }).id, ids);
+  await snapshotEnrollments(db, input.orgId, runId, ids);
 
   // 還沒排的課補建成取消的（#3404）：要在班級與報名改掉之前算。跟這次收班同一個交易，建立時間相同
   const { fill, through } = await unscheduledSessions(db, resolved);
@@ -697,6 +699,7 @@ export async function applyClassEnd(
 
   return {
     preview,
+    runId,
     sessionIds: (cancelled as Array<{ session_id: string }>).map((r) => r.session_id),
     cancelledMeals: (meals as Array<{ student_id: string; meal_date: string }>)
       .sort((a, b) => a.meal_date.localeCompare(b.meal_date))
@@ -710,6 +713,8 @@ export async function applyClassEnd(
 export interface ClassEndDone {
   readonly classId: string;
   readonly preview: ClassEndPreview;
+  /** 這次收班（`class_end_runs.id`）：通知財務的去重鍵 */
+  readonly runId: string;
   readonly sessionIds: readonly string[];
   /** 這班取消的餐：學生 id → 日期（通知家長用） */
   readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;

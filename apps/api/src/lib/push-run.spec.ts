@@ -407,7 +407,12 @@ describe('runPush —— 班級到期自動結束（#3476）', () => {
         orgIds: ['o1'],
       },
     );
-    expect(pooled.map((q) => q.params)).toEqual([['2026-10-16', ['o1']]]);
+    // 自動結束查壞了，班結束的通知（#3404）照查
+    expect(pooled.map((q) => q.params)).toEqual([
+      ['2026-10-16', ['o1']],
+      ['2026-10-16', ['o1']],
+    ]);
+    expect(pooled[1]!.sql).toContain('class_end_runs');
     expect(result).toMatchObject({ attempted: 1, delivered: 1 });
     expect(log).toHaveBeenCalledOnce();
     log.mockRestore();

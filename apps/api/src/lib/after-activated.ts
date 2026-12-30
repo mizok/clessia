@@ -1,7 +1,11 @@
 import type { Context } from 'hono';
 
 import type { AppEnv } from '../index';
-import { logAuditMany } from '../utils/audit';
+import { logAudit, logAuditMany } from '../utils/audit';
+import { assertAttendanceWindow } from './attendance-window-check';
+import { getAuth } from './get-auth';
+import { getCurrentTaipeiDateString } from './taipei-date';
+import { unpaidArrivals, type Arrivals, type TickedArrival } from './unpaid-arrivals';
 import { syncLeaveAttendanceForEnrollment } from './enrollment-leave-sync';
 import { notifyEnrollmentCompleted } from './notify-events';
 import type { ActivatedRow, ChangedRow } from './record-payment';
@@ -94,5 +98,58 @@ export async function afterActivated(
     });
     if (wu) wu(job);
     else await job;
+  }
+}
+
+/**
+ * 不是收款也轉正式的（少收到 0 元、退班讓同一張付清、改計費方式變 0 元）：沒有視窗可以勾，
+ * 繳費前有刷卡的堂回給畫面提醒行政自己補（#3490）。這裡一筆都不寫。讀不到回 null，畫面要說，不能當成沒有
+ */
+export async function arrivalsToMark(
+  c: Context<AppEnv>,
+  activated: readonly ActivatedRow[],
+): Promise<Arrivals[] | null> {
+  if (activated.length === 0) return [];
+  try {
+    return await unpaidArrivals(getAuth(c).pool!, {
+      orgId: c.get('orgId'),
+      enrollmentIds: activated.map((e) => e.id),
+      paidAt: getCurrentTaipeiDateString(),
+    });
+  } catch (err) {
+    console.error('[unpaid-arrivals] 讀繳費前刷卡的課失敗:', err);
+    return null;
+  }
+}
+
+/** 行政勾的「有來」超過補登期限的，留一筆「窗外」（R6，同點名名單補登） */
+export async function auditTickedArrivals(
+  c: Context<AppEnv>,
+  ticked: readonly TickedArrival[],
+): Promise<void> {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  for (const date of new Set(ticked.map((t) => t.date))) {
+    const window = await assertAttendanceWindow(supabase, {
+      orgId,
+      roles: c.get('roles') ?? [],
+      eventDate: date,
+    });
+    if (window.ok && !window.outOfWindowByAdmin) continue;
+    for (const t of ticked.filter((x) => x.date === date)) {
+      logAudit(
+        supabase,
+        {
+          orgId,
+          userId: c.get('userId'),
+          resourceType: 'attendance',
+          resourceId: t.eventId,
+          resourceName: `${t.studentName}（${t.className}）`,
+          action: 'retroactive_edit',
+          details: { eventDate: date, via: 'payment', enrollmentId: t.enrollmentId },
+        },
+        waitUntilFrom(c),
+      );
+    }
   }
 }

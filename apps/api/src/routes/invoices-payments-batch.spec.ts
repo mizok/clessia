@@ -76,6 +76,7 @@ async function call(body: Record<string, unknown>, campusScope: string[] | null 
 
 const done = {
   status: 'done',
+  ticked: [],
   allocations: [
     { invoiceId: A, amount: 3000, paymentId: 'p-1', activated: [], completed: [] },
     { invoiceId: B, amount: 2000, paymentId: 'p-2', activated: [], completed: [] },
@@ -129,6 +130,7 @@ describe('POST /api/invoices/payments/batch（#2651 N-9）', () => {
     });
     h.batch.mockResolvedValue({
       status: 'done',
+      ticked: [],
       allocations: [
         {
           invoiceId: A,
