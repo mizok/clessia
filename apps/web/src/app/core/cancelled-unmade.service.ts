@@ -84,7 +84,7 @@ export interface DecidedPerson {
   /** 退錢：改選要撤的那筆 */
   invoiceId: string | null;
   actionId: string | null;
-  /** 這筆退費退多少；沒有財務權限沒有這個 key */
+  /** 這筆一共少收多少（同一筆涵蓋的那幾堂加總，見 actionDates）；沒有財務權限沒有這個 key */
   amount?: number | null;
   /** 這筆退費涵蓋的那幾堂（「連同 1/20、1/22 共少收 1,000 元」） */
   actionDates: string[];

@@ -57,7 +57,7 @@ function setup(
   decideImpl: () => Observable<{ left: number }> = () => of({ left: 0 }),
 ) {
   const decide = vi.fn(decideImpl);
-  const member = vi.fn(() =>
+  const member = vi.fn((): Observable<unknown> =>
     of({
       summary: {
         sessions: 8,
@@ -297,6 +297,49 @@ describe('CancelledUnmadePage（#3472）', () => {
       '這期 8 堂：上過 5、請假 1、缺席 0',
       '停課沒補 1 堂（12/3）；還沒上 1 堂',
     ]);
+  });
+
+  const factsOf = (t: ReturnType<typeof setup>) =>
+    [...t.el.querySelectorAll('[data-testid="member-facts"]')].map((e) => e.textContent!.trim());
+  const back = (t: ReturnType<typeof setup>) => {
+    t.q(ROSTER)!.dispatchEvent(new Event('cancel', { cancelable: true }));
+    t.f.detectChanges();
+  };
+  const summaryOf = (sessions: number) => ({
+    summary: { sessions, attended: 0, onLeave: 0, absent: 0, cancelled: [], future: 0 },
+    unavailable: null,
+  });
+
+  it('灰框的資料晚回來、人已經換了：不寫進另一位的灰框（reviewer3 #3573）', () => {
+    const t = setup(true);
+    t.refundFilled();
+    t.click(t.inn('[data-testid="refund-group"]', '改'));
+    const late = new Subject<ReturnType<typeof summaryOf>>();
+    t.member.mockImplementationOnce(() => late);
+    t.click(t.inn(ROSTER, '周子晴'));
+    back(t);
+    t.member.mockImplementationOnce(() => of(summaryOf(6)));
+    t.click(t.inn(ROSTER, '曾柏宇'));
+    late.next(summaryOf(99));
+    t.f.detectChanges();
+    expect(factsOf(t)[0]).toBe('這期 6 堂：上過 0、請假 0、缺席 0');
+  });
+
+  it('點另一位先清掉上一位的灰框：還沒回來、讀取失敗都不留舊的（reviewer3 #3573）', () => {
+    const t = setup(true);
+    t.refundFilled();
+    t.click(t.inn('[data-testid="refund-group"]', '改'));
+    t.click(t.inn(ROSTER, '周子晴'));
+    expect(factsOf(t)).toHaveLength(2);
+    back(t);
+    t.member.mockImplementationOnce(() => new Subject());
+    t.click(t.inn(ROSTER, '曾柏宇'));
+    expect(factsOf(t)).toEqual([]);
+    back(t);
+    t.member.mockImplementationOnce(() => throwError(() => new Error('500')));
+    t.click(t.inn(ROSTER, '周子晴'));
+    expect(factsOf(t)).toEqual([]);
+    expect(t.q('#member-amount')).not.toBeNull();
   });
 
   it('某位那頁按 Esc 只回名單，名單還開著', () => {
