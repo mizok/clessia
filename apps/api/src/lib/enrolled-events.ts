@@ -1,7 +1,7 @@
 import { isCancelledSession, toSessionRows } from './cancelled-session';
 import {
   coversSession,
-  isEnrolledOn,
+  isOnSessionRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
   type SessionSlot,
@@ -14,7 +14,7 @@ import {
  * 的班。症狀是出勤紀錄裡冒出他從來沒上過的課，而那些紀錄會流進扣課與月結。
  *
  * **判準跟 roster 一致：掃碼寫得出來的紀錄，必須是那堂課點名時看得到的人。**
- * 在籍條件就是 roster 那一份（`lib/session-roster.ts`，#3217）：呼叫端先濾 `ENROLLED_STATUSES`，區間交給 `isEnrolledOn`。
+ * 在籍條件就是 roster 那一份（`lib/session-roster.ts`，#3217）：呼叫端先濾 `ENROLLED_STATUSES`，其餘交給 `isOnSessionRoster`。
  * 兩邊用不同條件的話，會出現「有出勤紀錄但名單上沒有這個人」的鬼影。
  *
  * **停課的課堂不算**（使用者 2026-09-06 裁定 1(a)，issue #485）：停課只改
@@ -29,9 +29,11 @@ export interface EnrolledEventSession {
   class_id?: string | null;
   /**
    * `sessions.status`。**沒帶就視為要寫** —— 見下方過濾處的理由。
-   * 呼叫端要 `select('id, sessions(class_id, status)')` 才拿得到。
+   * 呼叫端要 `select('id, sessions(class_id, status, attendee_ids)')` 才拿得到。
    */
   status?: string | null;
+  /** 補課名單（#3471）。**漏撈會把補課當成全班都來** */
+  attendee_ids?: readonly string[] | null;
 }
 
 export interface EnrolledEventInput {
@@ -49,20 +51,36 @@ export interface ClassEnrollmentRow extends EnrollmentRangeRow {
 }
 
 /**
- * 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）。沒帶 `slot`＝先圈哪些班有可能，
- * 停沒停看那堂幾點下課，這時還不知道，不先排除。打卡寫出勤與確認畫面共用（#1127）
+ * 生效區間蓋到 `date` 的班（呼叫端要先濾 `ENROLLED_STATUSES`）：只用來圈要讀哪幾班的課，停沒停看那堂幾點下課，
+ * 這時還不知道、不先排除；某一堂有沒有他看 `isInSession`
  */
 export function enrolledClassIdsOn(
   enrollments: ReadonlyArray<ClassEnrollmentRow>,
   date: string,
-  slot?: SessionSlot,
 ): Set<string> {
   return new Set(
     enrollments
-      .filter((enrollment) =>
-        (slot ? isEnrolledOn : coversSession)(toEnrollmentRange(enrollment), date, slot),
-      )
+      .filter((enrollment) => coversSession(toEnrollmentRange(enrollment), date))
       .map((enrollment) => enrollment.class_id),
+  );
+}
+
+/** 這位學生的報名（呼叫端要先濾 `ENROLLED_STATUSES`）在不在這一堂的名單上。打卡寫出勤與確認畫面共用（#1127） */
+export function isInSession(
+  enrollments: ReadonlyArray<ClassEnrollmentRow>,
+  studentId: string,
+  session: EnrolledEventSession,
+  date: string,
+  slot: SessionSlot,
+): boolean {
+  return enrollments.some(
+    (enrollment) =>
+      enrollment.class_id === session.class_id &&
+      isOnSessionRoster(toEnrollmentRange(enrollment), studentId, {
+        ...slot,
+        date,
+        attendeeIds: session.attendee_ids,
+      }),
   );
 }
 
@@ -70,14 +88,12 @@ export function enrolledEventIds(
   events: ReadonlyArray<EnrolledEventInput>,
   enrollments: ReadonlyArray<ClassEnrollmentRow>,
   date: string,
+  studentId: string,
 ): string[] {
   return events
     .filter((event) => {
+      const slot = { startTime: event.start_time ?? null, endTime: event.end_time ?? null };
       const sessionRows = toSessionRows(event.sessions);
-      const enrolledClassIds = enrolledClassIdsOn(enrollments, date, {
-        startTime: event.start_time,
-        endTime: event.end_time,
-      });
 
       // 沒有 session 的 event（目前 `event_type` 只有 `session` / `mock_exam`）
       // 不是課堂 —— 掃碼不該替它寫出勤。
@@ -92,9 +108,7 @@ export function enrolledEventIds(
       // `lib/attendance-session-events.ts` 的 `compensateUnclaimedEvents` 檔頭。
       return sessionRows.some(
         (session) =>
-          session.class_id &&
-          enrolledClassIds.has(session.class_id) &&
-          !isCancelledSession(session),
+          isInSession(enrollments, studentId, session, date, slot) && !isCancelledSession(session),
       );
     })
     .map((event) => event.id);

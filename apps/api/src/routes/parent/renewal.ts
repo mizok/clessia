@@ -194,6 +194,7 @@ app.openapi(
             ? billableCounts(
                 sessionsOf.get(period.id)?.get(enrollment['class_id'] as string),
                 {
+                  studentId: childId,
                   effectiveFrom: enrollment['billable_from'] as string,
                   effectiveTo: (enrollment['effective_to'] as string | null) ?? null,
                   lastDayUntil: (enrollment['last_day_until'] as string | null) ?? null,

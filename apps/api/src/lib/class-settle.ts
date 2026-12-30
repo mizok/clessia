@@ -3,10 +3,10 @@ import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import { classDays } from './class-days';
 import { packsLeft } from './class-end';
 import type { Queryable } from './identity-sql';
-import { payableSessions, periodSessions, type PeriodSession } from './period-sessions';
+import { forStudent, payableSessions, periodSessions, type PeriodSession } from './period-sessions';
 import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
-import { pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
+import { ON_ATTENDEE_LIST_SQL, pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { classFeeLeft } from './session-waivers';
 import {
   asBilled,
@@ -185,9 +185,12 @@ function missedOf(
   readonly missed: PeriodSession[];
   readonly taken: PeriodSession[];
 } {
-  const original = new Map(sessions.map((s) => [s.sessionId, s]));
+  // 補課沒排他的，對他就是停課沒補（#3471）
+  const original = new Map(
+    sessions.map((s) => [s.sessionId, forStudent(s, enrollment.student_id)]),
+  );
   const charged = payableSessions(
-    asBilled(sessions, item),
+    asBilled(sessions, item, enrollment.student_id),
     billedWho(enrollment, item, cover),
     cover.period,
   ).flatMap((s) => (s.payable && s.sessionId ? [original.get(s.sessionId)!] : []));
@@ -195,6 +198,7 @@ function missedOf(
   const now = payableSessions(
     charged,
     {
+      studentId: enrollment.student_id,
       effectiveFrom: enrollment.effective_from,
       effectiveTo: end,
       lastDayUntil: enrollment.last_day_until,
@@ -209,7 +213,8 @@ function missedOf(
     early && s.state !== 'cancelled' && dayOf(s) > end && s.originalDate <= cover.range.end;
   const gone = charged.map((s, i) => !now[i]!.payable || revived(s));
   const missed = charged.filter((_, i) => gone[i]);
-  const taken = charged.filter((_, i) => !gone[i]);
+  // 要付又停課的在停課清單，不是上到：補課沒排他的，`takenSessionId` 還指著別人補的那堂
+  const taken = charged.filter((s, i) => !gone[i] && s.state !== 'cancelled');
   return { missed, taken };
 }
 
@@ -276,7 +281,8 @@ async function attendedUnbilled(
           and (exists (select 1 from public.attendance_records ar
                         where ar.org_id = $1::uuid and ar.event_id = s.event_id
                           and ar.student_id = e.student_id and ar.status = 'present')
-               or ($5::boolean and not ${pausedOnSessionSql(SUSPENSIONS_SQL)}))
+               or ($5::boolean and ${ON_ATTENDEE_LIST_SQL}
+                   and not ${pausedOnSessionSql(SUSPENSIONS_SQL)}))
         limit 1`,
       [input.orgId, input.enrollmentId, periodMonth, billingPeriodId, row.was === 'suspended'],
     );

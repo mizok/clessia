@@ -16,7 +16,7 @@
       [attr.aria-invalid]="!!errors()['name'] || null"
       [attr.aria-describedby]="errors()['name'] ? 'student-form-dialog-1-error' : null"
       [class.p-invalid]="!!errors()['name']"
-      class="w-full"
+      class="h-11 w-full"
     />
     @if (errors()['name']; as msg) {
       <span id="student-form-dialog-1-error" class="mt-1 block text-xs text-error-600">{{
@@ -40,6 +40,7 @@
         [disabled]="loading()"
         [fluid]="true"
         [appendTo]="'body'"
+        inputStyleClass="h-11"
       >
         <ng-template pTemplate="item" let-parent>
           <div class="flex flex-col gap-1">
@@ -68,7 +69,7 @@
         [disabled]="loading()"
         [pt]="gradePt()"
         [class.p-invalid]="!!errors()['grade']"
-        styleClass="w-full"
+        styleClass="h-11 w-full"
       />
       @if (errors()['grade']; as msg) {
         <span id="student-form-dialog-3-error" class="mt-1 block text-xs text-error-600">{{
@@ -96,7 +97,7 @@
           [pt]="schoolPt()"
           [class.p-invalid]="!!errors()['schoolId']"
           [appendTo]="'body'"
-          styleClass="w-full"
+          styleClass="h-11 w-full"
         />
         <p-button
           icon="pi pi-plus"
@@ -120,7 +121,7 @@
             [ngModel]="newSchoolName()"
             (ngModelChange)="newSchoolName.set($event)"
             placeholder="輸入新學校全名"
-            class="w-full"
+            class="h-11 w-full"
           />
           <p-button
             label="建立"
@@ -153,6 +154,7 @@
         [showIcon]="true"
         [disabled]="loading()"
         styleClass="w-full"
+        inputStyleClass="h-11"
       />
     </div>
     <div class="form-dialog__field">
@@ -167,7 +169,7 @@
         placeholder="選擇性別"
         [showClear]="true"
         [disabled]="loading()"
-        styleClass="w-full"
+        styleClass="h-11 w-full"
       />
     </div>
   </div>
@@ -184,7 +186,7 @@
         (ngModelChange)="updateForm('phone', $event)"
         placeholder="0912-345-678"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
     <div class="form-dialog__field">
@@ -197,7 +199,7 @@
         (ngModelChange)="updateForm('email', $event)"
         placeholder="student@example.com"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
   </div>
@@ -213,7 +215,7 @@
       (ngModelChange)="updateForm('address', $event)"
       placeholder="完整居住地址"
       [disabled]="loading()"
-      class="w-full"
+      class="h-11 w-full"
     />
   </div>
 
@@ -229,7 +231,7 @@
         (ngModelChange)="updateForm('emergencyContactName', $event)"
         placeholder="緊急聯絡人"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
     <div class="form-dialog__field">
@@ -242,7 +244,7 @@
         (ngModelChange)="updateForm('emergencyContactPhone', $event)"
         placeholder="緊急聯絡電話"
         [disabled]="loading()"
-        class="w-full"
+        class="h-11 w-full"
       />
     </div>
   </div>

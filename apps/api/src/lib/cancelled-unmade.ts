@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import type { Queryable } from './identity-sql';
 import {
   CLASS_END_RUN_ID_SQL,
+  forStudent,
   payableSessions,
   periodSessions,
   type PeriodSession,
@@ -24,9 +25,9 @@ import { classFeeLeft, splitAmount } from './session-waivers';
  * 而且 `session_waivers` 沒有他這堂的列。決定就寫那一列：退錢＝財務填的金額平均記到勾的堂、
  * 不退＝金額 0＋原因。錢不會自動退：只減帳單，多繳的由財務到帳單退（「還有 N 位的錢沒退」）。
  *
- * ponytail: 空窗——「有補課就整堂不列」先照 main 現有的 `makeup_for_session_id` 判（periodSessions
- * 的 made_up）；補課名單（只有名單上的人算補到）與買堂數那段（packOnDay／packUsedUp、全班買堂數
- * 的「不補課也不退」）由 #3471①② 補上。在那之前買堂數的報名一律不列。
+ * 補課沒有名單＝全班都補到，整堂不列；有名單的只有名單上的人算補到（`forStudent`，#3471）。
+ * ponytail: 買堂數那段（packOnDay／packUsedUp、全班買堂數的「不補課也不退」）由 #3471② 補上，
+ * 在那之前買堂數的報名一律不列。
  */
 
 export type UnmadeSource = 'cancel' | 'class_end';
@@ -171,7 +172,7 @@ async function scanSessions(
         and ($4::uuid[] is null or s.id = any($4::uuid[]))
         and not exists (select 1 from public.sessions m
                          where m.makeup_for_session_id = s.id and m.org_id = s.org_id
-                           and m.status <> 'cancelled')
+                           and m.status <> 'cancelled' and m.attendee_ids is null)
         and not exists (select 1 from public.schedule_changes sc
                          where sc.session_id = s.id and sc.change_type = 'creation')
       order by s.session_date, s.class_id, s.start_time, s.id`,
@@ -301,15 +302,18 @@ async function scanSessions(
       // 整期都在開課日以前（班延期）：那期不開帳，沒有錢可退，延期改期另外處理（#3529 第 5 點）。
       // 只看整期：10/1 停課沒補、10/8 才開課，同一期照收，那堂仍要問
       if (notOpenYet(days.get(s.class_id) ?? null, period)) continue;
-      const row = ((await rowsOf(s.class_id, period)).get(s.class_id) ?? []).find(
+      const own = ((await rowsOf(s.class_id, period)).get(s.class_id) ?? []).find(
         (p) => p.sessionId === s.id,
       );
+      // 有補課名單的逐人看：排到他的算補到，沒排他的仍要問（#3471）
+      const row = own && forStudent(own, e.student_id);
       if (!row || (row.state !== 'cancelled' && row.state !== 'class_ended')) continue;
       // 收班取消（已重開）照停課沒補判這人該不該付；payableSessions 本身不改（開帳分母靠它）
       const asCancelled: PeriodSession = { ...row, state: 'cancelled' };
       const [p] = payableSessions(
         [asCancelled],
         {
+          studentId: e.student_id,
           effectiveFrom: e.effective_from,
           effectiveTo: e.effective_to,
           lastDayUntil: e.last_day_until,
