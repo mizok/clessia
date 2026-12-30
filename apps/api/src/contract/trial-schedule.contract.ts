@@ -364,6 +364,7 @@ run('安排試聽對真 DB', () => {
       status: 'done',
       previousStatus: 'scheduled',
       voidedInvoiceId: s.invoiceId,
+      enrolled: false,
     });
     expect(await stateOf(req)).toEqual(
       status === 'pending'
@@ -389,7 +390,12 @@ run('安排試聽對真 DB', () => {
         scope: null,
         status: 'cancelled',
       }),
-    ).toEqual({ status: 'done', previousStatus: 'pending', voidedInvoiceId: null });
+    ).toEqual({
+      status: 'done',
+      previousStatus: 'pending',
+      voidedInvoiceId: null,
+      enrolled: false,
+    });
   });
 
   // 計畫席 12-08：收過任何一筆錢（含之後退掉、淨額 0）就是財務的事

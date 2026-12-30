@@ -555,6 +555,7 @@ run('按天折算看班的起訖日（#3501）', () => {
           periodLabel: mode === 'monthly' ? '2 月' : '二月',
           opensOn: d('02-10'),
           nextLessonOn: null,
+          trialCount: 0,
         });
         await enroll(classId, mode);
         expect(await billed(classId)).toEqual([{ when: FEB[mode], amount: 3000 }]);
@@ -960,6 +961,7 @@ run('按天折算看班的起訖日（#3501）', () => {
             periodLabel: mode === 'monthly' ? '2 月' : '二月',
             opensOn: null,
             nextLessonOn: d('02-03'),
+            trialCount: 0,
           });
           const done = [
             await direct(classId, mode),

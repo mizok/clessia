@@ -17,6 +17,7 @@ import {
   removeEnrollmentInTx,
   type RemovalBlock,
   type RemovalMeal,
+  type RemovalPlan,
   type RemovalRefusal,
   type RemoveResult,
 } from './remove-enrollment';
@@ -64,6 +65,8 @@ export interface VoidPreview {
   readonly pending: readonly PendingEnrollment[];
   /** 選「他不報了」會被擋的原因 */
   readonly removalBlocked: RemovalBlock | null;
+  /** 被擋是因為上過課或收過錢：要先辦退班的那一筆（#3488）。別的原因擋的是 null */
+  readonly withdrawFirst: (PendingEnrollment & { readonly reason: 'attended' | 'paid' }) | null;
   /** 選「他不報了」之後這張單還留著的金額（別班、餐費…）；null＝整張作廢 */
   readonly remaining: number | null;
   /** 同上，今天的餐也選取消的話。折扣可能讓整張作廢，前端不能自己減 */
@@ -85,8 +88,11 @@ export async function previewVoid(
 ): Promise<VoidPreview> {
   const pending = await pendingLeftWithoutInvoice(db, orgId, invoiceId);
   // ponytail: 好幾班時逐班問，折扣可能讓「逐班」擋、「一起」其實可以；擋了就先到帳單改調整金額
-  const plans = [];
+  const plans: RemovalPlan[] = [];
   for (const e of pending) plans.push(await planRemoval(db, orgId, e.id, today));
+  // 退班一次辦一筆，辦完那筆就不在這張單的待繳費裡。這張有還沒對帳的回報時每筆都是 `reported`，不會走到退班
+  const first = plans.findIndex((p) => p.blocked === 'attended' || p.blocked === 'paid');
+  const why = plans[first]?.blocked;
   // 幾班一起算：分開問的話，另一班那天的課會讓餐看起來還要留
   const meals = await removalMeals(
     db,
@@ -119,7 +125,9 @@ export async function previewVoid(
   );
   return {
     pending,
-    removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
+    removalBlocked: why ?? plans.find((p) => p.blocked)?.blocked ?? null,
+    withdrawFirst:
+      why === 'attended' || why === 'paid' ? { ...pending[first]!, reason: why } : null,
     remaining: await remainingWithout(meals.filter((m) => cancelsMeal(m, false))),
     remainingIfTodayCancelled: await remainingWithout(meals.filter((m) => cancelsMeal(m, true))),
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),

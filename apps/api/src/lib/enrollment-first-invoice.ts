@@ -174,7 +174,7 @@ export async function priceFirstItem(
     | 'effectiveFrom'
     | 'effectiveTo'
   > & {
-    /** 對補課名單用（#3471）；試算還沒有學生給 null＝不在任何名單上 */
+    /** 對補課名單（#3471）、試聽（#3489）用；試算還沒有學生給 null＝都沒有他 */
     readonly studentId: string | null;
     readonly currentTemplateId?: string | null;
     /** 已經建好的報名給它的 `created_at`；不給＝現在正要寫進去 */
@@ -322,6 +322,33 @@ export async function priceFirstItem(
     billedSessions: billedSessionsOf(counts),
     billedTotalSessions: billedTotalOf(counts),
   } as const;
+}
+
+/**
+ * 一個金額代表好幾個人時，裡面有幾位因為試聽過這班、開出來的不一樣（#3489）。
+ * 只重算在這班有試聽的那幾位；別機構的學生讀不到
+ */
+export async function countTrialPriced(
+  db: Pick<PoolClient, 'query'>,
+  input: Omit<Parameters<typeof priceFirstItem>[1], 'studentId'>,
+  studentIds: readonly string[],
+  amount: number,
+): Promise<number> {
+  if (studentIds.length === 0) return 0;
+  const { rows } = await db.query<{ student_id: string }>(
+    `SELECT DISTINCT tr.student_id FROM trial_requests tr
+       JOIN trial_sessions ts ON ts.trial_request_id = tr.id
+       JOIN sessions s ON s.id = ts.session_id AND s.org_id = tr.org_id
+      WHERE tr.org_id = $1 AND tr.student_id = ANY($2::uuid[]) AND s.class_id = $3
+        AND tr.status IN ('scheduled', 'completed')`,
+    [input.orgId, [...studentIds], input.classId],
+  );
+  let n = 0;
+  for (const { student_id: studentId } of rows) {
+    const priced = await priceFirstItem(db, { ...input, studentId });
+    if (priced.status !== 'ok' || priced.amount !== amount) n++;
+  }
+  return n;
 }
 
 /** 報名後查不到他要付的課 */

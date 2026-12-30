@@ -295,6 +295,53 @@ run('#2493 帳單舊端點看分校範圍', () => {
     expect(await invoiceCount()).toBe(count);
   });
 
+  // #3596：聯絡家長小視窗用 studentId 查這位學生全部沒繳的，再逐校讀一張拿家長與匯款資訊
+  it('兩校各欠一張的學生：受限 C1 帶 studentId 只拿得到 C1 那張；C2 那張單筆讀 404、不透露學生與帳戶', async () => {
+    const both = await one(
+      "insert into students (org_id, name, grade) values ($1, '兩校生', 'J2')",
+      [ctx.orgId],
+    );
+    const bill = async (campus: string) => {
+      const id = await one(
+        "insert into invoices (org_id, campus_id, student_id, due_date) values ($1, $2, $3, '2026-01-10')",
+        [ctx.orgId, campus, both],
+      );
+      await q("insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 300)", [
+        id,
+      ]);
+      return id;
+    };
+    await q("update campuses set payment_info = 'C2 專用帳戶' where id = $1", [fx.c2]);
+    try {
+      const [atC1, atC2] = [await bill(fx.c1), await bill(fx.c2)];
+      const owed = async (scope: 'all' | 'c1') => {
+        const res = await call(scope, 'GET', `?studentId=${both}&outstanding=true&pageSize=200`);
+        expect(res.status).toBe(200);
+        return ((await res.json()) as { data: { id: string }[] }).data.map((r) => r.id).sort();
+      };
+      expect(await owed('c1')).toEqual([atC1]);
+      expect(await owed('all')).toEqual([atC1, atC2].sort());
+
+      const hidden = await call('c1', 'GET', `/${atC2}`);
+      expect(hidden.status).toBe(404);
+      expect(JSON.stringify(await hidden.json())).not.toMatch(/兩校生|C2 專用帳戶/);
+      const mine = await call('c1', 'GET', `/${atC1}`);
+      expect(mine.status).toBe(200);
+      expect(JSON.stringify(await mine.json())).not.toContain('C2 專用帳戶');
+      expect(JSON.stringify(await (await call('all', 'GET', `/${atC2}`)).json())).toContain(
+        'C2 專用帳戶',
+      );
+    } finally {
+      await q('update campuses set payment_info = null where id = $1', [fx.c2]);
+      await q(
+        'delete from invoice_items where invoice_id in (select id from invoices where student_id = $1 and org_id = $2)',
+        [both, ctx.orgId],
+      );
+      await q('delete from invoices where student_id = $1 and org_id = $2', [both, ctx.orgId]);
+      await q('delete from students where id = $1 and org_id = $2', [both, ctx.orgId]);
+    }
+  });
+
   it('退費證明（#3505）：二校生的退費證明受限 C1 → 404、不透露學生名；不受限讀得到', async () => {
     // 直接寫一筆 1 元退費＋帶快照的退費動作（印證明只讀快照），測完刪掉
     const pay = await one(

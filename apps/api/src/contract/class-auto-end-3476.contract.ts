@@ -803,9 +803,11 @@ run('正常上到結束日自動結束（#3476）', () => {
       await more.kid(more.normal, null);
       await more.kid(more.normal, 0);
       await more.kid(more.zero, 500);
-      expect(await pending()).toEqual([3, 3, 3]);
+      // 方案本來就 0 元、又談定 0：也是免收生，要開 0 元單（#3631 二讀）
+      await more.kid(more.zero, 0);
+      expect(await pending()).toEqual([4, 4, 4]);
       await auto();
-      expect(await pending()).toEqual([3, 3, 3]);
+      expect(await pending()).toEqual([4, 4, 4]);
     });
 
     it('跟著班結束、報名時已經開過這期學費的：開帳不會再開，提醒也不算', async () => {

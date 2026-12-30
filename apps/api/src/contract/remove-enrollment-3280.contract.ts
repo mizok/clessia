@@ -308,6 +308,19 @@ run('移除報名（#3280）', () => {
         ),
       'reported',
     ],
+    [
+      // 班級名單照這個代碼給不給「改辦退班」：先對帳（#3488）
+      '收了又全退、家長又回報轉帳還沒對帳',
+      async (_id: string, invoice: string): Promise<unknown> => {
+        await pay(invoice, 500);
+        await pay(invoice, 500, 'refund');
+        return q(
+          'insert into payment_reports (org_id, invoice_id, student_id, reported_by) values ($1, $2, $3, $4)',
+          [ctx.orgId, invoice, fx.student, ctx.userId],
+        );
+      },
+      'reported',
+    ],
     ['來上過課', (): Promise<unknown> => mark(fx.math, past, 'present'), 'attended'],
   ] as const)('擋：%s → 409，什麼都沒改', async (_label, arrange, code) => {
     const id = await enroll(fx.math);

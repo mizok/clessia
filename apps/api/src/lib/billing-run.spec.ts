@@ -245,6 +245,7 @@ describe('planTuitionItems', () => {
       takenSessionId: `m${i}`,
       attendeeIds: null,
       classEndCancelled: false,
+      trials: [],
     }));
     const sessions = sessionCounts(
       rows,

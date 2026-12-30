@@ -69,7 +69,7 @@ import {
 } from '@core/invoices.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
-import { TAIPEI_TIME_NOTE, SystemClockService, taipeiDateString } from '@core/system-clock.service';
+import { TAIPEI_TIME_NOTE, SystemClockService } from '@core/system-clock.service';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -79,6 +79,11 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
+import {
+  ContactParentDialogComponent,
+  type ContactParentDialogData,
+  type ContactParentDialogResult,
+} from './contact-parent-dialog/contact-parent-dialog.component';
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
 import { InvoiceActionsComponent } from './invoice-actions/invoice-actions.component';
 import { PaymentFormDialogComponent } from './payment-form-dialog/payment-form-dialog.component';
@@ -109,6 +114,7 @@ import {
   invoiceExportRow,
   type ExportScope,
   daysOverdue,
+  daysSinceContact,
   daysUntilDue,
   invoicePeriodLabel,
   isOverdue,
@@ -1416,20 +1422,32 @@ export class PaymentsPage implements OnInit, TabLifecycle {
    * 不用毫秒差 —— 昨晚 23:50 打的，今早 8 點看要是「1 天前」不是「今天」
    */
   protected contactLine(row: { lastContactAt?: string | null }): string {
-    if (!row.lastContactAt) return '還沒聯絡';
-    const at = Date.parse(row.lastContactAt);
-    if (Number.isNaN(at)) return '還沒聯絡';
-    const days = Math.round(
-      (Date.parse(this.today()) - Date.parse(taipeiDateString(at))) / 86_400_000,
-    );
-    return days <= 0 ? '今天聯絡過' : `${days} 天前聯絡`;
+    const days = row.lastContactAt ? daysSinceContact(row.lastContactAt, this.today()) : null;
+    if (days === null) return '還沒聯絡';
+    return days === 0 ? '今天聯絡過' : `${days} 天前聯絡`;
   }
 
-  /**
-   * 列上「聯絡家長」（#2651 N-10）：開同一張帳單詳情、直接落在聯絡家長那一區（撥號、簡訊、記下已聯絡）。
-   * 期別按鈕也開詳情，但落在頂端
-   */
-  protected openDetail(invoice: Invoice, focusContacts = false): void {
+  /** 列上「聯絡家長」（#3596）：開小視窗，它自己查這位學生全部沒繳的；要看某一張再開詳情 */
+  protected openContact(row: { studentId: string; studentName: string | null }): void {
+    const data: ContactParentDialogData = {
+      studentId: row.studentId,
+      studentName: row.studentName,
+      onContacted: (studentId, at) => this.markContacted(studentId, at),
+    };
+    this.dialogService
+      .open(ContactParentDialogComponent, {
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: this.overlayContainer || 'body',
+        data,
+      })
+      ?.onClose.subscribe((result: ContactParentDialogResult) => {
+        if (result && result !== 'leave') this.openDetail(result);
+      });
+  }
+
+  protected openDetail(invoice: Invoice): void {
     const ref = this.dialogService.open(InvoiceDetailDialogComponent, {
       width: 'var(--dlg-w-lg)',
       modal: true,
@@ -1437,11 +1455,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       appendTo: this.overlayContainer || 'body',
       data: {
         invoice,
-        ...(focusContacts ? { focusContacts } : {}),
         onContacted: (studentId: string, at: string) => this.markContacted(studentId, at),
       },
-      // 對話框開好時 PrimeNG 會把焦點搬到第一個可聚焦元素（「⋯」）—— 那會蓋掉對話框自己對聯絡區的 focus
-      ...(focusContacts ? { focusOnShow: false } : {}),
     });
 
     ref?.onClose.subscribe((updated: Invoice | undefined) => {
@@ -1451,7 +1466,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   }
 
   /**
-   * 詳情裡「記下已聯絡」成功的那一刻，列上就換成「今天聯絡過」（#3219）—— 不等關窗後整頁重讀。
+   * 小視窗「記下已聯絡」成功的那一刻，列上就換成「今天聯絡過」（#3219）—— 不等關窗後整頁重讀。
    * 聯絡記在學生身上，所以這位學生的每一列都換
    */
   private markContacted(studentId: string, lastContactAt: string): void {
