@@ -731,6 +731,9 @@ describe('ParentsPage', () => {
       expect(quiet.classList).toContain('font-medium');
       expect(quiet.classList).toContain('text-zinc-600');
       expect(quiet.querySelector('[data-part="status-flag"]')?.textContent?.trim()).toBe('停用');
+      // #3653：放不下時小標換到姓名下面，不壓姓名
+      expect(quiet.classList).toContain('flex-wrap');
+      expect(quiet.querySelector('span.wrap-anywhere')).not.toBeNull();
 
       const active = nameOf('a1');
       expect(active.classList).toContain('font-semibold');

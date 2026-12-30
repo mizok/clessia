@@ -1248,6 +1248,20 @@ describe('StudentsPage', () => {
       expect(items[1].querySelector('[data-testid="student-has-account"]')).toBeNull();
     });
 
+    // #3653：姓名＋標籤那行要能換行，姓名自己一塊——放不下時標籤換到下面，不是把姓名壓成一字一行
+    it('姓名那行可換行、姓名自成一塊；兩個標籤時也一樣（#3653）', () => {
+      respond([
+        row('a', '歐陽語晴', 'J3', { hasAccount: true, enrollmentState: 'pending_payment' }),
+      ]);
+      const line = root().querySelector('[data-chapter="J3"] [data-testid="student-name-line"]')!;
+      expect(line.classList).toContain('flex-wrap');
+      const name = line.querySelector('[data-testid="student-name"]')!;
+      expect(name.textContent?.trim()).toBe('歐陽語晴');
+      expect(name.classList).toContain('wrap-anywhere');
+      expect(line.textContent).toContain('待繳費');
+      expect(line.textContent).toContain('有帳號');
+    });
+
     // 擁有者 12-05：色面只講「N 位學生。」＋分校句，不寫今天幾位有課、沒有該到沒到連結
     describe('色面標題（擁有者 12-05）', () => {
       // 不刪空白：中文句子中間不能冒出排版斷行造成的空格
