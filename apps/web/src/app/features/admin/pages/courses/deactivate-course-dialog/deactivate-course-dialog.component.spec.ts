@@ -161,7 +161,7 @@ describe('DeactivateCourseDialogComponent', () => {
       '「國中數學」底下還有班級，不能刪除，可以改成停用。這門課還有 3 個班在開，停用後這些班怎麼辦？',
     );
     expect(t.text('deactivate-end-lead')).toBe(
-      '這 3 個班今天 1/10（日）就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事，並通知其中 1 個班的家長；其他班沒有課要取消，有取消餐的才通知那位家長。',
+      '這 3 個班今天 1/10（日）就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事，並通知其中 1 個班的家長（下面有標）；其他班沒有課要取消，有取消餐的才通知那位家長。',
     );
     expect(t.text('end-many-classes')).toContain('一共取消 4 堂課、結束 4 筆報名');
     expect(t.button().textContent!.trim()).toBe('停用課程和 3 個班');
@@ -188,7 +188,7 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(none.text('deactivate-end-lead')).toMatch(/確認後一次處理下面幾件事。$/);
   });
 
-  it('沒處理的報名申請：停用後不能核准；只是不再開新班的，上到哪天之後才不能（#3549）', () => {
+  it('沒處理的報名申請：停用後不能核准；班繼續上到結束日的，上到哪天之後才不能（#3549）', () => {
     const one = { ...cls('b', '2027-01-10', 4, 3), requestCount: 1 };
     const t = setup({ end: { data: preview({ classes: [one] }) } }, () =>
       of({
@@ -202,16 +202,19 @@ describe('DeactivateCourseDialogComponent', () => {
     const line = '還有 1 筆報名申請沒處理，不用先處理也能停用。';
     const stay = '不能核准進這個班，申請會留在「公開申請」';
     expect(t.text('end-many-class')).toContain(`${line}停用後${stay}`);
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     expect(t.rows()[1]).toContain(`${line}1/15（五）之後${stay}`);
     // 班一個一個寫會不會通知；餐是整批的，寫在餐那段
     expect(t.text('end-many-meals')).toContain('訂了的餐取消，並通知那位家長。');
   });
 
-  it('只是不再開新班：有結束日的不能改，沒有的帶入最後一堂；沒填完不能送並寫還差幾班', () => {
+  it('班繼續上到結束日：有結束日的不能改，沒有的帶入最後一堂；沒填完不能送並寫還差幾班', () => {
     const t = setup();
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     expect(t.title()).toBe('停用「國中數學」');
+    expect(t.text('deactivate-keep')).toContain(
+      '現有的班照常上課、排課，到各自的結束日為止；還沒有結束日的班要先填，那天以後的課會取消。',
+    );
     expect(t.rows()[0]).toBe('A 班上到 2027/1/30（六）');
     expect(t.el.querySelector('#deactivate-end-a')).toBeNull();
     expect(t.el.querySelector<HTMLInputElement>('#deactivate-end-b')!.value).toBe('2027-01-15');
@@ -250,9 +253,27 @@ describe('DeactivateCourseDialogComponent', () => {
     );
   });
 
+  it('日期格前面那句：系統帶的寫已先帶、可以改；改過的寫上到；空的請他選（#3576）', () => {
+    const t = setup();
+    t.pick('班繼續上到結束日');
+    const hint = (id: string) => {
+      const input = t.el.querySelector(`#deactivate-end-${id}`)!;
+      return t.el.querySelector(`#${input.getAttribute('aria-describedby')}`)!.textContent;
+    };
+    const carried = '還沒有結束日，已先帶最後一堂課那天，可以改';
+    expect(hint('b')).toBe(carried);
+    expect(hint('c')).toBe('還沒有結束日，請選上到哪天');
+    t.fill('b', '2027-01-20');
+    t.fill('c', '2027-01-20');
+    expect(hint('b')).toBe('還沒有結束日，上到');
+    expect(hint('c')).toBe('還沒有結束日，上到');
+    t.fill('b', '2027-01-15');
+    expect(hint('b')).toBe(carried);
+  });
+
   it('日期清空：影響拿掉、不能送', () => {
     const t = setup();
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     t.fill('b', '');
     expect(t.rows()[1]).not.toContain('會取消');
     expect(t.text('deactivate-missing')).toBe('還有 2 個班沒填結束日');
@@ -270,7 +291,7 @@ describe('DeactivateCourseDialogComponent', () => {
       a.complete();
       t.fixture.detectChanges();
     };
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     t.fill('b', '2027-01-12');
     t.fill('b', '2027-01-13');
     expect(answers).toHaveLength(1);
@@ -297,7 +318,7 @@ describe('DeactivateCourseDialogComponent', () => {
         }),
       }),
     );
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     const boxes = () => [...t.el.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
     expect(boxes().map((b) => b.checked)).toEqual([true, true]);
     boxes()[0]!.click();
@@ -309,7 +330,7 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.deactivate.mock.calls[0]![2]).toEqual(['m2', 'm3']);
   });
 
-  it('超過 50 班：那個選項寫原因、不能送；改選只是不再開新班就可以', () => {
+  it('超過 50 班：那個選項寫原因、不能送；改選班繼續上到結束日就可以', () => {
     const t = setup(
       {
         openClasses: openClasses.slice(0, 1),
@@ -319,7 +340,7 @@ describe('DeactivateCourseDialogComponent', () => {
     );
     expect(t.text('deactivate-end-error')).toContain('一次最多停 50 個');
     expect(t.button().disabled).toBe(true);
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     expect(t.button().disabled).toBe(false);
   });
 
@@ -330,7 +351,7 @@ describe('DeactivateCourseDialogComponent', () => {
         ? throwError(() => ({ error: { error: '有人正在處理這幾班，請稍後再試' } }))
         : of({ data: preview({ openClasses: openClasses.slice(0, 2) }) }),
     );
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     expect(t.text('deactivate-keep-error')).toContain('有人正在處理這幾班');
     expect(t.button().disabled).toBe(true);
     fail = false;
@@ -356,7 +377,7 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.text('deactivate-error')).toBe('沒有停用：有班級沒填結束日');
     expect(t.close).not.toHaveBeenCalled();
     expect(t.add).not.toHaveBeenCalled();
-    t.pick('只是不再開新班');
+    t.pick('班繼續上到結束日');
     expect(t.rows()).toHaveLength(2);
     expect(t.text('deactivate-missing')).toBe('還有 1 個班沒填結束日');
   });

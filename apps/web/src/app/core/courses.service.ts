@@ -68,7 +68,7 @@ export interface UpdateCourseInput {
 export type CourseDeactivateChoice =
   /** 班也一起停用；`classIds`＝視窗看到的那幾班（預覽不用帶） */
   | { readonly mode: 'end_classes'; readonly classIds?: readonly string[] }
-  /** 只是不再開新班：沒有結束日的班各填一天（預覽可以先不填） */
+  /** 班繼續上到結束日：沒有結束日的班各填一天（預覽可以先不填） */
   | { readonly mode: 'keep_classes'; readonly endDates: readonly ClassEndDate[] };
 
 export interface ClassEndDate {
