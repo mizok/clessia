@@ -321,7 +321,7 @@ tags: [rules, billing, payments, invoices]
 
 班結束後，錢怎麼處理由有 `manage_finance` 的人逐位決定，系統不算、不帶建議金額。名單每次現算（`lib/class-settle.ts`，
 `GET /api/class-settlements`），一筆報名一列；處理過的記在收班快照（`enrollment_end_snapshots.settled_at`）。
-後端都有了，畫面與「隔天通知」在後續的 PR。
+畫面是「班結束後要處理」（`/admin/payments/class-end`，[[specs/admin/finance/class-end]]）。
 
 - **誰會列**：有收班快照、收班前不是退班、**他自己的結束日**已過。不看班的結束日：班重開、他沒回來的還要列。
   - 要決定：收了錢沒上到的課、停權期間沒來的課、一直沒繳、堂數還有剩、上過課但沒開帳而且整批開帳不會開的（停權、待繳費）。
@@ -336,6 +336,8 @@ tags: [rules, billing, payments, invoices]
 - **跟停課清單恰好一邊列**：停課沒補而現在還要付的歸停課清單，現在不用付的歸這張（班重開或上完才延長、他沒回來的也是）。
   補課有名單而他不在上面（#3471），對他就是停課沒補，照同一條分；停權前只有補給別人的課，不算他上過。
   排到補課、上課前就請假、之後停權到班結束的也是停課沒補，只在停課清單，不會兩張各減一次。
+- **隔天通知財務**（`lib/class-settle-notice.ts`）：結束日過了的 1～7 天內，名單上還有要決定的人或還訂著的餐，發一則站內通知，
+  一次收班只發一則；同一班收過兩次的看最近一次的結束日，處理了沒看整個班。收班當下已經因為欠錢或餐通知過的不再發。只發給有 `manage_finance`、看得到那班或那張帳單分校的人。
 - **班與帳單不同校**：兩校的財務都看得到；只看得到一邊的不能送，請總管理者處理（回應的 `otherCampus`；餐的帳單也算）。
 
 **怎麼決定**（`lib/class-settle-decide.ts`，`POST /api/class-settlements/:enrollmentId`）：

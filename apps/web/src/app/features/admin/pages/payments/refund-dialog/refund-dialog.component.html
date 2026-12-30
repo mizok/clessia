@@ -53,6 +53,19 @@
         <p class="m-0 text-sm text-zinc-700">{{ ended }}</p>
       }
 
+      @if (undecided(); as classId) {
+        <p class="m-0 text-sm text-zinc-700" data-testid="refund-class-end">
+          這班沒上到的課、剩的堂數，請到班結束名單決定。
+          <a
+            class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-4"
+            [routerLink]="classSettlePath"
+            [queryParams]="{ classId }"
+            (click)="ref.close()"
+            >去決定</a
+          >
+        </p>
+      }
+
       @if (choices().length === 0) {
         <p class="m-0 text-base text-zinc-900" data-testid="refund-nothing">
           這張帳單現在沒有可以退的。

@@ -12,6 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import type { MenuItem } from 'primeng/api';
@@ -247,6 +248,7 @@ export class ClassDetailPage implements OnInit {
   });
 
   protected readonly canManageFinance = this.auth.hasPermission('manage_finance');
+  protected readonly classSettlePath = RoutesCatalog.ADMIN_CLASS_SETTLE.absolutePath;
 
   /** 班延期後學費改期（#3529）；改完重讀，人數跟著變 */
   protected openPeriodMoves(classId: string): void {
