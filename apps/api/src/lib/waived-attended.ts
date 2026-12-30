@@ -88,41 +88,42 @@ export async function findWaivedAttended(
     .flatMap((r) => [r.events.sessions].flat().map((session) => ({ ...r, session })));
   if (came.length === 0) return [];
 
-  const waivers = await inChunks<WaiverRow>(
-    [
-      ...new Set(
-        came.flatMap(({ session: s }) =>
-          s.makeup_for_session_id ? [s.id, s.makeup_for_session_id] : [s.id],
+  const [waivers, deducted] = await Promise.all([
+    inChunks<WaiverRow>(
+      [
+        ...new Set(
+          came.flatMap(({ session: s }) =>
+            s.makeup_for_session_id ? [s.id, s.makeup_for_session_id] : [s.id],
+          ),
         ),
-      ),
-    ],
-    (part) =>
-      supabase
-        .from('session_waivers')
-        .select(
-          'id, session_id, invoice_id, invoices(campus_id), enrollments!inner(student_id, effective_from, effective_to)',
-        )
-        .eq('org_id', orgId)
-        .gt('amount', 0)
-        .in('session_id', part) as never,
-  );
+      ],
+      (part) =>
+        supabase
+          .from('session_waivers')
+          .select(
+            'id, session_id, invoice_id, invoices(campus_id), enrollments!inner(student_id, effective_from, effective_to)',
+          )
+          .eq('org_id', orgId)
+          .gt('amount', 0)
+          .in('session_id', part) as never,
+    ),
+    // 從學生找：開帳時扣過停權的明細很少，掃碼這條路不必掃整張明細表
+    inChunks<DeductedRow>(
+      [...new Set(came.map((r) => r.student_id))],
+      (part) =>
+        supabase
+          .from('invoice_items')
+          .select(
+            'invoice_id, enrollment_id, suspended_session_ids, invoices!inner(campus_id), enrollments!inner(student_id, effective_from, effective_to)',
+          )
+          .eq('type', 'tuition')
+          .not('suspended_session_ids', 'is', null)
+          .eq('invoices.org_id', orgId)
+          .is('invoices.voided_at', null)
+          .in('enrollments.student_id', part) as never,
+    ),
+  ]);
   if (waivers.error) throw new Error(waivers.error.message);
-
-  // 從學生找：開帳時扣過停權的明細很少，掃碼這條路不必掃整張明細表
-  const deducted = await inChunks<DeductedRow>(
-    [...new Set(came.map((r) => r.student_id))],
-    (part) =>
-      supabase
-        .from('invoice_items')
-        .select(
-          'invoice_id, enrollment_id, suspended_session_ids, invoices!inner(campus_id), enrollments!inner(student_id, effective_from, effective_to)',
-        )
-        .eq('type', 'tuition')
-        .not('suspended_session_ids', 'is', null)
-        .eq('invoices.org_id', orgId)
-        .is('invoices.voided_at', null)
-        .in('enrollments.student_id', part) as never,
-  );
   if (deducted.error) throw new Error(deducted.error.message);
 
   return came.flatMap((r) => {

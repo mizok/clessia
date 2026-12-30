@@ -415,6 +415,37 @@ run('不收的堂後來記成有來（#3475）', () => {
     expect(await notes()).toEqual(expected(date, invoice));
   });
 
+  it('本來就有來、後來退了那堂，再補卡：不提示也不通知', async () => {
+    const s = await session(day(-2));
+    await mark(s.event, 'present');
+    await waive(s.id);
+    const res = await call('POST', '/api/daily-checkins', {
+      studentId: fx.kid,
+      campusId: fx.c1,
+      checkinDate: s.date,
+      source: 'manual',
+      sessionIds: [s.id],
+    });
+    expect(res).not.toHaveProperty('waivedSessionIds');
+    expect(await notes()).toEqual([]);
+  });
+
+  it('今天的課還沒人開過課表（打卡時才建 event）：提示和通知都有', async () => {
+    const s = await session(today, { start: '00:00', end: '23:59' });
+    const invoice = await waive(s.id);
+    await q('update sessions set event_id = null where id = $1', [s.id]);
+    await q('delete from events where id = $1', [s.event]);
+    const res = await call('POST', '/api/daily-checkins', {
+      studentId: fx.kid,
+      campusId: fx.c1,
+      checkinDate: today,
+      source: 'manual',
+      sessionIds: [s.id],
+    });
+    expect(res['waivedSessionIds']).toEqual([s.id]);
+    expect(await notes()).toEqual(expected(today, invoice));
+  });
+
   it('掃到班卡：通知照發，回應不帶（學生看得到畫面）', async () => {
     const s = await session(today, { start: '00:00', end: '23:59' });
     const invoice = await waive(s.id);
