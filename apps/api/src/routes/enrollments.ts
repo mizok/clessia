@@ -2262,6 +2262,7 @@ app.openapi(
     const input = {
       ...body,
       orgId: c.get('orgId'),
+      studentId: null,
       agreedAmount: body.agreedAmount ?? null,
       effectiveTo: body.effectiveTo ?? null,
     };

@@ -7,7 +7,7 @@ import {
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
   ENROLLMENT_RANGE_COLUMNS,
-  isEnrolledOn,
+  isOnSessionRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
 } from './session-roster';
@@ -27,13 +27,18 @@ interface EnrollmentLeaveRequestRow {
   leave_request_sessions?: ReadonlyArray<{ session_id: string }> | null;
 }
 
+interface LeaveSyncSession extends CancellableSession {
+  /** 補課名單（#3471） */
+  readonly attendee_ids?: readonly string[] | null;
+}
+
 interface EnrollmentEventRow {
   id: string;
   event_date: string;
   start_time?: string | null;
   end_time?: string | null;
   /** 停課的課堂不回補 `on_leave`（#568）—— 規則與退化方向見 `lib/cancelled-session.ts` */
-  sessions?: CancellableSession | CancellableSession[] | null;
+  sessions?: LeaveSyncSession | LeaveSyncSession[] | null;
 }
 
 /**
@@ -149,7 +154,7 @@ export async function syncLeaveAttendanceForEnrollment(params: {
     .from('events')
     // `status` 是給 `isCancelledSession` 排除停課用的 —— 少撈它不會報錯，
     // 只會讓那道過濾靜靜地什麼都不做。理由見 `lib/cancelled-session.ts`。
-    .select('id, event_date, start_time, end_time, sessions!inner(class_id, status)')
+    .select('id, event_date, start_time, end_time, sessions!inner(class_id, status, attendee_ids)')
     .eq('org_id', orgId)
     .eq('event_type', 'session')
     .eq('sessions.class_id', classId)
@@ -167,10 +172,15 @@ export async function syncLeaveAttendanceForEnrollment(params: {
     // `sessions` 要一起傳下去 —— 這裡是最容易把 status 弄丟的地方
     events: (events as EnrollmentEventRow[]).filter((ev) =>
       ranges.some((range) =>
-        isEnrolledOn(range, ev.event_date, {
-          startTime: ev.start_time ?? null,
-          endTime: ev.end_time ?? null,
-        }),
+        // 補課沒排他的不寫（#3471）
+        toSessionRows(ev.sessions).some((s) =>
+          isOnSessionRoster(range, studentId, {
+            date: ev.event_date,
+            startTime: ev.start_time ?? null,
+            endTime: ev.end_time ?? null,
+            attendeeIds: s.attendee_ids,
+          }),
+        ),
       ),
     ),
     leaves: overlappingLeaves,

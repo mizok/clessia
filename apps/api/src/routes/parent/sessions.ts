@@ -14,6 +14,7 @@ import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
 import {
   coversSession,
   ENROLLMENT_RANGE_COLUMNS,
+  isOnAttendeeList,
   isEnrolledStatus,
   pauseOn,
   toEnrollmentRange,
@@ -38,7 +39,7 @@ import { taipeiTimeNow } from '../../lib/withdraw-enrollment';
 const MAX_WINDOW_DAYS = 42;
 
 const SESSION_SELECT = `
-  id, event_id, session_date, start_time, end_time, status, class_id, teacher_id,
+  id, event_id, session_date, start_time, end_time, status, class_id, teacher_id, attendee_ids,
   teacher:staff!teacher_id(display_name),
   schedules!schedule_id(teacher_id, teacher:staff!teacher_id(display_name), classrooms(name)),
   classes!inner(name, campus_id, uses_contact_book, campuses(name, phone, business_hours), courses(name)),
@@ -242,6 +243,7 @@ app.openapi(
         id: row['id'] as string,
         status: row['status'] as string,
         classId: row['class_id'] as string,
+        studentId: childId,
         className: (one(row['classes'])?.['name'] as string | undefined) ?? null,
         ...toEnrollmentRange(row as unknown as EnrollmentRangeRow),
       }))
@@ -331,6 +333,7 @@ app.openapi(
       return enrollments.filter(
         (e) =>
           e.classId === s['class_id'] &&
+          isOnAttendeeList(s['attendee_ids'] as string[] | null, childId) &&
           coversSession(e, date, slot) &&
           pauseOn(e, date, slot) !== 'suspended',
       );

@@ -142,6 +142,8 @@ export async function priceFirstItem(
     | 'effectiveFrom'
     | 'effectiveTo'
   > & {
+    /** 對補課名單用（#3471）；試算還沒有學生給 null＝不在任何名單上 */
+    readonly studentId: string | null;
     readonly currentTemplateId?: string | null;
     /** 已經建好的報名給它的 `created_at`；不給＝現在正要寫進去 */
     readonly createdAt?: string;
@@ -181,6 +183,7 @@ export async function priceFirstItem(
     const counts = billableCounts(
       billable.get(input.classId),
       {
+        studentId: input.studentId,
         effectiveFrom: input.effectiveFrom,
         effectiveTo: input.effectiveTo,
         lastDayUntil: null,

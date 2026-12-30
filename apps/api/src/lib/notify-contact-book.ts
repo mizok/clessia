@@ -7,8 +7,7 @@ import { shortDate } from './notify-schedule';
 import {
   DAY_SLOT_COLUMNS,
   ENROLLMENT_RANGE_COLUMNS,
-  daySlotsNeeded,
-  isListedOn,
+  isListedWithMakeups,
   toDaySlots,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -58,6 +57,17 @@ export async function notifyContactBookPublished(
       .range(from, to),
   );
   if (error) throw new Error((error as { message?: string }).message ?? String(error));
+  // 那天的課：只有補課而他不在名單上的不通知（#3471），停權當天看他自己的課（#3535）
+  const lessons = await supabase
+    .from('sessions')
+    .select(DAY_SLOT_COLUMNS)
+    .eq('org_id', orgId)
+    .eq('class_id', classId)
+    .eq('session_date', date)
+    .neq('status', 'cancelled');
+  if (lessons.error) throw new Error(lessons.error.message);
+  const daySlots = toDaySlots(lessons.data ?? []);
+  const attendeeLists = (lessons.data ?? []).map((l) => l.attendee_ids as string[] | null);
 
   type Row = EnrollmentRangeRow & {
     students: {
@@ -72,18 +82,6 @@ export async function notifyContactBookPublished(
     } | null;
   };
   const enrollments = data as unknown as Row[];
-  let daySlots = toDaySlots([]);
-  if (daySlotsNeeded(enrollments.map((e) => ({ ...e, class_id: classId })))?.dates.includes(date)) {
-    const lessons = await supabase
-      .from('sessions')
-      .select(DAY_SLOT_COLUMNS)
-      .eq('org_id', orgId)
-      .eq('class_id', classId)
-      .eq('session_date', date)
-      .neq('status', 'cancelled');
-    if (lessons.error) throw new Error(lessons.error.message);
-    daySlots = toDaySlots(lessons.data);
-  }
   const title = `${input.className} ${shortDate(date)} 的聯絡簿已發布`;
   const body = contactBookBody(input.homework);
   const detail = `/parent/schedule?date=${date}&classId=${classId}`;
@@ -106,7 +104,10 @@ export async function notifyContactBookPublished(
     });
   for (const e of enrollments) {
     const st = e.students;
-    if (!st || !isListedOn(toEnrollmentRange(e), classId, date, daySlots)) {
+    if (
+      !st ||
+      !isListedWithMakeups(toEnrollmentRange(e), st.id, classId, date, daySlots, attendeeLists)
+    ) {
       continue;
     }
     if (st.user_id && st.is_active && st.account_active && st.user_id !== input.actorUserId) {

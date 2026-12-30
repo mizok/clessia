@@ -324,6 +324,21 @@ tags: [rules, attendance-rules]
 契約：`apps/api/src/contract/enrolled-on-session-date-953.contract.ts`。
 
 **規則只有一份：`apps/api/src/lib/session-roster.ts` 的 `isEnrolledOn`**（`countEnrolledOn` 是它的計數版）。
+**補課有自己的名單**（`sessions.attendee_ids`，#3471）：問「這一堂有沒有他」一律用 `isOnSessionRoster`
+（SQL 版就是 `ENROLLED_ON_SESSION_SQL`），不要直接用 `isEnrolledOn`；查課堂時要把 `attendee_ids` 一起撈，
+**漏撈不會報錯，只會把補課當成全班都來**。
+
+- 沒有名單（null）＝一般課堂，照上面的規則。
+- 有名單＝在名單上，而且他的報名那天還有效（退班、停權之後的補課自動沒有他），停權與繳費前照一般課堂的規則。
+  沒排他的補課，停權中也不列在點名名單。
+- 停課名單逐人看：排到補課的算補到，沒排到的仍要問退不退；補課沒有名單＝全班都補到。
+- 名單是空的＝沒有人要來，不會變回一般課堂。人數用對到的人算，不用名單長度（名單沒有外鍵）。
+- **只看「那天」的**（課務通知、訂餐候選、聯絡簿缺漏與發布通知、家長看的教務日誌）：同一天可能有平常課又有補課，
+  任何一堂有他就算（`isOnDayRoster`；聯絡簿發布通知與教務日誌用 `isListedWithMakeups`，停權當天只看他自己的課）；只有補課而他不在名單上就不算。
+- 考試照報名日期，不看補課名單。
+
+契約：`apps/api/src/contract/makeup-roster-3471.contract.ts`。
+
 走這個前提的：課堂列表與出勤摘要的在籍人數、作業台、點名名單、點名寫入的名單驗證
 （`attendance.ts` 的 PATCH batch，跟名單是一對：名單上有的人寫得進去）、日到班的「記到班」。
 新的讀取點先用 `ENROLLED_STATUSES` 撈，欄位用 `ENROLLMENT_RANGE_COLUMNS`、轉換用 `toEnrollmentRange`，再交給它判；

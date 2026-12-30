@@ -15,6 +15,7 @@ import {
   billableCounts,
   billableSessions,
   billedSessionsOf,
+  forStudent,
   periodSessions,
   sessionCounts,
 } from './period-sessions';
@@ -574,8 +575,17 @@ async function readUnbilled(
         where s.org_id = $1::uuid and s.status <> 'cancelled'
           and s.class_id = (select class_id from public.enrollments where id = $2::uuid)
           and s.session_date between greatest($3::date, $5::date) and least($4::date, $6::date)
+          and (s.attendee_ids is null or $7::uuid = any(s.attendee_ids))
         limit 1`,
-      [orgId, enrollmentId, c.start, c.end, enrollment.billable_from, lastDay],
+      [
+        orgId,
+        enrollmentId,
+        c.start,
+        c.end,
+        enrollment.billable_from,
+        lastDay,
+        enrollment.student_id,
+      ],
     );
     if (had.length === 0) continue;
     const usage = await tuitionUsage(
@@ -618,6 +628,7 @@ async function readUnbilled(
       billableCounts(
         billable.get(enrollment.class_id),
         {
+          studentId: enrollment.student_id,
           effectiveFrom: enrollment.billable_from,
           effectiveTo: capped ? served : lastDay,
           lastDayUntil: capped ? enrollment.last_day_until : lastDayUntil,
@@ -703,13 +714,16 @@ async function tuitionUsage(
         await periodSessions(db, { orgId: input.orgId, classIds: [enrollment.class_id], period })
       ).get(enrollment.class_id) ?? [];
     const who = {
+      studentId: enrollment.student_id,
       effectiveFrom: from,
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
     };
     // ponytail: 調過課又被收班取消的，用原本那天判在不在結束日以前（PeriodSession 沒留調到哪天）
     const issued = Date.parse(item.issued);
-    const billed = rows.map((s) =>
+    // 先逐人看補課名單再還原（#3471）：收班取消、重開後補課沒排他的，開帳當時也是要付的
+    const own = rows.map((s) => forStudent(s, enrollment.student_id));
+    const billed = own.map((s) =>
       s.state === 'class_ended' && s.cancelledAt !== null && Date.parse(s.cancelledAt) >= issued
         ? { ...s, state: 'held' as const, actualDate: s.originalDate }
         : s,

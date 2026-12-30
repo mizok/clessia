@@ -1,3 +1,5 @@
+import { isOnAttendeeList } from './session-roster';
+
 /**
  * 「這一天該寫但還沒寫聯絡簿的學生」的差集邏輯。
  *
@@ -31,23 +33,35 @@ export interface SessionOnDate {
   classId: string;
   /** `sessions.status`：scheduled / completed / cancelled */
   status: string;
+  /** 補課名單（`sessions.attendee_ids`，#3471）；一般課堂是 null */
+  attendeeIds?: readonly string[] | null;
 }
+
+/**
+ * 他那天在這班有沒有課：同一天有平常課又有補課，任何一堂有他就算（#3471）。
+ * 停課那天沒有人來上課，自然也沒有那一則要寫 —— 其餘狀態（scheduled / completed）都算
+ */
+const hasSession = (
+  candidate: ContactBookCandidate,
+  sessionsOnDate: ReadonlyArray<SessionOnDate>,
+): boolean =>
+  sessionsOnDate.some(
+    (s) =>
+      s.classId === candidate.classId &&
+      s.status !== 'cancelled' &&
+      isOnAttendeeList(s.attendeeIds, candidate.studentId),
+  );
 
 export function missingContactBookStudents(
   candidates: ContactBookCandidate[],
   writtenStudentIds: ReadonlySet<string>,
   sessionsOnDate: ReadonlyArray<SessionOnDate>,
 ): MissingContactBookStudent[] {
-  // 停課那天沒有人來上課，自然也沒有那一則要寫 —— 其餘狀態（scheduled / completed）都算
-  const classesWithClass = new Set(
-    sessionsOnDate.filter((s) => s.status !== 'cancelled').map((s) => s.classId),
-  );
-
   const byStudent = new Map<string, MissingContactBookStudent>();
 
   for (const candidate of candidates) {
     if (writtenStudentIds.has(candidate.studentId)) continue;
-    if (!classesWithClass.has(candidate.classId)) continue;
+    if (!hasSession(candidate, sessionsOnDate)) continue;
 
     const existing = byStudent.get(candidate.studentId);
     if (!existing) {
@@ -93,6 +107,7 @@ export function withClassDetails(
 ): Array<Omit<MissingContactBookStudent, 'classes'> & { classes: MissingClassDetail[] }> {
   const studentsOf = new Map<string, Set<string>>();
   for (const c of candidates) {
+    if (!hasSession(c, sessionsOnDate)) continue;
     studentsOf.set(c.classId, (studentsOf.get(c.classId) ?? new Set()).add(c.studentId));
   }
   const teachersOf = new Map<string, Set<string>>();
