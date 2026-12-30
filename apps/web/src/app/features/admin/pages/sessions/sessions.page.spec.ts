@@ -2745,13 +2745,13 @@ describe('SessionsPage', () => {
             .querySelector('[data-testid="toolbar-filter"]')
             ?.textContent?.replace(/\s+/g, ' ')
             .trim();
-        /** 從未點名進來＋選了一位老師，開篩選視窗、以 `result` 關窗 */
-        const closeWith = (result: unknown) => {
+        /** 選了一位老師，開篩選視窗、以 `result` 關窗；`pending`＝先從未點名進來 */
+        const closeWith = (result: unknown, pending = true) => {
           results('2026-12-01', '2026-12-30');
-          r().onFilterPendingAttendance();
+          if (pending) r().onFilterPendingAttendance();
           r().selectedTeacherIds.set(['t1']);
           fixture.detectChanges();
-          expect(filterText()).toBe('篩選 · 2');
+          if (pending) expect(filterText()).toBe('篩選 · 2');
           const c = component as unknown as {
             dialogService: { open: (...a: unknown[]) => unknown };
             openAdvancedFiltersDialog: () => void;
@@ -2765,7 +2765,7 @@ describe('SessionsPage', () => {
           expect(open).toHaveBeenCalledWith(
             SessionAdvancedFiltersDialogComponent,
             expect.objectContaining({
-              data: expect.objectContaining({ pendingOnly: true, canClear: true }),
+              data: expect.objectContaining({ pendingOnly: pending, canClear: true }),
             }),
           );
           return before;
@@ -2787,20 +2787,23 @@ describe('SessionsPage', () => {
 
         const NO_CANCELLED = ['scheduled', 'completed'];
         const ALL = ['scheduled', 'completed', 'cancelled'];
-        const apply = (over: object) => {
+        const apply = (over: object, pending = true) => {
           const today = format(new Date(), 'yyyy-MM-dd');
           // 視窗回傳的是未點名那下帶來的狀態，不是全部
-          closeWith({
-            from: today,
-            to: today,
-            courseIds: [],
-            classIds: [],
-            studentIds: [],
-            teacherIds: [],
-            statuses: NO_CANCELLED,
-            pendingOnly: false,
-            ...over,
-          });
+          closeWith(
+            {
+              from: today,
+              to: today,
+              courseIds: [],
+              classIds: [],
+              studentIds: [],
+              teacherIds: [],
+              statuses: NO_CANCELLED,
+              pendingOnly: false,
+              ...over,
+            },
+            pending,
+          );
         };
 
         it('取消「只看還沒點名的課」→ 篩選歸零、停課回來', () => {
@@ -2811,6 +2814,20 @@ describe('SessionsPage', () => {
             endedOnly: false,
             statuses: ALL,
           });
+        });
+
+        it('取消時視窗回傳的狀態順序不同（取消再勾回）→ 一樣還原', () => {
+          apply({ statuses: ['completed', 'scheduled'] });
+          expect(filterText()).toBe('篩選');
+          expect(lastQuery()).toMatchObject({ attendanceTaken: undefined, statuses: ALL });
+        });
+
+        it('不是從未點名來、停課收著，開視窗改老師再套用 → 停課照樣收著', () => {
+          (
+            component as unknown as { selectedStatuses: { set: (v: string[]) => void } }
+          ).selectedStatuses.set(NO_CANCELLED);
+          apply({ teacherIds: ['t2'] }, false);
+          expect(lastQuery()).toMatchObject({ teacherIds: ['t2'], statuses: NO_CANCELLED });
         });
 
         it('還勾著 → 照舊只算一項、停課照藏', () => {
