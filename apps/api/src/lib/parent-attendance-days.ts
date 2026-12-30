@@ -27,6 +27,8 @@ export interface DaysSession {
   startTime: string | null;
   endTime: string | null;
   status: 'scheduled' | 'completed' | 'cancelled';
+  /** 補課名單（#3471）；一般課堂沒有 */
+  attendeeIds?: readonly string[] | null;
   className: string | null;
   campusId: string | null;
   campusName: string | null;
@@ -98,6 +100,8 @@ const onRoster = (e: DaysEnrollment) =>
 export function buildAttendanceDays(input: {
   dateFrom: string;
   dateTo: string;
+  /** 這些報名是誰的（對補課名單用，#3471） */
+  studentId: string;
   enrollments: readonly DaysEnrollment[];
   sessions: readonly DaysSession[];
   /** `sessions` 裡哪幾堂是試聽（#3230） */
@@ -136,8 +140,8 @@ export function buildAttendanceDays(input: {
     const hit = s.eventId ? recordByEvent.get(s.eventId) : undefined;
     const state = rosterStateOf(
       input.enrollments.filter((e) => e.classId === s.classId && onRoster(e)),
-      s.date,
-      s,
+      input.studentId,
+      { ...s, attendeeIds: s.attendeeIds },
     );
     const over = sessionEnded(
       { eventDate: s.date, endTime: s.endTime },

@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import { ENROLLED_STATUSES } from './session-roster';
+import { ENROLLED_STATUSES, ON_ATTENDEE_LIST_SQL } from './session-roster';
 import { addDaysToDateString } from './taipei-date';
 
 /** 退班那天這班的一堂課（停課的不算） */
@@ -76,7 +76,8 @@ export async function withdrawalSessions(
        from public.enrollments e
        join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
       where e.org_id = $1::uuid and e.id = $2::uuid
-        and s.session_date = $3::date and s.status <> 'cancelled'`,
+        and s.session_date = $3::date and s.status <> 'cancelled'
+        and ${ON_ATTENDEE_LIST_SQL}`,
     [orgId, enrollmentId, today],
   );
   return (rows as Array<{ start_time: string; event_id: string | null }>).map((row) => ({

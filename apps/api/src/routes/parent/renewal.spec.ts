@@ -99,6 +99,8 @@ function fakeChildDb(fixture: {
               state: off ? 'cancelled' : actual === date ? 'held' : 'moved',
               cancelledAt: (r['cancelled_at'] as string | undefined) ?? null,
               takenSessionId: off ? null : `s${i}`,
+              attendeeIds: null,
+              classEndCancelled: false,
             },
           ]);
         });
