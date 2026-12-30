@@ -2,6 +2,7 @@ import type { CampusScope } from './campus-scope';
 import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import { classDays } from './class-days';
 import type { Queryable } from './identity-sql';
+import { makeupLeaves } from './makeup-leave';
 import { forStudent, payableSessions, periodSessions, type PeriodSession } from './period-sessions';
 import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
@@ -212,13 +213,19 @@ function missedOf(
   item: ItemRow,
   cover: NonNullable<ReturnType<typeof itemCover>>,
   { end_date: end, early }: Pick<Candidate, 'end_date' | 'early'>,
+  leaves: Awaited<ReturnType<typeof makeupLeaves>>,
 ): {
   readonly missed: PeriodSession[];
   readonly taken: PeriodSession[];
 } {
-  // 補課沒排他的，對他就是停課沒補（#3471）
+  // 補課沒排他的、排了但上課前就請假的，對他就是停課沒補（#3471）。
+  // 只還原現在這一側：開帳時還不知道他會請假（同退班結算的「分母不變」）
+  const mine = enrollment.student_id;
   const original = new Map(
-    sessions.map((s) => [s.sessionId, forStudent(s, enrollment.student_id)]),
+    sessions.map((s) => [
+      s.sessionId,
+      forStudent(s, leaves.has(`${s.sessionId}|${mine}`) ? null : mine),
+    ]),
   );
   const charged = payableSessions(
     asBilled(sessions, item, enrollment.student_id),
@@ -443,7 +450,11 @@ async function settleInvoices(
         ) ??
         [];
       counted.set(key, sessions);
-      const split = missedOf(sessions, enrollment, item, cover, row);
+      const leaves = await makeupLeaves(db, {
+        orgId,
+        cancelledSessionIds: sessions.flatMap((s) => (s.state === 'made_up' ? [s.sessionId] : [])),
+      });
+      const split = missedOf(sessions, enrollment, item, cover, row, leaves);
       // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）
       const fresh = (list: readonly PeriodSession[]) =>
         list.filter((s) => !decided.has(s.sessionId) && !seen.has(s.sessionId));
