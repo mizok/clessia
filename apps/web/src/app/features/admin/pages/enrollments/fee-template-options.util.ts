@@ -68,6 +68,13 @@ export function firstInvoiceDetail(p: ProrationPreview): string {
     .join('，');
 }
 
+/** 批次報名做完開了什麼單；合計 0＝整批不收費（#3592），當場正式 */
+export function batchInvoicedText(count: number, total: number): string {
+  return total === 0
+    ? `開了 ${count} 張 0 元的帳單，已繳清`
+    : `開了 ${count} 張帳單，合計 NT$${total.toLocaleString()}，收到錢才正式`;
+}
+
 /**
  * 學生上次用的方案：最新一筆有方案的報名（列表依建立時間新到舊），而且那個方案還在用（啟用清單裡有）。
  * 沒有就 null —— 不預選。

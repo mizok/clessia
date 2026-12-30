@@ -297,17 +297,17 @@ run('期制（billing_calendars）', () => {
     });
     expect([period.status, period.body['code']]).toEqual([400, 'CALENDAR_INACTIVE']);
 
-    // 稽核是背景寫（fire-and-forget），等它落地
+    // 稽核是背景寫（fire-and-forget），等它落地；兩筆各寫各的，誰先寫進去不一定（#3561）
     let actions: string[] = [];
     for (let i = 0; i < 20 && actions.length < 2; i++) {
       await new Promise((r) => setTimeout(r, 100));
       actions = (
         await q<{ action: string }>(
-          "select action from audit_logs where org_id = $1 and resource_type = 'billing_calendar' and resource_id = $2 order by created_at",
+          "select action from audit_logs where org_id = $1 and resource_type = 'billing_calendar' and resource_id = $2",
           [ctx.orgId, id],
         )
       ).map((r) => r.action);
     }
-    expect(actions).toEqual(['create', 'update']);
+    expect(actions.sort()).toEqual(['create', 'update']);
   });
 });
