@@ -3,7 +3,7 @@ title: 課程管理
 summary: 管理開課班，設定上課時間，產生課堂。
 category: spec
 status: active
-updated: 2026-12-25
+updated: 2026-12-30
 tags: [specs, admin, academic, classes]
 ---
 
@@ -30,7 +30,7 @@ tags: [specs, admin, academic, classes]
 ### 開課班詳情展開
 
 - 上課時間列表（每個時段的時間、老師）
-- 學生名單摘要（人數、可展開查看）；結束日過了的班收起「加入學生／複製名單／Excel 匯入」，寫「這班 2/10 已結束，不能再加學生」（[[rules/enrollment-rules]] §11）
+- 學生名單摘要（人數、可展開查看）；結束日過了的班收起「加入學生／複製名單／Excel 匯入」，寫「這班 2/10 已結束，不能再加學生」（[[rules/enrollment-rules]] §11），有「財務管理」的旁邊多「看班結束後要處理的錢」（[[specs/admin/finance/class-end]]，#3404）
 - 快速操作：編輯、產生課堂、停用
 
 ### 新增/編輯開課班 Popup

@@ -1,17 +1,20 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { DialogService, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { ProgressSpinnerModule } from 'primeng/progressspinner';
 
 import { CampusContextService } from '@core/campus-context.service';
+import { ClassSettlementsService } from '@core/class-settlements.service';
 import {
   InvoicesService,
   WITHDRAW_KEPT_TEXT,
   type Invoice,
   type OverpaidRow,
 } from '@core/invoices.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
@@ -35,6 +38,7 @@ export interface OverpaidDialogResult {
     FormsModule,
     LoadFailedComponent,
     ProgressSpinnerModule,
+    RouterLink,
   ],
   templateUrl: './overpaid-dialog.component.html',
   // 退費視窗從這裡開；元件層提供，跟帳單頁的 DialogService 分開（同 uninvoiced-dialog）
@@ -57,10 +61,17 @@ export class OverpaidDialogComponent {
   protected readonly note = signal('');
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
+  /** 班結束了、應繳還沒決定的帳單（#3404）：現在退的只是原本多繳的那筆。讀不到就不寫 */
+  protected readonly undecided = signal<ReadonlyMap<string, string>>(new Map());
+  protected readonly classSettlePath = RoutesCatalog.ADMIN_CLASS_SETTLE.absolutePath;
   private changed = false;
 
   constructor() {
     this.load();
+    inject(ClassSettlementsService)
+      .undecidedInvoices()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((ids) => this.undecided.set(ids));
   }
 
   protected load(): void {
