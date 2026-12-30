@@ -338,6 +338,17 @@ run('停課沒補課（#3472）', () => {
       rows: [{ enrollmentId: a.enrollment, sessionIds: [s[2]] }],
     });
     expect(saved.status).toBe(403);
+    // 改選（拿掉不退）也是財務的事：只有課程管理的人不能撤（擁有者 12-27，#3472 定案 3）
+    const undo = await app.request(
+      '/api/cancelled-unmade/keeps',
+      {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]] }),
+      },
+      env,
+    );
+    expect(undo.status).toBe(403);
     ctx.permissions = [];
     expect((await list()).status).toBe(403);
     ctx.permissions = ['manage_finance'];
