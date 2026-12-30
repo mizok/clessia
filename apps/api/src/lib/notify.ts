@@ -33,6 +33,8 @@ export type StaffNotificationKind =
   | 'renewal_request_received'
   // R25（#3352）：家長回報已轉帳 → 該分校 manage_finance 管理員
   | 'payment_reported'
+  // R22（#3475）：不收的堂後來記成有來 → 帳單分校的 manage_finance 管理員
+  | 'waived_session_attended'
   | 'withdrawal_due';
 
 export interface StaffNotification {

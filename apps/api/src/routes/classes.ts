@@ -29,6 +29,7 @@ import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
 import { writeSessionBatch } from '../lib/session-batch-write';
+import { noticeWaivedAttended, type AttendanceMark } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
   isSessionHeld,
@@ -3212,9 +3213,10 @@ app.openapi(
       const slots = targetSessions
         .filter((session) => processableIds.includes(session.id))
         .map(toSlot);
+      let reverted: AttendanceMark[];
       try {
         // 改時間、請假重算、流水同一筆交易（#3238）
-        await writeSessionBatch(getAuth(c).pool, orgId, {
+        reverted = await writeSessionBatch(getAuth(c).pool, orgId, {
           updates: [
             { ids: processableIds, set: { start_time: newStartTime, end_time: newEndTime } },
           ],
@@ -3247,6 +3249,7 @@ app.openapi(
         }
         return c.json({ error: '寫入失敗，課堂沒有更動', code: 'WRITE_FAILED' }, 500);
       }
+      await noticeWaivedAttended(supabase, orgId, reverted);
       await backfillMovedSessions(
         supabase,
         orgId,
@@ -3705,15 +3708,18 @@ app.openapi(
 
     let attendanceBackfillFailed: number | null | undefined;
     if (!dryRun && updated > 0) {
-      const { error: reopenError } = await supabase
-        .from('sessions')
-        .update({ status: 'scheduled' })
-        .eq('org_id', orgId)
-        .eq('class_id', id)
-        .in('id', processableIds);
-
-      if (reopenError) {
-        return c.json({ error: reopenError.message, code: 'DB_ERROR' }, 500);
+      const userName = await loadDisplayName(supabase, orgId, userId);
+      try {
+        await writeSessionBatch(getAuth(c).pool, orgId, {
+          updates: [{ ids: processableIds, set: { status: 'scheduled' } }],
+          uncancelledBy: { userId, userName },
+        });
+      } catch (err) {
+        console.error(
+          '[classes/batch-uncancel] 寫入失敗（已回滾）:',
+          err instanceof Error ? err.message : err,
+        );
+        return c.json({ error: '寫入失敗，課堂沒有更動', code: 'WRITE_FAILED' }, 500);
       }
 
       // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）

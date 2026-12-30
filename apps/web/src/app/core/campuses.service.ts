@@ -2,6 +2,22 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable, tap } from 'rxjs';
 import { environment } from '@env/environment';
+import type { AttendanceMode } from './org-settings.service';
+
+/** 分校的點名方式（#3493）。日期是台北的 `YYYY-MM-DD` */
+export interface CampusAttendanceMode {
+  mode: AttendanceMode;
+  /** 已預約、還沒到的切換 */
+  scheduled: { mode: AttendanceMode; from: string } | null;
+  /** 這個月已有出勤紀錄：不能現在改 */
+  locked: boolean;
+  /** 下個月 1 號，預約時原樣送回去 */
+  nextMonth: string;
+  /** 在籍、沒有有效到班卡的學生 */
+  withoutCard: number;
+  /** 今天還沒下課的堂數 */
+  remainingToday: number;
+}
 
 export interface Campus {
   id: string;
@@ -69,7 +85,7 @@ export interface CreateCampusInput {
   phone?: string | null;
   businessHours?: string | null;
   isActive?: boolean;
-  /** 要 `manage_org_settings`，沒有的人不要送這個 key（同 UpdateCampusInput） */
+  /** 要 `manage_org_settings`，沒有的人不要送這個 key。之後要換走 `changeAttendanceMode` */
   attendanceMode?: 'per_session' | 'daily_checkin';
   /** 要 `manage_finance`，沒有的人不要送這個 key */
   paymentInfo?: string | null;
@@ -81,8 +97,6 @@ export interface UpdateCampusInput {
   phone?: string | null;
   businessHours?: string | null;
   isActive?: boolean;
-  /** null = 改回沿用機構預設。要 `manage_org_settings`，沒有的人不要送這個 key */
-  attendanceMode?: 'per_session' | 'daily_checkin';
   /** null／空白 = 改回沿用機構預設。要 `manage_finance`，沒有的人不要送這個 key */
   paymentInfo?: string | null;
 }
@@ -113,11 +127,25 @@ export class CampusesService {
     });
   }
 
-  /** `attendanceModeLocked`：這個月已有出勤或到班卡，點名方式下個月 1 日起才能切（#3246） */
-  get(id: string): Observable<{ data: Campus & { attendanceModeLocked: boolean } }> {
-    return this.http.get<{ data: Campus & { attendanceModeLocked: boolean } }>(
-      `${this.endpoint}/${id}`,
-    );
+  attendanceMode(id: string): Observable<{ data: CampusAttendanceMode }> {
+    return this.http.get<{ data: CampusAttendanceMode }>(`${this.endpoint}/${id}/attendance-mode`);
+  }
+
+  /** `from`：`now`，或畫面上寫的下個月 1 號（`nextMonth`）。`checkToday`＝請行政看今天的名單 */
+  changeAttendanceMode(
+    id: string,
+    input: { mode: AttendanceMode; from: string },
+  ): Observable<{ checkToday: boolean }> {
+    return this.http
+      .post<{ checkToday: boolean }>(`${this.endpoint}/${id}/attendance-mode`, input)
+      .pipe(this.bump());
+  }
+
+  /** `mode`：畫面上寫「之後改成」的那一種 */
+  cancelAttendanceModeChange(id: string, mode: AttendanceMode): Observable<unknown> {
+    return this.http
+      .delete(`${this.endpoint}/${id}/attendance-mode/scheduled`, { params: { mode } })
+      .pipe(this.bump());
   }
 
   create(input: CreateCampusInput): Observable<{ data: Campus }> {

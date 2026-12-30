@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Queryable } from './identity-sql';
 import { deriveInvoiceStatus, invoiceTotals, type PaymentRow } from './invoice-status';
 import { withTx } from './pg-tx';
+import { settleArrivalsInTx, type ArrivalsInput, type TickedArrival } from './unpaid-arrivals';
 
 /**
  * 記一筆收款或退費（#1778，設計稿 `kb/wiki/specs/admin/enrollment/payment-activation.md` §2.1）。
@@ -32,6 +33,8 @@ export interface RecordPaymentInput {
   readonly paymentReportId?: string | null;
   /** 報名轉正式的 `status_changed_at`（台北今天），由呼叫端給 —— 這裡不碰時鐘 */
   readonly today: string;
+  /** 繳費前刷卡那幾堂，行政看到的與勾的（#3490）；沒帶＝不補。一次收多張由批次那支自己處理 */
+  readonly arrivals?: ArrivalsInput;
 }
 
 export interface ChangedRow {
@@ -39,6 +42,8 @@ export interface ChangedRow {
   readonly studentId: string;
   readonly studentName: string;
   readonly className: string;
+  /** 班已經結束、他的結束日也過了：不發「報名已完成」（#3404） */
+  readonly classEnded?: boolean;
 }
 
 /** 這筆收款結掉的家長回報（R25，#3352）：交易外發「已收到」給家長 */
@@ -67,6 +72,8 @@ export type RecordPaymentOutcome =
       readonly activated: readonly ActivatedRow[];
       readonly completed: readonly ChangedRow[];
       readonly confirmedReport: ConfirmedReport | null;
+      /** 行政勾了「有來」的那幾堂（#3490） */
+      readonly ticked: readonly TickedArrival[];
     };
 
 const toChanged = (r: Record<string, unknown>): ChangedRow => ({
@@ -84,7 +91,16 @@ export async function recordPayment(
   pool: Pool,
   input: RecordPaymentInput,
 ): Promise<RecordPaymentOutcome> {
-  return withTx(pool, (db) => recordPaymentInTx(db, input));
+  return withTx(pool, async (db) => {
+    const r = await recordPaymentInTx(db, input);
+    if (r.status !== 'done' || !input.arrivals) return r;
+    const ticked = await settleArrivalsInTx(db, {
+      ...input,
+      enrollmentIds: r.activated.map((e) => e.id),
+      seen: input.arrivals,
+    });
+    return { ...r, ticked };
+  });
 }
 
 /**
@@ -136,7 +152,14 @@ export async function recordPaymentInTx(
   );
   const paymentId = ins.rows[0]!.id;
   if (input.kind === 'refund') {
-    return { status: 'done', paymentId, activated: [], completed: [], confirmedReport: null };
+    return {
+      status: 'done',
+      paymentId,
+      activated: [],
+      completed: [],
+      confirmedReport: null,
+      ticked: [],
+    };
   }
 
   const activated = await activatePendingOnInvoice(db, orgId, invoiceId, input.today);
@@ -179,6 +202,7 @@ export async function recordPaymentInTx(
           outstanding: Math.max(0, total - net),
         }
       : null,
+    ticked: [],
   };
 }
 
@@ -252,10 +276,13 @@ export async function completeRequestsOnInvoice(
             AND enrollment_id IN (${INVOICE_ENROLLMENTS})
             -- 報名已經結束的不標完成、不發「報名已完成」（#3477；結束時本該已取消，這裡是保險）
             AND enrollment_id NOT IN (SELECT id FROM enrollments WHERE status IN ('withdrawal', 'void'))
-          RETURNING id, student_id, class_id)
-       SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name
+          RETURNING id, student_id, class_id, enrollment_id)
+       SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name,
+              EXISTS (SELECT 1 FROM enrollment_end_snapshots x JOIN enrollments e ON e.id = x.enrollment_id
+                       WHERE x.enrollment_id = d.enrollment_id
+                         AND e.effective_to < (now() AT TIME ZONE 'Asia/Taipei')::date) AS class_ended
          FROM done d JOIN students s ON s.id = d.student_id LEFT JOIN classes c ON c.id = d.class_id`,
     [invoiceId, orgId],
   );
-  return rows.map(toChanged);
+  return rows.map((r) => ({ ...toChanged(r), classEnded: r['class_ended'] === true }));
 }

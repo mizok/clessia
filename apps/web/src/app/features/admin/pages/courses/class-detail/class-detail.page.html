@@ -243,6 +243,14 @@
               data-testid="class-ended"
             >
               這班 {{ date }} 已結束，不能再加學生
+              @if (canManageFinance) {
+                <a
+                  class="ml-2 inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-4"
+                  [routerLink]="classSettlePath"
+                  [queryParams]="{ classId: c.id }"
+                  >看班結束後要處理的錢</a
+                >
+              }
             </p>
           } @else if (c.isActive) {
             <div class="flex w-full flex-wrap gap-2 wide:ml-auto wide:w-auto">

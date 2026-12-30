@@ -1,7 +1,17 @@
-import { afterActivated } from '../lib/after-activated';
+import { afterActivated, arrivalsToMark, auditTickedArrivals } from '../lib/after-activated';
+import { ensureAttendanceSessionEvents } from '../lib/attendance-session-events';
+import {
+  ARRIVALS_STALE,
+  ArrivalsInputSchema,
+  ArrivalsSchema,
+  ArrivalsStale,
+  unpaidArrivals,
+  type ArrivalsInput,
+} from '../lib/unpaid-arrivals';
 import { dueBeforeIssueError, futureDateError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
+import type { Pool } from 'pg';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { getAuth } from '../lib/get-auth';
@@ -44,7 +54,11 @@ import { pendingReportInvoiceIds, pendingReportsByInvoice } from '../lib/payment
 import { hasPermission } from '../lib/permissions';
 import { REMOVAL_BLOCK_MESSAGE, REMOVAL_REFUSAL_MESSAGE } from '../lib/remove-enrollment';
 import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
-import { recordPaymentsBatch } from '../lib/record-payments-batch';
+import {
+  allocateOldestFirst,
+  openInvoices,
+  recordPaymentsBatch,
+} from '../lib/record-payments-batch';
 import { keepOverpaidInTx, type KeepOverpaidResult, overpaidQueue } from '../lib/overpaid-queue';
 import { toCsv, TAIPEI_TIME_NOTE } from '../lib/csv';
 import { REFUND_LOG_CSV_COLUMNS, refundLog, refundLogCsvRow } from '../lib/refund-log';
@@ -1720,6 +1734,8 @@ app.openapi(
                * 回報已被別人處理（不是 pending）不擋收款；只用在收款，退費帶了也不理
                */
               paymentReportId: DbUuidSchema.optional(),
+              /** 繳費前刷卡那幾堂：畫面上看到的與勾的（#3490，見 `/payments/arrivals-preview`） */
+              arrivals: ArrivalsInputSchema.optional(),
             }),
           },
         },
@@ -1749,7 +1765,7 @@ app.openapi(
       404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
       500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '帳單已作廢',
+        description: '帳單已作廢；繳費前刷卡的清單變了（ARRIVALS_STALE）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1777,6 +1793,7 @@ app.openapi(
     const kind = 'payment' as const;
     let r: RecordPaymentOutcome;
     try {
+      await ensureArrivalEvents(c, pool, [id], body.arrivals);
       r = await recordPayment(pool, {
         orgId,
         userId,
@@ -1790,8 +1807,10 @@ app.openapi(
         note: body.note ?? null,
         paymentReportId: body.paymentReportId ?? null,
         today,
+        arrivals: body.arrivals,
       });
     } catch (err) {
+      if (err instanceof ArrivalsStale) return c.json(ARRIVALS_STALE, 409);
       console.error('[invoices] record payment failed', err);
       return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
     }
@@ -1808,6 +1827,7 @@ app.openapi(
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
 
     await afterPaymentRecorded(c, id, kind, r, body.amount);
+    await auditTickedArrivals(c, r.ticked);
 
     return c.json(
       {
@@ -1817,6 +1837,126 @@ app.openapi(
       },
       201,
     );
+  },
+);
+
+/** 勾的堂要有出勤事件才寫得進去；事件是有人看課表時才補建的，寫之前先補這幾張帳單上的班 */
+async function ensureArrivalEvents(
+  c: Context<AppEnv>,
+  pool: Pool,
+  invoiceIds: readonly string[],
+  arrivals: ArrivalsInput | undefined,
+): Promise<void> {
+  const ids = [...(arrivals?.toConfirm ?? []), ...(arrivals?.present ?? [])];
+  if (ids.length === 0) return;
+  const { rows } = await pool.query<{ class_id: string; date: string }>(
+    `select distinct s.class_id, s.session_date::text as date
+       from public.sessions s
+       join public.enrollments e on e.class_id = s.class_id and e.org_id = s.org_id
+       join public.invoice_items ii on ii.enrollment_id = e.id
+      where s.org_id = $1::uuid and s.id = any($2::uuid[]) and s.event_id is null
+        and ii.invoice_id = any($3::uuid[])
+      order by date`,
+    [c.get('orgId'), ids, invoiceIds],
+  );
+  if (rows.length === 0) return;
+  const { error } = await ensureAttendanceSessionEvents({
+    supabase: c.get('supabase'),
+    orgId: c.get('orgId'),
+    campusScope: null,
+    courseIdList: [],
+    classIdList: [...new Set(rows.map((r) => r.class_id))],
+    statusList: ['scheduled', 'completed'],
+    dateFromValue: rows[0]!.date,
+    dateToValue: rows[rows.length - 1]!.date,
+  });
+  if (error) throw new Error(error);
+}
+
+// POST /api/invoices/payments/arrivals-preview —— 收款、作廢重開之前：會轉正式的報名，繳費前有刷卡的是哪幾堂（#3490）
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/payments/arrivals-preview',
+    tags: ['Invoices'],
+    summary: '收款前：會轉正式的報名繳費前有刷卡來上課的堂',
+    request: {
+      body: {
+        content: {
+          'application/json': {
+            schema: z.discriminatedUnion('kind', [
+              z.object({
+                kind: z.literal('payment'),
+                invoiceIds: z.array(DbUuidSchema).min(1).max(50),
+                /** 一次收多張時錢可能沖不到後面幾張，那幾班不會轉正式 */
+                amount: z.number().int().positive(),
+                paidAt: z.string().date().optional(),
+              }),
+              z.object({
+                kind: z.literal('reopen'),
+                invoiceId: DbUuidSchema,
+                amounts: z
+                  .array(z.object({ itemId: DbUuidSchema, amount: z.number().int() }))
+                  .max(100)
+                  .optional(),
+              }),
+            ]),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: '每筆報名四份；沒有要列的是空陣列',
+        content: { 'application/json': { schema: z.object({ data: z.array(ArrivalsSchema) }) } },
+      },
+      400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const orgId = c.get('orgId');
+    const body = c.req.valid('json');
+    const today = getCurrentTaipeiDateString();
+    const paidAt = body.kind === 'payment' ? (body.paidAt ?? today) : today;
+    const dateError = futureDateError('paidAt', paidAt, today);
+    if (dateError) return c.json(dateError, 400);
+    const ids = body.kind === 'payment' ? [...new Set(body.invoiceIds)] : [body.invoiceId];
+    const scoped = await Promise.all(ids.map((id) => findScopedInvoice(c, id, 'id')));
+    if (scoped.some((row) => !row)) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+
+    // 哪幾張會讓報名轉正式：單張收款收多少都算；一次收多張只有沖到錢的；重開只有改成 0 元的
+    let activating = ids;
+    if (body.kind === 'payment' && ids.length > 1) {
+      activating = allocateOldestFirst(await openInvoices(pool, orgId, ids), body.amount).map(
+        (a) => a.invoiceId,
+      );
+    } else if (body.kind === 'reopen') {
+      const amounts = new Map((body.amounts ?? []).map((a) => [a.itemId, a.amount]));
+      const { rows } = await pool.query<{ id: string; amount: number }>(
+        `select ii.id, ii.amount::int as amount from public.invoice_items ii
+           join public.invoices i on i.id = ii.invoice_id
+          where i.id = $1::uuid and i.org_id = $2::uuid`,
+        [body.invoiceId, orgId],
+      );
+      const total = rows.reduce((sum, item) => sum + (amounts.get(item.id) ?? item.amount), 0);
+      if (total !== 0) activating = [];
+    }
+    const pending = await pool.query<{ id: string }>(
+      `select distinct e.id from public.enrollments e
+         join public.invoice_items ii on ii.enrollment_id = e.id
+        where e.org_id = $1::uuid and e.status = 'pending_payment' and ii.invoice_id = any($2::uuid[])`,
+      [orgId, activating],
+    );
+    const data = await unpaidArrivals(pool, {
+      orgId,
+      enrollmentIds: pending.rows.map((r) => r.id),
+      paidAt,
+    });
+    return c.json({ data }, 200);
   },
 );
 
@@ -1843,6 +1983,7 @@ app.openapi(
               method: z.enum(PAYMENT_METHODS),
               paidAt: z.string().date().optional(),
               note: z.string().optional(),
+              arrivals: ArrivalsInputSchema.optional(),
             }),
           },
         },
@@ -1868,7 +2009,7 @@ app.openapi(
       },
       404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '有帳單已作廢',
+        description: '有帳單已作廢；繳費前刷卡的清單變了（ARRIVALS_STALE）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
@@ -1892,6 +2033,7 @@ app.openapi(
 
     let r: Awaited<ReturnType<typeof recordPaymentsBatch>>;
     try {
+      await ensureArrivalEvents(c, pool, ids, body.arrivals);
       r = await recordPaymentsBatch(pool, {
         orgId,
         userId: c.get('userId'),
@@ -1902,8 +2044,10 @@ app.openapi(
         paidAt: body.paidAt ?? today,
         note: body.note ?? null,
         today,
+        arrivals: body.arrivals,
       });
     } catch (err) {
+      if (err instanceof ArrivalsStale) return c.json(ARRIVALS_STALE, 409);
       console.error('[invoices] batch payment failed', err);
       return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
     }
@@ -1929,6 +2073,7 @@ app.openapi(
 
     for (const a of r.allocations)
       await afterPaymentRecorded(c, a.invoiceId, 'payment', a, a.amount);
+    await auditTickedArrivals(c, r.ticked);
 
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).in('id', ids);
     return c.json(
@@ -2001,6 +2146,8 @@ app.openapi(
                       .optional(),
                     /** 沒給＝沿用原本的繳費期限（逾期就還是逾期）；改的話不能早於今天 */
                     dueDate: z.string().date().optional(),
+                    /** 重開成 0 元會轉正式：繳費前刷卡那幾堂（#3490） */
+                    arrivals: ArrivalsInputSchema.optional(),
                   }),
                   z.object({
                     kind: z.literal('remove'),
@@ -2061,6 +2208,12 @@ app.openapi(
 
     let r: VoidOutcome;
     try {
+      await ensureArrivalEvents(
+        c,
+        pool,
+        [id],
+        pending?.kind === 'reopen' ? pending.arrivals : undefined,
+      );
       r = await voidInvoice(pool, {
         orgId,
         userId,
@@ -2075,6 +2228,7 @@ app.openapi(
                   (pending.amounts ?? []).map((a) => [a.itemId, a.amount]),
                 ),
                 dueDate: pending.dueDate,
+                arrivals: pending.arrivals,
               }
             : pending
               ? {
@@ -2093,6 +2247,8 @@ app.openapi(
         return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
       case 'bad-amounts':
         return c.json({ error: '重開的金額不對，合計不能小於 0', code: 'BAD_AMOUNTS' }, 400);
+      case 'arrivals-stale':
+        return c.json(ARRIVALS_STALE, 409);
       case 'bad-due-date':
         return c.json({ error: '繳費期限不能改成今天以前', code: 'BAD_DUE_DATE' }, 400);
       case 'blocked':
@@ -2180,6 +2336,7 @@ app.openapi(
       );
     }
     if (r.reopened) await afterActivated(c, r.reopened.id, r.reopened, { via: 'zero_invoice' });
+    await auditTickedArrivals(c, r.ticked);
 
     return c.json({ data: after, reopened }, 200);
   },
@@ -2579,6 +2736,8 @@ app.openapi(
               /** 退到錢才有：退費證明的收款紀錄與號碼（#3505）；只減帳單的是 null */
               paymentId: z.string().nullable(),
               receiptNo: z.number().nullable(),
+              /** 少收到付清讓報名轉正式：繳費前有刷卡、要行政自己補「有來」的堂（#3490）；null＝讀不到 */
+              arrivalsToMark: z.array(ArrivalsSchema).nullable(),
             }),
           },
         },
@@ -2672,6 +2831,7 @@ app.openapi(
         actionId: r.actionId,
         paymentId: r.paymentId,
         receiptNo,
+        arrivalsToMark: await arrivalsToMark(c, r.activated),
       },
       201,
     );

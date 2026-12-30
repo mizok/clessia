@@ -8,6 +8,7 @@ import { revertLeaveAttendance, writeLeaveAttendance } from './leave-write';
 import { hasSessionEndedByNow } from './session-end-time';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
+import type { AttendanceMark } from './waived-attended';
 
 /**
  * 課堂改日期／時間對出勤的處理（#3238，擁有者 2026-12-24 R7）。單堂調課與三條批次（批次調課、批次改時間、
@@ -131,6 +132,7 @@ export function clearedAttendanceDetails(
  *
  * 只動「蓋不蓋得到」有變的人：同一天換時間時，老師對請假學生按過的「有來」、沒有假單的手動請假都維持不動。
  * 改到別天的出勤已被觸發器清空，一律當原本沒蓋到。
+ * 回傳撤掉請假的那幾筆：可能還原成出席，COMMIT 之後要看是不是不收的堂（#3475）。
  */
 export async function recalcLeaveAttendance(
   db: Queryable,
@@ -141,8 +143,8 @@ export async function recalcLeaveAttendance(
     /** 剛加進補課名單的人（#3471）：只算他們，而且當作原本沒蓋到 */
     added?: readonly string[];
   },
-): Promise<void> {
-  if (p.before.length === 0) return;
+): Promise<AttendanceMark[]> {
+  if (p.before.length === 0) return [];
   const { rows } = await db.query(
     `select s.id as session_id, s.event_id, s.session_date::text as session_date,
             s.start_time::text as session_start, s.end_time::text as session_end,
@@ -180,6 +182,7 @@ export async function recalcLeaveAttendance(
     pairs.set(key, pair);
   }
 
+  const reverted: AttendanceMark[] = [];
   const byStudent = new Map<string, { write: string[]; revert: string[] }>();
   for (const { row, leaves } of pairs.values()) {
     const sessionId = row['session_id'] as string;
@@ -194,7 +197,10 @@ export async function recalcLeaveAttendance(
     const studentId = row['student_id'] as string;
     const todo = byStudent.get(studentId) ?? { write: [], revert: [] };
     if (now) todo.write.push(row['event_id'] as string);
-    else if (row['record_status'] === 'on_leave') todo.revert.push(row['record_id'] as string);
+    else if (row['record_status'] === 'on_leave') {
+      todo.revert.push(row['record_id'] as string);
+      reverted.push({ eventId: row['event_id'] as string, studentId });
+    }
     byStudent.set(studentId, todo);
   }
   for (const [studentId, todo] of byStudent) {
@@ -206,6 +212,7 @@ export async function recalcLeaveAttendance(
     });
     await revertLeaveAttendance(db, p.orgId, studentId, todo.revert);
   }
+  return reverted;
 }
 
 /**

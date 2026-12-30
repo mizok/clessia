@@ -37,6 +37,7 @@ import {
   switchMap,
 } from 'rxjs';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { Router, RouterLink } from '@angular/router';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
 import { OrgSettingsService } from '@core/org-settings.service';
@@ -71,6 +72,7 @@ import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { TAIPEI_TIME_NOTE, SystemClockService } from '@core/system-clock.service';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
+import { ClassSettlementsService, needsWork } from '@core/class-settlements.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ReferenceDataService } from '@core/reference-data.service';
 
@@ -259,6 +261,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private readonly destroyRef = inject(DestroyRef);
   private readonly enrollmentsService = inject(EnrollmentsService);
   private readonly campusCtx = inject(CampusContextService);
+  private readonly classSettlements = inject(ClassSettlementsService);
   /**
    * 搜尋沒中（#2924 A19）：帳單跟頂欄分校走，搜別分校的帳單編號會落空 —— 有兩間以上分校時講出只找了哪一間
    */
@@ -452,6 +455,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly uninvoicedCount = signal<number | 'error' | null>(null);
   protected readonly uninvoicedShown = computed(() => {
     const n = this.uninvoicedCount();
+    // 全是月繳的可能會併進「本月開帳」：那份還沒回來（跟彙總同一拍）就先不畫，不然畫了又收掉（#3665）
+    if (this.uninvoicedAllMonthly() && this.summary() === null) return 0;
     return typeof n === 'number' && !this.uninvoicedInMonthRun() ? n : 0;
   });
   /** 未開單報名是不是全是月繳（只看前 100 筆；超過 100 筆當不是，兩條都留） */
@@ -480,6 +485,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly overpaidCount = signal<number | null>(null);
   protected readonly overpaidShown = computed(() => this.overpaidCount() ?? 0);
   private readonly overpaidRequests = new Subject<void>();
+  /** 班結束後要處理（#3404）：幾個班。讀不到就不列 */
+  protected readonly classSettleCount = signal(0);
 
   /** 工具列的欄位（#3082，app-filter-bar）：只有一組單選；搜尋不算 */
   protected readonly filterFields = computed<FilterBarField[]>(() => [
@@ -749,6 +756,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.uninvoicedCount.set(null);
     this.reportedCount.set(null);
     this.overpaidCount.set(null);
+    this.classSettleCount.set(0);
     this.overdueTally.set(null);
     this.groups.set([]);
     this.totalRecords.set(0);
@@ -966,6 +974,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
 
   private loadUninvoicedCount(): void {
     this.uninvoicedRequests.next();
+  }
+
+  protected openClassSettle(): void {
+    void this.router.navigateByUrl(RoutesCatalog.ADMIN_CLASS_SETTLE.absolutePath);
   }
 
   protected openOverpaid(): void {
@@ -1230,6 +1242,19 @@ export class PaymentsPage implements OnInit, TabLifecycle {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((n) => this.overpaidCount.set(n));
+
+    // 跟待退清單同一拍重讀：退了餐費、改了帳單，名單也會變
+    this.overpaidRequests
+      .pipe(
+        switchMap(() =>
+          this.classSettlements.list({ campusId: this.campusId() }).pipe(
+            map((rows) => new Set(rows.filter(needsWork).map((r) => r.classId)).size),
+            catchError(() => of(0)),
+          ),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((n) => this.classSettleCount.set(n));
 
     for (const key of CHAPTER_KEYS) {
       this.chapterRequests[key]

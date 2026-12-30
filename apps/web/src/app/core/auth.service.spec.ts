@@ -34,7 +34,10 @@ function setup() {
       provideRouter([]),
       provideHttpClient(),
       provideHttpClientTesting(),
-      { provide: UserSettingsService, useValue: { get: settingsGet, reset: vi.fn() } },
+      {
+        provide: UserSettingsService,
+        useValue: { get: settingsGet, reset: vi.fn(), settings: () => null },
+      },
     ],
   });
 

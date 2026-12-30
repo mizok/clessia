@@ -9,6 +9,7 @@ import { beforeAll, vi } from 'vitest';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { InvoicesService, type Invoice, type InvoiceSummary } from '@core/invoices.service';
 import { EnrollmentsService } from '@core/enrollments.service';
+import { ClassSettlementsService } from '@core/class-settlements.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { BillingRunsService } from '@core/billing-runs.service';
 import {
@@ -133,6 +134,8 @@ describe('PaymentsPage', () => {
     overpaidQueue: vi.fn((_campusId?: string) => of([] as unknown[])),
   };
 
+  const classSettlements = { list: vi.fn((_filter?: unknown) => of([] as unknown[])) };
+
   const enrollments = {
     list: vi.fn((_params?: unknown) => of({ data: [], meta: { total: 0 } })),
   };
@@ -176,6 +179,7 @@ describe('PaymentsPage', () => {
     invoices.listByStudent.mockClear();
     invoices.countReported.mockReset().mockReturnValue(of(0));
     invoices.overpaidQueue.mockReset().mockReturnValue(of([]));
+    classSettlements.list.mockReset().mockReturnValue(of([]));
     billingRuns.preview.mockReset().mockReturnValue(of({ students: 0 } as never));
     billingPeriods.upcomingUnbilled.mockReset().mockReturnValue(of({ data: [] }));
     billingPeriods.list.mockReset().mockReturnValue(of({ data: [] }));
@@ -198,6 +202,7 @@ describe('PaymentsPage', () => {
         { provide: CampusesService, useValue: campusesApi },
         { provide: BillingRunsService, useValue: billingRuns },
         { provide: BillingPeriodsService, useValue: billingPeriods },
+        { provide: ClassSettlementsService, useValue: classSettlements },
       ],
     }).compileComponents();
 
@@ -2822,6 +2827,53 @@ describe('PaymentsPage', () => {
     });
   });
 
+  describe('#3404 班結束後要處理', () => {
+    const banner = () =>
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        '[data-testid="class-settle-banner"] button',
+      );
+    const row = (classId: string, over: object = {}) => ({
+      classId,
+      needsDecision: true,
+      meals: [],
+      ...over,
+    });
+    async function rerun() {
+      component['loadSummary']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
+    it('數的是班不是人；只差繳費的不算、有餐要退的算；點了到名單', async () => {
+      classSettlements.list.mockReturnValue(
+        of([
+          row('c1'),
+          row('c1'),
+          row('c2', { needsDecision: false, meals: [{ date: '2026-12-01' }] }),
+          row('c3', { needsDecision: false }),
+        ]),
+      );
+      await rerun();
+      expect(classSettlements.list).toHaveBeenLastCalledWith({ campusId: undefined });
+      expect(banner()?.textContent?.replace(/\s+/g, ' ').trim()).toBe('有 2 個班結束後要處理');
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      banner()!.click();
+      expect(nav).toHaveBeenCalledWith('/admin/payments/class-end');
+    });
+
+    it('沒有要處理的、讀不到：不畫；讀不到之後重讀得到就再出現', async () => {
+      await rerun();
+      expect(banner()).toBeNull();
+      classSettlements.list.mockReturnValue(throwError(() => new Error('x')));
+      await rerun();
+      expect(banner()).toBeNull();
+      classSettlements.list.mockReturnValue(of([row('c1')]));
+      await rerun();
+      expect(banner()).not.toBeNull();
+    });
+  });
+
   describe('手機減法（#3156）', () => {
     const host = () => fixture.nativeElement as HTMLElement;
     const classes = (e: Element) => e.className.split(/\s+/);
@@ -3127,6 +3179,18 @@ describe('PaymentsPage', () => {
             `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，還有帳單沒開（含 2 筆還沒開過帳單的報名）`,
           );
           expect(uninvoicedBanner()).toBeUndefined();
+        });
+
+        // #3665：先畫出來、本月開帳晚到又收掉，手機上（月待辦不顯示）就是閃一下不見
+        it('全是月繳：本月開帳還沒回來先不畫；回來了、讀不到才決定。有期繳的不用等', () => {
+          component['summary'].set(null);
+          withUninvoiced(['monthly', 'monthly']);
+          expect(uninvoicedBanner()).toBeUndefined();
+          withMonth('fail');
+          expect(uninvoicedBanner()?.textContent).toContain('2');
+          component['summary'].set(null);
+          withUninvoiced(['monthly', 'period']);
+          expect(uninvoicedBanner()?.textContent).toContain('2');
         });
 
         it('未開單超過拿回來的筆數（> 100 筆沒看全）→ 不合併，兩條都留', () => {

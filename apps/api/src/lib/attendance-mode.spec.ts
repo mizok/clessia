@@ -149,8 +149,20 @@ describe('刷卡時間段（#3492、#3493）', () => {
     expect(got).toEqual(want);
   });
 
+  it('有一段認不得就丟錯，不會悄悄少一段', () => {
+    const good = '("2026-03-01 00:00:00+08","2026-04-01 00:00:00+08"]';
+    expect(parseCardPeriods(`{${good}}`)).toHaveLength(1);
+    expect(parseCardPeriods('{}')).toEqual([]);
+    for (const bad of ['["2026-05-01 00:00:00+08",)', '(,"2026-05-01 00:00:00+08"]', '(,)']) {
+      expect(() => parseCardPeriods(`{${good},${bad}}`), bad).toThrow('看不懂的刷卡時間段');
+      expect(() => parseCardPeriods(`{${bad}}`), bad).toThrow('看不懂的刷卡時間段');
+    }
+    expect(() => parseCardPeriods('')).toThrow('看不懂的刷卡時間段');
+  });
+
   it('沒寫下課時間當作當天 24:00', () => {
-    const m = modes('{("2026-03-01 23:30:00+08",)}');
+    // 切換可以在任何一刻，23:59 之後也算得對
+    const m = modes('{("2026-03-01 23:59:30+08",)}');
     expect(m.ofSession('c', on('2026-03-01', null))).toBe('daily_checkin');
     expect(m.ofSession('c', on('2026-02-28', null))).toBe('per_session');
   });
