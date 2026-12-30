@@ -217,6 +217,8 @@ export class RefundDialogComponent {
     const o = this.options();
     const choice = this.choice();
     if (!o || !choice || choice === 'withdraw') return null;
+    // 一張好幾班要先選班，不然伺服器只會回「請先選退哪一班」（#3540：沒選班就出紅字、主鈕寫減帳單）
+    if (o.enrollments.length > 1 && !this.enrollmentId()) return null;
     const enrollmentId = this.enrollmentId() ?? undefined;
     const amount = this.amount();
     switch (choice) {
@@ -246,6 +248,13 @@ export class RefundDialogComponent {
         };
       }
     }
+  });
+
+  /** 主鈕照會做的事寫；試算還沒回來時先照有沒有繳過錢猜（沒繳過不可能退錢），不要一律寫減帳單（#3540） */
+  protected readonly submitLabel = computed(() => {
+    const p = this.plan();
+    const refund = p ? p.refund > 0 : (this.options()?.netPaid ?? 0) > 0;
+    return refund ? '退費' : '減帳單';
   });
 
   /** 少收、退教材餐費、收錯了要寫原因；退多繳的不問（同 API NOTE_REQUIRED） */

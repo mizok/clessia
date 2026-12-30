@@ -69,7 +69,15 @@ const AcademyExamListItemSchema = z
     subjectName: z.string().nullable(),
     classCount: z.number().int(),
     /** 參加班級（班名排序）；`classCount` 就是它的長度（#1314 G1）。`courseId` 給列上連班級頁（G1b） */
-    classes: z.array(z.object({ id: DbUuidSchema, name: z.string(), courseId: DbUuidSchema })),
+    classes: z.array(
+      z.object({
+        id: DbUuidSchema,
+        name: z.string(),
+        courseId: DbUuidSchema,
+        /** 老師對這班的這場考試，同詳情的 `myAccess`（管理員不帶）：列表也要寫得出「只能看」（#3545） */
+        myAccess: z.enum(['edit', 'read', 'none']).optional(),
+      }),
+    ),
     scoreCount: z.number().int(),
     // 應登錄人數（分母）= **考試日在籍 ∪ 已登錄**。定義與理由見
     // `lib/academy-exam-roster.ts`（issue #424 使用者裁定）。
@@ -470,6 +478,26 @@ async function examInScope(
   return classIds.some((classId) => canReadOn(scope.tenure, classId, examDate));
 }
 
+/**
+ * 能不能動考試本體（改內容、標記完成、重開、刪除）。管理員不限；老師要**自己建的**（A3：別人建的只能登成績 ——
+ * 一場可以跨班，刪除會 CASCADE 掉其他班的成績，而老師看不到那些班），**而且現在還教其中一班**（跟登成績同一個
+ * 判準；前任、班結束 30 天後只能看，#3543）。回 null＝可以
+ */
+async function examManageDenied(
+  supabase: AppEnv['Variables']['supabase'],
+  exam: { id: string; created_by: string | null },
+  scope: ExamScope,
+  user: { roles: readonly string[]; userId: string },
+): Promise<{ error: string; code: string } | null> {
+  if (!canManageAcademyExam({ ...user, createdBy: exam.created_by })) {
+    return { error: '只能修改自己建立的考試', code: 'NOT_EXAM_OWNER' };
+  }
+  if (!(await examInScope(supabase, exam.id, scope, 'write'))) {
+    return { error: '這場考試的班你已經沒有在教，只能看', code: 'EXAM_OUT_OF_SCOPE' };
+  }
+  return null;
+}
+
 const ACCESS = { current: 'edit', past: 'read', none: 'none' } as const;
 const accessOf = (t: TenureOnDate) => ACCESS[t];
 
@@ -816,7 +844,14 @@ app.openapi(listRoute, async (c) => {
     const classes = (row.academy_exam_classes ?? [])
       .map((link) => {
         const cls = pickRelationFirst(link.classes);
-        return { id: link.class_id, name: cls?.name ?? '', courseId: cls?.course_id ?? '' };
+        return {
+          id: link.class_id,
+          name: cls?.name ?? '',
+          courseId: cls?.course_id ?? '',
+          ...(teacher && {
+            myAccess: accessOf(tenureOn(teacher.tenure, link.class_id, row.exam_date)),
+          }),
+        };
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
     const scoreCount = row.academy_scores?.[0]?.count ?? 0;
@@ -1436,17 +1471,11 @@ app.openapi(updateRouteDef, async (c) => {
     return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
   }
 
-  // A3：老師只能動**自己建的**考試。別人建的只能登錄成績 ——
-  // 一場考試可以跨班，刪除會 CASCADE 掉其他班的成績，而老師看不到那些班
-  if (
-    !canManageAcademyExam({
-      roles: c.get('roles') ?? [],
-      userId,
-      createdBy: existing.created_by,
-    })
-  ) {
-    return c.json({ error: '只能修改自己建立的考試', code: 'NOT_EXAM_OWNER' }, 403);
-  }
+  const denied = await examManageDenied(supabase, existing, scope, {
+    roles: c.get('roles') ?? [],
+    userId,
+  });
+  if (denied) return c.json(denied, 403);
 
   if (body.classIds) {
     // 老師可以加自己任課的班，但**不能移除自己沒任課的班** ——
@@ -1629,16 +1658,19 @@ app.openapi(deleteRouteDef, async (c) => {
     return c.json({ error: '找不到考試事件', code: 'NOT_FOUND' }, 404);
   }
 
-  // A3：只能動自己建的考試（管理員不受限）
-  if (
-    !canManageAcademyExam({
-      roles: c.get('roles') ?? [],
-      userId,
-      createdBy: existing.created_by,
-    })
-  ) {
-    return c.json({ error: '只能修改自己建立的考試', code: 'NOT_EXAM_OWNER' }, 403);
+  const scope = await loadExamScope(supabase, {
+    orgId,
+    userId,
+    roles: c.get('roles') ?? [],
+  });
+  if ('forbidden' in scope) {
+    return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
   }
+  const denied = await examManageDenied(supabase, existing, scope, {
+    roles: c.get('roles') ?? [],
+    userId,
+  });
+  if (denied) return c.json(denied, 403);
 
   const { count: scoreCount, error: scoreCountError } = await supabase
     .from('academy_scores')
@@ -2041,16 +2073,19 @@ app.openapi(closeRoute, async (c) => {
     return c.json({ error: '找不到考試事件', code: 'NOT_FOUND' }, 404);
   }
 
-  // A3：只能動自己建的考試（管理員不受限）
-  if (
-    !canManageAcademyExam({
-      roles: c.get('roles') ?? [],
-      userId,
-      createdBy: existing.created_by,
-    })
-  ) {
-    return c.json({ error: '只能修改自己建立的考試', code: 'NOT_EXAM_OWNER' }, 403);
+  const scope = await loadExamScope(supabase, {
+    orgId,
+    userId,
+    roles: c.get('roles') ?? [],
+  });
+  if ('forbidden' in scope) {
+    return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
   }
+  const denied = await examManageDenied(supabase, existing, scope, {
+    roles: c.get('roles') ?? [],
+    userId,
+  });
+  if (denied) return c.json(denied, 403);
 
   if (existing.status !== 'active') {
     return c.json({ error: '僅 active 可結束', code: 'INVALID_STATUS' }, 400);
@@ -2134,16 +2169,19 @@ app.openapi(reopenRoute, async (c) => {
     return c.json({ error: '找不到考試事件', code: 'NOT_FOUND' }, 404);
   }
 
-  // A3：只能動自己建的考試（管理員不受限）
-  if (
-    !canManageAcademyExam({
-      roles: c.get('roles') ?? [],
-      userId,
-      createdBy: existing.created_by,
-    })
-  ) {
-    return c.json({ error: '只能修改自己建立的考試', code: 'NOT_EXAM_OWNER' }, 403);
+  const scope = await loadExamScope(supabase, {
+    orgId,
+    userId,
+    roles: c.get('roles') ?? [],
+  });
+  if ('forbidden' in scope) {
+    return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
   }
+  const denied = await examManageDenied(supabase, existing, scope, {
+    roles: c.get('roles') ?? [],
+    userId,
+  });
+  if (denied) return c.json(denied, 403);
 
   if (existing.status !== 'closed') {
     return c.json({ error: '僅 closed 可重新開啟', code: 'INVALID_STATUS' }, 400);

@@ -30,12 +30,12 @@
             <span
               class="shrink-0 rounded-full bg-zinc-100 px-1.5 py-px text-xs font-medium whitespace-nowrap text-zinc-700"
               data-testid="substitute-option-tag"
-              >{{ item.busyLabel ?? '本週 ' + item.weeklySessionCount + ' 堂' }}</span
+              >{{ item.lockedLabel ?? '本週 ' + item.weeklySessionCount + ' 堂' }}</span
             >
           </div>
         </ng-template>
       </p-select>
-      @if (!loadingTeachers() && teacherOptions().length === 0) {
+      @if (!loadingTeachers() && eligible().length === 0) {
         <p class="m-0 mt-2 text-sm text-zinc-500">目前沒有符合該課堂分校與科目的代課老師。</p>
       } @else if (!loadingTeachers() && allBusy()) {
         <p class="m-0 mt-2 text-sm text-zinc-500" data-testid="substitute-all-busy">

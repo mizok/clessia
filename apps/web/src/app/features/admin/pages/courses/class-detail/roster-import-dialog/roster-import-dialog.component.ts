@@ -24,6 +24,7 @@ import {
   type ScheduleConflictWarning,
 } from '@core/enrollments.service';
 import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
+import { batchInvoicedText } from '../../../enrollments/fee-template-options.util';
 import { SchoolsService } from '@core/schools.service';
 import { AppVersionService } from '@core/app-version.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -121,6 +122,7 @@ export class RosterImportDialogComponent {
   protected readonly effectiveFromText = computed(() => format(this.effectiveFrom(), 'yyyy-MM-dd'));
   /** 一律開單（擁有者 12-07 ②）：整批一個方案；填齊才有值 */
   protected readonly plan = signal<BatchPlan | null>(null);
+  protected readonly invoicedText = batchInvoicedText;
   protected readonly invoicedTotal = signal(0);
   protected readonly conflicts = signal<ScheduleConflictWarning[]>([]);
   protected readonly enrolledCount = signal(0);
@@ -423,6 +425,7 @@ export class RosterImportDialogComponent {
       code === 'NO_BILLING_PERIOD' ||
       code === 'NO_LESSONS_LEFT' ||
       code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
+      code === 'FINANCE_REQUIRED' ||
       code === 'INVALID_FEE_TEMPLATE'
     ) {
       this.submitError.set(String(body['error']));

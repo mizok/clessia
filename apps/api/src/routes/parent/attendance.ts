@@ -377,7 +377,11 @@ app.openapi(
         .gte('checkin_date', dateFrom)
         .lte('checkin_date', dateTo)
         .order('checkin_date', { ascending: false }),
-      childDb.from('enrollments', 'student_id').pluck('class_id', 'class_id', childId),
+      childDb
+        .from('enrollments', 'student_id')
+        .select('class_id')
+        .eq('student_id', childId)
+        .neq('status', 'void'),
       // 試聽的班也算：只來試聽的孩子，那間分校要不要刷卡一樣要知道（#3230）
       childDb
         .from('trial_requests', 'student_id')
@@ -388,7 +392,9 @@ app.openapi(
     if (checkins.error || enrollments.error || trials.error) return fail();
     const classIds = [
       ...new Set([
-        ...enrollments.ids,
+        ...((enrollments.data ?? []) as unknown as Array<{ class_id: string }>).map(
+          (r) => r.class_id,
+        ),
         ...((trials.data ?? []) as unknown as Array<{ class_id: string | null }>).flatMap((r) =>
           r.class_id ? [r.class_id] : [],
         ),

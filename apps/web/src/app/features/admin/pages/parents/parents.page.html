@@ -61,7 +61,7 @@
       <button
         filterBarSearch
         type="button"
-        class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+        class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-700 hover:before:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
         aria-label="更多動作"
         data-testid="parents-page-menu-mobile"
         (click)="pageMenu.toggle($event)"
@@ -278,7 +278,7 @@
                     <!-- 手機列上撥號（#3155 盤點表：找家長電話是離開櫃台時要做的事；同學生列，只撥號不記已聯絡） -->
                     @if (parent.phone; as phone) {
                       <a
-                        class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900 wide:hidden"
+                        class="hover-pad flex size-11 flex-none items-center justify-center text-zinc-700 no-underline hover:before:bg-zinc-100 hover:text-zinc-900 wide:hidden"
                         data-testid="parent-call"
                         [href]="'tel:' + phone"
                         [attr.aria-label]="'打給 ' + parent.name + ' ' + phone"
