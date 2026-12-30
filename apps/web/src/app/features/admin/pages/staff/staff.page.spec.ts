@@ -376,6 +376,39 @@ describe('StaffPage', () => {
       ).toContain('未指派分校');
     });
 
+    // #3651 手機（jsdom 量不到排版，守的是手機那幾個 class）：沒科目不寫「—」、狀態跟電話隔 8px、
+    // 「權限 N 項」與電話、分校連結的 44px 點擊範圍不撐高那一行
+    it('手機排版：沒科目只在電腦版寫「—」；狀態與電話隔開；點擊範圍不撐高行距（#3651）', () => {
+      show(
+        [
+          person('沒科目', { roles: ['admin'], phone: '0912-000-111', campusIds: ['campus-1'] }),
+          person('教數學', { subjectNames: ['數學'] }),
+        ],
+        { admin: 1, teacher: 1 },
+      );
+      const row = (id: string) =>
+        (fixture.nativeElement as HTMLElement).querySelector(`[data-staff="${id}"]`)!;
+      const dash = row('沒科目').querySelector('[data-testid="staff-no-subject"]')!;
+      expect(dash.textContent?.trim()).toBe('—');
+      expect(dash.classList).toContain('hidden');
+      expect(dash.classList).toContain('wide:inline');
+      expect(row('教數學').querySelector('[data-testid="staff-no-subject"]')).toBeNull();
+      expect(row('教數學').textContent).toContain('數學');
+
+      const phone = row('沒科目').querySelector('[data-testid="staff-phone"]')!;
+      expect(phone.textContent?.trim()).toBe('0912-000-111');
+      expect(phone.parentElement!.classList).toContain('max-wide:gap-x-2');
+      for (const el of [
+        phone,
+        row('沒科目').querySelector('[data-testid^="permission-count-"]')!,
+        row('沒科目').querySelector('a[href*="settings/campuses"], a[ng-reflect-router-link]') ??
+          row('沒科目').querySelector('small a')!,
+      ]) {
+        expect(el.classList).toContain('min-h-11');
+        expect(el.classList).toContain('max-wide:-my-[11px]');
+      }
+    });
+
     // #1100 #38：同家長列表 —— 只標啟用中、還沒登入過的人；機台不標
     it('「還沒登入過」只標啟用中的人，停用的、機台、登入過的不標', () => {
       (
