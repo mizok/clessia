@@ -95,7 +95,8 @@ export class CancelledUnmadePage {
     this.reviseList().filter(
       (r) =>
         this.revisePicked().has(r.person.enrollmentId) &&
-        !this.reviseResults().has(r.person.enrollmentId),
+        // 撤回了的不再送；沒撤回的可以再勾、再送一次
+        this.reviseResults().get(r.person.enrollmentId) !== null,
     ),
   );
   protected readonly reviseText = computed(() => reviseSummary(this.reviseChosen()));

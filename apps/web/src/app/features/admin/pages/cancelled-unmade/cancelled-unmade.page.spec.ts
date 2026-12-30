@@ -429,6 +429,10 @@ describe('CancelledUnmadePage（#3472）', () => {
       expect(t.q('[data-testid="revise-done"]')!.textContent).toContain('撤回了');
       expect(t.q('[data-testid="revise-failed"]')!.textContent).toContain('沒撤回');
       expect(t.q('[data-testid="revise-summary"]')!.textContent).toContain('有人沒撤回');
+      // 撤回了的拿掉勾選框；沒撤回的還在、可以再送
+      expect(t.q('#revise-e7')).toBeNull();
+      expect(t.q('#revise-e9')).not.toBeNull();
+      expect(t.q('[data-testid="revise-submit"]')!.textContent!.trim()).toBe('撤回 1 位');
     });
 
     it('整堂都不能改：鈕旁寫原因，沒有撤回鈕', () => {

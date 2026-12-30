@@ -303,7 +303,7 @@
             @let id = r.person.enrollmentId;
             @let done = reviseResults().get(id);
             <li class="flex gap-3 border-t border-solid border-zinc-200 py-3">
-              @if (!r.lock && done === undefined) {
+              @if (!r.lock && done !== null) {
                 <input
                   class="mt-1 size-5 shrink-0 cursor-pointer accent-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
                   type="checkbox"
