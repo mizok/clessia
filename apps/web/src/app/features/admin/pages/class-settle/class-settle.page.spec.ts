@@ -14,6 +14,7 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SystemClockService } from '@core/system-clock.service';
 
+import { ArrivalsReminderDialogComponent } from '../payments/unpaid-arrivals/arrivals-reminder-dialog.component';
 import { ClassSettlePage } from './class-settle.page';
 import { ClassSettleDialogComponent } from './settle-dialog.component';
 
@@ -202,17 +203,20 @@ describe('班結束後要處理（#3404）', () => {
 
 describe('決定視窗（#3404）', () => {
   const close = vi.fn();
+  const open = vi.fn();
   let http: HttpTestingController;
   const form = { ...row(), settledAt: null, invoices: [{ ...row().invoices[0]!, previous: null }] };
 
   beforeEach(() => {
     close.mockReset();
+    open.mockReset();
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: DynamicDialogRef, useValue: { close } },
+        { provide: DialogService, useValue: { open } },
         { provide: DynamicDialogConfig, useValue: { data: { enrollmentId: 'e1' } } },
       ],
     });
@@ -257,8 +261,38 @@ describe('決定視窗（#3404）', () => {
       unbilled: [],
       note: '提早結束',
     });
-    req.flush({ ok: true });
+    req.flush({ ok: true, arrivalsToMark: [] });
     expect(close).toHaveBeenCalledWith(expect.stringContaining('王小明・數學班'));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('存好讓別班轉正式、繳費前有刷卡：列出要補「有來」的堂；讀不到也要說（#3490）', async () => {
+    const other = {
+      enrollmentId: 'e2',
+      classId: 'c2',
+      studentName: '王小明',
+      className: '英文班',
+      toConfirm: [{ sessionId: 'x1', date: '2026-01-12', startTime: '18:00' }],
+      present: [],
+      absent: [],
+      unmarked: [],
+    };
+    for (const [arrivalsToMark, rows] of [
+      [[other], [other]],
+      [null, null],
+    ] as const) {
+      const { type, pick, save } = show();
+      pick('full');
+      await type('#settle-note', '照收');
+      save().click();
+      http.expectOne((r) => r.method === 'POST').flush({ ok: true, arrivalsToMark });
+      expect(open).toHaveBeenLastCalledWith(
+        ArrivalsReminderDialogComponent,
+        expect.objectContaining({ data: { rows } }),
+      );
+    }
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(2);
   });
 
   it('同一張還有餐沒退：先寫退餐費，不擋', () => {

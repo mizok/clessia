@@ -3,6 +3,8 @@ import { inject, Injectable } from '@angular/core';
 import { environment } from '@env/environment';
 import { catchError, map, of, type Observable } from 'rxjs';
 
+import type { UnpaidArrivals } from './invoices.service';
+
 /** 班結束後要處理（#3404，R49）：名單、單人表單、決定、取消報名。只有財務管理進得來 */
 export interface ClassSettleInvoice {
   readonly id: string;
@@ -138,8 +140,15 @@ export class ClassSettlementsService {
     );
   }
 
-  decide(enrollmentId: string, body: ClassSettleInput): Observable<unknown> {
-    return this.http.post(`${this.endpoint}/${enrollmentId}`, body);
+  /** `arrivalsToMark`：同一張帳單付清讓別班轉正式，繳費前有刷卡、要行政自己點「有來」的堂；null＝讀不到（#3490） */
+  decide(
+    enrollmentId: string,
+    body: ClassSettleInput,
+  ): Observable<{ readonly arrivalsToMark: UnpaidArrivals[] | null }> {
+    return this.http.post<{ readonly arrivalsToMark: UnpaidArrivals[] | null }>(
+      `${this.endpoint}/${enrollmentId}`,
+      body,
+    );
   }
 
   cancel(enrollmentId: string, body: { cancelTodayMeal?: boolean }): Observable<unknown> {
