@@ -815,8 +815,8 @@ run('停課沒補課（#3472）', () => {
       details: Record<string, unknown>;
     }>(
       `select resource_id, user_id, details from audit_logs
-        where org_id = $1 and action = 'cancelled_unmade_keep_undo'`,
-      [ctx.orgId],
+        where org_id = $1 and resource_id = $2 and action = 'cancelled_unmade_keep_undo'`,
+      [ctx.orgId, a.enrollment],
     );
     expect(audits).toEqual([
       {
@@ -1352,7 +1352,7 @@ run('停課沒補課（#3472）', () => {
         {
           method: 'DELETE',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enrollmentId: b.enrollment, sessionIds: [s[5]] }),
+          body: JSON.stringify({ enrollmentId: b.enrollment, sessionIds: [s[5]], note: '選錯了' }),
         },
         env,
       );
