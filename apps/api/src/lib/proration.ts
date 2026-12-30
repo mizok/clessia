@@ -90,6 +90,8 @@ export function prorateByDays(
   active: ActiveRange,
   /** 班的起訖。分母＝這期裡班本來有上的天數，不是整個月（#3501）；null＝不看班 */
   cls: ClassDays | null = null,
+  /** 他試聽的那幾天：試聽費已經收了，不算進讀的天數，總天數不變（#3489） */
+  trialDays: readonly string[] = [],
 ): { amount: number; note: string | null } {
   const first = latest(period.start, cls?.start);
   const last = earliest(period.end, cls?.originalEnd);
@@ -105,7 +107,12 @@ export function prorateByDays(
     return { amount: 0, note: null };
   }
 
-  const activeDays = days(from, to) - daysWithin(closed, from, to);
+  // 停的那段已經扣過，同一天兩堂試聽也只扣一次
+  const trials = [...new Set(trialDays)]
+    .map((day) => ({ start: day, end: day }))
+    .filter((t) => daysWithin(closed, t.start, t.end) === 0);
+  const activeDays = days(from, to) - daysWithin([...closed, ...trials], from, to);
+  if (activeDays <= 0) return { amount: 0, note: null };
   if (activeDays >= totalDays) {
     return { amount: fullAmount, note: null };
   }
@@ -135,7 +142,7 @@ export type ProrationBasis = 'days' | 'sessions';
  * 同一位學生不會在兩個地方算出兩種金額。
  *
  * `sessions`：這期的堂的分母、分子（`lib/period-sessions.ts` 的 `sessionCounts`：停課留在分母、
- * 歸期看原本那天、補課跟停掉那堂算一堂，#3480）。按天時不用給。
+ * 歸期看原本那天、補課跟停掉那堂算一堂，#3480）。按天時只用它的 `trialDays`。
  */
 export function prorate(
   basis: ProrationBasis,
@@ -147,11 +154,11 @@ export function prorate(
   cls: ClassDays | null,
 ): { amount: number; note: string | null } {
   if (notOpenYet(cls, period)) return { amount: 0, note: null };
-  if (basis === 'days') return prorateByDays(fullAmount, period, active, cls);
+  if (basis === 'days') return prorateByDays(fullAmount, period, active, cls, sessions?.trialDays);
 
   if (!sessions || sessions.total === 0) {
     // 課表還沒排出來：退回按天，不擋開單
-    const byDays = prorateByDays(fullAmount, period, active, cls);
+    const byDays = prorateByDays(fullAmount, period, active, cls, sessions?.trialDays);
     if (!byDays.note) return byDays;
     return {
       ...byDays,

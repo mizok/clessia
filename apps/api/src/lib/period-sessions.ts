@@ -35,6 +35,13 @@ export interface PeriodSession {
   readonly attendeeIds: readonly string[] | null;
   /** 原本那堂是收班取消的（不管後來有沒有補）。`state` 是全班的；沒排進補課的人要看這個 */
   readonly classEndCancelled: boolean;
+  /** 誰以試聽身分上這堂（或它的補課那堂）：試聽費已經收了，那堂不算進他的學費（#3489）。`at`＝什麼時候排的 */
+  readonly trials: readonly OwnTrial[];
+}
+
+interface OwnTrial {
+  readonly studentId: string;
+  readonly at: string;
 }
 
 /**
@@ -57,6 +64,7 @@ interface Row {
   makeup_date: string | null;
   makeup_start: string | null;
   makeup_attendees: string[] | null;
+  trials: OwnTrial[] | null;
 }
 
 /**
@@ -72,6 +80,11 @@ export const CLASS_END_RUN_ID_SQL = `case when s.status = 'cancelled' then coale
     join public.class_end_runs r on r.org_id = latest.org_id and r.class_id = s.class_id
                                 and r.batch_id = latest.batch_id
    limit 1)) end`;
+
+/** 排定或上完的試聽（SQL，`ts`＝trial_sessions，`$1` 機構）；同堂數制 `NOT_OWN_TRIAL_SQL`（R35） */
+const TRIALS_FROM_SQL = `public.trial_sessions ts
+  join public.trial_requests tr on tr.id = ts.trial_request_id
+   and tr.org_id = $1::uuid and tr.status in ('scheduled', 'completed')`;
 
 /** 一班一期一份（多班一次撈，回 classId → 那班的堂，依原本日期排） */
 export async function periodSessions(
@@ -100,7 +113,9 @@ export async function periodSessions(
             (${CLASS_END_RUN_ID_SQL}) is not null as class_end_cancelled,
             m.id as makeup_id, m.session_date::text as makeup_date,
             to_char(m.start_time, 'HH24:MI') as makeup_start,
-            m.attendee_ids as makeup_attendees
+            m.attendee_ids as makeup_attendees,
+            (select json_agg(json_build_object('studentId', tr.student_id, 'at', ts.created_at))
+               from ${TRIALS_FROM_SQL} where ts.session_id in (s.id, m.id)) as trials
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
        left join public.sessions m
@@ -143,6 +158,34 @@ export interface BillableSessions {
   readonly rows: readonly CountedSession[];
   /** 排過一段，但後面 7 天以上沒有固定課表：數不出來，整班這期照天數 */
   readonly openEnded: boolean;
+  /** 這期有試聽的那幾天（按天折算用） */
+  readonly trialDays: readonly TrialDay[];
+}
+
+export interface TrialDay extends OwnTrial {
+  readonly date: string;
+}
+
+/** 哪幾天有人試聽（按天折算用）。直接看那堂上課的日子，不經過「這期的堂」：加開的堂也能排試聽。停課的沒上，不算 */
+export async function trialDaysOf(
+  db: Queryable,
+  { orgId, classIds, period }: Parameters<typeof periodSessions>[1],
+): Promise<Map<string, TrialDay[]>> {
+  const out = new Map<string, TrialDay[]>();
+  if (classIds.length === 0) return out;
+  const { rows } = await db.query(
+    `select s.class_id, tr.student_id as "studentId", s.session_date::text as date, ts.created_at as at
+       from ${TRIALS_FROM_SQL}
+       join public.sessions s on s.id = ts.session_id and s.org_id = tr.org_id
+      where s.class_id = any($2::uuid[]) and s.status <> 'cancelled'
+        and s.session_date between $3::date and $4::date`,
+    [orgId, [...classIds], period.start, period.end],
+  );
+  for (const r of rows as Array<{ class_id: string; studentId: string; date: string; at: Date }>) {
+    const day = { studentId: r.studentId, date: r.date, at: new Date(r.at).toISOString() };
+    out.set(r.class_id, [...(out.get(r.class_id) ?? []), day]);
+  }
+  return out;
 }
 
 /**
@@ -158,8 +201,16 @@ export async function billableSessions(
   input: Parameters<typeof periodSessions>[1],
 ): Promise<Map<string, BillableSessions>> {
   const generated = await periodSessions(db, input);
+  const trials = await trialDaysOf(db, input);
   const out = new Map<string, BillableSessions>(
-    [...generated].map(([classId, rows]) => [classId, { rows, openEnded: false }]),
+    [...new Set([...generated.keys(), ...trials.keys()])].map((classId) => [
+      classId,
+      {
+        rows: generated.get(classId) ?? [],
+        openEnded: false,
+        trialDays: trials.get(classId) ?? [],
+      },
+    ]),
   );
   if (input.classIds.length === 0) return out;
   const { rows } = await db.query(
@@ -190,10 +241,11 @@ export async function billableSessions(
           },
     );
     const before = generated.get(classId) ?? [];
+    const trialDays = trials.get(classId) ?? [];
     const covered = coveredThrough(schedules, from, to) ?? addDaysToDateString(from, -1);
     if (addDaysToDateString(covered, OPEN_ENDED_DAYS) <= to) {
       // 一堂都沒排過的班維持沒有堂數（照天數、寫「還沒排課」）
-      out.set(classId, { rows: before, openEnded: before.length > 0 });
+      out.set(classId, { rows: before, openEnded: before.length > 0, trialDays });
       continue;
     }
     const { preview } = buildSessionGenerationPlan({
@@ -216,8 +268,9 @@ export async function billableSessions(
       takenSessionId: null,
       attendeeIds: null,
       classEndCancelled: false,
+      trials: [],
     }));
-    out.set(classId, { rows: [...before, ...planned], openEnded: false });
+    out.set(classId, { rows: [...before, ...planned], openEnded: false, trialDays });
   }
   return out;
 }
@@ -283,7 +336,8 @@ function originalDateOf(r: Row): string {
 function toPeriodSession(r: Row, originalDate: string): PeriodSession {
   // 收班取消＝那堂最近一次取消是收班那批（不看日期：調過課的兩邊都會猜錯）
   const classEndCancelled = r.status === 'cancelled' && r.class_end_cancelled;
-  const base = { sessionId: r.id, originalDate, attendeeIds: null, classEndCancelled };
+  const trials = (r.trials ?? []).map((t) => ({ ...t, at: new Date(t.at).toISOString() }));
+  const base = { sessionId: r.id, originalDate, attendeeIds: null, classEndCancelled, trials };
   if (r.status === 'cancelled') {
     const cancelledAt = r.cancelled_at ? new Date(r.cancelled_at).toISOString() : null;
     if (r.makeup_id) {
@@ -327,7 +381,20 @@ export interface PayableEnrollment {
   /** `enrollments.created_at`（ISO）；還沒建的（試算、續課預估）給現在 */
   readonly createdAt: string;
   readonly classEndDate: string | null;
+  /** 看已經開的帳單才給：開帳那一刻（ISO）。之後才排的試聽，那堂已經收過學費，照算（#3489） */
+  readonly billedAt?: string;
 }
+
+/** 這是他的試聽，不算學費 */
+export const isOwnTrial = (
+  trials: readonly OwnTrial[],
+  who: Pick<PayableEnrollment, 'studentId' | 'billedAt'>,
+): boolean =>
+  trials.some(
+    (t) =>
+      t.studentId === who.studentId &&
+      (who.billedAt === undefined || Date.parse(t.at) <= Date.parse(who.billedAt)),
+  );
 
 export interface PayableOptions {
   /**
@@ -386,6 +453,7 @@ export function payableSessions(
     to === null || date < to || (date === to && !cutOnLastDay(date, time));
 
   const isPayable = (s: CountedSession): boolean => {
+    if (isOwnTrial(s.trials, enrollment)) return false;
     // 歸哪一期看原本那天（periodSessions 已經篩過）；這個人收不收：
     // 照常上、調過課的看實際上課那天（#3245 晚五題第 2 題，插班同一條；反方席＋討論席 12-26）
     if (absent || s.state === 'class_ended') return false;
@@ -449,18 +517,30 @@ export interface BillableCounts {
   readonly unscheduled?: number;
   /** 排過一段、後面沒有固定課表，數不出來 */
   readonly openEnded?: boolean;
+  /** 他試聽的那幾天，按天折算不算進讀的天數（#3489） */
+  readonly trialDays?: readonly string[];
 }
 
 export function billableCounts(
   billable: BillableSessions | undefined,
   ...args: Parameters<typeof payableSessions> extends [unknown, ...infer R] ? R : never
 ): BillableCounts {
+  const trialDays = (billable?.trialDays ?? [])
+    .filter((t) => isOwnTrial([t], args[0]))
+    .map((t) => t.date);
   if (!billable || billable.openEnded) {
-    return { total: 0, payable: 0, unscheduled: 0, openEnded: billable?.openEnded ?? false };
+    return {
+      total: 0,
+      payable: 0,
+      unscheduled: 0,
+      openEnded: billable?.openEnded ?? false,
+      trialDays,
+    };
   }
   return {
     ...sessionCounts(billable.rows, ...args),
     unscheduled: billable.rows.filter((s) => s.sessionId === null).length,
     openEnded: false,
+    trialDays,
   };
 }
