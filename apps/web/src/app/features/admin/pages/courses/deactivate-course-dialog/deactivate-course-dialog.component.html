@@ -42,7 +42,7 @@
       } @else {
         <section class="flex flex-col gap-2" data-testid="deactivate-keep">
           <p class="m-0 text-base text-zinc-700">
-            不能再開新班，家長也不能自己報名。現有的班照常上課、排課，到各自的結束日為止；還沒有結束日的班要先填。
+            不能再開新班，家長也不能自己報名。現有的班照常上課、排課，到各自的結束日為止；還沒有結束日的班要先填，那天以後的課會取消。
           </p>
           <ul class="m-0 flex list-none flex-col gap-2 p-0">
             @for (c of openClasses(); track c.classId) {
@@ -64,11 +64,12 @@
                     >{{ c.className }}</label
                   >
                   <div class="flex flex-wrap items-center gap-2 text-sm text-zinc-700">
-                    <span>還沒有結束日，上到</span>
+                    <span [id]="'deactivate-end-hint-' + c.classId">{{ endDateHint(c) }}</span>
                     <input
                       type="date"
                       class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] wide:h-10 wide:w-48"
                       [id]="'deactivate-end-' + c.classId"
+                      [attr.aria-describedby]="'deactivate-end-hint-' + c.classId"
                       [min]="today"
                       required
                       [disabled]="saving()"

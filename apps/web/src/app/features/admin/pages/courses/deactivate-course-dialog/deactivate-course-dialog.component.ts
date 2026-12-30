@@ -36,7 +36,7 @@ type Mode = CourseDeactivateChoice['mode'];
 /**
  * 停用課程（#3463，擁有者 12-26）：底下沒有開班中的班就只確認；有的話選那些班怎麼辦——
  * - 班也一起停用（預設）：跟批次停用班級同一份總表
- * - 只是不再開新班：每班列上到哪天，沒有結束日的當場填；填了就寫出會動到什麼
+ * - 班繼續上到結束日：每班列上到哪天，沒有結束日的當場填；填了就寫出會動到什麼
  */
 @Component({
   selector: 'app-deactivate-course-dialog',
@@ -63,7 +63,7 @@ export class DeactivateCourseDialogComponent {
 
   protected readonly modes = [
     { value: 'end_classes', label: '班也一起停用' },
-    { value: 'keep_classes', label: '只是不再開新班' },
+    { value: 'keep_classes', label: '班繼續上到結束日' },
   ] as const;
   protected readonly openClasses = signal(this.data.openClasses);
   protected readonly mode = signal<Mode>(
@@ -125,6 +125,15 @@ export class DeactivateCourseDialogComponent {
     const { classes, endDate } = this.endData;
     return `這 ${classes.length} 個班今天 ${day(endDate)}就結束，也不能再開新班；之後重新啟用課程，班不會跟著恢復。確認後一次處理下面幾件事${willTellParents(this.endData)}。`;
   });
+
+  /** 日期格前面那句：看得出是系統先帶的、還是要他填（#3576） */
+  protected endDateHint(c: CourseDeactivatePreview['openClasses'][number]): string {
+    const date = this.dates().get(c.classId);
+    if (!date) return '還沒有結束日，請選上到哪天';
+    return date === c.suggestedEndDate
+      ? '還沒有結束日，已先帶最後一堂課那天，可以改'
+      : '還沒有結束日，上到';
+  }
 
   /** 填了日期的班會怎樣；會通知家長的條件跟停用班級的視窗同一個 */
   protected impactText(c: CourseDeactivatePreview['classes'][number]): string {
