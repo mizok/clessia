@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 
+import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
 import {
   recordPaymentInTx,
@@ -7,6 +8,7 @@ import {
   type ChangedRow,
   type ConfirmedReport,
 } from './record-payment';
+import { settleArrivalsInTx, type ArrivalsInput, type TickedArrival } from './unpaid-arrivals';
 
 /**
  * 同一位學生的幾張帳單一次收（#2651 N-9）：家長在櫃台一次繳清好幾期，行政記一次。
@@ -29,6 +31,8 @@ export interface BatchPaymentInput {
   readonly paidAt: string;
   readonly note: string | null;
   readonly today: string;
+  /** 繳費前刷卡那幾堂，行政看到的與勾的（#3490）；沒帶＝不補 */
+  readonly arrivals?: ArrivalsInput;
 }
 
 export interface Allocation {
@@ -50,6 +54,7 @@ export type BatchPaymentOutcome =
   | {
       readonly status: 'done';
       readonly allocations: readonly Allocation[];
+      readonly ticked: readonly TickedArrival[];
     };
 
 export interface OpenInvoice {
@@ -83,6 +88,29 @@ export function allocateOldestFirst(
   return out;
 }
 
+/** 這幾張各還欠多少；收款（鎖內）與收款前的預覽共用 */
+export async function openInvoices(
+  db: Queryable,
+  orgId: string,
+  ids: readonly string[],
+): Promise<OpenInvoice[]> {
+  const { rows } = await db.query(
+    `SELECT i.id, i.due_date::text AS due_date,
+            COALESCE((SELECT sum(amount) FROM invoice_items WHERE invoice_id = i.id), 0) AS total,
+            COALESCE((SELECT sum(CASE WHEN kind = 'refund' THEN -amount ELSE amount END)
+                        FROM payment_records WHERE invoice_id = i.id AND org_id = $1), 0) AS net
+       FROM invoices i WHERE i.org_id = $1 AND i.id = ANY($2::uuid[])`,
+    [orgId, ids],
+  );
+  return (rows as { id: string; due_date: string | null; total: string; net: string }[]).map(
+    (r) => ({
+      id: r.id,
+      dueDate: r.due_date,
+      outstanding: Math.max(0, Number(r.total) - Number(r.net)),
+    }),
+  );
+}
+
 export async function recordPaymentsBatch(
   pool: Pool,
   input: BatchPaymentInput,
@@ -93,9 +121,8 @@ export async function recordPaymentsBatch(
       id: string;
       student_id: string;
       voided_at: string | null;
-      due_date: string | null;
     }>(
-      `SELECT id, student_id, voided_at, due_date::text AS due_date
+      `SELECT id, student_id, voided_at
          FROM invoices WHERE org_id = $1 AND id = ANY($2::uuid[])
         ORDER BY id FOR UPDATE`,
       [input.orgId, ids],
@@ -105,20 +132,7 @@ export async function recordPaymentsBatch(
     if (new Set(locked.rows.map((r) => r.student_id)).size > 1) return { status: 'mixed-students' };
 
     // 鎖住之後才數 —— 同一張同時被單張收款時，這裡會等它 COMMIT 再讀到新的已收
-    const sums = await db.query<{ id: string; total: string; net: string }>(
-      `SELECT i.id,
-              COALESCE((SELECT sum(amount) FROM invoice_items WHERE invoice_id = i.id), 0) AS total,
-              COALESCE((SELECT sum(CASE WHEN kind = 'refund' THEN -amount ELSE amount END)
-                          FROM payment_records WHERE invoice_id = i.id AND org_id = $1), 0) AS net
-         FROM invoices i WHERE i.org_id = $1 AND i.id = ANY($2::uuid[])`,
-      [input.orgId, ids],
-    );
-    const byId = new Map(sums.rows.map((r) => [r.id, Number(r.total) - Number(r.net)]));
-    const open: OpenInvoice[] = locked.rows.map((r) => ({
-      id: r.id,
-      dueDate: r.due_date,
-      outstanding: Math.max(0, byId.get(r.id) ?? 0),
-    }));
+    const open = await openInvoices(db, input.orgId, ids);
     const outstanding = open.reduce((sum, inv) => sum + inv.outstanding, 0);
     if (input.amount > outstanding) return { status: 'exceeds-outstanding', outstanding };
 
@@ -147,6 +161,13 @@ export async function recordPaymentsBatch(
         confirmedReport: r.confirmedReport,
       });
     }
-    return { status: 'done', allocations };
+    const ticked = input.arrivals
+      ? await settleArrivalsInTx(db, {
+          ...input,
+          enrollmentIds: allocations.flatMap((a) => a.activated.map((e) => e.id)),
+          seen: input.arrivals,
+        })
+      : [];
+    return { status: 'done', allocations, ticked };
   });
 }

@@ -21,6 +21,12 @@ import {
   type RemovalRefusal,
   type RemoveResult,
 } from './remove-enrollment';
+import {
+  ArrivalsStale,
+  settleArrivalsInTx,
+  type ArrivalsInput,
+  type TickedArrival,
+} from './unpaid-arrivals';
 
 /** 這張作廢後就沒有帳單可以收錢的待繳費報名 */
 export interface PendingEnrollment {
@@ -143,6 +149,8 @@ export type VoidChoice =
       readonly kind: 'reopen';
       readonly amounts: Readonly<Record<string, number>>;
       readonly dueDate?: string;
+      /** 重開成 0 元會轉正式：繳費前刷卡那幾堂，行政看到的與勾的（#3490）；沒帶＝不補 */
+      readonly arrivals?: ArrivalsInput;
     }
   /** 他不報了：走移除報名（R18，#3280） */
   | { readonly kind: 'remove'; readonly cancelTodayMeal?: boolean };
@@ -156,6 +164,7 @@ export type VoidOutcome =
   | { readonly status: 'choice-stale' }
   | { readonly status: 'bad-amounts' }
   | { readonly status: 'bad-due-date' }
+  | { readonly status: 'arrivals-stale' }
   | { readonly status: 'removal-blocked'; readonly reason: RemovalRefusal }
   | {
       readonly status: 'done';
@@ -171,6 +180,8 @@ export type VoidOutcome =
         readonly activated: readonly ActivatedRow[];
         readonly completed: readonly ChangedRow[];
       } | null;
+      /** 行政勾了「有來」的那幾堂（#3490） */
+      readonly ticked: readonly TickedArrival[];
     };
 
 /** 移除做到一半被擋：前面寫的要整筆退回 */
@@ -259,6 +270,7 @@ export async function voidInvoice(
           mealRecordsReleased: 0,
           removed,
           reopened: null,
+          ticked: [],
         };
       }
 
@@ -274,11 +286,29 @@ export async function voidInvoice(
             and invoice_item_id in (select id from public.invoice_items where invoice_id = $2)`,
         [orgId, invoiceId],
       );
-      return { status: 'done', mealRecordsReleased: meals.rowCount ?? 0, removed: [], reopened };
+      const ticked =
+        reopened && choice?.kind === 'reopen' && choice.arrivals
+          ? await settleArrivalsInTx(db, {
+              orgId,
+              userId,
+              enrollmentIds: reopened.activated.map((e) => e.id),
+              paidAt: today,
+              today,
+              seen: choice.arrivals,
+            })
+          : [];
+      return {
+        status: 'done',
+        mealRecordsReleased: meals.rowCount ?? 0,
+        removed: [],
+        reopened,
+        ticked,
+      };
     });
   } catch (err) {
     if (err instanceof RemovalBlocked) return { status: 'removal-blocked', reason: err.reason };
     if (err instanceof BadAmounts) return { status: 'bad-amounts' };
+    if (err instanceof ArrivalsStale) return { status: 'arrivals-stale' };
     throw err;
   }
 }

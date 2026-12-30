@@ -263,7 +263,7 @@ run('繳過錢、還沒開始上的人（#3539）', () => {
     const { enrollment } = await enrolled();
     const res = await leave(enrollment, 3000);
     expect([res.status, res.body.error]).toEqual([200, undefined]);
-    expect(res.body.data).toEqual({ lastDay: YESTERDAY, due: 0, refund: 3000 });
+    expect(res.body.data).toEqual({ lastDay: YESTERDAY, due: 0, refund: 3000, arrivalsToMark: [] });
     expect(await stateOf(enrollment)).toEqual({ status: 'withdrawal', effective_to: YESTERDAY });
     const waivers = await q<{ amount: number }>(
       'select amount::int as amount from session_waivers where enrollment_id = $1',
