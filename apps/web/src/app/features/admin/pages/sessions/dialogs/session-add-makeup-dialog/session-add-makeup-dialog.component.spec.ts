@@ -9,8 +9,7 @@ import { type Session, SessionsService } from '@core/sessions.service';
 import { SessionAddMakeupDialogComponent } from './session-add-makeup-dialog.component';
 
 /**
- * #1314 S7：停課那堂「加開一堂補課」。先 POST /sessions 加開，成功再 PATCH makeup 指定補這堂；
- * 兩支不是交易，所以三種結局各一條。
+ * #1314 S7：停課那堂「加開補課」。一支 POST /sessions 把課、連結、名單一次寫完（#3471）。
  */
 describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
   const cancelled = {
@@ -25,10 +24,19 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
     status: 'cancelled',
   } as unknown as Session;
 
-  function setup(over: { create?: unknown; setMakeup?: unknown } = {}) {
+  function setup(over: { create?: unknown; roster?: unknown } = {}) {
     const sessions = {
       create: vi.fn(() => over.create ?? of({ data: { id: 'new-1' } })),
-      setMakeup: vi.fn(() => over.setMakeup ?? of(undefined)),
+      listMakeupAttendees: vi.fn(
+        () =>
+          over.roster ??
+          of({
+            data: [
+              { studentId: 'hua', name: '小華', checked: true },
+              { studentId: 'ming', name: '小明', checked: false },
+            ],
+          }),
+      ),
     };
     const ref = { close: vi.fn() };
     TestBed.configureTestingModule({
@@ -48,6 +56,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
       isSubmitting: () => boolean;
     };
     c.form.patchValue({ date: new Date(2026, 9, 9) });
+    fixture.detectChanges();
     return { fixture, c, sessions, ref };
   }
 
@@ -72,7 +81,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
     expect(el.textContent).toContain('由原老師上（王老師）');
   });
 
-  it('送出：同班加開（原時段、原老師），再把新課指定成補這堂；關窗回 linked: true', async () => {
+  it('送出：同班加開（原時段、原老師）、補這堂、排預設的學生；關窗回日期', async () => {
     const { c, sessions, ref } = setup();
     await c.submit();
     expect(sessions.create).toHaveBeenCalledWith({
@@ -82,9 +91,10 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
       endTime: '19:30',
       teacherId: 'teacher-1',
       reason: '補 10/2 停課',
+      makeupForSessionId: 'cancelled-1',
+      attendeeIds: ['hua'],
     });
-    expect(sessions.setMakeup).toHaveBeenCalledWith('new-1', 'cancelled-1');
-    expect(ref.close).toHaveBeenCalledWith({ date: '2026-10-09', linked: true });
+    expect(ref.close).toHaveBeenCalledWith({ date: '2026-10-09' });
   });
 
   it('不勾原老師：teacherId 送 null（未指派）', async () => {
@@ -94,7 +104,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
     expect(sessions.create).toHaveBeenCalledWith(expect.objectContaining({ teacherId: null }));
   });
 
-  it('加開失敗（撞堂 409）：錯誤留在對話框、不指定補課、不關窗', async () => {
+  it('加開失敗（撞堂 409）：錯誤留在對話框、名單重讀、不關窗', async () => {
     const { c, sessions, ref } = setup({
       create: throwError(
         () =>
@@ -104,17 +114,56 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
           }),
       ),
     });
+    sessions.listMakeupAttendees.mockClear();
     await c.submit();
     expect(c.submitError()).toBe('同班級於此時段已有課堂');
-    expect(sessions.setMakeup).not.toHaveBeenCalled();
+    expect(sessions.listMakeupAttendees).toHaveBeenCalledTimes(1);
     expect(ref.close).not.toHaveBeenCalled();
     expect(c.isSubmitting()).toBe(false);
   });
 
-  it('加開成功但指定補課失敗：不刪課，關窗回 linked: false 讓課表說怎麼補', async () => {
-    const { c, ref } = setup({ setMakeup: throwError(() => new Error('boom')) });
-    await c.submit();
-    expect(ref.close).toHaveBeenCalledWith({ date: '2026-10-09', linked: false });
+  // #3471：行政還不能自己勾，至少要知道排了幾位、幾位會收到不用來
+  describe('排幾位', () => {
+    const line = (f: { nativeElement: unknown }) =>
+      (f.nativeElement as HTMLElement)
+        .querySelector('[data-testid="makeup-roster"]')
+        ?.textContent?.trim();
+    const button = (f: { nativeElement: unknown }) =>
+      (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        '[data-testid="op-submit"]',
+      )!;
+
+    it('照選好的日期時間讀；寫幾位會排、幾位不用來；改時間重讀', () => {
+      const { fixture, c, sessions } = setup();
+      expect(sessions.listMakeupAttendees).toHaveBeenLastCalledWith('cancelled-1', {
+        date: '2026-10-09',
+        startTime: '18:00',
+        endTime: '19:30',
+      });
+      expect(line(fixture)).toBe('這堂補課會排 1 位，另外 1 位不用來。');
+      c.form.patchValue({ end: new Date(2026, 0, 1, 20, 0) });
+      expect(sessions.listMakeupAttendees).toHaveBeenLastCalledWith(
+        'cancelled-1',
+        expect.objectContaining({ endTime: '20:00' }),
+      );
+    });
+
+    it('大家都排：不寫不用來', () => {
+      const all = of({ data: [{ studentId: 'hua', name: '小華', checked: true }] });
+      expect(line(setup({ roster: all }).fixture)).toBe('這堂補課會排 1 位。');
+    });
+
+    it.each([
+      ['讀不到', throwError(() => new Error('x')), '讀不到要排哪些學生，請關閉後重試。'],
+      ['沒有人可以排', of({ data: [] }), '這堂補課沒有學生可以排。'],
+      ['還在讀', new Subject(), undefined],
+    ])('%s：說明原因、不能送出', async (_label, roster, text) => {
+      const { fixture, c, sessions } = setup({ roster });
+      expect(line(fixture)).toBe(text);
+      expect(button(fixture).disabled).toBe(true);
+      await c.submit();
+      expect(sessions.create).not.toHaveBeenCalled();
+    });
   });
 
   it('按一下送出只走 form 的 submit 一次；送出中再送一次表單，create 仍只打一次', async () => {

@@ -241,21 +241,7 @@ describe('batch session history payloads', () => {
   });
 });
 
-/**
- * **補課連結的寫入不是原子的，而順序是設計的一部分。**
- *
- * PostgREST 走 HTTP，`.update()` 與 `.insert()` 是兩次獨立請求 —— 沒有跨語句
- * transaction，而這個 repo 刻意不引入 RPC（plpgsql 函式跑在 service role 底下，
- * 等於把授權邏輯搬到 middleware 之下，違反憲法 c1 的形狀。計畫席 2026-09-06 裁定）。
- *
- * 所以順序是「**先寫 FK、再寫流水、失敗補償**」，而選它的理由只有一個：
- *
- * > **兩個非原子的寫入，順序決定了失敗態能不能被發現。**
- *
- * 反過來（先流水後 FK）的失敗態是「流水有、FK 沒有」——**而那跟「有人設過後來
- * 解除了」這個合法狀態一模一樣**，沒有人分得出來。
- */
-describe('PATCH /api/sessions/:id/makeup —— 非原子寫入的順序與補償', () => {
+describe('PATCH /api/sessions/:id/makeup —— 分校範圍與解除（指定的寫入由契約 makeup-write-3471 守）', () => {
   const SESSION_ID = '00000000-0000-4000-8000-000000000001';
   const TARGET_ID = '00000000-0000-4000-8000-000000000002';
 
@@ -412,46 +398,6 @@ describe('PATCH /api/sessions/:id/makeup —— 非原子寫入的順序與補�
 
     expect(res.status).toBe(403);
     expect(calls).toEqual([]);
-  });
-
-  it('分校在範圍內就照常設定', async () => {
-    const { patch } = createApp({
-      campusScope: ['campus-1'],
-      sessionCampusId: 'campus-1',
-      targetCampusId: 'campus-1',
-    });
-
-    expect((await patch({ makeupForSessionId: TARGET_ID })).status).toBe(200);
-  });
-
-  it('⚠️ 順序是先 FK 再流水 —— 反過來的失敗態跟一個合法狀態長得一樣', async () => {
-    const { patch, calls } = createApp();
-    const res = await patch({ makeupForSessionId: TARGET_ID });
-
-    expect(res.status).toBe(200);
-    const writes = calls.filter((c) => c.table === 'sessions' || c.table === 'schedule_changes');
-    expect(writes[0]).toMatchObject({ table: 'sessions', op: 'update' });
-    expect(writes[1]).toMatchObject({ table: 'schedule_changes', op: 'insert' });
-    expect(queued).toHaveBeenCalledWith(expect.anything(), [
-      { session_id: SESSION_ID, change_type: 'makeup' },
-    ]);
-  });
-
-  it('⚠️ 流水寫失敗 → 把 FK 補償回去，不留「FK 有、流水沒有」', async () => {
-    const { patch, calls } = createApp({ logInsertFails: true });
-    const res = await patch({ makeupForSessionId: TARGET_ID });
-
-    expect(res.status).toBe(500);
-    const updates = calls.filter((c) => c.table === 'sessions' && c.op === 'update');
-    expect(updates).toHaveLength(2);
-    // 補償把它清回 null —— 不是清成別的值
-    expect(updates[1]?.payload).toEqual({ makeup_for_session_id: null });
-  });
-
-  it('補償也失敗 → 仍然回 500，而且不假裝成功', async () => {
-    // 這時才落到那個可查的失敗態（FK 有、流水沒有）。**回 200 會讓它消失在雷達外**
-    const { patch } = createApp({ logInsertFails: true, compensateFails: true });
-    expect((await patch({ makeupForSessionId: TARGET_ID })).status).toBe(500);
   });
 
   it('清除連結（傳 null）不寫流水 —— 連結解除本來就該只留舊的那筆', async () => {
