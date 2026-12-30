@@ -21,7 +21,7 @@ import {
   readUnbilled,
   type EnrollmentRow,
   type ItemRow,
-  type SettlementUnbilled,
+  type PlannedUnbilled,
 } from './withdraw-settlement';
 
 /**
@@ -341,7 +341,7 @@ async function attendedUnbilled(
   input: { orgId: string; enrollmentId: string; today: string },
   row: Candidate,
   enrollment: EnrollmentRow,
-): Promise<SettlementUnbilled[]> {
+): Promise<PlannedUnbilled[]> {
   if (row.free || (row.status !== 'pending_payment' && row.was === 'active')) return [];
   const { unbilled: periods } = await readUnbilled(
     db,
@@ -539,7 +539,7 @@ interface SettleScope {
 /** 表單與送出時用的一位：比名單多了每堂的 id、上次的決定、沒開帳那幾期的堂數 */
 export interface ClassSettleForm extends Omit<ClassSettleRow, 'invoices' | 'unbilled'> {
   readonly invoices: readonly SettleFormInvoice[];
-  readonly unbilled: readonly SettlementUnbilled[];
+  readonly unbilled: readonly PlannedUnbilled[];
   /** 什麼時候處理的（原文）；送出時比對，不同＝別人先處理了 */
   readonly settledAt: string | null;
 }
