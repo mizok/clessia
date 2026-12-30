@@ -191,6 +191,12 @@ describe('ContactParentDialog（#3596）', () => {
     m = mount([AUG, other]);
     await m.settle();
     expect(m.body()!.value).toMatch(/\n匯款資訊：帳戶 012$/);
+    // 回報過的那張在別校：簡訊沒催它，也不帶那間的帳戶
+    m = mount([{ ...AUG, parentReport: REPORT }, other], {
+      info: (id) => (id === 'aug' ? 'A 帳戶' : 'B 帳戶'),
+    });
+    await m.settle();
+    expect(m.body()!.value).toMatch(/\n匯款資訊：B 帳戶$/);
     // 同一間分校的兩張只讀一次
     m = mount([AUG, SEP]);
     expect(m.get).toHaveBeenCalledTimes(1);
