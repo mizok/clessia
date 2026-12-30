@@ -408,8 +408,8 @@ run('安排試聽對真 DB', () => {
     classId = klass,
   ) => {
     await q(
-      `INSERT INTO enrollments (org_id, student_id, class_id, status, billing_mode, billable_from, effective_from, effective_to)
-       SELECT org_id, student_id, $2, $3, 'monthly', $4, $4, $5 FROM trial_requests WHERE id = $1`,
+      `INSERT INTO enrollments (org_id, student_id, class_id, status, billing_mode, effective_from, effective_to)
+       SELECT org_id, student_id, $2::uuid, $3::enrollment_status, 'monthly', $4::date, $5::date FROM trial_requests WHERE id = $1`,
       [requestId, classId, status, addDays(today, from), to === null ? null : addDays(today, to)],
     );
   };
