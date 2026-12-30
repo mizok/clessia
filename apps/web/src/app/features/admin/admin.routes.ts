@@ -35,6 +35,17 @@ export const ADMIN_ROUTES: Routes = [
     data: { page: RoutesCatalog.ADMIN_SESSIONS },
   },
   {
+    path: RoutesCatalog.ADMIN_CANCELLED_UNMADE.relativePath,
+    // ponytail: 先不打開（討論席 12-30，等買堂數 #3589）——打開時拿掉這行，選單的 showInMenu 改 true
+    canMatch: [() => false],
+    loadComponent: () =>
+      import('@features/admin/pages/cancelled-unmade/cancelled-unmade.page').then(
+        (m) => m.CancelledUnmadePage,
+      ),
+    data: { page: RoutesCatalog.ADMIN_CANCELLED_UNMADE },
+    canActivate: [permissionGuard(RoutesCatalog.ADMIN_CANCELLED_UNMADE.permission!)],
+  },
+  {
     path: RoutesCatalog.ADMIN_SESSIONS_WEEK.relativePath,
     loadComponent: () =>
       import('@features/admin/pages/sessions/sessions-week.page').then((m) => m.SessionsWeekPage),
