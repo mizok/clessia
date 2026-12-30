@@ -1,4 +1,14 @@
 <app-popup-menu #sessionMenu [model]="contextMenuItems()" />
+<!-- 篩選結果的月曆：放工具列外面，不然它的空殼會多佔一格間距、手機擠成兩排 -->
+<p-popover #rangeCalendar appendTo="body" styleClass="day-chip__calendar">
+  <p-datepicker
+    [inline]="true"
+    selectionMode="range"
+    [firstDayOfWeek]="1"
+    [ngModel]="listDateRange()"
+    (ngModelChange)="onListDateRangeChange($event); $event?.[1] && rangeCalendar.hide()"
+  />
+</p-popover>
 
 <!--
   A6 課表（#991 外框、#1174 G1 甘特）：色面 → 灰工具列（第一列 ‹ 本週 ›＋日期條；第二列「週總覽」、篩選…）→
@@ -197,15 +207,6 @@
         {{ rangeLabel() || '選日期' }}
         <i class="pi pi-chevron-down text-xs text-zinc-500" aria-hidden="true"></i>
       </button>
-      <p-popover #rangeCalendar appendTo="body" styleClass="day-chip__calendar">
-        <p-datepicker
-          [inline]="true"
-          selectionMode="range"
-          [firstDayOfWeek]="1"
-          [ngModel]="listDateRange()"
-          (ngModelChange)="onListDateRangeChange($event); $event?.[1] && rangeCalendar.hide()"
-        />
-      </p-popover>
     }
     <!-- A6 `.sx__tools`：篩選、批次處理（12-04 取代快速選取）＋（使用者保留的）⋯，上面沒有框線 -->
     <!-- 手機（12-06 擁有者）：整列，篩選、批次處理靠左，「本週」「⋯」靠右，四顆 44px -->

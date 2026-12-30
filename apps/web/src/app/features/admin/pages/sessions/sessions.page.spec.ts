@@ -3733,8 +3733,15 @@ describe('SessionsPage', () => {
       expect(h1().querySelectorAll('br').length).toBe(1);
       expect(h1().textContent?.replace(/\s+/g, '')).toBe('今天1堂課，沒有異動。');
     });
-    it('篩選結果：不拆行', async () => {
-      (component as unknown as { mode: { set: (v: string) => void } }).mode.set('results');
+    it('篩選結果：只有日期條件時日期、堂數各一行；有別的條件不拆行（#3598）', async () => {
+      const c = component as unknown as {
+        mode: { set: (v: string) => void };
+        selectedTeacherIds: { set: (v: string[]) => void };
+      };
+      c.mode.set('results');
+      fixture.detectChanges();
+      expect(h1().querySelectorAll('br').length).toBe(1);
+      c.selectedTeacherIds.set(['t1']);
       fixture.detectChanges();
       expect(h1().querySelectorAll('br').length).toBe(0);
     });
