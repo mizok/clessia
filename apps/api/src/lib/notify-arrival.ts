@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { Pool, type PoolClient } from 'pg';
 
 import type { AppEnv } from '../index';
+import { DAILY_NOW_SQL } from './attendance-mode';
 import { resolveDatabaseUrl } from './database-url';
 import { withTx } from './pg-tx';
 import { pushNotifications } from './push-run';
@@ -124,13 +125,13 @@ export async function writeArrivalNotices(
     clock: string | null;
     by: 'admin' | 'teacher';
   }>(
-    `SELECT p.user_id, s.name AS student_name, c.name AS campus_name, CASE WHEN dc.source = 'scan' THEN to_char(dc.checked_in_at AT TIME ZONE 'Asia/Taipei', 'HH24:MI') END AS clock,
+    `SELECT p.user_id, s.name AS student_name, ca.name AS campus_name, CASE WHEN dc.source = 'scan' THEN to_char(dc.checked_in_at AT TIME ZONE 'Asia/Taipei', 'HH24:MI') END AS clock,
             CASE WHEN EXISTS (SELECT 1 FROM user_roles a WHERE a.user_id = dc.checked_in_by AND a.role = 'admin')
                  THEN 'admin' ELSE 'teacher' END AS by,
             (SELECT count(*) FROM notifications n
               WHERE n.user_id = p.user_id AND starts_with(n.dedupe_key, $4)) AS n
      FROM daily_checkins dc
-     JOIN campuses c ON c.id = dc.campus_id AND c.org_id = dc.org_id AND c.attendance_mode = 'daily_checkin'
+     JOIN campuses ca ON ca.id = dc.campus_id AND ca.org_id = dc.org_id AND ${DAILY_NOW_SQL}
      JOIN students s ON s.id = dc.student_id AND s.org_id = dc.org_id
      JOIN parent_student_relations r ON r.student_id = dc.student_id
      JOIN parents p ON p.id = r.parent_id AND p.org_id = dc.org_id AND p.status = 'active' AND p.user_id IS NOT NULL

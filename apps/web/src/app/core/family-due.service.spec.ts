@@ -172,14 +172,13 @@ describe('FamilyDueService：首頁「其他孩子」（#2735 D）', () => {
     const checkins = vi.fn((id: string) =>
       id === 'b'
         ? throwError(() => new Error('boom'))
-        : of({ data: [{ date: TODAY, time: '16:50' }], dailyCheckinCampusIds: ['x'] }),
+        : of({ data: [{ date: TODAY, time: '16:50' }] }),
     );
     const svc = setup(KIDS, vi.fn(), noSessions, checkins);
     svc.loadArrivals(['a', 'b']);
     svc.loadArrivals(['a', 'b']);
     expect(checkins).toHaveBeenCalledTimes(2);
     expect(svc.arrivals().get('a')?.time).toBe('16:50');
-    expect([...(svc.arrivals().get('a')?.dailyCampusIds ?? [])]).toEqual(['x']);
     expect(svc.arrivals().get('b')).toBeNull();
     svc.resetArrivals();
     svc.loadArrivals(['a']);

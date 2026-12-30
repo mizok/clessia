@@ -121,17 +121,16 @@ export interface ArrivalLine {
 }
 
 /**
- * 一天的到班行。`null` = 這天不畫：沒課，或當天的課**全在隨堂點名的分校**（那裡沒有到班卡）。
- * 有任何一堂在日到班分校就畫 —— 刷卡一次當天所有的課都算到。
+ * 一天的到班行。`null` = 這天不畫：沒課，或當天的課**全是隨堂點名**（沒有到班卡）。
+ * 有任何一堂是刷卡的就畫 —— 刷卡一次當天所有的課都算到。
  */
 export function arrivalLine(
   records: readonly ParentAttendanceDayRow[],
   cards: readonly ParentCheckinCard[],
-  dailyCampusIds: ReadonlySet<string>,
   isToday: boolean,
   showCampus = false,
 ): ArrivalLine | null {
-  const daily = records.filter((r) => r.campusId !== null && dailyCampusIds.has(r.campusId));
+  const daily = records.filter((r) => r.dailyCheckin);
   if (daily.length === 0) return null;
   // 只算蓋得到這天日到班那校課的卡（#2863，同 API 的 checkinCoversSession）；跨校的孩子寫是哪一校
   const covering = cards.filter((k) =>
@@ -177,7 +176,6 @@ export interface AttendanceDay {
 export function buildDays(
   records: readonly ParentAttendanceDayRow[],
   cards: readonly ParentCheckinCard[],
-  dailyCampusIds: ReadonlySet<string>,
   from: string,
   to: string,
   today: string,
@@ -201,7 +199,6 @@ export function buildDays(
         ? arrivalLine(
             list,
             cards.filter((k) => k.date === d),
-            dailyCampusIds,
             d === today,
             showCampus,
           )
@@ -216,17 +213,16 @@ export function buildDays(
 
 /**
  * 色面標題的第二行：孩子今天到了沒（設計稿 §3）。`null` = 不寫到班句，標題退回「到班紀錄」
- * —— 今天的課都在隨堂點名的分校。`sessions` 是今天、沒停課的堂。
+ * —— 今天的課都是隨堂點名。`sessions` 是今天、沒停課的堂。
  */
 export function heroLine(
   sessions: readonly ParentSession[],
   arrival: Arrival | undefined,
-  dailyCampusIds: ReadonlySet<string>,
   now: string,
 ): string | null {
   const arrived = arrival ? arrivalText(arrival) : null;
   if (sessions.length === 0) return arrived ? `今天沒有課 · ${arrived}。` : '今天沒有課。';
-  if (!sessions.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
+  if (!sessions.some((s) => s.dailyCheckin)) return null;
   // 今天的課全被記缺席：以紀錄為準，幾點到班在下面那一天的到班行（#3227）
   const due = sessions.filter((s) => s.attendance?.status !== 'on_leave');
   if (due.length > 0 && due.every((s) => s.attendance?.status === 'absent'))

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import studentsRoute from './students';
@@ -131,8 +132,8 @@ function seed(
     organizations: [{ id: ORG }],
     campuses: [
       // 校名順序刻意跟課堂順序（日到班那校的課先出現）相反，才驗得到「依校名排」
-      { id: 'campus-d', org_id: ORG, name: 'B 校', attendance_mode: 'daily_checkin' },
-      { id: 'campus-s', org_id: ORG, name: 'A 校', attendance_mode: 'per_session' },
+      { id: 'campus-d', org_id: ORG, name: 'B 校', card_periods: cardPeriodsOf('daily_checkin') },
+      { id: 'campus-s', org_id: ORG, name: 'A 校', card_periods: cardPeriodsOf('per_session') },
     ],
     daily_checkins: [
       // 每天都有卡：到了沒看紀錄，下面沒有一格能因為這些卡變成「到」

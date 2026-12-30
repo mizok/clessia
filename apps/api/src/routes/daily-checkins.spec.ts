@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { queueArrivalCancel } from '../lib/notify-arrival';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -29,7 +30,7 @@ function createCheckinApp(
     events?: Array<{ id: string; sessions: unknown; start_time?: string; end_time?: string }>;
     enrollments?: Array<{ class_id: string; effective_from: string; effective_to: string | null }>;
     /**
-     * 唯一那間分校（`C1`）的 `campuses.attendance_mode`；預設日到班（DB 預設，#976）。
+     * 唯一那間分校（`C1`）的 點名方式；預設日到班（DB 預設，#976）。
      * 點名方式只有分校一層（12-05）。沒給 `campus_id` 的課堂／班級都算在 C1
      */
     mode?: 'daily_checkin' | 'per_session';
@@ -160,8 +161,11 @@ function createCheckinApp(
                 ? { data: null, error: { message: 'boom' } }
                 : {
                     data: [
-                      { id: C1, attendance_mode: fixture.mode ?? 'daily_checkin' },
-                      { id: C2, attendance_mode: fixture.otherCampusMode ?? 'per_session' },
+                      { id: C1, card_periods: cardPeriodsOf(fixture.mode ?? 'daily_checkin') },
+                      {
+                        id: C2,
+                        card_periods: cardPeriodsOf(fixture.otherCampusMode ?? 'per_session'),
+                      },
                     ],
                     error: null,
                   },
@@ -489,7 +493,7 @@ describe('POST /api/daily-checkins —— 只寫有報名的課堂', () => {
 
   /**
    * #1099：課堂模式（per_session）下打卡只記到班時間，不直接完成課堂出勤
-   * （rules/attendance-rules.md 1.2）。原本整支沒讀 attendance_mode，兩種模式都替課堂寫 present。
+   * （rules/attendance-rules.md 1.2）。原本整支沒讀點名方式，兩種模式都替課堂寫 present。
    */
   it('課堂模式：到班紀錄照建，但不寫任何課堂出勤', async () => {
     const { status, wroteCheckin, eventIds } = await checkin({ mode: 'per_session' });

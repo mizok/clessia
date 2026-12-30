@@ -150,7 +150,7 @@ describe('RenewalComponent', () => {
     createdAt: '2026-11-12T17:00:00Z',
   };
 
-  it('#1122 處理中：狀態條寫暫停、送出日（台北）與內容；那一列標「異動處理中」；只有撤回鈕', async () => {
+  it('#1122 處理中：狀態條寫暫停、送出日（台北）與內容；那一列標「你申請的轉班處理中」（#3583）；只有撤回鈕', async () => {
     await setup({
       'kid-1': {
         items: [item(), item({ enrollmentId: 'e2', nextClassName: '國二英文 B' })],
@@ -161,9 +161,10 @@ describe('RenewalComponent', () => {
       '你已提交異動申請，管理員處理中。處理完之前，林子晴所有期繳的課都先不開新帳單。11/13 送出 · 國二英文 B · 轉班：想改到週六的班 撤回申請',
     );
     const tagged = [...el().querySelectorAll('[data-testid="renewal-row"]')].map(
-      (r) => !!r.querySelector('[data-testid="renewal-pending-tag"]'),
+      (r) => r.querySelector('[data-testid="renewal-pending-tag"]')?.textContent?.trim() ?? null,
     );
-    expect(tagged).toEqual([false, true]);
+    // #3583：寫出是哪一種、是家長自己申請的，不跟升班的箭頭混在一起
+    expect(tagged).toEqual([null, '你申請的轉班處理中']);
     expect(el().querySelector('[data-testid="renewal-change"]')).toBeNull();
   });
 
@@ -212,7 +213,7 @@ describe('RenewalComponent', () => {
     expect(api.preview).toHaveBeenCalledTimes(2);
   });
 
-  it('升班：標題寫「舊班 → 新班」＋「升級」，時段自己一行（#3567）', async () => {
+  it('升班：標題寫「舊班 → 新班」＋「補習班排的升班」，時段自己一行（#3567、#3583）', async () => {
     await setup({
       'kid-1': {
         items: [
@@ -224,7 +225,7 @@ describe('RenewalComponent', () => {
     const lines = [...row.querySelectorAll('p')].map((p) =>
       p.textContent!.replace(/\s+/g, ' ').trim(),
     );
-    expect(lines[0]).toBe('國二數學 A → 國三數學 A升級');
+    expect(lines[0]).toBe('國二數學 A → 國三數學 A補習班排的升班');
     expect(lines[1]).toBe('每週三 19:00–21:00 · 游佩珊 老師');
   });
 

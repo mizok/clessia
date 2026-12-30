@@ -191,7 +191,7 @@ run('繳過錢、還沒開始上的人（#3539）', () => {
     const org = ctx.orgId;
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [org]);
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [org],
     );
     const course = await one(
