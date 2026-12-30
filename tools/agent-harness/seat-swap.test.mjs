@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -14,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 
-import { nextName, readUsage, run } from './seat-swap.mjs';
+import { nextName, readUsage, run, sh } from './seat-swap.mjs';
 
 /** 全部用假的 herdr 與暫存資料夾：這支測試不會開席、不會碰真的分頁 */
 const NOW = Date.parse('2026-12-30T16:30:00+08:00');
@@ -80,9 +81,11 @@ function world({ ctx = '71.0', weekly = '18.0', status = 'done' } = {}) {
         process_info: { foreground_processes: [{ argv: ['node', 'x'] }, { argv: w.argv }] },
       };
     if (`${a} ${b}` === 'tab create') {
+      if (w.tabFails === 'before') throw new Error('herdr tab 超過 60 秒沒有回應，已停掉');
       const name = args[args.indexOf('--label') + 1];
       add(name, 9);
       Object.assign(seats.get(name), { label: name, agent: undefined }); // 只有 shell，claude 還沒起來
+      if (w.tabFails === 'after') throw new Error('herdr tab 超過 60 秒沒有回應，已停掉');
       return { root_pane: find(name) };
     }
     throw new Error(`沒料到的 herdr ${args.join(' ')}`);
@@ -213,13 +216,118 @@ test('一天最多 6 次：第 7 次拒絕，隔天重算；拒絕後不卡住',
   assert.equal(run(['start', OLD], w.io).code, 0);
 });
 
-test('沒開成也算一次，但不卡住下一次', () => {
+const starts = (w) => w.log().filter((r) => r.step === 'start').length;
+const worktrees = (w) => w.calls.filter((c) => c[0] === 'git' && c[1] === 'worktree');
+
+test('npm 裝不起來：說清楚留了什麼；再叫一次沿用同一份，不另算一次', () => {
   const w = world();
   w.charter();
   w.failOn = 'npm';
-  assert.equal(run(['start', OLD], w.io).code, 1);
+  const failed = run(['start', OLD], w.io);
+  assert.equal(failed.code, 1);
+  assert.ok(failed.text.includes(join(w.root, '.worktrees', NEW)), failed.text);
+  assert.match(failed.text, /會沿用它，不另算一次/);
   assert.equal(w.herdr('tab create').length, 0);
-  assert.equal(w.log().filter((r) => r.step === 'start').length, 1);
+  assert.equal(existsSync(join(w.io.state, 'active.json')), false);
+
+  w.failOn = null;
+  w.now += 600_000;
+  assert.equal(run(['start', OLD], w.io).code, 0);
+  assert.equal(worktrees(w).length, 1);
+  assert.equal(w.herdr('agent start')[0][3], NEW);
+  assert.equal(starts(w), 1);
+  assert.deepEqual(readdirSync(w.io.state).sort(), ['active.json', 'log.jsonl']);
+});
+
+test('worktree 沒建好：寫出路徑請人看，再叫一次另建一份，也不另算一次', () => {
+  const w = world();
+  w.charter();
+  w.failOn = 'git';
+  const failed = run(['start', OLD], w.io);
+  assert.ok(failed.text.includes(join(w.root, '.worktrees', NEW)), failed.text);
+  assert.match(failed.text, /請人看過再清.*另建一份/);
+  mkdirSync(join(w.root, '.worktrees', NEW), { recursive: true }); // 建到一半的殘留，不能當成好的用
+  w.failOn = null;
+  w.now += 60_000;
+  assert.equal(run(['start', OLD], w.io).code, 0);
+  assert.equal(w.herdr('agent start')[0][3], 'labor-20261230-1631-n2');
+  assert.equal(starts(w), 1);
+});
+
+test('這一席停在開分頁之前，不擋別席；別席換完還是接得回來', () => {
+  const w = world();
+  w.charter();
+  w.failOn = 'npm';
+  run(['start', OLD], w.io);
+  w.failOn = null;
+  const sha = w.sha(w.charter(TALK));
+  assert.equal(run(['start', TALK], w.io).code, 0);
+  refused(run(['start', OLD], w.io), /還有一次換手沒完成/);
+  const talk = 'labor-20261230-1630-talk';
+  w.report(PLAN, talk);
+  assert.equal(run(['finish', TALK, sha], w.io).code, 0);
+  assert.equal(run(['start', OLD], w.io).code, 0);
+  assert.equal(worktrees(w).length, 2);
+  assert.equal(starts(w), 2);
+});
+
+test('開分頁逾時：其實開好了就接回那個分頁，沒開成才再開一次；套件不重裝', () => {
+  for (const [tabFails, opened] of [
+    ['after', 1],
+    ['before', 2],
+  ]) {
+    const w = world();
+    w.charter();
+    w.tabFails = tabFails;
+    assert.equal(run(['start', OLD], w.io).code, 1);
+    w.tabFails = null;
+    assert.equal(run(['start', OLD], w.io).code, 0);
+    assert.equal(w.herdr('tab create').length, opened);
+    assert.equal(w.calls.filter((c) => c[0] === 'npm').length, 2);
+    assert.equal(starts(w), 1);
+  }
+});
+
+test('外部指令掛住：時間到就停掉、當失敗；不理停止訊號的也停得掉', () => {
+  const began = Date.now();
+  // 忽略 SIGTERM，還留一個子行程佔著輸出；8 秒後自己結束，逾時壞掉時測試是紅、不是掛住
+  const hang =
+    "process.on('SIGTERM',()=>{});require('child_process').spawn('sleep',['5'],{stdio:'inherit'});setTimeout(()=>{},8e3)";
+  assert.throws(() => sh(process.execPath, ['-e', hang], '.', 1), /超過 1 秒沒有回應，已停掉/);
+  assert.ok(Date.now() - began < 4000);
+  assert.throws(() => sh(process.execPath, ['-e', 'process.exit(3)'], '.', 5), /Command failed/);
+});
+
+test('每一支外部指令都有時間上限', () => {
+  const source = readFileSync(new URL('./seat-swap.mjs', import.meta.url), 'utf8');
+  assert.equal(source.match(/execFileSync\(/g).length, 1);
+  const used = new Set([...source.matchAll(/\bsh\('(\w+)'/g)].map((m) => m[1]));
+  const limits = source.match(/const TIMEOUT = \{(.*)\}/)[1];
+  assert.deepEqual([...used].sort(), ['git', 'herdr', 'npm']);
+  for (const cmd of used) assert.match(limits, new RegExp(`${cmd}: \\d+`));
+});
+
+test('模型寫成 --model=opus 也認得', () => {
+  const w = world();
+  w.charter();
+  w.argv = ['claude', '--model=opus'];
+  assert.equal(run(['start', OLD], w.io).code, 0);
+  assert.deepEqual(w.herdr('agent start')[0].slice(-3), ['--', '--model', 'opus']);
+});
+
+test('關分頁逾時但其實關了：再叫一次 finish 收得了尾，不關別的', () => {
+  const w = world();
+  const sha = started(w);
+  w.report();
+  const text = w.io.herdrText;
+  w.io.herdrText = (...args) => {
+    const out = text(...args);
+    if (args[1] === 'close') throw new Error('herdr tab 超過 60 秒沒有回應，已停掉');
+    return out;
+  };
+  assert.equal(run(['finish', OLD, sha], w.io).code, 1);
+  assert.equal(run(['finish', OLD, sha], w.io).code, 0);
+  assert.equal(w.herdr('tab close').length, 1);
   assert.equal(existsSync(join(w.io.state, 'active.json')), false);
 });
 
@@ -380,21 +488,16 @@ test('續跑時新席其實已經起來：不再啟動一次，直接往下做',
   assert.equal(w.herdr('agent start').length, 1);
 });
 
-test('開分頁前被砍掉：沒有分頁就重新來；留下了沒記到的分頁就請人看', () => {
-  for (const orphan of [false, true]) {
-    const w = world();
-    const handoff = w.charter();
-    mkdirSync(w.io.state);
-    writeFileSync(
-      join(w.io.state, 'active.json'),
-      JSON.stringify({ old: { name: OLD }, name: 'labor-20261230-1620-n2', handoff, pid: 1 }),
-    );
-    if (orphan) w.seats.get(TALK).label = 'labor-20261230-1620-n2';
-    const result = run(['start', OLD], w.io);
-    if (orphan) refused(result, /請人看過/);
-    else assert.equal(result.code, 0, result.text);
-    assert.equal(w.herdr('tab create').length, orphan ? 0 : 1);
-  }
+test('整支程式在開分頁前被砍掉：下一次照樣沿用或重來，不卡住', () => {
+  const w = world();
+  w.charter();
+  mkdirSync(w.io.state);
+  writeFileSync(
+    join(w.io.state, 'active.json'),
+    JSON.stringify({ old: { name: TALK }, name: 'labor-20261230-1620-talk', pid: 1 }),
+  );
+  assert.equal(run(['start', OLD], w.io).code, 0); // 別席的殘留也不擋
+  assert.equal(w.herdr('tab create').length, 1);
 });
 
 test('交接檔在主 checkout 或舊席自己的 worktree 都找得到，兩邊都有取較新的', () => {

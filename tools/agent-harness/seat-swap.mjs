@@ -6,7 +6,8 @@
  *   seat-swap.mjs finish <舊席名> <sha256>   新席叫：核對交接檔與報到 → 關舊席自己的分頁
  *
  * start 要跑好幾分鐘（裝兩次套件、等新席起來）：用背景跑，或把逾時拉到 10 分鐘。
- * 中途停掉或 claude 起不來，再叫一次同樣的 start：會接著做，不會另開分頁、不另算一次。
+ * 停在哪一步都可以再叫一次同樣的 start：沿用已經建好的 worktree 與分頁，不另算一次。
+ * 只有 worktree 建到一半就壞的那一份不沿用（訊息會寫出路徑），要人看過再清。
  *
  * 只收這兩種寫法，沒有別的參數：新席的職務、模型、角色標記都從舊席抄。
  * 自成一檔、不 import repo 裡的東西 —— 可以單獨裝到 repo 外面。
@@ -35,6 +36,8 @@ const CTX_MIN = 70;
 const WEEKLY_MAX = 90;
 const DAILY_MAX = 6;
 const START_TRIES = 5;
+/** 外部指令最多等幾秒：斷網掛住的話會一直佔著「進行中」，後面每一席都換不了 */
+const TIMEOUT = { git: 120, herdr: 60, npm: 600 };
 
 /** 職務 → 交接檔位置、換手時向誰報到。鍵是 pane 上的角色標記；沒有標記的是生產席 */
 const ROLES = {
@@ -95,6 +98,10 @@ const files = (io) => ({
   log: join(io.state, 'log.jsonl'),
   active: join(io.state, 'active.json'),
 });
+/** 開分頁之前就停下的那一次：每席一個檔，不擋別席 */
+const parkedFile = (io, name) => join(io.state, `parked-${name}.json`);
+const readJson = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
+
 const readLog = (io) =>
   existsSync(files(io).log)
     ? readFileSync(files(io).log, 'utf8')
@@ -138,9 +145,9 @@ function modelOf(io, pane) {
   const list = io.herdr('pane', 'process-info', '--pane', pane).process_info.foreground_processes;
   const claude = list.find((p) => basename(p.argv?.[0] ?? '') === 'claude');
   need(claude, '讀不到舊席用的模型');
-  const at = claude.argv.indexOf('--model');
+  const at = claude.argv.findIndex((arg) => arg === '--model' || arg.startsWith('--model='));
   if (at < 0) return [];
-  const model = claude.argv[at + 1];
+  const model = claude.argv[at].split('=')[1] ?? claude.argv[at + 1];
   need(/^[\w.[\]-]+$/.test(model ?? ''), '舊席的模型名稱不對');
   return ['--model', model];
 }
@@ -180,16 +187,34 @@ function received(io, seat) {
     .filter((text) => typeof text === 'string');
 }
 
-/** 沒做完、又沒有人在做的那一次；沒有就是 null */
-function unfinished(io, name) {
-  if (!existsSync(files(io).active)) return null;
-  const a = JSON.parse(readFileSync(files(io).active, 'utf8'));
-  need(a.old.name === name && !a.sent && !io.alive(a.pid), '還有一次換手沒完成');
-  if (a.pane && panes(io).some((p) => p.pane_id === a.pane)) return a;
+/** 上次替新席開的分頁裡的那個窗格；連開到一半逾時、沒記到代號的也用席名找回來 */
+function openedPane(io, a) {
+  const all = panes(io);
+  const known = all.find((p) => p.pane_id === a.pane);
+  if (known) return known;
   const { tabs } = io.herdr('tab', 'list', '--workspace', WORKSPACE);
-  need(!tabs.some((t) => t.label === a.name), `上次開的分頁 ${a.name} 還在，請人看過再換`);
-  rmSync(files(io).active); // 分頁沒開成，或已經被人關掉：重新來
-  return null;
+  const tab = tabs.find((t) => t.label === a.name);
+  return tab && all.find((p) => p.tab_id === tab.tab_id);
+}
+
+/** 放掉「進行中」，但記住建了什麼，同一席再叫一次時沿用 */
+function park(io, a) {
+  writeFileSync(parkedFile(io, a.old.name), JSON.stringify(a));
+  rmSync(files(io).active, { force: true });
+}
+
+/** 這一席上次沒做完的那一次；沒有就是 null。別席的分頁已經開了、或還在跑就拒絕 */
+function leftover(io, name) {
+  const a = readJson(files(io).active);
+  if (a) {
+    need(!a.sent && !io.alive(a.pid), '還有一次換手沒完成');
+    if (openedPane(io, a)) {
+      need(a.old.name === name, `還有一次換手沒完成：先再叫一次 start ${a.old.name}`);
+      return a;
+    }
+    park(io, a); // 分頁沒開成，或已經被人關掉
+  }
+  return readJson(parkedFile(io, name));
 }
 
 /** 分頁開好之後的事：啟動 claude → 確認新席在 → 搬標記 → 送報到內容。可以從頭再跑一次 */
@@ -199,6 +224,7 @@ function launch(io, a) {
   const up = () => panes(io).some((p) => p.pane_id === a.pane && p.agent === 'claude');
   const herdr = io.herdrText;
   save();
+  rmSync(parkedFile(io, a.old.name), { force: true });
   let step = '啟動 claude';
   try {
     for (let tries = 1; !up(); tries += 1) {
@@ -231,15 +257,16 @@ function launch(io, a) {
     save({ sent: true });
   } catch (error) {
     throw new Error(
-      `停在「${step}」：${error.message}。分頁 ${a.name}（${a.pane}）已開，舊席 ${a.old.name} 沒關；再叫一次同樣的 start 會從這裡接著做。`,
+      `停在「${step}」：${error.message}。分頁 ${a.name}（${a.pane}）已開，舊席 ${a.old.name} 沒關；再叫一次同樣的 start 會從這裡接著做，接完之前不能換別席。`,
     );
   }
   return `已開 ${a.name} 接 ${a.old.name}，等它核對交接檔。`;
 }
 
 function start(io, name) {
-  const left = unfinished(io, name);
-  if (left) return launch(io, left);
+  const left = leftover(io, name);
+  const opened = left && openedPane(io, left);
+  if (opened) return launch(io, { ...left, pane: opened.pane_id, tab: opened.tab_id });
 
   const old = inspect(io, name);
   const all = panes(io);
@@ -269,40 +296,59 @@ function start(io, name) {
   const reportTo = io.herdr('agent', 'get', receivers[0].pane_id).agent.name;
   need(reportTo, '要報到的那一席沒有名字');
   const model = modelOf(io, old.pane);
-  const fresh = nextName(name, io.now());
+  const reuse = Boolean(left?.made && existsSync(left.cwd));
+  const fresh = reuse ? left.name : nextName(name, io.now());
   const cwd = join(io.root, '.worktrees', fresh);
-  need(fresh !== name && !existsSync(cwd), `${fresh} 已經存在`);
+  need(reuse || (fresh !== name && !existsSync(cwd)), `${fresh} 已經存在`);
 
   // 一次一換：wx＝已經有檔就失敗，兩邊同時叫也只有一個過
   mkdirSync(io.state, { recursive: true });
-  const active = { old, role, name: fresh, cwd, handoff, reportTo, model, pid: io.pid };
+  const a = { old, role, name: fresh, cwd, handoff, reportTo, model, pid: io.pid };
+  Object.assign(a, { made: reuse, ready: reuse && left.ready });
+  const save = (more) => writeFileSync(files(io).active, JSON.stringify(Object.assign(a, more)));
   try {
-    writeFileSync(files(io).active, JSON.stringify(active), { flag: 'wx' });
+    writeFileSync(files(io).active, JSON.stringify(a), { flag: 'wx' });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
     refuse('還有一次換手沒完成');
   }
-  try {
+  if (!left) {
     const used = readLog(io).filter((r) => r.step === 'start' && r.at.startsWith(today)).length;
-    need(used < DAILY_MAX, `今天已經換了 ${used} 次，上限 ${DAILY_MAX} 次`);
+    if (used >= DAILY_MAX) {
+      rmSync(files(io).active);
+      refuse(`今天已經換了 ${used} 次，上限 ${DAILY_MAX} 次`);
+    }
     append(io, { step: 'start', old: name, name: fresh, ...usage }); // 先記再做：失敗也算一次
-
-    io.sh('git', ['fetch', '-q', 'origin', 'main'], io.root);
-    io.sh('git', ['worktree', 'add', '--no-track', '-b', fresh, cwd, 'origin/main'], io.root);
-    cpSync(join(old.cwd, 'apps/api/.dev.vars'), join(cwd, 'apps/api/.dev.vars'));
-    if (role === 'plan')
-      cpSync(join(old.cwd, 'tmp/onboard'), join(cwd, 'tmp/onboard'), { recursive: true });
-    io.sh('npm', ['ci', '--silent'], cwd);
-    io.sh('npm', ['ci', '--silent'], join(cwd, 'apps/api'));
-  } catch (error) {
-    rmSync(files(io).active); // 還沒開分頁：放掉，可以重來（這次仍算一次）
-    throw error;
   }
 
+  let made;
+  try {
+    if (!a.made) {
+      io.sh('git', ['fetch', '-q', 'origin', 'main'], io.root);
+      io.sh('git', ['worktree', 'add', '--no-track', '-b', fresh, cwd, 'origin/main'], io.root);
+      save({ made: true });
+    }
+    if (!a.ready) {
+      cpSync(join(old.cwd, 'apps/api/.dev.vars'), join(cwd, 'apps/api/.dev.vars'));
+      if (role === 'plan')
+        cpSync(join(old.cwd, 'tmp/onboard'), join(cwd, 'tmp/onboard'), { recursive: true });
+      io.sh('npm', ['ci', '--silent'], cwd);
+      io.sh('npm', ['ci', '--silent'], join(cwd, 'apps/api'));
+      save({ ready: true });
+    }
+    const where = ['--workspace', WORKSPACE, '--cwd', cwd];
+    made = io.herdr('tab', 'create', ...where, '--label', fresh, '--no-focus').root_pane;
+  } catch (error) {
+    park(io, a);
+    const kept = a.made
+      ? `留下 worktree ${cwd}（分支 ${fresh}），再叫一次同樣的 start 會沿用它`
+      : `worktree 沒建好，可能留下 ${cwd} 與分支 ${fresh}，請人看過再清；再叫一次會另建一份`;
+    throw new Error(
+      `分頁還沒開好就停了：${error.message}。${kept}，不另算一次。舊席 ${name} 沒關。`,
+    );
+  }
   // 從這裡起分頁已經開了：中途失敗就留著「進行中」，不會再開第二個
-  const where = ['--workspace', WORKSPACE, '--cwd', cwd];
-  const made = io.herdr('tab', 'create', ...where, '--label', fresh, '--no-focus').root_pane;
-  return launch(io, { ...active, pane: made.pane_id, tab: made.tab_id });
+  return launch(io, { ...a, pane: made.pane_id, tab: made.tab_id });
 }
 
 function finish(io, name, sha) {
@@ -320,20 +366,28 @@ function finish(io, name, sha) {
     `${a.reportTo} 還沒收到新席的報到`,
   );
 
-  const old = inspect(io, name);
-  need(old.tab === a.old.tab && old.pane === a.old.pane, '舊席的分頁跟開始換手時不同');
-  need(old.status !== 'working', '舊席還在做事');
-  need(/^w2:t\w+$/.test(old.tab), '舊席的分頁代號不對');
-  need(
-    io.herdr('tab', 'list', '--workspace', WORKSPACE).tabs.length > 1,
-    `那是 ${WORKSPACE} 最後一個分頁`,
-  );
-
-  io.herdrText('tab', 'close', old.tab);
+  // 上次關到一半逾時、其實已經關掉的：舊席的窗格與分頁都不在了，直接收尾
+  // 要看全部 workspace：被移到別處的不算關掉
+  const anywhere = io.herdr('pane', 'list').panes;
+  if (anywhere.some((p) => p.pane_id === a.old.pane || p.tab_id === a.old.tab)) {
+    const old = inspect(io, name);
+    need(old.tab === a.old.tab && old.pane === a.old.pane, '舊席的分頁跟開始換手時不同');
+    need(old.status !== 'working', '舊席還在做事');
+    need(/^w2:t\w+$/.test(old.tab), '舊席的分頁代號不對');
+    need(
+      io.herdr('tab', 'list', '--workspace', WORKSPACE).tabs.length > 1,
+      `那是 ${WORKSPACE} 最後一個分頁`,
+    );
+    io.herdrText('tab', 'close', old.tab);
+  }
   append(io, { step: 'finish', old: name, name: a.name });
   rmSync(files(io).active);
   const line = `換手完成：${a.name} 接 ${name}，舊席分頁已關${a.role === 'labor' ? '' : `，「${ROLES[a.role].label}」標記已掛`}。`;
-  io.herdrText('agent', 'prompt', a.role === 'plan' ? a.name : a.reportTo, line);
+  try {
+    io.herdrText('agent', 'prompt', a.role === 'plan' ? a.name : a.reportTo, line);
+  } catch {
+    return `${line}（這行沒送到 ${a.role === 'plan' ? a.name : a.reportTo}，請自己轉告）`;
+  }
   return line;
 }
 
@@ -349,11 +403,25 @@ export function run(argv, io) {
   }
 }
 
+/** 跑外部指令；超過時間就強制停掉、當失敗（有的指令不理一般的停止訊號） */
+export function sh(cmd, args, cwd, seconds = TIMEOUT[cmd]) {
+  try {
+    return execFileSync(cmd, args, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 1 << 26,
+      timeout: seconds * 1000,
+      killSignal: 'SIGKILL',
+    });
+  } catch (error) {
+    if (error.code !== 'ETIMEDOUT') throw error;
+    throw new Error(`${cmd} ${args[0]} 超過 ${seconds} 秒沒有回應，已停掉`);
+  }
+}
+
 function realIo() {
   const { homedir } = userInfo(); // 不看 $HOME
   const root = join(homedir, 'Desktop/Workspace/clessia');
-  const sh = (cmd, args, cwd) =>
-    execFileSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
   const herdrText = (...args) => sh('herdr', args, root);
   return {
     root,
