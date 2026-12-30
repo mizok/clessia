@@ -115,7 +115,8 @@
         }}</span>
       }
       @if (creatingSchool()) {
-        <div class="mt-2 flex items-center gap-2">
+        <!-- 輸入框自成一行，〔建立〕〔取消〕排下一行；同一行會被擠成直排（#3595） -->
+        <div class="mt-2 flex items-center gap-2 flex-wrap">
           <input
             pInputText
             [ngModel]="newSchoolName()"
