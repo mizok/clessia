@@ -10,6 +10,7 @@ import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { fetchAllPages } from '../lib/fetch-all-pages';
+import { isOnAttendeeList } from '../lib/session-roster';
 import {
   LEAVE_WINDOW_COLUMNS,
   leaveCoversSession,
@@ -329,7 +330,7 @@ app.openapi(
       let query = supabase
         .from('enrollments')
         .select(
-          `id, student_id, students(name, meal_default), classes!inner(name, campus_id, sessions!inner(session_date)), ${WITH_CLASS_EMBED}`,
+          `id, student_id, students(name, meal_default), classes!inner(name, campus_id, sessions!inner(session_date, attendee_ids)), ${WITH_CLASS_EMBED}`,
         )
         .eq('org_id', orgId)
         // 跟著班結束的照在籍算：最後一天的餐，隔天還要能補改（#3476）
@@ -354,7 +355,13 @@ app.openapi(
       for (const row of (enrollmentRows ?? []) as unknown as Record<string, unknown>[]) {
         const studentId = row['student_id'] as string;
         const student = row['students'] as { name?: string; meal_default?: boolean } | null;
-        const className = (row['classes'] as { name?: string } | null)?.name ?? '';
+        const klass = row['classes'] as {
+          name?: string;
+          sessions?: Array<{ attendee_ids?: string[] | null }>;
+        } | null;
+        // 那天只有補課、他又不在名單上：不列（#3471）；同一天任何一堂有他就算
+        if (klass?.sessions?.every((s) => !isOnAttendeeList(s.attendee_ids, studentId))) continue;
+        const className = klass?.name ?? '';
 
         const existing = candidates.get(studentId);
         if (existing) {

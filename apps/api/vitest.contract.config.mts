@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // 測試一律在 UTC 跑，跟 CI 一致（#1558）。本機時區＝台北時，拿掉 '+0800'／'Asia/Taipei' 這類突變
@@ -10,6 +11,17 @@ process.env['TZ'] ??= 'UTC';
 // 契約測試（#1435）：對**真的**本機 PostgREST 打路由，抓替身看不出來的 select／order／embed 錯誤。
 // 跟一般 spec 分開跑 —— 它要本機 Supabase 起著，`npm test` 不該依賴這個。
 export default defineConfig({
+  // 前後端共用的純函式（tsconfig 的 paths 別名 vitest 不讀，要在這裡對一份）
+  resolve: {
+    alias: {
+      '@clessia/refund-rules': fileURLToPath(
+        new URL('../../packages/refund-rules/src/index.ts', import.meta.url),
+      ),
+      '@clessia/schedule-rules': fileURLToPath(
+        new URL('../../packages/schedule-rules/src/index.ts', import.meta.url),
+      ),
+    },
+  },
   test: {
     environment: 'node',
     testTimeout: 30_000,

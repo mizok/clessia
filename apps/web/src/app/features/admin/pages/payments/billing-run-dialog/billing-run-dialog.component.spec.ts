@@ -1,8 +1,9 @@
 import { signal } from '@angular/core';
+import type { Injector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
-import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
@@ -42,6 +43,7 @@ const preview = (over: Partial<BillingRunPreview> = {}): BillingRunPreview => ({
   endingClasses: [],
   suspendedUncounted: [],
   unscheduledClasses: [],
+  periodMoves: [],
   skipped: [],
   invoices: over.students ?? 0,
   ...over,
@@ -115,6 +117,7 @@ describe('BillingRunDialogComponent', () => {
   let el: HTMLElement;
   let fixture: {
     nativeElement: HTMLElement;
+    debugElement: { injector: Injector };
     detectChanges: () => void;
     whenStable: () => Promise<unknown>;
   };
@@ -530,6 +533,64 @@ describe('BillingRunDialogComponent', () => {
     expect(text('[data-testid="run-unscheduled"]')).toContain(
       '數學班 11 月 4 堂，其中 2 堂還沒排，照固定課表數（1 位不是整個月在讀）',
     );
+  });
+
+  it('班延期、學費還沒改期的（#3529）：一班一行寫這次先不開，旁邊可以處理', async () => {
+    await create({
+      '2026-11': preview({
+        students: 1,
+        tuitionEnrollments: 1,
+        periodMoves: [
+          {
+            classId: 'k1',
+            className: '數學班',
+            opensOn: '2026-11-05',
+            enrollments: 2,
+            billingChanged: 0,
+            leaving: 0,
+          },
+        ],
+      }),
+    });
+    const note = text('[data-testid="run-period-moves"]');
+    expect(note).toContain('數學班 改到 11/5 開課，2 位的學費先前開過了，還掛在舊的那期');
+    expect(note).toContain('處理學費改期');
+
+    // 改完要重讀預覽，不然還寫著先不開；沒改就關掉的不重讀
+    const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+    const handle = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[data-testid="run-period-moves"] button')!
+        .click();
+    const before = previewFn.mock.calls.length;
+    open.mockReturnValueOnce({ onClose: of(false) } as never);
+    handle();
+    expect(previewFn).toHaveBeenCalledTimes(before);
+    open.mockReturnValueOnce({ onClose: of(true) } as never);
+    handle();
+    expect(open.mock.lastCall![1]).toMatchObject({ data: { classId: 'k1' } });
+    expect(previewFn).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it('改過計費方式的寫要先處理、有鈕；開課前就離開的只寫這次不開、沒有鈕（#3529）', async () => {
+    const cls = { classId: 'k1', className: '數學班', opensOn: '2026-11-05', enrollments: 0 };
+    const show = async (billingChanged: number, leaving: number) => {
+      TestBed.resetTestingModule();
+      await create({
+        '2026-11': preview({ students: 1, periodMoves: [{ ...cls, billingChanged, leaving }] }),
+      });
+      const box = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="run-period-moves"]',
+      )!;
+      return {
+        lines: [...box.querySelectorAll('p')].map((p) => p.textContent!.trim()),
+        button: box.querySelector('button') !== null,
+      };
+    };
+    const changed = '數學班 有 1 位改過計費方式，舊的那期學費要先處理。處理好之前先不開新的學費';
+    const leaves = '數學班 有 2 位開課前就會離開，這次不開學費';
+    expect(await show(1, 2)).toEqual({ lines: [changed, leaves], button: true });
+    expect(await show(0, 2)).toEqual({ lines: [leaves], button: false });
   });
 
   it('後面沒有固定課表的班：同一區塊寫照天數算，照樣可以開', async () => {

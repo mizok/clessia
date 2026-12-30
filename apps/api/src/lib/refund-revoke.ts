@@ -18,8 +18,9 @@ export type RevokeBlock =
   | 'recharged-since'
   /** 退的錢記在作廢的舊單上（重開後搬過來的退費）：沖掉會讓舊單淨額不是 0，只能選「錢已經給了」 */
   | 'refund-on-voided'
-  /** 退班時決定的（#3477）：少收的要收回走補收，照收的沒東西可撤 */
+  /** 退班時決定的（#3477）：減了帳單的要加回走補收，照收的沒東西可撤；全部加回了寫已加回（#3578 第 8 點） */
   | 'withdrawal-waive'
+  | 'withdrawal-recharged'
   | 'withdrawal-keep';
 
 export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, string> = {
@@ -30,7 +31,8 @@ export const REVOKE_BLOCK_MESSAGE: Record<Exclude<RevokeBlock, 'not-found'>, str
   'withdrawn-since': '已經退班，撤回救不回來；要回來上課請重新加人',
   'recharged-since': '之後補收過其中一堂，不能撤回；要收回請用補收',
   'refund-on-voided': '這筆退的錢記在作廢的舊帳單上，只能選「給了，家長要再繳」',
-  'withdrawal-waive': '退班時決定的，要收回請按補收',
+  'withdrawal-waive': '退班時減了帳單。要加回，請在上面的堂按〔補收〕',
+  'withdrawal-recharged': '已加回帳單',
   'withdrawal-keep': '退班時決定照收',
 };
 
@@ -66,11 +68,17 @@ export async function checkRevoke(
             a.meals, a.after_withdrawal, a.reason::text as reason,
             exists (select 1 from public.invoice_items w
                      where w.refund_action_id = a.id and w.waiver_role = 'waive') as waived,
-            -- 退班時的決定不算「之後的退費」：它不能撤，算進來同一張別班先前的退費就永遠撤不回（#3477 二讀）；
-            -- 同一筆報名退班前的退費另由 withdrawn-since 擋
+            -- 減了之後加回了沒（#3578 第 8 點）：列得出堂的看每堂都補收了沒，列不出堂的看明細加總回到 0
+            case when exists (select 1 from public.session_waivers sw where sw.refund_action_id = a.id)
+                 then not exists (select 1 from public.session_waivers sw
+                                   where sw.refund_action_id = a.id and sw.recharged_at is null)
+                 else coalesce((select sum(ii.amount) from public.invoice_items ii
+                                 where ii.refund_action_id = a.id), 0) >= 0 end as recharged,
+            -- 退班時的決定、決定不退多繳的（#3477 PR2）不算「之後的退費」：都沒動到錢，算進來先前的退費就撤不回
+            -- （#3477 二讀）；同一筆報名退班前的退費另由 withdrawn-since 擋
             exists (select 1 from public.refund_actions b
                      where b.invoice_id = a.invoice_id and b.revoked_at is null
-                       and b.reason <> 'withdrawal_settle'
+                       and b.reason not in ('withdrawal_settle', 'keep_overpaid')
                        and b.id <> a.id and b.created_at >= a.created_at) as later
        from public.refund_actions a
       where a.org_id = $1::uuid and a.invoice_id = $2::uuid and a.id = $3::uuid`,
@@ -88,13 +96,18 @@ export async function checkRevoke(
         later: boolean;
         reason: string;
         waived: boolean;
+        recharged: boolean;
       }
     | undefined;
   if (!a) return { block: 'not-found' };
-  if (a.reason === 'withdrawal_settle')
-    return { block: a.waived ? 'withdrawal-waive' : 'withdrawal-keep' };
+  if (a.reason === 'withdrawal_settle') {
+    if (!a.waived) return { block: 'withdrawal-keep' };
+    return { block: a.recharged ? 'withdrawal-recharged' : 'withdrawal-waive' };
+  }
   if (inv.rows[0]!.voided_at) return { block: 'voided' };
   if (a.revoked_at) return { block: 'already-revoked' };
+  // 決定不退（#3477 PR2）：沒有錢、明細、每堂紀錄，撤回只是回到待退清單；不看之後的退費、收款、退班
+  if (a.reason === 'keep_overpaid') return { action: a };
   if (a.later) return { block: 'not-latest' };
   if (await paidSince(db, { orgId, invoiceId, since: a.created_at })) {
     return { block: 'paid-since' };
@@ -307,7 +320,7 @@ export async function rechargeSessionsInTx(
 }
 
 /**
- * 退班時少收的那筆整筆補收（#3477，討論席 12-27「每一種都要能改回來」）：列不出堂、沒有每堂紀錄的
+ * 退班時減了帳單的那筆整筆補收（#3477，討論席 12-27「每一種都要能改回來」）：列不出堂、沒有每堂紀錄的
  * （堂數制、手動開的帳單只寫了負明細）才走這裡；有每堂紀錄的一堂一堂補（`rechargeSessionsInTx`）。
  * 補一筆正明細（waiver_role recharge、帶同一筆 refund_action_id），這筆的明細加起來回到 0＝補過了。
  */
@@ -347,7 +360,7 @@ export async function rechargeActionInTx(
   const item = await db.query<{ id: string }>(
     `insert into public.invoice_items (invoice_id, enrollment_id, type, note, amount, waiver_role, refund_action_id)
      values ($1, $2, 'adjustment', $3, $4, 'recharge', $5) returning id`,
-    [invoiceId, a.enrollment_id, `補收：退班時少收的（${input.note}）`, a.left, actionId],
+    [invoiceId, a.enrollment_id, `補收：加回退班時減的（${input.note}）`, a.left, actionId],
   );
   // #3519：同一堂一堂補收——補收前沒欠、補收後變欠才通知家長「帳單有更正」，去重用這筆補收明細
   const owed = owedBefore === 0 && (await owedOn(db, invoiceId)) > 0;

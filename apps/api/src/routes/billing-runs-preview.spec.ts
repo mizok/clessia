@@ -176,6 +176,7 @@ describe('POST /api/billing-runs/preview', () => {
       endingClasses: [], // 替身的班沒有結束日（R26）
       suspendedUncounted: [],
       unscheduledClasses: [],
+      periodMoves: [],
       skipped: [],
     });
   });

@@ -17,7 +17,9 @@
         maxlength="50"
         autocomplete="off"
         [placeholder]="'例如：' + (course()?.name ?? '') + ' A 班'"
-        class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
+        [attr.aria-invalid]="badField() === 'class-name' || null"
+        [attr.aria-describedby]="badField() === 'class-name' ? 'class-why' : null"
+        class="aria-invalid:border-error-700 h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
         [ngModel]="formData().name"
         (ngModelChange)="updateForm('name', $event)"
         [disabled]="loading()"
@@ -33,7 +35,9 @@
         type="number"
         min="1"
         max="200"
-        class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
+        [attr.aria-invalid]="badField() === 'class-cap' || null"
+        [attr.aria-describedby]="badField() === 'class-cap' ? 'class-why' : null"
+        class="aria-invalid:border-error-700 h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
         [ngModel]="formData().maxStudents"
         (ngModelChange)="updateForm('maxStudents', $event)"
         [disabled]="loading()"
@@ -192,13 +196,19 @@
                 label="星期"
                 [options]="weekdayOptions"
                 [value]="entry.weekday"
+                [invalid]="badField() === 'slot-' + i + '-weekday'"
+                errorId="class-why"
                 (valueChange)="updateScheduleEntry(i, 'weekday', $event)"
               />
               <label class="grid min-w-0 gap-1 text-sm font-semibold text-zinc-700"
                 >開始
                 <input
                   type="time"
-                  class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
+                  class="aria-invalid:border-error-700 h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
+                  [attr.aria-invalid]="badField() === 'slot-' + i + '-start' || null"
+                  [attr.aria-describedby]="
+                    badField() === 'slot-' + i + '-start' ? 'class-why' : null
+                  "
                   [ngModel]="entry.startTime"
                   (ngModelChange)="updateScheduleEntry(i, 'startTime', $event)"
                   [disabled]="loading()"
@@ -208,7 +218,9 @@
                 >結束
                 <input
                   type="time"
-                  class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
+                  class="aria-invalid:border-error-700 h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
+                  [attr.aria-invalid]="badField() === 'slot-' + i + '-end' || null"
+                  [attr.aria-describedby]="badField() === 'slot-' + i + '-end' ? 'class-why' : null"
                   [ngModel]="entry.endTime"
                   (ngModelChange)="updateScheduleEntry(i, 'endTime', $event)"
                   [disabled]="loading()"
@@ -329,8 +341,10 @@
         <input
           id="class-start"
           type="date"
-          class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
-          [min]="startDateMin()"
+          [attr.aria-invalid]="badField() === 'class-start' || null"
+          [attr.aria-describedby]="badField() === 'class-start' ? 'class-why' : null"
+          class="aria-invalid:border-error-700 h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
+          [attr.min]="startDateMin()"
           [ngModel]="startDate()"
           (ngModelChange)="onStartDateChange($event ?? '')"
           [disabled]="loading()"
@@ -343,7 +357,9 @@
         <input
           id="class-end"
           type="date"
-          class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
+          [attr.aria-invalid]="badField() === 'class-end' || null"
+          [attr.aria-describedby]="badField() === 'class-end' ? 'class-why' : null"
+          class="aria-invalid:border-error-700 h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 max-wide:h-11 max-wide:text-lg"
           [min]="endDateMin()"
           [ngModel]="endDate()"
           (ngModelChange)="onEndDateChange($event ?? '')"
@@ -367,7 +383,14 @@
 
   <!-- A6 `.fdlg__foot`：必填沒填不鎖死送出鈕，左邊寫還差什麼 -->
   <ng-container dialogFoot>
-    <p class="form-dialog__why" aria-live="polite">{{ whyText() }}</p>
+    <p
+      id="class-why"
+      class="form-dialog__why"
+      [class.text-error-700]="!!submitError()"
+      aria-live="polite"
+    >
+      {{ whyText() }}
+    </p>
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"

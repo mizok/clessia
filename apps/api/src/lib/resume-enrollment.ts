@@ -6,6 +6,7 @@ import { billStudent, NothingToBill } from './billing-run-write';
 import { TAKE_OVER_CLASS_END } from './cancelled-unmade';
 import { classDays } from './class-days';
 import type { Queryable } from './identity-sql';
+import { periodMoves } from './period-moves';
 import {
   billableCounts,
   billableSessions,
@@ -152,6 +153,7 @@ export async function planResume(
 
   const inClass = (period: DateRange) => ({ orgId, classIds: [enrollment.class_id], period });
   const terms = (from: string, to: string | null) => ({
+    studentId: enrollment.student_id,
     effectiveFrom: from,
     effectiveTo: to,
     lastDayUntil: enrollment.last_day_until,
@@ -234,7 +236,14 @@ export async function planResume(
   const renewing =
     head.billing_mode === 'period' &&
     (await pendingRenewalStudentsViaSql(db, orgId, [enrollment.student_id])).size > 0;
+  // 班延期、學費還沒改到新那期（#3529）：那期先不開，不然同一筆收兩次，同整批開帳
+  const moves = (
+    await periodMoves(db, { orgId, classIds: [enrollment.class_id], scope: null, today })
+  ).filter((m) => m.enrollmentId === enrollmentId);
+  const held = (p: Period) =>
+    moves.some((m) => p.range.start <= m.startsOn && m.startsOn <= p.range.end);
   for (const period of await unbilledPeriods(db, input, head, items, since)) {
+    if (held(period)) continue;
     // 還沒過的預定退班算到那天，同整批開帳
     const to = enrollment.plan_last_day ?? enrollment.effective_to;
     // 還沒產生的課也算（#3501），同整批開帳

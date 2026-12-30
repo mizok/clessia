@@ -16,6 +16,7 @@ import {
   type MealItemAnomaly,
   type TuitionCandidate,
 } from '../lib/billing-run';
+import { openedInPeriod, periodMoves, type PeriodMove } from '../lib/period-moves';
 import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
 import { invoiceInScope } from '../lib/invoice-campus-scope';
@@ -375,6 +376,8 @@ interface RunPlan {
   /** 範圍內、這個週期至少有一筆學費已經開過的學生（預覽的「已開過」用） */
   readonly tuitionBilledStudents: Set<string>;
   readonly dueDays: number;
+  /** 班延期、學費還沒改到這段的（#3529）：這次先不開 */
+  readonly periodMoves: readonly PeriodMove[];
   /** 班級在這期當中結束的報名 → 那班（R26 預覽提醒；照原價開，不折算） */
   readonly endingClassOf: ReadonlyMap<string, EndingClass>;
   /** 停權過、但數不出停幾堂的報名：照開，預覽提醒財務自己看（#3455） */
@@ -503,6 +506,7 @@ async function planRun(
 
   /** 算這筆報名要付哪幾堂用的 */
   const termsOf = (row: Record<string, unknown>) => ({
+    studentId: row['student_id'] as string,
     effectiveFrom: row['billable_from'] as string,
     effectiveTo: (row['effective_to'] as string | null) ?? null,
     lastDayUntil: (row['last_day_until'] as string | null) ?? null,
@@ -511,13 +515,13 @@ async function planRun(
   });
 
   // ── 停權期間沒來的堂不收（#3455）：跟恢復時補開同一支 ──
-  const billable = enrollmentRows.filter(inThisCalendar);
+  const inScope = enrollmentRows.filter(inThisCalendar);
   const pausedIds = await sqlRead(
     '停權過的報名',
     everSuspended(
       db,
       orgId,
-      billable.map((row) => row['id'] as string),
+      inScope.map((row) => row['id'] as string),
     ),
   );
   const suspendedOf = await sqlRead(
@@ -525,7 +529,7 @@ async function planRun(
     countSuspended(
       db,
       orgId,
-      billable
+      inScope
         .filter((row) => pausedIds.has(row['id'] as string))
         .map((row) => {
           const terms = termsOf(row);
@@ -546,7 +550,7 @@ async function planRun(
     ),
   );
 
-  const candidates: TuitionCandidate[] = billable.map((row) => ({
+  const candidates: TuitionCandidate[] = inScope.map((row) => ({
     suspended: suspendedOf.get(row['id'] as string),
     enrollmentId: row['id'] as string,
     sessions: billableCounts(sessionsOf.get(row['class_id'] as string), termsOf(row), range),
@@ -568,6 +572,16 @@ async function planRun(
         : null,
   }));
 
+  // ── 班延期（#3529）：學費該改到這段、還沒處理的先不開，不然同一筆會收兩次 ──
+  // 只留這次本來會開的人：改成月繳的不寫在期繳那次
+  const billable = new Set(candidates.map((x) => x.enrollmentId));
+  const moves = (
+    await sqlRead('班延期待改期的學費', periodMoves(db, { orgId, classIds, scope, today }))
+  ).filter(
+    (m) => billable.has(m.enrollmentId) && range.start <= m.startsOn && m.startsOn <= range.end,
+  );
+  const held = new Set(moves.map((m) => m.enrollmentId));
+
   // ── 冪等：這個週期已經開過帳的報名 ──────────────────────
   // ⚠️ 這支少看到一筆就是重複開帳（invoice_items 沒有 UNIQUE 擋）。所以：id 不放網址（414）、
   // 列不能被 1000 截斷、讀不到就中止。作廢單上的學費列不算開過（#898 裁決 B）
@@ -580,7 +594,12 @@ async function planRun(
     );
   }
 
-  const plannedTuition = planTuitionItems(candidates, alreadyBilled, range, basis);
+  const plannedTuition = planTuitionItems(
+    candidates.filter((x) => !held.has(x.enrollmentId)),
+    alreadyBilled,
+    range,
+    basis,
+  );
   const tuitionBilledStudents = new Set(
     candidates.filter((x) => alreadyBilled.has(x.enrollmentId)).map((x) => x.studentId),
   );
@@ -638,6 +657,7 @@ async function planRun(
     mealThrough,
     tuitionBilledStudents,
     dueDays,
+    periodMoves: moves,
     endingClassOf,
     suspendedUncounted: new Map(
       plannedTuition.flatMap(({ enrollmentId }) => {
@@ -658,6 +678,29 @@ async function planRun(
     ),
   };
 }
+
+/** 一班一列，算幾位（同一位有兩筆只算一次） */
+const movesByClass = (moves: readonly PeriodMove[]) => {
+  const byClass = new Map<string, { move: PeriodMove; who: Map<string, PeriodMove['blocked']> }>();
+  for (const move of moves) {
+    const row = byClass.get(move.classId) ?? { move, who: new Map() };
+    row.who.set(move.enrollmentId, move.blocked);
+    byClass.set(move.classId, row);
+  }
+  return [...byClass.values()].map(({ move, who }) => {
+    const count = (blocked: string) => [...who.values()].filter((b) => b === blocked).length;
+    const billingChanged = count('BILLING_CHANGED');
+    const leaving = count('LEAVES_BEFORE_OPENING');
+    return {
+      classId: move.classId,
+      className: move.className,
+      opensOn: move.opensOn,
+      enrollments: who.size - billingChanged - leaving,
+      billingChanged,
+      leaving,
+    };
+  });
+};
 
 const RunBodySchema = z
   .object({
@@ -975,6 +1018,17 @@ app.openapi(
                   enrollments: z.number(),
                 }),
               ),
+              /** 班延期、學費還沒改到這段的（#3529）：一班一列，這次先不開。`enrollments`＝幾位要改期；`billingChanged`＝改過計費方式、要先處理；`leaving`＝開課前就離開、不用處理 */
+              periodMoves: z.array(
+                z.object({
+                  classId: DbUuidSchema,
+                  className: z.string(),
+                  opensOn: z.string(),
+                  enrollments: z.number(),
+                  billingChanged: z.number(),
+                  leaving: z.number(),
+                }),
+              ),
               /** 這次會略過的學生（期 run：續課異動處理中） */
               skipped: z.array(
                 z.object({
@@ -1061,7 +1115,9 @@ app.openapi(
       const opened = await mustReadAll('這一筆開過的帳單', (from, to) => {
         const select: string =
           'id, campus_id' +
-          (plan.isMonthRun ? '' : ', run_items:invoice_items!inner(billing_period_id)');
+          (plan.isMonthRun
+            ? ''
+            : ', run_items:invoice_items!inner(billing_period_id, original_billing_period_id)');
         const query = supabase
           .from('invoices')
           .select(select)
@@ -1072,7 +1128,9 @@ app.openapi(
             ? query.eq('note', plan.runNote)
             : query
                 .like('note', PERIOD_RUN_NOTE_LIKE)
-                .eq('run_items.billing_period_id', plan.billingPeriodId as string)
+                .or(openedInPeriod(plan.billingPeriodId as string), {
+                  referencedTable: 'run_items',
+                })
         )
           .order('id')
           .range(from, to);
@@ -1153,6 +1211,7 @@ app.openapi(
           unscheduledClasses: [...unscheduled.values()].sort((a, b) =>
             a.className.localeCompare(b.className),
           ),
+          periodMoves: movesByClass(plan.periodMoves),
           skipped,
         },
         200,

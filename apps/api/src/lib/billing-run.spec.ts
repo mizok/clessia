@@ -242,10 +242,13 @@ describe('planTuitionItems', () => {
       state: i === 1 ? ('moved' as const) : ('held' as const),
       cancelledAt: null,
       takenSessionId: `m${i}`,
+      attendeeIds: null,
+      classEndCancelled: false,
     }));
     const sessions = sessionCounts(
       rows,
       {
+        studentId: 's1',
         effectiveFrom: '2026-04-01',
         effectiveTo: null,
         lastDayUntil: null,

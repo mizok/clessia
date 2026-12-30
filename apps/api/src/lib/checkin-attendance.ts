@@ -113,7 +113,9 @@ function checkinAttendanceRows(input: CheckinAttendanceInput): CheckinAttendance
 
   return input.cards.flatMap((card) => {
     const covered = daily.filter((e) => checkinCoversSession(card.campusId, e.campus_id ?? null));
-    const enrolled = new Set(enrolledEventIds(covered, card.enrollments, input.date));
+    const enrolled = new Set(
+      enrolledEventIds(covered, card.enrollments, input.date, card.studentId),
+    );
     const eventIds = new Set([...enrolled, ...trialEventIds(covered, card.trialSessionIds)]);
     return [...eventIds].flatMap((eventId): CheckinAttendanceRow[] => {
       const event = eventById.get(eventId);

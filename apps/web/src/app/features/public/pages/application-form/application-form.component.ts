@@ -40,6 +40,7 @@ import {
 import { PublicFormsService, type CaptchaConfig } from './public-forms.service';
 import { BackdropCloseDirective } from '@shared/directives/backdrop-close.directive';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { focusFirstError } from '@shared/utils/focus-first-error.util';
 import { motionMs } from '@shared/utils/motion.util';
 
 type View = 'form' | 'done' | 'disabled' | 'load-failed';
@@ -332,7 +333,7 @@ export class ApplicationFormComponent {
     this.why.set(summary);
     if (summary) {
       this.shakeWhy();
-      this.focusFirstError();
+      focusFirstError(this.host.nativeElement, '[data-invalid="true"]');
       return;
     }
 
@@ -416,22 +417,6 @@ export class ApplicationFormComponent {
       ],
       { duration: motionMs('--motion-pane'), easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
     );
-  }
-
-  private focusFirstError(): void {
-    // 錯誤框要等這一輪變更偵測畫上去
-    requestAnimationFrame(() => {
-      const box = (this.host.nativeElement as HTMLElement).querySelector<HTMLElement>(
-        '[data-invalid="true"]',
-      );
-      if (!box) return;
-      const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      box.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
-      const input = box.querySelector<HTMLElement>(
-        'input:not([type=checkbox]):not([type=radio]), textarea',
-      );
-      input?.focus({ preventScroll: true });
-    });
   }
 
   private showDone(waitlistIds: string[], alreadyReceived: boolean): void {

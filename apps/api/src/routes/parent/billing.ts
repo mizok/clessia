@@ -40,6 +40,8 @@ const ParentInvoiceItemSchema = z
      * 只回名稱，不回 `billingPeriodId`（allowlist）
      */
     billingPeriodName: z.string().nullable(),
+    /** 班延期改過期的學費（#3529）：「原 10–12 月，班延到 1/5 開課」；沒改過是 null */
+    movedFrom: z.object({ label: z.string(), opensOn: z.string() }).nullable(),
     /** 退班時減的那筆（#3300）：畫面寫「退班」不寫「折扣」。備註本身不給家長看 */
     isWithdrawal: z.boolean(),
     /** 沒上的課不收，減的那筆（#3455）：畫面寫「沒上的課」不寫「折扣」 */
@@ -197,6 +199,7 @@ function toParentInvoice(
           ? trialClassNames.get(invoice.id)
           : item.enrollmentId && classNames.get(item.enrollmentId)) || null,
       billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
+      movedFrom: item.movedFrom,
       isWithdrawal: item.type === 'adjustment' && !!item.note?.startsWith(WITHDRAW_NOTE),
       isWaived: item.waiverRole === 'waive',
     })),

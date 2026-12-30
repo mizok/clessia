@@ -20,6 +20,7 @@ import {
   type ActivatedRow,
   type ChangedRow,
 } from './record-payment';
+import { refundOf } from '@clessia/refund-rules';
 
 /**
  * 退費先問原因、少收多少由財務填（#3434 R22；擁有者 2026-12-27：「給齊課堂資訊條件、學生上課的狀況，
@@ -126,7 +127,7 @@ interface InvoiceHead {
   readonly enrollments: readonly string[];
 }
 
-async function readHead(
+export async function readHead(
   db: Queryable,
   orgId: string,
   invoiceId: string,
@@ -246,9 +247,6 @@ export async function planRefund(
     }
   }
 }
-
-const refundOf = (head: InvoiceHead, lowerBy: number) =>
-  Math.max(0, head.netPaid - (head.total - lowerBy));
 
 const hasPack = async (db: Queryable, invoiceId: string, enrollmentId: string) =>
   (
@@ -770,7 +768,7 @@ export interface RefundOptions {
   }>;
   readonly actions: ReadonlyArray<{
     readonly id: string;
-    readonly reason: RefundReason | 'transfer' | 'withdrawal_settle';
+    readonly reason: RefundReason | 'transfer' | 'withdrawal_settle' | 'keep_overpaid';
     readonly amount: number;
     readonly createdAt: string;
     readonly revokedAt: string | null;
@@ -894,7 +892,7 @@ export async function refundOptions(
   const actions = [];
   for (const a of acts as Array<{
     id: string;
-    reason: RefundReason | 'transfer' | 'withdrawal_settle';
+    reason: RefundReason | 'transfer' | 'withdrawal_settle' | 'keep_overpaid';
     amount: number;
     created_at: string;
     revoked_at: string | null;

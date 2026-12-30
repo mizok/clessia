@@ -277,6 +277,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       endingClasses: [], // 班沒有結束日（R26）
       suspendedUncounted: [],
       unscheduledClasses: [],
+      periodMoves: [],
       skipped: [],
     });
   });
@@ -410,8 +411,9 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
 
   // 開帳入口搬家④（計畫席 12-08）：期「跑過沒」只認期 run 開出的單（備註「〔期名〕帳務作業」＋明細掛這期）
   it('期：手動單不算跑過、已結束照樣提醒；開帳跑過就不提醒、預覽數得到開過的張數；期改名也認得', async () => {
+    // 在讀的有 3 位，其中一位已經手動開過這期學費，不會再開（#3529）
     expect(await upcoming()).toEqual([
-      expect.objectContaining({ stage: 'ended', pendingEnrollmentCount: 3 }),
+      expect.objectContaining({ stage: 'ended', pendingEnrollmentCount: 2 }),
     ]);
     expect((await preview({ billingPeriodId: fx.period })).body['invoicesAlreadyOpened']).toBe(0);
 

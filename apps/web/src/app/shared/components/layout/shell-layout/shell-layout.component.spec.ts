@@ -1444,6 +1444,9 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const { el } = await setup(['parent'], 'parent');
       expect(bell(el)!.classList).toContain('size-11');
       expect(bell(el)!.classList).toContain('wide:size-10');
+      // 底色畫小一圈（#3597）：不能塗在整顆按鈕上
+      expect(bell(el)!.classList).toContain('hover-pad');
+      expect(bell(el)!.className).not.toMatch(/(^| )(hover|aria-\[current=page\]):bg-/);
     });
 
     it('帳戶鈕：手機 44、桌機 40；右邊距 -6px 手機桌機都有，頭像右緣跟 Logo 左緣一樣離邊 16px（#1850）', async () => {

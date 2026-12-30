@@ -1500,6 +1500,56 @@ run('恢復停權（#3455）', () => {
       expect((await billsIn(e, fx.p3)).map((i) => i.total)).toEqual([3000]);
     });
 
+    it('班延期、學費還沒改到第二期（#3529）：第二期先不補開，改期後就是原本那張，不收兩次', async () => {
+      const { e, klass, student } = await setup();
+      await bill(e, fx.p1, { paid: 3000 });
+      await suspend(e, 10);
+      expect((await preview(e)).newInvoices).toMatchObject([{ title: '第二期學費' }]);
+      // 一堂都沒上過，班延到第二期才開課
+      await q('delete from attendance_records where student_id = $1', [student]);
+      await q('delete from sessions where class_id = $1 and session_date < $2', [klass, d(3)]);
+      await q('update classes set start_date = $2 where id = $1', [klass, d(3)]);
+      expect(await preview(e)).toMatchObject({ invoices: [], newInvoices: [] });
+      expect((await resume(e, [], 0, null)).status).toBe(200);
+      expect(await billsIn(e, fx.p2)).toEqual([]);
+      const { body } = await send(`/api/period-moves?classId=${klass}`);
+      const [move] = body['data'] as Array<{ itemId: string }>;
+      const moved = await send('/api/period-moves', {
+        items: [{ itemId: move!.itemId, billingPeriodId: fx.p2, periodMonth: null }],
+      });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect((await billsIn(e, fx.p2)).map((i) => i.total)).toEqual([3000]);
+      expect(await billsIn(e, fx.p1)).toEqual([]);
+    });
+
+    it('只擋要改過去的那期、只擋他自己：再下一期照補開；同學要改期，不影響沒開過帳的他', async () => {
+      const { e, klass, student } = await setup();
+      const mate = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
+         values ($1, $2, $3, 'active', 'period', $4, $5)`,
+        [
+          ctx.orgId,
+          klass,
+          await one("insert into students (org_id, name, grade) values ($1, '同學', 'J2')", [
+            ctx.orgId,
+          ]),
+          fx.template,
+          d(-42),
+        ],
+      );
+      await session(klass, d(35));
+      await bill(mate, fx.p1);
+      await bill(mate, fx.p3);
+      await suspend(e, 10);
+      await q('delete from attendance_records where student_id = $1', [student]);
+      await q('delete from sessions where class_id = $1 and session_date < $2', [klass, d(3)]);
+      await q('update classes set start_date = $2 where id = $1', [klass, d(3)]);
+      const titles = async () => (await preview(e)).newInvoices.map((i: any) => i.title);
+      expect(await titles()).toEqual(['第二期學費', '第三期學費']);
+      await bill(e, fx.p1);
+      expect(await titles()).toEqual(['第三期學費']);
+    });
+
     it('下一期一堂都還沒排：不當成整期都停，照開整期', async () => {
       const { e, klass } = await onlyFirst();
       await bill(e, fx.p1, { paid: 3000 });

@@ -476,6 +476,14 @@ describe('EnrollmentsPage', () => {
         }),
         enrollment({ id: 'c', effectiveFrom: '2026-09-02', effectiveTo: null, billingMode: null }),
         enrollment({ id: 'd', effectiveFrom: '2026-09-03', billingMode: 'session_pack' }),
+        // 還沒開始就走了：不寫倒過來的日期（#3539）
+        enrollment({
+          id: 'e',
+          status: 'withdrawal',
+          effectiveFrom: '2026-10-10',
+          effectiveTo: '2026-09-26',
+          billingMode: 'monthly',
+        }),
       ]);
 
       expect(qa('period-text').map((e) => e.textContent?.trim())).toEqual([
@@ -483,6 +491,7 @@ describe('EnrollmentsPage', () => {
         '9/1 起 · 期繳',
         '9/2 起',
         '9/3 起 · 堂數制',
+        '原定 10/10 開始，沒上過課 · 月繳',
       ]);
     });
 

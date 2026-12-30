@@ -45,6 +45,7 @@ import { hasPermission } from '../lib/permissions';
 import { REMOVAL_BLOCK_MESSAGE, REMOVAL_REFUSAL_MESSAGE } from '../lib/remove-enrollment';
 import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
+import { keepOverpaidInTx, type KeepOverpaidResult, overpaidQueue } from '../lib/overpaid-queue';
 import { withTx } from '../lib/pg-tx';
 import { refundProof } from '../lib/refund-proof';
 import {
@@ -102,6 +103,8 @@ const InvoiceItemSchema = z
       .nullable(),
     /** 期繳明細的收費期間名；月繳、餐費等是 null */
     billingPeriodName: z.string().nullable(),
+    /** 班延期改過期的學費（#3529）：「原 10–12 月，班延到 1/5 開課」；沒改過是 null */
+    movedFrom: z.object({ label: z.string(), opensOn: z.string() }).nullable(),
     /** 少收、補收寫的明細；作廢重開時照抄，不能手改（#3434） */
     waiverRole: z.enum(['waive', 'recharge']).nullable(),
   })
@@ -856,6 +859,130 @@ function toSummaryInvoice(row: Record<string, unknown>) {
     ),
   };
 }
+
+// ============================================================
+// 待退清單（#3477 PR2）：沒作廢、已繳比應繳多的帳單；收費頁待辦列的數字＝這支回的筆數
+// ============================================================
+const OverpaidRowSchema = z.object({
+  invoiceId: z.string(),
+  invoiceNo: z.string().nullable(),
+  studentId: z.string(),
+  studentName: z.string(),
+  classNames: z.array(z.string()),
+  total: z.number(),
+  netPaid: z.number(),
+  overpaid: z.number(),
+});
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/overpaid-queue',
+    tags: ['Invoices'],
+    summary: '待退清單：已繳比應繳多、還沒退也沒決定不退的帳單',
+    request: { query: z.object({ campusId: CampusIdQuerySchema }) },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: z.object({ data: z.array(OverpaidRowSchema) }) } },
+      },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const { campusId } = c.req.valid('query');
+    const data = await overpaidQueue(pool, {
+      orgId: c.get('orgId'),
+      campusIds: campusFilterIds(getCampusScope(c), campusId),
+    });
+    return c.json({ data: data.map((r) => ({ ...r, classNames: [...r.classNames] })) }, 200);
+  },
+);
+
+const KEEP_OVERPAID_ERRORS = {
+  'not-found': { status: 404, error: '帳單不存在' },
+  voided: { status: 409, error: '這張已作廢' },
+  stale: { status: 409, error: '帳單剛被改過，請重新看一次' },
+  'not-overpaid': { status: 409, error: '這張已經沒有多繳的錢了' },
+  'already-kept': { status: 409, error: '這筆已經決定不退了' },
+} as const;
+
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/keep-overpaid',
+    tags: ['Invoices'],
+    summary: '多繳的決定不退：記原因（家長看不到），從待退清單拿掉；多繳金額變了會再列出來',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              note: z.string().trim().min(1).max(500),
+              expected: z.object({ total: z.number().int(), netPaid: z.number().int() }),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: '成功',
+        content: { 'application/json': { schema: z.object({ actionId: z.string() }) } },
+      },
+      400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      409: { description: '不能記', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    if (!(await findScopedInvoice(c, id, 'id'))) {
+      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    let r: KeepOverpaidResult;
+    try {
+      r = await withTx(pool, (db) =>
+        keepOverpaidInTx(db, {
+          orgId,
+          userId,
+          invoiceId: id,
+          note: body.note,
+          expected: body.expected,
+        }),
+      );
+    } catch (err) {
+      console.error('[invoices] keep overpaid failed', err);
+      return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
+    }
+    if (r.status === 'error') {
+      const e = KEEP_OVERPAID_ERRORS[r.error];
+      return c.json({ error: e.error, code: r.error.toUpperCase().replace(/-/g, '_') }, e.status);
+    }
+    logAudit(
+      c.get('supabase'),
+      {
+        orgId,
+        userId,
+        resourceType: 'payment_record',
+        resourceId: id,
+        action: 'update',
+        details: { keep_overpaid: r.actionId, amount: r.overpaid, note: body.note },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json({ actionId: r.actionId }, 201);
+  },
+);
 
 // ============================================================
 // GET /api/invoices/:id/meal-records —— 收費單附的整月訂餐表（擁有者 12-08）
@@ -2572,7 +2699,7 @@ app.openapi(
     path: '/{id}/recharges',
     tags: ['Invoices'],
     summary:
-      '補收指定堂（那堂改成照收，帳單加回免掉的金額）；帶 actionId＝退班時少收、列不出堂的那筆整筆補收（#3477）',
+      '補收指定堂（那堂改成照收，帳單加回免掉的金額）；帶 actionId＝退班時減了帳單、列不出堂的那筆整筆補收（#3477）',
     request: {
       params: z.object({ id: DbUuidSchema }),
       body: {
@@ -2632,7 +2759,7 @@ app.openapi(
       if (r.block === 'not-found')
         return c.json(
           {
-            error: 'actionId' in body ? '找不到這筆退班時少收的紀錄' : '找不到這幾堂的不收紀錄',
+            error: 'actionId' in body ? '找不到這筆退班時減帳單的紀錄' : '找不到這幾堂的不收紀錄',
             code: 'NOT_FOUND',
           },
           404,

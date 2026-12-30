@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import { ENROLLED_STATUSES } from './session-roster';
+import { ENROLLED_STATUSES, ON_ATTENDEE_LIST_SQL } from './session-roster';
 import { addDaysToDateString } from './taipei-date';
 
 /** 退班那天這班的一堂課（停課的不算） */
@@ -76,13 +76,49 @@ export async function withdrawalSessions(
        from public.enrollments e
        join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
       where e.org_id = $1::uuid and e.id = $2::uuid
-        and s.session_date = $3::date and s.status <> 'cancelled'`,
+        and s.session_date = $3::date and s.status <> 'cancelled'
+        and ${ON_ATTENDEE_LIST_SQL}`,
     [orgId, enrollmentId, today],
   );
   return (rows as Array<{ start_time: string; event_id: string | null }>).map((row) => ({
     startTime: row.start_time,
     eventId: row.event_id,
   }));
+}
+
+/** 這次報名期間、這個班的出勤；試聽那堂不算（#3231 同一個判準：試聽是另一件事，留著） */
+export const ATTENDANCE_OF_ENROLLMENT = `
+  from public.enrollments e
+  join public.sessions s on s.class_id = e.class_id and s.org_id = e.org_id
+   and s.session_date >= e.effective_from
+   and (e.effective_to is null or s.session_date <= e.effective_to)
+  join public.attendance_records ar
+    on ar.event_id = s.event_id and ar.student_id = e.student_id and ar.org_id = e.org_id
+ where e.org_id = $1::uuid and e.id = $2::uuid
+   and not exists (
+     select 1 from public.trial_sessions ts
+       join public.trial_requests tr on tr.id = ts.trial_request_id
+      where ts.session_id = s.id and tr.org_id = e.org_id and tr.student_id = e.student_id
+        and tr.status in ('scheduled', 'completed'))`;
+
+/**
+ * 收過錢（含已退掉的）、有出席：移除因為這兩個擋，退班就因為這兩個放行「一堂都不上」（#3539）。
+ * 兩邊一定要用同一支，不然會有人兩邊都被推去另一邊。
+ */
+export async function paidOrAttended(
+  db: Queryable,
+  orgId: string,
+  enrollmentId: string,
+): Promise<{ readonly paid: boolean; readonly attended: boolean }> {
+  const { rows } = await db.query(
+    `select
+       exists (select 1 from public.payment_records p
+                 join public.invoice_items ii on ii.invoice_id = p.invoice_id
+                where p.org_id = $1::uuid and ii.enrollment_id = $2::uuid) as paid,
+       exists (select 1 ${ATTENDANCE_OF_ENROLLMENT} and ar.status = 'present') as attended`,
+    [orgId, enrollmentId],
+  );
+  return rows[0] as { paid: boolean; attended: boolean };
 }
 
 export interface CardEnrollment {

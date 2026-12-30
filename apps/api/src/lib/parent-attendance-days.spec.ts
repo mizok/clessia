@@ -63,6 +63,7 @@ const record = (
 const base = {
   dateFrom: '2026-10-13',
   dateTo: '2026-10-22',
+  studentId: 'kid',
   enrollments: [enrollment()],
   sessions: [] as DaysSession[],
   trialSessionIds: new Set<string>(),

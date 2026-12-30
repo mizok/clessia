@@ -1390,15 +1390,15 @@ type WithdrawalFailure =
 const WITHDRAWAL_MESSAGE: Record<WithdrawalFailure, string> = {
   'not-found': '找不到這筆報名',
   closed: '這筆報名已經退班或作廢了，請重新整理',
-  'class-ended': '這個班已經提前結束了。要少收或退錢，請到這位學生的帳單按「退費」',
-  'before-start': '這筆報名還沒上過課，退班日會早於報名日。請改用「移除」',
+  'class-ended': '這個班已經提前結束了。要退錢或少收，請到這位學生的帳單按「退費」',
+  'before-start': '最後上課日不能早於報名開始日。還沒上過課、也沒繳過錢的，請改用「移除」',
   'too-early': '最後上課日不能早於最後一次出席的那天',
   'too-late': '最後上課日不能晚於這班的結束日',
   future: '最後上課日不能晚於今天',
   stale: '帳單、出席或訂餐剛剛有變動，請看過新的金額再按一次',
   negative: '減掉之後帳單會變成負數，請先到帳單改折扣的金額',
-  'amount-invalid': '少收或還沒開帳的金額不對，請重新填',
-  'note-required': '請寫照收或少收的原因（家長看不到）',
+  'amount-invalid': '退錢、少收或還沒開帳的金額不對，請重新填',
+  'note-required': '請寫帳單這樣處理的原因（家長看不到）',
 };
 
 const SCHEDULE_MESSAGE = {
@@ -1434,6 +1434,10 @@ const SettlementInvoiceSchema = z.object({
 const WithdrawalPlanSchema = z
   .object({
     lastDay: z.string(),
+    /** 還沒上過課、可以選「一堂都不上」的人的開始日；其他人是 null（#3539） */
+    startDay: z.string().nullable(),
+    /** 這份試算是一堂都不上 */
+    noClass: z.boolean(),
     minDay: z.string(),
     /** 最晚能選哪天；沒有結束日是 null。晚於今天＝預定（#3405） */
     maxDay: z.string().nullable(),
@@ -1509,6 +1513,7 @@ app.openapi(
       params: z.object({ id: DbUuidSchema }),
       query: z.object({
         lastDay: z.string().date().optional(),
+        noClass: z.literal('true').optional(),
         finishToday: z.enum(['true', 'false']).optional(),
       }),
     },
@@ -1523,7 +1528,7 @@ app.openapi(
   async (c) => {
     if (!canWithdraw(c)) return c.json(WITHDRAW_FORBIDDEN, 403);
     const { id } = c.req.valid('param');
-    const { lastDay, finishToday } = c.req.valid('query');
+    const { lastDay, noClass, finishToday } = c.req.valid('query');
     const orgId = c.get('orgId');
     const { data: inScope } = await findEnrollmentInScope(
       c.get('supabase'),
@@ -1540,6 +1545,7 @@ app.openapi(
       today: getCurrentTaipeiDateString(),
       now: taipeiTimeNow(),
       lastDay,
+      noClass: noClass === 'true',
       finishToday: finishToday === undefined ? undefined : finishToday === 'true',
     });
     if (!result.ok) {
@@ -1576,40 +1582,48 @@ app.openapi(
       body: {
         content: {
           'application/json': {
-            schema: z.object({
-              lastDay: z.string().date(),
-              finishToday: z.boolean().default(false),
-              reason: z.string().trim().min(1).max(500),
-              /**
-               * 這班的每張帳單都要有：`waive` 少收多少、null＝全部照收；`total`／`netPaid` 是畫面上看到的，
-               * 跟伺服器鎖住後重算的不同就 409
-               */
-              invoices: z
-                .array(
-                  z.object({
-                    id: DbUuidSchema,
-                    // 上限同 parent-requests 的金額欄
-                    waive: z.number().int().positive().max(1_000_000).nullable(),
-                    total: z.number().int(),
-                    netPaid: z.number().int(),
-                  }),
-                )
-                .max(100),
-              /** 還沒開帳的月或期都要有：填多少就開多少，0 也開 */
-              unbilled: z
-                .array(
-                  z.object({
-                    periodMonth: z.string().date().nullable(),
-                    billingPeriodId: DbUuidSchema.nullable(),
-                    amount: z.number().int().nonnegative().max(1_000_000),
-                  }),
-                )
-                .max(24)
-                .default([]),
-              /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
-              keepNote: z.string().trim().max(500).nullable().default(null),
-              cancelMeals: z.array(z.string().date()).max(200).default([]),
-            }),
+            schema: z
+              .object({
+                /** 不給＝`noClass` */
+                lastDay: z.string().date().optional(),
+                /** 一堂都不上：日期由伺服器在這一刻算，過了午夜才按也不會錯（#3539） */
+                noClass: z.boolean().default(false),
+                finishToday: z.boolean().default(false),
+                reason: z.string().trim().min(1).max(500),
+                /**
+                 * 這班的每張帳單都要有：`waive` 少收多少、null＝全部照收；`total`／`netPaid` 是畫面上看到的，
+                 * 跟伺服器鎖住後重算的不同就 409
+                 */
+                invoices: z
+                  .array(
+                    z.object({
+                      id: DbUuidSchema,
+                      // 上限同 parent-requests 的金額欄
+                      waive: z.number().int().positive().max(1_000_000).nullable(),
+                      total: z.number().int(),
+                      netPaid: z.number().int(),
+                    }),
+                  )
+                  .max(100),
+                /** 還沒開帳的月或期都要有：填多少就開多少，0 也開 */
+                unbilled: z
+                  .array(
+                    z.object({
+                      periodMonth: z.string().date().nullable(),
+                      billingPeriodId: DbUuidSchema.nullable(),
+                      amount: z.number().int().nonnegative().max(1_000_000),
+                    }),
+                  )
+                  .max(24)
+                  .default([]),
+                /** 照收、少收、不收的原因（家長看不到）；跟退班原因分開 */
+                keepNote: z.string().trim().max(500).nullable().default(null),
+                cancelMeals: z.array(z.string().date()).max(200).default([]),
+              })
+              .refine((b) => b.noClass || b.lastDay, {
+                message: '請選最後上課日',
+                path: ['lastDay'],
+              }),
           },
         },
       },
@@ -2402,6 +2416,7 @@ app.openapi(
     const input = {
       ...body,
       orgId: c.get('orgId'),
+      studentId: null,
       agreedAmount: body.agreedAmount ?? null,
       effectiveTo: body.effectiveTo ?? null,
     };

@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 
 import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
-import { periodSessions } from './period-sessions';
+import { forStudent, periodSessions } from './period-sessions';
 import { monthRange, type DateRange } from './proration';
 import { suspensionMisses } from './suspension-misses';
 
@@ -120,8 +120,10 @@ export async function invoiceSessions(
   if (input.effectiveTo !== undefined) e.effective_to = input.effectiveTo;
   // 這期的堂用 #3480 的同一份（停課的也在，財務看得到）；只留報名期間內的（看實際那天，停課看原本那天）。
   // 期間外但這筆報名記過不收的也留（退班少收記到最後上課日之後的堂，退費視窗要補收得到，#3477 二讀）
-  const all =
-    (await periodSessions(db, { orgId, classIds: [e.class_id], period })).get(e.class_id) ?? [];
+  // 補課沒排他的（#3471）對他是停課沒補，不看別人補課那堂
+  const all = (
+    (await periodSessions(db, { orgId, classIds: [e.class_id], period })).get(e.class_id) ?? []
+  ).map((p) => forStudent(p, e.student_id));
   const { rows: ws } = await db.query(
     `select id, session_id, amount, source::text as source, recharged_at is not null as recharged
        from public.session_waivers w

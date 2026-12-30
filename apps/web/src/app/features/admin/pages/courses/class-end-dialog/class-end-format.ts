@@ -1,3 +1,5 @@
+import type { BatchClassEnd } from '@core/classes.service';
+
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 /** `2027-01-18` → `1/18（一）`；年份不同才寫年 */
 export function day(date: string, withYear = false): string {
@@ -13,3 +15,23 @@ export const days = (dates: readonly string[]) => dates.map((d) => day(d)).join(
 export const tellsParents = (
   classes: readonly { readonly sessionCount: number; readonly unscheduledCount: number }[],
 ) => classes.some((x) => x.sessionCount + x.unscheduledCount > 0);
+
+/** 整班家長都會通知的班數：跟 `announceClassEnd` 發整班通知同一個條件 */
+const toldCount = (d: BatchClassEnd) => d.classes.filter((c) => tellsParents([c])).length;
+
+/** 首句後半：會通知哪些家長（#3549）。沒有課要取消的班，取消了餐一樣會通知那位家長 */
+export function willTellParents(d: BatchClassEnd): string {
+  const n = toldCount(d);
+  if (n > 0 && n === d.classes.length) return '，並通知這些班的家長';
+  if (n > 0) return `，並通知其中 ${n} 個班的家長；其他班沒有課要取消，有取消餐的才通知那位家長`;
+  return d.meals.length + d.todayMeals.length + d.elsewhereMeals.length > 0
+    ? '，有取消餐的會通知那位家長'
+    : '';
+}
+
+/** 完成提示的後半；`picked`＝行政勾了要取消的餐 */
+export function toldParents(d: BatchClassEnd, picked: ReadonlySet<string>): string {
+  const n = toldCount(d);
+  if (n > 0) return n === d.classes.length ? '，已通知這些班的家長' : `，已通知 ${n} 個班的家長`;
+  return d.meals.length + picked.size > 0 ? '，已通知取消餐的家長' : '';
+}
