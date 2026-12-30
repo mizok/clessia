@@ -409,7 +409,7 @@ export class SettingsPage implements OnInit {
       });
   }
 
-  /** #1073：家長待付款頁看到的帳戶資訊（機構預設；分校可在分校設定覆寫）。清空＝未設定 */
+  /** #3506：每存一次多一版，清空＝印標準文字 */
   protected saveRefundTerms(): void {
     this.savingRefundTerms.set(true);
     this.orgSettingsService.updateSettings({ refundTerms: this.refundTermsValue }).subscribe({
@@ -435,6 +435,7 @@ export class SettingsPage implements OnInit {
     });
   }
 
+  /** #1073：家長待付款頁看到的帳戶資訊（機構預設；分校可在分校設定覆寫）。清空＝未設定 */
   protected savePaymentInfo(): void {
     this.savingPaymentInfo.set(true);
     this.orgSettingsService.updateSettings({ paymentInfo: this.paymentInfoValue }).subscribe({
