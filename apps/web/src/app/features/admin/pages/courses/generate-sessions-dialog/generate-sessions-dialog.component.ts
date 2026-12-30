@@ -94,6 +94,13 @@ export class GenerateSessionsDialogComponent {
   protected readonly existingCount = computed(
     () => this.previewSessions().filter((s) => s.exists).length,
   );
+  /** 調走的那幾天為什麼不排（#3625）：「3/5 已經調到 3/7」 */
+  protected readonly movedText = computed(() =>
+    this.previewSessions()
+      .filter((s) => s.exists && s.movedTo)
+      .map((s) => `${md(s.sessionDate)} 已經調到 ${md(s.movedTo!)}`)
+      .join('、'),
+  );
   protected readonly days = computed<PreviewDay[]>(() => {
     const byDate = new Map<string, SessionPreview[]>();
     for (const s of this.newSessions()) {

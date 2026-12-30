@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { undecidedSessions } from '../lib/cancelled-unmade';
 import { applyClassEnd } from '../lib/class-end';
 import { directEnrollWithFirstInvoice } from '../lib/enrollment-first-invoice';
 import { PERMISSIONS } from '../lib/permissions';
@@ -9,6 +10,7 @@ import { withTx } from '../lib/pg-tx';
 import { classSettleList } from '../lib/class-settle';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { refundOptions } from '../lib/refunds';
+import { planResume } from '../lib/resume-enrollment';
 import { planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
@@ -145,6 +147,23 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
       `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
        select $1, event_id, $2, $3, 'admin' from sessions where id = $4`,
       [ctx.orgId, studentId, status, at[day]],
+    );
+  /** 停掉 `day` 那堂；給 `makeup` 就在那天 10:00 補（`at['makeup']`） */
+  const cancel = async (math: Klass, day: string, makeup?: string) => {
+    await q("update sessions set status = 'cancelled' where id = $1", [math.at[day]]);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source)
+       values ($1, $2, 'cancellation', 'single')`,
+      [ctx.orgId, math.at[day]],
+    );
+    if (makeup) math.at['makeup'] = await extra(math.id, makeup, math.at[day]);
+  };
+  /** 另外加一堂 10:00 的；`makeupFor` 是補哪一堂 */
+  const extra = (classId: string, day: string, makeupFor: string | null = null) =>
+    one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, makeup_for_session_id)
+       values ($1, $2, $3, '10:00', '12:00', 'scheduled', 'unassigned', $4)`,
+      [ctx.orgId, classId, d(day), makeupFor],
     );
   type Mode = 'monthly' | 'period';
   const template = (mode: Mode) => (mode === 'monthly' ? fx.month : fx.term);
@@ -300,6 +319,7 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     for (const table of [
       'invoices',
       'enrollment_end_snapshots',
+      'enrollment_pauses',
       'class_end_runs',
       'enrollments',
       'attendance_records',
@@ -385,18 +405,20 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     expect(await enroll(kid, math.id, '01-20')).toMatchObject({ amount: 667, sessions: 2 });
   });
 
-  it('試聽那堂停課、排了補課：不收；補課那堂才是他的試聽也不收', async () => {
-    for (const on of ['off', 'makeup'] as const) {
+  it('報名後試聽那堂停課、排了補課：不收；標在補課那堂的試聽也不收；別人的照收', async () => {
+    for (const [on, total] of [
+      ['01-24', 1000],
+      ['makeup', 1000],
+      [null, 1333],
+    ] as const) {
+      await clear();
       const math = await klass();
-      await q("update sessions set status = 'cancelled' where id = $1", [math.at['01-24']]);
-      math.at['makeup'] = await one(
-        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, makeup_for_session_id)
-         values ($1, $2, $3, '18:00', '20:00', 'scheduled', 'unassigned', $4)`,
-        [ctx.orgId, math.id, d('01-25'), math.at['01-24']],
-      );
       const kid = await student();
-      await trial(kid, math, [on === 'off' ? '01-24' : 'makeup']);
-      expect(await enroll(kid, math.id, '01-20')).toMatchObject({ amount: 1000, sessions: 3 });
+      await enrollOnly(kid, math.id, '01-20');
+      // 報名前就停掉的本來就不收，要報名後才停才看得出試聽
+      await cancel(math, '01-24', '01-25');
+      await trial(on ? kid : await student(), math, [on ?? '01-24']);
+      expect(await batch(), String(on)).toBe(total);
     }
   });
 
@@ -465,19 +487,42 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     expect(plan.invoices).toMatchObject([{ usage: { used: 2, total: 4 } }]);
   });
 
-  it('試聽那堂停課、同一天補課：補課那堂沒有另外排試聽，退班一樣不列 1 月', async () => {
+  it('1/28 報名、1 月只剩試聽那堂：退班不照天數說 1 月還沒開帳；那堂停課、提早補課也一樣', async () => {
+    for (const makeup of [false, true]) {
+      const math = await klass();
+      const kid = await student();
+      await trial(kid, math, ['01-31']);
+      const e = await enroll(kid, math.id, '01-28');
+      expect(e.period).toBe('二月');
+      if (makeup) await cancel(math, '01-31', '01-29');
+      await attend(kid, math, '02-10');
+      expect((await leave(e.enrollmentId, '02-10')).unbilled, String(makeup)).toEqual([]);
+    }
+  });
+
+  it('沒試聽過的人不變：1/28 報名、1 月只剩 1/24 停課補在 1/31 那堂，退班照天數列 1 月', async () => {
     const math = await klass();
-    await q("update sessions set status = 'cancelled' where id = $1", [math.at['01-31']]);
-    await one(
-      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, makeup_for_session_id)
-       values ($1, $2, $3, '10:00', '12:00', 'scheduled', 'unassigned', $4)`,
-      [ctx.orgId, math.id, d('01-31'), math.at['01-31']],
-    );
+    await q('delete from sessions where id = $1', [math.at['01-31']]);
+    await cancel(math, '01-24', '01-31');
     const kid = await student();
-    await trial(kid, math, ['01-31']);
-    const e = await enroll(kid, math.id, '01-31');
+    const e = await enroll(kid, math.id, '01-28');
+    expect(e.period).toBe('二月');
     await attend(kid, math, '02-10');
-    expect((await leave(e.enrollmentId, '02-10')).unbilled).toEqual([]);
+    expect((await leave(e.enrollmentId, '02-10')).unbilled).toMatchObject([
+      { periodName: '一月', usage: { used: 4, total: 4, unit: 'day' } },
+    ]);
+  });
+
+  it('停課沒補的名單：開帳前就排的試聽沒收學費，不列；開帳後才排的收過了，照列', async () => {
+    const math = await klass();
+    const [before, after] = [await student(), await student()];
+    await trial(before, math, ['01-20']);
+    await enroll(before, math.id, '01-01');
+    const paid = await enroll(after, math.id, '01-01');
+    await trial(after, math, ['01-20']);
+    await cancel(math, '01-20');
+    const list = await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [math.id] });
+    expect(list.map((r) => r.enrollmentId)).toEqual([paid.enrollmentId]);
   });
 
   it('班結束名單：待繳費的人 1 月只來過試聽，不說 1 月上過課沒開帳；2 月來過的照列', async () => {
@@ -533,6 +578,92 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
       expect(await batch()).toBe(968);
     }));
 
+  it('恢復停權：開帳前就排的試聽沒收學費，不問；開帳後才排的收過了，照問', async () => {
+    const math = await klass();
+    for (const [first, missed] of [
+      ['trial', ['01-24', '01-27']],
+      ['invoice', ['01-20', '01-24', '01-27']],
+    ] as const) {
+      const kid = await student();
+      if (first === 'trial') await trial(kid, math, ['01-20']);
+      const { enrollmentId } = await enroll(kid, math.id, '01-01');
+      if (first === 'invoice') await trial(kid, math, ['01-20']);
+      await q("update enrollments set status = 'suspended' where id = $1", [enrollmentId]);
+      await q('delete from enrollment_pauses where enrollment_id = $1', [enrollmentId]);
+      await q(
+        `insert into enrollment_pauses (org_id, enrollment_id, kind, started_at, ended_at)
+         values ($1, $2, 'suspended', $3, $4)`,
+        [ctx.orgId, enrollmentId, `${d('01-19')}T09:00:00+08:00`, `${d('01-28')}T09:00:00+08:00`],
+      );
+      const r = await planResume(pool!, { orgId: ctx.orgId, enrollmentId, today: d('01-28') });
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.plan.invoices.flatMap((i) => i.sessions.map((s) => s.date))).toEqual(missed.map(d));
+    }
+  });
+
+  it('按天：同班別人的試聽不扣；一天兩堂試聽只扣一天', () =>
+    byDays(async () => {
+      const math = await klass();
+      const kid = await student();
+      const amount = async () =>
+        (await preview(math.id, '01-20', 'period', { studentId: kid })).body['amount'];
+      await trial(await student(), math, ['01-20']);
+      expect(await amount()).toBe(1161);
+      math.at['second'] = await extra(math.id, '01-20');
+      await trial(kid, math, ['01-20', 'second']);
+      expect(await amount()).toBe(1065);
+    }));
+
+  it('按堂的機構、課表還沒排（只有一堂加開給他試聽）：退回按天，試聽那天不算', async () => {
+    const id = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '還沒排課')",
+      [ctx.orgId, fx.campus, fx.course],
+    );
+    const added = await extra(id, '01-24');
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source)
+       values ($1, $2, 'creation', 'single')`,
+      [ctx.orgId, added],
+    );
+    const kid = await student();
+    await trial(kid, { id, at: { '01-24': added } }, ['01-24']);
+    const mine = await preview(id, '01-20', 'period', { studentId: kid });
+    expect(mine.body['amount']).toBe(1065);
+    expect((await preview(id, '01-20')).body['amount']).toBe(1161);
+  });
+
+  it('按天：試聽落在班停掉的那段（1/23–1/28），那天已經沒算，不再扣一次', () =>
+    byDays(async () => {
+      const math = await klass();
+      const kid = await student();
+      await endClass(math.id, '01-22');
+      await q('update class_end_runs set reopened_at = $2 where class_id = $1', [
+        math.id,
+        `${d('01-29')}T10:00:00+08:00`,
+      ]);
+      await q('update classes set end_date = null where id = $1', [math.id]);
+      await q(
+        "update sessions set status = 'scheduled' where class_id = $1 and session_date >= $2",
+        [math.id, d('01-29')],
+      );
+      await trial(kid, math, ['01-24']);
+      // 1/20 起 12 天，停的 6 天不算
+      const mine = await preview(math.id, '01-20', 'period', { studentId: kid });
+      expect(mine.body['note']).toContain('31 天中讀 6 天');
+    }));
+
+  it('按天：試聽在最後上課日之後，讀了幾天不扣、總天數照扣', () =>
+    byDays(async () => {
+      const math = await klass();
+      const kid = await student();
+      await trial(kid, math, ['01-20', '01-31']);
+      const e = await enroll(kid, math.id, '01-20');
+      await attend(kid, math, '01-27');
+      expect((await leave(e.enrollmentId, '01-27')).invoices).toMatchObject([
+        { usage: { used: 7, total: 10, unit: 'day' } },
+      ]);
+    }));
+
   it('按天、開帳之後才排的試聽：退班照收的天數算，不扣', () =>
     byDays(async () => {
       const math = await klass();
@@ -572,7 +703,7 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     });
   });
 
-  it('取消、退回待處理、改安排：他已經報名那班才提示；沒報名、報別班、退班了的不提示', async () => {
+  it('取消、退回待處理、改安排：他已經報名那班才提示；沒報名、報別班、退班了、還沒排定、買堂數的不提示', async () => {
     const math = await klass();
     const art = await klass();
     const set = async (request: string, status: string) => {
@@ -591,6 +722,19 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     expect(await set(await kid(null), 'cancelled')).toBe(false);
     expect(await set(await kid(art.id), 'cancelled')).toBe(false);
     expect(await set(await kid(math.id, 'withdrawal'), 'cancelled')).toBe(false);
+    // 還沒排定的：帳單沒有少收過
+    const waiting = await student();
+    await enrollOnly(waiting, math.id, '01-20');
+    expect(await set(await trial(waiting, math, [], 'pending'), 'cancelled')).toBe(false);
+    // 買堂數的：扣幾堂照紀錄即時算，沒有開好的金額要改
+    const pack = await student();
+    const request = await trial(pack, math, ['01-20']);
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+       values ($1, $2, $3, 'active', 'session_pack', $4)`,
+      [ctx.orgId, math.id, pack, d('01-20')],
+    );
+    expect(await set(request, 'cancelled')).toBe(false);
     const move = async (request: string) =>
       (
         await send('POST', `/api/parent-requests/trial/${request}/schedule`, {

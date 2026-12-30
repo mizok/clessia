@@ -1,0 +1,189 @@
+<app-dialog-frame title="恢復在學" (closed)="ref.close()">
+  <div class="flex flex-col gap-5">
+    <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">{{ subject }}</p>
+
+    @if (saveError(); as message) {
+      <app-inline-notice
+        severity="error"
+        summary="沒有存成"
+        [detail]="message"
+        [dismissible]="false"
+      />
+    }
+
+    @if (plan(); as current) {
+      @if (current.full; as full) {
+        <app-inline-notice
+          severity="warning"
+          summary="班已滿"
+          [detail]="'目前 ' + full.taken + '／' + full.quota + '，仍然可以恢復'"
+          [dismissible]="false"
+        />
+      }
+      @if (current.pendingReports > 0) {
+        <app-inline-notice
+          severity="warning"
+          summary="有轉帳還沒對帳"
+          detail="已繳的金額還沒算進去，建議先對完再恢復"
+          [dismissible]="false"
+        />
+      }
+
+      @for (row of rows(); track row.invoice.id) {
+        <section class="flex flex-col gap-2 rounded-md bg-zinc-50 p-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <h3 class="m-0 text-base font-semibold text-zinc-900">{{ row.invoice.title }}</h3>
+            <span class="text-sm text-zinc-600 tabular-nums"
+              >帳單 {{ money(row.invoice.total) }}・已繳 {{ money(row.invoice.paid) }}</span
+            >
+          </div>
+          <p class="m-0 text-base text-zinc-900">
+            停權期間錯過 {{ row.invoice.dates.length }} 堂：{{ row.dates }}
+          </p>
+          <div
+            class="grid gap-2 wide:grid-flow-col wide:auto-cols-fr"
+            role="radiogroup"
+            [attr.aria-label]="row.invoice.title + '，錯過的課怎麼處理'"
+          >
+            @for (opt of row.options; track opt.value) {
+              <label [class]="pillClass">
+                <input
+                  type="radio"
+                  class="m-0 accent-zinc-900"
+                  [name]="'resume-' + row.invoice.id"
+                  [value]="opt.value"
+                  [checked]="row.choice === opt.value"
+                  (change)="choose(row.invoice.id, opt.value)"
+                />{{ opt.label }}
+              </label>
+            }
+          </div>
+          @if (row.choice === 'reduce') {
+            <div class="flex flex-col gap-1">
+              <label
+                class="text-md font-semibold text-zinc-700"
+                [attr.for]="'resume-amount-' + row.invoice.id"
+                >{{ row.verb }}多少元</label
+              >
+              <input
+                [id]="'resume-amount-' + row.invoice.id"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                [max]="row.invoice.max"
+                class="h-11 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 wide:h-10 wide:w-40"
+                [attr.aria-invalid]="row.invalid"
+                [attr.aria-describedby]="'resume-effect-' + row.invoice.id"
+                [ngModel]="row.typed"
+                (ngModelChange)="setAmount(row.invoice.id, $event)"
+              />
+            </div>
+          }
+          <p
+            class="m-0 text-sm"
+            [class]="row.invalid ? 'text-error-700' : 'text-zinc-700'"
+            aria-live="polite"
+            data-testid="resume-effect"
+            [id]="'resume-effect-' + row.invoice.id"
+          >
+            {{ row.effect }}
+          </p>
+        </section>
+      } @empty {
+        @if (current.packRemaining !== null) {
+          <p class="m-0 text-base text-zinc-900">
+            還剩 {{ current.packRemaining }} 堂，停權期間沒有扣。
+          </p>
+        } @else if (current.newInvoices.length === 0 && current.unscheduled.length === 0) {
+          <p class="m-0 text-base text-zinc-900">沒有要少收或退費的課。</p>
+        }
+      }
+
+      @for (item of unscheduled(); track $index) {
+        <p class="m-0 text-base text-zinc-900" data-testid="resume-unscheduled">
+          {{ item.text }}要少收或退費，請<a
+            class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-3"
+            routerLink="/admin/payments"
+            [queryParams]="{ invoice: item.id }"
+            target="_blank"
+            >到這張帳單改</a
+          >。
+        </p>
+      }
+
+      @if (willRefund()) {
+        <p class="m-0 text-sm text-zinc-600">這裡不會直接退錢，恢復後請到帳單記退費。</p>
+      }
+
+      @for (item of current.newInvoices; track item.title) {
+        <p class="m-0 text-base text-zinc-900">
+          會補開 {{ item.title }} {{ money(item.amount) }}，{{
+            item.uncounted
+              ? (item.uncounted === 'open_ended' ? '後面的課還沒排' : '這期還沒排課') +
+                '，算不出停權幾堂，停權沒上的堂先沒扣；要少收請到帳單改。'
+              : '只收恢復後的課。'
+          }}
+        </p>
+      }
+      @if (current.cancelledMeals > 0) {
+        <p class="m-0 text-sm text-zinc-600">
+          停權時取消了 {{ current.cancelledMeals }} 天的餐，不會自動訂回，要吃請重新訂。
+        </p>
+      }
+
+      @if (rows().length > 0) {
+        <section class="flex flex-col gap-1">
+          <label class="text-md font-semibold text-zinc-700" for="resume-note">原因（必填）</label>
+          <textarea
+            id="resume-note"
+            pTextarea
+            rows="2"
+            maxlength="500"
+            class="w-full"
+            [ngModel]="note()"
+            (ngModelChange)="note.set($event)"
+          ></textarea>
+        </section>
+      }
+    } @else if (loadError()) {
+      <p class="m-0 text-base text-zinc-900" role="alert">{{ loadError() }}</p>
+    } @else {
+      <p-skeleton height="6rem" />
+    }
+  </div>
+
+  <ng-container dialogFoot>
+    <button
+      type="button"
+      class="min-h-11"
+      [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+      (click)="ref.close()"
+    >
+      取消
+    </button>
+    @if (plan()) {
+      <button
+        type="button"
+        class="min-h-11"
+        [class]="
+          buttonClass +
+          ' border-accent-vivid bg-accent-vivid hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55'
+        "
+        [disabled]="!canSubmit()"
+        (click)="submit()"
+      >
+        {{ saving() ? '處理中…' : '恢復在學' }}
+      </button>
+    } @else if (loadError()) {
+      <button
+        type="button"
+        class="min-h-11"
+        [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+        (click)="load()"
+      >
+        再試一次
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

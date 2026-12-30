@@ -209,6 +209,8 @@ export interface SessionPreview {
   teacherName?: string;
   weekday: number;
   exists: boolean;
+  /** 這格原本的課已經調到哪天（#3625）；沒調過＝null */
+  movedTo: string | null;
 }
 
 export interface CheckConflictScheduleInput {

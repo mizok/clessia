@@ -13,66 +13,37 @@
   <app-campus-scope-line noun="異動" />
 </app-page-open>
 
-<div class="bg-zinc-100">
-  <section
-    class="page-wrap flex flex-col gap-3 py-4 wide:flex-row wide:items-end wide:gap-4 [&_.p-select]:tbar-control"
-    role="search"
-    aria-label="篩選課務異動"
+<!-- 工具列（#3598，共用 app-filter-bar）：月份｜老師或班級、類型｜到課表。手機：搜尋＋⋯＋「篩選」，月份是下面的小鈕 -->
+<div class="wide:bg-zinc-100">
+  <app-filter-bar
+    class="page-wrap py-3"
+    ariaLabel="篩選課務異動"
+    [fields]="filterFields()"
+    (changed)="onFilterChange($event)"
   >
-    <div class="min-w-0 wide:w-56">
-      <app-select-field
-        label="月份"
-        [options]="monthOptions"
-        [value]="month()"
-        (valueChange)="onMonthChange($event!)"
-      />
-    </div>
-
-    <!-- 手機首屏只回答「這個月有哪些異動」：其餘篩選收進一列 -->
-    <button
-      type="button"
-      class="flex min-h-11 items-center gap-3 border-0 bg-transparent p-0 text-left wide:hidden"
-      [attr.aria-expanded]="filtersOpen()"
-      aria-controls="changes-more-filters"
-      (click)="filtersOpen.set(!filtersOpen())"
-    >
-      <span class="text-lg font-semibold text-zinc-900">篩選</span>
-      <span class="ml-auto text-md text-zinc-600">{{ filterSummary() }}</span>
-      <i
-        class="pi pi-chevron-down text-zinc-900 transition-transform"
-        [class.rotate-180]="filtersOpen()"
-        aria-hidden="true"
-      ></i>
-    </button>
-    <div
-      id="changes-more-filters"
-      class="gap-3 wide:flex wide:gap-4"
-      [class.grid]="filtersOpen()"
-      [class.hidden]="!filtersOpen()"
-    >
-      <app-select-field
-        class="wide:w-56"
-        label="異動類型"
-        [options]="changeTypeOptions"
-        [value]="changeType()"
-        (valueChange)="onChangeTypeChange($event)"
-      />
-      <app-search-field
-        class="wide:w-64"
-        label="老師或班級"
-        placeholder="輸入老師名或班名"
-        [value]="query()"
-        (searchChange)="onQueryChange($event)"
-      />
-    </div>
-
+    <app-search-field
+      filterBarSearch
+      class="clessia-filter-search"
+      [bare]="true"
+      label="老師或班級"
+      placeholder="找老師或班級"
+      [value]="query()"
+      (searchChange)="onQueryChange($event)"
+    />
+    <app-mobile-more
+      filterBarSearch
+      data-testid="changes-page-menu-mobile"
+      [model]="mobileMenuItems"
+    />
     <a
-      class="tbar-control inline-flex items-center justify-center gap-1.5 self-end rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 wide:ml-auto"
+      filterBarAction
+      class="tbar-control inline-flex items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden"
+      data-testid="to-schedule"
       [routerLink]="scheduleLink"
     >
       到課表 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
     </a>
-  </section>
+  </app-filter-bar>
 </div>
 
 <div class="page-wrap flex flex-col gap-5 pt-5 pb-28 wide:gap-6 wide:pt-8 wide:pb-32">
@@ -99,19 +70,19 @@
     }
     <app-campus-scope-note />
   } @else {
-    <p appTextSwap class="m-0 text-md text-zinc-600">
-      {{ monthNumber() }} 月共 {{ total() }} 則
-      @if (filtered()) {
-        ·
+    <!-- 沒篩選時不寫幾則：上面的標題已經寫了 -->
+    @if (filtered()) {
+      <p appTextSwap class="m-0 text-md text-zinc-600" data-testid="filtered-count">
+        符合篩選的 {{ total() }} 則 ·
         <button
           type="button"
-          class="min-h-11 border-0 bg-transparent p-0 font-semibold text-zinc-900 underline underline-offset-3"
+          class="min-h-11 cursor-pointer border-0 bg-transparent p-0 font-semibold text-zinc-900 underline underline-offset-3"
           (click)="resetFilters()"
         >
           清除篩選
         </button>
-      }
-    </p>
+      </p>
+    }
 
     <app-change-log-list
       [entries]="entries()"

@@ -146,16 +146,25 @@ export function fakeBillingPool(opts: {
       return { rows: [{ id }] };
     }
     if (sql.includes("'tuition', t.enrollment_id")) {
-      const [invoiceId, enrollmentIds, amounts, billingPeriodId, periodMonth, notes, sessions] =
-        params as [
-          string,
-          string[],
-          number[],
-          string | null,
-          string | null,
-          Array<string | null>,
-          Array<number | null>,
-        ];
+      const [
+        invoiceId,
+        enrollmentIds,
+        amounts,
+        billingPeriodId,
+        periodMonth,
+        notes,
+        sessions,
+        suspended,
+      ] = params as [
+        string,
+        string[],
+        number[],
+        string | null,
+        string | null,
+        Array<string | null>,
+        Array<number | null>,
+        Array<string | null>,
+      ];
       await run(
         opts.client.from('invoice_items')['insert']!(
           enrollmentIds.map((enrollmentId, i) => ({
@@ -167,6 +176,7 @@ export function fakeBillingPool(opts: {
             billing_period_id: billingPeriodId,
             period_month: periodMonth,
             note: notes[i],
+            suspended_session_ids: suspended[i],
             billed_sessions: sessions[i],
           })),
         ),
@@ -320,6 +330,8 @@ export function fakeBillingPool(opts: {
           })),
       };
     }
+    // 停權過的報名（#3455）：這裡的替身都沒停過；扣停權的堂由 resume-suspension-3455 契約對真 Postgres 驗
+    if (sql.includes('from public.enrollment_pauses')) return { rows: [] };
     throw new Error(`fake pool：認不得的語句：${sql.trim().slice(0, 80)}`);
   };
 

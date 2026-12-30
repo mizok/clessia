@@ -264,7 +264,8 @@ async function scanSessions(
   const { rows: items } = await db.query(
     `select ii.invoice_id, ii.enrollment_id, ii.period_month::text as period_month, ii.billing_period_id,
             -- 作廢重開的照第一張開帳的時間（#3501 重開照抄 priced_at）
-            coalesce(ii.priced_at, i.created_at)::text as invoice_at
+            coalesce(ii.priced_at, i.created_at)::text as invoice_at,
+            ii.suspended_session_ids as deducted
        from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
       where i.org_id = $1::uuid and i.voided_at is null and ii.type = 'tuition'
         and ii.enrollment_id = any($2::uuid[])`,
@@ -276,6 +277,7 @@ async function scanSessions(
     period_month: string | null;
     billing_period_id: string | null;
     invoice_at: string;
+    deducted: readonly string[] | null;
   }>;
 
   const days = await classDays(db, { orgId, classIds });
@@ -317,6 +319,8 @@ async function scanSessions(
         periodLabel = bp.name;
         invoice = tuition.find((t) => t.enrollment_id === e.id && t.billing_period_id === bp.id);
       }
+      // 開帳時已經因為停權扣掉的堂（#3455）：沒收過錢，再問會退第二次。照原價開的沒記，照列
+      if (invoice?.deducted?.includes(s.id)) continue;
       // 整期都在開課日以前（班延期）：那期不開帳，沒有錢可退，延期改期另外處理（#3529 第 5 點）。
       // 只看整期：10/1 停課沒補、10/8 才開課，同一期照收，那堂仍要問
       if (notOpenYet(days.get(s.class_id) ?? null, period)) continue;

@@ -69,7 +69,15 @@ const AcademyExamListItemSchema = z
     subjectName: z.string().nullable(),
     classCount: z.number().int(),
     /** 參加班級（班名排序）；`classCount` 就是它的長度（#1314 G1）。`courseId` 給列上連班級頁（G1b） */
-    classes: z.array(z.object({ id: DbUuidSchema, name: z.string(), courseId: DbUuidSchema })),
+    classes: z.array(
+      z.object({
+        id: DbUuidSchema,
+        name: z.string(),
+        courseId: DbUuidSchema,
+        /** 老師對這班的這場考試，同詳情的 `myAccess`（管理員不帶）：列表也要寫得出「只能看」（#3545） */
+        myAccess: z.enum(['edit', 'read', 'none']).optional(),
+      }),
+    ),
     scoreCount: z.number().int(),
     // 應登錄人數（分母）= **考試日在籍 ∪ 已登錄**。定義與理由見
     // `lib/academy-exam-roster.ts`（issue #424 使用者裁定）。
@@ -836,7 +844,14 @@ app.openapi(listRoute, async (c) => {
     const classes = (row.academy_exam_classes ?? [])
       .map((link) => {
         const cls = pickRelationFirst(link.classes);
-        return { id: link.class_id, name: cls?.name ?? '', courseId: cls?.course_id ?? '' };
+        return {
+          id: link.class_id,
+          name: cls?.name ?? '',
+          courseId: cls?.course_id ?? '',
+          ...(teacher && {
+            myAccess: accessOf(tenureOn(teacher.tenure, link.class_id, row.exam_date)),
+          }),
+        };
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
     const scoreCount = row.academy_scores?.[0]?.count ?? 0;

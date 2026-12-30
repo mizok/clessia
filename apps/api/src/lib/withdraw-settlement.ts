@@ -4,6 +4,7 @@ import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
 import { classDays } from './class-days';
 import { alreadyBilledViaSql } from './billing-run-sql';
+import { TAKE_OVER_CLASS_END } from './cancelled-unmade';
 import {
   activatePendingOnInvoice,
   closeRequestsOnEnd,
@@ -197,12 +198,14 @@ interface PlanInput {
 const AFTER_LAST_DAY =
   '(s.session_date > $3::date or (s.session_date = $3::date and s.start_time >= $4::time))';
 
-/** 試聽來過的那堂不是這筆報名的出席（同 #3280）；`s` 課堂、`e` 報名 */
-export const NOT_TRIAL = `not exists (
+/** `sessions`（SQL，課堂 id）都不是這位的試聽；`e` 報名 */
+const notTrial = (sessions: string) => `not exists (
   select 1 from public.trial_sessions ts
     join public.trial_requests tr on tr.id = ts.trial_request_id
-   where ts.session_id = s.id and tr.org_id = e.org_id and tr.student_id = e.student_id
+   where ts.session_id in (${sessions}) and tr.org_id = e.org_id and tr.student_id = e.student_id
      and tr.status in ('scheduled', 'completed'))`;
+/** 試聽來過的那堂不是這筆報名的出席（同 #3280）；`s` 課堂 */
+export const NOT_TRIAL = notTrial('s.id');
 
 /** 這筆報名在這班的出勤（`ar`、課堂 `s`），參數 `$1` 機構、`$2` 報名。停權也用 */
 export const ATTENDANCE = `
@@ -375,6 +378,8 @@ export interface ItemRow {
   readonly billed_run_end: string | null;
   /** 開立當時班的結束日：之後才收班的，用那次收班之前的 */
   readonly billed_class_end: string | null;
+  /** 開這張時已因停權扣掉的堂（#3455）：錢沒收，不算在裡面 */
+  readonly deducted: readonly string[] | null;
   /** 這筆金額算出來的時間（ISO）；作廢重開的照第一張 */
   readonly issued: string;
   readonly net_paid: number;
@@ -404,6 +409,7 @@ export async function readInvoiceItems(
                 and (r.reopened_at is null or r.reopened_at > priced.at)) as billed_run_end,
             (case when next_run.id is null then $5::date else next_run.class_end_date_before end)::text
               as billed_class_end,
+            ii.suspended_session_ids as deducted,
             priced.at::text as issued,
             coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
                         from public.payment_records p where p.invoice_id = i.id), 0)::int as net_paid
@@ -495,7 +501,7 @@ async function readInvoices(
 }
 
 /**
- * 這張帳單那一期、最後上課日之後還能免的堂（沒停課、沒被收班取消、還沒有不收紀錄的）：少收平均記到這幾堂。
+ * 這張帳單那一期、最後上課日之後還能免的堂（沒停課、沒被收班取消、還沒有不收紀錄、開帳時沒扣過的）：少收平均記到這幾堂。
  * 結束日用這張涵蓋到的那天（預定退班期間報名的結束日是預定那天，預定前開的照原本的結束日、之後的堂一樣要列）。堂數制沒有「這期的堂」，回空。
  */
 async function laterSessionsOf(
@@ -518,6 +524,8 @@ async function laterSessionsOf(
     .filter(
       (s) =>
         s.waiver === null &&
+        // 開帳時已因停權扣掉的，沒收過錢（#3455）
+        s.mark !== 'deducted' &&
         s.state !== 'cancelled' &&
         s.state !== 'class_ended' &&
         (s.date > lastDay ||
@@ -583,11 +591,13 @@ export async function readUnbilled(
       billingPeriodId: c.billingPeriodId,
     });
     if (billed.size > 0) continue;
+    // 他的試聽、試聽那堂的補課都不算應上的（#3489）
     // 那段一堂應上的課都沒有就不列（#3477 (b)）；按天折算或還沒排課時 tuitionUsage 會改算天數，所以另外數堂
     const { rows: had } = await db.query(
       `select 1 from public.sessions s
          join public.enrollments e on e.id = $2::uuid and e.class_id = s.class_id
-        where s.org_id = $1::uuid and s.status <> 'cancelled' and ${NOT_TRIAL}
+        where s.org_id = $1::uuid and s.status <> 'cancelled'
+          and ${notTrial('s.id, s.makeup_for_session_id')}
           and s.session_date between greatest($3::date, $5::date) and least($4::date, $6::date)
           and (s.attendee_ids is null or e.student_id = any(s.attendee_ids))
         limit 1`,
@@ -612,6 +622,7 @@ export async function readUnbilled(
         billed_to: null,
         billed_run_end: null,
         billed_class_end: enrollment.class_end,
+        deducted: null,
         issued: new Date().toISOString(),
         net_paid: 0,
         written: false,
@@ -644,8 +655,6 @@ export async function readUnbilled(
         period,
       ),
     );
-    // 按堂、有排課但一堂都不用付（剩下的都是他的試聽）：不退回按天算（#3489）
-    if (billedSessions === 0 && enrollment.proration_basis !== 'days') continue;
     out.push({
       periodMonth: c.periodMonth,
       billingPeriodId: c.billingPeriodId,
@@ -769,10 +778,11 @@ async function tuitionUsage(
   const stopDay = capped ? served : lastDay;
   const stopUntil = capped ? enrollment.last_day_until : lastDayUntil;
   if (basis === 'sessions') {
-    const rows =
+    const rows = (
       (
         await periodSessions(db, { orgId: input.orgId, classIds: [enrollment.class_id], period })
-      ).get(enrollment.class_id) ?? [];
+      ).get(enrollment.class_id) ?? []
+    ).filter((s) => !item.deducted?.includes(s.sessionId));
     const who = {
       studentId: enrollment.student_id,
       effectiveFrom: from,
@@ -1326,12 +1336,16 @@ async function recordDecision(
     invoice.later.map(() => 1),
   );
   for (const [n, sessionId] of invoice.later.entries()) {
-    await db.query(
-      `insert into public.session_waivers (org_id, enrollment_id, session_id, source, amount,
-                                           invoice_id, adjustment_item_id, refund_action_id, created_by)
-       values ($1, $2, $3, 'withdrawal', $4, $5, $6, $7, $8)`,
+    const { rowCount } = await db.query(
+      `insert into public.session_waivers as w (org_id, enrollment_id, session_id, source, amount,
+                                                invoice_id, adjustment_item_id, refund_action_id, created_by)
+       values ($1, $2, $3, 'withdrawal', $4, $5, $6, $7, $8)
+       -- 班重開後，收班時系統寫的 0 元還佔著那堂：蓋掉（同退費）
+       ${TAKE_OVER_CLASS_END}`,
       [orgId, enrollmentId, sessionId, shares[n], invoice.id, it[0]!.id, actionId, userId],
     );
+    // 少寫一列＝每堂加起來跟帳單減的對不上：整筆退回
+    if (rowCount !== 1) throw new Error('WITHDRAWAL_WAIVER_CONFLICT');
   }
 }
 

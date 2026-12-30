@@ -9,8 +9,9 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { skip } from 'rxjs';
-import { RouterLink } from '@angular/router';
+import { skip, type Subscription } from 'rxjs';
+import { Router, RouterLink } from '@angular/router';
+import type { MenuItem } from 'primeng/api';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { endOfMonth, format, parseISO, startOfMonth, subMonths } from 'date-fns';
 import { PagerComponent } from '@shared/components/pager/pager.component';
@@ -24,7 +25,12 @@ import { SystemClockService } from '@core/system-clock.service';
 import { ChangeLogListComponent } from '@shared/components/change-log-list/change-log-list.component';
 import { CHANGE_TYPE_LABELS } from '@shared/components/change-log-list/change-log.util';
 import { SearchFieldComponent } from '@shared/components/search-field/search-field.component';
-import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
+import {
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
@@ -61,7 +67,8 @@ const UNFILTERABLE_CHANGE_TYPES = new Set(['creation', 'makeup']);
     RouterLink,
     PagerComponent,
     SearchFieldComponent,
-    SelectFieldComponent,
+    FilterBarComponent,
+    MobileMoreComponent,
     PageOpenComponent,
   ],
   templateUrl: './changes.component.html',
@@ -79,7 +86,16 @@ export class ChangesComponent {
   protected readonly canRetryNotice = inject(AuthService).hasPermission('manage_courses');
   protected readonly retryingKey = signal<string | null>(null);
 
+  private readonly router = inject(Router);
   protected readonly scheduleLink = RoutesCatalog.ADMIN_SESSIONS.absolutePath;
+  /** 手機（<640）的「⋯」；桌機「到課表」留在工具列（#3598） */
+  protected readonly mobileMenuItems: MenuItem[] = [
+    {
+      label: '到課表',
+      icon: 'pi pi-calendar',
+      command: () => void this.router.navigateByUrl(this.scheduleLink),
+    },
+  ];
 
   protected readonly loading = signal(true);
   protected readonly loadError = signal(false);
@@ -101,9 +117,6 @@ export class ChangesComponent {
   /** 老師或班級（後端 `q`，#1412）。只影響列表，不影響開場的月總數 */
   protected readonly query = signal('');
   private readonly campusId = this.campusCtx.id;
-  /** 手機上「篩選」那一列展開與否；桌機永遠展開（wide:grid） */
-  protected readonly filtersOpen = signal(false);
-
   protected readonly monthOptions = Array.from({ length: MONTHS_BACK }, (_, i) => {
     const date = subMonths(parseISO(this.today), i);
     return { label: format(date, 'yyyy 年 M 月'), value: format(date, 'yyyy-MM') };
@@ -119,13 +132,22 @@ export class ChangesComponent {
   protected readonly monthNumber = computed(() => Number(this.month().slice(5)));
   protected readonly filtered = computed(() => !!this.changeType() || !!this.query());
 
-  /** 手機上收進「篩選」那一列的摘要 */
-  protected readonly filterSummary = computed(() => {
-    const type = this.changeTypeOptions.find((o) => o.value === this.changeType())?.label;
-    const parts = [type ?? '全部異動'];
-    if (this.query()) parts.push(`「${this.query()}」`);
-    return parts.join(' · ');
-  });
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'month',
+      label: '月份',
+      options: this.monthOptions,
+      value: this.month(),
+      always: true,
+      lead: true,
+    },
+    {
+      key: 'type',
+      label: '類型',
+      options: this.changeTypeOptions,
+      value: this.changeType(),
+    },
+  ]);
 
   protected readonly pageSize = PAGE_SIZE;
 
@@ -140,6 +162,11 @@ export class ChangesComponent {
       });
 
     this.load();
+  }
+
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'month') this.onMonthChange(value as string);
+    else this.onChangeTypeChange(value as string | null);
   }
 
   protected onMonthChange(value: string): void {
@@ -204,11 +231,15 @@ export class ChangesComponent {
       });
   }
 
+  /** 手機「套用」會連換月份與類型、打兩次：只收最後那一次，舊的回來不能蓋掉新的 */
+  private inFlight: Subscription | null = null;
+
   private load(quiet = false): void {
+    this.inFlight?.unsubscribe();
     if (!quiet) this.loading.set(true);
     this.loadError.set(false);
 
-    this.sessionsService
+    this.inFlight = this.sessionsService
       .listChanges({
         ...this.monthRange(),
         changeType: this.changeType() ?? undefined,

@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 
+import { TAKE_OVER_CLASS_END } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { writeProofInTx } from './refund-proof';
 import { checkRevoke, REVOKE_BLOCK_MESSAGE } from './refund-revoke';
@@ -634,11 +635,13 @@ export async function commitRefundInTx(
       [invoiceId, plan.enrollmentId, -plan.lowerBy, label, actionId],
     );
     for (const w of plan.waivers) {
-      await db.query(
-        `insert into public.session_waivers (org_id, enrollment_id, session_id, session_pack_id, pack_count,
+      const { rowCount } = await db.query(
+        `insert into public.session_waivers as w (org_id, enrollment_id, session_id, session_pack_id, pack_count,
                                              source, amount, invoice_id, adjustment_item_id,
                                              refund_action_id, reason, created_by)
-         values ($1, $2, $3, $4, $5, 'refund', $6, $7, $8, $9, $10, $11)`,
+         values ($1, $2, $3, $4, $5, 'refund', $6, $7, $8, $9, $10, $11)
+         -- 班重開後，收班時系統寫的 0 元還佔著那堂：蓋掉
+         ${TAKE_OVER_CLASS_END}`,
         [
           orgId,
           plan.enrollmentId,
@@ -653,6 +656,8 @@ export async function commitRefundInTx(
           userId,
         ],
       );
+      // 少寫一列＝那堂剛被別的不收佔走，帳單卻減了：整筆退回
+      if (rowCount !== 1) throw new Error('REFUND_WAIVER_CONFLICT');
       if (w.packId) {
         await db.query(
           'update public.session_packs set released_count = released_count + $3 where id = $1 and org_id = $2',
@@ -747,10 +752,8 @@ export interface RefundOptions {
     readonly state: InvoiceSession['state'];
     readonly waivedAmount: number | null;
     readonly pickable: boolean;
-    /** 停課的堂：視窗寫「停課的堂到停課名單改」 */
-    readonly classCancel: boolean;
+    readonly mark: InvoiceSession['mark'];
     readonly defaultOn: boolean;
-    readonly keptBefore: boolean;
   }>;
   /** 列不出這期的堂（沒排課、手動開的帳單…）：不給勾，金額照樣能填 */
   readonly sessionsError: SessionsError | null;
@@ -832,9 +835,8 @@ export async function refundOptions(
         state: s.state,
         waivedAmount: s.waiver ? s.waiver.amount : null,
         pickable: pickable(s),
-        classCancel: s.waiver?.source === 'class_cancel' || s.state === 'cancelled',
-        defaultOn: pickable(s) && s.suspended === 'default_on',
-        keptBefore: s.suspended === 'kept',
+        mark: s.mark,
+        defaultOn: s.defaultOn,
       }));
   }
   if (picked?.pack) {
