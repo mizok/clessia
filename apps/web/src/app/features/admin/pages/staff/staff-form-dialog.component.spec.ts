@@ -358,6 +358,11 @@ describe('StaffFormDialogComponent —— 編輯', () => {
       expect(el.querySelector('[data-testid="staff-campus-optional"]')?.textContent?.trim()).toBe(
         '看得到全部分校，不用選',
       );
+      // 動作列：左下不寫「還沒填：服務分校」、存檔鈕不是灰的（看起來能存）
+      expect(el.querySelector('.form-dialog__why')?.textContent ?? '').not.toContain('服務分校');
+      expect(el.querySelector('button[form="staff-form"]')?.getAttribute('aria-disabled')).not.toBe(
+        'true',
+      );
       c.save();
       fixture.detectChanges();
       expect(update).toHaveBeenCalledTimes(1);
@@ -371,6 +376,7 @@ describe('StaffFormDialogComponent —— 編輯', () => {
       fixture.detectChanges();
       const el = fixture.nativeElement as HTMLElement;
       expect(el.querySelector('[data-testid="staff-campus-optional"]')).toBeNull();
+      expect(el.querySelector('.form-dialog__why')?.textContent).toContain('服務分校');
       c.save();
       fixture.detectChanges();
       expect(update).not.toHaveBeenCalled();
