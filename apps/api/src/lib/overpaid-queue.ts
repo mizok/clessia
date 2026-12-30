@@ -11,16 +11,29 @@ import { readHead } from './refunds';
  * 每句帶 org_id（c1）；分校照帳單分校（#3458）。
  */
 /**
- * 還算數的「決定不退」：沒撤回、金額＝現在多繳的，而且記了之後這張沒再收款或退費。
- * 只比金額不夠：不退 500 → 直接退 500 → 又多繳 500，同額會被舊的決定藏起來、也不能重記（主審核席 #3579）。
- * 清單與記錄共用這一句；`$1` 是 org_id
+ * 還算數的「決定不退」：沒撤回、金額＝現在多繳的，而且記了之後這張帳單沒有變過——沒有新的收款或退款、
+ * 沒有新的明細（補收一堂、整筆補收、手動加明細與折扣），也沒有新增或撤回的退費。帳單變了就要重新決定，
+ * 往多問一次的方向錯，不讓該退的錢默默藏起來（#3617，討論席定、反方席同意）。
+ * 只比金額不夠：不退 500 → 直接退 500 → 又多繳 500，同額會被舊的決定藏起來、也不能重記（主審核席 #3579）；
+ * 停課退錢 → 不退 → 撤回 → 重選退錢也是同額（#3617）。
+ * 退費不算的兩種：「不退」自己（不能自己讓自己失效），與退班的決定 `withdrawal_settle`——全部照收時也寫一筆 0 元，
+ * 算進來別人照收就會白問一次；退班真的減了帳單會留新明細，上面那句抓得到。之後加的收班決定也照這樣排除。
+ * ponytail: 刪明細、取消已開帳的餐（cancelMeals）直接改金額、不留痕跡；要先刪一筆折扣再取消餐、金額又剛好一樣才會漏，
+ *   不為它加欄位，真的遇到再給明細記刪除時間。
+ * 清單、記錄、停課頁頂端的人數共用這一句；`$1` 是 org_id
  */
-const standingKeepSql = (invoice: string, overpaid: string) =>
+export const standingKeepSql = (invoice: string, overpaid: string) =>
   `exists (select 1 from public.refund_actions k
             where k.org_id = $1::uuid and k.invoice_id = ${invoice} and k.reason = 'keep_overpaid'
               and k.revoked_at is null and k.amount = ${overpaid}
               and not exists (select 1 from public.payment_records p
-                               where p.invoice_id = k.invoice_id and p.created_at > k.created_at))`;
+                               where p.invoice_id = k.invoice_id and p.created_at > k.created_at)
+              and not exists (select 1 from public.invoice_items ii
+                               where ii.invoice_id = k.invoice_id and ii.created_at > k.created_at)
+              and not exists (select 1 from public.refund_actions r
+                               where r.invoice_id = k.invoice_id
+                                 and r.reason not in ('keep_overpaid', 'withdrawal_settle')
+                                 and (r.created_at > k.created_at or r.revoked_at > k.created_at)))`;
 
 export interface OverpaidRow {
   readonly invoiceId: string;

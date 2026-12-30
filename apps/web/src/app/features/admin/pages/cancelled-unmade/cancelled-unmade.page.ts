@@ -54,7 +54,10 @@ export class CancelledUnmadePage {
   private readonly fresh = signal(false);
 
   protected readonly items = computed(() => sessionItems(this.data()?.data ?? []));
-  protected readonly owed = computed(() => this.data()?.owed?.length ?? 0);
+  /** 「還有 N 位的錢沒退」：照學生算人，同一位兩張帳單算一位（#3617） */
+  protected readonly owed = computed(
+    () => new Set((this.data()?.owed ?? []).map((o) => o.studentId)).size,
+  );
   protected readonly pickedItems = computed(() =>
     this.items().filter((i) => this.picked().has(i.sessionId)),
   );
