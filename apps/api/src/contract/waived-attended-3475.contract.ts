@@ -567,15 +567,21 @@ run('不收的堂後來記成有來（#3475）', () => {
   /** 開帳時因停權沒收這幾堂：開在 C2 的帳單 */
   const billedWithout = async (sessionIds: string[], voided = false) => {
     const invoice = await one(
-      `insert into invoices (org_id, campus_id, student_id, voided_at, void_reason)
-       values ($1, $2, $3, $4, $5)`,
-      [ctx.orgId, fx.c2, fx.kid, voided ? new Date().toISOString() : null, voided ? '開錯' : null],
+      'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+      [ctx.orgId, fx.c2, fx.kid],
     );
     await q(
       `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, suspended_session_ids)
        values ($1, 'tuition', $2, 2625, $3, $4)`,
       [invoice, fx.enrollment, `${today.slice(0, 7)}-01`, sessionIds],
     );
+    // 作廢的帳單不能再加明細（DB 擋），所以最後才作廢
+    if (voided) {
+      await q(
+        "update invoices set voided_at = now(), voided_by = $2, void_reason = '開錯' where id = $1",
+        [invoice, ctx.userId],
+      );
+    }
     return invoice;
   };
   const suspended = (date: string, invoice: string) => [
