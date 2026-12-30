@@ -537,6 +537,20 @@ describe('改選每位寫什麼（討論席 12-30）', () => {
     expect(r!.payMore).toBeNull();
     expect(reviseSummary([r!])).toBe('撤回 1 位，1 位的待退會變少或消失');
   });
+  it('兩位都要再繳：後果寫加總', () => {
+    const rows = reviseRows(
+      s([
+        p({ invoiceId: 'i1', amount: 700 }),
+        p({ enrollmentId: 'e2', invoiceId: 'i2', amount: 300 }),
+      ]),
+      new Map([
+        ['i1', 300],
+        ['i2', 200],
+      ]),
+    );
+    expect(rows.map((r) => r.payMore)).toEqual([400, 100]);
+    expect(reviseSummary(rows)).toBe('撤回 2 位，其中 2 位家長要再繳 500 元');
+  });
   it('鎖住的退錢：只寫退錢與誰哪天選的，不寫還沒退錢、撤回後、待退，也不算要再繳', () => {
     const [r] = reviseRows(
       s([p({ amount: 900, locked: '之後還有別的退費，只能先撤回最近那筆' })]),

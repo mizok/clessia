@@ -9,6 +9,7 @@ import {
   type UnmadeList,
   type UnmadeRow,
 } from '@core/cancelled-unmade.service';
+import { HttpErrorResponse } from '@angular/common/http';
 import { of, Subject, throwError, type Observable } from 'rxjs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -433,6 +434,53 @@ describe('CancelledUnmadePage（#3472）', () => {
       expect(t.q('#revise-e7')).toBeNull();
       expect(t.q('#revise-e9')).not.toBeNull();
       expect(t.q('[data-testid="revise-submit"]')!.textContent!.trim()).toBe('撤回 1 位');
+    });
+
+    it('第一位失敗，後面的照送', async () => {
+      const t = setup(true);
+      t.revokeRefund.mockImplementationOnce(() =>
+        throwError(() => new HttpErrorResponse({ status: 409, error: { error: '撤不了' } })),
+      );
+      open(t);
+      pick(t, 'e7');
+      pick(t, 'e9');
+      t.type('#revise-reason', '選錯了');
+      t.click(t.q('[data-testid="revise-submit"]'));
+      await flush(t);
+      expect(t.unkeep).toHaveBeenCalledWith({ enrollmentId: 'e9', sessionIds: ['s9'] });
+      expect(t.q('[data-testid="revise-failed"]')!.textContent).toContain('撤不了');
+      expect(t.q('[data-testid="revise-done"]')).not.toBeNull();
+      expect(t.q(DLG)!.hasAttribute('open')).toBe(true);
+    });
+
+    it('勾了就取消，再打開不會還勾著、原因也清掉', () => {
+      const t = setup(true);
+      open(t);
+      pick(t, 'e7');
+      t.type('#revise-reason', '選錯了');
+      const cancel = [...t.q(DLG)!.querySelectorAll('button')].find(
+        (b) => b.textContent!.trim() === '取消',
+      );
+      t.click(cancel as HTMLElement);
+      open(t);
+      expect((t.q('#revise-e7') as HTMLInputElement).checked).toBe(false);
+      expect((t.q('#revise-reason') as HTMLInputElement).value).toBe('');
+      expect(t.q('[data-testid="revise-summary"]')!.textContent!.trim()).toBe('先勾要改的人。');
+    });
+
+    it('還在送的時候按 Esc，對話框不關', () => {
+      const t = setup(true);
+      t.revokeRefund.mockImplementationOnce(() => new Subject<unknown>());
+      open(t);
+      pick(t, 'e7');
+      t.type('#revise-reason', '選錯了');
+      t.click(t.q('[data-testid="revise-submit"]'));
+      const esc = new Event('cancel', { cancelable: true });
+      t.q(DLG)!.dispatchEvent(esc);
+      t.f.detectChanges();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(t.q(DLG)!.hasAttribute('open')).toBe(true);
+      expect(t.q('[data-testid="revise-submit"]')!.textContent!.trim()).toBe('撤回中…');
     });
 
     it('整堂都不能改：鈕旁寫原因，沒有撤回鈕', () => {
