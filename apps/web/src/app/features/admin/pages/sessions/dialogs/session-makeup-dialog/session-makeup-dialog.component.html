@@ -14,7 +14,7 @@
         styleClass="w-full"
         appendTo="body"
         [loading]="loading()"
-        [disabled]="ended() || !ready()"
+        [disabled]="locked() || !ready()"
       />
 
       @if (loadFailed()) {
@@ -33,7 +33,7 @@
   </div>
 
   <ng-container dialogFoot>
-    @if (existingLink() && !ended()) {
+    @if (existingLink() && !locked()) {
       <!-- 破壞性動作放最左、跟取消／確認分開 -->
       <button
         type="button"

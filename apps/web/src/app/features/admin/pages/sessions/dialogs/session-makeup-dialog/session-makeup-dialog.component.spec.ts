@@ -282,6 +282,21 @@ describe('SessionMakeupDialogComponent', () => {
       ]);
     });
 
+    // 點選單的「指定為補課」看的是還沒點名，不看時間過了沒
+    it('上完、還不是補課：照樣能第一次指定；已經是補課的不能換', () => {
+      const select = (f: { nativeElement: unknown }) =>
+        (f.nativeElement as HTMLElement).querySelector('p-select')!;
+      const after = '2026-09-21T12:00:00+08:00';
+      const f = create({ session }, [], after);
+      expect(select(f).classList).not.toContain('p-disabled');
+      act(f).select('c1');
+      f.detectChanges();
+      expect(lines(f).join()).not.toContain('不用來');
+      button(f).click();
+      expect(setSpy).toHaveBeenCalledWith('s1', 'c1', ['hua']);
+      expect(select(create({ session: linked }, now, after)).classList).toContain('p-disabled');
+    });
+
     it('讀不到現在的名單：說明、不能存', () => {
       const f = create({ session: linked }, now);
       currentSpy.mockReturnValue(throwError(() => new Error('x')));

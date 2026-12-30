@@ -82,6 +82,8 @@ export class SessionMakeupDialogComponent implements OnInit {
     () => !!this.current() && this.selectedId() === (this.existingLink()?.id ?? null),
   );
   protected readonly ended = signal(false);
+  /** 補課上完了：只能改名單，不能換補哪一堂、不能解除。上完才第一次指定的照樣可以 */
+  protected readonly locked = computed(() => this.ended() && !!this.existingLink());
 
   protected readonly effects = computed(() => {
     const lines = rosterEffects({
