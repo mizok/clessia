@@ -1,12 +1,14 @@
 import { Component, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TextareaModule } from 'primeng/textarea';
 import { catchError, of, Subject, switchMap } from 'rxjs';
 
+import { ClassSettlementsService } from '@core/class-settlements.service';
 import {
   InvoicesService,
   PAYMENT_METHOD_LABELS,
@@ -19,6 +21,7 @@ import {
   type RefundSessionMark,
   type RefundSessionState,
 } from '@core/invoices.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -97,6 +100,7 @@ const messageOf = (err: unknown): string | null =>
     DialogFrameComponent,
     InlineNoticeComponent,
     RefundProofPrintComponent,
+    RouterLink,
   ],
   templateUrl: './refund-dialog.component.html',
 })
@@ -130,6 +134,9 @@ export class RefundDialogComponent {
     readonly receiptNo: number | null;
     readonly paymentId: string;
   } | null>(null);
+  /** 班結束了、這張少收或照收還沒決定的是哪一班（#3404）：提醒到名單處理，不擋。讀不到就不寫 */
+  protected readonly undecided = signal<string | null>(null);
+  protected readonly classSettlePath = RoutesCatalog.ADMIN_CLASS_SETTLE.absolutePath;
   private readonly proofPrint = viewChild.required(RefundProofPrintComponent);
   protected readonly saveError = signal<string | null>(null);
 
@@ -300,6 +307,10 @@ export class RefundDialogComponent {
   private readonly ask$ = new Subject<RefundRequest | null>();
 
   constructor() {
+    inject(ClassSettlementsService)
+      .undecidedInvoices()
+      .pipe(takeUntilDestroyed())
+      .subscribe((ids) => this.undecided.set(ids.get(this.invoiceId) ?? null));
     this.ask$
       .pipe(
         // ponytail: 不 debounce，switchMap 取消上一個；打字太頻繁再加
