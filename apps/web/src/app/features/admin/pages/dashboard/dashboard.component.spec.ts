@@ -2381,6 +2381,20 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       );
     });
 
+    // jsdom 沒有版面：這條由 class 決定，量測（320 寬、字放大 2 倍）在 PR 說明
+    it('入口固定一排、等寬：外層不折行；每顆裡面只露一行，放不下的往下掉、看不到', async () => {
+      await open(daily);
+      const row = entries()[0]!.parentElement!;
+      expect(row.className).not.toMatch(/flex-wrap|overflow-x/);
+      for (const b of entries()) {
+        expect(b.classList).toContain('flex-[1_1_0]');
+        expect(b.classList).toContain('min-w-0');
+        expect([...b.firstElementChild!.classList]).toEqual(
+          expect.arrayContaining(['h-[1lh]', 'flex-wrap', 'overflow-hidden']),
+        );
+      }
+    });
+
     it('組照上課時間排：名單第一位是較晚那堂的人，較早那堂仍在前面', async () => {
       await open({
         ...daily,
