@@ -167,7 +167,7 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.text('end-many-classes')).toContain('一共取消 4 堂課、結束 4 筆報名');
     expect(t.button().textContent!.trim()).toBe('停用課程和 3 個班');
     expect(t.text('deactivate-undo')).toBe(
-      '之後可以再啟用課程，但班不會跟著恢復，取消的課、餐和結束的報名也不會自動回來。',
+      '之後可以再啟用課程，但班不會跟著恢復，取消的課、餐和結束的報名也不會自動回來，要自己恢復開班、改結束日、重新排課、加人。',
     );
     expect(t.button().previousElementSibling!.textContent!.trim()).toBe('先不停用');
     t.submit();
@@ -241,7 +241,7 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(t.rows()[2]).toContain('結束。不會通知這班的家長，需要的話請自己聯絡');
     expect(t.rows()[1]).not.toContain('不會通知');
     expect(t.text('deactivate-undo')).toBe(
-      '之後可以再啟用課程，但取消的課、餐和結束的報名不會自動回來。',
+      '之後可以再啟用課程，但取消的課、餐和結束的報名不會自動回來，要自己改結束日、重新排課、加人。',
     );
     expect(t.el.textContent).toContain('沒有要取消的餐');
     expect(t.button().disabled).toBe(false);

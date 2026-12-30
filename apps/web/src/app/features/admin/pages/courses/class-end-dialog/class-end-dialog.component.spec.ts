@@ -190,7 +190,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     const stop = setup({ ...base, via: 'deactivate' });
     expect(stop.text('end-sessions')).toContain('今天還沒開始的課也會取消');
     expect(stop.text('class-end-undo')).toBe(
-      '之後可以「恢復開班」，但取消的課、餐和結束的報名不會自動回來。',
+      '之後可以「恢復開班」，但取消的課、餐和結束的報名不會自動回來，要自己改結束日、重新排課、加人。',
     );
     expect(buttons(stop.el)).toEqual(['先不停用', '停用班級']);
 
@@ -291,10 +291,12 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     });
     expect(text('end-trials')).toContain('1 位學生的試聽排在要取消的課');
     expect(text('end-trials')).toContain('陳小安1/18（一）、1/20（三）');
-    expect(text('end-trials')).toContain('再到「公開申請」重新安排或取消');
+    expect(text('end-trials')).toContain('再到「學務管理」選單的「公開申請」重新安排或取消');
     expect(text('end-requests')).toContain('還有 2 筆這班的報名申請沒處理');
     expect(text('end-requests')).toMatch(/林小樂\s*張小宇\s*候補/);
-    expect(text('end-requests')).toContain('申請不會自動取消，請到「公開申請」處理');
+    expect(text('end-requests')).toContain(
+      '申請不會自動取消，請到「學務管理」選單的「公開申請」處理',
+    );
   });
 
   it('沒有 manage_students：試聽名字照列，寫請有權限的人去處理（計畫席 12-26）', () => {
@@ -304,14 +306,18 @@ describe('ClassEndDialogComponent（提前結束）', () => {
       ['manage_courses'],
     );
     expect(text('end-trials')).toContain('陳小安');
-    expect(text('end-trials')).toContain('請有「學生管理」權限的人到「公開申請」重新安排或取消');
+    expect(text('end-trials')).toContain(
+      '請有「學生管理」權限的人到「學務管理」選單的「公開申請」重新安排或取消',
+    );
     expect(text('end-trials')).not.toContain('請聯絡家長');
   });
 
   it('沒有 manage_students：申請只寫筆數，不列名字', () => {
     const { text } = setup({ ...base, requests: [], requestCount: 2 });
     expect(text('end-requests')).toContain('還有 2 筆這班的報名申請沒處理');
-    expect(text('end-requests')).toContain('請有「學生管理」權限的人到「公開申請」處理');
+    expect(text('end-requests')).toContain(
+      '請有「學生管理」權限的人到「學務管理」選單的「公開申請」處理',
+    );
   });
 
   it('沒有今天的餐、試聽、申請：那三段不出現', () => {
@@ -404,6 +410,50 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(text('end-many-meals')).toContain('取消 3 份 1/15（五）之後的餐');
   });
 
+  // #3619：沒有課要取消就不寫「取消 0 堂」
+  it('多班：沒有課要取消的班與整批，都寫「沒有課要取消」，不寫 0 堂', () => {
+    const [a, b] = many.classes as [(typeof many.classes)[0], (typeof many.classes)[0]];
+    const some = setup({ ...many, classes: [a, { ...b, sessionCount: 0 }] });
+    expect(some.text('end-many-classes')).toContain('一共取消 4 堂課、結束 3 筆報名');
+    const rows = [...some.el.querySelectorAll('[data-testid="end-many-class"]')].map((r) =>
+      r.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(rows[1]).toContain('沒有課要取消・1 位學生');
+    expect(some.text('end-many-classes')).not.toContain('取消 0 堂');
+
+    TestBed.resetTestingModule();
+    const none = setup({
+      ...many,
+      classes: [a, b].map((x) => ({ ...x, sessionCount: 0 })),
+    });
+    expect(none.text('end-many-classes')).toContain('沒有課要取消，一共結束 3 筆報名');
+    expect(none.text('end-many-classes')).not.toContain('0 堂');
+  });
+
+  // #3619：有什麼寫什麼，沒有人試聽就不提試聽
+  it('多班：只有試聽、只有申請各寫各的；沒有權限的人看到請誰去', () => {
+    const a = many.classes[0]!;
+    const trials = [{ requestId: 't1', name: '陳小安', dates: ['2027-01-20'] }];
+    const where = '到「學務管理」選單的「公開申請」處理。';
+    for (const [over, perms, line] of [
+      [{ trials }, undefined, `試聽不會自動改期，請${where}`],
+      [{ requestCount: 2 }, undefined, `申請不會自動取消，請${where}`],
+      [
+        { requestCount: 2 },
+        ['manage_courses'],
+        `申請不會自動取消，請有「學生管理」權限的人${where}`,
+      ],
+    ] as const) {
+      TestBed.resetTestingModule();
+      const { text } = setup(
+        { ...many, classes: [{ ...a, ...over, trials: 'trials' in over ? trials : [] }] },
+        false,
+        perms && [...perms],
+      );
+      expect(text('end-many-to-handle')).toBe(line);
+    }
+  });
+
   // 按鈕只標 aria-disabled、按得下去，擋重複送出只靠 send() 開頭那句
   it('送出還沒回來前再按：只送一次；失敗之後可以再送', () => {
     for (const [data, method] of [
@@ -467,7 +517,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     );
     expect(text('end-many-missed')).toContain('產生課堂');
     expect(text('end-many-to-handle')).toBe(
-      '試聽不會自動改期、申請不會自動取消，請到「公開申請」處理。',
+      '試聽不會自動改期、申請不會自動取消，請到「學務管理」選單的「公開申請」處理。',
     );
     // 沒有課要取消、但有還沒排的課不上了：家長一樣會收到通知
     expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain(
