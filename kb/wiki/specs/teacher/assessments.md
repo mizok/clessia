@@ -3,7 +3,7 @@ title: 成績登錄（老師端）
 summary: 老師的成績登錄頁：我任課班的補習班考試列表（待處理分還沒登／登到一半）→ 點一場進登分頁（跟管理端同一個元件，只列自己班的學生）。這版不放老師自建考試、沒有學校考試（擁有者 12-19 裁）。
 category: spec
 status: active
-updated: 2026-12-25
+updated: 2026-12-30
 tags: [specs, teacher, assessments, grades]
 ---
 
@@ -27,7 +27,7 @@ tags: [specs, teacher, assessments, grades]
 | 看考試列表   | 參加班級裡有自己任課班的補習班考試（前任只看任期內考的） | `GET /api/academy-exams` 的 scope embed |
 | 讀一場的成績 | 同上                                                     | `examInScope(…, 'read')`                |
 | 登分         | 只收自己**現任**任課班的學生；混進一位別班的整批 403     | `PUT /api/academy-exams/:id/scores`     |
-| 標記完成     | 只有這場的建立者                                         | `canManageAcademyExam`                  |
+| 標記完成     | 這場的建立者，而且**現在還教**其中一班（#3543）；改內容、重開、刪除的 API 同一條 | `examManageDenied` |
 
 「自己任課」取 `schedules.teacher_id`（固定任課，不含代課）。
 
