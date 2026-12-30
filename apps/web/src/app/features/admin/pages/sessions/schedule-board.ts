@@ -423,7 +423,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         },
       );
     }
-    // #3481：排錯了就刪（不通知、帳單不變）；開始上課後只能停課。能不能刪由伺服器在視窗裡說
+    // #3481：排錯了就刪（通知家長課表更正、照堂數算學費的當場少收）；開始上課後只能停課。能不能刪由伺服器在視窗裡說
     if (
       s.status === 'cancelled' ||
       (s.status === 'scheduled' &&

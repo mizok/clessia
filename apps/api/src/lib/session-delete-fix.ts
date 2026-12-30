@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 
 import { invoiceMoney, writeLowerInTx, type InvoiceMoney } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
+import { hasOtherClassSql } from './meal-other-class-sql';
 import { pushFor } from './notify-schedule';
 import { classDays } from './class-days';
 import { billableSessions, forStudent, payableSessions, sessionCounts } from './period-sessions';
@@ -244,7 +245,7 @@ async function tuitionOf(
   return rows.length > 0 ? { period, items: rows } : null;
 }
 
-/** 那天這班有訂餐、而且那天沒有別的課的孩子（有別的課的餐照舊、不列） */
+/** 那天（今天以後）這班有訂餐、而且那天沒有別的課的孩子（有別的課的餐照舊、不列；別的課怎麼算看 `hasOtherClassSql`） */
 async function planMeals(db: Queryable, orgId: string, s: FixSession): Promise<FixMeal[]> {
   const rows = await rowsOf<{
     student_id: string;
@@ -263,13 +264,15 @@ async function planMeals(db: Queryable, orgId: string, s: FixSession): Promise<F
         and exists (select 1 from public.enrollments en
                      where en.student_id = m.student_id and en.class_id = $3::uuid and en.org_id = m.org_id
                        and en.status <> 'void')
-        and not exists (select 1 from public.sessions x
-                          join public.enrollments e2 on e2.class_id = x.class_id and e2.org_id = x.org_id
-                           and e2.student_id = m.student_id and e2.status <> 'void'
-                           and e2.effective_from <= x.session_date
-                           and (e2.effective_to is null or e2.effective_to >= x.session_date)
-                         where x.org_id = m.org_id and x.session_date = m.meal_date
-                           and x.id <> $4::uuid and x.status <> 'cancelled')
+        -- 過去的餐（停課的課可以刪過去的）已經吃過，不列（reviewer3 二讀 3）
+        and m.meal_date >= (now() at time zone 'Asia/Taipei')::date
+        -- 那天還有沒有別的課：共用那一份（補課沒排他、停權不算有課；試聽、待繳費算；看餐訂在哪校）
+        and not ${hasOtherClassSql({
+          leaving: 's.id = $4::uuid',
+          leavingStillComes: 'false',
+          leavingCampuses: 'select campus_id from public.classes where id = $3::uuid',
+          trialCounts: 's.id <> $4::uuid',
+        })}
       order by st.id, st.name`,
     [orgId, s.sessionDate, s.classId, s.id],
   );
@@ -345,13 +348,13 @@ export interface FixWritten {
   readonly rows: ReadonlyArray<
     FixRow & { readonly amount: number; readonly overpaid: boolean; readonly actionId: string }
   >;
-  readonly meals: ReadonlyArray<FixMeal & { readonly lowered: number }>;
+  readonly meals: ReadonlyArray<FixMeal & { readonly lowered: number; readonly overpaid: boolean }>;
 }
 
 /**
  * 少收與取消餐（呼叫端已經鎖好帳單、報名、那堂）。少收寫一筆 `schedule_fix` 退費動作＋負明細，
  * 不記成錢已退（已繳的自己出現在待退清單）、**不寫 `session_waivers`**（寫了課刪不掉，課刪了也指向不存在的課）。
- * 少收讓帳單付清的，同收款付清：待繳費的報名轉正式、申請完成。
+ * 少收（含取消已開帳的餐）讓帳單付清的，同收款付清：待繳費的報名轉正式、申請完成——學費與餐都寫完才判斷（reviewer3 二讀 5）。
  * 只取消餐、沒有學費要少收的帳單也記一筆（金額 0、只帶 meals），待退清單才標得出課表更正。
  */
 export async function writeFixInTx(
@@ -367,7 +370,16 @@ export async function writeFixInTx(
 ): Promise<FixWritten> {
   const { orgId, userId, plan, decision } = input;
   const md = `${Number(input.date.slice(5, 7))}/${Number(input.date.slice(8, 10))}`;
-  const rows: Array<FixWritten['rows'][number]> = [];
+  const touched = new Set([
+    ...plan.rows.map((r) => r.invoiceId),
+    ...plan.meals.flatMap((m) =>
+      m.invoiceId && decision.meals.find((x) => x.studentId === m.studentId)?.cancel
+        ? [m.invoiceId]
+        : [],
+    ),
+  ]);
+  const before = await invoiceMoney(db, orgId, [...touched]);
+  const rows: Array<Omit<FixWritten['rows'][number], 'overpaid'>> = [];
   for (const r of plan.rows) {
     const amount = decision.rows.find((x) => x.enrollmentId === r.enrollmentId)!.amount;
     const { actionId } = await writeLowerInTx(db, {
@@ -380,15 +392,10 @@ export async function writeFixInTx(
       amount,
       label: `${SCHEDULE_FIX_NOTE}：${md} 多排的課已刪除，少收 ${amount.toLocaleString('en-US')} 元`,
     });
-    const now = (await invoiceMoney(db, orgId, [r.invoiceId])).get(r.invoiceId)!;
-    if (now.netPaid >= now.total && r.expected.netPaid < r.expected.total) {
-      await activatePendingOnInvoice(db, orgId, r.invoiceId, input.today);
-      await completeRequestsOnInvoice(db, orgId, r.invoiceId);
-    }
-    rows.push({ ...r, amount, overpaid: now.netPaid > now.total, actionId });
+    rows.push({ ...r, amount, actionId });
   }
 
-  const meals: Array<FixWritten['meals'][number]> = [];
+  const meals: Array<Omit<FixWritten['meals'][number], 'overpaid'> & { invoiceIds: string[] }> = [];
   /** 只有餐、沒有學費要少收的帳單：一張記一筆 */
   const mealOnly = new Map<string, string>();
   for (const m of plan.meals) {
@@ -435,9 +442,31 @@ export async function writeFixInTx(
         ],
       );
     }
-    meals.push({ ...m, lowered: billed.reduce((n, b) => n + b.price, 0) });
+    meals.push({
+      ...m,
+      lowered: billed.reduce((n, b) => n + b.price, 0),
+      invoiceIds: billed.map((b) => b.invoice_id!),
+    });
   }
-  return { rows, meals };
+
+  for (const id of mealOnly.keys()) touched.add(id);
+  const after = await invoiceMoney(db, orgId, [...touched]);
+  const overpaid = (id: string) => {
+    const m = after.get(id);
+    return !!m && m.netPaid > m.total;
+  };
+  for (const id of touched) {
+    const was = before.get(id);
+    const now = after.get(id);
+    if (now && was && now.netPaid >= now.total && was.netPaid < was.total) {
+      await activatePendingOnInvoice(db, orgId, id, input.today);
+      await completeRequestsOnInvoice(db, orgId, id);
+    }
+  }
+  return {
+    rows: rows.map((r) => ({ ...r, overpaid: overpaid(r.invoiceId) })),
+    meals: meals.map(({ invoiceIds, ...m }) => ({ ...m, overpaid: invoiceIds.some(overpaid) })),
+  };
 }
 
 /** 明細與退費動作的 note 開頭；前端看這個寫「課表更正」，不寫「沒上的課」 */
@@ -455,21 +484,21 @@ export function fixHeadline(className: string, date: string): string {
 export function fixMoneyLines(
   who: string,
   row: { readonly amount: number; readonly term: boolean; readonly overpaid: boolean } | undefined,
-  meal: { readonly lowered: number } | undefined,
+  meal: { readonly lowered: number; readonly overpaid?: boolean } | undefined,
 ): string {
   const out: string[] = [];
   if (row) {
     out.push(
       `${who}${row.term ? '這期' : '這個月'}學費少收 ${row.amount.toLocaleString('en-US')} 元。`,
     );
-    // 更正後真的多繳才寫；只繳一部分、還有欠的不寫
-    if (row.overpaid) out.push('已繳的會退給您。');
   }
   if (meal) {
     out.push(
       `${who}那天的訂餐已取消${meal.lowered > 0 ? `，餐費少收 ${meal.lowered.toLocaleString('en-US')} 元` : ''}。`,
     );
   }
+  // 學費與餐都更正完、真的多繳才寫（只繳一部分、還有欠的不寫）
+  if (row?.overpaid || meal?.overpaid) out.push('已繳的會退給您。');
   return out.join('');
 }
 

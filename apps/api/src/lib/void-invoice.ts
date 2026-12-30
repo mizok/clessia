@@ -335,17 +335,26 @@ async function reopenInvoice(
   replace?: ReplacedItem,
 ) {
   const { orgId, userId, invoiceId, reason, today } = input;
-  // 少收、補收的明細照抄、不能改金額（#3434，擁有者 12-27：不重算）；沒勾堂的那筆也一起帶
-  const { rows: items } = await db.query<{
+  // 少收、補收的明細照抄、不能改金額（#3434，擁有者 12-27：不重算）；沒勾堂的那筆也一起帶。
+  // 刪課的課表更正少收（#3481）也照抄、不能改（不能撤回）；但改計費方式重算那班學費時不帶：
+  // 重算用的是刪課後的課表，那堂已經不在分母裡，再帶就少收兩次（reviewer3 二讀 2）
+  const { rows: all } = await db.query<{
     id: string;
     amount: number;
     enrollment_id: string | null;
     written: boolean;
+    schedule_fix: boolean;
   }>(
-    `select id, amount::int as amount, enrollment_id, waiver_role is not null as written
-       from public.invoice_items where invoice_id = $1 order by created_at, id`,
+    `select ii.id, ii.amount::int as amount, ii.enrollment_id,
+            (ii.waiver_role is not null or a.reason = 'schedule_fix') as written,
+            coalesce(a.reason = 'schedule_fix', false) as schedule_fix
+       from public.invoice_items ii
+       left join public.refund_actions a on a.id = ii.refund_action_id
+      where ii.invoice_id = $1 order by ii.created_at, ii.id`,
     [invoiceId],
   );
+  const repriced = replace ? all.find((i) => i.id === replace.itemId)?.enrollment_id : undefined;
+  const items = all.filter((i) => !(i.schedule_fix && repriced && i.enrollment_id === repriced));
   const known = new Set(items.filter((i) => !i.written).map((i) => i.id));
   const amountOf = (item: { id: string; amount: number }) =>
     item.id === replace?.itemId ? replace.amount : (amounts[item.id] ?? item.amount);

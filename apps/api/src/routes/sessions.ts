@@ -5465,11 +5465,12 @@ const SessionDeleteCheckSchema = z.object({
         studentName: z.string(),
         invoiceId: z.string(),
         term: z.boolean(),
-        before: z.number().int(),
-        after: z.number().int(),
-        suggested: z.number().int(),
-        left: z.number().int(),
-        expected: MoneySchema,
+        /** 以下金額只回給有財務管理權限的人（計畫席 12-30，比照停課名單）；沒有的只看得到名字 */
+        before: z.number().int().optional(),
+        after: z.number().int().optional(),
+        suggested: z.number().int().optional(),
+        left: z.number().int().optional(),
+        expected: MoneySchema.optional(),
       }),
     ),
     /** 那天有訂餐、沒有別的課的孩子：逐人選取消或保留 */
@@ -5478,11 +5479,12 @@ const SessionDeleteCheckSchema = z.object({
         studentId: z.string(),
         name: z.string(),
         invoiced: z.boolean(),
-        price: z.number().int(),
+        /** 餐費單價：同上，只回給有財務管理權限的人 */
+        price: z.number().int().optional(),
         invoiceId: z.string().nullable(),
       }),
     ),
-    /** 那期學費手動開的（沒記堂數）張數：系統算不出少收，請自己看；不擋 */
+    /** 那期學費系統算不出少收的學生名字（手動開、或同一期不只一筆學費）：請自己看；不擋 */
     manual: z.array(z.string()),
   }),
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
@@ -5541,11 +5543,25 @@ app.openapi(
       scope: getCampusScope(c),
     });
     if (!check) return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
+    // 沒有財務管理權限：只回名字，不回學費、已繳、剩多少、餐費（伺服器端就不回，不是只在畫面藏；計畫席 12-30）
+    const canFinance = hasPermission(c.get('permissions') ?? [], 'manage_finance');
+    const rows = check.fix.rows.map((r) =>
+      canFinance
+        ? r
+        : {
+            enrollmentId: r.enrollmentId,
+            studentId: r.studentId,
+            studentName: r.studentName,
+            invoiceId: r.invoiceId,
+            term: r.term,
+          },
+    );
+    const meals = check.fix.meals.map(({ price, ...m }) => (canFinance ? { ...m, price } : m));
     return c.json(
       {
         ...check,
         blocks: [...check.blocks],
-        fix: { rows: [...check.fix.rows], meals: [...check.fix.meals], manual: [...check.fix.manual] },
+        fix: { rows, meals, manual: [...check.fix.manual] },
       },
       200,
     );

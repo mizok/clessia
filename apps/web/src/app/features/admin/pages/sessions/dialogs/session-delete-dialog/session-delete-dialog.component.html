@@ -50,9 +50,13 @@
                 class="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 text-md text-zinc-800"
               >
                 <span class="tabular-nums" data-testid="del-fix-row">
-                  {{ r.studentName }} {{ money(r.before) }} →
-                  {{ money(r.before - amountOf(r)) }}，{{ r.term ? '這期' : '這個月' }}少收
-                  {{ money(amountOf(r)) }} 元
+                  @if (r.before !== undefined) {
+                    {{ r.studentName }} {{ money(r.before) }} →
+                    {{ money(r.before - amountOf(r)) }}，{{ r.term ? '這期' : '這個月' }}少收
+                    {{ money(amountOf(r)) }} 元
+                  } @else {
+                    {{ r.studentName }}
+                  }
                 </span>
                 @if (editable(r)) {
                   @if (editing() === r.enrollmentId) {
@@ -115,7 +119,14 @@
               [attr.data-meal]="m.studentId"
             >
               <legend class="float-left mr-2 text-md text-zinc-800">
-                {{ m.name }}{{ m.invoiced ? '（已開帳 ' + money(m.price) + ' 元）' : '' }}
+                {{ m.name
+                }}{{
+                  m.invoiced
+                    ? m.price !== undefined
+                      ? '（已開帳 ' + money(m.price) + ' 元）'
+                      : '（已開帳）'
+                    : ''
+                }}
               </legend>
               <label class="flex min-h-11 cursor-pointer items-center gap-1 text-md text-zinc-800">
                 <input

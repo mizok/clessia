@@ -159,11 +159,12 @@ export interface SessionFixRow {
   invoiceId: string;
   /** 期繳（寫「這期」） */
   term: boolean;
-  before: number;
-  after: number;
-  suggested: number;
-  left: number;
-  expected: { total: number; netPaid: number };
+  /** 以下金額只回給有財務管理權限的人（沒有的只看得到名字，計畫席 12-30） */
+  before?: number;
+  after?: number;
+  suggested?: number;
+  left?: number;
+  expected?: { total: number; netPaid: number };
 }
 
 /** 那天有訂餐、沒有別的課的孩子：取消或保留 */
@@ -172,7 +173,8 @@ export interface SessionFixMeal {
   name: string;
   /** 已開進帳單：取消要財務權限 */
   invoiced: boolean;
-  price: number;
+  /** 只回給有財務管理權限的人 */
+  price?: number;
   invoiceId: string | null;
 }
 

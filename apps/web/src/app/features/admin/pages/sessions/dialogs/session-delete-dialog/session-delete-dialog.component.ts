@@ -29,7 +29,7 @@ const BLOCK_TEXT: Record<Exclude<SessionDeleteBlock, 'undecided'>, string> = {
 };
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-const money = (n: number) => n.toLocaleString('en-US');
+const money = (n: number | undefined) => (n ?? 0).toLocaleString('en-US');
 
 /**
  * 刪除一堂（排錯了，#3481；擁有者 12-30 定案）：先問伺服器能不能刪、要更正什麼。
@@ -86,14 +86,16 @@ export class SessionDeleteDialogComponent {
   protected readonly manual = computed(() => this.check()?.fix.manual ?? []);
   /** 有人要少收卻沒有財務權限：不給刪 */
   protected readonly financeBlocked = computed(() => this.rows().length > 0 && !this.canFinance);
-  protected readonly amountOf = (r: SessionFixRow) => this.amounts()[r.enrollmentId] ?? r.suggested;
+  protected readonly amountOf = (r: SessionFixRow) =>
+    this.amounts()[r.enrollmentId] ?? r.suggested ?? 0;
   /** 只能改多、不能改少：系統算的到剩的學費之間（擁有者 12-30） */
   protected readonly badAmount = (r: SessionFixRow) => {
     const n = this.amountOf(r);
-    return !Number.isInteger(n) || n < r.suggested || n > r.left;
+    return !Number.isInteger(n) || n < (r.suggested ?? 0) || n > (r.left ?? 0);
   };
   /** 系統算的已經是剩的學費：不能再改 */
-  protected readonly editable = (r: SessionFixRow) => this.canFinance && r.suggested < r.left;
+  protected readonly editable = (r: SessionFixRow) =>
+    this.canFinance && (r.suggested ?? 0) < (r.left ?? 0);
   protected readonly changed = computed(() =>
     this.rows().filter((r) => this.amountOf(r) !== r.suggested),
   );
@@ -158,7 +160,7 @@ export class SessionDeleteDialogComponent {
         rows: this.rows().map((r) => ({
           enrollmentId: r.enrollmentId,
           amount: this.amountOf(r),
-          expected: r.expected,
+          expected: r.expected!,
         })),
         meals: this.meals().map((m) => ({
           studentId: m.studentId,

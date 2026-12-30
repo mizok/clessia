@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { changeBilling } from '../lib/change-billing';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { splitSchedule } from '../lib/schedule-split';
@@ -10,6 +11,7 @@ import { revokeRefundInTx } from '../lib/refund-revoke';
 import { checkSessionDelete, deleteSession, type DeleteBlock } from '../lib/session-delete';
 import type { FixDecision } from '../lib/session-delete-fix';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { voidInvoice } from '../lib/void-invoice';
 import { BORROW_SEED_ADMIN, SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
@@ -31,7 +33,13 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', campusScope: null as string[] | null };
+const ctx = {
+  orgId: '',
+  userId: '',
+  campusScope: null as string[] | null,
+  /** null＝全部權限 */
+  permissions: null as string[] | null,
+};
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -48,7 +56,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
       set('roles', ['admin']);
-      set('permissions', [...PERMISSIONS]);
+      set('permissions', ctx.permissions ?? [...PERMISSIONS]);
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
@@ -211,6 +219,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       'sessions',
       'events',
       'enrollments',
+      'fee_templates',
       'parents',
       'students',
       'classes',
@@ -395,6 +404,43 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
     await q("update sessions set status = 'cancelled' where id = $1", [c.sessions[0]]);
     expect(await blocksOf(c.sessions[0]!)).toEqual([]);
     expect(await del(c.sessions[0]!)).toMatchObject({ status: 'done' });
+  });
+
+  it('刪過去的停課：那天已經吃過的餐不列（reviewer3 二讀 3）', async () => {
+    const c = await klass(['2026-12-03']);
+    await q("update sessions set status = 'cancelled' where id = $1", [c.sessions[0]]);
+    const e = await enroll(c.id);
+    await q("update enrollments set effective_from = '2026-11-01' where id = $1", [e.id]);
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+       values ($1, $2, '2026-12-03', true, $3, 80)`,
+      [ctx.orgId, e.studentId, fx.campus],
+    );
+    expect((await check(c.sessions[0]!)).fix.meals).toEqual([]);
+  });
+
+  it('那天別班是補課、名單沒有他：不算有課，餐要列（共用 hasOtherClassSql，reviewer3 二讀 4）', async () => {
+    const c = await klass(['2027-03-11']);
+    const e = await enroll(c.id);
+    const makeup = await klass(['2027-03-11']);
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, effective_from, billing_mode)
+       values ($1, $2, $3, 'active', '2027-01-01', 'monthly')`,
+      [ctx.orgId, makeup.id, e.studentId],
+    );
+    const someoneElse = await student();
+    await q('update sessions set attendee_ids = array[$2::uuid] where id = $1', [
+      makeup.sessions[0],
+      someoneElse,
+    ]);
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+       values ($1, $2, '2027-03-11', true, $3, 80)`,
+      [ctx.orgId, e.studentId, fx.campus],
+    );
+    expect((await check(c.sessions[0]!)).fix.meals).toEqual([
+      expect.objectContaining({ studentId: e.studentId }),
+    ]);
   });
 
   describe('擋下來的（每種一則）', () => {
@@ -1015,6 +1061,142 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         rows: [],
         manual: ['陳小華'],
       });
+    });
+
+    it('少收過的錢從這班剩的學費扣掉（reviewer3 二讀 1）：第二次剩 1,125，改成 1,126 擋', async () => {
+      const m = await midway();
+      await take(at(m, '2027-03-23'));
+      expect((await check(at(m, '2027-03-25'))).fix.rows[0]).toMatchObject({
+        suggested: 268,
+        left: 1125,
+      });
+      expect(await take(at(m, '2027-03-25'), 1126)).toMatchObject({
+        status: 'rejected',
+        problem: { code: 'AMOUNT', min: 268, left: 1125 },
+      });
+      expect(await total(m.invoice)).toBe(1125);
+    });
+
+    it('待繳費改計費方式：照刪後課表重算 1,125，課表更正的 −208 不再帶（reviewer3 二讀 2）', async () => {
+      const m = await midway({ status: 'pending_payment' });
+      await take(at(m, '2027-03-23'));
+      expect(await total(m.invoice)).toBe(1125);
+      const template = await one(
+        "insert into fee_templates (org_id, name, billing_mode, amount) values ($1, '月費', 'monthly', 3000)",
+        [ctx.orgId],
+      );
+      const input = {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        enrollmentId: m.enrollment,
+        today: '2026-12-30',
+        billingMode: 'monthly' as const,
+        feeTemplateId: template,
+        agreedAmount: null,
+        adjustmentNote: null,
+        sessionCount: null,
+      };
+      const tried = await changeBilling(pool!, input);
+      expect(tried).toMatchObject({
+        ok: true,
+        plan: { reissue: { oldTotal: 1125, newTotal: 1125 } },
+      });
+      expect(await changeBilling(pool!, input, tried.ok ? tried.plan : undefined)).toMatchObject({
+        ok: true,
+      });
+      const [fresh] = await q<{ n: number; fixes: number }>(
+        `select sum(ii.amount)::int as n, count(*) filter (where ii.type = 'adjustment')::int as fixes
+           from invoice_items ii join invoices i on i.id = ii.invoice_id
+          where i.student_id = $1 and i.voided_at is null`,
+        [m.studentId],
+      );
+      expect(fresh).toEqual({ n: 1125, fixes: 0 });
+    });
+
+    it('一般作廢重開：課表更正那筆照抄、不能改金額（不能撤回）', async () => {
+      const m = await midway({ status: 'pending_payment' });
+      await take(at(m, '2027-03-23'));
+      const [fix] = await q<{ id: string }>(
+        "select id from invoice_items where invoice_id = $1 and type = 'adjustment'",
+        [m.invoice],
+      );
+      const voided = (amounts: Record<string, number>) =>
+        voidInvoice(pool!, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          invoiceId: m.invoice,
+          reason: '開錯',
+          today: '2026-12-30',
+          choice: { kind: 'reopen', amounts },
+        });
+      expect(await voided({ [fix!.id]: 0 })).toEqual({ status: 'bad-amounts' });
+      expect(await total(m.invoice)).toBe(1125);
+      expect(await voided({})).toMatchObject({ status: 'done' });
+      const [fresh] = await q<{ n: number }>(
+        `select sum(ii.amount)::int as n from invoice_items ii join invoices i on i.id = ii.invoice_id
+          where i.student_id = $1 and i.voided_at is null`,
+        [m.studentId],
+      );
+      expect(fresh).toEqual({ n: 1125 });
+    });
+
+    it('學費少收＋取消已開帳的餐才付清：餐處理完才判斷，報名轉正式、通知寫會退（reviewer3 二讀 5）', async () => {
+      const m = await midway({ paid: 1200, status: 'pending_payment' });
+      const mealItem = await one(
+        `insert into invoice_items (invoice_id, type, amount, note) values ($1, 'meal', 80, '餐費')`,
+        [m.invoice],
+      );
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price, invoice_item_id)
+         values ($1, $2, '2027-03-23', true, $3, 80, $4)`,
+        [ctx.orgId, m.studentId, fx.campus, mealItem],
+      );
+      const row = (await check(at(m, '2027-03-23'))).fix.rows[0]!;
+      expect(
+        await del(at(m, '2027-03-23'), {
+          rows: [{ enrollmentId: row.enrollmentId, amount: row.suggested, expected: row.expected }],
+          meals: [{ studentId: m.studentId, cancel: true }],
+        }),
+      ).toMatchObject({ status: 'done' });
+      // 1,413 − 208 − 80 ＝ 1,125，已繳 1,200
+      expect(await total(m.invoice)).toBe(1125);
+      expect(
+        await q('select status::text as s from enrollments where id = $1', [m.enrollment]),
+      ).toEqual([{ s: 'active' }]);
+      const [parent] = await notices('parent');
+      expect(parent!.body).toContain('已繳的會退給您。');
+    });
+
+    it('沒有財務管理權限：刪課前的檢查只回名字，不回學費、已繳、剩多少、餐費（計畫席 12-30）', async () => {
+      const m = await midway();
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+         values ($1, $2, '2027-03-23', true, $3, 80)`,
+        [ctx.orgId, m.studentId, fx.campus],
+      );
+      const path = `/api/sessions/${at(m, '2027-03-23')}/delete-check`;
+      ctx.permissions = [];
+      try {
+        const res = await send('GET', path);
+        expect(res.status).toBe(200);
+        expect(res.body['fix'].rows).toEqual([
+          {
+            enrollmentId: m.enrollment,
+            studentId: m.studentId,
+            studentName: '陳小華',
+            invoiceId: m.invoice,
+            term: false,
+          },
+        ]);
+        expect(res.body['fix'].meals).toEqual([
+          { studentId: m.studentId, name: '陳小華', invoiced: false, invoiceId: null },
+        ]);
+      } finally {
+        ctx.permissions = null;
+      }
+      const full = await send('GET', path);
+      expect(full.body['fix'].rows[0]).toMatchObject({ suggested: 208, left: 1333 });
+      expect(full.body['fix'].meals[0]).toMatchObject({ price: 80 });
     });
 
     it('不列：繳整月的、免收的、刪在他加入前的、作廢帳單上的', async () => {
