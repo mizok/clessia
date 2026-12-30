@@ -53,7 +53,12 @@ export class PullToRefreshDirective {
     let startY: number | null = null;
     let pull = 0;
     const start = (e: TouchEvent) => {
-      startY = scroller.scrollTop <= 0 && !this.live().refreshing() ? e.touches[0].clientY : null;
+      // 彈層（原生 dialog）裡往下拉是捲彈層自己的內容，不是重整底下的頁（#3670）
+      const inDialog = e.target instanceof Element && e.target.closest('dialog') !== null;
+      startY =
+        !inDialog && scroller.scrollTop <= 0 && !this.live().refreshing()
+          ? e.touches[0].clientY
+          : null;
       pull = 0;
     };
     const move = (e: TouchEvent) => {

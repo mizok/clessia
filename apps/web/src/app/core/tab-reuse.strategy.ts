@@ -25,8 +25,9 @@ export function fullPath(route: ActivatedRouteSnapshot): string {
   return '/' + route.pathFromRoot.flatMap((r) => r.url.map((u) => u.path)).join('/');
 }
 
+/** `panel` 不算深連結（#3670）：儀表板開著的面板寫在網址上，頁面用 `input()` 讀，接回同一個 instance 才留得住捲動位置 */
 function hasQuery(route: ActivatedRouteSnapshot): boolean {
-  return Object.keys(route.queryParams ?? {}).length > 0;
+  return Object.keys(route.queryParams ?? {}).some((k) => k !== 'panel');
 }
 
 /** 頁面類別有沒有實作 `onTabResume`（opt-in） */
