@@ -262,7 +262,10 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       this.selectedClassIds().length > 0 ||
       this.selectedStudentIds().length > 0 ||
       // **刻意是「跟預設一不一樣」**：這個 signal 控的是「清除篩選」，清除的目標就是回到預設
-      !this.isDefaultStatuses(),
+      !this.isDefaultStatuses() ||
+      // 儀表板未點名帶來的條件（#3598）：篩選視窗裡看不到，要有「清除篩選」
+      this.attendanceTakenFilter() !== undefined ||
+      this.endedOnlyFilter(),
   );
 
   /** 目前狀態篩選正在隱藏幾堂已停課（#640）。0 = 沒有東西被隱藏 */

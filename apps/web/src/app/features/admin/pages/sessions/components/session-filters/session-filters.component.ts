@@ -1,6 +1,4 @@
 import { Component, input, output } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { DatePickerModule } from 'primeng/datepicker';
 
 export const UNASSIGNED_TEACHER_ID = '__unassigned__';
 
@@ -15,20 +13,9 @@ export {
 
 @Component({
   selector: 'app-session-filters',
-  imports: [FormsModule, DatePickerModule],
   templateUrl: './session-filters.component.html',
 })
 export class SessionFiltersComponent {
-  /** 日期範圍只在「篩選結果」出現；課表（單日甘特）用頁面上的日期條換天 */
-  readonly showDateRange = input(true);
-  readonly listDateRange = input<Date[]>([]);
-
   readonly hasActiveFilters = input(false);
-
-  readonly listDateRangeChange = output<Date[]>();
   readonly clearFilters = output<void>();
-
-  protected onListDateRangeChange(range: Date[]): void {
-    this.listDateRangeChange.emit(range);
-  }
 }

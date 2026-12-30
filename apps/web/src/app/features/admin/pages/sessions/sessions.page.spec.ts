@@ -663,6 +663,18 @@ describe('SessionsPage', () => {
       expect(barText()).toContain('只列前 500 堂，縮短日期再做');
     });
 
+    it('篩選結果沒列完（#3598）：清單上方說只列前幾堂；列完了不寫', async () => {
+      const capped = () => el().querySelector('[data-testid="result-capped"]')?.textContent?.trim();
+      c().mode.set('results');
+      c().sessions.set(three());
+      c().totalSessions.set(3);
+      await flush();
+      expect(capped()).toBeUndefined();
+      c().totalSessions.set(820);
+      await flush();
+      expect(capped()).toBe('符合的太多，只列前 3 堂，請縮小日期或加篩選');
+    });
+
     it('批次中按工具列那顆：已勾 0 堂不開「要做什麼」，勾了才開', async () => {
       c().mode.set('results');
       c().sessions.set(three());
@@ -2620,6 +2632,62 @@ describe('SessionsPage', () => {
       refDataMock.campuses.set([{ id: 'campus-1', name: '文山旗艦校' }]);
       TestBed.inject(CampusContextService).select('campus-1');
       expect(todo()).toEqual(['此分校今日未點名 3 堂', '此分校本月未指派 2 堂']);
+    });
+
+    describe('篩選結果的標題與日期鈕（#3598）', () => {
+      type R = {
+        mode: { set: (v: string) => void };
+        listDateRange: { set: (v: Date[]) => void };
+        totalSessions: { set: (v: number) => void };
+        selectedTeacherIds: { set: (v: string[]) => void };
+        onFilterPendingAttendance: () => void;
+      };
+      const r = () => component as unknown as R;
+      const root = () => fixture.nativeElement as HTMLElement;
+      const lines = () =>
+        (component as unknown as { headlineLines: () => (string | null)[] }).headlineLines();
+      const chip = () => root().querySelector('[data-testid="result-range"]')?.textContent?.trim();
+      const results = (from: string, to: string) => {
+        r().mode.set('results');
+        r().listDateRange.set([parseISO(from), parseISO(to)]);
+        r().totalSessions.set(2);
+        fixture.detectChanges();
+      };
+
+      it('只有日期條件：寫日期與堂數，一天帶星期、多天寫起訖；沒有「清除篩選」', () => {
+        results('2026-12-24', '2026-12-24');
+        expect(lines()).toEqual(['12/24（四）', '2 堂課。']);
+        expect(chip()).toBe('12/24（四）');
+        expect(root().textContent).not.toContain('清除篩選');
+        expect(root().textContent).not.toContain('篩選中');
+        results('2026-12-01', '2026-12-31');
+        expect(lines()).toEqual(['12/1–12/31', '2 堂課。']);
+        expect(chip()).toBe('12/1–12/31');
+      });
+
+      it('還有別的條件：寫「符合篩選的」，不寫日期', () => {
+        results('2026-12-24', '2026-12-24');
+        r().selectedTeacherIds.set(['t1']);
+        expect(lines()).toEqual(['符合篩選的 2 堂課。', null]);
+      });
+
+      it('從未點名進來：標題說還沒點名、有「清除篩選」；再選老師也說篩過', () => {
+        r().onFilterPendingAttendance();
+        r().totalSessions.set(2);
+        fixture.detectChanges();
+        expect(lines()).toEqual(['還沒點名的 2 堂課。', null]);
+        expect(root().textContent).toContain('清除篩選');
+        r().selectedTeacherIds.set(['t1']);
+        expect(lines()).toEqual(['符合篩選、還沒點名的 2 堂課。', null]);
+      });
+
+      it('「回到課表」在工具列，按了回到單日、日期鈕收掉', () => {
+        results('2026-12-24', '2026-12-24');
+        root().querySelector<HTMLButtonElement>('[data-testid="back-to-schedule"]')!.click();
+        fixture.detectChanges();
+        expect((component as unknown as { mode: () => string }).mode()).toBe('day');
+        expect(chip()).toBeUndefined();
+      });
     });
 
     it('結果模式（篩選中）不提供「隱藏停課」；單日才有', () => {

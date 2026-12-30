@@ -184,9 +184,36 @@
         aria-hidden="true"
       ></div>
     }
+    @if (mode() === 'results') {
+      <!-- 篩選結果的日期（#3598）：不打開也看得到篩了哪幾天；點開選起訖兩天，只點一天就是那天 -->
+      <button
+        type="button"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 tabular-nums hover:border-zinc-400 hover:bg-zinc-50 max-wide:px-2.5"
+        aria-haspopup="dialog"
+        data-testid="result-range"
+        [attr.aria-label]="'日期：' + (rangeLabel() || '還沒選') + '，換日期'"
+        (click)="rangeCalendar.toggle($event)"
+      >
+        {{ rangeLabel() || '選日期' }}
+        <i class="pi pi-chevron-down text-xs text-zinc-500" aria-hidden="true"></i>
+      </button>
+      <p-popover #rangeCalendar appendTo="body" styleClass="day-chip__calendar">
+        <p-datepicker
+          [inline]="true"
+          selectionMode="range"
+          [firstDayOfWeek]="1"
+          [ngModel]="listDateRange()"
+          (ngModelChange)="onListDateRangeChange($event); $event?.[1] && rangeCalendar.hide()"
+        />
+      </p-popover>
+    }
     <!-- A6 `.sx__tools`：篩選、批次處理（12-04 取代快速選取）＋（使用者保留的）⋯，上面沒有框線 -->
     <!-- 手機（12-06 擁有者）：整列，篩選、批次處理靠左，「本週」「⋯」靠右，四顆 44px -->
-    <div class="ml-auto flex items-center gap-2 max-wide:order-3 max-wide:w-full max-wide:py-2.5">
+    <div
+      class="ml-auto flex items-center gap-2 max-wide:order-3 max-wide:py-2.5"
+      [class.max-wide:w-full]="mode() !== 'results'"
+      [class.max-wide:flex-1]="mode() === 'results'"
+    >
       <!-- 12-04 擁有者：篩選只留這一個入口（桌機手機同），有條件時帶數字 -->
       <button
         type="button"
@@ -223,6 +250,15 @@
           >
             <i class="pi pi-replay text-sm" aria-hidden="true"></i>本週
           </button>
+        } @else {
+          <button
+            type="button"
+            class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 border-0 bg-transparent px-2 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:text-zinc-600 max-wide:px-1"
+            data-testid="back-to-schedule"
+            (click)="backToSchedule()"
+          >
+            <i class="pi pi-times text-sm" aria-hidden="true"></i>回到課表
+          </button>
         }
         <app-popup-menu #moreMenu [model]="moreMenuItems()" />
         <button
@@ -237,7 +273,7 @@
       </div>
     </div>
   </div>
-  @if (mode() === 'results' || hasActiveFilters() || hiddenCancelledCount() > 0) {
+  @if (hasActiveFilters() || hiddenCancelledCount() > 0) {
     <div
       class="page-wrap flex flex-col gap-3 py-3 md:flex-row md:items-end md:gap-4"
       role="search"
@@ -245,10 +281,7 @@
     >
       <app-session-filters
         class="min-w-0 md:flex-1"
-        [showDateRange]="mode() === 'results'"
-        [listDateRange]="listDateRange()"
         [hasActiveFilters]="hasActiveFilters()"
-        (listDateRangeChange)="onListDateRangeChange($event)"
         (clearFilters)="clearFilters()"
       />
       <!-- 狀態揭露（#640）：停課被篩選收起來時要看得到，不能只靠 ⋯ 裡的選項 -->
@@ -303,33 +336,20 @@
     } @else if (loading() && (!loadedOnce() || slowSwitch())) {
       <app-skeleton label="課表載入中" [count]="5" />
     } @else if (mode() === 'results') {
-      <div
-        class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-zinc-100 py-1 pr-1 pl-4"
-      >
-        <p appTextSwap class="m-0 text-md text-zinc-700">
-          <b class="text-zinc-900">篩選中</b>
-          @if (rangeLabel()) {
-            · {{ rangeLabel() }}
-          }
-          · {{ displayedTotal() }} 堂
-          @if (displayedTotal() > displayedSessions().length) {
-            （只列出前 {{ displayedSessions().length }} 堂）
-          }
+      @if (displayedTotal() > displayedSessions().length) {
+        <!-- 放清單上方：放最下面要捲過 500 堂才看得到，會以為上面就是全部 -->
+        <p class="m-0 mb-4 text-md font-semibold text-zinc-900" data-testid="result-capped">
+          符合的太多，只列前 {{ displayedSessions().length }} 堂，請縮小日期或加篩選
         </p>
-        <button
-          type="button"
-          class="ml-auto inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-md font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
-          (click)="backToSchedule()"
-        >
-          <i class="pi pi-times text-sm" aria-hidden="true"></i>
-          回到課表
-        </button>
-      </div>
+      }
       @for (ch of resultChapters(); track ch.date) {
         <section class="mt-8 first-of-type:mt-0" [attr.aria-label]="ch.date">
-          <h2 class="m-0 mb-2 text-xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">
-            {{ ch.date | date: 'M/d' }} 週{{ weekdayLabel(ch.date) }}
-          </h2>
+          @if (!singleDay()) {
+            <!-- 只看一天時標題或日期鈕寫過了 -->
+            <h2 class="m-0 mb-2 text-xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">
+              {{ ch.date | date: 'M/d' }} 週{{ weekdayLabel(ch.date) }}
+            </h2>
+          }
           <app-schedule-list
             [picking]="picking()"
             [groups]="ch.groups"
