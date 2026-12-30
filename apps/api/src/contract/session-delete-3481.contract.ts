@@ -1077,6 +1077,19 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(await total(m.invoice)).toBe(1125);
     });
 
+    it('帳單上刪掉學費那筆：課表更正的少收也算，409 WAIVED_CLASS、帳單不變（reviewer3 二讀 8223905335）', async () => {
+      const m = await midway();
+      await take(at(m, '2027-03-23'));
+      const [tuition] = await q<{ id: string }>(
+        "select id from invoice_items where invoice_id = $1 and type = 'tuition'",
+        [m.invoice],
+      );
+      const res = await send('DELETE', `/api/invoices/${m.invoice}/items/${tuition!.id}`);
+      expect(res).toMatchObject({ status: 409, body: { code: 'WAIVED_CLASS' } });
+      expect(res.body['error']).not.toContain('撤回那筆少收');
+      expect(await total(m.invoice)).toBe(1125);
+    });
+
     it('待繳費改計費方式：照刪後課表重算 1,125，課表更正的 −208 不再帶（reviewer3 二讀 2）', async () => {
       const m = await midway({ status: 'pending_payment' });
       await take(at(m, '2027-03-23'));

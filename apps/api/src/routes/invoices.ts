@@ -1398,11 +1398,13 @@ interface ItemWithEnrollment {
   readonly amount?: number | string;
   readonly waiver_role?: string | null;
   readonly refund_action_id?: string | null;
+  /** 那筆退費動作的原因（課表更正 `schedule_fix` 要算進少收，#3481） */
+  readonly refund_actions?: { readonly reason: string } | null;
 }
 
 /**
  * 刪掉這筆學費後，那班在這張帳單剩的學費會不會小於 0（少收過的那班，#3434 二讀 4）。
- * 同 lib/session-waivers `classFeeLeft` 的這班部分：學費、堂數包，加這班的折扣與少收；不算教材、退教材
+ * 同 lib/session-waivers `classFeeLeft` 的這班部分：學費、堂數包，加這班的折扣與少收（含課表更正）；不算教材、退教材
  */
 function leavesNegativeClassFee(items: readonly ItemWithEnrollment[], itemId: string): boolean {
   const target = items.find((i) => i.id === itemId);
@@ -1413,7 +1415,8 @@ function leavesNegativeClassFee(items: readonly ItemWithEnrollment[], itemId: st
       i.id !== itemId &&
       i.enrollment_id === target.enrollment_id &&
       (['tuition', 'session_pack'].includes(i.type ?? '') ||
-        (i.type === 'adjustment' && (i.waiver_role || !i.refund_action_id))),
+        (i.type === 'adjustment' &&
+          (i.waiver_role || !i.refund_action_id || i.refund_actions?.reason === 'schedule_fix'))),
   );
   return counted.reduce((n, i) => n + Number(i.amount ?? 0), 0) < 0;
 }
@@ -1453,7 +1456,7 @@ app.openapi(
     const invoice = await findScopedInvoice(
       c,
       id,
-      'id, voided_at, invoice_items(id, enrollment_id, type, amount, waiver_role, refund_action_id, enrollments(status))',
+      'id, voided_at, invoice_items(id, enrollment_id, type, amount, waiver_role, refund_action_id, enrollments(status), refund_actions!invoice_items_refund_action_id_fkey(reason))',
     );
 
     if (!invoice) {
@@ -1501,7 +1504,7 @@ app.openapi(
       return c.json(
         {
           error:
-            '刪掉這筆學費，這班在這張帳單會變負的（扣掉少收、折扣後不夠減）。要改請先撤回那筆少收或刪掉折扣',
+            '刪掉這筆學費，這班在這張帳單會變負的（扣掉少收、折扣後不夠減）。要改學費請作廢這張帳單、重開時改金額；停課的少收也可以先撤回，折扣可以先刪掉',
           code: 'WAIVED_CLASS',
         },
         409,
