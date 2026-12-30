@@ -25,6 +25,15 @@
     <p class="m-0 mb-4 text-sm text-zinc-600" data-part="dialog-context">{{ subject }}</p>
     @if (askError(); as message) {
       <p class="m-0 text-base text-zinc-900" role="alert">{{ message }}</p>
+      @if (classEnded()) {
+        <a
+          class="inline-flex min-h-11 items-center text-base font-semibold text-zinc-900 underline underline-offset-4"
+          [routerLink]="classSettlePath"
+          [queryParams]="{ classId: target.classId }"
+          (click)="ref.close()"
+          >看班結束後要處理的人</a
+        >
+      }
     } @else {
       <p-skeleton height="2.75rem" styleClass="mb-3" />
       <p-skeleton height="6rem" />

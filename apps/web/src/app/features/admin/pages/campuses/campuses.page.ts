@@ -19,6 +19,7 @@ import { ButtonModule } from 'primeng/button';
 import { MessageService } from 'primeng/api';
 import type { MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
+import { MODE_LABEL } from './attendance-mode-field.component';
 import { CampusFormDialogComponent } from './campus-form-dialog.component';
 import { ClassroomsDialogComponent } from './classrooms-dialog.component';
 
@@ -27,7 +28,6 @@ import { PagerComponent } from '@shared/components/pager/pager.component';
 
 // Services
 import { CampusesService, Campus, CampusListResponse } from '@core/campuses.service';
-import type { AttendanceMode } from '@core/org-settings.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 
@@ -45,8 +45,6 @@ import {
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
-
-const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', daily_checkin: '日到班' };
 
 @Component({
   selector: 'app-campuses',
@@ -181,7 +179,7 @@ export class CampusesPage implements OnInit {
 
   /** 列上的點名方式。只有分校一層（12-05），分校值直接寫 */
   protected modeText(campus: Campus): string {
-    return MODE[campus.attendanceMode];
+    return MODE_LABEL[campus.attendanceMode];
   }
 
   ngOnInit(): void {

@@ -65,6 +65,8 @@ export interface EventForBatchWrite {
 /** 單筆更新前讀的那一筆：`'event_id, events(event_date, campus_id, sessions(status))'` */
 export interface RecordEventRef {
   event_id: string;
+  student_id: string;
+  status: string;
   events: {
     event_date: string;
     campus_id: string | null;
