@@ -107,7 +107,7 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
         "insert into organizations (name) values ('契約：課務異動給學生本人') returning id",
       );
       const [campus] = await q<{ id: string }>(
-        "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session') returning id",
+        "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}') returning id",
         [orgId],
       );
       const [subject] = await q<{ id: string }>(

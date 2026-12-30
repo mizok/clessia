@@ -8,7 +8,7 @@ import { noticeWaivedAttended } from '../lib/waived-attended';
 import { teacherCanReadEvent } from '../lib/attendance-read-scope';
 import { sessionSummarySelect, summariseSessionsWithArrived } from '../lib/session-summary';
 import { annotateArrivals, checkinCoversSession } from '../lib/session-arrivals';
-import { resolveAttendanceMode } from '../lib/attendance-mode';
+import { loadAttendanceModes } from '../lib/attendance-mode';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
 import { queueArrivalCancel, queueArrivalNotice } from '../lib/notify-arrival';
 import { completeTakenSessions } from '../lib/session-completion';
@@ -1378,7 +1378,12 @@ app.openapi(
     // 應用層過濾、`sliceDerivedPage` 切頁。候選集合設一個上限而不是無界撈——
     // 這支端點的呼叫情境是「單一 org、一段查詢區間」，`ENDED_ONLY_CANDIDATE_LIMIT`
     // 留了遠超實際量級的餘裕；真的頂到上限時該做的是縮小查詢區間，不是調高上限。
-    sessionsQuery = endedOnly
+    //
+    // 「沒點名」只列隨堂點名的課（看這堂的下課時刻，#3493）—— 刷卡的課沒有點名這個動作。那也是推導值，
+    // 所以 `attendanceTaken=false` 跟 `endedOnly` 走同一條：撈候選、應用層過濾再切頁
+    const untakenOnly = attendanceTaken === false;
+    const derived = endedOnly || untakenOnly;
+    sessionsQuery = derived
       ? sessionsQuery.limit(ENDED_ONLY_CANDIDATE_LIMIT)
       : sessionsQuery.range(fromIndex, toIndex);
 
@@ -1420,15 +1425,18 @@ app.openapi(
       return c.json({ error: '讀取出勤模式失敗', message: annotated.error.message }, 500);
     const results = annotated.data;
 
-    if (endedOnly) {
-      const ended = results.filter((session) =>
-        hasSessionEndedByNow({
-          date: session.eventDate,
-          startTime: session.startTime,
-          endTime: session.endTime,
-        }),
+    if (derived) {
+      const matched = results.filter(
+        (session) =>
+          (!untakenOnly || session.attendanceMode === 'per_session') &&
+          (!endedOnly ||
+            hasSessionEndedByNow({
+              date: session.eventDate,
+              startTime: session.startTime,
+              endTime: session.endTime,
+            })),
       );
-      const { rows, total } = sliceDerivedPage(ended, page, pageSize);
+      const { rows, total } = sliceDerivedPage(matched, page, pageSize);
       return c.json(
         { data: rows, meta: buildAttendanceSessionListMeta(total, page, pageSize) },
         200,
@@ -1757,7 +1765,7 @@ app.openapi(
             .eq('org_id', orgId)
             .eq('checkin_date', eventDate)
             .in('student_id', rosterIds),
-      resolveAttendanceMode(supabase, orgId, eventCampusId),
+      loadAttendanceModes(supabase, orgId, eventCampusId ? [eventCampusId] : []),
     ]);
     if (modeResult.error) {
       return c.json({ error: '讀取出勤模式失敗', message: modeResult.error.message }, 500);
@@ -1879,7 +1887,10 @@ app.openapi(
       {
         eventId,
         takenAt: ev.attendance_taken_at ?? null,
-        attendanceMode: modeResult.mode,
+        attendanceMode: modeResult.modes.ofSession(eventCampusId, {
+          date: eventDate,
+          endTime: ev.end_time ?? null,
+        }),
         students,
       },
       200,
@@ -1967,12 +1978,20 @@ app.openapi(
       return c.json({ error: '只能記當天的到班', code: 'NOT_TODAY' }, 403);
     }
 
-    const modeResult = await resolveAttendanceMode(supabase, orgId, eventCampusId);
+    const modeResult = await loadAttendanceModes(
+      supabase,
+      orgId,
+      eventCampusId ? [eventCampusId] : [],
+    );
     if (modeResult.error) {
       return c.json({ error: '讀取出勤模式失敗', message: modeResult.error.message }, 500);
     }
     // 隨堂的課記到班也不會變成出席 —— 老師會以為記了出席。那裡該用點名
-    if (modeResult.mode !== 'daily_checkin') {
+    const mode = modeResult.modes.ofSession(eventCampusId, {
+      date: eventDate,
+      endTime: ev.end_time ?? null,
+    });
+    if (mode !== 'daily_checkin') {
       return c.json({ error: '這堂課的分校是隨堂點名，請用點名', code: 'NOT_DAILY_CHECKIN' }, 409);
     }
 
@@ -1999,7 +2018,7 @@ app.openapi(
       campusId: eventCampusId ?? undefined,
       checkinDate: eventDate,
       campusScope: getCampusScope(c),
-      modeOf: () => modeResult.mode,
+      modes: modeResult.modes,
       // 老師在名單上按「他到了」：一律人工標記（#1100 #52），不收前端參數
       source: 'manual',
       hereForSessionId: toSessionRows<{ id?: string }>(ev.sessions as never)[0]?.id,
@@ -2093,10 +2112,14 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, campus_id')
+      .select('id, event_date, end_time, campus_id')
       .eq('id', eventId)
       .eq('org_id', orgId)
-      .single()) as PostgrestSingleResponse<{ event_date: string; campus_id: string | null }>;
+      .single()) as PostgrestSingleResponse<{
+      event_date: string;
+      end_time: string | null;
+      campus_id: string | null;
+    }>;
     if (!ev) return c.json({ error: '找不到課堂' }, 404);
 
     const eventCampusId = ev.campus_id ?? null;
@@ -2108,11 +2131,19 @@ app.openapi(
       return c.json({ error: '只能復原當天的到班', code: 'NOT_TODAY' }, 403);
     }
 
-    const modeResult = await resolveAttendanceMode(supabase, orgId, eventCampusId);
+    const modeResult = await loadAttendanceModes(
+      supabase,
+      orgId,
+      eventCampusId ? [eventCampusId] : [],
+    );
     if (modeResult.error) {
       return c.json({ error: '讀取出勤模式失敗', message: modeResult.error.message }, 500);
     }
-    if (modeResult.mode !== 'daily_checkin') {
+    const mode = modeResult.modes.ofSession(eventCampusId, {
+      date: eventDate,
+      endTime: ev.end_time ?? null,
+    });
+    if (mode !== 'daily_checkin') {
       return c.json({ error: '這堂課的分校是隨堂點名，請用點名', code: 'NOT_DAILY_CHECKIN' }, 409);
     }
 

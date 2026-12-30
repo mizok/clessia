@@ -178,7 +178,7 @@ run('移除報名（#3280）', () => {
       ctx.orgId,
     ]);
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     fx.course = await one(
@@ -306,6 +306,19 @@ run('移除報名（#3280）', () => {
           'insert into payment_reports (org_id, invoice_id, student_id, reported_by) values ($1, $2, $3, $4)',
           [ctx.orgId, invoice, fx.student, ctx.userId],
         ),
+      'reported',
+    ],
+    [
+      // 班級名單照這個代碼給不給「改辦退班」：先對帳（#3488）
+      '收了又全退、家長又回報轉帳還沒對帳',
+      async (_id: string, invoice: string): Promise<unknown> => {
+        await pay(invoice, 500);
+        await pay(invoice, 500, 'refund');
+        return q(
+          'insert into payment_reports (org_id, invoice_id, student_id, reported_by) values ($1, $2, $3, $4)',
+          [ctx.orgId, invoice, fx.student, ctx.userId],
+        );
+      },
       'reported',
     ],
     ['來上過課', (): Promise<unknown> => mark(fx.math, past, 'present'), 'attended'],

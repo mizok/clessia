@@ -20,6 +20,7 @@ import {
   directEnrollWithFirstInvoice,
   noBillingPeriodMessage,
   endsTooEarly,
+  countTrialPriced,
   priceFirstItem,
   zeroAmountMessage,
   type NoBillingPeriod,
@@ -2384,6 +2385,10 @@ const ProrationPreviewSchema = z
     feeTemplateId: DbUuidSchema,
     /** 談定金額；給了就蓋過方案的定價（billing-rules 規則 2） */
     agreedAmount: z.number().int().min(0).optional(),
+    /** 選好的學生：他在這班試聽的那堂不收學費（#3489） */
+    studentId: DbUuidSchema.optional(),
+    /** 一次報好幾個人：回 `trialCount` */
+    studentIds: z.array(DbUuidSchema).max(1000).optional(),
   })
   .openapi('ProrationPreview');
 
@@ -2404,6 +2409,8 @@ const ProrationPreviewResultSchema = z
     opensOn: z.string().nullable(),
     /** 報名那期已經沒有他要付的課、算在下一堂課那期（#3531）：那堂哪天上；其餘 null */
     nextLessonOn: z.string().nullable(),
+    /** `studentIds` 裡有幾位試聽過這班、開出來的金額會跟 `amount` 不一樣（#3489） */
+    trialCount: z.number().int(),
   })
   .openapi('ProrationPreviewResult');
 
@@ -2435,13 +2442,13 @@ app.openapi(
     },
   }),
   async (c) => {
-    const body = c.req.valid('json');
+    const { studentIds = [], ...body } = c.req.valid('json');
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '試算失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const input = {
       ...body,
       orgId: c.get('orgId'),
-      studentId: null,
+      studentId: body.studentId ?? null,
       agreedAmount: body.agreedAmount ?? null,
       effectiveTo: body.effectiveTo ?? null,
     };
@@ -2453,8 +2460,17 @@ app.openapi(
       return batchPlanError(c, { status: 'no-lessons-left', message: priced.noLessons.text });
     }
     const { fullAmount, amount, note, opensOn, nextLessonOn } = priced;
+    const trialCount = await countTrialPriced(pool, input, studentIds, amount);
     return c.json(
-      { fullAmount, amount, note, opensOn, nextLessonOn, periodLabel: priced.periodLabel ?? '' },
+      {
+        fullAmount,
+        amount,
+        note,
+        opensOn,
+        nextLessonOn,
+        periodLabel: priced.periodLabel ?? '',
+        trialCount,
+      },
       200,
     );
   },

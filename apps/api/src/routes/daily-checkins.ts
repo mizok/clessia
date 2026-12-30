@@ -17,7 +17,7 @@ import {
 import { trialSessionsOfStudentOn } from '../lib/trial-roster';
 import { isCardBlockedOn } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
-import { resolveAttendanceModes } from '../lib/attendance-mode';
+import { loadAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { findWaivedAttended } from '../lib/waived-attended';
 import { normalizeCardCode } from '../lib/checkin-cards';
@@ -317,14 +317,13 @@ app.openapi(
     }
 
     // 0. 點名方式（#1099）。**在任何寫入之前讀** —— 讀不到就不知道該不該替課堂寫出勤，
-    //    停在這裡比「到班寫了、課堂出勤猜一個」好。只有分校一層（12-05）：打卡帶了分校看那間；
-    //    沒帶（行政掃碼站）就讀全機構的分校，逐堂看課堂所在分校。
-    const modes = await resolveAttendanceModes(
+    //    停在這裡比「到班寫了、課堂出勤猜一個」好。打卡帶了分校只讀那間；
+    //    沒帶（行政掃碼站）就讀全機構的分校。每堂課各看各的（#3493）。
+    const { modes, error: modeError } = await loadAttendanceModes(
       supabase,
       orgId,
       body.campusId ? [body.campusId] : undefined,
     );
-    const modeError = modes.error;
     if (modeError) {
       return c.json({ error: '讀取出勤模式失敗', message: modeError.message }, 500);
     }
@@ -351,7 +350,7 @@ app.openapi(
       campusId: body.campusId,
       checkinDate: body.checkinDate,
       campusScope: getCampusScope(c),
-      modeOf: modes.modeOf!,
+      modes,
       source: isKioskOnly(c.get('roles')) ? 'scan' : (body.source ?? 'manual'),
       sessionIds: body.sessionIds,
     });
@@ -478,15 +477,23 @@ app.openapi(
       })
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
 
-    // 這次打卡套用的點名方式：指名分校看那間；沒指名看今天的課——有一堂在日到班分校就是日到班
+    // 這次打卡套用的點名方式：那天的課有一堂是刷卡的就是刷卡；沒有課就看那間分校那天是哪一種
     const campusOfSession = (row: Record<string, any>) =>
       (Array.isArray(row['classes']) ? row['classes'][0] : row['classes'])?.campus_id as
         string | undefined;
-    const attendanceMode = body.campusId
-      ? modes.modeOf!(body.campusId)
-      : liveSessions.some((row) => modes.modeOf!(campusOfSession(row)) === 'daily_checkin')
-        ? 'daily_checkin'
-        : 'per_session';
+    const date = body.checkinDate;
+    const attendanceMode =
+      liveSessions.length === 0
+        ? modes.ofSession(body.campusId, { date, endTime: null })
+        : liveSessions.some(
+              (row) =>
+                modes.ofSession(campusOfSession(row), {
+                  date,
+                  endTime: (row['end_time'] as string | null) ?? null,
+                }) === 'daily_checkin',
+            )
+          ? 'daily_checkin'
+          : 'per_session';
 
     // 通知在寫出勤那裡發過了；這裡只給行政的提示。讀不到就不提示，卡與出勤已經寫好
     const waived = tellsWaived

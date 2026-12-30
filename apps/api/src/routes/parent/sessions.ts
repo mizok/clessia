@@ -95,8 +95,10 @@ const ParentSessionSchema = z
     classId: DbUuidSchema,
     className: z.string().nullable(),
     courseName: z.string().nullable(),
-    /** 班的分校（#1075）：家長到班頁拿它對 `dailyCheckinCampusIds`，判斷今天的課要不要刷卡 */
+    /** 班的分校（#1075） */
     campusId: z.string().nullable(),
+    /** 這堂是刷卡的課（看它的下課時刻，#3493） */
+    dailyCheckin: z.boolean(),
     campusName: z.string().nullable(),
     /** 班有沒有開個人聯絡簿（國小模式）：開了，課堂詳情顯示當天的聯絡簿＋簽收，不顯示教務日誌的作業（#1100 #26） */
     usesContactBook: z.boolean(),
@@ -394,6 +396,16 @@ app.openapi(
       examNames.set(key, [...(examNames.get(key) ?? []), row.name]);
     }
 
+    const { modes, error: modeError } = await childDb.attendanceModes([
+      ...new Set(
+        sessions.flatMap((s) => {
+          const id = one(s['classes'])?.['campus_id'] as string | null | undefined;
+          return id ? [id] : [];
+        }),
+      ),
+    ]);
+    if (modeError) return failed();
+
     const today = getCurrentTaipeiDateString();
     const nowHhmm = taipeiTimeNow();
     const data = sessions.map((s) => {
@@ -446,6 +458,11 @@ app.openapi(
         className: (classRow?.['name'] as string | undefined) ?? null,
         courseName: (one(classRow?.['courses'])?.['name'] as string | undefined) ?? null,
         campusId: (classRow?.['campus_id'] as string | undefined) ?? null,
+        dailyCheckin:
+          modes.ofSession(classRow?.['campus_id'] as string | undefined, {
+            date,
+            endTime: hhmm(s['end_time']),
+          }) === 'daily_checkin',
         campusName: (one(classRow?.['campuses'])?.['name'] as string | undefined) ?? null,
         usesContactBook: classRow?.['uses_contact_book'] === true,
         campusPhone: (one(classRow?.['campuses'])?.['phone'] as string | null | undefined) ?? null,

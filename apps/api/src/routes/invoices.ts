@@ -2105,6 +2105,15 @@ app.openapi(
                 ),
                 /** 不能選「他不報了」的原因 */
                 removalBlocked: z.string().nullable(),
+                /** 上過課或收過錢的那一筆：改開退班視窗（#3488） */
+                withdrawFirst: z
+                  .object({
+                    id: z.string(),
+                    className: z.string(),
+                    studentName: z.string(),
+                    reason: z.enum(['attended', 'paid']),
+                  })
+                  .nullable(),
                 /** 「他不報了」之後這張單還留著的金額；null＝整張作廢 */
                 remaining: z.number().nullable(),
                 /** 同上，今天的餐也選取消的話 */

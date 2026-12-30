@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { deleteClasses } from '../lib/class-delete';
 import { loadClassListStats } from '../lib/class-list-stats';
@@ -41,8 +42,8 @@ run('刪班級交易對真 Postgres（#1652）', () => {
     orgs.push(orgId);
     // #2544：分校模式明設（不設＝DB 預設 daily_checkin；只有分校一層，12-05）
     const campusId = await one(
-      `INSERT INTO campuses (org_id, name, attendance_mode) VALUES ($1, 'x', $2)`,
-      [orgId, mode ?? 'daily_checkin'],
+      `INSERT INTO campuses (org_id, name, card_periods) VALUES ($1, 'x', $2)`,
+      [orgId, cardPeriodsOf(mode ?? 'daily_checkin')],
     );
     const subjectId = await one(`INSERT INTO subjects (org_id, name) VALUES ($1, 'x')`, [orgId]);
     const courseId = await one(
@@ -298,7 +299,7 @@ run('刪班級交易對真 Postgres（#1652）', () => {
       (client as unknown as { query: (...args: unknown[]) => Promise<unknown> }).query = (
         ...args: unknown[]
       ) =>
-        typeof args[0] === 'string' && args[0].includes('attendance_mode')
+        typeof args[0] === 'string' && args[0].includes('card_periods')
           ? Promise.reject(Object.assign(new Error('boom'), { code: 'XX000' }))
           : real(...args);
       return client;
@@ -313,19 +314,19 @@ run('刪班級交易對真 Postgres（#1652）', () => {
     }
   });
 
-  // 「分校模式 NULL」用真資料造不出來：campuses.attendance_mode NOT NULL DEFAULT 'daily_checkin'（12-05）、
-  // classes.campus_id NOT NULL。pastSessionSql 的 coalesce(…, 'daily_checkin') 與 left join 是為了那天被放寬時
+  // 「分校模式 NULL」用真資料造不出來：campuses.card_periods NOT NULL（#3493）、
+  // classes.campus_id NOT NULL。pastSessionSql 的 coalesce(…, true) 與 left join 是為了那天被放寬時
   // 仍然當日到班擋刪（不變成 NULL → 可刪）。這條釘住它現在依賴的不變量：哪天放寬了這裡會紅，提醒去補真資料的契約
   it('#2544 模式 NULL 的前提：分校模式與班級分校都不可為 NULL（放寬時要補契約）', async () => {
     const cols = await q<{ table_name: string; column_name: string; is_nullable: string }>(
       `SELECT table_name, column_name, is_nullable FROM information_schema.columns
         WHERE table_schema = 'public'
-          AND ((table_name = 'campuses' AND column_name = 'attendance_mode')
+          AND ((table_name = 'campuses' AND column_name = 'card_periods')
             OR (table_name = 'classes' AND column_name = 'campus_id'))
         ORDER BY table_name`,
     );
     expect(cols).toEqual([
-      { table_name: 'campuses', column_name: 'attendance_mode', is_nullable: 'NO' },
+      { table_name: 'campuses', column_name: 'card_periods', is_nullable: 'NO' },
       { table_name: 'classes', column_name: 'campus_id', is_nullable: 'NO' },
     ]);
   });

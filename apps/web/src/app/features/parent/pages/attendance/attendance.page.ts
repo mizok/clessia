@@ -120,7 +120,6 @@ export class AttendancePage implements OnInit, TabLifecycle {
   protected readonly modeLine = computed(() =>
     this.childName() ? modeLine(this.campuses(), this.attendanceResponsible()) : '',
   );
-  protected readonly dailyCampusIds = signal<ReadonlySet<string>>(new Set());
   /** 今天、沒停課的堂（色面句要知道今天有沒有課，出勤紀錄要點完名才有） */
   private readonly todaySessions = signal<ParentSession[] | null>(null);
   protected readonly shown = signal(DAYS_STEP);
@@ -161,12 +160,7 @@ export class AttendancePage implements OnInit, TabLifecycle {
   protected readonly heroTail = computed(() => {
     const sessions = this.todaySessions();
     if (!this.childName() || sessions === null) return null;
-    return heroLine(
-      sessions,
-      this.checkins().get(this.today),
-      this.dailyCampusIds(),
-      format(this.now, 'HH:mm'),
-    );
+    return heroLine(sessions, this.checkins().get(this.today), format(this.now, 'HH:mm'));
   });
 
   /** 期間內每一天（A6 一天一章） */
@@ -175,7 +169,6 @@ export class AttendancePage implements OnInit, TabLifecycle {
     return buildDays(
       this.records(),
       this.cards(),
-      this.dailyCampusIds(),
       dateFrom,
       dateTo,
       this.today,
@@ -377,7 +370,6 @@ export class AttendancePage implements OnInit, TabLifecycle {
           this.cards.set(checkins?.cards ?? []);
           this.campuses.set(checkins?.campuses ?? []);
           this.attendanceResponsible.set(checkins?.attendanceResponsible ?? 'admin');
-          this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
           this.todaySessions.set(
             todays ? todays.data.filter((x) => x.status !== 'cancelled') : null,
           );

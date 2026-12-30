@@ -196,6 +196,24 @@ export function invoicePeriodLabel(
   return `${label} · ${Number(due.slice(5, 7))}/${Number(due.slice(8, 10))} 到期`;
 }
 
+/** 上次聯絡家長是幾天前（台北日期相減，不用毫秒差：昨晚 23:50 打的，今早看是 1 天）；時間讀不懂回 null */
+export function daysSinceContact(at: string, today: string): number | null {
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms)) return null;
+  return Math.max(
+    0,
+    Math.round((Date.parse(today) - Date.parse(taipeiDateString(ms))) / 86_400_000),
+  );
+}
+
+/** 對話框裡的上次聯絡：`null`＝真的沒聯絡過；沒帶或讀不懂回空字串，不說「還沒聯絡過」（#3596） */
+export function lastContactText(at: string | null | undefined, today: string): string {
+  if (at === null) return '還沒聯絡過';
+  const days = at === undefined ? null : daysSinceContact(at, today);
+  if (days === null) return '';
+  return `上次聯絡：${days === 0 ? '今天' : `${days} 天前`}`;
+}
+
 /** 家長回報的日期（台北，`M/D`）：`reportedAt` 是時間戳，不准 slice（晚上回報的會差一天） */
 function reportDay(report: Pick<InvoiceParentReport, 'reportedAt'>): string {
   const d = taipeiDateString(Date.parse(report.reportedAt));

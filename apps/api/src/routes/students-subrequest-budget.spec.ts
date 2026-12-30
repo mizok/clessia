@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { restBackedSummaryPool } from '../test-utils/rest-backed-summary-pool';
 import { describe, expect, it } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import studentsApp from './students';
@@ -30,7 +31,7 @@ const ROW = {
   level: 'elementary',
   is_active: true,
   status: 'active',
-  attendance_mode: 'daily_checkin',
+  card_periods: cardPeriodsOf('daily_checkin'),
   session_date: TODAY,
   start_time: '09:00:00',
   end_time: '10:00:00',

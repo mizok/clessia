@@ -113,7 +113,7 @@ run('#1314 S3 課務異動：以「一則」分頁、分校範圍、搜尋', () 
     );
     const campuses = (
       await q<{ id: string }>(
-        "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session'), ($1, 'B 校', 'per_session') returning id",
+        "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}'), ($1, 'B 校', '{}') returning id",
         [org!.id],
       )
     ).map((r) => r.id) as [string, string];

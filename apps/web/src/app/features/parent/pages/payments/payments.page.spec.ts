@@ -889,6 +889,8 @@ describe('③E 已繳清', () => {
     // 色面整塊的字：決定不退就不提退班
     expect(bandSub().includes('國二數學已退班，結算中。')).toBe(!kept);
     expect(txt(rows('paid')[0])).toContain(text);
+    // 還沒結完的不畫綠勾
+    expect(rows('paid')[0].querySelector('.status-dot--done') !== null).toBe(kept);
     expect(el().textContent).not.toContain('多繳');
     const line = openDialog(rows('paid')[0]).querySelector('[data-part="withdraw-kept"]');
     expect(line ? txt(line) : null).toBe(
