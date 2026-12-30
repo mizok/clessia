@@ -304,6 +304,7 @@ run('班結束後要處理的名單（#3404）', () => {
         'attendance_records',
         'session_packs',
         'enrollment_requests',
+        'leave_requests',
         'schedule_changes',
         'sessions',
         'events',
@@ -764,6 +765,60 @@ run('班結束後要處理的名單（#3404）', () => {
         (await row(klass, kid))!.invoices.flatMap((i) => i.suspended);
       expect(await paused(on)).toEqual(['2026-01-09', '2026-01-12', '2026-01-14']);
       expect(await paused(off)).toEqual(['2026-01-12', '2026-01-14']);
+    });
+
+    /** 1/7 停課、1/13 補課排到 `kids`；`off` 上課前就請了 1/13 的假 */
+    const makeupWithLeave = async (
+      klass: string,
+      ids: Map<string, string>,
+      kids: Array<{ student: string }>,
+      off: { student: string },
+    ) => {
+      const attendees = kids.map((k) => k.student);
+      await session(klass, '2026-01-13', 'scheduled', ids.get('2026-01-07'), attendees);
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by,
+                                     submitted_by_role, created_at)
+         values ($1, $2, '2026-01-13', '2026-01-13', $3, 'admin', '2026-01-08')`,
+        [ctx.orgId, off.student, ctx.userId],
+      );
+    };
+    const stopped = async (klass: string) =>
+      (await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] })).map((s) => [
+        s.enrollmentId,
+        s.sessionId,
+      ]);
+
+    it('排到補課、上課前請假、之後停權（#3471）：那堂只在停課清單，同班沒請假的照列', async () => {
+      const { klass, ids } = await january('補課請假停權', { cancelled: ['2026-01-07'] });
+      const over = { status: 'suspended', changed: '2026-01-10' };
+      const off = await enroll(klass, over);
+      const on = await enroll(klass, over);
+      await bill(off, { paid: 3000 });
+      await bill(on, { paid: 3000 });
+      await makeupWithLeave(klass, ids, [off, on], off);
+      await endClass(klass);
+      const listed = async (kid: { id: string }) =>
+        (await row(klass, kid))!.invoices.flatMap((i) => [...i.missed, ...i.suspended]).sort();
+      expect(await listed(off)).toEqual(['2026-01-12', '2026-01-14', ...GONE]);
+      expect(await listed(on)).toEqual(['2026-01-12', '2026-01-13', '2026-01-14', ...GONE]);
+      expect(await stopped(klass)).toEqual([[off.id, ids.get('2026-01-07')]]);
+    });
+
+    it('補課請假、開帳時就有自己的結束日，班重開他沒回來：那堂只在班結束名單', async () => {
+      const { klass, ids } = await january('補課請假早退', { cancelled: ['2026-01-07'] });
+      const kid = await enroll(klass, { to: '2026-01-26' });
+      await bill(kid, { paid: 3000 });
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, created_at)
+         values ($1, $2, '2026-01-26', '搬家', '2026-01-01')`,
+        [ctx.orgId, kid.id],
+      );
+      await makeupWithLeave(klass, ids, [kid], kid);
+      await endClass(klass);
+      await reopen(klass, []);
+      expect(await missed(klass, kid)).toEqual(['2026-01-07', ...GONE]);
+      expect(await stopped(klass)).toEqual([]);
     });
 
     it('停權前只有補給別人的課（#3471）：不算上過，不列還沒開帳', async () => {
@@ -1722,6 +1777,7 @@ run('班結束後要處理的名單（#3404）', () => {
           {},
           env,
         );
+        expect(res.status, await res.clone().text()).toBe(200);
         const { data } = (await res.json()) as {
           data: Array<{ enrollmentId: string; otherCampus: boolean; campusIds?: unknown }>;
         };
