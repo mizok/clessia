@@ -5,6 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { resumeDefault } from '../test-utils/resume-default';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -121,6 +122,8 @@ run('#3311 目前在班：班級列表、班級名單、學生列表同一批人
   afterAll(async () => {
     if (!ctx.orgId) return;
     for (const sql of [
+      'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+      'delete from invoices where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
@@ -162,7 +165,7 @@ run('#3311 目前在班：班級列表、班級名單、學生列表同一批人
   });
 
   // #3377（擁有者 12-25）：停權不佔名額；恢復時班滿只提醒、不擋
-  it('恢復停權：班滿照樣恢復、回 200 帶 CLASS_FULL；沒滿不帶', async () => {
+  it('恢復停權：班滿在視窗提醒、照樣恢復；沒滿不提醒', async () => {
     const suspend = async () => {
       const student = await one(
         "insert into students (org_id, name, grade) values ($1, '停權', 'J1')",
@@ -174,30 +177,31 @@ run('#3311 目前在班：班級列表、班級名單、學生列表同一批人
         [ctx.orgId, fx.klass, student],
       );
     };
-    const resume = (id: string) =>
+    const post = (path: string, body: unknown) =>
       app.request(
-        `/api/enrollments/${id}/status`,
+        path,
         {
-          method: 'PATCH',
+          method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'active' }),
+          body: JSON.stringify(body),
         },
         env,
       );
+    const fullOf = async (id: string) => {
+      const res = await post(`/api/enrollments/${id}/resume/preview`, {});
+      return ((await res.json()) as { data: { full: unknown } }).data.full;
+    };
 
     await q('update classes set max_students = 4 where id = $1', [fx.klass]);
     const full = await suspend();
-    const res = await resume(full);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
-      data: { status: 'active' },
-      warning: { code: 'CLASS_FULL', taken: 4, quota: 4 },
-    });
+    expect(await fullOf(full)).toEqual({ taken: 4, quota: 4 });
+    expect((await resumeDefault(post, full)).status).toBe(200);
+    expect(await q('select status::text from enrollments where id = $1', [full])).toEqual([
+      { status: 'active' },
+    ]);
 
     await q('update classes set max_students = 10 where id = $1', [fx.klass]);
-    const roomy = await resume(await suspend());
-    expect(roomy.status).toBe(200);
-    expect(await roomy.json()).not.toHaveProperty('warning');
+    expect(await fullOf(await suspend())).toBeNull();
     await q(
       "update enrollments set status = 'withdrawal', effective_to = $2 where class_id = $1 and student_id in (select id from students where org_id = $3 and name = '停權')",
       [fx.klass, yesterday, ctx.orgId],

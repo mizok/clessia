@@ -850,6 +850,11 @@ run('#3471 ② 排補課的共用寫入', () => {
           w.enrollment.hua,
         );
       const list = { attendee_ids: [hua] };
+      // 出勤只有缺席、沒有任何請假列：補課上課前就請了的不扣，沒請假的照扣
+      await onLeave(day(-5), list, 'absent');
+      expect(await left()).toBe(9);
+      await leaveAt(day(-5), `${day(-6)}T10:00:00+08:00`);
+      expect(await left()).toBe(10);
       // 上課前一刻請的：不扣
       await onLeave(day(-4), list);
       await leaveAt(day(-4), `${day(-4)}T17:59:00+08:00`);
@@ -862,11 +867,7 @@ run('#3471 ② 排補課的共用寫入', () => {
       await onLeave(day(-2), {});
       await leaveAt(day(-2), `${day(-4)}T10:00:00+08:00`);
       expect(await left()).toBe(8);
-      // 補課上課前就請了、老師點成缺席：一樣不扣；沒請假的缺席、有來的照扣
-      await onLeave(day(-5), list, 'absent');
-      expect(await left()).toBe(7);
-      await leaveAt(day(-5), `${day(-6)}T10:00:00+08:00`);
-      expect(await left()).toBe(8);
+      // 有來的照扣
       await onLeave(day(-6), list, 'present');
       await leaveAt(day(-6), `${day(-7)}T10:00:00+08:00`);
       expect(await left()).toBe(7);

@@ -45,6 +45,8 @@ const ParentInvoiceItemSchema = z
     movedFrom: z.object({ label: z.string(), opensOn: z.string() }).nullable(),
     /** 退班時減的那筆（#3300）：畫面寫「退班」不寫「折扣」。備註本身不給家長看 */
     isWithdrawal: z.boolean(),
+    /** 沒上的課不收，減的那筆（#3455）：畫面寫「沒上的課」不寫「折扣」 */
+    isWaived: z.boolean(),
   })
   .openapi('ParentInvoiceItem');
 
@@ -208,6 +210,7 @@ function toParentInvoice(
       billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
       movedFrom: item.movedFrom,
       isWithdrawal: item.type === 'adjustment' && !!item.note?.startsWith(WITHDRAW_NOTE),
+      isWaived: item.waiverRole === 'waive',
     })),
     payments: invoice.payments.map((payment) => ({
       id: payment.id,
