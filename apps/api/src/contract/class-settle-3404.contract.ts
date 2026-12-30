@@ -1220,6 +1220,7 @@ run('班結束後要處理的名單（#3404）', () => {
         saveDecisionsInTx(db, {
           orgId: ctx.orgId,
           userId: ctx.userId,
+          userName: null,
           reason: '停課沒補',
           today: TODAY,
           choice: 'refund',
