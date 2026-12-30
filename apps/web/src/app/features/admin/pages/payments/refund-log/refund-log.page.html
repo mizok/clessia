@@ -75,7 +75,7 @@
     </button>
   </div>
 
-  @if (loading() && !log()) {
+  @if (loading()) {
     <app-skeleton label="退費紀錄載入中" [lines]="1" [count]="4" />
   } @else if (failed()) {
     <app-load-failed description="沒有讀到退費紀錄，可能是連線問題" (retry)="load()" />
@@ -102,18 +102,32 @@
       >
         <thead>
           <tr class="bg-zinc-100 text-left text-md text-zinc-600">
-            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">退費日</th>
-            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">學生</th>
-            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">班</th>
-            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 text-right font-semibold">
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              退費日
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              學生
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              班
+            </th>
+            <th
+              class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 text-right font-semibold"
+            >
               金額
             </th>
-            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">方式</th>
-            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">原因</th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              方式
+            </th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              原因
+            </th>
             <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
               退費證明
             </th>
-            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">誰退的</th>
+            <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
+              誰退的
+            </th>
             <th class="border-0 border-b border-solid border-zinc-200 px-3 py-2.5 font-semibold">
               <span class="sr-only">補印</span>
             </th>
@@ -125,8 +139,12 @@
               <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3 tabular-nums">
                 {{ md(r.date) }}
               </td>
-              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">{{ r.studentName }}</td>
-              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">{{ r.classLabel }}</td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">
+                {{ r.studentName }}
+              </td>
+              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">
+                {{ r.classLabel }}
+              </td>
               <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3 text-right">
                 <span
                   class="tabular-nums"
@@ -155,7 +173,9 @@
                   }}</span>
                 }
               </td>
-              <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3 whitespace-nowrap">
+              <td
+                class="border-0 border-b border-solid border-zinc-200 px-3 py-3 whitespace-nowrap"
+              >
                 {{ r.receiptNo !== null ? '第 ' + r.receiptNo + ' 號' : '—' }}
               </td>
               <td class="border-0 border-b border-solid border-zinc-200 px-3 py-3">

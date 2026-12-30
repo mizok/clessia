@@ -4,7 +4,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
-import { Subject, switchMap } from 'rxjs';
+import { EMPTY, Subject, catchError, switchMap } from 'rxjs';
 
 import { CampusContextService } from '@core/campus-context.service';
 import {
@@ -100,21 +100,24 @@ export class RefundLogPage {
     this.reload$
       .pipe(
         switchMap(({ month, campusId }) => {
+          // 先清掉上一次的：換月、換分校、讀失敗時，副行與表格不能留著別的月份的金額（二讀 12-30）
+          this.log.set(null);
           this.loading.set(true);
           this.failed.set(false);
-          return this.invoices.refundLog(month, campusId);
+          // 錯誤在裡面接住：流到外層訂閱就結束，之後重試、換月、換分校都不會再讀
+          return this.invoices.refundLog(month, campusId).pipe(
+            catchError(() => {
+              this.failed.set(true);
+              this.loading.set(false);
+              return EMPTY;
+            }),
+          );
         }),
         takeUntilDestroyed(),
       )
-      .subscribe({
-        next: (log) => {
-          this.log.set(log);
-          this.loading.set(false);
-        },
-        error: () => {
-          this.failed.set(true);
-          this.loading.set(false);
-        },
+      .subscribe((log) => {
+        this.log.set(log);
+        this.loading.set(false);
       });
     // 分校清單到了才讀（同帳單頁 C2a：不先打一輪全機構）；月份或頂欄分校換了重讀
     effect(() => {

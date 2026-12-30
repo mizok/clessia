@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CampusContextService } from '@core/campus-context.service';
@@ -66,8 +66,18 @@ const LOG: RefundLog = {
   summary: { total: 5150, count: 3 },
 };
 
-function setup(opts: { log?: RefundLog; month?: string; campus?: string | null } = {}) {
-  const refundLog = vi.fn(() => of(opts.log ?? LOG));
+function setup(
+  opts: {
+    log?: RefundLog;
+    month?: string;
+    campus?: string | null;
+    respond?: (call: number, month: string) => Observable<RefundLog>;
+  } = {},
+) {
+  let calls = 0;
+  const refundLog = vi.fn((month: string) =>
+    opts.respond ? opts.respond(calls++, month) : of(opts.log ?? LOG),
+  );
   const useCampus = vi.fn(() => ({ id: signal(opts.campus === undefined ? null : opts.campus) }));
   const navigate = vi.fn(() => Promise.resolve(true));
   const query = new BehaviorSubject(convertToParamMap(opts.month ? { month: opts.month } : {}));
@@ -177,6 +187,44 @@ describe('退費紀錄頁（#3560）', () => {
     expect(
       again.el.querySelector<HTMLButtonElement>('[data-testid="refund-log-next"]')!.disabled,
     ).toBe(false);
+  });
+
+  // 二讀 12-30：讀失敗不能讓整頁再也不讀
+  it('第一次讀失敗：出〔重試〕，按了重讀、讀到就出表格', () => {
+    const { fixture, el, refundLog } = setup({
+      respond: (n) => (n === 0 ? throwError(() => new Error('boom')) : of(LOG)),
+    });
+    expect(el.querySelector('app-load-failed')).not.toBeNull();
+    expect(el.querySelector('[data-testid="refund-log-summary"]')).toBeNull();
+    el.querySelector<HTMLButtonElement>('app-load-failed button')!.click();
+    fixture.detectChanges();
+    expect(refundLog).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('app-load-failed')).toBeNull();
+    expect(el.querySelectorAll('[data-testid="refund-log-row"]')).toHaveLength(4);
+    expect(text(el.querySelector('[data-testid="refund-log-summary"]'))).toContain(
+      '12 月退出去 3 筆，合計 5,150 元。',
+    );
+  });
+
+  // 二讀 12-30：舊金額不能掛在新月份下面
+  it('換月還沒讀回來：不出現上個月的筆數、金額與表格；讀失敗也不會冒出來', () => {
+    const pending = new Subject<RefundLog>();
+    const { fixture, el, query } = setup({
+      respond: (n) => (n === 0 ? of(LOG) : pending),
+    });
+    expect(el.querySelectorAll('[data-testid="refund-log-row"]')).toHaveLength(4);
+    query.next(convertToParamMap({ month: '2026-11' }));
+    TestBed.tick();
+    fixture.detectChanges();
+    expect(text(el.querySelector('[data-testid="refund-log-month"]'))).toBe('2026 年 11 月');
+    expect(el.querySelector('[data-testid="refund-log-summary"]')).toBeNull();
+    expect(el.querySelectorAll('[data-testid="refund-log-row"]')).toHaveLength(0);
+    expect(el.textContent).not.toContain('5,150');
+    pending.error(new Error('boom'));
+    fixture.detectChanges();
+    expect(el.querySelector('app-load-failed')).not.toBeNull();
+    expect(el.querySelector('[data-testid="refund-log-summary"]')).toBeNull();
+    expect(el.textContent).not.toContain('5,150');
   });
 
   it('shiftMonth 跨年', () => {
