@@ -262,6 +262,18 @@ describe('CancelledUnmadePage（#3472）', () => {
   const saveText = (t: ReturnType<typeof setup>) =>
     t.q('[data-testid="refund-save"]')!.textContent!;
 
+  it('頂端「還有 N 位的錢沒退」照學生算人：同一位兩張帳單算一位；沒有財務權限不寫（#3617）', () => {
+    const owed = [
+      { invoiceId: 'i1', studentId: 'st1', studentName: '王小明', amount: 500 },
+      { invoiceId: 'i9', studentId: 'st1', studentName: '王小明', amount: 300 },
+      { invoiceId: 'i2', studentId: 'st2', studentName: '曾柏宇', amount: 200 },
+    ];
+    const { q } = setup(true, [{ ...LIST, owed }]);
+    expect(q('[data-testid="unmade-owed"]')?.textContent?.trim()).toBe('還有 2 位的錢沒退');
+    TestBed.resetTestingModule();
+    expect(setup(false, [{ ...LIST, owed }]).q('[data-testid="unmade-owed"]')).toBeNull();
+  });
+
   it('退錢沒寫原因不能存', () => {
     const t = setup(true);
     t.refundFilled();

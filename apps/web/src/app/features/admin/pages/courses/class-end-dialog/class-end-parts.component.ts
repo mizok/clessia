@@ -2,7 +2,16 @@ import { Component, computed, inject, input, model } from '@angular/core';
 
 import { AuthService } from '@core/auth.service';
 import type { BatchClassEnd, ClassEndPreview } from '@core/classes.service';
-import { day, days, money, sum, tellsParents, tellsSome } from './class-end-format';
+import {
+  day,
+  days,
+  hasMeals,
+  money,
+  notTold,
+  sum,
+  tellsParents,
+  tellsSome,
+} from './class-end-format';
 
 /** 提前結束／停用幾個班的那份內容，拆成小塊：停用幾個班（#3454）與停用課程（#3463）共用 */
 
@@ -157,7 +166,7 @@ export class ClassEndLinesComponent {
       <p class="m-0 text-sm text-zinc-700" data-testid="end-many-paid">
         @if (totals().paid > 0) {
           {{ totals().paid }}
-          筆報名有已繳的錢或剩堂，不會自動退。確認後會通知有財務權限的人和總管理者，由他們決定退費或轉班。
+          筆報名有已繳的錢或剩堂，不會自動退。確認後會通知能處理退費的同事，由他們決定退費或轉班。
         } @else {
           沒有人繳了{{ after() }}的學費或餐費
         }
@@ -228,7 +237,7 @@ export class ClassEndTotalsComponent {
       <h3 class="m-0 text-md font-semibold text-zinc-700">
         一共取消 {{ sessions() }} 堂課、結束 {{ ending() }} 筆報名
       </h3>
-      <p class="m-0 text-sm text-zinc-600">只取消還沒開始的課，已經上過的不動。</p>
+      <p class="m-0 text-sm text-zinc-600">今天還沒開始的課也會取消；已經開始或上過的不動。</p>
       <ul class="m-0 flex list-none flex-col gap-2 p-0">
         @for (c of data().classes; track c.classId) {
           <li class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3" data-testid="end-many-class">
@@ -243,7 +252,11 @@ export class ClassEndTotalsComponent {
                 >{{ day(c.endDate, true) }}已經結束，結束日不動</span
               >
             }
-            @if (marked() && tellsParents([c])) {
+            @if (!tellsParents([c])) {
+              @if (notTold(c.endingCount, hasMeals(data())); as text) {
+                <span class="text-sm text-zinc-900">{{ text }}</span>
+              }
+            } @else if (marked()) {
               <span class="text-sm text-zinc-900">會通知這班的家長</span>
             }
             <app-class-end-lines [cls]="c" />
@@ -259,6 +272,8 @@ export class ClassEndManyComponent {
   readonly picked = model.required<ReadonlySet<string>>();
   protected readonly day = day;
   protected readonly tellsParents = tellsParents;
+  protected readonly notTold = notTold;
+  protected readonly hasMeals = hasMeals;
   /** 每班都會通知時首句就說完了，不逐班標 */
   protected readonly marked = computed(() => tellsSome(this.data()));
   protected readonly sessions = computed(() =>
