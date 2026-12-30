@@ -1,11 +1,12 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
+import type { ScopedIds } from '../../lib/child-db';
 import { isChildAllowed, canReadAsFamily } from '../../lib/child-scope';
 import { CLASS_LOG_SELECT, toClassLogResponse } from '../../lib/class-log-query';
 import {
   DAY_SLOT_COLUMNS,
   daySlotsNeeded,
-  isListedOn,
+  isListedWithMakeups,
   toDaySlots,
   type DaySlots,
   type EnrollmentRange,
@@ -62,7 +63,7 @@ const ErrorSchema = z
 const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * `class_logs` 候選集合的上限。`isListedOn` 的過濾要等資料撈回來**之後**
+ * `class_logs` 候選集合的上限。`isListedWithMakeups` 的過濾要等資料撈回來**之後**
  * 才能判斷，DB 分頁會把「這一頁 20 筆」的 20 筆裡混進之後會被過濾掉的列，
  * 所以撈一個較寬鬆的候選集合、不下 `range()`，過濾後才在記憶體裡切頁
  * （跟 `attendance.ts` / `sessions.ts` 的 `endedOnly` 同一個形狀）。
@@ -90,11 +91,41 @@ function toParentClassLogRecord(row: Record<string, unknown>) {
   };
 }
 
-function toEnrollmentRanges(rows: readonly Record<string, unknown>[]): EnrollmentRange[] {
+function toEnrollmentRanges(
+  rows: readonly Record<string, unknown>[],
+  studentId: string,
+): EnrollmentRange[] {
   return (rows as unknown as Array<EnrollmentRangeRow & { class_id: string }>).map((row) => ({
     classId: row.class_id,
+    studentId,
     ...toEnrollmentRange(row),
   }));
+}
+
+/** `班|日期` → 那天沒停課的每一堂的補課名單；**只收有補課的那幾天**，其他天照報名日期 */
+type AttendeeListsByDay = ReadonlyMap<string, Array<string[] | null>>;
+
+/** 先找有名單的堂（很少），有才再看同一天有沒有平常課 —— 不必把幾年的課撈回來 */
+async function loadAttendeeLists(
+  childDb: AppEnv['Variables']['childDb'],
+  classIds: ScopedIds,
+): Promise<{ lists: AttendeeListsByDay; error: unknown }> {
+  const lists = new Map<string, Array<string[] | null>>();
+  const read = () =>
+    childDb
+      .fromScopedIds('sessions', 'class_id', classIds)
+      .select('class_id, session_date, attendee_ids')
+      .neq('status', 'cancelled');
+  const listed = await read().not('attendee_ids', 'is', null);
+  const listedRows = (listed.data ?? []) as unknown as Record<string, unknown>[];
+  if (listed.error || listedRows.length === 0) return { lists, error: listed.error };
+  const dates = [...new Set(listedRows.map((row) => row['session_date'] as string))];
+  const sameDay = await read().in('session_date', dates);
+  for (const row of (sameDay.data ?? []) as unknown as Record<string, unknown>[]) {
+    const key = `${row['class_id']}|${row['session_date']}`;
+    lists.set(key, [...(lists.get(key) ?? []), row['attendee_ids'] as string[] | null]);
+  }
+  return { lists, error: sameDay.error };
 }
 
 /**
@@ -103,17 +134,22 @@ function toEnrollmentRanges(rows: readonly Record<string, unknown>[]): Enrollmen
  * **這條防線是為了轉班**：孩子從 A 班轉到 B 班，只用「曾經在籍過的班級清單」
  * 查 `class_logs`，會看到 A 班在他離開之後、或 B 班在他加入之前寫的日誌 ——
  * 那是過度曝光（別班在他不在的時候寫了什麼，跟他無關）。
+ * 那天只有補課、他又不在名單上，也不給（#3471）。
  */
 function filterByEnrollment(
   rows: readonly Record<string, unknown>[],
   enrollmentRanges: readonly EnrollmentRange[],
+  attendeeLists: AttendeeListsByDay,
   daySlots: DaySlots,
 ): Record<string, unknown>[] {
   return rows.filter((row) => {
     const classId = row['class_id'] as string;
     const logDate = row['log_date'] as string;
+    const lists = attendeeLists.get(`${classId}|${logDate}`) ?? [];
     return enrollmentRanges.some(
-      (range) => range.classId === classId && isListedOn(range, classId, logDate, daySlots),
+      (range) =>
+        range.classId === classId &&
+        isListedWithMakeups(range, range.studentId, classId, logDate, daySlots, lists),
     );
   });
 }
@@ -170,7 +206,7 @@ app.openapi(
       return c.json({ error: '讀取教務日誌失敗', code: 'FETCH_CLASS_LOGS_FAILED' }, 500);
     }
 
-    const enrollmentRanges = toEnrollmentRanges(enrollmentRows);
+    const enrollmentRanges = toEnrollmentRanges(enrollmentRows, childId);
 
     if (classIds.length === 0) {
       return c.json({ data: [], meta: { total: 0, page, pageSize, recentCount: 0 } }, 200);
@@ -210,20 +246,23 @@ app.openapi(
       .not('published_at', 'is', null)
       .gte('published_at', recentSince);
 
-    const [{ data, error }, { data: recentData, error: recentError }] = await Promise.all([
-      candidateQuery,
-      recentQuery,
-    ]);
+    const [
+      { data, error },
+      { data: recentData, error: recentError },
+      { lists: attendeeLists, error: listsError },
+    ] = await Promise.all([candidateQuery, recentQuery, loadAttendeeLists(childDb, classIds)]);
 
-    if (error || recentError) {
+    if (error || recentError || listsError) {
       return c.json({ error: '讀取教務日誌失敗', code: 'FETCH_CLASS_LOGS_FAILED' }, 500);
     }
 
     const candidateRows = (data ?? []) as unknown as Record<string, unknown>[];
-    const filteredRows = filterByEnrollment(candidateRows, enrollmentRanges, daySlots);
+    const mine = (rows: readonly Record<string, unknown>[]) =>
+      filterByEnrollment(rows, enrollmentRanges, attendeeLists, daySlots);
+    const filteredRows = mine(candidateRows);
 
     const recentRows = (recentData ?? []) as unknown as Record<string, unknown>[];
-    const recentCount = filterByEnrollment(recentRows, enrollmentRanges, daySlots).length;
+    const recentCount = mine(recentRows).length;
 
     const { rows, total } = sliceDerivedPage(filteredRows, page, pageSize);
 

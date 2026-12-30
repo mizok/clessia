@@ -6,12 +6,11 @@ import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { buildLeaveAttendanceUpserts, getLeaveValidationError } from '../../lib/leave-attendance';
 import { leaveCoversSession, type LeaveWindow } from '../../lib/leave-covers-session';
 import {
-  isEnrolledOn,
+  isOnSessionRoster,
   isEnrolledStatus,
   ENROLLMENT_RANGE_COLUMNS,
   toEnrollmentRange,
   type EnrollmentRangeRow,
-  type SessionSlot,
 } from '../../lib/session-roster';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
@@ -63,7 +62,7 @@ const ParentLeaveSchema = z.object({
 });
 
 const SESSION_SELECT =
-  'id, class_id, status, session_date, start_time, end_time, event_id, events!event_id(event_date, start_time, end_time)';
+  'id, class_id, status, attendee_ids, session_date, start_time, end_time, event_id, events!event_id(event_date, start_time, end_time)';
 
 type Row = Record<string, unknown>;
 
@@ -105,9 +104,16 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
       isEnrolledStatus(row['status'], (row['effective_to'] as string | null) ?? null),
     )
     .map((row) => row as unknown as EnrollmentRangeRow & { class_id: string });
-  const enrolledOn = (classId: string, date: string, slot: SessionSlot) =>
+  const onRoster = (s: Row) =>
     enrollments.some(
-      (e) => e.class_id === classId && isEnrolledOn(toEnrollmentRange(e), date, slot),
+      (e) =>
+        e.class_id === s['class_id'] &&
+        isOnSessionRoster(toEnrollmentRange(e), studentId, {
+          date: s['session_date'] as string,
+          startTime: (s['start_time'] as string | null) ?? null,
+          endTime: (s['end_time'] as string | null) ?? null,
+          attendeeIds: s['attendee_ids'] as string[] | null,
+        }),
     );
 
   const sessionResult =
@@ -125,10 +131,7 @@ async function planParentLeave(c: Context<AppEnv>, body: z.infer<typeof CreatePa
     const date = s['session_date'] as string;
     return (
       !isCancelledSession(s as never) &&
-      enrolledOn(s['class_id'] as string, date, {
-        startTime: (s['start_time'] as string | null) ?? null,
-        endTime: (s['end_time'] as string | null) ?? null,
-      }) &&
+      onRoster(s) &&
       leaveCoversSession(window, {
         sessionId: s['id'] as string,
         date,
@@ -273,6 +276,7 @@ app.openapi(
             id: s['id'] as string,
             class_id: s['class_id'] as string,
             status: s['status'] as string,
+            attendee_ids: s['attendee_ids'] as string[] | null,
           },
         })),
       enrollments,
