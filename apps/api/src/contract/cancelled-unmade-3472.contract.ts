@@ -548,6 +548,7 @@ run('停課沒補課（#3472）', () => {
       a: { enrollment: string; invoice: string | null },
       session: string,
       expected: { total: number; netPaid: number },
+      amount = 1000,
     ) =>
       decide({
         choice: 'refund',
@@ -557,7 +558,7 @@ run('停課沒補課（#3472）', () => {
             enrollmentId: a.enrollment,
             invoiceId: a.invoice,
             sessionIds: [session],
-            amount: 1000,
+            amount,
             expected,
           },
         ],
@@ -630,6 +631,46 @@ run('停課沒補課（#3472）', () => {
       // 退班取消已開帳的餐就是這樣改（withdraw-settlement.ts 的 cancelMeals）
       await q('update invoice_items set amount = amount - 1000 where id = $1', [meal]);
       expect(await queued(a.invoice!)).toEqual([1000]);
+    });
+
+    it('不退 500 之後撤回另一筆停課退錢 300、再取消同金額 300 的餐：撤回不留新列也要回到清單與頂端（#3622 突變 S2、S3）', async () => {
+      const s = await makeSessions([2, 5]);
+      const a = await student('小明', { paid: 3300 });
+      const meal = await one(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id) values ($1, 'meal', 300, $2)`,
+        [a.invoice, a.enrollment],
+      );
+      expect((await refundOne(a, s[2]!, { total: 3300, netPaid: 3300 }, 200)).status).toBe(201);
+      expect((await refundOne(a, s[5]!, { total: 3100, netPaid: 3300 }, 300)).status).toBe(201);
+      expect(await keep(a.invoice!, { total: 2800, netPaid: 3300 })).toMatchObject({
+        status: 'done',
+      });
+      expect(await queued(a.invoice!)).toEqual([]);
+      const [latest] = await q<{ id: string }>(
+        // 後退的那筆（300）：只能撤回最近那筆；停課退錢的金額記在每堂的不收紀錄上
+        `select id from refund_actions where enrollment_id = $1 and reason = 'sessions' order by created_at desc limit 1`,
+        [a.enrollment],
+      );
+      expect(
+        await withTx(pool!, (db) =>
+          revokeRefundInTx(db, {
+            orgId: ctx.orgId,
+            userId: ctx.userId,
+            invoiceId: a.invoice!,
+            actionId: latest!.id,
+            moneyReturned: false,
+            note: '選錯',
+            today: '2026-11-30',
+          }),
+        ),
+      ).toMatchObject({ status: 'done' });
+      // 撤回把減的 300 加回：多繳剩 200，跟記下的不同本來就會列
+      expect(await queued(a.invoice!)).toEqual([200]);
+      // 退班取消已開帳的餐（cancelMeals）直接改金額、不留紀錄：多繳又回到記下的 500，只剩撤回時間看得出帳單變過
+      await q('update invoice_items set amount = amount - 300 where id = $1', [meal]);
+      expect(await total(a.invoice!)).toEqual({ total: 2800, net: 3300 });
+      expect(await queued(a.invoice!)).toEqual([500]);
+      expect(await owed()).toEqual([{ invoiceId: a.invoice, amount: 500 }]);
     });
 
     it('不退之後同一張別人退班選全部照收（0 元的退班決定、錢沒動）：不會再跑出來白問一次', async () => {
