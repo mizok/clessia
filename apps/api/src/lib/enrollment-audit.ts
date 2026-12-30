@@ -13,7 +13,7 @@
  * ## 為什麼 details 不記帳單欄位
  *
  * `enrollments` 有 `billing_mode` / `fee_template_id` / `agreed_amount`，
- * 而 **`PATCH /:id` 改不到它們**（它只收 `effectiveFrom` / `effectiveTo` / `notes`）。
+ * 而 **`PATCH /:id` 改不到它們**（它只收 `notes`）。
  * 建立時它們會被寫入，所以 `create` 的 details 帶得到 —— **那是刻意的**：
  * 議價金額是最常被追問的東西之一，而它只在建立那一刻被決定。
  *
