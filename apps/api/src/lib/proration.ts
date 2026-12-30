@@ -112,7 +112,6 @@ export function prorateByDays(
     .map((day) => ({ start: day, end: day }))
     .filter((t) => daysWithin(closed, t.start, t.end) === 0);
   const activeDays = days(from, to) - daysWithin([...closed, ...trials], from, to);
-  if (activeDays <= 0) return { amount: 0, note: null };
   if (activeDays >= totalDays) {
     return { amount: fullAmount, note: null };
   }

@@ -166,7 +166,7 @@ export interface TrialDay extends OwnTrial {
   readonly date: string;
 }
 
-/** 哪幾天有人試聽（按天折算用）。直接看那堂上課的日子，不經過「這期的堂」：加開的堂也能排試聽。停課的沒上，不算 */
+/** 哪幾天有人試聽（按天折算用）。直接看那堂上課的日子，不經過「這期的堂」：加開的堂也能排試聽。停課的照算：學費本來就沒收那堂 */
 export async function trialDaysOf(
   db: Queryable,
   { orgId, classIds, period }: Parameters<typeof periodSessions>[1],
@@ -177,8 +177,7 @@ export async function trialDaysOf(
     `select s.class_id, tr.student_id as "studentId", s.session_date::text as date, ts.created_at as at
        from ${TRIALS_FROM_SQL}
        join public.sessions s on s.id = ts.session_id and s.org_id = tr.org_id
-      where s.class_id = any($2::uuid[]) and s.status <> 'cancelled'
-        and s.session_date between $3::date and $4::date`,
+      where s.class_id = any($2::uuid[]) and s.session_date between $3::date and $4::date`,
     [orgId, [...classIds], period.start, period.end],
   );
   for (const r of rows as Array<{ class_id: string; studentId: string; date: string; at: Date }>) {

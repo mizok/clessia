@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
-import { forStudent, periodSessions } from './period-sessions';
+import { forStudent, isOwnTrial, periodSessions } from './period-sessions';
 import { monthRange, type DateRange } from './proration';
 
 /**
@@ -61,7 +61,8 @@ export async function invoiceSessions(
   const { orgId, invoiceId, enrollmentId } = input;
   const { rows: items } = await db.query(
     `select ii.period_month::text as period_month,
-            bp.start_date::text as period_start, bp.end_date::text as period_end
+            bp.start_date::text as period_start, bp.end_date::text as period_end,
+            coalesce(ii.priced_at, i.created_at)::text as priced
        from public.invoice_items ii
        join public.invoices i on i.id = ii.invoice_id
        left join public.billing_periods bp on bp.id = ii.billing_period_id
@@ -73,6 +74,7 @@ export async function invoiceSessions(
     period_month: string | null;
     period_start: string | null;
     period_end: string | null;
+    priced: string;
   }>;
   if (tuition.length === 0) return 'no-tuition';
   if (tuition.length > 1) return 'multi-period';
@@ -114,8 +116,10 @@ export async function invoiceSessions(
   );
   const list = all.filter((p) => {
     const day = p.actualDate ?? p.originalDate;
+    // 他的試聽不在這張的學費裡，沒有錢可以退（#3489）
+    const trial = isOwnTrial(p.trials, { studentId: e.student_id, billedAt: t.priced });
     return (
-      (day >= e.effective_from && (!e.effective_to || day <= e.effective_to)) ||
+      (!trial && day >= e.effective_from && (!e.effective_to || day <= e.effective_to)) ||
       waiverOf.has(p.sessionId)
     );
   });

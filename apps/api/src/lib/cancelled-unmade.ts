@@ -319,6 +319,7 @@ async function scanSessions(
           lastDayUntil: e.last_day_until,
           createdAt: new Date(e.created_at).toISOString(),
           classEndDate: e.class_end,
+          billedAt: invoice?.invoice_at,
         },
         period,
       );
