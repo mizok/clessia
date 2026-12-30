@@ -40,7 +40,8 @@ export interface UnmadeList {
   /** 沒有財務權限＝沒有這個 key */
   money?: UnmadeMoney[];
   /** 停課退過、多繳還沒退給家長的 */
-  owed?: Array<{ invoiceId: string; studentName: string; amount: number }>;
+  /** 一張帳單一列；同一位兩張是兩列，畫面照學生算人（#3617） */
+  owed?: Array<{ invoiceId: string; studentId: string; studentName: string; amount: number }>;
 }
 
 export interface RefundDecisionRow {
@@ -84,7 +85,7 @@ export interface DecidedPerson {
   /** 退錢：改選要撤的那筆 */
   invoiceId: string | null;
   actionId: string | null;
-  /** 這筆退費退多少；沒有財務權限沒有這個 key */
+  /** 這筆一共少收多少（同一筆涵蓋的那幾堂加總，見 actionDates）；沒有財務權限沒有這個 key */
   amount?: number | null;
   /** 這筆退費涵蓋的那幾堂（「連同 1/20、1/22 共少收 1,000 元」） */
   actionDates: string[];
@@ -118,6 +119,11 @@ export class CancelledUnmadeService {
   /** 已經選過的清單：畫面在後續那張（打開路由與選單）接上 */
   decided(): Observable<{ data: DecidedSession[] }> {
     return this.http.get<{ data: DecidedSession[] }>(`${this.endpoint}/decided`);
+  }
+
+  /** 改選：拿掉不退，這幾堂回到還沒決定（財務才能撤） */
+  unkeep(body: { enrollmentId: string; sessionIds: string[] }): Observable<{ removed: number }> {
+    return this.http.delete<{ removed: number }>(`${this.endpoint}/keeps`, { body });
   }
 
   /** 整批全存或全不存；回這幾堂還剩幾位沒決定 */

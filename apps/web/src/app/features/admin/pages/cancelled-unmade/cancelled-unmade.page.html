@@ -93,13 +93,15 @@
           </p>
         } @else {
           <ul
-            class="m-0 mt-4 list-none border-t border-solid border-zinc-200 p-0"
+            class="m-0 mt-4 list-none border-0 border-t border-solid border-zinc-200 p-0"
             data-testid="unmade-list"
           >
             @for (it of items(); track it.sessionId) {
-              <li class="flex min-h-16 items-stretch border-b border-solid border-zinc-200">
+              <li
+                class="flex min-h-16 items-stretch border-0 border-b border-solid border-zinc-200"
+              >
                 <label
-                  class="flex w-16 shrink-0 cursor-pointer items-center justify-center border-r border-solid border-zinc-200 max-wide:w-12"
+                  class="flex w-16 shrink-0 cursor-pointer items-center justify-center border-0 border-r border-solid border-zinc-200 max-wide:w-12"
                 >
                   <input
                     class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
@@ -126,7 +128,7 @@
           </ul>
           @if (picked().size) {
             <div
-              class="sticky bottom-0 -mx-6 mt-0 flex items-center gap-6 border-t border-solid border-zinc-200 bg-white px-6 py-4 max-wide:-mx-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
+              class="sticky bottom-0 -mx-6 mt-0 flex items-center gap-6 border-0 border-t border-solid border-zinc-200 bg-white px-6 py-4 max-wide:-mx-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
             >
               <button
                 class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-(--accent-vivid) px-5 text-base font-bold text-zinc-900 hover:bg-(--accent-vivid-2) disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
@@ -145,13 +147,57 @@
             </div>
           }
         }
+        @if (decided().length) {
+          <!-- 已經選過的（v19-01b）：收在要決定的下面，預設收起 -->
+          <details
+            class="group mt-6 border-0 border-t border-solid border-zinc-300"
+            data-testid="unmade-decided"
+          >
+            <summary
+              class="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-base text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 [&::-webkit-details-marker]:hidden"
+            >
+              已經選過的 {{ decided().length }} 堂
+              <i
+                class="pi pi-angle-down text-zinc-500 group-open:rotate-180"
+                aria-hidden="true"
+              ></i>
+            </summary>
+            <ul class="m-0 list-none p-0">
+              @for (s of decided(); track s.sessionId) {
+                <li
+                  class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-x-6 gap-y-1 border-0 border-t border-solid border-zinc-200 py-3 text-base max-wide:grid-cols-[minmax(0,1fr)_auto]"
+                >
+                  <span class="font-bold text-zinc-900"
+                    >{{ s.className }}・{{ dayLabel(s.sessionDate) }}</span
+                  >
+                  <span
+                    class="text-zinc-700 max-wide:order-3 max-wide:col-span-2"
+                    data-testid="unmade-decided-line"
+                    >{{ decidedLine(s) }}</span
+                  >
+                  <!-- 改選只有財務能做（擁有者 12-27）：只有課程管理的人看得到清單、沒有這顆 -->
+                  @if (finance()) {
+                    <button
+                      type="button"
+                      class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-semibold text-zinc-900 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                      data-testid="unmade-revise"
+                      (click)="openRevise(s)"
+                    >
+                      改選
+                    </button>
+                  }
+                </li>
+              }
+            </ul>
+          </details>
+        }
       </main>
     </div>
   }
 
   @case ('choose') {
     <header
-      class="flex min-h-14 items-center gap-8 border-b border-solid border-zinc-200 bg-white px-4"
+      class="flex min-h-14 items-center gap-8 border-0 border-b border-solid border-zinc-200 bg-white px-4"
     >
       <div class="mx-auto flex w-full max-w-[1120px] items-center gap-8">
         <button
@@ -236,3 +282,126 @@
     />
   }
 }
+
+<!-- 改選（#3472 定案 A）：勾要改的人，撤回後回到上面「要決定」再選一次。手機從下面滑上來 -->
+<dialog
+  #revise
+  class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] w-[min(640px,calc(100%-32px))] rounded-xl border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-[var(--keyboard-inset,0px)] max-wide:m-0 max-wide:max-h-[calc(var(--window-height,100%)-var(--keyboard-inset,0px)-var(--space-6)-var(--top-chrome))] max-wide:w-full max-wide:max-w-none max-wide:rounded-b-none"
+  aria-labelledby="revise-title"
+  data-testid="revise-dialog"
+  (cancel)="onReviseCancel($event)"
+>
+  @if (revising(); as s) {
+    <div class="flex max-h-[inherit] flex-col">
+      <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-6 pt-6 max-wide:px-4">
+        <h2 id="revise-title" class="m-0 text-2xl font-bold">
+          改選：{{ s.className }}・{{ dayLabel(s.sessionDate) }}
+        </h2>
+        <p class="m-0 text-base text-zinc-600">
+          改選要先撤回原本的選擇：勾要改的人，撤回後他們回到這頁上面「要決定」的清單，再照平常的步驟重選。
+        </p>
+        <ul class="m-0 list-none p-0" data-testid="revise-people">
+          @for (r of reviseList(); track r.person.enrollmentId) {
+            @let id = r.person.enrollmentId;
+            @let done = reviseResults().get(id);
+            <li class="flex gap-3 border-0 border-t border-solid border-zinc-200 py-3">
+              @if (!r.lock && done !== null) {
+                <input
+                  class="mt-1 size-5 shrink-0 cursor-pointer accent-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                  type="checkbox"
+                  [id]="'revise-' + id"
+                  [checked]="revisePicked().has(id)"
+                  [disabled]="reviseSending()"
+                  (change)="togglePerson(id)"
+                />
+              } @else {
+                <span class="size-5 shrink-0" aria-hidden="true"></span>
+              }
+              <div class="min-w-0 flex-1 text-base">
+                <label
+                  class="font-bold"
+                  [class.text-zinc-500]="r.lock"
+                  [attr.for]="'revise-' + id"
+                  >{{ r.person.studentName }}</label
+                >
+                @for (line of r.lines; track $index) {
+                  <p class="m-0 text-zinc-700">{{ line }}</p>
+                }
+                @if (r.lock) {
+                  <p
+                    class="m-0 mt-1 rounded-sm bg-zinc-100 px-2 py-1 text-zinc-800"
+                    data-testid="revise-lock"
+                  >
+                    不能改：{{ r.lock }}
+                  </p>
+                }
+                @if (done === null) {
+                  <p class="m-0 mt-1 font-semibold text-success-600" data-testid="revise-done">
+                    <i class="pi pi-check" aria-hidden="true"></i> 撤回了
+                  </p>
+                } @else if (done !== undefined) {
+                  <p
+                    class="m-0 mt-1 font-semibold text-red-700"
+                    role="alert"
+                    data-testid="revise-failed"
+                  >
+                    <i class="pi pi-times" aria-hidden="true"></i> 沒撤回：{{ done }}
+                  </p>
+                }
+              </div>
+            </li>
+          }
+        </ul>
+        @if (!reviseLocked()) {
+          <label class="mt-2 flex flex-col gap-1 text-base" for="revise-reason">
+            <span class="font-semibold">為什麼改選</span>
+            <input
+              id="revise-reason"
+              class="min-h-11 rounded-md border border-solid border-zinc-300 px-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+              type="text"
+              maxlength="200"
+              placeholder="例：選錯了，家長其實要補課"
+              [ngModel]="reviseReason()"
+              (ngModelChange)="reviseReason.set($event)"
+              [disabled]="reviseSending()"
+            />
+          </label>
+        }
+      </div>
+      <div
+        class="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-0 border-t border-solid border-zinc-200 px-6 py-4 max-wide:px-4 max-wide:pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))]"
+      >
+        <p class="m-0 mr-auto text-base text-zinc-700" data-testid="revise-summary">
+          @if (reviseLocked(); as why) {
+            {{ why }}
+          } @else if (reviseFailed()) {
+            有人沒撤回，原因寫在名字下面；撤回了的已經回到上面。
+          } @else if (reviseText()) {
+            {{ reviseText() }}
+          } @else {
+            先勾要改的人。
+          }
+        </p>
+        <button
+          type="button"
+          class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-2 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+          [disabled]="reviseSending()"
+          (click)="closeRevise()"
+        >
+          {{ reviseResults().size ? '關閉' : '取消' }}
+        </button>
+        @if (!reviseLocked()) {
+          <button
+            type="button"
+            class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-zinc-900 px-5 text-base font-bold text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+            data-testid="revise-submit"
+            [disabled]="!reviseChosen().length || !reviseReason().trim() || reviseSending()"
+            (click)="submitRevise()"
+          >
+            {{ reviseSending() ? '撤回中…' : '撤回 ' + reviseChosen().length + ' 位' }}
+          </button>
+        }
+      </div>
+    </div>
+  }
+</dialog>

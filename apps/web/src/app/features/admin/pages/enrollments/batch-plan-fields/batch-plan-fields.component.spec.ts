@@ -224,6 +224,48 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(text('batch-plan-missing')).toBe('這個方案是 0 元（或算到 0 元），要逐筆報名寫原因');
   });
 
+  it('這個月已經沒課（#3531）：寫下一堂課哪天；一期都沒課寫查過的範圍；班結束了照伺服器那句', () => {
+    const { cmp, pick, text, prorationPreview } = setup();
+    prorationPreview.mockReturnValue(
+      of({
+        fullAmount: 3000,
+        amount: 3000,
+        note: null,
+        periodLabel: '2 月',
+        opensOn: null,
+        nextLessonOn: '2027-02-03',
+      }),
+    );
+    pick('monthly', 'ft-m');
+    expect(text('batch-plan-first')).toBe(
+      '每人第一張帳單 NT$3,000（2 月，下一堂課 2/3），3 人共 NT$9,000',
+    );
+    expect(cmp.plan()).not.toBeNull();
+
+    prorationPreview.mockReturnValue(
+      of({
+        fullAmount: 3000,
+        amount: 0,
+        note: '1/28 到 2/28 沒有課',
+        periodLabel: '1 月',
+        opensOn: null,
+        nextLessonOn: null,
+      }),
+    );
+    pick('monthly', 'ft-0');
+    expect(cmp.plan()).toBeNull();
+    expect(text('batch-plan-missing')).toBe('1/28 到 2/28 沒有課，算出來是 0 元，要逐筆報名寫原因');
+
+    prorationPreview.mockReturnValue(
+      throwError(() => ({
+        error: { code: 'NO_LESSONS_LEFT', error: '這班 1/31 結束，1/28 以後沒有課了' },
+      })) as never,
+    );
+    pick('monthly', 'ft-m');
+    expect(cmp.plan()).toBeNull();
+    expect(text('batch-plan-missing')).toBe('這班 1/31 結束，1/28 以後沒有課了');
+  });
+
   it('換計費模式會清掉方案', () => {
     const { cmp, pick } = setup();
     pick('monthly', 'ft-m');

@@ -286,6 +286,7 @@ describe('POST /api/parent-requests/enrollment/{id}/approve（#1726）', () => {
     ],
     [{ status: 'invalid-fee-template' }, 400, 'INVALID_FEE_TEMPLATE'],
     [{ status: 'zero-amount-note-required' }, 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
+    [{ status: 'no-lessons-left', message: '沒有課了' }, 400, 'NO_LESSONS_LEFT'],
   ])('交易結果 %o → %i %s', async (outcome, http, code) => {
     h.approve.mockResolvedValue(outcome);
     const { status, body } = await json(call().res);
