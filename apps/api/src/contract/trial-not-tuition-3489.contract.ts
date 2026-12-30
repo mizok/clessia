@@ -220,6 +220,24 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     if (!r.ok) throw new Error(r.reason);
     return r.plan;
   };
+  /** 提早收班：`day` 當天按、上到那天 */
+  const endClass = async (classId: string, day: string) => {
+    const ended = await withTx(pool!, (db) =>
+      applyClassEnd(db, {
+        orgId: ctx.orgId,
+        classId,
+        userId: ctx.userId,
+        today: d(day),
+        now: '12:00:00',
+        endDate: d(day),
+        deactivate: false,
+        reason: '收班',
+        batchId: crypto.randomUUID(),
+        actorName: null,
+      }),
+    );
+    if (typeof ended === 'string') throw new Error(ended);
+  };
   const refundDays = async (invoiceId: string, enrollmentId: string) => {
     const r = await refundOptions(pool!, {
       orgId: ctx.orgId,
@@ -469,21 +487,7 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
     await attend(kid, math, '01-27');
     await attend(kid, math, '01-31', 'absent');
     await attend(kid, math, '02-03');
-    const ended = await withTx(pool!, (db) =>
-      applyClassEnd(db, {
-        orgId: ctx.orgId,
-        classId: math.id,
-        userId: ctx.userId,
-        today: d('02-04'),
-        now: '12:00:00',
-        endDate: d('02-05'),
-        deactivate: false,
-        reason: '收班',
-        batchId: crypto.randomUUID(),
-        actorName: null,
-      }),
-    );
-    if (typeof ended === 'string') throw new Error(ended);
+    await endClass(math.id, '02-05');
     const list = await classSettleList(pool!, {
       orgId: ctx.orgId,
       campusIds: null,
@@ -491,6 +495,22 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
       today: d('02-06'),
     });
     expect(list.map((r) => r.unbilled.map((u) => u.periodName))).toEqual([['二月']]);
+  });
+
+  it('班結束名單：開帳之後才排的試聽，那堂收過學費也上了，不列成「收了錢沒上到」', async () => {
+    const math = await klass();
+    const kid = await student();
+    const e = await enroll(kid, math.id, '01-01');
+    await q("update enrollments set status = 'active' where id = $1", [e.enrollmentId]);
+    await trial(kid, math, ['01-20']);
+    await endClass(math.id, '01-24');
+    const [row] = await classSettleList(pool!, {
+      orgId: ctx.orgId,
+      campusIds: null,
+      classId: math.id,
+      today: d('01-25'),
+    });
+    expect(row!.invoices.flatMap((i) => i.missed)).toEqual([d('01-27'), d('01-31')]);
   });
 
   it('按天的機構：1/20 起 12 天，試聽 2 天不算＝10÷31＝968；整批一樣；退班上到 1/27 是 10 天裡的 6 天', () =>
