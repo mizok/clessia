@@ -30,6 +30,7 @@ export function buildSessionGenerationPlan(
         createdUnassigned: 0,
         skippedExisting: 0,
         skippedNoTeacher: 0,
+        skippedDeleted: 0,
         totalPlanned: 0,
       },
     };
@@ -42,6 +43,7 @@ export function buildSessionGenerationPlan(
   let createdUnassigned = 0;
   let skippedExisting = 0;
   let skippedNoTeacher = 0;
+  let skippedDeleted = 0;
 
   const cursor = new Date(from);
   while (cursor <= to) {
@@ -61,13 +63,20 @@ export function buildSessionGenerationPlan(
       const startTime = normalizeTime(schedule.startTime);
       const endTime = normalizeTime(schedule.endTime);
       const exists = input.existingKeys.has(`${sessionDate}|${startTime}`);
-      const canCreate = !exists && (Boolean(schedule.teacherId) || input.includeUnassigned);
+      // 這天刪過課（#3481）：有課的照舊算已存在，沒課的時段不排
+      const deletedStartTime = exists ? null : (input.skippedDates.get(sessionDate) ?? null);
+      const canCreate =
+        !exists &&
+        deletedStartTime === null &&
+        (Boolean(schedule.teacherId) || input.includeUnassigned);
       const willBeUnassigned = canCreate && !schedule.teacherId;
       const skipReason = exists
         ? 'exists'
-        : !schedule.teacherId && !input.includeUnassigned
-          ? 'no_teacher'
-          : null;
+        : deletedStartTime !== null
+          ? 'deleted'
+          : !schedule.teacherId && !input.includeUnassigned
+            ? 'no_teacher'
+            : null;
 
       preview.push({
         sessionDate,
@@ -80,10 +89,16 @@ export function buildSessionGenerationPlan(
         canCreate,
         willBeUnassigned,
         skipReason,
+        deletedStartTime,
       });
 
       if (exists) {
         skippedExisting += 1;
+        continue;
+      }
+
+      if (deletedStartTime !== null) {
+        skippedDeleted += 1;
         continue;
       }
 
@@ -130,6 +145,7 @@ export function buildSessionGenerationPlan(
       createdUnassigned,
       skippedExisting,
       skippedNoTeacher,
+      skippedDeleted,
       totalPlanned: preview.length,
     },
   };

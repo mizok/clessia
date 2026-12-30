@@ -17,6 +17,29 @@ import type { Queryable } from './identity-sql';
 export interface GenerationExisting {
   readonly keys: ReadonlySet<string>;
   readonly movedTo: ReadonlyMap<string, string>;
+  /** 這班刪過課的日子 → 刪的那堂幾點（#3481），給產生器的 `skippedDates` */
+  readonly skipped: ReadonlyMap<string, string>;
+}
+
+/**
+ * 這班在這段期間刪過課的日子（`session_skips`，#3481）：日期 → 刪的那堂幾點（`HH:MM`）。
+ * 產生課堂的每個入口都要讀，產生器的 `skippedDates` 必傳
+ */
+export async function sessionSkips(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly classId: string;
+    readonly from: string;
+    readonly to: string;
+  },
+): Promise<Map<string, string>> {
+  const { rows } = await db.query(
+    `select session_date::text as d, to_char(start_time, 'HH24:MI') as t from public.session_skips
+      where org_id = $1::uuid and class_id = $2::uuid and session_date between $3::date and $4::date`,
+    [input.orgId, input.classId, input.from, input.to],
+  );
+  return new Map((rows as { d: string; t: string }[]).map((r) => [r.d, r.t]));
 }
 
 export async function generationExisting(
@@ -57,5 +80,5 @@ export async function generationExisting(
     keys.add(slot);
     if (r.original !== r.session_date) movedTo.set(slot, r.session_date);
   }
-  return { keys, movedTo };
+  return { keys, movedTo, skipped: await sessionSkips(db, input) };
 }

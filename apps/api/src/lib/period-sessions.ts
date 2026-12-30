@@ -205,6 +205,9 @@ export async function billableSessions(
       schedules,
       existingKeys: new Set(),
       excludeDates: new Set(),
+      // 只數「排到的那天」之後還沒排的日子；刪過課的日子（#3481）一定在那之前（刪除時把 sessions_through
+      // 推到那天），所以不必讀 session_skips
+      skippedDates: new Map(),
     });
     const planned = preview.map((p): CountedSession => ({
       sessionId: null,

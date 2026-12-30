@@ -4,6 +4,7 @@ import type { CampusScope } from './campus-scope';
 import { withTx } from './pg-tx';
 import { coveredThrough } from './schedule-effective';
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
+import { sessionSkips } from './generation-existing';
 
 /**
  * 「從某日起改時段」（#1100 #22 寫入面）：舊段止於 X−1、新段起於 X，**一個交易**。
@@ -248,6 +249,8 @@ export async function splitSchedule(
           ],
           existingKeys: new Set(existing.map((s) => `${s.session_date}|${s.start_time}`)),
           excludeDates: new Set(),
+          // 刪過課的日子（#3481）不重排：比對只看日期，換時段不用轉換
+          skippedDates: await sessionSkips(db, { orgId, classId, from: fromDate, to: horizon }),
         });
         const keptDates = new Set(kept.map((k) => k.sessionDate));
         // 換了星期就沒有原本的日子可以對照，全部列出來讓行政自己挑
