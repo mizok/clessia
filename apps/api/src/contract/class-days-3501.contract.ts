@@ -993,6 +993,18 @@ run('按天折算看班的起訖日（#3501）', () => {
         expect(await billed(classId)).toEqual([{ when: d('01-01'), amount: 750 }]);
       });
 
+      it('下一堂是 2/24 的課、調到 3/3 上：還是二月的課，第一張二月 3,000', async () => {
+        const classId = await newClass('01-06', [...JANUARY, '02-24', '03-10']);
+        await move(classId, '02-24', '03-03');
+        expect((await preview(classId, 'monthly')).body).toMatchObject({
+          amount: 3000,
+          periodLabel: '2 月',
+          nextLessonOn: d('03-03'),
+        });
+        await enroll(classId, 'monthly', { from: LATE });
+        expect(await billed(classId)).toEqual([{ when: d('02-01'), amount: 3000 }]);
+      });
+
       it('免收生：照舊只有一月一張 0 元，一月不再開一張', async () => {
         const classId = await newClass('01-06', LESSONS);
         await enroll(classId, 'period', {
@@ -1251,6 +1263,14 @@ run('按天折算看班的起訖日（#3501）', () => {
           expect(await runs(mode)).toEqual([NONE, { students: 1, amount: 3000 }]);
         },
       );
+
+      it('時段比班開始日早生效：從班開始日起找，1/29 開始、每週上課那天第一次是 2/2', async () => {
+        const classId = await newClass('01-29', []);
+        await slot(classId, d('02-02'), d('01-01'));
+        expect(await opening(classId)).toEqual([d('02-02')]);
+        await enroll(classId, 'monthly', { from: d('01-29') });
+        expect(await billed(classId)).toEqual([{ when: d('02-01'), amount: 3000 }]);
+      });
 
       it('第一次上課晚於時段結束日、或晚於班結束日的不算；都不算就照報名開始日', async () => {
         const short = await newClass(null, []);
