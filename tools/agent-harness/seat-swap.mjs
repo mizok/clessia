@@ -5,6 +5,9 @@
  *   seat-swap.mjs start  <舊席名>            計畫席叫：檢查 → 開新席 → 請它讀交接檔、報到
  *   seat-swap.mjs finish <舊席名> <sha256>   新席叫：核對交接檔與報到 → 關舊席自己的分頁
  *
+ * start 要跑好幾分鐘（裝兩次套件、等新席起來）：用背景跑，或把逾時拉到 10 分鐘。
+ * 中途停掉或 claude 起不來，再叫一次同樣的 start：會接著做，不會另開分頁、不另算一次。
+ *
  * 只收這兩種寫法，沒有別的參數：新席的職務、模型、角色標記都從舊席抄。
  * 自成一檔、不 import repo 裡的東西 —— 可以單獨裝到 repo 外面。
  * 席位不得修改這支檔案，也不得自己改權限設定；設定由擁有者本人貼。
@@ -31,6 +34,7 @@ const WORKSPACE = 'w2';
 const CTX_MIN = 70;
 const WEEKLY_MAX = 90;
 const DAILY_MAX = 6;
+const START_TRIES = 5;
 
 /** 職務 → 交接檔位置、換手時向誰報到。鍵是 pane 上的角色標記；沒有標記的是生產席 */
 const ROLES = {
@@ -41,8 +45,11 @@ const ROLES = {
   labor: { label: '生產', handoff: teamCharter, reportTo: 'plan' },
 };
 
+const newest = (paths) =>
+  paths.filter((p) => existsSync(p)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+/** 多半寫在主 checkout；要走 PR 的會寫在自己的 worktree。兩邊都有就取較新的 */
 function teamCharter(io, seat) {
-  return join(io.root, 'herdr-team', `${seat.name}.md`);
+  return newest([io.root, seat.cwd].map((dir) => join(dir, 'herdr-team', `${seat.name}.md`)));
 }
 /** 計畫席的交接檔在它自己的 worktree，檔名每次不同：取最新的一份 */
 function planCharter(io, seat) {
@@ -50,9 +57,7 @@ function planCharter(io, seat) {
   const files = existsSync(dir)
     ? readdirSync(dir).filter((f) => /^charter-plan-.+\.md$/.test(f))
     : [];
-  return files
-    .map((f) => join(dir, f))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  return newest(files.map((f) => join(dir, f)));
 }
 
 class Refused extends Error {}
@@ -175,7 +180,67 @@ function received(io, seat) {
     .filter((text) => typeof text === 'string');
 }
 
+/** 沒做完、又沒有人在做的那一次；沒有就是 null */
+function unfinished(io, name) {
+  if (!existsSync(files(io).active)) return null;
+  const a = JSON.parse(readFileSync(files(io).active, 'utf8'));
+  need(a.old.name === name && !a.sent && !io.alive(a.pid), '還有一次換手沒完成');
+  if (a.pane && panes(io).some((p) => p.pane_id === a.pane)) return a;
+  const { tabs } = io.herdr('tab', 'list', '--workspace', WORKSPACE);
+  need(!tabs.some((t) => t.label === a.name), `上次開的分頁 ${a.name} 還在，請人看過再換`);
+  rmSync(files(io).active); // 分頁沒開成，或已經被人關掉：重新來
+  return null;
+}
+
+/** 分頁開好之後的事：啟動 claude → 確認新席在 → 搬標記 → 送報到內容。可以從頭再跑一次 */
+function launch(io, a) {
+  const save = (more) =>
+    writeFileSync(files(io).active, JSON.stringify({ ...a, pid: io.pid, ...more }));
+  const up = () => panes(io).some((p) => p.pane_id === a.pane && p.agent === 'claude');
+  const herdr = io.herdrText;
+  save();
+  let step = '啟動 claude';
+  try {
+    for (let tries = 1; !up(); tries += 1) {
+      io.sleep(30);
+      if (up()) break;
+      herdr('pane', 'send-keys', a.pane, 'Enter');
+      io.sleep(10);
+      if (up()) break;
+      try {
+        herdr('agent', 'start', a.name, '--kind', 'claude', '--pane', a.pane, '--', ...a.model);
+        break;
+      } catch (error) {
+        if (!error.message.includes('agent_pane_busy')) throw error;
+        if (tries === START_TRIES) throw new Error(`試了 ${tries} 次都是 agent_pane_busy`);
+      }
+    }
+    io.sleep(15);
+    step = '確認新席';
+    if (!up()) throw new Error('新席沒有起來');
+    herdr('agent', 'rename', a.pane, a.name);
+    if (a.role !== 'labor') {
+      step = '搬角色標記';
+      const mark = ['--source', 'user:seat-role'];
+      const token = `${a.role}=${ROLES[a.role].label}`;
+      herdr('pane', 'report-metadata', a.pane, ...mark, '--token', token);
+      herdr('pane', 'report-metadata', a.old.pane, ...mark, '--clear-token', a.role);
+    }
+    step = '送報到內容';
+    herdr('agent', 'prompt', a.name, brief(io, a));
+    save({ sent: true });
+  } catch (error) {
+    throw new Error(
+      `停在「${step}」：${error.message}。分頁 ${a.name}（${a.pane}）已開，舊席 ${a.old.name} 沒關；再叫一次同樣的 start 會從這裡接著做。`,
+    );
+  }
+  return `已開 ${a.name} 接 ${a.old.name}，等它核對交接檔。`;
+}
+
 function start(io, name) {
+  const left = unfinished(io, name);
+  if (left) return launch(io, left);
+
   const old = inspect(io, name);
   const all = panes(io);
   const role = roleOf(all.find((p) => p.pane_id === old.pane));
@@ -195,7 +260,7 @@ function start(io, name) {
   need(usage.ctx >= CTX_MIN, `Ctx ${usage.ctx}%，還沒到 ${CTX_MIN}%`);
 
   const handoff = ROLES[role].handoff(io, old);
-  need(handoff && existsSync(handoff), '還沒有交接檔');
+  need(handoff, '還沒有交接檔');
   const today = taipei(io.now()).slice(0, 10);
   need(taipei(statSync(handoff).mtimeMs).startsWith(today), `交接檔不是今天寫的：${handoff}`);
 
@@ -210,7 +275,7 @@ function start(io, name) {
 
   // 一次一換：wx＝已經有檔就失敗，兩邊同時叫也只有一個過
   mkdirSync(io.state, { recursive: true });
-  const active = { old, role, name: fresh, cwd, handoff, reportTo };
+  const active = { old, role, name: fresh, cwd, handoff, reportTo, model, pid: io.pid };
   try {
     writeFileSync(files(io).active, JSON.stringify(active), { flag: 'wx' });
   } catch (error) {
@@ -234,40 +299,10 @@ function start(io, name) {
     throw error;
   }
 
-  // 從這裡起分頁已經開了：中途失敗就留著「進行中」，不會再開第二個，由人來看
-  const made = io.herdr(
-    'tab',
-    'create',
-    '--workspace',
-    WORKSPACE,
-    '--cwd',
-    cwd,
-    '--label',
-    fresh,
-    '--no-focus',
-  );
-  const pane = made.root_pane.pane_id;
-  writeFileSync(files(io).active, JSON.stringify({ ...active, pane, tab: made.root_pane.tab_id }));
-  io.sleep(30);
-  io.herdrText('pane', 'send-keys', pane, 'Enter');
-  io.sleep(10);
-  io.herdrText('agent', 'start', fresh, '--kind', 'claude', '--pane', pane, '--', ...model);
-  io.sleep(15);
-  io.herdrText('agent', 'rename', pane, fresh);
-  if (role !== 'labor') {
-    const mark = ['--source', 'user:seat-role'];
-    io.herdrText(
-      'pane',
-      'report-metadata',
-      pane,
-      ...mark,
-      '--token',
-      `${role}=${ROLES[role].label}`,
-    );
-    io.herdrText('pane', 'report-metadata', old.pane, ...mark, '--clear-token', role);
-  }
-  io.herdrText('agent', 'prompt', fresh, brief(io, active));
-  return `已開 ${fresh} 接 ${name}（Ctx ${usage.ctx}%），等它核對交接檔。`;
+  // 從這裡起分頁已經開了：中途失敗就留著「進行中」，不會再開第二個
+  const where = ['--workspace', WORKSPACE, '--cwd', cwd];
+  const made = io.herdr('tab', 'create', ...where, '--label', fresh, '--no-focus').root_pane;
+  return launch(io, { ...active, pane: made.pane_id, tab: made.tab_id });
 }
 
 function finish(io, name, sha) {
@@ -326,6 +361,15 @@ function realIo() {
     projects: join(homedir, '.claude/projects'),
     self: fileURLToPath(import.meta.url),
     now: () => Date.now(),
+    pid: process.pid,
+    alive: (pid) => {
+      try {
+        process.kill(pid, 0); // 只問在不在，不送訊號
+        return true;
+      } catch (error) {
+        return error.code !== 'ESRCH';
+      }
+    },
     sleep: (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000),
     sh,
     herdrText,

@@ -59,6 +59,8 @@ function world({ ctx = '71.0', weekly = '18.0', status = 'done' } = {}) {
     now: NOW,
     paneCount: 1,
     failOn: null,
+    startErrors: [], // agent start 依序丟的錯；丟完才成功
+    alive: false,
     argv: ['claude', '--model', 'opus'],
   };
   const find = (key) =>
@@ -80,6 +82,7 @@ function world({ ctx = '71.0', weekly = '18.0', status = 'done' } = {}) {
     if (`${a} ${b}` === 'tab create') {
       const name = args[args.indexOf('--label') + 1];
       add(name, 9);
+      Object.assign(seats.get(name), { label: name, agent: undefined }); // 只有 shell，claude 還沒起來
       return { root_pane: find(name) };
     }
     throw new Error(`沒料到的 herdr ${args.join(' ')}`);
@@ -90,6 +93,8 @@ function world({ ctx = '71.0', weekly = '18.0', status = 'done' } = {}) {
     projects: join(root, 'projects'),
     self: '/opt/seat-swap.mjs',
     now: () => w.now,
+    pid: 42,
+    alive: () => w.alive,
     sleep: () => {},
     sh: (cmd, args) => {
       calls.push([cmd, ...args]);
@@ -103,6 +108,10 @@ function world({ ctx = '71.0', weekly = '18.0', status = 'done' } = {}) {
     herdrText: (...args) => {
       calls.push(['herdr', ...args]);
       if (`${args[0]} ${args[1]}` === 'pane read') return find(args[2]).screen;
+      if (`${args[0]} ${args[1]}` === 'agent start') {
+        if (w.startErrors.length) throw new Error(w.startErrors.shift());
+        if (!w.silent) find(args[2]).agent = 'claude';
+      }
       if (`${args[0]} ${args[1]}` === 'agent prompt') find(args[2]).screen += `\n${args[3]}`;
       if (`${args[0]} ${args[1]}` === 'tab close') seats.delete(find(args[2]).name);
       return '';
@@ -300,6 +309,111 @@ test('關舊席前：雜湊不符、沒報到、舊席還在做事、換錯人�
   w.seats.get(OLD).agent_status = 'working';
   refused(run(['finish', OLD, sha], w.io), /還在做事/);
   assert.equal(w.herdr('tab close').length, 0);
+});
+
+const BUSY = 'Command failed: herdr agent start\n{"error":{"code":"agent_pane_busy"}}';
+const FRESH_PLAN = 'labor-plan-20261230-1630';
+/** 新席還沒起來時，標記要還在舊席、報到內容不能送 */
+const untouched = (w) => {
+  assert.equal(w.herdr('pane report-metadata').length, 0);
+  assert.equal(w.herdr('agent prompt').length, 0);
+};
+
+test('啟動 claude 遇到 agent_pane_busy：前兩次忙、第三次成功，後面照做', () => {
+  const w = world();
+  w.charter(PLAN);
+  w.startErrors = [BUSY, BUSY];
+  assert.equal(run(['start', PLAN], w.io).code, 0);
+  assert.equal(w.herdr('agent start').length, 3);
+  assert.equal(w.herdr('pane send-keys').length, 3);
+  assert.equal(w.herdr('pane report-metadata').length, 2);
+  assert.equal(w.herdr('agent prompt').length, 1);
+});
+
+test('一直忙：試 5 次就停、說清楚停在哪；再叫一次從那裡接著做，不另開分頁、不另算一次', () => {
+  const w = world();
+  w.charter(PLAN);
+  w.startErrors = Array(5).fill(BUSY);
+  const stuck = run(['start', PLAN], w.io);
+  assert.equal(stuck.code, 1);
+  assert.match(stuck.text, /停在「啟動 claude」：試了 5 次.*沒關.*再叫一次/);
+  assert.equal(w.herdr('agent start').length, 5);
+  untouched(w);
+
+  w.charter();
+  refused(run(['start', OLD], w.io), /還有一次換手沒完成/); // 別席不能插進來
+  w.alive = true;
+  refused(run(['start', PLAN], w.io), /還有一次換手沒完成/); // 前一次還在跑
+  w.alive = false;
+  w.now += 600_000; // 續跑用原本的席名，不是現在的時間
+  assert.equal(run(['start', PLAN], w.io).code, 0);
+  assert.deepEqual(w.herdr('agent start').at(-1).slice(-2), ['--model', 'opus']);
+  assert.equal(w.herdr('agent prompt')[0][3], FRESH_PLAN);
+  assert.equal(w.herdr('tab create').length, 1);
+  assert.equal(w.log().filter((r) => r.step === 'start').length, 1);
+  refused(run(['start', PLAN], w.io), /還有一次換手沒完成/); // 已經送出報到內容，等 finish
+});
+
+test('別的錯誤不重試；start 說成功但新席不在，也不搬標記', () => {
+  for (const [change, why] of [
+    [(w) => (w.startErrors = ['別的錯']), /停在「啟動 claude」：別的錯/],
+    [(w) => (w.silent = true), /停在「確認新席」/],
+  ]) {
+    const w = world();
+    w.charter(PLAN);
+    change(w);
+    const result = run(['start', PLAN], w.io);
+    assert.equal(result.code, 1);
+    assert.match(result.text, why);
+    assert.equal(w.herdr('agent start').length, 1);
+    untouched(w);
+  }
+});
+
+test('續跑時新席其實已經起來：不再啟動一次，直接往下做', () => {
+  const w = world();
+  w.charter();
+  w.startErrors = ['timeout'];
+  assert.equal(run(['start', OLD], w.io).code, 1);
+  w.seats.get(NEW).agent = 'claude';
+  assert.equal(run(['start', OLD], w.io).code, 0);
+  assert.equal(w.herdr('agent start').length, 1);
+});
+
+test('開分頁前被砍掉：沒有分頁就重新來；留下了沒記到的分頁就請人看', () => {
+  for (const orphan of [false, true]) {
+    const w = world();
+    const handoff = w.charter();
+    mkdirSync(w.io.state);
+    writeFileSync(
+      join(w.io.state, 'active.json'),
+      JSON.stringify({ old: { name: OLD }, name: 'labor-20261230-1620-n2', handoff, pid: 1 }),
+    );
+    if (orphan) w.seats.get(TALK).label = 'labor-20261230-1620-n2';
+    const result = run(['start', OLD], w.io);
+    if (orphan) refused(result, /請人看過/);
+    else assert.equal(result.code, 0, result.text);
+    assert.equal(w.herdr('tab create').length, orphan ? 0 : 1);
+  }
+});
+
+test('交接檔在主 checkout 或舊席自己的 worktree 都找得到，兩邊都有取較新的', () => {
+  const w = world();
+  w.charter();
+  const own = join(w.seats.get(OLD).cwd, 'herdr-team', `${OLD}.md`);
+  mkdirSync(join(own, '..'));
+  writeFileSync(own, '# 較新');
+  utimesSync(own, w.now / 1000 + 60, w.now / 1000 + 60);
+  assert.equal(run(['start', OLD], w.io).code, 0);
+  assert.ok(w.herdr('agent prompt')[0][4].includes(own));
+
+  const only = world();
+  rmSync(only.charter());
+  const mine = join(only.seats.get(OLD).cwd, 'herdr-team', `${OLD}.md`);
+  mkdirSync(join(mine, '..'));
+  writeFileSync(mine, '# 只有這份');
+  utimesSync(mine, only.now / 1000, only.now / 1000);
+  assert.equal(run(['start', OLD], only.io).code, 0);
 });
 
 test('換計畫席：交接檔在它自己的 worktree、向討論席報到、標記移到新席、回報給新計畫席', () => {
