@@ -13,6 +13,7 @@ import {
   type CreateMakeupInput,
 } from '../lib/makeup-session';
 import { packsLeft } from '../lib/session-pack-sql';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { planSettlement } from '../lib/withdraw-settlement';
 
@@ -659,7 +660,9 @@ run('#3471 ② 排補課的共用寫入', () => {
           const s = await swapped(w, [hua, ming], [hua, ming], async (other) => {
             await bill('hua', other);
             const voided = await bill('ming', other);
-            await w.q('update invoices set voided_at = now() where id = $1', [voided]);
+            await w.q("update invoices set voided_at = now(), void_reason = '開錯' where id = $1", [
+              voided,
+            ]);
           });
           expect(s.people.map((p) => [p.name, p.notes])).toEqual(
             expect.arrayContaining([
@@ -689,8 +692,8 @@ run('#3471 ② 排補課的共用寫入', () => {
             [both],
           );
           const [campus] = await w.q<{ id: string }>(
-            "update campuses set attendance_mode = 'daily_checkin' where org_id = $1 returning id",
-            [w.org],
+            'update campuses set card_periods = $2 where org_id = $1 returning id',
+            [w.org, cardPeriodsOf('daily_checkin')],
           );
           // 那天有人刷過卡，沒刷的才算缺席、扣堂
           await w.insert('daily_checkins', {
@@ -698,7 +701,8 @@ run('#3471 ② 排補課的共用寫入', () => {
             campus_id: campus!.id,
             student_id: hua,
             checkin_date: HELD,
-            checkin_time: `${HELD}T17:50:00+08:00`,
+            checked_in_at: `${HELD}T17:50:00+08:00`,
+            checked_in_by: w.user,
             source: 'scan',
           });
           for (const enrollment_id of both) {

@@ -624,6 +624,61 @@ run('不收的堂後來記成有來（#3475）', () => {
     ]);
   });
 
+  it('補課上完才換補另一堂、那堂退過錢：名單先標，存檔後班的分校財務收到一則；發不出去要說（#3471）', async () => {
+    const [right, wrong] = [
+      await session(day(-13), { status: 'cancelled' }),
+      await session(day(-12), { status: 'cancelled' }),
+    ];
+    const held = await session(day(-3));
+    await q(
+      "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+      [ctx.orgId, held.id],
+    );
+    await mark(held.event, 'present');
+    const swap = (target: string) =>
+      call('PATCH', `/api/sessions/${held.id}/makeup`, {
+        makeupForSessionId: target,
+        attendeeIds: [fx.kid],
+      });
+    const linked = () =>
+      q('select makeup_for_session_id as m, attendee_ids as a from sessions where id = $1', [
+        held.id,
+      ]);
+    // 第一次指定不是換，不發
+    expect(await swap(wrong.id)).toMatchObject({ financeNotified: true });
+    await waive(right.id);
+    const list = (
+      await call('GET', `/api/sessions/${right.id}/makeup-attendees?sessionId=${held.id}`)
+    )['data'];
+    expect(list).toMatchObject([{ studentId: fx.kid, checked: true, refundTwice: true }]);
+    // 只是看，沒有真的換
+    expect(await linked()).toEqual([{ m: wrong.id, a: [fx.kid] }]);
+    expect(await notes()).toEqual([]);
+
+    expect(await swap(right.id)).toMatchObject({ financeNotified: true });
+    const [from, to] = [label(wrong.date), label(right.date)];
+    const note = {
+      to: 'C1 財務',
+      title: `${from} 停課請選「不退」`,
+      body: `小明 · 國二數學 · ${to} 已經退過錢。補課換過去後，${from} 會回到停課清單，那堂請選「不退」，不然會退兩堂`,
+      url: '/admin/cancelled-unmade',
+    };
+    expect(await notes()).toEqual([note]);
+    // 再存一次不是換；換回去再換過來是新的一次，要再提醒
+    await swap(right.id);
+    expect(await notes()).toHaveLength(1);
+    await swap(wrong.id);
+    await swap(right.id);
+    expect(await notes()).toEqual([note, note]);
+
+    await swap(wrong.id);
+    ctx.brokenNotify = true;
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await swap(right.id)).toMatchObject({ ok: true, financeNotified: false });
+    quiet.mockRestore();
+    expect(await linked()).toEqual([{ m: right.id, a: [fx.kid] }]);
+  });
+
   /** 開帳時因停權沒收這幾堂：開在 C2 的帳單 */
   const billedWithout = async (sessionIds: string[], voided = false) => {
     const invoice = await one(
