@@ -67,7 +67,11 @@ const days = (sessions: readonly ArrivalSession[]) =>
                     <span class="tabular-nums">{{ short(s.date) }} {{ s.startTime }}</span>
                   </label>
                 }
-                <p class="m-0 text-sm text-zinc-600">勾的算有來，會算堂數；取消的寫「繳費前」。</p>
+                @if (row === firstAsked()) {
+                  <p class="m-0 text-sm text-zinc-600">
+                    勾的算有來，會算堂數；取消的寫「繳費前」。
+                  </p>
+                }
               </fieldset>
             } @else {
               <p class="m-0 text-base font-semibold text-zinc-900">{{ row.className }}</p>
@@ -115,6 +119,9 @@ export class UnpaidArrivalsPickerComponent {
       (r) => r.toConfirm.length + r.present.length + r.absent.length + r.unmarked.length > 0,
     ),
   );
+
+  /** 好幾班時說明只寫一次 */
+  protected readonly firstAsked = computed(() => this.shown().find((r) => r.toConfirm.length > 0));
 
   /** 清單算好了才能送出 */
   readonly ready = computed(
