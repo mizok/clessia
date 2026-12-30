@@ -174,6 +174,7 @@ const AREAS = [
       'period-moves',
       // #3472 停課沒補課：退錢、不退（頁面在「繳費」區）
       'cancelled-unmade',
+      'class-settlements',
     ],
     specs: [],
   },
