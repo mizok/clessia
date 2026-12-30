@@ -185,7 +185,7 @@ export class CancelledUnmadePage {
           );
         else
           await firstValueFrom(
-            this.api.unkeep({ enrollmentId: p.enrollmentId, sessionIds: [s.sessionId] }),
+            this.api.unkeep({ enrollmentId: p.enrollmentId, sessionIds: [s.sessionId], note }),
           );
       } catch (e: unknown) {
         result = extractErrorMessage(e, '撤回失敗') || '撤回失敗';

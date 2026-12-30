@@ -51,7 +51,6 @@ import {
   type RosterSideEffects,
   lockForMakeupInTx,
   MakeupError,
-  type CreatedMakeup,
   type CreateMakeupInput,
   type MakeupErrorCode,
 } from '../lib/makeup-session';
@@ -1469,27 +1468,6 @@ class MakeupRejected extends Error {
   }
 }
 
-/** 排到補課的人，之前記的「不退」拿掉了：commit 之後各記一筆 */
-function auditClearedKeeps(
-  c: Context<AppEnv>,
-  made: Pick<CreatedMakeup, 'sessionId' | 'clearedKeeps'>,
-): void {
-  for (const keep of made.clearedKeeps) {
-    logAudit(
-      c.get('supabase'),
-      {
-        orgId: c.get('orgId'),
-        userId: c.get('userId'),
-        resourceType: 'enrollment',
-        resourceId: keep.enrollmentId,
-        action: 'cancelled_unmade_keep_undo',
-        details: { sessionIds: [keep.sessionId], makeupSessionId: made.sessionId },
-      },
-      waitUntilFrom(c),
-    );
-  }
-}
-
 /** 單堂加補課（#3471）：課、連結、名單、流水同一筆交易，不成立就什麼都不寫。分校與老師存不存在由路由先驗 */
 async function createMakeup(
   c: Context<AppEnv>,
@@ -1527,7 +1505,6 @@ async function createMakeup(
       }
       return out;
     });
-    auditClearedKeeps(c, made);
     return { sessionId: made.sessionId };
   } catch (err) {
     if (err instanceof MakeupError) {
@@ -2369,7 +2346,6 @@ app.openapi(setSessionMakeupRoute, async (c) => {
         actorName,
       }),
     );
-    auditClearedKeeps(c, made);
   } catch (err) {
     if (err instanceof MakeupError) {
       return c.json({ error: err.message, code: err.code }, MAKEUP_STATUS[err.code] ?? 409);
@@ -2739,6 +2715,7 @@ app.openapi(
     const userId = c.get('userId');
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '名單沒有存成功', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const actorName = await loadDisplayName(supabase, orgId, userId);
     let made: Awaited<ReturnType<typeof replaceAttendeesInTx>>;
     try {
       const scope = await sessionWriteScope(c, id);
@@ -2747,7 +2724,7 @@ app.openapi(
         return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
       }
       made = await withTx(pool, (db) =>
-        replaceAttendeesInTx(db, { orgId, sessionId: id, attendeeIds, userId }),
+        replaceAttendeesInTx(db, { orgId, sessionId: id, attendeeIds, userId, actorName }),
       );
     } catch (err) {
       if (err instanceof MakeupError) {
@@ -2756,7 +2733,6 @@ app.openapi(
       console.error('[sessions/attendees write]', err);
       return c.json({ error: '名單沒有存成功', code: 'DB_ERROR' }, 500);
     }
-    auditClearedKeeps(c, made);
     if (made.added.length + made.removed.length > 0) {
       logAudit(
         supabase,
