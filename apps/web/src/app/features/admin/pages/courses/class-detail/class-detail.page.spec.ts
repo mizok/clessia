@@ -776,7 +776,52 @@ describe('ClassDetailPage', () => {
       expect(enrollmentsServiceMock.delete).toHaveBeenCalledWith('e1', 'keep');
     });
 
-    it('擋：只講原因，按了知道了也不移除', () => {
+    // #3488：以前有財務管理的人也只看得到「請辦理退班」，要自己再去找
+    it.each([
+      ['attended', '已經上過課，要改辦退班：上過的課照收，之後的可以少收。'],
+      ['paid', '這筆報名收過錢，要改辦退班：上過的課照收，之後的可以少收。'],
+    ])('擋（%s）、有財務管理：按「改辦退班」接著開退班視窗，不移除', (code, message) => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValueOnce({ onClose: of(true) } as never)
+        .mockReturnValueOnce({ onClose: NEVER } as never);
+      open.mockClear();
+      enrollmentsServiceMock.delete.mockClear();
+      enrollmentsServiceMock.removal.mockReturnValueOnce(
+        of({
+          data: {
+            blocked: { code, message: '伺服器那句' },
+            invoices: [],
+            lastClassWithCard: false,
+            meals: [],
+          },
+        }) as never,
+      );
+      const enrollment = { id: 'e1', studentName: '甲' };
+      (component as unknown as { confirmRemove(e: unknown): void }).confirmRemove(enrollment);
+      expect(open.mock.calls[0]![1]).toMatchObject({
+        header: '不能移除',
+        data: { message, acceptLabel: '改辦退班' },
+      });
+      expect(open.mock.calls[1]![0]).toBe(WithdrawDialogComponent);
+      expect(open.mock.calls[1]![1]).toMatchObject({ data: { enrollment } });
+      expect(enrollmentsServiceMock.delete).not.toHaveBeenCalled();
+    });
+
+    it('擋（還沒對帳）：退班也解決不了，只講原因', () => {
+      const opened = remove({
+        blocked: { code: 'reported', message: '家長回報已轉帳，請先到帳單確認有沒有收到' },
+        invoices: [],
+        lastClassWithCard: false,
+        meals: [],
+      });
+      expect(opened).toMatchObject({
+        data: { message: '家長回報已轉帳，請先到帳單確認有沒有收到', rejectVisible: false },
+      });
+    });
+
+    it('擋、沒有財務管理：只講原因，按了知道了也不移除', () => {
+      hasPermission.mockImplementation((p) => p !== 'manage_finance');
       const opened = remove({
         blocked: { code: 'paid', message: '這筆報名收過錢，請有財務管理權限的人辦理退班或退費' },
         invoices: [],
@@ -791,6 +836,7 @@ describe('ClassDetailPage', () => {
         },
       });
       expect(enrollmentsServiceMock.delete).not.toHaveBeenCalled();
+      hasPermission.mockImplementation(() => true);
     });
 
     it('沒讀到：跳錯誤，不開確認框', () => {

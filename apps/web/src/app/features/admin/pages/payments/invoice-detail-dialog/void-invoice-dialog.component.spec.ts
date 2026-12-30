@@ -11,6 +11,7 @@ import { VoidInvoiceDialogComponent } from './void-invoice-dialog.component';
 const NOTHING: VoidPreview = {
   pending: [],
   removalBlocked: null,
+  withdrawFirst: null,
   remaining: null,
   remainingIfTodayCancelled: null,
   lastClassWithCard: false,
@@ -356,6 +357,62 @@ describe('VoidInvoiceDialog', () => {
       expect(b.text('void-remove-hint')).toContain('學生管理');
       b.type('x');
       expect(b.btn('作廢並重開').disabled).toBe(false);
+    });
+
+    // #3488：以前只寫「請改用退班」就停在這裡
+    const FIRST = { id: 'e1', className: '國一數學', studentName: '小明' };
+    it.each<['attended' | 'paid', string]>([
+      ['attended', '已經上過課，要改辦退班：上過的課照收，之後的可以少收。這張帳單不會作廢。'],
+      ['paid', '這筆報名收過錢，要改辦退班：上過的課照收，之後的可以少收。這張帳單不會作廢。'],
+    ])('要先退班（%s）：選他不報了就改辦退班，不用填原因、不作廢', (reason, hint) => {
+      // 退班只要財務管理，沒有學生管理也能走
+      const m = mount(
+        0,
+        ITEMS,
+        undefined,
+        {
+          ...PENDING,
+          removalBlocked: '擋',
+          withdrawFirst: { ...FIRST, reason },
+          waived: 750,
+          meals: [
+            { date: '2027-03-10', unitPrice: 80, today: true, invoiceId: null, campusNames: [] },
+          ],
+        },
+        ['manage_finance'],
+      );
+      expect(m.text('void-remove-hint')).toBe(hint);
+      m.pick('remove');
+      expect(m.el.querySelector('#invoice-void-reason')).toBeNull();
+      expect(m.text('void-waived')).toBeUndefined();
+      expect(m.text('void-today-meal')).toBeUndefined();
+      m.btn('改辦退班').click();
+      expect(m.voidInvoice).not.toHaveBeenCalled();
+      expect(m.close).toHaveBeenCalledExactlyOnceWith({ withdraw: { ...FIRST, reason } });
+    });
+
+    it('要先退班時改選重開：照舊要填原因、送作廢', () => {
+      const m = mount(0, ITEMS, undefined, {
+        ...PENDING,
+        withdrawFirst: { ...FIRST, reason: 'attended' },
+      });
+      m.pick('remove');
+      m.pick('reopen');
+      expect(m.btn('作廢並重開').disabled).toBe(true);
+      m.type('開錯');
+      m.btn('作廢並重開').click();
+      expect(m.voidInvoice).toHaveBeenCalledWith('inv-1', '開錯', { kind: 'reopen', amounts: [] });
+    });
+
+    it('兩班裡一班上過課：寫出是哪班，辦完再回來處理其他班', () => {
+      const m = mount(0, ITEMS, undefined, {
+        ...PENDING,
+        pending: [{ id: 'e2', className: '國一英文', studentName: '小明' }, ...PENDING.pending],
+        withdrawFirst: { ...FIRST, reason: 'attended' },
+      });
+      expect(m.text('void-remove-hint')).toBe(
+        '國一數學：已經上過課，要改辦退班：上過的課照收，之後的可以少收。這張帳單不會作廢。辦完再回來處理其他班。',
+      );
     });
 
     it.each<[string, VoidPreview, string[] | undefined]>([

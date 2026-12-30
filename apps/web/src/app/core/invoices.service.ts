@@ -91,6 +91,13 @@ export interface VoidPreview {
   readonly pending: ReadonlyArray<{ id: string; className: string; studentName: string }>;
   /** 不能選「他不報了」的原因 */
   readonly removalBlocked: string | null;
+  /** 上過課或收過錢的那一筆：改開退班視窗（#3488） */
+  readonly withdrawFirst: {
+    readonly id: string;
+    readonly className: string;
+    readonly studentName: string;
+    readonly reason: 'attended' | 'paid';
+  } | null;
   /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
   readonly remaining: number | null;
   /** 同上，今天的餐也選取消的話 */

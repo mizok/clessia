@@ -39,7 +39,7 @@ import {
   ENROLLMENT_STATUS_LABELS,
 } from '@core/enrollments.service';
 import type { EnrollmentRemoval, TodayMealChoice } from '@core/enrollments.service';
-import { removalMessage, todayMealQuestion } from './removal-message.util';
+import { removalMessage, todayMealQuestion, withdrawInstead } from './removal-message.util';
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -802,6 +802,16 @@ export class ClassDetailPage implements OnInit {
 
   private openRemoval(enrollment: Enrollment, removal: EnrollmentRemoval): void {
     if (removal.blocked) {
+      const instead =
+        this.auth.hasPermission('manage_finance') && withdrawInstead(removal.blocked.code);
+      if (instead) {
+        this.openConfirmDialog(
+          '不能移除',
+          { message: instead, acceptLabel: '改辦退班', rejectLabel: '取消' },
+          () => this.withdraw(enrollment),
+        );
+        return;
+      }
       this.openConfirmDialog(
         '不能移除',
         { message: removal.blocked.message, acceptLabel: '知道了', rejectVisible: false },
