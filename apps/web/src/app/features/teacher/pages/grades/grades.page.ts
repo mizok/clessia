@@ -74,10 +74,13 @@ export function toTeacherExamRow(
 ): TeacherExamRow {
   const own = exam.classes.filter((c) => mine.has(c.id));
   const shown = own.length > 0 ? own : exam.classes;
+  // 跟登分頁同一個判準：沒有一班能改＝只能看（#3545）。考試已完成的照寫「已完成」
+  const canEdit = exam.classes.some((c) => c.myAccess === 'edit');
+  const status = exam.status !== 'active' ? '已完成' : canEdit ? '進行中' : '只能看';
   return {
     id: exam.id,
     name: exam.name,
-    meta: `${TYPE_LABELS[exam.examType] ?? exam.examType} · ${exam.status === 'active' ? '進行中' : '已完成'}`,
+    meta: `${TYPE_LABELS[exam.examType] ?? exam.examType} · ${status}`,
     classes: shown.map((c) => c.name).join('、'),
     others: exam.classes.length - shown.length,
     when: [exam.subjectName, fmtDay(exam.examDate)].filter(Boolean).join(' · '),
@@ -85,8 +88,7 @@ export function toTeacherExamRow(
     expectedCount: exam.expectedCount,
     wholeExam: exam.classes.length > 1,
     closed: exam.status === 'closed',
-    pct:
-      exam.expectedCount > 0 ? Math.min(100, (exam.scoreCount / exam.expectedCount) * 100) : 0,
+    pct: exam.expectedCount > 0 ? Math.min(100, (exam.scoreCount / exam.expectedCount) * 100) : 0,
   };
 }
 
