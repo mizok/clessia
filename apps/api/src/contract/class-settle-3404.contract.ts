@@ -761,15 +761,16 @@ run('班結束後要處理的名單（#3404）', () => {
       const { klass, ids } = await january('補課請假早退', { cancelled: ['2026-01-07'] });
       const kid = await enroll(klass, { to: '2026-01-26' });
       await bill(kid, { paid: 3000 });
-      await q(
-        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, created_at)
-         values ($1, $2, '2026-01-26', '搬家', '2026-01-01')`,
-        [ctx.orgId, kid.id],
-      );
       await makeupWithLeave(klass, ids, [kid], kid);
       await endClass(klass);
       await reopen(klass, []);
-      expect(await missed(klass, kid)).toEqual(['2026-01-07', ...GONE]);
+      // 1/28 在他自己的結束日之後，本來就沒收
+      expect(await missed(klass, kid)).toEqual([
+        '2026-01-07',
+        '2026-01-19',
+        '2026-01-21',
+        '2026-01-26',
+      ]);
       expect(await stopped(klass)).toEqual([]);
     });
 
