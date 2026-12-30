@@ -447,7 +447,7 @@ run('停課沒補課（#3472）', () => {
         },
       ],
     });
-    expect(r).toEqual({ status: 201, body: { left: 0 } });
+    expect(r).toEqual({ status: 201, body: { left: 0, arrivalsToMark: [] } });
     expect(await total(a.invoice!)).toEqual({ total: 2000, net: 3000 });
     const ws = await q<{ amount: number; source: string; decided_by: string | null }>(
       'select amount, source::text, decided_by from session_waivers where enrollment_id = $1 order by amount desc',
@@ -775,7 +775,7 @@ run('停課沒補課（#3472）', () => {
         { enrollmentId: c.enrollment, sessionIds: [s[2]] },
       ],
     });
-    expect(r).toEqual({ status: 201, body: { left: 0 } });
+    expect(r).toEqual({ status: 201, body: { left: 0, arrivalsToMark: [] } });
     const ws = await q<{ amount: number; keep_reason: string; invoice_id: string | null }>(
       'select amount, keep_reason, invoice_id from session_waivers where org_id = $1 order by invoice_id nulls last',
       [ctx.orgId],
@@ -1047,7 +1047,7 @@ run('停課沒補課（#3472）', () => {
           },
         ],
       });
-      expect(refund).toEqual({ status: 201, body: { left: 0 } });
+      expect(refund).toEqual({ status: 201, body: { left: 0, arrivalsToMark: [] } });
       expect(
         await q(
           `select session_id, source::text, amount, keep_reason, decided_at is not null as decided
