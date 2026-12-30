@@ -102,11 +102,25 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     expect(t.items('[data-testid="del-notes"]')[1]).toBe('家長已經收過停課通知，不會再通知。');
   });
 
+  it('已停課但有人要少收：寫會再通知家長金額（反方席 8226674054）', () => {
+    const t = setup({
+      cancelled: true,
+      notifies: false,
+      fix: { rows: [ROW], meals: [], manual: [] },
+    });
+    expect(t.items('[data-testid="del-notes"]')[1]).toBe(
+      '家長已經收過停課通知；有少收或取消餐的，會再通知家長金額。',
+    );
+  });
+
   it('有人要少收（有財務權限）：列「1,333 → 1,125，少收 208」、只能〔改〕多；改過的送出前再確認一次', () => {
     const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } }, { finance: true });
     expect(t.text('[data-testid="del-fix-row"]')).toBe('陳小華 1,333 → 1,125，這個月少收 208 元');
     expect(t.text('[data-testid="del-fix"]')).toContain(
       '已繳的會列進待退清單，由財務退給家長。少收之後不能收回。',
+    );
+    expect(t.items('[data-testid="del-notes"]')[1]).toBe(
+      '會通知那天在班上的家長和學生：課表更正。有少收的，那天不在班上也會通知家長金額。',
     );
     expect(t.items('[data-testid="del-notes"]')[2]).toBe(
       '要加回來，到這個班的「產生課堂」勾那一天。加回來不會把少收的錢收回。',

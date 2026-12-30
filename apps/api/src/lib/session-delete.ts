@@ -17,7 +17,7 @@ import {
 import { formatAuditSessionResourceName } from '../utils/audit';
 
 /**
- * 課堂「刪除（排錯了）」（#3481，擁有者 12-30 定案、反方席審查 B）：刪掉那一堂，通知家長「課表更正」（已停課的不再通知），照堂數算學費的當場少收。
+ * 課堂「刪除（排錯了）」（#3481，擁有者 12-30 定案、反方席審查 B）：刪掉那一堂，通知家長「課表更正」，照堂數算學費的當場少收；有少收的一定通知（不在班上、已停課的只寫金額），錢已經算過的退班生不少收。
  *
  * 擋下來、請改用停課的（`DeleteBlock`，每種寫原因）：
  * - `started`：已經開始上課（台北現在 ≥ 那堂開始；停課的不看時間）。老師忘了點名的課不能當排錯刪
@@ -184,6 +184,7 @@ async function inspect(
             id: r.id,
             classId: r.class_id,
             sessionDate: r.session_date,
+            startTime: r.start_time,
           }),
     notifies: r.status !== 'cancelled',
     eventId: r.event_id,
@@ -255,21 +256,21 @@ export async function deleteSession(
       plan: r.fix,
       decision: input.decision,
     });
-    const notified = r.notifies
-      ? await writeFixNoticesInTx(db, {
-          orgId: input.orgId,
-          actorUserId: input.userId,
-          session: {
-            id: r.sessionId,
-            classId: r.classId,
-            sessionDate: r.sessionDate,
-            className: r.className,
-            startTime: r.startTime,
-            endTime: r.endTime,
-          },
-          written,
-        })
-      : 0;
+    // 已停課的：班上的人收過停課通知，只通知有少收或取消餐的（反方席 8226674054）
+    const notified = await writeFixNoticesInTx(db, {
+      orgId: input.orgId,
+      actorUserId: input.userId,
+      session: {
+        id: r.sessionId,
+        classId: r.classId,
+        sessionDate: r.sessionDate,
+        className: r.className,
+        startTime: r.startTime,
+        endTime: r.endTime,
+      },
+      written,
+      cancelled: !r.notifies,
+    });
 
     // 刪之前寫：trigger 這時還查得到這堂的分校
     await db.query(

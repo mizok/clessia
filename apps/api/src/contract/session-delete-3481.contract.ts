@@ -12,6 +12,7 @@ import { checkSessionDelete, deleteSession, type DeleteBlock } from '../lib/sess
 import type { FixDecision } from '../lib/session-delete-fix';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { voidInvoice } from '../lib/void-invoice';
+import { planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN, SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
@@ -1268,6 +1269,186 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       const full = await send('GET', path);
       expect(full.body['fix'].rows[0]).toMatchObject({ suggested: 208, left: 1333 });
       expect(full.body['fix'].meals[0]).toMatchObject({ price: 80 });
+    });
+
+    describe('錢已經算過的退班生不少收；預定退班、還沒算帳、停權的照常少收並通知（反方席 8226674054）', () => {
+      const withdrawn = (enrollment: string, lastDay: string, until: string | null = null) =>
+        q(
+          "update enrollments set status = 'withdrawal', effective_to = $2, last_day_until = $3 where id = $1",
+          [enrollment, lastDay, until],
+        );
+      const plan = (enrollment: string, lastDay: string, priorTo: string | null = null) =>
+        q(
+          `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, prior_effective_to)
+           values ($1, $2, $3, '搬家', $4)`,
+          [ctx.orgId, enrollment, lastDay, priorTo],
+        );
+      /** 同班另一位 3/17 插班、3 月 1,333 的 */
+      const joiner = async (classId: string) => {
+        const studentId = await one(
+          "insert into students (org_id, name, grade) values ($1, '林小美', 'J2')",
+          [ctx.orgId],
+        );
+        const enrollment = await one(
+          `insert into enrollments (org_id, class_id, student_id, status, effective_from, billing_mode, agreed_amount)
+           values ($1, $2, $3, 'active', '2027-03-17', 'monthly', 3000)`,
+          [ctx.orgId, classId, studentId],
+        );
+        const invoice = await one(
+          'insert into invoices (org_id, student_id, campus_id, issued_at) values ($1, $2, $3, now())',
+          [ctx.orgId, studentId, fx.campus],
+        );
+        await q(
+          `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, billed_sessions, billed_total_sessions)
+           values ($1, 'tuition', $2, 1333, '2027-03-01', 4, 9)`,
+          [invoice, enrollment],
+        );
+        return { enrollment, invoice };
+      };
+      /** 家長那則：不在班上的只寫課表更正與金額 */
+      const SHORT = (md: string, amount: number) =>
+        new RegExp(`^陳小華 國二班\\S* ${md} 課表更正，這個月學費少收 ${amount} 元。$`);
+
+      it('1. 退班算完、照收 → 刪 3/23：不列他、帳單仍 1,333、不通知；同班插班的人照減 208', async () => {
+        const m = await midway();
+        const other = await joiner(m.id);
+        await withdrawn(m.enrollment, '2027-03-20');
+        const c = await check(at(m, '2027-03-23'));
+        expect(c.fix.rows.map((r) => r.enrollmentId)).toEqual([other.enrollment]);
+        expect(c.fix.manual).toEqual([]);
+        expect(await take(at(m, '2027-03-23'))).toMatchObject({ status: 'done' });
+        expect(await total(m.invoice)).toBe(1333);
+        expect(await total(other.invoice)).toBe(1125);
+        expect(await notices('parent')).toEqual([]);
+      });
+
+      it('2. 退班前就停課的 3/30、退班選少收 → 再刪 3/30：不再減', async () => {
+        const m = await midway();
+        await q("update sessions set status = 'cancelled' where id = $1", [at(m, '2027-03-30')]);
+        await withdrawn(m.enrollment, '2027-03-20');
+        const c = await check(at(m, '2027-03-30'));
+        expect(c.blocks).toEqual([]);
+        expect(c.fix.rows).toEqual([]);
+        expect(await del(at(m, '2027-03-30'))).toMatchObject({ status: 'done' });
+        expect(await total(m.invoice)).toBe(1333);
+      });
+
+      it('3. 預定上到 3/20 → 刪 3/23：少收 208、家長收到一則（只寫金額）、學生不發；到期結算 1,125、上 1 堂／共 3 堂', async () => {
+        const m = await midway();
+        await plan(m.enrollment, '2027-03-20');
+        await q("update enrollments set effective_to = '2027-03-20' where id = $1", [m.enrollment]);
+        expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+        expect(await take(at(m, '2027-03-23'))).toMatchObject({ status: 'done' });
+        expect(await total(m.invoice)).toBe(1125);
+        const parents = await notices('parent');
+        expect(parents).toHaveLength(1);
+        expect(parents[0]!.body).toMatch(SHORT('3/23', 208));
+        expect(await notices('student')).toEqual([]);
+        const due = await planSettlement(pool!, {
+          orgId: ctx.orgId,
+          enrollmentId: m.enrollment,
+          today: '2027-04-01',
+          now: '23:00',
+          lastDay: '2027-03-20',
+        });
+        if (!due.ok) throw new Error(due.reason);
+        expect(due.plan.invoices.map((i) => [i.usage.used, i.usage.total])).toEqual([[1, 3]]);
+      });
+
+      it('4. 預定上到 3/20、刪 3/23 後取消預定：帳單仍 1,125', async () => {
+        const m = await midway();
+        await plan(m.enrollment, '2027-03-20');
+        await q("update enrollments set effective_to = '2027-03-20' where id = $1", [m.enrollment]);
+        await take(at(m, '2027-03-23'));
+        await q(
+          'update enrollment_withdrawal_plans set ended_at = now() where enrollment_id = $1',
+          [m.enrollment],
+        );
+        await q('update enrollments set effective_to = null where id = $1', [m.enrollment]);
+        expect(await total(m.invoice)).toBe(1125);
+      });
+
+      it('5. 預定的日子過了、還沒算帳，開帳時只有 3/18、3/23（667）→ 刪 3/23：減 292，剩 375', async () => {
+        const m = await midway({ amount: 667, billed: [2, 9] });
+        // 開帳時上到 3/24；之後預定 3/20 退班，日子過了排程改成退班，錢還沒算（預定還開著）
+        await plan(m.enrollment, '2027-03-20', '2027-03-24');
+        await withdrawn(m.enrollment, '2027-03-20');
+        expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([292]);
+        await take(at(m, '2027-03-23'));
+        expect(await total(m.invoice)).toBe(375);
+      });
+
+      it('6. 停權中 → 刪停權期間的 3/23：減 208、家長收到（只寫金額）；那堂不在了，恢復時不會再問', async () => {
+        const m = await midway();
+        await q("update enrollments set status = 'suspended' where id = $1", [m.enrollment]);
+        await q(
+          `insert into enrollment_pauses (org_id, enrollment_id, kind, started_at)
+           values ($1, $2, 'suspended', '2027-03-20T00:00:00+08:00')`,
+          [ctx.orgId, m.enrollment],
+        );
+        expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+        expect(await take(at(m, '2027-03-23'))).toMatchObject({ status: 'done' });
+        expect(await total(m.invoice)).toBe(1125);
+        const [parent] = await notices('parent');
+        expect(parent!.body).toMatch(SHORT('3/23', 208));
+        expect(await q('select 1 from sessions where id = $1', [at(m, '2027-03-23')])).toEqual([]);
+      });
+
+      it('7. 跟班結束：財務處理過的不列，還沒處理的列', async () => {
+        const m = await midway();
+        const run = await one(
+          "insert into class_end_runs (org_id, class_id, end_date) values ($1, $2, '2027-03-31')",
+          [ctx.orgId, m.id],
+        );
+        await q(
+          `insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status)
+           values ($1, $2, $3, 'active')`,
+          [ctx.orgId, m.enrollment, run],
+        );
+        await withdrawn(m.enrollment, '2027-03-20');
+        expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
+        await q('update enrollment_end_snapshots set settled_at = now() where enrollment_id = $1', [
+          m.enrollment,
+        ]);
+        expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([]);
+      });
+
+      it('8. 已停課的 3/30、預定上到 3/25 → 刪 3/30：少收 208，家長收到金額那則', async () => {
+        const m = await midway();
+        await q("update sessions set status = 'cancelled' where id = $1", [at(m, '2027-03-30')]);
+        await plan(m.enrollment, '2027-03-25');
+        await q("update enrollments set effective_to = '2027-03-25' where id = $1", [m.enrollment]);
+        expect(await blocksOf(at(m, '2027-03-30'))).toEqual([]);
+        expect(await suggestedAt(at(m, '2027-03-30'))).toEqual([208]);
+        expect(await take(at(m, '2027-03-30'))).toMatchObject({ status: 'done' });
+        const parents = await notices('parent');
+        expect(parents).toHaveLength(1);
+        expect(parents[0]!.body).toMatch(SHORT('3/30', 208));
+      });
+
+      it('9. 最後那天剩下的課不上、錢已算完 → 刪那天晚上那堂：不列；那天會上完的照列', async () => {
+        const m = await midway();
+        await withdrawn(m.enrollment, '2027-03-23', '18:00');
+        expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([]);
+        // 對照：那天會上完（20:00 前開始的都算）→ 那堂是他的，照列（金額照開帳後才定的起訖另算，這裡只看有沒有列）
+        await q("update enrollments set last_day_until = '20:00' where id = $1", [m.enrollment]);
+        expect(await suggestedAt(at(m, '2027-03-23'))).toHaveLength(1);
+      });
+
+      it('那天的餐：錢已經算過的不再問；預定退班的照問', async () => {
+        const m = await midway();
+        await withdrawn(m.enrollment, '2027-03-20');
+        await q(
+          `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+           values ($1, $2, '2027-03-23', true, $3, 80)`,
+          [ctx.orgId, m.studentId, fx.campus],
+        );
+        expect((await check(at(m, '2027-03-23'))).fix.meals).toEqual([]);
+        await plan(m.enrollment, '2027-03-20');
+        expect((await check(at(m, '2027-03-23'))).fix.meals).toEqual([
+          expect.objectContaining({ studentId: m.studentId }),
+        ]);
+      });
     });
 
     it('不列：繳整月的、免收的、刪在他加入前的、作廢帳單上的', async () => {

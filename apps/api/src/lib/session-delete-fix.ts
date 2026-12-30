@@ -65,7 +65,24 @@ interface FixSession {
   readonly id: string;
   readonly classId: string;
   readonly sessionDate: string;
+  /** `HH:MM`：最後上課日那天剩下不上的課（`last_day_until`）要比 */
+  readonly startTime: string;
 }
+
+/**
+ * 這班的錢已經算過、那堂在他最後上課日之後（反方席 8226674054、討論席 12-31 定案）：退班而且沒有進行中的預定退班
+ * （同 `planSettlement` 回 closed 的條件）；跟班結束的還要財務處理過（`settled_at`）。這種人刪課不少收、餐不再問，
+ * 照財務退班時的決定。預定退班、日子過了還沒算帳、停權的都不算，照常少收。
+ * 「之後」含最後那天剩下不上的課：同一天、開始時間不早於 `last_day_until`。`en`＝報名別名，`date`／`time` 是 SQL 參數
+ */
+const settledAfterLastDaySql = (en: string, date: string, time: string) => `(
+  ${en}.status = 'withdrawal' and ${en}.effective_to is not null
+  and (${date} > ${en}.effective_to
+       or (${date} = ${en}.effective_to and ${en}.last_day_until is not null and ${time} >= ${en}.last_day_until))
+  and not exists (select 1 from public.enrollment_withdrawal_plans wp
+                   where wp.enrollment_id = ${en}.id and wp.ended_at is null)
+  and not exists (select 1 from public.enrollment_end_snapshots x
+                   where x.enrollment_id = ${en}.id and x.settled_at is null))`;
 
 interface EnrollmentRow {
   id: string;
@@ -127,8 +144,10 @@ async function planRows(
        left join public.fee_templates ft on ft.id = e.fee_template_id
       where e.org_id = $1::uuid and e.class_id = $2::uuid and e.status <> 'void'
         and e.billing_mode in ('monthly', 'period') and e.agreed_amount is distinct from 0
+        -- 錢已經算過的不列，也不列進「請自己看」
+        and not ${settledAfterLastDaySql('e', '$3::date', '$4::time')}
       order by e.id`,
-    [orgId, s.classId],
+    [orgId, s.classId, s.sessionDate, s.startTime],
   );
   const classStart =
     (await classDays(db, { orgId, classIds: [s.classId] })).get(s.classId)?.start ?? null;
@@ -263,7 +282,9 @@ async function planMeals(db: Queryable, orgId: string, s: FixSession): Promise<F
       where m.org_id = $1::uuid and m.meal_date = $2::date and m.ordered and m.cancelled_batch_id is null
         and exists (select 1 from public.enrollments en
                      where en.student_id = m.student_id and en.class_id = $3::uuid and en.org_id = m.org_id
-                       and en.status <> 'void')
+                       and en.status <> 'void'
+                       -- 錢已經算過的：餐留不留退班時決定過了，只因為這種報名才列到的不列
+                       and not ${settledAfterLastDaySql('en', '$2::date', '$5::time')})
         -- 過去的餐（停課的課可以刪過去的）已經吃過，不列（reviewer3 二讀 3）
         and m.meal_date >= (now() at time zone 'Asia/Taipei')::date
         -- 那天還有沒有別的課：共用那一份（補課沒排他、停權不算有課；試聽、待繳費算；看餐訂在哪校）
@@ -274,7 +295,7 @@ async function planMeals(db: Queryable, orgId: string, s: FixSession): Promise<F
           trialCounts: 's.id <> $4::uuid',
         })}
       order by st.id, st.name`,
-    [orgId, s.sessionDate, s.classId, s.id],
+    [orgId, s.sessionDate, s.classId, s.id, s.startTime],
   );
   return rows
     .map((r) => ({
@@ -519,6 +540,8 @@ export async function writeFixNoticesInTx(
       readonly endTime: string;
     };
     readonly written: FixWritten;
+    /** 那堂已經停課：家長收過停課通知，班上的人不再通知課表更正，只通知有少收或取消餐的 */
+    readonly cancelled: boolean;
   },
 ): Promise<number> {
   const { orgId, session: s } = input;
@@ -556,23 +579,32 @@ export async function writeFixNoticesInTx(
       order by e.id`,
     [orgId, s.classId],
   );
-  const children = new Map<string, Map<string, string>>();
+  // 有少收或取消餐的一定通知家長（反方席 8226674054）：不管那天在不在班上、那堂是不是已停課
+  const changed = new Set([
+    ...input.written.rows.map((r) => r.studentId),
+    ...input.written.meals.map((m) => m.studentId),
+  ]);
+  /** 家長 → 那天在班上的孩子（寫完整的課表更正）、不在班上但有金額的孩子（只寫課表更正與金額） */
+  const onDay = new Map<string, Map<string, string>>();
+  const offDay = new Map<string, Map<string, string>>();
   const students = new Set<string>();
   for (const e of ens) {
-    const range = toEnrollmentRange(e);
-    if (
-      !isOnDayRoster(
-        range,
+    const roster =
+      !input.cancelled &&
+      isOnDayRoster(
+        toEnrollmentRange(e),
         e.student_id,
         s.sessionDate,
         lists.map((l) => l.ids),
-      )
-    )
-      continue;
-    if (e.user_id && e.can_login && e.user_id !== input.actorUserId) students.add(e.user_id);
+      );
+    if (!roster && !changed.has(e.student_id)) continue;
+    // 學生本人那則沒有金額：不在班上的不用發
+    if (roster && e.user_id && e.can_login && e.user_id !== input.actorUserId)
+      students.add(e.user_id);
+    const into = roster ? onDay : offDay;
     for (const p of e.parents) {
       if (p === input.actorUserId) continue;
-      children.set(p, (children.get(p) ?? new Map()).set(e.student_id, e.name));
+      into.set(p, (into.get(p) ?? new Map()).set(e.student_id, e.name));
     }
   }
   const push = pushFor(
@@ -581,15 +613,29 @@ export async function writeFixNoticesInTx(
     new Date(),
   );
   const head = fixHeadline(s.className, s.sessionDate);
+  const md = `${Number(s.sessionDate.slice(5, 7))}/${Number(s.sessionDate.slice(8, 10))}`;
+  /** 不在班上、或已經收過停課通知的：不再說沒有課、其他課照常 */
+  const short = `${s.className} ${md} 課表更正，`;
   const title = `${s.className} 課表更正`;
   const payload = (body: string, url: string) =>
     JSON.stringify({ title, body, url, ...(push.night ? { nightPush: true } : {}) });
   const notices: Array<[string, 'parent' | 'student', string]> = [];
-  for (const [userId, kids] of children) {
-    const ids = [...kids.keys()].sort((a, b) =>
-      kids.get(a)!.localeCompare(kids.get(b)!, 'zh-Hant'),
-    );
+  const byName = (kids: Map<string, string>) =>
+    [...kids.keys()].sort((a, b) => kids.get(a)!.localeCompare(kids.get(b)!, 'zh-Hant'));
+  for (const userId of new Set([...onDay.keys(), ...offDay.keys()])) {
+    const on = onDay.get(userId) ?? new Map<string, string>();
+    const off = offDay.get(userId) ?? new Map<string, string>();
+    const kids = new Map([...on, ...off]);
+    const ids = byName(kids);
     const many = ids.length > 1;
+    const lead =
+      on.size > 0
+        ? `${byName(on)
+            .map((id) => on.get(id))
+            .join('、')} ${head}`
+        : `${byName(off)
+            .map((id) => off.get(id))
+            .join('、')} ${short}`;
     const money = ids
       .map((id) =>
         fixMoneyLines(
@@ -603,7 +649,7 @@ export async function writeFixNoticesInTx(
       userId,
       'parent',
       payload(
-        `${ids.map((id) => kids.get(id)).join('、')} ${head}${money}`,
+        `${lead}${money}`,
         ids.length === 1 ? `/parent/schedule?child=${ids[0]}` : '/parent/schedule',
       ),
     ]);
@@ -626,5 +672,5 @@ export async function writeFixNoticesInTx(
       ],
     );
   }
-  return children.size + students.size;
+  return new Set([...onDay.keys(), ...offDay.keys()]).size + students.size;
 }
