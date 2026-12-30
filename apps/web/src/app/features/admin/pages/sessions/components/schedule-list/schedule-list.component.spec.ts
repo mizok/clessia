@@ -144,7 +144,7 @@ describe('ScheduleListComponent —— 手機長按（#1174 G3）', () => {
       const { btn } = mount({ eventId: 'e1' }, true);
       expect(btn!.className).toContain('min-h-11');
       const row = btn!.closest('[data-session-card]')!;
-      for (const b of [btn!, row.querySelector('[data-session-menu]')!]) {
+      for (const b of [btn!, row.querySelector('button[aria-label$="的操作"]')!]) {
         expect(b.classList).toContain('hover-pad');
         expect(b.className).not.toMatch(/(^| )hover:bg-/);
       }
