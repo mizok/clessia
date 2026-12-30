@@ -251,10 +251,14 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     if (this.selectedTeacherIds().length > 0) count++;
     if (this.selectedClassIds().length > 0) count++;
     if (this.selectedStudentIds().length > 0) count++;
-    // 判準是「有沒有在濾」而不是「跟預設一不一樣」——見 shared/utils/session-status.ts（#640）
-    if (statusesAreFiltering(this.selectedStatuses())) count++;
     // 儀表板未點名帶來的條件（#3598）：不算進去就看不出有在篩
-    if (this.attendanceTakenFilter() !== undefined || this.endedOnlyFilter()) count++;
+    const pending = this.attendanceTakenFilter() !== undefined || this.endedOnlyFilter();
+    if (pending) count++;
+    // 判準是「有沒有在濾」而不是「跟預設一不一樣」——見 shared/utils/session-status.ts（#640）。
+    // 未點名的連結順帶排掉停課（停課本來就不用點名）：同一下帶來的，不多算一項
+    const statuses = this.selectedStatuses();
+    const fromPending = pending && statuses.join() === DEFAULT_STATUSES.join();
+    if (statusesAreFiltering(statuses) && !fromPending) count++;
     return count;
   });
 
