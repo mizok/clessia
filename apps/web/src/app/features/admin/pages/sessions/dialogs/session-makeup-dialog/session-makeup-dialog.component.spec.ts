@@ -41,6 +41,7 @@ describe('SessionMakeupDialogComponent', () => {
     notes: [],
     sessionsLeft: null,
     meal: null,
+    refundTwice: false,
     ...over,
   });
 
@@ -324,8 +325,48 @@ describe('SessionMakeupDialogComponent', () => {
       );
     });
 
+    // 指錯了上完才發現：換得過去，但錢可能多退，存檔前要講清楚（反方席 12-31）
+    it('上完才換補另一堂：可以換、不給解除；原本那堂回清單，多退的人點名提醒', () => {
+      const f = create({ session: linked }, now, '2026-09-21T12:00:00+08:00');
+      const el = f.nativeElement as HTMLElement;
+      expect(el.querySelector('p-select')!.classList).not.toContain('p-disabled');
+      expect(el.textContent).not.toContain('解除連結');
+      rosterSpy.mockReturnValue(
+        of({
+          data: [
+            kid('a', '甲', { notes: ['refunded'], refundTwice: true }),
+            kid('b', '乙', { notes: ['suspended_unbilled'], refundTwice: true }),
+            kid('c', '丙', { notes: ['refunded'] }),
+            kid('d', '丁', { notes: ['refunded'], refundTwice: true, checked: false }),
+          ],
+        }),
+      );
+      act(f).select('c1');
+      f.detectChanges();
+      const to = '9/4';
+      expect(lines(f)).toEqual(
+        expect.arrayContaining([
+          '換過去後，8/28 變回沒有補課，會回到停課清單。',
+          `甲 ${to} 已經退過錢。換過去後，8/28 會回到停課清單，那堂請選「不退」，不然會退兩堂。`,
+          `乙 ${to} 那堂沒收過錢。換過去後，8/28 會回到停課清單，那堂請選「不退」，不然等於兩堂都沒收。`,
+          '丙已經退過錢，來補課不會自動收回。',
+        ]),
+      );
+      expect(el.textContent).toContain('停權，那堂沒收費');
+      setSpy.mockReturnValue(of({ notified: true, financeNotified: false }));
+      button(f).click();
+      expect(setSpy).toHaveBeenCalledWith('s1', 'c1', ['a', 'b', 'c']);
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '財務沒有收到通知' }));
+    });
+
+    it('還沒選別堂：不寫換補的事，還沒上的照樣可以解除', () => {
+      const f = create({ session: linked }, now);
+      expect(lines(f).join()).not.toContain('換過去後');
+      expect((f.nativeElement as HTMLElement).textContent).toContain('解除連結');
+    });
+
     // 上完了還沒點名的，選單一樣給得到這個視窗
-    it('上完、還不是補課：照樣能第一次指定；已經是補課的不能換', () => {
+    it('上完、還不是補課：照樣能第一次指定', () => {
       const select = (f: { nativeElement: unknown }) =>
         (f.nativeElement as HTMLElement).querySelector('p-select')!;
       const after = '2026-09-21T12:00:00+08:00';
@@ -336,7 +377,6 @@ describe('SessionMakeupDialogComponent', () => {
       expect(lines(f).join()).not.toContain('不用來');
       button(f).click();
       expect(setSpy).toHaveBeenCalledWith('s1', 'c1', ['hua']);
-      expect(select(create({ session: linked }, now, after)).classList).toContain('p-disabled');
     });
 
     it('讀不到現在的名單：說明、不能存', () => {

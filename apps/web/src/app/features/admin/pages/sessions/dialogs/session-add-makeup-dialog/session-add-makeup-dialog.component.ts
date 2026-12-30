@@ -74,6 +74,7 @@ export class SessionAddMakeupDialogComponent {
       date: '',
       today: '',
       ended: false,
+      swap: null,
     }),
   );
   /** 時間填好了、名單還沒讀到或沒有人可以排。結束早於開始時不關，按了會說原因 */

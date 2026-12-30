@@ -1,7 +1,8 @@
 import { SESSION_ENDED_SQL } from './card-days';
-import { clearKeepsInTx, type KeepUndoAudit } from './cancelled-unmade';
+import { clearKeepsInTx, undecidedSessions, type KeepUndoAudit } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { CLASS_END_RUN_ID_SQL, SINGLY_ADDED_SQL } from './period-sessions';
+import { makeupLeaves } from './makeup-leave';
 import { hasOtherClassSql } from './meal-other-class-sql';
 import { recalcLeaveAttendance } from './session-move-attendance';
 import { OCCUPYING_SESSION_STATUSES } from './session-occupancy';
@@ -92,9 +93,26 @@ export async function lockForMakeupInTx(
   }
 }
 
-/** 為什麼預設不勾、或要標什麼。`class_end_unbilled` 照樣預設勾 */
+/** 為什麼預設不勾、或要標什麼。沒收過錢的兩種（`…_unbilled`）照樣預設勾 */
 export type MakeupNote =
-  'refunded' | 'not_enrolled_then' | 'no_sessions_left' | 'class_end_unbilled';
+  | 'refunded'
+  | 'not_enrolled_then'
+  | 'no_sessions_left'
+  | 'class_end_unbilled'
+  | 'suspended_unbilled';
+
+/** 停課那堂（`t`）這位學生（`st`）的錢：退過、班結束時沒收、開帳時因停權沒收 */
+const waivedSql = (source: string) => `exists (
+  select 1 from public.session_waivers w join public.enrollments e on e.id = w.enrollment_id
+   where w.session_id = t.id and e.student_id = st.id and w.amount > 0 and ${source})`;
+const REFUNDED_SQL = waivedSql("w.source <> 'class_end'");
+const CLASS_END_UNBILLED_SQL = waivedSql("w.source = 'class_end'");
+const SUSPENDED_UNBILLED_SQL = `exists (
+  select 1 from public.invoice_items ii
+    join public.invoices i on i.id = ii.invoice_id
+    join public.enrollments e on e.id = ii.enrollment_id
+   where i.org_id = t.org_id and i.voided_at is null and ii.type = 'tuition'
+     and e.class_id = t.class_id and e.student_id = st.id and t.id = any(ii.suspended_session_ids))`;
 
 export interface MakeupCandidate {
   readonly studentId: string;
@@ -124,7 +142,7 @@ const staysForMealSql = (sessionParam: string) =>
 /**
  * 每一堂停課可以勾誰來補（補課那堂在這班上的人）。順序同 `items`。
  * 停課那堂傳補課自己＝連結已經解除、只改名單：沒有對應的停課，不標退費以外的事。
- * `sessionId`＝拿已經加開的那堂來補：有出席的一定勾；已經上完的，其他人除了退過錢的都勾。
+ * `sessionId`＝拿已經加開的那堂來補：有出席的一定勾；已經上完的，有名單照名單、沒有名單除了退過錢的都勾。
  */
 export async function makeupCandidates(
   db: Queryable,
@@ -148,12 +166,11 @@ export async function makeupCandidates(
               t.id = $6::uuid or exists (select 1 from public.sessions s join public.enrollments e
                           on e.class_id = s.class_id and e.student_id = st.id
                        where s.id = t.id and ${ENROLLED_ON_SESSION_SQL}) as was_in,
-              exists (select 1 from public.session_waivers w join public.enrollments e on e.id = w.enrollment_id
-                       where w.session_id = t.id and e.student_id = st.id and w.amount > 0
-                         and w.source <> 'class_end') as refunded,
-              exists (select 1 from public.session_waivers w join public.enrollments e on e.id = w.enrollment_id
-                       where w.session_id = t.id and e.student_id = st.id and w.amount > 0
-                         and w.source = 'class_end') as class_end_unbilled,
+              ${REFUNDED_SQL} as refunded,
+              ${CLASS_END_UNBILLED_SQL} as class_end_unbilled,
+              ${SUSPENDED_UNBILLED_SQL} as suspended_unbilled,
+              (select st.id = any(d.attendee_ids) from public.sessions d
+                where d.id = $6::uuid and d.org_id = t.org_id) as listed,
               (select ar.status::text from public.sessions d
                  join public.attendance_records ar on ar.event_id = d.event_id
                 where d.id = $6::uuid and d.org_id = t.org_id and ar.student_id = st.id) as att,
@@ -192,6 +209,9 @@ export async function makeupCandidates(
       was_in: boolean;
       refunded: boolean;
       class_end_unbilled: boolean;
+      suspended_unbilled: boolean;
+      /** 在不在那堂現在的名單上；還沒有名單＝null */
+      listed: boolean | null;
       att: string | null;
       ended: boolean;
       meal: MakeupCandidate['meal'];
@@ -214,10 +234,17 @@ export async function makeupCandidates(
           studentId: p.student_id,
           enrollmentId: p.enrollment_id,
           name: p.name,
-          checked: p.att === 'present' || (p.ended ? !p.refunded : off.length === 0),
+          checked:
+            p.att === 'present' ||
+            // 上完才換補另一堂：名單照原本的，不然沒來的人會變成補到（#3471）
+            (p.ended ? (p.listed ?? !p.refunded) : off.length === 0),
           attended: p.att === 'present',
           onLeave: p.att === 'on_leave',
-          notes: p.class_end_unbilled ? [...off, 'class_end_unbilled'] : off,
+          notes: [
+            ...off,
+            ...(p.class_end_unbilled ? (['class_end_unbilled'] as const) : []),
+            ...(p.suspended_unbilled ? (['suspended_unbilled'] as const) : []),
+          ],
           sessionsLeft: left,
           meal: p.meal,
         };
@@ -366,7 +393,12 @@ export async function designateMakeupInTx(
   db: Queryable,
   input: DesignateMakeupInput,
 ): Promise<
-  CreatedMakeup & RosterSideEffects & { readonly date: string; readonly added: readonly string[] }
+  CreatedMakeup &
+    RosterSideEffects & {
+      readonly date: string;
+      readonly added: readonly string[];
+      readonly swap: MakeupSwap | null;
+    }
 > {
   const { orgId, sessionId, cancelledSessionId } = input;
   const fail = (code: MakeupErrorCode, message?: string) =>
@@ -381,7 +413,7 @@ export async function designateMakeupInTx(
   const { rows } = await db.query(
     `select s.id, s.class_id, s.status::text as status, s.session_date::text as date,
             to_char(s.start_time, 'HH24:MI') as start_time, to_char(s.end_time, 'HH24:MI') as end_time,
-            ${SINGLY_ADDED_SQL} as added, s.attendee_ids,
+            ${SINGLY_ADDED_SQL} as added, s.attendee_ids, s.makeup_for_session_id,
             r.id is not null and r.reopened_at is null as class_ended,
             exists (select 1 from public.sessions m where m.org_id = s.org_id and m.id <> $2::uuid
                      and m.makeup_for_session_id = s.id and m.status <> 'cancelled') as covered
@@ -399,6 +431,7 @@ export async function designateMakeupInTx(
     end_time: string;
     added: boolean;
     attendee_ids: string[] | null;
+    makeup_for_session_id: string | null;
     class_ended: boolean;
     covered: boolean;
   }>;
@@ -444,9 +477,9 @@ export async function designateMakeupInTx(
       where org_id = $1::uuid and id = $2::uuid`,
     [orgId, sessionId, cancelledSessionId, roster.attendeeIds],
   );
-  await db.query(
+  const { rows: change } = await db.query(
     `insert into public.schedule_changes (org_id, session_id, change_type, reason, created_by_name)
-     values ($1, $2, 'makeup', $3, $4)`,
+     values ($1, $2, 'makeup', $3, $4) returning id`,
     [orgId, sessionId, `補 ${target.date} 停課`, input.actorName],
   );
   const clearedKeeps = await clearKeepsInTx(db, {
@@ -463,6 +496,15 @@ export async function designateMakeupInTx(
     removed: roster.removed,
   });
   const removedEnrollments = await enrollmentsOf(db, orgId, session.class_id, roster.removed);
+  const from = session.makeup_for_session_id;
+  const swap =
+    from && from !== cancelledSessionId
+      ? {
+          changeId: (change[0] as { id: string }).id,
+          toDate: target.date,
+          ...(await swapEffects(db, { orgId, from, to: cancelledSessionId })),
+        }
+      : null;
   return {
     sessionId,
     classId: session.class_id,
@@ -470,8 +512,92 @@ export async function designateMakeupInTx(
     added: roster.added,
     clearedKeeps,
     removedEnrollments,
+    swap,
     ...effects,
   };
+}
+
+/** 換補另一堂之後，原本那堂會多退一次的人 */
+export interface RefundTwice {
+  readonly studentId: string;
+  readonly name: string;
+  /** 新補的那堂：退過錢；false＝班結束或停權，那時就沒收 */
+  readonly refunded: boolean;
+}
+
+export interface MakeupSwap {
+  /** 這次異動那一筆，通知去重用 */
+  readonly changeId: string;
+  readonly fromDate: string;
+  readonly toDate: string;
+  readonly refundTwice: readonly RefundTwice[];
+}
+
+/**
+ * 補課從 `from` 換成補 `to` 之後（連結已經換好才呼叫）：`to` 退過錢或沒收過錢、又算補到的人，
+ * `from` 會回停課清單，財務再退就退兩堂（#3471，反方席 12-31）。
+ * 誰回清單、誰算補到都問停課清單自己那兩支：勾了沒來的照收＝算補到，上課前先請假的不算。
+ */
+async function swapEffects(
+  db: Queryable,
+  p: { readonly orgId: string; readonly from: string; readonly to: string },
+): Promise<Pick<MakeupSwap, 'fromDate' | 'refundTwice'>> {
+  const back = await undecidedSessions(db, { orgId: p.orgId, sessionIds: [p.from] });
+  const left = await makeupLeaves(db, { orgId: p.orgId, cancelledSessionIds: [p.to] });
+  const { rows } = await db.query(
+    `select st.id as "studentId", st.name, ${REFUNDED_SQL} as refunded
+       from public.sessions t
+       join public.sessions m on m.org_id = t.org_id and m.makeup_for_session_id = t.id
+        and m.status <> 'cancelled'
+       join public.students st on st.id = any(m.attendee_ids)
+      where t.org_id = $1::uuid and t.id = $2::uuid and st.id = any($3::uuid[])
+        and (${REFUNDED_SQL} or ${CLASS_END_UNBILLED_SQL} or ${SUSPENDED_UNBILLED_SQL})
+      order by st.name, st.id`,
+    [p.orgId, p.to, back.map((b) => b.studentId)],
+  );
+  const { rows: from } = await db.query(
+    'select session_date::text as date from public.sessions where org_id = $1::uuid and id = $2::uuid',
+    [p.orgId, p.from],
+  );
+  return {
+    fromDate: (from[0] as { date: string }).date,
+    refundTwice: (rows as RefundTwice[]).filter((r) => !left.has(`${p.to}|${r.studentId}`)),
+  };
+}
+
+/** 存檔前先算：真的換一次再退回，跟存檔後的通知同一份條件。要在交易裡呼叫；沒有在補別堂＝空的 */
+export async function previewRefundTwice(
+  db: Queryable,
+  p: {
+    readonly orgId: string;
+    readonly sessionId: string;
+    readonly to: string;
+    /** 可以勾的人都放進去，由畫面照現在的勾挑 */
+    readonly studentIds: readonly string[];
+  },
+): Promise<ReadonlySet<string>> {
+  const { rows } = await db.query(
+    `select makeup_for_session_id as "from" from public.sessions
+      where org_id = $1::uuid and id = $2::uuid`,
+    [p.orgId, p.sessionId],
+  );
+  const from = (rows[0] as { from: string | null } | undefined)?.from;
+  if (!from || from === p.to) return new Set();
+  await db.query('savepoint swap_preview', []);
+  try {
+    await db.query(
+      `update public.sessions set makeup_for_session_id = $3, attendee_ids = $4::uuid[]
+        where org_id = $1::uuid and id = $2::uuid
+          -- 剛被別堂補走的不換（唯一鍵），存檔時會回 409
+          and not exists (select 1 from public.sessions m where m.makeup_for_session_id = $3::uuid
+                           and m.status <> 'cancelled' and m.id <> $2::uuid)`,
+      [p.orgId, p.sessionId, p.to, p.studentIds],
+    );
+    const { refundTwice } = await swapEffects(db, { orgId: p.orgId, from, to: p.to });
+    return new Set(refundTwice.map((r) => r.studentId));
+  } finally {
+    await db.query('rollback to savepoint swap_preview', []);
+  }
 }
 
 export interface RosterSideEffects {

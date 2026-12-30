@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { inChunks } from './in-chunks';
+import type { MakeupSwap } from './makeup-session';
 import { adminsForCampuses, notify } from './notify';
 
 /**
@@ -165,6 +166,47 @@ export async function findWaivedAttended(
         })),
       );
   });
+}
+
+/**
+ * 補課換補另一堂，新補的那堂已經退過（或沒收過）錢：原本那堂會回停課清單，財務再退就多退一堂（#3471）。
+ * 沿用同一種通知，收件人一樣是有 `manage_finance` 的人。發不出去回 false。
+ */
+export async function noticeRefundTwice(
+  supabase: SupabaseClient,
+  p: {
+    readonly orgId: string;
+    readonly campusId: string;
+    readonly className: string;
+    readonly swap: MakeupSwap;
+  },
+): Promise<boolean> {
+  const { swap } = p;
+  if (swap.refundTwice.length === 0) return true;
+  try {
+    const admins = await adminsForCampuses(supabase, p.orgId, [p.campusId], {
+      permission: 'manage_finance',
+    });
+    await notify(
+      supabase,
+      swap.refundTwice.flatMap((r) =>
+        admins.map((userId) => ({
+          orgId: p.orgId,
+          userId,
+          role: 'admin' as const,
+          kind: 'waived_session_attended' as const,
+          dedupeKey: `makeup_swap:${swap.changeId}:${r.studentId}`,
+          title: `${monthDay(swap.fromDate)} 停課請選「不退」`,
+          body: `${r.name} · ${p.className} · ${monthDay(swap.toDate)} ${r.refunded ? '已經退過錢' : '那堂沒收過錢'}。補課換過去後，${monthDay(swap.fromDate)} 會回到停課清單，那堂請選「不退」，不然${r.refunded ? '會退兩堂' : '等於兩堂都沒收'}`,
+          url: '/admin/cancelled-unmade',
+        })),
+      ),
+    );
+    return true;
+  } catch (err) {
+    console.error('[makeup-swap] 通知失敗（名單已存）:', err instanceof Error ? err.message : err);
+    return false;
+  }
 }
 
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;

@@ -32,7 +32,7 @@ import { planBatchUpdateTime } from '../domain/session-assignment/batch-update-t
 import { toWeekdayFromString } from '../domain/session-assignment/time-utils';
 import { inChunks } from '../lib/in-chunks';
 import { writeSessionBatch } from '../lib/session-batch-write';
-import { noticeWaivedAttended } from '../lib/waived-attended';
+import { noticeRefundTwice, noticeWaivedAttended } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
   clearedAttendanceDetails,
@@ -47,6 +47,7 @@ import {
   createMakeupSessionInTx,
   designateMakeupInTx,
   makeupCandidates,
+  previewRefundTwice,
   replaceAttendeesInTx,
   type MakeupCandidate,
   type ReplacedRoster,
@@ -208,12 +209,20 @@ const MakeupAttendeeSchema = z
     /** 那堂請假了 */
     onLeave: z.boolean(),
     notes: z.array(
-      z.enum(['refunded', 'not_enrolled_then', 'no_sessions_left', 'class_end_unbilled']),
+      z.enum([
+        'refunded',
+        'not_enrolled_then',
+        'no_sessions_left',
+        'class_end_unbilled',
+        'suspended_unbilled',
+      ]),
     ),
     /** 堂數制還剩幾堂；不是堂數制＝null */
     sessionsLeft: z.number().int().nullable(),
     /** 不勾他時那天的餐：會取消／今天的照收／已開進帳單；沒有餐、那天還有別的課＝null */
     meal: z.enum(['cancel', 'today', 'billed']).nullable(),
+    /** 換補這堂之後，原本補的那堂回停課清單會多退一次 */
+    refundTwice: z.boolean(),
   })
   .openapi('MakeupAttendee');
 
@@ -2232,6 +2241,8 @@ const setSessionMakeupRoute = createRoute({
             ok: z.boolean(),
             /** 沒勾到的人有沒有收到「不用來」；false＝名單存了、通知沒發出去。解除連結不發，沒有這欄 */
             notified: z.boolean().optional(),
+            /** 換補另一堂、有人會多退一次：財務有沒有收到通知 */
+            financeNotified: z.boolean().optional(),
           }),
         },
       },
@@ -2294,7 +2305,9 @@ app.openapi(setSessionMakeupRoute, async (c) => {
 
   const { data: session } = await supabase
     .from('sessions')
-    .select('id, class_id, status, session_date, makeup_for_session_id, classes!inner(campus_id)')
+    .select(
+      'id, class_id, status, session_date, makeup_for_session_id, classes!inner(campus_id, name)',
+    )
     .eq('id', id)
     .eq('org_id', orgId)
     .maybeSingle();
@@ -2376,7 +2389,16 @@ app.openapi(setSessionMakeupRoute, async (c) => {
   // 加開時全班都收過通知，沒勾到的要告訴他不用來
   const notified = await noticeRoster(c, { ...made, addedEnrollments: [] });
 
-  return c.json({ ok: true, notified }, 200);
+  const financeNotified = made.swap
+    ? await noticeRefundTwice(supabase, {
+        orgId,
+        campusId: sessionCampusId(session as Record<string, unknown>)!,
+        className: (session as unknown as { classes: { name: string } }).classes.name,
+        swap: made.swap,
+      })
+    : true;
+
+  return c.json({ ok: true, notified, financeNotified }, 200);
 });
 
 // ============================================================
@@ -2479,6 +2501,7 @@ app.openapi(listMakeupCandidatesRoute, async (c) => {
 const toMakeupAttendee = ({ enrollmentId: _, notes, ...rest }: MakeupCandidate) => ({
   ...rest,
   notes: [...notes],
+  refundTwice: false,
 });
 
 const makeupAttendeesRoute = createRoute({
@@ -2566,9 +2589,23 @@ app.openapi(makeupAttendeesRoute, async (c) => {
       orgId,
       items: [{ cancelledSessionId: id, ...slot }],
     });
+    const { sessionId } = slot;
+    const twice = sessionId
+      ? await withTx(pool, (db) =>
+          previewRefundTwice(db, {
+            orgId,
+            sessionId,
+            to: id,
+            studentIds: people!.map((p) => p.studentId),
+          }),
+        )
+      : new Set<string>();
     return c.json(
       {
-        data: people!.map(toMakeupAttendee),
+        data: people!.map((p) => ({
+          ...toMakeupAttendee(p),
+          refundTwice: twice.has(p.studentId),
+        })),
       },
       200,
     );

@@ -1609,6 +1609,73 @@ run('#3471 補課名單：各呼叫端', () => {
     });
   });
 
+  it('上完才換補另一堂：退過錢的那位，名單先標、存檔後通知財務一則', async () => {
+    const add = (n: number, status: string) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '05:00', '05:30', $4, 'unassigned')`,
+        [ctx.orgId, classId, addDaysToDateString(today, n), status],
+      );
+    const [wrong, right, id] = [
+      await add(-12, 'cancelled'),
+      await add(-13, 'cancelled'),
+      await add(-3, 'scheduled'),
+    ];
+    await q(
+      "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+      [ctx.orgId, id],
+    );
+    const patch = (target: string) =>
+      call(
+        'admin',
+        `/api/sessions/${id}/makeup`,
+        { makeupForSessionId: target, attendeeIds: [hua] },
+        'PATCH',
+      );
+    const sent = () =>
+      q<{ role: string; title: string; body: string; url: string }>(
+        `select role::text as role, payload->>'title' as title, payload->>'body' as body,
+                payload->>'url' as url
+           from notifications where org_id = $1 and dedupe_key like 'makeup_swap:%'`,
+        [ctx.orgId],
+      );
+    expect(await patch(wrong)).toMatchObject({ status: 200, body: { financeNotified: true } });
+    expect(await sent()).toEqual([]);
+    await q(
+      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, decided_at)
+       select $1, e.id, $2, 'class_cancel', 375, now() from enrollments e
+        where e.class_id = $3 and e.student_id = $4 limit 1`,
+      [ctx.orgId, right, classId, hua],
+    );
+    const people = (await read('admin', `/api/sessions/${right}/makeup-attendees?sessionId=${id}`))[
+      'data'
+    ] as Array<{ studentId: string; checked: boolean; refundTwice: boolean }>;
+    expect(people.filter((p) => p.checked).map((p) => p.studentId)).toEqual([hua]);
+    expect(people.filter((p) => p.refundTwice).map((p) => p.studentId)).toEqual([hua]);
+    // 只是看，沒有真的換
+    expect(
+      await q('select makeup_for_session_id as m, attendee_ids as a from sessions where id = $1', [
+        id,
+      ]),
+    ).toEqual([{ m: wrong, a: [hua] }]);
+
+    expect(await patch(right)).toMatchObject({ status: 200, body: { financeNotified: true } });
+    const label = (n: number) => {
+      const [, m, d] = addDaysToDateString(today, n).split('-').map(Number);
+      return `${m}/${d}`;
+    };
+    const notes = await sent();
+    expect(notes.length).toBeGreaterThan(0);
+    for (const n of notes) {
+      expect(n).toEqual({
+        role: 'admin',
+        title: `${label(-12)} 停課請選「不退」`,
+        body: `小華 · 補課班 · ${label(-13)} 已經退過錢。補課換過去後，${label(-12)} 會回到停課清單，那堂請選「不退」，不然會退兩堂`,
+        url: '/admin/cancelled-unmade',
+      });
+    }
+  });
+
   it('改名單：加進來的收補課（不能來要說）、拿掉的收不用來；老師與管理員沒有；空的 400', async () => {
     const date = addDaysToDateString(today, 6);
     const target = await one(

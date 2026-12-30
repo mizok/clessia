@@ -112,6 +112,8 @@ export interface RosterChange {
   readonly today: string;
   /** 已經上完 */
   readonly ended: boolean;
+  /** 換補另一堂：原本補哪天、換成補哪天 */
+  readonly swap: { readonly from: string; readonly to: string } | null;
 }
 
 const who = (people: readonly MakeupAttendee[], all: boolean) => {
@@ -132,6 +134,20 @@ export function rosterEffects(c: RosterChange): string[] {
     if (people.length > 0) lines.push(`${who(people, all)}${text}`);
   };
 
+  const twice = c.swap ? on.filter((p) => p.refundTwice) : [];
+  if (c.swap) {
+    const from = shortDate(c.swap.from);
+    const to = shortDate(c.swap.to);
+    lines.push(`換過去後，${from} 變回沒有補課，會回到停課清單。`);
+    const keep = `換過去後，${from} 會回到停課清單，那堂請選「不退」，不然`;
+    const refunded = (p: MakeupAttendee) => p.notes.includes('refunded');
+    say(twice.filter(refunded), ` ${to} 已經退過錢。${keep}會退兩堂。`, true);
+    say(
+      twice.filter((p) => !refunded(p)),
+      ` ${to} 那堂沒收過錢。${keep}等於兩堂都沒收。`,
+      true,
+    );
+  }
   if (c.kind === 'edit') {
     const added = on.filter((p) => !wasOn(p));
     say(added, '的家長會收到補課通知。');
@@ -163,7 +179,7 @@ export function rosterEffects(c: RosterChange): string[] {
     );
   }
   say(
-    on.filter((p) => p.notes.includes('refunded')),
+    on.filter((p) => p.notes.includes('refunded') && !twice.includes(p)),
     '已經退過錢，來補課不會自動收回。',
   );
   return lines;

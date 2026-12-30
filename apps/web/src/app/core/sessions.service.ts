@@ -128,10 +128,16 @@ export interface MakeupAttendee {
   sessionsLeft: number | null;
   /** 不勾他時那天的餐：會取消／今天的照收／已開進帳單；沒有餐、那天還有別的課＝null */
   meal: 'cancel' | 'today' | 'billed' | null;
+  /** 換補這堂之後，原本補的那堂回停課清單，財務再退就多退一堂 */
+  refundTwice: boolean;
 }
 
 export type MakeupNote =
-  'refunded' | 'not_enrolled_then' | 'no_sessions_left' | 'class_end_unbilled';
+  | 'refunded'
+  | 'not_enrolled_then'
+  | 'no_sessions_left'
+  | 'class_end_unbilled'
+  | 'suspended_unbilled';
 
 /** 拿已經加開的那堂來補，或新加一堂的時間 */
 export type MakeupAttendeesQuery =

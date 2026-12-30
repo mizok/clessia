@@ -82,8 +82,13 @@ export class SessionMakeupDialogComponent implements OnInit {
     () => !!this.current() && this.selectedId() === (this.existingLink()?.id ?? null),
   );
   protected readonly ended = signal(false);
-  /** 補課上完了：只能改名單，不能換補哪一堂、不能解除。上完才第一次指定的照樣可以 */
-  protected readonly locked = computed(() => this.ended() && !!this.existingLink());
+
+  /** 換補另一堂的兩個日期；第一次指定、只改名單＝null */
+  private readonly swap = computed(() => {
+    const from = this.existingLink()?.sessionDate;
+    const to = this.candidates().find((c) => c.id === this.selectedId())?.sessionDate;
+    return from && to ? { from, to } : null;
+  });
 
   protected readonly effects = computed(() => {
     const lines = rosterEffects({
@@ -94,6 +99,7 @@ export class SessionMakeupDialogComponent implements OnInit {
       date: this.session()?.sessionDate ?? '',
       today: this.clock.todayTaipei(),
       ended: this.ended(),
+      swap: this.swap(),
     });
     return this.editing() && !this.changed() ? [...lines, '名單還沒有改。'] : lines;
   });
@@ -214,6 +220,14 @@ export class SessionMakeupDialogComponent implements OnInit {
             severity: 'warn',
             summary: '通知沒有發出去',
             detail: '名單已經存好了，請自己告訴有變動的學生。',
+            life: 6000,
+          });
+        }
+        if ((res as { financeNotified?: boolean } | null)?.financeNotified === false) {
+          this.messageService.add({
+            severity: 'warn',
+            summary: '財務沒有收到通知',
+            detail: '補課已經換好了，請自己告訴財務：原本那堂停課要選「不退」。',
             life: 6000,
           });
         }

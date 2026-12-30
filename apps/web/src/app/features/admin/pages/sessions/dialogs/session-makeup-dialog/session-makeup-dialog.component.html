@@ -14,7 +14,7 @@
         styleClass="w-full"
         appendTo="body"
         [loading]="loading()"
-        [disabled]="locked() || !ready()"
+        [disabled]="!ready()"
       />
 
       @if (loadFailed()) {
@@ -33,7 +33,8 @@
   </div>
 
   <ng-container dialogFoot>
-    @if (existingLink() && !locked()) {
+    @if (existingLink() && !ended()) {
+      <!-- 上完的不給解除：名單上來過的人也會回停課清單，指錯了用「換」就能修（#3471） -->
       <!-- 破壞性動作放最左、跟取消／確認分開 -->
       <button
         type="button"

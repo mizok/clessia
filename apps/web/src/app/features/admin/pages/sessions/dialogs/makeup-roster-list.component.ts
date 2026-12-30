@@ -9,6 +9,7 @@ const NOTE: Record<MakeupNote, string> = {
   not_enrolled_then: '停課那天還不在這班',
   no_sessions_left: '堂數用完',
   class_end_unbilled: '班結束時那堂沒收費',
+  suspended_unbilled: '停權，那堂沒收費',
 };
 
 /** 勾誰要來補課；下面寫存檔後會發生什麼（#3471） */

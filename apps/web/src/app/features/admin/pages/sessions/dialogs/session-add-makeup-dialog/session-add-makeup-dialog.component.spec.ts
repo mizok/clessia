@@ -33,6 +33,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
     notes: [],
     sessionsLeft: null,
     meal: null,
+    refundTwice: false,
   });
 
   function setup(over: { create?: unknown; roster?: unknown } = {}) {
