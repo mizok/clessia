@@ -16,6 +16,8 @@
  * `order` 可疊多鍵（先下的優先），`subjects(sort_order)`（對 to-one embed 排序）當成巢狀欄位取值。
  */
 
+import { cardPeriodsOf } from './card-periods';
+
 type Row = Record<string, unknown>;
 type Filter = (row: Row) => boolean;
 
@@ -79,9 +81,17 @@ export interface MultiOrgDb {
   rows(table: string): readonly Row[];
 }
 
+/** DB 自己會補的預設值（跟 migration 一致）：沒寫這欄的種子與新增列照補 */
+const DB_DEFAULTS: Record<string, Row> = {
+  campuses: { card_periods: cardPeriodsOf('daily_checkin') },
+};
+
 export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrgDb {
   const tables = new Map<string, Row[]>(
-    Object.entries(seed).map(([name, rows]) => [name, rows.map((row) => ({ ...row }))]),
+    Object.entries(seed).map(([name, rows]) => [
+      name,
+      rows.map((row) => ({ ...DB_DEFAULTS[name], ...row })),
+    ]),
   );
   const tableOf = (name: string) => {
     if (!tables.has(name)) tables.set(name, []);
@@ -132,6 +142,7 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
 
       if (op === 'insert') {
         const inserted = (Array.isArray(payload) ? payload : [payload as Row]).map((row) => ({
+          ...DB_DEFAULTS[table],
           id: crypto.randomUUID(),
           ...row,
         }));

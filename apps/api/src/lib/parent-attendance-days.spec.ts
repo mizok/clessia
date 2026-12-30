@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { modesWithDaily } from '../test-utils/card-periods';
 
 import {
   buildAttendanceDays,
@@ -69,7 +70,7 @@ const base = {
   trialSessionIds: new Set<string>(),
   records: [] as DaysRecord[],
   leaves: [],
-  dailyCampusIds: new Set<string>(),
+  modes: modesWithDaily(),
   now: { date: '2026-10-22', time: '20:00' },
 };
 
@@ -88,7 +89,7 @@ describe('哪些堂列、停著的怎麼寫（裁定 1；R47，#3402）', () => 
     buildAttendanceDays({
       ...base,
       dateTo: '2026-10-31',
-      dailyCampusIds: new Set([CAMPUS_A]),
+      modes: modesWithDaily(CAMPUS_A),
       enrollments: [e],
       sessions: dates.map((d) => session(d, d)),
     }).map((r) => [r.id.slice(-2), r.derived]);
@@ -115,7 +116,7 @@ describe('哪些堂列、停著的怎麼寫（裁定 1；R47，#3402）', () => 
   it('停著的不算本月缺席；行政補登有來的照紀錄', () => {
     const rows = buildAttendanceDays({
       ...base,
-      dailyCampusIds: new Set([CAMPUS_A]),
+      modes: modesWithDaily(CAMPUS_A),
       enrollments: [SUSPENDED],
       sessions: [session('s1', '2026-10-19'), session('s2', '2026-10-20')],
       records: [record('r1', 'ev-s2', '2026-10-20')],
@@ -164,7 +165,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
       ...base,
       sessions: [session('s1', '2026-10-20')],
       trialSessionIds: new Set(['s1']),
-      dailyCampusIds: new Set([session('s1', '2026-10-20').campusId!]),
+      modes: modesWithDaily(session('s1', '2026-10-20').campusId!),
     };
     const leaves = [
       {
@@ -189,7 +190,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     const perSession = buildAttendanceDays({
       ...input,
       enrollments: [],
-      dailyCampusIds: new Set<string>(),
+      modes: modesWithDaily(),
     });
     expect(perSession).toMatchObject([{ trial: true, derived: null }]);
     expect(buildAttendanceDays(input)).toMatchObject([{ trial: false, derived: 'no_checkin' }]);
@@ -208,7 +209,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     const rows = buildAttendanceDays({
       ...base,
       sessions: [session('s1', '2026-10-20', { status: 'cancelled', eventId: null })],
-      dailyCampusIds: new Set([CAMPUS_A]),
+      modes: modesWithDaily(CAMPUS_A),
     });
     expect(rows[0]).toMatchObject({ sessionStatus: 'cancelled', status: null, derived: null });
   });
@@ -269,7 +270,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
       buildAttendanceDays({
         ...base,
         sessions: [session('s1', '2026-10-20')],
-        dailyCampusIds: new Set([campusId]),
+        modes: modesWithDaily(campusId),
       })[0]!.derived;
     expect(derivedAt(CAMPUS_A)).toBe('no_checkin');
     expect(derivedAt(CAMPUS_B)).toBeNull();
@@ -302,7 +303,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
       ...base,
       sessions: [session('s1', '2026-10-20')],
       records: [record('r1', 'ev-s1', '2026-10-20', { status: 'absent' })],
-      dailyCampusIds: new Set([CAMPUS_A]),
+      modes: modesWithDaily(CAMPUS_A),
     });
     expect(rows[0]).toMatchObject({ status: 'absent', derived: null });
   });

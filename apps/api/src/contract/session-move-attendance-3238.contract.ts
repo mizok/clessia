@@ -164,7 +164,7 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
       ctx.orgId,
     ]);
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     const course = await one(
