@@ -8,7 +8,13 @@ vi.mock('../lib/taipei-date', async (importOriginal) => ({
 
 // 記收款走交易（#1778，`lib/record-payment.ts`，對真 DB 的驗證在 contract/）；這裡只驗範圍外擋在交易之前
 const rp = vi.hoisted(() => ({
-  record: vi.fn(async () => ({ status: 'done', paymentId: 'p-1', activated: [], completed: [] })),
+  record: vi.fn(async () => ({
+    status: 'done',
+    ticked: [],
+    paymentId: 'p-1',
+    activated: [],
+    completed: [],
+  })),
 }));
 vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ pool: {} }) }));
 vi.mock('../lib/record-payment', () => ({ recordPayment: rp.record }));

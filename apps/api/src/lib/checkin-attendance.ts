@@ -64,7 +64,7 @@ interface CheckinAttendanceInput {
 const CARD_COLUMNS = 'campus_id, checked_in_by, checked_in_at, unticked_session_ids';
 
 /** `CARD_COLUMNS` 的一列 → `date` 那天的卡本身那幾欄 */
-const fromCardRow = (card: Record<string, any>, date: string) => ({
+export const fromCardRow = (card: Record<string, any>, date: string) => ({
   campusId: (card['campus_id'] as string | null) ?? null,
   recordedBy: (card['checked_in_by'] as string | null) ?? null,
   // 過去日期的補登，卡上記的是按補登那一刻，不是到班時刻，不能拿來比下課時間（同打卡那支的 `'all'`）
@@ -116,7 +116,7 @@ function cameToSession(
  * - **只補沒有的，不動已經存在的**：掃碼是機器讀到一張卡，不該推翻老師的判斷。
  *   取消打卡只刪 `present`，這裡寫的 `on_leave` 跟著假單走
  */
-function checkinAttendanceRows(input: CheckinAttendanceInput): CheckinAttendanceRow[] {
+export function checkinAttendanceRows(input: CheckinAttendanceInput): CheckinAttendanceRow[] {
   const daily = input.events.filter((e) => isDailyEvent(input.modes, input.date, e));
   const eventById = new Map(daily.map((event) => [event.id, event]));
 
