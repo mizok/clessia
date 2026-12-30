@@ -10,7 +10,16 @@ import {
   type ClassEndTarget,
 } from '@core/classes.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { day, days, money, sum, toldParents, willTellParents } from './class-end-format';
+import {
+  day,
+  days,
+  hasMeals,
+  money,
+  notTold,
+  sum,
+  toldParents,
+  willTellParents,
+} from './class-end-format';
 import { ClassEndManyComponent, ClassEndMealPicksComponent } from './class-end-parts.component';
 
 /**
@@ -128,6 +137,10 @@ export class ClassEndDialogComponent {
   protected readonly money = money;
   protected readonly sum = sum;
 
+  /** 停用班級（一班或好幾班），不是改結束日 */
+  protected readonly deactivating =
+    this.data.mode === 'end-many' || (this.data.mode === 'end' && this.data.via === 'deactivate');
+
   /** end：送出中、失敗原因（留在視窗裡，不關） */
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -164,7 +177,10 @@ export class ClassEndDialogComponent {
     if (d.mode === 'end') {
       const from = d.fromDate ? `結束日從 ${day(d.fromDate, true)}改成 ${day(d.toDate)}` : '';
       // 有課取消、或還有沒排的課不上了，才發家長通知（計畫席 12-26 裁 C①、#3404）
-      const tail = `確認後一次處理下面幾件事${this.tellsParents ? '，並通知這班的家長' : ''}。`;
+      const quiet = this.tellsParents ? '' : notTold(d.ending.length, hasMeals(d));
+      const tail = `確認後一次處理下面幾件事${this.tellsParents ? '，並通知這班的家長' : ''}。${
+        quiet && `${quiet}。`
+      }`;
       if (d.via === 'deactivate') {
         // 班早就結束了：結束日不動（只往前不往後）
         return d.fromDate === d.toDate
