@@ -127,7 +127,8 @@ export const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w
 /**
  * 還沒決定的（一堂一人一列，照停掉那堂的日期由舊到新；同一天照班名由呼叫端排，5.9）。
  * `sessionIds` 給了就只看那幾堂；`campusIds` 是分校範圍（null＝全部）。
- * 停課的：這堂這人沒有任何不收列。收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，
+ * 停課的：這堂這人沒有任何不收列，或只剩收班留下、復課時清掉決定的那列（`OPEN_CLASS_END_ROW`，#3469）。
+ * 收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，
  * 而且帳單在收班以前就開好（收班後才開的帳本來就沒收這堂）。
  */
 export async function undecidedSessions(db: Queryable, input: ScanInput): Promise<Undecided[]> {
@@ -135,7 +136,7 @@ export async function undecidedSessions(db: Queryable, input: ScanInput): Promis
   return rows
     .filter((r) =>
       r.source === 'cancel'
-        ? !r.waiver || leftAfterKeep(r)
+        ? !r.waiver || r.waiver.open || leftAfterKeep(r)
         : (!r.waiver || r.waiver.open) && r.invoiceIssuedBeforeClassEnd,
     )
     .map(({ waiver: _w, invoiceIssuedBeforeClassEnd: _i, ...r }) => r);
