@@ -44,7 +44,7 @@ main 上 verify 綠，才會接著跑 migrate 和 deploy（見 [部署](deployin
 
 ## 怎麼判斷這次 push 能不能跳過 a11y
 
-判斷寫在 `tools/ci/quick-lane.sh`，結果印在 verify 的 `a11y-lane` job。原則是**判斷不出來就照跑**。
+判斷寫在 `tools/ci/quick-lane.sh`，結果印在 verify 的 `a11y-lane` job。原則是**判斷不出來就照跑**：腳本裡任何一個指令非預期失敗（抓不到 main、`git diff`／`git rev-list`／`merge-base` 失敗、API 失敗）都算照跑，不能當成沒命中，也不能拿可能過期的值（例如 fetch 失敗後留下的 `FETCH_HEAD`）往下算。
 
 | 這次 push 在哪      | 跳過 a11y 的條件                                                                                                  |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -56,7 +56,13 @@ main 上 verify 綠，才會接著跑 migrate 和 deploy（見 [部署](deployin
 
 - `apps/api/`、`supabase/`、`packages/`、`.github/`、`tools/`；
 - `apps/web/src/app/core/`（guard、interceptor、auth）；
+- `apps/web/src/app/shared/`（共用元件、directive、pipe）；
+- 管全站的設定與入口：`apps/web/src/app/app.config.ts`、`apps/web/src/main.ts`、`apps/web/src/index.html`；
+- 根目錄的 `package.json`、`package-lock.json`（升 PrimeNG 這類依賴會整片改畫面）；
+- `apps/web/src/styles.css`（全域色票與 token）；
 - 任何 `*.routes.ts`。
+
+**改顏色的界線**（計畫席 2026-12-30 裁）：全域色票與 token 一動全站都變，而對比正是 a11y 在抓的，所以 `styles.css` 不走快速通道。單一元件裡改顏色仍可走，對比退步靠每天的排程補網（隔天會開 issue）。
 
 **在 main 上會照跑的情況**：
 
