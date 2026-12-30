@@ -68,15 +68,18 @@ export interface TeacherExamRow {
   readonly pct: number;
 }
 
+/** 跟登分頁同一個判準：沒有一班能改＝只能看（#3545） */
+const canEditExam = (exam: AcademyExamListItem): boolean =>
+  exam.classes.some((c) => c.myAccess === 'edit');
+
 export function toTeacherExamRow(
   exam: AcademyExamListItem,
   mine: ReadonlySet<string>,
 ): TeacherExamRow {
   const own = exam.classes.filter((c) => mine.has(c.id));
   const shown = own.length > 0 ? own : exam.classes;
-  // 跟登分頁同一個判準：沒有一班能改＝只能看（#3545）。考試已完成的照寫「已完成」
-  const canEdit = exam.classes.some((c) => c.myAccess === 'edit');
-  const status = exam.status !== 'active' ? '已完成' : canEdit ? '進行中' : '只能看';
+  // 考試已完成的照寫「已完成」
+  const status = exam.status !== 'active' ? '已完成' : canEditExam(exam) ? '進行中' : '只能看';
   return {
     id: exam.id,
     name: exam.name,
@@ -227,7 +230,8 @@ export class GradesPage implements TabLifecycle {
       .list({ todo: true, pageSize: PENDING_SIZE })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (res) => this.pending.set(res.data),
+        // 只能看的登不了、永遠清不掉，不算待處理（#3545）；「全部」照列
+        next: (res) => this.pending.set(res.data.filter(canEditExam)),
         error: () => {
           if (!quiet) this.pending.set(null);
         },
