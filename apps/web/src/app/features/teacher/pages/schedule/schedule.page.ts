@@ -577,6 +577,8 @@ export class SchedulePage implements OnInit, TabLifecycle {
           const out = new Map<string, ExamTodo[]>();
           for (const exam of res.data) {
             for (const cls of exam.classes) {
+              // 這班的成績他只能看：點過去也登不了，不提醒（#3545）
+              if (cls.myAccess !== 'edit') continue;
               const key = `${cls.id}|${exam.examDate}`;
               out.set(key, [...(out.get(key) ?? []), { id: exam.id, name: exam.name }]);
             }

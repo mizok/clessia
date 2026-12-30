@@ -264,11 +264,33 @@ run('#3471 ② 排補課的共用寫入', () => {
           amount: 0,
           keep_reason: '不補不退',
           decided_at: new Date(),
+          // 沒有 decided_by 的列：稽核沿用建立的人（#3624）
+          created_by: w.user,
         });
       }
       const made = await w.create();
       expect(made.clearedKeeps).toEqual([
         { enrollmentId: w.enrollment.hua, sessionId: w.cancelled },
+      ]);
+      // 稽核在同一筆交易、只有一筆（#3624：不再在 commit 後另記）：系統句＋哪一堂補課＋原本的不退原因
+      expect(
+        await w.q(
+          `select resource_id, user_name, details - 'decidedAt' as details from audit_logs
+            where org_id = $1 and action = 'cancelled_unmade_keep_undo'`,
+          [w.org],
+        ),
+      ).toEqual([
+        {
+          resource_id: w.enrollment.hua,
+          user_name: '行政',
+          details: {
+            sessionIds: [w.cancelled],
+            note: '排到補課',
+            keepReason: '不補不退',
+            decidedBy: w.user,
+            makeupSessionId: made.sessionId,
+          },
+        },
       ]);
       const left = await w.q<{ enrollment_id: string }>(
         'select enrollment_id from session_waivers where org_id = $1',
@@ -529,7 +551,13 @@ run('#3471 ② 排補課的共用寫入', () => {
       return { id, mark, records };
     };
     const replace = (w: World, sessionId: string, attendeeIds: string[]) =>
-      replaceAttendeesInTx(w.db, { orgId: w.org, sessionId, attendeeIds, userId: w.user });
+      replaceAttendeesInTx(w.db, {
+        orgId: w.org,
+        sessionId,
+        attendeeIds,
+        userId: w.user,
+        actorName: '行政',
+      });
     const leave = (w: World, student: string, date: string) =>
       w.insert('leave_requests', {
         org_id: w.org,
@@ -897,6 +925,7 @@ run('#3471 ② 排補課的共用寫入', () => {
       saveDecisionsInTx(w.db, {
         orgId: w.org,
         userId: w.user,
+        userName: '行政',
         reason: '家長同意照收',
         today,
         choice: 'keep',
@@ -942,6 +971,23 @@ run('#3471 ② 排補課的共用寫入', () => {
             w.cancelled,
           ]),
         ).toEqual([{ e: w.enrollment.hua }]);
+        // 舊的那列拿掉也留稽核（#3624）：系統句、原本的原因
+        expect(
+          await w.q<{ details: Record<string, unknown> }>(
+            `select details from audit_logs
+              where org_id = $1 and action = 'cancelled_unmade_keep_undo'`,
+            [w.org],
+          ),
+        ).toEqual([
+          {
+            details: expect.objectContaining({
+              sessionIds: [w.cancelled],
+              note: '補課請假，重新決定',
+              keepReason: '家長同意照收',
+              decidedBy: w.user,
+            }),
+          },
+        ]);
         expect(await asked(w)).toEqual([]);
 
         await leaveOf(w, ming, MAKEUP, at(-HOUR));

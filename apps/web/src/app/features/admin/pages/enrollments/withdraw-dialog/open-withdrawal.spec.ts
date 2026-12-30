@@ -1,4 +1,5 @@
 import { firstValueFrom, of } from 'rxjs';
+import { vi } from 'vitest';
 
 import { openWithdrawal } from './open-withdrawal';
 import type { WithdrawResult } from './withdraw-dialog.component';
@@ -15,6 +16,17 @@ describe('openWithdrawal：存成之後的提示', () => {
     );
     return `${summary}：${detail}`;
   };
+
+  it('先填好的原因帶進視窗（#3488）', () => {
+    const open = vi.fn(() => ({ onClose: of(undefined) }));
+    openWithdrawal({ dialogs: { open } as never, container: null, reason: '他不報了' }, {
+      id: 'e1',
+    } as never);
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ data: { enrollment: { id: 'e1' }, reason: '他不報了' } }),
+    );
+  });
 
   it('退班寫還要收、可以退；預定寫上到哪天；少開的學費提醒補收（#3405）', async () => {
     expect(await said({ kind: 'withdrawn', due: 1500, refund: 0 })).toBe(
