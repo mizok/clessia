@@ -206,6 +206,25 @@ describe('AttendanceRosterPanelComponent', () => {
     expect(dialogRefMock.close).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['行政', true, 1],
+    ['老師', false, 0],
+  ])('記成有來、但那堂已經不收（#3475）：%s', async (_who, canMakeUp, times) => {
+    panelCanMakeUp = canMakeUp;
+    await render();
+    const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+    attendanceServiceMock.batchUpdate.mockReturnValueOnce(
+      of({ updated: 1, takenAt: '2026-04-02T09:00:00Z', waivedNames: ['王小明', '陳小美'] }),
+    );
+    (component as any).save();
+    expect(add).toHaveBeenCalledTimes(times);
+    if (times) {
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '王小明、陳小美這堂已經不收，帳單沒有加錢' }),
+      );
+    }
+  });
+
   it('儲存時不會把請假學生送進 batch update', () => {
     (component as any).save();
 

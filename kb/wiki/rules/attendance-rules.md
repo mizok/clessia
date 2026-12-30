@@ -3,7 +3,7 @@ title: 出勤與請假規則
 summary: 本文件整理 PRD 8.3-8.4，定義出勤模式、系統推算邏輯、人工修改權限與請假處理規則，作為到班/點名模組的核心行為準則。
 category: rule
 status: active
-updated: 2026-12-27
+updated: 2026-12-30
 tags: [rules, attendance-rules]
 ---
 
@@ -204,6 +204,9 @@ tags: [rules, attendance-rules]
 契約：`apps/api/src/contract/checkin-event-order-3210.contract.ts` 最後一段（五個讀取端一次對齊）。
 **被假單蓋到的課堂寫 `on_leave`，不寫 `present`**（#1201）：請假連動只寫得到建單當下已存在的 event，
 而 event 是讀取時才補建的，所以提前請假的那堂常常沒有紀錄；判準跟點名名單同一支 `leaveCoversSession`。
+
+**寫出「出席」的地方都要看這堂是不是已經不收**（#3475，[[rules/billing-rules]] R22）：人按的、照卡補的、撤假或改時間還原的，
+寫好之後呼叫 `lib/waived-attended.ts` 的 `noticeWaivedAttended`，只傳這次才變成出席的。新增寫入點要一起接。
 
 ## 6. 沒有紀錄 ≠ 缺席（原則）
 
