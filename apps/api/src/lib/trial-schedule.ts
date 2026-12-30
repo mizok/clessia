@@ -51,6 +51,8 @@ export type ScheduleTrialOutcome =
   | { readonly status: 'class-inactive' }
   /** 有堂不屬於那個班、已取消、或已經過了 */
   | { readonly status: 'session-mismatch' }
+  /** 有堂落在他這班的上課期間內：那堂的學費已經算了，不再收試聽費（#3641） */
+  | { readonly status: 'already-in-class' }
   /** 改安排時，舊的試聽單收過錢 */
   | { readonly status: 'paid' }
   | {
@@ -221,6 +223,16 @@ export async function scheduleTrial(
       [ids, orgId, input.classId, input.today],
     );
     if (ids.length === 0 || sessions.length !== ids.length) return { status: 'session-mismatch' };
+
+    const { rows: own } = await db.query(
+      `SELECT 1 FROM enrollments e, unnest($4::date[]) AS d
+        WHERE e.org_id = $1 AND e.student_id = $2 AND e.class_id = $3
+          AND e.status IN ('active', 'pending_payment', 'suspended')
+          AND d >= e.effective_from AND (e.effective_to IS NULL OR d <= e.effective_to)
+        LIMIT 1`,
+      [orgId, req.student_id, input.classId, sessions.map((s) => s.date)],
+    );
+    if (own.length > 0) return { status: 'already-in-class' };
 
     // 改安排：舊單收過錢就停（還沒寫任何東西）
     if (req.invoice_id && (await invoicePaid(db, orgId, req.invoice_id))) {
