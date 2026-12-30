@@ -1,7 +1,9 @@
 import { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { applyClassEnd } from '../lib/class-end';
 import { confirmPeriodMoves } from '../lib/period-moves';
+import { withTx } from '../lib/pg-tx';
 import { receiptInfo } from '../lib/receipt';
 import { builtinRefundTerms, refundTermsForInvoice } from '../lib/refund-terms';
 import { planSettlement, withdrawWithSettlement } from '../lib/withdraw-settlement';
@@ -308,6 +310,38 @@ run('收據的抬頭與修業期間（#3506）', () => {
       expect(await all()).toEqual(want);
     });
 
+    it('報名自己填了結束日、之後班提早收掉（跟著班結束也記成退班）：照報名原本的結束日', async () => {
+      const classId = await withSessions();
+      const enrollment = await enroll(classId, '2026-10-01', { to: '2026-10-28' });
+      const inv = await invoice();
+      const id = await item(inv, 'tuition', { enrollment, month: '2026-10-01' });
+      const ended = await withTx(pool!, (db) =>
+        applyClassEnd(db, {
+          orgId: ctx.org,
+          classId,
+          userId: null as unknown as string,
+          // 收到的那天已經到了才會記成退班
+          today: '2026-10-15',
+          now: '12:00:00',
+          endDate: '2026-10-15',
+          deactivate: false,
+          reason: '人數不足',
+          batchId: crypto.randomUUID(),
+          actorName: null,
+        }),
+      );
+      if (typeof ended === 'string') throw new Error(ended);
+      expect(
+        await q(
+          `select e.status::text as status, e.effective_to::text as to, x.effective_to::text as was
+             from enrollments e join enrollment_end_snapshots x on x.enrollment_id = e.id
+            where e.id = $1`,
+          [enrollment],
+        ),
+      ).toEqual([{ status: 'withdrawal', to: '2026-10-15', was: '2026-10-28' }]);
+      expect(await span(inv, id)).toEqual(['2026-10-01', '2026-10-28']);
+    });
+
     it('退班當場補開的那張：到最後上課日', async () => {
       const enrollment = await enroll(await withSessions(), '2026-10-01');
       const { opened, lastDay } = await settle(enrollment, '2026-10-15');
@@ -343,10 +377,15 @@ run('收據的抬頭與修業期間（#3506）', () => {
     const bounded = await item(inv, 'tuition', {
       enrollment: await enroll(await klass(null, '2026-12-18'), '2026-10-06'),
     });
+    // 班在報名之前就結束：沒有期可以退回，不寫訖日，不印顛倒的
+    const backwards = await item(inv, 'tuition', {
+      enrollment: await enroll(await klass(null, '2026-10-01'), '2026-10-06'),
+    });
     const loose = await item(inv, 'tuition', { month: '2026-11-01' });
     const got = new Map((await read(inv))!.periods.map((p) => [p.itemId, [p.from, p.to]]));
     expect(got.get(open)).toEqual(['2026-10-05', null]);
     expect(got.get(bounded)).toEqual(['2026-10-06', '2026-12-18']);
+    expect(got.get(backwards)).toEqual(['2026-10-06', null]);
     expect(got.get(loose)).toEqual(['2026-11-01', '2026-11-30']);
   });
 
