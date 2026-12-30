@@ -767,7 +767,7 @@ run('正常上到結束日自動結束（#3476）', () => {
          values ($1, $2, '冬季', '2026-01-01', '2026-03-31')`,
         [ctx.orgId, cal],
       );
-      const klass = await newClass('公益班');
+      const klass = await newClass(`公益班 ${cal}`);
       const kid = async (plan: string, agreed: number | null) => {
         const id = await enroll(klass, 'active');
         await q(
