@@ -235,6 +235,7 @@ run('繳費前刷卡來上課（#3490）', () => {
           'leave_requests',
           'attendance_records',
           'daily_checkins',
+          'enrollment_end_snapshots',
           'class_end_runs',
           'session_packs',
           'refund_actions',
