@@ -345,7 +345,7 @@ run('停課沒補課（#3472）', () => {
       {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]] }),
+        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]], note: '選錯了' }),
       },
       env,
     );
@@ -374,7 +374,7 @@ run('停課沒補課（#3472）', () => {
         {
           method: 'DELETE',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds }),
+          body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds, note: '選錯了' }),
         },
         env,
       );
@@ -786,16 +786,61 @@ run('停課沒補課（#3472）', () => {
     ]);
     expect(await total(a.invoice!)).toEqual({ total: 3000, net: 0 });
 
-    const undo = await app.request(
-      '/api/cancelled-unmade/keeps',
-      {
-        method: 'DELETE',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]] }),
-      },
-      env,
-    );
+    const unkeep = (note?: string) =>
+      app.request(
+        '/api/cancelled-unmade/keeps',
+        {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]], note }),
+        },
+        env,
+      );
+    // 撤回要寫原因（#3624）：沒寫、只有空白、超過 500 字都 400，一列都不刪
+    expect((await unkeep()).status).toBe(400);
+    expect((await unkeep('   ')).status).toBe(400);
+    expect((await unkeep('原'.repeat(501))).status).toBe(400);
+    expect(
+      await q('select 1 from session_waivers where org_id = $1 and enrollment_id = $2', [
+        ctx.orgId,
+        a.enrollment,
+      ]),
+    ).toHaveLength(1);
+
+    // 稽核寫不進去（jsonb 不收 \u0000）就整筆不刪：刪列與稽核同一筆交易
+    expect((await unkeep('選錯\u0000了')).status).toBe(500);
+    expect(
+      await q('select keep_reason from session_waivers where org_id = $1 and enrollment_id = $2', [
+        ctx.orgId,
+        a.enrollment,
+      ]),
+    ).toEqual([{ keep_reason: '家長同意看錄影' }]);
+
+    const undo = await unkeep('家長改要退錢');
     expect(undo.status).toBe(200);
+    // 稽核：這次的原因、原本的不退原因、原本誰哪天選的（列刪了只剩這裡記得）
+    const audits = await q<{
+      resource_id: string;
+      user_id: string;
+      details: Record<string, unknown>;
+    }>(
+      `select resource_id, user_id, details from audit_logs
+        where org_id = $1 and resource_id = $2 and action = 'cancelled_unmade_keep_undo'`,
+      [ctx.orgId, a.enrollment],
+    );
+    expect(audits).toEqual([
+      {
+        resource_id: a.enrollment,
+        user_id: ctx.userId,
+        details: {
+          sessionIds: [s[2]],
+          note: '家長改要退錢',
+          keepReason: '家長同意看錄影',
+          decidedBy: ctx.userId,
+          decidedAt: expect.any(String),
+        },
+      },
+    ]);
     expect((await list()).body.data.map((x) => x.studentName)).toEqual(['小明']);
 
     // 不退 → 改選 → 退錢：新寫一列（不是原地改 0 元列），原因留在退費動作、這列 keep_reason 是 null
@@ -894,7 +939,7 @@ run('停課沒補課（#3472）', () => {
       {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]] }),
+        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]], note: '選錯了' }),
       },
       env,
     );
@@ -1317,7 +1362,7 @@ run('停課沒補課（#3472）', () => {
         {
           method: 'DELETE',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enrollmentId: b.enrollment, sessionIds: [s[5]] }),
+          body: JSON.stringify({ enrollmentId: b.enrollment, sessionIds: [s[5]], note: '選錯了' }),
         },
         env,
       );
