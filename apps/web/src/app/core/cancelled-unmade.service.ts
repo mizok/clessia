@@ -40,7 +40,8 @@ export interface UnmadeList {
   /** 沒有財務權限＝沒有這個 key */
   money?: UnmadeMoney[];
   /** 停課退過、多繳還沒退給家長的 */
-  owed?: Array<{ invoiceId: string; studentName: string; amount: number }>;
+  /** 一張帳單一列；同一位兩張是兩列，畫面照學生算人（#3617） */
+  owed?: Array<{ invoiceId: string; studentId: string; studentName: string; amount: number }>;
 }
 
 export interface RefundDecisionRow {

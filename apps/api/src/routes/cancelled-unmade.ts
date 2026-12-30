@@ -19,6 +19,7 @@ import { withTx } from '../lib/pg-tx';
 import { classFeeLeft } from '../lib/session-waivers';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { DbUuidSchema } from '../lib/validation';
+import { standingKeepSql } from '../lib/overpaid-queue';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 
@@ -85,10 +86,15 @@ app.openapi(
               data: z.array(RowSchema),
               /** 沒有財務權限＝不回這個 key（5.12） */
               money: z.array(MoneySchema).optional(),
-              /** 停課退過、多繳還沒退給家長的（「還有 N 位的錢沒退」）；沒有財務權限＝不回這個 key */
+              /** 停課退過、多繳還沒退給家長的，一張一列（「還有 N 位的錢沒退」照學生算人）；沒有財務權限＝不回這個 key */
               owed: z
                 .array(
-                  z.object({ invoiceId: z.string(), studentName: z.string(), amount: z.number() }),
+                  z.object({
+                    invoiceId: z.string(),
+                    studentId: z.string(),
+                    studentName: z.string(),
+                    amount: z.number(),
+                  }),
                 )
                 .optional(),
             }),
@@ -497,14 +503,18 @@ async function namesOf(
   return { classes: map(cs), students: map(ss) };
 }
 
-/** 停課退過（減了帳單）、現在多繳的：錢要財務到帳單退給家長 */
+/**
+ * 停課退過（減了帳單）、現在多繳的：錢要財務到帳單退給家長。待退清單裡有停課退錢的那幾張，同一個判準：
+ * 財務選了不退、帳單之後沒變的不算（`standingKeepSql`，#3617）。一張一列，畫面照學生算人
+ */
 async function owedRefunds(
   db: { query: (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }> },
   orgId: string,
   campusIds: readonly string[] | null,
 ) {
   const { rows } = await db.query(
-    `select i.id as invoice_id, st.name as student_name, (x.net_paid - x.total)::int as amount
+    `select i.id as invoice_id, st.id as student_id, st.name as student_name,
+            (x.net_paid - x.total)::int as amount
        from public.invoices i
        join public.students st on st.id = i.student_id
        cross join lateral (
@@ -516,11 +526,15 @@ async function owedRefunds(
         and ($2::uuid[] is null or i.campus_id = any($2::uuid[]))
         and exists (select 1 from public.session_waivers w
                      where w.invoice_id = i.id and w.source = 'class_cancel' and w.amount > 0)
+        and not ${standingKeepSql('i.id', '(x.net_paid - x.total)::int')}
       order by st.name, i.id`,
     [orgId, campusIds],
   );
-  return (rows as Array<{ invoice_id: string; student_name: string; amount: number }>).map((r) => ({
+  return (
+    rows as Array<{ invoice_id: string; student_id: string; student_name: string; amount: number }>
+  ).map((r) => ({
     invoiceId: r.invoice_id,
+    studentId: r.student_id,
     studentName: r.student_name,
     amount: r.amount,
   }));
