@@ -133,6 +133,11 @@ export const pausedNote = (child: string): string =>
               />
             </div>
           </form>
+          @if (pausedHint(); as note) {
+            <p class="m-0 text-base text-zinc-700" data-testid="renewal-paused-hint">
+              送出後，<b>{{ note }}</b>
+            </p>
+          }
 
           <ng-container dialogFoot>
             <p
@@ -192,6 +197,11 @@ export class RenewalRequestDialogComponent {
     return `${this.childName()} · 下期 ${m}/${d} 起`;
   });
   private readonly items = signal<readonly ParentRenewalItem[]>([]);
+  /** 送出前就講會暫停開帳（#3583）：跟送出後的 toast 同一個條件、同一句 */
+  protected readonly pausedHint = computed(() => {
+    const picked = this.items().find((i) => i.enrollmentId === this.enrollmentId());
+    return picked && !picked.billed ? pausedNote(this.childName()) : null;
+  });
   protected readonly enrollmentId = signal<string | null>(null);
   protected readonly kind = signal<RenewalRequestKind>('transfer');
   protected readonly detail = signal('');
