@@ -20,13 +20,14 @@ import { SystemClockService } from '@core/system-clock.service';
 import {
   removalMealNotes,
   todayMealQuestion,
+  withdrawInstead,
 } from '../../courses/class-detail/removal-message.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
-/** 關窗時帶回詳情：API 結果＋選了哪一個 */
-export interface VoidDialogResult extends VoidResult {
-  readonly choice: VoidPendingChoice['kind'] | null;
-}
+/** 關窗時帶回詳情：API 結果＋選了哪一個；`withdraw`＝什麼都沒作廢，要接著開這筆的退班視窗（#3488） */
+export type VoidDialogResult =
+  | (VoidResult & { readonly choice: VoidPendingChoice['kind'] | null })
+  | { readonly withdraw: NonNullable<VoidPreview['withdrawFirst']> };
 
 /**
  * 作廢確認（#898）：疊在帳單詳情上的確認對話框。淨額歸零才能作廢（後端另有一層），
@@ -103,10 +104,10 @@ export interface VoidDialogResult extends VoidResult {
               </label>
             </div>
           </div>
-          @if (choice() === 'remove' && waivedNote(); as note) {
+          @if (choice() === 'remove' && !withdrawing() && waivedNote(); as note) {
             <p class="m-0 text-sm text-zinc-700" data-testid="void-waived">{{ note }}</p>
           }
-          @if (choice() === 'remove' && mealQuestion(); as question) {
+          @if (choice() === 'remove' && !withdrawing() && mealQuestion(); as question) {
             <div class="min-w-0" data-testid="void-today-meal">
               <p class="m-0 mb-1 text-md font-semibold text-zinc-700" id="void-today-meal-label">
                 {{ question }}
@@ -149,6 +150,11 @@ export interface VoidDialogResult extends VoidResult {
                     (ngModelChange)="setAmount(item.id, $event)"
                     [ariaLabel]="item.label + '的金額'"
                   />
+                  @if (deductedOf(item.id); as count) {
+                    <p class="col-span-2 m-0 text-sm text-zinc-700" data-testid="reopen-suspended">
+                      開帳時已扣停權 {{ count }} 堂；金額改高就當作沒扣。
+                    </p>
+                  }
                 </div>
               }
               @for (item of fixedItems; track item.id) {
@@ -208,19 +214,21 @@ export interface VoidDialogResult extends VoidResult {
             </p>
           }
         }
-        <label class="text-sm font-medium text-zinc-900" for="invoice-void-reason"
-          >作廢原因（必填）</label
-        >
-        <textarea
-          id="invoice-void-reason"
-          class="w-full"
-          pTextarea
-          rows="2"
-          maxlength="500"
-          placeholder="例如：開錯月份、重複開帳"
-          [ngModel]="reason()"
-          (ngModelChange)="reason.set($event)"
-        ></textarea>
+        @if (!withdrawing()) {
+          <label class="text-sm font-medium text-zinc-900" for="invoice-void-reason"
+            >作廢原因（必填）</label
+          >
+          <textarea
+            id="invoice-void-reason"
+            class="w-full"
+            pTextarea
+            rows="2"
+            maxlength="500"
+            placeholder="例如：開錯月份、重複開帳"
+            [ngModel]="reason()"
+            (ngModelChange)="reason.set($event)"
+          ></textarea>
+        }
         @if (error()) {
           <p class="m-0 text-sm text-error-700" role="alert">{{ error() }}</p>
         }
@@ -229,7 +237,7 @@ export interface VoidDialogResult extends VoidResult {
         <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
         <p-button
           [label]="confirmLabel()"
-          severity="danger"
+          [severity]="withdrawing() ? 'primary' : 'danger'"
           data-testid="void-confirm"
           [loading]="voiding()"
           [disabled]="!canConfirm()"
@@ -301,10 +309,17 @@ export class VoidInvoiceDialogComponent {
         .map((e) => e.className)
         .join('、')}還沒繳費，作廢後要怎麼處理？`,
   );
-  protected readonly removeBlocked = computed(
-    () =>
-      this.preview()?.removalBlocked ??
-      (this.auth.hasPermission('manage_students') ? null : '需要「學生管理」權限'),
+  private readonly withdrawFirst = computed(() => this.preview()?.withdrawFirst ?? null);
+  /** 選了他不報了、但他上過課或收過錢：這裡不作廢，接著開退班視窗（#3488） */
+  protected readonly withdrawing = computed(
+    () => this.choice() === 'remove' && this.withdrawFirst() !== null,
+  );
+  /** 改辦退班只要財務管理（能作廢的人都有），移除才要學生管理 */
+  protected readonly removeBlocked = computed(() =>
+    this.withdrawFirst()
+      ? null
+      : (this.preview()?.removalBlocked ??
+        (this.auth.hasPermission('manage_students') ? null : '需要「學生管理」權限')),
   );
   /** 選「他不報了」後這張還剩多少；null＝整張作廢。小於 0（折扣比剩的多）伺服器會擋 */
   private readonly rest = computed(() => {
@@ -315,6 +330,16 @@ export class VoidInvoiceDialogComponent {
     );
   });
   protected readonly removeHint = computed(() => {
+    const first = this.withdrawFirst();
+    if (first) {
+      const several = this.pending().length > 1;
+      return [
+        several ? `${first.className}：` : '',
+        withdrawInstead(first.reason),
+        '這張帳單不會作廢。',
+        several ? '辦完再回來處理其他班。' : '',
+      ].join('');
+    }
     const preview = this.preview();
     const rest = this.rest();
     if (rest !== null && rest < 0) {
@@ -383,7 +408,11 @@ export class VoidInvoiceDialogComponent {
   protected readonly blocked = computed(() => {
     const net = this.invoice.netPaid;
     if (net > 0) {
-      return `已收淨額 ${net.toLocaleString('en-US')} 元 —— 先記一筆退款把淨額歸零，才能作廢。`;
+      // 要退班的不用先退款：退班視窗會一起算（#3488）
+      const reading = this.invoice.items.some((item) =>
+        ['active', 'suspended', 'pending_payment'].includes(item.enrollmentStatus ?? ''),
+      );
+      return `已收淨額 ${net.toLocaleString('en-US')} 元 —— 先記一筆退款把淨額歸零，才能作廢。${reading ? '他不報了的話請改辦退班，不用先退款。' : ''}`;
     }
     if (net < 0) {
       return `退款比收款多 ${(-net).toLocaleString('en-US')} 元 —— 淨額要歸零才能作廢。`;
@@ -399,6 +428,7 @@ export class VoidInvoiceDialogComponent {
     return null;
   });
   protected readonly canConfirm = computed(() => {
+    if (this.withdrawing()) return !this.blocked();
     if (!this.preview() || this.blocked() || this.reason().trim() === '') return false;
     if (this.pending().length === 0) return true;
     if (this.choice() === 'remove') {
@@ -416,6 +446,7 @@ export class VoidInvoiceDialogComponent {
   });
   protected readonly confirmLabel = computed(() => {
     if (this.pending().length === 0) return '確認作廢';
+    if (this.withdrawing()) return '改辦退班';
     return this.choice() === 'reopen' ? '作廢並重開' : '移除報名';
   });
 
@@ -431,6 +462,10 @@ export class VoidInvoiceDialogComponent {
     });
   }
 
+  protected deductedOf(itemId: string): number {
+    return this.preview()?.suspendedDeducted.find((d) => d.itemId === itemId)?.count ?? 0;
+  }
+
   protected setAmount(id: string, amount: number | null): void {
     this.amounts.update((prev) => ({ ...prev, [id]: amount }));
   }
@@ -441,6 +476,11 @@ export class VoidInvoiceDialogComponent {
 
   protected confirm(): void {
     if (!this.canConfirm() || this.voiding()) return;
+    const withdraw = this.withdrawFirst();
+    if (this.withdrawing() && withdraw) {
+      this.ref.close({ withdraw } satisfies VoidDialogResult);
+      return;
+    }
     this.voiding.set(true);
     this.error.set(null);
     const choice = this.pendingChoice();

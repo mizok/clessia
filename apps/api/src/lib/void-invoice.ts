@@ -17,6 +17,7 @@ import {
   removeEnrollmentInTx,
   type RemovalBlock,
   type RemovalMeal,
+  type RemovalPlan,
   type RemovalRefusal,
   type RemoveResult,
 } from './remove-enrollment';
@@ -64,6 +65,8 @@ export interface VoidPreview {
   readonly pending: readonly PendingEnrollment[];
   /** 選「他不報了」會被擋的原因 */
   readonly removalBlocked: RemovalBlock | null;
+  /** 被擋是因為上過課或收過錢：要先辦退班的那一筆（#3488）。別的原因擋的是 null */
+  readonly withdrawFirst: (PendingEnrollment & { readonly reason: 'attended' | 'paid' }) | null;
   /** 選「他不報了」之後這張單還留著的金額（別班、餐費…）；null＝整張作廢 */
   readonly remaining: number | null;
   /** 同上，今天的餐也選取消的話。折扣可能讓整張作廢，前端不能自己減 */
@@ -71,6 +74,8 @@ export interface VoidPreview {
   readonly lastClassWithCard: boolean;
   /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
   readonly waived: number;
+  /** 開帳時扣過停權的學費明細各扣幾堂；重開把金額改高就當作沒扣（#3455） */
+  readonly suspendedDeducted: Array<{ readonly itemId: string; readonly count: number }>;
   /** 選「他不報了」之後那天就沒有課的餐：之後的一起取消，今天的要選（#3494） */
   readonly meals: readonly RemovalMeal[];
 }
@@ -83,8 +88,11 @@ export async function previewVoid(
 ): Promise<VoidPreview> {
   const pending = await pendingLeftWithoutInvoice(db, orgId, invoiceId);
   // ponytail: 好幾班時逐班問，折扣可能讓「逐班」擋、「一起」其實可以；擋了就先到帳單改調整金額
-  const plans = [];
+  const plans: RemovalPlan[] = [];
   for (const e of pending) plans.push(await planRemoval(db, orgId, e.id, today));
+  // 退班一次辦一筆，辦完那筆就不在這張單的待繳費裡。這張有還沒對帳的回報時每筆都是 `reported`，不會走到退班
+  const first = plans.findIndex((p) => p.blocked === 'attended' || p.blocked === 'paid');
+  const why = plans[first]?.blocked;
   // 幾班一起算：分開問的話，另一班那天的課會讓餐看起來還要留
   const meals = await removalMeals(
     db,
@@ -110,13 +118,21 @@ export async function previewVoid(
     const rest = rows[0] as { total: number; keeps: boolean };
     return rest.keeps ? rest.total : null;
   };
+  const { rows: deducted } = await db.query(
+    `select id as "itemId", cardinality(suspended_session_ids) as count from public.invoice_items
+      where invoice_id = $1::uuid and cardinality(suspended_session_ids) > 0 order by created_at, id`,
+    [invoiceId],
+  );
   return {
     pending,
-    removalBlocked: plans.find((p) => p.blocked)?.blocked ?? null,
+    removalBlocked: why ?? plans.find((p) => p.blocked)?.blocked ?? null,
+    withdrawFirst:
+      why === 'attended' || why === 'paid' ? { ...pending[first]!, reason: why } : null,
     remaining: await remainingWithout(meals.filter((m) => cancelsMeal(m, false))),
     remainingIfTodayCancelled: await remainingWithout(meals.filter((m) => cancelsMeal(m, true))),
     lastClassWithCard: plans.some((p) => p.lastClassWithCard),
     waived: await waivedOnInvoice(db, { orgId, invoiceIds: [invoiceId] }),
+    suspendedDeducted: deducted as VoidPreview['suspendedDeducted'],
     meals,
   };
 }
@@ -362,6 +378,7 @@ async function reopenInvoice(
       `insert into public.invoice_items
          (invoice_id, type, enrollment_id, amount, billing_period_id, period_month, note,
           billed_sessions, priced_at, refund_action_id, waiver_role, proof_action_id,
+          suspended_session_ids,
           original_billing_period_id, original_period_month, original_period_label, moved_opens_on)
        select $2, ii.type, ii.enrollment_id, $3, ii.billing_period_id, ii.period_month,
               case when $4 then $5 else ii.note end,
@@ -369,6 +386,8 @@ async function reopenInvoice(
               ii.billed_sessions,
               case when ii.type = 'tuition' then coalesce(ii.priced_at, i.created_at) end,
               ii.refund_action_id, ii.waiver_role, ii.proof_action_id,
+              -- 金額改高＝停權那幾堂的錢又收了，當作沒扣（#3455）
+              case when $3::numeric <= ii.amount then ii.suspended_session_ids end,
               -- 改過期的照抄（#3529）
               ii.original_billing_period_id, ii.original_period_month,
               ii.original_period_label, ii.moved_opens_on

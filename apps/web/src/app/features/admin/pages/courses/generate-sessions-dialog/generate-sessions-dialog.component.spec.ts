@@ -89,6 +89,7 @@ describe('GenerateSessionsDialogComponent', () => {
     teacherName: teacher,
     weekday: 1,
     exists,
+    movedTo: null as string | null,
   });
   const el = () => fixture.nativeElement as HTMLElement;
   const setDate = (id: string, v: string) => {
@@ -136,6 +137,16 @@ describe('GenerateSessionsDialogComponent', () => {
       '另有 1 堂已存在，會略過。',
     );
     expect(el().querySelector('[data-testid="gen-next"]')!.textContent).toContain('確認產生 3 堂');
+  });
+
+  it('已存在的是調走的那堂：合計句寫已經調到哪天（#3625）', () => {
+    toPreview([
+      sess('2026-03-16', '18:00'),
+      { ...sess('2026-03-23', '18:00', true), movedTo: '2026-03-25' },
+    ]);
+    expect(el().querySelector('[data-testid="gen-sum"]')!.textContent).toContain(
+      '另有 1 堂已存在，會略過（3/23 已經調到 3/25）。',
+    );
   });
 
   it('取消勾選一天就排除那一天：確認時帶 excludeDates；沒有待指派 → toast＋關窗', () => {

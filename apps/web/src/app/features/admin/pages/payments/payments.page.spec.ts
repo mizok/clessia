@@ -29,6 +29,7 @@ import { CampusesService } from '@core/campuses.service';
 import { SystemClockService } from '@core/system-clock.service';
 
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
+import { ContactParentDialogComponent } from './contact-parent-dialog/contact-parent-dialog.component';
 import { PaymentsPage } from './payments.page';
 import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -1598,7 +1599,7 @@ describe('PaymentsPage', () => {
       expect(invoices.list.mock.calls.length).toBeGreaterThan(calls);
     });
 
-    it('學生一列寫上次聯絡、有〔聯絡家長〕：開最早那張的帳單詳情並落在聯絡區（#2651 N-10）', async () => {
+    it('學生一列寫上次聯絡、有〔聯絡家長〕：開這位學生的小視窗，不是最早那張的詳情（#3596）', async () => {
       await loadOverdue(
         twoOfOne().map((i) => ({
           ...i,
@@ -1613,8 +1614,8 @@ describe('PaymentsPage', () => {
       expect(own.map((n) => n.textContent?.trim())).toEqual(['還沒聯絡']);
       g.querySelector<HTMLButtonElement>('button[aria-label="聯絡 陳小明 的家長"]')!.click();
       expect(dialogData.at(-1)).toEqual({
-        invoice: expect.objectContaining({ id: 'a-1' }),
-        focusContacts: true,
+        studentId: 'stu-1',
+        studentName: '陳小明',
         onContacted: expect.any(Function),
       });
     });
@@ -2230,34 +2231,33 @@ describe('PaymentsPage', () => {
       expect(line('2026-03-07T16:10:00Z')).toBe('3 天前聯絡');
     });
 
-    it('逾期列上看得到「聯絡家長」，點了開那張帳單詳情並直接落在聯絡區', async () => {
+    it('逾期列上看得到「聯絡家長」，點了開聯絡家長小視窗；在裡面點某一張就換成那張的詳情（#3596）', async () => {
       invoices.list.mockReturnValue(
         of(listResponse([invoice({ id: 'od-1', lastContactAt: null })])),
       );
       await render();
       const dialogService = (component as unknown as { dialogService: { open: unknown } })
         .dialogService as { open: (c: unknown, cfg: { data?: unknown }) => unknown };
-      const opened: unknown[] = [];
+      const opened: unknown[][] = [];
+      const picked = invoice({ id: 'od-9' });
       const originalOpen = dialogService.open.bind(dialogService);
-      dialogService.open = (_c: unknown, cfg: { data?: unknown }) => {
-        opened.push(cfg?.data);
-        return { onClose: of(undefined) };
+      dialogService.open = (c: unknown, cfg: { data?: unknown }) => {
+        opened.push([c, cfg?.data]);
+        return { onClose: of(c === ContactParentDialogComponent ? picked : undefined) };
       };
       const btn = overdueRows()[0].querySelector<HTMLButtonElement>(
         'button[aria-label="聯絡 陳小明 的家長"]',
       )!;
       expect(btn.textContent).toContain('聯絡');
       btn.click();
-      expect(opened[0]).toEqual(
-        expect.objectContaining({
-          focusContacts: true,
-          invoice: expect.objectContaining({ id: 'od-1' }),
-        }),
-      );
+      expect(opened).toEqual([
+        [ContactParentDialogComponent, expect.objectContaining({ studentName: '陳小明' })],
+        [InvoiceDetailDialogComponent, expect.objectContaining({ invoice: picked })],
+      ]);
       dialogService.open = originalOpen;
     });
 
-    it('詳情記下已聯絡：不必關窗、不重抓，這位學生的每一列就地變「今天聯絡過」（#3219）', async () => {
+    it('小視窗記下已聯絡：不必關窗、不重抓，這位學生的每一列就地變「今天聯絡過」（#3219）', async () => {
       invoices.list.mockReturnValue(
         of(
           listResponse([

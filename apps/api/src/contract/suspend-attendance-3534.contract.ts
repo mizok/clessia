@@ -128,7 +128,11 @@ run('停權清掉還沒開始的課的出席、同一天恢復照卡補回（#35
   };
   const resumeAt = async (time: string) => {
     vi.setSystemTime(at(time));
-    await send('PATCH', `/api/enrollments/${fx.enrollment}/status`, { status: 'active' });
+    await send('POST', `/api/enrollments/${fx.enrollment}/resume`, {
+      invoices: [],
+      newInvoicesTotal: 0,
+      note: null,
+    });
     await q('update enrollment_pauses set ended_at = $2 where enrollment_id = $1', [
       fx.enrollment,
       at(time),

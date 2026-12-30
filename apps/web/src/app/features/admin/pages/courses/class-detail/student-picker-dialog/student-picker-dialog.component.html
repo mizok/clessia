@@ -154,12 +154,13 @@
       }
     </div>
 
-    <!-- 計費：一律開單（擁有者 12-07 ②）—— 整批一個方案、照方案價，同交易每人開第一張 -->
+    <!-- 計費：一律開單（擁有者 12-07 ②）—— 整批一個方案（照方案價或整批不收費），同交易每人開第一張 -->
     <div class="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-4">
       <app-batch-plan-fields
         idPrefix="spd-plan"
         [effectiveFrom]="today"
         [count]="selectedCount()"
+        [studentIds]="selectedStudentIds()"
         [classId]="classId"
         [(plan)]="plan"
       />
@@ -230,11 +231,7 @@
         <span>{{ enrollErrorCount() }} 人失敗</span>
       }
       @if (enrolledTargets().length > 0) {
-        <span
-          >開了 <strong>{{ enrolledTargets().length }}</strong> 張帳單，合計 NT${{
-            invoicedTotal().toLocaleString()
-          }}，收到錢才正式</span
-        >
+        <span>{{ invoicedText(enrolledTargets().length, invoicedTotal()) }}</span>
       }
     </div>
 

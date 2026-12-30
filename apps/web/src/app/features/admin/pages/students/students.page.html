@@ -58,7 +58,7 @@
     <button
       filterBarSearch
       type="button"
-      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+      class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-700 hover:before:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
       aria-label="更多動作"
       data-testid="students-page-menu-mobile"
       (click)="pageMenu.toggle($event)"
@@ -220,12 +220,16 @@
                     >
                       <span class="block min-w-0">
                         <span
-                          class="flex min-w-0 items-center gap-2 text-lg font-semibold tracking-[0.01em] underline-offset-4 group-hover/row:underline"
+                          class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-lg font-semibold tracking-[0.01em] underline-offset-4 group-hover/row:underline"
+                          data-testid="student-name-line"
                           [class.text-zinc-900]="!isQuiet(student)"
                           [class.text-zinc-600]="isQuiet(student)"
                           [class.font-medium]="isQuiet(student)"
                         >
-                          {{ student.name }}
+                          <!-- #3653：姓名橫排；放不下時標籤換到姓名下面（flex-wrap），不是壓姓名成一字一行 -->
+                          <span class="min-w-0 wrap-anywhere" data-testid="student-name">{{
+                            student.name
+                          }}</span>
                           @if (!student.isActive) {
                             <app-status-pill class="flex-none" [active]="false" />
                           } @else if (student.enrollmentState === 'pending_payment') {
@@ -276,7 +280,7 @@
                     @if (student.primaryParentPhone; as phone) {
                       <button
                         type="button"
-                        class="hidden min-h-11 flex-none cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-sm text-zinc-700 tabular-nums hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-zinc-900 wide:inline-flex"
+                        class="hover-pad hidden min-h-11 flex-none cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3 text-sm text-zinc-700 tabular-nums hover:before:bg-zinc-100 hover:text-zinc-900 wide:inline-flex"
                         data-testid="student-copy-phone"
                         [attr.aria-label]="
                           '複製 ' +
@@ -297,7 +301,7 @@
                         <i class="pi pi-copy text-sm" aria-hidden="true"></i>
                       </button>
                       <a
-                        class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900 wide:hidden"
+                        class="hover-pad flex size-11 flex-none items-center justify-center text-zinc-700 no-underline hover:before:bg-zinc-100 hover:text-zinc-900 wide:hidden"
                         data-testid="student-call"
                         [href]="'tel:' + phone"
                         [attr.aria-label]="'打給 ' + student.name + ' 的家長 ' + phone"

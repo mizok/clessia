@@ -36,6 +36,8 @@ export interface OverpaidRow {
   total: number;
   netPaid: number;
   overpaid: number;
+  /** 退班造成的：決定不退之後家長會在帳單看到 `WITHDRAW_KEPT_TEXT`（#3512） */
+  fromWithdrawal: boolean;
 }
 
 /** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
@@ -91,6 +93,13 @@ export interface VoidPreview {
   readonly pending: ReadonlyArray<{ id: string; className: string; studentName: string }>;
   /** 不能選「他不報了」的原因 */
   readonly removalBlocked: string | null;
+  /** 上過課或收過錢的那一筆：改開退班視窗（#3488） */
+  readonly withdrawFirst: {
+    readonly id: string;
+    readonly className: string;
+    readonly studentName: string;
+    readonly reason: 'attended' | 'paid';
+  } | null;
   /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
   readonly remaining: number | null;
   /** 同上，今天的餐也選取消的話 */
@@ -98,6 +107,8 @@ export interface VoidPreview {
   readonly lastClassWithCard: boolean;
   /** 作廢不重開會一起取消的少收（重開帳單後要再填） */
   readonly waived: number;
+  /** 開帳時扣過停權的學費明細各扣幾堂 */
+  readonly suspendedDeducted: ReadonlyArray<{ readonly itemId: string; readonly count: number }>;
   /** 選「他不報了」之後那天就沒有課的餐（#3494） */
   readonly meals: readonly RemovalMeal[];
 }
@@ -131,17 +142,25 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<
 
 /** 退班時調整的明細，伺服器寫的備註開頭（`withdraw-settlement.ts`） */
 const WITHDRAW_NOTE = '退班：';
+/** 班結束後調整的（`class-settle-decide.ts`，#3404） */
+const CLASS_END_NOTE = '班結束：';
 
-/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300） */
+/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300），不收的堂寫「沒上的課」（#3455） */
 export function invoiceItemLabel(item: {
   type: InvoiceItemType;
   amount: number;
   note?: string | null;
+  waiverRole?: InvoiceItem['waiverRole'];
 }): string {
+  if (item.waiverRole === 'waive') return '沒上的課';
   if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
+  if (item.type === 'adjustment' && item.note?.startsWith(CLASS_END_NOTE)) return '班結束';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
+
+/** 退班多繳、決定不退之後，家長帳單裡的那句（擁有者 12-30 定）；財務按〔決定不退〕時的預告同一句（#3512） */
+export const WITHDRAW_KEPT_TEXT = '退班已結算，不另外退費。有問題請洽櫃檯。';
 
 /** 班延期改過期的學費（#3529）：「原 10–12 月，班改到 1/5 開課」；後台與家長同一句 */
 export function movedFromText(moved: { label: string; opensOn: string }): string {
@@ -160,7 +179,7 @@ export function invoiceItemDescription(
   const when =
     item.billingPeriodName ??
     (item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月` : null);
-  const note = item.note?.replace(WITHDRAW_NOTE, '');
+  const note = item.note?.replace(WITHDRAW_NOTE, '').replace(CLASS_END_NOTE, '');
   // 改過期的（#3529）：原本的備註是舊那期的算式，照留；前面先寫現在是哪期、為什麼
   const describe = item.movedFrom ? [when, movedFromText(item.movedFrom), note] : [note ?? when];
   // 「退班」寫在類型那格了，說明不再重複
@@ -218,6 +237,9 @@ export interface PaymentRecord {
 export interface Invoice {
   id: string;
   orgId: string;
+  /** 這張帳單屬於哪間分校（一張只屬於一間，#3298） */
+  campusId?: string;
+  campusName?: string | null;
   studentId: string;
   /** INV-YYMM-NNN（#1459）。null 只會是回填前的舊單 */
   invoiceNo: string | null;
@@ -424,6 +446,8 @@ export type RefundReason =
   | 'mistake'
   | 'transfer'
   | 'withdrawal_settle'
+  /** 班結束後處理時的決定（#3404） */
+  | 'class_end_settle'
   /** 決定不退多繳的（#3477 PR2）：amount＝當時多繳的金額，不是退出去的錢 */
   | 'keep_overpaid';
 
@@ -446,6 +470,9 @@ export interface RefundRequest {
 export type RefundSessionState =
   'attended' | 'future' | 'absent' | 'on_leave' | 'open' | 'cancelled' | 'class_ended';
 
+export type RefundSessionMark =
+  'waived' | 'recharged' | 'kept' | 'class_cancel' | 'deducted' | 'handled' | 'suspended';
+
 export interface RefundOptions {
   total: number;
   netPaid: number;
@@ -462,10 +489,8 @@ export interface RefundOptions {
     waivedAmount: number | null;
     pickable: boolean;
     defaultOn: boolean;
-    /** 之前決定不退 */
-    keptBefore: boolean;
-    /** 停課的堂：不能勾，到停課名單改 */
-    classCancel: boolean;
+    /** 那堂旁邊寫什麼；文字在退費視窗的 `markLabel` */
+    mark: RefundSessionMark | null;
   }>;
   /** 列不出這期的堂（沒排課、手動開的帳單…）：不給勾，金額照樣能填 */
   sessionsError: string | null;

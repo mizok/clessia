@@ -13,7 +13,7 @@ import { PopupMenuComponent } from '../popup-menu/popup-menu.component';
   template: `
     <button
       type="button"
-      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900"
+      class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-700 hover:before:bg-zinc-100 hover:text-zinc-900"
       [attr.aria-label]="label()"
       (click)="menu.toggle($event)"
     >

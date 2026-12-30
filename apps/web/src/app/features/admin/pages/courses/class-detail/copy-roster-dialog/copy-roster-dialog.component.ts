@@ -22,6 +22,7 @@ import {
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
+import { batchInvoicedText } from '../../../enrollments/fee-template-options.util';
 
 interface ClassOption {
   label: string;
@@ -122,19 +123,21 @@ export class CopyRosterDialogComponent implements OnInit {
   protected readonly sourceEnrollments = signal<Enrollment[]>([]);
   protected readonly selectedStatuses = signal<EnrollmentStatus[]>(['active', 'pending_payment']);
 
-  protected readonly filteredCount = computed(() => {
+  protected readonly filteredStudentIds = computed(() => {
     const statuses = this.selectedStatuses();
     // 跟著班結束的照結束前的狀態算（#3476，API 同）
-    return this.sourceEnrollments().filter((e) =>
-      statuses.includes(e.statusBeforeClassEnd ?? e.status),
-    ).length;
+    return this.sourceEnrollments()
+      .filter((e) => statuses.includes(e.statusBeforeClassEnd ?? e.status))
+      .map((e) => e.studentId);
   });
+  protected readonly filteredCount = computed(() => this.filteredStudentIds().length);
 
   protected readonly copyResult = signal<CopyFromClassResult | null>(null);
   /** 複製進來的報名從今天生效（API 同） */
   protected readonly today = inject(SystemClockService).todayTaipei();
   /** 一律開單（擁有者 12-07 ②）：整批一個方案；填齊才有值 */
   protected readonly plan = signal<BatchPlan | null>(null);
+  protected readonly invoicedText = batchInvoicedText;
   protected readonly copyError = signal<string | null>(null);
 
   protected readonly statusOptions: ReadonlyArray<{ label: string; value: EnrollmentStatus }> = [
@@ -268,6 +271,7 @@ export class CopyRosterDialogComponent implements OnInit {
             code === 'NO_BILLING_PERIOD' ||
             code === 'NO_LESSONS_LEFT' ||
             code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
+            code === 'FINANCE_REQUIRED' ||
             code === 'INVALID_FEE_TEMPLATE'
           ) {
             this.copyError.set(err.error!.error ?? '複製失敗，請稍後再試。');

@@ -791,6 +791,30 @@ describe('createChildDb —— notifyRenewalRequest', () => {
   });
 });
 
+describe('createChildDb —— withdrawSettling 的擋法同 sessionPackBalances（#3512）', () => {
+  const db = () => createMultiOrgDb({}).client as never;
+
+  it('孩子不在範圍：回範圍的錯，不查 pg', async () => {
+    const pool = { query: vi.fn(async () => ({ rows: [] })) };
+    const result = await createChildDb(db(), ['kid-1'], 'org-1', pool as never).withdrawSettling(
+      'kid-2',
+      ['inv-1'],
+    );
+    expect(String(result.error)).toContain('範圍');
+    expect(result.rows.size).toBe(0);
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+
+  it('查詢失敗：回錯，不當成沒有退班', async () => {
+    const pool = { query: vi.fn(async () => Promise.reject(new Error('斷線'))) };
+    const result = await createChildDb(db(), ['kid-1'], 'org-1', pool as never).withdrawSettling(
+      'kid-1',
+      ['inv-1'],
+    );
+    expect(String(result.error)).toContain('斷線');
+  });
+});
+
 describe('createChildDb —— sessionPackBalances 的兩種擋法分開（#3378，#3382 退件）', () => {
   const db = () => createMultiOrgDb({ enrollments: [] }).client as never;
   const pool = { query: vi.fn(async () => ({ rows: [] })) };

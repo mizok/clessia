@@ -173,7 +173,7 @@ export async function priceFirstItem(
     | 'effectiveFrom'
     | 'effectiveTo'
   > & {
-    /** 對補課名單用（#3471）；試算還沒有學生給 null＝不在任何名單上 */
+    /** 對補課名單（#3471）、試聽（#3489）用；試算還沒有學生給 null＝都沒有他 */
     readonly studentId: string | null;
     readonly currentTemplateId?: string | null;
     /** 已經建好的報名給它的 `created_at`；不給＝現在正要寫進去 */
@@ -319,6 +319,33 @@ export async function priceFirstItem(
     note: noLessons?.text ?? note,
     billedSessions: billedSessionsOf(counts),
   } as const;
+}
+
+/**
+ * 一個金額代表好幾個人時，裡面有幾位因為試聽過這班、開出來的不一樣（#3489）。
+ * 只重算在這班有試聽的那幾位；別機構的學生讀不到
+ */
+export async function countTrialPriced(
+  db: Pick<PoolClient, 'query'>,
+  input: Omit<Parameters<typeof priceFirstItem>[1], 'studentId'>,
+  studentIds: readonly string[],
+  amount: number,
+): Promise<number> {
+  if (studentIds.length === 0) return 0;
+  const { rows } = await db.query<{ student_id: string }>(
+    `SELECT DISTINCT tr.student_id FROM trial_requests tr
+       JOIN trial_sessions ts ON ts.trial_request_id = tr.id
+       JOIN sessions s ON s.id = ts.session_id AND s.org_id = tr.org_id
+      WHERE tr.org_id = $1 AND tr.student_id = ANY($2::uuid[]) AND s.class_id = $3
+        AND tr.status IN ('scheduled', 'completed')`,
+    [input.orgId, [...studentIds], input.classId],
+  );
+  let n = 0;
+  for (const { student_id: studentId } of rows) {
+    const priced = await priceFirstItem(db, { ...input, studentId });
+    if (priced.status !== 'ok' || priced.amount !== amount) n++;
+  }
+  return n;
 }
 
 /** 報名後查不到他要付的課 */
@@ -502,6 +529,28 @@ export interface BatchFirstInvoiceInput {
   readonly issuedAt: string;
   /** 堂數制必填，整批同一個堂數 */
   readonly sessionCount: number | null;
+  /** 這批不收費的原因（#3592）：每位談定金額都是 0，之後每期也是；不給＝照方案價 */
+  readonly freeReason?: string;
+  /** 有沒有 `manage_finance`；不收費才要 */
+  readonly canSetPrice?: boolean;
+}
+
+/** 整批的計價：照方案價，或整批不收費。不收費要財務權限，方案本身 0 元也一樣（#3592） */
+export function batchTerms({
+  freeReason,
+  canSetPrice,
+}: Pick<BatchFirstInvoiceInput, 'freeReason' | 'canSetPrice'>) {
+  if (freeReason === undefined) {
+    return { status: 'ok', agreedAmount: null, adjustmentNote: null, canSetPrice: false } as const;
+  }
+  if (!canSetPrice) return { status: 'finance-required' } as const;
+  return {
+    status: 'ok',
+    // 一定存 0：只免第一張的話，下個月照原價開
+    agreedAmount: 0,
+    adjustmentNote: freeReason,
+    canSetPrice: true,
+  } as const;
 }
 
 export interface BatchFirstInvoiceRow {
@@ -525,9 +574,11 @@ export type BatchFirstInvoiceOutcome =
     }
   | { readonly status: 'invalid-fee-template' }
   | NoBillingPeriod
-  /** 方案 0 元（或往後一期都沒有課）：0 元要寫原因，批次沒有原因欄 → 逐筆報名 */
+  /** 沒說整批不收費，卻是 0 元（方案 0 元，或往後一期都沒有課） */
   | ZeroAmount
   | NoLessonsLeft
+  /** 整批不收費，卻沒有財務權限 */
+  | { readonly status: 'finance-required' }
   /** `enrolled` 照送進來的順序；已在班上的不在裡面 */
   | { readonly status: 'done'; readonly enrolled: readonly BatchFirstInvoiceRow[] };
 
@@ -539,9 +590,9 @@ export class BatchAbort extends Error {
 }
 
 /**
- * 批次報名／複製名單（擁有者 12-07 ②）：整批**一個方案**、照方案價（不議價），
+ * 批次報名／複製名單（擁有者 12-07 ②）：整批**一個方案**、照方案價或整批不收費（#3592），
  * **同一個交易**每人走一次共用段開第一張。一人不符整批不寫（名額本來就是整批判）。
- * 已在班上的跳過。個別議價事後走帳單調整。
+ * 已在班上的跳過（價格不變）。只有幾位價格不同的，另外單人報名。
  */
 export async function batchEnrollWithFirstInvoices(
   pool: Pool,
@@ -567,6 +618,8 @@ export async function batchEnrollInTx(
   db: PoolClient,
   input: BatchFirstInvoiceInput,
 ): Promise<BatchFirstInvoiceOutcome> {
+  const terms = batchTerms(input);
+  if (terms.status !== 'ok') return terms;
   const ids = [...new Set(input.studentIds)];
   const seats = await lockClassSeats(db, {
     orgId: input.orgId,
@@ -593,9 +646,8 @@ export async function batchEnrollInTx(
       classId: input.classId,
       billingMode: input.billingMode,
       feeTemplateId: input.feeTemplateId,
-      // 照方案價：沒有議價、沒有改首期，所以也用不到財務權限
-      agreedAmount: null,
-      adjustmentNote: null,
+      agreedAmount: terms.agreedAmount,
+      adjustmentNote: terms.adjustmentNote,
       effectiveFrom: input.effectiveFrom,
       effectiveTo: null,
       amount: null,
@@ -604,11 +656,11 @@ export async function batchEnrollInTx(
       dueDate: null,
       sessionCount: input.sessionCount,
       notes: null,
-      canSetPrice: false,
+      canSetPrice: terms.canSetPrice,
     });
     if (r.status === 'already-enrolled') continue;
     if (r.status !== 'done') {
-      // 照方案價時不會發生
+      // 不改首期金額、權限上面判過，不會發生
       if (r.status === 'amount-note-required' || r.status === 'finance-required') {
         throw new Error(`batch enroll: ${r.status}`);
       }

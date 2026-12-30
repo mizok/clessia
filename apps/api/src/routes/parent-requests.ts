@@ -370,7 +370,15 @@ app.openapi(
     responses: {
       200: {
         description: '成功',
-        content: { 'application/json': { schema: z.object({ data: RequestSchema }) } },
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: RequestSchema,
+              /** 取消、退回待處理的試聽：他已經報名那班，學費要不要改請到帳單處理（#3489） */
+              enrolled: z.boolean(),
+            }),
+          },
+        },
       },
       400: {
         description: '狀態不合法、缺拒絕原因，或用 PATCH 排試聽（要走安排試聽）',
@@ -429,6 +437,7 @@ app.openapi(
 
     let after: Row = { ...prev, ...patch };
     let voidedInvoiceId: string | null = null;
+    let enrolled = false;
     if (kind === 'trial' && (body.status === 'pending' || body.status === 'cancelled')) {
       // 取消／退回待處理：作廢試聽單＋清掉試聽的堂，一個交易（計畫席 12-08）
       const pool = getAuth(c).pool;
@@ -451,6 +460,7 @@ app.openapi(
       }
       if (r.status === 'paid') return c.json(TRIAL_PAID, 409);
       voidedInvoiceId = r.voidedInvoiceId;
+      enrolled = r.enrolled;
       const { data: fresh } = await supabase
         .from(TABLE.trial)
         .select(SELECT.trial)
@@ -513,7 +523,7 @@ app.openapi(
       waitUntilFrom(c),
     );
 
-    return c.json({ data: toResponse(kind, after, orgId) }, 200);
+    return c.json({ data: toResponse(kind, after, orgId), enrolled }, 200);
   },
 );
 
@@ -811,6 +821,8 @@ app.openapi(
                 invoiceNo: z.string().nullable(),
                 amount: z.number(),
                 dueDate: z.string(),
+                /** 改安排：他已經報名原本那班，學費要不要改請到帳單處理（#3489） */
+                enrolled: z.boolean(),
               }),
             }),
           },
@@ -829,7 +841,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '已完成或已取消；改安排時舊的試聽單收過錢',
+        description: '已完成或已取消；他那天已經在這班；改安排時舊的試聽單收過錢',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -889,6 +901,8 @@ app.openapi(
           },
           400,
         );
+      case 'already-in-class':
+        return c.json({ error: '他已經在這班，不用再試聽', code: 'ALREADY_IN_CLASS' }, 409);
       case 'paid':
         return c.json(
           {
@@ -932,6 +946,7 @@ app.openapi(
           invoiceNo: r.invoiceNo,
           amount: r.amount,
           dueDate: r.dueDate,
+          enrolled: r.enrolled,
         },
       },
       200,

@@ -167,12 +167,13 @@
         <span class="text-sm text-zinc-500">位學生將被複製</span>
       </div>
 
-      <!-- 一律開單（擁有者 12-07 ②）：整批一個方案、照方案價，同交易每人開第一張；生效起＝今天 -->
+      <!-- 一律開單（擁有者 12-07 ②）：整批一個方案（照方案價或整批不收費），同交易每人開第一張；生效起＝今天 -->
       <div class="rounded-md border border-zinc-200 bg-zinc-50 p-4">
         <app-batch-plan-fields
           idPrefix="copy-roster-plan"
           [effectiveFrom]="today"
           [count]="filteredCount()"
+          [studentIds]="filteredStudentIds()"
           [classId]="targetClassId"
           [(plan)]="plan"
         />
@@ -204,9 +205,7 @@
       }
       @if ((copyResult()?.copied ?? 0) > 0) {
         <p class="m-0 text-sm text-zinc-700" data-testid="copy-roster-invoiced">
-          開了 {{ copyResult()!.copied }} 張帳單，合計 NT${{
-            copyResult()!.invoicedTotal.toLocaleString()
-          }}，收到錢才正式
+          {{ invoicedText(copyResult()!.copied, copyResult()!.invoicedTotal) }}
         </p>
       }
     </div>

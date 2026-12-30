@@ -60,7 +60,7 @@
     <button
       filterBarSearch
       type="button"
-      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+      class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-700 hover:before:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
       aria-label="更多動作"
       data-testid="staff-page-menu-mobile"
       (click)="mobileMenu.toggle($event)"
@@ -233,7 +233,7 @@
                     } @else if (staff.roles.includes('admin')) {
                       <button
                         type="button"
-                        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-3 hover:decoration-current wide:inline-block wide:min-h-0"
+                        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-3 hover:decoration-current max-wide:-my-[11px] wide:inline-block wide:min-h-0"
                         [attr.data-testid]="'permission-count-' + staff.id"
                         (click)="openPermissions(staff)"
                       >
@@ -242,14 +242,19 @@
                     }
                   </div>
 
+                  <!-- #3651 手機：科目與分校同一行、放不下才換行；沒科目不寫「—」（手機沒有欄位標題，看不出是什麼） -->
                   <div
-                    class="col-start-1 min-w-0 text-md wide:col-auto"
+                    class="col-start-1 min-w-0 text-md max-wide:flex max-wide:flex-wrap max-wide:items-baseline max-wide:gap-x-2 wide:col-auto"
                     [class.text-zinc-800]="staff.status === 'active'"
                     [class.text-zinc-600]="staff.status !== 'active'"
                   >
-                    {{ getSubjectsText(staff) }}
+                    @if (getSubjectsText(staff) === '—') {
+                      <span class="hidden wide:inline" data-testid="staff-no-subject">—</span>
+                    } @else {
+                      <span>{{ getSubjectsText(staff) }}</span>
+                    }
                     <!-- 稿的分校是連到分校設定的連結 -->
-                    <small class="mt-0.5 block text-sm text-zinc-600 tabular-nums">
+                    <small class="mt-0.5 block text-sm text-zinc-600 tabular-nums max-wide:mt-0">
                       @for (
                         name of campusNameList(staff.campusIds);
                         track $index;
@@ -257,22 +262,28 @@
                       ) {
                         <a
                           routerLink="/admin/settings/campuses"
-                          class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-3 wide:inline wide:min-h-0"
+                          class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-3 max-wide:-my-[11px] wide:inline wide:min-h-0"
                           >{{ name }}</a
                         >{{ last ? '' : '、' }}
                       }
-                      @if (staff.campusIds.length === 0) {
-                        <!-- 未指派紅字（12-05）：同「未指派」chip 的意思，一眼看出這位還沒分校 -->
+                      @if (staff.campusUnassigned) {
+                        <!-- 未指派紅字（12-05）：同頂端「N 位還沒指派分校」的判準（#3651：API 算好的 campusUnassigned） -->
                         <span
                           class="inline-flex h-5.5 items-center rounded-full bg-error-100 px-2 text-sm font-semibold whitespace-nowrap text-error-700"
                           data-testid="staff-unassigned-campus"
                           >未指派分校</span
                         >
+                      } @else if (staff.campusIds.length === 0) {
+                        <!-- #3651：看得到全部分校的管理員（擁有者）沒分校不是缺東西，寫一般灰字 -->
+                        <span data-testid="staff-all-campuses">全部分校</span>
                       }
                     </small>
                   </div>
 
-                  <div class="col-start-1 min-w-0 text-md font-semibold wide:col-auto">
+                  <!-- #3651 手機：狀態跟電話同一行，中間留 8px -->
+                  <div
+                    class="col-start-1 min-w-0 text-md font-semibold max-wide:flex max-wide:flex-wrap max-wide:items-center max-wide:gap-x-2 wide:col-auto"
+                  >
                     @if (staff.status === 'archived') {
                       {{ getStaffStatusText(staff.status) }}
                     } @else {
@@ -280,7 +291,8 @@
                     }
                     @if (staff.phone) {
                       <a
-                        class="inline-flex min-h-11 items-center text-sm font-normal text-zinc-600 tabular-nums underline underline-offset-3 hover:text-zinc-900 wide:min-h-0"
+                        class="inline-flex min-h-11 items-center text-sm font-normal text-zinc-600 tabular-nums underline underline-offset-3 hover:text-zinc-900 max-wide:-my-[11px] wide:min-h-0"
+                        data-testid="staff-phone"
                         [href]="'tel:' + staff.phone"
                         >{{ staff.phone }}</a
                       >

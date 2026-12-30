@@ -28,6 +28,7 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
 import { personHue } from '@shared/utils/person-hue.util';
 import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
+import { batchInvoicedText } from '../../../enrollments/fee-template-options.util';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 @Component({
@@ -71,9 +72,10 @@ export class StudentPickerDialogComponent implements OnInit {
   protected readonly searchQuery = signal('');
 
   // ── 計費：一律開單（擁有者 12-07 ②）──────────────────────────────────────
-  // 整批一個方案、照方案價，同一個交易每人開第一張。個別議價事後走帳單調整。
+  // 整批一個方案（照方案價或整批不收費，#3592），同一個交易每人開第一張。
   protected readonly today = inject(SystemClockService).todayTaipei();
   protected readonly plan = signal<BatchPlan | null>(null);
+  protected readonly invoicedText = batchInvoicedText;
   private readonly planFields = viewChild(BatchPlanFieldsComponent);
   protected readonly planMissing = computed(() => this.planFields()?.missing() ?? null);
 
@@ -148,6 +150,7 @@ export class StudentPickerDialogComponent implements OnInit {
 
   // 選中的人數
   protected readonly selectedCount = computed(() => this.selectedIds().size);
+  protected readonly selectedStudentIds = computed(() => [...this.selectedIds()]);
 
   // 選中的 Student 物件清單（Step 2 預覽用）
   protected readonly selectedStudents = computed(() =>
@@ -280,6 +283,7 @@ export class StudentPickerDialogComponent implements OnInit {
                   code === 'NO_BILLING_PERIOD' ||
                   code === 'NO_LESSONS_LEFT' ||
                   code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
+                  code === 'FINANCE_REQUIRED' ||
                   code === 'INVALID_FEE_TEMPLATE'
                 ? (err.error.error as string)
                 : '加入失敗，請稍後再試',

@@ -22,7 +22,7 @@ function exam(over: Partial<AcademyExamListItem> & { id: string }): AcademyExamL
     subjectId: null,
     subjectName: '數學',
     classCount: 1,
-    classes: [{ id: 'c-2a', name: '國二數學 A 班', courseId: 'k1' }],
+    classes: [{ id: 'c-2a', name: '國二數學 A 班', courseId: 'k1', myAccess: 'edit' }],
     scoreCount: 0,
     expectedCount: 18,
     expectedCountMissing: false,
@@ -98,6 +98,48 @@ describe('老師端成績登錄（#3122）', () => {
     expect(text()).not.toContain('還沒開始登');
   });
 
+  // #3545：點進去寫「只能看」，列表就不能寫「進行中」
+  it.each([
+    ['active', ['read'], '小考 · 只能看'],
+    ['active', ['read', 'none'], '小考 · 只能看'],
+    ['active', ['read', 'edit'], '小考 · 進行中'],
+    ['closed', ['read'], '小考 · 已完成'],
+  ] as const)('考試 %s、各班 %j → 寫「%s」', async (status, access, want) => {
+    const classes = access.map((myAccess, i) => ({
+      id: `c${i}`,
+      name: `班${i}`,
+      courseId: 'k',
+      myAccess,
+    }));
+    await render({ pending: [], all: [exam({ id: 'e1', status, classes })] });
+    el().querySelector<HTMLButtonElement>('[data-tab="all"]')!.click();
+    fixture.detectChanges();
+    expect(rows()[0].textContent).toContain(want);
+  });
+
+  // #3545：他登不了的永遠清不掉，不能算在待處理裡
+  it('只能看的考試不進待處理，也不算進分頁數字與標題；跨班有一班能改就照算', async () => {
+    const cls = (id: string, myAccess: 'edit' | 'read') => ({
+      id,
+      name: id,
+      courseId: 'k',
+      myAccess,
+    });
+    const list = [
+      exam({ id: 'ro-none', name: '只能看沒登', classes: [cls('a', 'read')] }),
+      exam({ id: 'ro-partial', name: '只能看登一半', scoreCount: 5, classes: [cls('a', 'read')] }),
+      exam({ id: 'mixed', name: '跨班', classes: [cls('a', 'read'), cls('b', 'edit')] }),
+    ];
+    await render({ pending: list });
+    expect(rows().map((r) => r.querySelector('a')?.textContent?.trim())).toEqual(['跨班']);
+    expect(text()).toContain('1 場還沒開始登成績。');
+    expect(text()).not.toContain('登到一半');
+    expect(el().querySelector('[data-tab="pending"] span')?.textContent?.trim()).toBe('1');
+    el().querySelector<HTMLButtonElement>('[data-tab="all"]')!.click();
+    fixture.detectChanges();
+    expect(rows()).toHaveLength(3);
+  });
+
   it('考試列：連到老師的登分頁；跨班只寫自己的班＋「另 N 個班」、進度標「（全場）」；單班不標', async () => {
     await render({
       pending: [
@@ -107,7 +149,7 @@ describe('老師端成績登錄（#3122）', () => {
           scoreCount: 21,
           expectedCount: 40,
           classes: [
-            { id: 'c-3a', name: '國三數學 A 班', courseId: 'k' },
+            { id: 'c-3a', name: '國三數學 A 班', courseId: 'k', myAccess: 'edit' },
             { id: 'c-3b', name: '國三數學 B 班', courseId: 'k' },
             { id: 'c-3e', name: '國三英文 A 班', courseId: 'k' },
           ],

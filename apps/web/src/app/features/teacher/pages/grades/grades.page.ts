@@ -68,16 +68,22 @@ export interface TeacherExamRow {
   readonly pct: number;
 }
 
+/** 跟登分頁同一個判準：沒有一班能改＝只能看（#3545） */
+const canEditExam = (exam: AcademyExamListItem): boolean =>
+  exam.classes.some((c) => c.myAccess === 'edit');
+
 export function toTeacherExamRow(
   exam: AcademyExamListItem,
   mine: ReadonlySet<string>,
 ): TeacherExamRow {
   const own = exam.classes.filter((c) => mine.has(c.id));
   const shown = own.length > 0 ? own : exam.classes;
+  // 考試已完成的照寫「已完成」
+  const status = exam.status !== 'active' ? '已完成' : canEditExam(exam) ? '進行中' : '只能看';
   return {
     id: exam.id,
     name: exam.name,
-    meta: `${TYPE_LABELS[exam.examType] ?? exam.examType} · ${exam.status === 'active' ? '進行中' : '已完成'}`,
+    meta: `${TYPE_LABELS[exam.examType] ?? exam.examType} · ${status}`,
     classes: shown.map((c) => c.name).join('、'),
     others: exam.classes.length - shown.length,
     when: [exam.subjectName, fmtDay(exam.examDate)].filter(Boolean).join(' · '),
@@ -85,8 +91,7 @@ export function toTeacherExamRow(
     expectedCount: exam.expectedCount,
     wholeExam: exam.classes.length > 1,
     closed: exam.status === 'closed',
-    pct:
-      exam.expectedCount > 0 ? Math.min(100, (exam.scoreCount / exam.expectedCount) * 100) : 0,
+    pct: exam.expectedCount > 0 ? Math.min(100, (exam.scoreCount / exam.expectedCount) * 100) : 0,
   };
 }
 
@@ -225,7 +230,8 @@ export class GradesPage implements TabLifecycle {
       .list({ todo: true, pageSize: PENDING_SIZE })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (res) => this.pending.set(res.data),
+        // 只能看的登不了、永遠清不掉，不算待處理（#3545）；「全部」照列
+        next: (res) => this.pending.set(res.data.filter(canEditExam)),
         error: () => {
           if (!quiet) this.pending.set(null);
         },

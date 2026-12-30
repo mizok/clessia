@@ -264,7 +264,8 @@ async function scanSessions(
   const { rows: items } = await db.query(
     `select ii.invoice_id, ii.enrollment_id, ii.period_month::text as period_month, ii.billing_period_id,
             -- 作廢重開的照第一張開帳的時間（#3501 重開照抄 priced_at）
-            coalesce(ii.priced_at, i.created_at)::text as invoice_at
+            coalesce(ii.priced_at, i.created_at)::text as invoice_at,
+            ii.suspended_session_ids as deducted
        from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
       where i.org_id = $1::uuid and i.voided_at is null and ii.type = 'tuition'
         and ii.enrollment_id = any($2::uuid[])`,
@@ -276,6 +277,7 @@ async function scanSessions(
     period_month: string | null;
     billing_period_id: string | null;
     invoice_at: string;
+    deducted: readonly string[] | null;
   }>;
 
   const days = await classDays(db, { orgId, classIds });
@@ -317,6 +319,8 @@ async function scanSessions(
         periodLabel = bp.name;
         invoice = tuition.find((t) => t.enrollment_id === e.id && t.billing_period_id === bp.id);
       }
+      // 開帳時已經因為停權扣掉的堂（#3455）：沒收過錢，再問會退第二次。照原價開的沒記，照列
+      if (invoice?.deducted?.includes(s.id)) continue;
       // 整期都在開課日以前（班延期）：那期不開帳，沒有錢可退，延期改期另外處理（#3529 第 5 點）。
       // 只看整期：10/1 停課沒補、10/8 才開課，同一期照收，那堂仍要問
       if (notOpenYet(days.get(s.class_id) ?? null, period)) continue;
@@ -338,6 +342,7 @@ async function scanSessions(
           lastDayUntil: e.last_day_until,
           createdAt: new Date(e.created_at).toISOString(),
           classEndDate: e.class_end,
+          billedAt: invoice?.invoice_at,
         },
         period,
       );
@@ -444,6 +449,8 @@ export async function saveDecisionsInTx(
   input: {
     orgId: string;
     userId: string;
+    /** 稽核的顯示名（補課請假後重新決定要先拿掉舊的不退，#3624） */
+    userName: string | null;
     reason: string;
     today: string;
     campusIds?: readonly string[] | null;
@@ -481,7 +488,12 @@ export async function saveDecisionsInTx(
   for (const r of input.rows) {
     const again = r.sessionIds.filter((sid) => find(r.enrollmentId, sid)!.makeupLeaveAt);
     if (again.length > 0)
-      await clearKeepsInTx(db, { orgId, sessionIds: again, enrollmentIds: [r.enrollmentId] });
+      await clearKeepsInTx(db, {
+        orgId,
+        sessionIds: again,
+        enrollmentIds: [r.enrollmentId],
+        audit: { userId, userName: input.userName, note: '補課請假，重新決定' },
+      });
   }
 
   const activated: Array<DecisionResult['activated'][number]> = [];
@@ -623,9 +635,22 @@ async function writeRefundInTx(
   return actionId;
 }
 
+/** 拿掉不退時寫進稽核的「誰、為什麼」（#3624）：改選是使用者填的原因，補課三條與重新決定是系統句 */
+export interface KeepUndoAudit {
+  readonly userId: string;
+  readonly userName: string | null;
+  readonly note: string;
+  /** 排到哪一堂補課（補課三條才有） */
+  readonly makeupSessionId?: string | null;
+}
+
 /**
- * 拿掉「不退（照收）」的決定，這幾堂回到還沒決定。改選（`DELETE /keeps`）與排了補課（#3471）共用；
- * 回真的拿掉的那幾列，稽核由呼叫端在 commit 之後寫。`campusIds`＝null 或沒給不限分校
+ * 拿掉「不退（照收）」的決定，這幾堂回到還沒決定。改選（`DELETE /keeps`）、排了補課（#3471）、
+ * 補課請假後重新決定共用；回真的拿掉的那幾列。
+ *
+ * 稽核在**同一筆交易**、一堂一筆（#3624）：原本那句不退原因、誰哪天選的只有被刪的這列有，
+ * 寫失敗就整筆不刪（照 period-moves，不走寫失敗只印警告的 logAudit）。
+ * `resource_type`＝enrollment：報名列沒刪，trigger 反查得到分校。`campusIds`＝null 或沒給不限分校
  */
 export async function clearKeepsInTx(
   db: Queryable,
@@ -634,6 +659,7 @@ export async function clearKeepsInTx(
     readonly sessionIds: readonly string[];
     readonly enrollmentIds: readonly string[];
     readonly campusIds?: readonly string[] | null;
+    readonly audit: KeepUndoAudit;
   },
 ): Promise<Array<{ enrollmentId: string; sessionId: string }>> {
   const { rows } = await db.query(
@@ -643,11 +669,39 @@ export async function clearKeepsInTx(
         and w.source = 'class_cancel' and w.keep_reason is not null
         and e.id = w.enrollment_id and cl.id = e.class_id
         and ($4::uuid[] is null or cl.campus_id = any($4::uuid[]))
-      returning w.enrollment_id, w.session_id`,
+      returning w.enrollment_id, w.session_id, w.keep_reason,
+                -- 沒有 decided_*＝沿用建立的人與時間（20261227062524）
+                coalesce(w.decided_by, w.created_by) as decided_by,
+                coalesce(w.decided_at, w.created_at)::text as decided_at`,
     [input.orgId, input.enrollmentIds, input.sessionIds, input.campusIds ?? null],
   );
-  return (rows as Array<{ enrollment_id: string; session_id: string }>).map((r) => ({
-    enrollmentId: r.enrollment_id,
-    sessionId: r.session_id,
-  }));
+  const removed = rows as Array<{
+    enrollment_id: string;
+    session_id: string;
+    keep_reason: string;
+    decided_by: string | null;
+    decided_at: string | null;
+  }>;
+  const { audit } = input;
+  for (const r of removed)
+    await db.query(
+      `insert into public.audit_logs
+         (org_id, user_id, user_name, resource_type, resource_id, resource_name, action, details)
+       values ($1::uuid, $2, $3, 'enrollment', $4, null, 'cancelled_unmade_keep_undo', $5::jsonb)`,
+      [
+        input.orgId,
+        audit.userId,
+        audit.userName,
+        r.enrollment_id,
+        JSON.stringify({
+          sessionIds: [r.session_id],
+          note: audit.note,
+          keepReason: r.keep_reason,
+          decidedBy: r.decided_by,
+          decidedAt: r.decided_at,
+          ...(audit.makeupSessionId ? { makeupSessionId: audit.makeupSessionId } : {}),
+        }),
+      ],
+    );
+  return removed.map((r) => ({ enrollmentId: r.enrollment_id, sessionId: r.session_id }));
 }

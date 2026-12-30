@@ -146,16 +146,25 @@ export function fakeBillingPool(opts: {
       return { rows: [{ id }] };
     }
     if (sql.includes("'tuition', t.enrollment_id")) {
-      const [invoiceId, enrollmentIds, amounts, billingPeriodId, periodMonth, notes, sessions] =
-        params as [
-          string,
-          string[],
-          number[],
-          string | null,
-          string | null,
-          Array<string | null>,
-          Array<number | null>,
-        ];
+      const [
+        invoiceId,
+        enrollmentIds,
+        amounts,
+        billingPeriodId,
+        periodMonth,
+        notes,
+        sessions,
+        suspended,
+      ] = params as [
+        string,
+        string[],
+        number[],
+        string | null,
+        string | null,
+        Array<string | null>,
+        Array<number | null>,
+        Array<string | null>,
+      ];
       await run(
         opts.client.from('invoice_items')['insert']!(
           enrollmentIds.map((enrollmentId, i) => ({
@@ -167,6 +176,7 @@ export function fakeBillingPool(opts: {
             billing_period_id: billingPeriodId,
             period_month: periodMonth,
             note: notes[i],
+            suspended_session_ids: suspended[i],
             billed_sessions: sessions[i],
           })),
         ),
@@ -289,6 +299,8 @@ export function fakeBillingPool(opts: {
     if (sql.includes('as original_end')) return { rows: [] };
     // 還沒產生的課（`billableSessions` 補的，#3501）：由契約驗，這裡一律沒有
     if (sql.includes('join public.schedules slot')) return { rows: [] };
+    // 哪幾天有人試聽（`trialDaysOf`，#3489）：由契約驗，這裡一律沒有
+    if (sql.includes('tr.student_id as "studentId"')) return { rows: [] };
     // 這期的堂（lib/period-sessions.ts，#3480）：照 REST fixture 的 sessions 排；沒有調課、補課紀錄
     if (sql.includes('from public.sessions s') && sql.includes('makeup_for_session_id is null')) {
       const [, classIds, start, end] = params as [string, string[], string, string];
@@ -318,6 +330,8 @@ export function fakeBillingPool(opts: {
           })),
       };
     }
+    // 停權過的報名（#3455）：這裡的替身都沒停過；扣停權的堂由 resume-suspension-3455 契約對真 Postgres 驗
+    if (sql.includes('from public.enrollment_pauses')) return { rows: [] };
     throw new Error(`fake pool：認不得的語句：${sql.trim().slice(0, 80)}`);
   };
 
