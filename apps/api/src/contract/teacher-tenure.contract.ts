@@ -329,6 +329,87 @@ run('任課判定看日期：現任不少、前任只限任期且唯讀（#2049�
     expect(score.status).toBe(403);
   });
 
+  describe('自己建的考試：任期過了只能看，不能改內容、標記完成、重開、刪除（#3543）', () => {
+    const insert = async (sql: string, values: unknown[]) =>
+      (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+    /** A 教到班結束那天，班在 `days` 天前結束（時段沒填結束日） */
+    const endedClass = async (days: number) => {
+      const id = await insert(
+        `insert into classes (org_id, campus_id, course_id, name, end_date)
+         select org_id, campus_id, course_id, $2, $3 from classes where id = $1`,
+        [fx.klass, `結束 ${days} 天的班`, shift(TODAY, -days)],
+      );
+      await q(
+        `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
+         select $1, 1, '18:00', '19:00', s.id, $3 from staff s where s.org_id = $4 and s.user_id = $2`,
+        [id, fx.userA, shift(TODAY, -100), ctx.orgId],
+      );
+      return id;
+    };
+    /** 每個動作各開一場新的：回四個動作的狀態碼，與做完後那場的樣子 */
+    const tryAll = async (who: 'A' | 'B', classIds: string[]) => {
+      const out: Record<string, unknown> = {};
+      for (const [name, status, method, path, body] of [
+        ['改內容', 'active', 'PUT', '', { name: '改過' }],
+        ['標記完成', 'active', 'PATCH', '/close', undefined],
+        ['重開', 'closed', 'PATCH', '/reopen', undefined],
+        ['刪除', 'active', 'DELETE', '', undefined],
+      ] as const) {
+        const exam = await insert(
+          `insert into academy_exams (org_id, name, exam_date, status, created_by)
+           values ($1, '自建', $2, $3, $4)`,
+          [ctx.orgId, BEFORE, status, who === 'A' ? fx.userA : fx.userB],
+        );
+        for (const id of classIds) {
+          await q('insert into academy_exam_classes (exam_id, class_id) values ($1, $2)', [
+            exam,
+            id,
+          ]);
+        }
+        const read = await as(who, `/api/academy-exams/${exam}`);
+        const res = await as(who, `/api/academy-exams/${exam}${path}`, {
+          method,
+          headers: { 'content-type': 'application/json' },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        const [now] = await q<{ name: string; status: string }>(
+          'select name, status::text from academy_exams where id = $1',
+          [exam],
+        );
+        out[name] = [read.status, res.status, now ? `${now.name} ${now.status}` : '沒了'];
+        await q('delete from academy_exam_classes where exam_id = $1', [exam]);
+        await q('delete from academy_exams where id = $1', [exam]);
+      }
+      return out;
+    };
+    const BLOCKED = {
+      改內容: [200, 403, '自建 active'],
+      標記完成: [200, 403, '自建 active'],
+      重開: [200, 403, '自建 closed'],
+      刪除: [200, 403, '自建 active'],
+    };
+    const ALLOWED = {
+      改內容: [200, 200, '改過 active'],
+      標記完成: [200, 200, '自建 closed'],
+      重開: [200, 200, '自建 active'],
+      刪除: [200, 200, '沒了'],
+    };
+
+    it('中途換手：前任 A 讀得到、四個動作都 403，考試沒變；現任 B 自己建的照舊可以', async () => {
+      expect(await tryAll('A', [fx.klass])).toEqual(BLOCKED);
+      expect(await tryAll('B', [fx.klass])).toEqual(ALLOWED);
+    });
+
+    it('班結束 31 天：擋；剛好 30 天：還可以', async () => {
+      expect(await tryAll('A', [await endedClass(31)])).toEqual(BLOCKED);
+      expect(await tryAll('A', [await endedClass(30)])).toEqual(ALLOWED);
+    });
+
+    it('兩班一起考、其中一班還在教：照登分的規則，可以', async () => {
+      expect(await tryAll('A', [fx.klass, await endedClass(10)])).toEqual(ALLOWED);
+    });
+  });
+
   it('待辦（還沒寫的聯絡簿）是寫入的提示：A 沒有、B 有', async () => {
     const day = AFTER;
     const a = await as('A', `/api/contact-book/missing?date=${day}`);

@@ -38,6 +38,7 @@ import { publicOrgMiddleware } from './lib/public-org';
 import invoicesRoute from './routes/invoices';
 import sessionPacksRoute from './routes/session-packs';
 import cancelledUnmadeRoute from './routes/cancelled-unmade';
+import classSettlementsRoute from './routes/class-settlements';
 import mealsRoute from './routes/meals';
 import billingRunsRoute from './routes/billing-runs';
 import periodMovesRoute from './routes/period-moves';
@@ -550,6 +551,8 @@ mount('/api/invoices', invoicesRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/session-packs', sessionPacksRoute, ADMIN_ONLY, { all: 'manage_finance' });
 // #3472 停課沒補課：名單課務或財務都能看（沒有財務權限不回金額）、決定只有財務 —— 權限在路由內分
 mount('/api/cancelled-unmade', cancelledUnmadeRoute, ADMIN_ONLY);
+// #3404 班結束後要處理的名單：有帳單金額，讀也擋
+mount('/api/class-settlements', classSettlementsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/meals', mealsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/billing-runs', billingRunsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/period-moves', periodMovesRoute, ADMIN_ONLY, { all: 'manage_finance' });

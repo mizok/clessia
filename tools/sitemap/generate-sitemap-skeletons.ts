@@ -112,7 +112,14 @@ function generatedBlock(f: RouteFacts): string {
     `**路由**：\`${route.absolutePath}\``,
     `**角色**：${roleLine(route)}`,
     `**選單位置**：${menuLocation(route)}`,
-    `**額外權限**：${route.permission ? `\`${route.permission}\`（\`permissionGuard\` + 選單隱藏）` : '無'}`,
+    `**額外權限**：${
+      route.permission
+        ? `${[route.permission]
+            .flat()
+            .map((p) => `\`${p}\``)
+            .join(' 或 ')}（\`permissionGuard\` + 選單隱藏）`
+        : '無'
+    }`,
     '',
     GEN_END,
   ];

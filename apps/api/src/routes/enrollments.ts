@@ -18,7 +18,10 @@ import {
   noBillingPeriodMessage,
   endsTooEarly,
   priceFirstItem,
+  zeroAmountMessage,
   type NoBillingPeriod,
+  type NoLessonsLeft,
+  type ZeroAmount,
 } from '../lib/enrollment-first-invoice';
 import { hasPermission } from '../lib/permissions';
 import { afterActivated } from '../lib/after-activated';
@@ -42,7 +45,6 @@ import {
   getCampusScope,
   type CampusScope,
 } from '../lib/campus-scope';
-import { setEnrollmentEnd } from '../lib/class-end';
 import { logAudit } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -233,9 +235,9 @@ const CreateEnrollmentSchema = z
 // 不收開始日（#3313）：收款後往前改，缺席跟著變多、帳單不變。畫面本來就沒有這個欄位；
 // 要改走 R18 移除原報名再重報。`.strict()`：還帶 effectiveFrom 來的回 400，不默默吞掉
 // 也不收計費（#3373）：改方式要連帳單一起處理，只有 `PUT /{id}/billing` 一條路
+// 也不收結束日（#3559）：直接改日期會繞過退班結算（少收、退錢），要提早結束走退班
 const UpdateEnrollmentSchema = z
   .object({
-    effectiveTo: z.string().date().nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })
   .strict()
@@ -501,7 +503,7 @@ export function noBillingPeriodError(c: Context<AppEnv>, r: NoBillingPeriod) {
 export function batchPlanError(
   c: Context<AppEnv>,
   outcome:
-    NoBillingPeriod | { readonly status: 'invalid-fee-template' | 'zero-amount-note-required' },
+    NoBillingPeriod | ZeroAmount | NoLessonsLeft | { readonly status: 'invalid-fee-template' },
 ) {
   switch (outcome.status) {
     case 'invalid-fee-template':
@@ -511,11 +513,17 @@ export function batchPlanError(
       );
     case 'no-billing-period':
       return noBillingPeriodError(c, outcome);
+    case 'no-lessons-left':
+      return c.json({ error: outcome.message, code: 'NO_LESSONS_LEFT' }, 400);
     case 'zero-amount-note-required':
       // 0 元要寫原因，批次沒有原因欄（個別議價事後走帳單調整）
       return c.json(
         {
-          error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
+          error: zeroAmountMessage(
+            outcome,
+            '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
+            '要逐筆報名寫原因',
+          ),
           code: 'ZERO_AMOUNT_NOTE_REQUIRED',
         },
         400,
@@ -945,6 +953,8 @@ app.openapi(
         );
       case 'ends-too-early':
         return c.json({ error: r.message, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
+      case 'no-lessons-left':
+        return c.json({ error: r.message, code: 'NO_LESSONS_LEFT' }, 400);
       case 'already-enrolled':
         return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
@@ -965,7 +975,10 @@ app.openapi(
         );
       case 'zero-amount-note-required':
         return c.json(
-          { error: '0 元要寫原因（為什麼不收）', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+          {
+            error: zeroAmountMessage(r, '0 元要寫原因（為什麼不收）', '要寫原因（為什麼不收）'),
+            code: 'ZERO_AMOUNT_NOTE_REQUIRED',
+          },
           400,
         );
       case 'finance-required':
@@ -1053,7 +1066,8 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '帶了不收的欄位（開始日不能改，#3313；計費走 PUT /{id}/billing，#3373）',
+        description:
+          '帶了不收的欄位（開始日不能改，#3313；計費走 PUT /{id}/billing，#3373；結束日走退班，#3559）',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       500: {
@@ -1082,15 +1096,7 @@ app.openapi(
       .single();
 
     const updates: Record<string, unknown> = {};
-    if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
-
-    // 行政改了結束日，就不再是收班寫的那天：收班快照跟著刪，不然到期會被當成跟著班結束（#3476）
-    if (body.effectiveTo !== undefined) {
-      const pool = getAuth(c).pool;
-      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
-      await setEnrollmentEnd(pool, { orgId, id, effectiveTo: body.effectiveTo });
-    }
 
     const { data, error } = await supabase
       .from('enrollments')
@@ -2380,6 +2386,8 @@ const ProrationPreviewResultSchema = z
     periodLabel: z.string(),
     /** 報名比開課早時的開課日；其餘 null */
     opensOn: z.string().nullable(),
+    /** 報名那期已經沒有他要付的課、算在下一堂課那期（#3531）：那堂哪天上；其餘 null */
+    nextLessonOn: z.string().nullable(),
   })
   .openapi('ProrationPreviewResult');
 
@@ -2397,7 +2405,8 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日',
+        description:
+          '方案不能用；EFFECTIVE_TO_TOO_EARLY：生效迄早於生效起或開課日；NO_LESSONS_LEFT：課都排完了，班結束或生效迄以前沒有課',
       },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -2424,9 +2433,12 @@ app.openapi(
     if (tooEarly) return c.json({ error: tooEarly, code: 'EFFECTIVE_TO_TOO_EARLY' }, 400);
     const priced = await priceFirstItem(pool, input);
     if (priced.status !== 'ok') return batchPlanError(c, priced);
-    const { fullAmount, amount, note, opensOn } = priced;
+    if (priced.noLessons?.never) {
+      return batchPlanError(c, { status: 'no-lessons-left', message: priced.noLessons.text });
+    }
+    const { fullAmount, amount, note, opensOn, nextLessonOn } = priced;
     return c.json(
-      { fullAmount, amount, note, opensOn, periodLabel: priced.periodLabel ?? '' },
+      { fullAmount, amount, note, opensOn, nextLessonOn, periodLabel: priced.periodLabel ?? '' },
       200,
     );
   },
@@ -2561,6 +2573,7 @@ app.openapi(
       case 'invalid-fee-template':
       case 'no-billing-period':
       case 'zero-amount-note-required':
+      case 'no-lessons-left':
         return batchPlanError(c, outcome);
     }
 
@@ -2936,6 +2949,7 @@ app.openapi(
       case 'invalid-fee-template':
       case 'no-billing-period':
       case 'zero-amount-note-required':
+      case 'no-lessons-left':
         return batchPlanError(c, outcome);
     }
     // 跟 plan 之間有人搶先報進來的，ON CONFLICT 跳過 —— 算進 skipped

@@ -2,8 +2,21 @@ import { inject } from '@angular/core';
 import { Router, type CanActivateFn } from '@angular/router';
 import { unauthenticatedRedirect } from './auth.guard';
 import { AuthService } from './auth.service';
+import type { PagePermission } from './smart-enums/routes-catalog';
 
-export function permissionGuard(permission: string): CanActivateFn {
+/**
+ * 頁面要的權限有沒有：一個就看那一個；給好幾個＝**任一個就行**（#3472 停課頁：課程或財務都進得來，
+ * 進來後各自能做的事由頁面與 API 再分）。沒宣告＝不限；空陣列＝誰都不行。選單與 `permissionGuard` 共用這支。
+ */
+export function anyPermission(
+  need: PagePermission | undefined,
+  has: (permission: string) => boolean,
+): boolean {
+  if (need === undefined) return true;
+  return (typeof need === 'string' ? [need] : need).some(has);
+}
+
+export function permissionGuard(permission: PagePermission): CanActivateFn {
   const guard: CanActivateFn = async (_route, state) => {
     const auth = inject(AuthService);
     const router = inject(Router);
@@ -13,7 +26,7 @@ export function permissionGuard(permission: string): CanActivateFn {
     }
 
     // Check if user has the required permission
-    if (auth.hasPermission(permission)) {
+    if (anyPermission(permission, (p) => auth.hasPermission(p))) {
       return true;
     }
 

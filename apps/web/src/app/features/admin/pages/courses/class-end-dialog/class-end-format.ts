@@ -19,14 +19,30 @@ export const tellsParents = (
 /** 整班家長都會通知的班數：跟 `announceClassEnd` 發整班通知同一個條件 */
 const toldCount = (d: BatchClassEnd) => d.classes.filter((c) => tellsParents([c])).length;
 
+/** 只有部分的班會通知：首句寫幾個班，哪幾班標在那一班底下（#3576） */
+export const tellsSome = (d: BatchClassEnd) => {
+  const n = toldCount(d);
+  return n > 0 && n < d.classes.length;
+};
+
+/** 不發整班通知的班寫這句（#3616）。取消了餐的那位照樣收到通知；沒有學生要結束就不用寫 */
+export const notTold = (endingCount: number, hasMeals: boolean) =>
+  endingCount > 0
+    ? `不會通知這班的家長${hasMeals ? '（有取消餐的那位除外）' : ''}，需要的話請自己聯絡`
+    : '';
+
+type MealLists = Pick<BatchClassEnd, 'meals' | 'todayMeals' | 'elsewhereMeals'>;
+type AnyMeals = { readonly [K in keyof MealLists]: readonly unknown[] };
+export const hasMeals = (d: AnyMeals) =>
+  d.meals.length + d.todayMeals.length + d.elsewhereMeals.length > 0;
+
 /** 首句後半：會通知哪些家長（#3549）。沒有課要取消的班，取消了餐一樣會通知那位家長 */
 export function willTellParents(d: BatchClassEnd): string {
   const n = toldCount(d);
   if (n > 0 && n === d.classes.length) return '，並通知這些班的家長';
-  if (n > 0) return `，並通知其中 ${n} 個班的家長；其他班沒有課要取消，有取消餐的才通知那位家長`;
-  return d.meals.length + d.todayMeals.length + d.elsewhereMeals.length > 0
-    ? '，有取消餐的會通知那位家長'
-    : '';
+  if (n > 0)
+    return `，並通知其中 ${n} 個班的家長（下面有標）；其他班沒有課要取消，有取消餐的才通知那位家長`;
+  return hasMeals(d) ? '，有取消餐的會通知那位家長' : '';
 }
 
 /** 完成提示的後半；`picked`＝行政勾了要取消的餐 */

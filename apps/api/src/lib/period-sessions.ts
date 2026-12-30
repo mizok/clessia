@@ -13,7 +13,7 @@ import { buildSessionGenerationPlan } from '../domain/session-assignment/session
 import type { Queryable } from './identity-sql';
 import type { DateRange } from './proration';
 import { isOnAttendeeList } from './session-roster';
-import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
+import { coveredThrough, SESSIONS_THROUGH_SQL, type ScheduleRange } from './schedule-effective';
 import { addDaysToDateString } from './taipei-date';
 
 export type PeriodSessionState = 'held' | 'moved' | 'cancelled' | 'made_up' | 'class_ended';
@@ -73,6 +73,13 @@ export const CLASS_END_RUN_ID_SQL = `case when s.status = 'cancelled' then coale
                                 and r.batch_id = latest.batch_id
    limit 1)) end`;
 
+/**
+ * 這堂是單獨加開的（SQL，`s`＝sessions）：有「加開」的課務異動。不看 `schedule_id`，刪掉固定課表後會變空。
+ * 學費的分母不算它；也只有它能指定為補課（#3471）
+ */
+export const SINGLY_ADDED_SQL = `exists (select 1 from public.schedule_changes sc
+   where sc.session_id = s.id and sc.change_type = 'creation')`;
+
 /** 一班一期一份（多班一次撈，回 classId → 那班的堂，依原本日期排） */
 export async function periodSessions(
   db: Queryable,
@@ -108,8 +115,7 @@ export async function periodSessions(
       where s.org_id = $1::uuid and s.class_id = any($2::uuid[])
         and s.makeup_for_session_id is null
         -- 純加課不算：沒有對應原本哪一堂的單堂加開（補課已經在上面排除）
-        and not exists (select 1 from public.schedule_changes sc
-                         where sc.session_id = s.id and sc.change_type = 'creation')
+        and not ${SINGLY_ADDED_SQL}
         and (s.session_date between $3::date and $4::date
              or exists (select 1 from public.schedule_changes sc
                          where sc.session_id = s.id and sc.change_type = 'reschedule'
@@ -223,6 +229,37 @@ export async function billableSessions(
     out.set(classId, { rows: [...before, ...planned], openEnded: false });
   }
   return out;
+}
+
+/**
+ * 從哪天起還沒排課（#3531）：課排到的那天、固定課表接著涵蓋到的那天，取晚的，隔天起。
+ * 離 `to`（班結束日）不到 `OPEN_ENDED_DAYS` 天＝已經排完，回 null。
+ * 不能看 `billableSessions` 的 `openEnded`：後面一堂都沒產生時它是 false。
+ */
+export async function unscheduledFrom(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly classId: string;
+    readonly from: string;
+    readonly to: string;
+  },
+): Promise<string | null> {
+  const { rows } = await db.query(
+    `select (${SESSIONS_THROUGH_SQL})::text as through,
+            coalesce((select json_agg(json_build_object('effectiveFrom', slot.effective_from,
+                                                        'effectiveTo', slot.effective_to))
+                        from public.schedules slot where slot.class_id = c.id), '[]') as schedules
+       from public.classes c where c.org_id = $1::uuid and c.id = $2::uuid`,
+    [input.orgId, input.classId],
+  );
+  const { through, schedules } = rows[0] as { through: string | null; schedules: ScheduleRange[] };
+  const next = through ? addDaysToDateString(through, 1) : input.from;
+  if (next > input.to) return null;
+  const covered = coveredThrough(schedules, next, input.to) ?? addDaysToDateString(next, -1);
+  return addDaysToDateString(covered, OPEN_ENDED_DAYS) <= input.to
+    ? addDaysToDateString(covered, 1)
+    : null;
 }
 
 /** 尾端連續幾天沒有固定課表，就當作後面的課還沒排（討論席 12-27，#3501） */

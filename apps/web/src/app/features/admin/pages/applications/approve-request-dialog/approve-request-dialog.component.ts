@@ -247,10 +247,10 @@ const ERROR_MESSAGES: Record<string, string> = {
               }
             </div>
 
-            @if (result().noPeriod; as text) {
+            @if (cannotBill(); as text) {
               <p class="m-0 text-md text-error-700" role="alert" data-testid="no-period">
                 {{ text }}
-                @if (canSetPrice) {
+                @if (canSetPrice && result().noPeriod) {
                   <a
                     class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
                     [href]="periodsTabUrl"
@@ -403,7 +403,7 @@ const ERROR_MESSAGES: Record<string, string> = {
             type="submit"
             form="approve-form"
             class="hidden h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:inline-flex"
-            [attr.aria-disabled]="!!stepHint() || !!result().noPeriod || loading()"
+            [attr.aria-disabled]="!!stepHint() || !!cannotBill() || loading()"
             data-testid="next"
           >
             下一步
@@ -585,8 +585,11 @@ export class ApproveRequestDialogComponent implements OnInit {
     return this.fromError() ? '生效起不能晚於班級結束日' : '';
   });
 
+  /** 開不出第一張：要的那期還沒建，或日期裡沒有課（伺服器那句） */
+  protected readonly cannotBill = computed(() => this.result().noPeriod ?? this.result().noLessons);
+
   protected readonly canSubmit = computed(
-    () => !this.loading() && !this.missingHint() && !this.result().noPeriod,
+    () => !this.loading() && !this.missingHint() && !this.cannotBill(),
   );
 
   constructor() {
@@ -672,7 +675,7 @@ export class ApproveRequestDialogComponent implements OnInit {
   }
 
   protected next(): void {
-    if (this.loading() || this.stepHint() || this.result().noPeriod) return;
+    if (this.loading() || this.stepHint() || this.cannotBill()) return;
     this.step.set(2);
     afterNextRender(() => document.getElementById('approve-amount')?.focus(), {
       injector: this.injector,
@@ -735,6 +738,7 @@ export class ApproveRequestDialogComponent implements OnInit {
           (code === 'CLASS_ENDED' ||
           code === 'CLASS_INACTIVE' ||
           code === 'NO_BILLING_PERIOD' ||
+          code === 'NO_LESSONS_LEFT' ||
           code === 'ENROLLMENT_AFTER_CLASS_END'
             ? err.error?.error
             : code && ERROR_MESSAGES[code]) ??

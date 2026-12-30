@@ -7,6 +7,7 @@ import {
   DAY_SLOT_COLUMNS,
   daySlotsNeeded,
   isListedWithMakeups,
+  isVisibleToParent,
   toDaySlots,
   type DaySlots,
   type EnrollmentRange,
@@ -95,11 +96,9 @@ function toEnrollmentRanges(
   rows: readonly Record<string, unknown>[],
   studentId: string,
 ): EnrollmentRange[] {
-  return (rows as unknown as Array<EnrollmentRangeRow & { class_id: string }>).map((row) => ({
-    classId: row.class_id,
-    studentId,
-    ...toEnrollmentRange(row),
-  }));
+  return (rows as unknown as Array<EnrollmentRangeRow & { class_id: string }>)
+    .filter((row) => isVisibleToParent(row.status, row.effective_to))
+    .map((row) => ({ classId: row.class_id, studentId, ...toEnrollmentRange(row) }));
 }
 
 /** `班|日期` → 那天沒停課的每一堂的補課名單；**只收有補課的那幾天**，其他天照報名日期 */

@@ -85,7 +85,7 @@ function seed(
 function failing(): unknown {
   const result = { data: null, error: { message: 'boom' } };
   const q: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'order']) q[m] = () => q;
+  for (const m of ['select', 'eq', 'neq', 'in', 'gte', 'lte', 'order']) q[m] = () => q;
   q['maybeSingle'] = () => Promise.resolve(result);
   q['then'] = (ok: (v: unknown) => unknown) => Promise.resolve(result).then(ok);
   return q;

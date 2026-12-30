@@ -1176,8 +1176,8 @@
     --motion-settle-min: calc(0.3s * var(--motion-scale));
     --motion-settle-max: calc(0.54s * var(--motion-scale));
     /* 手機選完身分：logo 滑到中間、三片依序長回來、換成「你好！名字」（整段，裡面的先後在 role-launch.ts）→ 首頁淡入
-       （#3562、#3586，擁有者 12-27） */
-    --motion-launch: calc(1.2s * var(--motion-scale));
+       （#3562、#3586，擁有者 12-27；12-30 看過 1.2／1.8／2.4 秒選 1.8，#3612） */
+    --motion-launch: calc(1.8s * var(--motion-scale));
     --motion-launch-fade: calc(0.16s * var(--motion-scale));
     /* 往下捲的箭頭（#3552）：漂一個來回；出現前先停多久 */
     --motion-hint-drift: calc(1.6s * var(--motion-scale));
