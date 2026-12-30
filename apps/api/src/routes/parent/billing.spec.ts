@@ -104,6 +104,7 @@ const PAID_INVOICE = {
 function fakeChildDb(pageInvoices: unknown[], allInvoices: unknown[]) {
   return {
     orgPaymentInfo: async () => ({ paymentInfo: null, error: null }),
+    withdrawSettling: async () => ({ rows: new Map(), error: null }),
     // #1314 PP1：本學期查 billing_periods —— 這組測試不看它，回沒有學期
     orgRef: () => ({ select: () => chainable(() => ({ data: [], error: null })) }),
     from: () => ({
@@ -188,7 +189,7 @@ describe('GET /api/me/billing', () => {
 
   // 家長資料面（#1314 PP2）：回應鍵集合是契約 —— 這一輪只多 campusName，
   // 之後誰再加欄位（尤其是 note／recordedBy 這類內部欄位）會在這裡紅燈
-  it('回應的鍵集合固定：只比上一版多 campusName（#3298）；className 來自報名的班', async () => {
+  it('回應的鍵集合固定：只比上一版多 withdrawal（#3512）；className 來自報名的班', async () => {
     const withEnrollment = {
       ...UNPAID_INVOICE,
       invoice_no: 'INV-2609-001',
@@ -230,6 +231,8 @@ describe('GET /api/me/billing', () => {
         'status',
         'total',
         'voidedAt',
+        // 退班造成的多繳（#3512）：班名與決定不退了沒，不帶原因
+        'withdrawal',
       ].sort(),
     );
     const items = inv['items'] as Array<Record<string, unknown>>;

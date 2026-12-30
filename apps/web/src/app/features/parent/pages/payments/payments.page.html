@@ -139,9 +139,7 @@
             <span>繳費期限 {{ monthDay(invoice.dueDate) }}</span>
           }
         } @else if (kind === 'paid') {
-          <app-status-dot [tone]="invoice.status === 'overrefunded' ? 'inactive' : 'done'">{{
-            statusText(invoice)
-          }}</app-status-dot>
+          <app-status-dot [tone]="paidTone(invoice)">{{ statusText(invoice) }}</app-status-dot>
           <span>{{ periodLabel(invoice) }}</span>
           @if (paidOn(invoice); as paidAt) {
             <span>{{ monthDay(paidAt) }} 繳清</span>
@@ -516,6 +514,11 @@
         <p class="m-0 mt-3 text-base font-semibold text-zinc-900" data-part="dialog-lead">
           {{ statusText(inv) }}
         </p>
+        @if (inv.withdrawal?.kept) {
+          <p class="m-0 mt-1 text-md text-zinc-700" data-part="withdraw-kept">
+            {{ withdrawKeptText }}
+          </p>
+        }
 
         <!-- 2 費用明細 -->
         <div class="mt-4 flex flex-col gap-1" data-part="detail-items">

@@ -1,5 +1,5 @@
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
-import { movedFromText } from '@core/invoices.service';
+import { WITHDRAW_KEPT_TEXT, movedFromText } from '@core/invoices.service';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import {
   Component,
@@ -240,6 +240,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   });
 
   protected readonly field = FIELD;
+  protected readonly withdrawKeptText = WITHDRAW_KEPT_TEXT;
   protected readonly reportedTag = REPORTED_TAG;
   protected readonly canReport = canReport;
   protected readonly reportNotice = reportNotice;
@@ -260,6 +261,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   }
   protected statusText(invoice: ParentInvoice): string {
     return statusText(invoice, this.today());
+  }
+  /** 還沒結完的（多退、退班結算中 #3512）不畫綠勾 */
+  protected paidTone(invoice: ParentInvoice): 'inactive' | 'done' {
+    const settling = invoice.withdrawal !== null && !invoice.withdrawal.kept;
+    return invoice.status === 'overrefunded' || settling ? 'inactive' : 'done';
   }
   protected rowLabel(invoice: ParentInvoice): string {
     return rowLabel(invoice, this.today());

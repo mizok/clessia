@@ -36,6 +36,8 @@ export interface OverpaidRow {
   total: number;
   netPaid: number;
   overpaid: number;
+  /** 退班造成的：決定不退之後家長會在帳單看到 `WITHDRAW_KEPT_TEXT`（#3512） */
+  fromWithdrawal: boolean;
 }
 
 /** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
@@ -145,6 +147,9 @@ export function invoiceItemLabel(item: {
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
+
+/** 退班多繳、決定不退之後，家長帳單裡的那句（擁有者 12-30 定）；財務按〔決定不退〕時的預告同一句（#3512） */
+export const WITHDRAW_KEPT_TEXT = '退班已結算，不另外退費。有問題請洽櫃檯。';
 
 /** 班延期改過期的學費（#3529）：「原 10–12 月，班改到 1/5 開課」；後台與家長同一句 */
 export function movedFromText(moved: { label: string; opensOn: string }): string {
