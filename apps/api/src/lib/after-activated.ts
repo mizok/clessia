@@ -21,7 +21,8 @@ export async function afterActivated(
     | { via: 'payment'; paymentId: string }
     | { via: 'zero_invoice' }
     | { via: 'refund'; actionId: string }
-    | { via: 'withdrawal'; enrollmentId: string },
+    | { via: 'withdrawal'; enrollmentId: string }
+    | { via: 'class_end_settle'; enrollmentId: string },
 ): Promise<void> {
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');
@@ -86,6 +87,8 @@ export async function afterActivated(
   }
   // 交易外發（pg-pool-writes rule 7）；失敗只記 log，收款不回滾
   for (const q of r.completed) {
+    // 班已經結束才繳清的（#3404）：沒有課可以上了，不發「報名已完成」；申請照樣標完成
+    if (q.classEnded) continue;
     const job = notifyEnrollmentCompleted(supabase, {
       orgId,
       requestId: q.id,

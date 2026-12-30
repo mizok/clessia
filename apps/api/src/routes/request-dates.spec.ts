@@ -13,6 +13,8 @@ import app from '../index';
 const NOT_A_DATE: Record<string, string> = {
   'PATCH /api/org/settings gradePromotionMonthDay': 'MM-DD，沒有年',
   'GET /api/classes/{id}/sessions/preview excludeDates': '逗號分隔的多個日期，只拿來比對、不進 DB',
+  'POST /api/class-settlements/{enrollmentId} settledAt':
+    '表單給的處理時間原樣帶回，只拿來比對（不同就 409），不是使用者填的日期',
 };
 
 const DATE_NAME = /(^from|^to|[dD]ates?|[bB]irthday|[dD]ay|From|To|At)$/;

@@ -42,6 +42,8 @@ export interface ChangedRow {
   readonly studentId: string;
   readonly studentName: string;
   readonly className: string;
+  /** 班已經結束、他的結束日也過了：不發「報名已完成」（#3404） */
+  readonly classEnded?: boolean;
 }
 
 /** 這筆收款結掉的家長回報（R25，#3352）：交易外發「已收到」給家長 */
@@ -274,10 +276,13 @@ export async function completeRequestsOnInvoice(
             AND enrollment_id IN (${INVOICE_ENROLLMENTS})
             -- 報名已經結束的不標完成、不發「報名已完成」（#3477；結束時本該已取消，這裡是保險）
             AND enrollment_id NOT IN (SELECT id FROM enrollments WHERE status IN ('withdrawal', 'void'))
-          RETURNING id, student_id, class_id)
-       SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name
+          RETURNING id, student_id, class_id, enrollment_id)
+       SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name,
+              EXISTS (SELECT 1 FROM enrollment_end_snapshots x JOIN enrollments e ON e.id = x.enrollment_id
+                       WHERE x.enrollment_id = d.enrollment_id
+                         AND e.effective_to < (now() AT TIME ZONE 'Asia/Taipei')::date) AS class_ended
          FROM done d JOIN students s ON s.id = d.student_id LEFT JOIN classes c ON c.id = d.class_id`,
     [invoiceId, orgId],
   );
-  return rows.map(toChanged);
+  return rows.map((r) => ({ ...toChanged(r), classEnded: r['class_ended'] === true }));
 }

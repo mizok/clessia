@@ -142,6 +142,8 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<
 
 /** 退班時調整的明細，伺服器寫的備註開頭（`withdraw-settlement.ts`） */
 const WITHDRAW_NOTE = '退班：';
+/** 班結束後調整的（`class-settle-decide.ts`，#3404） */
+const CLASS_END_NOTE = '班結束：';
 
 /** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300），不收的堂寫「沒上的課」（#3455） */
 export function invoiceItemLabel(item: {
@@ -152,6 +154,7 @@ export function invoiceItemLabel(item: {
 }): string {
   if (item.waiverRole === 'waive') return '沒上的課';
   if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
+  if (item.type === 'adjustment' && item.note?.startsWith(CLASS_END_NOTE)) return '班結束';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
@@ -176,7 +179,7 @@ export function invoiceItemDescription(
   const when =
     item.billingPeriodName ??
     (item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月` : null);
-  const note = item.note?.replace(WITHDRAW_NOTE, '');
+  const note = item.note?.replace(WITHDRAW_NOTE, '').replace(CLASS_END_NOTE, '');
   // 改過期的（#3529）：原本的備註是舊那期的算式，照留；前面先寫現在是哪期、為什麼
   const describe = item.movedFrom ? [when, movedFromText(item.movedFrom), note] : [note ?? when];
   // 「退班」寫在類型那格了，說明不再重複
@@ -443,6 +446,8 @@ export type RefundReason =
   | 'mistake'
   | 'transfer'
   | 'withdrawal_settle'
+  /** 班結束後處理時的決定（#3404） */
+  | 'class_end_settle'
   /** 決定不退多繳的（#3477 PR2）：amount＝當時多繳的金額，不是退出去的錢 */
   | 'keep_overpaid';
 
