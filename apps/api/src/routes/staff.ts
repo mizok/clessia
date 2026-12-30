@@ -22,7 +22,6 @@ import {
   CampusCountsSchema,
   DbUuidSchema,
   NicknameSchema,
-  QueryBooleanSchema,
   UuidListQuerySchema,
 } from '../lib/validation';
 import { findInOrg, inOrg } from '../lib/org-scope';
