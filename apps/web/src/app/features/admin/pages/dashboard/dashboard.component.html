@@ -1310,7 +1310,7 @@
       </ul>
     }
     @if (todo.pending) {
-      <p class="m-0 flex min-h-[48px]! items-center" data-testid="todo-pending">
+      <p class="m-0 flex min-h-[48px] items-center" data-testid="todo-pending">
         <span
           class="p-skeleton block h-[1em] w-[14em] max-w-full rounded-sm"
           aria-hidden="true"
@@ -1318,25 +1318,28 @@
         <span class="sr-only">載入中</span>
       </p>
     } @else if (todo.ready.length === 0) {
-      <p class="m-0 flex min-h-[48px]! items-center text-md text-zinc-600" data-testid="todo-clear">
+      <p class="m-0 flex min-h-[48px] items-center text-md text-zinc-600" data-testid="todo-clear">
         {{ todo.failed.length > 0 ? '其他沒有待處理的事' : '沒有待處理的事' }}
       </p>
     } @else if (todo.ready.length === 1) {
       @let only = todo.ready[0];
-      <a
-        class="flex min-h-[48px]! items-center gap-3 rounded-md border border-solid border-accent-200 bg-accent-50 px-3 py-2 text-base font-semibold text-zinc-900 no-underline hover:bg-accent-100"
-        data-testid="todo-only"
-        [routerLink]="only.routerLink"
-        [queryParams]="only.queryParams ?? {}"
-      >
-        <span class="min-w-0 flex-1">{{ todoFull(only) }}</span>
-        <i class="pi pi-arrow-right shrink-0 text-sm" aria-hidden="true"></i>
-      </a>
+      <!-- 外框撐到 48，跟其他幾種狀態同高（連結、按鈕自己只有 44） -->
+      <div class="grid min-h-[48px]">
+        <a
+          class="flex min-h-11 items-center gap-3 rounded-md border border-solid border-accent-200 bg-accent-50 px-3 py-2 text-base font-semibold text-zinc-900 no-underline hover:bg-accent-100"
+          data-testid="todo-only"
+          [routerLink]="only.routerLink"
+          [queryParams]="only.queryParams ?? {}"
+        >
+          <span class="min-w-0 flex-1">{{ todoFull(only) }}</span>
+          <i class="pi pi-arrow-right shrink-0 text-sm" aria-hidden="true"></i>
+        </a>
+      </div>
     } @else {
-      <div class="rounded-md border border-solid border-accent-200 bg-accent-50">
+      <div class="grid min-h-[48px] rounded-md border border-solid border-accent-200 bg-accent-50">
         <button
           type="button"
-          class="flex min-h-[46px]! w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left text-base text-zinc-900 [font-family:inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-900"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left text-base text-zinc-900 [font-family:inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-900"
           aria-controls="dashboard-todo-list"
           [attr.aria-expanded]="todoOpen()"
           data-testid="todo-toggle"
