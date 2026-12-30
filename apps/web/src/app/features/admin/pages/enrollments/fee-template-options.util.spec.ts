@@ -1,6 +1,10 @@
 import type { BillingCalendar } from '@core/billing-calendars.service';
 import type { FeeTemplate } from '@core/fee-templates.service';
-import { feeTemplateOptions, lastUsedTemplate } from './fee-template-options.util';
+import {
+  batchInvoicedText,
+  feeTemplateOptions,
+  lastUsedTemplate,
+} from './fee-template-options.util';
 
 const tpl = (id: string, calendarId: string | null, amount: number) =>
   ({ id, name: id, billingMode: 'period', calendarId, amount }) as FeeTemplate;
@@ -34,4 +38,9 @@ describe('fee-template-options.util（期制）', () => {
     expect(lastUsedTemplate(history, templates)?.id).toBe('新');
     expect(lastUsedTemplate([], templates)).toBeNull();
   });
+});
+
+it('批次報名的結果：整批不收費寫已繳清，其餘寫收到錢才正式（#3592）', () => {
+  expect(batchInvoicedText(3, 0)).toBe('開了 3 張 0 元的帳單，已繳清');
+  expect(batchInvoicedText(3, 9300)).toBe('開了 3 張帳單，合計 NT$9,300，收到錢才正式');
 });

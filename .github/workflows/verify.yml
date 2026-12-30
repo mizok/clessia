@@ -317,14 +317,19 @@ jobs:
             npx vitest run --config vitest.contract.config.mts
         working-directory: apps/api
 
-  # ── axe 無障礙掃描（易用性第 6 線）：serious／critical 比 baseline 多就擋 PR ──────────
+  # ── axe 無障礙掃描（易用性第 6 線）：serious／critical 比 baseline 多就擋 ──────────────────
   #
-  # 起真的 supabase＋API＋web，用 login-link 換三個角色的登入態，掃登入頁、管理端儀表板／學生／帳單／課表、
-  # 老師課表、家長首頁、公開試聽頁（1280／390 兩寬）。工具與頁面清單：tools/a11y-scan/。
-  # 只在動到 apps/web／apps/api／supabase／tools/a11y-scan／tools/ci／本 workflow 時跑（理由與 base 判法同 api-contract）。
-  a11y:
-    # 釘 24.04：ubuntu-latest 已是 26.04，playwright 1.60 的 chromium --with-deps 在上面裝不起來
-    runs-on: ubuntu-24.04
+  # 掃描本體在 a11y.yml（每天排程的 a11y-daily.yml 呼叫同一份），照寬度拆兩份平行（#3626）。
+  # 這裡先判斷要不要掃，判斷結果用 input 傳過去：**不掃也是跑完一個 success 的 job、只印理由**，
+  # 不是把 job 整個 skip —— migrate 接 verify 的 conclusion，這裡不能出現「看起來像失敗」或「看起來像掃過」。
+  #   1. 沒動到 apps/web／apps/api／supabase／packages／tools/a11y-scan／tools/ci／verify.yml／a11y.yml → 不掃（判法同 api-contract）
+  #   2. 快速通道（tools/ci/quick-lane.sh，誰能走見 kb/wiki/architecture/ci.md）→ 不掃，log 印「快速通道，跳過」
+  #   判斷不出來一律照掃。
+  a11y-lane:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.lane.outputs.quick == 'true' && 'false' || steps.scope.outputs.run }}
+      why: ${{ steps.lane.outputs.quick == 'true' && steps.lane.outputs.why || steps.scope.outputs.why }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -348,93 +353,28 @@ jobs:
             echo 'run=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$base" HEAD | grep -qE '^(apps/web/|apps/api/|supabase/|packages/|tools/a11y-scan/|tools/ci/|\.github/workflows/verify\.yml$)'; then
+          if git diff --name-only "$base" HEAD | grep -qE '^(apps/web/|apps/api/|supabase/|packages/|tools/a11y-scan/|tools/ci/|\.github/workflows/(verify|a11y)\.yml$)'; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           else
             echo '沒動到畫面相關的檔 —— 跳過'
             echo 'run=false' >> "$GITHUB_OUTPUT"
+            echo 'why=沒動到畫面相關的檔 —— 跳過' >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-node@v4
+      - name: 快速通道
+        id: lane
         if: steps.scope.outputs.run == 'true'
-        with:
-          node-version: 22
-          cache: npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: tools/ci/quick-lane.sh
 
-      - if: steps.scope.outputs.run == 'true'
-        run: npm ci
-
-      - if: steps.scope.outputs.run == 'true'
-        run: npm ci
-        working-directory: apps/api
-
-      # 掃描工具獨立安裝（同 a6-conformance），不進 root 依賴樹
-      - if: steps.scope.outputs.run == 'true'
-        run: npm ci
-        working-directory: tools/a11y-scan
-
-      - if: steps.scope.outputs.run == 'true'
-        run: npx playwright install --with-deps chromium
-        working-directory: tools/a11y-scan
-
-      - uses: supabase/setup-cli@v1
-        if: steps.scope.outputs.run == 'true'
-        with:
-          version: ${{ env.SUPABASE_CLI_VERSION }}
-
-      # 第一次 start 會套 migration 與 sql_paths 的兩支 seed（demo 帳號 admin／teacher0001／parent03 都在裡面）
-      - name: supabase start（精簡）
-        if: steps.scope.outputs.run == 'true'
-        run: tools/ci/supabase-up.sh start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
-
-      - name: 起 API 與 web
-        if: steps.scope.outputs.run == 'true'
-        run: |
-          eval "$(supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|DB_URL)=')"
-          cat > apps/api/.dev.vars <<VARS
-          ENVIRONMENT=development
-          SUPABASE_URL=$API_URL
-          SUPABASE_SECRET_KEY=$SERVICE_ROLE_KEY
-          DATABASE_URL=$DB_URL
-          BETTER_AUTH_SECRET=ci-secret-ci-secret-ci-secret-ci-secret
-          BETTER_AUTH_URL=http://localhost:8787
-          WEB_URL=http://localhost:4200
-          ALLOWED_ORIGINS=
-          PLACEHOLDER_EMAIL_DOMAIN=phone.internal
-          PUBLIC_ORG_SLUG=demo
-          VARS
-          # API 走 Node 入口（server.ts，c12 自架路徑），不經 wrangler／workerd（#3008）：
-          # wrangler dev 4.127.1 在並發請求中途 ProxyController 收到空的 ✘ [ERROR] 後整個退出，鍵盤走查拿 ECONNREFUSED。
-          # 這個 job 驗的是畫面，不是 Workers runtime；Node 入口讀 process.env，所以上面這份 .dev.vars 要 source 進來
-          # （wrangler.toml [vars] 的 PUBLIC_ORG_SLUG 在 Node 這邊沒人給，補在上面）
-          (set -a; . apps/api/.dev.vars; set +a; PORT=8787 nohup node --import tsx apps/api/src/server.ts > api.log 2>&1 &)
-          nohup npx nx serve web --port 4200 > web.log 2>&1 &
-          for i in $(seq 1 90); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/me || true)
-            web=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4200/login || true)
-            [ "$code" != "000" ] && [ "$web" = "200" ] && break
-            sleep 5
-          done
-          echo "api=$code web=$web"
-          [ "$web" = "200" ] || { tail -30 web.log; exit 1; }
-
-      - name: axe 掃描
-        if: steps.scope.outputs.run == 'true'
-        run: |
-          mk() { ( set -a; . apps/api/.dev.vars; set +a; WEB_URL=http://localhost:4200 LOGIN_EMAIL="$1" npx tsx apps/api/src/scripts/login-link.ts | grep -o 'http://localhost:4200/join?t=[A-Za-z0-9]*' ); }
-          export A11Y_LINKS="{\"admin\":\"$(mk admin@demo.clessia.app)\",\"teacher\":\"$(mk teacher0001@demo.clessia.app)\",\"parent\":\"$(mk parent03@demo.clessia.app)\"}"
-          node tools/a11y-scan/scan.mjs --check
-
-      # 鍵盤走查：主選單／分校／帳戶／鈴鐺／對話框只用鍵盤開關、焦點回到觸發鈕。登入連結一次有效，重產
-      - name: 鍵盤走查
-        if: steps.scope.outputs.run == 'true'
-        run: |
-          mk() { ( set -a; . apps/api/.dev.vars; set +a; WEB_URL=http://localhost:4200 LOGIN_EMAIL="$1" npx tsx apps/api/src/scripts/login-link.ts | grep -o 'http://localhost:4200/join?t=[A-Za-z0-9]*' ); }
-          export A11Y_LINKS="{\"admin\":\"$(mk admin@demo.clessia.app)\",\"teacher\":\"$(mk teacher0001@demo.clessia.app)\",\"parent\":\"$(mk parent03@demo.clessia.app)\"}"
-          node tools/a11y-scan/keyboard.mjs
-
-      - name: 失敗時留 log
-        if: failure() && steps.scope.outputs.run == 'true'
-        run: |
-          tail -n 40 api.log || true
-          tail -n 40 web.log || true
+  a11y:
+    needs: a11y-lane
+    uses: ./.github/workflows/a11y.yml
+    with:
+      run: ${{ needs.a11y-lane.outputs.run }}
+      why: ${{ needs.a11y-lane.outputs.why }}
