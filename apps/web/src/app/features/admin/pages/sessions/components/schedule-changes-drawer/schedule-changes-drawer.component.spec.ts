@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { afterEach, beforeEach, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type ChangeLogEntry } from '@core/sessions.service';
 import { SystemClockService } from '@core/system-clock.service';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 
 import { ScheduleChangesDrawerComponent } from './schedule-changes-drawer.component';
 
@@ -106,6 +108,16 @@ describe('ScheduleChangesDrawerComponent', () => {
     expect(listChanges).toHaveBeenLastCalledWith(
       expect.objectContaining({ from: '2026-07-01', to: '2026-07-31' }),
     );
+  });
+
+  // #3598：原生 modal dialog 在最上層，選單掛 body 會被蓋住、點了沒反應
+  it('「類型」「月份」的選單掛在 dialog 裡，不掛 body', async () => {
+    await setup(true);
+    const fields = fixture.debugElement.queryAll(By.directive(SelectFieldComponent));
+    expect(fields).toHaveLength(2);
+    for (const f of fields) {
+      expect((f.componentInstance as SelectFieldComponent<unknown>).appendTo()).toBe(dialog());
+    }
   });
 
   it('搜尋老師或班級會帶 q 重新取數；清空就不帶', async () => {
