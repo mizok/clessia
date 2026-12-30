@@ -203,6 +203,8 @@ const PARAMS: Record<string, string> = {
   '/api/enrollments/{id}/removal id': '{enrollment}',
   '/api/enrollments/{id}/withdrawal id': '{enrollment}',
   '/api/enrollments/{id}/suspension id': '{enrollment}',
+  // #3404：beforeAll 插的那筆收班後處理過的報名
+  '/api/class-settlements/{enrollmentId} enrollmentId': '{settledEnrollment}',
   '/api/invoices/{id} id': '{invoice}',
   // #2962 第 6 列：學生檔案帳單章（清單＋同一份加總的摘要）
   '/api/invoices/student/{studentId} studentId': '{student}',
@@ -320,6 +322,8 @@ let changeUser = '';
 let changeNoteId = '';
 /** beforeAll 插的退費證明（#3505：一筆 1 元退費＋它的退費動作），afterAll 刪 */
 let proofFixture: { paymentId: string; actionId: string } | null = null;
+/** beforeAll 插的收班後處理過的報名（#3404），afterAll 刪 */
+let settledFixture: { student: string; run: string } | null = null;
 /** 家長孩子班上的一堂（#2924 P5 的加開契約用） */
 let childSessionRef = { id: '', date: '' };
 const parentUser: { userId: string; children: string[] } = { userId: '', children: [] };
@@ -368,6 +372,13 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
         .delete()
         .eq('id', proofFixture.paymentId)
         .eq('org_id', ctx.orgId);
+    }
+    if (settledFixture) {
+      await sqlPool!.query('delete from enrollments where student_id = $1', [
+        settledFixture.student,
+      ]);
+      await sqlPool!.query('delete from students where id = $1', [settledFixture.student]);
+      await sqlPool!.query('delete from class_end_runs where id = $1', [settledFixture.run]);
     }
     if (changeNoteId) {
       await createClient(URL!, KEY!)
@@ -566,6 +577,24 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
       throw new Error(`插退費動作失敗：${proofActionError?.message}`);
     proofFixture = { paymentId: refundPay['id'] as string, actionId: proofAction['id'] as string };
     ids['{refundPayment}'] = proofFixture.paymentId;
+    // 班結束名單的單人表單（#3404）：seed 沒有收過的班，插一位上完、處理過的
+    const { rows: settled } = await sqlPool!.query<{
+      student: string;
+      run: string;
+      enrollment: string;
+    }>(
+      `with s as (insert into students (org_id, name, grade) values ($1, '契約', 'J2') returning id),
+            e as (insert into enrollments (org_id, class_id, student_id, status, effective_from, effective_to)
+                  select $1, $2, s.id, 'withdrawal', '2020-01-01', '2020-01-31' from s returning id),
+            r as (insert into class_end_runs (org_id, class_id, end_date) values ($1, $2, '2020-01-31')
+                  returning id),
+            x as (insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status, settled_at)
+                  select $1, e.id, r.id, 'active', now() from e, r)
+       select s.id as student, r.id as run, e.id as enrollment from s, r, e`,
+      [ctx.orgId, ids['{class}']],
+    );
+    settledFixture = settled[0]!;
+    ids['{settledEnrollment}'] = settled[0]!.enrollment;
     ids['{changeNote}'] = note['id'] as string;
     changeNoteId = note['id'] as string;
     // 有課務異動的課堂與它的老師（沒有就退回 admin 的 userId、今天 —— 查詢形狀就驗不到）

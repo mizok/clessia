@@ -141,18 +141,27 @@ describe('GET /api/staff —— 分校範圍要下到 staff_campuses 的查詢�
 });
 
 /**
- * 「未指派」chip：沒指派服務分校的人（擁有者帳號：bootstrap-org 建的、`staff_campuses` 沒列）要帶 includeUnassigned 才列。
- * builder 那條（沒有 pool 時）跟 `lib/staff-list-sql.ts` 各一份，真 DB 逐欄比對在 `contract/staff-list.contract.ts`；
- * 這裡守形狀：不受限者的 `.in('id', …)` 含沒分校的人，受限管理員不含（範圍規則不動）。
+ * 「未指派」（#3651）：`includeUnassigned` 篩選拿掉了（人員頁沒有地方送）；人數與列上的 `campusUnassigned`
+ * 改問 `staffCampusUnassigned`——看得到全部分校的管理員（擁有者）不算未指派、仍算全部人數。
+ * builder 那條（沒有 pool 時）跟 `lib/staff-list-sql.ts` 各一份，真 DB 逐欄比對在 `contract/staff-list.contract.ts`。
  */
-describe('GET /api/staff —— 未指派 chip', () => {
+describe('GET /api/staff —— 未指派（#3651）', () => {
   const CAMPUS = '00000000-0000-0000-0000-0000000000c1';
-  async function staffIdFilter(campusScope: readonly string[] | null, qs: string) {
+  async function call(qs: string) {
     const idIn: string[][] = [];
     const rows: Record<string, unknown[]> = {
-      // org 裡兩位：a 有服務分校、owner 沒有
-      staff: [{ id: 's-a' }, { id: 's-owner' }],
-      staff_campuses: [{ staff_id: 's-a' }],
+      // org 裡三位：a 有服務分校、owner（admin＋*）沒有、t（純老師）沒有
+      staff: [
+        { id: 's-a', user_id: 'u-a', status: 'active' },
+        { id: 's-owner', user_id: 'u-owner', status: 'active' },
+        { id: 's-t', user_id: 'u-t', status: 'active' },
+      ],
+      staff_campuses: [{ staff_id: 's-a', campus_id: CAMPUS }],
+      user_roles: [
+        { user_id: 'u-a', role: 'teacher', permissions: [] },
+        { user_id: 'u-owner', role: 'admin', permissions: ['*'] },
+        { user_id: 'u-t', role: 'teacher', permissions: [] },
+      ],
     };
     const supabase = {
       from: (table: string) => {
@@ -176,30 +185,30 @@ describe('GET /api/staff —— 未指派 chip', () => {
       set('userId', 'user-1');
       set('roles', ['admin']);
       set('permissions', ['*']);
-      set('campusScope', campusScope);
+      set('campusScope', null);
       await next();
     });
     app.route('/', staffRoute.default as unknown as Hono);
-    await app.request(`/?${qs}`);
-
-    return idIn.flat();
+    const res = await app.request(`/?${qs}`);
+    return {
+      ids: idIn.flat(),
+      body: (await res.json()) as { summary?: { campusCounts?: unknown } },
+    };
   }
 
-  it('不受分校限制者勾了某分校＋未指派：沒有任何服務分校的人也在名單裡', async () => {
-    // staff_campuses 的替身回 s-a（不分分校，替身不過濾）；owner 沒分校 → 補進來
-    expect(await staffIdFilter(null, `campusIds=${CAMPUS}&includeUnassigned=true`)).toContain(
-      's-owner',
-    );
+  it('帶了 includeUnassigned 也不補沒分校的人（參數拿掉了）', async () => {
+    const { ids } = await call(`campusIds=${CAMPUS}&includeUnassigned=true`);
+    expect(ids).not.toContain('s-owner');
+    expect(ids).not.toContain('s-t');
   });
 
-  it('只勾分校、沒勾未指派：不補（12-05 起未指派是一顆普通 chip，不再是不受限者的特例）', async () => {
-    expect(await staffIdFilter(null, `campusIds=${CAMPUS}`)).not.toContain('s-owner');
-  });
-
-  it('受限管理員帶了未指派也不補（範圍規則不動，那些人對他本來就讀不到）', async () => {
-    expect(
-      await staffIdFilter([CAMPUS], `campusIds=${CAMPUS}&includeUnassigned=true`),
-    ).not.toContain('s-owner');
+  it('人數：擁有者沒分校算進全部、不算未指派；純老師沒分校算未指派；有分校的照算各校', async () => {
+    const { body } = await call('');
+    expect(body.summary?.campusCounts).toEqual({
+      total: 3,
+      unassigned: 1,
+      byCampus: { [CAMPUS]: 1 },
+    });
   });
 });
 

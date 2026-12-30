@@ -50,6 +50,30 @@ export function resolveCampusScope(input: CampusScopeInput): CampusScope {
   return input.assignedCampusIds;
 }
 
+/**
+ * 人員「還沒指派分校」（#3651，反方席 12-30 審過）：沒有分校列，而且**不是**「看得到全部分校的管理員」。
+ * 看得到全部分校＝管理員、不是老師、{@link resolveCampusScope} 回 `null`（有 `all_campuses` 或 `*`，擁有者也是）。
+ *
+ * - **老師照算**：排課要老師有那一間的分校列，有跨分校權限也沒有例外（擁有者兼老師也是紅字）。
+ * - **不能只看 `resolveCampusScope` 回 null**：純老師也回 null（老師另由任課的班限制），那樣沒分校的老師全會變成「不用指派」。
+ * - 掃碼機台不是管理員 → 照算。
+ *
+ * 人員列上的 `campusUnassigned` 與分校人數的「未指派」都問這一支，web 不自己判權限。
+ */
+export function staffCampusUnassigned(p: {
+  readonly roles: readonly string[];
+  readonly permissions: readonly string[];
+  readonly campusIds: readonly string[];
+}): boolean {
+  if (p.campusIds.length > 0) return false;
+  const seesAllCampuses =
+    p.roles.includes('admin') &&
+    !p.roles.includes('teacher') &&
+    resolveCampusScope({ roles: p.roles, permissions: p.permissions, assignedCampusIds: [] }) ===
+      null;
+  return !seesAllCampuses;
+}
+
 export class CampusScopeMissingError extends Error {
   readonly code = 'CAMPUS_SCOPE_MISSING';
 
@@ -237,7 +261,7 @@ export function inCampusSelection(
 export interface CampusCounts {
   /** 「全部」：範圍內的人（不受限者含沒分校的人） */
   readonly total: number;
-  /** 「未指派」：沒有任何分校的人；受限者沒有這顆 chip → `null` */
+  /** 「未指派」：沒有任何分校、而且該指派的人（人員見 {@link staffCampusUnassigned}）；受限者沒有這顆 chip → `null` */
   readonly unassigned: number | null;
   /** 各分校的人數，**只有範圍內的分校**；一個人跨兩間就兩邊各算一次。鍵依 id 排序（兩條路逐字相同） */
   readonly byCampus: Record<string, number>;
@@ -248,7 +272,14 @@ export interface CampusCounts {
  * 呼叫端給的是「本機構、要算的那些人」（不受其他篩選影響），一人一列。
  */
 export function campusChipCounts(
-  rows: ReadonlyArray<{ readonly campusIds: readonly string[] }>,
+  rows: ReadonlyArray<{
+    readonly campusIds: readonly string[];
+    /**
+     * 沒分校時算不算「未指派」（人員頁才給，#3651）：看得到全部分校的管理員不算，但仍算進 `total`。
+     * **不濾人**：有分校的照樣算進各校人數。沒給＝算（家長、學生、申請照舊）。
+     */
+    readonly unassigned?: boolean;
+  }>,
   scope: CampusScope,
 ): CampusCounts {
   const counts = new Map<string, number>();
@@ -257,7 +288,7 @@ export function campusChipCounts(
   for (const row of rows) {
     if (row.campusIds.length === 0) {
       if (scope != null) continue;
-      unassigned++;
+      if (row.unassigned ?? true) unassigned++;
       total++;
       continue;
     }

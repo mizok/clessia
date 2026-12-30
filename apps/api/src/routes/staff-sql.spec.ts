@@ -39,9 +39,16 @@ const SQL_RESULT: StaffListSqlResult = {
   baUserRows: [{ id: USER, email: 't@example.test', phone: null, emailVerified: true }],
   summaryRows: [{ user_id: USER, status: 'active', emailVerified: true }],
   summaryRoleRows: [{ user_id: USER, role: 'teacher', permissions: [] }],
+  // #3651：擁有者沒分校（看得到全部分校）不算未指派、仍算全部；沒分校的老師算未指派
   chipRows: [
-    { id: STAFF, campusIds: [CA] },
-    { id: 'owner', campusIds: [] },
+    { id: STAFF, user_id: USER, campusIds: [CA] },
+    { id: 'owner', user_id: 'u-owner', campusIds: [] },
+    { id: 'teacher-no-campus', user_id: 'u-t2', campusIds: [] },
+  ],
+  chipRoleRows: [
+    { user_id: USER, role: 'teacher', permissions: [] },
+    { user_id: 'u-owner', role: 'admin', permissions: ['*'] },
+    { user_id: 'u-t2', role: 'teacher', permissions: [] },
   ],
   // #2920：這位老師也是家長（SQL 一起撈，不多打 REST）
   parentRows: [{ id: '00000000-0000-0000-0000-0000000000f1', user_id: USER }],
@@ -100,6 +107,7 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
       displayName: 'SQL 回的老師',
       campusIds: [CA],
       roles: ['teacher'],
+      campusUnassigned: false,
       email: 't@example.test',
       parentId: '00000000-0000-0000-0000-0000000000f1',
       parentInScope: true,
@@ -111,25 +119,20 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     expect(rest.calls()).toBe(0);
   });
 
-  // 「未指派」是一顆普通 chip（12-05）：要帶 includeUnassigned 才列，而且只對不受分校限制的人生效
-  it('$9 includeUnassigned：不受限且帶了才 true；不帶、受限管理員都是 false', async () => {
-    for (const [scope, qs, expected] of [
-      [null, `campusIds=${CA}&includeUnassigned=true`, true],
-      [null, `campusIds=${CA}`, false],
-      [[CA], `campusIds=${CA}&includeUnassigned=true`, false],
-    ] as const) {
-      const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
-      await appWith({ query }, scope).app.request(`/?${qs}`);
-      expect((query.mock.calls[0] as unknown[][])[1]![8]).toBe(expected);
-    }
+  // #3651：「未指派」篩選拿掉了（人員頁沒有地方送）；帶了也不影響分校條件，SQL 只剩 8 個參數
+  it('includeUnassigned 不再收：帶了照樣只篩勾的分校，SQL 參數 8 個', async () => {
+    const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
+    await appWith({ query }).app.request(`/?campusIds=${CA}&includeUnassigned=true`);
+    const params = (query.mock.calls[0] as unknown[][])[1]!;
+    expect(params).toHaveLength(8);
+    expect(params[1]).toEqual([CA]);
   });
 
-  it('多值 campusIds：$2 是勾的那幾間；只勾未指派是空陣列', async () => {
+  it('多值 campusIds：$2 是勾的那幾間', async () => {
     const CB = '00000000-0000-0000-0000-0000000000cb';
     const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
     await appWith({ query }).app.request(`/?campusIds=${CA},${CB}`);
-    await appWith({ query }).app.request('/?includeUnassigned=true');
-    expect(query.mock.calls.map((c) => (c as unknown[][])[1]![1])).toEqual([[CA, CB], []]);
+    expect(query.mock.calls.map((c) => (c as unknown[][])[1]![1])).toEqual([[CA, CB]]);
   });
 
   it('campusIds 有不是 id 的值 → 400，不進 SQL', async () => {
@@ -139,12 +142,12 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  it('summary.campusCounts：不受限有全部與未指派；受限只有範圍內的分校、沒有未指派', async () => {
+  it('summary.campusCounts：不受限有全部與未指派（擁有者算全部、不算未指派，#3651）；受限只有範圍內的分校、沒有未指派', async () => {
     const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
     const open = (await (await appWith({ query }).app.request('/')).json()) as {
       summary: { campusCounts: unknown };
     };
-    expect(open.summary.campusCounts).toEqual({ total: 2, unassigned: 1, byCampus: { [CA]: 1 } });
+    expect(open.summary.campusCounts).toEqual({ total: 3, unassigned: 1, byCampus: { [CA]: 1 } });
     const limited = (await (await appWith({ query }, [CA]).app.request('/')).json()) as {
       summary: { campusCounts: unknown };
     };
@@ -192,7 +195,7 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     expect(await res.json()).toMatchObject({
       data: [],
       // 篩到沒人，chip 照樣有數字
-      summary: { campusCounts: { total: 2, unassigned: 1 } },
+      summary: { campusCounts: { total: 3, unassigned: 1 } },
       meta: { total: 0, page: 3, pageSize: 0, totalPages: 0 },
     });
   });

@@ -186,7 +186,9 @@ tags: [rules, enrollment-rules]
    **結束日也不收**（計畫席 12-30，#3559）：直接改日期會繞過退班結算。要提早結束走退班；報名當下填的結束日照 #3531 檢查。
 
 9. **退班、停權、恢復要「財務管理」權限**（擁有者 2026-12-25 R23、R47，#3300）：都動到該收多少，只看 `manage_finance`（不用 `manage_students`），沒有一律 403
-   （`GET`／`POST /:id/withdrawal`，`GET`／`POST /:id/suspension`，`POST /:id/resume` 與它的試算），名單上也看不到。移除照舊只要「學生管理」。
+   （`GET`／`POST /:id/withdrawal`，`GET`／`POST /:id/suspension`，`POST /:id/resume` 與它的試算），名單上也看不到。移除照舊只要「學生管理」；
+   例外（R49，#3404）：班結束名單上一直沒繳的人，有「財務管理」就能取消報名（`POST /api/class-settlements/:id/cancel`），
+   只收在名單上、待繳費、他自己的結束日已過、還沒處理過的。帳單頁作廢選「他不報了」仍要兩個權限。
    退班只有這一條路：班級名單、報名管理、學生頁開同一個視窗（`withdraw-dialog`），`PATCH /:id/status` 只收標失效（`void`，看「學生管理」）。
    `POST /:id/withdrawal` 一次處理，同一筆交易，任何一步不行就整筆不寫：
    - **最後上課日可以選**：最早是最後一次出席那天，最晚今天（今天以後走第 10 點的預定）；預設照第 7 點。之後的缺席、請假清掉。
