@@ -33,6 +33,8 @@ import {
   RefundDialogComponent,
   type RefundDialogResult,
 } from '../refund-dialog/refund-dialog.component';
+import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawal';
+import type { WithdrawTarget } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
 import {
   daysOverdue,
@@ -278,6 +280,22 @@ export class InvoiceDetailDialogComponent {
       });
   }
 
+  /** 他不報了、但上過課或收過錢：照退班辦，帳單留著收上過的（#3488）。關掉不辦就什麼都沒動 */
+  private withdrawInstead(enrollment: WithdrawTarget): void {
+    openWithdrawal(
+      {
+        dialogs: this.dialogService,
+        container: this.overlayContainer,
+        reason: '他不報了',
+      },
+      enrollment,
+    ).subscribe((toast) => {
+      this.messageService.add(toast);
+      this.dirty.set(true);
+      this.service.get(this.invoice().id).subscribe(({ data }) => this.invoice.set(data));
+    });
+  }
+
   /** R5-7 標成沒收到：塊拿掉，關窗時讓列表重讀（列上那行、待處理數都變了） */
   protected reportDismissed(): void {
     this.invoice.update((inv) => ({ ...inv, parentReport: null }));
@@ -299,6 +317,12 @@ export class InvoiceDetailDialogComponent {
     ref?.onClose.subscribe((result: VoidDialogResult | undefined) => {
       if (!result) {
         if (trigger?.isConnected) trigger.focus();
+        return;
+      }
+      if ('withdraw' in result) {
+        // 先還焦點：退班視窗關掉後才回得來（A18）
+        if (trigger?.isConnected) trigger.focus();
+        this.withdrawInstead(result.withdraw);
         return;
       }
       // 重開了就換成新的那一張：接下來要收款、傳給家長的是它

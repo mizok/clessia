@@ -178,10 +178,11 @@ export async function planRemoval(
   );
   const { invoices, negative } = planInvoices(items.rows as ItemRow[], enrollmentId);
   return {
-    blocked: paid
-      ? 'paid'
-      : flag.reported
-        ? 'reported'
+    // 回報排第一：收過錢、上過課的會接到退班，還沒對帳的要先對帳（#3488）
+    blocked: flag.reported
+      ? 'reported'
+      : paid
+        ? 'paid'
         : attended
           ? 'attended'
           : negative
