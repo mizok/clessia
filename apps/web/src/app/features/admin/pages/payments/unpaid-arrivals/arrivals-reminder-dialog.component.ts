@@ -26,12 +26,7 @@ import { shortDate } from '@shared/utils/schedule-effective.util';
         </p>
       } @else {
         <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
-          下面這幾堂有刷卡來上課，那時還沒繳費，所以沒有算有來。
-          @if (canMark) {
-            要算的話按「去點名」，在他那一列點「有來」。
-          } @else {
-            要算的話，請有「日常行政」權限的人到點名名單點「有來」。
-          }
+          下面這幾堂有刷卡來上課，那時還沒繳費，所以沒有算有來。{{ howTo }}
         </p>
         @for (row of rows; track row.enrollmentId) {
           <div class="flex min-w-0 flex-col gap-1" data-testid="reminder-row">
@@ -75,6 +70,9 @@ export class ArrivalsReminderDialogComponent {
   protected readonly ref = inject(DynamicDialogRef);
   protected readonly rows = inject(DynamicDialogConfig).data.rows as UnpaidArrivals[] | null;
   protected readonly canMark = inject(AuthService).hasPermission('basic_operations');
+  protected readonly howTo = this.canMark
+    ? '要算的話按「去點名」，在他那一列點「有來」。'
+    : '要算的話，請有「日常行政」權限的人到點名名單點「有來」。';
   protected readonly short = shortDate;
 
   protected readonly opening = signal<string | null>(null);
