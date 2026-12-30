@@ -10,8 +10,7 @@ import { withTx } from './pg-tx';
 import { closeRequestsOnEnd } from './record-payment';
 import { pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { coveredThrough, SESSIONS_THROUGH_SQL } from './schedule-effective';
-import { remainingSessions } from './session-pack';
-import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
+import { packsLeft } from './session-pack-sql';
 import { elsewhereNamesSql, hasOtherClassSql } from './meal-other-class-sql';
 import { addDaysToDateString } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
@@ -827,57 +826,6 @@ export async function endClasses(
 }
 
 /**
- * 這幾筆報名各剩幾堂（只回大於 0 的）。跟堂數帳同一套算法（`attendanceStatusesViaSql`＋`remainingSessions`）。
- * 有沒有堂數看包、不看現在的計費方式：排定改走的當下 billing_mode 就換了，包用到那天才收掉（#3503）。
- * 收掉的那幾包不算；從哪天起扣堂走 `packSince`，挑包的條件同它
- */
-export async function packsLeft(
-  db: Queryable,
-  input: {
-    readonly orgId: string;
-    readonly enrollmentIds: readonly string[];
-    readonly today: string;
-  },
-): Promise<Map<string, number>> {
-  const { rows } = await db.query(
-    `select e.id, e.student_id, e.class_id, c.leave_deducts_session, p.purchased, p.released
-       from public.enrollments e join public.classes c on c.id = e.class_id
-       cross join lateral (
-         select coalesce(sum(sp.purchased_count), 0)::int as purchased,
-                coalesce(sum(sp.released_count), 0)::int as released
-           from public.session_packs sp
-          where sp.enrollment_id = e.id and (sp.closed_on is null or sp.closed_on > $3::date)) p
-      where e.org_id = $1::uuid and e.id = any($2::uuid[])`,
-    [input.orgId, [...input.enrollmentIds], input.today],
-  );
-  const out = new Map<string, number>();
-  for (const r of rows as Array<{
-    id: string;
-    student_id: string;
-    class_id: string;
-    leave_deducts_session: boolean;
-    purchased: number;
-    released: number;
-  }>) {
-    if (r.purchased <= 0) continue;
-    const statuses = await attendanceStatusesViaSql(db, {
-      orgId: input.orgId,
-      classId: r.class_id,
-      studentId: r.student_id,
-      since: await packSince(db, { orgId: input.orgId, enrollmentId: r.id, asOf: input.today }),
-    });
-    const left = remainingSessions(
-      // 跟家長繳費頁同一套：收回的堂數不算剩（#3300 released_count）
-      [{ purchasedCount: r.purchased, releasedCount: r.released }],
-      statuses,
-      r.leave_deducts_session,
-    );
-    if (left > 0) out.set(r.id, left);
-  }
-  return out;
-}
-
-/**
  * 堂數制還有剩堂的列進已繳之後的錢（計畫席 12-26 裁 B）：「還剩 N 堂」，沒有金額。
  * 剩餘不受這次取消的課影響；停權改退班的，停權那段照樣不扣（#3402），所以做完再算跟預覽相同。
  */
@@ -894,7 +842,7 @@ export async function withPackRemaining(
   });
   const extra = preview.ending.flatMap((p) => {
     const n = left.get(p.enrollmentId);
-    return n === undefined
+    return n === undefined || n <= 0
       ? []
       : [
           {
