@@ -1068,6 +1068,40 @@ run('按天折算看班的起訖日（#3501）', () => {
         expect((await pending('01-29')).通知).toContainEqual(['一月', 1]);
       });
 
+      it('期繳、下一期兩個月長、第一堂在第二個月：整期都要找，第一張開在那期 3,000', async () => {
+        const classId = await newClass('01-06', [...JANUARY, '03-10', '03-17']);
+        await q('update billing_periods set end_date = $2 where id = $1', [more.feb, d('03-31')]);
+        try {
+          expect((await preview(classId, 'period')).body).toMatchObject({
+            amount: 3000,
+            periodLabel: '二月',
+            nextLessonOn: d('03-10'),
+          });
+          expect((await direct(classId, 'period')).status).toBe(201);
+          expect(await billed(classId)).toEqual([{ when: '二月', amount: 3000 }]);
+        } finally {
+          await q('update billing_periods set end_date = $2 where id = $1', [more.feb, d('02-28')]);
+        }
+      });
+
+      it('月底報名、一月還沒開過：按堂的一月不列待開單；按天的照天數收，一月要列', async () => {
+        const classId = await newClass('01-06', LESSONS);
+        await read(classId, LATE);
+        const february = ['二月', 1];
+        expect(await pending('01-29')).toEqual({ 列表: [february], 通知: [february] });
+        await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+        const both = [['一月', 1], february];
+        expect(await pending('01-29')).toEqual({ 列表: both, 通知: both });
+      });
+
+      it('生效迄 2/5、二月第一堂 2/10：二月沒有他的課，不列待開單；生效迄到得了 2/10 才列', async () => {
+        const classId = await newClass('01-06', [...JANUARY, '02-10', '02-17', '02-24']);
+        const { id } = await read(classId, LATE, d('02-05'));
+        expect(await pending('01-29')).toEqual(QUIET);
+        await q('update enrollments set effective_to = $2 where id = $1', [id, d('02-10')]);
+        expect(await pending('01-29')).toEqual({ 列表: [['二月', 1]], 通知: [['二月', 1]] });
+      });
+
       it('2/10 才開課、第一張已經開在二月：1/22 看待開單，一月二月都不列（#3550）', async () => {
         const classId = await newClass('02-10');
         const { enrollmentId } = await enroll(classId, 'period');
