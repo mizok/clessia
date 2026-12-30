@@ -147,12 +147,14 @@ export class CampusContextService {
   }
 
   select(id: string | null): void {
+    // 看著預設那間時選「全部分校」：先記下它，回日常頁才會是剛才看的那間，不是更早看的
+    const single = id ?? this.valid(this.preferred());
     this.preferred.set(null);
     this.selected.set(id);
     write(STORAGE_KEY, id);
-    if (id) {
-      this.lastSingle.set(id);
-      write(SINGLE_KEY, id);
+    if (single) {
+      this.lastSingle.set(single);
+      write(SINGLE_KEY, single);
     }
   }
 

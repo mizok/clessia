@@ -251,9 +251,18 @@ describe('預設分校記在這台裝置（#3665）', () => {
     permissions: [],
   });
 
+  // 登出會真的打 API：不替身的話只在 8787 剛好有人起著時才綠
+  const fetchStub = vi.fn(
+    async () => new Response('{}', { headers: { 'content-type': 'application/json' } }),
+  );
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('clessia.campusContext', 'last');
+    vi.stubGlobal('fetch', fetchStub);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   /** 開一次 app（整頁重新載入）；個人設定還沒回來 */
@@ -337,6 +346,7 @@ describe('預設分校記在這台裝置（#3665）', () => {
     expect(a.ctx.id()).toBe('home');
     a.reply({ defaultCampusId: 'home' });
     await a.service.signOut();
+    expect(fetchStub).toHaveBeenCalled();
     TestBed.tick();
     expect(localStorage.getItem('clessia.defaultCampus.u1')).toBeNull();
     // 不重新載入，下一位直接登入

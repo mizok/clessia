@@ -66,11 +66,27 @@ describe('CampusContextService（#1138 H2）', () => {
     expect(ctx.id()).toBe('a');
   });
 
+  it('看著預設那間時選「全部分校」：回日常頁是剛才那間，不是更早看的（#3665 二讀）', () => {
+    const ctx = setup('a');
+    campuses.set(ab);
+    ctx.prefer('b');
+    const report = TestBed.createComponent(ReportPage);
+    expect(ctx.id()).toBe('b');
+    ctx.select(null);
+    expect(ctx.id()).toBeNull();
+    report.destroy();
+    TestBed.createComponent(DailyPage);
+    expect(ctx.id()).toBe('b');
+    expect(localStorage.getItem('clessia.campusContext.single')).toBe('b');
+  });
+
   it('預設分校已不在可看的清單裡：當作沒有，退回上次選的（#3665）', () => {
     const ctx = setup('b');
     TestBed.createComponent(DailyPage);
     campuses.set(ab);
     ctx.prefer('gone');
+    expect(ctx.id()).toBe('b');
+    ctx.select(null); // 失效的那間也不會被記成「最後看的」
     expect(ctx.id()).toBe('b');
   });
 
