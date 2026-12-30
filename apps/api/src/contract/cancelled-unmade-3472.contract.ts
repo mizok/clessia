@@ -796,9 +796,10 @@ run('停課沒補課（#3472）', () => {
         },
         env,
       );
-    // 撤回要寫原因（#3624）：沒寫、只有空白都 400，一列都不刪
+    // 撤回要寫原因（#3624）：沒寫、只有空白、超過 500 字都 400，一列都不刪
     expect((await unkeep()).status).toBe(400);
     expect((await unkeep('   ')).status).toBe(400);
+    expect((await unkeep('原'.repeat(501))).status).toBe(400);
     expect(
       await q('select 1 from session_waivers where org_id = $1 and enrollment_id = $2', [
         ctx.orgId,

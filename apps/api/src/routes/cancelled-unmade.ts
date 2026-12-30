@@ -310,7 +310,7 @@ app.openapi(
               enrollmentId: DbUuidSchema,
               sessionIds: z.array(DbUuidSchema).min(1),
               /** 為什麼撤（必填，#3624）：連同原本的不退原因、誰哪天選的寫進稽核 */
-              note: z.string().trim().min(1),
+              note: z.string().trim().min(1).max(500),
             }),
           },
         },
