@@ -1097,6 +1097,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly pageMenuItems: MenuItem[] = [
     { label: '手動開一張', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
     { label: '匯出', icon: 'pi pi-download', command: () => this.openExport() },
+    {
+      label: '退費紀錄',
+      icon: 'pi pi-replay',
+      command: () => this.openRefundLog(),
+    },
     ...(this.canViewAuditLog
       ? [{ label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() }]
       : []),
@@ -1105,6 +1110,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   /** 從選單開匯出面板（工具列那顆走 popovertarget）；手機是底部面板，`placeExport` 不定位 */
   protected openExport(): void {
     this.exportPopover()?.nativeElement.showPopover();
+  }
+
+  /** 退費紀錄（#3560）：另一頁，手機從 ⋯ 進（桌機是工具列那顆連結） */
+  protected openRefundLog(): void {
+    void this.router.navigateByUrl('/admin/payments/refunds');
   }
 
   protected openAuditLog(): void {

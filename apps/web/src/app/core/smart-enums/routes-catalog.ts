@@ -448,6 +448,17 @@ export class RoutesCatalog {
     NavigationGroup.ADMIN_FINANCE,
     'manage_finance',
   );
+  /** 退費紀錄（#3560）：帳單頁工具列進來，不進選單；麵包屑「帳單 › 退費紀錄」 */
+  public static readonly ADMIN_PAYMENT_REFUNDS = this.register(
+    'payments/refunds',
+    '/admin/payments/refunds',
+    '退費紀錄',
+    UserType.ADMIN,
+    'pi-replay',
+    false,
+    NavigationGroup.ADMIN_FINANCE,
+    'manage_finance',
+  );
   public static readonly ADMIN_REPORTS = this.register(
     'reports',
     '/admin/reports',

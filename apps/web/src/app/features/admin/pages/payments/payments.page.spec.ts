@@ -2831,6 +2831,7 @@ describe('PaymentsPage', () => {
     const toolbar = () => [
       host().querySelector('[data-testid="open-create"]')!,
       host().querySelector('button[aria-label="匯出"]')!,
+      host().querySelector('[data-testid="open-refund-log"]')!,
       host().querySelector('app-audit-log-button')!,
     ];
     const menuItems = () =>
@@ -2857,23 +2858,32 @@ describe('PaymentsPage', () => {
       expect(classes(desktop[0])).not.toContain('min-[640.02px]:hidden');
     });
 
-    it('手機：搜尋那一行的 ⋯ 裝手動開一張、匯出、操作紀錄（全名），各開自己的東西；三顆鈕不攤開', () => {
+    it('手機：搜尋那一行的 ⋯ 裝手動開一張、匯出、退費紀錄、操作紀錄（全名），各開自己的東西；那幾顆鈕不攤開', () => {
       const more = host().querySelector('[data-testid="payments-page-menu-mobile"]')!;
       expect(more.getAttribute('aria-label')).toBe('更多動作');
       expect(mobileShown(more)).toBe(true);
-      expect(menuItems().map((i) => i.label)).toEqual(['手動開一張', '匯出', '操作紀錄']);
+      expect(menuItems().map((i) => i.label)).toEqual([
+        '手動開一張',
+        '匯出',
+        '退費紀錄',
+        '操作紀錄',
+      ]);
       const calls: string[] = [];
       const target = component as unknown as Record<string, () => void>;
-      for (const name of ['openCreateDialog', 'openExport', 'openAuditLog']) {
+      for (const name of ['openCreateDialog', 'openExport', 'openRefundLog', 'openAuditLog']) {
         vi.spyOn(target, name).mockImplementation(() => void calls.push(name));
       }
       menuItems().forEach((i) => i.command());
-      expect(calls).toEqual(['openCreateDialog', 'openExport', 'openAuditLog']);
+      expect(calls).toEqual(['openCreateDialog', 'openExport', 'openRefundLog', 'openAuditLog']);
       expect(toolbar().filter(mobileShown)).toHaveLength(0);
     });
 
-    it('桌機：手動開一張、匯出、操作紀錄照舊攤在工具列，沒有那顆 ⋯', () => {
-      expect(toolbar().filter(desktopShown)).toHaveLength(3);
+    it('桌機：手動開一張、匯出、退費紀錄、操作紀錄照舊攤在工具列，沒有那顆 ⋯', () => {
+      expect(toolbar().filter(desktopShown)).toHaveLength(4);
+      // 退費紀錄（#3560）是連到另一頁的連結
+      expect(host().querySelector('[data-testid="open-refund-log"]')!.getAttribute('href')).toBe(
+        '/admin/payments/refunds',
+      );
       expect(desktopShown(host().querySelector('[data-testid="payments-page-menu-mobile"]')!)).toBe(
         false,
       );
