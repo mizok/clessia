@@ -155,6 +155,7 @@ run('安排試聽對真 DB', () => {
           'payment_records',
           'trial_requests',
           'invoices',
+          'enrollments',
           'sessions',
           'classes',
           'courses',
@@ -396,6 +397,59 @@ run('安排試聽對真 DB', () => {
       voidedInvoiceId: null,
       enrolled: false,
     });
+  });
+
+  /** 這筆申請的學生報名 `classId`；日期是今天起算第幾天 */
+  const enroll = async (
+    requestId: string,
+    status: string,
+    from: number,
+    to: number | null,
+    classId = klass,
+  ) => {
+    await q(
+      `INSERT INTO enrollments (org_id, student_id, class_id, status, billing_mode, billable_from, effective_from, effective_to)
+       SELECT org_id, student_id, $2, $3, 'monthly', $4, $4, $5 FROM trial_requests WHERE id = $1`,
+      [requestId, classId, status, addDays(today, from), to === null ? null : addDays(today, to)],
+    );
+  };
+
+  // #3641：勾的是 d+1、d+3；只要有一堂在他的上課期間內就擋
+  it.each([
+    ['在籍', 'active', -5, null],
+    ['待繳費', 'pending_payment', -5, null],
+    ['停權', 'suspended', -5, null],
+    ['第二堂當天才開始', 'active', 3, null],
+    ['第一堂當天是最後一天', 'active', -5, 1],
+  ] as const)('他已經在這班（%s）：擋，什麼都沒寫', async (_label, status, from, to) => {
+    const req = await request();
+    await enroll(req, status, from, to);
+    const [before, invoices] = [await stateOf(req), await invoiceCount()];
+    expect(await scheduleTrial(pool, input(req))).toEqual({ status: 'already-in-class' });
+    expect(await stateOf(req)).toEqual(before);
+    expect(await invoiceCount()).toBe(invoices);
+  });
+
+  it('已經排好、後來報名了：改安排到同一班也擋，原本的試聽與試聽單都留著', async () => {
+    const req = await request();
+    expect((await scheduleTrial(pool, input(req))).status).toBe('done');
+    await enroll(req, 'active', -5, null);
+    const before = await stateOf(req);
+    expect(await scheduleTrial(pool, input(req, { sessionIds: [se['d5']!] }))).toEqual({
+      status: 'already-in-class',
+    });
+    expect(await stateOf(req)).toEqual(before);
+  });
+
+  it.each([
+    ['試聽都在開始上課以前', 'active', 4, null, false],
+    ['試聽都在最後上課日以後', 'active', -5, 0, false],
+    ['已退班', 'withdrawal', -5, null, false],
+    ['報的是別班', 'active', -5, null, true],
+  ] as const)('%s：照樣可以排', async (_label, status, from, to, other) => {
+    const req = await request();
+    await enroll(req, status, from, to, other ? otherClass : klass);
+    expect((await scheduleTrial(pool, input(req))).status).toBe('done');
   });
 
   // 計畫席 12-08：收過任何一筆錢（含之後退掉、淨額 0）就是財務的事
