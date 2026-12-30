@@ -45,7 +45,6 @@ import {
   getCampusScope,
   type CampusScope,
 } from '../lib/campus-scope';
-import { setEnrollmentEnd } from '../lib/class-end';
 import { logAudit } from '../utils/audit';
 import { studentInScope } from '../lib/invoice-campus-scope';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -231,9 +230,9 @@ const CreateEnrollmentSchema = z
 // 不收開始日（#3313）：收款後往前改，缺席跟著變多、帳單不變。畫面本來就沒有這個欄位；
 // 要改走 R18 移除原報名再重報。`.strict()`：還帶 effectiveFrom 來的回 400，不默默吞掉
 // 也不收計費（#3373）：改方式要連帳單一起處理，只有 `PUT /{id}/billing` 一條路
+// 也不收結束日（#3559）：直接改日期會繞過退班結算（少收、退錢），要提早結束走退班
 const UpdateEnrollmentSchema = z
   .object({
-    effectiveTo: z.string().date().nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })
   .strict()
@@ -1060,7 +1059,8 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '帶了不收的欄位（開始日不能改，#3313；計費走 PUT /{id}/billing，#3373）',
+        description:
+          '帶了不收的欄位（開始日不能改，#3313；計費走 PUT /{id}/billing，#3373；結束日走退班，#3559）',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       500: {
@@ -1089,15 +1089,7 @@ app.openapi(
       .single();
 
     const updates: Record<string, unknown> = {};
-    if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
-
-    // 行政改了結束日，就不再是收班寫的那天：收班快照跟著刪，不然到期會被當成跟著班結束（#3476）
-    if (body.effectiveTo !== undefined) {
-      const pool = getAuth(c).pool;
-      if (!pool) return c.json({ error: 'DB_POOL_UNAVAILABLE' }, 500);
-      await setEnrollmentEnd(pool, { orgId, id, effectiveTo: body.effectiveTo });
-    }
 
     const { data, error } = await supabase
       .from('enrollments')
