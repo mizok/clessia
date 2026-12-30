@@ -854,6 +854,29 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect((await state(fx.invoice)).total).toBe(3500);
   });
 
+  it('堂數制兩包、退兩次、第二次跨兩包：撤回照各筆扣的包逐包還（#3436：只記總數會還錯包）', async () => {
+    const fx = await setupPack({
+      packs: [
+        [5, 2000],
+        [5, 2500],
+      ],
+      paid: 0,
+      present: 0,
+    });
+    const base = { reason: 'sessions' as const, enrollmentId: fx.enrollment, amount: 100 };
+    const first = actionId(await refund(fx.invoice, { ...base, packCount: 2 }));
+    expect(await released(fx.packs)).toEqual([0, 2]);
+    // 第二次 4 堂：最後那包剩 3 全收，再從前一包收 1
+    const second = actionId(await refund(fx.invoice, { ...base, packCount: 4 }));
+    expect(await released(fx.packs)).toEqual([1, 5]);
+    // 只記「4 堂」從最後那包還會變 [1, 1]；要照第二筆實際扣的包還
+    expect(await revoke(fx.invoice, second)).toMatchObject({ status: 'done' });
+    expect(await released(fx.packs)).toEqual([0, 2]);
+    expect(await revoke(fx.invoice, first)).toMatchObject({ status: 'done' });
+    expect(await released(fx.packs)).toEqual([0, 0]);
+    expect((await state(fx.invoice)).total).toBe(4500);
+  });
+
   it('改過計費方式、舊包已收掉：舊帳單退不了堂；新包只算改回之後上的（8 堂用 3 → 月繳 → 買 8 用 2 → 最多退 6）', async () => {
     // 11/2、11/4、11/6 用舊包上了 3 堂，11/7 改月繳收掉舊包、又改回堂數制買新包；之後 11/9、11/11 上了 2 堂
     const fx = await setupPack({ packs: [[8, 4000]], paid: 0, present: 5 });
