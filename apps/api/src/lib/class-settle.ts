@@ -1,11 +1,11 @@
 import type { CampusScope } from './campus-scope';
 import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import { classDays } from './class-days';
-import { packsLeft } from './class-end';
 import type { Queryable } from './identity-sql';
 import { forStudent, payableSessions, periodSessions, type PeriodSession } from './period-sessions';
 import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
+import { packsLeft } from './session-pack-sql';
 import { ON_ATTENDEE_LIST_SQL, pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { classFeeLeft } from './session-waivers';
 import {
@@ -549,7 +549,8 @@ async function buildRow(
   const released = redo
     ? [...(await previousDecisions(db, orgId, row.id)).values()].reduce((n, d) => n + d.packs, 0)
     : 0;
-  const packLeft = (shared.packs.get(row.id) ?? 0) + released || null;
+  // `packsLeft` 用超過會回負數
+  const packLeft = Math.max(0, (shared.packs.get(row.id) ?? 0) + released) || null;
   const pending = settling && row.status === 'pending_payment';
   const toDecide = (i: ClassSettleInvoice) =>
     i.missed.length > 0 || i.suspended.length > 0 || i.uncounted;

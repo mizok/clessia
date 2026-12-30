@@ -2,6 +2,7 @@
 //   node tools/a11y-scan/scan.mjs            # 印表、寫 tmp/a11y/report.json
 //   node tools/a11y-scan/scan.mjs --check    # 再對 baseline.json：serious／critical 比帳多就 exit 1
 //   node tools/a11y-scan/scan.mjs --write-baseline
+//   A11Y_WIDTHS=390 node tools/a11y-scan/scan.mjs --check   # 只掃一寬（CI 照寬度拆兩份平行，#3626）
 // 登入態：A11Y_LINKS='{"admin":"<join 連結>","teacher":"…","parent":"…"}'（login-link.ts 產，一次有效）。
 // web 寫死打 8787；API 不在 8787 時（A11Y_API），在瀏覽器層把 8787 的請求轉過去，不改 repo。
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -16,7 +17,15 @@ const WEB = process.env.A11Y_WEB ?? 'http://localhost:4200';
 const API = process.env.A11Y_API ?? 'http://localhost:8787';
 const OUT = process.env.A11Y_OUT ?? join(HERE, '../../tmp/a11y');
 const BASELINE = join(HERE, 'baseline.json');
-const WIDTHS = [1280, 390];
+const ALL_WIDTHS = [1280, 390];
+const WIDTHS = process.env.A11Y_WIDTHS
+  ? process.env.A11Y_WIDTHS.split(',').map(Number)
+  : ALL_WIDTHS;
+if (WIDTHS.some((w) => !ALL_WIDTHS.includes(w)))
+  throw new Error(`A11Y_WIDTHS 只能是 ${ALL_WIDTHS.join('、')}（baseline 只有這兩寬的帳）：${process.env.A11Y_WIDTHS}`);
+// 只掃一寬時寫 baseline 會把另一寬的帳整個洗掉
+if (process.argv.includes('--write-baseline') && WIDTHS.length !== ALL_WIDTHS.length)
+  throw new Error('--write-baseline 要兩寬都掃（拿掉 A11Y_WIDTHS）');
 const BLOCKING = ['serious', 'critical'];
 
 // ponytail: 頁面清單手列；路由改名時這裡跟著改（掃到 404 會直接報錯，不會安靜放行）
