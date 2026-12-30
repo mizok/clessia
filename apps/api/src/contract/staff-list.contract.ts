@@ -190,14 +190,7 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
   };
 
   const SCOPES = ['all', 'one', 'many', 'none'] as const;
-  const REQUESTED = [
-    'none',
-    'inScope',
-    'outOfScope',
-    'two',
-    'unassignedOnly',
-    'inScopeAndUnassigned',
-  ] as const;
+  const REQUESTED = ['none', 'inScope', 'outOfScope', 'two'] as const;
   /** 一種分校範圍 × 一種指定分校，配全部篩選（campuses 在 beforeAll 才有，所以在測試裡才組） */
   const casesOf = (sk: (typeof SCOPES)[number], rk: (typeof REQUESTED)[number]) => {
     const scopes: Record<(typeof SCOPES)[number], string[] | null> = {
@@ -206,14 +199,12 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
       many: campuses,
       none: [],
     };
-    // 分校 chip（12-05）：多值 campusIds＋includeUnassigned
+    // 分校 chip（12-05）：多值 campusIds（「未指派」篩選 #3651 拿掉了）
     const requested: Record<(typeof REQUESTED)[number], string | null> = {
       none: null,
       inScope: `campusIds=${campuses[0]!}`,
       outOfScope: `campusIds=${campuses[campuses.length - 1]!}`,
       two: `campusIds=${campuses[0]!},${campuses[campuses.length - 1]!}`,
-      unassignedOnly: 'includeUnassigned=true',
-      inScopeAndUnassigned: `campusIds=${campuses[0]!}&includeUnassigned=true`,
     };
     const filters = [
       '',
@@ -380,79 +371,103 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
     }
   });
 
-  // 擁有者帳號（bootstrap-org 建的）沒有 staff_campuses 列：分校視角下也要在名單裡（兩條路），
-  // 受限管理員的範圍不動（A 分校看不到沒指派的人）。獨立 org，測完刪
-  it('沒有任何服務分校的人：不受限者的分校視角兩條路都列出，受限管理員不列', async () => {
+  // #3651（反方席 12-30）：看得到全部分校的管理員（擁有者）沒分校＝灰字「全部分校」：列上 campusUnassigned=false、
+  // 不算未指派、仍算全部；有分校的照算各校。純老師、只管部分分校的管理員沒分校＝未指派。
+  // includeUnassigned 拿掉了：分校視角不再補沒分校的人。借 seed 帳號（@demo.clessia.app，固定），獨立 org，測完刪
+  it('未指派（#3651）：列上旗標與人數兩條路一致；帶 includeUnassigned 也不補沒分校的人', async () => {
     const demoOrg = ctx.orgId;
     let org = '';
+    const pick = async (having: string, n = 1) =>
+      (
+        await q<{ user_id: string }>(
+          `select r.user_id from user_roles r join ba_user u on u.id = r.user_id
+            where u.email like '%@demo.clessia.app'
+            group by r.user_id having ${having} order by r.user_id limit ${n}`,
+        )
+      ).map((x) => x.user_id);
+    const wideSql = "r.role = 'admin' and (r.permissions ? 'all_campuses' or r.permissions ? '*')";
     try {
-      [{ id: org }] = (await q<{ id: string }>(
-        "insert into organizations (name) values ('契約：沒指派分校的人') returning id",
-      )) as [{ id: string }];
-      const [owner] = await q<{ id: string }>(
-        `insert into staff (org_id, user_id, display_name) values ($1, $2, '沒指派分校的擁有者') returning id`,
-        [org, ctx.userId],
+      const wide = await pick(`bool_or(${wideSql}) and not bool_or(r.role = 'teacher')`, 2);
+      const [teacher] = await pick("bool_and(r.role = 'teacher')");
+      const [limited] = await pick(
+        "bool_and(r.role = 'admin') and not bool_or(r.permissions ? 'all_campuses' or r.permissions ? '*')",
       );
-      ctx.orgId = org;
-      // 一間**沒有任何 staff_campuses** 的分校：SQL 的 emptyByFilter 不能短路成空（審核席突變），兩條路都要列出擁有者
-      const [empty] = await q<{ id: string }>(
-        "insert into campuses (org_id, name) values ($1, '契約：沒人服務的分校') returning id",
+      expect(wide).toHaveLength(2);
+      expect(teacher && limited).toBeTruthy();
+      [{ id: org }] = (await q<{ id: string }>(
+        "insert into organizations (name) values ('契約：#3651 未指派') returning id",
+      )) as [{ id: string }];
+      const [campus] = await q<{ id: string }>(
+        "insert into campuses (org_id, name) values ($1, '契約：#3651 分校') returning id",
         [org],
       );
+      const add = async (user: string, name: string) =>
+        (
+          await q<{ id: string }>(
+            'insert into staff (org_id, user_id, display_name) values ($1, $2, $3) returning id',
+            [org, user, name],
+          )
+        )[0]!.id;
+      const wideNone = await add(wide[0]!, '看得到全部、沒分校');
+      const wideOne = await add(wide[1]!, '看得到全部、有一間');
+      const teacherNone = await add(teacher!, '純老師、沒分校');
+      const limitedNone = await add(limited!, '只管部分、沒分校');
+      await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [
+        wideOne,
+        campus!.id,
+      ]);
+      ctx.orgId = org;
+      ctx.campusScope = null;
       for (const usePool of [true, false]) {
-        ctx.campusScope = null;
-        const r = await hit(
-          `/api/staff?pageSize=0&campusIds=${empty!.id}&includeUnassigned=true`,
+        const { status, body } = await hit('/api/staff?pageSize=0', usePool);
+        expect(status).toBe(200);
+        const flag = Object.fromEntries(body.data.map((s) => [s.id, s['campusUnassigned']]));
+        expect(flag).toEqual({
+          [wideNone]: false,
+          [wideOne]: false,
+          [teacherNone]: true,
+          [limitedNone]: true,
+        });
+        expect(body.summary['campusCounts']).toEqual({
+          total: 4,
+          unassigned: 2,
+          byCampus: { [campus!.id]: 1 },
+        });
+        const picked = await hit(
+          `/api/staff?pageSize=0&campusIds=${campus!.id}&includeUnassigned=true`,
           usePool,
         );
-        expect(r.status).toBe(200);
-        expect(r.body.data.map((s) => s.id)).toEqual([owner!.id]);
-        ctx.campusScope = [empty!.id];
-        expect(
-          (
-            await hit(
-              `/api/staff?pageSize=0&campusIds=${empty!.id}&includeUnassigned=true`,
-              usePool,
-            )
-          ).body.data,
-        ).toEqual([]);
-      }
-      const url = `/api/staff?pageSize=0&campusIds=${campuses[0]}&includeUnassigned=true`;
-      for (const usePool of [true, false]) {
-        ctx.campusScope = null;
-        const open = await hit(url, usePool);
-        expect(open.status).toBe(200);
-        expect(open.body.data.map((s) => s.id)).toEqual([owner!.id]);
-        expect(open.body.data[0]!['campusIds']).toEqual([]);
-        expect(open.body.summary['campusCounts']).toEqual({
-          total: 1,
-          unassigned: 1,
-          byCampus: {},
-        });
-        // 沒勾未指派：只勾分校就不列（12-05 起不再是不受限者的特例）
-        const plain = await hit(`/api/staff?pageSize=0&campusIds=${campuses[0]}`, usePool);
-        expect(plain.body.data).toEqual([]);
-        ctx.campusScope = [campuses[0]!];
-        const limited = await hit(url, usePool);
-        expect(limited.body.data).toEqual([]);
-        expect(limited.body.summary['campusCounts']).toEqual({
-          total: 0,
-          unassigned: null,
-          byCampus: {},
-        });
+        expect(picked.status).toBe(200);
+        expect(picked.body.data.map((s) => s.id)).toEqual([wideOne]);
       }
     } finally {
       ctx.campusScope = null;
       ctx.orgId = demoOrg;
       if (org) {
-        await q('delete from campuses where org_id = $1', [org]);
+        await q(
+          'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+          [org],
+        );
         await q('delete from staff where org_id = $1', [org]);
+        await q('delete from campuses where org_id = $1', [org]);
         await q('delete from organizations where id = $1', [org]);
       }
     }
   });
 
   it('chip 人數等於直接數 DB：不受限各分校與未指派、受限只有範圍內（兩條路都是）', async () => {
+    // 未指派照 #3651：沒分校列，而且不是「管理員、不是老師、有 all_campuses 或 *」的人
+    const [unassignedDb] = await q<{ n: number }>(
+      `select count(*)::int n from staff s
+        where s.org_id = $1 and s.status <> 'archived'
+          and not exists (select 1 from staff_campuses sc join campuses cp on cp.id = sc.campus_id
+                           where sc.staff_id = s.id)
+          and not (exists (select 1 from user_roles r where r.user_id = s.user_id and r.role = 'admin'
+                             and (r.permissions ? 'all_campuses' or r.permissions ? '*'))
+                   and not exists (select 1 from user_roles r where r.user_id = s.user_id
+                                    and r.role = 'teacher'))`,
+      [ctx.orgId],
+    );
     const rows = await q<{ campus_id: string | null; n: number }>(
       `select sc.campus_id, count(distinct s.id)::int n
          from staff s
@@ -482,7 +497,7 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
         byCampus: Record<string, number>;
       };
       expect(open.total).toBe(all!.n);
-      expect(open.unassigned).toBe(rows.find((r) => r.campus_id === null)?.n ?? 0);
+      expect(open.unassigned).toBe(unassignedDb!.n);
       expect(open.byCampus).toEqual(byCampus);
       ctx.campusScope = [one];
       const limited = (await hit('/api/staff?pageSize=0', usePool)).body.summary['campusCounts'];

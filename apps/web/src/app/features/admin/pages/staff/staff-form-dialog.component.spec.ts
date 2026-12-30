@@ -238,7 +238,14 @@ describe('StaffFormDialogComponent —— 編輯', () => {
   /** 預設被改的人是一般管理員；`owner: true`＝機構擁有者（`*`、isOwner） */
   function setup(
     me: { id?: string; perms?: string[] } = {},
-    target: { owner?: boolean; parentId?: string | null; parentInScope?: boolean } = {},
+    target: {
+      owner?: boolean;
+      parentId?: string | null;
+      parentInScope?: boolean;
+      /** #3651：沒有分校列；campusUnassigned 照 API 給 */
+      noCampus?: boolean;
+      campusUnassigned?: boolean;
+    } = {},
   ) {
     update.mockClear();
     const close = vi.fn();
@@ -268,7 +275,8 @@ describe('StaffFormDialogComponent —— 編輯', () => {
                 userId: 'user-boss',
                 displayName: '老闆',
                 email: 'boss@example.com',
-                campusIds: ['campus-1'],
+                campusIds: target.noCampus ? [] : ['campus-1'],
+                campusUnassigned: target.campusUnassigned ?? false,
                 subjectIds: [],
                 roles: ['admin'],
                 permissions: target.owner ? ['*'] : ['manage_courses'],
@@ -338,6 +346,46 @@ describe('StaffFormDialogComponent —— 編輯', () => {
 
     expect(update).toHaveBeenCalled();
     expect(fixture.nativeElement.textContent).toContain('還沒有電話，建議補上');
+  });
+
+  // #3651（反方席 12-30）：列上灰字「全部分校」的人改電話不能被「請選擇服務分校」擋住，隨便選一間又清不掉
+  describe('服務分校：看得到全部分校、本來沒分校的人可以不選', () => {
+    const errorText = (el: HTMLElement) => el.textContent ?? '';
+
+    it('擁有者沒分校：欄位不標必填、寫「看得到全部分校，不用選」；空著存得了，不送 campusIds', () => {
+      const { fixture, c } = setup({ id: 'user-boss' }, { owner: true, noCampus: true });
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="staff-campus-optional"]')?.textContent?.trim()).toBe(
+        '看得到全部分校，不用選',
+      );
+      c.save();
+      fixture.detectChanges();
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(update.mock.calls[0]?.[1] as Record<string, unknown>).not.toHaveProperty('campusIds');
+      expect(errorText(el)).not.toContain('請選擇服務分校');
+    });
+
+    it('在視窗裡勾了老師：恢復必填，沒選分校存不了', () => {
+      const { fixture, c } = setup({ id: 'user-boss' }, { owner: true, noCampus: true });
+      c.toggleRole('teacher', true);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="staff-campus-optional"]')).toBeNull();
+      c.save();
+      fixture.detectChanges();
+      expect(update).not.toHaveBeenCalled();
+      expect(errorText(el)).toContain('請選擇服務分校');
+    });
+
+    it('該指派分校的人（campusUnassigned）沒分校：照舊必填', () => {
+      const { fixture, c } = setup({}, { noCampus: true, campusUnassigned: true });
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="staff-campus-optional"]')).toBeNull();
+      c.save();
+      fixture.detectChanges();
+      expect(update).not.toHaveBeenCalled();
+      expect(errorText(el)).toContain('請選擇服務分校');
+    });
   });
 
   it('共用殼（#2290）：送出鈕在 form 外但指回表單；Enter（隱式送出）只送一次，送出中再按不重送', () => {

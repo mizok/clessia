@@ -14,6 +14,7 @@ import {
   campusSelection,
   campusIdsWithinScope,
   getCampusScope,
+  staffCampusUnassigned,
   type CampusScope,
   grantsWiderThanScope,
 } from '../lib/campus-scope';
@@ -85,6 +86,11 @@ const StaffSchema = z
     permissions: z.array(HeldPermissionSchema),
     /** 機構擁有者（`lib/permissions.ts` 的 `isOwner`）：他的角色與權限任何人都不能改 */
     isOwner: z.boolean(),
+    /**
+     * 還沒指派分校（#3651，`lib/campus-scope.ts` 的 `staffCampusUnassigned`）：沒分校列、又不是看得到全部分校的管理員。
+     * 沒分校列而這個是 false ＝ 看得到全部分校（列上寫灰字「全部分校」）。web 只看它，不自己判權限
+     */
+    campusUnassigned: z.boolean(),
     /** 同一個帳號也是家長（#2920）：那位家長的 id；不是就 null */
     parentId: DbUuidSchema.nullable(),
     /** 呼叫者看不看得到那位家長（受限管理員看不到就只標字、不連） */
@@ -195,9 +201,6 @@ const QueryParamsSchema = z.object({
   role: StaffRoleSchema.optional().openapi({ description: '角色篩選' }),
   campusIds: UuidListQuerySchema.optional().openapi({
     description: '分校 chip（逗號分隔，多選）；跟範圍取交集，越權指名由 campusRequestGuard 403',
-  }),
-  includeUnassigned: QueryBooleanSchema.optional().openapi({
-    description: '「未指派」chip：連沒有服務分校的人一起列（只對不受分校限制的人生效）',
   }),
   subjectId: DbUuidSchema.optional().openapi({ description: '科目篩選' }),
   status: StaffStatusSchema.optional().openapi({ description: '篩選狀態' }),
@@ -369,6 +372,11 @@ function mapStaff(
     roles: roleInfo.roles,
     permissions: roleInfo.permissions,
     isOwner: isOwner(roleInfo.roles, roleInfo.permissions),
+    campusUnassigned: staffCampusUnassigned({
+      roles: roleInfo.roles,
+      permissions: roleInfo.permissions,
+      campusIds: campusMap.get(staffId) || [],
+    }),
   };
 }
 
@@ -825,12 +833,9 @@ app.openapi(listRoute, async (c) => {
 
   // 沒指定分校時也要縮到自己管的那幾間。**人員清單尤其重要** ——
   // 只管 A 校的主任不該看得到 B 校的員工名單與聯絡方式。
-  // 分校 chip（多選＋未指派，12-05）：判準在 campusSelection，這裡不自己推論
-  const { campusIds, unassigned } = campusSelection(
-    campusScope,
-    query.campusIds ?? [],
-    query.includeUnassigned ?? false,
-  );
+  // 分校 chip（多選，12-05）：判準在 campusSelection，這裡不自己推論。
+  // 「未指派」篩選 #3651 拿掉了（人員頁沒有地方送；同步的話權限判斷要在 SQL 兩處與 builder 各手寫一份）
+  const { campusIds } = campusSelection(campusScope, query.campusIds ?? [], false);
   const emptyResponse = (campusCounts: CampusCounts) =>
     c.json(
       {
@@ -854,7 +859,6 @@ app.openapi(listRoute, async (c) => {
     ? await loadStaffListViaSql(pool, {
         orgId,
         campusIds,
-        includeUnassigned: unassigned,
         search: query.search || null,
         role: query.role ?? null,
         subjectId: query.subjectId ?? null,
@@ -865,7 +869,17 @@ app.openapi(listRoute, async (c) => {
     : null;
   if (viaSql) {
     // chip 人數不受篩選影響：篩到沒人時 chip 照樣要有數字
-    const campusCounts = campusChipCounts(viaSql.chipRows, campusScope);
+    const chipRoles = toRoleInfoMap(viaSql.chipRoleRows as UserRoleRow[]);
+    const campusCounts = campusChipCounts(
+      viaSql.chipRows.map((row) => ({
+        campusIds: row.campusIds,
+        unassigned: staffCampusUnassigned({
+          ...(chipRoles.get(row.user_id) ?? { roles: [], permissions: [] }),
+          campusIds: row.campusIds,
+        }),
+      })),
+      campusScope,
+    );
     if (viaSql.emptyByFilter) return emptyResponse(campusCounts);
     const roleInfoMap = toRoleInfoMap(
       viaSql.roleRows.filter((r) =>
@@ -915,7 +929,7 @@ app.openapi(listRoute, async (c) => {
   // #949：四個篩選查詢（分校、角色、科目、搜尋）彼此互不相依 —— 同一輪發出去。
   // 線上每一輪都是一段 Worker↔DB 往返，原本依序發最多是五段（角色要先查 ba_user）。
   const none = Promise.resolve({ data: null, error: null });
-  const [campusResult, roleResult, subjectResult, searchResult, orgStaff, orgAssigned] =
+  const [campusResult, roleResult, subjectResult, searchResult, orgStaff, orgAssigned, orgRoles] =
     await Promise.all([
       campusIds
         ? supabase
@@ -939,29 +953,49 @@ app.openapi(listRoute, async (c) => {
         : none,
       // chip 人數與「未指派」的原料：本機構每一位與他的分校（分校列要存在，同 SQL 的 join campuses）。
       // ponytail: 撈全機構人員列，max_rows 1000 以內；這條只在沒有池時跑（單元測試）
-      supabase.from('staff').select('id, status').eq('org_id', orgId).order('id'),
+      supabase.from('staff').select('id, user_id, status').eq('org_id', orgId).order('id'),
       supabase
         .from('staff_campuses')
         .select('staff_id, campus_id, campuses!inner(id), staff!inner(org_id)')
         .eq('staff.org_id', orgId)
         .order('staff_id')
         .order('campus_id'),
+      // 「未指派」要看角色與權限（#3651）。不先限縮到本機構：下面只拿本機構人員的 user_id 去對（同上面角色篩選的理由）
+      supabase
+        .from('user_roles')
+        .select('user_id, role, permissions')
+        .order('user_id')
+        .order('role'),
     ]);
 
   if (roleResult.error) {
     return c.json({ error: roleResult.error.message, code: 'DB_ERROR' }, 500);
   }
-  const chipError = orgStaff.error ?? orgAssigned.error;
+  const chipError = orgStaff.error ?? orgAssigned.error ?? orgRoles.error;
   if (chipError) return c.json({ error: chipError.message, code: 'DB_ERROR' }, 500);
   const campusesOf = new Map<string, string[]>();
   for (const r of (orgAssigned.data ?? []) as Array<{ staff_id: string; campus_id: string }>) {
     campusesOf.set(r.staff_id, [...(campusesOf.get(r.staff_id) ?? []), r.campus_id]);
   }
-  const orgStaffRows = (orgStaff.data ?? []) as Array<{ id: string; status: string }>;
+  const orgStaffRows = (orgStaff.data ?? []) as Array<{
+    id: string;
+    user_id: string;
+    status: string;
+  }>;
+  const orgRoleInfo = toRoleInfoMap((orgRoles.data ?? []) as UserRoleRow[]);
   const campusCounts = campusChipCounts(
     orgStaffRows
       .filter((r) => r.status !== 'archived')
-      .map((r) => ({ campusIds: campusesOf.get(r.id) ?? [] })),
+      .map((r) => {
+        const ids = campusesOf.get(r.id) ?? [];
+        return {
+          campusIds: ids,
+          unassigned: staffCampusUnassigned({
+            ...(orgRoleInfo.get(r.user_id) ?? { roles: [], permissions: [] }),
+            campusIds: ids,
+          }),
+        };
+      }),
     campusScope,
   );
   if (subjectResult.error) {
@@ -971,13 +1005,6 @@ app.openapi(listRoute, async (c) => {
   const filteredStaffIdsByCampus: string[] | null = campusIds
     ? ((campusResult.data ?? []) as Array<{ staff_id: string }>).map((row) => row.staff_id)
     : null;
-  // 「未指派」chip：沒有任何服務分校的人（擁有者帳號）一起列 —— 判準在 campusSelection（只給不受限者）。
-  // 跟 SQL 那條同一個判準：分校列要存在（campuses!inner）才算「有」服務分校
-  if (filteredStaffIdsByCampus && unassigned) {
-    for (const r of orgStaffRows) {
-      if (!campusesOf.has(r.id)) filteredStaffIdsByCampus.push(r.id);
-    }
-  }
   const filteredUserIdsByRole: string[] | null = query.role
     ? ((roleResult.data ?? []) as Array<{ user_id: string }>).map((row) => row.user_id)
     : null;
