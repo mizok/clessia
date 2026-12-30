@@ -681,15 +681,15 @@ run('#3471 補課名單：各呼叫端', () => {
     ]);
   });
 
-  it('訂餐候選：同一天原本那堂停了、補課沒排小明，不列小明；整天都停課的照舊兩位都列', async () => {
+  it('訂餐候選：同一天原本那堂停了、補課沒排小明，不列小明；整天都停課的一位都不列（#3479）', async () => {
     const who = async (date: string) => {
       const text = JSON.stringify((await read('admin', `/api/meals?date=${date}`))['data']);
       return [hua, ming].filter((id) => text.includes(id));
     };
-    // 那天唯一的補課也停了：看那堂的名單，沒排到的一樣不列
+    // 那天唯一的補課也停了：那天沒有課
     await q("update sessions set status = 'cancelled' where id = $1", [slot.makeup.id]);
     try {
-      expect(await who(MAKEUP)).toEqual([hua]);
+      expect(await who(MAKEUP)).toEqual([]);
     } finally {
       await q("update sessions set status = 'scheduled' where id = $1", [slot.makeup.id]);
     }
@@ -700,7 +700,7 @@ run('#3471 補課名單：各呼叫端', () => {
     );
     try {
       expect(await who(MAKEUP)).toEqual([hua]);
-      expect(await who(REGULAR)).toEqual([hua, ming]);
+      expect(await who(REGULAR)).toEqual([]);
     } finally {
       await q('delete from sessions where id = $1', [stopped]);
     }

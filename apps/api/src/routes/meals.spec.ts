@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
-import mealsRoute, { studentsOnLeave } from './meals';
+import { studentsOnLeave } from '../lib/leave-covers-session';
+import mealsRoute from './meals';
 
 /**
  * **#901：餐費批次登錄零稽核。** `meals.ts` 全檔 `logAudit` 0 次，
@@ -24,7 +25,11 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
    * `logAudit` 自己的 try/catch 裡靜默失敗**（只印 `[audit] log failed`）——
    * 測試看不到、CI 也不會紅。
    */
-  function fakeSupabase(inserts: Array<{ table: string; rows: unknown }>, settled: string[] = []) {
+  function fakeSupabase(
+    inserts: Array<{ table: string; rows: unknown }>,
+    settled: string[] = [],
+    offByClass: string[] = [],
+  ) {
     return {
       from(table: string) {
         const builder: Record<string, unknown> = {};
@@ -56,11 +61,21 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
             resolve({
               data:
                 table === 'meal_records'
-                  ? settled.map((id) => ({
-                      student_id: id,
-                      ordered: true,
-                      invoice_item_id: 'item',
-                    }))
+                  ? [
+                      ...settled.map((id) => ({
+                        student_id: id,
+                        ordered: true,
+                        invoice_item_id: 'item',
+                      })),
+                      // 停課、收班時取消的
+                      ...offByClass.map((id) => ({
+                        student_id: id,
+                        campus_id: 'c1',
+                        ordered: false,
+                        invoice_item_id: null,
+                        cancelled_batch_id: 'batch-1',
+                      })),
+                    ]
                   : // #966 B4：寫入前驗學生屬於本 org —— 兩個學生都在
                     table === 'students'
                     ? [{ id: STUDENT_A }, { id: STUDENT_B }]
@@ -100,8 +115,9 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
     inserts: Array<{ table: string; rows: unknown }>,
     body: unknown,
     settled: string[] = [],
+    offByClass: string[] = [],
   ) {
-    const res = await appWith(fakeSupabase(inserts, settled)).request('/batch', {
+    const res = await appWith(fakeSupabase(inserts, settled, offByClass)).request('/batch', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -137,15 +153,27 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
     ]);
   });
 
-  // #3459：收班、停課取消的餐記著是哪一批；行政手動改過（含訂回）就清掉，之後重開不會把它當成收班取消的
-  it('手動寫入一律清掉 cancelled_batch_id', async () => {
+  // #3459、#3479：收班、停課取消的餐記著是哪一批，恢復上課才問得到。整頁一起送，沒改到的也在裡面
+  it('訂回的清掉批號；照原樣送「不訂」的留著', async () => {
     const inserts: Array<{ table: string; rows: unknown }> = [];
-    await batch(inserts, { date: '2026-09-30', rows: [{ studentId: STUDENT_A, ordered: true }] });
+    await batch(
+      inserts,
+      {
+        date: '2026-09-30',
+        rows: [
+          { studentId: STUDENT_A, ordered: true },
+          { studentId: STUDENT_B, ordered: false },
+        ],
+      },
+      [],
+      [STUDENT_A, STUDENT_B],
+    );
     const upserted = inserts.find((i) => i.table === 'meal_records#upsert')?.rows as Array<
       Record<string, unknown>
     >;
-    expect(upserted).toEqual([
-      expect.objectContaining({ ordered: true, cancelled_batch_id: null }),
+    expect(upserted.map((r) => [r['student_id'], r['ordered'], r['cancelled_batch_id']])).toEqual([
+      [STUDENT_A, true, null],
+      [STUDENT_B, false, 'batch-1'],
     ]);
   });
 
@@ -315,6 +343,16 @@ describe('GET /api/meals 單日 —— 沒課但有訂（#2924 A5）', () => {
             sessions: [{ session_date: '2026-12-08' }],
           },
         },
+        {
+          id: 'e2',
+          student_id: 's-cancelled',
+          students: { name: '停課生', meal_default: true },
+          classes: {
+            name: '國二理化',
+            campus_id: 'c1',
+            sessions: [{ session_date: '2026-12-08', status: 'cancelled' }],
+          },
+        },
       ],
       meal_records: [
         {
@@ -381,6 +419,7 @@ describe('GET /api/meals 單日 —— 沒課但有訂（#2924 A5）', () => {
         note: string;
       }>;
     };
+    // 整天都停課的班不帶出人（#3479）
     expect(data.map((r) => r.studentId).sort()).toEqual(['s-class', 's-extra']);
     // 有課又有記錄的學生不被覆寫成「沒課」：班名與預設訂餐都還在
     expect(
