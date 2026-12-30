@@ -1416,7 +1416,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([]);
       });
 
-      it('7b. 收班前就自己退班、錢算過（快照記 withdrawal、settled_at 永遠空）→ 刪早先停課的 3/30：不列（reviewer3 8227495474）', async () => {
+      it('7b. 收班前就自己退班、錢算過（快照記 withdrawal、settled_at 永遠空）→ 刪早先停課的 3/30：不列、那天的餐也不再問（reviewer3 8227495474）', async () => {
         const m = await midway();
         await q("update sessions set status = 'cancelled' where id = $1", [at(m, '2027-03-30')]);
         await withdrawn(m.enrollment, '2027-03-25');
@@ -1429,10 +1429,55 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
            values ($1, $2, $3, 'withdrawal', '2027-03-25')`,
           [ctx.orgId, m.enrollment, run],
         );
+        await q(
+          `insert into meal_records (org_id, student_id, meal_date, ordered, campus_id, unit_price)
+           values ($1, $2, '2027-03-30', true, $3, 80)`,
+          [ctx.orgId, m.studentId, fx.campus],
+        );
         const c = await check(at(m, '2027-03-30'));
         expect(c.blocks).toEqual([]);
         expect(c.fix.rows).toEqual([]);
         expect(c.fix.manual).toEqual([]);
+        // 餐不走 itemCover，靠的就是快照那個條件（reviewer3 判讀 ⑨b）
+        expect(c.fix.meals).toEqual([]);
+        // 沒記堂數的學費在 itemCover 之前就進「請自己看」：也不列
+        await q('update invoice_items set billed_sessions = null where invoice_id = $1', [
+          m.invoice,
+        ]);
+        expect((await check(at(m, '2027-03-30'))).fix.manual).toEqual([]);
+        // 對照：同一筆快照若是跟班結束的（active）、還沒處理 → 餐要問、名字列進「請自己看」
+        await q("update enrollment_end_snapshots set status = 'active' where enrollment_id = $1", [
+          m.enrollment,
+        ]);
+        const after = await check(at(m, '2027-03-30'));
+        expect(after.fix.meals).toEqual([expect.objectContaining({ studentId: m.studentId })]);
+        expect(after.fix.manual).toEqual(['陳小華']);
+      });
+
+      it('7c. 預定讀到 3/31 期間開了 3 月學費、後來改 3/25 就退班結算、再收班到 3/20 → 刪 3/30：不列（舊預定的 last_day 仍是 3/31，billed_to 會蓋過快照，reviewer3 判讀 ⑨b）', async () => {
+        const m = await midway();
+        // 開帳前就預定讀到 3/31；開帳後改成 3/25 退班、結算時預定結束（last_day 不動）
+        await q(
+          `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, created_at, ended_at)
+           values ($1, $2, '2027-03-31', '搬家', now() - interval '1 day', now())`,
+          [ctx.orgId, m.enrollment],
+        );
+        await withdrawn(m.enrollment, '2027-03-25');
+        const run = await one(
+          "insert into class_end_runs (org_id, class_id, end_date) values ($1, $2, '2027-03-20')",
+          [ctx.orgId, m.id],
+        );
+        await q(
+          `insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status, effective_to)
+           values ($1, $2, $3, 'withdrawal', '2027-03-25')`,
+          [ctx.orgId, m.enrollment, run],
+        );
+        expect(await suggestedAt(at(m, '2027-03-30'))).toEqual([]);
+        // 對照：快照若是跟班結束、還沒處理 → 3/30 照 billed_to 算成他的堂，會少收
+        await q("update enrollment_end_snapshots set status = 'active' where enrollment_id = $1", [
+          m.enrollment,
+        ]);
+        expect(await suggestedAt(at(m, '2027-03-30'))).toHaveLength(1);
       });
 
       it('8. 已停課的 3/30、預定上到 3/25 → 刪 3/30：少收 208，家長收到金額那則', async () => {
