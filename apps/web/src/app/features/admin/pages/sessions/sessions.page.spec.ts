@@ -2727,23 +2727,51 @@ describe('SessionsPage', () => {
           expect(lastQuery()?.teacherIds ?? []).toEqual([]);
         });
 
-        it.each([
-          [false, '篩選 · 1', undefined],
-          [true, '篩選 · 2', false],
-        ])('套用時「只看還沒點名的課」勾著＝%s → %s', (pendingOnly, text, attendanceTaken) => {
+        const NO_CANCELLED = ['scheduled', 'completed'];
+        const ALL = ['scheduled', 'completed', 'cancelled'];
+        const apply = (over: object) => {
           const today = format(new Date(), 'yyyy-MM-dd');
+          // 視窗回傳的是未點名那下帶來的狀態，不是全部
           closeWith({
             from: today,
             to: today,
             courseIds: [],
             classIds: [],
             studentIds: [],
-            teacherIds: ['t1'],
-            statuses: ['scheduled', 'completed', 'cancelled'],
-            pendingOnly,
+            teacherIds: [],
+            statuses: NO_CANCELLED,
+            pendingOnly: false,
+            ...over,
           });
-          expect(filterText()).toBe(text);
-          expect(lastQuery()).toMatchObject({ attendanceTaken, endedOnly: pendingOnly });
+        };
+
+        it('取消「只看還沒點名的課」→ 篩選歸零、停課回來', () => {
+          apply({});
+          expect(filterText()).toBe('篩選');
+          expect(lastQuery()).toMatchObject({
+            attendanceTaken: undefined,
+            endedOnly: false,
+            statuses: ALL,
+          });
+        });
+
+        it('還勾著 → 照舊只算一項、停課照藏', () => {
+          apply({ pendingOnly: true });
+          expect(filterText()).toBe('篩選 · 1');
+          expect(lastQuery()).toMatchObject({
+            attendanceTaken: false,
+            endedOnly: true,
+            statuses: NO_CANCELLED,
+          });
+        });
+
+        it('取消、但自己另外改過狀態 → 狀態照他選的', () => {
+          apply({ statuses: ['cancelled'] });
+          expect(filterText()).toBe('篩選 · 1');
+          expect(lastQuery()).toMatchObject({
+            attendanceTaken: undefined,
+            statuses: ['cancelled'],
+          });
         });
       });
 

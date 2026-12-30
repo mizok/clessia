@@ -116,6 +116,10 @@ const FILTER_KEYS = {
   statuses: 'statuses',
 } as const;
 
+/** 未點名的連結帶來的那組狀態（排掉停課）；勾選順序不算 */
+const isPendingStatuses = (statuses: readonly string[]): boolean =>
+  [...statuses].sort().join() === [...DEFAULT_STATUSES].sort().join();
+
 /**
  * 課表（單日，`SessionsPage`）與週總覽（`SessionsWeekPage`）共用的那一半：篩選、取數、批次處理、
  * 單堂的 ⋯ 與它開的對話框、「全部異動」抽屜。兩頁只差查哪段日期與怎麼畫（12-05 週總覽獨立成頁）。
@@ -257,8 +261,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     // 判準是「有沒有在濾」而不是「跟預設一不一樣」——見 shared/utils/session-status.ts（#640）。
     // 未點名的連結順帶排掉停課（停課本來就不用點名）：同一下帶來的，不多算一項
     const statuses = this.selectedStatuses();
-    const fromPending = pending && statuses.join() === DEFAULT_STATUSES.join();
-    if (statusesAreFiltering(statuses) && !fromPending) count++;
+    if (statusesAreFiltering(statuses) && !(pending && isPendingStatuses(statuses))) count++;
     return count;
   });
 
@@ -633,14 +636,19 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     ref?.onClose.subscribe((result?: Closed) => {
       if (!result) return;
       if (result === CLEAR_SESSION_FILTERS) return this.clearFilters();
+      this.selectedCourseIds.set(result.courseIds);
+      this.selectedTeacherIds.set(result.teacherIds);
+      this.selectedClassIds.set(result.classIds);
+      // 取消「只看還沒點名的課」：同一下帶來的狀態一起還原，不然停課還藏著、篩選數不歸零；自己另外改過的不動
+      const dropPending =
+        this.attendanceTakenFilter() === false &&
+        !result.pendingOnly &&
+        isPendingStatuses(result.statuses);
+      this.selectedStatuses.set(dropPending ? [...ALL_SESSION_STATUSES] : result.statuses);
       if (!result.pendingOnly) {
         this.attendanceTakenFilter.set(undefined);
         this.endedOnlyFilter.set(false);
       }
-      this.selectedCourseIds.set(result.courseIds);
-      this.selectedTeacherIds.set(result.teacherIds);
-      this.selectedClassIds.set(result.classIds);
-      this.selectedStatuses.set(result.statuses);
       this.selectedStudentIds.set(result.studentIds);
       // 在篩選都設好之後：週總覽選了日期區間是帶著篩選去課表的篩選結果
       this.applyFilterDateRange(result.from, result.to);
