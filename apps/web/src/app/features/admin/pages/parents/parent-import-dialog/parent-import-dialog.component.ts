@@ -18,6 +18,7 @@ import type { BatchPlan } from '@core/enrollments.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
+import { batchInvoicedText } from '../../enrollments/fee-template-options.util';
 import { importFileTooLarge } from '@shared/utils/import-file-limit.util';
 /**
  * **`xlsx` 只在真的要解析檔案時才載入。**
@@ -124,6 +125,7 @@ export class ParentImportDialogComponent {
   /** '' ＝ 先不報名（只有不受限的人有這個選項） */
   protected readonly classId = signal<string | null>(null);
   protected readonly plan = signal<BatchPlan | null>(null);
+  protected readonly invoicedText = batchInvoicedText;
   protected readonly today = inject(SystemClockService).todayTaipei();
   private readonly classes = signal<readonly Class[]>([]);
   protected readonly classOptions = computed(() => [

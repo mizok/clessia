@@ -34,6 +34,7 @@ import {
 import { inOrg } from '../lib/org-scope';
 import { checkChildren, replaceParentChildren } from '../lib/parent-children';
 import { withTx } from '../lib/pg-tx';
+import { hasPermission } from '../lib/permissions';
 import { staffIdentities } from '../lib/dual-identity';
 import {
   PARENT_RELATIONS,
@@ -58,8 +59,9 @@ import {
 import {
   BatchPlanFields,
   batchPlanError,
+  freeNeedsFinance,
   noBillingPeriodError,
-  requireBatchSessionCount,
+  checkBatchPlan,
 } from './enrollments';
 import {
   decideExistingAccount,
@@ -181,10 +183,10 @@ const CreateParentSchema = z
         schoolId: DbUuidSchema.nullable().optional(),
       })
       .optional(),
-    /** 報名類申請轉入：新學生報名到這個班＋開第一張（照方案價，同批次報名） */
+    /** 報名類申請轉入：新學生報名到這個班＋開第一張（照方案價或不收費，同批次報名） */
     enroll: z
       .object({ classId: DbUuidSchema, ...BatchPlanFields })
-      .superRefine(requireBatchSessionCount)
+      .superRefine(checkBatchPlan)
       .optional(),
     /** 試聽類申請轉入：新學生建一筆待處理的試聽申請（之後走「安排試聽」） */
     trial: z
@@ -593,8 +595,10 @@ function enrollFailureResponse(
     case 'zero-amount-note-required':
     case 'no-lessons-left':
       return batchPlanError(c, outcome);
+    case 'finance-required':
+      return freeNeedsFinance(c);
     default:
-      // 照方案價、剛建的學生不會發生（已在班上、改金額要原因、要財務權限）
+      // 剛建的學生、不改首期金額，不會發生（已在班上、改金額要原因）
       throw new Error(`enroll new student: ${outcome.status}`);
   }
 }
@@ -686,6 +690,7 @@ app.openapi(
     // #2899：新學生、報名、試聽 —— 兩條建立路（新帳號、教職員設為家長）共用同一組
     const extra = {
       actorId: c.get('userId'),
+      canSetPrice: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
       relation: body.relation ?? null,
       newStudent: body.newStudent ?? null,
       enroll: body.enroll ?? null,
@@ -2029,6 +2034,8 @@ function batchEnrollFailureResponse(c: Context<AppEnv>, outcome: BatchEnrollFail
         },
         400,
       );
+    case 'finance-required':
+      return freeNeedsFinance(c);
     default:
       return batchPlanError(c, outcome);
   }
@@ -2055,12 +2062,12 @@ const BatchImportRowSchema = z
   .openapi('BatchImportRow');
 
 /**
- * 匯入時順便報名到一個班（#2849）：每位**新建的孩子**報名並開第一張，整批一個方案、照方案價
- * （同批次報名 #2870）。**受分校限制的人必填**：孩子沒報名就不屬於任何分校，受限者匯入完自己找不回來
+ * 匯入時順便報名到一個班（#2849）：每位**新建的孩子**報名並開第一張，整批一個方案、照方案價或整批不收費
+ * （同批次報名 #2870、#3592）。**受分校限制的人必填**：孩子沒報名就不屬於任何分校，受限者匯入完自己找不回來
  */
 const BatchImportEnrollSchema = z
   .object({ classId: DbUuidSchema, ...BatchPlanFields })
-  .superRefine(requireBatchSessionCount)
+  .superRefine(checkBatchPlan)
   .openapi('BatchImportEnroll');
 
 const BatchImportBodySchema = z
@@ -2168,6 +2175,9 @@ app.openapi(
       effectiveFrom: getCurrentTaipeiDateString(),
       issuedAt: getCurrentTaipeiDateString(),
       sessionCount: enroll!.sessionCount ?? null,
+      // 孩子是這次新建的，不會有先請好的假，不用補請假出勤
+      freeReason: enroll!.freeReason,
+      canSetPrice: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
     });
     if (enroll) {
       if (!pool) return c.json({ error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' }, 500);
@@ -2677,6 +2687,7 @@ app.openapi(
             class_id: enroll.classId,
             student_ids: outcome.enrolled.map((r) => r.studentId),
             count: enrolledCount,
+            ...(enroll.freeReason ? { free_reason: enroll.freeReason } : {}),
           },
         },
         waitUntilFrom(c),
