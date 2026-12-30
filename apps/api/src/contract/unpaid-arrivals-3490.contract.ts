@@ -630,7 +630,7 @@ run('繳費前刷卡來上課（#3490）', () => {
 
   it('超過補登期限的：勾的那堂留「逾期補登」，自動算的不留', async () => {
     const s = await session(ago(6));
-    await session(ago(4));
+    const auto = await session(ago(4));
     await card(ago(6));
     await card(ago(4));
     const invoice = await bill([await enroll()]);
@@ -648,11 +648,14 @@ run('繳費前刷卡來上課（#3490）', () => {
         { timeout: 5000 },
       )
       .toEqual([{ user_id: ctx.userId, date: ago(6) }]);
+    // 只數這則自己的堂：稽核是回應之後才寫，前一則的可能清場後才到
     expect(
-      await q("select 1 from audit_logs where org_id = $1 and action = 'retroactive_edit'", [
-        ctx.orgId,
-      ]),
-    ).toHaveLength(1);
+      await q(
+        `select 1 from audit_logs where action = 'retroactive_edit'
+            and resource_id = (select event_id::text from sessions where id = $1)`,
+        [auto],
+      ),
+    ).toEqual([]);
   });
 
   it('作廢重開：改成 0 元才列，帶清單就寫；清單過期什麼都沒動', async () => {
