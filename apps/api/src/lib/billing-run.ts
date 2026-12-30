@@ -16,10 +16,12 @@ import { billedSessionsOf, type BillableCounts } from './period-sessions';
 import {
   notOpenYet,
   prorate,
+  sessionsFee,
   type ClassDays,
   type DateRange,
   type ProrationBasis,
 } from './proration';
+import type { SuspendedCount, Uncounted } from './suspension-misses';
 
 export interface TuitionCandidate {
   enrollmentId: string;
@@ -37,6 +39,8 @@ export interface TuitionCandidate {
   effectiveTo: string | null;
   /** 這期的堂的分母、分子（`lib/period-sessions.ts`）。按天的機構也給：金額不看它，但要記在明細上（#3501） */
   sessions: BillableCounts | null;
+  /** 停權過的報名才給（`countSuspended`，#3455）：停權沒來的堂不收，整期都停就不開 */
+  suspended?: SuspendedCount;
   /** 班級結束日（`classes.end_date`，null＝沒設）。整期都在它之後就不開（R26） */
   classEndDate: string | null;
   /** 班的起訖，按天折算用（`lib/class-days.ts`） */
@@ -58,6 +62,8 @@ export interface PlannedTuitionItem {
   campusId: string;
   amount: number;
   note: string | null;
+  /** 因為停權真的扣掉的堂；沒扣是 null */
+  suspendedSessionIds: readonly string[] | null;
   /** 這位要上幾堂，記在明細上（#3501） */
   billedSessions: number | null;
   /**
@@ -88,6 +94,9 @@ export function planTuitionItems(
     if (candidate.classEndDate !== null && candidate.classEndDate < period.start) continue;
     // 開課前先收的新生（#3529）：第一張已經開在開課那期，之前的期都不開，免收生也一樣
     if (notOpenYet(candidate.classDays, period)) continue;
+    const { payable = 0, misses = [], uncounted = null } = candidate.suspended ?? {};
+    const missed = misses.length;
+    if (uncounted === 'whole' || (missed > 0 && missed >= payable)) continue;
     if (candidate.waivedNote !== null) {
       // 這期完全沒讀（同 prorate 的 from > to）就不開
       const from = candidate.effectiveFrom > period.start ? candidate.effectiveFrom : period.start;
@@ -102,6 +111,7 @@ export function planTuitionItems(
         campusId: candidate.campusId,
         amount: 0,
         note: candidate.waivedNote,
+        suspendedSessionIds: null,
         billedSessions: billedSessionsOf(candidate.sessions),
       });
       continue;
@@ -110,7 +120,7 @@ export function planTuitionItems(
     // 開一列 0 元只會讓帳單多一行看不懂的東西
     if (candidate.fullAmount <= 0) continue;
 
-    const { amount, note } = prorate(
+    const prorated = prorate(
       basis,
       candidate.fullAmount,
       period,
@@ -118,6 +128,8 @@ export function planTuitionItems(
       candidate.sessions,
       candidate.classDays,
     );
+    const { amount, note } = missed > 0 ? withoutMissed(prorated, payable, missed) : prorated;
+    const flagged = uncounted === null ? null : UNCOUNTED_NOTE[uncounted];
 
     if (amount <= 0) continue;
 
@@ -126,7 +138,8 @@ export function planTuitionItems(
       studentId: candidate.studentId,
       campusId: candidate.campusId,
       amount,
-      note,
+      note: flagged && note ? `${note}；${flagged}` : (flagged ?? note),
+      suspendedSessionIds: idsOf(misses),
       billedSessions: billedSessionsOf(candidate.sessions),
       unscheduled:
         basis === 'sessions' && note !== null ? unscheduledOf(candidate.sessions) : undefined,
@@ -134,6 +147,29 @@ export function planTuitionItems(
   }
 
   return planned;
+}
+
+/** 數不出停幾堂、先沒扣的：寫在明細上，之後打開帳單還看得到（計畫席 12-27） */
+const UNCOUNTED_NOTE: Record<Uncounted, string> = {
+  none_scheduled: '停權過，這期還沒排課，停權沒上的堂先沒扣',
+  open_ended: '停權過，後面的課還沒排，停權沒上的堂先沒扣',
+};
+
+/** 原本這期要收的 ×（要上的堂 − 停權沒來的）÷ 要上的堂；按堂、按天、插班同一條（#3455 定案） */
+function withoutMissed(
+  full: { readonly amount: number; readonly note: string | null },
+  payable: number,
+  missed: number,
+): { amount: number; note: string } {
+  const amount = sessionsFee(full.amount, payable - missed, payable);
+  const formula = `停權沒上的 ${missed} 堂不收：${full.amount.toLocaleString('en-US')} × ${payable - missed} ÷ ${payable} ＝ ${amount.toLocaleString('en-US')}`;
+  return { amount, note: full.note ? `${full.note}；${formula}` : formula };
+}
+
+/** 還沒產生的課沒有 id，扣了也記不進去（#3501） */
+function idsOf(misses: SuspendedCount['misses']): string[] | null {
+  const ids = misses.flatMap((m) => m.sessionId ?? []);
+  return ids.length > 0 ? ids : null;
 }
 
 function unscheduledOf(sessions: BillableCounts | null): PlannedTuitionItem['unscheduled'] {
