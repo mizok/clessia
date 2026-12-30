@@ -55,6 +55,25 @@ describe('CampusContextService（#1138 H2）', () => {
     expect(localStorage.getItem('clessia.campusContext')).toBeNull();
   });
 
+  it('這次先看的（預設分校）優先於上次選的、不寫進裝置；自己選了就讓開（#3665）', () => {
+    const ctx = setup('a');
+    TestBed.createComponent(DailyPage);
+    campuses.set(ab);
+    ctx.prefer('b');
+    expect(ctx.id()).toBe('b');
+    expect(localStorage.getItem('clessia.campusContext')).toBe('a');
+    ctx.select('a');
+    expect(ctx.id()).toBe('a');
+  });
+
+  it('預設分校已不在可看的清單裡：當作沒有，退回上次選的（#3665）', () => {
+    const ctx = setup('b');
+    TestBed.createComponent(DailyPage);
+    campuses.set(ab);
+    ctx.prefer('gone');
+    expect(ctx.id()).toBe('b');
+  });
+
   it('清單還沒載到先相信存著的值；載到後不在清單裡，報表當全部、日常頁套預設', () => {
     const ctx = setup('gone');
     const report = TestBed.createComponent(ReportPage);

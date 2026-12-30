@@ -3,9 +3,10 @@ import { Router, provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { environment } from '@env/environment';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from './auth.service';
+import { CampusContextService } from './campus-context.service';
 import { PushService } from './push.service';
 import { UserSettingsService } from './user-settings.service';
 
@@ -233,5 +234,115 @@ describe('AuthService.signOut：個人設定快取（#3027）', () => {
     http.expectOne(`${ME}/settings`).flush({});
     expect(settings.settings()).toEqual({});
     http.verify();
+  });
+});
+
+// #3665：個人設定比頁面晚回來 → 先抓上次那間、畫出它的待辦提示，再清掉換成預設那間
+describe('預設分校記在這台裝置（#3665）', () => {
+  const ME = `${environment.apiUrl}/api/me`;
+  const admin = (userId: string) => ({
+    userId,
+    orgId: 'o1',
+    displayName: userId,
+    email: null,
+    phone: null,
+    birthday: null,
+    roles: ['admin'],
+    permissions: [],
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('clessia.campusContext', 'last');
+  });
+
+  /** 開一次 app（整頁重新載入）；個人設定還沒回來 */
+  async function open(userId: string) {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: PushService, useValue: { forgetThisDevice: vi.fn(async () => undefined) } },
+      ],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(AuthService);
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    http.expectOne(ME).flush(admin(userId));
+    await service.ready;
+    const ctx = TestBed.inject(CampusContextService);
+    const settings = () => http.expectOne(`${ME}/settings`);
+    const reply = (body: object) => {
+      settings().flush(body);
+      TestBed.tick();
+    };
+    return { service, http, ctx, settings, reply };
+  }
+
+  it('第一次等個人設定；之後一打開就是預設那間，不必等', async () => {
+    const first = await open('u1');
+    expect(first.ctx.id()).toBe('last');
+    first.reply({ defaultCampusId: 'home' });
+    expect(first.ctx.id()).toBe('home');
+    first.ctx.select('last');
+
+    const next = await open('u1');
+    expect(next.ctx.id()).toBe('home');
+    next.ctx.select('last'); // 個人設定還沒回來就自己換了：不蓋回去
+    next.reply({ defaultCampusId: 'home' });
+    expect(next.ctx.id()).toBe('last');
+  });
+
+  it('別台改過預設：換成新的，下次直接是新的；別台拿掉預設：回到上次看的', async () => {
+    localStorage.setItem('clessia.defaultCampus.u1', 'old');
+    const a = await open('u1');
+    expect(a.ctx.id()).toBe('old');
+    a.reply({ defaultCampusId: 'new' });
+    expect(a.ctx.id()).toBe('new');
+    a.ctx.select('last');
+
+    const b = await open('u1');
+    expect(b.ctx.id()).toBe('new');
+    b.reply({});
+    expect(b.ctx.id()).toBe('last');
+    expect(localStorage.getItem('clessia.defaultCampus.u1')).toBeNull();
+  });
+
+  it('在這台改了預設：存好就記住', async () => {
+    const a = await open('u1');
+    a.reply({});
+    TestBed.inject(UserSettingsService).save({ defaultCampusId: 'home' }).subscribe();
+    a.reply({ defaultCampusId: 'home' });
+    expect((await open('u1')).ctx.id()).toBe('home');
+  });
+
+  it('個人設定讀失敗：留著記得的，下次照用', async () => {
+    localStorage.setItem('clessia.defaultCampus.u1', 'home');
+    const a = await open('u1');
+    a.settings().flush(null, { status: 500, statusText: 'x' });
+    TestBed.tick();
+    expect(a.ctx.id()).toBe('home');
+    expect(localStorage.getItem('clessia.defaultCampus.u1')).toBe('home');
+  });
+
+  it('換人登入同一台：不用上一個人的預設；登出清掉', async () => {
+    localStorage.setItem('clessia.defaultCampus.u1', 'home');
+    // 沒登出就換人（例如工作階段過期）
+    const other = await open('u2');
+    expect(other.ctx.id()).toBe('last');
+
+    const a = await open('u1');
+    expect(a.ctx.id()).toBe('home');
+    a.reply({ defaultCampusId: 'home' });
+    await a.service.signOut();
+    TestBed.tick();
+    expect(localStorage.getItem('clessia.defaultCampus.u1')).toBeNull();
+    // 不重新載入，下一位直接登入
+    const again = a.service.refreshRoles();
+    a.http.expectOne(ME).flush(admin('u2'));
+    await again;
+    expect(a.ctx.id()).toBe('last');
   });
 });

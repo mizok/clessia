@@ -1,4 +1,12 @@
-import { DestroyRef, Injectable, type Signal, computed, inject, signal, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Injectable,
+  type Signal,
+  computed,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { ReferenceDataService } from './reference-data.service';
 
 /** 人的頁面各分校人數（API `summary.campusCounts`，判準在後端 `lib/campus-scope.ts` 的 `campusChipCounts`） */
@@ -81,6 +89,11 @@ export class CampusContextService {
   private readonly selected = signal<string | null>(read(STORAGE_KEY));
   // 舊使用者只有 STORAGE_KEY：那就是他最後選的單一分校
   private readonly lastSingle = signal<string | null>(read(SINGLE_KEY) ?? read(STORAGE_KEY));
+  /**
+   * 這次打開先看哪一間（個人設定的預設分校，由 AuthService 填，#3665）。優先於上次選的；**不寫 localStorage**，
+   * 所以不在清單裡（權限拿掉、分校停用）時退回上次選的那間。自己選了一間（`select`）就讓開
+   */
+  private readonly preferred = signal<string | null>(null);
   private readonly dailyUsers = signal(0);
   private readonly allowAllUsers = signal(0);
   /**
@@ -120,7 +133,7 @@ export class CampusContextService {
 
   /** 目前這一頁的分校 id；`null` 只會出現在報表頁（全部分校），或日常頁還沒有任何分校可選時 */
   readonly id = computed(() => {
-    const s = this.valid(this.selected());
+    const s = this.valid(this.preferred()) ?? this.valid(this.selected());
     return this.allowAll() ? s : (s ?? this.fallback());
   });
   readonly name = computed(() => this.campuses().find((c) => c.id === this.id())?.name ?? null);
@@ -129,7 +142,12 @@ export class CampusContextService {
     this.assigned.set(ids);
   }
 
+  prefer(id: string | null): void {
+    this.preferred.set(id);
+  }
+
   select(id: string | null): void {
+    this.preferred.set(null);
     this.selected.set(id);
     write(STORAGE_KEY, id);
     if (id) {
