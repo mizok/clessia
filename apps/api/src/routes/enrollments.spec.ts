@@ -2315,7 +2315,7 @@ describe('B3 —— 報名的計費 API', () => {
    * 而追問的形狀是「誰把**這個學生**加進**這個班**」。形狀照 `leaves.ts` 的
    * `buildLeaveAuditResourceName`，不自創第二種。
    */
-  describe('PATCH /:id 不收開始日（#3313）與計費（#3373）', () => {
+  describe('PATCH /:id 不收開始日（#3313）、計費（#3373）與結束日（#3559）', () => {
     const ENROLLMENT_ID = '33333333-3333-4333-8333-333333333333';
     const patch = (app: Hono, body: Record<string, unknown>) =>
       app.request(`/api/enrollments/${ENROLLMENT_ID}`, {
@@ -2329,6 +2329,8 @@ describe('B3 —— 報名的計費 API', () => {
     it.each([
       ['只帶開始日', { effectiveFrom: '2026-12-01' }],
       ['夾在備註裡', { notes: '備註', effectiveFrom: '2026-12-01' }],
+      ['結束日', { effectiveTo: '2026-12-31' }],
+      ['清掉結束日', { notes: '備註', effectiveTo: null }],
       ['計費方式', { billingMode: 'monthly' }],
       ['方案', { feeTemplateId: null }],
       ['談定金額', { agreedAmount: 0 }],
