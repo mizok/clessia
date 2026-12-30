@@ -10,7 +10,7 @@ import { loadLeaveStreaks } from '../lib/leave-streak';
 import { hasOtherClassSql } from '../lib/meal-other-class-sql';
 import { notifyContactBookPublished } from '../lib/notify-contact-book';
 import { notifyLeavesOnSessions } from '../lib/notify-leave';
-import { notifyScheduleChange } from '../lib/notify-schedule';
+import { notifyRosterChange, notifyScheduleChange } from '../lib/notify-schedule';
 import { payableSessions, periodSessions } from '../lib/period-sessions';
 import { PERMISSIONS } from '../lib/permissions';
 import { backfillMovedSessions } from '../lib/session-move-attendance';
@@ -22,6 +22,12 @@ import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { withdrawalSessions } from '../lib/withdraw-enrollment';
 import { canWaive, planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+// 只為了讓「通知發不出去」能發生；平常走真的那支
+vi.mock('../lib/notify-schedule', async (original) => {
+  const real = await original<typeof import('../lib/notify-schedule')>();
+  return { ...real, notifyRosterChange: vi.fn(real.notifyRosterChange) };
+});
 
 /**
  * **#3471 補課名單（`sessions.attendee_ids`）—— 每個呼叫端各守一則**，對真的本機 DB 跑。
@@ -459,6 +465,28 @@ run('#3471 補課名單：各呼叫端', () => {
     const ids = (id: string) => (sessionsByStudent.get(id) ?? []).map((s) => s.sessionId).sort();
     expect(ids(hua)).toEqual([slot.makeup.id, slot.plain.id, slot.extra.id].sort());
     expect(ids(ming)).toEqual([slot.plain.id]);
+
+    // 「已扣 N 堂，可補回」：上課前就請的補課沒扣，不算；上課後才請的照算
+    const deducted = async () => {
+      const detail = await read('admin', `/api/leave-streaks/students/${hua}`);
+      return detail['data'][0].enrollments
+        .filter((e: { classId: string }) => e.classId === classId)
+        .map((e: Record<string, unknown>) => [e['leaveDeductsSession'], e['sessionCount']]);
+    };
+    await q('update classes set leave_deducts_session = true where id = $1', [classId]);
+    try {
+      expect(await deducted()).toEqual([[true, 3]]);
+      await q('update leave_requests set created_at = $2 where org_id = $1', [
+        ctx.orgId,
+        `${REGULAR}T00:00:00+08:00`,
+      ]);
+      expect(await deducted()).toEqual([[true, 1]]);
+      await q("update sessions set status = 'cancelled' where id = $1", [slot.plain.id]);
+      expect(await deducted()).toEqual([[false, 0]]);
+    } finally {
+      await q("update sessions set status = 'scheduled' where id = $1", [slot.plain.id]);
+      await q('update classes set leave_deducts_session = false where id = $1', [classId]);
+    }
   });
 
   it('報名轉在籍回補請假：不替小明寫補課那堂', async () => {
@@ -652,6 +680,31 @@ run('#3471 補課名單：各呼叫端', () => {
     ]);
   });
 
+  it('訂餐候選：同一天原本那堂停了、補課沒排小明，不列小明；整天都停課的照舊兩位都列', async () => {
+    const who = async (date: string) => {
+      const text = JSON.stringify((await read('admin', `/api/meals?date=${date}`))['data']);
+      return [hua, ming].filter((id) => text.includes(id));
+    };
+    // 那天唯一的補課也停了：看那堂的名單，沒排到的一樣不列
+    await q("update sessions set status = 'cancelled' where id = $1", [slot.makeup.id]);
+    try {
+      expect(await who(MAKEUP)).toEqual([hua]);
+    } finally {
+      await q("update sessions set status = 'scheduled' where id = $1", [slot.makeup.id]);
+    }
+    const stopped = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '10:00', '11:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, classId, MAKEUP],
+    );
+    try {
+      expect(await who(MAKEUP)).toEqual([hua]);
+      expect(await who(REGULAR)).toEqual([hua, ming]);
+    } finally {
+      await q('delete from sessions where id = $1', [stopped]);
+    }
+  });
+
   // ---- 刷卡之後才有的課 ----
 
   it('復課、調課、剛建事件的補出席：補課都只補小華', async () => {
@@ -702,6 +755,55 @@ run('#3471 補課名單：各呼叫端', () => {
       await q<{ event_id: string }>('select event_id from sessions where id = $1', [id])
     )[0]!;
     slot.todayMakeup = { id, event: event.event_id };
+  });
+
+  it('指定既有的課為補課：這次多勾到的人當天刷過卡，補上出席', async () => {
+    await call('admin', '/api/daily-checkins', { studentId: ming, checkinDate: today });
+    const dailyClass = (
+      await q<{ class_id: string }>('select class_id from sessions where id = $1', [
+        slot.todayMakeup.id,
+      ])
+    )[0]!.class_id;
+    const add = (date: string, status: string, attendees: string[] | null) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status,
+                               assignment_status, attendee_ids)
+         values ($1, $2, $3, '23:50', '23:55', $4, 'unassigned', $5)`,
+        [ctx.orgId, dailyClass, date, status, attendees],
+      );
+    const target = await add(addDaysToDateString(today, -22), 'cancelled', null);
+    // 之前指定過又解除：名單還留著小華
+    const id = await add(today, 'scheduled', [hua]);
+    await q(
+      "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+      [ctx.orgId, id],
+    );
+    const came = async () =>
+      (
+        await q<{ student_id: string }>(
+          `select r.student_id from attendance_records r join sessions s on s.event_id = r.event_id
+            where s.id = $1 and r.status = 'present'`,
+          [id],
+        )
+      ).map((r) => r.student_id);
+    try {
+      expect(await came()).toEqual([]);
+      const res = await call(
+        'admin',
+        `/api/sessions/${id}/makeup`,
+        { makeupForSessionId: target, attendeeIds: [hua, ming] },
+        'PATCH',
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(await came()).toContain(ming);
+    } finally {
+      await q(
+        'delete from attendance_records where event_id = (select event_id from sessions where id = $1)',
+        [id],
+      );
+      await q('delete from sessions where id = $1', [id]);
+      await q('delete from sessions where id = $1', [target]);
+    }
   });
 
   // ---- SQL 版 ----
@@ -1125,5 +1227,442 @@ run('#3471 補課名單：各呼叫端', () => {
       ),
     );
     expect(seen).toEqual([[slot.makeup.id, slot.plain.id], [slot.plain.id]]);
+  });
+
+  it('加補課一次寫完：課、連結、名單、兩筆異動；只通知名單上的一次；不成立什麼都不寫', async () => {
+    const stopped = addDaysToDateString(today, -20);
+    const date = addDaysToDateString(today, 3);
+    const cancelledIn = (cls: string) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '10:00', '11:00', 'cancelled', 'unassigned')`,
+        [ctx.orgId, cls, stopped],
+      );
+    const target = await cancelledIn(classId);
+    const [dailyClass] = await q<{ class_id: string }>(
+      'select class_id from sessions where id = $1',
+      [slot.todayPlain.id],
+    );
+    const elsewhere = await cancelledIn(dailyClass!.class_id);
+    const post = (over: Record<string, unknown> = {}) =>
+      call('admin', '/api/sessions', {
+        classId,
+        sessionDate: date,
+        startTime: '10:00',
+        endTime: '11:00',
+        makeupForSessionId: target,
+        attendeeIds: [hua],
+        ...over,
+      });
+    const codeOf = async (over: Record<string, unknown>) => {
+      const res = await post(over);
+      return [res.status, res.body['code']];
+    };
+    const written = async () =>
+      (
+        await q<{ id: string }>(
+          'select id from sessions where class_id = $1 and session_date = $2',
+          [classId, date],
+        )
+      ).length;
+
+    expect(await codeOf({ attendeeIds: undefined })).toEqual([400, 'ATTENDEES_REQUIRED']);
+    // 停課那堂是別班的：分校是用這班驗的，不能靠它繞過去
+    expect(await codeOf({ makeupForSessionId: elsewhere })).toEqual([409, 'DIFFERENT_CLASS']);
+    expect((await post({ makeupForSessionId: undefined })).status).toBe(400);
+    // 老師那個時段在別班有課
+    const teacherId = await one(
+      `insert into staff (org_id, user_id, display_name) values ($1, $2, '老師')`,
+      [ctx.orgId, ctx.userId],
+    );
+    const busy = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, teacher_id)
+       values ($1, $2, $3, '10:30', '11:30', 'scheduled', 'assigned', $4)`,
+      [ctx.orgId, dailyClass!.class_id, date, teacherId],
+    );
+    expect(await codeOf({ teacherId })).toEqual([409, 'TEACHER_CONFLICT']);
+    await q('delete from sessions where id = $1', [busy]);
+    await q('delete from staff where id = $1', [teacherId]);
+    expect(await written()).toBe(0);
+
+    const res = await post();
+    expect(res).toMatchObject({
+      status: 201,
+      body: { data: { attendanceEnrolledCount: 1, makeupFor: { id: target } } },
+    });
+    const id = res.body['data'].id as string;
+    const changes = await q<{ t: string }>(
+      'select change_type::text as t from schedule_changes where session_id = $1 order by 1',
+      [id],
+    );
+    expect(changes.map((x) => x.t)).toEqual(['creation', 'makeup']);
+    await vi.waitFor(async () => {
+      const sent = await q<{ user_id: string; key: string }>(
+        `select user_id, dedupe_key as key from notifications where org_id = $1 and role = 'parent'`,
+        [ctx.orgId],
+      );
+      expect(names(sent)).toEqual([hua]);
+      expect(sent).toHaveLength(1);
+    });
+    expect(await codeOf({ startTime: '12:00', endTime: '13:00' })).toEqual([
+      409,
+      'MAKEUP_TARGET_ALREADY_COVERED',
+    ]);
+    expect(await written()).toBe(1);
+  });
+
+  it('指定既有的課為補課：平常課清單是空的、存檔 409；加開的可以；解除後名單留著、平常課也解除得掉', async () => {
+    const add = async (date: string, over: { status?: string; creation?: boolean } = {}) => {
+      const id = await one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '08:00', '09:00', $4, 'unassigned')`,
+        [ctx.orgId, classId, date, over.status ?? 'scheduled'],
+      );
+      if (over.creation) {
+        await q(
+          "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+          [ctx.orgId, id],
+        );
+      }
+      return id;
+    };
+    const target = await add(addDaysToDateString(today, -19), { status: 'cancelled' });
+    const extra = await add(addDaysToDateString(today, 8), { creation: true });
+    const regular = await add(addDaysToDateString(today, 9));
+    const patch = (id: string, body: unknown) =>
+      call('admin', `/api/sessions/${id}/makeup`, body, 'PATCH');
+    const targets = async (id: string) =>
+      (await read('admin', `/api/sessions/${id}/makeup-candidates`))['data'].map(
+        (r: { id: string }) => r.id,
+      );
+    const row = async (id: string) =>
+      (
+        await q<{ m: string | null; a: string[] | null }>(
+          'select makeup_for_session_id as m, attendee_ids as a from sessions where id = $1',
+          [id],
+        )
+      )[0];
+
+    expect(await targets(regular)).toEqual([]);
+    expect(await targets(extra)).toContain(target);
+    const people = await read(
+      'admin',
+      `/api/sessions/${target}/makeup-attendees?sessionId=${extra}`,
+    );
+    const hers = people['data'].find((p: { studentId: string }) => p.studentId === hua);
+    expect(hers).toEqual({
+      studentId: hua,
+      name: expect.any(String),
+      checked: true,
+      attended: false,
+      onLeave: false,
+      notes: [],
+      sessionsLeft: null,
+      meal: null,
+    });
+    expect(
+      await call('admin', `/api/sessions/${target}/makeup-attendees`, undefined, 'GET'),
+    ).toMatchObject({ status: 400, body: { code: 'SLOT_REQUIRED' } });
+
+    const body = { makeupForSessionId: target, attendeeIds: [hua] };
+    expect(await patch(regular, body)).toMatchObject({
+      status: 409,
+      body: { code: 'NOT_SINGLY_ADDED' },
+    });
+    expect(await patch(extra, { makeupForSessionId: target })).toMatchObject({
+      status: 400,
+      body: { code: 'ATTENDEES_REQUIRED' },
+    });
+    expect(await row(extra)).toEqual({ m: null, a: null });
+    const [mine] = await q<{ id: string }>(
+      'select id from enrollments where class_id = $1 and student_id = $2',
+      [classId, hua],
+    );
+    await q(
+      `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, keep_reason, decided_at)
+       values ($1, $2, $3, 'class_cancel', 0, '不補不退', now())`,
+      [ctx.orgId, mine!.id, target],
+    );
+    expect((await patch(extra, body)).status).toBe(200);
+    // 之前記的「不退」拿掉了，要查得到是哪一次
+    await vi.waitFor(async () =>
+      expect(
+        await q(
+          `select resource_id as e, details->>'makeupSessionId' as m from audit_logs
+            where org_id = $1 and action = 'cancelled_unmade_keep_undo'`,
+          [ctx.orgId],
+        ),
+      ).toEqual([{ e: mine!.id, m: extra }]),
+    );
+    expect(await row(extra)).toEqual({ m: target, a: [hua] });
+
+    expect((await patch(extra, { makeupForSessionId: null })).status).toBe(200);
+    expect(await row(extra)).toEqual({ m: null, a: [hua] });
+    await q('update sessions set makeup_for_session_id = $2 where id = $1', [regular, target]);
+    expect((await patch(regular, { makeupForSessionId: null })).status).toBe(200);
+    expect((await row(regular))!.m).toBeNull();
+  });
+
+  it('復課一堂已停的補課，原本那堂已有別的補課：兩支批次復課都列為衝突，同一批兩堂只復一堂', async () => {
+    const add = (date: string, status: string, makeupFor: string | null = null) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
+                               makeup_for_session_id, attendee_ids)
+         values ($1, $2, $3, '06:00', '06:30', $4, 'unassigned', $5, $6)`,
+        [ctx.orgId, classId, date, status, makeupFor, makeupFor ? [hua] : null],
+      );
+    const day = (n: number) => addDaysToDateString(today, n);
+    const target = await add(day(-17), 'cancelled');
+    const [first, second] = [
+      await add(day(10), 'cancelled', target),
+      await add(day(11), 'cancelled', target),
+    ];
+    const statusOf = async (id: string) =>
+      (await q<{ s: string }>('select status::text as s from sessions where id = $1', [id]))[0]!.s;
+    const paths = [
+      '/api/sessions/batch-uncancel',
+      `/api/classes/${classId}/sessions/batch-uncancel`,
+    ];
+    for (const path of paths) {
+      const uncancel = (sessionIds: string[]) =>
+        call('admin', path, { sessionIds, dryRun: false }, 'PATCH');
+      expect(await uncancel([first, second]), path).toMatchObject({
+        status: 200,
+        body: {
+          updated: 1,
+          conflicts: [{ sessionId: second, reason: 'makeup_target_already_covered' }],
+        },
+      });
+      expect([await statusOf(first), await statusOf(second)]).toEqual(['scheduled', 'cancelled']);
+      expect(await uncancel([second]), path).toMatchObject({
+        status: 200,
+        body: {
+          updated: 0,
+          conflicts: [{ reason: 'makeup_target_already_covered', conflictingSessionId: first }],
+        },
+      });
+      await q("update sessions set status = 'cancelled' where id = $1", [first]);
+    }
+  });
+
+  it('假單事後改到蓋住已經上過的補課 → 409、假單不變；改日期、改時段、改勾選三條路都擋，另外新增一張可以', async () => {
+    const past = addDaysToDateString(today, -9);
+    const before = addDaysToDateString(today, -10);
+    const add = (date: string, start: string, attendees: string[] | null) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, attendee_ids)
+         values ($1, $2, $3, $4::time, $4::time + interval '30 minutes', 'scheduled', 'unassigned', $5)`,
+        [ctx.orgId, classId, date, start, attendees],
+      );
+    const makeup = await add(past, '20:00', [hua]);
+    const other = await add(before, '20:00', null);
+    const made: string[] = [];
+    const create = async (body: Record<string, unknown>) => {
+      const res = await call('admin', '/api/leaves', { studentId: hua, ...body });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const [row] = await q<{ id: string }>(
+        'select id from leave_requests where org_id = $1 and student_id = $2 order by created_at desc limit 1',
+        [ctx.orgId, hua],
+      );
+      made.push(row!.id);
+      return row!.id;
+    };
+    const drop = () => q('delete from leave_requests where id = any($1::uuid[])', [made]);
+    const patch = (id: string, body: unknown) => call('admin', `/api/leaves/${id}`, body, 'PATCH');
+    const rejected = { status: 409, body: { code: 'MAKEUP_ALREADY_STARTED' } };
+    try {
+      const range = await create({ startDate: before, endDate: before });
+      expect(await patch(range, { endDate: past })).toMatchObject(rejected);
+      expect(
+        await q('select end_date::text as d from leave_requests where id = $1', [range]),
+      ).toEqual([{ d: before }]);
+      // 只改事由照舊
+      expect((await patch(range, { reason: '改事由' })).status).toBe(200);
+      // 另外新增一張可以
+      await create({ startDate: past, endDate: past });
+      await drop();
+
+      const hours = await create({
+        startDate: past,
+        endDate: past,
+        startTime: '09:00',
+        endTime: '10:00',
+      });
+      expect(await patch(hours, { endTime: '21:00' })).toMatchObject(rejected);
+      await drop();
+
+      const bound = await create({ startDate: before, endDate: before, sessionIds: [other] });
+      expect(await patch(bound, { sessionIds: [other, makeup] })).toMatchObject(rejected);
+      await drop();
+
+      // 不擋的：原本就蓋到那堂、那堂停掉了、還沒開始上
+      const covered = await create({ startDate: past, endDate: past });
+      expect((await patch(covered, { endDate: addDaysToDateString(today, -8) })).status).toBe(200);
+      await drop();
+      const early = addDaysToDateString(today, -15);
+      const off = addDaysToDateString(today, -14);
+      await add(early, '20:00', null);
+      await q("update sessions set status = 'cancelled' where id = $1", [
+        await add(off, '20:00', [hua]),
+      ]);
+      const stopped = await create({ startDate: early, endDate: early });
+      expect((await patch(stopped, { endDate: off })).status).toBe(200);
+      await drop();
+      const soon = addDaysToDateString(today, 20);
+      const next = addDaysToDateString(today, 21);
+      await add(soon, '20:00', [hua]);
+      await add(next, '20:00', [hua]);
+      const ahead = await create({ startDate: soon, endDate: soon });
+      expect((await patch(ahead, { endDate: next })).status).toBe(200);
+    } finally {
+      await drop();
+    }
+  });
+
+  describe('指定既有的課為補課：沒勾到的人收「不用來」', () => {
+    let hour = 12;
+    /** 停課一堂＋單獨加開一堂（換個時段，不跟別則撞） */
+    const setup = async (n: number) => {
+      hour += 1;
+      const add = (date: string, status: string) =>
+        one(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+           values ($1, $2, $3, $4, $5, $6, 'unassigned')`,
+          [ctx.orgId, classId, date, `${hour}:00`, `${hour}:30`, status],
+        );
+      const target = await add(addDaysToDateString(today, -20), 'cancelled');
+      const date = addDaysToDateString(today, n);
+      const id = await add(date, 'scheduled');
+      await q(
+        "insert into schedule_changes (org_id, session_id, change_type) values ($1, $2, 'creation')",
+        [ctx.orgId, id],
+      );
+      const [, m, d] = date.split('-').map(Number);
+      return { id, target, date, short: `${m}/${d}` };
+    };
+    const designate = (s: { id: string; target: string }) =>
+      call(
+        'admin',
+        `/api/sessions/${s.id}/makeup`,
+        { makeupForSessionId: s.target, attendeeIds: [hua] },
+        'PATCH',
+      );
+    const notesOf = (sessionId: string) =>
+      q<{ user_id: string; role: string; title: string; body: string }>(
+        `select user_id, role::text as role, payload->>'title' as title, payload->>'body' as body
+           from notifications where org_id = $1 and payload->'sessionIds' ? $2 order by payload->>'title'`,
+        [ctx.orgId, sessionId],
+      );
+
+    it('有勾的只收補課；沒勾的收不用來；同一位家長兩個孩子各收一則、名字對', async () => {
+      const relation = [ming, hua].map((id) => parentOf[id]!);
+      await q(
+        `insert into parent_student_relations (parent_id, student_id)
+         select id, $2 from parents where org_id = $1 and user_id = $3`,
+        [ctx.orgId, hua, relation[0]],
+      );
+      try {
+        const s = await setup(31);
+        expect(await designate(s)).toMatchObject({
+          status: 200,
+          body: { ok: true, notified: true },
+        });
+        await vi.waitFor(async () => expect(await notesOf(s.id)).toHaveLength(3));
+        const notes = await notesOf(s.id);
+        expect(notes.filter((n) => n.user_id === parentOf[hua]).map((n) => n.title)).toEqual([
+          `補課班 ${s.short} 補課`,
+        ]);
+        const both = notes.filter((n) => n.user_id === parentOf[ming]);
+        expect(both.map((n) => [n.title, n.body])).toEqual(
+          expect.arrayContaining([
+            [`補課班 ${s.short} 不用來`, `小明 ${s.short} 這堂補課不用來`],
+            [`補課班 ${s.short} 補課`, `小華 補課班 ${s.short} 補課，不能來請告訴我們`],
+          ]),
+        );
+      } finally {
+        await q(
+          `delete from parent_student_relations r using parents p
+            where p.id = r.parent_id and p.org_id = $1 and p.user_id = $3 and r.student_id = $2`,
+          [ctx.orgId, hua, relation[0]],
+        );
+      }
+    });
+
+    it('有訂餐的多一句餐已取消；已經上完的不發', async () => {
+      const s = await setup(32);
+      await q(
+        `insert into meal_records (org_id, student_id, campus_id, meal_date, ordered, unit_price)
+         values ($1, $2, $3, $4, true, 80)`,
+        [ctx.orgId, ming, campusId, s.date],
+      );
+      expect((await designate(s)).status).toBe(200);
+      const off = (await notesOf(s.id)).filter((n) => n.title.endsWith('不用來'));
+      expect(off.map((n) => n.body)).toEqual([
+        `小明 ${s.short} 這堂補課不用來。訂的 1 份便當（${s.short}）已取消，不會收費`,
+      ]);
+
+      const past = await setup(-1);
+      expect((await designate(past)).status).toBe(200);
+      await vi.waitFor(async () => expect((await notesOf(past.id)).length).toBeGreaterThan(0));
+      expect((await notesOf(past.id)).filter((n) => n.title.endsWith('不用來'))).toEqual([]);
+    });
+  });
+
+  it('改名單：加進來的收補課（不能來要說）、拿掉的收不用來；老師與管理員沒有；空的 400', async () => {
+    const date = addDaysToDateString(today, 6);
+    const target = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '07:00', '08:00', 'cancelled', 'unassigned')`,
+      [ctx.orgId, classId, addDaysToDateString(today, -18)],
+    );
+    const id = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status,
+                             makeup_for_session_id, attendee_ids)
+       values ($1, $2, $3, '07:00', '08:00', 'scheduled', 'unassigned', $4, $5)`,
+      [ctx.orgId, classId, date, target, [hua]],
+    );
+    const path = `/api/sessions/${id}/attendees`;
+    const checked = async () =>
+      (await read('admin', path))['data']
+        .filter((p: { checked: boolean }) => p.checked)
+        .map((p: { studentId: string }) => p.studentId);
+    const put = (attendeeIds: string[]) => call('admin', path, { attendeeIds }, 'PUT');
+    const seen = async () =>
+      q<{ role: string; title: string; body: string }>(
+        `select role::text as role, payload->>'title' as title, payload->>'body' as body
+           from notifications where org_id = $1 and payload->'sessionIds' ? $2`,
+        [ctx.orgId, id],
+      );
+    expect(await checked()).toEqual([hua]);
+    expect((await put([])).status).toBe(400);
+    expect(await put([ming])).toMatchObject({
+      status: 200,
+      body: { data: { added: 1, removed: 1, notified: true } },
+    });
+    expect(await checked()).toEqual([ming]);
+    const notes = await seen();
+    const [, m, d] = date.split('-').map(Number);
+    const makeup = notes.filter((n) => n.title.endsWith('補課'));
+    const off = notes.filter((n) => n.title.endsWith('不用來'));
+    expect(makeup.length).toBeGreaterThan(0);
+    expect(off.length).toBeGreaterThan(0);
+    expect(notes).toHaveLength(makeup.length + off.length);
+    for (const n of makeup) expect(n.body).toMatch(new RegExp(`${m}/${d} 補課，不能來請告訴我們$`));
+    for (const n of off) expect(n.body).toMatch(new RegExp(`${m}/${d} 這堂補課不用來$`));
+    expect(notes.filter((n) => `${n.title}${n.body}`.includes('停課'))).toEqual([]);
+    expect(notes.every((n) => ['parent', 'student'].includes(n.role))).toBe(true);
+    // 通知發不出去：名單照存，要說沒發出去
+    vi.mocked(notifyRosterChange).mockRejectedValueOnce(new Error('x'));
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await put([hua, ming])).toMatchObject({
+      status: 200,
+      body: { data: { added: 1, notified: false } },
+    });
+    quiet.mockRestore();
+    expect(await checked()).toHaveLength(2);
+    await q('update sessions set attendee_ids = $2 where id = $1', [id, [ming]]);
+    // 沒改到人就不再發
+    expect(await put([ming])).toMatchObject({ body: { data: { added: 0, removed: 0 } } });
+    expect(await seen()).toHaveLength(notes.length);
   });
 });

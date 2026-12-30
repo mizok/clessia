@@ -30,6 +30,7 @@ import {
   type ProrationBasis,
 } from './proration';
 import { countDeductedSessions } from './session-pack';
+import { makeupLeaves } from './makeup-leave';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { elsewhereNamesSql, hasOtherClassSql } from './meal-other-class-sql';
 import { classFeeLeft, invoiceSessions, splitAmount } from './session-waivers';
@@ -788,8 +789,15 @@ async function tuitionUsage(
       period,
     ).payable;
     if (full > 0) {
+      // 補課上課前就請假的，照停課沒補算（#3471）；分母不變，開帳時還不知道他會請假
+      const leaves = await makeupLeaves(db, {
+        orgId: input.orgId,
+        cancelledSessionIds: rows.filter((s) => s.state === 'made_up').map((s) => s.sessionId),
+      });
       const used = sessionCounts(
-        rows,
+        rows.map((s) =>
+          leaves.has(`${s.sessionId}|${enrollment.student_id}`) ? forStudent(s, null) : s,
+        ),
         { ...who, effectiveTo: stopDay, lastDayUntil: stopUntil },
         period,
       ).payable;
