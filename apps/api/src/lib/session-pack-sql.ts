@@ -3,7 +3,7 @@ import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
 import type { AttendanceStatus } from './session-pack';
-import { ENROLLED_ON_SESSION_SQL } from './session-roster';
+import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
 
 /**
  * `s` 這堂不是這個學生（`$3`，機構 `$1`）的試聽（R35，#3231）：以試聽身分上的堂（`trial_sessions`，
@@ -75,7 +75,7 @@ const scopeParams = (p: PackScope) => [
  * 依狀態數好回傳。**扣不扣的規則不在這裡**：呼叫端照舊交給 `countDeductedSessions`。
  *
  * 用 `event_id in (子查詢)` 而不是 join：跟原本的 `.in()` 同一個語意（同一個 event 被兩堂課指到也只算一次）。
- * 試聽的堂不算（`NOT_OWN_TRIAL_SQL`）。日到班沒來的堂沒有紀錄，由 `unrecordedAbsences` 補進來（#3281）——
+ * 試聽的堂不算（`NOT_OWN_TRIAL_SQL`）；停權期間、繳費前的堂只算出席（`studentPausedSql`，#3402）。日到班沒來的堂沒有紀錄，由 `unrecordedAbsences` 補進來（#3281）——
  * 收在這裡，行政、家長端、退班結算、改計費四處算剩幾堂才會是同一個數字。
  *
  * 失敗一律丟例外，呼叫端回 500。
@@ -95,7 +95,8 @@ export async function attendanceStatusesViaSql(
              and s.status <> 'cancelled'
              and s.event_id is not null
              and ${IN_SCOPE_SQL}
-             and ${NOT_OWN_TRIAL_SQL})
+             and ${NOT_OWN_TRIAL_SQL}
+             and (ar.status = 'present' or not ${studentPausedSql('ar.student_id')}))
       group by ar.status`,
     scopeParams(p),
   );

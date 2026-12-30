@@ -1,5 +1,6 @@
+import { catchError, map, of, type Observable } from 'rxjs';
 import type { BillingCalendar } from '@core/billing-calendars.service';
-import type { BillingPeriod } from '@core/billing-periods.service';
+import type { ProrationPreview } from '@core/enrollments.service';
 import type { BillingMode, FeeTemplate } from '@core/fee-templates.service';
 
 /**
@@ -27,20 +28,37 @@ export function feeTemplateOptions(
 }
 
 /**
- * 首期的期：**這個方案的期制裡**涵蓋生效起的那一期（同 API `enrollment-first-invoice`）。
- * 同期制的期不重疊，所以最多一期；別的期制的期就算涵蓋這天也不算。
+ * 第一張帳單的試算結果。擋下時是伺服器寫好的那句：`noPeriod`＝要用的期還沒建（要建哪一期）、
+ * `tooEarly`＝生效迄早於開課日（#3531；只有直接報名填得到生效迄）
  */
-export function coveringPeriod(
-  periods: readonly BillingPeriod[],
-  template: Pick<FeeTemplate, 'calendarId'> | undefined,
-  day: string,
-): BillingPeriod | null {
-  if (!day || !template?.calendarId) return null;
-  return (
-    periods.find(
-      (p) => p.calendarId === template.calendarId && p.startDate <= day && day <= p.endDate,
-    ) ?? null
+export interface FirstInvoicePreview {
+  readonly preview: ProrationPreview | null;
+  readonly noPeriod: string | null;
+  readonly tooEarly: string | null;
+}
+
+export const NO_PREVIEW: FirstInvoicePreview = { preview: null, noPeriod: null, tooEarly: null };
+
+export function firstInvoicePreview(
+  call: Observable<ProrationPreview>,
+): Observable<FirstInvoicePreview> {
+  return call.pipe(
+    map((preview) => ({ ...NO_PREVIEW, preview })),
+    catchError((err: { error?: { code?: string; error?: string } }) => {
+      const said = (code: string) => (err.error?.code === code ? (err.error.error ?? null) : null);
+      return of({
+        preview: null,
+        noPeriod: said('NO_BILLING_PERIOD'),
+        tooEarly: said('EFFECTIVE_TO_TOO_EARLY'),
+      });
+    }),
   );
+}
+
+/** 金額後面的說明：算在哪一期、哪天開課、怎麼折算（「10–12 月，10/5 開課」） */
+export function firstInvoiceDetail(p: ProrationPreview): string {
+  const [, month, day] = p.opensOn?.split('-').map(Number) ?? [];
+  return [p.periodLabel, month && `${month}/${day} 開課`, p.note].filter(Boolean).join('，');
 }
 
 /**
@@ -59,26 +77,19 @@ export function lastUsedTemplate(
 }
 
 /**
- * 直接報名預選上次的方案（#2924 A14）：同 `lastUsedTemplate` 取最新一筆，但**只拿跟這次合得上的**——
- * ①那筆報名的班跟這次的班**年級有交集**（國一學生報國二數學不預選「國一月繳」；任一班沒標年級就不算合）；
- * ②期繳方案的期制裡要有涵蓋生效起的期（「走查寒假期繳」過了寒假就不預選；選了也送不出）。
- * 都不合就 null，方案留空。
+ * 直接報名預選上次的方案（#2924 A14）：同 `lastUsedTemplate` 由新到舊，但**只留跟這次合得上的**——
+ * 那筆報名的班跟這次的班**年級有交集**（國一學生報國二數學不預選「國一月繳」；任一班沒標年級就不算合）。
+ * 期繳的還要看期建了沒，由呼叫端問試算。
  */
-export function lastFittingTemplate(
+export function fittingTemplates(
   enrollments: readonly { feeTemplateId: string | null; classId: string }[],
   templates: readonly FeeTemplate[],
   gradesOf: ReadonlyMap<string, readonly string[]>,
   targetClassId: string,
-  periods: readonly BillingPeriod[],
-  day: string,
-): FeeTemplate | null {
+): FeeTemplate[] {
   const target = gradesOf.get(targetClassId) ?? [];
-  for (const e of enrollments) {
-    const t = e.feeTemplateId ? templates.find((x) => x.id === e.feeTemplateId) : undefined;
-    if (!t) continue;
-    if (!(gradesOf.get(e.classId) ?? []).some((g) => target.includes(g))) continue;
-    if (t.billingMode === 'period' && !coveringPeriod(periods, t, day)) continue;
-    return t;
-  }
-  return null;
+  const ids = enrollments
+    .filter((e) => (gradesOf.get(e.classId) ?? []).some((g) => target.includes(g)))
+    .map((e) => e.feeTemplateId);
+  return [...new Set(ids)].flatMap((id) => templates.find((t) => t.id === id) ?? []);
 }

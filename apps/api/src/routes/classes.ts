@@ -1,4 +1,6 @@
+import { loadMakeupHolders, MAKEUP_COVERED_DETAIL } from '../lib/makeup-uncancel';
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
+import { periodMoves } from '../lib/period-moves';
 import { completeTakenSessions } from '../lib/session-completion';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -12,6 +14,7 @@ import { DbUuidSchema } from '../lib/validation';
 import { findInOrg, inOrg } from '../lib/org-scope';
 import { checkTeacherEligibility } from '../lib/teacher-eligibility';
 import {
+  coveredThrough,
   isScheduleCurrentOrUpcoming,
   isScheduleEffectiveOn,
   scheduleOverlaps,
@@ -21,6 +24,7 @@ import { buildSessionGenerationPlan } from '../domain/session-assignment/session
 import { deriveAssignmentStatus } from '../domain/session-assignment/session-assignment.rules';
 import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
+import { classDays } from '../lib/class-days';
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
@@ -42,7 +46,29 @@ import { waitUntilFrom } from '../lib/wait-until';
 import { queueLeavesOnSessions } from '../lib/notify-leave';
 import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
-import { batchSetClassesActive } from '../lib/class-batch-active';
+import {
+  applyClassEnd,
+  endClasses,
+  previewClassEnd,
+  withPackRemaining,
+  type ClassEndError,
+  type ClassEndPreview,
+} from '../lib/class-end';
+import { withTx } from '../lib/pg-tx';
+import { batchActivateClasses } from '../lib/class-batch-active';
+import {
+  BatchClassEndSchema,
+  CLASS_END_MAX,
+  ClassEndPreviewSchema,
+  announceClassEnd,
+  batchClassEndPublic,
+  classEndCrashed,
+  md,
+  packsAfterCommit,
+  paidAfterPublic,
+  withPacks,
+} from '../lib/class-end-announce';
+import { holdCourse } from '../lib/course-hold';
 import { hasPermission } from '../lib/permissions';
 import { loadLatestExams, type LatestExam } from '../lib/class-latest-exam';
 import { loadClassListStats, type ClassListStats } from '../lib/class-list-stats';
@@ -126,6 +152,8 @@ const ClassSchema = z
     enrolledCount: z.number().int().optional(),
     /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
     pendingCount: z.number().int().optional(),
+    /** 單筆才有：班延期後，幾位的學費要處理，不含開課前就離開的（#3529）。只有人數，名單要財務權限 */
+    periodMoveCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
       .object({
@@ -607,42 +635,6 @@ export function applyClassDetailScheduleScope<
   return query.eq('class_id', classId);
 }
 
-/**
- * 決策 5.5 的 uncancel 守衛（#499）：**哪些「要復課的補課」的目標已經被別人補走了。**
- *
- * 停課的補課要復課時，如果它補的那一堂**已經另外有一堂有效的補課**，復課會撞上
- * 部分唯一索引（`sessions_makeup_for_unique`）而變成 update 時的 500。
- * 這一道把它變成一筆看得懂的 `conflicts`。
- *
- * **排除條件跟索引述詞逐字一致** —— `WHERE makeup_for_session_id IS NOT NULL
- * AND status <> 'cancelled'`：**停掉的補課不佔位子**（索引也不擋），
- * 所以這裡擋了就是誤擋。
- *
- * 回傳 `要復課的 session id → 佔住目標的那堂 session id`，
- * 後者要放進 `conflictingSessionId` 讓使用者知道去解除哪一個連結。
- */
-export function findCoveredMakeupTargets(
-  targets: ReadonlyArray<{ id: string; makeup_for_session_id: string | null }>,
-  siblings: ReadonlyArray<{ id: string; makeup_for_session_id: string | null; status: string }>,
-): Map<string, string> {
-  const covered = new Map<string, string>();
-
-  for (const target of targets) {
-    if (!target.makeup_for_session_id) continue;
-
-    const holder = siblings.find(
-      (sibling) =>
-        sibling.makeup_for_session_id === target.makeup_for_session_id &&
-        sibling.id !== target.id &&
-        sibling.status !== 'cancelled',
-    );
-
-    if (holder) covered.set(target.id, holder.id);
-  }
-
-  return covered;
-}
-
 type BatchSessionConflictReason =
   | 'status_not_editable'
   | 'already_held'
@@ -663,6 +655,14 @@ interface BatchSessionConflictItem {
 // ============================================================
 // Routes
 // ============================================================
+
+const COURSE_INACTIVE_FOR_NEW = { error: '課程已停用，無法新增班級', code: 'COURSE_INACTIVE' };
+const COURSE_INACTIVE_FOR_REOPEN = { error: '課程已停用，請先啟用課程', code: 'COURSE_INACTIVE' };
+/** 課只排到班的結束日（#3463）：排在之後的課，報名都結束了、沒有人在名單上 */
+const afterClassEnd = (endDate: string) => ({
+  error: `這班 ${md(endDate)} 結束，課只能排到那天`,
+  code: 'AFTER_CLASS_END',
+});
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -950,13 +950,13 @@ app.openapi(
     method: 'patch',
     path: '/batch-set-active',
     tags: ['Classes'],
-    summary: '批次啟用/停用班級',
+    summary: '批次啟用班級（停用走 /batch-end，#3454）',
     request: {
       body: {
         content: {
           'application/json': {
             // 上限 200（#2230 裁定）：前端一次勾選的量級；走 pg 之後不會 414，上限是擋濫用
-            schema: z.object({ ids: z.array(DbUuidSchema).max(200), isActive: z.boolean() }),
+            schema: z.object({ ids: z.array(DbUuidSchema).max(200), isActive: z.literal(true) }),
           },
         },
       },
@@ -974,21 +974,24 @@ app.openapi(
         description: '有班級不存在（含別 org 的 id）—— 整批不動',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      409: {
+        description: '有班的課程已停用（#3463）—— 整批不動',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
-    const { ids, isActive } = c.req.valid('json');
+    const { ids } = c.req.valid('json');
     if (ids.length === 0) return c.json({ updated: 0 }, 200);
 
     // 本 org／分校範圍的判斷與更新同一筆交易（#2230 ①，`lib/class-batch-active.ts`）：
     // 任何一個 id 不屬於本 org → 整批 404（c1，#966 B2）；不在分校範圍 → 整批 403（#1797）
-    const result = await batchSetClassesActive(getAuth(c).pool, {
+    const result = await batchActivateClasses(getAuth(c).pool, {
       orgId,
       ids,
-      isActive,
       userId,
       campusScope: getCampusScope(c),
     });
@@ -998,6 +1001,7 @@ app.openapi(
     if (result.status === 'forbidden') {
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
+    if (result.status === 'course-inactive') return c.json(COURSE_INACTIVE_FOR_REOPEN, 409);
 
     logAudit(
       supabase,
@@ -1005,7 +1009,7 @@ app.openapi(
         orgId,
         userId,
         resourceType: 'class',
-        action: isActive ? 'batch_activate' : 'batch_deactivate',
+        action: 'batch_activate',
         details: { count: ids.length },
       },
       waitUntilFrom(c),
@@ -1190,12 +1194,27 @@ app.openapi(
       ? await loadDisplayName(supabase, orgId, updatedByUserId)
       : null;
 
+    const pool = c.get('auth')?.pool;
+    const moves = pool
+      ? await periodMoves(pool, {
+          orgId,
+          classIds: [id],
+          scope: getCampusScope(c),
+          today: getCurrentTaipeiDateString(),
+        })
+      : [];
+
     return c.json(
       {
-        data: mapClass(classResult.data as Record<string, unknown>, {
-          schedules: schedulesResult.data || [],
-          updatedByName,
-        }),
+        data: {
+          ...mapClass(classResult.data as Record<string, unknown>, {
+            schedules: schedulesResult.data || [],
+            updatedByName,
+          }),
+          periodMoveCount: new Set(
+            moves.filter((m) => m.blocked !== 'LEAVES_BEFORE_OPENING').map((m) => m.enrollmentId),
+          ).size,
+        },
       },
       200,
     );
@@ -1258,7 +1277,7 @@ app.openapi(
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
     if (!(course.is_active as boolean)) {
-      return c.json({ error: '課程已停用，無法新增班級', code: 'COURSE_INACTIVE' }, 409);
+      return c.json(COURSE_INACTIVE_FOR_NEW, 409);
     }
     // #2493 W7：下一期班級原本連 org 都沒驗（c1）—— 指到別校（或別 org）的班，升級時學生會被帶過去
     if (body.nextClassId) {
@@ -1274,30 +1293,41 @@ app.openapi(
     if (feeRejection?.status === 403) return c.json(feeRejection.body, 403);
     if (feeRejection?.status === 400) return c.json(feeRejection.body, 400);
 
-    const { data, error } = await supabase
-      .from('classes')
-      .insert({
-        org_id: orgId,
-        campus_id: course.campus_id,
-        course_id: body.courseId,
-        name: body.name,
-        max_students: body.maxStudents ?? 20,
-        next_class_id: body.nextClassId ?? null,
-        grade_levels: [...new Set(body.gradeLevels ?? [])],
-        default_fee_template_id: body.defaultFeeTemplateId ?? null,
-        ...(body.isRecommended === undefined ? {} : { is_recommended: body.isRecommended }),
-        ...(body.isPublicEnrollment === undefined
-          ? {}
-          : { is_public_enrollment: body.isPublicEnrollment }),
-        ...(body.isTrialOpen === undefined ? {} : { is_trial_open: body.isTrialOpen }),
-        ...(body.usesContactBook === undefined ? {} : { uses_contact_book: body.usesContactBook }),
-        ...(body.isActive === undefined ? {} : { is_active: body.isActive }),
-        start_date: body.startDate ?? null,
-        end_date: body.endDate ?? null,
-        updated_by: userId,
-      })
-      .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
-      .single();
+    const insert = () =>
+      supabase
+        .from('classes')
+        .insert({
+          org_id: orgId,
+          campus_id: course.campus_id,
+          course_id: body.courseId,
+          name: body.name,
+          max_students: body.maxStudents ?? 20,
+          next_class_id: body.nextClassId ?? null,
+          grade_levels: [...new Set(body.gradeLevels ?? [])],
+          default_fee_template_id: body.defaultFeeTemplateId ?? null,
+          ...(body.isRecommended === undefined ? {} : { is_recommended: body.isRecommended }),
+          ...(body.isPublicEnrollment === undefined
+            ? {}
+            : { is_public_enrollment: body.isPublicEnrollment }),
+          ...(body.isTrialOpen === undefined ? {} : { is_trial_open: body.isTrialOpen }),
+          ...(body.usesContactBook === undefined
+            ? {}
+            : { uses_contact_book: body.usesContactBook }),
+          ...(body.isActive === undefined ? {} : { is_active: body.isActive }),
+          start_date: body.startDate ?? null,
+          end_date: body.endDate ?? null,
+          updated_by: userId,
+        })
+        .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
+        .single();
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '系統出錯，請稍後再試', code: 'DB_ERROR' }, 500);
+    // 寫入時再看一次課程（#3463）：正在停用的課程不能漏進新班
+    const inserted = await holdCourse(pool, orgId, { courseId: body.courseId }, async (now) =>
+      now.courseActive ? insert() : null,
+    );
+    if (!inserted) return c.json(COURSE_INACTIVE_FOR_NEW, 409);
+    const { data, error } = inserted;
 
     if (error) {
       if (error.code === '23505') {
@@ -1323,6 +1353,12 @@ app.openapi(
   },
 );
 
+/** 停用（＝今天結束）、結束日改早或補填只走 `POST /{id}/end`：那裡才會取消課、結束報名、處理餐、通知家長（R29，#3522） */
+const CLASS_END_REQUIRED = {
+  error: '要讓班提前結束，請用「提前結束」',
+  code: 'CLASS_END_REQUIRED',
+};
+
 // PUT /api/classes/:id
 app.openapi(
   createRoute({
@@ -1340,7 +1376,7 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: ClassSchema }) } },
       },
       400: {
-        description: '價目範本不存在或已停用（#1175）',
+        description: '價目範本不存在或已停用（#1175）；課程已停用時清空結束日（#3463）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: {
@@ -1349,6 +1385,15 @@ app.openapi(
       },
       404: {
         description: '不存在',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description:
+          '停用開班中的班、結束日改早或補填：走 `POST /{id}/end`；結束日剛被別人改過（`CLASS_CHANGED`）（#3522）；課程已停用，不能恢復開班、已結束的班不能改晚結束日（#3463）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: {
+        description: '讀不到上課紀錄',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1362,7 +1407,7 @@ app.openapi(
 
     // 班級本身與 body 指名的下一期班級都要屬於本 org（c1，#966 B2）
     const [current, nextClass] = await Promise.all([
-      findInOrg(supabase, 'classes', orgId, id),
+      findInOrg(supabase, 'classes', orgId, id, 'is_active, start_date, end_date'),
       body.nextClassId
         ? findInOrg(supabase, 'classes', orgId, body.nextClassId, 'id, campus_id')
         : null,
@@ -1376,9 +1421,53 @@ app.openapi(
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
 
+    if (body.isActive === false && current['is_active']) return c.json(CLASS_END_REQUIRED, 409);
+
     const feeRejection = await rejectDefaultFeeTemplate(c, body.defaultFeeTemplateId);
     if (feeRejection?.status === 403) return c.json(feeRejection.body, 403);
     if (feeRejection?.status === 400) return c.json(feeRejection.body, 400);
+
+    // 結束日改早（或原本沒設、現在設了）只走 `POST /:id/end`：那裡才會取消課、結束報名、留下原本的結束日，
+    // 折算的分母要用（#3501）
+    // 還沒開始的班是在做開班設定，照收；看資料庫現在的開始日（沒填＝已開始），不看這次送來的
+    const { start_date: start, end_date: endBefore = null } = current as {
+      start_date?: string | null;
+      end_date?: string | null;
+    };
+    const started = !start || start <= getCurrentTaipeiDateString();
+    if (started && body.endDate && (endBefore === null || body.endDate < endBefore)) {
+      return c.json(CLASS_END_REQUIRED, 409);
+    }
+
+    // 上過課的班，開始日不能晚於最早一次有人出席的那天（#3529）：沿用舊班收新學期會把帳開錯期。
+    // 編輯視窗每次都送開始日，值沒變的不查
+    if (body.startDate && body.startDate !== (start ?? null)) {
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '更新班級失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const first = (await classDays(pool, { orgId, classIds: [id] })).get(id)?.firstAttended;
+      if (first && body.startDate > first.day) {
+        // 調過或補過的課，點名紀錄在另一天：兩個日期都寫，行政才對得上
+        const held =
+          first.heldOn === first.day
+            ? `這班 ${md(first.day)} 就有人來上課，開始日不能晚於這天`
+            : `這班 ${md(first.day)} 的課（改到 ${md(first.heldOn)} 上）已經有人來上，開始日不能晚於 ${md(first.day)}`;
+        return c.json(
+          {
+            error: `${held}。新學期請開新班，再用「從既有班級複製名單」。`,
+            code: 'CLASS_ALREADY_HELD',
+          },
+          400,
+        );
+      }
+    }
+
+    // 只改一邊也要比；兩個都沒變的不擋（編輯視窗每次都送）
+    const newStart = body.startDate === undefined ? start : body.startDate;
+    const newEnd = body.endDate === undefined ? endBefore : body.endDate;
+    const datesChanged = newStart !== (start ?? null) || newEnd !== endBefore;
+    if (datesChanged && newStart && newEnd && newEnd < newStart) {
+      return c.json({ error: '結束日期不能早於開始日期', code: 'INVALID_RANGE' }, 400);
+    }
 
     const updateData: Record<string, unknown> = { updated_by: userId };
     if (body.defaultFeeTemplateId !== undefined) {
@@ -1388,7 +1477,8 @@ app.openapi(
     if (body.maxStudents !== undefined) updateData['max_students'] = body.maxStudents;
     if (body.nextClassId !== undefined) updateData['next_class_id'] = body.nextClassId;
     if (body.gradeLevels !== undefined) updateData['grade_levels'] = [...new Set(body.gradeLevels)];
-    if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
+    // 這裡只開得了班；送 false 的是本來就停用的班，不用寫
+    if (body.isActive) updateData['is_active'] = true;
     if (body.usesContactBook !== undefined) updateData['uses_contact_book'] = body.usesContactBook;
     if (body.isRecommended !== undefined) updateData['is_recommended'] = body.isRecommended;
     if (body.isPublicEnrollment !== undefined) {
@@ -1398,13 +1488,58 @@ app.openapi(
     if (body.startDate !== undefined) updateData['start_date'] = body.startDate;
     if (body.endDate !== undefined) updateData['end_date'] = body.endDate;
 
-    const { data, error } = await inOrg(
-      supabase.from('classes').update(updateData).eq('id', id),
-      orgId,
-    )
-      .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
-      .single();
+    const update = async () => {
+      let write = inOrg(supabase.from('classes').update(updateData).eq('id', id), orgId);
+      // 讀完到寫入之間有人辦了提前結束：照寫會把結束日蓋回去，所以再比一次
+      if (body.endDate !== undefined) {
+        write = endBefore ? write.eq('end_date', endBefore) : write.is('end_date', null);
+      }
+      return write
+        .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
+        .maybeSingle();
+    };
+    // 課程停用著：不能恢復開班、結束日不能清空，已經結束的班不能改晚（等於又開班；還在上的可以延，#3463）
+    const reopens = body.isActive === true;
+    const { endDate } = body;
+    const updated =
+      reopens || endDate !== undefined
+        ? await holdCourse(
+            getAuth(c).pool,
+            orgId,
+            { classId: id },
+            async ({ courseActive, cls }) => {
+              if (!courseActive && reopens && !cls?.isActive) return 'reopen' as const;
+              if (!courseActive && cls?.endDate) {
+                if (endDate === null) return 'clear' as const;
+                const ended = cls.endDate < getCurrentTaipeiDateString();
+                if (ended && endDate && endDate > cls.endDate) return { ended: cls.endDate };
+              }
+              return update();
+            },
+          )
+        : await update();
+    if (updated === 'reopen') return c.json(COURSE_INACTIVE_FOR_REOPEN, 409);
+    if (updated === 'clear') {
+      return c.json({ error: '課程已停用，班要有結束日', code: 'END_DATE_REQUIRED' }, 400);
+    }
+    if (updated && 'ended' in updated) {
+      return c.json(
+        {
+          error: `這班 ${md(updated.ended)} 已經結束，課程也停用了。要再開這班，請先啟用課程。`,
+          code: 'COURSE_INACTIVE',
+        },
+        409,
+      );
+    }
+    if (!updated) return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    const { data, error } = updated;
 
+    if (!error && !data && body.endDate !== undefined) {
+      return c.json(
+        { error: '這班的結束日剛剛被改過，請重新整理後再存', code: 'CLASS_CHANGED' },
+        409,
+      );
+    }
     if (error || !data) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
@@ -1432,7 +1567,7 @@ app.openapi(
     method: 'patch',
     path: '/{id}/toggle-active',
     tags: ['Classes'],
-    summary: '切換班級啟用/停用',
+    summary: '恢復開班（停用走 `POST /{id}/end`，#3522）',
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
       200: {
@@ -1441,6 +1576,11 @@ app.openapi(
       },
       404: {
         description: '不存在',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description:
+          '要把開班中的班停用：走 `POST /{id}/end`（#3522）；課程已停用，不能恢復開班（#3463）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
     },
@@ -1457,16 +1597,24 @@ app.openapi(
     if (!current) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
     }
+    if (current['is_active']) return c.json(CLASS_END_REQUIRED, 409);
 
-    const { data, error } = await inOrg(
-      supabase
-        .from('classes')
-        .update({ is_active: !current['is_active'], updated_by: userId })
-        .eq('id', id),
+    const updated = await holdCourse(
+      getAuth(c).pool,
       orgId,
-    )
-      .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
-      .single();
+      { classId: id },
+      async ({ courseActive }) =>
+        courseActive
+          ? inOrg(
+              supabase.from('classes').update({ is_active: true, updated_by: userId }).eq('id', id),
+              orgId,
+            )
+              .select('*, courses(name, grade_levels, subjects(id, name)), campuses(name)')
+              .single()
+          : null,
+    );
+    if (!updated) return c.json(COURSE_INACTIVE_FOR_REOPEN, 409);
+    const { data, error } = updated;
 
     if (error || !data) {
       return c.json({ error: '更新失敗', code: 'UPDATE_FAILED' }, 404);
@@ -1481,7 +1629,7 @@ app.openapi(
         resourceId: id,
         resourceName: classAuditResourceName(data as Record<string, unknown>),
         action: 'toggle_active',
-        details: { isActive: !current['is_active'] },
+        details: { isActive: true },
       },
       waitUntilFrom(c),
     );
@@ -2070,7 +2218,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '班級或課程已停用',
+        description: '班級已停用',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       400: {
@@ -2098,7 +2246,7 @@ app.openapi(
 
     const { data: cls, error: clsError } = await supabase
       .from('classes')
-      .select('id, is_active, end_date, courses(id, is_active)')
+      .select('id, is_active, end_date')
       .eq('id', id)
       .eq('org_id', orgId)
       .maybeSingle();
@@ -2114,16 +2262,9 @@ app.openapi(
     if (endDate && isClassEnded(endDate, getCurrentTaipeiDateString())) {
       return c.json(classEndedError(endDate), 400);
     }
+    if (endDate && to > endDate) return c.json(afterClassEnd(endDate), 400);
     if (!(cls.is_active as boolean)) {
       return c.json({ error: '班級已停用，無法新增未來課程排程', code: 'CLASS_INACTIVE' }, 409);
-    }
-    const linkedCourseRaw = cls.courses as
-      | { id?: string; is_active?: boolean | null }
-      | Array<{ id?: string; is_active?: boolean | null }>
-      | null;
-    const linkedCourse = Array.isArray(linkedCourseRaw) ? linkedCourseRaw[0] : linkedCourseRaw;
-    if (linkedCourse && linkedCourse.is_active === false) {
-      return c.json({ error: '課程已停用，無法新增未來課程排程', code: 'COURSE_INACTIVE' }, 409);
     }
 
     const { data: schedules } = await supabase
@@ -2328,7 +2469,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '班級或課程已停用',
+        description: '班級已停用',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       400: {
@@ -2358,7 +2499,7 @@ app.openapi(
     const { data: cls, error: clsError } = await supabase
       .from('classes')
       .select(
-        'id, name, is_active, end_date, courses!course_id(id, name, is_active, campus:campuses!campus_id(name))',
+        'id, name, is_active, end_date, courses!course_id(id, name, campus:campuses!campus_id(name))',
       )
       .eq('id', id)
       .eq('org_id', orgId)
@@ -2375,6 +2516,7 @@ app.openapi(
     if (endDate && isClassEnded(endDate, getCurrentTaipeiDateString())) {
       return c.json(classEndedError(endDate), 400);
     }
+    if (endDate && to > endDate) return c.json(afterClassEnd(endDate), 400);
     if (!(cls.is_active as boolean)) {
       return c.json({ error: '班級已停用，無法新增未來課程排程', code: 'CLASS_INACTIVE' }, 409);
     }
@@ -2382,13 +2524,11 @@ app.openapi(
       | {
           id?: string;
           name?: string | null;
-          is_active?: boolean | null;
           campus?: { name?: string | null } | Array<{ name?: string | null }> | null;
         }
       | Array<{
           id?: string;
           name?: string | null;
-          is_active?: boolean | null;
           campus?: { name?: string | null } | Array<{ name?: string | null }> | null;
         }>
       | null;
@@ -2397,9 +2537,6 @@ app.openapi(
     const linkedCampus = Array.isArray(linkedCampusRaw) ? linkedCampusRaw[0] : linkedCampusRaw;
     const courseName = linkedCourse?.name ?? null;
     const campusName = linkedCampus?.name ?? null;
-    if (linkedCourse && linkedCourse.is_active === false) {
-      return c.json({ error: '課程已停用，無法新增未來課程排程', code: 'COURSE_INACTIVE' }, 409);
-    }
 
     const { data: schedules } = await supabase.from('schedules').select('*').eq('class_id', id);
 
@@ -2450,7 +2587,28 @@ app.openapi(
       excludeDates: excludeSet,
     });
 
+    // 課已經排到哪一天（#3404）：只往後推。全部排除、一堂都沒建也要記；寫失敗回錯，再按一次不會重複建課。
+    // 沒老師又沒勾「也建立」的時段這次沒排，不算
+    const through = coveredThrough(
+      schedules.filter((s) => s.teacher_id || includeUnassignedValue).map(scheduleRangeOf),
+      from,
+      to,
+    );
+    const saveThrough = async () =>
+      through === null
+        ? null
+        : (
+            await supabase
+              .from('classes')
+              .update({ sessions_through: through })
+              .eq('id', id)
+              .eq('org_id', orgId)
+              .or(`sessions_through.is.null,sessions_through.lt.${through}`)
+          ).error;
+
     if (plan.toInsert.length === 0) {
+      const throughError = await saveThrough();
+      if (throughError) return c.json({ error: throughError.message, code: 'DB_ERROR' }, 500);
       logAudit(
         supabase,
         {
@@ -2483,6 +2641,7 @@ app.openapi(
     if (error) {
       return c.json({ error: error.message, code: 'DB_ERROR' }, 500);
     }
+    const throughError = await saveThrough();
 
     const insertedRows = inserted ?? [];
     const createdAssigned = insertedRows.filter(
@@ -2498,6 +2657,8 @@ app.openapi(
       c,
       insertedRows.map((row) => row.id as string),
     );
+    // 課已經建了：請假通知照發，再回錯請他重按
+    if (throughError) return c.json({ error: throughError.message, code: 'DB_ERROR' }, 500);
 
     logAudit(
       supabase,
@@ -3365,10 +3526,14 @@ app.openapi(
 
     const { data: sessionRows, error: sessionRowsError } = await supabase
       .from('sessions')
-      .select('id, class_id, session_date, start_time, end_time, status, teacher_id')
+      .select(
+        'id, class_id, session_date, start_time, end_time, status, teacher_id, makeup_for_session_id',
+      )
       .eq('org_id', orgId)
       .eq('class_id', id)
-      .in('id', uniqueSessionIds);
+      .in('id', uniqueSessionIds)
+      .order('session_date')
+      .order('start_time');
 
     if (sessionRowsError) {
       return c.json({ error: sessionRowsError.message, code: 'DB_ERROR' }, 500);
@@ -3450,37 +3615,14 @@ app.openapi(
       teacher_id: string | null;
     }>;
 
-    // 決策 5.5：要復課的補課，它補的那一堂是不是已經被另一堂有效的補課佔住了。
-    // 撈「補同一個目標的其他課堂」—— **不限本班**，因為唯一索引是全表的。
-    const makeupTargetIds = [
-      ...new Set(
-        targetSessions
-          .map((session) => session.makeup_for_session_id)
-          .filter((targetId): targetId is string => !!targetId),
-      ),
-    ];
-
-    const makeupSiblingsResult =
-      makeupTargetIds.length === 0
-        ? { data: [], error: null }
-        : await supabase
-            .from('sessions')
-            .select('id, makeup_for_session_id, status')
-            .eq('org_id', orgId)
-            .in('makeup_for_session_id', makeupTargetIds);
-
-    if (makeupSiblingsResult.error) {
-      return c.json({ error: makeupSiblingsResult.error.message, code: 'DB_ERROR' }, 500);
-    }
-
-    const coveredMakeupTargets = findCoveredMakeupTargets(
+    const { holders, error: holdersError } = await loadMakeupHolders(
+      supabase,
+      orgId,
       targetSessions,
-      (makeupSiblingsResult.data ?? []) as Array<{
-        id: string;
-        makeup_for_session_id: string | null;
-        status: string;
-      }>,
     );
+    if (holdersError) {
+      return c.json({ error: holdersError.message, code: 'DB_ERROR' }, 500);
+    }
 
     const conflicts: BatchSessionConflictItem[] = [];
     const processableIds: string[] = [];
@@ -3547,18 +3689,20 @@ app.openapi(
       }
 
       // 決策 5.5 —— 擋在 push 之前，不要讓它變成 update 撞唯一索引的 500
-      const holderId = coveredMakeupTargets.get(target.id);
+      const makeupTarget = target.makeup_for_session_id;
+      const holderId = makeupTarget && holders.get(makeupTarget);
       if (holderId) {
         conflicts.push({
           sessionId: target.id,
           sessionDate: target.session_date,
           reason: 'makeup_target_already_covered',
-          detail: '這堂補課的目標已經另外有補課了，要復課請先解除那一個連結',
+          detail: MAKEUP_COVERED_DETAIL,
           conflictingSessionId: holderId,
         });
         continue;
       }
 
+      if (makeupTarget) holders.set(makeupTarget, target.id);
       processableIds.push(target.id);
     }
 
@@ -3632,6 +3776,245 @@ app.openapi(
     );
   },
 );
+
+// ── 班級提前結束／停用（R29，#3365）：預覽與執行共用 lib/class-end.ts 的條件 ──
+const ClassEndQuerySchema = z.object({
+  /** 停用＝今天結束，今天還沒開始的課也取消；不帶就是改結束日 */
+  deactivate: z.enum(['true', 'false']).optional(),
+  endDate: z.string().date().optional(),
+});
+
+/** 結束日不能早於今天（ponytail: 要補「結束日早於今天、不早於最後一次出席」時再放寬）；停用一律今天 */
+function classEndInput(
+  orgId: string,
+  classId: string,
+  q: { deactivate?: 'true' | 'false'; endDate?: string },
+) {
+  const today = getCurrentTaipeiDateString();
+  const deactivate = q.deactivate === 'true';
+  const endDate = deactivate ? today : q.endDate;
+  if (!endDate || endDate < today) return null;
+  return { orgId, classId, endDate, today, now: taipeiTimeOf(new Date()), deactivate };
+}
+
+const classEndPublic = (p: ClassEndPreview, permissions: readonly string[]) => ({
+  endDate: p.endDate,
+  className: p.className,
+  campusName: p.campusName,
+  fromDate: p.fromDate,
+  sessions: { ...p.sessions },
+  unscheduled: { ...p.unscheduled },
+  missedDates: [...p.missedDates],
+  ending: p.ending.map((e) => ({ enrollmentId: e.enrollmentId, name: e.name })),
+  meals: p.meals.map(({ enrollmentId, name, count }) => ({ enrollmentId, name, count })),
+  todayMeals: [...p.todayMeals],
+  elsewhereMeals: p.elsewhereMeals.map((m) => ({ ...m, campusNames: [...m.campusNames] })),
+  trials: p.trials.map((t) => ({ ...t, dates: [...t.dates] })),
+  requests: hasPermission(permissions, 'manage_students') ? [...p.requests] : [],
+  requestCount: p.requests.length,
+  ...paidAfterPublic(p, permissions),
+});
+
+const classEndFailed = (c: Context<AppEnv>, error: ClassEndError) =>
+  error === 'later'
+    ? c.json({ error: '結束日只能提早，不能晚於原本的結束日', code: 'END_DATE_LATER' }, 400)
+    : c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+
+// GET /api/classes/:id/end-preview
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/end-preview',
+    tags: ['Classes'],
+    summary:
+      '提前結束／停用班級前的預覽：會取消的課、一起結束的報名、取消的餐、已繳之後的錢（R29）',
+    request: { params: z.object({ id: DbUuidSchema }), query: ClassEndQuerySchema },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: z.object({ data: ClassEndPreviewSchema }) } },
+      },
+      400: {
+        description: '結束日早於今天',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const input = classEndInput(c.get('orgId'), c.req.valid('param').id, c.req.valid('query'));
+    if (!input) {
+      return c.json({ error: '結束日不能早於今天', code: 'END_DATE_IN_PAST' }, 400);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+    const found = await previewClassEnd(pool, input);
+    if (typeof found === 'string') return classEndFailed(c, found);
+    const preview = await withPackRemaining(pool, input, found);
+    return c.json({ data: classEndPublic(preview, c.get('permissions') ?? []) }, 200);
+  },
+);
+
+// POST /api/classes/:id/end
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/end',
+    tags: ['Classes'],
+    summary:
+      '提前結束／停用班級：一個交易取消之後的課、結束報名、取消之後的餐，通知家長與財務（R29）',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: ClassEndQuerySchema.extend({
+              deactivate: z.boolean().optional(),
+              /** 行政勾了要取消的餐（預覽的 `todayMeals`、`elsewhereMeals`） */
+              cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: '成功；回傳做之前的預覽（就是實際處理的數字）',
+        content: { 'application/json': { schema: z.object({ data: ClassEndPreviewSchema }) } },
+      },
+      400: {
+        description: '結束日早於今天',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const input = classEndInput(orgId, id, {
+      ...(body.endDate ? { endDate: body.endDate } : {}),
+      deactivate: body.deactivate ? 'true' : 'false',
+    });
+    if (!input) {
+      return c.json({ error: '結束日不能早於今天', code: 'END_DATE_IN_PAST' }, 400);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+
+    const reason = input.deactivate ? '班級停用' : `班級提前在 ${md(input.endDate)} 結束`;
+    const batchId = crypto.randomUUID();
+    const actorName = await loadDisplayName(supabase, orgId, userId);
+    const done = await withTx(pool, (db) =>
+      applyClassEnd(db, {
+        ...input,
+        userId,
+        reason,
+        batchId,
+        actorName,
+        cancelMealIds: body.cancelMealIds ?? [],
+      }),
+    ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
+    if (done instanceof Error) return classEndCrashed(c, done);
+    if (typeof done === 'string') return classEndFailed(c, done);
+    const preview = await packsAfterCommit(pool, input, done.preview);
+    await announceClassEnd(c, {
+      orgId,
+      deactivate: input.deactivate,
+      batchId,
+      classes: [{ ...done, classId: id, preview }],
+    });
+
+    return c.json({ data: classEndPublic(preview, c.get('permissions') ?? []) }, 200);
+  },
+);
+
+// ── 一次停用好幾班（#3454）：預覽與執行跑同一段 `endClasses`，預覽最後 ROLLBACK ──
+for (const preview of [true, false]) {
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: preview ? '/batch-end-preview' : '/batch-end',
+      tags: ['Classes'],
+      summary: preview
+        ? '批次停用班級前的預覽：什麼都不寫、不通知（#3454）'
+        : '批次停用班級：一個交易取消之後的課、結束報名、取消之後的餐，一班失敗整批不動（#3454）',
+      request: {
+        body: {
+          content: {
+            'application/json': {
+              schema: z.object({
+                ids: z.array(DbUuidSchema).min(1).max(CLASS_END_MAX),
+                /** 行政勾了要取消的餐（預覽的 `todayMeals`、`elsewhereMeals`） */
+                cancelMealIds: z.array(DbUuidSchema).max(5000).optional(),
+              }),
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: '成功；預覽與執行回同一種形狀',
+          content: { 'application/json': { schema: z.object({ data: BatchClassEndSchema }) } },
+        },
+        403: {
+          description: '有班級不在分校範圍 —— 整批不動',
+          content: { 'application/json': { schema: ErrorSchema } },
+        },
+        404: {
+          description: '有班級不存在（含別 org 的 id）—— 整批不動',
+          content: { 'application/json': { schema: ErrorSchema } },
+        },
+        409: {
+          description: '有人正在處理這幾班',
+          content: { 'application/json': { schema: ErrorSchema } },
+        },
+        500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      },
+    }),
+    async (c) => {
+      const orgId = c.get('orgId');
+      const userId = c.get('userId');
+      const pool = getAuth(c).pool;
+      if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+      const today = getCurrentTaipeiDateString();
+      const batchId = crypto.randomUUID();
+      const result = await endClasses(
+        pool,
+        {
+          orgId,
+          classIds: c.req.valid('json').ids,
+          cancelMealIds: c.req.valid('json').cancelMealIds ?? [],
+          campusScope: getCampusScope(c),
+          today,
+          now: taipeiTimeOf(new Date()),
+          userId,
+          batchId,
+          actorName: await loadDisplayName(c.get('supabase'), orgId, userId),
+        },
+        { preview },
+      ).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
+      if (result instanceof Error) return classEndCrashed(c, result);
+      if (result.status !== 'done') {
+        if (result.status === 'not-found') {
+          return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+        }
+        if (result.status === 'forbidden') {
+          return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+        }
+        return c.json({ error: '有人正在處理這幾班，請稍後再試', code: 'CLASS_BUSY' }, 409);
+      }
+      const classes = await withPacks(pool, { orgId, today }, result.classes, { preview });
+      if (!preview) await announceClassEnd(c, { orgId, deactivate: true, batchId, classes });
+      return c.json({ data: batchClassEndPublic(today, classes, c.get('permissions') ?? []) }, 200);
+    },
+  );
+}
 
 // POST /api/classes/:id/cancel-future-sessions
 app.openapi(

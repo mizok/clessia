@@ -25,10 +25,11 @@ const SCHEDULE_A = id(201);
 const SCHEDULE_B = id(202);
 const FUTURE = '2099-01-01';
 
-function seed() {
+function seed(aActive = true) {
   return createMultiOrgDb({
+    courses: [{ id: id(401), org_id: ORG_A, is_active: true }], // 恢復開班要看課程開著沒
     classes: [
-      { id: CLASS_A, org_id: ORG_A, name: 'A 班', is_active: true },
+      { id: CLASS_A, org_id: ORG_A, course_id: id(401), name: 'A 班', is_active: aActive },
       { id: CLASS_B, org_id: ORG_B, name: 'B 班', is_active: true },
     ],
     schedules: [
@@ -97,14 +98,14 @@ const CASES = [
     theirs: ['PATCH', `/${CLASS_B}/toggle-active`],
     mine: ['PATCH', `/${CLASS_A}/toggle-active`, undefined, 200],
     applied: (db: Db) =>
-      db.rows('classes').find((r) => r['id'] === CLASS_A)?.['is_active'] === false,
+      db.rows('classes').find((r) => r['id'] === CLASS_A)?.['is_active'] === true,
   },
   {
     name: 'PATCH /api/classes/batch-set-active',
-    theirs: ['PATCH', '/batch-set-active', { ids: [CLASS_A, CLASS_B], isActive: false }],
-    mine: ['PATCH', '/batch-set-active', { ids: [CLASS_A], isActive: false }, 200],
+    theirs: ['PATCH', '/batch-set-active', { ids: [CLASS_A, CLASS_B], isActive: true }],
+    mine: ['PATCH', '/batch-set-active', { ids: [CLASS_A], isActive: true }, 200],
     applied: (db: Db) =>
-      db.rows('classes').find((r) => r['id'] === CLASS_A)?.['is_active'] === false,
+      db.rows('classes').find((r) => r['id'] === CLASS_A)?.['updated_by'] != null,
   },
   // DELETE /api/classes/:id 與 /batch 走 pg 交易（#1652），不經過這個 supabase 替身 ——
   // 跨 org 404 由 `contract/class-delete.contract.ts` 對真 Postgres 驗（含拿掉 org 條件的突變）。
@@ -151,9 +152,8 @@ describe.each(CASES)('$name', ({ theirs, mine, applied }) => {
   });
 
   it('同 org → 成功，真的寫進去', async () => {
-    const db = seed();
-
     const [method, path, body, status] = mine;
+    const db = seed(!path.endsWith('/toggle-active')); // 只有停用的班能恢復開班（#3522）
     const res = await call(db, method, path, body);
 
     expect(res.status).toBe(status);

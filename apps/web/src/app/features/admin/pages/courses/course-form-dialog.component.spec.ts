@@ -17,7 +17,7 @@ describe('CourseFormDialogComponent', () => {
   const dialogOpenMock = vi.fn(() => ({ onClose: of(undefined) }));
   const coursesServiceMock = {
     create: vi.fn(() => of({ data: { id: 'course-1' } })),
-    update: vi.fn(() => of({ data: { id: 'course-1' }, cancelledFutureSessions: 0 })),
+    update: vi.fn(() => of({ data: { id: 'course-1' } })),
   };
   const messageServiceMock = {
     add: vi.fn(),

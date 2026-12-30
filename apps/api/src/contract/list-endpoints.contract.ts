@@ -105,6 +105,10 @@ const REQUIRED: Record<string, string> = {
   '/api/sessions/substituted-away teacherId': '{teacher}',
   '/api/sessions/substituted-away from': '{monthStart}',
   '/api/sessions/substituted-away to': '{today}',
+  '/api/cancelled-unmade/member enrollmentId': '{enrollment}',
+  '/api/cancelled-unmade/member invoiceId': '{invoice}',
+  '/api/sessions/teacher-availability date': '{today}',
+  '/api/sessions/teacher-availability sessionIds': '{session}',
   '/api/sessions/changes from': '{monthStart}',
   '/api/sessions/changes to': '{today}',
   '/api/attendance/student-day studentId': '{student}',
@@ -113,6 +117,7 @@ const REQUIRED: Record<string, string> = {
   '/api/contact-book/missing/summary dateFrom': '{monthStart}',
   '/api/contact-book/missing/summary dateTo': '{today}',
   '/api/session-packs enrollmentId': '{enrollment}',
+  '/api/period-moves classId': '{class}',
   '/api/contact-logs studentId': '{student}',
   '/api/reports/revenue dateFrom': '{monthStart}',
   '/api/reports/revenue dateTo': '{today}',
@@ -171,6 +176,7 @@ const PARAMS: Record<string, string> = {
   '/api/classes/{id} id': '{class}',
   '/api/classes/{id}/sessions/preview id': '{class}',
   '/api/classes/{id}/school-calendar id': '{class}',
+  '/api/classes/{id}/end-preview id': '{class}',
   // #3362：seed 的班不在 14 天內結束 → 200＋data null
   '/api/classes/{id}/ending-notice id': '{class}',
   '/api/sessions/{id}/changes id': '{session}',
@@ -201,6 +207,9 @@ const PARAMS: Record<string, string> = {
   '/api/invoices/{id}/meal-records id': '{invoice}',
   '/api/invoices/{id}/void-preview id': '{invoice}',
   '/api/invoices/{id}/refund-options id': '{invoice}',
+  // #3505：beforeAll 插的那筆 1 元退費
+  '/api/invoices/{id}/refund-proofs/{paymentId} id': '{invoice}',
+  '/api/invoices/{id}/refund-proofs/{paymentId} paymentId': '{refundPayment}',
   '/api/me/billing/{invoiceId}/meal-records invoiceId': '{childInvoice}',
   '/api/leaves/{id}/impact id': '{leave}',
   // #1100 #49：beforeAll 替 seed 的家長插一則課務異動通知（指到他孩子班上的一堂），afterAll 刪
@@ -213,6 +222,8 @@ const ALWAYS: Record<string, string> = {
   '/api/meals': 'date={today}',
   // 老師端課務異動（#1488）：用「有異動的課堂的老師」打、區間框住那一天，才會真的走到 schedule_changes 的查詢
   '/api/teacher/session-changes': 'from={changeDate}&to={changeDate}',
+  // 提前結束預覽（#3365）：結束日不能早於今天，帶今天；停用那條在 BRANCHES
+  '/api/classes/{id}/end-preview': 'endDate={today}',
 };
 
 /** 不是 admin 身分的收件匣類端點，用這個角色打 */
@@ -225,6 +236,7 @@ const ROLE: Record<string, string> = {
 
 /** 會走到另一條查詢分支的參數（每支多打一次）。值裡的 `{campus}` 換成 seed 的分校 */
 const BRANCHES: Record<string, string[]> = {
+  '/api/classes/{id}/end-preview': ['!deactivate=true'],
   '/api/sessions/changes': ['q=英文'],
   '/api/courses': ['search=數學'],
   '/api/students': ['search=國中', 'grade=J1&isActive=true', 'today=any', 'today=missing'],
@@ -302,6 +314,8 @@ const ids: Record<string, string> = {};
 let changeUser = '';
 /** beforeAll 插的家長課務異動通知（#1100 #49），afterAll 刪 */
 let changeNoteId = '';
+/** beforeAll 插的退費證明（#3505：一筆 1 元退費＋它的退費動作），afterAll 刪 */
+let proofFixture: { paymentId: string; actionId: string } | null = null;
 /** 家長孩子班上的一堂（#2924 P5 的加開契約用） */
 let childSessionRef = { id: '', date: '' };
 const parentUser: { userId: string; children: string[] } = { userId: '', children: [] };
@@ -338,6 +352,19 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
   };
 
   afterAll(async () => {
+    if (proofFixture) {
+      const db = createClient(URL!, KEY!);
+      await db
+        .from('refund_actions')
+        .delete()
+        .eq('id', proofFixture.actionId)
+        .eq('org_id', ctx.orgId);
+      await db
+        .from('payment_records')
+        .delete()
+        .eq('id', proofFixture.paymentId)
+        .eq('org_id', ctx.orgId);
+    }
     if (changeNoteId) {
       await createClient(URL!, KEY!)
         .from('notifications')
@@ -502,6 +529,39 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
       .select('id')
       .single();
     if (noteError || !note) throw new Error(`插課務異動通知失敗：${noteError?.message}`);
+    // 退費證明（#3505）：seed 沒有退到錢的退費，插一筆 1 元退費＋帶快照的退費動作，afterAll 刪
+    const { data: refundPay, error: refundPayError } = await supabase
+      .from('payment_records')
+      .insert({
+        org_id: ctx.orgId,
+        invoice_id: ids['{invoice}'],
+        kind: 'refund',
+        amount: 1,
+        method: 'cash',
+        paid_at: '2026-11-30',
+        recorded_by: ctx.userId,
+      })
+      .select('id, receipt_no')
+      .single();
+    if (refundPayError || !refundPay) throw new Error(`插退費失敗：${refundPayError?.message}`);
+    const { data: proofAction, error: proofActionError } = await supabase
+      .from('refund_actions')
+      .insert({
+        org_id: ctx.orgId,
+        invoice_id: ids['{invoice}'],
+        reason: 'overpaid',
+        payment_id: refundPay['id'],
+        amount: 1,
+        created_by: ctx.userId,
+        receipt_no: refundPay['receipt_no'],
+        proof: { lines: ['多繳 1 元退回'], handlerName: '契約' },
+      })
+      .select('id')
+      .single();
+    if (proofActionError || !proofAction)
+      throw new Error(`插退費動作失敗：${proofActionError?.message}`);
+    proofFixture = { paymentId: refundPay['id'] as string, actionId: proofAction['id'] as string };
+    ids['{refundPayment}'] = proofFixture.paymentId;
     ids['{changeNote}'] = note['id'] as string;
     changeNoteId = note['id'] as string;
     // 有課務異動的課堂與它的老師（沒有就退回 admin 的 userId、今天 —— 查詢形狀就驗不到）

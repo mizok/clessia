@@ -181,6 +181,8 @@ export interface RosterStudent {
   trial?: boolean;
   /** 現在停權中，這堂在停權日之前（#3310）：名單照列、標「停權中」 */
   suspended?: boolean;
+  /** 這堂在停權期間、或在繳費前（#3402）：不算應到與缺席；真的有來由行政補登 */
+  pause?: 'suspended' | 'unpaid' | null;
 }
 
 export interface AttendanceRoster {
@@ -197,7 +199,8 @@ export interface AttendanceSessionListResponse {
 
 export interface BatchAttendanceUpdate {
   eventId: string;
-  updates: { studentId: string; status: 'present' | 'absent' | 'on_leave' }[];
+  /** `null`＝清掉停權期間、繳費前按錯的「有來」（#3402） */
+  updates: { studentId: string; status: 'present' | 'absent' | 'on_leave' | null }[];
 }
 
 @Injectable({ providedIn: 'root' })

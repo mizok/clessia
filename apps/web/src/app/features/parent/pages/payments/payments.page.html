@@ -153,6 +153,9 @@
             <span>作廢於 {{ monthDay(at) }}</span>
           }
         }
+        @if (showCampus() && invoice.campusName) {
+          <span data-testid="row-campus">{{ invoice.campusName }}</span>
+        }
         @if (invoice.invoiceNo) {
           <span>#{{ invoice.invoiceNo }}</span>
         }
@@ -446,6 +449,9 @@
     <app-dialog-frame [title]="reportForm() ? '我已轉帳' : title(inv)" (closed)="closeDetail()">
       <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">
         {{ reportForm() ? title(inv) + ' ' : '' }}{{ periodLabel(inv) }}
+        @if (showCampus() && inv.campusName) {
+          · {{ inv.campusName }}
+        }
         @if (inv.invoiceNo) {
           · #{{ inv.invoiceNo }}
         }
@@ -531,6 +537,9 @@
                 }
                 @if (itemPeriod(item); as p) {
                   <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>
+                }
+                @if (item.movedFrom; as moved) {
+                  <small class="block text-sm text-zinc-600">{{ movedFromText(moved) }}</small>
                 }
               </span>
               <span class="whitespace-nowrap tabular-nums">{{ signed(item.amount) }} 元</span>
@@ -618,7 +627,9 @@
                   {{ monthDay(p.paidAt) }} · {{ paymentMethodLabels[p.method]
                   }}{{ p.kind === 'refund' ? '退款' : '' }}
                   @if (p.receiptNo !== null) {
-                    <small class="ml-1 text-sm text-zinc-600">收據 {{ p.receiptNo }}</small>
+                    <small class="ml-1 text-sm text-zinc-600"
+                      >{{ p.kind === 'refund' ? '退費證明' : '收據' }} {{ p.receiptNo }}</small
+                    >
                   }
                 </span>
                 <span class="whitespace-nowrap tabular-nums"

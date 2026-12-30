@@ -58,6 +58,21 @@ async function setup(mobile: boolean, providers: ('line' | 'google')[] = ['line'
 describe('PublicShellComponent', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  // #3551：公開頁有自己的捲動容器，規則跟登入後一樣
+  it.each([false, true])(
+    '換頁從最上面開始；左右兩面切換（#form）不動（手機 %s）',
+    async (mobile) => {
+      const { go, fixture } = await setup(mobile);
+      const main = (fixture.nativeElement as HTMLElement).querySelector('main')!;
+      await go('/login');
+      main.scrollTop = 300;
+      await go('/login#form');
+      expect(main.scrollTop).toBe(300);
+      await go('/trial');
+      expect(main.scrollTop).toBe(0);
+    },
+  );
+
   it('頁尾年份是台灣的今年，不看裝置日期（R34，#3371）', async () => {
     await setup(false);
     Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {

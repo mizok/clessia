@@ -17,12 +17,14 @@ import { MessageService } from 'primeng/api';
 import type { MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { forkJoin } from 'rxjs';
+import { LIST_RETURN } from '@core/list-return.service';
 import { CoursesService } from '@core/courses.service';
 import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.component';
 import { ReferenceDataService } from '@core/reference-data.service';
 import {
   ClassesService,
   Class,
+  type ClassEndTarget,
   type ClassEndingNotice,
   type Schedule,
 } from '@core/classes.service';
@@ -57,10 +59,11 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog.component';
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
-import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deactivate-class-dialog.component';
+import { openClassEnd } from '../class-end-dialog/open-class-end';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
+import { PeriodMoveDialogComponent } from '../../payments/period-move-dialog/period-move-dialog.component';
 import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
 import {
   SuspendDialogComponent,
@@ -85,6 +88,7 @@ import { openWithdrawal } from '../../enrollments/withdraw-dialog/open-withdrawa
   templateUrl: './class-detail.page.html',
 })
 export class ClassDetailPage implements OnInit {
+  protected readonly listReturn = LIST_RETURN;
   private readonly classesService = inject(ClassesService);
   private readonly coursesService = inject(CoursesService);
   private readonly refData = inject(ReferenceDataService);
@@ -241,6 +245,24 @@ export class ClassDetailPage implements OnInit {
     ];
   });
 
+  protected readonly canManageFinance = this.auth.hasPermission('manage_finance');
+
+  /** 班延期後學費改期（#3529）；改完重讀，人數跟著變 */
+  protected openPeriodMoves(classId: string): void {
+    this.dialogService
+      .open(PeriodMoveDialogComponent, {
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: this.overlayContainer || 'body',
+        data: { classId },
+      })
+      ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((moved) => {
+        if (moved) this.loadClass();
+      });
+  }
+
   /** 編輯班級：表單要課程、老師、分校、其他班（下一階班級）—— 點了才抓，不拖慢進頁 */
   protected openEditClass(): void {
     const cls = this.cls();
@@ -322,18 +344,8 @@ export class ClassDetailPage implements OnInit {
     const cls = this.cls();
     if (!cls) return;
     if (cls.isActive) {
-      // 副標「目前 N 位學生在籍」（A6）：班級資料沒帶人數，用頁上的名單算（同挑學生時的口徑）
-      const enrolledCount = this.enrolledCount();
-      const ref = this.dialogService.open(DeactivateClassDialogComponent, {
-        width: 'var(--dlg-w-md)',
-        modal: true,
-        showHeader: false,
-        appendTo: this.overlayContainer || 'body',
-        data: { cls: { ...cls, enrolledCount } },
-      });
-      ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
-        if (result) this.loadClass();
-      });
+      // 停用＝今天結束（R29，計畫席 12-25 拿掉「僅停用、課照常」）：先看預覽，一次處理課、報名、餐
+      this.endClass({ deactivate: true });
       return;
     }
     this.openConfirmDialog(
@@ -362,6 +374,32 @@ export class ClassDetailPage implements OnInit {
             }),
         }),
     );
+  }
+
+  private endClass(target: ClassEndTarget): void {
+    const cls = this.cls();
+    if (!cls) return;
+    openClassEnd(
+      {
+        dialogService: this.dialogService,
+        classesService: this.classesService,
+        appendTo: this.overlayContainer || 'body',
+      },
+      cls.id,
+      target,
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (ended) => {
+          if (ended) this.loadClass();
+        },
+        error: (err) =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '打不開',
+            detail: err.error?.error || '讀不到要處理的課與報名，請稍後再試',
+          }),
+      });
   }
 
   private loadEndingNotice(cls: Class): void {

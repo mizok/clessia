@@ -308,6 +308,31 @@ describe('ApplicationFormComponent', () => {
     ).toBeGreaterThan(3);
   });
 
+  it('送出被擋：捲到第一個錯的那一格，游標進它的輸入框；補好再送就到下一格（#3566）', async () => {
+    const { c, settle, fixture } = await setup('trial');
+    const scroll = vi.mocked(Element.prototype.scrollIntoView);
+    const firstBad = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-invalid="true"]')!;
+    const press = async () => {
+      scroll.mockClear();
+      await c.submit();
+      await settle();
+      await new Promise((r) => requestAnimationFrame(r));
+    };
+
+    await press();
+    expect(scroll.mock.contexts).toEqual([firstBad()]);
+    expect(scroll).toHaveBeenCalledWith({ block: 'center', behavior: 'auto' });
+    expect(firstBad().querySelector('input')).toBe(document.activeElement);
+    const first = firstBad();
+
+    c.values.update((v) => ({ ...v, parentName: '王大明' }));
+    await press();
+    expect(firstBad()).not.toBe(first);
+    expect(scroll.mock.contexts).toEqual([firstBad()]);
+    expect(firstBad().querySelector('input')).toBe(document.activeElement);
+  });
+
   it('#2677 結果畫面：分校填了營業時間 → 電話下面寫一行；沒填 → 沒有那一行', async () => {
     const withHours = {
       ...CATALOG,

@@ -7,6 +7,7 @@ import { directEnrollWithFirstInvoice } from '../lib/enrollment-first-invoice';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * **按堂折算的課堂條件**（#2961，審核席 #2973 突變 P1／P12／P13／P15；#3480 這期的堂），對真的本機 Postgres 跑。
@@ -184,10 +185,10 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
 
   it('試算（proration-preview 帶 classId）：A 班 7 堂中付 4 堂 ＝ 1,714', async () => {
     const res = await post('/api/enrollments/proration-preview', {
-      periodMonth: '2026-03',
+      billingMode: 'monthly',
+      feeTemplateId: fx.template,
       effectiveFrom: '2026-03-15',
       classId: fx.classA,
-      agreedAmount: 3000,
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
@@ -286,11 +287,11 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
     // 試算：還沒建報名，報名那一刻＝現在與 6/1 較早的＝6/1，5/25 停的那三堂都不付。
     // 讀到班結束（6/26）：d 調到 6/29 照原本那天收 → 6 堂中 g、d、e 三堂＝1,500
     const res = await post('/api/enrollments/proration-preview', {
-      periodMonth: '2026-06',
+      billingMode: 'monthly',
+      feeTemplateId: fx.template,
       effectiveFrom: '2026-06-01',
       effectiveTo: '2026-06-26',
       classId: klass,
-      agreedAmount: 3000,
     });
     expect(res.body).toMatchObject({
       amount: 1500,
@@ -418,8 +419,8 @@ run('按堂折算：只算該班、這期的堂（#2961／#3480）', () => {
       [ctx.orgId, klass, pupil, fx.template],
     );
     const invoice = await one(
-      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
-       values ($1, $2, '2026-08-20', '2026-09-03', $3)`,
+      `insert into invoices (org_id, campus_id, student_id, issued_at, due_date, created_by)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, '2026-08-20', '2026-09-03', $3)`,
       [ctx.orgId, pupil, ctx.userId],
     );
     await q(

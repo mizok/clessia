@@ -47,7 +47,7 @@ import {
   taipeiDateString,
 } from '@core/system-clock.service';
 import { GRADE_LEVEL_LABELS, StudentsService, type Student } from '@core/students.service';
-import { CoursesService, type Course } from '@core/courses.service';
+import { CoursesService, courseFilterLabel, type Course } from '@core/courses.service';
 import { ClassesService, type Class } from '@core/classes.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
@@ -167,7 +167,7 @@ export class LeavePage implements OnInit {
   private readonly classes = signal<Class[]>([]);
   protected readonly courseOptions = computed(() => [
     { label: '全部課程', value: null },
-    ...this.courses().map((c) => ({ label: c.name, value: c.id })),
+    ...this.courses().map((c) => ({ label: courseFilterLabel(c), value: c.id })),
   ]);
   protected readonly classOptions = computed(() => [
     { label: '全部開課班', value: null },
@@ -425,7 +425,8 @@ export class LeavePage implements OnInit {
 
   /** 篩選用的選項；失敗就只是少一個下拉，不擋列表（同營收報表） */
   private loadFilterOptions(): void {
-    this.coursesService.list({ isActive: true, pageSize: 200 }).subscribe({
+    // 停用的課程也列：底下的班可能還在上、帳還在（#3463）
+    this.coursesService.list({ pageSize: 0 }).subscribe({
       next: (res) => this.courses.set(res.data),
       error: () => this.courses.set([]),
     });

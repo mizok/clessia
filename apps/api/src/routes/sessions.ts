@@ -1,4 +1,5 @@
 import { loadAttendanceModes } from '../lib/attendance-mode';
+import { loadMakeupHolders, MAKEUP_COVERED_DETAIL } from '../lib/makeup-uncancel';
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
 import { completeTakenSessions } from '../lib/session-completion';
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
@@ -65,6 +66,8 @@ import {
 } from '../lib/session-list-sql';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
 import { findInOrg } from '../lib/org-scope';
+import { getAuth } from '../lib/get-auth';
+import { teacherDay } from '../lib/teacher-eligibility';
 import {
   applyAttendanceTakenFilter,
   ensureAttendanceSessionEvents,
@@ -213,6 +216,8 @@ const SessionListItemSchema = z
      * 停掉的補課不算 —— 排除條件跟部分唯一索引的述詞一致，見 `mapSessionMakeup`。
      */
     madeUpBy: SessionMakeupLinkSchema.nullable(),
+    /** 收班時補建、本來還沒排的課（#3404）：標「收班時還沒排」，不算停課 */
+    unscheduledAtClassEnd: z.boolean(),
 
     // ── 出勤摘要 ──────────────────────────────────────────────────────────
     //
@@ -369,6 +374,7 @@ const BatchSessionConflictSchema = z
       'teacher_not_eligible',
       'no_change',
       'already_held',
+      'makeup_target_already_covered',
     ]),
     detail: z.string(),
     conflictingSessionId: DbUuidSchema.optional(),
@@ -447,7 +453,8 @@ type BatchSessionConflictReason =
   | 'same_teacher'
   | 'teacher_not_eligible'
   | 'no_change'
-  | 'already_held';
+  | 'already_held'
+  | 'makeup_target_already_covered';
 
 interface BatchSessionConflictItem {
   readonly sessionId: string;
@@ -539,16 +546,17 @@ function mapSession(
     latestChange,
     attendanceTakenAt: (eventRow?.['attendance_taken_at'] as string | null) ?? null,
     eventId: eventId ?? null,
-    attendanceEnrolledCount: countEnrolledOn(
-      enrollmentRanges,
-      classId,
-      sessionDate,
-      row['start_time'] as string,
-    ),
+    attendanceEnrolledCount: countEnrolledOn(enrollmentRanges, classId, {
+      date: sessionDate,
+      startTime: row['start_time'] as string,
+      endTime: row['end_time'] as string,
+      attendeeIds: row['attendee_ids'] as string[] | null,
+    }),
     attendancePresentCount: attendanceCounts?.presentCount ?? 0,
     attendanceOnLeaveCount: attendanceCounts?.onLeaveCount ?? 0,
     attendanceAbsentCount: attendanceCounts?.absentCount ?? 0,
     ...mapSessionMakeup(row),
+    unscheduledAtClassEnd: Boolean(row['class_end_run_id']),
   };
 }
 
@@ -636,7 +644,7 @@ export function mapSessionMakeup(row: Record<string, unknown>): {
 export function sessionListSelect(requireEvent: boolean): string {
   return `
       id, session_date, start_time, end_time, status, assignment_status,
-      class_id, teacher_id, event_id,
+      class_id, teacher_id, event_id, class_end_run_id, attendee_ids,
       classes!inner (
         name, campus_id,
         courses!inner ( id, name ),
@@ -1064,8 +1072,11 @@ app.openapi(listSessionsRoute, async (c) => {
     ? derived
       ? filteredSessions({ count: 'exact' })
           .in('status', ['cancelled'])
+          .is('class_end_run_id', null)
           .limit(SESSIONS_ENDED_ONLY_CANDIDATE_LIMIT)
-      : filteredSessions({ count: 'exact', head: true }).in('status', ['cancelled'])
+      : filteredSessions({ count: 'exact', head: true })
+          .in('status', ['cancelled'])
+          .is('class_end_run_id', null)
     : null;
 
   // 本月未指派 / 今日未點名 — 受 campus filter 影響，但不受其他 filter 影響
@@ -1565,6 +1576,104 @@ const SubstitutedAwayEntrySchema = z
     changedAt: z.string(),
   })
   .openapi('SubstitutedAwayEntry');
+
+// ============================================================
+// GET /api/sessions/teacher-availability —— 老師與時段（#3472 安排補課；#3556 代課視窗用單堂）
+// ============================================================
+// 給日期和要排的幾堂，一次回：誰可以被排、每個人那天哪些時段有課、這幾班那天的其他堂、分校平常開課的時間。
+// 能不能來的判斷在 `@clessia/schedule-rules`（前端即時算、存檔重驗同一份），這支只給事實。
+// 看不到的分校只回校名與時間，不回班名、課堂 id。
+const BusySchema = z.object({
+  start: z.string(),
+  end: z.string(),
+  campusId: z.string(),
+  campusName: z.string(),
+  className: z.string().nullable(),
+  sessionId: z.string().nullable(),
+});
+const TeacherAvailabilitySchema = z
+  .object({
+    targets: z.array(
+      z.object({
+        sessionId: z.string(),
+        classId: z.string(),
+        className: z.string(),
+        campusId: z.string(),
+        campusName: z.string(),
+        subjectId: z.string(),
+        subjectName: z.string(),
+        sessionDate: z.string(),
+        startTime: z.string(),
+        endTime: z.string(),
+        teacherId: z.string().nullable(),
+      }),
+    ),
+    slotTimes: z.array(z.object({ campusId: z.string(), times: z.array(z.string()) })),
+    teachers: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        status: z.enum(['active', 'inactive', 'archived']),
+        isTeacher: z.boolean(),
+        campusIds: z.array(z.string()),
+        subjectIds: z.array(z.string()),
+      }),
+    ),
+    teacherBusy: z.array(BusySchema.extend({ teacherId: z.string() })),
+    studentBusy: z.array(BusySchema.extend({ studentId: z.string() })),
+    classBusy: z.array(
+      z.object({ classId: z.string(), start: z.string(), end: z.string(), status: z.string() }),
+    ),
+  })
+  .openapi('TeacherAvailability');
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/teacher-availability',
+    tags: ['Sessions'],
+    summary: '老師與時段：要排的幾堂那天誰可以排、誰哪些時段有課',
+    request: {
+      query: z.object({
+        date: DateSchema,
+        sessionIds: z.string().openapi({ description: '要排的課堂 id（逗號分隔，最多 50 堂）' }),
+      }),
+    },
+    responses: {
+      200: {
+        description: '成功',
+        content: { 'application/json': { schema: TeacherAvailabilitySchema } },
+      },
+      400: { description: '參數錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      404: {
+        description: '有課堂不存在或不在你的分校範圍',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { date, sessionIds } = c.req.valid('query');
+    const ids = sessionIds
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (!ids.length || ids.length > 50 || !ids.every((x) => DbUuidSchema.safeParse(x).success)) {
+      return c.json({ error: '課堂 id 格式不對', code: 'INVALID_SESSION_IDS' }, 400);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '查詢失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    const day = await teacherDay(pool, {
+      orgId: c.get('orgId'),
+      date,
+      sessionIds: ids,
+      campusIds: getCampusScope(c),
+    });
+    if (!day) return c.json({ error: '找不到課堂', code: 'SESSION_NOT_FOUND' }, 404);
+    // lib 回 readonly 陣列，zod 推出來的是可變的；內容一樣
+    return c.json(day as z.infer<typeof TeacherAvailabilitySchema>, 200);
+  },
+);
 
 const getSubstitutedAwayRoute = createRoute({
   method: 'get',
@@ -4481,7 +4590,7 @@ app.openapi(batchUncancelRoute, async (c) => {
     supabase
       .from('sessions')
       .select(
-        'id, class_id, session_date, start_time, end_time, status, teacher_id, classes!inner(campus_id)',
+        'id, class_id, session_date, start_time, end_time, status, teacher_id, makeup_for_session_id, classes!inner(campus_id)',
       )
       .eq('org_id', orgId)
       .in('id', part),
@@ -4499,6 +4608,7 @@ app.openapi(batchUncancelRoute, async (c) => {
     end_time: string;
     status: 'scheduled' | 'completed' | 'cancelled';
     teacher_id: string | null;
+    makeup_for_session_id: string | null;
   }>;
   if (
     batchOutOfCampusScope(
@@ -4579,6 +4689,11 @@ app.openapi(batchUncancelRoute, async (c) => {
     end_time: string;
     teacher_id: string | null;
   }>;
+
+  const { holders, error: holdersError } = await loadMakeupHolders(supabase, orgId, targetSessions);
+  if (holdersError) {
+    return c.json({ error: holdersError.message, code: 'DB_ERROR' }, 500);
+  }
 
   const conflicts: BatchSessionConflictItem[] = [];
   const processableIds: string[] = [];
@@ -4697,6 +4812,20 @@ app.openapi(batchUncancelRoute, async (c) => {
       }
     }
 
+    const makeupTarget = target.makeup_for_session_id;
+    const holderId = makeupTarget && holders.get(makeupTarget);
+    if (holderId) {
+      conflicts.push({
+        sessionId: target.id,
+        sessionDate: target.session_date,
+        reason: 'makeup_target_already_covered',
+        detail: MAKEUP_COVERED_DETAIL,
+        conflictingSessionId: holderId,
+      });
+      continue;
+    }
+
+    if (makeupTarget) holders.set(makeupTarget, target.id);
     processableIds.push(target.id);
     plannedReopenSlots.push({
       sessionId: target.id,

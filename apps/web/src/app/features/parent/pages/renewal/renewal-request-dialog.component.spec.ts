@@ -11,7 +11,11 @@ import { RenewalRequestDialogComponent } from './renewal-request-dialog.componen
  * dialog 先真的開起來（正控），「沒關」的斷言才分得出有沒有修。
  */
 
-const item = (enrollmentId: string, nextClassName: string): ParentRenewalItem => ({
+const item = (
+  enrollmentId: string,
+  nextClassName: string,
+  over: Partial<ParentRenewalItem> = {},
+): ParentRenewalItem => ({
   enrollmentId,
   courseName: null,
   currentClassName: nextClassName,
@@ -21,9 +25,13 @@ const item = (enrollmentId: string, nextClassName: string): ParentRenewalItem =>
   teacherNames: [],
   estimatedAmount: null,
   estimateSource: null,
+  period: { name: '2027 上學期', startDate: '2027-02-01', endDate: '2027-07-31' },
+  billed: false,
+  pendingPayment: false,
+  ...over,
 });
 
-async function setup() {
+async function setup(items = [item('e1', '國二數學 A')]) {
   // 無條件換掉：環境自帶的 showModal 不一定設 open（#2473 CI）
   (HTMLDialogElement.prototype as any).showModal = function (this: HTMLDialogElement) {
     this.setAttribute('open', '');
@@ -34,11 +42,12 @@ async function setup() {
   };
   const pending = new Subject<unknown>();
   const createRequest = vi.fn(() => pending);
+  const add = vi.fn();
   TestBed.configureTestingModule({
     imports: [RenewalRequestDialogComponent],
     providers: [
       { provide: ParentRenewalService, useValue: { createRequest } },
-      { provide: MessageService, useValue: { add: vi.fn() } },
+      { provide: MessageService, useValue: { add } },
     ],
   });
   const fixture = TestBed.createComponent(RenewalRequestDialogComponent);
@@ -46,14 +55,14 @@ async function setup() {
   const closed = vi.fn();
   cmp.closed.subscribe(closed);
   // 只有一門課 → 預選；再填「想怎麼改」就能送
-  cmp.open({ id: 'kid-1', name: '林子晴' }, [item('e1', '國二數學 A')], '2027-02-01');
+  cmp.open({ id: 'kid-1', name: '林子晴' }, items);
   fixture.detectChanges();
   await fixture.whenStable(); // showModal 在 afterNextRender 裡
   cmp.detail.set('下期改週六');
   fixture.detectChanges();
   const el = fixture.nativeElement as HTMLElement;
   const dialog = el.querySelector('dialog')!;
-  return { fixture, cmp, el, dialog, pending, createRequest, closed };
+  return { fixture, cmp, el, dialog, pending, createRequest, closed, add };
 }
 
 describe('RenewalRequestDialogComponent（#1122）', () => {
@@ -87,5 +96,37 @@ describe('RenewalRequestDialogComponent（#1122）', () => {
     expect(save).toHaveBeenCalledTimes(1);
     submit.click();
     expect(createRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('升班寫「舊班 → 新班」；那一期已經開單的，送出後不說開單暫停（#3528）', async () => {
+    const up = { currentClassName: '國二英文', upgraded: true };
+    const { cmp, pending, add } = await setup([item('e1', '國三英文', up)]);
+    expect(cmp.courseOptions()).toEqual([{ value: 'e1', label: '國二英文 → 國三英文' }]);
+    cmp.save();
+    pending.next({});
+    expect(add.mock.calls[0][0]).toMatchObject({
+      summary: '已送出 國二英文 → 國三英文 的異動申請',
+      detail: '處理完之前，林子晴所有期繳的課都先不開新帳單。',
+    });
+
+    TestBed.resetTestingModule();
+    const done = await setup([item('e1', '國二數學 A', { billed: true })]);
+    done.cmp.save();
+    done.pending.next({});
+    expect(done.add.mock.calls[0][0]).toMatchObject({
+      summary: '已送出 國二數學 A 的異動申請',
+      detail: '請等補習班處理。',
+    });
+  });
+
+  it('可選的課不同期：選了才寫哪天起（#3528）', async () => {
+    const sprint = { name: '衝刺', startDate: '2027-01-15', endDate: '2027-02-28' };
+    const { cmp } = await setup([
+      item('e1', '國二數學 A'),
+      item('e2', '衝刺班', { period: sprint }),
+    ]);
+    expect(cmp.context()).toBe('林子晴');
+    cmp.enrollmentId.set('e2');
+    expect(cmp.context()).toBe('林子晴 · 下期 1/15 起');
   });
 });

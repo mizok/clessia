@@ -1,7 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 
-import type { BillingMode } from './enrollment-first-invoice';
-import { priceFirstItem } from './enrollment-first-invoice';
+import { priceFirstItem, type BillingMode, type NoBillingPeriod } from './enrollment-first-invoice';
 import { withTx } from './pg-tx';
 import type { ActivatedRow, ChangedRow } from './record-payment';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
@@ -56,7 +55,6 @@ export type BillingChangeError =
   /** 已退班或作廢 */
   | 'closed'
   | 'invalid-fee-template'
-  | 'no-billing-period'
   | 'session-count-required'
   /** 議價沒寫原因，或算出來是 0 元沒寫原因 */
   | 'note-required'
@@ -71,6 +69,8 @@ export type BillingChangeError =
 
 export type BillingChangeResult =
   | { readonly ok: false; readonly reason: BillingChangeError }
+  /** 沒有包含開始日（或開課日）的期：帶著是哪一天、哪個期制 */
+  | { readonly ok: false; readonly reason: NoBillingPeriod }
   | {
       readonly ok: true;
       readonly plan: BillingChangePlan;
@@ -81,7 +81,8 @@ export type BillingChangeResult =
       } | null;
     };
 
-const fail = (reason: BillingChangeError) => ({ ok: false, reason }) as const;
+const fail = <T extends BillingChangeError | NoBillingPeriod>(reason: T) =>
+  ({ ok: false, reason }) as const;
 
 const MODE_LABEL: Record<BillingMode, string> = {
   monthly: '月繳',
@@ -174,6 +175,7 @@ async function changeInTx(
   if (enrollment.status === 'pending_payment') {
     reissue = await planReissue(db, input, enrollment, note, sameTerms);
     if (typeof reissue === 'string') return fail(reissue);
+    if (reissue && 'status' in reissue) return fail(reissue);
     if (reissue) plan = { ...plan, reissue: reissue.summary };
   } else if (!sameBasis) {
     plan = { ...plan, ...(await planLater(db, input, enrollment)) };
@@ -211,7 +213,8 @@ async function changeInTx(
       [...ids, input.today],
     );
   }
-  if (!reissue || typeof reissue === 'string') return { ok: true, plan, reopened: null };
+  if (!reissue || typeof reissue === 'string' || 'status' in reissue)
+    return { ok: true, plan, reopened: null };
 
   const reopened = await reissueInvoice(
     db,
@@ -278,6 +281,7 @@ async function planReissue(
   }
   const priced = await priceFirstItem(db, {
     orgId: input.orgId,
+    studentId: enrollment.student_id,
     classId: enrollment.class_id,
     billingMode: input.billingMode,
     feeTemplateId: input.feeTemplateId,
@@ -287,6 +291,7 @@ async function planReissue(
     currentTemplateId: enrollment.fee_template_id,
     createdAt: new Date(enrollment.created_at).toISOString(),
   });
+  if (priced.status === 'no-billing-period') return priced;
   if (priced.status !== 'ok') return priced.status;
   if (priced.amount === 0 && !note) return 'note-required' as const;
   const newTotal = old.total - old.amount + priced.amount;
@@ -307,6 +312,7 @@ async function planReissue(
       periodMonth: priced.periodMonth,
       billingPeriodId: priced.billingPeriodId,
       note: itemNote,
+      billedSessions: priced.billedSessions,
       sessionCount,
     },
     summary: {

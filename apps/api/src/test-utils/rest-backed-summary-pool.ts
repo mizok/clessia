@@ -166,19 +166,31 @@ export function restBackedSummaryPool(client: SupabaseLike) {
       const schedules = staffId
         ? await settle(
             from('schedules')['select']!(
-              'class_id, effective_from, effective_to, classes!inner(org_id)',
+              'class_id, effective_from, effective_to, classes!inner(org_id, end_date)',
             )['eq']!('classes.org_id', orgId)['eq']!('teacher_id', staffId),
           )
         : [];
       const classIds = [...new Set(schedules.map((r) => r['class_id'] as string))];
-      const enrollments = classIds.length
-        ? await settle(
-            from('enrollments')['select']!('student_id, class_id')['eq']!('org_id', orgId)['in']!(
-              'class_id',
-              classIds,
-            )['in']!('status', ['active', 'pending_payment']),
-          )
-        : [];
+      const enrollments = (
+        classIds.length
+          ? await settle(
+              from('enrollments')['select']!(
+                'student_id, class_id, status, effective_to, classes(end_date), enrollment_end_snapshots(status)',
+              )['eq']!('org_id', orgId)['in']!('class_id', classIds)['in']!('status', [
+                'active',
+                'pending_payment',
+                'withdrawal',
+              ]),
+            )
+          : []
+      ).map((e) => ({
+        student_id: e['student_id'],
+        class_id: e['class_id'],
+        status: e['status'],
+        effective_to: e['effective_to'] ?? null,
+        class_end_date: (e['classes'] as Row | null)?.['end_date'] ?? null,
+        snapshot_status: (e['enrollment_end_snapshots'] as Row | null)?.['status'] ?? null,
+      }));
       return { rows: [{ result: { staffId, schedules, enrollments } }] };
     }
     if (sql === STUDENT_LIST_SQL) {

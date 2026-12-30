@@ -171,6 +171,9 @@ const AREAS = [
       'session-packs',
       'meals',
       'billing-runs',
+      'period-moves',
+      // #3472 停課沒補課：退錢、不退（頁面在「繳費」區）
+      'cancelled-unmade',
     ],
     specs: [],
   },
@@ -227,9 +230,17 @@ const AREAS = [
     // `students`。共用查詢一律由擁有它的區認領一次，不由每個消費者重複認領 ——
     // 否則「已掛載 API」會膨脹成「這頁碰過幾張表」，失去「這區接通了沒有」的意義。
     name: '繳費',
-    pages: ['admin/payments', 'admin/fee-templates', 'parent/payments'],
+    // admin/cancelled-unmade（#3472）：停課沒補課，月繳／期繳的學生退錢或不退 → @core/cancelled-unmade.service
+    pages: ['admin/payments', 'admin/fee-templates', 'parent/payments', 'admin/cancelled-unmade'],
     // leave-streaks（#1732）：連續請假可不收費的提醒，帳單頁與學生檔案帳單章讀它（設計稿在這區）
-    routes: ['fee-templates', 'billing-calendars', 'billing-periods', 'invoices', 'leave-streaks'],
+    routes: [
+      'fee-templates',
+      'billing-calendars',
+      'billing-periods',
+      'invoices',
+      'leave-streaks',
+      'cancelled-unmade',
+    ],
     specs: [
       'admin/finance/payments.md',
       'admin/finance/fee-templates.md',

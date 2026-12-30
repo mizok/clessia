@@ -510,7 +510,9 @@ const AttendanceDayRowSchema = z
      * `no_data` 同上，但那天整間分校沒有任何人刷卡（#3281，不算缺席）；
      * `unconfirmed` 日到班的試聽堂沒有紀錄（#3230；上完了寫「未確認」）
      */
-    derived: z.enum(['leave', 'no_checkin', 'no_data', 'unconfirmed']).nullable(),
+    derived: z
+      .enum(['leave', 'no_checkin', 'no_data', 'unconfirmed', 'suspended', 'unpaid'])
+      .nullable(),
     /** 孩子的試聽堂：標「試聽」、不計本月缺席（#3230） */
     trial: z.boolean(),
     note: z.string().nullable(),
@@ -534,7 +536,7 @@ const DaysResponseSchema = z
   .openapi('ParentAttendanceDaysResponse');
 
 const DAYS_SESSION_SELECT = `
-  id, org_id, event_id, session_date, start_time, end_time, status, class_id,
+  id, org_id, event_id, session_date, start_time, end_time, status, class_id, attendee_ids,
   teacher:staff!teacher_id(display_name, org_id),
   schedules!schedule_id(classrooms(name)),
   classes!inner(name, campus_id, campuses(name))
@@ -663,8 +665,10 @@ app.openapi(
     const built = buildAttendanceDays({
       dateFrom: qFrom,
       dateTo: qTo,
+      studentId: childId,
       enrollments: enrollments.rows.map((e) => ({
         classId: e['class_id'] as string,
+        status: e['status'] as string,
         ...toEnrollmentRange(e as unknown as EnrollmentRangeRow),
       })),
       sessions: sessionRows.map((s) => {
@@ -678,6 +682,7 @@ app.openapi(
           startTime: hhmm(s['start_time']),
           endTime: hhmm(s['end_time']),
           status: s['status'] as 'scheduled' | 'completed' | 'cancelled',
+          attendeeIds: s['attendee_ids'] as string[] | null,
           className: (klass?.['name'] as string | undefined) ?? null,
           campusId: (klass?.['campus_id'] as string | null | undefined) ?? null,
           campusName: (one(klass?.['campuses'])?.['name'] as string | undefined) ?? null,
@@ -715,6 +720,7 @@ app.openapi(
         reason: (l['reason'] as string | null) ?? null,
       })),
       modes,
+      now: { date: today, time: taipeiTime(new Date().toISOString()) },
     });
 
     let allRows: typeof built;

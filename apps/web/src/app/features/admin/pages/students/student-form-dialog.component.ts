@@ -1,10 +1,10 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
+import { SelectModule, type SelectPassThrough } from 'primeng/select';
 import { TextareaModule } from 'primeng/textarea';
 import { DatePickerModule } from 'primeng/datepicker';
 import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
@@ -12,6 +12,7 @@ import { MessageService } from 'primeng/api';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { TooltipModule } from 'primeng/tooltip';
+import { focusFirstError } from '@shared/utils/focus-first-error.util';
 import { SchoolsService, type School } from '@core/schools.service';
 import { ParentsService, type Parent } from '@core/parents.service';
 import {
@@ -51,6 +52,7 @@ export class StudentFormDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   protected readonly loading = signal(false);
   protected readonly student = signal<Student | null>(this.config.data?.student ?? null);
@@ -185,6 +187,7 @@ export class StudentFormDialogComponent {
         summary: '請檢查標示的欄位',
         detail: this.errors()[firstError],
       });
+      focusFirstError(this.host.nativeElement);
       return;
     }
 
@@ -283,6 +286,18 @@ export class StudentFormDialogComponent {
         },
       });
   }
+
+  /** p-select 的屬性要放在裡面那層 combobox，游標與讀屏才對得到；null＝拿掉 */
+  private errorPt(field: string, errorId: string) {
+    return computed<SelectPassThrough>(() => {
+      const bad = !!this.errors()[field];
+      return {
+        label: { 'aria-invalid': bad || null, 'aria-describedby': bad ? errorId : null },
+      } as SelectPassThrough;
+    });
+  }
+  protected readonly gradePt = this.errorPt('grade', 'student-form-dialog-3-error');
+  protected readonly schoolPt = this.errorPt('schoolId', 'student-form-dialog-4-error');
 
   protected updateForm<K extends keyof ReturnType<typeof this.formData>>(
     field: K,

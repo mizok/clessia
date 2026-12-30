@@ -2,16 +2,17 @@ import { provideRouter } from '@angular/router';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from '@core/auth.service';
-import { BillingPeriodsService } from '@core/billing-periods.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
-import { FeeTemplatesService } from '@core/fee-templates.service';
+import { FeeTemplatesService, type FeeTemplate } from '@core/fee-templates.service';
 import { ParentRequestsService, type ParentRequest } from '@core/parent-requests.service';
 import { SystemClockService } from '@core/system-clock.service';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { ApproveRequestDialogComponent } from './approve-request-dialog.component';
 
 const SRC_TEXT = '依設定：按堂數折算（算不出堂數時按天數）';
@@ -67,13 +68,12 @@ const TEMPLATES = [
   tpl('p1', 'period', 20000),
   tpl('s1', 'session_pack', 4000),
 ];
-const PERIOD = {
-  id: 'bp1',
-  calendarId: 'cal-term',
-  name: '上學期',
-  startDate: '2026-09-01',
-  endDate: '2027-01-31',
-};
+/** 要的那期還沒建：後端回 409 帶句子 */
+const NO_PERIOD = '這班 11/11 開課，「國中部學期制」還沒有包含 11/11 的收費期間。請先建立，再報名';
+const missingPeriod = (e: Awaited<ReturnType<typeof setup>>['enrollments']) =>
+  e.prorationPreview.mockReturnValue(
+    throwError(() => ({ error: { code: 'NO_BILLING_PERIOD', error: NO_PERIOD } })),
+  );
 const CALENDARS = [
   { id: 'cal-term', name: '國中部學期制', description: null, isActive: true },
   { id: 'cal-exam', name: '會考衝刺制', description: null, isActive: true },
@@ -82,7 +82,7 @@ const CALENDARS = [
 /** 預設有財務權限（能議價）；`permissions` 給 [] 是只有 manage_students 的櫃台（12-07） */
 async function setup(
   request: ParentRequest = req(),
-  periods: object[] = [PERIOD],
+  periodReady = true,
   history: { feeTemplateId: string | null }[] = [],
   templates: object[] = TEMPLATES,
   permissions: readonly string[] = ['manage_finance'],
@@ -109,17 +109,17 @@ async function setup(
         fullAmount: 3000,
         amount: 2000,
         note: '當月 30 天，實際 20 天',
-        periodStart: '',
-        periodEnd: '',
+        periodLabel: '11 月',
+        opensOn: null,
       }),
     ),
   };
+  if (!periodReady) missingPeriod(enrollments);
   await TestBed.configureTestingModule({
     imports: [ApproveRequestDialogComponent],
     providers: [
       { provide: ParentRequestsService, useValue: parents },
       { provide: FeeTemplatesService, useValue: fees },
-      { provide: BillingPeriodsService, useValue: { list: () => of({ data: periods }) } },
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       { provide: EnrollmentsService, useValue: enrollments },
       { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-21') } },
@@ -165,7 +165,7 @@ async function setup(
 describe('ApproveRequestDialogComponent（#1726）', () => {
   // 12-07：核准只要 manage_students；議價、免費、改首期金額要 manage_finance
   it('沒有財務權限：沒有議定金額欄、首期金額唯讀，寫「照價目表開單」', async () => {
-    const { el } = await setup(req(), [PERIOD], [], TEMPLATES, []);
+    const { el } = await setup(req(), true, [], TEMPLATES, []);
     expect(el.querySelector('#approve-agreed')).toBeNull();
     expect(el.querySelector('[data-testid="price-locked"]')?.textContent?.trim()).toBe(
       '照價目表開單；議價、免費要財務權限',
@@ -225,18 +225,20 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(c.canSubmit()).toBe(true);
   });
 
-  it('月繳：用生效起的月份打試算，顯示試算與算式', async () => {
+  it('月繳：試算照這班、這天問後端；顯示金額、哪個月與算式', async () => {
     const { c, el, enrollments, render } = await setup(req({ defaultFeeTemplateId: 'm1' }));
     await render();
     expect(enrollments.prorationPreview).toHaveBeenLastCalledWith({
-      periodMonth: '2026-11',
+      billingMode: 'monthly',
       effectiveFrom: '2026-11-11',
       feeTemplateId: 'm1',
       classId: 'cls-1',
     });
     expect(c.finalAmount()).toBe(2000);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 2000 元');
-    expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('實際 20 天');
+    expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain(
+      '11 月，當月 30 天，實際 20 天',
+    );
   });
 
   // #2991 第 10 列（計畫席 12-11 併入）：繳費期限留白時寫「依設定：開立日起 N 天」
@@ -269,7 +271,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     await render();
     expect(el.querySelector('[data-testid="proration-source"]')).not.toBeNull(); // 前提：有折算時有
     enrollments.prorationPreview.mockReturnValue(
-      of({ fullAmount: 3000, amount: 3000, note: null, periodStart: '', periodEnd: '' }),
+      of({ fullAmount: 3000, amount: 3000, note: null, periodLabel: '11 月', opensOn: null }),
     );
     // 換生效起讓它重算（參數不變不重抓）
     (c as unknown as { effectiveFrom: { set(v: string): void } }).effectiveFrom.set('2026-11-01');
@@ -298,34 +300,48 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     );
   });
 
-  it('期繳：用涵蓋生效起的期打試算；沒有涵蓋的期 → 寫請先建立、送出無效', async () => {
+  it('期繳：寫出算在哪一期、哪天開課；要的那期還沒建 → 照後端寫要建哪一期、送出無效', async () => {
     const a = await setup(req({ billingMode: 'period' }));
+    a.enrollments.prorationPreview.mockReturnValue(
+      of({
+        fullAmount: 6000,
+        amount: 6000,
+        note: null,
+        periodLabel: '10–12 月',
+        opensOn: '2026-12-05',
+      }),
+    );
+    (a.c as unknown as { effectiveFrom: { set(v: string): void } }).effectiveFrom.set('2026-11-12');
     await a.render();
+    expect(
+      a.el.querySelector('[data-testid="suggested"]')!.textContent!.replace(/\s+/g, ' ').trim(),
+    ).toBe('試算 6000 元 · 10–12 月，12/5 開課');
     expect(a.enrollments.prorationPreview).toHaveBeenLastCalledWith({
-      billingPeriodId: 'bp1',
-      effectiveFrom: '2026-11-11',
+      billingMode: 'period',
+      effectiveFrom: '2026-11-12',
       feeTemplateId: 'p1',
       classId: 'cls-1',
     });
 
     TestBed.resetTestingModule();
-    const b = await setup(req({ billingMode: 'period' }), []);
+    const b = await setup(req({ billingMode: 'period' }), false);
     await b.render();
-    expect(b.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(
-      '這個方案的期制裡沒有涵蓋這天的期',
-    );
+    expect(b.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(NO_PERIOD);
     // 易用性第 2 線②：有財務權限才給「開收費期間」連結（沒權限那頁進不去）
     expect(b.el.querySelector('[data-testid="periods-tab-link"]')?.getAttribute('href')).toBe(
       '/admin/fee-templates?tab=periods',
     );
     TestBed.resetTestingModule();
-    const noFinance = await setup(req({ billingMode: 'period' }), [], [], TEMPLATES, []);
+    const noFinance = await setup(req({ billingMode: 'period' }), false, [], TEMPLATES, []);
     await noFinance.render();
     expect(noFinance.el.querySelector('[data-testid="no-period"]')).not.toBeNull();
     expect(noFinance.el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
-    expect(b.el.querySelector('[data-testid="submit"]')!.getAttribute('aria-disabled')).toBe(
-      'true',
-    );
+    // 手機的「下一步」也要灰掉
+    for (const id of ['next', 'submit']) {
+      expect(b.el.querySelector(`[data-testid="${id}"]`)!.getAttribute('aria-disabled')).toBe(
+        'true',
+      );
+    }
     b.click('submit');
     expect(b.parents.approve).not.toHaveBeenCalled();
   });
@@ -454,7 +470,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(closed).toHaveBeenCalledWith({ invoiceNo: 'INV-1' });
   });
 
-  it('議定金額：試算帶 agreedAmount（不帶 feeTemplateId），首期＝議定價的比例；沒改首期就不送 amount', async () => {
+  it('議定金額：試算帶 agreedAmount，首期＝議定價的比例；沒改首期就不送 amount', async () => {
     const { c, el, parents, enrollments, render, click } = await setup(
       req({ defaultFeeTemplateId: 'm1' }),
     );
@@ -463,16 +479,17 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
         fullAmount: p.agreedAmount ?? 3000,
         amount: p.agreedAmount !== undefined ? Math.round((p.agreedAmount * 2) / 3) : 2000,
         note: null,
-        periodStart: '',
-        periodEnd: '',
+        periodLabel: '11 月',
+        opensOn: null,
       }),
     );
     c.agreedAmount.set(2700);
     c.adjustmentNote.set('手足');
     await render();
     expect(enrollments.prorationPreview).toHaveBeenLastCalledWith({
-      periodMonth: '2026-11',
+      billingMode: 'monthly',
       effectiveFrom: '2026-11-11',
+      feeTemplateId: 'm1',
       agreedAmount: 2700,
       classId: 'cls-1',
     });
@@ -508,27 +525,40 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(c.templateId()).toBe('s1');
   });
 
-  it('期制：別的期制的期涵蓋生效起不算，只用方案期制裡的那期；方案期制沒有就寫請先建立', async () => {
-    const exam = { ...PERIOD, id: 'bp-exam', calendarId: 'cal-exam', name: '衝刺' };
-    const { enrollments, render, el } = await setup(req({ billingMode: 'period' }), [exam, PERIOD]);
+  // #3533：直接用 p-select 掛在原生 dialog 上，手機的選單會開到畫面外、點不到
+  it('價目表走共用欄位，選單掛在外面給的 dialog 上；選了就回寫', async () => {
+    const { fixture, c, render } = await setup();
+    const dialog = document.createElement('dialog');
+    fixture.componentRef.setInput('appendTo', dialog);
+    c.setMode('monthly');
     await render();
-    expect(enrollments.prorationPreview).toHaveBeenLastCalledWith(
-      expect.objectContaining({ billingPeriodId: 'bp1' }),
-    );
-    expect(el.querySelector('[data-testid="no-period"]')).toBeNull();
+    const field = fixture.debugElement.query(By.directive(SelectFieldComponent))
+      .componentInstance as SelectFieldComponent<string>;
 
-    TestBed.resetTestingModule();
-    const only = await setup(req({ billingMode: 'period' }), [exam]);
-    await only.render();
-    expect(only.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(
-      '這個方案的期制裡沒有涵蓋這天的期',
+    expect(field.label()).toBe('價目表');
+    expect(field.appendTo()).toBe(dialog);
+    const last = field.options().at(-1)!.value;
+    field.value.set(last);
+    expect(c.templateId()).toBe(last);
+  });
+
+  it('選的計費模式沒有啟用中的價目表：欄位下寫出來；有就不寫', async () => {
+    const { c, el, render } = await setup();
+    c.setMode('monthly');
+    await render();
+    expect(el.querySelector('[data-testid="no-templates"]')).toBeNull();
+
+    c.templates.set(c.templates().filter((t: FeeTemplate) => t.billingMode !== 'monthly'));
+    await render();
+    expect(el.querySelector('[data-testid="no-templates"]')?.textContent?.trim()).toBe(
+      '沒有啟用中的月繳價目表',
     );
   });
 
-  it('期繳還沒選方案：不報「沒有涵蓋的期」（期要看方案的期制才知道）', async () => {
+  it('期繳還沒選方案：不試算、不報期還沒建（期要看方案的期制才知道）', async () => {
     const { c, el, render } = await setup(
       req({ billingMode: 'period' }),
-      [],
+      false,
       [],
       [...TEMPLATES, tpl('p2', 'period', 15000, 'cal-exam')],
     );
@@ -540,7 +570,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
   it('期繳方案依期制排、標籤帶期制名（依期制名排，同期制內依金額）', async () => {
     const { c } = await setup(
       req({ billingMode: 'period' }),
-      [PERIOD],
+      true,
       [],
       [...TEMPLATES, tpl('p2', 'period', 15000, 'cal-exam')],
     );
@@ -551,20 +581,19 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
   });
 
   it('學生有既有報名：預選上次的方案與它的模式（家長沒選模式時）；上次的方案停用了就不預選', async () => {
-    const { c } = await setup(
-      req({ billingMode: null }),
-      [PERIOD],
-      [{ feeTemplateId: null }, { feeTemplateId: 'p1' }],
-    );
+    const { c } = await setup(req({ billingMode: null }), true, [
+      { feeTemplateId: null },
+      { feeTemplateId: 'p1' },
+    ]);
     expect([c.mode(), c.templateId()]).toEqual(['period', 'p1']);
 
     TestBed.resetTestingModule();
-    const gone = await setup(req({ billingMode: null }), [PERIOD], [{ feeTemplateId: 'retired' }]);
+    const gone = await setup(req({ billingMode: null }), true, [{ feeTemplateId: 'retired' }]);
     expect(gone.c.templateId()).toBeNull();
   });
 
   it('家長選了月繳、上次是月繳 m2：預選 m2（兩張月繳也不用自己挑）', async () => {
-    const { c } = await setup(req(), [PERIOD], [{ feeTemplateId: 'm2' }]);
+    const { c } = await setup(req(), true, [{ feeTemplateId: 'm2' }]);
     expect([c.mode(), c.templateId()]).toEqual(['monthly', 'm2']);
   });
 
@@ -677,12 +706,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     [409, 'CLASS_FULL', undefined, '這班已額滿'],
     [409, 'NOT_APPROVABLE', undefined, '這筆申請已經不是待審核（可能已被處理），請重新整理'],
     [409, 'ALREADY_ENROLLED', undefined, '孩子已經在這班了'],
-    [
-      409,
-      'NO_BILLING_PERIOD',
-      undefined,
-      '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
-    ],
+    [409, 'NO_BILLING_PERIOD', NO_PERIOD, NO_PERIOD],
     [
       400,
       'AMOUNT_NOTE_REQUIRED',
@@ -699,7 +723,12 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     );
     await render();
     parents.approve.mockReturnValueOnce(
-      throwError(() => ({ status, error: code ? { code, details } : null })),
+      throwError(() => ({
+        status,
+        error: code
+          ? { code, ...(typeof details === 'string' ? { error: details } : { details }) }
+          : null,
+      })),
     );
     click('submit');
     await render();

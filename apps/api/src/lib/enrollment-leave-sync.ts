@@ -2,9 +2,18 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isCancelledSession, toSessionRows, type CancellableSession } from './cancelled-session';
 import { splitReplacedRecords } from './leave-attendance';
+import { LEAVE_WINDOW_COLUMNS, leaveCoversSession, toLeaveWindow } from './leave-covers-session';
+import {
+  ENROLLED_STATUSES,
+  ENROLLED_STATUS_OR,
+  ENROLLMENT_RANGE_COLUMNS,
+  isOnSessionRoster,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 /**
- * 報名轉成在籍時，把既有的整天假回補成 `on_leave`（從 `routes/enrollments.ts` 搬來，#1778）。
+ * 報名轉成在籍時，把既有的假回補成 `on_leave`（從 `routes/enrollments.ts` 搬來，#1778）。
  * 轉在籍有兩條路 —— 報名建立／編輯／手動改狀態（`routes/enrollments.ts`）與第一筆收款
  * （`routes/invoices.ts`，`lib/record-payment.ts`）—— 兩條的副作用要一樣，所以放 lib 共用。
  */
@@ -12,15 +21,24 @@ import { splitReplacedRecords } from './leave-attendance';
 interface EnrollmentLeaveRequestRow {
   start_date: string;
   end_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
   /** 綁定堂次（#1114）。有綁定的假不回補 —— 它綁的是具體那幾堂，新報名班的堂不在意圖內 */
   leave_request_sessions?: ReadonlyArray<{ session_id: string }> | null;
+}
+
+interface LeaveSyncSession extends CancellableSession {
+  /** 補課名單（#3471） */
+  readonly attendee_ids?: readonly string[] | null;
 }
 
 interface EnrollmentEventRow {
   id: string;
   event_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
   /** 停課的課堂不回補 `on_leave`（#568）—— 規則與退化方向見 `lib/cancelled-session.ts` */
-  sessions?: CancellableSession | CancellableSession[] | null;
+  sessions?: LeaveSyncSession | LeaveSyncSession[] | null;
 }
 
 /**
@@ -30,6 +48,8 @@ interface EnrollmentEventRow {
  * 觸發路徑跟 `routes/leaves.ts` 不同（那邊是建立請假，這邊是建立報名），
  * 但寫出來的是同一種語意矛盾的紀錄。規則與「沒帶 status 就照舊寫」的理由
  * 都在 `lib/cancelled-session.ts`。
+ *
+ * **單日假有寫時段的，只補時段蓋到的堂**（#3537）：判斷跟建立請假、點名名單共用 `leaveCoversSession`。
  */
 export function buildEnrollmentLeaveAttendanceUpserts(input: {
   orgId: string;
@@ -38,15 +58,21 @@ export function buildEnrollmentLeaveAttendanceUpserts(input: {
   events: ReadonlyArray<EnrollmentEventRow>;
   leaves: ReadonlyArray<EnrollmentLeaveRequestRow>;
 }) {
+  // 綁定堂次的假綁的是具體那幾堂，不回補
+  const windows = input.leaves
+    .map((leaveRow) => toLeaveWindow({ ...leaveRow }))
+    .filter((leave) => leave.boundSessions.length === 0);
   return input.events
     .filter(
       (eventRow) =>
         !toSessionRows(eventRow.sessions).some(isCancelledSession) &&
-        input.leaves.some(
-          (leaveRow) =>
-            (leaveRow.leave_request_sessions ?? []).length === 0 &&
-            leaveRow.start_date <= eventRow.event_date &&
-            leaveRow.end_date >= eventRow.event_date,
+        windows.some((leave) =>
+          leaveCoversSession(leave, {
+            sessionId: null,
+            date: eventRow.event_date,
+            startTime: eventRow.start_time ?? null,
+            endTime: eventRow.end_time ?? null,
+          }),
         ),
     )
     .map((eventRow) => ({
@@ -72,7 +98,7 @@ export async function syncLeaveAttendanceForEnrollment(params: {
 
   let leaveQuery = supabase
     .from('leave_requests')
-    .select('start_date, end_date, leave_request_sessions(session_id)')
+    .select(LEAVE_WINDOW_COLUMNS)
     .eq('org_id', orgId)
     .eq('student_id', studentId)
     .gte('end_date', effectiveFrom);
@@ -110,11 +136,25 @@ export async function syncLeaveAttendanceForEnrollment(params: {
     return;
   }
 
+  // 停權期間、繳費前的堂不補（R47，#3402）：剛恢復、剛繳費時起訖已經寫好，那幾堂不算請假
+  const { data: enrollments, error: enrollmentError } = await supabase
+    .from('enrollments')
+    .select(ENROLLMENT_RANGE_COLUMNS)
+    .eq('org_id', orgId)
+    .eq('student_id', studentId)
+    .eq('class_id', classId)
+    .in('status', ENROLLED_STATUSES)
+    .or(ENROLLED_STATUS_OR);
+  if (enrollmentError || !enrollments) {
+    return;
+  }
+  const ranges = (enrollments as unknown as EnrollmentRangeRow[]).map(toEnrollmentRange);
+
   const { data: events, error: eventError } = await supabase
     .from('events')
     // `status` 是給 `isCancelledSession` 排除停課用的 —— 少撈它不會報錯，
     // 只會讓那道過濾靜靜地什麼都不做。理由見 `lib/cancelled-session.ts`。
-    .select('id, event_date, sessions!inner(class_id, status)')
+    .select('id, event_date, start_time, end_time, sessions!inner(class_id, status, attendee_ids)')
     .eq('org_id', orgId)
     .eq('event_type', 'session')
     .eq('sessions.class_id', classId)
@@ -130,7 +170,19 @@ export async function syncLeaveAttendanceForEnrollment(params: {
     studentId,
     recordedBy,
     // `sessions` 要一起傳下去 —— 這裡是最容易把 status 弄丟的地方
-    events: events as EnrollmentEventRow[],
+    events: (events as EnrollmentEventRow[]).filter((ev) =>
+      ranges.some((range) =>
+        // 補課沒排他的不寫（#3471）
+        toSessionRows(ev.sessions).some((s) =>
+          isOnSessionRoster(range, studentId, {
+            date: ev.event_date,
+            startTime: ev.start_time ?? null,
+            endTime: ev.end_time ?? null,
+            attendeeIds: s.attendee_ids,
+          }),
+        ),
+      ),
+    ),
     leaves: overlappingLeaves,
   });
 

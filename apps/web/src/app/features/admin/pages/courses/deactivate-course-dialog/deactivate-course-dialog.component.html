@@ -1,34 +1,16 @@
-<!-- 跟停用班級同款（#3060）：一個「停用方式」radio＋單一送出 -->
-<app-dialog-frame [title]="'停用「' + course.name + '」'" (closed)="cancel()">
-  <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
-    @if (openCount > 0) {
-      這門課還有
-      {{
-        openCount
-      }}
-      個班開班中。停用課程不會停掉這些班：它們照常上課、照常算需介入，只是這門課不能再開新班。
-    } @else {
-      停用後課程資料都留著，只是不能再開新班。
-    }
-  </p>
-  <!-- 稿的 A2.form 把欄位包在 form 裡；送出鈕在殼的底部列，用 form 屬性指回（dialog-frame.md） -->
+<!-- #3463：底下的班怎麼辦二選一；班的內容跟停用班級的視窗共用 -->
+<app-dialog-frame [title]="title()" (closed)="cancel()">
   <form
     id="deactivate-course-form"
-    class="grid gap-x-3 gap-y-4"
+    class="flex flex-col gap-5"
     (submit)="$event.preventDefault(); submit()"
   >
-    <!-- A6 .acset__f：一個欄位（標籤＋選項＋說明） -->
-    <div class="min-w-0">
-      <!-- 稿是 label（A2.form 的 radio 欄位）；radiogroup 沒有單一控制項可以 for，靠 aria-labelledby 指回來（同分校表單） -->
-      <span class="mb-1 block text-md font-semibold text-zinc-700" id="deactivate-course-mode-label"
-        >停用方式</span
-      >
-      <!-- A6 .fdlg__seg／.fdlg__opt：radio 包成框，選中的框加深 -->
-      <div
-        class="flex flex-wrap gap-2"
-        role="radiogroup"
-        aria-labelledby="deactivate-course-mode-label"
-      >
+    <p class="m-0 text-base text-zinc-700" data-part="dialog-lead" id="deactivate-course-lead">
+      {{ lead() }}
+    </p>
+
+    @if (openClasses().length > 0) {
+      <div class="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="deactivate-course-lead">
         @for (opt of modes; track opt.value) {
           <label
             class="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 font-semibold text-zinc-900 has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset max-wide:h-11"
@@ -39,23 +21,107 @@
               class="m-0 accent-zinc-900"
               [value]="opt.value"
               [checked]="mode() === opt.value"
-              [disabled]="loading()"
-              (change)="mode.set(opt.value)"
+              [disabled]="saving()"
+              (change)="choose(opt.value)"
             />{{ opt.label }}
           </label>
         }
       </div>
-      <p class="m-0 mt-1 text-sm text-zinc-600" data-testid="deactivate-hint">
-        僅停用課程：底下的班與已排的課照常。停用並停課未來課堂：這門課所有班未來、還沒開始的課都改成停課，已上過的課保留。
-      </p>
-    </div>
+
+      @if (mode() === 'end_classes') {
+        @if (endData; as preview) {
+          <p class="m-0 text-base text-zinc-700" data-testid="deactivate-end-lead">
+            {{ endLead() }}
+          </p>
+          <app-class-end-many [data]="preview" [(picked)]="endPicked" />
+        } @else {
+          <p class="m-0 text-sm text-error-700" role="alert" data-testid="deactivate-end-error">
+            {{ endError }}
+          </p>
+        }
+      } @else {
+        <section class="flex flex-col gap-2" data-testid="deactivate-keep">
+          <p class="m-0 text-base text-zinc-700">
+            不能再開新班，家長也不能自己報名。現有的班照常上課、排課，到各自的結束日為止；還沒有結束日的班要先填。
+          </p>
+          <ul class="m-0 flex list-none flex-col gap-2 p-0">
+            @for (c of openClasses(); track c.classId) {
+              <li
+                class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3"
+                data-testid="deactivate-keep-class"
+              >
+                @if (c.endDate) {
+                  <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span class="text-base font-semibold text-zinc-900">{{ c.className }}</span>
+                    <span class="text-sm text-zinc-600 tabular-nums"
+                      >上到 {{ day(c.endDate, true) }}</span
+                    >
+                  </div>
+                } @else {
+                  <label
+                    class="text-base font-semibold text-zinc-900"
+                    [attr.for]="'deactivate-end-' + c.classId"
+                    >{{ c.className }}</label
+                  >
+                  <div class="flex flex-wrap items-center gap-2 text-sm text-zinc-700">
+                    <span>還沒有結束日，上到</span>
+                    <input
+                      type="date"
+                      class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] wide:h-10 wide:w-48"
+                      [id]="'deactivate-end-' + c.classId"
+                      [min]="today"
+                      required
+                      [disabled]="saving()"
+                      [value]="dates().get(c.classId) ?? ''"
+                      (change)="setDate(c.classId, $any($event.target).value)"
+                    />
+                  </div>
+                  @if (impacts().get(c.classId); as impact) {
+                    <span class="text-sm text-zinc-900" data-testid="deactivate-impact">
+                      {{ impactText(impact) }}
+                    </span>
+                    <app-class-end-lines [cls]="impact" [keep]="true" />
+                  }
+                }
+              </li>
+            }
+          </ul>
+          @if (missing() > 0) {
+            <p class="m-0 text-sm text-warning-800" data-testid="deactivate-missing">
+              還有 {{ missing() }} 個班沒填結束日
+            </p>
+          }
+        </section>
+        @if (keepData(); as preview) {
+          @if (missing() === 0 && preview.classes.length > 0) {
+            <app-class-end-totals [data]="preview" [keep]="true" [(picked)]="keepPicked" />
+          }
+        } @else if (keepError(); as e) {
+          <p class="m-0 text-sm text-error-700" role="alert" data-testid="deactivate-keep-error">
+            {{ e }}
+            <button
+              type="button"
+              class="min-h-11 cursor-pointer border-0 bg-transparent p-0 font-semibold text-zinc-900 underline [font-family:inherit]"
+              (click)="recompute()"
+            >
+              再試一次
+            </button>
+          </p>
+        } @else {
+          <p class="m-0 text-sm text-zinc-600" role="status">正在算會動到哪些課與報名…</p>
+        }
+      }
+    }
+    @if (error(); as e) {
+      <p class="m-0 text-sm text-error-700" role="alert" data-testid="deactivate-error">{{ e }}</p>
+    }
   </form>
 
   <ng-container dialogFoot>
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-      [disabled]="loading()"
+      [disabled]="saving()"
       (click)="cancel()"
     >
       取消
@@ -65,9 +131,9 @@
       form="deactivate-course-form"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-accent-vivid bg-accent-vivid text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2"
       data-testid="deactivate-submit"
-      [disabled]="loading()"
+      [disabled]="blocked()"
     >
-      {{ loading() ? '停用中…' : '停用課程' }}
+      {{ submitLabel() }}
     </button>
   </ng-container>
 </app-dialog-frame>

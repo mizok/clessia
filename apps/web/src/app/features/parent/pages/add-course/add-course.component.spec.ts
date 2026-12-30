@@ -66,6 +66,7 @@ const req = (over: Partial<ParentEnrollmentRequest> = {}): ParentEnrollmentReque
   invoice: null,
   paymentInfo: null,
   createdAt: '2026-10-18T02:00:00Z',
+  linkedEnrollment: false,
   ...over,
 });
 

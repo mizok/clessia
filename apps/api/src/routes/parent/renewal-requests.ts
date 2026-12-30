@@ -1,13 +1,16 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
+import { renewalRows } from '../../lib/renewal-items';
+import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 
 /**
  * 家長端續課異動申請（#1122，gate 見 issue 留言）。
  *
- * - 對「下期續課預覽」的某一門課送（只收這個孩子**在讀的期繳**報名 —— 預覽只列期繳，#1121）
+ * - 對「下期續課預覽」的某一門課送（跟預覽同一支判斷 `lib/renewal-items.ts`：
+ *   沒列出來的、還沒繳費的都不收，#3528）
  * - 一生同時一筆 pending（DB 部分唯一索引；pending＝這個孩子暫停自動開單，Q1 (a)）
  * - 送出後通知該班分校、有 `manage_students` 的管理員（Q6 (a)），背景跑、失敗不擋
  * - 家長可以撤回還在處理中的（Q2 (b)）—— 撤回＝暫停解除
@@ -19,6 +22,8 @@ export const RenewalRequestSchema = z
   .object({
     id: DbUuidSchema,
     enrollmentId: DbUuidSchema,
+    /** 申請那筆報名的班名；那門課不在預覽清單裡時，處理中那塊也要寫得出來 */
+    className: z.string(),
     kind: z.enum(KINDS),
     detail: z.string(),
     note: z.string().nullable(),
@@ -41,10 +46,13 @@ const ErrorSchema = z
   .object({ error: z.string(), code: z.string() })
   .openapi('ParentRenewalRequestError');
 
-export const SELECT = 'id, enrollment_id, kind, detail, note, status, created_at';
+export const SELECT =
+  'id, enrollment_id, kind, detail, note, status, created_at, enrollments(classes(name))';
 export const toRenewalRequest = (row: Record<string, unknown>) => ({
   id: row['id'] as string,
   enrollmentId: row['enrollment_id'] as string,
+  className:
+    (row['enrollments'] as { classes: { name: string } | null } | null)?.classes?.name ?? '',
   kind: row['kind'] as (typeof KINDS)[number],
   detail: row['detail'] as string,
   note: (row['note'] as string | null) ?? null,
@@ -75,7 +83,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       404: {
-        description: '不是這個孩子在讀的期繳報名',
+        description: '這門課不在續課清單裡，或還沒繳費',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
@@ -93,25 +101,22 @@ app.openapi(
     }
     const childDb = c.get('childDb');
 
-    const [enrollment, open] = await Promise.all([
-      childDb
-        .from('enrollments', 'student_id')
-        .select('id')
-        .eq('id', body.enrollmentId)
-        .eq('student_id', body.childId)
-        .eq('status', 'active')
-        .eq('billing_mode', 'period')
-        .limit(1),
+    const [renewal, open] = await Promise.all([
+      renewalRows(childDb, {
+        orgId: c.get('orgId'),
+        childId: body.childId,
+        today: getCurrentTaipeiDateString(),
+      }),
       childDb
         .from('renewal_requests', 'student_id')
         .select('id', { count: 'exact', head: true })
         .eq('student_id', body.childId)
         .eq('status', 'pending'),
     ]);
-    if (enrollment.error || open.error) {
+    if (renewal.error || open.error) {
       return c.json({ error: '讀取續課資料失敗', code: 'SERVER_ERROR' }, 500);
     }
-    if (((enrollment.data ?? []) as unknown[]).length === 0) {
+    if (!renewal.rows.some((r) => r.enrollment['id'] === body.enrollmentId && !r.pendingPayment)) {
       return c.json({ error: '找不到這門續課', code: 'ENROLLMENT_NOT_FOUND' }, 404);
     }
     if ((open.count ?? 0) > 0) return c.json(duplicate, 409);

@@ -1,5 +1,5 @@
 import { Component, ElementRef, afterNextRender, computed, inject } from '@angular/core';
-import { DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 import { enterOverlay } from '@shared/utils/overlay-enter.util';
@@ -38,17 +38,18 @@ const ROLE_OPTIONS: RoleOption[] = [
 export class RolePickerComponent {
   private readonly auth = inject(AuthService);
   private readonly ref = inject(DynamicDialogRef);
+  /** 剛才選的沒有進去，這個彈窗是重開的（#3562） */
+  protected readonly failed =
+    inject<DynamicDialogConfig<{ failed?: boolean }>>(DynamicDialogConfig, { optional: true })?.data
+      ?.failed ?? false;
 
-  protected readonly displayName = computed(
-    () => this.auth.profile()?.display_name || this.auth.user()?.email || '',
-  );
   readonly roleOptions = computed(() =>
     ROLE_OPTIONS.filter((opt) => this.auth.roles().includes(opt.role)),
   );
   protected readonly activeRole = this.auth.activeRole;
 
   constructor() {
-    // 彈窗的可及名稱＝「{名}，你好」。PrimeNG 只在有 header 時自己掛 aria-labelledby，
+    // 彈窗的可及名稱＝標題「選擇身分」。PrimeNG 只在有 header 時自己掛 aria-labelledby，
     // 這個彈窗刻意沒有 header（showHeader: false），所以由內容補上（#1636）
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     afterNextRender(() => {

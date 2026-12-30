@@ -17,6 +17,8 @@
       (lastDayChange)="changeDay($event)"
       [finishToday]="finishToday() ?? current.finishToday"
       (finishTodayChange)="changeFinish($event)"
+      [noClass]="noClass()"
+      (noClassChange)="changeNoClass($event)"
       [(reason)]="reason"
     />
   } @else {
@@ -31,13 +33,13 @@
   <ng-container dialogFoot>
     <!-- 分兩層：form() 剛建好時還沒有 plan，內層要等它的輸入設好才讀 -->
     @if (form(); as f) {
-      @if (f.totalText(); as total) {
+      @if (footText(f); as text) {
         <p
           class="form-dialog__why m-0 mr-auto text-base font-semibold text-zinc-900"
           data-testid="withdraw-total"
           aria-live="polite"
         >
-          {{ asking() ? '重新計算中…' : total }}
+          {{ text }}
         </p>
       }
     }

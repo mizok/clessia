@@ -69,6 +69,9 @@ export function rowStatus(row: ParentAttendanceDayRow, now: Date): RowStatus {
   if (row.status === 'present') return { label: ATTENDANCE_STATUS_LABELS.present, tone: 'strong' };
   if (row.status === 'on_leave') return { label: ATTENDANCE_STATUS_LABELS.on_leave, tone: 'muted' };
   if (row.derived === 'leave') return { label: '請假', tone: 'muted' };
+  // 停權期間、繳費前（擁有者 R47，#3402）：不算缺席、不扣堂
+  if (row.derived === 'suspended') return { label: '停權', tone: 'muted' };
+  if (row.derived === 'unpaid') return { label: '繳費前', tone: 'muted' };
   const window = { date: row.eventDate, startTime: row.startTime, endTime: row.endTime };
   if (!hasSessionStarted(window, now)) return { label: '還沒上', tone: 'muted' };
   if (!hasSessionEnded(window, now)) return { label: '上課中', tone: 'muted' };
@@ -143,7 +146,11 @@ export function arrivalLine(
   if (daily.some((r) => r.status === 'present' && r.sessionStatus !== 'cancelled'))
     return { text: '有到', missing: false };
   const allOff = records.every(
-    (r) => r.status === 'on_leave' || r.derived === 'leave' || r.sessionStatus === 'cancelled',
+    (r) =>
+      r.status === 'on_leave' ||
+      r.derived === 'leave' ||
+      r.derived === 'suspended' ||
+      r.sessionStatus === 'cancelled',
   );
   if (allOff) return { text: '這天不用到', missing: true };
   return { text: isToday ? '還沒到班' : '沒有到班紀錄', missing: true };

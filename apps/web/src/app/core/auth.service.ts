@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, Injector, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, type NavigationExtras } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '@env/environment';
 import { authClient } from './auth-client';
@@ -436,10 +436,16 @@ export class AuthService {
 
   /** 回 router 的結果：`true` 才是真的到了那個 shell（被 guard 擋下或導航取消是 `false`） */
   /** `returnUrl` 落在這個角色的範圍才去那頁（#2735 H），不然進 shell 首頁 */
-  navigateToRoleShell(role: UserRole, returnUrl?: string | null): Promise<boolean> {
+  navigateToRoleShell(
+    role: UserRole,
+    returnUrl?: string | null,
+    extras: Pick<NavigationExtras, 'info'> = {},
+  ): Promise<boolean> {
     this.setActiveRole(role);
     const back = returnUrlForRole(returnUrl, role);
-    return back ? this.router.navigateByUrl(back) : this.router.navigate([ROLE_HOME[role]]);
+    return back
+      ? this.router.navigateByUrl(back, extras)
+      : this.router.navigate([ROLE_HOME[role]], extras);
   }
 
   /**

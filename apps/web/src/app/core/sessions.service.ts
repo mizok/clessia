@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
+import type { BusyEntry, TeacherFacts } from '@clessia/schedule-rules';
 import { environment } from '@env/environment';
 
 export interface Session {
@@ -21,6 +22,8 @@ export interface Session {
   hasChanges: boolean;
   /** 最新一筆異動摘要（#1194）；`null` = 沒有異動。`hasChanges` 等於它不是 null */
   latestChange?: SessionLatestChange | null;
+  /** 收班時補建、本來還沒排的課（#3404）：標「收班時還沒排」，不寫停課 */
+  unscheduledAtClassEnd?: boolean;
   /** 這堂課補的是哪一堂停課；`null` = 一般課堂 */
   makeupFor?: SessionMakeupLink | null;
   /** 這堂停課被哪一堂**有效的**補課補了；`null` = 還沒被補 */
@@ -205,6 +208,28 @@ export interface SubstitutedAwayEntry {
 
 // ── Batch operation types ──────────────────────────────────────
 
+/** 老師與時段（#3472 安排補課）：判斷在 `@clessia/schedule-rules`，這裡只有事實 */
+export interface TeacherAvailability {
+  targets: Array<{
+    sessionId: string;
+    classId: string;
+    className: string;
+    campusId: string;
+    campusName: string;
+    subjectId: string;
+    subjectName: string;
+    sessionDate: string;
+    startTime: string;
+    endTime: string;
+    teacherId: string | null;
+  }>;
+  slotTimes: Array<{ campusId: string; times: string[] }>;
+  teachers: TeacherFacts[];
+  teacherBusy: Array<BusyEntry & { teacherId: string }>;
+  studentBusy: Array<BusyEntry & { studentId: string }>;
+  classBusy: Array<{ classId: string; start: string; end: string; status: string }>;
+}
+
 export interface BatchAssignInput {
   readonly sessionIds: string[];
   readonly teacherId: string;
@@ -363,6 +388,16 @@ export class SessionsService {
   }): Observable<{ data: SubstitutedAwayEntry[] }> {
     return this.http.get<{ data: SubstitutedAwayEntry[] }>(`${this.endpoint}/substituted-away`, {
       params: { teacherId: params.teacherId, from: params.from, to: params.to },
+    });
+  }
+
+  /** 要排的幾堂在 `date` 那天：誰可以排、誰哪些時段有課（#3472） */
+  teacherAvailability(
+    date: string,
+    sessionIds: readonly string[],
+  ): Observable<TeacherAvailability> {
+    return this.http.get<TeacherAvailability>(`${this.endpoint}/teacher-availability`, {
+      params: { date, sessionIds: sessionIds.join(',') },
     });
   }
 

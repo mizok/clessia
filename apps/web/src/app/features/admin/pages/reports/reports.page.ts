@@ -35,7 +35,7 @@ import {
   type RevenueGroupBy,
 } from '@core/reports.service';
 import { CampusContextService } from '@core/campus-context.service';
-import { CoursesService, type Course } from '@core/courses.service';
+import { CoursesService, courseFilterLabel, type Course } from '@core/courses.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { AuthService } from '@core/auth.service';
 
@@ -70,7 +70,7 @@ import { leaveOverlay } from '@shared/utils/overlay-enter.util';
  * 不同的經營訊號，壓成一個數字就看不出退費在發生。
  *
  * **模糊桶照實顯示。** 一張帳單可以跨班也可以完全沒有班，後端刻意不做比例拆分、
- * 也不重複計入多個組，而是給一個看得見的 `（跨分校）` / `（未分類）` ——
+ * 也不重複計入多個組，而是給一個看得見的 `（跨課程）` / `（未分類）` ——
  * 換來的是小計永遠加得回總計。**不要藏、不要合併、不要重新命名它們**，
  * 那會讓模糊變成隱形。
  *
@@ -137,7 +137,7 @@ export class ReportsPage implements OnInit {
 
   protected readonly courseOptions = computed(() => [
     { label: '全部課程', value: null },
-    ...this.courses().map((course) => ({ label: course.name, value: course.id })),
+    ...this.courses().map((course) => ({ label: courseFilterLabel(course), value: course.id })),
   ]);
 
   /** 分組是不是切在「月份」—— 月份那欄的標題與格式不一樣 */
@@ -166,8 +166,7 @@ export class ReportsPage implements OnInit {
 
   protected readonly sortedGroups = computed(() => sortGroups(this.groups(), this.groupBy()));
   protected readonly figureLabels = ['實收', '退款', '已開帳', '應收未收', '其中逾期'];
-  protected readonly reasonOf = (group: RevenueGroup): string | null =>
-    ambiguousReason(group.key, this.groupBy());
+  protected readonly reasonOf = (group: RevenueGroup): string | null => ambiguousReason(group.key);
 
   protected readonly hasFilters = computed(() => this.courseId() !== null);
 
@@ -228,7 +227,8 @@ export class ReportsPage implements OnInit {
 
   private loadCourses(): void {
     // 篩選用的選項，一次撈完不分頁；失敗就只是少一個下拉，不擋報表
-    this.coursesService.list({ isActive: true, pageSize: 200 }).subscribe({
+    // 停用的課程也列：底下的班可能還在上、帳還在（#3463）
+    this.coursesService.list({ pageSize: 0 }).subscribe({
       next: (res) => this.courses.set(res.data),
       error: () => this.courses.set([]),
     });

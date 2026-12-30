@@ -252,6 +252,24 @@ describe('GET /api/me/enrollment-requests', () => {
     expect(res.status).toBe(200);
     expect(body.data.map((r) => r.id)).toEqual(['r-mine']);
   });
+
+  it('取消的申請帶「有沒有連到報名」：核准過、被退班帶掉的 true，家長自己取消的 false（#3477）', async () => {
+    const row = (id: string, enrollment_id: string | null) => ({
+      id,
+      org_id: ORG,
+      student_id: MY_CHILD,
+      class_id: CLASS_OPEN,
+      status: 'cancelled',
+      enrollment_id,
+    });
+    const db = seed({ enrollment_requests: [row('r-ended', 'e-1'), row('r-own', null)] });
+    const res = await appFor(db).request('/');
+    const body = (await res.json()) as { data: Array<{ id: string; linkedEnrollment: boolean }> };
+    expect(Object.fromEntries(body.data.map((r) => [r.id, r.linkedEnrollment]))).toEqual({
+      'r-ended': true,
+      'r-own': false,
+    });
+  });
 });
 
 /** 讓某張表的讀取回錯（替身沒有錯誤注入；同 trial-requests.spec 的 failCampuses） */

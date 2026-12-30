@@ -1,4 +1,5 @@
-import { getCurrentTaipeiDateString } from './taipei-date';
+import type { Queryable } from './identity-sql';
+import { getCurrentTaipeiDateString, taipeiDateOf } from './taipei-date';
 
 /**
  * 課堂列表的人數統計 —— **在記憶體裡算，不是每堂各發一次查詢**。
@@ -15,10 +16,10 @@ import { getCurrentTaipeiDateString } from './taipei-date';
  */
 
 /**
- * **哪些報名狀態算在籍**（#953，計畫席 11-13 裁）：`active`、`suspended`（只算停權日之前，#3310），
+ * **哪些報名狀態算在籍**（#953，計畫席 11-13 裁）：`active`、`suspended`（停著的那段不算，#3310、#3402），
  * 或**有結束日的** `withdrawal`。
  * 退班唯一入口一定寫 `effective_to`；萬一資料不一致（退班卻沒有結束日），**fail-closed 不算** ——
- * 與其從退班那天起算到永遠，不如不算。生效區間與停權日仍由 `isEnrolledOn` 判。
+ * 與其從退班那天起算到永遠，不如不算。生效區間與停著的時間仍由 `isEnrolledOn` 判。
  *
  * 規則只寫這裡一份，三種寫法：`isEnrolledStatus`（JS）、REST（PostgREST `.in('status', ENROLLED_STATUSES).or(ENROLLED_STATUS_OR)`）
  * 與 SQL（`ENROLLED_STATUS_SQL`，報名表別名 `e`）。
@@ -28,23 +29,70 @@ export const ENROLLED_STATUS_OR = 'status.neq.withdrawal,effective_to.not.is.nul
 export const ENROLLED_STATUS_SQL =
   "e.status in ('active', 'suspended', 'withdrawal') and (e.status <> 'withdrawal' or e.effective_to is not null)";
 
-/**
- * 那堂課（`s`）在不在這筆報名（`e`）的停權期間；JS 版是 `isSuspendedOn`，**停權的日期只在這兩處判**
- *（#3402 改成看停權起訖時只改這裡）。停權當天就不算在籍；沒有停權日的當作一直停權，不猜
- */
-const SUSPENDED_ON_SESSION_SQL =
-  "(e.status = 'suspended' and (e.status_changed_at is null or e.status_changed_at <= s.session_date))";
+/** 沒有下課時間的算到那天結束（同 `SESSION_ENDED_SQL`） */
+const SESSION_END_AT =
+  "((s.session_date + coalesce(s.end_time, time '24:00')) at time zone 'Asia/Taipei')";
 
 /**
- * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
- * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。
+ * 這堂課（`s`）落在這筆報名（`e`）停著的時間裡：停權期間，或繳費前（擁有者 R47，#3402）。看**下課時刻** ——
+ * 下午停權，早上上完的照算、晚上的不算；恢復、繳費當天還沒下課的那堂開始算。起訖由觸發器記（`enrollment_pauses`）。
+ * 沒恢復就退班的，那段沒有結束時刻，照樣算停著。JS 版是 `pauseOn`，**停著的時間只在這兩處判**。
+ * `pauses` 換成別的來源（同樣三欄）就只看那些段
  */
-export const ENROLLED_ON_SESSION_SQL = `${ENROLLED_STATUS_SQL}
-  and not ${SUSPENDED_ON_SESSION_SQL}
-  and e.effective_from <= s.session_date
+export const pausedOnSessionSql = (pauses = 'public.enrollment_pauses') => `exists (
+  select 1 from ${pauses} p
+   where p.enrollment_id = e.id
+     and (p.started_at is null or ${SESSION_END_AT} > p.started_at)
+     and (p.ended_at is null or ${SESSION_END_AT} <= p.ended_at))`;
+
+/**
+ * 只看停權的那幾段，當 `pauses` 傳。餐用這個：還沒繳費的人會來吃（出勤、扣堂才把繳費前當沒來），
+ * 繳了費不能反而變成沒課（#3468）
+ */
+export const SUSPENSIONS_SQL = "(select * from public.enrollment_pauses where kind = 'suspended')";
+
+/** 補課名單有沒有這筆報名（`e`）的學生；一般課堂（沒有名單）不篩。JS 版是 `isOnAttendeeList`（#3471） */
+export const ON_ATTENDEE_LIST_SQL =
+  '(s.attendee_ids is null or e.student_id = any(s.attendee_ids))';
+
+/**
+ * 這堂課（`s`）在報名（`e`）的生效區間裡，不管停沒停；有補課名單的還要在名單上（#3471）——
+ * 沒排他的補課，停權中也不列。JS 版是 `coversSession`＋`isOnAttendeeList`
+ */
+const COVERS_SESSION_SQL = `${ON_ATTENDEE_LIST_SQL} and e.effective_from <= s.session_date
   and (e.effective_to is null or e.effective_to > s.session_date
        or (e.effective_to = s.session_date
            and (e.last_day_until is null or s.start_time is null or s.start_time < e.last_day_until)))`;
+
+/**
+ * `isEnrolledStatus`＋`isEnrolledOn` 的 SQL 版：這筆報名（別名 `e`）在這堂課（`sessions`，別名 `s`）算不算在籍。
+ * 退班當天選「不上了」的，只算 `last_day_until` 之前開始的課（#3277、#3432）。`pauses` 見 `pausedOnSessionSql`。
+ */
+export const enrolledOnSessionSql = (pauses?: string) => `${ENROLLED_STATUS_SQL}
+  and not ${pausedOnSessionSql(pauses)}
+  and ${COVERS_SESSION_SQL}`;
+export const ENROLLED_ON_SESSION_SQL = enrolledOnSessionSql();
+
+/**
+ * 這堂課（`s`）這位學生停著（`rosterStateOf` 是停權或繳費前）：**這種堂只有「出席」算數**（R47，#3402）。
+ * 停之前就寫好的缺席、請假（課上到一半停權、先請了下週的假）不刪，讀的時候不算。`studentId` 是 SQL 運算式。
+ * 有另一筆報名正常在籍、或來試聽這堂的，不算停著
+ */
+export const studentPausedSql = (studentId: string) => `(exists (
+  select 1 from public.enrollments e
+   where e.class_id = s.class_id and e.student_id = ${studentId} and ${COVERS_SESSION_SQL}
+     and (e.status = 'pending_payment' or (${ENROLLED_STATUS_SQL} and ${pausedOnSessionSql()})))
+  and not exists (
+  select 1 from public.enrollments e
+   where e.class_id = s.class_id and e.student_id = ${studentId} and ${ENROLLED_ON_SESSION_SQL})
+  and not exists (
+  select 1 from public.trial_sessions pt join public.trial_requests pr on pr.id = pt.trial_request_id
+   where pt.session_id = s.id and pr.student_id = ${studentId} and pr.status in ('scheduled', 'completed')))`;
+
+/** 出勤紀錄（`ar`，機構 `$1`）算不算數：停著的堂只算出席。沒有 join 課堂的查詢用 */
+export const COUNTED_RECORD_SQL = `(ar.status = 'present' or not exists (
+  select 1 from public.sessions s
+   where s.event_id = ar.event_id and s.org_id = $1::uuid and ${studentPausedSql('ar.student_id')}))`;
 
 /** 同一份規則的 JS 版：已經撈回來的列用（家長端請假，`childDb.pluck` 不帶狀態條件） */
 export function isEnrolledStatus(status: unknown, effectiveTo: string | null): boolean {
@@ -122,7 +170,8 @@ export interface EnrollmentRange {
   classId: string;
   /**
    * 有給就依學生去重（#953）：退班不再靠 status 排除之後，同一天退班又重報同一班的學生
-   * 會有兩筆報名同時涵蓋那一天（舊的 effective_to＝新的 effective_from＝當天）
+   * 會有兩筆報名同時涵蓋那一天（舊的 effective_to＝新的 effective_from＝當天）。
+   * 補課名單（#3471）也靠它對；沒給的一律當作不在名單上
    */
   studentId?: string;
   effectiveFrom: string;
@@ -130,46 +179,133 @@ export interface EnrollmentRange {
   effectiveTo: string | null;
   /** `effectiveTo` 那天只算這個時刻**之前開始**的課（退班「不上了」，#3277）；沒有＝整天都算 */
   lastDayUntil?: string | null;
-  status: string;
-  /** 狀態最後一次改變的日子（台北）；停權的報名靠它知道從哪天起不算（#3310） */
-  statusChangedAt: string | null;
+  /** 停權期間、繳費前（R47，#3402）：這兩段裡的課不算缺席、不扣堂 */
+  pauses: readonly EnrollmentPause[];
+}
+
+export type PauseKind = 'suspended' | 'unpaid';
+export interface EnrollmentPause {
+  readonly kind: PauseKind;
+  /** null＝從報名開始就算（繳費前） */
+  readonly from: string | null;
+  /** null＝還停著；沒恢復就退班、沒繳就退班的也是 */
+  readonly to: string | null;
+}
+
+/** 問的是哪一堂課。只問「那天」（考試、聯絡簿）就不給 */
+export interface SessionSlot {
+  readonly startTime: string | null;
+  readonly endTime: string | null;
+}
+
+/** 問「誰在這一堂」要的課堂欄位。`attendeeIds` 必填：查詢漏撈 `attendee_ids` 會把補課當成全班都來 */
+export interface RosterSession extends SessionSlot {
+  /** `null`＝還沒排定時間，不套生效區間 */
+  readonly date: string | null;
+  /** 補課名單（`sessions.attendee_ids`，#3471）：null＝一般課堂；空陣列＝沒人來 */
+  readonly attendeeIds: readonly string[] | null | undefined;
 }
 
 /** 判在不在籍要撈的報名欄位（REST）。跟 `toEnrollmentRange` 一組：問 `isEnrolledOn` 的都走這兩個（#3310） */
 export const ENROLLMENT_RANGE_COLUMNS =
-  'status, status_changed_at, effective_from, effective_to, last_day_until';
+  'status, effective_from, effective_to, last_day_until, enrollment_pauses(kind, started_at, ended_at)';
 
 /** `ENROLLMENT_RANGE_COLUMNS` 撈回來的列 */
 export interface EnrollmentRangeRow {
   readonly status: string;
-  readonly status_changed_at: string | null;
   readonly effective_from: string;
   readonly effective_to: string | null;
   readonly last_day_until: string | null;
+  readonly enrollment_pauses: ReadonlyArray<{
+    readonly kind: PauseKind;
+    readonly started_at: string | null;
+    readonly ended_at: string | null;
+  }>;
 }
+
+/** 自己用 SQL 撈報名（別名 `e`）時的 `enrollment_pauses` 欄，形狀跟 REST 一樣 */
+export const ENROLLMENT_PAUSES_SQL = `(
+  select coalesce(json_agg(json_build_object(
+           'kind', p.kind, 'started_at', p.started_at, 'ended_at', p.ended_at)), '[]'::json)
+    from public.enrollment_pauses p where p.enrollment_id = e.id)`;
 
 export type EnrollmentSpan = Omit<EnrollmentRange, 'classId' | 'studentId'>;
 
 export function toEnrollmentRange(row: EnrollmentRangeRow): EnrollmentSpan {
   return {
-    status: row.status,
-    statusChangedAt: row.status_changed_at,
     effectiveFrom: row.effective_from,
     effectiveTo: row.effective_to,
     lastDayUntil: row.last_day_until,
+    // 沒停過的占大多數；單元測試的假資料也多半不帶這個關聯
+    // 還在等繳費的，起訖要等繳了才記，現在整段都是繳費前
+    pauses:
+      row.status === 'pending_payment'
+        ? [{ kind: 'unpaid', from: null, to: null }]
+        : (row.enrollment_pauses ?? []).map((p) => ({
+            kind: p.kind,
+            from: p.started_at,
+            to: p.ended_at,
+          })),
   };
 }
 
-/** `date` 那天是不是停權中（停權當天就算）。沒有停權日的當作一直停權，不猜。SQL 版見 `SUSPENDED_ON_SESSION_SQL` */
-function isSuspendedOn(
-  range: Pick<EnrollmentRange, 'status' | 'statusChangedAt'>,
+/**
+ * 這堂（或這天）落在停權期間還是繳費前；都不是＝null。SQL 版見 `pausedOnSessionSql`。
+ * 問某一堂看下課時刻。只問那天的只看停權（停權那天算停、恢復那天算在班）：還沒繳費的人也在這個班上，
+ * 考試、聯絡簿照算，繳費前只管那堂課算不算缺席、扣不扣堂
+ */
+export function pauseOn(
+  range: Pick<EnrollmentRange, 'pauses'>,
   date: string,
-): boolean {
-  return range.status === 'suspended' && (!range.statusChangedAt || range.statusChangedAt <= date);
+  slot?: SessionSlot,
+): PauseKind | null {
+  const hit = range.pauses.find(({ kind, from, to }) => {
+    if (!slot) {
+      return (
+        kind === 'suspended' &&
+        (from === null || taipeiDateOf(from) <= date) &&
+        (to === null || date < taipeiDateOf(to))
+      );
+    }
+    const end = Date.parse(`${date}T${slot.endTime?.slice(0, 5) ?? '24:00'}:00+08:00`);
+    return (from === null || end > Date.parse(from)) && (to === null || end <= Date.parse(to));
+  });
+  return hit?.kind ?? null;
 }
 
+/** 補課名單有沒有他；一般課堂（沒有名單）不篩。只看名單，不看在不在籍 */
+export const isOnAttendeeList = (
+  attendeeIds: readonly string[] | null | undefined,
+  studentId: string | null | undefined,
+): boolean => attendeeIds == null || (!!studentId && attendeeIds.includes(studentId));
+
 /**
- * 某一天這個班有幾個在籍學生。
+ * 這筆報名在不在**這一堂**的名單上（#3471）；SQL 版是 `ENROLLED_ON_SESSION_SQL`。
+ * 補課要在名單上，**而且**那堂在籍、沒停（`isEnrolledOn`，狀態由呼叫端先濾）。
+ * 問「某一天」（考試）的用 `isEnrolledOn`；只看「那天」但要認補課的用 `isOnDayRoster`。
+ */
+export const isOnSessionRoster = (
+  range: EnrollmentSpan,
+  studentId: string | null | undefined,
+  session: RosterSession,
+): boolean =>
+  isOnAttendeeList(session.attendeeIds, studentId) && isEnrolledOn(range, session.date, session);
+
+/**
+ * 只看「那天」的課務通知：那天任何一堂有他就算（#3471）。聯絡簿、教務日誌用 `isListedWithMakeups`。
+ * `attendeeLists`＝這班那天**沒停課的每一堂**的 `attendee_ids`；一堂都沒有的照報名日期。
+ */
+export const isOnDayRoster = (
+  range: EnrollmentSpan,
+  studentId: string | null | undefined,
+  date: string,
+  attendeeLists: ReadonlyArray<readonly string[] | null>,
+): boolean =>
+  isEnrolledOn(range, date) &&
+  (attendeeLists.length === 0 || attendeeLists.some((ids) => isOnAttendeeList(ids, studentId)));
+
+/**
+ * 某一堂這個班有幾個在籍學生。
  *
  * `date` 是 null 時（課堂還沒排定時間）**不套生效區間**，只依班級算 ——
  * 原本的實作會把 null 丟進 `.lte('effective_from', null)`，那個查詢的結果沒有人說得準。
@@ -177,17 +313,17 @@ function isSuspendedOn(
 export function countEnrolledOn(
   enrollments: readonly EnrollmentRange[],
   classId: string,
-  date: string | null,
-  startTime?: string | null,
+  session: RosterSession,
 ): number {
   const hits = enrollments.filter(
-    (row) => row.classId === classId && isEnrolledOn(row, date, startTime),
+    (row) => row.classId === classId && isOnSessionRoster(row, row.studentId, session),
   );
   return new Set(hits.map((row, i) => row.studentId ?? i)).size;
 }
 
 /**
  * 這筆報名在 `date` 那天涵不涵蓋得到 —— **「某一天在不在籍」的唯一定義**。
+ * 問「這一堂有沒有他」不要直接用它，用 `isOnSessionRoster`（補課有自己的名單，#3471）。
  *
  * 從 `countEnrolledOn` 裡抽出來，因為第二個問題出現了：**考試的分母是「考試日在籍的
  * 學生有幾個」，而一個學生可能同時在同一場考試的多個班裡**（數學 A 班 + 數學進階班），
@@ -196,31 +332,175 @@ export function countEnrolledOn(
  *
  * `date` 是 `null` 時**不套生效區間**（課堂還沒排定時間的情況）。
  *
- * `startTime`：問的是**某一堂課**時一定要帶（那堂幾點開始）—— 退班當天「不上了」的人，剩下那幾堂不算他（#3277）。
- * 只問「那天」（考試、聯絡簿、通知）就不帶。
+ * `slot`：問的是**某一堂課**時一定要帶 —— 退班當天「不上了」的人，剩下那幾堂不算他（#3277）；
+ * 停權、恢復、繳費當天也要看那堂幾點下課（#3402）。考試、聯絡簿只有日期，走 `isListedOn`，不走這支。
  *
  * **狀態前提（#953，計畫席 11-13 裁「在籍依課堂日期」做滿）**：呼叫端只撈 `ENROLLED_STATUSES`，
  * 再交給生效區間判。退班一定會寫 `effective_to`（唯一入口 `PATCH /enrollments/:id/status`），
  * 所以上個月的課不會因為這個月退班而少一人，退班日之後的課也不會有他。
- * 停權的只算停權日之前（#3310）：以前上過的課照看，停權之後的課沒有他。
+ * 停權期間與繳費前的課不算（`pauseOn`）：停權以前上過的照看，恢復之後那段也還是不算。
  * 不算的：作廢（這筆報名不算數）、待繳費（還沒生效）。
- * ⚠️ 已知限制：恢復停權會把 `status_changed_at` 蓋成恢復日，停權那段又算在籍 —— 等 #3402 記停權起訖。
  * 點名名單、點名寫入驗證、課堂列表人數、作業台、今日應到、到班掃碼、請假連動都走這個前提（#3217）；
  * 帳單批次仍是 `status = 'active'`（那是收費，不是「那天在不在班」）。
  */
 export function isEnrolledOn(
   range: EnrollmentSpan,
   date: string | null,
-  startTime?: string | null,
+  slot?: SessionSlot,
+): boolean {
+  return coversSession(range, date, slot) && (date === null || pauseOn(range, date, slot) === null);
+}
+
+/** 只看生效區間、不管停沒停：點名名單要把停著的人也列出來標記、讓行政補登（#3402） */
+export function coversSession(
+  range: EnrollmentSpan,
+  date: string | null,
+  slot?: SessionSlot,
 ): boolean {
   if (date === null) return true;
-  if (range.effectiveFrom > date || isSuspendedOn(range, date)) return false;
-  if (date === range.effectiveTo && range.lastDayUntil && startTime) {
+  if (range.effectiveFrom > date) return false;
+  if (date === range.effectiveTo && range.lastDayUntil && slot?.startTime) {
     // `HH:MM` 與 `HH:MM:SS` 都會進來，截到分再比（分是排課的最小單位）
-    return startTime.slice(0, 5) < range.lastDayUntil.slice(0, 5);
+    return slot.startTime.slice(0, 5) < range.lastDayUntil.slice(0, 5);
   }
   // 結束當天還算在籍
   return range.effectiveTo === null || range.effectiveTo >= date;
+}
+
+/** 某班某天沒停課的課，鍵是 `班 id|日期`；只裝有人在那天停權的（`loadDaySlots`、`toDaySlots`） */
+export type DaySlots = ReadonlyMap<
+  string,
+  ReadonlyArray<SessionSlot & { readonly attendeeIds?: readonly string[] | null }>
+>;
+
+/**
+ * 只有日期、沒有時刻的東西（考試、聯絡簿）那天要不要算他（#3535，計畫席 12-27）——
+ * 應登人數、登分名單、單班成績、成績總覽、考試彙總、聯絡簿的通知與家長端列表都走這一支：
+ * - 停權期間中間的日子不算；恢復那天算（人回來了，要有地方登分、收得到作業）
+ * - 停權那天：當天有課、而且每一堂都在停權之後才下課，才不算；早上上過課的、當天沒課的都算
+ * - 還沒繳費的照算
+ *
+ * 寧可多列：多一位標缺考就好，少一位沒有地方登。`slots` 必填，漏帶就編譯不過。
+ */
+export function isListedOn(
+  range: EnrollmentSpan,
+  classId: string,
+  date: string,
+  slots: DaySlots,
+): boolean {
+  if (!coversSession(range, date)) return false;
+  if (pauseOn(range, date) === null) return true;
+  if (!suspendedFrom(range, date)) return false;
+  const lessons = slots.get(`${classId}|${date}`) ?? [];
+  return lessons.length === 0 || lessons.some((s) => pauseOn(range, date, s) !== 'suspended');
+}
+
+/**
+ * 聯絡簿的 `isListedOn`：再認補課名單（#3471）。那天只有補課、他又不在名單上就不算；
+ * 停權那天也只看他自己的課。`attendeeLists`＝這班那天沒停課的每一堂的名單，一堂都沒有的照報名日期。
+ * 考試不看名單，直接用 `isListedOn`。
+ */
+export function isListedWithMakeups(
+  range: EnrollmentSpan,
+  studentId: string | null | undefined,
+  classId: string,
+  date: string,
+  slots: DaySlots,
+  attendeeLists: ReadonlyArray<readonly string[] | null>,
+): boolean {
+  if (attendeeLists.length > 0 && !attendeeLists.some((ids) => isOnAttendeeList(ids, studentId))) {
+    return false;
+  }
+  const key = `${classId}|${date}`;
+  const own = (slots.get(key) ?? []).filter((s) => isOnAttendeeList(s.attendeeIds, studentId));
+  return isListedOn(range, classId, date, new Map([[key, own]]));
+}
+
+/** 停權是不是從這天開始的 */
+const suspendedFrom = (range: Pick<EnrollmentRange, 'pauses'>, date: string) =>
+  range.pauses.some((p) => p.kind === 'suspended' && p.from && taipeiDateOf(p.from) === date);
+
+/** `isListedOn` 要看哪幾班、哪幾天的課：有人在那天停權的才要。沒有人停權就是 null，不用查 */
+export function daySlotsNeeded(
+  rows: ReadonlyArray<{ class_id: string } & Pick<EnrollmentRangeRow, 'enrollment_pauses'>>,
+): { classIds: string[]; dates: string[] } | null {
+  const starts = rows.flatMap((row) =>
+    (row.enrollment_pauses ?? []).flatMap((p) =>
+      p.kind === 'suspended' && p.started_at
+        ? [{ classId: row.class_id, date: taipeiDateOf(p.started_at) }]
+        : [],
+    ),
+  );
+  if (starts.length === 0) return null;
+  return {
+    classIds: [...new Set(starts.map((s) => s.classId))],
+    dates: [...new Set(starts.map((s) => s.date))],
+  };
+}
+
+export const DAY_SLOT_COLUMNS = 'class_id, session_date, start_time, end_time, attendee_ids';
+
+export function toDaySlots(
+  rows: ReadonlyArray<{
+    class_id: string;
+    session_date: string;
+    start_time: string | null;
+    end_time: string | null;
+    attendee_ids?: string[] | null;
+  }>,
+): DaySlots {
+  const slots = new Map<string, Array<SessionSlot & { attendeeIds: string[] | null }>>();
+  for (const r of rows) {
+    const key = `${r.class_id}|${r.session_date}`;
+    const slot = {
+      startTime: r.start_time,
+      endTime: r.end_time,
+      attendeeIds: r.attendee_ids ?? null,
+    };
+    slots.set(key, [...(slots.get(key) ?? []), slot]);
+  }
+  return slots;
+}
+
+/**
+ * 這些報名要看的課。走 pg：班的清單放進 PostgREST 網址，班一多會 414。
+ * 連線傳函式：沒有人停權就不取
+ */
+export async function loadDaySlots(
+  getDb: () => Queryable | null | undefined,
+  orgId: string,
+  rows: Parameters<typeof daySlotsNeeded>[0],
+): Promise<DaySlots> {
+  const need = daySlotsNeeded(rows);
+  if (!need) return new Map();
+  const db = getDb();
+  if (!db) throw new Error('讀不到停權當天的課（沒有資料庫連線）');
+  const { rows: lessons } = await db.query(
+    `select class_id, session_date::text as session_date,
+            start_time::text as start_time, end_time::text as end_time
+       from public.sessions
+      where org_id = $1::uuid and class_id = any($2::uuid[]) and session_date = any($3::date[])
+        and status <> 'cancelled'`,
+    [orgId, need.classIds, need.dates],
+  );
+  return toDaySlots(lessons as Parameters<typeof toDaySlots>[0]);
+}
+
+/**
+ * 這個人在這堂的名單上是什麼情況（#3402）：不在名單＝undefined；停權／繳費前＝原因（照列、標出來、不算應到）；
+ * 正常＝null。退班又重報會有兩筆報名，有一筆沒停就是正常。
+ * 補課沒排到他＝不在名單，停權中也不列（#3471）。`ranges` 都是這位學生在這班的報名
+ */
+export function rosterStateOf(
+  ranges: readonly EnrollmentSpan[],
+  studentId: string | null | undefined,
+  session: RosterSession & { readonly date: string },
+): PauseKind | null | undefined {
+  if (!isOnAttendeeList(session.attendeeIds, studentId)) return undefined;
+  const states = ranges
+    .filter((range) => coversSession(range, session.date, session))
+    .map((range) => pauseOn(range, session.date, session));
+  return states.includes(null) ? null : states[0];
 }
 
 export interface AttendanceTally {
@@ -264,4 +544,23 @@ export function tallyAttendanceCounts(
   }
 
   return tally;
+}
+
+/**
+ * 跟著班結束、原本在籍的，照在籍算（#3476）：狀態是退班，但收班快照記的是在籍。REST 三段一起用：
+ * select 加 `WITH_CLASS_EMBED`、`.eq('enrollment_end_snapshots.status', 'active')`（只篩嵌入的列）、
+ * `.or(orEndedWithClass(…))`。SQL 版是 `staff-digests.ts` 的 `BILLABLE_SQL`
+ */
+export const WITH_CLASS_EMBED = 'enrollment_end_snapshots(status)';
+export const orEndedWithClass = (...statuses: string[]): string =>
+  `status.in.(${statuses.join(',')}),and(status.eq.withdrawal,enrollment_end_snapshots.not.is.null)`;
+
+/** 跟著班結束的人，班結束前的狀態；自己退班的、還沒結束的是 null。列要帶 `WITH_CLASS_EMBED` */
+export function statusBeforeClassEnd<S extends string>(row: {
+  readonly status: S;
+  readonly enrollment_end_snapshots?: { readonly status: S } | null;
+}): S | null {
+  // enrollment_id 是 unique，PostgREST 回一個物件；收班前就辦了退班的，快照記的是退班
+  const before = row.enrollment_end_snapshots?.status;
+  return row.status === 'withdrawal' && before && before !== 'withdrawal' ? before : null;
 }
