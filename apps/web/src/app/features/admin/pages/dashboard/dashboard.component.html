@@ -95,7 +95,7 @@
   <!-- 名冊、請假、異動的面板（#3670）：樣子同上面的登記請假（手機全高 sheet）；開關跟著網址的 `?panel=` -->
   <dialog
     #panelDialog
-    class="overlay-motion overlay-motion--from-bottom-narrow inset-x-0 top-[calc(var(--top-chrome)+60px)] bottom-0 m-0 h-auto max-h-none w-full max-w-none overscroll-contain border-0 border-t border-solid border-zinc-200 bg-(--sheet-bg) p-0 text-zinc-900 outline-none backdrop:bg-[rgb(26_22_20/40%)]"
+    class="overlay-motion overlay-motion--from-bottom-narrow inset-x-0 top-[calc(var(--top-chrome)+60px)] bottom-0 m-0 h-auto w-full max-wide:max-h-none max-w-none overscroll-contain border-0 border-t border-solid border-zinc-200 bg-(--sheet-bg) p-0 text-zinc-900 outline-none backdrop:bg-[rgb(26_22_20/40%)]"
     data-testid="phone-panel"
     [attr.aria-label]="panelTitle()"
     (cancel)="$event.preventDefault(); closePanel()"

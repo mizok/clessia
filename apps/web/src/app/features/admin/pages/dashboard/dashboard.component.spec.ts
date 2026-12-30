@@ -3,7 +3,7 @@ import { By } from '@angular/platform-browser';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Location } from '@angular/common';
-import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
+import { NavigationEnd, Router, provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -2535,6 +2535,24 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(url()).toBe('/before');
     });
 
+    // 真的瀏覽器退一步是晚一拍才發生的：這段空檔再按，不能再退一次（會離開儀表板）
+    it('②退一步還沒發生時又按 ✕、又按 Esc：只退一次', async () => {
+      await open(daily, '/before');
+      await visit(URL_);
+      component = fixture.debugElement.query(By.directive(DashboardComponent)).componentInstance;
+      await go('roster');
+      const location = TestBed.inject(Location);
+      const real = location.back.bind(location);
+      const spy = vi.spyOn(location, 'back').mockImplementation(() => void setTimeout(real));
+      closeButton().click();
+      closeButton().click();
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
+      expect(spy).toHaveBeenCalledTimes(1);
+      await settle();
+      await settle();
+      expect([isOpen(), url()]).toEqual([false, URL_]);
+    });
+
     it('②Esc 不讓瀏覽器自己關（自己關的話網址會留著面板）', async () => {
       await open(daily);
       await go('roster');
@@ -2626,9 +2644,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       await go('roster');
       await visit('/admin/students/a');
       component.onTabPause();
+      // 同殼：一接回就呼叫 onTabResume，早於畫面更新
+      const sub = TestBed.inject(Router).events.subscribe((e) => {
+        if (e instanceof NavigationEnd) component.onTabResume();
+      });
       await visit(URL_);
-      component.onTabResume();
-      await settle();
+      sub.unsubscribe();
       expect([isOpen(), url()]).toEqual([false, URL_]);
       expect(dialog().textContent!.trim()).toBe('');
       await go('leaves');
