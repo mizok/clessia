@@ -48,7 +48,7 @@ describe('班結束名單的字（#3404）', () => {
       '1 月學費應繳 3,000 元，已繳 1,000 元，課都上完了，只差繳費',
     );
     expect(invoiceLine(inv({ months: [], missed: [], packLeft: 2 }))).toBe(
-      '堂數 A-1已繳 3,000 元，還剩 2 堂',
+      '堂數（A-1）已繳 3,000 元，還剩 2 堂',
     );
   });
 
@@ -90,15 +90,21 @@ describe('填少收或照收（#3404）', () => {
     const paid = formRow(inv(), waive('1000'));
     expect(paid).toMatchObject({
       waiveLabel: '退錢',
+      fullLabel: '不退，全部照收',
       result: '要退 1,000 元',
       refund: 1000,
       due: 0,
     });
     expect(afterText([paid], [])).toBe(
-      '要退 1,000 元，錢不會自動退，請到收費頁的「多繳待退」退給家長',
+      '要退 1,000 元，錢不會自動退，請到「帳單」的「多繳待退」退給家長',
     );
     const unpaid = formRow(inv({ netPaid: 0 }), waive('1000'));
-    expect(unpaid).toMatchObject({ waiveLabel: '少收', result: '少收 1,000 元', due: 2000 });
+    expect(unpaid).toMatchObject({
+      waiveLabel: '少收',
+      fullLabel: '全部照收',
+      result: '少收 1,000 元',
+      due: 2000,
+    });
     expect(afterText([unpaid], [])).toBe('還要收 2,000 元');
     expect(formRow(inv({ netPaid: 2500 }), waive('1000')).result).toBe('少收 500 元，要退 500 元');
     expect(afterText([formRow(inv(), full)], [])).toBe('沒有要再收或要退的錢');
@@ -107,8 +113,11 @@ describe('填少收或照收（#3404）', () => {
   it('買堂數：不留或保留', () => {
     expect(formRow(inv({ months: [], missed: [], packLeft: 1 }), none)).toMatchObject({
       waiveLabel: '不留，剩的 1 堂退',
-      fullLabel: '保留，1 堂留著',
+      fullLabel: '保留 1 堂，不退錢',
     });
+    expect(formRow(inv({ months: [], missed: [], packLeft: 1, netPaid: 0 }), none).fullLabel).toBe(
+      '保留 1 堂，照收',
+    );
   });
 
   it('改決定：帶出上次填的，應繳用少收前的；改成照收寫家長要再繳', () => {

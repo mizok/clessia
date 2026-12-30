@@ -12,7 +12,7 @@
       }
     </h2>
     <p class="mt-3 mb-0 text-base text-zinc-700">
-      班結束了，課沒上完、堂數沒用完或一直沒繳錢的人，在這裡決定少收或照收。決定完就從名單拿掉。
+      班結束了，課沒上完、堂數沒用完或一直沒繳錢的人，在這裡決定少收或照收。決定完移到最下面的「已處理」，還可以改。
     </p>
     @if (classId()) {
       <p class="mt-1 mb-0 text-base text-zinc-700">
@@ -63,7 +63,7 @@
                   </div>
                   <div class="flex flex-wrap gap-3">
                     @if (it.canDecide) {
-                      @if (it.row.pending) {
+                      @if (it.canCancel) {
                         <button
                           type="button"
                           class="min-h-11"

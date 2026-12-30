@@ -160,6 +160,15 @@ describe('班結束後要處理（#3404）', () => {
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已取消報名' }));
   });
 
+  it('一直沒繳、但上過課還沒開帳的：只能決定，不給取消報名', async () => {
+    const unbilled = [{ periodMonth: '2026-01-01', billingPeriodId: null, periodName: null }];
+    const { el, button } = await show([row({ pending: true, invoices: [], unbilled })]);
+    expect(el.textContent).toContain('報名後一直沒繳');
+    expect(el.textContent).not.toContain('可以取消報名');
+    expect(button('取消報名')).toBeUndefined();
+    expect(button('決定')).toBeDefined();
+  });
+
   it('不能取消的只寫原因，不送', async () => {
     open.mockReturnValue({ onClose: of(true) });
     const { button } = await show([row({ pending: true })]);
@@ -183,7 +192,9 @@ describe('班結束後要處理（#3404）', () => {
       },
     ]);
     expect(el.querySelector('[data-testid="settle-empty"]')).not.toBeNull();
-    expect(el.querySelector('[data-testid="settle-done"]')?.textContent).toContain('少收 1,000 元');
+    expect(el.querySelector('[data-testid="settle-done"]')?.textContent).toContain(
+      '退或少收 1,000 元',
+    );
     button('改決定')!.click();
     expect(open.mock.calls[0]![1]).toMatchObject({ data: { enrollmentId: 'e9' } });
   });

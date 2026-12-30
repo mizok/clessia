@@ -85,7 +85,13 @@ export class ClassSettlePage {
             ? `${monthDay(r.endDate)} 上完`
             : `${monthDay(r.endDate)} 上完，${monthDay(nextDay(r.endDate))} 起在這裡決定`,
           lines: [
-            ...(r.pending ? ['報名後一直沒繳'] : []),
+            ...(r.pending
+              ? [
+                  r.unbilled.length === 0
+                    ? '報名後一直沒繳，沒來上過課的可以取消報名'
+                    : '報名後一直沒繳',
+                ]
+              : []),
             ...r.invoices.map(invoiceLine),
             // 堂數包看不出在哪張帳單的，名單上也要看得到剩幾堂
             ...(r.packLeft && !r.invoices.some((i) => i.packLeft > 0)
@@ -95,6 +101,8 @@ export class ClassSettlePage {
           ],
           meals: mealGroups(r.meals),
           canDecide: r.needsDecision && !r.otherCampus,
+          /** 沒開帳的都是上過課的，上過課不能取消 */
+          canCancel: r.pending && r.unbilled.length === 0,
           /** 只差繳費：連到那張帳單 */
           owing: r.needsDecision ? null : (r.invoices.find((i) => i.total > i.netPaid)?.id ?? null),
         };

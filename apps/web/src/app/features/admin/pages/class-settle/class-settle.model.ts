@@ -21,7 +21,7 @@ export function titleOf(
 ): string {
   const names = [...i.months.map((m) => `${Number(m.slice(5, 7))} 月`), ...i.periodNames];
   if (names.length > 0) return `${names.join('、')}學費`;
-  return [i.packLeft > 0 ? '堂數' : '學費', i.invoiceNo].filter(Boolean).join(' ');
+  return `${i.packLeft > 0 ? '堂數' : '學費'}${i.invoiceNo ? `（${i.invoiceNo}）` : ''}`;
 }
 
 export const unbilledTitle = (u: ClassSettleUnbilled): string =>
@@ -89,7 +89,7 @@ export function byClass(rows: readonly ClassSettleRow[]): ClassGroup[] {
 }
 
 export const settledText = (r: SettledRow): string =>
-  r.waived > 0 ? `少收 ${money(r.waived)}` : '照收';
+  r.waived > 0 ? `退或少收 ${money(r.waived)}` : '照收';
 
 /** 正整數或 0 的字串才算數；其他（空白、小數、負數）＝還沒填好 */
 const wholeOf = (text: string): number | null =>
@@ -180,7 +180,12 @@ export function formRow(i: ClassSettleFormInvoice, picks: Picks): FormRow {
         : verb === '少收'
           ? '少收'
           : '退錢或少收',
-    fullLabel: pack ? `保留，${i.packLeft} 堂留著` : '全部照收',
+    // 繳過錢的寫「不退」（字同退班視窗）
+    fullLabel: pack
+      ? `保留 ${i.packLeft} 堂，${i.netPaid > 0 ? '不退錢' : '照收'}`
+      : i.netPaid > 0
+        ? '不退，全部照收'
+        : '全部照收',
     hint: `最多 ${money(i.feeLeft)}。${pack ? '剩的堂數會一起收回。' : ''}`,
     mode,
     text,
@@ -253,7 +258,7 @@ export function afterText(rows: readonly FormRow[], unbilled: readonly UnbilledR
   return (
     [
       due > 0 ? `還要收 ${money(due)}` : '',
-      refund > 0 ? `要退 ${money(refund)}，錢不會自動退，請到收費頁的「多繳待退」退給家長` : '',
+      refund > 0 ? `要退 ${money(refund)}，錢不會自動退，請到「帳單」的「多繳待退」退給家長` : '',
     ]
       .filter(Boolean)
       .join('；') || '沒有要再收或要退的錢'
