@@ -18,6 +18,7 @@ import { checkinCoversSession } from './session-arrivals';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, ENROLLMENT_RANGE_COLUMNS } from './session-roster';
 import { getCurrentTaipeiDateString, taipeiDateOf, taipeiTimeOf } from './taipei-date';
 import { TRIAL_ROSTER_STATUSES } from './trial-roster';
+import { noticeWaivedAttended } from './waived-attended';
 
 export interface CheckinEvent extends EnrolledEventInput {
   campus_id?: string | null;
@@ -163,9 +164,18 @@ export async function writeCheckinAttendance(
 async function insertRows(supabase: SupabaseClient, rows: readonly CheckinAttendanceRow[]) {
   if (rows.length === 0) return { eventIds: [], studentIds: [], error: null };
 
-  const { error } = await supabase
+  const { data: inserted, error } = await supabase
     .from('attendance_records')
-    .upsert([...rows], { onConflict: 'student_id,event_id', ignoreDuplicates: true });
+    .upsert([...rows], { onConflict: 'student_id,event_id', ignoreDuplicates: true })
+    .select('event_id, student_id, status');
+  // 只回真的補進去的：本來就有紀錄的不算「變成」出席（#3475）
+  await noticeWaivedAttended(
+    supabase,
+    rows[0]!.org_id,
+    ((inserted ?? []) as Array<{ event_id: string; student_id: string; status: string }>)
+      .filter((r) => r.status === 'present')
+      .map((r) => ({ eventId: r.event_id, studentId: r.student_id })),
+  );
   return {
     eventIds: rows.map((row) => row.event_id),
     studentIds: [...new Set(rows.map((row) => row.student_id))],

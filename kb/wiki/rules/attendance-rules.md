@@ -209,6 +209,9 @@ tags: [rules, attendance-rules]
 **被假單蓋到的課堂寫 `on_leave`，不寫 `present`**（#1201）：請假連動只寫得到建單當下已存在的 event，
 而 event 是讀取時才補建的，所以提前請假的那堂常常沒有紀錄；判準跟點名名單同一支 `leaveCoversSession`。
 
+**寫出「出席」的地方都要看這堂是不是已經不收**（#3475，[[rules/billing-rules]] R22）：人按的、照卡補的、撤假或改時間還原的，
+寫好之後呼叫 `lib/waived-attended.ts` 的 `noticeWaivedAttended`，只傳這次才變成出席的。新增寫入點要一起接。
+
 ## 6. 沒有紀錄 ≠ 缺席（原則）
 
 **兩種點名方式各自怎麼算**（R8 A，擁有者 2026-12-24 裁定，#3240；家長端與管理端學生頁同一套）：

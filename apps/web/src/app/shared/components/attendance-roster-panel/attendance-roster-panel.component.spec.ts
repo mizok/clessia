@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
+import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AttendanceRosterPanelComponent } from './attendance-roster-panel.component';
@@ -82,6 +83,7 @@ describe('AttendanceRosterPanelComponent', () => {
       imports: [AttendanceRosterPanelComponent],
       providers: [
         { provide: AttendanceService, useValue: attendanceServiceMock },
+        MessageService,
         {
           provide: DynamicDialogConfig,
           // data 用 getter 延遲讀 —— 寫成字面值的話，測試在 body 裡改 panelDate
@@ -202,6 +204,25 @@ describe('AttendanceRosterPanelComponent', () => {
     expect(cancelled).not.toContain('請稍後再試');
     expect(fail({ error: 'x' })).toContain('儲存失敗，請稍後再試');
     expect(dialogRefMock.close).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['行政', true, 1],
+    ['老師', false, 0],
+  ])('記成有來、但那堂已經不收（#3475）：%s', async (_who, canMakeUp, times) => {
+    panelCanMakeUp = canMakeUp;
+    await render();
+    const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+    attendanceServiceMock.batchUpdate.mockReturnValueOnce(
+      of({ updated: 1, takenAt: '2026-04-02T09:00:00Z', waivedNames: ['王小明', '陳小美'] }),
+    );
+    (component as any).save();
+    expect(add).toHaveBeenCalledTimes(times);
+    if (times) {
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '王小明、陳小美這堂已經不收，帳單沒有加錢' }),
+      );
+    }
   });
 
   it('儲存時不會把請假學生送進 batch update', () => {
