@@ -408,7 +408,11 @@ export class VoidInvoiceDialogComponent {
   protected readonly blocked = computed(() => {
     const net = this.invoice.netPaid;
     if (net > 0) {
-      return `已收淨額 ${net.toLocaleString('en-US')} 元 —— 先記一筆退款把淨額歸零，才能作廢。`;
+      // 要退班的不用先退款：退班視窗會一起算（#3488）
+      const reading = this.invoice.items.some((item) =>
+        ['active', 'suspended', 'pending_payment'].includes(item.enrollmentStatus ?? ''),
+      );
+      return `已收淨額 ${net.toLocaleString('en-US')} 元 —— 先記一筆退款把淨額歸零，才能作廢。${reading ? '他不報了的話請改辦退班，不用先退款。' : ''}`;
     }
     if (net < 0) {
       return `退款比收款多 ${(-net).toLocaleString('en-US')} 元 —— 淨額要歸零才能作廢。`;
