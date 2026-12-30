@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError, type Observable } from 'rxjs';
+import { NEVER, of, throwError, type Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from '@core/auth.service';
@@ -96,9 +96,9 @@ describe('繳費前刷卡來上課（#3490）：收款、作廢重開', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent<unknown>(component);
     const el = fixture.nativeElement as HTMLElement;
-    const settle = async () => {
+    const settle = async (ms = 300) => {
       fixture.detectChanges();
-      await vi.advanceTimersByTimeAsync(300);
+      await vi.advanceTimersByTimeAsync(ms);
       fixture.detectChanges();
     };
     fixture.detectChanges();
@@ -145,7 +145,7 @@ describe('繳費前刷卡來上課（#3490）：收款、作廢重開', () => {
     for (const line of [
       '英文B：繳費前有刷卡來上課',
       '11/20 19:00',
-      '勾的算有來，會算堂數；取消的寫「繳費前」。',
+      '勾的算有來、會算堂數；沒勾的不算堂數，點名名單上會寫「繳費前」。',
       '11/27 有刷卡，算有來',
       '11/28、11/29 沒刷卡，會算缺席',
       '11/30 還沒點名，請到點名名單補',
@@ -177,6 +177,10 @@ describe('繳費前刷卡來上課（#3490）：收款、作廢重開', () => {
     expect([v.add.mock.calls, v.close.mock.calls]).toEqual([[], []]);
     expect(v.boxes().map((b) => b.checked)).toEqual([false, true, true]);
     expect(v.button('記錄收款').disabled).toBe(false);
+    // 改了條件就是另一份清單，那句不留
+    v.c.update('paidAt', new Date(2026, 10, 22));
+    await v.settle();
+    expect(v.has('arrivals-stale')).toBe(false);
   });
 
   it('改收款日就重算；讀不到就不能收，給重試', async () => {
@@ -193,6 +197,21 @@ describe('繳費前刷卡來上課（#3490）：收款、作廢重開', () => {
     v.button('重試').click();
     await v.settle();
     expect([v.has('arrivals-failed'), v.button('記錄收款').disabled]).toEqual([false, false]);
+  });
+
+  // 畫面留著上一份不閃，但那是舊日期算的
+  it('重算還沒回來：上一份照樣看得到，不能收', async () => {
+    const v = await mount(
+      PaymentFormDialogComponent,
+      { invoice: invoice('a', 'pending_payment') },
+      [of([ROW]), NEVER],
+    );
+    await v.settle();
+    expect(v.button('記錄收款').disabled).toBe(false);
+    v.c.update('paidAt', new Date(2026, 10, 22));
+    await v.settle();
+    expect(v.previewArrivals).toHaveBeenCalledTimes(2);
+    expect([v.has('arrivals'), v.button('記錄收款').disabled]).toEqual([true, true]);
   });
 
   it('改備註不重問；沒有待繳費的報名完全不問、不帶清單', async () => {
@@ -249,6 +268,41 @@ describe('繳費前刷卡來上課（#3490）：收款、作廢重開', () => {
     v.el.querySelectorAll<HTMLInputElement>('[data-testid="batch-invoice"] input')[1]!.click();
     await v.settle();
     expect([v.has('arrivals'), v.previewArrivals.mock.calls.length]).toEqual([false, 3]);
+  });
+
+  it('多張：取消勾一張，只問勾著的；金額連續改，停下來才問一次', async () => {
+    const v = await mount(BatchPaymentDialogComponent, {
+      invoices: [invoice('a', 'active'), invoice('b', 'pending_payment')],
+    });
+    await v.settle();
+    v.el.querySelectorAll<HTMLInputElement>('[data-testid="batch-invoice"] input')[0]!.click();
+    await v.settle();
+    expect(v.previewArrivals.mock.lastCall![0]).toMatchObject({ invoiceIds: ['b'] });
+
+    v.previewArrivals.mockClear();
+    for (const amount of [2, 25, 250]) {
+      v.c.update('amount', amount);
+      await v.settle(100);
+    }
+    expect(v.previewArrivals).not.toHaveBeenCalled();
+    await v.settle();
+    expect(v.previewArrivals).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amount: 250 }),
+    );
+  });
+
+  it('作廢重開：清單還沒回來不能送', async () => {
+    const v = await mount(
+      VoidInvoiceDialogComponent,
+      { invoice: invoice('a', 'pending_payment') },
+      [NEVER],
+    );
+    v.c.reason.set('全免');
+    await v.settle();
+    v.c.setAmount('a-i', 0);
+    await v.settle();
+    expect(v.previewArrivals).toHaveBeenCalledTimes(1);
+    expect(v.button('作廢並重開').disabled).toBe(true);
   });
 
   it('作廢重開：改成 0 元才問；帶改後的金額與清單，過期留在視窗', async () => {

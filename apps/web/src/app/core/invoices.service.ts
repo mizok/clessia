@@ -40,7 +40,6 @@ export interface OverpaidRow {
   fromWithdrawal: boolean;
 }
 
-/** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
 /** 一堂課（#3490） */
 export interface ArrivalSession {
   readonly sessionId: string;
@@ -80,6 +79,7 @@ export interface ArrivalsInput {
   readonly ticked: readonly string[];
 }
 
+/** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
 export interface RefundResult {
   readonly data: Invoice;
   readonly refund: RefundPlan;

@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, signal } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { catchError, map, of, switchMap, timer } from 'rxjs';
 
@@ -69,7 +69,7 @@ const days = (sessions: readonly ArrivalSession[]) =>
                 }
                 @if (row === firstAsked()) {
                   <p class="m-0 text-sm text-zinc-600">
-                    勾的算有來，會算堂數；取消的寫「繳費前」。
+                    勾的算有來、會算堂數；沒勾的不算堂數，點名名單上會寫「繳費前」。
                   </p>
                 }
               </fieldset>
@@ -106,7 +106,8 @@ export class UnpaidArrivalsPickerComponent {
   private readonly asked = computed(() => ({ key: this.key(), attempt: this.attempt() }));
   /** 哪一次問的答案；跟現在要問的不同＝還在算 */
   private readonly answer = signal<{ asked: unknown; rows: UnpaidArrivals[] | null } | null>(null);
-  protected readonly stale = signal(false);
+  /** 條件一變（收款日、金額、勾哪幾張）就是新的清單，那句就不用留 */
+  protected readonly stale = linkedSignal({ source: this.key, computation: () => false });
   /** 只記取消勾的：重算之後新出現的堂照樣預設勾 */
   protected readonly unticked = signal<ReadonlySet<string>>(new Set());
 
