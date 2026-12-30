@@ -8,10 +8,12 @@ import {
   afterNextRender,
   EnvironmentInjector,
   computed,
+  effect,
   createEnvironmentInjector,
   inject,
   input,
   signal,
+  untracked,
   viewChild,
   type Signal,
   type WritableSignal,
@@ -85,6 +87,7 @@ import {
   leaveSummary,
   missingReason,
   missingText,
+  sessionGroups,
   sessionTabs,
   monthDayWeek,
   CoreGate,
@@ -152,6 +155,16 @@ interface TodoRow {
    * kb/wiki/lessons/render-once-principle.md）；讀不到不畫、讀到確定沒有才收掉
    */
   readonly bare?: boolean;
+}
+
+type PhoneTabKey = 'missing' | 'roster' | 'schedule' | 'leaves' | 'changes';
+interface PhoneTab {
+  readonly key: PhoneTabKey;
+  readonly label: string;
+  readonly count: TodoValue;
+  readonly note?: string;
+  /** 在看別頁時多出來的人（「剛多 1 位」）；看過就沒有 */
+  readonly isNew?: string;
 }
 
 const STATUS_TONE: Record<RowState, StatusTone> = {
@@ -1087,6 +1100,157 @@ export class DashboardComponent implements TabLifecycle {
     () => this.changesFailed() || (this.changeList()?.length ?? 0) > 0,
   );
 
+  // ── 手機分頁（#3599）：主段、名冊、請假、異動；桌機不走這裡 ────────────────────
+  /** 讀不到今天的課時，分頁照上一次讀到的模式畫（數字「－」）；換分校清掉 */
+  private readonly knownMode = signal<string | null>(null);
+  protected readonly notYetCount = computed(
+    () => this.rosterPeople().filter((p) => p.state === 'not_yet').length,
+  );
+  protected readonly missingGroups = computed(() => sessionGroups(this.missingRows()));
+  protected readonly absentGroups = computed(() => sessionGroups(this.absentRows()));
+  protected readonly rosterLead = computed(() => {
+    const { expected } = this.rosterCounts();
+    return `該到 ${expected} 位，請假 ${this.rosterPeople().length - expected} 位`;
+  });
+  protected readonly phoneRosterLine = computed(() => {
+    const line = this.rosterLine();
+    const n = this.notYetCount();
+    return line && n > 0
+      ? { ...line, sub: `另外 ${n} 位的課還沒開始，開始後還沒掃碼的會出現在這裡` }
+      : line;
+  });
+  protected readonly emptyRosterText = computed(() =>
+    this.rosterPeople().length === 0 ? '今天沒有該到的學生' : '名單上的學生今天都請假了',
+  );
+
+  /** 要打給家長的人：日到班＝還沒處理的該到沒到，隨堂點名＝還沒聯絡的點名缺席 */
+  private readonly toCallIds = computed(() =>
+    this.isDaily()
+      ? this.missingRows()
+          .filter((r) => r.done === null)
+          .map((r) => r.student.studentId)
+      : this.absentRows()
+          .filter((r) => r.contactedAt === null)
+          .map((r) => r.student.studentId),
+  );
+  /** 看過的人：第一頁開著時跟著更新；`null`＝這間分校還沒讀到第一次（第一次不算「剛多」） */
+  private readonly seenIds = signal<ReadonlySet<string> | null>(null);
+
+  protected readonly phoneTabs = computed<PhoneTab[]>(() => {
+    if (this.isWide() || this.allCancelled() || this.noSessions()) return [];
+    const failed = this.workbenchFailed();
+    const mode = failed ? this.knownMode() : this.mode();
+    if (mode === null) return [];
+    const wb = (n: number): TodoValue => (failed ? FAILED : n);
+    const seen = this.seenIds();
+    const added = seen ? this.toCallIds().filter((id) => !seen.has(id)).length : 0;
+    const leaves = this.leaves();
+    const changes = this.changes();
+    const typeRows = this.changeTypeRows();
+    const sessions = this.sessions() ?? [];
+    const untaken = sessions.filter((s) => this.rowState(s) === 'overdue').length;
+    const main: PhoneTab[] =
+      mode === 'daily_checkin'
+        ? [
+            {
+              key: 'missing',
+              label: '沒到',
+              count: wb(this.unsettledCount()),
+              isNew: added > 0 ? `剛多 ${added} 位` : undefined,
+            },
+            { key: 'roster', label: '名冊', count: wb(this.rosterPeople().length) },
+          ]
+        : [
+            {
+              key: 'schedule',
+              label: '課表',
+              count: wb(sessions.length),
+              note: untaken > 0 ? `今天 ${untaken} 堂沒點名` : undefined,
+              isNew: added > 0 ? `剛多 ${added} 位缺席` : undefined,
+            },
+          ];
+    return [
+      ...main,
+      {
+        key: 'leaves',
+        label: '請假',
+        count: leaves === null || leaves === FAILED ? leaves : leaves.total,
+      },
+      {
+        key: 'changes',
+        label: '異動',
+        count:
+          changes === null || changes === FAILED
+            ? changes
+            : Object.values(typeRows ?? {}).reduce((sum, n) => sum + n, 0),
+      },
+    ];
+  });
+  /** 請假、異動一組，主段那一兩頁一組：放不下時整組換到第二排 */
+  protected readonly phoneTabPairs = computed(() => {
+    const tabs = this.phoneTabs();
+    return [tabs.slice(0, -2), tabs.slice(-2)];
+  });
+
+  /** 選的那一頁跟著日期：隔天回第一個。元件常駐（#3192），離開再回來停在原本那頁 */
+  private readonly pickedPhoneTab = signal<{ key: PhoneTabKey; date: string } | null>(null);
+  protected readonly phoneTab = computed<PhoneTabKey | null>(() => {
+    const tabs = this.phoneTabs();
+    const picked = this.pickedPhoneTab();
+    const key = picked?.date === this.today() ? picked.key : null;
+    return (tabs.find((t) => t.key === key) ?? tabs[0])?.key ?? null;
+  });
+
+  /** 只給布林：`phoneTabs` 含「剛多」的數字，記看過的那支 effect 直接讀它會自己觸發自己 */
+  private readonly onFirstTab = computed(() => this.phoneTab() === this.phoneTabs()[0]?.key);
+
+  private readonly phoneTabList = viewChild<ElementRef<HTMLElement>>('phoneTabList');
+  /** 每一頁離開時捲到哪；離開儀表板就忘掉（換頁一律從頂端開始，#3551） */
+  private readonly tabTops = new Map<PhoneTabKey, number>();
+  protected readonly panelMin = signal<number | null>(null);
+
+  protected pickPhoneTab(key: PhoneTabKey): void {
+    const from = this.phoneTab();
+    if (from === null || from === key) return;
+    const list = this.phoneTabList()?.nativeElement;
+    const main = list?.closest('main');
+    const top = main?.scrollTop ?? 0;
+    this.tabTops.set(from, top);
+    this.pickedPhoneTab.set({ key, date: this.today() });
+    if (!list || !main) return;
+    // 分頁列黏住時的捲動位置：外框（不黏）的頂端對到捲動區頂端
+    const stick =
+      top + list.parentElement!.getBoundingClientRect().top - main.getBoundingClientRect().top;
+    // 黏住時換到內容短的頁：撐滿捲動區，不然頁面彈回頂端、剛點的分頁從手指下跑掉
+    this.panelMin.set(top >= stick ? main.clientHeight - list.offsetHeight : null);
+    afterNextRender(
+      () => {
+        const saved = this.tabTops.get(key) ?? 0;
+        // 沒看過的頁：分頁列已黏在頂端就從那一頁的開頭看起，還沒黏住就不動
+        main.scrollTop = Math.max(saved > stick ? saved : 0, Math.min(top, stick));
+      },
+      { injector: this.injector },
+    );
+  }
+
+  /** 分頁列的鍵盤：左右、Home、End 直接換頁 */
+  protected phoneTabKey(event: KeyboardEvent): void {
+    const keys = this.phoneTabs().map((t) => t.key);
+    const at = keys.indexOf(this.phoneTab()!);
+    const to = {
+      ArrowRight: (at + 1) % keys.length,
+      ArrowLeft: (at - 1 + keys.length) % keys.length,
+      Home: 0,
+      End: keys.length - 1,
+    }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    this.pickPhoneTab(keys[to]);
+    this.phoneTabList()
+      ?.nativeElement.querySelector<HTMLElement>(`[data-tab="${keys[to]}"]`)
+      ?.focus();
+  }
+
   // ── 取數 ─────────────────────────────────────────────────────────────────
   private readonly workbenchRefresh = signal(0);
   private readonly untakenRefresh = signal(0);
@@ -1138,6 +1302,13 @@ export class DashboardComponent implements TabLifecycle {
   );
 
   constructor() {
+    // 主段看得到（桌機、或手機停在第一頁）就算看過；第一次讀到的那批也算
+    effect(() => {
+      const ids = this.toCallIds();
+      if (this.board() === null) return;
+      const watching = this.isWide() || this.onFirstTab();
+      if (watching || untracked(this.seenIds) === null) this.seenIds.set(new Set(ids));
+    });
     const mq = globalThis.matchMedia?.(WIDE_QUERY);
     if (mq) {
       const onChange = () => this.isWide.set(mq.matches);
@@ -1170,9 +1341,14 @@ export class DashboardComponent implements TabLifecycle {
         this.workbench.set(null);
         this.arrivedMode.set(null);
         this.arrivedSessions.set([]);
+        this.knownMode.set(null);
+        this.seenIds.set(null);
       },
       (campusId, date) => this.workbenchService.today({ date, campusId }),
-      (res) => this.workbench.set(res),
+      (res) => {
+        this.workbench.set(res);
+        if (res !== FAILED) this.knownMode.set(res.mode);
+      },
       this.workbenchRefresh,
       undefined,
       'workbench',
@@ -1330,6 +1506,8 @@ export class DashboardComponent implements TabLifecycle {
   /** 底部列分頁常駐（#3192）：離開時停自動重讀、放掉分校計數 */
   onTabPause(): void {
     this.tabActive = false;
+    this.tabTops.clear();
+    this.panelMin.set(null);
     this.campus.pause();
   }
 
