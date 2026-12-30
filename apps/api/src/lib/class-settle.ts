@@ -110,6 +110,8 @@ export interface ClassSettleRow {
   }>;
   /** 有看不到那一校的帳單或班：只能看，請總管理者處理 */
   readonly otherCampus: boolean;
+  /** 班與這幾張帳單的分校：頂欄選了分校、通知找收件人用 */
+  readonly campusIds: readonly string[];
 }
 
 interface Candidate {
@@ -624,6 +626,7 @@ async function buildRow(
     unbilled,
     meals: freshMeals,
     otherCampus: !campuses.every(inScope),
+    campusIds: [...new Set(campuses)],
     settledAt: row.settled_at,
   };
 }

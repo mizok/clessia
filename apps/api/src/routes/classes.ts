@@ -3718,15 +3718,18 @@ app.openapi(
 
     let attendanceBackfillFailed: number | null | undefined;
     if (!dryRun && updated > 0) {
-      const { error: reopenError } = await supabase
-        .from('sessions')
-        .update({ status: 'scheduled' })
-        .eq('org_id', orgId)
-        .eq('class_id', id)
-        .in('id', processableIds);
-
-      if (reopenError) {
-        return c.json({ error: reopenError.message, code: 'DB_ERROR' }, 500);
+      const userName = await loadDisplayName(supabase, orgId, userId);
+      try {
+        await writeSessionBatch(getAuth(c).pool, orgId, {
+          updates: [{ ids: processableIds, set: { status: 'scheduled' } }],
+          uncancelledBy: { userId, userName },
+        });
+      } catch (err) {
+        console.error(
+          '[classes/batch-uncancel] 寫入失敗（已回滾）:',
+          err instanceof Error ? err.message : err,
+        );
+        return c.json({ error: '寫入失敗，課堂沒有更動', code: 'WRITE_FAILED' }, 500);
       }
 
       // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）

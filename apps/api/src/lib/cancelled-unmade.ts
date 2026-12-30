@@ -127,7 +127,8 @@ export const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w
 /**
  * 還沒決定的（一堂一人一列，照停掉那堂的日期由舊到新；同一天照班名由呼叫端排，5.9）。
  * `sessionIds` 給了就只看那幾堂；`campusIds` 是分校範圍（null＝全部）。
- * 停課的：這堂這人沒有任何不收列。收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，
+ * 停課的：這堂這人沒有任何不收列，或只剩收班留下、復課時清掉決定的那列（`OPEN_CLASS_END_ROW`，#3469）。
+ * 收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，
  * 而且帳單在收班以前就開好（收班後才開的帳本來就沒收這堂）。
  */
 export async function undecidedSessions(db: Queryable, input: ScanInput): Promise<Undecided[]> {
@@ -135,7 +136,7 @@ export async function undecidedSessions(db: Queryable, input: ScanInput): Promis
   return rows
     .filter((r) =>
       r.source === 'cancel'
-        ? !r.waiver || leftAfterKeep(r)
+        ? !r.waiver || r.waiver.open || leftAfterKeep(r)
         : (!r.waiver || r.waiver.open) && r.invoiceIssuedBeforeClassEnd,
     )
     .map(({ waiver: _w, invoiceIssuedBeforeClassEnd: _i, ...r }) => r);
@@ -474,6 +475,11 @@ export async function saveDecisionsInTx(
   );
 
   const sessionIds = [...new Set(input.rows.flatMap((r) => r.sessionIds))];
+  // 那堂正在恢復上課：等它做完再判斷，才不會在有上的課留下決定（#3469）
+  await db.query(
+    'select 1 from public.sessions where org_id = $1 and id = any($2::uuid[]) order by id for share',
+    [orgId, sessionIds],
+  );
   const pending = await undecidedSessions(db, { orgId, sessionIds, campusIds: input.campusIds });
   const find = (enrollmentId: string, sessionId: string) =>
     pending.find((p) => p.enrollmentId === enrollmentId && p.sessionId === sessionId);
@@ -686,7 +692,7 @@ export async function writeLowerInTx(
 
 /**
  * 拿掉「不退（照收）」的決定，這幾堂回到還沒決定。改選（`DELETE /keeps`）、排了補課（#3471）、
- * 補課請假後重新決定共用；回真的拿掉的那幾列。
+ * 補課請假後重新決定、那堂恢復上課（#3469）共用；回真的拿掉的那幾列。
  *
  * 稽核在**同一筆交易**、一堂一筆（#3624）：原本那句不退原因、誰哪天選的只有被刪的這列有，
  * 寫失敗就整筆不刪（照 period-moves，不走寫失敗只印警告的 logAudit）。
@@ -697,7 +703,8 @@ export async function clearKeepsInTx(
   input: {
     readonly orgId: string;
     readonly sessionIds: readonly string[];
-    readonly enrollmentIds: readonly string[];
+    /** 沒給＝這幾堂的所有人 */
+    readonly enrollmentIds?: readonly string[];
     readonly campusIds?: readonly string[] | null;
     readonly audit: KeepUndoAudit;
   },
@@ -705,7 +712,8 @@ export async function clearKeepsInTx(
   const { rows } = await db.query(
     `delete from public.session_waivers w
       using public.enrollments e, public.classes cl
-      where w.org_id = $1 and w.enrollment_id = any($2::uuid[]) and w.session_id = any($3::uuid[])
+      where w.org_id = $1 and w.session_id = any($3::uuid[])
+        and ($2::uuid[] is null or w.enrollment_id = any($2::uuid[]))
         and w.source = 'class_cancel' and w.keep_reason is not null
         and e.id = w.enrollment_id and cl.id = e.class_id
         and ($4::uuid[] is null or cl.campus_id = any($4::uuid[]))
@@ -713,7 +721,7 @@ export async function clearKeepsInTx(
                 -- 沒有 decided_*＝沿用建立的人與時間（20261227062524）
                 coalesce(w.decided_by, w.created_by) as decided_by,
                 coalesce(w.decided_at, w.created_at)::text as decided_at`,
-    [input.orgId, input.enrollmentIds, input.sessionIds, input.campusIds ?? null],
+    [input.orgId, input.enrollmentIds ?? null, input.sessionIds, input.campusIds ?? null],
   );
   const removed = rows as Array<{
     enrollment_id: string;

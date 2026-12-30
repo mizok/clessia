@@ -26,6 +26,8 @@ tags: [rules, sessions, attendance, classes]
   （`lib/uncancel-attendance.ts`，寫法同打卡：被假單蓋到的寫請假、已有紀錄的不覆蓋、別校的卡不算、
   刷卡時已經下課的不算；事後補登的卡沒有到班時刻，當天的堂都算）。過去日期的堂也補；沒卡的不動。
   回補失敗不擋復課：回應帶 `attendanceBackfillFailed`（幾位；不知道幾位是 null），課表頁提示「N 位出席回補失敗，請重刷或補點。」
+- **復課清收班紀錄**（#3469）：兩支批次復課都走 `writeSessionBatch`，同一筆交易清掉收班留下的 0 元不收紀錄與停課選的「不退」；
+  規則見 [`billing-rules.md`](billing-rules.md) 的「那幾堂後來又恢復上課」。
 - **課前點名也算**：點名只擋明天以後的課堂，今天還沒開始的堂提交點名，當下就是 `completed`。這是設計：
   `completed` 的意思是「點過名」，不是「時間過了」。
 

@@ -71,7 +71,8 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
   const fx = { campus: '', other: '', course: '', klass: '', kid: '', mate: '', enrollment: '' };
-  const day = addDaysToDateString(getCurrentTaipeiDateString(), -2);
+  // 三天前：`day` 的隔天也要早於昨天。觸發器讓 5 分鐘，00:00–00:05 之間昨天的日期會被當成現在（#3402）
+  const day = addDaysToDateString(getCurrentTaipeiDateString(), -3);
   let sessionId = '';
 
   beforeAll(async () => {

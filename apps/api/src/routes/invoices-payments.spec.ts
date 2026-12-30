@@ -119,7 +119,13 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
   });
 
   it('收款：送進交易的參數（kind 預設 payment、paidAt 預設台北今天、org 取自登入）', async () => {
-    h.record.mockResolvedValue({ status: 'done', paymentId: 'p-1', activated: [], completed: [] });
+    h.record.mockResolvedValue({
+      status: 'done',
+      ticked: [],
+      paymentId: 'p-1',
+      activated: [],
+      completed: [],
+    });
 
     const { status } = await call({ amount: 1000, method: 'cash' });
 
@@ -142,6 +148,7 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
   it('轉正式＋完成：回應帶出兩群、各記一筆稽核、每筆完成的申請通知一次家長', async () => {
     h.record.mockResolvedValue({
       status: 'done',
+      ticked: [],
       paymentId: 'p-1',
       activated: [ROW],
       completed: [REQ],
@@ -187,6 +194,7 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
   it('收款轉正式之後，既有的整天假回補成 on_leave（跟手動轉 active 同一個副作用）', async () => {
     h.record.mockResolvedValue({
       status: 'done',
+      ticked: [],
       paymentId: 'p-1',
       activated: [ROW],
       completed: [],
@@ -207,7 +215,13 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
   });
 
   it('沒有轉任何東西：不通知、只有收款那筆稽核', async () => {
-    h.record.mockResolvedValue({ status: 'done', paymentId: 'p-1', activated: [], completed: [] });
+    h.record.mockResolvedValue({
+      status: 'done',
+      ticked: [],
+      paymentId: 'p-1',
+      activated: [],
+      completed: [],
+    });
 
     const { body, db, upserted } = await call({ amount: 100, method: 'cash' });
 

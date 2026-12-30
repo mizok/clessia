@@ -59,7 +59,7 @@ export const ON_ATTENDEE_LIST_SQL =
  * 這堂課（`s`）在報名（`e`）的生效區間裡，不管停沒停；有補課名單的還要在名單上（#3471）——
  * 沒排他的補課，停權中也不列。JS 版是 `coversSession`＋`isOnAttendeeList`
  */
-const COVERS_SESSION_SQL = `${ON_ATTENDEE_LIST_SQL} and e.effective_from <= s.session_date
+export const COVERS_SESSION_SQL = `${ON_ATTENDEE_LIST_SQL} and e.effective_from <= s.session_date
   and (e.effective_to is null or e.effective_to > s.session_date
        or (e.effective_to = s.session_date
            and (e.last_day_until is null or s.start_time is null or s.start_time < e.last_day_until)))`;
