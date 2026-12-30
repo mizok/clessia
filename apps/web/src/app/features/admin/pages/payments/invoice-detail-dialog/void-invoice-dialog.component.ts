@@ -149,6 +149,11 @@ export interface VoidDialogResult extends VoidResult {
                     (ngModelChange)="setAmount(item.id, $event)"
                     [ariaLabel]="item.label + '的金額'"
                   />
+                  @if (deductedOf(item.id); as count) {
+                    <p class="col-span-2 m-0 text-sm text-zinc-700" data-testid="reopen-suspended">
+                      開帳時已扣停權 {{ count }} 堂；金額改高就當作沒扣。
+                    </p>
+                  }
                 </div>
               }
               @for (item of fixedItems; track item.id) {
@@ -429,6 +434,10 @@ export class VoidInvoiceDialogComponent {
       next: (res) => this.preview.set(res.data),
       error: () => this.previewFailed.set(true),
     });
+  }
+
+  protected deductedOf(itemId: string): number {
+    return this.preview()?.suspendedDeducted.find((d) => d.itemId === itemId)?.count ?? 0;
   }
 
   protected setAmount(id: string, amount: number | null): void {

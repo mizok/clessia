@@ -164,6 +164,7 @@ describe('billStudent —— 擋點在「已開過濾」之後（C5）', () => {
         campusId: 'c1',
         amount: 3000,
         note: null,
+        suspendedSessionIds: null,
         billedSessions: null,
       },
     ],

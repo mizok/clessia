@@ -479,15 +479,10 @@ mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, {
   write: 'manage_students',
   except: [
     {
-      path: /^\/api\/enrollments\/[^/]+\/((scheduled-)?withdrawal|suspension)$/,
+      path: /^\/api\/enrollments\/[^/]+\/((scheduled-)?withdrawal|suspension|resume(\/preview)?)$/,
       write: 'manage_finance',
     },
     { path: /^\/api\/enrollments\/[^/]+\/billing(\/preview)?$/, write: 'manage_finance' },
-    // 同一支也收「標失效」（看 manage_students），哪個動作要哪個權限在路由裡分
-    {
-      path: /^\/api\/enrollments\/[^/]+\/status$/,
-      write: ['manage_students', 'manage_finance'],
-    },
   ],
 });
 mount('/api/org', orgSettingsRoute, ['admin', 'teacher']);

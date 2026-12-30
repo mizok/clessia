@@ -8,6 +8,7 @@ import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { WithdrawDialogComponent } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 
+import { ResumeDialogComponent } from './resume-dialog/resume-dialog.component';
 import { ClassDetailPage } from './class-detail.page';
 import { ClassEndDialogComponent } from '../class-end-dialog/class-end-dialog.component';
 import { ClassesService } from '@core/classes.service';
@@ -53,7 +54,6 @@ describe('ClassDetailPage', () => {
         meta: { total: 0, page: 1, pageSize: 100, totalPages: 1 },
       }),
     ),
-    updateStatus: vi.fn(),
     removal: vi.fn(() =>
       of({ data: { blocked: null, invoices: [], lastClassWithCard: false, meals: [] } }),
     ),
@@ -287,48 +287,32 @@ describe('ClassDetailPage', () => {
     });
   });
 
-  // #3377：停權不佔名額；恢復時班已滿先問一聲（仍要恢復就照送），沒滿直接恢復
-  it('恢復停權：班滿先確認、按「仍要恢復」才送；沒滿直接送', async () => {
-    const row = (id: string, status: string) =>
-      ({
-        id,
-        studentId: `s-${id}`,
-        studentName: id,
-        classId: seedClassId,
-        status,
-      }) as unknown as Enrollment;
-    enrollmentsServiceMock.list.mockReturnValue(
-      of({
-        data: [row('a', 'active'), row('b', 'pending_payment'), row('c', 'suspended')],
-        meta: { total: 3, page: 1, pageSize: 100, totalPages: 1 },
-      }),
-    );
-    const updateStatus = vi.fn(() => of({ data: row('c', 'active') }));
-    (enrollmentsServiceMock as any).updateStatus = updateStatus;
-    fixture = TestBed.createComponent(ClassDetailPage);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    // 元件自己 providers 了 DialogService，從元件的 injector 拿
+  it('恢復停權：開視窗；取消不動，恢復後提示多繳多少、重抓名單（#3455）', () => {
     const onClose = new Subject<unknown>();
+    // 元件自己 providers 了 DialogService、MessageService，從元件的 injector 拿
+    const injector = fixture.debugElement.injector;
     const open = vi
-      .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+      .spyOn(injector.get(DialogService), 'open')
       .mockReturnValue({ onClose } as never);
     const page = fixture.componentInstance as any;
-    const suspended = page.enrollments().find((e: Enrollment) => e.status === 'suspended');
+    const toast = vi.spyOn(page.messageService, 'add').mockClear();
+    const enrollment = { id: 'e-1', studentName: '王小明' } as Enrollment;
+    enrollmentsServiceMock.list.mockClear();
 
-    page.cls.set({ ...page.cls(), maxStudents: 2 }); // 正式＋待繳費＝2，已滿
-    page.resume(suspended);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect((open.mock.calls[0]![1] as any).data.message).toBe('這班已滿 2／2，仍要恢復「c」？');
-    expect(updateStatus).not.toHaveBeenCalled();
-    onClose.next(true);
-    expect(updateStatus).toHaveBeenCalledTimes(1);
+    page.resume(enrollment);
+    expect(open.mock.calls[0]![0]).toBe(ResumeDialogComponent);
+    expect(open.mock.calls[0]![1]!.data).toEqual({ enrollment });
+    onClose.next(undefined);
+    expect(toast).not.toHaveBeenCalled();
+    expect(enrollmentsServiceMock.list).not.toHaveBeenCalled();
 
-    open.mockClear();
-    page.cls.set({ ...page.cls(), maxStudents: 5 });
-    page.resume(suspended);
-    expect(open).not.toHaveBeenCalled();
-    expect(updateStatus).toHaveBeenCalledTimes(2);
+    onClose.next({ refundable: 1500 });
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '王小明。多繳 1,500 元，請到帳單記退費' }),
+    );
+    expect(enrollmentsServiceMock.list).toHaveBeenCalled();
+    onClose.next({ refundable: 0 });
+    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ detail: '王小明' }));
   });
 
   // #3311：在籍人數跟班級列表同一個口徑（在籍＋待繳費）；名單照樣列停權的人
@@ -600,13 +584,12 @@ describe('ClassDetailPage', () => {
       for (const c of closes) open.mockReturnValueOnce({ onClose: of(c) } as never);
       forStudent.mockReset().mockReturnValue(of({ data: invoices }));
       messageAdd.mockClear();
-      enrollmentsServiceMock.updateStatus.mockReset();
       enrollmentsServiceMock.list.mockClear();
       item().command!();
       return open.mock.calls.map((c) => (c[1] as { data: Record<string, any> }).data);
     };
 
-    it('只有一張：直接開收款框，收到錢重抓名單；不走改狀態', () => {
+    it('只有一張：直接開收款框，收到錢重抓名單', () => {
       const mine = bill('i1');
       const opened = collect(
         [
@@ -620,7 +603,6 @@ describe('ClassDetailPage', () => {
       expect(forStudent).toHaveBeenCalledWith('s1');
       expect(opened).toEqual([{ invoice: mine, kind: 'payment' }]);
       expect(enrollmentsServiceMock.list).toHaveBeenCalledTimes(1);
-      expect(enrollmentsServiceMock.updateStatus).not.toHaveBeenCalled();
     });
 
     it('取消收款：名單不重抓', () => {

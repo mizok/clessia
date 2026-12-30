@@ -259,22 +259,24 @@ describe('mount() 的授權（#1730）', () => {
     }
   });
 
-  it('退班只看 manage_finance；/status 兩個有一個就過（路由再分）；其他寫入照舊（#3300）', async () => {
+  it('退班、停權、恢復只看 manage_finance；/status（標失效）與其他寫入看 manage_students（#3300、#3455）', async () => {
     const status = (method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', sub: string, perm: string) =>
       probe('/api/enrollments', method, ['admin'], [perm], sub);
     expect(await status('POST', '/e-1/withdrawal', 'manage_finance')).not.toBe(403);
     expect(await status('POST', '/e-1/withdrawal', 'manage_students')).toBe(403);
     expect(await status('POST', '/e-1/suspension', 'manage_finance')).not.toBe(403);
     expect(await status('POST', '/e-1/suspension', 'manage_students')).toBe(403);
+    for (const sub of ['/e-1/resume', '/e-1/resume/preview']) {
+      expect(await status('POST', sub, 'manage_finance'), sub).not.toBe(403);
+      expect(await status('POST', sub, 'manage_students'), sub).toBe(403);
+    }
     // 定、改、取消預定退班也是（#3405）
     for (const method of ['PUT', 'DELETE'] as const) {
       expect(await status(method, '/e-1/scheduled-withdrawal', 'manage_finance')).not.toBe(403);
       expect(await status(method, '/e-1/scheduled-withdrawal', 'manage_students')).toBe(403);
     }
-    for (const perm of ['manage_finance', 'manage_students']) {
-      expect(await status('PATCH', '/e-1/status', perm), perm).not.toBe(403);
-    }
-    expect(await status('PATCH', '/e-1/status', 'manage_courses')).toBe(403);
+    expect(await status('PATCH', '/e-1/status', 'manage_students')).not.toBe(403);
+    expect(await status('PATCH', '/e-1/status', 'manage_finance')).toBe(403);
     for (const [method, sub] of [
       ['POST', ''],
       ['PATCH', '/e-1'],

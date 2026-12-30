@@ -1000,12 +1000,12 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     const o = (await options(fx.invoice))!;
     expect(o.sessions.find((s) => s.id === fx.sessions[5])).toMatchObject({
       pickable: false,
-      classCancel: true,
+      mark: 'class_cancel',
       waivedAmount: 0,
     });
     expect(o.sessions.find((s) => s.id === fx.sessions[4])).toMatchObject({
       pickable: true,
-      classCancel: false,
+      mark: null,
     });
     expect(
       await plan(fx.invoice, { reason: 'sessions', amount: 375, sessionIds: [fx.sessions[5]!] }),
@@ -1024,7 +1024,7 @@ run('退費先問原因、共用「不收」紀錄（#3434）', () => {
     expect(o.sessions.find((s) => s.id === fx.sessions[5])).toMatchObject({
       state: 'cancelled',
       pickable: false,
-      classCancel: true,
+      mark: 'class_cancel',
       waivedAmount: null,
     });
     expect(o.sessions.filter((s) => s.state === 'attended')).toHaveLength(2);
