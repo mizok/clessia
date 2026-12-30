@@ -499,6 +499,25 @@ run('不收的堂後來記成有來（#3475）', () => {
     expect(await notes()).toEqual(expected(s.date, invoice));
   });
 
+  it('請假指定哪幾堂，改掉其中一堂還原成出席：只有拿掉的那堂通知', async () => {
+    const [drop, keep] = [await session(day(-3)), await session(day(-2))];
+    const invoice = await waive(drop.id);
+    await waive(keep.id);
+    await mark(drop.event, 'on_leave', 'present');
+    await mark(keep.event, 'on_leave', 'present');
+    const id = await leave(day(-3));
+    await q('update leave_requests set end_date = $2 where id = $1', [id, day(-2)]);
+    for (const s of [drop, keep]) {
+      await q(
+        'insert into leave_request_sessions (org_id, leave_request_id, session_id) values ($1, $2, $3)',
+        [ctx.orgId, id, s.id],
+      );
+    }
+    await call('PATCH', `/api/leaves/${id}`, { sessionIds: [keep.id] });
+    expect([await status(drop.event), await status(keep.event)]).toEqual(['present', 'on_leave']);
+    expect(await notes()).toEqual(expected(drop.date, invoice));
+  });
+
   it.each([
     ['課表', () => '/api/sessions/batch-update-time'],
     ['班級頁', () => `/api/classes/${fx.klass}/sessions/batch-update-time`],
