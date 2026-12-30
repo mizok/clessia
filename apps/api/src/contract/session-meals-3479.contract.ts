@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createChildDb } from '../lib/child-db';
 import {
   MealsChangedError,
   planSessionMeals,
@@ -10,24 +11,65 @@ import {
   type SessionMealChoice,
   type SessionMealPlan,
 } from '../lib/session-meals';
+import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **停課、調課、恢復上課那天的餐（#3479）**：對真 DB 驗「列哪些人」與寫入。情境編號同單上的契約清單。
- * 路由（整筆退回的預覽、通知、權限）等 #3655、#3677 進 main 後接上再加。
+ * 後半走真的路由：五支入口的預覽與寫入、409、權限、稽核。
  */
 
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
 const DB = process.env['DATABASE_URL'];
-if (!DB && process.env['CONTRACT_REQUIRED']) {
-  throw new Error('[contract] CONTRACT_REQUIRED 但沒有 DATABASE_URL');
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
 }
-const run = DB ? describe : describe.skip;
+const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
+const ctx = { orgId: '', userId: '', campusScope: null as string[] | null };
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      // 只有課務權限：取消還沒開帳的餐不用財務權限
+      set('permissions', ['manage_courses']);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase as never, null, ctx.orgId, pool as never));
+      set('campusScope', ctx.campusScope);
+      set('auth', {
+        pool: {
+          query: pool!.query.bind(pool),
+          connect: pool!.connect.bind(pool),
+          end: async () => undefined,
+        },
+      });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
 run('停課、調課、恢復上課那天的餐（#3479）', () => {
-  const ctx = { orgId: '', userId: '' };
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
   const fx = { a: '', b: '', course: '', english: '', math: '', science: '' };
   const today = getCurrentTaipeiDateString();
   const day = (n: number) => addDaysToDateString(today, n);
@@ -164,6 +206,7 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
   };
 
   beforeAll(async () => {
+    app = (await import('../index')).default as unknown as typeof app;
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     ctx.orgId = await one(
       "insert into organizations (name) values ('#3479 契約：停課那天的餐')",
@@ -180,6 +223,7 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
     );
   });
   beforeEach(async () => {
+    ctx.campusScope = null;
     await wipe();
     fx.english = await klass(fx.a, '英文');
     fx.math = await klass(fx.a, '數學');
@@ -438,5 +482,178 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
         ['小美', false],
       ]),
     );
+  });
+
+  describe('走路由', () => {
+    type Entry = '單堂停課' | '批次停課' | '單堂調課' | '批次調課' | '恢復上課';
+    const PATHS: Record<Entry, (id: string) => [method: string, path: string, body: object]> = {
+      單堂停課: (id) => ['POST', `/${id}/cancel`, {}],
+      批次停課: (id) => ['PATCH', '/batch-cancel', { sessionIds: [id] }],
+      單堂調課: (id) => [
+        'POST',
+        `/${id}/reschedule`,
+        { newSessionDate: day(14), newStartTime: '18:00', newEndTime: '20:00' },
+      ],
+      批次調課: (id) => ['PATCH', '/batch-reschedule', { sessionIds: [id], dayOffset: 7 }],
+      恢復上課: (id) => ['PATCH', '/batch-uncancel', { sessionIds: [id] }],
+    };
+    const send = async (entry: Entry, id: string, extra: object = {}) => {
+      const [method, path, body] = PATHS[entry](id);
+      const res = await app.request(
+        `/api/sessions${path}`,
+        {
+          method,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...body, ...extra }),
+        },
+        {
+          ENVIRONMENT: 'contract',
+          WEB_URL: 'http://localhost:4200',
+          ALLOWED_ORIGINS: '',
+          SUPABASE_URL: URL,
+          SUPABASE_SECRET_KEY: KEY,
+        },
+      );
+      return {
+        status: res.status,
+        body: (await res.json()) as { code?: string; meals?: SessionMealPlan },
+      };
+    };
+    const sessionOf = async (id: string) =>
+      (
+        await q<{ status: string; date: string }>(
+          'select status, session_date::text as date from sessions where id = $1',
+          [id],
+        )
+      )[0]!;
+    const changesOf = (id: string) =>
+      q<{ change_type: string; batch_id: string | null }>(
+        'select change_type, batch_id from schedule_changes where session_id = $1 order by created_at',
+        [id],
+      );
+    /** 課堂、餐、出勤、流水整份，前後比對用 */
+    const snapshot = async () => {
+      const [row] = await q<{ all: string }>(
+        `select jsonb_build_object(
+           'sessions', (select jsonb_agg(to_jsonb(s) order by s.id) from sessions s where s.org_id = $1),
+           'meals', (select jsonb_agg(to_jsonb(m) order by m.id) from meal_records m where m.org_id = $1),
+           'attendance', (select jsonb_agg(to_jsonb(a) order by a.id) from attendance_records a where a.org_id = $1),
+           'changes', (select jsonb_agg(to_jsonb(c) order by c.id) from schedule_changes c where c.org_id = $1),
+           'notices', (select count(*) from notifications n where n.org_id = $1)
+         )::text as all`,
+        [ctx.orgId],
+      );
+      return row!.all;
+    };
+    /** 英文一堂、小明訂了餐；要恢復的先停掉 */
+    const arrange = async (entry: Entry) => {
+      const s = await session(fx.english, D7);
+      const id = await meal(await kid('小明', fx.english));
+      if (entry === '恢復上課') await change({ cancel: [s] }, cancelAll);
+      return { s, id };
+    };
+    const ENTRIES = Object.keys(PATHS) as Entry[];
+    const LOSING = ENTRIES.filter((e) => e !== '恢復上課');
+
+    it.each(ENTRIES)('15、16 %s的預覽：列出那份餐、不帶金額，什麼都沒寫', async (entry) => {
+      const { s, id } = await arrange(entry);
+      const before = await snapshot();
+      const { status, body } = await send(entry, s, { dryRun: true });
+      expect(status).toBe(200);
+      const listed = entry === '恢復上課' ? body.meals!.restorable : body.meals!.cancellable;
+      expect(listed.map((m) => [m.mealId, m.date])).toEqual([[id, D7]]);
+      expect(JSON.stringify(body)).not.toMatch(/price|amount|單價|金額/i);
+      expect(await snapshot()).toBe(before);
+    });
+
+    it.each(LOSING)('1、9 %s選取消：餐的批號就是那列流水的批號', async (entry) => {
+      const { s, id } = await arrange(entry);
+      const { status } = await send(entry, s, { meals: { cancel: [id] } });
+      expect(status).toBe(200);
+      const [row, ...more] = await changesOf(s);
+      expect(more).toEqual([]);
+      expect(row!.batch_id).toEqual(expect.any(String));
+      expect(await mealOf(id)).toMatchObject({ ordered: false, batch: row!.batch_id });
+      expect(await sessionOf(s)).toEqual(
+        entry.endsWith('停課')
+          ? { status: 'cancelled', date: D7 }
+          : { status: 'scheduled', date: day(14) },
+      );
+    });
+
+    it('10 單堂調走再調回：問訂回，選了就訂回', async () => {
+      const { s, id } = await arrange('單堂調課');
+      await send('單堂調課', s, { meals: { cancel: [id] } });
+      const back = { newSessionDate: D7 };
+      const { body } = await send('單堂調課', s, { ...back, dryRun: true });
+      expect(body.meals!.restorable.map((m) => m.mealId)).toEqual([id]);
+      expect((await send('單堂調課', s, { ...back, meals: { restore: [id] } })).status).toBe(200);
+      expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null, price: 80 });
+    });
+
+    it('11 恢復上課：照選的訂回', async () => {
+      const { s, id } = await arrange('恢復上課');
+      expect((await send('恢復上課', s, { meals: { restore: [id] } })).status).toBe(200);
+      expect(await sessionOf(s)).toMatchObject({ status: 'scheduled' });
+      expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null, price: 80 });
+    });
+
+    it.each(ENTRIES)('14 %s：看完預覽又有人訂或取消，回 409、什麼都沒寫', async (entry) => {
+      const { s, id } = await arrange(entry);
+      const late = await meal(await kid('小美', fx.english));
+      if (entry === '恢復上課') {
+        await q(
+          'update meal_records set ordered = false, cancelled_batch_id = $2 where id = $1',
+          [late, randomUUID()],
+        );
+      }
+      const before = await snapshot();
+      const meals = entry === '恢復上課' ? { restore: [id] } : { cancel: [id] };
+      const { status, body } = await send(entry, s, { meals });
+      expect([status, body.code]).toEqual([409, 'MEALS_CHANGED']);
+      expect(await snapshot()).toBe(before);
+    });
+
+    it.each(ENTRIES)('%s沒帶餐的選擇：課照改，餐不動', async (entry) => {
+      const { s, id } = await arrange(entry);
+      const before = await mealOf(id);
+      expect((await send(entry, s)).status).toBe(200);
+      expect(await changesOf(s)).toHaveLength(1);
+      expect(await mealOf(id)).toEqual(before);
+    });
+
+    it('16 只管 B 校的不能停 A 校的課，預覽也不行', async () => {
+      const { s, id } = await arrange('單堂停課');
+      ctx.campusScope = [fx.b];
+      const before = await snapshot();
+      expect((await send('單堂停課', s, { dryRun: true })).status).toBe(403);
+      expect((await send('單堂停課', s, { meals: { cancel: [id] } })).status).toBe(403);
+      expect(await snapshot()).toBe(before);
+    });
+
+    it('稽核記批號、哪幾位、哪一天、怎麼決定的', async () => {
+      const s = await session(fx.english, D7);
+      const [ming, mei] = [await kid('小明', fx.english), await kid('小美', fx.english)];
+      const [a, b] = [await meal(ming), await meal(mei)];
+      const details = async (action: string) =>
+        vi.waitFor(async () => {
+          const [row] = await q<{ meals: Record<string, unknown> }>(
+            `select details->'meals' as meals from audit_logs where org_id = $1 and action = $2
+              and resource_id = $3`,
+            [ctx.orgId, action, s],
+          );
+          expect(row).toBeDefined();
+          return row!.meals;
+        });
+      const who = (studentId: string) => [{ studentId, date: D7, classId: fx.english }];
+      await send('單堂停課', s, { meals: { cancel: [a], keep: [b] } });
+      expect(await details('cancel_session')).toEqual({
+        batchId: (await mealOf(a)).batch,
+        cancelled: who(ming),
+        kept: who(mei),
+        restored: [],
+        notRestored: [],
+      });
+    });
   });
 });

@@ -1,6 +1,13 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import { withTx } from './pg-tx';
+import {
+  planSessionMeals,
+  writeSessionMeals,
+  type SessionDayChange,
+  type SessionMealChoice,
+  type SessionMealPlan,
+} from './session-meals';
 import { recalcLeaveAttendance, type SessionSlot } from './session-move-attendance';
 import { clearClassEndKeepsInTx } from './session-waivers';
 import type { AttendanceMark } from './waived-attended';
@@ -35,6 +42,64 @@ export interface SessionUpdate {
   readonly set: Partial<Record<SessionColumn, string | null>>;
 }
 
+export interface SessionBatchResult {
+  readonly reverted: AttendanceMark[];
+  /** 沒帶 `meals` 就是 null */
+  readonly meals: SessionMealPlan | null;
+}
+
+/** 預覽：丟出來讓交易整筆退回，結果帶在身上 */
+class PreviewRollback extends Error {
+  constructor(readonly meals: SessionMealPlan) {
+    super('preview');
+  }
+}
+
+/**
+ * 停課、調課、恢復上課的預覽（#3479）：真的改一次課、列出那天的餐，再整筆退回。
+ * 跟實寫同一段 SQL，看到的就是按下去的結果；撞唯一鍵也會在這裡就丟出來。
+ */
+export async function previewSessionMeals(
+  pool: Pool,
+  orgId: string,
+  p: {
+    readonly updates: readonly SessionUpdate[];
+    readonly today: string;
+    readonly days: readonly SessionDayChange[];
+  },
+): Promise<SessionMealPlan> {
+  try {
+    return await withTx(pool, async (db) => {
+      await updateSessions(db, orgId, p.updates);
+      throw new PreviewRollback(
+        await planSessionMeals(db, { orgId, today: p.today, changes: p.days }),
+      );
+    });
+  } catch (err) {
+    if (err instanceof PreviewRollback) return err.meals;
+    throw err;
+  }
+}
+
+async function updateSessions(
+  db: PoolClient,
+  orgId: string,
+  updates: readonly SessionUpdate[],
+): Promise<void> {
+  for (const u of updates) {
+    if (u.ids.length === 0) continue;
+    const cols = Object.keys(u.set) as SessionColumn[];
+    if (cols.length === 0 || cols.some((col) => !(col in CAST))) {
+      throw new Error(`writeSessionBatch：不能改的欄位 ${cols.join(',')}`);
+    }
+    const sets = cols.map((col, i) => `${col} = $${i + 3}${CAST[col]}`).join(', ');
+    await db.query(
+      `update public.sessions set ${sets} where org_id = $1::uuid and id = any($2::uuid[])`,
+      [orgId, [...u.ids], ...cols.map((col) => u.set[col] ?? null)],
+    );
+  }
+}
+
 export async function writeSessionBatch(
   pool: Pool,
   orgId: string,
@@ -47,21 +112,17 @@ export async function writeSessionBatch(
     readonly moved?: { readonly recordedBy: string; readonly before: readonly SessionSlot[] };
     /** 這批是復課：這幾堂收班留下的 0 元紀錄一起清（#3469）；別的批次不給 */
     readonly uncancelledBy?: { readonly userId: string; readonly userName: string | null };
+    /** 停課、調課、恢復上課那天的餐照行政選的寫（#3479）；沒帶就不動餐 */
+    readonly meals?: {
+      readonly batchId: string;
+      readonly today: string;
+      readonly days: readonly SessionDayChange[];
+      readonly choice: SessionMealChoice;
+    };
   },
-): Promise<AttendanceMark[]> {
+): Promise<SessionBatchResult> {
   return withTx(pool, async (db) => {
-    for (const u of p.updates) {
-      if (u.ids.length === 0) continue;
-      const cols = Object.keys(u.set) as SessionColumn[];
-      if (cols.length === 0 || cols.some((col) => !(col in CAST))) {
-        throw new Error(`writeSessionBatch：不能改的欄位 ${cols.join(',')}`);
-      }
-      const sets = cols.map((col, i) => `${col} = $${i + 3}${CAST[col]}`).join(', ');
-      await db.query(
-        `update public.sessions set ${sets} where org_id = $1::uuid and id = any($2::uuid[])`,
-        [orgId, [...u.ids], ...cols.map((col) => u.set[col] ?? null)],
-      );
-    }
+    await updateSessions(db, orgId, p.updates);
     if (p.uncancelledBy) {
       const sessionIds = p.updates.flatMap((u) => u.ids);
       await clearClassEndKeepsInTx(db, { orgId, sessionIds, ...p.uncancelledBy });
@@ -84,6 +145,10 @@ export async function writeSessionBatch(
         [JSON.stringify(changes)],
       );
     }
-    return reverted;
+    if (!p.meals) return { reverted, meals: null };
+    const { batchId, today, days, choice } = p.meals;
+    const plan = await planSessionMeals(db, { orgId, today, changes: days });
+    await writeSessionMeals(db, { orgId, batchId, plan, choice });
+    return { reverted, meals: plan };
   });
 }

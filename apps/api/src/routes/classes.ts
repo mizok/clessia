@@ -3211,7 +3211,7 @@ app.openapi(
       let reverted: AttendanceMark[];
       try {
         // 改時間、請假重算、流水同一筆交易（#3238）
-        reverted = await writeSessionBatch(getAuth(c).pool, orgId, {
+        ({ reverted } = await writeSessionBatch(getAuth(c).pool, orgId, {
           updates: [
             { ids: processableIds, set: { start_time: newStartTime, end_time: newEndTime } },
           ],
@@ -3233,7 +3233,7 @@ app.openapi(
             reason: '批次改時間',
             created_by_name: actorName,
           })),
-        });
+        }));
       } catch (err) {
         console.error(
           '[classes/batch-update-time] 寫入失敗（已回滾）:',

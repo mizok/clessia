@@ -265,3 +265,22 @@ export async function writeSessionMeals(
      returning m.id`,
   );
 }
+
+/** 稽核記這幾份餐怎麼決定的；重發恢復上課的通知從這裡查誰訂回、誰沒訂回 */
+export function mealAuditDetails(
+  batchId: string,
+  plan: SessionMealPlan,
+  choice: SessionMealChoice,
+): Record<string, unknown> {
+  const pick = (listed: readonly SessionMeal[], ids: readonly string[]) =>
+    listed
+      .filter((m) => ids.includes(m.mealId))
+      .map(({ studentId, date, classId }) => ({ studentId, date, classId }));
+  return {
+    batchId,
+    cancelled: pick(plan.cancellable, choice.cancel),
+    kept: pick(plan.cancellable, choice.keep),
+    restored: pick(plan.restorable, choice.restore),
+    notRestored: pick(plan.restorable, choice.drop),
+  };
+}
