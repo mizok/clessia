@@ -347,7 +347,7 @@
                 <span class="flex-1"
                   >{{ a.createdAt.slice(0, 10) }} {{ reasonLabel[a.reason] }}</span
                 >
-                @if (a.reason !== 'withdrawal_settle') {
+                @if (a.reason !== 'withdrawal_settle' && a.reason !== 'class_end_settle') {
                   <span class="tabular-nums">{{ money(a.amount) }}</span>
                 }
                 @if (a.receiptNo !== null) {

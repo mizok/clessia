@@ -265,13 +265,14 @@ export async function paidSinceWaiver(
 /**
  * 補收一堂：那列金額改 0（問過、決定照收）、同張帳單加一筆正明細＝目前全部金額，負明細不動、不刪列。
  * 明細標 waiver_role='recharge'：作廢重開照抄、不能改；算這班剩下的學費時算進去。
+ * 帶原本那筆決定的 id：那堂之後被新的不收蓋掉，舊決定的明細加總仍是 0，不會再整筆補收一次（#3469）。
  */
 export async function rechargeWaiverInTx(
   db: PoolClient,
   input: { orgId: string; waiverId: string; by: string; note: string },
 ): Promise<string> {
   const { rows } = await db.query(
-    `select w.amount, w.invoice_id, w.enrollment_id, s.session_date::text as d
+    `select w.amount, w.invoice_id, w.enrollment_id, w.refund_action_id, s.session_date::text as d
        from public.session_waivers w left join public.sessions s on s.id = w.session_id
       where w.org_id = $1::uuid and w.id = $2::uuid`,
     [input.orgId, input.waiverId],
@@ -280,12 +281,19 @@ export async function rechargeWaiverInTx(
     amount: number;
     invoice_id: string;
     enrollment_id: string;
+    refund_action_id: string | null;
     d: string | null;
   };
   const ins = await db.query(
-    `insert into public.invoice_items (invoice_id, enrollment_id, type, note, amount, waiver_role)
-     values ($1, $2, 'adjustment', $3, $4, 'recharge') returning id`,
-    [w.invoice_id, w.enrollment_id, `補收：${w.d ?? ''} 那堂（${input.note}）`, w.amount],
+    `insert into public.invoice_items (invoice_id, enrollment_id, type, note, amount, waiver_role, refund_action_id)
+     values ($1, $2, 'adjustment', $3, $4, 'recharge', $5) returning id`,
+    [
+      w.invoice_id,
+      w.enrollment_id,
+      `補收：${w.d ?? ''} 那堂（${input.note}）`,
+      w.amount,
+      w.refund_action_id,
+    ],
   );
   await db.query(
     `update public.session_waivers set amount = 0, recharged_at = now(), recharged_by = $3

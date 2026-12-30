@@ -58,6 +58,7 @@ const REASON_LABEL: Record<RefundReason, string> = {
   mistake: '收錯了，全退',
   transfer: '轉班',
   withdrawal_settle: '退班時的決定',
+  class_end_settle: '班結束時的決定',
   keep_overpaid: '決定不退多繳的',
 };
 
