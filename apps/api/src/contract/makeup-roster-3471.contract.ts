@@ -685,6 +685,13 @@ run('#3471 補課名單：各呼叫端', () => {
       const text = JSON.stringify((await read('admin', `/api/meals?date=${date}`))['data']);
       return [hua, ming].filter((id) => text.includes(id));
     };
+    // 那天唯一的補課也停了：看那堂的名單，沒排到的一樣不列
+    await q("update sessions set status = 'cancelled' where id = $1", [slot.makeup.id]);
+    try {
+      expect(await who(MAKEUP)).toEqual([hua]);
+    } finally {
+      await q("update sessions set status = 'scheduled' where id = $1", [slot.makeup.id]);
+    }
     const stopped = await one(
       `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
        values ($1, $2, $3, '10:00', '11:00', 'cancelled', 'unassigned')`,
