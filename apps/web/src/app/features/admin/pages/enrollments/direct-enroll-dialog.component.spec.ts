@@ -607,6 +607,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         effectiveFrom: '2027-03-15',
         effectiveTo: null,
         classId: 'class-1',
+        studentId: 'stu-1',
         feeTemplateId: 'ft-p',
       });
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(

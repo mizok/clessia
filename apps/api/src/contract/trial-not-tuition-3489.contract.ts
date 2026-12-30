@@ -328,7 +328,8 @@ run('試聽過的那堂只收試聽費，不算進學費（#3489）', () => {
       'subjects',
       'campuses',
     ]) {
-      await q(`delete from ${table} where org_id = any($1::uuid[])`, [[ctx.orgId, fx.other]]);
+      // audit_logs.org_id 是 text
+      await q(`delete from ${table} where org_id::text = any($1::text[])`, [[ctx.orgId, fx.other]]);
     }
     await q('delete from organizations where id = any($1::uuid[])', [[ctx.orgId, fx.other]]);
   }, 120_000);
