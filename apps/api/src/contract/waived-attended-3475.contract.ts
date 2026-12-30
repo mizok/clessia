@@ -548,6 +548,18 @@ run('不收的堂後來記成有來（#3475）', () => {
     expect(await notes()).toEqual([]);
   });
 
+  it('重報後記的不收，那堂調到重報之前才上：算舊報名的，不通知', async () => {
+    await q("update enrollments set status = 'withdrawal', effective_to = $2 where id = $1", [
+      fx.enrollment,
+      day(-6),
+    ]);
+    const again = await enroll(day(-5), null);
+    const s = await session(day(-8));
+    await waive(s.id, 375, again);
+    expect(await batch(s.event, 'present')).not.toHaveProperty('waivedNames');
+    expect(await notes()).toEqual([]);
+  });
+
   it('同一堂只有小明不收：別人有來不通知', async () => {
     const s = await session(day(-3));
     await waive(s.id);
