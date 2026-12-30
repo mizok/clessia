@@ -827,6 +827,11 @@ describe('LeavePage', () => {
         fixture.detectChanges();
         expect(dates()).toEqual(['2026-04-01', '2026-04-08']);
         expect(q('filter-chip-period')!.textContent).toContain('自訂（4/1–4/8）');
+
+        // 換到別的期間再選自訂：從空的開始挑，不拿上次的日期去查
+        pick('7');
+        pick('custom');
+        expect(dates()).toEqual([undefined, undefined]);
       });
 
       it('清除篩選：期間回到不限、日期欄收掉', () => {
@@ -863,6 +868,19 @@ describe('LeavePage', () => {
       component['loadClasses']();
       expect(component['classId']()).toBeNull();
       expect(calls().at(-1)![0]['classId']).toBeUndefined();
+    });
+
+    it('篩選列的課程、開課班各接到自己的條件；選的班還在清單裡就留著', () => {
+      component['tab'].set('all');
+      component['onBarChange']({ key: 'course', value: 'course-1' });
+      expect(component['courseId']()).toBe('course-1');
+      expect(component['classId']()).toBeNull();
+      component['onBarChange']({ key: 'class', value: 'class-1' });
+      component['loadClasses']();
+      expect(component['classId']()).toBe('class-1');
+      expect(calls().at(-1)![0]).toEqual(
+        expect.objectContaining({ courseId: 'course-1', classId: 'class-1' }),
+      );
     });
 
     it('選學生帶 studentId（只在全部分頁），清除篩選全清', () => {

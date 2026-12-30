@@ -1,9 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { NEVER, of, throwError } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 
 import { StudentsService, type Student } from '@core/students.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { FilterBarComponent } from '@shared/components/filter-bar/filter-bar.component';
 
 import { StudentsPage } from './students.page';
 
@@ -408,7 +410,10 @@ describe('StudentsPage（老師端）', () => {
       expect(q('filter-bar-count')).toBeNull();
       expect(q('filter-bar-conditions')).toBeNull();
 
-      component['classFilter'].set('數學班 A');
+      // 從篩選列選，不直接改 signal：接線斷掉要抓得到
+      fixture.debugElement
+        .query(By.directive(FilterBarComponent))
+        .triggerEventHandler('changed', { key: 'class', value: '數學班 A' });
       fixture.detectChanges();
       expect(q('filter-bar-count')!.textContent!.trim()).toBe('1');
       expect(q('filter-chip-class')!.textContent!.replace(/\s+/g, '')).toBe('班級：數學班A');
