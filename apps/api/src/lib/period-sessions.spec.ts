@@ -30,6 +30,7 @@ const s = (
   takenSessionId: sessionId,
   attendeeIds: null,
   classEndCancelled: false,
+  trials: [],
   ...over,
 });
 const cancelled = (id: string, date: string, cancelledAt: string): PeriodSession =>

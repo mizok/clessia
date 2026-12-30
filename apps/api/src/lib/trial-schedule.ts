@@ -63,6 +63,8 @@ export type ScheduleTrialOutcome =
       readonly dueDate: string;
       /** 改安排時作廢的舊試聽單 */
       readonly voidedInvoiceId: string | null;
+      /** 改安排：他已經報名原本那班，學費沒收的那堂要不要改請人看（#3489） */
+      readonly enrolled: boolean;
     };
 
 export type UnscheduleTrialOutcome =
@@ -72,6 +74,8 @@ export type UnscheduleTrialOutcome =
       readonly status: 'done';
       readonly previousStatus: string;
       readonly voidedInvoiceId: string | null;
+      /** 他已經報名試聽那班（#3489） */
+      readonly enrolled: boolean;
     };
 
 const VOID_REASON = '試聽取消';
@@ -94,6 +98,7 @@ interface LockedRequest {
   status: string;
   course_id: string;
   student_id: string;
+  class_id: string | null;
   invoice_id: string | null;
   campus_id: string;
 }
@@ -105,7 +110,7 @@ async function lockRequest(
   scope: CampusScope,
 ): Promise<LockedRequest | null> {
   const { rows } = await db.query<LockedRequest>(
-    `SELECT tr.status::text, tr.course_id, tr.student_id, tr.invoice_id, co.campus_id
+    `SELECT tr.status::text, tr.course_id, tr.student_id, tr.class_id, tr.invoice_id, co.campus_id
        FROM trial_requests tr JOIN courses co ON co.id = tr.course_id
       WHERE tr.id = $1 AND tr.org_id = $2
         FOR UPDATE OF tr`,
@@ -128,6 +133,27 @@ async function invoicePaid(db: PoolClient, orgId: string, invoiceId: string): Pr
     [invoiceId, orgId],
   );
   return Number(rows[0]?.n ?? 0) > 0;
+}
+
+/**
+ * 排好的試聽要拿掉時，他是不是已經報名那班（月繳、期繳）：帳單沒收試聽那堂，系統不自動改帳，提示人去看（#3489）。
+ * 堂數制不看：扣幾堂照紀錄即時算，沒有開好的金額要改
+ */
+async function enrolledInTrialClass(
+  db: PoolClient,
+  orgId: string,
+  req: LockedRequest,
+): Promise<boolean> {
+  if (req.status !== 'scheduled' || !req.class_id) return false;
+  const { rows } = await db.query(
+    `SELECT 1 FROM enrollments
+      WHERE org_id = $1 AND student_id = $2 AND class_id = $3
+        AND status IN ('active', 'pending_payment', 'suspended')
+        AND billing_mode IN ('monthly', 'period')
+      LIMIT 1`,
+    [orgId, req.student_id, req.class_id],
+  );
+  return rows.length > 0;
 }
 
 async function voidTrialInvoice(
@@ -262,6 +288,7 @@ export async function scheduleTrial(
       amount: input.fee,
       dueDate,
       voidedInvoiceId,
+      enrolled: await enrolledInTrialClass(db, orgId, req),
     };
   });
 }
@@ -306,6 +333,11 @@ export async function unscheduleTrial(
         : `UPDATE trial_requests SET status = 'cancelled' WHERE id = $1 AND org_id = $2`,
       [input.requestId, orgId],
     );
-    return { status: 'done', previousStatus: req.status, voidedInvoiceId };
+    return {
+      status: 'done',
+      previousStatus: req.status,
+      voidedInvoiceId,
+      enrolled: await enrolledInTrialClass(db, orgId, req),
+    };
   });
 }

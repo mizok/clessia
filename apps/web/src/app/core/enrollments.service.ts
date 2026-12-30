@@ -263,6 +263,10 @@ export interface ProrationPreviewInput {
   feeTemplateId: string;
   /** 談定金額；給了就蓋過方案的定價 */
   agreedAmount?: number;
+  /** 選好的學生：他在這班試聽的那堂不收學費（#3489） */
+  studentId?: string;
+  /** 一次報好幾個人：回 `trialCount` */
+  studentIds?: readonly string[];
 }
 
 export interface ProrationPreview {
@@ -281,6 +285,8 @@ export interface ProrationPreview {
   opensOn: string | null;
   /** 報名那期已經沒課、算在下一堂課那期時，那堂哪天上；其餘 null（#3531） */
   nextLessonOn: string | null;
+  /** `studentIds` 裡有幾位試聽過這班、金額會跟 `amount` 不一樣（#3489） */
+  trialCount: number;
 }
 
 export interface CopyFromClassInput extends BatchPlan {

@@ -17,15 +17,16 @@ import {
   billableSessions,
   billedSessionsOf,
   forStudent,
+  isOwnTrial,
   periodSessions,
   sessionCounts,
+  trialDaysOf,
   type PayableEnrollment,
   type PeriodSession,
 } from './period-sessions';
 import {
   monthRange,
   notOpenYet,
-  prorate,
   sessionsFee,
   type DateRange,
   type ProrationBasis,
@@ -197,12 +198,14 @@ interface PlanInput {
 const AFTER_LAST_DAY =
   '(s.session_date > $3::date or (s.session_date = $3::date and s.start_time >= $4::time))';
 
-/** 試聽來過的那堂不是這筆報名的出席（同 #3280） */
-const NOT_TRIAL = `not exists (
+/** `sessions`（SQL，課堂 id）都不是這位的試聽；`e` 報名 */
+const notTrial = (sessions: string) => `not exists (
   select 1 from public.trial_sessions ts
     join public.trial_requests tr on tr.id = ts.trial_request_id
-   where ts.session_id = s.id and tr.org_id = e.org_id and tr.student_id = e.student_id
+   where ts.session_id in (${sessions}) and tr.org_id = e.org_id and tr.student_id = e.student_id
      and tr.status in ('scheduled', 'completed'))`;
+/** 試聽來過的那堂不是這筆報名的出席（同 #3280）；`s` 課堂 */
+export const NOT_TRIAL = notTrial('s.id');
 
 /** 這筆報名在這班的出勤（`ar`、課堂 `s`），參數 `$1` 機構、`$2` 報名。停權也用 */
 export const ATTENDANCE = `
@@ -588,23 +591,17 @@ export async function readUnbilled(
       billingPeriodId: c.billingPeriodId,
     });
     if (billed.size > 0) continue;
+    // 他的試聽、試聽那堂的補課都不算應上的（#3489）
     // 那段一堂應上的課都沒有就不列（#3477 (b)）；按天折算或還沒排課時 tuitionUsage 會改算天數，所以另外數堂
     const { rows: had } = await db.query(
       `select 1 from public.sessions s
+         join public.enrollments e on e.id = $2::uuid and e.class_id = s.class_id
         where s.org_id = $1::uuid and s.status <> 'cancelled'
-          and s.class_id = (select class_id from public.enrollments where id = $2::uuid)
+          and ${notTrial('s.id, s.makeup_for_session_id')}
           and s.session_date between greatest($3::date, $5::date) and least($4::date, $6::date)
-          and (s.attendee_ids is null or $7::uuid = any(s.attendee_ids))
+          and (s.attendee_ids is null or e.student_id = any(s.attendee_ids))
         limit 1`,
-      [
-        orgId,
-        enrollmentId,
-        c.start,
-        c.end,
-        enrollment.billable_from,
-        lastDay,
-        enrollment.student_id,
-      ],
+      [orgId, enrollmentId, c.start, c.end, enrollment.billable_from, lastDay],
     );
     if (had.length === 0) continue;
     const usage = await tuitionUsage(
@@ -745,6 +742,7 @@ export const billedWho = (
   classEndDate: item.billed_class_end,
   effectiveTo: cover.to,
   lastDayUntil: enrollment.last_day_until,
+  billedAt: item.issued,
 });
 
 /**
@@ -790,6 +788,7 @@ async function tuitionUsage(
       effectiveFrom: from,
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
+      billedAt: item.issued,
     };
     const full = sessionCounts(
       asBilled(rows, item, enrollment.student_id),
@@ -813,14 +812,25 @@ async function tuitionUsage(
     }
     // 這期一堂都沒排（或都不用付）：退回按天，同 `prorate`
   }
-  const { amount } = prorate('days', item.amount, range, { from, to: stopDay }, null, null);
   const end = stopDay < range.end ? stopDay : range.end;
-  return {
-    amount,
-    used: dayCount(range.start, end),
-    total: dayCount(range.start, range.end),
-    unit: 'day',
-  };
+  // 他試聽的那幾天，這張帳單沒有收（#3489）
+  const who = { studentId: enrollment.student_id, billedAt: item.issued };
+  const trialDays = new Set(
+    (
+      (
+        await trialDaysOf(db, {
+          orgId: input.orgId,
+          classIds: [enrollment.class_id],
+          period: range,
+        })
+      ).get(enrollment.class_id) ?? []
+    )
+      .filter((t) => isOwnTrial([t], who))
+      .map((t) => t.date),
+  );
+  const used = dayCount(range.start, end) - [...trialDays].filter((d) => d <= end).length;
+  const total = dayCount(range.start, range.end) - trialDays.size;
+  return { amount: sessionsFee(item.amount, used, total), used, total, unit: 'day' };
 }
 
 interface PackUse {

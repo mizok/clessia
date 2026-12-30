@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { SystemClockService } from '@core/system-clock.service';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
@@ -8,6 +9,7 @@ import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
+import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
 
 import { CopyRosterDialogComponent } from './copy-roster-dialog.component';
 
@@ -68,6 +70,18 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     expect(el.querySelector('app-batch-plan-fields')).not.toBeNull();
     cmp.submit();
     expect(copyFromClass).not.toHaveBeenCalled();
+  });
+
+  it('選到的學生帶去試算（#3489：試聽過這班的人金額會不一樣）', () => {
+    const { cmp, el, fixture } = setup();
+    cmp.sourceEnrollments.set([
+      { id: 'e1', studentId: 's1', status: 'active' },
+      { id: 'e2', studentId: 's2', status: 'suspended' },
+    ]);
+    fixture.detectChanges();
+    expect(el.querySelector('app-batch-plan-fields')).not.toBeNull();
+    const fields = fixture.debugElement.query(By.directive(BatchPlanFieldsComponent));
+    expect(fields.componentInstance.studentIds()).toEqual(['s1']);
   });
 
   it('來源班已經結束：跟著班結束的照結束前的狀態算人數，自己退班的不算（#3476）', () => {

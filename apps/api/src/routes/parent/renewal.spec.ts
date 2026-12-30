@@ -101,10 +101,13 @@ function fakeChildDb(fixture: {
               takenSessionId: off ? null : `s${i}`,
               attendeeIds: null,
               classEndCancelled: false,
+              trials: [],
             },
           ]);
         });
-      const sessions = new Map([...out].map(([id, rows]) => [id, { rows, openEnded: false }]));
+      const sessions = new Map(
+        [...out].map(([id, rows]) => [id, { rows, openEnded: false, trialDays: [] }]),
+      );
       return { sessions, error: fixture.sessionsError ? new Error('boom') : null };
     },
     // 班的起訖（#3501，SQL）；算法在 lib/proration.spec，取哪個結束日在 contract/class-days-3501
