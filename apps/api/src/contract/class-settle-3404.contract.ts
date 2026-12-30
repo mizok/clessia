@@ -861,6 +861,16 @@ run('班結束後要處理的名單（#3404）', () => {
           { date: '2026-01-21' },
         ],
       });
+      // 結束日還沒過：名單列餐，但還開不了單人表單
+      const form = (today: string) =>
+        classSettleForm(pool!, {
+          orgId: ctx.orgId,
+          campusIds: null,
+          enrollmentId: kid.id,
+          today,
+        });
+      expect(await form(END)).toBeNull();
+      expect(await form('2026-01-19')).toMatchObject({ meals: [{ date: '2026-01-21' }] });
       await q('update enrollment_end_snapshots set settled_at = now() where enrollment_id = $1', [
         kid.id,
       ]);
