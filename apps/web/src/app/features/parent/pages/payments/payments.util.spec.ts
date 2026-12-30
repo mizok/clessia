@@ -40,6 +40,7 @@ const item = (over: Partial<ParentInvoice['items'][number]> = {}) => ({
 const invoice = (overrides: Partial<ParentInvoice> = {}): ParentInvoice => ({
   id: 'inv-1',
   report: null,
+  withdrawal: null,
   invoiceNo: 'INV-2611-417',
   issuedAt: '2026-11-01',
   dueDate: '2026-11-13',
@@ -61,6 +62,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   pageSize: 100,
   totalDue: 2800,
   overpaid: 0,
+  settlingClasses: [],
   counts: { pending: 1, paid: 0, voided: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
@@ -199,6 +201,16 @@ describe('statusText／rowLabel（③G 狀態、③B 可及名稱）', () => {
     expect(rowLabel(over, TODAY)).toContain('已繳清 · 多繳 300 元');
     expect(statusText(invoice({ status: 'paid', netPaid: 4800 }), TODAY)).toBe('已繳清');
   });
+  it('退班造成的多繳（#3512）：寫班名「已退班，結算中」、不寫金額；決定不退 → 已繳清', () => {
+    const at = (classNames: string[], kept: boolean) =>
+      invoice({ status: 'paid', total: 1500, netPaid: 3000, withdrawal: { classNames, kept } });
+    expect(statusText(at(['國二數學'], false), TODAY)).toBe('國二數學已退班，結算中');
+    expect(rowLabel(at(['國二數學'], false), TODAY)).toMatch(/，國二數學已退班，結算中$/);
+    expect(statusText(at(['國二英文', '國二數學'], false), TODAY)).toBe(
+      '國二英文、國二數學已退班，結算中',
+    );
+    expect(statusText(at(['國二數學'], true), TODAY)).toBe('已繳清');
+  });
   it('名稱不含單號；待繳、已繳清、作廢各一種', () => {
     const partial = invoice({ status: 'partial', netPaid: 2000 });
     expect(rowLabel(partial, TODAY)).toBe(
@@ -232,6 +244,12 @@ describe('bandText（③A）', () => {
     expect(
       bandText('張宇軒', meta({ totalDue: 0, total: 3, overpaid: 300 }), settled, TODAY).sub,
     ).toBe('多繳了 300 元，請問櫃檯怎麼處理。');
+    // #3512：退班結算中寫班名；別張另外多繳的照寫
+    const settling = { totalDue: 0, total: 3, settlingClasses: ['國二數學'] };
+    expect(bandText('張宇軒', meta(settling), settled, TODAY).sub).toBe('國二數學已退班，結算中。');
+    expect(bandText('張宇軒', meta({ ...settling, overpaid: 300 }), settled, TODAY).sub).toBe(
+      '國二數學已退班，結算中。另外多繳了 300 元，請問櫃檯怎麼處理。',
+    );
     expect(bandText('張宇軒', null, settled, TODAY)).toEqual({
       title: ['張宇軒', '帳單沒讀到。'],
       sub: '',
