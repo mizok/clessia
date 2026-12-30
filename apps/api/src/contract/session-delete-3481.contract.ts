@@ -270,8 +270,17 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       "select id from sessions where class_id = $1 and session_date = '2027-03-11'",
       [c.id],
     );
+    // 第二次刪的那堂改過時間：紀錄要更新成這次的（不是 do nothing 留著第一次的）
+    await q("update sessions set start_time = '18:30', end_time = '20:30' where id = $1", [
+      again!.id,
+    ]);
     expect(await del(again!.id)).toMatchObject({ status: 'done' });
-    expect(await q('select 1 from session_skips where class_id = $1', [c.id])).toHaveLength(1);
+    expect(
+      await q('select to_char(start_time, $2) as t from session_skips where class_id = $1', [
+        c.id,
+        'HH24:MI',
+      ]),
+    ).toEqual([{ t: '18:30' }]);
   });
 
   it('直接改了固定時段的時間：刪過的那天照樣不排（只比對日期）', async () => {
@@ -351,6 +360,13 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
     });
   });
 
+  it('停課的不看時間：已經過了時間的停課課堂可以刪', async () => {
+    const c = await klass(['2026-12-03']);
+    await q("update sessions set status = 'cancelled' where id = $1", [c.sessions[0]]);
+    expect(await blocksOf(c.sessions[0]!)).toEqual([]);
+    expect(await del(c.sessions[0]!)).toMatchObject({ status: 'done' });
+  });
+
   describe('擋下來的（每種一則）', () => {
     it('已經開始上課（老師忘了點名）', async () => {
       const c = await klass(['2026-12-03']);
@@ -408,6 +424,30 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         [ctx.orgId, fx.campus, e.studentId],
       );
       expect(await blocksOf(c.sessions[0]!)).toEqual(['checkin']);
+    });
+
+    it('還沒算成出勤的刷卡（勾掉的那堂）也擋，不管是不是這班的學生', async () => {
+      const c = await klass();
+      const outsider = await student();
+      await q(
+        `insert into daily_checkins (org_id, campus_id, student_id, checkin_date, checked_in_at, source, unticked_session_ids)
+         values ($1, $2, $3, '2027-03-04', now(), 'scan', array[$4::uuid])`,
+        [ctx.orgId, fx.campus, outsider, c.sessions[0]],
+      );
+      expect(await blocksOf(c.sessions[0]!)).toEqual(['checkin']);
+    });
+
+    it('那天只有別班的學生刷卡：不擋', async () => {
+      const c = await klass();
+      const other = await klass();
+      const e = await enroll(other.id);
+      await q(
+        `insert into daily_checkins (org_id, campus_id, student_id, checkin_date, checked_in_at, source)
+         values ($1, $2, $3, '2027-03-04', now(), 'scan')`,
+        [ctx.orgId, fx.campus, e.studentId],
+      );
+      expect(await blocksOf(c.sessions[0]!)).toEqual([]);
+      expect(await blocksOf(other.sessions[0]!)).toEqual(['checkin']);
     });
 
     it('有人排了這堂試聽', async () => {
