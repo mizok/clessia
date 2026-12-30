@@ -872,6 +872,8 @@ const OverpaidRowSchema = z.object({
   total: z.number(),
   netPaid: z.number(),
   overpaid: z.number(),
+  /** 退班造成的（#3512） */
+  fromWithdrawal: z.boolean(),
 });
 
 app.openapi(

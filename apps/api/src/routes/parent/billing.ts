@@ -11,6 +11,7 @@ import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 import { paymentInfoEntries } from '../../lib/payment-info';
 import type { ChildDb } from '../../lib/child-db';
+import type { WithdrawSettling } from '../../lib/overpaid-queue';
 import {
   InvoiceMealRecordSchema,
   MEAL_RECORD_COLUMNS,
@@ -89,6 +90,11 @@ const ParentInvoiceSchema = z
      * confirmed 不回（收款紀錄已在 payments）。沒回報過 → null。備註、經手人不回
      */
     report: ParentReportSchema.nullable(),
+    /**
+     * 多繳是退班造成的（#3512）：哪幾班、財務決定不退了沒。不帶原因（只給行政）。
+     * 不是退班來的、沒多繳、退完了 → null
+     */
+    withdrawal: z.object({ classNames: z.array(z.string()), kept: z.boolean() }).nullable(),
     createdAt: z.string(),
   })
   .openapi('ParentInvoice');
@@ -112,8 +118,10 @@ const ListResponseSchema = z
       pageSize: z.number().int().min(1),
       /** 這個孩子全部未繳清帳單的 (total − netPaid) 加總，不分頁截斷 */
       totalDue: z.number(),
-      /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢不算 */
+      /** 已繳清但收的比應繳多的部分加總（多繳，#3219），不分頁截斷；多退、作廢、退班造成的（#3512）不算 */
       overpaid: z.number(),
+      /** 退了、帳還沒結完的班（#3512），不分頁截斷；財務決定不退的不算 */
+      settlingClasses: z.array(z.string()),
       /**
        * 補習班帳戶資訊（#1073）：**待繳帳單所屬分校**的生效值（分校覆寫 → 機構預設，#3298），以內容去重；
        * 沒有待繳的帳單就看在籍分校。
@@ -175,7 +183,8 @@ function toParentInvoice(
   periodNames: ReadonlyMap<string, string>,
   reports: ReadonlyMap<string, ParentReport>,
   /** 試聽單 id → 試聽的班名（④）：試聽明細沒有報名，明細的 note 又不外流 */
-  trialClassNames: ReadonlyMap<string, string> = new Map(),
+  trialClassNames: ReadonlyMap<string, string>,
+  withdrawals: ReadonlyMap<string, WithdrawSettling>,
 ) {
   return {
     id: invoice.id,
@@ -209,9 +218,13 @@ function toParentInvoice(
       receiptNo: payment.receiptNo,
     })),
     report: reports.get(invoice.id) ?? null,
+    withdrawal: withdrawalOf(withdrawals.get(invoice.id)),
     createdAt: invoice.createdAt,
   };
 }
+
+const withdrawalOf = (w: WithdrawSettling | undefined) =>
+  w ? { classNames: [...w.classNames], kept: w.kept } : null;
 
 /** 每張帳單最新一筆回報（R5-7）；最新的是 confirmed 就不回（那張已經有收款紀錄） */
 function latestReports(rows: Array<Record<string, unknown>>): Map<string, ParentReport> {
@@ -430,10 +443,31 @@ app.openapi(
       (reportRows.data ?? []) as unknown as Array<Record<string, unknown>>,
     );
     const allInvoices = sortForParent(allRows.map((row) => toInvoiceResponse(row)));
+    const overpaidInvoices = allInvoices.filter(
+      // 只看繳清的：多退（淨額 < 0）與作廢各有自己的狀態
+      (invoice) => invoice.status === 'paid' && invoice.netPaid > invoice.total,
+    );
+    const withdrawals = overpaidInvoices.length
+      ? await childDb.withdrawSettling(
+          childId,
+          overpaidInvoices.map((invoice) => invoice.id),
+        )
+      : { rows: new Map<string, WithdrawSettling>(), error: null };
+    if (withdrawals.error) {
+      console.error('[me/billing] 退班結算讀取失敗', withdrawals.error);
+      return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
+    }
     const mapped = allInvoices
       .slice(from, from + pageSize)
       .map((invoice) =>
-        toParentInvoice(invoice, classNames, periodNames, reports, trialClassNames),
+        toParentInvoice(
+          invoice,
+          classNames,
+          periodNames,
+          reports,
+          trialClassNames,
+          withdrawals.rows,
+        ),
       );
     const pendingDues = allInvoices
       .filter((invoice) => isOpenInvoice(invoice.status) && invoice.dueDate !== null)
@@ -453,9 +487,9 @@ app.openapi(
       ? campuses.all.filter((r) => openCampusIds.has(r.id))
       : campuses.enrolled;
 
-    // 只看繳清的：多退（淨額 < 0）與作廢各有自己的狀態
-    const overpaid = allInvoices
-      .filter((invoice) => invoice.status === 'paid')
+    // 退班造成的另外說「已退班，結算中」，不叫家長去問多繳（#3512）
+    const overpaid = overpaidInvoices
+      .filter((invoice) => !withdrawals.rows.has(invoice.id))
       .reduce((sum, invoice) => sum + (invoice.netPaid - invoice.total), 0);
 
     const period = ((termResult.data ?? []) as unknown as Array<Record<string, string>>)[0];
@@ -578,6 +612,11 @@ app.openapi(
           pageSize,
           totalDue,
           overpaid,
+          settlingClasses: [
+            ...new Set(
+              [...withdrawals.rows.values()].filter((w) => !w.kept).flatMap((w) => w.classNames),
+            ),
+          ],
           paymentInfo: paymentInfoEntries(
             payTo.map((r) => ({ name: r.name, paymentInfo: r.payment_info })),
             campuses.orgPaymentInfo,

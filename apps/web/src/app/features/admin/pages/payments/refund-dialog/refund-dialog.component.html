@@ -41,6 +41,11 @@
               </label>
             }
           </div>
+          @if (!enrollmentId()) {
+            <p class="m-0 text-sm text-zinc-700" data-testid="refund-pick-hint">
+              這張帳單有兩班以上，先選退哪一班。
+            </p>
+          }
         </section>
       }
 
@@ -565,7 +570,7 @@
         [disabled]="!canSubmit()"
         (click)="submit()"
       >
-        {{ saving() ? '處理中…' : (plan()?.refund ?? 0) > 0 ? '退費' : '減帳單' }}
+        {{ saving() ? '處理中…' : submitLabel() }}
       </button>
     }
   </ng-container>

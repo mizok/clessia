@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import { resolveCampusScope, type CampusScope } from './campus-scope';
-import { settledForPeriod } from './period-moves';
+import { BILLABLE_SQL, settledForPeriod } from './period-moves';
 import { PERIOD_RUN_NOTE_LIKE } from './billing-run-note';
 import { invoiceInScope } from './invoice-campus-scope';
 import { isOverdueOn } from './invoice-overdue';
@@ -98,10 +98,6 @@ SELECT i.org_id, i.campus_id, i.due_date::text AS due_date,
                    FROM payment_records pr WHERE pr.invoice_id = i.id AND pr.org_id = i.org_id), '[]') AS payments
 FROM invoices i
 WHERE i.org_id = ANY($1) AND i.voided_at IS NULL AND i.due_date < $2::date`;
-
-/** 整批開帳會挑的報名（同 `billing-runs.ts`）：在籍，或跟著班結束、原本在籍的（#3476；有沒有上到這期另看日期） */
-const BILLABLE_SQL = `(e.status = 'active' OR (e.status = 'withdrawal' AND EXISTS (
-           SELECT 1 FROM enrollment_end_snapshots x WHERE x.enrollment_id = e.id AND x.status = 'active')))`;
 
 /**
  * 待開單的期（同 upcoming-unbilled）：開始日 ≤ 今天＋N 天（已開始、已結束的也算，直到開帳跑過；開帳入口搬家④）。

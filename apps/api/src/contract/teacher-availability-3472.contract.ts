@@ -327,6 +327,32 @@ run('老師與時段（#3472）', () => {
     expect(body.slotTimes).toEqual([{ campusId: fx.home, times: ['17:00', '19:00'] }]);
   });
 
+  // #3556 代課視窗：排的就是那堂自己的日期。名單上鎖住的，要跟按下送出時後端擋的是同一位
+  it('代課（單堂、同一天）：自己那堂不算撞；受限的人看得到老師在別校有課，送出也擋；停用的不列', async () => {
+    const day = '2026-11-18';
+    const own = await session(fx.klass, day, '19:00', '20:30', fx.lin);
+    await q("update staff set status = 'inactive' where id = $1", [fx.chen]);
+    ctx.campusScope = [fx.home];
+    const body = (await (await get([own], day)).json()) as Body;
+    expect(body.teachers.map((t) => t.id).sort()).toEqual([fx.lin, fx.wang].sort());
+    expect(body.teacherBusy.filter((b) => b.start === '19:00')).toEqual([
+      expect.objectContaining({ teacherId: fx.wang, className: null, sessionId: null }),
+    ]);
+    const res = await app.request(
+      `/api/sessions/${own}/substitute`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ substituteTeacherId: fx.wang }),
+      },
+      env,
+    );
+    expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([
+      409,
+      'TEACHER_CONFLICT',
+    ]);
+  });
+
   it('課堂 id 格式不對回 400', async () => {
     const res = await app.request(
       '/api/sessions/teacher-availability?date=2026-11-18&sessionIds=abc',

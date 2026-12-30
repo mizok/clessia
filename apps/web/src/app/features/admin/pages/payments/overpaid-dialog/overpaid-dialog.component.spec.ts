@@ -18,6 +18,7 @@ const ROW: OverpaidRow = {
   total: 1600,
   netPaid: 2000,
   overpaid: 400,
+  fromWithdrawal: false,
 };
 
 describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
@@ -101,7 +102,9 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     await settle();
     expect(text()).toContain('為什麼不退（必填，家長看不到）');
     // 舉例不暗示會抵下期（不會自動抵）
-    expect(el().querySelector<HTMLInputElement>('#keep-note-i1')!.placeholder).toBe('例：家長說不用退');
+    expect(el().querySelector<HTMLInputElement>('#keep-note-i1')!.placeholder).toBe(
+      '例：家長說不用退',
+    );
     const confirm = button('確定不退')!;
     expect(confirm.disabled).toBe(true);
     const input = el().querySelector<HTMLInputElement>('#keep-note-i1')!;
@@ -120,6 +123,22 @@ describe('OverpaidDialogComponent（#3477 PR2 待退清單）', () => {
     expect(text()).toContain('沒有多繳要退的帳單');
     button('關閉')!.click();
     expect(ref.close).toHaveBeenCalledWith({ changed: true });
+  });
+
+  it('退班造成的（#3512）：寫原因時預告家長會看到哪一句；不是退班來的不寫', async () => {
+    await open([
+      { ...ROW, fromWithdrawal: true },
+      { ...ROW, invoiceId: 'i2' },
+    ]);
+    const preview = () => el().querySelector('[data-testid="keep-preview"]')?.textContent?.trim();
+    const [settled, other] = [...el().querySelectorAll('[data-invoice]')];
+    button('決定不退', settled)!.click();
+    await settle();
+    expect(preview()).toBe('家長會在帳單看到：「退班已結算，不另外退費。有問題請洽櫃檯。」');
+    button('決定不退', other)!.click();
+    await settle();
+    expect(button('確定不退', other)).toBeDefined();
+    expect(preview()).toBeUndefined();
   });
 
   it('不退被擋（帳單剛被改過）：寫伺服器那句、重讀換成現在的數字', async () => {

@@ -28,6 +28,8 @@ export class SearchFieldComponent {
   readonly placeholder = input('');
   /** 目前生效的查詢；外部改它，輸入框跟著變 */
   readonly value = input('');
+  /** 放進 app-filter-bar 的搜尋格（filterBarSearch）：框由外層畫，這裡只剩輸入框，標籤給讀屏 */
+  readonly bare = input(false);
   readonly searchChange = output<string>();
 
   protected readonly inputId = `search-field-${++seq}`;

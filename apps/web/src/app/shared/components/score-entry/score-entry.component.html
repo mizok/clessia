@@ -18,16 +18,19 @@
   <ng-container openTitle>
     @if (examInfo(); as info) {
       {{ info.name }}
-      <!-- A6 `.tag--live`（進行中：近黑底白字）／`.tag--quiet`（已完成） -->
-      @if (info.status === 'active') {
+      <!-- A6 `.tag--live`（進行中：近黑底白字）／`.tag--quiet`（已完成）。
+           老師只能看的考試不寫「進行中」（下面就寫不能改，會被讀成還能登），寫「只能看」（#3545） -->
+      @if (info.status === 'active' && !readOnly()) {
         <span
+          data-part="exam-status"
           class="ml-2.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 align-middle text-base leading-[1.4] font-semibold tracking-[normal] bg-zinc-900 text-white"
           >{{ getStatusLabel(info.status) }}</span
         >
       } @else {
         <span
+          data-part="exam-status"
           class="ml-2.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 align-middle text-base leading-[1.4] font-semibold tracking-[normal] bg-zinc-100 text-zinc-700"
-          >{{ getStatusLabel(info.status) }}</span
+          >{{ info.status === 'active' ? '只能看' : getStatusLabel(info.status) }}</span
         >
       }
     } @else if (loading()) {

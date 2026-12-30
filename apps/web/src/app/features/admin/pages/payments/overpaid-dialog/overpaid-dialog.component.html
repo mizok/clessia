@@ -75,6 +75,11 @@
                 [ngModel]="note()"
                 (ngModelChange)="note.set($event)"
               />
+              @if (row.fromWithdrawal) {
+                <p class="m-0 text-sm text-zinc-600" data-testid="keep-preview">
+                  家長會在帳單看到：「{{ keptText }}」
+                </p>
+              }
               <div class="flex gap-2">
                 <p-button
                   label="確定不退"

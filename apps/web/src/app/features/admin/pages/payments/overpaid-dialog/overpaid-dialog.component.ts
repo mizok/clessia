@@ -8,7 +8,12 @@ import { ProgressSpinnerModule } from 'primeng/progressspinner';
 
 import { CampusContextService } from '@core/campus-context.service';
 import { ClassSettlementsService } from '@core/class-settlements.service';
-import { InvoicesService, type Invoice, type OverpaidRow } from '@core/invoices.service';
+import {
+  InvoicesService,
+  WITHDRAW_KEPT_TEXT,
+  type Invoice,
+  type OverpaidRow,
+} from '@core/invoices.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
@@ -47,6 +52,7 @@ export class OverpaidDialogComponent {
   private readonly dialogService = inject(DialogService);
   private readonly destroyRef = inject(DestroyRef);
 
+  protected readonly keptText = WITHDRAW_KEPT_TEXT;
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
   protected readonly rows = signal<OverpaidRow[]>([]);
