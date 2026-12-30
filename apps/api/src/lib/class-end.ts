@@ -554,32 +554,6 @@ export async function closeEnrollments(
 }
 
 /**
- * 行政改一筆報名的結束日。日子真的變了、人還沒退班的，收班快照同一個交易刪掉（#3476）；
- * 已經跟著班退班的留著：開帳、結束後名單還要靠它找人
- */
-export async function setEnrollmentEnd(
-  pool: Pool,
-  input: { readonly orgId: string; readonly id: string; readonly effectiveTo: string | null },
-): Promise<void> {
-  await withTx(pool, async (db) => {
-    const { rows } = await db.query<{ stale: boolean }>(
-      `select status not in ('withdrawal', 'void') and effective_to is distinct from $3::date as stale
-         from public.enrollments where org_id = $1::uuid and id = $2::uuid for update`,
-      [input.orgId, input.id, input.effectiveTo],
-    );
-    if (!rows[0]?.stale) return;
-    await db.query(
-      'update public.enrollments set effective_to = $3::date where org_id = $1::uuid and id = $2::uuid',
-      [input.orgId, input.id, input.effectiveTo],
-    );
-    await db.query(
-      'delete from public.enrollment_end_snapshots where org_id = $1::uuid and enrollment_id = $2::uuid',
-      [input.orgId, input.id],
-    );
-  });
-}
-
-/**
  * 一次做完（呼叫端包 `withTx`）：先算預覽（通知財務要用已繳那份，動了報名就算不到了），再依序寫。
  * 回傳預覽＋取消的課堂 id（呼叫端發停課通知、通知財務、寫稽核）。
  */
