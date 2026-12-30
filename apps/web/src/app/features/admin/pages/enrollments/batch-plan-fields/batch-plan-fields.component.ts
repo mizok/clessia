@@ -43,7 +43,8 @@ import {
 
 /**
  * 批次報名、Excel 匯入、複製名單共用的「整批一個方案」（擁有者 12-07 ②）：計費模式＋方案（必填）＋
- * 堂數制的堂數，下面寫每人首期多少。照方案價、不議價 —— 個別議價事後走帳單調整。
+ * 堂數制的堂數，下面寫每人首期多少。照方案價，或整批不收費（#3592：要寫原因、要 `manage_finance`，不給選堂數制）。
+ * 只有幾位價格不同的，另外單人報名。
  *
  * `plan` 只在填齊、首期算得出來時有值，其餘是 null；父層拿它決定能不能送出。
  * `missing` 是還沒填齊的原因（父層顯示在送出鈕旁），填齊是 null。
@@ -53,6 +54,40 @@ import {
   imports: [FormsModule, SelectFieldComponent, SettingSourceComponent],
   template: `
     <div class="grid gap-3">
+      @if (canFinance) {
+        <div class="grid min-w-0 gap-2">
+          <label
+            class="inline-flex min-h-10 cursor-pointer items-center gap-2 justify-self-start text-base font-semibold text-zinc-900 max-wide:min-h-11"
+          >
+            <input
+              type="checkbox"
+              class="m-0 size-4 accent-zinc-900"
+              data-testid="batch-plan-free"
+              [checked]="free()"
+              (change)="onFree($any($event.target).checked)"
+            />{{ freeLabel() }}
+          </label>
+          @if (free()) {
+            <div class="min-w-0">
+              <label
+                class="mb-1 block text-md font-semibold text-zinc-700"
+                [for]="idPrefix() + '-free-reason'"
+                >不收費的原因 <span class="text-error-700" aria-hidden="true">*</span></label
+              >
+              <input
+                type="text"
+                autocomplete="off"
+                maxlength="500"
+                placeholder="例如：試用期間"
+                class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+                [id]="idPrefix() + '-free-reason'"
+                [ngModel]="freeReason()"
+                (ngModelChange)="freeReason.set($event)"
+              />
+            </div>
+          }
+        </div>
+      }
       <div class="min-w-0">
         <span class="mb-1 block text-md font-semibold text-zinc-700" [id]="idPrefix() + '-mode'"
           >計費模式</span
@@ -62,7 +97,7 @@ import {
           role="radiogroup"
           [attr.aria-labelledby]="idPrefix() + '-mode'"
         >
-          @for (opt of modeOptions; track opt.value) {
+          @for (opt of modeOptions(); track opt.value) {
             <label
               class="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 font-semibold has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset max-wide:h-11"
             >
@@ -128,7 +163,7 @@ import {
       @if (missing(); as text) {
         <p class="m-0 text-md text-zinc-700" data-testid="batch-plan-missing" aria-live="polite">
           {{ text }}
-          @if (text === result().noPeriod && canOpenPeriods) {
+          @if (text === result().noPeriod && canFinance) {
             <a
               class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
               [href]="periodsTabUrl"
@@ -140,14 +175,17 @@ import {
           }
         </p>
       }
-      <p class="m-0 text-sm text-zinc-600">照方案價開單；個別議價、免費，報名後到帳單調整。</p>
+      @if (!free()) {
+        <p class="m-0 text-sm text-zinc-600" data-testid="batch-plan-hint">{{ hint() }}</p>
+      }
     </div>
   `,
 })
 export class BatchPlanFieldsComponent {
   private readonly enrollmentsService = inject(EnrollmentsService);
   protected readonly periodsTabUrl = PERIODS_TAB_URL;
-  protected readonly canOpenPeriods = inject(AuthService).hasPermission('manage_finance');
+  /** 開收費期間、整批不收費都要 */
+  protected readonly canFinance = inject(AuthService).hasPermission('manage_finance');
 
   /** 生效起（yyyy-MM-dd）：月繳看它的月份、期繳看涵蓋它的期 */
   readonly effectiveFrom = input.required<string>();
@@ -157,14 +195,32 @@ export class BatchPlanFieldsComponent {
   readonly classId = input<string | null>(null);
   /** 選到的人：有人試聽過這班就提醒金額會不一樣（#3489） */
   readonly studentIds = input<readonly string[]>([]);
+  /** 只報一位（新增家長時順便報名）：不說「這批」 */
+  readonly single = input(false);
   readonly idPrefix = input('batch-plan');
   readonly appendTo = input<'body' | HTMLElement>('body');
   /** 填齊才有值 */
   readonly plan = model<BatchPlan | null>(null);
 
-  protected readonly modeOptions = (Object.keys(BILLING_MODE_LABELS) as BillingMode[]).map(
-    (value) => ({ label: BILLING_MODE_LABELS[value], value }),
+  protected readonly free = signal(false);
+  protected readonly freeReason = signal('');
+  protected readonly freeLabel = computed(() => (this.single() ? '不收費' : '這批不收費'));
+  /** 免費的堂數改收費後還留著、會漏收，所以不收費時不給選堂數制（#3592；API 也擋） */
+  protected readonly modeOptions = computed(() =>
+    (Object.keys(BILLING_MODE_LABELS) as BillingMode[])
+      .filter((value) => !this.free() || value !== 'session_pack')
+      .map((value) => ({ label: BILLING_MODE_LABELS[value], value })),
   );
+  protected readonly hint = computed(() => {
+    if (this.single()) {
+      return this.canFinance
+        ? '照方案價收費。免費請勾「不收費」；價格不同的，報名後到「計費設定」改金額。'
+        : '照方案價收費。價格不同或免費，請交給有財務管理權限的人報名。';
+    }
+    return this.canFinance
+      ? '每位都照方案價收費。整批都免費，請勾「這批不收費」；只有幾位價格不同或免費，請先不要選他們，到學生頁「⋯」→「報名新班」另外報名。已經加進去的，到「計費設定」改金額。'
+      : '每位都照方案價收費。有人價格不同或免費，請先不要選他，交給有財務管理權限的人報名。';
+  });
   protected readonly mode = signal<BillingMode | null>(null);
   protected readonly feeTemplateId = signal<string | null>(null);
   /** 堂數：選了堂數包方案就帶入方案的堂數（#2945），行政可改；換方案再帶一次 */
@@ -202,6 +258,7 @@ export class BatchPlanFieldsComponent {
       effectiveFrom,
       classId,
       ...(studentIds.length > 0 ? { studentIds } : {}),
+      ...(this.free() ? { agreedAmount: 0 } : {}),
     };
   });
 
@@ -217,12 +274,17 @@ export class BatchPlanFieldsComponent {
   private readonly orgSettings = inject(OrgSettingsService);
   /** 折算試算旁的「依設定：按堂數折算」（#2991 第 12 列）；沒有折算（整期、堂數制、0 元）時 null */
   protected readonly prorationSource = computed(() =>
-    this.mode() !== 'session_pack' && this.result().preview?.note
+    !this.free() && this.mode() !== 'session_pack' && this.result().preview?.note
       ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis)
       : null,
   );
 
   protected readonly firstText = computed(() => {
+    if (this.free()) {
+      const who = this.single() ? '這位' : this.count() > 0 ? `這 ${this.count()} 位` : '這批學生';
+      const later = `${who}之後每期都不收費，上面的方案先不會收。要開始收費，到班級的「學生名單」，按他右邊的「⋯」→「計費設定」改。`;
+      return this.mode() === 'period' ? `${later}這一期都不收費，下一期才能開始收。` : later;
+    }
     const p = this.perHead();
     if (!p) return null;
     const each = `每人第一張帳單 NT$${p.amount.toLocaleString()}（${p.detail}）`;
@@ -236,16 +298,23 @@ export class BatchPlanFieldsComponent {
     const sessions = this.sessionCount();
     const lacking = [
       !this.feeTemplateId() && '費用方案',
+      this.free() && !this.freeReason().trim() && '不收費的原因',
       this.mode() === 'session_pack' && !(Number.isInteger(sessions) && sessions! >= 1) && '堂數',
     ].filter(Boolean);
     if (lacking.length) return `還沒填：${lacking.join('、')}`;
     const { noPeriod, noLessons, preview } = this.result();
     if (noPeriod ?? noLessons) return noPeriod ?? noLessons;
-    // 0 元要寫原因，批次沒有原因欄（API 也擋）
-    if (preview?.amount === 0 && preview.fullAmount > 0 && preview.note) {
-      return `${preview.note}，算出來是 0 元，要逐筆報名寫原因`;
+    if (this.free()) return null;
+    // 0 元要寫原因（API 也擋）。只有第一張是 0 的不叫人勾不收費：勾了之後每期都不收
+    if (preview?.amount === 0 && preview.fullAmount > 0) {
+      const why = preview.note ? `${preview.note}，` : '';
+      return `${why}算出來是 0 元，請到學生頁「⋯」→「報名新班」逐位報名，寫原因`;
     }
-    if (this.perHead()?.amount === 0) return '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因';
+    if (this.perHead()?.amount === 0) {
+      return this.canFinance
+        ? `這個方案是 0 元，不收費請勾「${this.freeLabel()}」並寫原因`
+        : '這個方案是 0 元，請交給有財務管理權限的人報名';
+    }
     return null;
   });
 
@@ -271,16 +340,26 @@ export class BatchPlanFieldsComponent {
       const id = this.feeTemplateId();
       const mode = this.mode();
       const sessions = this.sessionCount();
+      const freeReason = this.free() ? this.freeReason().trim() : null;
       this.plan.set(
         this.missing() === null && id && mode
           ? {
               billingMode: mode,
               feeTemplateId: id,
               ...(mode === 'session_pack' ? { sessionCount: sessions! } : {}),
+              ...(freeReason ? { freeReason } : {}),
             }
           : null,
       );
     });
+  }
+
+  protected onFree(free: boolean): void {
+    this.free.set(free);
+    if (free && this.mode() === 'session_pack') {
+      this.mode.set(null);
+      this.feeTemplateId.set(null);
+    }
   }
 
   protected onMode(mode: BillingMode): void {

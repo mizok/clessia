@@ -222,13 +222,15 @@ export interface FirstInvoiceResult {
 
 /**
  * 批次報名／複製名單的計費（擁有者 12-07 ②）：**整批一個方案**、照方案價，同交易每人開第一張。
- * 沒有談定金額 —— 個別議價事後走帳單調整。
+ * 帶 `freeReason`＝整批不收費（#3592，要 manage_finance）：每位談定金額 0，之後每期也是。
  */
 export interface BatchPlan {
   billingMode: BillingMode;
   feeTemplateId: string;
   /** 堂數制必填 */
   sessionCount?: number;
+  /** 整批不收費的原因；堂數制不能帶 */
+  freeReason?: string;
 }
 
 export interface BatchCreateInput extends BatchPlan {

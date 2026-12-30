@@ -1067,6 +1067,55 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     ).toEqual([{ n: 7 }]);
   });
 
+  it('新那期有收班取消、重開後補課的堂：補課排到他的算那堂，只排別人的不算（#3471）', async () => {
+    const { klass, ids } = await delayed(2);
+    const ended = await one(
+      `insert into class_end_runs (org_id, class_id, end_date, reopened_at) values ($1, $2, $3, now())`,
+      [ctx.orgId, klass, day(28)],
+    );
+    const lesson = (date: string, over: { run?: string; makeupFor?: string; list?: string[] }) =>
+      one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status,
+           assignment_status, class_end_run_id, makeup_for_session_id, attendee_ids)
+         values ($1, $2, $3, '18:00', '20:00', $4, 'unassigned', $5, $6, $7)`,
+        [
+          ctx.orgId,
+          klass,
+          date,
+          over.run ? 'cancelled' : 'scheduled',
+          over.run ?? null,
+          over.makeupFor ?? null,
+          over.list ?? null,
+        ],
+      );
+    const [listed] = await q<{ id: string }>(
+      'select student_id as id from enrollments where id = $1',
+      [ids[0]],
+    );
+    try {
+      await lesson(day(33), {});
+      const stopped = await lesson(day(40), { run: ended });
+      await lesson(day(43), { makeupFor: stopped, list: [listed!.id] });
+      // 課已經排到期末：只數真的排了的，不照固定課表補
+      await q('update classes set sessions_through = $2 where id = $1', [klass, day(70)]);
+      await moveAll(klass);
+      const counted = async (id: string) =>
+        (
+          await q<{ n: number }>(
+            'select billed_sessions as n from invoice_items where enrollment_id = $1',
+            [id],
+          )
+        )[0]!.n;
+      expect([await counted(ids[0]!), await counted(ids[1]!)]).toEqual([2, 1]);
+    } finally {
+      await q('delete from sessions where class_id = $1 and makeup_for_session_id is not null', [
+        klass,
+      ]);
+      await q('delete from sessions where class_id = $1', [klass]);
+      await q('delete from class_end_runs where id = $1', [ended]);
+    }
+  });
+
   it('月繳延兩次：原本那個月仍記第一次的', async () => {
     const klass = await newClass(`${month(0)}-01`);
     const id = await enroll(klass, `${month(0)}-01`, 'monthly');

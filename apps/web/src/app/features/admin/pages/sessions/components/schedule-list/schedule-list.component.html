@@ -94,7 +94,7 @@
         @if (action && compact()) {
           <button
             type="button"
-            class="col-start-1 inline-flex min-h-11 cursor-pointer items-center justify-self-start border-0 bg-transparent p-0 text-sm font-semibold text-zinc-900 underline underline-offset-4 wide:col-start-2"
+            class="hover-pad col-start-1 -ml-2 inline-flex min-h-11 cursor-pointer items-center justify-self-start border-0 bg-transparent px-2 text-sm font-semibold text-zinc-900 underline underline-offset-4 hover:no-underline hover:before:bg-zinc-200 wide:col-start-2"
             data-testid="block-action"
             [attr.aria-label]="action.label + '：' + s.className + ' ' + s.startTime"
             (click)="act.emit({ key: action.key, session: s })"
@@ -105,7 +105,7 @@
         @if (compact()) {
           <button
             type="button"
-            class="absolute top-1 -right-1 grid size-11 cursor-pointer wide:size-7 place-items-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900"
+            class="hover-pad absolute! top-1 -right-1 grid size-11 cursor-pointer wide:size-7 place-items-center border-0 bg-transparent text-zinc-700 hover:before:bg-zinc-200 hover:text-zinc-900 wide:before:inset-0.5"
             [attr.aria-label]="s.className + ' 的操作'"
             [attr.data-session-menu]="s.id"
             (click)="menu.emit({ event: $event, session: s })"

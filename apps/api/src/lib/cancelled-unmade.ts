@@ -16,6 +16,7 @@ import {
   type ActivatedRow,
   type ChangedRow,
 } from './record-payment';
+import { makeupLeaves } from './makeup-leave';
 import { classFeeLeft, splitAmount } from './session-waivers';
 
 /**
@@ -50,6 +51,9 @@ export interface Undecided {
   /** 這堂歸哪一期：月繳＝`YYYY-MM`，期繳＝那期的 id；label 給人看（「12 月」或期名） */
   readonly periodKey: string;
   readonly periodLabel: string;
+  /** 排到補課、上課前就請假的（#3471）：補課那堂與請假的時間；沒排到或沒補課＝null */
+  readonly makeupSessionId: string | null;
+  readonly makeupLeaveAt: string | null;
 }
 
 interface Candidate {
@@ -95,7 +99,14 @@ export interface ReopenedClassEndSession {
 }
 
 interface Scanned extends Undecided {
-  readonly waiver: { amount: number; source: string; decided: boolean; open: boolean } | null;
+  readonly waiver: {
+    amount: number;
+    source: string;
+    decided: boolean;
+    open: boolean;
+    /** 「不退」是哪時決定的；別種列＝null */
+    keptAt: Date | null;
+  } | null;
   readonly invoiceIssuedBeforeClassEnd: boolean;
 }
 
@@ -124,11 +135,15 @@ export async function undecidedSessions(db: Queryable, input: ScanInput): Promis
   return rows
     .filter((r) =>
       r.source === 'cancel'
-        ? !r.waiver
+        ? !r.waiver || leftAfterKeep(r)
         : (!r.waiver || r.waiver.open) && r.invoiceIssuedBeforeClassEnd,
     )
     .map(({ waiver: _w, invoiceIssuedBeforeClassEnd: _i, ...r }) => r);
 }
+
+/** 決定「不退」之後才對補課請假的，要再問一次（#3471）；退過錢的不問 */
+const leftAfterKeep = (r: Scanned) =>
+  !!r.makeupLeaveAt && !!r.waiver?.keptAt && r.waiver.keptAt < new Date(r.makeupLeaveAt);
 
 /** 5.13：給 #3469 的「之前少收過的人」（取 decided 且金額＞0）與我的名單共用；收班前開帳不先濾 */
 export async function reopenedClassEndSessions(
@@ -223,7 +238,8 @@ async function scanSessions(
 
   const { rows: ws } = await db.query(
     `select enrollment_id, session_id, amount, source::text as source, decided_at is not null as decided,
-            (${OPEN_CLASS_END_ROW}) as open
+            (${OPEN_CLASS_END_ROW}) as open,
+            case when source = 'class_cancel' and keep_reason is not null then decided_at end as kept_at
        from public.session_waivers w
       where org_id = $1::uuid and enrollment_id = any($2::uuid[]) and session_id = any($3::uuid[])`,
     [orgId, enrollments.map((e) => e.id), sessions.map((s) => s.id)],
@@ -237,10 +253,11 @@ async function scanSessions(
         source: string;
         decided: boolean;
         open: boolean;
+        kept_at: Date | null;
       }>
     ).map((w) => [
       `${w.enrollment_id}|${w.session_id}`,
-      { amount: w.amount, source: w.source, decided: w.decided, open: w.open },
+      { amount: w.amount, source: w.source, decided: w.decided, open: w.open, keptAt: w.kept_at },
     ]),
   );
 
@@ -262,6 +279,7 @@ async function scanSessions(
   }>;
 
   const days = await classDays(db, { orgId, classIds });
+  const leaves = await makeupLeaves(db, { orgId, cancelledSessionIds: sessions.map((s) => s.id) });
 
   const cache = new Map<string, Promise<Map<string, PeriodSession[]>>>();
   const rowsOf = (classId: string, period: DateRange) => {
@@ -306,7 +324,8 @@ async function scanSessions(
         (p) => p.sessionId === s.id,
       );
       // 有補課名單的逐人看：排到他的算補到，沒排他的仍要問（#3471）
-      const row = own && forStudent(own, e.student_id);
+      const leave = leaves.get(`${s.id}|${e.student_id}`);
+      const row = own && forStudent(own, leave ? null : e.student_id);
       if (!row || (row.state !== 'cancelled' && row.state !== 'class_ended')) continue;
       // 收班取消（已重開）照停課沒補判這人該不該付；payableSessions 本身不改（開帳分母靠它）
       const asCancelled: PeriodSession = { ...row, state: 'cancelled' };
@@ -337,6 +356,8 @@ async function scanSessions(
         source: s.run_id ? 'class_end' : 'cancel',
         periodKey,
         periodLabel,
+        makeupSessionId: leave?.makeupSessionId ?? null,
+        makeupLeaveAt: leave?.leaveAt.toISOString() ?? null,
         waiver: waivers.get(`${e.id}|${s.id}`) ?? null,
         invoiceIssuedBeforeClassEnd: !!s.run_at && !!invoice && invoice.invoice_at < s.run_at,
       });
@@ -455,6 +476,13 @@ export async function saveDecisionsInTx(
       if (!find(r.enrollmentId, sid))
         throw new DecisionRejected({ code: 'STALE', enrollmentId: r.enrollmentId, sessionId: sid });
     }
+  }
+
+  // 不退之後才對補課請假、又問了一次的：舊的那列先拿掉，下面才寫得進新的決定
+  for (const r of input.rows) {
+    const again = r.sessionIds.filter((sid) => find(r.enrollmentId, sid)!.makeupLeaveAt);
+    if (again.length > 0)
+      await clearKeepsInTx(db, { orgId, sessionIds: again, enrollmentIds: [r.enrollmentId] });
   }
 
   const activated: Array<DecisionResult['activated'][number]> = [];
@@ -594,4 +622,33 @@ async function writeRefundInTx(
       });
   }
   return actionId;
+}
+
+/**
+ * 拿掉「不退（照收）」的決定，這幾堂回到還沒決定。改選（`DELETE /keeps`）與排了補課（#3471）共用；
+ * 回真的拿掉的那幾列，稽核由呼叫端在 commit 之後寫。`campusIds`＝null 或沒給不限分校
+ */
+export async function clearKeepsInTx(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly sessionIds: readonly string[];
+    readonly enrollmentIds: readonly string[];
+    readonly campusIds?: readonly string[] | null;
+  },
+): Promise<Array<{ enrollmentId: string; sessionId: string }>> {
+  const { rows } = await db.query(
+    `delete from public.session_waivers w
+      using public.enrollments e, public.classes cl
+      where w.org_id = $1 and w.enrollment_id = any($2::uuid[]) and w.session_id = any($3::uuid[])
+        and w.source = 'class_cancel' and w.keep_reason is not null
+        and e.id = w.enrollment_id and cl.id = e.class_id
+        and ($4::uuid[] is null or cl.campus_id = any($4::uuid[]))
+      returning w.enrollment_id, w.session_id`,
+    [input.orgId, input.enrollmentIds, input.sessionIds, input.campusIds ?? null],
+  );
+  return (rows as Array<{ enrollment_id: string; session_id: string }>).map((r) => ({
+    enrollmentId: r.enrollment_id,
+    sessionId: r.session_id,
+  }));
 }

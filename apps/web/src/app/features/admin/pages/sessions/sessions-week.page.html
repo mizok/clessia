@@ -39,7 +39,7 @@
     >
       <button
         type="button"
-        class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
+        class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:before:bg-zinc-100"
         aria-label="上一週"
         (click)="shiftWeek(-1)"
       >
@@ -47,14 +47,14 @@
       </button>
       <button
         type="button"
-        class="tbar-control inline-flex shrink-0 cursor-pointer items-center border-0 border-x border-solid border-zinc-300 bg-transparent px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-zinc-100"
+        class="hover-pad tbar-control inline-flex shrink-0 cursor-pointer items-center border-0 border-x border-solid border-zinc-300 bg-transparent px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:before:bg-zinc-100"
         (click)="goThisWeek()"
       >
         本週
       </button>
       <button
         type="button"
-        class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
+        class="hover-pad inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:before:bg-zinc-100"
         aria-label="下一週"
         (click)="shiftWeek(1)"
       >

@@ -553,7 +553,7 @@ export function tallyAttendanceCounts(
 /**
  * 跟著班結束、原本在籍的，照在籍算（#3476）：狀態是退班，但收班快照記的是在籍。REST 三段一起用：
  * select 加 `WITH_CLASS_EMBED`、`.eq('enrollment_end_snapshots.status', 'active')`（只篩嵌入的列）、
- * `.or(orEndedWithClass(…))`。SQL 版是 `staff-digests.ts` 的 `BILLABLE_SQL`
+ * `.or(orEndedWithClass(…))`。SQL 版是 `period-moves.ts` 的 `BILLABLE_SQL`
  */
 export const WITH_CLASS_EMBED = 'enrollment_end_snapshots(status)';
 export const orEndedWithClass = (...statuses: string[]): string =>

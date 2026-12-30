@@ -1,11 +1,11 @@
 import type { CampusScope } from './campus-scope';
 import { OPEN_CLASS_END_ROW } from './cancelled-unmade';
 import { classDays } from './class-days';
-import { packsLeft } from './class-end';
 import type { Queryable } from './identity-sql';
 import { forStudent, payableSessions, periodSessions, type PeriodSession } from './period-sessions';
 import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
+import { packsLeft } from './session-pack-sql';
 import { ON_ATTENDEE_LIST_SQL, pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
 import { classFeeLeft } from './session-waivers';
 import {
@@ -452,7 +452,8 @@ export async function classSettleList(
       ? await settleInvoices(db, scope, row, enrollment, counted, days.get(row.class_id) ?? null)
       : [];
     const unbilled = settling ? await attendedUnbilled(db, scope, row, enrollment) : [];
-    const packLeft = packs.get(row.id) ?? null;
+    const left = packs.get(row.id) ?? 0;
+    const packLeft = left > 0 ? left : null;
     const pending = settling && row.status === 'pending_payment';
     const toDecide = (i: ClassSettleInvoice) =>
       i.missed.length > 0 || i.suspended.length > 0 || i.uncounted;

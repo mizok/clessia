@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Pool } from 'pg';
 
 import { isCancelledSession, toSessionRows, type CancellableSession } from './cancelled-session';
 import { splitReplacedRecords } from './leave-attendance';
@@ -203,5 +204,32 @@ export async function syncLeaveAttendanceForEnrollment(params: {
       .from('attendance_records')
       .upsert(rows, { onConflict: 'event_id,student_id' });
     if (attendanceError) throw attendanceError;
+  }
+}
+
+/**
+ * 整批直接正式時補請假出勤（#3592）。先用一句 SQL 找出有假的人，只對他們補：
+ * 逐人跑的話 Workers 免費方案一次請求 50 個 subrequest 不夠。
+ * ponytail: 有假的人仍逐位補（每位約 5 個），同一批超過八、九位有假會不夠；真的遇到再整批寫成 SQL
+ */
+export async function syncLeaveAttendanceForBatch(
+  pool: Pool,
+  params: {
+    supabase: SupabaseClient;
+    orgId: string;
+    studentIds: readonly string[];
+    classId: string;
+    effectiveFrom: string;
+    recordedBy: string | null;
+  },
+): Promise<void> {
+  const { studentIds, ...rest } = params;
+  const { rows } = await pool.query<{ student_id: string }>(
+    `SELECT DISTINCT student_id FROM leave_requests
+      WHERE org_id = $1 AND student_id = ANY($2::uuid[]) AND end_date >= $3::date`,
+    [params.orgId, studentIds, params.effectiveFrom],
+  );
+  for (const { student_id: studentId } of rows) {
+    await syncLeaveAttendanceForEnrollment({ ...rest, studentId, effectiveTo: null });
   }
 }

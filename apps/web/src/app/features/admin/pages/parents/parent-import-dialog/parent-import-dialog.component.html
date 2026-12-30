@@ -205,8 +205,9 @@
           </div>
           @if (result.enrolledCount > 0) {
             <p class="m-0 text-base text-zinc-700 tabular-nums" data-testid="import-enrolled">
-              {{ result.enrolledCount }} 位孩子已報名，開了 {{ result.enrolledCount }} 張帳單，合計
-              NT${{ result.invoicedTotal.toLocaleString() }}
+              {{ result.enrolledCount }} 位孩子已報名，{{
+                invoicedText(result.enrolledCount, result.invoicedTotal)
+              }}
             </p>
           }
           @if (failedCount() > 0) {

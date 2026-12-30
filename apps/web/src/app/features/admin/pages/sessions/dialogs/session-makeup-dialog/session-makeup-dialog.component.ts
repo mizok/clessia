@@ -11,6 +11,7 @@ import { SelectModule } from 'primeng/select';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
 import { format, parseISO } from 'date-fns';
+import { type Observable } from 'rxjs';
 
 import { type MakeupCandidate, type Session, SessionsService } from '@core/sessions.service';
 
@@ -24,6 +25,7 @@ import { type MakeupCandidate, type Session, SessionsService } from '@core/sessi
  */
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
+import { makeupRoster } from '../makeup-roster';
 @Component({
   selector: 'app-session-makeup-dialog',
   imports: [DialogFrameComponent, FormsModule, SelectModule],
@@ -44,6 +46,7 @@ export class SessionMakeupDialogComponent implements OnInit {
   protected readonly loadFailed = signal(false);
   protected readonly submitting = signal(false);
   protected readonly selectedId = signal<string | null>(null);
+  protected readonly roster = makeupRoster();
 
   /** 已經指定過的話，對話框變成「改指定或解除」 */
   protected readonly existingLink = computed(() => this.session()?.makeupFor ?? null);
@@ -56,8 +59,14 @@ export class SessionMakeupDialogComponent implements OnInit {
     const s = this.config.data?.session as Session | undefined;
     if (!s) return;
     this.session.set(s);
-    this.selectedId.set(s.makeupFor?.id ?? null);
+    this.select(s.makeupFor?.id ?? null);
     this.loadCandidates(s.id);
+  }
+
+  protected select(cancelledId: string | null): void {
+    this.selectedId.set(cancelledId);
+    const sessionId = this.session()?.id;
+    this.roster.load(cancelledId && sessionId ? { cancelledId, query: { sessionId } } : null);
   }
 
   /**
@@ -96,22 +105,31 @@ export class SessionMakeupDialogComponent implements OnInit {
   protected submit(): void {
     const s = this.session();
     const target = this.selectedId();
-    if (!s || !target) return;
-    this.save(s.id, target, '已指定補課');
+    const attendeeIds = this.roster.attendeeIds();
+    if (!s || !target || attendeeIds.length === 0 || this.submitting()) return;
+    this.save(s.id, this.sessionsService.setMakeup(s.id, target, attendeeIds), '已指定補課');
   }
 
   /** 解除連結 —— 後端把 `null` 當成清除，且**不寫流水**（舊的那筆就是歷史） */
   protected clearLink(): void {
     const s = this.session();
     if (!s) return;
-    this.save(s.id, null, '已解除補課連結');
+    this.save(s.id, this.sessionsService.clearMakeup(s.id), '已解除補課連結');
   }
 
-  private save(sessionId: string, target: string | null, successDetail: string): void {
+  private save(sessionId: string, request: Observable<unknown>, successDetail: string): void {
     this.submitting.set(true);
-    this.sessionsService.setMakeup(sessionId, target).subscribe({
-      next: () => {
+    request.subscribe({
+      next: (res) => {
         this.messageService.add({ severity: 'success', summary: '成功', detail: successDetail });
+        if ((res as { notified?: boolean } | null)?.notified === false) {
+          this.messageService.add({
+            severity: 'warn',
+            summary: '通知沒有發出去',
+            detail: '補課已經排好了，沒排到的學生要請你另外告訴他們不用來。',
+            life: 6000,
+          });
+        }
         this.ref.close('refresh');
       },
       error: (error: { status?: number; error?: { error?: string; code?: string } }) => {
@@ -127,14 +145,14 @@ export class SessionMakeupDialogComponent implements OnInit {
         // 1:1 是**資料層**強制的，清單只是「取的那一刻」的快照 ——
         // 所以這個訊息必須承接後端的 409，**不能由前端自己判斷**（前端判斷不出來）。
         // 重新載入清單，讓那個已經被別人補走的選項消失。
-        if (error.status === 409) {
+        if (error.error?.code === 'MAKEUP_TARGET_ALREADY_COVERED') {
           this.messageService.add({
             severity: 'warn',
             summary: '這堂停課已經有補課了',
             detail: '可能是其他人剛剛指定的。清單已更新，請重新選擇。',
             life: 6000,
           });
-          this.selectedId.set(null);
+          this.select(null);
           this.loadCandidates(sessionId);
           return;
         }
@@ -144,6 +162,8 @@ export class SessionMakeupDialogComponent implements OnInit {
           summary: '沒能設定補課',
           detail: operationErrorMessage(error, '設定補課'),
         });
+        // 名單可能在這段時間變了（有人退班、退費），重讀才不會一直送同一份
+        this.select(this.selectedId());
       },
     });
   }

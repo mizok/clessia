@@ -248,15 +248,18 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(cmp.plan()).toEqual({ billingMode: 'period', feeTemplateId: 'ft-p' });
   });
 
-  // 0 元要寫原因，批次沒有原因欄（API 也擋）—— 不能整批開 0 元單
-  it('首期 0 元：不算填齊，叫人逐筆報名寫原因', () => {
-    const { cmp, pick, text, prorationPreview } = setup();
+  // 沒說不收費卻是 0 元（API 也擋）：說得出下一步
+  it.each([
+    [['manage_finance'], '這個方案是 0 元，不收費請勾「這批不收費」並寫原因'],
+    [[], '這個方案是 0 元，請交給有財務管理權限的人報名'],
+  ])('方案 0 元：不算填齊（權限 %j）→ %s', (permissions, expected) => {
+    const { cmp, pick, text, prorationPreview } = setup('2027-03-15', 3, permissions);
     prorationPreview.mockReturnValue(
       of({ fullAmount: 0, amount: 0, note: null, periodLabel: '3 月', opensOn: null }),
     );
     pick('monthly', 'ft-0');
     expect(cmp.plan()).toBeNull();
-    expect(text('batch-plan-missing')).toBe('這個方案是 0 元（或算到 0 元），要逐筆報名寫原因');
+    expect(text('batch-plan-missing')).toBe(expected);
   });
 
   it('這個月已經沒課（#3531）：寫下一堂課哪天；一期都沒課寫查過的範圍；班結束了照伺服器那句', () => {
@@ -289,7 +292,9 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     );
     pick('monthly', 'ft-0');
     expect(cmp.plan()).toBeNull();
-    expect(text('batch-plan-missing')).toBe('1/28 到 2/28 沒有課，算出來是 0 元，要逐筆報名寫原因');
+    expect(text('batch-plan-missing')).toBe(
+      '1/28 到 2/28 沒有課，算出來是 0 元，請到學生頁「⋯」→「報名新班」逐位報名，寫原因',
+    );
 
     prorationPreview.mockReturnValue(
       throwError(() => ({
@@ -306,5 +311,87 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     pick('monthly', 'ft-m');
     cmp.onMode('period');
     expect(cmp.feeTemplateId()).toBeNull();
+  });
+
+  // #3592：整批不收費
+  describe('這批不收費', () => {
+    const FIN = ['manage_finance'];
+    const labels = (el: HTMLElement) =>
+      [...el.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent?.trim());
+    const tick = (s: ReturnType<typeof setup>) => {
+      s.el.querySelector<HTMLInputElement>('[data-testid="batch-plan-free"]')!.click();
+      s.fixture.detectChanges();
+    };
+    const reason = (s: ReturnType<typeof setup>, value: string) => {
+      const input = s.el.querySelector<HTMLInputElement>('#batch-plan-free-reason')!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      s.fixture.detectChanges();
+    };
+
+    it('沒有財務權限：沒有勾選，說明叫人交給有權限的人', () => {
+      const s = setup();
+      expect(s.el.querySelector('[data-testid="batch-plan-free"]')).toBeNull();
+      expect(s.text('batch-plan-hint')).toBe(
+        '每位都照方案價收費。有人價格不同或免費，請先不要選他，交給有財務管理權限的人報名。',
+      );
+    });
+
+    it('勾了：要寫原因才算填齊；plan 帶原因、試算帶 0 元；寫之後每期都不收費', () => {
+      const s = setup('2027-03-15', 3, FIN);
+      expect(s.text('batch-plan-hint')).toContain('整批都免費，請勾「這批不收費」');
+      tick(s);
+      expect(s.text('batch-plan-hint')).toBeUndefined();
+      s.pick('monthly', 'ft-m');
+      expect(s.prorationPreview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agreedAmount: 0 }),
+      );
+      expect(s.cmp.plan()).toBeNull();
+      expect(s.text('batch-plan-missing')).toBe('還沒填：不收費的原因');
+      reason(s, '  ');
+      expect(s.cmp.plan()).toBeNull();
+      reason(s, ' 試用期間 ');
+      expect(s.cmp.plan()).toEqual({
+        billingMode: 'monthly',
+        feeTemplateId: 'ft-m',
+        freeReason: '試用期間',
+      });
+      expect(s.text('batch-plan-first')).toBe(
+        '這 3 位之後每期都不收費，上面的方案先不會收。要開始收費，到班級的「學生名單」，按他右邊的「⋯」→「計費設定」改。',
+      );
+    });
+
+    it('不給選堂數制；本來選堂數制的勾了要重選；取消勾選就照方案價', () => {
+      const s = setup('2027-03-15', 3, FIN);
+      expect(labels(s.el)).toHaveLength(3);
+      s.pick('session_pack', 'ft-s');
+      tick(s);
+      expect(labels(s.el)).toEqual(['月繳', '期繳']);
+      expect(s.cmp.mode()).toBeNull();
+      expect(s.cmp.plan()).toBeNull();
+      s.pick('monthly', 'ft-m');
+      reason(s, '試用期間');
+      tick(s);
+      expect(s.cmp.plan()).toEqual({ billingMode: 'monthly', feeTemplateId: 'ft-m' });
+    });
+
+    it('期繳：多寫一句下一期才能開始收', () => {
+      const s = setup('2027-03-15', 3, FIN);
+      tick(s);
+      s.pick('period', 'ft-p');
+      expect(s.text('batch-plan-first')).toBe(
+        '這 3 位之後每期都不收費，上面的方案先不會收。要開始收費，到班級的「學生名單」，按他右邊的「⋯」→「計費設定」改。這一期都不收費，下一期才能開始收。',
+      );
+    });
+
+    it('只報一位：不說「這批」', () => {
+      const s = setup('2027-03-15', 1, FIN);
+      s.fixture.componentRef.setInput('single', true);
+      s.fixture.detectChanges();
+      expect(s.el.querySelector('label')?.textContent?.trim()).toBe('不收費');
+      expect(s.text('batch-plan-hint')).not.toContain('這批');
+      tick(s);
+      expect(s.text('batch-plan-first')).toContain('這位之後每期都不收費');
+    });
   });
 });

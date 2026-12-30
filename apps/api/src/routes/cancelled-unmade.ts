@@ -5,6 +5,7 @@ import type { AppEnv } from '../index';
 import { afterActivated } from '../lib/after-activated';
 import { getCampusScope } from '../lib/campus-scope';
 import {
+  clearKeepsInTx,
   DecisionRejected,
   invoiceMoney,
   saveDecisionsInTx,
@@ -56,6 +57,9 @@ const RowSchema = z.object({
   billingMode: z.enum(['monthly', 'period']),
   periodKey: z.string(),
   periodLabel: z.string(),
+  /** 排到補課、上課前就請假的（#3471）：補課那堂與請假的時間；其他人 null */
+  makeupSessionId: z.string().nullable(),
+  makeupLeaveAt: z.string().nullable(),
   invoiceId: z.string().nullable(),
   source: z.enum(['cancel', 'class_end']),
 });
@@ -327,16 +331,14 @@ app.openapi(
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const campusIds = getCampusScope(c);
-    const { rowCount } = await pool.query(
-      `delete from public.session_waivers w
-        using public.enrollments e, public.classes cl
-        where w.org_id = $1 and w.enrollment_id = $2 and w.session_id = any($3::uuid[])
-          and w.source = 'class_cancel' and w.keep_reason is not null
-          and e.id = w.enrollment_id and cl.id = e.class_id
-          and ($4::uuid[] is null or cl.campus_id = any($4::uuid[]))`,
-      [orgId, body.enrollmentId, body.sessionIds, campusIds],
-    );
-    if (!rowCount) return c.json({ error: '找不到這幾堂不退的紀錄', code: 'NOT_FOUND' }, 404);
+    const removed = await clearKeepsInTx(pool, {
+      orgId,
+      sessionIds: body.sessionIds,
+      enrollmentIds: [body.enrollmentId],
+      campusIds,
+    });
+    if (removed.length === 0)
+      return c.json({ error: '找不到這幾堂不退的紀錄', code: 'NOT_FOUND' }, 404);
     logAudit(
       c.get('supabase'),
       {
@@ -349,7 +351,7 @@ app.openapi(
       },
       waitUntilFrom(c),
     );
-    return c.json({ removed: rowCount }, 200);
+    return c.json({ removed: removed.length }, 200);
   },
 );
 
