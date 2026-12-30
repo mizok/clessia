@@ -3,7 +3,7 @@ title: 頂欄分校：日常頁一次一間，報表才有「全部分校」
 summary: 管理端頂欄的分校下拉（CampusContextService）是偏好不是權限；日常頁沒有「全部分校」、預設自己被指派的分校，營收報表保留全部（儀表板 #2259 起是日常頁）。人的頁面（人員、家長、學生、申請）12-18 起改回跟頂欄、可選全部分校（#3108，取代 12-05 的頁內分校 chip）。
 category: architecture
 status: active
-updated: 2026-12-18
+updated: 2026-12-30
 tags: [architecture, campus, admin, topbar]
 ---
 
@@ -71,13 +71,16 @@ tags: [architecture, campus, admin, topbar]
   - 不受限的管理員：全部（N）、各分校（n）、未指派（n），預設全部
   - 受限的管理員：只有自己被指派的分校，沒有全部、沒有未指派；只有一間時 chip 列不顯示，色面寫「只顯示 {校} 的人員」
 - 色面下那一行由 `campusScopeText` 寫（取代 `app-campus-scope-line`）：全部時列各校人數，勾了寫「篩選：…（全部 N 位）」。
-- **API 一樣是偏好不是權限**：清單收 `campusIds`（逗號分隔多值）＋`includeUnassigned`，判準在
+- **API 一樣是偏好不是權限**：清單收 `campusIds`（逗號分隔多值）＋`includeUnassigned`（**人員那支 #3651 拿掉了**，家長、學生、申請照舊），判準在
   `lib/campus-scope.ts` 的 `campusSelection`（跟範圍取交集；未指派只對不受限者生效）；chip 人數
   `summary.campusCounts` 由 `campusChipCounts` 套範圍（範圍外的分校不出現）。越權指名照舊由 `campusRequestGuard` 403。
 - 「未指派」是一顆普通 chip：#2802 那個「不受限者的分校視角自動帶上沒分校的人」的特例拿掉了 —— 要看就勾它。
 - 各頁的「分校」是什麼：人員＝服務分校；家長＝孩子報名的分校；學生＝報名所在分校（不分狀態）；
   申請＝目標班／課程所在分校。「未指派」各頁用自己的話：人員「未指派」、家長「孩子未報名」、學生「未報名」、
   申請「未指派」（公開表單的目標全被刪）。申請的範圍本來就在 JS 層濾，chip 用 `inCampusSelection` 在同一處濾。
+- **人員的「未指派」不只看有沒有分校列**（#3651，2026-12-30）：看得到全部分校的管理員（不是老師）沒分校不算未指派，
+  列上寫灰字「全部分校」、仍算全部人數。判準 `staffCampusUnassigned`，`campusChipCounts` 的列帶 `unassigned` 旗標（不濾人）。
+  **不能拿 `resolveCampusScope` 回 null 判**：純老師也是 null。
 - 班級、課表、帳單、請假等「課」的頁面不動，仍跟頂欄走。
 - **點名方式跟著分校、不跟著機構**（12-05 拿掉機構層）：範圍是多間分校時，一次只回一個 mode 的端點（作業台、名冊今日到班）逐間看分校的設定（`resolveScopeMode`），沒有機構預設可退。
 

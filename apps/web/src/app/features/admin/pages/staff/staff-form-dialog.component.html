@@ -171,8 +171,11 @@
     <!-- Campuses -->
     <div class="form-dialog__field min-w-0">
       <label for="staff-form-dialog-1" class="mb-1 block text-md font-semibold text-zinc-700">
-        服務分校 <span class="text-error-700" aria-hidden="true">*</span></label
-      >
+        服務分校
+        @if (!campusOptional()) {
+          <span class="text-error-700" aria-hidden="true">*</span>
+        }
+      </label>
       <p-multiselect
         inputId="staff-form-dialog-1"
         [options]="campusOptions()"
@@ -186,6 +189,10 @@
       />
       @if (errors()['campusIds']; as msg) {
         <span class="mt-1 block text-xs text-error-600">{{ msg }}</span>
+      } @else if (campusOptional()) {
+        <span class="mt-1 block text-sm text-zinc-600" data-testid="staff-campus-optional"
+          >看得到全部分校，不用選</span
+        >
       }
     </div>
 
