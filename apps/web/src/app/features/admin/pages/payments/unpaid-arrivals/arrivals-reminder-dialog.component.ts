@@ -27,8 +27,10 @@ import { shortDate } from '@shared/utils/schedule-effective.util';
       } @else {
         <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
           下面這幾堂有刷卡來上課，那時還沒繳費，所以沒有算有來。
-          @if (!canMark) {
-            請有「日常行政」權限的人到點名名單點「有來」。
+          @if (canMark) {
+            要算的話按「去點名」，在他那一列點「有來」。
+          } @else {
+            要算的話，請有「日常行政」權限的人到點名名單點「有來」。
           }
         </p>
         @for (row of rows; track row.enrollmentId) {
