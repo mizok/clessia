@@ -52,6 +52,7 @@ const pay = (over: Partial<Inv['payments'][number]> = {}): Inv['payments'][numbe
 const inv = (over: Partial<Inv> = {}): Inv => ({
   id: 'inv-417',
   report: null,
+  withdrawal: null,
   invoiceNo: 'INV-2611-417',
   issuedAt: '2026-11-01',
   dueDate: '2026-11-13',
@@ -84,6 +85,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   pageSize: 100,
   totalDue: 2800,
   overpaid: 0,
+  settlingClasses: [],
   counts: { pending: 1, paid: 2, voided: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
@@ -611,7 +613,9 @@ describe('③B 待繳列', () => {
       ]),
     });
     openDialog(rows('pending')[0]);
-    expect(txt(el().querySelector('[data-part="detail-items"]'))).toContain('原 10–12 月，班改到 1/5 開課');
+    expect(txt(el().querySelector('[data-part="detail-items"]'))).toContain(
+      '原 10–12 月，班改到 1/5 開課',
+    );
   });
 
   it('區塊順序：待繳 → 怎麼繳 → 其他孩子 → 已繳清（②）', () => {
@@ -857,6 +861,39 @@ describe('③E 已繳清', () => {
     });
     expect(bandSub()).toContain('多繳了 300 元');
     expect(txt(rows('paid')[0])).toContain('已繳清 · 多繳 300 元');
+  });
+
+  it.each([
+    [false, '國二數學已退班，結算中', false],
+    [true, '已繳清', true],
+  ])('退班造成的多繳（#3512）：決定不退＝%s → 列上「%s」、不寫多繳', (kept, text, sentence) => {
+    setup({
+      response: res(
+        [
+          inv({
+            status: 'paid',
+            total: 1500,
+            netPaid: 3000,
+            withdrawal: { classNames: ['國二數學'], kept },
+          }),
+        ],
+        {
+          totalDue: 0,
+          settlingClasses: kept ? [] : ['國二數學'],
+          total: 1,
+          nextDue: null,
+          counts: { pending: 0, paid: 1, voided: 0 },
+        },
+      ),
+    });
+    // 色面整塊的字：決定不退就不提退班
+    expect(bandSub().includes('國二數學已退班，結算中。')).toBe(!kept);
+    expect(txt(rows('paid')[0])).toContain(text);
+    expect(el().textContent).not.toContain('多繳');
+    const line = openDialog(rows('paid')[0]).querySelector('[data-part="withdraw-kept"]');
+    expect(line ? txt(line) : null).toBe(
+      sentence ? '退班已結算，不另外退費。有問題請洽櫃檯。' : null,
+    );
   });
 
   it('E2 多退：「多退 N 元」', () => {

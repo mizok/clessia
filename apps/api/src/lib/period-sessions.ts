@@ -73,6 +73,13 @@ export const CLASS_END_RUN_ID_SQL = `case when s.status = 'cancelled' then coale
                                 and r.batch_id = latest.batch_id
    limit 1)) end`;
 
+/**
+ * 這堂是單獨加開的（SQL，`s`＝sessions）：有「加開」的課務異動。不看 `schedule_id`，刪掉固定課表後會變空。
+ * 學費的分母不算它；也只有它能指定為補課（#3471）
+ */
+export const SINGLY_ADDED_SQL = `exists (select 1 from public.schedule_changes sc
+   where sc.session_id = s.id and sc.change_type = 'creation')`;
+
 /** 一班一期一份（多班一次撈，回 classId → 那班的堂，依原本日期排） */
 export async function periodSessions(
   db: Queryable,
@@ -108,8 +115,7 @@ export async function periodSessions(
       where s.org_id = $1::uuid and s.class_id = any($2::uuid[])
         and s.makeup_for_session_id is null
         -- 純加課不算：沒有對應原本哪一堂的單堂加開（補課已經在上面排除）
-        and not exists (select 1 from public.schedule_changes sc
-                         where sc.session_id = s.id and sc.change_type = 'creation')
+        and not ${SINGLY_ADDED_SQL}
         and (s.session_date between $3::date and $4::date
              or exists (select 1 from public.schedule_changes sc
                          where sc.session_id = s.id and sc.change_type = 'reschedule'
@@ -135,6 +141,8 @@ export async function periodSessions(
 /** 開帳數堂用的一堂：還沒產生的課沒有 id */
 export type CountedSession = Omit<PeriodSession, 'sessionId'> & {
   readonly sessionId: string | null;
+  /** 還沒產生的課才給：停權看下課時刻（#3455） */
+  readonly endTime?: string;
 };
 
 /** 開帳用的一班一期（`billableSessions`） */
@@ -211,6 +219,7 @@ export async function billableSessions(
       originalDate: p.sessionDate,
       actualDate: p.sessionDate,
       startTime: p.startTime.slice(0, 5),
+      endTime: p.endTime,
       state: 'held',
       cancelledAt: null,
       takenSessionId: null,
@@ -450,6 +459,10 @@ export interface BillableCounts {
   /** 排過一段、後面沒有固定課表，數不出來 */
   readonly openEnded?: boolean;
 }
+
+/** 數得出來的堂；後面的課還沒排的班整期都數不出來 */
+export const countableRows = (billable: BillableSessions | undefined): readonly CountedSession[] =>
+  billable && !billable.openEnded ? billable.rows : [];
 
 export function billableCounts(
   billable: BillableSessions | undefined,

@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../lib/permissions';
 import { attendanceStatusesViaSql } from '../lib/session-pack-sql';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { resumeDefault } from '../test-utils/resume-default';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
@@ -571,9 +572,9 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       const start = addDaysToDateString(day, -3);
       await to('suspended', start);
       await to('withdrawal', addDaysToDateString(day, -2));
-      expect(await send('PATCH', '/status', { status: 'active' })).toEqual({
+      expect(await send('POST', '/resume', { invoices: [], newInvoicesTotal: 0 })).toEqual({
         status: 400,
-        error: 'TERMINAL_STATE',
+        error: 'NOT_SUSPENDED',
       });
       await to('active', dayBefore);
       await to('suspended', day);
@@ -845,14 +846,18 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       await to('suspended', dayBefore);
       await leaveOn(day, after);
       ctx.children = null;
-      const res = await app.request(
-        `/api/enrollments/${fx.enrollment}/status`,
-        {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ status: 'active' }),
-        },
-        env,
+      const res = await resumeDefault(
+        (path, body) =>
+          app.request(
+            path,
+            {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            },
+            env,
+          ),
+        fx.enrollment,
       );
       expect(res.status).toBe(200);
       expect(

@@ -77,7 +77,9 @@
           >
             將產生 {{ includedCount() }} 堂（排除 {{ excludedCount() }} 堂）。
             @if (existingCount() > 0) {
-              另有 {{ existingCount() }} 堂已存在，會略過。
+              另有 {{ existingCount() }} 堂已存在，會略過{{
+                movedText() ? '（' + movedText() + '）' : ''
+              }}。
             }
           </p>
         </div>

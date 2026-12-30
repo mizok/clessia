@@ -2,7 +2,11 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { lockClassSeats } from './class-seats';
-import { enrollWithFirstInvoice, type FirstInvoiceOutcome } from './enrollment-first-invoice';
+import {
+  batchTerms,
+  enrollWithFirstInvoice,
+  type FirstInvoiceOutcome,
+} from './enrollment-first-invoice';
 import { withTx } from './pg-tx';
 import { isClassEnded } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
@@ -31,6 +35,8 @@ export interface NewStudentEnroll {
   readonly billingMode: 'monthly' | 'period' | 'session_pack';
   readonly feeTemplateId: string;
   readonly sessionCount?: number;
+  /** 不收費的原因（#3592）；不給＝照方案價 */
+  readonly freeReason?: string;
 }
 
 export interface NewStudentTrial {
@@ -46,6 +52,8 @@ export interface ParentRowsInput {
   readonly userId: string;
   /** 操作的人（報名、帳單的 created_by）；有 `enroll` 才用到 */
   readonly actorId?: string;
+  /** 操作的人有沒有 `manage_finance`；`enroll` 不收費才用到 */
+  readonly canSetPrice?: boolean;
   readonly name: string;
   readonly notes: string | null;
   readonly studentIds: readonly string[];
@@ -98,13 +106,18 @@ async function insertStudent(db: PoolClient, orgId: string, s: NewStudentInput):
   return rows[0]!.id;
 }
 
-/** 鎖班、範圍、名額 → 共用開單段（照方案價，同批次）。範圍外跟不存在一樣（c1） */
+/** 鎖班、範圍、名額 → 共用開單段（照方案價或不收費，同批次）。範圍外跟不存在一樣（c1） */
 async function enrollStudent(
   db: PoolClient,
   input: ParentRowsInput,
   enroll: NewStudentEnroll,
   studentId: string,
 ): Promise<EnrollFailure | { status: 'done'; invoiceNo: string | null; amount: number }> {
+  const terms = batchTerms({
+    freeReason: enroll.freeReason,
+    canSetPrice: input.canSetPrice,
+  });
+  if (terms.status !== 'ok') return terms;
   const seats = await lockClassSeats(db, {
     orgId: input.orgId,
     classId: enroll.classId,
@@ -128,9 +141,8 @@ async function enrollStudent(
     classId: enroll.classId,
     billingMode: enroll.billingMode,
     feeTemplateId: enroll.feeTemplateId,
-    // 照方案價：議價、免費事後走帳單調整（同批次，不需要財務權限）
-    agreedAmount: null,
-    adjustmentNote: null,
+    agreedAmount: terms.agreedAmount,
+    adjustmentNote: terms.adjustmentNote,
     effectiveFrom: input.today!,
     effectiveTo: null,
     amount: null,
@@ -139,7 +151,7 @@ async function enrollStudent(
     dueDate: null,
     sessionCount: enroll.sessionCount ?? null,
     notes: null,
-    canSetPrice: false,
+    canSetPrice: terms.canSetPrice,
   });
   return r.status === 'done' ? { status: 'done', invoiceNo: r.invoiceNo, amount: r.amount } : r;
 }

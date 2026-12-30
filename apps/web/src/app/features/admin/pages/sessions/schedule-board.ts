@@ -26,7 +26,6 @@ import { CoursesService, courseFilterLabel, type Course } from '@core/courses.se
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type Session, type SessionQueryParams } from '@core/sessions.service';
-import type { Staff } from '@core/staff.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
@@ -653,15 +652,11 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     ref?.onClose.subscribe((result?: AddMakeupResult) => {
       if (!result) return;
       const day = format(parseISO(result.date), 'M/d');
-      this.messageService.add(
-        result.linked
-          ? { severity: 'success', summary: '已加開補課', detail: `${day} 補這堂停課` }
-          : {
-              severity: 'warn',
-              summary: `已加開 ${day} 的課，但沒標成補課`,
-              detail: `到 ${day} 那堂的 ⋯ 選「指定為補課」補上。`,
-            },
-      );
+      this.messageService.add({
+        severity: 'success',
+        summary: '已加開補課',
+        detail: `${day} 補這堂停課`,
+      });
       this.showDay(parseISO(result.date));
     });
   }
@@ -744,11 +739,10 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   }
 
   protected openAssignSingle(session: Session): void {
-    const eligibleTeachers = this.getEligibleTeachersForSession(session);
     const ref = this.dialogService.open(SessionAssignDialogComponent, {
       width: 'var(--dlg-w-md)',
       showHeader: false,
-      data: { session, ...(eligibleTeachers.length > 0 ? { teachers: eligibleTeachers } : {}) },
+      data: { session },
       appendTo: this.overlayContainer ?? 'body',
     });
     ref?.onClose.subscribe((result) => {
@@ -987,15 +981,6 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     const current = [...this.selectedStatuses()].sort().join(',');
     const def = [...ALL_SESSION_STATUSES].sort().join(',');
     return current === def;
-  }
-
-  private getEligibleTeachersForSession(session: Session): Staff[] {
-    const campusTeachers = this.activeTeachers().filter((t) =>
-      t.campusIds.includes(session.campusId),
-    );
-    const course = this.courses().find((c) => c.id === session.courseId);
-    if (!course) return campusTeachers;
-    return campusTeachers.filter((t) => t.subjectIds.includes(course.subjectId));
   }
 
   private loadFilters(): void {

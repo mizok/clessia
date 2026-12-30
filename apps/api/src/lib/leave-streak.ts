@@ -8,6 +8,7 @@ import {
   toLeaveWindow,
   type LeaveWindow,
 } from './leave-covers-session';
+import { leftBeforeMakeup } from './makeup-leave';
 import { adminsForCampuses, notify } from './notify';
 import { shortDate } from './notify-schedule';
 import {
@@ -45,6 +46,8 @@ export interface StreakSession {
    * （例如別校刷卡）就少了提醒；只在段上旁註「有到班卡」讓人判斷。
    */
   readonly checkedIn: boolean;
+  /** 補課、上課前就請假：不扣堂（#3471），「已扣 N 堂」不算它 */
+  readonly makeupLeave?: boolean;
 }
 
 export interface LeaveStreak {
@@ -233,7 +236,7 @@ export async function loadLeaveStreaks(
     ),
     supabase
       .from('leave_requests')
-      .select(`student_id, ${LEAVE_WINDOW_COLUMNS}`)
+      .select(`student_id, created_at, ${LEAVE_WINDOW_COLUMNS}`)
       .eq('org_id', orgId)
       .in('student_id', ids)
       .lte('start_date', to)
@@ -286,20 +289,27 @@ export async function loadLeaveStreaks(
 
   for (const studentId of ids) {
     const mine = enrollmentRows.filter((e) => e.student_id === studentId);
+    const myLeaves = ((leaves.data ?? []) as Row[])
+      .filter((r) => r['student_id'] === studentId)
+      .map((r) => ({ window: toLeaveWindow(r), createdAt: new Date(r['created_at'] as string) }));
     const sessions: StreakSession[] = held
       .filter((s) =>
         mine.some(
           (e) => e.class_id === s.classId && isOnSessionRoster(toEnrollmentRange(e), studentId, s),
         ),
       )
-      .map(({ eventId, attendeeIds: _, ...s }) => ({
+      .map(({ eventId, attendeeIds, ...s }) => ({
         ...s,
+        makeupLeave:
+          attendeeIds !== null &&
+          leftBeforeMakeup(myLeaves, {
+            ...s,
+            startsAt: new Date(`${s.date}T${s.startTime ?? '00:00'}:00+08:00`),
+          }) !== null,
         attended: eventId !== null && presentKeys.has(`${studentId}:${eventId}`),
         checkedIn: checkinKeys.has(`${studentId}:${s.date}`),
       }));
-    const windows = ((leaves.data ?? []) as Row[])
-      .filter((r) => r['student_id'] === studentId)
-      .map(toLeaveWindow);
+    const windows = myLeaves.map((l) => l.window);
     const myReviews = (
       (reviews.data ?? []) as Array<StreakReviewRow & { student_id: string }>
     ).filter((r) => r.student_id === studentId);

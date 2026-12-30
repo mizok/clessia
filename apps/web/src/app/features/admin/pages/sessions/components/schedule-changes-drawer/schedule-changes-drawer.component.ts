@@ -11,10 +11,10 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { endOfMonth, format, parseISO, startOfMonth, subMonths } from 'date-fns';
-import type { Subscription } from 'rxjs';
+import { skip, type Subscription } from 'rxjs';
 
 import { CampusContextService } from '@core/campus-context.service';
 import { SessionsService, type ChangeLogEntry } from '@core/sessions.service';
@@ -109,6 +109,12 @@ export class ScheduleChangesDrawerComponent {
       }
       if (!this.open() && d.open) leaveOverlay(d);
     });
+    // 帶著 #changes 直接進來時分校清單還沒到，第一次取的是全機構；分校定了要重抓（#3598）
+    toObservable(this.campusCtx.id)
+      .pipe(skip(1), takeUntilDestroyed())
+      .subscribe(() => {
+        if (this.open()) this.load();
+      });
   }
 
   protected onMonthChange(value: string | null): void {

@@ -1,18 +1,36 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { SelectModule } from 'primeng/select';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
 import { SessionsService, type Session } from '@core/sessions.service';
-import { StaffService, type Staff } from '@core/staff.service';
-import { CoursesService } from '@core/courses.service';
+import { type BusyEntry, firstClash } from '@clessia/schedule-rules';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
-import { forkJoin } from 'rxjs';
 
 interface SessionAssignDialogData {
   readonly session?: Session;
-  readonly teachers?: readonly Staff[];
 }
+
+interface TeacherOption {
+  readonly id: string;
+  readonly displayName: string;
+  /** 這個時段已有課：鎖住、排最後，`busyLabel` 寫撞到哪一堂 */
+  readonly disabled: boolean;
+  readonly busyLabel: string | null;
+}
+
+/** 撞到哪一段課：別校有課帶校名；看不到的分校只說有課，不露細節（同代課視窗，#3556） */
+const busyLabel = (b: BusyEntry, campusId: string): string =>
+  b.className === null
+    ? '這個時段在別的分校有課'
+    : `${b.campusId === campusId ? '' : b.campusName + ' '}${b.start}–${b.end} 有課`;
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
@@ -26,16 +44,17 @@ export class SessionAssignDialogComponent implements OnInit {
   private readonly config = inject(DynamicDialogConfig);
   private readonly ref = inject(DynamicDialogRef);
   private readonly sessionsService = inject(SessionsService);
-  private readonly staffService = inject(StaffService);
-  private readonly coursesService = inject(CoursesService);
   private readonly messageService = inject(MessageService);
   private readonly fb = inject(FormBuilder);
 
   readonly session = signal<Session | null>(null);
-  readonly teachers = signal<Staff[]>([]);
+  readonly teachers = signal<TeacherOption[]>([]);
   readonly loadingTeachers = signal(false);
   readonly isSubmitting = signal(false);
   readonly submitError = signal<string | null>(null);
+  protected readonly allBusy = computed(
+    () => this.teachers().length > 0 && this.teachers().every((t) => t.disabled),
+  );
 
   readonly form = this.fb.group({
     teacherId: ['', Validators.required],
@@ -49,12 +68,6 @@ export class SessionAssignDialogComponent implements OnInit {
     }
 
     this.session.set(data.session);
-    const providedTeachers = [...(data.teachers ?? [])];
-    if (providedTeachers.length > 0) {
-      this.teachers.set(providedTeachers);
-      return;
-    }
-
     this.loadTeachers();
   }
 
@@ -117,27 +130,38 @@ export class SessionAssignDialogComponent implements OnInit {
     }
 
     this.loadingTeachers.set(true);
-    forkJoin({
-      teachersRes: this.staffService.list({
-        role: 'teacher',
-        campusIds: [currentSession.campusId],
-      }),
-      courseRes: this.coursesService.get(currentSession.courseId),
-    }).subscribe({
-      next: ({ teachersRes, courseRes }) => {
-        const subjectId = courseRes.data.subjectId;
-        const eligibleTeachers = teachersRes.data.filter(
-          (teacher) =>
-            teacher.campusIds.includes(currentSession.campusId) &&
-            teacher.subjectIds.includes(subjectId),
-        );
-        this.teachers.set(eligibleTeachers);
-        this.loadingTeachers.set(false);
-      },
-      error: () => {
-        this.submitError.set('無法載入老師清單，請稍後再試');
-        this.loadingTeachers.set(false);
-      },
-    });
+    // 誰可以排、誰那天哪些時段有課：跟代課、安排補課同一支。停用的不列、別校的課也算有課（#3556）
+    this.sessionsService
+      .teacherAvailability(currentSession.sessionDate, [currentSession.id])
+      .subscribe({
+        next: (day) => {
+          const target = day.targets[0]!;
+          this.teachers.set(
+            day.teachers
+              .filter(
+                (t) =>
+                  t.campusIds.includes(target.campusId) && t.subjectIds.includes(target.subjectId),
+              )
+              .map((t): TeacherOption => {
+                const clash = firstClash(
+                  day.teacherBusy.filter((b) => b.teacherId === t.id),
+                  { start: target.startTime, end: target.endTime },
+                );
+                return {
+                  id: t.id,
+                  displayName: t.name,
+                  disabled: !!clash,
+                  busyLabel: clash && busyLabel(clash, target.campusId),
+                };
+              })
+              .sort((a, b) => Number(a.disabled) - Number(b.disabled)),
+          );
+          this.loadingTeachers.set(false);
+        },
+        error: () => {
+          this.submitError.set('無法載入老師清單，請稍後再試');
+          this.loadingTeachers.set(false);
+        },
+      });
   }
 }

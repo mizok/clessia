@@ -27,6 +27,7 @@
 - [[architecture/campus-context]] — 管理端頂欄的分校下拉（CampusContextService）是偏好不是權限；日常頁沒有「全部分校」、預設自己被指派的分校，營收報表／人員管理保留全部（儀表板 #2259 起是日常頁）。
 - [[architecture/change-log-view]] — M1 第二個畫面。填掉 admin/changes 空殼，把一直在寫卻沒人看得到的 schedule_changes 呈現出來。唯讀。
 - [[architecture/chunk-load-recovery]] — 舊 index 要不到新 chunk 時，導覽失敗自動重載一次、預載失敗顯示提示條；以及為什麼偵測不能靠 ChunkLoadError 或 404。
+- [[architecture/ci]] — verify 每次 push 跑哪些檢查；只改字、顏色、間距、動畫秒數的 PR 走 quick/ 分支跳過 a11y，main 上怎麼判斷、哪些情況照跑；a11y 照寬度拆兩份平行，每天排程補掃、紅了開 issue。
 - [[architecture/constitution]] — 具約束力的架構不變量。只陳述「什麼構成違反」，不含強制機制。
 - [[architecture/constitution-enforcement]] — 每條 clause 用什麼機制守、在哪一層擋、目前接上了沒有。改機制不算修法。
 - [[architecture/dashboard-stat-skeleton]] — 修 #426——CardValue 的 null/'error' 原本渲染成跟真數字同量級的粗體文字，改用既有的 .p-skeleton 動畫取代純文字，錯誤態改用小圖示+短字降級處理，兩者都不能被誤讀成資料本身。

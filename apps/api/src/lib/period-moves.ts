@@ -432,9 +432,14 @@ async function sessionsInTarget(
 export const openedInPeriod = (periodId: string) =>
   `original_billing_period_id.eq.${periodId},and(original_billing_period_id.is.null,billing_period_id.eq.${periodId})`;
 
+/** 整批開帳會挑的報名（同 `billing-runs.ts`）：在籍，或跟著班結束、原本在籍的（#3476；有沒有上到這期另看日期） */
+export const BILLABLE_SQL = `(e.status = 'active' OR (e.status = 'withdrawal' AND EXISTS (
+           SELECT 1 FROM enrollment_end_snapshots x WHERE x.enrollment_id = e.id AND x.status = 'active')))`;
+
 /**
- * 這期開帳時不會再開的在讀期繳報名，回各自的分校（一位一筆）：已經有這期學費的（含改期過來的）、
- * 班在這期還沒開課的、按堂折算這期一堂都不用付的（月底才報名，第一張開在下一期，#3531；免收生照開 0 元，不扣）。「還沒開單」提醒從待開人數扣掉，不然全班改期之後提醒關不掉（反方席 12-27）。
+ * 這期開帳時不會再開的期繳報名（跟待開人數同一群人，`BILLABLE_SQL`），回各自的分校（一位一筆）：已經有這期學費的（含改期過來的）、
+ * 班在這期還沒開課的、按堂折算這期一堂都不用付的（月底才報名，第一張開在下一期，#3531；免收生照開 0 元，不扣）、
+ * 方案 0 元又沒談定金額的（`billing-run.ts` 跳過，不開 0 元單，#3613）。「還沒開單」提醒從待開人數扣掉，不然全班改期之後提醒關不掉（反方席 12-27）。
  */
 export async function settledForPeriod(
   db: Queryable,
@@ -443,7 +448,8 @@ export async function settledForPeriod(
 ): Promise<string[]> {
   const { rows } = await db.query(
     `select e.class_id, e.student_id, c.campus_id, o.proration_basis = 'sessions' as by_session,
-            e.agreed_amount is not distinct from 0 as free, e.billable_from::text as billable_from,
+            e.agreed_amount is not distinct from 0 as free,
+            e.agreed_amount is null and coalesce(ft.amount, 0) <= 0 as no_price, e.billable_from::text as billable_from,
             e.effective_to::text as effective_to, e.last_day_until::text as last_day_until,
             e.created_at, c.end_date::text as class_end,
             exists (select 1 from public.invoice_items ii
@@ -454,7 +460,7 @@ export async function settledForPeriod(
        join public.organizations o on o.id = e.org_id
        join public.classes c on c.id = e.class_id
        join public.fee_templates ft on ft.id = e.fee_template_id and ft.calendar_id = $3::uuid
-      where e.org_id = $1::uuid and e.status = 'active' and e.billing_mode = 'period'
+      where e.org_id = $1::uuid and ${BILLABLE_SQL} and e.billing_mode = 'period'
         and e.billable_from <= $5::date and (e.effective_to is null or e.effective_to >= $4::date)`,
     [orgId, period.id, period.calendarId, period.start, period.end],
   );
@@ -464,6 +470,7 @@ export async function settledForPeriod(
     campus_id: string;
     by_session: boolean;
     free: boolean;
+    no_price: boolean;
     billable_from: string;
     effective_to: string | null;
     last_day_until: string | null;
@@ -473,7 +480,7 @@ export async function settledForPeriod(
   }>;
   const days = await classDays(db, { orgId, classIds: [...new Set(all.map((r) => r.class_id))] });
   const settled = (r: (typeof all)[number]) =>
-    r.billed || notOpenYet(days.get(r.class_id) ?? null, period);
+    r.billed || r.no_price || notOpenYet(days.get(r.class_id) ?? null, period);
   const open = all.filter((r) => r.by_session && !r.free && !settled(r));
   const sessions = await billableSessions(db, {
     orgId,
