@@ -103,6 +103,10 @@ export function isEnrolledStatus(status: unknown, effectiveTo: string | null): b
   );
 }
 
+/** 家長端看不看這筆報名：同點名名單，還沒繳費的也看（R37）；作廢的不看（#3571） */
+export const isVisibleToParent = (status: unknown, effectiveTo: string | null): boolean =>
+  status === 'pending_payment' || isEnrolledStatus(status, effectiveTo);
+
 /**
  * **目前在班**（#3311，計畫席 12-25 裁）：在籍或待繳費（跟佔名額的 `SEATED` 同一組），而且**結束日還沒過**
  *（結束當天還算；開始日還沒到也算 —— 開學前批次招生的班才不會是 0 人）。報名到期不改 status（不做 cron），

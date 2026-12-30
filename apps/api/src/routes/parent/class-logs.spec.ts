@@ -13,6 +13,8 @@ interface EnrollmentFixture {
   /** 沒寫＝CHILD_ID（既有 fixture 都是同一個孩子） */
   student_id?: string;
   class_id: string;
+  /** 沒寫＝在籍 */
+  status?: string;
   effective_from: string;
   effective_to: string | null;
 }
@@ -54,7 +56,10 @@ function fakeChildDb(config: {
 }) {
   return {
     from: (_table: string, _studentIdColumn: string) => ({
-      pluck: fakePluck(config.enrollmentRows as unknown as Record<string, unknown>[], CHILD_ID),
+      pluck: fakePluck(
+        config.enrollmentRows.map((row) => ({ status: 'active', ...row })),
+        CHILD_ID,
+      ),
     }),
     fromScopedIds: (table: string, _column: string, _ids: readonly string[]) => {
       // 沒有補課名單的堂（#3471）；有名單的由 makeup-roster-3471 契約對真 DB 守
