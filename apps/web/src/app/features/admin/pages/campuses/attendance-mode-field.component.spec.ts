@@ -1,9 +1,13 @@
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { MessageService } from 'primeng/api';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
+import { CampusContextService } from '@core/campus-context.service';
 import { CampusesService, type Campus, type CampusAttendanceMode } from '@core/campuses.service';
+import { StudentsFilterStateService } from '../students/students-filter-state.service';
 import { AttendanceModeFieldComponent } from './attendance-mode-field.component';
 
 const CAMPUS = { id: 'cp-1', name: '中正', attendanceMode: 'daily_checkin' } as Campus;
@@ -17,7 +21,9 @@ const PER: CampusAttendanceMode = {
 };
 const DAILY: CampusAttendanceMode = { ...PER, mode: 'daily_checkin' };
 
-function setup(state: CampusAttendanceMode) {
+function setup(state: CampusAttendanceMode, canIssue = true) {
+  const select = vi.fn();
+  const navigateByUrl = vi.fn();
   const proto = HTMLDialogElement.prototype as any;
   proto.showModal = function (this: HTMLDialogElement) {
     this.setAttribute('open', '');
@@ -40,6 +46,9 @@ function setup(state: CampusAttendanceMode) {
         useValue: { attendanceMode, changeAttendanceMode, cancelAttendanceModeChange },
       },
       { provide: MessageService, useValue: { add } },
+      { provide: AuthService, useValue: { hasPermission: () => canIssue } },
+      { provide: CampusContextService, useValue: { select } },
+      { provide: Router, useValue: { navigateByUrl } },
     ],
   });
   const fixture = TestBed.createComponent(AttendanceModeFieldComponent);
@@ -62,6 +71,8 @@ function setup(state: CampusAttendanceMode) {
   return {
     el,
     fixture,
+    select,
+    navigateByUrl,
     attendanceMode,
     changeAttendanceMode,
     cancelAttendanceModeChange,
@@ -76,6 +87,26 @@ function setup(state: CampusAttendanceMode) {
 }
 
 describe('分校的點名方式（#3492、#3493）', () => {
+  it('在刷卡或已約好要刷：寫還有幾位沒有卡，點了到那間分校的名單；發不了卡的分校不提', () => {
+    const soon = { mode: 'daily_checkin' as const, from: '2027-01-01' };
+    const line = (state: CampusAttendanceMode, canIssue = true) => {
+      TestBed.resetTestingModule();
+      const t = setup(state, canIssue);
+      return { t, text: t.part('mode-cards')?.replace(/\s+/g, ' ') };
+    };
+    expect(line({ ...PER, withoutCard: 3 }).text).toBeUndefined();
+    expect(line({ ...DAILY, withoutCard: 0 }).text).toBeUndefined();
+    expect(line({ ...PER, withoutCard: 3, scheduled: soon }).text).toContain('還有 3 位');
+    // 沒有發卡權限：看得到人數，沒有按鈕
+    expect(line({ ...DAILY, withoutCard: 3 }, false).text).toBe('還有 3 位學生沒有到班卡。');
+
+    const { t } = line({ ...DAILY, withoutCard: 3 });
+    t.press('看名單');
+    expect(t.select).toHaveBeenCalledWith('cp-1');
+    expect(TestBed.inject(StudentsFilterStateService).openWithoutCard).toBe(true);
+    expect(t.navigateByUrl).toHaveBeenCalledWith('/admin/students');
+  });
+
   it('現況一行＋一顆「改成另一種」；已預約就寫哪天改成什麼，可以取消', () => {
     const a = setup(PER);
     expect(a.part('mode-now')).toBe('隨堂點名');
@@ -100,7 +131,7 @@ describe('分校的點名方式（#3492、#3493）', () => {
     const t = setup({ ...PER, withoutCard: 12, remainingToday: 3 });
     t.press('改成日到班');
     expect(t.radios().map((r) => r.checked)).toEqual([false, true]);
-    expect(t.part('mode-effects')).toContain('還有 12 位學生沒有到班卡');
+    expect(t.part('mode-effects')).toContain('還有 12 位學生沒有到班卡，要先發卡');
     expect(t.part('mode-effects')).toContain('1/1 起刷卡');
     expect(t.part('mode-effects')).not.toContain('今天還有');
     t.pick(0);
@@ -172,6 +203,49 @@ describe('分校的點名方式（#3492、#3493）', () => {
     expect(t.attendanceMode).toHaveBeenCalledTimes(2);
     expect(t.el.querySelector('[role="alert"]')!.textContent).toContain('請重新確認');
     expect(t.changed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['切換成功', of({ checkToday: false })],
+    ['畫面過期（409）', throwError(() => ({ status: 409, error: { error: '請重新確認' } }))],
+  ])('%s：視窗淡出中再按不會送第二次、也還不重讀；關完才放開', async (_name, reply) => {
+    const t = setup(DAILY);
+    const dialog = t.el.querySelector('dialog')!;
+    let faded = () => {};
+    const finished = new Promise<void>((resolve) => (faded = resolve));
+    dialog.getAnimations = () => [{ finished, effect: null } as unknown as Animation];
+    t.changeAttendanceMode.mockReturnValue(reply);
+    t.press('改成隨堂點名');
+    const submit = t.el.querySelector<HTMLButtonElement>('[data-part="mode-submit"]')!;
+    submit.click();
+    // 重讀回來就是反方向了
+    t.attendanceMode.mockReturnValue(of({ data: PER }));
+    t.fixture.detectChanges();
+    submit.click();
+    expect(dialog.open).toBe(true);
+    expect(t.changeAttendanceMode).toHaveBeenCalledTimes(1);
+    expect(t.attendanceMode).toHaveBeenCalledTimes(1);
+
+    faded();
+    await vi.waitFor(() => expect(dialog.open).toBe(false));
+    t.fixture.detectChanges();
+    expect(t.attendanceMode).toHaveBeenCalledTimes(2);
+    t.press('改成日到班');
+    expect(dialog.open).toBe(true);
+  });
+
+  it('送出中先按 X 關掉：回來後照樣重讀、按鈕放開', () => {
+    const t = setup(DAILY);
+    const reply = new Subject<{ checkToday: boolean }>();
+    t.changeAttendanceMode.mockReturnValueOnce(reply);
+    t.press('改成隨堂點名');
+    t.press('現在改成隨堂點名');
+    t.press('取消');
+    reply.next({ checkToday: false });
+    t.fixture.detectChanges();
+    expect(t.attendanceMode).toHaveBeenCalledTimes(2);
+    t.press('改成隨堂點名');
+    expect(t.el.querySelector('dialog')!.open).toBe(true);
   });
 
   it('切換當下的刷卡沒補成：提醒看今天的名單', () => {

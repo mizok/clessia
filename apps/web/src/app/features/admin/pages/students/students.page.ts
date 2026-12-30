@@ -196,7 +196,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
     this.canPrintCards
       ? [
           { value: null, label: '全部' },
-          { value: 'without' as const, label: '還沒換新卡' },
+          { value: 'without' as const, label: '還沒有卡' },
           { value: 'today' as const, label: '今天發的卡' },
         ]
       : [],
@@ -607,11 +607,15 @@ export class StudentsPage implements OnInit, TabLifecycle {
   ngOnInit(): void {
     // 還原上次離開時的篩選（#2396 L4），離開時存回
     const fs = this.filterState;
-    this.searchQuery.set(fs.searchQuery);
-    this.selectedGrade.set(fs.selectedGrade);
-    this.statusFilter.set(fs.statusFilter);
-    this.schoolMismatch.set(fs.schoolMismatch);
-    this.cardFilter.set(fs.cardFilter);
+    if (fs.openWithoutCard) {
+      this.showWithoutCard();
+    } else {
+      this.searchQuery.set(fs.searchQuery);
+      this.selectedGrade.set(fs.selectedGrade);
+      this.statusFilter.set(fs.statusFilter);
+      this.schoolMismatch.set(fs.schoolMismatch);
+      this.cardFilter.set(fs.cardFilter);
+    }
     this.destroyRef.onDestroy(() => {
       fs.searchQuery = this.searchQuery();
       fs.selectedGrade = this.selectedGrade();
@@ -653,7 +657,10 @@ export class StudentsPage implements OnInit, TabLifecycle {
   /** 回來（#3192）：安靜重抓——清單留在畫面上不變淡，回應到了才換。離開期間真的換了分校：交給分校訂閱 */
   onTabResume(): void {
     this.tabActive = true;
-    if (!this.campus.resume()) this.loadStudents({ quiet: true });
+    // 從分校設定點「N 位還沒有卡」進來（#3492）：這頁可能還留在快取裡，不會重建
+    const opened = this.filterState.openWithoutCard;
+    if (opened) this.showWithoutCard();
+    if (!this.campus.resume()) this.loadStudents({ quiet: !opened });
   }
 
   /**
@@ -808,6 +815,13 @@ export class StudentsPage implements OnInit, TabLifecycle {
     this.loadStudents();
   }
 
+  /** 別頁帶過來的「還沒有卡」名單（#3492）：只留這一個篩選，人數才跟點進來的數字一樣 */
+  private showWithoutCard(): void {
+    this.filterState.openWithoutCard = false;
+    this.resetFilters();
+    this.cardFilter.set('without');
+  }
+
   protected onCardFilterChange(value: 'without' | 'today' | null): void {
     this.cardFilter.set(value);
     this.loadStudents();
@@ -816,12 +830,16 @@ export class StudentsPage implements OnInit, TabLifecycle {
   /** 頁面上的「清除篩選」：搜尋與所有篩選一起清（只清篩選、搜尋還在，使用者會以為沒清乾淨）。
    *  sheet 的「清除」只清篩選、不清搜尋（計畫席 11-03 裁定）——那是 app-filter-bar 自己的草稿清除 */
   protected clearFilters(): void {
+    this.resetFilters();
+    this.loadStudents();
+  }
+
+  private resetFilters(): void {
     this.searchQuery.set('');
     this.selectedGrade.set(null);
     this.statusFilter.set('active');
     this.schoolMismatch.set(false);
     this.cardFilter.set(null);
-    this.loadStudents();
   }
 
   protected navigateToDetail(student: Student): void {

@@ -26,6 +26,7 @@ describe('classifyToday', () => {
         campusName: null,
         firstSession: { startTime: '09:00', className: 'A' },
         trial: false,
+        needsCard: false,
       },
       {
         studentId: 'late',
@@ -35,6 +36,7 @@ describe('classifyToday', () => {
         campusName: null,
         firstSession: { startTime: '15:00', className: 'B' },
         trial: false,
+        needsCard: false,
       },
       {
         studentId: 'notime',
@@ -44,6 +46,7 @@ describe('classifyToday', () => {
         campusName: null,
         firstSession: null,
         trial: false,
+        needsCard: false,
       },
     ],
     arrived: [],

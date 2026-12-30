@@ -1,4 +1,4 @@
-import { DAILY_SESSION_SQL } from './attendance-mode';
+import { DAILY_SESSION_SQL, USES_CARDS_SQL } from './attendance-mode';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
@@ -35,6 +35,8 @@ export interface ExpectedStudent {
   firstSession: { startTime: string | null; className: string } | null;
   /** 今天只有試聽的課（#3230）：沒人確認他到了寫「未確認」，不算沒來 */
   trial: boolean;
+  /** 還沒有到班卡（#3492）：要先發卡，不是忘了刷。只試聽的人與已改回隨堂的分校不標 */
+  needsCard: boolean;
 }
 
 export interface DailyArrival {
@@ -107,6 +109,10 @@ select json_build_object(
   'enrollments', coalesce((
     select json_agg(json_build_object(
       'id', e.id, 'student_id', e.student_id, 'class_id', e.class_id,
+      'needs_card', ${USES_CARDS_SQL} and not exists (
+        select 1 from public.checkin_cards k
+        where k.org_id = $1 and k.student_id = e.student_id and k.revoked_at is null
+      ),
       'students', json_build_object('name', st.name, 'grade', st.grade)
     ) order by e.id)
     from public.enrollments e
@@ -267,11 +273,13 @@ export async function loadDailyAttendance(
         campusName: session?.campusName ?? null,
         firstSession: candidate,
         trial,
+        needsCard: row['needs_card'] === true,
       });
       continue;
     }
     // 有報名又來試聽別科：第一堂只看報名的課，試聽沒到不能讓他變成「該到沒到」
     if (trial && !existing.trial) continue;
+    if (row['needs_card'] === true) existing.needsCard = true;
 
     if (
       candidate &&

@@ -12,4 +12,6 @@ export class StudentsFilterStateService {
   statusFilter: 'active' | 'inactive' | 'all' = 'active';
   schoolMismatch = false;
   cardFilter: 'without' | 'today' | null = null;
+  /** 從分校設定點「N 位還沒有卡」（#3492）：下次進學生頁只篩這個，用過就清掉 */
+  openWithoutCard = false;
 }

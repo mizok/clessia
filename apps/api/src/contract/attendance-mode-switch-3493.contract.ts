@@ -233,6 +233,15 @@ run('分校切換點名方式（#3493）', () => {
       expect(await records()).toEqual(before);
     });
 
+    it('中午改回隨堂：早上那堂的缺席照扣，晚上那堂要點名才算', async () => {
+      await addSession(past, '09:00', '10:00');
+      await addSession(past);
+      await scan(fx.mate, past, `${past}T08:50:00+08:00`);
+      expect(await deducted()).toBe(2);
+      await setPeriods(`{("2000-01-01 00:00+08","${past} 12:00+08"]}`);
+      expect(await deducted()).toBe(1);
+    });
+
     it('隨堂 → 刷卡：以前沒點名、那天剛好有人刷過卡的課，不會變成缺席，也還在未點名清單', async () => {
       await setPeriods('{}');
       await addSession(past);

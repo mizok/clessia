@@ -30,6 +30,8 @@ export interface WorkbenchExpectedStudent {
   firstSession: { startTime: string | null; className: string } | null;
   /** 今天只有試聽的課（#3230）：名單標「試聽」，沒人確認他到了寫「未確認」 */
   trial: boolean;
+  /** 還沒有到班卡（#3492）：要先發卡，不是忘了刷 */
+  needsCard: boolean;
   /** 主要家長（#1314 D1）。沒有家長 → null；家長沒帳號 → phone null */
   primaryParent: { name: string; relation: string | null; phone: string | null } | null;
   /** 這一天最近一筆聯絡（#1314 D2）—— 「已聯絡 17:42」。沒聯絡過 → null */

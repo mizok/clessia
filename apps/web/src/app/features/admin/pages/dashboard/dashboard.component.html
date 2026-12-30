@@ -446,6 +446,9 @@
                         ><i class="pi pi-exclamation-circle mr-1 text-sm" aria-hidden="true"></i
                         >{{ row.text }}</span
                       >
+                      @if (row.student.needsCard) {
+                        <span class="text-zinc-700" data-testid="call-needs-card"> · 還沒有卡</span>
+                      }
                     }
                   </p>
                   <!-- 電話當資料（要唸給別人、要複製都方便）；點號碼也是撥號＝記一筆聯絡（#3046） -->
@@ -831,6 +834,13 @@
                           class="mr-auto text-sm font-semibold text-zinc-700"
                           data-testid="roster-trial"
                           >試聽</span
+                        >
+                      }
+                      @if (person.student.needsCard) {
+                        <span
+                          class="mr-auto text-sm font-semibold text-zinc-700"
+                          data-testid="roster-needs-card"
+                          >還沒有卡</span
                         >
                       }
                       <span class="flex items-center gap-2 text-md whitespace-nowrap tabular-nums">

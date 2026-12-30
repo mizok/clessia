@@ -10,13 +10,18 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { MessageService } from 'primeng/api';
 
+import { AuthService } from '@core/auth.service';
+import { CampusContextService } from '@core/campus-context.service';
 import { CampusesService, type Campus, type CampusAttendanceMode } from '@core/campuses.service';
 import type { AttendanceMode } from '@core/org-settings.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { StudentsFilterStateService } from '../students/students-filter-state.service';
 
 export const MODE_LABEL: Record<AttendanceMode, string> = {
   per_session: '隨堂點名',
@@ -60,6 +65,20 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
           </button>
         }
       </div>
+      @if (cardsToIssue() > 0) {
+        <p class="m-0 text-base text-zinc-900" data-part="mode-cards">
+          還有 {{ cardsToIssue() }} 位學生沒有到班卡。
+          @if (canIssueCards) {
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
+              (click)="openWithoutCard()"
+            >
+              看名單
+            </button>
+          }
+        </p>
+      }
     } @else if (failed()) {
       <p class="m-0 text-base text-zinc-700" data-part="mode-failed">
         沒有讀到點名方式，可能是連線問題
@@ -79,7 +98,8 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
     }
     <p class="m-0 mt-1 text-sm text-zinc-600" data-part="mode-help">
       日到班：學生在門口刷一次卡，當天所有的課都算到，不逐堂點名。<br />
-      隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。
+      隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。<br />
+      在這裡改完就算數，不用再按「儲存」。
     </p>
 
     <dialog
@@ -93,7 +113,7 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
         <app-dialog-frame [title]="campus().name + '改成' + targetLabel()" (closed)="close()">
           <div class="flex flex-col gap-4">
             <div role="radiogroup" aria-label="什麼時候開始" class="flex flex-col gap-2">
-              <label [class]="option" [class.opacity-55]="s.locked">
+              <label [class]="option" [class.text-zinc-500]="s.locked">
                 <input
                   type="radio"
                   name="mode-from"
@@ -161,6 +181,11 @@ export const MODE_LABEL: Record<AttendanceMode, string> = {
 export class AttendanceModeFieldComponent {
   private readonly campuses = inject(CampusesService);
   private readonly messages = inject(MessageService);
+  private readonly router = inject(Router);
+  private readonly campusCtx = inject(CampusContextService);
+  private readonly studentsFilter = inject(StudentsFilterStateService);
+  /** 第一次發卡要「學生管理」，同名冊 */
+  protected readonly canIssueCards = inject(AuthService).hasPermission('manage_students');
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
   readonly campus = input.required<Campus>();
@@ -197,6 +222,12 @@ export class AttendanceModeFieldComponent {
       ? `現在改成${this.targetLabel()}`
       : `${this.day(from)} 起改成${this.targetLabel()}`;
   });
+  /** 在刷卡或已約好要刷：還要發幾張。隨堂點名、沒預約的分校發不了卡，不提 */
+  protected readonly cardsToIssue = computed(() => {
+    const s = this.state();
+    const uses = s?.mode === 'daily_checkin' || s?.scheduled?.mode === 'daily_checkin';
+    return s && uses ? s.withoutCard : 0;
+  });
   /** 按下去會怎樣，照選的時間換 */
   protected readonly effects = computed(() => {
     const s = this.state();
@@ -208,7 +239,8 @@ export class AttendanceModeFieldComponent {
         ? ['以前缺席扣掉的堂數不變。', ...left, '正在上的課和之後的課都要逐堂點名。']
         : ['以前缺席扣掉的堂數不變。', `${this.day(this.from())} 起要逐堂點名，在那之前照常刷卡。`];
     }
-    const cards = s.withoutCard > 0 ? [`還有 ${s.withoutCard} 位學生沒有到班卡。`] : [];
+    const cards =
+      s.withoutCard > 0 ? [`還有 ${s.withoutCard} 位學生沒有到班卡，要先發卡，不然會算缺席。`] : [];
     return now
       ? [...cards, ...left, '正在上的課也算刷卡，沒刷的算缺席。', '以前的課不變。']
       : [...cards, `${this.day(this.from())} 起刷卡，沒刷的算缺席。在那之前照常逐堂點名。`];
@@ -224,6 +256,13 @@ export class AttendanceModeFieldComponent {
         this.load();
       });
     });
+  }
+
+  /** 名冊切到這間分校、只篩「還沒有卡」：人數就是這裡的數字，那頁有批次發卡 */
+  protected openWithoutCard(): void {
+    this.campusCtx.select(this.campus().id);
+    this.studentsFilter.openWithoutCard = true;
+    void this.router.navigateByUrl(RoutesCatalog.ADMIN_STUDENTS.absolutePath);
   }
 
   protected day(date: string): string {
@@ -278,19 +317,17 @@ export class AttendanceModeFieldComponent {
               sticky: true,
             });
           }
-          this.close();
         },
         error: (err) => {
-          this.busy.set(false);
           const message = err.error?.error ?? '沒有切換成功，請再試一次';
           if (err.status !== 409) {
+            this.busy.set(false);
             this.error.set(message);
             return;
           }
           // 畫面過期：關掉、重讀現況，讓他照新的重選（留著的話，標題與按鈕可能變成反方向）
           this.rowError.set(message);
-          this.close();
-          this.load();
+          this.finish();
         },
       });
   }
@@ -312,9 +349,23 @@ export class AttendanceModeFieldComponent {
   }
 
   private done(summary: string): void {
-    this.busy.set(false);
     this.messages.add({ severity: 'success', summary });
     this.changed.emit();
-    this.load();
+    this.finish();
+  }
+
+  /**
+   * 視窗真的關完才能再按、才重讀：淡出那段時間重讀先回來的話，方向會反過來，
+   * 再按一下就把剛切好的切回去
+   */
+  private finish(): void {
+    const dialog = this.dialog().nativeElement;
+    const settle = () => {
+      this.busy.set(false);
+      this.load();
+    };
+    if (!dialog.open) return settle();
+    dialog.addEventListener('close', settle, { once: true });
+    this.close();
   }
 }
