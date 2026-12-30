@@ -60,6 +60,7 @@ import {
 } from '@core/workbench.service';
 
 import { taipeiClock } from '@shared/components/checkin-station/checkin-view';
+import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
@@ -229,6 +230,7 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
     PhoneLeaveComponent,
     PageOpenComponent,
     LoadFailedComponent,
+    DialogFrameComponent,
     TabsModule,
     PopupMenuComponent,
   ],
