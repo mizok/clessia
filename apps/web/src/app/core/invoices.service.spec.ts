@@ -28,6 +28,14 @@ describe('invoiceItemLabel', () => {
     expect(invoiceItemLabel({ type: 'adjustment', amount: 300, waiverRole: 'recharge' })).toBe(
       '補收',
     );
+    // 刪課的課表更正（#3481）：那堂本來就不該有，不寫「沒上的課」也不寫折扣
+    expect(
+      invoiceItemLabel({
+        type: 'adjustment',
+        amount: -208,
+        note: '課表更正：12/25 多排的課已刪除，少收 208 元',
+      }),
+    ).toBe('課表更正');
     // 退班減的那筆不是折扣（#3300）
     const note = '退班：只收已上的，4 堂中上 2 堂';
     expect(invoiceItemLabel({ type: 'adjustment', amount: -300, note })).toBe('退班');

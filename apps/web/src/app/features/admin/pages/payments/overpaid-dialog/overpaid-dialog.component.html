@@ -32,6 +32,11 @@
                   · {{ row.invoiceNo }}
                 }
               </span>
+              @if (row.fromScheduleFix) {
+                <span class="text-xxs font-medium text-zinc-700" data-testid="schedule-fix-tag"
+                  >課表更正，已通知家長會退</span
+                >
+              }
             </span>
             <span class="text-sm text-zinc-700 tabular-nums">可退 {{ money(row.overpaid) }}</span>
             <p-button

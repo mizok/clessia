@@ -541,9 +541,33 @@ describe('試聽明細不能手動加刪', () => {
   it('二讀 4：有少收的那班，刪學費會讓那班應收變負：409 WAIVED_CLASS，沒有刪；夠減的照刪', async () => {
     const drop = async (waive: number) => {
       const rows = [
-        { id: ITEM77, type: 'tuition', amount: 3000, enrollment_id: 'e1', waiver_role: null, refund_action_id: null, enrollments: { status: 'active' } },
-        { id: 'w', type: 'adjustment', amount: -waive, enrollment_id: 'e1', waiver_role: 'waive', refund_action_id: 'a1', enrollments: { status: 'active' } },
-        { id: 't2', type: 'tuition', amount: 1000, enrollment_id: 'e1', waiver_role: null, refund_action_id: null, enrollments: { status: 'active' } },
+        {
+          id: ITEM77,
+          type: 'tuition',
+          amount: 3000,
+          enrollment_id: 'e1',
+          waiver_role: null,
+          refund_action_id: null,
+          enrollments: { status: 'active' },
+        },
+        {
+          id: 'w',
+          type: 'adjustment',
+          amount: -waive,
+          enrollment_id: 'e1',
+          waiver_role: 'waive',
+          refund_action_id: 'a1',
+          enrollments: { status: 'active' },
+        },
+        {
+          id: 't2',
+          type: 'tuition',
+          amount: 1000,
+          enrollment_id: 'e1',
+          waiver_role: null,
+          refund_action_id: null,
+          enrollments: { status: 'active' },
+        },
       ];
       const fake = chainFake((chain) =>
         chain.table === 'invoices'

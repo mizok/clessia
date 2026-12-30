@@ -534,7 +534,9 @@
                   >
                 } @else {
                   {{ item.className ?? itemTypeLabel(item) }}
-                  @if ((item.isWithdrawal || item.isWaived) && item.className) {
+                  @if (
+                    (item.isWithdrawal || item.isWaived || item.isScheduleFix) && item.className
+                  ) {
                     <small class="ml-1 text-sm text-zinc-600">{{ itemTypeLabel(item) }}</small>
                   }
                 }

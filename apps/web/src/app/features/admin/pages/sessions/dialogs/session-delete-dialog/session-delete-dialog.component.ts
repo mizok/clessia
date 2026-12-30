@@ -2,17 +2,19 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { HttpErrorResponse } from '@angular/common/http';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
+import { AuthService } from '@core/auth.service';
 import {
   SessionsService,
   type Session,
   type SessionDeleteBlock,
   type SessionDeleteCheck,
+  type SessionFixRow,
 } from '@core/sessions.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
 
-/** 擋下來的原因，照給完全不懂系統的人看的話寫（#3481） */
-const BLOCK_TEXT: Record<SessionDeleteBlock, string> = {
+/** 擋下來的原因，照給完全不懂系統的人看的話寫（#3481）；`undecided` 要帶人數，另外組 */
+const BLOCK_TEXT: Record<Exclude<SessionDeleteBlock, 'undecided'>, string> = {
   started: '已經開始上課了',
   taken: '已經點過名',
   attendance: '有學生的出勤紀錄',
@@ -27,11 +29,13 @@ const BLOCK_TEXT: Record<SessionDeleteBlock, string> = {
 };
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const money = (n: number) => n.toLocaleString('en-US');
 
 /**
- * 刪除一堂（排錯了，#3481）：先問伺服器能不能刪。
- * 能刪：寫清楚不通知、帳單不變、怎麼加回來、那天訂餐的人；停課的那堂另寫「收過停課通知」與還沒決定的人數。
- * 不能刪：列原因，請改用停課。送出時才被擋（剛好有人點名）也照樣列原因。
+ * 刪除一堂（排錯了，#3481；擁有者 12-30 定案）：先問伺服器能不能刪、要更正什麼。
+ * 能刪：會通知家長「課表更正」；照堂數折算的人列出少收（系統建議，財務可〔改〕）；那天有訂餐、沒有別的課的孩子逐人選取消或保留。
+ * 有人要少收時，沒有財務管理權限不能刪；已開帳的餐沒財務權限只能保留。
+ * 不能刪：列原因，請改用停課。送出時才被擋、或名單變了，照樣列原因或重新載入。
  */
 @Component({
   selector: 'app-session-delete-dialog',
@@ -44,28 +48,74 @@ export class SessionDeleteDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly sessionsService = inject(SessionsService);
 
+  protected readonly canFinance = inject(AuthService).hasPermission('manage_finance');
   protected readonly session = signal<Session | null>(this.config.data?.session ?? null);
   protected readonly check = signal<SessionDeleteCheck | null>(null);
   protected readonly loadError = signal<string | null>(null);
   protected readonly submitError = signal<string | null>(null);
   protected readonly submitting = signal(false);
+  /** 少收金額（報名 id → 金額）；〔改〕過的才跟建議不同 */
+  protected readonly amounts = signal<Record<string, number>>({});
+  /** 正在〔改〕的那位 */
+  protected readonly editing = signal<string | null>(null);
+  /** 餐：學生 id → 取消或保留；沒有預設，要選完才能送 */
+  protected readonly mealChoice = signal<Record<string, 'cancel' | 'keep'>>({});
 
+  protected readonly money = money;
   protected readonly when = computed(() => {
     const c = this.check();
     return c ? `${md(c.sessionDate)} ${c.startTime}–${c.endTime}` : '';
   });
-  protected readonly reasons = computed(() =>
-    (this.check()?.blocks ?? []).map((b) => BLOCK_TEXT[b]),
+  protected readonly reasons = computed(() => {
+    const c = this.check();
+    return (c?.blocks ?? []).map((b) =>
+      b === 'undecided'
+        ? `停課名單上還有 ${c!.undecided} 位沒決定退不退，請先到停課名單決定`
+        : BLOCK_TEXT[b],
+    );
+  });
+  /** 只因為還沒決定退不退而擋：那堂已經停課了，不叫人改用停課 */
+  protected readonly onlyUndecided = computed(() => {
+    const b = this.check()?.blocks ?? [];
+    return b.length > 0 && b.every((x) => x === 'undecided');
+  });
+  protected readonly rows = computed(() => this.check()?.fix.rows ?? []);
+  protected readonly meals = computed(() => this.check()?.fix.meals ?? []);
+  /** 有人要少收卻沒有財務權限：不給刪 */
+  protected readonly financeBlocked = computed(() => this.rows().length > 0 && !this.canFinance);
+  protected readonly amountOf = (r: SessionFixRow) => this.amounts()[r.enrollmentId] ?? r.suggested;
+  protected readonly badAmount = (r: SessionFixRow) => {
+    const n = this.amountOf(r);
+    return !Number.isInteger(n) || n < 1 || n > r.left;
+  };
+  protected readonly corrects = computed(
+    () =>
+      this.rows().length > 0 ||
+      this.meals().some((m) => this.mealChoice()[m.studentId] === 'cancel'),
   );
-  protected readonly mealNames = computed(() =>
-    (this.check()?.mealStudents ?? []).map((m) => m.name).join('、'),
+  protected readonly ready = computed(
+    () =>
+      !!this.check() &&
+      this.reasons().length === 0 &&
+      !this.financeBlocked() &&
+      this.rows().every((r) => !this.badAmount(r)) &&
+      this.meals().every((m) => !!this.mealChoice()[m.studentId]),
   );
 
   constructor() {
+    this.load();
+  }
+
+  private load(): void {
     const s = this.session();
     if (!s) return;
     this.sessionsService.deleteCheck(s.id).subscribe({
-      next: (c) => this.check.set(c),
+      next: (c) => {
+        this.check.set(c);
+        this.amounts.set({});
+        this.editing.set(null);
+        this.mealChoice.set({});
+      },
       error: (err: unknown) => this.loadError.set(extractErrorMessage(err, '讀不到這堂課')),
     });
   }
@@ -74,23 +124,48 @@ export class SessionDeleteDialogComponent {
     this.ref.close();
   }
 
+  protected setAmount(r: SessionFixRow, value: string): void {
+    this.amounts.update((a) => ({ ...a, [r.enrollmentId]: Number(value) }));
+  }
+
+  protected chooseMeal(studentId: string, choice: 'cancel' | 'keep'): void {
+    this.mealChoice.update((m) => ({ ...m, [studentId]: choice }));
+  }
+
   protected submit(): void {
     const s = this.session();
     const c = this.check();
-    if (!s || !c || c.blocks.length > 0 || this.submitting()) return;
+    if (!s || !c || !this.ready() || this.submitting()) return;
     this.submitting.set(true);
     this.submitError.set(null);
-    this.sessionsService.deleteSession(s.id).subscribe({
-      next: () => this.ref.close({ result: 'refresh', session: s }),
-      error: (err: unknown) => {
-        this.submitting.set(false);
-        const blocks = err instanceof HttpErrorResponse ? err.error?.blocks : undefined;
-        if (Array.isArray(blocks) && blocks.length > 0) {
-          this.check.set({ ...c, blocks });
-          return;
-        }
-        this.submitError.set(extractErrorMessage(err, '刪除失敗') || '刪除失敗');
-      },
-    });
+    this.sessionsService
+      .deleteSession(s.id, {
+        rows: this.rows().map((r) => ({
+          enrollmentId: r.enrollmentId,
+          amount: this.amountOf(r),
+          expected: r.expected,
+        })),
+        meals: this.meals().map((m) => ({
+          studentId: m.studentId,
+          cancel: this.mealChoice()[m.studentId] === 'cancel',
+        })),
+      })
+      .subscribe({
+        next: () => this.ref.close({ result: 'refresh', session: s }),
+        error: (err: unknown) => {
+          this.submitting.set(false);
+          const body = err instanceof HttpErrorResponse ? err.error : undefined;
+          if (Array.isArray(body?.blocks) && body.blocks.length > 0) {
+            this.check.set({ ...c, blocks: body.blocks });
+            return;
+          }
+          if (body?.code === 'FIX_STALE') {
+            this.submitError.set('名單或帳單剛被改過，已經重新載入，請再看一次。');
+            this.load();
+            return;
+          }
+          this.submitError.set(extractErrorMessage(err, '刪除失敗') || '刪除失敗');
+        },
+      });
   }
 }

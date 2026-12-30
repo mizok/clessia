@@ -5,6 +5,15 @@ import { undecidedSessions } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { CLASS_END_RUN_ID_SQL } from './period-sessions';
 import { withTx } from './pg-tx';
+import {
+  checkDecision,
+  planFix,
+  writeFixInTx,
+  writeFixNoticesInTx,
+  type FixDecision,
+  type FixPlan,
+  type FixProblem,
+} from './session-delete-fix';
 import { formatAuditSessionResourceName } from '../utils/audit';
 
 /**
@@ -23,9 +32,13 @@ import { formatAuditSessionResourceName } from '../utils/audit';
  * - `class_end`：收班時取消的（待退名單會用到）
  * - `class_log`：老師寫過那天的教學紀錄或作業（一班一天一篇，沒連到課堂）
  *
- * 開過帳**不擋**：帳單不重算，視窗寫「這個月已經開帳 N 位，帳單不會變」。
+ * - `undecided`：停課了、停課名單上還有人沒決定退不退：先到停課名單決定
  *
- * 刪的時候在同一筆交易：鎖那堂 → 檢查 → 寫稽核（**刪之前**：之後用課堂 id 反查不到分校，受限的管理員會看不到）
+ * 不擋、當場更正的（擁有者 12-30 定案，`session-delete-fix.ts`）：照堂數折算的人少收、那天的餐、通知家長「課表更正」。
+ * 有人要少收、或要取消已開帳的餐時，要財務管理權限。
+ *
+ * 刪的時候在同一筆交易：鎖帳單 → 報名 → 那堂（同停課名單存檔的鎖序）→ 檢查、比對送來的決定 → 少收、取消餐
+ * → 寫通知（課刪了就查不到誰在那堂）→ 寫稽核（**刪之前**：之後用課堂 id 反查不到分校，受限的管理員會看不到）
  * → 記「這班這天刪過」（`session_skips`，之後產生課堂不再排）→ 刪課 → 清沒人用的 event
  * → `sessions_through` 往後推到那天（刪的是最後一堂時，學費分母的預估不會把那天算回來）。
  */
@@ -41,7 +54,8 @@ export type DeleteBlock =
   | 'waiver'
   | 'notified'
   | 'class_end'
-  | 'class_log';
+  | 'class_log'
+  | 'undecided';
 
 export interface SessionDeleteCheck {
   readonly sessionId: string;
@@ -54,12 +68,12 @@ export interface SessionDeleteCheck {
   readonly endTime: string;
   readonly cancelled: boolean;
   readonly blocks: readonly DeleteBlock[];
-  /** 這堂那個月（期繳看那一期）已經開帳的人數 */
-  readonly billedCount: number;
-  /** 那天有訂餐的學生（餐跟著學生和日期，不跟課堂）；行政決定要不要取消 */
-  readonly mealStudents: readonly { readonly studentId: string; readonly name: string }[];
-  /** 停課名單上這堂還沒決定退不退的人數（只有停課的才可能有） */
+  /** 停課名單上這堂還沒決定退不退的人數（只有停課的才可能有；有就擋） */
   readonly undecided: number;
+  /** 少收的人、那天的餐（擋下來的不算，給空的） */
+  readonly fix: FixPlan;
+  /** 會不會通知家長：已停課的不發（家長收過停課通知） */
+  readonly notifies: boolean;
 }
 
 interface Row {
@@ -83,7 +97,6 @@ interface Row {
   notified: boolean;
   class_end: boolean;
   class_log: boolean;
-  billed: number;
 }
 
 /** 檢查一堂能不能刪；`lock` 時鎖那堂（刪的交易用）。不在範圍內或不存在＝null */
@@ -121,15 +134,7 @@ async function inspect(
               where sc.session_id = s.id and sc.org_id = s.org_id) as notified,
             (${CLASS_END_RUN_ID_SQL}) is not null as class_end,
             exists (select 1 from public.class_logs cl
-              where cl.class_id = s.class_id and cl.org_id = s.org_id and cl.log_date = s.session_date) as class_log,
-            (select count(distinct ii.enrollment_id)::int
-               from public.invoice_items ii
-               join public.invoices i on i.id = ii.invoice_id and i.org_id = s.org_id and i.voided_at is null
-               join public.enrollments en on en.id = ii.enrollment_id and en.class_id = s.class_id
-               left join public.billing_periods bp on bp.id = ii.billing_period_id
-              where ii.type = 'tuition'
-                and (ii.period_month = date_trunc('month', s.session_date)::date
-                     or s.session_date between bp.start_date and bp.end_date)) as billed
+              where cl.class_id = s.class_id and cl.org_id = s.org_id and cl.log_date = s.session_date) as class_log
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
        left join public.courses co on co.id = c.course_id
@@ -153,19 +158,14 @@ async function inspect(
     'class_end',
     'class_log',
   ];
-  const { rows: meals } = await db.query(
-    `select distinct st.id as student_id, st.name
-       from public.meal_records m
-       join public.students st on st.id = m.student_id
-       join public.enrollments en on en.student_id = m.student_id and en.class_id = $3::uuid
-      where m.org_id = $1::uuid and m.meal_date = $2::date and m.ordered and m.cancelled_batch_id is null
-      order by st.name`,
-    [input.orgId, r.session_date, r.class_id],
-  );
   const undecided =
     r.status === 'cancelled'
       ? (await undecidedSessions(db, { orgId: input.orgId, sessionIds: [r.id] })).length
       : 0;
+  const blocks = [
+    ...flags.filter((f) => r[f as keyof Row]),
+    ...(undecided > 0 ? (['undecided'] as const) : []),
+  ];
   return {
     sessionId: r.id,
     classId: r.class_id,
@@ -175,18 +175,22 @@ async function inspect(
     startTime: r.start_time,
     endTime: r.end_time,
     cancelled: r.status === 'cancelled',
-    blocks: flags.filter((f) => r[f]),
-    billedCount: r.billed,
-    mealStudents: (meals as { student_id: string; name: string }[]).map((m) => ({
-      studentId: m.student_id,
-      name: m.name,
-    })),
+    blocks,
     undecided,
+    fix:
+      blocks.length > 0
+        ? { rows: [], meals: [] }
+        : await planFix(db, input.orgId, {
+            id: r.id,
+            classId: r.class_id,
+            sessionDate: r.session_date,
+          }),
+    notifies: r.status !== 'cancelled',
     eventId: r.event_id,
   };
 }
 
-/** 刪之前先看（視窗用）：擋不擋、為什麼、開帳幾位、那天訂餐的人、停課名單還沒決定幾位 */
+/** 刪之前先看（視窗用）：擋不擋、為什麼、少收的人、那天的餐、會不會通知 */
 export async function checkSessionDelete(
   db: Queryable,
   input: { readonly orgId: string; readonly sessionId: string; readonly scope: CampusScope },
@@ -200,6 +204,7 @@ export async function checkSessionDelete(
 export type SessionDeleteOutcome =
   | { readonly status: 'not-found' }
   | { readonly status: 'blocked'; readonly blocks: readonly DeleteBlock[] }
+  | { readonly status: 'rejected'; readonly problem: FixProblem }
   | { readonly status: 'done'; readonly check: SessionDeleteCheck };
 
 export async function deleteSession(
@@ -210,13 +215,62 @@ export async function deleteSession(
     readonly scope: CampusScope;
     readonly userId: string;
     readonly userName: string | null;
+    /** 有沒有財務管理權限：要少收、取消已開帳的餐時要有 */
+    readonly canFinance: boolean;
+    /** 台北今天（少收到付清時，報名轉正式的日子） */
+    readonly today: string;
+    readonly decision: FixDecision;
   },
 ): Promise<SessionDeleteOutcome> {
   return withTx(pool, async (db) => {
+    // 鎖序同停課名單存檔（saveDecisionsInTx）：先帳單、再報名、最後那堂；先不鎖看會動到哪幾張
+    const peek = await inspect(db, input, false);
+    if (!peek) return { status: 'not-found' } as const;
+    const invoices = [
+      ...new Set([
+        ...peek.fix.rows.map((x) => x.invoiceId),
+        ...peek.fix.meals.flatMap((m) => (m.invoiceId ? [m.invoiceId] : [])),
+      ]),
+    ];
+    await db.query(
+      'select id from public.invoices where org_id = $1::uuid and id = any($2::uuid[]) order by id for update',
+      [input.orgId, invoices],
+    );
+    await db.query(
+      'select id from public.enrollments where org_id = $1::uuid and id = any($2::uuid[]) order by id for update',
+      [input.orgId, peek.fix.rows.map((x) => x.enrollmentId)],
+    );
     const r = await inspect(db, input, true);
     if (!r) return { status: 'not-found' } as const;
     if (r.blocks.length > 0) return { status: 'blocked', blocks: r.blocks } as const;
+    const problem = checkDecision(r.fix, input.decision, input.canFinance);
+    if (problem) return { status: 'rejected', problem } as const;
     const { eventId, ...check } = r;
+
+    const written = await writeFixInTx(db, {
+      orgId: input.orgId,
+      userId: input.userId,
+      date: r.sessionDate,
+      today: input.today,
+      plan: r.fix,
+      decision: input.decision,
+    });
+    // ponytail: 撤回少收後要不要通知家長（討論席問擁有者中）——要的話從 revokeRefundInTx 的 schedule_fix 分支發
+    const notified = r.notifies
+      ? await writeFixNoticesInTx(db, {
+          orgId: input.orgId,
+          actorUserId: input.userId,
+          session: {
+            id: r.sessionId,
+            classId: r.classId,
+            sessionDate: r.sessionDate,
+            className: r.className,
+            startTime: r.startTime,
+            endTime: r.endTime,
+          },
+          written,
+        })
+      : 0;
 
     // 刪之前寫：trigger 這時還查得到這堂的分校
     await db.query(
@@ -240,8 +294,22 @@ export async function deleteSession(
           start_time: r.startTime,
           end_time: r.endTime,
           was_cancelled: r.cancelled,
-          billed_count: r.billedCount,
-          undecided: r.undecided,
+          notified,
+          // 〔改〕過的兩個數字都留（建議多少、實際少收多少）
+          lowered: written.rows.map((x) => ({
+            enrollment_id: x.enrollmentId,
+            student_name: x.studentName,
+            invoice_id: x.invoiceId,
+            suggested: x.suggested,
+            amount: x.amount,
+            refund_action_id: x.actionId,
+          })),
+          meals: r.fix.meals.map((m) => ({
+            student_id: m.studentId,
+            student_name: m.name,
+            cancelled: written.meals.some((w) => w.studentId === m.studentId),
+            lowered: written.meals.find((w) => w.studentId === m.studentId)?.lowered ?? 0,
+          })),
         }),
       ],
     );

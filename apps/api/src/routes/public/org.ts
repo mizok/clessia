@@ -37,7 +37,8 @@ app.openapi(
       .select('name')
       .eq('id', c.get('orgId'))
       .maybeSingle();
-    if (error || !data) return c.json({ error: '讀取補習班名稱失敗', code: 'FETCH_ORG_FAILED' }, 500);
+    if (error || !data)
+      return c.json({ error: '讀取補習班名稱失敗', code: 'FETCH_ORG_FAILED' }, 500);
     return c.json({ name: data.name as string }, 200);
   },
 );

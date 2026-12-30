@@ -70,6 +70,7 @@ const REASON_LABEL: Record<RefundReason, string> = {
   transfer: '轉班',
   withdrawal_settle: '退班時的決定',
   keep_overpaid: '決定不退多繳的',
+  schedule_fix: '課表更正',
 };
 
 const money = (n: number) => `${n.toLocaleString('en-US')} 元`;

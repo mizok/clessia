@@ -36,13 +36,7 @@ export type SessionState =
  * `deducted` 停權，開帳時已扣（`invoice_items.suspended_session_ids`）、`handled` 停權決定過（開帳時扣過或照原價都可能）、`suspended` 停權沒來
  */
 export type SessionMark =
-  | 'waived'
-  | 'recharged'
-  | 'kept'
-  | 'class_cancel'
-  | 'deducted'
-  | 'handled'
-  | 'suspended';
+  'waived' | 'recharged' | 'kept' | 'class_cancel' | 'deducted' | 'handled' | 'suspended';
 
 export interface InvoiceSession {
   readonly id: string;

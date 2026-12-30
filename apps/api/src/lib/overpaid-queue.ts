@@ -102,6 +102,8 @@ export interface OverpaidRow {
   readonly overpaid: number;
   /** 退班造成的：決定不退之後，家長會在帳單看到一句（#3512） */
   readonly fromWithdrawal: boolean;
+  /** 刪課的課表更正少收造成的（#3481）：家長已收到「會退給您」，財務不要選不退 */
+  readonly fromScheduleFix: boolean;
 }
 
 export async function overpaidQueue(
@@ -123,7 +125,9 @@ export async function overpaidQueue(
                     join public.enrollments e on e.id = ii.enrollment_id
                     join public.classes c on c.id = e.class_id
                    where ii.invoice_id = t.id order by c.name) as class_names,
-            cardinality(${settlingClassesSql('t.id')}) > 0 as from_withdrawal
+            cardinality(${settlingClassesSql('t.id')}) > 0 as from_withdrawal,
+            exists (select 1 from public.refund_actions a
+                     where a.invoice_id = t.id and a.reason = 'schedule_fix' and a.revoked_at is null) as from_schedule_fix
        from t join public.students s on s.id = t.student_id
       where t.net_paid > t.total
         and not ${standingKeepSql('t.id', 't.net_paid - t.total')}
@@ -140,6 +144,7 @@ export async function overpaidQueue(
       net_paid: number;
       class_names: string[];
       from_withdrawal: boolean;
+      from_schedule_fix: boolean;
     }>
   ).map((r) => ({
     invoiceId: r.id,
@@ -151,6 +156,7 @@ export async function overpaidQueue(
     netPaid: r.net_paid,
     overpaid: r.net_paid - r.total,
     fromWithdrawal: r.from_withdrawal,
+    fromScheduleFix: r.from_schedule_fix,
   }));
 }
 

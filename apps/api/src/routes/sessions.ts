@@ -58,6 +58,7 @@ import {
 import { getAuth } from '../lib/get-auth';
 import { withTx } from '../lib/pg-tx';
 import { checkSessionDelete, deleteSession } from '../lib/session-delete';
+import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { hasSessionEndedByNow } from '../lib/session-end-time';
 import { sliceDerivedPage } from '../lib/derived-page';
@@ -5447,7 +5448,7 @@ function getCurrentTaipeiMonthRange(): { monthStart: string; monthEnd: string } 
   return { monthStart, monthEnd };
 }
 
-// ---- 刪除一堂（排錯了，#3481）：不通知任何人、不重算帳單；擋的請改用停課 ----
+// ---- 刪除一堂（排錯了，#3481）：通知家長課表更正、照堂數折算的當場少收（擁有者 12-30）；擋的請改用停課 ----
 
 const DeleteBlockSchema = z.enum([
   'started',
@@ -5461,7 +5462,10 @@ const DeleteBlockSchema = z.enum([
   'notified',
   'class_end',
   'class_log',
+  'undecided',
 ]);
+
+const MoneySchema = z.object({ total: z.number().int(), netPaid: z.number().int() });
 
 const SessionDeleteCheckSchema = z.object({
   sessionId: z.string(),
@@ -5474,12 +5478,50 @@ const SessionDeleteCheckSchema = z.object({
   cancelled: z.boolean(),
   /** 空的＝可以刪；有值＝每種擋的原因（畫面照這個寫為什麼不能刪） */
   blocks: z.array(DeleteBlockSchema),
-  /** 這堂那個月（期繳看那一期）已經開帳幾位：帳單不會變 */
-  billedCount: z.number(),
-  /** 那天有訂餐的學生：餐不跟著刪，行政自己決定要不要取消 */
-  mealStudents: z.array(z.object({ studentId: z.string(), name: z.string() })),
-  /** 停課的那堂，名單上還沒決定退不退的人數：刪掉後就不會再列出來 */
+  /** 停課的那堂，名單上還沒決定退不退的人數：有就擋（`undecided`） */
   undecided: z.number(),
+  fix: z.object({
+    /** 照堂數折算、要當場少收的人（系統建議，財務可改：1 ～ left） */
+    rows: z.array(
+      z.object({
+        enrollmentId: z.string(),
+        studentId: z.string(),
+        studentName: z.string(),
+        invoiceId: z.string(),
+        term: z.boolean(),
+        before: z.number().int(),
+        after: z.number().int(),
+        suggested: z.number().int(),
+        left: z.number().int(),
+        expected: MoneySchema,
+      }),
+    ),
+    /** 那天有訂餐、沒有別的課的孩子：逐人選取消或保留 */
+    meals: z.array(
+      z.object({
+        studentId: z.string(),
+        name: z.string(),
+        invoiced: z.boolean(),
+        price: z.number().int(),
+        invoiceId: z.string().nullable(),
+      }),
+    ),
+  }),
+  /** 會通知家長與學生本人（課表更正）；已停課的不發 */
+  notifies: z.boolean(),
+});
+
+const SessionDeleteBodySchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        enrollmentId: DbUuidSchema,
+        amount: z.number().int(),
+        expected: MoneySchema,
+      }),
+    )
+    .max(500),
+  meals: z.array(z.object({ studentId: DbUuidSchema, cancel: z.boolean() })).max(500),
 });
 
 const sessionDeleteErrors = {
@@ -5496,7 +5538,7 @@ app.openapi(
     method: 'get',
     path: '/{id}/delete-check',
     tags: ['Sessions'],
-    summary: '刪除一堂之前先看：能不能刪、為什麼不能、開帳幾位、那天訂餐的人',
+    summary: '刪除一堂之前先看：能不能刪、為什麼不能、要少收的人、那天的餐、會不會通知',
     request: { params: SessionIdParamsSchema },
     responses: {
       200: {
@@ -5522,7 +5564,11 @@ app.openapi(
     });
     if (!check) return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
     return c.json(
-      { ...check, blocks: [...check.blocks], mealStudents: [...check.mealStudents] },
+      {
+        ...check,
+        blocks: [...check.blocks],
+        fix: { rows: [...check.fix.rows], meals: [...check.fix.meals] },
+      },
       200,
     );
   },
@@ -5533,22 +5579,35 @@ app.openapi(
     method: 'delete',
     path: '/{id}',
     tags: ['Sessions'],
-    summary: '刪除一堂（排錯了）：不通知、不重算帳單，之後產生課堂不再排這天',
-    request: { params: SessionIdParamsSchema },
+    summary:
+      '刪除一堂（排錯了）：通知課表更正、照堂數折算的少收、餐取消或保留；之後產生課堂不再排這天',
+    request: {
+      params: SessionIdParamsSchema,
+      body: { content: { 'application/json': { schema: SessionDeleteBodySchema } } },
+    },
     responses: {
       200: {
         description: '刪掉了',
         content: { 'application/json': { schema: SuccessResponseSchema } },
       },
+      400: {
+        description: '少收的金額不對（最少 1 元、最多這班在這張還剩的學費）',
+        content: { 'application/json': { schema: ErrorSchema.extend({ left: z.number() }) } },
+      },
       409: {
-        description: '這堂不能刪（點過名、有人請假、通知過家長…），請改用停課',
+        description:
+          '這堂不能刪（點過名、有人請假、通知過家長…，請改用停課），或視窗開著時名單、帳單變了（請重新看一次）',
         content: {
           'application/json': {
-            schema: ErrorSchema.extend({ blocks: z.array(DeleteBlockSchema) }),
+            schema: ErrorSchema.extend({ blocks: z.array(DeleteBlockSchema).optional() }),
           },
         },
       },
       ...sessionDeleteErrors,
+      403: {
+        description: '沒有這個分校的權限；或要少收、取消已開帳的餐，卻沒有財務管理權限',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
@@ -5567,6 +5626,9 @@ app.openapi(
       scope: getCampusScope(c),
       userId,
       userName: await loadDisplayName(c.get('supabase'), orgId, userId),
+      canFinance: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
+      today: getCurrentTaipeiDateString(),
+      decision: c.req.valid('json'),
     });
     if (out.status === 'not-found') return c.json({ error: '課堂不存在', code: 'NOT_FOUND' }, 404);
     if (out.status === 'blocked')
@@ -5574,6 +5636,20 @@ app.openapi(
         { error: '這堂不能刪，請改用停課', code: 'DELETE_BLOCKED', blocks: [...out.blocks] },
         409,
       );
+    if (out.status === 'rejected') {
+      const p = out.problem;
+      if (p.code === 'FINANCE_REQUIRED')
+        return c.json(
+          { error: '要少收或取消已開帳的餐，請有財務管理權限的人來刪', code: 'FINANCE_REQUIRED' },
+          403,
+        );
+      if (p.code === 'AMOUNT')
+        return c.json(
+          { error: `少收的金額要在 1 到 ${p.left} 元之間`, code: 'FIX_AMOUNT', left: p.left },
+          400,
+        );
+      return c.json({ error: '名單或帳單剛被改過，請重新看一次', code: 'FIX_STALE' }, 409);
+    }
     return c.json({ success: true }, 200);
   },
 );

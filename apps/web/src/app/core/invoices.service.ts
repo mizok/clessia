@@ -38,6 +38,8 @@ export interface OverpaidRow {
   overpaid: number;
   /** 退班造成的：決定不退之後家長會在帳單看到 `WITHDRAW_KEPT_TEXT`（#3512） */
   fromWithdrawal: boolean;
+  /** 刪課的課表更正造成的（#3481）：已通知家長會退，不要選不退 */
+  fromScheduleFix: boolean;
 }
 
 /** 退費送出的回應：退到錢才有 paymentId／receiptNo（退費證明，#3505） */
@@ -135,6 +137,8 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<
 
 /** 退班時調整的明細，伺服器寫的備註開頭（`withdraw-settlement.ts`） */
 const WITHDRAW_NOTE = '退班：';
+/** 刪課的課表更正少收（#3481），同 api session-delete-fix 的 SCHEDULE_FIX_NOTE */
+const SCHEDULE_FIX_NOTE = '課表更正';
 
 /** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08），退班減的寫「退班」（#3300），不收的堂寫「沒上的課」（#3455） */
 export function invoiceItemLabel(item: {
@@ -144,6 +148,8 @@ export function invoiceItemLabel(item: {
   waiverRole?: InvoiceItem['waiverRole'];
 }): string {
   if (item.waiverRole === 'waive') return '沒上的課';
+  // 刪課的課表更正（#3481）：不寫「沒上的課」——那堂本來就不該有
+  if (item.type === 'adjustment' && item.note?.startsWith(SCHEDULE_FIX_NOTE)) return '課表更正';
   if (item.type === 'adjustment' && item.note?.startsWith(WITHDRAW_NOTE)) return '退班';
   if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
   return INVOICE_ITEM_TYPE_LABELS[item.type];
@@ -434,7 +440,9 @@ export type RefundReason =
   | 'transfer'
   | 'withdrawal_settle'
   /** 決定不退多繳的（#3477 PR2）：amount＝當時多繳的金額，不是退出去的錢 */
-  | 'keep_overpaid';
+  | 'keep_overpaid'
+  /** 刪課的課表更正少收（#3481）：系統寫的，只減帳單 */
+  | 'schedule_fix';
 
 export interface RefundRequest {
   reason: RefundReason;

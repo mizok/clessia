@@ -148,7 +148,38 @@ export type SessionDeleteBlock =
   | 'waiver'
   | 'notified'
   | 'class_end'
-  | 'class_log';
+  | 'class_log'
+  | 'undecided';
+
+/** 照堂數折算、刪了要當場少收的人（擁有者 12-30）：系統建議，財務可改（1 ～ left） */
+export interface SessionFixRow {
+  enrollmentId: string;
+  studentId: string;
+  studentName: string;
+  invoiceId: string;
+  /** 期繳（寫「這期」） */
+  term: boolean;
+  before: number;
+  after: number;
+  suggested: number;
+  left: number;
+  expected: { total: number; netPaid: number };
+}
+
+/** 那天有訂餐、沒有別的課的孩子：取消或保留 */
+export interface SessionFixMeal {
+  studentId: string;
+  name: string;
+  /** 已開進帳單：取消要財務權限 */
+  invoiced: boolean;
+  price: number;
+  invoiceId: string | null;
+}
+
+export interface SessionDeleteDecision {
+  rows: { enrollmentId: string; amount: number; expected: { total: number; netPaid: number } }[];
+  meals: { studentId: string; cancel: boolean }[];
+}
 
 export interface SessionDeleteCheck {
   sessionId: string;
@@ -158,9 +189,10 @@ export interface SessionDeleteCheck {
   endTime: string;
   cancelled: boolean;
   blocks: SessionDeleteBlock[];
-  billedCount: number;
-  mealStudents: { studentId: string; name: string }[];
   undecided: number;
+  fix: { rows: SessionFixRow[]; meals: SessionFixMeal[] };
+  /** 會通知家長與學生本人（課表更正）；已停課的不發 */
+  notifies: boolean;
 }
 
 export interface MakeupCandidate {
@@ -505,9 +537,17 @@ export class SessionsService {
     return this.http.get<SessionDeleteCheck>(`${this.endpoint}/${sessionId}/delete-check`);
   }
 
-  /** 刪除一堂（排錯了，#3481）：不通知、帳單不變；擋的回 409 帶 `blocks` */
-  deleteSession(sessionId: string): Observable<{ success: boolean }> {
-    return this.http.delete<{ success: boolean }>(`${this.endpoint}/${sessionId}`);
+  /**
+   * 刪除一堂（排錯了，#3481）：通知課表更正、照堂數折算的少收、餐取消或保留。
+   * 擋的回 409 帶 `blocks`；名單或帳單變了 409 `FIX_STALE`；沒財務權限 403 `FINANCE_REQUIRED`
+   */
+  deleteSession(
+    sessionId: string,
+    decision: SessionDeleteDecision,
+  ): Observable<{ success: boolean }> {
+    return this.http.delete<{ success: boolean }>(`${this.endpoint}/${sessionId}`, {
+      body: decision,
+    });
   }
 
   /** 這堂課可以補哪幾堂停課（同班、尚未被補過）。**不分頁** —— 消費端是下拉 */

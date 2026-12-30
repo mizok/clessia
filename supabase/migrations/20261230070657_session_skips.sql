@@ -11,7 +11,7 @@
 --
 -- 誰、何時刪的也記在 audit_logs（同一筆交易、刪課之前寫，受限的管理員才查得到分校）。
 --
--- 純加表；api 讀新表 → 套完才部署。RLS 啟用、不加 policy（fail-closed 後盾）。產品未上線，不 backfill。
+-- 加表＋一個 enum 值；api 讀新表 → 套完才部署。RLS 啟用、不加 policy（fail-closed 後盾）。產品未上線，不 backfill。
 -- ============================================================
 CREATE TABLE public.session_skips (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -26,3 +26,8 @@ CREATE TABLE public.session_skips (
 );
 
 ALTER TABLE public.session_skips ENABLE ROW LEVEL SECURITY;
+
+-- 刪課的課表更正（擁有者 12-30 定案）：照堂數折算的人當場少收，記成一筆退費動作。
+-- 待退清單標「課表更正，已通知家長會退」、退費紀錄分得出來，靠這個原因（不靠 note 文字）。
+-- ADD VALUE 不能跟「使用這個新值」放在同一筆交易（20260906083827）—— 這支只加值、不用它。
+ALTER TYPE public.refund_reason ADD VALUE IF NOT EXISTS 'schedule_fix';

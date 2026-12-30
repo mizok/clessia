@@ -4,7 +4,14 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { SessionsService, type Session, type SessionDeleteCheck } from '@core/sessions.service';
+import { AuthService } from '@core/auth.service';
+import {
+  SessionsService,
+  type Session,
+  type SessionDeleteCheck,
+  type SessionFixMeal,
+  type SessionFixRow,
+} from '@core/sessions.service';
 import { SessionDeleteDialogComponent } from './session-delete-dialog.component';
 
 const session = { id: 's1', className: '國二數學' } as Session;
@@ -16,26 +23,47 @@ const base: SessionDeleteCheck = {
   endTime: '21:00',
   cancelled: false,
   blocks: [],
-  billedCount: 0,
-  mealStudents: [],
   undecided: 0,
+  fix: { rows: [], meals: [] },
+  notifies: true,
+};
+const ROW: SessionFixRow = {
+  enrollmentId: 'e1',
+  studentId: 'st1',
+  studentName: '陳小華',
+  invoiceId: 'i1',
+  term: false,
+  before: 1333,
+  after: 1125,
+  suggested: 208,
+  left: 1333,
+  expected: { total: 1333, netPaid: 1333 },
+};
+const MEAL: SessionFixMeal = {
+  studentId: 'st2',
+  name: '張家豪',
+  invoiced: true,
+  price: 80,
+  invoiceId: 'i2',
 };
 
 describe('SessionDeleteDialogComponent（#3481）', () => {
   function setup(
     check: Partial<SessionDeleteCheck> = {},
-    del: () => Observable<unknown> = () => of({ success: true }),
+    opts: { finance?: boolean; del?: () => Observable<unknown> } = {},
   ) {
     const close = vi.fn();
-    const deleteSession = vi.fn(del);
+    const deleteSession = vi.fn(opts.del ?? (() => of({ success: true })));
+    const deleteCheck = vi.fn(() => of({ ...base, ...check }));
     TestBed.configureTestingModule({
       imports: [SessionDeleteDialogComponent],
       providers: [
         { provide: DynamicDialogRef, useValue: { close } },
         { provide: DynamicDialogConfig, useValue: { data: { session } } },
+        { provide: SessionsService, useValue: { deleteCheck, deleteSession } },
         {
-          provide: SessionsService,
-          useValue: { deleteCheck: vi.fn(() => of({ ...base, ...check })), deleteSession },
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => p === 'manage_finance' && !!opts.finance },
         },
       ],
     });
@@ -44,64 +72,161 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     const el = fixture.nativeElement as HTMLElement;
     const text = (sel: string) => el.querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim();
     const items = (sel: string) =>
-      [...el.querySelectorAll(`${sel} li`)].map((li) => li.textContent!.trim());
-    return { fixture, el, text, items, close, deleteSession };
+      [...el.querySelectorAll(`${sel} li`)].map((li) =>
+        li.textContent!.replace(/\s+/g, ' ').trim(),
+      );
+    const submit = () => el.querySelector<HTMLButtonElement>('[data-testid="del-submit"]');
+    const radio = (studentId: string, value: 'cancel' | 'keep') =>
+      el.querySelector<HTMLInputElement>(`[data-meal="${studentId}"] input[value="${value}"]`)!;
+    return { fixture, el, text, items, submit, radio, close, deleteSession, deleteCheck };
   }
 
-  it('能刪：寫不通知、怎麼加回來；按「刪除這堂」送出並帶回 refresh', () => {
+  it('能刪、沒有要更正的：先問是不是本來就不該有、寫會通知；按「刪除這堂」送空的決定', () => {
     const t = setup();
     expect(t.text('[data-testid="del-lead"]')).toBe('國二數學 3/11 19:00–21:00');
+    expect(t.text('[data-testid="del-ask"]')).toBe('這堂本來就不該有嗎？該上卻沒上的，請用停課。');
     expect(t.items('[data-testid="del-notes"]')).toEqual([
       '這堂會從課表拿掉，像沒排過一樣。',
-      '刪掉不會通知家長和學生。',
+      '會通知那天在班上的家長和學生：課表更正。',
       '要加回來，到這個班的「產生課堂」勾那一天。',
     ]);
-    t.el.querySelector<HTMLButtonElement>('[data-testid="del-submit"]')!.click();
-    expect(t.deleteSession).toHaveBeenCalledWith('s1');
+    expect(t.submit()!.textContent!.trim()).toBe('刪除這堂');
+    t.submit()!.click();
+    expect(t.deleteSession).toHaveBeenCalledWith('s1', { rows: [], meals: [] });
     expect(t.close).toHaveBeenCalledWith({ result: 'refresh', session });
   });
 
-  it('停課的、開過帳、那天有訂餐：每句都寫出來', () => {
-    const t = setup({
-      cancelled: true,
-      undecided: 2,
-      billedCount: 3,
-      mealStudents: [
-        { studentId: 'a', name: '小明' },
-        { studentId: 'b', name: '小華' },
-      ],
-    });
+  it('已停課的：寫不會再通知', () => {
+    const t = setup({ cancelled: true, notifies: false });
     expect(t.text('[data-testid="del-lead"]')).toContain('（已停課）');
-    expect(t.items('[data-testid="del-notes"]')).toEqual([
-      '這堂會從課表拿掉，像沒排過一樣。',
-      '家長已經收過停課通知，刪掉不會再通知。',
-      '還有 2 位沒決定退不退，刪掉後就不會再列出來。',
-      '這個月已經開帳 3 位，帳單金額照舊，不會跟著改。',
-      '這天有訂餐：小明、小華。訂餐不會跟著取消，要取消請到「餐費」頁。',
-      '要加回來，到這個班的「產生課堂」勾那一天。',
-    ]);
+    expect(t.items('[data-testid="del-notes"]')[1]).toBe('家長已經收過停課通知，不會再通知。');
   });
 
-  it('不能刪：列原因、請改用停課，沒有刪除鈕', () => {
+  it('有人要少收（有財務權限）：列「1,333 → 1,125，少收 208」、可以〔改〕；送出帶改過的金額與應收已繳', () => {
+    const t = setup({ fix: { rows: [ROW], meals: [] } }, { finance: true });
+    expect(t.text('[data-testid="del-fix-row"]')).toBe('陳小華 1,333 → 1,125，這個月少收 208 元');
+    expect(t.text('[data-testid="del-fix"]')).toContain('已繳的會列進待退清單，由財務退給家長。');
+    expect(t.items('[data-testid="del-notes"]')[2]).toBe(
+      '要加回來，到這個班的「產生課堂」勾那一天。加回來不會把少收的錢收回。',
+    );
+    expect(t.submit()!.textContent!.trim()).toBe('刪除並更正');
+
+    t.el.querySelector<HTMLButtonElement>('[data-testid="del-fix-edit"]')!.click();
+    t.fixture.detectChanges();
+    const input = t.el.querySelector<HTMLInputElement>('[data-testid="del-fix"] input')!;
+    input.value = '0';
+    input.dispatchEvent(new Event('input'));
+    t.fixture.detectChanges();
+    expect(t.text('[data-testid="del-fix"] [role="alert"]')).toBe('要在 1 到 1,333 元之間');
+    expect(t.submit()!.disabled).toBe(true);
+    input.value = '200';
+    input.dispatchEvent(new Event('input'));
+    t.fixture.detectChanges();
+    t.submit()!.click();
+    expect(t.deleteSession).toHaveBeenCalledWith('s1', {
+      rows: [{ enrollmentId: 'e1', amount: 200, expected: { total: 1333, netPaid: 1333 } }],
+      meals: [],
+    });
+  });
+
+  it('期繳寫「這期」', () => {
+    const t = setup({ fix: { rows: [{ ...ROW, term: true }], meals: [] } }, { finance: true });
+    expect(t.text('[data-testid="del-fix-row"]')).toContain('這期少收 208 元');
+  });
+
+  it('有人要少收、沒有財務權限：只列名單（不能改），寫請有財務權限的人來刪，沒有刪除鈕', () => {
+    const t = setup({ fix: { rows: [ROW], meals: [] } });
+    expect(t.text('[data-testid="del-finance"]')).toBe('請有財務管理權限的人來刪。');
+    expect(t.el.querySelector('[data-testid="del-fix-edit"]')).toBeNull();
+    expect(t.submit()).toBeNull();
+  });
+
+  it('餐：沒選完不能送；已開帳的沒財務權限只能保留；選了取消就是「刪除並更正」', () => {
+    const t = setup({
+      fix: {
+        rows: [],
+        meals: [MEAL, { ...MEAL, studentId: 'st3', name: '林小美', invoiced: false }],
+      },
+    });
+    expect(t.text('[data-meal="st2"]')).toContain('張家豪（已開帳 80 元）');
+    expect(t.radio('st2', 'cancel').disabled).toBe(true);
+    expect(t.text('[data-meal="st2"]')).toContain('已開帳的餐要有財務管理權限才能取消');
+    expect(t.radio('st3', 'cancel').disabled).toBe(false);
+    expect(t.submit()!.disabled).toBe(true);
+
+    t.radio('st2', 'keep').click();
+    t.fixture.detectChanges();
+    expect(t.submit()!.disabled).toBe(true);
+    t.radio('st3', 'cancel').click();
+    t.fixture.detectChanges();
+    expect(t.submit()!.textContent!.trim()).toBe('刪除並更正');
+    t.submit()!.click();
+    expect(t.deleteSession).toHaveBeenCalledWith('s1', {
+      rows: [],
+      meals: [
+        { studentId: 'st2', cancel: false },
+        { studentId: 'st3', cancel: true },
+      ],
+    });
+  });
+
+  it('不能刪：列原因、請改用停課，沒有刪除鈕；只因為停課名單還沒決定的不叫人改用停課', () => {
     const t = setup({ blocks: ['taken', 'leave'] });
     expect(t.items('[data-testid="del-blocked"]')).toEqual(['已經點過名', '有人請假']);
     expect(t.text('[data-testid="del-blocked"]')).toContain('請改用「停課」');
-    expect(t.el.querySelector('[data-testid="del-submit"]')).toBeNull();
+    expect(t.submit()).toBeNull();
+
+    TestBed.resetTestingModule();
+    const u = setup({ cancelled: true, notifies: false, blocks: ['undecided'], undecided: 2 });
+    expect(u.items('[data-testid="del-blocked"]')).toEqual([
+      '停課名單上還有 2 位沒決定退不退，請先到停課名單決定',
+    ]);
+    expect(u.text('[data-testid="del-blocked"]')).not.toContain('請改用「停課」');
   });
 
   it('送出時才被擋（剛好有人點名）：改列原因，不關窗', () => {
-    const t = setup({}, () =>
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status: 409,
-            error: { error: '這堂不能刪，請改用停課', code: 'DELETE_BLOCKED', blocks: ['taken'] },
-          }),
-      ),
+    const t = setup(
+      {},
+      {
+        del: () =>
+          throwError(
+            () =>
+              new HttpErrorResponse({
+                status: 409,
+                error: {
+                  error: '這堂不能刪，請改用停課',
+                  code: 'DELETE_BLOCKED',
+                  blocks: ['taken'],
+                },
+              }),
+          ),
+      },
     );
-    t.el.querySelector<HTMLButtonElement>('[data-testid="del-submit"]')!.click();
+    t.submit()!.click();
     t.fixture.detectChanges();
     expect(t.items('[data-testid="del-blocked"]')).toEqual(['已經點過名']);
+    expect(t.close).not.toHaveBeenCalled();
+  });
+
+  it('視窗開著時有人收款（FIX_STALE）：寫剛被改過、重新載入', () => {
+    const t = setup(
+      { fix: { rows: [ROW], meals: [] } },
+      {
+        finance: true,
+        del: () =>
+          throwError(
+            () =>
+              new HttpErrorResponse({
+                status: 409,
+                error: { error: '名單或帳單剛被改過，請重新看一次', code: 'FIX_STALE' },
+              }),
+          ),
+      },
+    );
+    t.submit()!.click();
+    t.fixture.detectChanges();
+    expect(t.text('[role="alert"]')).toBe('名單或帳單剛被改過，已經重新載入，請再看一次。');
+    expect(t.deleteCheck).toHaveBeenCalledTimes(2);
     expect(t.close).not.toHaveBeenCalled();
   });
 });

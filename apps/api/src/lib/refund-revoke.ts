@@ -109,6 +109,10 @@ export async function checkRevoke(
   }
   if (inv.rows[0]!.voided_at) return { block: 'voided' };
   if (a.revoked_at) return { block: 'already-revoked' };
+  if (a.reason === 'schedule_fix') {
+    const block = scheduleFixRevokeBlock(a);
+    if (block) return { block };
+  }
   // 決定不退（#3477 PR2）：沒有錢、明細、每堂紀錄，撤回只是回到待退清單；不看之後的退費、收款、退班
   if (a.reason === 'keep_overpaid') return { action: a };
   if (a.later) return { block: 'not-latest' };
@@ -136,6 +140,15 @@ export async function checkRevoke(
   );
   if (recharged.length > 0) return { block: 'recharged-since' };
   return { action: a };
+}
+
+/**
+ * 刪課的課表更正少收（#3481）能不能撤回：現在一律可以（照 revokeRefundInTx，要財務權限、留稽核）。
+ * ponytail: 擁有者還在定（12-30 討論席問中：不擋／只限那天的課加回來了）。要擋就在這裡回一個 RevokeBlock；
+ * 「改少收的金額」另開入口，同一筆退費動作的負明細改金額即可（`writeLowerInTx` 寫的形狀）
+ */
+function scheduleFixRevokeBlock(_a: { readonly reason: string }): RevokeBlock | null {
+  return null;
 }
 
 export async function revokeRefundInTx(
@@ -235,6 +248,7 @@ export async function revokeRefundInTx(
       : owedBefore === 0
         ? 'corrected'
         : null;
+  // ponytail: 課表更正（schedule_fix）撤回後要不要發家長通知，擁有者定案後在這裡發（a.reason 判斷）
   return { status: 'done', notice, refundedOn: day[0]?.d ?? '' };
 }
 

@@ -874,6 +874,8 @@ const OverpaidRowSchema = z.object({
   overpaid: z.number(),
   /** 退班造成的（#3512） */
   fromWithdrawal: z.boolean(),
+  /** 刪課的課表更正造成的（#3481）：已通知家長會退 */
+  fromScheduleFix: z.boolean(),
 });
 
 app.openapi(
