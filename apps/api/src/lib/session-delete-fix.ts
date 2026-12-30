@@ -71,7 +71,7 @@ interface FixSession {
 
 /**
  * 這班的錢已經算過、那堂在他最後上課日之後（反方席 8226674054、討論席 12-31 定案）：退班而且沒有進行中的預定退班
- * （同 `planSettlement` 回 closed 的條件）；跟班結束的還要財務處理過（`settled_at`）。這種人刪課不少收、餐不再問，
+ * （同 `planSettlement` 回 closed 的條件）；跟班結束的還要財務處理過（`settled_at`；收班前就自己退班的那種快照不看）。這種人刪課不少收、餐不再問，
  * 照財務退班時的決定。預定退班、日子過了還沒算帳、停權的都不算，照常少收。
  * 「之後」含最後那天剩下不上的課：同一天、開始時間不早於 `last_day_until`。`en`＝報名別名，`date`／`time` 是 SQL 參數
  */
@@ -82,7 +82,10 @@ const settledAfterLastDaySql = (en: string, date: string, time: string) => `(
   and not exists (select 1 from public.enrollment_withdrawal_plans wp
                    where wp.enrollment_id = ${en}.id and wp.ended_at is null)
   and not exists (select 1 from public.enrollment_end_snapshots x
-                   where x.enrollment_id = ${en}.id and x.settled_at is null))`;
+                   where x.enrollment_id = ${en}.id and x.settled_at is null
+                     -- 收班前就自己退班的快照（status withdrawal）不進班結束名單、永遠沒有 settled_at，
+                     -- 錢在退班時算過了（同 class-settle.ts candidates，reviewer3 8227495474）
+                     and x.status <> 'withdrawal'))`;
 
 interface EnrollmentRow {
   id: string;
@@ -524,9 +527,10 @@ export function fixMoneyLines(
 }
 
 /**
- * 通知家長與學生本人：課表更正（已停課的不發，家長收過停課通知）。
- * 在刪課的交易內寫好內容——課刪了，事後查不到誰在那堂。收件人同 `notifyParents`：那天在班上的
- * （`isOnDayRoster`：停權日起、補課名單外的不發），操作的人自己不發。學生本人那則沒有金額（第 8 點）。
+ * 通知家長與學生本人：課表更正。在刪課的交易內寫好內容——課刪了，事後查不到誰在那堂。
+ * 那天在班上的（`isOnDayRoster`：停權日起、補課名單外的不算）家長收完整的課表更正、學生本人收沒有金額的那則（第 8 點）；
+ * 有少收或取消餐的，不在班上或那堂已停課（家長收過停課通知）也通知家長，只寫課表更正與金額，學生本人不發
+ * （反方席 8226674054）。已停課又沒有人少收的不發。操作的人自己不發。
  * 回通知到的人數（家長＋學生本人，同 notified_count 的算法）。
  */
 export async function writeFixNoticesInTx(

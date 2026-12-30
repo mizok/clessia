@@ -72,7 +72,7 @@ export interface SessionDeleteCheck {
   readonly undecided: number;
   /** 少收的人、那天的餐（擋下來的不算，給空的） */
   readonly fix: FixPlan;
-  /** 會不會通知家長：已停課的不發（家長收過停課通知） */
+  /** 會不會通知那天在班上的人課表更正：已停課的不發（家長收過停課通知）；有少收或取消餐的不管這個都會通知家長金額 */
   readonly notifies: boolean;
 }
 

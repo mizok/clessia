@@ -1381,11 +1381,14 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       it('6. 停權中 → 刪停權期間的 3/23：減 208、家長收到（只寫金額）；那堂不在了，恢復時不會再問', async () => {
         const m = await midway();
         await q("update enrollments set status = 'suspended' where id = $1", [m.enrollment]);
+        // 改成停權時觸發器已開了一段，把起點挪到 3/20
         await q(
-          `insert into enrollment_pauses (org_id, enrollment_id, kind, started_at)
-           values ($1, $2, 'suspended', '2027-03-20T00:00:00+08:00')`,
-          [ctx.orgId, m.enrollment],
+          "update enrollment_pauses set started_at = '2027-03-20T00:00:00+08:00' where enrollment_id = $1 and ended_at is null",
+          [m.enrollment],
         );
+        expect(
+          await q('select 1 from enrollment_pauses where enrollment_id = $1', [m.enrollment]),
+        ).toHaveLength(1);
         expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([208]);
         expect(await take(at(m, '2027-03-23'))).toMatchObject({ status: 'done' });
         expect(await total(m.invoice)).toBe(1125);
@@ -1411,6 +1414,25 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
           m.enrollment,
         ]);
         expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([]);
+      });
+
+      it('7b. 收班前就自己退班、錢算過（快照記 withdrawal、settled_at 永遠空）→ 刪早先停課的 3/30：不列（reviewer3 8227495474）', async () => {
+        const m = await midway();
+        await q("update sessions set status = 'cancelled' where id = $1", [at(m, '2027-03-30')]);
+        await withdrawn(m.enrollment, '2027-03-25');
+        const run = await one(
+          "insert into class_end_runs (org_id, class_id, end_date) values ($1, $2, '2027-03-20')",
+          [ctx.orgId, m.id],
+        );
+        await q(
+          `insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status, effective_to)
+           values ($1, $2, $3, 'withdrawal', '2027-03-25')`,
+          [ctx.orgId, m.enrollment, run],
+        );
+        const c = await check(at(m, '2027-03-30'));
+        expect(c.blocks).toEqual([]);
+        expect(c.fix.rows).toEqual([]);
+        expect(c.fix.manual).toEqual([]);
       });
 
       it('8. 已停課的 3/30、預定上到 3/25 → 刪 3/30：少收 208，家長收到金額那則', async () => {
