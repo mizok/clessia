@@ -18,7 +18,7 @@
     </button>
   </header>
 
-  <!-- 篩選列（灰底）：老師或班級、類型、月份 -->
+  <!-- 篩選列（灰底）：老師或班級一排，類型與月份一排 -->
   <section
     class="flex flex-none flex-col gap-3 bg-zinc-100 p-4"
     role="search"
@@ -30,18 +30,23 @@
       [value]="query()"
       (searchChange)="onQueryChange($event)"
     />
-    <app-select-field
-      label="異動類型"
-      [options]="changeTypeOptions"
-      [value]="changeType()"
-      (valueChange)="onTypeChange($event)"
-    />
-    <app-select-field
-      label="月份"
-      [options]="monthOptions"
-      [value]="month()"
-      (valueChange)="onMonthChange($event)"
-    />
+    <!-- 選單掛在 dialog 自己身上：原生 modal 在最上層，掛 body 會被它蓋住、點不到（#3598） -->
+    <div class="grid grid-cols-2 gap-3">
+      <app-select-field
+        label="異動類型"
+        [appendTo]="dialog"
+        [options]="changeTypeOptions"
+        [value]="changeType()"
+        (valueChange)="onTypeChange($event)"
+      />
+      <app-select-field
+        label="月份"
+        [appendTo]="dialog"
+        [options]="monthOptions"
+        [value]="month()"
+        (valueChange)="onMonthChange($event)"
+      />
+    </div>
   </section>
 
   <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">

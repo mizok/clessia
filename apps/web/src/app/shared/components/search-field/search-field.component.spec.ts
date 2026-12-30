@@ -37,6 +37,16 @@ describe('SearchFieldComponent', () => {
     expect(emitted).toEqual(['王老師']);
   });
 
+  it('bare（放進共用篩選列）：只剩輸入框、標籤給讀屏，停手照樣送', () => {
+    fixture.componentRef.setInput('bare', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('label')).toBeNull();
+    expect(input().getAttribute('aria-label')).toBe('老師或班級');
+    type('王');
+    vi.advanceTimersByTime(300);
+    expect(emitted).toEqual(['王']);
+  });
+
   it('輸入法組字中不送，compositionend 才送', () => {
     type('ㄨㄤ', { isComposing: true });
     vi.advanceTimersByTime(500);
