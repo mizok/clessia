@@ -22,8 +22,9 @@
             </h3>
             @if (data.sessions.count > 0) {
               <p class="m-0 text-sm text-zinc-600">
-                {{ day(data.sessions.first!) }}到
-                {{ day(data.sessions.last!) }}，都還沒開始。已經上過的課不動。
+                {{ day(data.sessions.first!) }}到 {{ day(data.sessions.last!) }}，{{
+                  deactivating ? '今天還沒開始的課也會取消。' : '都還沒開始。'
+                }}已經上過的課不動。
               </p>
               @if (data.unscheduled.count > 0) {
                 <p class="m-0 text-sm text-zinc-600">
@@ -141,14 +142,9 @@
               } @else if (data.paidAfter.length > 0) {
                 {{ data.paidAfterCount }} 位已繳 {{ day(data.toDate) }}之後的學費、餐費或還有剩堂
               } @else {
-                {{ data.paidAfterCount }} 位有已繳的錢，會通知財務
+                {{ data.paidAfterCount }} 位有已繳的錢
               }
             </h3>
-            @if (data.paidAfterCount > 0 && data.paidAfter.length === 0) {
-              <p class="m-0 text-sm text-zinc-700">
-                已繳的不會自動退，由{{ data.campusName }}有財務權限的人和總管理者決定退費或轉班。
-              </p>
-            }
             @if (data.paidAfter.length > 0) {
               <ul class="m-0 flex list-none flex-col gap-1 rounded-md bg-zinc-50 p-3">
                 @for (row of data.paidAfter; track $index) {
@@ -161,10 +157,12 @@
                   </li>
                 }
               </ul>
+            }
+            @if (data.paidAfterCount > 0) {
               <p class="m-0 text-sm text-zinc-700">
                 已繳的不會自動退。確認後會通知{{
                   data.campusName
-                }}有財務權限的人和總管理者，由他們決定退費或轉班。
+                }}能處理退費的同事，由他們決定退費或轉班。
               </p>
             }
           </section>
@@ -281,6 +279,11 @@
         }
       }
     }
+    @if (deactivating) {
+      <p class="m-0 text-sm text-zinc-700" data-testid="class-end-undo">
+        之後可以「恢復開班」，但取消的課、餐和結束的報名不會自動回來。
+      </p>
+    }
     @if (error(); as e) {
       <p class="m-0 text-sm text-error-700" role="alert" data-testid="class-end-error">{{ e }}</p>
     }
@@ -292,7 +295,7 @@
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
       (click)="cancel()"
     >
-      取消
+      {{ deactivating ? '先不停用' : '取消' }}
     </button>
     <button
       type="submit"

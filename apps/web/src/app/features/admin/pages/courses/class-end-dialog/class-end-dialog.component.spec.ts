@@ -88,7 +88,7 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(text('end-paid-after')).toContain('李品妍還剩 9 堂');
     expect(text('end-paid-after')).not.toContain('還剩 9 堂・');
     expect(text('end-meals')).toContain('這幾天沒有別的課了');
-    expect(text('end-paid-after')).toContain('通知本校有財務權限的人和總管理者');
+    expect(text('end-paid-after')).toContain('確認後會通知本校能處理退費的同事');
   });
 
   it('提前結束：送出帶新的結束日，成功提示後關窗', () => {
@@ -104,13 +104,25 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(close).toHaveBeenCalledWith({ mode: 'end' });
   });
 
-  it('沒有課被取消：首句與成功提示都不寫通知家長（計畫席 12-26 裁 C①）', () => {
-    const { el, submit, add } = setup({ ...base, sessions: { count: 0, first: null, last: null } });
-    expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).not.toContain('通知');
+  it('沒有課被取消：首句寫不會通知、要自己聯絡（取消了餐的那位除外），成功提示不提通知（#3616）', () => {
+    const none = { ...base, sessions: { count: 0, first: null, last: null } };
+    const lead = (e: Element) => e.querySelector('[data-part="dialog-lead"]')!.textContent;
+    const { el, submit, add } = setup(none);
+    expect(lead(el)).toContain(
+      '下面幾件事。不會通知這班的家長（有取消餐的那位除外），需要的話請自己聯絡。',
+    );
     submit();
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({ detail: '「國二數學 A 班」已處理完' }),
     );
+
+    TestBed.resetTestingModule();
+    expect(lead(setup({ ...none, meals: [] }).el)).toContain(
+      '不會通知這班的家長，需要的話請自己聯絡。',
+    );
+    // 沒有學生要結束，就沒有家長要聯絡
+    TestBed.resetTestingModule();
+    expect(lead(setup({ ...none, meals: [], ending: [] }).el)).toMatch(/下面幾件事。$/);
   });
 
   it('課還沒排完就收班：取消的課跟還沒排的課分開寫，漏排的日子列出來（#3404）', () => {
@@ -153,7 +165,8 @@ describe('ClassEndDialogComponent（提前結束）', () => {
 
   it('沒有 manage_finance：不列姓名與金額，只寫幾位有已繳的錢（計畫席 12-26 裁 A）', () => {
     const { text } = setup({ ...base, paidAfter: [], paidAfterCount: 2 });
-    expect(text('end-paid-after')).toContain('2 位有已繳的錢，會通知財務');
+    expect(text('end-paid-after')).toContain('2 位有已繳的錢');
+    expect(text('end-paid-after')).toContain('確認後會通知本校能處理退費的同事');
     expect(text('end-paid-after')).not.toContain('王子睿');
     expect(text('end-paid-after')).not.toContain('元');
   });
@@ -169,6 +182,29 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     expect(el.querySelector('[data-part="dialog-lead"]')!.textContent).toContain(
       '已經結束，停用後不再開',
     );
+  });
+
+  it('停用：寫今天的課也取消、能不能反悔，次要鈕寫先不停用；改結束日的不寫（#3616）', () => {
+    const buttons = (e: Element) =>
+      [...e.querySelectorAll('button')].map((b) => b.textContent!.trim()).filter(Boolean);
+    const stop = setup({ ...base, via: 'deactivate' });
+    expect(stop.text('end-sessions')).toContain('今天還沒開始的課也會取消');
+    expect(stop.text('class-end-undo')).toBe(
+      '之後可以「恢復開班」，但取消的課、餐和結束的報名不會自動回來。',
+    );
+    expect(buttons(stop.el)).toEqual(['先不停用', '停用班級']);
+
+    TestBed.resetTestingModule();
+    const shorten = setup();
+    expect(shorten.text('end-sessions')).not.toContain('今天');
+    expect(shorten.text('class-end-undo')).toBeUndefined();
+    expect(buttons(shorten.el)).toEqual(['取消', '提前結束']);
+
+    TestBed.resetTestingModule();
+    const two = setup(many);
+    expect(two.text('end-many-classes')).toContain('今天還沒開始的課也會取消');
+    expect(two.text('class-end-undo')).toContain('不會自動回來');
+    expect(buttons(two.el)).toEqual(['先不停用', '停用 2 個班']);
   });
 
   it('停用：送出帶 deactivate，不帶日期', () => {
@@ -550,10 +586,14 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     );
     // 是哪兩班：標在那一班底下（#3576）
     const told = (el: Element) =>
-      [...el.querySelectorAll('[data-testid="end-many-class"]')].map((r) =>
-        r.textContent!.includes('會通知這班的家長'),
-      );
-    expect(told(t.el)).toEqual([true, true, false]);
+      [...el.querySelectorAll('[data-testid="end-many-class"]')].map((r) => {
+        const line = r.textContent!;
+        return line.includes('不會通知') ? '不會' : line.includes('會通知') ? '會' : null;
+      });
+    expect(told(t.el)).toEqual(['會', '會', '不會']);
+    expect(t.el.querySelectorAll('[data-testid="end-many-class"]')[2]!.textContent).toContain(
+      '不會通知這班的家長（有取消餐的那位除外），需要的話請自己聯絡',
+    );
     t.submit();
     expect(t.add).toHaveBeenCalledWith(
       expect.objectContaining({ detail: '都處理完了，已通知 2 個班的家長' }),
@@ -562,8 +602,8 @@ describe('ClassEndDialogComponent（提前結束）', () => {
     // 每班都會通知，首句說完了，不逐班標
     TestBed.resetTestingModule();
     expect(told(setup({ ...many, classes: [a, { ...b, sessionCount: 3 }] }).el)).toEqual([
-      false,
-      false,
+      null,
+      null,
     ]);
   });
 
