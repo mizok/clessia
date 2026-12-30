@@ -3,7 +3,9 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { applyClassEnd } from '../lib/class-end';
 import { PERMISSIONS } from '../lib/permissions';
+import { withTx } from '../lib/pg-tx';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -233,6 +235,7 @@ run('繳費前刷卡來上課（#3490）', () => {
           'leave_requests',
           'attendance_records',
           'daily_checkins',
+          'class_end_runs',
           'session_packs',
           'refund_actions',
           'session_waivers',
@@ -772,6 +775,42 @@ run('繳費前刷卡來上課（#3490）', () => {
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       await reminded(r.body.data.arrivalsToMark);
+    });
+
+    it('班級結束名單上少收，讓同一張的另一班付清：提醒的是另一班', async () => {
+      const english = await newClass('英文B');
+      const leaving = await enroll(english);
+      const invoice = await bill([leaving, e]);
+      await q("update enrollments set status = 'active' where id = $1", [leaving]);
+      await q(
+        `insert into payment_records (org_id, invoice_id, kind, amount, method, recorded_by)
+         values ($1, $2, 'payment', 5000, 'cash', $3)`,
+        [ctx.orgId, invoice, ctx.userId],
+      );
+      // 收班取消掉的那堂，才有得少收
+      await session(ago(1), { klass: english });
+      await withTx(pool!, (db) =>
+        applyClassEnd(db, {
+          orgId: ctx.orgId,
+          classId: english,
+          endDate: ago(4),
+          today: ago(4),
+          now: '21:00',
+          deactivate: false,
+          userId: ctx.userId,
+          reason: '班級提前結束',
+          batchId: crypto.randomUUID(),
+          actorName: null,
+        }),
+      );
+      const r = await send(`/api/class-settlements/${leaving}`, {
+        settledAt: null,
+        invoices: [{ id: invoice, waive: 1000, total: 6000, netPaid: 5000 }],
+        unbilled: [],
+        note: '沒上到',
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      await reminded(r.body.arrivalsToMark);
     });
 
     it('改計費方式，新帳單是 0 元', async () => {

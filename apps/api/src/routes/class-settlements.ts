@@ -1,7 +1,8 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
-import { afterActivated } from '../lib/after-activated';
+import { afterActivated, arrivalsToMark } from '../lib/after-activated';
+import { ArrivalsSchema } from '../lib/unpaid-arrivals';
 import { getCampusScope } from '../lib/campus-scope';
 import { classSettleForm, classSettleList, settledList } from '../lib/class-settle';
 import {
@@ -286,7 +287,17 @@ app.openapi(
         },
       },
     },
-    responses: { 200: json(z.object({ ok: z.literal(true) }), '成功'), ...ERRORS },
+    responses: {
+      200: json(
+        z.object({
+          ok: z.literal(true),
+          /** 同一張帳單付清讓別班轉正式、繳費前有刷卡，要行政自己補「有來」的堂（#3490）；null＝讀不到 */
+          arrivalsToMark: z.array(ArrivalsSchema).nullable(),
+        }),
+        '成功',
+      ),
+      ...ERRORS,
+    },
   }),
   async (c) => {
     const { enrollmentId } = c.req.valid('param');
@@ -344,7 +355,16 @@ app.openapi(
       if (wu) wu(job);
       else await job;
     }
-    return c.json({ ok: true as const }, 200);
+    return c.json(
+      {
+        ok: true as const,
+        arrivalsToMark: await arrivalsToMark(
+          c,
+          r.paidOff.flatMap((p) => p.activated),
+        ),
+      },
+      200,
+    );
   },
 );
 
