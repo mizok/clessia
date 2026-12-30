@@ -4,6 +4,7 @@ import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, Subject, of, throwError } from 'rxjs';
+import { WithdrawDialogComponent } from '../../enrollments/withdraw-dialog/withdraw-dialog.component';
 import { RefundDialogComponent } from '../refund-dialog/refund-dialog.component';
 
 import { AuthService } from '@core/auth.service';
@@ -599,6 +600,35 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(document.activeElement).toBe(voidBtn);
     voidBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(closeRef).toHaveBeenCalled();
+    el.remove();
+  });
+
+  it('他不報了但上過課：接著開退班視窗、原因先填好；退成了重讀帳單，關掉不辦就什麼都不動（#3488）', () => {
+    const { el, fixture, item, onClose, open } = mount();
+    document.body.appendChild(el);
+    const get = TestBed.inject(InvoicesService).get as ReturnType<typeof vi.fn>;
+    const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+    const withdraw = { id: 'e1', className: '國一數學', studentName: '小明', reason: 'attended' };
+    const closed = new Subject<unknown>();
+    const voidBtn = item('作廢帳單')!;
+    voidBtn.focus();
+    voidBtn.click();
+    voidBtn.blur();
+    open.mockReturnValueOnce({ onClose: closed });
+    get.mockClear();
+    onClose.next({ withdraw });
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]![0]).toBe(WithdrawDialogComponent);
+    expect(open.mock.calls[1]![1]).toMatchObject({
+      data: { enrollment: withdraw, reason: '他不報了' },
+    });
+    expect(document.activeElement).toBe(voidBtn);
+    closed.next(undefined);
+    expect(get).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+    closed.next({ kind: 'withdrawn', due: 1500, refund: 0 });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已退班' }));
     el.remove();
   });
 
