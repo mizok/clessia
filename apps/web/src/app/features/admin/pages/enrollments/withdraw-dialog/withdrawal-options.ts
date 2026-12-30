@@ -111,8 +111,14 @@ export function keepNoteLabel(
   }
   const kinds = new Set<string>();
   for (const { invoice, waive } of picks) {
-    if (waive === null && canWaive(invoice)) kinds.add('照收');
-    else if ((waive ?? 0) > 0) kinds.add(WAIVE_OPTION[paidState(invoice)]);
+    // 堂數制還有剩堂，照收那個選項叫「保留剩下的 N 堂」（#3299），原因格跟著叫
+    if (waive === null && canWaive(invoice)) {
+      kinds.add(
+        invoice.type === 'session_pack' && invoice.usage.total > invoice.usage.used
+          ? '保留'
+          : '照收',
+      );
+    } else if ((waive ?? 0) > 0) kinds.add(WAIVE_OPTION[paidState(invoice)]);
   }
   const zero = unbilled.some((u) => u.amount === 0);
   if (kinds.size === 0) return zero ? '不收的原因' : null;
