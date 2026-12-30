@@ -1,4 +1,4 @@
-import { ApplicationRef, signal } from '@angular/core';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
@@ -7,12 +7,14 @@ import { NEVER, Subject, of, throwError } from 'rxjs';
 import { RefundDialogComponent } from '../refund-dialog/refund-dialog.component';
 
 import { AuthService } from '@core/auth.service';
-import { ContactLogsService } from '@core/contact-logs.service';
-import { InvoicesService, type Invoice, type InvoiceDetail } from '@core/invoices.service';
+import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
+import {
+  ContactParentDialogComponent,
+  type ContactParentDialogData,
+} from '../contact-parent-dialog/contact-parent-dialog.component';
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog.component';
 
-/** #1625 快速聯絡家長：帳單詳情列出學生的所有家長，撥號／簡訊／email 預先帶好內文 */
 const invoice: Invoice = {
   id: 'inv-1',
   orgId: 'org-1',
@@ -35,200 +37,7 @@ const invoice: Invoice = {
   updatedAt: '2026-10-01T00:00:00.000Z',
 };
 
-const detail: InvoiceDetail = {
-  ...invoice,
-  parents: [
-    {
-      id: 'p1',
-      name: '王媽媽',
-      relation: '母親',
-      phone: '0912-345-678',
-      email: null,
-      isPrimary: true,
-    },
-    {
-      id: 'p2',
-      name: '王爸爸',
-      relation: '父親',
-      phone: null,
-      email: 'dad@example.com',
-      isPrimary: false,
-    },
-  ],
-  paymentInfo: [{ campusName: null, text: '總校帳戶 012-3456' }],
-};
-
-const contactLogs = { create: vi.fn() };
 const ref = { close: vi.fn() };
-
-function setup(
-  get: () => unknown,
-  data: Record<string, unknown> = {},
-  permissions: string[] = ['manage_finance', 'manage_org_settings'],
-) {
-  contactLogs.create.mockReset();
-  ref.close.mockReset();
-  TestBed.configureTestingModule({
-    imports: [InvoiceDetailDialogComponent],
-    providers: [
-      MessageService,
-      provideRouter([]),
-      {
-        provide: AuthService,
-        useValue: {
-          activeRole: signal('admin'),
-          hasPermission: (p: string) => permissions.includes(p),
-        },
-      },
-      { provide: InvoicesService, useValue: { get: vi.fn(get) } },
-      { provide: DialogService, useValue: { open: vi.fn() } },
-      { provide: DynamicDialogRef, useValue: ref },
-      { provide: DynamicDialogConfig, useValue: { data: { invoice, ...data } } },
-      { provide: ContactLogsService, useValue: contactLogs },
-      { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
-    ],
-  });
-  const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
-  fixture.detectChanges();
-  return fixture.nativeElement as HTMLElement;
-}
-
-describe('InvoiceDetailDialog 聯絡家長（#1625）', () => {
-  it('每位家長一張：撥號、簡訊（?&body= 帶好內文）、email；沒留的寫出來而不是整列消失', () => {
-    const el = setup(() => of({ data: detail }));
-    const cards = Array.from(el.querySelectorAll('[data-testid="parent-contact"]'));
-    expect(cards).toHaveLength(2);
-
-    const mom = cards[0];
-    expect(mom.textContent).toContain('王媽媽');
-    expect(mom.textContent).toContain('主要聯絡人');
-    expect(mom.querySelector('a[href^="tel:"]')?.getAttribute('href')).toBe('tel:0912345678');
-    const sms = mom.querySelector('a[href^="sms:"]')?.getAttribute('href') ?? '';
-    expect(sms.startsWith('sms:0912345678?&body=')).toBe(true);
-    const body = decodeURIComponent(sms.split('body=')[1]);
-    expect(body).toContain('王小明');
-    expect(body).toContain('NT$4,500');
-    expect(body).toContain('10/15');
-    expect(body).toContain('總校帳戶 012-3456');
-    expect(mom.textContent).toContain('沒有留 email');
-
-    const dad = cards[1];
-    expect(dad.textContent).toContain('沒有留電話');
-    expect(dad.querySelector('a[href^="tel:"]')).toBeNull();
-    expect(dad.querySelector('a[href^="mailto:"]')?.getAttribute('href')).toContain(
-      'mailto:dad@example.com?subject=',
-    );
-  });
-
-  // #2991 第 14 列，12-11 重排收成「聯絡家長」旁的小 i：只給改得動的人，i 連到分校分頁
-  describe('匯款資訊的來源（小 i）', () => {
-    const info = (el: HTMLElement) =>
-      el.querySelector<HTMLAnchorElement>('[data-testid="payment-info-source"]');
-
-    it('有 manage_finance：標題旁有 i，說匯款資訊來自分校設定，連到分校分頁', async () => {
-      const el = setup(() => of({ data: detail }));
-      await TestBed.inject(ApplicationRef).whenStable();
-      expect(info(el)!.closest('h3')!.textContent).toContain('聯絡家長');
-      expect(info(el)!.getAttribute('aria-label')).toBe('簡訊內文的匯款資訊來自分校設定，點這裡改');
-      expect(info(el)!.getAttribute('href')).toBe('/admin/settings/campuses');
-      // 「依設定：…」那行字不再佔一行
-      expect(el.textContent).not.toContain('依設定');
-    });
-
-    // #3001：收款帳戶的寫入門檻是 manage_finance，只有 manage_org_settings 改不了
-    it('沒有 manage_finance：連 i 都沒有', async () => {
-      const el = setup(() => of({ data: detail }), {}, ['manage_org_settings']);
-      await TestBed.inject(ApplicationRef).whenStable();
-      expect(info(el)).toBeNull();
-      expect(el.textContent).not.toContain('依設定');
-    });
-
-    it('分校與機構都沒填：i 說簡訊不會帶', async () => {
-      const el = setup(() => of({ data: { ...detail, paymentInfo: [] } }));
-      await TestBed.inject(ApplicationRef).whenStable();
-      expect(info(el)!.getAttribute('aria-label')).toBe('還沒填匯款資訊，簡訊不會帶；點這裡去填');
-    });
-
-    it('還在讀、或讀不到：不放 i（不知道有沒有）', async () => {
-      expect(info(setup(() => NEVER))).toBeNull();
-      TestBed.resetTestingModule();
-      const el = setup(() => throwError(() => new Error('x')));
-      await TestBed.inject(ApplicationRef).whenStable();
-      expect(info(el)).toBeNull();
-    });
-  });
-
-  describe('簡訊內文框（可改）', () => {
-    const box = (el: HTMLElement) =>
-      el.querySelector<HTMLTextAreaElement>('[data-testid="sms-body"]')!;
-    const edit = (el: HTMLElement, value: string) => {
-      const t = box(el);
-      t.value = value;
-      t.dispatchEvent(new Event('input'));
-    };
-
-    it('先看得到：有「簡訊內文」標籤，預填預帶的內文（含匯款資訊）', async () => {
-      const el = setup(() => of({ data: detail }));
-      await TestBed.inject(ApplicationRef).whenStable();
-      expect(el.querySelector('label[for="invoice-sms-body"]')?.textContent?.trim()).toBe(
-        '簡訊內文',
-      );
-      expect(box(el).value).toContain('王小明 家長您好');
-      expect(box(el).value).toContain('NT$4,500');
-      expect(box(el).value).toContain('總校帳戶 012-3456');
-    });
-
-    it('改了之後：簡訊連結與複製都用改過的字', async () => {
-      const el = setup(() => of({ data: detail }));
-      await TestBed.inject(ApplicationRef).whenStable();
-      edit(el, '王媽媽您好，改過的內文');
-      TestBed.inject(ApplicationRef).tick();
-      const sms = el.querySelector('a[href^="sms:"]')!.getAttribute('href')!;
-      expect(decodeURIComponent(sms.split('body=')[1])).toBe('王媽媽您好，改過的內文');
-      const writeText = vi.fn(() => Promise.resolve());
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-      el.querySelector<HTMLButtonElement>('[data-testid="copy-sms-body"]')!.click();
-      expect(writeText).toHaveBeenCalledWith('王媽媽您好，改過的內文');
-    });
-
-    it('沒改過：複製的是預帶的內文', async () => {
-      const el = setup(() => of({ data: detail }));
-      await TestBed.inject(ApplicationRef).whenStable();
-      const writeText = vi.fn(() => Promise.resolve());
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-      el.querySelector<HTMLButtonElement>('[data-testid="copy-sms-body"]')!.click();
-      expect(writeText).toHaveBeenCalledWith(box(el).value);
-    });
-
-    it('家長清單讀不到、或沒有家長：內文框照樣顯示（內文不靠家長）', async () => {
-      const failed = setup(() => throwError(() => new Error('boom')));
-      await TestBed.inject(ApplicationRef).whenStable();
-      expect(box(failed)).toBeTruthy();
-      expect(box(failed).value).toContain('王小明 家長您好');
-      TestBed.resetTestingModule();
-      const none = setup(() => of({ data: { ...detail, parents: [] } }));
-      expect(box(none)).toBeTruthy();
-    });
-  });
-
-  it('沒有催繳表單與紀錄了', () => {
-    const el = setup(() => of({ data: detail }));
-    expect(el.textContent).not.toContain('催繳記錄');
-    expect(el.textContent).not.toContain('記錄催繳');
-  });
-
-  it('讀不到聯絡方式：這一塊自己顯示失敗，帳單其餘照常', () => {
-    const el = setup(() => throwError(() => new Error('boom')));
-    expect(el.textContent).toContain('家長聯絡方式讀不到');
-    expect(el.textContent).toContain('收款');
-    expect(el.textContent).toContain('明細');
-  });
-
-  it('學生沒有登記家長：寫出來', () => {
-    const el = setup(() => of({ data: { ...detail, parents: [] } }));
-    expect(el.textContent).toContain('這位學生還沒有登記家長');
-  });
-});
 
 // #2396 拆單 4（dialog-frame.md「操作量分級」）：底部列最多 1 主＋1 次，其餘進標題旁「⋯」
 describe('InvoiceDetailDialog 動作收法（#2396）', () => {
@@ -254,7 +63,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         {
           provide: InvoicesService,
           // 詳情回應跟著狀態走（打開後畫面用的是這一份）
-          useValue: { get: vi.fn(() => of({ data: { ...detail, ...over } })), voidInvoice },
+          useValue: { get: vi.fn(() => of({ data: { ...invoice, ...over } })), voidInvoice },
         },
         { provide: DialogService, useValue: { open } },
         { provide: DynamicDialogRef, useValue: { close: closeRef } },
@@ -399,20 +208,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       );
     });
 
-    it('家長一列一人：左邊名字與號碼（可複製），右邊撥號、傳簡訊、Email、記下已聯絡', () => {
-      const { el } = mount();
-      const [mom, dad] = [...el.querySelectorAll('[data-testid="parent-contact"]')];
-      expect(mom.textContent).toContain('0912-345-678');
-      const actions = (li: Element) =>
-        [...li.querySelectorAll('a, button')].map((a) => a.textContent!.replace(/\s+/g, ''));
-      expect(actions(mom)).toEqual(['', '撥號', '傳簡訊', '記下已聯絡']);
-      expect(mom.querySelector('[aria-label="複製王媽媽的電話"]')).toBeTruthy();
-      expect(mom.textContent).toContain('沒有留 email');
-      expect(actions(dad)).toEqual(['Email', '記下已聯絡']);
-      expect(dad.textContent).toContain('沒有留電話');
-    });
-
-    it('Tab 順序：標題旁三顆 → ✕ → 收款列 → i → 簡訊框與複製 → 各家長 → 底部列', () => {
+    it('Tab 順序：標題旁三顆 → ✕ → 收款列 → 聯絡家長 → 底部列', () => {
       const { el } = mount({ payments: [payment] as never, netPaid: 1000, status: 'partial' });
       const order = [
         ...el.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), textarea'),
@@ -426,15 +222,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         '更多動作', // 手機才看得到（#3156）；桌機藏起來不進 Tab
         '關閉',
         '展開詳細資訊', // 收款那一列（responsive-table）
-        '簡訊內文的匯款資訊來自分校設定，點這裡改',
-        'textarea',
-        '複製簡訊內文',
-        '複製王媽媽的電話',
-        '撥給王媽媽 0912-345-678',
-        '傳簡訊給王媽媽',
-        '記下已聯絡王媽媽',
-        '寄 email 給王爸爸',
-        '記下已聯絡王爸爸',
+        '聯絡家長',
         '作廢帳單',
         '關閉',
         '記錄收款',
@@ -620,10 +408,54 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(el.querySelector('#invoice-contact-title')).toBeNull();
   });
 
-  it('沒作廢：聯絡家長區照常，沒有那行字', () => {
-    const { el } = mount({});
-    expect(el.querySelector('[data-testid="sms-body"]')).not.toBeNull();
-    expect(el.querySelector('[data-testid="voided-no-contact"]')).toBeNull();
+  // #3596：電話、簡訊、記下已聯絡都搬到小視窗，詳情只剩一行＋一顆鈕
+  describe('聯絡家長收成一行（#3596）', () => {
+    const line = (el: HTMLElement) =>
+      el.querySelector('[data-testid="invoice-last-contact"]')?.textContent?.trim();
+
+    it('寫上次什麼時候聯絡；讀到「沒聯絡過」才說還沒，沒帶就不寫', () => {
+      expect(line(mount({ lastContactAt: '2026-10-04T10:00:00Z' }).el)).toBe('上次聯絡：6 天前');
+      TestBed.resetTestingModule();
+      expect(line(mount({ lastContactAt: null }).el)).toBe('還沒聯絡過');
+      TestBed.resetTestingModule();
+      expect(line(mount({}).el)).toBe('');
+    });
+
+    it('已繳清、多退不放〔聯絡家長〕（沒有欠款可講）；部分繳照放', () => {
+      const has = (over: Partial<Invoice>) => {
+        TestBed.resetTestingModule();
+        return mount(over).item('聯絡家長') !== undefined;
+      };
+      expect(has({ status: 'paid', netPaid: 4500 })).toBe(false);
+      expect(has({ status: 'overrefunded', netPaid: -500 })).toBe(false);
+      expect(has({ status: 'partial', netPaid: 1000 })).toBe(true);
+    });
+
+    it('開的是這位學生的小視窗；記下已聯絡後這行跟著換、也通知列表', () => {
+      const { fixture, el, item, open } = mount({ lastContactAt: null });
+      const outer = vi.fn();
+      TestBed.inject(DynamicDialogConfig).data.onContacted = outer;
+      item('聯絡家長')!.click();
+      const data = (open.mock.calls[0][1] as { data: ContactParentDialogData }).data;
+      expect(open.mock.calls[0][0]).toBe(ContactParentDialogComponent);
+      expect(data).toEqual(
+        expect.objectContaining({ studentId: 'stu-1', studentName: '王小明', fromDetail: true }),
+      );
+      data.onContacted!('stu-1', '2026-10-10T09:05:00.000Z');
+      fixture.detectChanges();
+      expect(line(el)).toBe('上次聯絡：今天');
+      expect(outer).toHaveBeenCalledWith('stu-1', '2026-10-10T09:05:00.000Z');
+    });
+
+    it('小視窗關掉回到詳情；從小視窗去改匯款資訊就連詳情一起關', () => {
+      const { item, onClose, closeRef } = mount();
+      item('聯絡家長')!.click();
+      onClose.next(undefined);
+      expect(closeRef).not.toHaveBeenCalled();
+      item('聯絡家長')!.click();
+      onClose.next('leave');
+      expect(closeRef).toHaveBeenCalledWith(undefined);
+    });
   });
 
   it('沒有 manage_finance：沒有作廢帳單鈕', () => {
@@ -694,73 +526,6 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
   });
 });
 
-describe('InvoiceDetailDialog 從列上「聯絡家長」進來、記下已聯絡（#2651 N-10）', () => {
-  const contactSection = (el: HTMLElement) =>
-    el.querySelector<HTMLElement>('section[aria-labelledby="invoice-contact-title"]')!;
-  const recordBtn = (el: HTMLElement) =>
-    [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('記下已聯絡'));
-
-  it('focusContacts：打開焦點就在聯絡家長那一區（撥號鈕在眼前，不用再捲）', async () => {
-    const el = setup(() => of({ data: detail }), { focusContacts: true });
-    await TestBed.inject(ApplicationRef).whenStable();
-    expect(document.activeElement).toBe(contactSection(el));
-  });
-
-  it('從期別進來（沒帶 focusContacts）焦點不搬到聯絡區', async () => {
-    const el = setup(() => of({ data: detail }));
-    await TestBed.inject(ApplicationRef).whenStable();
-    expect(document.activeElement).not.toBe(contactSection(el));
-  });
-
-  it('記下已聯絡：寫一筆聯絡紀錄（撥過號記成電話），成功寫出時間、當下就通知列表；帳單沒變，關掉不重抓', () => {
-    const onContacted = vi.fn();
-    const el = setup(() => of({ data: detail }), { onContacted });
-    contactLogs.create.mockReturnValue(
-      of({ data: { createdAt: '2026-10-10T09:05:00.000Z', channel: 'phone' } }),
-    );
-    el.querySelector<HTMLAnchorElement>('a[href^="tel:"]')!.dispatchEvent(
-      new MouseEvent('click', { cancelable: true }),
-    );
-    recordBtn(el)!.click();
-    TestBed.inject(ApplicationRef).tick();
-    expect(contactLogs.create).toHaveBeenCalledWith({ studentId: 'stu-1', channel: 'phone' });
-    expect(el.querySelector('[data-testid="contact-recorded"]')?.textContent).toContain(
-      '已記下 17:05 聯絡',
-    );
-    expect(onContacted).toHaveBeenCalledWith('stu-1', '2026-10-10T09:05:00.000Z');
-    [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === '關閉')!.click();
-    expect(ref.close).toHaveBeenCalledWith(undefined);
-  });
-
-  it('傳簡訊或 email 後記下的是「其他」管道', () => {
-    const el = setup(() => of({ data: detail }));
-    contactLogs.create.mockReturnValue(
-      of({ data: { createdAt: '2026-10-10T09:05:00.000Z', channel: 'other' } }),
-    );
-    el.querySelector<HTMLAnchorElement>('a[href^="sms:"]')!.dispatchEvent(
-      new MouseEvent('click', { cancelable: true }),
-    );
-    recordBtn(el)!.click();
-    expect(contactLogs.create).toHaveBeenCalledWith({ studentId: 'stu-1', channel: 'other' });
-  });
-
-  it('記不下來就說出來、按鈕留著可以再按、不通知列表', () => {
-    const onContacted = vi.fn();
-    const el = setup(() => of({ data: detail }), { onContacted });
-    contactLogs.create.mockReturnValue(throwError(() => new Error('boom')));
-    recordBtn(el)!.click();
-    TestBed.inject(ApplicationRef).tick();
-    expect(el.textContent).toContain('沒能記下這次聯絡，請再試一次。');
-    expect(recordBtn(el)).toBeDefined();
-    expect(onContacted).not.toHaveBeenCalled();
-  });
-
-  it('還沒登記家長就不放「記下已聯絡」', () => {
-    const el = setup(() => of({ data: { ...detail, parents: [] } }));
-    expect(recordBtn(el)).toBeUndefined();
-  });
-});
-
 describe('R5-7 家長回報已轉帳', () => {
   const REPORT = {
     id: 'rep-1',
@@ -780,7 +545,10 @@ describe('R5-7 家長回報已轉帳', () => {
         MessageService,
         {
           provide: InvoicesService,
-          useValue: { get: () => of({ data: { ...detail, parentReport: REPORT } }), dismissReport },
+          useValue: {
+            get: () => of({ data: { ...invoice, parentReport: REPORT } }),
+            dismissReport,
+          },
         },
         { provide: DialogService, useValue: { open } },
         { provide: DynamicDialogRef, useValue: ref },
@@ -788,7 +556,6 @@ describe('R5-7 家長回報已轉帳', () => {
           provide: DynamicDialogConfig,
           useValue: { data: { invoice: { ...invoice, parentReport: REPORT } } },
         },
-        { provide: ContactLogsService, useValue: contactLogs },
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
       ],
     });
@@ -847,12 +614,11 @@ describe('InvoiceDetailDialog 收費單的訂餐表', () => {
         { provide: MessageService, useValue: { add } },
         {
           provide: InvoicesService,
-          useValue: { get: vi.fn(() => of({ data: { ...detail, items } })), mealRecords },
+          useValue: { get: vi.fn(() => of({ data: { ...invoice, items } })), mealRecords },
         },
         { provide: DialogService, useValue: { open: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
         { provide: DynamicDialogConfig, useValue: { data: { invoice: inv } } },
-        { provide: ContactLogsService, useValue: contactLogs },
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
       ],
     });
@@ -968,7 +734,20 @@ describe('InvoiceDetailDialog 明細類型的字', () => {
         note: null,
       },
     ];
-    const el = setup(() => of({ data: { ...detail, items } }), { invoice: { ...invoice, items } });
+    TestBed.configureTestingModule({
+      imports: [InvoiceDetailDialogComponent],
+      providers: [
+        MessageService,
+        { provide: InvoicesService, useValue: {} },
+        { provide: DialogService, useValue: {} },
+        { provide: DynamicDialogRef, useValue: ref },
+        { provide: DynamicDialogConfig, useValue: { data: { invoice: { ...invoice, items } } } },
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
+      ],
+    });
+    const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
     const cells = [...el.querySelectorAll('[appRtColCell="type"]')].map((td) =>
       td.textContent?.trim(),
     );
