@@ -263,6 +263,25 @@ describe('SessionMakeupDialogComponent', () => {
       expect(f.nativeElement.textContent).not.toContain('解除連結');
     });
 
+    // 今天的餐可能已經訂出去；帳單的退餐費也只能退明天以後的
+    it('今天這堂：餐照收，已開帳的也不叫他去退；四位以上寫幾位', () => {
+      const today = [
+        kid('a', '甲', { meal: 'today' }),
+        kid('b', '乙', { meal: 'billed' }),
+        kid('c', '丙'),
+        kid('d', '丁'),
+        kid('e', '戊'),
+      ] as MakeupAttendee[];
+      const f = create({ session: linked }, today, '2026-09-20T12:00:00+08:00');
+      for (const name of ['甲', '乙', '丙', '丁']) box(f, name).click();
+      f.detectChanges();
+      expect(lines(f)).toEqual([
+        '甲、乙等 4 位的家長會收到「不用來」的通知。',
+        '甲今天的餐照收。',
+        '乙今天的餐已經開進帳單，照收。',
+      ]);
+    });
+
     it('讀不到現在的名單：說明、不能存', () => {
       const f = create({ session: linked }, now);
       currentSpy.mockReturnValue(throwError(() => new Error('x')));
