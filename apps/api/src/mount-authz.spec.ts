@@ -78,6 +78,7 @@ const EXPECTED: Record<string, Expected> = {
   '/api/session-packs': { roles: ADMIN, all: 'manage_finance' },
   // #3472：名單課務或財務都能看、決定只有財務 —— 權限在路由內分（契約 cancelled-unmade-3472 守）
   '/api/cancelled-unmade': { roles: ADMIN },
+  '/api/class-settlements': { roles: ADMIN, all: 'manage_finance' },
   '/api/meals': { roles: ADMIN, all: 'manage_finance' },
   '/api/billing-runs': { roles: ADMIN, all: 'manage_finance' },
   '/api/period-moves': { roles: ADMIN, all: 'manage_finance' },
