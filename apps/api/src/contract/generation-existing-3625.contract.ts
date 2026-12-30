@@ -95,7 +95,10 @@ run('調課、改時間之後再產生課堂不會多一堂（#3625）', () => {
   };
 
   /** 每週四 19:00（可再加別的時段）的班，產生了三月四堂；回班級 id 與每堂 id */
-  const klass = async (extraSlots: readonly string[] = []) => {
+  const klass = async (
+    extraSlots: readonly string[] = [],
+    dates: readonly string[] = THURSDAYS,
+  ) => {
     const id = await one(
       `insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '國二班' || gen_random_uuid())`,
       [ctx.orgId, fx.campus, fx.course],
@@ -112,7 +115,7 @@ run('調課、改時間之後再產生課堂不會多一堂（#3625）', () => {
         [id, start],
       );
     const sessions: string[] = [];
-    for (const date of THURSDAYS)
+    for (const date of dates)
       sessions.push(
         await one(
           `insert into sessions (org_id, class_id, schedule_id, session_date, start_time, end_time, status, assignment_status)
@@ -246,6 +249,28 @@ run('調課、改時間之後再產生課堂不會多一堂（#3625）', () => {
     expect(p.filter((x) => x.canCreate)).toEqual([]);
     await generate(c.id);
     expect(await slots(c.id)).toHaveLength(4);
+  });
+
+  it('沒有固定時段的加開調走：原本那天的固定課還沒產生的照樣建立', async () => {
+    const c = await klass([], THURSDAYS.slice(1));
+    const extra = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, '2027-03-04', '19:00', '21:00', 'scheduled', 'unassigned')`,
+      [ctx.orgId, c.id],
+    );
+    await reschedule(extra, '2027-03-06');
+    await generate(c.id);
+    expect((await slots(c.id)).filter((s) => s.startsWith('2027-03-0'))).toEqual([
+      '2027-03-04 19:00',
+      '2027-03-06 19:00',
+    ]);
+  });
+
+  it('別班同一時段已經有課，不算進這一班：這一班還沒產生的照樣建立', async () => {
+    await klass();
+    const c = await klass([], []);
+    await generate(c.id);
+    expect(await slots(c.id)).toEqual(THURSDAYS.map((d) => `${d} 19:00`));
   });
 
   it('同一天兩個時段，其中一堂調走：另一個時段還沒產生的照樣產生', async () => {
