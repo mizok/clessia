@@ -147,13 +147,15 @@ run('家長端「已退班，結算中」（#3512）', () => {
     });
     expect([res.status, res.body.error]).toEqual([200, undefined]);
   };
-  const refund = async (invoice: string, total: number, netPaid: number) =>
+  /** 退數學那 1,500（已退班的多繳） */
+  const refund = async (invoice: string, math: string) =>
     expect(
       (
         await send(`/api/invoices/${invoice}/refunds`, 'POST', {
-          reason: 'overpaid',
+          reason: 'withdrawn',
+          enrollmentId: math,
           method: 'cash',
-          expected: { total, netPaid },
+          expected: { total: 3500, netPaid: 5000 },
         })
       ).status,
     ).toBe(201);
@@ -276,7 +278,7 @@ run('家長端「已退班，結算中」（#3512）', () => {
     await withdraw(math, 1500);
     expect(await seen(invoice)).toEqual(SETTLING);
     expect(await queued()).toEqual([[invoice, true]]);
-    await refund(invoice, 3500, 5000);
+    await refund(invoice, math);
     expect(await seen(invoice)).toEqual(PLAIN);
   });
 
@@ -299,7 +301,7 @@ run('家長端「已退班，結算中」（#3512）', () => {
   it('退完後同一張的英文停課退 375 → 照舊多繳 375，不說數學結算中', async () => {
     const { math, english, invoice } = await bill();
     await withdraw(math, 1500);
-    await refund(invoice, 3500, 5000);
+    await refund(invoice, math);
     await adjust(invoice, english, -375, '停課');
     expect(await seen(invoice)).toEqual({ ...PLAIN, overpaid: 375 });
     expect(await queued()).toEqual([[invoice, false]]);
@@ -355,7 +357,7 @@ run('家長端「已退班，結算中」（#3512）', () => {
   it('退完之後作廢重開（退的錢留在舊單）、又多繳 → 不說數學結算中', async () => {
     const { math, english, invoice } = await bill();
     await withdraw(math, 1500);
-    await refund(invoice, 3500, 5000);
+    await refund(invoice, math);
     // 作廢要先歸零、重開要有待繳費的報名
     await q(
       `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
