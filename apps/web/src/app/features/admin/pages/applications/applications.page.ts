@@ -755,13 +755,12 @@ export class ApplicationsPage {
     this.load();
   }
 
-  /** 報名時沒收試聽那堂的學費；試聽拿掉了，系統不自動改帳（#3489） */
+  /** 試聽那堂不收學費；試聽拿掉了，已經開的帳單系統不自動改（#3489） */
   private warnIfEnrolled(enrolled: boolean): void {
     if (!enrolled) return;
     this.messages.add({
       severity: 'warn',
       summary: '他已報名這班，學費要不要改請到帳單處理',
-      detail: '試聽那堂的學費報名時沒有收。',
       life: 10_000,
     });
   }
