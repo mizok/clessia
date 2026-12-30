@@ -1604,16 +1604,24 @@ describe('SessionsPage', () => {
   });
 
   /**
-   * 已經指定過的課堂，入口改口說「改指定補課」（對話框會多一顆解除連結）。
+   * 已經指定過的課堂，入口改口說「改補課」（對話框會多一顆解除連結）。
    * 兩種文字都要是入口 —— 只驗其中一種的話，另一種壞掉不會有人知道。
    */
-  it('已指定過的課堂，入口變成「改指定補課」', () => {
+  it('已指定過的課堂，入口變成「改補課」', () => {
     const withLink = makeSession({
       makeupFor: { id: 'x', sessionDate: '2026-09-04', status: 'cancelled' },
     });
 
-    expect(menuFor(withLink).map((i) => i.label)).toContain('改指定補課');
+    expect(menuFor(withLink).map((i) => i.label)).toContain('改補課');
     expect(menuFor(withLink).map((i) => i.label)).not.toContain('指定為補課');
+  });
+
+  it('上完的補課仍能改名單；上完的一般課沒有這個入口', () => {
+    const link = { id: 'x', sessionDate: '2026-09-04', status: 'cancelled' as const };
+    const labels = (over: Parameters<typeof makeSession>[0]) =>
+      menuFor(makeSession({ status: 'completed', ...over })).map((i) => i.label);
+    expect(labels({ makeupFor: link })).toContain('改補課');
+    expect(labels({ makeupFor: null })).not.toContain('指定為補課');
   });
 
   /**
@@ -1625,7 +1633,7 @@ describe('SessionsPage', () => {
     const labels = menuFor(makeSession({ status: 'cancelled' })).map((i) => i.label);
 
     expect(labels).not.toContain('指定為補課');
-    expect(labels).not.toContain('改指定補課');
+    expect(labels).not.toContain('改補課');
   });
 
   it('單堂選單三組：看｜改排課｜停課（紅字）用分隔線隔開（#2621 C-09）', () => {

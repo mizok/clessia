@@ -56,9 +56,7 @@
         />
       </div>
     </div>
-    @if (roster.summary(); as text) {
-      <p class="session-op-form__hint" role="status" data-testid="makeup-roster">{{ text }}</p>
-    }
+    <app-makeup-roster-list [roster]="roster" [effects]="effects()" />
     @if (cancelled.teacherId) {
       <label class="flex min-h-11 items-center gap-2 text-base text-zinc-800">
         <input type="checkbox" formControlName="keepTeacher" class="size-4" />

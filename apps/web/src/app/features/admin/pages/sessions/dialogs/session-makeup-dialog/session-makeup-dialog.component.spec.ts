@@ -4,7 +4,13 @@ import { MessageService } from 'primeng/api';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
-import { SessionsService, type MakeupCandidate, type Session } from '@core/sessions.service';
+import {
+  SessionsService,
+  type MakeupAttendee,
+  type MakeupCandidate,
+  type Session,
+} from '@core/sessions.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { SessionMakeupDialogComponent } from './session-makeup-dialog.component';
 
 describe('SessionMakeupDialogComponent', () => {
@@ -13,7 +19,30 @@ describe('SessionMakeupDialogComponent', () => {
     { id: 'c2', sessionDate: '2026-09-11', startTime: '19:00', endTime: '21:00' },
   ];
 
-  const session = { id: 's1', makeupFor: null } as unknown as Session;
+  const session = {
+    id: 's1',
+    sessionDate: '2026-09-20',
+    startTime: '19:00',
+    endTime: '21:00',
+    makeupFor: null,
+  } as unknown as Session;
+  /** 已經在補 8/28 那堂 */
+  const linked = {
+    ...session,
+    makeupFor: { id: 'c0', sessionDate: '2026-08-28', status: 'cancelled' },
+  } as unknown as Session;
+
+  const kid = (studentId: string, name: string, over: Partial<MakeupAttendee> = {}) => ({
+    studentId,
+    name,
+    checked: true,
+    attended: false,
+    onLeave: false,
+    notes: [],
+    sessionsLeft: null,
+    meal: null,
+    ...over,
+  });
 
   let listSpy: ReturnType<typeof vi.fn>;
   let setSpy: ReturnType<typeof vi.fn>;
@@ -22,19 +51,25 @@ describe('SessionMakeupDialogComponent', () => {
   let close: ReturnType<typeof vi.fn>;
   let add: ReturnType<typeof vi.fn>;
 
-  function create(data: { session: Session } = { session }) {
+  let currentSpy: ReturnType<typeof vi.fn>;
+  let updateSpy: ReturnType<typeof vi.fn>;
+
+  function create(
+    data: { session: Session } = { session },
+    current: MakeupAttendee[] = [],
+    now = '2026-09-15T12:00:00+08:00',
+  ) {
     TestBed.resetTestingModule();
     listSpy = vi.fn().mockReturnValue(of({ data: candidates }));
     setSpy = vi.fn().mockReturnValue(of({ notified: true }));
     clearSpy = vi.fn().mockReturnValue(of({}));
     rosterSpy = vi.fn().mockReturnValue(
       of({
-        data: [
-          { studentId: 'hua', name: '小華', checked: true },
-          { studentId: 'ming', name: '小明', checked: false },
-        ],
+        data: [kid('hua', '小華'), kid('ming', '小明', { checked: false, meal: 'cancel' })],
       }),
     );
+    currentSpy = vi.fn().mockReturnValue(of({ data: current }));
+    updateSpy = vi.fn().mockReturnValue(of({ data: { added: 0, removed: 1, notified: true } }));
     close = vi.fn();
     add = vi.fn();
     TestBed.configureTestingModule({
@@ -50,7 +85,13 @@ describe('SessionMakeupDialogComponent', () => {
             listMakeupAttendees: rosterSpy,
             setMakeup: setSpy,
             clearMakeup: clearSpy,
+            listAttendees: currentSpy,
+            updateAttendees: updateSpy,
           },
+        },
+        {
+          provide: SystemClockService,
+          useValue: { todayTaipei: () => now.slice(0, 10), nowEpochMs: () => Date.parse(now) },
         },
       ],
     });
@@ -89,19 +130,148 @@ describe('SessionMakeupDialogComponent', () => {
     expect(add).toHaveBeenCalledTimes(1);
   });
 
-  // #3471：沒排到的會收到「不用來」，送出前要看得到幾位
-  it('選了停課寫會排幾位、幾位不用來；還沒選不寫、不能送', () => {
-    const f = create();
-    const el = f.nativeElement as HTMLElement;
-    const button = el.querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!;
-    expect(el.querySelector('[data-testid="makeup-roster"]')).toBeNull();
-    expect(button.disabled).toBe(true);
-    (f.componentInstance as unknown as { select: (v: string) => void }).select('c1');
-    f.detectChanges();
-    expect(el.querySelector('[data-testid="makeup-roster"]')?.textContent?.trim()).toBe(
-      '這堂補課會排 1 位，另外 1 位不用來。',
+  const lines = (f: { nativeElement: unknown }) =>
+    [...(f.nativeElement as HTMLElement).querySelectorAll('[data-testid="roster-effects"] li')].map(
+      (li) => li.textContent!.trim(),
     );
-    expect(button.disabled).toBe(false);
+  const box = (f: { nativeElement: unknown }, name: string) =>
+    [...(f.nativeElement as HTMLElement).querySelectorAll('[data-testid="roster-person"]')]
+      .find((row) => row.textContent!.includes(name))!
+      .querySelector('input')!;
+  const button = (f: { nativeElement: unknown }) =>
+    (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="op-submit"]')!;
+  const act = (f: { componentInstance: unknown }) =>
+    f.componentInstance as unknown as { select: (v: string) => void; submit: () => void };
+
+  it('第一次指定：選了停課才列學生；改勾後送改過的，寫誰會收到什麼、誰的餐會取消', () => {
+    const f = create();
+    expect(f.nativeElement.querySelector('[data-testid="makeup-roster"]')).toBeNull();
+    expect(button(f).disabled).toBe(true);
+    act(f).select('c1');
+    f.detectChanges();
+    expect(lines(f)).toEqual([
+      '勾的 1 位，家長會收到補課通知。',
+      '小明的家長會收到「不用來」的通知。',
+      '小明 9/20 的餐會取消。',
+    ]);
+    box(f, '小明').click();
+    box(f, '小華').click();
+    f.detectChanges();
+    expect(lines(f)).toEqual([
+      '勾的 1 位，家長會收到補課通知。',
+      '小華的家長會收到「不用來」的通知。',
+    ]);
+    act(f).submit();
+    expect(setSpy).toHaveBeenCalledWith('s1', 'c1', ['ming']);
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it('一位都沒勾：說明、不能送', () => {
+    const f = create();
+    act(f).select('c1');
+    f.detectChanges();
+    box(f, '小華').click();
+    f.detectChanges();
+    expect(lines(f)).toContain('至少要勾一位。沒有人要來的話，請把這堂停課。');
+    expect(button(f).disabled).toBe(true);
+  });
+
+  describe('改名單', () => {
+    const now = [
+      kid('an', '小安', { attended: true }),
+      kid('hua', '小華', { meal: 'billed' }),
+      kid('ming', '小明', {
+        checked: false,
+        notes: ['refunded', 'no_sessions_left'],
+        sessionsLeft: -1,
+      }),
+    ] as MakeupAttendee[];
+
+    it('開起來是現在的名單，不重算預設；沒改不能存', () => {
+      const f = create({ session: linked }, now);
+      expect(currentSpy).toHaveBeenCalledWith('s1');
+      expect(rosterSpy).not.toHaveBeenCalled();
+      expect([box(f, '小安').checked, box(f, '小華').checked, box(f, '小明').checked]).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      expect(lines(f)).toEqual(['名單還沒有改。']);
+      expect(button(f).disabled).toBe(true);
+    });
+
+    it('已出席的不能取消；堂數負的只寫用完、不印數字', () => {
+      const f = create({ session: linked }, now);
+      expect(box(f, '小安').disabled).toBe(true);
+      const ming = box(f, '小明').closest('label')!.textContent!;
+      expect(ming).toContain('已經退過錢・堂數用完');
+      expect(ming).not.toMatch(/\d/);
+    });
+
+    it('只寫有變的人；存檔走改名單，不重新指定', () => {
+      const f = create({ session: linked }, now);
+      box(f, '小華').click();
+      box(f, '小明').click();
+      f.detectChanges();
+      expect(lines(f)).toEqual([
+        '小明的家長會收到補課通知。',
+        '小明那天要吃飯的話，餐要另外訂。',
+        '小華的家長會收到「不用來」的通知。',
+        '小華 9/20 的餐已經開進帳單，不會取消；要退請到帳單按「退費」。',
+        '小明已經退過錢，來補課不會自動收回。',
+      ]);
+      button(f).click();
+      expect(updateSpy).toHaveBeenCalledWith('s1', ['an', 'ming']);
+      expect(setSpy).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledWith('refresh');
+    });
+
+    it('名單存了、通知沒發出去：要說', () => {
+      const f = create({ session: linked }, now);
+      updateSpy.mockReturnValue(of({ data: { added: 0, removed: 1, notified: false } }));
+      box(f, '小華').click();
+      f.detectChanges();
+      button(f).click();
+      expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ summary: '通知沒有發出去' }));
+    });
+
+    it('換補另一堂：重新勾，走指定補課', () => {
+      const f = create({ session: linked }, now);
+      act(f).select('c1');
+      f.detectChanges();
+      expect(rosterSpy).toHaveBeenCalledWith('c1', { sessionId: 's1' });
+      act(f).submit();
+      expect(setSpy).toHaveBeenCalledWith('s1', 'c1', ['hua']);
+      expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it('解除過連結、名單還在：照樣能改', () => {
+      const f = create({ session }, now);
+      box(f, '小明').click();
+      f.detectChanges();
+      button(f).click();
+      expect(updateSpy).toHaveBeenCalledWith('s1', ['an', 'hua', 'ming']);
+    });
+
+    it('已經上完：仍可加人，不寫「不用來」與訂餐；不能解除', () => {
+      const f = create({ session: linked }, now, '2026-09-21T12:00:00+08:00');
+      box(f, '小明').click();
+      box(f, '小華').click();
+      f.detectChanges();
+      expect(lines(f)).toContain('小明的家長會收到補課通知。');
+      expect(lines(f).join()).not.toMatch(/不用來|另外訂/);
+      expect(f.nativeElement.textContent).not.toContain('解除連結');
+    });
+
+    it('讀不到現在的名單：說明、不能存', () => {
+      const f = create({ session: linked }, now);
+      currentSpy.mockReturnValue(throwError(() => new Error('x')));
+      const g = TestBed.createComponent(SessionMakeupDialogComponent);
+      g.detectChanges();
+      expect(g.nativeElement.textContent).toContain('讀不到現在的補課名單');
+      expect(button(g).disabled).toBe(true);
+      f.destroy();
+    });
   });
 
   it('沒有學生可以排：說明原因、不能送', () => {
@@ -142,7 +312,7 @@ describe('SessionMakeupDialogComponent', () => {
   });
 
   it('解除連結不帶名單', () => {
-    const f = create({ session: { id: 's1', makeupFor: { id: 'c1' } } as unknown as Session });
+    const f = create({ session: linked });
     (f.componentInstance as unknown as { clearLink: () => void }).clearLink();
     expect(clearSpy).toHaveBeenCalledWith('s1');
     expect(setSpy).not.toHaveBeenCalled();
@@ -193,34 +363,14 @@ describe('SessionMakeupDialogComponent', () => {
     expect(listSpy).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * 空清單有兩個成因（沒有停課、停課都被補走了），使用者分不出來 ——
-   * 所以空狀態要講「為什麼空」。
-   */
-  it('沒有候選時說明「已經被補過的不會出現」', () => {
-    listSpy = vi.fn().mockReturnValue(of({ data: [] }));
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      imports: [SessionMakeupDialogComponent],
-      providers: [
-        { provide: DynamicDialogConfig, useValue: { data: { session } } },
-        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
-        { provide: MessageService, useValue: { add: vi.fn() } },
-        {
-          provide: SessionsService,
-          useValue: { listMakeupCandidates: listSpy, setMakeup: vi.fn() },
-        },
-      ],
-    });
-    const f = TestBed.createComponent(SessionMakeupDialogComponent);
-    f.detectChanges();
-
-    expect(f.nativeElement.textContent).toContain('已經被別的課堂補過的不會出現在這裡');
-  });
-
-  /** 這個系統做不出額外的單堂課，對話框要明說（#592） */
-  it('明說系統無法新增單堂課', () => {
+  /** 空清單有好幾個成因，使用者分不出來，所以都講 */
+  it('沒有可以選的停課：說明原因', () => {
     const f = create();
-    expect(f.nativeElement.textContent).toContain('系統無法新增單堂課');
+    listSpy.mockReturnValue(of({ data: [] }));
+    const g = TestBed.createComponent(SessionMakeupDialogComponent);
+    g.detectChanges();
+    expect(g.nativeElement.textContent).toContain('停課已經有別堂在補的不會出現');
+    expect(g.nativeElement.textContent).toContain('平常排定的課也不能當補課');
+    f.destroy();
   });
 });

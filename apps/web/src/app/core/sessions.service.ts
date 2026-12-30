@@ -117,9 +117,21 @@ export interface SessionMakeupLink {
 export interface MakeupAttendee {
   studentId: string;
   name: string;
-  /** 預設排不排 */
+  /** 預設排不排；改名單時＝現在在不在名單上 */
   checked: boolean;
+  /** 那堂已經出席，不能取消 */
+  attended: boolean;
+  /** 那堂請假了 */
+  onLeave: boolean;
+  notes: MakeupNote[];
+  /** 堂數制還剩幾堂，可能是 0 或負數；不是堂數制＝null */
+  sessionsLeft: number | null;
+  /** 不勾他時那天的餐：會取消／今天的照收／已開進帳單；沒有餐、那天還有別的課＝null */
+  meal: 'cancel' | 'today' | 'billed' | null;
 }
+
+export type MakeupNote =
+  'refunded' | 'not_enrolled_then' | 'no_sessions_left' | 'class_end_unbilled';
 
 /** 拿已經加開的那堂來補，或新加一堂的時間 */
 export type MakeupAttendeesQuery =
@@ -496,6 +508,22 @@ export class SessionsService {
     return this.http.get<{ data: MakeupAttendee[] }>(
       `${this.endpoint}/${cancelledId}/makeup-attendees`,
       { params },
+    );
+  }
+
+  /** 這堂現在的補課名單，勾著的是在名單上的；沒有名單的課回空的（#3471） */
+  listAttendees(sessionId: string): Observable<{ data: MakeupAttendee[] }> {
+    return this.http.get<{ data: MakeupAttendee[] }>(`${this.endpoint}/${sessionId}/attendees`);
+  }
+
+  /** 改補課名單，傳整份。`notified: false`＝名單存了，通知沒發出去 */
+  updateAttendees(
+    sessionId: string,
+    attendeeIds: string[],
+  ): Observable<{ data: { added: number; removed: number; notified: boolean } }> {
+    return this.http.put<{ data: { added: number; removed: number; notified: boolean } }>(
+      `${this.endpoint}/${sessionId}/attendees`,
+      { attendeeIds },
     );
   }
 

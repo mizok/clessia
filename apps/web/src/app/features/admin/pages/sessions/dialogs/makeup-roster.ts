@@ -7,6 +7,7 @@ import {
   type MakeupAttendeesQuery,
   SessionsService,
 } from '@core/sessions.service';
+import { shortDate } from '@shared/utils/schedule-effective.util';
 
 interface Target {
   /** 停課的那堂 */
@@ -15,22 +16,40 @@ interface Target {
 }
 
 export interface MakeupRoster {
-  /** 換一堂停課、換時間就重讀；`null`＝還沒選好 */
+  /** 換一堂停課、換時間就重讀；`null`＝還沒選好。同一堂停課重讀時，行政改過的勾留著 */
   readonly load: (target: Target | null) => void;
-  /** 要送出的學生；還沒讀到、讀不到都是空的 */
+  /** 名單已經讀到了（改現在的名單），直接用 */
+  readonly show: (people: readonly MakeupAttendee[]) => void;
+  /** 可以勾的學生；還沒選好、讀不到是空的 */
+  readonly people: Signal<readonly MakeupAttendee[]>;
+  /** 要送出的學生；讀取中、讀不到都是空的 */
   readonly attendeeIds: Signal<string[]>;
-  /** 視窗上那一行；還沒選好、讀取中是 `null` */
-  readonly summary: Signal<string | null>;
+  readonly isOn: (person: MakeupAttendee) => boolean;
+  readonly toggle: (person: MakeupAttendee) => void;
+  /** 讀不到、沒有人可以排時的那一行 */
+  readonly problem: Signal<string | null>;
+  readonly loading: Signal<boolean>;
 }
 
 /**
- * 加開補課、指定補課共用：這堂補課預設排誰（#3471）。
- * 在元件的欄位初始化時呼叫。誰預設排由後端判，這裡不再篩。
+ * 加開補課、指定補課、改名單共用：這堂補課誰要來（#3471）。
+ * 在元件的欄位初始化時呼叫。誰預設排由後端判，這裡只記行政改過的。
  */
 export function makeupRoster(): MakeupRoster {
   const sessions = inject(SessionsService);
   const target$ = new Subject<Target | null>();
-  const people = signal<readonly MakeupAttendee[] | 'failed' | null>(null);
+  const answer = signal<readonly MakeupAttendee[] | 'failed' | null>(null);
+  const loading = signal(false);
+  /** 哪一份名單；換了就忘掉改過的勾 */
+  let source: string | null = null;
+  const changed = signal<ReadonlyMap<string, boolean>>(new Map());
+  const switchTo = (next: string | null) => {
+    if (next === source) return;
+    source = next;
+    changed.set(new Map());
+    answer.set(null);
+  };
+
   target$
     .pipe(
       switchMap((t) =>
@@ -38,28 +57,108 @@ export function makeupRoster(): MakeupRoster {
           ? sessions.listMakeupAttendees(t.cancelledId, t.query).pipe(
               map((res) => res.data),
               catchError(() => of('failed' as const)),
-              startWith(null),
+              startWith('loading' as const),
             )
           : of(null),
       ),
       takeUntilDestroyed(),
     )
-    .subscribe((v) => people.set(v));
+    .subscribe((v) => {
+      loading.set(v === 'loading');
+      if (v !== 'loading') answer.set(v);
+    });
 
-  const attendeeIds = computed(() => {
-    const list = people();
-    return Array.isArray(list) ? list.filter((p) => p.checked).map((p) => p.studentId) : [];
+  const people = computed(() => {
+    const v = answer();
+    return v === null || v === 'failed' ? [] : v;
   });
-  const summary = computed(() => {
-    const list = people();
-    if (list === null) return null;
-    if (list === 'failed') return '讀不到要排哪些學生，請關閉後重試。';
-    const listed = attendeeIds().length;
-    if (listed === 0) return '這堂補課沒有學生可以排。';
-    const rest = list.length - listed;
-    return rest > 0
-      ? `這堂補課會排 ${listed} 位，另外 ${rest} 位不用來。`
-      : `這堂補課會排 ${listed} 位。`;
-  });
-  return { load: (t) => target$.next(t), attendeeIds, summary };
+  const isOn = (p: MakeupAttendee) => p.attended || (changed().get(p.studentId) ?? p.checked);
+
+  return {
+    load: (t) => {
+      // 時間還沒填好（null）不算換一堂，改過的勾留著
+      if (t) switchTo(t.cancelledId);
+      target$.next(t);
+    },
+    show: (list) => {
+      switchTo('current');
+      target$.next(null);
+      answer.set(list);
+    },
+    people,
+    attendeeIds: computed(() => (loading() ? [] : people().filter(isOn)).map((p) => p.studentId)),
+    isOn,
+    toggle: (p) => changed.update((m) => new Map(m).set(p.studentId, !isOn(p))),
+    problem: computed(() => {
+      const v = answer();
+      if (v === 'failed') return '讀不到可以排哪些學生，請關閉後重試。';
+      return v?.length === 0 ? '這堂補課沒有學生可以排。' : null;
+    }),
+    loading,
+  };
+}
+
+export interface RosterChange {
+  readonly people: readonly MakeupAttendee[];
+  readonly isOn: (person: MakeupAttendee) => boolean;
+  /** `add`＝新加一堂；`assign`＝已經加開的課改成補課；`edit`＝改現在的名單 */
+  readonly kind: 'add' | 'assign' | 'edit';
+  /** 現在的名單；`null`＝還沒有名單，全班都收過加開通知 */
+  readonly before: ReadonlySet<string> | null;
+  readonly date: string;
+  readonly today: string;
+  /** 已經上完 */
+  readonly ended: boolean;
+}
+
+const who = (people: readonly MakeupAttendee[]) => {
+  const names = people.map((p) => p.name);
+  return names.length > 3
+    ? `${names.slice(0, 2).join('、')}等 ${names.length} 位`
+    : names.join('、');
+};
+
+/** 存檔前告訴行政：誰的家長會收到什麼、餐怎麼辦（#3471，反方席 12-27 第 5、6 點） */
+export function rosterEffects(c: RosterChange): string[] {
+  const on = c.people.filter(c.isOn);
+  const off = c.people.filter((p) => !c.isOn(p));
+  const wasOn = (p: MakeupAttendee) => c.before === null || c.before.has(p.studentId);
+  const lines: string[] = [];
+  const say = (people: readonly MakeupAttendee[], text: string) => {
+    if (people.length > 0) lines.push(`${who(people)}${text}`);
+  };
+
+  if (c.kind === 'edit') {
+    const added = on.filter((p) => !wasOn(p));
+    say(added, '的家長會收到補課通知。');
+    if (c.date >= c.today && !c.ended) say(added, '那天要吃飯的話，餐要另外訂。');
+  } else if (on.length > 0) {
+    lines.push(`勾的 ${on.length} 位，家長會收到補課通知。`);
+  }
+  // 新加的一堂，沒勾的人沒聽過這堂，不用告訴他
+  if (c.kind !== 'add') {
+    const removed = off.filter(wasOn);
+    const day = shortDate(c.date);
+    if (!c.ended) say(removed, '的家長會收到「不用來」的通知。');
+    say(
+      removed.filter((p) => p.meal === 'cancel'),
+      ` ${day} 的餐會取消。`,
+    );
+    say(
+      removed.filter((p) => p.meal === 'today'),
+      '今天的餐照收。',
+    );
+    // 帳單的退餐費只能退明天以後的
+    say(
+      removed.filter((p) => p.meal === 'billed'),
+      c.date > c.today
+        ? ` ${day} 的餐已經開進帳單，不會取消；要退請到帳單按「退費」。`
+        : '今天的餐已經開進帳單，照收。',
+    );
+  }
+  say(
+    on.filter((p) => p.notes.includes('refunded')),
+    '已經退過錢，來補課不會自動收回。',
+  );
+  return lines;
 }

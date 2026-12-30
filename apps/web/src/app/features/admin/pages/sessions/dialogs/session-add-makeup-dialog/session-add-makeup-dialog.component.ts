@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -12,7 +12,8 @@ import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
-import { makeupRoster } from '../makeup-roster';
+import { MakeupRosterListComponent } from '../makeup-roster-list.component';
+import { makeupRoster, rosterEffects } from '../makeup-roster';
 
 /** 關窗時回給課表的結果 */
 export interface AddMakeupResult {
@@ -25,7 +26,7 @@ const md = (iso: string) => format(parse(iso, 'yyyy-MM-dd', new Date()), 'M/d');
  * 停課那堂「加開一堂補課」（#1314 S7，A6 schedule 單堂 ⋯；設計經計畫席 11-13 gate）。
  *
  * 一支 `POST /sessions` 把課、連結、名單一次寫完（#3471）：失敗＝什麼都沒建，錯誤留在對話框。
- * 名單送後端預設排的那些人，視窗只寫幾位。
+ * 誰預設要來由後端判，行政可以改勾。
  */
 @Component({
   selector: 'app-session-add-makeup-dialog',
@@ -35,6 +36,7 @@ const md = (iso: string) => format(parse(iso, 'yyyy-MM-dd', new Date()), 'M/d');
     DatePickerModule,
     TextareaModule,
     InlineNoticeComponent,
+    MakeupRosterListComponent,
   ],
   templateUrl: './session-add-makeup-dialog.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -62,6 +64,18 @@ export class SessionAddMakeupDialogComponent {
     reason: [`補 ${md(this.cancelled.sessionDate)} 停課`],
   });
   protected readonly roster = makeupRoster();
+  /** 最早只能排今天，今天已經下課的時段很少見，不另外判 */
+  protected readonly effects = computed(() =>
+    rosterEffects({
+      people: this.roster.people(),
+      isOn: this.roster.isOn,
+      kind: 'add',
+      before: null,
+      date: '',
+      today: '',
+      ended: false,
+    }),
+  );
   /** 時間填好了、名單還沒讀到或沒有人可以排。結束早於開始時不關，按了會說原因 */
   protected noRoster(): boolean {
     return this.slot() !== null && this.roster.attendeeIds().length === 0;

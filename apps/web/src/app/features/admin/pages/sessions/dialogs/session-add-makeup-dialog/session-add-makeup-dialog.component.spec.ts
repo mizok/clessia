@@ -24,6 +24,17 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
     status: 'cancelled',
   } as unknown as Session;
 
+  const kid = (studentId: string, name: string, checked: boolean) => ({
+    studentId,
+    name,
+    checked,
+    attended: false,
+    onLeave: false,
+    notes: [],
+    sessionsLeft: null,
+    meal: null,
+  });
+
   function setup(over: { create?: unknown; roster?: unknown } = {}) {
     const sessions = {
       create: vi.fn(() => over.create ?? of({ data: { id: 'new-1' } })),
@@ -31,10 +42,7 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
         () =>
           over.roster ??
           of({
-            data: [
-              { studentId: 'hua', name: '小華', checked: true },
-              { studentId: 'ming', name: '小明', checked: false },
-            ],
+            data: [kid('hua', '小華', true), kid('ming', '小明', false)],
           }),
       ),
     };
@@ -122,44 +130,49 @@ describe('SessionAddMakeupDialogComponent（#1314 S7）', () => {
     expect(c.isSubmitting()).toBe(false);
   });
 
-  // #3471：行政還不能自己勾，至少要知道排了幾位、幾位會收到不用來
-  describe('排幾位', () => {
-    const line = (f: { nativeElement: unknown }) =>
-      (f.nativeElement as HTMLElement)
-        .querySelector('[data-testid="makeup-roster"]')
-        ?.textContent?.trim();
+  describe('勾誰要來（#3471）', () => {
+    const all = (f: { nativeElement: unknown }, sel: string) => [
+      ...(f.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(sel),
+    ];
     const button = (f: { nativeElement: unknown }) =>
-      (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-        '[data-testid="op-submit"]',
-      )!;
+      all(f, '[data-testid="op-submit"]')[0] as HTMLButtonElement;
 
-    it('照選好的日期時間讀；寫幾位會排、幾位不用來；改時間重讀', () => {
+    it('改勾之後改時間重讀，改過的留著；送改過的那份', async () => {
       const { fixture, c, sessions } = setup();
       expect(sessions.listMakeupAttendees).toHaveBeenLastCalledWith('cancelled-1', {
         date: '2026-10-09',
         startTime: '18:00',
         endTime: '19:30',
       });
-      expect(line(fixture)).toBe('這堂補課會排 1 位，另外 1 位不用來。');
+      const boxes = all(fixture, '[data-testid="roster-person"] input');
+      boxes[0]!.click();
+      boxes[1]!.click();
       c.form.patchValue({ end: new Date(2026, 0, 1, 20, 0) });
+      fixture.detectChanges();
       expect(sessions.listMakeupAttendees).toHaveBeenLastCalledWith(
         'cancelled-1',
         expect.objectContaining({ endTime: '20:00' }),
       );
+      await c.submit();
+      expect(sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({ attendeeIds: ['ming'] }),
+      );
     });
 
-    it('大家都排：不寫不用來', () => {
-      const all = of({ data: [{ studentId: 'hua', name: '小華', checked: true }] });
-      expect(line(setup({ roster: all }).fixture)).toBe('這堂補課會排 1 位。');
+    // 新加的一堂，沒勾的人沒聽過，不會收到「不用來」
+    it('只寫勾的會收到補課通知', () => {
+      expect(
+        all(setup().fixture, '[data-testid="roster-effects"] li').map((x) => x.textContent!.trim()),
+      ).toEqual(['勾的 1 位，家長會收到補課通知。']);
     });
 
     it.each([
-      ['讀不到', throwError(() => new Error('x')), '讀不到要排哪些學生，請關閉後重試。'],
+      ['讀不到', throwError(() => new Error('x')), '讀不到可以排哪些學生，請關閉後重試。'],
       ['沒有人可以排', of({ data: [] }), '這堂補課沒有學生可以排。'],
       ['還在讀', new Subject(), undefined],
     ])('%s：說明原因、不能送出', async (_label, roster, text) => {
       const { fixture, c, sessions } = setup({ roster });
-      expect(line(fixture)).toBe(text);
+      expect(all(fixture, '[data-testid="roster-problem"]')[0]?.textContent?.trim()).toBe(text);
       expect(button(fixture).disabled).toBe(true);
       await c.submit();
       expect(sessions.create).not.toHaveBeenCalled();

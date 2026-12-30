@@ -11,24 +11,29 @@ import { SelectModule } from 'primeng/select';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
 import { format, parseISO } from 'date-fns';
-import { type Observable } from 'rxjs';
+import { type Observable, map } from 'rxjs';
 
-import { type MakeupCandidate, type Session, SessionsService } from '@core/sessions.service';
+import {
+  type MakeupAttendee,
+  type MakeupCandidate,
+  type Session,
+  SessionsService,
+} from '@core/sessions.service';
 
-/**
- * 「這堂課補的是哪一堂停課」——**指定，不是新增**。
- *
- * 這個系統做不出額外的單堂課（沒有 `POST /sessions`，唯一建立路徑是照班級
- * `schedules` 產生），所以整個對話框的用詞都必須是「指定既有課堂」。
- * 寫「安排」「新增」的代價不是用詞不精確，是**使用者會去找那個不存在的流程，
- * 然後以為是自己不會用**（issue #592 裁定）。
- */
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
-import { makeupRoster } from '../makeup-roster';
+import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
+import { hasSessionEnded } from '@shared/utils/session-time.util';
+import { MakeupRosterListComponent } from '../makeup-roster-list.component';
+import { makeupRoster, rosterEffects } from '../makeup-roster';
+
+/**
+ * 這堂補課補的是哪一堂停課、誰要來（#592、#3471）。只有單獨加開的課能指定。
+ * 沒換補哪一堂就是改名單，只通知有變的人；換了才重新指定。
+ */
 @Component({
   selector: 'app-session-makeup-dialog',
-  imports: [DialogFrameComponent, FormsModule, SelectModule],
+  imports: [DialogFrameComponent, FormsModule, SelectModule, MakeupRosterListComponent],
   // 沒有自己的 SCSS —— 版面全部用全域的 `session-op-form`（`styles.css:1424`），
   // 跟其他課堂操作對話框一致。空的 SCSS 檔留著只會變成孤兒。
   templateUrl: './session-makeup-dialog.component.html',
@@ -39,6 +44,7 @@ export class SessionMakeupDialogComponent implements OnInit {
   private readonly ref = inject(DynamicDialogRef);
   private readonly sessionsService = inject(SessionsService);
   private readonly messageService = inject(MessageService);
+  private readonly clock = inject(SystemClockService);
 
   protected readonly session = signal<Session | null>(null);
   protected readonly candidates = signal<MakeupCandidate[]>([]);
@@ -51,22 +57,91 @@ export class SessionMakeupDialogComponent implements OnInit {
   /** 已經指定過的話，對話框變成「改指定或解除」 */
   protected readonly existingLink = computed(() => this.session()?.makeupFor ?? null);
 
-  protected readonly options = computed(() =>
-    this.candidates().map((c) => ({ label: this.describe(c), value: c.id })),
+  protected readonly options = computed(() => {
+    const link = this.existingLink();
+    // 已經在補的那堂不在可補清單裡，自己補上
+    const current = link
+      ? [{ label: `${format(parseISO(link.sessionDate), 'MM/dd')}（現在補這堂）`, value: link.id }]
+      : [];
+    return [
+      ...current,
+      ...this.candidates().map((c) => ({ label: this.describe(c), value: c.id })),
+    ];
+  });
+
+  /** 現在的名單；`null`＝這堂還沒有名單，`undefined`＝還沒讀到 */
+  private readonly current = signal<readonly MakeupAttendee[] | null | undefined>(undefined);
+  protected readonly currentFailed = signal(false);
+  protected readonly ready = computed(() => this.current() !== undefined);
+  private readonly before = computed(() => {
+    const list = this.current();
+    return list ? new Set(list.filter((p) => p.checked).map((p) => p.studentId)) : null;
+  });
+  /** 沒換補哪一堂：只改名單 */
+  protected readonly editing = computed(
+    () => !!this.current() && this.selectedId() === (this.existingLink()?.id ?? null),
+  );
+  protected readonly ended = signal(false);
+
+  protected readonly effects = computed(() => {
+    const lines = rosterEffects({
+      people: this.roster.people(),
+      isOn: this.roster.isOn,
+      kind: this.editing() ? 'edit' : 'assign',
+      before: this.before(),
+      date: this.session()?.sessionDate ?? '',
+      today: this.clock.todayTaipei(),
+      ended: this.ended(),
+    });
+    return this.editing() && !this.changed() ? [...lines, '名單還沒有改。'] : lines;
+  });
+  private readonly changed = computed(() => {
+    const before = this.before();
+    return !this.roster
+      .people()
+      .every((p) => this.roster.isOn(p) === (before?.has(p.studentId) ?? false));
+  });
+  protected readonly canSubmit = computed(
+    () =>
+      !this.submitting() &&
+      this.roster.attendeeIds().length > 0 &&
+      (this.editing() ? this.changed() : !!this.selectedId()),
   );
 
   ngOnInit(): void {
     const s = this.config.data?.session as Session | undefined;
     if (!s) return;
     this.session.set(s);
-    this.select(s.makeupFor?.id ?? null);
+    this.ended.set(
+      hasSessionEnded(
+        { date: s.sessionDate, startTime: s.startTime, endTime: s.endTime },
+        taipeiWallClock(this.clock.nowEpochMs()),
+      ),
+    );
+    this.loadCurrent(s.makeupFor?.id ?? null);
     this.loadCandidates(s.id);
+  }
+
+  /** 先知道現在的名單，才分得出是改名單還是第一次指定 */
+  private loadCurrent(selected: string | null): void {
+    const s = this.session();
+    if (!s) return;
+    this.sessionsService.listAttendees(s.id).subscribe({
+      next: ({ data }) => {
+        this.currentFailed.set(false);
+        this.current.set(data.length > 0 ? data : null);
+        this.select(selected);
+      },
+      error: () => this.currentFailed.set(true),
+    });
   }
 
   protected select(cancelledId: string | null): void {
     this.selectedId.set(cancelledId);
     const sessionId = this.session()?.id;
-    this.roster.load(cancelledId && sessionId ? { cancelledId, query: { sessionId } } : null);
+    const current = this.current();
+    if (current && this.editing()) this.roster.show(current);
+    else this.roster.load(cancelledId && sessionId ? { cancelledId, query: { sessionId } } : null);
   }
 
   /**
@@ -104,10 +179,20 @@ export class SessionMakeupDialogComponent implements OnInit {
 
   protected submit(): void {
     const s = this.session();
-    const target = this.selectedId();
+    if (!s || !this.canSubmit()) return;
     const attendeeIds = this.roster.attendeeIds();
-    if (!s || !target || attendeeIds.length === 0 || this.submitting()) return;
-    this.save(s.id, this.sessionsService.setMakeup(s.id, target, attendeeIds), '已指定補課');
+    if (this.editing()) {
+      const saved = this.sessionsService
+        .updateAttendees(s.id, attendeeIds)
+        .pipe(map(({ data }) => data));
+      this.save(s.id, saved, '補課名單已儲存');
+      return;
+    }
+    this.save(
+      s.id,
+      this.sessionsService.setMakeup(s.id, this.selectedId()!, attendeeIds),
+      '已指定補課',
+    );
   }
 
   /** 解除連結 —— 後端把 `null` 當成清除，且**不寫流水**（舊的那筆就是歷史） */
@@ -126,7 +211,7 @@ export class SessionMakeupDialogComponent implements OnInit {
           this.messageService.add({
             severity: 'warn',
             summary: '通知沒有發出去',
-            detail: '補課已經排好了，沒排到的學生要請你另外告訴他們不用來。',
+            detail: '名單已經存好了，請自己告訴有變動的學生。',
             life: 6000,
           });
         }
@@ -152,7 +237,7 @@ export class SessionMakeupDialogComponent implements OnInit {
             detail: '可能是其他人剛剛指定的。清單已更新，請重新選擇。',
             life: 6000,
           });
-          this.select(null);
+          this.loadCurrent(null);
           this.loadCandidates(sessionId);
           return;
         }
@@ -163,7 +248,7 @@ export class SessionMakeupDialogComponent implements OnInit {
           detail: operationErrorMessage(error, '設定補課'),
         });
         // 名單可能在這段時間變了（有人退班、退費），重讀才不會一直送同一份
-        this.select(this.selectedId());
+        this.loadCurrent(this.selectedId());
       },
     });
   }
