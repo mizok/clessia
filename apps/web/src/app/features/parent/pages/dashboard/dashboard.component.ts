@@ -396,17 +396,12 @@ export class DashboardComponent implements OnInit, TabLifecycle {
     if (this.phase(s) === 'live') tags.push({ tone: 'live', label: '上課中' });
     const att = s.attendance?.status;
     if (att === 'on_leave') tags.push({ tone: 'quiet', label: '已請假' });
-    // 逐堂點名的結果只在逐堂點名分校的堂上出（日到班的 present 是打卡推的，不重講）
-    else if (att && !this.isDaily(s))
+    // 逐堂點名的結果只在逐堂點名的堂上出（刷卡的 present 是打卡推的，不重講）
+    else if (att && !s.dailyCheckin)
       tags.push(
         att === 'present' ? { tone: 'quiet', label: '有到' } : { tone: 'warn', label: '沒到' },
       );
     return tags;
-  }
-
-  private isDaily(s: ParentSession): boolean {
-    const ids = this.data()?.arrival?.dailyCampusIds;
-    return !ids || (s.campusId !== null && ids.has(s.campusId));
   }
 
   /** 詳情對話框的「狀態」：同列上的標籤 */
@@ -534,7 +529,6 @@ export class DashboardComponent implements OnInit, TabLifecycle {
           map((r): TodayArrival => ({
             time: r.data.find((c) => c.date === today)?.time,
             recordedByRole: r.data.find((c) => c.date === today)?.recordedByRole,
-            dailyCampusIds: new Set(r.dailyCheckinCampusIds),
           })),
         ),
       ),

@@ -46,6 +46,17 @@ export function todayMealQuestion(meals: readonly RemovalMeal[]): string | null 
   return today ? `今天的餐（${money(today.unitPrice)}）要不要取消？` : null;
 }
 
+const WITHDRAW_WHY: Readonly<Record<string, string>> = {
+  attended: '已經上過課',
+  paid: '這筆報名收過錢',
+};
+
+/** 上過課或收過錢的不能移除，要改辦退班（#3488）；別的原因回 null */
+export function withdrawInstead(code: string): string | null {
+  const why = WITHDRAW_WHY[code];
+  return why ? `${why}，要改辦退班：上過的課照收，之後的可以少收。` : null;
+}
+
 /** 移除確認框的內容：會動到的每張帳單都寫出金額，最後一班且有卡再多提醒一行（擁有者 R18，#3280） */
 export function removalMessage(studentName: string, removal: EnrollmentRemoval): string {
   const invoices = removal.invoices.map(({ invoiceNo, action, amount }) => {

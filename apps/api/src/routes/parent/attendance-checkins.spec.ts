@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
+import { cardPeriodsOf } from '../../test-utils/card-periods';
 
 import { createChildDb } from '../../lib/child-db';
 import { createMultiOrgDb } from '../../test-utils/multi-org-db';
@@ -22,8 +23,8 @@ function seed(
   return createMultiOrgDb({
     organizations: [{ id: ORG, attendance_responsible: responsible }],
     campuses: [
-      { id: 'c-daily', org_id: ORG, name: '文山', attendance_mode: 'daily_checkin' },
-      { id: 'c-session', org_id: ORG, name: '景美', attendance_mode: 'per_session' },
+      { id: 'c-daily', org_id: ORG, name: '文山', card_periods: cardPeriodsOf('daily_checkin') },
+      { id: 'c-session', org_id: ORG, name: '景美', card_periods: cardPeriodsOf('per_session') },
     ],
     classes: [
       { id: 'cls-daily', org_id: ORG, campus_id: 'c-daily' },
@@ -327,10 +328,14 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
     expect(status).toBe(500);
   });
 
-  it('dailyCheckinCampusIds：孩子報過名（含已退班）的分校裡，生效模式是日到班的', async () => {
+  it('campuses：孩子報過名（含已退班）的分校，各帶現在的點名方式', async () => {
     const { body } = await get(`childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`);
 
-    expect(body.dailyCheckinCampusIds).toEqual(['c-daily']);
+    expect(
+      Object.fromEntries(
+        (body.campuses as Array<{ id: string; mode: string }>).map((k) => [k.id, k.mode]),
+      ),
+    ).toEqual({ 'c-daily': 'daily_checkin', 'c-session': 'per_session' });
   });
 
   it('區間：剛好 366 天放行；367 天、或 dateFrom 晚於 dateTo → 400', async () => {
@@ -346,7 +351,7 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
     ['daily_checkins', '到班紀錄'],
     ['enrollments', '報名（分校來源）'],
     ['classes', '班級（分校來源）'],
-    ['campuses', '分校點名方式（dailyCheckinCampusIds）'],
+    ['campuses', '分校點名方式'],
   ])('讀 %s 失敗（%s）→ 500 FETCH_CHECKINS_FAILED', async (table) => {
     const { status, body } = await get(
       `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,

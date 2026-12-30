@@ -162,9 +162,7 @@ export function todayStatus(args: {
   // A11：到班讀不到 —— 不說還沒到、不說沒有紀錄
   if (!arrival) return done(`${start} 有課。`, '沒有讀到到班紀錄，可能是連線問題。');
 
-  const daily = attending.some(
-    (s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId),
-  );
+  const daily = attending.some((s) => s.dailyCheckin);
   if (daily) {
     const arrived =
       arrival.time !== undefined
@@ -304,7 +302,7 @@ export function siblingToday(
   const nowHm = `${String(Math.floor(nowMin / 60)).padStart(2, '0')}:${String(nowMin % 60).padStart(2, '0')}`;
   if (arrival === undefined) return nowHm < start ? `${start} 有課` : null;
   if (arrival === null) return nowHm < start ? `${start} 有課` : '到班沒讀到';
-  const daily = sorted.some((s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId));
+  const daily = sorted.some((s) => s.dailyCheckin);
   if (daily) {
     if (sorted.every((s) => s.attendance?.status === 'absent'))
       return `${hm(sorted.at(-1)!.startTime)} 點名沒到`;

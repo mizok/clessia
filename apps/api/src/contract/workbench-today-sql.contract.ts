@@ -1,6 +1,7 @@
 // scope-contract: GET /api/workbench/today
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -304,7 +305,10 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
 
   /** 打一次，順便數這次打了幾支 PostgREST */
   const today = async (mode: 'per_session' | 'daily_checkin', scope: string[] | null, qs = '') => {
-    await q('update campuses set attendance_mode = $2 where org_id = $1', [ctx.orgId, mode]);
+    await q('update campuses set card_periods = $2 where org_id = $1', [
+      ctx.orgId,
+      cardPeriodsOf(mode),
+    ]);
     ctx.campusScope = scope;
     const spy = vi.spyOn(globalThis, 'fetch');
     try {
@@ -395,14 +399,16 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
     const base = (campusIds: string[] | null) =>
       loadWorkbenchTodayBase(pool!, { orgId: ctx.orgId, date: D, campusIds, singleCampus: null });
     try {
-      await q("update campuses set attendance_mode = 'per_session' where org_id = $1", [ctx.orgId]);
-      await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [
+      await q("update campuses set card_periods = '{}' where org_id = $1", [ctx.orgId]);
+      await q("update campuses set card_periods = '{(2000-01-01 00:00+08,)}' where org_id = $1", [
         fx.otherOrg,
       ]);
       // 本 org 全隨堂、別 org 是日到班 → 隨堂（別 org 混進來就會變日到班）
       expect(await base(null)).toMatchObject({ mode: 'per_session', dailyCampusIds: null });
       // B 校改日到班；只看 A 校（範圍＝[A]）→ 隨堂（B 校不在範圍）
-      await q("update campuses set attendance_mode = 'daily_checkin' where id = $1", [fx.campusB]);
+      await q("update campuses set card_periods = '{(2000-01-01 00:00+08,)}' where id = $1", [
+        fx.campusB,
+      ]);
       expect(await base([fx.campusA])).toMatchObject({ mode: 'per_session', dailyCampusIds: null });
       // 對照：範圍含 B 校 → 日到班，只算 B 校
       expect(await base([fx.campusA, fx.campusB])).toMatchObject({
@@ -410,7 +416,7 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
         dailyCampusIds: [fx.campusB],
       });
     } finally {
-      await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [
+      await q("update campuses set card_periods = '{(2000-01-01 00:00+08,)}' where org_id = $1", [
         ctx.orgId,
       ]);
     }

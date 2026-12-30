@@ -21,6 +21,7 @@ import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-d
 import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { withdrawalSessions } from '../lib/withdraw-enrollment';
 import { canWaive, planSettlement } from '../lib/withdraw-settlement';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 // 只為了讓「通知發不出去」能發生；平常走真的那支
@@ -160,11 +161,11 @@ run('#3471 補課名單：各呼叫端', () => {
       `c-3471-${Date.now()}`,
     ]);
     const org = ctx.orgId;
-    const campusOf = (name: string, mode: string) =>
-      one('insert into campuses (org_id, name, attendance_mode) values ($1, $2, $3)', [
+    const campusOf = (name: string, mode: 'per_session' | 'daily_checkin') =>
+      one('insert into campuses (org_id, name, card_periods) values ($1, $2, $3)', [
         org,
         name,
-        mode,
+        cardPeriodsOf(mode),
       ]);
     const campus = await campusOf('A 校', 'per_session');
     campusId = campus;

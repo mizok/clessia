@@ -169,7 +169,7 @@ run('停權清掉還沒開始的課的出席、同一天恢復照卡補回（#35
     ctx.orgId = await one("insert into organizations (name) values ('#3534 契約：停權清出席')", []);
     const org = ctx.orgId;
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, '本校', '{(2000-01-01 00:00+08,)}')",
       [org],
     );
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [org]);

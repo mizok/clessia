@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { withdrawSettling } from '../lib/overpaid-queue';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString } from '../lib/taipei-date';
@@ -296,6 +297,46 @@ run('家長端「已退班，結算中」（#3512）', () => {
     });
     expect(undone.status).toBe(200);
     expect(await seen(invoice)).toEqual(SETTLING);
+  });
+
+  it('帳單 id 對、學生不對 → 拿不到（SQL 綁學生）', async () => {
+    const { math, invoice } = await bill();
+    await withdraw(math, 1500);
+    const other = await one(
+      "insert into students (org_id, name, grade) values ($1, '小華', 'J2')",
+      [ctx.orgId],
+    );
+    const ask = (studentId: string) =>
+      withdrawSettling(pool!, { orgId: ctx.orgId, studentId, invoiceIds: [invoice] });
+    expect((await ask(ctx.child)).get(invoice)?.classNames).toEqual(['國二數學']);
+    expect((await ask(other)).size).toBe(0);
+  });
+
+  it('只有退款紀錄、沒有退費動作的也算退過了：之後又多繳 → 不說數學結算中', async () => {
+    const { math, english, invoice } = await bill();
+    await withdraw(math, 1500);
+    await q(
+      `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+       values ($1, $2, 'refund', 1500, $3, 'cash', $4)`,
+      [ctx.orgId, invoice, today, ctx.userId],
+    );
+    await adjust(invoice, english, -375, '停課');
+    expect(await seen(invoice)).toEqual({ ...PLAIN, overpaid: 375 });
+  });
+
+  it('減的明細連到別種退費動作 → 不是退班結算，照舊多繳', async () => {
+    const { math, invoice } = await bill();
+    const action = await one(
+      `insert into refund_actions (org_id, invoice_id, enrollment_id, reason, amount, created_by)
+       values ($1, $2, $3, 'item', 0, $4)`,
+      [ctx.orgId, invoice, math, ctx.userId],
+    );
+    await q(
+      `insert into invoice_items (invoice_id, type, amount, enrollment_id, note, refund_action_id)
+       values ($1, 'adjustment', -300, $2, '少收', $3)`,
+      [invoice, math, action],
+    );
+    expect(await seen(invoice)).toEqual({ ...PLAIN, overpaid: 300 });
   });
 
   it('退完後同一張的英文停課退 375 → 照舊多繳 375，不說數學結算中', async () => {

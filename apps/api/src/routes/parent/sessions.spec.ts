@@ -392,6 +392,7 @@ describe('GET /api/me/sessions', () => {
         courseName: '國中數學',
         campusId: 'campus-xy',
         campusName: '信義校',
+        dailyCheckin: false,
         usesContactBook: false,
         campusPhone: CAMPUS_PHONE[CLASS_A],
         campusBusinessHours: '週一至週五 14:00–21:00',
@@ -404,6 +405,28 @@ describe('GET /api/me/sessions', () => {
         changes: [],
         attendance: null,
       });
+    });
+
+    it('刷卡的課 dailyCheckin = true：看那堂的下課時刻，切換後的課不算（#3493）', async () => {
+      const at = (n: number, date: string) =>
+        session({ id: id(n), class_id: CLASS_A, session_date: date });
+      const seed = baseSeed({
+        sessions: [at(301, '2026-10-05'), at(302, '2026-10-06')],
+        campuses: [
+          {
+            id: 'campus-xy',
+            org_id: 'org-1',
+            card_periods: '{("2000-01-01 00:00:00+08","2026-10-05 19:30:00+08"]}',
+          },
+        ],
+      });
+      const { body } = await get(appWith(seed));
+      expect(
+        body.data.map((r: { date: string; dailyCheckin: boolean }) => [r.date, r.dailyCheckin]),
+      ).toEqual([
+        ['2026-10-05', true],
+        ['2026-10-06', false],
+      ]);
     });
 
     it('#1100 #26 班開了個人聯絡簿 → usesContactBook = true；select 真的有那一欄', async () => {

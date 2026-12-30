@@ -449,12 +449,14 @@ export class DirectEnrollDialogComponent {
     if (!billingMode || billingMode === 'session_pack') return null;
     if (!feeTemplateId || !effectiveFrom || !classId) return null;
     const agreed = this.agreed();
+    const studentId = this.pickedStudent()?.id;
     return {
       billingMode,
       feeTemplateId,
       effectiveFrom,
       effectiveTo: this.to() || null,
       classId,
+      ...(studentId ? { studentId } : {}),
       ...(agreed !== null ? { agreedAmount: agreed } : {}),
     };
   });

@@ -1,5 +1,5 @@
 import { SESSION_ENDED_SQL } from './card-days';
-import { clearKeepsInTx } from './cancelled-unmade';
+import { clearKeepsInTx, type KeepUndoAudit } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { CLASS_END_RUN_ID_SQL, SINGLY_ADDED_SQL } from './period-sessions';
 import { hasOtherClassSql } from './meal-other-class-sql';
@@ -345,6 +345,7 @@ export async function createMakeupSessionInTx(
     orgId,
     sessionIds: [cancelledSessionId],
     enrollmentIds: await enrollmentsOf(db, orgId, target.class_id, attendeeIds),
+    audit: keepUndoAudit(input, sessionId),
   });
   return { sessionId, classId: target.class_id, clearedKeeps };
 }
@@ -452,6 +453,7 @@ export async function designateMakeupInTx(
     orgId,
     sessionIds: [cancelledSessionId],
     enrollmentIds: await enrollmentsOf(db, orgId, session.class_id, attendeeIds),
+    audit: keepUndoAudit(input, sessionId),
   });
   const effects = await applyRosterChange(db, {
     orgId,
@@ -554,7 +556,7 @@ export interface ReplacedRoster extends RosterSideEffects {
 /** 改補課名單，傳整份；補課上完了仍可加人。不成立丟 `MakeupError`，呼叫端整筆 rollback */
 export async function replaceAttendeesInTx(
   db: Queryable,
-  input: Pick<DesignateMakeupInput, 'orgId' | 'sessionId' | 'attendeeIds' | 'userId'>,
+  input: Pick<DesignateMakeupInput, 'orgId' | 'sessionId' | 'attendeeIds' | 'userId' | 'actorName'>,
 ): Promise<ReplacedRoster> {
   const { orgId, sessionId } = input;
   const fail = (code: MakeupErrorCode) => new MakeupError(code, sessionId);
@@ -616,6 +618,7 @@ export async function replaceAttendeesInTx(
         orgId,
         sessionIds: [session.makeup_for_session_id],
         enrollmentIds: addedEnrollments,
+        audit: keepUndoAudit(input, sessionId),
       })
     : [];
   return {
@@ -644,4 +647,12 @@ async function enrollmentsOf(
     [orgId, classId, studentIds],
   );
   return (rows as Array<{ id: string }>).map((r) => r.id);
+}
+
+/** 排到補課拿掉的不退（#3624）：沒有人填原因，記系統句與哪一堂補課，跟改選同一筆稽核格式 */
+function keepUndoAudit(
+  actor: { readonly userId: string; readonly actorName: string | null },
+  makeupSessionId: string,
+): KeepUndoAudit {
+  return { userId: actor.userId, userName: actor.actorName, note: '排到補課', makeupSessionId };
 }

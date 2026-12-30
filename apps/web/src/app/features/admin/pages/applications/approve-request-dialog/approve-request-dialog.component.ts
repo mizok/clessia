@@ -531,7 +531,7 @@ export class ApproveRequestDialogComponent implements OnInit {
     const feeTemplateId = this.templateId();
     const effectiveFrom = this.effectiveFrom();
     if (!billingMode || billingMode === 'session_pack') return null;
-    const { classId } = this.request();
+    const { classId, student } = this.request();
     if (!feeTemplateId || !effectiveFrom || !classId) return null;
     const agreed = this.agreedAmount();
     return {
@@ -539,6 +539,7 @@ export class ApproveRequestDialogComponent implements OnInit {
       feeTemplateId,
       effectiveFrom,
       classId,
+      studentId: student.id,
       ...(agreed !== null ? { agreedAmount: agreed } : {}),
     };
   });

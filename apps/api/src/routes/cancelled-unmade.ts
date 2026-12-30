@@ -14,6 +14,7 @@ import {
   type DecisionResult,
 } from '../lib/cancelled-unmade';
 import { decidedSessions, memberSummary } from '../lib/cancelled-decided';
+import { loadDisplayName } from '../lib/display-name';
 import { getAuth } from '../lib/get-auth';
 import { hasPermission } from '../lib/permissions';
 import { withTx } from '../lib/pg-tx';
@@ -255,12 +256,14 @@ app.openapi(
         seen.add(k);
       }
     }
+    const userName = await loadDisplayName(c.get('supabase'), orgId, userId);
     let r: DecisionResult;
     try {
       r = await withTx(pool, (db) =>
         saveDecisionsInTx(db, {
           orgId,
           userId,
+          userName,
           today: getCurrentTaipeiDateString(),
           campusIds: getCampusScope(c),
           ...body,
@@ -306,6 +309,8 @@ app.openapi(
             schema: z.object({
               enrollmentId: DbUuidSchema,
               sessionIds: z.array(DbUuidSchema).min(1),
+              /** 為什麼撤（必填，#3624）：連同原本的不退原因、誰哪天選的寫進稽核 */
+              note: z.string().trim().min(1).max(500),
             }),
           },
         },
@@ -316,6 +321,7 @@ app.openapi(
         description: '成功',
         content: { 'application/json': { schema: z.object({ removed: z.number() }) } },
       },
+      400: { description: '沒填原因', content: { 'application/json': { schema: ErrorSchema } } },
       403: {
         description: '沒有財務權限',
         content: { 'application/json': { schema: ErrorSchema } },
@@ -330,27 +336,24 @@ app.openapi(
     const body = c.req.valid('json');
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    const campusIds = getCampusScope(c);
-    const removed = await clearKeepsInTx(pool, {
-      orgId,
-      sessionIds: body.sessionIds,
-      enrollmentIds: [body.enrollmentId],
-      campusIds,
-    });
+    const userId = c.get('userId');
+    const audit = {
+      userId,
+      userName: await loadDisplayName(c.get('supabase'), orgId, userId),
+      note: body.note,
+    };
+    // 刪列與稽核同一筆交易（#3624）
+    const removed = await withTx(pool, (db) =>
+      clearKeepsInTx(db, {
+        orgId,
+        sessionIds: body.sessionIds,
+        enrollmentIds: [body.enrollmentId],
+        campusIds: getCampusScope(c),
+        audit,
+      }),
+    );
     if (removed.length === 0)
       return c.json({ error: '找不到這幾堂不退的紀錄', code: 'NOT_FOUND' }, 404);
-    logAudit(
-      c.get('supabase'),
-      {
-        orgId,
-        userId: c.get('userId'),
-        resourceType: 'enrollment',
-        resourceId: body.enrollmentId,
-        action: 'cancelled_unmade_keep_undo',
-        details: { sessionIds: body.sessionIds },
-      },
-      waitUntilFrom(c),
-    );
     return c.json({ removed: removed.length }, 200);
   },
 );

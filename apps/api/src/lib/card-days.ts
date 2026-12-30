@@ -1,3 +1,4 @@
+import { DAILY_SESSION_SQL } from './attendance-mode';
 import type { Queryable } from './identity-sql';
 import { ENROLLED_ON_SESSION_SQL } from './session-roster';
 
@@ -67,7 +68,7 @@ export async function loadNoCardDays(
     `select distinct s.session_date::text as date, ca.id as "campusId", ca.name as "campusName"
        from public.sessions s
        join public.classes c on c.id = s.class_id
-       join public.campuses ca on ca.id = c.campus_id and ca.attendance_mode = 'daily_checkin'
+       join public.campuses ca on ca.id = c.campus_id and ${DAILY_SESSION_SQL}
       where s.org_id = $1::uuid
         and s.session_date between $2::date and $3::date
         and ($4::uuid[] is null or ca.id = any($4::uuid[]))

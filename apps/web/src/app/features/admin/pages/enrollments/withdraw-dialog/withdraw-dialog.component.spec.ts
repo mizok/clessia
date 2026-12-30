@@ -67,7 +67,7 @@ describe('WithdrawDialogComponent（#3300）', () => {
     input.dispatchEvent(new Event('input'));
     await settle();
   };
-  const open = async (over: Partial<WithdrawalPlan> = {}, failed?: string) => {
+  const open = async (over: Partial<WithdrawalPlan> = {}, failed?: string, reason?: string) => {
     plan
       .mockReset()
       .mockReturnValue(
@@ -94,13 +94,23 @@ describe('WithdrawDialogComponent（#3300）', () => {
         { provide: DynamicDialogRef, useValue: { close } },
         {
           provide: DynamicDialogConfig,
-          useValue: { data: { enrollment: { id: 'e1', studentName: '小華', className: '數學' } } },
+          useValue: {
+            data: { enrollment: { id: 'e1', studentName: '小華', className: '數學' }, reason },
+          },
         },
       ],
     });
     fixture = TestBed.createComponent(WithdrawDialogComponent);
     await settle();
   };
+
+  it('帶原因進來（他不報了）：先填好、可以改（#3488）', async () => {
+    await open({}, undefined, '他不報了');
+    const input = el().querySelector<HTMLInputElement>('#withdraw-reason')!;
+    expect(input.value).toBe('他不報了');
+    await fill('#withdraw-reason', '搬家');
+    expect(input.value).toBe('搬家');
+  });
 
   const note = () => el().querySelector('label[for="withdraw-keep-note"]')?.textContent?.trim();
 
