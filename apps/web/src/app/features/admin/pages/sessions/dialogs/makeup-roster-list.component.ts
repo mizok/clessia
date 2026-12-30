@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 
 import { type MakeupAttendee, type MakeupNote } from '@core/sessions.service';
+import { bulkButtons } from '../../cancelled-unmade/cancelled-unmade.model';
 import { type MakeupRoster } from './makeup-roster';
 
 const NOTE: Record<MakeupNote, string> = {
@@ -20,14 +21,30 @@ const NOTE: Record<MakeupNote, string> = {
       <p class="session-op-form__hint" role="alert" data-testid="roster-problem">{{ text }}</p>
     }
     @if (roster().people().length > 0) {
-      <fieldset
-        class="m-0 min-w-0 border-0 p-0"
+      <div
+        role="group"
+        aria-labelledby="makeup-roster-title"
+        class="min-w-0"
         [attr.aria-busy]="roster().loading()"
         data-testid="makeup-roster"
       >
-        <legend class="mb-1 p-0 text-base font-semibold text-zinc-900">
-          誰要來（{{ count() }}／{{ roster().people().length }} 位）
-        </legend>
+        <div class="flex min-h-11 items-center justify-between gap-4">
+          <p id="makeup-roster-title" class="m-0 text-base font-semibold text-zinc-900">
+            誰要來（{{ count() }}／{{ roster().people().length }} 位）
+          </p>
+          <span class="flex shrink-0 gap-6">
+            @if (bulk().all) {
+              <button type="button" [class]="linkClass" (click)="roster().setAll(true)">
+                全選
+              </button>
+            }
+            @if (bulk().none) {
+              <button type="button" [class]="linkClass" (click)="roster().setAll(false)">
+                全部取消
+              </button>
+            }
+          </span>
+        </div>
         <div class="max-h-72 overflow-y-auto border border-solid border-zinc-200 px-3">
           @for (p of roster().people(); track p.studentId) {
             <label
@@ -46,7 +63,7 @@ const NOTE: Record<MakeupNote, string> = {
             </label>
           }
         </div>
-      </fieldset>
+      </div>
       <ul
         class="m-0 flex list-none flex-col gap-1 p-0 text-sm text-zinc-700"
         aria-live="polite"
@@ -69,6 +86,19 @@ export class MakeupRosterListComponent {
   protected count(): number {
     return this.roster().people().filter(this.roster().isOn).length;
   }
+
+  protected readonly linkClass =
+    'inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400';
+
+  /** 跟停課退費名單同一條規則；已出席的不能動，不算在內 */
+  protected readonly bulk = computed(() => {
+    const able = this.roster()
+      .people()
+      .filter((p) => !p.attended);
+    const on = able.filter(this.roster().isOn).length;
+    const tri = on === 0 ? 'false' : on === able.length ? 'true' : 'mixed';
+    return bulkButtons(tri, able.length);
+  });
 
   protected note(p: MakeupAttendee): string {
     return [

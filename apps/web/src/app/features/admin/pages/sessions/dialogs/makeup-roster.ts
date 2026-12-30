@@ -26,6 +26,8 @@ export interface MakeupRoster {
   readonly attendeeIds: Signal<string[]>;
   readonly isOn: (person: MakeupAttendee) => boolean;
   readonly toggle: (person: MakeupAttendee) => void;
+  /** 全選／全部取消；已出席的不動 */
+  readonly setAll: (on: boolean) => void;
   /** 讀不到、沒有人可以排時的那一行 */
   readonly problem: Signal<string | null>;
   readonly loading: Signal<boolean>;
@@ -89,6 +91,7 @@ export function makeupRoster(): MakeupRoster {
     attendeeIds: computed(() => (loading() ? [] : people().filter(isOn)).map((p) => p.studentId)),
     isOn,
     toggle: (p) => changed.update((m) => new Map(m).set(p.studentId, !isOn(p))),
+    setAll: (on) => changed.set(new Map(people().map((p) => [p.studentId, on]))),
     problem: computed(() => {
       const v = answer();
       if (v === 'failed') return '讀不到可以排哪些學生，請關閉後重試。';

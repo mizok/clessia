@@ -208,6 +208,26 @@ describe('SessionMakeupDialogComponent', () => {
       expect(ming).not.toMatch(/\d/);
     });
 
+    it('全選、全部取消：已出席的照樣勾著；全勾只剩全部取消、全沒勾只剩全選', () => {
+      const f = create({ session: linked }, now);
+      const link = (label: string) =>
+        [...(f.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button')].find(
+          (b) => b.textContent!.trim() === label,
+        );
+      const checked = () => ['小安', '小華', '小明'].map((name) => box(f, name).checked);
+      expect([!!link('全選'), !!link('全部取消')]).toEqual([true, true]);
+      link('全選')!.click();
+      f.detectChanges();
+      expect(checked()).toEqual([true, true, true]);
+      expect([!!link('全選'), !!link('全部取消')]).toEqual([false, true]);
+      link('全部取消')!.click();
+      f.detectChanges();
+      expect(checked()).toEqual([true, false, false]);
+      expect([!!link('全選'), !!link('全部取消')]).toEqual([true, false]);
+      button(f).click();
+      expect(updateSpy).toHaveBeenCalledWith('s1', ['an']);
+    });
+
     it('只寫有變的人；存檔走改名單，不重新指定', () => {
       const f = create({ session: linked }, now);
       box(f, '小華').click();
