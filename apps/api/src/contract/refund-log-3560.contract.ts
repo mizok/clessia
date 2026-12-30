@@ -385,6 +385,8 @@ run('退費紀錄（#3560）', () => {
     expect(after.body.data).toEqual([
       expect.objectContaining({ date: LAST, amount: 400, status: 'revoked_unpaid' }),
     ]);
+    // 照按退費那天算月份：撤回是這個月按的，這筆也不會跑到這個月
+    expect((await log()).data).toEqual([]);
   });
 
   it('只管景美的人：帶公館的分校代號讀取、匯出都 403，不帶只看景美；公館那筆的補印拿不到；沒有財務管理擋', async () => {
