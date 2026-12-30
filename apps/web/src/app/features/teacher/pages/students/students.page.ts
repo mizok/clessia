@@ -16,7 +16,11 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { GRADE_LEVEL_LABELS, StudentsService, type Student } from '@core/students.service';
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
-import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
+import {
+  FilterBarComponent,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
+import { SearchFieldComponent } from '@shared/components/search-field/search-field.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 
 import { StudentPanelComponent } from './student-panel.component';
@@ -65,7 +69,8 @@ interface PanelTarget {
     BackdropCloseDirective,
     TextSwapDirective,
     SkeletonComponent,
-    SelectFieldComponent,
+    FilterBarComponent,
+    SearchFieldComponent,
     PageOpenComponent,
     StudentPanelComponent,
   ],
@@ -135,6 +140,16 @@ export class StudentsPage implements TabLifecycle {
         label: k.endedOn ? `${k.name}（已結束）` : k.name,
         value: k.id as string | null,
       })),
+  ]);
+
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'class',
+      label: '班級',
+      long: true,
+      options: this.classOptions(),
+      value: this.classFilter(),
+    },
   ]);
 
   /** 色面的「共 M 位」：只在已結束的班的學生不算（#3527）；沒有班的照算 */

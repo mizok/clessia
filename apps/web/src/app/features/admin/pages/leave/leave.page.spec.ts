@@ -27,6 +27,11 @@ import {
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
 
+type LeavePageResponse = {
+  data: LeaveRequest[];
+  meta: { total: number; page: number; pageSize: number; totalPages: number };
+};
+
 describe('LeavePage', () => {
   let permissions: string[];
   const leaveServiceMock = {
@@ -148,10 +153,10 @@ describe('LeavePage', () => {
   });
 
   // #2468：學生欄的可及名稱要落在真正的 input 上（placeholder 不算名稱）
-  it('#2468：學生篩選欄的名稱是旁邊的「學生」（全部分頁）', () => {
+  it('#2468：學生搜尋念得出名稱（全部分頁）', () => {
     component['setTab']('all');
     fixture.detectChanges();
-    expect(accessibleName(studentInput(fixture.nativeElement))).toBe('學生');
+    expect(accessibleName(studentInput(fixture.nativeElement))).toBe('篩選學生');
   });
 
   it('日常頁：頂欄沒有「全部分校」（#1607）', () => {
@@ -770,17 +775,94 @@ describe('LeavePage', () => {
       );
     });
 
-    it('篩選面板（A6）：只在「全部」分頁，灰色圓角、欄位帶標籤（學生、日期範圍）', () => {
+    it('篩選列（#3598）：只在「全部」分頁；學生是搜尋，課程、開課班、期間是下拉', () => {
       fixture.detectChanges();
       expect(q('filters')).toBeNull(); // 待處理沒有
 
       component['tab'].set('all');
       fixture.detectChanges();
-      const panel = q('filters')!;
-      expect(panel.classList.contains('bg-zinc-100')).toBe(true);
-      expect(panel.classList.contains('wide:rounded-lg')).toBe(true);
-      expect(q('student-filter')!.textContent).toContain('學生');
-      expect(q('date-filter')!.textContent).toContain('日期範圍');
+      expect(q('student-filter')).not.toBeNull();
+      expect(component['filterFields']().map((f) => f.label)).toEqual(['課程', '開課班', '期間']);
+      for (const key of ['course', 'class', 'period'])
+        expect(q(`filter-bar-${key}`), key).not.toBeNull();
+      expect(q('filter-bar-count')).toBeNull(); // 都沒篩
+    });
+
+    describe('期間（#3598，照聯絡簿）', () => {
+      const pick = (value: string) => {
+        component['onBarChange']({ key: 'period', value });
+        fixture.detectChanges();
+      };
+      const dates = () => {
+        const p = calls().at(-1)![0];
+        return [p['dateFrom'], p['dateTo']];
+      };
+      beforeEach(() => {
+        component['tab'].set('all');
+        fixture.detectChanges();
+      });
+
+      it('預設不限；最近 7 天含今天，並算進「篩選 1」、出現「清除篩選」', () => {
+        component['loadRecords']();
+        expect(dates()).toEqual([undefined, undefined]);
+        expect(q('clear-filters')).toBeNull();
+
+        pick('7');
+        expect(dates()).toEqual(['2026-04-04', '2026-04-10']);
+        expect(q('filter-bar-count')!.textContent!.trim()).toBe('1');
+        expect(q('clear-filters')).not.toBeNull();
+        expect(q('date-filter')).toBeNull(); // 沒選自訂就沒有日期欄
+      });
+
+      it('自訂區間：選了才出日期欄；只挑開始日不查，挑完才查，日期寫在鈕上', () => {
+        pick('30');
+        pick('custom');
+        expect(q('date-filter')).not.toBeNull();
+        expect(dates()).toEqual([undefined, undefined]); // 上一個期間不能留著
+
+        leaveServiceMock.list.mockClear();
+        component['onCustomRange']([new Date(2026, 3, 1)]);
+        expect(leaveServiceMock.list).not.toHaveBeenCalled();
+        component['onCustomRange']([new Date(2026, 3, 1), new Date(2026, 3, 8)]);
+        fixture.detectChanges();
+        expect(dates()).toEqual(['2026-04-01', '2026-04-08']);
+        expect(q('filter-chip-period')!.textContent).toContain('自訂（4/1–4/8）');
+      });
+
+      it('清除篩選：期間回到不限、日期欄收掉', () => {
+        pick('custom');
+        component['onCustomRange']([new Date(2026, 3, 1), new Date(2026, 3, 8)]);
+        fixture.detectChanges();
+        q('clear-filters')!.click();
+        fixture.detectChanges();
+        expect(dates()).toEqual([undefined, undefined]);
+        expect(q('date-filter')).toBeNull();
+        expect(q('filter-bar-count')).toBeNull();
+      });
+    });
+
+    it('連著換條件：慢回來的舊條件不蓋掉新的', () => {
+      component['tab'].set('all');
+      const slow = new Subject<LeavePageResponse>();
+      const page = (id: string) => ({
+        data: [rec({ id })],
+        meta: { total: 1, page: 1, pageSize: 20, totalPages: 1 },
+      });
+      leaveServiceMock.list.mockReturnValueOnce(slow).mockReturnValueOnce(of(page('new')));
+      component['onPeriodChange']('30');
+      component['onPeriodChange']('7');
+      vi.runAllTimers();
+      slow.next(page('old'));
+      vi.runAllTimers();
+      expect(component['records']().map((r) => r.id)).toEqual(['new']);
+    });
+
+    it('手機一次換課程又選了舊課程的班：班不在新課程裡就清掉再查', () => {
+      component['tab'].set('all');
+      component['classId'].set('class-other');
+      component['loadClasses']();
+      expect(component['classId']()).toBeNull();
+      expect(calls().at(-1)![0]['classId']).toBeUndefined();
     });
 
     it('選學生帶 studentId（只在全部分頁），清除篩選全清', () => {
@@ -798,11 +880,8 @@ describe('LeavePage', () => {
     });
 
     // #1100 #31：課程／開課班篩選
-    it('面板有課程、開課班兩欄；選課程帶 courseId、開課班只列那門課的班、已選的班清掉', () => {
+    it('選課程帶 courseId、開課班只列那門課的班、已選的班清掉', () => {
       component['tab'].set('all');
-      fixture.detectChanges();
-      expect(q('course-filter')!.textContent).toContain('課程');
-      expect(q('class-filter')!.textContent).toContain('開課班');
 
       component['onClassChange']('class-1');
       expect(calls().at(-1)![0]).toEqual(expect.objectContaining({ classId: 'class-1' }));

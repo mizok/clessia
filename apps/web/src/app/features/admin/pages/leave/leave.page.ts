@@ -18,7 +18,6 @@ import {
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { FormsModule } from '@angular/forms';
 import { DatePickerModule } from 'primeng/datepicker';
-import { SelectModule } from 'primeng/select';
 import { TooltipModule } from 'primeng/tooltip';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
@@ -30,7 +29,7 @@ import { DialogService, DynamicDialogModule } from 'primeng/dynamicdialog';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { format, differenceInCalendarDays } from 'date-fns';
-import { EMPTY, type Observable, skip, take, tap } from 'rxjs';
+import { EMPTY, type Observable, type Subscription, skip, take, tap } from 'rxjs';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
   LeaveService,
@@ -65,6 +64,11 @@ import {
 } from '@shared/components/page-actions/page-actions.component';
 import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
+import {
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
@@ -88,7 +92,7 @@ import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/c
     RouterLink,
     FormsModule,
     DatePickerModule,
-    SelectModule,
+    FilterBarComponent,
     TooltipModule,
     DynamicDialogModule,
   ],
@@ -156,7 +160,20 @@ export class LeavePage implements OnInit {
   protected readonly allCount = signal<number | null>(null);
   private readonly todayLeaves = signal<LeaveRequest[] | null>(null);
 
-  protected filterDateRange: Date[] | null = null;
+  /** 期間：空字串＝不限、天數字串＝最近 N 天（含今天）、`custom`＝自己挑起訖 */
+  protected readonly period = signal('');
+  /** 自訂期間的起訖；只挑了開始日時長度 1 或第二個是 null，還不拿去查 */
+  protected readonly customRange = signal<Date[] | null>(null);
+  private readonly dateRange = computed<{ from: string; to: string } | null>(() => {
+    const period = this.period();
+    if (!period) return null;
+    if (period !== 'custom') {
+      const to = this.systemClock.todayTaipei();
+      return { from: addDaysToDateString(to, 1 - Number(period)), to };
+    }
+    const [from, to] = this.customRange() ?? [];
+    return from && to ? { from: format(from, 'yyyy-MM-dd'), to: format(to, 'yyyy-MM-dd') } : null;
+  });
   protected readonly studentValue = signal<Student | string | null>(null);
   protected readonly studentSuggestions = signal<Student[]>([]);
   private readonly studentId = signal<string | null>(null);
@@ -173,7 +190,49 @@ export class LeavePage implements OnInit {
     { label: '全部開課班', value: null },
     ...this.classes().map((c) => ({ label: c.name, value: c.id })),
   ]);
-  protected readonly hasFilter = signal(false);
+  protected readonly hasFilter = computed(
+    () =>
+      this.studentId() !== null ||
+      this.courseId() !== null ||
+      this.classId() !== null ||
+      this.period() !== '',
+  );
+  protected readonly filterFields = computed<FilterBarField[]>(() => {
+    const range = this.period() === 'custom' ? this.dateRange() : null;
+    return [
+      {
+        key: 'course',
+        label: '課程',
+        long: true,
+        options: this.courseOptions(),
+        value: this.courseId(),
+      },
+      {
+        key: 'class',
+        label: '開課班',
+        long: true,
+        options: this.classOptions(),
+        value: this.classId(),
+      },
+      {
+        key: 'period',
+        label: '期間',
+        options: [
+          { label: '不限期間', value: '' },
+          { label: '最近 7 天', value: '7' },
+          { label: '最近 14 天', value: '14' },
+          { label: '最近 30 天', value: '30' },
+          {
+            // 挑好了就把日期寫在鈕上，不打開也看得到篩了哪幾天
+            label: range ? `自訂（${monthDay(range.from)}–${monthDay(range.to)}）` : '自訂區間…',
+            value: 'custom',
+          },
+        ],
+        value: this.period(),
+        resetValue: '',
+      },
+    ];
+  });
 
   protected readonly studentRoute = RoutesCatalog.ADMIN_STUDENT_DETAIL.absolutePath;
 
@@ -318,6 +377,8 @@ export class LeavePage implements OnInit {
     this.loadCounts();
   }
 
+  private listSub?: Subscription;
+
   /**
    * `quiet`：刪除或截斷成功後的背景重抓 —— 畫面已經是結果了，不再變淡（#1641 5b 第 1 點）。
    * `rows`：登記／編輯／刪除造成的重抓，回應套上時那一列淡入、淡出或就地更新（換條件不帶）。
@@ -329,7 +390,9 @@ export class LeavePage implements OnInit {
     const today = this.systemClock.todayTaipei();
     const pending = this.tab() === 'pending';
     if (!quiet) this.loading.set(true);
-    this.leaveService
+    // 手機篩選一次套用好幾欄會連著查：只留最後一支，慢回來的舊條件不能蓋掉新的
+    this.listSub?.unsubscribe();
+    this.listSub = this.leaveService
       .list({
         campusId: this.campusCtx.id() ?? undefined,
         // 待處理＝還沒結束、依開始日由早到晚；全部＝依開始日由新到舊，才有篩選
@@ -370,10 +433,8 @@ export class LeavePage implements OnInit {
       studentId: this.studentId() ?? undefined,
       courseId: this.courseId() ?? undefined,
       classId: this.classId() ?? undefined,
-      dateFrom: this.filterDateRange?.[0]
-        ? format(this.filterDateRange[0], 'yyyy-MM-dd')
-        : undefined,
-      dateTo: this.filterDateRange?.[1] ? format(this.filterDateRange[1], 'yyyy-MM-dd') : undefined,
+      dateFrom: this.dateRange()?.from,
+      dateTo: this.dateRange()?.to,
     };
   }
 
@@ -443,7 +504,13 @@ export class LeavePage implements OnInit {
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (res) => this.classes.set(res.data),
+        next: (res) => {
+          this.classes.set(res.data);
+          // 手機篩選可以同時換課程又選舊課程的班：不在新清單裡就清掉，不然永遠查不到東西
+          if (this.classId() && !res.data.some((c) => c.id === this.classId())) {
+            this.onClassChange(null);
+          }
+        },
         error: () => this.classes.set([]),
       });
   }
@@ -461,6 +528,25 @@ export class LeavePage implements OnInit {
     this.onFilterChange();
   }
 
+  protected onBarChange({ key, value }: FilterBarChange): void {
+    if (key === 'course') this.onCourseChange(value as string | null);
+    else if (key === 'class') this.onClassChange(value as string | null);
+    else this.onPeriodChange(value as string);
+  }
+
+  /** 選「自訂區間…」只出日期欄，挑完起訖才查；從別的期間切過來要先把舊的日期條件拿掉 */
+  private onPeriodChange(value: string): void {
+    this.period.set(value);
+    this.customRange.set(null);
+    this.onFilterChange();
+  }
+
+  protected onCustomRange(value: Date[] | null): void {
+    this.customRange.set(value);
+    // range 模式在選第一個日期時 end 還是 null，等選完再查
+    if (this.dateRange()) this.onFilterChange();
+  }
+
   protected clearFilters(): void {
     this.studentValue.set(null);
     this.studentId.set(null);
@@ -469,7 +555,8 @@ export class LeavePage implements OnInit {
       this.loadClasses();
     }
     this.classId.set(null);
-    this.filterDateRange = null;
+    this.period.set('');
+    this.customRange.set(null);
     this.onFilterChange();
   }
 
@@ -479,12 +566,6 @@ export class LeavePage implements OnInit {
   }
 
   protected onFilterChange(): void {
-    this.hasFilter.set(
-      this.studentId() !== null ||
-        this.courseId() !== null ||
-        this.classId() !== null ||
-        (this.filterDateRange?.[0] ?? null) !== null,
-    );
     // 篩選換了：舊的「全部 N」是別的條件的數，新回應回來前是未知（不是舊數字）
     this.allCount.set(null);
     this.currentPage.set(1);

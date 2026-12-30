@@ -1,5 +1,5 @@
 <!--
-  A6 版（#991、#1314 F0／F2／F5）：色面（數字句）→ 灰工具列（搜尋、顯示停用方案、操作紀錄、新增）→
+  A6 版（#991、#1314 F0／F2／F5）：色面（數字句）→ 灰工具列（篩選列：搜尋、顯示停用方案；操作紀錄、新增）→
   價目表依計費模式分三章 → 收費期間。章＝左欄大字章頭（`app-chapter-head`）＋右側列，沒有表格、表頭。
   價目表一次取全部、前端過濾（色面要含停用的數字；API 本來就沒分頁）。收費期間依期制分章（同期制不重疊，API 擋）。
 -->
@@ -24,52 +24,39 @@
 </app-page-open>
 
 <div class="bg-zinc-100">
-  <div
-    class="page-wrap flex flex-col gap-3 py-3 wide:min-h-16 wide:flex-row wide:items-center wide:gap-4"
-    role="search"
-    aria-label="篩選價目表"
-  >
-    <div class="flex w-full flex-wrap items-center gap-2 wide:contents">
-      <!-- 搜尋與「顯示停用方案」只管價目表：收費期間分頁不畫 -->
-      <div
-        class="clessia-filter-search order-1 min-w-0 flex-1 wide:w-80 wide:flex-none"
-        [class.invisible]="activeTab() !== 'prices'"
+  <div class="page-wrap flex min-h-16 items-start gap-2 py-3 wide:items-center wide:gap-4">
+    <!-- 篩選只管價目表：切到收費期間整條收起來（#3598） -->
+    @if (activeTab() === 'prices') {
+      <app-filter-bar
+        class="min-w-0 flex-1"
+        ariaLabel="篩選價目表"
+        data-testid="filters"
+        [fields]="filterFields()"
+        (changed)="toggleShowInactive()"
       >
-        <p-iconfield iconPosition="left">
-          <p-inputicon styleClass="pi pi-search" />
-          <input
-            type="search"
-            pInputText
-            placeholder="搜尋方案名稱"
-            aria-label="搜尋方案名稱"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="onSearchChange($event)"
-            class="clessia-filter-search-input"
-          />
-        </p-iconfield>
-      </div>
-      <div class="order-3 w-full wide:order-2 wide:w-auto" [hidden]="activeTab() !== 'prices'">
-        <app-filter-chip
-          [active]="showInactive()"
-          icon="pi-filter"
-          (toggled)="toggleShowInactive()"
-        >
-          {{ showInactive() ? '隱藏停用方案' : '顯示停用方案（' + inactiveCount() + '）' }}
-        </app-filter-chip>
-      </div>
-      <app-page-actions
-        class="order-2 ml-auto wide:order-3"
-        [primary]="primaryAction"
-        [secondary]="secondaryAction"
-        [secondaryOnDesktop]="false"
-        (primaryClick)="openTemplateDialog()"
-        [primaryOnMobile]="false"
-        (secondaryClick)="openCalendarDialog()"
-      >
-        <app-audit-log-button class="max-[640.02px]:[&_button]:hidden" (opened)="openAuditLog()" />
-        <app-mobile-more data-testid="fee-templates-page-menu-mobile" [model]="mobileMenuItems" />
-      </app-page-actions>
-    </div>
+        <app-search-field
+          filterBarSearch
+          class="clessia-filter-search"
+          [bare]="true"
+          label="方案名稱"
+          placeholder="找方案名稱"
+          [value]="searchQuery()"
+          (searchChange)="onSearchChange($event)"
+        />
+      </app-filter-bar>
+    }
+    <app-page-actions
+      class="ml-auto shrink-0"
+      [primary]="primaryAction"
+      [secondary]="secondaryAction"
+      [secondaryOnDesktop]="false"
+      (primaryClick)="openTemplateDialog()"
+      [primaryOnMobile]="false"
+      (secondaryClick)="openCalendarDialog()"
+    >
+      <app-audit-log-button class="max-[640.02px]:[&_button]:hidden" (opened)="openAuditLog()" />
+      <app-mobile-more data-testid="fee-templates-page-menu-mobile" [model]="mobileMenuItems" />
+    </app-page-actions>
   </div>
 </div>
 

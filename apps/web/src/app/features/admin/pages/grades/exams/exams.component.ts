@@ -14,7 +14,6 @@ import {
 } from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { NgTemplateOutlet } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { map, type Observable, skip, type Subscription } from 'rxjs';
@@ -23,17 +22,18 @@ import { format, parseISO, subMonths } from 'date-fns';
 
 // PrimeNG
 import { ButtonModule } from 'primeng/button';
-import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
 import { PagerComponent } from '@shared/components/pager/pager.component';
-import { PopoverModule } from 'primeng/popover';
-import { FitPopoverDirective } from '@shared/directives/fit-popover.directive';
-import type { Popover } from 'primeng/popover';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
 // Shared
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
+import {
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
+import { SearchFieldComponent } from '@shared/components/search-field/search-field.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
@@ -49,10 +49,6 @@ import { AcademyExamFormDialogComponent } from './academy-exam-form-dialog/acade
 import type { AcademyExamFormDialogResult } from './academy-exam-form-dialog/academy-exam-form-dialog.component';
 import { SchoolExamFormDialogComponent } from './school-exam-form-dialog/school-exam-form-dialog.component';
 import type { SchoolExamFormDialogResult } from './school-exam-form-dialog/school-exam-form-dialog.component';
-import {
-  ExamsFilterDialogComponent,
-  type ExamsFilterDialogResult,
-} from './exams-filter-dialog/exams-filter-dialog.component';
 
 // Services
 import {
@@ -182,14 +178,11 @@ const PAGE_SIZE = LIST_PAGE_SIZE;
     SkeletonComponent,
     ReloadVeilComponent,
     PageActionsComponent,
-    FormsModule,
     RouterModule,
     ButtonModule,
-    InputTextModule,
-    SelectModule,
     PagerComponent,
-    PopoverModule,
-    FitPopoverDirective,
+    FilterBarComponent,
+    SearchFieldComponent,
     NgTemplateOutlet,
     ChapterHeadComponent,
     PageOpenComponent,
@@ -229,7 +222,6 @@ export class ExamsComponent implements OnInit {
       ? [STATUS_OPTIONS[0], ...ACADEMY_TODO_LEVEL_OPTIONS, ...STATUS_OPTIONS.slice(1)]
       : STATUS_OPTIONS,
   );
-  protected readonly timeRangeOptions = TIME_RANGE_OPTIONS;
 
   // Reference data
   protected readonly campuses = computed(() => this.refData.campuses());
@@ -280,34 +272,35 @@ export class ExamsComponent implements OnInit {
   protected readonly searchText = signal('');
   protected readonly timeRange = signal<TimeRange>('all');
 
-  protected readonly filterBadge = computed(() => {
-    let count = 0;
-    if (this.timeRange() !== 'all') count++;
-    if (this.examType() === 'school' && this.schoolId()) count++;
-    if (this.subjectId()) count++;
-    if (this.statusFilter() !== 'all') count++;
-    return count > 0 ? `篩選 (${count})` : '篩選';
-  });
-
-  /** 桌機「篩選」鈕上的條件數：連搜尋一起算（桌機的搜尋也收進浮層了） */
-  protected readonly desktopFilterCount = computed(
-    () =>
-      (this.timeRange() !== 'all' ? 1 : 0) +
-      (this.examType() === 'school' && this.schoolId() ? 1 : 0) +
-      (this.subjectId() ? 1 : 0) +
-      // 「待處理」分頁自己就是一個 statusFilter（todo 家族），不算使用者另外加的條件；
-      // 狀態下拉只在「全部」分頁出現
-      (this.tab() === 'all' && this.statusFilter() !== 'all' ? 1 : 0) +
-      (this.searchText().trim() ? 1 : 0),
-  );
-
-  protected readonly filterPopoverRef = viewChild<Popover>('filterPopover');
-  /** 篩選浮層開著與否（鈕的 aria-expanded）；外點擊關掉由 Popover 的 onHide 回寫 */
-  protected readonly filtersOpen = signal(false);
-
-  protected onFilterBtnClick(event: Event): void {
-    this.filterPopoverRef()?.toggle(event);
-  }
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'period',
+      label: '期間',
+      options: TIME_RANGE_OPTIONS,
+      value: this.timeRange(),
+      resetValue: 'all',
+    },
+    // 只有學校考試有「學校」
+    ...(this.examType() === 'school'
+      ? [
+          {
+            key: 'school',
+            label: '學校',
+            long: true,
+            options: this.schoolOptions(),
+            value: this.schoolId(),
+          },
+        ]
+      : []),
+    { key: 'subject', label: '科目', options: this.subjectOptions(), value: this.subjectId() },
+    {
+      key: 'status',
+      label: '狀態',
+      options: this.statusOptions(),
+      value: this.statusFilter(),
+      resetValue: 'all',
+    },
+  ]);
 
   // Pagination
   protected readonly currentPage = signal(1);
@@ -686,6 +679,13 @@ export class ExamsComponent implements OnInit {
     this.currentPage.set(1);
   }
 
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'period') this.onTimeRangeChange(value as TimeRange);
+    else if (key === 'school') this.onSchoolChange(value as string | null);
+    else if (key === 'subject') this.onSubjectChange(value as string | null);
+    else this.onStatusChange(value as StatusFilter);
+  }
+
   protected onSubjectChange(value: string | null): void {
     this.subjectId.set(value);
     this.currentPage.set(1);
@@ -731,48 +731,6 @@ export class ExamsComponent implements OnInit {
     this.searchText.set('');
     this.timeRange.set('all');
     this.currentPage.set(1);
-  }
-
-  protected openFilterDialog(): void {
-    const ref = this.dialogService.open(ExamsFilterDialogComponent, {
-      header: '篩選條件',
-      width: 'var(--dlg-w-sm)',
-      showHeader: false,
-      modal: true,
-      appendTo: this.overlayContainer || 'body',
-      data: {
-        initial: {
-          examType: this.examType(),
-          schoolId: this.schoolId(),
-          subjectId: this.subjectId(),
-          status: this.statusFilter(),
-          timeRange: this.timeRange(),
-        },
-        options: {
-          schoolOptions: this.schoolOptions(),
-          subjectOptions: this.subjectOptions(),
-          statusOptions: this.statusOptions(),
-          examTypeOptions: this.examTypeOptions,
-          timeRangeOptions: this.timeRangeOptions,
-        },
-      },
-    });
-    if (!ref) return;
-    ref.onClose
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((result: ExamsFilterDialogResult | undefined) => {
-        if (!result) return;
-        if (result.cleared) {
-          this.clearFilters();
-          return;
-        }
-        this.examType.set(result.examType ?? this.examType());
-        this.schoolId.set(result.schoolId ?? null);
-        this.subjectId.set(result.subjectId ?? null);
-        this.statusFilter.set(result.status ?? 'all');
-        this.timeRange.set(result.timeRange ?? 'all');
-        this.currentPage.set(1);
-      });
   }
 
   /** 頁碼從 1 起算（app-pager） */

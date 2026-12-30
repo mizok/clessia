@@ -3,7 +3,6 @@ import { TestBed } from '@angular/core/testing';
 import { Popover } from 'primeng/popover';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FitPopoverDirective, placePopover } from './fit-popover.directive';
-import { APP_DIR, appSources } from '../../../testing/source-tree';
 
 /** #1873：篩選浮層依可用空間放。視窗 700 高，按鈕在 y=200–244；GAP 10＋MARGIN 8＝18 */
 const base = { anchorTop: 200, anchorBottom: 244, viewportHeight: 700, chrome: 30 };
@@ -227,32 +226,5 @@ describe('FitPopoverDirective（#1873）', () => {
     pop.onShow.emit(null);
     pop.onHide.emit(null);
     expect(disconnect).toHaveBeenCalled();
-  });
-});
-
-/** 掛載點：篩選浮層一律要掛 appFitPopover —— 第七頁忘了掛就會回到原本的 bug */
-describe('filter-popover 掛載點（#1873）', () => {
-  // 模組層掃一次（收集階段，不算進任何一條的 5s 逾時；不穩定測試盤點 C）
-  const HTMLS = appSources((p) => p.endsWith('.html'));
-
-  it('每個 styleClass="filter-popover" 的 <p-popover> 都帶 appFitPopover', () => {
-    const tags = HTMLS.flatMap((f) =>
-      [...f.text.matchAll(/<p-popover\b[^>]*>/g)]
-        .map((m) => m[0])
-        .filter((t) => t.includes('styleClass="filter-popover"'))
-        .map((t) => ({ f: f.path.slice(APP_DIR.length + 1), t })),
-    );
-    // 至少有考試頁一處（列表頁 #3082 起改用 app-filter-bar，不再用 filter-popover），掃不到代表 regex 壞了
-    expect(tags.length).toBeGreaterThanOrEqual(1);
-    expect(tags.filter(({ t }) => !/\bappFitPopover\b/.test(t)).map(({ f }) => f)).toEqual([]);
-  });
-
-  // #3082：列表頁的篩選一律用 app-filter-bar（桌機下拉、手機 sheet），app-filter-panel 已拿掉。
-  // 還直接寫 filter-popover 的只剩考試頁（手機另有 exams-filter-dialog，使用者 11-03 裁定不動）
-  it('filter-popover 只剩考試頁在用（列表頁走 app-filter-bar）', () => {
-    const raw = HTMLS.filter((f) => f.text.includes('styleClass="filter-popover"')).map((f) =>
-      f.path.slice(APP_DIR.length + 1),
-    );
-    expect(raw.sort()).toEqual(['features/admin/pages/grades/exams/exams.component.html']);
   });
 });

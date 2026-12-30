@@ -586,31 +586,6 @@
       padding: var(--space-3) !important;
     }
   }
-  /* 篩選浮層（學生／帳單／家長／課程，A6 `.pop`）：桌機貼在「篩選」鈕下；手機左右各內縮
-     --filter-popover-inset（A6 `left: max(16, …)`、寬 min(360, 100%-32)），不貼齊畫面邊。
-     overlay 掛在 body、拿不到 --window-width，所以用 left＋right 撐開、max-width 封頂，不用 vw（c6）。
-     PrimeNG 的 inline left 要 !important 才蓋得掉；箭頭定位跟著按鈕、內縮後會歪，手機不要。
-     上下（最大高度、翻轉、內容變長重算）不在這裡：`<p-popover appFitPopover>`（shared/directives/fit-popover，#1873）。 */
-  .p-popover.filter-popover {
-    width: 22rem;
-    /* A6 `.pop`：圓角 lg、內距 20 在浮層本身 */
-    padding: var(--space-5);
-    border-radius: var(--radius-lg);
-    --p-popover-content-padding: 0;
-    --filter-popover-inset: var(--space-4);
-  }
-  @media (max-width: 860px) {
-    .p-popover.filter-popover {
-      left: var(--filter-popover-inset) !important;
-      right: var(--filter-popover-inset) !important;
-      width: auto;
-      max-width: 22rem;
-    }
-    .p-popover.filter-popover::before,
-    .p-popover.filter-popover::after {
-      display: none;
-    }
-  }
   /* 單日 chip 的日曆（app-day-chip，#3081）：浮層就是日曆的框，日曆自己不再畫一層框（不框中框）；
      圓角小（12-12 裁定 ≤8）、不要箭頭 */
   .p-popover.day-chip__calendar {

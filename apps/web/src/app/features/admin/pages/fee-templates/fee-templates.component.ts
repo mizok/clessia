@@ -22,12 +22,8 @@ import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { EMPTY, Subject, catchError, concat, defer, forkJoin, switchMap, tap, toArray } from 'rxjs';
 import { DecimalPipe } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 
 import { ButtonModule } from 'primeng/button';
-import { IconFieldModule } from 'primeng/iconfield';
-import { InputIconModule } from 'primeng/inputicon';
-import { InputTextModule } from 'primeng/inputtext';
 import { MessageService } from 'primeng/api';
 import type { MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -64,7 +60,11 @@ import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/aud
 import { FeeTemplateFormDialogComponent } from './fee-template-form-dialog/fee-template-form-dialog.component';
 import { BillingPeriodFormDialogComponent } from './billing-period-form-dialog/billing-period-form-dialog.component';
 import { BillingCalendarFormDialogComponent } from './billing-calendar-form-dialog/billing-calendar-form-dialog.component';
-import { FilterChipComponent } from '@shared/components/filter-chip/filter-chip.component';
+import {
+  FilterBarComponent,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
+import { SearchFieldComponent } from '@shared/components/search-field/search-field.component';
 import { inUseLabel, periodUsageLabel, amountUnit } from './fee-templates.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SystemClockService } from '@core/system-clock.service';
@@ -169,17 +169,14 @@ const BILLING_GUIDE: readonly GuideCard[] = [
     ReloadVeilComponent,
     ChapterHeadComponent,
     DecimalPipe,
-    FormsModule,
     ButtonModule,
-    IconFieldModule,
-    InputIconModule,
-    InputTextModule,
     PageActionsComponent,
     PageOpenComponent,
     EmptyStateComponent,
     LoadFailedComponent,
     PopupMenuComponent,
-    FilterChipComponent,
+    FilterBarComponent,
+    SearchFieldComponent,
     Dialog,
     TabsModule,
     PeriodTimelineComponent,
@@ -262,6 +259,20 @@ export class FeeTemplatesComponent implements OnInit {
     () => this.templates().filter((t) => t.isActive).length,
   );
   protected readonly inactiveCount = computed(() => this.templates().length - this.activeCount());
+  /** 只有一個開關：變了就是它，頁面直接 toggle */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'inactive',
+      label: '停用的方案',
+      kind: 'switch',
+      options: [
+        { label: '不顯示', value: false },
+        { label: `顯示停用方案（${this.inactiveCount()}）`, value: true },
+      ],
+      value: this.showInactive(),
+      resetValue: false,
+    },
+  ]);
   protected readonly visibleTemplates = computed(() => {
     const q = this.searchQuery().trim();
     return this.templates().filter(

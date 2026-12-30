@@ -358,10 +358,10 @@ describe('FeeTemplatesComponent', () => {
       expect(feeTemplates.list.mock.calls.length).toBe(calls);
     });
 
-    describe('次要鈕與篩選 chip（A6：白底 zinc-300 框、漏斗圖示）', () => {
+    describe('次要鈕與篩選列（A6：白底 zinc-300 框）', () => {
       const btn = (id: string) =>
         root().querySelector(`[data-testid="${id}"]`) as HTMLButtonElement;
-      const chip = () => root().querySelector('app-filter-chip button') as HTMLButtonElement;
+      const chip = () => btn('filter-bar-inactive');
       const component_ = () =>
         component as unknown as {
           openAuditLog: () => void;
@@ -398,16 +398,35 @@ describe('FeeTemplatesComponent', () => {
         expect(spy).toHaveBeenCalledExactlyOnceWith(undefined, CAL);
       });
 
-      it('chip 圖示是漏斗，開／關兩種狀態都一樣；標籤隨狀態換', () => {
+      it('「顯示停用方案」是篩選列的開關（#3598）：按了列出停用的、篩選寫 1；再按收回', () => {
         load(mixed());
-        expect(chip().querySelector('i')!.className).toContain('pi-filter');
-        expect(chip().textContent).toContain('顯示停用方案（1）');
+        const count = () => root().querySelector('[data-testid="filter-bar-count"]');
+        expect(chip().getAttribute('aria-pressed')).toBe('false');
+        expect(count()).toBeNull();
         chip().click();
         fixture.detectChanges();
-        expect(chip().querySelector('i')!.className).toContain('pi-filter');
-        expect(chip().querySelector('i')!.className).not.toContain('pi-eye');
-        expect(chip().textContent).toContain('隱藏停用方案');
         expect(chip().getAttribute('aria-pressed')).toBe('true');
+        expect(count()!.textContent!.trim()).toBe('1');
+        expect(names('monthly')).toContain('月繳舊');
+        chip().click();
+        fixture.detectChanges();
+        expect(count()).toBeNull();
+        expect(names('monthly')).not.toContain('月繳舊');
+      });
+
+      it('切到收費期間：整條篩選列收起來，新增與操作紀錄照留；切回來搜尋還在', () => {
+        load(mixed());
+        (component as unknown as { onSearchChange: (v: string) => void }).onSearchChange('月繳');
+        fixture.componentRef.setInput('tab', 'periods');
+        fixture.detectChanges();
+        expect(root().querySelector('app-filter-bar')).toBeNull();
+        expect(root().querySelector('input[type="search"]')).toBeNull();
+        expect(btn('audit-log-button')).not.toBeNull();
+        fixture.componentRef.setInput('tab', undefined);
+        fixture.detectChanges();
+        expect((root().querySelector('input[type="search"]') as HTMLInputElement).value).toBe(
+          '月繳',
+        );
       });
 
       it('停用數 0／1／2：鈕上的數字跟著變（門檻 ±1）', () => {
