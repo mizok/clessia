@@ -1126,6 +1126,58 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(fresh).toEqual({ n: 1125, fixes: 0 });
     });
 
+    it('同張帳單兩班、別班已有課表更正，改這班計費方式：別班那筆照帶，總額對（reviewer3 二讀 ②b）', async () => {
+      const m = await midway({ status: 'pending_payment' });
+      const other = await klass(NINE);
+      const otherEnrollment = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, effective_from, billing_mode, agreed_amount)
+         values ($1, $2, $3, 'active', '2027-03-17', 'monthly', 3000)`,
+        [ctx.orgId, other.id, m.studentId],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month, billed_sessions, billed_total_sessions)
+         values ($1, 'tuition', $2, 1333, '2027-03-01', 4, 9)`,
+        [m.invoice, otherEnrollment],
+      );
+      await take(at(other, '2027-03-23'));
+      expect(await total(m.invoice)).toBe(1333 + 1333 - 208);
+      const template = await one(
+        "insert into fee_templates (org_id, name, billing_mode, amount) values ($1, '月費', 'monthly', 3000)",
+        [ctx.orgId],
+      );
+      const input = {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        enrollmentId: m.enrollment,
+        today: '2026-12-30',
+        billingMode: 'monthly' as const,
+        feeTemplateId: template,
+        agreedAmount: null,
+        adjustmentNote: null,
+        sessionCount: null,
+      };
+      const tried = await changeBilling(pool!, input);
+      expect(tried).toMatchObject({
+        ok: true,
+        plan: { reissue: { oldTotal: 2458, newTotal: 2458 } },
+      });
+      expect(await changeBilling(pool!, input, tried.ok ? tried.plan : undefined)).toMatchObject({
+        ok: true,
+      });
+      const fresh = await q<{ enrollment_id: string; type: string; amount: number }>(
+        `select ii.enrollment_id, ii.type::text as type, ii.amount::int as amount
+           from invoice_items ii join invoices i on i.id = ii.invoice_id
+          where i.student_id = $1 and i.voided_at is null order by ii.amount`,
+        [m.studentId],
+      );
+      expect(fresh).toEqual(
+        expect.arrayContaining([
+          { enrollment_id: otherEnrollment, type: 'adjustment', amount: -208 },
+        ]),
+      );
+      expect(fresh.reduce((n, r) => n + r.amount, 0)).toBe(2458);
+    });
+
     it('一般作廢重開：課表更正那筆照抄、不能改金額（不能撤回）', async () => {
       const m = await midway({ status: 'pending_payment' });
       await take(at(m, '2027-03-23'));
