@@ -1,3 +1,4 @@
+import { stubViewTransition } from '../../../../../testing/stub-view-transition';
 import { AuthService } from '@core/auth.service';
 import { Router, provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
@@ -822,6 +823,73 @@ describe('FeeTemplatesComponent', () => {
       expect([ft().hidden, bp().hidden]).toEqual([true, false]);
       const selected = host().querySelector('[role="tab"][aria-selected="true"]');
       expect(selected?.textContent?.trim()).toBe('收費期間');
+    });
+
+    // #3665：網址換了才切、包在頁內淡入淡出裡；剛進頁不播
+    it('切分頁走一次頁內淡入淡出，播的那一刻才換內容；剛進頁不播', async () => {
+      const vt = stubViewTransition();
+      const updates: (() => void)[] = [];
+      vt.start.mockImplementation((update) => {
+        updates.push(update); // 瀏覽器先拍舊畫面，之後才呼叫 update
+        return { finished: Promise.resolve() } as unknown as ViewTransition;
+      });
+      try {
+        const f = TestBed.createComponent(FeeTemplatesComponent);
+        f.componentRef.setInput('page', { label: '費用方案管理' });
+        f.componentRef.setInput('tab', 'periods');
+        f.detectChanges();
+        const bp = () =>
+          (f.nativeElement as HTMLElement).querySelector<HTMLElement>(
+            'section[aria-labelledby="h-bp"]',
+          )!;
+        expect(bp().hidden).toBe(false); // 沒等動畫就是對的那一頁
+        // 資料套上也走同一支：等它播完（下一個會排在後面），只看切分頁這一次
+        await new Promise((r) => setTimeout(r));
+        const before = updates.length;
+        f.componentRef.setInput('tab', undefined);
+        f.detectChanges();
+        expect(updates.length - before).toBe(1);
+        expect(bp().hidden).toBe(false);
+        updates.at(-1)!();
+        f.detectChanges();
+        expect(bp().hidden).toBe(true);
+      } finally {
+        vt.restore();
+      }
+    });
+
+    it('上一段沒播完就連切：最後畫面跟網址一致', async () => {
+      const vt = stubViewTransition();
+      let finish = () => {};
+      vt.start.mockImplementation((update) => {
+        queueMicrotask(update); // 瀏覽器也是稍後才呼叫
+        return { finished: new Promise<void>((r) => (finish = r)) } as unknown as ViewTransition;
+      });
+      const settle = async () => {
+        finish();
+        await new Promise((r) => setTimeout(r));
+        fixture.detectChanges();
+      };
+      const to = async (tab: string | undefined) => {
+        fixture.componentRef.setInput('tab', tab);
+        await fixture.whenStable();
+      };
+      try {
+        await to('periods'); // 開始播
+        await to(undefined); // 排隊
+        await to('periods'); // 又切回來
+        const started = vt.start.mock.calls.length;
+        await settle();
+        expect(vt.start.mock.calls.length).toBe(started + 1); // 排隊的那次真的輪到了
+        await settle();
+        const shown = host().querySelector<HTMLElement>('section[aria-labelledby="h-bp"]')!;
+        expect(shown.hidden).toBe(false);
+        expect(
+          host().querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim(),
+        ).toBe('收費期間');
+      } finally {
+        vt.restore();
+      }
     });
 
     it('每個分頁的 aria-controls 都指到頁面上真的有的面板（axe aria-valid-attr-value）', () => {

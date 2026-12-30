@@ -135,11 +135,11 @@ run('到班通知對真 Postgres（#3276）', () => {
     orgId = await one(`INSERT INTO organizations (name) VALUES ($1)`, [`c3276-${randomUUID()}`]);
     orgs.push(orgId);
     daily = await one(
-      `INSERT INTO campuses (org_id, name, attendance_mode) VALUES ($1, '晨曦本校', 'daily_checkin')`,
+      `INSERT INTO campuses (org_id, name, card_periods) VALUES ($1, '晨曦本校', '{(2000-01-01 00:00+08,)}')`,
       [orgId],
     );
     perSession = await one(
-      `INSERT INTO campuses (org_id, name, attendance_mode) VALUES ($1, '二校', 'per_session')`,
+      `INSERT INTO campuses (org_id, name, card_periods) VALUES ($1, '二校', '{}')`,
       [orgId],
     );
     studentId = await one(

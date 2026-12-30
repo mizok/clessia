@@ -266,13 +266,16 @@
                           >{{ name }}</a
                         >{{ last ? '' : '、' }}
                       }
-                      @if (staff.campusIds.length === 0) {
-                        <!-- 未指派紅字（12-05）：同「未指派」chip 的意思，一眼看出這位還沒分校 -->
+                      @if (staff.campusUnassigned) {
+                        <!-- 未指派紅字（12-05）：同頂端「N 位還沒指派分校」的判準（#3651：API 算好的 campusUnassigned） -->
                         <span
                           class="inline-flex h-5.5 items-center rounded-full bg-error-100 px-2 text-sm font-semibold whitespace-nowrap text-error-700"
                           data-testid="staff-unassigned-campus"
                           >未指派分校</span
                         >
+                      } @else if (staff.campusIds.length === 0) {
+                        <!-- #3651：看得到全部分校的管理員（擁有者）沒分校不是缺東西，寫一般灰字 -->
+                        <span data-testid="staff-all-campuses">全部分校</span>
                       }
                     </small>
                   </div>

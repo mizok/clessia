@@ -151,6 +151,7 @@ describe('VoidInvoiceDialog', () => {
   it.each([
     ['在讀', 'active', true],
     ['停權', 'suspended', true],
+    ['待繳費', 'pending_payment', true],
     ['已退班', 'withdrawal', false],
     ['沒連到報名', null, false],
   ])(

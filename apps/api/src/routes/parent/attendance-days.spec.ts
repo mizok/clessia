@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../../test-utils/card-periods';
 
 import { createChildDb } from '../../lib/child-db';
 import { createMultiOrgDb } from '../../test-utils/multi-org-db';
@@ -46,8 +47,8 @@ function seed(extra: Rows = {}) {
   const base: Rows = {
     organizations: [{ id: ORG }],
     campuses: [
-      { id: 'c-daily', org_id: ORG, attendance_mode: 'daily_checkin' },
-      { id: 'c-session', org_id: ORG, attendance_mode: 'per_session' },
+      { id: 'c-daily', org_id: ORG, card_periods: cardPeriodsOf('daily_checkin') },
+      { id: 'c-session', org_id: ORG, card_periods: cardPeriodsOf('per_session') },
     ],
     classes: [
       { id: 'cls-daily', org_id: ORG, campus_id: 'c-daily' },

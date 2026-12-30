@@ -841,7 +841,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '已完成或已取消；改安排時舊的試聽單收過錢',
+        description: '已完成或已取消；他那天已經在這班；改安排時舊的試聽單收過錢',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -901,6 +901,8 @@ app.openapi(
           },
           400,
         );
+      case 'already-in-class':
+        return c.json({ error: '他已經在這班，不用再試聽', code: 'ALREADY_IN_CLASS' }, 409);
       case 'paid':
         return c.json(
           {

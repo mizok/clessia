@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
@@ -169,8 +170,8 @@ run('打卡與開課表的先後（#3210）', () => {
       ['per', 'perClass', 'per_session'],
     ] as const) {
       fx[campusKey] = await one(
-        'insert into campuses (org_id, name, attendance_mode) values ($1, $2, $3)',
-        [ctx.orgId, campusKey, mode],
+        'insert into campuses (org_id, name, card_periods) values ($1, $2, $3)',
+        [ctx.orgId, campusKey, cardPeriodsOf(mode)],
       );
       const course = await one(
         "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
@@ -285,6 +286,33 @@ run('打卡與開課表的先後（#3210）', () => {
 
     await openList();
     expect(await records()).toEqual(['15:00 有卡 present', '18:00 有卡 on_leave']);
+  });
+
+  it('當天才改成刷卡：刷卡只替切換後才下課的課寫出席，之後加開的也一樣（#3493）', async () => {
+    const setPeriods = (periods: string) =>
+      q('update campuses set card_periods = $2 where id = $1', [fx.daily, periods]);
+    try {
+      await setPeriods(`{("${day} 10:00+08",)}`);
+      await addSession(fx.dailyClass, '09:00', '10:00');
+      await addSession(fx.dailyClass, '10:00', '11:00');
+      await scan(fx.carded, fx.daily);
+      expect(await records()).toEqual(['10:00 有卡 present']);
+      await addSession(fx.dailyClass, '08:30', '09:30');
+      await addSession(fx.dailyClass, '15:00', '16:00');
+      const modes = (await openList()).map((s) => [
+        String(s['startTime']).slice(0, 5),
+        s['attendanceMode'],
+      ]);
+      expect(await records()).toEqual(['10:00 有卡 present', '15:00 有卡 present']);
+      expect(modes.sort()).toEqual([
+        ['08:30', 'per_session'],
+        ['09:00', 'per_session'],
+        ['10:00', 'daily_checkin'],
+        ['15:00', 'daily_checkin'],
+      ]);
+    } finally {
+      await setPeriods(cardPeriodsOf('daily_checkin'));
+    }
   });
 
   it('別校的卡不蓋這一校加開的課', async () => {
@@ -934,7 +962,7 @@ run('打卡與開課表的先後（#3210）', () => {
 
       it('分校範圍（c1）：受限管理員只看到自己分校的試聽生，全範圍兩校都有；老師只看自己的班', async () => {
         const campus = await one(
-          "insert into campuses (org_id, name, attendance_mode) values ($1, '另一間日到班', 'daily_checkin')",
+          "insert into campuses (org_id, name, card_periods) values ($1, '另一間日到班', '{(2000-01-01 00:00+08,)}')",
           [ctx.orgId],
         );
         const klass = await one(
@@ -1009,10 +1037,10 @@ run('打卡與開課表的先後（#3210）', () => {
         ],
       );
       expect(days.meta.monthlyAbsentCount).toBe(0);
-      const cards = await get<{ dailyCheckinCampusIds: string[] }>(
+      const cards = await get<{ campuses: Array<{ id: string; mode: string }> }>(
         `/api/me/attendance/checkins?${range}`,
       );
-      expect(cards.dailyCheckinCampusIds).toEqual([fx.daily]);
+      expect(cards.campuses.map((k) => [k.id, k.mode])).toEqual([[fx.daily, 'daily_checkin']]);
     });
   });
 });

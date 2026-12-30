@@ -44,6 +44,8 @@ export interface ParentSession {
   courseName: string | null;
   /** 班的分校（#1075，家長到班頁判斷今天要不要刷卡） */
   campusId: string | null;
+  /** 這堂是刷卡的課（#3493） */
+  dailyCheckin: boolean;
   campusName: string | null;
   /** 班開了個人聯絡簿（國小模式）：詳情顯示當天的聯絡簿＋簽收，不顯示教務日誌的作業（#1100 #26） */
   usesContactBook: boolean;

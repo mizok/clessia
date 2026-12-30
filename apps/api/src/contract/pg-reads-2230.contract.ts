@@ -91,7 +91,7 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
     fx.parentPhone = account!.phone;
     ctx.orgId = await one("insert into organizations (name) values ('#2230 契約：pg 讀取')", []);
     fx.campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'c1', 'daily_checkin')",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'c1', '{(2000-01-01 00:00+08,)}')",
       [ctx.orgId],
     );
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

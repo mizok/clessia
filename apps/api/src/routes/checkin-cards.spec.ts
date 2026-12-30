@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cardBlockedReason, generateCardCode, normalizeCardCode } from '../lib/checkin-cards';
+import type { AttendanceMode } from '../lib/attendance-mode';
+import { cardPeriodsOf } from '../test-utils/card-periods';
 
 /**
  * #1100 #42 到班卡的路由層：權限怎麼分（重印 vs 新開）、錯誤怎麼對成 HTTP、稽核有沒有寫。
@@ -223,7 +225,7 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   /** `modes`＝在籍班級各自分校的點名方式 */
   const cardsTable = (
     rows: unknown[],
-    modes: Array<string | { mode: string; status: string }> = ['daily_checkin'],
+    modes: Array<AttendanceMode | { mode: AttendanceMode; status: string }> = ['daily_checkin'],
     failTable?: string,
     trials: unknown[] = [],
   ) => ({
@@ -235,7 +237,9 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
             ? trials
             : modes.map((m) => ({
                 status: typeof m === 'string' ? 'active' : m.status,
-                classes: { campuses: { attendance_mode: typeof m === 'string' ? m : m.mode } },
+                classes: {
+                  campuses: { card_periods: cardPeriodsOf(typeof m === 'string' ? m : m.mode) },
+                },
               }));
       const q = {
         select: () => q,
@@ -284,7 +288,7 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   );
 
   it('只有試聽、沒有報名 → TRIAL_ONLY；有報名又來試聽 → 照報名判（#3230）', async () => {
-    const reason = async (modes: string[]) =>
+    const reason = async (modes: AttendanceMode[]) =>
       (
         (await (await get(cardsTable([], modes, undefined, [{ id: 't1' }]))).json()) as {
           cardBlockedReason: string | null;
@@ -317,13 +321,13 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
 
 describe('不用到班卡的判準（#3241）', () => {
   it.each([
-    [['per_session'], 'PER_SESSION_ONLY'],
-    [['per_session', 'per_session'], 'PER_SESSION_ONLY'],
-    [['per_session', 'daily_checkin'], null],
-    [['daily_checkin'], null],
+    [[false], 'PER_SESSION_ONLY'],
+    [[false, false], 'PER_SESSION_ONLY'],
+    [[false, true], null],
+    [[true], null],
     [[], null],
-  ])('在籍分校 %j → %s', (modes, reason) => {
-    expect(cardBlockedReason(modes, false)).toBe(reason);
+  ])('在籍分校要不要發卡 %j → %s', (usesCards, reason) => {
+    expect(cardBlockedReason(usesCards, false)).toBe(reason);
   });
 });
 

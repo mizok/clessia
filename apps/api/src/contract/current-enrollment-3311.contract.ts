@@ -85,7 +85,7 @@ run('#3311 目前在班：班級列表、班級名單、學生列表同一批人
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#3311 契約：目前在班')", []);
     const campus = await one(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session')",
+      "insert into campuses (org_id, name, card_periods) values ($1, 'A 校', '{}')",
       [ctx.orgId],
     );
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [

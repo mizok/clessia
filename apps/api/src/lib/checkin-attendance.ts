@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { resolveAttendanceModes, type AttendanceMode } from './attendance-mode';
+import { loadAttendanceModes, type AttendanceModes } from './attendance-mode';
 import { isCancelledSession, toSessionRows } from './cancelled-session';
 import {
   enrolledEventIds,
@@ -56,7 +56,7 @@ interface CheckinAttendanceInput {
   orgId: string;
   date: string;
   events: readonly CheckinEvent[];
-  modeOf: (campusId: string | null | undefined) => AttendanceMode;
+  modes: Pick<AttendanceModes, 'ofSession'>;
   cards: readonly CheckinCard[];
 }
 
@@ -73,6 +73,14 @@ const fromCardRow = (card: Record<string, any>, date: string) => ({
       : ('all' as const),
   untickedSessionIds: (card['unticked_session_ids'] as string[] | null) ?? [],
 });
+
+/** 這堂是不是刷卡的課：看它的下課時刻（#3493） */
+const isDailyEvent = (
+  modes: Pick<AttendanceModes, 'ofSession'>,
+  date: string,
+  event: CheckinEvent,
+): boolean =>
+  modes.ofSession(event.campus_id, { date, endTime: event.end_time ?? null }) === 'daily_checkin';
 
 /** 試聽的那幾堂；停課的不算 */
 function trialEventIds(events: readonly CheckinEvent[], trialSessionIds: readonly string[]) {
@@ -101,14 +109,14 @@ function cameToSession(
  * 打卡當下（`writeDailyCheckin`）、打卡後才建出 event 的課（`backfillCheckinAttendance`）、
  * 復課的堂（`lib/uncancel-attendance.ts`）、撤假的堂（`routes/leaves.ts`，#3256）都走它。
  *
- * - 隨堂點名分校的課不寫（rules/attendance-rules.md 1.2），只寫實際有報名（`enrolledEventIds`）或試聽、沒停課的課
+ * - 隨堂點名的課不寫（rules/attendance-rules.md 1.2），只寫實際有報名（`enrolledEventIds`）或試聽、沒停課的課
  * - 被假單蓋到的寫 `on_leave` 不寫 `present`（#1201）：請假連動只寫得到建單當下**已經存在**的 event
  * - 他沒來上的（`cameTo` 不含、或行政代刷時沒勾）不寫出席，留著沒有紀錄
  * - **只補沒有的，不動已經存在的**：掃碼是機器讀到一張卡，不該推翻老師的判斷。
  *   取消打卡只刪 `present`，這裡寫的 `on_leave` 跟著假單走
  */
 function checkinAttendanceRows(input: CheckinAttendanceInput): CheckinAttendanceRow[] {
-  const daily = input.events.filter((e) => input.modeOf(e.campus_id) === 'daily_checkin');
+  const daily = input.events.filter((e) => isDailyEvent(input.modes, input.date, e));
   const eventById = new Map(daily.map((event) => [event.id, event]));
 
   return input.cards.flatMap((card) => {
@@ -214,9 +222,9 @@ export async function planAttendanceFromCards(
   if (events.length === 0) return { rows: [], error: null };
 
   const campusIds = [...new Set(events.flatMap((e) => (e.campus_id ? [e.campus_id] : [])))];
-  const modes = await resolveAttendanceModes(supabase, orgId, campusIds);
-  if (modes.error) return { rows: [], error: modes.error };
-  const daily = events.filter((e) => modes.modeOf(e.campus_id) === 'daily_checkin');
+  const { modes, error: modeError } = await loadAttendanceModes(supabase, orgId, campusIds);
+  if (modeError) return { rows: [], error: modeError };
+  const daily = events.filter((e) => isDailyEvent(modes, date, e));
   if (daily.length === 0) return { rows: [], error: null };
 
   const classIds = [
@@ -291,7 +299,7 @@ export async function planAttendanceFromCards(
     }
   }
   return {
-    rows: checkinAttendanceRows({ orgId, date, events: daily, modeOf: modes.modeOf, cards }),
+    rows: checkinAttendanceRows({ orgId, date, events: daily, modes, cards }),
     error: null,
   };
 }

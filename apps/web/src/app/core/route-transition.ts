@@ -53,7 +53,10 @@ export function urlDepth(snapshot: ActivatedRouteSnapshot | null | undefined): n
   return depth;
 }
 
-/** 路徑＋query 一模一樣（只差 hash）：不是換頁，是頁內的面板開關（`#changes` 這類） */
+/**
+ * 路徑一樣（只差 query 或 hash）：人沒離開這一頁，不是換頁。播換頁 VT 的話，同一頁的新舊畫面錯開 12px 疊在一起，
+ * 整頁都是雙影（#3665：儀表板點逾期進帳單頁，再點底部「帳單」）。頁內要有過程的自己用 `injectViewTransition`
+ */
 export function samePage(
   from: ActivatedRouteSnapshot | null | undefined,
   to: ActivatedRouteSnapshot | null | undefined,
@@ -64,10 +67,7 @@ export function samePage(
     for (let r = s; r; r = r.firstChild) segs.push(...r.url.map((u) => u.path));
     return segs.join('/');
   };
-  return (
-    path(from) === path(to) &&
-    JSON.stringify(from.queryParams ?? {}) === JSON.stringify(to.queryParams ?? {})
-  );
+  return path(from) === path(to);
 }
 
 /**
@@ -94,7 +94,7 @@ export function routeDirection(fromDepth: number, toDepth: number): RouteDirecti
  * `withViewTransitions({ onViewTransitionCreated })` 的 callback。
  *
  * - **減少動態**：直接 `skipTransition()` —— 畫面照樣換，只是不走過程（設計稿 Q3，照 A6 全關）。
- * - **只改 hash**（課表「全部異動」的 `#changes`）：也 `skipTransition()`。面板自己有進退場（#1634）；
+ * - **路徑一樣、只改 query 或 hash**（`samePage`）：也 `skipTransition()`。課表「全部異動」的 `#changes` 面板自己有進退場（#1634）；
  *   換頁 VT 會在面板動到一半時把整頁凍成快照、再把內容區淡進來 —— 看起來是外框瞬間出現、
  *   內容慢慢變實（#2292，使用者 11-05 錄影）。
  * - **窄螢幕、前後都在自己有轉場的殼層裡**（`NARROW_OWN_TRANSITION`）：也 `skipTransition()`。
