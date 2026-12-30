@@ -22,7 +22,7 @@ function exam(over: Partial<AcademyExamListItem> & { id: string }): AcademyExamL
     subjectId: null,
     subjectName: '數學',
     classCount: 1,
-    classes: [{ id: 'c-2a', name: '國二數學 A 班', courseId: 'k1' }],
+    classes: [{ id: 'c-2a', name: '國二數學 A 班', courseId: 'k1', myAccess: 'edit' }],
     scoreCount: 0,
     expectedCount: 18,
     expectedCountMissing: false,
@@ -96,6 +96,23 @@ describe('老師端成績登錄（#3122）', () => {
     await render({ pending: [exam({ id: 'e1', scoreCount: 3 })] });
     expect(text()).toContain('1 場登到一半。');
     expect(text()).not.toContain('還沒開始登');
+  });
+
+  // #3545：點進去寫「只能看」，列表就不能寫「進行中」
+  it.each([
+    ['active', ['read'], '小考 · 只能看'],
+    ['active', ['read', 'none'], '小考 · 只能看'],
+    ['active', ['read', 'edit'], '小考 · 進行中'],
+    ['closed', ['read'], '小考 · 已完成'],
+  ] as const)('考試 %s、各班 %j → 寫「%s」', async (status, access, want) => {
+    const classes = access.map((myAccess, i) => ({
+      id: `c${i}`,
+      name: `班${i}`,
+      courseId: 'k',
+      myAccess,
+    }));
+    await render({ pending: [exam({ id: 'e1', status, classes })] });
+    expect(rows()[0].textContent).toContain(want);
   });
 
   it('考試列：連到老師的登分頁；跨班只寫自己的班＋「另 N 個班」、進度標「（全場）」；單班不標', async () => {
