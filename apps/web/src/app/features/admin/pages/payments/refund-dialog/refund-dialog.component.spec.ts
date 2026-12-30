@@ -198,6 +198,22 @@ describe('RefundDialogComponent（#3434）', () => {
     expect(m.close).toHaveBeenCalledWith({ id: 'inv-1' });
   });
 
+  it('少收到付清、報名轉正式：繳費前有來上課的列出來，不是幾秒就消失的提示（#3490）', async () => {
+    const rows = [{ enrollmentId: 'e1', toConfirm: [{ sessionId: 's1' }] }];
+    const p = plan({ reason: 'overpaid', lowerBy: 0, refund: 500 });
+    const m = await mount(options({ netPaid: 3500, overpaid: 500 }), p, {
+      refund: vi
+        .fn()
+        .mockReturnValue(of({ data: { id: 'inv-1' }, refund: p, arrivalsToMark: rows })),
+    });
+    m.button('退費')!.click();
+    await m.settle();
+    expect(m.open).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ data: { rows } }),
+    );
+  });
+
   it('還在班上、沒多繳：四個原因；教材沒有就不列', async () => {
     const m = await mount(options());
     expect(m.radios('為什麼退')).toEqual(['他不來了', '還會來，有幾堂不收', '收錯了，全退']);

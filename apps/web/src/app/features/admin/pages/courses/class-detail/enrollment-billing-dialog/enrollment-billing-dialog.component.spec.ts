@@ -275,6 +275,25 @@ describe('EnrollmentBillingDialogComponent', () => {
       expect(saveButton().disabled).toBe(true);
     });
 
+    it('新帳單 0 元變正式：繳費前有來上課的列出來（#3490）', async () => {
+      await setup(
+        enrollment({ ...monthly, status: 'pending_payment' }),
+        emptyPackResponse,
+        templates,
+        REISSUE,
+      );
+      await fill({ billingMode: 'period', feeTemplateId: 'ft-p' });
+      const rows = [{ enrollmentId: 'e1', toConfirm: [{ sessionId: 's1' }] }];
+      enrollments.changeBilling.mockReturnValue(
+        of({ data: enrollment(monthly), plan: REISSUE, arrivalsToMark: rows }),
+      );
+      saveButton().click();
+      expect(dialogService.open).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({ data: { rows } }),
+      );
+    });
+
     it('存的時候帳單剛好變了：說明留著、金額重算，不關視窗', async () => {
       await setup(
         enrollment({ ...monthly, status: 'pending_payment' }),

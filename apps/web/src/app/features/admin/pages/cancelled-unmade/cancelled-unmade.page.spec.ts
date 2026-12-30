@@ -1,3 +1,4 @@
+import { DialogService } from 'primeng/dynamicdialog';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { AuthService } from '@core/auth.service';
@@ -209,6 +210,25 @@ describe('CancelledUnmadePage（#3472）', () => {
     expect(t.q('[data-testid="choose-keep"]')).toBeNull();
     expect(t.q('[data-testid="unmade-choose"]')!.textContent).toContain(
       '退錢、不退要有財務管理權限的人來選。',
+    );
+  });
+
+  it('退錢讓帳單付清、報名轉正式：繳費前有來上課的列出來（#3490）', () => {
+    const rows = [{ enrollmentId: 'e1', toConfirm: [{ sessionId: 's1' }] }];
+    const t = setup(true, [LIST], () => of({ left: 0, arrivalsToMark: rows } as { left: number }));
+    const open = vi
+      .spyOn(t.f.debugElement.injector.get(DialogService), 'open')
+      .mockReturnValue(null as never);
+    t.toChoose();
+    t.click(t.q('[data-testid="choose-refund"]'));
+    t.click(t.button('填金額'));
+    t.type('#batch-amount', '500');
+    t.click(t.button('確定'));
+    t.type('#refund-reason', '颱風停課');
+    t.click(t.q('[data-testid="refund-save"]'));
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ data: { rows } }),
     );
   });
 
