@@ -102,11 +102,9 @@ run('不收的堂後來記成有來（#3475）', () => {
       "insert into organizations (name, attendance_responsible) values ('#3475 契約：不收的堂有來', 'teacher')",
       [],
     );
+    // 點名方式不用設：新分校預設一直是刷卡
     const campus = (name: string) =>
-      one("insert into campuses (org_id, name, attendance_mode) values ($1, $2, 'daily_checkin')", [
-        ctx.orgId,
-        name,
-      ]);
+      one('insert into campuses (org_id, name) values ($1, $2)', [ctx.orgId, name]);
     fx.c1 = await campus('C1');
     fx.c2 = await campus('C2');
     fx.staff = await one(
