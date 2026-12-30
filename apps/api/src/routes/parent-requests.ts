@@ -19,6 +19,7 @@ import {
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { approveEnrollmentRequest } from '../lib/enrollment-approve';
+import { zeroAmountMessage } from '../lib/enrollment-first-invoice';
 import { notifyEnrollmentApproved } from '../lib/notify-events';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { getAuth } from '../lib/get-auth';
@@ -681,6 +682,8 @@ app.openapi(
         return c.json({ error: '孩子已經在這班', code: 'ALREADY_ENROLLED' }, 409);
       case 'no-billing-period':
         return noBillingPeriodError(c, r);
+      case 'no-lessons-left':
+        return c.json({ error: r.message, code: 'NO_LESSONS_LEFT' }, 400);
       case 'invalid-fee-template':
         return c.json(
           { error: '價目表不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
@@ -697,7 +700,10 @@ app.openapi(
         );
       case 'zero-amount-note-required':
         return c.json(
-          { error: '0 元要寫原因（為什麼不收）', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+          {
+            error: zeroAmountMessage(r, '0 元要寫原因（為什麼不收）', '要寫原因（為什麼不收）'),
+            code: 'ZERO_AMOUNT_NOTE_REQUIRED',
+          },
           400,
         );
       case 'finance-required':

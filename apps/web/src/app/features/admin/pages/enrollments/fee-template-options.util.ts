@@ -29,15 +29,15 @@ export function feeTemplateOptions(
 
 /**
  * 第一張帳單的試算結果。擋下時是伺服器寫好的那句：`noPeriod`＝要用的期還沒建（要建哪一期）、
- * `tooEarly`＝生效迄早於開課日（#3531；只有直接報名填得到生效迄）
+ * `noLessons`＝生效起迄或班結束以前沒有課（#3531），要改日期
  */
 export interface FirstInvoicePreview {
   readonly preview: ProrationPreview | null;
   readonly noPeriod: string | null;
-  readonly tooEarly: string | null;
+  readonly noLessons: string | null;
 }
 
-export const NO_PREVIEW: FirstInvoicePreview = { preview: null, noPeriod: null, tooEarly: null };
+export const NO_PREVIEW: FirstInvoicePreview = { preview: null, noPeriod: null, noLessons: null };
 
 export function firstInvoicePreview(
   call: Observable<ProrationPreview>,
@@ -49,16 +49,23 @@ export function firstInvoicePreview(
       return of({
         preview: null,
         noPeriod: said('NO_BILLING_PERIOD'),
-        tooEarly: said('EFFECTIVE_TO_TOO_EARLY'),
+        noLessons: said('EFFECTIVE_TO_TOO_EARLY') ?? said('NO_LESSONS_LEFT'),
       });
     }),
   );
 }
 
-/** 金額後面的說明：算在哪一期、哪天開課、怎麼折算（「10–12 月，10/5 開課」） */
+/** 金額後面的說明：算在哪一期、為什麼是那期、怎麼折算（「10–12 月，10/5 開課」「2 月，下一堂課 2/3」） */
 export function firstInvoiceDetail(p: ProrationPreview): string {
-  const [, month, day] = p.opensOn?.split('-').map(Number) ?? [];
-  return [p.periodLabel, month && `${month}/${day} 開課`, p.note].filter(Boolean).join('，');
+  const day = (date: string) => date.split('-').slice(1).map(Number).join('/');
+  return [
+    p.periodLabel,
+    p.opensOn && `${day(p.opensOn)} 開課`,
+    p.nextLessonOn && `下一堂課 ${day(p.nextLessonOn)}`,
+    p.note,
+  ]
+    .filter(Boolean)
+    .join('，');
 }
 
 /**

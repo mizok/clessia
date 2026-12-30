@@ -94,7 +94,7 @@ export interface ReopenedClassEndSession {
   readonly waivedAmount: number;
   /** 不收列的來源：收班時決定＝class_end；在停課名單存的＝class_cancel；沒有列＝null */
   readonly source: string | null;
-  /** 帳單在那次收班以前就開好（作廢重開看原本那張，等 #3501）；還沒開帳＝false。不在這裡濾 */
+  /** 帳單在那次收班以前就開好（作廢重開看原本那張）；還沒開帳＝false。不在這裡濾 */
   readonly invoiceIssuedBeforeClassEnd: boolean;
 }
 
@@ -263,7 +263,8 @@ async function scanSessions(
 
   const { rows: items } = await db.query(
     `select ii.invoice_id, ii.enrollment_id, ii.period_month::text as period_month, ii.billing_period_id,
-            i.created_at::text as invoice_at
+            -- 作廢重開的照第一張開帳的時間（#3501 重開照抄 priced_at）
+            coalesce(ii.priced_at, i.created_at)::text as invoice_at
        from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
       where i.org_id = $1::uuid and i.voided_at is null and ii.type = 'tuition'
         and ii.enrollment_id = any($2::uuid[])`,
@@ -357,7 +358,6 @@ async function scanSessions(
         makeupSessionId: leave?.makeupSessionId ?? null,
         makeupLeaveAt: leave?.leaveAt.toISOString() ?? null,
         waiver: waivers.get(`${e.id}|${s.id}`) ?? null,
-        // ponytail: 作廢重開要看原本那張的開帳時間，等 #3501 存下來後改讀那欄
         invoiceIssuedBeforeClassEnd: !!s.run_at && !!invoice && invoice.invoice_at < s.run_at,
       });
     }

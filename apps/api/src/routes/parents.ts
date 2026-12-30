@@ -590,15 +590,12 @@ function enrollFailureResponse(
       );
     case 'no-billing-period':
       return noBillingPeriodError(c, outcome);
+    case 'zero-amount-note-required':
+    case 'no-lessons-left':
+      return batchPlanError(c, outcome);
     default:
-      // 照方案價時只剩 0 元沒原因（amount-note／finance 不會發生）
-      return c.json(
-        {
-          error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
-          code: 'ZERO_AMOUNT_NOTE_REQUIRED',
-        },
-        400,
-      );
+      // 照方案價、剛建的學生不會發生（已在班上、改金額要原因、要財務權限）
+      throw new Error(`enroll new student: ${outcome.status}`);
   }
 }
 

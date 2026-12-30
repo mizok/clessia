@@ -522,11 +522,12 @@ run('家長續課頁：舊班與下一班（#3528、#3470）', () => {
          values ($1, $2, $3, '18:00', '19:00', $4, 'unassigned')`,
         [ctx.orgId, klass, day(n), status],
       );
-    const slot = (klass: string, n: number) =>
+    /** 第 n 天起生效、每週上課那天跟第 `lesson` 天同一個星期幾 */
+    const slot = (klass: string, n: number, lesson = n) =>
       q(
         `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
-         values ($1, 1, '18:00', '19:00', $2)`,
-        [klass, day(n)],
+         values ($1, extract(isodow from $3::date), '18:00', '19:00', $2)`,
+        [klass, day(n), day(lesson)],
       );
     const at = async (start: string | null, setup: (b: string) => Promise<unknown>) => {
       const { b, kid } = await ended({ start });
@@ -543,9 +544,11 @@ run('家長續課頁：舊班與下一班（#3528、#3470）', () => {
         await lesson(b, 1);
       }),
     ).toEqual(['A→B']);
-    // 沒產生課：看固定課表生效日
+    // 沒產生課：看固定課表第一次輪到上課那天（#3531）
     expect(await at(null, (b) => slot(b, 0))).toEqual([]);
     expect(await at(null, (b) => slot(b, 1))).toEqual(['A→B']);
+    // 時段今天生效、第一次上課在 3 天後 → 還列
+    expect(await at(null, (b) => slot(b, 0, 3))).toEqual(['A→B']);
   });
 
   it('B 在已經開始的期中途才開：寫 B 開始日所在的那期，不跳到再下一期', async () => {

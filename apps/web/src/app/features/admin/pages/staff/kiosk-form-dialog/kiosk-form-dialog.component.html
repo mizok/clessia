@@ -6,7 +6,7 @@
       <input
         id="kiosk-name"
         pInputText
-        class="w-full"
+        class="h-11 w-full"
         placeholder="例如：本校門口"
         [ngModel]="name()"
         (ngModelChange)="name.set($event)"
@@ -23,7 +23,7 @@
         optionLabel="label"
         optionValue="value"
         placeholder="選擇分校"
-        styleClass="w-full"
+        styleClass="h-11 w-full"
         appendTo="body"
         [ngModel]="campusId()"
         (ngModelChange)="campusId.set($event)"

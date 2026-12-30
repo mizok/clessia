@@ -853,7 +853,7 @@ export async function endClasses(
 
 /**
  * 堂數制還有剩堂的列進已繳之後的錢（計畫席 12-26 裁 B）：「還剩 N 堂」，沒有金額。
- * 跟堂數帳同一套算法（`packsLeft`）；剩餘不受這次取消的課影響；停權改退班的，停權那段照樣不扣（#3402），所以做完再算跟預覽相同。
+ * 剩餘不受這次取消的課影響；停權改退班的，停權那段照樣不扣（#3402），所以做完再算跟預覽相同。
  */
 export async function withPackRemaining(
   db: Queryable,
@@ -861,24 +861,25 @@ export async function withPackRemaining(
   preview: ClassEndPreview,
 ): Promise<ClassEndPreview> {
   if (preview.ending.length === 0) return preview;
-  const lefts = await packsLeft(db, {
+  const left = await packsLeft(db, {
     orgId: input.orgId,
     enrollmentIds: preview.ending.map((p) => p.enrollmentId),
     today: input.today,
   });
-  const extra: Array<ClassEndPreview['paidAfter'][number]> = [];
-  for (const [enrollmentId, left] of lefts) {
-    const name = preview.ending.find((p) => p.enrollmentId === enrollmentId)!.name;
-    if (left > 0) {
-      extra.push({
-        enrollmentId,
-        campusId: preview.campusId,
-        name,
-        label: `還剩 ${left} 堂`,
-        paid: null,
-      });
-    }
-  }
+  const extra = preview.ending.flatMap((p) => {
+    const n = left.get(p.enrollmentId);
+    return n === undefined || n <= 0
+      ? []
+      : [
+          {
+            enrollmentId: p.enrollmentId,
+            campusId: preview.campusId,
+            name: p.name,
+            label: `還剩 ${n} 堂`,
+            paid: null,
+          },
+        ];
+  });
   if (extra.length === 0) return preview;
   return {
     ...preview,

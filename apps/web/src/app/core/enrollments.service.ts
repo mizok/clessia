@@ -277,6 +277,8 @@ export interface ProrationPreview {
   periodLabel: string;
   /** 報名比開課早時的開課日；其餘 null */
   opensOn: string | null;
+  /** 報名那期已經沒課、算在下一堂課那期時，那堂哪天上；其餘 null（#3531） */
+  nextLessonOn: string | null;
 }
 
 export interface CopyFromClassInput extends BatchPlan {

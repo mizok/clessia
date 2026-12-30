@@ -6,7 +6,8 @@
  * `closed`＝收掉又重開、中間停的那段（收班隔天～重開前一天），不收（擁有者 12-26）。`planned`＝那段裡沒有一次收班取消過課，
  * 本來就排到那天：結束日所在的那一期照原價（計畫席 12-27），怎麼算見 `prorateByDays`。
  *
- * `opensOn`＝開課日（#3529）：班開始日與最早一堂沒取消的課取晚的，一堂都還沒產生的看固定課表最早的生效日。
+ * `opensOn`＝開課日（#3529）：班開始日與最早一堂沒取消的課取晚的，一堂都還沒產生的看固定課表：
+ * 班開始日與時段生效日取晚的那天起，第一次輪到那個星期幾（#3531）；已經結束的時段、算出來晚於時段或班結束日的不算。
  * **有人來上過課，開課日就不晚於最早那次出席**：開始日改錯時，那期的帳照開、
  * 提醒照來（反方席 12-27）。存班級時已經擋（`firstAttended`），這是後盾。`start` 也一樣，不然按天會折成 0 天。
  * 哪些堂算、算哪一天，同 `periodSessions`：調過的照原本那天、停課已補的算、純加課與補課不算。
@@ -27,8 +28,14 @@ export async function classDays(
             coalesce(gaps.closed, '[]'::json) as closed,
             -- greatest／least 都跳過 null
             least(greatest(c.start_date, coalesce(lessons.first,
-              (select min(slot.effective_from) from public.schedules slot
-                where slot.class_id = c.id))), lessons.first_attended)::text as opens_on,
+              (select min(f.day) from public.schedules slot
+                cross join lateral (select greatest(c.start_date, slot.effective_from) as since) x
+                cross join lateral (
+                  select x.since + (slot.weekday - extract(isodow from x.since)::int + 7) % 7 as day) f
+                where slot.class_id = c.id
+                  and (slot.effective_to is null
+                       or slot.effective_to >= greatest(f.day, (now() at time zone 'Asia/Taipei')::date))
+                  and (c.end_date is null or f.day <= c.end_date)))), lessons.first_attended)::text as opens_on,
             lessons.first_attended::text as first_attended,
             lessons.first_held::text as first_held
        from public.classes c
