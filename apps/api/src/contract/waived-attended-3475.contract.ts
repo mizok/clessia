@@ -346,9 +346,9 @@ run('不收的堂後來記成有來（#3475）', () => {
 
     expect((await batch(s.event, 'present'))['waivedNames']).toEqual(['小明']);
     expect(await notes()).toEqual(expected(s.date, invoice));
-    expect(await q('select amount from invoice_items where invoice_id = $1', [invoice])).toEqual([
-      { amount: -375 },
-    ]);
+    expect(
+      await q('select amount::int from invoice_items where invoice_id = $1', [invoice]),
+    ).toEqual([{ amount: -375 }]);
 
     expect((await batch(s.event, 'present'))['waivedNames']).toBeUndefined();
     await batch(s.event, 'absent');
