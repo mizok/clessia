@@ -339,6 +339,17 @@ run('停課沒補課（#3472）', () => {
       rows: [{ enrollmentId: a.enrollment, sessionIds: [s[2]] }],
     });
     expect(saved.status).toBe(403);
+    // 改選（拿掉不退）也是財務的事：只有課程管理的人不能撤（擁有者 12-27，#3472 定案 3）
+    const undo = await app.request(
+      '/api/cancelled-unmade/keeps',
+      {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enrollmentId: a.enrollment, sessionIds: [s[2]] }),
+      },
+      env,
+    );
+    expect(undo.status).toBe(403);
     ctx.permissions = [];
     expect((await list()).status).toBe(403);
     ctx.permissions = ['manage_finance'];
@@ -415,6 +426,14 @@ run('停課沒補課（#3472）', () => {
   it('退錢：只減帳單（不記退款）、平均記到勾的堂；之後不在名單；多繳的列在還沒退', async () => {
     const s = await makeSessions([2, 5, 6]);
     const a = await student('小明', { paid: 3000 });
+    const payments = async () =>
+      (
+        await q<{ id: string; kind: string; amount: number }>(
+          'select id, kind, amount::int as amount from payment_records where invoice_id = $1 order by id',
+          [a.invoice],
+        )
+      ).map((p) => `${p.id}|${p.kind}|${p.amount}`);
+    const before = await payments();
     const r = await decide({
       choice: 'refund',
       reason: '颱風停課，家長要退錢',
@@ -476,6 +495,10 @@ run('停課沒補課（#3472）', () => {
     );
     expect(rv).toMatchObject({ status: 'done' });
     expect((await list()).body.data).toHaveLength(3);
+    // 停課退錢只減帳單：撤回（錢沒給）後帳單加回原樣，收款紀錄沒有多也沒有少（討論席 12-30）
+    expect(await total(a.invoice!)).toEqual({ total: 3000, net: 3000 });
+    expect(await payments()).toEqual(before);
+    expect((await list()).body.owed ?? []).toEqual([]);
   });
 
   it('待退清單選了不退，再撤回停課退錢、重選退錢：新的多繳要回到待退清單（討論席 12-30 第 4 點）', async () => {
