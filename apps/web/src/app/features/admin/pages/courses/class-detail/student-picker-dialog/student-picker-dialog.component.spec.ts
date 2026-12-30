@@ -281,6 +281,13 @@ describe('StudentPickerDialogComponent', () => {
       expect(c['confirmError']()).toBe('還沒填：費用方案');
     });
 
+    it('選到的學生帶去試算（#3489）', () => {
+      pick('student-1', 'student-2');
+      fixture.detectChanges();
+      const fields = fixture.debugElement.query(By.directive(BatchPlanFieldsComponent));
+      expect(fields.componentInstance.studentIds()).toEqual(['student-1', 'student-2']);
+    });
+
     it('送出帶方案與生效起（今天），沒有談定金額', () => {
       const c = pickWithPlan('student-1');
       c['confirm']();

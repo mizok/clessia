@@ -70,6 +70,18 @@ describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
     expect(copyFromClass).not.toHaveBeenCalled();
   });
 
+  it('選到的學生帶去試算（#3489：試聽過這班的人金額會不一樣）', () => {
+    const { cmp, el, fixture } = setup();
+    cmp.sourceEnrollments.set([
+      { id: 'e1', studentId: 's1', status: 'active' },
+      { id: 'e2', studentId: 's2', status: 'suspended' },
+    ]);
+    fixture.detectChanges();
+    expect(el.querySelector('app-batch-plan-fields')).not.toBeNull();
+    const fields = fixture.debugElement.query(By.directive(BatchPlanFieldsComponent));
+    expect(fields.componentInstance.studentIds()).toEqual(['s1']);
+  });
+
   it('來源班已經結束：跟著班結束的照結束前的狀態算人數，自己退班的不算（#3476）', () => {
     const { cmp } = setup();
     cmp.sourceEnrollments.set([

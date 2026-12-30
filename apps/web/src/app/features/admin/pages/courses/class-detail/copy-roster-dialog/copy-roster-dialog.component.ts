@@ -122,13 +122,14 @@ export class CopyRosterDialogComponent implements OnInit {
   protected readonly sourceEnrollments = signal<Enrollment[]>([]);
   protected readonly selectedStatuses = signal<EnrollmentStatus[]>(['active', 'pending_payment']);
 
-  protected readonly filteredCount = computed(() => {
+  protected readonly filteredStudentIds = computed(() => {
     const statuses = this.selectedStatuses();
     // 跟著班結束的照結束前的狀態算（#3476，API 同）
-    return this.sourceEnrollments().filter((e) =>
-      statuses.includes(e.statusBeforeClassEnd ?? e.status),
-    ).length;
+    return this.sourceEnrollments()
+      .filter((e) => statuses.includes(e.statusBeforeClassEnd ?? e.status))
+      .map((e) => e.studentId);
   });
+  protected readonly filteredCount = computed(() => this.filteredStudentIds().length);
 
   protected readonly copyResult = signal<CopyFromClassResult | null>(null);
   /** 複製進來的報名從今天生效（API 同） */

@@ -75,6 +75,8 @@ export interface ScheduleTrialResult {
   invoiceNo: string | null;
   amount: number;
   dueDate: string;
+  /** 改安排：他已經報名原本那班（#3489） */
+  enrolled: boolean;
 }
 
 /** `POST /enrollment/:id/approve`（#1726）：沒給的欄位由伺服器決定（試算金額、機構預設期限） */
@@ -152,12 +154,13 @@ export class ParentRequestsService {
     );
   }
 
-  /** 完成（手動標）、取消、退回待處理；取消與退回待處理會作廢試聽單（收過錢 409）。排定走 scheduleTrial */
+  /** 完成（手動標）、取消、退回待處理；取消與退回待處理會作廢試聽單（收過錢 409）。排定走 scheduleTrial。
+   * `enrolled`＝拿掉的試聽，他已經報名那班（#3489） */
   setTrialStatus(
     id: string,
     status: Exclude<TrialRequestStatus, 'scheduled'>,
-  ): Observable<{ data: ParentRequest }> {
-    return this.http.patch<{ data: ParentRequest }>(`${this.endpoint}/trial/${id}`, { status });
+  ): Observable<{ data: ParentRequest; enrolled: boolean }> {
+    return this.http.patch<{ data: ParentRequest; enrolled: boolean }>(`${this.endpoint}/trial/${id}`, { status });
   }
 
   /** 安排試聽＝一個交易掛班、勾堂、開試聽單、申請轉已排定 */

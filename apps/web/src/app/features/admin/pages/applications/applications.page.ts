@@ -720,7 +720,10 @@ export class ApplicationsPage {
   ): void {
     if (status === r.status) return;
     this.parentRequests.setTrialStatus(r.id, status).subscribe({
-      next: (res) => this.replaceRequest(res.data),
+      next: (res) => {
+        this.replaceRequest(res.data);
+        this.warnIfEnrolled(res.enrolled);
+      },
       error: (err: { status?: number; error?: { error?: string } }) => {
         // 下拉已經在畫面上選了新值；換一個新物件讓它重畫回原本的狀態
         this.replaceRequest({ ...r });
@@ -748,7 +751,19 @@ export class ApplicationsPage {
       severity: 'success',
       summary: `已安排試聽 ${result.sessions.length} 堂，試聽單 ${result.invoiceNo ?? ''} 已開`,
     });
+    this.warnIfEnrolled(result.enrolled);
     this.load();
+  }
+
+  /** 報名時沒收試聽那堂的學費；試聽拿掉了，系統不自動改帳（#3489） */
+  private warnIfEnrolled(enrolled: boolean): void {
+    if (!enrolled) return;
+    this.messages.add({
+      severity: 'warn',
+      summary: '他已報名這班，學費要不要改請到帳單處理',
+      detail: '試聽那堂的學費報名時沒有收。',
+      life: 10_000,
+    });
   }
 
   /** 試聽的堂（沒取消的）：`12/9（二） 17:00、12/11（四） 17:00` */

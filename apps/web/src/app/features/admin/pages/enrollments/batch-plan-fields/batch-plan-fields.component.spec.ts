@@ -108,6 +108,41 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(text('batch-plan-missing')).toBeUndefined();
   });
 
+  // #3489：一個金額代表全部人，試聽過這班的人開出來會比較少
+  it('選到的人有試聽過這班的：寫實際金額會比較少；換掉那位就不寫，堂數制不問也不寫', () => {
+    const { fixture, pick, text, prorationPreview } = setup();
+    prorationPreview.mockImplementation(((p: { studentIds?: string[] }) =>
+      of({
+        fullAmount: 3000,
+        amount: 1333,
+        note: null,
+        periodLabel: '3 月',
+        opensOn: null,
+        trialCount: p.studentIds?.includes('tried') ? 1 : 0,
+      })) as never);
+    const choose = (...ids: string[]) => {
+      fixture.componentRef.setInput('studentIds', ids);
+      fixture.detectChanges();
+      fixture.detectChanges();
+    };
+    choose('tried', 'plain');
+    pick('monthly', 'ft-m');
+    expect(prorationPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ studentIds: ['tried', 'plain'] }),
+    );
+    expect(text('batch-plan-trial')).toBe(
+      '有試聽過這班的人，試聽那堂不收，實際金額會比較少，以帳單為準。',
+    );
+    choose('plain');
+    expect(text('batch-plan-trial')).toBeUndefined();
+    choose('tried');
+    expect(text('batch-plan-trial')).toBeTruthy();
+    prorationPreview.mockClear();
+    pick('session_pack', 'ft-s');
+    expect(prorationPreview).not.toHaveBeenCalled();
+    expect(text('batch-plan-trial')).toBeUndefined();
+  });
+
   it('還沒選班：不試算（算在哪一期要看班哪天開課）', () => {
     const { fixture, pick, text, prorationPreview } = setup();
     fixture.componentRef.setInput('classId', null);

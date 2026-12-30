@@ -148,6 +148,7 @@ export class StudentPickerDialogComponent implements OnInit {
 
   // 選中的人數
   protected readonly selectedCount = computed(() => this.selectedIds().size);
+  protected readonly selectedStudentIds = computed(() => [...this.selectedIds()]);
 
   // 選中的 Student 物件清單（Step 2 預覽用）
   protected readonly selectedStudents = computed(() =>
