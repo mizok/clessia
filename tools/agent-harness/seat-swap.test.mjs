@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, test } from 'node:test';
+
+import { nextName, readUsage, run } from './seat-swap.mjs';
+
+/** 全部用假的 herdr 與暫存資料夾：這支測試不會開席、不會碰真的分頁 */
+const NOW = Date.parse('2026-12-30T16:30:00+08:00');
+const OLD = 'labor-20261224-1240-n2';
+const NEW = 'labor-20261230-1630-n2';
+const PLAN = 'labor-plan-20261227-0106';
+const TALK = 'labor-20261224-1238-talk';
+const dirs = [];
+afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true })));
+
+function world({ ctx = '71.0', weekly = '18.0', status = 'done' } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'seat-swap-'));
+  dirs.push(root);
+  const seats = new Map();
+  const calls = [];
+  const add = (name, n, tokens) => {
+    const cwd = join(root, '.worktrees', name);
+    mkdirSync(join(cwd, 'apps/api'), { recursive: true });
+    mkdirSync(join(cwd, 'tmp/onboard'), { recursive: true });
+    writeFileSync(join(cwd, 'apps/api/.dev.vars'), 'x');
+    seats.set(name, {
+      name,
+      agent: 'claude',
+      agent_status: status,
+      cwd,
+      pane_id: `w2:p${n}`,
+      tab_id: `w2:t${n}`,
+      workspace_id: 'w2',
+      tokens,
+      agent_session: { value: `s${n}` },
+      screen: `Ctx\u00a0Used: ${ctx}%\nWeekly: ${weekly}%`,
+    });
+  };
+  add(OLD, 1);
+  add(PLAN, 2, { plan: '計畫' });
+  add(TALK, 3, { talk: '討論' });
+  mkdirSync(join(root, 'projects'));
+  const w = {
+    root,
+    seats,
+    calls,
+    now: NOW,
+    paneCount: 1,
+    failOn: null,
+    argv: ['claude', '--model', 'opus'],
+  };
+  const find = (key) =>
+    [...seats.values()].find((s) => [s.name, s.pane_id, s.tab_id].includes(key));
+  const reply = (args) => {
+    const [a, b, key] = args;
+    if (`${a} ${b}` === 'agent get') {
+      const seat = find(key);
+      if (!seat) throw new Error('agent_not_found');
+      return { agent: seat };
+    }
+    if (`${a} ${b}` === 'tab get') return { tab: { ...find(key), pane_count: w.paneCount } };
+    if (`${a} ${b}` === 'tab list') return { tabs: [...seats.values()] };
+    if (`${a} ${b}` === 'pane list') return { panes: [...seats.values()] };
+    if (`${a} ${b}` === 'pane process-info')
+      return {
+        process_info: { foreground_processes: [{ argv: ['node', 'x'] }, { argv: w.argv }] },
+      };
+    if (`${a} ${b}` === 'tab create') {
+      const name = args[args.indexOf('--label') + 1];
+      add(name, 9);
+      return { root_pane: find(name) };
+    }
+    throw new Error(`沒料到的 herdr ${args.join(' ')}`);
+  };
+  w.io = {
+    root,
+    state: join(root, 'state'),
+    projects: join(root, 'projects'),
+    self: '/opt/seat-swap.mjs',
+    now: () => w.now,
+    sleep: () => {},
+    sh: (cmd, args) => {
+      calls.push([cmd, ...args]);
+      if (w.failOn === cmd) throw new Error(`${cmd} 壞了`);
+      if (args[0] === 'worktree') mkdirSync(join(args[5], 'apps/api'), { recursive: true });
+    },
+    herdr: (...args) => {
+      calls.push(['herdr', ...args]);
+      return reply(args);
+    },
+    herdrText: (...args) => {
+      calls.push(['herdr', ...args]);
+      if (`${args[0]} ${args[1]}` === 'pane read') return find(args[2]).screen;
+      if (`${args[0]} ${args[1]}` === 'agent prompt') find(args[2]).screen += `\n${args[3]}`;
+      if (`${args[0]} ${args[1]}` === 'tab close') seats.delete(find(args[2]).name);
+      return '';
+    },
+  };
+  w.herdr = (verb) => calls.filter((c) => c[0] === 'herdr' && `${c[1]} ${c[2]}` === verb);
+  w.charter = (name = OLD) => {
+    const path =
+      name === PLAN
+        ? join(seats.get(PLAN).cwd, 'tmp/onboard/charter-plan-0106.md')
+        : join(root, 'herdr-team', `${name}.md`);
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, `# ${name}`);
+    utimesSync(path, w.now / 1000, w.now / 1000);
+    return path;
+  };
+  w.sha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+  /** 對話紀錄裡多一列；預設是收到的報到訊息 */
+  w.report = (to = PLAN, who = NEW, row = (content) => ({ type: 'queue-operation', content })) => {
+    const dir = join(root, 'projects', to);
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(
+      join(dir, `${seats.get(to).agent_session.value}.jsonl`),
+      `${JSON.stringify(row(`報到：${who}，接 ${OLD}`))}\n`,
+    );
+  };
+  w.log = () =>
+    readFileSync(join(w.io.state, 'log.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+  return w;
+}
+const refused = (result, why) => {
+  assert.equal(result.code, 2, result.text);
+  assert.match(result.text, why);
+};
+/** 走完一次 start，回交接檔的 sha */
+const started = (w) => {
+  const sha = w.sha(w.charter());
+  const result = run(['start', OLD], w.io);
+  assert.equal(result.code, 0, result.text);
+  return sha;
+};
+
+test('一換一：開一席、職務與模型照抄，核對後只關舊席那個分頁', () => {
+  const w = world();
+  const sha = started(w);
+  assert.equal(w.herdr('tab create').length, 1);
+  assert.deepEqual(w.herdr('agent start')[0].slice(-3), ['--', '--model', 'opus']);
+  assert.equal(w.herdr('tab close').length, 0, '還沒核對就不能關');
+  w.report();
+  const result = run(['finish', OLD, sha], w.io);
+  assert.equal(result.code, 0, result.text);
+  assert.deepEqual(w.herdr('tab close'), [['herdr', 'tab', 'close', 'w2:t1']]);
+  assert.deepEqual([...w.seats.keys()].sort(), [TALK, NEW, PLAN].sort());
+  assert.match(
+    w.seats.get(PLAN).screen,
+    /換手完成：labor-20261230-1630-n2 接 labor-20261224-1240-n2/,
+  );
+  assert.equal(existsSync(join(w.io.state, 'active.json')), false);
+});
+
+test('一換一：前一次還沒完成，不能再開第二個', () => {
+  const w = world();
+  started(w);
+  w.charter(TALK);
+  refused(run(['start', OLD], w.io), /還有一次換手沒完成|已經存在/);
+  refused(run(['start', TALK], w.io), /還有一次換手沒完成/);
+  assert.equal(w.herdr('tab create').length, 1);
+});
+
+test('不收多的參數：不能指定模型、數量或別的步驟', () => {
+  const w = world();
+  w.charter();
+  for (const argv of [
+    [],
+    ['start'],
+    ['start', OLD, 'opus'],
+    ['start', OLD, TALK],
+    ['open', OLD],
+    ['finish', OLD],
+  ])
+    refused(run(argv, w.io), /用法/);
+  assert.equal(w.calls.length, 0);
+});
+
+test('一天最多 6 次：第 7 次拒絕，隔天重算；拒絕後不卡住', () => {
+  const w = world();
+  w.charter();
+  mkdirSync(w.io.state);
+  const row = JSON.stringify({ at: '2026-12-30 09:00', step: 'start' });
+  writeFileSync(join(w.io.state, 'log.jsonl'), `${row}\n`.repeat(6));
+  refused(run(['start', OLD], w.io), /已經換了 6 次/);
+  assert.equal(w.herdr('tab create').length, 0);
+  w.now += 86_400_000;
+  w.charter();
+  assert.equal(run(['start', OLD], w.io).code, 0);
+});
+
+test('沒開成也算一次，但不卡住下一次', () => {
+  const w = world();
+  w.charter();
+  w.failOn = 'npm';
+  assert.equal(run(['start', OLD], w.io).code, 1);
+  assert.equal(w.herdr('tab create').length, 0);
+  assert.equal(w.log().filter((r) => r.step === 'start').length, 1);
+  assert.equal(existsSync(join(w.io.state, 'active.json')), false);
+});
+
+test('不關 w2：最後一個分頁、舊席換了分頁、分頁裡有別人，都不關', () => {
+  const cases = [
+    [(w) => [PLAN, TALK, NEW].forEach((n) => (w.seats.get(n).hidden = true)), /最後一個分頁/],
+    [(w) => (w.seats.get(OLD).tab_id = 'w2:t7'), /跟開始換手時不同/],
+    [(w) => (w.paneCount = 2), /還有別的窗格/],
+    [(w) => (w.seats.get(OLD).workspace_id = 'w3'), /不在 w2/],
+  ];
+  for (const [change, why] of cases) {
+    const w = world();
+    const sha = started(w);
+    w.report();
+    change(w);
+    const herdr = w.io.herdr;
+    w.io.herdr = (...args) => {
+      const r = herdr(...args);
+      return r.tabs ? { tabs: r.tabs.filter((t) => !t.hidden) } : r;
+    };
+    refused(run(['finish', OLD, sha], w.io), why);
+    assert.equal(w.herdr('tab close').length, 0);
+  }
+});
+
+test('程式裡沒有關 workspace、關 pane、停 server 的指令', () => {
+  const source = readFileSync(new URL('./seat-swap.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /'workspace',\s*'|'pane',\s*'close'|'server'/);
+  assert.equal(source.match(/'tab', 'close'/g).length, 1);
+});
+
+test('用量：不到 70%、超過 90%、讀不到都不換；超過 90% 通知擁有者', () => {
+  for (const [usage, why] of [
+    [{ ctx: '69.9' }, /還沒到 70%/],
+    [{ weekly: '90.1' }, /超過 90%/],
+    [{ ctx: '?' }, /讀不到/],
+    [{ weekly: '?' }, /讀不到/],
+  ]) {
+    const w = world(usage);
+    w.charter();
+    refused(run(['start', OLD], w.io), why);
+    assert.equal(w.herdr('tab create').length, 0);
+    assert.equal(w.herdr('notification show').length, usage.weekly === '90.1' ? 1 : 0);
+  }
+  const w = world({ ctx: '70.0', weekly: '90.0' });
+  w.charter();
+  assert.equal(run(['start', OLD], w.io).code, 0);
+});
+
+test('舊席的週用量過時：照別席讀到的最大值算', () => {
+  const w = world({ weekly: '16.0' });
+  w.charter();
+  w.seats.get(TALK).screen = 'Ctx Used: 10%\nWeekly: 95.0%';
+  refused(run(['start', OLD], w.io), /週用量 95%/);
+});
+
+test('用量取畫面最下面那一次，不被對話裡提到的數字騙', () => {
+  assert.deepEqual(readUsage('他說 Ctx Used: 95.0%\n Ctx Used: 40.5%\n Weekly: 18.0%'), {
+    ctx: 40.5,
+    weekly: 18,
+  });
+});
+
+test('沒有交接檔、或不是今天寫的，不換', () => {
+  const w = world();
+  refused(run(['start', OLD], w.io), /還沒有交接檔/);
+  const path = w.charter();
+  utimesSync(path, w.now / 1000 - 86_400, w.now / 1000 - 86_400);
+  refused(run(['start', OLD], w.io), /不是今天寫的/);
+});
+
+test('關舊席前：雜湊不符、沒報到、舊席還在做事、換錯人都不關', () => {
+  const w = world();
+  const sha = started(w);
+  refused(run(['finish', OLD, sha], w.io), /讀不到 .* 的對話紀錄/);
+  w.report(PLAN, 'labor-20261230-1631-n2');
+  // 收件席自己的工具輸出、自己說的話提到，不算收到報到
+  w.report(PLAN, NEW, (content) => ({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', content }] },
+  }));
+  w.report(PLAN, NEW, (content) => ({ type: 'assistant', message: { content } }));
+  refused(run(['finish', OLD, sha], w.io), /還沒收到新席的報到/);
+  w.report();
+  refused(run(['finish', OLD, 'f'.repeat(64)], w.io), /雜湊不符/);
+  refused(run(['finish', TALK, sha], w.io), /進行中的換手是/);
+  w.seats.get(OLD).agent_status = 'working';
+  refused(run(['finish', OLD, sha], w.io), /還在做事/);
+  assert.equal(w.herdr('tab close').length, 0);
+});
+
+test('換計畫席：交接檔在它自己的 worktree、向討論席報到、標記移到新席、回報給新計畫席', () => {
+  const w = world();
+  const sha = w.sha(w.charter(PLAN));
+  assert.equal(run(['start', PLAN], w.io).code, 0);
+  const fresh = 'labor-plan-20261230-1630';
+  const marks = w.herdr('pane report-metadata').map((c) => [c[3], ...c.slice(-2)]);
+  assert.deepEqual(marks, [
+    ['w2:p9', '--token', 'plan=計畫'],
+    ['w2:p2', '--clear-token', 'plan'],
+  ]);
+  assert.ok(existsSync(join(w.root, '.worktrees', fresh, 'tmp/onboard/charter-plan-0106.md')));
+  w.report(TALK, fresh);
+  assert.equal(run(['finish', PLAN, sha], w.io).code, 0);
+  assert.match(w.seats.get(fresh).screen, /換手完成.*「計畫」標記已掛/);
+});
+
+test('新席名只換時間戳；沒有時間戳就拒絕', () => {
+  assert.equal(nextName(OLD, NOW), NEW);
+  assert.equal(nextName('labor-reviewer2-20261225-0921', NOW), 'labor-reviewer2-20261230-1630');
+  assert.throws(() => nextName('labor-1', NOW), /沒有時間戳/);
+});
