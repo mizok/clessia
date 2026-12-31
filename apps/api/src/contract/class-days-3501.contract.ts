@@ -1562,7 +1562,7 @@ run('按天折算看班的起訖日（#3501）', () => {
     });
   });
 
-  it('PUT /classes/:id 不收改早的結束日（含原本沒設、現在設）；一樣、往後延、清空照收', async () => {
+  it('PUT /classes/:id 不收改早的結束日（含原本沒設、現在設）；一樣的照收；往後延、清空要走恢復（#3469）', async () => {
     const classId = await klass({ end: d('01-30') });
     const put = (id: string, endDate: string | null) =>
       send('PUT', `/api/classes/${id}`, { name: '改名', endDate });
@@ -1575,11 +1575,16 @@ run('按天折算看班的起訖日（#3501）', () => {
       body: { code: 'CLASS_END_REQUIRED' },
     });
     expect(await endOf(classId)).toBe(d('01-30'));
-    for (const next of [d('01-30'), d('03-31'), null]) {
-      expect((await put(classId, next)).status).toBe(200);
-      expect(await endOf(classId)).toBe(next);
+    expect((await put(classId, d('01-30'))).status).toBe(200);
+    for (const next of [d('03-31'), null]) {
+      expect(await put(classId, next)).toMatchObject({
+        status: 409,
+        body: { code: 'CLASS_REOPEN_REQUIRED' },
+      });
+      expect(await endOf(classId)).toBe(d('01-30'));
     }
-    expect((await put(classId, d('03-31'))).status).toBe(409);
+    const open = await klass();
+    expect((await put(open, d('03-31'))).status).toBe(409);
   });
 
   it('還沒開始的班：結束日改早、補填都照收（開班設定）；這次順便把開始日改到以後，不會繞過已開始的', async () => {

@@ -86,7 +86,7 @@ function failing(result: unknown): unknown {
 
 /**
  * 讓替身照真 DB 的樣子出錯 —— `createMultiOrgDb` 不會：
- * - `classes.eq('id', <不是 UUID>)` → 22P02（uuid 欄位收到 'batch-set-active' 這種字串，PostgREST 就是這樣回）
+ * - `classes.eq('id', <不是 UUID>)` → 22P02（uuid 欄位收到 'check-conflicts' 這種字串，PostgREST 就是這樣回）
  * - `classes.select('campus_id')`（批次停用的範圍查詢）→ 讀取失敗（`failCampusRead`）
  */
 function realisticErrors(db: Db, opts: { failCampusRead?: boolean } = {}) {
@@ -98,7 +98,6 @@ function realisticErrors(db: Db, opts: { failCampusRead?: boolean } = {}) {
     if (t !== 'classes') return q;
     const select = (q['select'] as (...a: unknown[]) => Record<string, unknown>).bind(q);
     q['select'] = (cols: string, ...rest: unknown[]) => {
-      // `id, campus_id, …`：batch-set-active 改走 pool 交易後（#2230 ①），替身 pool 翻成這條 select
       if (opts.failCampusRead && (cols === 'campus_id' || cols.startsWith('id, campus_id'))) {
         return failing({ data: null, error: { message: 'boom' } }) as Record<string, unknown>;
       }
@@ -158,7 +157,6 @@ const theirSide = (db: Db) =>
 /** 路徑帶班級 id 的每一支寫入：[名稱, method, path(班級 id), body] */
 const PATH_WRITES = [
   ['PUT /:id', 'PUT', (c: string) => `/${c}`, { name: '改名' }],
-  ['PATCH /:id/toggle-active', 'PATCH', (c: string) => `/${c}/toggle-active`, undefined],
   ['DELETE /:id', 'DELETE', (c: string) => `/${c}`, undefined],
   ['POST /:id/schedules', 'POST', (c: string) => `/${c}/schedules`, SLOT],
   [
@@ -254,14 +252,9 @@ describe.each(PATH_READS)('%s', (_name, path) => {
   });
 });
 
-describe('路徑段不是班級 id 的寫入（/batch-set-active、/check-conflicts）', () => {
+describe('路徑段不是班級 id 的寫入（/check-conflicts、/batch-end-preview）', () => {
   // `/:id/*` 也吃得到這幾支；中介層要認得出它們不是班級 id，不然受限的管理員打過來，
-  // 拿 'batch-set-active' 去查 uuid 欄位 → 真 DB 22P02 → 500
-  it('受限的管理員批次啟用自己的班：200，不是 500', async () => {
-    const db = realisticErrors(seed());
-    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: true })).toBe(200);
-  });
-
+  // 拿 'check-conflicts' 去查 uuid 欄位 → 真 DB 22P02 → 500
   it('受限的管理員查撞課：不是 500', async () => {
     const db = realisticErrors(seed());
     const status = await call(db, 'POST', '/check-conflicts', {
@@ -272,23 +265,6 @@ describe('路徑段不是班級 id 的寫入（/batch-set-active、/check-confli
 });
 
 describe('id 在 body 裡的寫入', () => {
-  it('PATCH /batch-set-active：範圍查詢讀失敗 → 500，不放行（fail-closed），一個都沒啟用', async () => {
-    const db = realisticErrors(seed(false), { failCampusRead: true });
-    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: true })).toBe(500);
-    expect(db.rows('classes').every((r) => r['is_active'] === false)).toBe(true);
-  });
-
-  it('PATCH /batch-set-active：混了一個分校 2 的班 → 整批 403，兩個都沒啟用；只有自己的 → 200', async () => {
-    const db = seed(false);
-    expect(
-      await call(db, 'PATCH', '/batch-set-active', { ids: [MINE, THEIRS], isActive: true }),
-    ).toBe(403);
-    expect(db.rows('classes').every((r) => r['is_active'] === false)).toBe(true);
-
-    expect(await call(db, 'PATCH', '/batch-set-active', { ids: [MINE], isActive: true })).toBe(200);
-    expect(db.rows('classes').find((r) => r['id'] === MINE)?.['is_active']).toBe(true);
-  });
-
   it('POST /：在分校 2 的課程底下開班 → 403，沒開出來；自己分校的課程 → 201', async () => {
     const db = seed();
     expect(await call(db, 'POST', '/', { courseId: COURSE_2, name: '新班', maxStudents: 20 })).toBe(

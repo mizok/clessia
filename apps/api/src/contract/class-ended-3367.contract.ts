@@ -378,7 +378,7 @@ run('已結束的班不能再加學生（#3367）', () => {
         body: { error: '要讓班提前結束，請用「提前結束」', code: 'CLASS_END_REQUIRED' },
       };
 
-      it('編輯班級：開班中的送 isActive:false → 409、班名也沒存；恢復開班、已停用的再存照舊', async () => {
+      it('編輯班級：開班中的送 isActive:false → 409、班名也沒存；已停用的再存照舊；停用的班送 isActive:true → 409（走恢復，#3469）', async () => {
         const open = await klass(null);
         const was = await look(open);
         expect(await send('PUT', open, { name: '改名', isActive: false })).toEqual(USE_END);
@@ -389,8 +389,11 @@ run('已結束的班不能再加學生（#3367）', () => {
         const off = await klass(null, fx.campus, false);
         expect((await send('PUT', off, { name: '停用的班', isActive: false })).status).toBe(200);
         expect(await look(off)).toEqual({ name: '停用的班', is_active: false });
-        expect((await send('PUT', off, { isActive: true })).status).toBe(200);
-        expect(await look(off)).toEqual({ name: '停用的班', is_active: true });
+        expect(await send('PUT', off, { name: '偷開', isActive: true })).toMatchObject({
+          status: 409,
+          body: { code: 'CLASS_REOPEN_REQUIRED' },
+        });
+        expect(await look(off)).toEqual({ name: '停用的班', is_active: false });
       });
 
       const plus = (n: number) => addDaysToDateString(today, n);
@@ -426,14 +429,6 @@ run('已結束的班不能再加學生（#3367）', () => {
         expect(await q('select end_date::text as e from classes where id = $1', [id])).toEqual([
           { e: plus(5) },
         ]);
-      });
-
-      it('切換：停用的班開得回來；開班中的 → 409、沒停用', async () => {
-        const id = await klass(null, fx.campus, false);
-        expect((await send('PATCH', `${id}/toggle-active`)).status).toBe(200);
-        expect((await look(id)).is_active).toBe(true);
-        expect(await send('PATCH', `${id}/toggle-active`)).toEqual(USE_END);
-        expect((await look(id)).is_active).toBe(true);
       });
     });
 

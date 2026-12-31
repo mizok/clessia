@@ -8,11 +8,10 @@ import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
- * **#2230 ①：停用課程取消未來堂、班級批次啟用／停用改在 DB 端一次做完**（保留類：分校範圍），對真的本機 DB 跑。
+ * **#2230 ①：停用課程取消未來堂改在 DB 端一次做完**（批次啟用已拿掉，#3469），對真的本機 DB 跑。
  *
  * 1. 停用課程：原本先撈要取消的課堂 id（沒分頁 → max_rows 1000 截斷），再 `.in('id', …)` 更新（414），
  *    流水寫失敗時手動 rollback、rollback 的錯誤被吞。fixture：一班未來 HUGE 堂。
- * 2. batch-set-active：原本三支 `.in('id', ids)`，更新失敗回 `{ updated: 0 }` 200。
  *
  * 「DB 端失敗」用只對本測試 org 生效的 trigger 造（同 #2237 契約），舊碼新碼吃到同一個錯。
  */
@@ -67,9 +66,8 @@ vi.mock('../middleware/auth', async (importOriginal) => {
 });
 
 const HUGE = 1100;
-const MANY = 200;
 
-run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
+run('#2230 ① 停用課程取消未來堂', () => {
   let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
   const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
   const q = async <T>(text: string, values: unknown[] = []) =>
@@ -78,15 +76,12 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
   const fx = {
     subject: '',
-    c2: '',
     course: '',
     brokenCourse: '',
     other: '',
     bigClass: '',
     otherClass: '',
     brokenClass: '',
-    c2Class: '',
-    many: [] as string[],
     teacherUser: '',
   };
 
@@ -120,7 +115,6 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
       '數學',
     ]);
     ctx.c1 = await one("insert into campuses (org_id, name) values ($1, 'c1')", [ctx.orgId]);
-    fx.c2 = await one("insert into campuses (org_id, name) values ($1, 'c2')", [ctx.orgId]);
 
     fx.course = await course(ctx.c1, '要停用的課');
     fx.bigClass = await cls(ctx.c1, fx.course, '大班');
@@ -154,15 +148,6 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
     fx.brokenCourse = await course(ctx.c1, '流水會失敗的課');
     fx.brokenClass = await cls(ctx.c1, fx.brokenCourse, '壞班');
     await futureSessions(fx.brokenClass, 5);
-
-    fx.many = (
-      await q<{ id: string }>(
-        `insert into classes (org_id, campus_id, course_id, name)
-         select $1, $2, $3, '批次 ' || g from generate_series(1, ${MANY}) g returning id`,
-        [ctx.orgId, ctx.c1, fx.other],
-      )
-    ).map((r) => r.id);
-    fx.c2Class = await cls(fx.c2, await course(fx.c2, '二校課'), '二校班');
 
     // 只對本 org 生效的失敗：流水寫入「流水會失敗的課」那幾堂時、更新「壞班」時
     // trigger 的 WHEN 不能放子查詢，判斷寫在函式裡
@@ -293,87 +278,5 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
     const res = await deactivate(fx.brokenCourse, fx.brokenClass);
     expect(res.status).toBe(500);
     expect(await statusCount(fx.brokenClass)).toEqual({ scheduled: 5 });
-  });
-
-  it(`batch-set-active：${MANY} 班一次啟用全數生效；停用一律 400（走 batch-end，#3454）`, async () => {
-    const off = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
-      ids: fx.many,
-      isActive: false,
-    });
-    expect(off.status).toBe(400);
-    await q('update classes set is_active = false where org_id = $1 and id <> $2', [
-      ctx.orgId,
-      fx.brokenClass,
-    ]);
-    const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
-      ids: fx.many,
-      isActive: true,
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ updated: MANY });
-    const [row] = await q<{ n: string }>(
-      'select count(*) n from classes where id = any($1::uuid[]) and is_active',
-      [fx.many],
-    );
-    expect(Number(row!.n)).toBe(MANY);
-  });
-
-  it('batch-set-active：超過 200 個 id → 400', async () => {
-    const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
-      ids: [...fx.many, fx.bigClass],
-      isActive: true,
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it('batch-set-active 受限 C1：混一個二校班 → 403，整批都沒動', async () => {
-    const res = await send('c1', 'PATCH', '/api/classes/batch-set-active', {
-      ids: [fx.otherClass, fx.c2Class],
-      isActive: true,
-    });
-    expect(res.status).toBe(403);
-    const rows = await q<{ is_active: boolean }>(
-      'select is_active from classes where id = any($1::uuid[])',
-      [[fx.otherClass, fx.c2Class]],
-    );
-    expect(rows.some((r) => r.is_active)).toBe(false);
-    // 只送自己分校的 → 200（防過度擋）
-    const own = await send('c1', 'PATCH', '/api/classes/batch-set-active', {
-      ids: [fx.otherClass],
-      isActive: true,
-    });
-    expect(own.status).toBe(200);
-  });
-
-  it('batch-set-active：混一個別 org／不存在的 id → 404，整批都沒動', async () => {
-    await q('update classes set is_active = false where id = $1', [fx.otherClass]);
-    const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
-      ids: [fx.otherClass, '00000000-0000-4000-8000-000000002230'],
-      isActive: true,
-    });
-    expect(res.status).toBe(404);
-    expect(
-      (
-        await q<{ is_active: boolean }>('select is_active from classes where id = $1', [
-          fx.otherClass,
-        ])
-      )[0]!.is_active,
-    ).toBe(false);
-  });
-
-  it('batch-set-active：更新失敗 → 500，不是 { updated: 0 } 200；同批其他班也沒動', async () => {
-    await q('update classes set is_active = false where id = $1', [fx.otherClass]);
-    const res = await send('admin', 'PATCH', '/api/classes/batch-set-active', {
-      ids: [fx.otherClass, fx.brokenClass],
-      isActive: true,
-    });
-    expect(res.status).toBe(500);
-    expect(
-      (
-        await q<{ is_active: boolean }>('select is_active from classes where id = $1', [
-          fx.otherClass,
-        ])
-      )[0]!.is_active,
-    ).toBe(false);
   });
 });

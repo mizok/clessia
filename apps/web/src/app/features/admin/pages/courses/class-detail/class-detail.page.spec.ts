@@ -11,6 +11,7 @@ import { WithdrawDialogComponent } from '../../enrollments/withdraw-dialog/withd
 import { ResumeDialogComponent } from './resume-dialog/resume-dialog.component';
 import { ClassDetailPage } from './class-detail.page';
 import { ClassEndDialogComponent } from '../class-end-dialog/class-end-dialog.component';
+import { ClassReopenDialogComponent } from '../class-reopen-dialog/class-reopen-dialog.component';
 import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { AuthService } from '@core/auth.service';
@@ -270,6 +271,30 @@ describe('ClassDetailPage', () => {
       );
       classesServiceMock.get.mockClear();
       onClose.next({ mode: 'end' });
+      expect(classesServiceMock.get).toHaveBeenCalledWith(seedClassId);
+    });
+
+    it('恢復開班：開視窗問結束日與誰回來；做完重抓班級與名單（#3469）', () => {
+      (component as any).cls.update((c: Record<string, unknown>) => ({ ...c, isActive: false }));
+      (classesServiceMock as any).reopenPreview = vi.fn(() =>
+        of({ data: { className: '英文班 B', stage: 'ended' } }),
+      );
+      const onClose = new Subject<unknown>();
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose } as never);
+      const items = (component as any).classMenuItems() as Array<{
+        label: string;
+        command: () => void;
+      }>;
+      items.find((i) => i.label === '恢復開班')!.command();
+      expect((classesServiceMock as any).reopenPreview).toHaveBeenCalledWith(seedClassId, null);
+      expect(open).toHaveBeenCalledWith(
+        ClassReopenDialogComponent,
+        expect.objectContaining({ data: expect.objectContaining({ classId: seedClassId }) }),
+      );
+      classesServiceMock.get.mockClear();
+      onClose.next({ endDate: null, sessionIds: [], generate: false });
       expect(classesServiceMock.get).toHaveBeenCalledWith(seedClassId);
     });
 

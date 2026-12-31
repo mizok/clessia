@@ -43,7 +43,9 @@ describe('CoursesPage', () => {
   };
   const classesServiceMock = {
     list: vi.fn((): Observable<unknown> => of({ data: [] })),
-    batchActivate: vi.fn(() => of({ updated: 0 })),
+    reopenPreview: vi.fn((): Observable<unknown> =>
+      of({ data: { className: '班c', stage: 'ended' } }),
+    ),
     batchEndPreview: vi.fn((): Observable<unknown> =>
       of({ data: { endDate: '2026-12-26', classes: [], meals: [] } }),
     ),
@@ -421,7 +423,7 @@ describe('CoursesPage', () => {
       classes: { set: (v: Class[]) => void };
       selectedClassIds: { set: (v: Set<string>) => void; (): Set<string> };
       batchDeactivate: () => void;
-      batchActivate: () => void;
+      confirmToggleActive: (cls: Class) => void;
     };
     const page = () => component as unknown as Page;
     const pick = (list: Class[]) => {
@@ -491,14 +493,27 @@ describe('CoursesPage', () => {
       );
     });
 
-    it('批次啟用照舊直接做，不開視窗', () => {
+    it('恢復開班：先開視窗問結束日與誰回來；做完重抓，取消不重抓（#3469）', () => {
       closeWith(undefined);
-      classesServiceMock.batchActivate.mockReturnValueOnce(of({ updated: 1 }));
-      pick([cls('a'), cls('c', false)]);
-      page().batchActivate();
-      expect(classesServiceMock.batchActivate).toHaveBeenCalledWith(['c']);
+      page().confirmToggleActive(cls('c', false));
+      expect(classesServiceMock.reopenPreview).toHaveBeenCalledWith('c', null);
+      expect(open.mock.calls[0]![1].data).toMatchObject({ classId: 'c', canGenerate: true });
+      expect(classesServiceMock.list).not.toHaveBeenCalled();
+      closeWith({ endDate: '2099-02-28', sessionIds: [], generate: false });
+      page().confirmToggleActive(cls('c', false));
+      expect(classesServiceMock.list).toHaveBeenCalled();
+    });
+
+    it('恢復開班打不開：寫出原因', () => {
+      closeWith(undefined);
+      classesServiceMock.reopenPreview.mockReturnValueOnce(
+        throwError(() => ({ error: { error: '課程已停用，請先啟用課程' } })),
+      );
+      page().confirmToggleActive(cls('c', false));
       expect(open).not.toHaveBeenCalled();
-      expect(add()).toHaveBeenCalledWith(expect.objectContaining({ summary: '已啟用 1 個班' }));
+      expect(add()).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '打不開', detail: '課程已停用，請先啟用課程' }),
+      );
     });
   });
 
@@ -1174,7 +1189,7 @@ describe('CoursesPage', () => {
 
         click(classBox('a'));
         expect(norm(bar())).toContain('已選 1 個班');
-        expect(norm(bar())).toContain('啟用');
+        expect(norm(bar())).not.toContain('啟用');
         expect(norm(bar())).toContain('停用');
         expect(norm(bar())).toContain('刪除');
       });
@@ -1195,13 +1210,13 @@ describe('CoursesPage', () => {
         expect(bar()).toBeNull();
       });
 
-      it('一個都沒勾：啟用／停用／刪除都不能按', () => {
+      it('一個都沒勾：停用／刪除都不能按', () => {
         setup();
         enter();
         const btns = [...bar()!.querySelectorAll('button')].filter((b) =>
-          ['啟用', '停用', '刪除'].includes(b.textContent!.trim()),
+          ['停用', '刪除'].includes(b.textContent!.trim()),
         ) as HTMLButtonElement[];
-        expect(btns.length).toBe(3);
+        expect(btns.length).toBe(2);
         expect(btns.every((b) => b.disabled)).toBe(true);
       });
 
@@ -1226,8 +1241,8 @@ describe('CoursesPage', () => {
         expect(classBox('a')).toBeNull();
       });
 
-      // #3056 二讀 K4–K6：沒有可啟用（停用）的班時那顆不可按
-      it('只勾啟用中的班：〔啟用〕不可按、〔停用〕可按；只勾停用的班反過來', () => {
+      // #3056 二讀 K4–K6：沒有可停用的班時那顆不可按
+      it('勾開班中的班：〔停用〕可按；只勾停用的班不可按', () => {
         setup();
         setClasses([klass('a', 'c1'), klass('b', 'c1', { isActive: false })]);
         fixture.detectChanges();
@@ -1238,12 +1253,10 @@ describe('CoursesPage', () => {
           ) as HTMLButtonElement;
 
         click(classBox('a'));
-        expect(btn('啟用').disabled).toBe(true);
         expect(btn('停用').disabled).toBe(false);
 
         click(classBox('a'));
         click(classBox('b'));
-        expect(btn('啟用').disabled).toBe(false);
         expect(btn('停用').disabled).toBe(true);
       });
 

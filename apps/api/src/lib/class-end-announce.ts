@@ -317,9 +317,13 @@ export async function announceClassReopen(
     : complete
       ? `，${days.map(md).join('、')} 恢復上課`
       : `，${md(days[0]!)} 起恢復上課，哪幾天請看課表`;
-  const goesOn = preview.endDate
-    ? `${preview.className}繼續上到 ${md(preview.endDate)}`
-    : `${preview.className}繼續上課`;
+  // 還沒開課的只是改日期：寫「繼續」家長會以為已經在上
+  const goesOn =
+    preview.stage === 'upcoming'
+      ? `${preview.className}${preview.endDate ? `上到 ${md(preview.endDate)}` : '不設結束日'}（原本 ${md(preview.fromDate!)}）`
+      : preview.endDate
+        ? `${preview.className}繼續上到 ${md(preview.endDate)}`
+        : `${preview.className}繼續上課`;
   const job = notifyClassEndOnly(supabase, {
     orgId,
     actorUserId: c.get('userId'),

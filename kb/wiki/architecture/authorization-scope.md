@@ -276,7 +276,7 @@ reschedule、加開）不在範圍 → 403；**批次（batch-\*）任一堂不�
   寫入那層由 harness **A23** 釘（ratchet，帳面 `tools/agent-harness/org-scope-baseline.json` 只能往下）。
 - `OrgTable` 型別即清單：子表（`schedules`、`invoice_items`…）傳不進去 —— 它們要驗的是父列。
 - **批次端點**（`ids: [...]`）用 `missingInOrg`：任何一個不屬於本 org 就**整批 404**，不略過（B2 的 classes
-  batch-set-active／DELETE /batch）。**存在檢查排在所有守門查詢之前** —— 否則別 org 的 id 會先拿到 409，
+  DELETE /batch）。**存在檢查排在所有守門查詢之前** —— 否則別 org 的 id 會先拿到 409，
   等於告訴對方「這個班有歷史課堂／堂數包」。
 
 - **body 指名的外部 id**（B4）用 `missingInOrg(supabase, table, orgId, ids)`，**在寫入之前**驗、整批拒絕。

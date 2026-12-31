@@ -52,6 +52,7 @@ import { ClassRowComponent } from './class-row/class-row.component';
 import { GenerateSessionsDialogComponent } from './generate-sessions-dialog/generate-sessions-dialog.component';
 // SessionListDialogComponent removed — replaced by sessions list view
 import { openClassesDeactivate } from './class-end-dialog/open-class-end';
+import { openClassReopen } from './class-reopen-dialog/open-class-reopen';
 import { openCourseDeactivate } from './deactivate-course-dialog/open-course-deactivate';
 
 // Services
@@ -258,13 +259,6 @@ export class CoursesPage implements OnInit {
     () =>
       this.allClasses().filter(
         (cl) => this.selectedClassIds().has(cl.id) && cl.isActive && !this.isHistorical(cl),
-      ).length,
-  );
-
-  protected readonly selectedInactiveCount = computed(
-    () =>
-      this.allClasses().filter(
-        (cl) => this.selectedClassIds().has(cl.id) && !cl.isActive && !this.isHistorical(cl),
       ).length,
   );
 
@@ -1141,30 +1135,6 @@ export class CoursesPage implements OnInit {
     });
   }
 
-  protected batchActivate(): void {
-    const ids = this.classes()
-      .filter((cl) => this.selectedClassIds().has(cl.id) && !cl.isActive)
-      .map((cl) => cl.id);
-    if (ids.length === 0) return;
-    // #3051：啟用直接做（停用要先看會動到什麼，#3454；刪除才確認）
-    this.classesService.batchActivate(ids).subscribe({
-      next: (res) => {
-        this.classes.update((list) =>
-          list.map((cl) => (ids.includes(cl.id) ? { ...cl, isActive: true } : cl)),
-        );
-        this.selectedClassIds.set(new Set());
-        this.messageService.add({ severity: 'success', summary: `已啟用 ${res.updated} 個班` });
-      },
-      error: (err) => {
-        this.messageService.add({
-          severity: 'error',
-          summary: '啟用失敗',
-          detail: err.error?.error || '請稍後再試',
-        });
-      },
-    });
-  }
-
   protected batchDeactivate(): void {
     const ids = this.classes()
       .filter((cl) => this.selectedClassIds().has(cl.id) && cl.isActive)
@@ -1642,36 +1612,28 @@ export class CoursesPage implements OnInit {
   protected confirmToggleActive(cls: Class): void {
     if (cls.isActive) {
       this.deactivate([cls.id]);
-    } else {
-      this.openConfirmDialog(
-        '恢復開班',
-        {
-          message: `確定要讓「${cls.name}」恢復開班嗎？`,
-          acceptLabel: '恢復開班',
-          rejectLabel: '取消',
-          acceptSeverity: 'success',
-        },
-        () => {
-          this.classesService.toggleActive(cls.id).subscribe({
-            next: () => {
-              this.loadAll({ rows: true });
-              this.messageService.add({
-                severity: 'success',
-                summary: '已恢復開班',
-                detail: `「${cls.name}」恢復開班`,
-              });
-            },
-            error: (err) => {
-              this.messageService.add({
-                severity: 'error',
-                summary: '啟用失敗',
-                detail: err.error?.error || '請稍後再試',
-              });
-            },
-          });
-        },
-      );
+      return;
     }
+    // 恢復開班：先問新的結束日、誰回來、哪幾堂排回（#3469）
+    openClassReopen(
+      {
+        dialogService: this.dialogService,
+        classesService: this.classesService,
+        appendTo: this.overlayContainer || 'body',
+      },
+      cls.id,
+      { onGenerate: (endDate) => this.openGenerateDialog({ ...cls, isActive: true, endDate }) },
+    ).subscribe({
+      next: (reopened) => {
+        if (reopened) this.loadAll({ rows: true });
+      },
+      error: (err) =>
+        this.messageService.add({
+          severity: 'error',
+          summary: '打不開',
+          detail: err.error?.error || '讀不到名單與課，請稍後再試',
+        }),
+    });
   }
 
   protected confirmDeleteClass(cls: Class): void {

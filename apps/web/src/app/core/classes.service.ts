@@ -404,6 +404,55 @@ export interface BatchClassEnd {
 /** `batch-end` 一次最多幾班（後端同值，超過 400） */
 export const BATCH_END_MAX = 50;
 
+/** 恢復開班、延長、改結束日的預覽（#3469）；`endDate` null＝不設結束日 */
+export interface ClassReopenPreview {
+  readonly className: string;
+  /** 已經結束（含停用）、還在上、還沒開課 */
+  readonly stage: 'ended' | 'running' | 'upcoming';
+  readonly fromDate: string | null;
+  readonly endDate: string | null;
+  readonly maxStudents: number;
+  readonly students: readonly {
+    readonly enrollmentId: string;
+    readonly name: string;
+    readonly status: string;
+    /** false＝不能勾，原因在 `note` */
+    readonly selectable: boolean;
+    /** 先勾好 */
+    readonly selected: boolean;
+    readonly note: string | null;
+    /** 勾了會上到哪天 */
+    readonly until: string | null;
+    /** 收班後少收過：有 manage_finance 的是金額，其他人只有 true */
+    readonly waived: number | boolean | null;
+    /** 堂數制還剩幾堂；不是堂數制是 null */
+    readonly packLeft: number | null;
+  }[];
+  /** 收班取消、可以排回的課 */
+  readonly sessions: readonly {
+    readonly sessionId: string;
+    readonly date: string;
+    readonly startTime: string;
+    readonly endTime: string;
+    /** 收班時還沒排、系統補建的 */
+    readonly unscheduled: boolean;
+    /** 不能排回的原因 */
+    readonly blocked: string | null;
+    readonly teacherGone: boolean;
+  }[];
+  readonly cancelledRequests: number;
+  readonly cancelledMeals: readonly { readonly name: string; readonly dates: readonly string[] }[];
+  /** 只有執行會回：排回的課有幾位刷過卡卻沒補到出席；null＝不知道幾位 */
+  readonly attendanceBackfillFailed?: number | null;
+}
+
+export interface ClassReopenInput {
+  readonly endDate: string | null;
+  readonly enrollmentIds: readonly string[];
+  readonly sessionIds: readonly string[];
+  readonly notifyParents: boolean;
+}
+
 /** 班級快結束的提示（#3362） */
 export interface ClassEndingNotice {
   readonly endDate: string;
@@ -450,10 +499,6 @@ export class ClassesService {
       `${this.endpoint}/${id}/notify-ending-parents`,
       {},
     );
-  }
-
-  toggleActive(id: string): Observable<{ data: Class }> {
-    return this.http.patch<{ data: Class }>(`${this.endpoint}/${id}/toggle-active`, {});
   }
 
   delete(id: string): Observable<{ success: boolean }> {
@@ -563,14 +608,6 @@ export class ClassesService {
     );
   }
 
-  /** 只有啟用；停用走 `batchEnd`（#3454） */
-  batchActivate(ids: string[]): Observable<{ updated: number }> {
-    return this.http.patch<{ updated: number }>(`${this.endpoint}/batch-set-active`, {
-      ids,
-      isActive: true,
-    });
-  }
-
   /** 批次停用前的預覽：什麼都不寫、不通知 */
   batchEndPreview(ids: readonly string[]): Observable<{ data: BatchClassEnd }> {
     return this.http.post<{ data: BatchClassEnd }>(`${this.endpoint}/batch-end-preview`, { ids });
@@ -604,6 +641,17 @@ export class ClassesService {
     return this.http.get<{ data: ClassEndPreview }>(`${this.endpoint}/${id}/end-preview`, {
       params,
     });
+  }
+
+  /** 恢復開班、延長、改結束日前的預覽：什麼都不寫（#3469） */
+  reopenPreview(id: string, endDate: string | null): Observable<{ data: ClassReopenPreview }> {
+    return this.http.get<{ data: ClassReopenPreview }>(`${this.endpoint}/${id}/reopen-preview`, {
+      params: endDate ? { endDate } : {},
+    });
+  }
+
+  reopen(id: string, input: ClassReopenInput): Observable<{ data: ClassReopenPreview }> {
+    return this.http.post<{ data: ClassReopenPreview }>(`${this.endpoint}/${id}/reopen`, input);
   }
 
   /** 一次做完：取消之後的課、結束報名、取消之後的餐，通知家長與財務 */

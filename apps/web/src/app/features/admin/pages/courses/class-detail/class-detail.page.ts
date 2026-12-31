@@ -61,6 +61,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog.component';
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
 import { openClassEnd } from '../class-end-dialog/open-class-end';
+import { openClassReopen } from '../class-reopen-dialog/open-class-reopen';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
@@ -241,7 +242,7 @@ export class ClassDetailPage implements OnInit {
       {
         label: c.isActive ? '停用班級' : '恢復開班',
         icon: c.isActive ? 'pi pi-ban' : 'pi pi-check-circle',
-        command: () => this.toggleActive(),
+        command: () => this.endOrReopen(),
       },
       { label: '課堂管理', icon: 'pi pi-list', command: () => this.openSessions() },
     ];
@@ -343,7 +344,7 @@ export class ClassDetailPage implements OnInit {
     });
   }
 
-  private toggleActive(): void {
+  private endOrReopen(): void {
     const cls = this.cls();
     if (!cls) return;
     if (cls.isActive) {
@@ -351,32 +352,35 @@ export class ClassDetailPage implements OnInit {
       this.endClass({ deactivate: true });
       return;
     }
-    this.openConfirmDialog(
-      '確認恢復開班',
+    // 恢復開班：先問新的結束日、誰回來、哪幾堂排回（#3469）
+    openClassReopen(
       {
-        message: `確定要恢復「${cls.name}」嗎？`,
-        acceptLabel: '恢復開班',
-        rejectLabel: '取消',
-        acceptSeverity: 'success',
+        dialogService: this.dialogService,
+        classesService: this.classesService,
+        appendTo: this.overlayContainer || 'body',
       },
-      () =>
-        this.classesService.toggleActive(cls.id).subscribe({
-          next: () => {
-            this.loadClass();
-            this.messageService.add({
-              severity: 'success',
-              summary: '已恢復開班',
-              detail: `「${cls.name}」恢復開班`,
-            });
-          },
-          error: (err) =>
-            this.messageService.add({
-              severity: 'error',
-              summary: '恢復失敗',
-              detail: err.error?.error || '請稍後再試',
-            }),
-        }),
-    );
+      cls.id,
+      {
+        onGenerate: (endDate) => {
+          this.cls.set({ ...cls, isActive: true, endDate });
+          this.openGenerate();
+        },
+      },
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (reopened) => {
+          if (!reopened) return;
+          this.loadClass();
+          this.loadEnrollments();
+        },
+        error: (err) =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '打不開',
+            detail: err.error?.error || '讀不到名單與課，請稍後再試',
+          }),
+      });
   }
 
   private endClass(target: ClassEndTarget): void {
