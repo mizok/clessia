@@ -385,6 +385,12 @@ run('#2493 出勤舊端點看分校範圍', () => {
     await expectPasses('all', writes);
   });
 
+  it('修改出勤：找不到那一筆回 404（#3724）', async () => {
+    const res = await call('all', 'PATCH', `/${crypto.randomUUID()}`, { status: 'present' });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('範圍內放：受限 C1 讀得到一校的課與紀錄、名單 200，五支寫入照常', async () => {
     const list = `?dateFrom=${TODAY}&dateTo=${TODAY}`;
     expect(await text('c1', list)).toContain(own.record);
