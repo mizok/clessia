@@ -19,6 +19,7 @@ import {
   keepRows,
   keepSummary,
   keepToggle,
+  maybePaidOf,
   allLockedText,
   decidedLine,
   memberLines,
@@ -578,5 +579,32 @@ describe('改選每位寫什麼（討論席 12-30）', () => {
     expect(allLockedText(a)).toBe('這堂都不能改：甲');
     const b = reviseRows(s([p({ locked: '甲' }), p({ locked: '乙' })]), new Map());
     expect(allLockedText(b)).toBe('這堂都不能改，原因寫在每位名字下面');
+  });
+});
+
+describe('另外補收過的人（#3723）', () => {
+  const recharge = {
+    invoiceId: 'x',
+    otherCampus: null,
+    issuedAt: '2026-12-20',
+    total: 500,
+    netPaid: 500,
+    amount: 500,
+    note: null,
+    refunds: [],
+  };
+
+  it('兩期的學費單都列到同一張補收：只留一次；別人的不算', () => {
+    const mine = [
+      row({ ...S1, enrollmentId: 'a', invoiceId: 'inv-1', maybePaid: true }),
+      row({ ...S2, enrollmentId: 'a', invoiceId: 'inv-2', maybePaid: true }),
+    ];
+    const got = maybePaidOf(mine, [
+      money('a', { invoiceId: 'inv-1', recharges: [recharge] }),
+      money('a', { invoiceId: 'inv-2', recharges: [recharge, { ...recharge, invoiceId: 'y' }] }),
+      money('b', { invoiceId: 'inv-1', recharges: [{ ...recharge, invoiceId: 'z' }] }),
+    ]);
+    expect(got?.dates).toEqual(['2026-12-03', '2026-12-10']);
+    expect(got?.recharges.map((x) => x.invoiceId)).toEqual(['x', 'y']);
   });
 });

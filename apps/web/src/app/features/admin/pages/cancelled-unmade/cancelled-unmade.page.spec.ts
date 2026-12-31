@@ -926,6 +926,118 @@ describe('CancelledUnmadePage（#3472）', () => {
       expect(g.querySelector('input')!.disabled).toBe(true);
       expect([...g.querySelectorAll('button')].map(text).at(-1)).toBe('看名單');
       expect((t.q('[data-testid="refund-save"]') as HTMLButtonElement).disabled).toBe(true);
+      t.click([...g.querySelectorAll('button')].at(-1));
+      const roster = text(t.q('[data-testid="refund-roster"]'));
+      expect(roster).toContain('請先點進去看');
+      expect(roster).not.toContain('批次填金額');
+      expect(roster).not.toContain('先勾人');
+    });
+
+    /** 兩位一般的＋他：全選、全部取消要 2 位以上才出現 */
+    const three = (): UnmadeList => {
+      const l = list();
+      const third = { enrollmentId: 'e3', invoiceId: 'i3' };
+      return {
+        data: [...l.data, { ...l.data[1]!, ...third, studentId: 'st3', studentName: '簡雅婷' }],
+        money: [...l.money!, { ...l.money![1]!, ...third }],
+      };
+    };
+    const press = (root: Element | null, label: string) =>
+      [...root!.querySelectorAll('button')].find((b) => text(b) === label);
+    /** 名單裡勾著的人 */
+    const ticked = (root: Element | null) =>
+      [...root!.querySelectorAll<HTMLInputElement>('ul input[type="checkbox"]')]
+        .filter((x) => x.checked)
+        .map((x) => x.getAttribute('aria-label'));
+
+    it('退錢：頁面與名單各按全部取消再全選，都不勾他', () => {
+      const t = open('refund', three());
+      const page = () => t.q('app-unmade-refund main');
+      const group = () => text(t.q('[data-testid="refund-group"]'));
+      expect(group()).toContain('3 位，勾 2 位');
+      t.click(press(page(), '全部取消'));
+      expect(group()).toContain('勾 0 位');
+      t.click(press(page(), '全選'));
+      expect(group()).toContain('3 位，勾 2 位');
+
+      t.click(t.q('[data-testid="refund-group"] button'));
+      const roster = () => t.q('[data-testid="refund-roster"]');
+      expect(ticked(roster())).toEqual([normal, '簡雅婷']);
+      t.click(press(roster(), '全部取消'));
+      expect(ticked(roster())).toEqual([]);
+      t.click(press(roster(), '全選'));
+      expect(ticked(roster())).toEqual([normal, '簡雅婷']);
+    });
+
+    it('退錢：名單裡勾了他也不會被批次填；只有他有勾，照樣能按確定', () => {
+      const t = open('refund', three());
+      t.click(t.q('[data-testid="refund-group"] button'));
+      const roster = () => t.q('[data-testid="refund-roster"]');
+      t.click(roster()!.querySelector<HTMLElement>('ul input'));
+      expect(ticked(roster())).toEqual([maybe, normal, '簡雅婷']);
+      t.click(press(roster(), '批次填金額'));
+      expect(text(t.q('[data-testid="refund-batch"]'))).toContain('會寫給勾選的 2 位');
+      t.click(t.inn('[data-testid="refund-batch"]', '取消'));
+
+      t.click(press(roster(), '全部取消'));
+      expect(ticked(roster())).toEqual([maybe]);
+      t.click(press(roster(), '確定'));
+      expect((roster() as HTMLDialogElement).open).toBe(false);
+    });
+
+    it('不退：頁面按全部取消再全選，都不勾他', () => {
+      const t = open('keep', three());
+      const page = () => t.q('app-unmade-keep main');
+      const save = () => text(t.q('[data-testid="keep-save"]'));
+      expect(save()).toContain('2 位照收');
+      t.click(press(page(), '全部取消'));
+      expect(text(t.q('[data-testid="keep-class"]'))).toContain('勾 0 位');
+      t.click(press(page(), '全選'));
+      expect(save()).toContain('2 位照收');
+      expect(text(t.q('[data-testid="keep-class"]'))).toContain(`要一位一位看：${maybe}`);
+    });
+
+    it('停兩堂、只有一堂要看，補收過兩次：寫是哪一天、這 2 筆', () => {
+      const l = list();
+      const m = l.money![0]!;
+      const two: UnmadeList = {
+        data: [
+          l.data[0]!,
+          {
+            ...l.data[0]!,
+            sessionId: 's2',
+            sessionDate: '2026-12-10',
+            date: '2026-12-10',
+            maybePaid: false,
+          },
+        ],
+        money: [{ ...m, recharges: [m.recharges[0]!, { ...RECHARGE, invoiceId: 'x2' }] }],
+      };
+      const lines = (kind: 'refund' | 'keep') => {
+        const t = setup(true, [two]);
+        t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
+        t.click(t.q('[data-testid="unmade-list"] li:nth-child(2) input[type="checkbox"]'));
+        t.click(t.button('處理勾選的'));
+        t.click(t.q(`[data-testid="choose-${kind}"]`));
+        t.click(
+          t.q(
+            kind === 'refund'
+              ? '[data-testid="refund-group"] button'
+              : '[data-testid="keep-class"] button',
+          ),
+        );
+        t.click(t.inn(`[data-testid="${kind}-roster"]`, maybe));
+        const ps = [...t.q('[data-testid="maybe-paid"]')!.querySelectorAll('p')].map(text);
+        TestBed.resetTestingModule();
+        return [ps[0], ps.at(-1)];
+      };
+      expect(lines('refund')).toEqual([
+        '12/3 那堂課在開帳時是停課的，那時沒有跟他收錢。',
+        '請先看看這 2 筆是不是 12/3 那堂課的。是的話，請在下面填要退多少。不是的話，這裡不用填，他會留在清單上，之後再選「不退，照收」就好。',
+      ]);
+      expect(lines('keep').at(-1)).toBe(
+        '請先看看這 2 筆是不是 12/3 那堂課的。不是的話，勾下面的 12/3 就好。是的話，這裡不要勾，他會留在清單上，之後再選「退錢」就好。',
+      );
     });
 
     it('不退：預設不勾他、全選也不動他；只停一堂也能點進去看，勾了才存', () => {

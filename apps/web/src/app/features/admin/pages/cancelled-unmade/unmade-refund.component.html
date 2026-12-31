@@ -287,16 +287,18 @@
           </div>
           <p class="m-0 text-base text-zinc-700">點姓名可以看繳費、另外填金額</p>
           <div class="flex flex-wrap items-center gap-3">
-            <button
-              class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-bold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
-              type="button"
-              [disabled]="!rosterTargets().length"
-              (click)="openBatchFromRoster()"
-            >
-              批次填金額
-            </button>
-            @if (!rosterTargets().length) {
-              <span class="text-base text-zinc-600">先勾人。</span>
+            @if (rosterCanBatch()) {
+              <button
+                class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-base font-bold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                type="button"
+                [disabled]="!rosterTargets().length"
+                (click)="openBatchFromRoster()"
+              >
+                批次填金額
+              </button>
+              @if (!rosterTargets().length) {
+                <span class="text-base text-zinc-600">先勾人。</span>
+              }
             }
             <span class="ml-auto flex gap-6">
               @if (rosterBulk().all) {

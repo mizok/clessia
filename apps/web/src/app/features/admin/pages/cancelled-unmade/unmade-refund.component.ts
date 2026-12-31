@@ -236,6 +236,8 @@ export class UnmadeRefundComponent {
       this.rosterMembers().filter(canBatch).length,
     ),
   );
+  /** 沒有人能一起填（都要一位一位看）＝不放批次填金額，勾了也不會亮 */
+  protected readonly rosterCanBatch = computed(() => this.rosterMembers().some(canBatch));
   protected readonly rosterToLook = computed(() => this.lookText(this.rosterMembers()));
 
   protected openRoster(g: RefundGroup): void {

@@ -65,10 +65,11 @@ export class MaybePaidNoteComponent {
   protected readonly ask = computed(() => {
     const r = this.info().recharges;
     const what = r.length === 1 ? `這 ${yuan(r[0]!.amount)}` : `這 ${r.length} 筆`;
-    const look = `請先看看${what}是不是${this.which()}的。`;
+    // 日期開頭的前面空一格
+    const look = `請先看看${what}是不是${this.total() === 1 ? '' : ' '}${this.which()}的。`;
     if (this.page() === 'refund')
       return `${look}是的話，請在下面填要退多少。不是的話，這裡不用填，他會留在清單上，之後再選「不退，照收」就好。`;
-    const pick = this.total() === 1 ? '這堂' : `的 ${this.info().dates.map(shortDay).join('、')}`;
+    const pick = this.total() === 1 ? '這堂' : `的 ${this.info().dates.map(shortDay).join('、')} `;
     return `${look}不是的話，勾下面${pick}就好。是的話，這裡不要勾，他會留在清單上，之後再選「退錢」就好。`;
   });
 
