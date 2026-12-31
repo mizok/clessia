@@ -35,12 +35,20 @@ const NOTE: Record<MakeupNote, string> = {
           </p>
           <span class="flex shrink-0 gap-6">
             @if (bulk().all) {
-              <button type="button" [class]="linkClass" (click)="roster().setAll(true)">
+              <button
+                type="button"
+                class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                (click)="roster().setAll(true)"
+              >
                 全選
               </button>
             }
             @if (bulk().none) {
-              <button type="button" [class]="linkClass" (click)="roster().setAll(false)">
+              <button
+                type="button"
+                class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                (click)="roster().setAll(false)"
+              >
                 全部取消
               </button>
             }
@@ -87,9 +95,6 @@ export class MakeupRosterListComponent {
   protected count(): number {
     return this.roster().people().filter(this.roster().isOn).length;
   }
-
-  protected readonly linkClass =
-    'inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400';
 
   /** 跟停課退費名單同一條規則；已出席的不能動，不算在內 */
   protected readonly bulk = computed(() => {
