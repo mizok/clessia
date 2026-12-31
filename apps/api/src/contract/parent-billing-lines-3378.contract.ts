@@ -1,6 +1,6 @@
 // scope-contract: GET /api/me/billing
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -29,7 +29,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', child: '' };
+const ctx = { orgId: '', userId: '', child: '', ended: '' };
 const pg = () => ({
   query: pool!.query.bind(pool),
   connect: pool!.connect.bind(pool),
@@ -53,8 +53,9 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('roles', ['parent']);
       set('permissions', []);
       set('activeRole', 'parent');
-      set('studentScope', [ctx.child]);
-      set('childDb', createChildDb(supabase as never, [ctx.child], ctx.orgId, pg() as never));
+      const scope = [ctx.child, ctx.ended].filter(Boolean);
+      set('studentScope', scope);
+      set('childDb', createChildDb(supabase as never, scope, ctx.orgId, pg() as never));
       set('campusScope', null);
       set('auth', { pool: pg() });
       set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
@@ -70,7 +71,7 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { pack: '', monthly: '', otherPack: '' };
+  const fx = { pack: '', monthly: '', otherPack: '', other: '', campus: '', subject: '' };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -79,9 +80,11 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     const campus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
       ctx.orgId,
     ]);
+    fx.campus = campus;
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
       ctx.orgId,
     ]);
+    fx.subject = subject;
     const klass = async (name: string) => {
       const course = await one(
         'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4)',
@@ -99,6 +102,7 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
       one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [ctx.orgId, name]);
     ctx.child = await student('孩子');
     const other = await student('同班同學');
+    fx.other = other;
     const enroll = (classId: string, studentId: string, mode: string, from: string) =>
       one(
         `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
@@ -236,5 +240,355 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     ]);
     expect(result.error).toBeNull();
     expect(result.rows.size).toBe(0);
+  });
+
+  describe('班結束後的剩堂（#3404）', () => {
+    /** 台北今天前後 n 天 */
+    const day = (n: number) =>
+      new Date(Date.now() + 8 * 3600_000 + n * 86_400_000).toISOString().slice(0, 10);
+    const END = day(-10);
+
+    /** 一個已結束的班＋這個孩子買 8 堂的報名；`was`＝收班前的狀態，null＝自己退班（沒有快照） */
+    const endedClass = async (
+      name: string,
+      over: {
+        was?: string | null;
+        settled?: boolean;
+        released?: number;
+        purchased?: number;
+        status?: string;
+        mode?: string;
+        attended?: number;
+        /** 預定退班：open＝到期了、財務還沒算錢；done＝算完了 */
+        plan?: 'open' | 'done';
+      } = {},
+    ) => {
+      const { was = 'active', settled = false, released = 0, purchased = 8 } = over;
+      const course = await one(
+        'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4)',
+        [ctx.orgId, fx.campus, `${name} ${ctx.ended}`, fx.subject],
+      );
+      const klass = await one(
+        `insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, $4, $5)`,
+        [ctx.orgId, fx.campus, course, name, END],
+      );
+      const enrollment = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from, effective_to)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          ctx.orgId,
+          klass,
+          ctx.ended,
+          over.status ?? 'withdrawal',
+          over.mode ?? 'session_pack',
+          day(-60),
+          END,
+        ],
+      );
+      if (purchased) {
+        await q(
+          'insert into session_packs (org_id, enrollment_id, purchased_count, released_count) values ($1, $2, $3, $4)',
+          [ctx.orgId, enrollment, purchased, released],
+        );
+      }
+      if (over.plan) {
+        await q(
+          `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, ended_at)
+           values ($1, $2, $3, '搬家', case when $4 = 'done' then now() end)`,
+          [ctx.orgId, enrollment, END, over.plan],
+        );
+      }
+      if (was) {
+        const endRun = await one(
+          `insert into class_end_runs (org_id, class_id, class_end_date_before, end_date) values ($1, $2, $3, $3)`,
+          [ctx.orgId, klass, END],
+        );
+        await q(
+          `insert into enrollment_end_snapshots (org_id, enrollment_id, run_id, status, settled_at)
+           values ($1, $2, $3, $4, case when $5 then now() end)`,
+          [ctx.orgId, enrollment, endRun, was, settled],
+        );
+      }
+      for (let i = 0; i < (over.attended ?? 0); i++) {
+        const event = await one(
+          `insert into events (org_id, event_type, title, event_date) values ($1, 'session', '課', $2)`,
+          [ctx.orgId, day(-30 + i)],
+        );
+        await q(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+           values ($1, $2, $3, '18:00', '19:00', 'completed', 'unassigned', $4)`,
+          [ctx.orgId, klass, day(-30 + i), event],
+        );
+        await q(
+          `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
+          [ctx.orgId, event, ctx.ended],
+        );
+      }
+      return { klass, enrollment };
+    };
+    const lines = async (childId: string) => {
+      const res = await app.request(`/api/me/billing?childId=${childId}`, {}, env);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { meta: { lines: Array<Record<string, unknown>> } }).meta.lines;
+    };
+
+    beforeEach(async () => {
+      ctx.ended = await one(
+        "insert into students (org_id, name, grade) values ($1, '孩子二', 'J2')",
+        [ctx.orgId],
+      );
+    });
+
+    /** 一張帳單：明細（類型、金額、少收／補收）＋收款、退款 */
+    const bill = async (
+      enrollment: string,
+      items: ReadonlyArray<readonly [type: string, amount: number, role?: string]>,
+      paid: number,
+      refund = 0,
+    ) => {
+      const invoice = await one(
+        'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+        [ctx.orgId, fx.campus, ctx.ended],
+      );
+      for (const [type, amount, role] of items) {
+        await q(
+          'insert into invoice_items (invoice_id, type, enrollment_id, amount, waiver_role) values ($1, $2, $3, $4, $5)',
+          [invoice, type, enrollment, amount, role ?? null],
+        );
+      }
+      for (const [kind, amount] of [
+        ['payment', paid],
+        ['refund', refund],
+      ] as const) {
+        if (!amount) continue;
+        await q(
+          `insert into payment_records (org_id, invoice_id, kind, amount, method) values ($1, $2, $3, $4, 'cash')`,
+          [ctx.orgId, invoice, kind, amount],
+        );
+      }
+    };
+
+    it('還沒決定、保留的照列並分得開；剩 0、超上、月繳、還沒繳錢的不列', async () => {
+      const open = await endedClass('A 班', { attended: 7 });
+      const kept = await endedClass('B 班', { settled: true, attended: 1 });
+      const suspended = await endedClass('C 班', { was: 'suspended' });
+      await endedClass('D 班', { settled: true, attended: 7, released: 1 });
+      await endedClass('E 班', { purchased: 1, attended: 2 });
+      await endedClass('F 班', { purchased: 2, attended: 2 });
+      await endedClass('G 班', { mode: 'monthly', purchased: 0 });
+      await endedClass('H 班', { status: 'pending_payment', was: 'pending_payment' });
+      const result = await lines(ctx.ended);
+      expect(result).toEqual([
+        expect.objectContaining({
+          enrollmentId: open.enrollment,
+          mode: 'session_pack',
+          ended: 'class',
+          kept: false,
+          reenrolled: false,
+          purchased: 8,
+          released: 0,
+          remaining: 1,
+          makeups: [],
+        }),
+        expect.objectContaining({
+          enrollmentId: kept.enrollment,
+          ended: 'class',
+          kept: true,
+          remaining: 7,
+        }),
+        expect.objectContaining({
+          enrollmentId: suspended.enrollment,
+          ended: 'class',
+          kept: false,
+          suspended: false,
+          remaining: 8,
+        }),
+      ]);
+    });
+
+    it('過了午夜、快照還沒寫的（還是在籍）當成還沒決定', async () => {
+      await endedClass('甲班', { status: 'active', was: null });
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ ended: 'class', kept: false, remaining: 8 }),
+      ]);
+    });
+
+    it('自己退班：錢還沒算完的不列，算完還有剩才列、剩的都退掉就不列', async () => {
+      const now = await endedClass('甲班', { was: null });
+      const planned = await endedClass('乙班', { was: null, plan: 'done' });
+      await endedClass('丙班', { was: null, plan: 'open' });
+      await endedClass('丁班', { was: null, plan: 'done', attended: 5, released: 3 });
+      const result = await lines(ctx.ended);
+      expect(result).toHaveLength(2);
+      for (const { enrollment } of [now, planned]) {
+        expect(result).toContainEqual(
+          expect.objectContaining({ enrollmentId: enrollment, ended: 'withdrawn', kept: true }),
+        );
+      }
+    });
+
+    it('預定退班最後一天剛過、排程還沒跑（還是在籍、預定還開著）：財務還沒算錢，不列', async () => {
+      await endedClass('甲班', { status: 'active', was: null, plan: 'open' });
+      expect(await lines(ctx.ended)).toEqual([]);
+    });
+
+    it('收班快照記的是退班：算自己退班，不說這個班的課結束', async () => {
+      await endedClass('甲班', { was: 'withdrawal' });
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ ended: 'withdrawn', kept: true }),
+      ]);
+    });
+
+    it('停權到班結束的，也給那個班的分校電話；在別間分校還有課時不會給成別間的', async () => {
+      await q("update campuses set phone = '02-1111-1111' where id = $1", [fx.campus]);
+      await endedClass('甲班', { was: 'suspended' });
+      const other = await one(
+        "insert into campuses (org_id, name, phone) values ($1, '別間分校', '02-2222-2222')",
+        [ctx.orgId],
+      );
+      const course = await one(
+        "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '別間的課', $3)",
+        [ctx.orgId, other, fx.subject],
+      );
+      const klass = await one(
+        "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '別間的班')",
+        [ctx.orgId, other, course],
+      );
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', $4)`,
+        [ctx.orgId, klass, ctx.ended, day(-60)],
+      );
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ ended: null, contacts: [] }),
+        expect.objectContaining({
+          ended: 'class',
+          contacts: [expect.objectContaining({ campusName: '分校', phone: '02-1111-1111' })],
+        }),
+      ]);
+    });
+
+    it('買 8、上 4、退 3：退了 3、剩 1，已繳扣掉退款是 3,750', async () => {
+      const { enrollment } = await endedClass('甲班', { attended: 4, released: 3, settled: true });
+      await bill(
+        enrollment,
+        [
+          ['session_pack', 6000],
+          ['adjustment', -2250, 'waive'],
+        ],
+        6000,
+        2250,
+      );
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({
+          purchased: 8,
+          released: 3,
+          remaining: 1,
+          paid: 3750,
+          refunded: true,
+        }),
+      ]);
+    });
+
+    it('先少收 750 再改成保留：已繳 6,000', async () => {
+      const { enrollment } = await endedClass('甲班', { attended: 7, settled: true });
+      await bill(
+        enrollment,
+        [
+          ['session_pack', 6000],
+          ['adjustment', -750, 'waive'],
+          ['adjustment', 750, 'recharge'],
+        ],
+        6000,
+      );
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ kept: true, paid: 6000, refunded: false }),
+      ]);
+    });
+
+    it('一包退、一包留：只剩留的那包', async () => {
+      const { enrollment } = await endedClass('甲班', { purchased: 8, released: 8, settled: true });
+      await q(
+        'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, 4)',
+        [ctx.orgId, enrollment],
+      );
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ purchased: 12, released: 8, remaining: 4, kept: true }),
+      ]);
+    });
+
+    it('重新報名同一班：兩行都在，結束的排後面、標已重新報名', async () => {
+      const { klass, enrollment } = await endedClass('甲班', { attended: 7 });
+      // 班延後了，他重新報名
+      await q('update classes set end_date = null where id = $1', [klass]);
+      const again = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+         values ($1, $2, $3, 'active', 'session_pack', $4)`,
+        [ctx.orgId, klass, ctx.ended, day(-1)],
+      );
+      await q(
+        'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, 8)',
+        [ctx.orgId, again],
+      );
+      // 新期間裡指定他來的課是新的那筆的，不能掛到舊的那行
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, attendee_ids)
+         values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned', $4)`,
+        [ctx.orgId, klass, day(3), [ctx.ended]],
+      );
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ enrollmentId: again, ended: null, reenrolled: false }),
+        expect.objectContaining({
+          enrollmentId: enrollment,
+          ended: 'class',
+          reenrolled: true,
+          remaining: 1,
+          makeups: [],
+        }),
+      ]);
+    });
+
+    it('還要來上的補課：只認有勾他、沒停、還沒上、沒請假的，早的在前', async () => {
+      const { klass } = await endedClass('甲班', { attended: 7 });
+      const makeup = async (n: number, who: string[] | null, status = 'scheduled') => {
+        const event = await one(
+          `insert into events (org_id, event_type, title, event_date) values ($1, 'session', '課', $2)`,
+          [ctx.orgId, day(n)],
+        );
+        await q(
+          `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, attendee_ids, event_id)
+           values ($1, $2, $3, '18:00', '19:00', $4, 'unassigned', $5, $6)`,
+          [ctx.orgId, klass, day(n), status, who, event],
+        );
+        return event;
+      };
+      await makeup(-2, [ctx.ended], 'completed');
+      await makeup(1, [ctx.ended], 'cancelled');
+      await makeup(2, [fx.other]);
+      await makeup(3, null);
+      const leave = await makeup(5, [ctx.ended]);
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'on_leave')`,
+        [ctx.orgId, leave, ctx.ended],
+      );
+      expect(await lines(ctx.ended)).toEqual([expect.objectContaining({ makeups: [] })]);
+      await makeup(6, [ctx.ended]);
+      await makeup(4, [fx.other, ctx.ended]);
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ remaining: 1, makeups: [day(4), day(6)] }),
+      ]);
+    });
+
+    it('剩 1 堂、補課來上完：用完了，不列', async () => {
+      await endedClass('甲班', { attended: 8 });
+      expect(await lines(ctx.ended)).toEqual([]);
+    });
+
+    it('只看得到自己的孩子：別人的孩子 403，自己另一個孩子那頁也不會混進來', async () => {
+      const mine = await endedClass('甲班', { attended: 7 });
+      const res = await app.request(`/api/me/billing?childId=${fx.other}`, {}, env);
+      expect(res.status).toBe(403);
+      expect((await lines(ctx.child)).map((l) => l['enrollmentId'])).not.toContain(mine.enrollment);
+    });
   });
 });

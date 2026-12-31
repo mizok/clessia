@@ -5,7 +5,7 @@ import { orgTakenSeats } from './catalog-class';
 import type { AttendanceStatus } from './session-pack';
 import { attendanceStatusesViaSql, packSince } from './session-pack-sql';
 import { loadAttendanceModes } from './attendance-mode';
-import { loadCardDays, type HasCards } from './card-days';
+import { loadCardDays, SESSION_ENDED_SQL, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
 import {
   findConflictingLeaveViaSql,
@@ -20,7 +20,11 @@ import { withTx } from './pg-tx';
 import { classDays } from './class-days';
 import { billableSessions, type BillableSessions } from './period-sessions';
 import type { ClassDays, DateRange } from './proration';
-import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from './session-roster';
+import {
+  CURRENT_ENROLLMENT_STATUSES,
+  currentEnrollmentOr,
+  MAKEUP_AFTER_OWN_END_SQL,
+} from './session-roster';
 import { notifyNewApplication, notifyPaymentReported, notifyRenewalRequest } from './notify-events';
 import { notifyLeaveForAdmins, notifyLeaveForTeachers } from './notify-leave';
 import { logAudit } from '../utils/audit';
@@ -43,6 +47,14 @@ import { logAudit } from '../utils/audit';
  */
 declare const scopedIdsBrand: unique symbol;
 export type ScopedIds = readonly string[] & { readonly [scopedIdsBrand]: true };
+
+export interface SessionPackBalance {
+  readonly purchased: number;
+  readonly released: number;
+  readonly statuses: AttendanceStatus[];
+  /** 跟著班結束之後，還要來上的補課是哪幾天（#3404）：有勾他、沒停、還沒上完、還沒點名也沒請假 */
+  readonly makeups: readonly string[];
+}
 
 /**
  * 家長端專用的查詢入口。
@@ -238,13 +250,10 @@ export function createChildDb(
       studentId: string,
       enrollments: ReadonlyArray<{ readonly id: string; readonly classId: string }>,
     ): Promise<{
-      rows: Map<string, { purchased: number; released: number; statuses: AttendanceStatus[] }>;
+      rows: Map<string, SessionPackBalance>;
       error: unknown;
     }> {
-      const rows = new Map<
-        string,
-        { purchased: number; released: number; statuses: AttendanceStatus[] }
-      >();
+      const rows = new Map<string, SessionPackBalance>();
       if (enrollments.length === 0) return { rows, error: null };
       // 兩種擋法分開寫（#3382 退件：合在一起看不出是哪一個）
       if (!writableIds.includes(studentId)) {
@@ -254,7 +263,15 @@ export function createChildDb(
       try {
         const { rows: packs } = await pool.query(
           `select e.id as enrollment_id, coalesce(sum(sp.purchased_count), 0)::int as purchased,
-                  coalesce(sum(sp.released_count), 0)::int as released
+                  coalesce(sum(sp.released_count), 0)::int as released,
+                  array(select s.session_date::text from public.sessions s
+                    where s.org_id = e.org_id and s.class_id = e.class_id and s.status <> 'cancelled'
+                      and e.student_id = any(s.attendee_ids)
+                      and not (${SESSION_ENDED_SQL})
+                      and not exists (select 1 from public.attendance_records ar
+                                       where ar.event_id = s.event_id and ar.student_id = e.student_id)
+                      and ${MAKEUP_AFTER_OWN_END_SQL}
+                    order by s.session_date, s.start_time) as makeups
              from public.enrollments e
              left join public.session_packs sp on sp.enrollment_id = e.id
               and (sp.closed_on is null or sp.closed_on > $4::date)
@@ -268,8 +285,12 @@ export function createChildDb(
               enrollment_id: string;
               purchased: number;
               released: number;
+              makeups: string[];
             }>
-          ).map((r) => [r.enrollment_id, { purchased: r.purchased, released: r.released }]),
+          ).map((r) => [
+            r.enrollment_id,
+            { purchased: r.purchased, released: r.released, makeups: r.makeups ?? [] },
+          ]),
         );
         for (const e of enrollments) {
           // 不是這個孩子的報名：SQL 綁不回來，不給
@@ -286,7 +307,7 @@ export function createChildDb(
               asOf: getCurrentTaipeiDateString(),
             }),
           });
-          rows.set(e.id, { purchased: count.purchased, released: count.released, statuses });
+          rows.set(e.id, { ...count, statuses });
         }
         return { rows, error: null };
       } catch (error) {
