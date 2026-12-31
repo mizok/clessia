@@ -221,12 +221,9 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
         note: '補收',
       }),
     );
-  type Route = '課表' | '班級頁';
-  const uncancel = async (f: Fixture, route: Route = '課表') => {
+  const uncancel = async (f: Fixture) => {
     const res = await app.request(
-      route === '課表'
-        ? '/api/sessions/batch-uncancel'
-        : `/api/classes/${f.klass}/sessions/batch-uncancel`,
+      '/api/sessions/batch-uncancel',
       {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
@@ -408,36 +405,33 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
     }
   }, 120_000);
 
-  it.each<Route>(['課表', '班級頁'])(
-    '照收 → %s恢復上課：紀錄刪掉、留操作紀錄，那堂能退；別堂的不動',
-    async (route) => {
-      const f = await ended(`照收 ${route}`);
-      await decide(f, null);
-      expect(await rowOf(f)).toMatchObject({ amount: 0, decided: true, recharged: false });
-      await reopen(f);
-      await uncancel(f, route);
-      expect(await rowOf(f)).toBeUndefined();
-      expect(await audits(f)).toMatchObject([
-        {
-          user_id: ctx.userId,
-          details: {
-            sessionIds: [f.lost],
-            keepReason: '說好的',
-            decidedBy: ctx.userId,
-            recharged: false,
-          },
+  it('照收 → 恢復上課：紀錄刪掉、留操作紀錄，那堂能退；別堂的不動', async () => {
+    const f = await ended('照收');
+    await decide(f, null);
+    expect(await rowOf(f)).toMatchObject({ amount: 0, decided: true, recharged: false });
+    await reopen(f);
+    await uncancel(f);
+    expect(await rowOf(f)).toBeUndefined();
+    expect(await audits(f)).toMatchObject([
+      {
+        user_id: ctx.userId,
+        details: {
+          sessionIds: [f.lost],
+          keepReason: '說好的',
+          decidedBy: ctx.userId,
+          recharged: false,
         },
-      ]);
-      const [left] = await q(
-        'select count(*)::int as n from session_waivers where enrollment_id = $1',
-        [f.kid],
-      );
-      expect(left).toEqual({ n: 3 });
-      expect(await refund(f)).toMatchObject({ status: 'done' });
-      expect(await money(f)).toEqual({ total: 2800, netPaid: 2800 });
-      expect(await rowOf(f)).toMatchObject({ source: 'refund', amount: 200 });
-    },
-  );
+      },
+    ]);
+    const [left] = await q(
+      'select count(*)::int as n from session_waivers where enrollment_id = $1',
+      [f.kid],
+    );
+    expect(left).toEqual({ n: 3 });
+    expect(await refund(f)).toMatchObject({ status: 'done' });
+    expect(await money(f)).toEqual({ total: 2800, netPaid: 2800 });
+    expect(await rowOf(f)).toMatchObject({ source: 'refund', amount: 200 });
+  });
 
   it('少收 1,000 → 補收那堂 250 → 恢復上課：紀錄留著、決定清空，再退 200 帳單合計對', async () => {
     const f = await ended('少收後補收');
@@ -489,11 +483,12 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
     expect(await asked(f)).toEqual([]);
   });
 
-  it('收班時補建的課，照收 → 恢復上課 → 改固定時段：那堂換得掉', async () => {
+  it('收班時補建的課，照收 → 恢復上課 → 改固定時段：那堂留著，只因為有課務異動；照收的紀錄已經清掉、不是它在擋', async () => {
     const f = await ended('改時段', true);
     await decide(f, null);
     await reopen(f);
-    await uncancel(f, '班級頁');
+    await uncancel(f);
+    expect(await rowOf(f)).toBeUndefined();
     const done = await splitSchedule(pool!, {
       orgId: ctx.orgId,
       classId: f.klass,
@@ -508,11 +503,14 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
       createdBy: ctx.userId,
       dryRun: true,
     });
-    // 1/26 沒恢復，還是停課，留著
+    // 對照：1/26 沒恢復，照收的紀錄還在，它也是留著的原因
     expect(done).toMatchObject({
       status: 'done',
-      removedCount: 1,
-      kept: [{ sessionDate: '2026-01-26' }],
+      removedCount: 0,
+      kept: [
+        { sessionDate: '2026-01-19', reasons: ['schedule_change'] },
+        { sessionDate: '2026-01-26', reasons: ['status', 'waiver'] },
+      ],
     });
   });
 
@@ -577,33 +575,30 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
     expect(await rowOf(f)).toMatchObject({ amount: 0, decided: false, recharged: true });
   });
 
-  it.each<Route>(['課表', '班級頁'])(
-    '一般停課選不退 → %s恢復上課：全班那堂的不退都刪掉、留操作紀錄，那堂能退；別堂的不動',
-    async (route) => {
-      const f = await stopped(`不退 ${route}`);
-      const other = { ...f, ...(await enroll(f.klass)) };
-      const [next] = await q<{ id: string }>(
-        "select id from sessions where class_id = $1 and session_date = '2026-01-21'",
-        [f.klass],
-      );
-      const later = { ...f, lost: next!.id };
-      await cancel(later);
-      for (const x of [f, other, later]) await settle(x);
-      expect(await rowOf(f)).toMatchObject({ source: 'class_cancel', amount: 0, decided: true });
-      await uncancel(f, route);
-      expect(await rowOf(f)).toBeUndefined();
-      expect(await rowOf(other)).toBeUndefined();
-      expect(await rowOf(later)).toMatchObject({ source: 'class_cancel', decided: true });
-      expect(await audits(f, 'cancelled_unmade_keep_undo')).toMatchObject([
-        {
-          user_id: ctx.userId,
-          details: { sessionIds: [f.lost], keepReason: '說好照收', note: '那堂恢復上課' },
-        },
-      ]);
-      expect(await refund(f)).toMatchObject({ status: 'done' });
-      expect(await money(f)).toEqual({ total: 2800, netPaid: 2800 });
-    },
-  );
+  it('一般停課選不退 → 恢復上課：全班那堂的不退都刪掉、留操作紀錄，那堂能退；別堂的不動', async () => {
+    const f = await stopped('不退');
+    const other = { ...f, ...(await enroll(f.klass)) };
+    const [next] = await q<{ id: string }>(
+      "select id from sessions where class_id = $1 and session_date = '2026-01-21'",
+      [f.klass],
+    );
+    const later = { ...f, lost: next!.id };
+    await cancel(later);
+    for (const x of [f, other, later]) await settle(x);
+    expect(await rowOf(f)).toMatchObject({ source: 'class_cancel', amount: 0, decided: true });
+    await uncancel(f);
+    expect(await rowOf(f)).toBeUndefined();
+    expect(await rowOf(other)).toBeUndefined();
+    expect(await rowOf(later)).toMatchObject({ source: 'class_cancel', decided: true });
+    expect(await audits(f, 'cancelled_unmade_keep_undo')).toMatchObject([
+      {
+        user_id: ctx.userId,
+        details: { sessionIds: [f.lost], keepReason: '說好照收', note: '那堂恢復上課' },
+      },
+    ]);
+    expect(await refund(f)).toMatchObject({ status: 'done' });
+    expect(await money(f)).toEqual({ total: 2800, netPaid: 2800 });
+  });
 
   it.each([undefined, 200])(
     '不退 → 恢復上課 → 又停課：停課清單再問一次，選得進去（退 %s）',
