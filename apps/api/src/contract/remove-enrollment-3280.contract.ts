@@ -11,7 +11,7 @@ import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
 
 /**
  * 移除報名（擁有者 2026-12-24 R18，#3280），對真的本機 PostgREST＋Postgres 跑：三種擋、帳單整張作廢或
- * 只拿明細、堂數與申請一起收、沒有財務權限也能移除、移除後機台拒刷。
+ * 只拿明細、堂數與申請一起收、移除後機台拒刷。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -44,8 +44,8 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
       set('roles', ['admin']);
-      // 沒有財務權限也能移除（擁有者 R18）：整份契約都用沒有 manage_finance 的行政跑；
-      // 只有移除前的預覽有帳單金額，要財務（#3705）
+      // 移除本身只看 manage_students；預覽有帳單金額，另外要財務。管理員改成普通／高級後（#3705，
+      // 取代 R18「沒有財務權限也能移除」）能移除的都是高級、兩個都有，這裡分開只為驗各自的門
       set(
         'permissions',
         PERMISSIONS.filter((p) => ctx.finance || p !== 'manage_finance'),

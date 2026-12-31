@@ -60,7 +60,75 @@ updated: 2026-12-31
 - `POST /api/notifications/read-all`
 - `POST /api/notifications/:id/read`
 
-### 普通讀不到的（其餘讀取都給）
+### 普通讀得到的
+
+- `GET /api/courses`
+- `GET /api/courses/:id`
+- `GET /api/campuses`
+- `GET /api/campuses/:id`
+- `GET /api/campuses/:id/classrooms`
+- `GET /api/schools`
+- `GET /api/schools/:id/calendar-events`
+- `GET /api/staff`
+- `GET /api/subjects`
+- `GET /api/classes`
+- `GET /api/classes/:id`
+- `GET /api/classes/:id/sessions/preview`
+- `GET /api/classes/:id/school-calendar`
+- `GET /api/classes/:id/ending-notice`
+- `GET /api/sessions`
+- `GET /api/sessions/teacher-availability`
+- `GET /api/sessions/substituted-away`
+- `GET /api/sessions/changes`
+- `GET /api/sessions/:id/changes`
+- `GET /api/sessions/:id/makeup-candidates`
+- `GET /api/sessions/:id/attendees`
+- `GET /api/students`
+- `GET /api/students/:id`
+- `GET /api/students/:id/attendance-days`
+- `GET /api/enrollments`
+- `GET /api/enrollments/event-counts`
+- `GET /api/org/settings`
+- `GET /api/setup-progress`
+- `GET /api/attendance`
+- `GET /api/attendance/sessions`
+- `GET /api/attendance/student-day`
+- `GET /api/attendance/roster/:eventId`
+- `GET /api/leaves`
+- `GET /api/leaves/preview`
+- `GET /api/leaves/:id/impact`
+- `GET /api/checkin-cards/students/:studentId`
+- `GET /api/workbench/today`
+- `GET /api/contact-logs`
+- `GET /api/academy-exams`
+- `GET /api/academy-exams/todo-count`
+- `GET /api/academy-exams/todo-by-class`
+- `GET /api/academy-exams/:id`
+- `GET /api/academy-exams/:id/scores`
+- `GET /api/school-exams`
+- `GET /api/school-exams/todo-count`
+- `GET /api/school-exams/:id`
+- `GET /api/school-exams/:id/scores`
+- `GET /api/school-exams/:id/recent-students`
+- `GET /api/school-exams/:id/students`
+- `GET /api/school-exams/by-student/:studentId`
+- `GET /api/scores`
+- `GET /api/scores/students`
+- `GET /api/scores/student/:studentId/summary`
+- `GET /api/scores/class/:classId/exam/:examId`
+- `GET /api/scores/exams`
+- `GET /api/scores/overview`
+- `GET /api/announcements`
+- `GET /api/notifications/inbox`
+- `GET /api/notifications/:id/schedule-change`
+- `GET /api/contact-book`
+- `GET /api/contact-book/missing`
+- `GET /api/contact-book/missing/summary`
+- `GET /api/class-logs`
+- `GET /api/billing-periods`
+- `GET /api/billing-calendars`
+
+### 普通讀不到的
 
 - `GET /api/campuses/:id/attendance-mode`
 - `GET /api/staff/:id`
@@ -68,6 +136,9 @@ updated: 2026-12-31
 - `GET /api/parents`
 - `GET /api/parents/:id`
 - `GET /api/parents/:id/deactivate-check`
+- `GET /api/classes/:id/end-preview`
+- `GET /api/classes/:id/reopen-preview`
+- `GET /api/sessions/:id/makeup-attendees`
 - `GET /api/enrollments/:id/withdrawal`
 - `GET /api/enrollments/:id/suspension`
 - `GET /api/enrollments/:id/removal`
@@ -106,7 +177,10 @@ updated: 2026-12-31
 - `GET /api/staff`：只有老師；只給姓名、狀態、分校、科目；搜尋只比姓名
 - `GET /api/students`：學生的 Email、地址是空的
 - `GET /api/students/:id`：學生的 Email、地址、登入帳號，家長的 Email 是空的
-- `GET /api/enrollments`：談定金額、調整原因是空的
+- `GET /api/enrollments`：談定金額、調整原因、停權與退班的原因是空的（預定退班的日期照給）
+- `GET /api/campuses`：收款帳戶是空的
+- `GET /api/campuses/:id`：收款帳戶是空的
+- `GET /api/org/settings`：沒有帳單、餐費、收款帳戶那幾欄
 
 ### 在路由裡才判權限的
 

@@ -406,8 +406,8 @@ describe('mount() 的授權（#1730）', () => {
 });
 
 /**
- * 普通與高級各跑一遍每一支管理端路由（#3705）。**兩張清單手寫**，跟執行期 `app.routes` 逐支比：
- * 新路由普通寫得進去、或普通讀不到，沒列進來就紅。清單同時產生 permission-matrix.md 的 API 區塊
+ * 普通與高級各跑一遍每一支管理端路由（#3705）。**清單手寫**，跟執行期 `app.routes` 逐支比：
+ * 讀的每一支都要列在「讀得到」或「讀不到」，寫的列普通寫得進去的（其餘都要 403）——新路由沒列進來就紅。清單同時產生 permission-matrix.md 的 API 區塊
  * （`UPDATE_MATRIX=1 npx vitest run src/mount-authz.spec.ts` 重寫）。
  * `/api/me` 是每個人自己的資料，不分級，不列。
  */
@@ -456,6 +456,74 @@ const JUDGED_IN_ROUTE: Record<string, string> = {
   'GET /api/cancelled-unmade/member': '要課務或財務（`cancelled-unmade-3472.contract.ts`）',
 };
 
+const BASIC_CAN_READ = [
+  'GET /api/courses',
+  'GET /api/courses/:id',
+  'GET /api/campuses',
+  'GET /api/campuses/:id',
+  'GET /api/campuses/:id/classrooms',
+  'GET /api/schools',
+  'GET /api/schools/:id/calendar-events',
+  'GET /api/staff',
+  'GET /api/subjects',
+  'GET /api/classes',
+  'GET /api/classes/:id',
+  'GET /api/classes/:id/sessions/preview',
+  'GET /api/classes/:id/school-calendar',
+  'GET /api/classes/:id/ending-notice',
+  'GET /api/sessions',
+  'GET /api/sessions/teacher-availability',
+  'GET /api/sessions/substituted-away',
+  'GET /api/sessions/changes',
+  'GET /api/sessions/:id/changes',
+  'GET /api/sessions/:id/makeup-candidates',
+  'GET /api/sessions/:id/attendees',
+  'GET /api/students',
+  'GET /api/students/:id',
+  'GET /api/students/:id/attendance-days',
+  'GET /api/enrollments',
+  'GET /api/enrollments/event-counts',
+  'GET /api/org/settings',
+  'GET /api/setup-progress',
+  'GET /api/attendance',
+  'GET /api/attendance/sessions',
+  'GET /api/attendance/student-day',
+  'GET /api/attendance/roster/:eventId',
+  'GET /api/leaves',
+  'GET /api/leaves/preview',
+  'GET /api/leaves/:id/impact',
+  'GET /api/checkin-cards/students/:studentId',
+  'GET /api/workbench/today',
+  'GET /api/contact-logs',
+  'GET /api/academy-exams',
+  'GET /api/academy-exams/todo-count',
+  'GET /api/academy-exams/todo-by-class',
+  'GET /api/academy-exams/:id',
+  'GET /api/academy-exams/:id/scores',
+  'GET /api/school-exams',
+  'GET /api/school-exams/todo-count',
+  'GET /api/school-exams/:id',
+  'GET /api/school-exams/:id/scores',
+  'GET /api/school-exams/:id/recent-students',
+  'GET /api/school-exams/:id/students',
+  'GET /api/school-exams/by-student/:studentId',
+  'GET /api/scores',
+  'GET /api/scores/students',
+  'GET /api/scores/student/:studentId/summary',
+  'GET /api/scores/class/:classId/exam/:examId',
+  'GET /api/scores/exams',
+  'GET /api/scores/overview',
+  'GET /api/announcements',
+  'GET /api/notifications/inbox',
+  'GET /api/notifications/:id/schedule-change',
+  'GET /api/contact-book',
+  'GET /api/contact-book/missing',
+  'GET /api/contact-book/missing/summary',
+  'GET /api/class-logs',
+  'GET /api/billing-periods',
+  'GET /api/billing-calendars',
+];
+
 const BASIC_CANNOT_READ = [
   'GET /api/campuses/:id/attendance-mode',
   'GET /api/staff/:id',
@@ -463,6 +531,9 @@ const BASIC_CANNOT_READ = [
   'GET /api/parents',
   'GET /api/parents/:id',
   'GET /api/parents/:id/deactivate-check',
+  'GET /api/classes/:id/end-preview',
+  'GET /api/classes/:id/reopen-preview',
+  'GET /api/sessions/:id/makeup-attendees',
   'GET /api/enrollments/:id/withdrawal',
   'GET /api/enrollments/:id/suspension',
   'GET /api/enrollments/:id/removal',
@@ -500,12 +571,15 @@ const BASIC_CANNOT_READ = [
 /** 老師與家長自己的公告收件匣，管理員本來就不走這兩支 */
 const NOT_FOR_ADMIN = ['GET /api/announcements/inbox', 'POST /api/announcements/read-all'];
 
-/** 讀得到、但少給欄位的（同一支路由裡判，契約 `permission-levels-3705.contract.ts` 守） */
+/** 讀得到、但少給欄位的（同一支路由裡判，契約 `permission-levels-3705.contract.ts` 守；機構設定由 `org-settings.spec.ts` 守） */
 const BASIC_READS_LESS: Record<string, string> = {
   'GET /api/staff': '只有老師；只給姓名、狀態、分校、科目；搜尋只比姓名',
   'GET /api/students': '學生的 Email、地址是空的',
   'GET /api/students/:id': '學生的 Email、地址、登入帳號，家長的 Email 是空的',
-  'GET /api/enrollments': '談定金額、調整原因是空的',
+  'GET /api/enrollments': '談定金額、調整原因、停權與退班的原因是空的（預定退班的日期照給）',
+  'GET /api/campuses': '收款帳戶是空的',
+  'GET /api/campuses/:id': '收款帳戶是空的',
+  'GET /api/org/settings': '沒有帳單、餐費、收款帳戶那幾欄',
 };
 
 describe('普通與高級各跑一遍每一支管理端路由（#3705）', () => {
@@ -554,8 +628,11 @@ describe('普通與高級各跑一遍每一支管理端路由（#3705）', () =>
     expect(open.sort()).toEqual([...BASIC_CAN_WRITE, ...judged].sort());
   });
 
-  it('普通：讀不到的就是這些，其餘讀取都不擋', () => {
+  it('普通：每一支讀取不是列在讀得到、就是列在讀不到', () => {
     expect(blocked.basic.filter(isRead).sort()).toEqual([...BASIC_CANNOT_READ].sort());
+    const open = all.filter((k) => isRead(k) && !blocked.basic.includes(k));
+    const judged = Object.keys(JUDGED_IN_ROUTE).filter(isRead);
+    expect(open.sort()).toEqual([...BASIC_CAN_READ, ...judged].sort());
   });
 
   it('高級：沒有一支被擋', () => {
@@ -579,7 +656,9 @@ describe('普通與高級各跑一遍每一支管理端路由（#3705）', () =>
     const block = [
       '### 普通寫得進去的（其餘寫入一律 403）',
       list(BASIC_CAN_WRITE),
-      '### 普通讀不到的（其餘讀取都給）',
+      '### 普通讀得到的',
+      list(BASIC_CAN_READ),
+      '### 普通讀不到的',
       list(BASIC_CANNOT_READ),
       '### 普通讀得到、但少給欄位的',
       notes(BASIC_READS_LESS),

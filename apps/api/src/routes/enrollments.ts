@@ -137,10 +137,12 @@ const EnrollmentSchema = z
     notes: z.string().nullable(),
     /** 最近一次狀態變更的台北日期（#1314 EN5）；舊資料為 null */
     statusChangedAt: z.string().nullable(),
-    /** 那次變更的原因（暫停／退班／作廢）；恢復或舊資料為 null。**不再寫進 notes** */
+    /** 那次變更的原因（暫停／退班／作廢）；恢復或舊資料為 null，沒有財務管理權限也是。**不再寫進 notes** */
     statusReason: z.string().nullable(),
-    /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
-    scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
+    /** 預定退班（#3405）：上到哪天、原因（沒有財務管理權限是 null）。已經退班還有值＝帳還沒算 */
+    scheduledWithdrawal: z
+      .object({ lastDay: z.string(), reason: z.string().nullable() })
+      .nullable(),
     /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
     statusBeforeClassEnd: EnrollmentStatusSchema.nullable(),
     /** 停權過幾次就幾段，舊到新（R47，#3402）。`to`＝恢復那天，null＝沒恢復。只有列表給、只給有財務管理權限的人 */
@@ -407,7 +409,7 @@ function suspensionsOf(row: any): { from: string; to: string | null; reason: str
     .sort((a, b) => a.from.localeCompare(b.from));
 }
 
-/** `finance`＝呼叫者有沒有財務管理權限：沒有就不給談定金額與調整原因（#3705）。預設不給 */
+/** `finance`＝呼叫者有沒有財務管理權限：沒有就不給談定金額、調整原因、停權與退班的原因（#3705）。預設不給 */
 export function toEnrollmentResponse(row: any, finance = false): z.infer<typeof EnrollmentSchema> {
   const today = getCurrentTaipeiDateString();
   // 那天有效的時段（#1100 #22：舊段與「下個月起」的新段不能同時列）。還沒開始讀的報名看它開始那天，
@@ -425,6 +427,7 @@ export function toEnrollmentResponse(row: any, finance = false): z.infer<typeof 
   const teachers = [
     ...new Set(classSchedule.flatMap((slot) => (slot.teacherName ? [slot.teacherName] : []))),
   ];
+  const plan = openWithdrawalPlan(row);
   return {
     id: row.id,
     orgId: row.org_id,
@@ -448,8 +451,8 @@ export function toEnrollmentResponse(row: any, finance = false): z.infer<typeof 
     effectiveTo: row.effective_to ?? null,
     notes: row.notes ?? null,
     statusChangedAt: row.status_changed_at ?? null,
-    statusReason: row.status_reason ?? null,
-    scheduledWithdrawal: openWithdrawalPlan(row),
+    statusReason: finance ? (row.status_reason ?? null) : null,
+    scheduledWithdrawal: plan && { ...plan, reason: finance ? plan.reason : null },
     statusBeforeClassEnd: statusBeforeClassEnd(row),
     createdBy: row.created_by ?? null,
     createdByName: row.creator?.name ?? null,

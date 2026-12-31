@@ -707,12 +707,23 @@ describe('toEnrollmentResponse', () => {
     expect(result?.['adjustmentNote']).toBe('舊生續讀，老闆同意折 500');
   });
 
-  it('沒有財務管理權限：談定金額與調整原因是 null，其他欄照舊（#3705）', () => {
-    const row = { ...baseRow, attendances: [] };
+  it('沒有財務管理權限：金額與三個原因是 null，預定退班的日期與其他欄照舊（#3705）', () => {
+    const row = {
+      ...baseRow,
+      attendances: [],
+      status_reason: '欠費',
+      enrollment_withdrawal_plans: [{ last_day: '2026-12-31', reason: '搬家', ended_at: null }],
+    };
+    expect(toEnrollmentResponse?.(row, true)).toMatchObject({
+      statusReason: '欠費',
+      scheduledWithdrawal: { lastDay: '2026-12-31', reason: '搬家' },
+    });
     expect(toEnrollmentResponse?.(row)).toEqual({
       ...toEnrollmentResponse?.(row, true),
       agreedAmount: null,
       adjustmentNote: null,
+      statusReason: null,
+      scheduledWithdrawal: { lastDay: '2026-12-31', reason: null },
     });
   });
 

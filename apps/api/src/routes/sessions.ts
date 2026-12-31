@@ -12,6 +12,7 @@ import {
   retryParentNotice,
 } from '../lib/notify-schedule';
 import type { AppEnv } from '../index';
+import { requireAdminPermission } from '../middleware/auth';
 import { DbUuidSchema } from '../lib/validation';
 import { buildSubstitutedAwayEntries, type SubstitutedAwayRow } from './sessions/substituted-away';
 import {
@@ -2610,6 +2611,8 @@ const toMakeupAttendee = ({ enrollmentId: _, notes, ...rest }: MakeupCandidate) 
 const makeupAttendeesRoute = createRoute({
   method: 'get',
   path: '/{id}/makeup-attendees',
+  // 排補課的人才看得到誰退過費、剩幾堂；mount 只擋寫，這支讀也要（#3705）
+  middleware: [requireAdminPermission('manage_courses')] as const,
   tags: ['Sessions'],
   summary: '這堂停課的補課可以勾哪些學生、預設勾誰',
   request: {

@@ -69,7 +69,15 @@ run('普通與高級讀到的欄位（#3705）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { campus: '', student: '', enrollment: '', teacher: '', admin: '', email: '' };
+  const fx = {
+    klass: '',
+    campus: '',
+    student: '',
+    enrollment: '',
+    teacher: '',
+    admin: '',
+    email: '',
+  };
 
   const LEVELS = { basic: BASIC_PERMISSIONS, advanced: ADVANCED_PERMISSIONS };
   const get = async (level: keyof typeof LEVELS, path: string, usePool = true) => {
@@ -89,7 +97,10 @@ run('普通與高級讀到的欄位（#3705）', () => {
     );
     fx.email = teacher!.email;
     ctx.orgId = await one("insert into organizations (name) values ('#3705 契約：兩級權限')", []);
-    fx.campus = await one("insert into campuses (org_id, name) values ($1, '本校')", [ctx.orgId]);
+    fx.campus = await one(
+      "insert into campuses (org_id, name, payment_info) values ($1, '本校', '測試專戶 999')",
+      [ctx.orgId],
+    );
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
       ctx.orgId,
     ]);
@@ -97,10 +108,10 @@ run('普通與高級讀到的欄位（#3705）', () => {
       "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
       [ctx.orgId, fx.campus, subject],
     );
-    const klass = await one(
+    const klass = (fx.klass = await one(
       "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '數學班')",
       [ctx.orgId, fx.campus, course],
-    );
+    ));
     const staff = (user: string, name: string) =>
       one(
         `insert into staff (org_id, user_id, display_name, birthday, notes)
@@ -130,9 +141,14 @@ run('普通與高級讀到的欄位（#3705）', () => {
       [parent, fx.student],
     );
     fx.enrollment = await one(
-      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, adjustment_note, effective_from)
-       values ($1, $2, $3, 'active', 'monthly', 3000, '兄弟檔', '2026-01-01')`,
+      `insert into enrollments (org_id, class_id, student_id, status, status_reason, billing_mode, agreed_amount, adjustment_note, effective_from)
+       values ($1, $2, $3, 'active', '家裡有事', 'monthly', 3000, '兄弟檔', '2026-01-01')`,
       [ctx.orgId, klass, fx.student],
+    );
+    await q(
+      `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, created_by)
+       values ($1, $2, '2099-01-31', '搬家', $3)`,
+      [ctx.orgId, fx.enrollment, ctx.userId],
     );
     app = (await import('../index')).default as never;
   }, 120_000);
@@ -248,17 +264,43 @@ run('普通與高級讀到的欄位（#3705）', () => {
     expect(advanced.parents[0].email).toBe(fx.email);
   });
 
-  it('報名列表：普通的談定金額與調整原因是空的，其他欄跟高級一樣', async () => {
+  it('報名列表：普通的金額與三個原因是空的，預定退班的日期與其他欄跟高級一樣', async () => {
     const path = `/api/enrollments?studentId=${fx.student}`;
     const advanced = (await get('advanced', path)).body.data[0];
-    expect(advanced).toMatchObject({ agreedAmount: 3000, adjustmentNote: '兄弟檔' });
+    expect(advanced).toMatchObject({
+      agreedAmount: 3000,
+      adjustmentNote: '兄弟檔',
+      statusReason: '家裡有事',
+      scheduledWithdrawal: { lastDay: '2099-01-31', reason: '搬家' },
+    });
     const { suspensions, ...rest } = advanced;
     expect(suspensions).toEqual([]);
     expect((await get('basic', path)).body.data[0]).toEqual({
       ...rest,
       agreedAmount: null,
       adjustmentNote: null,
+      statusReason: null,
+      scheduledWithdrawal: { lastDay: '2099-01-31', reason: null },
     });
+  });
+
+  it.each(['列表', '單筆'])('分校%s：普通沒有收款帳戶，其他欄跟高級一樣', async (kind) => {
+    const read = async (level: keyof typeof LEVELS) => {
+      const { body } = await get(level, `/api/campuses${kind === '單筆' ? `/${fx.campus}` : ''}`);
+      return kind === '單筆' ? body.data : body.data[0];
+    };
+    const advanced = await read('advanced');
+    expect(advanced.paymentInfo).toBe('測試專戶 999');
+    expect(await read('basic')).toEqual({ ...advanced, paymentInfo: null });
+  });
+
+  // 這班沒有結束過，恢復預覽本來就回 400；這裡只驗過不過得了權限，內容由 class-reopen-3469 守
+  it('結束與恢復班級的預覽：普通 403、高級過得了權限', async () => {
+    const path = (kind: string) => `/api/classes/${fx.klass}/${kind}?endDate=2099-01-31`;
+    expect((await get('basic', path('end-preview'))).status).toBe(403);
+    expect((await get('basic', path('reopen-preview'))).status).toBe(403);
+    expect((await get('advanced', path('end-preview'))).status).toBe(200);
+    expect((await get('advanced', path('reopen-preview'))).status).toBe(400);
   });
 
   it('移除報名的預覽（有帳單金額）：普通 403、高級 200', async () => {
