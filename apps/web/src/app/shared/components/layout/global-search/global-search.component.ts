@@ -57,7 +57,6 @@ export interface SearchGroup {
   readonly hits: readonly SearchHit[];
 }
 
-/** 一類的回應：`null`＝讀不到（不是沒有） */
 /** 每一類的結果點下去到哪一頁 */
 const KIND_PAGE: Record<SearchKind, RouteObj> = {
   student: RoutesCatalog.ADMIN_STUDENT_DETAIL,
@@ -67,6 +66,7 @@ const KIND_PAGE: Record<SearchKind, RouteObj> = {
   course: RoutesCatalog.ADMIN_COURSES,
 };
 
+/** 一類的回應：`null`＝讀不到（不是沒有） */
 export type SearchSources = Partial<Record<SearchKind, readonly SearchHit[] | null>>;
 
 /** 依固定順序排成分組；沒有命中的類不出現，讀不到的類另外列 */

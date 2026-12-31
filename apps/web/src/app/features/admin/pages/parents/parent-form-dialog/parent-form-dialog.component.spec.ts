@@ -626,7 +626,7 @@ describe('ParentFormDialogComponent', () => {
     });
 
     it.each([
-      ['OUT_OF_SCOPE', '這位家長有孩子在別的分校', '看得到所有相關分校的管理員'],
+      ['OUT_OF_SCOPE', '這位家長也有別的分校的資料', '看得到所有相關分校的管理員'],
       ['FORBIDDEN', '這位家長也是管理員', '請機構擁有者來改'],
       ['EXCEEDS_OWN', '權限比你多', '請機構擁有者來改'],
       ['OWNER_SELF_ONLY', '這位家長就是機構擁有者', '只有他本人能改'],

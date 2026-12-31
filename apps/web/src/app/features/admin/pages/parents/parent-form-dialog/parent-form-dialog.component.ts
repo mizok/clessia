@@ -41,7 +41,7 @@ import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/ba
  */
 const EDIT_BLOCKED: Record<string, string> = {
   OUT_OF_SCOPE:
-    '這位家長有孩子在別的分校，Email 要請看得到所有相關分校的管理員來改。你改的其他資料還在，把 Email 改回原本的就可以存。',
+    '這位家長也有別的分校的資料，Email 要請看得到所有相關分校的管理員來改。你改的其他資料還在，把 Email 改回原本的就可以存。',
   FORBIDDEN:
     '這位家長也是管理員，他的 Email 和電話要請機構擁有者來改。你改的其他資料還在，把這兩格改回原本的就可以存。',
   EXCEEDS_OWN:
