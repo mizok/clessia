@@ -102,6 +102,13 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
       paid: 2000,
       purchased: null,
       remaining: null,
+      released: null,
+      refunded: false,
+      ended: null,
+      kept: false,
+      reenrolled: false,
+      makeups: [],
+      contacts: [],
     },
     {
       enrollmentId: 'e-math',
@@ -113,6 +120,13 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
       paid: 6000,
       purchased: 12,
       remaining: 9,
+      released: 0,
+      refunded: false,
+      ended: null,
+      kept: false,
+      reenrolled: false,
+      makeups: [],
+      contacts: [],
     },
   ],
   ...over,
@@ -543,6 +557,24 @@ describe('③A 色面', () => {
     setup({ kids: [], active: null });
     expect(h1()).toBe('繳費');
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it('#3404 結束後還有剩堂、還沒決定：用孩子的名字，下面的電話可以直接按；保留的不放電話', () => {
+    const packs = {
+      ...P1.meta.lines[1],
+      ended: 'class' as const,
+      remaining: 1,
+      // 結束的班在別間分校：用那間的電話，不是 meta.contacts
+      contacts: [JINGMEI],
+    };
+    setup({ response: res(P1_DATA, { lines: [packs] }) });
+    expect(paidLines()[0]).toContain('張宇軒在這個班的課已經結束。');
+    const phone = () => el().querySelector('[data-testid="paid-line-contacts"] a');
+    expect(phone()!.getAttribute('href')).toBe('tel:' + JINGMEI.phone);
+    TestBed.resetTestingModule();
+    setup({ response: res(P1_DATA, { lines: [{ ...packs, kept: true }] }) });
+    expect(paidLines()[0]).toContain('會幫您留著');
+    expect(phone()).toBeNull();
   });
 
   it('R40 現在沒有報名（lines 空）：不畫分行，也不寫「已繳 0 元」', () => {
