@@ -2,11 +2,11 @@
 <p-autocomplete
   [ngModel]="value()"
   (ngModelChange)="onValueChange($event)"
-  [showEmptyMessage]="!blank() && !search().error()"
+  [showEmptyMessage]="search().searched()"
   [emptyMessage]="search().emptyText()"
   [suggestions]="search().suggestions()"
   (completeMethod)="onComplete($event)"
-  (onClear)="onClear()"
+  (onClear)="search().reset()"
   optionLabel="name"
   [placeholder]="placeholder()"
   [inputId]="inputId()"

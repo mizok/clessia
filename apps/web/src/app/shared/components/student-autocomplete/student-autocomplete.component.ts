@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  effect,
+  input,
+  output,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
 import type { OverlayOptions } from 'primeng/api';
@@ -50,24 +57,24 @@ export class StudentAutocompleteComponent {
 
   readonly valueChange = output<Student | string | null>();
 
-  /** 還沒打字或清空了：這時清單是空的，但不是找不到 */
-  protected readonly blank = signal(true);
+  constructor() {
+    // 欄位剛建好（對話框重開）、或頁面把值清掉（清除篩選）：上一次的原因與還沒回來的查詢都不算了。
+    // 搜尋物件放在頁面上，活得比這個欄位久
+    effect(() => {
+      const search = this.search();
+      if (this.value() === null) untracked(() => search.reset());
+    });
+  }
 
   protected onValueChange(value: Student | string | null): void {
     // 只打空白時 PrimeNG 不發 completeMethod，也要當成清空
-    if (typeof value === 'string' && !value.trim()) this.onClear();
+    if (typeof value === 'string' && !value.trim()) this.search().reset();
     else this.search().clearError();
     this.valueChange.emit(value);
   }
 
   protected onComplete(event: AutoCompleteCompleteEvent): void {
-    this.blank.set(false);
     this.search().search(event.query);
-  }
-
-  protected onClear(): void {
-    this.blank.set(true);
-    this.search().reset();
   }
 
   protected formatStudentContact(student: Student): string {

@@ -492,6 +492,14 @@ describe('AcademyScoreEditorComponent', () => {
       component.addingStudent.set(true);
       fixture.detectChanges();
       expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
+      // 關掉再打開：輸入框是空的，舊的原因也不能留著
+      component.addingStudent.set(false);
+      fixture.detectChanges();
+      component.addingStudent.set(true);
+      fixture.detectChanges();
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('app-student-autocomplete input')).not.toBeNull();
+      expect(host.querySelector('[data-part="student-search-error"]')).toBeNull();
     });
 
     it('已在名單裡的人照樣搜得到、點得到，點了說「已經在名單裡」（#3734）', async () => {

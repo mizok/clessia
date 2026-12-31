@@ -117,6 +117,27 @@ describe('StudentAutocompleteComponent', () => {
       expect(reason()).toBeUndefined();
       expect(document.body.textContent).not.toContain('找不到');
     });
+
+    it('還沒查回來就重來（換分校、重開）：根本沒查完，不寫找不到', async () => {
+      list.mockReturnValue(new Subject());
+      await type('王');
+      fixture.componentInstance.search().reset();
+      fixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(50);
+      fixture.detectChanges();
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(document.body.textContent).not.toContain('找不到');
+    });
+
+    it('頁面把欄位清掉（清除篩選）：原因一起收掉', async () => {
+      fixture.componentRef.setInput('value', '王');
+      list.mockReturnValue(throwError(() => ({ status: 500 })));
+      await type('王小');
+      expect(reason()).toBeDefined();
+      fixture.componentRef.setInput('value', null);
+      fixture.detectChanges();
+      expect(reason()).toBeUndefined();
+    });
   });
 
   // #2205（使用者 11-03 裁定）：登記請假彈窗是 showModal() 的 top layer，手機改成內嵌清單

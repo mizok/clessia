@@ -21,12 +21,14 @@ export function injectPersonSearch<T>(
   const suggestions = signal<T[]>([]);
   const error = signal<string | null>(null);
   const allTaken = signal(false);
+  const searched = signal(false);
   let running: Subscription | undefined;
 
   const reset = () => {
     running?.unsubscribe();
     error.set(null);
     allTaken.set(false);
+    searched.set(false);
     suggestions.set([]);
   };
 
@@ -34,6 +36,8 @@ export function injectPersonSearch<T>(
     suggestions: suggestions.asReadonly(),
     /** 沒搜成的原因；有值時不要顯示 `emptyText` */
     error: error.asReadonly(),
+    /** 這次真的查完了；清單是空的時候，查完才能說找不到 */
+    searched: searched.asReadonly(),
     emptyText: computed(() =>
       allTaken()
         ? `搜到的${who}都已經在名單上了。要找別人，請多打幾個字。`
@@ -51,10 +55,12 @@ export function injectPersonSearch<T>(
           next: ({ data }) => {
             const rest = data.filter((person) => !taken(person));
             error.set(null);
+            searched.set(true);
             allTaken.set(data.length > 0 && rest.length === 0);
             suggestions.set(rest);
           },
           error: (err: { status?: number } | null) => {
+            searched.set(false);
             error.set(
               err?.status === 0 || err?.status === 403
                 ? operationErrorMessage(err, `搜尋${who}`)

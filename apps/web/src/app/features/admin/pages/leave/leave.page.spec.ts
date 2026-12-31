@@ -162,6 +162,12 @@ describe('LeavePage', () => {
     component['setTab']('all');
     fixture.detectChanges();
     expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
+    // 清除篩選：打的字沒了，原因也要跟著收
+    fixture.componentInstance['clearFilters']();
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-part="student-search-error"]'),
+    ).toBeNull();
   });
 
   it('日常頁：頂欄沒有「全部分校」（#1607）', () => {
