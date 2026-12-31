@@ -301,6 +301,8 @@ export interface LaterRecharge {
   readonly tuitionInvoiceId: string;
   /** 補收那張，跟它開立的日期、應收、已繳 */
   readonly invoiceId: string;
+  readonly campusId: string;
+  readonly campusName: string;
   readonly issuedAt: string;
   readonly total: number;
   readonly netPaid: number;
@@ -332,7 +334,7 @@ export async function laterRecharges(
         group by e.id, e.student_id, t.invoice_id
      )
      select t.enrollment_id as "enrollmentId", t.invoice_id as "tuitionInvoiceId", i.id as "invoiceId",
-            i.issued_at::text as "issuedAt", ii.amount::float8 as amount,
+            i.campus_id as "campusId", ca.name as "campusName", i.issued_at::text as "issuedAt", ii.amount::float8 as amount,
             coalesce(nullif(btrim(ii.note), ''), nullif(btrim(i.note), '')) as note,
             (select sum(x.amount) from public.invoice_items x where x.invoice_id = i.id)::float8 as total,
             coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
@@ -352,6 +354,7 @@ export async function laterRecharges(
                         and a.created_at > ii.created_at) r), '[]') as refunds
        from tuition t
        join public.invoices i on i.org_id = $1::uuid and i.student_id = t.student_id and i.voided_at is null
+       join public.campuses ca on ca.id = i.campus_id
        join public.invoice_items ii on ii.invoice_id = i.id
       where ii.type in ('adjustment', 'tuition') and ii.amount > 0 and ii.waiver_role is null
         and ii.period_month is null and ii.billing_period_id is null

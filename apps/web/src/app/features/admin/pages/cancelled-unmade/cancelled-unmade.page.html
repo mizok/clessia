@@ -263,6 +263,9 @@
             </button>
           } @else {
             <p class="m-0 text-base text-zinc-600">退錢、不退要有財務管理權限的人來選。</p>
+            @if (askFinance(); as t) {
+              <p class="m-0 text-base text-zinc-900" data-testid="ask-finance">{{ t }}</p>
+            }
           }
         </div>
       </main>

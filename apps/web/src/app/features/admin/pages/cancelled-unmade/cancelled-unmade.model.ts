@@ -5,6 +5,7 @@ import type {
   MemberSummary,
   RefundDecisionRow,
   UnmadeMoney,
+  UnmadeRecharge,
   UnmadeRow,
 } from '@core/cancelled-unmade.service';
 
@@ -62,6 +63,37 @@ export function sessionItems(rows: readonly UnmadeRow[]): SessionItem[] {
 }
 
 // ============================================================
+// 另外補收過的人（#3723）：一位一位看，批次一律跳過
+// ============================================================
+
+/** 哪幾堂開帳時沒收、之後另外收過他哪幾筆 */
+export interface MaybePaid {
+  readonly dates: readonly string[];
+  readonly recharges: readonly UnmadeRecharge[];
+}
+
+/** 沒有要一位一位看的堂＝null。兩期的學費單各自列到同一張補收時只留一次 */
+export function maybePaidOf(
+  rows: readonly UnmadeRow[],
+  money: readonly UnmadeMoney[],
+): MaybePaid | null {
+  const mine = rows.filter((r) => r.maybePaid);
+  if (!mine.length) return null;
+  const recharges: UnmadeRecharge[] = [];
+  for (const m of money) {
+    if (!mine.some((r) => r.invoiceId === m.invoiceId && r.enrollmentId === m.enrollmentId))
+      continue;
+    const seen = new Set(recharges.map((x) => x.invoiceId));
+    recharges.push(...m.recharges.filter((x) => !seen.has(x.invoiceId)));
+  }
+  return { dates: mine.map((r) => r.sessionDate).sort(), recharges };
+}
+
+/** 名單上方那句（討論席定版）；都看過了就不寫 */
+export const oneByOneText = (n: number): string | null =>
+  n ? `有 ${n} 位同學要一位一位看，不會跟著大家一起處理。` : null;
+
+// ============================================================
 // 退錢頁
 // ============================================================
 
@@ -79,6 +111,8 @@ export interface Member {
   readonly dates: readonly string[];
   readonly money: UnmadeMoney | null;
   readonly pay: PayStatus;
+  /** 要一位一位看的（#3723）；一般的＝null */
+  readonly maybe: MaybePaid | null;
 }
 
 /** 同班、同計費、同一期、同學費、同一批停課的人一組（契約第 1 點：組的順序只算一份） */
@@ -264,6 +298,7 @@ export function refundGroups(
       dates: rs.map((x) => x.sessionDate),
       money: m,
       pay: payStatus(r.invoiceId, m),
+      maybe: maybePaidOf(rs, money),
     };
     const base = [r.classId, r.billingMode, r.periodKey, member.sessionIds.join(',')].join('|');
     const gk = m
@@ -317,6 +352,9 @@ export interface RefundState {
 
 export const canCheck = (m: Member): boolean => m.invoiceId !== null && m.money !== null;
 
+/** 預設勾選、整組勾、全選、批次填金額都只動這些人；要一位一位看的只能自己點（#3723） */
+export const canBatch = (m: Member): boolean => canCheck(m) && !m.maybe;
+
 export interface RefundFilter {
   readonly mode: 'all' | 'monthly' | 'period';
   readonly pay: 'all' | PayStatus;
@@ -337,7 +375,7 @@ export const listed = (g: RefundGroup, f: RefundFilter): Member[] =>
 export type Tri = 'false' | 'true' | 'mixed';
 
 /** 整組勾選三態：只算那組列出來、可以勾的人 */
-export function groupTri(ms: readonly Member[], checked: ReadonlySet<string>, can = canCheck): Tri {
+export function groupTri(ms: readonly Member[], checked: ReadonlySet<string>, can = canBatch): Tri {
   const able = ms.filter(can);
   const n = able.filter((m) => checked.has(m.key)).length;
   if (n === 0) return 'false';
@@ -348,7 +386,7 @@ export function groupTri(ms: readonly Member[], checked: ReadonlySet<string>, ca
 export function toggleAll(
   ms: readonly Member[],
   checked: ReadonlySet<string>,
-  can = canCheck,
+  can = canBatch,
 ): Set<string> {
   const next = new Set(checked);
   const on = groupTri(ms, checked, can) !== 'true';
@@ -365,9 +403,9 @@ export function bulkButtons(tri: Tri, ableCount: number): { all: boolean; none: 
   return { all: tri !== 'true', none: tri !== 'false' };
 }
 
-/** 批次會寫給誰：列出來、有勾、帳單開了的 */
+/** 批次會寫給誰：列出來、有勾、帳單開了、不用一位一位看的 */
 export const batchTargets = (ms: readonly Member[], checked: ReadonlySet<string>): Member[] =>
-  ms.filter((m) => canCheck(m) && checked.has(m.key));
+  ms.filter((m) => canBatch(m) && checked.has(m.key));
 
 /** 「會一起改掉：簡雅婷 1,000 元、其他 5 位 500 元」：只列會被改成不同金額的人，照金額合併 */
 export function overwriteText(
@@ -436,6 +474,8 @@ export function rowSummary(ms: readonly Member[], s: RefundState): RowSummary {
   const count = `${ms.length} 位，勾 ${checkedMs.length} 位`;
   const notes: string[] = [];
   const unopened = ms.filter((m) => !canCheck(m)).map((m) => m.studentName);
+  const toLook = ms.filter((m) => m.maybe && !s.checked.has(m.key)).map((m) => m.studentName);
+  if (toLook.length) notes.push(`要一位一位看：${namesText(toLook)}`);
   const over = checkedMs.filter((m) => {
     const a = s.amounts.get(m.key);
     return a !== undefined && ((m.money && a > m.money.left) || a < m.sessionIds.length);
@@ -457,7 +497,7 @@ export function rowSummary(ms: readonly Member[], s: RefundState): RowSummary {
   const x = ranked.length && !tie ? ranked[0]![0] : null;
   const head = ranked.length === 0 ? null : x === null ? '金額不一樣' : `每位退 ${yuan(x)}`;
   const unchecked = ms
-    .filter((m) => canCheck(m) && !s.checked.has(m.key))
+    .filter((m) => canBatch(m) && !s.checked.has(m.key))
     .map((m) => m.studentName);
   if (unchecked.length) notes.push(`沒勾：${namesText(unchecked)}`);
   if (x !== null) {
@@ -586,6 +626,8 @@ export interface KeepMember {
   readonly pay: PayStatus;
   readonly sessionIds: readonly string[];
   readonly dates: readonly string[];
+  /** 要一位一位看的（#3723）；一般的＝null */
+  readonly maybe: MaybePaid | null;
 }
 
 export interface KeepClass {
@@ -629,6 +671,7 @@ export function keepClasses(
         pay: payStatus(first.invoiceId, m ?? null),
         sessionIds: rs.map((x) => x.sessionId),
         dates: rs.map((x) => x.sessionDate),
+        maybe: maybePaidOf(rs, money),
       };
     }),
   }));
@@ -644,15 +687,22 @@ export type KeepPicks = ReadonlyMap<string, ReadonlySet<string>>;
 
 export const keepKey = (c: KeepClass, m: KeepMember): string => `${c.classId}|${m.enrollmentId}`;
 
+/** 一進來全勾，要一位一位看的除外（#3723） */
 export const allPicks = (classes: readonly KeepClass[]): Map<string, Set<string>> =>
   new Map(
-    classes.flatMap((c) => c.members.map((m) => [keepKey(c, m), new Set(m.sessionIds)] as const)),
+    classes.flatMap((c) =>
+      c.members.map((m) => [keepKey(c, m), new Set(m.maybe ? [] : m.sessionIds)] as const),
+    ),
   );
 
+/** 整班勾、全選會動到的人 */
+export const keepBatch = (c: KeepClass): KeepMember[] => c.members.filter((m) => !m.maybe);
+
 export function keepTri(c: KeepClass, picks: KeepPicks): Tri {
-  const n = c.members.filter((m) => (picks.get(keepKey(c, m))?.size ?? 0) > 0).length;
+  const ms = keepBatch(c);
+  const n = ms.filter((m) => (picks.get(keepKey(c, m))?.size ?? 0) > 0).length;
   if (n === 0) return 'false';
-  return n === c.members.length ? 'true' : 'mixed';
+  return n === ms.length ? 'true' : 'mixed';
 }
 
 /**
@@ -666,7 +716,7 @@ export function keepToggle(
 ): Map<string, Set<string>> {
   const next = new Map([...picks].map(([k, v]) => [k, new Set(v)]));
   for (const c of classes) {
-    for (const m of c.members) {
+    for (const m of keepBatch(c)) {
       const k = keepKey(c, m);
       if (!on) next.set(k, new Set());
       else if (!next.get(k)?.size) next.set(k, new Set(m.sessionIds));
@@ -680,7 +730,11 @@ export function keepSummary(c: KeepClass, picks: KeepPicks): { count: string; no
   const size = (m: KeepMember) => picks.get(keepKey(c, m))?.size ?? 0;
   const checked = c.members.filter((m) => size(m) > 0);
   const notes: string[] = [];
-  const unchecked = c.members.filter((m) => size(m) === 0).map((m) => m.studentName);
+  const toLook = c.members.filter((m) => m.maybe && size(m) === 0).map((m) => m.studentName);
+  if (toLook.length) notes.push(`要一位一位看：${namesText(toLook)}`);
+  const unchecked = keepBatch(c)
+    .filter((m) => size(m) === 0)
+    .map((m) => m.studentName);
   if (unchecked.length && checked.length) notes.push(`沒勾：${namesText(unchecked)}`);
   const partial = checked.filter((m) => size(m) < m.sessionIds.length);
   if (partial.length > 3)

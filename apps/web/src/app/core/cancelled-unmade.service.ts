@@ -21,6 +21,23 @@ export interface UnmadeRow {
   /** 涵蓋這堂的學費帳單；還沒開帳＝null */
   invoiceId: string | null;
   source: 'cancel' | 'class_end';
+  /** 開帳時沒收這堂、之後另外補收過：財務要一位一位看，不放進批次（#3723） */
+  maybePaid: boolean;
+}
+
+/** 學費開帳之後另外收他的一筆；認不出是不是這堂的，寫出來給財務看（#3723） */
+export interface UnmadeRecharge {
+  /** 補收那張帳單 */
+  invoiceId: string;
+  /** 開在他打不開的分校＝那間的名字；打得開＝null */
+  otherCampus: string | null;
+  issuedAt: string;
+  total: number;
+  netPaid: number;
+  amount: number;
+  note: string | null;
+  /** 這筆之後因停課退過他的，一堂一列 */
+  refunds: Array<{ date: string; amount: number }>;
 }
 
 /** 一張帳單上這位的錢（有財務權限才有） */
@@ -33,6 +50,7 @@ export interface UnmadeMoney {
   left: number;
   total: number;
   netPaid: number;
+  recharges: UnmadeRecharge[];
 }
 
 export interface UnmadeList {

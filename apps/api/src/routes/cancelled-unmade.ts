@@ -83,6 +83,8 @@ const MoneySchema = z.object({
     z.object({
       /** 補收那張帳單（不是學費那張），跟它的開立日、應收、已繳 */
       invoiceId: z.string(),
+      /** 開在他看不到的分校、打不開時才有：那間的名字；打得開＝null */
+      otherCampus: z.string().nullable(),
       issuedAt: z.string(),
       total: z.number(),
       netPaid: z.number(),
@@ -196,7 +198,10 @@ app.openapi(
         netPaid: h.netPaid,
         recharges: recharges
           .filter((x) => x.enrollmentId === r.enrollmentId && x.tuitionInvoiceId === r.invoiceId)
-          .map(({ enrollmentId: _e, tuitionInvoiceId: _t, ...x }) => x),
+          .map(({ enrollmentId: _e, tuitionInvoiceId: _t, campusId, campusName, ...x }) => ({
+            ...x,
+            otherCampus: campusIds && !campusIds.includes(campusId) ? campusName : null,
+          })),
       });
     }
     return c.json({ data, money, owed: await owedRefunds(pool, orgId, campusIds) }, 200);
