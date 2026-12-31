@@ -60,6 +60,25 @@ export interface SessionBatchResult {
   readonly missedBills: MissedBill[];
 }
 
+/** 排回來的課裡開帳時沒算到的（#3697）。排回的是補課就看它補的那一堂；有名單的只算名單上的人 */
+async function missedInRestored(
+  db: PoolClient,
+  orgId: string,
+  ids: readonly string[],
+): Promise<MissedBill[]> {
+  const { rows } = await db.query(
+    `select coalesce(s.makeup_for_session_id, s.id) as "sessionId", s.attendee_ids as students
+       from public.sessions s where s.org_id = $1::uuid and s.id = any($2::uuid[])`,
+    [orgId, ids],
+  );
+  const rosters = rows as Array<{ sessionId: string; students: string[] | null }>;
+  return findMissedBills(
+    db,
+    { orgId, sessionIds: rosters.map((r) => r.sessionId), rosters },
+    'back',
+  );
+}
+
 /** 預覽：丟出來讓交易整筆退回，結果帶在身上 */
 class PreviewRollback extends Error {
   constructor(readonly meals: SessionMealPlan) {
@@ -153,7 +172,11 @@ export async function writeSessionBatchInTx(
     );
   }
   const missedBills = p.uncancelledBy
-    ? await findMissedBills(db, { orgId, sessionIds: p.updates.flatMap((u) => u.ids) }, 'back')
+    ? await missedInRestored(
+        db,
+        orgId,
+        p.updates.flatMap((u) => u.ids),
+      )
     : [];
   await updateSessions(db, orgId, p.updates);
   if (p.uncancelledBy) {

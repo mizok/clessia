@@ -33,6 +33,11 @@ export async function findMissedBills(
     readonly sessionIds?: readonly string[];
     /** 只看這幾筆報名；沒給＝全部 */
     readonly enrollmentIds?: readonly string[];
+    /** 排回來的課誰會上（補課記在它補的那一堂）；`students` null＝全班。沒給＝不看 */
+    readonly rosters?: ReadonlyArray<{
+      readonly sessionId: string;
+      readonly students: readonly string[] | null;
+    }>;
     /** 只看這次恢復的收班：上次恢復時通知過的不再發 */
     readonly reopenedAt?: Date;
   },
@@ -42,6 +47,10 @@ export async function findMissedBills(
   const missed = (await missedSessions(db, input, kind)).filter(
     (m) =>
       (!only || only.has(m.enrollmentId)) &&
+      (!input.rosters ||
+        input.rosters.some(
+          (r) => r.sessionId === m.sessionId && (!r.students || r.students.includes(m.studentId)),
+        )) &&
       (!input.reopenedAt || m.reopenedMs === input.reopenedAt.getTime()),
   );
   if (missed.length === 0) return [];

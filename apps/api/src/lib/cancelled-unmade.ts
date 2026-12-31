@@ -187,6 +187,7 @@ export async function undecidedSessions(db: Queryable, input: ScanInput): Promis
 
 /** 沒算進學費的一堂（一堂一人一列） */
 export interface MissedSession {
+  readonly sessionId: string;
   readonly enrollmentId: string;
   readonly studentId: string;
   readonly invoiceId: string;
@@ -207,6 +208,7 @@ export async function missedSessions(
   return (await scanSessions(db, input, 'all'))
     .filter((r) => r.missed === kind && !(r.waiver && r.waiver.amount > 0))
     .map((r) => ({
+      sessionId: r.sessionId,
       enrollmentId: r.enrollmentId,
       studentId: r.studentId,
       invoiceId: r.invoiceId!,
@@ -498,17 +500,17 @@ async function scanSessions(
       );
       const paused = stops.length > 0;
       const stillClosed = stops.find((r) => !r.reopened_at || r.reopened_at > issued!);
-      // 收班取消的：按天看有沒有停著，按堂看開帳在收班前還後。單獨停課的本來就收，除非開帳時沒算到那段（c27）
+      // 收班取消的：按天看有沒有停著，按堂看開帳在收班前還後（開帳時還停在前一次收班的也沒收到）。單獨停課的本來就收，除非開帳時沒算到那段（c27）
       const billed = run
-        ? !!issued && (byDays ? !paused : issued < run.run_at)
+        ? !!issued && (byDays ? !paused : issued < run.run_at && !stillClosed)
         : !(paused && (byDays || stillClosed));
       const stop = run ?? stillClosed ?? stops[0];
       let missed: Scanned['missed'] = null;
-      if (stop?.reopened_at && issued && (run ? issued > run.run_at : !billed)) {
+      if (stop?.reopened_at && issued && !billed && (!run || issued > run.run_at)) {
         // 收班前先調到恢復日以後的，看調去的那天：恢復那則講過了
         const late = s.original > s.session_date ? s.original : s.session_date;
         if (issued <= stop.reopened_at && late >= stop.reopened_on!) missed = 'reopened';
-        else if (!byDays || paused) missed = 'back';
+        else missed = 'back';
       }
       out.push({
         sessionId: s.id,
