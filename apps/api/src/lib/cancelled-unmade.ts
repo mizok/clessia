@@ -62,6 +62,8 @@ export interface Undecided {
   /** 排到補課、上課前就請假的（#3471）：補課那堂與請假的時間；沒排到或沒補課＝null */
   readonly makeupSessionId: string | null;
   readonly makeupLeaveAt: string | null;
+  /** 開帳時沒收這堂，但之後另外補收過、認不出是不是這堂的：財務要自己看（#3723）。明細見 `laterRecharges` */
+  readonly maybePaid: boolean;
 }
 
 interface Candidate {
@@ -72,6 +74,12 @@ interface Candidate {
   start_time: string;
   run_id: string | null;
   reopened: boolean;
+  /** 收班時補建的那次收班（排回後 `class_end_run_id` 會清掉，靠同一筆交易的時間認）；不是補建＝null */
+  built_run: string | null;
+  /** 補建的那堂還沒排回 */
+  built_still: boolean;
+  /** 停課與恢復的紀錄，由舊到新；`run`＝那次停課是哪次收班，單獨停課與恢復＝null */
+  log: ReadonlyArray<{ at: string; stop: boolean; run: string | null }>;
 }
 
 /** 一次收班。時間都是資料庫的字串，跟帳單的 `invoice_at` 同一種寫法，直接比大小 */
@@ -163,14 +171,15 @@ export const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w
  * `sessionIds` 給了就只看那幾堂；`campusIds` 是分校範圍（null＝全部）。
  * 停課的：這堂這人沒有任何不收列，或只剩收班留下、復課時清掉決定的那列（`OPEN_CLASS_END_ROW`，#3469）。
  * 收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，而且開帳時真的收了這堂（`billed`，#3697）。
+ * 開帳時沒收、之後另外補收過的也列（`maybePaid`，#3723）：補收不記是哪一堂，寧可多問。
  */
 export async function undecidedSessions(db: Queryable, input: ScanInput): Promise<Undecided[]> {
   const rows = await scanSessions(db, input, 'all');
   return rows
     .filter((r) =>
       r.source === 'cancel'
-        ? r.billed && (!r.waiver || r.waiver.open || leftAfterKeep(r))
-        : r.billed && (!r.waiver || r.waiver.open),
+        ? (r.billed || r.maybePaid) && (!r.waiver || r.waiver.open || leftAfterKeep(r))
+        : (r.billed || r.maybePaid) && (!r.waiver || r.waiver.open),
     )
     .map(
       ({
@@ -258,6 +267,92 @@ const itemRange = (t: {
       ? { start: t.period_start, end: t.period_end }
       : null;
 
+/**
+ * 開帳那一刻，這堂是不是被收班停著（#3723）：回是哪次收班。
+ * 不能看現在的狀態：排回了、或排回後又單獨停課，就看不出開帳時停著。
+ */
+function stoppedAt(s: Candidate, runs: readonly RunRow[], issued: string): RunRow | undefined {
+  const log = [...s.log];
+  const built = runs.find((r) => r.id === s.built_run);
+  if (built) {
+    // 補建的沒有停課紀錄；整班恢復時排回的也不記，用恢復那次的時間
+    if (!s.built_still && built.reopened_at && log[0]?.stop !== false) {
+      log.unshift({ at: built.reopened_at, stop: false, run: null });
+    }
+    log.unshift({ at: built.run_at, stop: true, run: built.id });
+  }
+  const last = log.filter((x) => x.at <= issued).at(-1);
+  return runs.find((r) => r.id === last?.run);
+}
+
+/** 學費開帳之後，財務另外收這位學生的一筆（「手動開一張」），可能是補收某一堂的 */
+export interface LaterRecharge {
+  readonly enrollmentId: string;
+  /** 沒收到那堂的學費單 */
+  readonly tuitionInvoiceId: string;
+  /** 補收那張，跟它開立的日期、應收、已繳 */
+  readonly invoiceId: string;
+  readonly issuedAt: string;
+  readonly total: number;
+  readonly netPaid: number;
+  readonly amount: number;
+  readonly note: string | null;
+  /** 這筆之後，這位學生因停課沒補課退過的（跨班也算、撤回的不算），一堂一筆 */
+  readonly refunds: ReadonlyArray<{ readonly date: string; readonly amount: number }>;
+}
+
+/**
+ * 補收不記是哪個報名、哪一堂，只能認形狀（#3723）：同一位學生、沒作廢、大於 0、不是系統寫的（`waiver_role` 空）、
+ * 沒寫月份與期別、報名是這筆或空的學費或調整。比學費開帳晚就算：恢復當下就通知財務，補收可能早於排回。
+ */
+export async function laterRecharges(
+  db: Queryable,
+  orgId: string,
+  enrollmentIds: readonly string[],
+): Promise<LaterRecharge[]> {
+  if (enrollmentIds.length === 0) return [];
+  const { rows } = await db.query(
+    `with tuition as (
+       select e.id as enrollment_id, e.student_id, t.invoice_id, min(coalesce(t.priced_at, i.created_at)) as at
+         from public.enrollments e
+         join public.invoice_items t on t.enrollment_id = e.id and t.type = 'tuition' and t.amount > 0
+                                    and (t.period_month is not null or t.billing_period_id is not null)
+         join public.invoices i on i.id = t.invoice_id and i.org_id = e.org_id and i.voided_at is null
+        where e.org_id = $1::uuid and e.id = any($2::uuid[])
+        group by e.id, e.student_id, t.invoice_id
+     )
+     select t.enrollment_id as "enrollmentId", t.invoice_id as "tuitionInvoiceId", i.id as "invoiceId",
+            i.issued_at::text as "issuedAt", ii.amount::float8 as amount,
+            coalesce(nullif(btrim(ii.note), ''), nullif(btrim(i.note), '')) as note,
+            (select sum(x.amount) from public.invoice_items x where x.invoice_id = i.id)::float8 as total,
+            coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end)
+                        from public.payment_records p where p.invoice_id = i.id), 0)::float8 as "netPaid",
+            coalesce((select json_agg(json_build_object('date', r.date, 'amount', r.amount) order by r.date, r.id)
+               from (select w.id, w.amount,
+                            coalesce((select sc.original_session_date from public.schedule_changes sc
+                                       where sc.session_id = s.id and sc.change_type = 'reschedule'
+                                         and sc.original_session_date is not null
+                                       order by sc.created_at, sc.id limit 1), s.session_date)::text as date
+                       from public.refund_actions a
+                       join public.enrollments o on o.id = a.enrollment_id and o.student_id = t.student_id
+                       join public.session_waivers w on w.refund_action_id = a.id
+                        and w.source = 'class_cancel' and w.amount > 0
+                       join public.sessions s on s.id = w.session_id
+                      where a.org_id = $1::uuid and a.reason = 'sessions' and a.revoked_at is null
+                        and a.created_at > ii.created_at) r), '[]') as refunds
+       from tuition t
+       join public.invoices i on i.org_id = $1::uuid and i.student_id = t.student_id and i.voided_at is null
+       join public.invoice_items ii on ii.invoice_id = i.id
+      where ii.type in ('adjustment', 'tuition') and ii.amount > 0 and ii.waiver_role is null
+        and ii.period_month is null and ii.billing_period_id is null
+        and (ii.enrollment_id = t.enrollment_id or ii.enrollment_id is null)
+        and ii.created_at > t.at
+      order by ii.created_at, ii.id`,
+    [orgId, [...enrollmentIds]],
+  );
+  return rows as LaterRecharge[];
+}
+
 async function scanSessions(
   db: Queryable,
   input: ScanInput,
@@ -271,7 +366,18 @@ async function scanSessions(
                        where sc.session_id = s.id and sc.change_type = 'reschedule'
                          and sc.original_session_date is not null
                        order by sc.created_at, sc.id limit 1), s.session_date::text) as original,
-            r.id as run_id, r.reopened_at is not null as reopened
+            r.id as run_id, r.reopened_at is not null as reopened,
+            (select b.id from public.class_end_runs b
+              where b.org_id = s.org_id and b.class_id = s.class_id and b.created_at = s.created_at) as built_run,
+            s.class_end_run_id is not null as built_still,
+            coalesce((select json_agg(json_build_object(
+                        'at', coalesce(b.created_at, sc.created_at)::text, 'stop', sc.change_type = 'cancellation', 'run', b.id)
+                        order by sc.created_at, sc.id)
+                        from public.schedule_changes sc
+                        left join public.class_end_runs b
+                          on sc.change_type = 'cancellation' and b.org_id = sc.org_id
+                         and b.class_id = s.class_id and b.batch_id = sc.batch_id
+                       where sc.session_id = s.id and sc.change_type in ('cancellation', 'uncancel')), '[]') as log
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
        left join public.class_end_runs r on r.id = (${CLASS_END_RUN_ID_SQL})
@@ -397,6 +503,16 @@ async function scanSessions(
     deducted: readonly string[] | null;
   }>;
 
+  const recharged = new Set(
+    (
+      await laterRecharges(
+        db,
+        orgId,
+        enrollments.map((e) => e.id),
+      )
+    ).map((x) => `${x.enrollmentId}|${x.tuitionInvoiceId}`),
+  );
+
   const days = await classDays(db, { orgId, classIds });
   const leaves = await makeupLeaves(db, { orgId, sessionIds: sessions.map((s) => s.id) });
 
@@ -500,13 +616,14 @@ async function scanSessions(
       );
       const paused = stops.length > 0;
       const stillClosed = stops.find((r) => !r.reopened_at || r.reopened_at > issued!);
-      // 收班取消的：按天看有沒有停著，按堂看開帳在收班前還後（開帳時還停在前一次收班的也沒收到）。單獨停課的本來就收，除非開帳時沒算到那段（c27）
-      const billed = run
-        ? !!issued && (byDays ? !paused : issued < run.run_at && !stillClosed)
-        : !(paused && (byDays || stillClosed));
-      const stop = run ?? stillClosed ?? stops[0];
+      const stoppedRun = issued && !byDays ? stoppedAt(s, runs, issued) : undefined;
+      // 按天看那段有沒有停著；按堂看開帳時那堂或那班是不是停著，跟現在的狀態無關（#3723）。單獨停課的本來就收
+      const counted = byDays ? !paused : !stoppedRun && !stillClosed;
+      const billed = (!run || !!issued) && counted;
+      // 收兩次班的，看開帳時停著它的那一次
+      const stop = stoppedRun ?? run ?? stillClosed ?? stops[0];
       let missed: Scanned['missed'] = null;
-      if (stop?.reopened_at && issued && !billed && (!run || issued > run.run_at)) {
+      if (stop?.reopened_at && issued && !billed && issued > stop.run_at) {
         // 收班前先調到恢復日以後的，看調去的那天：恢復那則講過了
         const late = s.original > s.session_date ? s.original : s.session_date;
         if (issued <= stop.reopened_at && late >= stop.reopened_on!) missed = 'reopened';
@@ -530,6 +647,7 @@ async function scanSessions(
         waiver: waivers.get(`${e.id}|${s.id}`) ?? null,
         invoiceIssuedBeforeClassEnd: !!run && !!issued && issued < run.run_at,
         billed,
+        maybePaid: !billed && !!invoice && recharged.has(`${e.id}|${invoice.invoice_id}`),
         missed,
         classEndedOn: stop?.end_date ?? null,
         reopenedMs: stop?.reopened_ms ?? null,

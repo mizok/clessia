@@ -29,6 +29,9 @@ tags: [specs, admin, finance, attendance]
 
 權限由 API 把關（`apps/api/src/routes/cancelled-unmade.ts`），畫面只是不顯示按了也沒用的按鈕。
 
+開帳時沒收、之後另外補收過的（#3723），API 在那一列給 `maybePaid`；補收的日期、金額、說明只在財務那段（`money[].recharges`）。
+畫面怎麼寫、批次怎麼跳過他，是另一張。
+
 ## 列哪些人
 
 - 停課、沒有補課的堂；補課有名單而他不在名單上，也算沒補到。
