@@ -651,7 +651,7 @@ function createAttendanceUpsertQuery() {
 describe('toEnrollmentResponse', () => {
   const toEnrollmentResponse = (enrollmentsRoute as Record<string, unknown>)[
     'toEnrollmentResponse'
-  ] as ((row: Record<string, unknown>) => Record<string, unknown>) | undefined;
+  ] as ((row: Record<string, unknown>, finance?: boolean) => Record<string, unknown>) | undefined;
 
   const baseRow = {
     id: '00000000-0000-0000-0000-000000000001',
@@ -699,12 +699,32 @@ describe('toEnrollmentResponse', () => {
    * 不轉的話前端拿到 "4500" 做加總會變成字串串接。
    */
   it('把計費欄位帶出來，金額轉成 number', () => {
-    const result = toEnrollmentResponse?.({ ...baseRow, attendances: [] });
+    const result = toEnrollmentResponse?.({ ...baseRow, attendances: [] }, true);
 
     expect(result?.['billingMode']).toBe('monthly');
     expect(result?.['feeTemplateId']).toBe('00000000-0000-0000-0000-0000000000ff');
     expect(result?.['agreedAmount']).toBe(4500);
     expect(result?.['adjustmentNote']).toBe('舊生續讀，老闆同意折 500');
+  });
+
+  it('沒有財務管理權限：金額與三個原因是 null，預定退班的日期與其他欄照舊（#3705）', () => {
+    const row = {
+      ...baseRow,
+      attendances: [],
+      status_reason: '欠費',
+      enrollment_withdrawal_plans: [{ last_day: '2026-12-31', reason: '搬家', ended_at: null }],
+    };
+    expect(toEnrollmentResponse?.(row, true)).toMatchObject({
+      statusReason: '欠費',
+      scheduledWithdrawal: { lastDay: '2026-12-31', reason: '搬家' },
+    });
+    expect(toEnrollmentResponse?.(row)).toEqual({
+      ...toEnrollmentResponse?.(row, true),
+      agreedAmount: null,
+      adjustmentNote: null,
+      statusReason: null,
+      scheduledWithdrawal: { lastDay: '2026-12-31', reason: null },
+    });
   });
 
   // 「還沒決定計費方式」是真實狀態 —— 四個欄位都可以是空的，不能因此炸掉或給預設值
@@ -1541,6 +1561,7 @@ describe('POST /api/enrollments/batch route integration', () => {
           effectiveFrom: wrongEffectiveFrom,
           effectiveTo: null,
           pauses: [],
+          classEnd: null,
         },
       ];
       const enrollmentWithCorrectDate = [
@@ -1549,6 +1570,7 @@ describe('POST /api/enrollments/batch route integration', () => {
           effectiveFrom: correctEffectiveFrom,
           effectiveTo: null,
           pauses: [],
+          classEnd: null,
         },
       ];
 
@@ -1832,7 +1854,7 @@ describe('B3 —— 報名的計費 API', () => {
           neq: () => query,
           not: () => query,
           limit: () => query,
-          // PATCH /:id/status 與 PATCH /:id 走 update（#846）
+          // PATCH /:id 走 update（#846）
           update: (payload: Record<string, unknown>) => {
             updatedPayloads.push({ table, payload });
             return query;
@@ -2424,7 +2446,6 @@ describe('B3 —— 報名的計費 API', () => {
       });
     });
 
-    // 退班走的是 PATCH /:id/status（不是 DELETE —— 那支是真刪，且有出勤守衛）
     /**
      * **批次記一筆，不是每個學生一筆。**
      * 一次匯入 40 人記 40 筆會把 audit_logs 洗成一面牆，而追問的形狀是
@@ -2447,21 +2468,6 @@ describe('B3 —— 報名的計費 API', () => {
       expect(row).toBeDefined();
       expect(String(row?.['resource_name'])).toContain('批次報名');
       expect(JSON.stringify(row?.['details'])).toContain('student_ids');
-    });
-
-    it('在籍狀態變更：details 記得下 from 與 to', async () => {
-      const { app, auditRows } = createApp();
-
-      await app.request(`/api/enrollments/${CLASS_ID}/status`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status: 'void', notes: '報錯班' }),
-      });
-      await flush();
-
-      const row = auditRows.find((r) => r['action'] === 'update');
-      expect(row).toBeDefined();
-      expect(JSON.stringify(row?.['details'])).toContain('status');
     });
   });
 });

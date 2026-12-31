@@ -1,12 +1,12 @@
 import type { Queryable } from './identity-sql';
 import {
-  endedWithClassBefore,
+  CLASS_END_COLUMNS_SQL,
   ENROLLMENT_PAUSES_SQL,
+  isListedAfterClassEnd,
   isListedOn,
   loadDaySlots,
   toEnrollmentRange,
   type DaySlots,
-  type EndedWithClassRow,
   type EnrollmentRangeRow,
 } from './session-roster';
 
@@ -37,7 +37,7 @@ import {
  * 「某天在籍」**語意本來就不同**，所以不是重複而是其中一份是錯的。
  */
 
-export interface ExamEnrollmentRow extends EnrollmentRangeRow, EndedWithClassRow {
+export interface ExamEnrollmentRow extends EnrollmentRangeRow {
   readonly class_id: string;
   readonly student_id: string;
 }
@@ -56,8 +56,6 @@ export interface ExamExpectedCountInput {
  * 考試那天要不要列這筆報名 —— 應登人數、登分名單、單班成績、考試彙總、成績總覽都走這一支（#3473）：
  * - 那天報名還有效：照 `isListedOn`，**不看補課名單**（考試不一定在補課那堂考，少列的人沒有地方登分）
  * - 他跟著班結束、考試在他結束日之後：那天這班任何一堂補課的名單上有他才算
- *
- * 沒有名單的課不算全班都來，所以不能用 `isOnAttendeeList`（它遇到 null 回 true）。
  */
 export function isOnExamRoster(
   row: Omit<ExamEnrollmentRow, 'class_id'>,
@@ -65,13 +63,10 @@ export function isOnExamRoster(
   examDate: string,
   slots: DaySlots,
 ): boolean {
-  if (isListedOn(toEnrollmentRange(row), classId, examDate, slots)) return true;
-  return (
-    endedWithClassBefore(row, examDate) &&
-    (slots.get(`${classId}|${examDate}`) ?? []).some(
-      (s) => s.attendeeIds?.includes(row.student_id) ?? false,
-    )
-  );
+  const range = toEnrollmentRange(row);
+  if (isListedOn(range, classId, examDate, slots)) return true;
+  const lists = (slots.get(`${classId}|${examDate}`) ?? []).map((s) => s.attendeeIds);
+  return isListedAfterClassEnd(range, row.student_id, examDate, lists);
 }
 
 /**
@@ -179,11 +174,7 @@ export async function loadAcademyExamCounts(
       `select e.class_id, e.student_id,
               e.effective_from::text as effective_from, e.effective_to::text as effective_to,
               e.status, null as last_day_until, ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses,
-              (select json_build_object('status', x.status, 'effective_to', x.effective_to,
-                        'class_end_runs', json_build_object('class_end_date_before', r.class_end_date_before))
-                 from public.enrollment_end_snapshots x
-                 join public.class_end_runs r on r.id = x.run_id
-                where x.enrollment_id = e.id) as enrollment_end_snapshots
+              ${CLASS_END_COLUMNS_SQL}
          from public.enrollments e
         where e.org_id = $1::uuid and e.status <> 'void'
           and e.class_id in (

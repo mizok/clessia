@@ -23,9 +23,9 @@ import { buildStudentDay } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import {
-  isOnAttendeeList,
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
+  ENDED_WITH_CLASS_OR,
   ENROLLMENT_RANGE_COLUMNS,
   rosterStateOf,
   toEnrollmentRange,
@@ -587,6 +587,7 @@ app.openapi(
         description: '建立的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      404: { description: '找不到課堂，或這個學生不在這堂課的名單上' },
       409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
@@ -599,14 +600,14 @@ app.openapi(
 
     const roles = c.get('roles') ?? [];
 
-    const { data: ev } = (await supabase
+    const { data: ev, error: evError } = (await supabase
       .from('events')
       .select(
         'event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)',
       )
       .eq('id', body.eventId)
       .eq('org_id', orgId)
-      .single()) as PostgrestSingleResponse<{
+      .maybeSingle()) as PostgrestSingleResponse<{
       event_date: string;
       start_time: string | null;
       end_time: string | null;
@@ -620,9 +621,10 @@ app.openapi(
             attendee_ids: string[] | null;
           }>
         | null;
-    }>;
+    } | null>;
 
-    if (!ev) return c.json({ error: '找不到課堂或無權限', message: undefined }, 500);
+    if (evError) return c.json({ error: '讀取課堂失敗', message: evError.message }, 500);
+    if (!ev) return c.json({ error: '找不到課堂', code: 'NOT_FOUND' }, 404);
 
     // 分校範圍（#966）：老師的範圍在下面；受限的管理員在這裡。出勤是扣堂上游
     if (
@@ -858,7 +860,9 @@ app.openapi(
       // 跟名單 GET 同一個前提（`rosterStateOf`）：退班靠 effective_to 收尾。退班沒有結束日＝資料不一致，fail-closed 不放
       .neq('status', 'void')
       .lte('effective_from', eventDate)
-      .or(`and(status.neq.withdrawal,effective_to.is.null),effective_to.gte.${eventDate}`);
+      .or(
+        `and(status.neq.withdrawal,effective_to.is.null),effective_to.gte.${eventDate},${ENDED_WITH_CLASS_OR}`,
+      );
 
     const states = rosterStatesOf(
       (validEnrollments ?? []) as unknown as RosterEnrollmentRow[],
@@ -1095,6 +1099,7 @@ app.openapi(
         description: '更新後的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      404: { description: '找不到這筆出勤紀錄' },
       409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
@@ -1108,14 +1113,17 @@ app.openapi(
 
     const roles = c.get('roles') ?? [];
 
-    const { data: existing } = (await supabase
+    const { data: existing, error: existingError } = (await supabase
       .from('attendance_records')
       .select('event_id, student_id, status, events(event_date, campus_id, sessions(status))')
       .eq('id', id)
       .eq('org_id', orgId)
-      .single()) as PostgrestSingleResponse<RecordEventRef>;
+      .maybeSingle()) as PostgrestSingleResponse<RecordEventRef | null>;
 
-    if (!existing) return c.json({ error: '找不到出勤紀錄或無權限', message: undefined }, 500);
+    if (existingError) {
+      return c.json({ error: '讀取出勤紀錄失敗', message: existingError.message }, 500);
+    }
+    if (!existing) return c.json({ error: '找不到出勤紀錄', code: 'NOT_FOUND' }, 404);
 
     // 分校範圍（#966）：分校跟著這筆紀錄的課堂（`events.campus_id`）
     const existingEvent = (existing as { events?: unknown }).events;
@@ -1604,21 +1612,18 @@ app.openapi(
     );
     if (failed?.error) return c.json({ error: failed.error.message }, 500);
 
-    // 補課沒排他的不是他的課（#3471）
-    const mine = (rows: unknown) =>
-      ((rows ?? []) as Array<Record<string, unknown>>).filter((row) =>
-        isOnAttendeeList(row['attendee_ids'] as string[] | null, studentId),
-      );
-    const sessions = mine(sessionsResult.data).map((row) => ({
+    const sessions = ((sessionsResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
       sessionId: row['id'] as string,
       eventId: (row['event_id'] as string | null) ?? null,
       classId: row['class_id'] as string,
       startTime: (row['start_time'] as string | null) ?? null,
       endTime: (row['end_time'] as string | null) ?? null,
       status: row['status'] as string,
+      attendeeIds: row['attendee_ids'] as string[] | null,
     }));
 
     const day = buildStudentDay({
+      studentId,
       date,
       enrollments,
       sessions,
@@ -1628,12 +1633,13 @@ app.openapi(
         status: row['status'] as string,
       })),
       leaves: ((leavesResult.data ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow),
-      upcoming: mine(upcomingResult.data).map((row) => ({
+      upcoming: ((upcomingResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
         classId: row['class_id'] as string,
         date: row['session_date'] as string,
         startTime: (row['start_time'] as string | null) ?? null,
         endTime: (row['end_time'] as string | null) ?? null,
         status: row['status'] as string,
+        attendeeIds: row['attendee_ids'] as string[] | null,
       })),
     });
 

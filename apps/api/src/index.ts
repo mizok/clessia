@@ -40,6 +40,7 @@ import sessionPacksRoute from './routes/session-packs';
 import cancelledUnmadeRoute from './routes/cancelled-unmade';
 import classSettlementsRoute from './routes/class-settlements';
 import mealsRoute from './routes/meals';
+import mealsTodayRoute from './routes/meals-today';
 import billingRunsRoute from './routes/billing-runs';
 import periodMovesRoute from './routes/period-moves';
 import reportsRoute from './routes/reports';
@@ -458,10 +459,11 @@ function mount(
 
 mount('/api/me', meRoute, ME_ROLES);
 mount('/api/courses', coursesRoute, ADMIN_ONLY, { write: 'manage_courses' });
-mount('/api/campuses', campusesRoute, ADMIN_ONLY);
+// 分校與教室的新增、改、停用、刪（#3705）；收款帳戶在路由內另外要 manage_finance
+mount('/api/campuses', campusesRoute, ADMIN_ONLY, { write: 'manage_org_settings' });
 mount('/api/schools', schoolsRoute, ADMIN_ONLY, { write: 'manage_courses' });
 // 只擋寫、不擋讀是刻意的（#1059）：人員管理「頁」要 manage_staff（前端 permissionGuard），
-// 但排課指派、代課、人員挑選器都要讀人員清單。改成 { all } 之前先把挑選器換成精簡端點。
+// 但課表的老師下拉也要讀這份清單。沒有 manage_staff 時路由只回老師的精簡欄位（#3705）。
 mount('/api/staff', staffRoute, ADMIN_ONLY, { write: 'manage_staff' });
 mount('/api/subjects', subjectsRoute, ADMIN_ONLY, { write: 'manage_courses' });
 mount('/api/classes', classesRoute, ADMIN_ONLY, { write: 'manage_courses' });
@@ -473,7 +475,7 @@ mount('/api/teacher/session-changes', teacherSessionChangesRoute, ['teacher']); 
 // 老師讀得到自己帶的班的學生（route 內 teacherCannotRead），但新增、修改、停用、刪除、建帳號一律是
 // 管理員＋manage_students 的事——`write` 會放行老師，所以用 `adminWrite`（#3206）
 mount('/api/students', studentsRoute, ['admin', 'teacher'], { adminWrite: 'manage_students' });
-mount('/api/parents', parentsRoute, ADMIN_ONLY, { write: 'manage_students' });
+mount('/api/parents', parentsRoute, ADMIN_ONLY, { all: 'manage_students' });
 // 退班（含定、改、取消預定，#3405）、停權（#3403）、恢復、計費設定只看財務管理（R23、R47、R36）：管錢的人不一定管學生資料
 mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, {
   write: 'manage_students',
@@ -536,13 +538,13 @@ mount('/api/class-logs', classLogsRoute, ['admin', 'teacher'], { write: 'basic_o
 mount('/api/login-links', loginLinksRoute, ADMIN_ONLY);
 
 // 金流：admin 角色之外還要 manage_finance（見 kb/wiki/rules/billing-rules.md）
-// 價目表、繳費期、期制：讀放給所有管理員、寫仍要財務（報名一律開單 12-07）—— 報名的人要選方案、
-// 跟家長講價錢；改價目才是錢的決定
+// 繳費期、期制：讀放給所有管理員（沒有金額）、寫要財務（報名一律開單 12-07）。
+// 價目表讀寫都要財務（#3705）：上面是價錢，會用到它的頁都是高級的
 mount('/api/billing-periods', billingPeriodsRoute, ADMIN_ONLY, { write: 'manage_finance' });
 mount('/api/billing-calendars', billingCalendarsRoute, ADMIN_ONLY, { write: 'manage_finance' });
 // 學年升級（#1820）：讀寫都要 manage_students；受分校範圍限制的管理員在路由內 403（要 all_campuses）
 mount('/api/grade-promotions', gradePromotionsRoute, ADMIN_ONLY, { all: 'manage_students' });
-mount('/api/fee-templates', feeTemplatesRoute, ADMIN_ONLY, { write: 'manage_finance' });
+mount('/api/fee-templates', feeTemplatesRoute, ADMIN_ONLY, { all: 'manage_finance' });
 // #1245：公開表單送進來的申請。讀也擋 —— 陌生人的個資（家長電話、學生學校）
 mount('/api/public-applications', publicApplicationsRoute, ADMIN_ONLY, { all: 'manage_students' });
 // #1707：家長在 app 送的報名／試聽申請，跟公開申請同一頁、同一套授權（讀也擋：學生與家長聯絡方式）
@@ -554,6 +556,8 @@ mount('/api/cancelled-unmade', cancelledUnmadeRoute, ADMIN_ONLY);
 // #3404 班結束後要處理的名單：有帳單金額，讀也擋
 mount('/api/class-settlements', classSettlementsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/meals', mealsRoute, ADMIN_ONLY, { all: 'manage_finance' });
+// #3705 D：今天誰訂了便當，唯讀、沒有金額（契約 meals-today-3705）
+mount('/api/meals-today', mealsTodayRoute, ADMIN_ONLY, { all: 'basic_operations' });
 mount('/api/billing-runs', billingRunsRoute, ADMIN_ONLY, { all: 'manage_finance' });
 mount('/api/period-moves', periodMovesRoute, ADMIN_ONLY, { all: 'manage_finance' });
 // #1732 連續請假可不收費的提醒：讀寫都是財務的事（明細有餐費單價、計費方式）

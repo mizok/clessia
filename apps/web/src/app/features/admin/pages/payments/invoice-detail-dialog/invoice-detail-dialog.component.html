@@ -68,7 +68,9 @@
       </div>
       <div class="flex flex-col gap-1">
         <dt class="text-xs text-zinc-500">已收</dt>
-        <dd class="m-0 text-lg font-semibold tabular-nums">{{ invoice().netPaid | number }}</dd>
+        <dd class="m-0 text-lg font-semibold tabular-nums">
+          {{ signedAmount(invoice().netPaid) }}
+        </dd>
       </div>
       <div class="flex flex-col gap-1" [class.text-zinc-900]="outstandingAmount() > 0">
         @if (overRefundedAmount() > 0) {
@@ -170,7 +172,7 @@
               <tr appRtRow [appRtRow]="item" [appRtRowId]="item.id">
                 <td appRtColCell="type">{{ invoiceItemLabel(item) }}</td>
                 <td appRtColCell="amount" class="text-right tabular-nums">
-                  {{ zeroItemText(item, invoice()) ?? (item.amount | number) }}
+                  {{ zeroItemText(item, invoice()) ?? signedAmount(item.amount) }}
                 </td>
                 <td appRtColCell="note">{{ invoiceItemDescription(item) ?? '—' }}</td>
               </tr>
@@ -389,7 +391,7 @@
             <td>{{ invoiceItemLabel(item) }}</td>
             <td>{{ printItemDescription(item) }}</td>
             <td class="print-doc__amount">
-              {{ zeroItemText(item, invoice()) ?? (item.amount | number) }}
+              {{ zeroItemText(item, invoice()) ?? signedAmount(item.amount) }}
             </td>
           </tr>
         }
@@ -403,7 +405,14 @@
     }
     @if (invoice().netPaid !== 0) {
       <p class="print-doc__total">
-        已收 {{ invoice().netPaid | number }} 元 · 尚欠 {{ outstandingAmount() | number }} 元
+        已收 {{ signedAmount(invoice().netPaid) }} 元 ·
+        @if (overRefundedAmount() > 0) {
+          多退 {{ overRefundedAmount() | number }} 元
+        } @else if (outstandingAmount() < 0) {
+          溢繳 {{ -outstandingAmount() | number }} 元
+        } @else {
+          尚欠 {{ outstandingAmount() | number }} 元
+        }
       </p>
     }
 

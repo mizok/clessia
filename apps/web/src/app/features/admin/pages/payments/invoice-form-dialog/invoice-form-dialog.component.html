@@ -8,8 +8,7 @@
         inputId="invoice-form-student"
         [value]="student()"
         (valueChange)="student.set($event)"
-        [suggestions]="studentSuggestions()"
-        (queryChange)="onStudentQuery($event)"
+        [search]="studentSearch"
       />
     </div>
 

@@ -1,4 +1,9 @@
-import { isEnrolledOn, type EnrollmentSpan, type SessionSlot } from './session-roster';
+import {
+  isOnSessionRoster,
+  type EnrollmentSpan,
+  type RosterSession,
+  type SessionSlot,
+} from './session-roster';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 
 /**
@@ -6,7 +11,7 @@ import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
  *
  * **這是預覽，不是承諾。** 實際把課堂標成請假的是 `POST /api/leaves` 裡的請假連動 ——
  * 那是保留類路徑，只能呼叫不能改，所以這裡**沒有**從 `leaves.ts` 抽任何東西。
- * 在籍與請假覆蓋改用既有的共用 helper（`isEnrolledOn`：點名名單與課堂列表的在籍規則；
+ * 在籍與請假覆蓋改用既有的共用 helper（`isOnSessionRoster`：點名名單與課堂列表的在籍規則；
  * `leaveCoversSession`：點名名單判斷「有沒有請假」的規則），讓預覽與點名名單講同一套話。
  * 前端送出後以 `GET /api/attendance` 顯示**實際寫入**的結果，兩者若有差以實際為準。
  */
@@ -29,12 +34,13 @@ export interface StudentDaySessionRow {
 }
 
 export interface StudentDayInput {
+  studentId: string;
   /** `YYYY-MM-DD`，台北日 */
   date: string;
   /** 這個學生的 active 報名（還沒依日期過濾） */
   enrollments: StudentDayEnrollment[];
   /** 這些班在 `date` 當天的課堂 */
-  sessions: StudentDaySessionRow[];
+  sessions: Array<StudentDaySessionRow & Pick<RosterSession, 'attendeeIds'>>;
   /** 他當天試聽的堂，連同班名與分校（櫃台代刷才帶，#3230）；試聽不能請假，不看假單 */
   trialSessions?: Array<StudentDaySessionRow & { className: string; campusId: string | null }>;
   /** 這個學生在 `date` 當天的出勤紀錄 */
@@ -42,7 +48,10 @@ export interface StudentDayInput {
   /** 這個學生涵蓋 `date` 的請假單 */
   leaves: LeaveWindow[];
   /** 這些班在 `date` 之後的課堂，依日期、時間遞增（給「那天沒課」時找下一堂） */
-  upcoming: Array<SessionSlot & { classId: string; date: string; status: string }>;
+  upcoming: Array<
+    SessionSlot &
+      Pick<RosterSession, 'attendeeIds'> & { classId: string; date: string; status: string }
+  >;
 }
 
 export interface StudentDay {
@@ -74,12 +83,15 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
   const campusNameById = new Map(input.enrollments.map((e) => [e.classId, e.campusName]));
   const classNameById = new Map(input.enrollments.map((e) => [e.classId, e.className]));
   const campusByClass = new Map(input.enrollments.map((e) => [e.classId, e.campusId]));
-  const enrolledOn = (classId: string, date: string, slot: SessionSlot) =>
-    input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date, slot));
+  // 補課沒排他的不是他的課（#3471）
+  const mine = (classId: string, session: RosterSession) =>
+    input.enrollments.some(
+      (e) => e.classId === classId && isOnSessionRoster(e, input.studentId, session),
+    );
 
   const statusByEvent = new Map(input.records.map((r) => [r.eventId, r.status]));
 
-  const enrolled = input.sessions.filter((s) => enrolledOn(s.classId, input.date, s));
+  const enrolled = input.sessions.filter((s) => mine(s.classId, { ...s, date: input.date }));
   const enrolledIds = new Set(enrolled.map((s) => s.sessionId));
   const sessions = [
     ...enrolled.map((s) => ({
@@ -118,7 +130,7 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
 
   const next =
     sessions.length === 0
-      ? input.upcoming.find((u) => u.status !== 'cancelled' && enrolledOn(u.classId, u.date, u))
+      ? input.upcoming.find((u) => u.status !== 'cancelled' && mine(u.classId, u))
       : undefined;
 
   return {

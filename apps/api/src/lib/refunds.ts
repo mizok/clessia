@@ -365,6 +365,7 @@ async function packCandidates(
     orgId,
     classId: first.class_id,
     studentId: first.student_id,
+    enrollmentId,
     since: await packSince(db, { orgId, enrollmentId, asOf: today }),
   });
   // 先買的先用：用掉的從最早那包扣起，剩下的從最後買的那包收回

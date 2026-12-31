@@ -16,6 +16,7 @@ import { AttendanceService } from '@core/attendance.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { accessibleName, studentInput } from '../../../../testing/accessible-name';
+import { STUDENT_SEARCH_FAILED, failStudentSearch } from '../../../../testing/fail-student-search';
 
 /** 勾堂模式（#2318）用到的三支；不開勾堂的測試只需要它們存在 */
 const studentDayMock = vi.fn();
@@ -297,10 +298,14 @@ describe('LeaveFormDialogComponent', () => {
     expect(fixture.nativeElement.querySelector('app-student-autocomplete')).not.toBeNull();
   });
 
+  it('搜尋學生沒搜成：欄位下方寫出原因（#3734）', async () => {
+    expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
+  });
+
   it('搜尋跟儀表板「登記請假」同一組：不限學生名，家長名也比對（#2318）', () => {
     const dialog = component as any;
 
-    dialog.searchStudents('劉');
+    dialog.studentSearch.search('劉');
 
     expect(studentsServiceMock.list).toHaveBeenLastCalledWith({
       search: '劉',

@@ -48,6 +48,7 @@ import {
   voidedToast,
 } from '../payments.util';
 import { mealSheet, type MealSheet } from '@shared/utils/meal-sheet.util';
+import { signedAmount } from '@shared/utils/signed-amount.util';
 import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 import { ParentReportBlockComponent } from '../parent-report-block/parent-report-block.component';
@@ -103,6 +104,7 @@ export class InvoiceDetailDialogComponent {
   private readonly config = inject(DynamicDialogConfig);
 
   protected readonly invoiceItemLabel = invoiceItemLabel;
+  protected readonly signedAmount = signedAmount;
   protected readonly invoiceItemDescription = invoiceItemDescription;
   protected readonly invoiceStatusText = invoiceStatusText;
   protected readonly isFreeInvoice = isFreeInvoice;

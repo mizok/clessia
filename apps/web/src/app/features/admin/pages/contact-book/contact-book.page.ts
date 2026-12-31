@@ -53,6 +53,7 @@ import {
   type FilterBarField,
 } from '@shared/components/filter-bar/filter-bar.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 
 const DEFAULT_RANGE_DAYS = 7;
 
@@ -147,7 +148,9 @@ export class ContactBookPage {
 
   protected readonly unsignedOnly = signal(false);
   protected readonly student = signal<Student | string | null>(null);
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({ search, searchScope: 'student_name', pageSize: 20 }),
+  );
 
   /** p-datepicker 的 range 模式給的是 `[start, end]`，end 在選第一個日期時是 null */
   protected dateRange: Date[] | null = initialRange(this.today);
@@ -445,20 +448,6 @@ export class ContactBookPage {
     if (typeof value !== 'string') this.load();
   }
 
-  protected onStudentQuery(query: string): void {
-    if (!query.trim()) {
-      this.studentSuggestions.set([]);
-      return;
-    }
-
-    this.studentsService
-      .list({ search: query, searchScope: 'student_name', pageSize: 20 })
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data),
-        error: () => this.studentSuggestions.set([]),
-      });
-  }
-
   protected onFilterChange({ key, value }: FilterBarChange): void {
     if (key === 'period') this.onPeriodPick(value as string);
     else if (key === 'unsigned') this.toggleUnsignedOnly();
@@ -480,7 +469,7 @@ export class ContactBookPage {
   protected clearFilters(): void {
     this.unsignedOnly.set(false);
     this.student.set(null);
-    this.studentSuggestions.set([]);
+    this.studentSearch.reset();
     this.periodPick.set(String(DEFAULT_RANGE_DAYS));
     this.dateRange = initialRange(this.today);
     this.load();

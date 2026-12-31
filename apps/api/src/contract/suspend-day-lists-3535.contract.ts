@@ -5,7 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ADMIN_USER } from '../test-utils/seed-borrow';
 
 /**
  * **#3535 停權當天的考試名單與聯絡簿**，對真的本機 DB 跑。
@@ -193,7 +193,8 @@ run('#3535 停權當天的考試名單與聯絡簿', () => {
     );
     // 借一個種子帳號當家長（ba_user 不能寫，c2）；發布的人自己不收，所以不能是同一位
     const [user] = await q<{ id: string }>(
-      'select id from ba_user where id <> $1 order by email limit 1',
+      `select user_id as id from user_roles
+        where ${SEED_ADMIN_USER} and user_id <> $1 order by user_id limit 1`,
       [ctx.userId],
     );
     org.parent = await one(

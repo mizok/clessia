@@ -33,8 +33,10 @@
         inputId="student-form-dialog-2"
         [ngModel]="selectedParent()"
         (ngModelChange)="onParentChange($event)"
-        [suggestions]="parentSuggestions()"
-        (completeMethod)="searchParents($event)"
+        [showEmptyMessage]="!parentSearch.error()"
+        [emptyMessage]="parentSearch.emptyText()"
+        [suggestions]="parentSearch.suggestions()"
+        (completeMethod)="parentSearch.search($event.query)"
         optionLabel="name"
         placeholder="輸入姓名搜尋既有家長，留空即建立無家長學生"
         [disabled]="loading()"
@@ -49,6 +51,14 @@
           </div>
         </ng-template>
       </p-autocomplete>
+      @if (selectedParent() && parentSearch.error(); as msg) {
+        <span
+          class="mt-1 block text-xs text-error-600"
+          role="alert"
+          data-part="parent-search-error"
+          >{{ msg }}</span
+        >
+      }
     </div>
   }
 

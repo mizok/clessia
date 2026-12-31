@@ -213,7 +213,8 @@ const AREAS = [
     pages: ['admin/meals', 'parent/meals'],
     // 跟「計費」共用 `meals`（同「繳費」那段的先例）：admin/meals 打的就是它。
     // 家長端的 /api/me/meals 掛在 `me` 底下（routes/me.ts），由儀表板認領，不重複算
-    routes: ['meals'],
+    // `meals-today`：今天誰訂了便當的唯讀名單（#3705 D），畫面在儀表板
+    routes: ['meals', 'meals-today'],
     specs: ['admin/finance/meals.md', 'parent/meals.md'],
   },
   {
@@ -253,6 +254,7 @@ const AREAS = [
     specs: [
       'admin/finance/payments.md',
       'admin/finance/class-end.md',
+      'admin/finance/cancelled-unmade.md',
       'admin/finance/fee-templates.md',
       'admin/finance/leave-streak-waiver.md',
       'parent/payments.md',

@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
+import { AutoCompleteModule } from 'primeng/autocomplete';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
@@ -28,6 +28,7 @@ import {
   type GradeLevel,
   type Student,
 } from '@core/students.service';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 import { AuthService } from '@core/auth.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SchoolsService, type School } from '@core/schools.service';
@@ -180,18 +181,12 @@ export class ParentFormDialogComponent {
   }
 
   protected readonly selectedStudents = signal<Student[]>([]);
-  protected readonly studentSuggestions = signal<Student[]>([]);
-
-  protected searchStudents(event: AutoCompleteCompleteEvent): void {
-    const picked = new Set(this.selectedStudents().map((s) => s.id));
-    this.studentsService
-      .list({ search: event.query, pageSize: 10 })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data.filter((s) => !picked.has(s.id))),
-        error: () => this.studentSuggestions.set([]),
-      });
-  }
+  /** 搜尋既有學生：已經在名單上的不再列 */
+  protected readonly studentSearch = injectPersonSearch(
+    '學生',
+    (search) => this.studentsService.list({ search, pageSize: 10 }),
+    (student) => this.selectedStudents().some((s) => s.id === student.id),
+  );
 
   protected updateNewStudent(patch: Partial<ReturnType<typeof this.newStudent>>): void {
     this.newStudent.update((n) => ({ ...n, ...patch }));

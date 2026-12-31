@@ -1,7 +1,17 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildAcademyExamExpectedCounts, isOnExamRoster } from './academy-exam-roster';
-import { endedWithClassBefore, loadDaySlots, toDaySlots } from './session-roster';
+import { CLASS_END_CASES, endAfterClose } from '../test-utils/class-end-cases';
+import {
+  buildAcademyExamExpectedCounts,
+  isOnExamRoster,
+  type ExamEnrollmentRow,
+} from './academy-exam-roster';
+import {
+  endedWithClassBefore,
+  loadDaySlots,
+  toDaySlots,
+  toEnrollmentRange,
+} from './session-roster';
 
 /**
  * 分母的定義（issue #424 使用者裁定）：**考試那天在籍 ∪ 已登錄成績**。
@@ -15,6 +25,8 @@ describe('buildAcademyExamExpectedCounts', () => {
     enrollment_pauses: [],
     last_day_until: null,
     enrollment_end_snapshots: null,
+    own_class: null,
+    enrollment_withdrawal_plans: [],
   };
   const exams = [{ id: 'exam-1', examDate: '2026-04-10' }];
   const examClasses = [{ exam_id: 'exam-1', class_id: 'class-1' }];
@@ -60,6 +72,8 @@ describe('buildAcademyExamExpectedCounts', () => {
             ],
             last_day_until: null,
             enrollment_end_snapshots: null,
+            own_class: null,
+            enrollment_withdrawal_plans: [],
           },
         ],
         scores: [],
@@ -97,6 +111,8 @@ describe('buildAcademyExamExpectedCounts', () => {
             ],
             last_day_until: null,
             enrollment_end_snapshots: null,
+            own_class: null,
+            enrollment_withdrawal_plans: [],
           },
         ],
         scores: [],
@@ -327,6 +343,8 @@ describe('班結束後補課那天的考試：認補課名單（#3473）', () =>
       effective_to: null as string | null,
       class_end_runs: { class_end_date_before: '2026-01-30' as string | null },
     },
+    own_class: { end_date: '2026-01-30' },
+    enrollment_withdrawal_plans: [],
   };
   const makeups = (...lists: Array<string[] | null>) =>
     toDaySlots(
@@ -362,50 +380,25 @@ describe('班結束後補課那天的考試：認補課名單（#3473）', () =>
       status: 'active',
       effective_to: null,
       enrollment_end_snapshots: null,
+      own_class: null,
+      enrollment_withdrawal_plans: [],
     };
     expect(isOnExamRoster(active, 'a', '2026-02-03', makeups(['hua']))).toBe(true);
   });
 
   it('自己退班的（沒有收班快照）、收班前就停權或退班的，不算跟著班結束', () => {
     const snap = ENDED.enrollment_end_snapshots;
-    expect(endedWithClassBefore({ ...ENDED, enrollment_end_snapshots: null }, '2026-02-03')).toBe(
-      false,
-    );
+    const before = (enrollment_end_snapshots: ExamEnrollmentRow['enrollment_end_snapshots']) =>
+      endedWithClassBefore(toEnrollmentRange({ ...ENDED, enrollment_end_snapshots }), '2026-02-03');
+    expect(before(null)).toBe(false);
     for (const status of ['suspended', 'withdrawal', 'pending_payment']) {
-      expect(
-        endedWithClassBefore(
-          { ...ENDED, enrollment_end_snapshots: { ...snap, status } },
-          '2026-02-03',
-        ),
-        status,
-      ).toBe(false);
+      expect(before({ ...snap!, status }), status).toBe(false);
     }
   });
 
-  it.each([
-    ['結束日沒填', null, '2026-01-30', '2026-02-03', true],
-    ['結束日跟班同一天', '2026-01-30', '2026-01-30', '2026-02-03', true],
-    ['結束日比班早、也比那天早', '2026-01-20', '2026-01-30', '2026-01-25', false],
-    // 提早收班：原本 3/31 結束、他原本 2/28 到期，2/3 本來還在
-    ['提早收班，那天本來還沒到期', '2026-02-28', '2026-03-31', '2026-02-03', true],
-    ['提早收班，那天本來就到期了', '2026-02-28', '2026-03-31', '2026-03-05', false],
-    ['班原本沒有結束日，他早就排定離開', '2026-01-20', null, '2026-01-25', false],
-  ])('原本就排定離開的不算：%s', (_, own, classEnd, date, expected) => {
-    const effective_to = own !== null && own < '2026-01-30' ? own : '2026-01-30';
-    expect(
-      endedWithClassBefore(
-        {
-          status: 'withdrawal',
-          effective_to,
-          enrollment_end_snapshots: {
-            status: 'active',
-            effective_to: own,
-            class_end_runs: { class_end_date_before: classEnd },
-          },
-        },
-        date,
-      ),
-    ).toBe(expected);
+  it.each(CLASS_END_CASES)('原本就排定離開的不算：$name', ({ own, classBefore, date, counts }) => {
+    const range = { effectiveTo: endAfterClose(own), classEnd: { own, classBefore } };
+    expect(endedWithClassBefore(range, date)).toBe(counts);
   });
 
   it('只有用得到才查課：考試在結束日以前就不取連線', async () => {

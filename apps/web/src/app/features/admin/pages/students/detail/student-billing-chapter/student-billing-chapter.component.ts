@@ -34,6 +34,7 @@ import { InvoiceDetailDialogComponent } from '../../../payments/invoice-detail-d
 import { daysOverdue, isOverdue, outstanding, overpaid } from '../../../payments/payments.util';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { MealsService } from '@core/meals.service';
+import { signedAmount } from '@shared/utils/signed-amount.util';
 import { currentSemester } from '../../../grades/overview/student-view/semester.util';
 
 /**
@@ -96,6 +97,7 @@ export class StudentBillingChapterComponent implements OnInit {
   /** 溢繳的不寫負的待繳，另外標「溢繳 N」（#3219） */
   protected readonly openAmount = (invoice: Invoice) => Math.max(0, outstanding(invoice));
   protected readonly overpaid = overpaid;
+  protected readonly signedAmount = signedAmount;
 
   private readonly today = this.clock.todayTaipei;
 

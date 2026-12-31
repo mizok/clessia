@@ -74,12 +74,24 @@ export function restBackedSessionBatchPool(supabase: SupabaseLike): RestBackedSe
       );
       return { rows: [] };
     }
+    // 復課先鎖課（#3469）：替身沒有鎖，語意由契約守
+    if (text.startsWith('select 1 from public.sessions') && text.endsWith('for no key update')) {
+      return { rows: [] };
+    }
     // 請假重算（#3238）：替身裡沒有請假；語意由 `contract/session-move-attendance-3238.contract.ts` 守
     if (text.startsWith('select s.id as session_id, s.event_id')) return { rows: [] };
     // 復課清收班留下的紀錄與停課的「不退」（#3469）：替身裡沒有；語意由 `contract/uncancel-class-end-3469.contract.ts` 守
     if (
       text.startsWith('with hit as (') ||
       text.startsWith('delete from public.session_waivers w')
+    ) {
+      return { rows: [] };
+    }
+    // 排回時查開帳時沒算到的（#3697、#3743）：替身裡沒有收班停掉的課；語意由 `contract/missed-bill-3697.contract.ts` 守
+    if (
+      text.startsWith('select s.id, s.class_id, to_char(s.start_time') ||
+      text.startsWith('select s.id as "sessionId", s.attendee_ids') ||
+      text.startsWith('select id, makeup_for_session_id as origin')
     ) {
       return { rows: [] };
     }

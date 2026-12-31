@@ -90,6 +90,14 @@ Tags: `specs`, `admin`, `enrollment`, `trials`
 
 Links to: [[flows/trial|試聽申請流程]]
 
+## [[specs/admin/finance/cancelled-unmade|停課沒補課]]
+
+停了課、沒排補課的堂，月繳與期繳的學生要決定退錢或不退；誰進得來、列哪些人、買堂數的學生為什麼不在這裡。
+
+Tags: `specs`, `admin`, `finance`, `attendance`
+
+---
+
 ## [[specs/admin/finance/fee-templates|費用方案管理]]
 
 價目表是 org 層的定價（三種計費模式、只給定價不給折扣、停用不刪除），與機構自訂的收費期間同頁管理。折扣引擎與班級層級生效期間已於 2026-08-29 訪談否定。
@@ -461,6 +469,16 @@ Links to: [[specs/sitemap/admin/settings-subjects]], [[specs/sitemap/admin/staff
 Tags: `sitemap`, `admin`
 
 Links to: [[specs/sitemap/admin/sessions]], [[specs/sitemap/_shared/audit-log-dialog]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]], [[specs/sitemap/admin/sessions]]
+
+## [[specs/sitemap/admin/cancelled-unmade|停課沒補課（/admin/cancelled-unmade）]]
+
+/admin/cancelled-unmade 的 UI 地圖：要決定的停課清單、選處理方式、退錢、不退四步，與改選、名單、批次填金額三種對話框。
+
+Tags: `sitemap`, `admin`
+
+Links to: [[specs/admin/finance/cancelled-unmade]], [[specs/sitemap/_shared/shell-layout]], [[specs/sitemap/README]]
+
+---
 
 ## [[specs/sitemap/admin/changes|課務異動（/admin/changes）]]
 

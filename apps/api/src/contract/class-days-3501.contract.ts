@@ -12,6 +12,7 @@ import { periodMoves } from '../lib/period-moves';
 import { withTx } from '../lib/pg-tx';
 import { fetchUpcomingPeriods } from '../lib/staff-digests';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { planSettlement } from '../lib/withdraw-settlement';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
@@ -73,8 +74,27 @@ vi.mock('../middleware/auth', async (importOriginal) => {
   };
 });
 
-/** 明年：班還沒結束，才能真的報名、收班 */
-const Y = new Date().getUTCFullYear() + 1;
+/**
+ * 明年以後第一個二月 28 天的年份（台北的年份，#3713）：班還沒結束，才能真的報名、收班；
+ * 下面「2/15 才報名＝14÷28」寫死二月 28 天
+ */
+const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const THIS_YEAR = Number(getCurrentTaipeiDateString().slice(0, 4));
+let Y = THIS_YEAR + 1;
+while (isLeap(Y)) Y += 1;
+/** 去年（真的去年，不是 Y 的前一年）：「已結束」「已開始」看資料庫的今天 */
+const LAST_YEAR = THIS_YEAR - 1;
+/**
+ * 程式的「今天」固定在那年 1 月前幾天（這支契約寫成時的日子）：整批開帳只預覽 45 天內開始的期，
+ * 二月那期也要在窗內（#3713：不固定的話只有 11/17–12/31 會綠）。資料庫的今天照真的走，一樣早於 1 月
+ */
+/** 下面幾則自己撥時鐘的，撥完回到這裡（不是回真的今天） */
+const pinToday = () =>
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${Y - 1}-12-28T12:00:00+08:00`) });
+beforeAll(pinToday);
+afterAll(() => {
+  vi.useRealTimers();
+});
 const d = (day: string) => `${Y}-${day}`;
 const JAN = { start: d('01-01'), end: d('01-31') };
 const FROM = d('01-01');
@@ -165,7 +185,7 @@ run('按天折算看班的起訖日（#3501）', () => {
 
   const batch = async () => {
     const res = await send('POST', '/api/billing-runs/preview', { billingPeriodId: fx.period });
-    expect(res.status).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body['tuitionTotal'] as number;
   };
   /** 整批開帳、報名試算、報名第一張、家長續課預估，照同一段起訖各算一次 */
@@ -370,6 +390,13 @@ run('按天折算看班的起訖日（#3501）', () => {
       d('02-28'),
     ]);
     try {
+      // 重開過、這期還沒排課：先不開（#3469）；排了才收，金額照天數
+      expect(await batch()).toBe(0);
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '20:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, classId, d('02-16')],
+      );
       expect(await batch()).toBe(2036);
     } finally {
       await q('update billing_periods set start_date = $2, end_date = $3 where id = $1', [
@@ -505,7 +532,7 @@ run('按天折算看班的起訖日（#3501）', () => {
           });
         }
       } finally {
-        vi.useRealTimers();
+        pinToday();
       }
       return totals;
     };
@@ -922,7 +949,7 @@ run('按天折算看班的起訖日（#3501）', () => {
             feeTemplateId: FEES[mode](),
           });
         } finally {
-          vi.useRealTimers();
+          pinToday();
         }
       };
       const approve = async (classId: string, mode: Mode) => {
@@ -1053,7 +1080,7 @@ run('按天折算看班的起訖日（#3501）', () => {
               .map((p) => [p.name, Number(p.pending_all)]),
           };
         } finally {
-          vi.useRealTimers();
+          pinToday();
         }
       };
       const QUIET = { 列表: [], 通知: [] };
@@ -1396,8 +1423,8 @@ run('按天折算看班的起訖日（#3501）', () => {
         expect(await opening(short, both, ended)).toEqual([null, d('02-04'), null]);
       });
 
-      // 「已結束」看資料庫的今天，所以用前年
-      const past = (day: string) => `${Y - 2}-${day}`;
+      // 「已結束」看資料庫的今天，所以用去年
+      const past = (day: string) => `${LAST_YEAR}-${day}`;
       const swapSlot = async (classId: string) => {
         await q('update schedules set effective_to = $2 where class_id = $1', [
           classId,
@@ -1562,7 +1589,7 @@ run('按天折算看班的起訖日（#3501）', () => {
     expect((await put(future, { endDate: null })).status).toBe(200);
     expect((await put(future, { endDate: d('02-20') })).status).toBe(200);
 
-    const started = await klass({ start: `${Y - 1}-01-01`, end: d('03-31') });
+    const started = await klass({ start: `${LAST_YEAR}-01-01`, end: d('03-31') });
     const sneaky = { startDate: d('01-15'), endDate: d('02-28') };
     expect((await put(started, sneaky)).status).toBe(409);
   });

@@ -2,9 +2,21 @@ import { DAILY_SESSION_SQL } from './attendance-mode';
 import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession } from './leave-covers-session';
-import { leftBeforeMakeup, SESSION_START_SQL, studentLeaves } from './makeup-leave';
+import {
+  afterClassEndSql,
+  leftBeforeMakeup,
+  SESSION_START_SQL,
+  studentLeaves,
+} from './makeup-leave';
 import { remainingSessions, type AttendanceStatus } from './session-pack';
-import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
+import {
+  COVERS_SESSION_SQL,
+  ENROLLED_ON_SESSION_SQL,
+  ENROLLED_STATUS_SQL,
+  LEFT_WITH_CLASS_SQL,
+  ORIGINAL_DAY_SQL,
+  studentPausedSql,
+} from './session-roster';
 
 /**
  * `s` 這堂不是這個學生（`$3`，機構 `$1`）的試聽（R35，#3231）：以試聽身分上的堂（`trial_sessions`，
@@ -24,6 +36,8 @@ interface PackScope {
   readonly orgId: string;
   readonly classId: string;
   readonly studentId: string;
+  /** 替哪一筆報名數：同一班退掉又重報的有兩筆，一堂只扣一筆（#3471） */
+  readonly enrollmentId: string;
   /** 改成堂數制的起算日（#3373）：之前照月繳或期繳上的課不扣堂。null＝從頭算 */
   readonly since: string | null;
   /** 只算到這天；`before` 有給時，那天只算這時刻之前開始的課（退班，#3300） */
@@ -54,10 +68,47 @@ export async function packSince(
   return (rows[0] as { since: string | null } | undefined)?.since ?? null;
 }
 
+/**
+ * `s` 這堂算在這筆報名（`e`）：他跟著班結束、原本那天在他的報名期間（#3471 定案甲，跟 `payableSessions` 同一條）。
+ * 例外：上課那一刻，財務在班結束名單上的決定全是少收（剩的堂已經收回），那堂不再扣它。
+ * 有一張是照收、或還沒處理，就還扣舊的。用上課當時有效的決定判，之後改決定不會讓上過的課跳包
+ */
+const OLD_KEEPS_SQL = `(${LEFT_WITH_CLASS_SQL}
+  and ${ORIGINAL_DAY_SQL} between e.effective_from and e.effective_to
+  and not coalesce((
+    select bool_and(exists (select 1 from public.invoice_items ri
+                             where ri.refund_action_id = ra.id and ri.amount < 0))
+      from public.refund_actions ra
+      join public.enrollment_end_snapshots rx on rx.enrollment_id = e.id and ra.created_at >= rx.created_at
+     where ra.enrollment_id = e.id and ra.reason = 'class_end_settle'
+       and ra.created_at <= ${SESSION_START_SQL}
+       and (ra.revoked_at is null or ra.revoked_at > ${SESSION_START_SQL})
+       and exists (select 1 from public.invoice_items pi join public.session_packs rp on rp.invoice_item_id = pi.id
+                    where pi.invoice_id = ra.invoice_id and rp.enrollment_id = e.id)), false))`;
+
+/**
+ * `s` 這堂是別筆報名的（`$7`＝這筆）：先看 `OLD_KEEPS_SQL`，沒有的算那天有效的那筆；都有的算先報名的。
+ * 班結束後靠名單才算到的，排在報名期間真的蓋到那天的後面（2/8 調到 2/10 有勾他，扣新的）。兩筆都沒蓋到的照舊算。
+ * 待繳費的也認：繳費前「有來」照扣，不認的話舊的那包也會扣
+ */
+const enrollmentRank = `(case when ${OLD_KEEPS_SQL} then 3
+  when not ${COVERS_SESSION_SQL} then 0
+  when e.effective_to is null or s.session_date <= e.effective_to then 2 else 1 end)`;
+const OTHER_ENROLLMENT_SQL = `exists (
+  select 1 from (
+    select ${enrollmentRank} as rank, e.effective_from, e.created_at, e.id from public.enrollments e
+     where e.class_id = s.class_id and e.student_id = $3::uuid and e.id <> $7::uuid
+       and (e.status = 'pending_payment' or (${ENROLLED_STATUS_SQL}))) o
+    join (select ${enrollmentRank} as rank, e.effective_from, e.created_at, e.id
+            from public.enrollments e where e.id = $7::uuid) own on o.rank > own.rank
+      or (o.rank = own.rank and o.rank > 0
+          and (o.effective_from, o.created_at, o.id) < (own.effective_from, own.created_at, own.id)))`;
+
 /** `s` 這堂在要算的範圍裡。有紀錄、沒紀錄的兩支都要帶 */
 const IN_SCOPE_SQL = `($6::date is null or s.session_date >= $6::date)
   and ($4::date is null or s.session_date < $4::date
-  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))`;
+  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))
+  and not ${OTHER_ENROLLMENT_SQL}`;
 const scopeParams = (p: PackScope) => [
   p.orgId,
   p.classId,
@@ -65,6 +116,7 @@ const scopeParams = (p: PackScope) => [
   p.until?.date ?? null,
   p.until?.before ?? null,
   p.since,
+  p.enrollmentId,
 ];
 
 /**
@@ -109,7 +161,7 @@ export async function attendanceStatusesViaSql(
   return [...recorded, ...(await unrecordedAbsences(db, p))];
 }
 
-/** 補課、上課前就請假、也沒有來的（老師點成缺席也一樣）：不扣堂，不看班級的請假設定（#3471）。回那幾堂記的狀態 */
+/** 補課（含調到他結束日之後的）、上課前就請假、也沒有來的（老師點成缺席也一樣）：不扣堂，不看班級的請假設定（#3471）。回那幾堂記的狀態 */
 async function freeMakeups(db: Queryable, p: PackScope): Promise<AttendanceStatus[]> {
   const { rows } = await db.query(
     `select s.id as "sessionId", s.session_date::text as date,
@@ -119,6 +171,7 @@ async function freeMakeups(db: Queryable, p: PackScope): Promise<AttendanceStatu
        join public.attendance_records ar on ar.event_id = s.event_id and ar.student_id = $3::uuid
       where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
         and s.attendee_ids is not null and ar.status <> 'present'
+        and (s.makeup_for_session_id is not null or ${afterClassEndSql('$3::uuid')})
         and ${IN_SCOPE_SQL}
         and ${NOT_OWN_TRIAL_SQL}
         and not ${studentPausedSql('ar.student_id')}`,
@@ -219,6 +272,7 @@ export async function packsLeft(
       orgId: p.orgId,
       classId: r.class_id,
       studentId: r.student_id,
+      enrollmentId: r.id,
       since: await packSince(db, { orgId: p.orgId, enrollmentId: r.id, asOf: p.today }),
     });
     out.set(

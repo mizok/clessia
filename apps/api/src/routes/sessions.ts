@@ -12,6 +12,7 @@ import {
   retryParentNotice,
 } from '../lib/notify-schedule';
 import type { AppEnv } from '../index';
+import { requireAdminPermission } from '../middleware/auth';
 import { DbUuidSchema } from '../lib/validation';
 import { buildSubstitutedAwayEntries, type SubstitutedAwayRow } from './sessions/substituted-away';
 import {
@@ -32,7 +33,9 @@ import { planBatchUpdateTime } from '../domain/session-assignment/batch-update-t
 import { toWeekdayFromString } from '../domain/session-assignment/time-utils';
 import { inChunks } from '../lib/in-chunks';
 import {
+  isDeadlock,
   previewSessionMeals,
+  SESSIONS_BUSY,
   writeSessionBatch,
   type SessionUpdate,
 } from '../lib/session-batch-write';
@@ -44,6 +47,12 @@ import {
   type SessionMealPlan,
 } from '../lib/session-meals';
 import { noticeWaivedAttended } from '../lib/waived-attended';
+import {
+  backText,
+  noticeMissedBills,
+  noticeMissedMakeups,
+  type MissedMakeup,
+} from '../lib/missed-bill-notice';
 import {
   backfillMovedSessions,
   clearedAttendanceDetails,
@@ -1006,8 +1015,15 @@ async function runSessionBatchWrite(
   failCode = 'WRITE_FAILED',
 ): Promise<WriteOutcome<SessionMealPlan | null>> {
   return poolOutcome(c, label, failCode, async (pool) => {
-    const { reverted, meals } = await writeSessionBatch(pool, orgId, write);
+    const { reverted, meals, missedBills, missedMakeups } = await writeSessionBatch(
+      pool,
+      orgId,
+      write,
+    );
     await noticeWaivedAttended(c.get('supabase'), orgId, reverted);
+    const operation = crypto.randomUUID();
+    await noticeMissedBills(c.get('supabase'), orgId, missedBills, operation, backText);
+    await noticeMissedMakeups(c.get('supabase'), orgId, missedMakeups, operation);
     return meals;
   });
 }
@@ -1053,6 +1069,7 @@ async function poolOutcome<T>(
     if ((err as { code?: string }).code === '23505') {
       return { failed: c.json({ error: '同班級於此時段已有課堂', code: 'CLASS_CONFLICT' }, 409) };
     }
+    if (isDeadlock(err)) return { failed: c.json(SESSIONS_BUSY, 409) };
     return { failed: c.json({ error: '寫入失敗，課堂沒有更動', code: failCode }, 500) };
   }
 }
@@ -1602,6 +1619,12 @@ class MakeupRejected extends Error {
   }
 }
 
+/** 排到補課的人裡，開帳時沒算到那堂的：通知財務（#3697） */
+const noticeMakeupBills = (
+  c: Context<AppEnv>,
+  { missedMakeups }: { readonly missedMakeups: readonly MissedMakeup[] },
+) => noticeMissedMakeups(c.get('supabase'), c.get('orgId'), missedMakeups, crypto.randomUUID());
+
 /** 單堂加補課（#3471）：課、連結、名單、流水同一筆交易，不成立就什麼都不寫。分校與老師存不存在由路由先驗 */
 async function createMakeup(
   c: Context<AppEnv>,
@@ -1639,6 +1662,7 @@ async function createMakeup(
       }
       return out;
     });
+    await noticeMakeupBills(c, made);
     return { sessionId: made.sessionId };
   } catch (err) {
     if (err instanceof MakeupError) {
@@ -2488,6 +2512,7 @@ app.openapi(setSessionMakeupRoute, async (c) => {
     return c.json({ error: '設定補課失敗', code: 'DB_ERROR' }, 500);
   }
 
+  await noticeMakeupBills(c, made);
   // 多勾到的人今天或之前刷過卡就補出席；自己記 log，不擋（名單已經存了）
   if (made.added.length > 0) {
     await fillUncancelledAttendance(supabase, orgId, [
@@ -2607,6 +2632,8 @@ const toMakeupAttendee = ({ enrollmentId: _, notes, ...rest }: MakeupCandidate) 
 const makeupAttendeesRoute = createRoute({
   method: 'get',
   path: '/{id}/makeup-attendees',
+  // 排補課的人才看得到誰退過費、剩幾堂；mount 只擋寫，這支讀也要（#3705）
+  middleware: [requireAdminPermission('manage_courses')] as const,
   tags: ['Sessions'],
   summary: '這堂停課的補課可以勾哪些學生、預設勾誰',
   request: {
@@ -2742,6 +2769,8 @@ app.openapi(
   createRoute({
     method: 'get',
     path: '/{id}/attendees',
+    // 同 makeup-attendees：名單會寫誰退過費、剩幾堂（#3705）
+    middleware: [requireAdminPermission('manage_courses')] as const,
     tags: ['Sessions'],
     summary: '改補課名單用：可以勾的學生，勾著的是現在名單上的',
     request: { params: z.object({ id: DbUuidSchema }) },
@@ -2881,6 +2910,7 @@ app.openapi(
         waitUntilFrom(c),
       );
     }
+    await noticeMakeupBills(c, made);
     // 今天或之前刷過卡的人補出席；自己記 log，不擋（名單已經存了）
     if (made.added.length > 0) {
       await fillUncancelledAttendance(supabase, orgId, [
@@ -5583,7 +5613,10 @@ app.openapi(batchUncancelRoute, async (c) => {
     mealDetails = mealAudit(batchId, written.value, body.meals);
 
     // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
-    await completeTakenSessions(supabase, orgId, processableIds);
+    const taken = await completeTakenSessions(supabase, orgId, processableIds);
+    if (taken.error) {
+      console.error('[sessions/batch-uncancel] 課堂狀態收斂失敗：', taken.error.message);
+    }
 
     // #3229：停課期間刷過卡的在籍者補出勤
     attendanceBackfillFailed = await fillUncancelledAttendance(

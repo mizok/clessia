@@ -16,7 +16,7 @@ import { overpaidQueue } from '../lib/overpaid-queue';
 import { completeRequestsOnInvoice } from '../lib/record-payment';
 import { checkRevoke, rechargeActionInTx, rechargeSessionsInTx } from '../lib/refund-revoke';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * **班結束後要處理的名單與決定（R49，#3404 的 1a、1b）**，對真的本機 PostgREST＋Postgres 跑。
@@ -566,7 +566,10 @@ run('班結束後要處理的名單（#3404）', () => {
     it('課沒排過、沒有固定課表：寫數不出幾堂；有課表涵蓋到月底的不寫', async () => {
       const klass = await newClass('沒課表', null);
       const known = await newClass('有課表', null);
-      const teacher = await q<{ id: string }>('select id from staff limit 1');
+      const teacher = await q<{ id: string }>(
+        'select id from staff where org_id = $1 order by id limit 1',
+        [SEED_ORG_ID],
+      );
       await q(
         `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
          values ($1, 5, '18:00', '20:00', $2, '2025-09-01')`,
@@ -630,10 +633,11 @@ run('班結束後要處理的名單（#3404）', () => {
 
       await reopen(klass, [back]);
       const all = (who: string) => Object.fromEntries(Object.keys(closed).map((d) => [d, who]));
-      expect(await split()).toEqual({ back: all('停'), gone: all('結') });
+      // 沒回來的不算提早退班：1/7 停課沒補還是停課清單問（#3471）
+      expect(await split()).toEqual({ back: all('停'), gone: closed });
     });
 
-    it('上到結束日、之後才延長，他繳清了沒回來：結束日前停課沒補的那堂，延長前後都恰好一邊列', async () => {
+    it('上到結束日、之後才延長，他繳清了沒回來：結束日前停課沒補的那堂，延長前後都在停課清單（#3471）', async () => {
       const { klass, ids } = await january('上完才延長', {
         end: '2026-01-30',
         cancelled: ['2026-01-07'],
@@ -649,7 +653,7 @@ run('班結束後要處理的名單（#3404）', () => {
       ];
       expect(await who()).toEqual(['停']);
       await reopen(klass, []);
-      expect(await who()).toEqual(['結 2026-01-07']);
+      expect(await who()).toEqual(['停']);
     });
 
     /** 調課：這堂搬到 `to`，留原本那天的異動紀錄 */
@@ -804,7 +808,7 @@ run('班結束後要處理的名單（#3404）', () => {
       expect(await stopped(klass)).toEqual([[off.id, ids.get('2026-01-07')]]);
     });
 
-    it('補課請假、開帳時就有自己的結束日，班重開他沒回來：那堂只在班結束名單', async () => {
+    it('補課請假、開帳時就有自己的結束日，班重開他沒回來：那堂只在停課清單', async () => {
       const { klass, ids } = await january('補課請假早退', { cancelled: ['2026-01-07'] });
       const kid = await enroll(klass, { to: '2026-01-26' });
       await bill(kid, { paid: 3000 });
@@ -812,13 +816,8 @@ run('班結束後要處理的名單（#3404）', () => {
       await endClass(klass);
       await reopen(klass, []);
       // 1/28 在他自己的結束日之後，本來就沒收
-      expect(await missed(klass, kid)).toEqual([
-        '2026-01-07',
-        '2026-01-19',
-        '2026-01-21',
-        '2026-01-26',
-      ]);
-      expect(await stopped(klass)).toEqual([]);
+      expect(await missed(klass, kid)).toEqual(['2026-01-19', '2026-01-21', '2026-01-26']);
+      expect(await stopped(klass)).toEqual([[kid.id, ids.get('2026-01-07')]]);
     });
 
     describe('開帳時已經因停權扣掉的堂（#3455）：沒收過錢，不問', () => {
@@ -1724,9 +1723,11 @@ run('班結束後要處理的名單（#3404）', () => {
     const seen = async (scope: string[] | null) => {
       ctx.campusScope = scope;
       const settled = await app.request(`/api/class-settlements/settled?classId=${klass}`, {}, env);
+      // 先讀完再發下一個：GET 回應被 jsonEtag clone 過，還沒讀就遇到 GC，Node 會把內容收掉（#3701）
+      const { data } = (await settled.json()) as { data: unknown[] };
       const one = await app.request(url, {}, env);
       ctx.campusScope = null;
-      return [((await settled.json()) as { data: unknown[] }).data.length, one.status];
+      return [data.length, one.status];
     };
     expect(await seen([fx.campus])).toEqual([1, 200]);
     expect(await seen([fx.other])).toEqual([0, 404]);

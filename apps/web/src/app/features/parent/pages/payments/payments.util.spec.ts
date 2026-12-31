@@ -426,10 +426,17 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     free: false,
     purchased: null,
     remaining: null,
+    released: null,
+    refunded: false,
+    ended: null,
+    kept: false,
+    reenrolled: false,
+    makeups: [],
+    contacts: [],
     ...over,
   });
   const text = (l: ParentPaidLine) => {
-    const { label, detail } = paidLine(l);
+    const { label, detail } = paidLine(l, '小明');
     return `${label}：${detail}`;
   };
 
@@ -488,6 +495,72 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     expect(text(line({ mode: 'session_pack', purchased: 12, remaining: -2, paid: 6000 }))).toBe(
       '國二英文班（堂數）：已超上 2 堂，買了 12 堂，已繳 6,000 元',
     );
+  });
+
+  describe('結束後堂數還有剩（#3404 定案）', () => {
+    const ended = (over: Partial<ParentPaidLine>) =>
+      paidLine(
+        line({
+          mode: 'session_pack',
+          ended: 'class',
+          purchased: 8,
+          released: 0,
+          remaining: 1,
+          paid: 6000,
+          ...over,
+        }),
+        '小明',
+      );
+    const ASK = '想知道剩下的堂數怎麼處理，可以問補習班。';
+    const KEPT = '剩下的堂數會幫您留著，要用的時候請跟補習班說一聲。';
+
+    it('還沒決定：請他問補習班、給電話', () => {
+      expect(ended({})).toEqual({
+        label: '國二英文班（堂數）',
+        detail: `小明在這個班的課已經結束。買了 8 堂，目前還剩 1 堂。已繳 6,000 元。${ASK}`,
+        ask: true,
+      });
+    });
+
+    it('已保留、自己退班：會幫您留著，不給電話', () => {
+      expect(ended({ kept: true })).toMatchObject({
+        detail: `小明在這個班的課已經結束。買了 8 堂，目前還剩 1 堂。已繳 6,000 元。${KEPT}`,
+        ask: false,
+      });
+      expect(ended({ ended: 'withdrawn', kept: true })).toMatchObject({
+        detail: `小明已經退班。買了 8 堂，目前還剩 1 堂。已繳 6,000 元。${KEPT}`,
+        ask: false,
+      });
+    });
+
+    it('退過堂數與錢：寫退了幾堂、已繳是扣掉退款之後的', () => {
+      expect(ended({ kept: true, released: 3, refunded: true, paid: 3750 }).detail).toBe(
+        `小明在這個班的課已經結束。買了 8 堂，退了 3 堂，目前還剩 1 堂。扣掉退給您的錢，已繳 3,750 元。${KEPT}`,
+      );
+    });
+
+    it('還有補課：寫哪天、會用掉幾堂；用得完就不請他問，用不完照寫', () => {
+      expect(ended({ makeups: ['2027-02-03'] })).toMatchObject({
+        detail:
+          '小明在這個班的課已經結束，2/3 還有一堂補課。買了 8 堂，目前還剩 1 堂。2/3 來補課會用掉 1 堂。已繳 6,000 元。',
+        ask: false,
+      });
+      expect(ended({ makeups: ['2027-02-03'], remaining: 2 })).toMatchObject({
+        detail: `小明在這個班的課已經結束，2/3 還有一堂補課。買了 8 堂，目前還剩 2 堂。2/3 來補課會用掉 1 堂。已繳 6,000 元。${ASK}`,
+        ask: true,
+      });
+      expect(ended({ makeups: ['2027-02-03', '2027-02-10'], remaining: 2 }).detail).toBe(
+        '小明在這個班的課已經結束，2/3、2/10 還有 2 堂補課。買了 8 堂，目前還剩 2 堂。2/3、2/10 來補課會用掉 2 堂。已繳 6,000 元。',
+      );
+    });
+
+    it('同一班又重新報名：不說這個班的課結束，也不說已經退班', () => {
+      for (const over of [{}, { ended: 'withdrawn' as const, kept: true }]) {
+        expect(ended({ reenrolled: true, ...over }).detail).toMatch(
+          /^小明之前報名的這一期已經結束。買了 8 堂/,
+        );
+      }
+    });
   });
 });
 
@@ -548,12 +621,21 @@ describe('0 元帳單（#3469）', () => {
       free: true,
       purchased: null,
       remaining: null,
+      released: null,
+      refunded: false,
+      ended: null,
+      kept: false,
+      reenrolled: false,
+      makeups: [],
+      contacts: [],
     };
-    expect(paidLine(base).detail).toBe('11 月不收學費');
-    expect(paidLine({ ...base, free: false }).detail).toBe('11 月已繳 0 元');
-    expect(paidLine({ ...base, suspended: true }).detail).toBe('停權中，11 月不收學費');
+    expect(paidLine(base, '小明').detail).toBe('11 月不收學費');
+    expect(paidLine({ ...base, free: false }, '小明').detail).toBe('11 月已繳 0 元');
+    expect(paidLine({ ...base, suspended: true }, '小明').detail).toBe('停權中，11 月不收學費');
     const period = { name: '2027 上學期', startDate: '2027-02-01', endDate: '2027-06-30' };
-    expect(paidLine({ ...base, mode: 'period', month: null, period }).detail).toBe('這期不收學費');
+    expect(paidLine({ ...base, mode: 'period', month: null, period }, '小明').detail).toBe(
+      '這期不收學費',
+    );
   });
 
   it('頁首：已繳清那章全是不用繳（作廢的不算）→「沒有要繳的帳單。」、不寫「開單後會出現」；混了一般繳清的照舊', () => {

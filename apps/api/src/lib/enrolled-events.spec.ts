@@ -10,6 +10,9 @@ const enrollment = (classId: string, from = '2020-01-01', to: string | null = nu
   effective_to: to,
   status: 'active',
   enrollment_pauses: [],
+  enrollment_end_snapshots: null,
+  own_class: null,
+  enrollment_withdrawal_plans: [],
   last_day_until: null,
 });
 
