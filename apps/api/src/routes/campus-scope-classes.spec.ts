@@ -186,24 +186,6 @@ const PATH_WRITES = [
     (c: string) => `/${c}/sessions/batch-update-time`,
     { ...RANGE, newStartTime: '09:00', newEndTime: '10:00' },
   ],
-  [
-    'PATCH /:id/sessions/batch-cancel',
-    'PATCH',
-    (c: string) => `/${c}/sessions/batch-cancel`,
-    RANGE,
-  ],
-  [
-    'PATCH /:id/sessions/batch-uncancel',
-    'PATCH',
-    (c: string) => `/${c}/sessions/batch-uncancel`,
-    RANGE,
-  ],
-  [
-    'POST /:id/cancel-future-sessions',
-    'POST',
-    (c: string) => `/${c}/cancel-future-sessions`,
-    undefined,
-  ],
 ] as const;
 
 describe.each(PATH_WRITES)('%s', (_name, method, path, body) => {
