@@ -131,6 +131,8 @@ export interface ParentPaidLine {
   reenrolled: boolean;
   /** 結束後還要來上的補課 YYYY-MM-DD，早的在前 */
   makeups: string[];
+  /** 結束的那個班的分校電話；還在上、沒填 → [] */
+  contacts: Array<{ campusName: string; phone: string; businessHours: string | null }>;
 }
 
 export interface ParentInvoiceListParams {

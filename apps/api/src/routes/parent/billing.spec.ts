@@ -732,6 +732,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       kept: false,
       reenrolled: false,
       makeups: [],
+      contacts: [],
     });
     expect(result[2]).toMatchObject({
       mode: 'period',
@@ -816,6 +817,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       kept: false,
       reenrolled: false,
       makeups: [],
+      contacts: [],
     });
     expect(result[1]).toMatchObject({ className: '國二英文班', paid: 4000 });
 
@@ -858,16 +860,39 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
 
   it.each([
     // 退餐費是直接改小那筆餐費（refunds.ts），堂數的錢沒動
-    ['同一張退的是餐費', [6000, 0], 7000, 1000, { paid: 6000, refunded: false }],
-    ['重複繳、退掉多的', [6000], 12000, 6000, { paid: 6000, refunded: false }],
-    ['退的是堂數', [6000, -2250], 6000, 2250, { paid: 3750, refunded: true }],
-  ] as const)(
+    ['同一張退的是餐費', [['meal', 0]], 7000, 1000, { paid: 6000, refunded: false }],
+    ['重複繳、退掉多的', [], 12000, 6000, { paid: 6000, refunded: false }],
+    ['有折扣、退掉重複繳的', [['adjustment', -500]], 11000, 5500, { paid: 5500, refunded: false }],
+    [
+      '有折扣、只繳一部分、又退餐費',
+      [
+        ['adjustment', -500],
+        ['meal', 0],
+      ],
+      5000,
+      1000,
+      { paid: 4000, refunded: false },
+    ],
+    ['退的是堂數', [['adjustment', -2250, 'waive']], 6000, 2250, { paid: 3750, refunded: true }],
+    [
+      '退過堂數又撤回，另外退重複繳的',
+      [
+        ['adjustment', -2250, 'waive'],
+        ['adjustment', 2250, 'recharge'],
+      ],
+      12000,
+      6000,
+      { paid: 6000, refunded: false },
+    ],
+  ] as Array<[string, Array<[string, number, string?]>, number, number, Record<string, unknown>]>)(
     '「扣掉退給您的錢」只在堂數的錢變少時才成立：%s（#3404）',
-    async (_, [pack, other], paid, refund, expected) => {
-      const items = [item('e-pack', pack, { type: 'session_pack' })];
-      if (other !== undefined) {
-        items.push(item('e-pack', other, { type: other < 0 ? 'adjustment' : 'meal' }));
-      }
+    async (_, others, paid, refund, expected) => {
+      const items = [
+        item('e-pack', 6000, { type: 'session_pack' }),
+        ...others.map(([type, amount, waiver_role]) =>
+          item('e-pack', amount, { type, waiver_role }),
+        ),
+      ];
       const result = await lines(
         {
           enrollments: [enrollment('e-pack', '國二數學班', 'session_pack')],

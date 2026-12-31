@@ -177,6 +177,14 @@ const ListResponseSchema = z
           reenrolled: z.boolean(),
           /** 結束後還要來上的補課 YYYY-MM-DD，早的在前 */
           makeups: z.array(z.string()),
+          /** 結束的那個班的分校電話；沒填或還在上 → []。不用 `contacts`：那是在籍分校，結束的班不一定在裡面 */
+          contacts: z.array(
+            z.object({
+              campusName: z.string(),
+              phone: z.string(),
+              businessHours: z.string().nullable(),
+            }),
+          ),
         }),
       ),
     }),
@@ -406,7 +414,7 @@ app.openapi(
       childDb
         .from('enrollments', 'student_id')
         .select(
-          'id, class_id, status, billing_mode, billing_from, effective_from, effective_to, classes(name, leave_deducts_session, end_date), enrollment_end_snapshots(status, settled_at), enrollment_withdrawal_plans(ended_at), session_packs(purchased_count, released_count)',
+          'id, class_id, status, billing_mode, billing_from, effective_from, effective_to, classes(name, leave_deducts_session, end_date, campus_id), enrollment_end_snapshots(status, settled_at), enrollment_withdrawal_plans(ended_at), session_packs(purchased_count, released_count)',
         )
         .eq('student_id', childId)
         .in('status', ['active', 'suspended', 'withdrawal', 'pending_payment']),
@@ -510,11 +518,8 @@ app.openapi(
     const period = ((termResult.data ?? []) as unknown as Array<Record<string, string>>)[0];
     // 每張淨收照命中的正項明細比例分攤（#2962 第 14 列）：跨期／跨班合開的單只算命中那份，部分繳照比例，
     // 折扣（負項）按比例攤掉，不超過淨收；作廢不算
-    const paidShare = (
-      hit: (item: InvoiceResponse['items'][number]) => boolean,
-      invoices = allInvoices,
-    ) =>
-      invoices
+    const paidShare = (hit: (item: InvoiceResponse['items'][number]) => boolean) =>
+      allInvoices
         .filter((invoice) => invoice.status !== 'void')
         .reduce((sum, invoice) => {
           // 補收是把少收的加回來，不是另外買的東西：算進來會把已繳攤薄（#3404）
@@ -537,7 +542,12 @@ app.openapi(
       billing_from: string | null;
       effective_from: string;
       effective_to: string | null;
-      classes: { name: string; leave_deducts_session: boolean; end_date?: string | null } | null;
+      classes: {
+        name: string;
+        leave_deducts_session: boolean;
+        end_date?: string | null;
+        campus_id?: string;
+      } | null;
       enrollment_end_snapshots?: { status: string; settled_at: string | null } | null;
       enrollment_withdrawal_plans?: Array<{ ended_at: string | null }>;
       session_packs?: Array<{ purchased_count: number; released_count: number }>;
@@ -554,7 +564,7 @@ app.openapi(
       const classOver = (e.classes?.end_date ?? today) < today;
       return classOver || (past && e.enrollment_end_snapshots) ? 'class' : null;
     };
-    /** 預定退班到期、財務還沒算錢的，那筆預定還開著；當場退班的算完錢才會變退班 */
+    /** 預定退班到期、財務還沒算錢的，那筆預定還開著（排程還沒把他改成退班時也是）；當場退班的算完錢才會變退班 */
     const settling = (e: LineRow) =>
       (e.enrollment_withdrawal_plans ?? []).some((p) => p.ended_at === null);
     const hasPack = (e: LineRow) =>
@@ -565,9 +575,7 @@ app.openapi(
           e.billing_mode !== null &&
           (endedAs(e)
             ? // 還沒繳錢的「待繳」本來就看得到
-              e.status !== 'pending_payment' &&
-              hasPack(e) &&
-              !(endedAs(e) === 'withdrawn' && settling(e))
+              e.status !== 'pending_payment' && hasPack(e) && !settling(e)
             : e.status === 'pending_payment' ||
               (e.effective_from <= today && (e.effective_to === null || e.effective_to >= today))),
       )
@@ -623,6 +631,7 @@ app.openapi(
         kept: false,
         reenrolled: false,
         makeups: [] as string[],
+        contacts: [] as ReturnType<typeof contactsOf>,
       };
       const mine = (item: InvoiceResponse['items'][number]) => item.enrollmentId === e.id;
       if (mode === 'monthly') {
@@ -646,12 +655,9 @@ app.openapi(
       }
       const ownPack = (item: InvoiceResponse['items'][number]) =>
         mine(item) && item.type === 'session_pack';
-      const refundedBills = allInvoices.filter(
-        (i) => i.status !== 'void' && i.payments.some((p) => p.kind === 'refund'),
-      );
-      const packCharge = refundedBills
-        .flatMap((i) => i.items.filter(ownPack))
-        .reduce((sum, item) => sum + item.amount, 0);
+      // 退堂數、退班、班結束減帳單都寫這筆報名的 waive，撤回寫 recharge 抵掉；餐費、折扣、重複繳的都沒有
+      const lowered = (i: InvoiceResponse) =>
+        i.items.filter((x) => mine(x) && x.waiverRole).reduce((sum, x) => sum + x.amount, 0) < 0;
       const b = balances.rows.get(e.id) ?? {
         purchased: 0,
         released: 0,
@@ -667,8 +673,14 @@ app.openapi(
           b.statuses,
           Boolean(e.classes?.leave_deducts_session),
         ),
-        // 堂數的錢真的因為退款變少才算：同一張退的是餐費、重複繳的，堂數的已繳沒變
-        refunded: paidShare(ownPack, refundedBills) < packCharge,
+        // ponytail: 分不出「堂數少收但沒退到錢、同一張又退過餐費」；要分得看 refund_actions 每筆退的是什麼
+        refunded: allInvoices.some(
+          (i) =>
+            i.status !== 'void' &&
+            i.items.some(ownPack) &&
+            lowered(i) &&
+            i.payments.some((p) => p.kind === 'refund'),
+        ),
         // 決定退的當下剩堂就收回了，所以處理過又還有剩＝保留
         kept:
           base.ended === 'withdrawn' ||
@@ -677,6 +689,9 @@ app.openapi(
           base.ended !== null &&
           current.some((o) => o.id !== e.id && o.class_id === e.class_id && !endedAs(o)),
         makeups: base.ended ? [...b.makeups] : [],
+        contacts: base.ended
+          ? contactsOf(campuses.all.filter((r) => r.id === e.classes?.campus_id))
+          : [],
         paid: paidShare(ownPack),
       };
     });

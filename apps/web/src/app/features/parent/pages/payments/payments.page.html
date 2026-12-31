@@ -78,10 +78,10 @@
               <li class="m-0" data-testid="paid-line">
                 <span class="font-semibold">{{ text.label }}</span
                 >：<span class="text-band-ink-muted tabular-nums">{{ text.detail }}</span>
-                @if (text.ask && m.contacts.length) {
+                @if (text.ask && line.contacts.length) {
                   <!-- 還沒決定剩的堂數怎麼處理（#3404）：電話直接按 -->
                   <div class="flex flex-col" data-testid="paid-line-contacts">
-                    @for (c of m.contacts; track c.phone) {
+                    @for (c of line.contacts; track c.phone) {
                       <span>
                         {{ c.campusName }}
                         <a

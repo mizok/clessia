@@ -427,6 +427,7 @@ describe('paidLine（③A 色面摘要一行，R40，#3378）', () => {
     kept: false,
     reenrolled: false,
     makeups: [],
+    contacts: [],
     ...over,
   });
   const text = (l: ParentPaidLine) => {

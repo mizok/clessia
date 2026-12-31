@@ -427,6 +427,47 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
       }
     });
 
+    it('預定退班最後一天剛過、排程還沒跑（還是在籍、預定還開著）：財務還沒算錢，不列', async () => {
+      await endedClass('甲班', { status: 'active', was: null, plan: 'open' });
+      expect(await lines(ctx.ended)).toEqual([]);
+    });
+
+    it('收班快照記的是退班：算自己退班，不說這個班的課結束', async () => {
+      await endedClass('甲班', { was: 'withdrawal' });
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ ended: 'withdrawn', kept: true }),
+      ]);
+    });
+
+    it('停權到班結束的，也給那個班的分校電話；在別間分校還有課時不會給成別間的', async () => {
+      await q("update campuses set phone = '02-1111-1111' where id = $1", [fx.campus]);
+      await endedClass('甲班', { was: 'suspended' });
+      const other = await one(
+        "insert into campuses (org_id, name, phone) values ($1, '別間分校', '02-2222-2222')",
+        [ctx.orgId],
+      );
+      const course = await one(
+        "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '別間的課', $3)",
+        [ctx.orgId, other, fx.subject],
+      );
+      const klass = await one(
+        "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '別間的班')",
+        [ctx.orgId, other, course],
+      );
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', $4)`,
+        [ctx.orgId, klass, ctx.ended, day(-60)],
+      );
+      expect(await lines(ctx.ended)).toEqual([
+        expect.objectContaining({ ended: null, contacts: [] }),
+        expect.objectContaining({
+          ended: 'class',
+          contacts: [expect.objectContaining({ campusName: '分校', phone: '02-1111-1111' })],
+        }),
+      ]);
+    });
+
     it('買 8、上 4、退 3：退了 3、剩 1，已繳扣掉退款是 3,750', async () => {
       const { enrollment } = await endedClass('甲班', { attended: 4, released: 3, settled: true });
       await bill(
@@ -489,6 +530,12 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
         'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, 8)',
         [ctx.orgId, again],
       );
+      // 新期間裡指定他來的課是新的那筆的，不能掛到舊的那行
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, attendee_ids)
+         values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned', $4)`,
+        [ctx.orgId, klass, day(3), [ctx.ended]],
+      );
       expect(await lines(ctx.ended)).toEqual([
         expect.objectContaining({ enrollmentId: again, ended: null, reenrolled: false }),
         expect.objectContaining({
@@ -496,6 +543,7 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
           ended: 'class',
           reenrolled: true,
           remaining: 1,
+          makeups: [],
         }),
       ]);
     });
