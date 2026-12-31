@@ -271,7 +271,12 @@ describe('#680 PUT /api/staff/:id —— 改 roles 時沒帶 permissions 不得�
         then: (resolve: (value: unknown) => unknown) =>
           resolve({
             // 這一條是「既有權限」的來源：`select('permissions')` 的清單查詢
-            data: table === 'user_roles' ? [{ role: 'admin', permissions: EXISTING }] : [],
+            data:
+              table === 'user_roles'
+                ? [{ role: 'admin', permissions: EXISTING }]
+                : table === 'staff_campuses'
+                  ? [{ campus_id: ORG }]
+                  : [],
             count: 0,
             error: null,
           }),
@@ -507,7 +512,7 @@ describe('#833 人員刪除與孤兒 ba_user', () => {
   }
 
   describe('解藥：建立時接管完全脫離的孤兒 ba_user', () => {
-    // `campusIds` 的 schema 是 `.min(1)` —— 空陣列會被 zod 擋在 handler 之前，
+    // `campusIds` 不能空：沒有「看全部分校」的管理員至少一間，空的會先被擋，
     // 於是測到的是驗證器不是接管邏輯（這一輪第三次踩到 fixture 不合 schema）
     const body = {
       email: 'qa-758-r2@demo.clessia.app',
@@ -693,7 +698,7 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
                         .map((row) => ({ ...row, user_id: setup.targetUser }))
                     : // #2493 W3：被改的人在請求者的分校內 —— 這組測的是 `*`，不是分校範圍
                       table === 'staff_campuses'
-                      ? (setup.scope ?? []).map((campus_id) => ({ staff_id: STAFF, campus_id }))
+                      ? (setup.scope ?? [ORG]).map((campus_id) => ({ staff_id: STAFF, campus_id }))
                       : [],
                 count: 0,
                 error: null,
@@ -809,6 +814,29 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
     );
 
     expect(status).toBe(403);
+  });
+
+  // #3705：對象是本人時前面的「管理員帳號」檢查不擋，只剩這一道；只帶其中一欄也要擋
+  it.each([
+    [
+      '只送權限，替自己多加一項',
+      { permissions: ['manage_staff', 'manage_roles', 'manage_finance'] },
+    ],
+    ['只送角色，把自己改成老師', { roles: ['teacher'] }],
+  ])('管理員改自己：%s → 403，什麼都沒動', async (_, body) => {
+    const own = ['manage_staff', 'manage_roles'];
+    const { status, db } = await put(
+      {
+        targetUser: ME,
+        requesterPermissions: own,
+        priorRows: [{ role: 'admin', permissions: own }],
+      },
+      body,
+    );
+
+    expect(status).toBe(403);
+    expect(db.deletes).toEqual([]);
+    expect(db.updated).toEqual([]);
   });
 
   it('擁有者替自己改名（表單照樣帶 roles）→ 200，角色權限不變', async () => {

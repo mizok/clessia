@@ -130,16 +130,19 @@ const EnrollmentSchema = z
     feeTemplateId: DbUuidSchema.nullable(),
     /** 談定的每月／每期金額。與價目表的定價分開 —— 議價是常態不是例外（規則 2） */
     agreedAmount: z.number().nullable(),
+    /** 跟 `agreedAmount` 一樣，呼叫者沒有財務管理權限時是 null（#3705） */
     adjustmentNote: z.string().nullable(),
     effectiveFrom: z.string(),
     effectiveTo: z.string().nullable(),
     notes: z.string().nullable(),
     /** 最近一次狀態變更的台北日期（#1314 EN5）；舊資料為 null */
     statusChangedAt: z.string().nullable(),
-    /** 那次變更的原因（暫停／退班／作廢）；恢復或舊資料為 null。**不再寫進 notes** */
+    /** 那次變更的原因（暫停／退班／作廢）；恢復或舊資料為 null，沒有財務管理權限也是。**不再寫進 notes** */
     statusReason: z.string().nullable(),
-    /** 預定退班（#3405）：上到哪天、原因。已經退班還有值＝帳還沒算 */
-    scheduledWithdrawal: z.object({ lastDay: z.string(), reason: z.string() }).nullable(),
+    /** 預定退班（#3405）：上到哪天、原因（沒有財務管理權限是 null）。已經退班還有值＝帳還沒算 */
+    scheduledWithdrawal: z
+      .object({ lastDay: z.string(), reason: z.string().nullable() })
+      .nullable(),
     /** 跟著班結束的（收班或上到結束日，#3476）：班結束前的狀態；自己辦退班的、還沒結束的是 null */
     statusBeforeClassEnd: EnrollmentStatusSchema.nullable(),
     /** 停權過幾次就幾段，舊到新（R47，#3402）。`to`＝恢復那天，null＝沒恢復。只有列表給、只給有財務管理權限的人 */
@@ -394,7 +397,8 @@ function suspensionsOf(row: any): { from: string; to: string | null; reason: str
     .sort((a, b) => a.from.localeCompare(b.from));
 }
 
-export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema> {
+/** `finance`＝呼叫者有沒有財務管理權限：沒有就不給談定金額、調整原因、停權與退班的原因（#3705）。預設不給 */
+export function toEnrollmentResponse(row: any, finance = false): z.infer<typeof EnrollmentSchema> {
   const today = getCurrentTaipeiDateString();
   // 那天有效的時段（#1100 #22：舊段與「下個月起」的新段不能同時列）。還沒開始讀的報名看它開始那天，
   // 不然下個月才開課的班會一個時段都沒有
@@ -411,6 +415,7 @@ export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema>
   const teachers = [
     ...new Set(classSchedule.flatMap((slot) => (slot.teacherName ? [slot.teacherName] : []))),
   ];
+  const plan = openWithdrawalPlan(row);
   return {
     id: row.id,
     orgId: row.org_id,
@@ -428,14 +433,14 @@ export function toEnrollmentResponse(row: any): z.infer<typeof EnrollmentSchema>
     billingMode: row.billing_mode ?? null,
     feeTemplateId: row.fee_template_id ?? null,
     // numeric 從 postgrest 回來是字串
-    agreedAmount: row.agreed_amount == null ? null : Number(row.agreed_amount),
-    adjustmentNote: row.adjustment_note ?? null,
+    agreedAmount: !finance || row.agreed_amount == null ? null : Number(row.agreed_amount),
+    adjustmentNote: finance ? (row.adjustment_note ?? null) : null,
     effectiveFrom: row.effective_from,
     effectiveTo: row.effective_to ?? null,
     notes: row.notes ?? null,
     statusChangedAt: row.status_changed_at ?? null,
-    statusReason: row.status_reason ?? null,
-    scheduledWithdrawal: openWithdrawalPlan(row),
+    statusReason: finance ? (row.status_reason ?? null) : null,
+    scheduledWithdrawal: plan && { ...plan, reason: finance ? plan.reason : null },
     statusBeforeClassEnd: statusBeforeClassEnd(row),
     createdBy: row.created_by ?? null,
     createdByName: row.creator?.name ?? null,
@@ -715,7 +720,7 @@ app.openapi(
     const total = count ?? 0;
     const finance = canWithdraw(c);
     let rows = (data ?? []).map((row) => ({
-      ...toEnrollmentResponse(row),
+      ...toEnrollmentResponse(row, finance),
       ...(finance ? { suspensions: suspensionsOf(row) } : {}),
     }));
     if (hasInvoice === false && rows.length > 0) {
@@ -1044,7 +1049,7 @@ app.openapi(
       waitUntilFrom(c),
     );
 
-    return c.json({ data: toEnrollmentResponse(data), invoice }, 201);
+    return c.json({ data: toEnrollmentResponse(data, canWithdraw(c)), invoice }, 201);
   },
 );
 
@@ -1140,7 +1145,7 @@ app.openapi(
       waitUntilFrom(c),
     );
 
-    return c.json({ data: toEnrollmentResponse(data) }, 200);
+    return c.json({ data: toEnrollmentResponse(data, canWithdraw(c)) }, 200);
   },
 );
 
@@ -1388,7 +1393,7 @@ app.openapi(
     }
     return c.json(
       {
-        data: toEnrollmentResponse(after),
+        data: toEnrollmentResponse(after, true),
         plan,
         arrivalsToMark: await arrivalsToMark(c, reopened?.activated ?? []),
       },
@@ -1402,6 +1407,10 @@ const canWithdraw = (c: Context<AppEnv>) =>
 const WITHDRAW_FORBIDDEN = {
   error: 'FINANCE_REQUIRED',
   message: '退班要「財務管理」權限',
+} as const;
+const REMOVAL_FORBIDDEN = {
+  error: 'FINANCE_REQUIRED',
+  message: '移除報名要「財務管理」權限',
 } as const;
 const SUSPEND_FORBIDDEN = {
   error: 'FINANCE_REQUIRED',
@@ -2649,6 +2658,10 @@ app.openapi(
         },
         description: 'OK',
       },
+      403: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '沒有財務管理權限',
+      },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -2657,6 +2670,8 @@ app.openapi(
     },
   }),
   async (c) => {
+    // 上面有帳單金額與餐費單價
+    if (!canWithdraw(c)) return c.json(REMOVAL_FORBIDDEN, 403);
     const { id } = c.req.valid('param');
     const orgId = c.get('orgId');
     const { data: inScope } = await findEnrollmentInScope(
