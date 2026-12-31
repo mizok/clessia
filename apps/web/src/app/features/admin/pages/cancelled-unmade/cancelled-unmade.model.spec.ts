@@ -54,6 +54,7 @@ const row = (o: Partial<UnmadeRow> & Pick<UnmadeRow, 'sessionId' | 'enrollmentId
   periodLabel: '12 月',
   invoiceId: `inv-${o.enrollmentId}`,
   source: 'cancel',
+  maybePaid: false,
   ...o,
 });
 const money = (enr: string, o: Partial<UnmadeMoney> = {}): UnmadeMoney => ({
@@ -63,6 +64,7 @@ const money = (enr: string, o: Partial<UnmadeMoney> = {}): UnmadeMoney => ({
   left: 3000,
   total: 3000,
   netPaid: 3000,
+  recharges: [],
   ...o,
 });
 

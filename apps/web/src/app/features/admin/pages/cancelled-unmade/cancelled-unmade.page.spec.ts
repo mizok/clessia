@@ -7,6 +7,7 @@ import {
   type DecidedPerson,
   type DecidedSession,
   type UnmadeList,
+  type UnmadeRecharge,
   type UnmadeRow,
 } from '@core/cancelled-unmade.service';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -41,6 +42,7 @@ const row = (p: Partial<UnmadeRow>): UnmadeRow => ({
   periodLabel: '12 月',
   invoiceId: 'i1',
   source: 'cancel',
+  maybePaid: false,
   ...p,
 });
 
@@ -94,8 +96,24 @@ const LIST: UnmadeList = {
     row({ enrollmentId: 'e2', studentId: 'st2', studentName: '曾柏宇', invoiceId: 'i2' }),
   ],
   money: [
-    { invoiceId: 'i1', enrollmentId: 'e1', tuition: 4000, left: 4000, total: 4000, netPaid: 4000 },
-    { invoiceId: 'i2', enrollmentId: 'e2', tuition: 4000, left: 4000, total: 4000, netPaid: 0 },
+    {
+      invoiceId: 'i1',
+      enrollmentId: 'e1',
+      tuition: 4000,
+      left: 4000,
+      total: 4000,
+      netPaid: 4000,
+      recharges: [],
+    },
+    {
+      invoiceId: 'i2',
+      enrollmentId: 'e2',
+      tuition: 4000,
+      left: 4000,
+      total: 4000,
+      netPaid: 0,
+      recharges: [],
+    },
   ],
 };
 
@@ -723,7 +741,14 @@ describe('CancelledUnmadePage（#3472）', () => {
   });
 
   it('同一張帳單兩個班：點進某位那頁的拆法跟名單那列、頁尾一樣（別班先抵掉的有算）', () => {
-    const m = { invoiceId: 'ix', tuition: 1500, left: 1500, total: 3000, netPaid: 2500 };
+    const m = {
+      invoiceId: 'ix',
+      tuition: 1500,
+      left: 1500,
+      total: 3000,
+      netPaid: 2500,
+      recharges: [],
+    };
     const t = setup(true, [
       {
         data: [
@@ -784,5 +809,149 @@ describe('CancelledUnmadePage（#3472）', () => {
       '每堂至少 1 元',
     );
     expect(t.q('#member-amount')).not.toBeNull();
+  });
+
+  describe('另外補收過的人要一位一位看（#3723）', () => {
+    const RECHARGE: UnmadeRecharge = {
+      invoiceId: 'extra',
+      otherCampus: null,
+      issuedAt: '2026-12-05',
+      total: 500,
+      netPaid: 0,
+      amount: 500,
+      note: '12/3 補收',
+      refunds: [{ date: '2026-11-30', amount: 500 }],
+    };
+    const list = (recharge: Partial<UnmadeRecharge> = {}): UnmadeList => ({
+      data: [{ ...LIST.data[0]!, maybePaid: true }, LIST.data[1]!],
+      money: [{ ...LIST.money![0]!, recharges: [{ ...RECHARGE, ...recharge }] }, LIST.money![1]!],
+    });
+    const open = (
+      kind: 'refund' | 'keep',
+      data: UnmadeList,
+      decide?: () => Observable<{ left: number }>,
+    ) => {
+      const t = setup(true, [data], decide);
+      t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
+      t.click(t.button('處理勾選的'));
+      t.click(t.q(`[data-testid="choose-${kind}"]`));
+      return t;
+    };
+    const maybe = LIST.data[0]!.studentName;
+    const normal = LIST.data[1]!.studentName;
+    const text = (e: Element | null) => e?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+    it('退錢：批次填金額不寫給他、整組勾也不動他；點進去填了才存', () => {
+      const t = open('refund', list());
+      expect(text(t.q('[data-testid="to-look"]'))).toBe('有 1 位要一位一位看，不會跟著一起處理。');
+      const group = () => t.q('[data-testid="refund-group"]')!;
+      expect(text(group())).toContain(`要一位一位看：${maybe}`);
+      expect(text(group())).toContain('2 位，勾 1 位');
+      // 整組取消再勾回來：還是不含他
+      t.click(group().querySelector('input'));
+      t.click(group().querySelector('input'));
+      expect(text(group())).toContain('2 位，勾 1 位');
+
+      t.click([...group().querySelectorAll('button')].find((b) => text(b) === '填金額'));
+      expect(text(t.q('[data-testid="refund-batch"]'))).toContain('會寫給勾選的 1 位');
+      t.type('#batch-amount', '300');
+      t.click(t.inn('[data-testid="refund-batch"]', '確定'));
+      expect(text(t.q('[data-testid="refund-save"]'))).toContain('共 1 位');
+
+      t.click(t.q('[data-testid="refund-group"] button'));
+      t.click(t.inn('[data-testid="refund-roster"]', maybe));
+      const input = t.q('#member-amount') as HTMLInputElement;
+      expect(input.value).toBe('');
+      t.type('#member-amount', '500');
+      t.click(t.inn('[data-testid="refund-roster"]', '回名單'));
+      t.click(t.inn('[data-testid="refund-roster"]', '確定'));
+      expect(t.q('[data-testid="to-look"]')).toBeNull();
+      expect(text(t.q('[data-testid="refund-save"]'))).toContain('共 2 位');
+      t.type('#refund-reason', '停課');
+      t.click(t.q('[data-testid="refund-save"]'));
+      expect(
+        (t.decide.mock.calls[0] as unknown as [{ rows: Array<{ amount: number }> }])[0].rows.map(
+          (r) => r.amount,
+        ),
+      ).toEqual([500, 300]);
+    });
+
+    it('點進去寫出那筆補收：哪天、多少、還沒繳、說明、之後退過什麼，連到補收那張、開新分頁', () => {
+      const t = open('refund', list());
+      t.click(t.q('[data-testid="refund-group"] button'));
+      t.click(t.inn('[data-testid="refund-roster"]', maybe));
+      const note = t.q('[data-testid="maybe-paid"]');
+      expect([...note!.querySelectorAll('p')].map(text)).toEqual([
+        '這堂課在開帳時是停課的，那時沒有跟他收錢。',
+        '後來 12/5 另外開了一張補收 500 元（還沒繳），說明寫「12/3 補收」。',
+        '這筆補收之後，已經因為 11/30 停課退過他 500 元。',
+        '請先看看這 500 元是不是這堂課的：是的話再退，不是就選「不退」。',
+      ]);
+      const a = note!.querySelector('a')!;
+      expect(text(a)).toBe('看補收那張');
+      expect(a.getAttribute('href')).toContain('invoice=extra');
+      expect(a.target).toBe('_blank');
+    });
+
+    it('繳了、沒寫說明、沒退過就不印那幾句；開在別的分校不放連結、寫哪間', () => {
+      const t = open(
+        'refund',
+        list({ netPaid: 500, note: null, refunds: [], otherCampus: '文山校' }),
+      );
+      t.click(t.q('[data-testid="refund-group"] button'));
+      t.click(t.inn('[data-testid="refund-roster"]', maybe));
+      const note = t.q('[data-testid="maybe-paid"]')!;
+      expect([...note.querySelectorAll('p')].map(text)).toEqual([
+        '這堂課在開帳時是停課的，那時沒有跟他收錢。',
+        '後來 12/5 另外開了一張補收 500 元。',
+        '開在文山校，請那邊的財務一起確認。',
+        '請先看看這 500 元是不是這堂課的：是的話再退，不是就選「不退」。',
+      ]);
+      expect(note.querySelector('a')).toBeNull();
+    });
+
+    it('一般的人點進去沒有這段', () => {
+      const t = open('refund', list());
+      t.click(t.q('[data-testid="refund-group"] button'));
+      t.click(t.inn('[data-testid="refund-roster"]', normal));
+      expect(t.q('[data-testid="maybe-paid"]')).toBeNull();
+    });
+
+    it('整組都要一位一位看：不能整組勾，按鈕是看名單', () => {
+      const all = list();
+      const t = open('refund', { data: [all.data[0]!], money: all.money! });
+      const g = t.q('[data-testid="refund-group"]')!;
+      expect(g.querySelector('input')!.disabled).toBe(true);
+      expect([...g.querySelectorAll('button')].map(text).at(-1)).toBe('看名單');
+      expect((t.q('[data-testid="refund-save"]') as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('不退：預設不勾他、全選也不動他；只停一堂也能點進去看，勾了才存', () => {
+      const t = open('keep', list());
+      expect(text(t.q('[data-testid="to-look"]'))).toBe('有 1 位要一位一位看，不會跟著一起處理。');
+      expect(text(t.q('[data-testid="keep-save"]'))).toContain('1 位照收');
+      const box = () => t.q('[data-testid="keep-class"] input');
+      t.click(box());
+      t.click(box());
+      expect(text(t.q('[data-testid="keep-save"]'))).toContain('1 位照收');
+
+      t.click(t.q('[data-testid="keep-class"] button'));
+      t.click(t.inn('[data-testid="keep-roster"]', maybe));
+      expect(text(t.q('[data-testid="maybe-paid"]'))).toContain('另外開了一張補收 500 元');
+      t.click(t.q('[data-testid="keep-roster"] ul input'));
+      t.click(t.inn('[data-testid="keep-roster"]', '回名單'));
+      t.click(t.inn('[data-testid="keep-roster"]', '確定'));
+      expect(text(t.q('[data-testid="keep-save"]'))).toContain('2 位照收');
+      expect(t.q('[data-testid="to-look"]')).toBeNull();
+    });
+
+    it('沒有財務權限：只寫這位要請財務看', () => {
+      const t = setup(false, [{ data: list().data }]);
+      t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
+      t.click(t.button('處理勾選的'));
+      expect([...t.el.querySelectorAll('[data-testid="ask-finance"]')].map(text)).toEqual([
+        `${maybe}：這位要請財務看。`,
+      ]);
+    });
   });
 });

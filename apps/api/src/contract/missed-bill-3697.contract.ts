@@ -36,6 +36,7 @@ const ctx = {
   userId: '',
   brokenNotify: false,
   permissions: [...PERMISSIONS] as string[],
+  campusScope: null as string[] | null,
 };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
@@ -68,7 +69,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId, pg as never));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', { pool: pg });
       set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
       await next();
@@ -310,6 +311,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
   beforeEach(async () => {
     ctx.brokenNotify = false;
     ctx.permissions = [...PERMISSIONS];
+    ctx.campusScope = null;
     await wipe(PER_TEST);
   });
 
@@ -976,6 +978,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
         expect(body['money'][0].recharges).toEqual([
           {
             invoiceId: extra,
+            otherCampus: null,
             issuedAt: '2026-03-13',
             total: 500,
             netPaid: 0,
@@ -1094,6 +1097,15 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
           [id, at('2026-03-13')],
         );
         expect(days(await list())).toContainEqual(['2026-03-04', true]);
+      });
+
+      it('補收開在他看不到的分校：寫哪間；看得到的不寫', async () => {
+        const { extra } = await paidThenCancelled();
+        await q('update invoices set campus_id = $2 where id = $1', [extra, fx.other]);
+        ctx.campusScope = [fx.campus];
+        expect((await list())['money'][0].recharges[0].otherCampus).toBe('分校');
+        ctx.campusScope = [fx.campus, fx.other];
+        expect((await list())['money'][0].recharges[0].otherCampus).toBeNull();
       });
 
       it('補收那張作廢了：不列', async () => {
