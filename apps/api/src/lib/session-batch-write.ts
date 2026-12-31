@@ -31,6 +31,14 @@ const CAST = {
 } as const;
 type SessionColumn = keyof typeof CAST;
 
+/** 跟別人同時改同幾堂課、互相等，資料庫擋掉其中一邊（#3469）：整筆沒寫，重按就好 */
+export const SESSIONS_BUSY = {
+  error: '有人正在處理這幾堂課，請稍後再試',
+  code: 'SESSIONS_BUSY',
+};
+export const isDeadlock = (err: unknown): boolean =>
+  (err as { code?: unknown } | null)?.code === '40P01';
+
 export interface SessionUpdate {
   readonly ids: readonly string[];
   readonly set: Partial<Record<SessionColumn, string | null>>;
@@ -51,6 +59,14 @@ export async function writeSessionBatch(
   },
 ): Promise<AttendanceMark[]> {
   return withTx(pool, async (db) => {
+    // 財務存決定時也照 id 順序鎖課（`saveDecisionsInTx`）：順序相同才不會互等
+    if (p.uncancelledBy) {
+      await db.query(
+        `select 1 from public.sessions where org_id = $1::uuid and id = any($2::uuid[])
+          order by id for no key update`,
+        [orgId, p.updates.flatMap((u) => u.ids)],
+      );
+    }
     for (const u of p.updates) {
       if (u.ids.length === 0) continue;
       const cols = Object.keys(u.set) as SessionColumn[];

@@ -31,7 +31,7 @@ import {
 import { planBatchUpdateTime } from '../domain/session-assignment/batch-update-time-planner';
 import { toWeekdayFromString } from '../domain/session-assignment/time-utils';
 import { inChunks } from '../lib/in-chunks';
-import { writeSessionBatch } from '../lib/session-batch-write';
+import { isDeadlock, SESSIONS_BUSY, writeSessionBatch } from '../lib/session-batch-write';
 import { noticeWaivedAttended } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
@@ -950,6 +950,7 @@ async function runSessionBatchWrite(
     if ((err as { code?: string }).code === '23505') {
       return c.json({ error: '同班級於此時段已有課堂', code: 'CLASS_CONFLICT' }, 409);
     }
+    if (isDeadlock(err)) return c.json(SESSIONS_BUSY, 409);
     return c.json({ error: '寫入失敗，課堂沒有更動', code: failCode }, 500);
   }
 }

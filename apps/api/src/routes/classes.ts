@@ -28,7 +28,7 @@ import { classDays } from '../lib/class-days';
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
-import { writeSessionBatch } from '../lib/session-batch-write';
+import { isDeadlock, SESSIONS_BUSY, writeSessionBatch } from '../lib/session-batch-write';
 import { noticeWaivedAttended, type AttendanceMark } from '../lib/waived-attended';
 import {
   backfillMovedSessions,
@@ -3496,6 +3496,10 @@ app.openapi(
         description: '參數或資料錯誤',
         content: { 'application/json': { schema: ErrorSchema } },
       },
+      409: {
+        description: '有人正在處理這幾堂課，整筆沒寫（#3469）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
@@ -3719,6 +3723,7 @@ app.openapi(
           '[classes/batch-uncancel] 寫入失敗（已回滾）:',
           err instanceof Error ? err.message : err,
         );
+        if (isDeadlock(err)) return c.json(SESSIONS_BUSY, 409);
         return c.json({ error: '寫入失敗，課堂沒有更動', code: 'WRITE_FAILED' }, 500);
       }
 

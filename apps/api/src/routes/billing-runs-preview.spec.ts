@@ -177,6 +177,7 @@ describe('POST /api/billing-runs/preview', () => {
       suspendedUncounted: [],
       unscheduledClasses: [],
       periodMoves: [],
+      heldForSchedule: [],
       skipped: [],
     });
   });
