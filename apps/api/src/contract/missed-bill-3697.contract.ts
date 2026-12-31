@@ -345,6 +345,28 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       expect(await asked()).toEqual(['2026-03-11', '2026-03-25']);
     });
 
+    it('收班停掉的課排了補課、名單上沒有他：對他還是停課沒補，要問', async () => {
+      await klass('sessions');
+      const [a, b] = [await enroll('王小明'), await enroll('李小華')];
+      expect(await bill('2026-03-01')).toBe(2);
+      await end('2026-03-02');
+      await reopen('2026-03-10', [a, b]);
+      expect(
+        await send('POST', '/api/sessions', {
+          classId: fx.klass,
+          sessionDate: '2026-03-13',
+          startTime: '18:00',
+          endTime: '20:00',
+          makeupForSessionId: await idOf('2026-03-11'),
+          attendeeIds: [a.student],
+        }),
+      ).toMatchObject({ status: 201 });
+      const rows = await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [fx.klass] });
+      expect(rows.filter((r) => r.date === '2026-03-11').map((r) => r.enrollmentId)).toEqual([
+        b.id,
+      ]);
+    });
+
     it('按天、收班前就開好帳：整段都收了，停著的也要問', async () => {
       await klass('days');
       const kid = await enroll('小明');
@@ -453,6 +475,8 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       await klass('sessions');
       await session('2026-04-01');
       await session('2026-04-08');
+      // 排到月底才數得出整月幾堂，不然那張會改按天算
+      await session('2026-04-29');
       const kid = await enroll('王小明');
       await end('2026-03-02');
       on('2026-03-10');

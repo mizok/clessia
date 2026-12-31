@@ -466,7 +466,8 @@ async function scanSessions(
       const row = own && forStudent(own, leave ? null : e.student_id);
       if (!row || (row.state !== 'cancelled' && row.state !== 'class_ended')) continue;
       // 收班取消（已重開）照停課沒補判這人該不該付；payableSessions 本身不改（開帳分母靠它）
-      const asCancelled: PeriodSession = { ...row, state: 'cancelled' };
+      // 名單上面已經看過：留著的話 payableSessions 會再判一次、又變回收班取消（補課沒排他的漏列，#3697）
+      const asCancelled: PeriodSession = { ...row, state: 'cancelled', attendeeIds: null };
       const [p] = payableSessions(
         [asCancelled],
         {
