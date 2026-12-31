@@ -290,6 +290,7 @@ run('停課沒補課（#3472）', () => {
         left: 3000,
         total: 3000,
         netPaid: 0,
+        recharges: [],
       },
     ]);
     expect(c.invoice).toBeNull();
