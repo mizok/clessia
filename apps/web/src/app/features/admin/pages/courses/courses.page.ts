@@ -236,7 +236,7 @@ export class CoursesPage implements OnInit {
   // ---- Selection ----
   /**
    * 批次處理模式（#3061，更正 #3051 的常駐勾選框）：工具列「批次處理」進入＝勾選框出現、動作列浮上來；
-   * 再按（變成「結束批次處理」）或動作列的 ✕／取消＝離開並清勾選。
+   * 再按（變成「離開批次處理」）或動作列的 ✕／取消＝離開並清勾選。
    * 換條件、換頁的重抓會清掉勾選但留在模式裡（`loadCourses` 的 `!rows` 分支）。
    */
   protected readonly batchMode = signal(false);
@@ -867,7 +867,7 @@ export class CoursesPage implements OnInit {
         ]
       : []),
     {
-      label: this.batchMode() ? '結束批次處理' : '批次處理',
+      label: this.batchMode() ? '離開批次處理' : '批次處理',
       icon: 'pi pi-check-square',
       command: () => this.toggleBatchMode(),
     },

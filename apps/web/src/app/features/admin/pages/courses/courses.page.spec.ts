@@ -1176,16 +1176,16 @@ describe('CoursesPage', () => {
         expect(component['selectedClassIds']().size).toBe(0);
       });
 
-      it('按「批次處理」：勾選框出現、動作列寫「已選 0 個班」、鈕變「結束批次處理」', () => {
+      it('按「批次處理」：勾選框出現、動作列寫「已選 0 個班」、鈕變「離開批次處理」', () => {
         setup();
         enter();
         expect(classBox('a')).not.toBeNull();
         expect(courseBox('國一國文')).not.toBeNull();
         expect(norm(bar())).toContain('已選 0 個班');
-        expect(toggle().getAttribute('aria-label')).toBe('結束批次處理');
-        // 桌機全名、手機「結束批次」（同「批次處理」寬，#3061 擁有者 12-16）
+        expect(toggle().getAttribute('aria-label')).toBe('離開批次處理');
+        // 桌機全名、手機「離開批次」（同「批次處理」寬，#3061 擁有者 12-16）
         const labels = [...toggle().querySelectorAll('span')].map((x) => norm(x));
-        expect(labels).toEqual(['結束批次處理', '結束批次']);
+        expect(labels).toEqual(['離開批次處理', '離開批次']);
 
         click(classBox('a'));
         expect(norm(bar())).toContain('已選 1 個班');
@@ -1203,9 +1203,9 @@ describe('CoursesPage', () => {
         };
         pick('批次處理');
         expect(norm(bar())).toContain('已選 0 個班');
-        expect(toggle().getAttribute('aria-label')).toBe('結束批次處理');
+        expect(toggle().getAttribute('aria-label')).toBe('離開批次處理');
         click(classBox('a'));
-        pick('結束批次處理');
+        pick('離開批次處理');
         expect(component['selectedClassIds']().size).toBe(0);
         expect(bar()).toBeNull();
       });
@@ -1220,7 +1220,7 @@ describe('CoursesPage', () => {
         expect(btns.every((b) => b.disabled)).toBe(true);
       });
 
-      it('按「結束批次處理」：勾選清掉、勾選框與動作列都收掉', () => {
+      it('按「離開批次處理」：勾選清掉、勾選框與動作列都收掉', () => {
         setup();
         enter();
         click(classBox('a'));
@@ -1235,7 +1235,7 @@ describe('CoursesPage', () => {
         setup();
         enter();
         click(classBox('a'));
-        click(bar()!.querySelector('button[aria-label="結束批次處理"]') as HTMLElement);
+        click(bar()!.querySelector('button[aria-label="離開批次處理"]') as HTMLElement);
         expect(component['selectedClassIds']().size).toBe(0);
         expect(bar()).toBeNull();
         expect(classBox('a')).toBeNull();
