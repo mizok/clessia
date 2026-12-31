@@ -240,7 +240,22 @@ run('#3705 D 今天誰訂了便當', () => {
     await meal(id['丑']!, fx.campusA);
     const suspended = await enroll(await student('寅'), morning);
     await q("update enrollments set status = 'suspended' where id = $1", [suspended]);
+    // 觸發器用資料庫的現在當停權起點；課固定在 3/1，起點也固定在它之前（不然真實日期過了 3/1 就變成停權前的課）
+    await q(
+      "update enrollment_pauses set started_at = '2027-02-01T00:00:00+08:00' where enrollment_id = $1",
+      [suspended],
+    );
     await meal(id['寅']!, fx.campusA);
+    // 待繳費但明天才開始、試聽已取消：都不算今天有課
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, effective_from)
+       values ($1, $2, $3, 'pending_payment', $4)`,
+      [ctx.orgId, morning, await student('巳'), TOMORROW],
+    );
+    await meal(id['巳']!, fx.campusA);
+    await trial(await student('午'), morning, id['am']!);
+    await q("update trial_requests set status = 'cancelled' where student_id = $1", [id['午']]);
+    await meal(id['午']!, fx.campusA);
     // 課只在乙校的待繳費、試聽，餐記在甲校
     await pending(await student('卯'), far);
     await meal(id['卯']!, fx.campusA);
@@ -301,7 +316,7 @@ run('#3705 D 今天誰訂了便當', () => {
       }
     }
     expect(body.data.map((r) => r.studentName).sort()).toEqual(
-      ['甲', '乙', '丙', '丁', '戊', '己', '庚', '子', '丑', '寅', '卯', '辰'].sort(),
+      ['甲', '乙', '丙', '丁', '戊', '己', '庚', '子', '丑', '寅', '卯', '辰', '巳', '午'].sort(),
     );
     const rows = byName(body.data);
     expect(rows['庚']).toMatchObject({ campusName: '乙校' });
@@ -330,12 +345,14 @@ run('#3705 D 今天誰訂了便當', () => {
     expect(rows['甲']!.sessions.map((s) => s.startTime)).toEqual(['09:00', '14:00']);
   });
 
-  it('待繳費、試聽的那堂照算有課；停權中的不算', async () => {
+  it('待繳費、試聽的那堂照算有課；停權中、還沒開始的待繳費、取消的試聽不算', async () => {
     const rows = byName((await as({}, () => list())).data);
     const morningOnly = [{ className: '早班', startTime: '09:00', onLeave: false }];
     expect(rows['子']).toMatchObject({ sessions: morningOnly, classElsewhere: false });
     expect(rows['丑']).toMatchObject({ sessions: morningOnly, classElsewhere: false });
     expect(rows['寅']).toMatchObject({ sessions: [], classElsewhere: false });
+    expect(rows['巳']).toMatchObject({ sessions: [], classElsewhere: false });
+    expect(rows['午']).toMatchObject({ sessions: [], classElsewhere: false });
     const far = [{ className: '乙校專屬班', startTime: '10:00', onLeave: false }];
     expect(rows['卯']).toMatchObject({ sessions: far, classElsewhere: false });
     expect(rows['辰']).toMatchObject({ sessions: far, classElsewhere: false });
@@ -399,6 +416,6 @@ run('#3705 D 今天誰訂了便當', () => {
     // 高級（有財務）也看得到同一份
     expect(
       (await as({ permissions: ['basic_operations', 'manage_finance'] }, () => list())).data,
-    ).toHaveLength(12);
+    ).toHaveLength(14);
   });
 });
