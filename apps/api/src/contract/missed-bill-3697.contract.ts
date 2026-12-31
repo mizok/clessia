@@ -267,6 +267,12 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
         notifyParents: false,
       }),
     ).toMatchObject({ status: 200 });
+    // 沒按過收班、恢復時補的那列，時間是資料庫的
+    await q(
+      `update class_end_runs set created_at = $2
+        where class_id = $1 and created_at > '2026-07-01'`,
+      [fx.klass, at(today)],
+    );
   };
   /** 整批開帳；回這次開的張數 */
   const bill = async (today: string, month = '2026-03') => {
@@ -581,7 +587,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       ['只有甲', false],
       ['乙同一次回來', true],
     ] as const)(
-      '停著時 3/25 已經先補在 3/13（單獨停課的）：甲不通知，不因為乙回來就變——%s',
+      '停著時 3/25 已經先補在 3/13（單獨停課的）：排補課時通知甲，恢復時不再發——%s',
       async (_who, withB) => {
         await klass(basis);
         const [a, b] = [await enroll('甲'), await enroll('乙')];
@@ -609,7 +615,10 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
           }),
         ).toMatchObject({ status: 201 });
         await reopen('2026-03-10', withB ? [a, b] : [a], [], '2026-04-30');
-        expect(await bodies()).toEqual(withB ? [about('3/10', '乙')] : []);
+        expect(await bodies()).toEqual([
+          ...(withB ? [about('3/10', '乙')] : []),
+          expect.stringMatching(/3\/25 的課排了補課。甲的/),
+        ]);
       },
     );
 
@@ -881,6 +890,72 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
             expect(await bodies()).toEqual([]);
           },
         );
+      }
+
+      if (basis === 'days') {
+        it('3/2 收班、3/3 全部排回、3/4 再設 3/16 結束：收了全額，不通知', async () => {
+          const { kid, origin } = await start();
+          // 停課、排回的紀錄時間是資料庫的，照做的那天撥回去
+          const logged = (day: string) =>
+            q(
+              `update schedule_changes set created_at = $2
+                where org_id = $1 and created_at > '2026-07-01'`,
+              [ctx.orgId, at(day)],
+            );
+          await logged('2026-03-01');
+          await end('2026-03-02');
+          await logged('2026-03-02');
+          const back = await Promise.all(['2026-03-04', '2026-03-11'].map(idOf));
+          await reopen('2026-03-03', [kid], back, '2026-06-30');
+          await logged('2026-03-03');
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(1);
+          await cover('2026-03-06', '2026-03-13', origin, kid.student);
+          await reopen('2026-03-10', [kid], [], '2026-04-30');
+          expect(await paid(kid.student)).toEqual(['3000/3']);
+          expect(await bodies()).toEqual([]);
+        });
+
+        it('1 月停過、還有一堂沒排回，3 月收全額：不通知', async () => {
+          const { kid, origin } = await start();
+          await session('2026-01-14');
+          await end('2026-01-10');
+          const back = await Promise.all(['2026-03-01', '2026-03-04', '2026-03-11'].map(idOf));
+          await reopen('2026-01-20', [kid], back, '2026-06-30');
+          expect(await bill('2026-03-05')).toBe(1);
+          await cover('2026-03-06', '2026-03-13', origin, kid.student);
+          expect(await paid(kid.student)).toEqual(['3000/4']);
+          expect(await bodies()).toEqual([]);
+        });
+
+        it('1/30 結束、2/10 恢復、2/12 開帳收 2,036：2/4 單獨停課的沒收到，不問退費，排補課要通知', async () => {
+          const { kid } = await start();
+          await q('delete from sessions where class_id = $1', [fx.klass]);
+          await q("update classes set end_date = '2026-01-30' where id = $1", [fx.klass]);
+          const stopped = await session('2026-02-04');
+          await session('2026-02-18');
+          on('2026-01-20');
+          expect(await send('POST', `/api/sessions/${stopped}/cancel`, {})).toMatchObject({
+            status: 200,
+          });
+          await reopen('2026-02-10', [kid], [], '2026-06-30');
+          expect(await bill('2026-02-12', '2026-02')).toBe(1);
+          expect((await paid(kid.student))[0]).toMatch(/^2036\//);
+          expect(await asked()).toEqual([]);
+          await cover('2026-02-13', '2026-02-20', stopped, kid.student);
+          expect(await bodies()).toHaveLength(1);
+        });
+
+        it('收班沒取消到課、收了全額，3/10 恢復、沒補課：不說沒算進去，改問 3/25 要不要退', async () => {
+          const { kid } = await start();
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(1);
+          expect(await asked()).toEqual([]);
+          await reopen('2026-03-10', [kid], [], '2026-04-30');
+          expect(await paid(kid.student)).toEqual(['3000/3']);
+          expect(await bodies()).toEqual([]);
+          expect(await asked()).toEqual(['2026-03-25']);
+        });
       }
 
       it('開帳以前就補好：帳單收了 4 堂，不通知', async () => {
