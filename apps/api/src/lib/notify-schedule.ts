@@ -763,7 +763,12 @@ export async function notifyClassEndOnly(
     /** 一批好幾班時一班一則（#3454），不能只用 batchId 去重 */
     readonly classId: string;
     readonly title: string;
-    readonly ended?: { readonly studentIds: readonly string[]; readonly sentence: string };
+    readonly ended?: {
+      readonly studentIds: readonly string[];
+      readonly sentence: string;
+      /** 前面帶孩子名字：同一班兩個孩子、只有一個勾回來時要分得出是誰（#3469） */
+      readonly named?: boolean;
+    };
     readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
   },
 ): Promise<number> {
@@ -797,7 +802,12 @@ export async function notifyClassEndOnly(
     dedupe_key: `schedule_change:parent:meals:${input.batchId}:${input.classId}`,
     payload: {
       title: input.title,
-      body: [input.ended?.sentence, mealSentence(kids, input.cancelledMeals)]
+      body: [
+        input.ended?.named
+          ? `${[...kids.values()].sort().join('、')} ${input.ended.sentence}`
+          : input.ended?.sentence,
+        mealSentence(kids, input.cancelledMeals),
+      ]
         .filter(Boolean)
         .join('。'),
       url: input.ended ? '/parent/schedule' : '/parent/meals',

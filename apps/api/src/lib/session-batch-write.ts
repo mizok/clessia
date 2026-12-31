@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import { clearKeepsInTx } from './cancelled-unmade';
 import { withTx } from './pg-tx';
@@ -44,68 +44,77 @@ export interface SessionUpdate {
   readonly set: Partial<Record<SessionColumn, string | null>>;
 }
 
-export async function writeSessionBatch(
+export interface SessionBatch {
+  /** 依序執行（改到別天要照順序搬，才不會中途撞到同班同時段的唯一鍵） */
+  readonly updates: readonly SessionUpdate[];
+  /** `schedule_changes` 的列（欄名同表）；不給就不寫 */
+  readonly changes?: readonly Record<string, unknown>[];
+  /** 有改日期／時間的堂帶改之前的時段，請假蓋到誰照新時段重算（#3238）；別的批次不給 */
+  readonly moved?: { readonly recordedBy: string; readonly before: readonly SessionSlot[] };
+  /** 這批是復課：這幾堂收班留下的 0 元紀錄、停課選的「不退」一起清（#3469）；別的批次不給 */
+  readonly uncancelledBy?: { readonly userId: string; readonly userName: string | null };
+}
+
+export function writeSessionBatch(
   pool: Pool,
   orgId: string,
-  p: {
-    /** 依序執行（改到別天要照順序搬，才不會中途撞到同班同時段的唯一鍵） */
-    readonly updates: readonly SessionUpdate[];
-    /** `schedule_changes` 的列（欄名同表）；不給就不寫 */
-    readonly changes?: readonly Record<string, unknown>[];
-    /** 有改日期／時間的堂帶改之前的時段，請假蓋到誰照新時段重算（#3238）；別的批次不給 */
-    readonly moved?: { readonly recordedBy: string; readonly before: readonly SessionSlot[] };
-    /** 這批是復課：這幾堂收班留下的 0 元紀錄、停課選的「不退」一起清（#3469）；別的批次不給 */
-    readonly uncancelledBy?: { readonly userId: string; readonly userName: string | null };
-  },
+  p: SessionBatch,
 ): Promise<AttendanceMark[]> {
-  return withTx(pool, async (db) => {
-    // 財務存決定時也照 id 順序鎖課（`saveDecisionsInTx`）：順序相同才不會互等
-    if (p.uncancelledBy) {
-      await db.query(
-        `select 1 from public.sessions where org_id = $1::uuid and id = any($2::uuid[])
-          order by id for no key update`,
-        [orgId, p.updates.flatMap((u) => u.ids)],
-      );
+  return withTx(pool, (db) => writeSessionBatchInTx(db, orgId, p));
+}
+
+/** 同上，放進呼叫端自己的交易（整班恢復，#3469） */
+export async function writeSessionBatchInTx(
+  db: PoolClient,
+  orgId: string,
+  p: SessionBatch,
+): Promise<AttendanceMark[]> {
+  // 財務存決定時也照 id 順序鎖課（`saveDecisionsInTx`）：順序相同才不會互等
+  if (p.uncancelledBy) {
+    await db.query(
+      `select 1 from public.sessions where org_id = $1::uuid and id = any($2::uuid[])
+        order by id for no key update`,
+      [orgId, p.updates.flatMap((u) => u.ids)],
+    );
+  }
+  for (const u of p.updates) {
+    if (u.ids.length === 0) continue;
+    const cols = Object.keys(u.set) as SessionColumn[];
+    if (cols.length === 0 || cols.some((col) => !(col in CAST))) {
+      throw new Error(`writeSessionBatch：不能改的欄位 ${cols.join(',')}`);
     }
-    for (const u of p.updates) {
-      if (u.ids.length === 0) continue;
-      const cols = Object.keys(u.set) as SessionColumn[];
-      if (cols.length === 0 || cols.some((col) => !(col in CAST))) {
-        throw new Error(`writeSessionBatch：不能改的欄位 ${cols.join(',')}`);
-      }
-      const sets = cols.map((col, i) => `${col} = $${i + 3}${CAST[col]}`).join(', ');
-      await db.query(
-        `update public.sessions set ${sets} where org_id = $1::uuid and id = any($2::uuid[])`,
-        [orgId, [...u.ids], ...cols.map((col) => u.set[col] ?? null)],
-      );
+    const sets = cols.map((col, i) => `${col} = $${i + 3}${CAST[col]}`).join(', ');
+    await db.query(
+      `update public.sessions set ${sets} where org_id = $1::uuid and id = any($2::uuid[])`,
+      [orgId, [...u.ids], ...cols.map((col) => u.set[col] ?? null)],
+    );
+  }
+  if (p.uncancelledBy) {
+    const sessionIds = p.updates.flatMap((u) => u.ids);
+    await clearClassEndKeepsInTx(db, { orgId, sessionIds, ...p.uncancelledBy });
+    await clearKeepsInTx(db, {
+      orgId,
+      sessionIds,
+      audit: { ...p.uncancelledBy, note: '那堂恢復上課' },
+    });
+  }
+  const reverted = p.moved ? await recalcLeaveAttendance(db, { orgId, ...p.moved }) : [];
+  const changes = p.changes ?? [];
+  if (changes.length > 0) {
+    const cols = [...new Set(changes.flatMap((row) => Object.keys(row)))];
+    if (cols.some((col) => !/^[a-z_]+$/.test(col))) {
+      throw new Error(`writeSessionBatch：流水欄名不合法 ${cols.join(',')}`);
     }
-    if (p.uncancelledBy) {
-      const sessionIds = p.updates.flatMap((u) => u.ids);
-      await clearClassEndKeepsInTx(db, { orgId, sessionIds, ...p.uncancelledBy });
-      await clearKeepsInTx(db, {
-        orgId,
-        sessionIds,
-        audit: { ...p.uncancelledBy, note: '那堂恢復上課' },
-      });
+    const list = cols.join(', ');
+    // 每列都帶 org_id（流水是每列寫進去的，不是從 $1 推）
+    if (changes.some((row) => row['org_id'] !== orgId)) {
+      throw new Error('writeSessionBatch：流水的 org_id 跟這次請求不同');
     }
-    const reverted = p.moved ? await recalcLeaveAttendance(db, { orgId, ...p.moved }) : [];
-    const changes = p.changes ?? [];
-    if (changes.length > 0) {
-      const cols = [...new Set(changes.flatMap((row) => Object.keys(row)))];
-      if (cols.some((col) => !/^[a-z_]+$/.test(col))) {
-        throw new Error(`writeSessionBatch：流水欄名不合法 ${cols.join(',')}`);
-      }
-      const list = cols.join(', ');
-      // 每列都帶 org_id（流水是每列寫進去的，不是從 $1 推）
-      if (changes.some((row) => row['org_id'] !== orgId)) {
-        throw new Error('writeSessionBatch：流水的 org_id 跟這次請求不同');
-      }
-      await db.query(
-        `insert into public.schedule_changes (${list})
-         select ${list} from json_populate_recordset(null::public.schedule_changes, $1::json)`,
-        [JSON.stringify(changes)],
-      );
-    }
-    return reverted;
-  });
+    await db.query(
+      `insert into public.schedule_changes (${list})
+       select ${list} from json_populate_recordset(null::public.schedule_changes, $1::json)`,
+      [JSON.stringify(changes)],
+    );
+  }
+  return reverted;
 }

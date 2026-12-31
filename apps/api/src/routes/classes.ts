@@ -55,6 +55,12 @@ import {
   type ClassEndError,
   type ClassEndPreview,
 } from '../lib/class-end';
+import {
+  previewClassReopen,
+  reopenClass,
+  type ClassReopenError,
+  type ClassReopenPreview,
+} from '../lib/class-reopen';
 import { withTx } from '../lib/pg-tx';
 import { generationExisting } from '../lib/generation-existing';
 import { batchActivateClasses } from '../lib/class-batch-active';
@@ -63,6 +69,7 @@ import {
   CLASS_END_MAX,
   ClassEndPreviewSchema,
   announceClassEnd,
+  announceClassReopen,
   batchClassEndPublic,
   classEndCrashed,
   md,
@@ -3935,6 +3942,231 @@ app.openapi(
     });
 
     return c.json({ data: classEndPublic(preview, c.get('permissions') ?? []) }, 200);
+  },
+);
+
+// ── 班結束後恢復、還在上的班延長（#3469）：預覽與執行共用 lib/class-reopen.ts ──
+const ClassReopenPreviewSchema = z
+  .object({
+    className: z.string(),
+    /** 現在的結束日 */
+    fromDate: z.string().nullable(),
+    /** 新的結束日；null＝不設 */
+    endDate: z.string().nullable(),
+    maxStudents: z.number(),
+    students: z.array(
+      z.object({
+        enrollmentId: z.string(),
+        name: z.string(),
+        status: z.string(),
+        /** false＝不能勾，原因在 `note` */
+        selectable: z.boolean(),
+        /** 先勾好 */
+        selected: z.boolean(),
+        note: z.string().nullable(),
+        /** 勾了會上到哪天 */
+        until: z.string().nullable(),
+        /** 收班後少收過（錢沒退）：有 manage_finance 的看到金額，其他人只有 true */
+        waived: z.union([z.number(), z.boolean()]).nullable(),
+        /** 堂數制還剩幾堂 */
+        packLeft: z.number().nullable(),
+      }),
+    ),
+    /** 收班取消、還沒開始的課 */
+    sessions: z.array(
+      z.object({
+        sessionId: z.string(),
+        date: z.string(),
+        startTime: z.string(),
+        endTime: z.string(),
+        /** 收班時還沒排、系統補建的 */
+        unscheduled: z.boolean(),
+        /** 不能排回的原因 */
+        blocked: z.string().nullable(),
+        /** 老師已封存：排回來但沒有老師 */
+        teacherGone: z.boolean(),
+      }),
+    ),
+    /** 收班時跟著取消的家長申請，要重新送 */
+    cancelledRequests: z.number(),
+    /** 收班時取消、還沒到的餐，要重新訂 */
+    cancelledMeals: z.array(z.object({ name: z.string(), dates: z.array(z.string()) })),
+  })
+  .openapi('ClassReopenPreview');
+
+const classReopenPublic = (p: ClassReopenPreview, permissions: readonly string[]) => ({
+  ...p,
+  students: p.students.map(({ studentId: _, waived, ...s }) => ({
+    ...s,
+    waived: waived !== null && !hasPermission(permissions, 'manage_finance') ? true : waived,
+  })),
+  sessions: [...p.sessions],
+  cancelledMeals: [...p.cancelledMeals],
+});
+
+const classReopenFailed = (c: Context<AppEnv>, error: ClassReopenError) => {
+  switch (error) {
+    case 'not-found':
+      return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    case 'course-inactive':
+      return c.json(COURSE_INACTIVE_FOR_REOPEN, 409);
+    case 'end-date-required':
+      return c.json({ error: '課程已停用，班要有結束日', code: 'END_DATE_REQUIRED' }, 400);
+    case 'not-later':
+      return c.json(
+        { error: '新的結束日要晚於現在的結束日，也不能早於今天', code: 'END_DATE_NOT_LATER' },
+        400,
+      );
+    case 'stale':
+      return c.json(
+        { error: '名單或課表剛剛有變動，請重新整理後再確認一次', code: 'CLASS_CHANGED' },
+        409,
+      );
+  }
+};
+
+const classReopenResponses = {
+  200: {
+    description: '成功；執行回傳做之前的預覽',
+    content: { 'application/json': { schema: z.object({ data: ClassReopenPreviewSchema }) } },
+  },
+  400: {
+    description: '結束日不對',
+    content: { 'application/json': { schema: ErrorSchema } },
+  },
+  404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
+  409: {
+    description: '課程已停用；名單或課跟畫面看到的不同；有人正在處理同幾堂課',
+    content: { 'application/json': { schema: ErrorSchema } },
+  },
+  500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+};
+
+const classReopenInput = (orgId: string, classId: string, endDate: string | null, at: Date) => ({
+  orgId,
+  classId,
+  endDate,
+  today: getCurrentTaipeiDateString(),
+  now: taipeiTimeOf(at),
+});
+
+// GET /api/classes/:id/reopen-preview
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/reopen-preview',
+    tags: ['Classes'],
+    summary: '恢復／延長班級前的預覽：誰能勾回來、哪幾堂能排回（#3469）',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      // 不給＝不設結束日
+      query: z.object({ endDate: z.string().date().optional() }),
+    },
+    responses: classReopenResponses,
+  }),
+  async (c) => {
+    const pool = getAuth(c).pool;
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+    const found = await previewClassReopen(
+      pool,
+      classReopenInput(
+        c.get('orgId'),
+        c.req.valid('param').id,
+        c.req.valid('query').endDate ?? null,
+        new Date(),
+      ),
+    );
+    if (typeof found === 'string') return classReopenFailed(c, found);
+    return c.json({ data: classReopenPublic(found, c.get('permissions') ?? []) }, 200);
+  },
+);
+
+// POST /api/classes/:id/reopen
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/reopen',
+    tags: ['Classes'],
+    summary: '恢復／延長班級：一個交易改結束日、把勾選的學生接回來、排回選的課（#3469）',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              /** null＝不設結束日 */
+              endDate: z.string().date().nullable(),
+              /** 有不能勾的人整筆擋下 */
+              enrollmentIds: z.array(DbUuidSchema).max(1000),
+              /** 要排回的課 */
+              sessionIds: z.array(DbUuidSchema).max(1000),
+              /** 只延日期、沒有排回課時要不要通知家長；有排回課一定通知 */
+              notifyParents: z.boolean(),
+            }),
+          },
+        },
+      },
+    },
+    responses: classReopenResponses,
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const pool = getAuth(c).pool;
+    if (!pool) return classEndCrashed(c, 'DB_POOL_UNAVAILABLE');
+
+    const at = new Date();
+    const userName = await loadDisplayName(supabase, orgId, userId);
+    let done: Awaited<ReturnType<typeof reopenClass>>;
+    try {
+      done = await reopenClass(pool, {
+        ...classReopenInput(orgId, id, body.endDate, at),
+        enrollmentIds: body.enrollmentIds,
+        sessionIds: body.sessionIds,
+        userId,
+        userName,
+        at,
+      });
+    } catch (err) {
+      if (isDeadlock(err)) return c.json(SESSIONS_BUSY, 409);
+      return classEndCrashed(c, err);
+    }
+    if (typeof done === 'string') return classReopenFailed(c, done);
+
+    // 班已經恢復：下面每一步自己接住，不拖累後面
+    const backIds = done.sessions.map((s) => s.sessionId);
+    if (backIds.length > 0) {
+      await completeTakenSessions(supabase, orgId, backIds);
+      await fillUncancelledAttendance(
+        supabase,
+        orgId,
+        done.sessions.map((s) => ({ id: s.sessionId, class_id: id, session_date: s.date })),
+      );
+    }
+    await announceClassReopen(c, id, done, body.notifyParents);
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'class',
+        resourceId: id,
+        resourceName: done.preview.className,
+        action: 'reopen_class',
+        details: {
+          fromDate: done.preview.fromDate,
+          endDate: body.endDate,
+          enrollments: done.students.length,
+          sessions: backIds.length,
+          batchId: done.batchId,
+        },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json({ data: classReopenPublic(done.preview, c.get('permissions') ?? []) }, 200);
   },
 );
 
