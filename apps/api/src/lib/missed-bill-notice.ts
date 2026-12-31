@@ -91,7 +91,7 @@ export async function findMissedBills(
 
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 const people = (names: readonly string[]) =>
-  names.length <= 2 ? names.join('、') : `${names.slice(0, 2).join('、')}等 ${names.length} 位`;
+  names.length <= 3 ? names.join('、') : `${names.slice(0, 2).join('、')}等 ${names.length} 位`;
 
 /** 恢復當下：帳單在停著的時候開的 */
 export const reopenedText =
@@ -105,7 +105,7 @@ export const reopenedText =
 export const backText =
   (how: '排回來了' | '排了補課') =>
   (b: MissedBill): { title: string; body: string } => ({
-    title: `${b.className}${how === '排回來了' ? '排回來的課' : '的補課'}，${b.periodLabel}學費沒算到`,
+    title: `${b.className}有 ${b.dates.length} 堂沒算進 ${b.periodLabel}學費`,
     body: `${b.className} ${b.dates.map(monthDay).join('、')} 的課${how}。${people(b.names)}的 ${b.periodLabel}學費開帳時沒算到這 ${b.dates.length} 堂，系統不會加錢。要不要補收，請到帳單看。`,
   });
 

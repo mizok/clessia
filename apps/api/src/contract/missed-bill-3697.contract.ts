@@ -384,15 +384,20 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       '%s：一則，寫算到哪天、哪幾位；順手排回兩堂也還是這一則',
       async (basis) => {
         await klass(basis);
-        const kids = [await enroll('王小明'), await enroll('李小華'), await enroll('陳小美')];
+        const kids = [
+          await enroll('王小明'),
+          await enroll('李小華'),
+          await enroll('陳小美'),
+          await enroll('陳小強'),
+        ];
         await end('2026-03-02');
-        expect(await bill('2026-03-05')).toBe(3);
+        expect(await bill('2026-03-05')).toBe(4);
         await reopen('2026-03-10', kids, [await idOf('2026-03-11'), await idOf('2026-03-18')]);
         expect(await notes()).toEqual([
           {
             to: '財務',
             title: '國三英文恢復上課：3 月學費只算到 3/2',
-            body: '3 月帳單是停課期間開的，3/10 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：王小明、李小華等 3 位',
+            body: '3 月帳單是停課期間開的，3/10 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：王小明、李小華等 4 位',
             url: '/admin/payments',
           },
         ]);
@@ -459,7 +464,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       expect(await notes()).toEqual([
         {
           to: '財務',
-          title: '國三英文排回來的課，3 月學費沒算到',
+          title: '國三英文有 2 堂沒算進 3 月學費',
           body: '國三英文 3/18、3/25 的課排回來了。王小明、李小華的 3 月學費開帳時沒算到這 2 堂，系統不會加錢。要不要補收，請到帳單看。',
           url: '/admin/payments',
         },
@@ -485,8 +490,8 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       expect(await bill('2026-03-12', '2026-04')).toBe(1);
       await back('2026-03-18', '2026-04-01');
       expect((await notes()).map((n) => n.title)).toEqual([
-        '國三英文排回來的課，3 月學費沒算到',
-        '國三英文排回來的課，4 月學費沒算到',
+        '國三英文有 1 堂沒算進 3 月學費',
+        '國三英文有 1 堂沒算進 4 月學費',
       ]);
     });
 
@@ -551,6 +556,78 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       await back('2026-03-18', '2026-03-27');
       expect(await notes()).toEqual([]);
     });
+  });
+
+  // ── 4. 停著那段的課，恢復後才補上 ────────────────────────
+  describe('停著那段的課（3/4）恢復後才排補課或排回：那張帳單沒算到它，通知一次', () => {
+    const makeup = async (day: string, students: string[]) =>
+      expect(
+        await send('POST', '/api/sessions', {
+          classId: fx.klass,
+          sessionDate: '2026-03-13',
+          startTime: '18:00',
+          endTime: '20:00',
+          makeupForSessionId: await idOf(day),
+          attendeeIds: students,
+        }),
+      ).toMatchObject({ status: 201 });
+    const reopenedAndBilled = async (basis: Basis, billedOn: string) => {
+      await klass(basis);
+      const kids = [await enroll('王小明'), await enroll('李小華')] as const;
+      if (billedOn < '2026-03-02') expect(await bill(billedOn)).toBe(2);
+      await end('2026-03-02');
+      if (billedOn === '2026-03-05') expect(await bill(billedOn)).toBe(2);
+      await reopen('2026-03-10', [...kids]);
+      if (billedOn >= '2026-03-10') expect(await bill(billedOn)).toBe(2);
+      // 恢復當下那則在上面驗過，這裡只看之後的
+      await q('delete from notifications where org_id = $1', [ctx.orgId]);
+      on('2026-03-12');
+      return kids;
+    };
+    const cases = [
+      ['days', '2026-03-05'],
+      ['sessions', '2026-03-05'],
+      ['days', '2026-03-12'],
+      ['sessions', '2026-03-12'],
+    ] as const;
+
+    it.each(cases)('%s、%s 開帳：替 3/4 排補課，只算名單上的人', async (basis, billedOn) => {
+      const [a] = await reopenedAndBilled(basis, billedOn);
+      await makeup('2026-03-04', [a.student]);
+      expect(await notes()).toMatchObject([
+        {
+          to: '財務',
+          title: '國三英文有 1 堂沒算進 3 月學費',
+          body: '國三英文 3/4 的課排了補課。王小明的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。',
+        },
+      ]);
+    });
+
+    it.each(cases)('%s、%s 開帳：把 3/4 排回，通知一次', async (basis, billedOn) => {
+      await reopenedAndBilled(basis, billedOn);
+      await back('2026-03-04');
+      expect((await notes()).map((n) => n.body.split('，')[0])).toEqual([
+        '國三英文 3/4 的課排回來了。王小明、李小華的 3 月學費開帳時沒算到這 1 堂',
+      ]);
+    });
+
+    it.each(['days', 'sessions'] as const)(
+      '%s、3/5 開帳：恢復日以後的 3/11 補課，恢復當下通知過了，不再發',
+      async (basis) => {
+        const [a] = await reopenedAndBilled(basis, '2026-03-05');
+        await makeup('2026-03-11', [a.student]);
+        expect(await notes()).toEqual([]);
+      },
+    );
+
+    it.each(['days', 'sessions'] as const)(
+      '%s、收班前 3/1 就開帳：3/4 已經收了，排補課不通知',
+      async (basis) => {
+        const [a] = await reopenedAndBilled(basis, '2026-03-01');
+        await makeup('2026-03-04', [a.student]);
+        expect(await notes()).toEqual([]);
+      },
+    );
   });
 
   it('通知發不出去：恢復與排回照樣成功', async () => {
