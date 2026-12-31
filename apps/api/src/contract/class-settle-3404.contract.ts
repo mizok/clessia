@@ -1720,9 +1720,11 @@ run('班結束後要處理的名單（#3404）', () => {
     const seen = async (scope: string[] | null) => {
       ctx.campusScope = scope;
       const settled = await app.request(`/api/class-settlements/settled?classId=${klass}`, {}, env);
+      // 先讀完再發下一個：GET 回應被 jsonEtag clone 過，還沒讀就遇到 GC，Node 會把內容收掉（#3701）
+      const { data } = (await settled.json()) as { data: unknown[] };
       const one = await app.request(url, {}, env);
       ctx.campusScope = null;
-      return [((await settled.json()) as { data: unknown[] }).data.length, one.status];
+      return [data.length, one.status];
     };
     expect(await seen([fx.campus])).toEqual([1, 200]);
     expect(await seen([fx.other])).toEqual([0, 404]);
