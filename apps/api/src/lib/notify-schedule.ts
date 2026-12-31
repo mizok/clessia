@@ -753,7 +753,7 @@ const mealLine = (
  * 班級提前結束、沒有課被取消（#3459）：家長收一則「國三衝刺班 1/30 結束」。只取消了餐的寫餐那句、只發給有餐的；
  * 課還沒排完就收班的（`ended`，#3404）全班都發，寫上到哪天為止。
  * 有課被取消時餐併進停課那則（`cancelledMeals`），不走這支。
- * ponytail: 只發家長（學生本人的帳號不收餐費的事）；不擋業務、失敗只記 log
+ * ponytail: 收班、餐只發家長（學生本人的帳號不收餐費的事），班恢復也發學生本人；不擋業務、失敗只記 log
  */
 export async function notifyClassEndOnly(
   supabase: SupabaseClient,
@@ -764,7 +764,15 @@ export async function notifyClassEndOnly(
     /** 一批好幾班時一班一則（#3454），不能只用 batchId 去重 */
     readonly classId: string;
     readonly title: string;
-    readonly ended?: { readonly studentIds: readonly string[]; readonly sentence: string };
+    readonly ended?: {
+      readonly studentIds: readonly string[];
+      readonly sentence: string;
+      /**
+       * 班恢復（#3469）：前面帶孩子名字（同班兩個孩子、只有一個勾回來時要分得出是誰），也發給學生本人 ——
+       * 收班的停課通知他收得到，不發他不知道班又要上
+       */
+      readonly reopened?: boolean;
+    };
     readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
   },
 ): Promise<number> {
@@ -772,18 +780,34 @@ export async function notifyClassEndOnly(
   if (ids.length === 0) return 0;
   const { data, error } = await supabase
     .from('students')
-    .select('id, name, parent_student_relations(parents(user_id, org_id, status))')
+    .select(
+      'id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status))',
+    )
     .eq('org_id', input.orgId)
     .in('id', ids);
   if (error) throw new Error(error.message);
   const children = new Map<string, Map<string, string>>();
+  const studentUsers: string[] = [];
   for (const st of (data ?? []) as unknown as Array<{
     id: string;
     name: string;
+    user_id: string | null;
+    is_active: boolean;
+    account_active: boolean;
     parent_student_relations: {
       parents: { user_id: string | null; org_id: string; status: string } | null;
     }[];
   }>) {
+    // 條件同 `notifyParents`
+    if (
+      input.ended?.reopened &&
+      st.user_id &&
+      st.is_active &&
+      st.account_active &&
+      st.user_id !== input.actorUserId
+    ) {
+      studentUsers.push(st.user_id);
+    }
     for (const { parents: p } of st.parent_student_relations ?? []) {
       if (!p?.user_id || p.org_id !== input.orgId || p.status !== 'active') continue;
       if (p.user_id === input.actorUserId) continue;
@@ -798,7 +822,12 @@ export async function notifyClassEndOnly(
     dedupe_key: `schedule_change:parent:meals:${input.batchId}:${input.classId}`,
     payload: {
       title: input.title,
-      body: [input.ended?.sentence, mealSentence(kids, input.cancelledMeals)]
+      body: [
+        input.ended?.reopened
+          ? `${[...kids.values()].sort().join('、')} ${input.ended.sentence}`
+          : input.ended?.sentence,
+        mealSentence(kids, input.cancelledMeals),
+      ]
         .filter(Boolean)
         .join('。'),
       url: input.ended ? '/parent/schedule' : '/parent/meals',
@@ -806,6 +835,19 @@ export async function notifyClassEndOnly(
     push_status: 'pending',
     push_error: null,
   }));
+  // 內文不寫名字：他就是本人
+  for (const userId of studentUsers) {
+    rows.push({
+      org_id: input.orgId,
+      user_id: userId,
+      role: 'student',
+      kind: 'schedule_change',
+      dedupe_key: `schedule_change:student:reopen:${input.batchId}:${input.classId}`,
+      payload: { title: input.title, body: input.ended!.sentence, url: '/parent/schedule' },
+      push_status: 'pending',
+      push_error: null,
+    });
+  }
   if (rows.length === 0) return 0;
   const { data: inserted, error: writeError } = await supabase
     .from('notifications')
