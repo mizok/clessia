@@ -1144,6 +1144,21 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
             expect(await bodies()).toEqual([expect.stringMatching(/^乙的/)]);
           });
 
+          it('開帳時補課只排了甲，取消後改排乙：乙沒收過，要發', async () => {
+            const { kid, origin } = await start();
+            const later = await enroll('乙');
+            await logged('2026-03-01');
+            await end('2026-03-04', '2026-03-16');
+            await cover('2026-03-04', '2026-03-13', origin, kid.student);
+            await logged('2026-03-04');
+            expect(await bill('2026-03-05')).toBe(2);
+            expect(await paid(kid.student)).toEqual(['3000/4']);
+            expect(await paid(later.student)).toEqual(['2250/3']);
+            await drop('2026-03-06', origin);
+            await cover('2026-03-07', '2026-03-14', origin, later.student);
+            expect(await bodies()).toEqual([expect.stringMatching(/^乙的.*改到 3\/14 補上/)]);
+          });
+
           it.each([false, true])('取消後沒再排：列進停課沒補課（班恢復＝%s）', async (back) => {
             const { kid, origin } = await paidUp();
             expect(await asked()).toEqual([]);
@@ -1319,6 +1334,35 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
           expect(await asked()).toEqual([]);
           await cover('2026-02-13', '2026-02-20', stopped, kid.student);
           expect(await bodies()).toHaveLength(1);
+        });
+
+        it('收班停掉的課都排回了才開帳：收全額，停著那段單獨停課的 3/4 要問', async () => {
+          const { kid } = await start();
+          expect(
+            await send('POST', `/api/sessions/${await idOf('2026-03-04')}/cancel`, {}),
+          ).toMatchObject({ status: 200 });
+          await logged('2026-03-01');
+          await end('2026-03-02');
+          await logged('2026-03-02');
+          await reopen('2026-03-10', [kid], [await idOf('2026-03-11')], '2026-06-30');
+          await logged('2026-03-10');
+          expect(await bill('2026-03-12')).toBe(1);
+          expect((await paid(kid.student))[0]).toMatch(/^3000\//);
+          expect(await asked()).toEqual(['2026-03-04', '2026-03-25']);
+        });
+
+        it('先設 3/20 結束、沒取消到課，再提早到 3/16：學費本來就只算到 3/20，3/25 改到 3/13 補不通知', async () => {
+          const { kid, origin } = await start();
+          await session('2026-03-18');
+          await logged('2026-03-01');
+          await end('2026-03-03', '2026-03-20');
+          await end('2026-03-04', '2026-03-16');
+          await logged('2026-03-04');
+          expect(await bill('2026-03-05')).toBe(1);
+          // 3/1～3/20 共 20 天，讀到 3/16：3,000 × 16 ÷ 20
+          expect((await paid(kid.student))[0]).toMatch(/^2400\//);
+          await cover('2026-03-06', '2026-03-13', origin, kid.student);
+          expect(await bodies()).toEqual([]);
         });
 
         it('收班沒取消到課、收了全額，3/10 恢復、沒補課：不說沒算進去，改問 3/25 要不要退', async () => {
