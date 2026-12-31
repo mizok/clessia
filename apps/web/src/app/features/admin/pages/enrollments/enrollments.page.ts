@@ -96,6 +96,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import { openWithdrawal } from './withdraw-dialog/open-withdrawal';
+import { injectPersonSearch } from '@shared/utils/person-search.util';
 @Component({
   selector: 'app-enrollments',
   imports: [
@@ -222,7 +223,9 @@ export class EnrollmentsPage {
    * （#1100 #30，A6 enrollments「輸入姓名」）。打字等 300ms 才查，免得每個注音都打一次 API
    */
   protected readonly studentValue = signal<Student | string | null>(null);
-  protected readonly studentSuggestions = signal<Student[]>([]);
+  protected readonly studentSearch = injectPersonSearch('學生', (search) =>
+    this.studentsService.list({ search, pageSize: 10 }),
+  );
   private readonly studentId = signal<string | null>(null);
   private readonly studentName = signal<string | null>(null);
   private readonly studentName$ = new Subject<string | null>();
@@ -468,16 +471,6 @@ export class EnrollmentsPage {
   protected onStatusChange(value: EnrollmentStatus | null): void {
     this.status.set(value);
     this.resetToFirstPage();
-  }
-
-  protected onStudentQuery(query: string): void {
-    this.studentsService
-      .list({ search: query, pageSize: 10 })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data),
-        error: () => this.studentSuggestions.set([]),
-      });
   }
 
   /** 選到人（物件）帶 studentId；打字中（字串）用部分姓名篩；清空就不篩 */
