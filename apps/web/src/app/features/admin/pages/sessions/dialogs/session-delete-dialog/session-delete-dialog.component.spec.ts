@@ -79,7 +79,10 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   it('能刪、沒有要更正的：先問是不是本來就不該有、寫會通知；按「刪除這堂」送空的決定', () => {
     const t = setup();
     expect(t.text('[data-testid="del-lead"]')).toBe('國二數學 3/11 19:00–21:00');
-    expect(t.text('[data-testid="del-ask"]')).toBe('這堂本來就不該有嗎？該上卻沒上的，請用停課。');
+    // 四句字（擁有者 12-31 定案）
+    expect(t.text('[data-testid="del-ask"]')).toBe(
+      '這堂課如果是排錯了，可以在這裡刪除。 如果是原本要上，後來沒辦法照常上課，請改用「停課」。',
+    );
     expect(t.items('[data-testid="del-notes"]')).toEqual([
       '這堂會從課表拿掉，像沒排過一樣。',
       '會通知那天在班上的家長和學生：課表更正。',
@@ -110,7 +113,9 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
 
   it('有人要少收：列「1,333 → 1,125，少收 208」、只能〔改〕多；改過的送出前再確認一次', () => {
     const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } });
-    expect(t.text('[data-testid="del-fix-row"]')).toBe('學費 1,333 → 1,125，這個月少收 208 元');
+    expect(t.text('[data-testid="del-fix-row"]')).toBe(
+      '陳小華 3 月的學費，已經把這堂課算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+    );
     // 名字連到學生檔案、開新分頁（擁有者 12-31）
     const name = t.el.querySelector<HTMLAnchorElement>('[data-testid="del-student"]')!;
     expect(name.getAttribute('href')).toBe('/admin/students/st1');
@@ -146,7 +151,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     t.fixture.detectChanges();
     expect(t.deleteSession).not.toHaveBeenCalled();
     expect(t.text('[data-testid="del-fix-row"]')).toContain(
-      '學費 1,333 → 1,033，這個月少收 300 元',
+      '我們會幫您少收 300 元，從 1,333 元變成 1,033 元。',
     );
     expect(t.text('[data-testid="del-confirm"]')).toBe(
       '陳小華：系統算 208 元，改成 300 元。 送出後不能收回，確定嗎？',
@@ -177,8 +182,8 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
         rows: [],
         meals: [],
         manual: [
-          { studentId: 'st1', name: '陳小華' },
-          { studentId: 'st4', name: '林小美' },
+          { studentId: 'st1', name: '陳小華', invoiceId: 'i1' },
+          { studentId: 'st4', name: '林小美', invoiceId: 'i4' },
         ],
       },
     });
@@ -190,17 +195,27 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
       ]),
     ).toEqual([
       ['/admin/students/st1', '_blank'],
+      ['/admin/payments?invoice=i1', '_blank'],
       ['/admin/students/st4', '_blank'],
+      ['/admin/payments?invoice=i4', '_blank'],
     ]);
-    expect(t.text('[data-testid="del-manual"]')).toBe(
-      '陳小華、林小美的帳單是手動開的，系統算不出來，請自己看。',
-    );
+    // 一位一格、四句字第 4 句（擁有者 12-31）；名字跟後面的字之間沒有空白
+    expect(
+      [...t.el.querySelectorAll('[data-testid="del-manual"] > li')].map((li) =>
+        li.textContent!.replace(/\s+/g, ' ').trim(),
+      ),
+    ).toEqual([
+      '陳小華的學費是人工填的，系統看不出有沒有算到這堂課。 麻煩您打開他的帳單看一下，需要少收的話，再幫他改就好。 看帳單',
+      '林小美的學費是人工填的，系統看不出有沒有算到這堂課。 麻煩您打開他的帳單看一下，需要少收的話，再幫他改就好。 看帳單',
+    ]);
     expect(t.submit()!.disabled).toBe(false);
   });
 
   it('期繳寫「這期」', () => {
     const t = setup({ fix: { rows: [{ ...ROW, term: true }], meals: [], manual: [] } });
-    expect(t.text('[data-testid="del-fix-row"]')).toContain('這期少收 208 元');
+    expect(t.text('[data-testid="del-fix-row"]')).toBe(
+      '陳小華這一期的學費，已經把這堂課算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+    );
   });
 
   it('餐：沒選完不能送；已開帳的也能取消；選了取消就是「刪除並更正」', () => {
@@ -219,14 +234,19 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     expect(t.radio('st2', 'cancel').disabled).toBe(false);
     expect(t.submit()!.disabled).toBe(true);
     // 按不下去時寫還差什麼（擁有者 12-31）
-    expect(t.text('[data-testid="del-missing"]')).toBe('還有 2 份餐沒選');
+    // 便當說明只寫一次、放在最上面（擁有者 12-31）
+    expect(t.text('[data-testid="del-meal-intro"]')).toBe(
+      '那天有 2 位同學訂了便當。課不上了，便當還要留著嗎？請幫每一位選一下。',
+    );
+    expect(t.el.querySelectorAll('[data-testid="del-meal-intro"]')).toHaveLength(1);
+    expect(t.text('[data-testid="del-missing"]')).toBe('還有 2 位的便當沒有選');
 
     t.radio('st2', 'keep').click();
     t.fixture.detectChanges();
     expect(t.radio('st2', 'keep').getAttribute('aria-pressed')).toBe('true');
     expect(t.radio('st2', 'cancel').getAttribute('aria-pressed')).toBe('false');
     expect(t.submit()!.disabled).toBe(true);
-    expect(t.text('[data-testid="del-missing"]')).toBe('還有 1 份餐沒選');
+    expect(t.text('[data-testid="del-missing"]')).toBe('還有 1 位的便當沒有選');
     t.radio('st3', 'cancel').click();
     t.fixture.detectChanges();
     expect(t.el.querySelector('[data-testid="del-missing"]')).toBeNull();

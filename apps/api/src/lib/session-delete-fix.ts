@@ -93,10 +93,11 @@ const settledAfterLastDaySql = (en: string, date: string, time: string) => `(
                      -- 錢在退班時算過了（同 class-settle.ts candidates，reviewer3 8227495474）
                      and x.status <> 'withdrawal'))`;
 
-/** 系統算不出少收、請自己看的學生 */
+/** 系統算不出少收、請自己看的學生；`invoiceId` 給視窗的〔看帳單〕（擁有者 12-31） */
 export interface ManualStudent {
   readonly studentId: string;
   readonly name: string;
+  readonly invoiceId: string;
 }
 
 interface EnrollmentRow {
@@ -177,7 +178,8 @@ async function planRows(
     const item = items[0]!;
     // 同一期兩筆以上（行政手動再加一筆）或沒記堂數：系統算不出來，列名字請自己看（計畫席 12-30，reviewer2 ②）
     if (items.length > 1 || item.billed_sessions === null || item.billed_total_sessions === null) {
-      manual.push({ studentId: e.student_id, name: e.student_name });
+      // ponytail: 同一期兩筆在不同張帳單時只連最早那張，〔看帳單〕那張裡看得到另一筆再說
+      manual.push({ studentId: e.student_id, name: e.student_name, invoiceId: item.invoice_id });
       continue;
     }
     if (item.amount <= 0 || item.billed_total_sessions <= 0) continue;

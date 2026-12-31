@@ -21,9 +21,13 @@
         }
       </div>
     } @else {
-      <p class="m-0 text-md font-semibold text-zinc-900" data-testid="del-ask">
-        這堂本來就不該有嗎？該上卻沒上的，請用<strong>停課</strong>。
-      </p>
+      <!-- 四句字：擁有者 12-31 定案（#3481），語氣見 kb/wiki/rules/ui-wording.md -->
+      <div class="flex flex-col gap-1" data-testid="del-ask">
+        <p class="m-0 text-md font-semibold text-zinc-900">這堂課如果是排錯了，可以在這裡刪除。</p>
+        <p class="m-0 text-md text-zinc-800">
+          如果是原本要上，後來沒辦法照常上課，請改用「<strong>停課</strong>」。
+        </p>
+      </div>
       <ul
         class="m-0 flex list-disc flex-col gap-1 pl-5 text-md text-zinc-700"
         data-testid="del-notes"
@@ -49,6 +53,12 @@
       @if (students().length > 0) {
         <section class="flex flex-col gap-2" data-testid="del-fix">
           <p class="m-0 text-md font-semibold text-zinc-900">{{ fixTitle() }}</p>
+          @if (meals().length > 0) {
+            <div class="flex flex-col gap-1" data-testid="del-meal-intro">
+              <p class="m-0 text-md text-zinc-800">那天有 {{ meals().length }} 位同學訂了便當。</p>
+              <p class="m-0 text-md text-zinc-800">課不上了，便當還要留著嗎？請幫每一位選一下。</p>
+            </div>
+          }
           <ul class="m-0 flex list-none flex-col gap-2 p-0">
             @for (s of students(); track s.key) {
               <li
@@ -67,11 +77,15 @@
                 ></a>
                 @if (s.row; as r) {
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span class="text-md text-zinc-800 tabular-nums" data-testid="del-fix-row">
-                      學費 {{ money(r.before) }} → {{ money(r.before - amountOf(r)) }}，{{
-                        r.term ? '這期' : '這個月'
-                      }}少收 {{ money(amountOf(r)) }} 元
-                    </span>
+                    <div class="flex flex-col gap-0.5 tabular-nums" data-testid="del-fix-row">
+                      <p class="m-0 text-md text-zinc-800">
+                        {{ r.studentName }}{{ termLabel(r) }}的學費，已經把這堂課算進去了。
+                      </p>
+                      <p class="m-0 text-md text-zinc-800">
+                        課刪掉後，我們會幫您少收 {{ money(amountOf(r)) }} 元，從
+                        {{ money(r.before) }} 元變成 {{ money(r.before - amountOf(r)) }} 元。
+                      </p>
+                    </div>
                     @if (editable(r)) {
                       @if (editing() === r.enrollmentId) {
                         <label class="flex items-center gap-1 text-sm text-zinc-700">
@@ -142,9 +156,30 @@
       }
 
       @if (manual().length > 0) {
-        <!-- 名字之間不能有換行：會變成空白（「陳小華、 林小美」） -->
-        <!-- prettier-ignore -->
-        <p class="m-0 text-md text-zinc-700" data-testid="del-manual">@for (s of manual(); track $index; let last = $last) {<a class="inline-flex min-h-11 items-center align-middle font-semibold text-zinc-900 no-underline wide:min-h-0" data-testid="del-student" [href]="studentUrl(s.studentId)" [attr.aria-label]="s.name + '（開新分頁看學生檔案）'" target="_blank" rel="noopener"><span class="underline underline-offset-3">{{ s.name }}</span><i class="pi pi-external-link ml-1 text-xs text-zinc-500" aria-hidden="true"></i></a>{{ last ? '的帳單是手動開的，系統算不出來，請自己看。' : '、' }}}</p>
+        <ul class="m-0 flex list-none flex-col gap-2 p-0" data-testid="del-manual">
+          @for (s of manual(); track $index) {
+            <li
+              class="flex flex-col gap-1 rounded-md border border-solid border-zinc-200 bg-white p-3"
+            >
+              <!-- 名字跟後面的字之間不能有換行：會變成空白 -->
+              <!-- prettier-ignore -->
+              <p class="m-0 text-md text-zinc-800"><a class="inline-flex min-h-11 items-center align-middle font-semibold text-zinc-900 no-underline wide:min-h-0" data-testid="del-student" [href]="studentUrl(s.studentId)" [attr.aria-label]="s.name + '（開新分頁看學生檔案）'" target="_blank" rel="noopener"><span class="underline underline-offset-3">{{ s.name }}</span><i class="pi pi-external-link ml-1 text-xs text-zinc-500" aria-hidden="true"></i></a>的學費是人工填的，系統看不出有沒有算到這堂課。</p>
+              <p class="m-0 text-md text-zinc-800">
+                麻煩您打開他的帳單看一下，需要少收的話，再幫他改就好。
+              </p>
+              <a
+                class="inline-flex h-11 items-center gap-1 self-start rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+                data-testid="del-manual-invoice"
+                [href]="invoiceUrl(s.invoiceId)"
+                [attr.aria-label]="'看' + s.name + '的帳單（開新分頁）'"
+                target="_blank"
+                rel="noopener"
+                ><span>看帳單</span
+                ><i class="pi pi-external-link text-xs text-zinc-500" aria-hidden="true"></i
+              ></a>
+            </li>
+          }
+        </ul>
       }
     }
     @if (confirming()) {

@@ -194,7 +194,7 @@ export interface SessionDeleteCheck {
   fix: {
     rows: SessionFixRow[];
     meals: SessionFixMeal[];
-    manual: { studentId: string; name: string }[];
+    manual: { studentId: string; name: string; invoiceId: string }[];
   };
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: boolean;
