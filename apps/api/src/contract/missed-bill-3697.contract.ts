@@ -617,7 +617,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
         await reopen('2026-03-10', withB ? [a, b] : [a], [], '2026-04-30');
         expect(await bodies()).toEqual([
           ...(withB ? [about('3/10', '乙')] : []),
-          expect.stringMatching(/3\/25 的課排了補課。甲的/),
+          expect.stringMatching(/^甲的.*3\/25 的課改到 3\/13 補上/),
         ]);
       },
     );
@@ -695,7 +695,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       });
       expect(made).toMatchObject({ status: 201 });
       expect((await notes()).map((n) => n.body)).toEqual([
-        '國三英文 3/11 的課排了補課。王小明的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。',
+        '王小明的 3 月學費少算了一堂課。3/11 的課改到 3/13 補上，但開帳單的時候還沒有算到這一堂。請您看看要不要補收。收之前，請先確認補課還在。',
       ]);
 
       await q('delete from notifications where org_id = $1', [ctx.orgId]);
@@ -705,7 +705,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
         }),
       ).toMatchObject({ status: 200 });
       expect((await notes()).map((n) => n.body)).toEqual([
-        '國三英文 3/11 的課排了補課。李小華的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。',
+        '李小華的 3 月學費少算了一堂課。3/11 的課改到 3/13 補上，但開帳單的時候還沒有算到這一堂。請您看看要不要補收。收之前，請先確認補課還在。',
       ]);
 
       await q('delete from notifications where org_id = $1', [ctx.orgId]);
@@ -723,9 +723,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
           attendeeIds: [a!.student],
         }),
       ).toMatchObject({ status: 200 });
-      expect((await notes()).map((n) => n.body.split('的 3 月')[0])).toEqual([
-        '國三英文 3/18 的課排了補課。王小明',
-      ]);
+      expect((await notes()).map((n) => n.body.split('的 3 月')[0])).toEqual(['王小明']);
     });
 
     it('一般停課恢復、免收、帳單作廢、那堂已經不收：不通知', async () => {
@@ -824,6 +822,103 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       });
 
       if (basis === 'sessions') {
+        const TEXT =
+          '3/25 的課改到 3/13 補上，但開帳單的時候還沒有算到這一堂。請您看看要不要補收。收之前，請先確認補課還在。';
+        /** 3/5 開帳之後，「手動開一張」另外收 */
+        const extraCharge = async (student: string) => {
+          on('2026-03-06');
+          const res = await send('POST', '/api/invoices', {
+            studentId: student,
+            items: [{ type: 'adjustment', amount: 500 }],
+          });
+          expect(res).toMatchObject({ status: 201 });
+        };
+        const coverAll = async (origin: string, students: string[]) => {
+          on('2026-03-06');
+          return send('POST', '/api/sessions', {
+            classId: fx.klass,
+            sessionDate: '2026-03-13',
+            startTime: '08:00',
+            endTime: '10:00',
+            makeupForSessionId: origin,
+            attendeeIds: students,
+          });
+        };
+
+        it.each([false, true])('通知的字，一位；另外收過＝%s', async (paidExtra) => {
+          const { kid, origin } = await start();
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(1);
+          if (paidExtra) await extraCharge(kid.student);
+          expect(await coverAll(origin, [kid.student])).toMatchObject({ status: 201 });
+          expect(await notes()).toMatchObject([
+            {
+              to: '財務',
+              title: '國三英文有 1 堂沒算進 3 月學費',
+              body: `甲的 3 月學費少算了一堂課。${TEXT}${paidExtra ? '開帳單以後，另外收過錢。請先看看是不是就是這堂課。' : ''}`,
+            },
+          ]);
+        });
+
+        it('通知的字，好幾位：每人都少算、只寫另外收過的那位；超過三位寫等幾位', async () => {
+          const { kid, origin } = await start();
+          const more = [await enroll('乙'), await enroll('丙'), await enroll('丁')];
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(4);
+          await extraCharge(more[0]!.student);
+          const made = await coverAll(origin, [kid.student, more[0]!.student]);
+          expect(made).toMatchObject({ status: 201 });
+          expect(await bodies()).toEqual([
+            `乙、甲的 3 月學費，每人都少算了一堂課。${TEXT}開帳單以後，另外收過乙的錢。請先看看是不是就是這堂課。`,
+          ]);
+          await q('delete from notifications where org_id = $1', [ctx.orgId]);
+          await q('delete from sessions where id = $1', [made.body['data'].id]);
+          expect(
+            await coverAll(
+              origin,
+              [kid, ...more].map((x) => x.student),
+            ),
+          ).toMatchObject({ status: 201 });
+          expect(await bodies()).toEqual([
+            expect.stringMatching(
+              /^[甲乙丙丁]、[甲乙丙丁]等 4 位的 3 月學費，每人都少算了一堂課。/,
+            ),
+          ]);
+        });
+
+        it('開帳前排好又取消的補課，開帳後恢復：一堂一則，一次恢復兩堂就兩則', async () => {
+          const { kid, origin } = await start();
+          const second = await session('2026-03-18');
+          on('2026-03-01');
+          expect(await send('POST', `/api/sessions/${second}/cancel`, {})).toMatchObject({
+            status: 200,
+          });
+          await end('2026-03-04', '2026-03-16');
+          await cover('2026-03-04', '2026-03-13', origin, kid.student);
+          await cover('2026-03-04', '2026-03-14', second, kid.student);
+          const made = await q<{ id: string }>(
+            'select id from sessions where class_id = $1 and makeup_for_session_id is not null',
+            [fx.klass],
+          );
+          for (const { id } of made) {
+            expect(await send('POST', `/api/sessions/${id}/cancel`, {})).toMatchObject({
+              status: 200,
+            });
+          }
+          expect(await bill('2026-03-05')).toBe(1);
+          on('2026-03-06');
+          expect(
+            await send('PATCH', '/api/sessions/batch-uncancel', {
+              sessionIds: made.map((m) => m.id),
+              dryRun: false,
+            }),
+          ).toMatchObject({ status: 200, body: { updated: 2 } });
+          expect((await bodies()).map((b) => b.slice(0, 40)).sort()).toEqual([
+            expect.stringContaining('3/18 的課改到 3/14'),
+            expect.stringContaining('3/25 的課改到 3/13'),
+          ]);
+        });
+
         it('沒恢復：把加開的 3/13 指定成補課，1 則；名單加人只通知加進來的', async () => {
           const { kid, origin } = await start();
           const other = await enroll('乙');
@@ -1009,7 +1104,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
         {
           to: '財務',
           title: '國三英文有 1 堂沒算進 3 月學費',
-          body: '國三英文 3/4 的課排了補課。王小明的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。',
+          body: '王小明的 3 月學費少算了一堂課。3/4 的課改到 3/13 補上，但開帳單的時候還沒有算到這一堂。請您看看要不要補收。收之前，請先確認補課還在。',
         },
       ]);
     });
@@ -1194,7 +1289,7 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       return { kids, makeup: made.body['data'].id as string };
     };
     const BODY =
-      '國三英文 3/4 的課排回來了。王小明的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。';
+      '王小明的 3 月學費少算了一堂課。3/4 的課改到 3/13 補上，但開帳單的時候還沒有算到這一堂。請您看看要不要補收。收之前，請先確認補課還在。';
 
     it.each([
       ['days', '2026-03-05'],

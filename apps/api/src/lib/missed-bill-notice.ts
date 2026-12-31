@@ -9,8 +9,8 @@ import { adminsForCampuses, notify } from './notify';
  * 兩種不重疊——帳單在停著的時候開的，恢復日以後的課在恢復當下發一次；其餘沒算到的（停著那段的課、
  * 按堂在恢復後才開的），排回或排補課時才發。
  *
- * 在寫入的那個交易裡查（`findMissedBills`）：恢復、排回的要在寫入以前（排回了就查不到），排補課的要在寫入以後
- * （該不該付看補課那天，#3743）。寫入成功後才發（`noticeMissedBills`）。
+ * 在寫入的那個交易裡查：恢復、排回的要在寫入以前（`findMissedBills`，排回了就查不到），排補課、恢復補課的要在
+ * 寫入以後（`missedByMakeups`，該不該付看補課那天，#3743）。寫入成功後才發。
  */
 export interface MissedBill {
   readonly campusId: string;
@@ -32,8 +32,6 @@ export async function findMissedBills(
     readonly orgId: string;
     readonly classIds?: readonly string[];
     readonly sessionIds?: readonly string[];
-    /** 剛排好補課：寫入以後查 */
-    readonly arranged?: boolean;
     /** 只看這幾筆報名；沒給＝全部 */
     readonly enrollmentIds?: readonly string[];
     /** 排回來的課誰會上（補課記在它補的那一堂）；`students` null＝全班。沒給＝不看 */
@@ -92,7 +90,7 @@ export async function missedBillsOf(
     const { campus_id, class_name } = info.get(`${first.invoiceId}|${first.classId}`)!;
     // 一位一個名字：同名的也要各算一位
     const people = new Map(
-      group.map((m) => [m.enrollmentId, info.get(`${m.invoiceId}|${m.classId}`)!.student]),
+      group.map((m) => [m.studentId, info.get(`${m.invoiceId}|${m.classId}`)!.student]),
     );
     return {
       campusId: campus_id,
@@ -106,6 +104,58 @@ export async function missedBillsOf(
       classEndedOn: first.classEndedOn,
     };
   });
+}
+
+/** 一堂補課、一班一期一筆 */
+export interface MissedMakeup extends MissedBill {
+  readonly makeupId: string;
+  readonly makeupDate: string;
+  /** 開帳之後另外收過一筆的人，可能就是這堂 */
+  readonly recharged: readonly string[];
+}
+
+/** 剛排好、剛恢復的補課裡，開帳時沒算到、這次上得到的（#3743）。班還沒恢復也算。寫入以後才查；不是補課的略過 */
+export async function missedByMakeups(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly makeupIds: readonly string[];
+    /** 只看這幾筆報名；沒給＝名單上全部 */
+    readonly enrollmentIds?: readonly string[];
+  },
+): Promise<MissedMakeup[]> {
+  const { orgId } = input;
+  const { rows } = await db.query(
+    `select id, makeup_for_session_id as origin, session_date::text as date from public.sessions
+      where org_id = $1::uuid and id = any($2::uuid[]) and makeup_for_session_id is not null
+      order by session_date, id`,
+    [orgId, [...input.makeupIds]],
+  );
+  const makeups = rows as Array<{ id: string; origin: string; date: string }>;
+  if (makeups.length === 0) return [];
+  const only = input.enrollmentIds && new Set(input.enrollmentIds);
+  // `actualDate` 空的＝沒排進名單
+  const missed = (
+    await missedSessions(
+      db,
+      { orgId, sessionIds: makeups.map((m) => m.origin), arranged: true },
+      'back',
+    )
+  ).filter((m) => m.actualDate !== null && (!only || only.has(m.enrollmentId)));
+  const out: MissedMakeup[] = [];
+  for (const { id, origin, date } of makeups) {
+    const mine = missed.filter((m) => m.sessionId === origin);
+    const paid = await missedBillsOf(
+      db,
+      orgId,
+      mine.filter((m) => m.maybePaid),
+    );
+    for (const b of await missedBillsOf(db, orgId, mine)) {
+      const same = paid.find((p) => p.periodKey === b.periodKey && p.campusId === b.campusId);
+      out.push({ ...b, makeupId: id, makeupDate: date, recharged: same?.names ?? [] });
+    }
+  }
+  return out;
 }
 
 /**
@@ -152,13 +202,40 @@ export const reopenedText =
     body: `${b.periodLabel}帳單是停課期間開的，${monthDay(reopenedOn)} 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：${people(b.names)}`,
   });
 
-/** 沒算到的課後來排回或排了補課 */
-export const backText =
-  (how: '排回來了' | '排了補課') =>
-  (b: MissedBill): { title: string; body: string } => ({
-    title: `${b.className}有 ${b.dates.length} 堂沒算進 ${b.periodLabel}學費`,
-    body: `${b.className} ${b.dates.map(monthDay).join('、')} 的課${how}。${people(b.names)}的 ${b.periodLabel}學費開帳時沒算到這 ${b.dates.length} 堂，系統不會加錢。要不要補收，請到帳單看。`,
-  });
+/** 沒算到的課後來排回 */
+export const backText = (b: MissedBill): { title: string; body: string } => ({
+  title: `${b.className}有 ${b.dates.length} 堂沒算進 ${b.periodLabel}學費`,
+  body: `${b.className} ${b.dates.map(monthDay).join('、')} 的課排回來了。${people(b.names)}的 ${b.periodLabel}學費開帳時沒算到這 ${b.dates.length} 堂，系統不會加錢。要不要補收，請到帳單看。`,
+});
+
+/** 沒算到的課排了補課、補課恢復了（#3743 定版的字） */
+export const makeupText = (b: MissedMakeup): { title: string; body: string } => {
+  const many = b.names.length > 1;
+  const paid = many ? `另外收過${people(b.recharged)}的錢` : '另外收過錢';
+  return {
+    title: `${b.className}有 1 堂沒算進 ${b.periodLabel}學費`,
+    body: [
+      `${people(b.names)}的 ${b.periodLabel}學費${many ? '，每人都' : ''}少算了一堂課。`,
+      `${b.dates.map(monthDay).join('、')} 的課改到 ${monthDay(b.makeupDate)} 補上，但開帳單的時候還沒有算到這一堂。`,
+      '請您看看要不要補收。收之前，請先確認補課還在。',
+      b.recharged.length > 0 ? `開帳單以後，${paid}。請先看看是不是就是這堂課。` : '',
+    ].join(''),
+  };
+};
+
+/** 一堂補課一則：同一次恢復好幾堂也各發各的。同一次操作不重發，取消後重排會再發 */
+export async function noticeMissedMakeups(
+  supabase: SupabaseClient,
+  orgId: string,
+  makeups: readonly MissedMakeup[],
+  operation: string,
+): Promise<void> {
+  for (const m of makeups) {
+    await noticeMissedBills(supabase, orgId, [m], `${operation}:${m.makeupId}`, () =>
+      makeupText(m),
+    );
+  }
+}
 
 /** 寫入成功之後呼叫。**不丟例外**：課與班已經存好，通知失敗只記 log。`operation`＝這次操作，同一次不重發 */
 export async function noticeMissedBills(

@@ -47,7 +47,12 @@ import {
   type SessionMealPlan,
 } from '../lib/session-meals';
 import { noticeWaivedAttended } from '../lib/waived-attended';
-import { backText, noticeMissedBills, type MissedBill } from '../lib/missed-bill-notice';
+import {
+  backText,
+  noticeMissedBills,
+  noticeMissedMakeups,
+  type MissedMakeup,
+} from '../lib/missed-bill-notice';
 import {
   backfillMovedSessions,
   clearedAttendanceDetails,
@@ -1010,15 +1015,15 @@ async function runSessionBatchWrite(
   failCode = 'WRITE_FAILED',
 ): Promise<WriteOutcome<SessionMealPlan | null>> {
   return poolOutcome(c, label, failCode, async (pool) => {
-    const { reverted, meals, missedBills } = await writeSessionBatch(pool, orgId, write);
-    await noticeWaivedAttended(c.get('supabase'), orgId, reverted);
-    await noticeMissedBills(
-      c.get('supabase'),
+    const { reverted, meals, missedBills, missedMakeups } = await writeSessionBatch(
+      pool,
       orgId,
-      missedBills,
-      crypto.randomUUID(),
-      backText('排回來了'),
+      write,
     );
+    await noticeWaivedAttended(c.get('supabase'), orgId, reverted);
+    const operation = crypto.randomUUID();
+    await noticeMissedBills(c.get('supabase'), orgId, missedBills, operation, backText);
+    await noticeMissedMakeups(c.get('supabase'), orgId, missedMakeups, operation);
     return meals;
   });
 }
@@ -1617,15 +1622,8 @@ class MakeupRejected extends Error {
 /** 排到補課的人裡，開帳時沒算到那堂的：通知財務（#3697） */
 const noticeMakeupBills = (
   c: Context<AppEnv>,
-  { missedBills }: { readonly missedBills: readonly MissedBill[] },
-) =>
-  noticeMissedBills(
-    c.get('supabase'),
-    c.get('orgId'),
-    missedBills,
-    crypto.randomUUID(),
-    backText('排了補課'),
-  );
+  { missedMakeups }: { readonly missedMakeups: readonly MissedMakeup[] },
+) => noticeMissedMakeups(c.get('supabase'), c.get('orgId'), missedMakeups, crypto.randomUUID());
 
 /** 單堂加補課（#3471）：課、連結、名單、流水同一筆交易，不成立就什麼都不寫。分校與老師存不存在由路由先驗 */
 async function createMakeup(

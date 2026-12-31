@@ -222,6 +222,8 @@ export interface MissedSession {
   readonly reopenedMs: number | null;
   readonly sessionDate: string;
   readonly actualDate: string | null;
+  /** 開帳之後另外收過一筆，可能就是這堂 */
+  readonly maybePaid: boolean;
 }
 
 /** 班停過、開帳時沒算進去的，收班取消與單獨停課都看（#3697）。要在排回以前查：排回了就不在停課裡。已經不收的（金額大於 0）不算 */
@@ -245,6 +247,7 @@ export async function missedSessions(
       reopenedMs: r.reopenedMs,
       sessionDate: r.sessionDate,
       actualDate: r.actualDate,
+      maybePaid: r.maybePaid,
     }));
 }
 
