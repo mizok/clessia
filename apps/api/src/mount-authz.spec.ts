@@ -522,6 +522,8 @@ const BASIC_CAN_READ = [
   'GET /api/class-logs',
   'GET /api/billing-periods',
   'GET /api/billing-calendars',
+  // #3705 D：今天的便當名單（只有名字、班、分校、請假，沒有金額）
+  'GET /api/meals-today',
 ];
 
 const BASIC_CANNOT_READ = [
