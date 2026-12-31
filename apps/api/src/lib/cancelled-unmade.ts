@@ -150,6 +150,8 @@ interface Scanned extends Undecided {
   /** 取消這堂（單獨停課的：讓它沒算到）的那次收班收到哪天、什麼時候恢復（毫秒）；沒有＝null */
   readonly classEndedOn: string | null;
   readonly reopenedMs: number | null;
+  /** 真的上課那天（調過、有補課的看那天）；對他還是停課＝null */
+  readonly actualDate: string | null;
 }
 
 interface ScanInput {
@@ -157,6 +159,8 @@ interface ScanInput {
   classIds?: readonly string[] | null;
   campusIds?: readonly string[] | null;
   sessionIds?: readonly string[] | null;
+  /** 照常要上的課也看（#3729 第二次才帶回的人）；不給＝只看停課沒補的 */
+  taught?: boolean;
 }
 
 /**
@@ -189,6 +193,7 @@ export async function undecidedSessions(db: Queryable, input: ScanInput): Promis
         missed: _m,
         classEndedOn: _c,
         reopenedMs: _r,
+        actualDate: _a,
         ...r
       }) => r,
     );
@@ -206,6 +211,8 @@ export interface MissedSession {
   readonly periodLabel: string;
   readonly classEndedOn: string;
   readonly reopenedMs: number;
+  readonly sessionDate: string;
+  readonly actualDate: string | null;
 }
 
 /** 班停過、開帳時沒算進去的，收班取消與單獨停課都看（#3697）。要在排回以前查：排回了就不在停課裡。已經不收的（金額大於 0）不算 */
@@ -227,6 +234,8 @@ export async function missedSessions(
       periodLabel: r.periodLabel,
       classEndedOn: r.classEndedOn!,
       reopenedMs: r.reopenedMs!,
+      sessionDate: r.sessionDate,
+      actualDate: r.actualDate,
     }));
 }
 
@@ -384,7 +393,7 @@ async function scanSessions(
        left join public.class_end_runs r on r.id = (${CLASS_END_RUN_ID_SQL})
       where s.org_id = $1::uuid and s.makeup_for_session_id is null
         -- 調走、恢復上課、有名單的：沒勾到的人對他也是停課沒補（#3471）
-        and (s.status = 'cancelled' or s.attendee_ids is not null)
+        and ($5 or s.status = 'cancelled' or s.attendee_ids is not null)
         and ($2::uuid[] is null or s.class_id = any($2::uuid[]))
         and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
         and ($4::uuid[] is null or s.id = any($4::uuid[]))
@@ -394,7 +403,13 @@ async function scanSessions(
         and not exists (select 1 from public.schedule_changes sc
                          where sc.session_id = s.id and sc.change_type = 'creation')
       order by s.session_date, s.class_id, s.start_time, s.id`,
-    [orgId, input.classIds ?? null, input.campusIds ?? null, input.sessionIds ?? null],
+    [
+      orgId,
+      input.classIds ?? null,
+      input.campusIds ?? null,
+      input.sessionIds ?? null,
+      input.taught ?? false,
+    ],
   );
   // 收班取消、還沒重開的歸班結束名單（#3404），不在這裡
   const sessions = (cand as Candidate[]).filter((s) =>
@@ -583,10 +598,16 @@ async function scanSessions(
       // 有補課名單的逐人看：排到他的算補到，沒排他的仍要問（#3471）
       const leave = leaves.get(`${s.id}|${e.student_id}`);
       const row = own && forStudent(own, leave ? null : e.student_id);
-      if (!row || (row.state !== 'cancelled' && row.state !== 'class_ended')) continue;
+      if (!row) continue;
+      if (!input.taught && row.state !== 'cancelled' && row.state !== 'class_ended') continue;
       // 收班取消（已重開）照停課沒補判這人該不該付；payableSessions 本身不改（開帳分母靠它）
       // 名單上面已經看過：留著的話 payableSessions 會再判一次、又變回收班取消（補課沒排他的漏列，#3697）
-      const asCancelled: PeriodSession = { ...row, state: 'cancelled', attendeeIds: null };
+      const asCancelled: PeriodSession = {
+        ...row,
+        state: 'cancelled',
+        actualDate: null,
+        attendeeIds: null,
+      };
       const [p] = payableSessions(
         [asCancelled],
         {
@@ -621,8 +642,8 @@ async function scanSessions(
       // 按天看那段有沒有停著；按堂看開帳時那堂或那班是不是停著，跟現在的狀態無關（#3723）。單獨停課的本來就收
       const counted = byDays ? !paused : !stoppedRun && !stillClosed;
       const billed = (!run || !!issued) && counted;
-      // 收兩次班的，看開帳時停著它的那一次
-      const stop = stoppedRun ?? run ?? stillClosed ?? stops[0];
+      // 收兩次班的，看開帳時停著它的那一次：排回後又被第二次收班停掉的，也是第一次停著時沒收到（#3729）
+      const stop = stoppedRun ?? stillClosed ?? run ?? stops[0];
       let missed: Scanned['missed'] = null;
       if (stop?.reopened_at && issued && !billed && issued > stop.run_at) {
         // 收班前先調到恢復日以後的，看調去的那天：恢復那則講過了
@@ -652,6 +673,7 @@ async function scanSessions(
         missed,
         classEndedOn: stop?.end_date ?? null,
         reopenedMs: stop?.reopened_ms ?? null,
+        actualDate: row.actualDate,
       });
     }
   }
