@@ -411,6 +411,15 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
     expect(await mealOf(id)).toMatchObject({ ordered: true, batch: null });
   });
 
+  it('9 恢復上課時沒選餐，之後同一天只改時間：不趁機問訂回', async () => {
+    const s = await session(fx.english, D7);
+    const id = await meal(await kid('小明', fx.english));
+    const { batchId } = await change({ cancel: [s] }, cancelAll);
+    await q("update sessions set status = 'scheduled' where id = $1", [s]);
+    expect(await mealOf(id)).toMatchObject({ ordered: false, batch: batchId });
+    expect((await change({ move: { [s]: D7 } })).plan.restorable).toEqual([]);
+  });
+
   it('9c 整批往後一天、別班的課補進來的那天不列', async () => {
     const [english, math] = [await session(fx.english, day(6)), await session(fx.math, D7)];
     const hua = await kid('小華', fx.english, fx.math);
