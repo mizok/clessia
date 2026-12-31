@@ -84,6 +84,8 @@ interface Candidate extends StopLog {
   start_time: string;
   run_id: string | null;
   reopened: boolean;
+  /** 補這堂的補課，取消了的也算 */
+  makeups: ReadonlyArray<{ date: string; start: string }>;
 }
 
 /** 一次收班。時間都是資料庫的字串，跟帳單的 `invoice_at` 同一種寫法，直接比大小 */
@@ -184,6 +186,7 @@ export const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w
  * 停課的：這堂這人沒有任何不收列，或只剩收班留下、復課時清掉決定的那列（`OPEN_CLASS_END_ROW`，#3469）。
  * 收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，而且開帳時真的收了這堂（`billed`，#3697）。
  * 開帳時沒收、之後另外補收過的也列（`maybePaid`，#3723）：補收不記是哪一堂，寧可多問。
+ * 班還沒恢復的，單獨停課那堂排過補課、另外收過一筆、他現在又沒補到，也列（#3743）。
  */
 export async function undecidedSessions(db: Queryable, input: ScanInput): Promise<Undecided[]> {
   const rows = await scanSessions(db, input, 'all');
@@ -442,6 +445,8 @@ async function scanSessions(
                          and sc.original_session_date is not null
                        order by sc.created_at, sc.id limit 1), s.session_date::text) as original,
             r.id as run_id, r.reopened_at is not null as reopened,
+            coalesce((select json_agg(json_build_object('date', m.session_date::text, 'start', to_char(m.start_time, 'HH24:MI')))
+                        from public.sessions m where m.org_id = s.org_id and m.makeup_for_session_id = s.id), '[]') as makeups,
             ${STOP_LOG_SQL}
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
@@ -679,22 +684,34 @@ async function scanSessions(
         actualDate: null,
         attendeeIds: null,
       };
-      const [p] = payableSessions(
-        [input.arranged ? row : asCancelled],
-        {
-          studentId: e.student_id,
-          effectiveFrom: billedFrom(e, period),
-          effectiveTo: e.effective_to,
-          lastDayUntil: e.last_day_until,
-          createdAt: new Date(e.created_at).toISOString(),
-          classEndDate: e.class_end,
-          classEnd: classEndOf(e),
-          others: otherEnrollmentsOf(e.others),
-          billedAt: invoice?.invoice_at,
-        },
-        period,
-      );
-      if (!p?.payable) continue;
+      const owes = (as: PeriodSession) =>
+        payableSessions(
+          [as],
+          {
+            studentId: e.student_id,
+            effectiveFrom: billedFrom(e, period),
+            effectiveTo: e.effective_to,
+            lastDayUntil: e.last_day_until,
+            createdAt: new Date(e.created_at).toISOString(),
+            classEndDate: e.class_end,
+            classEnd: classEndOf(e),
+            others: otherEnrollmentsOf(e.others),
+            billedAt: invoice?.invoice_at,
+          },
+          period,
+        )[0]!.payable;
+      const payable = owes(input.arranged ? row : asCancelled);
+      // 那堂在他的最後上課日以後，但排過補課、照補課那天算他要付：補收過又沒補到的要列（#3743）
+      const lostMakeup =
+        !payable &&
+        !input.arranged &&
+        !s.run_id &&
+        !!invoice &&
+        recharged.has(`${e.id}|${invoice.invoice_id}`) &&
+        s.makeups.some((m) =>
+          owes({ ...asCancelled, state: 'made_up', actualDate: m.date, startTime: m.start }),
+        );
+      if (!payable && !lostMakeup) continue;
       const run = runs.find((r) => r.id === s.run_id);
       const issued = invoice?.invoice_at;
       const byDays = e.by_days || !!invoice?.uncounted;
@@ -727,7 +744,8 @@ async function scanSessions(
       let missed: Scanned['missed'] = null;
       // 班還沒恢復的，排好補課才知道他上得到（#3743）
       const known = stop?.reopened_at || input.arranged;
-      if (stop && known && issued && !billed && issued > stop.run_at) {
+      if (lostMakeup && counted) continue;
+      if (stop && known && !lostMakeup && issued && !billed && issued > stop.run_at) {
         // 收班前先調到恢復日以後的，看調去的那天：恢復那則講過了
         const late = s.original > s.session_date ? s.original : s.session_date;
         if (stop.reopened_at && issued <= stop.reopened_at && late >= stop.reopened_on!)

@@ -919,6 +919,53 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
           ]);
         });
 
+        it.each([
+          ['補課取消', true],
+          ['拿出名單', true],
+          ['補課那天請假', true],
+          ['補課還在', false],
+          ['沒有另外收過', false],
+          ['沒排過補課，只是另外收過', false],
+        ] as const)('沒恢復，補收過又沒補到——%s：列出來＝%s', async (name, listed) => {
+          const { kid, origin } = await start();
+          const other = await enroll('乙');
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(2);
+          if (!name.startsWith('沒排過')) {
+            const made = await coverAll(origin, [kid.student, other.student]);
+            expect(made).toMatchObject({ status: 201 });
+            const id = made.body['data'].id as string;
+            expect(await asked()).toEqual([]);
+            if (name !== '沒有另外收過') await extraCharge(kid.student);
+            on('2026-03-07');
+            if (name === '補課取消' || name === '沒有另外收過') {
+              expect(await send('POST', `/api/sessions/${id}/cancel`, {})).toMatchObject({
+                status: 200,
+              });
+            }
+            if (name === '拿出名單') {
+              expect(
+                await send('PUT', `/api/sessions/${id}/attendees`, {
+                  attendeeIds: [other.student],
+                }),
+              ).toMatchObject({ status: 200 });
+            }
+            if (name === '補課那天請假') {
+              await q(
+                `insert into leave_requests (org_id, student_id, start_date, end_date, created_at, submitted_by, submitted_by_role)
+                 values ($1, $2, '2026-03-13', '2026-03-13', $3, $4, 'admin')`,
+                [ctx.orgId, kid.student, at('2026-03-07'), ctx.userId],
+              );
+            }
+          } else {
+            await extraCharge(kid.student);
+          }
+          const rows = await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [fx.klass] });
+          expect(rows.map((r) => [r.date, r.studentId, r.maybePaid])).toEqual(
+            listed ? [['2026-03-25', kid.student, true]] : [],
+          );
+        });
+
         it('沒恢復：把加開的 3/13 指定成補課，1 則；名單加人只通知加進來的', async () => {
           const { kid, origin } = await start();
           const other = await enroll('乙');
