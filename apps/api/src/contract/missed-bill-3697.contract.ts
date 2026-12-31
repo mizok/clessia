@@ -734,6 +734,8 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       await end('2026-03-16');
       await reopen('2026-03-20', [kid]);
       expect(await asked()).toEqual([]);
+      // 沒排回的 3/11 第一次恢復講過了，第二次恢復不再發
+      expect((await notes()).map((n) => n.title)).toEqual(['國三英文恢復上課：3 月學費只算到 3/2']);
     },
   );
 
