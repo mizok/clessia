@@ -849,6 +849,9 @@ describe('CancelledUnmadePage（#3472）', () => {
       const group = () => t.q('[data-testid="refund-group"]')!;
       expect(text(group())).toContain(`要一位一位看：${maybe}`);
       expect(text(group())).toContain('2 位，勾 1 位');
+      // 他沒勾也算整組都勾了，不顯示半勾
+      const box = group().querySelector('input')!;
+      expect([box.checked, box.indeterminate]).toEqual([true, false]);
       // 整組取消再勾回來：還是不含他
       t.click(group().querySelector('input'));
       t.click(group().querySelector('input'));
