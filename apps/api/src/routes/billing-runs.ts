@@ -378,7 +378,7 @@ interface RunPlan {
   readonly dueDays: number;
   /** 班延期、學費還沒改到這段的（#3529）：這次先不開 */
   readonly periodMoves: readonly PeriodMove[];
-  /** 延長或重開過、這期還沒排課的班：這次不開學費（#3469） */
+  /** 延長或重開過、整期都在當時結束日之後、還沒排課的班：這次不開學費（#3469） */
   readonly heldForSchedule: readonly {
     readonly classId: string;
     readonly className: string;
@@ -610,7 +610,8 @@ async function planRun(
     basis,
   );
 
-  // ── 延長或重開過的班（#3469），這期一堂沒停的課都沒有：先不開，排好課再開一次 ──
+  // ── 延長或重開過的班（#3469），這期一堂沒停的課都沒有：先不開，排好課再開一次。
+  // 只管整期都在當時結束日之後的；延長前本來就該收的月份，課沒排也照開 ──
   const classOf = new Map(enrollmentRows.map((r) => [r['id'] as string, r['class_id'] as string]));
   const noLesson = (id: string) =>
     !(sessionsOf.get(classOf.get(id)!)?.rows ?? []).some(
@@ -626,8 +627,9 @@ async function planRun(
             '延長或重開過的班',
             db.query(
               `select distinct class_id from public.class_end_runs
-                where org_id = $1::uuid and class_id = any($2::uuid[]) and reopened_at is not null`,
-              [orgId, [...new Set(unscheduledIds.map((id) => classOf.get(id)!))]],
+                where org_id = $1::uuid and class_id = any($2::uuid[]) and reopened_at is not null
+                  and end_date < $3::date`,
+              [orgId, [...new Set(unscheduledIds.map((id) => classOf.get(id)!))], range.start],
             ),
           )
         ).rows.map((r) => (r as { class_id: string }).class_id),

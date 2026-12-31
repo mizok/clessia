@@ -391,6 +391,9 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         'parents',
         'students',
         'staff',
+        'fee_templates',
+        'billing_periods',
+        'billing_calendars',
         'classes',
         'courses',
         'subjects',
@@ -892,6 +895,123 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         expect(await billed(kid.id, '2026-02')).toBe(3000);
       },
     );
+
+    // 只有整期都在延長前結束日之後的才先不開；本來就該收的月份，課沒排也照開
+    const held = async (classId: string, body: Record<string, unknown>) => {
+      const plan = await send('POST', '/api/billing-runs/preview', body);
+      expect(plan.status).toBe(200);
+      return (plan.body['heldForSchedule'] as { classId: string }[]).some(
+        (r) => r.classId === classId,
+      );
+    };
+
+    it.each([
+      ['已經開課', '2025-09-01'],
+      ['還沒開課', '2026-03-01'],
+    ])(
+      '%s、4/30 延到 5/31，開帳時當月都還沒排課：3、4 月照開，5 月先不開，排了才開',
+      async (name, start) => {
+        const id = await klass(`延長前的月份 ${name}`, '2026-04-30');
+        const kid = await enroll(id, { to: '2026-04-30' });
+        await q('update classes set start_date = $2 where id = $1', [id, start]);
+        await q('update enrollments set effective_from = $2 where id = $1', [kid.id, start]);
+        on('2026-01-25');
+        await mustReopen(id, '2026-05-31', [kid.id]);
+        for (const month of ['2026-03', '2026-04']) {
+          on(`${month}-01`);
+          expect(await held(id, { periodMonth: month })).toBe(false);
+          expect(await billed(kid.id, month)).toBe(3000);
+          // 開完帳才排那個月的課；一直沒排的話第一堂變成 5 月，算班延期（#3529），是另一條
+          await session(id, `${month}-04`);
+        }
+        on('2026-05-01');
+        expect(await held(id, { periodMonth: '2026-05' })).toBe(true);
+        expect(await billed(kid.id, '2026-05')).toBeUndefined();
+        await session(id, '2026-05-06');
+        expect(await billed(kid.id, '2026-05')).toBe(3000);
+      },
+    );
+
+    it('連延兩次 4/30 → 5/31 → 6/30，課都還沒排：4 月照開，5、6 月都先不開', async () => {
+      const id = await klass('連延兩次', '2026-04-30');
+      const kid = await enroll(id);
+      on('2026-01-25');
+      await mustReopen(id, '2026-05-31', [kid.id]);
+      await mustReopen(id, '2026-06-30', [kid.id]);
+      on('2026-04-01');
+      expect(await billed(kid.id, '2026-04')).toBe(3000);
+      for (const month of ['2026-05', '2026-06']) {
+        on(`${month}-01`);
+        expect(await held(id, { periodMonth: month })).toBe(true);
+        expect(await billed(kid.id, month)).toBeUndefined();
+      }
+    });
+
+    it('結束日剛好是 5/1、延到 5/31，課還沒排：5 月本來就要收，照開', async () => {
+      const id = await klass('結束在 1 號', '2026-05-01');
+      const kid = await enroll(id);
+      on('2026-01-25');
+      await mustReopen(id, '2026-05-31', [kid.id]);
+      on('2026-05-01');
+      expect(await billed(kid.id, '2026-05')).toBe(3000);
+    });
+
+    it('班到 6/30、提前收到 1/15、恢復到 2/28，2 月沒排課：看當時收到哪天（1/15），先不開', async () => {
+      const id = await klass('提前收過', '2026-06-30');
+      const kid = await enroll(id);
+      await end(id, '2026-01-15', '2026-01-15');
+      on('2026-01-25');
+      await mustReopen(id, '2026-02-28', [kid.id]);
+      on('2026-02-01');
+      expect(await held(id, { periodMonth: '2026-02' })).toBe(true);
+      expect(await billed(kid.id, '2026-02')).toBeUndefined();
+    });
+
+    it('期繳、4/30 延到 6/30，課都還沒排：含 4 月的那期照開，整期在 5/1 之後的先不開', async () => {
+      const id = await klass('期繳延長', '2026-04-30');
+      const calendar = await one('insert into billing_calendars (org_id, name) values ($1, $2)', [
+        ctx.orgId,
+        '期',
+      ]);
+      const term = await one(
+        `insert into fee_templates (org_id, calendar_id, name, billing_mode, amount)
+         values ($1, $2, '期', 'period', 6000)`,
+        [ctx.orgId, calendar],
+      );
+      const period = (name: string, from: string, to: string) =>
+        one(
+          `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+           values ($1, $2, $3, $4, $5)`,
+          [ctx.orgId, calendar, name, from, to],
+        );
+      const across = await period('三四五月', '2026-03-01', '2026-05-04');
+      const after = await period('五六月', '2026-05-05', '2026-06-30');
+      const kid = await enroll(id);
+      await q(
+        `update enrollments set billing_mode = 'period', fee_template_id = $2, agreed_amount = null
+          where id = $1`,
+        [kid.id, term],
+      );
+      on('2026-01-25');
+      await mustReopen(id, '2026-06-30', [kid.id]);
+      const opened = async (billingPeriodId: string) => {
+        const res = await send('POST', '/api/billing-runs', { billingPeriodId });
+        expect(res.status).toBeLessThan(300);
+        return (
+          await q<{ amount: number }>(
+            `select amount::int as amount from invoice_items
+              where enrollment_id = $1 and billing_period_id = $2`,
+            [kid.id, billingPeriodId],
+          )
+        ).map((r) => r.amount);
+      };
+      on('2026-03-01');
+      expect(await held(id, { billingPeriodId: across })).toBe(false);
+      expect(await opened(across)).toEqual([6000]);
+      on('2026-05-05');
+      expect(await held(id, { billingPeriodId: after })).toBe(true);
+      expect(await opened(after)).toEqual([]);
+    });
 
     it('按天：1/15 收、1/25 恢復，1 月收 22÷31＝2,129', async () => {
       const id = await klass('一月', null);
