@@ -630,6 +630,99 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
     );
   });
 
+  // ── 5. c27（issuecomment-8257869698）─────────────────────
+  describe('停著的時候開帳，兩則各管各的', () => {
+    const makeup = async (day: string, students: string[]) =>
+      expect(
+        await send('POST', '/api/sessions', {
+          classId: fx.klass,
+          sessionDate: '2026-03-13',
+          startTime: '18:00',
+          endTime: '20:00',
+          makeupForSessionId: await idOf(day),
+          attendeeIds: students,
+        }),
+      ).toMatchObject({ status: 201 });
+    const cancelOne = async (day: string) =>
+      expect(await send('POST', `/api/sessions/${await idOf(day)}/cancel`, {})).toMatchObject({
+        status: 200,
+      });
+    const titles = async () => (await notes()).map((n) => n.title).sort();
+    const REOPENED = '國三英文恢復上課：3 月學費只算到 3/2';
+    const LATER = '國三英文有 1 堂沒算進 3 月學費';
+
+    it.each(['days', 'sessions'] as const)(
+      '%s：恢復 1 則，之後替 3/4 排補課再 1 則',
+      async (basis) => {
+        await klass(basis);
+        const kid = await enroll('王小明');
+        await end('2026-03-02');
+        expect(await bill('2026-03-05')).toBe(1);
+        await reopen('2026-03-10', [kid]);
+        expect(await titles()).toEqual([REOPENED]);
+        await makeup('2026-03-04', [kid.student]);
+        expect(await titles()).toEqual([REOPENED, LATER].sort());
+      },
+    );
+
+    it.each(['days', 'sessions'] as const)(
+      '%s：3/4 收班前先調到 3/12，恢復時順手排回，只有恢復那則',
+      async (basis) => {
+        await klass(basis);
+        const kid = await enroll('王小明');
+        const moved = await idOf('2026-03-04');
+        on('2026-03-01');
+        expect(
+          await send('POST', `/api/sessions/${moved}/reschedule`, {
+            newSessionDate: '2026-03-12',
+            newStartTime: '18:00',
+            newEndTime: '20:00',
+          }),
+        ).toMatchObject({ status: 200 });
+        await end('2026-03-02');
+        expect(await bill('2026-03-05')).toBe(1);
+        await reopen('2026-03-10', [kid], [moved]);
+        expect(await titles()).toEqual([REOPENED]);
+      },
+    );
+
+    it.each([
+      ['sessions', '2026-03-05', false],
+      ['days', '2026-03-05', false],
+      ['days', '2026-03-12', false],
+      ['sessions', '2026-03-12', true],
+    ] as const)(
+      '%s、%s 開帳：3/4 收班前就單獨停課，要不要退＝%s；沒收過的排補課才通知',
+      async (basis, billedOn, charged) => {
+        await klass(basis);
+        const kid = await enroll('王小明');
+        on('2026-03-01');
+        await cancelOne('2026-03-04');
+        await end('2026-03-02');
+        if (billedOn === '2026-03-05') expect(await bill(billedOn)).toBe(1);
+        await reopen('2026-03-10', [kid]);
+        if (billedOn === '2026-03-12') expect(await bill(billedOn)).toBe(1);
+        expect((await asked()).includes('2026-03-04')).toBe(charged);
+        await q('delete from notifications where org_id = $1', [ctx.orgId]);
+        await makeup('2026-03-04', [kid.student]);
+        expect(await titles()).toEqual(charged ? [] : [LATER]);
+      },
+    );
+
+    it('3/18 收班前就單獨停課、3/5 開帳：恢復那則已經講過，之後排補課不再發', async () => {
+      await klass('sessions');
+      const kid = await enroll('王小明');
+      on('2026-03-01');
+      await cancelOne('2026-03-18');
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(1);
+      await reopen('2026-03-10', [kid]);
+      expect(await asked()).toEqual([]);
+      await makeup('2026-03-18', [kid.student]);
+      expect(await titles()).toEqual([REOPENED]);
+    });
+  });
+
   it('通知發不出去：恢復與排回照樣成功', async () => {
     await klass('sessions');
     const kid = await enroll('王小明');

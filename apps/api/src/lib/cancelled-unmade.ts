@@ -132,14 +132,14 @@ interface Scanned extends Undecided {
     keptAt: Date | null;
   } | null;
   readonly invoiceIssuedBeforeClassEnd: boolean;
-  /** 收班取消的這堂，開帳時有沒有算在內；一般停課不看＝true */
+  /** 開帳時有沒有收這堂。單獨停課的＝收了，除非那張帳單沒算到停著的那段；還沒開帳的單獨停課＝true */
   readonly billed: boolean;
   /**
-   * 這堂沒算進學費、之後要不要補收（#3697）。`reopened`＝帳單在停著的時候開、恢復日以後的課；
-   * `back`＝帳單在恢復後才開、按堂算，排回來才少收。別的＝null
+   * 這堂沒算進學費、之後要不要補收（#3697）。`reopened`＝帳單在停著的時候開、恢復日以後的課，恢復當下通知；
+   * `back`＝其餘沒算到的，排回或排補課時才通知。算到了＝null
    */
   readonly missed: 'reopened' | 'back' | null;
-  /** 取消這堂的那次收班收到哪天、什麼時候恢復（毫秒）；一般停課＝null */
+  /** 取消這堂（單獨停課的：讓它沒算到）的那次收班收到哪天、什麼時候恢復（毫秒）；沒有＝null */
   readonly classEndedOn: string | null;
   readonly reopenedMs: number | null;
 }
@@ -169,8 +169,8 @@ export async function undecidedSessions(db: Queryable, input: ScanInput): Promis
   return rows
     .filter((r) =>
       r.source === 'cancel'
-        ? !r.waiver || r.waiver.open || leftAfterKeep(r)
-        : (!r.waiver || r.waiver.open) && r.billed,
+        ? r.billed && (!r.waiver || r.waiver.open || leftAfterKeep(r))
+        : r.billed && (!r.waiver || r.waiver.open),
     )
     .map(
       ({
@@ -198,13 +198,13 @@ export interface MissedSession {
   readonly reopenedMs: number;
 }
 
-/** 收班取消、開帳時沒算進去的（#3697）。要在排回以前查：排回了就不在停課裡。已經不收的（金額大於 0）不算 */
+/** 班停過、開帳時沒算進去的，收班取消與單獨停課都看（#3697）。要在排回以前查：排回了就不在停課裡。已經不收的（金額大於 0）不算 */
 export async function missedSessions(
   db: Queryable,
   input: ScanInput,
   kind: 'reopened' | 'back',
 ): Promise<MissedSession[]> {
-  return (await scanSessions(db, input, 'class_end'))
+  return (await scanSessions(db, input, 'all'))
     .filter((r) => r.missed === kind && !(r.waiver && r.waiver.amount > 0))
     .map((r) => ({
       enrollmentId: r.enrollmentId,
@@ -487,8 +487,8 @@ async function scanSessions(
       const run = runs.find((r) => r.id === s.run_id);
       const issued = invoice?.invoice_at;
       const byDays = e.by_days || !!invoice?.uncounted;
-      // 開帳以前收過的班：那堂在停著的那段（或開帳時還沒恢復），按天算也沒收到它。收兩次的班逐次看
-      const paused = runs.some(
+      // 開帳以前收過、那堂落在停著那段（或開帳時還沒恢復）的收班：按天算也沒收到它。收兩次的班逐次看
+      const stops = runs.filter(
         (r) =>
           r.class_id === s.class_id &&
           !!issued &&
@@ -496,10 +496,19 @@ async function scanSessions(
           s.original > r.end_date &&
           (!r.reopened_at || r.reopened_at > issued || s.original < r.reopened_on!),
       );
+      const paused = stops.length > 0;
+      const stillClosed = stops.find((r) => !r.reopened_at || r.reopened_at > issued!);
+      // 收班取消的：按天看有沒有停著，按堂看開帳在收班前還後。單獨停課的本來就收，除非開帳時沒算到那段（c27）
+      const billed = run
+        ? !!issued && (byDays ? !paused : issued < run.run_at)
+        : !(paused && (byDays || stillClosed));
+      const stop = run ?? stillClosed ?? stops[0];
       let missed: Scanned['missed'] = null;
-      if (run?.reopened_at && issued && issued > run.run_at) {
-        if (issued > run.reopened_at) missed = byDays ? null : 'back';
-        else if (s.original >= run.reopened_on!) missed = 'reopened';
+      if (stop?.reopened_at && issued && (run ? issued > run.run_at : !billed)) {
+        // 收班前先調到恢復日以後的，看調去的那天：恢復那則講過了
+        const late = s.original > s.session_date ? s.original : s.session_date;
+        if (issued <= stop.reopened_at && late >= stop.reopened_on!) missed = 'reopened';
+        else if (!byDays || paused) missed = 'back';
       }
       out.push({
         sessionId: s.id,
@@ -518,10 +527,10 @@ async function scanSessions(
         makeupLeaveAt: leave?.leaveAt.toISOString() ?? null,
         waiver: waivers.get(`${e.id}|${s.id}`) ?? null,
         invoiceIssuedBeforeClassEnd: !!run && !!issued && issued < run.run_at,
-        billed: !run || (!!issued && (byDays ? !paused : issued < run.run_at)),
+        billed,
         missed,
-        classEndedOn: run?.end_date ?? null,
-        reopenedMs: run?.reopened_ms ?? null,
+        classEndedOn: stop?.end_date ?? null,
+        reopenedMs: stop?.reopened_ms ?? null,
       });
     }
   }

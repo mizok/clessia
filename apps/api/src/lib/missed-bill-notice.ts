@@ -6,7 +6,8 @@ import { adminsForCampuses, notify } from './notify';
 
 /**
  * 班停過又恢復，帳單少算了課（#3697）：通知帳單那間分校有 `manage_finance` 的管理員，錢由他決定要不要補收。
- * 兩種不重疊——帳單在停著的時候開的，恢復當下發一次；恢復後才開的（按堂），課排回來才發。
+ * 兩種不重疊——帳單在停著的時候開的，恢復日以後的課在恢復當下發一次；其餘沒算到的（停著那段的課、
+ * 按堂在恢復後才開的），排回或排補課時才發。
  *
  * 先在寫入的那個交易裡查（`findMissedBills`，排回了就查不到），寫入成功後才發（`noticeMissedBills`）。
  */
@@ -101,7 +102,7 @@ export const reopenedText =
     body: `${b.periodLabel}帳單是停課期間開的，${monthDay(reopenedOn)} 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：${people(b.names)}`,
   });
 
-/** 課排回來：帳單在恢復後才開的。補課寫「排了補課」 */
+/** 沒算到的課後來排回或排了補課 */
 export const backText =
   (how: '排回來了' | '排了補課') =>
   (b: MissedBill): { title: string; body: string } => ({
