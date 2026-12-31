@@ -59,7 +59,7 @@ describe('SessionUncancelDialogComponent', () => {
       buttons()[1]!.click();
       fixture.detectChanges();
     };
-    return { el, close, previewUncancelSingle, uncancelSingle, buttons, submit };
+    return { fixture, el, close, previewUncancelSingle, uncancelSingle, buttons, submit };
   }
 
   it('標題、句子、兩顆鈕的字跟原本的確認框一樣', () => {
@@ -94,8 +94,11 @@ describe('SessionUncancelDialogComponent', () => {
   it.each([
     ['還在查', () => NEVER],
     ['查不到', () => throwError(() => ({ status: 0 }))],
-  ])('%s：不能送', (_, preview) => {
-    expect(setup(preview).buttons()[1]!.disabled).toBe(true);
+  ])('%s：鈕按不下去，直接呼叫送出也不送', (_, preview) => {
+    const { fixture, buttons, uncancelSingle } = setup(preview);
+    expect(buttons()[1]!.disabled).toBe(true);
+    (fixture.componentInstance as unknown as { submit(): void }).submit();
+    expect(uncancelSingle).not.toHaveBeenCalled();
   });
 
   it('送出時名單變了：重查並請他再看，不關窗', () => {

@@ -43,6 +43,8 @@ export class SessionUncancelDialogComponent {
   }
 
   protected submit(): void {
+    if (!this.meals.ready()) return;
+
     this.isSubmitting.set(true);
     this.submitError.set(null);
     this.meals.changed.set(false);

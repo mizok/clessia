@@ -127,8 +127,11 @@ const toRow = (m: SessionMeal, ...notes: string[]): Row => ({
             <p class="m-0 text-sm text-zinc-600">{{ g.result }}</p>
           </fieldset>
         }
-        @for (line of billed(); track line) {
-          <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-billed">{{ line }}</p>
+        @for (line of billed(); track line.text) {
+          <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-billed">
+            {{ line.text }}<strong>{{ line.feature }}</strong
+            >{{ line.end }}
+          </p>
         }
         @if (reorder() && lostAny()) {
           <p class="m-0 text-sm text-zinc-700" data-testid="session-meals-reorder">
@@ -163,14 +166,17 @@ export class SessionMealPicksComponent {
       result: '勾著的會取消，不收費。沒勾的照訂、照收費。',
       all: '全部取消',
       on: '會取消',
-      off: '照收',
+      off: '照訂、照收費',
       rows: list.map((m) =>
         toRow(
           m,
+          // 便當在這校、人在別校：留著也吃不到（#3479 討論席 12-31）
+          m.elsewhere.length > 0
+            ? `便當訂在${m.campusName}。那天${m.elsewhere.join('、')}還有課，要吃請在${m.elsewhere.join('或')}重訂`
+            : '',
           m.campusName === m.classCampusName
             ? ''
             : `便當訂在${m.campusName}，取消後請告訴${m.campusName}`,
-          m.elsewhere.length > 0 ? `${m.elsewhere.join('、')}還有課` : '',
         ),
       ),
     })),
@@ -201,9 +207,13 @@ export class SessionMealPicksComponent {
     ).map(([first, list]) => {
       const names = list.map((m) => m.studentName).join('、');
       const other = first.campusName === first.classCampusName ? '' : first.campusName;
-      if (first.today) return `${names}今天的餐已經開進${other}帳單，照收。`;
-      const next = other ? `請${other}處理` : '要退，到帳單按「退費」';
-      return `${names} ${md(first.date)} 的餐已經開進帳單，${next}。`;
+      const plain = (text: string) => ({ text, feature: '', end: '' });
+      if (first.today) return plain(`${names}今天的餐已經開進${other}帳單，照收。`);
+      const text = `${names} ${md(first.date)} 的餐已經開進帳單，`;
+      // 功能名稱用粗體（擁有者 12-31）
+      return other
+        ? plain(`${text}請${other}處理。`)
+        : { text: `${text}要退，到帳單按「`, feature: '退費', end: '」。' };
     }),
   );
 
@@ -218,7 +228,7 @@ export class SessionMealPicksComponent {
     const noted = g.rows.filter((r) => r.notes.length > 0).length;
     const counts = [on > 0 ? `${g.on} ${on} 位` : '', off > 0 ? `${g.off} ${off} 位` : '']
       .filter(Boolean)
-      .join('、');
+      .join('，');
     return `${counts}，看名單${noted > 0 ? `（${noted} 位有提醒）` : ''}`;
   }
 

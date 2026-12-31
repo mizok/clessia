@@ -59,9 +59,11 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(ui.text()).toContain('勾著的會取消，不收費。沒勾的照訂、照收費。');
     expect(ui.text()).not.toContain('今天的餐');
     expect(ui.rowText('小明')).toBe('小明 會取消');
-    expect(ui.rowText('小美')).toBe('小美 B 校還有課會取消');
+    expect(ui.rowText('小美')).toBe('小美 便當訂在A 校。那天B 校還有課，要吃請在B 校重訂會取消');
     ui.click('小美');
-    expect(ui.rowText('小美')).toBe('小美 B 校還有課照收');
+    expect(ui.rowText('小美')).toBe(
+      '小美 便當訂在A 校。那天B 校還有課，要吃請在B 校重訂照訂、照收費',
+    );
     expect(ui.meals.choice()).toEqual({ cancel: ['a'], keep: ['b'], restore: [], drop: [] });
   });
 
@@ -118,6 +120,8 @@ describe('SessionMealPicksComponent（#3479）', () => {
       '小安、小華 1/27 的餐已經開進帳單，要退，到帳單按「退費」。',
       '小文 1/27 的餐已經開進帳單，請B 校處理。',
     ]);
+    // 功能名稱粗體（擁有者 12-31）
+    expect([...ui.host.querySelectorAll('strong')].map((b) => b.textContent).join('')).toBe('退費');
     expect(ui.host.querySelectorAll('input')).toHaveLength(0);
     expect(ui.meals.choice()).toBeUndefined();
   });
@@ -164,7 +168,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(ui.host.querySelector('details')!.open).toBe(open);
     expect(summary()).toBe(`會取消 ${n} 位，看名單`);
     ui.click('學生0');
-    expect(summary()).toBe(`會取消 ${n - 1} 位、照收 1 位，看名單`);
+    expect(summary()).toBe(`會取消 ${n - 1} 位，照訂、照收費 1 位，看名單`);
   });
 
   it('收起來時寫有幾位要打開看，不會漏掉要告訴別校的', () => {
