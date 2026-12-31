@@ -647,7 +647,7 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       // 從哪天起扣堂（`packSince`）由契約守，這裡一律從頭算
       sql.includes('counts_from')
         ? { rows: [{ since: null }] }
-        : sql.includes('session_packs')
+        : sql.includes('purchased_count')
           ? {
               rows: (params[2] as string[])
                 .filter((id) => id in purchased)
