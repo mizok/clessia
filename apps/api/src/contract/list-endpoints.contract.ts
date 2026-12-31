@@ -85,7 +85,12 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       // `end` 是 no-op —— authPoolCleanup 每個請求都會呼叫它，而這裡所有請求共用同一個 pool
       set('auth', {
         pool: sqlPool
-          ? { query: sqlPool.query.bind(sqlPool), end: async () => undefined }
+          ? {
+              query: sqlPool.query.bind(sqlPool),
+              // 補課名單在交易裡試換一次再退回，要自己拿一條連線（#3471）
+              connect: sqlPool.connect.bind(sqlPool),
+              end: async () => undefined,
+            }
           : { end: async () => undefined },
       });
       set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });

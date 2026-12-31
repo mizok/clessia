@@ -203,6 +203,8 @@ run('轉班（#3299）', () => {
       feeTemplateId?: string;
       billingMode?: string;
       cancelMeals?: string[];
+      /** 舊帳單的應繳故意填錯幾元：送出時 settleInTx 判 stale（新班那時已經開了） */
+      totalOffset?: number;
     } = {},
   ) => {
     const classId = opts.classId ?? fx.art;
@@ -219,7 +221,7 @@ run('轉班（#3299）', () => {
       invoices: (data?.plan.invoices ?? []).map((i: any) => ({
         id: i.id,
         waive: opts.waive && i.id in opts.waive ? opts.waive[i.id] : W,
-        total: i.amount + i.othersAmount,
+        total: i.amount + i.othersAmount + (opts.totalOffset ?? 0),
         netPaid: i.netPaid,
       })),
       unbilled: (data?.plan.unbilled ?? []).map((u: any) => ({
@@ -539,6 +541,37 @@ run('轉班（#3299）', () => {
       await transfer(e, { billingMode: 'period', feeTemplateId: fx.noPeriod, first: {} }),
     ).toMatchObject({ status: 409, error: 'NO_BILLING_PERIOD' });
     expect(await snapshot()).toEqual(before);
+  });
+
+  it('新班已經開好、舊班結算才失敗（送出時帳單金額對不上 → stale）：整筆退回，新班沒有這個人、舊班什麼都沒變', async () => {
+    const { e, invoice } = await oldClass();
+    // 新班自己開不成的那兩種（上一條）還沒寫任何東西；這條是新班已經 insert、結算時才丟，要靠交易退回
+    const snapshot = async () => ({
+      enrollments: await enrollmentsOf(),
+      invoices: await q(
+        `select i.id, (select coalesce(sum(amount), 0)::int from invoice_items ii where ii.invoice_id = i.id) as total
+           from invoices i where i.org_id = $1 order by i.id`,
+        [ctx.orgId],
+      ),
+      items: await q(
+        'select type::text, amount::int, note from invoice_items where invoice_id = $1 order by type, amount',
+        [invoice],
+      ),
+      payments: await q(
+        'select kind::text, amount::int, method::text from payment_records where org_id = $1 order by kind, amount',
+        [ctx.orgId],
+      ),
+      attendance: await q(
+        'select event_id, status::text from attendance_records where org_id = $1 order by event_id',
+        [ctx.orgId],
+      ),
+      packs: await q('select id from session_packs where org_id = $1', [ctx.orgId]),
+      actions: await q('select id from refund_actions where org_id = $1', [ctx.orgId]),
+    });
+    const before = await snapshot();
+    expect(await transfer(e, { totalOffset: 1 })).toMatchObject({ status: 409, error: 'stale' });
+    expect(await snapshot()).toEqual(before);
+    expect((await enrollmentsOf()).filter((x) => x.class_id === fx.art)).toEqual([]);
   });
 
   it('待繳費、停權中的不能轉（409），視窗打開就寫原因', async () => {
