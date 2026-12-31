@@ -112,6 +112,10 @@ export class ClassReopenDialogComponent {
   protected readonly allBack = computed(() => this.backIds().length === this.openLessons().length);
 
   protected readonly notify = signal(true);
+  /** 排回的課裡有補課名單：沒有人勾也會通知名單上的家長 */
+  protected readonly listedBack = computed(() =>
+    this.openLessons().some((s) => s.listed && this.isBack(s)),
+  );
 
   /** 做完了；有要接著處理的才留在視窗裡講，沒有就直接關 */
   protected readonly done = signal<{
@@ -245,7 +249,8 @@ export class ClassReopenDialogComponent {
         endDate,
         enrollmentIds,
         sessionIds,
-        notifyParents: enrollmentIds.length > 0 && this.notify(),
+        // 有課排回一定通知（R46），不管之前有沒有取消勾選；後端也照這樣守
+        notifyParents: enrollmentIds.length > 0 && (sessionIds.length > 0 || this.notify()),
       })
       .subscribe({
         next: ({ data }) => {

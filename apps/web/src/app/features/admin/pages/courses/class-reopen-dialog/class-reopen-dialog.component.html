@@ -172,6 +172,10 @@
             通知這幾位的家長新的結束日
           </label>
         }
+      } @else if (endDate() !== undefined && listedBack()) {
+        <p class="m-0 text-sm text-zinc-700" data-testid="reopen-notify">
+          補課名單上的家長會收到恢復上課的通知。
+        </p>
       }
       @if (error(); as e) {
         <p class="m-0 text-sm text-error-700" role="alert" data-testid="reopen-error">{{ e }}</p>

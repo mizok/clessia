@@ -35,6 +35,7 @@ const lesson = (date: string, o: Partial<Lesson> = {}): Lesson => ({
   unscheduled: false,
   blocked: null,
   teacherGone: false,
+  listed: false,
   ...o,
 });
 const preview = (o: Partial<ClassReopenPreview> = {}): ClassReopenPreview => ({
@@ -205,14 +206,52 @@ describe('ClassReopenDialogComponent', () => {
     });
   });
 
-  it('沒排回課：可以選不通知', () => {
-    const d = setup(preview());
-    d.click('通知這幾位的家長');
-    d.submit();
-    expect(d.reopen.mock.calls[0]).toEqual([
-      'k1',
-      expect.objectContaining({ notifyParents: false }),
-    ]);
+  describe('通知家長（R46）', () => {
+    const sent = (d: ReturnType<typeof setup>) => {
+      d.submit();
+      return d.reopen.mock.calls[0];
+    };
+
+    it('只延日期：預設勾著，可以取消', () => {
+      const d = setup(preview());
+      expect(d.box('通知這幾位的家長').checked).toBe(true);
+      d.click('通知這幾位的家長');
+      expect(sent(d)).toEqual(['k1', expect.objectContaining({ notifyParents: false })]);
+    });
+
+    it('有課排回：只寫會通知、沒有勾可以取消；之前取消勾選也照送通知', () => {
+      const d = setup(preview({ sessions: [lesson('2027-02-01')] }));
+      d.click('2/1');
+      d.click('通知這幾位的家長');
+      d.click('2/1');
+      expect(d.part('reopen-notify')).toContain('會通知家長');
+      expect(d.el.querySelector('[data-testid="reopen-notify"] input')).toBeNull();
+      expect(sent(d)).toEqual([
+        'k1',
+        expect.objectContaining({ sessionIds: ['s-2027-02-01'], notifyParents: true }),
+      ]);
+    });
+
+    it('沒有人繼續上、排回的課有補課名單：寫名單上的家長會收到，不給取消；不排回就不寫', () => {
+      const d = setup(
+        preview({ students: [], sessions: [lesson('2027-02-01', { listed: true })] }),
+      );
+      expect(d.part('reopen-notify')).toBe('補課名單上的家長會收到恢復上課的通知。');
+      expect(d.el.querySelector('[data-testid="reopen-notify"] input')).toBeNull();
+      d.click('2/1');
+      expect(d.part('reopen-notify')).toBe('');
+    });
+
+    it('沒有人繼續上：不出現這格', () => {
+      const d = setup(preview());
+      d.click('小明');
+      d.click('小華');
+      expect(d.el.querySelector('[data-testid="reopen-notify"]')).toBeNull();
+      expect(sent(d)).toEqual([
+        'k1',
+        expect.objectContaining({ enrollmentIds: [], notifyParents: false }),
+      ]);
+    });
   });
 
   it('餐與申請不會自動恢復：寫出來', () => {

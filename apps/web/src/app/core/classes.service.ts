@@ -439,6 +439,8 @@ export interface ClassReopenPreview {
     /** 不能排回的原因 */
     readonly blocked: string | null;
     readonly teacherGone: boolean;
+    /** 有補課名單：排回就會通知名單上的家長 */
+    readonly listed: boolean;
   }[];
   readonly cancelledRequests: number;
   readonly cancelledMeals: readonly { readonly name: string; readonly dates: readonly string[] }[];

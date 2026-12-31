@@ -233,6 +233,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         date: string;
         unscheduled: boolean;
         blocked: string | null;
+        listed: boolean;
       }[];
     };
   };
@@ -1135,7 +1136,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
 
   // ── 通知 ────────────────────────────────────────────────
   describe('通知家長', () => {
-    it('排回停掉的課：一則，寫繼續上到 2/28、也寫恢復上課；沒勾回來的沒有', async () => {
+    it('排回停掉的課：送「不通知」也照發一則（R46），寫繼續上到 2/28、也寫恢復上課；沒勾回來的沒有', async () => {
       const id = await klass('通知恢復', '2026-06-30');
       for (const day of [...JAN, ...FEB]) await session(id, day);
       const [come, stay] = [await enroll(id, { name: '小華' }), await enroll(id, { name: '小美' })];
@@ -1144,7 +1145,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       await parentOf(stay.student);
       on('2026-02-01');
       const back = (await backable(id, '2026-02-28')).map((s) => s.sessionId);
-      await mustReopen(id, '2026-02-28', [come.id], { sessionIds: back });
+      await mustReopen(id, '2026-02-28', [come.id], { sessionIds: back, notifyParents: false });
       const all = (await notes()).join('\n');
       expect(all).toContain('繼續上到 2/28');
       expect(all).toContain('小華 通知恢復繼續上到 2/28，2/2 起恢復上課，哪幾天請看課表');
@@ -1280,6 +1281,74 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       expect(about.join()).toContain('名單上');
       expect(about.join()).not.toContain('不在名單');
     });
+
+    it('沒有人勾、送「不通知」：排回有名單的補課照樣通知名單上的；沒名單的不發', async () => {
+      const id = await klass('只有名單', '2026-06-30');
+      const listed = await enroll(id, { name: '名單上' });
+      const slot = await session(id, '2026-02-07', { attendees: [listed.student] });
+      const plain = await session(id, '2026-02-09');
+      await end(id, '2026-01-15', '2026-01-15');
+      await parentOf(listed.student);
+      on('2026-02-01');
+      expect((await backable(id, '2026-02-28')).map((s) => [s.sessionId, s.listed])).toEqual([
+        [slot, true],
+        [plain, false],
+      ]);
+      await mustReopen(id, '2026-02-28', [], { sessionIds: [slot, plain], notifyParents: false });
+      const got = await notes();
+      expect(got).toHaveLength(1);
+      expect(got[0]).toContain('2/7');
+    });
+
+    it('沒有人勾、只延日期：送「要通知」也沒有人收到', async () => {
+      const id = await klass('沒人勾', '2026-01-31');
+      await parentOf((await enroll(id)).student);
+      on('2026-01-20');
+      await mustReopen(id, '2026-02-28', [], { notifyParents: true });
+      expect(await notes()).toEqual([]);
+    });
+
+    it('預定 2/10 退班、班從 2/20 延到 2/28：他的日期沒變，不發', async () => {
+      const id = await klass('沒變', '2026-02-20');
+      const kid = await enroll(id, { to: '2026-02-10' });
+      await parentOf(kid.student);
+      on('2026-01-20');
+      await mustReopen(id, '2026-02-28', [kid.id], { notifyParents: true });
+      expect(await notes()).toEqual([]);
+    });
+
+    it.each([
+      ['有課排回：只列 2/10 以前的', ['02', '04', '09', '11', '16'], '，2/2、2/4、2/9 恢復上課'],
+      ['他那天以前沒有課排回：不寫恢復上課', ['23'], ''],
+    ])('預定 2/10 退班、班恢復到 2/28，寫上到 2/10；%s', async (_, days, back) => {
+      const id = await klass(`到十號 ${days.length}`, '2026-06-30');
+      for (const d of days) await session(id, `2026-02-${d}`);
+      const kid = await enroll(id, { name: '小明', to: '2026-02-10' });
+      await end(id, '2026-01-15', '2026-01-15');
+      await parentOf(kid.student);
+      on('2026-01-20');
+      const all = (await backable(id, '2026-02-28')).map((s) => s.sessionId);
+      await mustReopen(id, '2026-02-28', [kid.id], { sessionIds: all });
+      const title = `到十號 ${days.length}繼續上到 2/10`;
+      expect(await notes()).toEqual([`${title} 小明 ${title}${back}`]);
+    });
+
+    it('兄弟同班、日期不同：同一則裡一人一句', async () => {
+      const id = await klass('兄弟', '2026-06-30');
+      for (const day of ['2026-02-09', '2026-02-16']) await session(id, day);
+      const older = await enroll(id, { name: '甲', to: '2026-02-10' });
+      const younger = await enroll(id, { name: '乙' });
+      await end(id, '2026-01-15', '2026-01-15');
+      for (const k of [older, younger]) await parentOf(k.student);
+      on('2026-01-20');
+      const all = (await backable(id, '2026-02-28')).map((s) => s.sessionId);
+      await mustReopen(id, '2026-02-28', [older.id, younger.id], { sessionIds: all });
+      const got = await notes();
+      expect(got).toHaveLength(1);
+      expect(got[0]).toContain('兄弟上課日期有變動 ');
+      expect(got[0]).toContain('甲 兄弟繼續上到 2/10，2/9 恢復上課');
+      expect(got[0]).toContain('乙 兄弟繼續上到 2/28，2/9、2/16 恢復上課');
+    });
   });
 
   // ── 擋下來的 ────────────────────────────────────────────
@@ -1358,7 +1427,31 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       for (const id of [withKid, empty])
         expect((await put(id, { endDate: '2026-04-30' })).status).toBe(409);
       expect((await put(withKid, { endDate: '2026-04-30' })).body['error']).toContain('有人報名');
+      // 只看還沒恢復的收班紀錄：恢復過、還是沒人的，之後直接改
+      await mustReopen(empty, '2026-04-30', []);
+      expect((await put(empty, { endDate: '2026-05-31' })).status).toBe(200);
     });
+
+    it.each(['2026-05-31', null])(
+      '只恢復到一半的（5/15），再改到 %s：後面還有收班取消的課，409；視窗列得出來',
+      async (to) => {
+        const id = await upcoming(`一半 ${to}`);
+        await q("update classes set end_date = '2026-05-31' where id = $1", [id]);
+        for (const day of ['2026-05-04', '2026-05-18', '2026-05-25']) await session(id, day);
+        await end(id, '2026-01-20', '2026-04-30');
+        const half = (await backable(id, '2026-05-15')).map((s) => s.sessionId);
+        await mustReopen(id, '2026-05-15', [], { sessionIds: half });
+        // 還沒碰到那幾堂的可以直接改
+        expect((await put(id, { endDate: '2026-05-16' })).status).toBe(200);
+        expect(await put(id, { endDate: to })).toMatchObject({
+          status: 409,
+          body: { code: 'CLASS_REOPEN_REQUIRED' },
+        });
+        expect((await backable(id, to)).map((s) => s.date)).toEqual(
+          expect.arrayContaining(['2026-05-18', '2026-05-25']),
+        );
+      },
+    );
 
     it('停用的班：改晚、送 isActive:true 都 409，還是停用', async () => {
       const id = await upcoming('停用的');

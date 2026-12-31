@@ -763,20 +763,28 @@ export async function notifyClassEndOnly(
     readonly batchId: string;
     /** 一批好幾班時一班一則（#3454），不能只用 batchId 去重 */
     readonly classId: string;
+    /** 班恢復時：一個家長的孩子標題不一樣才用這句 */
     readonly title: string;
     readonly ended?: {
       readonly studentIds: readonly string[];
       readonly sentence: string;
-      /**
-       * 班恢復（#3469）：前面帶孩子名字（同班兩個孩子、只有一個勾回來時要分得出是誰），也發給學生本人 ——
-       * 收班的停課通知他收得到，不發他不知道班又要上
-       */
-      readonly reopened?: boolean;
     };
+    /**
+     * 班恢復（#3469），學生 id → 他的標題與句子：每個人上到哪天不同。前面帶孩子名字（同班兩個孩子、只有一個
+     * 勾回來時要分得出是誰），同一位家長併成一則。也發給學生本人 —— 收班的停課通知他收得到，不發他不知道班又要上
+     */
+    readonly reopened?: ReadonlyMap<string, { readonly title: string; readonly sentence: string }>;
     readonly cancelledMeals: ReadonlyMap<string, readonly string[]>;
   },
 ): Promise<number> {
-  const ids = [...new Set([...(input.ended?.studentIds ?? []), ...input.cancelledMeals.keys()])];
+  const { reopened } = input;
+  const ids = [
+    ...new Set([
+      ...(input.ended?.studentIds ?? []),
+      ...(reopened?.keys() ?? []),
+      ...input.cancelledMeals.keys(),
+    ]),
+  ];
   if (ids.length === 0) return 0;
   const { data, error } = await supabase
     .from('students')
@@ -787,7 +795,7 @@ export async function notifyClassEndOnly(
     .in('id', ids);
   if (error) throw new Error(error.message);
   const children = new Map<string, Map<string, string>>();
-  const studentUsers: string[] = [];
+  const studentUsers = new Map<string, { title: string; sentence: string }>();
   for (const st of (data ?? []) as unknown as Array<{
     id: string;
     name: string;
@@ -799,14 +807,15 @@ export async function notifyClassEndOnly(
     }[];
   }>) {
     // 條件同 `notifyParents`
+    const own = reopened?.get(st.id);
     if (
-      input.ended?.reopened &&
+      own &&
       st.user_id &&
       st.is_active &&
       st.account_active &&
       st.user_id !== input.actorUserId
     ) {
-      studentUsers.push(st.user_id);
+      studentUsers.set(st.user_id, own);
     }
     for (const { parents: p } of st.parent_student_relations ?? []) {
       if (!p?.user_id || p.org_id !== input.orgId || p.status !== 'active') continue;
@@ -814,6 +823,19 @@ export async function notifyClassEndOnly(
       children.set(p.user_id, (children.get(p.user_id) ?? new Map()).set(st.id, st.name));
     }
   }
+  /** 日期一樣的孩子併一句：「小華、小美 …繼續上到 2/28；小明 …繼續上到 2/10」 */
+  const reopenedLine = (kids: ReadonlyMap<string, string>) => {
+    const names = new Map<string, string[]>();
+    for (const [id, name] of [...kids].sort(([, a], [, b]) => a.localeCompare(b))) {
+      const sentence = reopened?.get(id)?.sentence;
+      if (sentence) names.set(sentence, [...(names.get(sentence) ?? []), name]);
+    }
+    return [...names].map(([sentence, who]) => `${who.join('、')} ${sentence}`).join('；');
+  };
+  const titleOf = (kids: ReadonlyMap<string, string>) => {
+    const titles = new Set([...kids.keys()].map((id) => reopened?.get(id)?.title ?? input.title));
+    return titles.size === 1 ? [...titles][0]! : input.title;
+  };
   const rows = [...children].map(([userId, kids]) => ({
     org_id: input.orgId,
     user_id: userId,
@@ -821,29 +843,27 @@ export async function notifyClassEndOnly(
     kind: 'schedule_change',
     dedupe_key: `schedule_change:parent:meals:${input.batchId}:${input.classId}`,
     payload: {
-      title: input.title,
+      title: titleOf(kids),
       body: [
-        input.ended?.reopened
-          ? `${[...kids.values()].sort().join('、')} ${input.ended.sentence}`
-          : input.ended?.sentence,
+        reopened ? reopenedLine(kids) : input.ended?.sentence,
         mealSentence(kids, input.cancelledMeals),
       ]
         .filter(Boolean)
         .join('。'),
-      url: input.ended ? '/parent/schedule' : '/parent/meals',
+      url: input.ended || reopened ? '/parent/schedule' : '/parent/meals',
     },
     push_status: 'pending',
     push_error: null,
   }));
   // 內文不寫名字：他就是本人
-  for (const userId of studentUsers) {
+  for (const [userId, { title, sentence }] of studentUsers) {
     rows.push({
       org_id: input.orgId,
       user_id: userId,
       role: 'student',
       kind: 'schedule_change',
       dedupe_key: `schedule_change:student:reopen:${input.batchId}:${input.classId}`,
-      payload: { title: input.title, body: input.ended!.sentence, url: '/parent/schedule' },
+      payload: { title, body: sentence, url: '/parent/schedule' },
       push_status: 'pending',
       push_error: null,
     });

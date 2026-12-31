@@ -3352,6 +3352,8 @@ const ClassReopenPreviewSchema = z
         blocked: z.string().nullable(),
         /** 老師已封存：排回來但沒有老師 */
         teacherGone: z.boolean(),
+        /** 有補課名單：排回就會通知名單上的家長 */
+        listed: z.boolean(),
       }),
     ),
     /** 收班時跟著取消的家長申請，要重新送 */

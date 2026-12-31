@@ -57,6 +57,8 @@ export interface ReopenSession {
   readonly blocked: string | null;
   /** 老師已封存：排回來但沒有老師 */
   readonly teacherGone: boolean;
+  /** 有補課名單：排回就會通知名單上的家長，跟勾了誰無關 */
+  readonly listed: boolean;
 }
 
 export interface ClassReopenPreview {
@@ -111,6 +113,7 @@ interface SessionRow {
   teacher_busy: boolean;
   covered: boolean;
   teacher_gone: boolean;
+  listed: boolean;
 }
 
 interface ClassRow {
@@ -241,7 +244,8 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
             exists (select 1 from public.sessions m
                      where (m.makeup_for_session_id = s.id or m.makeup_for_session_id = s.makeup_for_session_id)
                        and m.org_id = s.org_id and m.id <> s.id and m.status <> 'cancelled') as covered,
-            s.teacher_id is not null and t.status is distinct from 'active' as teacher_gone
+            s.teacher_id is not null and t.status is distinct from 'active' as teacher_gone,
+            coalesce(cardinality(s.attendee_ids), 0) > 0 as listed
        from public.sessions s
        left join public.staff t on t.id = s.teacher_id
       where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status = 'cancelled'
@@ -316,6 +320,7 @@ async function read(db: Queryable, input: ClassReopenInput): Promise<Read | Clas
               ? '老師那個時間有別的課'
               : null,
         teacherGone: s.teacher_gone,
+        listed: s.listed,
       })),
       cancelledRequests: requests,
       cancelledMeals: meals,
@@ -334,8 +339,8 @@ export async function previewClassReopen(
 export interface ClassReopened {
   readonly preview: ClassReopenPreview;
   readonly batchId: string;
-  /** 勾回來的 */
-  readonly students: readonly ReopenStudent[];
+  /** 勾回來的；`before`＝恢復前會上到哪天，跟 `until` 一樣就是他的日期沒變 */
+  readonly students: readonly (ReopenStudent & { readonly before: string | null })[];
   /** 排回的課；`attendees`＝補課名單（沒有名單是 null） */
   readonly sessions: readonly (ReopenSession & { readonly attendees: readonly string[] | null })[];
 }
@@ -432,10 +437,11 @@ export function reopenClass(
         r.attendee_ids,
       ]),
     );
+    const lastOf = new Map(rows.map((r) => [r.id, earlier(r.effective_to, cls.end_date)]));
     return {
       preview,
       batchId,
-      students,
+      students: students.map((s) => ({ ...s, before: lastOf.get(s.enrollmentId) ?? null })),
       sessions: lessons.map((s) => ({ ...s, attendees: attendees.get(s.sessionId) ?? null })),
     };
   });
@@ -504,8 +510,14 @@ export function postponeEmptyClass(
                          and (e.status in ${IN_CLASS} or exists (
                            select 1 from public.enrollment_end_snapshots x where x.enrollment_id = e.id))) as people,
               exists (select 1 from public.class_end_runs r
-                       where r.org_id = $1::uuid and r.class_id = $2::uuid and r.reopened_at is null) as ended`,
-      [orgId, classId],
+                       where r.org_id = $1::uuid and r.class_id = $2::uuid and r.reopened_at is null)
+              -- 收過班、只恢復到一半：這次要延到的那段還有收班取消的課，直接改會停在那裡
+              or exists (select 1 from public.sessions s
+                          where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status = 'cancelled'
+                            and s.session_date > $3::date
+                            and ($4::date is null or s.session_date <= $4::date)
+                            and (${CLASS_END_RUN_ID_SQL}) is not null) as ended`,
+      [orgId, classId, endBefore, endDate],
     );
     if (used[0]!.people) return 'enrolled';
     if (used[0]!.ended) return 'reopen';
