@@ -361,6 +361,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         'notifications',
         'parents',
         'students',
+        'staff',
         'classes',
         'courses',
         'subjects',
@@ -649,6 +650,74 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       });
       expect(res.status).toBe(409);
       expect(await everything(id)).toEqual(was);
+    });
+
+    it('同班撞課、老師撞課：不能排回並寫原因；老師已封存：排回來但沒有老師', async () => {
+      const teacher = (user: string, name: string) =>
+        one(
+          "insert into staff (org_id, user_id, display_name, status) values ($1, $2, $3, 'active')",
+          [ctx.orgId, user, name],
+        );
+      const [busy, gone] = [await teacher(ctx.userId, '王'), await teacher(fx.parentUser, '李')];
+      const id = await klass('撞課', '2026-06-30');
+      await session(id, '2026-02-02');
+      await session(id, '2026-02-04', { teacher: busy });
+      const archived = await session(id, '2026-02-09', { teacher: gone });
+      const kid = await enroll(id);
+      await end(id, '2026-01-15', '2026-01-15');
+      // 收班之後才排的：同班 19:00 一堂、老師到別班代 2/4
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, '2026-02-02', '19:00', '21:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, id],
+      );
+      await session(await klass('別班', null), '2026-02-04', { teacher: busy });
+      await q("update staff set status = 'archived' where id = $1", [gone]);
+      on('2026-01-20');
+      const { sessions } = await preview(id, '2026-02-28');
+      expect(sessions.map((s) => [s.date, s.blocked])).toEqual([
+        ['2026-02-02', '這班那個時間已經有課'],
+        ['2026-02-04', '老師那個時間有別的課'],
+        ['2026-02-09', null],
+      ]);
+      await mustReopen(id, '2026-02-28', [kid.id], { sessionIds: [archived] });
+      expect(
+        await q(
+          'select status, teacher_id, assignment_status::text as a from sessions where id = $1',
+          [archived],
+        ),
+      ).toEqual([{ status: 'scheduled', teacher_id: null, a: 'unassigned' }]);
+    });
+
+    it('收班取消的餐、跟著取消的申請：列出來、不自動恢復；堂數制寫剩幾堂', async () => {
+      const id = await klass('餐與申請', '2026-06-30');
+      for (const day of JAN) await session(id, day);
+      const kid = await enroll(id, { name: '小華' });
+      await q(
+        'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, 3)',
+        [ctx.orgId, kid.id],
+      );
+      const meal = await one(
+        `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+         values ($1, $2, $3, '2026-01-21', 80)`,
+        [ctx.orgId, fx.campus, kid.student],
+      );
+      await q(
+        `insert into enrollment_requests (org_id, student_id, class_id, status, enrollment_id, requested_by)
+         values ($1, $2, $3, 'awaiting_payment', $4, $5)`,
+        [ctx.orgId, kid.student, id, kid.id, ctx.userId],
+      );
+      await end(id, '2026-01-15', '2026-01-15');
+      on('2026-01-16');
+      expect(await preview(id, '2026-02-28')).toMatchObject({
+        cancelledRequests: 1,
+        cancelledMeals: [{ name: '小華', dates: ['2026-01-21'] }],
+        students: [{ packLeft: 3 }],
+      });
+      await mustReopen(id, '2026-02-28', [kid.id]);
+      expect(await q('select ordered from meal_records where id = $1', [meal])).toEqual([
+        { ordered: false },
+      ]);
     });
 
     it('收班留下的 0 元紀錄：排回的那堂清掉，沒排回的留著', async () => {
