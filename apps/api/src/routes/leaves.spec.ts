@@ -135,6 +135,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           status: 'active',
           enrollment_pauses: [],
           enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -174,6 +176,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           status: 'active',
           enrollment_pauses: [],
           enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -213,6 +217,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           status: 'active',
           enrollment_pauses: [],
           enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -243,6 +249,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           status: 'active',
           enrollment_pauses: [],
           enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -273,6 +281,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           status: 'active',
           enrollment_pauses: [],
           enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });
@@ -306,6 +316,8 @@ describe('buildLeaveAttendanceUpserts', () => {
           status: 'active',
           enrollment_pauses: [],
           enrollment_end_snapshots: null,
+          own_class: null,
+          enrollment_withdrawal_plans: [],
         },
       ],
     });

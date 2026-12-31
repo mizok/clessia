@@ -274,6 +274,8 @@ describe('停著的時間（R47，#3402）', () => {
         last_day_until: null,
         enrollment_pauses: [],
         enrollment_end_snapshots: null,
+        own_class: null,
+        enrollment_withdrawal_plans: [],
       });
     expect(pauseOn(row('pending_payment'), '2099-01-01', evening)).toBe('unpaid');
     expect(row('active').pauses).toEqual([]);

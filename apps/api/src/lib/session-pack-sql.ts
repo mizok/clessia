@@ -2,7 +2,12 @@ import { DAILY_SESSION_SQL } from './attendance-mode';
 import { CARD_ON_DAY_SQL, SESSION_ENDED_SQL } from './card-days';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession } from './leave-covers-session';
-import { leftBeforeMakeup, SESSION_START_SQL, studentLeaves } from './makeup-leave';
+import {
+  afterClassEndSql,
+  leftBeforeMakeup,
+  SESSION_START_SQL,
+  studentLeaves,
+} from './makeup-leave';
 import { remainingSessions, type AttendanceStatus } from './session-pack';
 import { ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
 
@@ -109,7 +114,7 @@ export async function attendanceStatusesViaSql(
   return [...recorded, ...(await unrecordedAbsences(db, p))];
 }
 
-/** 補課、上課前就請假、也沒有來的（老師點成缺席也一樣）：不扣堂，不看班級的請假設定（#3471）。回那幾堂記的狀態 */
+/** 補課（含調到他結束日之後的）、上課前就請假、也沒有來的（老師點成缺席也一樣）：不扣堂，不看班級的請假設定（#3471）。回那幾堂記的狀態 */
 async function freeMakeups(db: Queryable, p: PackScope): Promise<AttendanceStatus[]> {
   const { rows } = await db.query(
     `select s.id as "sessionId", s.session_date::text as date,
@@ -119,6 +124,7 @@ async function freeMakeups(db: Queryable, p: PackScope): Promise<AttendanceStatu
        join public.attendance_records ar on ar.event_id = s.event_id and ar.student_id = $3::uuid
       where s.org_id = $1::uuid and s.class_id = $2::uuid and s.status <> 'cancelled'
         and s.attendee_ids is not null and ar.status <> 'present'
+        and (s.makeup_for_session_id is not null or ${afterClassEndSql('$3::uuid')})
         and ${IN_SCOPE_SQL}
         and ${NOT_OWN_TRIAL_SQL}
         and not ${studentPausedSql('ar.student_id')}`,

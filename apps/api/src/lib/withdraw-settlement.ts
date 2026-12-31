@@ -1,4 +1,11 @@
 import type { Pool, PoolClient } from 'pg';
+import {
+  CLASS_END_COLUMNS_SQL,
+  classEndOf,
+  ENDED_WITH_CLASS_BEFORE_SQL,
+  type ClassEndMark,
+  type ClassEndRow,
+} from './session-roster';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
@@ -166,6 +173,8 @@ export interface EnrollmentRow {
   readonly original_to: string | null;
   /** 報名之後的收班把結束日收到哪天；沒有收班是 null */
   readonly run_end: string | null;
+  /** `classEndOf`：算錢時不當提早退班用（#3471） */
+  readonly classEnd: ClassEndMark | null;
   /** 被班級提前結束截掉過（有結束快照，#3459） */
   readonly has_end_snapshot: boolean;
   readonly class_end: string | null;
@@ -348,7 +357,8 @@ export async function readEnrollment(
                 and r.reopened_at is null) as run_end,
             c.leave_deducts_session, o.proration_basis::text as proration_basis,
             e.billing_mode::text as billing_mode, c.name as class_name, c.campus_id,
-            (select ft.calendar_id from public.fee_templates ft where ft.id = e.fee_template_id) as calendar_id
+            (select ft.calendar_id from public.fee_templates ft where ft.id = e.fee_template_id) as calendar_id,
+            ${CLASS_END_COLUMNS_SQL}
        from public.enrollments e
        join public.classes c on c.id = e.class_id
        join public.organizations o on o.id = e.org_id
@@ -358,7 +368,8 @@ export async function readEnrollment(
       where e.org_id = $1::uuid and e.id = $2::uuid`,
     [orgId, enrollmentId],
   );
-  return rows[0] as EnrollmentRow | undefined;
+  const row = rows[0] as (EnrollmentRow & ClassEndRow) | undefined;
+  return row && { ...row, classEnd: classEndOf(row) };
 }
 
 export interface ItemRow {
@@ -651,6 +662,7 @@ export async function readUnbilled(
           lastDayUntil: capped ? enrollment.last_day_until : lastDayUntil,
           createdAt: new Date(enrollment.created_at).toISOString(),
           classEndDate: enrollment.class_end,
+          classEnd: classEndAt(enrollment, capped ? served : lastDay),
         },
         period,
       ),
@@ -672,6 +684,10 @@ interface Usage {
   readonly total: number;
   readonly unit: 'session' | 'day';
 }
+
+/** 選的最後上課日就是他報名的結束日，才可能是跟著班結束；選早的是自己要走 */
+const classEndAt = (e: EnrollmentRow, lastDay: string): ClassEndMark | null =>
+  lastDay === e.effective_to ? e.classEnd : null;
 
 const earliest = (...days: Array<string | null>): string | null =>
   days.filter((d) => d !== null).sort()[0] ?? null;
@@ -725,7 +741,8 @@ export const asBilled = (
     .map((s) => forStudent(s, studentId))
     .map((s) =>
       s.state === 'class_ended' && s.cancelledAt !== null && Date.parse(s.cancelledAt) >= issued
-        ? { ...s, state: 'held' as const, actualDate: s.originalDate }
+        ? // 開帳當時還沒有補課，名單一起拿掉，不然又會被判成沒排他
+          { ...s, state: 'held' as const, actualDate: s.originalDate, attendeeIds: null }
         : s,
     );
 };
@@ -740,6 +757,8 @@ export const billedWho = (
   effectiveFrom: cover.from,
   createdAt: new Date(enrollment.created_at).toISOString(),
   classEndDate: item.billed_class_end,
+  // 開的時候有預定退班的，那張只開到預定那天
+  classEnd: item.billed_to === null ? enrollment.classEnd : null,
   effectiveTo: cover.to,
   lastDayUntil: enrollment.last_day_until,
   billedAt: item.issued,
@@ -788,6 +807,7 @@ async function tuitionUsage(
       effectiveFrom: from,
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
+      classEnd: classEndAt(enrollment, stopDay),
       billedAt: item.issued,
     };
     const full = sessionCounts(
@@ -799,7 +819,7 @@ async function tuitionUsage(
       // 補課上課前就請假的，照停課沒補算（#3471）；分母不變，開帳時還不知道他會請假
       const leaves = await makeupLeaves(db, {
         orgId: input.orgId,
-        cancelledSessionIds: rows.filter((s) => s.state === 'made_up').map((s) => s.sessionId),
+        sessionIds: rows.filter((s) => s.attendeeIds !== null).map((s) => s.sessionId),
       });
       const used = sessionCounts(
         rows.map((s) =>
@@ -920,6 +940,8 @@ export async function mealsAfterLeaving(
   input: Pick<PlanInput, 'orgId' | 'enrollmentId' | 'today'> & {
     /** 同一次一起不來的別班（作廢帳單「他不報了」一次好幾班，#3494） */
     readonly alsoLeaving?: readonly string[];
+    /** 班結束後的名單：那天的補課有勾他，人會來，餐留著（#3471）。自己退班的不給 */
+    readonly keepMakeupDays?: boolean;
   },
   enrollment: Pick<EnrollmentRow, 'student_id'>,
   lastDay: string,
@@ -927,7 +949,9 @@ export async function mealsAfterLeaving(
   // 離開的那天起，要離開的報名都不算有課
   const leaving = {
     leaving: 'e.id = any($5::uuid[])',
-    leavingStillComes: 'm.meal_date <= $3::date',
+    leavingStillComes: input.keepMakeupDays
+      ? `(m.meal_date <= $3::date or (s.attendee_ids is not null and ${ENDED_WITH_CLASS_BEFORE_SQL}))`
+      : 'm.meal_date <= $3::date',
   };
   const { rows } = await db.query(
     `select m.meal_date::text as date,

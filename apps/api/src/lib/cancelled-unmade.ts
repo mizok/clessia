@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { CLASS_END_COLUMNS_SQL, classEndOf, type ClassEndRow } from './session-roster';
 
 import type { Queryable } from './identity-sql';
 import {
@@ -67,7 +68,7 @@ interface Candidate {
   run_at: string | null;
 }
 
-interface EnrollmentRow {
+interface EnrollmentRow extends ClassEndRow {
   id: string;
   class_id: string;
   student_id: string;
@@ -182,7 +183,9 @@ async function scanSessions(
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
        left join public.class_end_runs r on r.id = (${CLASS_END_RUN_ID_SQL})
-      where s.org_id = $1::uuid and s.status = 'cancelled' and s.makeup_for_session_id is null
+      where s.org_id = $1::uuid and s.makeup_for_session_id is null
+        -- 調走、恢復上課、有名單的：沒勾到的人對他也是停課沒補（#3471）
+        and (s.status = 'cancelled' or s.attendee_ids is not null)
         and ($2::uuid[] is null or s.class_id = any($2::uuid[]))
         and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
         and ($4::uuid[] is null or s.id = any($4::uuid[]))
@@ -205,7 +208,7 @@ async function scanSessions(
     `select e.id, e.class_id, e.student_id, e.status::text as status, e.billing_mode::text as billing_mode,
             e.effective_from::text as effective_from, e.effective_to::text as effective_to,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
-            c.end_date::text as class_end, ft.calendar_id
+            c.end_date::text as class_end, ft.calendar_id, ${CLASS_END_COLUMNS_SQL}
        from public.enrollments e
        join public.classes c on c.id = e.class_id
        left join public.fee_templates ft on ft.id = e.fee_template_id
@@ -282,7 +285,7 @@ async function scanSessions(
   }>;
 
   const days = await classDays(db, { orgId, classIds });
-  const leaves = await makeupLeaves(db, { orgId, cancelledSessionIds: sessions.map((s) => s.id) });
+  const leaves = await makeupLeaves(db, { orgId, sessionIds: sessions.map((s) => s.id) });
 
   const cache = new Map<string, Promise<Map<string, PeriodSession[]>>>();
   const rowsOf = (classId: string, period: DateRange) => {
@@ -343,6 +346,7 @@ async function scanSessions(
           lastDayUntil: e.last_day_until,
           createdAt: new Date(e.created_at).toISOString(),
           classEndDate: e.class_end,
+          classEnd: classEndOf(e),
           billedAt: invoice?.invoice_at,
         },
         period,

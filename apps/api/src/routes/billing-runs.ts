@@ -1,4 +1,10 @@
-import { orEndedWithClass, WITH_CLASS_EMBED } from '../lib/session-roster';
+import {
+  orEndedWithClass,
+  WITH_CLASS_EMBED,
+  CLASS_END_EMBED,
+  classEndOf,
+  type ClassEndRow,
+} from '../lib/session-roster';
 import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -452,11 +458,11 @@ async function planRun(
   // 撈到底：大校的 active 報名會超過 1000 筆（#1934），少撈的那些這個月就沒開到
   // 班一律帶：名字與結束日是 R26 要的；受限者另用 campus_id 篩
   const enrollmentSelect =
-    'id, student_id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, adjustment_note, fee_templates(amount, calendar_id), classes!inner(name, end_date, campus_id)';
+    'id, status, student_id, class_id, billable_from, effective_to, last_day_until, created_at, agreed_amount, adjustment_note, fee_templates(amount, calendar_id), classes!inner(name, end_date, campus_id)';
   const enrollmentRows = await mustReadAll('學費候選報名', (from, to) => {
     let enrollmentQuery = supabase
       .from('enrollments')
-      .select(enrollmentSelect)
+      .select(`${enrollmentSelect}, ${CLASS_END_EMBED}`)
       .eq('org_id', orgId)
       .eq('status', 'active')
       .eq('billing_mode', isMonthRun ? 'monthly' : 'period');
@@ -468,7 +474,9 @@ async function planRun(
   const endedWithClassRows = await mustReadAll('隨班結束的報名', (from, to) => {
     let q = supabase
       .from('enrollments')
-      .select(`${enrollmentSelect}, enrollment_end_snapshots!inner(status)`)
+      .select(
+        `${enrollmentSelect}, ${CLASS_END_EMBED.replace('enrollment_end_snapshots(', 'enrollment_end_snapshots!inner(')}`,
+      )
       .eq('org_id', orgId)
       .eq('status', 'withdrawal')
       .eq('enrollment_end_snapshots.status', 'active')
@@ -512,6 +520,7 @@ async function planRun(
     lastDayUntil: (row['last_day_until'] as string | null) ?? null,
     createdAt: row['created_at'] as string,
     classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
+    classEnd: classEndOf(row as unknown as ClassEndRow),
   });
 
   // ── 停權期間沒來的堂不收（#3455）：跟恢復時補開同一支 ──

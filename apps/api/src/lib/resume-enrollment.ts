@@ -159,6 +159,8 @@ export async function planResume(
     lastDayUntil: enrollment.last_day_until,
     createdAt: new Date(enrollment.created_at).toISOString(),
     classEndDate: enrollment.class_end,
+    // 停權中的不算跟著班結束
+    classEnd: null,
   });
 
   // ── 已經開的帳單 ───────────────────────────────────────────

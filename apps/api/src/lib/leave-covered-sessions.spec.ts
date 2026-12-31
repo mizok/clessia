@@ -16,6 +16,8 @@ const row = (over: Partial<CoveredSessionCandidate>): CoveredSessionCandidate =>
   last_day_until: null,
   enrollment_pauses: [],
   enrollment_end_snapshots: null,
+  own_class: null,
+  enrollment_withdrawal_plans: [],
   enrollment_status: 'active',
   student_id: 'st',
   attendee_ids: null,

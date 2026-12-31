@@ -7,7 +7,12 @@ import { forStudent, payableSessions, periodSessions, type PeriodSession } from 
 import { notOpenYet, type ClassDays } from './proration';
 import { SESSIONS_THROUGH_SQL } from './schedule-effective';
 import { packsLeft } from './session-pack-sql';
-import { ON_ATTENDEE_LIST_SQL, pausedOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
+import {
+  ON_ATTENDEE_LIST_SQL,
+  pausedOnSessionSql,
+  SUSPENSIONS_SQL,
+  ENDED_WITH_CLASS_BEFORE_SQL,
+} from './session-roster';
 import { classFeeLeft } from './session-waivers';
 import {
   asBilled,
@@ -131,9 +136,30 @@ interface Candidate {
   /** 收班紀錄：提早收的（不是上到原本結束日）、什麼時候收的 */
   readonly early: boolean;
   readonly run_at: string;
+  /** 他的結束日與班最後一堂有名單、沒停的課，取晚的：過了才問錢（擁有者 12-26，#3471） */
+  readonly closes_on: string;
   /** 課排到哪天；固定課表從結束日隔天起涵蓋到哪天（沒有終點＝infinity） */
   readonly through: string | null;
 }
+
+/**
+ * 班真的上完那天（SQL）：結束日與最後一堂有名單、沒停的課，取晚的（擁有者 12-26，#3471）。
+ * 隔天通知（`class-settle-notice.ts`）用同一份，名單才會跟通知同一天出現。`waitsFor`＝哪些課要等（`cs`＝那堂）
+ */
+export const closesOnSql = (
+  classId: string,
+  endDate: string,
+  waitsFor: string,
+) => `greatest(${endDate}, (
+  select max(cs.session_date) from public.sessions cs
+   where cs.class_id = ${classId} and cs.attendee_ids is not null and cs.status <> 'cancelled'
+     and (${waitsFor})))`;
+/** 班恢復之後照常在上，別人的課不用等，只等有勾他的 */
+const CLOSES_ON = closesOnSql(
+  'e.class_id',
+  'e.effective_to',
+  'r.reopened_at is null or e.student_id = any(cs.attendee_ids)',
+);
 
 /**
  * 可能要處理的人。上完也繳清的 `settled_at` 永遠是空的，先在這裡篩掉，不然每次都重算所有結束過的班。
@@ -156,7 +182,8 @@ async function candidates(
             greatest(${SESSIONS_THROUGH_SQL}, (
               select max(coalesce(sch.effective_to, 'infinity'::date)) from public.schedules sch
                where sch.class_id = c.id
-                 and (sch.effective_to is null or sch.effective_to > e.effective_to)))::text as through
+                 and (sch.effective_to is null or sch.effective_to > e.effective_to)))::text as through,
+            ${CLOSES_ON}::text as closes_on
        from public.enrollment_end_snapshots x
        join public.class_end_runs r on r.id = x.run_id
        join public.enrollments e on e.id = x.enrollment_id
@@ -169,8 +196,13 @@ async function candidates(
           $6::uuid is not null
           or exists (select 1 from public.meal_records m
                    where m.org_id = $1::uuid and m.student_id = e.student_id and m.ordered and m.chargeable
-                     and m.invoice_item_id is not null and m.meal_date > greatest($3::date, e.effective_to))
-          or (x.settled_at is null and e.effective_to < $3::date and (
+                     and m.invoice_item_id is not null and m.meal_date > greatest($3::date, e.effective_to)
+                     -- 那天的補課有勾他：會來吃
+                     and not exists (select 1 from public.sessions s
+                                      where s.class_id = e.class_id and s.session_date = m.meal_date
+                                        and s.status <> 'cancelled' and e.student_id = any(s.attendee_ids)
+                                        and ${ENDED_WITH_CLASS_BEFORE_SQL}))
+          or (x.settled_at is null and ${CLOSES_ON} < $3::date and (
             e.status = 'pending_payment' or x.status = 'suspended'
             or exists (select 1 from public.session_packs sp
                         where sp.enrollment_id = e.id and sp.purchased_count > sp.released_count
@@ -245,14 +277,19 @@ function missedOf(
       lastDayUntil: enrollment.last_day_until,
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
+      classEnd: enrollment.classEnd,
       billedAt: item.issued,
     },
     cover.period,
   );
   // 提早收的班，結束日以後又單獨復課的：`payableSessions` 對讀到班結束的人不看日期，這裡要自己看。
-  // 上到原本結束日、只是調到後面的照收，不算
+  // 有名單的已經照名單判過（#3471）；上到原本結束日、只是調到後面的照收，不算
   const revived = (s: PeriodSession) =>
-    early && s.state !== 'cancelled' && dayOf(s) > end && s.originalDate <= cover.range.end;
+    early &&
+    s.state !== 'cancelled' &&
+    s.attendeeIds === null &&
+    dayOf(s) > end &&
+    s.originalDate <= cover.range.end;
   const gone = charged.map((s, i) => !now[i]!.payable || revived(s));
   const missed = charged.filter((_, i) => gone[i]);
   // 要付又停課的在停課清單，不是上到：補課沒排他的，`takenSessionId` 還指著別人補的那堂
@@ -456,7 +493,7 @@ async function settleInvoices(
       counted.set(key, sessions);
       const leaves = await makeupLeaves(db, {
         orgId,
-        cancelledSessionIds: sessions.flatMap((s) => (s.state === 'made_up' ? [s.sessionId] : [])),
+        sessionIds: sessions.flatMap((s) => (s.attendeeIds !== null ? [s.sessionId] : [])),
       });
       const split = missedOf(sessions, enrollment, item, cover, row, leaves);
       // 同一期開了兩張：那幾堂算在先列的那張（同 #3530）。
@@ -560,7 +597,7 @@ async function buildRow(
   const inScope = (campusId: string) => campusIds === null || campusIds.includes(campusId);
   const scope = { orgId, enrollmentId: row.id, today };
   const enrollment = (await readEnrollment(db, orgId, row.id))!;
-  const settling = (!row.settled || redo) && row.end_date < today;
+  const settling = (!row.settled || redo) && row.closes_on < today;
   const cls = shared.days.get(row.class_id) ?? null;
   const all = settling
     ? await settleInvoices(db, scope, row, enrollment, shared.counted, cls, redo)
@@ -584,7 +621,9 @@ async function buildRow(
       i.total > i.netPaid ||
       (packLeft !== null && i.months.length === 0 && i.periodNames.length === 0),
   );
-  const meals = (await mealsAfterLeaving(db, scope, enrollment, row.end_date)).flatMap((m) =>
+  const meals = (
+    await mealsAfterLeaving(db, { ...scope, keepMakeupDays: true }, enrollment, row.end_date)
+  ).flatMap((m) =>
     m.invoiceId !== null && m.unitPrice > 0 && m.date > today && m.date > row.end_date
       ? [
           {
@@ -648,8 +687,8 @@ export async function classSettleList(
     classIds: (ended as Array<{ class_id: string }>).map((r) => r.class_id),
   });
   const found = await candidates(db, input, days);
-  // 還沒過他的結束日、或已經處理過的，只看餐
-  const open = found.filter((r) => !r.settled && r.end_date < today);
+  // 還沒結束（含還有補課沒上）、或已經處理過的，只看餐
+  const open = found.filter((r) => !r.settled && r.closes_on < today);
   const packs = await packsLeft(db, { orgId, enrollmentIds: open.map((r) => r.id), today });
   const out: ClassSettleRow[] = [];
   // 兩班同時結束的學生，同一份餐只列一次
@@ -673,7 +712,7 @@ export async function classSettleList(
 
 /**
  * 一位的表單：還沒決定的跟名單同一份；決定過的（`settledAt` 有值）當成還沒決定重算、帶出上次填的。
- * 結束日還沒過、沒有收班快照、收班前就自己退班的是 null
+ * 結束日還沒過（或還有補課沒上）、沒有收班快照、收班前就自己退班的是 null
  */
 export async function classSettleForm(
   db: Queryable,
@@ -688,7 +727,7 @@ export async function classSettleForm(
   if (!classId) return null;
   const days = await classDays(db, { orgId, classIds: [classId] });
   const row = (await candidates(db, { orgId, today }, days, enrollmentId))[0];
-  if (!row || row.end_date >= today) return null;
+  if (!row || row.closes_on >= today) return null;
   const packs = await packsLeft(db, { orgId, enrollmentIds: [enrollmentId], today });
   return buildRow(
     db,

@@ -1,6 +1,6 @@
 import type { Queryable } from './identity-sql';
 import {
-  ENROLLMENT_END_SQL,
+  CLASS_END_COLUMNS_SQL,
   ENROLLMENT_PAUSES_SQL,
   isListedAfterClassEnd,
   isListedOn,
@@ -174,7 +174,7 @@ export async function loadAcademyExamCounts(
       `select e.class_id, e.student_id,
               e.effective_from::text as effective_from, e.effective_to::text as effective_to,
               e.status, null as last_day_until, ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses,
-              ${ENROLLMENT_END_SQL} as enrollment_end_snapshots
+              ${CLASS_END_COLUMNS_SQL}
          from public.enrollments e
         where e.org_id = $1::uuid and e.status <> 'void'
           and e.class_id in (

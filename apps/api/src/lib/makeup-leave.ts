@@ -1,4 +1,5 @@
 import type { Queryable } from './identity-sql';
+import { ENDED_WITH_CLASS_BEFORE_SQL } from './session-roster';
 import {
   leaveCoversSession,
   toLeaveWindow,
@@ -85,6 +86,11 @@ export const PAST_MAKEUP = {
   code: 'MAKEUP_ALREADY_STARTED',
 };
 
+/** `s` 這堂在這位的結束日之後，他是跟著班結束的（`studentId` 是 SQL 運算式） */
+export const afterClassEndSql = (studentId: string) => `exists (
+  select 1 from public.enrollments e
+   where e.class_id = s.class_id and e.student_id = ${studentId} and ${ENDED_WITH_CLASS_BEFORE_SQL})`;
+
 export interface MakeupLeave {
   readonly makeupSessionId: string;
   /** 最早那張假的建立時間；之後才請的可能要再問一次 */
@@ -93,29 +99,33 @@ export interface MakeupLeave {
 
 /**
  * 排到補課、上課前就請假、也沒有來的人（#3471）：對他來說那堂停課還是沒補。
- * 鍵＝`${停掉那堂 id}|${學生 id}`。停課名單、退班結算共用這一份，不各自查假單。
+ * 調到（或恢復在）他結束日之後的課也是補課；班期內的照一般請假，不在這裡。
+ * 鍵＝`${原本那堂 id}|${學生 id}`。停課名單、退班結算共用這一份，不各自查假單。
  * ponytail: 一位學生查一次假單；只查名單上、假單日期蓋到補課那天的人，量大了再改一次撈完
  */
 export async function makeupLeaves(
   db: Queryable,
-  p: { readonly orgId: string; readonly cancelledSessionIds: readonly string[] },
+  p: { readonly orgId: string; readonly sessionIds: readonly string[] },
 ): Promise<Map<string, MakeupLeave>> {
   const out = new Map<string, MakeupLeave>();
-  if (p.cancelledSessionIds.length === 0) return out;
+  if (p.sessionIds.length === 0) return out;
   const { rows } = await db.query(
-    `select s.id as "sessionId", s.makeup_for_session_id as target, a.student_id,
+    `select s.id as "sessionId", coalesce(s.makeup_for_session_id, s.id) as target, a.student_id,
             s.session_date::text as date, to_char(s.start_time, 'HH24:MI') as "startTime",
             to_char(s.end_time, 'HH24:MI') as "endTime", ${SESSION_START_SQL} as "startsAt"
        from public.sessions s
        cross join lateral unnest(s.attendee_ids) a(student_id)
-      where s.org_id = $1::uuid and s.makeup_for_session_id = any($2::uuid[]) and s.status <> 'cancelled'
+      where s.org_id = $1::uuid and s.status <> 'cancelled'
+        and (s.makeup_for_session_id = any($2::uuid[])
+             or (s.id = any($2::uuid[]) and s.makeup_for_session_id is null
+                 and ${afterClassEndSql('a.student_id')}))
         and exists (select 1 from public.leave_requests l
                      where l.org_id = s.org_id and l.student_id = a.student_id
                        and s.session_date between l.start_date and l.end_date)
         and not exists (select 1 from public.attendance_records ar
                          where ar.event_id = s.event_id and ar.student_id = a.student_id
                            and ar.status = 'present')`,
-    [p.orgId, p.cancelledSessionIds],
+    [p.orgId, p.sessionIds],
   );
   const leavesOf = new Map<string, StudentLeave[]>();
   for (const r of rows as Array<

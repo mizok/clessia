@@ -2,7 +2,7 @@ import { isCancelledSession } from './cancelled-session';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 import {
   ENROLLED_STATUS_SQL,
-  ENROLLMENT_END_SQL,
+  CLASS_END_COLUMNS_SQL,
   ENROLLMENT_PAUSES_SQL,
   isOnSessionRoster,
   ON_ATTENDEE_LIST_SQL,
@@ -29,11 +29,12 @@ with page as (
   where lr.org_id = $1 and lr.id = any($2::uuid[])
 ), cand as (
   select p.id as leave_id, b.session_id, true as bound, null::date as eff_from, null::date as eff_to, null::time as until,
-         null::json as pauses, null::text as enrollment_status, null::json as ended
+         null::json as pauses, null::text as enrollment_status, null::json as enrollment_end_snapshots,
+         null::json as own_class, null::json as enrollment_withdrawal_plans
   from page p
   join public.leave_request_sessions b on b.leave_request_id = p.id and b.org_id = $1
   union all
-  select p.id, s.id, false, e.effective_from, e.effective_to, e.last_day_until, ${ENROLLMENT_PAUSES_SQL}, e.status::text, ${ENROLLMENT_END_SQL}
+  select p.id, s.id, false, e.effective_from, e.effective_to, e.last_day_until, ${ENROLLMENT_PAUSES_SQL}, e.status::text, ${CLASS_END_COLUMNS_SQL}
   from page p
   join public.enrollments e on e.org_id = $1 and e.student_id = p.student_id and ${ENROLLED_STATUS_SQL}
   join public.sessions s on s.org_id = $1 and s.class_id = e.class_id
@@ -48,7 +49,7 @@ select c.leave_id, c.bound, s.id as session_id, s.status,
   to_char(c.eff_from, 'YYYY-MM-DD') as effective_from,
   to_char(c.eff_to, 'YYYY-MM-DD') as effective_to,
   to_char(c.until, 'HH24:MI:SS') as last_day_until,
-  c.pauses as enrollment_pauses, c.enrollment_status, c.ended as enrollment_end_snapshots,
+  c.pauses as enrollment_pauses, c.enrollment_status, c.enrollment_end_snapshots, c.own_class, c.enrollment_withdrawal_plans,
   p.student_id, s.attendee_ids
 from cand c
 join page p on p.id = c.leave_id
@@ -74,6 +75,8 @@ export interface CoveredSessionCandidate {
   /** 綁定型沒有 */
   enrollment_status: string | null;
   enrollment_end_snapshots: EnrollmentRangeRow['enrollment_end_snapshots'];
+  own_class: EnrollmentRangeRow['own_class'];
+  enrollment_withdrawal_plans: EnrollmentRangeRow['enrollment_withdrawal_plans'] | null;
   student_id: string;
   attendee_ids: readonly string[] | null;
 }
@@ -105,6 +108,8 @@ export function coveredSessionsOf(
           last_day_until: row.last_day_until,
           enrollment_pauses: row.enrollment_pauses ?? [],
           enrollment_end_snapshots: row.enrollment_end_snapshots,
+          own_class: row.own_class,
+          enrollment_withdrawal_plans: row.enrollment_withdrawal_plans ?? [],
         }),
         row.student_id,
         {

@@ -2,7 +2,7 @@ import type { Queryable } from './identity-sql';
 import {
   COUNTED_RECORD_SQL,
   ENROLLED_STATUS_SQL,
-  ENROLLMENT_END_SQL,
+  CLASS_END_JSON_SQL,
   ENROLLMENT_PAUSES_SQL,
 } from './session-roster';
 
@@ -123,7 +123,7 @@ export async function enrollmentRangesViaSql(
         'class_id', e.class_id, 'student_id', e.student_id, 'effective_from', e.effective_from,
         'effective_to', e.effective_to, 'last_day_until', e.last_day_until,
         'status', e.status, 'enrollment_pauses', ${ENROLLMENT_PAUSES_SQL},
-        'enrollment_end_snapshots', ${ENROLLMENT_END_SQL})), '[]'::json) as result
+        ${CLASS_END_JSON_SQL})), '[]'::json) as result
        from public.enrollments e
       where e.org_id = $1::uuid
         and ${ENROLLED_STATUS_SQL}

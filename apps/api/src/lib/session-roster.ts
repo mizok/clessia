@@ -56,15 +56,26 @@ export const ON_ATTENDEE_LIST_SQL =
   '(s.attendee_ids is null or e.student_id = any(s.attendee_ids))';
 
 /**
- * 他（報名 `e`）跟著班結束，而這堂（`s`）在他結束日之後（#3471）。JS 版是 `endedWithClassBefore`，
- * 兩版用同一組例子對（`contract/roster-after-class-end-3471.contract.ts`）
+ * 他（報名 `e`）跟著班結束，而這堂（`s`）在他結束日之後（#3471）。JS 版是 `endedWithClassBefore`（條件的說明在那裡），
+ * 兩版用同一組例子對（`contract/roster-after-class-end-3471.contract.ts`）。
+ * 多一個 JS 版看不到的：同一班又重新報名、那天新的那筆有效，舊的這筆就不算，不然一堂扣兩次
  */
-export const ENDED_WITH_CLASS_BEFORE_SQL = `(e.status = 'withdrawal' and e.effective_to < s.session_date and exists (
-  select 1 from public.enrollment_end_snapshots xs
+export const ENDED_WITH_CLASS_BEFORE_SQL = `(e.effective_to < s.session_date and exists (
+  select 1 from public.classes xc
+    left join public.enrollment_end_snapshots xs on xs.enrollment_id = e.id
     left join public.class_end_runs xr on xr.id = xs.run_id
-   where xs.enrollment_id = e.id and xs.status = 'active'
-     and (xs.effective_to is null or xs.effective_to >= s.session_date
-          or xs.effective_to >= xr.class_end_date_before)))`;
+   where xc.id = e.class_id
+     and (e.status = 'active' or (e.status = 'withdrawal' and xs.status = 'active'))
+     and case when xs.id is null then e.effective_to >= xc.end_date
+              else xs.effective_to is null or xs.effective_to >= s.session_date
+                   or xs.effective_to >= xr.class_end_date_before end)
+  and not exists (
+  select 1 from public.enrollment_withdrawal_plans xw where xw.enrollment_id = e.id and xw.ended_at is null)
+  and not exists (
+  select 1 from public.enrollments xe
+   where xe.class_id = e.class_id and xe.student_id = e.student_id and xe.id <> e.id
+     and xe.status in ('active', 'suspended', 'withdrawal') and xe.effective_from <= s.session_date
+     and (xe.effective_to >= s.session_date or (xe.effective_to is null and xe.status <> 'withdrawal'))))`;
 
 /**
  * 這堂課（`s`）在報名（`e`）的生效區間裡，不管停沒停；有補課名單的還要在名單上（#3471）——
@@ -197,14 +208,14 @@ export interface EnrollmentRange {
   lastDayUntil?: string | null;
   /** 停權期間、繳費前（R47，#3402）：這兩段裡的課不算缺席、不扣堂 */
   pauses: readonly EnrollmentPause[];
-  /** 跟著班結束的人，收班前的兩個日子；自己退班的、還沒結束的是 null。必填：漏撈會讓他從之後的補課名單消失（#3471） */
+  /** 判他是不是跟著班結束的兩個日子（`classEndOf`）。必填：漏撈會讓他從班結束後的補課名單消失（#3471） */
   readonly classEnd: ClassEndMark | null;
 }
 
 export interface ClassEndMark {
-  /** 收班前他自己的結束日；null＝沒填 */
+  /** 他自己的結束日，收過班的看收班前；null＝沒填 */
   readonly own: string | null;
-  /** 班原本的結束日；null＝沒有期限 */
+  /** 班的結束日，收過班的看收班前；null＝沒有期限 */
   readonly classBefore: string | null;
 }
 
@@ -232,34 +243,42 @@ export interface RosterSession extends SessionSlot {
 }
 
 /**
- * 收班快照，判「結束日之後還算不算他」要的欄位；已經含在 `ENROLLMENT_RANGE_COLUMNS`，不要再疊 `WITH_CLASS_EMBED`。
- * supabase-js 會把一對一的嵌入推成陣列，實際回的是物件
+ * `classEndOf` 要的關聯（REST）；已經含在 `ENROLLMENT_RANGE_COLUMNS`，不要再疊 `WITH_CLASS_EMBED`。
+ * supabase-js 會把一對一的嵌入推成陣列，實際回的是物件。
+ * 班要用欄位名 `class_id(…)` 嵌：寫 `classes(…)` 的話，同一個查詢再嵌一次班、又用 `classes.…` 篩選時會認到這個
  */
-const CLASS_END_EMBED =
-  'enrollment_end_snapshots(status, effective_to, class_end_runs(class_end_date_before))';
+export const CLASS_END_EMBED =
+  'enrollment_end_snapshots(status, effective_to, class_end_runs(class_end_date_before)), own_class:class_id(end_date), enrollment_withdrawal_plans(ended_at)';
 
 /** 先用日期濾報名的 REST 查詢要多放的一項（`.or` 裡）：跟著班結束的人，要不要算由 TS 看名單 */
-export const ENDED_WITH_CLASS_OR = 'and(status.eq.withdrawal,enrollment_end_snapshots.not.is.null)';
+export const ENDED_WITH_CLASS_OR =
+  'status.eq.active,and(status.eq.withdrawal,enrollment_end_snapshots.not.is.null)';
 
 /** 判在不在籍要撈的報名欄位（REST）。跟 `toEnrollmentRange` 一組：問 `isEnrolledOn` 的都走這兩個（#3310） */
 export const ENROLLMENT_RANGE_COLUMNS = `status, effective_from, effective_to, last_day_until, enrollment_pauses(kind, started_at, ended_at), ${CLASS_END_EMBED}`;
 
-/** `ENROLLMENT_RANGE_COLUMNS` 撈回來的列 */
-export interface EnrollmentRangeRow {
+/** `classEndOf` 要的列 */
+export interface ClassEndRow {
   readonly status: string;
-  readonly effective_from: string;
   readonly effective_to: string | null;
+  readonly enrollment_end_snapshots: {
+    readonly status: string;
+    readonly effective_to: string | null;
+    readonly class_end_runs: { readonly class_end_date_before: string | null } | null;
+  } | null;
+  readonly own_class: { readonly end_date: string | null } | null;
+  readonly enrollment_withdrawal_plans: ReadonlyArray<{ readonly ended_at: string | null }>;
+}
+
+/** `ENROLLMENT_RANGE_COLUMNS` 撈回來的列 */
+export interface EnrollmentRangeRow extends ClassEndRow {
+  readonly effective_from: string;
   readonly last_day_until: string | null;
   readonly enrollment_pauses: ReadonlyArray<{
     readonly kind: PauseKind;
     readonly started_at: string | null;
     readonly ended_at: string | null;
   }>;
-  readonly enrollment_end_snapshots: {
-    readonly status: string;
-    readonly effective_to: string | null;
-    readonly class_end_runs: { readonly class_end_date_before: string | null } | null;
-  } | null;
 }
 
 /** 自己用 SQL 撈報名（別名 `e`）時的 `enrollment_pauses` 欄，形狀跟 REST 一樣 */
@@ -268,12 +287,25 @@ export const ENROLLMENT_PAUSES_SQL = `(
            'kind', p.kind, 'started_at', p.started_at, 'ended_at', p.ended_at)), '[]'::json)
     from public.enrollment_pauses p where p.enrollment_id = e.id)`;
 
-/** 自己用 SQL 撈報名（別名 `e`）時的 `enrollment_end_snapshots` 欄，形狀跟 REST 一樣 */
-export const ENROLLMENT_END_SQL = `(
+/** 自己用 SQL 撈報名（別名 `e`）時的 `CLASS_END_EMBED`：欄名 → 運算式，形狀跟 REST 一樣 */
+const CLASS_END_PARTS: Readonly<Record<string, string>> = {
+  enrollment_end_snapshots: `(
   select json_build_object('status', x.status, 'effective_to', x.effective_to,
            'class_end_runs', json_build_object('class_end_date_before', r.class_end_date_before))
     from public.enrollment_end_snapshots x join public.class_end_runs r on r.id = x.run_id
-   where x.enrollment_id = e.id)`;
+   where x.enrollment_id = e.id)`,
+  own_class: `(select json_build_object('end_date', oc.end_date) from public.classes oc where oc.id = e.class_id)`,
+  enrollment_withdrawal_plans: `(
+  select coalesce(json_agg(json_build_object('ended_at', w.ended_at)), '[]'::json)
+    from public.enrollment_withdrawal_plans w where w.enrollment_id = e.id)`,
+};
+export const CLASS_END_COLUMNS_SQL = Object.entries(CLASS_END_PARTS)
+  .map(([name, sql]) => `${sql} as ${name}`)
+  .join(', ');
+/** 同上，放進 `json_build_object` 用 */
+export const CLASS_END_JSON_SQL = Object.entries(CLASS_END_PARTS)
+  .map(([name, sql]) => `'${name}', ${sql}`)
+  .join(', ');
 
 export type EnrollmentSpan = Omit<EnrollmentRange, 'classId' | 'studentId'>;
 
@@ -292,15 +324,28 @@ export function toEnrollmentRange(row: EnrollmentRangeRow): EnrollmentSpan {
             from: p.started_at,
             to: p.ended_at,
           })),
-    classEnd:
-      statusBeforeClassEnd(row) === 'active'
-        ? {
-            own: row.enrollment_end_snapshots?.effective_to ?? null,
-            classBefore:
-              row.enrollment_end_snapshots?.class_end_runs?.class_end_date_before ?? null,
-          }
-        : null,
+    classEnd: classEndOf(row),
   };
+}
+
+/**
+ * 判他是不是跟著班結束的兩個日子：有收班快照的看快照（不管現在在籍還是退班，重開沒勾回來的仍在籍），
+ * 沒有的看現在的（班還沒結束就先排好補課的人）。要在籍、或收班時在籍；有還沒到的預定退班不算（#3471）
+ */
+export function classEndOf(row: ClassEndRow): ClassEndMark | null {
+  const snapshot = row.enrollment_end_snapshots;
+  const active =
+    row.status === 'active' || (row.status === 'withdrawal' && snapshot?.status === 'active');
+  // 單元測試的假資料多半不帶這幾個關聯
+  if (!active || (row.enrollment_withdrawal_plans ?? []).some((p) => p.ended_at === null)) {
+    return null;
+  }
+  return snapshot
+    ? {
+        own: snapshot.effective_to,
+        classBefore: snapshot.class_end_runs?.class_end_date_before ?? null,
+      }
+    : { own: row.effective_to, classBefore: row.own_class?.end_date ?? null };
 }
 
 /**
@@ -354,11 +399,10 @@ export const coversRosterSession = (
 ): boolean =>
   isOnAttendeeList(session.attendeeIds, studentId) &&
   (coversSession(range, session.date, session) ||
-    (session.date !== null &&
-      isListedAfterClassEnd(range, studentId, session.date, [session.attendeeIds])));
+    (session.date !== null && !!session.attendeeIds && endedWithClassBefore(range, session.date)));
 
 /**
- * 他跟著班結束、`date` 在他結束日之後，而那天有一堂的補課名單寫了他（#3471、#3473）。
+ * 他跟著班結束、`date` 在他結束日之後、沒停權，而那天有一堂的補課名單寫了他（#3471、#3473）。
  * 沒有名單的課不算全班都來，所以不用 `isOnAttendeeList`（它遇到 null 回 true）
  */
 export const isListedAfterClassEnd = (
@@ -369,7 +413,8 @@ export const isListedAfterClassEnd = (
 ): boolean =>
   !!studentId &&
   attendeeLists.some((ids) => ids?.includes(studentId)) &&
-  endedWithClassBefore(range, date);
+  endedWithClassBefore(range, date) &&
+  pauseOn(range, date) === null;
 
 /**
  * 只看「那天」的課務通知：那天任何一堂有他就算（#3471）。聯絡簿、教務日誌用 `isListedWithMakeups`。
@@ -589,7 +634,9 @@ export function rosterStateOf(
   studentId: string | null | undefined,
   session: RosterSession & { readonly date: string },
 ): PauseKind | null | undefined {
-  const states = ranges
+  // 同一班又重新報名的：那天有效的那筆說了算，跟著班結束的舊報名不算（SQL 版同一條）
+  const current = ranges.filter((range) => coversSession(range, session.date, session));
+  const states = (current.length > 0 ? current : ranges)
     .filter((range) => coversRosterSession(range, studentId, session))
     .map((range) => pauseOn(range, session.date, session));
   return states.includes(null) ? null : states[0];
@@ -661,7 +708,7 @@ export function statusBeforeClassEnd<S extends string>(row: {
  * 他是跟著班結束的，而且 `date` 在他結束日之後 —— 這種人那天只認補課名單（#3473、#3471）。SQL 版是 `ENDED_WITH_CLASS_BEFORE_SQL`。
  * 看他自己的結束日，不看班的：班重開、他沒勾回來的，名單上有他就還算。
  *
- * 本來就排定提早離開的不算：收班前他的結束日早於班原本的結束日，也早於 `date`。
+ * 本來就排定提早離開的不算：他的結束日早於班的結束日，也早於 `date`（收過班的都看收班前）。
  * 改到期日不會把他從補課名單拿掉，收班記的又是在籍，不擋會把他算進離開之後的課。
  */
 export function endedWithClassBefore(
@@ -672,3 +719,14 @@ export function endedWithClassBefore(
   const { own, classBefore } = range.classEnd;
   return own === null || own >= date || (classBefore !== null && own >= classBefore);
 }
+
+/** 他停在 `effectiveTo` 是因為班結束，不是自己提早走（算錢用，班重開之後才分得出來）。沒有結束日的是 false */
+export const leftWithClass = ({
+  effectiveTo: to,
+  classEnd: mark,
+}: Pick<EnrollmentSpan, 'effectiveTo' | 'classEnd'>): boolean =>
+  !!mark &&
+  to !== null &&
+  (mark.own === null ||
+    mark.own > to ||
+    (mark.classBefore !== null && mark.own >= mark.classBefore));

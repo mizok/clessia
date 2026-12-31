@@ -228,6 +228,7 @@ export async function priceFirstItem(
     lastDayUntil: null,
     createdAt: input.createdAt ?? new Date().toISOString(),
     classEndDate: cls?.end ?? null,
+    classEnd: null,
   };
   const sessionsIn = async (range: DateRange) =>
     (await billableSessions(db, { orgId, classIds: [input.classId], period: range })).get(

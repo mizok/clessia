@@ -25,6 +25,8 @@ describe('buildAcademyExamExpectedCounts', () => {
     enrollment_pauses: [],
     last_day_until: null,
     enrollment_end_snapshots: null,
+    own_class: null,
+    enrollment_withdrawal_plans: [],
   };
   const exams = [{ id: 'exam-1', examDate: '2026-04-10' }];
   const examClasses = [{ exam_id: 'exam-1', class_id: 'class-1' }];
@@ -70,6 +72,8 @@ describe('buildAcademyExamExpectedCounts', () => {
             ],
             last_day_until: null,
             enrollment_end_snapshots: null,
+            own_class: null,
+            enrollment_withdrawal_plans: [],
           },
         ],
         scores: [],
@@ -107,6 +111,8 @@ describe('buildAcademyExamExpectedCounts', () => {
             ],
             last_day_until: null,
             enrollment_end_snapshots: null,
+            own_class: null,
+            enrollment_withdrawal_plans: [],
           },
         ],
         scores: [],
@@ -337,6 +343,8 @@ describe('班結束後補課那天的考試：認補課名單（#3473）', () =>
       effective_to: null as string | null,
       class_end_runs: { class_end_date_before: '2026-01-30' as string | null },
     },
+    own_class: { end_date: '2026-01-30' },
+    enrollment_withdrawal_plans: [],
   };
   const makeups = (...lists: Array<string[] | null>) =>
     toDaySlots(
@@ -372,6 +380,8 @@ describe('班結束後補課那天的考試：認補課名單（#3473）', () =>
       status: 'active',
       effective_to: null,
       enrollment_end_snapshots: null,
+      own_class: null,
+      enrollment_withdrawal_plans: [],
     };
     expect(isOnExamRoster(active, 'a', '2026-02-03', makeups(['hua']))).toBe(true);
   });

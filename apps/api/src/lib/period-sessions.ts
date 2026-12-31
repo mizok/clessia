@@ -12,7 +12,12 @@
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 import type { Queryable } from './identity-sql';
 import type { DateRange } from './proration';
-import { isOnAttendeeList } from './session-roster';
+import {
+  endedWithClassBefore,
+  isOnAttendeeList,
+  leftWithClass,
+  type ClassEndMark,
+} from './session-roster';
 import { coveredThrough, SESSIONS_THROUGH_SQL, type ScheduleRange } from './schedule-effective';
 import { addDaysToDateString } from './taipei-date';
 
@@ -31,7 +36,7 @@ export interface PeriodSession {
   readonly cancelledAt: string | null;
   /** 查出席／名單看這一堂：已補＝補課那堂，停課沒補＝null，其餘＝sessionId */
   readonly takenSessionId: string | null;
-  /** 補課那堂的名單（`sessions.attendee_ids`，#3471）；沒補、或補課沒有名單＝null */
+  /** 要看的那堂（`takenSessionId`）的名單（`sessions.attendee_ids`，#3471）；沒補、或沒有名單＝null */
   readonly attendeeIds: readonly string[] | null;
   /** 原本那堂是收班取消的（不管後來有沒有補）。`state` 是全班的；沒排進補課的人要看這個 */
   readonly classEndCancelled: boolean;
@@ -63,6 +68,7 @@ interface Row {
   makeup_id: string | null;
   makeup_date: string | null;
   makeup_start: string | null;
+  attendee_ids: string[] | null;
   makeup_attendees: string[] | null;
   trials: OwnTrial[] | null;
 }
@@ -120,7 +126,7 @@ export async function periodSessions(
             (${CLASS_END_RUN_ID_SQL}) is not null as class_end_cancelled,
             m.id as makeup_id, m.session_date::text as makeup_date,
             to_char(m.start_time, 'HH24:MI') as makeup_start,
-            m.attendee_ids as makeup_attendees,
+            s.attendee_ids, m.attendee_ids as makeup_attendees,
             (select json_agg(json_build_object('studentId', tr.student_id, 'at', ts.created_at))
                from ${TRIALS_FROM_SQL} where ts.session_id in (s.id, m.id)) as trials
        from public.sessions s
@@ -375,6 +381,7 @@ function toPeriodSession(r: Row, originalDate: string): PeriodSession {
     state: originalDate === r.session_date ? 'held' : 'moved',
     cancelledAt: null,
     takenSessionId: r.id,
+    attendeeIds: r.attendee_ids,
   };
 }
 
@@ -389,6 +396,11 @@ export interface PayableEnrollment {
   /** `enrollments.created_at`（ISO）；還沒建的（試算、續課預估）給現在 */
   readonly createdAt: string;
   readonly classEndDate: string | null;
+  /**
+   * `classEndOf`：跟著班結束的不當提早退班，班重開之後也一樣（#3471）。必填，漏了會少收補課那堂。
+   * `effectiveTo` 不是他報名的結束日時（退班試算選的日子、還沒建的報名）給 null
+   */
+  readonly classEnd: ClassEndMark | null;
   /** 看已經開的帳單才給：開帳那一刻（ISO）。之後才排的試聽，那堂已經收過學費，照算（#3489） */
   readonly billedAt?: string;
 }
@@ -419,9 +431,9 @@ export const CANCELLED_BEFORE_LAST_DAY_DEFAULT: 'waive' | 'charge' = 'waive';
 
 const TAIPEI_MIDNIGHT = (date: string) => Date.parse(`${date}T00:00:00+08:00`);
 
-/** 這一堂對他來說是什麼：補課沒排他，就當作沒補（#3471）。逐位學生列堂的（退費勾堂）也用這支 */
+/** 這一堂對他來說是什麼：補課、調課、恢復的課沒排他，就當作停課沒補（#3471）。逐位學生列堂的（退費勾堂）也用這支 */
 export function forStudent<T extends CountedSession>(row: T, studentId: string | null): T {
-  if (row.state !== 'made_up' || isOnAttendeeList(row.attendeeIds, studentId)) return row;
+  if (isOnAttendeeList(row.attendeeIds, studentId)) return row;
   return {
     ...row,
     state: row.classEndCancelled ? 'class_ended' : 'cancelled',
@@ -445,7 +457,16 @@ export function payableSessions(
   // 報名那一刻＝least(created_at, effective_from 當天 00:00)：補登過去日期的用 effective_from（計畫席 12-26）
   const enrolledAt = Math.min(Date.parse(enrollment.createdAt), TAIPEI_MIDNIGHT(from));
   // 比班早退班：有最後上課日、早於班結束日（班沒有結束日就算）
-  const beforeClassEnd = to !== null && (classEndDate === null || to < classEndDate);
+  const endsBefore = to !== null && (classEndDate === null || to < classEndDate);
+  // 跟著班結束的不算提早退班：班後來恢復到後面，他停在原本那天不是自己走的（#3471）
+  const leftBehind = endsBefore && leftWithClass(enrollment);
+  const beforeClassEnd = endsBefore && !leftBehind;
+  /** 班結束之後、名單上有他的那堂（同點名名單） */
+  const listedAfterEnd = (s: CountedSession) =>
+    s.actualDate !== null &&
+    !!enrollment.studentId &&
+    !!s.attendeeIds?.includes(enrollment.studentId) &&
+    endedWithClassBefore(enrollment, s.actualDate);
   // 「早於期末」只給停課沒補的堂用（⑩）：整期上完才退班的停課跟班上的決定
   const leftEarly = beforeClassEnd && to < period.end;
   // 整期都不在：插班日晚於期末、或最後上課日早於期初，這期一堂都不收（計畫席 12-26，#3500 第 3 處）
@@ -464,13 +485,17 @@ export function payableSessions(
     if (isOwnTrial(s.trials, enrollment)) return false;
     // 歸哪一期看原本那天（periodSessions 已經篩過）；這個人收不收：
     // 照常上、調過課的看實際上課那天（#3245 晚五題第 2 題，插班同一條；反方席＋討論席 12-26）
-    if (absent || s.state === 'class_ended') return false;
+    if (s.state === 'class_ended') return false;
     const actual = s.actualDate ?? s.originalDate;
+    if (listedAfterEnd(s)) return actual >= from && !inGap(actual);
+    if (absent) return false;
     // 讀到班結束的照原本那天收（1/27 調到 2/3 不算沒上到），只扣最後一天幾點以後的
     const tookIt = (date: string, time: string | null) =>
       beforeClassEnd ? beforeLastDay(date, time) : !cutOnLastDay(date, time);
     if (s.state === 'held' || s.state === 'moved') {
-      return actual >= from && !inGap(actual) && tookIt(actual, s.startTime);
+      // 班恢復到後面、他沒回來：原本就在他結束日之後的課不是他的（期繳到 6 月，2/6 不收）
+      const mine = !leftBehind || s.originalDate <= to!;
+      return mine && actual >= from && !inGap(actual) && tookIt(actual, s.startTime);
     }
     // 停課、停課已補：插班這一側看原本那天，報名前就停掉的不付（補課有自己的名單，新來的預設不收）
     const started =

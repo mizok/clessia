@@ -49,6 +49,7 @@ const who = (over: Partial<PayableEnrollment> = {}): PayableEnrollment => ({
   lastDayUntil: null,
   createdAt: '2026-08-20T02:00:00.000Z',
   classEndDate: null,
+  classEnd: null,
   ...over,
 });
 const fee = (rows: PeriodSession[], e: PayableEnrollment, opts = {}) => {

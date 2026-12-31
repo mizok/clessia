@@ -1,0 +1,649 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { undecidedSessions } from '../lib/cancelled-unmade';
+import { createChildDb } from '../lib/child-db';
+import { endFinishedClasses } from '../lib/class-auto-end';
+import { applyClassEnd } from '../lib/class-end';
+import { classSettleList } from '../lib/class-settle';
+import { enqueueClassSettleNotices } from '../lib/class-settle-notice';
+import { PERMISSIONS } from '../lib/permissions';
+import { withTx } from '../lib/pg-tx';
+import { packsLeft } from '../lib/session-pack-sql';
+import {
+  COVERS_SESSION_SQL,
+  ENROLLED_ON_SESSION_SQL,
+  ENROLLMENT_RANGE_COLUMNS,
+  isOnSessionRoster,
+  toEnrollmentRange,
+  type EnrollmentRangeRow,
+} from '../lib/session-roster';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { CLASS_END_CASES, endAfterClose } from '../test-utils/class-end-cases';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * **#3471 第 3 張 3a：班結束之後的課，名單、堂數、錢、通知都認「勾了誰」**，對真的本機 DB 跑。
+ * 範圍與定案：https://github.com/mizok/clessia/issues/3471#issuecomment-8253358732
+ *
+ * 班每週二，1 月 4 堂：1/6、13、20、27，1/30 結束；1/27 那堂調到 2/3，名單直接寫進 `attendee_ids`。
+ * 班結束走真的收班程式；班重開照 #3693 的做法直接寫（它還沒進 main）。
+ */
+
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+const ctx = { orgId: '', admin: '' };
+const client = () =>
+  createServiceClientFromEnv({ SUPABASE_URL: URL!, SUPABASE_SECRET_KEY: KEY! } as never);
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = client();
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      const authPool = {
+        query: pool!.query.bind(pool),
+        connect: pool!.connect.bind(pool),
+        end: async () => undefined,
+      };
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.admin);
+      set('roles', ['admin']);
+      set('permissions', [...PERMISSIONS]);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase, null, ctx.orgId, authPool as never));
+      set('campusScope', null);
+      set('auth', { pool: authPool });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+const END = '2026-01-30';
+const MADE = '2026-02-03';
+const JAN = ['2026-01-06', '2026-01-13', '2026-01-20', '2026-01-27'];
+
+run('#3471 班結束之後的課認名單', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (text: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${text} returning id`, values))[0]!.id;
+  const fx = { course: '' };
+  const post = async (path: string, body: unknown) => {
+    const res = await app.request(
+      path,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+
+  interface Kid {
+    readonly id: string;
+    readonly student: string;
+  }
+  const newStudent = (name: string) =>
+    one("insert into students (org_id, name, grade) values ($1, $2, 'J1')", [ctx.orgId, name]);
+  const enroll = async (
+    klass: string,
+    over: {
+      to?: string | null;
+      mode?: string;
+      student?: string;
+      from?: string;
+      status?: string;
+    } = {},
+  ): Promise<Kid> => {
+    const student = over.student ?? (await newStudent('學生'));
+    const id = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount,
+                                effective_from, effective_to)
+       values ($1, $2, $3, $4, $5, 2000, $6, $7)`,
+      [
+        ctx.orgId,
+        klass,
+        student,
+        over.status ?? 'active',
+        over.mode ?? 'monthly',
+        over.from ?? '2026-01-01',
+        over.to ?? null,
+      ],
+    );
+    return { id, student };
+  };
+  const session = async (klass: string, date: string, list: string[] | null = null, hour = 18) => {
+    const event = await one(
+      `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       select $1, 'session', '課', $2, $4::time, $5::time, campus_id from classes where id = $3`,
+      [ctx.orgId, date, klass, `${hour}:00`, `${hour + 1}:00`],
+    );
+    return one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status,
+                             assignment_status, event_id, attendee_ids)
+       values ($1, $2, $3, $6, $7, 'scheduled', 'unassigned', $4, $5)`,
+      [ctx.orgId, klass, date, event, list, `${hour}:00`, `${hour + 1}:00`],
+    );
+  };
+  const move = async (id: string, from: string, to: string, list: string[] | null) => {
+    await q('update sessions set session_date = $2, attendee_ids = $3 where id = $1', [
+      id,
+      to,
+      list,
+    ]);
+    await q(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+       values ($1, $2, 'reschedule', 'single', $3)`,
+      [ctx.orgId, id, from],
+    );
+  };
+  const newClass = async (end: string | null = END) => {
+    const name = crypto.randomUUID().slice(0, 8);
+    const campus = await one('insert into campuses (org_id, name) values ($1, $2)', [
+      ctx.orgId,
+      name,
+    ]);
+    const klass = await one(
+      `insert into classes (org_id, campus_id, course_id, name, start_date, end_date)
+       values ($1, $2, $3, $4, '2026-01-01', $5)`,
+      [ctx.orgId, campus, fx.course, name, end],
+    );
+    return { campus, klass };
+  };
+  /** 一班一個分校、1 月四堂 */
+  const january = async () => {
+    const c = await newClass();
+    const ids: string[] = [];
+    for (const d of JAN) ids.push(await session(c.klass, d));
+    return { ...c, ids, last: ids[3]! };
+  };
+  const bill = async (kid: Kid, month = '2026-01-01', amount = 2000) => {
+    const inv = await one(
+      `insert into invoices (org_id, campus_id, student_id, issued_at, created_at)
+       select $1, c.campus_id, $2, '2026-01-02', '2026-01-02T00:00:00+08:00'
+         from enrollments e join classes c on c.id = e.class_id where e.id = $3`,
+      [ctx.orgId, kid.student, kid.id],
+    );
+    await q(
+      `insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month)
+       values ($1, $2, 'tuition', $3, $4)`,
+      [inv, kid.id, amount, month],
+    );
+    await q(
+      `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+       values ($1, $2, 'payment', $3, '2026-01-02', 'cash', $4)`,
+      [ctx.orgId, inv, amount, ctx.admin],
+    );
+    return inv;
+  };
+  const autoEnd = () => endFinishedClasses(pool!, '2026-01-31', [ctx.orgId]);
+  /** 提早收班：在 `endDate` 那天收 */
+  const endEarly = (klass: string, endDate: string) =>
+    withTx(pool!, (db) =>
+      applyClassEnd(db, {
+        orgId: ctx.orgId,
+        classId: klass,
+        endDate,
+        today: endDate,
+        now: '21:00',
+        deactivate: false,
+        userId: ctx.admin,
+        reason: '班級提前結束',
+        batchId: crypto.randomUUID(),
+        actorName: null,
+      }),
+    );
+  /** 班恢復到 `end`，沒有人勾回來（快照留著） */
+  const extend = async (klass: string, end = '2026-02-28') => {
+    await q('update classes set end_date = $2 where id = $1', [klass, end]);
+    await q('update class_end_runs set reopened_at = now() where class_id = $1', [klass]);
+  };
+  const mark = (id: string, kid: Kid, status: string) =>
+    q(
+      `insert into attendance_records (org_id, event_id, student_id, status)
+       select $1, event_id, $2, $3 from sessions where id = $4`,
+      [ctx.orgId, kid.student, status, id],
+    );
+  /** 這堂的名單上有誰（報名 id）：SQL 版與 JS 版（報名走 PostgREST）要一樣 */
+  const rosterOf = async (id: string) => {
+    const [s] = await q<{ class_id: string; date: string; list: string[] | null }>(
+      'select class_id, session_date::text as date, attendee_ids as list from sessions where id = $1',
+      [id],
+    );
+    const bySql = await q<{ id: string }>(
+      `select e.id from enrollments e join sessions s on s.id = $1 and s.class_id = e.class_id
+        where ${ENROLLED_ON_SESSION_SQL}`,
+      [id],
+    );
+    const { data, error } = await client()
+      .from('enrollments')
+      .select(`id, student_id, ${ENROLLMENT_RANGE_COLUMNS}`)
+      .eq('class_id', s!.class_id);
+    expect(error).toBeNull();
+    const slot = { date: s!.date, startTime: '18:00', endTime: '20:00', attendeeIds: s!.list };
+    const byJs = (
+      data as unknown as Array<EnrollmentRangeRow & { id: string; student_id: string }>
+    ).filter((e) => isOnSessionRoster(toEnrollmentRange(e), e.student_id, slot));
+    const sql = bySql.map((r) => r.id).sort();
+    expect(byJs.map((r) => r.id).sort(), 'JS 版跟 SQL 版不一樣').toEqual(sql);
+    return sql;
+  };
+  /** 停課沒補課那張名單（這班、這人） */
+  const unmade = async (klass: string, kid: Kid) =>
+    (await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [klass] }))
+      .filter((s) => s.enrollmentId === kid.id)
+      .map((s) => s.sessionId);
+  /** 班結束後處理的名單（這班、這人） */
+  const settle = async (klass: string, kid: Kid, today: string) =>
+    (
+      await classSettleList(pool!, { orgId: ctx.orgId, campusIds: null, classId: klass, today })
+    ).find((r) => r.enrollmentId === kid.id);
+  const missed = async (klass: string, kid: Kid, today: string) =>
+    (await settle(klass, kid, today))?.invoices.flatMap((i) => i.missed) ?? [];
+
+  beforeAll(async () => {
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    ctx.admin = admin!.user_id;
+    ctx.orgId = await one(
+      "insert into organizations (name) values ('#3471 契約：班結束後的名單')",
+      [],
+    );
+    const campus = await one("insert into campuses (org_id, name) values ($1, '課程校')", [
+      ctx.orgId,
+    ]);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    fx.course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, campus, subject],
+    );
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    const db = await pool!.connect();
+    try {
+      await db.query('begin');
+      await db.query("set local session_replication_role = 'replica'");
+      await db.query(
+        'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+        [ctx.orgId],
+      );
+      for (const t of [
+        'payment_records',
+        'invoices',
+        'meal_records',
+        'daily_checkins',
+        'checkin_cards',
+        'attendance_records',
+        'session_packs',
+        'leave_requests',
+        'schedule_changes',
+        'sessions',
+        'events',
+        'enrollment_withdrawal_plans',
+        'enrollment_end_snapshots',
+        'class_end_runs',
+        'enrollments',
+        'notifications',
+        'students',
+        'classes',
+        'courses',
+        'subjects',
+        'campuses',
+        'audit_logs',
+      ]) {
+        await db.query(`delete from ${t} where org_id = $1`, [ctx.orgId]);
+      }
+      await db.query('delete from organizations where id = $1', [ctx.orgId]);
+      await db.query('commit');
+    } finally {
+      db.release();
+    }
+  }, 120_000);
+
+  describe('他是不是跟著班結束：JS 與 SQL 同一組例子', () => {
+    describe.each(['已改成退班', '班重開、沒勾回來，仍在籍', '班還沒結束就先排好'] as const)(
+      '%s',
+      (kind) => {
+        it.each(CLASS_END_CASES)('$name', async ({ own, classBefore, date, counts }) => {
+          const planned = kind === '班還沒結束就先排好';
+          const { klass } = await newClass(planned ? classBefore : END);
+          const to = planned ? own : endAfterClose(own);
+          const kid = await enroll(klass, {
+            to,
+            status: kind === '已改成退班' ? 'withdrawal' : 'active',
+          });
+          if (!planned) {
+            const runId = await one(
+              `insert into class_end_runs (org_id, class_id, end_date, class_end_date_before, batch_id)
+               values ($1, $2, $3, $4, gen_random_uuid())`,
+              [ctx.orgId, klass, END, classBefore],
+            );
+            await q(
+              `insert into enrollment_end_snapshots (org_id, run_id, enrollment_id, status, effective_to)
+               values ($1, $2, $3, 'active', $4)`,
+              [ctx.orgId, runId, kid.id, own],
+            );
+          }
+          expect(await rosterOf(await session(klass, date, [kid.student]))).toEqual(
+            counts ? [kid.id] : [],
+          );
+          // 名單沒有他的、沒有名單的課（全班都來）：結束日之後都不算
+          expect(await rosterOf(await session(klass, date, [], 10))).toEqual([]);
+          if (to !== null && to < date)
+            expect(await rosterOf(await session(klass, date, null, 14))).toEqual([]);
+        });
+      },
+    );
+
+    it('停權、還沒繳費、有還沒到的預定退班：都不算', async () => {
+      const { klass } = await newClass();
+      const suspended = await enroll(klass, { to: END, status: 'suspended' });
+      const pending = await enroll(klass, { to: END, status: 'pending_payment' });
+      const leaving = await enroll(klass, { to: END });
+      const stays = await enroll(klass, { to: END });
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason)
+         values ($1, $2, $3, '搬家')`,
+        [ctx.orgId, leaving.id, END],
+      );
+      const all = [suspended, pending, leaving, stays].map((k) => k.student);
+      expect(await rosterOf(await session(klass, MADE, all))).toEqual([stays.id]);
+    });
+  });
+
+  it('1/20 就排好 2/3：填到 1/30 的人當下就在名單上，班結束後也在；沒勾的都不在', async () => {
+    const { klass, last } = await january();
+    const picked = await enroll(klass, { to: END });
+    await enroll(klass, { to: END });
+    await move(last, '2026-01-27', MADE, [picked.student]);
+    expect(await rosterOf(last)).toEqual([picked.id]);
+    await autoEnd();
+    expect(await rosterOf(last)).toEqual([picked.id]);
+    await extend(klass);
+    expect(await rosterOf(last)).toEqual([picked.id]);
+  });
+
+  it('小華先被勾進 1/25、後來改成 1/20 到期：不在名單、不算缺席、不扣堂；同學照舊', async () => {
+    const { klass } = await newClass();
+    const hua = await enroll(klass, { to: '2026-01-20', mode: 'session_pack' });
+    const mate = await enroll(klass, { to: END, mode: 'session_pack' });
+    for (const k of [hua, mate]) {
+      await q(
+        `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at)
+         values ($1, $2, 8, '2026-01-01')`,
+        [ctx.orgId, k.id],
+      );
+    }
+    const makeup = await session(klass, '2026-01-25', [hua.student, mate.student]);
+    // 日到班：沒刷卡、沒有紀錄的堂由系統補成缺席去扣
+    await q(
+      `update campuses set card_periods = '{(,)}' where id = (select campus_id from classes where id = $1)`,
+      [klass],
+    );
+    await q(
+      `insert into daily_checkins (org_id, campus_id, student_id, checkin_date, source)
+       select $1, campus_id, $2, '2026-01-25', 'scan' from classes where id = $3`,
+      [ctx.orgId, await newStudent('有刷卡的別人'), klass],
+    );
+    await autoEnd();
+    expect(await rosterOf(makeup)).toEqual([mate.id]);
+    const left = await packsLeft(pool!, {
+      orgId: ctx.orgId,
+      enrollmentIds: [hua.id, mate.id],
+      today: '2026-02-10',
+    });
+    expect([left.get(hua.id), left.get(mate.id)]).toEqual([8, 7]);
+  });
+
+  it('同一班又重新報名：2/3 只算新的那筆', async () => {
+    const { klass, last } = await january();
+    const old = await enroll(klass, { to: END });
+    await move(last, '2026-01-27', MADE, [old.student]);
+    await autoEnd();
+    await extend(klass);
+    const again = await enroll(klass, { student: old.student, from: '2026-02-01' });
+    const rows = await q<{ id: string }>(
+      `select e.id from enrollments e join sessions s on s.id = $1 and s.class_id = e.class_id
+        where ${COVERS_SESSION_SQL}`,
+      [last],
+    );
+    expect(rows.map((r) => r.id)).toEqual([again.id]);
+  });
+
+  it('刷卡：今天的補課有勾他就收、寫成出席；沒勾的、補課停掉的照擋', async () => {
+    const today = getCurrentTaipeiDateString();
+    const end = addDaysToDateString(today, -3);
+    const { campus, klass } = await newClass(end);
+    const picked = await enroll(klass, { to: end });
+    const other = await enroll(klass, { to: end });
+    const makeup = await session(klass, today, [picked.student]);
+    await endFinishedClasses(pool!, today, [ctx.orgId]);
+    const swipe = async (kid: Kid) => {
+      const cardCode = `CK1-${crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
+      await q(
+        `update checkin_cards set revoked_at = now() where student_id = $1 and revoked_at is null`,
+        [kid.student],
+      );
+      await q('insert into checkin_cards (org_id, student_id, code) values ($1, $2, $3)', [
+        ctx.orgId,
+        kid.student,
+        cardCode,
+      ]);
+      return post('/api/daily-checkins', {
+        cardCode,
+        checkinDate: today,
+        campusId: campus,
+        source: 'scan',
+      });
+    };
+    expect(await swipe(other)).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
+    await q("update sessions set status = 'cancelled' where id = $1", [makeup]);
+    expect(await swipe(picked)).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
+    await q("update sessions set status = 'scheduled' where id = $1", [makeup]);
+    expect((await swipe(picked)).status).toBeLessThan(300);
+    expect(
+      await q(
+        `select ar.student_id, ar.status::text as status from attendance_records ar
+           join sessions s on s.event_id = ar.event_id where s.id = $1`,
+        [makeup],
+      ),
+    ).toEqual([{ student_id: picked.student, status: 'present' }]);
+  });
+
+  describe('錢', () => {
+    it('1/27 調到 2/3：勾到的不問；沒勾的、上課前先請假的只在停課沒補課那張名單', async () => {
+      const { klass, last } = await january();
+      const [came, out, off] = [
+        await enroll(klass, { to: END }),
+        await enroll(klass, { to: END }),
+        await enroll(klass, { to: END }),
+      ];
+      for (const k of [came, out, off]) await bill(k);
+      await move(last, '2026-01-27', MADE, [came.student, off.student]);
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by,
+                                     submitted_by_role, created_at)
+         values ($1, $2, $3, $3, $4, 'admin', '2026-02-01')`,
+        [ctx.orgId, off.student, MADE, ctx.admin],
+      );
+      await autoEnd();
+      const lists = async (kid: Kid) => [
+        await unmade(klass, kid),
+        await missed(klass, kid, '2026-02-10'),
+      ];
+      expect(await lists(came)).toEqual([[], []]);
+      expect(await lists(out)).toEqual([[last], []]);
+      expect(await lists(off)).toEqual([[last], []]);
+      // 班恢復、這三位沒勾回來：一樣
+      await extend(klass);
+      expect(await lists(came)).toEqual([[], []]);
+      expect(await lists(out)).toEqual([[last], []]);
+      expect(await lists(off)).toEqual([[last], []]);
+    });
+
+    it('提早收班後單獨恢復 1/27：勾到的不問，沒勾的只在班結束後的名單', async () => {
+      const { klass, last } = await january();
+      const [came, out] = [await enroll(klass), await enroll(klass)];
+      for (const k of [came, out]) await bill(k);
+      await endEarly(klass, '2026-01-15');
+      await q("update sessions set status = 'scheduled', attendee_ids = $2 where id = $1", [
+        last,
+        [came.student],
+      ]);
+      // 1/20 那堂沒恢復，兩位都要問；1/27 只問沒勾的
+      expect(await missed(klass, came, '2026-02-10')).toEqual(['2026-01-20']);
+      expect(await missed(klass, out, '2026-02-10')).toEqual(['2026-01-20', '2026-01-27']);
+      expect([await unmade(klass, came), await unmade(klass, out)]).toEqual([[], []]);
+    });
+
+    it('班恢復後才開 1 月的帳：勾到的 2/3 有收（四堂 2,000），2/6 起的課不收', async () => {
+      const { campus, klass, last } = await january();
+      const kid = await enroll(klass, { to: END });
+      await move(last, '2026-01-27', MADE, [kid.student]);
+      await autoEnd();
+      await extend(klass);
+      await session(klass, '2026-02-06');
+      const preview = async (periodMonth: string) => {
+        const r = await post(`/api/billing-runs/preview?campusId=${campus}`, { periodMonth });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        return [r.body['tuitionEnrollments'], r.body['tuitionTotal']];
+      };
+      expect(await preview('2026-01')).toEqual([1, 2000]);
+      expect(await preview('2026-02')).toEqual([0, 0]);
+    });
+
+    it('勾到的人 2/3 訂了餐、已經開帳：不列成要退；沒勾的要退', async () => {
+      const { campus, klass, last } = await january();
+      const [came, out] = [await enroll(klass, { to: END }), await enroll(klass, { to: END })];
+      for (const k of [came, out]) {
+        const inv = await one(
+          "insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, $2, $3, '2026-01-02')",
+          [ctx.orgId, campus, k.student],
+        );
+        const item = await one(
+          "insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 80)",
+          [inv],
+        );
+        await q(
+          `insert into meal_records (org_id, student_id, meal_date, campus_id, ordered, chargeable,
+                                     unit_price, invoice_item_id)
+           values ($1, $2, $3, $4, true, true, 80, $5)`,
+          [ctx.orgId, k.student, MADE, campus, item],
+        );
+      }
+      await move(last, '2026-01-27', MADE, [came.student]);
+      await autoEnd();
+      const mealsOf = async (kid: Kid) =>
+        (await settle(klass, kid, '2026-01-31'))?.meals.map((m) => m.date) ?? [];
+      expect(await mealsOf(came)).toEqual([]);
+      expect(await mealsOf(out)).toEqual([MADE]);
+    });
+
+    it('補課上課前請假，堂數制不扣；沒請假、點成缺席的照扣', async () => {
+      const { klass, last } = await january();
+      const [off, absent] = [
+        await enroll(klass, { to: END, mode: 'session_pack' }),
+        await enroll(klass, { to: END, mode: 'session_pack' }),
+      ];
+      await q('update classes set leave_deducts_session = true where id = $1', [klass]);
+      for (const k of [off, absent]) {
+        await q(
+          `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at)
+           values ($1, $2, 8, '2026-01-01')`,
+          [ctx.orgId, k.id],
+        );
+      }
+      await move(last, '2026-01-27', MADE, [off.student, absent.student]);
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by,
+                                     submitted_by_role, created_at)
+         values ($1, $2, $3, $3, $4, 'admin', '2026-02-01')`,
+        [ctx.orgId, off.student, MADE, ctx.admin],
+      );
+      await mark(last, off, 'on_leave');
+      await mark(last, absent, 'absent');
+      await autoEnd();
+      const left = await packsLeft(pool!, {
+        orgId: ctx.orgId,
+        enrollmentIds: [off.id, absent.id],
+        today: '2026-02-10',
+      });
+      expect([left.get(off.id), left.get(absent.id)]).toEqual([8, 7]);
+    });
+  });
+
+  describe('最後一堂補課上完的隔天，財務才看到、才通知', () => {
+    const keys = (klass: string) =>
+      q<{ key: string }>(
+        `select distinct dedupe_key as key from notifications
+          where org_id = $1 and kind = 'class_ended' and payload->>'url' like '%' || $2`,
+        [ctx.orgId, klass],
+      );
+    const fire = (today: string) => enqueueClassSettleNotices(pool!, today, [ctx.orgId]);
+    /** 提早收在 1/15、有人要決定，再加一堂 `date` 的補課 */
+    const withMakeup = async (date: string) => {
+      const { klass } = await january();
+      const kid = await enroll(klass);
+      await bill(kid);
+      await endEarly(klass, '2026-01-15');
+      return { klass, kid, makeup: await session(klass, date, [kid.student]) };
+    };
+    beforeAll(async () => {
+      // 收件人：借來的管理員在這個機構要有一列人員資料
+      await q(
+        "insert into staff (org_id, user_id, display_name, status) values ($1, $2, '財務', 'active')",
+        [ctx.orgId, ctx.admin],
+      ).catch(() => undefined);
+    });
+
+    it('補課排在結束 10 天後（1/25）：1/25 以前不列也不發，1/26 才有', async () => {
+      const { klass, kid } = await withMakeup('2026-01-25');
+      for (const today of ['2026-01-16', '2026-01-25']) {
+        expect(await missed(klass, kid, today), today).toEqual([]);
+        await fire(today);
+        expect(await keys(klass), today).toEqual([]);
+      }
+      expect(await missed(klass, kid, '2026-01-26')).not.toEqual([]);
+      await fire('2026-01-26');
+      expect((await keys(klass)).map((k) => k.key)).toEqual([
+        expect.stringMatching(/^class_ended:.+:2026-01-25$/),
+      ]);
+    });
+
+    it('補課（1/25）前一天取消：結束日早就過了 7 天，照發', async () => {
+      const { klass, makeup } = await withMakeup('2026-01-25');
+      await fire('2026-01-24');
+      expect(await keys(klass)).toEqual([]);
+      await q("update sessions set status = 'cancelled' where id = $1", [makeup]);
+      await fire('2026-01-24');
+      expect(await keys(klass)).toHaveLength(1);
+    });
+  });
+});
