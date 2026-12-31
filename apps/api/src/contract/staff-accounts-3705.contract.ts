@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
-import { ADVANCED_PERMISSIONS, PERMISSIONS } from '../lib/permissions';
+import { ADVANCED_PERMISSIONS, BASIC_PERMISSIONS, PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 
 /**
@@ -251,6 +251,58 @@ run('#3705 高級管理員開帳號、看全部分校可以不選分校', () => 
         expect(await send('PUT', `/${id}`, { roles })).toMatchObject({ status: 403 });
       }
       expect(await rolesOf(id)).toEqual(['teacher']);
+    });
+
+    // 普通、高級、全部分校都是同一格 permissions；停用與封存走另外的端點
+    it('替管理員選普通或高級、選全部分校、停用管理員：都 403、什麼都沒動；有 manage_roles 就可以', async () => {
+      const choices = [
+        BASIC_PERMISSIONS,
+        ADVANCED_PERMISSIONS,
+        [...BASIC_PERMISSIONS, 'all_campuses'],
+      ];
+      const create = (to: string, permissions: readonly string[]) =>
+        send('POST', '', {
+          displayName: '新管理員',
+          email: to,
+          roles: ['admin'],
+          permissions,
+          campusIds: [fx.campus],
+        });
+      const start = [...BASIC_PERMISSIONS, 'send_announcements'];
+      const { id, userId } = await person('原本的管理員', { admin: start });
+      const now = async () => ({
+        ...(await q('select permissions from user_roles where user_id = $1', [userId]))[0]!,
+        ...(await q('select status::text from staff where id = $1', [id]))[0]!,
+      });
+
+      asAdvanced();
+      for (const permissions of choices) {
+        const to = email();
+        expect(await create(to, permissions)).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+        expect(await q('select 1 from ba_user where email = $1', [to])).toHaveLength(0);
+        expect(await send('PUT', `/${id}`, { permissions })).toMatchObject({
+          status: 403,
+          code: 'FORBIDDEN',
+        });
+      }
+      for (const [method, path] of [
+        ['PATCH', `/${id}/deactivate`],
+        ['PATCH', `/${id}/archive`],
+        ['DELETE', `/${id}`],
+      ] as const) {
+        expect(await send(method, path), path).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+      }
+      expect(await now()).toEqual({ permissions: start, status: 'active' });
+
+      // 同樣的內容換成有 manage_roles 的人做得到：上面擋的是權限，不是內容不合
+      asFull();
+      for (const permissions of choices) {
+        expect(await create(email(), permissions)).toMatchObject({ status: 201 });
+        expect(await send('PUT', `/${id}`, { permissions })).toMatchObject({ status: 200 });
+        expect(await now()).toEqual({ permissions: [...permissions], status: 'active' });
+      }
+      expect(await send('PATCH', `/${id}/deactivate`)).toMatchObject({ status: 200 });
+      expect(await now()).toMatchObject({ status: 'inactive' });
     });
 
     it('改機台的名稱與分校可以', async () => {
