@@ -276,7 +276,7 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
       [ctx.userId],
     );
     const later = await one(
-      "insert into parents (org_id, name, user_id) values ($1, '後建立的家長', $2)",
+      "insert into parents (org_id, name, user_id) values ($1, '另一位家長', $2)",
       [ctx.orgId, other!.user_id],
     );
     await q(
@@ -289,20 +289,28 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
        values ($1, $2, false, '2031-02-01')`,
       [later, fx.twoParents],
     );
-    const relations = await q<{ id: string; parent_id: string }>(
-      'select id, parent_id from parent_student_relations where student_id = $1',
-      [fx.twoParents],
-    );
-    expect(relations).toHaveLength(2);
-    // 每輪改寫其中一位的關聯與家長列，讓資料表裡的先後換掉：沒寫排序的查詢會跟著變
-    for (const { id, parent_id } of [...relations, ...relations]) {
-      await q('update parent_student_relations set relation = relation where id = $1', [id]);
-      await q('update parents set notes = notes where id = $1', [parent_id]);
+    // 每輪對調兩位的建立時間，取到的人要跟著換：沒寫排序的查詢不會跟著換
+    for (const [first, second] of [
+      ['同一位家長', '另一位家長'],
+      ['另一位家長', '同一位家長'],
+      ['同一位家長', '另一位家長'],
+    ]) {
+      for (const [name, at] of [
+        [first, '2031-01-01'],
+        [second, '2031-02-01'],
+      ]) {
+        const updated = await q(
+          `update parent_student_relations r set created_at = $3 from parents p
+            where p.id = r.parent_id and p.name = $2 and r.student_id = $1 returning r.id`,
+          [fx.twoParents, name, at],
+        );
+        expect(updated).toHaveLength(1);
+      }
       const body = await get<{
         expected: Array<{ studentId: string; primaryParent: { name: string } | null }>;
       }>(`/api/workbench/today?date=${DAY2}&campusId=${fx.campus}`);
       const row = body.expected.find((s) => s.studentId === fx.twoParents);
-      expect(row?.primaryParent?.name).toBe('同一位家長');
+      expect(row?.primaryParent?.name).toBe(first);
     }
   });
 });
