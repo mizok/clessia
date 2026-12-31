@@ -738,6 +738,94 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
   });
 
   // ── 4. 停著那段的課，恢復後才補上 ────────────────────────
+  describe.each(['days', 'sessions'] as const)(
+    '%s：單獨停課的 3/25，班結束以前就排了補課（#3743）',
+    (basis) => {
+      const start = async () => {
+        await klass(basis);
+        const kid = await enroll('甲');
+        await q("delete from sessions where class_id = $1 and session_date = '2026-03-18'", [
+          fx.klass,
+        ]);
+        on('2026-03-01');
+        const origin = await idOf('2026-03-25');
+        expect(await send('POST', `/api/sessions/${origin}/cancel`, {})).toMatchObject({
+          status: 200,
+        });
+        return { kid, origin };
+      };
+      const cover = async (today: string, day: string, origin: string, who: string) => {
+        on(today);
+        expect(
+          await send('POST', '/api/sessions', {
+            classId: fx.klass,
+            sessionDate: day,
+            startTime: '08:00',
+            endTime: '10:00',
+            makeupForSessionId: origin,
+            attendeeIds: [who],
+          }),
+        ).toMatchObject({ status: 201 });
+      };
+      const paid = async (who: string) =>
+        (
+          await q<{ t: string }>(
+            `select x.amount || '/' || coalesce(x.billed_sessions::text, '-') as t
+               from invoice_items x join invoices i on i.id = x.invoice_id where i.student_id = $1`,
+            [who],
+          )
+        ).map((r) => r.t);
+      const bodies = async () => (await notes()).map((n) => n.body);
+
+      /** 收一次班、結束日 3/16；3/5 開帳、3/6 才補在 3/13 */
+      const once = async () => {
+        const { kid, origin } = await start();
+        await end('2026-03-04', '2026-03-16');
+        expect(await bill('2026-03-05')).toBe(1);
+        await cover('2026-03-06', '2026-03-13', origin, kid.student);
+        return kid;
+      };
+
+      // 按堂：4 堂收 3 堂，要通知。按天：那次收班沒取消到課，照原價收了整期，不用補收
+      const expected = basis === 'sessions' ? 1 : 0;
+
+      it(`只收一次班、3/10 恢復：從頭到尾 ${expected} 則`, async () => {
+        const kid = await once();
+        await reopen('2026-03-10', [kid], [], '2026-04-30');
+        expect(await paid(kid.student)).toEqual([basis === 'sessions' ? '2250/3' : '3000/3']);
+        expect(await bodies()).toHaveLength(expected);
+      });
+
+      it(`只收一次班、沒有恢復：3/13 照樣上得到，${expected} 則`, async () => {
+        const kid = await once();
+        expect(await paid(kid.student)).toEqual([basis === 'sessions' ? '2250/3' : '3000/3']);
+        expect(await bodies()).toHaveLength(expected);
+      });
+
+      it('收過兩次班、3/10 恢復：從頭到尾 1 則', async () => {
+        const { kid, origin } = await start();
+        await end('2026-03-02');
+        await reopen('2026-03-03', [kid], [], '2026-06-30');
+        await end('2026-03-04', '2026-03-16');
+        expect(await bill('2026-03-05')).toBe(1);
+        await cover('2026-03-06', '2026-03-13', origin, kid.student);
+        await reopen('2026-03-10', [kid], [], '2026-04-30');
+        expect(await paid(kid.student)).toEqual([basis === 'sessions' ? '750/1' : '1548/1']);
+        expect(await bodies()).toHaveLength(1);
+      });
+
+      it('開帳以前就補好：帳單收了 4 堂，不通知', async () => {
+        const { kid, origin } = await start();
+        await end('2026-03-04', '2026-03-16');
+        await cover('2026-03-04', '2026-03-13', origin, kid.student);
+        expect(await bill('2026-03-05')).toBe(1);
+        await reopen('2026-03-10', [kid], [], '2026-04-30');
+        expect(await paid(kid.student)).toEqual(['3000/4']);
+        expect(await bodies()).toEqual([]);
+      });
+    },
+  );
+
   describe('停著那段的課（3/4）恢復後才排補課或排回：那張帳單沒算到它，通知一次', () => {
     const makeup = async (day: string, students: string[]) =>
       expect(
