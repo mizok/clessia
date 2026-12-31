@@ -167,7 +167,7 @@ describe('MobileBatchDialogComponent', () => {
       const ui = setup(undefined, undefined, 'cancel', { meals: plan('m1') });
       expect(ui.el.textContent).not.toContain('學生m1');
       run(ui, 'runPreview');
-      expect(ui.el.textContent).toContain('停課後那天沒有課');
+      expect(ui.el.textContent).toContain('停課後要取消嗎？');
       run(ui, 'apply');
       expect(ui.applyBatch).toHaveBeenCalledWith(
         expect.objectContaining({ meals: { cancel: ['m1'], keep: [], restore: [], drop: [] } }),
@@ -177,7 +177,7 @@ describe('MobileBatchDialogComponent', () => {
     it('改到別天：標題寫調課，另外寫新日期要另外訂', () => {
       const ui = setup(undefined, undefined, 'move', { meals: plan('m1') });
       run(ui, 'runPreview');
-      expect(ui.el.textContent).toContain('調課後那天沒有課');
+      expect(ui.el.textContent).toContain('調課後要取消嗎？');
       expect(ui.el.textContent).toContain('改過去那天的餐要另外訂');
     });
 

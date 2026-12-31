@@ -98,7 +98,7 @@ const toRow = (m: SessionMeal, ...notes: string[]): Row => ({
                 class="min-h-11 cursor-pointer content-center text-sm text-zinc-700"
                 [class.hidden]="g.rows.length <= foldOver"
               >
-                {{ summary(g) }}，看名單
+                {{ summary(g) }}
               </summary>
               @for (r of g.rows; track r.id) {
                 <label
@@ -158,7 +158,7 @@ export class SessionMealPicksComponent {
   protected readonly groups = computed<readonly Group[]>(() => [
     ...groupBy(this.meals().plan().cancellable, (m) => m.date).map(([first, list]) => ({
       key: `cancel-${first.date}`,
-      title: `${md(first.date)} 有 ${list.length} 位訂餐，${this.action()}後那天沒有課，要取消嗎？`,
+      title: `${md(first.date)} 有 ${list.length} 位訂餐，${this.action()}後要取消嗎？`,
       hint: first.today ? '今天的餐可能已經訂出去了' : '',
       result: '勾著的會取消，不收費。沒勾的照收。',
       all: '全部取消',
@@ -202,7 +202,7 @@ export class SessionMealPicksComponent {
       const names = list.map((m) => m.studentName).join('、');
       const other = first.campusName === first.classCampusName ? '' : first.campusName;
       if (first.today) return `${names}今天的餐已經開進${other}帳單，照收。`;
-      const next = other ? `請${other}處理` : '要退到帳單按「退費」';
+      const next = other ? `請${other}處理` : '要退，到帳單按「退費」';
       return `${names} ${md(first.date)} 的餐已經開進帳單，${next}。`;
     }),
   );
@@ -211,13 +211,15 @@ export class SessionMealPicksComponent {
     return g.rows.filter((r) => this.picked().has(r.id)).length;
   }
 
-  /** 收起來也看得到會怎樣 */
+  /** 收起來也看得到會怎樣、有幾位要打開看 */
   protected summary(g: Group): string {
     const on = this.count(g);
     const off = g.rows.length - on;
-    return [on > 0 ? `${g.on} ${on} 位` : '', off > 0 ? `${g.off} ${off} 位` : '']
+    const noted = g.rows.filter((r) => r.notes.length > 0).length;
+    const counts = [on > 0 ? `${g.on} ${on} 位` : '', off > 0 ? `${g.off} ${off} 位` : '']
       .filter(Boolean)
       .join('、');
+    return `${counts}，看名單${noted > 0 ? `（${noted} 位有提醒）` : ''}`;
   }
 
   protected toggle(id: string): void {

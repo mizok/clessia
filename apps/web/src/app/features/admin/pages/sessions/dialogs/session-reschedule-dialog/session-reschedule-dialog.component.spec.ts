@@ -260,7 +260,7 @@ describe('SessionRescheduleDialogComponent', () => {
       expect(preview).not.toHaveBeenCalled();
       move('2026-03-23');
       expect(preview).toHaveBeenCalledExactlyOnceWith('session-1', '2026-03-23', '09:00', '11:30');
-      expect(el().textContent).toContain('調課後那天沒有課');
+      expect(el().textContent).toContain('調課後要取消嗎？');
       expect(el().textContent).toContain('3/23 的餐要另外訂');
       component.form.patchValue({ reason: '老師出國' });
       vi.advanceTimersByTime(300);

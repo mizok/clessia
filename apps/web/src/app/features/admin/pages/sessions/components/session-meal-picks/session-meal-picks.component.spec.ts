@@ -55,7 +55,7 @@ function render(plan: Partial<SessionMealPlan>, inputs: Record<string, unknown> 
 describe('SessionMealPicksComponent（#3479）', () => {
   it('停之後的課：標題問要不要取消，預設都勾，每位後面寫會怎樣；拿掉一位就照收', () => {
     const ui = render({ cancellable: [lost('a', '小明'), lost('b', '小美', {}, ['B 校'])] });
-    expect(ui.text()).toContain('1/27 有 2 位訂餐，停課後那天沒有課，要取消嗎？');
+    expect(ui.text()).toContain('1/27 有 2 位訂餐，停課後要取消嗎？');
     expect(ui.text()).toContain('勾著的會取消，不收費。沒勾的照收。');
     expect(ui.text()).not.toContain('今天的餐');
     expect(ui.rowText('小明')).toBe('小明 會取消');
@@ -77,7 +77,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
       { cancellable: [lost('a', '小試', { trialOnly: true })] },
       { action: '調課' },
     );
-    expect(ui.text()).toContain('調課後那天沒有課');
+    expect(ui.text()).toContain('調課後要取消嗎？');
     expect(ui.rowText('小試')).toContain('試聽，請自己通知家長');
   });
 
@@ -115,7 +115,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(lines).toEqual([
       '小安今天的餐已經開進帳單，照收。',
       '小文今天的餐已經開進B 校帳單，照收。',
-      '小安、小華 1/27 的餐已經開進帳單，要退到帳單按「退費」。',
+      '小安、小華 1/27 的餐已經開進帳單，要退，到帳單按「退費」。',
       '小文 1/27 的餐已經開進帳單，請B 校處理。',
     ]);
     expect(ui.host.querySelectorAll('input')).toHaveLength(0);
@@ -165,6 +165,18 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(summary()).toBe(`會取消 ${n} 位，看名單`);
     ui.click('學生0');
     expect(summary()).toBe(`會取消 ${n - 1} 位、照收 1 位，看名單`);
+  });
+
+  it('收起來時寫有幾位要打開看，不會漏掉要告訴別校的', () => {
+    const ui = render({
+      cancellable: [
+        ...Array.from({ length: 8 }, (_, i) => lost(`m${i}`, `學生${i}`)),
+        lost('x', '小文', { campusName: 'B 校' }),
+      ],
+    });
+    expect(ui.host.querySelector('summary')!.textContent!.trim()).toBe(
+      '會取消 9 位，看名單（1 位有提醒）',
+    );
   });
 
   it('調課：有人那天的餐受影響才寫新日期要另外訂', () => {
