@@ -37,7 +37,7 @@ describe('checkDecision：送來的決定對不對得上', () => {
     studentName: '小華',
     invoiceId: 'i1',
     term: false,
-    partial: true,
+    reason: { kind: 'joined' as const },
     before: 1333,
     after: 1125,
     suggested: 208,

@@ -32,7 +32,7 @@ const ROW: SessionFixRow = {
   studentName: '陳小華',
   invoiceId: 'i1',
   term: false,
-  partial: true,
+  reason: { kind: 'joined' },
   before: 1333,
   after: 1125,
   suggested: 208,
@@ -115,7 +115,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   it('有人要少收：列「1,333 → 1,125，少收 208」、只能〔改〕多；改過的送出前再確認一次', () => {
     const t = setup({ fix: { ...base.fix, rows: [ROW], meals: [], manual: [] } });
     expect(t.text('[data-testid="del-fix-row"]')).toBe(
-      '陳小華 3 月沒有上滿整個月，所以學費是照堂數算的，這堂課也算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+      '陳小華是 3 月中途加入的，所以 3 月的學費照堂數算，這堂課也算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
     );
     // 名字連到學生檔案、開新分頁（擁有者 12-31）
     const name = t.el.querySelector<HTMLAnchorElement>('[data-testid="del-student"]')!;
@@ -213,7 +213,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     expect(t.submit()!.disabled).toBe(false);
   });
 
-  it('期繳寫「這一期沒有上滿整期」；〔為什麼？〕寫「整期」「這一期固定的學費」', () => {
+  it('期繳寫「這一期中途加入的」；〔為什麼？〕寫「整期」「這一期固定的學費」', () => {
     const t = setup({
       fix: {
         ...base.fix,
@@ -225,7 +225,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
       },
     });
     expect(t.text('[data-testid="del-fix-row"]')).toBe(
-      '陳小華這一期沒有上滿整期，所以學費是照堂數算的，這堂課也算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+      '陳小華是這一期中途加入的，所以這一期的學費照堂數算，這堂課也算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
     );
     expect(t.text('[data-testid="del-others"] summary')).toBe('其他同學的學費不用改。為什麼？');
     expect(t.text('[data-testid="del-why"]')).toBe(
@@ -246,9 +246,25 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('開帳時上滿、之後才要少收的：第一句用原本那句，不寫「沒有上滿」', () => {
-    const t = setup({ fix: { ...base.fix, rows: [{ ...ROW, partial: false }] } });
+    const t = setup({ fix: { ...base.fix, rows: [{ ...ROW, reason: null }] } });
     expect(t.text('[data-testid="del-fix-row"]')).toBe(
       '陳小華 3 月的學費，已經把這堂課算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+    );
+  });
+
+  it('開帳時已排好上到哪天：寫「只上到 3/25」；其他原因（停權等）寫「學費是照堂數算的」（擁有者 01-01）', () => {
+    const t = setup({
+      fix: { ...base.fix, rows: [{ ...ROW, reason: { kind: 'leaving', until: '2027-03-25' } }] },
+    });
+    expect(t.text('[data-testid="del-fix-row"]')).toContain(
+      '陳小華只上到 3/25，所以 3 月的學費照堂數算，這堂課也算進去了。',
+    );
+    TestBed.resetTestingModule();
+    const u = setup({
+      fix: { ...base.fix, rows: [{ ...ROW, term: true, reason: { kind: 'other' } }] },
+    });
+    expect(u.text('[data-testid="del-fix-row"]')).toContain(
+      '陳小華這一期的學費是照堂數算的，這堂課也算進去了。',
     );
   });
 

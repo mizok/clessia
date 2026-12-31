@@ -38,10 +38,10 @@ export interface FixRow {
   /** 月繳寫「這個月」、期繳寫「這期」（第 10 點） */
   readonly term: boolean;
   /**
-   * 開帳時沒上滿（開帳的堂數扣掉停權的，比總堂數少）：視窗寫「12 月沒有上滿整個月，所以學費是照堂數算的」。
-   * 開帳時上滿、之後才要少收的（例如開帳後才報了別班、最後上課日改過，`billedWho` 用現在的）寫原本那句（擁有者 01-01）
+   * 為什麼照堂數算（擁有者 01-01，#3481）：視窗第一句寫真正的原因。null＝開帳時上滿（之後才要少收），寫原本那句。
+   * 起訖用開帳當時的（`itemCover`），不看現在的報名日期；分不出來就是 `other`。
    */
-  readonly partial: boolean;
+  readonly reason: FixReason | null;
   /** 畫面上的「before → after」：那筆學費減掉之前課表更正過的，再減這次的 */
   readonly before: number;
   readonly after: number;
@@ -51,6 +51,16 @@ export interface FixRow {
   readonly left: number;
   readonly expected: InvoiceMoney;
 }
+
+/**
+ * - `joined`：他開始那天之前，這期已經有課（中途加入；同時中途離開也寫這個）
+ * - `leaving`：開帳當時已經排好上到 `until`，之後這期還有課
+ * - `other`：其他（例如停權扣掉的堂）
+ */
+export type FixReason =
+  | { readonly kind: 'joined' }
+  | { readonly kind: 'leaving'; readonly until: string }
+  | { readonly kind: 'other' };
 
 export interface FixMeal {
   readonly studentId: string;
@@ -244,6 +254,15 @@ async function planRows(
     const atBilling =
       (item.billed_sessions - (item.deducted?.length ?? 0)) / item.billed_total_sessions;
     if (atBilling <= 0) continue;
+    const to = cover.to;
+    const reason: FixReason | null =
+      atBilling >= 1
+        ? null
+        : rows.some((r) => r.originalDate < cover.from)
+          ? { kind: 'joined' }
+          : to !== null && rows.some((r) => r.originalDate > to)
+            ? { kind: 'leaving', until: to }
+            : { kind: 'other' };
     const kept = rows.filter((r) => r.sessionId !== s.id);
     const beforeRatio = ratio(rows);
     const afterRatio = ratio(kept);
@@ -260,7 +279,7 @@ async function planRows(
       studentName: e.student_name,
       invoiceId: item.invoice_id,
       term: e.billing_mode === 'period',
-      partial: atBilling < 1,
+      reason,
       before,
       after: before - suggested,
       suggested,

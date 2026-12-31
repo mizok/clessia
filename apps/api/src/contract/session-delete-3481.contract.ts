@@ -725,7 +725,8 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
           studentName: '陳小華',
           invoiceId: m.invoice,
           term: false,
-          partial: true,
+          // 3/17 才加入、3 月在那之前已經有課：中途加入（擁有者 01-01）
+          reason: { kind: 'joined' },
           before: 1333,
           after: 1125,
           suggested: 208,
@@ -956,9 +957,51 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         "update invoice_items set suspended_session_ids = $2 where invoice_id = $1 and type = 'tuition'",
         [m.invoice, [at(m, '2027-03-02'), at(m, '2027-03-04')]],
       );
-      // 開帳 8/8，但停權扣掉的也算沒上滿（擁有者 01-01）→ 視窗寫「沒有上滿」
+      // ② 開帳 8/8，停權扣掉 2 堂才少：原因是「其他」，不是中途加入（擁有者 01-01，reviewer3）
       expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
-        expect.objectContaining({ suggested: 107, partial: true }),
+        expect.objectContaining({ suggested: 107, reason: { kind: 'other' } }),
+      ]);
+    });
+
+    it('① 班 3/16 才開課、他第一天就來：不是中途加入（他開始前這期沒有課）→ 停權少一堂寫「其他」', async () => {
+      const m = await midway({ from: '2027-03-16', amount: 3000, billed: [5, 5] });
+      await q("delete from sessions where class_id = $1 and session_date < '2027-03-16'", [m.id]);
+      await q(
+        "update invoice_items set suspended_session_ids = $2 where invoice_id = $1 and type = 'tuition'",
+        [m.invoice, [at(m, '2027-03-18')]],
+      );
+      expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
+        expect.objectContaining({ reason: { kind: 'other' } }),
+      ]);
+    });
+
+    it('開帳當時已經排好上到 3/25（之後還有 3/30）：原因寫「只上到 3/25」', async () => {
+      const m = await midway({ from: '2027-01-01', amount: 2667, billed: [8, 9] });
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, prior_effective_to, created_at)
+         values ($1, $2, '2027-03-25', '搬家', null, now() - interval '1 day')`,
+        [ctx.orgId, m.enrollment],
+      );
+      await q("update enrollments set effective_to = '2027-03-25' where id = $1", [m.enrollment]);
+      expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
+        expect.objectContaining({ reason: { kind: 'leaving', until: '2027-03-25' } }),
+      ]);
+    });
+
+    it('③ 開帳後才排的離開：不寫「只上到」（用開帳當時的迄日＝讀到期末）→ 停權少一堂寫「其他」', async () => {
+      const m = await midway({ from: '2027-01-01', amount: 3000, billed: [9, 9] });
+      await q(
+        "update invoice_items set suspended_session_ids = $2 where invoice_id = $1 and type = 'tuition'",
+        [m.invoice, [at(m, '2027-03-02')]],
+      );
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, prior_effective_to)
+         values ($1, $2, '2027-03-25', '搬家', null)`,
+        [ctx.orgId, m.enrollment],
+      );
+      await q("update enrollments set effective_to = '2027-03-25' where id = $1", [m.enrollment]);
+      expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
+        expect.objectContaining({ reason: { kind: 'other' } }),
       ]);
     });
 

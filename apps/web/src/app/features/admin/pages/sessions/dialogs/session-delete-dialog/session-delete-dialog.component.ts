@@ -74,11 +74,20 @@ export class SessionDeleteDialogComponent {
   /** 少收那句的「3 月」「這一期」：照那張帳單（月繳就是那堂所在的月，擁有者 12-31「月份照實際帶」） */
   protected readonly termLabel = (r: SessionFixRow) =>
     r.term ? '這一期' : ` ${Number(this.check()!.sessionDate.slice(5, 7))} 月`;
-  /** 每格第一句：開帳時沒上滿的才講「照堂數算」；上滿之後才要少收的用原本那句（擁有者 01-01） */
-  protected readonly fixLead = (r: SessionFixRow) =>
-    r.partial
-      ? `${r.studentName}${this.termLabel(r)}沒有上滿${r.term ? '整期' : '整個月'}，所以學費是照堂數算的，這堂課也算進去了。`
-      : `${r.studentName}${this.termLabel(r)}的學費，已經把這堂課算進去了。`;
+  /** 每格第一句寫照堂數算的真正原因（擁有者 01-01，#3481）；原因由後端判，畫面不看報名日期猜 */
+  protected readonly fixLead = (r: SessionFixRow) => {
+    const p = this.termLabel(r);
+    switch (r.reason?.kind) {
+      case 'joined':
+        return `${r.studentName}是${p}中途加入的，所以${p}的學費照堂數算，這堂課也算進去了。`;
+      case 'leaving':
+        return `${r.studentName}只上到 ${md(r.reason.until)}，所以${p}的學費照堂數算，這堂課也算進去了。`;
+      case 'other':
+        return `${r.studentName}${p}的學費是照堂數算的，這堂課也算進去了。`;
+      default:
+        return `${r.studentName}${p}的學費，已經把這堂課算進去了。`;
+    }
+  };
   /** 有人要少收或有人工填的：名單下面寫「其他同學」、只有便當的那格加一句（討論席 01-01） */
   private readonly someTuition = computed(() => this.rows().length > 0 || this.manual().length > 0);
   private readonly manualIds = computed(() => new Set(this.manual().map((m) => m.studentId)));

@@ -159,8 +159,8 @@ export interface SessionFixRow {
   invoiceId: string;
   /** 期繳（寫「這期」） */
   term: boolean;
-  /** 開帳時沒上滿（停權扣掉的也算）：寫「沒有上滿整個月，所以學費是照堂數算的」 */
-  partial: boolean;
+  /** 為什麼照堂數算（後端用開帳當時的起訖判）：中途加入、開帳時已排好上到哪天、其他；null＝開帳時上滿 */
+  reason: { kind: 'joined' } | { kind: 'leaving'; until: string } | { kind: 'other' } | null;
   before: number;
   after: number;
   suggested: number;

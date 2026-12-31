@@ -5702,8 +5702,14 @@ const SessionDeleteCheckSchema = z.object({
         studentName: z.string(),
         invoiceId: z.string(),
         term: z.boolean(),
-        /** 開帳時沒上滿（停權扣掉的也算）：視窗寫「沒有上滿整個月，所以學費是照堂數算的」 */
-        partial: z.boolean(),
+        /** 為什麼照堂數算（開帳當時的起訖）：中途加入、開帳時已排好上到哪天、其他；null＝開帳時上滿 */
+        reason: z
+          .discriminatedUnion('kind', [
+            z.object({ kind: z.literal('joined') }),
+            z.object({ kind: z.literal('leaving'), until: z.string() }),
+            z.object({ kind: z.literal('other') }),
+          ])
+          .nullable(),
         before: z.number().int(),
         after: z.number().int(),
         suggested: z.number().int(),
