@@ -76,8 +76,13 @@ export function restBackedSessionBatchPool(supabase: SupabaseLike): RestBackedSe
     }
     // 請假重算（#3238）：替身裡沒有請假；語意由 `contract/session-move-attendance-3238.contract.ts` 守
     if (text.startsWith('select s.id as session_id, s.event_id')) return { rows: [] };
-    // 復課清收班留下的紀錄（#3469）：替身裡沒有；語意由 `contract/uncancel-class-end-3469.contract.ts` 守
-    if (text.startsWith('with hit as (')) return { rows: [] };
+    // 復課清收班留下的紀錄與停課的「不退」（#3469）：替身裡沒有；語意由 `contract/uncancel-class-end-3469.contract.ts` 守
+    if (
+      text.startsWith('with hit as (') ||
+      text.startsWith('delete from public.session_waivers w')
+    ) {
+      return { rows: [] };
+    }
     // 那天的餐（#3479）：替身裡沒有餐；語意由 `contract/session-meals-3479.contract.ts` 守
     if (/^with\s+slots as \(/.test(text)) return { rows: [] };
     // 班的起訖日（lib/class-days.ts）：沒設＝沒有要改期的學費（#3529），由契約 period-moves-3529 守

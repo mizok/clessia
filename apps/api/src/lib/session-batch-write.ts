@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 
+import { clearKeepsInTx } from './cancelled-unmade';
 import { withTx } from './pg-tx';
 import {
   planSessionMeals,
@@ -110,7 +111,7 @@ export async function writeSessionBatch(
     readonly changes?: readonly Record<string, unknown>[];
     /** 有改日期／時間的堂帶改之前的時段，請假蓋到誰照新時段重算（#3238）；別的批次不給 */
     readonly moved?: { readonly recordedBy: string; readonly before: readonly SessionSlot[] };
-    /** 這批是復課：這幾堂收班留下的 0 元紀錄一起清（#3469）；別的批次不給 */
+    /** 這批是復課：這幾堂收班留下的 0 元紀錄、停課選的「不退」一起清（#3469）；別的批次不給 */
     readonly uncancelledBy?: { readonly userId: string; readonly userName: string | null };
     /** 停課、調課、恢復上課那天的餐照行政選的寫（#3479）；沒帶就不動餐 */
     readonly meals?: {
@@ -126,6 +127,11 @@ export async function writeSessionBatch(
     if (p.uncancelledBy) {
       const sessionIds = p.updates.flatMap((u) => u.ids);
       await clearClassEndKeepsInTx(db, { orgId, sessionIds, ...p.uncancelledBy });
+      await clearKeepsInTx(db, {
+        orgId,
+        sessionIds,
+        audit: { ...p.uncancelledBy, note: '那堂恢復上課' },
+      });
     }
     const reverted = p.moved ? await recalcLeaveAttendance(db, { orgId, ...p.moved }) : [];
     const changes = p.changes ?? [];

@@ -2,7 +2,8 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 
 import type { AppEnv } from '../index';
-import { afterActivated } from '../lib/after-activated';
+import { afterActivated, arrivalsToMark } from '../lib/after-activated';
+import { ArrivalsSchema } from '../lib/unpaid-arrivals';
 import { getCampusScope } from '../lib/campus-scope';
 import {
   clearKeepsInTx,
@@ -228,6 +229,8 @@ app.openapi(
             schema: z.object({
               /** 這幾堂還剩幾位沒決定 */
               left: z.number(),
+              /** 報名因此轉正式、繳費前有刷卡，要行政自己補「有來」的堂（#3490）；null＝讀不到 */
+              arrivalsToMark: z.array(ArrivalsSchema).nullable(),
             }),
           },
         },
@@ -292,7 +295,16 @@ app.openapi(
       },
       waitUntilFrom(c),
     );
-    return c.json({ left: r.left }, 201);
+    return c.json(
+      {
+        left: r.left,
+        arrivalsToMark: await arrivalsToMark(
+          c,
+          r.activated.flatMap((a) => a.activated),
+        ),
+      },
+      201,
+    );
   },
 );
 
