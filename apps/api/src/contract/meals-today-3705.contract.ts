@@ -147,11 +147,14 @@ run('#3705 D 今天誰訂了便當', () => {
         'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4)',
         [ctx.orgId, campus, name, subject],
       );
-      return one(
+      const classId = await one(
         'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
         [ctx.orgId, campus, course, name],
       );
+      courseOf[classId] = course;
+      return classId;
     };
+    const courseOf: Record<string, string> = {};
     const morning = await klass(fx.campusA, '早班');
     const afternoon = await klass(fx.campusA, '午班');
     const stopped = await klass(fx.campusA, '停課班');
@@ -165,7 +168,7 @@ run('#3705 D 今天誰訂了便當', () => {
     id['am'] = await session(morning, '09:00');
     await session(afternoon, '14:00');
     await session(stopped, '10:00', 'cancelled');
-    await session(far, '10:00');
+    id['far'] = await session(far, '10:00');
 
     const student = async (name: string) =>
       (id[name] = await one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [
@@ -213,6 +216,36 @@ run('#3705 D 今天誰訂了便當', () => {
     await enroll(await student('己'), far);
     await meal(id['己']!, fx.campusA);
     await meal(await student('庚'), fx.campusB);
+    // 便當算有課的跟停課調課那支同一組（#3468、#3494）：待繳費算、試聽算、停權不算
+    const trial = async (studentId: string, classId: string, sessionId: string) => {
+      const request = await one(
+        `insert into trial_requests (org_id, student_id, course_id, class_id, requested_by, status)
+         values ($1, $2, $3, $4, $5, 'scheduled')`,
+        [ctx.orgId, studentId, courseOf[classId], classId, ctx.userId],
+      );
+      await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+        request,
+        sessionId,
+      ]);
+    };
+    const pending = (studentId: string, classId: string) =>
+      q(
+        `insert into enrollments (org_id, class_id, student_id, status, effective_from)
+         values ($1, $2, $3, 'pending_payment', '2027-01-01')`,
+        [ctx.orgId, classId, studentId],
+      );
+    await pending(await student('子'), morning);
+    await meal(id['子']!, fx.campusA);
+    await trial(await student('丑'), morning, id['am']!);
+    await meal(id['丑']!, fx.campusA);
+    const suspended = await enroll(await student('寅'), morning);
+    await q("update enrollments set status = 'suspended' where id = $1", [suspended]);
+    await meal(id['寅']!, fx.campusA);
+    // 課只在乙校的待繳費、試聽，餐記在甲校
+    await pending(await student('卯'), far);
+    await meal(id['卯']!, fx.campusA);
+    await trial(await student('辰'), far, id['far']!);
+    await meal(id['辰']!, fx.campusA);
     // 不列：辛沒訂、壬只有昨天和明天、別的機構的
     await meal(await student('辛'), fx.campusA, TODAY, false);
     await meal(await student('壬'), fx.campusA, YESTERDAY);
@@ -238,6 +271,7 @@ run('#3705 D 今天誰訂了便當', () => {
     for (const org of [ctx.orgId, fx.otherOrg].filter(Boolean)) {
       for (const table of [
         'meal_records',
+        'trial_requests',
         'leave_request_sessions',
         'leave_requests',
         'enrollments',
@@ -267,7 +301,7 @@ run('#3705 D 今天誰訂了便當', () => {
       }
     }
     expect(body.data.map((r) => r.studentName).sort()).toEqual(
-      ['甲', '乙', '丙', '丁', '戊', '己', '庚'].sort(),
+      ['甲', '乙', '丙', '丁', '戊', '己', '庚', '子', '丑', '寅', '卯', '辰'].sort(),
     );
     const rows = byName(body.data);
     expect(rows['庚']).toMatchObject({ campusName: '乙校' });
@@ -296,6 +330,17 @@ run('#3705 D 今天誰訂了便當', () => {
     expect(rows['甲']!.sessions.map((s) => s.startTime)).toEqual(['09:00', '14:00']);
   });
 
+  it('待繳費、試聽的那堂照算有課；停權中的不算', async () => {
+    const rows = byName((await as({}, () => list())).data);
+    const morningOnly = [{ className: '早班', startTime: '09:00', onLeave: false }];
+    expect(rows['子']).toMatchObject({ sessions: morningOnly, classElsewhere: false });
+    expect(rows['丑']).toMatchObject({ sessions: morningOnly, classElsewhere: false });
+    expect(rows['寅']).toMatchObject({ sessions: [], classElsewhere: false });
+    const far = [{ className: '乙校專屬班', startTime: '10:00', onLeave: false }];
+    expect(rows['卯']).toMatchObject({ sessions: far, classElsewhere: false });
+    expect(rows['辰']).toMatchObject({ sessions: far, classElsewhere: false });
+  });
+
   it('今天這裡沒有他的課照列：停課保留、另外訂的 sessions 空、classElsewhere false', async () => {
     const rows = byName((await as({}, () => list())).data);
     expect(rows['丁']).toMatchObject({ sessions: [], classElsewhere: false });
@@ -305,7 +350,9 @@ run('#3705 D 今天誰訂了便當', () => {
   it('只管甲校：乙校記的餐不列；課只在乙校的是 classElsewhere、不帶班名；頂欄指名乙校 403', async () => {
     const body = await as({ campusScope: [fx.campusA] }, () => list());
     expect(body.data.map((r) => r.studentName)).not.toContain('庚');
-    expect(byName(body.data)['己']).toMatchObject({ sessions: [], classElsewhere: true });
+    for (const name of ['己', '卯', '辰']) {
+      expect(byName(body.data)[name], name).toMatchObject({ sessions: [], classElsewhere: true });
+    }
     expect(JSON.stringify(body)).not.toContain('乙校專屬班');
     // 一間分校都沒被指派＝0 列
     expect((await as({ campusScope: [] }, () => list())).data).toEqual([]);
@@ -352,6 +399,6 @@ run('#3705 D 今天誰訂了便當', () => {
     // 高級（有財務）也看得到同一份
     expect(
       (await as({ permissions: ['basic_operations', 'manage_finance'] }, () => list())).data,
-    ).toHaveLength(7);
+    ).toHaveLength(12);
   });
 });

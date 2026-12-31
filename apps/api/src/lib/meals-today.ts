@@ -1,7 +1,7 @@
 import type { CampusScope } from './campus-scope';
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
-import { enrolledOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
+import { MEAL_ENROLLED_ON_SESSION_SQL, MEAL_TRIAL_SQL } from './session-meals';
 
 /**
  * 今天誰訂了便當（#3705 D）：給沒有財務權限的管理員看的唯讀名單。
@@ -10,7 +10,8 @@ import { enrolledOnSessionSql, SUSPENSIONS_SQL } from './session-roster';
  * （契約 meals-today-3705 斷言整個 key 集合）。
  *
  * - 列誰：`date` 那天有訂、餐記的分校在 `campusIds` 內（`null`＝不篩）
- * - `sessions`：那天沒停、他在籍（餐的算法：繳費前照算，`SUSPENSIONS_SQL`）、班在 `campusIds` 內的每一堂
+ * - `sessions`：那天沒停、班在 `campusIds` 內、便當算他有課的每一堂 —— 跟停課調課的便當同一句
+ *   （`MEAL_ENROLLED_ON_SESSION_SQL`：待繳費算、停權不算；試聽也算，`MEAL_TRIAL_SQL`）
  * - `classElsewhere`：`sessions` 是空的，但他那天在 `campusIds` 外有課 —— 不回那些班名（#2138）
  * - `onLeave`：照堂判（`leaveCoversSession`），一天兩堂只請一堂的只標那堂
  *
@@ -47,15 +48,22 @@ export async function mealsToday(
   const studentIds = (meals as Array<{ student_id: string }>).map((m) => m.student_id);
 
   const { rows: sessions } = await db.query(
-    `select distinct e.student_id, s.id as session_id, c.name as class_name, c.campus_id,
+    `select distinct t.student_id, s.id as session_id, c.name as class_name, c.campus_id,
             to_char(s.start_time, 'HH24:MI:SS') as start_time,
             to_char(s.end_time, 'HH24:MI:SS') as end_time
-       from public.enrollments e
-       join public.classes c on c.id = e.class_id
-       join public.sessions s on s.org_id = e.org_id and s.class_id = e.class_id
-      where e.org_id = $1::uuid and e.student_id = any($2::uuid[])
-        and s.session_date = $3::date and s.status <> 'cancelled'
-        and ${enrolledOnSessionSql(SUSPENSIONS_SQL)}`,
+       from (select e.student_id, s.id as session_id
+               from public.enrollments e
+               join public.sessions s on s.org_id = e.org_id and s.class_id = e.class_id
+              where e.org_id = $1::uuid and e.student_id = any($2::uuid[])
+                and s.session_date = $3::date and ${MEAL_ENROLLED_ON_SESSION_SQL}
+             union
+             select tr.student_id, ts.session_id
+               from public.trial_requests tr
+               join public.trial_sessions ts on ts.trial_request_id = tr.id
+              where tr.org_id = $1::uuid and tr.student_id = any($2::uuid[]) and ${MEAL_TRIAL_SQL}) t
+       join public.sessions s on s.id = t.session_id and s.org_id = $1::uuid
+       join public.classes c on c.id = s.class_id
+      where s.session_date = $3::date and s.status <> 'cancelled'`,
     [orgId, studentIds, date],
   );
 
