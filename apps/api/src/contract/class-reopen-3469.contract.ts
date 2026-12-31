@@ -1376,6 +1376,24 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
         [id],
       );
 
+    it('課程停用、還沒開課沒人報名：清空結束日擋下、日期沒動；改晚可以', async () => {
+      const id = await upcoming('課程停用的空班');
+      on('2026-01-20');
+      const was = await datesOf(id);
+      await q('update courses set is_active = false where id = $1', [fx.course]);
+      try {
+        expect(await put(id, { endDate: null })).toMatchObject({
+          status: 400,
+          body: { code: 'END_DATE_REQUIRED' },
+        });
+        expect(await datesOf(id)).toEqual(was);
+        expect((await put(id, { endDate: '2026-05-31' })).status).toBe(200);
+        expect(await datesOf(id)).toEqual([{ class_end: '2026-05-31', slot_end: '2026-05-31' }]);
+      } finally {
+        await q('update courses set is_active = true where id = $1', [fx.course]);
+      }
+    });
+
     it.each([['2026-05-31'], [null]])(
       '已開課的改到 %s：409，班名、日期、報名都沒動',
       async (endDate) => {
