@@ -642,8 +642,8 @@ async function scanSessions(
       // 按天看那段有沒有停著；按堂看開帳時那堂或那班是不是停著，跟現在的狀態無關（#3723）。單獨停課的本來就收
       const counted = byDays ? !paused : !stoppedRun && !stillClosed;
       const billed = (!run || !!issued) && counted;
-      // 收兩次班的，看開帳時停著它的那一次
-      const stop = stoppedRun ?? run ?? stillClosed ?? stops[0];
+      // 收兩次班的，看開帳時停著它的那一次：排回後又被第二次收班停掉的，也是第一次停著時沒收到（#3729）
+      const stop = stoppedRun ?? stillClosed ?? run ?? stops[0];
       let missed: Scanned['missed'] = null;
       if (stop?.reopened_at && issued && !billed && issued > stop.run_at) {
         // 收班前先調到恢復日以後的，看調去的那天：恢復那則講過了

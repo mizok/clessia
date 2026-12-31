@@ -50,39 +50,11 @@ export async function findMissedBills(
           (r) => r.sessionId === m.sessionId && (!r.students || r.students.includes(m.studentId)),
         )),
   );
-  return groupBills(db, input.orgId, missed);
+  return missedBillsOf(db, input.orgId, missed);
 }
 
-/**
- * 班恢復當下，勾回來的人有哪些課沒收到（#3697、#3729）。`since`＝報名 → 他離開的那次收班什麼時候恢復（毫秒）；
- * 一直在班上的＝這次。在那之前就恢復的收班，他當時跟著回來、已經通知過，不再算。
- * 以前就恢復過的，課可能早就排回了，所以照常要上的也看；他回來以前的不算
- */
-export async function findReturningBills(
-  db: Queryable,
-  input: {
-    readonly orgId: string;
-    readonly classId: string;
-    readonly since: ReadonlyMap<string, number>;
-    readonly at: Date;
-    readonly today: string;
-  },
-): Promise<MissedBill[]> {
-  const { orgId, since, today } = input;
-  const taught = [...since.values()].some((ms) => ms < input.at.getTime());
-  const missed = await missedSessions(db, { orgId, classIds: [input.classId], taught }, 'reopened');
-  return groupBills(
-    db,
-    orgId,
-    missed.filter(
-      (m) =>
-        m.reopenedMs >= (since.get(m.enrollmentId) ?? Infinity) &&
-        (m.actualDate ?? (m.date > m.sessionDate ? m.date : m.sessionDate)) >= today,
-    ),
-  );
-}
-
-async function groupBills(
+/** 沒算到的堂併成一班一期一筆。寫入以前先查 `missedSessions`、寫完才知道誰會上的，篩好再給這支 */
+export async function missedBillsOf(
   db: Queryable,
   orgId: string,
   missed: readonly MissedSession[],
@@ -131,6 +103,38 @@ async function groupBills(
       classEndedOn: first.classEndedOn,
     };
   });
+}
+
+/**
+ * 班恢復當下，勾回來的人有哪些課沒收到（#3697、#3729）。`since`＝報名 → 他離開的那次收班什麼時候恢復（毫秒）；
+ * 一直在班上的＝這次。在那之前就恢復的收班，他當時跟著回來、已經通知過，不再算。
+ * 以前就恢復過的，課可能早就排回了，所以照常要上的也看；他回來以前的不算
+ */
+export async function findReturningBills(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly classId: string;
+    readonly since: ReadonlyMap<string, number>;
+    readonly at: Date;
+    readonly today: string;
+  },
+): Promise<MissedBill[]> {
+  const { orgId, since, today } = input;
+  const now = input.at.getTime();
+  const taught = [...since.values()].some((ms) => ms < now);
+  const missed = await missedSessions(db, { orgId, classIds: [input.classId], taught }, 'reopened');
+  return missedBillsOf(
+    db,
+    orgId,
+    missed.filter((m) => {
+      const left = since.get(m.enrollmentId);
+      if (left === undefined || m.reopenedMs < left) return false;
+      // 這次才停的人只看停課沒補的；照常要上的、看不看今天以後，都只對以前那次離開的人
+      if (left === now) return m.actualDate === null;
+      return (m.actualDate ?? (m.date > m.sessionDate ? m.date : m.sessionDate)) >= today;
+    }),
+  );
 }
 
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
