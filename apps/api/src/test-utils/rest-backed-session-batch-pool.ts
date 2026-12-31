@@ -87,10 +87,11 @@ export function restBackedSessionBatchPool(supabase: SupabaseLike): RestBackedSe
     ) {
       return { rows: [] };
     }
-    // 排回以前查開帳時沒算到的（#3697）：替身裡沒有收班停掉的課；語意由 `contract/missed-bill-3697.contract.ts` 守
+    // 排回時查開帳時沒算到的（#3697、#3743）：替身裡沒有收班停掉的課；語意由 `contract/missed-bill-3697.contract.ts` 守
     if (
       text.startsWith('select s.id, s.class_id, to_char(s.start_time') ||
-      text.startsWith('select coalesce(s.makeup_for_session_id, s.id)')
+      text.startsWith('select s.id as "sessionId", s.attendee_ids') ||
+      text.startsWith('select id, makeup_for_session_id as origin')
     ) {
       return { rows: [] };
     }
