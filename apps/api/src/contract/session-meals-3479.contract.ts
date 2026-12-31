@@ -602,10 +602,10 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
       const { s, id } = await arrange(entry);
       const late = await meal(await kid('小美', fx.english));
       if (entry === '恢復上課') {
-        await q(
-          'update meal_records set ordered = false, cancelled_batch_id = $2 where id = $1',
-          [late, randomUUID()],
-        );
+        await q('update meal_records set ordered = false, cancelled_batch_id = $2 where id = $1', [
+          late,
+          randomUUID(),
+        ]);
       }
       const before = await snapshot();
       const meals = entry === '恢復上課' ? { restore: [id] } : { cancel: [id] };

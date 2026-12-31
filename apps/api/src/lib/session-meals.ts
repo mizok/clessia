@@ -32,11 +32,11 @@ export interface SessionMeal {
 
 export interface SessionMealPlan {
   /** 可以取消的。`elsewhere`＝那天別校還有課的分校名 */
-  readonly cancellable: ReadonlyArray<SessionMeal & { readonly elsewhere: readonly string[] }>;
+  readonly cancellable: Array<SessionMeal & { readonly elsewhere: string[] }>;
   /** 已經開進帳單的：這裡不動，只列名字 */
-  readonly billed: readonly SessionMeal[];
+  readonly billed: SessionMeal[];
   /** 之前因為課沒了取消、現在又有課的 */
-  readonly restorable: ReadonlyArray<SessionMeal & { readonly onLeave: boolean }>;
+  readonly restorable: Array<SessionMeal & { readonly onLeave: boolean }>;
 }
 
 /** 列出來的每一份都要選到，少一份多一份都不收 */
