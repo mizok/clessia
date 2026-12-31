@@ -82,6 +82,7 @@ const EXPECTED: Record<string, Expected> = {
   '/api/cancelled-unmade': { roles: ADMIN },
   '/api/class-settlements': { roles: ADMIN, all: 'manage_finance' },
   '/api/meals': { roles: ADMIN, all: 'manage_finance' },
+  '/api/meals-today': { roles: ADMIN, all: 'basic_operations' },
   '/api/billing-runs': { roles: ADMIN, all: 'manage_finance' },
   '/api/period-moves': { roles: ADMIN, all: 'manage_finance' },
   // #1732：連續請假可不收費的明細有餐費單價、計費方式，讀也擋
