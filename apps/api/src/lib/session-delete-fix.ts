@@ -8,7 +8,13 @@ import { classDays } from './class-days';
 import { billableSessions, forStudent, payableSessions, sessionCounts } from './period-sessions';
 import { monthRange, type DateRange } from './proration';
 import { activatePendingOnInvoice, completeRequestsOnInvoice } from './record-payment';
-import { ENROLLMENT_PAUSES_SQL, isOnDayRoster, toEnrollmentRange } from './session-roster';
+import {
+  CLASS_END_COLUMNS_SQL,
+  ENROLLMENT_PAUSES_SQL,
+  isOnDayRoster,
+  toEnrollmentRange,
+  type ClassEndRow,
+} from './session-roster';
 import { classFeeLeft } from './session-waivers';
 import {
   billedWho,
@@ -551,26 +557,28 @@ export async function writeFixNoticesInTx(
       where org_id = $1::uuid and class_id = $2::uuid and session_date = $3::date and status <> 'cancelled'`,
     [orgId, s.classId, s.sessionDate],
   );
-  const { rows: ens } = await db.query<{
-    student_id: string;
-    name: string;
-    user_id: string | null;
-    can_login: boolean;
-    status: string;
-    effective_from: string;
-    effective_to: string | null;
-    last_day_until: string | null;
-    enrollment_pauses: Array<{
-      kind: 'suspended' | 'unpaid';
-      started_at: string | null;
-      ended_at: string | null;
-    }>;
-    parents: string[];
-  }>(
+  const { rows: ens } = await db.query<
+    {
+      student_id: string;
+      name: string;
+      user_id: string | null;
+      can_login: boolean;
+      status: string;
+      effective_from: string;
+      effective_to: string | null;
+      last_day_until: string | null;
+      enrollment_pauses: Array<{
+        kind: 'suspended' | 'unpaid';
+        started_at: string | null;
+        ended_at: string | null;
+      }>;
+      parents: string[];
+    } & Pick<ClassEndRow, 'enrollment_end_snapshots' | 'own_class' | 'enrollment_withdrawal_plans'>
+  >(
     `select e.student_id, st.name, st.user_id, (st.is_active and st.account_active) as can_login,
             e.status::text as status, e.effective_from::text as effective_from,
             e.effective_to::text as effective_to, to_char(e.last_day_until, 'HH24:MI') as last_day_until,
-            ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses,
+            ${ENROLLMENT_PAUSES_SQL} as enrollment_pauses, ${CLASS_END_COLUMNS_SQL},
             array(select p.user_id from public.parent_student_relations r
                     join public.parents p on p.id = r.parent_id
                    where r.student_id = st.id and p.org_id = $1::uuid and p.status = 'active'

@@ -256,6 +256,8 @@ describe('planTuitionItems', () => {
         lastDayUntil: null,
         createdAt: '2026-03-25T00:00:00Z',
         classEndDate: null,
+        classEnd: null,
+        others: [],
       },
       period,
     );

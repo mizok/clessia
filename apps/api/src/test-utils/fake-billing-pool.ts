@@ -333,6 +333,8 @@ export function fakeBillingPool(opts: {
           })),
       };
     }
+    // 延長或重開過的班（#3469）：由契約驗，這裡一律沒有
+    if (sql.includes('from public.class_end_runs')) return { rows: [] };
     // 停權過的報名（#3455）：這裡的替身都沒停過；扣停權的堂由 resume-suspension-3455 契約對真 Postgres 驗
     if (sql.includes('from public.enrollment_pauses')) return { rows: [] };
     throw new Error(`fake pool：認不得的語句：${sql.trim().slice(0, 80)}`);

@@ -861,6 +861,8 @@ run('#3471 補課名單：各呼叫端', () => {
               lastDayUntil: null,
               createdAt: `${addDaysToDateString(today, -60)}T00:00:00Z`,
               classEndDate: null,
+              classEnd: null,
+              others: [],
             },
             period,
           )[0]!.payable,

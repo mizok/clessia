@@ -111,7 +111,9 @@ describe('app routes', () => {
       // 同一個路徑可能有多個項目：父層只負責分組、真正的頁面掛在 path: '' 的子路由上
       const matches = allRoutes.filter((r) => r.path === target);
       const reachable = matches.some(
-        ({ route }) => !route.redirectTo && (route.loadComponent ?? route.component),
+        // canMatch 擋著的＝選單點下去進不來（停課沒補課頁打開前就是這樣，#3472）
+        ({ route }) =>
+          !route.redirectTo && !route.canMatch && (route.loadComponent ?? route.component),
       );
 
       expect(reachable).toBe(true);

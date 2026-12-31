@@ -32,7 +32,9 @@ import { planBatchUpdateTime } from '../domain/session-assignment/batch-update-t
 import { toWeekdayFromString } from '../domain/session-assignment/time-utils';
 import { inChunks } from '../lib/in-chunks';
 import {
+  isDeadlock,
   previewSessionMeals,
+  SESSIONS_BUSY,
   writeSessionBatch,
   type SessionUpdate,
 } from '../lib/session-batch-write';
@@ -1055,6 +1057,7 @@ async function poolOutcome<T>(
     if ((err as { code?: string }).code === '23505') {
       return { failed: c.json({ error: '同班級於此時段已有課堂', code: 'CLASS_CONFLICT' }, 409) };
     }
+    if (isDeadlock(err)) return { failed: c.json(SESSIONS_BUSY, 409) };
     return { failed: c.json({ error: '寫入失敗，課堂沒有更動', code: failCode }, 500) };
   }
 }
@@ -5585,7 +5588,10 @@ app.openapi(batchUncancelRoute, async (c) => {
     mealDetails = mealAudit(batchId, written.value, body.meals);
 
     // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
-    await completeTakenSessions(supabase, orgId, processableIds);
+    const taken = await completeTakenSessions(supabase, orgId, processableIds);
+    if (taken.error) {
+      console.error('[sessions/batch-uncancel] 課堂狀態收斂失敗：', taken.error.message);
+    }
 
     // #3229：停課期間刷過卡的在籍者補出勤
     attendanceBackfillFailed = await fillUncancelledAttendance(

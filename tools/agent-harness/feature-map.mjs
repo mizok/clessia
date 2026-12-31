@@ -253,6 +253,7 @@ const AREAS = [
     specs: [
       'admin/finance/payments.md',
       'admin/finance/class-end.md',
+      'admin/finance/cancelled-unmade.md',
       'admin/finance/fee-templates.md',
       'admin/finance/leave-streak-waiver.md',
       'parent/payments.md',

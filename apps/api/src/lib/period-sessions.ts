@@ -12,7 +12,18 @@
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 import type { Queryable } from './identity-sql';
 import type { DateRange } from './proration';
-import { isOnAttendeeList } from './session-roster';
+import {
+  coversSession,
+  endedWithClassBefore,
+  isOnAttendeeList,
+  leftWithClass,
+  OTHER_ENROLLMENTS_SQL,
+  otherEnrollmentsOf,
+  pauseOn,
+  type ClassEndMark,
+  type EnrollmentRangeRow,
+  type EnrollmentSpan,
+} from './session-roster';
 import { coveredThrough, SESSIONS_THROUGH_SQL, type ScheduleRange } from './schedule-effective';
 import { addDaysToDateString } from './taipei-date';
 
@@ -31,7 +42,7 @@ export interface PeriodSession {
   readonly cancelledAt: string | null;
   /** 查出席／名單看這一堂：已補＝補課那堂，停課沒補＝null，其餘＝sessionId */
   readonly takenSessionId: string | null;
-  /** 補課那堂的名單（`sessions.attendee_ids`，#3471）；沒補、或補課沒有名單＝null */
+  /** 要看的那堂（`takenSessionId`）的名單（`sessions.attendee_ids`，#3471）；沒補、或沒有名單＝null */
   readonly attendeeIds: readonly string[] | null;
   /** 原本那堂是收班取消的（不管後來有沒有補）。`state` 是全班的；沒排進補課的人要看這個 */
   readonly classEndCancelled: boolean;
@@ -63,6 +74,7 @@ interface Row {
   makeup_id: string | null;
   makeup_date: string | null;
   makeup_start: string | null;
+  attendee_ids: string[] | null;
   makeup_attendees: string[] | null;
   trials: OwnTrial[] | null;
 }
@@ -120,7 +132,7 @@ export async function periodSessions(
             (${CLASS_END_RUN_ID_SQL}) is not null as class_end_cancelled,
             m.id as makeup_id, m.session_date::text as makeup_date,
             to_char(m.start_time, 'HH24:MI') as makeup_start,
-            m.attendee_ids as makeup_attendees,
+            s.attendee_ids, m.attendee_ids as makeup_attendees,
             (select json_agg(json_build_object('studentId', tr.student_id, 'at', ts.created_at))
                from ${TRIALS_FROM_SQL} where ts.session_id in (s.id, m.id)) as trials
        from public.sessions s
@@ -378,6 +390,7 @@ function toPeriodSession(r: Row, originalDate: string): PeriodSession {
     state: originalDate === r.session_date ? 'held' : 'moved',
     cancelledAt: null,
     takenSessionId: r.id,
+    attendeeIds: r.attendee_ids,
   };
 }
 
@@ -392,6 +405,13 @@ export interface PayableEnrollment {
   /** `enrollments.created_at`（ISO）；還沒建的（試算、續課預估）給現在 */
   readonly createdAt: string;
   readonly classEndDate: string | null;
+  /**
+   * `classEndOf`：跟著班結束的不當提早退班，班重開之後也一樣（#3471）。必填，漏了會少收補課那堂。
+   * `effectiveTo` 不是他報名的結束日時（退班試算選的日子、還沒建的報名）給 null
+   */
+  readonly classEnd: ClassEndMark | null;
+  /** 同一班同一位學生的其他報名（退掉又重報）；沒有給 []。必填，漏了一堂會收兩次或沒人收（#3471） */
+  readonly others: readonly EnrollmentSpan[];
   /** 看已經開的帳單才給：開帳那一刻（ISO）。之後才排的試聽，那堂已經收過學費，照算（#3489） */
   readonly billedAt?: string;
 }
@@ -422,9 +442,9 @@ export const CANCELLED_BEFORE_LAST_DAY_DEFAULT: 'waive' | 'charge' = 'waive';
 
 const TAIPEI_MIDNIGHT = (date: string) => Date.parse(`${date}T00:00:00+08:00`);
 
-/** 這一堂對他來說是什麼：補課沒排他，就當作沒補（#3471）。逐位學生列堂的（退費勾堂）也用這支 */
+/** 這一堂對他來說是什麼：補課、調課、恢復的課沒排他，就當作停課沒補（#3471）。逐位學生列堂的（退費勾堂）也用這支 */
 export function forStudent<T extends CountedSession>(row: T, studentId: string | null): T {
-  if (row.state !== 'made_up' || isOnAttendeeList(row.attendeeIds, studentId)) return row;
+  if (isOnAttendeeList(row.attendeeIds, studentId)) return row;
   return {
     ...row,
     state: row.classEndCancelled ? 'class_ended' : 'cancelled',
@@ -448,7 +468,26 @@ export function payableSessions(
   // 報名那一刻＝least(created_at, effective_from 當天 00:00)：補登過去日期的用 effective_from（計畫席 12-26）
   const enrolledAt = Math.min(Date.parse(enrollment.createdAt), TAIPEI_MIDNIGHT(from));
   // 比班早退班：有最後上課日、早於班結束日（班沒有結束日就算）
-  const beforeClassEnd = to !== null && (classEndDate === null || to < classEndDate);
+  const endsBefore = to !== null && (classEndDate === null || to < classEndDate);
+  // 跟著班結束的不算提早退班：班後來恢復到後面，他停在原本那天不是自己走的（#3471）
+  const leftBehind = endsBefore && leftWithClass(enrollment);
+  const beforeClassEnd = endsBefore && !leftBehind;
+  // 同班退掉又重報，一堂只算一筆（#3471 定案甲）：原本那天在「跟著班結束」的舊報名期間就算舊的，其餘算那天有效的
+  const ofOlder = (date: string) =>
+    enrollment.others.some(
+      (o) => o.effectiveFrom < from && coversSession(o, date) && leftWithClass(o),
+    );
+  /** 那天有效的新報名（待繳費、停權的也算） */
+  const newerOn = (date: string) =>
+    enrollment.others.filter((o) => o.effectiveFrom > from && coversSession(o, date));
+  /** 那天他有新的報名，來得了 */
+  const reenrolled = (date: string) => newerOn(date).some((o) => pauseOn(o, date) !== 'suspended');
+  /** 班結束之後、名單上有他的那堂（同點名名單） */
+  const listedAfterEnd = (s: CountedSession) =>
+    s.actualDate !== null &&
+    !!enrollment.studentId &&
+    !!s.attendeeIds?.includes(enrollment.studentId) &&
+    endedWithClassBefore(enrollment, s.actualDate);
   // 「早於期末」只給停課沒補的堂用（⑩）：整期上完才退班的停課跟班上的決定
   const leftEarly = beforeClassEnd && to < period.end;
   // 整期都不在：插班日晚於期末、或最後上課日早於期初，這期一堂都不收（計畫席 12-26，#3500 第 3 處）
@@ -467,13 +506,22 @@ export function payableSessions(
     if (isOwnTrial(s.trials, enrollment)) return false;
     // 歸哪一期看原本那天（periodSessions 已經篩過）；這個人收不收：
     // 照常上、調過課的看實際上課那天（#3245 晚五題第 2 題，插班同一條；反方席＋討論席 12-26）
-    if (absent || s.state === 'class_ended') return false;
+    if (s.state === 'class_ended' || ofOlder(s.originalDate)) return false;
     const actual = s.actualDate ?? s.originalDate;
+    if (listedAfterEnd(s)) {
+      // 2/8 調到 2/10：重新報名之後的課，算新的那筆
+      if (s.originalDate > to! && newerOn(actual).length > 0) return false;
+      return actual >= from && !inGap(actual);
+    }
+    if (absent) return false;
     // 讀到班結束的照原本那天收（1/27 調到 2/3 不算沒上到），只扣最後一天幾點以後的
     const tookIt = (date: string, time: string | null) =>
       beforeClassEnd ? beforeLastDay(date, time) : !cutOnLastDay(date, time);
     if (s.state === 'held' || s.state === 'moved') {
-      return actual >= from && !inGap(actual) && tookIt(actual, s.startTime);
+      // 班恢復到後面、他沒回來：原本就在他結束日之後的課不是他的（期繳到 6 月，2/6 不收）；
+      // 調到他結束日之後、沒有名單的，重新報名了才上得到，不然由班結束名單問（名單上有他的前面算過了）
+      const mine = !leftBehind || (s.originalDate <= to! && (actual <= to! || reenrolled(actual)));
+      return mine && actual >= from && !inGap(actual) && tookIt(actual, s.startTime);
     }
     // 停課、停課已補：插班這一側看原本那天，報名前就停掉的不付（補課有自己的名單，新來的預設不收）
     const started =
@@ -490,12 +538,13 @@ export function payableSessions(
     // 比班早退的只看補課實際那天在不在最後上課日以前，不另看原本那天
     // （1/27 停課、1/11 補完、1/13 退班 → 上過了要收；補在 2/3、1/31 退班 → 沒上到不收。計畫席 12-26）
     if (actual < from) return false;
-    // 補課實際那天在最後上課日以前＝上過了，一律收；讀到班結束的另外照原本那天收（補在結束後也不算沒上到）。
+    // 補課實際那天在最後上課日以前＝上過了，一律收；讀到班結束的另外照原本那天收（補在結束後也不算沒上到），
+    // 班恢復、他沒回來的不照原本那天：補在他結束日之後又沒有名單，重新報名了才上得到（#3471）。
     // 班結束日提前到補課之後、原本那天之前的，不因此漏收（1/27 停、1/11 補，班改 1/20 結束；計畫席 12-26，reviewer3）
     const tookMakeup = s.actualDate !== null && beforeLastDay(s.actualDate, s.startTime);
     return (
       tookMakeup ||
-      (!beforeClassEnd &&
+      ((!endsBefore || (leftBehind && reenrolled(actual))) &&
         (to === null || s.originalDate <= to) &&
         !cutOnLastDay(actual, s.startTime))
     );
@@ -566,4 +615,38 @@ export function billableCounts(
     openEnded: false,
     trialDays,
   };
+}
+
+/** `PayableEnrollment.others`，報名是用 REST 撈的地方用；沒有的不在回傳裡 */
+export async function otherEnrollments(
+  db: Queryable,
+  p: { readonly orgId: string; readonly enrollmentIds: readonly string[] },
+): Promise<Map<string, EnrollmentSpan[]>> {
+  const { rows } = await db.query(
+    `select e.id, ${OTHER_ENROLLMENTS_SQL} as others from public.enrollments e
+      where e.org_id = $1::uuid and e.id = any($2::uuid[])
+        and exists (select 1 from public.enrollments o
+                     where o.class_id = e.class_id and o.student_id = e.student_id and o.id <> e.id)`,
+    [p.orgId, p.enrollmentIds],
+  );
+  return new Map(
+    (rows as Array<{ id: string; others: EnrollmentRangeRow[] }>).map((r) => [
+      r.id,
+      otherEnrollmentsOf(r.others),
+    ]),
+  );
+}
+
+/** 同上，報名還沒建的用（剛建好的查到自己也沒關係：`payableSessions` 只看更早、更晚開始的） */
+export async function othersInClass(
+  db: Queryable,
+  p: { readonly classId: string; readonly studentId: string | null },
+): Promise<EnrollmentSpan[]> {
+  if (!p.studentId) return [];
+  const { rows } = await db.query(
+    `select ${OTHER_ENROLLMENTS_SQL} as others
+       from (select '00000000-0000-0000-0000-000000000000'::uuid as id, $1::uuid as class_id, $2::uuid as student_id) e`,
+    [p.classId, p.studentId],
+  );
+  return otherEnrollmentsOf((rows as Array<{ others: EnrollmentRangeRow[] }>)[0]!.others);
 }

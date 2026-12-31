@@ -74,6 +74,10 @@ export function restBackedSessionBatchPool(supabase: SupabaseLike): RestBackedSe
       );
       return { rows: [] };
     }
+    // 復課先鎖課（#3469）：替身沒有鎖，語意由契約守
+    if (text.startsWith('select 1 from public.sessions') && text.endsWith('for no key update')) {
+      return { rows: [] };
+    }
     // 請假重算（#3238）：替身裡沒有請假；語意由 `contract/session-move-attendance-3238.contract.ts` 守
     if (text.startsWith('select s.id as session_id, s.event_id')) return { rows: [] };
     // 復課清收班留下的紀錄與停課的「不退」（#3469）：替身裡沒有；語意由 `contract/uncancel-class-end-3469.contract.ts` 守

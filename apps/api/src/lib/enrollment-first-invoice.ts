@@ -8,6 +8,7 @@ import {
   billableSessions,
   billedSessionsOf,
   billedTotalOf,
+  othersInClass,
   payableSessions,
   unscheduledFrom,
   type PayableEnrollment,
@@ -230,6 +231,8 @@ export async function priceFirstItem(
     lastDayUntil: null,
     createdAt: input.createdAt ?? new Date().toISOString(),
     classEndDate: cls?.end ?? null,
+    classEnd: null,
+    others: await othersInClass(db, input),
   };
   const sessionsIn = async (range: DateRange) =>
     (await billableSessions(db, { orgId, classIds: [input.classId], period: range })).get(
