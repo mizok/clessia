@@ -269,6 +269,21 @@ describe('SessionMakeupDialogComponent', () => {
       expect(updateSpy).not.toHaveBeenCalled();
     });
 
+    it('標題跟選單的入口一致，選了別堂也不變', () => {
+      const titled = (s: Session, current: MakeupAttendee[]) => {
+        const f = create({ session: s }, current);
+        const text = () => (f.nativeElement as HTMLElement).textContent!;
+        const before = [text().includes('改補課'), text().includes('指定補課')];
+        act(f).select('c1');
+        f.detectChanges();
+        expect([text().includes('改補課'), text().includes('指定補課')]).toEqual(before);
+        return before;
+      };
+      expect(titled(linked, now)).toEqual([true, false]);
+      expect(titled(session, [])).toEqual([false, true]);
+      expect(titled(session, now)).toEqual([false, true]);
+    });
+
     it('解除過連結、名單還在：照樣能改', () => {
       const f = create({ session }, now);
       box(f, '小明').click();

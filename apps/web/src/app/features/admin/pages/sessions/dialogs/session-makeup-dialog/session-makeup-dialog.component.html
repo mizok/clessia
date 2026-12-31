@@ -1,5 +1,5 @@
 <!-- 共用殼（#2290）。A6 課表走批次步驟頁，沒畫單堂這支；標題沿用產品原本的 header -->
-<app-dialog-frame [title]="editing() ? '改補課' : '指定補課'" (closed)="closeDialog()">
+<app-dialog-frame [title]="existingLink() ? '改補課' : '指定補課'" (closed)="closeDialog()">
   <div class="session-op-form">
     <div class="session-op-form__field">
       <label for="makeupTarget" class="session-op-form__label">補的是哪一堂停課</label>
