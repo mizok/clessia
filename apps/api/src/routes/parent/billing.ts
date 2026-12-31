@@ -502,7 +502,10 @@ app.openapi(
       allInvoices
         .filter((invoice) => invoice.status !== 'void')
         .reduce((sum, invoice) => {
-          const charges = invoice.items.filter((item) => item.amount > 0);
+          // 補收是把少收的加回來，不是另外買的東西：算進來會把已繳攤薄（#3404）
+          const charges = invoice.items.filter(
+            (item) => item.amount > 0 && item.waiverRole !== 'recharge',
+          );
           const chargeTotal = charges.reduce((acc, item) => acc + item.amount, 0);
           const part = charges.filter(hit).reduce((acc, item) => acc + item.amount, 0);
           if (part === 0 || invoice.netPaid <= 0) return sum;

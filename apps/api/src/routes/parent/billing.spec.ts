@@ -822,6 +822,28 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     expect(deducts[0]).toMatchObject({ purchased: 12, remaining: 8 });
   });
 
+  it('先少收 750、又改成照收：帳單上多一筆減 750、一筆加回 750，已繳仍是 6,000（#3404）', async () => {
+    const adjust = (amount: number, waiver_role: string) =>
+      item('e-pack', amount, { type: 'adjustment', waiver_role });
+    const result = await lines(
+      {
+        enrollments: [enrollment('e-pack', '國二數學班', 'session_pack')],
+        invoices: [
+          invoice(
+            [
+              item('e-pack', 6000, { type: 'session_pack' }),
+              adjust(-750, 'waive'),
+              adjust(750, 'recharge'),
+            ],
+            6000,
+          ),
+        ],
+      },
+      fakePool({ 'e-pack': 8 }, {}),
+    );
+    expect(result[0]).toMatchObject({ paid: 6000 });
+  });
+
   // #3382 二讀 Q2–Q4：同一孩子兩筆**同一種繳費方式**的報名合開一張單，每一行只拿自己那份。
   // 不同方式合開的單（上一則）靠月份／期別／類型就分得開，抓不到拿掉 `mine(item)` 的突變
   it.each([
