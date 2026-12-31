@@ -1,6 +1,10 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { waitUntilFrom } from '../lib/wait-until';
-import { attachParentContacts, type ParentRelationRow } from '../lib/student-parents';
+import {
+  attachParentContacts,
+  PARENT_RELATION_COLUMNS,
+  type ParentRelationRow,
+} from '../lib/student-parents';
 import { resolveStudentScope } from './students/teacher-scope';
 import { outOfCampusScope, teacherCannotRead } from './students/read-scope';
 import {
@@ -867,10 +871,7 @@ app.openapi(
     const { data, error } = await supabase
       .from('students')
       .select(
-        `*, schools(id, name, short_name), parent_student_relations(
-          id, is_primary, relation,
-          parents(id, name, user_id)
-        )`,
+        `*, schools(id, name, short_name), parent_student_relations(${PARENT_RELATION_COLUMNS})`,
       )
       .eq('id', id)
       .eq('org_id', orgId)
@@ -888,14 +889,16 @@ app.openapi(
     const row = data as Record<string, unknown>;
     const relations = (row['parent_student_relations'] as ParentRelationRow[]) ?? [];
     // #1625：ba_user 讀不到原本被吞成「沒有留電話」，跟真的沒留分不出來 —— 改成 500
-    const { parents, error: contactsError } = await attachParentContacts(supabase, relations);
+    const { parents, error: contactsError } = await attachParentContacts(
+      supabase,
+      orgId,
+      relations,
+    );
     if (contactsError) {
       return c.json({ error: '讀取家長聯絡方式失敗', code: 'SERVER_ERROR' }, 500);
     }
 
-    const parentNames = parents
-      .sort((a, b) => (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0))
-      .map((p) => p.name);
+    const parentNames = parents.map((p) => p.name);
 
     // 帳號是管理端的事：老師的學生詳情一律 null
     const { account, error: accountError } = (c.get('roles') ?? []).includes('admin')

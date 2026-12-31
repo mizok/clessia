@@ -6,7 +6,7 @@ import studentsRoute from './students';
 
 /**
  * 學生詳情的家長清單（#1625 把這段抽成 `lib/student-parents.ts`，跟單張帳單共用）。
- * 抽出前後行為要逐字相同：順序照 relations、電話與 email 來自 ba_user、找不到 ba_user 是 null、
+ * 抽出前後行為要逐字相同：主要的在前、其餘照建立時間（#3720），電話與 email 來自 ba_user、找不到 ba_user 是 null、
  * 沒有 parents 的 relation 略過、**不**過濾 placeholder email（那是帳單端的事）。
  */
 const ORG = '00000000-0000-0000-0000-00000000000a';
@@ -40,22 +40,33 @@ describe('GET /api/students/:id 的家長清單', () => {
           parent_student_relations: [
             {
               id: 'r1',
+              created_at: '2026-02-02T00:00:00+00:00',
               is_primary: false,
               relation: '父親',
-              parents: { id: 'p2', name: '王爸爸', user_id: 'u2' },
+              parents: { id: 'p2', name: '王爸爸', user_id: 'u2', org_id: ORG },
             },
             {
               id: 'r2',
+              created_at: '2026-03-01T00:00:00+00:00',
               is_primary: true,
               relation: '母親',
-              parents: { id: 'p1', name: '王媽媽', user_id: 'u1' },
+              parents: { id: 'p1', name: '王媽媽', user_id: 'u1', org_id: ORG },
             },
             { id: 'r3', is_primary: false, relation: null, parents: null },
             {
               id: 'r4',
+              created_at: '2026-02-03T00:00:00+00:00',
               is_primary: false,
               relation: '祖母',
-              parents: { id: 'p3', name: '王奶奶', user_id: 'u-missing' },
+              parents: { id: 'p3', name: '王奶奶', user_id: 'u-missing', org_id: ORG },
+            },
+            // 不是本機構的家長：就算標主要、建立最早也不列（#3720）
+            {
+              id: 'r0',
+              created_at: '2026-01-01T00:00:00+00:00',
+              is_primary: true,
+              relation: '其他',
+              parents: { id: 'p9', name: '別機構家長', user_id: 'u1', org_id: 'other-org' },
             },
           ],
         },
@@ -80,7 +91,7 @@ describe('GET /api/students/:id 的家長清單', () => {
     const res = await app.request(`/${SID}`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: { parents: unknown[] } };
-    // 主要家長排第一（路由後段的既有排序），其餘照 relations 順序
+    // 主要家長排第一，其餘照建立時間（#3720）
     expect(body.data.parents).toEqual([
       {
         id: 'p1',
@@ -116,7 +127,7 @@ describe('GET /api/students/:id 的家長清單', () => {
               id: 'r1',
               is_primary: true,
               relation: '母親',
-              parents: { id: 'p1', name: '王媽媽', user_id: 'u1' },
+              parents: { id: 'p1', name: '王媽媽', user_id: 'u1', org_id: ORG },
             },
           ],
         },

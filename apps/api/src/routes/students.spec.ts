@@ -470,12 +470,12 @@ describe('GET /api/students?search= —— 家長電話比對（#1138）', () =>
         {
           is_primary: false,
           relation: 'father',
-          parents: { id: 'p-2', name: '王爸', user_id: 'u-2' },
+          parents: { id: 'p-2', name: '王爸', user_id: 'u-2', org_id: ORG },
         },
         {
           is_primary: true,
           relation: 'mother',
-          parents: { id: 'p-1', name: '王媽', user_id: 'u-1' },
+          parents: { id: 'p-1', name: '王媽', user_id: 'u-1', org_id: ORG },
         },
       ],
     };

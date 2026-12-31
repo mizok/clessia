@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ADMIN_USER } from '../test-utils/seed-borrow';
 
 /**
  * **#2230 ③：課堂列表的日到班人數、工作台該到沒到的家長與聯絡，改走 pg**，對真的本機 DB 跑。
@@ -78,7 +78,7 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { campus: '', parentPhone: null as string | null, contacted: '' };
+  const fx = { campus: '', parentPhone: null as string | null, contacted: '', twoParents: '' };
 
   beforeAll(async () => {
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
@@ -192,6 +192,7 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
       [parent, missing.studentIds],
     );
     fx.contacted = missing.studentIds[0]!;
+    fx.twoParents = missing.studentIds[2]!;
     await q(
       `insert into contact_logs (org_id, student_id, channel, created_at)
        values ($1, $2, 'phone', $3::timestamptz)`,
@@ -266,5 +267,41 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
     expect(contacted?.lastContact?.channel).toBe('phone');
     expect(new Date(contacted!.lastContact!.at).toISOString()).toBe('2031-03-04T02:00:00.000Z');
     expect(body.expected.filter((s) => s.lastContact !== null)).toHaveLength(1);
+  });
+
+  it('工作台：兩位家長都沒標主要時，固定取先建立的那位（#3720）', async () => {
+    const [other] = await q<{ user_id: string }>(
+      `select user_id from user_roles where role = 'admin' and ${SEED_ADMIN_USER}
+        and user_id <> $1 order by user_id limit 1`,
+      [ctx.userId],
+    );
+    const later = await one(
+      "insert into parents (org_id, name, user_id) values ($1, '後建立的家長', $2)",
+      [ctx.orgId, other!.user_id],
+    );
+    await q(
+      `update parent_student_relations set is_primary = false, created_at = '2031-01-01'
+        where student_id = $1`,
+      [fx.twoParents],
+    );
+    await q(
+      `insert into parent_student_relations (parent_id, student_id, is_primary, created_at)
+       values ($1, $2, false, '2031-02-01')`,
+      [later, fx.twoParents],
+    );
+    const relations = await q<{ id: string }>(
+      'select id from parent_student_relations where student_id = $1',
+      [fx.twoParents],
+    );
+    expect(relations).toHaveLength(2);
+    // 每輪改寫其中一列，讓資料表裡的先後換掉：沒寫排序的查詢會跟著變
+    for (const { id } of [...relations, ...relations]) {
+      await q('update parent_student_relations set relation = relation where id = $1', [id]);
+      const body = await get<{
+        expected: Array<{ studentId: string; primaryParent: { name: string } | null }>;
+      }>(`/api/workbench/today?date=${DAY2}&campusId=${fx.campus}`);
+      const row = body.expected.find((s) => s.studentId === fx.twoParents);
+      expect(row?.primaryParent?.name).toBe('同一位家長');
+    }
   });
 });
