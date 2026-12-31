@@ -1,0 +1,864 @@
+// scope-contract: POST /api/classes/:id/reopen
+// scope-contract: PATCH /api/sessions/batch-uncancel
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createAuth } from '../auth';
+import { undecidedSessions } from '../lib/cancelled-unmade';
+import { createChildDb } from '../lib/child-db';
+import { PERMISSIONS } from '../lib/permissions';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * **班停過又恢復，帳單多收或少收（#3697）**：按天多收的進停課沒補課；少收的通知帳單那間分校的財務。
+ * 範圍：issue #3697 issuecomment-8254284708。走真的路由與 PostgREST。
+ *
+ * 時鐘撥到 2026 年 3 月，但帳單與收班紀錄的 `created_at` 是資料庫自己的時間，所以每一步做完都補成那天。
+ */
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+const ctx = { orgId: '', userId: '', brokenNotify: false };
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      if (ctx.brokenNotify) {
+        const from = supabase.from.bind(supabase);
+        // 查收件人那一步壞掉
+        supabase.from = ((table: string) =>
+          from(table === 'user_roles' ? 'no_such_table' : table)) as never;
+      }
+      const pg = {
+        query: pool!.query.bind(pool),
+        connect: pool!.connect.bind(pool),
+        end: async () => {},
+      };
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      set('permissions', [...PERMISSIONS]);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase as never, null, ctx.orgId, pg as never));
+      set('campusScope', null);
+      set('auth', { pool: pg });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+const at = (day: string) => `${day}T04:00:00Z`;
+const on = (day: string) => vi.setSystemTime(new Date(at(day)));
+
+run('班停過又恢復，帳單多收或少收（#3697）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const auth = createAuth(
+    {
+      DATABASE_URL: DB ?? '',
+      BETTER_AUTH_SECRET: 'contract-secret-at-least-32-characters-long',
+      BETTER_AUTH_URL: 'http://localhost:8787',
+      WEB_URL: 'http://localhost:4200',
+      ALLOWED_ORIGINS: '',
+      LINE_CLIENT_ID: '',
+      LINE_CLIENT_SECRET: '',
+    } as never,
+    () => undefined,
+  );
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const send = async (method: string, path: string, body?: unknown) => {
+    const res = await app.request(
+      path,
+      {
+        method,
+        headers: { 'content-type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const fx = { campus: '', other: '', course: '', klass: '' };
+  const who: Record<string, string> = {};
+  const users: string[] = [];
+
+  const wipe = async (tables: readonly string[]) => {
+    const db = await pool!.connect();
+    try {
+      await db.query('begin');
+      await db.query("set local session_replication_role = 'replica'");
+      await db.query(
+        'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+        [ctx.orgId],
+      );
+      for (const table of tables) {
+        await db.query(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+      }
+      await db.query('commit');
+    } finally {
+      db.release();
+    }
+  };
+  const PER_TEST = [
+    'notifications',
+    'session_waivers',
+    'refund_actions',
+    'payment_records',
+    'invoices',
+    'meal_records',
+    'attendance_records',
+    'schedule_changes',
+    'sessions',
+    'events',
+    'enrollment_end_snapshots',
+    'class_end_runs',
+    'enrollments',
+    'students',
+    'classes',
+    'audit_logs',
+  ];
+
+  beforeAll(async () => {
+    ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
+    ctx.orgId = await one("insert into organizations (name) values ('#3697 契約：多收或少收')", []);
+    fx.campus = await one("insert into campuses (org_id, name) values ($1, '本校')", [ctx.orgId]);
+    fx.other = await one("insert into campuses (org_id, name) values ($1, '分校')", [ctx.orgId]);
+    for (const [name, permission, campus] of [
+      ['財務', 'manage_finance', fx.campus],
+      ['課務', 'manage_courses', fx.campus],
+      ['分校財務', 'manage_finance', fx.other],
+    ] as const) {
+      const { user } = (await auth.api.createUser({
+        body: { email: `c3697-${randomUUID()}@example.com`, name },
+      })) as { user: { id: string } };
+      users.push(user.id);
+      who[user.id] = name;
+      await q("insert into user_roles (user_id, role, permissions) values ($1, 'admin', $2)", [
+        user.id,
+        JSON.stringify([permission]),
+      ]);
+      const staff = await one(
+        "insert into staff (org_id, user_id, display_name, status) values ($1, $2, $3, 'active')",
+        [ctx.orgId, user.id, name],
+      );
+      await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [staff, campus]);
+    }
+    const subject = await one("insert into subjects (org_id, name) values ($1, '英文')", [
+      ctx.orgId,
+    ]);
+    fx.course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '英文', $3)",
+      [ctx.orgId, fx.campus, subject],
+    );
+    app = (await import('../index')).default as never;
+    vi.useFakeTimers({ toFake: ['Date'] });
+  }, 120_000);
+
+  afterAll(async () => {
+    vi.useRealTimers();
+    if (ctx.orgId) {
+      await wipe(PER_TEST);
+      await q(
+        'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+        [ctx.orgId],
+      );
+      for (const table of ['staff', 'courses', 'subjects', 'campuses']) {
+        await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+      }
+      await q('delete from organizations where id = $1', [ctx.orgId]);
+    }
+    if (users.length > 0) await q('delete from user_roles where user_id = any($1)', [users]);
+    for (const id of users) await (await auth.$context).internalAdapter.deleteUser(id);
+  }, 120_000);
+
+  // ── 造資料 ──────────────────────────────────────────────
+  type Basis = 'days' | 'sessions';
+  const session = (day: string, status = 'scheduled') =>
+    one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, '18:00', '20:00', $4, 'unassigned')`,
+      [ctx.orgId, fx.klass, day, status],
+    );
+  const enroll = async (name: string, fee = 3000) => {
+    const student = await one("insert into students (org_id, name, grade) values ($1, $2, 'J3')", [
+      ctx.orgId,
+      name,
+    ]);
+    const id = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', $4, '2025-12-29')`,
+      [ctx.orgId, fx.klass, student, fee],
+    );
+    return { id, student };
+  };
+  /** 3/1 上過一堂，3/4、3/11、3/18、3/25 還沒上 */
+  const klass = async (basis: Basis) => {
+    await q('update organizations set proration_basis = $2 where id = $1', [ctx.orgId, basis]);
+    fx.klass = await one(
+      `insert into classes (org_id, campus_id, course_id, name, start_date, end_date)
+       values ($1, $2, $3, '國三英文', '2025-09-01', '2026-06-30')`,
+      [ctx.orgId, fx.campus, fx.course],
+    );
+    for (const day of ['2026-03-01', '2026-03-04', '2026-03-11', '2026-03-18', '2026-03-25']) {
+      await session(day);
+    }
+  };
+  const end = async (today: string, endDate = today) => {
+    on(today);
+    expect(await send('POST', `/api/classes/${fx.klass}/end`, { endDate })).toMatchObject({
+      status: 200,
+    });
+    await q(
+      'update class_end_runs set created_at = $2 where class_id = $1 and reopened_at is null',
+      [fx.klass, at(today)],
+    );
+  };
+  const reopen = async (today: string, kids: { id: string }[], sessionIds: string[] = []) => {
+    on(today);
+    expect(
+      await send('POST', `/api/classes/${fx.klass}/reopen`, {
+        endDate: '2026-06-30',
+        enrollmentIds: kids.map((k) => k.id),
+        sessionIds,
+        notifyParents: false,
+      }),
+    ).toMatchObject({ status: 200 });
+  };
+  /** 整批開帳；回這次開的張數 */
+  const bill = async (today: string, month = '2026-03') => {
+    on(today);
+    const res = await send('POST', '/api/billing-runs', { periodMonth: month });
+    expect(res.status).toBeLessThan(300);
+    // 不寫死「還沒補過」的判法：這支契約只有補過的會落在 2026 上半年
+    // 計價的時間（`priced_at`）也是資料庫的
+    await q(
+      `update invoice_items set priced_at = $2 where priced_at > '2026-07-01'
+          and invoice_id in (select id from invoices where org_id = $1)`,
+      [ctx.orgId, at(today)],
+    );
+    return (
+      await q(
+        "update invoices set created_at = $2 where org_id = $1 and created_at > '2026-07-01' returning id",
+        [ctx.orgId, at(today)],
+      )
+    ).length;
+  };
+  const idOf = async (day: string) =>
+    (
+      await q<{ id: string }>(
+        'select id from sessions where class_id = $1 and session_date = $2 and makeup_for_session_id is null',
+        [fx.klass, day],
+      )
+    )[0]!.id;
+  const back = async (...days: string[]) => {
+    const sessionIds = await Promise.all(days.map(idOf));
+    const res = await send('PATCH', '/api/sessions/batch-uncancel', { sessionIds, dryRun: false });
+    expect(res).toMatchObject({ status: 200, body: { updated: days.length } });
+  };
+
+  // ── 看結果 ──────────────────────────────────────────────
+  const asked = async () =>
+    (await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [fx.klass] })).map((r) => r.date);
+  const notes = async () =>
+    (
+      await q<{ user_id: string; payload: { title: string; body: string; url: string } }>(
+        `select user_id, payload from notifications
+          where org_id = $1 and kind::text = 'waived_session_attended' order by payload->>'title'`,
+        [ctx.orgId],
+      )
+    ).map((n) => ({ to: who[n.user_id] ?? '別人', ...n.payload }));
+
+  beforeEach(async () => {
+    ctx.brokenNotify = false;
+    await wipe(PER_TEST);
+  });
+
+  // ── 1. 停課沒補課 ───────────────────────────────────────
+  describe('停課沒補課補按天的', () => {
+    it('按天、恢復後開帳：照收的三堂要問，停著的 3/4 不問；排回一堂少一堂、不通知', async () => {
+      await klass('days');
+      const kid = await enroll('小明');
+      await end('2026-03-02');
+      await reopen('2026-03-10', [kid]);
+      expect(await bill('2026-03-12')).toBe(1);
+      expect(await asked()).toEqual(['2026-03-11', '2026-03-18', '2026-03-25']);
+      await back('2026-03-18');
+      expect(await asked()).toEqual(['2026-03-11', '2026-03-25']);
+      expect(await notes()).toEqual([]);
+    });
+
+    it('按堂、恢復後開帳：沒排回的本來就沒算進去，不問', async () => {
+      await klass('sessions');
+      const kid = await enroll('小明');
+      await end('2026-03-02');
+      await reopen('2026-03-10', [kid]);
+      expect(await bill('2026-03-12')).toBe(1);
+      expect(await asked()).toEqual([]);
+    });
+
+    it('按天、停著的時候開帳（只算到 3/2）：不問；恢復當下通知一則', async () => {
+      await klass('days');
+      const kid = await enroll('小明');
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(1);
+      await reopen('2026-03-10', [kid]);
+      expect(await asked()).toEqual([]);
+      expect(await notes()).toHaveLength(1);
+    });
+
+    it('按天、收兩次，第二次恢復後才開帳：兩段停著的都不問', async () => {
+      await klass('days');
+      const kid = await enroll('小明');
+      await end('2026-03-02');
+      await reopen('2026-03-10', [kid]);
+      await back('2026-03-18', '2026-03-25');
+      await end('2026-03-16');
+      await reopen('2026-03-20', [kid]);
+      expect(await bill('2026-03-22')).toBe(1);
+      expect(await asked()).toEqual(['2026-03-11', '2026-03-25']);
+    });
+
+    it('收班停掉的課排了補課、名單上沒有他：對他還是停課沒補，要問', async () => {
+      await klass('sessions');
+      const [a, b] = [await enroll('王小明'), await enroll('李小華')];
+      expect(await bill('2026-03-01')).toBe(2);
+      await end('2026-03-02');
+      await reopen('2026-03-10', [a, b]);
+      expect(
+        await send('POST', '/api/sessions', {
+          classId: fx.klass,
+          sessionDate: '2026-03-13',
+          startTime: '18:00',
+          endTime: '20:00',
+          makeupForSessionId: await idOf('2026-03-11'),
+          attendeeIds: [a.student],
+        }),
+      ).toMatchObject({ status: 201 });
+      const rows = await undecidedSessions(pool!, { orgId: ctx.orgId, classIds: [fx.klass] });
+      expect(rows.filter((r) => r.date === '2026-03-11').map((r) => r.enrollmentId)).toEqual([
+        b.id,
+      ]);
+    });
+
+    it('按天、收班前就開好帳：整段都收了，停著的也要問', async () => {
+      await klass('days');
+      const kid = await enroll('小明');
+      expect(await bill('2026-03-01')).toBe(1);
+      await end('2026-03-02');
+      await reopen('2026-03-10', [kid]);
+      expect(await asked()).toEqual(['2026-03-04', '2026-03-11', '2026-03-18', '2026-03-25']);
+      expect(await notes()).toEqual([]);
+    });
+  });
+
+  // ── 2. 恢復當下 ─────────────────────────────────────────
+  describe('帳單在停著的時候開：恢復當下通知', () => {
+    it.each(['days', 'sessions'] as const)(
+      '%s：一則，寫算到哪天、哪幾位；順手排回兩堂也還是這一則',
+      async (basis) => {
+        await klass(basis);
+        const kids = [
+          await enroll('王小明'),
+          await enroll('李小華'),
+          await enroll('陳小美'),
+          await enroll('陳小強'),
+        ];
+        await end('2026-03-02');
+        expect(await bill('2026-03-05')).toBe(4);
+        await reopen('2026-03-10', kids, [await idOf('2026-03-11'), await idOf('2026-03-18')]);
+        expect(await notes()).toEqual([
+          {
+            to: '財務',
+            title: '國三英文恢復上課：3 月學費只算到 3/2',
+            body: '3 月帳單是停課期間開的，3/10 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：王小明、李小華等 4 位',
+            url: '/admin/payments',
+          },
+        ]);
+      },
+    );
+
+    it('沒勾回來的人不算；只剩一位時連到那張帳單', async () => {
+      await klass('sessions');
+      const stay = await enroll('王小明');
+      await enroll('李小華');
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(2);
+      await reopen('2026-03-10', [stay]);
+      const [invoice] = await q<{ id: string }>('select id from invoices where student_id = $1', [
+        stay.student,
+      ]);
+      expect(await notes()).toMatchObject([
+        {
+          body: expect.stringMatching(/請到帳單看：王小明$/),
+          url: `/admin/payments?invoice=${invoice!.id}`,
+        },
+      ]);
+    });
+
+    it('恢復日以後那期沒有課被停掉、免收、帳單作廢：不通知', async () => {
+      await klass('sessions');
+      const [free, voided] = [await enroll('免收生', 0), await enroll('作廢生')];
+      await end('2026-03-02');
+      await bill('2026-03-05');
+      await q(
+        "update invoices set voided_at = now(), voided_by = $2, void_reason = 'x' where student_id = $1",
+        [voided.student, ctx.userId],
+      );
+      await reopen('2026-03-26', [free, voided]);
+      expect(await notes()).toEqual([]);
+    });
+
+    it('3/26 才恢復，3 月剩下的課都過了：不通知', async () => {
+      await klass('sessions');
+      const kid = await enroll('王小明');
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(1);
+      await reopen('2026-03-26', [kid]);
+      expect(await notes()).toEqual([]);
+    });
+  });
+
+  // ── 3. 課排回來 ─────────────────────────────────────────
+  describe('按堂、恢復後才開帳：課排回來時通知', () => {
+    const billedAfter = async (...names: string[]) => {
+      await klass('sessions');
+      const kids = [];
+      for (const name of names) kids.push(await enroll(name));
+      await end('2026-03-02');
+      await reopen('2026-03-10', kids);
+      expect(await bill('2026-03-12')).toBe(names.length);
+      expect(await notes()).toEqual([]);
+      return kids;
+    };
+
+    it('一次排回兩堂發一則；再排一堂再發一則，只寫那堂', async () => {
+      await billedAfter('王小明', '李小華');
+      await back('2026-03-18', '2026-03-25');
+      expect(await notes()).toEqual([
+        {
+          to: '財務',
+          title: '國三英文有 2 堂沒算進 3 月學費',
+          body: '國三英文 3/18、3/25 的課排回來了。王小明、李小華的 3 月學費開帳時沒算到這 2 堂，系統不會加錢。要不要補收，請到帳單看。',
+          url: '/admin/payments',
+        },
+      ]);
+      await back('2026-03-11');
+      expect((await notes()).map((n) => n.body.split('。')[0]).sort()).toEqual([
+        '國三英文 3/11 的課排回來了',
+        '國三英文 3/18、3/25 的課排回來了',
+      ]);
+    });
+
+    it('跨兩個月：一個月一則', async () => {
+      await klass('sessions');
+      await session('2026-04-01');
+      await session('2026-04-08');
+      // 排到月底才數得出整月幾堂，不然那張會改按天算
+      await session('2026-04-29');
+      const kid = await enroll('王小明');
+      await end('2026-03-02');
+      on('2026-03-10');
+      await reopen('2026-03-10', [kid], [await idOf('2026-04-08')]);
+      expect(await bill('2026-03-12')).toBe(1);
+      expect(await bill('2026-03-12', '2026-04')).toBe(1);
+      await back('2026-03-18', '2026-04-01');
+      expect((await notes()).map((n) => n.title)).toEqual([
+        '國三英文有 1 堂沒算進 3 月學費',
+        '國三英文有 1 堂沒算進 4 月學費',
+      ]);
+    });
+
+    it('補課：加開只算名單上的人；改名單加人只算加進來的；指定既有的課也通知', async () => {
+      const [a, b] = await billedAfter('王小明', '李小華');
+      const made = await send('POST', '/api/sessions', {
+        classId: fx.klass,
+        sessionDate: '2026-03-13',
+        startTime: '18:00',
+        endTime: '20:00',
+        makeupForSessionId: await idOf('2026-03-11'),
+        attendeeIds: [a!.student],
+      });
+      expect(made).toMatchObject({ status: 201 });
+      expect((await notes()).map((n) => n.body)).toEqual([
+        '國三英文 3/11 的課排了補課。王小明的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。',
+      ]);
+
+      await q('delete from notifications where org_id = $1', [ctx.orgId]);
+      expect(
+        await send('PUT', `/api/sessions/${made.body['data'].id}/attendees`, {
+          attendeeIds: [a!.student, b!.student],
+        }),
+      ).toMatchObject({ status: 200 });
+      expect((await notes()).map((n) => n.body)).toEqual([
+        '國三英文 3/11 的課排了補課。李小華的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。',
+      ]);
+
+      await q('delete from notifications where org_id = $1', [ctx.orgId]);
+      const extra = await send('POST', '/api/sessions', {
+        classId: fx.klass,
+        sessionDate: '2026-03-20',
+        startTime: '18:00',
+        endTime: '20:00',
+      });
+      expect(extra).toMatchObject({ status: 201 });
+      expect(await notes()).toEqual([]);
+      expect(
+        await send('PATCH', `/api/sessions/${extra.body['data'].id}/makeup`, {
+          makeupForSessionId: await idOf('2026-03-18'),
+          attendeeIds: [a!.student],
+        }),
+      ).toMatchObject({ status: 200 });
+      expect((await notes()).map((n) => n.body.split('的 3 月')[0])).toEqual([
+        '國三英文 3/18 的課排了補課。王小明',
+      ]);
+    });
+
+    it('一般停課恢復、免收、帳單作廢、那堂已經不收：不通知', async () => {
+      const [free, voided, waived] = await billedAfter('王小明', '李小華', '陳小美');
+      await q('update invoice_items set amount = 0 where enrollment_id = $1', [free!.id]);
+      await q(
+        "update invoices set voided_at = now(), voided_by = $2, void_reason = 'x' where student_id = $1",
+        [voided!.student, ctx.userId],
+      );
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, created_by)
+         values ($1, $2, $3, 'class_cancel', 100, $4)`,
+        [ctx.orgId, waived!.id, await idOf('2026-03-18'), ctx.userId],
+      );
+      await session('2026-03-27', 'cancelled');
+      await back('2026-03-18', '2026-03-27');
+      expect(await notes()).toEqual([]);
+    });
+  });
+
+  // ── 4. 停著那段的課，恢復後才補上 ────────────────────────
+  describe('停著那段的課（3/4）恢復後才排補課或排回：那張帳單沒算到它，通知一次', () => {
+    const makeup = async (day: string, students: string[]) =>
+      expect(
+        await send('POST', '/api/sessions', {
+          classId: fx.klass,
+          sessionDate: '2026-03-13',
+          startTime: '18:00',
+          endTime: '20:00',
+          makeupForSessionId: await idOf(day),
+          attendeeIds: students,
+        }),
+      ).toMatchObject({ status: 201 });
+    const reopenedAndBilled = async (basis: Basis, billedOn: string) => {
+      await klass(basis);
+      const kids = [await enroll('王小明'), await enroll('李小華')] as const;
+      if (billedOn < '2026-03-02') expect(await bill(billedOn)).toBe(2);
+      await end('2026-03-02');
+      if (billedOn === '2026-03-05') expect(await bill(billedOn)).toBe(2);
+      await reopen('2026-03-10', [...kids]);
+      if (billedOn >= '2026-03-10') expect(await bill(billedOn)).toBe(2);
+      // 恢復當下那則在上面驗過，這裡只看之後的
+      await q('delete from notifications where org_id = $1', [ctx.orgId]);
+      on('2026-03-12');
+      return kids;
+    };
+    const cases = [
+      ['days', '2026-03-05'],
+      ['sessions', '2026-03-05'],
+      ['days', '2026-03-12'],
+      ['sessions', '2026-03-12'],
+    ] as const;
+
+    it.each(cases)('%s、%s 開帳：替 3/4 排補課，只算名單上的人', async (basis, billedOn) => {
+      const [a] = await reopenedAndBilled(basis, billedOn);
+      await makeup('2026-03-04', [a.student]);
+      expect(await notes()).toMatchObject([
+        {
+          to: '財務',
+          title: '國三英文有 1 堂沒算進 3 月學費',
+          body: '國三英文 3/4 的課排了補課。王小明的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。',
+        },
+      ]);
+    });
+
+    it.each(cases)('%s、%s 開帳：把 3/4 排回，通知一次', async (basis, billedOn) => {
+      await reopenedAndBilled(basis, billedOn);
+      await back('2026-03-04');
+      expect((await notes()).map((n) => n.body.split('，')[0])).toEqual([
+        '國三英文 3/4 的課排回來了。王小明、李小華的 3 月學費開帳時沒算到這 1 堂',
+      ]);
+    });
+
+    it.each(['days', 'sessions'] as const)(
+      '%s、3/5 開帳：恢復日以後的 3/11 補課，恢復當下通知過了，不再發',
+      async (basis) => {
+        const [a] = await reopenedAndBilled(basis, '2026-03-05');
+        await makeup('2026-03-11', [a.student]);
+        expect(await notes()).toEqual([]);
+      },
+    );
+
+    it.each(['days', 'sessions'] as const)(
+      '%s、收班前 3/1 就開帳：3/4 已經收了，排補課不通知',
+      async (basis) => {
+        const [a] = await reopenedAndBilled(basis, '2026-03-01');
+        await makeup('2026-03-04', [a.student]);
+        expect(await notes()).toEqual([]);
+      },
+    );
+  });
+
+  // ── 5. c27（issuecomment-8257869698）─────────────────────
+  describe('停著的時候開帳，兩則各管各的', () => {
+    const makeup = async (day: string, students: string[]) =>
+      expect(
+        await send('POST', '/api/sessions', {
+          classId: fx.klass,
+          sessionDate: '2026-03-13',
+          startTime: '18:00',
+          endTime: '20:00',
+          makeupForSessionId: await idOf(day),
+          attendeeIds: students,
+        }),
+      ).toMatchObject({ status: 201 });
+    const cancelOne = async (day: string) =>
+      expect(await send('POST', `/api/sessions/${await idOf(day)}/cancel`, {})).toMatchObject({
+        status: 200,
+      });
+    const titles = async () => (await notes()).map((n) => n.title).sort();
+    const REOPENED = '國三英文恢復上課：3 月學費只算到 3/2';
+    const LATER = '國三英文有 1 堂沒算進 3 月學費';
+
+    it.each(['days', 'sessions'] as const)(
+      '%s：恢復 1 則，之後替 3/4 排補課再 1 則',
+      async (basis) => {
+        await klass(basis);
+        const kid = await enroll('王小明');
+        await end('2026-03-02');
+        expect(await bill('2026-03-05')).toBe(1);
+        await reopen('2026-03-10', [kid]);
+        expect(await titles()).toEqual([REOPENED]);
+        await makeup('2026-03-04', [kid.student]);
+        expect(await titles()).toEqual([REOPENED, LATER].sort());
+      },
+    );
+
+    it.each(['days', 'sessions'] as const)(
+      '%s：3/4 收班前先調到 3/12，恢復時順手排回，只有恢復那則',
+      async (basis) => {
+        await klass(basis);
+        const kid = await enroll('王小明');
+        const moved = await idOf('2026-03-04');
+        on('2026-03-01');
+        expect(
+          await send('POST', `/api/sessions/${moved}/reschedule`, {
+            newSessionDate: '2026-03-12',
+            newStartTime: '18:00',
+            newEndTime: '20:00',
+          }),
+        ).toMatchObject({ status: 200 });
+        await end('2026-03-02');
+        expect(await bill('2026-03-05')).toBe(1);
+        await reopen('2026-03-10', [kid], [moved]);
+        expect(await titles()).toEqual([REOPENED]);
+      },
+    );
+
+    it.each([
+      ['sessions', '2026-03-05', false],
+      ['days', '2026-03-05', false],
+      ['days', '2026-03-12', false],
+      ['sessions', '2026-03-12', true],
+    ] as const)(
+      '%s、%s 開帳：3/4 收班前就單獨停課，要不要退＝%s；沒收過的排補課才通知',
+      async (basis, billedOn, charged) => {
+        await klass(basis);
+        const kid = await enroll('王小明');
+        on('2026-03-01');
+        await cancelOne('2026-03-04');
+        await end('2026-03-02');
+        if (billedOn === '2026-03-05') expect(await bill(billedOn)).toBe(1);
+        await reopen('2026-03-10', [kid]);
+        if (billedOn === '2026-03-12') expect(await bill(billedOn)).toBe(1);
+        expect((await asked()).includes('2026-03-04')).toBe(charged);
+        await q('delete from notifications where org_id = $1', [ctx.orgId]);
+        await makeup('2026-03-04', [kid.student]);
+        expect(await titles()).toEqual(charged ? [] : [LATER]);
+      },
+    );
+
+    it('3/18 收班前就單獨停課、3/5 開帳：恢復那則已經講過，之後排補課不再發', async () => {
+      await klass('sessions');
+      const kid = await enroll('王小明');
+      on('2026-03-01');
+      await cancelOne('2026-03-18');
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(1);
+      await reopen('2026-03-10', [kid]);
+      expect(await asked()).toEqual([]);
+      await makeup('2026-03-18', [kid.student]);
+      expect(await titles()).toEqual([REOPENED]);
+    });
+  });
+
+  // ── 6. 二讀（PR #3704）────────────────────────────────────
+  it.each(['days', 'sessions'] as const)(
+    '%s：3/5 開帳、收兩次班，第二次停掉的 3/18、3/25 沒收過，不問要不要退',
+    async (basis) => {
+      await klass(basis);
+      const kid = await enroll('王小明');
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(1);
+      await reopen('2026-03-10', [kid], [await idOf('2026-03-18'), await idOf('2026-03-25')]);
+      await end('2026-03-16');
+      await reopen('2026-03-20', [kid]);
+      expect(await asked()).toEqual([]);
+      // 沒排回的 3/11 第一次恢復講過了，第二次恢復不再發
+      expect((await notes()).map((n) => n.title)).toEqual(['國三英文恢復上課：3 月學費只算到 3/2']);
+    },
+  );
+
+  it('按天、3/1 的課收班前調到 3/12、3/5 開帳：收過了，只問要不要退、不通知', async () => {
+    await klass('days');
+    const kid = await enroll('王小明');
+    await q("delete from sessions where class_id = $1 and session_date > '2026-03-01'", [fx.klass]);
+    const moved = await idOf('2026-03-01');
+    on('2026-03-01');
+    expect(
+      await send('POST', `/api/sessions/${moved}/reschedule`, {
+        newSessionDate: '2026-03-12',
+        newStartTime: '18:00',
+        newEndTime: '20:00',
+      }),
+    ).toMatchObject({ status: 200 });
+    await end('2026-03-02');
+    expect(await bill('2026-03-05')).toBe(1);
+    await reopen('2026-03-10', [kid]);
+    expect(await asked()).toEqual(['2026-03-01']);
+    expect(await notes()).toEqual([]);
+  });
+
+  describe('3/4 早就排好的補課（3/13）被收班停掉，之後排回那堂補課', () => {
+    /** 名單上只有王小明 */
+    const arranged = async (basis: Basis) => {
+      await klass(basis);
+      const kids = [await enroll('王小明'), await enroll('李小華')] as const;
+      on('2026-03-01');
+      const origin = await idOf('2026-03-04');
+      expect(await send('POST', `/api/sessions/${origin}/cancel`, {})).toMatchObject({
+        status: 200,
+      });
+      const made = await send('POST', '/api/sessions', {
+        classId: fx.klass,
+        sessionDate: '2026-03-13',
+        startTime: '18:00',
+        endTime: '20:00',
+        makeupForSessionId: origin,
+        attendeeIds: [kids[0].student],
+      });
+      expect(made).toMatchObject({ status: 201 });
+      await end('2026-03-02');
+      return { kids, makeup: made.body['data'].id as string };
+    };
+    const BODY =
+      '國三英文 3/4 的課排回來了。王小明的 3 月學費開帳時沒算到這 1 堂，系統不會加錢。要不要補收，請到帳單看。';
+
+    it.each([
+      ['days', '2026-03-05'],
+      ['sessions', '2026-03-05'],
+      ['days', '2026-03-12'],
+    ] as const)('%s、%s 開帳：通知一次，只算補課名單上的人', async (basis, billedOn) => {
+      const { kids, makeup } = await arranged(basis);
+      if (billedOn === '2026-03-05') expect(await bill(billedOn)).toBe(2);
+      await reopen('2026-03-10', [...kids]);
+      if (billedOn === '2026-03-12') expect(await bill(billedOn)).toBe(2);
+      await q('delete from notifications where org_id = $1', [ctx.orgId]);
+      on('2026-03-12');
+      expect(
+        await send('PATCH', '/api/sessions/batch-uncancel', {
+          sessionIds: [makeup],
+          dryRun: false,
+        }),
+      ).toMatchObject({ status: 200, body: { updated: 1 } });
+      expect((await notes()).map((n) => n.body)).toEqual([BODY]);
+    });
+
+    it('整班恢復時順手勾那堂補課：恢復那則之外，再一則講 3/4', async () => {
+      const { kids, makeup } = await arranged('sessions');
+      expect(await bill('2026-03-05')).toBe(2);
+      await reopen('2026-03-10', [...kids], [makeup]);
+      const seen = await notes();
+      expect(seen).toHaveLength(2);
+      expect(seen.map((n) => n.body)).toContain(BODY);
+    });
+  });
+
+  it('排回的那堂自己有名單：只通知名單上的人', async () => {
+    await klass('sessions');
+    const [a, b] = [await enroll('王小明'), await enroll('李小華')];
+    await q('update sessions set attendee_ids = $2 where id = $1', [
+      await idOf('2026-03-18'),
+      [a.student],
+    ]);
+    await end('2026-03-02');
+    await reopen('2026-03-10', [a, b]);
+    expect(await bill('2026-03-12')).toBe(2);
+    await back('2026-03-18');
+    expect((await notes()).map((n) => n.body.split('，')[0])).toEqual([
+      '國三英文 3/18 的課排回來了。王小明的 3 月學費開帳時沒算到這 1 堂',
+    ]);
+  });
+
+  it('帳單的分校跟班不同：發給帳單那間的財務，班那間的不發', async () => {
+    await klass('sessions');
+    const kid = await enroll('王小明');
+    await end('2026-03-02');
+    expect(await bill('2026-03-05')).toBe(1);
+    await q('update invoices set campus_id = $2 where org_id = $1', [ctx.orgId, fx.other]);
+    await reopen('2026-03-10', [kid]);
+    expect((await notes()).map((n) => n.to)).toEqual(['分校財務']);
+  });
+
+  it('通知發不出去：恢復與排回照樣成功', async () => {
+    await klass('sessions');
+    const kid = await enroll('王小明');
+    await end('2026-03-02');
+    expect(await bill('2026-03-05')).toBe(1);
+    ctx.brokenNotify = true;
+    await reopen('2026-03-10', [kid]);
+    await q('update invoices set created_at = $2 where org_id = $1', [ctx.orgId, at('2026-03-12')]);
+    await q(
+      'update invoice_items set priced_at = $2 where invoice_id in (select id from invoices where org_id = $1)',
+      [ctx.orgId, at('2026-03-12')],
+    );
+    on('2026-03-12');
+    await back('2026-03-18');
+    expect(await notes()).toEqual([]);
+    expect(
+      await q('select status::text as status from sessions where id = $1', [
+        await idOf('2026-03-18'),
+      ]),
+    ).toEqual([{ status: 'scheduled' }]);
+  });
+});
