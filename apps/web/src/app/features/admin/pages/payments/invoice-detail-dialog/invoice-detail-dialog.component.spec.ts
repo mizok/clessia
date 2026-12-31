@@ -840,6 +840,27 @@ describe('InvoiceDetailDialog 0 元單（#3469）', () => {
     expect(print).toContain('不收學費');
   });
 
+  it('不用繳的紙本：標題「收費明細」，沒有家長簽名與繳回日期', () => {
+    const { printArea, print } = mount(free);
+    expect(printArea.querySelector('h1')!.textContent!.trim()).toBe('收費明細');
+    expect(print).not.toContain('繳費通知單');
+    expect(print).not.toContain('家長簽名');
+    expect(print).not.toContain('繳回日期');
+  });
+
+  it('要繳的單：紙本標題「繳費通知單」與家長簽名、繳回日期那行都還在', () => {
+    const { printArea, print } = mount({
+      status: 'unpaid',
+      total: 3000,
+      netPaid: 0,
+      payments: [],
+      items: [{ ...tuition, amount: 3000, note: null }],
+    } as unknown as Partial<Invoice>);
+    expect(printArea.querySelector('h1')!.textContent!.trim()).toBe('繳費通知單');
+    expect(print).toContain('家長簽名');
+    expect(print).toContain('繳回日期');
+  });
+
   it('畫面上：狀態「不用繳」、學費列「不收學費」，備註照顯示（只有紙本不印）', () => {
     const { el } = mount(free);
     expect(

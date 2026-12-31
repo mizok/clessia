@@ -352,7 +352,8 @@
 -->
 <div class="hidden" aria-hidden="true">
   <div #invoicePrintArea class="print-doc">
-    <h1 class="print-doc__title">繳費通知單</h1>
+    <!-- 不用繳的單不叫「繳費通知單」、不留簽名繳回那行：家長看到會以為要繳錢（#3469 討論席定案） -->
+    <h1 class="print-doc__title">{{ isFreeInvoice(invoice()) ? '收費明細' : '繳費通知單' }}</h1>
     <!-- 不用繳的單（#3469）不叫家長繳回、不印期限 -->
     @if (!isFreeInvoice(invoice())) {
       <p class="print-doc__subtitle">請於期限前繳回，謝謝。</p>
@@ -438,10 +439,12 @@
       <p class="print-doc__note">備註：{{ invoice().note }}</p>
     }
 
-    <div class="print-doc__sign">
-      <span>家長簽名：＿＿＿＿＿＿＿＿＿</span>
-      <span>繳回日期：＿＿＿＿＿＿</span>
-    </div>
+    @if (!isFreeInvoice(invoice())) {
+      <div class="print-doc__sign">
+        <span>家長簽名：＿＿＿＿＿＿＿＿＿</span>
+        <span>繳回日期：＿＿＿＿＿＿</span>
+      </div>
+    }
   </div>
 </div>
 <app-receipt-print [invoice]="invoice()" />
