@@ -84,7 +84,7 @@ COMMIT
 
 ### 2.2 `PATCH /api/enrollments/:id/status`
 
-`pending_payment → active` 回 400 `INVALID_TRANSITION`（#3295）。不收 `pending_payment`、`suspended`、`withdrawal`（回 400，#3402、#3403、#3300）。
+已刪除（#3705）：報名沒有改狀態的端點。轉正式只靠收款（上面 2.1），退班、停權、恢復各有自己的端點。
 
 ### 2.3 Migration：只加一個通知種類
 

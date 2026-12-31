@@ -37,7 +37,7 @@ const EXPECTED: Record<string, Expected> = {
   // 學生帳號 v1：家長端子路徑在 route 內各自判斷（canReadAsFamily／isParentRole，見 parent/student-access.spec.ts）
   '/api/me': { roles: [...ANY, 'kiosk', 'student'] },
   '/api/courses': { roles: ADMIN, write: 'manage_courses' },
-  '/api/campuses': { roles: ADMIN },
+  '/api/campuses': { roles: ADMIN, write: 'manage_org_settings' },
   '/api/schools': { roles: ADMIN, write: 'manage_courses' },
   '/api/staff': { roles: ADMIN, write: 'manage_staff' },
   '/api/subjects': { roles: ADMIN, write: 'manage_courses' },

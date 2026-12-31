@@ -628,6 +628,8 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
     readonly priorRows: Array<{ role: string; permissions: string[] }>;
     /** 請求者的分校範圍；沒給＝不受限 */
     readonly scope?: string[] | null;
+    /** 讀對象角色（`.in('role', …)` 那一查）失敗（#3705） */
+    readonly rolesError?: boolean;
   }
 
   function fakeDb(setup: Setup) {
@@ -681,19 +683,21 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
           }),
         single: () => Promise.resolve({ data: null, error: null }),
         then: (resolve: (value: unknown) => unknown) =>
-          resolve({
-            data:
-              table === 'user_roles'
-                ? setup.priorRows
-                    .filter((row) => !roleIn || roleIn.includes(row.role))
-                    .map((row) => ({ ...row, user_id: setup.targetUser }))
-                : // #2493 W3：被改的人在請求者的分校內 —— 這組測的是 `*`，不是分校範圍
-                  table === 'staff_campuses'
-                  ? (setup.scope ?? []).map((campus_id) => ({ staff_id: STAFF, campus_id }))
-                  : [],
-            count: 0,
-            error: null,
-          }),
+          table === 'user_roles' && setup.rolesError && roleIn
+            ? resolve({ data: null, count: 0, error: { message: 'boom' } })
+            : resolve({
+                data:
+                  table === 'user_roles'
+                    ? setup.priorRows
+                        .filter((row) => !roleIn || roleIn.includes(row.role))
+                        .map((row) => ({ ...row, user_id: setup.targetUser }))
+                    : // #2493 W3：被改的人在請求者的分校內 —— 這組測的是 `*`，不是分校範圍
+                      table === 'staff_campuses'
+                      ? (setup.scope ?? []).map((campus_id) => ({ staff_id: STAFF, campus_id }))
+                      : [],
+                count: 0,
+                error: null,
+              }),
       });
       return builder;
     };
@@ -830,32 +834,35 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
     expect(db.inserted).toEqual([]);
   });
 
-  it('別人替擁有者原樣存檔（改名、roles 原樣）→ 200，仍是 ["*"]', async () => {
-    const { status, db } = await put(otherOnOwner, { displayName: '某人', roles: ['admin'] });
-
-    expect(status).toBe(200);
-    expect(db.inserted).toEqual([{ user_id: 'owner', role: 'admin', permissions: ['*'] }]);
-  });
-
-  it('別人替擁有者加 teacher → 403 OWNER_IMMUTABLE（老師角色只有本人能動）', async () => {
-    const { status, code, db } = await put(otherOnOwner, { roles: ['admin', 'teacher'] });
+  // #3705：擁有者的資料（姓名、電話、分校）只有本人能改，原樣送回也一樣
+  it('別人替擁有者存檔（改名、roles 原樣）→ 403 OWNER_SELF_ONLY，什麼都沒寫', async () => {
+    const { status, code, db } = await put(otherOnOwner, { displayName: '某人', roles: ['admin'] });
 
     expect(status).toBe(403);
-    expect(code).toBe('OWNER_IMMUTABLE');
-    expect(db.deletes).toEqual([]);
-  });
-
-  it('別人把擁有者改成停用 → 403 OWNER_IMMUTABLE，狀態不動', async () => {
-    const { status, code, db } = await put(otherOnOwner, { status: 'inactive' });
-
-    expect(status).toBe(403);
-    expect(code).toBe('OWNER_IMMUTABLE');
+    expect(code).toBe('OWNER_SELF_ONLY');
+    expect(db.inserted).toEqual([]);
     expect(db.updated).toEqual([]);
   });
 
-  // 審核席突變 S2：狀態原樣送回不算改（表單存檔會帶 status）
-  it('別人替擁有者存檔、狀態原樣（active）→ 200', async () => {
-    const { status } = await put(otherOnOwner, {
+  it('別人替擁有者加 teacher → 403（老師角色只有本人能動）', async () => {
+    const { status, code, db } = await put(otherOnOwner, { roles: ['admin', 'teacher'] });
+
+    expect(status).toBe(403);
+    expect(code).toBe('OWNER_SELF_ONLY');
+    expect(db.deletes).toEqual([]);
+  });
+
+  it('別人把擁有者改成停用 → 403，狀態不動', async () => {
+    const { status, code, db } = await put(otherOnOwner, { status: 'inactive' });
+
+    expect(status).toBe(403);
+    expect(code).toBe('OWNER_SELF_ONLY');
+    expect(db.updated).toEqual([]);
+  });
+
+  // 審核席突變 S2：狀態原樣送回不算改（表單存檔會帶 status）—— 本人存檔照常
+  it('擁有者本人存檔、狀態原樣（active）→ 200', async () => {
+    const { status } = await put(superMe, {
       displayName: '某人',
       status: 'active',
       roles: ['admin'],
@@ -864,14 +871,49 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
     expect(status).toBe(200);
   });
 
-  it('別人把擁有者的權限改成明列 → 403 OWNER_IMMUTABLE', async () => {
+  it('擁有者本人把自己改成停用 → 403 OWNER_IMMUTABLE，狀態不動', async () => {
+    const { status, code, db } = await put(superMe, { status: 'inactive' });
+
+    expect(status).toBe(403);
+    expect(code).toBe('OWNER_IMMUTABLE');
+    expect(db.updated).toEqual([]);
+  });
+
+  it('別人把擁有者的權限改成明列 → 403', async () => {
     const { status, code } = await put(otherOnOwner, {
       roles: ['admin'],
       permissions: ['manage_staff'],
     });
 
     expect(status).toBe(403);
-    expect(code).toBe('OWNER_IMMUTABLE');
+    expect(code).toBe('OWNER_SELF_ONLY');
+  });
+
+  // #3705：查對象角色失敗不能當成「不是管理員」放行
+  it('讀對象角色失敗：PUT → 500，什麼都沒寫', async () => {
+    const { status, db } = await put(
+      { ...otherOnOwner, rolesError: true },
+      { displayName: '改掉' },
+    );
+
+    expect(status).toBe(500);
+    expect(db.updated).toEqual([]);
+    expect(db.inserted).toEqual([]);
+    expect(db.deletes).toEqual([]);
+  });
+
+  it.each([
+    ['PATCH', 'archive'],
+    ['PATCH', 'deactivate'],
+    ['PATCH', 'activate'],
+    ['DELETE', ''],
+  ])('讀對象角色失敗：%s /%s → 500，什麼都沒寫', async (method, action) => {
+    const { app, db } = appWith({ ...otherOnOwner, rolesError: true });
+    const res = await app.request(action ? `/${STAFF}/${action}` : `/${STAFF}`, { method });
+
+    expect(res.status).toBe(500);
+    expect(db.updated).toEqual([]);
+    expect(db.deletes).toEqual([]);
   });
 
   it.each([

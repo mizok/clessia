@@ -1918,8 +1918,6 @@ run('恢復停權（#3455）', () => {
     expect((await send(`/api/enrollments/${e}/resume/preview`)).status).toBe(404);
     expect((await resume(e)).status).toBe(404);
     ctx.scope = null;
-    const patch = await send(`/api/enrollments/${e}/status`, { status: 'active' }, 'PATCH');
-    expect(patch.status).toBe(400);
     expect(await statusOf(e)).toBe('suspended');
     expect(await total(inv)).toBe(3000);
   });

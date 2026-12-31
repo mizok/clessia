@@ -35,7 +35,7 @@ import {
   loadSessionAttendance,
   toSlot,
 } from '../lib/session-move-attendance';
-import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiDateOf, taipeiTimeOf } from '../lib/taipei-date';
 import { classEndingStatus, notifyClassEndingParents } from '../lib/class-ending';
 import type {
   BatchAssignMode,
@@ -61,6 +61,7 @@ import {
   type ClassReopenError,
   type ClassReopenPreview,
 } from '../lib/class-reopen';
+import { backText, noticeMissedBills, reopenedText } from '../lib/missed-bill-notice';
 import { withTx } from '../lib/pg-tx';
 import { generationExisting } from '../lib/generation-existing';
 import {
@@ -3520,6 +3521,14 @@ app.openapi(
       );
     }
     await announceClassReopen(c, id, done, body.notifyParents);
+    // 開帳時沒算到的課，通知財務要不要補收（#3697）
+    // 兩種各自去重：同一班同一期可能兩則都要發
+    for (const [kind, bills, text] of [
+      ['reopened', done.missedBills.reopened, reopenedText(taipeiDateOf(at))],
+      ['back', done.missedBills.back, backText('排回來了')],
+    ] as const) {
+      await noticeMissedBills(supabase, orgId, bills, `${done.batchId}:${kind}`, text);
+    }
     logAudit(
       supabase,
       {
