@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { createAuth } from '../auth';
 import { notifyScheduleChange } from '../lib/notify-schedule';
+import { SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * #1100 #49：課務異動 → 家長，對**真的** PostgREST 跑（巢狀 embed `students → parent_student_relations
@@ -36,7 +37,8 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
 
   it('收件人＝那堂當天在籍（非作廢、沒停權）學生的 active 家長，跟 SQL 逐人相同', async () => {
     // 挑一堂「有在籍學生且學生有家長帳號」的課，班上有停權學生的優先：課堂 id 每次重建都不同，
-    // 只照 id 挑的話，要剛好抽到那幾堂才驗得到停權（2026-12-26 main 因此偶發紅）
+    // 只照 id 挑的話，要剛好抽到那幾堂才驗得到停權（2026-12-26 main 因此偶發紅）。
+    // 只挑 seed 機構的：全庫挑會挑到別支契約正在用的課，還往它的機構寫通知（#3708）
     const { rows: picked } = await pool.query<{ id: string; org_id: string }>(
       `SELECT s.id, s.org_id::text
        FROM sessions s
@@ -45,9 +47,11 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
          AND (e.effective_to IS NULL OR e.effective_to >= s.session_date)
        JOIN parent_student_relations r ON r.student_id = e.student_id
        JOIN parents p ON p.id = r.parent_id AND p.org_id = s.org_id AND p.status = 'active'
+       WHERE s.org_id = $1
        GROUP BY s.id, s.org_id
        HAVING count(DISTINCT p.user_id) FILTER (WHERE NOT ${SUSPENDED}) >= 2
        ORDER BY bool_or(${SUSPENDED}) DESC, s.id LIMIT 1`,
+      [SEED_ORG_ID],
     );
     expect(picked.length).toBe(1); // seed 沒有就什麼都沒驗到
     const { id: sessionId, org_id: orgId } = picked[0]!;
@@ -60,9 +64,9 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
          AND (e.effective_to IS NULL OR e.effective_to >= s.session_date)
        JOIN parent_student_relations r ON r.student_id = e.student_id
        JOIN parents p ON p.id = r.parent_id AND p.org_id = s.org_id AND p.status = 'active'
-       WHERE s.id = $1 AND p.user_id IS NOT NULL AND NOT ${SUSPENDED}
+       WHERE s.id = $1 AND s.org_id = $2 AND p.user_id IS NOT NULL AND NOT ${SUSPENDED}
        ORDER BY 1`,
-      [sessionId],
+      [sessionId, SEED_ORG_ID],
     );
 
     await notifyScheduleChange(supabase, {

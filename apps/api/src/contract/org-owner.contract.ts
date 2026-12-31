@@ -199,13 +199,14 @@ run('機構擁有者：唯一、不能改', () => {
     expect(single.data.isOwner).toBe(true);
   });
 
-  it('別人改擁有者的權限、封存他 → 403 OWNER_IMMUTABLE，DB 不動', async () => {
+  it('別人改擁有者的權限、封存他 → 403，DB 不動', async () => {
     const put = await call('PUT', `/${fx.ownerStaff}`, {
       roles: ['admin'],
       permissions: ['manage_staff'],
     });
     expect(put.status).toBe(403);
-    expect(await code(put)).toBe('OWNER_IMMUTABLE');
+    // #3705：擁有者的資料別人一律不能改，先於「權限不能改」擋下
+    expect(await code(put)).toBe('OWNER_SELF_ONLY');
 
     const archive = await call('PATCH', `/${fx.ownerStaff}/archive`);
     expect(archive.status).toBe(403);

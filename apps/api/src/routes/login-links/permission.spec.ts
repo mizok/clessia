@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { requiredPermissionsForTarget } from './permission';
+import { checkLoginLinkAdminTarget, requiredPermissionsForTarget } from './permission';
 
 /**
  * #464：**登入連結就是憑證 —— 拿到就能登入。**
@@ -26,8 +26,15 @@ describe('requiredPermissionsForTarget（#464）', () => {
     expect(requiredPermissionsForTarget(['teacher'])).toEqual(['manage_staff']);
   });
 
-  it('對象是管理員 → manage_staff', () => {
-    expect(requiredPermissionsForTarget(['admin'])).toEqual(['manage_staff']);
+  it('對象是管理員 → manage_roles（#3705：管理員帳號跟開帳號、改權限同一個門檻）', () => {
+    expect(requiredPermissionsForTarget(['admin'])).toEqual(['manage_roles']);
+  });
+
+  it('同時是管理員與老師 → manage_staff 與 manage_roles 都要', () => {
+    expect([...requiredPermissionsForTarget(['admin', 'teacher'])].sort()).toEqual([
+      'manage_roles',
+      'manage_staff',
+    ]);
   });
 
   /**
@@ -71,5 +78,57 @@ describe('requiredPermissionsForTarget（#464）', () => {
     const required = requiredPermissionsForTarget(['something-new']);
 
     expect(required.length).toBeGreaterThan(0);
+  });
+});
+
+describe('checkLoginLinkAdminTarget（#3705）', () => {
+  const base = {
+    callerUserId: 'me',
+    callerPermissions: ['manage_roles', 'manage_staff'],
+    targetUserId: 'other',
+    targetRoles: ['admin'],
+    targetAdminPermissions: ['manage_staff'],
+  };
+
+  it('對象的權限都在呼叫者手上 → ok', () => {
+    expect(checkLoginLinkAdminTarget(base)).toBe('ok');
+  });
+
+  it('對象多一個呼叫者沒有的權限 → exceeds-own', () => {
+    expect(
+      checkLoginLinkAdminTarget({
+        ...base,
+        targetAdminPermissions: ['manage_staff', 'manage_finance'],
+      }),
+    ).toBe('exceeds-own');
+  });
+
+  it('呼叫者有 * → 不算比他多', () => {
+    expect(
+      checkLoginLinkAdminTarget({
+        ...base,
+        callerPermissions: ['*'],
+        targetAdminPermissions: ['manage_finance'],
+      }),
+    ).toBe('ok');
+  });
+
+  it('對象是擁有者：別人 → owner-self-only（有 * 也一樣）；本人 → ok', () => {
+    const owner = { ...base, targetAdminPermissions: ['*'] };
+    expect(checkLoginLinkAdminTarget(owner)).toBe('owner-self-only');
+    expect(checkLoginLinkAdminTarget({ ...owner, callerPermissions: ['*'] })).toBe(
+      'owner-self-only',
+    );
+    expect(checkLoginLinkAdminTarget({ ...owner, callerUserId: 'other' })).toBe('ok');
+  });
+
+  it('對象不是管理員 → 不看這兩條', () => {
+    expect(
+      checkLoginLinkAdminTarget({
+        ...base,
+        targetRoles: ['teacher'],
+        targetAdminPermissions: ['manage_finance'],
+      }),
+    ).toBe('ok');
   });
 });
