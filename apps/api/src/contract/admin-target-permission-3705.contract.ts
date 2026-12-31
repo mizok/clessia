@@ -32,7 +32,12 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', permissions: [] as string[] };
+const ctx = {
+  orgId: '',
+  userId: '',
+  permissions: [] as string[],
+  campusScope: null as string[] | null,
+};
 
 vi.mock('../routes/login-links/mint', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../routes/login-links/mint')>()),
@@ -58,7 +63,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -96,6 +101,11 @@ run('#3705 A 管理員帳號、分校設定、報名狀態的權限', () => {
     teacherStaff: '',
     campus: '',
     enrollment: '',
+    campusB: '',
+    adminParent: '',
+    financeParent: '',
+    teacherParentUser: '',
+    teacherParent: '',
   };
 
   const auth = createAuth(
@@ -191,12 +201,53 @@ run('#3705 A 管理員帳號、分校設定、報名狀態的權限', () => {
         [ctx.orgId, klass!.id, student!.id],
       )
     )[0]!.id;
+
+    // 也是家長的職員：孩子在本校的班上（受限在本校的人看得到這位家長）
+    const parentOf = async (userId: string, name: string) => {
+      await q("insert into user_roles (user_id, role, permissions) values ($1, 'parent', '[]')", [
+        userId,
+      ]);
+      const [kid] = await q<{ id: string }>(
+        "insert into students (org_id, name, grade) values ($1, $2, 'P5') returning id",
+        [ctx.orgId, `${name}的孩子`],
+      );
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+        [ctx.orgId, klass!.id, kid!.id],
+      );
+      const [p] = await q<{ id: string }>(
+        'insert into parents (org_id, user_id, name) values ($1, $2, $3) returning id',
+        [ctx.orgId, userId, name],
+      );
+      await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+        p!.id,
+        kid!.id,
+      ]);
+      return p!.id;
+    };
+    fx.adminParent = await parentOf(fx.admin, '一般管理員');
+    fx.financeParent = await parentOf(fx.financeAdmin, '管錢的管理員');
+    // 兼家長的老師：在另一個分校教課
+    fx.campusB = (
+      await q<{ id: string }>(
+        "insert into campuses (org_id, name) values ($1, '別校') returning id",
+        [ctx.orgId],
+      )
+    )[0]!.id;
+    fx.teacherParentUser = await user('兼家長的老師', 'teacher', []);
+    await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [
+      await staff(fx.teacherParentUser, '兼家長的老師'),
+      fx.campusB,
+    ]);
+    fx.teacherParent = await parentOf(fx.teacherParentUser, '兼家長的老師');
     app = (await import('../index')).default as never;
   }, 120_000);
 
   afterAll(async () => {
     if (!ctx.orgId) return;
     for (const sql of [
+      'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
       'delete from parents where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
@@ -385,6 +436,84 @@ run('#3705 A 管理員帳號、分校設定、報名狀態的權限', () => {
       ).toMatchObject({ status: 200 });
       expect(await email()).toBe(mine);
     });
+
+    const emailOf = async (userId: string) =>
+      (await q<{ email: string }>('select email from ba_user where id = $1', [userId]))[0]!.email;
+    const newEmail = () => `c3705-new-${crypto.randomUUID()}@example.com`;
+
+    it('家長同時是一般管理員：只有 manage_students 改他的 Email → 403 FORBIDDEN、沒變；有 manage_roles → 200', async () => {
+      const before = await emailOf(fx.admin);
+      const students = ['basic_operations', 'manage_students'];
+      expect(
+        await as(fx.staffAdmin, students, 'PUT', `/api/parents/${fx.adminParent}`, {
+          email: newEmail(),
+        }),
+      ).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+      expect(await emailOf(fx.admin)).toBe(before);
+
+      const next = newEmail();
+      expect(
+        await as(fx.rolesAdmin, ROLES_ADMIN, 'PUT', `/api/parents/${fx.adminParent}`, {
+          email: next,
+        }),
+      ).toMatchObject({ status: 200 });
+      expect(await emailOf(fx.admin)).toBe(next);
+    });
+
+    it('家長同時是權限比操作者多的管理員：改 Email → 403 EXCEEDS_OWN、沒變', async () => {
+      const before = await emailOf(fx.financeAdmin);
+      expect(
+        await as(fx.rolesAdmin, ROLES_ADMIN, 'PUT', `/api/parents/${fx.financeParent}`, {
+          email: newEmail(),
+        }),
+      ).toMatchObject({ status: 403, code: 'EXCEEDS_OWN' });
+      expect(await emailOf(fx.financeAdmin)).toBe(before);
+    });
+
+    it('家長同時是老師：只有 manage_students 改他的 Email → 403 FORBIDDEN、沒變', async () => {
+      const before = await emailOf(fx.teacherParentUser);
+      expect(
+        await as(
+          fx.staffAdmin,
+          ['basic_operations', 'manage_students'],
+          'PUT',
+          `/api/parents/${fx.teacherParent}`,
+          {
+            email: newEmail(),
+          },
+        ),
+      ).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+      expect(await emailOf(fx.teacherParentUser)).toBe(before);
+    });
+
+    it('對象有操作者範圍外的分校：改 Email → 403 OUT_OF_SCOPE、沒變', async () => {
+      const before = await emailOf(fx.teacherParentUser);
+      ctx.campusScope = [fx.campus];
+      try {
+        expect(
+          await as(fx.staffAdmin, STAFF_ADMIN, 'PUT', `/api/parents/${fx.teacherParent}`, {
+            email: newEmail(),
+          }),
+        ).toMatchObject({ status: 403, code: 'OUT_OF_SCOPE' });
+      } finally {
+        ctx.campusScope = null;
+      }
+      expect(await emailOf(fx.teacherParentUser)).toBe(before);
+    });
+
+    it('家長同時是擁有者：別人只改電話 → 403 OWNER_SELF_ONLY、電話沒變', async () => {
+      const phone = async () =>
+        (
+          await q<{ phone: string | null }>('select phone from ba_user where id = $1', [fx.owner])
+        )[0]!.phone;
+      const before = await phone();
+      expect(
+        await as(fx.fullAdmin, PERMISSIONS, 'PUT', `/api/parents/${fx.ownerParent}`, {
+          phone: '0987654321',
+        }),
+      ).toMatchObject({ status: 403, code: 'OWNER_SELF_ONLY' });
+      expect(await phone()).toBe(before);
+    });
   });
 
   describe('分校與教室', () => {
@@ -410,7 +539,9 @@ run('#3705 A 管理員帳號、分校設定、報名狀態的權限', () => {
         [fx.campus],
       );
       expect(campus).toEqual({ name: '本校', is_active: true });
-      expect(await q('select id from campuses where org_id = $1', [ctx.orgId])).toHaveLength(1);
+      expect(
+        await q("select id from campuses where org_id = $1 and name = '新分校'", [ctx.orgId]),
+      ).toHaveLength(0);
       expect(await q('select id from classrooms where org_id = $1', [ctx.orgId])).toHaveLength(0);
     });
 

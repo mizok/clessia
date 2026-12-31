@@ -2,10 +2,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { mintLoginLinkForRequest } from './login-links/mint';
 import { decideLoginLinkTarget } from './login-links/target';
-import { checkLoginLinkAdminTarget, requiredPermissionsForTarget } from './login-links/permission';
-import { loadTargetReach, reachWithinScope } from './login-links/scope';
-import { hasPermission } from '../lib/permissions';
-import { getCampusScope } from '../lib/campus-scope';
+import { authorizeActingAs } from './login-links/authorize';
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -53,11 +50,17 @@ app.openapi(createLinkRouteDef, async (c) => {
   const supabase = c.get('supabase');
   const callerOrgId = c.get('orgId');
 
-  const [{ data: baUser }, { data: roleRows }] = await Promise.all([
-    supabase.from('ba_user').select('email, orgId').eq('id', userId).maybeSingle(),
-    // permissions 是給分校範圍那一層算「對象是不是不受限的管理員」用的
-    supabase.from('user_roles').select('role, permissions').eq('user_id', userId),
-  ]);
+  const [{ data: baUser, error: userError }, { data: roleRows, error: rolesError }] =
+    await Promise.all([
+      supabase.from('ba_user').select('email, orgId').eq('id', userId).maybeSingle(),
+      // permissions 是給分校範圍那一層算「對象是不是不受限的管理員」用的
+      supabase.from('user_roles').select('role, permissions').eq('user_id', userId),
+    ]);
+
+  // 對象的角色決定要什麼權限：查不到不能當成「沒有角色」往下走（#3705）
+  if (userError || rolesError) {
+    return c.json({ error: '查不出這個人的帳號，無法產生連結', code: 'LOOKUP_FAILED' }, 500);
+  }
 
   const decision = decideLoginLinkTarget(
     baUser
@@ -77,65 +80,13 @@ app.openapi(createLinkRouteDef, async (c) => {
     return c.json({ error: '找不到這個使用者', code: 'NOT_FOUND' }, 404);
   }
 
-  /**
-   * **依對象要求權限**（#464）。掛在 handler 而不是 `mount()` 上，
-   * 理由逐字取自裁決：「**route 層讀不到 body 的對象，掛單一權限不是太鬆就是太緊**」。
-   *
-   * 這支端點原本只有 `ADMIN_ONLY` —— 一個只有 `basic_operations` 的行政
-   * 可以替**任何人**產生連結，包含替總管理員產生一條。**登入連結就是帳號。**
-   *
-   * 對象同時是老師與家長時（`seed.sql` 的 `teacher0005` 就是）**兩個權限都要**：
-   * 產不出連結的代價是找另一個管理員，產得出不該產的連結的代價是有人拿到別人的帳號。
-   */
-  const targetRoles = (roleRows ?? []).map((r: { role: string }) => r.role);
-  const callerPermissions = c.get('permissions') ?? [];
-  const missing = requiredPermissionsForTarget(targetRoles).filter(
-    (needed) => !hasPermission(callerPermissions, needed),
-  );
-
-  if (missing.length > 0) {
-    return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
-  }
-
-  const adminRow = (roleRows ?? []).find((r: { role: string }) => r.role === 'admin') as
-    { permissions?: unknown } | undefined;
-  const adminTarget = checkLoginLinkAdminTarget({
-    callerUserId: c.get('userId'),
-    callerPermissions,
-    targetUserId: userId,
-    targetRoles,
-    targetAdminPermissions: Array.isArray(adminRow?.permissions)
-      ? (adminRow.permissions as string[])
-      : [],
-  });
-  if (adminTarget === 'owner-self-only') {
-    return c.json({ error: '機構擁有者的登入連結只有本人能產生', code: 'OWNER_SELF_ONLY' }, 403);
-  }
-  if (adminTarget === 'exceeds-own') {
-    return c.json({ error: '這個人的權限比你多，無法替他產生連結', code: 'EXCEEDS_OWN' }, 403);
-  }
-
-  /**
-   * **分校範圍**（#966 A 批）。連結就是帳號，所以鑄的人拿到的是對象看得到的全部 ——
-   * 對象看得到的分校必須全部在呼叫者範圍內。少了這層，只管 A 校的管理員替不受限的
-   * 管理員鑄一條連結就全拿了。判準在 `login-links/scope.ts`。
-   *
-   * 不受限的呼叫者不多查；查詢失敗一律拒絕（查不到 ≠ 沒有分校）。
-   */
-  const callerScope = getCampusScope(c);
-  if (callerScope !== null) {
-    let reach;
-    try {
-      reach = await loadTargetReach(supabase, callerOrgId, userId, roleRows ?? []);
-    } catch {
-      return c.json({ error: '查不出這個人的分校，無法產生連結', code: 'SCOPE_CHECK_FAILED' }, 500);
-    }
-    if (!reachWithinScope(callerScope, reach)) {
-      return c.json(
-        { error: '這個人有你管理範圍以外的分校，無法替他產生連結', code: 'OUT_OF_SCOPE' },
-        403,
-      );
-    }
+  // 誰能替這個人產連結（權限、擁有者、權限比較、分校範圍）：判準在 `login-links/authorize.ts`，
+  // 改別人 Email 的地方也走同一支（#3705）
+  const verdict = await authorizeActingAs(c, userId, roleRows ?? []);
+  if (!verdict.ok) {
+    // zod-openapi 要求字面量狀態碼
+    if (verdict.status === 500) return c.json({ error: verdict.error, code: verdict.code }, 500);
+    return c.json({ error: verdict.error, code: verdict.code }, 403);
   }
 
   const email = baUser?.['email'] as string | null;

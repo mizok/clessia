@@ -628,6 +628,8 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
     readonly priorRows: Array<{ role: string; permissions: string[] }>;
     /** 請求者的分校範圍；沒給＝不受限 */
     readonly scope?: string[] | null;
+    /** 讀對象角色（`.in('role', …)` 那一查）失敗（#3705） */
+    readonly rolesError?: boolean;
   }
 
   function fakeDb(setup: Setup) {
@@ -681,19 +683,21 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
           }),
         single: () => Promise.resolve({ data: null, error: null }),
         then: (resolve: (value: unknown) => unknown) =>
-          resolve({
-            data:
-              table === 'user_roles'
-                ? setup.priorRows
-                    .filter((row) => !roleIn || roleIn.includes(row.role))
-                    .map((row) => ({ ...row, user_id: setup.targetUser }))
-                : // #2493 W3：被改的人在請求者的分校內 —— 這組測的是 `*`，不是分校範圍
-                  table === 'staff_campuses'
-                  ? (setup.scope ?? []).map((campus_id) => ({ staff_id: STAFF, campus_id }))
-                  : [],
-            count: 0,
-            error: null,
-          }),
+          table === 'user_roles' && setup.rolesError && roleIn
+            ? resolve({ data: null, count: 0, error: { message: 'boom' } })
+            : resolve({
+                data:
+                  table === 'user_roles'
+                    ? setup.priorRows
+                        .filter((row) => !roleIn || roleIn.includes(row.role))
+                        .map((row) => ({ ...row, user_id: setup.targetUser }))
+                    : // #2493 W3：被改的人在請求者的分校內 —— 這組測的是 `*`，不是分校範圍
+                      table === 'staff_campuses'
+                      ? (setup.scope ?? []).map((campus_id) => ({ staff_id: STAFF, campus_id }))
+                      : [],
+                count: 0,
+                error: null,
+              }),
       });
       return builder;
     };
@@ -883,6 +887,33 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
 
     expect(status).toBe(403);
     expect(code).toBe('OWNER_SELF_ONLY');
+  });
+
+  // #3705：查對象角色失敗不能當成「不是管理員」放行
+  it('讀對象角色失敗：PUT → 500，什麼都沒寫', async () => {
+    const { status, db } = await put(
+      { ...otherOnOwner, rolesError: true },
+      { displayName: '改掉' },
+    );
+
+    expect(status).toBe(500);
+    expect(db.updated).toEqual([]);
+    expect(db.inserted).toEqual([]);
+    expect(db.deletes).toEqual([]);
+  });
+
+  it.each([
+    ['PATCH', 'archive'],
+    ['PATCH', 'deactivate'],
+    ['PATCH', 'activate'],
+    ['DELETE', ''],
+  ])('讀對象角色失敗：%s /%s → 500，什麼都沒寫', async (method, action) => {
+    const { app, db } = appWith({ ...otherOnOwner, rolesError: true });
+    const res = await app.request(action ? `/${STAFF}/${action}` : `/${STAFF}`, { method });
+
+    expect(res.status).toBe(500);
+    expect(db.updated).toEqual([]);
+    expect(db.deletes).toEqual([]);
   });
 
   it.each([

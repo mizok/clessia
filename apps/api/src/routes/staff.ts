@@ -582,11 +582,13 @@ async function loadRoleAssignment(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<{ roles: string[]; permissions: string[] }> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('user_roles')
     .select('role, permissions')
     .eq('user_id', userId)
     .in('role', ['admin', 'teacher']);
+  // 權限判斷靠這一查：查不到不等於「不是管理員」，丟給全域 onError（500），什麼都不寫（#3705）
+  if (error) throw new Error(`user_roles 讀取失敗：${error.message}`);
   const rows = (data ?? []) as Array<{ role: string; permissions?: unknown }>;
   const adminPermissions = rows.find((row) => row.role === 'admin')?.permissions;
   return {

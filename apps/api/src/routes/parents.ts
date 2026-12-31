@@ -1,5 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { checkStaffTarget } from '../lib/role-assignment';
+import { authorizeActingAs } from './login-links/authorize';
 import { chunkByUrlLength, inChunks } from '../lib/in-chunks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
@@ -1149,32 +1150,49 @@ app.openapi(
 
     const existingRow = existing as Record<string, unknown>;
 
-    // 這位家長同時是管理員（老師兼家長、老闆自己的孩子也在班上）時，Email 與電話就是他管理員帳號的登入方式：
-    // 跟人員頁同一條（#3705）——管理員要 `manage_roles`、擁有者只有本人。表單存檔會原樣帶回，真的改了才擋
-    if (body.email !== undefined || body.phone !== undefined) {
-      const targetUserId = existingRow['user_id'] as string;
-      const [{ data: adminRow }, { data: account }] = await Promise.all([
-        supabase
-          .from('user_roles')
-          .select('permissions')
-          .eq('user_id', targetUserId)
-          .eq('role', 'admin')
-          .maybeSingle(),
-        supabase.from('ba_user').select('email, phone').eq('id', targetUserId).maybeSingle(),
-      ]);
+    // 改這位家長帳號的 Email／電話（#3705）。表單存檔會原樣帶回，真的改了才看：
+    // - Email：登入連結認的帳號識別，跟產連結同一套判斷
+    //   （`authorizeActingAs`：依角色要的權限、擁有者只有本人、權限比較、分校範圍）。
+    // - 電話：不能拿來登入，是聯絡與識別資料；對象兼管理員時跟人員頁同一條（`checkStaffTarget`）。
+    // 本人改自己、還沒有帳號的家長（只有 parents 列）不看。查詢失敗不等於「沒有角色」：丟給全域 onError（500），什麼都不寫。
+    const targetUserId = existingRow['user_id'] as string | null;
+    if (
+      targetUserId &&
+      targetUserId !== c.get('userId') &&
+      (body.email !== undefined || body.phone !== undefined)
+    ) {
+      const [{ data: roleRows, error: roleError }, { data: account, error: accountError }] =
+        await Promise.all([
+          supabase.from('user_roles').select('role, permissions').eq('user_id', targetUserId),
+          supabase.from('ba_user').select('email, phone').eq('id', targetUserId).maybeSingle(),
+        ]);
+      if (roleError || accountError) {
+        throw new Error(`家長帳號讀取失敗：${(roleError ?? accountError)!.message}`);
+      }
+      const rows = (roleRows ?? []) as Array<{ role: string; permissions?: unknown }>;
       const current = (account ?? {}) as { email?: string | null; phone?: string | null };
-      const changesLogin =
-        (body.email != null && body.email !== current.email) ||
-        (body.phone !== undefined && (body.phone ?? null) !== (current.phone ?? null));
-      if (adminRow && changesLogin) {
-        const permissions = (adminRow as { permissions?: unknown }).permissions;
+      const emailChanged = body.email != null && body.email !== current.email;
+      const phoneChanged =
+        body.phone !== undefined && (body.phone ?? null) !== (current.phone ?? null);
+
+      if (emailChanged) {
+        const verdict = await authorizeActingAs(c, targetUserId, rows);
+        if (!verdict.ok) {
+          if (verdict.status === 500) {
+            return c.json({ error: verdict.error, code: verdict.code }, 500);
+          }
+          return c.json({ error: verdict.error, code: verdict.code }, 403);
+        }
+      }
+      const adminPermissions = rows.find((r) => r.role === 'admin')?.permissions;
+      if (phoneChanged && rows.some((r) => r.role === 'admin')) {
         const verdict = checkStaffTarget({
           permissions: c.get('permissions') ?? [],
           requesterUserId: c.get('userId'),
           targetUserId,
           target: {
             roles: ['admin'],
-            permissions: Array.isArray(permissions) ? (permissions as string[]) : [],
+            permissions: Array.isArray(adminPermissions) ? (adminPermissions as string[]) : [],
           },
         });
         if (!verdict.ok) return c.json({ error: verdict.message, code: verdict.code }, 403);

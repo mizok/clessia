@@ -403,9 +403,11 @@ PostgREST 的巢狀過濾預設走 **left join**：少了 `!inner`，`classes.ca
 - **被改的人是自己 → 一律拒絕改自己的 `roles` / `permissions`**，不論有什麼權限。
   提權的路一定要經過另一個人。
 - **對象有管理員角色**（#3705，`checkStaffTarget`）→ 改資料、停用、啟用、封存、刪除都要 `manage_roles`；
-  家長兼管理員改 Email／電話（`PUT /api/parents/:id`）同一條。**對象是擁有者 → 只有本人。**
-- 登入連結（`login-links/permission.ts`）：對象是管理員要 `manage_roles`、是擁有者只有本人，
-  對象的權限不能比呼叫者多；老師與機台 `manage_staff`，家長與學生 `manage_students`。
+  **對象是擁有者 → 只有本人。** 查對象角色失敗一律 500，不當成「沒有角色」。
+- 登入連結（`login-links/authorize.ts` 的 `authorizeActingAs`）：依對象角色要權限（管理員 `manage_roles`、
+  老師與機台 `manage_staff`、家長與學生 `manage_students`）、擁有者只有本人、對象的權限不能比呼叫者多、
+  對象的分校要在呼叫者範圍內。**改別人帳號的 Email**（`PUT /api/parents/:id`）走同一支。
+  改電話只在對象兼管理員時套 `checkStaffTarget`（電話不能拿來登入）。
 
 > `*` 通吃仍然存在（bootstrap 建的第一個管理員），它不受 D3 的自我提權限制影響
 > —— 它本來就有全部權限，沒有可提的。但**改自己**這條線對它一樣封死，
