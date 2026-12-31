@@ -9,6 +9,7 @@ import { enrolledOnSessionSql, ON_ATTENDEE_LIST_SQL, SUSPENSIONS_SQL } from './s
  * **先改課、再叫這裡**：課改完之後，那天少了課的人問餐要不要取消，多了課的人問要不要訂回。
  * 預覽跑同一段再整筆退回，所以看到的就是按下去的結果，整批往後挪、別的課剛好補進來也算得對。
  * 「那天還有沒有別的課」用 `hasOtherClassSql`（#3468），不另寫。
+ * 餐訂在別校的也一起問，不看操作者管哪幾校（規則見 meal-rules.md）；`campusName` 讓他看得出是別校的。
  */
 
 /** 一堂課改之前、改之後在哪一天。停課的 `to`＝null，恢復上課的 `from`＝null */
@@ -28,6 +29,8 @@ export interface SessionMeal {
   readonly classId: string;
   /** 只來試聽的：課務通知只找有報名的人，要請行政自己通知 */
   readonly trialOnly: boolean;
+  /** 餐訂在哪一校。可能不是這堂課的分校，也可能是操作者看不到的別校 */
+  readonly campusName: string;
 }
 
 export interface SessionMealPlan {
@@ -36,7 +39,13 @@ export interface SessionMealPlan {
   /** 已經開進帳單的：這裡不動，只列名字 */
   readonly billed: SessionMeal[];
   /** 之前因為課沒了取消、現在又有課的 */
-  readonly restorable: Array<SessionMeal & { readonly onLeave: boolean }>;
+  readonly restorable: Array<
+    SessionMeal & {
+      readonly onLeave: boolean;
+      /** 選訂回的話會訂在哪一校：原本那校那天沒課就改成恢復的那堂的分校 */
+      readonly restoreCampusName: string;
+    }
+  >;
 }
 
 /** 列出來的每一份都要選到，少一份多一份都不收 */
@@ -91,6 +100,11 @@ const ROSTER = `
 /** 課已經改完了，原本那堂不用再當「要離開的」排除 */
 const AFTER = { leaving: 'false', leavingStillComes: 'false' };
 
+/** 訂回算哪間分校：原本那校那天沒課就算恢復的那堂的分校（#3468：重訂不沿用舊分校）。預覽與寫入同一句 */
+const restoreCampusSql = (classCampus: string) =>
+  `case when ${hasOtherClassSql({ ...AFTER, leavingCampuses: 'select m.campus_id' })}
+     then m.campus_id else ${classCampus} end`;
+
 interface MealRow {
   id: string;
   student_id: string;
@@ -99,10 +113,12 @@ interface MealRow {
   today: boolean;
   class_id: string;
   trial_only: boolean;
+  campus_name: string;
 }
 
 const COLUMNS = `m.id::text as id, m.student_id::text as student_id, st.name, m.meal_date::text as date,
-  m.meal_date = $3::date as today, p.class_id::text as class_id, p.trial_only`;
+  m.meal_date = $3::date as today, p.class_id::text as class_id, p.trial_only,
+  (select cp.name from public.campuses cp where cp.id = m.campus_id) as campus_name`;
 
 const toMeal = (r: MealRow): SessionMeal => ({
   mealId: r.id,
@@ -112,6 +128,7 @@ const toMeal = (r: MealRow): SessionMeal => ({
   today: r.today,
   classId: r.class_id,
   trialOnly: r.trial_only,
+  campusName: r.campus_name,
 });
 
 const slotsJson = (changes: readonly SessionDayChange[], side: 'from' | 'to') =>
@@ -149,8 +166,10 @@ export async function planSessionMeals(
   );
   const { rows: gained } = await db.query(
     `with ${ROSTER}
-     select ${COLUMNS}
+     select ${COLUMNS},
+            (select cp.name from public.campuses cp where cp.id = ${restoreCampusSql('pc.campus_id')}) as restore_campus_name
        from people p
+       join public.classes pc on pc.id = p.class_id
        join public.meal_records m on m.org_id = $1::uuid and m.student_id = p.student_id
                                  and m.meal_date = p.day
        join public.students st on st.id = m.student_id
@@ -161,14 +180,18 @@ export async function planSessionMeals(
   );
 
   const meals = lost as Array<MealRow & { billed: boolean; elsewhere: string[] }>;
-  const back = gained as MealRow[];
+  const back = gained as Array<MealRow & { restore_campus_name: string }>;
   const away = await onLeaveKeys(db, orgId, back);
   return {
     cancellable: meals
       .filter((r) => !r.billed)
       .map((r) => ({ ...toMeal(r), elsewhere: r.elsewhere })),
     billed: meals.filter((r) => r.billed).map(toMeal),
-    restorable: back.map((r) => ({ ...toMeal(r), onLeave: away.has(`${r.student_id}|${r.date}`) })),
+    restorable: back.map((r) => ({
+      ...toMeal(r),
+      onLeave: away.has(`${r.student_id}|${r.date}`),
+      restoreCampusName: r.restore_campus_name,
+    })),
   };
 }
 
@@ -241,15 +264,12 @@ export async function writeSessionMeals(
      returning m.id`,
     [input.batchId],
   );
-  // 原本那校那天沒課就算恢復的那堂的分校（#3468：重訂不沿用舊分校）
   await write(
     choice.restore,
     `update public.meal_records m set ordered = true, cancelled_batch_id = null,
-            campus_id = case when ${hasOtherClassSql({ ...AFTER, leavingCampuses: 'select m.campus_id' })}
-              then m.campus_id
-              else (select cl.campus_id from public.classes cl
-                      join jsonb_to_recordset($3::jsonb) as j(id uuid, class_id uuid) on j.class_id = cl.id
-                     where j.id = m.id) end
+            campus_id = ${restoreCampusSql(`(select cl.campus_id from public.classes cl
+              join jsonb_to_recordset($3::jsonb) as j(id uuid, class_id uuid) on j.class_id = cl.id
+             where j.id = m.id)`)}
       where m.org_id = $1::uuid and m.id = any($2::uuid[]) and not m.ordered
         and m.cancelled_batch_id is not null
      returning m.id`,

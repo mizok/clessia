@@ -483,11 +483,12 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
     expect(await asked(f)).toEqual([]);
   });
 
-  it('收班時補建的課，照收 → 恢復上課 → 改固定時段：那堂換得掉', async () => {
+  it('收班時補建的課，照收 → 恢復上課 → 改固定時段：那堂留著，只因為有課務異動；照收的紀錄已經清掉、不是它在擋', async () => {
     const f = await ended('改時段', true);
     await decide(f, null);
     await reopen(f);
     await uncancel(f);
+    expect(await rowOf(f)).toBeUndefined();
     const done = await splitSchedule(pool!, {
       orgId: ctx.orgId,
       classId: f.klass,
@@ -502,11 +503,14 @@ run('恢復上課時清掉收班留下的 0 元紀錄（#3469）', () => {
       createdBy: ctx.userId,
       dryRun: true,
     });
-    // 1/26 沒恢復，還是停課，留著
+    // 對照：1/26 沒恢復，照收的紀錄還在，它也是留著的原因
     expect(done).toMatchObject({
       status: 'done',
-      removedCount: 1,
-      kept: [{ sessionDate: '2026-01-26' }],
+      removedCount: 0,
+      kept: [
+        { sessionDate: '2026-01-19', reasons: ['schedule_change'] },
+        { sessionDate: '2026-01-26', reasons: ['status', 'waiver'] },
+      ],
     });
   });
 
