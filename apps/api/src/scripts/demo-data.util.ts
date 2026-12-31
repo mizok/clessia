@@ -96,6 +96,7 @@ export function demoStaffPhone(i: number): string {
 export function planDemoUsers(
   staff: StaffRow[],
   families: FamilyRow[],
+  accounts: readonly { id: string; phone?: string | null }[] = [],
 ): { updates: UserUpdate[]; creates: ParentCreate[] } {
   // 同一個帳號可能既是老師又是家長（游佩珊）：家長那筆後寫、蓋過，電話用家長的
   const updates = new Map<string, UserUpdate>();
@@ -104,10 +105,22 @@ export function planDemoUsers(
     name: DEMO_ADMIN_NAME,
     phone: null,
   });
+  // 不在這次名單裡的帳號（保留帳號、走查留下的）手上的號碼不會被清空，給號要跳過
+  const listed = new Set([
+    DEMO_ADMIN_USER_ID,
+    ...staff.map((s) => s.userId),
+    ...families.map((f) => f.parentUserId),
+  ]);
+  const taken = new Set(accounts.filter((a) => !listed.has(a.id)).map((a) => a.phone));
+  let slot = 0;
+  const nextPhone = () => {
+    while (taken.has(demoStaffPhone(slot))) slot++;
+    return demoStaffPhone(slot++);
+  };
   [...staff]
     .sort((a, b) => a.displayName.localeCompare(b.displayName, 'zh-Hant'))
-    .forEach((s, i) =>
-      updates.set(s.userId, { userId: s.userId, name: s.displayName, phone: demoStaffPhone(i) }),
+    .forEach((s) =>
+      updates.set(s.userId, { userId: s.userId, name: s.displayName, phone: nextPhone() }),
     );
 
   const creates: ParentCreate[] = [];
@@ -125,6 +138,18 @@ export function planDemoUsers(
     }
   }
   return { updates: [...updates.values()], creates };
+}
+
+/**
+ * 寫回名字與電話。電話照排序給號，多一位人員後面整排會往後移，而電話不能重複，
+ * 所以先全部清空再填；中途失敗重跑就好。
+ */
+export async function applyDemoUserUpdates(
+  updates: readonly UserUpdate[],
+  updateUser: (userId: string, data: { name?: string; phone: string | null }) => Promise<unknown>,
+): Promise<void> {
+  for (const u of updates) await updateUser(u.userId, { phone: null });
+  for (const u of updates) await updateUser(u.userId, { name: u.name, phone: u.phone });
 }
 
 /** 保留帳號掛的 demo 孩子（seed-demo 的固定 id 前兩位，#2894） */
