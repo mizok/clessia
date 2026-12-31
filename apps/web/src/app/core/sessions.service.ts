@@ -159,6 +159,8 @@ export interface SessionFixRow {
   invoiceId: string;
   /** 期繳（寫「這期」） */
   term: boolean;
+  /** 開帳時沒上滿（停權扣掉的也算）：寫「沒有上滿整個月，所以學費是照堂數算的」 */
+  partial: boolean;
   before: number;
   after: number;
   suggested: number;
@@ -195,6 +197,10 @@ export interface SessionDeleteCheck {
     rows: SessionFixRow[];
     meals: SessionFixMeal[];
     manual: { studentId: string; name: string; invoiceId: string }[];
+    /** 機構照堂數還是照天數折算（「其他同學的學費不用改」〔為什麼？〕照這個寫） */
+    basis: 'sessions' | 'days';
+    /** 這班的報名全是期繳：寫「整期」「這一期的學費」 */
+    term: boolean;
   };
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: boolean;

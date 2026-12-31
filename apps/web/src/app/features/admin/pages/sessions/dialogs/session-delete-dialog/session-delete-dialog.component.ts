@@ -74,6 +74,27 @@ export class SessionDeleteDialogComponent {
   /** 少收那句的「3 月」「這一期」：照那張帳單（月繳就是那堂所在的月，擁有者 12-31「月份照實際帶」） */
   protected readonly termLabel = (r: SessionFixRow) =>
     r.term ? '這一期' : ` ${Number(this.check()!.sessionDate.slice(5, 7))} 月`;
+  /** 每格第一句：開帳時沒上滿的才講「照堂數算」；上滿之後才要少收的用原本那句（擁有者 01-01） */
+  protected readonly fixLead = (r: SessionFixRow) =>
+    r.partial
+      ? `${r.studentName}${this.termLabel(r)}沒有上滿${r.term ? '整期' : '整個月'}，所以學費是照堂數算的，這堂課也算進去了。`
+      : `${r.studentName}${this.termLabel(r)}的學費，已經把這堂課算進去了。`;
+  /** 名單下面一直看得到的那句（擁有者 01-01）：有人工填的要排在那些格子後面、寫「除了上面列出的」 */
+  protected readonly othersLine = computed(() =>
+    this.manual().length > 0
+      ? '除了上面列出的同學，其他人的學費不用改。'
+      : this.rows().length > 0
+        ? '其他同學的學費不用改。'
+        : '大家的學費都不用改。',
+  );
+  /** 〔為什麼？〕點開的那句：照天數折算的機構、期繳的班說法不同 */
+  protected readonly whyLine = computed(() => {
+    const fix = this.check()?.fix;
+    if (fix?.basis === 'days') return '學費是照天數算的，不看堂數，少這一堂，金額也一樣。';
+    return fix?.term
+      ? '整期都有上的同學，繳的是固定的這一期的學費，少這一堂，金額也一樣。'
+      : '整個月都有上的同學，繳的是固定的月費，少這一堂，金額也一樣。';
+  });
   /** 學生檔案開新分頁：視窗裡填到一半的不會不見（擁有者 12-31） */
   protected readonly studentUrl = (id: string) =>
     RoutesCatalog.ADMIN_STUDENT_DETAIL.absolutePath.replace(':id', id);

@@ -37,6 +37,11 @@ export interface FixRow {
   readonly invoiceId: string;
   /** 月繳寫「這個月」、期繳寫「這期」（第 10 點） */
   readonly term: boolean;
+  /**
+   * 開帳時沒上滿（開帳的堂數扣掉停權的，比總堂數少）：視窗寫「12 月沒有上滿整個月，所以學費是照堂數算的」。
+   * 開帳時上滿、之後才要少收的（例如開帳後才報了別班、最後上課日改過，`billedWho` 用現在的）寫原本那句（擁有者 01-01）
+   */
+  readonly partial: boolean;
   /** 畫面上的「before → after」：那筆學費減掉之前課表更正過的，再減這次的 */
   readonly before: number;
   readonly after: number;
@@ -65,6 +70,10 @@ export interface FixPlan {
    * 視窗寫名字（連學生檔案，擁有者 12-31）、請自己看；不擋刪除
    */
   readonly manual: readonly ManualStudent[];
+  /** 「其他同學的學費不用改」〔為什麼？〕的說法：機構照天數折算、或這班是期繳的寫法不同（擁有者 01-01） */
+  readonly basis: 'sessions' | 'days';
+  /** 這班的報名（月繳、期繳）全是期繳：寫「整期」「這一期的學費」 */
+  readonly term: boolean;
 }
 
 interface FixSession {
@@ -138,8 +147,20 @@ const rowsOf = async <T>(db: Queryable, sql: string, values: unknown[]): Promise
   (await db.query(sql, values)).rows as T[];
 
 export async function planFix(db: Queryable, orgId: string, s: FixSession): Promise<FixPlan> {
-  const { rows, manual } = await planRows(db, orgId, s);
-  return { rows, meals: await planMeals(db, orgId, s), manual };
+  const [cls] = await rowsOf<{ basis: 'sessions' | 'days'; term: boolean }>(
+    db,
+    `select o.proration_basis::text as basis, coalesce(bool_and(e.billing_mode = 'period'), false) as term
+       from public.organizations o
+       left join public.enrollments e on e.org_id = o.id and e.class_id = $2::uuid and e.status <> 'void'
+        and e.billing_mode in ('monthly', 'period')
+      where o.id = $1::uuid
+      group by o.proration_basis`,
+    [orgId, s.classId],
+  );
+  const basis = cls?.basis ?? 'days';
+  const { rows, manual } =
+    basis === 'sessions' ? await planRows(db, orgId, s) : { rows: [], manual: [] };
+  return { rows, meals: await planMeals(db, orgId, s), manual, basis, term: cls?.term ?? false };
 }
 
 async function planRows(
@@ -147,12 +168,6 @@ async function planRows(
   orgId: string,
   s: FixSession,
 ): Promise<{ rows: FixRow[]; manual: ManualStudent[] }> {
-  const org = await rowsOf<{ basis: string }>(
-    db,
-    'select proration_basis::text as basis from public.organizations where id = $1::uuid',
-    [orgId],
-  );
-  if (org[0]?.basis !== 'sessions') return { rows: [], manual: [] };
   const ens = await rowsOf<EnrollmentRow>(
     db,
     `select e.id, e.student_id, st.name as student_name, e.billing_mode::text as billing_mode, ft.calendar_id
@@ -233,6 +248,7 @@ async function planRows(
       studentName: e.student_name,
       invoiceId: item.invoice_id,
       term: e.billing_mode === 'period',
+      partial: atBilling < 1,
       before,
       after: before - suggested,
       suggested,

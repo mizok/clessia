@@ -725,6 +725,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
           studentName: '陳小華',
           invoiceId: m.invoice,
           term: false,
+          partial: true,
           before: 1333,
           after: 1125,
           suggested: 208,
@@ -732,6 +733,11 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
           expected: { total: 1333, netPaid: 0 },
         }),
       ]);
+      // 「其他同學的學費不用改」〔為什麼？〕照這兩個寫（擁有者 01-01）
+      expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
+        basis: 'sessions',
+        term: false,
+      });
       expect(await take(at(m, '2027-03-23'))).toMatchObject({ status: 'done' });
       expect((await check(at(m, '2027-03-25'))).fix.rows[0]).toMatchObject({
         before: 1125,
@@ -950,7 +956,19 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         "update invoice_items set suspended_session_ids = $2 where invoice_id = $1 and type = 'tuition'",
         [m.invoice, [at(m, '2027-03-02'), at(m, '2027-03-04')]],
       );
-      expect(await suggestedAt(at(m, '2027-03-23'))).toEqual([107]);
+      // 開帳 8/8，但停權扣掉的也算沒上滿（擁有者 01-01）→ 視窗寫「沒有上滿」
+      expect((await check(at(m, '2027-03-23'))).fix.rows).toEqual([
+        expect.objectContaining({ suggested: 107, partial: true }),
+      ]);
+    });
+
+    it('這班全是期繳：fix.term＝true（〔為什麼？〕寫「整期」）', async () => {
+      const m = await midway();
+      await q("update enrollments set billing_mode = 'period' where id = $1", [m.enrollment]);
+      expect((await check(at(m, '2027-03-23'))).fix).toMatchObject({
+        basis: 'sessions',
+        term: true,
+      });
     });
 
     it('開帳後才預定退班（3/25 最後一天）：照開帳當時的起訖，不多算', async () => {
@@ -1429,7 +1447,9 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         ]);
         const after = await check(at(m, '2027-03-30'));
         expect(after.fix.meals).toEqual([expect.objectContaining({ studentId: m.studentId })]);
-        expect(after.fix.manual).toEqual([{ studentId: m.studentId, name: '陳小華', invoiceId: m.invoice }]);
+        expect(after.fix.manual).toEqual([
+          { studentId: m.studentId, name: '陳小華', invoiceId: m.invoice },
+        ]);
       });
 
       it('7c. 預定讀到 3/31 期間開了 3 月學費、後來改 3/25 就退班結算、再收班到 3/20 → 刪 3/30：不列（舊預定的 last_day 仍是 3/31，billed_to 會蓋過快照，reviewer3 判讀 ⑨b）', async () => {
@@ -1498,7 +1518,9 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         await q("update enrollments set last_day_until = '20:00' where id = $1", [m.enrollment]);
         const stays = (await check(at(m, '2027-03-23'))).fix;
         expect(stays.meals).toEqual([expect.objectContaining({ studentId: m.studentId })]);
-        expect(stays.manual).toEqual([{ studentId: m.studentId, name: '陳小華', invoiceId: m.invoice }]);
+        expect(stays.manual).toEqual([
+          { studentId: m.studentId, name: '陳小華', invoiceId: m.invoice },
+        ]);
       });
 
       it('那天的餐：錢已經算過的不再問；預定退班的照問', async () => {
@@ -1536,6 +1558,8 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
   // scope-contract: GET /api/sessions/:id/delete-check
   // scope-contract: DELETE /api/sessions/:id
   it('路由：先看能不能刪、刪掉；擋的回 409 帶原因；別校看不到也刪不了', async () => {
+    // 照天數折算的機構（單跑這則時不靠上面 describe 的 afterAll）：fix.basis＝days
+    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
     const c = await klass();
     await withEvent(c.sessions[0]!, true);
 
@@ -1544,7 +1568,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       status: 200,
       body: {
         blocks: [],
-        fix: { rows: [], meals: [], manual: [] },
+        fix: { rows: [], meals: [], manual: [], basis: 'days', term: false },
         undecided: 0,
         notifies: true,
         startTime: '19:00',

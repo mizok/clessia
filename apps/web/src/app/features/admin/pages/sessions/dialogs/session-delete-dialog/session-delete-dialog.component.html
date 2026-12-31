@@ -79,7 +79,7 @@
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <div class="flex flex-col gap-0.5 tabular-nums" data-testid="del-fix-row">
                       <p class="m-0 text-md text-zinc-800">
-                        {{ r.studentName }}{{ termLabel(r) }}的學費，已經把這堂課算進去了。
+                        {{ fixLead(r) }}
                       </p>
                       <p class="m-0 text-md text-zinc-800">
                         課刪掉後，我們會幫您少收 {{ money(amountOf(r)) }} 元，從
@@ -181,6 +181,17 @@
           }
         </ul>
       }
+
+      <!-- 名單下面一直看得到；〔為什麼？〕點了才展開（擁有者 01-01：不用 tooltip，手機沒有滑過去） -->
+      <details class="text-md text-zinc-800" data-testid="del-others">
+        <summary
+          class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-2 wide:min-h-0 [&::-webkit-details-marker]:hidden"
+        >
+          <span>{{ othersLine() }}</span>
+          <span class="font-semibold text-zinc-900 underline underline-offset-3">為什麼？</span>
+        </summary>
+        <p class="m-0 mt-1 text-md text-zinc-700" data-testid="del-why">{{ whyLine() }}</p>
+      </details>
     }
     @if (confirming()) {
       <div class="flex flex-col gap-1 rounded-md bg-zinc-50 p-3" data-testid="del-confirm">

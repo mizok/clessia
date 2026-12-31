@@ -23,7 +23,7 @@ const base: SessionDeleteCheck = {
   cancelled: false,
   blocks: [],
   undecided: 0,
-  fix: { rows: [], meals: [], manual: [] },
+  fix: { rows: [], meals: [], manual: [], basis: 'sessions', term: false },
   notifies: true,
 };
 const ROW: SessionFixRow = {
@@ -32,6 +32,7 @@ const ROW: SessionFixRow = {
   studentName: '陳小華',
   invoiceId: 'i1',
   term: false,
+  partial: true,
   before: 1333,
   after: 1125,
   suggested: 208,
@@ -104,7 +105,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     const t = setup({
       cancelled: true,
       notifies: false,
-      fix: { rows: [ROW], meals: [], manual: [] },
+      fix: { ...base.fix, rows: [ROW], meals: [], manual: [] },
     });
     expect(t.items('[data-testid="del-notes"]')[1]).toBe(
       '家長已經收過停課通知；有少收或取消餐的，會再通知家長金額。',
@@ -112,9 +113,9 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('有人要少收：列「1,333 → 1,125，少收 208」、只能〔改〕多；改過的送出前再確認一次', () => {
-    const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } });
+    const t = setup({ fix: { ...base.fix, rows: [ROW], meals: [], manual: [] } });
     expect(t.text('[data-testid="del-fix-row"]')).toBe(
-      '陳小華 3 月的學費，已經把這堂課算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+      '陳小華 3 月沒有上滿整個月，所以學費是照堂數算的，這堂課也算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
     );
     // 名字連到學生檔案、開新分頁（擁有者 12-31）
     const name = t.el.querySelector<HTMLAnchorElement>('[data-testid="del-student"]')!;
@@ -165,20 +166,21 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   });
 
   it('沒改金額直接送，不再問；系統算的已經是剩的學費就不能改', () => {
-    const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } });
+    const t = setup({ fix: { ...base.fix, rows: [ROW], meals: [], manual: [] } });
     t.submit()!.click();
     expect(t.deleteSession).toHaveBeenCalledWith('s1', {
       rows: [{ enrollmentId: 'e1', amount: 208, expected: { total: 1333, netPaid: 1333 } }],
       meals: [],
     });
     TestBed.resetTestingModule();
-    const u = setup({ fix: { rows: [{ ...ROW, left: 208 }], meals: [], manual: [] } });
+    const u = setup({ fix: { ...base.fix, rows: [{ ...ROW, left: 208 }], meals: [], manual: [] } });
     expect(u.el.querySelector('[data-testid="del-fix-edit"]')).toBeNull();
   });
 
   it('那期有系統算不出來的帳單：寫出是哪幾位、請自己看，不擋刪除', () => {
     const t = setup({
       fix: {
+        ...base.fix,
         rows: [],
         meals: [],
         manual: [
@@ -211,16 +213,88 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     expect(t.submit()!.disabled).toBe(false);
   });
 
-  it('期繳寫「這期」', () => {
-    const t = setup({ fix: { rows: [{ ...ROW, term: true }], meals: [], manual: [] } });
+  it('期繳寫「這一期沒有上滿整期」；〔為什麼？〕寫「整期」「這一期的學費」', () => {
+    const t = setup({
+      fix: {
+        ...base.fix,
+        rows: [{ ...ROW, term: true }],
+        meals: [],
+        manual: [],
+        basis: 'sessions',
+        term: true,
+      },
+    });
     expect(t.text('[data-testid="del-fix-row"]')).toBe(
-      '陳小華這一期的學費，已經把這堂課算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+      '陳小華這一期沒有上滿整期，所以學費是照堂數算的，這堂課也算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+    );
+    expect(t.text('[data-testid="del-others"] summary')).toBe('其他同學的學費不用改。為什麼？');
+    expect(t.text('[data-testid="del-why"]')).toBe(
+      '整期都有上的同學，繳的是固定的這一期的學費，少這一堂，金額也一樣。',
+    );
+  });
+
+  // 擁有者 01-01 補的兩處說明（#3481 8259227618）：不能寫錯的情形各一則
+  it('「其他同學的學費不用改」一直看得到、〔為什麼？〕點了才展開（原生 details，不是 tooltip）', () => {
+    const t = setup({ fix: { ...base.fix, rows: [ROW] } });
+    const details = t.el.querySelector<HTMLDetailsElement>('[data-testid="del-others"]')!;
+    expect(details.tagName).toBe('DETAILS');
+    expect(details.open).toBe(false);
+    expect(t.text('[data-testid="del-others"] summary')).toBe('其他同學的學費不用改。為什麼？');
+    expect(t.text('[data-testid="del-why"]')).toBe(
+      '整個月都有上的同學，繳的是固定的月費，少這一堂，金額也一樣。',
+    );
+  });
+
+  it('開帳時上滿、之後才要少收的：第一句用原本那句，不寫「沒有上滿」', () => {
+    const t = setup({ fix: { ...base.fix, rows: [{ ...ROW, partial: false }] } });
+    expect(t.text('[data-testid="del-fix-row"]')).toBe(
+      '陳小華 3 月的學費，已經把這堂課算進去了。 課刪掉後，我們會幫您少收 208 元，從 1,333 元變成 1,125 元。',
+    );
+  });
+
+  it('有人工填的：寫「除了上面列出的同學」，而且排在那些格子後面', () => {
+    const t = setup({
+      fix: {
+        ...base.fix,
+        rows: [ROW],
+        manual: [{ studentId: 'st9', name: '王大明', invoiceId: 'i9' }],
+      },
+    });
+    expect(t.text('[data-testid="del-others"] summary')).toBe(
+      '除了上面列出的同學，其他人的學費不用改。為什麼？',
+    );
+    const manual = t.el.querySelector('[data-testid="del-manual"]')!;
+    const others = t.el.querySelector('[data-testid="del-others"]')!;
+    expect(manual.compareDocumentPosition(others) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('沒有人要少收（只有便當、或名單是空的）也寫；沒有人工填的寫「大家的學費都不用改。」', () => {
+    const meal = setup({ fix: { ...base.fix, meals: [MEAL] } });
+    expect(meal.text('[data-testid="del-others"] summary')).toBe('大家的學費都不用改。為什麼？');
+    TestBed.resetTestingModule();
+    const empty = setup();
+    expect(empty.text('[data-testid="del-others"] summary')).toBe('大家的學費都不用改。為什麼？');
+    TestBed.resetTestingModule();
+    const onlyManual = setup({
+      fix: { ...base.fix, manual: [{ studentId: 'st9', name: '王大明', invoiceId: 'i9' }] },
+    });
+    expect(onlyManual.text('[data-testid="del-others"] summary')).toBe(
+      '除了上面列出的同學，其他人的學費不用改。為什麼？',
+    );
+  });
+
+  it('機構照天數折算：展開寫「照天數算的，不看堂數」，名單那句寫「大家的學費都不用改。」', () => {
+    const t = setup({ fix: { ...base.fix, basis: 'days' } });
+    expect(t.text('[data-testid="del-others"] summary')).toBe('大家的學費都不用改。為什麼？');
+    expect(t.text('[data-testid="del-why"]')).toBe(
+      '學費是照天數算的，不看堂數，少這一堂，金額也一樣。',
     );
   });
 
   it('餐：沒選完不能送；已開帳的也能取消；選了取消就是「刪除並更正」', () => {
     const t = setup({
       fix: {
+        ...base.fix,
         rows: [],
         meals: [MEAL, { ...MEAL, studentId: 'st3', name: '林小美', invoiced: false }],
         manual: [],
@@ -263,7 +337,12 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
 
   it('同一位學生學費和便當都有：放同一格；金額改錯時按不下去的旁邊寫還差什麼（擁有者 12-31）', () => {
     const t = setup({
-      fix: { rows: [ROW], meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }], manual: [] },
+      fix: {
+        ...base.fix,
+        rows: [ROW],
+        meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }],
+        manual: [],
+      },
     });
     const cards = t.el.querySelectorAll('[data-student]');
     expect(cards).toHaveLength(1);
@@ -283,6 +362,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
   it('同一位有兩筆要少收（退班後又報回來）：兩格學費，便當只掛第一格', () => {
     const t = setup({
       fix: {
+        ...base.fix,
         rows: [ROW, { ...ROW, enrollmentId: 'e9' }],
         meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }],
         manual: [],
@@ -335,7 +415,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
 
   it('視窗開著時有人收款（FIX_STALE）：寫剛被改過、重新載入', () => {
     const t = setup(
-      { fix: { rows: [ROW], meals: [], manual: [] } },
+      { fix: { ...base.fix, rows: [ROW], meals: [], manual: [] } },
       {
         del: () =>
           throwError(

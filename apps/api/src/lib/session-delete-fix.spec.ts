@@ -37,6 +37,7 @@ describe('checkDecision：送來的決定對不對得上', () => {
     studentName: '小華',
     invoiceId: 'i1',
     term: false,
+    partial: true,
     before: 1333,
     after: 1125,
     suggested: 208,
@@ -44,7 +45,7 @@ describe('checkDecision：送來的決定對不對得上', () => {
     expected: { total: 1333, netPaid: 0 },
   };
   const meal = { studentId: 's2', name: '小明', invoiced: true, price: 80, invoiceId: 'i2' };
-  const plan: FixPlan = { rows: [row], meals: [meal], manual: [] };
+  const plan: FixPlan = { rows: [row], meals: [meal], manual: [], basis: 'sessions', term: false };
   const ok = {
     rows: [{ enrollmentId: 'e1', amount: 208, expected: row.expected }],
     meals: [{ studentId: 's2', cancel: false }],

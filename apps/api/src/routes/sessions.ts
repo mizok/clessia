@@ -5702,6 +5702,8 @@ const SessionDeleteCheckSchema = z.object({
         studentName: z.string(),
         invoiceId: z.string(),
         term: z.boolean(),
+        /** 開帳時沒上滿（停權扣掉的也算）：視窗寫「沒有上滿整個月，所以學費是照堂數算的」 */
+        partial: z.boolean(),
         before: z.number().int(),
         after: z.number().int(),
         suggested: z.number().int(),
@@ -5722,6 +5724,10 @@ const SessionDeleteCheckSchema = z.object({
     ),
     /** 那期學費系統算不出少收的學生（手動開、或同一期不只一筆學費）：請自己看；不擋。名字在視窗連學生檔案 */
     manual: z.array(z.object({ studentId: z.string(), name: z.string(), invoiceId: z.string() })),
+    /** 機構怎麼折算（「其他同學的學費不用改」〔為什麼？〕照這個寫） */
+    basis: z.enum(['sessions', 'days']),
+    /** 這班的報名全是期繳 */
+    term: z.boolean(),
   }),
   /** 會通知家長與學生本人（課表更正）；已停課的不發 */
   notifies: z.boolean(),
@@ -5785,6 +5791,7 @@ app.openapi(
         ...check,
         blocks: [...check.blocks],
         fix: {
+          ...check.fix,
           rows: [...check.fix.rows],
           meals: [...check.fix.meals],
           manual: [...check.fix.manual],
