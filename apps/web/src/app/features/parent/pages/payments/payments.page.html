@@ -37,7 +37,8 @@
         data-testid="sub-skeleton"
         aria-hidden="true"
       ></span>
-    } @else {
+    } @else if (band()!.sub) {
+      <!-- 空字串不輸出文字節點：有空白節點 page-open 的 empty:hidden 就失效，留一條 12px 空白（#3469） -->
       {{ band()!.sub }}
     }
   </ng-container>

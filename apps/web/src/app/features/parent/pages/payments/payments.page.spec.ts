@@ -419,6 +419,8 @@ describe('③A 色面', () => {
       }),
     });
     expect(h1()).toBe('張宇軒的帳單都繳清了。');
+    // 沒有副行（sub ''）：不輸出節點，不留 12px 空白（#3469 順手修）
+    expect(el().querySelector('h1')!.nextElementSibling!.matches(':empty')).toBe(true);
     expect(stats()[0]).toBe('0元');
     expect(statLabels()[0]).toBe('待繳 · 0 張');
     expect(part('pending')).toBeNull();
@@ -1533,6 +1535,8 @@ describe('0 元帳單（#3469）', () => {
     expect(h1()).toContain('沒有要繳的帳單。');
     expect(el().querySelector('[data-testid="sub-skeleton"]')).toBeNull();
     expect(el().querySelector('[data-testid="band-skeleton"]')).toBeNull();
+    // 副行空字串：連空白文字節點都不輸出，page-open 的 empty:hidden 才會把它收掉（不留 12px）
+    expect(el().querySelector('h1')!.nextElementSibling!.matches(':empty')).toBe(true);
     expect(paidLines().join(' ')).toContain('11 月不收學費');
     expect(paidLines().join(' ')).not.toContain('已繳 0 元');
   });
