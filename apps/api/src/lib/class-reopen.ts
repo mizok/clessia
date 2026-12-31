@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import { closeEnrollments, snapshotEnrollments } from './class-end';
 import type { Queryable } from './identity-sql';
+import { findMissedBills, type MissedBill } from './missed-bill-notice';
 import { CLASS_END_RUN_ID_SQL } from './period-sessions';
 import { withTx } from './pg-tx';
 import { writeSessionBatchInTx } from './session-batch-write';
@@ -328,6 +329,11 @@ export interface ClassReopened {
   readonly students: readonly ReopenStudent[];
   /** 排回的課；`attendees`＝補課名單（沒有名單是 null） */
   readonly sessions: readonly (ReopenSession & { readonly attendees: readonly string[] | null })[];
+  /** 開帳時沒算到的（#3697），通知由路由 commit 之後發：帳單在停著的時候開的、這次排回來的課 */
+  readonly missedBills: {
+    readonly reopened: readonly MissedBill[];
+    readonly back: readonly MissedBill[];
+  };
 }
 
 export function reopenClass(
@@ -395,6 +401,13 @@ export function reopenClass(
       [orgId, classId, input.endDate, userId],
     );
 
+    // 班已經恢復、課還沒排回時查：排回的就不在停課裡了
+    const missedReopened = await findMissedBills(
+      db,
+      { orgId, classIds: [classId], enrollmentIds: [...picked], reopenedAt: input.at },
+      'reopened',
+    );
+    let missedBack: readonly MissedBill[] = [];
     const batchId = crypto.randomUUID();
     const ids = lessons.map((s) => s.sessionId);
     const { rows: lists } = await db.query(
@@ -404,7 +417,7 @@ export function reopenClass(
     if (ids.length > 0) {
       const only = (gone: boolean) =>
         lessons.filter((s) => s.teacherGone === gone).map((s) => s.sessionId);
-      await writeSessionBatchInTx(db, orgId, {
+      const written = await writeSessionBatchInTx(db, orgId, {
         updates: [
           { ids: only(false), set: { status: 'scheduled' } },
           {
@@ -414,6 +427,7 @@ export function reopenClass(
         ],
         uncancelledBy: { userId, userName: input.userName },
       });
+      missedBack = written.missedBills;
       // 收班時補建的本來就沒有異動紀錄、沒人看過：不記，之後改固定時段才換得掉
       await db.query(
         `insert into public.schedule_changes
@@ -438,6 +452,7 @@ export function reopenClass(
       preview,
       batchId,
       students,
+      missedBills: { reopened: missedReopened, back: missedBack },
       sessions: lessons.map((s) => ({ ...s, attendees: attendees.get(s.sessionId) ?? null })),
     };
   });

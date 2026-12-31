@@ -3,6 +3,7 @@ import { clearKeepsInTx, type KeepUndoAudit } from './cancelled-unmade';
 import type { Queryable } from './identity-sql';
 import { CLASS_END_RUN_ID_SQL, SINGLY_ADDED_SQL } from './period-sessions';
 import { hasOtherClassSql } from './meal-other-class-sql';
+import { findMissedBills, type MissedBill } from './missed-bill-notice';
 import { recalcLeaveAttendance } from './session-move-attendance';
 import { OCCUPYING_SESSION_STATUSES } from './session-occupancy';
 import { packsLeft } from './session-pack-sql';
@@ -248,6 +249,8 @@ export interface CreatedMakeup {
   readonly classId: string;
   /** 之前記「不退（照收）」、這次排到補課所以拿掉的；稽核由呼叫端 commit 之後寫 */
   readonly clearedKeeps: ReadonlyArray<{ enrollmentId: string; sessionId: string }>;
+  /** 這次排到補課的人裡，開帳時沒算到那堂的（#3697）；通知由呼叫端 commit 之後發 */
+  readonly missedBills: readonly MissedBill[];
 }
 
 /** 寫一堂補課；不成立丟 `MakeupError`，呼叫端整筆 rollback。先呼叫過 `lockForMakeupInTx` */
@@ -304,6 +307,12 @@ export async function createMakeupSessionInTx(
   const eligible = new Set(candidates!.map((x) => x.studentId));
   if (attendeeIds.some((id) => !eligible.has(id))) throw fail('ATTENDEE_NOT_ELIGIBLE');
 
+  const arranged = await enrollmentsOf(db, orgId, target.class_id, attendeeIds);
+  const missedBills = await findMissedBills(
+    db,
+    { orgId, sessionIds: [cancelledSessionId], enrollmentIds: arranged },
+    'back',
+  );
   const { rows: made } = await db.query(
     `insert into public.sessions (org_id, class_id, session_date, start_time, end_time, teacher_id,
        assignment_status, status, created_by, makeup_for_session_id, attendee_ids)
@@ -344,10 +353,10 @@ export async function createMakeupSessionInTx(
   const clearedKeeps = await clearKeepsInTx(db, {
     orgId,
     sessionIds: [cancelledSessionId],
-    enrollmentIds: await enrollmentsOf(db, orgId, target.class_id, attendeeIds),
+    enrollmentIds: arranged,
     audit: keepUndoAudit(input, sessionId),
   });
-  return { sessionId, classId: target.class_id, clearedKeeps };
+  return { sessionId, classId: target.class_id, clearedKeeps, missedBills };
 }
 
 export interface DesignateMakeupInput {
@@ -439,6 +448,12 @@ export async function designateMakeupInTx(
   }
 
   const roster = rosterDiff(session.attendee_ids ?? [...eligible], attendeeIds, eligible);
+  const arranged = await enrollmentsOf(db, orgId, session.class_id, attendeeIds);
+  const missedBills = await findMissedBills(
+    db,
+    { orgId, sessionIds: [cancelledSessionId], enrollmentIds: arranged },
+    'back',
+  );
   await db.query(
     `update public.sessions set makeup_for_session_id = $3, attendee_ids = $4::uuid[]
       where org_id = $1::uuid and id = $2::uuid`,
@@ -452,7 +467,7 @@ export async function designateMakeupInTx(
   const clearedKeeps = await clearKeepsInTx(db, {
     orgId,
     sessionIds: [cancelledSessionId],
-    enrollmentIds: await enrollmentsOf(db, orgId, session.class_id, attendeeIds),
+    enrollmentIds: arranged,
     audit: keepUndoAudit(input, sessionId),
   });
   const effects = await applyRosterChange(db, {
@@ -469,6 +484,7 @@ export async function designateMakeupInTx(
     date: session.date,
     added: roster.added,
     clearedKeeps,
+    missedBills,
     removedEnrollments,
     ...effects,
   };
@@ -551,6 +567,7 @@ export interface ReplacedRoster extends RosterSideEffects {
   /** 加進來的人在這班的報名（發通知用） */
   readonly addedEnrollments: readonly string[];
   readonly clearedKeeps: CreatedMakeup['clearedKeeps'];
+  readonly missedBills: CreatedMakeup['missedBills'];
 }
 
 /** 改補課名單，傳整份；補課上完了仍可加人。不成立丟 `MakeupError`，呼叫端整筆 rollback */
@@ -601,6 +618,18 @@ export async function replaceAttendeesInTx(
     throw fail('ATTENDEE_ALREADY_CAME');
   }
   const { added, removed, ...roster } = rosterDiff(session.attendee_ids, attendeeIds, eligible);
+  const addedEnrollments = await enrollmentsOf(db, orgId, session.class_id, added);
+  const missedBills = session.makeup_for_session_id
+    ? await findMissedBills(
+        db,
+        {
+          orgId,
+          sessionIds: [session.makeup_for_session_id],
+          enrollmentIds: addedEnrollments,
+        },
+        'back',
+      )
+    : [];
   await db.query(
     'update public.sessions set attendee_ids = $3::uuid[] where org_id = $1::uuid and id = $2::uuid',
     [orgId, sessionId, roster.attendeeIds],
@@ -612,7 +641,6 @@ export async function replaceAttendeesInTx(
     added,
     removed,
   });
-  const addedEnrollments = await enrollmentsOf(db, orgId, session.class_id, added);
   const clearedKeeps = session.makeup_for_session_id
     ? await clearKeepsInTx(db, {
         orgId,
@@ -630,6 +658,7 @@ export async function replaceAttendeesInTx(
     addedEnrollments,
     removedEnrollments: await enrollmentsOf(db, orgId, session.class_id, removed),
     clearedKeeps,
+    missedBills,
     ...effects,
   };
 }
