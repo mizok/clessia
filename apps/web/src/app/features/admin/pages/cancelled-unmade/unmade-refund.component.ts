@@ -18,12 +18,14 @@ import {
 } from '@core/cancelled-unmade.service';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
 
+import { MaybePaidNoteComponent } from './maybe-paid-note.component';
 import type { SavedNote } from './cancelled-unmade.page';
 import {
   ALL,
   applyAmount,
   batchTargets,
   bulkButtons,
+  canBatch,
   canCheck,
   exceedText,
   groupTri,
@@ -31,6 +33,7 @@ import {
   memberLines,
   modeLabel,
   nextEmptyGroup,
+  oneByOneText,
   overwriteText,
   PAY_LABEL,
   parseAmount,
@@ -63,7 +66,7 @@ type BatchFrom = 'page' | 'roster';
  */
 @Component({
   selector: 'app-unmade-refund',
-  imports: [FormsModule],
+  imports: [FormsModule, MaybePaidNoteComponent],
   templateUrl: './unmade-refund.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
@@ -91,9 +94,9 @@ export class UnmadeRefundComponent {
   protected readonly groups = computed(() =>
     refundGroups(this.rows(), this.sessionIds(), this.money()),
   );
-  /** 預設勾帳單開了的每一位（v23 稿 60：一進來每組都是勾的） */
+  /** 預設勾帳單開了的每一位（v23 稿 60：一進來每組都是勾的）；要一位一位看的除外（#3723） */
   protected readonly checked = linkedSignal<ReadonlySet<string>>(
-    () => new Set(this.groups().flatMap((g) => g.members.filter(canCheck).map((m) => m.key))),
+    () => new Set(this.groups().flatMap((g) => g.members.filter(canBatch).map((m) => m.key))),
   );
   protected readonly amounts = signal<ReadonlyMap<string, number>>(new Map());
 
@@ -119,9 +122,10 @@ export class UnmadeRefundComponent {
   protected readonly bulk = computed(() =>
     bulkButtons(
       groupTri(this.allListed(), this.state().checked),
-      this.allListed().filter(canCheck).length,
+      this.allListed().filter(canBatch).length,
     ),
   );
+  protected readonly toLook = computed(() => this.lookText(this.allListed()));
   protected readonly plan = computed(() => savePlan(this.groups(), this.state(), this.filter()));
   protected readonly why = computed(() => {
     const p = this.plan();
@@ -136,6 +140,10 @@ export class UnmadeRefundComponent {
     return `存好：共 ${p.people} 位，${totalText(p.refund, p.less)}`;
   });
 
+  /** 還沒看過（沒勾）的才算 */
+  private lookText(ms: readonly Member[]): string | null {
+    return oneByOneText(ms.filter((m) => m.maybe && !this.state().checked.has(m.key)).length);
+  }
   protected setFilter(patch: Partial<RefundFilter>): void {
     this.filter.set({ ...this.filter(), ...patch });
   }
@@ -158,9 +166,13 @@ export class UnmadeRefundComponent {
   protected filled(g: RefundGroup): boolean {
     return this.list(g).some((m) => this.state().amounts.has(m.key));
   }
-  /** 整組都還沒開帳＝沒有人可勾，整組勾選框 disabled（不然瀏覽器會自己打勾） */
+  /** 沒有人可以整組勾（還沒開帳、都要一位一位看）＝勾選框 disabled（不然瀏覽器會自己打勾） */
   protected checkable(g: RefundGroup): boolean {
-    return this.list(g).some(canCheck);
+    return this.list(g).some(canBatch);
+  }
+  /** 整組都要一位一位看：沒有批次可填，改開名單 */
+  protected onlyLook(g: RefundGroup): boolean {
+    return !this.checkable(g) && this.list(g).some((m) => m.maybe);
   }
   /** 點某位那頁：照現在格子裡的數字即時寫「少收 500 元、退 500 元」 */
   protected memberSplit(m: Member): string {
@@ -181,7 +193,7 @@ export class UnmadeRefundComponent {
   }
   protected bulkSet(on: boolean): void {
     const next = new Set(this.state().checked);
-    for (const m of this.allListed().filter(canCheck)) {
+    for (const m of this.allListed().filter(canBatch)) {
       if (on) next.add(m.key);
       else next.delete(m.key);
     }
@@ -221,9 +233,10 @@ export class UnmadeRefundComponent {
   protected readonly rosterBulk = computed(() =>
     bulkButtons(
       groupTri(this.rosterMembers(), this.state().checked),
-      this.rosterMembers().filter(canCheck).length,
+      this.rosterMembers().filter(canBatch).length,
     ),
   );
+  protected readonly rosterToLook = computed(() => this.lookText(this.rosterMembers()));
 
   protected openRoster(g: RefundGroup): void {
     this.rosterSnapshot = this.state();
@@ -242,7 +255,7 @@ export class UnmadeRefundComponent {
   }
   /** 確定不擋沒填的人，只擋一位都沒勾 */
   protected confirmRoster(): void {
-    if (!this.rosterTargets().length) {
+    if (!this.rosterMembers().some((m) => this.state().checked.has(m.key))) {
       this.rosterError.set('至少要勾一位。整組都不退，請按取消，在頁面上取消這組的勾。');
       return;
     }
@@ -261,7 +274,7 @@ export class UnmadeRefundComponent {
   }
   protected rosterToggleAll(on: boolean): void {
     const next = new Set(this.state().checked);
-    for (const m of this.rosterMembers().filter(canCheck)) {
+    for (const m of this.rosterMembers().filter(canBatch)) {
       if (on) next.add(m.key);
       else next.delete(m.key);
     }
@@ -272,6 +285,7 @@ export class UnmadeRefundComponent {
   protected memberRight(m: Member): string {
     if (!canCheck(m)) return '開帳後才能填';
     const a = this.state().amounts.get(m.key);
+    if (m.maybe && a === undefined && !this.state().checked.has(m.key)) return '點進去看';
     if (!this.state().checked.has(m.key))
       return a === undefined ? '不退' : `不退（填過 ${yuan(a)}）`;
     if (a === undefined) return '還沒填';

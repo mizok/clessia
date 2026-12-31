@@ -18,16 +18,19 @@ import {
 } from '@core/cancelled-unmade.service';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
 
+import { MaybePaidNoteComponent } from './maybe-paid-note.component';
 import type { SavedNote } from './cancelled-unmade.page';
 import {
   allPicks,
   dayLabel,
+  keepBatch,
   keepClasses,
   keepKey,
   keepRows,
   keepSummary,
   keepToggle,
   keepTri,
+  oneByOneText,
   PAY_LABEL,
   shortDay,
   type KeepClass,
@@ -42,7 +45,7 @@ import {
  */
 @Component({
   selector: 'app-unmade-keep',
-  imports: [FormsModule],
+  imports: [FormsModule, MaybePaidNoteComponent],
   templateUrl: './unmade-keep.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
@@ -105,12 +108,13 @@ export class UnmadeKeepComponent {
     ).size;
   });
   protected readonly bulk = computed(() => {
-    const all = this.shown();
+    const all = this.shown().filter((c) => keepBatch(c).length);
     const tris = all.map((c) => keepTri(c, this.picks()));
-    const people = all.reduce((n, c) => n + c.members.length, 0);
+    const people = all.reduce((n, c) => n + keepBatch(c).length, 0);
     if (people < 2) return { all: false, none: false };
     return { all: tris.some((t) => t !== 'true'), none: tris.some((t) => t !== 'false') };
   });
+  protected readonly toLook = computed(() => oneByOneText(this.lookCount(this.shown())));
   protected readonly why = computed(() => {
     if (!this.toSave().length) return '先勾要照收的人。';
     if (!this.reason().trim()) return '寫下不退的原因，才能存。';
@@ -125,6 +129,16 @@ export class UnmadeKeepComponent {
 
   protected tri(c: KeepClass): Tri {
     return keepTri(c, this.picks());
+  }
+  /** 還沒看過（沒勾）的才算 */
+  private lookCount(cs: readonly KeepClass[]): number {
+    return cs.flatMap((c) => c.members.filter((m) => m.maybe && !this.picked(c, m).size)).length;
+  }
+  protected lookText(c: KeepClass): string | null {
+    return oneByOneText(this.lookCount([c]));
+  }
+  protected batchCount(c: KeepClass): number {
+    return keepBatch(c).length;
   }
   protected summary(c: KeepClass) {
     return keepSummary(c, this.picks());
@@ -167,7 +181,7 @@ export class UnmadeKeepComponent {
   }
   protected confirmRoster(): void {
     const c = this.openClass();
-    if (c && this.tri(c) === 'false') {
+    if (c && !c.members.some((m) => this.picked(c, m).size)) {
       this.dialogError.set('至少要勾一位。整班都不照收，請按取消，在頁面上取消這班的勾。');
       return;
     }

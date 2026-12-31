@@ -263,6 +263,11 @@
             </button>
           } @else {
             <p class="m-0 text-base text-zinc-600">退錢、不退要有財務管理權限的人來選。</p>
+            @for (name of askFinance(); track $index) {
+              <p class="m-0 text-base text-zinc-900" data-testid="ask-finance">
+                {{ name }}：這位要請財務看。
+              </p>
+            }
           }
         </div>
       </main>

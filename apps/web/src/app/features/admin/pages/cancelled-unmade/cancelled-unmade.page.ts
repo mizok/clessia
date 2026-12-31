@@ -118,6 +118,14 @@ export class CancelledUnmadePage {
   protected readonly pickedItems = computed(() =>
     this.items().filter((i) => this.picked().has(i.sessionId)),
   );
+  /** 沒有財務權限時寫：這幾位要請財務看（#3723） */
+  protected readonly askFinance = computed(() => [
+    ...new Map(
+      (this.data()?.data ?? [])
+        .filter((r) => r.maybePaid && this.picked().has(r.sessionId))
+        .map((r) => [r.studentId, r.studentName]),
+    ).values(),
+  ]);
   protected readonly allPicked = computed(
     () => this.items().length > 0 && this.items().every((i) => this.picked().has(i.sessionId)),
   );

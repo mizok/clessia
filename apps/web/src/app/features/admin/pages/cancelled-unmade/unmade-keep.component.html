@@ -81,6 +81,9 @@
       </span>
     </div>
 
+    @if (toLook(); as t) {
+      <p class="m-0 mt-4 text-base font-bold text-zinc-900" data-testid="to-look">{{ t }}</p>
+    }
     <ul class="m-0 mt-2 list-none p-0">
       @for (c of shown(); track c.classId) {
         @let t = tri(c);
@@ -94,6 +97,7 @@
             class="size-5 shrink-0 cursor-pointer accent-zinc-900 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
             [checked]="t === 'true'"
             [indeterminate]="t === 'mixed'"
+            [disabled]="!batchCount(c)"
             [attr.aria-label]="'整班勾選：' + c.className"
             (change)="toggleClass(c)"
           />
@@ -181,6 +185,9 @@
           </button>
           <h2 id="keep-roster-title" class="m-0 text-2xl font-bold">{{ m.studentName }}</h2>
           <p class="m-0 text-base text-zinc-600">{{ c.className }}</p>
+          @if (m.maybe; as x) {
+            <app-maybe-paid-note [info]="x" [total]="m.dates.length" />
+          }
           <p class="m-0 text-base text-zinc-900">勾的堂照收；沒勾的那堂還沒決定，會留在清單。</p>
         </div>
         <ul
@@ -217,7 +224,7 @@
           <p class="m-0 text-base text-zinc-600">停 {{ c.dates.map(shortDay).join('、') }}</p>
           <div class="flex items-center justify-between">
             <p class="m-0 text-base text-zinc-700">上過不只一堂的，點姓名可以只照收其中幾堂</p>
-            @if (c.members.length > 1) {
+            @if (batchCount(c) > 1) {
               <button
                 class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base text-zinc-900 underline underline-offset-4 hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
                 type="button"
@@ -227,6 +234,11 @@
               </button>
             }
           </div>
+          @if (lookText(c); as t) {
+            <p class="m-0 text-base font-bold text-zinc-900" data-testid="roster-to-look">
+              {{ t }}
+            </p>
+          }
         </div>
         <ul
           class="m-0 min-h-0 flex-1 list-none overflow-auto border-0 border-t border-solid border-zinc-200 px-6 max-wide:px-4"
@@ -243,7 +255,7 @@
                 [attr.aria-label]="m.studentName"
                 (change)="toggleMember(c, m)"
               />
-              @if (m.sessionIds.length > 1) {
+              @if (m.sessionIds.length > 1 || m.maybe) {
                 <button
                   type="button"
                   class="flex min-h-11 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-base text-zinc-900"
@@ -254,6 +266,9 @@
                     <span class="rounded-sm bg-zinc-100 px-2 text-sm text-zinc-700">{{
                       payLabel[m.pay]
                     }}</span>
+                  }
+                  @if (m.maybe && !n) {
+                    <span class="text-sm text-zinc-600">點進去看</span>
                   }
                   @if (n > 0 && n < m.sessionIds.length) {
                     <span class="text-sm text-zinc-600">只照收 {{ n }} 堂</span>
