@@ -186,7 +186,7 @@
           <h2 id="keep-roster-title" class="m-0 text-2xl font-bold">{{ m.studentName }}</h2>
           <p class="m-0 text-base text-zinc-600">{{ c.className }}</p>
           @if (m.maybe; as x) {
-            <app-maybe-paid-note [info]="x" [total]="m.dates.length" />
+            <app-maybe-paid-note [info]="x" [total]="m.dates.length" page="keep" />
           }
           <p class="m-0 text-base text-zinc-900">勾的堂照收；沒勾的那堂還沒決定，會留在清單。</p>
         </div>
@@ -268,7 +268,7 @@
                     }}</span>
                   }
                   @if (m.maybe && !n) {
-                    <span class="text-sm text-zinc-600">點進去看</span>
+                    <span class="text-sm text-zinc-600">請先點進去看</span>
                   }
                   @if (n > 0 && n < m.sessionIds.length) {
                     <span class="text-sm text-zinc-600">只照收 {{ n }} 堂</span>

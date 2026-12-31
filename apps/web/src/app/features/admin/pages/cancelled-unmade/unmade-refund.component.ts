@@ -285,7 +285,7 @@ export class UnmadeRefundComponent {
   protected memberRight(m: Member): string {
     if (!canCheck(m)) return '開帳後才能填';
     const a = this.state().amounts.get(m.key);
-    if (m.maybe && a === undefined && !this.state().checked.has(m.key)) return '點進去看';
+    if (m.maybe && a === undefined && !this.state().checked.has(m.key)) return '請先點進去看';
     if (!this.state().checked.has(m.key))
       return a === undefined ? '不退' : `不退（填過 ${yuan(a)}）`;
     if (a === undefined) return '還沒填';

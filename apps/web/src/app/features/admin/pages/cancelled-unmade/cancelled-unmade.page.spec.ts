@@ -843,7 +843,9 @@ describe('CancelledUnmadePage（#3472）', () => {
 
     it('退錢：批次填金額不寫給他、整組勾也不動他；點進去填了才存', () => {
       const t = open('refund', list());
-      expect(text(t.q('[data-testid="to-look"]'))).toBe('有 1 位要一位一位看，不會跟著一起處理。');
+      expect(text(t.q('[data-testid="to-look"]'))).toBe(
+        '有 1 位同學要一位一位看，不會跟著大家一起處理。',
+      );
       const group = () => t.q('[data-testid="refund-group"]')!;
       expect(text(group())).toContain(`要一位一位看：${maybe}`);
       expect(text(group())).toContain('2 位，勾 1 位');
@@ -885,7 +887,7 @@ describe('CancelledUnmadePage（#3472）', () => {
         '這堂課在開帳時是停課的，那時沒有跟他收錢。',
         '後來 12/5 另外開了一張補收 500 元（還沒繳），說明寫「12/3 補收」。',
         '這筆補收之後，已經因為 11/30 停課退過他 500 元。',
-        '請先看看這 500 元是不是這堂課的：是的話再退，不是就選「不退」。',
+        '請先看看這 500 元是不是這堂課的。是的話，請在下面填要退多少。不是的話，這裡不用填，他會留在清單上，之後再選「不退，照收」就好。',
       ]);
       const a = note!.querySelector('a')!;
       expect(text(a)).toBe('看補收那張');
@@ -905,7 +907,7 @@ describe('CancelledUnmadePage（#3472）', () => {
         '這堂課在開帳時是停課的，那時沒有跟他收錢。',
         '後來 12/5 另外開了一張補收 500 元。',
         '開在文山校，請那邊的財務一起確認。',
-        '請先看看這 500 元是不是這堂課的：是的話再退，不是就選「不退」。',
+        '請先看看這 500 元是不是這堂課的。是的話，請在下面填要退多少。不是的話，這裡不用填，他會留在清單上，之後再選「不退，照收」就好。',
       ]);
       expect(note.querySelector('a')).toBeNull();
     });
@@ -928,7 +930,9 @@ describe('CancelledUnmadePage（#3472）', () => {
 
     it('不退：預設不勾他、全選也不動他；只停一堂也能點進去看，勾了才存', () => {
       const t = open('keep', list());
-      expect(text(t.q('[data-testid="to-look"]'))).toBe('有 1 位要一位一位看，不會跟著一起處理。');
+      expect(text(t.q('[data-testid="to-look"]'))).toBe(
+        '有 1 位同學要一位一位看，不會跟著大家一起處理。',
+      );
       expect(text(t.q('[data-testid="keep-save"]'))).toContain('1 位照收');
       const box = () => t.q('[data-testid="keep-class"] input');
       t.click(box());
@@ -938,6 +942,9 @@ describe('CancelledUnmadePage（#3472）', () => {
       t.click(t.q('[data-testid="keep-class"] button'));
       t.click(t.inn('[data-testid="keep-roster"]', maybe));
       expect(text(t.q('[data-testid="maybe-paid"]'))).toContain('另外開了一張補收 500 元');
+      expect(text(t.q('[data-testid="maybe-paid"]'))).toContain(
+        '請先看看這 500 元是不是這堂課的。不是的話，勾下面這堂就好。是的話，這裡不要勾，他會留在清單上，之後再選「退錢」就好。',
+      );
       t.click(t.q('[data-testid="keep-roster"] ul input'));
       t.click(t.inn('[data-testid="keep-roster"]', '回名單'));
       t.click(t.inn('[data-testid="keep-roster"]', '確定'));
@@ -945,12 +952,12 @@ describe('CancelledUnmadePage（#3472）', () => {
       expect(t.q('[data-testid="to-look"]')).toBeNull();
     });
 
-    it('沒有財務權限：只寫這位要請財務看', () => {
+    it('沒有財務權限：寫誰要請有財務管理權限的人看', () => {
       const t = setup(false, [{ data: list().data }]);
       t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
       t.click(t.button('處理勾選的'));
       expect([...t.el.querySelectorAll('[data-testid="ask-finance"]')].map(text)).toEqual([
-        `${maybe}：這位要請財務看。`,
+        `${maybe}這 1 位，要請有財務管理權限的人看。`,
       ]);
     });
   });

@@ -240,7 +240,7 @@
             <p class="m-0">這次處理：{{ m.dates.map(shortDay).join('、') }}</p>
           </div>
           @if (m.maybe; as x) {
-            <app-maybe-paid-note [info]="x" [total]="m.dates.length" />
+            <app-maybe-paid-note [info]="x" [total]="m.dates.length" page="refund" />
           }
           <label class="flex items-center gap-3 text-base" for="member-amount">
             退多少
@@ -367,7 +367,10 @@
                   >{{ memberRight(m) }}</span
                 >
                 @if (canCheck(m)) {
-                  <i class="pi pi-angle-right text-zinc-400 max-wide:hidden!" aria-hidden="true"></i>
+                  <i
+                    class="pi pi-angle-right text-zinc-400 max-wide:hidden!"
+                    aria-hidden="true"
+                  ></i>
                 }
               </button>
             </li>

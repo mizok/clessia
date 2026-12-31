@@ -119,13 +119,18 @@ export class CancelledUnmadePage {
     this.items().filter((i) => this.picked().has(i.sessionId)),
   );
   /** 沒有財務權限時寫：這幾位要請財務看（#3723） */
-  protected readonly askFinance = computed(() => [
-    ...new Map(
-      (this.data()?.data ?? [])
-        .filter((r) => r.maybePaid && this.picked().has(r.sessionId))
-        .map((r) => [r.studentId, r.studentName]),
-    ).values(),
-  ]);
+  protected readonly askFinance = computed(() => {
+    const names = [
+      ...new Map(
+        (this.data()?.data ?? [])
+          .filter((r) => r.maybePaid && this.picked().has(r.sessionId))
+          .map((r) => [r.studentId, r.studentName]),
+      ).values(),
+    ];
+    return names.length
+      ? `${names.join('、')}這 ${names.length} 位，要請有財務管理權限的人看。`
+      : null;
+  });
   protected readonly allPicked = computed(
     () => this.items().length > 0 && this.items().every((i) => this.picked().has(i.sessionId)),
   );

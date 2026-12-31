@@ -91,7 +91,7 @@ export function maybePaidOf(
 
 /** 名單上方那句（討論席定版）；都看過了就不寫 */
 export const oneByOneText = (n: number): string | null =>
-  n ? `有 ${n} 位要一位一位看，不會跟著一起處理。` : null;
+  n ? `有 ${n} 位同學要一位一位看，不會跟著大家一起處理。` : null;
 
 // ============================================================
 // 退錢頁

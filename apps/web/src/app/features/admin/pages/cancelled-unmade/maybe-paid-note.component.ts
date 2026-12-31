@@ -47,6 +47,8 @@ export class MaybePaidNoteComponent {
   readonly info = input.required<MaybePaid>();
   /** 這次處理他幾堂：不只一堂時要寫是哪幾天 */
   readonly total = input.required<number>();
+  /** 放在哪一頁：接下來要做的事不一樣 */
+  readonly page = input.required<'refund' | 'keep'>();
 
   protected readonly paymentsPath = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
 
@@ -63,7 +65,11 @@ export class MaybePaidNoteComponent {
   protected readonly ask = computed(() => {
     const r = this.info().recharges;
     const what = r.length === 1 ? `這 ${yuan(r[0]!.amount)}` : `這 ${r.length} 筆`;
-    return `請先看看${what}是不是${this.which()}的：是的話再退，不是就選「不退」。`;
+    const look = `請先看看${what}是不是${this.which()}的。`;
+    if (this.page() === 'refund')
+      return `${look}是的話，請在下面填要退多少。不是的話，這裡不用填，他會留在清單上，之後再選「不退，照收」就好。`;
+    const pick = this.total() === 1 ? '這堂' : `的 ${this.info().dates.map(shortDay).join('、')}`;
+    return `${look}不是的話，勾下面${pick}就好。是的話，這裡不要勾，他會留在清單上，之後再選「退錢」就好。`;
   });
 
   protected line(x: UnmadeRecharge): string {
