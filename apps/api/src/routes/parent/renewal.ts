@@ -202,6 +202,8 @@ app.openapi(
                   createdAt: enrollment['created_at'] as string,
                   classEndDate: (current['end_date'] as string | null) ?? null,
                   classEnd: classEndOf(enrollment as unknown as ClassEndRow),
+                  // 下一期的課，原本那天不會落在已經結束的舊報名裡
+                  others: [],
                 },
                 range,
               )

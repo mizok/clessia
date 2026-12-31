@@ -9,7 +9,14 @@ import {
   studentLeaves,
 } from './makeup-leave';
 import { remainingSessions, type AttendanceStatus } from './session-pack';
-import { COVERS_SESSION_SQL, ENROLLED_ON_SESSION_SQL, studentPausedSql } from './session-roster';
+import {
+  COVERS_SESSION_SQL,
+  ENROLLED_ON_SESSION_SQL,
+  ENROLLED_STATUS_SQL,
+  LEFT_WITH_CLASS_SQL,
+  ORIGINAL_DAY_SQL,
+  studentPausedSql,
+} from './session-roster';
 
 /**
  * `s` 這堂不是這個學生（`$3`，機構 `$1`）的試聽（R35，#3231）：以試聽身分上的堂（`trial_sessions`，
@@ -62,16 +69,37 @@ export async function packSince(
 }
 
 /**
- * `s` 這堂是別筆報名的（`$7`＝這筆）：別筆蓋到那天而這筆沒有；兩筆都蓋到的歸先報名的那筆。
- * 兩筆都沒蓋到的（例：停權中補登有來）照舊算
+ * `s` 這堂算在這筆報名（`e`）：他跟著班結束、原本那天在他的報名期間（#3471 定案甲，跟 `payableSessions` 同一條）。
+ * 例外：上課那一刻，財務在班結束名單上的決定全是少收（剩的堂已經收回），那堂不再扣它。
+ * 有一張是照收、或還沒處理，就還扣舊的。用上課當時有效的決定判，之後改決定不會讓上過的課跳包
  */
+const OLD_KEEPS_SQL = `(${LEFT_WITH_CLASS_SQL}
+  and ${ORIGINAL_DAY_SQL} between e.effective_from and e.effective_to
+  and not coalesce((
+    select bool_and(exists (select 1 from public.invoice_items ri
+                             where ri.refund_action_id = ra.id and ri.amount < 0))
+      from public.refund_actions ra
+      join public.enrollment_end_snapshots rx on rx.enrollment_id = e.id and ra.created_at >= rx.created_at
+     where ra.enrollment_id = e.id and ra.reason = 'class_end_settle'
+       and ra.created_at <= ${SESSION_START_SQL}
+       and (ra.revoked_at is null or ra.revoked_at > ${SESSION_START_SQL})
+       and exists (select 1 from public.invoice_items pi join public.session_packs rp on rp.invoice_item_id = pi.id
+                    where pi.invoice_id = ra.invoice_id and rp.enrollment_id = e.id)), false))`;
+
+/**
+ * `s` 這堂是別筆報名的（`$7`＝這筆）：先看 `OLD_KEEPS_SQL`，沒有的算那天有效的那筆；都有的算先報名的。
+ * 兩筆都沒蓋到的照舊算。待繳費的也認：繳費前「有來」照扣，不認的話舊的那包也會扣
+ */
+const enrollmentRank = `(case when ${OLD_KEEPS_SQL} then 2 when ${COVERS_SESSION_SQL} then 1 else 0 end)`;
 const OTHER_ENROLLMENT_SQL = `exists (
-  select 1 from public.enrollments e join public.enrollments own on own.id = $7::uuid
-   where e.class_id = s.class_id and e.student_id = $3::uuid and e.id <> own.id
-     and e.status in ('active', 'suspended', 'withdrawal') and ${COVERS_SESSION_SQL}
-     and ((e.effective_from, e.created_at, e.id) < (own.effective_from, own.created_at, own.id)
-       or not exists (
-         select 1 from public.enrollments e where e.id = $7::uuid and ${COVERS_SESSION_SQL})))`;
+  select 1 from (
+    select ${enrollmentRank} as rank, e.effective_from, e.created_at, e.id from public.enrollments e
+     where e.class_id = s.class_id and e.student_id = $3::uuid and e.id <> $7::uuid
+       and (e.status = 'pending_payment' or (${ENROLLED_STATUS_SQL}))) o
+    join (select ${enrollmentRank} as rank, e.effective_from, e.created_at, e.id
+            from public.enrollments e where e.id = $7::uuid) own on o.rank > own.rank
+      or (o.rank = own.rank and o.rank > 0
+          and (o.effective_from, o.created_at, o.id) < (own.effective_from, own.created_at, own.id)))`;
 
 /** `s` 這堂在要算的範圍裡。有紀錄、沒紀錄的兩支都要帶 */
 const IN_SCOPE_SQL = `($6::date is null or s.session_date >= $6::date)

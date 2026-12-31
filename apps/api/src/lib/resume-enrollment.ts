@@ -161,6 +161,7 @@ export async function planResume(
     classEndDate: enrollment.class_end,
     // 停權中的不算跟著班結束
     classEnd: null,
+    others: enrollment.others,
   });
 
   // ── 已經開的帳單 ───────────────────────────────────────────

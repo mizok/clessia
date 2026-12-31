@@ -2,6 +2,10 @@ import type { Pool, PoolClient } from 'pg';
 import {
   CLASS_END_COLUMNS_SQL,
   classEndOf,
+  OTHER_ENROLLMENTS_SQL,
+  otherEnrollmentsOf,
+  type EnrollmentRangeRow,
+  type EnrollmentSpan,
   ENDED_WITH_CLASS_BEFORE_SQL,
   type ClassEndMark,
   type ClassEndRow,
@@ -175,6 +179,8 @@ export interface EnrollmentRow {
   readonly run_end: string | null;
   /** `classEndOf`：算錢時不當提早退班用（#3471） */
   readonly classEnd: ClassEndMark | null;
+  /** 同一班的其他報名（退掉又重報）：一堂只算一筆（#3471） */
+  readonly others: readonly EnrollmentSpan[];
   /** 被班級提前結束截掉過（有結束快照，#3459） */
   readonly has_end_snapshot: boolean;
   readonly class_end: string | null;
@@ -358,7 +364,7 @@ export async function readEnrollment(
             c.leave_deducts_session, o.proration_basis::text as proration_basis,
             e.billing_mode::text as billing_mode, c.name as class_name, c.campus_id,
             (select ft.calendar_id from public.fee_templates ft where ft.id = e.fee_template_id) as calendar_id,
-            ${CLASS_END_COLUMNS_SQL}
+            ${CLASS_END_COLUMNS_SQL}, ${OTHER_ENROLLMENTS_SQL} as others
        from public.enrollments e
        join public.classes c on c.id = e.class_id
        join public.organizations o on o.id = e.org_id
@@ -368,8 +374,9 @@ export async function readEnrollment(
       where e.org_id = $1::uuid and e.id = $2::uuid`,
     [orgId, enrollmentId],
   );
-  const row = rows[0] as (EnrollmentRow & ClassEndRow) | undefined;
-  return row && { ...row, classEnd: classEndOf(row) };
+  const row = rows[0] as
+    (Omit<EnrollmentRow, 'others'> & ClassEndRow & { others: EnrollmentRangeRow[] }) | undefined;
+  return row && { ...row, classEnd: classEndOf(row), others: otherEnrollmentsOf(row.others) };
 }
 
 export interface ItemRow {
@@ -663,6 +670,7 @@ export async function readUnbilled(
           createdAt: new Date(enrollment.created_at).toISOString(),
           classEndDate: enrollment.class_end,
           classEnd: classEndAt(enrollment, capped ? served : lastDay),
+          others: enrollment.others,
         },
         period,
       ),
@@ -759,6 +767,7 @@ export const billedWho = (
   classEndDate: item.billed_class_end,
   // 開的時候有預定退班的，那張只開到預定那天
   classEnd: item.billed_to === null ? enrollment.classEnd : null,
+  others: enrollment.others,
   effectiveTo: cover.to,
   lastDayUntil: enrollment.last_day_until,
   billedAt: item.issued,
@@ -808,6 +817,7 @@ async function tuitionUsage(
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
       classEnd: classEndAt(enrollment, stopDay),
+      others: enrollment.others,
       billedAt: item.issued,
     };
     const full = sessionCounts(

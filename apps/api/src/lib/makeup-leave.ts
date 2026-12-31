@@ -1,5 +1,5 @@
 import type { Queryable } from './identity-sql';
-import { ENDED_WITH_CLASS_BEFORE_SQL } from './session-roster';
+import { MAKEUP_AFTER_OWN_END_SQL } from './session-roster';
 import {
   leaveCoversSession,
   toLeaveWindow,
@@ -89,7 +89,7 @@ export const PAST_MAKEUP = {
 /** `s` 這堂在這位的結束日之後，他是跟著班結束的（`studentId` 是 SQL 運算式） */
 export const afterClassEndSql = (studentId: string) => `exists (
   select 1 from public.enrollments e
-   where e.class_id = s.class_id and e.student_id = ${studentId} and ${ENDED_WITH_CLASS_BEFORE_SQL})`;
+   where e.class_id = s.class_id and e.student_id = ${studentId} and ${MAKEUP_AFTER_OWN_END_SQL})`;
 
 export interface MakeupLeave {
   readonly makeupSessionId: string;

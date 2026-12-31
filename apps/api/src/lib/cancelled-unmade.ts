@@ -1,5 +1,12 @@
 import type { PoolClient } from 'pg';
-import { CLASS_END_COLUMNS_SQL, classEndOf, type ClassEndRow } from './session-roster';
+import {
+  CLASS_END_COLUMNS_SQL,
+  classEndOf,
+  OTHER_ENROLLMENTS_SQL,
+  otherEnrollmentsOf,
+  type ClassEndRow,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 import type { Queryable } from './identity-sql';
 import {
@@ -69,6 +76,7 @@ interface Candidate {
 }
 
 interface EnrollmentRow extends ClassEndRow {
+  others: EnrollmentRangeRow[];
   id: string;
   class_id: string;
   student_id: string;
@@ -208,7 +216,8 @@ async function scanSessions(
     `select e.id, e.class_id, e.student_id, e.status::text as status, e.billing_mode::text as billing_mode,
             e.effective_from::text as effective_from, e.effective_to::text as effective_to,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
-            c.end_date::text as class_end, ft.calendar_id, ${CLASS_END_COLUMNS_SQL}
+            c.end_date::text as class_end, ft.calendar_id, ${CLASS_END_COLUMNS_SQL},
+            ${OTHER_ENROLLMENTS_SQL} as others
        from public.enrollments e
        join public.classes c on c.id = e.class_id
        left join public.fee_templates ft on ft.id = e.fee_template_id
@@ -347,6 +356,7 @@ async function scanSessions(
           createdAt: new Date(e.created_at).toISOString(),
           classEndDate: e.class_end,
           classEnd: classEndOf(e),
+          others: otherEnrollmentsOf(e.others),
           billedAt: invoice?.invoice_at,
         },
         period,

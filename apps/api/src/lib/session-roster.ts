@@ -55,27 +55,63 @@ export const SUSPENSIONS_SQL = "(select * from public.enrollment_pauses where ki
 export const ON_ATTENDEE_LIST_SQL =
   '(s.attendee_ids is null or e.student_id = any(s.attendee_ids))';
 
-/**
- * 他（報名 `e`）跟著班結束，而這堂（`s`）在他結束日之後（#3471）。JS 版是 `endedWithClassBefore`（條件的說明在那裡），
- * 兩版用同一組例子對（`contract/roster-after-class-end-3471.contract.ts`）。
- * 多一個 JS 版看不到的：同一班又重新報名、那天新的那筆有效，舊的這筆就不算，不然一堂扣兩次
- */
-export const ENDED_WITH_CLASS_BEFORE_SQL = `(e.effective_to < s.session_date and exists (
-  select 1 from public.classes xc
+/** 有還沒到的預定退班的，不算跟著班結束 */
+const NO_OPEN_PLAN_SQL = `not exists (
+  select 1 from public.enrollment_withdrawal_plans xw where xw.enrollment_id = e.id and xw.ended_at is null)`;
+const CLASS_END_FROM_SQL = `public.classes xc
     left join public.enrollment_end_snapshots xs on xs.enrollment_id = e.id
-    left join public.class_end_runs xr on xr.id = xs.run_id
+    left join public.class_end_runs xr on xr.id = xs.run_id`;
+
+/** 這筆報名（`e`）停在結束日是因為班結束。只給算錢用（停權到班結束的也算）；JS 版是 `leftWithClass` */
+export const LEFT_WITH_CLASS_SQL = `(e.effective_to is not null and exists (
+  select 1 from ${CLASS_END_FROM_SQL}
+   where xc.id = e.class_id
+     and (e.status = 'active' or (e.status = 'withdrawal' and xs.status = 'active')
+          or (e.status in ('suspended', 'withdrawal') and xs.status = 'suspended'))
+     and case when xs.id is null then e.effective_to >= xc.end_date
+              else xs.effective_to is null or xs.effective_to > e.effective_to
+                   or xs.effective_to >= xr.class_end_date_before end)
+  and ${NO_OPEN_PLAN_SQL})`;
+
+/** 同一班又重新報名，這堂（`s`）那天新的那筆有效 */
+const REENROLLED_THAT_DAY_SQL = `exists (
+  select 1 from public.enrollments xe
+   where xe.class_id = e.class_id and xe.student_id = e.student_id and xe.id <> e.id
+     and xe.status in ('active', 'suspended', 'withdrawal') and xe.effective_from <= s.session_date
+     and (xe.effective_to >= s.session_date or (xe.effective_to is null and xe.status <> 'withdrawal')))`;
+
+/** 他（報名 `e`）跟著班結束，而這堂（`s`）在他結束日之後（#3471）；不看有沒有重新報名。JS 版是 `endedWithClassBefore`（條件的說明在那裡） */
+const AFTER_OWN_END_SQL = `(e.effective_to < s.session_date and exists (
+  select 1 from ${CLASS_END_FROM_SQL}
    where xc.id = e.class_id
      and (e.status = 'active' or (e.status = 'withdrawal' and xs.status = 'active'))
      and case when xs.id is null then e.effective_to >= xc.end_date
               else xs.effective_to is null or xs.effective_to >= s.session_date
                    or xs.effective_to >= xr.class_end_date_before end)
-  and not exists (
-  select 1 from public.enrollment_withdrawal_plans xw where xw.enrollment_id = e.id and xw.ended_at is null)
-  and not exists (
-  select 1 from public.enrollments xe
-   where xe.class_id = e.class_id and xe.student_id = e.student_id and xe.id <> e.id
-     and xe.status in ('active', 'suspended', 'withdrawal') and xe.effective_from <= s.session_date
-     and (xe.effective_to >= s.session_date or (xe.effective_to is null and xe.status <> 'withdrawal'))))`;
+  and ${NO_OPEN_PLAN_SQL})`;
+
+/**
+ * 同上，給點名用，兩版用同一組例子對（`contract/roster-after-class-end-3471.contract.ts`）。
+ * 多一個 JS 版看不到的：同一班又重新報名、那天新的那筆有效，名單上只留新的
+ */
+export const ENDED_WITH_CLASS_BEFORE_SQL = `(${AFTER_OWN_END_SQL} and not ${REENROLLED_THAT_DAY_SQL})`;
+
+const originalDaySql = (alias: string) => `coalesce(
+  (select sc.original_session_date from public.schedule_changes sc
+    where sc.session_id = ${alias}.id and sc.change_type = 'reschedule'
+      and sc.original_session_date is not null
+    order by sc.created_at, sc.id limit 1), ${alias}.session_date)`;
+/** 這堂（`s`）原本是哪天：調過課的看第一次調課以前，補課看停課那堂（同 `periodSessions` 的 `originalDate`） */
+export const ORIGINAL_DAY_SQL = `coalesce(
+  (select ${originalDaySql('os')} from public.sessions os where os.id = s.makeup_for_session_id),
+  ${originalDaySql('s')})`;
+
+/**
+ * 這堂（`s`）對這筆報名（`e`）是班結束後的補課，算錢用：重新報名之後，原本就在他結束日以前的課還是舊的這筆的，
+ * 新期間內的課（2/8 調到 2/10）是新的那筆的平常課
+ */
+export const MAKEUP_AFTER_OWN_END_SQL = `(${AFTER_OWN_END_SQL}
+  and (${ORIGINAL_DAY_SQL} <= e.effective_to or not ${REENROLLED_THAT_DAY_SQL}))`;
 
 /**
  * 這堂課（`s`）在報名（`e`）的生效區間裡，不管停沒停；有補課名單的還要在名單上（#3471）——
@@ -217,6 +253,8 @@ export interface ClassEndMark {
   readonly own: string | null;
   /** 班的結束日，收過班的看收班前；null＝沒有期限 */
   readonly classBefore: string | null;
+  /** 收班時停權：只有算錢（`leftWithClass`）認，班結束後的名單不認 */
+  readonly suspended?: boolean;
 }
 
 export type PauseKind = 'suspended' | 'unpaid';
@@ -309,6 +347,22 @@ export const CLASS_END_JSON_SQL = Object.entries(CLASS_END_PARTS)
 
 export type EnrollmentSpan = Omit<EnrollmentRange, 'classId' | 'studentId'>;
 
+/**
+ * 自己用 SQL 撈報名（別名 `e`）時，同一班同一位學生的其他報名（退掉又重報，含待繳費的）：`EnrollmentRangeRow` 的陣列，
+ * 用 `otherEnrollmentsOf` 轉。算錢要靠它分一堂算在哪一筆（#3471）
+ */
+export const OTHER_ENROLLMENTS_SQL = `(
+  select coalesce(json_agg(json_build_object(
+           'status', e.status, 'effective_from', e.effective_from, 'effective_to', e.effective_to,
+           'last_day_until', to_char(e.last_day_until, 'HH24:MI'),
+           'enrollment_pauses', ${ENROLLMENT_PAUSES_SQL}, ${CLASS_END_JSON_SQL})), '[]'::json)
+    from (select e.id, e.class_id, e.student_id) me
+    join public.enrollments e
+      on e.class_id = me.class_id and e.student_id = me.student_id and e.id <> me.id
+   where e.status = 'pending_payment' or (${ENROLLED_STATUS_SQL}))`;
+export const otherEnrollmentsOf = (rows: readonly EnrollmentRangeRow[]): EnrollmentSpan[] =>
+  rows.map(toEnrollmentRange);
+
 export function toEnrollmentRange(row: EnrollmentRangeRow): EnrollmentSpan {
   return {
     effectiveFrom: row.effective_from,
@@ -336,14 +390,20 @@ export function classEndOf(row: ClassEndRow): ClassEndMark | null {
   const snapshot = row.enrollment_end_snapshots;
   const active =
     row.status === 'active' || (row.status === 'withdrawal' && snapshot?.status === 'active');
+  const suspended =
+    snapshot?.status === 'suspended' && ['suspended', 'withdrawal'].includes(row.status);
   // 單元測試的假資料多半不帶這幾個關聯
-  if (!active || (row.enrollment_withdrawal_plans ?? []).some((p) => p.ended_at === null)) {
+  if (
+    (!active && !suspended) ||
+    (row.enrollment_withdrawal_plans ?? []).some((p) => p.ended_at === null)
+  ) {
     return null;
   }
   return snapshot
     ? {
         own: snapshot.effective_to,
         classBefore: snapshot.class_end_runs?.class_end_date_before ?? null,
+        ...(suspended && { suspended }),
       }
     : { own: row.effective_to, classBefore: row.own_class?.end_date ?? null };
 }
@@ -715,12 +775,18 @@ export function endedWithClassBefore(
   range: Pick<EnrollmentSpan, 'effectiveTo' | 'classEnd'>,
   date: string,
 ): boolean {
-  if (!range.classEnd || range.effectiveTo === null || range.effectiveTo >= date) return false;
+  if (
+    !range.classEnd ||
+    range.classEnd.suspended ||
+    range.effectiveTo === null ||
+    range.effectiveTo >= date
+  )
+    return false;
   const { own, classBefore } = range.classEnd;
   return own === null || own >= date || (classBefore !== null && own >= classBefore);
 }
 
-/** 他停在 `effectiveTo` 是因為班結束，不是自己提早走（算錢用，班重開之後才分得出來）。沒有結束日的是 false */
+/** 他停在 `effectiveTo` 是因為班結束，不是自己提早走（算錢用，班重開之後才分得出來）。停權到班結束的也算。沒有結束日的是 false */
 export const leftWithClass = ({
   effectiveTo: to,
   classEnd: mark,

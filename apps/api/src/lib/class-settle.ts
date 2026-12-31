@@ -278,6 +278,7 @@ function missedOf(
       createdAt: new Date(enrollment.created_at).toISOString(),
       classEndDate: enrollment.class_end,
       classEnd: enrollment.classEnd,
+      others: enrollment.others,
       billedAt: item.issued,
     },
     cover.period,

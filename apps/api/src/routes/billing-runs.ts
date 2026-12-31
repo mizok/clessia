@@ -38,6 +38,7 @@ import {
   billableCounts,
   billableSessions,
   countableRows,
+  otherEnrollments,
   payableSessions,
 } from '../lib/period-sessions';
 import { countSuspended, everSuspended, type Uncounted } from '../lib/suspension-misses';
@@ -512,6 +513,11 @@ async function planRun(
   );
   const daysOf = await sqlRead('班的起訖日', classDays(db, { orgId, classIds }));
 
+  const othersOf = await sqlRead(
+    '同班的其他報名',
+    otherEnrollments(db, { orgId, enrollmentIds: enrollmentRows.map((r) => r['id'] as string) }),
+  );
+
   /** 算這筆報名要付哪幾堂用的 */
   const termsOf = (row: Record<string, unknown>) => ({
     studentId: row['student_id'] as string,
@@ -521,6 +527,7 @@ async function planRun(
     createdAt: row['created_at'] as string,
     classEndDate: (row['classes'] as { end_date?: string | null } | null)?.end_date ?? null,
     classEnd: classEndOf(row as unknown as ClassEndRow),
+    others: othersOf.get(row['id'] as string) ?? [],
   });
 
   // ── 停權期間沒來的堂不收（#3455）：跟恢復時補開同一支 ──
