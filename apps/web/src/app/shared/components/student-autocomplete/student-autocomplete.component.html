@@ -1,8 +1,12 @@
+<!-- showEmptyMessage 要寫在 suggestions 前面：PrimeNG 收到清單的當下就決定要不要打開 -->
 <p-autocomplete
   [ngModel]="value()"
   (ngModelChange)="onValueChange($event)"
-  [suggestions]="suggestions()"
+  [showEmptyMessage]="!blank() && !search().error()"
+  [emptyMessage]="search().emptyText()"
+  [suggestions]="search().suggestions()"
   (completeMethod)="onComplete($event)"
+  (onClear)="onClear()"
   optionLabel="name"
   [placeholder]="placeholder()"
   [inputId]="inputId()"
@@ -11,7 +15,7 @@
   [disabled]="disabled()"
   [fluid]="true"
   [inputStyle]="{ width: '100%' }"
-  [forceSelection]="forceSelection()"
+  [forceSelection]="forceSelection() && !search().error()"
   [appendTo]="appendTo()"
   [styleClass]="inline() ? 'student-autocomplete--inline' : ''"
   [overlayOptions]="inline() ? inlineOverlay : {}"
@@ -34,3 +38,12 @@
     </div>
   </ng-template>
 </p-autocomplete>
+<!-- 篩選列（role=search）的高度是固定的：原因浮在搜尋框下方，跟建議清單同一個位置，不推擠旁邊的欄位 -->
+@if (search().error(); as msg) {
+  <span
+    class="mt-1 block text-xs font-normal text-error-600 [[role=search]_&]:absolute [[role=search]_&]:top-full [[role=search]_&]:left-0 [[role=search]_&]:z-10 [[role=search]_&]:w-max [[role=search]_&]:max-w-72 [[role=search]_&]:rounded-md [[role=search]_&]:border [[role=search]_&]:border-solid [[role=search]_&]:border-zinc-300 [[role=search]_&]:bg-white [[role=search]_&]:px-3 [[role=search]_&]:py-2"
+    role="alert"
+    data-part="student-search-error"
+    >{{ msg }}</span
+  >
+}
