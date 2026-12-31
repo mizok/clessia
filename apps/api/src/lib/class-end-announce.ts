@@ -270,7 +270,7 @@ export async function announceClassEnd(
 
 /**
  * 班恢復、延長之後（交易外）的通知（#3469）。家長收過「上到 1/15 為止，之後不再上課」，所以有排回任何一堂就一定發
- * 「繼續上到 2/28」，真的停過課的再加寫恢復了哪幾堂；補建的課家長沒看過，不寫恢復。只延日期看 `notifyParents`。
+ * 「繼續上到 2/28」，真的停過課的再加寫哪天恢復；只有補建的不寫恢復（家長沒看過那些課）。學生本人也發。只延日期看 `notifyParents`。
  * 有補課名單的課另外發給名單上的人（含這次沒勾回來的）；勾到、不在名單上的不會收到那堂。
  */
 export async function announceClassReopen(
@@ -306,9 +306,17 @@ export async function announceClassReopen(
   }
 
   if (sessions.length === 0 && !notifyParents) return;
-  const back = open.filter((s) => !s.unscheduled).map((s) => md(s.date));
-  // 恢復到學期末會有幾十堂，多了只寫從哪天起幾堂
-  const lessons = back.length > 5 ? `${back[0]} 起 ${back.length} 堂` : back.join('、');
+  // 逐日列要列得完整：混了補建的、有沒排回的、或太多堂，就只寫從哪天起，不寫堂數（反方席：會寫少）
+  const days = open.map((s) => s.date).sort();
+  const complete =
+    days.length <= 5 &&
+    open.every((s) => !s.unscheduled) &&
+    preview.sessions.length === sessions.length;
+  const back = open.every((s) => s.unscheduled)
+    ? ''
+    : complete
+      ? `，${days.map(md).join('、')} 恢復上課`
+      : `，${md(days[0]!)} 起恢復上課，哪幾天請看課表`;
   const goesOn = preview.endDate
     ? `${preview.className}繼續上到 ${md(preview.endDate)}`
     : `${preview.className}繼續上課`;
@@ -320,8 +328,8 @@ export async function announceClassReopen(
     title: goesOn,
     ended: {
       studentIds: students.map((s) => s.studentId),
-      named: true,
-      sentence: back.length > 0 ? `${goesOn}，${lessons}恢復上課` : goesOn,
+      reopened: true,
+      sentence: `${goesOn}${back}`,
     },
     cancelledMeals: new Map(),
   })

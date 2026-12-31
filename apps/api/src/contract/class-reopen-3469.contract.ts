@@ -318,6 +318,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
     ctx.campusScope = null;
     // 家長是借 seed 的帳號：每則自己的通知自己清，不影響下一則數幾則
     await q('delete from notifications where org_id = $1', [ctx.orgId]);
+    await q('update students set user_id = null where org_id = $1', [ctx.orgId]);
     await q(
       'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
       [ctx.orgId],
@@ -812,8 +813,7 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       await mustReopen(id, '2026-02-28', [come.id], { sessionIds: back });
       const all = (await notes()).join('\n');
       expect(all).toContain('繼續上到 2/28');
-      expect(all).toContain('2/2 起 8 堂恢復上課');
-      expect(all).toContain('小華');
+      expect(all).toContain('小華 通知恢復繼續上到 2/28，2/2 起恢復上課，哪幾天請看課表');
       expect(all).not.toContain('小美');
     });
 
@@ -827,6 +827,76 @@ run('班結束後恢復、延長（#3469 第 2 張）', () => {
       on('2026-01-20');
       await mustReopen(id, '2026-02-28', [kid.id], { notifyParents });
       expect(await notes()).toHaveLength(count);
+    });
+
+    it.each([
+      ['全部排回、5 堂', 5, '小華 五堂繼續上到 2/28，2/2、2/4、2/9、2/11、2/16 恢復上課'],
+      // 2/2 沒排回：從排回的最早那天寫起，不逐日列
+      ['有一堂沒排回', 4, '小華 四堂繼續上到 2/28，2/4 起恢復上課，哪幾天請看課表'],
+    ])('5 堂以內：%s', async (_, count, body) => {
+      const id = await klass(count === 5 ? '五堂' : '四堂', '2026-06-30');
+      for (const day of FEB.slice(0, 5)) await session(id, day);
+      const kid = await enroll(id, { name: '小華' });
+      await end(id, '2026-01-15', '2026-01-15');
+      await parentOf(kid.student);
+      on('2026-01-20');
+      const back = (await backable(id, '2026-02-28')).map((s) => s.sessionId).slice(-count);
+      await mustReopen(id, '2026-02-28', [kid.id], { sessionIds: back });
+      expect(await notes()).toEqual([`${count === 5 ? '五堂' : '四堂'}繼續上到 2/28 ${body}`]);
+    });
+
+    it('停掉的跟補建的混著排回：從最早那天寫起（含補建的），不寫堂數', async () => {
+      const id = await klass('混著', '2026-06-30');
+      await q(
+        `insert into schedules (class_id, weekday, start_time, end_time, effective_from, effective_to)
+         values ($1, 1, '18:00', '20:00', '2025-09-01', '2026-06-30')`,
+        [id],
+      );
+      const kid = await enroll(id, { name: '小華' });
+      for (const day of ['2026-01-12', '2026-01-19']) await session(id, day);
+      await end(id, '2026-01-15', '2026-01-15');
+      await parentOf(kid.student);
+      on('2026-01-16');
+      const list = await backable(id, '2026-02-02');
+      expect(list.map((s) => [s.date, s.unscheduled])).toEqual([
+        ['2026-01-19', false],
+        ['2026-01-26', true],
+      ]);
+      await mustReopen(id, '2026-02-02', [kid.id], { sessionIds: list.map((s) => s.sessionId) });
+      expect((await notes()).join()).toContain(
+        '小華 混著繼續上到 2/2，1/19 起恢復上課，哪幾天請看課表',
+      );
+    });
+
+    it.each([
+      ['帳號啟用', true, 1],
+      ['帳號停用', false, 0],
+    ])('學生本人（%s）：%s → %i 則，內文不寫名字，通知人數一起算', async (_, active, count) => {
+      const id = await klass(`學生本人 ${count}`, '2026-06-30');
+      await session(id, '2026-02-02');
+      const kid = await enroll(id, { name: '小華' });
+      await end(id, '2026-01-15', '2026-01-15');
+      await q('update students set user_id = $2, account_active = $3 where id = $1', [
+        kid.student,
+        fx.parentUser,
+        active,
+      ]);
+      on('2026-01-20');
+      const back = (await backable(id, '2026-02-28')).map((s) => s.sessionId);
+      await mustReopen(id, '2026-02-28', [kid.id], { sessionIds: back });
+      const got = await q(
+        `select payload->>'body' as body from notifications
+          where org_id = $1 and role = 'student' and dedupe_key like '%reopen%'`,
+        [ctx.orgId],
+      );
+      expect(got).toEqual(count ? [{ body: '學生本人 1繼續上到 2/28，2/2 恢復上課' }] : []);
+      expect(
+        await q(
+          `select x.notified_count as n from schedule_changes x join sessions s on s.id = x.session_id
+            where s.class_id = $1 and x.change_type = 'uncancel'`,
+          [id],
+        ),
+      ).toEqual([{ n: count }]);
     });
 
     it('只排回收班時補建的課：一則「繼續上到」，沒有「恢復上課」', async () => {
