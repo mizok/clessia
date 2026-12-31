@@ -1285,6 +1285,13 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
       new Date(),
     );
 
+    const event = {
+      id: 'event-1',
+      attendance_taken_at: null,
+      event_date: eventDate,
+      start_time: '09:00',
+      sessions: [{ class_id: 'class-1', classes: { name: 'Ｇ', courses: null } }],
+    };
     const supabase = {
       from(table: string) {
         const query: Record<string, unknown> = {
@@ -1308,18 +1315,14 @@ describe('PATCH /api/attendance/batch —— recorded_by_role', () => {
               data:
                 table === 'staff'
                   ? { id: 'staff-1' }
-                  : { attendance_responsible: responsible, attendance_retroactive_days: 0 },
+                  : table === 'events'
+                    ? event
+                    : { attendance_responsible: responsible, attendance_retroactive_days: 0 },
               error: null,
             }),
           single: () =>
             Promise.resolve({
-              data: {
-                id: 'event-1',
-                attendance_taken_at: null,
-                event_date: eventDate,
-                start_time: '09:00',
-                sessions: [{ class_id: 'class-1', classes: { name: 'Ｇ', courses: null } }],
-              },
+              data: event,
               error: null,
             }),
           upsert: (rows: Array<Record<string, unknown>>) => {
