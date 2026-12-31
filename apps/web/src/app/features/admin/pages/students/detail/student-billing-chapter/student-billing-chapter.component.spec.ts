@@ -251,6 +251,24 @@ describe('StudentBillingChapterComponent', () => {
     expect(service.forStudent).toHaveBeenCalledTimes(2);
   });
 
+  it('明細的負數金額也有千分位（#3696）', () => {
+    const item = invoice({}).items[0]!;
+    setup(
+      [
+        invoice({
+          total: 0,
+          items: [
+            { ...item, amount: 3600 },
+            { ...item, id: 'it2', type: 'adjustment', amount: -3600 },
+          ],
+        }),
+      ],
+      0,
+    );
+    const amounts = [...el().querySelectorAll('li .grid .tabular-nums')].map((s) => s.textContent);
+    expect(amounts).toEqual(['3,600', '−3,600']);
+  });
+
   it('溢繳（#3219）：寫「溢繳 300」，待繳不寫成 −300', () => {
     setup([invoice({ status: 'paid', total: 3600, netPaid: 3900 })], 0);
     const text = el().textContent!.replace(/\s+/g, ' ');

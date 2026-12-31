@@ -57,10 +57,7 @@
                 <div class="mt-1 grid grid-cols-[1fr_auto] gap-x-6 text-md text-zinc-700">
                   @for (item of invoice.items; track item.id) {
                     <span>{{ itemLabel(item) }}</span>
-                    <span class="text-right tabular-nums">{{
-                      (item.amount < 0 ? '−' : '') +
-                        (item.amount < 0 ? -item.amount : (item.amount | number))
-                    }}</span>
+                    <span class="text-right tabular-nums">{{ signedAmount(item.amount) }}</span>
                   }
                 </div>
               </div>
