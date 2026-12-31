@@ -148,7 +148,9 @@ describe('ParentFormDialogComponent', () => {
         of({ data: [{ id: 's1', name: '王小明' }] }) as never,
       );
       await typeSearch(fixture, INPUT, '王');
-      expect(document.body.textContent).toContain('這位學生已經在名單上了');
+      expect(document.body.textContent).toContain(
+        '搜到的學生都已經在名單上了。要找別人，請多打幾個字。',
+      );
       expect(document.body.textContent).not.toContain('找不到這位學生');
     });
   });

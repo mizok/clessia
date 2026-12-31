@@ -9,7 +9,8 @@ import { operationErrorMessage } from './api-error.util';
  *
  * **沒搜成不是找不到**（#3725、#3726）：寫成找不到，使用者會再建一位重複的。所以分開寫：
  * 搜成功且 0 筆才是找不到；沒有權限、連不上、伺服器出錯各寫一句，由畫面放在欄位下方。
- * `taken`：已經在名單上、不用再列的人。搜到的都是這種時，也不能說找不到。
+ * `taken`：已經在名單上、不用再列的人。搜到的都是這種時，也不能說找不到；
+ * 一次只抓前幾筆，他要找的可能排在後面，所以請他多打幾個字。
  */
 export function injectPersonSearch<T>(
   who: '家長' | '學生',
@@ -27,7 +28,9 @@ export function injectPersonSearch<T>(
     /** 沒搜成的原因；有值時不要顯示 `emptyText` */
     error: error.asReadonly(),
     emptyText: computed(() =>
-      allTaken() ? `這位${who}已經在名單上了。` : `找不到這位${who}，換個字再找一次。`,
+      allTaken()
+        ? `搜到的${who}都已經在名單上了。要找別人，請多打幾個字。`
+        : `找不到這位${who}，換個字再找一次。`,
     ),
     clearError: () => error.set(null),
     search(query: string): void {
