@@ -105,6 +105,7 @@ function fakeChildDb(pageInvoices: unknown[], allInvoices: unknown[]) {
   return {
     orgPaymentInfo: async () => ({ paymentInfo: null, error: null }),
     withdrawSettling: async () => ({ rows: new Map(), error: null }),
+    paidByItem: async () => ({ rows: new Map(), error: null }),
     // #1314 PP1：本學期查 billing_periods —— 這組測試不看它，回沒有學期
     orgRef: () => ({ select: () => chainable(() => ({ data: [], error: null })) }),
     from: () => ({
@@ -464,7 +465,9 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
       invoices: [],
       ...tables,
     });
-    const childDb = createChildDb(db.client as never, [CHILD_ID], ORG);
+    const childDb = createChildDb(db.client as never, [CHILD_ID], ORG, {
+      query: async () => ({ rows: [] }),
+    } as never);
     const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
     const body = (await res.json()) as { meta: { paymentInfo: unknown; contacts: unknown } };
     return { status: res.status, paymentInfo: body.meta.paymentInfo, contacts: body.meta.contacts };
@@ -622,7 +625,9 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     ...over,
   });
   type Item = Record<string, unknown>;
+  let itemNo = 0;
   const item = (enrollmentId: string | null, amount: number, over: Item = {}): Item => ({
+    id: `item-${itemNo++}`,
     type: 'tuition',
     amount,
     enrollment_id: enrollmentId,
@@ -661,10 +666,40 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
             },
   });
 
+  /** 各項已繳（childDb.paidByItem）讀的帳單：照 fixture 回；SQL 本身由契約守 */
+  const shareRows = (invoices: Record<string, unknown>[], ids: string[]) =>
+    invoices
+      .filter((i) => ids.includes(i['id'] as string) && !i['voided_at'])
+      .map((i) => ({
+        id: i['id'],
+        netPaid: (i['payment_records'] as Array<{ kind: string; amount: number }>).reduce(
+          (n, p) => n + (p.kind === 'refund' ? -p.amount : p.amount),
+          0,
+        ),
+        items: (i['invoice_items'] as Item[]).map((x) => ({
+          id: x['id'],
+          type: x['type'],
+          enrollmentId: x['enrollment_id'],
+          amount: x['amount'],
+          from: null,
+          to: null,
+          waiverRole: x['waiver_role'] ?? null,
+          refundActionId: null,
+          refundedItemId: null,
+        })),
+        waived: [],
+      }));
+
   async function request(
     tables: Record<string, Record<string, unknown>[]>,
-    pool: unknown = fakePool({}, {}),
+    base: { query: (sql: string, params: unknown[]) => Promise<unknown> } | null = fakePool({}, {}),
   ) {
+    const pool = base && {
+      query: async (sql: string, params: unknown[]) =>
+        sql.includes('"netPaid"')
+          ? { rows: shareRows(tables['invoices'] ?? [], params[1] as string[]) }
+          : base.query(sql, params),
+    };
     const db = createMultiOrgDb({
       organizations: [{ id: ORG, payment_info: null }],
       enrollments: [],
@@ -675,7 +710,10 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     const childDb = createChildDb(db.client as never, [CHILD_ID], ORG, pool as never);
     return appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
   }
-  async function lines(tables: Record<string, Record<string, unknown>[]>, pool?: unknown) {
+  async function lines(
+    tables: Record<string, Record<string, unknown>[]>,
+    pool?: Parameters<typeof request>[1],
+  ) {
     const res = await request(tables, pool);
     expect(res.status).toBe(200);
     return ((await res.json()) as { meta: { lines: Array<Record<string, unknown>> } }).meta.lines;
@@ -874,6 +912,17 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       { paid: 4000, refunded: false },
     ],
     ['退的是堂數', [['adjustment', -2250, 'waive']], 6000, 2250, { paid: 3750, refunded: true }],
+    // #3754：先退過教材，再減堂數、那筆錢還沒退（還多繳著）→ 先不寫
+    [
+      '先退過別的、堂數的錢還沒退',
+      [
+        ['misc', 1000],
+        ['adjustment', -2250, 'waive'],
+      ],
+      7000,
+      1000,
+      { paid: 3750, refunded: false },
+    ],
     [
       '退過堂數又撤回，另外退重複繳的',
       [

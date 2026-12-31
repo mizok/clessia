@@ -3,6 +3,8 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { previewClassEnd } from '../lib/class-end';
+import { readInvoiceShareInput } from '../lib/invoice-paid-share';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 import { STUDENT_CAMPUS_SQL } from '../test-utils/student-campus-sql';
@@ -172,6 +174,9 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
   afterAll(async () => {
     if (!ctx.orgId) return;
     for (const sql of [
+      'delete from session_waivers where org_id = $1',
+      'delete from refund_actions where org_id = $1',
+      'delete from schedule_changes where org_id = $1',
       'delete from payment_records where org_id = $1',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
@@ -240,6 +245,196 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
     ]);
     expect(result.error).toBeNull();
     expect(result.rows.size).toBe(0);
+  });
+
+  describe('各項已繳：家長頁與提早結束班級的預覽同一份算法（#3754）', () => {
+    /** 這個月起 n 個月後的 1 號 */
+    const monthStart = (n: number) => {
+      const now = new Date(Date.now() + 8 * 3600_000);
+      return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + n, 1))
+        .toISOString()
+        .slice(0, 10);
+    };
+    const nextDay = (d: string, n: number) =>
+      new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
+    const THIS = monthStart(0);
+    const NEXT = monthStart(1);
+    let klass = '';
+    let kid = '';
+    let enrollment = '';
+    let invoice = '';
+    const ids: string[] = [];
+
+    /** 同一張：這班兩個月學費各 3,000、教材 1,000，繳 7,000 */
+    beforeEach(async () => {
+      const course = await one(
+        'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4)',
+        [ctx.orgId, fx.campus, `同一張 ${crypto.randomUUID()}`, fx.subject],
+      );
+      klass = await one(
+        "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '兩個月的班')",
+        [ctx.orgId, fx.campus, course],
+      );
+      kid = await one("insert into students (org_id, name, grade) values ($1, '孩子三', 'J2')", [
+        ctx.orgId,
+      ]);
+      ctx.ended = kid;
+      enrollment = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', $4)`,
+        [ctx.orgId, klass, kid, monthStart(-1)],
+      );
+      invoice = await one(
+        'insert into invoices (org_id, campus_id, student_id) values ($1, $2, $3)',
+        [ctx.orgId, fx.campus, kid],
+      );
+      ids.length = 0;
+      for (const [type, amount, month] of [
+        ['tuition', 3000, THIS],
+        ['tuition', 3000, NEXT],
+        ['misc', 1000, null],
+      ] as const) {
+        ids.push(
+          await one(
+            'insert into invoice_items (invoice_id, enrollment_id, type, amount, period_month) values ($1, $2, $3, $4, $5)',
+            [invoice, enrollment, type, amount, month],
+          ),
+        );
+      }
+      await pay('payment', 7000);
+    });
+    const pay = (kind: string, amount: number) =>
+      q(
+        `insert into payment_records (org_id, invoice_id, kind, amount, method) values ($1, $2, $3, $4, 'cash')`,
+        [ctx.orgId, invoice, kind, amount],
+      );
+    const action = (reason: string, itemId: string | null) =>
+      one(
+        `insert into refund_actions (org_id, invoice_id, enrollment_id, reason, amount, invoice_item_id)
+         values ($1, $2, $3, $4, 0, $5)`,
+        [ctx.orgId, invoice, enrollment, reason, itemId],
+      );
+    const minus = (amount: number, role: string | null, actionId: string) =>
+      one(
+        `insert into invoice_items (invoice_id, enrollment_id, type, amount, waiver_role, refund_action_id)
+         values ($1, $2, 'adjustment', $3, $4, $5)`,
+        [invoice, enrollment, -amount, role, actionId],
+      );
+    /** 少收這個月的一堂；那堂後來調到下個月 */
+    const waiveMoved = async (amount: number) => {
+      const session = await one(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned')`,
+        [ctx.orgId, klass, nextDay(NEXT, 4)],
+      );
+      await q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+         values ($1, $2, 'reschedule', 'single', $3)`,
+        [ctx.orgId, session, nextDay(THIS, 4)],
+      );
+      const act = await action('sessions', null);
+      const line = await minus(amount, 'waive', act);
+      await q(
+        `insert into session_waivers (org_id, enrollment_id, session_id, source, amount, invoice_id, adjustment_item_id, refund_action_id)
+         values ($1, $2, $3, 'refund', $4, $5, $6, $7)`,
+        [ctx.orgId, enrollment, session, amount, invoice, line, act],
+      );
+    };
+    const parentPaid = async () => {
+      const res = await app.request(`/api/me/billing?childId=${kid}`, {}, env);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { meta: { lines: Array<{ paid: number }> } };
+      return body.meta.lines.map((l) => l.paid);
+    };
+    /** 這個月 1 號就結束：這個月與下個月都算「結束日之後」 */
+    const previewPaid = async () => {
+      const p = await previewClassEnd(pool!, {
+        orgId: ctx.orgId,
+        classId: klass,
+        endDate: THIS,
+        today: THIS,
+        now: '00:00:00',
+        deactivate: false,
+      });
+      if (typeof p === 'string') throw new Error(p);
+      return p.paidAfter.map((x) => x.paid);
+    };
+
+    it('教材退過、這個月一堂少收 750（那堂調到下個月）：這個月 2,250、下個月 3,000，兩邊一樣', async () => {
+      await minus(1000, null, await action('item', ids[2]!));
+      await waiveMoved(750);
+      const [thisMonth] = await parentPaid();
+      const preview = await previewPaid();
+      expect(thisMonth).toBe(2250);
+      expect(preview).toEqual([2250, 3000]);
+      expect(thisMonth).toBe(preview[0]);
+      // 錢退給家長之後還是一樣
+      await pay('refund', 1750);
+      expect([await parentPaid(), await previewPaid()]).toEqual([[2250], [2250, 3000]]);
+    });
+
+    it('先少收又加回來、又重複繳：兩邊都是該繳的 3,000', async () => {
+      const act = await action('class_end_settle', null);
+      await minus(750, 'waive', act);
+      await minus(-750, 'recharge', act);
+      expect([await parentPaid(), await previewPaid()]).toEqual([[3000], [3000, 3000]]);
+      await pay('payment', 7000);
+      expect([await parentPaid(), await previewPaid()]).toEqual([[3000], [3000, 3000]]);
+    });
+
+    it('退過 1,000 又撤回、錢已經給了：當成只繳 6,000，照比例', async () => {
+      await pay('refund', 1000);
+      expect([await parentPaid(), await previewPaid()]).toEqual([[2571], [2571, 2571]]);
+    });
+
+    it('整張少收到 0 元：家長頁寫 0，預覽照開、不列', async () => {
+      await minus(6000, 'waive', await action('class_end_settle', null));
+      await minus(1000, null, await action('item', ids[2]!));
+      expect([await parentPaid(), await previewPaid()]).toEqual([[0], []]);
+    });
+
+    it('別人的孩子讀不到：不在範圍的回錯，拿自己的孩子配別人的帳單拿不到', async () => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const childDb = createChildDb(supabase as never, [ctx.child], ctx.orgId, pg() as never);
+      const outside = await childDb.paidByItem(kid, [invoice]);
+      expect(String(outside.error)).toContain('範圍');
+      expect(outside.rows.size).toBe(0);
+      expect(await childDb.paidByItem(ctx.child, [invoice])).toEqual({
+        rows: new Map(),
+        error: null,
+      });
+      // 同一張，範圍內的家長拿得到（上面的空不是因為查不到）
+      const own = createChildDb(supabase as never, [kid], ctx.orgId, pg() as never);
+      expect((await own.paidByItem(kid, [invoice])).rows.get(ids[0]!)).toBe(3000);
+    });
+
+    it('別的機構、作廢的帳單不回', async () => {
+      const read = (orgId: string) =>
+        readInvoiceShareInput(pool!, { orgId, invoiceIds: [invoice] });
+      expect(await read(crypto.randomUUID())).toEqual([]);
+      expect(await read(ctx.orgId)).toHaveLength(1);
+      // 有收款的不能作廢，作廢後收款也不能刪：先拿掉
+      await q('delete from payment_records where invoice_id = $1', [invoice]);
+      await q("update invoices set voided_at = now(), void_reason = '開錯了' where id = $1", [
+        invoice,
+      ]);
+      expect(await read(ctx.orgId)).toEqual([]);
+      // 作廢的帳單刪不掉（觸發器擋），共用的收尾會卡住：這張自己收
+      const db = await pool!.connect();
+      try {
+        await db.query('BEGIN');
+        await db.query('SET LOCAL session_replication_role = replica');
+        await db.query('delete from invoice_items where invoice_id = $1', [invoice]);
+        await db.query('delete from invoices where id = $1', [invoice]);
+        await db.query('COMMIT');
+      } finally {
+        await db.query('ROLLBACK').catch(() => undefined);
+        db.release();
+      }
+    });
   });
 
   describe('班結束後的剩堂（#3404）', () => {
