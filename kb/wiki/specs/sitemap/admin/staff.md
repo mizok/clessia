@@ -26,7 +26,7 @@ updated: 2026-12-31
 **外框**見 [[specs/sitemap/_shared/shell-layout]]。
 
 > ✅ **已修（#1059，2026-10-03）**：原本這條路由沒有 `permission`，任何 admin 都進得來（`manage_staff` 只是表單裡可以勾的東西）。
-> 使用者裁決改成進頁門檻；API 讀取：沒有 `manage_staff` 的管理員只拿得到老師的姓名、狀態、分校、科目（點名與課表篩選要用，#3705）。
+> 使用者裁決改成進頁門檻；API 讀取：沒有 `manage_staff` 的管理員只拿得到老師的姓名、狀態、分校、科目（點名與課表篩選要用，#3705，見 [[specs/admin/system/staff]]）。
 
 ## 畫面區塊
 
