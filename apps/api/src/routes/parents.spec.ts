@@ -2015,3 +2015,128 @@ describe('POST /batch-check —— 沒有同名家長也要做電話／Email 反
     expect(body.warnings).toEqual([]);
   });
 });
+
+describe('PUT /api/parents/:id —— 改帳號的 Email／電話（#3705）', () => {
+  const PARENT = '44444444-4444-4444-8444-444444444444';
+
+  interface Fx {
+    readonly userId?: string | null;
+    readonly roles?: Array<{ role: string; permissions?: string[] }>;
+    readonly rolesError?: boolean;
+    readonly accountError?: boolean;
+    readonly account?: { email: string | null; phone: string | null };
+  }
+
+  function fakeSupabase(fx: Fx, writes: string[]) {
+    const from = (table: string) => {
+      const builder: Record<string, unknown> = {};
+      const chain = () => builder as never;
+      Object.assign(builder, {
+        select: () => chain(),
+        eq: () => chain(),
+        in: () => chain(),
+        order: () => chain(),
+        range: () => chain(),
+        update: () => (writes.push(`update ${table}`), chain()),
+        insert: () => (writes.push(`insert ${table}`), chain()),
+        delete: () => (writes.push(`delete ${table}`), chain()),
+        single: () =>
+          Promise.resolve({
+            data: {
+              id: PARENT,
+              user_id: fx.userId === undefined ? 'target' : fx.userId,
+              name: '林媽媽',
+              status: 'active',
+            },
+            error: null,
+          }),
+        maybeSingle: () =>
+          Promise.resolve(
+            table === 'ba_user'
+              ? fx.accountError
+                ? { data: null, error: { message: 'boom' } }
+                : { data: fx.account ?? { email: 'old@example.com', phone: '0911' }, error: null }
+              : { data: null, error: null },
+          ),
+        then: (resolve: (v: unknown) => unknown) =>
+          resolve(
+            table === 'user_roles'
+              ? fx.rolesError
+                ? { data: null, error: { message: 'boom' } }
+                : { data: fx.roles ?? [{ role: 'parent', permissions: [] }], error: null }
+              : { data: [], error: null },
+          ),
+      });
+      return builder;
+    };
+    return { from };
+  }
+
+  async function put(fx: Fx, permissions: string[], body: unknown) {
+    const writes: string[] = [];
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', fakeSupabase(fx, writes));
+      set('orgId', 'org-1');
+      set('userId', 'caller');
+      set('roles', ['admin']);
+      set('permissions', permissions);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', parentsRoute as unknown as Hono);
+    const res = await app.request(
+      `/${PARENT}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+        headers: { 'content-type': 'application/json' },
+      },
+      { PLACEHOLDER_EMAIL_DOMAIN: 'placeholder.invalid', WEB_URL: 'http://localhost:4200' },
+    );
+    const json = (await res.json().catch(() => ({}))) as { code?: string };
+    return { status: res.status, code: json.code, writes };
+  }
+
+  it.each([
+    ['讀角色', { rolesError: true }],
+    ['讀帳號', { accountError: true }],
+  ] as const)('%s失敗 → 500，什麼都沒寫', async (_label, fx) => {
+    const r = await put(fx, ['*'], { email: 'new@example.com' });
+    expect(r.status).toBe(500);
+    expect(r.writes).toEqual([]);
+  });
+
+  it('家長兼老師：只有 manage_students 改他的 Email → 403 FORBIDDEN，什麼都沒寫', async () => {
+    const roles = [{ role: 'parent' }, { role: 'teacher' }];
+    const r = await put({ roles }, ['manage_students'], { email: 'new@example.com' });
+    expect(r).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    expect(r.writes).toEqual([]);
+  });
+
+  it('家長兼管理員、權限比呼叫者多：改 Email → 403 EXCEEDS_OWN', async () => {
+    const roles = [{ role: 'parent' }, { role: 'admin', permissions: ['manage_finance'] }];
+    const r = await put({ roles }, ['manage_students', 'manage_roles'], {
+      email: 'new@example.com',
+    });
+    expect(r).toMatchObject({ status: 403, code: 'EXCEEDS_OWN' });
+    expect(r.writes).toEqual([]);
+  });
+
+  it('家長兼擁有者：只改電話 → 403 OWNER_SELF_ONLY；原樣送回不擋', async () => {
+    const roles = [{ role: 'parent' }, { role: 'admin', permissions: ['*'] }];
+    const changed = await put({ roles }, ['*'], { phone: '0922' });
+    expect(changed).toMatchObject({ status: 403, code: 'OWNER_SELF_ONLY' });
+    expect(changed.writes).toEqual([]);
+
+    const same = await put({ roles }, ['*'], { email: 'old@example.com', phone: '0911' });
+    expect(same.status).not.toBe(403);
+  });
+
+  it('還沒有帳號的家長（user_id 是 null）：只有 manage_students 改 Email 不擋', async () => {
+    const r = await put({ userId: null }, ['manage_students'], { email: 'new@example.com' });
+    expect(r.status).not.toBe(403);
+    expect(r.status).not.toBe(500);
+  });
+});

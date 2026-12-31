@@ -459,7 +459,8 @@ function mount(
 
 mount('/api/me', meRoute, ME_ROLES);
 mount('/api/courses', coursesRoute, ADMIN_ONLY, { write: 'manage_courses' });
-mount('/api/campuses', campusesRoute, ADMIN_ONLY);
+// 分校與教室的新增、改、停用、刪（#3705）；收款帳戶在路由內另外要 manage_finance
+mount('/api/campuses', campusesRoute, ADMIN_ONLY, { write: 'manage_org_settings' });
 mount('/api/schools', schoolsRoute, ADMIN_ONLY, { write: 'manage_courses' });
 // 只擋寫、不擋讀是刻意的（#1059）：人員管理「頁」要 manage_staff（前端 permissionGuard），
 // 但排課指派、代課、人員挑選器都要讀人員清單。改成 { all } 之前先把挑選器換成精簡端點。

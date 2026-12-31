@@ -1834,7 +1834,7 @@ describe('B3 —— 報名的計費 API', () => {
           neq: () => query,
           not: () => query,
           limit: () => query,
-          // PATCH /:id/status 與 PATCH /:id 走 update（#846）
+          // PATCH /:id 走 update（#846）
           update: (payload: Record<string, unknown>) => {
             updatedPayloads.push({ table, payload });
             return query;
@@ -2426,7 +2426,6 @@ describe('B3 —— 報名的計費 API', () => {
       });
     });
 
-    // 退班走的是 PATCH /:id/status（不是 DELETE —— 那支是真刪，且有出勤守衛）
     /**
      * **批次記一筆，不是每個學生一筆。**
      * 一次匯入 40 人記 40 筆會把 audit_logs 洗成一面牆，而追問的形狀是
@@ -2449,21 +2448,6 @@ describe('B3 —— 報名的計費 API', () => {
       expect(row).toBeDefined();
       expect(String(row?.['resource_name'])).toContain('批次報名');
       expect(JSON.stringify(row?.['details'])).toContain('student_ids');
-    });
-
-    it('在籍狀態變更：details 記得下 from 與 to', async () => {
-      const { app, auditRows } = createApp();
-
-      await app.request(`/api/enrollments/${CLASS_ID}/status`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status: 'void', notes: '報錯班' }),
-      });
-      await flush();
-
-      const row = auditRows.find((r) => r['action'] === 'update');
-      expect(row).toBeDefined();
-      expect(JSON.stringify(row?.['details'])).toContain('status');
     });
   });
 });

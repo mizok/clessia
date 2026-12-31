@@ -673,8 +673,6 @@ run('退班當天（#3277）', () => {
       return [inv['status'], inv['items'][0].enrollmentStatus];
     };
 
-    const manual = await send(`/api/enrollments/${id}/status`, 'PATCH', { status: 'active' });
-    expect(manual.status).toBe(400);
     expect(await itemStatus()).toEqual(['unpaid', 'pending_payment']);
 
     const paid = await send(`/api/invoices/${invoice}/payments`, 'POST', {
