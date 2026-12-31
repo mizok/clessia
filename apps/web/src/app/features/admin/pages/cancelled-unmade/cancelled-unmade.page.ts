@@ -128,7 +128,7 @@ export class CancelledUnmadePage {
       ).values(),
     ];
     return names.length
-      ? `${names.join('、')}這 ${names.length} 位，要請有財務管理權限的人看。`
+      ? `${names.join('、')}這${names.length > 1 ? ` ${names.length} ` : ''}位，要請有財務管理權限的人看。`
       : null;
   });
   protected readonly allPicked = computed(

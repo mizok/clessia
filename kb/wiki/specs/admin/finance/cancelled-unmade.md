@@ -30,7 +30,7 @@ tags: [specs, admin, finance, attendance]
 權限由 API 把關（`apps/api/src/routes/cancelled-unmade.ts`），畫面只是不顯示按了也沒用的按鈕。
 
 開帳時沒收、之後另外補收過的（#3723），API 在那一列給 `maybePaid`；補收的日期、金額、說明只在財務那段（`money[].recharges`）。
-補收開在他看不到的分校時，`otherCampus` 給那間的名字，畫面不放連結。課程管理只看得到「○○○這 1 位，要請有財務管理權限的人看。」
+補收開在他看不到的分校時，`otherCampus` 給那間的名字，畫面不放連結。課程管理只看得到「○○○這位，要請有財務管理權限的人看。」
 
 ## 列哪些人
 

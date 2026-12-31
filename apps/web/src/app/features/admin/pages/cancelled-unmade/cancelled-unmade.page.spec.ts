@@ -957,8 +957,17 @@ describe('CancelledUnmadePage（#3472）', () => {
       t.click(t.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
       t.click(t.button('處理勾選的'));
       expect([...t.el.querySelectorAll('[data-testid="ask-finance"]')].map(text)).toEqual([
-        `${maybe}這 1 位，要請有財務管理權限的人看。`,
+        `${maybe}這位，要請有財務管理權限的人看。`,
       ]);
+    });
+
+    it('沒有財務權限、不只一位：合成一行、寫幾位', () => {
+      const two = setup(false, [{ data: list().data.map((r) => ({ ...r, maybePaid: true })) }]);
+      two.click(two.q('[data-testid="unmade-list"] li:nth-child(1) input[type="checkbox"]'));
+      two.click(two.button('處理勾選的'));
+      expect(text(two.q('[data-testid="ask-finance"]'))).toBe(
+        `${maybe}、${normal}這 2 位，要請有財務管理權限的人看。`,
+      );
     });
   });
 });
