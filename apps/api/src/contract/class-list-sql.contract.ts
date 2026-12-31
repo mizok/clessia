@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadClassListViaSql, type ClassListParams } from '../lib/class-list-sql';
 import classesRoute from '../routes/classes';
+import { BORROW_SEED_ADMIN, SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * **`GET /api/classes` 的列表 SQL 與原本的 PostgREST 查詢對真 DB 逐欄相同**（#1595 P2，計畫席 12-18）。
@@ -97,11 +98,8 @@ run('GET /api/classes 列表：SQL 與原本的 PostgREST 查詢對真 DB 逐欄
 
   beforeAll(async () => {
     supabase = createClient(URL!, KEY!);
-    // 班最多的 org（seed 的展示機構）；別支契約的暫存機構沒有班或很少
-    const [top] = await q<{ org_id: string }>(
-      'select org_id from classes group by org_id order by count(*) desc, org_id limit 1',
-    );
-    orgId = top!.org_id;
+    // 固定用 seed 機構：挑「班最多的」會挑到別支契約正在加班的暫存機構，前後兩次數出來不一樣（#3708）
+    orgId = SEED_ORG_ID;
     campuses = (
       await q<{ id: string }>('select id from campuses where org_id = $1 order by id', [orgId])
     ).map((r) => r.id);
@@ -133,7 +131,7 @@ run('GET /api/classes 列表：SQL 與原本的 PostgREST 查詢對真 DB 逐欄
     // Q7／Q10：org B 再放三個 created_at 錯開的班。班名帶 org B 的 id：(course_id, name) 唯一，
     // 兩席同時跑共用 DB 不會撞
     const [editor] = await q<{ id: string; name: string }>(
-      "select id, name from ba_user where coalesce(name, '') <> '' order by id limit 1",
+      `select id, name from ba_user where id in (${BORROW_SEED_ADMIN})`,
     );
     editorName = editor!.name;
     tag = `#1595 Q7 ${otherOrg.slice(0, 8)}`;
