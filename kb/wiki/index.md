@@ -214,6 +214,7 @@
 - [[specs/sitemap/_shared/student-form-dialog]] — StudentFormDialogComponent 的 UI 地圖：新增與編輯共用一支，而三個開啟點傳的 data 不同、欄位也不同。
 - [[specs/sitemap/_shared/subject-manager]] — SubjectManagerComponent 的 UI 地圖：科目清單、行內改名、被引用時刪不掉。同一支元件在設定頁是內嵌區塊、在兩支表單裡是對話框。
 - [[specs/sitemap/admin/attendance]] — /admin/attendance 沒有畫面 —— 它是轉址到 /admin/sessions；那支接不到的同名元件已於 #698 刪除。
+- [[specs/sitemap/admin/cancelled-unmade]] — /admin/cancelled-unmade 的 UI 地圖：要決定的停課清單、選處理方式、退錢、不退四步，與改選、名單、批次填金額三種對話框。
 - [[specs/sitemap/admin/changes]] — /admin/changes 的實際 UI 地圖：調課／代課／停課的唯讀紀錄表，三個篩選器、零寫入動作。
 - [[specs/sitemap/admin/contact-book]] — /admin/contact-book 的實際 UI 地圖：缺漏名單、三個篩選、聯絡簿列表與編輯對話框；預設區間下整頁是空的。
 - [[specs/sitemap/admin/courses]] — /admin/courses 的實際 UI 地圖：課程分組清單、分校頁籤、每個課程與班級各自的動作與五支對話框。
