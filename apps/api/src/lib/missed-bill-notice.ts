@@ -1,0 +1,147 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+import { missedSessions, type MissedSession } from './cancelled-unmade';
+import type { Queryable } from './identity-sql';
+import { adminsForCampuses, notify } from './notify';
+
+/**
+ * 班停過又恢復，帳單少算了課（#3697）：通知帳單那間分校有 `manage_finance` 的管理員，錢由他決定要不要補收。
+ * 兩種不重疊——帳單在停著的時候開的，恢復當下發一次；恢復後才開的（按堂），課排回來才發。
+ *
+ * 先在寫入的那個交易裡查（`findMissedBills`，排回了就查不到），寫入成功後才發（`noticeMissedBills`）。
+ */
+export interface MissedBill {
+  readonly campusId: string;
+  readonly classId: string;
+  readonly className: string;
+  readonly periodKey: string;
+  readonly periodLabel: string;
+  /** 沒算到的那幾堂原本的日期 */
+  readonly dates: readonly string[];
+  readonly names: readonly string[];
+  readonly invoiceIds: readonly string[];
+  readonly classEndedOn: string;
+}
+
+/** 一班一期一筆（帳單在不同分校的分開） */
+export async function findMissedBills(
+  db: Queryable,
+  input: {
+    readonly orgId: string;
+    readonly classIds?: readonly string[];
+    readonly sessionIds?: readonly string[];
+    /** 只看這幾筆報名；沒給＝全部 */
+    readonly enrollmentIds?: readonly string[];
+    /** 只看這次恢復的收班：上次恢復時通知過的不再發 */
+    readonly reopenedAt?: Date;
+  },
+  kind: 'reopened' | 'back',
+): Promise<MissedBill[]> {
+  const only = input.enrollmentIds && new Set(input.enrollmentIds);
+  const missed = (await missedSessions(db, input, kind)).filter(
+    (m) =>
+      (!only || only.has(m.enrollmentId)) &&
+      (!input.reopenedAt || m.reopenedMs === input.reopenedAt.getTime()),
+  );
+  if (missed.length === 0) return [];
+  const { rows } = await db.query(
+    `select i.id, i.campus_id, s.name as student, c.id as class_id, c.name as class_name
+       from public.invoices i
+       join public.students s on s.id = i.student_id
+       join public.classes c on c.org_id = i.org_id and c.id = any($3::uuid[])
+      where i.org_id = $1::uuid and i.id = any($2::uuid[])`,
+    [input.orgId, [...new Set(missed.map((m) => m.invoiceId))], missed.map((m) => m.classId)],
+  );
+  const info = new Map(
+    (
+      rows as Array<{
+        id: string;
+        campus_id: string;
+        student: string;
+        class_id: string;
+        class_name: string;
+      }>
+    ).map((r) => [`${r.id}|${r.class_id}`, r]),
+  );
+  const groups = new Map<string, MissedSession[]>();
+  for (const m of missed) {
+    const key = `${m.classId}|${m.periodKey}|${info.get(`${m.invoiceId}|${m.classId}`)!.campus_id}`;
+    groups.set(key, [...(groups.get(key) ?? []), m]);
+  }
+  return [...groups.values()].map((group) => {
+    const first = group[0]!;
+    const { campus_id, class_name } = info.get(`${first.invoiceId}|${first.classId}`)!;
+    // 一位一個名字：同名的也要各算一位
+    const people = new Map(
+      group.map((m) => [m.enrollmentId, info.get(`${m.invoiceId}|${m.classId}`)!.student]),
+    );
+    return {
+      campusId: campus_id,
+      classId: first.classId,
+      className: class_name,
+      periodKey: first.periodKey,
+      periodLabel: first.periodLabel,
+      dates: [...new Set(group.map((m) => m.date))].sort(),
+      names: [...people.values()].sort((a, b) => a.localeCompare(b, 'zh-Hant')),
+      invoiceIds: [...new Set(group.map((m) => m.invoiceId))],
+      classEndedOn: first.classEndedOn,
+    };
+  });
+}
+
+const monthDay = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+const people = (names: readonly string[]) =>
+  names.length <= 2 ? names.join('、') : `${names.slice(0, 2).join('、')}等 ${names.length} 位`;
+
+/** 恢復當下：帳單在停著的時候開的 */
+export const reopenedText =
+  (reopenedOn: string) =>
+  (b: MissedBill): { title: string; body: string } => ({
+    title: `${b.className}恢復上課：${b.periodLabel}學費只算到 ${monthDay(b.classEndedOn)}`,
+    body: `${b.periodLabel}帳單是停課期間開的，${monthDay(reopenedOn)} 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：${people(b.names)}`,
+  });
+
+/** 課排回來：帳單在恢復後才開的。補課寫「排了補課」 */
+export const backText =
+  (how: '排回來了' | '排了補課') =>
+  (b: MissedBill): { title: string; body: string } => ({
+    title: `${b.className}${how === '排回來了' ? '排回來的課' : '的補課'}，${b.periodLabel}學費沒算到`,
+    body: `${b.className} ${b.dates.map(monthDay).join('、')} 的課${how}。${people(b.names)}的 ${b.periodLabel}學費開帳時沒算到這 ${b.dates.length} 堂，系統不會加錢。要不要補收，請到帳單看。`,
+  });
+
+/** 寫入成功之後呼叫。**不丟例外**：課與班已經存好，通知失敗只記 log。`operation`＝這次操作，同一次不重發 */
+export async function noticeMissedBills(
+  supabase: SupabaseClient,
+  orgId: string,
+  bills: readonly MissedBill[],
+  operation: string,
+  text: (bill: MissedBill) => { title: string; body: string },
+): Promise<void> {
+  try {
+    for (const b of bills) {
+      const admins = await adminsForCampuses(supabase, orgId, [b.campusId], {
+        permission: 'manage_finance',
+      });
+      await notify(
+        supabase,
+        admins.map((userId) => ({
+          orgId,
+          userId,
+          role: 'admin' as const,
+          kind: 'waived_session_attended' as const,
+          dedupeKey: `missed_bill:${operation}:${b.classId}:${b.periodKey}:${b.campusId}`,
+          ...text(b),
+          url:
+            b.invoiceIds.length === 1
+              ? `/admin/payments?invoice=${b.invoiceIds[0]}`
+              : '/admin/payments',
+        })),
+      );
+    }
+  } catch (err) {
+    console.error(
+      '[missed-bill] 通知失敗（課已經存好）:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}

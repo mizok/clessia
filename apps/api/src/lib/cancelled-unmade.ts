@@ -17,7 +17,7 @@ import {
   type PeriodSession,
 } from './period-sessions';
 import { classDays } from './class-days';
-import { monthRange, notOpenYet, type DateRange } from './proration';
+import { billedFrom, monthRange, notOpenYet, type DateRange } from './proration';
 import {
   activatePendingOnInvoice,
   completeRequestsOnInvoice,
@@ -72,7 +72,19 @@ interface Candidate {
   start_time: string;
   run_id: string | null;
   reopened: boolean;
-  run_at: string | null;
+}
+
+/** 一次收班。時間都是資料庫的字串，跟帳單的 `invoice_at` 同一種寫法，直接比大小 */
+interface RunRow {
+  id: string;
+  class_id: string;
+  end_date: string;
+  run_at: string;
+  reopened_at: string | null;
+  /** 恢復那天（台北） */
+  reopened_on: string | null;
+  /** 恢復的時間（毫秒） */
+  reopened_ms: number | null;
 }
 
 interface EnrollmentRow extends ClassEndRow {
@@ -81,7 +93,10 @@ interface EnrollmentRow extends ClassEndRow {
   class_id: string;
   student_id: string;
   status: string;
-  billing_mode: 'monthly' | 'period';
+  billing_mode: 'monthly' | 'period' | 'session_pack';
+  free: boolean;
+  by_days: boolean;
+  billable_from: string;
   effective_from: string;
   effective_to: string | null;
   last_day_until: string | null;
@@ -117,6 +132,16 @@ interface Scanned extends Undecided {
     keptAt: Date | null;
   } | null;
   readonly invoiceIssuedBeforeClassEnd: boolean;
+  /** 收班取消的這堂，開帳時有沒有算在內；一般停課不看＝true */
+  readonly billed: boolean;
+  /**
+   * 這堂沒算進學費、之後要不要補收（#3697）。`reopened`＝帳單在停著的時候開、恢復日以後的課；
+   * `back`＝帳單在恢復後才開、按堂算，排回來才少收。別的＝null
+   */
+  readonly missed: 'reopened' | 'back' | null;
+  /** 取消這堂的那次收班收到哪天、什麼時候恢復（毫秒）；一般停課＝null */
+  readonly classEndedOn: string | null;
+  readonly reopenedMs: number | null;
 }
 
 interface ScanInput {
@@ -137,8 +162,7 @@ export const OPEN_CLASS_END_ROW = `w.source = 'class_end' and w.amount = 0 and w
  * 還沒決定的（一堂一人一列，照停掉那堂的日期由舊到新；同一天照班名由呼叫端排，5.9）。
  * `sessionIds` 給了就只看那幾堂；`campusIds` 是分校範圍（null＝全部）。
  * 停課的：這堂這人沒有任何不收列，或只剩收班留下、復課時清掉決定的那列（`OPEN_CLASS_END_ROW`，#3469）。
- * 收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，
- * 而且帳單在收班以前就開好（收班後才開的帳本來就沒收這堂）。
+ * 收班取消、那次已重開的（5.13）：沒有列或是 `OPEN_CLASS_END_ROW`，而且開帳時真的收了這堂（`billed`，#3697）。
  */
 export async function undecidedSessions(db: Queryable, input: ScanInput): Promise<Undecided[]> {
   const rows = await scanSessions(db, input, 'all');
@@ -146,9 +170,53 @@ export async function undecidedSessions(db: Queryable, input: ScanInput): Promis
     .filter((r) =>
       r.source === 'cancel'
         ? !r.waiver || r.waiver.open || leftAfterKeep(r)
-        : (!r.waiver || r.waiver.open) && r.invoiceIssuedBeforeClassEnd,
+        : (!r.waiver || r.waiver.open) && r.billed,
     )
-    .map(({ waiver: _w, invoiceIssuedBeforeClassEnd: _i, ...r }) => r);
+    .map(
+      ({
+        waiver: _w,
+        invoiceIssuedBeforeClassEnd: _i,
+        billed: _b,
+        missed: _m,
+        classEndedOn: _c,
+        reopenedMs: _r,
+        ...r
+      }) => r,
+    );
+}
+
+/** 沒算進學費的一堂（一堂一人一列） */
+export interface MissedSession {
+  readonly enrollmentId: string;
+  readonly studentId: string;
+  readonly invoiceId: string;
+  readonly classId: string;
+  readonly date: string;
+  readonly periodKey: string;
+  readonly periodLabel: string;
+  readonly classEndedOn: string;
+  readonly reopenedMs: number;
+}
+
+/** 收班取消、開帳時沒算進去的（#3697）。要在排回以前查：排回了就不在停課裡。已經不收的（金額大於 0）不算 */
+export async function missedSessions(
+  db: Queryable,
+  input: ScanInput,
+  kind: 'reopened' | 'back',
+): Promise<MissedSession[]> {
+  return (await scanSessions(db, input, 'class_end'))
+    .filter((r) => r.missed === kind && !(r.waiver && r.waiver.amount > 0))
+    .map((r) => ({
+      enrollmentId: r.enrollmentId,
+      studentId: r.studentId,
+      invoiceId: r.invoiceId!,
+      classId: r.classId,
+      date: r.date,
+      periodKey: r.periodKey,
+      periodLabel: r.periodLabel,
+      classEndedOn: r.classEndedOn!,
+      reopenedMs: r.reopenedMs!,
+    }));
 }
 
 /** 決定「不退」之後才對補課請假的，要再問一次（#3471）；退過錢的不問 */
@@ -174,6 +242,20 @@ export async function reopenedClassEndSessions(
   }));
 }
 
+const monthLabel = (date: string) => `${Number(date.slice(5, 7))} 月`;
+
+/** 這筆學費是哪個月或哪一期的；手動開、沒寫是哪一期＝null */
+const itemRange = (t: {
+  period_month: string | null;
+  period_start: string | null;
+  period_end: string | null;
+}): DateRange | null =>
+  t.period_month
+    ? monthRange(t.period_month)
+    : t.period_start && t.period_end
+      ? { start: t.period_start, end: t.period_end }
+      : null;
+
 async function scanSessions(
   db: Queryable,
   input: ScanInput,
@@ -187,7 +269,7 @@ async function scanSessions(
                        where sc.session_id = s.id and sc.change_type = 'reschedule'
                          and sc.original_session_date is not null
                        order by sc.created_at, sc.id limit 1), s.session_date::text) as original,
-            r.id as run_id, r.reopened_at is not null as reopened, r.created_at::text as run_at
+            r.id as run_id, r.reopened_at is not null as reopened
        from public.sessions s
        join public.classes c on c.id = s.class_id and c.org_id = s.org_id
        left join public.class_end_runs r on r.id = (${CLASS_END_RUN_ID_SQL})
@@ -212,19 +294,29 @@ async function scanSessions(
   if (sessions.length === 0) return [];
   const classIds = [...new Set(sessions.map((s) => s.class_id))];
 
+  const { rows: ended } = await db.query(
+    `select id, class_id, end_date::text as end_date, created_at::text as run_at,
+            reopened_at::text as reopened_at,
+            (reopened_at at time zone 'Asia/Taipei')::date::text as reopened_on,
+            (extract(epoch from reopened_at) * 1000)::float8 as reopened_ms
+       from public.class_end_runs where org_id = $1::uuid and class_id = any($2::uuid[])`,
+    [orgId, classIds],
+  );
+  const runs = ended as RunRow[];
+
   const { rows: ens } = await db.query(
     `select e.id, e.class_id, e.student_id, e.status::text as status, e.billing_mode::text as billing_mode,
+            e.agreed_amount is not distinct from 0 as free, e.billable_from::text as billable_from,
+            o.proration_basis = 'days' as by_days,
             e.effective_from::text as effective_from, e.effective_to::text as effective_to,
             to_char(e.last_day_until, 'HH24:MI') as last_day_until, e.created_at::text as created_at,
             c.end_date::text as class_end, ft.calendar_id, ${CLASS_END_COLUMNS_SQL},
             ${OTHER_ENROLLMENTS_SQL} as others
        from public.enrollments e
        join public.classes c on c.id = e.class_id
+       join public.organizations o on o.id = e.org_id
        left join public.fee_templates ft on ft.id = e.fee_template_id
       where e.org_id = $1::uuid and e.class_id = any($2::uuid[]) and e.status <> 'void'
-        and e.billing_mode in ('monthly', 'period')
-        -- 免收生（談定 0 元）不列
-        and e.agreed_amount is distinct from 0
       order by e.id`,
     [orgId, classIds],
   );
@@ -276,12 +368,16 @@ async function scanSessions(
 
   const { rows: items } = await db.query(
     `select ii.invoice_id, ii.enrollment_id, ii.period_month::text as period_month, ii.billing_period_id,
+            bp.name as period_name, bp.start_date::text as period_start, bp.end_date::text as period_end,
+            ii.amount, ii.billed_sessions is null as uncounted,
             -- 作廢重開的照第一張開帳的時間（#3501 重開照抄 priced_at）
             coalesce(ii.priced_at, i.created_at)::text as invoice_at,
             ii.suspended_session_ids as deducted
        from public.invoice_items ii join public.invoices i on i.id = ii.invoice_id
+       left join public.billing_periods bp on bp.id = ii.billing_period_id
       where i.org_id = $1::uuid and i.voided_at is null and ii.type = 'tuition'
-        and ii.enrollment_id = any($2::uuid[])`,
+        and ii.enrollment_id = any($2::uuid[])
+      order by invoice_at, ii.id`,
     [orgId, enrollments.map((e) => e.id)],
   );
   const tuition = items as Array<{
@@ -289,6 +385,12 @@ async function scanSessions(
     enrollment_id: string;
     period_month: string | null;
     billing_period_id: string | null;
+    period_name: string | null;
+    period_start: string | null;
+    period_end: string | null;
+    amount: number;
+    /** 開帳時數不出堂數（按天算） */
+    uncounted: boolean;
     invoice_at: string;
     deducted: readonly string[] | null;
   }>;
@@ -308,29 +410,48 @@ async function scanSessions(
     for (const e of enrollments.filter((x) => x.class_id === s.class_id)) {
       // 5.13 乙 4：收班取消的，報名現在還在才列（已退班、沒回來的只在班結束名單）
       if (s.run_id && (e.status === 'withdrawal' || e.status === 'suspended')) continue;
+      // 看涵蓋那堂的學費單，不看現在的計費方式、是不是免收（#3697）。兩張都涵蓋取先開的，一堂一人一列
+      const covering = tuition.filter((t) => {
+        if (t.enrollment_id !== e.id) return false;
+        const range = itemRange(t);
+        return (
+          !!range &&
+          range.start <= s.original &&
+          s.original <= range.end &&
+          billedFrom(e, range) <= s.original
+        );
+      });
+      const invoice = covering.find((t) => t.amount > 0);
       let period: DateRange;
+      let billingMode: Undecided['billingMode'];
       let periodKey: string;
       let periodLabel: string;
-      let invoice: (typeof tuition)[number] | undefined;
-      if (e.billing_mode === 'monthly') {
-        period = monthRange(s.original);
-        periodKey = s.original.slice(0, 7);
-        periodLabel = `${Number(s.original.slice(5, 7))} 月`;
-        invoice = tuition.find(
-          (t) => t.enrollment_id === e.id && t.period_month?.slice(0, 7) === s.original.slice(0, 7),
-        );
+      if (invoice) {
+        period = itemRange(invoice)!;
+        billingMode = invoice.period_month ? 'monthly' : 'period';
+        periodKey = invoice.billing_period_id ?? s.original.slice(0, 7);
+        periodLabel = invoice.period_name ?? monthLabel(s.original);
       } else {
-        const bp = periods.find(
-          (p) =>
-            p.calendar_id === e.calendar_id &&
-            p.start_date <= s.original &&
-            s.original <= p.end_date,
-        );
-        if (!bp) continue;
-        period = { start: bp.start_date, end: bp.end_date };
-        periodKey = bp.id;
-        periodLabel = bp.name;
-        invoice = tuition.find((t) => t.enrollment_id === e.id && t.billing_period_id === bp.id);
+        // 只有 0 元學費單：沒收過錢。還沒有帳單的，照現在的方式，從它的起算日起才列
+        if (covering.length > 0 || e.free || s.original < e.billable_from) continue;
+        if (e.billing_mode === 'session_pack') continue;
+        billingMode = e.billing_mode;
+        if (billingMode === 'monthly') {
+          period = monthRange(s.original);
+          periodKey = s.original.slice(0, 7);
+          periodLabel = monthLabel(s.original);
+        } else {
+          const bp = periods.find(
+            (p) =>
+              p.calendar_id === e.calendar_id &&
+              p.start_date <= s.original &&
+              s.original <= p.end_date,
+          );
+          if (!bp) continue;
+          period = { start: bp.start_date, end: bp.end_date };
+          periodKey = bp.id;
+          periodLabel = bp.name;
+        }
       }
       // 開帳時已經因為停權扣掉的堂（#3455）：沒收過錢，再問會退第二次。照原價開的沒記，照列
       if (invoice?.deducted?.includes(s.id)) continue;
@@ -350,7 +471,7 @@ async function scanSessions(
         [asCancelled],
         {
           studentId: e.student_id,
-          effectiveFrom: e.effective_from,
+          effectiveFrom: billedFrom(e, period),
           effectiveTo: e.effective_to,
           lastDayUntil: e.last_day_until,
           createdAt: new Date(e.created_at).toISOString(),
@@ -362,6 +483,23 @@ async function scanSessions(
         period,
       );
       if (!p?.payable) continue;
+      const run = runs.find((r) => r.id === s.run_id);
+      const issued = invoice?.invoice_at;
+      const byDays = e.by_days || !!invoice?.uncounted;
+      // 開帳以前收過的班：那堂在停著的那段（或開帳時還沒恢復），按天算也沒收到它。收兩次的班逐次看
+      const paused = runs.some(
+        (r) =>
+          r.class_id === s.class_id &&
+          !!issued &&
+          r.run_at <= issued &&
+          s.original > r.end_date &&
+          (!r.reopened_at || r.reopened_at > issued || s.original < r.reopened_on!),
+      );
+      let missed: Scanned['missed'] = null;
+      if (run?.reopened_at && issued && issued > run.run_at) {
+        if (issued > run.reopened_at) missed = byDays ? null : 'back';
+        else if (s.original >= run.reopened_on!) missed = 'reopened';
+      }
       out.push({
         sessionId: s.id,
         classId: s.class_id,
@@ -370,7 +508,7 @@ async function scanSessions(
         startTime: s.start_time,
         enrollmentId: e.id,
         studentId: e.student_id,
-        billingMode: e.billing_mode,
+        billingMode,
         invoiceId: invoice?.invoice_id ?? null,
         source: s.run_id ? 'class_end' : 'cancel',
         periodKey,
@@ -378,7 +516,11 @@ async function scanSessions(
         makeupSessionId: leave?.makeupSessionId ?? null,
         makeupLeaveAt: leave?.leaveAt.toISOString() ?? null,
         waiver: waivers.get(`${e.id}|${s.id}`) ?? null,
-        invoiceIssuedBeforeClassEnd: !!s.run_at && !!invoice && invoice.invoice_at < s.run_at,
+        invoiceIssuedBeforeClassEnd: !!run && !!issued && issued < run.run_at,
+        billed: !run || (!!issued && (byDays ? !paused : issued < run.run_at)),
+        missed,
+        classEndedOn: run?.end_date ?? null,
+        reopenedMs: run?.reopened_ms ?? null,
       });
     }
   }

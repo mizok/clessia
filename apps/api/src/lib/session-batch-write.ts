@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 
 import { clearKeepsInTx } from './cancelled-unmade';
+import { findMissedBills, type MissedBill } from './missed-bill-notice';
 import { withTx } from './pg-tx';
 import {
   planSessionMeals,
@@ -55,6 +56,8 @@ export interface SessionBatchResult {
   readonly reverted: AttendanceMark[];
   /** 沒帶 `meals` 就是 null */
   readonly meals: SessionMealPlan | null;
+  /** 排回來的課裡，開帳時沒算到的（#3697）；不是復課＝空 */
+  readonly missedBills: MissedBill[];
 }
 
 /** 預覽：丟出來讓交易整筆退回，結果帶在身上 */
@@ -149,6 +152,9 @@ export async function writeSessionBatchInTx(
       [orgId, p.updates.flatMap((u) => u.ids)],
     );
   }
+  const missedBills = p.uncancelledBy
+    ? await findMissedBills(db, { orgId, sessionIds: p.updates.flatMap((u) => u.ids) }, 'back')
+    : [];
   await updateSessions(db, orgId, p.updates);
   if (p.uncancelledBy) {
     const sessionIds = p.updates.flatMap((u) => u.ids);
@@ -177,9 +183,9 @@ export async function writeSessionBatchInTx(
       [JSON.stringify(changes)],
     );
   }
-  if (!p.meals) return { reverted, meals: null };
+  if (!p.meals) return { reverted, meals: null, missedBills };
   const { batchId, today, days, choice } = p.meals;
   const plan = await planSessionMeals(db, { orgId, today, changes: days });
   await writeSessionMeals(db, { orgId, batchId, plan, choice });
-  return { reverted, meals: plan };
+  return { reverted, meals: plan, missedBills };
 }
