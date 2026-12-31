@@ -284,7 +284,14 @@ describe('停課沒補課頁的規則', () => {
       row({ ...S1, enrollmentId: 'a', classId: 'math', invoiceId: 'inv-x' }),
       row({ ...S1, enrollmentId: 'b', classId: 'eng', className: '國二英文', invoiceId: 'inv-x' }),
     ];
-    const m = { invoiceId: 'inv-x', tuition: 1500, left: 1500, total: 3000, netPaid: 2500 };
+    const m = {
+      invoiceId: 'inv-x',
+      tuition: 1500,
+      left: 1500,
+      total: 3000,
+      netPaid: 2500,
+      recharges: [],
+    };
     const g = refundGroups(two, new Set(['s1']), [
       { ...m, enrollmentId: 'a' },
       { ...m, enrollmentId: 'b' },
@@ -385,7 +392,7 @@ describe('停課沒補課頁的規則', () => {
       row({ ...S1, enrollmentId: 'a', classId: 'math', invoiceId: 'inv-x' }),
       row({ ...S1, enrollmentId: 'b', classId: 'eng', className: '國二英文', invoiceId: 'inv-x' }),
     ];
-    const m = { invoiceId: 'inv-x', left: 1000, total: 3000, netPaid: 3000 };
+    const m = { invoiceId: 'inv-x', left: 1000, total: 3000, netPaid: 3000, recharges: [] };
     const g = refundGroups(two, new Set(['s1']), [
       { ...m, enrollmentId: 'a', tuition: 1000 },
       { ...m, enrollmentId: 'b', tuition: 2000, left: 2000 },
