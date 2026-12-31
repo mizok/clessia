@@ -457,6 +457,31 @@ describe('跟著班結束的人（#3471）：班後來恢復到 2/28，他停在
     expect(pays(moved(['ming']), early)).toBe(false);
   });
 
+  it('2/1 重新報名、2/3 那天新的在停權：2/2 調到 2/3 有勾他也不收舊的；1/27 調到 2/3 沒名單他來不了，不收', () => {
+    const again = (stopped: boolean) => ({
+      ...ming,
+      others: [
+        {
+          effectiveFrom: '2027-02-01',
+          effectiveTo: null,
+          pauses: stopped
+            ? [{ kind: 'suspended' as const, from: '2027-02-02T00:00:00+08:00', to: null }]
+            : [],
+          classEnd: null,
+        },
+      ],
+    });
+    const february = s('f', '2027-02-02', {
+      state: 'moved',
+      actualDate: '2027-02-03',
+      attendeeIds: ['ming'],
+    });
+    for (const stopped of [false, true]) {
+      expect(pays(february, again(stopped), feb)).toBe(false);
+      expect(pays(moved(null), again(stopped))).toBe(!stopped);
+    }
+  });
+
   it('原本就在他結束日之後的課：沒有名單、沒勾他都不收，勾了才收', () => {
     const quarter = { start: '2027-01-01', end: '2027-06-30' };
     for (const period of [quarter, feb]) {
