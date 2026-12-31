@@ -765,6 +765,12 @@ run('#3471 補課名單：各呼叫端', () => {
 
   it('指定既有的課為補課：這次多勾到的人當天刷過卡，補上出席', async () => {
     await call('admin', '/api/daily-checkins', { studentId: ming, checkinDate: today });
+    // 刷卡時間固定在早上：用「現在」的話，23:55 之後跑就晚於那堂課的下課，不算到（#3711）
+    await q(
+      `update daily_checkins set checked_in_at = ($3 || ' 08:00+08')::timestamptz
+        where org_id = $1 and student_id = $2`,
+      [ctx.orgId, ming, today],
+    );
     const dailyClass = (
       await q<{ class_id: string }>('select class_id from sessions where id = $1', [
         slot.todayMakeup.id,
