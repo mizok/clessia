@@ -252,11 +252,16 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       [fx.klass, at(today)],
     );
   };
-  const reopen = async (today: string, kids: { id: string }[], sessionIds: string[] = []) => {
+  const reopen = async (
+    today: string,
+    kids: { id: string }[],
+    sessionIds: string[] = [],
+    endDate = '2026-06-30',
+  ) => {
     on(today);
     expect(
       await send('POST', `/api/classes/${fx.klass}/reopen`, {
-        endDate: '2026-06-30',
+        endDate,
         enrollmentIds: kids.map((k) => k.id),
         sessionIds,
         notifyParents: false,
@@ -455,6 +460,167 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
       expect(await bill('2026-03-05')).toBe(1);
       await reopen('2026-03-26', [kid]);
       expect(await notes()).toEqual([]);
+    });
+  });
+
+  // ── 2.5 分兩次恢復（#3729） ──────────────────────────────
+  describe.each(['days', 'sessions'] as const)('%s：分兩次恢復，第二次才帶回的人', (basis) => {
+    /** 3/2 收班、3/5 開帳（甲乙都只收到 3/2），3/10 只帶回甲到 3/31 */
+    const firstOnlyA = async (backDays: string[] = []) => {
+      await klass(basis);
+      const [a, b] = [await enroll('甲'), await enroll('乙')];
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(2);
+      const ids = await Promise.all(backDays.map(idOf));
+      await reopen('2026-03-10', [a], ids, '2026-03-31');
+      return { a, b };
+    };
+    const bodies = async () => (await notes()).map((n) => n.body).sort();
+    const about = (on: string, who: string) =>
+      `3 月帳單是停課期間開的，${on} 恢復以後的課沒算進去，系統不會加錢。要不要補收，請到帳單看：${who}`;
+
+    it('3/12 再帶回乙：各一則，甲不重發', async () => {
+      const { a, b } = await firstOnlyA();
+      expect(await bodies()).toEqual([about('3/10', '甲')]);
+      await reopen('2026-03-12', [a, b], [], '2026-04-30');
+      expect(await bodies()).toEqual([about('3/10', '甲'), about('3/12', '乙')]);
+    });
+
+    it('剩下的課 3/10 就都排回了：乙回來仍有一則', async () => {
+      const { a, b } = await firstOnlyA(['2026-03-11', '2026-03-18', '2026-03-25']);
+      await reopen('2026-03-12', [a, b], [], '2026-04-30');
+      expect(await bodies()).toEqual([about('3/10', '甲'), about('3/12', '乙')]);
+    });
+
+    it('帶回乙的同時排回 3/18：同一堂只有一則', async () => {
+      const { a, b } = await firstOnlyA();
+      await reopen('2026-03-12', [a, b], [await idOf('2026-03-18')], '2026-04-30');
+      expect(await bodies()).toEqual([about('3/10', '甲'), about('3/12', '乙')]);
+    });
+
+    it('乙 3/26 才回來，3 月的課都過了：他不在的那幾堂不通知', async () => {
+      const { a, b } = await firstOnlyA(['2026-03-11', '2026-03-18', '2026-03-25']);
+      await reopen('2026-03-26', [a, b], [], '2026-04-30');
+      expect(await bodies()).toEqual([about('3/10', '甲')]);
+    });
+
+    it('甲延長時沒勾、下一次再勾回來：通知過的課不再發', async () => {
+      const { a, b } = await firstOnlyA();
+      await reopen('2026-03-12', [b], [], '2026-04-30');
+      await reopen('2026-03-13', [a, b], [], '2026-05-31');
+      expect(await bodies()).toEqual([about('3/10', '甲'), about('3/12', '乙')]);
+    });
+
+    it('中間又收過一次班：甲 3/10 通知過的不再發，只有乙那則', async () => {
+      const { a, b } = await firstOnlyA();
+      await end('2026-03-11');
+      await reopen('2026-03-12', [a, b], [], '2026-04-30');
+      expect(await bodies()).toEqual([about('3/10', '甲'), about('3/12', '乙')]);
+    });
+
+    it('剩下那堂 3/25 收班前就先補過了（3/2 早上）：乙回來不通知', async () => {
+      await klass(basis);
+      const [a, b] = [await enroll('甲'), await enroll('乙')];
+      on('2026-03-01');
+      const origin = await idOf('2026-03-25');
+      expect(await send('POST', `/api/sessions/${origin}/cancel`, {})).toMatchObject({
+        status: 200,
+      });
+      expect(
+        await send('POST', '/api/sessions', {
+          classId: fx.klass,
+          sessionDate: '2026-03-02',
+          startTime: '08:00',
+          endTime: '10:00',
+          makeupForSessionId: origin,
+          attendeeIds: [a.student, b.student],
+        }),
+      ).toMatchObject({ status: 201 });
+      await end('2026-03-02');
+      expect(await bill('2026-03-05')).toBe(2);
+      await reopen('2026-03-19', [a], [], '2026-03-31');
+      await reopen('2026-03-20', [a, b], [], '2026-04-30');
+      expect(await bodies()).toEqual([]);
+    });
+
+    it('3/18、3/25 排回後 3/14 又收一次、3/16 兩位都回來：乙有一則，甲不重發', async () => {
+      const { a, b } = await firstOnlyA(['2026-03-18', '2026-03-25']);
+      await end('2026-03-14');
+      await reopen('2026-03-16', [a, b], [], '2026-04-30');
+      expect(await bodies()).toEqual([about('3/10', '甲'), about('3/16', '乙')]);
+    });
+
+    it('剩下的 3/25 改到 3/27 補、名單只有甲：乙 3/20 回來有一則，之後加進名單不再發', async () => {
+      const { a, b } = await firstOnlyA(['2026-03-25']);
+      const origin = await idOf('2026-03-25');
+      expect(await send('POST', `/api/sessions/${origin}/cancel`, {})).toMatchObject({
+        status: 200,
+      });
+      const made = await send('POST', '/api/sessions', {
+        classId: fx.klass,
+        sessionDate: '2026-03-27',
+        startTime: '18:00',
+        endTime: '20:00',
+        makeupForSessionId: origin,
+        attendeeIds: [a.student],
+      });
+      expect(made).toMatchObject({ status: 201 });
+      await reopen('2026-03-20', [a, b], [], '2026-04-30');
+      const both = [about('3/10', '甲'), about('3/20', '乙')];
+      expect(await bodies()).toEqual(both);
+      expect(
+        await send('PATCH', `/api/sessions/${made.body['data'].id}/makeup`, {
+          makeupForSessionId: origin,
+          attendeeIds: [a.student, b.student],
+        }),
+      ).toMatchObject({ status: 200 });
+      expect(await bodies()).toEqual(both);
+    });
+
+    it.each([
+      ['只有甲', false],
+      ['乙同一次回來', true],
+    ] as const)(
+      '停著時 3/25 已經先補在 3/13（單獨停課的）：甲不通知，不因為乙回來就變——%s',
+      async (_who, withB) => {
+        await klass(basis);
+        const [a, b] = [await enroll('甲'), await enroll('乙')];
+        await q("delete from sessions where class_id = $1 and session_date = '2026-03-18'", [
+          fx.klass,
+        ]);
+        on('2026-03-01');
+        const origin = await idOf('2026-03-25');
+        expect(await send('POST', `/api/sessions/${origin}/cancel`, {})).toMatchObject({
+          status: 200,
+        });
+        await end('2026-03-02');
+        await reopen('2026-03-03', [a], [], '2026-06-30');
+        await end('2026-03-04', '2026-03-16');
+        expect(await bill('2026-03-05')).toBe(2);
+        on('2026-03-06');
+        expect(
+          await send('POST', '/api/sessions', {
+            classId: fx.klass,
+            sessionDate: '2026-03-13',
+            startTime: '18:00',
+            endTime: '20:00',
+            makeupForSessionId: origin,
+            attendeeIds: [a.student],
+          }),
+        ).toMatchObject({ status: 201 });
+        await reopen('2026-03-10', withB ? [a, b] : [a], [], '2026-04-30');
+        expect(await bodies()).toEqual(withB ? [about('3/10', '乙')] : []);
+      },
+    );
+
+    it('乙的帳單收班以前就開好（整段都收了）：不通知', async () => {
+      await klass(basis);
+      const [a, b] = [await enroll('甲'), await enroll('乙')];
+      expect(await bill('2026-03-01')).toBe(2);
+      await end('2026-03-02');
+      await reopen('2026-03-10', [a], [], '2026-03-31');
+      await reopen('2026-03-12', [a, b], [], '2026-04-30');
+      expect(await bodies()).toEqual([]);
     });
   });
 
