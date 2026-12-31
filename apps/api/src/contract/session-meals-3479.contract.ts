@@ -501,16 +501,21 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
 
   describe('走路由', () => {
     type Entry = '單堂停課' | '批次停課' | '單堂調課' | '批次調課' | '恢復上課';
+    // 批次三支不帶 dryRun 就只預覽
     const PATHS: Record<Entry, (id: string) => [method: string, path: string, body: object]> = {
       單堂停課: (id) => ['POST', `/${id}/cancel`, {}],
-      批次停課: (id) => ['PATCH', '/batch-cancel', { sessionIds: [id] }],
+      批次停課: (id) => ['PATCH', '/batch-cancel', { sessionIds: [id], dryRun: false }],
       單堂調課: (id) => [
         'POST',
         `/${id}/reschedule`,
         { newSessionDate: day(14), newStartTime: '18:00', newEndTime: '20:00' },
       ],
-      批次調課: (id) => ['PATCH', '/batch-reschedule', { sessionIds: [id], dayOffset: 7 }],
-      恢復上課: (id) => ['PATCH', '/batch-uncancel', { sessionIds: [id] }],
+      批次調課: (id) => [
+        'PATCH',
+        '/batch-reschedule',
+        { sessionIds: [id], dayOffset: 7, dryRun: false },
+      ],
+      恢復上課: (id) => ['PATCH', '/batch-uncancel', { sessionIds: [id], dryRun: false }],
     };
     const send = async (entry: Entry, id: string, extra: object = {}) => {
       const [method, path, body] = PATHS[entry](id);
