@@ -308,11 +308,6 @@ export async function createMakeupSessionInTx(
   if (attendeeIds.some((id) => !eligible.has(id))) throw fail('ATTENDEE_NOT_ELIGIBLE');
 
   const arranged = await enrollmentsOf(db, orgId, target.class_id, attendeeIds);
-  const missedBills = await findMissedBills(
-    db,
-    { orgId, sessionIds: [cancelledSessionId], enrollmentIds: arranged },
-    'back',
-  );
   const { rows: made } = await db.query(
     `insert into public.sessions (org_id, class_id, session_date, start_time, end_time, teacher_id,
        assignment_status, status, created_by, makeup_for_session_id, attendee_ids)
@@ -331,6 +326,11 @@ export async function createMakeupSessionInTx(
     ],
   );
   const sessionId = (made[0] as { id: string }).id;
+  const missedBills = await findMissedBills(
+    db,
+    { orgId, arranged: true, sessionIds: [cancelledSessionId], enrollmentIds: arranged },
+    'back',
+  );
   // 兩筆都要：學費靠 `creation` 認加開的課，只寫 `makeup` 的話，解除連結後那堂會算進學費的堂數
   await db.query(
     `insert into public.schedule_changes (org_id, session_id, change_type, new_session_date,
@@ -449,15 +449,15 @@ export async function designateMakeupInTx(
 
   const roster = rosterDiff(session.attendee_ids ?? [...eligible], attendeeIds, eligible);
   const arranged = await enrollmentsOf(db, orgId, session.class_id, attendeeIds);
-  const missedBills = await findMissedBills(
-    db,
-    { orgId, sessionIds: [cancelledSessionId], enrollmentIds: arranged },
-    'back',
-  );
   await db.query(
     `update public.sessions set makeup_for_session_id = $3, attendee_ids = $4::uuid[]
       where org_id = $1::uuid and id = $2::uuid`,
     [orgId, sessionId, cancelledSessionId, roster.attendeeIds],
+  );
+  const missedBills = await findMissedBills(
+    db,
+    { orgId, arranged: true, sessionIds: [cancelledSessionId], enrollmentIds: arranged },
+    'back',
   );
   await db.query(
     `insert into public.schedule_changes (org_id, session_id, change_type, reason, created_by_name)
@@ -619,21 +619,22 @@ export async function replaceAttendeesInTx(
   }
   const { added, removed, ...roster } = rosterDiff(session.attendee_ids, attendeeIds, eligible);
   const addedEnrollments = await enrollmentsOf(db, orgId, session.class_id, added);
+  await db.query(
+    'update public.sessions set attendee_ids = $3::uuid[] where org_id = $1::uuid and id = $2::uuid',
+    [orgId, sessionId, roster.attendeeIds],
+  );
   const missedBills = session.makeup_for_session_id
     ? await findMissedBills(
         db,
         {
           orgId,
+          arranged: true,
           sessionIds: [session.makeup_for_session_id],
           enrollmentIds: addedEnrollments,
         },
         'back',
       )
     : [];
-  await db.query(
-    'update public.sessions set attendee_ids = $3::uuid[] where org_id = $1::uuid and id = $2::uuid',
-    [orgId, sessionId, roster.attendeeIds],
-  );
   const effects = await applyRosterChange(db, {
     orgId,
     sessionId,

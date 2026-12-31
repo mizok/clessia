@@ -161,6 +161,8 @@ interface ScanInput {
   sessionIds?: readonly string[] | null;
   /** 照常要上的課也看（#3729 第二次才帶回的人）；不給＝只看停課沒補的 */
   taught?: boolean;
+  /** 剛排好補課（#3743，寫入以後查）：他該不該付看補課那天，班還沒恢復的也算 */
+  arranged?: boolean;
 }
 
 /**
@@ -210,7 +212,8 @@ export interface MissedSession {
   readonly periodKey: string;
   readonly periodLabel: string;
   readonly classEndedOn: string;
-  readonly reopenedMs: number;
+  /** 班還沒恢復＝null */
+  readonly reopenedMs: number | null;
   readonly sessionDate: string;
   readonly actualDate: string | null;
 }
@@ -233,7 +236,7 @@ export async function missedSessions(
       periodKey: r.periodKey,
       periodLabel: r.periodLabel,
       classEndedOn: r.classEndedOn!,
-      reopenedMs: r.reopenedMs!,
+      reopenedMs: r.reopenedMs,
       sessionDate: r.sessionDate,
       actualDate: r.actualDate,
     }));
@@ -599,7 +602,13 @@ async function scanSessions(
       const leave = leaves.get(`${s.id}|${e.student_id}`);
       const row = own && forStudent(own, leave ? null : e.student_id);
       if (!row) continue;
-      if (!input.taught && row.state !== 'cancelled' && row.state !== 'class_ended') continue;
+      if (
+        !input.taught &&
+        !input.arranged &&
+        row.state !== 'cancelled' &&
+        row.state !== 'class_ended'
+      )
+        continue;
       // 收班取消（已重開）照停課沒補判這人該不該付；payableSessions 本身不改（開帳分母靠它）
       // 名單上面已經看過：留著的話 payableSessions 會再判一次、又變回收班取消（補課沒排他的漏列，#3697）
       const asCancelled: PeriodSession = {
@@ -609,7 +618,7 @@ async function scanSessions(
         attendeeIds: null,
       };
       const [p] = payableSessions(
-        [asCancelled],
+        [input.arranged ? row : asCancelled],
         {
           studentId: e.student_id,
           effectiveFrom: billedFrom(e, period),
@@ -645,10 +654,13 @@ async function scanSessions(
       // 收兩次班的，看開帳時停著它的那一次：排回後又被第二次收班停掉的，也是第一次停著時沒收到（#3729）
       const stop = stoppedRun ?? stillClosed ?? run ?? stops[0];
       let missed: Scanned['missed'] = null;
-      if (stop?.reopened_at && issued && !billed && issued > stop.run_at) {
+      // 班還沒恢復的，排好補課才知道他上得到。按天要不要發等 #3743 定案第 2 條，先照舊
+      const known = stop?.reopened_at || (input.arranged && !byDays);
+      if (stop && known && issued && !billed && issued > stop.run_at) {
         // 收班前先調到恢復日以後的，看調去的那天：恢復那則講過了
         const late = s.original > s.session_date ? s.original : s.session_date;
-        if (issued <= stop.reopened_at && late >= stop.reopened_on!) missed = 'reopened';
+        if (stop.reopened_at && issued <= stop.reopened_at && late >= stop.reopened_on!)
+          missed = 'reopened';
         else missed = 'back';
       }
       out.push({

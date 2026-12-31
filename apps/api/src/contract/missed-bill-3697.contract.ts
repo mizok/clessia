@@ -814,6 +814,75 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
         expect(await bodies()).toHaveLength(1);
       });
 
+      if (basis === 'sessions') {
+        it('沒恢復：把加開的 3/13 指定成補課，1 則；名單加人只通知加進來的', async () => {
+          const { kid, origin } = await start();
+          const other = await enroll('乙');
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(2);
+          on('2026-03-06');
+          const extra = await send('POST', '/api/sessions', {
+            classId: fx.klass,
+            sessionDate: '2026-03-13',
+            startTime: '08:00',
+            endTime: '10:00',
+          });
+          expect(extra).toMatchObject({ status: 201 });
+          expect(await bodies()).toEqual([]);
+          const id = extra.body['data'].id as string;
+          expect(
+            await send('PATCH', `/api/sessions/${id}/makeup`, {
+              makeupForSessionId: origin,
+              attendeeIds: [kid.student],
+            }),
+          ).toMatchObject({ status: 200 });
+          expect(await bodies()).toEqual([expect.stringContaining('甲')]);
+          expect(
+            await send('PUT', `/api/sessions/${id}/attendees`, {
+              attendeeIds: [kid.student, other.student],
+            }),
+          ).toMatchObject({ status: 200 });
+          const both = await bodies();
+          expect(both).toHaveLength(2);
+          expect(both.filter((b) => b.includes('乙') && !b.includes('甲'))).toHaveLength(1);
+        });
+
+        it('沒恢復：補課取消後重排，再發一次', async () => {
+          const { kid, origin } = await start();
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(1);
+          await cover('2026-03-06', '2026-03-13', origin, kid.student);
+          const [made] = await q<{ id: string }>(
+            'select id from sessions where makeup_for_session_id = $1',
+            [origin],
+          );
+          expect(await send('POST', `/api/sessions/${made!.id}/cancel`, {})).toMatchObject({
+            status: 200,
+          });
+          await cover('2026-03-07', '2026-03-14', origin, kid.student);
+          expect(await bodies()).toHaveLength(2);
+        });
+
+        it.each(['班沒有提早結束', '開帳之後才設結束日', '還沒開帳', '停的是 3/11、在結束日以前'])(
+          '%s：不通知',
+          async (name) => {
+            const { kid, origin } = await start();
+            const before = name.startsWith('停的是');
+            const target = before ? await idOf('2026-03-11') : origin;
+            if (before) {
+              expect(await send('POST', `/api/sessions/${target}/cancel`, {})).toMatchObject({
+                status: 200,
+              });
+            }
+            if (before || name === '還沒開帳') await end('2026-03-04', '2026-03-16');
+            if (name !== '還沒開帳') expect(await bill('2026-03-05')).toBe(1);
+            if (name.startsWith('開帳之後')) await end('2026-03-05', '2026-03-16');
+            await cover('2026-03-06', '2026-03-13', target, kid.student);
+            expect(await bodies()).toEqual([]);
+          },
+        );
+      }
+
       it('開帳以前就補好：帳單收了 4 堂，不通知', async () => {
         const { kid, origin } = await start();
         await end('2026-03-04', '2026-03-16');

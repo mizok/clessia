@@ -9,7 +9,8 @@ import { adminsForCampuses, notify } from './notify';
  * 兩種不重疊——帳單在停著的時候開的，恢復日以後的課在恢復當下發一次；其餘沒算到的（停著那段的課、
  * 按堂在恢復後才開的），排回或排補課時才發。
  *
- * 先在寫入的那個交易裡查（`findMissedBills`，排回了就查不到），寫入成功後才發（`noticeMissedBills`）。
+ * 在寫入的那個交易裡查（`findMissedBills`）：恢復、排回的要在寫入以前（排回了就查不到），排補課的要在寫入以後
+ * （該不該付看補課那天，#3743）。寫入成功後才發（`noticeMissedBills`）。
  */
 export interface MissedBill {
   readonly campusId: string;
@@ -31,6 +32,8 @@ export async function findMissedBills(
     readonly orgId: string;
     readonly classIds?: readonly string[];
     readonly sessionIds?: readonly string[];
+    /** 剛排好補課：寫入以後查 */
+    readonly arranged?: boolean;
     /** 只看這幾筆報名；沒給＝全部 */
     readonly enrollmentIds?: readonly string[];
     /** 排回來的課誰會上（補課記在它補的那一堂）；`students` null＝全班。沒給＝不看 */
@@ -129,7 +132,7 @@ export async function findReturningBills(
     orgId,
     missed.filter((m) => {
       const left = since.get(m.enrollmentId);
-      if (left === undefined || m.reopenedMs < left) return false;
+      if (left === undefined || m.reopenedMs === null || m.reopenedMs < left) return false;
       // 這次才停的人只看停課沒補的；照常要上的、看不看今天以後，都只對以前那次離開的人
       if (left === now) return m.actualDate === null;
       return (m.actualDate ?? (m.date > m.sessionDate ? m.date : m.sessionDate)) >= today;
