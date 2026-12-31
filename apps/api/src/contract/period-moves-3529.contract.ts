@@ -504,7 +504,7 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect(detail.body.data).toMatchObject({ periodMoveCount: 2 });
   });
 
-  it('上過課的班開始日改晚：400 不存，寫哪天就有人來；只改班名、延長結束日照存；只有請假缺席的可以改晚', async () => {
+  it('上過課的班開始日改晚：400 不存，寫哪天就有人來；只改班名照存、延長結束日走恢復那支；只有請假缺席的可以改晚', async () => {
     const klass = await newClass();
     const id = await enroll(klass);
     await attended(klass, id, -10);
@@ -540,11 +540,24 @@ run('開好帳後班延期：學費改期（#3529）', () => {
     expect((await put({ startDate: day(-9) })).status).toBe(400);
     expect((await put({ startDate: held })).status).toBe(200);
 
-    // 編輯視窗每次都送開始日：值沒變就不查，早就填錯的也還能改班名、延長結束日
+    // 編輯視窗每次都送開始日：值沒變就不查，早就填錯的也還能改班名
     await delay(klass, OPENS);
     expect((await put({ name: '改名', startDate: OPENS })).status).toBe(200);
     await q('update classes set end_date = $2 where id = $1', [klass, day(150)]);
-    expect((await put({ startDate: OPENS, endDate: day(170) })).status).toBe(200);
+    // 有學生的班延長結束日要走恢復那支（#3469）：直接改擋下、沒存；開始日早就填錯的班照樣能延長
+    expect(await put({ startDate: OPENS, endDate: day(170) })).toMatchObject({
+      status: 409,
+      body: { code: 'CLASS_REOPEN_REQUIRED' },
+    });
+    expect(await saved()).toEqual({ name: '改名', start: OPENS, end: day(150) });
+    expect(
+      await send(`/api/classes/${klass}/reopen`, {
+        endDate: day(170),
+        enrollmentIds: [id],
+        sessionIds: [],
+        notifyParents: false,
+      }),
+    ).toMatchObject({ status: 200 });
     expect(await saved()).toEqual({ name: '改名', start: OPENS, end: day(170) });
 
     // 調過課：點名在新的那天，擋的是原本那天，兩個都寫
