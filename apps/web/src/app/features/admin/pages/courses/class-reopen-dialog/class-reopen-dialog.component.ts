@@ -250,11 +250,11 @@ export class ClassReopenDialogComponent {
     this.reload();
   }
 
-  /** 換了日期、或名單在別處變了：重讀，手動改過的勾選留著 */
+  /** 換了日期、或名單在別處變了：重讀，手動改過的勾選留著。`message` 講的是「已經更新」，讀到了才寫 */
   private reload(message: string | null = null): void {
     this.reading?.unsubscribe();
     this.loading.set(false);
-    this.error.set(message);
+    this.error.set(null);
     const endDate = this.endDate();
     if (endDate === undefined) return;
     this.loading.set(true);
@@ -265,6 +265,7 @@ export class ClassReopenDialogComponent {
         next: ({ data }) => {
           this.preview.set(data);
           this.loading.set(false);
+          this.error.set(message);
         },
         error: (err: { error?: { error?: string } }) => {
           this.loading.set(false);

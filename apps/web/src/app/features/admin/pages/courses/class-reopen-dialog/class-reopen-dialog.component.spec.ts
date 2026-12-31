@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef, type DialogService } from 'primeng/dynamicdialog';
-import { firstValueFrom, of, throwError, type Observable } from 'rxjs';
+import { firstValueFrom, of, Subject, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ClassesService, type ClassReopenPreview } from '@core/classes.service';
@@ -108,6 +108,7 @@ describe('ClassReopenDialogComponent', () => {
         input.dispatchEvent(new Event('change'));
         fixture.detectChanges();
       },
+      detect: () => fixture.detectChanges(),
       submit: () => {
         el.querySelector('form')!.dispatchEvent(new Event('submit'));
         fixture.detectChanges();
@@ -353,6 +354,29 @@ describe('ClassReopenDialogComponent', () => {
     expect(d.reopenPreview).toHaveBeenCalledWith('k1', '2027-02-28');
     expect(d.part('reopen-error')).toContain('下面已經更新，請再確認一次');
     expect(d.close).not.toHaveBeenCalled();
+  });
+
+  it('重讀還沒回來不寫「已經更新」；讀不到只寫原因，讀到了才寫', () => {
+    const d = setup(preview());
+    d.reopen.mockReturnValue(throwError(() => ({ error: { code: 'CLASS_CHANGED', error: 'x' } })));
+    const failed$ = new Subject<unknown>();
+    d.reopenPreview.mockReturnValueOnce(failed$);
+    d.submit();
+    expect(d.part('reopen-error')).toBe('');
+    // 還沒讀回來就再按：不送、也不再讀一次
+    d.submit();
+    expect(d.reopen).toHaveBeenCalledTimes(1);
+    expect(d.reopenPreview).toHaveBeenCalledTimes(1);
+    failed$.error({ error: { error: '連不上' } });
+    d.detect();
+    expect(d.part('reopen-error')).toBe('連不上');
+    const ok$ = new Subject<unknown>();
+    d.reopenPreview.mockReturnValueOnce(ok$);
+    d.submit();
+    expect(d.part('reopen-error')).toBe('');
+    ok$.next({ data: preview() });
+    d.detect();
+    expect(d.part('reopen-error')).toContain('下面已經更新');
   });
 
   it('其他失敗：寫原因，不關', () => {
