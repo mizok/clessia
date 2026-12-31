@@ -305,7 +305,8 @@ export interface LaterRecharge {
 
 /**
  * 補收不記是哪個報名、哪一堂，只能認形狀（#3723）：同一位學生、沒作廢、大於 0、不是系統寫的（`waiver_role` 空）、
- * 沒寫月份與期別、報名是這筆或空的學費或調整。比學費開帳晚就算：恢復當下就通知財務，補收可能早於排回。
+ * 沒寫月份與期別、報名是這筆或空的學費或調整。比那筆學費晚寫的就算：恢復當下就通知財務，補收可能早於排回。
+ * 跟學費明細的時間比，不跟帳單比：手動開帳單先寫帳單、再一次寫明細，同一張同時開的加收不算。
  */
 export async function laterRecharges(
   db: Queryable,
@@ -315,7 +316,7 @@ export async function laterRecharges(
   if (enrollmentIds.length === 0) return [];
   const { rows } = await db.query(
     `with tuition as (
-       select e.id as enrollment_id, e.student_id, t.invoice_id, min(coalesce(t.priced_at, i.created_at)) as at
+       select e.id as enrollment_id, e.student_id, t.invoice_id, min(coalesce(t.priced_at, t.created_at)) as at
          from public.enrollments e
          join public.invoice_items t on t.enrollment_id = e.id and t.type = 'tuition' and t.amount > 0
                                     and (t.period_month is not null or t.billing_period_id is not null)

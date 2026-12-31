@@ -1058,6 +1058,44 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
         expect(new Set((await askedWho()).map((x) => x[1]))).toEqual(new Set([other!.student]));
       });
 
+      it('手動開的帳單：同一張同時開的加收不算補收；之後才在同一張加的算', async () => {
+        const [kid] = await reopened('小明');
+        on('2026-03-12');
+        const made = await send('POST', '/api/invoices', {
+          studentId: kid!.student,
+          items: [
+            { type: 'tuition', enrollmentId: kid!.id, periodMonth: '2026-03-01', amount: 3000 },
+            { type: 'adjustment', amount: 500 },
+          ],
+        });
+        expect(made).toMatchObject({ status: 201 });
+        const id = made.body['data'].id as string;
+        // 真的流程先寫帳單、再另一次寫明細：帳單要早一點點
+        const [t] = await q<{ later: boolean }>(
+          `select bool_and(ii.created_at > i.created_at) as later
+             from invoices i join invoice_items ii on ii.invoice_id = i.id where i.id = $1`,
+          [id],
+        );
+        expect(t).toEqual({ later: true });
+        await q('update invoices set created_at = $2 where id = $1', [id, at('2026-03-12')]);
+        await q(
+          "update invoice_items set created_at = $2::timestamptz + interval '1 second' where invoice_id = $1",
+          [id, at('2026-03-12')],
+        );
+        // 3/4 在停著那段，這張沒收到它
+        expect(await asked()).not.toContain('2026-03-04');
+
+        on('2026-03-13');
+        expect(
+          await send('POST', `/api/invoices/${id}/items`, { type: 'adjustment', amount: 500 }),
+        ).toMatchObject({ status: 201 });
+        await q(
+          "update invoice_items set created_at = $2 where invoice_id = $1 and created_at > '2026-07-01'",
+          [id, at('2026-03-13')],
+        );
+        expect(days(await list())).toContainEqual(['2026-03-04', true]);
+      });
+
       it('補收那張作廢了：不列', async () => {
         const { extra } = await paidThenCancelled();
         expect(await asked()).toContain('2026-03-18');

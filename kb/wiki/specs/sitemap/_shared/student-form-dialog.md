@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin]
 created: 2026-09-12
-updated: 2026-09-13
+updated: 2027-01-01
 ---
 
 # 學生表單對話框（子頁面）
@@ -240,6 +240,6 @@ ng.getComponent(<students 頁>).messageService === ng.getComponent(<對話框>).
 
 | 項目 | 原因 |
 | --- | --- |
-| 家長搜尋（`parentSuggestions`）失敗的樣子 | 那支請求要**輸入文字**才會打，本輪沒有輸入（`parentSuggestions: len=0` 是「還沒查」不是「查失敗」） |
+| 家長搜尋失敗的樣子 | 本輪沒有輸入文字，沒有實測。現在的寫法：搜尋成功但 0 筆才寫「找不到這位家長」；沒有權限、連不上、伺服器出錯各寫一句，留在欄位下方，不寫成找不到（免得重複建家長） |
 | 送出失敗的樣子 | 寫入類動作，一律不按 |
 | 編輯既有學生時的樣子 | 只從「新增」開 |

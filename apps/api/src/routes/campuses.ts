@@ -30,7 +30,7 @@ const CampusSchema = z
     isActive: z.boolean(),
     /** 點名方式。只有分校一層（12-05 拿掉機構層），一定有值 */
     attendanceMode: z.enum(['per_session', 'daily_checkin']),
-    /** 帳戶資訊（#1073）。null = 沿用機構預設（`organizations.payment_info`） */
+    /** 帳戶資訊（#1073）。null = 沿用機構預設（`organizations.payment_info`）；沒有財務管理權限也是 null（#3705） */
     paymentInfo: z.string().nullable(),
     /** 分校門口照的網址（#2695）。null = 沒圖 */
     photoUrl: z.string().nullable(),
@@ -150,7 +150,11 @@ function normalizeBusinessHours(value: unknown): string | null {
 const modeOfRow = (row: Record<string, unknown>) =>
   modeNow(parseCardPeriods(row['card_periods'] as string));
 
-function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
+const hasFinance = (c: Context<AppEnv>) =>
+  hasPermission(c.get('permissions') ?? [], 'manage_finance');
+
+/** `finance`＝呼叫者有沒有財務管理權限：沒有就不給收款帳戶（#3705，同 `/api/org/settings`） */
+function mapCampus(row: Record<string, unknown>, supabaseUrl: string, finance: boolean) {
   return {
     id: row['id'] as string,
     orgId: row['org_id'] as string,
@@ -160,7 +164,7 @@ function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
     businessHours: normalizeBusinessHours(row['business_hours']),
     isActive: row['is_active'] as boolean,
     attendanceMode: modeOfRow(row),
-    paymentInfo: normalizePaymentInfo(row['payment_info']),
+    paymentInfo: finance ? normalizePaymentInfo(row['payment_info']) : null,
     photoUrl: mediaUrl(supabaseUrl, row['photo_path']),
     createdAt: row['created_at'] as string,
     updatedAt: row['updated_at'] as string,
@@ -307,7 +311,7 @@ app.openapi(listRoute, async (c) => {
   }
 
   const campuses = (data || []).map((row) => ({
-    ...mapCampus(row as Record<string, unknown>, supabaseUrlOf(c)),
+    ...mapCampus(row as Record<string, unknown>, supabaseUrlOf(c), hasFinance(c)),
     classroomCount: classroomCount.get((row as { id: string }).id) ?? 0,
   }));
   const total = count || 0;
@@ -384,7 +388,7 @@ app.openapi(getRoute, async (c) => {
 
   return c.json(
     {
-      data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)),
+      data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c), hasFinance(c)),
     },
     200,
   );
@@ -515,7 +519,10 @@ app.openapi(createCampusRoute, async (c) => {
     waitUntilFrom(c),
   );
 
-  return c.json({ data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)) }, 201);
+  return c.json(
+    { data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c), hasFinance(c)) },
+    201,
+  );
 });
 
 // PUT /api/campuses/:id - 更新分校
@@ -625,7 +632,10 @@ app.openapi(updateRoute, async (c) => {
     waitUntilFrom(c),
   );
 
-  return c.json({ data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)) }, 200);
+  return c.json(
+    { data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c), hasFinance(c)) },
+    200,
+  );
 });
 
 // DELETE /api/campuses/:id - 刪除分校

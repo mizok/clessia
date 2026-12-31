@@ -79,6 +79,7 @@ import {
 } from '../lib/class-end-announce';
 import { holdCourse } from '../lib/course-hold';
 import { hasPermission } from '../lib/permissions';
+import { requireAdminPermission } from '../middleware/auth';
 import { loadLatestExams, type LatestExam } from '../lib/class-latest-exam';
 import { loadClassListStats, type ClassListStats } from '../lib/class-list-stats';
 import { loadClassListViaSql, type ClassListResult } from '../lib/class-list-sql';
@@ -140,7 +141,7 @@ const ClassSchema = z
     /** 國小／國中模式的開關（kb/wiki/rules/contact-book-rules.md 規則 2）。
      *  開 = 用個人聯絡簿；關 = 走 class_logs 教務日誌 */
     usesContactBook: z.boolean(),
-    /** 目錄參考價的範本（#1175）。只回 id，金額去 `/api/fee-templates` 讀（12-07 起所有管理員都讀得到） */
+    /** 目錄參考價的範本（#1175）。只回 id，金額去 `/api/fee-templates` 讀（要 manage_finance，#3705） */
     defaultFeeTemplateId: DbUuidSchema.nullable(),
     /** 家長端「推薦加選」的人工標記（#1118） */
     isRecommended: z.boolean(),
@@ -672,6 +673,9 @@ const afterClassEnd = (endDate: string) => ({
   error: `這班 ${md(endDate)} 結束，課只能排到那天`,
   code: 'AFTER_CLASS_END',
 });
+
+/** 結束、恢復班級前的預覽：mount 只擋寫，這兩支讀也要（學生的退費與剩餘堂數，#3705） */
+const requireManageCourses = requireAdminPermission('manage_courses');
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -3353,6 +3357,7 @@ app.openapi(
   createRoute({
     method: 'get',
     path: '/{id}/end-preview',
+    middleware: [requireManageCourses] as const,
     tags: ['Classes'],
     summary:
       '提前結束／停用班級前的預覽：會取消的課、一起結束的報名、取消的餐、已繳之後的錢（R29）',
@@ -3574,6 +3579,7 @@ app.openapi(
   createRoute({
     method: 'get',
     path: '/{id}/reopen-preview',
+    middleware: [requireManageCourses] as const,
     tags: ['Classes'],
     summary: '恢復／延長班級前的預覽：誰能勾回來、哪幾堂能排回（#3469）',
     request: {
