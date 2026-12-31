@@ -565,9 +565,11 @@ describe('0 元帳單（#3469）', () => {
     });
     expect(bandText('小明', allFree, family, TODAY)).toEqual({
       title: ['小明', '沒有要繳的帳單。'],
-      sub: null,
-      stats: false,
+      sub: '',
+      stats: true,
     });
+    // 全家摘要還在讀：照舊骨架
+    expect(bandText('小明', allFree, { ...family, settled: false }, TODAY).sub).toBeNull();
     // 其他孩子還要繳：那一小行照寫
     expect(bandText('小明', allFree, { ...family, anyDue: true }, TODAY).sub).toBe(
       '其他孩子還要繳，在下面。',

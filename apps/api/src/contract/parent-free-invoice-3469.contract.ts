@@ -69,7 +69,7 @@ run('0 元帳單家長怎麼看（#3469）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { monthly: '' };
+  const fx = { monthly: '', klass: '' };
   const THIS_MONTH = "date_trunc('month', (now() at time zone 'Asia/Taipei'))::date";
   const LAST_MONTH = `(${THIS_MONTH} - interval '1 month')::date`;
 
@@ -115,10 +115,10 @@ run('0 元帳單家長怎麼看（#3469）', () => {
       'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4)',
       [ctx.orgId, campus, '國二英文', subject],
     );
-    const klass = await one(
+    const klass = (fx.klass = await one(
       'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
       [ctx.orgId, campus, course, '國二英文班'],
-    );
+    ));
     ctx.child = await one("insert into students (org_id, name, grade) values ($1, '小明', 'J2')", [
       ctx.orgId,
     ]);
@@ -141,6 +141,8 @@ run('0 元帳單家長怎麼看（#3469）', () => {
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
       'delete from enrollments where org_id = $1',
+      'delete from billing_periods where org_id = $1',
+      'delete from billing_calendars where org_id = $1',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',
@@ -211,5 +213,48 @@ run('0 元帳單家長怎麼看（#3469）', () => {
     expect(body.meta.lines[0]).toMatchObject({ free: false });
     expect(body.meta.counts.free).toBe(1);
     expect(body.meta.counts.pending).toBe(1);
+  });
+
+  it('期繳：涵蓋今天那一期的學費全是 0 → free；別期的 0 元不算', async () => {
+    const calendar = await one("insert into billing_calendars (org_id, name) values ($1, '學期')", [
+      ctx.orgId,
+    ]);
+    const TODAY = "(now() at time zone 'Asia/Taipei')::date";
+    const period = (name: string, from: string, to: string) =>
+      one(
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+         values ($1, $2, $3, ${from}, ${to})`,
+        [ctx.orgId, calendar, name],
+      );
+    const current = await period('本期', `${TODAY} - 10`, `${TODAY} + 60`);
+    const earlier = await period('上一期', `${TODAY} - 200`, `${TODAY} - 11`);
+    // 換到期繳：先讓原本的月繳那筆退掉（同班同學生只能有一筆在籍），最上面只剩期繳這一行
+    await q(
+      "update enrollments set status = 'withdrawal', effective_to = '2026-01-02' where id = $1",
+      [fx.monthly],
+    );
+    const enrollment = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+       values ($1, $2, $3, 'active', 'period', '2026-01-03')`,
+      [ctx.orgId, fx.klass, ctx.child],
+    );
+    const periodInvoice = async (periodId: string) => {
+      const id = await one(
+        `insert into invoices (org_id, campus_id, student_id) values ($1, ${STUDENT_CAMPUS_SQL}, $2)`,
+        [ctx.orgId, ctx.child],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, billing_period_id)
+         values ($1, 'tuition', $2, 0, $3)`,
+        [id, enrollment, periodId],
+      );
+    };
+    const line = async () =>
+      (await billing()).meta.lines.find((l) => l.enrollmentId === enrollment);
+
+    await periodInvoice(earlier);
+    expect(await line()).toMatchObject({ mode: 'period', free: false, paid: 0 });
+    await periodInvoice(current);
+    expect(await line()).toMatchObject({ mode: 'period', free: true });
   });
 });

@@ -1508,6 +1508,35 @@ describe('0 元帳單（#3469）', () => {
     expect(txt(d.querySelector('[data-part="detail-items"]'))).not.toContain('0 元 應繳');
   });
 
+  it('只有一張 0 元單的孩子（免收生最常見）：頁首「沒有要繳的帳單。」、沒有載入中的灰條；摘要行照畫、看得到「11 月不收學費」', () => {
+    setup({
+      response: res([free], {
+        totalDue: 0,
+        total: 1,
+        counts: { pending: 0, paid: 1, voided: 0, free: 1 },
+        lines: [
+          {
+            enrollmentId: 'e-eng',
+            className: '國二英文班',
+            mode: 'monthly',
+            suspended: false,
+            month: '2026-11',
+            period: null,
+            paid: 0,
+            free: true,
+            purchased: null,
+            remaining: null,
+          },
+        ],
+      }),
+    });
+    expect(h1()).toContain('沒有要繳的帳單。');
+    expect(el().querySelector('[data-testid="sub-skeleton"]')).toBeNull();
+    expect(el().querySelector('[data-testid="band-skeleton"]')).toBeNull();
+    expect(paidLines().join(' ')).toContain('11 月不收學費');
+    expect(paidLines().join(' ')).not.toContain('已繳 0 元');
+  });
+
   it('4 學費 0＋餐費 800：待繳、期限照列、還要繳 800；學費那列「不收學費」，餐費照寫金額', () => {
     const mixed = inv({
       id: 'mixed',

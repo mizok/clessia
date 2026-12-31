@@ -252,9 +252,10 @@ export function bandText(name: string, meta: Meta | null, family: FamilyView, to
       : family.anyFailed
         ? '其他孩子的帳單有的沒讀到，在下面。'
         : allFree
-          ? null // 已經有單了，「開單後會出現」不對（#3469）
+          ? '' // 已經有單了，「開單後會出現」不對（#3469）；null 是骨架，不能用
           : '補習班開單後會出現在這裡。';
-  return { title: [name, '沒有要繳的帳單。'], sub, stats: false };
+  // 全是 0 元單：數字列與摘要行照畫（最上面那行寫「不收學費」，家長要看得到）
+  return { title: [name, '沒有要繳的帳單。'], sub, stats: allFree };
 }
 
 type PaymentInfo = ReadonlyArray<{ campusName: string | null; text: string }>;
