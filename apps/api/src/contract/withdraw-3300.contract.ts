@@ -834,8 +834,9 @@ run('退班結算（#3300）', () => {
         const months: string[] = [];
         for (let m = `${ago(60).slice(0, 7)}-01`; m <= day;) {
           months.push(m);
-          // 每個月排一堂（報名那天以前的不算）；沒有課的月不列，另外一則測
-          await mark(fx.math, m < ago(60) ? ago(60) : m, 'present');
+          // 每個月排一堂（報名那天以前的不算）；沒有課的月不列，另外一則測。
+          // 排在 00:00：試算看現在幾點，排 10:00 的話每月 1 號早上那堂還沒上到、那個月就不列（#3713）
+          await mark(fx.math, m < ago(60) ? ago(60) : m, 'present', 0);
           const next = new Date(`${m}T00:00:00Z`);
           next.setUTCMonth(next.getUTCMonth() + 1);
           m = next.toISOString().slice(0, 10);
@@ -1114,7 +1115,8 @@ run('退班結算（#3300）', () => {
     const first = `${day.slice(0, 7)}-01`;
     const e = await enroll(fx.math, first, 'active', 'monthly');
     expect((await quote(e)).data.unbilled).toEqual([]);
-    await mark(fx.math, first, 'present');
+    // 00:00 那堂：今天是 1 號時，任何時間都已經開始（#3713）
+    await mark(fx.math, first, 'present', 0);
     expect((await quote(e)).data.unbilled).toMatchObject([{ periodMonth: first }]);
   });
 
@@ -1788,6 +1790,19 @@ run('退班結算（#3300）', () => {
   const monthOf = (date: string) => `${date.slice(0, 7)}-01`;
   const unbilledSessions = (plan: any) =>
     Object.fromEntries(plan.unbilled.map((u: any) => [u.periodMonth, u.billedSessions]));
+  /**
+   * 這班的課排到月底（`classes.sessions_through`）。只排今天的課的話，離月底 7 天以上
+   * 會被當成後面還沒排、數不出堂數（`OPEN_ENDED_DAYS`），每月 1–24 號都是空值（#3713）
+   */
+  const scheduledThroughMonthEnd = async <T>(klass: string, run: () => Promise<T>) => {
+    const end = addDaysToDateString(monthOf(addDaysToDateString(monthOf(day), 31)), -1);
+    await q('update classes set sessions_through = $2 where id = $1', [klass, end]);
+    try {
+      return await run();
+    } finally {
+      await q('update classes set sessions_through = null where id = $1', [klass]);
+    }
+  };
   const openedSessions = (e: string) =>
     q<{ period_month: string; billed_sessions: number | null }>(
       `select ii.period_month::text as period_month, ii.billed_sessions from invoice_items ii
@@ -1795,33 +1810,34 @@ run('退班結算（#3300）', () => {
       [e],
     );
 
-  it('billed_sessions：下午退班、選「剩下的不上了」，晚上那堂不算（選上完才算）；當場開的明細記同一個數', async () => {
-    const e = await enroll(fx.math, monthOf(day), 'active', 'monthly');
-    await mark(fx.math, day, 'present', 10);
-    await mark(fx.math, day, 'present', 19);
-    const month = monthOf(day);
-    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [month]: 1 });
-    expect(unbilledSessions(await planAt(e, '12:00', { finishToday: true }))).toEqual({
-      [month]: 2,
-    });
-    const { withdrawWithSettlement } = await import('../lib/withdraw-settlement');
-    expect(
-      await withdrawWithSettlement(pool!, {
-        orgId: ctx.orgId,
-        userId: ctx.userId,
-        enrollmentId: e,
-        today: day,
-        now: '12:00',
-        lastDay: day,
-        reason: '不上了',
-        invoices: [],
-        unbilled: [{ periodMonth: month, billingPeriodId: null, amount: 1000 }],
-        keepNote: null,
-        cancelMeals: [],
-      }),
-    ).toMatchObject({ ok: true, due: 1000 });
-    expect(await openedSessions(e)).toEqual([{ period_month: month, billed_sessions: 1 }]);
-  });
+  it('billed_sessions：下午退班、選「剩下的不上了」，晚上那堂不算（選上完才算）；當場開的明細記同一個數', () =>
+    scheduledThroughMonthEnd(fx.math, async () => {
+      const e = await enroll(fx.math, monthOf(day), 'active', 'monthly');
+      await mark(fx.math, day, 'present', 10);
+      await mark(fx.math, day, 'present', 19);
+      const month = monthOf(day);
+      expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [month]: 1 });
+      expect(unbilledSessions(await planAt(e, '12:00', { finishToday: true }))).toEqual({
+        [month]: 2,
+      });
+      const { withdrawWithSettlement } = await import('../lib/withdraw-settlement');
+      expect(
+        await withdrawWithSettlement(pool!, {
+          orgId: ctx.orgId,
+          userId: ctx.userId,
+          enrollmentId: e,
+          today: day,
+          now: '12:00',
+          lastDay: day,
+          reason: '不上了',
+          invoices: [],
+          unbilled: [{ periodMonth: month, billingPeriodId: null, amount: 1000 }],
+          keepNote: null,
+          cancelMeals: [],
+        }),
+      ).toMatchObject({ ok: true, due: 1000 });
+      expect(await openedSessions(e)).toEqual([{ period_month: month, billed_sessions: 1 }]);
+    }));
 
   it('billed_sessions：報名自己的結束日已經過了、又選更晚的最後上課日——只數到原本的結束日（同上了幾堂的上限）', async () => {
     const prev = monthOf(addDaysToDateString(monthOf(day), -1));
@@ -1837,23 +1853,24 @@ run('退班結算（#3300）', () => {
     });
   });
 
-  it('billed_sessions：調課照整批開帳——上個月底那堂調到這個月，算在上個月', async () => {
-    const month = monthOf(day);
-    const prevEnd = addDaysToDateString(month, -1);
-    const prev = monthOf(prevEnd);
-    const e = await enroll(fx.math, prev, 'active', 'monthly');
-    await mark(fx.math, addDaysToDateString(month, -20), 'present', 10);
-    // 原本上個月最後一天的課，調到今天早上 8 點
-    const moved = await mark(fx.math, day, 'present', 8);
-    await q(
-      `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
+  it('billed_sessions：調課照整批開帳——上個月底那堂調到這個月，算在上個月', () =>
+    scheduledThroughMonthEnd(fx.math, async () => {
+      const month = monthOf(day);
+      const prevEnd = addDaysToDateString(month, -1);
+      const prev = monthOf(prevEnd);
+      const e = await enroll(fx.math, prev, 'active', 'monthly');
+      await mark(fx.math, addDaysToDateString(month, -20), 'present', 10);
+      // 原本上個月最後一天的課，調到今天早上 8 點
+      const moved = await mark(fx.math, day, 'present', 8);
+      await q(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, original_session_date)
        values ($1, $2, 'reschedule', 'single', $3)`,
-      [ctx.orgId, moved, prevEnd],
-    );
-    await mark(fx.math, day, 'present', 10);
-    // 直接數課表日期會是上個月 1、這個月 2
-    expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [prev]: 2, [month]: 1 });
-  });
+        [ctx.orgId, moved, prevEnd],
+      );
+      await mark(fx.math, day, 'present', 10);
+      // 直接數課表日期會是上個月 1、這個月 2
+      expect(unbilledSessions(await planAt(e, '12:00'))).toEqual({ [prev]: 2, [month]: 1 });
+    }));
 
   it('billed_sessions：月中才開始收的，那個月開始收之前的課不算（只數開始收之後的）', async () => {
     const prev = monthOf(addDaysToDateString(monthOf(day), -1));
