@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createAuth } from '../auth';
 import { undecidedSessions } from '../lib/cancelled-unmade';
 import { createChildDb } from '../lib/child-db';
+import { classSettleList } from '../lib/class-settle';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -1154,6 +1155,87 @@ run('班停過又恢復，帳單多收或少收（#3697）', () => {
             ]);
             expect(await bodies()).toEqual([]);
           });
+        });
+
+        describe('先收了 4 堂、之後才離開：退班結算或班結束名單會問 3/25，停課沒補課不再問', () => {
+          /** 3/4 把 3/25 補在 3/13、班沒設結束日，3/5 開帳 3,000 */
+          const billedFirst = async () => {
+            const { kid, origin } = await start();
+            await logged('2026-03-01');
+            await cover('2026-03-04', '2026-03-13', origin, kid.student);
+            await logged('2026-03-04');
+            expect(await bill('2026-03-05')).toBe(1);
+            expect(await paid(kid.student)).toEqual(['3000/4']);
+            await drop('2026-03-06', origin);
+            return kid;
+          };
+
+          it('退班、最後上課日 3/14：結算少收 750', async () => {
+            const kid = await billedFirst();
+            // 最後上課日到了才結算；之前只是預定
+            on('2026-03-15');
+            const url = `/api/enrollments/${kid.id}/withdrawal`;
+            const { body } = await send('GET', `${url}?lastDay=2026-03-14`);
+            const [i] = body['data'].invoices;
+            // 3,000 的 4 堂只上 3 堂：退班結算已經把 3/25 算進去，財務在那裡少收 750
+            expect(i).toMatchObject({
+              amount: 3000,
+              usage: { used: 3, total: 4, unit: 'session' },
+            });
+            expect(
+              await send('POST', url, {
+                lastDay: '2026-03-14',
+                reason: '家長說不上了',
+                keepNote: '3/25 停課沒補',
+                unbilled: [],
+                invoices: [
+                  { id: i.id, waive: 750, total: i.amount + i.othersAmount, netPaid: i.netPaid },
+                ],
+              }),
+            ).toMatchObject({ status: 200 });
+            expect(await asked()).toEqual([]);
+          });
+
+          it('3/6 收班、結束日 3/16：由班結束名單列 3/25', async () => {
+            const kid = await billedFirst();
+            await end('2026-03-06', '2026-03-16');
+            const rows = await classSettleList(pool!, {
+              orgId: ctx.orgId,
+              campusIds: null,
+              today: '2026-03-17',
+              classId: fx.klass,
+            });
+            expect(rows).toMatchObject([
+              { enrollmentId: kid.id, invoices: [{ missed: ['2026-03-25'] }] },
+            ]);
+            expect(await asked()).toEqual([]);
+          });
+        });
+
+        it('沒恢復：同一堂再指定一次、多勾乙——只多一則寫乙，「補課」流水仍是一筆', async () => {
+          const { kid, origin } = await start();
+          const later = await enroll('乙');
+          await end('2026-03-04', '2026-03-16');
+          expect(await bill('2026-03-05')).toBe(2);
+          await cover('2026-03-06', '2026-03-13', origin, kid.student);
+          const id = await makeupOf(origin);
+          expect(await bodies()).toEqual([expect.stringMatching(/^甲的/)]);
+          expect(
+            await send('PATCH', `/api/sessions/${id}/makeup`, {
+              makeupForSessionId: origin,
+              attendeeIds: [kid.student, later.student],
+            }),
+          ).toMatchObject({ status: 200 });
+          expect((await bodies()).sort()).toEqual([
+            expect.stringMatching(/^乙的/),
+            expect.stringMatching(/^甲的/),
+          ]);
+          expect(
+            await q(
+              "select id from schedule_changes where session_id = $1 and change_type = 'makeup'",
+              [id],
+            ),
+          ).toHaveLength(1);
         });
 
         it('沒恢復：補課取消後重排，再發一次', async () => {

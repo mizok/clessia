@@ -736,15 +736,6 @@ async function scanSessions(
         !e.by_days &&
         !invoice.uncounted &&
         heldAt(invoice.invoice_at).some(owesMakeup);
-      // 那堂在他的最後上課日以後，但排過補課、照補課那天算他要付：收過又沒補到的要列（#3743）
-      const lostMakeup =
-        !payable &&
-        !input.arranged &&
-        !s.run_id &&
-        !!invoice &&
-        (billedMakeup ||
-          (recharged.has(`${e.id}|${invoice.invoice_id}`) && s.makeups.some(owesMakeup)));
-      if (!payable && !lostMakeup) continue;
       const run = runs.find((r) => r.id === s.run_id);
       const issued = invoice?.invoice_at;
       const byDays = e.by_days || !!invoice?.uncounted;
@@ -758,6 +749,17 @@ async function scanSessions(
           (!r.reopened_at || r.reopened_at > issued || s.original < r.reopened_on!),
       );
       const stillClosed = stops.find((r) => !r.reopened_at || r.reopened_at > issued!);
+      // 那堂在他的最後上課日以後，但排過補課、照補課那天算他要付：收過又沒補到的要列（#3743）。
+      // 只看開帳那刻班就停著的：開帳後才退班、才收班的，退班結算與班結束名單會問這堂，這裡再列會退兩次
+      const lostMakeup =
+        !payable &&
+        !input.arranged &&
+        !s.run_id &&
+        !!invoice &&
+        !!stillClosed &&
+        (billedMakeup ||
+          (recharged.has(`${e.id}|${invoice.invoice_id}`) && s.makeups.some(owesMakeup)));
+      if (!payable && !lostMakeup) continue;
       const stoppedRun = issued && !byDays ? stoppedAt(s, runs, issued) : undefined;
       // 按天看那張帳單的天數有沒有含那天；按堂看開帳時那堂或那班是不是停著，跟現在的狀態無關（#3723）。單獨停課的本來就收
       const opened = days.get(s.class_id)?.start ?? period.start;
