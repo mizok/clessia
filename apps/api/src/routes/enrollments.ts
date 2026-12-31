@@ -248,18 +248,6 @@ const UpdateEnrollmentSchema = z
   .strict()
   .openapi('UpdateEnrollment');
 
-const UpdateEnrollmentStatusSchema = z
-  .object({
-    /**
-     * 只剩標失效。退班、停權、恢復要一起處理帳單或餐：`POST /:id/withdrawal`（#3300）、
-     * `POST /:id/suspension`（#3403）、`POST /:id/resume`（#3455）；待繳費收到錢才轉正式（#3295）
-     */
-    status: z.literal('void'),
-    /** 狀態變更的原因，寫進 `status_reason`（#1314 EN5 起不再覆寫 `notes`） */
-    notes: z.string().max(2000).optional(),
-  })
-  .openapi('UpdateEnrollmentStatus');
-
 /**
  * 批次報名／複製名單的計費（擁有者 12-07 ②）：**整批一個方案**、照方案價，同一個交易每人開第一張。
  * 帶 `freeReason`＝這批不收費（#3592）：每位談定金額存 0，要 `manage_finance`。
@@ -2293,106 +2281,6 @@ app.openapi(
         }),
     );
     return c.json(out as never, status);
-  },
-);
-
-// PATCH /api/enrollments/:id/status
-app.openapi(
-  createRoute({
-    method: 'patch',
-    path: '/:id/status',
-    tags: ['Enrollments'],
-    request: {
-      params: z.object({ id: DbUuidSchema }),
-      body: { content: { 'application/json': { schema: UpdateEnrollmentStatusSchema } } },
-    },
-    responses: {
-      200: {
-        content: {
-          'application/json': {
-            schema: z.object({
-              data: EnrollmentSchema,
-            }),
-          },
-        },
-        description: 'OK',
-      },
-      400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
-      403: {
-        content: { 'application/json': { schema: ErrorSchema } },
-        description: '要學生管理權限',
-      },
-      404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
-      500: {
-        content: { 'application/json': { schema: ErrorSchema } },
-        description: 'Internal Server Error',
-      },
-    },
-  }),
-  async (c) => {
-    const { id } = c.req.valid('param');
-    const { status, notes } = c.req.valid('json');
-    const orgId = c.get('orgId');
-    const userId = c.get('userId');
-    const supabase = c.get('supabase');
-
-    if (!notes?.trim()) return c.json({ error: 'NOTES_REQUIRED' }, 400);
-
-    // #2493 W1：班在範圍外的報名跟不存在一樣（原本只看 org）
-    const { data: inScope } = await findEnrollmentInScope(supabase, orgId, id, getCampusScope(c));
-    if (!inScope) return c.json({ error: 'NOT_FOUND' }, 404);
-
-    const { data: existing } = await supabase
-      .from('enrollments')
-      .select('status')
-      .eq('id', id)
-      .eq('org_id', orgId)
-      .single();
-
-    if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
-
-    if (['withdrawal', 'void'].includes(existing.status)) {
-      return c.json({ error: 'TERMINAL_STATE' }, 400);
-    }
-
-    // 原因寫獨立欄位，不覆寫 notes（#1314 EN5）—— notes 是行政自己的備註。
-    const today = getCurrentTaipeiDateString();
-    const updates: Record<string, unknown> = {
-      status,
-      status_changed_at: today,
-      status_reason: notes.trim(),
-      // 台北時間，不是 UTC：effective_to 也是判斷在籍範圍的邊界
-      effective_to: today,
-    };
-
-    const { data, error } = await supabase
-      .from('enrollments')
-      .update(updates)
-      .eq('id', id)
-      .eq('org_id', orgId)
-      .select(ENROLLMENT_ROW)
-      .single();
-
-    if (error) return c.json({ error: error.message }, 500);
-
-    // #846：在籍狀態變更（含退班）要留痕 —— 「誰在什麼時候把這個學生退掉」
-    // 是行政上最常被追問的事，而在這之前只能靠計數推。
-    // `existing.status` 是上面已經讀過的舊值，不必多查一次。
-    logAudit(
-      supabase,
-      {
-        orgId,
-        userId,
-        resourceType: 'enrollment',
-        resourceId: id,
-        resourceName: buildEnrollmentAuditResourceName(data),
-        action: 'update',
-        details: auditFieldDiff({ status: existing.status }, updates),
-      },
-      waitUntilFrom(c),
-    );
-
-    return c.json({ data: toEnrollmentResponse(data) }, 200);
   },
 );
 
