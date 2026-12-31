@@ -16,13 +16,13 @@
         </ul>
         @if (!onlyUndecided()) {
           <p class="m-0 text-md text-zinc-700">
-            這些情況表示家長已經知道這堂、或已經留下紀錄，刪掉會對不上。這堂不上了，請改用「停課」。
+            這些情況表示家長已經知道這堂、或已經留下紀錄，刪掉會對不上。這堂不上了，請改用「<strong>停課</strong>」。
           </p>
         }
       </div>
     } @else {
       <p class="m-0 text-md font-semibold text-zinc-900" data-testid="del-ask">
-        這堂本來就不該有嗎？該上卻沒上的，請用停課。
+        這堂本來就不該有嗎？該上卻沒上的，請用<strong>停課</strong>。
       </p>
       <ul
         class="m-0 flex list-disc flex-col gap-1 pl-5 text-md text-zinc-700"
@@ -40,68 +40,117 @@
         } @else {
           <li>家長已經收過停課通知，不會再通知。</li>
         }
-        <li>
-          要加回來，到這個班的「產生課堂」勾那一天。{{
-            rows().length > 0 ? '加回來不會把少收的錢收回。' : ''
-          }}
-        </li>
+        <li>要加回來，到這個班的「<strong>產生課堂</strong>」勾那一天。</li>
+        @if (rows().length > 0) {
+          <li>少收的學費之後不能收回（加回這堂也不會）；已繳的會列進待退清單，由財務退給家長。</li>
+        }
       </ul>
 
-      @if (rows().length > 0) {
+      @if (students().length > 0) {
         <section class="flex flex-col gap-2" data-testid="del-fix">
-          <p class="m-0 text-md font-semibold text-zinc-900">照堂數算學費的，要少收：</p>
-          <ul class="m-0 flex list-none flex-col gap-1 p-0">
-            @for (r of rows(); track r.enrollmentId) {
+          <p class="m-0 text-md font-semibold text-zinc-900">{{ fixTitle() }}</p>
+          <ul class="m-0 flex list-none flex-col gap-2 p-0">
+            @for (s of students(); track s.key) {
               <li
-                class="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 text-md text-zinc-800"
+                class="flex flex-col gap-2 rounded-md border border-solid border-zinc-200 bg-white p-3"
+                [attr.data-student]="s.studentId"
               >
-                <span class="tabular-nums" data-testid="del-fix-row">
-                  @if (r.before !== undefined) {
-                    {{ r.studentName }} {{ money(r.before) }} →
-                    {{ money(r.before - amountOf(r)) }}，{{ r.term ? '這期' : '這個月' }}少收
-                    {{ money(amountOf(r)) }} 元
-                  } @else {
-                    {{ r.studentName }}
-                  }
-                </span>
-                @if (editable(r)) {
-                  @if (editing() === r.enrollmentId) {
-                    <label class="flex items-center gap-1 text-sm text-zinc-700">
-                      少收
-                      <input
-                        type="number"
-                        inputmode="numeric"
-                        [min]="r.suggested"
-                        class="h-11 w-28 rounded-md border border-solid border-zinc-300 bg-white px-2 text-base text-zinc-900 wide:h-9"
-                        [max]="r.left"
-                        [value]="amountOf(r)"
-                        [attr.aria-label]="r.studentName + '少收多少'"
-                        (input)="setAmount(r, $any($event.target).value)"
-                      />
-                      元
-                    </label>
-                  } @else {
-                    <button
-                      type="button"
-                      class="inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-md font-semibold text-zinc-900 wide:h-9"
-                      data-testid="del-fix-edit"
-                      (click)="editing.set(r.enrollmentId)"
-                    >
-                      <span class="underline underline-offset-3">改</span>
-                    </button>
-                  }
-                  @if (badAmount(r)) {
-                    <span class="w-full text-sm text-error-700" role="alert"
-                      >只能改多：要在 {{ money(r.suggested) }} 到 {{ money(r.left) }} 元之間</span
-                    >
-                  }
+                <a
+                  class="inline-flex min-h-11 items-center self-start text-md font-semibold text-zinc-900 no-underline wide:min-h-0"
+                  data-testid="del-student"
+                  [href]="studentUrl(s.studentId)"
+                  target="_blank"
+                  rel="noopener"
+                  ><span class="underline underline-offset-3">{{ s.name }}</span
+                  ><span class="sr-only">（開新分頁看學生檔案）</span></a
+                >
+                @if (s.row; as r) {
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span class="text-md text-zinc-800 tabular-nums" data-testid="del-fix-row">
+                      @if (r.before !== undefined) {
+                        學費 {{ money(r.before) }} → {{ money(r.before - amountOf(r)) }}，{{
+                          r.term ? '這期' : '這個月'
+                        }}少收 {{ money(amountOf(r)) }} 元
+                      } @else {
+                        學費少收（金額要有財務管理權限才看得到）
+                      }
+                    </span>
+                    @if (editable(r)) {
+                      @if (editing() === r.enrollmentId) {
+                        <label class="flex items-center gap-1 text-sm text-zinc-700">
+                          少收
+                          <input
+                            type="number"
+                            inputmode="numeric"
+                            [min]="r.suggested"
+                            class="h-11 w-28 rounded-md border border-solid border-zinc-300 bg-white px-2 text-base text-zinc-900 wide:h-9"
+                            [max]="r.left"
+                            [value]="amountOf(r)"
+                            [attr.aria-label]="r.studentName + '少收多少'"
+                            (input)="setAmount(r, $any($event.target).value)"
+                          />
+                          元
+                        </label>
+                      } @else {
+                        <button
+                          type="button"
+                          class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+                          data-testid="del-fix-edit"
+                          [attr.aria-label]="'改' + r.studentName + '少收的金額'"
+                          (click)="editing.set(r.enrollmentId)"
+                        >
+                          改金額
+                        </button>
+                      }
+                      @if (badAmount(r)) {
+                        <span class="w-full text-sm text-error-700" role="alert"
+                          >只能改多：要在 {{ money(r.suggested) }} 到
+                          {{ money(r.left) }} 元之間</span
+                        >
+                      }
+                    }
+                  </div>
+                }
+                @if (s.meal; as m) {
+                  <div class="flex flex-col gap-1.5" [attr.data-meal]="m.studentId">
+                    <span class="text-md text-zinc-800">
+                      那天的便當{{
+                        m.invoiced
+                          ? m.price !== undefined
+                            ? '（已開帳 ' + money(m.price) + ' 元）'
+                            : '（已開帳）'
+                          : ''
+                      }}
+                    </span>
+                    <div class="flex gap-2" role="group" [attr.aria-label]="m.name + '那天的便當'">
+                      @for (o of mealOptions; track o.value) {
+                        <button
+                          type="button"
+                          class="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-md border border-solid px-3 text-md font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                          [class]="
+                            mealChoice()[m.studentId] === o.value
+                              ? 'border-zinc-900 bg-zinc-900 text-white'
+                              : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50'
+                          "
+                          [attr.data-choice]="o.value"
+                          [attr.aria-pressed]="mealChoice()[m.studentId] === o.value"
+                          [disabled]="o.value === 'cancel' && m.invoiced && !canFinance"
+                          (click)="chooseMeal(m.studentId, o.value)"
+                        >
+                          {{ o.label }}
+                        </button>
+                      }
+                    </div>
+                    @if (m.invoiced && !canFinance) {
+                      <span class="text-sm text-zinc-600"
+                        >已開帳的餐要有財務管理權限才能從「<strong>餐費</strong>」取消</span
+                      >
+                    }
+                  </div>
                 }
               </li>
             }
           </ul>
-          <p class="m-0 text-sm text-zinc-600">
-            已繳的會列進待退清單，由財務退給家長。少收之後不能收回。
-          </p>
           @if (financeBlocked()) {
             <p class="m-0 text-md font-semibold text-error-700" data-testid="del-finance">
               請有財務管理權限的人來刪。
@@ -114,55 +163,6 @@
         <p class="m-0 text-md text-zinc-700" data-testid="del-manual">
           {{ manual().join('、') }}的帳單是手動開的，系統算不出來，請自己看。
         </p>
-      }
-
-      @if (meals().length > 0) {
-        <section class="flex flex-col gap-2" data-testid="del-meals">
-          <p class="m-0 text-md font-semibold text-zinc-900">那天有訂餐、沒有別的課：</p>
-          @for (m of meals(); track m.studentId) {
-            <fieldset
-              class="m-0 flex flex-wrap items-center gap-x-3 border-0 p-0"
-              [attr.data-meal]="m.studentId"
-            >
-              <legend class="float-left mr-2 text-md text-zinc-800">
-                {{ m.name
-                }}{{
-                  m.invoiced
-                    ? m.price !== undefined
-                      ? '（已開帳 ' + money(m.price) + ' 元）'
-                      : '（已開帳）'
-                    : ''
-                }}
-              </legend>
-              <label class="flex min-h-11 cursor-pointer items-center gap-1 text-md text-zinc-800">
-                <input
-                  type="radio"
-                  class="m-0 accent-zinc-900"
-                  value="cancel"
-                  [name]="'meal-' + m.studentId"
-                  [checked]="mealChoice()[m.studentId] === 'cancel'"
-                  [disabled]="m.invoiced && !canFinance"
-                  (change)="chooseMeal(m.studentId, 'cancel')"
-                />
-                取消
-              </label>
-              <label class="flex min-h-11 cursor-pointer items-center gap-1 text-md text-zinc-800">
-                <input
-                  type="radio"
-                  class="m-0 accent-zinc-900"
-                  value="keep"
-                  [name]="'meal-' + m.studentId"
-                  [checked]="mealChoice()[m.studentId] === 'keep'"
-                  (change)="chooseMeal(m.studentId, 'keep')"
-                />
-                保留
-              </label>
-              @if (m.invoiced && !canFinance) {
-                <span class="w-full text-sm text-zinc-600">已開帳的餐要有財務管理權限才能取消</span>
-              }
-            </fieldset>
-          }
-        </section>
       }
     }
     @if (confirming()) {
@@ -184,6 +184,11 @@
   }
 
   <ng-container dialogFoot>
+    @if (missing(); as h) {
+      <span class="mr-auto self-center text-sm text-zinc-600" data-testid="del-missing">{{
+        h
+      }}</span>
+    }
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"

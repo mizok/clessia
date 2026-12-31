@@ -77,7 +77,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
       );
     const submit = () => el.querySelector<HTMLButtonElement>('[data-testid="del-submit"]');
     const radio = (studentId: string, value: 'cancel' | 'keep') =>
-      el.querySelector<HTMLInputElement>(`[data-meal="${studentId}"] input[value="${value}"]`)!;
+      el.querySelector<HTMLButtonElement>(`[data-meal="${studentId}"] [data-choice="${value}"]`)!;
     return { fixture, el, text, items, submit, radio, close, deleteSession, deleteCheck };
   }
 
@@ -115,16 +115,23 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
 
   it('有人要少收（有財務權限）：列「1,333 → 1,125，少收 208」、只能〔改〕多；改過的送出前再確認一次', () => {
     const t = setup({ fix: { rows: [ROW], meals: [], manual: [] } }, { finance: true });
-    expect(t.text('[data-testid="del-fix-row"]')).toBe('陳小華 1,333 → 1,125，這個月少收 208 元');
-    expect(t.text('[data-testid="del-fix"]')).toContain(
-      '已繳的會列進待退清單，由財務退給家長。少收之後不能收回。',
-    );
+    expect(t.text('[data-testid="del-fix-row"]')).toBe('學費 1,333 → 1,125，這個月少收 208 元');
+    // 名字連到學生檔案、開新分頁（擁有者 12-31）
+    const name = t.el.querySelector<HTMLAnchorElement>('[data-testid="del-student"]')!;
+    expect(name.getAttribute('href')).toBe('/admin/students/st1');
+    expect(name.target).toBe('_blank');
+    expect(name.rel).toBe('noopener');
+    expect(t.text('[data-testid="del-fix-edit"]')).toBe('改金額');
     expect(t.items('[data-testid="del-notes"]')[1]).toBe(
       '會通知那天在班上的家長和學生：課表更正。有少收的，那天不在班上也會通知家長金額。',
     );
-    expect(t.items('[data-testid="del-notes"]')[2]).toBe(
-      '要加回來，到這個班的「產生課堂」勾那一天。加回來不會把少收的錢收回。',
-    );
+    // 說明整塊只寫一次（擁有者 12-31）
+    expect(t.items('[data-testid="del-notes"]').slice(2)).toEqual([
+      '要加回來，到這個班的「產生課堂」勾那一天。',
+      '少收的學費之後不能收回（加回這堂也不會）；已繳的會列進待退清單，由財務退給家長。',
+    ]);
+    expect(t.text('[data-testid="del-fix"]')).not.toContain('不能收回');
+    expect(t.el.querySelector('[data-testid="del-notes"] strong')!.textContent).toBe('產生課堂');
     expect(t.submit()!.textContent!.trim()).toBe('刪除並更正');
 
     t.el.querySelector<HTMLButtonElement>('[data-testid="del-fix-edit"]')!.click();
@@ -144,7 +151,7 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
     t.fixture.detectChanges();
     expect(t.deleteSession).not.toHaveBeenCalled();
     expect(t.text('[data-testid="del-fix-row"]')).toContain(
-      '陳小華 1,333 → 1,033，這個月少收 300 元',
+      '學費 1,333 → 1,033，這個月少收 300 元',
     );
     expect(t.text('[data-testid="del-confirm"]')).toBe(
       '陳小華：系統算 208 元，改成 300 元。 送出後不能收回，確定嗎？',
@@ -197,7 +204,8 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
         manual: [],
       },
     });
-    expect(t.text('[data-testid="del-fix-row"]')).toBe('陳小華');
+    expect(t.text('[data-testid="del-student"]')).toContain('陳小華');
+    expect(t.text('[data-testid="del-fix-row"]')).toBe('學費少收（金額要有財務管理權限才看得到）');
     expect(t.text('[data-testid="del-finance"]')).toBe('請有財務管理權限的人來刪。');
     expect(t.el.querySelector('[data-testid="del-fix-edit"]')).toBeNull();
     expect(t.submit()).toBeNull();
@@ -215,17 +223,25 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
         manual: [],
       },
     });
-    expect(t.text('[data-meal="st2"]')).toContain('張家豪（已開帳）');
+    expect(t.text('[data-student="st2"] [data-testid="del-student"]')).toContain('張家豪');
+    expect(t.text('[data-meal="st2"]')).toContain('那天的便當（已開帳）');
+    expect(t.radio('st2', 'cancel').textContent!.trim()).toBe('取消這份餐');
     expect(t.radio('st2', 'cancel').disabled).toBe(true);
-    expect(t.text('[data-meal="st2"]')).toContain('已開帳的餐要有財務管理權限才能取消');
+    expect(t.text('[data-meal="st2"]')).toContain('已開帳的餐要有財務管理權限才能從「餐費」取消');
     expect(t.radio('st3', 'cancel').disabled).toBe(false);
     expect(t.submit()!.disabled).toBe(true);
+    // 按不下去時寫還差什麼（擁有者 12-31）
+    expect(t.text('[data-testid="del-missing"]')).toBe('還有 2 份餐沒選');
 
     t.radio('st2', 'keep').click();
     t.fixture.detectChanges();
+    expect(t.radio('st2', 'keep').getAttribute('aria-pressed')).toBe('true');
+    expect(t.radio('st2', 'cancel').getAttribute('aria-pressed')).toBe('false');
     expect(t.submit()!.disabled).toBe(true);
+    expect(t.text('[data-testid="del-missing"]')).toBe('還有 1 份餐沒選');
     t.radio('st3', 'cancel').click();
     t.fixture.detectChanges();
+    expect(t.el.querySelector('[data-testid="del-missing"]')).toBeNull();
     expect(t.submit()!.textContent!.trim()).toBe('刪除並更正');
     t.submit()!.click();
     expect(t.deleteSession).toHaveBeenCalledWith('s1', {
@@ -235,6 +251,26 @@ describe('SessionDeleteDialogComponent（#3481）', () => {
         { studentId: 'st3', cancel: true },
       ],
     });
+  });
+
+  it('同一位學生學費和便當都有：放同一格；金額改錯時按不下去的旁邊寫還差什麼（擁有者 12-31）', () => {
+    const t = setup(
+      { fix: { rows: [ROW], meals: [{ ...MEAL, studentId: 'st1', name: '陳小華' }], manual: [] } },
+      { finance: true },
+    );
+    const cards = t.el.querySelectorAll('[data-student]');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.querySelector('[data-testid="del-fix-row"]')).not.toBeNull();
+    expect(cards[0]!.querySelector('[data-meal="st1"]')).not.toBeNull();
+    t.radio('st1', 'keep').click();
+    t.el.querySelector<HTMLButtonElement>('[data-testid="del-fix-edit"]')!.click();
+    t.fixture.detectChanges();
+    const input = t.el.querySelector<HTMLInputElement>('[data-testid="del-fix"] input')!;
+    input.value = '9999';
+    input.dispatchEvent(new Event('input'));
+    t.fixture.detectChanges();
+    expect(t.submit()!.disabled).toBe(true);
+    expect(t.text('[data-testid="del-missing"]')).toBe('1 位的少收金額不在範圍內');
   });
 
   it('不能刪：列原因、請改用停課，沒有刪除鈕；只因為停課名單還沒決定的不叫人改用停課', () => {

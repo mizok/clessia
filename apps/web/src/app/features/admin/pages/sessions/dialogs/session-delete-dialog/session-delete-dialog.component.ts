@@ -3,11 +3,13 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService } from '@core/auth.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import {
   SessionsService,
   type Session,
   type SessionDeleteBlock,
   type SessionDeleteCheck,
+  type SessionFixMeal,
   type SessionFixRow,
 } from '@core/sessions.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
@@ -64,6 +66,13 @@ export class SessionDeleteDialogComponent {
   protected readonly mealChoice = signal<Record<string, 'cancel' | 'keep'>>({});
 
   protected readonly money = money;
+  protected readonly mealOptions = [
+    { value: 'cancel', label: '取消這份餐' },
+    { value: 'keep', label: '保留' },
+  ] as const;
+  /** 學生檔案開新分頁：視窗裡填到一半的不會不見（擁有者 12-31） */
+  protected readonly studentUrl = (id: string) =>
+    RoutesCatalog.ADMIN_STUDENT_DETAIL.absolutePath.replace(':id', id);
   protected readonly when = computed(() => {
     const c = this.check();
     return c ? `${md(c.sessionDate)} ${c.startTime}–${c.endTime}` : '';
@@ -84,6 +93,35 @@ export class SessionDeleteDialogComponent {
   protected readonly rows = computed(() => this.check()?.fix.rows ?? []);
   protected readonly meals = computed(() => this.check()?.fix.meals ?? []);
   protected readonly manual = computed(() => this.check()?.fix.manual ?? []);
+  /** 一位學生一格：學費少收和那天的便當都有的放同一格（擁有者 12-31） */
+  protected readonly students = computed(() => {
+    const meals = new Map(this.meals().map((m) => [m.studentId, m]));
+    const out: {
+      key: string;
+      studentId: string;
+      name: string;
+      row?: SessionFixRow;
+      meal?: SessionFixMeal;
+    }[] = this.rows().map((r) => ({
+      key: r.enrollmentId,
+      studentId: r.studentId,
+      name: r.studentName,
+      row: r,
+      meal: meals.get(r.studentId),
+    }));
+    const seen = new Set(out.map((s) => s.studentId));
+    for (const m of this.meals())
+      if (!seen.has(m.studentId))
+        out.push({ key: m.studentId, studentId: m.studentId, name: m.name, meal: m });
+    return out;
+  });
+  protected readonly fixTitle = computed(() =>
+    this.rows().length > 0 && this.meals().length > 0
+      ? '要少收學費、或那天訂了便當的學生：'
+      : this.rows().length > 0
+        ? '照堂數算學費的，要少收：'
+        : '那天訂了便當、沒有別的課：',
+  );
   /** 有人要少收卻沒有財務權限：不給刪 */
   protected readonly financeBlocked = computed(() => this.rows().length > 0 && !this.canFinance);
   protected readonly amountOf = (r: SessionFixRow) =>
@@ -112,6 +150,20 @@ export class SessionDeleteDialogComponent {
       this.rows().every((r) => !this.badAmount(r)) &&
       this.meals().every((m) => !!this.mealChoice()[m.studentId]),
   );
+
+  /** 按不下去時寫還差什麼（擁有者 12-31） */
+  protected readonly missing = computed(() => {
+    if (!this.check() || this.reasons().length > 0 || this.financeBlocked() || this.ready())
+      return '';
+    const meals = this.meals().filter((m) => !this.mealChoice()[m.studentId]).length;
+    const bad = this.rows().filter((r) => this.badAmount(r)).length;
+    return [
+      meals > 0 ? `還有 ${meals} 份餐沒選` : '',
+      bad > 0 ? `${bad} 位的少收金額不在範圍內` : '',
+    ]
+      .filter(Boolean)
+      .join('、');
+  });
 
   constructor() {
     this.load();
