@@ -119,6 +119,18 @@ export interface ParentPaidLine {
   /** 堂數制：買了幾堂、還剩幾堂（負的＝超上）；其他 null */
   purchased: number | null;
   remaining: number | null;
+  /** 堂數制：退掉幾堂；其他 null */
+  released: number | null;
+  /** 堂數制：已繳是扣掉退款之後的 */
+  refunded: boolean;
+  /** 課結束了、堂數還有剩（#3404）：class＝跟著班結束、withdrawn＝自己退班；還在上＝null */
+  ended: 'class' | 'withdrawn' | null;
+  /** 結束後財務已經決定把剩的堂數留著；還沒決定是 false */
+  kept: boolean;
+  /** 結束後，同一班又重新報名了 */
+  reenrolled: boolean;
+  /** 結束後還要來上的補課 YYYY-MM-DD，早的在前 */
+  makeups: string[];
 }
 
 export interface ParentInvoiceListParams {

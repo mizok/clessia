@@ -74,10 +74,25 @@
             data-testid="paid-lines"
           >
             @for (line of m.lines; track line.enrollmentId) {
-              @let text = paidLine(line);
+              @let text = paidLine(line, childName());
               <li class="m-0" data-testid="paid-line">
                 <span class="font-semibold">{{ text.label }}</span
                 >：<span class="text-band-ink-muted tabular-nums">{{ text.detail }}</span>
+                @if (text.ask && m.contacts.length) {
+                  <!-- 還沒決定剩的堂數怎麼處理（#3404）：電話直接按 -->
+                  <div class="flex flex-col" data-testid="paid-line-contacts">
+                    @for (c of m.contacts; track c.phone) {
+                      <span>
+                        {{ c.campusName }}
+                        <a
+                          class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-band-ink tabular-nums underline underline-offset-3"
+                          [href]="'tel:' + c.phone"
+                          >{{ c.phone }}</a
+                        >
+                      </span>
+                    }
+                  </div>
+                }
               </li>
             }
           </ul>

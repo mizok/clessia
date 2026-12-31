@@ -726,6 +726,12 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       paid: 0,
       purchased: null,
       remaining: null,
+      released: null,
+      refunded: false,
+      ended: null,
+      kept: false,
+      reenrolled: false,
+      makeups: [],
     });
     expect(result[2]).toMatchObject({
       mode: 'period',
@@ -804,6 +810,12 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
       paid: 6000,
       purchased: 12,
       remaining: 9,
+      released: 0,
+      refunded: false,
+      ended: null,
+      kept: false,
+      reenrolled: false,
+      makeups: [],
     });
     expect(result[1]).toMatchObject({ className: '國二英文班', paid: 4000 });
 
@@ -878,6 +890,54 @@ describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378
     expect(result.map((l) => [l['className'], l['paid']])).toEqual([
       ['國二英文班', 3000],
       ['國二自然班', 7000],
+    ]);
+  });
+
+  // 真的 SQL 由契約 `parent-billing-lines-3378` 守；這裡守挑哪幾筆與分得出保留
+  it('班結束後（#3404）：還有剩堂的排後面、分得出保留；自己退班還沒算錢、剩 0、月繳、還沒繳錢的不列', async () => {
+    const ended = (
+      id: string,
+      snapshot: { status: string; settled_at: string | null } | null,
+      over: Record<string, unknown> = {},
+    ) =>
+      enrollment(id, `班 ${id}`, 'session_pack', {
+        status: 'withdrawal',
+        effective_to: '2026-09-30',
+        enrollment_end_snapshots: snapshot,
+        session_packs: [{ purchased_count: 8, released_count: 0 }],
+        ...over,
+      });
+    const open = { status: 'active', settled_at: null };
+    const result = await lines(
+      {
+        enrollments: [
+          ended('open', open),
+          ended('kept', { status: 'active', settled_at: '2026-10-01T00:00:00Z' }),
+          // 排定改月繳、包還沒收掉：看包不看計費方式
+          ended('switched', open, { billing_mode: 'monthly' }),
+          ended('self', null),
+          ended('settling', null, { enrollment_withdrawal_plans: [{ ended_at: null }] }),
+          enrollment('now', '在上的班', 'monthly', { effective_from: '2026-09-20' }),
+          ended('used', open),
+          ended('month', open, { billing_mode: 'monthly', session_packs: [] }),
+          ended('unpaid', open, {
+            status: 'pending_payment',
+          }),
+        ],
+      },
+      fakePool(
+        { open: 8, kept: 8, switched: 8, self: 8, settling: 8, unpaid: 8, used: 1 },
+        { present: 1 },
+      ),
+    );
+    expect(
+      result.map((l) => [l['enrollmentId'], l['mode'], l['ended'], l['kept'], l['remaining']]),
+    ).toEqual([
+      ['now', 'monthly', null, false, null],
+      ['kept', 'session_pack', 'class', true, 7],
+      ['open', 'session_pack', 'class', false, 7],
+      ['self', 'session_pack', 'withdrawn', true, 7],
+      ['switched', 'session_pack', 'class', false, 7],
     ]);
   });
 

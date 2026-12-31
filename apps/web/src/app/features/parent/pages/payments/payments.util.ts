@@ -338,8 +338,13 @@ export function accountNumber(text: string): string | null {
  * - 月繳 `國二英文班（月繳）`：`12 月已繳 4,000 元`
  * - 期繳 `國二自然班（期繳・2027 上學期 2/1–6/30）`：`已繳 15,000 元`；現在不在任何一期 → `現在不在收費期間`
  * - 堂數 `國二數學班（堂數）`：`還剩 9 堂，買了 12 堂，已繳 6,000 元`；剩餘是負的寫 `已超上 N 堂`
+ * - 結束後堂數還有剩（#3404）：見 `endedDetail`；`ask` 時下面放可以按的電話
  */
-export function paidLine(line: ParentPaidLine): { label: string; detail: string } {
+export function paidLine(
+  line: ParentPaidLine,
+  childName: string,
+): { label: string; detail: string; ask?: boolean } {
+  if (line.ended) return { label: `${line.className}（堂數）`, ...endedDetail(line, childName) };
   const paid = `已繳 ${money(line.paid)} 元`;
   const paused = line.suspended ? '停權中，' : '';
   if (line.mode === 'monthly') {
@@ -363,4 +368,34 @@ export function paidLine(line: ParentPaidLine): { label: string; detail: string 
     label: `${line.className}（堂數）`,
     detail: `${paused}${left}，買了 ${line.purchased ?? 0} 堂，${paid}`,
   };
+}
+
+/**
+ * 結束後堂數還有剩的那一段（#3404 定案，https://github.com/mizok/clessia/issues/3404#issuecomment-8267289600 ）：
+ * 課怎麼了 → 堂數 → 錢 → 剩下的堂數怎麼辦。補課會把剩的用完時，不寫最後那句。
+ */
+function endedDetail(line: ParentPaidLine, childName: string): { detail: string; ask: boolean } {
+  const { makeups } = line;
+  const days = makeups.map(monthDay).join('、');
+  const start =
+    line.ended === 'withdrawn' && !line.reenrolled
+      ? `${childName}已經退班`
+      : line.reenrolled
+        ? `${childName}之前報名的這一期已經結束`
+        : `${childName}在這個班的課已經結束`;
+  const toCome = makeups.length
+    ? `，${days} 還有${makeups.length === 1 ? '一' : ` ${makeups.length} `}堂補課`
+    : '';
+  const remaining = line.remaining ?? 0;
+  const sessions =
+    `買了 ${line.purchased ?? 0} 堂，${line.released ? `退了 ${line.released} 堂，` : ''}目前還剩 ${remaining} 堂。` +
+    (makeups.length ? `${days} 來補課會用掉 ${makeups.length} 堂。` : '');
+  const paid = `${line.refunded ? '扣掉退給您的錢，' : ''}已繳 ${money(line.paid)} 元。`;
+  const usedUp = makeups.length >= remaining;
+  const next = usedUp
+    ? ''
+    : line.kept
+      ? '剩下的堂數會幫您留著，要用的時候請跟補習班說一聲。'
+      : '想知道剩下的堂數怎麼處理，可以問補習班。';
+  return { detail: `${start}${toCome}。${sessions}${paid}${next}`, ask: !usedUp && !line.kept };
 }
