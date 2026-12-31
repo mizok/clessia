@@ -22,7 +22,7 @@ import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { withdrawalSessions } from '../lib/withdraw-enrollment';
 import { canWaive, planSettlement } from '../lib/withdraw-settlement';
 import { cardPeriodsOf } from '../test-utils/card-periods';
-import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_ADMIN_USER, SEED_STAFF_USER } from '../test-utils/seed-borrow';
 
 // 只為了讓「通知發不出去」能發生；平常走真的那支
 vi.mock('../lib/notify-schedule', async (original) => {
@@ -154,9 +154,14 @@ run('#3471 補課名單：各呼叫端', () => {
     [hua, ming].filter((id) => rows.some((r) => r.user_id === parentOf[id]));
 
   beforeAll(async () => {
-    const admins = await q<{ id: string }>('select id from ba_user order by id limit 3');
     ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
-    const users = admins.map((a) => a.id).filter((id) => id !== ctx.userId);
+    const users = (
+      await q<{ id: string }>(
+        `select distinct user_id as id from user_roles
+          where ${SEED_ADMIN_USER} and user_id <> $1 order by user_id limit 2`,
+        [ctx.userId],
+      )
+    ).map((u) => u.id);
     ctx.orgId = await one('insert into organizations (name, leave_waiver_days) values ($1, 2)', [
       `c-3471-${Date.now()}`,
     ]);
@@ -631,7 +636,7 @@ run('#3471 補課名單：各呼叫端', () => {
       // 這堂沒有老師就不發，借一位：看的是「通知誰請假」
       const teacher = (
         await q<{ user_id: string }>(
-          "select user_id from user_roles where role = 'teacher' and user_id <> $1 limit 1",
+          `select user_id from user_roles where role = 'teacher' and ${SEED_STAFF_USER} and user_id <> $1 limit 1`,
           [ctx.userId],
         )
       )[0]!.user_id;
