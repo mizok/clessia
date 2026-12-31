@@ -279,6 +279,7 @@ export function createChildDb(
             orgId,
             classId: e.classId,
             studentId,
+            enrollmentId: e.id,
             since: await packSince(pool, {
               orgId,
               enrollmentId: e.id,

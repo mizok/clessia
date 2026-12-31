@@ -23,9 +23,9 @@ import { buildStudentDay } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import {
-  isOnAttendeeList,
   ENROLLED_STATUSES,
   ENROLLED_STATUS_OR,
+  ENDED_WITH_CLASS_OR,
   ENROLLMENT_RANGE_COLUMNS,
   rosterStateOf,
   toEnrollmentRange,
@@ -858,7 +858,9 @@ app.openapi(
       // 跟名單 GET 同一個前提（`rosterStateOf`）：退班靠 effective_to 收尾。退班沒有結束日＝資料不一致，fail-closed 不放
       .neq('status', 'void')
       .lte('effective_from', eventDate)
-      .or(`and(status.neq.withdrawal,effective_to.is.null),effective_to.gte.${eventDate}`);
+      .or(
+        `and(status.neq.withdrawal,effective_to.is.null),effective_to.gte.${eventDate},${ENDED_WITH_CLASS_OR}`,
+      );
 
     const states = rosterStatesOf(
       (validEnrollments ?? []) as unknown as RosterEnrollmentRow[],
@@ -1604,21 +1606,18 @@ app.openapi(
     );
     if (failed?.error) return c.json({ error: failed.error.message }, 500);
 
-    // 補課沒排他的不是他的課（#3471）
-    const mine = (rows: unknown) =>
-      ((rows ?? []) as Array<Record<string, unknown>>).filter((row) =>
-        isOnAttendeeList(row['attendee_ids'] as string[] | null, studentId),
-      );
-    const sessions = mine(sessionsResult.data).map((row) => ({
+    const sessions = ((sessionsResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
       sessionId: row['id'] as string,
       eventId: (row['event_id'] as string | null) ?? null,
       classId: row['class_id'] as string,
       startTime: (row['start_time'] as string | null) ?? null,
       endTime: (row['end_time'] as string | null) ?? null,
       status: row['status'] as string,
+      attendeeIds: row['attendee_ids'] as string[] | null,
     }));
 
     const day = buildStudentDay({
+      studentId,
       date,
       enrollments,
       sessions,
@@ -1628,12 +1627,13 @@ app.openapi(
         status: row['status'] as string,
       })),
       leaves: ((leavesResult.data ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow),
-      upcoming: mine(upcomingResult.data).map((row) => ({
+      upcoming: ((upcomingResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
         classId: row['class_id'] as string,
         date: row['session_date'] as string,
         startTime: (row['start_time'] as string | null) ?? null,
         endTime: (row['end_time'] as string | null) ?? null,
         status: row['status'] as string,
+        attendeeIds: row['attendee_ids'] as string[] | null,
       })),
     });
 

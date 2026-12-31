@@ -166,6 +166,7 @@ async function summariseEnrollment(
         orgId,
         classId: enrollment['class_id'] as string,
         studentId: enrollment['student_id'] as string,
+        enrollmentId,
         since: await packSince(db, { orgId, enrollmentId, asOf: getCurrentTaipeiDateString() }),
       });
     } catch (err) {

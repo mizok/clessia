@@ -205,7 +205,16 @@ async function listArrivals(
         ...fromCardRow(card, row.session_date),
         studentId: row.student_id,
         // 當作已經轉正式、沒停過（停權的堂上面濾掉了）
-        enrollments: [{ ...row, status: 'active', enrollment_pauses: [] }],
+        enrollments: [
+          {
+            ...row,
+            status: 'active',
+            enrollment_pauses: [],
+            enrollment_end_snapshots: null,
+            own_class: null,
+            enrollment_withdrawal_plans: [],
+          },
+        ],
         trialSessionIds: [],
         leaves,
       })),

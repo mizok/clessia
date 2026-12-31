@@ -1,6 +1,9 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 import { isCancelledSession, toSessionRows } from './cancelled-session';
 import {
   coversSession,
+  endedWithClassBefore,
   isOnSessionRoster,
   toEnrollmentRange,
   type EnrollmentRangeRow,
@@ -60,7 +63,11 @@ export function enrolledClassIdsOn(
 ): Set<string> {
   return new Set(
     enrollments
-      .filter((enrollment) => coversSession(toEnrollmentRange(enrollment), date))
+      .filter((enrollment) => {
+        const range = toEnrollmentRange(enrollment);
+        // 跟著班結束的也先圈進來：之後的補課有沒有他，看那堂的名單（#3471）
+        return coversSession(range, date) || endedWithClassBefore(range, date);
+      })
       .map((enrollment) => enrollment.class_id),
   );
 }
@@ -112,4 +119,43 @@ export function enrolledEventIds(
       );
     })
     .map((event) => event.id);
+}
+
+/** 刷卡站讀的報名：多一欄班在哪間分校 */
+export interface ScopedEnrollment extends ClassEnrollmentRow {
+  readonly classes: { readonly campus_id: string };
+}
+
+/**
+ * 他跟著班結束了，但 `date` 有一堂補課勾了他、沒停課、在這個範圍的分校（#3471）。
+ * 刷卡用：報名已經是退班，照 `isCardBlockedOn` 會被拒刷。`campusIds` null＝不限
+ */
+export async function hasMakeupAfterClassEnd(
+  supabase: SupabaseClient,
+  orgId: string,
+  studentId: string,
+  date: string,
+  p: {
+    readonly enrollments: readonly ScopedEnrollment[];
+    readonly campusIds: readonly string[] | null;
+  },
+): Promise<{ data: boolean; error: { message: string } | null }> {
+  const classIds = p.enrollments
+    .filter(
+      (e) =>
+        (!p.campusIds || p.campusIds.includes(e.classes.campus_id)) &&
+        endedWithClassBefore(toEnrollmentRange(e), date),
+    )
+    .map((e) => e.class_id);
+  if (classIds.length === 0) return { data: false, error: null };
+  const { data, error } = await supabase
+    .from('sessions')
+    .select('id')
+    .eq('org_id', orgId)
+    .in('class_id', classIds)
+    .eq('session_date', date)
+    .neq('status', 'cancelled')
+    .contains('attendee_ids', [studentId])
+    .limit(1);
+  return { data: (data ?? []).length > 0, error };
 }

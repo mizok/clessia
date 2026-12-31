@@ -145,11 +145,17 @@ run('復課回補出勤（#3229）', () => {
     return body.attendanceBackfillFailed;
   };
   /** 扣堂算式讀的出席數（停課的堂不算） */
-  const attended = (studentId: string) =>
+  const attended = async (studentId: string) =>
     attendanceStatusesViaSql(pool!, {
       orgId: ctx.orgId,
       classId: fx.dailyClass,
       studentId,
+      enrollmentId: (
+        await q<{ id: string }>(
+          'select id from enrollments where class_id = $1 and student_id = $2',
+          [fx.dailyClass, studentId],
+        )
+      )[0]!.id,
       since: null,
     });
   /** `課堂開始時間 學生 狀態`，照字典序 */

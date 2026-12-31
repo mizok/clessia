@@ -13,6 +13,7 @@ import { fetchAllPages } from './fetch-all-pages';
 import { inChunks } from './in-chunks';
 import { queueLeavesOnSessions } from './notify-leave';
 import {
+  ENDED_WITH_CLASS_OR,
   ENROLLMENT_RANGE_COLUMNS,
   isOnDayRoster,
   toEnrollmentRange,
@@ -562,7 +563,7 @@ async function notifyParents(
         ? q
         : q
             .lte('effective_from', sessionDates.at(-1)!)
-            .or(`effective_to.is.null,effective_to.gte.${sessionDates[0]}`)
+            .or(`effective_to.is.null,effective_to.gte.${sessionDates[0]},${ENDED_WITH_CLASS_OR}`)
     )
       .order('id')
       .range(from, to);

@@ -17,7 +17,7 @@ import {
 } from '../lib/campus-scope';
 import { buildScoresOverview, type OverviewEnrollment } from '../lib/scores-overview';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { CLASS_END_EMBED, loadDaySlots, ENROLLMENT_RANGE_COLUMNS } from '../lib/session-roster';
+import { loadDaySlots, ENROLLMENT_RANGE_COLUMNS } from '../lib/session-roster';
 import { classWriteScope, studentWriteScope } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
 import { TAIPEI_TIME_NOTE, toCsv } from '../lib/csv';
@@ -1732,7 +1732,7 @@ app.openapi(classExamStatsRoute, async (c) => {
   const { data: enrollmentRows, error: enrollmentsError } = await supabase
     .from('enrollments')
     .select<string, Omit<ExamEnrollmentRow, 'class_id'> & { students: { name: string } | null }>(
-      `student_id, ${ENROLLMENT_RANGE_COLUMNS}, ${CLASS_END_EMBED}, students(name)`,
+      `student_id, ${ENROLLMENT_RANGE_COLUMNS}, students(name)`,
     )
     .eq('org_id', orgId)
     .eq('class_id', classId)
@@ -1982,7 +1982,7 @@ app.openapi(examAggregatesRoute, async (c) => {
               supabase
                 .from('enrollments')
                 .select<string, ExamEnrollmentRow>(
-                  `class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, ${CLASS_END_EMBED}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
+                  `class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
                 )
                 .eq('org_id', orgId)
                 .neq('status', 'void'),
@@ -2285,7 +2285,7 @@ app.openapi(overviewRoute, async (c) => {
                 supabase
                   .from('enrollments')
                   .select<string, OverviewEnrollment>(
-                    `id, class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, ${CLASS_END_EMBED}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
+                    `id, class_id, student_id, ${ENROLLMENT_RANGE_COLUMNS}, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))`,
                   )
                   .eq('org_id', orgId)
                   // 同 academy-exam-roster：排除作廢、保留退班

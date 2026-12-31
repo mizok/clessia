@@ -1196,6 +1196,7 @@ run('班級提前結束／停用（R29，#3365）', () => {
           orgId: ctx.orgId,
           classId: klass,
           studentId: kid,
+          enrollmentId: enr,
           since: null,
         }),
         true,
