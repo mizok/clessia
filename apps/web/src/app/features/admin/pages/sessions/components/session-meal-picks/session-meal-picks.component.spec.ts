@@ -83,11 +83,11 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(ui.text()).not.toContain('今天的餐');
     expect(ui.rowText('小明')).toBe('小明 會取消');
     expect(ui.rowText('小美')).toBe(
-      '小美 便當訂在A 校。那天B 校還有課，要吃，取消後到「餐費管理」選B 校重訂會取消',
+      '小美 便當訂在A 校。1/27 B 校還有課，要吃的話，取消後到「餐費管理」選B 校重訂會取消',
     );
     ui.click('小美');
     expect(ui.rowText('小美')).toBe(
-      '小美 便當訂在A 校。那天B 校還有課，要吃，取消後到「餐費管理」選B 校重訂照訂、照收費',
+      '小美 便當訂在A 校。1/27 B 校還有課，要吃的話，取消後到「餐費管理」選B 校重訂照訂、照收費',
     );
     expect(ui.meals.choice()).toEqual({ cancel: ['a'], keep: ['b'], restore: [], drop: [] });
   });
@@ -189,7 +189,9 @@ describe('SessionMealPicksComponent（#3479）', () => {
     [{}, ['B 校', 'C 校'], '到「餐費管理」選B 校或C 校重訂'],
   ])('人在別校、操作的人 %o：寫他做得到的那一步', (who, elsewhere, step) => {
     const ui = render({ cancellable: [lost('a', '小美', {}, elsewhere)] }, {}, who);
-    expect(ui.rowText('小美')).toContain(`那天${elsewhere.join('、')}還有課，要吃，取消後${step}`);
+    expect(ui.rowText('小美')).toContain(
+      `1/27 ${elsewhere.join('、')}還有課，要吃的話，取消後${step}`,
+    );
   });
 
   it.each([
@@ -228,7 +230,7 @@ describe('SessionMealPicksComponent（#3479）', () => {
     expect(outside.map((l) => l.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
       '全部取消',
       '小文 便當訂在B 校，取消後請告訴B 校會取消',
-      '小美 便當訂在A 校。那天B 校還有課，要吃，取消後到「餐費管理」選B 校重訂會取消',
+      '小美 便當訂在A 校。1/27 B 校還有課，要吃的話，取消後到「餐費管理」選B 校重訂會取消',
     ]);
     expect(ui.meals.choice()!.cancel).toHaveLength(12);
   });

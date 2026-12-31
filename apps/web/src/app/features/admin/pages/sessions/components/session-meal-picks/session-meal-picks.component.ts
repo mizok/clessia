@@ -209,7 +209,7 @@ export class SessionMealPicksComponent {
         list.map((m) =>
           toRow(
             m,
-            this.elsewhereNote(m.campusName, m.elsewhere),
+            this.elsewhereNote(m),
             m.campusName === m.classCampusName
               ? line('')
               : line(`便當訂在${m.campusName}，取消後請告訴${m.campusName}`),
@@ -258,9 +258,14 @@ export class SessionMealPicksComponent {
    * 便當在這校、人那天在別校：留著也吃不到。重訂要先取消（別校看得到但改不了），
    * 而且要管餐費（`/api/meals` 收 manage_finance）、管得到那一校；做不到的人就寫請那校訂
    */
-  private elsewhereNote(campus: string, elsewhere: readonly string[]): Line {
+  private elsewhereNote({
+    campusName,
+    date,
+    elsewhere,
+  }: SessionMeal & { readonly elsewhere: readonly string[] }): Line {
     if (elsewhere.length === 0) return line('');
-    const text = `便當訂在${campus}。那天${elsewhere.join('、')}還有課，要吃，取消後`;
+    // 寫日期：調課視窗上面剛寫完新日期，「那天」會看成那一天
+    const text = `便當訂在${campusName}。${md(date)} ${elsewhere.join('、')}還有課，要吃的話，取消後`;
     const mine = this.auth.hasPermission('manage_finance')
       ? this.refData.campuses().map((c) => c.name)
       : [];
