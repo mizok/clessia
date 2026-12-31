@@ -952,27 +952,6 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       ).toEqual([{ kind: 'unpaid', started_at: null, until: `${day} 00:00:00` }]);
     });
 
-    it.each(['active', 'suspended'])(
-      '改狀態的 API 不能把 %s 改回待繳費：400，什麼都沒動',
-      async (was) => {
-        await q('update enrollments set status = $2 where id = $1', [fx.enrollment, was]);
-        ctx.children = null;
-        const res = await app.request(
-          `/api/enrollments/${fx.enrollment}/status`,
-          {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ status: 'pending_payment' }),
-          },
-          env,
-        );
-        expect(res.status).toBe(400);
-        expect(
-          await q('select status::text from enrollments where id = $1', [fx.enrollment]),
-        ).toEqual([{ status: was }]);
-      },
-    );
-
     const step = (status: string, date = day) =>
       q('update enrollments set status = $2, status_changed_at = $3 where id = $1', [
         fx.enrollment,

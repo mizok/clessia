@@ -8,7 +8,12 @@ import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { isOrphanAuthUser } from '../lib/orphan-auth-user';
 import { hasPermission, isOwner, PERMISSIONS, WILDCARD_PERMISSION } from '../lib/permissions';
-import { addedPermissions, checkRoleAssignment, sameSet } from '../lib/role-assignment';
+import {
+  addedPermissions,
+  checkRoleAssignment,
+  checkStaffTarget,
+  sameSet,
+} from '../lib/role-assignment';
 import {
   campusChipCounts,
   campusSelection,
@@ -602,11 +607,13 @@ async function loadRoleAssignment(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<{ roles: string[]; permissions: string[] }> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('user_roles')
     .select('role, permissions')
     .eq('user_id', userId)
     .in('role', ['admin', 'teacher']);
+  // 權限判斷靠這一查：查不到不等於「不是管理員」，丟給全域 onError（500），什麼都不寫（#3705）
+  if (error) throw new Error(`user_roles 讀取失敗：${error.message}`);
   const rows = (data ?? []) as Array<{ role: string; permissions?: unknown }>;
   const adminPermissions = rows.find((row) => row.role === 'admin')?.permissions;
   return {
@@ -618,6 +625,20 @@ async function loadRoleAssignment(
 async function targetIsOwner(supabase: SupabaseClient, userId: string): Promise<boolean> {
   const { roles, permissions } = await loadRoleAssignment(supabase, userId);
   return isOwner(roles, permissions);
+}
+
+/** 對象是管理員要 `manage_roles`、是擁有者只有本人（#3705，判準在 `checkStaffTarget`）；過了回 null */
+async function staffTargetDenied(
+  c: Context<AppEnv>,
+  targetUserId: string,
+): Promise<{ error: string; code: string } | null> {
+  const verdict = checkStaffTarget({
+    permissions: c.get('permissions') ?? [],
+    requesterUserId: c.get('userId'),
+    targetUserId,
+    target: await loadRoleAssignment(c.get('supabase'), targetUserId),
+  });
+  return verdict.ok ? null : { error: verdict.message, code: verdict.code };
 }
 
 async function checkUserIsAdmin(supabase: SupabaseClient, userId: string): Promise<boolean> {
@@ -1693,6 +1714,8 @@ app.openapi(updateRoute, async (c) => {
   }
 
   const userId = staffRow['user_id'] as string;
+  const targetDenied = await staffTargetDenied(c, userId);
+  if (targetDenied) return c.json(targetDenied, 403);
 
   // 掃碼機台（#1127）的角色、權限、科目不能改，分校只能換成另一個（仍然剛好一個）——
   // 建立時那組限制在這裡也要成立，否則 PUT 一次就把機台變成人、或變成綁兩校的機台。
@@ -2052,6 +2075,8 @@ app.openapi(archiveRoute, async (c) => {
   if (await targetIsOwner(supabase, staffRow['user_id'] as string)) {
     return c.json(OWNER_IMMUTABLE, 403);
   }
+  const targetDenied = await staffTargetDenied(c, staffRow['user_id'] as string);
+  if (targetDenied) return c.json(targetDenied, 403);
 
   // 停用帳號
   const { error: deactivateError } = await inOrg(
@@ -2162,6 +2187,8 @@ app.openapi(deactivateRoute, async (c) => {
   if (await targetIsOwner(supabase, staffRow['user_id'] as string)) {
     return c.json(OWNER_IMMUTABLE, 403);
   }
+  const targetDenied = await staffTargetDenied(c, staffRow['user_id'] as string);
+  if (targetDenied) return c.json(targetDenied, 403);
 
   const { error } = await inOrg(
     supabase.from('staff').update({ status: 'inactive' }).eq('id', id),
@@ -2237,6 +2264,8 @@ app.openapi(activateRoute, async (c) => {
   if (!isAdmin) {
     return c.json({ error: '僅管理員可啟用人員', code: 'FORBIDDEN' }, 403);
   }
+  const targetDenied = await staffTargetDenied(c, staffRow['user_id'] as string);
+  if (targetDenied) return c.json(targetDenied, 403);
 
   const { error } = await inOrg(
     supabase.from('staff').update({ status: 'active' }).eq('id', id),
@@ -2336,6 +2365,8 @@ app.openapi(deleteRoute, async (c) => {
   if (await targetIsOwner(supabase, staffRow['user_id'] as string)) {
     return c.json(OWNER_IMMUTABLE, 403);
   }
+  const targetDenied = await staffTargetDenied(c, staffRow['user_id'] as string);
+  if (targetDenied) return c.json(targetDenied, 403);
 
   /**
    * **#833：人員不能刪除，只能封存。**

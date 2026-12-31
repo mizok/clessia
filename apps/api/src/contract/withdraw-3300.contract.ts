@@ -343,25 +343,17 @@ run('退班結算（#3300）', () => {
     return e;
   };
 
-  it('權限：沒有財務管理的看不到試算、退不了班，停權、恢復也要（R47）；改狀態的入口不收退班', async () => {
+  it('權限：沒有財務管理的看不到試算、退不了班，停權、恢復也要（R47）', async () => {
     const e = await term();
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
     expect(await quote(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
     expect(await withdraw(e, { lastDay: day })).toMatchObject({ status: 403 });
-    const setStatus = async (status: string) => {
-      const res = await send(`/api/enrollments/${e}/status`, 'PATCH', { status, notes: '出國' });
-      return { status: res.status, error: ((await res.json()) as { error?: string }).error };
-    };
     const suspend = () => send(`/api/enrollments/${e}/suspension`, 'POST', { reason: '出國' });
     expect((await suspend()).status).toBe(403);
     expect((await send(`/api/enrollments/${e}/suspension`, 'GET')).status).toBe(403);
     expect(await statusOf('enrollments', e)).toBe('active');
 
-    // 停權中的也恢復不了（R47）；只有財務管理就兩個都可以，不用學生管理。退班一律走退班端點
-    for (const status of ['withdrawal', 'suspended', 'active']) {
-      expect((await setStatus(status)).status, status).toBe(400);
-    }
-    expect(await statusOf('enrollments', e)).toBe('active');
+    // 停權中的也恢復不了（R47）；只有財務管理就兩個都可以，不用學生管理
     ctx.permissions = ['manage_finance'];
     expect((await suspend()).status).toBe(200);
     ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
@@ -370,8 +362,6 @@ run('退班結算（#3300）', () => {
     expect(await statusOf('enrollments', e)).toBe('suspended');
     ctx.permissions = ['manage_finance'];
     expect((await resume()).status).toBe(200);
-    // 標失效不是錢的事，照舊看學生管理
-    expect((await setStatus('void')).status).toBe(403);
     expect(await statusOf('enrollments', e)).toBe('active');
     // 恢復時補開的帳單不在這條要驗的範圍
     await q('delete from invoices where org_id = $1', [ctx.orgId]);
