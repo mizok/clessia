@@ -16,6 +16,10 @@ import { CampusContextService } from '@core/campus-context.service';
 import { OrgSettingsService, type OrgSettings } from '@core/org-settings.service';
 import { InvoiceFormDialogComponent } from './invoice-form-dialog.component';
 import { accessibleName, studentInput } from '../../../../../../testing/accessible-name';
+import {
+  STUDENT_SEARCH_FAILED,
+  failStudentSearch,
+} from '../../../../../../testing/fail-student-search';
 
 /** 期限旁的「依設定」讀機構設定與權限（#2991 第 10 列）；預設：有財務設定、有改設定權限 */
 function settingsProviders(
@@ -230,6 +234,23 @@ describe('InvoiceFormDialogComponent', () => {
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
     fixture.detectChanges();
     expect(accessibleName(studentInput(fixture.nativeElement))).toBe('學生 *');
+  });
+
+  it('搜尋學生沒搜成：欄位下方寫出原因（#3734）', async () => {
+    await TestBed.configureTestingModule({
+      imports: [InvoiceFormDialogComponent],
+      providers: [
+        { provide: InvoicesService, useValue: {} },
+        { provide: StudentsService, useValue: { list: vi.fn() } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
+        { provide: MessageService, useValue: { add: vi.fn() } },
+        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        ...settingsProviders(),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
+    fixture.detectChanges();
+    expect(await failStudentSearch(fixture)).toBe(STUDENT_SEARCH_FAILED);
   });
 
   it('開立日預設＝台北今天（不是瀏覽器本地日，#2735 前置）', async () => {
