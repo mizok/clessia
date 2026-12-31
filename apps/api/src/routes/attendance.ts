@@ -587,6 +587,7 @@ app.openapi(
         description: '建立的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      404: { description: '找不到課堂，或這個學生不在這堂課的名單上' },
       409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
@@ -599,14 +600,14 @@ app.openapi(
 
     const roles = c.get('roles') ?? [];
 
-    const { data: ev } = (await supabase
+    const { data: ev, error: evError } = (await supabase
       .from('events')
       .select(
         'event_date, start_time, end_time, campus_id, sessions(id, class_id, status, attendee_ids)',
       )
       .eq('id', body.eventId)
       .eq('org_id', orgId)
-      .single()) as PostgrestSingleResponse<{
+      .maybeSingle()) as PostgrestSingleResponse<{
       event_date: string;
       start_time: string | null;
       end_time: string | null;
@@ -620,9 +621,10 @@ app.openapi(
             attendee_ids: string[] | null;
           }>
         | null;
-    }>;
+    } | null>;
 
-    if (!ev) return c.json({ error: '找不到課堂或無權限', message: undefined }, 500);
+    if (evError) return c.json({ error: '讀取課堂失敗', message: evError.message }, 500);
+    if (!ev) return c.json({ error: '找不到課堂', code: 'NOT_FOUND' }, 404);
 
     // 分校範圍（#966）：老師的範圍在下面；受限的管理員在這裡。出勤是扣堂上游
     if (
@@ -1097,6 +1099,7 @@ app.openapi(
         description: '更新後的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      404: { description: '找不到這筆出勤紀錄' },
       409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
@@ -1110,14 +1113,17 @@ app.openapi(
 
     const roles = c.get('roles') ?? [];
 
-    const { data: existing } = (await supabase
+    const { data: existing, error: existingError } = (await supabase
       .from('attendance_records')
       .select('event_id, student_id, status, events(event_date, campus_id, sessions(status))')
       .eq('id', id)
       .eq('org_id', orgId)
-      .single()) as PostgrestSingleResponse<RecordEventRef>;
+      .maybeSingle()) as PostgrestSingleResponse<RecordEventRef | null>;
 
-    if (!existing) return c.json({ error: '找不到出勤紀錄或無權限', message: undefined }, 500);
+    if (existingError) {
+      return c.json({ error: '讀取出勤紀錄失敗', message: existingError.message }, 500);
+    }
+    if (!existing) return c.json({ error: '找不到出勤紀錄', code: 'NOT_FOUND' }, 404);
 
     // 分校範圍（#966）：分校跟著這筆紀錄的課堂（`events.campus_id`）
     const existingEvent = (existing as { events?: unknown }).events;

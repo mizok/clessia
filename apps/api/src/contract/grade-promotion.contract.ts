@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { promoteGrades, revertPromotion } from '../lib/grade-promotion';
@@ -48,6 +48,26 @@ run('學年升級交易對真 Postgres（#1820）', () => {
         [id],
       )
     )[0]!;
+
+  /** 交易跑到含 `failOn` 的那句 SQL 就壞掉；前面的寫入都已經送出去了 */
+  const breaking = (failOn: string) =>
+    ({
+      connect: async () => {
+        const client = await pool.connect();
+        return new Proxy(client, {
+          get(target, key) {
+            if (key === 'query') {
+              return (text: string, values?: unknown[]) =>
+                text.includes(failOn)
+                  ? Promise.reject(new Error('契約注入的失敗'))
+                  : target.query(text, values);
+            }
+            const value = Reflect.get(target, key);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        }) as PoolClient;
+      },
+    }) as unknown as Pool;
 
   beforeAll(async () => {
     userId = (
@@ -156,5 +176,42 @@ run('學年升級交易對真 Postgres（#1820）', () => {
         now: new Date(),
       }),
     ).toEqual({ status: 'not-found' });
+  });
+
+  it('升級寫到一半壞掉（學生已改、紀錄還沒寫）→ 整批沒動、沒留下升級紀錄；之後再按就成功（#3741）', async () => {
+    const orgId = await org();
+    const j3 = await student(orgId, 'J3');
+    const s3 = await student(orgId, 'S3');
+    await expect(
+      promoteGrades(breaking('INSERT INTO grade_promotion_items'), {
+        orgId,
+        userId,
+        academicYear: 115,
+      }),
+    ).rejects.toThrow('契約注入的失敗');
+    expect(await state(j3)).toEqual({ grade: 'J3', is_active: true });
+    expect(await state(s3)).toEqual({ grade: 'S3', is_active: true });
+    expect(await q('SELECT id FROM grade_promotions WHERE org_id = $1', [orgId])).toEqual([]);
+
+    expect((await promoteGrades(pool, { orgId, userId, academicYear: 115 })).status).toBe('done');
+    expect((await state(j3)).grade).toBe('S1');
+  });
+
+  it('復原到一半壞掉（學生已改回、還沒記成復原）→ 學生維持升級後的樣子，仍可再復原（#3741）', async () => {
+    const orgId = await org();
+    const j3 = await student(orgId, 'J3');
+    const s3 = await student(orgId, 'S3');
+    const r = await promoteGrades(pool, { orgId, userId, academicYear: 115 });
+    if (r.status !== 'done') throw new Error('promote failed');
+    const input = { orgId, userId, promotionId: r.promotionId, now: new Date() };
+
+    await expect(
+      revertPromotion(breaking('UPDATE grade_promotions SET reverted_at'), input),
+    ).rejects.toThrow('契約注入的失敗');
+    expect(await state(j3)).toEqual({ grade: 'S1', is_active: true });
+    expect(await state(s3)).toEqual({ grade: 'S3', is_active: false });
+
+    expect(await revertPromotion(pool, input)).toMatchObject({ status: 'done', revertedCount: 2 });
+    expect((await state(j3)).grade).toBe('J3');
   });
 });
