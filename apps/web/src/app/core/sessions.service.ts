@@ -544,7 +544,7 @@ export class SessionsService {
 
   /**
    * 刪除一堂（排錯了，#3481）：通知課表更正、照堂數折算的少收、餐取消或保留。
-   * 擋的回 409 帶 `blocks`；名單或帳單變了 409 `FIX_STALE`；沒有課務＋財務 403 `DELETE_PERMISSION_REQUIRED`
+   * 擋的回 409 帶 `blocks`；名單或帳單變了 409 `FIX_STALE`；沒有課程管理＋財務管理 403 `DELETE_PERMISSION_REQUIRED`
    */
   deleteSession(
     sessionId: string,

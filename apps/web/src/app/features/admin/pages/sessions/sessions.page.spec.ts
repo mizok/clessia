@@ -186,7 +186,7 @@ describe('SessionsPage', () => {
       ],
     }).compileComponents();
 
-    // 看得到操作紀錄（#3394）；刪除這堂要課務＋財務（#3705）
+    // 看得到操作紀錄（#3394）；刪除這堂要課程管理＋財務管理（#3705）
     TestBed.inject(AuthService)['_permissions'].set([
       'view_reports',
       'manage_courses',
@@ -1663,7 +1663,7 @@ describe('SessionsPage', () => {
     expect(labels({ sessionDate: '2026-04-01', status: 'cancelled' })).toContain('刪除這堂');
   });
 
-  it('刪除這堂要課務＋財務兩個都有，少一個就不出現（不反灰；擁有者 12-31，#3705）', () => {
+  it('刪除這堂要課程管理＋財務管理兩個都有，少一個就不出現（不反灰；擁有者 12-31，#3705）', () => {
     const labels = () =>
       menuFor(makeSession({ sessionDate: '2026-04-15', startTime: '21:00' })).map((i) => i.label);
     const perms = TestBed.inject(AuthService)['_permissions'];

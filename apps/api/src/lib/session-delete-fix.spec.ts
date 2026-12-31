@@ -50,7 +50,7 @@ describe('checkDecision：送來的決定對不對得上', () => {
     meals: [{ studentId: 's2', cancel: false }],
   };
 
-  it('對得上、有財務權限＝null', () => {
+  it('對得上＝null', () => {
     expect(checkDecision(plan, ok)).toBeNull();
   });
 

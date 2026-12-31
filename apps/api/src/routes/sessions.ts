@@ -5664,13 +5664,13 @@ const DeleteBlockSchema = z.enum([
 const MoneySchema = z.object({ total: z.number().int(), netPaid: z.number().int() });
 
 /**
- * 刪課（預覽與刪除）要課務＋財務兩個都要（擁有者 12-31，#3705）。在路由裡擋、不用 mount 的 except：
+ * 刪課（預覽與刪除）要課程管理＋財務管理兩個都要（擁有者 12-31，#3705）。在路由裡擋、不用 mount 的 except：
  * except 對 GET 放行（預覽擋不到），而且是取代不是疊加（會變成只要財務）。
  */
 const canDeleteSessions = (permissions: readonly string[]) =>
   hasPermission(permissions, 'manage_courses') && hasPermission(permissions, 'manage_finance');
 const DELETE_FORBIDDEN = {
-  error: '刪除課堂要有課務管理與財務管理權限',
+  error: '刪除課堂要有課程管理與財務管理權限',
   code: 'DELETE_PERMISSION_REQUIRED',
 } as const;
 
@@ -5736,7 +5736,7 @@ const SessionDeleteBodySchema = z.object({
 
 const sessionDeleteErrors = {
   403: {
-    description: '沒有課務管理＋財務管理權限；或沒有這個分校的權限',
+    description: '沒有課程管理＋財務管理權限；或沒有這個分校的權限',
     content: { 'application/json': { schema: ErrorSchema } },
   },
   404: { description: '課堂不存在', content: { 'application/json': { schema: ErrorSchema } } },

@@ -426,7 +426,7 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
       );
     }
     // #3481：排錯了就刪（通知家長課表更正、照堂數算學費的當場少收）；開始上課後只能停課。能不能刪由伺服器在視窗裡說
-    // 只給課務＋財務兩個都有的人（擁有者 12-31，#3705；伺服器也擋），沒有的不出現、不反灰
+    // 只給課程管理＋財務管理兩個都有的人（擁有者 12-31，#3705；伺服器也擋），沒有的不出現、不反灰
     const canDelete =
       this.auth.hasPermission('manage_courses') && this.auth.hasPermission('manage_finance');
     if (

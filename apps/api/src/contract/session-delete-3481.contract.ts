@@ -1212,7 +1212,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(parent!.body).toContain('已繳的會退給您。');
     });
 
-    it('刪課的預覽與刪除都要課務＋財務兩個都要，少一個就 403、什麼都沒動（擁有者 12-31，#3705）', async () => {
+    it('刪課的預覽與刪除都要課程管理＋財務管理兩個都要，少一個就 403、什麼都沒動（擁有者 12-31，#3705）', async () => {
       const m = await midway();
       const id = at(m, '2027-03-23');
       const tries = async (permissions: string[]) => {
@@ -1231,7 +1231,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
       expect(courses.check.body['code']).toBe('DELETE_PERMISSION_REQUIRED');
       expect(courses.del.status).toBe(403);
       expect(courses.del.body['code']).toBe('DELETE_PERMISSION_REQUIRED');
-      // 只有財務：預覽在路由擋；刪除在掛載就被 manage_courses 擋（寫入要課務），一樣 403
+      // 只有財務：預覽在路由擋；刪除在掛載就被 manage_courses 擋（寫入要課程管理），一樣 403
       const finance = await tries(['manage_finance']);
       expect(finance.check.status).toBe(403);
       expect(finance.check.body['code']).toBe('DELETE_PERMISSION_REQUIRED');
