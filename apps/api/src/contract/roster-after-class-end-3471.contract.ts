@@ -324,6 +324,7 @@ run('#3471 班結束之後的課認名單', () => {
         'classes',
         'courses',
         'subjects',
+        'staff',
         'campuses',
         'audit_logs',
       ]) {
