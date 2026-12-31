@@ -7,6 +7,7 @@ import { endFinishedClasses } from '../lib/class-auto-end';
 import { applyClassEnd } from '../lib/class-end';
 import { classSettleList } from '../lib/class-settle';
 import { enqueueClassSettleNotices } from '../lib/class-settle-notice';
+import { planSettlement } from '../lib/withdraw-settlement';
 import { PERMISSIONS } from '../lib/permissions';
 import { withTx } from '../lib/pg-tx';
 import { packsLeft } from '../lib/session-pack-sql';
@@ -666,6 +667,12 @@ run('#3471 班結束之後的課認名單', () => {
         [keep('2026-02-01', '2026-02-15'), waive('2026-02-15')],
         [0, 10],
       ],
+      [
+        '照收 → 改少收 → 上課：扣新的',
+        [[10, 7]],
+        [keep('2026-02-01', '2026-02-05'), waive('2026-02-05')],
+        [0, 9],
+      ],
       ['上課 → 少收：扣舊的', [[10, 6]], [waive('2026-02-11')], [0, 10]],
       [
         '少收 → 改照收 → 上課：扣舊的',
@@ -728,6 +735,23 @@ run('#3471 班結束之後的課認名單', () => {
       await buy(w.again);
       await move(w.feb, '2026-02-08', FEB, [w.old.student]);
       await came(w.old, [w.feb]);
+      expect(await left(w.old, w.again)).toEqual([10, 9]);
+    });
+
+    it('新的還沒繳費，2/8 調到 2/10、名單有他、上課前請假：是新的平常課，照扣新的一堂', async () => {
+      const w = await rejoined('session_pack', 'session_pack');
+      await q("update enrollments set status = 'pending_payment' where id = $1", [w.again.id]);
+      await q('update classes set leave_deducts_session = true where id = $1', [w.klass]);
+      await buy(w.old);
+      await buy(w.again);
+      await move(w.feb, '2026-02-08', FEB, [w.old.student]);
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by,
+                                     submitted_by_role, created_at)
+         values ($1, $2, $3, $3, $4, 'admin', '2026-02-01')`,
+        [ctx.orgId, w.old.student, FEB, ctx.admin],
+      );
+      await mark(w.feb, w.old, 'on_leave');
       expect(await left(w.old, w.again)).toEqual([10, 9]);
     });
 
@@ -801,6 +825,19 @@ run('#3471 班結束之後的課認名單', () => {
       await came(s.old, s.ids);
       expect(await left(s.old, s.again)).toEqual([7, 9]);
     });
+
+    it('自己 1/20 退班、2/1 重報，1/13 調到 2/3：舊的還沒走時的課也不搶，期繳收、買堂數扣新的', async () => {
+      const p = await rejoined('period', 'period', true);
+      await move(p.ids[1]!, '2026-01-13', MADE, null);
+      expect(await p.billed()).toEqual([1, 800]);
+
+      const s = await rejoined('session_pack', 'session_pack', true);
+      await move(s.ids[1]!, '2026-01-13', MADE, null);
+      await buy(s.old);
+      await buy(s.again);
+      await came(s.old, s.ids.slice(0, 3));
+      expect(await left(s.old, s.again)).toEqual([8, 9]);
+    });
   });
 
   it('刷卡：今天的補課有勾他就收、寫成出席；沒勾的、補課停掉的照擋', async () => {
@@ -818,7 +855,8 @@ run('#3471 班結束之後的課認名單', () => {
       [makeup],
     );
     await endFinishedClasses(pool!, today, [ctx.orgId]);
-    const swipe = async (kid: Kid) => {
+    const elsewhere = await newClass();
+    const swipe = async (kid: Kid, at = campus) => {
       const cardCode = `CK1-${crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
       await q(
         `update checkin_cards set revoked_at = now() where student_id = $1 and revoked_at is null`,
@@ -832,7 +870,7 @@ run('#3471 班結束之後的課認名單', () => {
       return post('/api/daily-checkins', {
         cardCode,
         checkinDate: today,
-        campusId: campus,
+        campusId: at,
         source: 'scan',
       });
     };
@@ -840,6 +878,10 @@ run('#3471 班結束之後的課認名單', () => {
     await q("update sessions set status = 'cancelled' where id = $1", [makeup]);
     expect(await swipe(picked)).toMatchObject({ status: 403, body: { code: 'CARD_BLOCKED' } });
     await q("update sessions set status = 'scheduled' where id = $1", [makeup]);
+    expect(await swipe(picked, elsewhere.campus), '在別的分校刷').toMatchObject({
+      status: 403,
+      body: { code: 'CARD_BLOCKED' },
+    });
     expect((await swipe(picked)).status).toBeLessThan(300);
     expect(
       await q(
@@ -1023,6 +1065,28 @@ run('#3471 班結束之後的課認名單', () => {
       expect(await mealsOf(out)).toEqual([MADE]);
     });
 
+    it('開帳時預定 1/20 走、後來取消：那張只算到 1/20 的兩堂，調到 1/25 那堂不算進去', async () => {
+      const { klass, ids } = await january();
+      const kid = await enroll(klass, { to: END });
+      await q(
+        `insert into enrollment_withdrawal_plans (org_id, enrollment_id, last_day, reason, created_at, ended_at)
+         values ($1, $2, '2026-01-20', '搬家', '2026-01-01', '2026-01-10')`,
+        [ctx.orgId, kid.id],
+      );
+      await move(ids[1]!, '2026-01-13', '2026-01-25', [kid.student]);
+      await bill(kid);
+      const planned = await planSettlement(pool!, {
+        orgId: ctx.orgId,
+        enrollmentId: kid.id,
+        lastDay: '2026-01-20',
+        today: '2026-01-20',
+        now: '23:59',
+      });
+      expect(planned.ok && planned.plan.invoices.map((i) => i.usage)).toEqual([
+        { used: 2, total: 2, unit: 'session' },
+      ]);
+    });
+
     it('補課上課前請假，堂數制不扣；沒請假、點成缺席的照扣', async () => {
       const { klass, last } = await january();
       const [off, absent] = [
@@ -1092,6 +1156,54 @@ run('#3471 班結束之後的課認名單', () => {
       expect((await keys(klass)).map((k) => k.key)).toEqual([
         expect.stringMatching(/^class_ended:.+:2026-01-25$/),
       ]);
+    });
+
+    it('補課還沒上完、之後另有一餐要退：先列那一餐，堂數與通知等上完；補課那天的餐留著', async () => {
+      const { campus, klass, last } = await january();
+      const kid = await enroll(klass, { to: END, mode: 'session_pack' });
+      await q(
+        `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at)
+         values ($1, $2, 10, '2026-01-01')`,
+        [ctx.orgId, kid.id],
+      );
+      const inv = await one(
+        "insert into invoices (org_id, campus_id, student_id, issued_at) values ($1, $2, $3, '2026-01-02')",
+        [ctx.orgId, campus, kid.student],
+      );
+      const item = await one(
+        "insert into invoice_items (invoice_id, type, amount) values ($1, 'meal', 160)",
+        [inv],
+      );
+      for (const day of [MADE, '2026-02-10'])
+        await q(
+          `insert into meal_records (org_id, student_id, meal_date, campus_id, ordered, chargeable,
+                                     unit_price, invoice_item_id)
+           values ($1, $2, $3, $4, true, true, 80, $5)`,
+          [ctx.orgId, kid.student, day, campus, item],
+        );
+      await move(last, '2026-01-27', MADE, [kid.student]);
+      await autoEnd();
+      const seen = async (today: string) => {
+        const row = await settle(klass, kid, today);
+        await fire(today);
+        return [row?.meals.map((m) => m.date), row?.packLeft !== null, (await keys(klass)).length];
+      };
+      expect(await seen('2026-02-01')).toEqual([['2026-02-10'], false, 0]);
+      expect(await seen('2026-02-04')).toEqual([['2026-02-10'], true, 1]);
+    });
+
+    it('隔天已經通知過，之後才排補課（1/25）：上完要再通知一次', async () => {
+      const { klass } = await january();
+      const kid = await enroll(klass);
+      await bill(kid);
+      await endEarly(klass, '2026-01-15');
+      await fire('2026-01-16');
+      expect(await keys(klass)).toHaveLength(1);
+      await session(klass, '2026-01-25', [kid.student]);
+      await fire('2026-01-25');
+      expect(await keys(klass)).toHaveLength(1);
+      await fire('2026-01-26');
+      expect(await keys(klass)).toHaveLength(2);
     });
 
     it('補課（1/25）前一天取消：結束日早就過了 7 天，照發', async () => {
