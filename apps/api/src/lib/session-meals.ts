@@ -64,8 +64,19 @@ export class MealsChangedError extends Error {
 }
 
 /**
+ * 便當看的「這堂有他」（報名 `e`、課 `s`）：還沒繳費的算（人會來，#3468）、看生效區間；停權的不算；
+ * 補課只算名單上的。今天的便當名單（`meals-today.ts`，#3705 D）共用這一句
+ */
+export const MEAL_ENROLLED_ON_SESSION_SQL = `${ON_ATTENDEE_LIST_SQL}
+       and case when e.status = 'pending_payment' then e.effective_from <= s.session_date
+             and (e.effective_to is null or e.effective_to >= s.session_date)
+           else ${enrolledOnSessionSql(SUSPENSIONS_SQL)} end`;
+
+/** 試聽的（`trial_requests` 別名 `tr`）也算有課（#3494）：排好的、上完的 */
+export const MEAL_TRIAL_SQL = `tr.student_id is not null and tr.status in ('scheduled', 'completed')`;
+
+/**
  * 這幾堂課（`$2`）的名單：學生、日期、分校、班。別名 `e`、`s` 給共用判準用。
- * 還沒繳費的算（人會來，#3468）；停權的不算；補課只算名單上的。
  */
 const ROSTER = `
   slots as (
@@ -79,16 +90,13 @@ const ROSTER = `
     select e.student_id, s.session_date as day, s.campus_id, s.class_id, false as trial
       from slots s
       join public.enrollments e on e.class_id = s.class_id and e.org_id = $1::uuid
-     where ${ON_ATTENDEE_LIST_SQL}
-       and case when e.status = 'pending_payment' then e.effective_from <= s.session_date
-             and (e.effective_to is null or e.effective_to >= s.session_date)
-           else ${enrolledOnSessionSql(SUSPENSIONS_SQL)} end
+     where ${MEAL_ENROLLED_ON_SESSION_SQL}
     union all
     select tr.student_id, s.session_date, s.campus_id, s.class_id, true
       from slots s
       join public.trial_sessions ts on ts.session_id = s.id
       join public.trial_requests tr on tr.id = ts.trial_request_id
-     where tr.org_id = $1::uuid and tr.student_id is not null and tr.status in ('scheduled', 'completed')
+     where tr.org_id = $1::uuid and ${MEAL_TRIAL_SQL}
   ),
   -- 一人一天一列：餐一天只有一份
   people as (

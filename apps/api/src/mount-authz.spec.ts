@@ -82,6 +82,7 @@ const EXPECTED: Record<string, Expected> = {
   '/api/cancelled-unmade': { roles: ADMIN },
   '/api/class-settlements': { roles: ADMIN, all: 'manage_finance' },
   '/api/meals': { roles: ADMIN, all: 'manage_finance' },
+  '/api/meals-today': { roles: ADMIN, all: 'basic_operations' },
   '/api/billing-runs': { roles: ADMIN, all: 'manage_finance' },
   '/api/period-moves': { roles: ADMIN, all: 'manage_finance' },
   // #1732：連續請假可不收費的明細有餐費單價、計費方式，讀也擋
@@ -521,6 +522,8 @@ const BASIC_CAN_READ = [
   'GET /api/class-logs',
   'GET /api/billing-periods',
   'GET /api/billing-calendars',
+  // #3705 D：今天的便當名單（只有名字、班、分校、請假，沒有金額）
+  'GET /api/meals-today',
 ];
 
 const BASIC_CANNOT_READ = [
