@@ -413,10 +413,11 @@ run('家長繳費頁上方摘要分行（R40，#3378）', () => {
       ]);
     });
 
-    it('自己退班：財務處理過、還有剩的列；還沒處理的不列', async () => {
+    it('自己退班：錢還沒算完的不列，算完還有剩才列、剩的都退掉就不列', async () => {
       const now = await endedClass('甲班', { was: null });
       const planned = await endedClass('乙班', { was: null, plan: 'done' });
       await endedClass('丙班', { was: null, plan: 'open' });
+      await endedClass('丁班', { was: null, plan: 'done', attended: 5, released: 3 });
       const result = await lines(ctx.ended);
       expect(result).toHaveLength(2);
       for (const { enrollment } of [now, planned]) {
