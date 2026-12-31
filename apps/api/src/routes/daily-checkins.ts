@@ -123,7 +123,7 @@ app.use('*', async (c, next) => {
     isKioskOnly(c.get('roles')) &&
     !(c.req.method === 'POST' && c.req.path.endsWith('/daily-checkins'))
   ) {
-    return c.json({ error: '掃碼機台只能打卡', code: 'FORBIDDEN' }, 403);
+    return c.json({ error: '到班機台只能打卡', code: 'FORBIDDEN' }, 403);
   }
   return next();
 });
@@ -170,7 +170,7 @@ app.openapi(
     const scanned = isKioskOnly(c.get('roles')) || rest.source === 'scan';
 
     if (scanned && rest.sessionIds) {
-      return c.json({ error: '掃碼不能指定堂次', code: 'BAD_REQUEST' }, 400);
+      return c.json({ error: '刷卡不能指定堂次', code: 'BAD_REQUEST' }, 400);
     }
 
     // 舊版卡（QR＝學生 id）停用（#2053：#2055 上線 30 天過渡期已過）。同一句話給兩條路：

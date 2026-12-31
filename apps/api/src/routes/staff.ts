@@ -1301,7 +1301,7 @@ app.openapi(createRouteDef, async (c) => {
     ) {
       return c.json(
         {
-          error: '掃碼機台只能單獨建立、綁一個分校，不能帶權限、科目或 email',
+          error: '到班機台只能單獨建立、綁一個分校，不能帶權限、科目或 email',
           code: 'INVALID_KIOSK',
         },
         400,
@@ -1670,7 +1670,7 @@ app.openapi(updateRoute, async (c) => {
       .maybeSingle();
     if ((kioskRole as { role?: string } | null)?.role === 'kiosk') {
       return c.json(
-        { error: '掃碼機台只能改名稱、狀態與綁定的分校（一個）', code: 'INVALID_KIOSK' },
+        { error: '到班機台只能改名稱、狀態與綁定的分校（一個）', code: 'INVALID_KIOSK' },
         400,
       );
     }

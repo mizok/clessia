@@ -192,7 +192,7 @@ BEGIN
   INSERT INTO public.user_roles (user_id, role, permissions)
   VALUES ('40000000-0000-0000-0000-000000000088', 'kiosk', '[]'::jsonb)
   ON CONFLICT (user_id, role) DO NOTHING;
-  UPDATE public.staff SET display_name = '門口掃碼機台', status = 'active'
+  UPDATE public.staff SET display_name = '門口平板', status = 'active'
    WHERE org_id = v_org AND user_id = '40000000-0000-0000-0000-000000000088';
   INSERT INTO public.staff_campuses (staff_id, campus_id)
   SELECT id, v_wenshan FROM public.staff

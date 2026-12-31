@@ -208,7 +208,7 @@ Tags: `architecture`, `auth`, `oauth`, `google`
 
 Links to: [[architecture/line-oauth-login]], [[architecture/deploying]], [[architecture/pwa-oauth-handoff]]
 
-## [[architecture/kiosk-checkin|到班掃碼機台：登入後的掃碼頁＋機台身分（kiosk 角色）]]
+## [[architecture/kiosk-checkin|到班機台：登入後的掃碼頁＋機台身分（kiosk 角色）]]
 
 使用者裁 #1127：掃碼頁搬到登入後、不做免登入端點。機台身分用新角色 kiosk（user_roles 列舉加值），不用「零權限 admin」—— ADMIN_ONLY 的掛載多半只擋寫，零權限 admin 讀得到學生／家長名冊，機台放在門口等於公開名冊。kiosk 綁單一分校（staff_campuses），只掛得進 POST /api/daily-checkins 與掃碼頁要的那幾支窄讀；分校強制取帳號的、不吃 body。帳號由有 manage_staff 的管理員在人員頁建立，用既有的一次性登入連結 QR 在平板上登入。行政人員也可從管理端開同一頁。公開入口拿掉、/qr-checkin 轉登入。
 

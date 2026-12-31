@@ -1,5 +1,5 @@
 ---
-title: 到班掃碼機台：登入後的掃碼頁＋機台身分（kiosk 角色）
+title: 到班機台：登入後的掃碼頁＋機台身分（kiosk 角色）
 summary: 使用者裁 #1127：掃碼頁搬到登入後、不做免登入端點。機台身分用新角色 kiosk（user_roles 列舉加值），不用「零權限 admin」—— ADMIN_ONLY 的掛載多半只擋寫，零權限 admin 讀得到學生／家長名冊，機台放在門口等於公開名冊。kiosk 綁單一分校（staff_campuses），只掛得進 POST /api/daily-checkins 與掃碼頁要的那幾支窄讀；分校強制取帳號的、不吃 body。帳號由有 manage_staff 的管理員在人員頁建立，用既有的一次性登入連結 QR 在平板上登入。行政人員也可從管理端開同一頁。公開入口拿掉、/qr-checkin 轉登入。
 category: architecture
 status: draft
@@ -7,7 +7,7 @@ updated: 2026-12-29
 tags: [architecture, attendance, authorization, kiosk, migration]
 ---
 
-# 到班掃碼機台（#1127）
+# 到班機台（#1127）
 
 > 使用者裁（10-03 15:4x）：掃碼機不該放在任何人都進得來的公開入口頁；掃碼端點與頁面改成需要登入
 > （分校的機台帳號，或行政人員登入後開啟的到班打卡頁），**不做免登入端點**。公開頁的入口拿掉或導向登入。
@@ -47,7 +47,7 @@ tags: [architecture, attendance, authorization, kiosk, migration]
 
 ### 3. 帳號怎麼開
 
-人員管理頁（要 `manage_staff`）加「新增掃碼機台」：名稱＋分校 →
+人員管理頁（要 `manage_staff`）加「新增到班機台」：名稱＋分校 →
 `admin.createUser`（佔位 email，同家長的 `@phone.internal` 作法）＋ `user_roles(kiosk)` ＋ `staff_campuses` →
 直接畫一次性登入連結的 QR（複用 `login-link-dialog`）。平板掃 QR 就登入。
 停用＝把帳號 status 改掉（既有的停用路徑），session 跟著失效。
