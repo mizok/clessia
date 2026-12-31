@@ -54,7 +54,7 @@ interface DayClassRow {
   readonly classes: { campus_id: string; sessions: ReadonlyArray<{ start_time: string }> };
 }
 
-/** 每位學生當天最早那堂課在哪間分校；同時開始就取 id 小的，結果才固定 */
+/** 每位學生當天最早那堂沒停的課在哪間分校；同時開始就取 id 小的，結果才固定 */
 export function earliestCampus(rows: readonly DayClassRow[]): Map<string, string> {
   const best = new Map<string, readonly [string, string]>();
   for (const { student_id, classes } of rows) {
@@ -558,7 +558,7 @@ app.openapi(
       (row) => !locked.has(row.studentId) && !otherCampus.has(row.studentId),
     );
 
-    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天最早那堂課的分校。
+    // 這份便當算哪間分校（#3298）：選了分校就是那校；沒選就沿用原本記的、或當天沒停的課裡最早那堂的分校（#3479）。
     // 取消過又要重訂的不沿用（#3468）：可能就是那校沒課了才取消的，重新看當天的課；當天沒課才用原本的
     const campusOf = new Map<string, string>();
     const undecided: string[] = [];
@@ -576,12 +576,13 @@ app.openapi(
         let query = supabase
           .from('enrollments')
           .select(
-            `id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time)), ${WITH_CLASS_EMBED}`,
+            `id, student_id, classes!inner(campus_id, sessions!inner(session_date, start_time, status)), ${WITH_CLASS_EMBED}`,
           )
           .eq('org_id', orgId)
           .eq('enrollment_end_snapshots.status', 'active')
           .or(orEndedWithClass('active'))
-          .eq('classes.sessions.session_date', date);
+          .eq('classes.sessions.session_date', date)
+          .neq('classes.sessions.status', 'cancelled');
         if (campusIds) query = query.in('classes.campus_id', campusIds);
         return query.order('id').range(from, to);
       });

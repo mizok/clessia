@@ -197,6 +197,7 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
     'leave_requests',
     'trial_requests',
     'sessions',
+    'events',
     'enrollments',
     'students',
     'classes',
@@ -268,6 +269,20 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
     await meal(m, day(-7));
     const { plan } = await change({ cancel: [now, past] });
     expect(plan.cancellable.map((x) => [x.date, x.today])).toEqual([[today, true]]);
+  });
+
+  it('11 恢復上課：今天的問訂回，過去的不問', async () => {
+    const both = [await session(fx.english, today), await session(fx.english, day(-7))];
+    const m = await kid('小明', fx.english);
+    for (const date of [today, day(-7)]) {
+      await q('update meal_records set ordered = false, cancelled_batch_id = $2 where id = $1', [
+        await meal(m, date),
+        randomUUID(),
+      ]);
+    }
+    await q("update sessions set status = 'cancelled' where id = any($1)", [both]);
+    const { plan } = await change({ restore: both });
+    expect(plan.restorable.map((x) => [x.date, x.today])).toEqual([[today, true]]);
   });
 
   it('4 那天還有別的課：同分校的不列、只剩別校的列出並帶校名；餐訂在別校的，哪一校有課都不列', async () => {
@@ -537,6 +552,7 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
         `select jsonb_build_object(
            'sessions', (select jsonb_agg(to_jsonb(s) order by s.id) from sessions s where s.org_id = $1),
            'meals', (select jsonb_agg(to_jsonb(m) order by m.id) from meal_records m where m.org_id = $1),
+           'events', (select jsonb_agg(to_jsonb(e) order by e.id) from events e where e.org_id = $1),
            'attendance', (select jsonb_agg(to_jsonb(a) order by a.id) from attendance_records a where a.org_id = $1),
            'changes', (select jsonb_agg(to_jsonb(c) order by c.id) from schedule_changes c where c.org_id = $1),
            'notices', (select count(*) from notifications n where n.org_id = $1)
@@ -552,11 +568,30 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
       if (entry === '恢復上課') await change({ cancel: [s] }, cancelAll);
       return { s, id };
     };
+    /** 那堂點過名：班上每位都出席 */
+    const takeAttendance = async (sessionId: string) => {
+      const event = await one(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id, attendance_taken_at)
+         values ($1, 'session', '英文', $2, '18:00', '20:00', $3, now())`,
+        [ctx.orgId, D7, fx.a],
+      );
+      await q('update sessions set event_id = $2 where id = $1', [sessionId, event]);
+      const { length } = await q(
+        `insert into attendance_records (org_id, event_id, student_id, status, recorded_by, recorded_by_role)
+         select e.org_id, $2, e.student_id, 'present', $3, 'admin'
+           from enrollments e join sessions s on s.class_id = e.class_id where s.id = $1
+         returning id`,
+        [sessionId, event, ctx.userId],
+      );
+      expect(length).toBe(1);
+    };
     const ENTRIES = Object.keys(PATHS) as Entry[];
     const LOSING = ENTRIES.filter((e) => e !== '恢復上課');
 
     it.each(ENTRIES)('15、16 %s的預覽：列出那份餐、不帶金額，什麼都沒寫', async (entry) => {
       const { s, id } = await arrange(entry);
+      // 改日期會清掉點名（#3238 的觸發器），預覽退回後要還在
+      if (entry.endsWith('調課')) await takeAttendance(s);
       const before = await snapshot();
       const { status, body } = await send(entry, s, { dryRun: true });
       expect(status).toBe(200);
@@ -631,28 +666,42 @@ run('停課、調課、恢復上課那天的餐（#3479）', () => {
       expect(await snapshot()).toBe(before);
     });
 
-    it('稽核記批號、哪幾位、哪一天、怎麼決定的', async () => {
+    const ACTIONS: Record<Entry, string> = {
+      單堂停課: 'cancel_session',
+      批次停課: 'batch_cancel_session',
+      單堂調課: 'reschedule_session',
+      批次調課: 'batch_reschedule_sessions',
+      恢復上課: 'batch_uncancel_session',
+    };
+    it.each(ENTRIES)('%s的稽核：記批號、哪幾位、哪一天、怎麼決定的', async (entry) => {
       const s = await session(fx.english, D7);
       const [ming, mei] = [await kid('小明', fx.english), await kid('小美', fx.english)];
       const [a, b] = [await meal(ming), await meal(mei)];
-      const details = async (action: string) =>
-        vi.waitFor(async () => {
-          const [row] = await q<{ meals: Record<string, unknown> }>(
-            `select details->'meals' as meals from audit_logs where org_id = $1 and action = $2
-              and resource_id = $3`,
-            [ctx.orgId, action, s],
-          );
-          expect(row).toBeDefined();
-          return row!.meals;
-        });
+      const back = entry === '恢復上課';
+      if (back) await change({ cancel: [s] }, cancelAll);
+      const choice = back ? { restore: [a], drop: [b] } : { cancel: [a], keep: [b] };
+      expect((await send(entry, s, { meals: choice })).status).toBe(200);
+      const batchId = (await changesOf(s))[0]!.batch_id;
+      expect(batchId).toEqual(expect.any(String));
       const who = (studentId: string) => [{ studentId, date: D7, classId: fx.english }];
-      await send('單堂停課', s, { meals: { cancel: [a], keep: [b] } });
-      expect(await details('cancel_session')).toEqual({
-        batchId: (await mealOf(a)).batch,
-        cancelled: who(ming),
-        kept: who(mei),
-        restored: [],
-        notRestored: [],
+      await vi.waitFor(async () => {
+        const rows = await q<{ action: string; meals: object }>(
+          `select action, details->'meals' as meals from audit_logs
+            where org_id = $1 and details->'meals'->>'batchId' = $2`,
+          [ctx.orgId, batchId],
+        );
+        expect(rows).toEqual([
+          {
+            action: ACTIONS[entry],
+            meals: {
+              batchId,
+              cancelled: back ? [] : who(ming),
+              kept: back ? [] : who(mei),
+              restored: back ? who(ming) : [],
+              notRestored: back ? who(mei) : [],
+            },
+          },
+        ]);
       });
     });
   });

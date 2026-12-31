@@ -84,8 +84,7 @@ const ROSTER = `
   -- 一人一天一列：餐一天只有一份
   people as (
     select student_id, day, bool_and(trial) as trial_only,
-           (array_agg(class_id order by trial, class_id))[1] as class_id,
-           (array_agg(campus_id order by trial, class_id))[1] as campus_id
+           (array_agg(class_id order by trial, class_id))[1] as class_id
       from roster group by student_id, day
   )`;
 

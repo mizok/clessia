@@ -37,6 +37,7 @@ describe('POST /api/meals/batch —— 稽核（#901）', () => {
         Object.assign(builder, {
           select: () => chain(),
           eq: () => chain(),
+          neq: () => chain(),
           or: () => chain(),
           in: () => chain(),
           not: () => chain(),
