@@ -1064,6 +1064,12 @@ run('停課沒補課（#3472）', () => {
       const s = await makeSessions([6]);
       await student('小明', { issuedAt: '2026-11-21T00:00:00+08:00' });
       await endRun(s[6]!, true);
+      // 補建的課跟那次收班同一刻寫：開帳時停著沒有是照這個認的（#3743）
+      await q(
+        `update sessions s set created_at = r.created_at
+           from class_end_runs r where s.id = $1 and r.id = s.class_end_run_id`,
+        [s[6]],
+      );
       expect((await list()).body.data).toHaveLength(0);
     });
     it('收班後作廢重開的帳單：照第一張開帳的時間，仍要列（#3404）', async () => {

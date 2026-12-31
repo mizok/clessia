@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import { closeEnrollments, snapshotEnrollments } from './class-end';
 import type { Queryable } from './identity-sql';
-import { findReturningBills, type MissedBill } from './missed-bill-notice';
+import { findReturningBills, type MissedBill, type MissedMakeup } from './missed-bill-notice';
 import { CLASS_END_RUN_ID_SQL } from './period-sessions';
 import { withTx } from './pg-tx';
 import { writeSessionBatchInTx } from './session-batch-write';
@@ -333,6 +333,7 @@ export interface ClassReopened {
   readonly missedBills: {
     readonly reopened: readonly MissedBill[];
     readonly back: readonly MissedBill[];
+    readonly makeups: readonly MissedMakeup[];
   };
 }
 
@@ -412,6 +413,7 @@ export function reopenClass(
       today: input.today,
     });
     let missedBack: readonly MissedBill[] = [];
+    let missedMakeups: readonly MissedMakeup[] = [];
     const batchId = crypto.randomUUID();
     const ids = lessons.map((s) => s.sessionId);
     const { rows: lists } = await db.query(
@@ -432,6 +434,7 @@ export function reopenClass(
         uncancelledBy: { userId, userName: input.userName },
       });
       missedBack = written.missedBills;
+      missedMakeups = written.missedMakeups;
       // 收班時補建的本來就沒有異動紀錄、沒人看過：不記，之後改固定時段才換得掉
       await db.query(
         `insert into public.schedule_changes
@@ -456,7 +459,7 @@ export function reopenClass(
       preview,
       batchId,
       students,
-      missedBills: { reopened: missedReopened, back: missedBack },
+      missedBills: { reopened: missedReopened, back: missedBack, makeups: missedMakeups },
       sessions: lessons.map((s) => ({ ...s, attendees: attendees.get(s.sessionId) ?? null })),
     };
   });
