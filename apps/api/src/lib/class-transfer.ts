@@ -2,12 +2,12 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { CampusScope } from './campus-scope';
 import { lockClassSeats } from './class-seats';
+import { currentEnrollmentSql, isPastClassEnd } from './session-roster';
 import {
   enrollWithFirstInvoice,
   type FirstInvoiceInput,
   type FirstInvoiceOutcome,
 } from './enrollment-first-invoice';
-import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
 import {
   lockForWithdrawal,
@@ -128,9 +128,13 @@ function statusBlock(status: string): TransferBlock | null {
 /**
  * 轉班視窗要的：舊班結算（同退班視窗）、能不能轉、同不同分校。新班第一張的金額由網頁照直接報名的試算
  * （`POST /api/enrollments/proration-preview`）拿，不在這裡重算一次。
+ *
+ * **在一個最後退回的交易裡先把新班報名插進去再試算**（二讀 1）：送出時是先開新班、再讓 `settleInTx` 重算，
+ * 新班那天有課的餐（`hasOtherClassSql`）不會再列出來要取消。視窗不照同一份資料算，就會列出送出時不認的餐，
+ * 怎麼按都 409 `stale`。額滿、已結束也照 `lockClassSeats` 同一組判法（`currentEnrollmentSql`、`isPastClassEnd`）。
  */
 export async function planTransfer(
-  db: Queryable,
+  pool: Pick<Pool, 'connect'>,
   input: Parameters<typeof planSettlement>[1] & {
     readonly scope: CampusScope;
     readonly classId: string;
@@ -145,50 +149,68 @@ export async function planTransfer(
     }
   | { readonly ok: false; readonly reason: SettlementError }
 > {
-  const planned = await planSettlement(db, input);
-  if (!planned.ok) return planned;
-  const old = (await readEnrollment(db, input.orgId, input.enrollmentId))!;
-  const { rows } = await db.query(
-    `select c.campus_id, c.end_date::text as end_date, c.is_active, c.max_students,
-            (select campus_id from public.classes where id = $3::uuid and org_id = $1::uuid) as old_campus,
-            (select count(*) from public.enrollments e
-              where e.class_id = c.id and e.org_id = $1::uuid and e.status in ('active', 'pending_payment')
-                and e.student_id <> $4::uuid)::int as taken
-       from public.classes c where c.id = $2::uuid and c.org_id = $1::uuid`,
-    [input.orgId, input.classId, old.class_id, old.student_id],
-  );
-  const cls = rows[0] as
-    | {
-        campus_id: string;
-        end_date: string | null;
-        is_active: boolean;
-        max_students: number | null;
-        old_campus: string;
-        taken: number;
-      }
-    | undefined;
-  const inScope = cls && (input.scope === null || input.scope.includes(cls.campus_id));
-  const block: TransferBlock | null =
-    statusBlock(old.status) ??
-    (old.class_id === input.classId
-      ? 'same-class'
-      : !inScope
-        ? 'class-not-found'
-        : cls.end_date !== null && cls.end_date < input.startDate
-          ? 'class-ended'
-          : !cls.is_active
-            ? 'class-inactive'
-            : cls.max_students !== null && cls.taken >= cls.max_students
-              ? 'full'
-              : input.startDate <= planned.plan.lastDay
-                ? 'overlap'
-                : null);
-  return {
-    ok: true,
-    plan: planned.plan,
-    block,
-    sameCampus: !!cls && cls.campus_id === cls.old_campus,
-  };
+  const db = await pool.connect();
+  try {
+    await db.query('begin');
+    const old = await readEnrollment(db, input.orgId, input.enrollmentId);
+    if (!old) return { ok: false, reason: 'not-found' };
+    const { rows } = await db.query(
+      `select c.campus_id, c.end_date::text as end_date, c.is_active, c.max_students,
+              (select campus_id from public.classes where id = $3::uuid and org_id = $1::uuid) as old_campus,
+              (select count(*) from public.enrollments e
+                where e.class_id = c.id and e.org_id = $1::uuid and e.student_id <> $4::uuid
+                  and ${currentEnrollmentSql('e', '$5::date')})::int as taken
+         from public.classes c where c.id = $2::uuid and c.org_id = $1::uuid`,
+      [input.orgId, input.classId, old.class_id, old.student_id, input.today],
+    );
+    const cls = rows[0] as
+      | {
+          campus_id: string;
+          end_date: string | null;
+          is_active: boolean;
+          max_students: number;
+          old_campus: string;
+          taken: number;
+        }
+      | undefined;
+    const inScope = !!cls && (input.scope === null || input.scope.includes(cls.campus_id));
+    if (inScope && old.class_id !== input.classId) {
+      // 已經在新班上的（送出會回已報名）不插：那一列本來就在，餐照它算
+      await db.query(
+        `insert into public.enrollments (org_id, class_id, student_id, status, effective_from)
+         values ($1, $2, $3, 'active', $4::date)
+         on conflict (class_id, student_id) where status not in ('withdrawal', 'void') do nothing`,
+        [input.orgId, input.classId, old.student_id, input.startDate],
+      );
+    }
+    const planned = await planSettlement(db, input);
+    if (!planned.ok) return planned;
+    const block: TransferBlock | null =
+      statusBlock(old.status) ??
+      (old.class_id === input.classId
+        ? 'same-class'
+        : !inScope
+          ? 'class-not-found'
+          : isPastClassEnd(cls.end_date, input.startDate, input.today)
+            ? 'class-ended'
+            : !cls.is_active
+              ? 'class-inactive'
+              : cls.taken >= cls.max_students
+                ? 'full'
+                : input.startDate <= planned.plan.lastDay
+                  ? 'overlap'
+                  : null);
+    return {
+      ok: true,
+      plan: planned.plan,
+      block,
+      sameCampus: !!cls && cls.campus_id === cls.old_campus,
+    };
+  } finally {
+    // 只是試算：插的那一列一定退掉
+    await db.query('rollback').catch(() => undefined);
+    db.release();
+  }
 }
 
 /** 本體，跑在呼叫端給的交易裡；不行的丟 `TransferAbort`／`SettleAbort`，讓整筆退回 */

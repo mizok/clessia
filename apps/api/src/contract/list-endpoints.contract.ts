@@ -203,6 +203,7 @@ const PARAMS: Record<string, string> = {
   '/api/scores/class/{classId}/exam/{examId} examId': '{academyExam}',
   '/api/enrollments/{id}/removal id': '{enrollment}',
   '/api/enrollments/{id}/withdrawal id': '{enrollment}',
+  '/api/enrollments/{id}/transfer id': '{enrollment}',
   '/api/enrollments/{id}/suspension id': '{enrollment}',
   // #3404：beforeAll 插的那筆收班後處理過的報名
   '/api/class-settlements/{enrollmentId} enrollmentId': '{settledEnrollment}',

@@ -53,6 +53,19 @@ describe('invoiceItemLabel', () => {
     expect(invoiceItemLabel({ type: 'tuition', amount: 3000 })).toBe('學費');
   });
 
+  it('轉班時舊班減的寫「轉班」，不是折扣；說明不再重複前綴（#3299）', () => {
+    const note = '轉班：帳單減少';
+    expect(invoiceItemLabel({ type: 'adjustment', amount: -1000, note })).toBe('轉班');
+    expect(
+      invoiceItemDescription({
+        className: '數學',
+        note,
+        periodMonth: null,
+        billingPeriodName: null,
+      }),
+    ).toBe('數學 · 帳單減少');
+  });
+
   it('班結束後減的寫「班結束」（#3404）', () => {
     const note = '班結束：帳單減少';
     expect(invoiceItemLabel({ type: 'adjustment', amount: -1000, note })).toBe('班結束');

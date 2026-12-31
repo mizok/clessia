@@ -2001,6 +2001,8 @@ app.openapi(
                 oldDue: z.number(),
                 refund: z.number(),
                 lastDay: z.string(),
+                /** 開始日早於今天、那幾天刷過卡的堂：給行政自己補（#3490）；讀不到是 null */
+                arrivalsToMark: z.array(ArrivalsSchema).nullable(),
               }),
             }),
           },
@@ -2079,22 +2081,74 @@ app.openapi(
       return c.json(withdrawalError(reason), 400);
     }
 
-    // 新班直接正式：已請好的整天假補成請假（同 0 元報名、收款轉正式，反方席必改 5）
+    // 以下都在 commit 之後：錢與報名已經寫好，任何一步失敗只記 log，不能回 500 讓人以為沒轉（二讀 3）
+    const studentId = before?.student_id as string;
+    // 新班直接正式：已請好的整天假補成請假，再把今天刷過的卡算進還沒下課的那堂（同收款轉正式的
+    // afterActivated；不直接走它，因為它的稽核寫「待繳費 → 正式」，轉班沒有待繳費那一段）
     await syncLeaveAttendanceForEnrollment({
       supabase,
       orgId,
-      studentId: before?.student_id as string,
+      studentId,
       classId: body.classId,
       effectiveFrom: body.startDate,
       effectiveTo: null,
       recordedBy: userId,
-    });
+    })
+      .catch((err: unknown) =>
+        console.error('[enrollments] 轉班後回補請假出勤失敗（已轉班）:', err),
+      )
+      .then(() => fillActivatedAttendance(supabase, orgId, { studentId, classId: body.classId }))
+      .catch((err: unknown) => console.error('[enrollments] 轉班後補刷卡出席失敗（已轉班）:', err));
     // 舊班少收讓同一張帳單付清：別班轉正式、申請完成之後的事（同退班）
     for (const p of result.paidOff) {
       if (p.activated.length > 0 || p.completed.length > 0) {
-        await afterActivated(c, p.invoiceId, p, { via: 'withdrawal', enrollmentId: id });
+        await afterActivated(c, p.invoiceId, p, { via: 'withdrawal', enrollmentId: id }).catch(
+          (err: unknown) =>
+            console.error('[enrollments] 轉班後別班轉正式的收尾失敗（已轉班）:', err),
+        );
       }
     }
+    // 新報名自己的「誰把這個學生加進這個班」（同直接報名的 create），寫明從哪一筆轉來
+    const { data: created } = await supabase
+      .from('enrollments')
+      .select(ENROLLMENT_ROW)
+      .eq('id', result.enrollmentId)
+      .eq('org_id', orgId)
+      .maybeSingle();
+    if (created) {
+      logAudit(
+        supabase,
+        {
+          orgId,
+          userId,
+          resourceType: 'enrollment',
+          resourceId: result.enrollmentId,
+          resourceName: buildEnrollmentAuditResourceName(created),
+          action: 'create',
+          details: {
+            ...buildEnrollmentCreateDetails(created as Record<string, unknown>),
+            invoice_id: result.invoiceId,
+            invoice_no: result.invoiceNo,
+            amount: result.amount,
+            transferred_from_enrollment_id: id,
+            credits: result.credits,
+          },
+        },
+        waitUntilFrom(c),
+      );
+    }
+    // 開始日早於今天：那幾天刷過卡的堂列給行政自己補（#3490，不是收款也轉正式的那幾條路一樣只提醒）
+    const arrivals = await arrivalsToMark(c, [
+      {
+        id: result.enrollmentId,
+        studentId,
+        studentName: '',
+        className: '',
+        classId: body.classId,
+        effectiveFrom: body.startDate,
+        effectiveTo: null,
+      },
+    ]);
     logAudit(
       supabase,
       {
@@ -2143,6 +2197,7 @@ app.openapi(
           oldDue: result.oldDue,
           refund: result.refund,
           lastDay: result.lastDay,
+          arrivalsToMark: arrivals,
         },
       },
       200,

@@ -85,6 +85,7 @@ run('轉班（#3299）', () => {
     campus: '',
     far: '',
     course: '',
+    course2: '',
     farCourse: '',
     math: '',
     art: '',
@@ -115,21 +116,42 @@ run('轉班（#3299）', () => {
        values ($1, $2, $3, $4, 'period', 3000, $5)`,
       [ctx.orgId, klass, student, status, ago(60)],
     );
-  const session = async (klass: string, date: string, campus = fx.campus) => {
+  const session = async (klass: string, date: string, [start, end] = ['10:00', '11:00']) => {
     const event = await one(
       `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
-       values ($1, 'session', '課', $2, '10:00', '11:00', $3)`,
-      [ctx.orgId, date, campus],
+       values ($1, 'session', '課', $2, $3, $4, (select campus_id from classes where id = $5))`,
+      [ctx.orgId, date, start, end, klass],
     );
-    await q(
+    const id = await one(
       `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
-       values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned', $4)`,
-      [ctx.orgId, klass, date, event],
+       values ($1, $2, $3, $4, $5, 'scheduled', 'unassigned', $6)`,
+      [ctx.orgId, klass, date, start, end, event],
     );
-    return event;
+    return { event, id };
+  };
+  const card = (date: string) =>
+    q(
+      `insert into daily_checkins (org_id, student_id, checkin_date, campus_id, checked_in_at)
+       values ($1, $2, $3, $4, $5)`,
+      [ctx.orgId, fx.student, date, fx.campus, `${date}T08:00:00+08:00`],
+    );
+  const meal = (date: string) =>
+    q(
+      `insert into meal_records (org_id, campus_id, student_id, meal_date, unit_price)
+       values ($1, ${STUDENT_CAMPUS_SQL}, $2, $3, 80)`,
+      [ctx.orgId, fx.student, date],
+    );
+  /** 稽核在回應之後才寫（不等）：等一下再讀 */
+  const eventually = async <T>(read: () => Promise<T[]>) => {
+    for (let i = 0; i < 30; i++) {
+      const rows = await read();
+      if (rows.length > 0) return rows;
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    return read();
   };
   const mark = async (klass: string, date: string, status: string) => {
-    const event = await session(klass, date);
+    const { event } = await session(klass, date);
     await q(
       `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
        values ($1, $2, $3, $4, 'admin')`,
@@ -180,6 +202,7 @@ run('轉班（#3299）', () => {
       first?: Record<string, unknown>;
       feeTemplateId?: string;
       billingMode?: string;
+      cancelMeals?: string[];
     } = {},
   ) => {
     const classId = opts.classId ?? fx.art;
@@ -192,6 +215,7 @@ run('轉班（#3299）', () => {
       lastDay: lastDay ?? data?.plan.lastDay,
       reason: '家長想換時段',
       keepNote: '家長要求',
+      cancelMeals: opts.cancelMeals ?? [],
       invoices: (data?.plan.invoices ?? []).map((i: any) => ({
         id: i.id,
         waive: opts.waive && i.id in opts.waive ? opts.waive[i.id] : i.maxWaive || null,
@@ -260,17 +284,21 @@ run('轉班（#3299）', () => {
       "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
       [ctx.orgId, fx.campus, subject],
     );
+    fx.course2 = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '美術', $3)",
+      [ctx.orgId, fx.campus, subject],
+    );
     fx.farCourse = await one(
       "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
       [ctx.orgId, fx.far, subject],
     );
-    const klass = (campus: string, course: string, name: string, max: number | null = null) =>
+    const klass = (campus: string, course: string, name: string, max = 20) =>
       one(
         'insert into classes (org_id, campus_id, course_id, name, max_students) values ($1, $2, $3, $4, $5)',
         [ctx.orgId, campus, course, name, max],
       );
     fx.math = await klass(fx.campus, fx.course, 'A 班');
-    fx.art = await klass(fx.campus, fx.course, 'B 班');
+    fx.art = await klass(fx.campus, fx.course2, 'B 班');
     fx.farClass = await klass(fx.far, fx.farCourse, '分校 C 班');
     fx.tiny = await klass(fx.campus, fx.course, '小班', 1);
     fx.student = await one("insert into students (org_id, name, grade) values ($1, '小明', 'J1')", [
@@ -404,6 +432,38 @@ run('轉班（#3299）', () => {
     const report = await send(`/api/reports/revenue?dateFrom=${day}&dateTo=${day}&groupBy=course`);
     expect(report).toMatchObject({ status: 200 });
     expect((report as any).summary).toMatchObject({ received: 3000, refunded: 0, transferred: w });
+    // 兩班不同課程：收到 3,000 的那組（舊班的數學）轉出 −W，另一組（新班的美術）轉入 +W
+    const groups = (report as any).groups as { received: number; transferred: number }[];
+    expect(groups.map((g) => [g.received, g.transferred]).sort((a, b) => b[0]! - a[0]!)).toEqual([
+      [3000, -w],
+      [0, w],
+    ]);
+    const csv = await (
+      await app.request(`/api/reports/revenue.csv?dateFrom=${day}&dateTo=${day}`, {}, env)
+    ).text();
+    const kinds = csv
+      .split('\n')
+      .map((l) => /轉班折抵（轉[出入]）/.exec(l)?.[0])
+      .filter(Boolean)
+      .sort();
+    expect(kinds).toEqual(['轉班折抵（轉入）', '轉班折抵（轉出）']);
+
+    // 新報名自己有一筆「加進這班」的稽核，寫明從哪一筆轉來（同直接報名）
+    const audit = await eventually(() =>
+      q<{ details: Record<string, unknown> }>(
+        "select details from audit_logs where org_id = $1 and resource_id = $2 and action = 'create'",
+        [ctx.orgId, res.data.enrollmentId],
+      ),
+    );
+    expect(audit).toEqual([
+      {
+        details: expect.objectContaining({
+          transferred_from_enrollment_id: e,
+          invoice_id: added,
+          credits: [expect.objectContaining({ fromInvoiceId: invoice, amount: w })],
+        }),
+      },
+    ]);
   });
 
   it('抵不完：新班改 100 元（寫原因），抵 100、剩下的進待退清單寫轉班；退完的證明寫「其中 100 元已轉到新班」；撤回退班決定照擋', async () => {
@@ -490,12 +550,27 @@ run('轉班（#3299）', () => {
     }
   });
 
-  it('舊帳單原本就多繳 500：只抵這次多出來的，原本多的那 500 留在舊單', async () => {
-    const { e, invoice } = await oldClass('active', 3500);
-    const w = await maxWaive(e);
-    const res = await transfer(e);
-    expect(res).toMatchObject({ status: 200, data: { credits: [{ amount: w }], refund: 500 } });
-    expect(await money(invoice)).toEqual({ total: 3000 - w, net: 3500 - w });
+  it('舊帳單原本就多繳 500（還沒處理、已決定不退兩種）：只抵這次多出來的，原本多的那 500 留在舊單', async () => {
+    for (const kept of [false, true]) {
+      await clear();
+      const { e, invoice } = await oldClass('active', 3500);
+      if (kept) {
+        expect(
+          await send(`/api/invoices/${invoice}/keep-overpaid`, 'POST', {
+            note: '家長說留著下期用',
+            expected: { total: 3000, netPaid: 3500 },
+          }),
+        ).toMatchObject({ status: 201 });
+      }
+      const w = await maxWaive(e);
+      const res = await transfer(e);
+      expect(res, `kept=${kept}`).toMatchObject({
+        status: 200,
+        data: { credits: [{ amount: w }] },
+      });
+      if (!kept) expect(res.data.refund).toBe(500);
+      expect(await money(invoice), `kept=${kept}`).toEqual({ total: 3000 - w, net: 3500 - w });
+    }
   });
 
   it('新班的已收含折抵；收款、退費送 class_transfer 回 400', async () => {
@@ -523,6 +598,13 @@ run('轉班（#3299）', () => {
         reason: 'overpaid',
         method: 'class_transfer',
         expected: { total: 2800, netPaid: w },
+      }),
+    ).toMatchObject({ status: 400 });
+    expect(
+      await send('/api/invoices/payments/batch', 'POST', {
+        invoiceIds: [added],
+        amount: 100,
+        method: 'class_transfer',
       }),
     ).toMatchObject({ status: 400 });
   });
@@ -570,7 +652,7 @@ run('轉班（#3299）', () => {
 
   it('轉班前請好的整天假：新班那堂是請假，不是缺席', async () => {
     const { e } = await oldClass();
-    const event = await session(fx.art, later(7));
+    const { event } = await session(fx.art, later(7));
     await q(
       `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
        values ($1, $2, $3, $3, $4, 'admin')`,
@@ -595,6 +677,78 @@ run('轉班（#3299）', () => {
     expect(await money(res.data.invoice.id)).toEqual({ total: 2800, net: 0 });
     expect(await money(invoice)).toEqual({ total: 3000 - w, net: 3000 });
     expect((await enrollmentsOf())[1]).toMatchObject({ class_id: fx.farClass, status: 'active' });
+  });
+
+  it('舊班的餐：新班那天有課的不列、留著；新班沒課那天的勾取消會成功（二讀 1）', async () => {
+    const { e } = await oldClass();
+    await session(fx.art, later(2));
+    await meal(later(2));
+    await meal(later(3));
+    // 送出時新班已經開了，settleInTx 重算不會再列 later(2)；視窗要照同一份，不然勾了一直 409 stale
+    expect((await preview(e)).data.plan.meals.map((m: any) => m.date)).toEqual([later(3)]);
+    expect(await transfer(e, { cancelMeals: [later(3)] })).toMatchObject({ status: 200 });
+    expect(
+      await q(
+        'select meal_date::text as d, ordered from meal_records where org_id = $1 order by meal_date',
+        [ctx.orgId],
+      ),
+    ).toEqual([
+      { d: later(2), ordered: true },
+      { d: later(3), ordered: false },
+    ]);
+  });
+
+  it('額滿：結束日已過、狀態還沒換的不佔名額，視窗跟送出一樣讓他轉（二讀 2）', async () => {
+    const { e } = await oldClass();
+    const gone = await enroll(fx.tiny, 'active', fx.other);
+    await q('update enrollments set effective_to = $2 where id = $1', [gone, ago(1)]);
+    expect((await preview(e, fx.tiny)).data.block).toBeNull();
+    expect(await transfer(e, { classId: fx.tiny })).toMatchObject({ status: 200 });
+  });
+
+  it('已結束：新班昨天結束、開始日補選在結束前，視窗就擋，跟送出一樣 409（二讀 2）', async () => {
+    const { e } = await oldClass();
+    const ended = await one(
+      "insert into classes (org_id, campus_id, course_id, name, end_date) values ($1, $2, $3, '已結束班', $4)",
+      [ctx.orgId, fx.campus, fx.course2, ago(1)],
+    );
+    expect((await preview(e, ended, ago(3), ago(5))).data.block).toMatchObject({
+      error: 'class-ended',
+    });
+    expect(await transfer(e, { classId: ended, startDate: ago(3), lastDay: ago(5) })).toMatchObject(
+      { status: 409, error: 'class-ended' },
+    );
+  });
+
+  it('新班今天開始、早上刷過卡：今天還沒下課那堂補成有來（同收款轉正式，二讀 3）', async () => {
+    const { e } = await oldClass();
+    // 還沒下課的那堂到深夜，幾點跑都一樣（同 withdraw-3277）
+    const { event } = await session(fx.art, day, ['14:30', '23:59']);
+    await card(day);
+    expect(await transfer(e, { lastDay: ago(1), startDate: day })).toMatchObject({ status: 200 });
+    expect(
+      await q<{ status: string }>(
+        'select status::text from attendance_records where event_id = $1 and student_id = $2',
+        [event, fx.student],
+      ),
+    ).toEqual([{ status: 'present' }]);
+  });
+
+  it('開始日早於今天：那幾天刷過卡的堂列給行政自己補，系統不寫（#3490）', async () => {
+    const { e } = await oldClass();
+    const past = await session(fx.art, ago(2));
+    await card(ago(2));
+    const res = await transfer(e, { lastDay: ago(5), startDate: ago(3) });
+    expect(res).toMatchObject({ status: 200 });
+    expect(res.data.arrivalsToMark).toEqual([
+      expect.objectContaining({
+        enrollmentId: res.data.enrollmentId,
+        toConfirm: [expect.objectContaining({ sessionId: past.id, date: ago(2) })],
+      }),
+    ]);
+    expect(await q('select id from attendance_records where event_id = $1', [past.event])).toEqual(
+      [],
+    );
   });
 
   it('擋：同一班、日期重疊、額滿、別分校範圍外、沒有財務管理權限', async () => {

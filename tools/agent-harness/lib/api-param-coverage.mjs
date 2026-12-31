@@ -19,6 +19,10 @@ import { join } from 'node:path';
 /** 前端刻意不支援的參數 —— 跟 baseline（債）不同，這些是**決定**，不該歸零 */
 const EXEMPT = new Map([
   [
+    '/api/enrollments/{id}/transfer|startDate',
+    '轉班的視窗在 #3299 PR 2，還沒寫。PR 2 送出 startDate 之後這筆會被標成過期，屆時拿掉',
+  ],
+  [
     '/api/me/notification-preferences|role',
     '推播（#1659）的前端是 #1663，還沒寫。#1663 送出 role 之後這筆會被標成過期，屆時拿掉',
   ],
