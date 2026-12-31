@@ -1502,7 +1502,7 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
         expect(await suggestedAt(at(m, '2027-03-23'))).toHaveLength(1);
       });
 
-      it('9b. 同上、那天有訂餐 → 刪那天晚上那堂：餐不再問；那天會上完的照問（餐不經 payableSessions，同一天的「之後」只靠這條擋）', async () => {
+      it('9b. 同上、那天有訂餐、學費是手動開的 → 刪那天晚上那堂：餐不再問、也不列「請自己看」；那天會上完的照問照列（餐與「請自己看」都不經 payableSessions，同一天的「之後」只靠這條擋，reviewer3）', async () => {
         const m = await midway();
         await withdrawn(m.enrollment, '2027-03-23', '18:00');
         await q(
@@ -1510,11 +1510,17 @@ run('課堂刪除（排錯了），刪掉的課不會長回來（#3481）', () =
            values ($1, $2, '2027-03-23', true, $3, 80)`,
           [ctx.orgId, m.studentId, fx.campus],
         );
-        expect((await check(at(m, '2027-03-23'))).fix.meals).toEqual([]);
+        await q(
+          'update invoice_items set billed_sessions = null, billed_total_sessions = null where invoice_id = $1',
+          [m.invoice],
+        );
+        const cut = (await check(at(m, '2027-03-23'))).fix;
+        expect(cut.meals).toEqual([]);
+        expect(cut.manual).toEqual([]);
         await q("update enrollments set last_day_until = '20:00' where id = $1", [m.enrollment]);
-        expect((await check(at(m, '2027-03-23'))).fix.meals).toEqual([
-          expect.objectContaining({ studentId: m.studentId }),
-        ]);
+        const stays = (await check(at(m, '2027-03-23'))).fix;
+        expect(stays.meals).toEqual([expect.objectContaining({ studentId: m.studentId })]);
+        expect(stays.manual).toEqual([{ studentId: m.studentId, name: '陳小華' }]);
       });
 
       it('那天的餐：錢已經算過的不再問；預定退班的照問', async () => {
