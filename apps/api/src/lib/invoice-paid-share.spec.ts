@@ -100,6 +100,21 @@ describe('paidByItem：一張帳單的錢，各項算繳了多少（#3754 定案
       expect(paid(4500, [...two, waive(1500)], waived)).toEqual({ '02': 1800, '03': 2700 });
     });
 
+    // 少收的錢是平均分到每堂的，堂多的那個月可能分到超過它的學費：多的留給同班其他月，不能推給別班
+    it.each([
+      ['少收 4,800（每堂 800）', 800, { '02': 1200, '03': 0, b: 3000 }],
+      ['全部少收 6,000（每堂 1,000）', 1000, { '02': 0, '03': 0, b: 3000 }],
+    ])('2 月 1 堂、3 月 5 堂沒上到，%s：別班不變，錢退前退後一樣', (_, each, expected) => {
+      const items = [...two, item('b', 'tuition', 3000, { enrollmentId: 'B' }), waive(each * 6)];
+      const waived = ['02-24', '03-03', '03-10', '03-17', '03-24', '03-31'].map((d) => ({
+        enrollmentId: 'A',
+        date: `2027-${d}`,
+        amount: each,
+      }));
+      expect(paid(9000, items, waived)).toEqual(expected);
+      expect(paid(9000 - each * 6, items, waived)).toEqual(expected);
+    });
+
     it('補收回來的那堂現在是 0 元：不再扣 2 月，還少收的 3 月那堂照扣', () => {
       const waived = [{ enrollmentId: 'A', date: '2027-03-05', amount: 750 }];
       const items = [...two, waive(1500), recharge(750)];

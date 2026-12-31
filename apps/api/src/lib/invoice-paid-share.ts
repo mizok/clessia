@@ -68,8 +68,10 @@ export function paidByItem(invoice: ShareInvoice): Map<string, number> {
       if (w.enrollmentId !== enrollmentId) continue;
       const fee = fees.find((i) => i.from && i.to && i.from <= w.date && w.date <= i.to);
       if (!fee) continue;
+      // 只減真的扣到的：那個月扣到 0 還有剩，留給這班其他月，不然會變成別班幫它少
+      const before = left.get(fee.id)!;
       take(fee.id, w.amount);
-      rest -= w.amount;
+      rest -= before - left.get(fee.id)!;
     }
     const sum = fees.reduce((n, i) => n + left.get(i.id)!, 0);
     if (sum > 0) for (const i of fees) take(i.id, (left.get(i.id)! * rest) / sum);
