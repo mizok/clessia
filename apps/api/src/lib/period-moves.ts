@@ -5,6 +5,14 @@
  * 還沒處理的人，整批開帳先不開他新那期（`billing-runs.ts`）。規則全文：kb/wiki/rules/billing-rules.md「班延期」。
  */
 import type { Pool, PoolClient } from 'pg';
+import {
+  CLASS_END_COLUMNS_SQL,
+  classEndOf,
+  OTHER_ENROLLMENTS_SQL,
+  otherEnrollmentsOf,
+  type ClassEndRow,
+  type EnrollmentRangeRow,
+} from './session-roster';
 
 import type { CampusScope } from './campus-scope';
 import { classDays } from './class-days';
@@ -393,18 +401,21 @@ async function sessionsInTarget(
   move: PeriodMove & { readonly to: PeriodRef },
   cls: ClassDays,
 ): Promise<number | null> {
-  const { rows } = await db.query<{
-    start: string;
-    end: string;
-    effective_to: string | null;
-    last_day_until: string | null;
-    created_at: Date;
-    student_id: string;
-  }>(
+  const { rows } = await db.query<
+    ClassEndRow & {
+      start: string;
+      end: string;
+      last_day_until: string | null;
+      created_at: Date;
+      student_id: string;
+      others: EnrollmentRangeRow[];
+    }
+  >(
     `select coalesce($2::date, bp.start_date)::text as start,
             coalesce(($2::date + interval '1 month - 1 day')::date, bp.end_date)::text as end,
             e.effective_to::text as effective_to, e.last_day_until::text as last_day_until, e.created_at,
-            e.student_id
+            e.student_id, e.status::text as status, ${CLASS_END_COLUMNS_SQL},
+            ${OTHER_ENROLLMENTS_SQL} as others
        from public.enrollments e left join public.billing_periods bp on bp.id = $3::uuid
       where e.id = $1::uuid`,
     [move.enrollmentId, move.to.periodMonth, move.to.billingPeriodId],
@@ -422,6 +433,8 @@ async function sessionsInTarget(
         lastDayUntil: e.last_day_until,
         createdAt: e.created_at.toISOString(),
         classEndDate: cls.end,
+        classEnd: classEndOf(e),
+        others: otherEnrollmentsOf(e.others),
       },
       range,
     ),
@@ -451,7 +464,8 @@ export async function settledForPeriod(
             e.agreed_amount is not distinct from 0 as free,
             e.agreed_amount is null and coalesce(ft.amount, 0) <= 0 as no_price, e.billable_from::text as billable_from,
             e.effective_to::text as effective_to, e.last_day_until::text as last_day_until,
-            e.created_at, c.end_date::text as class_end,
+            e.created_at, c.end_date::text as class_end, e.status::text as status, ${CLASS_END_COLUMNS_SQL},
+            ${OTHER_ENROLLMENTS_SQL} as others,
             exists (select 1 from public.invoice_items ii
                       join public.invoices i on i.id = ii.invoice_id and i.voided_at is null
                      where ii.enrollment_id = e.id and ii.type = 'tuition'
@@ -464,20 +478,22 @@ export async function settledForPeriod(
         and e.billable_from <= $5::date and (e.effective_to is null or e.effective_to >= $4::date)`,
     [orgId, period.id, period.calendarId, period.start, period.end],
   );
-  const all = rows as Array<{
-    class_id: string;
-    student_id: string;
-    campus_id: string;
-    by_session: boolean;
-    free: boolean;
-    no_price: boolean;
-    billable_from: string;
-    effective_to: string | null;
-    last_day_until: string | null;
-    created_at: Date;
-    class_end: string | null;
-    billed: boolean;
-  }>;
+  const all = rows as Array<
+    ClassEndRow & {
+      class_id: string;
+      student_id: string;
+      campus_id: string;
+      by_session: boolean;
+      free: boolean;
+      no_price: boolean;
+      billable_from: string;
+      last_day_until: string | null;
+      created_at: Date;
+      class_end: string | null;
+      billed: boolean;
+      others: EnrollmentRangeRow[];
+    }
+  >;
   const days = await classDays(db, { orgId, classIds: [...new Set(all.map((r) => r.class_id))] });
   const settled = (r: (typeof all)[number]) =>
     r.billed || r.no_price || notOpenYet(days.get(r.class_id) ?? null, period);
@@ -498,6 +514,8 @@ export async function settledForPeriod(
           lastDayUntil: r.last_day_until,
           createdAt: r.created_at.toISOString(),
           classEndDate: r.class_end,
+          classEnd: classEndOf(r),
+          others: otherEnrollmentsOf(r.others),
         },
         period,
       );

@@ -159,6 +159,9 @@ export async function planResume(
     lastDayUntil: enrollment.last_day_until,
     createdAt: new Date(enrollment.created_at).toISOString(),
     classEndDate: enrollment.class_end,
+    // 停權中的不算跟著班結束
+    classEnd: null,
+    others: enrollment.others,
   });
 
   // ── 已經開的帳單 ───────────────────────────────────────────
@@ -491,6 +494,7 @@ async function packRemaining(
     orgId: input.orgId,
     classId: enrollment.class_id,
     studentId: enrollment.student_id,
+    enrollmentId: input.enrollmentId,
     since: await packSince(db, {
       orgId: input.orgId,
       enrollmentId: input.enrollmentId,

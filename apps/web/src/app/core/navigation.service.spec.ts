@@ -4,9 +4,7 @@ import { signal } from '@angular/core';
 import { AuthService, type UserRole } from './auth.service';
 import { SetupProgressService } from './setup-progress.service';
 import { NavigationService } from './navigation.service';
-import { NavigationGroup } from './smart-enums/navigation-group';
-import { RouteObj, RoutesCatalog } from './smart-enums/routes-catalog';
-import { UserType } from './smart-enums/user-type';
+import { RoutesCatalog } from './smart-enums/routes-catalog';
 
 /**
  * 選單過濾的第二個維度：角色之外還有細部權限。
@@ -63,30 +61,18 @@ describe('NavigationService —— 細部權限過濾', () => {
     },
   );
 
-  /** #3472：停課頁課程或財務任一個就看得到；正式的那項還沒打開，借一個暫時的項目測 */
+  /** #3472：停課沒補課頁課程或財務任一個就看得到 */
   describe('一項要好幾個權限（任一個就看得到）', () => {
-    const temp = new RouteObj(
-      'temp-any',
-      '/admin/temp-any',
-      '暫時的兩種權限項目',
-      UserType.ADMIN,
-      'pi-list',
-      true,
-      NavigationGroup.ADMIN_ACADEMICS,
-      ['manage_courses', 'manage_finance'],
-    );
-    beforeEach(() => RoutesCatalog.values.push(temp));
-    afterEach(() => RoutesCatalog.values.splice(RoutesCatalog.values.indexOf(temp), 1));
     const labels = (perms: string[]) =>
       setup(perms)
         .navItems()
         .map((i) => i.label);
 
-    it.each([['manage_courses'], ['manage_finance']])('只有 %s 就看得到', (p) => {
-      expect(labels([p])).toContain(temp.label);
+    it.each([['manage_courses'], ['manage_finance']])('只有 %s 就看得到停課沒補課', (p) => {
+      expect(labels([p])).toContain('停課沒補課');
     });
     it('兩個都沒有看不到', () => {
-      expect(labels(['manage_staff'])).not.toContain(temp.label);
+      expect(labels(['manage_staff'])).not.toContain('停課沒補課');
     });
   });
 
@@ -256,7 +242,7 @@ describe('NavigationService —— 管理端「更多」六群', () => {
 
   it('全權限：六群的項目與順序', () => {
     expect(shape(setup(['*']))).toEqual([
-      ['課務管理', ['課程管理', '課務異動']],
+      ['課務管理', ['課程管理', '停課沒補課', '課務異動']],
       ['學務管理', ['家長管理', '公開申請', '報名進出', '學生請假管理', '聯絡簿', '到班打卡']],
       ['考務與成績', ['考試管理', '成績總覽']],
       ['行政財務', ['費用方案管理', '餐費管理', '營收報表']],
@@ -403,7 +389,7 @@ describe('NavigationService —— 手機底部列與抽屜', () => {
     const groups = nav.drawerGroups();
     expect(groups.map((g) => [g.label, labels(g.items)])).toEqual([
       [undefined, ['儀表板']],
-      ['課務管理', ['課程管理', '課堂管理', '課務異動']],
+      ['課務管理', ['課程管理', '課堂管理', '停課沒補課', '課務異動']],
       [
         '學務管理',
         ['學生管理', '家長管理', '公開申請', '報名進出', '學生請假管理', '聯絡簿', '到班打卡'],

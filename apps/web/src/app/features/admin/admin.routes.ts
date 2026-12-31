@@ -36,8 +36,6 @@ export const ADMIN_ROUTES: Routes = [
   },
   {
     path: RoutesCatalog.ADMIN_CANCELLED_UNMADE.relativePath,
-    // ponytail: 先不打開（討論席 12-30，等買堂數 #3589）——打開時拿掉這行，選單的 showInMenu 改 true
-    canMatch: [() => false],
     loadComponent: () =>
       import('@features/admin/pages/cancelled-unmade/cancelled-unmade.page').then(
         (m) => m.CancelledUnmadePage,

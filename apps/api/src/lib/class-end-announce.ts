@@ -10,6 +10,7 @@ import {
   type ClassEndDone,
   type ClassEndPreview,
 } from './class-end';
+import type { ClassReopened } from './class-reopen';
 import { adminsForCampuses, notify } from './notify';
 import { notifyClassEndOnly, queueScheduleChangeNotice } from './notify-schedule';
 import { classEndedKey, classSettleUrl } from './class-settle-notice';
@@ -265,6 +266,87 @@ export async function announceClassEnd(
     })),
     waitUntilFrom(c),
   );
+}
+
+/**
+ * 班恢復、延長之後（交易外）的通知（#3469）。家長收過「上到 1/15 為止，之後不再上課」，所以有排回任何一堂就一定發
+ * 「繼續上到 2/28」，真的停過課的再加寫哪天恢復；只有補建的不寫恢復（家長沒看過那些課）。學生本人也發。只延日期看 `notifyParents`。
+ * 有補課名單的課另外發給名單上的人（含這次沒勾回來的）；勾到、不在名單上的不會收到那堂。
+ */
+export async function announceClassReopen(
+  c: Context<AppEnv>,
+  classId: string,
+  { preview, batchId, students, sessions }: ClassReopened,
+  notifyParents: boolean,
+): Promise<void> {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const failed = (err: unknown) =>
+    console.error(
+      '[notify] 班級恢復通知失敗（班級已恢復）:',
+      err instanceof Error ? err.message : err,
+    );
+  const row = (s: { readonly sessionId: string }) => ({
+    session_id: s.sessionId,
+    change_type: 'uncancel' as const,
+    batch_id: batchId,
+  });
+  const open = sessions.filter((s) => s.attendees === null);
+
+  // 老師、管理員照恢復上課發；家長那則下面自己寫，這裡不發給家長
+  if (open.length > 0) {
+    await queueScheduleChangeNotice(c, open.map(row), { recipients: new Set() }).catch(failed);
+  }
+  // ponytail: 有名單的補課一堂一則；一次恢復很多堂補課時再併
+  for (const s of sessions.filter((x) => x.attendees !== null)) {
+    const listed = new Set(
+      preview.students.filter((p) => s.attendees!.includes(p.studentId)).map((p) => p.enrollmentId),
+    );
+    await queueScheduleChangeNotice(c, [row(s)], { recipients: listed }).catch(failed);
+  }
+
+  if (sessions.length === 0 && !notifyParents) return;
+  // 逐日列要列得完整：混了補建的、有沒排回的、或太多堂，就只寫從哪天起，不寫堂數（反方席：會寫少）
+  const days = open.map((s) => s.date).sort();
+  const complete =
+    days.length <= 5 &&
+    open.every((s) => !s.unscheduled) &&
+    preview.sessions.length === sessions.length;
+  const back = open.every((s) => s.unscheduled)
+    ? ''
+    : complete
+      ? `，${days.map(md).join('、')} 恢復上課`
+      : `，${md(days[0]!)} 起恢復上課，哪幾天請看課表`;
+  const goesOn = preview.endDate
+    ? `${preview.className}繼續上到 ${md(preview.endDate)}`
+    : `${preview.className}繼續上課`;
+  const job = notifyClassEndOnly(supabase, {
+    orgId,
+    actorUserId: c.get('userId'),
+    batchId,
+    classId,
+    title: goesOn,
+    ended: {
+      studentIds: students.map((s) => s.studentId),
+      reopened: true,
+      sentence: `${goesOn}${back}`,
+    },
+    cancelledMeals: new Map(),
+  })
+    // 上面那次沒發給家長，課務異動記成通知 0 位；這裡補上真的通知幾位
+    .then(async (count) => {
+      const { error } = await supabase
+        .from('schedule_changes')
+        .update({ notified_count: count })
+        .eq('org_id', orgId)
+        .eq('batch_id', batchId)
+        .eq('notified_count', 0);
+      if (error) throw new Error(error.message);
+    })
+    .catch(failed);
+  const wu = waitUntilFrom(c);
+  if (wu) wu(job);
+  else await job;
 }
 
 export const BatchClassEndSchema = z
