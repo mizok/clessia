@@ -317,8 +317,7 @@ run('#3473 班結束後補課那天的考試名單', () => {
     expect(await rosterOf(f.campus, f.klass, exam)).toEqual(expected('安'));
   });
 
-  // 定案：#3473 issuecomment-8251981858 第 3 題（條件同 #3471 第 3 張第 1 節）
-  it('補課前就排定離開、名字還留在名單上的不算；同一天其他人照算', async () => {
+  it('補課前就排定離開、名字還留在名單上的不算；同一天其他人照算（定案：#3473 issuecomment-8251981858 第 3 題）', async () => {
     const f = await build();
     await session(f.klass, WITHIN, [f.an, f.hua]);
     const exam = await newExam(f.campus, [f.klass], WITHIN);
@@ -384,8 +383,7 @@ run('#3473 班結束後補課那天的考試名單', () => {
     expect(await rosterOf(f.campus, f.klass, exam)).toEqual(expected('安'));
   });
 
-  // 定案：#3473 issuecomment-8251981858 第 2 題（寧可多列，#3535）
-  it('勾了要來、那天請假的照列', async () => {
+  it('勾了要來、那天請假的照列（定案：#3473 issuecomment-8251981858 第 2 題，寧可多列 #3535）', async () => {
     const f = await build();
     await session(f.klass, AFTER, [f.an, f.hua]);
     const exam = await newExam(f.campus, [f.klass]);
